@@ -100,7 +100,10 @@ func TestExecuteShadowContinues(t *testing.T) {
 	previous, _ := json.Marshal(append(runner.transcript, map[string]any{"role": "assistant", "content": "Перчатки 6116102000."}))
 	messages, _ := json.Marshal([]map[string]any{{"kind": "result", "content": map[string]any{}}})
 	state := loadShadowState(repository.TNVEDAgentShadowRun{Transcript: repository.JSON(previous), Messages: repository.JSON(messages), Steps: 4, PromptTokens: 1000, CompletionTokens: 500, CostUSD: decimal.RequireFromString("0.5")})
-	state.say("Это резиновые перчатки без трикотажа")
+	state.say(referenceFollowUp("Это резиновые перчатки без трикотажа"), "Это резиновые перчатки без трикотажа")
+	if shown := state.messages[len(state.messages)-1]["content"].(map[string]string)["text"]; shown != "Это резиновые перчатки без трикотажа" {
+		t.Fatalf("в ленте тени — указания модели вместо текста сотрудника: %q", shown)
+	}
 	final := agent.executeShadow(context.Background(), repository.TNVEDAgentSession{ID: 7}, state, runner.photos, func(map[string]any) {})
 	seen, _ := json.Marshal(model.lastSeen)
 	if !strings.Contains(string(seen), "без трикотажа") || !strings.Contains(string(seen), "Перчатки 6116102000.") {
@@ -114,7 +117,7 @@ func TestExecuteShadowContinues(t *testing.T) {
 		t.Fatalf("повторный ход: %v", final)
 	}
 	rerun := shadowState{}
-	rerun.say(rerunPrompt)
+	rerun.say(rerunPrompt, "")
 	if rerun.messages[0]["kind"] != "rerun" {
 		t.Fatalf("«подобрать заново» — разделитель: %v", rerun.messages)
 	}

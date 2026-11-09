@@ -51,13 +51,14 @@ func (st *shadowState) event(kind string, content any) {
 }
 
 // say — сообщение сотрудника в переписку тени и в ленту (как в чате: «подобрать заново» — разделителем).
-func (st *shadowState) say(text string) {
-	st.transcript = append(st.transcript, map[string]any{"role": "user", "content": text})
-	if text == rerunPrompt {
+// prompt — что видит модель (с указаниями), shown — что написал сотрудник ("" — показать prompt).
+func (st *shadowState) say(prompt, shown string) {
+	st.transcript = append(st.transcript, map[string]any{"role": "user", "content": prompt})
+	if prompt == rerunPrompt {
 		st.event("rerun", map[string]string{})
 		return
 	}
-	st.event("user", map[string]string{"text": text})
+	st.event("user", map[string]string{"text": firstNonEmpty(shown, prompt)})
 }
 
 // finish — итоговые поля хода: статус по исходу; finished_at — только у первого ответа.

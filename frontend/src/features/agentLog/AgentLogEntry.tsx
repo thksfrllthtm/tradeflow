@@ -13,6 +13,7 @@ import { DocumentsAnswer } from '@/features/goods/agent/DocumentsAnswer'
 import { DeclarationsLink } from '@/features/goods/agent/DeclarationsLink'
 import { chatBlocks, StepsGroup } from '@/features/goods/agent/AgentSteps'
 import { CandidateRates, CandidateWhy, CodeLine, verdictLabels } from '@/features/goods/agent/ResultCard'
+import { mainCodes } from '@/features/home/ReferenceChat/answerText'
 import { agentLogApi, LogEntry, LogModel, ShadowMessage, TranscriptMessage } from './agentLogApi'
 import { comparison, costText, durationText, modelOutcome, statusLabels } from './logRows'
 
@@ -96,9 +97,9 @@ function ModelColumn({ title, model, messages, transcript }: { title: string; mo
       </div> : <p className="alog-none">Тень для этого подбора не запускалась.</p>}
       {model?.error && <p className="ag-error">{model.error}</p>}
     </header>
-    {chatBlocks(messages).map((block, index) => block.type === 'steps'
+    {withPrevious(chatBlocks(messages)).map(({ block, previous }, index) => block.type === 'steps'
       ? <StepsGroup key={index} messages={block.messages} live={false} />
-      : <LogMessage key={index} message={block.message} />)}
+      : <LogMessage key={index} message={block.message} previous={previous} />)}
     {transcript.length > 0 && <details className="alog-transcript">
       <summary>Полная переписка с моделью · {transcript.length} сообщений</summary>
       {transcript.map((message, index) => <TranscriptView key={index} message={message} />)}
@@ -106,7 +107,21 @@ function ModelColumn({ title, model, messages, transcript }: { title: string; mo
   </section>
 }
 
-function LogMessage({ message }: { message: AgentMessage }) {
+// К каждому блоку — прошлый итог подбора кода (как в чате сотрудника): «подобрать заново» его сбрасывает,
+// ответы «Документы для ввоза» не в счёт.
+function withPrevious(blocks: ReturnType<typeof chatBlocks>) {
+  let previous: AgentResult | undefined
+  return blocks.map((block) => {
+    const current = { block, previous }
+    if (block.type === 'message') {
+      if (block.message.kind === 'result' && !block.message.content.documentsCode) previous = block.message.content
+      if (block.message.kind === 'rerun') previous = undefined
+    }
+    return current
+  })
+}
+
+function LogMessage({ message, previous }: { message: AgentMessage; previous?: AgentResult }) {
   switch (message.kind) {
     case 'question': return <div className="ag-msg ag-question"><b>Вопрос агента</b>{message.content.text}</div>
     case 'user': return <div className="ag-msg ag-user">{message.content.text}</div>
@@ -114,15 +129,21 @@ function LogMessage({ message }: { message: AgentMessage }) {
     case 'notice': return <p className="ag-notice">{message.content.text}</p>
     case 'error': return <p className="ag-error">{message.content.message}</p>
     case 'rerun': return <p className="ag-divider"><span>подбор заново</span></p>
-    case 'result': return message.content.documentsCode ? <DocumentsAnswer result={message.content} /> : <ReadOnlyResult result={message.content} />
+    case 'result': return message.content.documentsCode ? <DocumentsAnswer result={message.content} /> : <ReadOnlyResult result={message.content} previous={previous} />
     default: return null
   }
 }
 
 // Итог без кнопок применения: кандидаты с вердиктом, ставками и «почему», доказательства, наименование.
-function ReadOnlyResult({ result }: { result: AgentResult }) {
+// Ответ на уточнение с теми же кодами — только текст и строка с кодом, как в чате сотрудника.
+function ReadOnlyResult({ result, previous }: { result: AgentResult; previous?: AgentResult }) {
   const main = result.candidates.filter((candidate) => candidate.verdict !== 'no')
   const rejected = result.candidates.filter((candidate) => candidate.verdict === 'no')
+  if (previous && main.length > 0 && mainCodes(previous) === mainCodes(result)) return <section className="ag-result">
+    {result.description && <p className="ag-desc"><LinkText text={result.description} /></p>}
+    {result.notes && <p className="ag-note"><LinkText text={result.notes} /></p>}
+    <p className="ag-notice">{main.length > 1 ? 'Коды без изменений' : 'Код без изменений'}: {main.map((candidate) => formatCode(candidate.code)).join(', ')}</p>
+  </section>
   const card = (candidate: AgentResult['candidates'][number]) => <article key={candidate.code} className={`ag-cand ${candidate.verdict}`}>
     <div className="ag-row-top"><CodeLine code={candidate.code} name={candidate.nomenclature?.name} /><i className={`ag-pill ${candidate.verdict}`}>{verdictLabels[candidate.verdict]}</i></div>
     <CandidateRates candidate={candidate} />

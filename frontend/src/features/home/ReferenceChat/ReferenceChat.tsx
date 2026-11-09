@@ -8,7 +8,7 @@ import { scrollToDocuments } from '@/features/goods/agent/DocumentsAnswer'
 import { Command, documentsCode, menuCommands, parseCommand, splitDocumentsArg } from './commands'
 import { authorName, isWorking, liveText, readOpenQuestion, saveOpenQuestion } from './chatSession'
 import { HistoryList } from './HistoryList'
-import { Thread } from './Thread'
+import { Thread, ThreadNav } from './Thread'
 import { RoadGame } from './RoadGame'
 import { ShareDialog } from './ShareDialog'
 import './ReferenceChat.css'
@@ -361,6 +361,7 @@ export function ReferenceChat() {
             onShare={session.shared || working ? undefined : () => setShareOpen(true)} />}
           {session?.shared && <p className="rc-shared-note">Это чат {authorName(session.sharedBy)}: только просмотр. Свой вопрос задайте в поле ниже — он будет вашим.</p>}
         </div>
+        {session && <ThreadNav session={session} threadRef={threadRef} />}
 
         {/* Игра — не в ленте, а над полем ввода: новые шаги агента прокручивают ленту выше и игру не сдвигают.
             Только пока агент ищет код; ответ готов — игра уходит. Сервер не нагружает. */}

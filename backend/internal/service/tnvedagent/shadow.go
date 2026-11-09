@@ -84,6 +84,21 @@ func lastUserMessage(transcript []map[string]any) string {
 	return text
 }
 
+// lastEmployeeText — текст последнего сообщения сотрудника из ленты сессии, без указаний модели ("" — не нашлось).
+func (s *TNVEDAgentService) lastEmployeeText(ctx context.Context, sessionID int64) string {
+	rows, _ := s.repository.AgentMessagesAfter(ctx, sessionID, 0)
+	for index := len(rows) - 1; index >= 0; index-- {
+		if rows[index].Kind == "user" {
+			var content struct {
+				Text string `json:"text"`
+			}
+			_ = json.Unmarshal(rows[index].Content, &content)
+			return content.Text
+		}
+	}
+	return ""
+}
+
 // createShadowRun — строка тени для сессии: пропущенная с причиной, если бюджет или дневной лимит исчерпаны.
 func (s *TNVEDAgentService) createShadowRun(store context.Context, session repository.TNVEDAgentSession) (repository.TNVEDAgentShadowRun, error) {
 	now := time.Now().UTC()
@@ -120,7 +135,7 @@ func (s *TNVEDAgentService) continueShadow(session repository.TNVEDAgentSession,
 	if !ok {
 		return
 	}
-	state.say(text)
+	state.say(text, s.lastEmployeeText(store, session.ID))
 	s.shadowTurn(run.ID, func(ctx context.Context, save func(map[string]any)) map[string]any {
 		return s.executeShadow(ctx, session, state, photos, save)
 	})

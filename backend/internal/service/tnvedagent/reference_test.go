@@ -61,6 +61,26 @@ func TestReferenceFollowUpAnswersTheQuestion(t *testing.T) {
 	if !strings.Contains(tnvedReferencePrompt(""), "Уточняющие вопросы после ответа") {
 		t.Error("reference prompt has no follow-up rule")
 	}
+	if !strings.Contains(prompt, "«Документы для ввоза»") {
+		t.Error("follow-up prompt does not route document questions to the documents answer")
+	}
+}
+
+// После «Документов для ввоза» модель видит в переписке все меры с условиями и цитатами, а не только
+// резюме: на уточнение «а если написать так» она отвечает по ним, не перечитывая акты.
+func TestDocumentsReplyKeepsMeasures(t *testing.T) {
+	outcome := agentOutcome{result: &AgentResult{DocumentsCode: "3924900009", Description: "Нужны санконтроль и СГР.", Documents: []AgentDocument{{
+		Kind: "sgr", Measure: "Свидетельство о госрегистрации", Act: "Решение КТС № 299", Applies: "maybe",
+		Requirement: "Изделие для контакта с пищей", Basis: "изделия, контактирующие с пищевыми продуктами", BasisSource: "Решение КТС № 299",
+		NameHint: "Если поднос столовый — «поднос столовый пластмассовый для подачи пищи»: СГР не нужен",
+	}}}}
+	reply := documentsReply("3924900009", outcome)
+	for _, want := range []string{"Нужны санконтроль и СГР.", "Свидетельство о госрегистрации", "Решение КТС № 299", "Изделие для контакта с пищей", "возможно",
+		"«изделия, контактирующие с пищевыми продуктами»", "СГР не нужен"} {
+		if !strings.Contains(reply, want) {
+			t.Errorf("documents reply has no %q:\n%s", want, reply)
+		}
+	}
 }
 
 // Справочник отвечает сразу: инструмента ask_user у него нет, а попытка спросить возвращается модели

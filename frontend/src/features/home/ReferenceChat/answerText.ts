@@ -1,3 +1,10 @@
+import type { AgentResult } from '@/features/goods/agent/agentApi'
+
+// Подходящие коды ответа с вердиктами — по ним видно, поменялся ли ответ после уточнения.
+export function mainCodes(result: AgentResult): string {
+  return result.candidates.filter((candidate) => candidate.verdict !== 'no').map((candidate) => `${candidate.code}:${candidate.verdict}`).join(',')
+}
+
 // Ответ на уточнение считается повтором прошлого, если тексты почти совпадают по словам (Жаккар ≥ 0.8):
 // тогда вместо пересказа показывается «Ответ тот же».
 export function sameAnswer(current: string, previous: string): boolean {

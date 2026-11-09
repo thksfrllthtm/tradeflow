@@ -11,15 +11,10 @@ import { CopyAnswer } from '@/features/goods/agent/CopyAnswer'
 import { AgentEvidence } from '@/features/goods/agent/AgentEvidence'
 import { DeclarationsLink } from '@/features/goods/agent/DeclarationsLink'
 import { DocumentsButton } from '@/features/goods/agent/DocumentsAnswer'
-import { sameAnswer } from './answerText'
+import { mainCodes, sameAnswer } from './answerText'
 
 const verdictLabels: Record<AgentCandidate['verdict'], string> = { fits: 'подходит', doubtful: 'возможно', no: 'не подходит' }
 const verdictTone: Record<AgentCandidate['verdict'], string> = { fits: 'ok', doubtful: 'warn', no: '' }
-
-// Подходящие коды ответа с вердиктами — по ним видно, поменялся ли ответ после уточнения.
-function mainCodes(result: AgentResult): string {
-  return result.candidates.filter((candidate) => candidate.verdict !== 'no').map((candidate) => `${candidate.code}:${candidate.verdict}`).join(',')
-}
 
 // Ответ агента: что за товар, подходящие коды с цитатой и ставками, затем почему не соседние.
 // Ответ на уточнение с теми же кодами — только текст и строка с кодом, без повторных карточек.

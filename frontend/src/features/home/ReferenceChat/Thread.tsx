@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { RefObject, useEffect, useMemo, useState } from 'react'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
 import { plural } from '@/shared/lib/plural'
 import { formatCode } from '@/shared/tnved/codes'
@@ -48,7 +48,9 @@ export function Thread({ session, onPhoto, documentsDisabled, onDocuments, onSha
       <span className="rc-shared-avatar" aria-hidden="true">{initial(session.sharedBy)}</span>
       <span><b>Чат {authorName(session.sharedBy)}</b><small>Открыт вам для просмотра — уточнять и перезапускать может только автор</small></span>
     </div>}
-    {blocks.map((block, index) => <AnswerActions.Provider key={block.type === 'steps' ? `steps-${block.messages[0].id}` : block.message.id} value={index === lastAnswer ? share : null}>{(() => {
+    {blocks.map((block, index) => <AnswerActions.Provider key={block.type === 'steps' ? `steps-${block.messages[0].id}` : block.message.id} value={index === lastAnswer ? share : null}>
+      {block.type === 'message' && turnLabel(block.message) && <span className="rc-anchor" data-turn={block.message.id} />}
+      {(() => {
       if (block.type === 'steps') return <Steps key={`steps-${block.messages[0].id}`} messages={block.messages} live={working && index === blocks.length - 1} />
       const message = block.message
       switch (message.kind) {
@@ -82,6 +84,54 @@ export function Thread({ session, onPhoto, documentsDisabled, onDocuments, onSha
     {session.status === 'searching' && <p className="rc-typing"><span /><span /><span /> ищу в базе решений…</p>}
     {session.status === 'running' && <p className="rc-typing"><span /><span /><span /> {documentsRequested(session.messages) ? 'агенты разбирают справку и перечни параллельно…' : 'агент ищет код…'}</p>}
   </>
+}
+
+// Этап разговора для навигации справа: что это (title), суть (text или code) и цвет (tone). null — не этап.
+type Turn = { tone: 'ask' | 'clarify' | 'answer' | 'docs'; title: string; text?: string; code?: string }
+
+function turnLabel(message: AgentMessage): Turn | null {
+  switch (message.kind) {
+    case 'input': return { tone: 'ask', title: 'Вопрос', text: message.content.item.name || 'Фото товара' }
+    case 'user': return { tone: 'ask', title: 'Уточнение', text: message.content.text }
+    case 'question': return { tone: 'clarify', title: 'Агент спрашивает', text: message.content.text }
+    case 'documents': return { tone: 'docs', title: 'Запрос документов для ввоза', code: message.content.code }
+    case 'result': return message.content.documentsCode
+      ? { tone: 'docs', title: 'Ответ: документы для ввоза', code: message.content.documentsCode }
+      : { tone: 'answer', title: 'Ответ: код ТН ВЭД', code: message.content.candidates[0]?.code, text: message.content.candidates[0] ? undefined : 'код не подобран' }
+    case 'trademarks': return { tone: 'answer', title: 'Ответ: проверка ТРОИС', text: message.content.hits.length > 0 ? `найдено знаков: ${message.content.hits.length}` : 'знаков не найдено' }
+    default: return null
+  }
+}
+
+// Полоса этапов у правого края ленты: наведение — подписи, клик — прокрутка к этапу, текущий подсвечен.
+export function ThreadNav({ session, threadRef }: { session: AgentSession; threadRef: RefObject<HTMLDivElement | null> }) {
+  const turns = useMemo(() => session.messages.flatMap((message) => {
+    const turn = turnLabel(message)
+    return turn ? [{ id: message.id, ...turn }] : []
+  }), [session.messages])
+  const [active, setActive] = useState(0)
+  useEffect(() => {
+    const thread = threadRef.current
+    if (!thread) return
+    const update = () => {
+      const top = thread.getBoundingClientRect().top + 40
+      let current = 0
+      thread.querySelectorAll<HTMLElement>('[data-turn]').forEach((anchor) => { if (anchor.getBoundingClientRect().top <= top) current = Number(anchor.dataset.turn) })
+      setActive(current)
+    }
+    update()
+    thread.addEventListener('scroll', update, { passive: true })
+    return () => thread.removeEventListener('scroll', update)
+  }, [threadRef, turns])
+  if (turns.length < 3) return null
+  const jump = (id: number) => threadRef.current?.querySelector(`[data-turn="${id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  return <nav className="rc-nav" aria-label="Этапы разговора">
+    <p className="rc-nav-title">Этапы разговора</p>
+    {turns.map((turn) => <button key={turn.id} type="button" className={turn.id === active ? `${turn.tone} active` : turn.tone} onClick={() => jump(turn.id)} aria-current={turn.id === active || undefined} title={turn.text}>
+      <i aria-hidden="true" />
+      <span><small>{turn.title}</small>{turn.code ? <code>{formatCode(turn.code)}</code> : <b>{turn.text}</b>}</span>
+    </button>)}
+  </nav>
 }
 
 // previous — прошлый ответ в разговоре: с ним сравниваются коды ответа на уточнение. retryDocuments — у

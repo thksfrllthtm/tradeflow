@@ -33,10 +33,30 @@ func (s *TNVEDAgentService) runDocuments(ctx, store context.Context, session rep
 	return run.execute(ctx)
 }
 
-// documentsReply — ответ «Документов для ввоза» в переписке сессии.
+// documentsReply — ответ «Документов для ввоза» в переписке сессии: резюме и все меры с решением, причиной,
+// цитатой и условием наименования — по ним модель отвечает на уточнения, не перечитывая акты.
 func documentsReply(code string, outcome agentOutcome) string {
 	if outcome.result != nil {
-		return "Документы для ввоза для кода " + FormatTNVEDCode(code) + ": " + outcome.result.Description
+		var reply strings.Builder
+		reply.WriteString("Документы для ввоза для кода " + FormatTNVEDCode(code) + ": " + outcome.result.Description)
+		applies := map[string]string{"yes": "нужно", "maybe": "возможно", "no": "не нужно"}
+		for _, document := range outcome.result.Documents {
+			reply.WriteString("\n- " + document.Measure)
+			if document.Act != "" {
+				reply.WriteString(" (" + document.Act + ")")
+			}
+			reply.WriteString(" — " + firstNonEmpty(applies[document.Applies], document.Applies))
+			if document.Requirement != "" {
+				reply.WriteString(". " + document.Requirement)
+			}
+			if document.Basis != "" {
+				reply.WriteString("\n  Цитата (" + document.BasisSource + "): «" + document.Basis + "»")
+			}
+			if document.NameHint != "" {
+				reply.WriteString("\n  Наименование: " + document.NameHint)
+			}
+		}
+		return reply.String()
 	}
 	return "Документы для ввоза для кода " + FormatTNVEDCode(code) + " не получены: запуск остановлен или не ответила модель."
 }

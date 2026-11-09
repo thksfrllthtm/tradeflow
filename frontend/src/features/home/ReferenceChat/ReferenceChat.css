@@ -40,7 +40,31 @@
 .rc .rc-history-remove:hover:not(:disabled) { background: var(--tf-error-bg); color: var(--tf-error); }
 
 /* Разговор */
-.rc-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.rc-main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+
+/* Метка этапа в ленте: нулевой высоты, отрицательный отступ гасит gap ленты. */
+.rc-anchor { margin-bottom: -8px; scroll-margin-top: 12px; }
+/* Этапы разговора: справа полоса чёрточек, при наведении — карточка с подписями. */
+.rc-main:has(.rc-nav) .rc-thread { padding-right: 44px; }
+/* Цвет этапа: вопрос — зелёный, агент спрашивает — янтарный, ответ — тёмный, документы — синий. */
+.rc-nav { position: absolute; top: 16px; right: 14px; z-index: 2; display: grid; gap: 2px; max-height: 60%; overflow-y: auto; padding: 4px; border: 1px solid transparent; border-radius: var(--tf-radius-card); }
+.rc-nav:hover, .rc-nav:focus-within { width: 300px; padding: 8px; border-color: var(--tf-border); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); }
+.rc-nav-title { display: none; margin: 0 8px 4px; color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.rc .rc-nav button { --tone: var(--tf-green); display: flex; align-items: center; justify-content: flex-end; gap: 10px; height: auto; min-height: 0; padding: 4px; border: 0; border-radius: var(--tf-radius); background: transparent; text-align: left; }
+.rc .rc-nav button.clarify { --tone: var(--tf-ai); }
+.rc .rc-nav button.answer { --tone: var(--tf-text); }
+.rc .rc-nav button.docs { --tone: var(--tf-info); }
+.rc .rc-nav button:hover { background: var(--tf-chip); }
+.rc .rc-nav button.active { background: var(--tf-green-soft); }
+.rc-nav i { order: 2; flex: 0 0 auto; width: 14px; height: 3px; border-radius: 2px; background: var(--tone); opacity: 0.4; }
+.rc-nav .active i { opacity: 1; }
+.rc-nav span { display: none; flex: 1 1 auto; min-width: 0; }
+.rc-nav small { display: block; color: var(--tone); font-size: var(--fs-xs); font-weight: 600; }
+.rc-nav b, .rc-nav code { display: block; overflow: hidden; color: var(--tf-text); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
+.rc-nav b { font-weight: 500; }
+.rc-nav code { font-family: var(--tf-num); font-weight: 600; }
+.rc-nav:hover :is(span, .rc-nav-title), .rc-nav:focus-within :is(span, .rc-nav-title) { display: block; }
+.rc-nav:hover i, .rc-nav:focus-within i { order: 0; width: 3px; height: 28px; align-self: center; }
 .rc-thread { display: flex; flex-direction: column; flex: 1 1 auto; gap: 8px; min-height: 0; overflow-y: auto; padding: 16px 20px; background: var(--tf-bg); }
 
 .rc-empty { display: grid; justify-items: center; gap: 8px; max-width: 520px; margin: auto; padding: 24px 8px; text-align: center; }
