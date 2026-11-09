@@ -23,6 +23,8 @@ type agentOutcome struct {
 	err    error
 	// partial — итог «Документов для ввоза» с пробелами (под-агент не ответил): в базу по коду не сохраняется.
 	partial bool
+	// documentsTasks — задания под-агентам «Документов для ввоза» (акты источника): для сравнения источников.
+	documentsTasks []documentsTask
 }
 
 type agentRunner struct {

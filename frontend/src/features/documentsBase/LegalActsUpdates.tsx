@@ -1,0 +1,186 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Drawer } from '@/shared/components/Drawer/Drawer'
+import { errorMessage } from '@/shared/lib/errorMessage'
+import { Amendment, DiffRow, LegalActsCheck, RevisionDetail, RevisionRow, SuggestionGroup, legalActsApi } from './legalActsApi'
+
+const dateTime = (value: string | null) => value ? new Date(value).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'
+const day = (value: string | null) => value ? new Date(value).toLocaleDateString('ru-RU') : '—'
+const spaced = (code: string) => [code.slice(0, 4), code.slice(4, 6), code.slice(6, 9), code.slice(9)].filter(Boolean).join(' ')
+
+// Изменения актов: недельная проверка (кнопка — запуск сейчас), предупреждения (API adilet, изменяющие
+// решения новее сводной редакции), новые редакции на одобрение и коды прошлой редакции ТН ВЭД с предложенными
+// новыми кодами. Ничего не активируется само: решает администратор.
+export function LegalActsUpdates() {
+  const [checks, setChecks] = useState<LegalActsCheck[] | null>(null)
+  const [revisions, setRevisions] = useState<RevisionRow[] | null>(null)
+  const [suggestions, setSuggestions] = useState<SuggestionGroup[] | null>(null)
+  const [openRevision, setOpenRevision] = useState(0)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(() => {
+    legalActsApi.checks().then((page) => setChecks(page.items ?? [])).catch((reason) => setError(errorMessage(reason)))
+    legalActsApi.revisions('pending').then((page) => setRevisions(page.items ?? [])).catch((reason) => setError(errorMessage(reason)))
+    legalActsApi.suggestions().then((page) => setSuggestions(page.items ?? [])).catch((reason) => setError(errorMessage(reason)))
+  }, [])
+  useEffect(load, [load])
+
+  const last = checks?.[0]
+  const running = last?.status === 'running'
+  // Идёт проверка — обновляем раз в 5 секунд, пока не закончится.
+  useEffect(() => {
+    if (!running) return
+    const timer = window.setInterval(load, 5000)
+    return () => window.clearInterval(timer)
+  }, [running, load])
+
+  async function startCheck() {
+    setBusy(true); setError('')
+    try { await legalActsApi.check(); load() } catch (reason) { setError(errorMessage(reason)) } finally { setBusy(false) }
+  }
+
+  return <div className="dbase-updates">
+    {error && <p className="banner error" role="alert">{error}<button type="button" onClick={() => setError('')}>×</button></p>}
+    <section className="dbase-block">
+      <div className="dbase-check-head">
+        <h3>Проверка актов</h3>
+        <button type="button" disabled={busy || running} onClick={() => void startCheck()}>{running ? 'Проверка идёт…' : 'Проверить сейчас'}</button>
+      </div>
+      {!checks ? <p className="dbase-muted">Загрузка…</p> : !last ? <p className="dbase-muted">Проверок ещё не было. По расписанию её запускает внешний вызов (LEGAL_ACTS_CHECK_TOKEN), раз в неделю.</p>
+        : <CheckSummary check={last} onResolved={load} onError={setError} />}
+    </section>
+
+    <section className="dbase-block">
+      <h3>Новые редакции на одобрение</h3>
+      {!revisions ? <p className="dbase-muted">Загрузка…</p> : revisions.length === 0 ? <p className="dbase-muted">Новых редакций нет.</p>
+        : <table className="sheet dir-table dbase-table">
+          <thead><tr><th>Акт</th><th className="c-when">Редакция</th><th className="c-measures">Строк</th><th>Проверить</th></tr></thead>
+          <tbody>{revisions.map((row) => <tr key={row.id} tabIndex={0} onClick={() => setOpenRevision(row.id)} onKeyDown={(event) => { if (event.key === 'Enter') setOpenRevision(row.id) }}>
+            <td className="c-title"><span>{row.officialName || row.title}</span><small>{row.registryId} · {row.adiletCode}</small></td>
+            <td className="c-when">{day(row.revisionDate)}<small>скачана {dateTime(row.fetchedAt)}</small></td>
+            <td className="c-measures">{row.items}</td>
+            <td>{row.attention ? <i className="badge warn" title={row.attention}>внимательно</i> : <span className="alog-none">—</span>}{row.apiProblem && <i className="badge warn" title={row.apiProblem}>с zakon.uchet.kz</i>}</td>
+          </tr>)}</tbody>
+        </table>}
+    </section>
+
+    <section className="dbase-block">
+      <h3>Коды прошлой редакции ТН ВЭД</h3>
+      <p className="dbase-muted">Кода нет в текущей номенклатуре. Пока новый код не подтверждён, строка находится и по предложенному коду, но только как «возможно» с пометкой «код прошлой редакции».</p>
+      {!suggestions ? <p className="dbase-muted">Загрузка…</p> : suggestions.length === 0 ? <p className="dbase-muted">Неподтверждённых кодов нет.</p>
+        : <table className="sheet dir-table dbase-table">
+          <thead><tr><th className="c-code">Код в акте</th><th>Новый код</th><th>Откуда предложение</th><th className="c-measures">Строк</th><th>Акты</th></tr></thead>
+          <tbody>{suggestions.map((group) => <SuggestionRow key={group.codePrefix + group.suggestionSource} group={group} onDone={load} onError={setError} />)}</tbody>
+        </table>}
+    </section>
+    {openRevision > 0 && <RevisionPanel id={openRevision} onClose={() => setOpenRevision(0)} onDecided={() => { setOpenRevision(0); load() }} />}
+  </div>
+}
+
+function CheckSummary({ check, onResolved, onError }: { check: LegalActsCheck; onResolved: () => void; onError: (message: string) => void }) {
+  async function resolve(item: Amendment) {
+    try { await legalActsApi.resolveAmendment(item.amendingCode, item.actId); onResolved() } catch (reason) { onError(errorMessage(reason)) }
+  }
+  const report = check.report ?? {}
+  const statusText = { running: 'идёт', done: 'завершена', failed: 'не удалась' }[check.status]
+  return <>
+    <p className="dbase-product">
+      <b>{check.trigger === 'schedule' ? 'По расписанию' : 'Вручную'}</b> · {statusText} · начата {dateTime(check.startedAt)}{check.finishedAt && `, закончена ${dateTime(check.finishedAt)}`}
+      <small>проверено актов {check.checked} · изменились {check.changed} · не скачались {check.failed}</small>
+    </p>
+    {(report.amendments?.length ?? 0) > 0 && <div className="dbase-alert">
+      <b>Изменяющие решения новее сводной редакции ({report.amendments!.length}).</b> Сводный текст на adilet ещё не обновлён — проверьте вручную, вошло ли изменение.
+      <ul>{report.amendments!.map((item) => <li key={item.amendingCode + item.actId}>
+        <a href={`https://adilet.zan.kz/rus/docs/${item.amendingCode}`} target="_blank" rel="noreferrer">{item.amendingTitle}</a> — изменяет {item.registryId} ({item.actCode}), сводная редакция от {day(item.actRevision)}
+        {' '}<button type="button" className="secondary" onClick={() => void resolve(item)}>Учтено</button>
+      </li>)}</ul>
+    </div>}
+    {(report.expiring?.length ?? 0) > 0 && <div className="dbase-alert">
+      <b>Временные меры с расчётным сроком ({report.expiring!.length}).</b> Приказ о продлении — новый акт: найдите его и добавьте в реестр.
+      <ul>{report.expiring!.map((item) => <li key={item.code}>{item.registryId} ({item.code}): {item.error}</li>)}</ul>
+    </div>}
+    {(report.apiProblems?.length ?? 0) > 0 && <div className="dbase-alert">
+      <b>API adilet не ответил или сменил формат ({report.apiProblems!.length})</b> — тексты взяты с zakon.uchet.kz.
+      <ul>{report.apiProblems!.slice(0, 10).map((item) => <li key={item.code}>{item.registryId} ({item.code}): {item.error}</li>)}</ul>
+    </div>}
+    {(report.failed?.length ?? 0) > 0 && <details className="dbase-help"><summary>Не скачались ({report.failed!.length})</summary>
+      <ul>{report.failed!.map((item, index) => <li key={index}>{item.registryId} ({item.code}): {item.error}</li>)}</ul>
+    </details>}
+  </>
+}
+
+function SuggestionRow({ group, onDone, onError }: { group: SuggestionGroup; onDone: () => void; onError: (message: string) => void }) {
+  const candidates = group.suggestedCodes ?? []
+  const [code, setCode] = useState(candidates[0] ?? '')
+  const [busy, setBusy] = useState(false)
+  async function apply(reject: boolean) {
+    setBusy(true)
+    try { await legalActsApi.applySuggestion(group.codePrefix, code, reject); onDone() } catch (reason) { onError(errorMessage(reason)) } finally { setBusy(false) }
+  }
+  return <tr className="dbase-static">
+    <td className="c-code" title={group.quote}><code>{spaced(group.codePrefix)}</code></td>
+    <td>
+      <input list={`codes-${group.codePrefix}`} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} aria-label="Новый код" size={12} />
+      <datalist id={`codes-${group.codePrefix}`}>{candidates.map((item) => <option key={item} value={item}>{spaced(item)}</option>)}</datalist>
+      <button type="button" disabled={busy || code.length < 2} onClick={() => void apply(false)}>Применить</button>
+      {candidates.length > 0 && <button type="button" className="secondary" disabled={busy} onClick={() => void apply(true)}>Отклонить</button>}
+    </td>
+    <td><small>{group.suggestionSource || 'кандидатов нет — укажите код вручную'}</small>{candidates.length > 1 && <small> · вариантов {candidates.length}: {candidates.map(spaced).join(', ')}</small>}</td>
+    <td className="c-measures">{group.items}</td>
+    <td><small>{group.acts}</small></td>
+  </tr>
+}
+
+function RevisionPanel({ id, onClose, onDecided }: { id: number; onClose: () => void; onDecided: () => void }) {
+  const [revision, setRevision] = useState<RevisionDetail | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let active = true
+    legalActsApi.revision(id).then((value) => { if (active) setRevision(value) }).catch((reason) => { if (active) setError(errorMessage(reason)) })
+    return () => { active = false }
+  }, [id])
+  async function decide(approve: boolean) {
+    setBusy(true); setError('')
+    try { await (approve ? legalActsApi.approve(id) : legalActsApi.reject(id)); onDecided() } catch (reason) { setError(errorMessage(reason)) } finally { setBusy(false) }
+  }
+  const diff = revision?.diff
+  const counts = diff?.counts
+  return <Drawer className="dbase-entry" title={`Редакция №${id}`} subtitle={revision ? `от ${day(revision.revisionDate)}` : ''} onClose={onClose}>
+    {error && <p className="banner error" role="alert">{error}</p>}
+    {!revision && !error && <p className="dbase-empty">Загрузка…</p>}
+    {revision && <>
+      {revision.attention && <p className="dbase-alert"><b>Проверьте внимательно:</b> {revision.attention}</p>}
+      <p className="dbase-product"><a href={revision.sourceUrl} target="_blank" rel="noreferrer">Текст редакции ↗</a>
+        <small>{revision.source === 'zakon' ? `с zakon.uchet.kz (API adilet: ${revision.apiProblem})` : 'API adilet'}{counts && ` · строк было ${counts.OldRows}, стало ${counts.NewRows}`}</small></p>
+      {counts && <p className="dbase-muted">Строк перечня: добавлено {counts.Added}, удалено {counts.Removed}, изменено {counts.Changed}. Абзацев текста: новых {counts.AddedLines}, исчезло {counts.RemovedLines}.</p>}
+      <DiffTable title="Добавленные строки" rows={diff?.addedRows} />
+      <DiffTable title="Удалённые строки" rows={diff?.removedRows} />
+      <DiffTable title="Изменённые строки" rows={diff?.changedRows} withBefore />
+      {(diff?.addedLines?.length ?? 0) + (diff?.removedLines?.length ?? 0) > 0 && <details className="dbase-help"><summary>Изменения текста</summary>
+        {diff?.addedLines?.map((line, index) => <p key={`a${index}`} className="dbase-line-added">+ {line}</p>)}
+        {diff?.removedLines?.map((line, index) => <p key={`r${index}`} className="dbase-line-removed">− {line}</p>)}
+      </details>}
+      {revision.status === 'pending' && <div className="dbase-decide">
+        <button type="button" disabled={busy} onClick={() => void decide(true)}>Одобрить — сделать действующей</button>
+        <button type="button" className="secondary" disabled={busy} onClick={() => void decide(false)}>Отклонить</button>
+      </div>}
+    </>}
+  </Drawer>
+}
+
+function DiffTable({ title, rows, withBefore = false }: { title: string; rows?: DiffRow[]; withBefore?: boolean }) {
+  if (!rows || rows.length === 0) return null
+  return <section className="dbase-block">
+    <h3>{title} ({rows.length})</h3>
+    <table className="sheet dir-table dbase-table dbase-diff">
+      <thead><tr><th className="c-code">Код</th><th>Позиция</th><th>Документ</th>{withBefore && <th>Было</th>}</tr></thead>
+      <tbody>{rows.map((row, index) => <tr key={index} className="dbase-static">
+        <td className="c-code"><code>{spaced(row.code)}</code></td>
+        <td>{row.text}<small>{row.section}{row.validFrom && ` · с ${row.validFrom}`}</small></td>
+        <td>{row.requiredDoc}</td>
+        {withBefore && <td><small>{row.before}</small></td>}
+      </tr>)}</tbody>
+    </table>
+  </section>
+}

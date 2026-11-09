@@ -140,13 +140,19 @@ type TNVEDAgentService struct {
 	visionModel *AgentModelClient
 	// documentsModel — модель под-агентов «Документов для ввоза» (другой уровень размышлений); nil — model.
 	documentsModel *AgentModelClient
-	decisions      *decisions.CodeDecisionService
-	data           agentData
-	settings       AgentSettings
-	search         webSearcher
-	slots          chan struct{}
-	mu             sync.Mutex
-	cancels        map[int64]context.CancelFunc
+	// documentsSource — откуда «Документы для ввоза» берут меры: "" или tnved — справка tnved.info и общая база,
+	// local — локальная база актов (legalacts).
+	documentsSource string
+	// compareAll, compareSample — в режиме both полный прогон по локальной базе: всегда или для доли запусков.
+	compareAll    bool
+	compareSample float64
+	decisions     *decisions.CodeDecisionService
+	data          agentData
+	settings      AgentSettings
+	search        webSearcher
+	slots         chan struct{}
+	mu            sync.Mutex
+	cancels       map[int64]context.CancelFunc
 	// trademarks — реестр ТРОИС (nil — не подключён): проверка брендов и подписи логотипов.
 	trademarks *trademarks.Service
 	// shadow — модель теневого подбора (shadow.go); nil — тени нет. shadowSlots — её параллельность, отдельно от slots.
@@ -160,6 +166,22 @@ func (s *TNVEDAgentService) SetTrademarks(registry *trademarks.Service) { s.trad
 
 // SetDocumentsModel — модель под-агентов «Документов для ввоза» (TNVED_AI_DOCUMENTS_EFFORT).
 func (s *TNVEDAgentService) SetDocumentsModel(model *AgentModelClient) { s.documentsModel = model }
+
+// SetDocumentsSource — TNVED_DOCUMENTS_SOURCE: local — меры из локальной базы актов, иначе справка tnved.info.
+func (s *TNVEDAgentService) SetDocumentsSource(source string) { s.documentsSource = source }
+
+// SetDocumentsCompare — TNVED_DOCUMENTS_COMPARE_FULL и TNVED_DOCUMENTS_COMPARE_FULL_SAMPLE.
+func (s *TNVEDAgentService) SetDocumentsCompare(all bool, sample float64) {
+	s.compareAll, s.compareSample = all, sample
+}
+
+// documentsModelOrDefault — модель под-агентов «Документов для ввоза».
+func (s *TNVEDAgentService) documentsModelOrDefault() *AgentModelClient {
+	if s.documentsModel != nil {
+		return s.documentsModel
+	}
+	return s.model
+}
 
 // NewTNVEDAgentService — visionModel nil: всё на одной модели model, как раньше.
 func NewTNVEDAgentService(r *repository.Repository, model, visionModel *AgentModelClient, decisions *decisions.CodeDecisionService, settings AgentSettings) *TNVEDAgentService {

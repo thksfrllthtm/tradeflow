@@ -5,11 +5,12 @@ import { documentsShortText, documentsText } from './answerCopy'
 import { CopyAnswer } from './CopyAnswer'
 import './documents.css'
 
-const appliesLabels: Record<AgentDocument['applies'], string> = { yes: 'нужно', maybe: 'возможно', no: 'не относится' }
+// market — регламент без таможенного перечня: нужно для обращения на рынке, при оформлении не подтверждается.
+const appliesLabels: Record<AgentDocument['applies'], string> = { yes: 'нужно', maybe: 'возможно', no: 'не относится', market: 'для рынка' }
 // Условный выпуск — не документ, а возможность: «есть» или «нет».
-const conditionalLabels: Record<AgentDocument['applies'], string> = { yes: 'есть', maybe: 'возможно', no: 'нет' }
+const conditionalLabels: Record<AgentDocument['applies'], string> = { yes: 'есть', maybe: 'возможно', no: 'нет', market: 'нет' }
 // Тон бейджа (.badge): «нужно» — зелёный, «возможно» — жёлтый, «не относится» — серый.
-const appliesBadge: Record<AgentDocument['applies'], string> = { yes: 'badge ok', maybe: 'badge warn', no: 'badge' }
+const appliesBadge: Record<AgentDocument['applies'], string> = { yes: 'badge ok', maybe: 'badge warn', no: 'badge', market: 'badge' }
 // Вид документа коротко, как говорят в компании; other — без метки (мера названа в measure).
 export const documentKindLabels: Record<DocumentKind, string> = { cc: 'СС', dc: 'ДС', sgr: 'СГР', conditional: 'Условный выпуск', other: '' }
 
@@ -50,6 +51,7 @@ export function documentNotes(notes: string | undefined) {
 export function DocumentsAnswer({ result }: { result: AgentResult }) {
   const documents = result.documents ?? []
   const shown = [...documents.filter((item) => item.applies === 'yes'), ...documents.filter((item) => item.applies === 'maybe')]
+  const market = documents.filter((item) => item.applies === 'market')
   const rejected = documents.filter((item) => item.applies === 'no')
   const notes = documentNotes(result.notes)
   return <section className="dl" data-documents={result.documentsCode}>
@@ -61,6 +63,10 @@ export function DocumentsAnswer({ result }: { result: AgentResult }) {
     {shown.length > 0 && <>
       <p className="dl-title">Документы и меры</p>
       <ul className="dl-list">{shown.map((item, index) => <DocumentRow key={index} item={item} open />)}</ul>
+    </>}
+    {market.length > 0 && <>
+      <p className="dl-title">Для обращения на рынке — при таможенном оформлении не подтверждается</p>
+      <ul className="dl-list">{market.map((item, index) => <DocumentRow key={index} item={item} open />)}</ul>
     </>}
     {documents.length === 0 && <p className="dl-empty">Мер для ввоза агент не нашёл — проверьте справку по ссылке в ходе поиска.</p>}
     {rejected.length > 0 && <details className="dl-more">
@@ -91,7 +97,7 @@ export function documentBadge(item: Pick<AgentDocument, 'kind' | 'measure' | 'ut
 }
 
 // Подпись к пояснению меры: у «нужно» — почему, у «возможно» — что уточнить.
-const requirementLabels: Record<AgentDocument['applies'], string> = { yes: 'Почему', maybe: 'Что уточнить', no: 'Почему нет' }
+const requirementLabels: Record<AgentDocument['applies'], string> = { yes: 'Почему', maybe: 'Что уточнить', no: 'Почему нет', market: 'Почему' }
 
 // Мера «нужно» или «возможно» (open) раскрыта: сразу видны почему и подсказка по наименованию, цитата-основание
 // — по клику. Неподходящая — свёрнута до заголовка и акта; по нажатию — пояснение и цитата.

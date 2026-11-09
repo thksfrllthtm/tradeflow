@@ -132,6 +132,10 @@ func (s *TNVEDAgentService) executeShadowDocuments(ctx context.Context, session 
 			save(shadowChanges(state))
 		},
 	}
+	// Тот же источник мер, что у основной модели: иначе второе мнение сравнивает разные базы.
+	if s.documentsSource == "local" {
+		run.local = s.localDocuments
+	}
 	outcome := run.execute(ctx)
 	state.transcript = append(state.transcript, map[string]any{"role": "assistant", "content": documentsReply(session.DocumentsCode, outcome)})
 	return state.finish(ctx, outcome, "Теневая проверка документов заняла слишком много времени и остановлена.")

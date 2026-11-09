@@ -16,10 +16,31 @@ export type DocumentsBaseEntry = {
   acts: CachedPage[]
 }
 
+// Сравнение источников «Документов для ввоза» (TNVED_DOCUMENTS_SOURCE=both): справка tnved.info против
+// локальной базы актов. Дешёвое — какие акты нашёл каждый источник; полное (fullRun) — меры обоих ответов.
+export type ComparisonSummary = { total: number; full: number; fullMatched: number; needsTnvedOnly: number; needsLocalOnly: number; maybeDiff: number; knownDiff: number; actsTnvedOnly: number; actsLocalOnly: number }
+// Готовность к переезду на локальную базу: ≥100 полных сравнений и 0 подтверждённых ошибок локальной базы.
+export type MigrationReadiness = { fullComparisons: number; needsTnvedOnly: number; reviewed: number; localWrong: number; tnvedWrong: number }
+export type ReviewVerdict = 'local_wrong' | 'tnved_wrong'
+export type ComparisonAct = { key: string; tnvedTitle?: string; localTitle?: string; tnvedPositions: number; localPositions: number; side: 'both' | 'tnved' | 'local' }
+export type MeasureDifference = {
+  key: string; kind: string; type: 'same' | 'needs_tnved_only' | 'needs_local_only' | 'maybe' | 'known'
+  tnvedMeasure?: string; tnvedApplies?: string; tnvedBasis?: string; localMeasure?: string; localApplies?: string; localBasis?: string
+}
+export type Comparison = {
+  id: number; code: string; sessionId: number | null; fullRun: boolean; matched: number; needsTnvedOnly: number; needsLocalOnly: number; maybeDiff: number; knownDiff: number
+  actsTnvedOnly: number; actsLocalOnly: number; localCostUsd: string; error: string; createdAt: string; acts: ComparisonAct[] | null; differences?: MeasureDifference[] | null
+  reviews?: Record<string, ReviewVerdict>
+}
+
 const query = (q: string) => q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''
 
 export const documentsBaseApi = {
   list: (q: string) => request<{ summary: DocumentsBaseSummary; items: DocumentsBaseItem[] }>(`/api/tnved-agent/documents-base${query(q)}`),
   code: (code: string) => request<DocumentsBaseEntry>(`/api/tnved-agent/documents-base/codes/${code}`),
+  comparisons: () => request<{ summary: ComparisonSummary; readiness: MigrationReadiness; items: Comparison[] }>('/api/tnved-agent/documents-base/comparison'),
+  review: (id: number, key: string, verdict: ReviewVerdict) =>
+    request<void>(`/api/tnved-agent/documents-base/comparison/${id}/review`, { method: 'POST', body: JSON.stringify({ key, verdict }) }),
+  comparison: (id: number) => request<Comparison>(`/api/tnved-agent/documents-base/comparison/${id}`),
   sources: (q: string) => request<{ items: CachedPage[] }>(`/api/tnved-agent/documents-base/sources${query(q)}`),
 }

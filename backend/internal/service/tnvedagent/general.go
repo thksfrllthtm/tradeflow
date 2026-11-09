@@ -33,6 +33,7 @@ type actMatch struct {
 	document string // документ об оценке соответствия
 	note     string // примечание после документа
 	partial  bool   // позиция «из …»: только названная часть
+	quote    string // дословная строка акта (позиции локальной базы)
 }
 
 var (
@@ -338,8 +339,12 @@ func missingActDocument(match actMatch) AgentDocument {
 func actMatchRows(matches []actMatch) []map[string]any {
 	positions := make([]map[string]any, 0, len(matches))
 	for _, match := range matches {
-		positions = append(positions, map[string]any{"act": match.act.Text, "url": match.act.URL, "kind": match.kind, "item": match.heading,
-			"product": match.product, "codes": match.codes, "document": match.document, "note": match.note, "partial": match.partial})
+		row := map[string]any{"act": match.act.Text, "url": match.act.URL, "kind": match.kind, "item": match.heading,
+			"product": match.product, "codes": match.codes, "document": match.document, "note": match.note, "partial": match.partial}
+		if match.quote != "" {
+			row["quote"] = match.quote
+		}
+		positions = append(positions, row)
 	}
 	return positions
 }

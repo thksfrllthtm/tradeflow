@@ -91,7 +91,7 @@ export type BrandCheck = { brands: string[]; pictures: string[]; hits: Trademark
 // kind — вид документа: cc — сертификат соответствия, dc — декларация соответствия, sgr — СГР, conditional — условный выпуск.
 export type DocumentKind = 'cc' | 'dc' | 'sgr' | 'conditional' | 'other'
 // utilFee — у меры утильсбора: «за товар», «за упаковку» или «за товар и упаковку» (по перечню № 689).
-export type AgentDocument = { kind?: DocumentKind; utilFee?: string; measure: string; act: string; url: string; requirement: string; applies: 'yes' | 'maybe' | 'no'; basis?: string; basisSource?: string; nameHint?: string }
+export type AgentDocument = { kind?: DocumentKind; utilFee?: string; measure: string; act: string; url: string; requirement: string; applies: 'yes' | 'maybe' | 'no' | 'market'; basis?: string; basisSource?: string; nameHint?: string }
 
 // Последний сохранённый ответ «Документы для ввоза» по коду: product — для какого товара он был получен.
 export type SavedDocuments = AgentResult & { product: string; savedAt: string }

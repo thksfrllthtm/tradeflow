@@ -47,3 +47,21 @@
 .dbase-help pre { max-height: 420px; margin: 8px 0 0; padding: 8px 12px; overflow: auto; border: 1px solid var(--tf-border-inner); border-radius: var(--tf-radius); background: var(--tf-bg); font-size: var(--fs-xs); line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
 
 @media (max-width: 900px) { .dbase-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.dbase-compare-summary { margin-bottom: 12px; }
+.dbase-diff td { vertical-align: top; }
+.dbase-quote { margin: 6px 0 0; padding-left: 8px; border-left: 2px solid var(--line, #d0d5dd); color: var(--muted, #667085); font-size: 12px; }
+
+.dbase-updates { padding: 12px; }
+.dbase-check-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dbase-decide { display: flex; gap: 8px; margin-top: 16px; }
+.dbase-line-added { color: var(--ok, #067647); margin: 2px 0; font-size: 12px; }
+.dbase-line-removed { color: var(--danger, #b42318); margin: 2px 0; font-size: 12px; }
+
+.dbase-alert { margin: 8px 0; padding: 10px 12px; border: 1px solid #fedf89; background: #fffaeb; border-radius: 8px; font-size: 13px; }
+.dbase-alert ul { margin: 6px 0 0; padding-left: 18px; }
+.dbase-alert li { margin: 4px 0; }
+
+.dbase-readiness { margin: 12px 0; }
+.dbase-review { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.dbase-review button { font-size: 12px; padding: 4px 8px; }

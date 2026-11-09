@@ -14,10 +14,7 @@ import (
 // runDocuments — «Документы для ввоза» под-агентами по актам (documents.go); расход и шаги — в сессию
 // по мере работы, переписка под-агентов — нет.
 func (s *TNVEDAgentService) runDocuments(ctx, store context.Context, session repository.TNVEDAgentSession, transcript []map[string]any, usage *sessionUsage, steps *int, emit func(kind string, content any)) agentOutcome {
-	model := s.model
-	if s.documentsModel != nil {
-		model = s.documentsModel
-	}
+	model := s.documentsModelOrDefault()
 	run := &documentsRun{
 		model: model, data: s.data, search: s.search, code: session.DocumentsCode,
 		product: sessionProduct(session), photo: photoNoteText(transcript), emit: emit,
@@ -29,6 +26,9 @@ func (s *TNVEDAgentService) runDocuments(ctx, store context.Context, session rep
 			changes["steps"] = *steps
 			_ = s.repository.UpdateAgentSession(store, session.ID, changes)
 		},
+	}
+	if s.documentsSource == "local" {
+		run.local = s.localDocuments
 	}
 	return run.execute(ctx)
 }
@@ -54,13 +54,14 @@ func sessionProduct(session repository.TNVEDAgentSession) string {
 
 // saveCodeDocuments — ответ «Документы для ввоза» в базу по коду: что за товар (из подбора или
 // наименования строки), резюме и меры с видом документа.
-func (s *TNVEDAgentService) saveCodeDocuments(ctx context.Context, session repository.TNVEDAgentSession, result *AgentResult) {
+func (s *TNVEDAgentService) saveCodeDocuments(ctx context.Context, session repository.TNVEDAgentSession, result *AgentResult) int64 {
 	documents, _ := json.Marshal(result.Documents)
 	sessionID, userID := session.ID, session.UserID
-	_ = s.repository.SaveCodeDocuments(ctx, repository.CodeDocuments{
+	id, _ := s.repository.SaveCodeDocuments(ctx, repository.CodeDocuments{
 		Code: result.DocumentsCode, Product: service.TruncateRunes(strings.TrimSpace(sessionProduct(session)), 600), Description: result.Description,
 		Documents: repository.JSON(documents), SessionID: &sessionID, UserID: &userID, CreatedAt: time.Now().UTC(),
 	})
+	return id
 }
 
 // SavedDocuments — последний сохранённый ответ «Документы для ввоза» по коду (для карточек, где агент

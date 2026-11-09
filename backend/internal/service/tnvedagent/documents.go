@@ -131,9 +131,17 @@ func splitHelpActs(text string) []helpAct {
 // documentsTask — задание под-агенту: акт справки с мерами или перечень общей базы, где встретился код.
 type documentsTask struct {
 	label, title, url, body string
-	// positions — позиции перечня этого акта с кодом (нашла программа); general — акта в справке нет.
+	// positions — позиции перечня этого акта с кодом (нашла программа); general — акта в справке нет; local —
+	// акт и позиции из локальной базы актов (TNVED_DOCUMENTS_SOURCE=local), справка не открывалась.
 	positions []actMatch
 	general   bool
+	local     bool
+	// weak — все позиции акта «из …», группа, глубже кода или код прошлой редакции: по такому акту не больше
+	// «возможно»; warningOnly — коды перечня рекомендательные (Контрольный список специфических товаров):
+	// только предупреждение.
+	weak, warningOnly bool
+	// market — регламент без таможенного перечня: мера «для обращения на рынке», на таможне не подтверждается.
+	market bool
 }
 
 // documentsTaskLabel — короткая подпись акта для шагов чата: техрегламент, номер решения или начало названия.
@@ -194,14 +202,23 @@ func documentsTasks(acts []helpAct, matches []actMatch) []documentsTask {
 		}
 		tasks[index[match.act.URL]].positions = append(tasks[index[match.act.URL]].positions, match)
 	}
+	return mergeTail(tasks)
+}
+
+// mergeTail — заданий больше documentsMaxActs: хвост — одно задание.
+func mergeTail(tasks []documentsTask) []documentsTask {
 	if len(tasks) > documentsMaxActs {
-		merged := documentsTask{label: "Остальные акты", title: "Остальные акты справки и перечни"}
+		merged := documentsTask{label: "Остальные акты", title: "Остальные акты справки и перечни", local: tasks[len(tasks)-1].local}
 		var parts []string
 		for _, task := range tasks[documentsMaxActs-1:] {
 			parts = append(parts, task.title+urlSuffix(task.url)+"\n"+task.body)
 			merged.positions = append(merged.positions, task.positions...)
 		}
 		merged.body = strings.Join(parts, "\n\n")
+		merged.weak = merged.local
+		for _, position := range merged.positions {
+			merged.weak = merged.weak && position.partial
+		}
 		tasks = append(tasks[:documentsMaxActs-1], merged)
 	}
 	return tasks
@@ -230,7 +247,9 @@ type documentsRun struct {
 	// становятся «возможно» с её доводом; secondOpinionName — как её назвать в заметках.
 	secondOpinion     func(ctx context.Context, main *AgentResult) *AgentResult
 	secondOpinionName string
-	mu                sync.Mutex
+	// local — задания из локальной базы актов вместо справки tnved.info и общей базы (nil — справка).
+	local func(ctx context.Context, code, description string) ([]localAct, error)
+	mu    sync.Mutex
 }
 
 type documentsTaskResult struct {
@@ -250,15 +269,39 @@ func (d *documentsRun) execute(ctx context.Context) agentOutcome {
 	if items, err := d.data.LookupCodes(ctx, []string{d.code}); err == nil && len(items) > 0 {
 		d.codeName = treeName(items[0].Name)
 	}
-	page, event, helpErr := toolbox.goodsHelp(ctx, d.code)
-	d.emit("tool", event)
-	var acts []helpAct
-	if helpErr == nil {
-		acts = splitHelpActs(page.Text)
+	var tasks []documentsTask
+	var matches []actMatch
+	var unread []string
+	var total int
+	var helpErr error
+	if d.local != nil {
+		// Локальная база: акты с позициями кода и тексты их действующих редакций — тексты сразу в toolbox,
+		// поэтому readAct и search_in_document читают их из базы, а не из сети.
+		local, err := d.local(ctx, d.code, strings.TrimSpace(d.product+" "+d.photo))
+		if err != nil {
+			return agentOutcome{err: err}
+		}
+		for _, act := range local {
+			toolbox.docs[act.task.url] = act.page
+			toolbox.links[act.task.url] = true
+			tasks = append(tasks, act.task)
+			matches = append(matches, act.task.positions...)
+		}
+		total = len(local)
+		d.emit("tool", agentToolEvent{Tool: "local", Label: "Локальная база актов", Detail: fmt.Sprintf("позиций с кодом %d в %d актах", len(matches), total)})
+		tasks = mergeTail(tasks)
+	} else {
+		page, event, err := toolbox.goodsHelp(ctx, d.code)
+		helpErr = err
+		d.emit("tool", event)
+		var acts []helpAct
+		if helpErr == nil {
+			acts = splitHelpActs(page.Text)
+		}
+		matches, unread, total = toolbox.generalMatches(ctx, d.code)
+		d.emit("tool", agentToolEvent{Tool: "general", Label: "Перечни общей базы", Detail: fmt.Sprintf("позиций с кодом %d в %d перечнях", len(matches), total)})
+		tasks = documentsTasks(acts, matches)
 	}
-	matches, unread, total := toolbox.generalMatches(ctx, d.code)
-	d.emit("tool", agentToolEvent{Tool: "general", Label: "Перечни общей базы", Detail: fmt.Sprintf("позиций с кодом %d в %d перечнях", len(matches), total)})
-	tasks := documentsTasks(acts, matches)
 	results := make([]documentsTaskResult, len(tasks))
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, documentsParallel)
@@ -304,6 +347,9 @@ func (d *documentsRun) execute(ctx context.Context) agentOutcome {
 		}
 		return agentOutcome{err: firstErr}
 	}
+	for index := range results {
+		capLocal(results[index].task, results[index].result)
+	}
 	result := mergeDocuments(d.code, results, matches, rules.Text, helpErr, unread, total)
 	if d.secondOpinion != nil {
 		if other := d.secondOpinion(ctx, result); other != nil {
@@ -311,7 +357,7 @@ func (d *documentsRun) execute(ctx context.Context) agentOutcome {
 		}
 	}
 	d.emit("result", result)
-	return agentOutcome{status: "done", result: result, partial: failed > 0}
+	return agentOutcome{status: "done", result: result, partial: failed > 0, documentsTasks: tasks}
 }
 
 // runTask — под-агент по одному акту: своя toolbox (засеяна справкой и перечнями — цитаты из них проходят

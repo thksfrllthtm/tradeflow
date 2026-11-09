@@ -16,6 +16,7 @@ import (
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/directory"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/employees"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/goods"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/legalacts"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/riskindicators"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/tnvedagent"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/trademarks"
@@ -42,6 +43,7 @@ type Server struct {
 	decisions         *decisions.CodeDecisionService
 	agent             *tnvedagent.TNVEDAgentService
 	translator        *translator.Service
+	legalActs         *legalacts.Updater
 	actions           *repository.Repository
 	authMu            sync.Mutex
 	authRates         map[string]authRate
@@ -69,6 +71,7 @@ func NewServer(database *repository.Repository, cfg config.Config) *Server {
 		translator: translator.NewService(database, translator.NewClient(cfg.TranslatorAIAPIKey, cfg.TranslatorAIBaseURL, cfg.TranslatorAIModel)),
 		agent:      newAgentService(database, decisions, cfg),
 		actions:    database,
+		legalActs:  legalacts.NewUpdater(database),
 	}
 	server.agent.SetTrademarks(server.trademarks)
 	return server
@@ -97,6 +100,8 @@ func newAgentService(database *repository.Repository, decisions *decisions.CodeD
 	if cfg.TNVEDAIDocumentsEffort != "" {
 		agent.SetDocumentsModel(model.WithEffort(cfg.TNVEDAIDocumentsEffort))
 	}
+	agent.SetDocumentsSource(cfg.TNVEDDocumentsSource)
+	agent.SetDocumentsCompare(cfg.TNVEDDocumentsCompareFull, cfg.TNVEDDocumentsCompareSample)
 	if cfg.TNVEDAIShadowModel != "" {
 		agent.SetShadow(tnvedagent.NewAgentModelClient(tnvedagent.AgentModelConfig{
 			Provider: cfg.TNVEDAIShadowProvider, APIKey: cfg.TNVEDAIShadowAPIKey, BaseURL: cfg.TNVEDAIShadowBaseURL, Model: cfg.TNVEDAIShadowModel,
@@ -267,6 +272,24 @@ func (s *Server) Router() *gin.Engine {
 	agent.GET("/documents-base", s.requireAdmin, s.documentsBase)
 	agent.GET("/documents-base/codes/:code", s.requireAdmin, s.documentsBaseCode)
 	agent.GET("/documents-base/sources", s.requireAdmin, s.documentsSources)
+	agent.GET("/documents-base/comparison", s.requireAdmin, s.documentsComparisons)
+	agent.GET("/documents-base/comparison/:id", s.requireAdmin, s.documentsComparison)
+	agent.POST("/documents-base/comparison/:id/review", s.requireAdmin, s.reviewComparisonDifference)
+
+	// Локальная база актов: проверка обновлений, редакции на одобрение, предложенные коды (только администратор);
+	// проверка по расписанию — по токену, без сессии.
+	router.POST("/api/legal-acts/check/scheduled", s.scheduledLegalActsCheck)
+	legalActs := router.Group("/api/legal-acts")
+	legalActs.Use(s.requireUser, s.requireAdmin)
+	legalActs.POST("/check", s.startLegalActsCheck)
+	legalActs.GET("/checks", s.legalActsChecks)
+	legalActs.GET("/revisions", s.legalActRevisions)
+	legalActs.GET("/revisions/:id", s.legalActRevision)
+	legalActs.POST("/revisions/:id/approve", s.approveLegalActRevision)
+	legalActs.POST("/revisions/:id/reject", s.rejectLegalActRevision)
+	legalActs.GET("/suggestions", s.legalActSuggestions)
+	legalActs.POST("/suggestions", s.applyLegalActSuggestion)
+	legalActs.POST("/amendments/resolve", s.resolveLegalActAmendment)
 	agent.GET("/sessions", s.requireNotTranslator, s.listAgentSessions)
 	agent.POST("/sessions", s.requireNotTranslator, s.startAgentSession)
 	agent.GET("/sessions/:id", s.getAgentSession)

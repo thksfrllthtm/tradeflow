@@ -54,6 +54,16 @@ type Config struct {
 	// TNVEDAIDocumentsEffort — уровень размышлений под-агентов «Документов для ввоза» (TNVED_AI_DOCUMENTS_EFFORT);
 	// пусто — high: в документах точность важнее скорости, и снижение TNVED_AI_EFFORT для подбора кода их не задевает.
 	TNVEDAIDocumentsEffort string
+	// TNVEDDocumentsSource — откуда «Документы для ввоза» берут меры (TNVED_DOCUMENTS_SOURCE): tnved — справка
+	// tnved.info и общая база (по умолчанию), local — локальная база актов (legalacts), both — сравнение (этап 4).
+	TNVEDDocumentsSource string
+	// TNVEDDocumentsCompareFull, TNVEDDocumentsCompareSample — в режиме both полный прогон по локальной базе
+	// (второй набор под-агентов, ×2 стоимость): всегда или для доли запусков 0–1 (0.2 — каждый пятый).
+	TNVEDDocumentsCompareFull   bool
+	TNVEDDocumentsCompareSample float64
+	// LegalActsCheckToken — токен внешнего вызова недельной проверки актов (LEGAL_ACTS_CHECK_TOKEN, заголовок
+	// X-Check-Token): Render Cron Job или внешний cron; пусто — проверка только кнопкой администратора.
+	LegalActsCheckToken string
 	// Теневой подбор (TNVED_AI_SHADOW_*): вторая модель подбирает код параллельно с основной, сотрудник её не
 	// видит, итоги сравнивает администратор в журнале агента. Без TNVED_AI_SHADOW_MODEL тени нет. Provider —
 	// anthropic (Claude, ключ по умолчанию ANTHROPIC_API_KEY) или openai (OpenAI-совместимый адрес BaseURL).
@@ -95,6 +105,15 @@ func Load() (Config, error) {
 	allowRegistration, err := boolEnv("ALLOW_REGISTRATION", true)
 	if err != nil {
 		return Config{}, err
+	}
+
+	compareFull, err := boolEnv("TNVED_DOCUMENTS_COMPARE_FULL", false)
+	if err != nil {
+		return Config{}, err
+	}
+	compareSample, err := strconv.ParseFloat(stringEnv("TNVED_DOCUMENTS_COMPARE_FULL_SAMPLE", "0"), 64)
+	if err != nil || compareSample < 0 || compareSample > 1 {
+		return Config{}, fmt.Errorf("TNVED_DOCUMENTS_COMPARE_FULL_SAMPLE must be a number from 0 to 1")
 	}
 
 	ceramicsVision, err := boolEnv("CERAMICS_AI_VISION", true)
@@ -147,51 +166,55 @@ func Load() (Config, error) {
 	return Config{
 		DatabaseURL: databaseURL,
 		// PORT задают хостинги вроде Render; BACKEND_PORT — docker-compose.
-		Port:                     stringEnv("BACKEND_PORT", stringEnv("PORT", "8080")),
-		SessionCookieName:        stringEnv("SESSION_COOKIE_NAME", "import_calculator_session"),
-		SessionTTL:               time.Duration(ttlHours) * time.Hour,
-		CookieSecure:             cookieSecure,
-		DeepSeekAPIKey:           strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")),
-		DeepSeekModel:            stringEnv("DEEPSEEK_MODEL", "deepseek-flash"),
-		CeramicsAIAPIKey:         stringEnv("CERAMICS_AI_API_KEY", strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY"))),
-		CeramicsAIBaseURL:        stringEnv("CERAMICS_AI_BASE_URL", "https://api.deepseek.com"),
-		CeramicsAIModel:          stringEnv("CERAMICS_AI_MODEL", stringEnv("DEEPSEEK_MODEL", "deepseek-flash")),
-		CeramicsAIVision:         ceramicsVision,
-		TNVEDAIProvider:          tnvedProvider,
-		TNVEDAIAPIKey:            tnvedAPIKey,
-		TNVEDAIBaseURL:           tnvedBaseURL,
-		TNVEDAIModel:             stringEnv("TNVED_AI_MODEL", "deepseek-flash"),
-		TranslatorAIAPIKey:       stringEnv("TRANSLATOR_AI_API_KEY", strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY"))),
-		TranslatorAIBaseURL:      stringEnv("TRANSLATOR_AI_BASE_URL", "https://api.deepseek.com"),
-		TranslatorAIModel:        stringEnv("TRANSLATOR_AI_MODEL", stringEnv("DEEPSEEK_MODEL", "deepseek-flash")),
-		TavilyAPIKey:             strings.TrimSpace(os.Getenv("TAVILY_API_KEY")),
-		TNVEDAIEffort:            strings.ToLower(strings.TrimSpace(os.Getenv("TNVED_AI_EFFORT"))),
-		TNVEDAIDocumentsEffort:   strings.ToLower(stringEnv("TNVED_AI_DOCUMENTS_EFFORT", "high")),
-		TNVEDAIVision:            tnvedVision,
-		TNVEDAIDailyLimit:        tnvedDailyLimit,
-		TNVEDAINamingRule:        strings.TrimSpace(os.Getenv("TNVED_AI_NAMING_RULE")),
-		TNVEDAIPriceInput:        prices["TNVED_AI_PRICE_INPUT"],
-		TNVEDAIPriceCached:       prices["TNVED_AI_PRICE_CACHED"],
-		TNVEDAIPriceOutput:       prices["TNVED_AI_PRICE_OUTPUT"],
-		TNVEDAIVisionModel:       strings.TrimSpace(os.Getenv("TNVED_AI_VISION_MODEL")),
-		TNVEDAIVisionAPIKey:      stringEnv("TNVED_AI_VISION_API_KEY", tnvedAPIKey),
-		TNVEDAIVisionBaseURL:     stringEnv("TNVED_AI_VISION_BASE_URL", tnvedBaseURL),
-		TNVEDAIVisionPriceInput:  prices["TNVED_AI_VISION_PRICE_INPUT"],
-		TNVEDAIVisionPriceCached: prices["TNVED_AI_VISION_PRICE_CACHED"],
-		TNVEDAIVisionPriceOutput: prices["TNVED_AI_VISION_PRICE_OUTPUT"],
-		TNVEDAIEmbedModel:        strings.TrimSpace(os.Getenv("TNVED_AI_EMBED_MODEL")),
-		TNVEDAIShadowProvider:    shadowProvider,
-		TNVEDAIShadowModel:       strings.TrimSpace(os.Getenv("TNVED_AI_SHADOW_MODEL")),
-		TNVEDAIShadowAPIKey:      stringEnv("TNVED_AI_SHADOW_API_KEY", providerAPIKey(shadowProvider)),
-		TNVEDAIShadowBaseURL:     strings.TrimSpace(os.Getenv("TNVED_AI_SHADOW_BASE_URL")),
-		TNVEDAIShadowEffort:      strings.ToLower(stringEnv("TNVED_AI_SHADOW_EFFORT", "high")),
-		TNVEDAIShadowVision:      shadowVision,
-		TNVEDAIShadowPriceInput:  prices["TNVED_AI_SHADOW_PRICE_INPUT"],
-		TNVEDAIShadowPriceCached: prices["TNVED_AI_SHADOW_PRICE_CACHED"],
-		TNVEDAIShadowPriceOutput: prices["TNVED_AI_SHADOW_PRICE_OUTPUT"],
-		TNVEDAIShadowBudgetUSD:   prices["TNVED_AI_SHADOW_BUDGET_USD"],
-		TNVEDAIShadowDailyLimit:  shadowDailyLimit,
-		RegistrationDisabled:     !allowRegistration,
+		Port:                        stringEnv("BACKEND_PORT", stringEnv("PORT", "8080")),
+		SessionCookieName:           stringEnv("SESSION_COOKIE_NAME", "import_calculator_session"),
+		SessionTTL:                  time.Duration(ttlHours) * time.Hour,
+		CookieSecure:                cookieSecure,
+		DeepSeekAPIKey:              strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")),
+		DeepSeekModel:               stringEnv("DEEPSEEK_MODEL", "deepseek-flash"),
+		CeramicsAIAPIKey:            stringEnv("CERAMICS_AI_API_KEY", strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY"))),
+		CeramicsAIBaseURL:           stringEnv("CERAMICS_AI_BASE_URL", "https://api.deepseek.com"),
+		CeramicsAIModel:             stringEnv("CERAMICS_AI_MODEL", stringEnv("DEEPSEEK_MODEL", "deepseek-flash")),
+		CeramicsAIVision:            ceramicsVision,
+		TNVEDAIProvider:             tnvedProvider,
+		TNVEDAIAPIKey:               tnvedAPIKey,
+		TNVEDAIBaseURL:              tnvedBaseURL,
+		TNVEDAIModel:                stringEnv("TNVED_AI_MODEL", "deepseek-flash"),
+		TranslatorAIAPIKey:          stringEnv("TRANSLATOR_AI_API_KEY", strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY"))),
+		TranslatorAIBaseURL:         stringEnv("TRANSLATOR_AI_BASE_URL", "https://api.deepseek.com"),
+		TranslatorAIModel:           stringEnv("TRANSLATOR_AI_MODEL", stringEnv("DEEPSEEK_MODEL", "deepseek-flash")),
+		TavilyAPIKey:                strings.TrimSpace(os.Getenv("TAVILY_API_KEY")),
+		TNVEDAIEffort:               strings.ToLower(strings.TrimSpace(os.Getenv("TNVED_AI_EFFORT"))),
+		TNVEDAIDocumentsEffort:      strings.ToLower(stringEnv("TNVED_AI_DOCUMENTS_EFFORT", "high")),
+		TNVEDDocumentsSource:        strings.ToLower(stringEnv("TNVED_DOCUMENTS_SOURCE", "tnved")),
+		TNVEDDocumentsCompareFull:   compareFull,
+		TNVEDDocumentsCompareSample: compareSample,
+		LegalActsCheckToken:         strings.TrimSpace(os.Getenv("LEGAL_ACTS_CHECK_TOKEN")),
+		TNVEDAIVision:               tnvedVision,
+		TNVEDAIDailyLimit:           tnvedDailyLimit,
+		TNVEDAINamingRule:           strings.TrimSpace(os.Getenv("TNVED_AI_NAMING_RULE")),
+		TNVEDAIPriceInput:           prices["TNVED_AI_PRICE_INPUT"],
+		TNVEDAIPriceCached:          prices["TNVED_AI_PRICE_CACHED"],
+		TNVEDAIPriceOutput:          prices["TNVED_AI_PRICE_OUTPUT"],
+		TNVEDAIVisionModel:          strings.TrimSpace(os.Getenv("TNVED_AI_VISION_MODEL")),
+		TNVEDAIVisionAPIKey:         stringEnv("TNVED_AI_VISION_API_KEY", tnvedAPIKey),
+		TNVEDAIVisionBaseURL:        stringEnv("TNVED_AI_VISION_BASE_URL", tnvedBaseURL),
+		TNVEDAIVisionPriceInput:     prices["TNVED_AI_VISION_PRICE_INPUT"],
+		TNVEDAIVisionPriceCached:    prices["TNVED_AI_VISION_PRICE_CACHED"],
+		TNVEDAIVisionPriceOutput:    prices["TNVED_AI_VISION_PRICE_OUTPUT"],
+		TNVEDAIEmbedModel:           strings.TrimSpace(os.Getenv("TNVED_AI_EMBED_MODEL")),
+		TNVEDAIShadowProvider:       shadowProvider,
+		TNVEDAIShadowModel:          strings.TrimSpace(os.Getenv("TNVED_AI_SHADOW_MODEL")),
+		TNVEDAIShadowAPIKey:         stringEnv("TNVED_AI_SHADOW_API_KEY", providerAPIKey(shadowProvider)),
+		TNVEDAIShadowBaseURL:        strings.TrimSpace(os.Getenv("TNVED_AI_SHADOW_BASE_URL")),
+		TNVEDAIShadowEffort:         strings.ToLower(stringEnv("TNVED_AI_SHADOW_EFFORT", "high")),
+		TNVEDAIShadowVision:         shadowVision,
+		TNVEDAIShadowPriceInput:     prices["TNVED_AI_SHADOW_PRICE_INPUT"],
+		TNVEDAIShadowPriceCached:    prices["TNVED_AI_SHADOW_PRICE_CACHED"],
+		TNVEDAIShadowPriceOutput:    prices["TNVED_AI_SHADOW_PRICE_OUTPUT"],
+		TNVEDAIShadowBudgetUSD:      prices["TNVED_AI_SHADOW_BUDGET_USD"],
+		TNVEDAIShadowDailyLimit:     shadowDailyLimit,
+		RegistrationDisabled:        !allowRegistration,
 	}, nil
 }
 

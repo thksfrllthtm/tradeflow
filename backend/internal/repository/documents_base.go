@@ -38,7 +38,7 @@ func (r *Repository) DocumentsBaseRows(ctx context.Context, query string, limit 
 	}, query)
 	inner := r.db.WithContext(ctx).Table("tnved_code_documents AS d").
 		Select("DISTINCT ON (d.code) d.code, d.product, d.created_at AS saved_at, COALESCE(u.name, '') AS author, d.documents, COUNT(*) OVER (PARTITION BY d.code) AS versions").
-		Joins("LEFT JOIN users u ON u.id = d.user_id").Order("d.code, d.created_at DESC, d.id DESC")
+		Joins("LEFT JOIN users u ON u.id = d.user_id").Where("d.source = 'tnved'").Order("d.code, d.created_at DESC, d.id DESC")
 	if query != "" {
 		if digits != "" && len(digits) == len(strings.ReplaceAll(query, " ", "")) {
 			inner = inner.Where("d.code LIKE ?", digits+"%")
@@ -67,7 +67,7 @@ func (r *Repository) CodeDocumentsHistory(ctx context.Context, code string) ([]C
 	rows := []CodeDocumentsVersion{}
 	err := r.db.WithContext(ctx).Table("tnved_code_documents AS d").
 		Select("d.id, d.code, d.product, d.description, d.documents, d.session_id, COALESCE(u.name, '') AS author, d.created_at").
-		Joins("LEFT JOIN users u ON u.id = d.user_id").Where("d.code = ?", code).Order("d.created_at DESC, d.id DESC").Scan(&rows).Error
+		Joins("LEFT JOIN users u ON u.id = d.user_id").Where("d.code = ? AND d.source = 'tnved'", code).Order("d.created_at DESC, d.id DESC").Scan(&rows).Error
 	return rows, err
 }
 
@@ -125,7 +125,7 @@ type DocumentsBaseSummary struct {
 func (r *Repository) DocumentsBaseSummary(ctx context.Context) (DocumentsBaseSummary, error) {
 	var summary DocumentsBaseSummary
 	db := r.db.WithContext(ctx)
-	if err := db.Table("tnved_code_documents").Select("COUNT(*) AS answers, COUNT(DISTINCT code) AS codes").Scan(&summary).Error; err != nil {
+	if err := db.Table("tnved_code_documents").Where("source = 'tnved'").Select("COUNT(*) AS answers, COUNT(DISTINCT code) AS codes").Scan(&summary).Error; err != nil {
 		return summary, err
 	}
 	if err := db.Table("web_pages").Where("url LIKE ?", goodsHelpPrefix+"%").Count(&summary.Helps).Error; err != nil {

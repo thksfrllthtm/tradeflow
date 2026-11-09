@@ -127,8 +127,13 @@ func (s *TNVEDAgentService) run(ctx context.Context, sessionID int64) {
 			}
 		}
 		// Итог с пробелами (под-агент не ответил) показывается, но ответом по коду в базе не становится.
+		var documentID int64
 		if outcome.result != nil && documents && !outcome.partial {
-			s.saveCodeDocuments(store, session, outcome.result)
+			documentID = s.saveCodeDocuments(store, session, outcome.result)
+		}
+		// Режим both: то же по локальной базе актов — в фоне, ответ сотруднику уже готов.
+		if documents && s.documentsSource == "both" && outcome.err == nil {
+			go s.compareDocuments(session, outcome.documentsTasks, outcome.result, documentID, photoNoteText(transcript))
 		}
 	}
 	if documents {

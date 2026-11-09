@@ -79,25 +79,34 @@ var actionLabels = map[string]string{
 	"POST /api/translator/documents/:id/translate":  "Перевод документа",
 	"PATCH /api/translator/segments/:id":            "Правка перевода",
 	"POST /api/translator/segments/:id/retranslate": "Повторный перевод фрагмента",
+
+	"POST /api/tnved-agent/documents-base/comparison/:id/review": "Разбор расхождения источников документов",
+	"POST /api/legal-acts/check":                                 "Проверка обновлений актов",
+	"POST /api/legal-acts/revisions/:id/approve":                 "Одобрение редакции акта",
+	"POST /api/legal-acts/revisions/:id/reject":                  "Отклонение редакции акта",
+	"POST /api/legal-acts/suggestions":                           "Новый код для кода прошлой редакции",
+	"POST /api/legal-acts/amendments/resolve":                    "Изменяющее решение отмечено учтённым",
 }
 
 // notRecorded — POST без изменений данных (расчёты, проверки, поиск, выгрузки) и регистрация (на проде закрыта).
 var notRecorded = map[string]bool{
-	"POST /api/auth/register":             true,
-	"POST /api/estimates/price-weights":   true,
-	"POST /api/estimates/price-history":   true,
-	"POST /api/tnved-nomenclature/lookup": true,
-	"POST /api/trademarks/check":          true,
-	"POST /api/util-fee":                  true,
-	"POST /api/util-fee/rows":             true,
-	"POST /api/tnved-kz-rates/excel":      true,
-	"POST /api/goods/parse-xlsx":          true,
-	"POST /api/goods/calculate":           true,
-	"POST /api/goods/export":              true,
-	"POST /api/export-check":              true,
-	"POST /api/ceramics/lookup":           true,
-	"POST /api/ceramics/analyze":          true,
-	"POST /api/ceramics/price":            true,
+	"POST /api/auth/register": true,
+	// Проверка по расписанию — без сессии (токен), сотрудника в журнале нет.
+	"POST /api/legal-acts/check/scheduled": true,
+	"POST /api/estimates/price-weights":    true,
+	"POST /api/estimates/price-history":    true,
+	"POST /api/tnved-nomenclature/lookup":  true,
+	"POST /api/trademarks/check":           true,
+	"POST /api/util-fee":                   true,
+	"POST /api/util-fee/rows":              true,
+	"POST /api/tnved-kz-rates/excel":       true,
+	"POST /api/goods/parse-xlsx":           true,
+	"POST /api/goods/calculate":            true,
+	"POST /api/goods/export":               true,
+	"POST /api/export-check":               true,
+	"POST /api/ceramics/lookup":            true,
+	"POST /api/ceramics/analyze":           true,
+	"POST /api/ceramics/price":             true,
 }
 
 // recordAction — после обработчика: изменение от вошедшего сотрудника (его кладёт requireUser) пишется

@@ -1,0 +1,37 @@
+# Недельная проверка обновлений нормативных актов локальной базы «Документов для ввоза».
+# Вызывает POST /api/legal-acts/check/scheduled: сервер сразу отвечает 202 и проверяет акты в фоне (~3 мин);
+# итог — на вкладке «Изменения актов» базы документов. Секреты репозитория: BACKEND_URL (адрес backend на Render,
+# без / в конце) и LEGAL_ACTS_CHECK_TOKEN (тот же, что в переменной окружения backend).
+name: Проверка актов
+
+on:
+  schedule:
+    - cron: "0 3 * * 1" # понедельник, 03:00 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Запуск проверки
+        env:
+          BACKEND_URL: ${{ secrets.BACKEND_URL }}
+          TOKEN: ${{ secrets.LEGAL_ACTS_CHECK_TOKEN }}
+        run: |
+          if [ -z "$BACKEND_URL" ] || [ -z "$TOKEN" ]; then
+            echo "Не заданы секреты BACKEND_URL и LEGAL_ACTS_CHECK_TOKEN" >&2
+            exit 1
+          fi
+          # Render free засыпает: первый запрос будит сервер до минуты — ждём до 3 минут и повторяем.
+          status=$(curl --silent --show-error --output response.json --write-out "%{http_code}" \
+            --max-time 180 --retry 3 --retry-delay 20 --retry-all-errors \
+            -X POST -H "X-Check-Token: $TOKEN" "$BACKEND_URL/api/legal-acts/check/scheduled")
+          cat response.json; echo
+          # 202 — проверка запущена; 409 — уже идёт (не ошибка).
+          if [ "$status" != "202" ] && [ "$status" != "409" ]; then
+            echo "Ответ $status" >&2
+            exit 1
+          fi

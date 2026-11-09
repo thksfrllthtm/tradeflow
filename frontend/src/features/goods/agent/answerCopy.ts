@@ -54,6 +54,7 @@ export function documentsText(result: AgentResult): string {
     result.description,
     group('Нужно:', documents.filter((item) => item.applies === 'yes')),
     group('Возможно, уточнить:', documents.filter((item) => item.applies === 'maybe')),
+    group('Для обращения на рынке (при таможенном оформлении не подтверждается):', documents.filter((item) => item.applies === 'market')),
     rejected.length > 0 && `Не относятся к товару: ${rejected.map((item) => item.measure).join('; ')}`,
     documents.length === 0 && 'Мер для ввоза не найдено.',
     'Подсказка по справке tnved.info и актам — перед оформлением сверьте с актом.',
@@ -93,10 +94,12 @@ export function documentsShortText(result: AgentResult): string {
   }
   const yes = documents.filter((item) => item.applies === 'yes').map(title)
   const maybe = documents.filter((item) => item.applies === 'maybe').map(title)
+  const market = documents.filter((item) => item.applies === 'market').map(title)
   return join([
     `Документы для ввоза${result.documentsCode ? ` · ${formatCode(result.documentsCode)}` : ''}`,
     yes.length > 0 ? `Нужно: ${yes.join('; ')}` : 'Обязательных документов не найдено',
     maybe.length > 0 && `Возможно: ${maybe.join('; ')}`,
+    market.length > 0 && `Для рынка (на таможне не подтверждается): ${market.join('; ')}`,
   ], '\n')
 }
 

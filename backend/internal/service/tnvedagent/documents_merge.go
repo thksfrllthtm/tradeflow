@@ -38,7 +38,7 @@ type documentBest struct {
 }
 
 func bestDocuments(documents []AgentDocument) map[string]documentBest {
-	rank := map[string]int{"no": 0, "maybe": 1, "yes": 2}
+	rank := map[string]int{"no": 0, "market": 1, "maybe": 1, "yes": 2}
 	best := map[string]documentBest{}
 	for index, document := range documents {
 		if document.Kind == documentKindConditional {
@@ -249,7 +249,7 @@ func documentsDescription(documents []AgentDocument, helpErr error, total int) s
 		}
 		parts = append(parts, fmt.Sprintf("%s — ответ по общей базе (прочитано перечней: %d)", strings.ToUpper(reason[:2])+reason[2:], total))
 	}
-	for _, group := range []struct{ applies, title string }{{"yes", "Нужно"}, {"maybe", "Возможно"}} {
+	for _, group := range []struct{ applies, title string }{{"yes", "Нужно"}, {"maybe", "Возможно"}, {"market", "Для обращения на рынке (при таможенном оформлении не подтверждается)"}} {
 		if len(groups[group.applies]) > 0 {
 			parts = append(parts, group.title+": "+strings.Join(unique(groups[group.applies]), "; "))
 		}

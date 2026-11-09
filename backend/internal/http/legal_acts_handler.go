@@ -1,0 +1,208 @@
+package httpapi
+
+// Обновление локальной базы актов (вкладка «Изменения актов» базы документов): проверка, редакции на одобрение,
+// предложенные коды для кодов прошлой редакции ТН ВЭД. Всё — только администратор; запуск проверки по
+// расписанию (внешний вызов без сессии) — по токену LEGAL_ACTS_CHECK_TOKEN.
+
+import (
+	"crypto/subtle"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
+	"github.com/gin-gonic/gin"
+)
+
+const legalActsListLimit = 300
+
+// startLegalActsCheck — «Проверить сейчас».
+func (s *Server) startLegalActsCheck(c *gin.Context) {
+	user := currentUser(c)
+	s.legalActsCheck(c, "manual", &user.ID)
+}
+
+// scheduledLegalActsCheck — проверка по расписанию (Render Cron Job или внешний cron): заголовок X-Check-Token.
+// Токен не задан — маршрута как будто нет.
+func (s *Server) scheduledLegalActsCheck(c *gin.Context) {
+	token := s.config.LegalActsCheckToken
+	if token == "" {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": "Не найдено"}})
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(c.GetHeader("X-Check-Token")), []byte(token)) != 1 {
+		unauthorized(c)
+		return
+	}
+	s.legalActsCheck(c, "schedule", nil)
+}
+
+func (s *Server) legalActsCheck(c *gin.Context, trigger string, userID *int64) {
+	check, err := s.legalActs.StartCheck(c.Request.Context(), trigger, userID)
+	if errors.Is(err, repository.ErrCheckRunning) {
+		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"message": "Проверка актов уже идёт"}})
+		return
+	}
+	if err != nil {
+		internalError(c)
+		return
+	}
+	c.JSON(http.StatusAccepted, check)
+}
+
+func (s *Server) legalActsChecks(c *gin.Context) {
+	checks, err := s.actions.LegalActsChecks(c.Request.Context(), 10)
+	if err != nil {
+		internalError(c)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": checks})
+}
+
+// legalActRevisions — ?status=pending (по умолчанию), approved, rejected, superseded или all.
+func (s *Server) legalActRevisions(c *gin.Context) {
+	status := c.DefaultQuery("status", "pending")
+	switch status {
+	case "pending", "approved", "rejected", "superseded":
+	case "all":
+		status = ""
+	default:
+		badRequest(c, "Неизвестный статус редакции", "status")
+		return
+	}
+	rows, err := s.actions.LegalActRevisionRows(c.Request.Context(), status, legalActsListLimit)
+	if err != nil {
+		internalError(c)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": rows})
+}
+
+// legalActRevision — редакция со сравнением, отчётом разбора и пометкой «внимательно» (без текста).
+func (s *Server) legalActRevision(c *gin.Context) {
+	id, ok := revisionID(c)
+	if !ok {
+		return
+	}
+	revision, err := s.actions.LegalActRevisionByID(c.Request.Context(), id)
+	if errors.Is(err, repository.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": "Редакция не найдена"}})
+		return
+	}
+	if err != nil {
+		internalError(c)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"id": revision.ID, "actId": revision.ActID, "revisionDate": revision.RevisionDate, "source": revision.Source, "sourceUrl": revision.SourceURL,
+		"status": revision.Status, "fetchedAt": revision.FetchedAt, "approvedAt": revision.ApprovedAt, "parseReport": revision.ParseReport,
+		"apiProblem": revision.APIProblem, "diff": revision.Diff, "attention": revision.Attention,
+	})
+}
+
+func (s *Server) approveLegalActRevision(c *gin.Context) { s.decideLegalActRevision(c, true) }
+func (s *Server) rejectLegalActRevision(c *gin.Context)  { s.decideLegalActRevision(c, false) }
+
+func (s *Server) decideLegalActRevision(c *gin.Context, approve bool) {
+	id, ok := revisionID(c)
+	if !ok {
+		return
+	}
+	user := currentUser(c)
+	var err error
+	if approve {
+		err = s.actions.ApproveLegalActRevision(c.Request.Context(), id, user.ID)
+	} else {
+		err = s.actions.RejectLegalActRevision(c.Request.Context(), id, user.ID)
+	}
+	switch {
+	case errors.Is(err, repository.ErrNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": "Редакция не найдена"}})
+	case errors.Is(err, repository.ErrRevisionNotPending):
+		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"message": "Решение по этой редакции уже принято"}})
+	case err != nil:
+		internalError(c)
+	default:
+		c.Status(http.StatusNoContent)
+	}
+}
+
+func revisionID(c *gin.Context) (int64, bool) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		badRequest(c, "Некорректный номер редакции", "")
+		return 0, false
+	}
+	return id, true
+}
+
+// legalActSuggestions — коды прошлой редакции ТН ВЭД с предложенными новыми кодами.
+func (s *Server) legalActSuggestions(c *gin.Context) {
+	groups, err := s.actions.SuggestionGroups(c.Request.Context())
+	if err != nil {
+		internalError(c)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": groups})
+}
+
+// applyLegalActSuggestion — администратор выбрал новый код (code) для кода прошлой редакции (codePrefix) или
+// отклонил предложение (reject).
+func (s *Server) applyLegalActSuggestion(c *gin.Context) {
+	var input struct {
+		CodePrefix string `json:"codePrefix"`
+		Code       string `json:"code"`
+		Reject     bool   `json:"reject"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil || !digitsBetween(input.CodePrefix, 2, 10) || (!input.Reject && !digitsBetween(input.Code, 2, 10)) {
+		badRequest(c, "Укажите старый код и новый код (2–10 цифр)", "code")
+		return
+	}
+	if !input.Reject {
+		exists, err := s.actions.NomenclatureHasPrefix(c.Request.Context(), input.Code)
+		if err != nil {
+			internalError(c)
+			return
+		}
+		if !exists {
+			badRequest(c, "Такого кода нет в текущей номенклатуре ТН ВЭД", "code")
+			return
+		}
+	}
+	updated, err := s.actions.ApplySuggestion(c.Request.Context(), input.CodePrefix, input.Code, input.Reject)
+	if err != nil {
+		internalError(c)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"updated": updated})
+}
+
+func digitsBetween(value string, low, high int) bool {
+	if len(value) < low || len(value) > high {
+		return false
+	}
+	return strings.Trim(value, "0123456789") == ""
+}
+
+// resolveLegalActAmendment — администратор отметил изменяющее решение как учтённое (больше не показывается).
+func (s *Server) resolveLegalActAmendment(c *gin.Context) {
+	var input struct {
+		AmendingCode string `json:"amendingCode"`
+		ActID        int64  `json:"actId"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil || input.AmendingCode == "" || input.ActID <= 0 {
+		badRequest(c, "Укажите изменяющее решение и акт", "")
+		return
+	}
+	err := s.actions.ResolveAmendment(c.Request.Context(), input.AmendingCode, input.ActID)
+	if errors.Is(err, repository.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": "Изменение не найдено или уже отмечено"}})
+		return
+	}
+	if err != nil {
+		internalError(c)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
