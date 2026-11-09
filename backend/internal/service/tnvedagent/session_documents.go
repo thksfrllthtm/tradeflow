@@ -27,7 +27,7 @@ func (s *TNVEDAgentService) runDocuments(ctx, store context.Context, session rep
 			_ = s.repository.UpdateAgentSession(store, session.ID, changes)
 		},
 	}
-	if s.documentsSource == "local" {
+	if s.DocumentsSource() == "local" {
 		run.local = s.localDocuments
 	}
 	return run.execute(ctx)

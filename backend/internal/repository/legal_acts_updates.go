@@ -275,3 +275,44 @@ func (r *Repository) ResolveAmendment(ctx context.Context, code string, actID in
 	}
 	return result.Error
 }
+
+// LegalActRow — акт в списке «Локальная база актов»: сведения из реестра, действующая редакция, сколько строк.
+type LegalActRow struct {
+	ID               int64      `json:"id"`
+	RegistryID       string     `json:"registryId"`
+	AdiletCode       string     `json:"adiletCode"`
+	Kind             string     `json:"kind"`
+	Scope            string     `json:"scope"`
+	Title            string     `json:"title"`
+	OfficialName     string     `json:"officialName"`
+	MeasureType      string     `json:"measureType"`
+	ValidFrom        *time.Time `json:"validFrom"`
+	ValidTo          *time.Time `json:"validTo"`
+	ValidToEstimated bool       `json:"validToEstimated"`
+	ActiveRevisionID *int64     `json:"activeRevisionId"`
+	RevisionDate     *time.Time `json:"revisionDate"`
+	SourceURL        string     `json:"sourceUrl"`
+	Items            int        `json:"items"`
+	NeedsReview      int        `json:"needsReview"`
+}
+
+// LegalActRows — акты локальной базы. code — только акты, в действующей редакции которых есть строка на этот код
+// (строка с началом кода или глубже него); text — по названию, номеру реестра или коду adilet.
+func (r *Repository) LegalActRows(ctx context.Context, code, text string) ([]LegalActRow, error) {
+	rows := []LegalActRow{}
+	query := r.db.WithContext(ctx).Table("legal_acts AS a").
+		Select(`a.id, a.registry_id, a.adilet_code, a.kind, a.scope, a.title, a.official_name, a.measure_type, a.valid_from, a.valid_to,
+			a.valid_to_estimated, a.active_revision_id, r.revision_date, COALESCE(r.source_url, '') AS source_url,
+			(SELECT COUNT(*) FROM measure_items m WHERE m.revision_id = a.active_revision_id) AS items,
+			(SELECT COUNT(*) FROM measure_items m WHERE m.revision_id = a.active_revision_id AND m.needs_review) AS needs_review`).
+		Joins("LEFT JOIN legal_act_revisions AS r ON r.id = a.active_revision_id")
+	if code != "" {
+		query = query.Where(`EXISTS (SELECT 1 FROM measure_items m WHERE m.revision_id = a.active_revision_id
+			AND (? LIKE m.code_prefix || '%' OR m.code_prefix LIKE ?))`, code, code+"%")
+	}
+	if text != "" {
+		like := "%" + text + "%"
+		query = query.Where("a.title ILIKE ? OR a.official_name ILIKE ? OR a.registry_id ILIKE ? OR a.adilet_code ILIKE ?", like, like, like, like)
+	}
+	return rows, query.Order("a.registry_id, a.id").Scan(&rows).Error
+}

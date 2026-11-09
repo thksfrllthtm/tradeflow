@@ -11,9 +11,11 @@ import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import '@/features/agentLog/agentLog.css'
 import { LegalActsUpdates } from './LegalActsUpdates'
+import { LocalActPanel, LocalActsTable } from './LocalActs'
+import { LegalActRow, legalActsApi } from './legalActsApi'
 import './documentsBase.css'
 
-type Tab = 'codes' | 'acts' | 'compare' | 'updates'
+type Tab = 'codes' | 'acts' | 'local' | 'compare' | 'updates'
 
 const dateTime = (value: string | null) => value ? new Date(value).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'
 const When = ({ value }: { value: string | null }) => <time dateTime={value ?? undefined}>{dateTime(value)}</time>
@@ -33,6 +35,8 @@ export function DocumentsBasePage({ user, onLogout }: { user: User; onLogout: ()
   const [openCode, setOpenCode] = useState('')
   const [comparisons, setComparisons] = useState<{ summary: ComparisonSummary; readiness: MigrationReadiness; items: Comparison[] } | null>(null)
   const [openComparison, setOpenComparison] = useState(0)
+  const [localActs, setLocalActs] = useState<LegalActRow[] | null>(null)
+  const [openAct, setOpenAct] = useState<LegalActRow | null>(null)
 
   useEffect(() => {
     let active = true
@@ -41,6 +45,8 @@ export function DocumentsBasePage({ user, onLogout }: { user: User; onLogout: ()
       setLoading(true)
       const load = tab === 'codes'
         ? documentsBaseApi.list(query).then((page) => { if (active) { setSummary(page.summary); setItems(page.items ?? []) } })
+        : tab === 'local'
+          ? legalActsApi.list(query).then((page) => { if (active) setLocalActs(page.items ?? []) })
         : tab === 'compare'
           ? documentsBaseApi.comparisons().then((page) => { if (active) setComparisons({ summary: page.summary, readiness: page.readiness, items: page.items ?? [] }) })
           : documentsBaseApi.sources(query).then((page) => { if (active) setActs(page.items ?? []) })
@@ -57,38 +63,42 @@ export function DocumentsBasePage({ user, onLogout }: { user: User; onLogout: ()
   return <main className="app-shell directory-shell">
     <AppHeader user={user} section="documentsBase" onLogout={onLogout} />
     <section className="directory-page alog dbase">
-      <PageHead title="База документов" subtitle="Что программа собрала по «Документам для ввоза»: ответы по кодам со всеми версиями, справки tnved.info и тексты актов, которые читали агенты." />
+      {/* Сводка — одной строкой справа от заголовка, а не плитками: это справка, главное — таблица. */}
+      <PageHead title="База документов" subtitle="Что программа собрала по «Документам для ввоза»: ответы по кодам со всеми версиями, справки tnved.info и тексты актов, которые читали агенты."
+        actions={summary && <dl className="dbase-totals">
+          <div><dt>Кодов с ответом</dt><dd>{summary.codes.toLocaleString('ru-RU')}</dd></div>
+          <div><dt>Ответов с версиями</dt><dd>{summary.answers.toLocaleString('ru-RU')}</dd></div>
+          <div><dt>Справок tnved.info</dt><dd>{summary.helps.toLocaleString('ru-RU')}</dd></div>
+          <div><dt>Актов в кэше</dt><dd>{summary.acts.toLocaleString('ru-RU')}</dd></div>
+        </dl>} />
       {error && <p className="banner error" role="alert">{error}<button type="button" onClick={() => setError('')}>×</button></p>}
-      {summary && <div className="alog-summary dbase-summary">
-        <Stat label="Кодов с ответом" value={summary.codes} />
-        <Stat label="Ответов сохранено" value={summary.answers} note="с прошлыми версиями" />
-        <Stat label="Справок tnved.info" value={summary.helps} />
-        <Stat label="Актов в кэше" value={summary.acts} />
-      </div>}
       <div className="alog-card">
         <div className="alog-filterbar">
           <div className="dir-seg" role="tablist" aria-label="Раздел">
-            <button type="button" role="tab" className={tab === 'codes' ? 'active' : undefined} aria-selected={tab === 'codes'} onClick={() => setTab('codes')}>Ответы по кодам</button>
-            <button type="button" role="tab" className={tab === 'acts' ? 'active' : undefined} aria-selected={tab === 'acts'} onClick={() => setTab('acts')}>Акты в кэше</button>
+            <button type="button" role="tab" className={tab === 'codes' ? 'active' : undefined} aria-selected={tab === 'codes'} onClick={() => setTab('codes')}>Ответы</button>
+            <button type="button" role="tab" className={tab === 'acts' ? 'active' : undefined} aria-selected={tab === 'acts'} onClick={() => setTab('acts')}>Кэш актов</button>
+            <button type="button" role="tab" className={tab === 'local' ? 'active' : undefined} aria-selected={tab === 'local'} onClick={() => setTab('local')}>Локальная база</button>
             <button type="button" role="tab" className={tab === 'compare' ? 'active' : undefined} aria-selected={tab === 'compare'} onClick={() => setTab('compare')}>Сравнение</button>
             <button type="button" role="tab" className={tab === 'updates' ? 'active' : undefined} aria-selected={tab === 'updates'} onClick={() => setTab('updates')}>Изменения актов</button>
           </div>
+          {loading && <span className="alog-loading" role="status">Загрузка…</span>}
           {tab !== 'compare' && tab !== 'updates' && <label className="dir-search dbase-search">
             <SearchIcon />
             <input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
-              placeholder={tab === 'codes' ? 'Код (начало) или товар' : 'Название акта или адрес'} aria-label="Поиск" />
+              placeholder={tab === 'codes' ? 'Код (начало) или товар' : tab === 'local' ? 'Код ТН ВЭД или название акта' : 'Название акта или адрес'} aria-label="Поиск" />
           </label>}
-          {loading && <span className="alog-loading" role="status">Загрузка…</span>}
         </div>
         <div className={loading ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
           {tab === 'codes' ? <CodesTable items={items} onOpen={setOpenCode} />
             : tab === 'compare' ? <ComparisonTable data={comparisons} onOpen={setOpenComparison} />
             : tab === 'updates' ? <LegalActsUpdates />
+            : tab === 'local' ? <LocalActsTable acts={localActs} query={query} onOpen={setOpenAct} />
             : <ActsTable acts={acts} />}
         </div>
       </div>
     </section>
     {openCode && <CodePanel code={openCode} onClose={() => setOpenCode('')} />}
+    {openAct && <LocalActPanel key={openAct.id} act={openAct} query={query} onClose={() => setOpenAct(null)} />}
     {openComparison > 0 && <ComparisonPanel id={openComparison} onClose={() => setOpenComparison(0)} />}
   </main>
 }
@@ -100,22 +110,25 @@ function Stat({ label, value, note }: { label: string; value: number; note?: str
 function CodesTable({ items, onOpen }: { items: DocumentsBaseItem[] | null; onOpen: (code: string) => void }) {
   return <table className="sheet dir-table dbase-table">
     <thead><tr>
-      <th className="c-code">Код</th><th className="c-name">Товар</th><th className="c-measures">Меры</th>
-      <th className="c-kinds">Документы</th><th className="c-versions">Версий</th><th className="c-when">Сохранён</th>
+      <th className="c-code">Код</th><th className="c-name">Товар</th><th className="c-yesno">Меры: нужно / возможно / нет</th>
+      <th className="c-kinds">Документы</th><th className="c-when">Сохранён</th>
     </tr></thead>
     <tbody>
-      {!items ? <tr><td colSpan={6} className="dbase-empty">Загрузка…</td></tr>
-        : items.length === 0 ? <tr><td colSpan={6} className="dbase-empty">Ответов «Документы для ввоза» не найдено.</td></tr>
-        : items.map((item) => <tr key={item.code} tabIndex={0} onClick={() => onOpen(item.code)} onKeyDown={(event) => { if (event.key === 'Enter') onOpen(item.code) }}>
-          <td className="c-code"><code>{formatCode(item.code)}</code></td>
-          <td className="c-name"><span title={item.product}>{item.product || '—'}</span></td>
-          <td className="c-measures"><span className="dbase-counts">
-            <b className="badge ok" title="Нужно">{item.yes}</b><b className="badge warn" title="Возможно">{item.maybe}</b><b className="badge" title="Не относится">{item.no}</b>
-          </span></td>
-          <td className="c-kinds">{item.kinds.length > 0 ? item.kinds.map((kind) => <i key={kind} className="badge dbase-kind">{documentKindLabels[kind] || kind}</i>) : <span className="alog-none">—</span>}</td>
-          <td className="c-versions">{item.versions}</td>
-          <td className="c-when"><When value={item.savedAt} /><small>{item.author || '—'}</small></td>
-        </tr>)}
+      {!items ? <tr><td colSpan={5} className="dbase-empty">Загрузка…</td></tr>
+        : items.length === 0 ? <tr><td colSpan={5} className="dbase-empty">Ответов «Документы для ввоза» не найдено.</td></tr>
+        : items.map((item) => {
+          const kinds = item.kinds.map((kind) => documentKindLabels[kind] || kind).join(' · ')
+          return <tr key={item.code} tabIndex={0} onClick={() => onOpen(item.code)} onKeyDown={(event) => { if (event.key === 'Enter') onOpen(item.code) }}>
+            <td className="c-code"><code>{formatCode(item.code)}</code></td>
+            <td className="c-name"><span title={item.product}>{item.product || '—'}</span></td>
+            {/* Нули серые, значимые числа — цветом: глаз сразу видит, где есть «нужно» и «возможно». */}
+            <td className="c-yesno"><span className="dbase-yesno">
+              <b className={item.yes ? 'ok' : undefined} title="Нужно">{item.yes}</b>/<b className={item.maybe ? 'warn' : undefined} title="Возможно">{item.maybe}</b>/<b title="Не относится">{item.no}</b>
+            </span></td>
+            <td className="c-kinds">{kinds ? <span title={kinds}>{kinds}</span> : <span className="alog-none">—</span>}</td>
+            <td className="c-when"><When value={item.savedAt} /><small>{item.author || '—'}{item.versions > 1 && ` · версий ${item.versions}`}</small></td>
+          </tr>
+        })}
     </tbody>
   </table>
 }
@@ -127,7 +140,7 @@ function ActsTable({ acts }: { acts: CachedPage[] | null }) {
       {!acts ? <tr><td colSpan={3} className="dbase-empty">Загрузка…</td></tr>
         : acts.length === 0 ? <tr><td colSpan={3} className="dbase-empty">Актов в кэше не найдено.</td></tr>
         : acts.map((act) => <tr key={act.url} className="dbase-static">
-          <td className="c-title"><span>{act.title || act.url}</span><a href={act.url} target="_blank" rel="noreferrer">{act.url}</a></td>
+          <td className="c-title"><span>{act.title || act.url}</span><a href={act.url} target="_blank" rel="noreferrer">{act.url.replace(/^https?:\/\//, '')}</a></td>
           <td className="c-when"><When value={act.fetchedAt} /></td>
           <td className="c-size">{sizeText(act.size)}</td>
         </tr>)}
@@ -154,21 +167,22 @@ function CodePanel({ code, onClose }: { code: string; onClose: () => void }) {
         {error && <p className="banner error" role="alert">{error}</p>}
         {!entry && !error && <p className="dbase-empty">Загрузка…</p>}
         {entry && <>
-          {entry.versions.length > 1 && <div className="dbase-versions">
-            <span>Версии</span>
-            <div className="dir-seg" role="group" aria-label="Версии ответа">{entry.versions.map((item, index) => <button key={item.id} type="button" className={index === version ? 'active' : undefined} aria-pressed={index === version} onClick={() => setVersion(index)}>
-              <When value={item.savedAt} />{index === 0 && ' · последняя'}
-            </button>)}</div>
-          </div>}
-          {shown && <p className="dbase-product"><b>Товар:</b> {shown.product || '—'}<small><When value={shown.savedAt} /> · {shown.author || '—'}{shown.sessionId ? ` · подбор №${shown.sessionId}` : ''}</small></p>}
+          {/* Версий бывает много — выпадающий список в одну строку вместо ряда кнопок, который переносится. */}
+          {entry.versions.length > 1 && <label className="dbase-versions">
+            <span>Версия ответа</span>
+            <select value={version} onChange={(event) => setVersion(Number(event.target.value))}>
+              {entry.versions.map((item, index) => <option key={item.id} value={index}>{dateTime(item.savedAt)}{index === 0 ? ' · последняя' : ''}</option>)}
+            </select>
+          </label>}
+          {shown && <p className="dbase-product dbase-goods"><b>Товар</b>{shown.product || '—'}<small><When value={shown.savedAt} /> · {shown.author || '—'}{shown.sessionId ? ` · подбор №${shown.sessionId}` : ''}</small></p>}
           {answer ? <DocumentsAnswer result={answer} /> : <p className="dbase-empty">По этому коду ответов ещё нет.</p>}
 
           <section className="dbase-block">
             <h3>Акты из ответов</h3>
             {entry.acts.length === 0 ? <p className="dbase-muted">Ссылок на акты в ответах нет.</p>
               : <ul className="dbase-acts">{entry.acts.map((act) => <li key={act.url}>
-                <a href={act.url} target="_blank" rel="noreferrer">{act.title || act.url}</a>
-                <small>{act.cached ? <>в кэше с <When value={act.fetchedAt} /> · {sizeText(act.size)}</> : 'текста в кэше нет'}</small>
+                <a href={act.url} target="_blank" rel="noreferrer" title={act.title || act.url}>{act.title || act.url.replace(/^https?:\/\//, '')}</a>
+                <small>{new URL(act.url).hostname.replace(/^www\./, '')} · {act.cached ? <>в кэше с <When value={act.fetchedAt} /> · {sizeText(act.size)}</> : 'текста в кэше нет'}</small>
               </li>)}</ul>}
           </section>
 
@@ -184,6 +198,7 @@ function CodePanel({ code, onClose }: { code: string; onClose: () => void }) {
 }
 
 const appliesLabels: Record<string, string> = { yes: 'нужно', maybe: 'возможно', no: 'не относится', market: 'для рынка' }
+const appliesTones: Record<string, string> = { yes: 'ok', maybe: 'warn' }
 const differenceLabels: Record<MeasureDifference['type'], string> = {
   needs_tnved_only: '«нужно» только у справки', needs_local_only: '«нужно» только у локальной базы', maybe: 'расходятся «возможно»', same: 'совпадает',
   known: 'известное различие: регламент без таможенного перечня',
@@ -197,13 +212,20 @@ const readyComparisons = 100
 function Readiness({ readiness }: { readiness: MigrationReadiness }) {
   const ready = readiness.fullComparisons >= readyComparisons && readiness.localWrong === 0
   const left = readiness.needsTnvedOnly - readiness.reviewed
-  return <section className="dbase-alert dbase-readiness">
-    <b>Готовность к переезду на локальную базу: {ready ? 'критерий выполнен' : 'пока нет'}</b>
-    <ul>
-      <li>Полных сравнений: {readiness.fullComparisons} из {readyComparisons}</li>
-      <li>«Нужно» у справки tnved, нет у локальной базы (без известных различий): {readiness.needsTnvedOnly}; разобрано {readiness.reviewed}{left > 0 && `, осталось ${left}`}</li>
-      <li>Разбор: локальная база ошиблась — {readiness.localWrong}, справка tnved ошиблась — {readiness.tnvedWrong}</li>
-    </ul>
+  // Обычное состояние «пока нет» длится неделями — поэтому белая карточка со статус-точкой, а не жёлтая тревога.
+  return <section className="dbase-readiness" aria-labelledby="dbase-readiness-title">
+    <header>
+      <h3 id="dbase-readiness-title">Готовность к переезду на локальную базу</h3>
+      <span className={`status-dot ${ready ? 'ok' : 'warn'}`}>{ready ? 'Критерий выполнен' : 'Пока нет'}</span>
+    </header>
+    <dl>
+      <div><dt>Полных сравнений</dt><dd><b>{readiness.fullComparisons}</b> из {readyComparisons}</dd>
+        <progress value={Math.min(readiness.fullComparisons, readyComparisons)} max={readyComparisons} aria-hidden="true" /></div>
+      <div className={left > 0 ? 'warn' : undefined}><dt>«Нужно» у справки tnved, нет у локальной базы (без известных различий)</dt>
+        <dd><b>{readiness.needsTnvedOnly}</b> · разобрано {readiness.reviewed}{left > 0 && `, осталось ${left}`}</dd></div>
+      <div className={readiness.localWrong > 0 ? 'bad' : undefined}><dt>Ошибки по разбору</dt>
+        <dd>локальная база — <b>{readiness.localWrong}</b>, справка tnved — <b>{readiness.tnvedWrong}</b></dd></div>
+    </dl>
     <small>Критерий: не меньше {readyComparisons} полных сравнений и 0 подтверждённых ошибок локальной базы. Разбор — в карточке сравнения.</small>
   </section>
 }
@@ -212,8 +234,9 @@ function ComparisonTable({ data, onOpen }: { data: { summary: ComparisonSummary;
   if (!data) return <p className="dbase-empty">Загрузка…</p>
   const { summary, items } = data
   return <>
+    <div className="dbase-compare-head">
     <Readiness readiness={data.readiness} />
-    <div className="alog-summary dbase-summary dbase-compare-summary">
+    <div className="alog-summary dbase-compare-summary">
       <Stat label="Сравнено запусков" value={summary.total} note={`полных прогонов ${summary.full}`} />
       <Stat label="Полных совпали" value={summary.fullMatched} note="меры и статусы" />
       <Stat label="«Нужно» только у справки" value={summary.needsTnvedOnly} />
@@ -221,6 +244,7 @@ function ComparisonTable({ data, onOpen }: { data: { summary: ComparisonSummary;
       <Stat label="Расходятся «возможно»" value={summary.maybeDiff} />
       <Stat label="Известные различия" value={summary.knownDiff} note="регламенты без таможенного перечня" />
       <Stat label="Актов только у справки" value={summary.actsTnvedOnly} note={`только у базы — ${summary.actsLocalOnly}`} />
+    </div>
     </div>
     <table className="sheet dir-table dbase-table">
       <thead><tr>
@@ -235,7 +259,7 @@ function ComparisonTable({ data, onOpen }: { data: { summary: ComparisonSummary;
             <td className="c-measures">{item.fullRun ? <span className="dbase-counts"><b className={item.needsTnvedOnly ? 'badge warn' : 'badge'}>{item.needsTnvedOnly}</b><b className={item.needsLocalOnly ? 'badge warn' : 'badge'}>{item.needsLocalOnly}</b></span> : <span className="alog-none">—</span>}</td>
             <td className="c-measures">{item.fullRun ? item.maybeDiff : <span className="alog-none">—</span>}</td>
             <td className="c-measures">{item.actsTnvedOnly} / {item.actsLocalOnly}</td>
-            <td className="c-kinds">{item.error ? <i className="badge warn" title={item.error}>ошибка</i> : item.fullRun ? <i className="badge ok">полный</i> : <i className="badge">акты</i>}</td>
+            <td className="c-kinds">{item.error ? <i className="badge error" title={item.error}>ошибка</i> : item.fullRun ? <i className="badge ok">полный</i> : <i className="badge">акты</i>}</td>
           </tr>)}
       </tbody>
     </table>
@@ -277,14 +301,14 @@ function ComparisonPanel({ id, onClose }: { id: number; onClose: () => void }) {
       <section className="dbase-block">
         <h3>Меры</h3>
         {!row.fullRun ? <p className="dbase-muted">Полного прогона по локальной базе не было — сравнены только акты.</p>
-          : <table className="sheet dir-table dbase-table dbase-diff">
+          : <table className="sheet dir-table dbase-table dbase-diff dbase-measures">
             <thead><tr><th>Расхождение</th><th>Справка tnved.info</th><th>Локальная база</th></tr></thead>
             <tbody>{differences.map((difference) => <tr key={difference.key} className="dbase-static">
               <td><i className={difference.type === 'same' || difference.type === 'known' ? 'badge' : 'badge warn'}>{differenceLabels[difference.type]}</i>
                 {difference.type === 'needs_tnved_only' && <div className="dbase-review" role="group" aria-label="Кто ошибся">
                   {(['local_wrong', 'tnved_wrong'] as const).map((verdict) => <button key={verdict} type="button"
-                    className={row.reviews?.[difference.key] === verdict ? undefined : 'secondary'} aria-pressed={row.reviews?.[difference.key] === verdict}
-                    onClick={() => void review(difference.key, verdict)}>{verdict === 'local_wrong' ? 'local ошибся' : 'tnved ошибся'}</button>)}
+                    className={row.reviews?.[difference.key] === verdict ? 'sm' : 'secondary sm'} aria-pressed={row.reviews?.[difference.key] === verdict}
+                    onClick={() => void review(difference.key, verdict)}>{verdict === 'local_wrong' ? 'Ошиблась база' : 'Ошиблась справка'}</button>)}
                 </div>}
               </td>
               <Side measure={difference.tnvedMeasure} applies={difference.tnvedApplies} basis={difference.tnvedBasis} />
@@ -299,5 +323,5 @@ function ComparisonPanel({ id, onClose }: { id: number; onClose: () => void }) {
 
 function Side({ measure, applies, basis }: { measure?: string; applies?: string; basis?: string }) {
   if (!measure) return <td className="alog-none">нет меры</td>
-  return <td><b>{appliesLabels[applies ?? ''] ?? applies}</b> · {measure}{basis && <blockquote className="dbase-quote">{basis}</blockquote>}</td>
+  return <td><i className={`badge ${appliesTones[applies ?? ''] ?? ''}`}>{appliesLabels[applies ?? ''] ?? applies}</i> {measure}{basis && <blockquote className="dbase-quote">{basis}</blockquote>}</td>
 }

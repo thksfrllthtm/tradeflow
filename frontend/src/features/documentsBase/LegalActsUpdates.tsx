@@ -82,17 +82,22 @@ function CheckSummary({ check, onResolved, onError }: { check: LegalActsCheck; o
     try { await legalActsApi.resolveAmendment(item.amendingCode, item.actId); onResolved() } catch (reason) { onError(errorMessage(reason)) }
   }
   const report = check.report ?? {}
-  const statusText = { running: 'идёт', done: 'завершена', failed: 'не удалась' }[check.status]
+  const statusText = { running: 'Идёт', done: 'Завершена', failed: 'Не удалась' }[check.status]
+  const statusTone = { running: 'info', done: 'ok', failed: 'error' }[check.status]
   return <>
-    <p className="dbase-product">
-      <b>{check.trigger === 'schedule' ? 'По расписанию' : 'Вручную'}</b> · {statusText} · начата {dateTime(check.startedAt)}{check.finishedAt && `, закончена ${dateTime(check.finishedAt)}`}
-      <small>проверено актов {check.checked} · изменились {check.changed} · не скачались {check.failed}</small>
-    </p>
+    <div className="dbase-check-meta">
+      <p><span className={`status-dot ${statusTone}`}>{statusText}</span> · {check.trigger === 'schedule' ? 'по расписанию' : 'вручную'} · начата {dateTime(check.startedAt)}{check.finishedAt && `, закончена ${dateTime(check.finishedAt)}`}</p>
+      <p>Проверено актов {check.checked} · изменились {check.changed} · не скачались {check.failed}</p>
+    </div>
+    {/* Решение и кнопка «Учтено» — строкой списка: кнопка всегда справа, не внутри текста. */}
     {(report.amendments?.length ?? 0) > 0 && <div className="dbase-alert">
       <b>Изменяющие решения новее сводной редакции ({report.amendments!.length}).</b> Сводный текст на adilet ещё не обновлён — проверьте вручную, вошло ли изменение.
-      <ul>{report.amendments!.map((item) => <li key={item.amendingCode + item.actId}>
-        <a href={`https://adilet.zan.kz/rus/docs/${item.amendingCode}`} target="_blank" rel="noreferrer">{item.amendingTitle}</a> — изменяет {item.registryId} ({item.actCode}), сводная редакция от {day(item.actRevision)}
-        {' '}<button type="button" className="secondary" onClick={() => void resolve(item)}>Учтено</button>
+      <ul className="dbase-alert-list">{report.amendments!.map((item) => <li key={item.amendingCode + item.actId}>
+        <span className="dbase-alert-main">
+          <a href={`https://adilet.zan.kz/rus/docs/${item.amendingCode}`} target="_blank" rel="noreferrer">{item.amendingTitle}</a>
+          <small>изменяет {item.registryId} ({item.actCode}) · сводная редакция от {day(item.actRevision)}</small>
+        </span>
+        <button type="button" className="secondary sm" aria-label={`Учтено: ${item.amendingTitle}`} onClick={() => void resolve(item)}>Учтено</button>
       </li>)}</ul>
     </div>}
     {(report.expiring?.length ?? 0) > 0 && <div className="dbase-alert">
@@ -100,7 +105,7 @@ function CheckSummary({ check, onResolved, onError }: { check: LegalActsCheck; o
       <ul>{report.expiring!.map((item) => <li key={item.code}>{item.registryId} ({item.code}): {item.error}</li>)}</ul>
     </div>}
     {(report.apiProblems?.length ?? 0) > 0 && <div className="dbase-alert">
-      <b>API adilet не ответил или сменил формат ({report.apiProblems!.length})</b> — тексты взяты с zakon.uchet.kz.
+      <b>API adilet не ответил или сменил формат ({report.apiProblems!.length}).</b> Тексты взяты с zakon.uchet.kz.
       <ul>{report.apiProblems!.slice(0, 10).map((item) => <li key={item.code}>{item.registryId} ({item.code}): {item.error}</li>)}</ul>
     </div>}
     {(report.failed?.length ?? 0) > 0 && <details className="dbase-help"><summary>Не скачались ({report.failed!.length})</summary>
@@ -119,13 +124,13 @@ function SuggestionRow({ group, onDone, onError }: { group: SuggestionGroup; onD
   }
   return <tr className="dbase-static">
     <td className="c-code" title={group.quote}><code>{spaced(group.codePrefix)}</code></td>
-    <td>
+    <td><div className="dbase-suggest">
       <input list={`codes-${group.codePrefix}`} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} aria-label="Новый код" size={12} />
       <datalist id={`codes-${group.codePrefix}`}>{candidates.map((item) => <option key={item} value={item}>{spaced(item)}</option>)}</datalist>
-      <button type="button" disabled={busy || code.length < 2} onClick={() => void apply(false)}>Применить</button>
-      {candidates.length > 0 && <button type="button" className="secondary" disabled={busy} onClick={() => void apply(true)}>Отклонить</button>}
-    </td>
-    <td><small>{group.suggestionSource || 'кандидатов нет — укажите код вручную'}</small>{candidates.length > 1 && <small> · вариантов {candidates.length}: {candidates.map(spaced).join(', ')}</small>}</td>
+      <button type="button" className="sm" disabled={busy || code.length < 2} onClick={() => void apply(false)}>Применить</button>
+      {candidates.length > 0 && <button type="button" className="secondary sm" disabled={busy} onClick={() => void apply(true)}>Отклонить</button>}
+    </div></td>
+    <td><small>{group.suggestionSource || 'кандидатов нет — укажите код вручную'}</small>{candidates.length > 1 && <small>вариантов {candidates.length}: {candidates.map(spaced).join(', ')}</small>}</td>
     <td className="c-measures">{group.items}</td>
     <td><small>{group.acts}</small></td>
   </tr>
@@ -146,7 +151,12 @@ function RevisionPanel({ id, onClose, onDecided }: { id: number; onClose: () => 
   }
   const diff = revision?.diff
   const counts = diff?.counts
-  return <Drawer className="dbase-entry" title={`Редакция №${id}`} subtitle={revision ? `от ${day(revision.revisionDate)}` : ''} onClose={onClose}>
+  // Одобрить и отклонить — в подвале панели: видны сразу, без прокрутки длинного списка различий.
+  const footer = revision?.status === 'pending' ? <>
+    <button type="button" className="secondary" disabled={busy} onClick={() => void decide(false)}>Отклонить</button>
+    <button type="button" disabled={busy} onClick={() => void decide(true)}>Одобрить — сделать действующей</button>
+  </> : undefined
+  return <Drawer className="dbase-entry" title={`Редакция №${id}`} subtitle={revision ? `от ${day(revision.revisionDate)}` : ''} onClose={onClose} footer={footer}>
     {error && <p className="banner error" role="alert">{error}</p>}
     {!revision && !error && <p className="dbase-empty">Загрузка…</p>}
     {revision && <>
@@ -161,10 +171,6 @@ function RevisionPanel({ id, onClose, onDecided }: { id: number; onClose: () => 
         {diff?.addedLines?.map((line, index) => <p key={`a${index}`} className="dbase-line-added">+ {line}</p>)}
         {diff?.removedLines?.map((line, index) => <p key={`r${index}`} className="dbase-line-removed">− {line}</p>)}
       </details>}
-      {revision.status === 'pending' && <div className="dbase-decide">
-        <button type="button" disabled={busy} onClick={() => void decide(true)}>Одобрить — сделать действующей</button>
-        <button type="button" className="secondary" disabled={busy} onClick={() => void decide(false)}>Отклонить</button>
-      </div>}
     </>}
   </Drawer>
 }

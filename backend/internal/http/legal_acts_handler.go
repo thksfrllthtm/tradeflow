@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/legalacts"
 	"github.com/gin-gonic/gin"
 )
 
@@ -205,4 +206,57 @@ func (s *Server) resolveLegalActAmendment(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+// legalActsList — «Локальная база актов»: акты; q из цифр — по коду ТН ВЭД, иначе по названию.
+func (s *Server) legalActsList(c *gin.Context) {
+	q := strings.TrimSpace(c.Query("q"))
+	code := strings.ReplaceAll(q, " ", "")
+	text := ""
+	if code == "" || strings.Trim(code, "0123456789") != "" {
+		code, text = "", q
+	}
+	acts, err := s.actions.LegalActRows(c.Request.Context(), code, text)
+	if err != nil {
+		internalError(c)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": acts})
+}
+
+// legalActRevisionItems — строки перечня редакции с цитатами.
+func (s *Server) legalActRevisionItems(c *gin.Context) {
+	id, ok := revisionID(c)
+	if !ok {
+		return
+	}
+	items, err := s.actions.RevisionItems(c.Request.Context(), id)
+	if err != nil {
+		internalError(c)
+		return
+	}
+	rows := make([]gin.H, 0, len(items))
+	for _, item := range items {
+		rows = append(rows, gin.H{
+			"id": item.ID, "code": item.CodePrefix, "partial": item.IsPartial, "exclusion": item.IsExclusion, "itemText": item.ItemText,
+			"docText": item.DocText, "requiredDoc": item.RequiredDoc, "section": item.SectionRef, "quote": item.SourceQuote,
+			"validFrom": item.ValidFrom, "validTo": item.ValidTo, "needsReview": item.NeedsReview, "reviewNote": item.ReviewNote,
+			"suggestedCodes": item.SuggestedCodes, "suggestionStatus": item.SuggestionStatus,
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{"items": rows})
+}
+
+// legalActRevisionText — текст редакции: абзацы и строки таблиц через перевод строки.
+func (s *Server) legalActRevisionText(c *gin.Context) {
+	id, ok := revisionID(c)
+	if !ok {
+		return
+	}
+	content, err := s.actions.LegalActRevisionContent(c.Request.Context(), id)
+	if err != nil {
+		internalError(c)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"text": legalacts.PlainText([]byte(content))})
 }

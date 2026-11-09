@@ -1,9 +1,10 @@
-import { MouseEvent, useEffect, useRef } from 'react'
+import { MouseEvent, useEffect, useRef, useState } from 'react'
 import { canEstimate, canTranslate, isAdmin, roleLabels, User } from '@/shared/types/user'
 import { Link } from '@/shared/router/Link'
 import { paths } from '@/shared/router/router'
 import { useTodayRates } from '@/shared/api/todayRates'
 import { RatesConverter } from './RatesConverter'
+import { HintsPanel } from './HintsPanel'
 import './AppHeader.css'
 
 // home — главная, на неё ведут логотип и пункт «Главная».
@@ -44,7 +45,8 @@ function initials(user: User) {
   return ((parts[0]?.[0] ?? '') + (parts[1]?.[0] ?? '')).toUpperCase() || '?'
 }
 
-const chevron = <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 4l2.5 2.5L7.5 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+const bookIcon = <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h7.5a2 2 0 0 1 2 2v9H5a2 2 0 0 1-2-2v-9Zm0 9a2 2 0 0 1 2-2h7.5M6 5.5h4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+const chevron =<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 4l2.5 2.5L7.5 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
 
 // Общая шапка всех страниц: логотип, «Главная», «Сметы», группы разделов (Коды ТН ВЭД, Инструменты, Администрирование),
 // курс НБРК с конвертером валют и меню профиля (кто вошёл, Выйти). На узком экране меню переносится на вторую строку.
@@ -54,6 +56,7 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
   const allowed = (item: Item) => (canEstimate(user) || !estimateSections.includes(item.value)) && (item.value !== 'translator' || (canTranslate(user) && !translatorOnTop)) && (!adminSections.includes(item.value) || isAdmin(user))
   const menus = groups.map((group) => ({ ...group, items: group.items.filter(allowed) })).filter((group) => group.items.length > 0)
   const headerRef = useRef<HTMLElement>(null)
+  const [hintsOpen, setHintsOpen] = useState(false)
   const rates = useTodayRates()
 
   // Выпадающие меню шапки закрываются щелчком вне их и клавишей Esc (фокус — обратно на кнопку меню).
@@ -94,6 +97,8 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
       })}
     </nav>
     {rates && rates.length > 0 && <RatesConverter rates={rates} />}
+    <button type="button" className="app-header-hints" onClick={() => setHintsOpen(true)} aria-haspopup="dialog" title="Подсказки для сотрудников">{bookIcon}Справочник</button>
+    {hintsOpen && <HintsPanel canEdit={isAdmin(user)} onClose={() => setHintsOpen(false)} />}
     <details className="app-menu app-header-user">
       <summary className="app-header-avatar" title={user.name || user.email} aria-label={`Профиль: ${user.name || user.email}`}>{initials(user)}</summary>
       <div className="app-menu-pop app-menu-right" onClick={closeMenu}>

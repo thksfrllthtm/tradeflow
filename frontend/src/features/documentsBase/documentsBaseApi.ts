@@ -35,7 +35,14 @@ export type Comparison = {
 
 const query = (q: string) => q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''
 
+// Откуда «Документы для ввоза» берут меры: справка tnved.info, локальная база актов или оба (ответ по справке,
+// сравнение в фоне).
+export type DocumentsSource = 'tnved' | 'local' | 'both'
+
 export const documentsBaseApi = {
+  source: () => request<{ source: DocumentsSource }>('/api/tnved-agent/documents-base/source'),
+  setSource: (source: DocumentsSource) =>
+    request<{ source: DocumentsSource }>('/api/tnved-agent/documents-base/source', { method: 'PUT', body: JSON.stringify({ source }) }),
   list: (q: string) => request<{ summary: DocumentsBaseSummary; items: DocumentsBaseItem[] }>(`/api/tnved-agent/documents-base${query(q)}`),
   code: (code: string) => request<DocumentsBaseEntry>(`/api/tnved-agent/documents-base/codes/${code}`),
   comparisons: () => request<{ summary: ComparisonSummary; readiness: MigrationReadiness; items: Comparison[] }>('/api/tnved-agent/documents-base/comparison'),

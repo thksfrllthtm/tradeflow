@@ -87,3 +87,29 @@ func (s *Server) documentsComparison(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, row)
 }
+
+// documentsSource — откуда «Документы для ввоза» сейчас берут меры: tnved, local или both.
+func (s *Server) documentsSource(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"source": s.agent.DocumentsSource()})
+}
+
+// changeDocumentsSource — администратор переключил источник; действует со следующего запуска «Документов».
+func (s *Server) changeDocumentsSource(c *gin.Context) {
+	var input struct {
+		Source string `json:"source"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		badRequest(c, "Укажите источник: tnved, local или both", "source")
+		return
+	}
+	err := s.agent.ChangeDocumentsSource(c.Request.Context(), input.Source, currentUser(c).ID)
+	if errors.Is(err, tnvedagent.ErrLocalActsEmpty) {
+		badRequest(c, "Локальная база актов пуста — сначала загрузите акты", "source")
+		return
+	}
+	if err != nil {
+		s.agentError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"source": s.agent.DocumentsSource()})
+}

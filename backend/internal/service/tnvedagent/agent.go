@@ -11,6 +11,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
@@ -140,9 +141,10 @@ type TNVEDAgentService struct {
 	visionModel *AgentModelClient
 	// documentsModel — модель под-агентов «Документов для ввоза» (другой уровень размышлений); nil — model.
 	documentsModel *AgentModelClient
-	// documentsSource — откуда «Документы для ввоза» берут меры: "" или tnved — справка tnved.info и общая база,
-	// local — локальная база актов (legalacts).
-	documentsSource string
+	// documentsSource — откуда «Документы для ввоза» берут меры (строка): tnved — справка tnved.info и общая база,
+	// local — локальная база актов (legalacts), both — ответ по справке и сравнение с локальной базой в фоне.
+	// Администратор меняет на ходу (documents_source.go), поэтому atomic.
+	documentsSource atomic.Value
 	// compareAll, compareSample — в режиме both полный прогон по локальной базе: всегда или для доли запусков.
 	compareAll    bool
 	compareSample float64
@@ -167,8 +169,6 @@ func (s *TNVEDAgentService) SetTrademarks(registry *trademarks.Service) { s.trad
 // SetDocumentsModel — модель под-агентов «Документов для ввоза» (TNVED_AI_DOCUMENTS_EFFORT).
 func (s *TNVEDAgentService) SetDocumentsModel(model *AgentModelClient) { s.documentsModel = model }
 
-// SetDocumentsSource — TNVED_DOCUMENTS_SOURCE: local — меры из локальной базы актов, иначе справка tnved.info.
-func (s *TNVEDAgentService) SetDocumentsSource(source string) { s.documentsSource = source }
 
 // SetDocumentsCompare — TNVED_DOCUMENTS_COMPARE_FULL и TNVED_DOCUMENTS_COMPARE_FULL_SAMPLE.
 func (s *TNVEDAgentService) SetDocumentsCompare(all bool, sample float64) {

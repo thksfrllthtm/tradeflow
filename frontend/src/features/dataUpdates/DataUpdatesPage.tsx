@@ -16,6 +16,7 @@ import { AntiDumpingImport, antiDumpingApi } from '@/features/directories/nomenc
 import { KzImport, KzImportResult } from '@/features/directories/kzList/kzListApi'
 import { kzImportText, useKzListUpload } from '@/features/directories/kzList/KzListPanel'
 import { useRiskIndicatorsUpload } from '@/features/directories/riskIndicators/RiskIndicatorsPanel'
+import { DocumentsSource, documentsBaseApi } from '@/features/documentsBase/documentsBaseApi'
 import '@/shared/styles/list-page.css'
 import '@/features/directories/components/DirectoryTransfer.css'
 import '@/features/directories/kzList/KzListPanel.css'
@@ -51,11 +52,18 @@ function updated(at?: string, by?: string, details?: ReactNode) {
   return <><time dateTime={at}>{formatRuDate(at.slice(0, 10))}</time>{by && `, ${by}`}{details && <> · {details}</>}</>
 }
 
-// Строка набора данных: название и дата обновления, источник, кнопка; под строкой — сообщения и подробности.
-function Row({ title, meta, source, sourceTitle, action, children }: { title: string; meta: ReactNode; source: string; sourceTitle: string; action: ReactNode; children?: ReactNode }) {
-  return <li className="du-row">
-    <div className="du-main"><b>{title}</b><span className="du-meta">{meta}</span></div>
-    <a className="du-source" href={source} target="_blank" rel="noreferrer" title={sourceTitle}>{new URL(source).hostname.replace(/^www\./, '')} ↗</a>
+const staleDays = 30
+const isStale = (at: string) => Date.now() - Date.parse(at) > staleDays * 24 * 60 * 60 * 1000
+
+// Строка набора данных: точка-статус (зелёная — загружено, жёлтая — не обновлялось больше 30 дней, серая — ещё нет),
+// название и источник, дата обновления; справа кнопка; под строкой — сообщения и подробности.
+function Row({ title, updatedAt, meta, source, sourceTitle, action, children }: { title: string; updatedAt?: string; meta: ReactNode; source: string; sourceTitle: string; action: ReactNode; children?: ReactNode }) {
+  const stale = updatedAt !== undefined && isStale(updatedAt)
+  return <li className={!updatedAt ? 'du-row' : stale ? 'du-row warn' : 'du-row ok'}>
+    <div className="du-main">
+      <span className="du-title"><b>{title}</b><a className="du-source" href={source} target="_blank" rel="noreferrer" title={sourceTitle}>{new URL(source).hostname.replace(/^www\./, '')} ↗</a></span>
+      <span className="du-meta">{meta}{stale && <span className="badge warn">Не обновлялось больше {staleDays} дней</span>}</span>
+    </div>
     <div className="du-action">{action}</div>
     {children && <div className="du-extra">{children}</div>}
   </li>
@@ -116,6 +124,40 @@ function trademarksText(result: TrademarkImport) {
     result.skipped.length > 0 ? `пропущены строки — ${result.skipped.join('; ')}` : '',
   ].filter(Boolean)
   return `Загружено ${formatDisplayNumber(result.summary.total)} действующих записей, из них ${formatDisplayNumber(result.summary.logos)} с логотипом; ${notes.join('; ')}. Логотипы без надписи ИИ подпишет в фоне.`
+}
+
+const sourceOptions: { value: DocumentsSource; title: string; text: string; staff: string }[] = [
+  { value: 'tnved', title: 'Справка tnved.info', text: 'Меры по коду берутся со справки сайта tnved.info, как раньше.', staff: 'Ответ по справке tnved.info' },
+  { value: 'both', title: 'Проверка локальной базы', text: 'Ответ по справке, а в фоне тот же код проверяется по локальной базе актов. Расхождения — в «Базе документов», вкладка «Сравнение».', staff: 'Ответ по справке tnved.info' },
+  { value: 'local', title: 'Локальная база актов', text: 'Меры берутся из нашей базы нормативных актов с цитатами. Сайт tnved.info не открывается.', staff: 'Ответ по локальной базе' },
+]
+
+// Откуда «Документы для ввоза» берут меры. Одна настройка на всех сотрудников, действует со следующего запуска.
+function DocumentsSourceCard() {
+  const [source, setSource] = useState<DocumentsSource | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => { documentsBaseApi.source().then((value) => setSource(value.source)).catch((reason) => setError(errorMessage(reason))) }, [])
+  async function change(value: DocumentsSource) {
+    if (value === source) return
+    setBusy(true); setError('')
+    try { setSource((await documentsBaseApi.setSource(value)).source) } catch (reason) { setError(errorMessage(reason)) } finally { setBusy(false) }
+  }
+  return <section className="du-docsource" aria-labelledby="du-docsource-title">
+    <div className="du-docsource-head">
+      <b id="du-docsource-title">Источник «Документов для ввоза»</b>
+      <span>Откуда берутся разрешительные документы и запреты по коду. Действует для всех сотрудников со следующего запуска.</span>
+    </div>
+    <div className="du-docsource-options" role="radiogroup" aria-labelledby="du-docsource-title">
+      {sourceOptions.map((option) => <label key={option.value} className={source === option.value ? 'du-docsource-option active' : 'du-docsource-option'}>
+        <input type="radio" name="documents-source" value={option.value} checked={source === option.value} disabled={busy || !source} onChange={() => void change(option.value)} />
+        <span className="du-docsource-title">{option.title}{source === option.value && <i className="badge ok">Сейчас</i>}</span>
+        <span className="du-docsource-text">{option.text}</span>
+        <span className="du-docsource-staff">Сотрудник видит: {option.staff}</span>
+      </label>)}
+    </div>
+    {fail(error)}
+  </section>
 }
 
 function takeFile(event: ChangeEvent<HTMLInputElement>) {
@@ -215,7 +257,7 @@ export function DataUpdatesPage({ user, onLogout }: { user: User; onLogout: () =
       {fail(error)}
 
       <ul className="du-list">
-        <Row title="Номенклатура ТН ВЭД ЕАЭС" source={links.nomenclature} sourceTitle="Excel номенклатуры на tws.by"
+        <Row title="Номенклатура ТН ВЭД ЕАЭС" updatedAt={nomenclature?.importedAt}source={links.nomenclature} sourceTitle="Excel номенклатуры на tws.by"
           meta={<>{updated(nomenclature?.importedAt, nomenclature?.importedByName, nomenclature && codes(nomenclature.codeCount))}{toggle('nomenclature')}</>}
           action={<FileButton busy={nomBusy} label="Загрузить .xlsx" accept=".xlsx" title="Excel с tws.by: заменяет номенклатуру целиком, покажет изменённые коды" onChange={(event) => void uploadNomenclature(event)} />}>
           {nomResult && <NomenclatureResult result={nomResult} />}
@@ -223,32 +265,34 @@ export function DataUpdatesPage({ user, onLogout }: { user: User; onLogout: () =
           {nomRowErrors.length > 0 && <ul className="dir-transfer-errors">{nomRowErrors.map((item) => <li key={`${item.row}-${item.message}`}><b>Строка {item.row}</b> {item.message}</li>)}</ul>}
         </Row>
 
-        <Row title="Перечень РК — ставки ниже ЕТТ" source={links.kzList} sourceTitle="Сайт ЕЭК: «Применение ставок, отличных от ставок ЕТТ»"
+        <Row title="Перечень РК — ставки ниже ЕТТ" updatedAt={kz?.importedAt}source={links.kzList} sourceTitle="Сайт ЕЭК: «Применение ставок, отличных от ставок ЕТТ»"
           meta={<>{updated(kz?.importedAt, kz?.importedByName, kz && codes(kz.rowCount))}{toggle('kz')}</>}
           action={kzUpload.action}>
           {kzResult && ok(kzImportText(kzResult))}
           {kzUpload.notes}
         </Row>
 
-        <Row title="Антидемпинговые меры ЕАЭС" source={antiDumping?.registryUrl || links.antiDumping} sourceTitle="Реестр мер ЕЭК"
+        <Row title="Антидемпинговые меры ЕАЭС" updatedAt={antiDumping?.source === 'seed' ? undefined : antiDumping?.importedAt}source={antiDumping?.registryUrl || links.antiDumping} sourceTitle="Реестр мер ЕЭК"
           meta={<>{antiDumping?.source === 'seed' ? 'С сайта ЕЭК ещё не обновлялось' : updated(antiDumping?.importedAt, antiDumping?.importedByName, antiDumping && `мер: ${antiDumping.measureCount}`)}{toggle('antidumping')}</>}
           action={<button type="button" className="secondary" onClick={() => void refreshAntiDumping()} disabled={adBusy}>{adBusy ? 'Обновляем…' : 'Обновить с сайта ЕЭК'}</button>}>
           {adResult && <AntiDumpingResult result={adResult} />}
           {fail(adError)}
         </Row>
 
-        <Row title="СУР — индикаторы риска КГД" source={links.kgd} sourceTitle="Сайт КГД: файлы «24_прил CN», «25_прил CN», «26_прил CN»"
+        <Row title="СУР — индикаторы риска КГД" updatedAt={sir.updatedAt}source={links.kgd} sourceTitle="Сайт КГД: файлы «24_прил CN», «25_прил CN», «26_прил CN»"
           meta={sir.meta} action={sir.action}>
           {sir.extra}
         </Row>
 
-        <Row title="ТРОИС — реестр интеллектуальной собственности" source={links.kgd} sourceTitle="Сайт КГД: файл реестра"
+        <Row title="ТРОИС — реестр интеллектуальной собственности" updatedAt={trademarks?.importedAt || undefined}source={links.kgd} sourceTitle="Сайт КГД: файл реестра"
           meta={<>{updated(trademarks?.importedAt || undefined, trademarks?.importedByName, trademarks && trademarks.total > 0 && `записей: ${formatDisplayNumber(trademarks.total)}`)}{toggle('trademarks')}</>}
           action={<FileButton busy={tmBusy} label="Загрузить файл" accept=".xls,.xlsx" title="Файл КГД как есть (.xls), без пересохранения — так логотипы сохраняются в исходном качестве. Заменяет реестр целиком" onChange={(event) => void uploadTrademarks(event)} />}>
           {tmResult && ok(trademarksText(tmResult))}
           {fail(tmError)}
         </Row>
       </ul>
+
+      <DocumentsSourceCard />
     </section>
   </main>
 }

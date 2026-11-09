@@ -133,7 +133,7 @@ func (s *TNVEDAgentService) executeShadowDocuments(ctx context.Context, session 
 		},
 	}
 	// Тот же источник мер, что у основной модели: иначе второе мнение сравнивает разные базы.
-	if s.documentsSource == "local" {
+	if s.DocumentsSource() == "local" {
 		run.local = s.localDocuments
 	}
 	outcome := run.execute(ctx)

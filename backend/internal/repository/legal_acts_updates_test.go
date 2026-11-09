@@ -71,3 +71,76 @@ func TestApproveLegalActRevision(t *testing.T) {
 		t.Errorf("needs_review после подтверждения: %d", stillReview)
 	}
 }
+
+// Список «Локальная база актов»: по коду — акты со строкой на начало кода или глубже него, по названию — ILIKE.
+func TestLegalActRows(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL не задан")
+	}
+	repo, err := Open(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	actID, err := repo.SaveLegalAct(ctx, LegalAct{RegistryID: "test-rows", AdiletCode: "TEST000002", Title: "Тестовый перечень Зюзя", Role: "main", Kind: "list", Scope: "import", ParseOptions: JSON("{}")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.db.Exec("DELETE FROM legal_acts WHERE id = ?", actID)
+	_, _, err = repo.SaveLegalActRevision(ctx, LegalActRevision{ActID: actID, Source: "adilet", SourceURL: "x", SHA256: "rows", Content: "текст", ParseReport: JSON("{}"), Diff: JSON("{}")},
+		[]MeasureItem{{CodePrefix: "999988", ItemText: "товар", SourceQuote: "q", NeedsReview: true}}, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	has := func(code, text string) bool {
+		rows, err := repo.LegalActRows(ctx, code, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if row.ID == actID {
+				return row.Items == 1 && row.NeedsReview == 1
+			}
+		}
+		return false
+	}
+	for code, want := range map[string]bool{"9999881234": true, "9999": true, "999988": true, "9999890000": false} {
+		if has(code, "") != want {
+			t.Errorf("код %s: want %v", code, want)
+		}
+	}
+	if !has("", "зюзя") || has("", "нет такого") {
+		t.Error("поиск по названию")
+	}
+}
+
+// Настройка приложения: нет строки — "", повторная запись заменяет значение.
+func TestSaveSetting(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL не задан")
+	}
+	repo, err := Open(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	defer repo.db.Exec("DELETE FROM app_settings WHERE key = 'test_setting'")
+	if value, err := repo.Setting(ctx, "test_setting"); err != nil || value != "" {
+		t.Fatalf("нет настройки: %q %v", value, err)
+	}
+	var userID int64
+	repo.db.Raw("SELECT id FROM users ORDER BY id LIMIT 1").Scan(&userID)
+	if userID == 0 {
+		t.Skip("в базе нет сотрудников")
+	}
+	for _, want := range []string{"local", "tnved"} {
+		if err := repo.SaveSetting(ctx, "test_setting", want, userID); err != nil {
+			t.Fatal(err)
+		}
+		if value, _ := repo.Setting(ctx, "test_setting"); value != want {
+			t.Errorf("want %q, got %q", want, value)
+		}
+	}
+}

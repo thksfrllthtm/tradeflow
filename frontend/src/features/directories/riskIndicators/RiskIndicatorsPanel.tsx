@@ -128,5 +128,5 @@ export function useRiskIndicatorsUpload() {
     {rowErrors.length > 0 && <ul className="dir-transfer-errors">{rowErrors.map((item) => <li key={`${item.row}-${item.message}`}><b>Строка {item.row}</b> {item.message}</li>)}</ul>}
   </> : null
 
-  return { meta, action, extra }
+  return { meta, action, extra, updatedAt: latest?.importedAt }
 }

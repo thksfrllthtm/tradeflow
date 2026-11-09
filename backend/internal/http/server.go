@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/config"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
@@ -101,6 +102,14 @@ func newAgentService(database *repository.Repository, decisions *decisions.CodeD
 		agent.SetDocumentsModel(model.WithEffort(cfg.TNVEDAIDocumentsEffort))
 	}
 	agent.SetDocumentsSource(cfg.TNVEDDocumentsSource)
+	// Выбор администратора на странице «Обновление данных» важнее переменной окружения.
+	if database != nil {
+		loadCtx, cancelLoad := context.WithTimeout(context.Background(), 10*time.Second)
+		if err := agent.LoadDocumentsSource(loadCtx); err != nil {
+			log.Printf("documents source: load setting failed, using TNVED_DOCUMENTS_SOURCE: %v", err)
+		}
+		cancelLoad()
+	}
 	agent.SetDocumentsCompare(cfg.TNVEDDocumentsCompareFull, cfg.TNVEDDocumentsCompareSample)
 	if cfg.TNVEDAIShadowModel != "" {
 		agent.SetShadow(tnvedagent.NewAgentModelClient(tnvedagent.AgentModelConfig{
@@ -161,6 +170,9 @@ func (s *Server) Router() *gin.Engine {
 	router.GET("/api/user-actions", s.requireUser, s.requireAdmin, s.listUserActions)
 	// Результаты последних обновлений справочников — страница «Обновление данных».
 	router.GET("/api/data-updates", s.requireUser, s.requireAdmin, s.listDataUpdates)
+	// «Справочник» в шапке: подсказки читают все, правит администратор.
+	router.GET("/api/hints", s.requireUser, s.getHints)
+	router.PUT("/api/hints", s.requireUser, s.requireAdmin, s.saveHints)
 
 	// Подсказки для подбора цен под бюджет в сметах товаров.
 	pricing := router.Group("/api/estimates")
@@ -272,6 +284,8 @@ func (s *Server) Router() *gin.Engine {
 	agent.GET("/documents-base", s.requireAdmin, s.documentsBase)
 	agent.GET("/documents-base/codes/:code", s.requireAdmin, s.documentsBaseCode)
 	agent.GET("/documents-base/sources", s.requireAdmin, s.documentsSources)
+	agent.GET("/documents-base/source", s.requireAdmin, s.documentsSource)
+	agent.PUT("/documents-base/source", s.requireAdmin, s.changeDocumentsSource)
 	agent.GET("/documents-base/comparison", s.requireAdmin, s.documentsComparisons)
 	agent.GET("/documents-base/comparison/:id", s.requireAdmin, s.documentsComparison)
 	agent.POST("/documents-base/comparison/:id/review", s.requireAdmin, s.reviewComparisonDifference)
@@ -281,6 +295,9 @@ func (s *Server) Router() *gin.Engine {
 	router.POST("/api/legal-acts/check/scheduled", s.scheduledLegalActsCheck)
 	legalActs := router.Group("/api/legal-acts")
 	legalActs.Use(s.requireUser, s.requireAdmin)
+	legalActs.GET("", s.legalActsList)
+	legalActs.GET("/revisions/:id/items", s.legalActRevisionItems)
+	legalActs.GET("/revisions/:id/text", s.legalActRevisionText)
 	legalActs.POST("/check", s.startLegalActsCheck)
 	legalActs.GET("/checks", s.legalActsChecks)
 	legalActs.GET("/revisions", s.legalActRevisions)
