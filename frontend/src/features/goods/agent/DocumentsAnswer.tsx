@@ -1,7 +1,8 @@
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
 import { LinkText } from '@/shared/components/LinkText/LinkText'
-import { AgentDocument, AgentMessage, AgentResult, DocumentKind } from './agentApi'
-import { documentsShortText, documentsText } from './answerCopy'
+import { formatCode } from '@/shared/tnved/codes'
+import { AgentDocument, AgentFollowUp, AgentMessage, AgentResult, DocumentKind } from './agentApi'
+import { documentsShortText, documentsText, followUpChanges } from './answerCopy'
 import { CopyAnswer } from './CopyAnswer'
 import './documents.css'
 
@@ -84,6 +85,22 @@ export function DocumentsAnswer({ result }: { result: AgentResult }) {
   </section>
 }
 
+// Ответ на уточнение о документах или наименовании: меры прежнего ответа «Документы для ввоза» с решением
+// при условиях из вопроса. Сверху — меры, решение по которым уточнение изменило (с прежним решением),
+// остальные — свёрнуты под «Без изменений».
+export function FollowUpDocuments({ followUp }: { followUp: AgentFollowUp }) {
+  const { changed, same } = followUpChanges(followUp)
+  if (changed.length === 0) return null
+  return <div className="dl-follow">
+    <p className="dl-title">Документы с учётом уточнения{followUp.documentsCode && ` · ${formatCode(followUp.documentsCode)}`}</p>
+    <ul className="dl-list">{changed.map((item, index) => <DocumentRow key={index} item={item} open followUp />)}</ul>
+    {same.length > 0 && <details className="dl-more">
+      <summary>Без изменений ({same.length})</summary>
+      <ul className="dl-list">{same.map((item, index) => <DocumentRow key={index} item={item} open followUp />)}</ul>
+    </details>}
+  </div>
+}
+
 // Заголовок меры — полностью, с большой буквы (и в сохранённых ответах).
 const measureTitle = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
@@ -98,15 +115,19 @@ export function documentBadge(item: Pick<AgentDocument, 'kind' | 'measure' | 'ut
 
 // Подпись к пояснению меры: у «нужно» — почему, у «возможно» — что уточнить.
 const requirementLabels: Record<AgentDocument['applies'], string> = { yes: 'Почему', maybe: 'Что уточнить', no: 'Почему нет', market: 'Почему' }
+// В ответе на уточнение: «не нужно» вместо «не относится», у «возможно» — условие.
+const followUpLabels: Record<AgentDocument['applies'], string> = { ...appliesLabels, maybe: 'зависит от товара', no: 'не нужно' }
+const followUpRequirementLabels: Record<AgentDocument['applies'], string> = { ...requirementLabels, maybe: 'Условие', no: 'Почему' }
 
 // Мера «нужно» или «возможно» (open) раскрыта: сразу видны почему и подсказка по наименованию, цитата-основание
 // — по клику. Неподходящая — свёрнута до заголовка и акта; по нажатию — пояснение и цитата.
-function DocumentRow({ item, open = false }: { item: AgentDocument; open?: boolean }) {
+function DocumentRow({ item, open = false, followUp = false }: { item: AgentDocument; open?: boolean; followUp?: boolean }) {
   const head = <>
     <div className="dl-top">
       <b>{documentBadge(item) && <span className="dl-kind">{documentBadge(item)}</span>}{measureTitle(item.measure || item.act)}</b>
-      <span className={appliesBadge[item.applies]}>{(item.kind === 'conditional' ? conditionalLabels : appliesLabels)[item.applies]}</span>
+      <span className={appliesBadge[item.applies]}>{(item.kind === 'conditional' ? conditionalLabels : followUp ? followUpLabels : appliesLabels)[item.applies]}</span>
     </div>
+    {followUp && item.was && <span className="dl-was">было: {(item.kind === 'conditional' ? conditionalLabels : appliesLabels)[item.was]}</span>}
     {item.act && item.measure && (item.url
       ? <a className="dl-act" href={item.url} target="_blank" rel="noreferrer">{item.act} ↗</a>
       : <span className="dl-act">{item.act}</span>)}
@@ -116,7 +137,7 @@ function DocumentRow({ item, open = false }: { item: AgentDocument; open?: boole
   if (open) {
     return <li className={`dl-item dl-open ${item.applies}`}>
       {head}
-      {item.requirement && <p className="dl-req"><b>{requirementLabels[item.applies]}:</b> <LinkText text={item.requirement} /></p>}
+      {item.requirement && <p className="dl-req"><b>{(followUp ? followUpRequirementLabels : requirementLabels)[item.applies]}:</b> <LinkText text={item.requirement} /></p>}
       {item.nameHint && <p className="dl-name"><b>Наименование:</b> <LinkText text={item.nameHint} /></p>}
       {basis && <details className="dl-quote"><summary>Цитата из справки или акта</summary>{basis}</details>}
     </li>

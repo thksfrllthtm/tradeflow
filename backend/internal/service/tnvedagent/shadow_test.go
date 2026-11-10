@@ -123,6 +123,38 @@ func TestExecuteShadowContinues(t *testing.T) {
 	}
 }
 
+// Ходы тени одной сессии идут в порядке запуска, даже если поздний готов раньше; другая сессия не ждёт.
+func TestShadowOrderKeepsTurnsInOrder(t *testing.T) {
+	agent := &TNVEDAgentService{}
+	order := make(chan int, 3)
+	finished := make(chan struct{})
+	waits, dones := []func(){}, []func(){}
+	for turn := 0; turn < 3; turn++ {
+		wait, done := agent.shadowOrder(7)
+		waits, dones = append(waits, wait), append(dones, done)
+	}
+	for turn := 2; turn >= 0; turn-- {
+		go func(turn int) {
+			waits[turn]()
+			order <- turn
+			dones[turn]()
+			if turn == 2 {
+				close(finished)
+			}
+		}(turn)
+	}
+	otherWait, otherDone := agent.shadowOrder(8)
+	otherWait()
+	otherDone()
+	<-finished
+	if first, second, third := <-order, <-order, <-order; first != 0 || second != 1 || third != 2 {
+		t.Fatalf("порядок ходов: %d %d %d", first, second, third)
+	}
+	if len(agent.shadowLast) != 0 {
+		t.Fatalf("очередь не очищена: %v", agent.shadowLast)
+	}
+}
+
 // Без тени ничего не запускается; повторный ход берёт последнее сообщение сотрудника.
 func TestLaunchShadowRules(t *testing.T) {
 	agent := &TNVEDAgentService{}

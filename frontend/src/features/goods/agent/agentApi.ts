@@ -79,7 +79,14 @@ export type AgentResult = {
   linksRemoved?: number
   // Знаки ТРОИС в наименованиях строки и бренде с фото (проверяет сервер после итога).
   trademarks?: TrademarkHit[]
+  // Ответ на уточнение без смены кода: сам ответ — в description, коды и наименования — из прежнего ответа.
+  followUp?: AgentFollowUp
 }
+
+// documents — меры ответа «Документы для ввоза» (по коду documentsCode) с решением при условиях из вопроса:
+// applies и requirement (почему) — от агента; сервер присылает список, только если хоть одно решение изменилось
+// (was), и без прежних «не нужно». name — наименование, которое агент рекомендует.
+export type AgentFollowUp = { documentsCode?: string; documents?: AgentDocument[]; name?: string }
 
 // Ответ «/троис»: бренды, прочитанные с фото («SONV (похоже на SONY)»), знаки реестра; photoNote — фото не прочиталось;
 // textNote — что ИИ думает о надписи, которой нет в реестре (похожа ли на известный бренд).
@@ -91,7 +98,9 @@ export type BrandCheck = { brands: string[]; pictures: string[]; hits: Trademark
 // kind — вид документа: cc — сертификат соответствия, dc — декларация соответствия, sgr — СГР, conditional — условный выпуск.
 export type DocumentKind = 'cc' | 'dc' | 'sgr' | 'conditional' | 'other'
 // utilFee — у меры утильсбора: «за товар», «за упаковку» или «за товар и упаковку» (по перечню № 689).
-export type AgentDocument = { kind?: DocumentKind; utilFee?: string; measure: string; act: string; url: string; requirement: string; applies: 'yes' | 'maybe' | 'no' | 'market'; basis?: string; basisSource?: string; nameHint?: string }
+// was — только в ответе на уточнение: прежнее решение, если уточнение его изменило.
+export type DocumentApplies = 'yes' | 'maybe' | 'no' | 'market'
+export type AgentDocument = { kind?: DocumentKind; utilFee?: string; measure: string; act: string; url: string; requirement: string; applies: DocumentApplies; basis?: string; basisSource?: string; nameHint?: string; was?: DocumentApplies }
 
 // Последний сохранённый ответ «Документы для ввоза» по коду: product — для какого товара он был получен.
 export type SavedDocuments = AgentResult & { product: string; savedAt: string }

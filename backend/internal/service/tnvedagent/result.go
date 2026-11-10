@@ -70,6 +70,8 @@ type AgentResult struct {
 	LinksRemoved  int             `json:"linksRemoved,omitempty"`
 	// Trademarks — знаки ТРОИС в наименованиях и бренде с фото (проверяет программа после итога).
 	Trademarks []trademarks.Hit `json:"trademarks,omitempty"`
+	// FollowUp — это ответ на уточнение без смены кода (followup.go): коды и наименования — из прежнего ответа.
+	FollowUp *AgentFollowUp `json:"followUp,omitempty"`
 }
 
 // trademarkSummary — «SONY (похоже), DOVE» для шага в чате.
@@ -111,6 +113,9 @@ type AgentDocument struct {
 	// BasisSource — где найдена цитата: «справка tnved.info», название акта, «страница кода … (TWS.BY)».
 	BasisSource string `json:"basisSource,omitempty"`
 	NameHint    string `json:"nameHint,omitempty"`
+	// Was — только в ответе на уточнение: прежнее решение (Applies) из ответа «Документы для ввоза», если
+	// уточнение его изменило; "" — решение то же.
+	Was string `json:"was,omitempty"`
 }
 
 // Best — первый подходящий код (или первый не «не подходит»).

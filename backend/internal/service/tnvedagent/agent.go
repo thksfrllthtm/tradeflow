@@ -161,6 +161,8 @@ type TNVEDAgentService struct {
 	shadow         shadowModel
 	shadowSettings ShadowSettings
 	shadowSlots    chan struct{}
+	// shadowLast — конец последнего хода тени по сессиям: следующий ход той же сессии ждёт его (shadowOrder).
+	shadowLast map[int64]chan struct{}
 }
 
 // SetTrademarks подключает реестр ТРОИС: инструмент check_trademarks, проверку итога и чтение логотипов.

@@ -59,16 +59,55 @@ func (s *TNVEDAgentService) launchShadow(session repository.TNVEDAgentSession, t
 	if s.shadow == nil {
 		return
 	}
+	var turn func()
 	switch {
 	case session.DocumentsCode != "":
-		go s.shadowDocuments(session, transcript)
+		turn = func() { s.shadowDocuments(session, transcript) }
 	case session.Runs == 0:
-		go s.runShadow(session, transcript, photos)
+		turn = func() { s.runShadow(session, transcript, photos) }
 	default:
 		if text := lastUserMessage(transcript); text != "" {
-			go s.continueShadow(session, text, photos)
+			// Текст сотрудника берётся сейчас: тень может дождаться своей очереди уже после следующего уточнения.
+			shown := s.lastEmployeeText(context.Background(), session.ID)
+			turn = func() { s.continueShadow(session, text, shown, photos) }
 		}
 	}
+	if turn == nil {
+		return
+	}
+	wait, done := s.shadowOrder(session.ID)
+	go func() {
+		defer done()
+		wait()
+		turn()
+	}()
+}
+
+// shadowOrder — очередь ходов тени одной сессии: ход начинается, когда закончился предыдущий. Без неё два
+// уточнения, пришедшие, пока тень занята, выполнялись в случайном порядке (кто первым опросит строку).
+// wait — дождаться предыдущего хода, done — отметить конец своего.
+func (s *TNVEDAgentService) shadowOrder(sessionID int64) (wait, done func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shadowLast == nil {
+		s.shadowLast = map[int64]chan struct{}{}
+	}
+	previous, current := s.shadowLast[sessionID], make(chan struct{})
+	s.shadowLast[sessionID] = current
+	wait = func() {
+		if previous != nil {
+			<-previous
+		}
+	}
+	done = func() {
+		close(current)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.shadowLast[sessionID] == current {
+			delete(s.shadowLast, sessionID)
+		}
+	}
+	return wait, done
 }
 
 // lastUserMessage — текст последнего сообщения сотрудника в переписке ("" — переписка кончается не им).
@@ -129,13 +168,13 @@ func (s *TNVEDAgentService) runShadow(session repository.TNVEDAgentSession, tran
 }
 
 // continueShadow — повторный ход тени: сообщение сотрудника дописывается в её переписку, и она отвечает.
-func (s *TNVEDAgentService) continueShadow(session repository.TNVEDAgentSession, text string, photos []string) {
+func (s *TNVEDAgentService) continueShadow(session repository.TNVEDAgentSession, text, shown string, photos []string) {
 	store := context.Background()
 	run, state, ok := s.claimShadow(store, session)
 	if !ok {
 		return
 	}
-	state.say(text, s.lastEmployeeText(store, session.ID))
+	state.say(text, shown)
 	s.shadowTurn(run.ID, func(ctx context.Context, save func(map[string]any)) map[string]any {
 		return s.executeShadow(ctx, session, state, photos, save)
 	})

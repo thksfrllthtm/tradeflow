@@ -196,12 +196,19 @@ func mergeDocuments(code string, results []documentsTaskResult, matches []actMat
 	return result
 }
 
+// withConformity — в названии меры есть декларация или сертификат соответствия: у меры вида sgr «СГР и
+// декларация о соответствии» декларация тоже подтверждается, и условный выпуск к ней относится.
+func withConformity(measure string) bool {
+	text := strings.ToLower(measure)
+	return strings.Contains(text, "соответств") && (strings.Contains(text, "деклараци") || strings.Contains(text, "сертификат"))
+}
+
 // conditionalDocument — условный выпуск по Правилам РК считает программа: нужен, если нужен СС или ДС;
 // возможен, если они под вопросом; основание — п. 4 Правил, если страница Правил прочитана.
 func conditionalDocument(documents []AgentDocument, rulesText string) AgentDocument {
 	applies, needed := "no", []string{}
 	for _, document := range documents {
-		if document.Kind != documentKindCertificate && document.Kind != documentKindDeclaration {
+		if document.Kind != documentKindCertificate && document.Kind != documentKindDeclaration && !(document.Kind == documentKindRegistration && withConformity(document.Measure)) {
 			continue
 		}
 		switch document.Applies {

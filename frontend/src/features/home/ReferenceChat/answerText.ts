@@ -5,6 +5,15 @@ export function mainCodes(result: AgentResult): string {
   return result.candidates.filter((candidate) => candidate.verdict !== 'no').map((candidate) => `${candidate.code}:${candidate.verdict}`).join(',')
 }
 
+// Коды для строки «Код без изменений»: в ответе на уточнение о документах — код, по которому они получены;
+// в другом ответе на уточнение — подходящие коды без «возможно»; у старых ответов — все прежние.
+export function keptCodes(result: AgentResult): string[] {
+  const main = result.candidates.filter((candidate) => candidate.verdict !== 'no')
+  if (result.followUp?.documentsCode) return [result.followUp.documentsCode]
+  const fits = main.filter((candidate) => candidate.verdict === 'fits')
+  return (result.followUp && fits.length > 0 ? fits : main).map((candidate) => candidate.code)
+}
+
 // Ответ на уточнение считается повтором прошлого, если тексты почти совпадают по словам (Жаккар ≥ 0.8):
 // тогда вместо пересказа показывается «Ответ тот же».
 export function sameAnswer(current: string, previous: string): boolean {

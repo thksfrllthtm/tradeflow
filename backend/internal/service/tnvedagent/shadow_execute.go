@@ -95,8 +95,13 @@ func (s *TNVEDAgentService) executeShadow(ctx context.Context, session repositor
 	if s.trademarks != nil {
 		toolbox.trademarks = s.trademarks.Match
 	}
+	tools := agentTools(reference)
+	if reference {
+		messages, _ := json.Marshal(state.messages)
+		tools = append(tools, setFollowUp(toolbox, state.transcript, shadowResultContents(messages))...)
+	}
 	runner := &agentRunner{
-		model: s.shadow, toolbox: toolbox, system: s.systemPrompt(reference, toolbox.lookPhoto != nil), tools: agentTools(reference),
+		model: s.shadow, toolbox: toolbox, system: s.systemPrompt(reference, toolbox.lookPhoto != nil), tools: tools,
 		transcript: state.transcript, photos: photos, vision: vision, emit: state.event,
 		onStep: func(transcript []map[string]any, step agentUsage) {
 			state.usage.add(step, s.shadow.Cost(step), false)
@@ -114,7 +119,7 @@ func (s *TNVEDAgentService) executeShadow(ctx context.Context, session repositor
 	}
 	state.transcript = runner.transcript
 	changes := state.finish(ctx, outcome, "Теневой подбор занял слишком много времени и остановлен.")
-	if outcome.err == nil && outcome.result != nil {
+	if outcome.err == nil && outcome.result != nil && outcome.result.FollowUp == nil {
 		data, _ := json.Marshal(outcome.result)
 		changes["result"] = repository.JSON(data)
 	}

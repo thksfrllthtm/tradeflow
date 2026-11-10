@@ -79,11 +79,15 @@ func (s *TNVEDAgentService) run(ctx context.Context, sessionID int64) {
 		if s.trademarks != nil {
 			toolbox.trademarks = s.trademarks.Match
 		}
+		tools := agentTools(session.Mode == modeReference)
+		if session.Mode == modeReference {
+			tools = append(tools, setFollowUp(toolbox, transcript, s.sessionResults(store, sessionID))...)
+		}
 		runner := &agentRunner{
 			model:      s.model,
 			toolbox:    toolbox,
 			system:     s.systemPrompt(session.Mode == modeReference, toolbox.lookPhoto != nil),
-			tools:      agentTools(session.Mode == modeReference),
+			tools:      tools,
 			ownEyes:    s.model.Vision() && s.twoModels(),
 			transcript: transcript,
 			photos:     photos,
@@ -119,7 +123,8 @@ func (s *TNVEDAgentService) run(ctx context.Context, sessionID int64) {
 		changes["status"] = "done"
 		// Ответ про документы — в чате и в таблице документов по коду: итог подбора (код строки,
 		// история) остаётся прежним.
-		if outcome.result != nil && !documents {
+		// Ответ на уточнение без смены кода итогом сессии не становится: по итогу «Документы для ввоза» знают товар.
+		if outcome.result != nil && !documents && outcome.result.FollowUp == nil {
 			data, _ := json.Marshal(outcome.result)
 			changes["result"] = repository.JSON(data)
 			if title := resultTitle(outcome.result); session.Mode == modeReference && title != "" {

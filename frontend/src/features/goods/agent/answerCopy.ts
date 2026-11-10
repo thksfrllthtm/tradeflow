@@ -1,7 +1,7 @@
 import { formatRuDate } from '@/shared/lib/dates'
 import { formatCode } from '@/shared/tnved/codes'
 import { goodsNote, shortHolder, TrademarkHit, trademarkName } from '@/shared/trademarks/trademarks'
-import type { AgentDocument, AgentResult, BrandCheck } from './agentApi'
+import type { AgentDocument, AgentFollowUp, AgentResult, BrandCheck } from './agentApi'
 
 // Ответ ИИ обычным текстом — чтобы переслать в WhatsApp или почту: без хода поиска и служебных пометок,
 // только то, что нужно коллеге или клиенту. Абзацы — через пустую строку.
@@ -22,8 +22,36 @@ function trademarksText(hits: TrademarkHit[] | undefined): string {
   })], '\n')
 }
 
+// Меры ответа на уточнение: changed — решение по которым уточнение изменило, same — прежние. У ответов без
+// отметок об изменении все меры считаются изменившимися. Порядок — нужно, зависит от товара, не нужно.
+export function followUpChanges(followUp: AgentFollowUp) {
+  const ordered = (items: AgentDocument[]) => (['yes', 'maybe', 'no'] as const).flatMap((applies) => items.filter((item) => item.applies === applies))
+  const documents = followUp.documents ?? []
+  const changed = documents.filter((item) => item.was)
+  return changed.length > 0 ? { changed: ordered(changed), same: ordered(documents.filter((item) => !item.was)) } : { changed: ordered(documents), same: [] }
+}
+
+// Ответ на уточнение: сам ответ, меры документов с решением и причиной, рекомендуемое наименование.
+function followUpText(result: AgentResult, full: boolean): string {
+  const { changed: documents, same } = followUpChanges(result.followUp ?? {})
+  const title = (item: AgentDocument) => `${item.kind && kindText[item.kind] ? `${kindText[item.kind]}: ` : ''}${item.measure}`
+  const group = (label: string, applies: AgentDocument['applies']) => {
+    const items = documents.filter((item) => item.applies === applies)
+    if (items.length === 0) return ''
+    return full ? join([label, ...items.map((item) => join([`• ${title(item)}`, item.requirement && `  ${item.requirement}`], '\n'))], '\n')
+      : `${label} ${items.map(title).join('; ')}`
+  }
+  return join([
+    result.description,
+    group('Нужно:', 'yes'), group('Зависит от товара:', 'maybe'), group('Не нужно:', 'no'),
+    full && same.length > 0 && `Без изменений: ${same.map(title).join('; ')}`,
+    result.followUp?.name && `Наименование для декларации: ${result.followUp.name}`,
+  ], full ? '\n\n' : '\n')
+}
+
 // Подбор кода: товар, коды с вердиктом, ставками и причиной, наименование для декларации, заметки, ТРОИС.
 export function resultText(result: AgentResult): string {
+  if (result.followUp) return followUpText(result, true)
   const main = result.candidates.filter((candidate) => candidate.verdict !== 'no')
   const codes = main.map((candidate, index) => join([
     `${index === 0 ? 'Код ТН ВЭД' : 'Ещё вариант'}: ${formatCode(candidate.code)} — ${verdictText[candidate.verdict]}`,
@@ -74,6 +102,7 @@ export function brandText(check: BrandCheck): string {
 // по ТРОИС — есть ли знак. Без обоснований, заметок и правообладателей.
 
 export function resultShortText(result: AgentResult): string {
+  if (result.followUp) return followUpText(result, false)
   const main = result.candidates.filter((candidate) => candidate.verdict !== 'no')
   const [best, ...others] = main
   if (!best) return ''

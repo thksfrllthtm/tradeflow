@@ -10,28 +10,32 @@ import { resultShortText, resultText } from '@/features/goods/agent/answerCopy'
 import { CopyAnswer } from '@/features/goods/agent/CopyAnswer'
 import { AgentEvidence } from '@/features/goods/agent/AgentEvidence'
 import { DeclarationsLink } from '@/features/goods/agent/DeclarationsLink'
-import { DocumentsButton } from '@/features/goods/agent/DocumentsAnswer'
-import { mainCodes, sameAnswer } from './answerText'
+import { DocumentsButton, FollowUpDocuments } from '@/features/goods/agent/DocumentsAnswer'
+import { keptCodes, mainCodes, sameAnswer } from './answerText'
 
 const verdictLabels: Record<AgentCandidate['verdict'], string> = { fits: 'подходит', doubtful: 'возможно', no: 'не подходит' }
 const verdictTone: Record<AgentCandidate['verdict'], string> = { fits: 'ok', doubtful: 'warn', no: '' }
 
 // Ответ агента: что за товар, подходящие коды с цитатой и ставками, затем почему не соседние.
-// Ответ на уточнение с теми же кодами — только текст и строка с кодом, без повторных карточек.
+// Ответ на уточнение (followUp; у старых ответов — те же коды, что в прошлом) — текст, меры документов с
+// решением, рекомендуемое наименование и строка с кодом, без повторных карточек.
 type AnswerProps = { sessionId: number; result: AgentResult; previous?: AgentResult; documentsDisabled: boolean; onDocuments: (code: string) => void }
 
 export function Answer({ sessionId, result, previous, documentsDisabled, onDocuments }: AnswerProps) {
   const main = result.candidates.filter((candidate) => candidate.verdict !== 'no')
   const rejected = result.candidates.filter((candidate) => candidate.verdict === 'no')
-  if (previous && main.length > 0 && mainCodes(previous) === mainCodes(result)) {
+  const followUp = result.followUp
+  if (followUp || (previous && main.length > 0 && mainCodes(previous) === mainCodes(result))) {
     return <div className="rc-answer rc-answer-short">
-      {sameAnswer(result.description, previous.description) ? <p className="rc-answer-text rc-muted">Ответ тот же.</p>
+      {!followUp && previous && sameAnswer(result.description, previous.description) ? <p className="rc-answer-text rc-muted">Ответ тот же.</p>
         : result.description && <p className="rc-answer-text"><LinkText text={result.description} /></p>}
+      {followUp && <FollowUpDocuments followUp={followUp} />}
+      {followUp?.name && <DeclarationNames sessionId={sessionId} short={followUp.name} full="" />}
       {result.notes && <p className="rc-note"><LinkText text={result.notes} /></p>}
-      {result.trademarks && <TrademarkHits hits={result.trademarks} />}
+      {!followUp && result.trademarks && <TrademarkHits hits={result.trademarks} />}
       <p className="rc-same-code">
-        <span>{main.length > 1 ? 'Коды без изменений' : 'Код без изменений'}</span>
-        {main.map((candidate) => <CopyCode key={candidate.code} code={candidate.code} className="rc-code small" />)}
+        <span>{keptCodes(result).length > 1 ? 'Коды без изменений' : 'Код без изменений'}</span>
+        {keptCodes(result).map((code) => <CopyCode key={code} code={code} className="rc-code small" />)}
       </p>
       <CopyAnswer short={resultShortText(result)} full={resultText(result)} />
     </div>

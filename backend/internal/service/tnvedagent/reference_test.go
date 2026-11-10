@@ -53,16 +53,115 @@ func TestReferenceModeHasTwoDeclarationNames(t *testing.T) {
 // Уточнение в справочнике: вопрос сотрудника передаётся модели, прежний ответ не пересказывается.
 func TestReferenceFollowUpAnswersTheQuestion(t *testing.T) {
 	prompt := referenceFollowUp("Какие документы нужны?")
-	for _, want := range []string{"«Какие документы нужны?»", "не пересказывай", "повтори прежние коды", "name и nameFull — прежние"} {
+	// Признак, которого не видно (назначение и т.п.), остаётся условием — модель не решает за декларанта.
+	for _, want := range []string{"«Какие документы нужны?»", "Не пересказывай", "answer — код остаётся прежним", "finish — только если", "«Документы для ввоза»",
+		"не утверждай, есть он или нет", "подтверждено документами поставщика", "формулировка в декларации меру не снимает", "по памяти не называй", "не больше 45 слов"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("follow-up prompt has no %q", want)
 		}
 	}
+	if !strings.HasPrefix(prompt, followUpPrefix) {
+		t.Error("follow-up prompt does not start with followUpPrefix: the answer tool would not be offered")
+	}
 	if !strings.Contains(tnvedReferencePrompt(""), "Уточняющие вопросы после ответа") {
 		t.Error("reference prompt has no follow-up rule")
 	}
-	if !strings.Contains(prompt, "«Документы для ввоза»") {
-		t.Error("follow-up prompt does not route document questions to the documents answer")
+}
+
+// Ответ на уточнение (answer): коды и наименования — из прежнего ответа, меры — по номерам из ответа
+// «Документы для ввоза» (название, вид и акт — оттуда, решение и причина — от модели); чужие номера и условный
+// выпуск убираются. На ходе без уточнения или без прежнего ответа инструмента нет.
+func TestAnswerKeepsCodesAndResolvesMeasures(t *testing.T) {
+	previous, _ := json.Marshal(AgentResult{Description: "Поднос.", Name: "Поднос пластмассовый", Candidates: []AgentCandidate{{Code: "3924900009", Verdict: "fits"}}})
+	documents, _ := json.Marshal(AgentResult{DocumentsCode: "3924900009", Documents: []AgentDocument{
+		{Kind: "sgr", Measure: "СГР", Act: "Решение КТС № 299", URL: "https://example.org/299", Applies: "maybe", Basis: "цитата"},
+		{Kind: "conditional", Measure: "Условный выпуск", Applies: "yes"},
+		{Kind: "cc", Measure: "Сертификат ТР ТС 007/2011", Applies: "maybe"},
+	}})
+	followUp := []map[string]any{{"role": "user", "content": referenceFollowUp("а если для взрослых?")}}
+	toolbox := newAgentToolbox(&fakeAgentData{})
+	if tools := setFollowUp(toolbox, []map[string]any{{"role": "user", "content": rerunPrompt}}, []json.RawMessage{previous}); tools != nil {
+		t.Fatalf("«подобрать заново» — не уточнение: %s", toolNames(tools))
+	}
+	if tools := setFollowUp(toolbox, followUp, []json.RawMessage{documents}); tools != nil {
+		t.Fatalf("без прежнего ответа о коде answer не выдаётся: %s", toolNames(tools))
+	}
+	if tools := setFollowUp(toolbox, followUp, []json.RawMessage{previous, documents}); toolNames(tools) != "answer" {
+		t.Fatalf("на уточнении нужен answer: %s", toolNames(tools))
+	}
+	if _, problem := toolbox.answer(`{"text":" "}`); problem == "" {
+		t.Fatal("пустой ответ принят")
+	}
+	result, problem := toolbox.answer(`{"text":"Детские документы не нужны.","name":"поднос для взрослых","documents":[
+		{"n":3,"applies":"no","reason":"Товар для взрослых."},{"n":1,"applies":"maybe","reason":"Не нужна, если не для пищи."},
+		{"n":2,"applies":"yes","reason":"."},{"n":9,"applies":"yes","reason":"нет такой"},{"n":3,"applies":"yes","reason":"повтор"}]}`)
+	if problem != "" || result == nil || result.FollowUp == nil {
+		t.Fatalf("ответ не принят: %q %+v", problem, result)
+	}
+	if result.Description != "Детские документы не нужны." || result.Name != "Поднос пластмассовый" || len(result.Candidates) != 1 || result.Candidates[0].Code != "3924900009" {
+		t.Fatalf("коды и наименование — из прежнего ответа: %+v", result)
+	}
+	got := result.FollowUp
+	if got.DocumentsCode != "3924900009" || got.Name == "" || len(got.Documents) != 3 {
+		t.Fatalf("меры: %+v", got)
+	}
+	// Условный выпуск считает программа по новым решениям: сертификат стал не нужен — выпуск не применяется.
+	if last := got.Documents[2]; last.Kind != documentKindConditional || last.Applies != "no" || last.Was != "yes" {
+		t.Fatalf("условный выпуск: %+v", last)
+	}
+	// Was — прежнее решение только у мер, которые уточнение изменило.
+	if got.Documents[0].Was != "maybe" || got.Documents[1].Was != "" {
+		t.Fatalf("что изменилось: %+v", got.Documents)
+	}
+	// Ни одно решение не изменилось — список в чат не идёт: ответ уже в тексте.
+	steady := newAgentToolbox(&fakeAgentData{})
+	steady.previous = toolbox.previous
+	steady.documentsAnswer = &AgentResult{DocumentsCode: "3924900009", Documents: []AgentDocument{{Kind: "cc", Measure: "Сертификат", Applies: "yes"}, {Kind: "other", Measure: "СИЗ", Applies: "no"}, conditionalDocument([]AgentDocument{{Kind: "cc", Applies: "yes"}}, "")}}
+	if same, problem := steady.answer(`{"text":"Сертификат остаётся нужным.","documents":[{"n":1,"applies":"yes","reason":"Название меру не снимает."},{"n":2,"applies":"no","reason":"."}]}`); problem != "" || same.FollowUp.DocumentsCode != "" || len(same.FollowUp.Documents) != 0 {
+		t.Fatalf("без изменений: %q %+v", problem, same.FollowUp)
+	}
+	// Изменилась одна мера — рядом остаются прежние «нужно», а прежние «не нужно» не показываются.
+	if one, _ := steady.answer(`{"text":"Зависит от комплекта.","documents":[{"n":1,"applies":"maybe","reason":"Не нужен, если…"},{"n":2,"applies":"no","reason":"."}]}`); len(one.FollowUp.Documents) != 2 || one.FollowUp.Documents[0].Was != "yes" || one.FollowUp.Documents[1].Kind != documentKindConditional {
+		t.Fatalf("одна мера: %+v", one.FollowUp.Documents)
+	}
+	// Длинный текст — модели попытка сократить.
+	if _, problem := toolbox.answer(`{"text":"` + strings.Repeat("слово ", answerMaxWords+1) + `"}`); !strings.Contains(problem, "сократи text") {
+		t.Fatalf("длинный текст принят: %q", problem)
+	}
+	// Пропущенная мера «возможно» переносится с прежним решением, а модели — замечание.
+	partial, problem := toolbox.answer(`{"text":"Сертификат нужен.","documents":[{"n":3,"applies":"yes","reason":"Детский товар."}]}`)
+	if !strings.Contains(problem, "№ 1") || len(partial.FollowUp.Documents) != 3 || partial.FollowUp.Documents[1].Requirement != unchangedMeasure || partial.FollowUp.Documents[2].Applies != "yes" {
+		t.Fatalf("неполный список: %q %+v", problem, partial.FollowUp.Documents)
+	}
+	// Вопрос не о документах: список пустой, пропуски не считаются.
+	if rates, problem := toolbox.answer(`{"text":"Пошлина 6,5%."}`); problem != "" || len(rates.FollowUp.Documents) != 0 {
+		t.Fatalf("ответ о ставках: %q %+v", problem, rates.FollowUp)
+	}
+	// Код сменился: меры прежнего кода в ответ не попадают.
+	changed, _ := json.Marshal(AgentResult{Name: "Перчатки", Candidates: []AgentCandidate{{Code: "4015190000", Verdict: "fits"}, {Code: "3924900009", Verdict: "no"}}})
+	setFollowUp(toolbox, followUp, []json.RawMessage{previous, documents, changed})
+	if other, _ := toolbox.answer(`{"text":"Запросите документы заново.","documents":[{"n":1,"applies":"yes","reason":"."}]}`); other.FollowUp.DocumentsCode != "" || len(other.FollowUp.Documents) != 0 {
+		t.Fatalf("меры чужого кода: %+v", other.FollowUp)
+	}
+	if first := got.Documents[0]; first.Measure != "Сертификат ТР ТС 007/2011" || first.Kind != "cc" || first.Applies != "no" || first.Requirement != "Товар для взрослых." {
+		t.Fatalf("первая мера: %+v", first)
+	}
+	if second := got.Documents[1]; second.Act != "Решение КТС № 299" || second.URL == "" || second.Applies != "maybe" || second.Basis != "" {
+		t.Fatalf("вторая мера: %+v", second)
+	}
+}
+
+// Цикл агента принимает answer как итог хода: в ленту идёт result с followUp.
+func TestRunnerAcceptsAnswer(t *testing.T) {
+	model := &scriptedModel{replies: []agentReply{{ToolCalls: []agentToolCall{call("a1", "answer", map[string]any{"text": "Пошлина 6,5%, НДС 16%."})}}}}
+	runner, _ := newTestRunner(model, &fakeAgentData{})
+	runner.toolbox.previous = &AgentResult{Name: "Поднос", Candidates: []AgentCandidate{{Code: "3924900009", Verdict: "fits"}}}
+	runner.finalize = func(*AgentResult) {
+		t.Fatal("знаки ТРОИС на уточнении заново не проверяются")
+	}
+	outcome := runner.execute(context.Background())
+	if outcome.status != "done" || outcome.result == nil || outcome.result.FollowUp == nil || outcome.result.Description != "Пошлина 6,5%, НДС 16%." || outcome.result.Best().Code != "3924900009" {
+		t.Fatalf("итог: %+v", outcome)
 	}
 }
 
@@ -75,7 +174,7 @@ func TestDocumentsReplyKeepsMeasures(t *testing.T) {
 		NameHint: "Если поднос столовый — «поднос столовый пластмассовый для подачи пищи»: СГР не нужен",
 	}}}}
 	reply := documentsReply("3924900009", outcome)
-	for _, want := range []string{"Нужны санконтроль и СГР.", "Свидетельство о госрегистрации", "Решение КТС № 299", "Изделие для контакта с пищей", "возможно",
+	for _, want := range []string{"Нужны санконтроль и СГР.", "\n1. Свидетельство о госрегистрации", "Решение КТС № 299", "Изделие для контакта с пищей", "возможно",
 		"«изделия, контактирующие с пищевыми продуктами»", "СГР не нужен"} {
 		if !strings.Contains(reply, want) {
 			t.Errorf("documents reply has no %q:\n%s", want, reply)
@@ -125,5 +224,22 @@ func TestReferenceModeHasNoAskUser(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("модели объяснено, что вопросов в справочнике нет")
+	}
+}
+
+// «Что изменилось» считается от последнего ответа в чате: после уточнения «для взрослых» мера стала «зависит»,
+// и на следующее уточнение «для детей» она снова «нужно» — это изменение, а не «без изменений».
+func TestFollowUpChangesAreCountedFromLastAnswer(t *testing.T) {
+	previous, _ := json.Marshal(AgentResult{Name: "Поднос", Candidates: []AgentCandidate{{Code: "3924100000", Verdict: "fits"}}})
+	documents, _ := json.Marshal(AgentResult{DocumentsCode: "3924100000", Documents: []AgentDocument{{Kind: "sgr", Measure: "СГР и декларация ТР ТС 007/2011", Act: "Решение № 28", Applies: "yes"}}})
+	followUp := []map[string]any{{"role": "user", "content": referenceFollowUp("а если для детей до 3 лет?")}}
+	toolbox := newAgentToolbox(&fakeAgentData{})
+	setFollowUp(toolbox, followUp, []json.RawMessage{previous, documents})
+	first, _ := toolbox.answer(`{"text":"Зависит от назначения.","documents":[{"n":1,"applies":"maybe","reason":"Не нужна, если не детский."}]}`)
+	firstJSON, _ := json.Marshal(first)
+	setFollowUp(toolbox, followUp, []json.RawMessage{previous, documents, firstJSON})
+	second, _ := toolbox.answer(`{"text":"Для детского подноса нужны.","documents":[{"n":1,"applies":"yes","reason":"Товар для детей до 3 лет."}]}`)
+	if got := second.FollowUp.Documents; len(got) != 1 || got[0].Applies != "yes" || got[0].Was != "maybe" {
+		t.Fatalf("изменение от последнего ответа: %+v", got)
 	}
 }

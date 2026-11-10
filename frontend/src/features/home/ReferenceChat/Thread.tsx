@@ -97,6 +97,7 @@ function turnLabel(message: AgentMessage): Turn | null {
     case 'documents': return { tone: 'docs', title: 'Запрос документов для ввоза', code: message.content.code }
     case 'result': return message.content.documentsCode
       ? { tone: 'docs', title: 'Ответ: документы для ввоза', code: message.content.documentsCode }
+      : message.content.followUp ? { tone: 'answer', title: 'Ответ на уточнение', text: message.content.description }
       : { tone: 'answer', title: 'Ответ: код ТН ВЭД', code: message.content.candidates[0]?.code, text: message.content.candidates[0] ? undefined : 'код не подобран' }
     case 'trademarks': return { tone: 'answer', title: 'Ответ: проверка ТРОИС', text: message.content.hits.length > 0 ? `найдено знаков: ${message.content.hits.length}` : 'знаков не найдено' }
     default: return null

@@ -31,6 +31,11 @@ func TestConditionalDocument(t *testing.T) {
 	if no := conditionalDocument([]AgentDocument{{Kind: "other", Applies: "yes"}, {Kind: "cc", Applies: "no"}}, rules); no.Applies != "no" || no.Basis != "" {
 		t.Fatalf("no: %+v", no)
 	}
+	// Декларация внутри меры «СГР и декларация» (вид sgr) тоже считается: выпуск не «не применяется».
+	mixed := conditionalDocument([]AgentDocument{{Kind: "sgr", Measure: "Свидетельство о государственной регистрации и декларация о соответствии ТР ТС 007/2011", Applies: "yes"}, {Kind: "cc", Applies: "no"}}, "")
+	if mixed.Applies != "yes" || !strings.Contains(mixed.Requirement, "декларация о соответствии") {
+		t.Fatalf("mixed: %+v", mixed)
+	}
 	documents := []AgentDocument{}
 	for index := 0; index < 25; index++ {
 		documents = append(documents, AgentDocument{Kind: "other", Measure: fmt.Sprintf("Мера %d", index), Applies: "no"})

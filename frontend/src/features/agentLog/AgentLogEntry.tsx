@@ -9,11 +9,11 @@ import { formatCode } from '@/shared/tnved/codes'
 import { decisionStatusLabels, decisionStatusTones } from '@/shared/tnved/decisions'
 import { AgentMessage, AgentResult } from '@/features/goods/agent/agentApi'
 import { AgentEvidence } from '@/features/goods/agent/AgentEvidence'
-import { DocumentsAnswer } from '@/features/goods/agent/DocumentsAnswer'
+import { DocumentsAnswer, FollowUpDocuments } from '@/features/goods/agent/DocumentsAnswer'
 import { DeclarationsLink } from '@/features/goods/agent/DeclarationsLink'
 import { chatBlocks, StepsGroup } from '@/features/goods/agent/AgentSteps'
 import { CandidateRates, CandidateWhy, CodeLine, verdictLabels } from '@/features/goods/agent/ResultCard'
-import { mainCodes } from '@/features/home/ReferenceChat/answerText'
+import { keptCodes, mainCodes } from '@/features/home/ReferenceChat/answerText'
 import { agentLogApi, LogEntry, LogModel, ShadowMessage, TranscriptMessage } from './agentLogApi'
 import { comparison, costText, durationText, modelOutcome, statusLabels } from './logRows'
 
@@ -139,10 +139,12 @@ function LogMessage({ message, previous }: { message: AgentMessage; previous?: A
 function ReadOnlyResult({ result, previous }: { result: AgentResult; previous?: AgentResult }) {
   const main = result.candidates.filter((candidate) => candidate.verdict !== 'no')
   const rejected = result.candidates.filter((candidate) => candidate.verdict === 'no')
-  if (previous && main.length > 0 && mainCodes(previous) === mainCodes(result)) return <section className="ag-result">
+  if (result.followUp || (previous && main.length > 0 && mainCodes(previous) === mainCodes(result))) return <section className="ag-result">
     {result.description && <p className="ag-desc"><LinkText text={result.description} /></p>}
+    {result.followUp && <FollowUpDocuments followUp={result.followUp} />}
+    {result.followUp?.name && <p className="ag-name">Наименование: {result.followUp.name}</p>}
     {result.notes && <p className="ag-note"><LinkText text={result.notes} /></p>}
-    <p className="ag-notice">{main.length > 1 ? 'Коды без изменений' : 'Код без изменений'}: {main.map((candidate) => formatCode(candidate.code)).join(', ')}</p>
+    <p className="ag-notice">{keptCodes(result).length > 1 ? 'Коды без изменений' : 'Код без изменений'}: {keptCodes(result).map(formatCode).join(', ')}</p>
   </section>
   const card = (candidate: AgentResult['candidates'][number]) => <article key={candidate.code} className={`ag-cand ${candidate.verdict}`}>
     <div className="ag-row-top"><CodeLine code={candidate.code} name={candidate.nomenclature?.name} /><i className={`ag-pill ${candidate.verdict}`}>{verdictLabels[candidate.verdict]}</i></div>

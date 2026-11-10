@@ -254,7 +254,7 @@ func (r *agentRunner) execute(ctx context.Context) agentOutcome {
 		for index := range reply.ToolCalls {
 			call := reply.ToolCalls[index]
 			switch call.Function.Name {
-			case "finish":
+			case "finish", "answer":
 				if finishCall == nil {
 					finishCall = &reply.ToolCalls[index]
 					continue
@@ -285,8 +285,11 @@ func (r *agentRunner) execute(ctx context.Context) agentOutcome {
 			}
 		}
 		if finishCall != nil {
-			result, problem, err := r.toolbox.finish(ctx, finishCall.Function.Arguments)
-			if err != nil {
+			var result *AgentResult
+			var problem string
+			if finishCall.Function.Name == "answer" {
+				result, problem = r.toolbox.answer(finishCall.Function.Arguments)
+			} else if result, problem, err = r.toolbox.finish(ctx, finishCall.Function.Arguments); err != nil {
 				return agentOutcome{err: err}
 			}
 			if askCall != nil {
@@ -307,7 +310,8 @@ func (r *agentRunner) execute(ctx context.Context) agentOutcome {
 			}
 			r.toolMessage(finishCall.ID, `{"status":"ok"}`)
 			r.onStep(r.transcript, reply.Usage)
-			if r.finalize != nil {
+			// Ответ на уточнение новых наименований не даёт: знаки ТРОИС остаются из прежнего ответа.
+			if r.finalize != nil && result.FollowUp == nil {
 				r.finalize(result)
 			}
 			r.emit("result", result)

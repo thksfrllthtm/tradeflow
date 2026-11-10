@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -39,9 +40,10 @@ func documentsReply(code string, outcome agentOutcome) string {
 	if outcome.result != nil {
 		var reply strings.Builder
 		reply.WriteString("Документы для ввоза для кода " + FormatTNVEDCode(code) + ": " + outcome.result.Description)
-		applies := map[string]string{"yes": "нужно", "maybe": "возможно", "no": "не нужно"}
-		for _, document := range outcome.result.Documents {
-			reply.WriteString("\n- " + document.Measure)
+		applies := map[string]string{"yes": "нужно", "maybe": "возможно", "no": "не нужно", "market": "для обращения на рынке, при таможенном оформлении не подтверждается"}
+		// Номер меры — её место в ответе: по нему модель ссылается на меру в ответе на уточнение (answer).
+		for index, document := range outcome.result.Documents {
+			reply.WriteString(fmt.Sprintf("\n%d. %s", index+1, document.Measure))
 			if document.Act != "" {
 				reply.WriteString(" (" + document.Act + ")")
 			}

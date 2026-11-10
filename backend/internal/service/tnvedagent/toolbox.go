@@ -124,6 +124,9 @@ type agentToolbox struct {
 	fileCode string
 	// trademarks — поиск знаков ТРОИС (nil — инструмента нет).
 	trademarks func(ctx context.Context, texts []string, code string) ([]trademarks.Hit, error)
+	// previous и documentsAnswer — прежний ответ о коде и ответ «Документы для ввоза» на ходе-уточнении
+	// (инструмент answer); nil — ход не уточнение или такого ответа не было.
+	previous, documentsAnswer *AgentResult
 }
 
 func newAgentToolbox(data agentData) *agentToolbox {
