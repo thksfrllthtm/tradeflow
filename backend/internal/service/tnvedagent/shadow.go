@@ -44,32 +44,25 @@ type ShadowSettings struct {
 	DailyLimit int
 }
 
-// SetShadow включает теневой подбор второй моделью; без ключа модели или бюджета тень остаётся выключенной.
-func (s *TNVEDAgentService) SetShadow(model *AgentModelClient, settings ShadowSettings) {
-	if model == nil || !model.Configured() || !settings.BudgetUSD.IsPositive() {
-		log.Printf("shadow: выключена — нужны модель с ключом и TNVED_AI_SHADOW_BUDGET_USD > 0")
-		return
-	}
-	s.shadow, s.shadowSettings = model, settings
-}
-
 // launchShadow — ход тени для хода сессии: первый — с той же переписки, следующие — с тем же сообщением
 // сотрудника в переписке тени, «Документы для ввоза» — своими под-агентами. В фоне, основной подбор тень не ждёт.
+// Модель тени берётся сейчас: администратор может выключить тень или поменять роли, пока ход ждёт очереди.
 func (s *TNVEDAgentService) launchShadow(session repository.TNVEDAgentSession, transcript []map[string]any, photos []string) {
-	if s.shadow == nil {
+	shadow := s.currentShadow()
+	if shadow == nil {
 		return
 	}
 	var turn func()
 	switch {
 	case session.DocumentsCode != "":
-		turn = func() { s.shadowDocuments(session, transcript) }
+		turn = func() { s.shadowDocuments(shadow, session, transcript) }
 	case session.Runs == 0:
-		turn = func() { s.runShadow(session, transcript, photos) }
+		turn = func() { s.runShadow(shadow, session, transcript, photos) }
 	default:
 		if text := lastUserMessage(transcript); text != "" {
 			// Текст сотрудника берётся сейчас: тень может дождаться своей очереди уже после следующего уточнения.
 			shown := s.lastEmployeeText(context.Background(), session.ID)
-			turn = func() { s.continueShadow(session, text, shown, photos) }
+			turn = func() { s.continueShadow(shadow, session, text, shown, photos) }
 		}
 	}
 	if turn == nil {
@@ -139,9 +132,9 @@ func (s *TNVEDAgentService) lastEmployeeText(ctx context.Context, sessionID int6
 }
 
 // createShadowRun — строка тени для сессии: пропущенная с причиной, если бюджет или дневной лимит исчерпаны.
-func (s *TNVEDAgentService) createShadowRun(store context.Context, session repository.TNVEDAgentSession) (repository.TNVEDAgentShadowRun, error) {
+func (s *TNVEDAgentService) createShadowRun(store context.Context, shadow shadowModel, session repository.TNVEDAgentSession) (repository.TNVEDAgentShadowRun, error) {
 	now := time.Now().UTC()
-	run := repository.TNVEDAgentShadowRun{SessionID: session.ID, Model: s.shadowRunName(), Status: "running", Transcript: repository.JSON("[]"),
+	run := repository.TNVEDAgentShadowRun{SessionID: session.ID, Model: s.shadowRunName(shadow), Status: "running", Transcript: repository.JSON("[]"),
 		Messages: repository.JSON("[]"), Result: repository.JSON("null"), CostUSD: decimal.Zero, VisionCostUSD: decimal.Zero, StartedAt: now}
 	reason, err := s.shadowLimit(store)
 	if err != nil {
@@ -156,24 +149,26 @@ func (s *TNVEDAgentService) createShadowRun(store context.Context, session repos
 	return run, err
 }
 
-func (s *TNVEDAgentService) runShadow(session repository.TNVEDAgentSession, transcript []map[string]any, photos []string) {
-	run, err := s.createShadowRun(context.Background(), session)
+func (s *TNVEDAgentService) runShadow(shadow shadowModel, session repository.TNVEDAgentSession, transcript []map[string]any, photos []string) {
+	run, err := s.createShadowRun(context.Background(), shadow, session)
 	if err != nil || run.Status == "skipped" {
 		return
 	}
-	state := newShadowState(transcript, s.shadow.Vision())
+	state := newShadowState(transcript, shadow.Vision())
+	state.model = shadow
 	s.shadowTurn(run.ID, func(ctx context.Context, save func(map[string]any)) map[string]any {
 		return s.executeShadow(ctx, session, state, photos, save)
 	})
 }
 
 // continueShadow — повторный ход тени: сообщение сотрудника дописывается в её переписку, и она отвечает.
-func (s *TNVEDAgentService) continueShadow(session repository.TNVEDAgentSession, text, shown string, photos []string) {
+func (s *TNVEDAgentService) continueShadow(shadow shadowModel, session repository.TNVEDAgentSession, text, shown string, photos []string) {
 	store := context.Background()
 	run, state, ok := s.claimShadow(store, session)
 	if !ok {
 		return
 	}
+	state.model = shadow
 	state.say(text, shown)
 	s.shadowTurn(run.ID, func(ctx context.Context, save func(map[string]any)) map[string]any {
 		return s.executeShadow(ctx, session, state, photos, save)
@@ -182,7 +177,7 @@ func (s *TNVEDAgentService) continueShadow(session repository.TNVEDAgentSession,
 
 // shadowDocuments — «Документы для ввоза» у тени: по тому же коду, товару и описанию фото, что у основной
 // модели. Если подбора кода у тени не было (включили позже), строка создаётся только под документы.
-func (s *TNVEDAgentService) shadowDocuments(session repository.TNVEDAgentSession, mainTranscript []map[string]any) {
+func (s *TNVEDAgentService) shadowDocuments(shadow shadowModel, session repository.TNVEDAgentSession, mainTranscript []map[string]any) {
 	store := context.Background()
 	run, state, ok := s.claimShadow(store, session)
 	if !ok {
@@ -190,11 +185,12 @@ func (s *TNVEDAgentService) shadowDocuments(session repository.TNVEDAgentSession
 			return
 		}
 		var err error
-		if run, err = s.createShadowRun(store, session); err != nil || run.Status == "skipped" {
+		if run, err = s.createShadowRun(store, shadow, session); err != nil || run.Status == "skipped" {
 			return
 		}
-		state = newShadowState(nil, s.shadow.Vision())
+		state = newShadowState(nil, shadow.Vision())
 	}
+	state.model = shadow
 	if text := lastUserMessage(mainTranscript); text != "" {
 		state.transcript = append(state.transcript, map[string]any{"role": "user", "content": text})
 	}
@@ -210,10 +206,10 @@ func (s *TNVEDAgentService) shadowDocuments(session repository.TNVEDAgentSession
 const shadowOpinionWait = 90 * time.Second
 
 func (s *TNVEDAgentService) shadowName() string {
-	if s.shadow == nil {
-		return ""
+	if shadow := s.currentShadow(); shadow != nil {
+		return shadow.Name()
 	}
-	return s.shadow.Name()
+	return ""
 }
 
 // shadowResultContents — содержимое итогов (result) из ленты тени.
@@ -236,7 +232,7 @@ func shadowResultContents(messages repository.JSON) []json.RawMessage {
 // shadowOpinionWait), сверяет наборы мер «нужно» (итог — в строку тени) и отдаёт её документы, чтобы спорные
 // меры стали «возможно» ещё до показа. nil — тени нет.
 func (s *TNVEDAgentService) documentsSecondOpinion(store context.Context, session repository.TNVEDAgentSession) func(context.Context, *AgentResult) *AgentResult {
-	if s.shadow == nil {
+	if s.currentShadow() == nil {
 		return nil
 	}
 	return func(ctx context.Context, main *AgentResult) *AgentResult {
@@ -268,7 +264,8 @@ func (s *TNVEDAgentService) documentsSecondOpinion(store context.Context, sessio
 // успело): сверить наборы мер «нужно», итог — в строку тени; при расхождении спорные меры в уже показанном
 // ответе становятся «возможно», в чат — заметка, в базу ответов по коду — обновлённый итог.
 func (s *TNVEDAgentService) compareShadowDocuments(store context.Context, sessionID int64, code string) {
-	if s.shadow == nil || code == "" {
+	shadow := s.currentShadow()
+	if shadow == nil || code == "" {
 		return
 	}
 	run, err := s.repository.ShadowRunBySession(store, sessionID)
@@ -299,7 +296,7 @@ func (s *TNVEDAgentService) compareShadowDocuments(store context.Context, sessio
 		return
 	}
 	rules, _ := s.data.WebPage(store, conditionalReleaseURL)
-	if applySecondOpinion(mainResult, shadowResult.Documents, s.shadow.Name(), rules.Text, nil, 0) == 0 {
+	if applySecondOpinion(mainResult, shadowResult.Documents, shadow.Name(), rules.Text, nil, 0) == 0 {
 		return
 	}
 	data, _ := json.Marshal(mainResult)
@@ -307,7 +304,7 @@ func (s *TNVEDAgentService) compareShadowDocuments(store context.Context, sessio
 	if session, err := s.repository.AgentSessionByID(store, sessionID); err == nil {
 		s.saveCodeDocuments(store, session, mainResult)
 	}
-	s.emit(store, sessionID, "notice", map[string]string{"text": fmt.Sprintf("Вторая модель (%s) не согласна с частью мер «Документов для ввоза» для кода %s: они отмечены «возможно» с её доводом — откройте ответ заново и проверьте по актам.", s.shadow.Name(), FormatTNVEDCode(code))})
+	s.emit(store, sessionID, "notice", map[string]string{"text": fmt.Sprintf("Вторая модель (%s) не согласна с частью мер «Документов для ввоза» для кода %s: они отмечены «возможно» с её доводом — откройте ответ заново и проверьте по актам.", shadow.Name(), FormatTNVEDCode(code))})
 }
 
 // claimShadow — строка тени сессии, занятая под новый ход, и её состояние. Ждёт, пока тень закончит прошлый
@@ -369,7 +366,11 @@ func (s *TNVEDAgentService) shadowTurn(runID int64, execute func(ctx context.Con
 	}
 	runCtx, cancelRun := context.WithTimeout(ctx, agentRunTimeout)
 	defer cancelRun()
+	started := time.Now()
 	s.saveShadow(store, runID, execute(runCtx, func(changes map[string]any) { s.saveShadow(store, runID, changes) }))
+	if err := s.repository.AddShadowWorkSeconds(store, runID, time.Since(started).Seconds()); err != nil {
+		log.Printf("shadow %d: время хода: %v", runID, err)
+	}
 }
 
 func (s *TNVEDAgentService) saveShadow(ctx context.Context, id int64, changes map[string]any) {

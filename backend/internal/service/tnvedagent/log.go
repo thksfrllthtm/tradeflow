@@ -24,6 +24,8 @@ type AgentLogModelView struct {
 	CostUSD  string   `json:"costUsd"`
 	Steps    int      `json:"steps"`
 	Seconds  *float64 `json:"seconds"`
+	// Whole — Seconds за весь разговор (сумма ходов); false — до первого итога (подбор до учёта времени).
+	Whole bool `json:"whole"`
 }
 
 // AgentLogDecisionView — запись базы решений по подбору: что применил сотрудник и что подтвердил администратор.
@@ -135,12 +137,13 @@ func (s *TNVEDAgentService) Log(ctx context.Context, filter AgentLogFilter) (Age
 }
 
 func (s *TNVEDAgentService) shadowStatus(ctx context.Context) (AgentShadowStatus, error) {
-	if s.shadow == nil {
+	shadow := s.currentShadow()
+	if shadow == nil {
 		return AgentShadowStatus{}, nil
 	}
 	spent, today, err := s.repository.ShadowSpend(ctx, dayStart(time.Now()))
 	return AgentShadowStatus{
-		Enabled: true, Model: s.shadow.Name(), Vision: s.shadow.Vision(), BudgetUSD: s.shadowSettings.BudgetUSD.StringFixed(2),
+		Enabled: true, Model: shadow.Name(), Vision: shadow.Vision(), BudgetUSD: s.shadowSettings.BudgetUSD.StringFixed(2),
 		SpentUSD: spent.StringFixed(2), DailyLimit: s.shadowSettings.DailyLimit, Today: today,
 	}, err
 }
@@ -149,11 +152,13 @@ func logRowView(row repository.AgentLogRow) AgentLogRowView {
 	view := AgentLogRowView{
 		ID: row.ID, UserID: row.UserID, User: firstNonEmpty(row.UserName, row.UserEmail), EstimateID: row.EstimateID, ItemID: row.ItemID, Mode: row.Mode,
 		Name: firstNonEmpty(row.ItemName, row.SupplierName, row.Title), CreatedAt: row.CreatedAt, Runs: row.Runs,
-		Main: AgentLogModelView{Status: row.Status, Model: row.Model, Error: row.Error, BestCode: row.BestCode, CostUSD: row.CostUSD.StringFixed(4), Steps: row.Steps, Seconds: seconds(row.StartedAt, row.FinishedAt)},
+		Main: AgentLogModelView{Status: row.Status, Model: row.Model, Error: row.Error, BestCode: row.BestCode, CostUSD: row.CostUSD.StringFixed(4), Steps: row.Steps},
 	}
+	view.Main.Seconds, view.Main.Whole = workSeconds(row.WorkSeconds, row.StartedAt, row.FinishedAt)
 	if row.ShadowID != nil {
 		view.Shadow = &AgentLogModelView{Status: row.ShadowStatus, Model: row.ShadowModel, Error: row.ShadowError, BestCode: row.ShadowBestCode,
-			CostUSD: row.ShadowCostUSD.StringFixed(4), Steps: row.ShadowSteps, Seconds: seconds(row.ShadowStartedAt, row.ShadowFinishedAt)}
+			CostUSD: row.ShadowCostUSD.StringFixed(4), Steps: row.ShadowSteps}
+		view.Shadow.Seconds, view.Shadow.Whole = workSeconds(row.ShadowWorkSeconds, row.ShadowStartedAt, row.ShadowFinishedAt)
 	}
 	if row.DecisionID != nil {
 		view.Decision = &AgentLogDecisionView{ID: *row.DecisionID, Code: row.DecisionCode, Status: row.DecisionStatus, AgentCorrect: row.DecisionAgentCorrect}
@@ -176,6 +181,15 @@ func compareCodes(main, shadow, verifiedCode string, verified bool) (agree, main
 		shadowCorrect = flag(shadow == verifiedCode)
 	}
 	return agree, mainCorrect, shadowCorrect
+}
+
+// workSeconds — время работы модели за весь разговор (whole), если его считали и хотя бы один ход закончен;
+// иначе — до первого итога.
+func workSeconds(work *float64, started, finished *time.Time) (*float64, bool) {
+	if work != nil && *work > 0 {
+		return work, true
+	}
+	return seconds(started, finished), false
 }
 
 func seconds(started, finished *time.Time) *float64 {

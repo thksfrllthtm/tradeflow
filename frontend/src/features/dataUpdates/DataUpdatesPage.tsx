@@ -17,6 +17,7 @@ import { KzImport, KzImportResult } from '@/features/directories/kzList/kzListAp
 import { kzImportText, useKzListUpload } from '@/features/directories/kzList/KzListPanel'
 import { useRiskIndicatorsUpload } from '@/features/directories/riskIndicators/RiskIndicatorsPanel'
 import { DocumentsSource, documentsBaseApi } from '@/features/documentsBase/documentsBaseApi'
+import { ModelRoles, agentLogApi } from '@/features/agentLog/agentLogApi'
 import '@/shared/styles/list-page.css'
 import '@/features/directories/components/DirectoryTransfer.css'
 import '@/features/directories/kzList/KzListPanel.css'
@@ -160,6 +161,45 @@ function DocumentsSourceCard() {
   </section>
 }
 
+// Какая модель отвечает сотрудникам и какая работает тенью; тень можно выключить. Уровень размышлений — по роли.
+function AgentModelsCard() {
+  const [roles, setRoles] = useState<ModelRoles | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => { agentLogApi.models().then(setRoles).catch((reason) => setError(errorMessage(reason))) }, [])
+  async function change(swapped: boolean, shadowEnabled: boolean) {
+    setBusy(true); setError('')
+    try { setRoles(await agentLogApi.setModels(swapped, shadowEnabled)) } catch (reason) { setError(errorMessage(reason)) } finally { setBusy(false) }
+  }
+  const options = roles ? [
+    { swapped: false, main: roles.first, shadow: roles.second },
+    ...(roles.second ? [{ swapped: true, main: roles.second, shadow: roles.first }] : []),
+  ] : []
+  return <section className="du-docsource" aria-labelledby="du-models-title">
+    <div className="du-docsource-head">
+      <b id="du-models-title">Модели ИИ-агента</b>
+      <span>Основная отвечает сотрудникам и думает на уровне основной роли, тень — на уровне тени. Действует со следующего хода.</span>
+    </div>
+    <div className="du-docsource-options">
+      {options.map((option) => <label key={String(option.swapped)} className={roles?.swapped === option.swapped ? 'du-docsource-option active' : 'du-docsource-option'}>
+        <input type="radio" name="agent-main-model" checked={roles?.swapped === option.swapped} disabled={busy}
+          onChange={() => roles && void change(option.swapped, roles.shadowEnabled)} />
+        <span className="du-docsource-title">Основная: {option.main}{roles?.swapped === option.swapped && <i className="badge ok">Сейчас</i>}</span>
+        <span className="du-docsource-text">{option.shadow ? `Тень: ${option.shadow}` : 'Второй модели нет'}</span>
+        <span className="du-docsource-staff">Сотрудник видит: ответ {option.main}</span>
+      </label>)}
+      {roles && <label className={roles.shadowEnabled ? 'du-docsource-option active' : 'du-docsource-option'}>
+        <input type="checkbox" checked={roles.shadowEnabled} disabled={busy || !roles.shadowAvailable}
+          onChange={(event) => void change(roles.swapped, event.target.checked)} />
+        <span className="du-docsource-title">Теневая модель{roles.shadowEnabled && <i className="badge ok">Работает</i>}</span>
+        <span className="du-docsource-text">Подбирает тот же товар параллельно, сотрудник её не видит. Итоги — в «Журнале агента».</span>
+        <span className="du-docsource-staff">{roles.shadowAvailable ? 'Расход — из бюджета тени' : 'Не настроена на сервере: нужны TNVED_AI_SHADOW_MODEL и бюджет'}</span>
+      </label>}
+    </div>
+    {fail(error)}
+  </section>
+}
+
 function takeFile(event: ChangeEvent<HTMLInputElement>) {
   const file = event.target.files?.[0]
   event.target.value = ''
@@ -293,6 +333,7 @@ export function DataUpdatesPage({ user, onLogout }: { user: User; onLogout: () =
       </ul>
 
       <DocumentsSourceCard />
+      <AgentModelsCard />
     </section>
   </main>
 }

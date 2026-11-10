@@ -163,14 +163,15 @@ type TNVEDAgentService struct {
 	shadowSlots    chan struct{}
 	// shadowLast — конец последнего хода тени по сессиям: следующий ход той же сессии ждёт его (shadowOrder).
 	shadowLast map[int64]chan struct{}
+	// pair — модели из переменных окружения; rolesMu охраняет роли (model, documentsModel, shadow, swapped),
+	// которые администратор меняет на ходу (models.go).
+	pair    ModelPair
+	swapped bool
+	rolesMu sync.RWMutex
 }
 
 // SetTrademarks подключает реестр ТРОИС: инструмент check_trademarks, проверку итога и чтение логотипов.
 func (s *TNVEDAgentService) SetTrademarks(registry *trademarks.Service) { s.trademarks = registry }
-
-// SetDocumentsModel — модель под-агентов «Документов для ввоза» (TNVED_AI_DOCUMENTS_EFFORT).
-func (s *TNVEDAgentService) SetDocumentsModel(model *AgentModelClient) { s.documentsModel = model }
-
 
 // SetDocumentsCompare — TNVED_DOCUMENTS_COMPARE_FULL и TNVED_DOCUMENTS_COMPARE_FULL_SAMPLE.
 func (s *TNVEDAgentService) SetDocumentsCompare(all bool, sample float64) {
@@ -179,6 +180,8 @@ func (s *TNVEDAgentService) SetDocumentsCompare(all bool, sample float64) {
 
 // documentsModelOrDefault — модель под-агентов «Документов для ввоза».
 func (s *TNVEDAgentService) documentsModelOrDefault() *AgentModelClient {
+	s.rolesMu.RLock()
+	defer s.rolesMu.RUnlock()
 	if s.documentsModel != nil {
 		return s.documentsModel
 	}
@@ -202,17 +205,23 @@ func NewTNVEDAgentService(r *repository.Repository, model, visionModel *AgentMod
 	}
 }
 
-// twoModels — фото смотрит отдельная модель, а модель рассуждений фото не получает.
-func (s *TNVEDAgentService) twoModels() bool { return s.visionModel != s.model }
+// twoModels — фото смотрит отдельная модель. По названию, а не по указателю: основная модель — копия клиента с
+// уровнем размышлений своей роли (models.go), а без отдельной модели для фото после смены ролей основной
+// становится другая модель.
+func (s *TNVEDAgentService) twoModels() bool {
+	model := s.mainModel()
+	return s.visionModel != nil && model != nil && s.visionModel.Name() != model.Name()
+}
 
 // modelName — модели подбора для сессии и статуса: «deepseek-flash + deepseek-v4-pro».
 // Модель, которая смотрит фото сама (Claude), — без модели для фото в названии: та только описывает фото
 // для поиска в базе и для тени.
 func (s *TNVEDAgentService) modelName() string {
-	if s.twoModels() && !s.model.Vision() {
-		return s.visionModel.Name() + " + " + s.model.Name()
+	model := s.mainModel()
+	if s.twoModels() && !model.Vision() {
+		return s.visionModel.Name() + " + " + model.Name()
 	}
-	return s.model.Name()
+	return model.Name()
 }
 
 // sessionUsage — расход подбора: всего (обе модели) и отдельно модели для фото.
@@ -284,11 +293,11 @@ func (s *TNVEDAgentService) Status(ctx context.Context, userID int64) (AgentStat
 	if err != nil {
 		return AgentStatus{}, err
 	}
-	return AgentStatus{Configured: s.model.Configured(), Model: s.modelName(), Vision: s.visionModel.Configured() && s.visionModel.Vision(), DailyLimit: s.settings.DailyLimit, UsedToday: used}, nil
+	return AgentStatus{Configured: s.mainModel().Configured(), Model: s.modelName(), Vision: s.visionModel.Configured() && s.visionModel.Vision(), DailyLimit: s.settings.DailyLimit, UsedToday: used}, nil
 }
 
 func (s *TNVEDAgentService) checkLimit(ctx context.Context, userID int64) error {
-	if !s.model.Configured() {
+	if !s.mainModel().Configured() {
 		return ai.ErrAINotConfigured
 	}
 	used, err := s.repository.CountAgentRunsSince(ctx, userID, dayStart(time.Now()))

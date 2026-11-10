@@ -359,3 +359,25 @@ func (s *Server) unshareAgentSession(c *gin.Context) {
 	}
 	c.Status(http.StatusNoContent)
 }
+
+// agentModels — какая модель основная, какая тень и работает ли тень.
+func (s *Server) agentModels(c *gin.Context) {
+	c.JSON(http.StatusOK, s.agent.ModelRoles())
+}
+
+// changeAgentModels — администратор поменял модели местами или включил/выключил тень; действует со следующего хода.
+func (s *Server) changeAgentModels(c *gin.Context) {
+	var input struct {
+		Swapped       *bool `json:"swapped"`
+		ShadowEnabled *bool `json:"shadowEnabled"`
+	}
+	if c.ShouldBindJSON(&input) != nil || input.Swapped == nil || input.ShadowEnabled == nil {
+		badRequest(c, "Укажите swapped и shadowEnabled", "")
+		return
+	}
+	if err := s.agent.ChangeModelRoles(c.Request.Context(), *input.Swapped, *input.ShadowEnabled, currentUser(c).ID); err != nil {
+		s.agentError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, s.agent.ModelRoles())
+}

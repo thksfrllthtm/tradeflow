@@ -4,7 +4,7 @@ import { AgentResult, AgentSession } from '@/features/goods/agent/agentApi'
 // Журнал агента ТН ВЭД (только администратор): подборы всех сотрудников, рядом итог теневой модели и
 // запись базы решений — согласны ли модели и кто оказался прав после проверки.
 
-export type LogModel = { status: string; model: string; error?: string; bestCode: string; costUsd: string; steps: number; seconds: number | null }
+export type LogModel = { status: string; model: string; error?: string; bestCode: string; costUsd: string; steps: number; seconds: number | null; whole?: boolean }
 export type LogDecision = { id: number; code: string; status: 'pending' | 'verified' | 'rejected'; agentCorrect: boolean | null }
 export type LogRow = {
   id: number
@@ -52,6 +52,9 @@ export type ShadowRun = {
 }
 export type LogEntry = { row: LogRow; session: AgentSession; transcript: TranscriptMessage[]; shadow: ShadowRun | null }
 
+// Роли моделей: first — основная из настроек сервера, second — теневая; swapped — поменяны местами.
+export type ModelRoles = { first: string; second: string; swapped: boolean; shadowEnabled: boolean; shadowAvailable: boolean }
+
 export type LogFilter = { from: string; to: string; userId: string; mode: string; only: '' | 'disagree' | 'verified' | 'wrong' | 'shadow' | 'documents' }
 
 export const agentLogApi = {
@@ -61,4 +64,7 @@ export const agentLogApi = {
     return request<LogPage>(`/api/tnved-agent/log?${params}`)
   },
   entry: (id: number) => request<LogEntry>(`/api/tnved-agent/log/${id}`),
+  models: () => request<ModelRoles>('/api/tnved-agent/models'),
+  setModels: (swapped: boolean, shadowEnabled: boolean) =>
+    request<ModelRoles>('/api/tnved-agent/models', { method: 'PUT', body: JSON.stringify({ swapped, shadowEnabled }) }),
 }

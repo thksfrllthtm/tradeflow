@@ -49,7 +49,7 @@ const similarBrandPrompt = `Сотрудник таможенного броке
 func (s *TNVEDAgentService) similarBrand(ctx context.Context, text string, spent func(agentUsage, bool)) (string, error) {
 	callCtx, cancel := context.WithTimeout(ctx, photoCallTimeout)
 	defer cancel()
-	reply, err := s.model.CompleteJSON(callCtx, []agentMessage{{Role: "system", Content: similarBrandPrompt}, {Role: "user", Content: "Надпись: " + text}})
+	reply, err := s.mainModel().CompleteJSON(callCtx, []agentMessage{{Role: "system", Content: similarBrandPrompt}, {Role: "user", Content: "Надпись: " + text}})
 	spent(reply.Usage, false)
 	if err != nil {
 		return "", err
@@ -129,7 +129,7 @@ func (s *TNVEDAgentService) launchBrandCheck(session repository.TNVEDAgentSessio
 		emit := func(kind string, content any) { s.emit(store, session.ID, kind, content) }
 		result, err := s.checkBrand(ctx, text, photos, func(event agentToolEvent) { emit("tool", event) },
 			func(step agentUsage, vision bool) {
-				model := s.model
+				model := s.mainModel()
 				if vision {
 					model = s.visionModel
 				}
@@ -203,7 +203,7 @@ func (s *TNVEDAgentService) checkBrand(ctx context.Context, text string, photos 
 		detail = trademarkSummary(result.Hits)
 	}
 	step(agentToolEvent{Tool: "check_trademarks", Label: "ТРОИС: поиск по надписям", Detail: detail})
-	if text != "" && len(result.Hits) == 0 && s.model.Configured() {
+	if text != "" && len(result.Hits) == 0 && s.mainModel().Configured() {
 		similar, err := s.similarBrand(ctx, text, spent)
 		switch {
 		case err != nil && ctx.Err() != nil:

@@ -229,3 +229,8 @@ func (r *Repository) UpdateAgentMessageContent(ctx context.Context, id int64, co
 func (r *Repository) MarkAgentStarted(ctx context.Context, id int64) error {
 	return r.db.WithContext(ctx).Model(&TNVEDAgentSession{}).Where("id = ? AND agent_started_at IS NULL", id).Update("agent_started_at", time.Now().UTC()).Error
 }
+
+// AddAgentWorkSeconds — время хода основной модели к времени разговора. У подборов до учёта (NULL) не считается.
+func (r *Repository) AddAgentWorkSeconds(ctx context.Context, id int64, seconds float64) error {
+	return r.db.WithContext(ctx).Exec("UPDATE tnved_agent_sessions SET work_seconds = work_seconds + ? WHERE id = ?", seconds, id).Error
+}

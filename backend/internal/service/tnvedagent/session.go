@@ -312,7 +312,7 @@ func (s *TNVEDAgentService) Usage(ctx context.Context) (map[string]any, error) {
 		"sessions": usage.Sessions, "runs": usage.Runs, "promptTokens": usage.PromptTokens, "cachedTokens": usage.CachedTokens,
 		"completionTokens": usage.CompletionTokens, "costUsd": usage.CostUSD.StringFixed(4),
 		"vision": part(s.visionModel.Name(), usage.VisionPromptTokens, usage.VisionCachedTokens, usage.VisionCompletionTokens, usage.VisionCostUSD),
-		"reasoning": part(s.model.Name(), usage.PromptTokens-usage.VisionPromptTokens, usage.CachedTokens-usage.VisionCachedTokens,
+		"reasoning": part(s.mainModel().Name(), usage.PromptTokens-usage.VisionPromptTokens, usage.CachedTokens-usage.VisionCachedTokens,
 			usage.CompletionTokens-usage.VisionCompletionTokens, usage.CostUSD.Sub(usage.VisionCostUSD)),
 	}, nil
 }

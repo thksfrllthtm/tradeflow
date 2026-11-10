@@ -78,3 +78,8 @@ func (r *Repository) ClaimShadowRun(ctx context.Context, id int64) (bool, error)
 		Updates(map[string]any{"status": "running", "error": ""})
 	return result.RowsAffected > 0, result.Error
 }
+
+// AddShadowWorkSeconds — время хода тени к времени разговора. У строк до учёта (NULL) не считается.
+func (r *Repository) AddShadowWorkSeconds(ctx context.Context, id int64, seconds float64) error {
+	return r.db.WithContext(ctx).Exec("UPDATE tnved_agent_shadow_runs SET work_seconds = work_seconds + ? WHERE id = ?", seconds, id).Error
+}

@@ -126,7 +126,7 @@ func (s *TNVEDAgentService) Evaluate(ctx context.Context, limit int, report func
 
 // EvaluateDecisions — Evaluate с подробными записями по каждому товару (для отчёта).
 func (s *TNVEDAgentService) EvaluateDecisions(ctx context.Context, limit int, report func(string)) (AgentEvalSummary, []AgentEvalRecord, error) {
-	if !s.model.Configured() {
+	if !s.mainModel().Configured() {
 		return AgentEvalSummary{}, nil, ai.ErrAINotConfigured
 	}
 	rows, _, err := s.repository.ListCodeDecisions(ctx, repository.CodeDecisionFilter{Status: "verified", Limit: min(limit*20, 1000)})
@@ -193,7 +193,7 @@ func (s *TNVEDAgentService) sameDecisions(ctx context.Context, item AgentItemInp
 // EvaluateItems прогоняет агента на товарах из файла поставщика. Записи базы о том же товаре (по фото и
 // наименованию) от агента скрыты.
 func (s *TNVEDAgentService) EvaluateItems(ctx context.Context, items []AgentEvalItem, report func(string)) (AgentEvalSummary, []AgentEvalRecord, error) {
-	if !s.model.Configured() {
+	if !s.mainModel().Configured() {
 		return AgentEvalSummary{}, nil, ai.ErrAINotConfigured
 	}
 	summary, records := AgentEvalSummary{}, []AgentEvalRecord{}
@@ -258,11 +258,12 @@ func (s *TNVEDAgentService) evalOne(ctx context.Context, item AgentEvalItem) Age
 	toolbox.lookPhoto = s.photoQuestions(item.Photos, spentVision)
 	toolbox.requireDeclarations = true
 	toolbox.fileCode = item.Item.Code
+	model := s.mainModel()
 	runner := &agentRunner{
-		model: s.model, toolbox: toolbox, system: s.systemPrompt(false, toolbox.lookPhoto != nil),
-		transcript: transcript, photos: item.Photos, vision: s.model.Vision(), emit: emit,
+		model: model, toolbox: toolbox, system: s.systemPrompt(false, toolbox.lookPhoto != nil),
+		transcript: transcript, photos: item.Photos, vision: model.Vision(), emit: emit,
 		onStep: func(_ []map[string]any, usage agentUsage) {
-			record.CostUSD = record.CostUSD.Add(s.model.Cost(usage))
+			record.CostUSD = record.CostUSD.Add(model.Cost(usage))
 			record.PromptTokens += usage.PromptTokens
 			record.CachedTokens += usage.CachedTokens
 			record.CompletionTokens += usage.CompletionTokens

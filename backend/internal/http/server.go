@@ -98,26 +98,32 @@ func newAgentService(database *repository.Repository, decisions *decisions.CodeD
 	agent := tnvedagent.NewTNVEDAgentService(database, model, vision, decisions, tnvedagent.AgentSettings{
 		DailyLimit: cfg.TNVEDAIDailyLimit, NamingRule: cfg.TNVEDAINamingRule, WebSearchKey: cfg.TavilyAPIKey,
 	})
-	if cfg.TNVEDAIDocumentsEffort != "" {
-		agent.SetDocumentsModel(model.WithEffort(cfg.TNVEDAIDocumentsEffort))
+	// Пара моделей: основная и тень; администратор меняет их местами и выключает тень (models.go).
+	pair := tnvedagent.ModelPair{
+		First: model, MainEffort: cfg.TNVEDAIEffort, DocumentsEffort: cfg.TNVEDAIDocumentsEffort, ShadowEffort: cfg.TNVEDAIShadowEffort,
+		Shadow: tnvedagent.ShadowSettings{BudgetUSD: cfg.TNVEDAIShadowBudgetUSD, DailyLimit: cfg.TNVEDAIShadowDailyLimit},
 	}
+	if cfg.TNVEDAIShadowModel != "" {
+		pair.Second = tnvedagent.NewAgentModelClient(tnvedagent.AgentModelConfig{
+			Provider: cfg.TNVEDAIShadowProvider, APIKey: cfg.TNVEDAIShadowAPIKey, BaseURL: cfg.TNVEDAIShadowBaseURL, Model: cfg.TNVEDAIShadowModel,
+			Vision: cfg.TNVEDAIShadowVision, Effort: cfg.TNVEDAIShadowEffort,
+			PriceInput: cfg.TNVEDAIShadowPriceInput, PriceCached: cfg.TNVEDAIShadowPriceCached, PriceOutput: cfg.TNVEDAIShadowPriceOutput,
+		})
+	}
+	agent.SetModels(pair)
 	agent.SetDocumentsSource(cfg.TNVEDDocumentsSource)
-	// Выбор администратора на странице «Обновление данных» важнее переменной окружения.
+	// Выбор администратора на странице «Обновление данных» важнее переменных окружения.
 	if database != nil {
 		loadCtx, cancelLoad := context.WithTimeout(context.Background(), 10*time.Second)
 		if err := agent.LoadDocumentsSource(loadCtx); err != nil {
 			log.Printf("documents source: load setting failed, using TNVED_DOCUMENTS_SOURCE: %v", err)
 		}
+		if err := agent.LoadModelRoles(loadCtx); err != nil {
+			log.Printf("agent models: load setting failed, using environment: %v", err)
+		}
 		cancelLoad()
 	}
 	agent.SetDocumentsCompare(cfg.TNVEDDocumentsCompareFull, cfg.TNVEDDocumentsCompareSample)
-	if cfg.TNVEDAIShadowModel != "" {
-		agent.SetShadow(tnvedagent.NewAgentModelClient(tnvedagent.AgentModelConfig{
-			Provider: cfg.TNVEDAIShadowProvider, APIKey: cfg.TNVEDAIShadowAPIKey, BaseURL: cfg.TNVEDAIShadowBaseURL, Model: cfg.TNVEDAIShadowModel,
-			Vision: cfg.TNVEDAIShadowVision, Effort: cfg.TNVEDAIShadowEffort,
-			PriceInput: cfg.TNVEDAIShadowPriceInput, PriceCached: cfg.TNVEDAIShadowPriceCached, PriceOutput: cfg.TNVEDAIShadowPriceOutput,
-		}), tnvedagent.ShadowSettings{BudgetUSD: cfg.TNVEDAIShadowBudgetUSD, DailyLimit: cfg.TNVEDAIShadowDailyLimit})
-	}
 	// Поиск по смыслу в базе решений — той же моделью эмбеддингов, что у агента.
 	decisions.SetEmbedder(agent.Embedder())
 	return agent
@@ -280,6 +286,8 @@ func (s *Server) Router() *gin.Engine {
 	agent.GET("/usage", s.requireAdmin, s.agentUsage)
 	agent.GET("/log", s.requireAdmin, s.agentLog)
 	agent.GET("/log/:id", s.requireAdmin, s.agentLogEntry)
+	agent.GET("/models", s.requireAdmin, s.agentModels)
+	agent.PUT("/models", s.requireAdmin, s.changeAgentModels)
 	// База документов: ответы «Документы для ввоза» по кодам, справки tnved.info и акты в кэше — только администратор.
 	agent.GET("/documents-base", s.requireAdmin, s.documentsBase)
 	agent.GET("/documents-base/codes/:code", s.requireAdmin, s.documentsBaseCode)

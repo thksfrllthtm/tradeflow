@@ -169,7 +169,7 @@ func (c *AgentModelClient) Complete(ctx context.Context, messages []agentMessage
 	thinking := c.config.Effort != ""
 	request := map[string]any{
 		"model":      c.config.Model,
-		"messages":   messages,
+		"messages":   withoutClaudeContent(messages),
 		"tools":      tools,
 		"max_tokens": 4096,
 	}
@@ -186,6 +186,17 @@ func (c *AgentModelClient) Complete(ctx context.Context, messages []agentMessage
 		}
 	}
 	return c.send(ctx, request, thinking)
+}
+
+// withoutClaudeContent — переписка для OpenAI-совместимой модели без сохранённых ответов Claude целиком: разговор
+// могла начать Claude до смены ролей моделей, её ответы уходят текстом и вызовами инструментов.
+func withoutClaudeContent(messages []agentMessage) []agentMessage {
+	clean := make([]agentMessage, len(messages))
+	for index, message := range messages {
+		message.ClaudeContent = nil
+		clean[index] = message
+	}
+	return clean
 }
 
 // CompleteJSON — один ответ модели в JSON без инструментов (описание и сверка фото).

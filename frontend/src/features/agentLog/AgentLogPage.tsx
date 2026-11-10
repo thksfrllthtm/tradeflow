@@ -63,7 +63,7 @@ export function AgentLogPage({ user, onLogout }: { user: User; onLogout: () => v
         <Stat label="Основная права" value={percent(summary.mainCorrect, summary.mainVerified)} note={`${summary.mainCorrect} из ${summary.mainVerified} проверенных`} />
         <Stat label="Тень права" value={percent(summary.shadowCorrect, summary.shadowVerified)} note={`${summary.shadowCorrect} из ${summary.shadowVerified} проверенных`} />
         <Stat label="Расход" value={`$${Number(summary.costUsd).toFixed(2)}`} note={`тень: $${Number(summary.shadowCostUsd).toFixed(2)}`} />
-        <Stat label="Время до итога" value={durationText(summary.seconds)} note={`тень: ${durationText(summary.shadowSeconds)}`} />
+        <Stat label="Время работы" value={durationText(summary.seconds)} note={`тень: ${durationText(summary.shadowSeconds)}`} />
         <ShadowStat shadow={shadow} />
       </div>}
       <div className="alog-card">
@@ -129,7 +129,7 @@ function ShadowStat({ shadow }: { shadow: LogPage['shadow'] }) {
   if (!shadow.enabled) return <div className="alog-stat shadow">
     <small>Тень</small>
     <strong><i className="alog-dot" aria-hidden="true" />выключена</strong>
-    <span title="Задайте на сервере TNVED_AI_SHADOW_MODEL и TNVED_AI_SHADOW_BUDGET_USD">не настроена на сервере</span>
+    <span title="Включается на странице «Обновление данных»; на сервере нужны TNVED_AI_SHADOW_MODEL и TNVED_AI_SHADOW_BUDGET_USD">включается в «Обновлении данных»</span>
   </div>
   const spent = Number(shadow.spentUsd), budget = Number(shadow.budgetUsd)
   const share = budget > 0 ? Math.min(100, Math.round((spent * 100) / budget)) : 0

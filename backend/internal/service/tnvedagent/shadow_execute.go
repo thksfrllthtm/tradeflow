@@ -16,8 +16,18 @@ type shadowState struct {
 	transcript, messages []map[string]any
 	usage                sessionUsage
 	steps                int
-	// continued — повторный ход: finished_at (конец первого ответа, по нему считается время) не трогается.
+	// continued — повторный ход: finished_at (конец первого ответа) не трогается.
 	continued bool
+	// model — модель тени, взятая при запуске хода (nil — текущая).
+	model shadowModel
+}
+
+// shadowOf — модель хода тени: взятая при запуске хода, иначе текущая.
+func (s *TNVEDAgentService) shadowOf(state shadowState) shadowModel {
+	if state.model != nil {
+		return state.model
+	}
+	return s.currentShadow()
 }
 
 // newShadowState — первый ход с копии переписки основной модели. Модель, которая смотрит фото сама, описание
@@ -84,7 +94,8 @@ func (st *shadowState) finish(ctx context.Context, outcome agentOutcome, timeout
 // Вопрос сотруднику остаётся без ответа — тень решает по имеющимся данным, как в прогоне точности.
 func (s *TNVEDAgentService) executeShadow(ctx context.Context, session repository.TNVEDAgentSession, state shadowState, photos []string, save func(map[string]any)) map[string]any {
 	reference := session.Mode == modeReference
-	vision := s.shadow.Vision()
+	shadow := s.shadowOf(state)
+	vision := shadow.Vision()
 	toolbox := newAgentToolbox(s.data)
 	toolbox.search = s.search
 	if !vision {
@@ -101,10 +112,10 @@ func (s *TNVEDAgentService) executeShadow(ctx context.Context, session repositor
 		setFollowUp(toolbox, state.transcript, shadowResultContents(messages))
 	}
 	runner := &agentRunner{
-		model: s.shadow, toolbox: toolbox, system: s.systemPrompt(reference, toolbox.lookPhoto != nil), tools: tools,
+		model: shadow, toolbox: toolbox, system: s.systemPrompt(reference, toolbox.lookPhoto != nil), tools: tools,
 		transcript: state.transcript, photos: photos, vision: vision, emit: state.event,
 		onStep: func(transcript []map[string]any, step agentUsage) {
-			state.usage.add(step, s.shadow.Cost(step), false)
+			state.usage.add(step, shadow.Cost(step), false)
 			state.steps++
 			state.transcript = transcript
 			save(shadowChanges(state))
@@ -129,11 +140,12 @@ func (s *TNVEDAgentService) executeShadow(ctx context.Context, session repositor
 // executeShadowDocuments — «Документы для ввоза» под-агентами тени: по тому же коду, товару и описанию фото.
 // Ответ — в ленту и переписку тени; итог подбора кода (result) и база ответов по коду не трогаются.
 func (s *TNVEDAgentService) executeShadowDocuments(ctx context.Context, session repository.TNVEDAgentSession, mainTranscript []map[string]any, state shadowState, save func(map[string]any)) map[string]any {
+	shadow := s.shadowOf(state)
 	run := &documentsRun{
-		model: s.shadow, data: s.data, search: s.search, code: session.DocumentsCode,
+		model: shadow, data: s.data, search: s.search, code: session.DocumentsCode,
 		product: sessionProduct(session), photo: photoNoteText(mainTranscript), emit: state.event,
 		onStep: func(step agentUsage) {
-			state.usage.add(step, s.shadow.Cost(step), false)
+			state.usage.add(step, shadow.Cost(step), false)
 			state.steps++
 			save(shadowChanges(state))
 		},
@@ -180,9 +192,9 @@ func withoutPhotoNote(transcript []map[string]any) []map[string]any {
 
 // shadowRunName — название тени в журнале: тень без зрения (DeepSeek) видит фото через модель для фото —
 // «gemini-3.8-flash + deepseek-v4-pro»; Claude смотрит сам — только своё название.
-func (s *TNVEDAgentService) shadowRunName() string {
-	if !s.shadow.Vision() && s.twoModels() && s.visionModel.Configured() && s.visionModel.Vision() {
-		return s.visionModel.Name() + " + " + s.shadow.Name()
+func (s *TNVEDAgentService) shadowRunName(shadow shadowModel) string {
+	if !shadow.Vision() && s.twoModels() && s.visionModel.Configured() && s.visionModel.Vision() {
+		return s.visionModel.Name() + " + " + shadow.Name()
 	}
-	return s.shadow.Name()
+	return shadow.Name()
 }

@@ -63,15 +63,19 @@ func (s *TNVEDAgentService) run(ctx context.Context, sessionID int64) {
 	// Отсюда считается время до итога — у основной модели и у тени одинаково: описание фото и поиск в базе
 	// позади, обе начинают с одной переписки и идут параллельно.
 	_ = s.repository.MarkAgentStarted(store, sessionID)
+	// Время работы модели за весь разговор — сумма ходов, без пауз сотрудника между ними.
+	turnStarted := time.Now()
 	s.launchShadow(session, transcript, photos)
 	var outcome agentOutcome
 	if documents {
 		outcome = s.runDocuments(ctx, store, session, transcript, &usage, &steps, emit)
 	} else {
+		// Модель берётся один раз: администратор может поменять роли посреди хода.
+		model := s.mainModel()
 		toolbox := newAgentToolbox(s.data)
 		toolbox.search = s.search
 		// Модель, которая видит фото сама (Claude), вопросов модели для фото не задаёт.
-		if !s.model.Vision() {
+		if !model.Vision() {
 			toolbox.lookPhoto = s.photoQuestions(photos, func(step agentUsage) { usage.add(step, s.visionModel.Cost(step), true) })
 		}
 		toolbox.requireDeclarations = true
@@ -84,17 +88,17 @@ func (s *TNVEDAgentService) run(ctx context.Context, sessionID int64) {
 			setFollowUp(toolbox, transcript, s.sessionResults(store, sessionID))
 		}
 		runner := &agentRunner{
-			model:      s.model,
+			model:      model,
 			toolbox:    toolbox,
 			system:     s.systemPrompt(session.Mode == modeReference, toolbox.lookPhoto != nil),
 			tools:      tools,
-			ownEyes:    s.model.Vision() && s.twoModels(),
+			ownEyes:    model.Vision() && s.twoModels(),
 			transcript: transcript,
 			photos:     photos,
-			vision:     s.model.Vision(),
+			vision:     model.Vision(),
 			emit:       emit,
 			onStep: func(transcript []map[string]any, step agentUsage) {
-				usage.add(step, s.model.Cost(step), false)
+				usage.add(step, model.Cost(step), false)
 				steps++
 				data, _ := json.Marshal(transcript)
 				changes := usage.changes()
@@ -106,6 +110,7 @@ func (s *TNVEDAgentService) run(ctx context.Context, sessionID int64) {
 		runner.restoreOpened(store)
 		outcome = runner.execute(ctx)
 	}
+	_ = s.repository.AddAgentWorkSeconds(store, sessionID, time.Since(turnStarted).Seconds())
 	changes := map[string]any{"runs": session.Runs + 1}
 	switch {
 	case errors.Is(ctx.Err(), context.Canceled):
