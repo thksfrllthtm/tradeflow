@@ -80,14 +80,21 @@ func TestAnswerKeepsCodesAndResolvesMeasures(t *testing.T) {
 	}})
 	followUp := []map[string]any{{"role": "user", "content": referenceFollowUp("а если для взрослых?")}}
 	toolbox := newAgentToolbox(&fakeAgentData{})
-	if tools := setFollowUp(toolbox, []map[string]any{{"role": "user", "content": rerunPrompt}}, []json.RawMessage{previous}); tools != nil {
-		t.Fatalf("«подобрать заново» — не уточнение: %s", toolNames(tools))
+	// Инструмент в списке справочника всегда и на одном месте (кэш запроса), а принимается только на уточнении.
+	if names := toolNames(agentTools(true)); !strings.HasSuffix(names, ",answer") || strings.Contains(toolNames(agentTools(false)), "answer") {
+		t.Fatalf("answer — последним в справочнике и только в нём: %s", names)
 	}
-	if tools := setFollowUp(toolbox, followUp, []json.RawMessage{documents}); tools != nil {
-		t.Fatalf("без прежнего ответа о коде answer не выдаётся: %s", toolNames(tools))
+	if setFollowUp(toolbox, []map[string]any{{"role": "user", "content": rerunPrompt}}, []json.RawMessage{previous}); toolbox.previous != nil {
+		t.Fatal("«подобрать заново» — не уточнение")
 	}
-	if tools := setFollowUp(toolbox, followUp, []json.RawMessage{previous, documents}); toolNames(tools) != "answer" {
-		t.Fatalf("на уточнении нужен answer: %s", toolNames(tools))
+	if _, problem := toolbox.answer(`{"text":"Пошлина 5%."}`); !strings.Contains(problem, "finish") {
+		t.Fatalf("вне уточнения answer отклоняется: %q", problem)
+	}
+	if setFollowUp(toolbox, followUp, []json.RawMessage{documents}); toolbox.previous != nil {
+		t.Fatal("без прежнего ответа о коде answer не принимается")
+	}
+	if setFollowUp(toolbox, followUp, []json.RawMessage{previous, documents}); toolbox.previous == nil {
+		t.Fatal("на уточнении answer принимается")
 	}
 	if _, problem := toolbox.answer(`{"text":" "}`); problem == "" {
 		t.Fatal("пустой ответ принят")

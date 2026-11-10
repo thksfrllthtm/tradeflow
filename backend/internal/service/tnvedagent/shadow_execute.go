@@ -98,7 +98,7 @@ func (s *TNVEDAgentService) executeShadow(ctx context.Context, session repositor
 	tools := agentTools(reference)
 	if reference {
 		messages, _ := json.Marshal(state.messages)
-		tools = append(tools, setFollowUp(toolbox, state.transcript, shadowResultContents(messages))...)
+		setFollowUp(toolbox, state.transcript, shadowResultContents(messages))
 	}
 	runner := &agentRunner{
 		model: s.shadow, toolbox: toolbox, system: s.systemPrompt(reference, toolbox.lookPhoto != nil), tools: tools,

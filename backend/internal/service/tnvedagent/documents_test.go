@@ -469,3 +469,43 @@ func TestDocumentsActMustBeRead(t *testing.T) {
 		t.Fatalf("act without a link must not require reading: %q", problem)
 	}
 }
+
+// warmingModel — модель с прогревом кэша: считает прогревы и сколько запросов под-агентов было до него.
+type warmingModel struct {
+	*scriptedModel
+	warms, completesBefore int
+	system, tools          string
+}
+
+func (m *warmingModel) Warm(_ context.Context, system string, tools []agentTool) agentUsage {
+	m.warms, m.completesBefore, m.system, m.tools = m.warms+1, len(m.forced), system, toolNames(tools)
+	return agentUsage{PromptTokens: 4000, CacheWriteTokens: 4000}
+}
+
+// Перед под-агентами «Документов» общая часть их запросов (подсказка и инструменты) один раз пишется в кэш,
+// расход прогрева идёт в сессию; у модели без прогрева (DeepSeek, сценарная) ничего не меняется. Общее начало
+// запроса Claude помечает точкой кэша последний блок подсказки.
+func TestDocumentsWarmCacheBeforeSubagents(t *testing.T) {
+	model := &warmingModel{scriptedModel: &scriptedModel{}}
+	run, _, usages := newDocumentsRun(model, &fakeAgentData{})
+	run.execute(context.Background())
+	if model.warms != 1 || model.completesBefore != 0 || model.system != tnvedDocumentsActPrompt || model.tools != toolNames(documentsTools()) {
+		t.Fatalf("прогрев: %+v", model)
+	}
+	if len(*usages) == 0 || (*usages)[0].CacheWriteTokens != 4000 {
+		t.Fatalf("расход прогрева не учтён: %+v", *usages)
+	}
+	other := &AgentModelClient{config: AgentModelConfig{Provider: "deepseek", APIKey: "key", Model: "deepseek-v4-pro"}}
+	if usage := other.Warm(context.Background(), tnvedDocumentsActPrompt, documentsTools()); usage != (agentUsage{}) {
+		t.Fatalf("прогрев не у Claude: %+v", usage)
+	}
+	claude := &AgentModelClient{config: AgentModelConfig{Provider: providerAnthropic, Model: "claude-sonnet-5-5"}}
+	system, _, _ := claudeMessages([]agentMessage{{Role: "system", Content: "первая часть"}, {Role: "system", Content: "вторая часть"}})
+	body, _ := json.Marshal(claude.claudeRequest(system, documentsTools()))
+	if text := string(body); strings.Count(text, "cache_control") != 1 || strings.Index(text, "cache_control") < strings.Index(text, "вторая часть") {
+		t.Fatalf("точка кэша — одна, на последнем блоке подсказки: %s", text)
+	}
+	if system[1].CacheControl.Type != "" {
+		t.Fatal("исходные блоки подсказки не меняются")
+	}
+}

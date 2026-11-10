@@ -263,7 +263,33 @@ type documentsTaskResult struct {
 
 func (r *documentsTaskResult) failed() bool { return r.err != nil || r.result == nil }
 
+// cacheWarmer — модель с кэшем подсказки, который можно записать заранее (Claude).
+type cacheWarmer interface {
+	Warm(ctx context.Context, system string, tools []agentTool) agentUsage
+}
+
+// warm — общая часть запросов под-агентов (инструменты и подсказка) пишется в кэш один раз, пока программа
+// читает справку: под-агенты стартуют одновременно и иначе записали бы её каждый сам.
+func (d *documentsRun) warm(ctx context.Context) {
+	warmer, ok := d.model.(cacheWarmer)
+	if !ok {
+		return
+	}
+	if usage := warmer.Warm(ctx, tnvedDocumentsActPrompt, documentsTools()); usage != (agentUsage{}) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.onStep(usage)
+	}
+}
+
 func (d *documentsRun) execute(ctx context.Context) agentOutcome {
+	warmed := make(chan struct{})
+	go func() {
+		defer close(warmed)
+		d.warm(ctx)
+	}()
+	// И при раннем выходе: расход прогрева записывается до возврата.
+	defer func() { <-warmed }()
 	toolbox := newAgentToolbox(d.data)
 	toolbox.documentsCode, toolbox.search = d.code, d.search
 	if items, err := d.data.LookupCodes(ctx, []string{d.code}); err == nil && len(items) > 0 {
@@ -302,6 +328,7 @@ func (d *documentsRun) execute(ctx context.Context) agentOutcome {
 		d.emit("tool", agentToolEvent{Tool: "general", Label: "Перечни общей базы", Detail: fmt.Sprintf("позиций с кодом %d в %d перечнях", len(matches), total)})
 		tasks = documentsTasks(acts, matches)
 	}
+	<-warmed
 	results := make([]documentsTaskResult, len(tasks))
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, documentsParallel)

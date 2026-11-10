@@ -81,7 +81,7 @@ func (s *TNVEDAgentService) run(ctx context.Context, sessionID int64) {
 		}
 		tools := agentTools(session.Mode == modeReference)
 		if session.Mode == modeReference {
-			tools = append(tools, setFollowUp(toolbox, transcript, s.sessionResults(store, sessionID))...)
+			setFollowUp(toolbox, transcript, s.sessionResults(store, sessionID))
 		}
 		runner := &agentRunner{
 			model:      s.model,

@@ -173,7 +173,16 @@ func agentTools(reference bool) []agentTool {
 				"query":  stringProperty("1–3 слова вида товара по-русски, например «ключ газовый», или 10-значный код"),
 				"within": stringProperty("Пусто, товарная позиция (4 цифры) или код (10 цифр) — искать внутри"),
 			}, "query")),
-	}, append(askUserTools(reference), append([]agentTool{finish}, extra...)...)...)
+	}, append(askUserTools(reference), append([]agentTool{finish}, append(extra, followUpTools(reference)...)...)...)...)
+}
+
+// followUpTools — ответ на уточнение (answer) есть только в справочнике, на каждом ходе: в конце списка, чтобы
+// порядок прочих инструментов не менялся.
+func followUpTools(reference bool) []agentTool {
+	if !reference {
+		return nil
+	}
+	return []agentTool{answerTool()}
 }
 
 // askUserTools — вопрос сотруднику есть только в подборе для строки сметы: в справочнике сотрудник ждёт

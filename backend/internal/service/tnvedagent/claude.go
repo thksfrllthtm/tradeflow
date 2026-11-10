@@ -41,26 +41,10 @@ func (c *AgentModelClient) claudeComplete(ctx context.Context, messages []agentM
 	if err != nil {
 		return agentReply{}, ai.ErrAIBadResponse
 	}
-	params := anthropic.MessageNewParams{
-		Model:        anthropic.Model(c.config.Model),
-		MaxTokens:    claudeMaxTokens,
-		System:       system,
-		Messages:     history,
-		Thinking:     anthropic.ThinkingConfigParamUnion{OfAdaptive: &anthropic.ThinkingConfigAdaptiveParam{}},
-		CacheControl: anthropic.NewCacheControlEphemeralParam(),
-	}
-	if c.config.Effort != "" {
-		params.OutputConfig = anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(c.config.Effort)}
-	}
-	// Принудительный tool_choice эти модели не принимают (400): finish просит текст подсказки.
-	for _, tool := range tools {
-		properties, _ := tool.Function.Parameters["properties"].(map[string]any)
-		required, _ := tool.Function.Parameters["required"].([]string)
-		params.Tools = append(params.Tools, anthropic.ToolUnionParam{OfTool: &anthropic.ToolParam{
-			Name: tool.Function.Name, Description: anthropic.String(tool.Function.Description),
-			InputSchema: anthropic.ToolInputSchemaParam{Properties: properties, Required: required},
-		}})
-	}
+	params := c.claudeRequest(system, tools)
+	params.MaxTokens, params.Messages = claudeMaxTokens, history
+	// Растущая переписка — автоматической точкой кэша в конце запроса.
+	params.CacheControl = anthropic.NewCacheControlEphemeralParam()
 	client := c.claudeClient()
 	response, err := client.Messages.New(ctx, params)
 	if err != nil {
@@ -69,12 +53,7 @@ func (c *AgentModelClient) claudeComplete(ctx context.Context, messages []agentM
 	if response.StopReason == anthropic.StopReasonRefusal {
 		return agentReply{}, ai.ErrAIRequestRejected
 	}
-	reply := agentReply{Usage: agentUsage{
-		PromptTokens:     response.Usage.InputTokens + response.Usage.CacheReadInputTokens + response.Usage.CacheCreationInputTokens,
-		CachedTokens:     response.Usage.CacheReadInputTokens,
-		CacheWriteTokens: response.Usage.CacheCreationInputTokens,
-		CompletionTokens: response.Usage.OutputTokens,
-	}}
+	reply := agentReply{Usage: claudeUsage(response.Usage)}
 	texts := []string{}
 	for _, block := range response.Content {
 		switch variant := block.AsAny().(type) {
@@ -95,6 +74,61 @@ func (c *AgentModelClient) claudeComplete(ctx context.Context, messages []agentM
 		reply.ClaudeContent = raw
 	}
 	return reply, nil
+}
+
+// claudeRequest — общее начало запроса: модель, размышления, глубина, инструменты и подсказка. На последнем
+// блоке подсказки — явная точка кэша: эту часть читают из кэша и другие разговоры с той же подсказкой и
+// инструментами (под-агенты «Документов для ввоза»), а не только продолжение этого же разговора.
+func (c *AgentModelClient) claudeRequest(system []anthropic.TextBlockParam, tools []agentTool) anthropic.MessageNewParams {
+	if len(system) > 0 {
+		system = append([]anthropic.TextBlockParam{}, system...)
+		system[len(system)-1].CacheControl = anthropic.NewCacheControlEphemeralParam()
+	}
+	params := anthropic.MessageNewParams{
+		Model:    anthropic.Model(c.config.Model),
+		System:   system,
+		Thinking: anthropic.ThinkingConfigParamUnion{OfAdaptive: &anthropic.ThinkingConfigAdaptiveParam{}},
+	}
+	if c.config.Effort != "" {
+		params.OutputConfig = anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(c.config.Effort)}
+	}
+	// Принудительный tool_choice эти модели не принимают (400): finish просит текст подсказки.
+	for _, tool := range tools {
+		properties, _ := tool.Function.Parameters["properties"].(map[string]any)
+		required, _ := tool.Function.Parameters["required"].([]string)
+		params.Tools = append(params.Tools, anthropic.ToolUnionParam{OfTool: &anthropic.ToolParam{
+			Name: tool.Function.Name, Description: anthropic.String(tool.Function.Description),
+			InputSchema: anthropic.ToolInputSchemaParam{Properties: properties, Required: required},
+		}})
+	}
+	return params
+}
+
+func claudeUsage(usage anthropic.Usage) agentUsage {
+	return agentUsage{
+		PromptTokens:     usage.InputTokens + usage.CacheReadInputTokens + usage.CacheCreationInputTokens,
+		CachedTokens:     usage.CacheReadInputTokens,
+		CacheWriteTokens: usage.CacheCreationInputTokens,
+		CompletionTokens: usage.OutputTokens,
+	}
+}
+
+// Warm — прогрев кэша Claude: запрос без ответа (max_tokens 0) записывает в кэш инструменты и подсказку, и
+// разговоры, которые стартуют следом одновременно, читают их оттуда, а не пишут каждый сам. У других
+// поставщиков и без ключа — ничего не делает. Ошибка не мешает работе: без прогрева запросы просто дороже.
+func (c *AgentModelClient) Warm(ctx context.Context, system string, tools []agentTool) agentUsage {
+	if !c.Configured() || c.config.Provider != providerAnthropic || system == "" {
+		return agentUsage{}
+	}
+	params := c.claudeRequest([]anthropic.TextBlockParam{{Text: system}}, tools)
+	params.Messages = []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock("прогрев"))}
+	client := c.claudeClient()
+	response, err := client.Messages.New(ctx, params)
+	if err != nil {
+		log.Printf("claude: прогрев кэша: %v", err)
+		return agentUsage{}
+	}
+	return claudeUsage(response.Usage)
 }
 
 // claudeMessages — переписка агента в формате Claude. Подряд идущие сообщения одной роли склеиваются:

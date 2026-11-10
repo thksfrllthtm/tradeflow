@@ -70,22 +70,23 @@ func followUpContext(results []json.RawMessage) (previous, documents *AgentResul
 	return previous, documents
 }
 
-// setFollowUp — ход-уточнение: прежний ответ и ответ по документам кладутся в toolbox, возвращается инструмент
-// answer (nil — ход не уточнение или прежнего ответа о коде нет: модель отвечает через finish).
-func setFollowUp(toolbox *agentToolbox, transcript []map[string]any, results []json.RawMessage) []agentTool {
+// setFollowUp — ход-уточнение: прежний ответ и ответ по документам кладутся в toolbox, и answer принимается.
+// На другом ходе или без прежнего ответа о коде answer отклоняется (модель отвечает через finish). Сам
+// инструмент есть в списке справочника всегда (agentTools): список инструментов стоит в начале запроса, и его
+// смена между ходами сбрасывала бы кэш всей переписки.
+func setFollowUp(toolbox *agentToolbox, transcript []map[string]any, results []json.RawMessage) {
 	if !strings.HasPrefix(lastUserMessage(transcript), followUpPrefix) {
-		return nil
+		return
 	}
 	toolbox.previous, toolbox.documentsAnswer = followUpContext(results)
 	if toolbox.previous == nil {
-		return nil
+		return
 	}
 	// Ответ по документам годится только для кода, который остаётся в ответе: после смены кода меры прежнего
 	// кода в ответ на уточнение не попадают.
 	if documents := toolbox.documentsAnswer; documents != nil && !hasCandidate(toolbox.previous, documents.DocumentsCode) {
 		toolbox.documentsAnswer = nil
 	}
-	return []agentTool{answerTool()}
 }
 
 // hasCandidate — код есть среди подходящих и возможных кодов ответа.
@@ -129,7 +130,7 @@ func (t *agentToolbox) answer(arguments string) (*AgentResult, string) {
 		return nil, "Аргументы answer — не JSON по схеме"
 	}
 	if t.previous == nil {
-		return nil, "Прежнего ответа о коде нет: ответь вызовом finish."
+		return nil, "answer — только для ответа на уточнение после ответа о коде: сейчас ответь вызовом finish."
 	}
 	text := service.TruncateRunes(strings.TrimSpace(args.Text), 1000)
 	if text == "" {
