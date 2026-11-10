@@ -58,7 +58,13 @@ func (s *Server) legalActsChecks(c *gin.Context) {
 		internalError(c)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"items": checks})
+	// Изменяющие решения — на момент запроса: отчёт проверки сохранён раз и не знает об отметках «Учтено».
+	amendments, err := s.actions.OpenAmendments(c.Request.Context())
+	if err != nil {
+		internalError(c)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": checks, "amendments": amendments})
 }
 
 // legalActRevisions — ?status=pending (по умолчанию), approved, rejected, superseded или all.

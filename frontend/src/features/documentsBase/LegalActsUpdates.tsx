@@ -12,6 +12,7 @@ const spaced = (code: string) => [code.slice(0, 4), code.slice(4, 6), code.slice
 // новыми кодами. Ничего не активируется само: решает администратор.
 export function LegalActsUpdates() {
   const [checks, setChecks] = useState<LegalActsCheck[] | null>(null)
+  const [amendments, setAmendments] = useState<Amendment[]>([])
   const [revisions, setRevisions] = useState<RevisionRow[] | null>(null)
   const [suggestions, setSuggestions] = useState<SuggestionGroup[] | null>(null)
   const [openRevision, setOpenRevision] = useState(0)
@@ -19,7 +20,7 @@ export function LegalActsUpdates() {
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(() => {
-    legalActsApi.checks().then((page) => setChecks(page.items ?? [])).catch((reason) => setError(errorMessage(reason)))
+    legalActsApi.checks().then((page) => { setChecks(page.items ?? []); setAmendments(page.amendments ?? []) }).catch((reason) => setError(errorMessage(reason)))
     legalActsApi.revisions('pending').then((page) => setRevisions(page.items ?? [])).catch((reason) => setError(errorMessage(reason)))
     legalActsApi.suggestions().then((page) => setSuggestions(page.items ?? [])).catch((reason) => setError(errorMessage(reason)))
   }, [])
@@ -47,7 +48,7 @@ export function LegalActsUpdates() {
         <button type="button" disabled={busy || running} onClick={() => void startCheck()}>{running ? 'Проверка идёт…' : 'Проверить сейчас'}</button>
       </div>
       {!checks ? <p className="dbase-muted">Загрузка…</p> : !last ? <p className="dbase-muted">Проверок ещё не было. По расписанию её запускает внешний вызов (LEGAL_ACTS_CHECK_TOKEN), раз в неделю.</p>
-        : <CheckSummary check={last} onResolved={load} onError={setError} />}
+        : <CheckSummary check={last} amendments={amendments} onResolved={load} onError={setError} />}
     </section>
 
     <section className="dbase-block">
@@ -77,7 +78,7 @@ export function LegalActsUpdates() {
   </div>
 }
 
-function CheckSummary({ check, onResolved, onError }: { check: LegalActsCheck; onResolved: () => void; onError: (message: string) => void }) {
+function CheckSummary({ check, amendments, onResolved, onError }: { check: LegalActsCheck; amendments: Amendment[]; onResolved: () => void; onError: (message: string) => void }) {
   async function resolve(item: Amendment) {
     try { await legalActsApi.resolveAmendment(item.amendingCode, item.actId); onResolved() } catch (reason) { onError(errorMessage(reason)) }
   }
@@ -90,9 +91,9 @@ function CheckSummary({ check, onResolved, onError }: { check: LegalActsCheck; o
       <p>Проверено актов {check.checked} · изменились {check.changed} · не скачались {check.failed}</p>
     </div>
     {/* Решение и кнопка «Учтено» — строкой списка: кнопка всегда справа, не внутри текста. */}
-    {(report.amendments?.length ?? 0) > 0 && <div className="dbase-alert">
-      <b>Изменяющие решения новее сводной редакции ({report.amendments!.length}).</b> Сводный текст на adilet ещё не обновлён — проверьте вручную, вошло ли изменение.
-      <ul className="dbase-alert-list">{report.amendments!.map((item) => <li key={item.amendingCode + item.actId}>
+    {amendments.length > 0 && <div className="dbase-alert">
+      <b>Изменяющие решения новее сводной редакции ({amendments.length}).</b> Сводный текст на adilet ещё не обновлён — проверьте вручную, вошло ли изменение.
+      <ul className="dbase-alert-list">{amendments.map((item) => <li key={item.amendingCode + item.actId}>
         <span className="dbase-alert-main">
           <a href={`https://adilet.zan.kz/rus/docs/${item.amendingCode}`} target="_blank" rel="noreferrer">{item.amendingTitle}</a>
           <small>изменяет {item.registryId} ({item.actCode}) · сводная редакция от {day(item.actRevision)}</small>

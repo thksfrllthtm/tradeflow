@@ -48,7 +48,7 @@ export const legalActsApi = {
   items: (revisionId: number) => request<{ items: MeasureRow[] }>(`/api/legal-acts/revisions/${revisionId}/items`),
   text: (revisionId: number) => request<{ text: string }>(`/api/legal-acts/revisions/${revisionId}/text`),
   check: () => request<LegalActsCheck>('/api/legal-acts/check', { method: 'POST' }),
-  checks: () => request<{ items: LegalActsCheck[] }>('/api/legal-acts/checks'),
+  checks: () => request<{ items: LegalActsCheck[]; amendments: Amendment[] }>('/api/legal-acts/checks'),
   revisions: (status: string) => request<{ items: RevisionRow[] }>(`/api/legal-acts/revisions?status=${status}`),
   revision: (id: number) => request<RevisionDetail>(`/api/legal-acts/revisions/${id}`),
   approve: (id: number) => request<void>(`/api/legal-acts/revisions/${id}/approve`, { method: 'POST' }),
