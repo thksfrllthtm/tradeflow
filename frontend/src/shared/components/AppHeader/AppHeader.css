@@ -18,18 +18,7 @@
 }
 
 .app-header-brand { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; color: var(--tf-text); text-decoration: none; }
-.app-header-logo {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--tf-radius);
-  background: var(--tf-green);
-  color: #fff;
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  letter-spacing: .02em;
-}
+.app-header-logo { display: block; flex: 0 0 auto; width: 32px; height: 32px; }
 .app-header-name { font-size: var(--fs-lg); font-weight: 600; letter-spacing: 0; white-space: nowrap; }
 
 /* Меню разделов: не помещается — переносится, а не обрезается. */

@@ -80,7 +80,7 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
 
   return <header className="app-header" ref={headerRef}>
     <Link className="app-header-brand" href={paths.home} aria-label="TradeFlow — на главную">
-      <span className="app-header-logo" aria-hidden="true">TF</span>
+      <img className="app-header-logo" src="/tradeflow-c.svg" alt="" width="32" height="32" />
       <span className="app-header-name">TradeFlow</span>
     </Link>
     <nav className="app-header-nav" aria-label="Разделы">
