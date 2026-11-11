@@ -41,6 +41,12 @@ function loadOne(): UtilFeeInput {
 export function UtilFeePage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [input, setInput] = useState<UtilFeeInput>(loadOne)
   useEffect(() => { try { localStorage.setItem(ONE_KEY, JSON.stringify(input)) } catch { /* приватный режим — без сохранения */ } }, [input])
+  // Как в таблице: правки из соседней вкладки, чтобы старая вкладка их не затёрла.
+  useEffect(() => {
+    const sync = (event: StorageEvent) => { if (event.key === ONE_KEY) setInput(loadOne()) }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [])
   const [result, setResult] = useState<UtilFeeResult | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)

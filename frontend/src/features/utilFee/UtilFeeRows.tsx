@@ -44,6 +44,13 @@ export function UtilFeeRows({ materials, usdRate }: { materials: UtilFeeMaterial
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)) } catch { /* приватный режим — без сохранения */ }
   }, [state])
 
+  // Страница открыта в нескольких вкладках: берём правки соседней, иначе старая вкладка затрёт их своей таблицей.
+  useEffect(() => {
+    const sync = (event: StorageEvent) => { if (event.key === STORAGE_KEY) setState(load()) }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [])
+
   useEffect(() => {
     const rows = debounced.rows.slice(0, -1)
     if (rows.length === 0) { setResult(null); setError(''); return }
