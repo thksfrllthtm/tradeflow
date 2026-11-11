@@ -49,6 +49,8 @@ type ImportResult struct {
 	Excluded int      `json:"excluded"`
 	BadLogos []string `json:"badLogos"`
 	Skipped  []string `json:"skipped"`
+	// Changes — отличия от прежнего реестра по номерам записей.
+	Changes service.Changes `json:"changes"`
 }
 
 // Item — запись реестра для списка.
@@ -91,12 +93,39 @@ func (s *Service) Import(ctx context.Context, userID int64, file io.Reader, size
 		}
 		rows = append(rows, row)
 	}
+	previous, err := s.repository.TrademarkRows(ctx)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	before := make([]trademarkView, 0, len(previous))
+	for _, row := range previous {
+		before = append(before, trademarkView{row.RegNo, trademarkDescription(row.Name, row.Holder, row.Codes, row.ProtectedUntil)})
+	}
+	after := make([]trademarkView, 0, len(rows))
+	for _, row := range rows {
+		after = append(after, trademarkView{row.RegNo, trademarkDescription(row.Name, row.Holder, row.Codes, row.ProtectedUntil)})
+	}
+	changes := service.Diff(before, after, func(v trademarkView) string { return v.regNo }, func(trademarkView) string { return "" }, func(v trademarkView) string { return v.text })
 	if err := s.repository.ReplaceTrademarks(ctx, rows, userID); err != nil {
 		return ImportResult{}, err
 	}
 	s.reset()
 	summary, err := s.Summary(ctx)
-	return ImportResult{Summary: summary, Excluded: parsed.Excluded, BadLogos: nonNil(parsed.BadLogos), Skipped: nonNil(parsed.Skipped)}, err
+	return ImportResult{Summary: summary, Excluded: parsed.Excluded, BadLogos: nonNil(parsed.BadLogos), Skipped: nonNil(parsed.Skipped), Changes: changes}, err
+}
+
+type trademarkView struct{ regNo, text string }
+
+// trademarkDescription — запись реестра для «что изменилось»: «ADIDAS · Adidas AG · до 01.01.2030 · коды 6403 6404».
+func trademarkDescription(name, holder, codes string, until *time.Time) string {
+	parts := []string{name, holder}
+	if until != nil {
+		parts = append(parts, "до "+until.Format("02.01.2006"))
+	}
+	if codes != "" {
+		parts = append(parts, "коды "+codes)
+	}
+	return strings.Join(parts, " · ")
 }
 
 func (s *Service) Summary(ctx context.Context) (Summary, error) {

@@ -16,6 +16,8 @@ import { AntiDumpingImport, antiDumpingApi } from '@/features/directories/nomenc
 import { KzImport, KzImportResult } from '@/features/directories/kzList/kzListApi'
 import { kzImportText, useKzListUpload } from '@/features/directories/kzList/KzListPanel'
 import { useRiskIndicatorsUpload } from '@/features/directories/riskIndicators/RiskIndicatorsPanel'
+import { RiskImportResult } from '@/features/directories/riskIndicators/riskIndicatorsApi'
+import { DataChanges } from '@/shared/types/dataChanges'
 import { DocumentsSource, documentsBaseApi } from '@/features/documentsBase/documentsBaseApi'
 import { ModelRoles, agentLogApi } from '@/features/agentLog/agentLogApi'
 import '@/shared/styles/list-page.css'
@@ -32,10 +34,10 @@ const links = {
 }
 
 // Результат последнего обновления набора — сервер хранит ответ загрузки (data_update_results). Для антидемпинга —
-// что изменилось в реестре ЕЭК. СУР не хранится: дата и объём каждого профиля и так видны в таблице профилей.
+// что изменилось в реестре ЕЭК; для СУР — ответ последней загрузки каждого профиля по его номеру.
 type MeasureRef = { number: string; shortName: string }
 type MeasureChanges = { measureCount: number; added: MeasureRef[]; removed: MeasureRef[]; changed: MeasureRef[] }
-type Results = { nomenclature: NomenclatureUpload; kz: KzImportResult; antidumping: MeasureChanges; trademarks: TrademarkImport }
+type Results = { nomenclature: NomenclatureUpload; kz: KzImportResult; antidumping: MeasureChanges; trademarks: TrademarkImport; sir: Record<string, RiskImportResult> }
 type Dataset = keyof Results
 type Last = { [K in Dataset]?: { result: Results[K]; updatedAt: string; updatedByName: string } }
 // Сервер хранит ответ загрузки номенклатуры как есть — { import, changes }; страница работает с плоским видом, как nomenclatureApi.upload.
@@ -102,6 +104,28 @@ function NomenclatureResult({ result }: { result: NomenclatureUpload }) {
     {result.changes.length > 0 && <ul className="nom-changes">
       {result.changes.map((change) => <ChangeRow key={change.code} change={change} />)}
       {result.changes.length < total && <li className="nom-change-more">Показаны первые {formatDisplayNumber(result.changes.length)} из {formatDisplayNumber(total)}</li>}
+    </ul>}
+  </>
+}
+
+// Что изменилось по сравнению с прошлой загрузкой (перечень РК, СУР, ТРОИС). byCode — ключ записи — код ТН ВЭД.
+// У результатов, сохранённых до появления сравнения, changes нет — ничего не показываем.
+function DataChangesResult({ changes, byCode }: { changes?: DataChanges; byCode: boolean }) {
+  if (!changes) return null
+  const total = changes.added + changes.removed + changes.changed
+  return <>
+    {ok(total === 0 ? 'По сравнению с прошлой загрузкой ничего не изменилось.'
+      : `По сравнению с прошлой загрузкой: новых ${formatDisplayNumber(changes.added)}, удалено ${formatDisplayNumber(changes.removed)}, изменилось ${formatDisplayNumber(changes.changed)}.`)}
+    {changes.list.length > 0 && <ul className="nom-changes">
+      {changes.list.map((change) => {
+        const detail = change.kind === 'changed' ? <><s>{change.old || '—'}</s> → {change.new || '—'}</> : (change.new ?? change.old ?? '')
+        return <li key={change.key} className="nom-change">
+          <span className={`badge ${changeTones[change.kind]} nom-change-kind`}>{changeLabels[change.kind]}</span>
+          <code>{byCode ? formatCode(change.key) : change.key}</code>
+          <span className="nom-change-text">{change.name ? <>{change.name}<small>{detail}</small></> : detail}</span>
+        </li>
+      })}
+      {changes.list.length < total && <li className="nom-change-more">Показаны первые {formatDisplayNumber(changes.list.length)} из {formatDisplayNumber(total)}</li>}
     </ul>}
   </>
 }
@@ -237,7 +261,11 @@ export function DataUpdatesPage({ user, onLogout }: { user: User; onLogout: () =
     remember('kz', result)
     void loadNomenclature().catch((reason) => setError(errorMessage(reason)))
   } })
-  const sir = useRiskIndicatorsUpload()
+  // Что изменилось в профилях СУР, считает и сохраняет сервер — после загрузки берём оттуда.
+  const sir = useRiskIndicatorsUpload({ onUploaded: () => void loadSaved().then((saved) => {
+    setLast((current) => ({ ...current, sir: saved.sir }))
+    setOpen((current) => ({ ...current, sir: true }))
+  }).catch((reason) => setError(errorMessage(reason))) })
 
   useEffect(() => {
     Promise.all([
@@ -290,6 +318,10 @@ export function DataUpdatesPage({ user, onLogout }: { user: User; onLogout: () =
   const kzResult = shown('kz')
   const adResult = shown('antidumping')
   const tmResult = shown('trademarks')
+  // Только профили, которые ещё загружены (удалённый профиль не показываем), по номеру.
+  const sirResults = Object.values(shown('sir') ?? {})
+    .filter((result) => sir.profiles?.some((profile) => profile.number === result.profile.number))
+    .sort((a, b) => a.profile.number.localeCompare(b.profile.number))
   return <main className="app-shell directory-shell">
     <AppHeader user={user} section="dataUpdates" onLogout={onLogout} />
     <section className="directory-page du-page">
@@ -308,7 +340,7 @@ export function DataUpdatesPage({ user, onLogout }: { user: User; onLogout: () =
         <Row title="Перечень РК — ставки ниже ЕТТ" updatedAt={kz?.importedAt}source={links.kzList} sourceTitle="Сайт ЕЭК: «Применение ставок, отличных от ставок ЕТТ»"
           meta={<>{updated(kz?.importedAt, kz?.importedByName, kz && codes(kz.rowCount))}{toggle('kz')}</>}
           action={kzUpload.action}>
-          {kzResult && ok(kzImportText(kzResult))}
+          {kzResult && <>{ok(kzImportText(kzResult))}<DataChangesResult changes={kzResult.changes} byCode /></>}
           {kzUpload.notes}
         </Row>
 
@@ -320,14 +352,18 @@ export function DataUpdatesPage({ user, onLogout }: { user: User; onLogout: () =
         </Row>
 
         <Row title="СУР — индикаторы риска КГД" updatedAt={sir.updatedAt}source={links.kgd} sourceTitle="Сайт КГД: файлы «24_прил CN», «25_прил CN», «26_прил CN»"
-          meta={sir.meta} action={sir.action}>
+          meta={<>{sir.meta}{toggle('sir')}</>} action={sir.action}>
           {sir.extra}
+          {sirResults.map((result) => <div key={result.profile.number} className="du-sir-changes">
+            <b>Профиль {result.profile.number}, <time dateTime={result.profile.importedAt}>{formatRuDate(result.profile.importedAt.slice(0, 10))}</time></b>
+            <DataChangesResult changes={result.changes} byCode />
+          </div>)}
         </Row>
 
         <Row title="ТРОИС — реестр интеллектуальной собственности" updatedAt={trademarks?.importedAt || undefined}source={links.kgd} sourceTitle="Сайт КГД: файл реестра"
           meta={<>{updated(trademarks?.importedAt || undefined, trademarks?.importedByName, trademarks && trademarks.total > 0 && `записей: ${formatDisplayNumber(trademarks.total)}`)}{toggle('trademarks')}</>}
           action={<FileButton busy={tmBusy} label="Загрузить файл" accept=".xls,.xlsx" title="Файл КГД как есть (.xls), без пересохранения — так логотипы сохраняются в исходном качестве. Заменяет реестр целиком" onChange={(event) => void uploadTrademarks(event)} />}>
-          {tmResult && ok(trademarksText(tmResult))}
+          {tmResult && <>{ok(trademarksText(tmResult))}<DataChangesResult changes={tmResult.changes} byCode={false} /></>}
           {fail(tmError)}
         </Row>
       </ul>

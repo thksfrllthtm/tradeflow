@@ -68,10 +68,11 @@ type KZImportSummary struct {
 	NotInNomenclature []string `json:"notInNomenclature"`
 }
 
-// KZImportResult: with Errors nothing was saved.
+// KZImportResult: with Errors nothing was saved. Changes — отличия от прежнего списка.
 type KZImportResult struct {
 	Import  *KZImportInfo          `json:"import,omitempty"`
 	Summary *KZImportSummary       `json:"summary,omitempty"`
+	Changes *service.Changes       `json:"changes,omitempty"`
 	Errors  []DirectoryImportError `json:"errors"`
 }
 
@@ -380,13 +381,31 @@ func (s *TNVEDKZRateService) save(ctx context.Context, userID int64, source, fil
 		}
 	}
 	sort.Strings(summary.NotInNomenclature)
+	previous, err := s.repository.TNVEDKZRates(ctx)
+	if err != nil {
+		return result, err
+	}
+	changes := service.Diff(previous, rates, func(r repository.TNVEDKZRate) string { return r.Code },
+		func(r repository.TNVEDKZRate) string { return r.Name }, kzRateDescription)
 	record, err := s.repository.ReplaceTNVEDKZRates(ctx, rates, repository.TNVEDKZRateImport{Source: source, FileName: service.TruncateRunes(fileName, 255), RowCount: len(rates), ImportedBy: &userID})
 	if err != nil {
 		return result, err
 	}
 	info := kzImportInfo(record)
-	result.Import, result.Summary = &info, &summary
+	result.Import, result.Summary, result.Changes = &info, &summary, &changes
 	return result, nil
+}
+
+// kzRateDescription — ставка и срок действия для «что изменилось»: «8 · с 01.04.2023 · по 31.12.2026».
+func kzRateDescription(rate repository.TNVEDKZRate) string {
+	parts := []string{rate.RateText}
+	if rate.ValidFrom != nil {
+		parts = append(parts, "с "+dateCell(rate.ValidFrom))
+	}
+	if rate.ValidTo != nil {
+		parts = append(parts, "по "+dateCell(rate.ValidTo))
+	}
+	return strings.Join(parts, " · ")
 }
 
 func (s *TNVEDKZRateService) LatestImport(ctx context.Context) (*KZImportInfo, error) {

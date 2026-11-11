@@ -1,5 +1,6 @@
 import { request } from '@/shared/api/client'
 import { formatRuDate } from '@/shared/lib/dates'
+import { DataChanges } from '@/shared/types/dataChanges'
 
 // Таможенный реестр объектов интеллектуальной собственности КГД (ТРОИС): знаки, найденные сервером
 // в наименованиях товара, список реестра, загрузка файла КГД и подпись логотипа (администратор).
@@ -21,7 +22,7 @@ export type TrademarkItem = {
   // Что нарисовано на логотипе (по описанию ИИ).
   logoPicture: string
 }
-export type TrademarkImport = { summary: TrademarkSummary; excluded: number; badLogos: string[]; skipped: string[] }
+export type TrademarkImport = { summary: TrademarkSummary; excluded: number; badLogos: string[]; skipped: string[]; changes?: DataChanges }
 export type TrademarkCheckRow = { texts: string[]; code: string }
 
 export const trademarkLogoUrl = (regNo: string) => `/api/trademarks/logo?reg=${encodeURIComponent(regNo)}`

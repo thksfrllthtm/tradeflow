@@ -52,6 +52,12 @@ func (r *Repository) TNVEDKZRatesByCodes(ctx context.Context, codes []string) ([
 	return rates, r.db.WithContext(ctx).Where("code IN ?", codes).Find(&rates).Error
 }
 
+// TNVEDKZRates reads the whole list (to compare with a new import).
+func (r *Repository) TNVEDKZRates(ctx context.Context) ([]TNVEDKZRate, error) {
+	var rates []TNVEDKZRate
+	return rates, r.db.WithContext(ctx).Find(&rates).Error
+}
+
 // ReplaceTNVEDKZRates swaps the whole list in one transaction and records the import.
 func (r *Repository) ReplaceTNVEDKZRates(ctx context.Context, rates []TNVEDKZRate, record TNVEDKZRateImport) (TNVEDKZRateImport, error) {
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

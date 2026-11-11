@@ -39,10 +39,34 @@ type Profile struct {
 
 // ImportResult: с Errors ничего не сохранено. DefaultCountryCodes — сколько кодов с индикатором для CN.
 type ImportResult struct {
-	Profile             *Profile   `json:"profile,omitempty"`
-	Replaced            bool       `json:"replaced"`
-	DefaultCountryCodes int        `json:"defaultCountryCodes"`
-	Errors              []RowError `json:"errors"`
+	Profile             *Profile `json:"profile,omitempty"`
+	Replaced            bool     `json:"replaced"`
+	DefaultCountryCodes int      `json:"defaultCountryCodes"`
+	// Changes — отличия от прежней загрузки профиля с тем же номером.
+	Changes service.Changes `json:"changes"`
+	Errors  []RowError      `json:"errors"`
+}
+
+type indicatorView struct{ code, text string }
+
+// indicatorDescription — индикаторы кода для «что изменилось»: «86.52» при одной группе стран,
+// иначе «CN: 86.52; KZ, RU: 40» (группы без индикатора пропускаются).
+func indicatorDescription(groups [][]string, prices []string) string {
+	if len(prices) == 1 {
+		return prices[0]
+	}
+	parts := []string{}
+	for index, price := range prices {
+		if price == "" {
+			continue
+		}
+		label := ""
+		if index < len(groups) {
+			label = groupLabel(groups[index])
+		}
+		parts = append(parts, label+": "+price)
+	}
+	return strings.Join(parts, "; ")
 }
 
 // Indicator — индикатор кода для страны: USD за 1 кг, профиль и файл, из которых он взят.
@@ -69,9 +93,39 @@ func (s *Service) Import(ctx context.Context, userID int64, fileName string, fil
 	if err != nil {
 		return result, err
 	}
+	var before []indicatorView
 	for _, profile := range existing {
-		result.Replaced = result.Replaced || profile.Number == book.Number
+		if profile.Number != book.Number {
+			continue
+		}
+		result.Replaced = true
+		var oldGroups [][]string
+		if err := json.Unmarshal(profile.Groups, &oldGroups); err != nil {
+			return result, err
+		}
+		rows, err := s.repository.RiskIndicatorsOfProfile(ctx, profile.ID)
+		if err != nil {
+			return result, err
+		}
+		for _, row := range rows {
+			var prices []*string
+			if err := json.Unmarshal(row.Prices, &prices); err != nil {
+				return result, err
+			}
+			values := make([]string, len(prices))
+			for index, price := range prices {
+				if price != nil {
+					values[index] = *price
+				}
+			}
+			before = append(before, indicatorView{row.Code, indicatorDescription(oldGroups, values)})
+		}
 	}
+	after := make([]indicatorView, 0, len(book.Rows))
+	for _, row := range book.Rows {
+		after = append(after, indicatorView{row.Code, indicatorDescription(book.Groups, row.Prices)})
+	}
+	result.Changes = service.Diff(before, after, func(v indicatorView) string { return v.code }, func(indicatorView) string { return "" }, func(v indicatorView) string { return v.text })
 	groups, err := json.Marshal(book.Groups)
 	if err != nil {
 		return result, err

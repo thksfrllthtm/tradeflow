@@ -24,10 +24,23 @@ const digits = (code: string) => code.replace(/\s/g, '')
 // Код любой длины — теми же группами, что полный (4-2-3-1): «8701 21 101», «4011 20», «8516 50 000 0».
 const groupCode = (code: string) => [code.slice(0, 4), code.slice(4, 6), code.slice(6, 9), code.slice(9)].filter(Boolean).join(' ')
 
+// «Один товар» — тоже в браузере сотрудника, как таблица: переживает обновление и переход в другой раздел.
+const ONE_KEY = 'utilFee.one'
+const emptyOne: UtilFeeInput = { code: '', mrp: DEFAULT_MRP, massKg: '', packaging: [{ material: 'paper', massKg: '' }], vehicleCategory: '', fromBelarusRussia: false }
+function loadOne(): UtilFeeInput {
+  try {
+    const saved = JSON.parse(localStorage.getItem(ONE_KEY) ?? 'null') as Partial<UtilFeeInput> | null
+    return saved && Array.isArray(saved.packaging) && saved.packaging.length > 0 ? { ...emptyOne, ...saved } : emptyOne
+  } catch {
+    return emptyOne
+  }
+}
+
 // Калькулятор утильсбора: код ТН ВЭД → позиции перечня № 689 и коэффициенты, затем сотрудник вводит массу
 // товара, упаковки или категорию транспорта — сервер считает суммы по Методике № 448.
 export function UtilFeePage({ user, onLogout }: { user: User; onLogout: () => void }) {
-  const [input, setInput] = useState<UtilFeeInput>({ code: '', mrp: DEFAULT_MRP, massKg: '', packaging: [{ material: 'paper', massKg: '' }], vehicleCategory: '', fromBelarusRussia: false })
+  const [input, setInput] = useState<UtilFeeInput>(loadOne)
+  useEffect(() => { try { localStorage.setItem(ONE_KEY, JSON.stringify(input)) } catch { /* приватный режим — без сохранения */ } }, [input])
   const [result, setResult] = useState<UtilFeeResult | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)

@@ -1,11 +1,12 @@
 import { request } from '@/shared/api/client'
+import { DataChanges } from '@/shared/types/dataChanges'
 import { DirectoryImportResult } from '../common/directoryTransfer'
 
 // Стоимостные индикаторы риска (СУР) КГД: загруженные профили риска, загрузка файла «…_прил CN.xlsx»
 // и удаление профиля (администратор).
 
 export type RiskProfile = { id: number; number: string; fileName: string; codeCount: number; groups: string[]; importedAt: string; importedByName: string }
-export type RiskImportResult = { profile: RiskProfile; replaced: boolean; defaultCountryCodes: number }
+export type RiskImportResult = { profile: RiskProfile; replaced: boolean; defaultCountryCodes: number; changes?: DataChanges }
 export type RiskImportError = Error & { result?: { errors?: DirectoryImportResult['errors'] } }
 
 export const riskIndicatorsApi = {

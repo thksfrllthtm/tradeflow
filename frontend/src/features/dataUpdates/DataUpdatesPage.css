@@ -26,6 +26,7 @@
 .du-extra:empty { display: none; }
 .du-extra { grid-column: 2 / -1; display: grid; gap: 8px; margin-top: 6px; }
 .du-extra .sir-profiles { justify-self: start; width: auto; min-width: 560px; }
+.du-sir-changes { display: grid; gap: 6px; }
 /* Второстепенный выбор файла — тихая ссылка («Excel для проверки» у перечня РК), не спорит с кнопкой. */
 .du-file-link { position: relative; margin: 0; color: var(--tf-muted); font-size: var(--fs-sm); font-weight: 400; text-decoration: underline dotted; text-underline-offset: 3px; white-space: nowrap; cursor: pointer; }
 .du-file-link:hover { color: var(--tf-green); text-decoration-style: solid; }

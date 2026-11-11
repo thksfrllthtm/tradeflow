@@ -65,8 +65,8 @@ export function useRiskIndicatorsPanel({ onOpen }: { onOpen?: () => void }) {
 }
 
 // Загрузка и удаление профилей СУР (администратор, страница «Обновление данных»): meta — сводка и ссылка «Профили»,
-// action — кнопка загрузки, extra — таблица профилей (по ссылке) и сообщения.
-export function useRiskIndicatorsUpload() {
+// action — кнопка загрузки, extra — таблица профилей (по ссылке) и сообщения. onUploaded — после загрузки хотя бы одного файла.
+export function useRiskIndicatorsUpload({ onUploaded }: { onUploaded?: () => void } = {}) {
   const { profiles, setProfiles, error, setError } = useProfiles()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState('')
@@ -92,7 +92,7 @@ export function useRiskIndicatorsUpload() {
           break
         }
       }
-      if (done.length > 0) setMessage(`${done.join('; ')}.`)
+      if (done.length > 0) { setMessage(`${done.join('; ')}.`); onUploaded?.() }
       setProfiles(await riskIndicatorsApi.list())
     } catch (reason) { setError(errorMessage(reason)) } finally { setBusy('') }
   }
@@ -128,5 +128,5 @@ export function useRiskIndicatorsUpload() {
     {rowErrors.length > 0 && <ul className="dir-transfer-errors">{rowErrors.map((item) => <li key={`${item.row}-${item.message}`}><b>Строка {item.row}</b> {item.message}</li>)}</ul>}
   </> : null
 
-  return { meta, action, extra, updatedAt: latest?.importedAt }
+  return { meta, action, extra, updatedAt: latest?.importedAt, profiles }
 }

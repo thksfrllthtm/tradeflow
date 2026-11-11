@@ -25,6 +25,17 @@ func (s *Server) saveDataUpdate(c *gin.Context, dataset string, result any) {
 	}
 }
 
+// mergeDataUpdate — как saveDataUpdate, но result (объект) дописывается к прежнему: у СУР ключ — номер профиля.
+func (s *Server) mergeDataUpdate(c *gin.Context, dataset string, result map[string]any) {
+	data, err := json.Marshal(result)
+	if err == nil {
+		err = s.actions.MergeDataUpdate(c.Request.Context(), dataset, currentUser(c).ID, data)
+	}
+	if err != nil {
+		log.Printf("data updates: merge %s: %v", dataset, err)
+	}
+}
+
 func (s *Server) listDataUpdates(c *gin.Context) {
 	rows, err := s.actions.DataUpdates(c.Request.Context())
 	if err != nil {

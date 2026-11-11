@@ -24,6 +24,14 @@ func (r *Repository) SaveDataUpdate(ctx context.Context, dataset string, userID 
 		dataset, string(result), userID).Error
 }
 
+// MergeDataUpdate дописывает ключи объекта result к прежнему результату набора (СУР: запись на каждый профиль).
+func (r *Repository) MergeDataUpdate(ctx context.Context, dataset string, userID int64, result json.RawMessage) error {
+	return r.db.WithContext(ctx).Exec(`INSERT INTO data_update_results (dataset, result, updated_by, updated_at)
+		VALUES (?, ?::jsonb, ?, now())
+		ON CONFLICT (dataset) DO UPDATE SET result = data_update_results.result || EXCLUDED.result, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`,
+		dataset, string(result), userID).Error
+}
+
 func (r *Repository) DataUpdates(ctx context.Context) ([]DataUpdateResult, error) {
 	var rows []struct {
 		Dataset       string

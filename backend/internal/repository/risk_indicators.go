@@ -64,6 +64,12 @@ func (r *Repository) ReplaceRiskIndicatorProfile(ctx context.Context, profile Ri
 	return profile, err
 }
 
+// RiskIndicatorsOfProfile — индикаторы профиля (чтобы сравнить с новой загрузкой).
+func (r *Repository) RiskIndicatorsOfProfile(ctx context.Context, profileID int64) ([]RiskIndicator, error) {
+	var rows []RiskIndicator
+	return rows, r.db.WithContext(ctx).Where("profile_id = ?", profileID).Find(&rows).Error
+}
+
 // RiskIndicatorProfiles — загруженные профили по номеру.
 func (r *Repository) RiskIndicatorProfiles(ctx context.Context) ([]RiskIndicatorProfile, error) {
 	var rows []RiskIndicatorProfile

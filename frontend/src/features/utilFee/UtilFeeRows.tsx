@@ -39,8 +39,12 @@ export function UtilFeeRows({ materials, usdRate }: { materials: UtilFeeMaterial
   const table = useRef<HTMLTableElement>(null)
   const debounced = useDebouncedValue(state, 400)
 
+  // Сохраняем сразу, а не после паузы: иначе правка, после которой сразу ушли со страницы, теряется.
   useEffect(() => {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(debounced)) } catch { /* приватный режим — без сохранения */ }
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)) } catch { /* приватный режим — без сохранения */ }
+  }, [state])
+
+  useEffect(() => {
     const rows = debounced.rows.slice(0, -1)
     if (rows.length === 0) { setResult(null); setError(''); return }
     let current = true

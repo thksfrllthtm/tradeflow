@@ -1,5 +1,6 @@
 import { request } from '@/shared/api/client'
 import { saveResponse } from '@/shared/api/download'
+import { DataChanges } from '@/shared/types/dataChanges'
 import { DirectoryImportResult } from '../common/directoryTransfer'
 import { KzListExtract } from './kzListPdf'
 
@@ -7,7 +8,7 @@ import { KzListExtract } from './kzListPdf'
 
 export type KzImport = { source: 'pdf' | 'excel'; fileName: string; rowCount: number; importedAt: string; importedByName: string }
 export type KzImportSummary = { active: number; notYet: number; expired: number; notInNomenclature: string[] }
-export type KzImportResult = { import: KzImport; summary: KzImportSummary }
+export type KzImportResult = { import: KzImport; summary: KzImportSummary; changes?: DataChanges }
 export type KzListError = Error & { result?: { errors?: DirectoryImportResult['errors'] } }
 
 async function failure(response: Response, fallback: string): Promise<KzListError> {

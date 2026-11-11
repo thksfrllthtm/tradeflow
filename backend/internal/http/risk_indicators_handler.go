@@ -41,6 +41,7 @@ func (s *Server) importRiskIndicators(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "В файле есть строки с ошибками — ничего не сохранено", "field": "file"}, "result": gin.H{"errors": result.Errors}})
 		return
 	}
+	s.mergeDataUpdate(c, "sir", map[string]any{result.Profile.Number: result})
 	c.JSON(http.StatusOK, result)
 }
 
