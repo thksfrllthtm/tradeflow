@@ -14,7 +14,7 @@ button.copy-code.number { font-family: inherit; font-size: inherit; font-weight:
 
 /* Значок рядом с текстом и значок в заголовке колонки — одинаковые. */
 button.copy-btn, button.copy-col { display: inline-grid; flex: none; place-items: center; margin: 0; padding: 0; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-muted); font: inherit; line-height: inherit; cursor: copy; opacity: .6; transition: opacity .12s; }
-button.copy-btn { width: 26px; height: 26px; }
+button.copy-btn { width: var(--h-sm); height: var(--h-sm); }
 /* В заголовке — высотой со строку текста, перед названием колонки. */
 button.copy-col { width: 1.4em; height: 1.4em; margin-right: 4px; vertical-align: top; }
 button.copy-btn:hover:not(:disabled), button.copy-col:hover:not(:disabled) { background: var(--tf-chip); color: var(--tf-text); opacity: 1; }
@@ -25,7 +25,7 @@ button.copy-btn.copied, button.copy-btn.copied:hover:not(:disabled), button.copy
 
 /* «Скопировать ответ» внизу ответа ИИ: справа, после тонкой черты, текстовая кнопка 30px. */
 .copy-answer { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--tf-border-inner); }
-.copy-answer button { display: inline-flex; align-items: center; gap: 6px; height: 30px; margin: 0; padding: 0 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text-2); font: inherit; font-size: var(--fs-sm); font-weight: 500; cursor: copy; }
+.copy-answer button { display: inline-flex; align-items: center; gap: 6px; height: var(--h-sm); margin: 0; padding: 0 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text-2); font: inherit; font-size: var(--fs-sm); font-weight: 500; cursor: copy; }
 .copy-answer button:hover:not(:disabled) { border-color: var(--tf-muted); background: var(--tf-chip); color: var(--tf-text); }
 .copy-answer button:focus-visible { outline: 2px solid var(--tf-green); outline-offset: 1px; }
 .copy-answer button.copied, .copy-answer button.copied:hover:not(:disabled) { border-color: var(--tf-green); color: var(--tf-green); }

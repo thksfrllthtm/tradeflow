@@ -3,6 +3,7 @@ import { photosOf } from '@/shared/lib/itemPhotos'
 import { GoodsItemInput } from '@/shared/types/goods'
 import { MAX_ROW_PHOTOS } from '../../lib/rowPhotos'
 import { SearchIcon } from '@/shared/components/icons'
+import { IconButton } from '@/shared/components/Button/Button'
 import '@/shared/styles/list-page.css'
 import './RowPhotos.css'
 
@@ -82,8 +83,8 @@ export function RowPhotos({ items, itemId, startIndex, onClose, onRemove, onMake
       <div className="rp-stage">
         <img src={photos[current]} alt={`Фото ${current + 1} из ${photos.length}, строка ${rowIndex + 1}`} />
         {many && <>
-          <button type="button" className="rp-nav prev" onClick={() => step(-1)} aria-label="Предыдущее фото">‹</button>
-          <button type="button" className="rp-nav next" onClick={() => step(1)} aria-label="Следующее фото">›</button>
+          <IconButton size="lg" tone="photo" className="rp-nav prev" onClick={() => step(-1)} label="Предыдущее фото">‹</IconButton>
+          <IconButton size="lg" tone="photo" className="rp-nav next" onClick={() => step(1)} label="Следующее фото">›</IconButton>
         </>}
         <span className="rp-counter">{current + 1} / {photos.length}{current === 0 && ' · главное'}</span>
       </div>

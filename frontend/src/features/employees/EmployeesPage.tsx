@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
+import { Button } from '@/shared/components/Button/Button'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { Role, roleLabels, User } from '@/shared/types/user'
@@ -117,7 +118,7 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
       {adding && <Drawer title="Новый сотрудник" subtitle="Передайте сотруднику email и пароль для входа" className="emp-card" onClose={cancelAdding} onSubmit={() => void create()}
         footer={<>
           <button type="button" className="secondary" onClick={cancelAdding}>Отмена</button>
-          <button type="submit" disabled={saving}>{saving ? 'Сохраняем…' : 'Добавить'}</button>
+          <Button type="submit" loading={saving} loadingText="Сохраняем…">Добавить</Button>
         </>}>
         <div className="drawer-section">
           <label className="drawer-field"><span>Имя</span><input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required maxLength={120} autoFocus /></label>
@@ -158,20 +159,20 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
                       // Свой key у каждого набора кнопок: иначе React превратит нажатую «Изменить» в
                       // «Сохранить» (type="submit") прямо во время клика, и браузер сразу отправит форму.
                       ? <div className="emp-actions" key="editing">
-                        <button type="submit" form={`emp-edit-${employee.id}`}>Сохранить</button>
-                        <button type="button" className="secondary" onClick={() => setEditing(null)}>Отмена</button>
+                        <button type="submit" className="sm" form={`emp-edit-${employee.id}`}>Сохранить</button>
+                        <button type="button" className="secondary sm" onClick={() => setEditing(null)}>Отмена</button>
                       </div>
                       : passwordFor === employee.id
                       ? <form className="emp-password" onSubmit={(event) => void savePassword(event, employee)}>
                         <input value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={8} required autoFocus autoComplete="new-password" placeholder="новый пароль" aria-label="Новый пароль" />
-                        <button type="submit">Сохранить</button>
-                        <button type="button" className="secondary" onClick={() => { setPasswordFor(null); setNewPassword('') }}>Отмена</button>
+                        <button type="submit" className="sm">Сохранить</button>
+                        <button type="button" className="secondary sm" onClick={() => { setPasswordFor(null); setNewPassword('') }}>Отмена</button>
                       </form>
                       : <div className="emp-actions" key="idle">
-                        <button type="button" className="secondary" onClick={(event) => { event.preventDefault(); setEditing({ id: employee.id, name: employee.name, email: employee.email }); setPasswordFor(null) }}>Изменить</button>
-                        <button type="button" className="secondary" onClick={() => { setPasswordFor(employee.id); setNewPassword(''); setEditing(null) }}>Сменить пароль</button>
-                        {!self && <button type="button" className="secondary" onClick={() => toggleBlocked(employee)}>{employee.disabled ? 'Разблокировать' : 'Заблокировать'}</button>}
-                        {!self && <button type="button" className="danger" onClick={() => void remove(employee)}>Удалить</button>}
+                        <button type="button" className="secondary sm" onClick={(event) => { event.preventDefault(); setEditing({ id: employee.id, name: employee.name, email: employee.email }); setPasswordFor(null) }}>Изменить</button>
+                        <button type="button" className="secondary sm" onClick={() => { setPasswordFor(employee.id); setNewPassword(''); setEditing(null) }}>Сменить пароль</button>
+                        {!self && <button type="button" className="secondary sm" onClick={() => toggleBlocked(employee)}>{employee.disabled ? 'Разблокировать' : 'Заблокировать'}</button>}
+                        {!self && <button type="button" className="danger sm" onClick={() => void remove(employee)}>Удалить</button>}
                       </div>}
                   </td>
                 </tr>

@@ -15,8 +15,8 @@
 /* Загрузка: зона перетаскивания файла (поле выбора спрятано внутри). */
 
 /* Страница документа */
-/* Назад к списку: ссылка с видом .secondary; размер, шрифт и скругление ссылка не берёт от button. */
-.tr-back { display: inline-flex; align-items: center; gap: 6px; height: 32px; border-radius: var(--tf-radius); font-size: var(--fs-md); font-weight: 600; text-decoration: none; }
+/* Назад к списку: ссылка с видом .secondary (вид и высота — от класса). */
+.tr-back { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
 .tr-warning { margin: 0; padding: 8px 12px; border: 1px solid var(--tf-warn-border); border-radius: var(--tf-radius); background: var(--tf-warn-bg); color: var(--tf-warn-text); font-size: var(--fs-sm); }
 
 /* Сегменты: оригинал и перевод в одной строке — пары выровнены, наведение подсвечивает обе. */
@@ -120,8 +120,6 @@
 .tr-quick { position: absolute; top: 5px; right: 8px; opacity: 0; transition: opacity .1s; }
 .tr-seg:hover .tr-quick, .tr-quick:focus-within { opacity: 1; }
 .tr-quick button { box-shadow: var(--tf-shadow-1); }
-.tr-page .tr-quick button.confirm { border-color: var(--tf-green-border); background: var(--tf-ok-bg); color: var(--tf-ok); }
-.tr-page .tr-quick button.confirm:hover:not(:disabled) { border-color: var(--tf-green); background: var(--tf-green); color: var(--tf-on-green); }
 
 /* Список документов: карточка таблицы заканчивается на последней строке, а не тянется до низа экрана. */
 .tr-page .dir-table-wrap { flex: 0 1 auto; }

@@ -1,4 +1,5 @@
 import { ChangeEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { Button } from '@/shared/components/Button/Button'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { GoodsItemInput } from '@/shared/types/goods'
@@ -368,7 +369,7 @@ export function AgentPanel({ estimateId, item, rowNumber, rowCount, onPrev, onNe
           {session && !notStarted && <small>{statusText(session)}</small>}
         </header>
         {loading && !session
-          ? <p className="ag-wait"><span className="goods-spinner" aria-hidden="true" />Загрузка…</p>
+          ? <p className="ag-wait"><span className="spinner" aria-hidden="true" />Загрузка…</p>
           : noInput
             ? <div className="ag-empty">
               <p>Нет наименования и фото — агенту не по чему искать. Впишите наименование товара в таблице или добавьте фото.</p>
@@ -382,10 +383,10 @@ export function AgentPanel({ estimateId, item, rowNumber, rowCount, onPrev, onNe
             </div>
           : notStarted
             ? <div className="ag-launch">
-              <button type="button" className={skippedByBase ? 'secondary' : undefined} onClick={launch} disabled={busy || !configured}>
-                <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 1.5l1.4 3.6 3.6 1.4-3.6 1.4L8 11.5 6.6 7.9 3 6.5l3.6-1.4zM12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" /></svg>
+              <Button variant={skippedByBase ? 'secondary' : 'primary'} onClick={launch} disabled={!configured} loading={busy}
+                icon={<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 1.5l1.4 3.6 3.6 1.4-3.6 1.4L8 11.5 6.6 7.9 3 6.5l3.6-1.4zM12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" /></svg>}>
                 {skippedByBase ? 'Всё равно подобрать заново' : 'Подобрать код'}
-              </button>
+              </Button>
               <span>{skippedByBase ? 'Проверенный код этого товара уже есть в базе решений.' : 'обычно 1–2 минуты'}</span>
             </div>
             : <AgentChecks messages={stepMessages} searching={searching} running={running} baseFound={baseFound} />}

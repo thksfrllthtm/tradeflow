@@ -18,6 +18,7 @@ import { ReviewSheet, RowAction, SheetApi, SheetRowView } from '../ReviewSheet/R
 import { applySheetChanges, SheetChange } from '../ReviewSheet/sheetModel'
 import { ParamChips } from './ParamChips'
 import { SearchIcon } from '@/shared/components/icons'
+import { Button } from '@/shared/components/Button/Button'
 import '../../goods.css'
 import '@/shared/styles/list-page.css'
 import './ReviewStep.css'
@@ -339,7 +340,7 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
           ? <span className="rv-save-state unsaved" role="status" title="Есть несохранённые изменения">Есть несохранённые изменения</span>
           : <span className={failed ? 'rv-save-state failed' : 'rv-save-state'} role={failed ? 'alert' : 'status'} title={storageNotice || 'Изменения сохраняются автоматически'}>{storageNotice || 'Изменения сохраняются автоматически'}</span>}
         <button type="button" className="secondary" onClick={() => void saveDraft()} disabled={loading || items.length === 0} title="Сохранить на сервере сейчас (Ctrl+S)">Сохранить</button>
-        <button type="button" onClick={() => void calculate()} disabled={loading || includedCount === 0}>{loading ? 'Считаем…' : 'Рассчитать'} <span aria-hidden="true">→</span></button>
+        <Button onClick={() => void calculate()} disabled={includedCount === 0} loading={loading} loadingText="Считаем…">Рассчитать <span aria-hidden="true">→</span></Button>
       </div>
     </div>
 

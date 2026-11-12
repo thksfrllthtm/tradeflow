@@ -1,4 +1,5 @@
 import { ClipboardEvent, DragEvent, FormEvent, KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { Button, FileButton, IconButton } from '@/shared/components/Button/Button'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { clipboardImages, clipboardText } from '@/shared/lib/clipboardImages'
@@ -367,7 +368,7 @@ export function ReferenceChat() {
             Только пока агент ищет код; ответ готов — игра уходит. Сервер не нагружает. */}
         {session?.status === 'running' && !session.trademarkCheck && <div className="rc-game-dock">
           {gameOpen ? <RoadGame onClose={() => setGameOpen(false)} />
-            : <button type="button" className="rc-game-open" onClick={() => setGameOpen(true)}>Сыграть, пока ИИ ищет код</button>}
+            : <button type="button" className="secondary sm" onClick={() => setGameOpen(true)}>Сыграть, пока ИИ ищет код</button>}
         </div>}
 
         <form className="rc-composer" onSubmit={(event) => void send(event)}>
@@ -375,7 +376,7 @@ export function ReferenceChat() {
           {error && <p className="rc-error" role="alert">{error}</p>}
           {photos.length > 0 && <div className="rc-attachments">{photos.map((photo, index) => <span key={index} className="rc-attachment">
             <img src={photo} alt="" />
-            <button type="button" onClick={() => setPhotos((current) => current.filter((_, at) => at !== index))} aria-label="Убрать фото">×</button>
+            <IconButton size="xs" tone="photo" onClick={() => setPhotos((current) => current.filter((_, at) => at !== index))} label="Убрать фото">×</IconButton>
           </span>)}</div>}
           {menuActive && <ul id="rc-commands" className="rc-commands" role="listbox" aria-label="Команды">{menu.map((command) =>
             <li key={command.name} id={`rc-command-${command.name}`} role="option" aria-selected={command === menuActive}
@@ -385,21 +386,22 @@ export function ReferenceChat() {
               <small>{command.hint}</small>
             </li>)}</ul>}
           <div className="rc-input-row">
-            <label className="rc-attach" title="Добавить фото (JPG, PNG)">
-              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m15.5 9.5-5.6 5.6a3.4 3.4 0 0 1-4.8-4.8l6-6a2.3 2.3 0 0 1 3.2 3.2l-6 6a1.1 1.1 0 0 1-1.6-1.6l5.3-5.3" /></svg>
-              <input type="file" accept="image/jpeg,image/png" multiple onChange={(event) => { if (event.target.files) void addFiles(event.target.files); event.target.value = '' }} disabled={busy || photos.length >= maxPhotos} />
-            </label>
+            <FileButton variant="icon" className="ghost rc-attach" title="Добавить фото (JPG, PNG)" label="Добавить фото" accept="image/jpeg,image/png" multiple
+              onChange={(event) => { if (event.target.files) void addFiles(event.target.files); event.target.value = '' }} disabled={busy || photos.length >= maxPhotos}>
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15.5 9.5-5.6 5.6a3.4 3.4 0 0 1-4.8-4.8l6-6a2.3 2.3 0 0 1 3.2 3.2l-6 6a1.1 1.1 0 0 1-1.6-1.6l5.3-5.3" /></svg>
+            </FileButton>
             <textarea ref={inputRef} value={text} onChange={(event) => { setText(event.target.value); setMenuIndex(0) }} onKeyDown={onKeyDown} onPaste={onPaste} rows={1} maxLength={2000}
               placeholder={placeholder} aria-label="Вопрос о товаре" aria-autocomplete="list" aria-expanded={Boolean(menuActive)}
               aria-controls={menuActive ? 'rc-commands' : undefined} aria-activedescendant={menuActive ? `rc-command-${menuActive.name}` : undefined} disabled={!configured || (working && photos.length === 0)} />
-            {/* Пока агент ищет, кнопка отправки — «стоп» (если не прикреплено новое фото). */}
+            {/* Пока агент ищет, кнопка отправки — «стоп» (если не прикреплено новое фото).
+                Идёт запрос — вместо значка спиннер (loadingText пустой: на кнопке только значок). */}
             {session?.status === 'running' && !session.shared && photos.length === 0
-              ? <button type="button" className="rc-send" onClick={() => void stop()} disabled={busy} aria-label="Остановить" title="Остановить">
+              ? <Button className="rc-send" onClick={() => void stop()} loading={busy} loadingText="" aria-label="Остановить" title="Остановить">
                 <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><rect x="2" y="2" width="10" height="10" rx="2" /></svg>
-              </button>
-              : <button type="submit" className="rc-send" disabled={busy || !configured || (!text.trim() && photos.length === 0) || (working && photos.length === 0)} aria-label="Отправить">
+              </Button>
+              : <Button type="submit" className="rc-send" loading={busy} loadingText="" disabled={!configured || (!text.trim() && photos.length === 0) || (working && photos.length === 0)} aria-label="Отправить">
                 <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M10 16V4M5 9l5-5 5 5" /></svg>
-              </button>}
+              </Button>}
           </div>
           <p className="rc-hint">
             {!configured ? 'ИИ не настроен на сервере.' : <span>Enter — отправить, Shift+Enter — новая строка, <kbd>/</kbd> — команды{status && status.dailyLimit > 0 && <> · <b className={nearLimit ? 'rc-limit near' : 'rc-limit'}>сегодня {status.usedToday} из {status.dailyLimit}</b></>}</span>}

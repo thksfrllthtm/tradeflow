@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { goodsApi } from '@/shared/api/goodsApi'
+import { Button, FileButton } from '@/shared/components/Button/Button'
 import { DropZone } from '@/shared/components/DropZone/DropZone'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
@@ -23,13 +24,15 @@ export function InvoiceImport({ onCreated }: { onCreated: (id: number) => void }
   const [sheet, setSheet] = useState('')
   const [headerRow, setHeaderRow] = useState(1)
   const [mapping, setMapping] = useState<Partial<Record<Field, string>>>({})
-  const [busy, setBusy] = useState(false)
+  // Что идёт: чтение файла или создание партии — спиннер на своей кнопке, остальное недоступно.
+  const [task, setTask] = useState<'' | 'read' | 'create'>('')
+  const busy = task !== ''
   const [error, setError] = useState('')
 
   // auto — найти строку заголовков самим (новый файл или лист); число, введённое сотрудником, не трогаем.
   async function load(next: File, options: { sheet?: string; headerRow: number }, auto = false) {
     if (!/\.xlsx$/i.test(next.name)) { setError('Нужен файл Excel .xlsx (старый .xls пересохраните в Excel как .xlsx)'); return }
-    setBusy(true); setError('')
+    setTask('read'); setError('')
     try {
       let result = await goodsApi.parseXlsx(next, { ...options, dataStartRow: options.headerRow + 1 })
       let guess = guessColumns(result.headers)
@@ -44,7 +47,7 @@ export function InvoiceImport({ onCreated }: { onCreated: (id: number) => void }
     } catch (reason) {
       setError(errorMessage(reason))
     } finally {
-      setBusy(false)
+      setTask('')
     }
   }
 
@@ -60,7 +63,7 @@ export function InvoiceImport({ onCreated }: { onCreated: (id: number) => void }
     if (!file || !parsed) return
     const column = (field: Field) => parsed.headers.indexOf(mapping[field] ?? '') + 1
     if (fields.some((field) => column(field.value) < 1)) { setError('Выберите колонки: наименование, HC code и производитель'); return }
-    setBusy(true); setError('')
+    setTask('create'); setError('')
     try {
       onCreated(await nctApi.createBatch(file, {
         sheet, headerRow, name: column('name'), hsCode: column('hsCode'), manufacturer: column('manufacturer'),
@@ -68,13 +71,11 @@ export function InvoiceImport({ onCreated }: { onCreated: (id: number) => void }
       }))
     } catch (reason) {
       setError(errorMessage(reason))
-      setBusy(false)
+      setTask('')
     }
   }
 
   const xlsx = '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-  const picker = (label: string) => <input type="file" accept={xlsx} disabled={busy} aria-label={label}
-    onChange={(event) => { const next = event.target.files?.[0]; event.target.value = ''; if (next) void load(next, { headerRow: 1 }, true) }} />
 
   if (!parsed) return <section className="nct-import">
     <DropZone accept={xlsx} disabled={busy} label="Инвойс поставщика" onFile={(next) => void load(next, { headerRow: 1 }, true)}
@@ -90,7 +91,10 @@ export function InvoiceImport({ onCreated }: { onCreated: (id: number) => void }
   return <section className="nct-import">
     <div className="nct-setup">
       <div className="nct-setup-file">
-        <label className="secondary nct-file">{picker('Другой инвойс')}{file?.name} · другой файл</label>
+        <FileButton className="nct-file" accept={xlsx} label="Другой инвойс" busy={task === 'read'} disabled={busy}
+          onChange={(event) => { const next = event.target.files?.[0]; event.target.value = ''; if (next) void load(next, { headerRow: 1 }, true) }}>
+          {file?.name} · другой файл
+        </FileButton>
         {parsed.sheets.length > 1 && <label className="nct-inline">Лист
           <select value={sheet} disabled={busy} onChange={(event) => file && void load(file, { sheet: event.target.value, headerRow: 1 }, true)}>
             {parsed.sheets.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
@@ -105,7 +109,7 @@ export function InvoiceImport({ onCreated }: { onCreated: (id: number) => void }
         <span>{missing.length > 0
           ? <span className="nct-missing">Не найдена колонка: {missing.map((field) => field.label).join(', ')}. Щёлкните по её заголовку в листе ниже.</span>
           : included.length > 0 ? <>Будет создано <b>{included.length}</b> {plural(included.length, 'заявка', 'заявки', 'заявок')} — по одной на строку. Снимите флажок у строк, которые регистрировать не нужно.</> : 'Отметьте строки для регистрации.'}</span>
-        <button type="button" onClick={() => void create()} disabled={!ready || busy}>{busy ? 'Обработка…' : `Создать партию · ${included.length}`}</button>
+        <Button onClick={() => void create()} disabled={!ready || busy} loading={task === 'create'} loadingText="Обрабатываем…">Создать партию · {included.length}</Button>
       </div>
     </div>
     {error && <p className="nct-banner error" role="alert">{error}</p>}

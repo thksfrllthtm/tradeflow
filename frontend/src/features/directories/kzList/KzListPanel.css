@@ -1,5 +1,2 @@
-/* Выбор файла — <label> с видом кнопки (перечень РК, СУР, ТРОИС на странице «Обновление данных»). */
-.kz-file { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 128px; height: 32px; margin: 0; padding: 0 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 600; white-space: nowrap; cursor: pointer; }
-.kz-file:hover { background: var(--tf-chip); }
-.kz-file.disabled { opacity: .7; cursor: progress; }
-.kz-file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+/* Выбор файла — FileButton (перечень РК, СУР, ТРОИС на странице «Обновление данных»); здесь только ширина. */
+.kz-file { min-width: 128px; }

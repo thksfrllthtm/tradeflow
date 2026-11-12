@@ -127,7 +127,7 @@ time, input:is([type="number"], [type="date"], [type="time"], [type="datetime-lo
    вида «.x input { border… }» (0,1,1), которые подключаются позже. Правила страниц для состояния
    («.x input:focus», 0,2,1) по-прежнему сильнее. Hover кнопок без префикса: его страницы перекрашивают сами. */
 button:hover:not(:disabled) { background: var(--tf-green-hover); }
-body button:disabled { opacity: .45; cursor: not-allowed; }
+body button:disabled { opacity: var(--tf-disabled-opacity); cursor: not-allowed; }
 input, textarea, select {
   display: block;
   width: 100%;
@@ -199,41 +199,69 @@ label {
 .muted { color: var(--tf-muted); line-height: 1.5; }
 .error { color: var(--tf-error); margin: 0; font-size: var(--fs-md); }
 
-/* ── Кнопки — один набор на весь сайт. Высота 32px.
+/* ── Кнопки — один набор на весь сайт (React: shared/components/Button — те же классы).
+   Размеры: .sm 28px (строки таблиц, тесные панели), без класса 36px. В одном ряду все кнопки и поля — 36px;
+   .lg 40px — только кнопка, стоящая одна (пустой экран смет, формы входа и регистрации).
    <button> без класса — главная (зелёная). Одна главная на экран/форму, остальные — .secondary.
-   .secondary — белая с рамкой; .danger — удаление; .icon-button — квадратная с иконкой (.ghost — без рамки);
-   .sm — 28px для строк таблиц и тесных панелей; .button-link — действие внутри текста.
-   У главной рамка 1px прозрачная — по высоте она всегда совпадает с .secondary (32 и 28 у .sm). ── */
+   .secondary — белая с рамкой; .danger — удаление; .button-link — действие внутри текста;
+   .icon-button — квадратная с иконкой 36 / .sm 28 / .xs 24 (.ghost — без рамки; .on-photo — круглая на фото, .lg 40 — стрелки фото).
+   Рамка 1px у всех (у главной прозрачная): главная и вторичная одного размера всегда совпадают по высоте.
+   Классы годятся и для <label> / <a>: кнопка выбора файла — FileButton. ── */
 button {
   border: 1px solid transparent;
   background: var(--tf-green);
   color: var(--tf-on-green);
-  padding: 5px 11px;
+  padding: 7px 13px;
   font-size: var(--fs-md);
   font-weight: 600;
-  line-height: 20px;
+  line-height: var(--lh-ui);
   cursor: pointer;
   white-space: nowrap;
-  transition: background .12s, border-color .12s, color .12s;
+  transition: background var(--tf-transition), border-color var(--tf-transition), color var(--tf-transition);
   border-radius: var(--tf-radius);
   box-shadow: none;
 }
-button:focus-visible { outline: 2px solid var(--tf-green); outline-offset: 2px; }
-.secondary, .danger, .icon-button { padding: 5px 11px; border: 1px solid var(--tf-border); background: var(--tf-card); color: var(--tf-text); }
+:is(button, .secondary, .danger, .icon-button, .button-link):focus-visible, .file-button:has(input:focus-visible) { outline: 2px solid var(--tf-green); outline-offset: 2px; }
+.secondary, .danger, .icon-button { padding: 7px 13px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; line-height: var(--lh-ui); cursor: pointer; }
 .secondary:hover:not(:disabled), .icon-button:hover:not(:disabled) { border-color: var(--tf-muted); background-color: var(--tf-chip); }
 .danger { color: var(--tf-error); }
 .danger:hover:not(:disabled) { border-color: var(--tf-error-border); background: var(--tf-error-bg); }
-.icon-button { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; color: var(--tf-text-2); }
+button.sm, .secondary.sm, .danger.sm { padding: 4px 11px; font-size: var(--fs-sm); line-height: 18px; }
+button.lg, .secondary.lg { padding: 9px 17px; font-size: var(--fs-base); }
+.icon-button, .icon-button.sm, .icon-button.xs, .icon-button.lg { display: inline-grid; place-items: center; width: var(--h-md); height: var(--h-md); padding: 0; color: var(--tf-text-2); }
+.icon-button.sm { width: var(--h-sm); height: var(--h-sm); }
+.icon-button.xs { width: 24px; height: 24px; }
 .icon-button.ghost { border-color: transparent; background: transparent; }
 .icon-button.ghost:hover:not(:disabled) { border-color: transparent; background: var(--tf-chip); color: var(--tf-text); }
 .icon-button.danger:hover:not(:disabled) { color: var(--tf-error); }
-button.sm { padding-block: 4px; line-height: 18px; }
-.secondary.sm, .danger.sm { padding-block: 4px; }
-.icon-button.sm { width: 28px; height: 28px; }
+.icon-button.lg { width: var(--h-lg); height: var(--h-lg); }
+/* На фото: круглая, тёмная полупрозрачная подложка, светлый значок; при наведении подложка светлее. */
+.icon-button.on-photo { border-color: transparent; border-radius: 50%; background: var(--tf-overlay-dark); color: var(--tf-on-green); }
+.icon-button.on-photo:hover:not(:disabled) { border-color: transparent; background: color-mix(in srgb, var(--tf-overlay-dark) 80%, var(--tf-on-green)); color: var(--tf-on-green); }
 /* Кнопка-ссылка: действие внутри текста или строки. */
 .button-link { padding: 0; border: 0; background: none; color: var(--tf-green); font-size: inherit; font-weight: 500; line-height: inherit; cursor: pointer; }
 .button-link:hover:not(:disabled) { background: none; text-decoration: underline; }
-.button-link:disabled { color: var(--tf-faint); cursor: not-allowed; }
+/* Отключено — одинаково для всех кнопок, включая кнопки на <label> (.is-disabled). */
+.is-disabled, .is-disabled:hover { opacity: var(--tf-disabled-opacity); cursor: not-allowed; }
+
+/* Кнопка выбора файла (FileButton): <label> с полем внутри, поле скрыто, фокус — по полю. */
+.file-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; margin: 0; white-space: nowrap; }
+.file-button-primary { padding: 7px 13px; border: 1px solid transparent; border-radius: var(--tf-radius); background: var(--tf-green); color: var(--tf-on-green); font-size: var(--fs-md); font-weight: 600; line-height: var(--lh-ui); cursor: pointer; transition: background var(--tf-transition); }
+.file-button-primary:hover:not(.is-disabled) { background: var(--tf-green-hover); }
+.file-button-primary.sm { padding: 4px 11px; font-size: var(--fs-sm); line-height: 18px; }
+.file-button input[type="file"] { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); border: 0; opacity: 0; }
+
+/* Загрузка на кнопке (Button loading): подпись в покое и при загрузке лежат друг на друге —
+   ширина кнопки не меняется; видна одна из них. */
+.btn-swap { display: inline-grid; justify-items: center; }
+.btn-swap > * { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 6px; }
+.btn-swap > [aria-hidden="true"] { visibility: hidden; }
+
+/* Спиннер. В кнопке — 14px цветом текста кнопки. */
+.spinner { display: inline-block; flex: none; box-sizing: border-box; width: 16px; height: 16px; border: 2px solid var(--tf-border); border-top-color: var(--tf-green); border-radius: 50%; animation: tf-spin .8s linear infinite; }
+:is(button, .secondary, .file-button) .spinner { width: 14px; height: 14px; border-color: color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; }
+@keyframes tf-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
 
 /* ── Бейдж статуса: .badge + тон (ok, warn, error, info). Точка-статус в таблицах: .status-dot + тон. ── */
 .badge { display: inline-flex; align-items: center; gap: 4px; min-height: 22px; padding: 2px 8px; border-radius: 999px; background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 600; line-height: 1.2; white-space: nowrap; }

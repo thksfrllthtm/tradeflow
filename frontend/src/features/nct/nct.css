@@ -5,8 +5,7 @@
 .nct-page > .nct-card, .nct-page > .nct-import { flex: 1 1 0; }
 /* «Назад к партиям» над заголовком: маленькая кнопка с рамкой — видно, что это действие, а не подпись. */
 .nct-page .dir-head-back { margin-bottom: 6px; }
-.nct-page .nct-crumb { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px 0 6px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; line-height: 26px; text-decoration: none; cursor: pointer; transition: color .15s ease-out, border-color .15s ease-out, background .15s ease-out; }
-.nct-page .nct-crumb:hover:not(:disabled) { border-color: var(--tf-green-border); background: var(--tf-green-soft); color: var(--tf-green); }
+.nct-page .nct-crumb { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
 .nct-page .nct-crumb svg { width: 14px; height: 14px; }
 
 .nct-sub { display: block; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-xs); line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
@@ -97,12 +96,12 @@ select.nct-cell { padding-right: 30px; background-color: inherit; cursor: pointe
 .nct-action-menu-wide > button span { font-weight: 500; }
 .nct-action-menu-wide > button small { margin: 0; font-family: inherit; font-size: var(--fs-xs); line-height: 1.4; }
 
-/* Шапка партии: «Скачать ⌄» — со значком и стрелкой; удаление — тихая корзина, краснеет при наведении. */
-.nct-menu-button { display: inline-flex; align-items: center; gap: 6px; padding-right: 30px; background: var(--tf-card) var(--tf-chevron) no-repeat right 11px center; }
+/* Шапка партии: «Скачать ⌄» — вторичная со значком и стрелкой (стрелка не пропадает при наведении: общий hover
+   кнопок задаёт background целиком); удаление — тихая корзина, краснеет при наведении. */
+.nct-menu-button { display: inline-flex; align-items: center; gap: 6px; padding-right: 30px; }
+.nct-menu-button, .nct-menu-button:hover:not(:disabled) { background-image: var(--tf-chevron); background-repeat: no-repeat; background-position: right 11px center; }
 .nct-menu-button svg { width: 15px; height: 15px; }
 .nct-menu-button[aria-expanded="true"] { border-color: var(--tf-muted); background-color: var(--tf-chip); }
-.nct-page .nct-delete { width: 36px; height: 36px; color: var(--tf-muted); }
-.nct-page .nct-delete:hover:not(:disabled) { background: var(--tf-error-bg); color: var(--tf-error); }
 .nct-page .nct-delete svg { width: 17px; height: 17px; }
 .nct-cell.remark { border-color: var(--tf-error); background: var(--tf-error-bg); }
 .nct-table td > .nct-sub { padding-inline: 7px; }
@@ -173,7 +172,6 @@ select.nct-cell { padding-right: 30px; background-color: inherit; cursor: pointe
 /* Загрузка инвойса: зона перетаскивания, затем настройка колонок над листом «Как в Excel». */
 .nct-import { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 /* Зона перетаскивания — общий DropZone. */
-.nct-file input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
 /* Лист инвойса — на всю оставшуюся высоту страницы, прокрутка внутри (высоту по окну ExcelPreview
    считает только на странице смет). */
@@ -182,9 +180,8 @@ select.nct-cell { padding-right: 30px; background-color: inherit; cursor: pointe
 
 .nct-setup { display: grid; gap: 12px; padding: 12px 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
 .nct-setup-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
-.nct-file { position: relative; display: inline-flex; align-items: center; max-width: 100%; height: 32px; overflow: hidden; padding: 0 12px; border-radius: var(--tf-radius); font-size: var(--fs-md); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.nct-file:focus-within { outline: 2px solid var(--tf-focus-ring); outline-offset: 2px; }
-.nct-file.disabled { opacity: .6; cursor: default; }
+/* «имя файла · другой файл» (FileButton): длинное имя не шире строки. */
+.nct-file { position: relative; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .nct-inline { display: inline-flex; align-items: center; gap: 8px; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
 .nct-inline input { width: 64px; height: 32px; font-family: var(--tf-num); }
 .nct-inline select { height: 32px; }
@@ -224,7 +221,6 @@ select.nct-cell { padding-right: 30px; background-color: inherit; cursor: pointe
 .nct-units label > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nct-units input { width: 15px; height: 15px; margin: 0; accent-color: var(--tf-green); }
 .nct-units code { color: var(--tf-muted); font-size: var(--fs-sm); }
-.nct-units .icon-button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-color: transparent; background: none; color: var(--tf-muted); }
 .nct-units .icon-button svg { width: 12px; height: 12px; }
 /* Добавление единицы: поиск по справочнику и список под полем — как раскрытый список сайта; код — справа. */
 .nct-unit-add { position: relative; margin-top: 8px; }

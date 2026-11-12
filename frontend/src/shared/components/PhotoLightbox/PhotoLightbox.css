@@ -4,8 +4,8 @@
 .image-gallery-arrow {
   position: absolute;
   top: 50%;
-  width: 38px;
-  height: 38px;
+  width: var(--h-lg);
+  height: var(--h-lg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -87,8 +87,8 @@
   top: 5px;
   right: 5px;
   z-index: 1;
-  width: 30px;
-  height: 30px;
+  width: var(--h-sm);
+  height: var(--h-sm);
   padding: 0;
   border-radius: 50%;
   background: var(--tf-card);

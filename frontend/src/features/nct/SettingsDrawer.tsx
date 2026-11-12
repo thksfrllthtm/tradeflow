@@ -1,4 +1,5 @@
 import { KeyboardEvent, useEffect, useRef, useState } from 'react'
+import { Button, FileButton } from '@/shared/components/Button/Button'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { CloseIcon, SearchIcon } from '@/shared/components/icons'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -44,7 +45,7 @@ export function SettingsDrawer({ onClose }: { onClose: () => void }) {
 
   const footer = <>
     <button type="button" className="secondary" onClick={onClose} disabled={busy !== ''}>Закрыть</button>
-    <button type="button" onClick={save} disabled={!settings || busy !== ''}>{busy === 'save' ? 'Сохранение…' : 'Сохранить настройки'}</button>
+    <Button onClick={save} disabled={!settings || busy !== ''} loading={busy === 'save'} loadingText="Сохраняем…">Сохранить настройки</Button>
   </>
 
   return <Drawer title="Справочники и настройки НКТ" onClose={() => { if (!busy) onClose() }} footer={footer}>
@@ -65,17 +66,16 @@ export function SettingsDrawer({ onClose }: { onClose: () => void }) {
       </li>)}</ul>}
       <p className="nct-hint">Шаблон импорта с портала НКТ (.xlsx): листы OKTRU, «Страна происхождения», «Единица измерения». Страны и единицы можно обновить и из API НКТ.</p>
       <div className="nct-actions">
-        <label className={busy ? 'secondary nct-file disabled' : 'secondary nct-file'}>
-          <input type="file" accept=".xlsx" disabled={busy !== ''} onChange={(event) => {
-            const file = event.target.files?.[0]; event.target.value = ''
-            if (file) void run('import', async () => `Загружено — ${counts(await nctApi.importDictionaries(file))}`)
-          }} />
-          {busy === 'import' ? 'Загрузка…' : 'Загрузить шаблон НКТ'}
-        </label>
-        <button type="button" className="secondary" disabled={busy !== '' || !status?.configured}
+        <FileButton accept=".xlsx" disabled={busy !== ''} busy={busy === 'import'} busyText="Загружаем…" onChange={(event) => {
+          const file = event.target.files?.[0]; event.target.value = ''
+          if (file) void run('import', async () => `Загружено — ${counts(await nctApi.importDictionaries(file))}`)
+        }}>
+          Загрузить шаблон НКТ
+        </FileButton>
+        <Button variant="secondary" disabled={busy !== '' || !status?.configured} loading={busy === 'refresh'} loadingText="Обновляем…"
           onClick={() => void run('refresh', async () => `Обновлено из НКТ — ${counts(await nctApi.refreshDictionaries())}`)}>
-          {busy === 'refresh' ? 'Обновление…' : 'Страны и единицы из API НКТ'}
-        </button>
+          Страны и единицы из API НКТ
+        </Button>
       </div>
     </section>
     {settings && <section className="drawer-section">
@@ -130,7 +130,7 @@ function UnitList({ settings, units, onChange }: { settings: NctSettings; units:
           <span>{name}</span>
           <code>{codeOf(name) ?? '—'}</code>
         </label>
-        <button type="button" className="icon-button" aria-label={`Убрать «${name}»`} disabled={name === settings.measureUnit}
+        <button type="button" className="icon-button ghost sm" aria-label={`Убрать «${name}»`} disabled={name === settings.measureUnit}
           title={name === settings.measureUnit ? 'Единицу по умолчанию убрать нельзя — сначала отметьте другую' : 'Убрать'}
           onClick={() => onChange({ ...settings, units: settings.units.filter((item) => item !== name) })}><CloseIcon /></button>
       </li>)}

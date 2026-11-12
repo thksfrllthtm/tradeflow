@@ -13,17 +13,13 @@
 .auth-notice { margin: 8px 0 0; color: var(--tf-faint); font-size: var(--fs-md); }
 .auth-switch { width: 100%; margin-top: 12px; }
 .password-field { position: relative; display: block; }
+/* «Показать / Скрыть» — текстовая кнопка (.button-link) внутри поля, справа. */
 .password-toggle {
   position: absolute;
-  right: 8px;
+  right: 12px;
   top: 50%;
   transform: translateY(-50%);
-  background: transparent;
-  color: var(--tf-muted);
-  padding: 4px 6px;
-  font-size: var(--fs-xs);
 }
-.password-toggle:hover:not(:disabled) { background: transparent; color: var(--tf-green); }
 .password-field input { padding-right: 70px; }
 .field-hint { display: block; margin-top: 4px; color: var(--tf-muted); font-size: var(--fs-xs); }
 

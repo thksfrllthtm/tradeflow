@@ -3,6 +3,7 @@ import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { decimalText, moneyText } from '@/shared/lib/rounding'
 import { BudgetDistributionState } from '../../hooks/useBudgetDistribution'
 import { NumberField } from '@/shared/components/NumberField/NumberField'
+import { Button } from '@/shared/components/Button/Button'
 import { BUDGET_MAX_GAP, BUDGET_MIN_GAP } from '../../lib/distributeBudget'
 import './BudgetTool.css'
 
@@ -100,9 +101,10 @@ export function BudgetRunButton({ budget, disabled, primary, blockedReason, onRu
   const act = (action: () => void) => () => { setOpen(false); action() }
 
   return <div className={primary ? 'budget-split primary' : 'budget-split'} ref={box}>
-    <button type="button" className={primary ? 'budget-run' : 'secondary budget-run'} onClick={() => onRun('ai')} disabled={runBlocked} title={blockedReason ?? `${AI_RUN_HINT}\n${settings}`}>
-      {sparkle}{budget.running === 'ai' ? (budget.evaluations ? `Подбираем… ${budget.evaluations}` : 'Оцениваем товары…') : budget.running === 'math' ? `Подбираем… ${budget.evaluations}` : 'Подобрать цены ИИ'}
-    </button>
+    <Button variant={primary ? 'primary' : 'secondary'} className="budget-run" onClick={() => onRun('ai')} disabled={runBlocked} title={blockedReason ?? `${AI_RUN_HINT}\n${settings}`}
+      icon={sparkle} loading={budget.running !== null} loadingText={budget.running === 'ai' && !budget.evaluations ? 'Оцениваем товары…' : `Подбираем… ${budget.evaluations}`}>
+      Подобрать цены ИИ
+    </Button>
     <button type="button" className={[primary ? '' : 'secondary', 'budget-caret', open ? 'open' : ''].filter(Boolean).join(' ')} ref={caret} onClick={() => setOpen(!open)} disabled={disabled} aria-expanded={open} aria-haspopup="dialog" title={`Распределить под кассу, отменить подбор, вернуть цены из файла. ${settings}`} aria-label="Другие способы подбора цен">
       <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 4l2.5 2.5L7.5 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
     </button>

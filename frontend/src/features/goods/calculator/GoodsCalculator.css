@@ -12,14 +12,12 @@
 .estimate-bar-fields { position: absolute; top: calc(100% + 10px); left: 0; z-index: var(--z-dropdown); display: grid; grid-template-columns: minmax(170px, 1.4fr) minmax(130px, 1fr) 140px auto; align-items: end; gap: 8px; width: min(640px, calc(100vw - 48px)); padding: 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); }
 .estimate-bar-fields label { display: flex; flex-direction: column; gap: 4px; margin: 0; color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 600; }
 .estimate-bar-fields input { margin: 0; padding: 8px 8px; border: 1px solid var(--tf-border-strong); border-radius: var(--tf-radius); font-size: var(--fs-sm); }
-.estimate-bar-fields button { min-height: 33px; }
 
 /* Этапы: номер в кружке, пройденный — галочка, текущий — зелёный */
 .est-steps { display: flex; flex: 0 0 auto; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); }
-.est-steps button { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 16px 0 8px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-muted); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
+.est-steps button { display: inline-flex; align-items: center; gap: 8px; height: var(--h-md); padding: 0 16px 0 8px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-muted); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
 .est-steps button:hover:not(:disabled) { background: var(--tf-green-soft); color: var(--tf-text); }
 .est-steps button.active, .est-steps button.active:hover:not(:disabled) { background: var(--tf-green-soft); color: var(--tf-green); }
-.est-steps button:disabled { opacity: 1; color: var(--tf-faint); }
 .est-step-num { display: grid; place-items: center; width: 20px; height: 20px; border: 1.5px solid currentColor; border-radius: 50%; font-size: var(--fs-xs); font-weight: 600; line-height: 1; }
 .est-steps button.active .est-step-num { border-color: var(--tf-green); background: var(--tf-green); color: var(--tf-on-green); }
 .est-steps button.done .est-step-num { border-color: var(--tf-green-border); background: var(--tf-green-soft); color: var(--tf-ok); }
@@ -46,7 +44,7 @@
 /* Уведомление внизу после смены кода на этапе результата. */
 .code-notice { position: fixed; bottom: 24px; left: 50%; z-index: var(--z-toast); display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 32px); padding: 8px 8px 8px 16px; transform: translateX(-50%); border-radius: var(--tf-radius); background: var(--tf-text); box-shadow: var(--tf-shadow-pop); color: var(--tf-on-green); font-size: var(--fs-md); }
 .code-notice.failed { border: 1px solid var(--tf-error-border); background: var(--tf-card); color: var(--tf-error); }
-.code-notice button { height: 30px; padding: 0 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: inherit; font-weight: 600; }
+.code-notice button { height: var(--h-sm); padding: 0 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: inherit; font-weight: 600; }
 .code-notice button.code-notice-undo { color: var(--tf-green-border); }
 .code-notice button:hover:not(:disabled) { background: rgba(255, 255, 255, .12); }
 .code-notice.failed button:hover:not(:disabled) { background: var(--tf-error-bg); }

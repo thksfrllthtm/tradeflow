@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Button } from '@/shared/components/Button/Button'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
 import { CopyIcon } from '@/shared/components/CopyCode/CopyIcon'
 import { LinkText } from '@/shared/components/LinkText/LinkText'
@@ -97,7 +98,7 @@ function NameVariant({ sessionId, label, name }: { sessionId: number; label: str
     <span className="rc-name-text">{shown}</span>
     <span className="rc-name-actions">
       <button type="button" className="button-link rc-copy" onClick={() => void copy()}><CopyIcon copied={copied} />{copied ? 'Скопировано' : 'Копировать'}</button>
-      {!translated && sessionId > 0 && <button type="button" className="button-link" onClick={() => void translate()} disabled={busy}>{busy ? 'Перевод…' : 'Перевести на китайский'}</button>}
+      {!translated && sessionId > 0 && <Button variant="link" onClick={() => void translate()} loading={busy} loadingText="Переводим…">Перевести на китайский</Button>}
     </span>
     {error && <span className="rc-name-error" role="alert">{error}</span>}
   </div>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { Button } from '@/shared/components/Button/Button'
 import { isAdmin, User } from '@/shared/types/user'
 import { ceramicsApi } from '../ceramicsApi'
 import { CeramicsProduct, CeramicsType } from '../types'
@@ -123,7 +124,7 @@ export function BaseTab({ user, types, onBaseChanged }: Props) {
         </table>
       </div>
       {items.length < total && <div className="cer-sheet-foot">
-        <button type="button" className="secondary" disabled={loading} onClick={() => void loadMore()}>Показать ещё {Math.min(PAGE, total - items.length)}</button>
+        <Button variant="secondary" loading={loading} onClick={() => void loadMore()}>Показать ещё {Math.min(PAGE, total - items.length)}</Button>
       </div>}
     </section>
     <p className="dir-foot">В базе хранятся наименование, марка и цена. Тип и размер система берёт из наименования — по ним подбирается цена.</p>

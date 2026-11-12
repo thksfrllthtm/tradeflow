@@ -2,8 +2,6 @@
    «Показать ещё» под таблицей. */
 
 .nom-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.nom-note button { flex: 0 0 auto; width: 24px; height: 24px; padding: 0; border-radius: 50%; background: transparent; color: inherit; font-size: var(--fs-base); line-height: 1; opacity: .6; }
-.nom-note button:hover:not(:disabled) { background: rgba(0, 0, 0, .06); opacity: 1; }
 
 .nom-found { flex: 0 0 auto; color: var(--tf-muted); font-size: var(--fs-md); font-variant-numeric: tabular-nums; font-family: var(--tf-num); white-space: nowrap; }
 

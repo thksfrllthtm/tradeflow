@@ -1,5 +1,6 @@
 import { ChangeEvent, ClipboardEvent, useState } from 'react'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { Button, FileButton } from '@/shared/components/Button/Button'
 import { clipboardImages } from '@/shared/lib/clipboardImages'
 import { resizePhoto } from '@/shared/lib/resizePhoto'
 import { decisionsApi } from './decisionsApi'
@@ -60,13 +61,13 @@ export function DecisionManual({ onClose, onAdded }: { onClose: () => void; onAd
   return <Drawer title="Добавить вручную" subtitle="Запись попадёт в базу сразу как «Проверено»." onClose={close} onSubmit={() => void submit()}
     footer={<>
       <button type="button" className="secondary" onClick={close} disabled={busy}>Отмена</button>
-      <button type="submit" disabled={busy || !invoiceName.trim() || normalized.length !== 10}>{busy ? 'Сохраняем…' : 'Добавить'}</button>
+      <Button type="submit" disabled={!invoiceName.trim() || normalized.length !== 10} loading={busy} loadingText="Сохраняем…">Добавить</Button>
     </>}>
       <div className="drawer-fields" onPaste={paste}>
         <section className="drawer-section">
           <h3>Фото</h3>
           {photos.length > 0 && <div className="dc-photos">{photos.map((photo, index) => <button key={index} type="button" className="dc-photo" title="Убрать фото" onClick={() => setPhotos((current) => current.filter((_, other) => other !== index))}><img src={photo} alt={`Фото ${index + 1}`} /></button>)}</div>}
-          {photos.length < maxPhotos && <label className="secondary dc-file">Выбрать фото<input type="file" accept="image/png,image/jpeg,image/webp" multiple onChange={pick} disabled={busy} /></label>}
+          {photos.length < maxPhotos && <FileButton className="dc-file" accept="image/png,image/jpeg,image/webp" multiple onChange={pick} disabled={busy}>Выбрать фото</FileButton>}
           <p className="drawer-hint">До {maxPhotos} фото. Можно вставить скриншот через Ctrl+V. Нажмите на фото, чтобы убрать.</p>
         </section>
         <section className="drawer-section">

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
+import { Button } from '@/shared/components/Button/Button'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { Amendment, DiffRow, LegalActsCheck, RevisionDetail, RevisionRow, SuggestionGroup, legalActsApi } from './legalActsApi'
 
@@ -45,7 +46,7 @@ export function LegalActsUpdates() {
     <section className="dbase-block">
       <div className="dbase-check-head">
         <h3>Проверка актов</h3>
-        <button type="button" disabled={busy || running} onClick={() => void startCheck()}>{running ? 'Проверка идёт…' : 'Проверить сейчас'}</button>
+        <Button loading={busy || running} loadingText="Проверяем…" onClick={() => void startCheck()}>Проверить сейчас</Button>
       </div>
       {!checks ? <p className="dbase-muted">Загрузка…</p> : !last ? <p className="dbase-muted">Проверок ещё не было. По расписанию её запускает внешний вызов (LEGAL_ACTS_CHECK_TOKEN), раз в неделю.</p>
         : <CheckSummary check={last} amendments={amendments} onResolved={load} onError={setError} />}
@@ -118,18 +119,19 @@ function CheckSummary({ check, amendments, onResolved, onError }: { check: Legal
 function SuggestionRow({ group, onDone, onError }: { group: SuggestionGroup; onDone: () => void; onError: (message: string) => void }) {
   const candidates = group.suggestedCodes ?? []
   const [code, setCode] = useState(candidates[0] ?? '')
-  const [busy, setBusy] = useState(false)
+  // Какая кнопка нажата: на ней спиннер, обе недоступны.
+  const [busy, setBusy] = useState<'apply' | 'reject' | null>(null)
   async function apply(reject: boolean) {
-    setBusy(true)
-    try { await legalActsApi.applySuggestion(group.codePrefix, code, reject); onDone() } catch (reason) { onError(errorMessage(reason)) } finally { setBusy(false) }
+    setBusy(reject ? 'reject' : 'apply')
+    try { await legalActsApi.applySuggestion(group.codePrefix, code, reject); onDone() } catch (reason) { onError(errorMessage(reason)) } finally { setBusy(null) }
   }
   return <tr className="dbase-static">
     <td className="c-code" title={group.quote}><code>{spaced(group.codePrefix)}</code></td>
     <td><div className="dbase-suggest">
       <input list={`codes-${group.codePrefix}`} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} aria-label="Новый код" size={12} />
       <datalist id={`codes-${group.codePrefix}`}>{candidates.map((item) => <option key={item} value={item}>{spaced(item)}</option>)}</datalist>
-      <button type="button" className="sm" disabled={busy || code.length < 2} onClick={() => void apply(false)}>Применить</button>
-      {candidates.length > 0 && <button type="button" className="secondary sm" disabled={busy} onClick={() => void apply(true)}>Отклонить</button>}
+      <Button size="sm" disabled={busy !== null || code.length < 2} loading={busy === 'apply'} onClick={() => void apply(false)}>Применить</Button>
+      {candidates.length > 0 && <Button variant="secondary" size="sm" disabled={busy !== null} loading={busy === 'reject'} onClick={() => void apply(true)}>Отклонить</Button>}
     </div></td>
     <td><small>{group.suggestionSource || 'кандидатов нет — укажите код вручную'}</small>{candidates.length > 1 && <small>вариантов {candidates.length}: {candidates.map(spaced).join(', ')}</small>}</td>
     <td className="c-measures">{group.items}</td>
@@ -140,22 +142,23 @@ function SuggestionRow({ group, onDone, onError }: { group: SuggestionGroup; onD
 function RevisionPanel({ id, onClose, onDecided }: { id: number; onClose: () => void; onDecided: () => void }) {
   const [revision, setRevision] = useState<RevisionDetail | null>(null)
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  // Какое решение отправляется: на его кнопке спиннер, обе недоступны.
+  const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
   useEffect(() => {
     let active = true
     legalActsApi.revision(id).then((value) => { if (active) setRevision(value) }).catch((reason) => { if (active) setError(errorMessage(reason)) })
     return () => { active = false }
   }, [id])
   async function decide(approve: boolean) {
-    setBusy(true); setError('')
-    try { await (approve ? legalActsApi.approve(id) : legalActsApi.reject(id)); onDecided() } catch (reason) { setError(errorMessage(reason)) } finally { setBusy(false) }
+    setBusy(approve ? 'approve' : 'reject'); setError('')
+    try { await (approve ? legalActsApi.approve(id) : legalActsApi.reject(id)); onDecided() } catch (reason) { setError(errorMessage(reason)) } finally { setBusy(null) }
   }
   const diff = revision?.diff
   const counts = diff?.counts
   // Одобрить и отклонить — в подвале панели: видны сразу, без прокрутки длинного списка различий.
   const footer = revision?.status === 'pending' ? <>
-    <button type="button" className="secondary" disabled={busy} onClick={() => void decide(false)}>Отклонить</button>
-    <button type="button" disabled={busy} onClick={() => void decide(true)}>Одобрить — сделать действующей</button>
+    <Button variant="secondary" disabled={busy !== null} loading={busy === 'reject'} onClick={() => void decide(false)}>Отклонить</Button>
+    <Button disabled={busy !== null} loading={busy === 'approve'} onClick={() => void decide(true)}>Одобрить — сделать действующей</Button>
   </> : undefined
   return <Drawer className="dbase-entry" title={`Редакция №${id}`} subtitle={revision ? `от ${day(revision.revisionDate)}` : ''} onClose={onClose} footer={footer}>
     {error && <p className="banner error" role="alert">{error}</p>}

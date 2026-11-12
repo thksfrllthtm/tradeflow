@@ -1,5 +1,6 @@
 import { FormEvent, useState } from 'react'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { Button } from '@/shared/components/Button/Button'
 import { ceramicsApi } from '../ceramicsApi'
 import { CeramicsProduct, CeramicsProductInput } from '../types'
 import { normalizeNumber } from '../lib/sizes'
@@ -41,7 +42,7 @@ export function ProductForm({ product, onCancel, onSaved }: Props) {
     {error && <p className="error" role="alert">{error}</p>}
     <div className="cer-editor-actions">
       <button type="button" className="secondary" onClick={onCancel}>Отмена</button>
-      <button type="submit" disabled={saving}>{saving ? 'Сохраняем…' : 'Сохранить'}</button>
+      <Button type="submit" loading={saving} loadingText="Сохраняем…">Сохранить</Button>
     </div>
   </form>
 }

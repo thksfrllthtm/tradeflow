@@ -1,5 +1,6 @@
 import { CopyIcon } from '@/shared/components/CopyCode/CopyIcon'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
+import { Button } from '@/shared/components/Button/Button'
 import { useEffect, useRef, useState } from 'react'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuDate } from '@/shared/lib/dates'
@@ -75,7 +76,7 @@ export function useCodeCheck({ initialOpen = false, onOpen }: { initialOpen?: bo
       <span className="code-check-note">{pasted ? `Строк с кодами: ${pasted.rows}, разных кодов: ${pasted.codes.length}` : 'Ctrl+Enter — проверить'}</span>
       <div className="code-check-actions">
         {(text || pasted) && <button type="button" className="secondary" onClick={reset}>Очистить</button>}
-        <button type="button" onClick={check} disabled={busy || text.trim() === ''}>{busy ? 'Проверяем…' : 'Проверить'}</button>
+        <Button onClick={check} disabled={text.trim() === ''} loading={busy} loadingText="Проверяем…">Проверить</Button>
       </div>
     </div>
     {error && <p className="dir-transfer-error" role="alert">{error}</p>}

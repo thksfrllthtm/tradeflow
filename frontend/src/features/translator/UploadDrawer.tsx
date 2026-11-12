@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Button } from '@/shared/components/Button/Button'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { DropZone } from '@/shared/components/DropZone/DropZone'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -66,7 +67,7 @@ export function UploadDrawer({ onClose, onUploaded }: { onClose: () => void; onU
   const close = () => { if (!busy) onClose() }
   const footer = <>
     <button type="button" className="secondary" onClick={close} disabled={busy}>Отмена</button>
-    <button type="button" onClick={() => void upload()} disabled={!file || busy}>{busy ? 'Загрузка…' : 'Загрузить'}</button>
+    <Button onClick={() => void upload()} disabled={!file} loading={busy} loadingText="Загружаем…">Загрузить</Button>
   </>
 
   return <Drawer title="Загрузить документ" subtitle="Word (.docx) до 20 МБ или Excel (.xlsx) до 100 МБ, до 3 000 абзацев или строк с текстом" onClose={close} footer={footer}>

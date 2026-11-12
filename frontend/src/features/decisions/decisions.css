@@ -58,9 +58,8 @@ p.dc-warn { margin: 0; font-size: var(--fs-xs); }
 .dc-quote { margin: 0; padding: 6px 12px; border-radius: var(--tf-radius); background: var(--tf-green-soft); color: var(--tf-text-2); font-size: var(--fs-sm); font-style: italic; }
 .dc-error { margin: 0 0 8px; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-error-bg); color: var(--tf-error); font-size: var(--fs-sm); font-weight: 600; }
 .dc-muted { color: var(--tf-muted); font-size: var(--fs-sm); }
-/* Выбор файла — <label class="secondary">: стиль button на label не действует, шрифт и скругление — здесь. */
-.dc-file { position: relative; display: inline-flex; align-items: center; justify-self: start; margin: 0; border-radius: var(--tf-radius); font-size: var(--fs-md); font-weight: 600; line-height: 20px; cursor: pointer; }
-.dc-file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+/* Выбор файла — FileButton; в сетке секции — по ширине текста. */
+.dc-file { justify-self: start; }
 .dc-problems { margin: 8px 0 0; padding-left: 20px; color: var(--tf-error); font-size: var(--fs-xs); }
 .drawer-field.dc-check { display: flex; align-items: center; gap: 8px; align-self: end; min-height: 38px; cursor: pointer; }
 .drawer-field.dc-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--tf-green); }

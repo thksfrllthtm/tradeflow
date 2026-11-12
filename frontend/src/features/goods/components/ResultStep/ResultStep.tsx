@@ -1,5 +1,6 @@
 import { MouseEvent, ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { GoodsCalculationResult, GoodsItemInput, ItpSaved, SirParams } from '@/shared/types/goods'
+import { Button } from '@/shared/components/Button/Button'
 import { BudgetMeter, BudgetRunButton, BudgetStatus, budgetAmount, RunMode } from '../BudgetTool/BudgetTool'
 import { BudgetDistributionState } from '../../hooks/useBudgetDistribution'
 import { changedFromExcel, changedFromRows, priceDiffers, shownPrice } from '../../lib/priceChanges'
@@ -375,11 +376,11 @@ export function ResultStep({
           {unsaved && !failed && !storageNotice.startsWith('Сохраняем')
             ? <span className="rs-save-state unsaved" role="status">Есть несохранённые изменения</span>
             : <span className={failed ? 'rs-save-state failed' : 'rs-save-state'} role={failed ? 'alert' : 'status'} title={storageNotice}>{storageNotice || 'Изменения сохраняются автоматически'}</span>}
-          <button type="button" className="secondary" onClick={saveDraft} disabled={loading} title="Сохранить на сервере сейчас, не дожидаясь автосохранения (Ctrl+S)">{activity === 'save' ? 'Сохраняем…' : 'Сохранить'}</button>
-          <button type="button" className={noPrices || notCalculated ? 'secondary' : undefined} onClick={exportChecked} disabled={loading || noPrices || notCalculated} title={noPrices || notCalculated ? 'Сначала завершите расчёт' : undefined}>
-            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" /></svg>
-            {activity === 'export' ? 'Готовим файл…' : 'Экспорт в Excel'}
-          </button>
+          <Button variant="secondary" onClick={saveDraft} disabled={loading} loading={activity === 'save'} loadingText="Сохраняем…" title="Сохранить на сервере сейчас, не дожидаясь автосохранения (Ctrl+S)">Сохранить</Button>
+          <Button variant={noPrices || notCalculated ? 'secondary' : 'primary'} onClick={exportChecked} disabled={loading || noPrices || notCalculated} loading={activity === 'export'} loadingText="Готовим файл…" title={noPrices || notCalculated ? 'Сначала завершите расчёт' : undefined}
+            icon={<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" /></svg>}>
+            Экспорт в Excel
+          </Button>
           <ResultMenu loading={loading} itpSet={Boolean(itp?.value)} allColumns={allColumns} onCompare={() => setCompareOpen(true)} onItp={() => setItpOpen(true)} onAllColumns={toggleAllColumns} />
         </div>
       </>} footer={<SirControls sir={sir} sirRows={sirRows} totalRows={includedRows.length} disabled={loading} onChange={onSirChange}>

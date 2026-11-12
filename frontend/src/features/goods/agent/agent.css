@@ -1,7 +1,7 @@
 /* Панель «Подбор кода» (ИИ): карточка справа, не модальная — таблица остаётся доступной. Ширина — --ag-width
    (по умолчанию 440 px, тянется за левый край; ставит AgentPanel на <html>). Высота — по содержимому, до низа окна.
    Верх — под строкой сметы с кнопками или под шапкой сайта (top задаёт AgentPanel, при прокрутке не двигается).
-   Кнопки, бейджи и спиннер — общие (base.css, .goods-spinner из goods.css); здесь — раскладка и карточки.
+   Кнопки, бейджи и спиннер — общие (base.css, .spinner из base.css); здесь — раскладка и карточки.
    Кнопки с двумя классами — чтобы перебить общий стиль button. */
 
 .ag-panel {
@@ -98,7 +98,6 @@
 .ag-steps { border-top: 1px solid var(--tf-border-inner); }
 .ag-steps button.ag-steps-toggle { display: flex; align-items: center; gap: 8px; width: 100%; height: auto; padding: 8px 0 0; border: 0; background: transparent; color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 500; text-align: left; }
 .ag-steps button.ag-steps-toggle:hover:not(:disabled) { background: transparent; color: var(--tf-text); }
-.ag-steps button.ag-steps-toggle:disabled { opacity: 1; cursor: default; }
 .ag-steps-toggle small { color: var(--tf-muted); font-size: var(--fs-md); font-weight: 400; }
 .ag-steps-toggle i { margin-left: auto; color: var(--tf-muted); font-style: normal; }
 .ag-steps-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 8px 0 0; padding: 0; list-style: none; }
@@ -204,7 +203,7 @@
 .ag-compose textarea:focus { outline: none; border-color: var(--tf-green); box-shadow: 0 0 0 3px var(--tf-focus-ring); }
 .ag-compose textarea:disabled { background: var(--tf-bg); }
 /* «Отправить» — главная кнопка (общий стиль button), квадратная, в углу поля. */
-.ag-compose .ag-send { position: absolute; right: 8px; bottom: 8px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; }
+.ag-compose .ag-send { position: absolute; right: 8px; bottom: 8px; display: grid; place-items: center; width: var(--h-md); height: var(--h-md); padding: 0; }
 .ag-foot-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--tf-muted); font-size: var(--fs-sm); }
 .ag-disclaimer { margin-left: auto; }
 

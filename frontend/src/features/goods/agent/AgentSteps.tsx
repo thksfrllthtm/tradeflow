@@ -60,7 +60,7 @@ export function AgentChecks({ messages, searching, running, baseFound }: { messa
 }
 
 function CheckIcon({ state }: { state: CheckState }) {
-  if (state === 'run') return <span className="goods-spinner" aria-label="идёт" />
+  if (state === 'run') return <span className="spinner" aria-label="идёт" />
   if (state === 'fail') return <svg className="ag-check-icon" width="16" height="16" viewBox="0 0 16 16" aria-label="ошибка" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><circle cx="8" cy="8" r="6.5" /><path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" /></svg>
   if (state === 'idle') return <svg className="ag-check-icon" width="16" height="16" viewBox="0 0 16 16" aria-label="не было" fill="none" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2 2"><circle cx="8" cy="8" r="6.5" /></svg>
   return <svg className="ag-check-icon" width="16" height="16" viewBox="0 0 16 16" aria-label="готово" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="8" r="6.5" /><path d="M5.3 8.2l1.9 1.9 3.6-3.8" /></svg>

@@ -36,12 +36,6 @@
 .im-source-missing { display: flex; align-items: center; gap: 12px; margin-top: 4px; padding: 8px 12px 8px 12px; border-radius: var(--tf-radius); background: var(--tf-warn-bg); color: var(--tf-warn-text); font-size: var(--fs-sm); line-height: 1.35; }
 .im-source-missing b { font-weight: 600; }
 .im-source-missing .im-replace { flex: none; }
-/* «Заменить файл» — подпись со скрытым полем выбора файла, с видом .secondary: у label нет общих стилей
-   button, поэтому здесь — скругление, размер шрифта и высота строки как у кнопок. */
-.rv-step label.im-replace { position: relative; display: inline-flex; align-items: center; overflow: hidden; margin: 0; border-radius: var(--tf-radius); font-size: var(--fs-md); line-height: 20px; white-space: nowrap; cursor: pointer; }
-.rv-step label.im-replace.sm { line-height: 18px; }
-.rv-step label.im-replace:focus-within { outline: 2px solid var(--tf-green); outline-offset: 2px; }
-.im-replace input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 
 @media (max-width: 1100px) {
   .im-toolbar { flex-wrap: wrap; }

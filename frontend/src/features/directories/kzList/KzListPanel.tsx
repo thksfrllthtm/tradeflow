@@ -1,5 +1,6 @@
 import { ChangeEvent, useState } from 'react'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { FileButton } from '@/shared/components/Button/Button'
 import { formatDisplayNumber } from '@/shared/lib/formatDisplayNumber'
 import { plural } from '@/shared/lib/plural'
 import { DirectoryImportResult } from '../common/directoryTransfer'
@@ -56,14 +57,12 @@ export function useKzListUpload({ onImported }: { onImported: (result: KzImportR
   }
 
   const action = <>
-    <label className={busy ? 'du-file-link disabled' : 'du-file-link'} title="Сайт прочитает PDF и скачает Excel: код, ставка, даты действия по сноскам, ставка ЕТТ для сравнения">
+    <FileButton variant="link" accept=".pdf,application/pdf" onChange={(event) => void excelFromPdf(event)} busy={busy?.action === 'excel'} disabled={busy !== null} title="Сайт прочитает PDF и скачает Excel: код, ставка, даты действия по сноскам, ставка ЕТТ для сравнения">
       {busy?.action === 'excel' ? busy.text : 'Excel для проверки'}
-      <input type="file" accept=".pdf,application/pdf" onChange={(event) => void excelFromPdf(event)} disabled={busy !== null} />
-    </label>
-    <label className={busy ? 'kz-file disabled' : 'kz-file'} title="PDF ЕЭК или Excel с колонками «Код ТН ВЭД», «Ставка РК», «Действует с», «Действует по». Список заменяется целиком">
+    </FileButton>
+    <FileButton className="kz-file" accept=".pdf,application/pdf,.xlsx" onChange={(event) => void upload(event)} busy={busy?.action === 'import'} disabled={busy !== null} title="PDF ЕЭК или Excel с колонками «Код ТН ВЭД», «Ставка РК», «Действует с», «Действует по». Список заменяется целиком">
       {busy?.action === 'import' ? busy.text : 'Загрузить PDF или Excel'}
-      <input type="file" accept=".pdf,application/pdf,.xlsx" onChange={(event) => void upload(event)} disabled={busy !== null} />
-    </label>
+    </FileButton>
   </>
 
   const notes = <>

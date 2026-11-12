@@ -1,5 +1,6 @@
 import { ChangeEvent, useEffect, useState } from 'react'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { FileButton } from '@/shared/components/Button/Button'
 import { formatDisplayNumber } from '@/shared/lib/formatDisplayNumber'
 import { plural } from '@/shared/lib/plural'
 import { formatRuDate } from '@/shared/lib/dates'
@@ -115,10 +116,9 @@ export function useRiskIndicatorsUpload({ onUploaded }: { onUploaded?: () => voi
     {' · '}<button type="button" className="button-link" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? 'Скрыть профили' : 'Профили'}</button>
   </>
 
-  const action = <label className={busy ? 'kz-file disabled' : 'kz-file'} title="Excel КГД вида «24_прил CN.xlsx»: номер профиля в шапке, строка стран над таблицей. Профиль с тем же номером заменяется. Можно выбрать несколько файлов сразу">
+  const action = <FileButton className="kz-file" accept=".xlsx" multiple onChange={(event) => void upload(event)} busy={busy !== ''} title="Excel КГД вида «24_прил CN.xlsx»: номер профиля в шапке, строка стран над таблицей. Профиль с тем же номером заменяется. Можно выбрать несколько файлов сразу">
     {busy || 'Загрузить .xlsx'}
-    <input type="file" accept=".xlsx" multiple onChange={(event) => void upload(event)} disabled={busy !== ''} />
-  </label>
+  </FileButton>
 
   const showTable = open && profiles !== null && profiles.length > 0
   const extra = showTable || message || error || rowErrors.length > 0 ? <>

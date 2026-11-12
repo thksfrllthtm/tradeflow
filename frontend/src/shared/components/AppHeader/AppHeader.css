@@ -91,15 +91,13 @@
 .app-header-converter-amount { box-sizing: border-box; width: 100%; height: 40px; margin: 0; padding: 0 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-lg) !important; font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 /* Фокус — как у полей этапов: зелёная рамка и мягкая подсветка, без второй тёмной обводки. */
 .app-header .app-header-converter-amount:focus, .app-header .app-header-converter-amount:focus-visible, .app-header .cur-search:focus-visible { outline: 2px solid var(--tf-focus-ring); outline-offset: 0; border-color: var(--tf-green); box-shadow: none; }
-.app-header .app-header-converter-row .cur-swap { grid-area: swap; align-self: stretch; width: 36px; height: auto; padding: 0; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-base); }
-.app-header .app-header-converter-row .cur-swap:hover:not(:disabled) { border-color: var(--tf-muted); background: var(--tf-chip); }
+.app-header .app-header-converter-row .cur-swap { grid-area: swap; align-self: stretch; height: auto; color: var(--tf-text); font-size: var(--fs-base); }
 .app-header-converter-result { color: var(--tf-text); font-size: var(--fs-xl); font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 
 /* «Справочник» — кнопка перед аватаром; без курса НБРК сама прижимается вправо. */
-.app-header .app-header-hints { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; height: 36px; margin-left: auto; padding: 0 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 600; white-space: nowrap; }
-.app-header .app-header-hints:hover:not(:disabled) { border-color: var(--tf-muted); background: var(--tf-chip); color: var(--tf-text); }
+.app-header .app-header-hints { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; margin-left: auto; }
 .app-header .app-header-rates ~ .app-header-hints { margin-left: 0; }
-@media (max-width: 560px) { .app-header .app-header-hints { padding: 0 8px; } }
+@media (max-width: 560px) { .app-header .app-header-hints { padding-inline: 8px; } }
 
 /* Панель «Справочник»: категории раскрываются по нажатию; в редакторе — название и текст каждой категории. */
 .hints-list { display: grid; gap: 8px; padding-top: 12px; }

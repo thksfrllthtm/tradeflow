@@ -1,5 +1,6 @@
 import { ReactNode, useEffect } from 'react'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
+import { Button } from '@/shared/components/Button/Button'
 
 type Props = {
   title: string
@@ -33,7 +34,7 @@ export function DirectoryPanel({ title, subtitle, dirty, saving, error, onClose,
     : <>
       {error ? <p className="drawer-error" role="alert">{error}</p> : <span className={dirty ? 'drawer-state dirty' : 'drawer-state'}>{saving ? 'Сохраняем…' : dirty ? 'Есть несохранённые изменения' : 'Без изменений'}</span>}
       <button type="button" className="secondary" onClick={close}>Отмена</button>
-      <button type="submit" disabled={saving || !dirty}>{saving ? 'Сохраняем…' : 'Сохранить'}</button>
+      <Button type="submit" disabled={!dirty} loading={saving} loadingText="Сохраняем…">Сохранить</Button>
     </>
 
   return <Drawer title={title} subtitle={subtitle} onClose={close} footer={footer} onSubmit={() => { if (!saving && !readOnly) onSubmit() }}>

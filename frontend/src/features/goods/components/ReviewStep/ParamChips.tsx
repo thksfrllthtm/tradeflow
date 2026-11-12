@@ -4,6 +4,7 @@ import { formatMoney, formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { formatRuDate, todayIso } from '@/shared/lib/dates'
 import { moneyText } from '@/shared/lib/rounding'
 import { NumberField } from '@/shared/components/NumberField/NumberField'
+import { Button } from '@/shared/components/Button/Button'
 
 type Props = {
   params: GoodsParams
@@ -129,7 +130,7 @@ export function ParamChips({ params, setParam, loadUsdRate, usdRateLoading, usdR
         return <span key={item.label} className={`rv-params-item${item.warn ? ' warn' : item.empty ? ' empty' : ''}`}><span>{item.label}</span> <b>{unit ? item.text.slice(0, unit.index) : item.text}{unit && <small> {unit[1]}</small>}</b></span>
       })}
     </div>
-    <button type="button" className={menuOpen ? 'rv-params-edit open' : 'rv-params-edit'}
+    <button type="button" className={menuOpen ? 'button-link rv-params-edit open' : 'button-link rv-params-edit'}
       onClick={() => menuOpen ? close(true) : setMenuOpen(true)} aria-expanded={menuOpen} aria-haspopup="true">Изменить параметры
       <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 4.5l3 3 3-3" /></svg>
     </button>
@@ -147,8 +148,8 @@ export function ParamChips({ params, setParam, loadUsdRate, usdRateLoading, usdR
         <span>Курс USD</span>
         <div className="rv-param-inputs">
           {num('usdKzt', 'Курс за 1 USD', 'KZT')}
-          <button type="button" className={usdRateNotice && params.usdKzt ? 'secondary sm rv-param-link active' : 'secondary sm rv-param-link'} onClick={() => void loadUsdRate()} disabled={usdRateLoading || !params.assessmentDate}
-            title={params.assessmentDate ? `Взять курс НБРК на ${formatRuDate(params.assessmentDate)}` : 'Сначала укажите дату расчёта'}>{usdRateLoading ? '…' : 'НБРК'}</button>
+          <Button variant="secondary" size="sm" className={usdRateNotice && params.usdKzt ? 'rv-param-link active' : 'rv-param-link'} onClick={() => void loadUsdRate()} disabled={!params.assessmentDate} loading={usdRateLoading}
+            title={params.assessmentDate ? `Взять курс НБРК на ${formatRuDate(params.assessmentDate)}` : 'Сначала укажите дату расчёта'}>НБРК</Button>
         </div>
       </div>
 

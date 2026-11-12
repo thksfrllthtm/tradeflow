@@ -1,4 +1,5 @@
-import { ReactNode, useEffect, useRef, useState } from 'react'
+import { ChangeEvent, ReactNode, useEffect, useRef, useState } from 'react'
+import { FileButton } from '@/shared/components/Button/Button'
 import { DropZone } from '@/shared/components/DropZone/DropZone'
 import { GoodsParseRow, SheetInfo } from '@/shared/types/goods'
 import { GoodsMapping } from '../../types'
@@ -43,8 +44,8 @@ const shortLabel: Record<keyof GoodsMapping, string> = { name: 'Наименов
 // панель файла (лист, строки заголовков и товаров, «Применить») и лист «как в Excel» до низа окна. Колонке
 // назначают поле щелчком по её заголовку — назначенные видны в заголовках («Наименование ← Колонка 3»).
 export function ImportStep({ header, loading, sheets, sheet, headerRow, dataStartRow, headers, rawRows, mapping, fileName, selectedFileAvailable, mappingFieldOptions, upload, addEmptyRow, setSheet, setHeaderRow, setDataStartRow, reparseSelectedSheet, mappedFieldForHeader, setMappingForHeader, setRawRowIncluded, applyMapping }: Props) {
-  const fileInput = <input type="file" accept=".xlsx,.xls" disabled={loading}
-    onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) upload(file) }} />
+  const onFileChange = (event: ChangeEvent<HTMLInputElement>) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) upload(file) }
+  const fileInput = <input type="file" accept=".xlsx,.xls" disabled={loading} onChange={onFileChange} />
   const titlebar = <div className="estimate-bar rv-titlebar">{header}</div>
 
   // Файла ещё нет — строка заголовка (название сметы и этапы: видно, что это шаг 1 из 3) и зона загрузки.
@@ -71,7 +72,7 @@ export function ImportStep({ header, loading, sheets, sheet, headerRow, dataStar
         <span className="rv-save-state im-count">К импорту <b>{includedCount}</b> из {rawRows.length} строк</span>
         {/* Без колонки «Наименование» строки не применить — подсказка рядом со счётчиком. */}
         {!mapping.name && <span className="rv-save-state unsaved" title="Нажмите на заголовок колонки с названиями товаров и выберите «Наименование»">Выберите колонку «Наименование»</span>}
-        <label className="secondary im-replace">{loading ? 'Обработка…' : 'Заменить файл'}{fileInput}</label>
+        <FileButton accept=".xlsx,.xls" onChange={onFileChange} busy={loading}>{loading ? 'Обрабатываем…' : 'Заменить файл'}</FileButton>
         <button type="button" className="secondary" onClick={addEmptyRow}>+ Строка вручную</button>
         <button type="button" onClick={applyMapping} disabled={loading || includedCount === 0}>Применить и перейти к проверке <span aria-hidden="true">→</span></button>
       </div>
@@ -127,7 +128,7 @@ export function SourceSettings({ loading, fileName, fileInput, sheets, sheet, he
   return <div className="rv-params im-source" ref={box}>
     <div className="rv-params-summary">
       {shown.map((item) => <span key={item.label} className={`rv-params-item${item.empty ? ' empty' : ''}${item.file ? ' im-file' : ''}`} title={item.file ? fileName : undefined}><span>{item.label}</span><b>{item.text}</b></span>)}
-      <button type="button" className={open ? 'rv-params-edit open' : 'rv-params-edit'} onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="true">Изменить
+      <button type="button" className={open ? 'button-link rv-params-edit open' : 'button-link rv-params-edit'} onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="true">Изменить
         <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 4.5l3 3 3-3" /></svg>
       </button>
     </div>
@@ -158,7 +159,10 @@ export function SourceSettings({ loading, fileName, fileInput, sheets, sheet, he
         </div>
         : <div className="im-source-missing" role="status">
           <span><b>Файл не загружен в этой вкладке.</b> Чтобы перечитать, выберите его снова.</span>
-          <label className="secondary sm im-replace">{loading ? 'Обработка…' : 'Выбрать файл'}{fileInput}</label>
+          {/* Вид FileButton (те же классы), но поле — fileInput: SourceSettings общий с керамикой (MatchTab). */}
+          <label className={loading ? 'file-button secondary sm im-replace is-disabled' : 'file-button secondary sm im-replace'} aria-busy={loading || undefined}>
+            {loading && <span className="spinner" aria-hidden="true" />}{loading ? 'Обрабатываем…' : 'Выбрать файл'}{fileInput}
+          </label>
         </div>}
     </div>}
   </div>

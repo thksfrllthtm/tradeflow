@@ -1,5 +1,6 @@
 import { ChangeEvent, useMemo, useState } from 'react'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { Button, FileButton } from '@/shared/components/Button/Button'
 import { plural } from '@/shared/lib/plural'
 import { resizePhoto } from '@/shared/lib/resizePhoto'
 import { goodsApi } from '@/shared/api/goodsApi'
@@ -165,11 +166,11 @@ export function DecisionImport({ onClose, onImported }: { onClose: () => void; o
     subtitle={<>Файл «База решений.xlsx» из сборщика: лист «{templateSheet}», колонки {Object.values(template).map((title) => `«${title}»`).join(', ')}, фото в ячейке строки. Строки попадут в базу сразу как «Проверено».</>}
     footer={<>
       <button type="button" className="secondary" onClick={close} disabled={busy}>Отмена</button>
-      <button type="button" onClick={() => void runImport()} disabled={busy || rows.length === 0}>{busy ? 'Загружаем…' : replace ? `Заменить базу (${rows.length})` : `Импортировать ${rows.length || ''}`.trim()}</button>
+      <Button onClick={() => void runImport()} disabled={rows.length === 0} loading={busy} loadingText="Загружаем…">{replace ? `Заменить базу (${rows.length})` : `Импортировать ${rows.length || ''}`.trim()}</Button>
     </>}>
         <section className="drawer-section">
           <h3>Файл</h3>
-          <label className="secondary dc-file">{file ? file.name : 'Выбрать Excel (.xlsx)'}<input type="file" accept=".xlsx" onChange={pick} disabled={busy} /></label>
+          <FileButton className="dc-file" accept=".xlsx" onChange={pick} disabled={busy}>{file ? file.name : 'Выбрать Excel (.xlsx)'}</FileButton>
           {parsed && columns && <p className="drawer-hint">
             К импорту {rows.length} {plural(rows.length, 'строка', 'строки', 'строк')} с 10-значным кодом, с фото — {withPhotos}{duplicates ? `; повторов в файле склеено: ${duplicates}` : ''}.
             {' '}Строки без кода или без наименования пропускаются{replace ? '; остальное загружается как есть, без поиска повторов' : ', уже имеющиеся в базе — тоже'}.

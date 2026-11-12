@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
+import { Button } from '@/shared/components/Button/Button'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { SearchIcon } from '@/shared/components/icons'
 import { formatRuDate } from '@/shared/lib/dates'
@@ -43,7 +44,9 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
   const [doc, setDoc] = useState<TranslatorDocument | null>(null)
   const [segments, setSegments] = useState<Segment[]>([])
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  // Идущее действие со страницей (удаление, скачивание, перевод): спиннер на его кнопке, остальные недоступны.
+  const [running, setRunning] = useState('')
+  const busy = running !== ''
   const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
   const [activeId, setActiveId] = useState<number | null>(null)
@@ -193,38 +196,38 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
     if (!doc || !(await save())) return
     const unconfirmed = segments.filter((segment) => segment.status !== 'confirmed').length
     if (unconfirmed > 0 && !window.confirm(`Не подтверждено ${unconfirmed} ${plural(unconfirmed, 'сегмент', 'сегмента', 'сегментов')} из ${segments.length}. Скачать перевод как есть?`)) return
-    setBusy(true)
+    setRunning(mode)
     try {
       await downloadFile(translatorApi.exportPath(doc.id, mode), `${doc.name}_${mode === 'bilingual' ? `${doc.sourceLang}-` : ''}${doc.targetLang}.${doc.format}`, 'Не удалось собрать документ')
     } catch (reason) {
       showToast(errorMessage(reason), true)
     } finally {
-      setBusy(false)
+      setRunning('')
     }
   }
 
   async function translate() {
     if (!doc) return
-    setBusy(true); setError('')
+    setRunning('translate'); setError('')
     try {
       await translatorApi.translate(doc.id)
       setDoc({ ...doc, status: 'translating', error: '' })
     } catch (reason) {
       setError(errorMessage(reason))
     } finally {
-      setBusy(false)
+      setRunning('')
     }
   }
 
   async function remove() {
     if (!doc || !window.confirm(`Удалить документ «${doc.name}» вместе с переводом?`)) return
-    setBusy(true)
+    setRunning('remove')
     try {
       await translatorApi.remove(doc.id)
       navigate(paths.translator())
     } catch (reason) {
       setError(errorMessage(reason))
-      setBusy(false)
+      setRunning('')
     }
   }
 
@@ -256,14 +259,14 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
     <AppHeader user={user} section="translator" onLogout={onLogout} />
     <section className="directory-page tr-page">
       <PageHead
-        back={<Link className="secondary tr-back" href={paths.translator()}>← Все документы</Link>}
+        back={<Link className="secondary sm tr-back" href={paths.translator()}>← Все документы</Link>}
         title={<>{doc?.name ?? 'Документ'}{doc && <span className={`badge tr-status ${documentStatusTone[doc.status]}`}>{documentStatusLabels[doc.status]}</span>}</>}
         subtitle={doc && <>{languageLabel(doc.sourceLang)} → {languageLabel(doc.targetLang)} · загрузил {doc.createdByName || '—'} <time dateTime={doc.createdAt}>{formatRuDate(doc.createdAt.slice(0, 10))}</time> · сегментов: {doc.segmentCount}</>}
         actions={doc && <>
-          {canDelete && <button type="button" className="danger" onClick={() => void remove()} disabled={busy || translating} title="Удалить документ вместе с переводом">Удалить</button>}
-          <button type="button" className="secondary" onClick={() => void download('target')} disabled={busy || done === 0} title="Исходный документ, где текст заменён переводом">Скачать перевод</button>
-          {doc.format === 'docx' && <button type="button" className="secondary" onClick={() => void download('bilingual')} disabled={busy || done === 0} title="Под каждым абзацем оригинала — перевод серым курсивом">Скачать двуязычный</button>}
-          {!translating && segments.length > 0 && done < segments.length && <button type="button" onClick={() => void translate()} disabled={busy}>{done === 0 ? 'Перевести' : 'Перевести оставшиеся'}</button>}
+          {canDelete && <Button variant="danger" onClick={() => void remove()} disabled={busy || translating} loading={running === 'remove'} title="Удалить документ вместе с переводом">Удалить</Button>}
+          <Button variant="secondary" onClick={() => void download('target')} disabled={busy || done === 0} loading={running === 'target'} title="Исходный документ, где текст заменён переводом">Скачать перевод</Button>
+          {doc.format === 'docx' && <Button variant="secondary" onClick={() => void download('bilingual')} disabled={busy || done === 0} loading={running === 'bilingual'} title="Под каждым абзацем оригинала — перевод серым курсивом">Скачать двуязычный</Button>}
+          {!translating && segments.length > 0 && done < segments.length && <Button onClick={() => void translate()} disabled={busy} loading={running === 'translate'}>{done === 0 ? 'Перевести' : 'Перевести оставшиеся'}</Button>}
         </>} />
       {skipped && <p className="tr-warning" role="status">Не переведено: {skipped}. Эти части останутся в файле на языке оригинала.</p>}
       {doc?.status === 'failed' && doc.error && <p className="dir-transfer-error" role="alert">{doc.error}</p>}
@@ -321,7 +324,7 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
                     переход по абзацам и закрытие — справа. Клавиши — в подсказках кнопок. */}
                 <div className="tr-seg-tools">
                   <button type="button" className="tr-main" onClick={() => void confirm()} title="Подтвердить и перейти к следующему абзацу">✓ Подтвердить <kbd>Ctrl+Enter</kbd></button>
-                  <button type="button" className="secondary" onClick={() => void retranslate(segment)} disabled={retranslating === segment.id}>{retranslating === segment.id ? 'Переводим…' : 'Перевести заново'}</button>
+                  <Button variant="secondary" onClick={() => void retranslate(segment)} loading={retranslating === segment.id} loadingText="Переводим…">Перевести заново</Button>
                   <button type="button" className="secondary" onClick={() => setHistoryFor(segment)}>История</button>
                   <div className="tr-seg-nav">
                     <button type="button" className="icon-button" onClick={() => move(-1)} disabled={index === 0} title="Предыдущий абзац (Alt+↑)" aria-label="Предыдущий абзац">↑</button>
@@ -338,7 +341,7 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
                 {target && !translating && <span className="tr-quick">
                   {segment.status === 'confirmed'
                     ? <button type="button" className="secondary sm" onClick={(event) => { event.stopPropagation(); void quickStatus(segment, 'edited') }} title="Снять подтверждение">Снять</button>
-                    : <button type="button" className="secondary sm confirm" onClick={(event) => { event.stopPropagation(); void quickStatus(segment, 'confirmed') }} title="Подтвердить, не открывая редактор">✓ Подтвердить</button>}
+                    : <button type="button" className="secondary sm" onClick={(event) => { event.stopPropagation(); void quickStatus(segment, 'confirmed') }} title="Подтвердить, не открывая редактор">✓ Подтвердить</button>}
                 </span>}
               </div>}
           </div>

@@ -77,7 +77,6 @@
 .uf-chevron { flex: none; }
 .uf-chevron svg { transition: transform .15s; }
 .uf-chevron[aria-expanded="true"] svg { transform: rotate(90deg); }
-.uf-chevron:disabled { opacity: 1; cursor: default; }
 
 /* Позиции: пункт — серым с отступом под словом «Раздел», «Посчитать →» — при наведении. */
 .uf-item { cursor: pointer; }

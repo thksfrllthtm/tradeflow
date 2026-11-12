@@ -27,9 +27,8 @@
 .emp-edit input { height: 32px; margin: 0; padding: 0 8px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); font-size: var(--fs-sm); }
 .emp-edit input:focus { outline: none; border-color: var(--tf-green); box-shadow: 0 0 0 3px var(--tf-focus-ring); }
 .emp-table .emp-count-col { width: 80px; text-align: center; }
-.emp-table .emp-count { min-width: 40px; height: 30px; padding: 0 12px; border: 1px solid var(--tf-muted); border-radius: 999px; background: var(--tf-card); color: var(--tf-green); font-size: var(--fs-sm); font-weight: 600; }
+.emp-table .emp-count { min-width: 40px; height: var(--h-sm); padding: 0 12px; border: 1px solid var(--tf-muted); border-radius: 999px; background: var(--tf-card); color: var(--tf-green); font-size: var(--fs-sm); font-weight: 600; }
 .emp-table .emp-count:hover:not(:disabled) { border-color: var(--tf-green); background: var(--tf-green-soft); }
-.emp-table .emp-count:disabled { border-color: var(--tf-border); color: var(--tf-muted); opacity: 1; cursor: default; }
 .emp-actions { flex-wrap: wrap; }
 
 .emp-estimates { width: min(520px, 100%); }

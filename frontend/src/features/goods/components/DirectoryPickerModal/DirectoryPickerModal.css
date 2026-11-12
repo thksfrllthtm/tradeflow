@@ -16,7 +16,7 @@
 /* Переключатель источника и поиск */
 .dp-controls { display: grid; gap: 8px; padding: 0 20px 12px; }
 .dp-tabs { justify-self: start; }
-/* Справа в поле поиска — спиннер (.goods-spinner из goods.css): текст под него не заходит. */
+/* Справа в поле поиска — спиннер (.spinner из base.css): текст под него не заходит. */
 .dp-controls .dp-search input { padding-right: 36px; }
 .dp-spinner { position: absolute; top: 50%; right: 10px; margin-top: -8px; }
 .dp-hint { margin: 0; color: var(--tf-muted); font-size: var(--fs-md); }

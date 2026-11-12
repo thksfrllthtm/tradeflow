@@ -8,6 +8,7 @@ import { estimateName, estimateSubtitle, estimateTitle, hasOwnName } from '@/sha
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuDate, todayIso } from '@/shared/lib/dates'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
+import { Button } from '@/shared/components/Button/Button'
 import { navigate, paths } from '@/shared/router/router'
 import { EstimatesSidebar } from './components/EstimatesSidebar/EstimatesSidebar'
 import './GoodsEstimatesPage.css'
@@ -119,7 +120,7 @@ export function GoodsEstimatesPage({ user, estimateId, onLogout }: Props) {
 
   return <main className="app-shell goods-estimates-app">
     <AppHeader user={user} section="estimates" onLogout={onLogout} />
-    {error && <p className="banner error" role="alert">{error}<button type="button" onClick={() => setError('')}>×</button></p>}
+    {error && <p className="banner error" role="alert">{error}<button type="button" onClick={() => setError('')} aria-label="Закрыть сообщение">×</button></p>}
     <div className="estimates-workspace">
       <EstimatesSidebar title="Сметы товаров" estimates={estimates} selectedId={selected?.id ?? null} docked={!selected && !loading && estimates.length === 0} loading={loading} nameOf={estimateName} hrefOf={paths.goods} onCreate={() => void create()} onRemove={(estimate) => void remove(estimate)} />
       <section className="estimates-content">
@@ -133,7 +134,7 @@ export function GoodsEstimatesPage({ user, estimateId, onLogout }: Props) {
             {/* Дата уже в названии — под ним не повторяется. */}
             <span className="estimate-bar-sub">{estimateName(selected).includes(formatRuDate(selected.assessmentDate)) ? '' : <><time dateTime={selected.assessmentDate.slice(0, 10)}>{formatRuDate(selected.assessmentDate)}</time> · </>}{selected.client.trim() ? estimateSubtitle(selected) : 'Клиент не указан'} ·</span>
             {employeeEstimate && <span className="badge warn estimate-owner" title="Изменения и расчёт сохраняются в смете сотрудника">Смета сотрудника: {foreign?.ownerName || 'сотрудник'} · <Link href={paths.employees}>к сотрудникам</Link></span>}
-            <details className="estimate-bar-editor"><summary>{selected.client ? 'Изменить' : 'Указать'}</summary><div className="estimate-bar-fields"><label>Название<input value={meta.name} onChange={(event) => setMeta((current) => ({ ...current, name: event.target.value }))} maxLength={200} placeholder="По клиенту или номеру" /></label><label>Клиент<input value={meta.client} onChange={(event) => setMeta((current) => ({ ...current, client: event.target.value }))} maxLength={200} placeholder="Необязательно" /></label><label>Дата<input type="date" value={meta.assessmentDate} onChange={(event) => setMeta((current) => ({ ...current, assessmentDate: event.target.value }))} /></label><button type="button" className="secondary" onClick={(event) => { const details = event.currentTarget.closest('details'); void saveMeta().then((saved) => { if (saved) details?.removeAttribute('open') }) }} disabled={savingMeta}>{savingMeta ? 'Сохраняем…' : 'Сохранить'}</button></div></details>
+            <details className="estimate-bar-editor"><summary>{selected.client ? 'Изменить' : 'Указать'}</summary><div className="estimate-bar-fields"><label>Название<input value={meta.name} onChange={(event) => setMeta((current) => ({ ...current, name: event.target.value }))} maxLength={200} placeholder="По клиенту или номеру" /></label><label>Клиент<input value={meta.client} onChange={(event) => setMeta((current) => ({ ...current, client: event.target.value }))} maxLength={200} placeholder="Необязательно" /></label><label>Дата<input type="date" value={meta.assessmentDate} onChange={(event) => setMeta((current) => ({ ...current, assessmentDate: event.target.value }))} /></label><Button variant="secondary" onClick={(event) => { const details = event.currentTarget.closest('details'); void saveMeta().then((saved) => { if (saved) details?.removeAttribute('open') }) }} loading={savingMeta} loadingText="Сохраняем…">Сохранить</Button></div></details>
           </div>}
         /> : !loading && fresh && <div className="estimates-empty">
           {/* Как карточки этапов сметы: заголовок, три шага (как в шапке сметы) и зелёная кнопка. */}
@@ -146,7 +147,7 @@ export function GoodsEstimatesPage({ user, estimateId, onLogout }: Props) {
               <li><b>2</b><span>Проверка строк<small>коды, количество, вес</small></span></li>
               <li><b>3</b><span>Результат<small>пошлина, НДС, к оплате</small></span></li>
             </ol>
-            <button type="button" className="es-empty-create" onClick={() => void create()}>+ Создать смету</button>
+            <button type="button" className="lg es-empty-create" onClick={() => void create()}>+ Создать смету</button>
           </div>
         </div>}
       </section>

@@ -1,5 +1,6 @@
 import { ChangeEvent, ReactNode, useEffect, useState } from 'react'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
+import { Button, FileButton } from '@/shared/components/Button/Button'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { request } from '@/shared/api/client'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -72,11 +73,8 @@ function Row({ title, updatedAt, meta, source, sourceTitle, action, children }: 
   </li>
 }
 
-function FileButton({ busy, label, accept, title, onChange }: { busy: string; label: string; accept: string; title: string; onChange: (event: ChangeEvent<HTMLInputElement>) => void }) {
-  return <label className={busy ? 'kz-file disabled' : 'kz-file'} title={title}>
-    {busy || label}
-    <input type="file" accept={accept} onChange={onChange} disabled={busy !== ''} />
-  </label>
+function UploadButton({ busy, label, accept, title, onChange }: { busy: string; label: string; accept: string; title: string; onChange: (event: ChangeEvent<HTMLInputElement>) => void }) {
+  return <FileButton className="kz-file" accept={accept} onChange={onChange} busy={busy !== ''} title={title}>{busy || label}</FileButton>
 }
 
 // Строка изменения: у изменённого кода — что было и что стало (только то, что поменялось).
@@ -331,7 +329,7 @@ export function DataUpdatesPage({ user, onLogout }: { user: User; onLogout: () =
       <ul className="du-list">
         <Row title="Номенклатура ТН ВЭД ЕАЭС" updatedAt={nomenclature?.importedAt}source={links.nomenclature} sourceTitle="Excel номенклатуры на tws.by"
           meta={<>{updated(nomenclature?.importedAt, nomenclature?.importedByName, nomenclature && codes(nomenclature.codeCount))}{toggle('nomenclature')}</>}
-          action={<FileButton busy={nomBusy} label="Загрузить .xlsx" accept=".xlsx" title="Excel с tws.by: заменяет номенклатуру целиком, покажет изменённые коды" onChange={(event) => void uploadNomenclature(event)} />}>
+          action={<UploadButton busy={nomBusy} label="Загрузить .xlsx" accept=".xlsx" title="Excel с tws.by: заменяет номенклатуру целиком, покажет изменённые коды" onChange={(event) => void uploadNomenclature(event)} />}>
           {nomResult && <NomenclatureResult result={nomResult} />}
           {fail(nomError)}
           {nomRowErrors.length > 0 && <ul className="dir-transfer-errors">{nomRowErrors.map((item) => <li key={`${item.row}-${item.message}`}><b>Строка {item.row}</b> {item.message}</li>)}</ul>}
@@ -346,7 +344,7 @@ export function DataUpdatesPage({ user, onLogout }: { user: User; onLogout: () =
 
         <Row title="Антидемпинговые меры ЕАЭС" updatedAt={antiDumping?.source === 'seed' ? undefined : antiDumping?.importedAt}source={antiDumping?.registryUrl || links.antiDumping} sourceTitle="Реестр мер ЕЭК"
           meta={<>{antiDumping?.source === 'seed' ? 'С сайта ЕЭК ещё не обновлялось' : updated(antiDumping?.importedAt, antiDumping?.importedByName, antiDumping && `мер: ${antiDumping.measureCount}`)}{toggle('antidumping')}</>}
-          action={<button type="button" className="secondary" onClick={() => void refreshAntiDumping()} disabled={adBusy}>{adBusy ? 'Обновляем…' : 'Обновить с сайта ЕЭК'}</button>}>
+          action={<Button variant="secondary" onClick={() => void refreshAntiDumping()} loading={adBusy} loadingText="Обновляем…">Обновить с сайта ЕЭК</Button>}>
           {adResult && <AntiDumpingResult result={adResult} />}
           {fail(adError)}
         </Row>
@@ -362,7 +360,7 @@ export function DataUpdatesPage({ user, onLogout }: { user: User; onLogout: () =
 
         <Row title="ТРОИС — реестр интеллектуальной собственности" updatedAt={trademarks?.importedAt || undefined}source={links.kgd} sourceTitle="Сайт КГД: файл реестра"
           meta={<>{updated(trademarks?.importedAt || undefined, trademarks?.importedByName, trademarks && trademarks.total > 0 && `записей: ${formatDisplayNumber(trademarks.total)}`)}{toggle('trademarks')}</>}
-          action={<FileButton busy={tmBusy} label="Загрузить файл" accept=".xls,.xlsx" title="Файл КГД как есть (.xls), без пересохранения — так логотипы сохраняются в исходном качестве. Заменяет реестр целиком" onChange={(event) => void uploadTrademarks(event)} />}>
+          action={<UploadButton busy={tmBusy} label="Загрузить файл" accept=".xls,.xlsx" title="Файл КГД как есть (.xls), без пересохранения — так логотипы сохраняются в исходном качестве. Заменяет реестр целиком" onChange={(event) => void uploadTrademarks(event)} />}>
           {tmResult && <>{ok(trademarksText(tmResult))}<DataChangesResult changes={tmResult.changes} byCode={false} /></>}
           {fail(tmError)}
         </Row>

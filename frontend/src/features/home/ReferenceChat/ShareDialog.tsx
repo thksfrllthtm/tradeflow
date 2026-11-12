@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { ShareUser, agentApi } from '@/features/goods/agent/agentApi'
+import { Button, IconButton } from '@/shared/components/Button/Button'
 import { Modal } from '@/shared/components/Modal/Modal'
 import { errorMessage } from '@/shared/lib/errorMessage'
 
@@ -62,9 +63,9 @@ export function ShareDialog({ sessionId, onClose }: { sessionId: number; onClose
   const footer = <>
     <span role="status">{done}</span>
     <button type="button" className="secondary" onClick={close} disabled={busy}>Готово</button>
-    <button type="submit" form="rc-share-form" disabled={busy || selected.length === 0}>
+    <Button type="submit" form="rc-share-form" loading={busy} disabled={selected.length === 0}>
       {selected.length > 1 ? `Открыть доступ (${selected.length})` : 'Открыть доступ'}
-    </button>
+    </Button>
   </>
 
   return <Modal title="Поделиться с сотрудником" onClose={close} footer={footer} width={440} className="rc-share">
@@ -74,7 +75,7 @@ export function ShareDialog({ sessionId, onClose }: { sessionId: number; onClose
       {shares.length > 0 && <div className="rc-share-current">
         <b>Доступ открыт</b>
         <ul>{shares.map((user) => <li key={user.id}>{user.name}
-          <button type="button" onClick={() => void revoke(user)} disabled={busy} title={`Закрыть доступ: ${user.name}`} aria-label={`Закрыть доступ: ${user.name}`}>×</button>
+          <IconButton size="xs" tone="ghost" className="danger" onClick={() => void revoke(user)} disabled={busy} title={`Закрыть доступ: ${user.name}`} label={`Закрыть доступ: ${user.name}`}>×</IconButton>
         </li>)}</ul>
       </div>}
 

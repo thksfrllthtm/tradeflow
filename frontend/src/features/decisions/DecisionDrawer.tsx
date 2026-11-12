@@ -1,5 +1,6 @@
 import { ReactNode, useEffect, useState } from 'react'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { Button } from '@/shared/components/Button/Button'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
 import { formatRuDate } from '@/shared/lib/dates'
 import { decisionSourceLabels, decisionsApi } from './decisionsApi'
@@ -31,7 +32,9 @@ export function DecisionDrawer({ id, admin, onClose, onChanged }: Props) {
   const [price, setPrice] = useState('')
   const [reason, setReason] = useState('')
   const [note, setNote] = useState('')
-  const [busy, setBusy] = useState(false)
+  // Какое действие идёт: на его кнопке — спиннер, остальные недоступны.
+  const [pending, setPending] = useState<'remove' | 'reject' | 'update' | 'verify' | null>(null)
+  const busy = pending !== null
   const [error, setError] = useState('')
   // Фото открываются здесь же: data:-адрес Chrome не даёт открыть в новой вкладке.
   const [photoIndex, setPhotoIndex] = useState<number | null>(null)
@@ -62,8 +65,8 @@ export function DecisionDrawer({ id, admin, onClose, onChanged }: Props) {
   const priceValid = /^\s*(\d+([.,]\d+)?)?\s*$/.test(price)
   const canSave = codeValid && priceValid
 
-  async function run(action: () => Promise<CodeDecision | void>, closeAfter = false) {
-    setBusy(true); setError('')
+  async function run(kind: NonNullable<typeof pending>, action: () => Promise<CodeDecision | void>, closeAfter = false) {
+    setPending(kind); setError('')
     try {
       const result = await action()
       if (result) {
@@ -74,7 +77,7 @@ export function DecisionDrawer({ id, admin, onClose, onChanged }: Props) {
     } catch (reason) {
       setError(errorMessage(reason))
     } finally {
-      setBusy(false)
+      setPending(null)
     }
   }
 
@@ -94,10 +97,10 @@ export function DecisionDrawer({ id, admin, onClose, onChanged }: Props) {
       : <span className="dc-head-meta">Загрузка…</span>}
   </>
   const footer = admin && decision ? <>
-    <button type="button" className="danger dc-delete" onClick={() => { if (window.confirm('Удалить запись из базы решений?')) void run(() => decisionsApi.remove(decision.id), true) }} disabled={busy}>Удалить</button>
-    {decision.status !== 'rejected' && <button type="button" className="secondary" onClick={() => void run(() => decisionsApi.reject(decision.id, note))} disabled={busy}>Отклонить</button>}
-    {decision.status !== 'verified' && <button type="button" className="secondary" onClick={() => void run(() => decisionsApi.update(decision.id, edit()))} disabled={busy || !canSave}>Сохранить без проверки</button>}
-    <button type="button" onClick={() => void run(() => decisionsApi.verify(decision.id, edit()))} disabled={busy || !canSave}>{decision.status === 'verified' ? 'Сохранить' : 'Отметить «Проверено»'}</button>
+    <Button variant="danger" className="dc-delete" onClick={() => { if (window.confirm('Удалить запись из базы решений?')) void run('remove', () => decisionsApi.remove(decision.id), true) }} disabled={busy} loading={pending === 'remove'}>Удалить</Button>
+    {decision.status !== 'rejected' && <Button variant="secondary" onClick={() => void run('reject', () => decisionsApi.reject(decision.id, note))} disabled={busy} loading={pending === 'reject'}>Отклонить</Button>}
+    {decision.status !== 'verified' && <Button variant="secondary" onClick={() => void run('update', () => decisionsApi.update(decision.id, edit()))} disabled={busy || !canSave} loading={pending === 'update'}>Сохранить без проверки</Button>}
+    <Button onClick={() => void run('verify', () => decisionsApi.verify(decision.id, edit()))} disabled={busy || !canSave} loading={pending === 'verify'}>{decision.status === 'verified' ? 'Сохранить' : 'Отметить «Проверено»'}</Button>
   </> : undefined
 
   // Пока открыто фото, Esc закрывает только его (у просмотра фото свой обработчик Esc).

@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from 'react'
+import { ChangeEvent, useMemo, useRef, useState } from 'react'
+import { FileButton } from '@/shared/components/Button/Button'
 import { goodsApi } from '@/shared/api/goodsApi'
 import { DropZone } from '@/shared/components/DropZone/DropZone'
 import { saveBlob } from '@/shared/api/download'
@@ -169,8 +170,8 @@ export function MatchTab({ types, ai }: Props) {
   const visible = filter === 'all' ? groups : groups.filter((group) => group.resolution?.status === filter)
   const rowsIncluded = parsed?.rows.filter((row) => row.included).length ?? 0
   const photoCount = parsed ? new Set(parsed.images.map((image) => image.sourceRow)).size : 0
-  const fileInput = <input type="file" accept=".xlsx" disabled={loading || running}
-    onChange={(event) => { const selected = event.target.files?.[0]; event.target.value = ''; if (selected) upload(selected) }} />
+  const pickFile = (event: ChangeEvent<HTMLInputElement>) => { const selected = event.target.files?.[0]; event.target.value = ''; if (selected) upload(selected) }
+  const fileInput = <input type="file" accept=".xlsx" disabled={loading || running} onChange={pickFile} />
 
   return <div className="cer-match">
     {error && <p className="banner error" role="alert">{error}<button type="button" onClick={() => setError('')}>×</button></p>}
@@ -193,7 +194,7 @@ export function MatchTab({ types, ai }: Props) {
                 onChange={(event) => setMapping({ ...mapping, photo: event.target.checked ? PHOTO_FROM_IMAGES : '' })} />Фото ({photoCount})
             </label>}
             {groups.length > 0 && <button type="button" className="secondary" onClick={() => setSetupOpen(!setupOpen)} aria-expanded={setupOpen}>{setupOpen ? 'Скрыть строки' : 'Строки файла'}</button>}
-            <label className="secondary cer-file-button">{loading ? 'Читаем…' : 'Заменить файл'}{fileInput}</label>
+            <FileButton accept=".xlsx" onChange={pickFile} busy={loading} disabled={running}>{loading ? 'Читаем…' : 'Заменить файл'}</FileButton>
             {running
               ? <button type="button" className="secondary" onClick={stop}>Остановить</button>
               : <button type="button" onClick={() => void run()} disabled={loading || rowsIncluded === 0 || (!mapping.mark && !mapping.chineseName)}>{groups.length ? 'Подобрать заново' : 'Подобрать'} <span aria-hidden="true">→</span></button>}

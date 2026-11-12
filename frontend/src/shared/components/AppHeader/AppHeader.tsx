@@ -98,7 +98,7 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
       })}
     </nav>
     {rates && rates.length > 0 && <RatesConverter rates={rates} />}
-    <button type="button" className="app-header-hints" onClick={() => setHintsOpen(true)} aria-haspopup="dialog" title="Подсказки для сотрудников">{bookIcon}Справочник</button>
+    <button type="button" className="secondary app-header-hints" onClick={() => setHintsOpen(true)} aria-haspopup="dialog" title="Подсказки для сотрудников">{bookIcon}Справочник</button>
     {hintsOpen && <HintsPanel canEdit={isAdmin(user)} onClose={() => setHintsOpen(false)} />}
     <details className="app-menu app-header-user">
       <summary className="app-header-avatar" title={user.name || user.email} aria-label={`Профиль: ${user.name || user.email}`}>{initials(user)}</summary>

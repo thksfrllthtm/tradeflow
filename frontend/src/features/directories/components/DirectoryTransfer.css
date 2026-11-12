@@ -13,11 +13,6 @@
 .dir-transfer-close { flex: 0 0 auto; font-size: var(--fs-lg); line-height: 1; }
 .dir-transfer-check { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
 .dir-transfer-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--tf-green); }
-/* Выбор файла — <label> с видом главной кнопки (стиль button на label не действует). */
-.dir-transfer-file { position: relative; display: inline-flex; align-items: center; height: 32px; margin: 0; padding: 0 12px; border-radius: var(--tf-radius); background: var(--tf-green); color: var(--tf-on-green); font-size: var(--fs-md); font-weight: 600; cursor: pointer; }
-.dir-transfer-file:hover { background: var(--tf-green-hover); }
-.dir-transfer-file.busy { opacity: .7; cursor: progress; }
-.dir-transfer-file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .dir-transfer-ok { margin: 0; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-green-soft); color: var(--tf-green); font-size: var(--fs-sm); }
 .dir-transfer-error { margin: 0; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-error-bg); color: var(--tf-error); font-size: var(--fs-sm); font-weight: 600; }
 .dir-transfer-errors { display: grid; gap: 4px; max-height: 220px; margin: 0; padding: 0; overflow: auto; list-style: none; font-size: var(--fs-xs); color: var(--tf-text-2); }

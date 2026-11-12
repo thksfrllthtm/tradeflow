@@ -48,8 +48,8 @@
 .rv-params-item b { color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .rv-params-item.empty b { color: var(--tf-muted); font-weight: 400; }
 .rv-params-item.warn b { color: var(--tf-error); }
-.rv-step .rv-params-edit { display: inline-flex; align-items: center; gap: 6px; height: 30px; margin: 0 0 0 8px; padding: 0 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-green); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
-.rv-step .rv-params-edit:hover:not(:disabled), .rv-step .rv-params-edit.open { border-color: var(--tf-green); background: var(--tf-green-soft); }
+/* «Изменить» — .secondary.sm; здесь раскладка и вид открытого списка (как наведение у .secondary). */
+.rv-params-edit { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 0 8px; }
 .rv-params-edit svg { transition: transform .15s; }
 .rv-params-edit.open svg { transform: rotate(180deg); }
 /* z-index выше панели «Подбор кода» (55): список раскрывается над ней. Строка — название слева, значение
@@ -108,7 +108,7 @@
 .rv-step .rv-pchip.neutral { border-color: var(--tf-border); background: var(--tf-chip); color: var(--tf-text-2); }
 .rv-step .rv-pchip:hover:not(:disabled) { filter: brightness(.97); }
 .rv-step .rv-pchip.active { box-shadow: inset 0 0 0 1.5px currentColor; }
-.rv-next { display: inline-flex; align-items: center; gap: 6px; }
+.rv-next { display: inline-flex; align-items: center; gap: 6px; min-height: var(--h-sm); }
 .rv-next kbd { padding: 0 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); background: var(--tf-chip); color: var(--tf-muted); font: inherit; font-size: var(--fs-xs); line-height: 14px; }
 .rv-check-source { max-width: 340px; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
 .rv-check-source.past { padding: 2px 8px; border-radius: var(--tf-radius); background: var(--tf-info-bg); color: var(--tf-info); font-weight: 500; }
@@ -156,11 +156,12 @@
 .rv-step .rv-calcbar { flex-wrap: wrap; padding: 4px 8px 4px 12px; }
 .rv-calcbar .rv-save-state { max-width: 220px; }
 .rv-pline { display: flex; flex: 1 1 360px; align-items: center; gap: 4px; min-width: 0; }
-.rv-pline .rv-params-summary { display: block; flex: 0 1 auto; min-width: 0; min-height: 0; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rv-pline .rv-params-item { display: inline; padding: 0; border: 0; }
-.rv-pline .rv-params-item + .rv-params-item::before { content: "·"; margin: 0 8px; color: var(--tf-faint); }
+/* Не помещается в строку — переносится между пунктами, без многоточия. */
+.rv-pline .rv-params-summary { display: block; flex: 0 1 auto; min-width: 0; min-height: 0; padding: 0; }
+.rv-pline .rv-params-item { display: inline-block; padding: 0; border: 0; white-space: nowrap; }
+.rv-pline .rv-params-item:not(:last-child)::after { content: "·"; margin: 0 6px; color: var(--tf-faint); }
 .rv-pline .rv-params-item.warn b { padding: 0 4px; border-radius: var(--tf-radius-sm); background: var(--tf-error-bg); }
-.rv-step .rv-pline .rv-params-edit { flex: none; height: 28px; margin: 0; padding: 0 8px; border-color: transparent; background: transparent; }
+.rv-pline .rv-params-edit { flex: none; margin: 0; }
 
 /* Ряд над листом: вкладки, пилюли проблем, «↓ F8» … справа подбор ИИ, поиск, «⋯». Карточка уже 1300px
    (открыта панель подбора, ноутбук) — пилюли уходят отдельной ровной строкой под ряд, не обрезаются. */

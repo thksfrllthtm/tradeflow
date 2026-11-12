@@ -42,7 +42,7 @@
 .dir-search input::placeholder { color: var(--tf-muted); }
 .dir-search input:focus { outline: 2px solid var(--tf-focus-ring); border-color: var(--tf-green); box-shadow: none; }
 .dir-seg { display: flex; flex: 0 0 auto; gap: 2px; padding: 2px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-chip); }
-.dir-seg button { height: 26px; padding: 0 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 500; white-space: nowrap; }
+.dir-seg button { height: 30px; padding: 0 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 500; white-space: nowrap; }
 .dir-seg button:hover:not(:disabled) { background: rgba(255, 255, 255, .6); color: var(--tf-text); }
 .dir-seg button.active, .dir-seg button.active:hover:not(:disabled) { background: var(--tf-card); color: var(--tf-text); font-weight: 600; box-shadow: var(--tf-shadow-1); }
 /* Счётчик в сегменте: на сером фоне неактивного сегмента — белая плашка (как у вкладок керамики). */

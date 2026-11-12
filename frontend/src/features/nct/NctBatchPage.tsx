@@ -1,5 +1,6 @@
 import { FocusEvent, KeyboardEvent, MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
+import { Button } from '@/shared/components/Button/Button'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { AlertIcon, CheckIcon, ChevronLeftIcon, DownloadIcon, ExternalIcon, SearchIcon, TrashIcon } from '@/shared/components/icons'
 import { downloadFile } from '@/shared/api/download'
@@ -27,9 +28,11 @@ const requestsWord = (count: number) => plural(count, 'заявку', 'заяв�
 
 type RowActions = {
   busy: boolean
+  // Какое действие идёт (ключ из run) — спиннер на его кнопке.
+  running: string
   save: (row: NctRow, patch: Partial<NctFields>, confirmed?: boolean) => Promise<boolean>
   confirm: (row: NctRow) => void
-  act: (question: string, action: () => Promise<void>) => void
+  act: (question: string, action: () => Promise<void>, key?: string) => void
 }
 
 // Партия: строки инвойса — заявки в НКТ, все поля заявки прямо в таблице (правка в ячейке сохраняется сама).
@@ -40,7 +43,9 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
   const [filter, setFilter] = useState<RowFilter>('all')
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<Set<number>>(new Set())
-  const [busy, setBusy] = useState(false)
+  // Идущее действие: ключ — чья кнопка показывает спиннер; пока оно идёт, остальные действия недоступны.
+  const [running, setRunning] = useState('')
+  const busy = running !== ''
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   // Единицы компании из настроек — выбор в колонке «Единица»; коды — из справочника (для меню заголовка).
@@ -86,15 +91,15 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
   const toSend = picked.length > 0 ? picked.filter(sendable) : ready
   const configured = moduleStatus?.configured ?? false
 
-  async function run(action: () => Promise<string | void>) {
-    setBusy(true); setError(''); setNotice('')
+  async function run(action: () => Promise<string | void>, key = 'other') {
+    setRunning(key); setError(''); setNotice('')
     try {
       const message = await action()
       if (message) setNotice(message)
     } catch (reason) {
       setError(errorMessage(reason))
     } finally {
-      setBusy(false)
+      setRunning('')
     }
   }
 
@@ -106,14 +111,14 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
     setSelected(new Set())
     await load()
     return `Отправляется ${ids.length} ${requestsWord(ids.length)}. Статусы обновятся здесь сами.`
-  })
+  }, 'send')
 
-  const confirm = (ids: number[]) => run(async () => {
+  const confirm = (ids: number[], key?: string) => run(async () => {
     const count = await nctApi.confirmRows(ids)
     setSelected(new Set())
     await load()
     return `ОКТРУ подтверждён в ${count} ${plural(count, 'строке', 'строках', 'строках')} (и в таких же строках инвойса).`
-  })
+  }, key)
 
   const exportFile = (format: 'result' | 'import') => run(async () => {
     await downloadFile(nctApi.exportPath(batchId, format), format === 'import' ? 'Import.xlsx' : 'НКТ.xlsx')
@@ -144,6 +149,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
   // Правка ячейки: без общего «занято», чтобы фокус и ввод в соседних ячейках не прерывались.
   const actions: RowActions = {
     busy,
+    running,
     save: async (row, patch, confirmed = row.oktruConfirmed) => {
       setError(''); setNotice('')
       try {
@@ -156,12 +162,12 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
       }
     },
     confirm: (row) => void confirm([row.id]),
-    act: (question, action) => void run(async () => {
+    act: (question, action, key) => void run(async () => {
       if (question && !window.confirm(question)) return
       await action()
       sentAt.current = Date.now()
       await load()
-    }),
+    }, key),
   }
 
   function toggle(event: MouseEvent, id: number) {
@@ -177,7 +183,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
     <AppHeader user={user} section="nct" onLogout={onLogout} />
     <section className="directory-page nct-page">
       <PageHead title={batch?.name ?? 'Партия'}
-        back={<Link className="nct-crumb" href={paths.nct()}><ChevronLeftIcon />Назад к партиям</Link>}
+        back={<Link className="secondary sm nct-crumb" href={paths.nct()}><ChevronLeftIcon />Назад к партиям</Link>}
         subtitle={batch ? <>{rows.length} {rowsWord(rows.length)} инвойса · загружен <time dateTime={batch.createdAt}>{formatRuDate(batch.createdAt.slice(0, 10))}</time> · одна строка — одна заявка</> : 'Загрузка…'}
         actions={<>
           {/* Удаление — тихая кнопка-корзина, отдельно от основных действий; два файла — одним меню «Скачать». */}
@@ -187,10 +193,10 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
             { key: 'import', label: 'Для портала НКТ', detail: 'Excel по шаблону НКТ (лист Import) — загрузить заявки вручную', onClick: () => void exportFile('import') },
             { key: 'result', label: 'Отчёт с NTIN', detail: 'Excel: строка инвойса, статус заявки, NTIN и ссылка на карточку', onClick: () => void exportFile('result') },
           ]} />
-          <button type="button" onClick={() => void send(toSend.map((row) => row.id))} disabled={busy || toSend.length === 0 || !configured}
+          <Button onClick={() => void send(toSend.map((row) => row.id))} disabled={busy || toSend.length === 0 || !configured} loading={running === 'send'}
             title={!configured ? 'Отправка выключена: на сервере не задан ключ API НКТ' : toSend.length === 0 ? 'Нет строк с подтверждённым ОКТРУ' : undefined}>
             {picked.length > 0 ? `Отправить выбранные в НКТ · ${toSend.length}` : `Отправить в НКТ · ${toSend.length}`}
-          </button>
+          </Button>
         </>} />
 
       {/* Постоянные предупреждения — компактными плашками в одну строку; итог действия — всплывает внизу и гаснет. */}
@@ -218,9 +224,10 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
           </div>
           {picked.length > 0 && <div className="nct-selection" role="group" aria-label="Выбранные строки">
             <span>Выбрано <b>{picked.length}</b></span>
-            {toConfirm.length > 0 && <button type="button" className="secondary sm" onClick={() => void confirm(toConfirm.map((row) => row.id))} disabled={busy}>
-              <CheckIcon />Подтвердить ОКТРУ · {toConfirm.length}
-            </button>}
+            {toConfirm.length > 0 && <Button variant="secondary" size="sm" icon={<CheckIcon />} onClick={() => void confirm(toConfirm.map((row) => row.id), 'confirm')}
+              disabled={busy} loading={running === 'confirm'}>
+              Подтвердить ОКТРУ · {toConfirm.length}
+            </Button>}
             <button type="button" className="button-link" onClick={() => setSelected(new Set())}>Снять выбор</button>
           </div>}
         </div>
@@ -362,12 +369,12 @@ function BatchRow({ row, same, selected, history, units, actions, onToggle }: {
       <td className="nct-alt-col">{field('name_kk')}</td>
       <td className="nct-alt-col">{field('short_name_ru')}</td>
     </tr>
-    <NctResponse row={row} busy={busy} act={act} />
+    <NctResponse row={row} busy={busy} running={actions.running} act={act} />
   </>
 }
 
 // Ответ НКТ (ошибка, замечания, похожие карточки) — строкой под строкой таблицы, только если он есть.
-function NctResponse({ row, busy, act }: { row: NctRow; busy: boolean; act: RowActions['act'] }) {
+function NctResponse({ row, busy, running, act }: { row: NctRow; busy: boolean; running: string; act: RowActions['act'] }) {
   const detail = row.statusDetail
   const duplicates = row.duplicates.length > 0 && row.status === 'underRevision'
   if (!row.error && !detail.comment && !(detail.reason && !row.duplicates.length) && !detail.photoModeration && !detail.revisionDetails?.length && !duplicates) return null
@@ -385,11 +392,11 @@ function NctResponse({ row, busy, act }: { row: NctRow; busy: boolean; act: RowA
           <ul className="nct-dups">{[...row.duplicates].sort((a, b) => b.similarity - a.similarity).map((item) => <li key={item.ntin || item.orderNumber}>
             <span className="nct-dup-score">{item.similarity.toFixed(0)}%</span>
             <span className="nct-dup-name"><b>{item.name}</b><small>{item.brand ? `${item.brand} · ` : ''}NTIN <code>{item.ntin}</code></small></span>
-            <button type="button" className="secondary sm" disabled={busy || !item.ntin}
-              onClick={() => act(`Использовать существующую карточку ${item.ntin}? Новая карточка не будет создана.`, () => nctApi.decide(row.id, 'USE_EXISTING', item.ntin))}>Использовать</button>
+            <Button variant="secondary" size="sm" disabled={busy || !item.ntin} loading={running === `use-${row.id}-${item.ntin}`}
+              onClick={() => act(`Использовать существующую карточку ${item.ntin}? Новая карточка не будет создана.`, () => nctApi.decide(row.id, 'USE_EXISTING', item.ntin), `use-${row.id}-${item.ntin}`)}>Использовать</Button>
           </li>)}</ul>
-          <div><button type="button" className="secondary sm" disabled={busy}
-            onClick={() => act('Продолжить модерацию с новой карточкой?', () => nctApi.decide(row.id, 'CONTINUE'))}>Продолжить с новой карточкой</button></div>
+          <div><Button variant="secondary" size="sm" disabled={busy} loading={running === `continue-${row.id}`}
+            onClick={() => act('Продолжить модерацию с новой карточкой?', () => nctApi.decide(row.id, 'CONTINUE'), `continue-${row.id}`)}>Продолжить с новой карточкой</Button></div>
         </>}
       </div>
     </td>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Button } from '@/shared/components/Button/Button'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { TaggedText } from './TaggedText'
@@ -10,27 +11,29 @@ const formatTime = (value: string) => new Intl.DateTimeFormat('ru-RU', { dateSty
 export function HistoryDrawer({ segment, onClose, onRestore }: { segment: Segment; onClose: () => void; onRestore: (text: string) => Promise<void> }) {
   const [versions, setVersions] = useState<SegmentVersion[] | null>(null)
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  // Какую версию возвращаем — спиннер на её кнопке, остальные недоступны.
+  const [restoring, setRestoring] = useState<string | null>(null)
+  const busy = restoring !== null
 
   useEffect(() => {
     translatorApi.history(segment.id).then(setVersions).catch((reason) => setError(errorMessage(reason)))
   }, [segment.id])
 
   async function restore(text: string) {
-    setBusy(true)
+    setRestoring(text)
     try {
       await onRestore(text)
       onClose()
     } catch (reason) {
       setError(errorMessage(reason))
-      setBusy(false)
+      setRestoring(null)
     }
   }
 
   const current = segment.targetText || segment.mtText
   const restoreButton = (text: string) => text === current
     ? <small className="tr-history-current">Текущая</small>
-    : <button type="button" className="secondary sm" onClick={() => void restore(text)} disabled={busy}>Вернуть</button>
+    : <Button variant="secondary" size="sm" onClick={() => void restore(text)} disabled={busy} loading={restoring === text}>Вернуть</Button>
 
   return <Drawer title="История перевода" subtitle={<TaggedText text={segment.sourceText} tags={segment.tags} />} onClose={() => { if (!busy) onClose() }}>
     {error && <p className="dir-transfer-error" role="alert">{error}</p>}

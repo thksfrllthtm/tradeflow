@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import { Button } from '@/shared/components/Button/Button'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
 import { LinkText } from '@/shared/components/LinkText/LinkText'
 import { nameParts, formatCode } from '@/shared/tnved/codes'
@@ -65,7 +66,7 @@ function NameEditor({ suggested, applied, busy, onApply }: { suggested: string; 
     <div className="ag-actions">
       {done
         ? <span className="ag-done">✓ применено с переводом на китайский</span>
-        : <button type="button" className="secondary sm" onClick={() => onApply(value)} disabled={busy || !value}>{busy ? 'Перевожу…' : 'Применить наименование'}</button>}
+        : <Button variant="secondary" size="sm" onClick={() => onApply(value)} disabled={!value} loading={busy} loadingText="Переводим…">Применить наименование</Button>}
       {!done && <span className="ag-muted">перевод на китайский добавится при применении</span>}
     </div>
   </div>

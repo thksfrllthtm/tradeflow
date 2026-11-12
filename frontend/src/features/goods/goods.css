@@ -20,7 +20,4 @@
 
 .rv-card { display: flex; flex-direction: column; min-width: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); }
 
-/* Спиннер загрузки — один на модуль: панель подбора кода, поиск в окне выбора кода. */
-.goods-spinner { display: inline-block; box-sizing: border-box; width: 16px; height: 16px; border: 2px solid var(--tf-border); border-top-color: var(--tf-green); border-radius: 50%; animation: goods-spin .8s linear infinite; }
-@keyframes goods-spin { to { transform: rotate(360deg); } }
 

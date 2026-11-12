@@ -1,4 +1,5 @@
 import { FormEvent, useState } from 'react'
+import { Button } from '@/shared/components/Button/Button'
 import { User } from '@/shared/types/user'
 import { authApi } from './authApi'
 import { authErrorMessage } from './authErrorMessage'
@@ -34,9 +35,9 @@ export function LoginPage({ notice, onLogin, onRegister }: { notice: string; onL
       {notice && <p className="auth-notice" role="status">{notice}</p>}
       <form onSubmit={submit} className="form-stack">
         <label>Рабочий email<input type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} required /></label>
-        <label>Пароль<span className="password-field"><input type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /><button type="button" className="password-toggle" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}>{showPassword ? 'Скрыть' : 'Показать'}</button></span></label>
+        <label>Пароль<span className="password-field"><input type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /><button type="button" className="button-link password-toggle" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}>{showPassword ? 'Скрыть' : 'Показать'}</button></span></label>
         {error && <p className="error" role="alert">{error}</p>}
-        <button type="submit" disabled={loading}>{loading ? 'Входим…' : 'Войти'}</button>
+        <Button type="submit" size="lg" loading={loading} loadingText="Входим…">Войти</Button>
       </form>
       <button type="button" className="secondary auth-switch" onClick={onRegister}>Нет аккаунта? Зарегистрироваться</button>
       <AuthRates />

@@ -105,7 +105,7 @@ export function DirectoryPickerModal({ items, targetIds, mode, query, entries, c
       <label className="dir-search dp-search">
         <SearchIcon />
         <input ref={searchRef} autoFocus value={query} onChange={(event) => onQueryChange(event.target.value)} onKeyDown={onSearchKeyDown} placeholder={modeInfo.placeholder} aria-label="Поиск" aria-controls="dp-list" />
-        {loading && <span className="goods-spinner dp-spinner" aria-label="Ищем" />}
+        {loading && <span className="spinner dp-spinner" aria-label="Ищем" />}
       </label>
       <p className="dp-hint">{modeInfo.hint}</p>
     </div>

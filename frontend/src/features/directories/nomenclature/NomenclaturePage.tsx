@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from 'react'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
+import { Button, IconButton } from '@/shared/components/Button/Button'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -76,7 +77,7 @@ export function NomenclaturePage({ user, onLogout }: { user: User; onLogout: () 
       {antiDumpingOpen && <AntiDumpingPanel onLoaded={setAntiDumpingCount}
         onPickCode={(code) => { setQuery(formatMeasureCode(code)); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />}
       {riskIndicators.panel}
-      {error && <p className="dir-transfer-error nom-note" role="alert">{error}<button type="button" onClick={() => setError('')} aria-label="Закрыть">×</button></p>}
+      {error && <p className="dir-transfer-error nom-note" role="alert">{error}<IconButton size="xs" tone="ghost" className="dir-transfer-close" onClick={() => setError('')} label="Закрыть">×</IconButton></p>}
 
       {/* Как «База решений» и этапы сметы: карточка до низа окна, в ней поиск, таблица и «Показать ещё». */}
       <section className="nom-card" aria-label="Коды ТН ВЭД">
@@ -122,7 +123,7 @@ export function NomenclaturePage({ user, onLogout }: { user: User; onLogout: () 
         </table>
         {items.length < total && <div className="nom-more">
           <span>Показано {formatDisplayNumber(items.length)} из {formatDisplayNumber(total)}</span>
-          <button type="button" className="secondary" onClick={() => void loadMore()} disabled={loadingMore}>{loadingMore ? 'Загрузка…' : `Показать ещё ${Math.min(pageSize, total - items.length)}`}</button>
+          <Button variant="secondary" onClick={() => void loadMore()} loading={loadingMore} loadingText="Загружаем…">Показать ещё {Math.min(pageSize, total - items.length)}</Button>
         </div>}
       </div>
       </section>

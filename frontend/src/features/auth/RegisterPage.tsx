@@ -1,4 +1,5 @@
 import { FormEvent, useState } from 'react'
+import { Button } from '@/shared/components/Button/Button'
 import { User } from '@/shared/types/user'
 import { authApi } from './authApi'
 import { authErrorMessage } from './authErrorMessage'
@@ -35,10 +36,10 @@ export function RegisterPage({ onLogin, onLoginMode }: { onLogin: (user: User) =
       <form onSubmit={submit} className="form-stack">
         <label>Имя<input type="text" autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} maxLength={120} required /></label>
         <label>Email<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></label>
-        <label>Пароль<span className="password-field"><input type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={8} required /><button type="button" className="password-toggle" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}>{showPassword ? 'Скрыть' : 'Показать'}</button></span><small className="field-hint">Минимум 8 символов. Пробелы и длинные пароли разрешены.</small></label>
+        <label>Пароль<span className="password-field"><input type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={8} required /><button type="button" className="button-link password-toggle" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}>{showPassword ? 'Скрыть' : 'Показать'}</button></span><small className="field-hint">Минимум 8 символов. Пробелы и длинные пароли разрешены.</small></label>
         {fieldError && <p className="error" role="alert">{fieldError}</p>}
         {error && <p className="error" role="alert">{error}</p>}
-        <button type="submit" disabled={loading}>{loading ? 'Создаём…' : 'Создать аккаунт'}</button>
+        <Button type="submit" size="lg" loading={loading} loadingText="Создаём…">Создать аккаунт</Button>
       </form>
       <button type="button" className="secondary auth-switch" onClick={onLoginMode}>Уже есть аккаунт? Войти</button>
       <AuthRates />

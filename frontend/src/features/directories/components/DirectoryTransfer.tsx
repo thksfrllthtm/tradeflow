@@ -1,5 +1,6 @@
 import { ChangeEvent, useState } from 'react'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { Button, FileButton } from '@/shared/components/Button/Button'
 import { DirectoryImportResult, uploadDirectory } from '../common/directoryTransfer'
 import { downloadFile } from '@/shared/api/download'
 import './DirectoryTransfer.css'
@@ -55,9 +56,9 @@ export function useDirectoryTransfer({ apiPath, title, hint, onImported }: Props
   }
 
   const buttons = <div className="dir-transfer">
-      <button type="button" className="secondary" onClick={() => void exportFile()} disabled={busy !== null} title="Все действующие записи — в Excel">
-        {busy === 'export' ? 'Выгружаем…' : 'Выгрузить'}
-      </button>
+      <Button variant="secondary" onClick={() => void exportFile()} disabled={busy !== null} loading={busy === 'export'} loadingText="Выгружаем…" title="Все действующие записи — в Excel">
+        Выгрузить
+      </Button>
       <button type="button" className={open ? 'secondary active' : 'secondary'} onClick={() => { setOpen(!open); setMessage(''); setError(''); setRowErrors([]) }} aria-expanded={open}>Загрузить</button>
   </div>
   const panel = open && <section className="dir-transfer-panel">
@@ -70,10 +71,9 @@ export function useDirectoryTransfer({ apiPath, title, hint, onImported }: Props
       </div>
       <div className="dir-transfer-row">
         <label className="dir-transfer-check"><input type="checkbox" checked={update} onChange={(event) => setUpdate(event.target.checked)} />Обновлять записи, которые уже есть</label>
-        <label className={busy === 'import' ? 'dir-transfer-file busy' : 'dir-transfer-file'}>
+        <FileButton variant="primary" accept=".xlsx" onChange={(event) => void importFile(event)} busy={busy === 'import'} disabled={busy !== null}>
           {busy === 'import' ? 'Загружаем…' : 'Выбрать .xlsx'}
-          <input type="file" accept=".xlsx" onChange={(event) => void importFile(event)} disabled={busy !== null} />
-        </label>
+        </FileButton>
       </div>
       {message && <p className="dir-transfer-ok" role="status">{message}</p>}
       {error && <p className="dir-transfer-error" role="alert">{error}</p>}
