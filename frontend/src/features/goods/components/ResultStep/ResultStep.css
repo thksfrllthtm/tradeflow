@@ -95,7 +95,7 @@
 .goods-page .rs-table :is(td, tbody tr:hover td, tbody tr:nth-child(even) td):is(.rs-num, .rs-mark) { background: var(--xl-head); }
 .goods-page .rs-table tbody tr.selected td:is(.rs-num, .rs-mark) { background: var(--tf-green-soft); color: var(--tf-text); font-weight: 600; }
 .rs-state { display: inline-grid; vertical-align: middle; flex: 0 0 auto; place-items: center; width: 16px; height: 16px; border-radius: 50%; }
-.rs-state.bad { background: var(--tf-error); color: #fff; }
+.rs-state.bad { background: var(--tf-error); color: var(--tf-on-green); }
 .rs-state.warn { background: var(--tf-warn-dot); color: var(--tf-text); }
 .rs-state.off { background: var(--tf-chip); color: var(--tf-muted); }
 /* Товар забирает всё свободное место; длинное название — с многоточием. */
@@ -164,7 +164,7 @@
 
 /* Уже 1440px: панель строки — выезжающая справа поверх таблицы. */
 @media (max-width: 1439px) {
-  .rp { position: fixed; top: 0; right: 0; bottom: 0; z-index: var(--z-overlay); width: min(clamp(360px, 28vw, 440px), 100vw); max-height: none; border-width: 0 0 0 1px; border-radius: 0; box-shadow: -12px 0 32px rgba(23, 32, 27, .16); }
+  .rp { position: fixed; top: 0; right: 0; bottom: 0; z-index: var(--z-overlay); width: min(clamp(360px, 28vw, 440px), 100vw); max-height: none; border-width: 0 0 0 1px; border-radius: 0; box-shadow: var(--tf-shadow-pop); }
   .rs-backdrop { position: fixed; inset: 0; z-index: var(--z-overlay); display: block; background: var(--tf-overlay); }
 }
 @media (max-width: 760px) {

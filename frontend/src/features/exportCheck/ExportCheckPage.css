@@ -51,7 +51,7 @@
 .ec-verdict.ok { background: var(--tf-ok-bg); color: var(--tf-ok); }
 .ec-verdict.warn { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 .ec-verdict.error { background: var(--tf-error-bg); color: var(--tf-error); }
-.ec-verdict-icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; color: #fff; font-size: var(--fs-lg); font-weight: 600; }
+.ec-verdict-icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; color: var(--tf-on-green); font-size: var(--fs-lg); font-weight: 600; }
 .ec-verdict.ok .ec-verdict-icon { background: var(--tf-ok); }
 .ec-verdict.warn .ec-verdict-icon { background: var(--tf-warn-text); }
 .ec-verdict.error .ec-verdict-icon { background: var(--tf-error); }

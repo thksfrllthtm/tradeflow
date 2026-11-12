@@ -55,11 +55,11 @@
 .home-action-title { font-size: var(--fs-base); font-weight: 600; letter-spacing: 0; }
 .home-action-text { display: none; }
 
-.home .home-action.primary { border-color: var(--tf-green); background: var(--tf-green); color: #fff; }
+.home .home-action.primary { border-color: var(--tf-green); background: var(--tf-green); color: var(--tf-on-green); }
 .home .home-action.primary:hover:not(:disabled) { border-color: var(--tf-green-hover); background: var(--tf-green-hover); }
 .home .home-action.primary:focus-visible { outline-color: var(--tf-green); }
 .home .home-action.primary:disabled { opacity: .8; cursor: progress; }
-.home-action.primary .home-action-icon { background: rgba(255, 255, 255, .14); color: #fff; }
+.home-action.primary .home-action-icon { background: rgba(255, 255, 255, .14); color: var(--tf-on-green); }
 
 
 /* Что ждёт проверки (только у администратора) */

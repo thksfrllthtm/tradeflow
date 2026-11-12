@@ -25,7 +25,7 @@
 .nct-warnings .nct-banner { padding: 3px 10px; font-size: var(--fs-xs); }
 .nct-warnings .nct-banner svg { width: 13px; height: 13px; }
 /* Итог действия — всплывает внизу справа (как в «Переводчике») и гаснет сам. */
-.nct-toast { position: fixed; right: 20px; bottom: 20px; z-index: var(--z-toast); display: flex; align-items: center; gap: 8px; max-width: min(420px, calc(100vw - 32px)); margin: 0; padding: 8px 16px; border-radius: var(--tf-radius); background: var(--tf-green-hover); box-shadow: var(--tf-shadow-pop); color: #fff; font-size: var(--fs-sm); animation: nct-toast-in .15s ease-out; }
+.nct-toast { position: fixed; right: 20px; bottom: 20px; z-index: var(--z-toast); display: flex; align-items: center; gap: 8px; max-width: min(420px, calc(100vw - 32px)); margin: 0; padding: 8px 16px; border-radius: var(--tf-radius); background: var(--tf-green-hover); box-shadow: var(--tf-shadow-pop); color: var(--tf-on-green); font-size: var(--fs-sm); animation: nct-toast-in .15s ease-out; }
 .nct-toast svg { width: 14px; height: 14px; }
 @keyframes nct-toast-in { from { transform: translateY(6px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .nct-toast { animation: none; } }
@@ -78,14 +78,14 @@
 .nct-cell:focus { border-color: var(--tf-green); background: var(--tf-card); outline: 2px solid var(--tf-focus-ring); outline-offset: 0; }
 .nct-cell:disabled { opacity: 1; color: var(--tf-text-2); cursor: default; }
 /* Кнопка выбора ОКТРУ — как закрытый список сайта: текст в одну строку, стрелка справа. */
-.nct-picker { display: flex; align-items: center; contain: inline-size; padding-right: 26px; background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%235b635e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center; font-weight: 400; text-align: left; cursor: pointer; }
+.nct-picker { display: flex; align-items: center; contain: inline-size; padding-right: 26px; background: transparent var(--tf-chevron) no-repeat right 8px center; font-weight: 400; text-align: left; cursor: pointer; }
 .nct-picker > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nct-picker[aria-expanded="true"] { border-color: var(--tf-green); background-color: var(--tf-card); outline: 2px solid var(--tf-focus-ring); outline-offset: 0; }
 .nct-picker:disabled { background-image: none; }
 /* Список в ячейке (единица): фон — от ячейки, стрелка списка (base.css) закрывает конец текста подложкой цвета поля. */
 select.nct-cell { padding-right: 30px; background-color: inherit; cursor: pointer; }
 /* Заголовок «Единица ⌄» — меню «поставить единицу во многие строки»; выглядит как подпись колонки со стрелкой. */
-.nct-table th .nct-head-menu { display: inline-flex; align-items: center; height: 24px; margin-left: -6px; padding: 0 22px 0 6px; border: 0; border-radius: 6px; background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%235b635e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 6px center; color: var(--tf-text); font: inherit; font-weight: 600; cursor: pointer; }
+.nct-table th .nct-head-menu { display: inline-flex; align-items: center; height: 24px; margin-left: -6px; padding: 0 22px 0 6px; border: 0; border-radius: 6px; background: transparent var(--tf-chevron) no-repeat right 6px center; color: var(--tf-text); font: inherit; font-weight: 600; cursor: pointer; }
 .nct-table th .nct-head-menu:hover:not(:disabled), .nct-table th .nct-head-menu[aria-expanded="true"] { background-color: var(--tf-chip); }
 .nct-table th .nct-head-menu:disabled { background-image: none; opacity: 1; cursor: default; }
 /* Меню действий (ActionMenu): подпись сверху, пункт — название и пояснение справа (код единицы) или под ним (файлы). */
@@ -98,7 +98,7 @@ select.nct-cell { padding-right: 30px; background-color: inherit; cursor: pointe
 .nct-action-menu-wide > button small { margin: 0; font-family: inherit; font-size: var(--fs-xs); line-height: 1.4; }
 
 /* Шапка партии: «Скачать ⌄» — со значком и стрелкой; удаление — тихая корзина, краснеет при наведении. */
-.nct-menu-button { display: inline-flex; align-items: center; gap: 6px; padding-right: 30px; background: var(--tf-card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%235b635e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 11px center; }
+.nct-menu-button { display: inline-flex; align-items: center; gap: 6px; padding-right: 30px; background: var(--tf-card) var(--tf-chevron) no-repeat right 11px center; }
 .nct-menu-button svg { width: 15px; height: 15px; }
 .nct-menu-button[aria-expanded="true"] { border-color: var(--tf-muted); background-color: var(--tf-chip); }
 .nct-page .nct-delete { width: 36px; height: 36px; color: var(--tf-muted); }

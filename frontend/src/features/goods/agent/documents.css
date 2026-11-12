@@ -26,7 +26,7 @@
 .dl-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .dl-top .badge { flex: none; }
 .dl-top b { flex: 1; color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; }
-.dl-kind { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: var(--tf-radius-sm); background: var(--tf-green); color: #fff; font-size: var(--fs-xs); font-weight: 600; letter-spacing: .02em; vertical-align: 1px; }
+.dl-kind { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: var(--tf-radius-sm); background: var(--tf-green); color: var(--tf-on-green); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .02em; vertical-align: 1px; }
 /* Метка — в цвет статуса: «возможно» оранжевая, «не относится» серая (белый текст — контраст не ниже 4.5:1). */
 .dl-item.maybe .dl-kind { background: var(--tf-warn-text); }
 .dl-item.no .dl-kind { background: var(--tf-faint); }

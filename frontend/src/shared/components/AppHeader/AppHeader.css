@@ -165,7 +165,7 @@
 .cur-list li span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cur-list li small { flex: none; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .cur-list li[aria-selected="true"] { background: var(--tf-chip); }
-.cur-list li.chosen b { background: var(--tf-green); color: #fff; }
+.cur-list li.chosen b { background: var(--tf-green); color: var(--tf-on-green); }
 .cur-list li.cur-split { margin-bottom: 4px; box-shadow: 0 5px 0 -4px var(--tf-border-inner); }
 .cur-list .cur-empty { color: var(--tf-muted); cursor: default; }
 .app-header-rate-date { font-family: var(--tf-num); }

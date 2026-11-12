@@ -21,7 +21,7 @@
 .est-steps button.active, .est-steps button.active:hover:not(:disabled) { background: var(--tf-green-soft); color: var(--tf-green); }
 .est-steps button:disabled { opacity: 1; color: var(--tf-faint); }
 .est-step-num { display: grid; place-items: center; width: 20px; height: 20px; border: 1.5px solid currentColor; border-radius: 50%; font-size: var(--fs-xs); font-weight: 600; line-height: 1; }
-.est-steps button.active .est-step-num { border-color: var(--tf-green); background: var(--tf-green); color: #fff; }
+.est-steps button.active .est-step-num { border-color: var(--tf-green); background: var(--tf-green); color: var(--tf-on-green); }
 .est-steps button.done .est-step-num { border-color: var(--tf-green-border); background: var(--tf-green-soft); color: var(--tf-ok); }
 
 /* Компактные этапы (проверка, результат): «(✓) Файл — (2) Проверка строк — (3) Результат».
@@ -44,10 +44,10 @@
 .goods-disclaimer svg { flex: none; }
 
 /* Уведомление внизу после смены кода на этапе результата. */
-.code-notice { position: fixed; bottom: 24px; left: 50%; z-index: var(--z-toast); display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 32px); padding: 8px 8px 8px 16px; transform: translateX(-50%); border-radius: var(--tf-radius); background: var(--tf-text); box-shadow: var(--tf-shadow-pop); color: #fff; font-size: var(--fs-md); }
+.code-notice { position: fixed; bottom: 24px; left: 50%; z-index: var(--z-toast); display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 32px); padding: 8px 8px 8px 16px; transform: translateX(-50%); border-radius: var(--tf-radius); background: var(--tf-text); box-shadow: var(--tf-shadow-pop); color: var(--tf-on-green); font-size: var(--fs-md); }
 .code-notice.failed { border: 1px solid var(--tf-error-border); background: var(--tf-card); color: var(--tf-error); }
 .code-notice button { height: 30px; padding: 0 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: inherit; font-weight: 600; }
-.code-notice button.code-notice-undo { color: #a8dcbd; }
+.code-notice button.code-notice-undo { color: var(--tf-green-border); }
 .code-notice button:hover:not(:disabled) { background: rgba(255, 255, 255, .12); }
 .code-notice.failed button:hover:not(:disabled) { background: var(--tf-error-bg); }
 .code-notice button.code-notice-close { padding: 0 8px; font-size: var(--fs-lg); font-weight: 400; }

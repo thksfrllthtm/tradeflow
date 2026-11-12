@@ -30,7 +30,7 @@
   padding: 4px 8px;
   border-radius: 999px;
   background: var(--tf-green);
-  color: #fff;
+  color: var(--tf-on-green);
   font-size: var(--fs-xs);
 }
 .image-lightbox-close:hover:not(:disabled) { background: var(--tf-card); color: var(--tf-error); border-color: var(--tf-error); }
@@ -51,7 +51,7 @@
   display: grid;
   place-items: center;
   padding: 24px;
-  background: rgba(13, 25, 18, .72);
+  background: var(--tf-overlay-dark);
 }
 .image-lightbox-card {
   cursor: default;

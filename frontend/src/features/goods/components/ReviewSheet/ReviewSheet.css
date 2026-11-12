@@ -99,7 +99,7 @@
 .xs-host .xs-tool { --tone: var(--tf-muted); position: relative; display: inline-grid; place-items: center; width: 24px; height: 24px; margin: 0; padding: 0; border: 1px solid transparent; border-radius: var(--tf-radius-sm); background: transparent; color: var(--tone); font-weight: 400; letter-spacing: 0; cursor: pointer; }
 .xs-host .xs-tool:hover:not(:disabled) { border-color: var(--tf-border); background: var(--tf-chip); color: var(--tf-text); }
 .xs-host .xs-tool:disabled { opacity: .5; cursor: progress; }
-.xs-host .xs-tool i { position: absolute; top: -3px; right: -4px; min-width: 12px; height: 12px; padding: 0 2px; border-radius: var(--tf-radius); background: var(--tone); color: #fff; font-family: var(--tf-font); font-size: var(--fs-xs); font-style: normal; font-weight: 600; line-height: 12px; text-align: center; }
+.xs-host .xs-tool i { position: absolute; top: -3px; right: -4px; min-width: 12px; height: 12px; padding: 0 2px; border-radius: var(--tf-radius); background: var(--tone); color: var(--tf-on-green); font-family: var(--tf-font); font-size: var(--fs-xs); font-style: normal; font-weight: 600; line-height: 12px; text-align: center; }
 .xs-host .xs-tool.agent.running { --tone: var(--tf-green); }
 .xs-host .xs-tool.agent.running svg { animation: xs-pulse 1.2s infinite ease-in-out; }
 .xs-host .xs-tool.agent.waiting, .xs-host .xs-tool.agent.suggest { --tone: var(--tf-warn-text); }
@@ -116,7 +116,7 @@
 .xs-thumb { position: relative; display: inline-block; width: 26px; height: 26px; padding: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); background: var(--tf-card); cursor: zoom-in; vertical-align: middle; }
 .xs-wrap:not(.compact) .xs-thumb { width: 32px; height: 32px; }
 .xs-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.xs-thumb b { position: absolute; bottom: 0; left: 0; padding: 0 3px; border-radius: 0 3px 0 0; background: var(--tf-text); color: #fff; font-size: var(--fs-xs); line-height: 12px; }
+.xs-thumb b { position: absolute; bottom: 0; left: 0; padding: 0 3px; border-radius: 0 3px 0 0; background: var(--tf-text); color: var(--tf-on-green); font-size: var(--fs-xs); line-height: 12px; }
 .xs-photo-add { display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: 2px; padding: 0; border: 1px solid var(--tf-border); border-radius: 50%; background: var(--tf-card); color: var(--tf-green); font-size: var(--fs-xs); font-weight: 600; line-height: 1; cursor: pointer; opacity: 0; vertical-align: middle; }
 .xs-host tr:hover .xs-photo-add, .xs-photo-add:focus-visible, .xs-host td.highlight-selected .xs-photo-add { opacity: 1; }
 .xs-photo-add.empty { width: 26px; height: 26px; border: 1px dashed var(--tf-border); border-radius: var(--tf-radius-sm); color: var(--tf-muted); font-weight: 500; }

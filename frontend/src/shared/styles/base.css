@@ -17,7 +17,7 @@
 
 :root {
   font-family: var(--tf-font);
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.5;
   color: var(--tf-text);
   background: var(--tf-bg);
@@ -30,31 +30,34 @@
   --tf-num: "TF Digits", var(--tf-font); /* числа: цифры моноширинные, буквы и знаки — Golos */
 
   /* ── Шкала размеров: только эти 7 значений. Веса — 400, 500, 600. ── */
-  --fs-xs: 11px;   /* бейджи, счётчики */
-  --fs-sm: 12px;   /* подписи полей, шапки таблиц, подсказки */
-  --fs-md: 13px;   /* ячейки таблиц, коды, вторичный текст, компактные кнопки */
-  --fs-base: 14px; /* основной текст, поля, кнопки */
+  --fs-xs: 12px;   /* бейджи, счётчики */
+  --fs-sm: 13px;   /* подписи полей, шапки таблиц, подсказки */
+  --fs-md: 14px;   /* ячейки таблиц, коды, вторичный текст, компактные кнопки */
+  --fs-base: 15px; /* основной текст, поля, кнопки */
   --fs-lg: 16px;   /* заголовки панелей, окон, секций */
   --fs-xl: 20px;   /* заголовок страницы */
   --fs-2xl: 24px;  /* крупные итоговые суммы, вход */
 
   /* ── Цвета. Зелёный — главная кнопка, активный пункт, фокус. ── */
-  --tf-bg: #f6f7f5;
-  --tf-card: #fff;
-  --tf-border: #e3e6e2;        /* рамки карточек */
-  --tf-border-inner: #eef0ed;  /* линии внутри таблиц */
-  --tf-border-strong: #8a918c; /* рамки полей ввода (контраст 3:1) */
-  --tf-text: #17201b;
+  --tf-bg: #f4f3ef;
+  --tf-card: #fbfaf7;
+  --tf-border: #e4e2da;        /* рамки карточек */
+  --tf-border-inner: #e9e7e0;  /* линии внутри таблиц */
+  --tf-border-strong: #8a918c; /* рамки полей ввода (3.09:1 на --tf-card) */
+  --tf-text: #1f2622;
   --tf-text-2: #4f5752;
   --tf-muted: #5b635e;
-  --tf-faint: #626a65;         /* самый светлый допустимый текст (4.5:1) */
-  --tf-chip: #f1f3f0;
+  --tf-faint: #626a65;         /* самый светлый допустимый текст (4.76:1 на --tf-chip) */
+  --tf-chip: #efede6;
+  --tf-on-green: #fff;         /* текст и иконки на зелёном и на фото */
+  --tf-eyebrow: #2f7553;       /* надпись .eyebrow */
   --tf-green: #1e5b3c;
   --tf-green-hover: #174a30;
-  --tf-green-soft: #edf2ee;
+  --tf-green-soft: #e6f0ea;
   --tf-green-border: #b8d3c1;
   --tf-ok: #1c6b43;            /* статус «готово» */
   --tf-ok-bg: #eef7f1;
+  --tf-ok-border: #bfdccb;
   --tf-warn-text: #7a4e00;
   --tf-warn-bg: #fff3d6;
   --tf-warn-border: #f0d58a;
@@ -64,9 +67,25 @@
   --tf-error-border: #f1c9c9;
   --tf-info: #2c4f86;
   --tf-info-bg: #eef2fa;
+  --tf-info-border: #c5d3ea;
   --tf-ai: #c98a12;            /* значок ИИ, не для текста */
   --tf-focus-ring: rgba(30, 91, 60, .2);
   --tf-overlay: rgba(20, 30, 24, .35);
+  --tf-overlay-dark: rgba(12, 22, 16, .72); /* под просмотром фото */
+  /* Стрелка выпадающего списка; цвет — --tf-muted (#5b635e): в data-URI переменную не подставить. */
+  --tf-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%235b635e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+
+  --tf-disabled-opacity: .5;
+  --tf-transition: .12s ease-out;
+  --tf-caps-spacing: .04em;    /* заглавные надписи */
+
+  /* Межстрочные интервалы и высоты элементов управления. */
+  --lh-ui: 20px;               /* кнопки, поля, пункты меню */
+  --lh-text: 1.45;             /* обычный текст */
+  --lh-tight: 1.25;            /* заголовки */
+  --h-sm: 28px;
+  --h-md: 36px;
+  --h-lg: 40px;
 
   --tf-radius-sm: 4px;
   --tf-radius: 8px;
@@ -83,10 +102,10 @@
 
   /* Таблицы в стиле Excel (shared/styles/sheet.css) */
   --xl-grid: var(--tf-border-inner);
-  --xl-head: #eff2ee;
+  --xl-head: var(--tf-bg);
   --xl-head-line: var(--tf-border);
   --xl-head-ink: var(--tf-text);
-  --xl-hover: #f6f8f6;
+  --xl-hover: #f7f6f2;
 }
 
 * { box-sizing: border-box; }
@@ -129,7 +148,7 @@ body input:disabled { background: var(--tf-chip); color: var(--tf-muted); }
 select {
   appearance: none;
   padding-right: 32px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%235b635e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: var(--tf-chevron);
   background-repeat: no-repeat;
   background-position: right 10px center;
   cursor: pointer;
@@ -141,7 +160,7 @@ body select:disabled { background-color: var(--tf-chip); color: var(--tf-muted);
   /* Закрытое поле — в одну строку: длинный текст обрезается, стрелка всегда справа. */
   select { position: relative; display: flex; align-items: center; overflow: hidden; white-space: nowrap; background-image: none; }
   /* Стрелка — на подложке цвета поля: закрывает конец длинного текста. */
-  select::picker-icon { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 30px; border-radius: 0 var(--tf-radius) var(--tf-radius) 0; background-color: inherit; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%235b635e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: center; transition: transform .15s; }
+  select::picker-icon { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 30px; border-radius: 0 var(--tf-radius) var(--tf-radius) 0; background-color: inherit; background-image: var(--tf-chevron); background-repeat: no-repeat; background-position: center; transition: transform .15s; }
   select:open::picker-icon { transform: scaleY(-1); }
   body select:open { border-color: var(--tf-green); outline: 2px solid var(--tf-focus-ring); }
   ::picker(select) {
@@ -171,7 +190,7 @@ label {
 /* ── Типографика ── */
 .eyebrow {
   margin-bottom: 4px;
-  color: #2f7553;
+  color: var(--tf-eyebrow);
   font-size: var(--fs-xs);
   font-weight: 600;
   letter-spacing: .06em;
@@ -188,7 +207,7 @@ label {
 button {
   border: 1px solid transparent;
   background: var(--tf-green);
-  color: #fff;
+  color: var(--tf-on-green);
   padding: 5px 11px;
   font-size: var(--fs-md);
   font-weight: 600;

@@ -145,7 +145,7 @@
 
 /* Сообщения */
 .ag-msg { max-width: 88%; padding: 8px 12px; border-radius: var(--tf-radius-card); font-size: var(--fs-md); line-height: 1.45; white-space: pre-wrap; }
-.ag-user { align-self: flex-end; background: var(--tf-green); color: #fff; }
+.ag-user { align-self: flex-end; background: var(--tf-green); color: var(--tf-on-green); }
 .ag-question { align-self: flex-start; display: grid; gap: 4px; white-space: pre-line; border: 1px solid var(--tf-warn-border); background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 .ag-question b { font-size: var(--fs-sm); font-weight: 600; }
 .ag-typing { display: flex; align-items: center; gap: 4px; color: var(--tf-muted); font-size: var(--fs-md); }

@@ -20,6 +20,8 @@
 /* Флажок импорта и «Стр.» — серая колонка слева, закреплена при прокрутке вбок. */
 .xp-host table.jss_worksheet td[data-x="0"], .xp-host table.jss_worksheet td[data-x="1"] { position: sticky; z-index: 1; background: var(--xl-head); }
 .xp-host table.jss_worksheet td[data-x="0"] { left: 0; text-align: center; }
+/* Номера строк — серым шапки, а не #f3f3f3 библиотеки. */
+.xp-host table.jss_worksheet > tbody > tr > td.jss_row { background-color: var(--xl-head); }
 .xp-host table.jss_worksheet td[data-x="1"] { left: 32px; border-right-color: var(--tf-border); color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .xp-host table.jss_worksheet > thead > tr > td[data-x="0"], .xp-host table.jss_worksheet > thead > tr > td[data-x="1"] { z-index: 4; }
 .xp-host input[type="checkbox"] { display: block; width: 14px; height: 14px; margin: 0 auto; accent-color: var(--tf-green); cursor: pointer; vertical-align: middle; }
@@ -37,6 +39,6 @@
 .xp-error { margin: 12px; padding: 8px 10px; border-radius: var(--tf-radius); background: var(--tf-error-bg); color: var(--tf-error); font-size: var(--fs-md); font-weight: 600; }
 
 /* Заголовок колонки файла — кнопка списка «что в колонке» (стрелка справа); назначенная — зелёная с линией снизу. */
-.xp-host table.jss_worksheet > thead > tr > td.xp-pick { padding-right: 26px !important; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%235b635e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 8px center; color: var(--tf-muted); font-weight: 500; cursor: pointer; }
+.xp-host table.jss_worksheet > thead > tr > td.xp-pick { padding-right: 26px !important; background-image: var(--tf-chevron); background-repeat: no-repeat; background-position: right 8px center; color: var(--tf-muted); font-weight: 500; cursor: pointer; }
 .xp-host table.jss_worksheet > thead > tr > td.xp-pick:hover { background-color: var(--tf-chip); color: var(--tf-text); }
 .xp-host table.jss_worksheet > thead > tr > td.xp-pick.xp-mapped { background-color: var(--tf-green-soft); color: var(--tf-text); font-weight: 600; box-shadow: inset 0 -2px 0 var(--tf-green); }

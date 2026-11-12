@@ -73,7 +73,7 @@
 .rc-empty p { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); line-height: 1.55; }
 
 .rc-user { align-self: flex-end; display: grid; justify-items: end; gap: 6px; max-width: 78%; }
-.rc-user p { margin: 0; padding: 8px 12px; border-radius: 16px 16px var(--tf-radius-sm) 16px; background: var(--tf-green); color: #fff; font-size: var(--fs-md); line-height: 1.45; white-space: pre-wrap; }
+.rc-user p { margin: 0; padding: 8px 12px; border-radius: 16px 16px var(--tf-radius-sm) 16px; background: var(--tf-green); color: var(--tf-on-green); font-size: var(--fs-md); line-height: 1.45; white-space: pre-wrap; }
 .rc-user-photos { display: flex; gap: 6px; }
 .rc .rc-user-photos button { width: 84px; height: 84px; padding: 0; overflow: hidden; border: 0; border-radius: var(--tf-radius-card); background: var(--tf-chip); cursor: zoom-in; }
 .rc-user-photos img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -169,7 +169,7 @@
 .rc-attachments { display: flex; gap: 8px; }
 .rc-attachment { position: relative; width: 56px; height: 56px; }
 .rc-attachment img { width: 100%; height: 100%; border-radius: var(--tf-radius); object-fit: cover; }
-.rc .rc-attachment button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; padding: 0; border: 2px solid var(--tf-card); border-radius: 50%; background: var(--tf-text-2); color: #fff; font-size: var(--fs-sm); line-height: 1; }
+.rc .rc-attachment button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; padding: 0; border: 2px solid var(--tf-card); border-radius: 50%; background: var(--tf-text-2); color: var(--tf-on-green); font-size: var(--fs-sm); line-height: 1; }
 .rc-input-row { display: flex; align-items: flex-end; gap: 8px; padding: 6px 6px 6px 8px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); transition: border-color .15s, outline-color .15s; }
 .rc-input-row:focus-within { border-color: var(--tf-green); outline: 2px solid var(--tf-focus-ring); }
 .rc-attach:focus-within { outline: 2px solid var(--tf-green); outline-offset: 1px; }
@@ -178,7 +178,7 @@
 .rc-attach input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .rc .rc-input-row textarea { flex: 1 1 auto; min-height: 34px; max-height: 160px; margin: 0; padding: 8px 2px; border: 0; background: transparent; color: var(--tf-text); font: inherit; font-size: var(--fs-md); line-height: 1.45; resize: none; field-sizing: content; }
 .rc .rc-input-row textarea:focus { outline: none; box-shadow: none; }
-.rc .rc-send { display: grid; place-items: center; flex: 0 0 auto; width: 34px; height: 34px; padding: 0; border-radius: var(--tf-radius); background: var(--tf-green); color: #fff; }
+.rc .rc-send { display: grid; place-items: center; flex: 0 0 auto; width: 34px; height: 34px; padding: 0; border-radius: var(--tf-radius); background: var(--tf-green); color: var(--tf-on-green); }
 .rc .rc-send:hover:not(:disabled) { background: var(--tf-green-hover); }
 .rc-hint { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; margin: 0; color: var(--tf-muted); font-size: var(--fs-sm); }
 .rc-hint kbd { padding: 0 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); background: var(--tf-chip); font-size: var(--fs-sm); }
@@ -246,7 +246,7 @@
 .rc-shared-banner > span:last-child { display: grid; gap: 1px; min-width: 0; }
 .rc-shared-banner b { font-size: var(--fs-md); font-weight: 600; }
 .rc-shared-banner small { color: var(--tf-info); font-size: var(--fs-xs); }
-.rc-shared-avatar { display: grid; flex: none; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--tf-info); color: #fff; font-size: var(--fs-md); font-weight: 600; }
+.rc-shared-avatar { display: grid; flex: none; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--tf-info); color: var(--tf-on-green); font-size: var(--fs-md); font-weight: 600; }
 .rc-user-author { display: block; margin-bottom: 4px; color: var(--tf-info); font-size: var(--fs-xs); font-weight: 600; text-align: right; }
 .rc-history li.shared .rc-history-open { border-left: 3px solid var(--tf-info); }
 .rc-history-from { width: fit-content; margin-top: 2px; }

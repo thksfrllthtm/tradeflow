@@ -73,7 +73,7 @@
 .tr-editor .tr-inline { user-select: none; }
 .tr-seg-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .tr-page .tr-seg-tools .tr-main { display: inline-flex; align-items: center; gap: 8px; }
-.tr-page .tr-seg-tools .tr-main kbd { padding: 1px 6px; border: 1px solid rgba(255, 255, 255, .4); border-radius: var(--tf-radius-sm); background: rgba(255, 255, 255, .16); color: #fff; font-size: var(--fs-xs); font-weight: 500; }
+.tr-page .tr-seg-tools .tr-main kbd { padding: 1px 6px; border: 1px solid rgba(255, 255, 255, .4); border-radius: var(--tf-radius-sm); background: rgba(255, 255, 255, .16); color: var(--tf-on-green); font-size: var(--fs-xs); font-weight: 500; }
 .tr-seg-nav { display: flex; gap: 4px; margin-left: auto; }
 .tr-seg-nav .icon-button { font-size: var(--fs-lg); }
 .tr-qa-chip { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 4px 8px; border-radius: var(--tf-radius); background: var(--tf-warn-bg); }
@@ -85,7 +85,7 @@
 .tr-history-current { color: var(--tf-green); font-weight: 600; }
 
 /* Короткое сообщение «Сохранено» в углу экрана */
-.tr-toast { position: fixed; right: 20px; bottom: 20px; z-index: var(--z-toast); max-width: min(420px, calc(100vw - 32px)); padding: 8px 16px; border-radius: var(--tf-radius); background: var(--tf-green-hover); color: #fff; font-size: var(--fs-sm); box-shadow: var(--tf-shadow-pop); animation: tr-toast-in .15s ease-out; }
+.tr-toast { position: fixed; right: 20px; bottom: 20px; z-index: var(--z-toast); max-width: min(420px, calc(100vw - 32px)); padding: 8px 16px; border-radius: var(--tf-radius); background: var(--tf-green-hover); color: var(--tf-on-green); font-size: var(--fs-sm); box-shadow: var(--tf-shadow-pop); animation: tr-toast-in .15s ease-out; }
 .tr-toast.error { background: var(--tf-error); }
 @keyframes tr-toast-in { from { transform: translateY(6px); opacity: 0; } }
 .tr-ext { display: inline; margin-left: 1px; color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 500; }
@@ -121,7 +121,7 @@
 .tr-seg:hover .tr-quick, .tr-quick:focus-within { opacity: 1; }
 .tr-quick button { box-shadow: var(--tf-shadow-1); }
 .tr-page .tr-quick button.confirm { border-color: var(--tf-green-border); background: var(--tf-ok-bg); color: var(--tf-ok); }
-.tr-page .tr-quick button.confirm:hover:not(:disabled) { border-color: var(--tf-green); background: var(--tf-green); color: #fff; }
+.tr-page .tr-quick button.confirm:hover:not(:disabled) { border-color: var(--tf-green); background: var(--tf-green); color: var(--tf-on-green); }
 
 /* Список документов: карточка таблицы заканчивается на последней строке, а не тянется до низа экрана. */
 .tr-page .dir-table-wrap { flex: 0 1 auto; }
