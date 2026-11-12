@@ -1,0 +1,166 @@
+package nct
+
+import (
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/xuri/excelize/v2"
+)
+
+// Сверка с образцом: строки № 10–13 инвойса 357-72 (строки Excel 11–14) дают то, что сотрудник записал в четыре
+// строки листа Import шаблона, с двумя отличиями: без кириллических двойников в латинице (в шаблон они попали
+// копированием из инвойса) и с производителем в наименовании целиком, с формой собственности («… CO., LTD.»), —
+// иначе автомодерация НКТ не находит в наименовании производителя из поля «Наименование производителя».
+// Страна и единица в шаблоне — названиями, в заявку уходят коды из справочников шаблона.
+func TestFieldsMatchTemplateSample(t *testing.T) {
+	invoice, err := os.ReadFile("testdata/invoice-357-72.xlsx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := ReadInvoice(invoice, Mapping{HeaderRow: 1, Name: 3, HSCode: 2, Manufacturer: 14})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 42 {
+		t.Fatalf("строк %d, ожидалось 42 (строка «итого» пропущена)", len(rows))
+	}
+
+	template, err := excelize.OpenFile("testdata/template-357-72.xlsx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer template.Close()
+	sheet, _ := template.GetRows("Import")
+	codes, expected := sheet[0], sheet[4:8]
+	countries := dictionary(t, template, "Страна происхождения")
+	units := dictionary(t, template, "Единица измерения")
+
+	settings := DefaultSettings()
+	for i, want := range expected {
+		source := rows[9+i] // № 10 — десятая строка товаров
+		if source.Row != 11+i {
+			t.Fatalf("строка Excel %d, ожидалась %d", source.Row, 11+i)
+		}
+		fields := BuildFields(source.InvoiceRow, settings, units[strings.ToUpper(settings.MeasureUnit)])
+		fields.OKTRU = "1068-0010-0001-100042624" // ОКТРУ подтверждает человек; здесь — его выбор из шаблона
+		got := map[string]string{
+			"oktru": fields.OKTRU, "name_ru": fields.NameRu, "name_kk": fields.NameKk, "short_name_ru": fields.ShortNameRu,
+			"country": fields.Country, "measure_unit": fields.MeasureUnit, "quantity": fields.Quantity,
+			"tnved": fields.TNVED, "a4282e5d": fields.Manufacturer,
+		}
+		for column, code := range codes {
+			value := ""
+			if column < len(want) {
+				// В шаблоне производитель записан с пробелом в начале — пробелы по краям не сравниваем.
+				value = Latinize(strings.TrimSpace(want[column]))
+			}
+			if code == "name_ru" || code == "name_kk" || code == "short_name_ru" {
+				value += " CO., LTD." // в шаблоне форма собственности отрезана
+			}
+			if code == "error_message" {
+				continue
+			}
+			if got[code] != value {
+				t.Errorf("строка %d, %s: получено %q, в шаблоне %q", source.Row, code, got[code], value)
+			}
+		}
+
+		body := RequestBody(fields, countries[strings.ToUpper(fields.Country)], units[strings.ToUpper(fields.MeasureUnit)])
+		wantBody := ProductRequest{OKTRU: "1068-0010-0001-100042624", AutoPublication: true, Attributes: []Attribute{
+			{Code: "name_ru", Value: "Сменная часть для ручного инструмента: Сверло SHENZHEN JASIC TECHNOLOGY CO., LTD."},
+			{Code: "name_kk", Value: "Сменная часть для ручного инструмента: Сверло SHENZHEN JASIC TECHNOLOGY CO., LTD."},
+			{Code: "short_name_ru", Value: "Сменная часть для ручного инструмента: Сверло SHENZHEN JASIC TECHNOLOGY CO., LTD."},
+			{Code: "country", Value: "CN"},
+			{Code: "tnved", Value: "8207509000"},
+			{Code: "measure", Attributes: []Attribute{{Code: "measure_unit", Value: "796"}, {Code: "quantity", Value: "796"}}},
+			{Code: "a4282e5d", Value: "SHENZHEN JASIC TECHNOLOGY CO., LTD."},
+		}}
+		if !reflect.DeepEqual(body, wantBody) {
+			t.Errorf("строка %d: тело заявки\n%+v\nожидалось\n%+v", source.Row, body, wantBody)
+		}
+	}
+}
+
+// dictionary — название (в верхнем регистре) → код из листа справочника шаблона.
+func dictionary(t *testing.T, book *excelize.File, sheet string) map[string]string {
+	t.Helper()
+	rows, err := book.GetRows(sheet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, row := range rows[1:] {
+		if len(row) >= 3 {
+			out[strings.ToUpper(row[2])] = row[0]
+		}
+	}
+	return out
+}
+
+func TestRussianName(t *testing.T) {
+	for in, want := range map[string]string{
+		"Сменная часть для ручного инструмента: Сверло / 钻头": "Сменная часть для ручного инструмента: Сверло",
+		"Таль подъемная механическая ручная, цепная ":        "Таль подъемная механическая ручная, цепная",
+		"Ключ 1/2 дюйма / 扳手": "Ключ 1/2 дюйма",
+		"Труба 3/4":           "Труба 3/4",
+	} {
+		if got := RussianName(in); got != want {
+			t.Errorf("%q → %q, ожидалось %q", in, got, want)
+		}
+	}
+}
+
+// Кириллические двойники в латинском тексте (инвойс 357-72: «TECНNOLOGY СО.» с русскими Н, С, О) — НКТ не
+// находит бренд в наименовании. Русские слова не трогаем.
+func TestLatinize(t *testing.T) {
+	for in, want := range map[string]string{
+		"SHENZHEN JASIC TECНNOLOGY СО., LTD.": "SHENZHEN JASIC TECHNOLOGY CO., LTD.",
+		"Сменная часть для ручного инструмента: Сверло SHENZHEN JASIC TECНNOLOGY": "Сменная часть для ручного инструмента: Сверло SHENZHEN JASIC TECHNOLOGY",
+		"Ningbо Tools":  "Ningbo Tools", // строчная «о» кириллицей
+		"Набор бит":     "Набор бит",
+		"Сверло НСС":    "Сверло НСС", // текст русский: слово из одних двойников не трогаем
+		"ООО Ромашка":   "ООО Ромашка",
+		"ACME Групп":    "ACME Групп", // в «Групп» есть буквы без латинских двойников
+		"Bлок питания":  "Bлок питания",
+		"Труба 3/4, 1м": "Труба 3/4, 1м",
+		"":              "",
+	} {
+		if got := Latinize(in); got != want {
+			t.Errorf("%q → %q, ожидалось %q", in, got, want)
+		}
+	}
+}
+
+func TestSplitManufacturer(t *testing.T) {
+	cases := []struct{ in, name, country string }{
+		{` "SHENZHEN JASIC TECНNOLOGY СО., LTD.", Китай`, "SHENZHEN JASIC TECНNOLOGY СО., LTD.", "Китай"},
+		{`«Ningbo Co., Ltd», Китай`, "Ningbo Co., Ltd", "Китай"},
+		{`Ningbo Tools Co., Ltd, Китай`, "Ningbo Tools Co., Ltd", "Китай"},
+		{`Ningbo`, "Ningbo", ""},
+	}
+	for _, c := range cases {
+		if name, country := splitManufacturer(c.in); name != c.name || country != c.country {
+			t.Errorf("%q → %q, %q", c.in, name, country)
+		}
+	}
+}
+
+func TestBuildFieldsWithoutManufacturer(t *testing.T) {
+	f := BuildFields(InvoiceRow{Name: "Замок висячий / 巨形锁", HSCode: "8301 100 000"}, DefaultSettings(), "796")
+	if f.NameRu != "Замок висячий" || f.TNVED != "8301100000" || f.Quantity != "796" || f.MeasureUnit != "Штука" {
+		t.Fatalf("%+v", f)
+	}
+}
+
+func TestReadInvoicePickedRows(t *testing.T) {
+	invoice, err := os.ReadFile("testdata/invoice-357-72.xlsx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := ReadInvoice(invoice, Mapping{HeaderRow: 1, Name: 3, HSCode: 2, Manufacturer: 14, Rows: []int{11, 12, 44}})
+	if err != nil || len(rows) != 2 || rows[0].Row != 11 || rows[1].Row != 12 {
+		t.Fatalf("%+v %v", rows, err) // строка 44 — «итого», не берётся и отмеченной
+	}
+}

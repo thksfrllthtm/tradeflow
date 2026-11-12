@@ -1,5 +1,6 @@
-import { DragEvent, useState } from 'react'
+import { useState } from 'react'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
+import { DropZone } from '@/shared/components/DropZone/DropZone'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { languages, maxFileMb, translatorApi } from './translatorApi'
 
@@ -29,21 +30,13 @@ function checkFile(file: File) {
 export function UploadDrawer({ onClose, onUploaded }: { onClose: () => void; onUploaded: (id: number) => void }) {
   const [file, setFile] = useState<File | null>(null)
   const [pair, setPair] = useState(savedPair)
-  const [dragging, setDragging] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  function pick(next: File | undefined) {
-    if (!next) return
+  function pick(next: File) {
     const problem = checkFile(next)
     setError(problem)
     setFile(problem ? null : next)
-  }
-
-  function onDrop(event: DragEvent<HTMLElement>) {
-    event.preventDefault()
-    setDragging(false)
-    if (!busy) pick(event.dataTransfer.files[0])
   }
 
   async function upload() {
@@ -78,13 +71,10 @@ export function UploadDrawer({ onClose, onUploaded }: { onClose: () => void; onU
 
   return <Drawer title="Загрузить документ" subtitle="Word (.docx) до 20 МБ или Excel (.xlsx) до 100 МБ, до 3 000 абзацев или строк с текстом" onClose={close} footer={footer}>
     <section className="drawer-section">
-      <label className={dragging ? 'tr-drop dragging' : 'tr-drop'}
-        onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDragging(true) } }}
-        onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false) }} onDrop={onDrop}>
-        <input type="file" accept=".docx,.xlsx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy} onChange={(event) => { pick(event.target.files?.[0]); event.target.value = '' }} />
-        {file ? <><b>{file.name}</b><small>{(file.size / 1024 / 1024).toFixed(1)} МБ · выбрать другой</small></>
-          : <><b>Перетащите .docx или .xlsx сюда</b><small>или нажмите, чтобы выбрать файл</small></>}
-      </label>
+      <DropZone compact accept=".docx,.xlsx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        disabled={busy} label="Документ для перевода" onFile={pick}
+        title={file ? file.name : 'Перетащите .docx или .xlsx сюда'}
+        hint={file ? `${(file.size / 1024 / 1024).toFixed(1)} МБ · выбрать другой` : 'или нажмите, чтобы выбрать файл'} />
     </section>
     <section className="drawer-section">
       <h3>Языки</h3>

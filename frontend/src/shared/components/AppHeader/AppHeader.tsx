@@ -8,7 +8,7 @@ import { HintsPanel } from './HintsPanel'
 import './AppHeader.css'
 
 // home — главная, на неё ведут логотип и пункт «Главная».
-type AppSection = 'home' | 'estimates' | 'products' | 'nomenclature' | 'trademarks' | 'decisions' | 'ceramics' | 'utilFee' | 'exportCheck' | 'employees' | 'agentLog' | 'userActions' | 'documentsBase' | 'dataUpdates' | 'translator'
+type AppSection = 'home' | 'estimates' | 'products' | 'nomenclature' | 'trademarks' | 'decisions' | 'ceramics' | 'utilFee' | 'exportCheck' | 'employees' | 'agentLog' | 'userActions' | 'documentsBase' | 'dataUpdates' | 'translator' | 'nct'
 type Item = { value: AppSection; label: string; href: string; hint?: string }
 type Group = { label: string; items: Item[] }
 
@@ -25,6 +25,7 @@ const groups: Group[] = [
     { value: 'exportCheck', label: 'Сверка с экспортной декларацией', href: paths.exportCheck, hint: 'Сверка инвойса с экспортной декларацией КНР' },
     { value: 'ceramics', label: 'Керамика', href: paths.ceramics, hint: 'Наименование и цена керамики по марке и фото' },
     { value: 'translator', label: 'Переводчик', href: paths.translator(), hint: 'Перевод документов Word' },
+    { value: 'nct', label: 'Получение NTIN', href: paths.nct(), hint: 'Карточки товаров в Национальном каталоге по инвойсу поставщика и их коды NTIN' },
   ] },
   { label: 'Администрирование', items: [
     { value: 'employees', label: 'Сотрудники', href: paths.employees, hint: 'Учётные записи, роли и сметы сотрудников' },
@@ -37,7 +38,7 @@ const groups: Group[] = [
 
 // Разделы, закрытые переводчику; разделы только для администратора.
 const estimateSections: AppSection[] = ['estimates', 'products', 'decisions', 'ceramics']
-const adminSections: AppSection[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates']
+const adminSections: AppSection[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates', 'nct']
 
 function initials(user: User) {
   const source = user.name?.trim() || user.email

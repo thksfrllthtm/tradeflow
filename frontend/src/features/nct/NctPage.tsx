@@ -1,0 +1,87 @@
+import { useEffect, useState } from 'react'
+import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
+import { PageHead } from '@/shared/components/PageHead/PageHead'
+import { ChevronLeftIcon } from '@/shared/components/icons'
+import { formatRuDate } from '@/shared/lib/dates'
+import { errorMessage } from '@/shared/lib/errorMessage'
+import { plural } from '@/shared/lib/plural'
+import { Link } from '@/shared/router/Link'
+import { navigate, paths } from '@/shared/router/router'
+import { User } from '@/shared/types/user'
+import { InvoiceImport } from './InvoiceImport'
+import { NctBatchSummary, nctApi } from './nctApi'
+import { SettingsDrawer } from './SettingsDrawer'
+import '@/shared/styles/list-page.css'
+import './nct.css'
+
+// «Получение NTIN»: партии-инвойсы с ходом работы и загрузка нового инвойса.
+export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }) {
+  const [items, setItems] = useState<NctBatchSummary[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [importing, setImporting] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    nctApi.batches()
+      .then((list) => { if (active) { setItems(list); if (list.length === 0) setImporting(true) } })
+      .catch((reason) => { if (active) setError(errorMessage(reason)) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [])
+
+  return <main className="app-shell directory-shell">
+    <AppHeader user={user} section="nct" onLogout={onLogout} />
+    <section className="directory-page nct-page">
+      <PageHead title={importing ? 'Новая партия' : 'Получение NTIN'} count={!importing && items.length > 0 ? items.length : undefined}
+        back={importing && items.length > 0 ? <button type="button" className="nct-crumb" onClick={() => setImporting(false)}><ChevronLeftIcon />Назад к партиям</button> : undefined}
+        subtitle={importing ? 'Инвойс поставщика → заявки на карточки товаров в Национальном каталоге товаров: одна строка — одна заявка.'
+          : 'Заявки на карточки товаров в Национальном каталоге товаров по инвойсу и полученные коды NTIN.'}
+        actions={<>
+          <button type="button" className="secondary" onClick={() => setSettingsOpen(true)}>Справочники и настройки</button>
+          {!importing && <button type="button" onClick={() => setImporting(true)}>Загрузить инвойс</button>}
+        </>} />
+      {error && <p className="nct-banner error" role="alert">{error}</p>}
+      {importing ? <InvoiceImport onCreated={(id) => navigate(paths.nct(id))} />
+        : <section className="nct-card nct-list" aria-label="Партии">
+          <div className={loading ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
+            <table className="sheet dir-table nct-batches">
+              <thead><tr>
+                <th>Инвойс</th>
+                <th className="nct-progress-col">Ход работы</th>
+                <th className="nct-attention-col">Ждут решения</th>
+                <th className="nct-who-col">Загрузил</th>
+              </tr></thead>
+              <tbody>
+                {items.length === 0 ? <tr><td colSpan={4} className="dir-empty">{loading ? 'Загрузка…' : 'Партий пока нет.'}</td></tr>
+                  : items.map((item) => <tr key={item.id} onClick={() => navigate(paths.nct(item.id))}>
+                    <td>
+                      <Link className="nct-batch-name" href={paths.nct(item.id)} onClick={(event) => event.stopPropagation()}>{item.name}</Link>
+                      <span className="nct-sub">{item.rows} {plural(item.rows, 'строка', 'строки', 'строк')}</span>
+                    </td>
+                    <td className="nct-progress-col"><Progress item={item} /></td>
+                    <td className="nct-attention-col">{item.attention > 0
+                      ? <span className="status-dot warn">{item.attention} {plural(item.attention, 'строка', 'строки', 'строк')}</span>
+                      : <span className="dir-none">—</span>}</td>
+                    <td className="nct-who-col"><span>{item.createdByName || '—'}</span><span className="nct-sub"><time dateTime={item.createdAt}>{formatRuDate(item.createdAt.slice(0, 10))}</time></span></td>
+                  </tr>)}
+              </tbody>
+            </table>
+          </div>
+        </section>}
+    </section>
+    {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} />}
+  </main>
+}
+
+// Ход работы партии: три шага подряд (ОКТРУ подтверждён → отправлено → NTIN), у каждого своя доля строк.
+function Progress({ item }: { item: NctBatchSummary }) {
+  const stages: [string, number][] = [['ОКТРУ', item.confirmed], ['Отправлено', item.sent], ['NTIN', item.completed]]
+  return <ol className="nct-progress">
+    {stages.map(([label, value]) => <li key={label} className={item.rows > 0 && value >= item.rows ? 'full' : undefined}>
+      <span className="nct-bar" aria-hidden="true"><span style={{ width: `${item.rows ? Math.min(value / item.rows, 1) * 100 : 0}%` }} /></span>
+      <span>{label} <b>{value}</b>/{item.rows}</span>
+    </li>)}
+  </ol>
+}

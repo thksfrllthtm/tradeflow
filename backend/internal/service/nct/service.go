@@ -1,0 +1,707 @@
+package nct
+
+// Сервис модуля «Регистрация в НКТ»: партия из инвойса → поля заявок → подбор ОКТРУ → правка и
+// подтверждение → отправка (черновик → модерация) → опрос статусов в фоне → NTIN.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
+)
+
+const settingsKey = "nct.settings"
+
+// Ranker — модель для выбора ОКТРУ из кандидатов (основная модель агента ТН ВЭД; в тестах — сценарий).
+type Ranker interface {
+	ModelConfigured() bool
+	AskJSON(ctx context.Context, system, user string) (string, error)
+}
+
+// store — то, что отправке и опросу нужно от базы (в тестах — память процесса).
+type store interface {
+	NCTRow(ctx context.Context, id int64) (repository.NCTRow, error)
+	ClaimNCTRow(ctx context.Context, id int64) (bool, error)
+	ReleaseNCTRow(ctx context.Context, id int64, message string) (bool, error)
+	RecreateNCTRow(ctx context.Context, id int64) (bool, error)
+	SaveNCTRequestID(ctx context.Context, id, requestID int64) error
+	SetNCTRowError(ctx context.Context, id int64, message string) error
+	SaveNCTRowState(ctx context.Context, row repository.NCTRow, comment string) error
+	NCTDictionaryLookup(ctx context.Context, dictionary, value string) (repository.NCTDictionaryItem, error)
+	Setting(ctx context.Context, key string) (string, error)
+}
+
+type Service struct {
+	db         *repository.Repository
+	store      store
+	client     *Client
+	ranker     Ranker
+	baseURL    string
+	pollEvery  time.Duration
+	pollKick   chan struct{}
+	oktruKick  chan struct{}
+	background context.Context
+}
+
+func NewService(db *repository.Repository, client *Client, ranker Ranker, pollEvery time.Duration) *Service {
+	return &Service{
+		db: db, store: db, client: client, ranker: ranker, baseURL: client.baseURL, pollEvery: pollEvery,
+		pollKick: make(chan struct{}, 1), oktruKick: make(chan struct{}, 1), background: context.Background(),
+	}
+}
+
+// Start — фоновые задачи: подбор ОКТРУ (и продолжение прерванного перезапуском) и опрос статусов раз в
+// pollEvery. Render засыпает без запросов — тогда опрос стоит; страница партии просит опрос при открытии.
+func (s *Service) Start(ctx context.Context) {
+	s.background = ctx
+	s.fixLookalikes(ctx)
+	go s.oktruWorker(ctx)
+	go s.pollWorker(ctx)
+	kick(s.oktruKick)
+	kick(s.pollKick)
+}
+
+func kick(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+type StatusView struct {
+	Configured   bool             `json:"configured"`
+	BaseURL      string           `json:"baseUrl"`
+	AIConfigured bool             `json:"aiConfigured"`
+	Dictionaries map[string]int64 `json:"dictionaries"`
+}
+
+func (s *Service) Status(ctx context.Context) (StatusView, error) {
+	counts, err := s.db.NCTDictionaryCounts(ctx)
+	return StatusView{
+		Configured: s.client.Configured(), BaseURL: s.baseURL, AIConfigured: s.ranker != nil && s.ranker.ModelConfigured(), Dictionaries: counts,
+	}, err
+}
+
+func (s *Service) Settings(ctx context.Context) (Settings, error) {
+	return loadSettings(ctx, s.store)
+}
+
+func loadSettings(ctx context.Context, st store) (Settings, error) {
+	settings := DefaultSettings()
+	value, err := st.Setting(ctx, settingsKey)
+	if err != nil || value == "" {
+		return settings, err
+	}
+	var saved Settings
+	if err := json.Unmarshal([]byte(value), &saved); err != nil {
+		return settings, nil
+	}
+	if strings.TrimSpace(saved.MeasureUnit) != "" {
+		settings.MeasureUnit = strings.TrimSpace(saved.MeasureUnit)
+	}
+	settings.Units = withUnit(saved.Units, settings.MeasureUnit)
+	settings.AutoDuplicateThreshold = saved.AutoDuplicateThreshold
+	return settings, nil
+}
+
+func (s *Service) SaveSettings(ctx context.Context, settings Settings, userID int64) (Settings, error) {
+	settings, err := s.checkSettings(ctx, settings)
+	if err != nil {
+		return settings, err
+	}
+	data, _ := json.Marshal(settings)
+	return settings, s.db.SaveSetting(ctx, settingsKey, string(data), userID)
+}
+
+// withUnit — список единиц с unit (в конце, если его не было); пустой список — только unit.
+func withUnit(units []string, unit string) []string {
+	for _, item := range units {
+		if strings.EqualFold(item, unit) {
+			return units
+		}
+	}
+	return append(append([]string{}, units...), unit)
+}
+
+// checkSettings — настройки к сохранению: единицы — из справочника его написанием, без пустых и повторов.
+func (s *Service) checkSettings(ctx context.Context, settings Settings) (Settings, error) {
+	unit, err := s.measureUnit(ctx, settings.MeasureUnit)
+	if err != nil {
+		return settings, err
+	}
+	settings.MeasureUnit = unit
+	units := []string{}
+	for _, item := range settings.Units {
+		if strings.TrimSpace(item) == "" {
+			continue
+		}
+		name, err := s.measureUnit(ctx, item)
+		if err != nil {
+			return settings, err
+		}
+		units = withUnit(units, name)
+	}
+	settings.Units = withUnit(units, unit)
+	if settings.AutoDuplicateThreshold < 0 || settings.AutoDuplicateThreshold > 100 {
+		return settings, &service.ValidationError{Field: "autoDuplicateThreshold", Message: "Порог — от 0 до 100 %"}
+	}
+	return settings, nil
+}
+
+// MeasureUnits — единицы справочника НКТ с кодами (выбор единиц компании в настройках).
+func (s *Service) MeasureUnits(ctx context.Context) ([]repository.NCTDictionaryItem, error) {
+	return s.db.NCTDictionaryUnique(ctx, "measure_unit")
+}
+
+// measureUnit — единица из справочника НКТ (по названию без учёта регистра или по коду) его написанием.
+func (s *Service) measureUnit(ctx context.Context, value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", &service.ValidationError{Field: "measureUnit", Message: "Укажите единицу измерения"}
+	}
+	item, err := s.store.NCTDictionaryLookup(ctx, "measure_unit", value)
+	if errors.Is(err, repository.ErrNotFound) {
+		return "", &service.ValidationError{Field: "measureUnit", Message: fmt.Sprintf("Единицы «%s» нет в справочнике НКТ (если справочники не загружены — загрузите шаблон НКТ)", value)}
+	}
+	if err != nil {
+		return "", err
+	}
+	return item.NameRu, nil
+}
+
+// CreateBatch — партия из инвойса: одна строка инвойса = одна строка партии (заявка).
+func (s *Service) CreateBatch(ctx context.Context, userID int64, filename string, data []byte, mapping Mapping) (int64, error) {
+	source, err := ReadInvoice(data, mapping)
+	if err != nil {
+		return 0, err
+	}
+	settings, err := s.Settings(ctx)
+	if err != nil {
+		return 0, err
+	}
+	unitCode := s.unitCode(ctx, settings.MeasureUnit)
+	rows := make([]repository.NCTRow, 0, len(source))
+	for _, item := range source {
+		sourceJSON, _ := json.Marshal(item.InvoiceRow)
+		fieldsJSON, _ := json.Marshal(BuildFields(item.InvoiceRow, settings, unitCode))
+		rows = append(rows, repository.NCTRow{
+			SourceRow: item.Row, Source: sourceJSON, Fields: fieldsJSON,
+			OKTRUCandidates: repository.JSON("[]"), StatusDetail: repository.JSON("{}"), Duplicates: repository.JSON("[]"),
+		})
+	}
+	// Имя файла приходит от клиента: не в UTF-8 (curl в Windows шлёт cp1251) PostgreSQL не примет.
+	name := strings.TrimSpace(strings.ToValidUTF8(strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename)), ""))
+	if len([]rune(name)) > 200 {
+		name = string([]rune(name)[:200])
+	}
+	if name == "" {
+		name = "Инвойс"
+	}
+	batch := repository.NCTBatch{Name: name, CreatedBy: &userID}
+	if err := s.db.CreateNCTBatch(ctx, &batch, rows); err != nil {
+		return 0, err
+	}
+	kick(s.oktruKick)
+	return batch.ID, nil
+}
+
+func (s *Service) unitCode(ctx context.Context, unit string) string {
+	item, err := s.store.NCTDictionaryLookup(ctx, "measure_unit", unit)
+	if err != nil {
+		return ""
+	}
+	return item.Code
+}
+
+func (s *Service) Batches(ctx context.Context) ([]repository.NCTBatchSummary, error) {
+	return s.db.NCTBatches(ctx)
+}
+
+type RowView struct {
+	ID              int64           `json:"id"`
+	SourceRow       int             `json:"sourceRow"`
+	Source          InvoiceRow      `json:"source"`
+	Fields          Fields          `json:"fields"`
+	OKTRUCandidates json.RawMessage `json:"oktruCandidates"`
+	OKTRUState      string          `json:"oktruState"`
+	OKTRUConfirmed  bool            `json:"oktruConfirmed"`
+	OKTRUName       string          `json:"oktruName"`
+	RequestID       *int64          `json:"requestId"`
+	Status          string          `json:"status"`
+	NTIN            string          `json:"ntin"`
+	ProductURL      string          `json:"productUrl"`
+	StatusDetail    json.RawMessage `json:"statusDetail"`
+	Duplicates      json.RawMessage `json:"duplicates"`
+	Error           string          `json:"error"`
+	UpdatedAt       time.Time       `json:"updatedAt"`
+}
+
+type BatchView struct {
+	ID        int64                         `json:"id"`
+	Name      string                        `json:"name"`
+	CreatedAt time.Time                     `json:"createdAt"`
+	Rows      []RowView                     `json:"rows"`
+	History   []repository.NCTStatusHistory `json:"history"`
+}
+
+func (s *Service) Batch(ctx context.Context, id int64) (BatchView, error) {
+	batch, err := s.db.NCTBatch(ctx, id)
+	if err != nil {
+		return BatchView{}, err
+	}
+	rows, err := s.db.NCTRows(ctx, id)
+	if err != nil {
+		return BatchView{}, err
+	}
+	history, err := s.db.NCTHistory(ctx, id)
+	if err != nil {
+		return BatchView{}, err
+	}
+	views := make([]RowView, len(rows))
+	codes := []string{}
+	for i, row := range rows {
+		views[i] = rowView(row)
+		if views[i].Fields.OKTRU != "" {
+			codes = append(codes, views[i].Fields.OKTRU)
+		}
+	}
+	names := map[string]string{}
+	if len(codes) > 0 {
+		items, err := s.db.NCTDictionaryItems(ctx, "oktru", codes)
+		if err != nil {
+			return BatchView{}, err
+		}
+		for _, item := range items {
+			names[item.Code] = item.NameRu
+		}
+	}
+	for i := range views {
+		views[i].OKTRUName = names[views[i].Fields.OKTRU]
+	}
+	return BatchView{ID: batch.ID, Name: batch.Name, CreatedAt: batch.CreatedAt, Rows: views, History: history}, nil
+}
+
+func rowView(row repository.NCTRow) RowView {
+	view := RowView{
+		ID: row.ID, SourceRow: row.SourceRow, OKTRUCandidates: rawOr(row.OKTRUCandidates, "[]"), OKTRUState: row.OKTRUState,
+		OKTRUConfirmed: row.OKTRUConfirmed, RequestID: row.RequestID, Status: row.Status, NTIN: row.NTIN, ProductURL: row.ProductURL,
+		StatusDetail: rawOr(row.StatusDetail, "{}"), Duplicates: rawOr(row.Duplicates, "[]"), Error: row.Error, UpdatedAt: row.UpdatedAt,
+	}
+	_ = json.Unmarshal(row.Source, &view.Source)
+	_ = json.Unmarshal(row.Fields, &view.Fields)
+	return view
+}
+
+func rawOr(value repository.JSON, fallback string) json.RawMessage {
+	if len(value) == 0 || string(value) == "null" {
+		return json.RawMessage(fallback)
+	}
+	return json.RawMessage(value)
+}
+
+func (s *Service) DeleteBatch(ctx context.Context, id int64) error {
+	if _, err := s.db.NCTBatch(ctx, id); err != nil {
+		return err
+	}
+	deleted, err := s.db.DeleteNCTBatch(ctx, id)
+	if err == nil && !deleted {
+		return &service.ValidationError{Message: "Из партии уже отправлены заявки в НКТ — удалить её нельзя, иначе потеряются номера заявок и NTIN"}
+	}
+	return err
+}
+
+// UpdateRow — правка полей строки. Смена единицы меняет quantity на её код. confirmed с ОКТРУ — выбор
+// подтверждён: запоминается для такого же наименования и кода ТН ВЭД.
+func (s *Service) UpdateRow(ctx context.Context, id int64, fields Fields, confirmed bool, userID int64) (RowView, error) {
+	row, err := s.db.NCTRow(ctx, id)
+	if err != nil {
+		return RowView{}, err
+	}
+	var previous Fields
+	_ = json.Unmarshal(row.Fields, &previous)
+	fields = trimFields(fields)
+	if fields.MeasureUnit != previous.MeasureUnit {
+		item, err := s.store.NCTDictionaryLookup(ctx, "measure_unit", fields.MeasureUnit)
+		if err != nil {
+			return RowView{}, &service.ValidationError{Field: "measure_unit", Message: fmt.Sprintf("Единицы «%s» нет в справочнике НКТ", fields.MeasureUnit)}
+		}
+		fields.MeasureUnit, fields.Quantity = item.NameRu, item.Code
+	}
+	if fields.OKTRU == "" {
+		confirmed = false
+	}
+	if confirmed {
+		if _, err := s.store.NCTDictionaryLookup(ctx, "oktru", fields.OKTRU); err != nil {
+			return RowView{}, &service.ValidationError{Field: "oktru", Message: fmt.Sprintf("ОКТРУ %s нет в справочнике", fields.OKTRU)}
+		}
+	}
+	data, _ := json.Marshal(fields)
+	updated, err := s.db.UpdateNCTRowFields(ctx, id, data, confirmed)
+	if err != nil {
+		return RowView{}, err
+	}
+	if !updated {
+		return RowView{}, &service.ValidationError{Message: "Сейчас заявку изменить нельзя: НКТ принимает правки в статусах «Новая», «На доработке» и «Отозвано»"}
+	}
+	if confirmed {
+		var source InvoiceRow
+		_ = json.Unmarshal(row.Source, &source)
+		if err := s.db.SaveNCTOKTRUChoice(ctx, NameKey(source.Name), fields.TNVED, fields.OKTRU, userID); err != nil {
+			return RowView{}, err
+		}
+		if err := s.confirmSameRows(ctx, row, NameKey(source.Name), fields.TNVED, fields.OKTRU); err != nil {
+			return RowView{}, err
+		}
+	}
+	row, err = s.db.NCTRow(ctx, id)
+	return rowView(row), err
+}
+
+// confirmSameRows — тот же ОКТРУ в неотправленные строки партии с тем же наименованием и ТН ВЭД, где выбор
+// ещё не подтверждён (подтверждённый вручную другой код не трогаем).
+func (s *Service) confirmSameRows(ctx context.Context, confirmed repository.NCTRow, nameKey, tnved, oktru string) error {
+	rows, err := s.db.NCTRows(ctx, confirmed.BatchID)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.ID == confirmed.ID || row.OKTRUConfirmed || row.Status != "draft" {
+			continue
+		}
+		var source InvoiceRow
+		var fields Fields
+		_ = json.Unmarshal(row.Source, &source)
+		_ = json.Unmarshal(row.Fields, &fields)
+		if NameKey(source.Name) != nameKey || fields.TNVED != tnved {
+			continue
+		}
+		fields.OKTRU = oktru
+		data, _ := json.Marshal(fields)
+		if _, err := s.db.UpdateNCTRowFields(ctx, row.ID, data, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ConfirmRows — подтвердить предложенный ОКТРУ у выбранных строк (без ОКТРУ и уже подтверждённые пропускаются).
+func (s *Service) ConfirmRows(ctx context.Context, ids []int64, userID int64) (int, error) {
+	count := 0
+	for _, id := range ids {
+		row, err := s.db.NCTRow(ctx, id)
+		if err != nil {
+			return count, err
+		}
+		var fields Fields
+		_ = json.Unmarshal(row.Fields, &fields)
+		if row.OKTRUConfirmed || fields.OKTRU == "" || row.Status != "draft" {
+			continue
+		}
+		if _, err := s.UpdateRow(ctx, id, fields, true, userID); err != nil {
+			return count, err
+		}
+		count++
+	}
+	return count, nil
+}
+
+// trimFields — пробелы по краям; в наименованиях и производителе — без кириллических двойников в латинице
+// (сотрудник мог снова вставить текст из инвойса).
+func trimFields(f Fields) Fields {
+	for _, value := range []*string{&f.OKTRU, &f.NameRu, &f.NameKk, &f.ShortNameRu, &f.Country, &f.MeasureUnit, &f.Quantity, &f.TNVED, &f.Manufacturer} {
+		*value = strings.TrimSpace(*value)
+	}
+	return latinizeFields(f)
+}
+
+func latinizeFields(f Fields) Fields {
+	f.NameRu, f.NameKk, f.ShortNameRu, f.Manufacturer = Latinize(f.NameRu), Latinize(f.NameKk), Latinize(f.ShortNameRu), Latinize(f.Manufacturer)
+	return f
+}
+
+// fixLookalikes — чистка строк, созданных до Latinize (2026-11-12): кириллические двойники в латинице у строк,
+// которые ещё можно править. Идёт до фоновых задач, чтобы подбор ОКТРУ не записал поля поверх.
+// ponytail: проверяет все правимые строки при каждом запуске (повтор ничего не меняет); убрать, когда старых
+// партий не останется.
+func (s *Service) fixLookalikes(ctx context.Context) {
+	rows, err := s.db.NCTEditableRows(ctx)
+	if err != nil {
+		log.Printf("nct: чистка двойников: %v", err)
+		return
+	}
+	fixed := 0
+	for _, row := range rows {
+		var fields Fields
+		if json.Unmarshal(row.Fields, &fields) != nil {
+			continue
+		}
+		clean := latinizeFields(fields)
+		if clean == fields {
+			continue
+		}
+		data, _ := json.Marshal(clean)
+		if _, err := s.db.UpdateNCTRowFields(ctx, row.ID, data, row.OKTRUConfirmed); err != nil {
+			log.Printf("nct: чистка двойников, строка %d: %v", row.ID, err)
+			continue
+		}
+		fixed++
+	}
+	if fixed > 0 {
+		log.Printf("nct: кириллические двойники в латинице исправлены в %d строках", fixed)
+	}
+}
+
+// NameKey — ключ запомненного выбора ОКТРУ: русская часть наименования без регистра и лишних пробелов.
+func NameKey(name string) string {
+	return strings.ToLower(strings.Join(strings.Fields(RussianName(name)), " "))
+}
+
+// Send отправляет строки в фоне (по одной, с троттлингом клиента); итог — в строках партии.
+func (s *Service) Send(ctx context.Context, rowIDs []int64) error {
+	if !s.client.Configured() {
+		return ErrNotConfigured
+	}
+	if len(rowIDs) == 0 {
+		return &service.ValidationError{Field: "rowIds", Message: "Выберите строки для отправки"}
+	}
+	go func() {
+		for _, id := range rowIDs {
+			if err := s.sendRow(s.background, id); err != nil {
+				log.Printf("nct: send row %d: %v", id, err)
+			}
+		}
+		kick(s.pollKick)
+	}()
+	return nil
+}
+
+// sendRow — черновик (если заявки ещё нет) → обновление (если есть) → модерация. Идемпотентно: заявка
+// создаётся, только если ClaimNCTRow перевёл строку из draft в creating; повторный запуск её не создаст.
+func (s *Service) sendRow(ctx context.Context, id int64) error {
+	row, err := s.store.NCTRow(ctx, id)
+	if err != nil {
+		return err
+	}
+	var fields Fields
+	_ = json.Unmarshal(row.Fields, &fields)
+	if !row.OKTRUConfirmed || fields.OKTRU == "" {
+		return s.store.SetNCTRowError(ctx, id, "Подтвердите ОКТРУ перед отправкой")
+	}
+	body, err := s.requestBody(ctx, fields)
+	if err != nil {
+		return s.store.SetNCTRowError(ctx, id, err.Error())
+	}
+	var requestID int64
+	switch {
+	case row.RequestID == nil && row.Status == "draft":
+		claimed, err := s.store.ClaimNCTRow(ctx, id)
+		if err != nil || !claimed {
+			return err
+		}
+		requestID, err = s.client.CreateRequest(ctx, body)
+		if err != nil {
+			var apiErr *APIError
+			if errors.As(err, &apiErr) && apiErr.Definite() {
+				_, releaseErr := s.store.ReleaseNCTRow(ctx, id, err.Error())
+				return releaseErr
+			}
+			// Ответа нет (обрыв, 5xx): заявка могла создаться. Повторно не создаём — сотрудник проверяет портал.
+			return s.store.SetNCTRowError(ctx, id, "Не удалось понять, создана ли заявка ("+err.Error()+"). Проверьте список заявок на портале НКТ; если заявки нет — нажмите «Сбросить» и отправьте снова")
+		}
+		if err := s.store.SaveNCTRequestID(ctx, id, requestID); err != nil {
+			return fmt.Errorf("заявка %d создана, но не сохранена: %w", requestID, err)
+		}
+	case row.RequestID != nil && (row.Status == "new" || row.Status == "underRevision" || row.Status == "cancelled"):
+		requestID = *row.RequestID
+		if err := s.client.UpdateRequest(ctx, requestID, body); err != nil {
+			return s.store.SetNCTRowError(ctx, id, err.Error())
+		}
+	default:
+		return nil // заявка создаётся или уже на модерации / завершена
+	}
+	if err := s.client.SendToModeration(ctx, requestID); err != nil {
+		return s.store.SetNCTRowError(ctx, id, err.Error())
+	}
+	row, err = s.store.NCTRow(ctx, id)
+	if err != nil {
+		return err
+	}
+	row.Status, row.Error, row.StatusDetail, row.Duplicates = "onModeration", "", repository.JSON("{}"), repository.JSON("[]")
+	return s.store.SaveNCTRowState(ctx, row, "Отправлена на модерацию")
+}
+
+// requestBody — тело заявки с кодами справочников вместо названий страны и единицы.
+func (s *Service) requestBody(ctx context.Context, f Fields) (ProductRequest, error) {
+	country, err := s.store.NCTDictionaryLookup(ctx, "country", f.Country)
+	if err != nil && f.Country != "" {
+		return ProductRequest{}, fmt.Errorf("Страны «%s» нет в справочнике НКТ — исправьте страну", f.Country)
+	}
+	unit, err := s.store.NCTDictionaryLookup(ctx, "measure_unit", f.MeasureUnit)
+	if err != nil && f.MeasureUnit != "" {
+		return ProductRequest{}, fmt.Errorf("Единицы «%s» нет в справочнике НКТ — загрузите справочники или исправьте единицу", f.MeasureUnit)
+	}
+	return RequestBody(f, country.Code, unit.Code), nil
+}
+
+// pollStatuses — заявки, статус которых меняет НКТ, а не сотрудник.
+var pollStatuses = []string{"onModeration", "accepted", "readyToPublish"}
+
+// Refresh — опросить статусы сейчас (страница партии при открытии).
+func (s *Service) Refresh() { kick(s.pollKick) }
+
+func (s *Service) pollWorker(ctx context.Context) {
+	ticker := time.NewTicker(s.pollEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-s.pollKick:
+		}
+		if !s.client.Configured() {
+			continue
+		}
+		rows, err := s.db.NCTRowsWithStatus(ctx, pollStatuses)
+		if err != nil {
+			log.Printf("nct: poll: %v", err)
+			continue
+		}
+		for _, row := range rows {
+			if err := s.pollRow(ctx, row); err != nil {
+				log.Printf("nct: poll row %d: %v", row.ID, err)
+			}
+		}
+	}
+}
+
+// pollRow — статус заявки: NTIN и ссылка (completed, existingProductSelected, rejected с существующей
+// карточкой), замечания, похожие карточки (с автовыбором по порогу, если он включён).
+func (s *Service) pollRow(ctx context.Context, row repository.NCTRow) error {
+	status, raw, err := s.client.Status(ctx, *row.RequestID)
+	if err != nil {
+		return err
+	}
+	if status.Code != "" {
+		row.Status = status.Code
+	}
+	if status.NTIN != "" {
+		row.NTIN, row.ProductURL = status.NTIN, status.ProductURL
+	}
+	row.StatusDetail, row.Error = repository.JSON(raw), ""
+	comment := firstNonEmpty(status.Comment, status.Reason, status.Value)
+	if status.Code != "underRevision" {
+		row.Duplicates = repository.JSON("[]") // решение по похожим карточкам принято
+	}
+	if status.Code == "underRevision" && status.NextAction != nil && strings.Contains(status.NextAction.Endpoint, "/duplicates") {
+		duplicates, err := s.client.Duplicates(ctx, *row.RequestID)
+		if err != nil {
+			return err
+		}
+		row.Duplicates, _ = json.Marshal(duplicates)
+		if best, ok := s.autoDuplicate(ctx, duplicates); ok {
+			if err := s.client.DuplicateDecision(ctx, *row.RequestID, "USE_EXISTING", best.NTIN); err != nil {
+				row.Error = err.Error()
+			} else {
+				row.Status = "onModeration"
+				comment = fmt.Sprintf("Автоматически выбрана существующая карточка %s (совпадение %.1f %%)", best.NTIN, best.Similarity)
+			}
+		}
+	}
+	return s.store.SaveNCTRowState(ctx, row, comment)
+}
+
+func (s *Service) autoDuplicate(ctx context.Context, duplicates []Duplicate) (Duplicate, bool) {
+	settings, err := loadSettings(ctx, s.store)
+	if err != nil || settings.AutoDuplicateThreshold <= 0 {
+		return Duplicate{}, false
+	}
+	var best Duplicate
+	for _, d := range duplicates {
+		if d.NTIN != "" && d.Similarity > best.Similarity {
+			best = d
+		}
+	}
+	return best, best.NTIN != "" && best.Similarity >= settings.AutoDuplicateThreshold
+}
+
+// DuplicateDecision — выбор сотрудника по похожим карточкам: CONTINUE или USE_EXISTING с ntin.
+func (s *Service) DuplicateDecision(ctx context.Context, id int64, decision, ntin string) error {
+	row, err := s.store.NCTRow(ctx, id)
+	if err != nil {
+		return err
+	}
+	if decision != "CONTINUE" && decision != "USE_EXISTING" || decision == "USE_EXISTING" && strings.TrimSpace(ntin) == "" {
+		return &service.ValidationError{Field: "decision", Message: "Выберите карточку или «Продолжить с новой»"}
+	}
+	if row.RequestID == nil || row.Status != "underRevision" {
+		return &service.ValidationError{Message: "Заявка не ждёт решения по похожим карточкам"}
+	}
+	if decision == "CONTINUE" {
+		ntin = ""
+	}
+	if err := s.client.DuplicateDecision(ctx, *row.RequestID, decision, strings.TrimSpace(ntin)); err != nil {
+		return err
+	}
+	comment := "Продолжить с новой карточкой"
+	if ntin != "" {
+		comment = "Выбрана существующая карточка " + ntin
+	}
+	row.Status, row.Error, row.Duplicates = "onModeration", "", repository.JSON("[]")
+	if err := s.store.SaveNCTRowState(ctx, row, comment); err != nil {
+		return err
+	}
+	kick(s.pollKick)
+	return nil
+}
+
+// Publish — опубликовать заявку в статусе readyToPublish (если автопубликация не сработала).
+func (s *Service) Publish(ctx context.Context, id int64) error {
+	row, err := s.store.NCTRow(ctx, id)
+	if err != nil {
+		return err
+	}
+	if row.RequestID == nil || row.Status != "readyToPublish" {
+		return &service.ValidationError{Message: "Опубликовать можно заявку в статусе «Готов к публикации»"}
+	}
+	if err := s.client.Publish(ctx, *row.RequestID); err != nil {
+		return err
+	}
+	kick(s.pollKick)
+	return nil
+}
+
+// Recreate — «Создать заново»: заявку отклонили и NTIN нет, а править отклонённую НКТ не даёт. Строка снова
+// черновик без заявки — сотрудник правит поля и отправляет новой заявкой; прежняя остаётся на портале отклонённой.
+func (s *Service) Recreate(ctx context.Context, id int64) error {
+	recreated, err := s.store.RecreateNCTRow(ctx, id)
+	if err == nil && !recreated {
+		return &service.ValidationError{Message: "Создать заново можно только отклонённую заявку без NTIN"}
+	}
+	return err
+}
+
+// Reset — строка зависла в creating (ответ НКТ не получен): сотрудник проверил портал, заявки там нет.
+func (s *Service) Reset(ctx context.Context, id int64) error {
+	released, err := s.store.ReleaseNCTRow(ctx, id, "")
+	if err == nil && !released {
+		return &service.ValidationError{Message: "Сбросить можно только строку, у которой заявка создавалась без ответа НКТ"}
+	}
+	return err
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
+}

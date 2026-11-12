@@ -13,12 +13,6 @@
 .tr-table a.dir-name { text-decoration: none; }
 
 /* Загрузка: зона перетаскивания файла (поле выбора спрятано внутри). */
-.tr-drop { display: grid; gap: 4px; place-items: center; min-height: 150px; margin: 0; padding: 20px; border: 1.5px dashed var(--tf-muted); border-radius: var(--tf-radius-card); background: var(--tf-chip); color: var(--tf-text-2); text-align: center; cursor: pointer; transition: border-color .15s, background .15s; }
-.tr-drop:hover, .tr-drop.dragging { border-color: var(--tf-green); background: var(--tf-green-soft); }
-.tr-drop input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-.tr-drop b { font-size: var(--fs-md); word-break: break-word; }
-.tr-drop small { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 500; }
-.tr-drop:focus-within { outline: 2px solid var(--tf-focus-ring); outline-offset: 2px; }
 
 /* Страница документа */
 /* Назад к списку: ссылка с видом .secondary; размер, шрифт и скругление ссылка не берёт от button. */

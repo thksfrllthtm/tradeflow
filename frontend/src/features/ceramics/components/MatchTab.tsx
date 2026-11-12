@@ -1,5 +1,6 @@
-import { ChangeEvent, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { goodsApi } from '@/shared/api/goodsApi'
+import { DropZone } from '@/shared/components/DropZone/DropZone'
 import { saveBlob } from '@/shared/api/download'
 import { GoodsParseResult } from '@/shared/types/goods'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -73,10 +74,7 @@ export function MatchTab({ types, ai }: Props) {
     }
   }
 
-  function upload(event: ChangeEvent<HTMLInputElement>) {
-    const selected = event.target.files?.[0]
-    event.target.value = ''
-    if (!selected) return
+  function upload(selected: File) {
     runId.current++
     setRunning(false)
     setFile(selected)
@@ -171,19 +169,17 @@ export function MatchTab({ types, ai }: Props) {
   const visible = filter === 'all' ? groups : groups.filter((group) => group.resolution?.status === filter)
   const rowsIncluded = parsed?.rows.filter((row) => row.included).length ?? 0
   const photoCount = parsed ? new Set(parsed.images.map((image) => image.sourceRow)).size : 0
-  const fileInput = <input type="file" accept=".xlsx" onChange={upload} disabled={loading || running} />
+  const fileInput = <input type="file" accept=".xlsx" disabled={loading || running}
+    onChange={(event) => { const selected = event.target.files?.[0]; event.target.value = ''; if (selected) upload(selected) }} />
 
   return <div className="cer-match">
     {error && <p className="banner error" role="alert">{error}<button type="button" onClick={() => setError('')}>×</button></p>}
     {ai && !ai.configured && <p className="cer-note warn">ИИ не настроен на сервере: неизвестные марки определяются только по совпадениям с базой.</p>}
 
     {!parsed
-      ? <label className={loading ? 'cer-drop busy' : 'cer-drop'}>
-        {fileInput}
-        <span className="cer-drop-icon" aria-hidden="true">XLSX</span>
-        <strong>{loading ? 'Читаем файл…' : 'Загрузите Excel клиента'}</strong>
-        <span>Марка, китайское наименование и фото — колонки определятся сами</span>
-      </label>
+      ? <DropZone accept=".xlsx" disabled={loading || running} label="Excel клиента" onFile={upload}
+        title={loading ? 'Читаем файл…' : 'Перетащите Excel клиента сюда'} hint="или нажмите, чтобы выбрать файл .xlsx"
+        steps={['Колонки марки, китайского наименования и фото найдутся по заголовкам', 'Марки сверятся с базой керамики', 'Неизвестные марки определит ИИ, вы проверите']} />
       // Как этап 1 сметы: панель «откуда читаем» и лист «как в Excel»; колонку назначают щелчком по её заголовку.
       : <div className="rv-step cer-import">
         <div className="rv-toolbar im-toolbar">

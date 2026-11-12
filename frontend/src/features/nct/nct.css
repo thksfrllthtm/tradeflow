@@ -1,0 +1,238 @@
+/* «Регистрация в НКТ»: список партий, загрузка инвойса, таблица партии и карточка строки.
+   Только токены --tf-* (base.css) и общие классы (list-page.css, drawer.css); здесь — раскладка. */
+
+.nct-page > * { flex-shrink: 0; }
+.nct-page > .nct-card, .nct-page > .nct-import { flex: 1 1 0; }
+/* «Назад к партиям» над заголовком: маленькая кнопка с рамкой — видно, что это действие, а не подпись. */
+.nct-page .dir-head-back { margin-bottom: 6px; }
+.nct-page .nct-crumb { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px 0 6px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; line-height: 26px; text-decoration: none; cursor: pointer; transition: color .15s ease-out, border-color .15s ease-out, background .15s ease-out; }
+.nct-page .nct-crumb:hover:not(:disabled) { border-color: var(--tf-green-border); background: var(--tf-green-soft); color: var(--tf-green); }
+.nct-page .nct-crumb svg { width: 14px; height: 14px; }
+
+.nct-sub { display: block; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-xs); line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.nct-name { display: block; overflow: hidden; color: var(--tf-text); font-weight: 500; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.nct-hint { margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: 1.5; }
+.nct-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.nct-page svg { flex: none; }
+
+/* Сообщения над таблицей: одна строка, значок слева. */
+.nct-banner { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--tf-radius); font-size: var(--fs-sm); line-height: 1.45; }
+.nct-banner.warn { border-color: var(--tf-warn-border); background: var(--tf-warn-bg); color: var(--tf-warn-text); }
+.nct-banner.error { border-color: var(--tf-error-border); background: var(--tf-error-bg); color: var(--tf-error); font-weight: 500; }
+.nct-banner.ok { border-color: var(--tf-green-border); background: var(--tf-green-soft); color: var(--tf-green); }
+/* Постоянные предупреждения партии — плашки по ширине текста, в одну строку; подробности — в подсказке. */
+.nct-warnings { display: flex; flex-wrap: wrap; gap: 8px; }
+.nct-warnings .nct-banner { padding: 3px 10px; font-size: var(--fs-xs); }
+.nct-warnings .nct-banner svg { width: 13px; height: 13px; }
+/* Итог действия — всплывает внизу справа (как в «Переводчике») и гаснет сам. */
+.nct-toast { position: fixed; right: 20px; bottom: 20px; z-index: var(--z-toast); display: flex; align-items: center; gap: 8px; max-width: min(420px, calc(100vw - 32px)); margin: 0; padding: 8px 16px; border-radius: var(--tf-radius); background: var(--tf-green-hover); box-shadow: var(--tf-shadow-pop); color: #fff; font-size: var(--fs-sm); animation: nct-toast-in .15s ease-out; }
+.nct-toast svg { width: 14px; height: 14px; }
+@keyframes nct-toast-in { from { transform: translateY(6px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .nct-toast { animation: none; } }
+
+/* Карточка: строка фильтров + таблица на всю оставшуюся высоту. */
+.nct-card { display: flex; flex-direction: column; min-height: 320px; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.nct-card .dir-table-wrap { flex: 1 1 auto; min-height: 0; border: 0; border-radius: 0; }
+.nct-filterbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border-bottom: 1px solid var(--tf-border); }
+.nct-search { flex: 0 1 300px; }
+.nct-tabs { flex-wrap: wrap; }
+.nct-tabs button { display: inline-flex; align-items: center; gap: 6px; }
+.nct-tabs button.warn .dir-count { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
+.nct-selection { display: flex; align-items: center; gap: 12px; margin-left: auto; color: var(--tf-text-2); font-size: var(--fs-md); }
+.nct-selection b { color: var(--tf-text); font-family: var(--tf-num); }
+.nct-selection button.secondary { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Таблица партии: все поля заявки колонками, правка прямо в ячейке. Шире экрана — прокрутка вбок,
+   флажок, номер и наименование закреплены слева. Строка 56px: поле и пояснение под ним. */
+.nct-table { width: max-content; min-width: 100%; table-layout: fixed; }
+.nct-table td { height: 56px; padding: 6px 8px; cursor: default; }
+/* Подписи колонок с полями — на одной линии с текстом в поле (отступ ячейки 8 + рамка 1 + отступ поля 6). */
+.nct-table th { padding-inline: 15px; }
+.nct-table th.nct-row-col { padding-inline: 8px; }
+.nct-table tbody tr { cursor: default; }
+.nct-table tbody tr.selected > td { background: var(--tf-chip); }
+.nct-table .nct-check { width: 44px; padding-inline: 0; text-align: center; cursor: pointer; }
+/* Флажок — по центру ячейки (общий стиль полей делает input блочным, text-align на него не действует). */
+.nct-table .nct-check input { display: block; width: 15px; height: 15px; margin: 0 auto; accent-color: var(--tf-green); cursor: pointer; }
+.nct-table .nct-row-col { width: 52px; color: var(--tf-muted); font-family: var(--tf-num); font-variant-numeric: tabular-nums; }
+.nct-table .nct-name-col { width: 380px; }
+.nct-table .nct-oktru-col { width: 300px; }
+.nct-table .nct-status-col { width: 220px; }
+.nct-table .nct-ntin-col { width: 160px; }
+.nct-table .nct-tnved-col { width: 140px; }
+.nct-table .nct-country-col { width: 130px; }
+.nct-table .nct-unit-col { width: 120px; }
+.nct-table .nct-maker-col { width: 280px; }
+.nct-table .nct-alt-col { width: 300px; }
+.nct-table :is(th, td):is(.nct-check, .nct-row-col, .nct-name-col) { position: sticky; z-index: 1; }
+.nct-table thead :is(th):is(.nct-check, .nct-row-col, .nct-name-col) { z-index: 3; }
+.nct-table tbody td { background-color: var(--tf-card); }
+.nct-table .nct-check { left: 0; }
+.nct-table .nct-row-col { left: 44px; }
+.nct-table .nct-name-col { left: 96px; box-shadow: inset -1px 0 0 var(--tf-border); }
+
+/* Поле в ячейке выглядит как текст листа; рамка — при наведении, фокус — зелёная. Замечание НКТ — красным. */
+.nct-cell { display: block; width: 100%; height: 26px; margin: 0; padding: 0 6px; border: 1px solid transparent; border-radius: var(--tf-radius-sm); background: transparent; color: var(--tf-text); font: inherit; font-size: var(--fs-md); text-overflow: ellipsis; }
+.nct-name-col .nct-cell { font-weight: 500; }
+.nct-cell:hover:not(:disabled) { border-color: var(--tf-border); background: var(--tf-card); }
+.nct-cell:focus { border-color: var(--tf-green); background: var(--tf-card); outline: 2px solid var(--tf-focus-ring); outline-offset: 0; }
+.nct-cell:disabled { opacity: 1; color: var(--tf-text-2); cursor: default; }
+/* Кнопка выбора ОКТРУ — как закрытый список сайта: текст в одну строку, стрелка справа. */
+.nct-picker { display: flex; align-items: center; contain: inline-size; padding-right: 26px; background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%235b635e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center; font-weight: 400; text-align: left; cursor: pointer; }
+.nct-picker > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nct-picker[aria-expanded="true"] { border-color: var(--tf-green); background-color: var(--tf-card); outline: 2px solid var(--tf-focus-ring); outline-offset: 0; }
+.nct-picker:disabled { background-image: none; }
+/* Список в ячейке (единица): фон — от ячейки, стрелка списка (base.css) закрывает конец текста подложкой цвета поля. */
+select.nct-cell { padding-right: 30px; background-color: inherit; cursor: pointer; }
+/* Заголовок «Единица ⌄» — меню «поставить единицу во многие строки»; выглядит как подпись колонки со стрелкой. */
+.nct-table th .nct-head-menu { display: inline-flex; align-items: center; height: 24px; margin-left: -6px; padding: 0 22px 0 6px; border: 0; border-radius: 6px; background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%235b635e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 6px center; color: var(--tf-text); font: inherit; font-weight: 600; cursor: pointer; }
+.nct-table th .nct-head-menu:hover:not(:disabled), .nct-table th .nct-head-menu[aria-expanded="true"] { background-color: var(--tf-chip); }
+.nct-table th .nct-head-menu:disabled { background-image: none; opacity: 1; cursor: default; }
+/* Меню действий (ActionMenu): подпись сверху, пункт — название и пояснение справа (код единицы) или под ним (файлы). */
+.nct-action-menu { min-width: 240px; }
+.nct-action-menu > p { margin: 0; padding: 6px 10px 4px; color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 500; }
+.nct-action-menu > button small { margin-left: auto; color: var(--tf-muted); font-family: var(--tf-num); font-size: var(--fs-sm); }
+.nct-picker-pop .nct-action-menu-wide { width: 320px; }
+.nct-picker-pop .nct-picker-menu.nct-action-menu-wide > button { display: grid; gap: 2px; padding-block: 8px; }
+.nct-action-menu-wide > button span { font-weight: 500; }
+.nct-action-menu-wide > button small { margin: 0; font-family: inherit; font-size: var(--fs-xs); line-height: 1.4; }
+
+/* Шапка партии: «Скачать ⌄» — со значком и стрелкой; удаление — тихая корзина, краснеет при наведении. */
+.nct-menu-button { display: inline-flex; align-items: center; gap: 6px; padding-right: 30px; background: var(--tf-card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%235b635e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 11px center; }
+.nct-menu-button svg { width: 15px; height: 15px; }
+.nct-menu-button[aria-expanded="true"] { border-color: var(--tf-muted); background-color: var(--tf-chip); }
+.nct-page .nct-delete { width: 36px; height: 36px; color: var(--tf-muted); }
+.nct-page .nct-delete:hover:not(:disabled) { background: var(--tf-error-bg); color: var(--tf-error); }
+.nct-page .nct-delete svg { width: 17px; height: 17px; }
+.nct-cell.remark { border-color: var(--tf-error); background: var(--tf-error-bg); }
+.nct-table td > .nct-sub { padding-inline: 7px; }
+.nct-table td > .status-dot, .nct-table td > a, .nct-table td > code, .nct-table td > .dir-none, .nct-table td > .nct-pending { margin-inline: 7px; }
+
+/* Список ОКТРУ — под ячейкой и той же ширины (как раскрытый список сайта); поиск по справочнику — справа,
+   той же высоты. Селекторы через .nct-picker-pop — чтобы перебить общий тёмно-зелёный hover кнопок (base.css). */
+.nct-picker-pop { position: fixed; z-index: var(--z-dropdown); display: flex; align-items: stretch; gap: 6px; max-width: calc(100vw - 16px); }
+.nct-picker-menu, .nct-oktru-search { border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); }
+.nct-picker-menu { display: grid; flex: none; align-content: start; gap: 2px; padding: 4px; overflow-y: auto; scrollbar-width: thin; }
+.nct-picker-pop .nct-picker-menu > button { display: flex; align-items: center; gap: 8px; width: 100%; height: auto; min-height: 34px; padding: 6px 10px; border: 0; border-radius: 6px; background: none; color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; line-height: 1.3; text-align: left; white-space: normal; transition: none; }
+.nct-picker-pop .nct-picker-menu > button:is(:hover, :focus-visible, .open) { background: var(--tf-chip); outline: none; }
+.nct-picker-pop .nct-picker-menu > button.active { background: var(--tf-green-soft); font-weight: 600; }
+.nct-picker-pop .nct-picker-menu > button.other { margin-top: 2px; color: var(--tf-text-2); }
+.nct-picker-pop .nct-picker-menu > button.other::before { content: ''; position: absolute; inset: -3px 6px auto; border-top: 1px solid var(--tf-border-inner); }
+.nct-picker-pop .nct-picker-menu > button.other { position: relative; }
+.nct-picker-menu > button > span { flex: 1; min-width: 0; }
+.nct-pct { white-space: nowrap; }
+.nct-picker-menu > button svg { flex: none; width: 14px; height: 14px; margin-left: auto; color: var(--tf-green); }
+.nct-picker-menu > button.other svg { color: var(--tf-muted); }
+.nct-oktru-search { display: grid; flex: none; grid-template-rows: auto minmax(0, 1fr); gap: 4px; width: 400px; max-width: calc(100vw - 16px); padding: 4px; }
+.nct-oktru-search .dir-search { width: 100%; }
+.nct-oktru-search ul { display: grid; align-content: start; gap: 2px; margin: 0; padding: 0; overflow: auto; list-style: none; scrollbar-width: thin; }
+.nct-picker-pop .nct-oktru-search li button { display: grid; gap: 2px; width: 100%; height: auto; padding: 6px 10px; border: 0; border-radius: 6px; background: none; color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; line-height: 1.3; text-align: left; white-space: normal; transition: none; }
+.nct-picker-pop .nct-oktru-search li button:is(:hover, :focus-visible) { background: var(--tf-chip); outline: none; }
+.nct-picker-pop .nct-oktru-search li button.active { background: var(--tf-green-soft); }
+.nct-oktru-search li code { color: var(--tf-muted); font-family: var(--tf-mono); font-size: var(--fs-xs); }
+.nct-oktru-status { margin: 0; padding: 10px; color: var(--tf-muted); font-size: var(--fs-sm); }
+
+/* Ответ НКТ — строкой под строкой заявки. */
+.nct-table tbody tr.nct-note-row > td { height: auto; padding: 0 8px 10px 104px; background: var(--tf-card); }
+.nct-table tbody tr:has(+ .nct-note-row) > td { border-bottom-color: transparent; }
+.nct-note-row .nct-response { position: sticky; left: 104px; max-width: 900px; }
+.nct-note-row .nct-dups { background: var(--tf-card); }
+.nct-same { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: var(--tf-radius-sm); background: var(--tf-warn-bg); color: var(--tf-warn-text); font-weight: 500; }
+.nct-table .nct-sub .nct-confirm { margin-left: 8px; }
+.nct-confirmed { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-ok); font-weight: 500; }
+.nct-confirmed svg { width: 12px; height: 12px; stroke-width: 2; }
+.nct-confirm { font-size: var(--fs-xs); }
+.nct-pending { color: var(--tf-muted); font-size: var(--fs-sm); animation: nct-pulse 1.4s ease-in-out infinite; }
+@keyframes nct-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .nct-pending { animation: none; } }
+.nct-status-col .status-dot { font-size: var(--fs-md); }
+.nct-error-text { color: var(--tf-error); }
+.nct-ntin-col a { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-green); text-decoration: none; }
+.nct-ntin-col a:hover code { text-decoration: underline; }
+.nct-ntin-col a code { color: inherit; }
+.nct-ntin-col svg { width: 12px; height: 12px; }
+
+/* Список партий: карточка по высоте содержимого (партий немного — без пустого белого поля);
+   ход работы — три шага одной дорожкой, у каждого шага своя доля строк. */
+.nct-page > .nct-card.nct-list { flex: 0 1 auto; min-height: 0; }
+.nct-batches .nct-batch-name { color: var(--tf-text); font-weight: 600; text-decoration: none; }
+.nct-batches .nct-batch-name:hover { color: var(--tf-green); }
+.nct-batches td { height: 60px; }
+.nct-batches .nct-progress-col { width: 420px; }
+.nct-batches .nct-attention-col { width: 160px; }
+.nct-batches .nct-who-col { width: 170px; }
+.nct-progress { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; margin: 0; padding: 0; list-style: none; }
+.nct-progress li { display: grid; gap: 6px; min-width: 0; color: var(--tf-muted); font-size: var(--fs-xs); line-height: 16px; white-space: nowrap; }
+.nct-progress b { color: var(--tf-text); font-family: var(--tf-num); font-weight: 600; }
+.nct-progress li.full, .nct-progress li.full b { color: var(--tf-ok); }
+.nct-bar { position: relative; display: block; height: 6px; overflow: hidden; background: var(--tf-border); }
+.nct-progress li:first-child .nct-bar { border-radius: 999px 0 0 999px; }
+.nct-progress li:last-child .nct-bar { border-radius: 0 999px 999px 0; }
+.nct-bar span { position: absolute; inset: 0 auto 0 0; background: var(--tf-green); }
+
+/* Загрузка инвойса: зона перетаскивания, затем настройка колонок над листом «Как в Excel». */
+.nct-import { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+/* Зона перетаскивания — общий DropZone. */
+.nct-file input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+/* Лист инвойса — на всю оставшуюся высоту страницы, прокрутка внутри (высоту по окну ExcelPreview
+   считает только на странице смет). */
+.nct-import > .xp-wrap { display: flex; flex: 1 1 0; flex-direction: column; min-height: 240px; }
+.nct-import > .xp-wrap > .xp-host { flex: 1 1 auto; min-height: 0; max-height: none; }
+
+.nct-setup { display: grid; gap: 12px; padding: 12px 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.nct-setup-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.nct-file { position: relative; display: inline-flex; align-items: center; max-width: 100%; height: 32px; overflow: hidden; padding: 0 12px; border-radius: var(--tf-radius); font-size: var(--fs-md); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.nct-file:focus-within { outline: 2px solid var(--tf-focus-ring); outline-offset: 2px; }
+.nct-file.disabled { opacity: .6; cursor: default; }
+.nct-inline { display: inline-flex; align-items: center; gap: 8px; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
+.nct-inline input { width: 64px; height: 32px; font-family: var(--tf-num); }
+.nct-inline select { height: 32px; }
+.nct-setup-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; padding-top: 12px; border-top: 1px solid var(--tf-border-inner); }
+.nct-missing { color: var(--tf-warn-text); font-weight: 500; }
+.nct-setup-foot > span { margin-right: auto; color: var(--tf-text-2); font-size: var(--fs-md); }
+.nct-setup-foot b { color: var(--tf-text); font-family: var(--tf-num); }
+
+/* Ответ НКТ и похожие карточки (строка под заявкой в таблице партии) */
+.nct-response { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid; border-radius: var(--tf-radius); font-size: var(--fs-md); line-height: 1.45; }
+.nct-response.warn { border-color: var(--tf-warn-border); background: var(--tf-warn-bg); color: var(--tf-warn-text); }
+.nct-response.error { border-color: var(--tf-error-border); background: var(--tf-error-bg); color: var(--tf-error); }
+.nct-response b { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.nct-response p { margin: 0; color: var(--tf-text); }
+
+.nct-dups { display: grid; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); list-style: none; }
+.nct-dups li { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--tf-border-inner); }
+.nct-dups li:last-child { border-bottom: 0; }
+.nct-dup-score { color: var(--tf-text); font-family: var(--tf-num); font-size: var(--fs-lg); font-weight: 600; }
+.nct-dup-name { display: grid; min-width: 0; font-size: var(--fs-md); }
+.nct-dup-name b { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.nct-dup-name small { color: var(--tf-muted); font-size: var(--fs-xs); }
+
+.nct-response .nct-field-name { display: inline; font-weight: 600; }
+
+
+/* Панель «Справочники и настройки» */
+.nct-facts { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.nct-facts li { display: grid; gap: 2px; }
+.nct-facts .status-dot { font-size: var(--fs-md); }
+.nct-facts small { padding-left: 15px; color: var(--tf-muted); font-size: var(--fs-xs); }
+/* Единицы компании: строка — отметка «по умолчанию», название, код справочника, «убрать». */
+.nct-units { display: grid; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); list-style: none; }
+.nct-units li { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; border-bottom: 1px solid var(--tf-border-inner); }
+.nct-units li:last-child { border-bottom: 0; }
+.nct-units label { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; margin: 0; color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; cursor: pointer; }
+.nct-units label > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nct-units input { width: 15px; height: 15px; margin: 0; accent-color: var(--tf-green); }
+.nct-units code { color: var(--tf-muted); font-size: var(--fs-sm); }
+.nct-units .icon-button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-color: transparent; background: none; color: var(--tf-muted); }
+.nct-units .icon-button svg { width: 12px; height: 12px; }
+/* Добавление единицы: поиск по справочнику и список под полем — как раскрытый список сайта; код — справа. */
+.nct-unit-add { position: relative; margin-top: 8px; }
+.nct-unit-add .dir-search { width: 100%; }
+.nct-unit-menu { position: absolute; z-index: var(--z-dropdown); top: calc(100% + 4px); left: 0; right: 0; padding: 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); }
+.nct-unit-menu ul { display: grid; gap: 2px; max-height: 280px; margin: 0; padding: 0; overflow-y: auto; list-style: none; scrollbar-width: thin; }
+.nct-unit-add .nct-unit-menu button { display: flex; align-items: center; gap: 12px; width: 100%; height: auto; min-height: 34px; padding: 6px 10px; border: 0; border-radius: 6px; background: none; color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; line-height: 1.3; text-align: left; transition: none; }
+.nct-unit-add .nct-unit-menu button.active, .nct-unit-add .nct-unit-menu button:hover:not(:disabled) { background: var(--tf-chip); }
+.nct-unit-menu button span { flex: 1; min-width: 0; }
+.nct-unit-menu button code { color: var(--tf-muted); font-size: var(--fs-sm); }
+.nct-unit-menu p { margin: 0; padding: 10px; color: var(--tf-muted); font-size: var(--fs-sm); }

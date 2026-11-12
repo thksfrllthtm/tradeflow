@@ -2,6 +2,7 @@ package tnvedagent
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/trademarks"
@@ -48,5 +49,20 @@ func TestSimilarBrandForText(t *testing.T) {
 	agent = NewTNVEDAgentService(nil, testClient(broken, "deepseek", "", false), nil, nil, AgentSettings{})
 	if _, err := agent.similarBrand(context.Background(), "abibaS", func(agentUsage, bool) {}); err == nil {
 		t.Fatal("ответ не JSON должен быть ошибкой")
+	}
+}
+
+// Таблица техники на фото: каждый бренд из реестра в ответе, без предела в 5 знаков одного товара.
+func TestTrademarkHitsAllBrandsFromPhoto(t *testing.T) {
+	names := []string{"DOOSAN", "XCMG", "SDLG", "KOMATSU", "VOLVO", "BOBCAT", "BOMAG"}
+	records, brands := []trademarks.Record{}, []photoBrand{}
+	for i, name := range names {
+		records = append(records, trademarks.Record{RegNo: fmt.Sprintf("%d/ТЗ", i), Name: name})
+		brands = append(brands, photoBrand{written: name})
+	}
+	index := trademarks.NewIndex(records)
+	match := func(_ context.Context, texts []string, code string) ([]trademarks.Hit, error) { return index.Match(texts, code), nil }
+	if hits := trademarkHits(context.Background(), match, nil, brands, ""); len(hits) != len(names) {
+		t.Fatalf("got %d of %d: %+v", len(hits), len(names), hits)
 	}
 }

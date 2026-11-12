@@ -35,7 +35,7 @@ type BrandCheck struct {
 }
 
 const readBrandPrompt = `На фото — товар, упаковка или этикетка. Найди все бренды и знаки для таможенной проверки товарных знаков.
-- brands: text — только видимые буквы надписи, буква в букву, как на товаре: если написано SONV, так и пиши, не исправляй на SONY. Не дописывай слова, которых на фото нет, даже если знаешь полное название (видно «ҚАЗАҚСТАН ТЕМІР» — так и пиши, без «ЖОЛЫ»). Логотип без надписи — название бренда, только если уверенно узнаёшь знак. similar — известный бренд, если написание или логотип на него похожи, но отличаются (SONV → SONY, Abibas → ADIDAS); иначе пусто. Брендов не видно — пустой список.
+- brands: text — только видимые буквы надписи, буква в букву, как на товаре: если написано SONV, так и пиши, не исправляй на SONY. Не дописывай слова, которых на фото нет, даже если знаешь полное название (видно «ҚАЗАҚСТАН ТЕМІР» — так и пиши, без «ЖОЛЫ»). Логотип без надписи — название бренда, только если уверенно узнаёшь знак. similar — известный бренд, если написание или логотип на него похожи, но отличаются (SONV → SONY, Abibas → ADIDAS); иначе пусто. Перечисли все бренды, сколько бы их ни было (таблица, список техники — каждый бренд). Один бренд — одна запись: CAT и Caterpillar, разные модели одного бренда — один раз. Брендов не видно — пустой список.
 - pictures — заметные рисунки на логотипе, упаковке, этикетке и самом товаре (персонажи, животные, предметы, здания): существительные по-русски в единственном числе (поезд, юрта, медведь, рыба, корона); не форма и не цвет; рисунков нет — пустой список.
 - goods — что за товар и его общая категория, как в перечнях товаров, по-русски через запятую (конфеты, кондитерские изделия; наушники, аудиотехника; кроссовки, обувь); на фото только логотип — пусто.
 Не выдумывай. Ответь только JSON: {"brands":[{"text":"SONV","similar":"SONY"}],"pictures":["поезд"],"goods":"наушники"}`
@@ -258,6 +258,9 @@ func (s *TNVEDAgentService) checkBrand(ctx context.Context, text string, photos 
 	return result, nil
 }
 
+// maxPhotoBrands — предел брендов с фото: защита от бесконечного ответа модели, а не отбор.
+const maxPhotoBrands = 50
+
 type brandReading struct {
 	brands   []photoBrand
 	pictures []string
@@ -292,7 +295,7 @@ func (s *TNVEDAgentService) readBrands(ctx context.Context, photos []string, spe
 	for _, brand := range answer.Brands {
 		written := service.TruncateRunes(strings.TrimSpace(brand.Text), 100)
 		similar := service.TruncateRunes(strings.TrimSpace(brand.Similar), 100)
-		if (written != "" || similar != "") && len(reading.brands) < 10 {
+		if (written != "" || similar != "") && len(reading.brands) < maxPhotoBrands {
 			reading.brands = append(reading.brands, photoBrand{written: written, similar: similar})
 		}
 	}

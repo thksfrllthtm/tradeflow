@@ -1,4 +1,5 @@
-import { ChangeEvent, ReactNode, useEffect, useRef, useState } from 'react'
+import { ReactNode, useEffect, useRef, useState } from 'react'
+import { DropZone } from '@/shared/components/DropZone/DropZone'
 import { GoodsParseRow, SheetInfo } from '@/shared/types/goods'
 import { GoodsMapping } from '../../types'
 import '@/shared/styles/list-page.css'
@@ -23,7 +24,7 @@ type Props = {
   fileName: string
   selectedFileAvailable: boolean
   mappingFieldOptions: MappingOption[]
-  upload: (event: ChangeEvent<HTMLInputElement>) => void
+  upload: (file: File) => void
   addEmptyRow: () => void
   setSheet: (value: string) => void
   setHeaderRow: (value: number) => void
@@ -42,18 +43,17 @@ const shortLabel: Record<keyof GoodsMapping, string> = { name: 'Наименов
 // панель файла (лист, строки заголовков и товаров, «Применить») и лист «как в Excel» до низа окна. Колонке
 // назначают поле щелчком по её заголовку — назначенные видны в заголовках («Наименование ← Колонка 3»).
 export function ImportStep({ header, loading, sheets, sheet, headerRow, dataStartRow, headers, rawRows, mapping, fileName, selectedFileAvailable, mappingFieldOptions, upload, addEmptyRow, setSheet, setHeaderRow, setDataStartRow, reparseSelectedSheet, mappedFieldForHeader, setMappingForHeader, setRawRowIncluded, applyMapping }: Props) {
-  const fileInput = <input type="file" accept=".xlsx,.xls" onChange={upload} disabled={loading} />
+  const fileInput = <input type="file" accept=".xlsx,.xls" disabled={loading}
+    onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) upload(file) }} />
   const titlebar = <div className="estimate-bar rv-titlebar">{header}</div>
 
   // Файла ещё нет — строка заголовка (название сметы и этапы: видно, что это шаг 1 из 3) и зона загрузки.
   if (headers.length === 0 && sheets.length === 0) return <div className="goods-step-page rv-step im-step">
     {titlebar}
-    <label className={loading ? 'im-drop busy' : 'im-drop'}>
-      {fileInput}
-      <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 15v3.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V15" /></svg>
-      <strong>{loading ? 'Читаем файл…' : 'Перетащите Excel (XLSX или XLS) сюда или нажмите, чтобы выбрать файл'}</strong>
-      <span>Файл до 100 МБ. Фото из XLSX сжимаются и сохраняются только в этой смете; из старого XLS фото не читаются.</span>
-    </label>
+    <DropZone accept=".xlsx,.xls" disabled={loading} label="Excel поставщика" onFile={upload}
+      title={loading ? 'Читаем файл…' : 'Перетащите Excel поставщика сюда'}
+      hint="или нажмите, чтобы выбрать файл .xlsx или .xls до 100 МБ"
+      steps={['Колонки назначите щелчком по заголовку листа', 'Фото из XLSX сохранятся только в этой смете', 'Коды ТН ВЭД проверите, пошлины посчитаются по номенклатуре']} />
     <p className="im-alt">или <button type="button" className="button-link" onClick={addEmptyRow}>заполните строки вручную</button></p>
   </div>
 

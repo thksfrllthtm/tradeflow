@@ -136,3 +136,13 @@ func (s *TNVEDAgentService) ChangeModelRoles(ctx context.Context, swapped, shado
 	s.applyRoles(swapped, shadowOn)
 	return nil
 }
+
+// AskJSON — один короткий запрос основной модели без инструментов, ответ — JSON (подбор ОКТРУ в модуле НКТ).
+// В дневной лимит агента не входит.
+func (s *TNVEDAgentService) AskJSON(ctx context.Context, system, user string) (string, error) {
+	reply, err := s.mainModel().CompleteJSON(ctx, []agentMessage{{Role: "system", Content: system}, {Role: "user", Content: user}})
+	return reply.Content, err
+}
+
+// ModelConfigured — основная модель задана (ключ и название).
+func (s *TNVEDAgentService) ModelConfigured() bool { return s.mainModel().Configured() }

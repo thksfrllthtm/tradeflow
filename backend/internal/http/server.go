@@ -18,6 +18,7 @@ import (
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/employees"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/goods"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/legalacts"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/nct"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/riskindicators"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/tnvedagent"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/trademarks"
@@ -45,6 +46,7 @@ type Server struct {
 	agent             *tnvedagent.TNVEDAgentService
 	translator        *translator.Service
 	legalActs         *legalacts.Updater
+	nct               *nct.Service
 	actions           *repository.Repository
 	authMu            sync.Mutex
 	authRates         map[string]authRate
@@ -75,6 +77,9 @@ func NewServer(database *repository.Repository, cfg config.Config) *Server {
 		legalActs:  legalacts.NewUpdater(database),
 	}
 	server.agent.SetTrademarks(server.trademarks)
+	// ОКТРУ выбирает основная модель агента ТН ВЭД (одним коротким запросом, вне дневного лимита агента).
+	server.nct = nct.NewService(database, nct.NewClient(cfg.NCTAPIKey, cfg.NCTBaseURL, cfg.NCTRPS), server.agent,
+		time.Duration(max(cfg.NCTPollMinutes, 1))*time.Minute)
 	return server
 }
 
@@ -143,6 +148,8 @@ func (s *Server) StartBackground(ctx context.Context) {
 	if err := s.translator.ResumeInterrupted(ctx); err != nil {
 		log.Printf("translator: resume interrupted translations: %v", err)
 	}
+	// НКТ: подбор ОКТРУ (и прерванный перезапуском) и опрос статусов заявок раз в NCT_POLL_MINUTES.
+	s.nct.Start(ctx)
 }
 
 // RecoverInterrupted помечает ошибкой подборы ИИ, прерванные перезапуском сервера.
@@ -363,6 +370,30 @@ func (s *Server) Router() *gin.Engine {
 	translatorDocs.PATCH("/segments/:id", s.editTranslatorSegment)
 	translatorDocs.POST("/segments/:id/retranslate", s.retranslateTranslatorSegment)
 	translatorDocs.GET("/segments/:id/history", s.translatorSegmentHistory)
+
+	// Регистрация товаров в Национальном каталоге товаров по инвойсу (NTIN) — пока только администратор.
+	nctRoutes := router.Group("/api/nct")
+	nctRoutes.Use(s.requireUser, s.requireAdmin)
+	nctRoutes.GET("/status", s.nctStatus)
+	nctRoutes.GET("/settings", s.nctSettings)
+	nctRoutes.PUT("/settings", s.saveNCTSettings)
+	nctRoutes.POST("/dictionaries/import", s.importNCTDictionaries)
+	nctRoutes.POST("/dictionaries/refresh", s.refreshNCTDictionaries)
+	nctRoutes.GET("/oktru", s.searchNCTOKTRU)
+	nctRoutes.GET("/units", s.listNCTUnits)
+	nctRoutes.GET("/batches", s.listNCTBatches)
+	nctRoutes.POST("/batches", s.createNCTBatch)
+	nctRoutes.GET("/batches/:id", s.getNCTBatch)
+	nctRoutes.DELETE("/batches/:id", s.deleteNCTBatch)
+	nctRoutes.GET("/batches/:id/export", s.exportNCTBatch)
+	nctRoutes.POST("/send", s.sendNCTRows)
+	nctRoutes.POST("/refresh", s.refreshNCTStatuses)
+	nctRoutes.POST("/rows/confirm", s.confirmNCTRows)
+	nctRoutes.PATCH("/rows/:id", s.updateNCTRow)
+	nctRoutes.POST("/rows/:id/duplicate-decision", s.decideNCTDuplicate)
+	nctRoutes.POST("/rows/:id/publish", s.publishNCTRow)
+	nctRoutes.POST("/rows/:id/reset", s.resetNCTRow)
+	nctRoutes.POST("/rows/:id/recreate", s.recreateNCTRow)
 
 	// Сервер отдаёт только API (сайт — на Vercel): любой неизвестный адрес — JSON 404.
 	router.NoRoute(func(c *gin.Context) {

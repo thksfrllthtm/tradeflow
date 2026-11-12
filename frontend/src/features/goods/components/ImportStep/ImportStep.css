@@ -13,14 +13,7 @@
   .goods-calculator-embedded.is-import .goods-page { padding: 16px; }
 }
 
-/* Пустое состояние: файла ещё нет. */
-.im-drop { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 260px; margin: 0; padding: 32px 24px; border: 1.5px dashed var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); color: var(--tf-muted); text-align: center; cursor: pointer; transition: border-color .15s, background .15s; }
-.im-drop:hover, .im-drop:focus-within { border-color: var(--tf-green); background: var(--tf-green-soft); }
-.im-drop svg { color: var(--tf-green); }
-.im-drop.busy { cursor: progress; opacity: .7; }
-.im-drop strong { color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; }
-.im-drop span { font-size: var(--fs-sm); }
-.im-drop input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+/* Пустое состояние: файла ещё нет — общий DropZone и ссылка «заполните вручную». */
 .im-alt { margin: 0; color: var(--tf-muted); font-size: var(--fs-sm); text-align: center; }
 
 /* Панель файла: сводка «откуда читаем» — как «Параметры расчёта» этапа проверки (rv-params-*), справа — счётчик и кнопки. */

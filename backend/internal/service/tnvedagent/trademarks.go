@@ -44,7 +44,8 @@ func (s *TNVEDAgentService) checkTrademarks(ctx context.Context, session reposit
 	if best := result.Best(); best != nil {
 		code = best.Code
 	}
-	return trademarkHits(ctx, s.trademarks.Match, sessionNames(session), photoBrands(transcript), code)
+	hits := trademarkHits(ctx, s.trademarks.Match, sessionNames(session), photoBrands(transcript), code)
+	return hits[:min(len(hits), trademarks.MaxRowHits)]
 }
 
 type matchFunc func(ctx context.Context, texts []string, code string) ([]trademarks.Hit, error)

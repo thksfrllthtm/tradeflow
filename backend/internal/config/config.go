@@ -89,6 +89,13 @@ type Config struct {
 	// RegistrationDisabled: запретить самостоятельную регистрацию (ALLOW_REGISTRATION=false).
 	// На публичном сервере сотрудников заводит bootstrap-admin.
 	RegistrationDisabled bool
+	// Национальный каталог товаров (модуль «Регистрация в НКТ»): ключ API (NCT_API_KEY, только на сервере),
+	// адрес (NCT_BASE_URL; у тестовой среды свой адрес и ключ), запросов в секунду (NCT_RPS) и период опроса
+	// статусов заявок в минутах (NCT_POLL_MINUTES).
+	NCTAPIKey      string
+	NCTBaseURL     string
+	NCTRPS         float64
+	NCTPollMinutes int
 }
 
 func Load() (Config, error) {
@@ -108,6 +115,14 @@ func Load() (Config, error) {
 	}
 
 	compareFull, err := boolEnv("TNVED_DOCUMENTS_COMPARE_FULL", false)
+	if err != nil {
+		return Config{}, err
+	}
+	nctRPS, err := strconv.ParseFloat(stringEnv("NCT_RPS", "1"), 64)
+	if err != nil || nctRPS <= 0 {
+		return Config{}, fmt.Errorf("NCT_RPS must be a positive number")
+	}
+	nctPollMinutes, err := positiveIntEnv("NCT_POLL_MINUTES", 5)
 	if err != nil {
 		return Config{}, err
 	}
@@ -215,6 +230,10 @@ func Load() (Config, error) {
 		TNVEDAIShadowBudgetUSD:      prices["TNVED_AI_SHADOW_BUDGET_USD"],
 		TNVEDAIShadowDailyLimit:     shadowDailyLimit,
 		RegistrationDisabled:        !allowRegistration,
+		NCTAPIKey:                   strings.TrimSpace(os.Getenv("NCT_API_KEY")),
+		NCTBaseURL:                  stringEnv("NCT_BASE_URL", "https://nationalcatalog.kz/gwp"),
+		NCTRPS:                      nctRPS,
+		NCTPollMinutes:              nctPollMinutes,
 	}, nil
 }
 

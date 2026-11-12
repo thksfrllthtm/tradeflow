@@ -21,7 +21,8 @@ const (
 	KindBrand     = "brand"
 	KindLookalike = "lookalike"
 	maxWindow     = 4
-	maxHits       = 5
+	// MaxRowHits — знаков на один товар (строка сметы, итог подбора); «/троис» — все найденные.
+	MaxRowHits = 5
 )
 
 // Record — запись реестра для поиска (без картинки логотипа).
@@ -118,7 +119,7 @@ func NewIndex(records []Record) *Index {
 	return index
 }
 
-// Match — знаки реестра в наименованиях товара (до 5): сначала той же товарной позиции, что code.
+// Match — знаки реестра в наименованиях товара, все: сначала той же товарной позиции, что code.
 func (index *Index) Match(texts []string, code string) []Hit {
 	code = digitsOnly(code)
 	itemStems := goodsStems(strings.Join(texts, " "))
@@ -144,7 +145,7 @@ func (index *Index) Match(texts []string, code string) []Hit {
 	return SortHits(hits)
 }
 
-// SortHits — сначала той же товарной позиции, затем знак как в реестре, затем длиннее совпадение; до 5.
+// SortHits — сначала той же товарной позиции, затем знак как в реестре, затем длиннее совпадение.
 func SortHits(hits []Hit) []Hit {
 	sort.SliceStable(hits, func(i, j int) bool {
 		if hitRank(hits[i]) != hitRank(hits[j]) {
@@ -155,9 +156,6 @@ func SortHits(hits []Hit) []Hit {
 		}
 		return hits[i].RegNo < hits[j].RegNo
 	})
-	if len(hits) > maxHits {
-		hits = hits[:maxHits]
-	}
 	return hits
 }
 

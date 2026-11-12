@@ -1,4 +1,4 @@
-import { ChangeEvent, Dispatch, SetStateAction, useRef, useState } from 'react'
+import { Dispatch, SetStateAction, useRef, useState } from 'react'
 import { GoodsCalculationResult, GoodsItemInput, GoodsParseRow, GoodsSourceSnapshot, SheetInfo } from '@/shared/types/goods'
 import { goodsEstimatesApi } from '../goodsEstimatesApi'
 import { GoodsMapping } from '../types'
@@ -65,10 +65,7 @@ export function useExcelImport({ estimateId, items, packageWeightKg, setItems, s
     }
   }
 
-  async function upload(event: ChangeEvent<HTMLInputElement>) {
-    const picked = event.target.files?.[0]
-    event.target.value = ''
-    if (!picked) return
+  async function upload(picked: File) {
     // Копия в памяти: при смене листа файл отправляется снова, а файл на диске к этому времени
     // могут открыть в Excel или изменить — тогда браузер обрывает отправку («Failed to fetch»).
     let file: File

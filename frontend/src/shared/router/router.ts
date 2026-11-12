@@ -17,6 +17,7 @@ import { useEffect, useState } from 'react'
 //   /util-fee                — калькулятор утильсбора
 //   /export-check            — сверка инвойса с экспортной декларацией КНР
 //   /translator[/id]         — перевод Word-документов: список или документ
+//   /nct[/id]                — получение NTIN: карточки товаров в НКТ по инвойсу: партии или партия (только администратор)
 //   /login, /register        — вход и регистрация
 type Route =
   | { page: 'home' }
@@ -34,6 +35,7 @@ type Route =
   | { page: 'utilFee' }
   | { page: 'exportCheck' }
   | { page: 'translator'; documentId: number | null }
+  | { page: 'nct'; batchId: number | null }
   | { page: 'login' }
   | { page: 'register' }
 
@@ -54,6 +56,7 @@ export const paths = {
   utilFee: '/util-fee',
   exportCheck: '/export-check',
   translator: (id?: number | null) => id ? `/translator/${id}` : '/translator',
+  nct: (id?: number | null) => id ? `/nct/${id}` : '/nct',
   login: '/login',
   register: '/register',
 }
@@ -79,6 +82,8 @@ export function parseRoute(pathname: string): Route | null {
   if (path === paths.exportCheck) return { page: 'exportCheck' }
   const translatorDocument = /^\/translator(?:\/(\d+))?$/.exec(path)
   if (translatorDocument) return { page: 'translator', documentId: translatorDocument[1] ? Number(translatorDocument[1]) : null }
+  const nctBatch = /^\/nct(?:\/(\d+))?$/.exec(path)
+  if (nctBatch) return { page: 'nct', batchId: nctBatch[1] ? Number(nctBatch[1]) : null }
   if (path === paths.login) return { page: 'login' }
   if (path === paths.register) return { page: 'register' }
   return null

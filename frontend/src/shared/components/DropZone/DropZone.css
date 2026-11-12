@@ -1,0 +1,27 @@
+/* Зона загрузки файла (DropZone). Фон — бледная сетка листа Excel, к центру растворяется, чтобы не мешать
+   тексту; при наведении и перетаскивании сетка зеленеет. */
+.drop-zone { --paper: var(--tf-card); --line: var(--tf-border); position: relative; display: flex; flex: none; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 360px; margin: 0; padding: 40px 24px; border: 1.5px dashed var(--tf-border-strong); border-radius: var(--tf-radius-card); color: var(--tf-text-2); font-weight: 400; text-align: center; cursor: pointer; transition: border-color .15s ease-out, background-color .15s ease-out;
+  background:
+    radial-gradient(ellipse 55% 65% at 50% 50%, var(--paper) 40%, transparent 100%),
+    linear-gradient(var(--line) 1px, transparent 1px) 0 -1px / 100% 28px,
+    linear-gradient(90deg, var(--line) 1px, transparent 1px) -1px 0 / 120px 100%,
+    var(--paper); }
+.drop-zone:hover, .drop-zone.dragging { --paper: var(--tf-green-soft); --line: var(--tf-green-border); border-color: var(--tf-green); }
+.drop-zone:focus-within { outline: 2px solid var(--tf-focus-ring); outline-offset: 2px; }
+.drop-zone.busy { cursor: progress; }
+.drop-zone input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.drop-zone b { color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; word-break: break-word; }
+.drop-zone > span:not(.drop-zone-icon) { font-size: var(--fs-md); }
+.drop-zone-icon { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 6px; border-radius: 50%; background: var(--tf-green-soft); color: var(--tf-green); }
+.drop-zone-icon svg { width: 22px; height: 22px; }
+.drop-zone:hover .drop-zone-icon, .drop-zone.dragging .drop-zone-icon { background: var(--tf-card); }
+.drop-zone-steps { display: grid; grid-auto-flow: column; justify-content: center; gap: 10px 32px; margin: 24px 0 0; padding: 0; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: 1.4; list-style: none; counter-reset: drop-step; }
+.drop-zone-steps li { display: flex; align-items: center; gap: 10px; max-width: 280px; text-align: left; counter-increment: drop-step; }
+.drop-zone-steps li::before { content: counter(drop-step); display: grid; flex: none; place-items: center; width: 22px; height: 22px; border: 1px solid var(--tf-green-border); border-radius: 50%; background: var(--tf-card); color: var(--tf-green); font: 600 var(--fs-xs)/1 var(--tf-num); }
+/* В боковой панели — ниже и мельче. */
+.drop-zone.compact { min-height: 170px; padding: 24px 16px; }
+.drop-zone.compact b { font-size: var(--fs-md); }
+.drop-zone.compact > span:not(.drop-zone-icon) { font-size: var(--fs-sm); }
+.drop-zone.compact .drop-zone-icon { width: 40px; height: 40px; margin-bottom: 4px; }
+.drop-zone.compact .drop-zone-icon svg { width: 18px; height: 18px; }
+@media (max-width: 900px) { .drop-zone-steps { grid-auto-flow: row; } }

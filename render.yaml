@@ -40,3 +40,8 @@ services:
       # Поиск в интернете для агента подбора кода (Tavily); без ключа агент работает без интернета.
       - key: TAVILY_API_KEY
         sync: false
+      # «Регистрация в НКТ»: ключ API Национального каталога товаров (без него отправка заявок недоступна).
+      - key: NCT_API_KEY
+        sync: false
+      - key: NCT_BASE_URL
+        value: "https://nationalcatalog.kz/gwp"

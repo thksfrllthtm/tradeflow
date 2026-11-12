@@ -82,14 +82,27 @@ var actionLabels = map[string]string{
 
 	"POST /api/tnved-agent/documents-base/comparison/:id/review": "Разбор расхождения источников документов",
 	"PUT /api/tnved-agent/documents-base/source":                 "Источник «Документов для ввоза»",
-	"PUT /api/tnved-agent/models":                                 "Модели ИИ-агента",
-	"POST /api/legal-acts/check":                               "Проверка обновлений актов",
+	"PUT /api/tnved-agent/models":                                "Модели ИИ-агента",
+	"POST /api/legal-acts/check":                                 "Проверка обновлений актов",
 	"POST /api/legal-acts/revisions/:id/approve":                 "Одобрение редакции акта",
 	"POST /api/legal-acts/revisions/:id/reject":                  "Отклонение редакции акта",
 	"POST /api/legal-acts/suggestions":                           "Новый код для кода прошлой редакции",
 	"POST /api/legal-acts/amendments/resolve":                    "Изменяющее решение отмечено учтённым",
 
 	"PUT /api/hints": "Изменение справочника подсказок",
+
+	"PUT /api/nct/settings":                     "Настройки регистрации в НКТ",
+	"POST /api/nct/dictionaries/import":         "Загрузка справочников НКТ из шаблона",
+	"POST /api/nct/dictionaries/refresh":        "Обновление справочников НКТ",
+	"POST /api/nct/batches":                     "Загрузка инвойса для регистрации в НКТ",
+	"DELETE /api/nct/batches/:id":               "Удаление партии НКТ",
+	"POST /api/nct/send":                        "Отправка заявок в НКТ",
+	"PATCH /api/nct/rows/:id":                   "Правка заявки НКТ",
+	"POST /api/nct/rows/confirm":                "Подтверждение ОКТРУ строк НКТ",
+	"POST /api/nct/rows/:id/duplicate-decision": "Решение по похожим карточкам НКТ",
+	"POST /api/nct/rows/:id/publish":            "Публикация карточки НКТ",
+	"POST /api/nct/rows/:id/reset":              "Сброс зависшей заявки НКТ",
+	"POST /api/nct/rows/:id/recreate":           "Создание заново отклонённой заявки НКТ",
 }
 
 // notRecorded — POST без изменений данных (расчёты, проверки, поиск, выгрузки) и регистрация (на проде закрыта).
@@ -111,6 +124,7 @@ var notRecorded = map[string]bool{
 	"POST /api/ceramics/lookup":            true,
 	"POST /api/ceramics/analyze":           true,
 	"POST /api/ceramics/price":             true,
+	"POST /api/nct/refresh":                true,
 }
 
 // recordAction — после обработчика: изменение от вошедшего сотрудника (его кладёт requireUser) пишется

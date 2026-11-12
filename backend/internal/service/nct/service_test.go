@@ -1,0 +1,386 @@
+package nct
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
+)
+
+// fakeStore — строки партии в памяти. Claim и Release повторяют условия SQL репозитория.
+type fakeStore struct {
+	mu       sync.Mutex
+	rows     map[int64]repository.NCTRow
+	history  []string
+	settings string
+}
+
+func (s *fakeStore) NCTRow(_ context.Context, id int64) (repository.NCTRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row, ok := s.rows[id]
+	if !ok {
+		return row, repository.ErrNotFound
+	}
+	return row, nil
+}
+
+func (s *fakeStore) ClaimNCTRow(_ context.Context, id int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row := s.rows[id]
+	if row.RequestID != nil || row.Status != "draft" {
+		return false, nil
+	}
+	row.Status, row.Error = "creating", ""
+	s.rows[id] = row
+	return true, nil
+}
+
+func (s *fakeStore) ReleaseNCTRow(_ context.Context, id int64, message string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row := s.rows[id]
+	if row.RequestID != nil || row.Status != "creating" {
+		return false, nil
+	}
+	row.Status, row.Error = "draft", message
+	s.rows[id] = row
+	return true, nil
+}
+
+func (s *fakeStore) RecreateNCTRow(_ context.Context, id int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row := s.rows[id]
+	if row.Status != "rejected" || row.NTIN != "" || row.RequestID == nil {
+		return false, nil
+	}
+	s.history = append(s.history, fmt.Sprintf("draft: прежняя заявка %d отклонена", *row.RequestID))
+	row.Status, row.RequestID, row.Error = "draft", nil, ""
+	s.rows[id] = row
+	return true, nil
+}
+
+func (s *fakeStore) SaveNCTRequestID(_ context.Context, id, requestID int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row := s.rows[id]
+	row.RequestID, row.Status, row.Error = &requestID, "new", ""
+	s.rows[id] = row
+	s.history = append(s.history, "new")
+	return nil
+}
+
+func (s *fakeStore) SetNCTRowError(_ context.Context, id int64, message string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row := s.rows[id]
+	row.Error = message
+	s.rows[id] = row
+	return nil
+}
+
+func (s *fakeStore) SaveNCTRowState(_ context.Context, row repository.NCTRow, comment string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.rows[row.ID].Status != row.Status {
+		s.history = append(s.history, row.Status+": "+comment)
+	}
+	s.rows[row.ID] = row
+	return nil
+}
+
+func (s *fakeStore) NCTDictionaryLookup(_ context.Context, dictionary, value string) (repository.NCTDictionaryItem, error) {
+	items := map[string]repository.NCTDictionaryItem{
+		"country/китай": {Code: "CN", NameRu: "КИТАЙ"}, "measure_unit/штука": {Code: "796", NameRu: "Штука"},
+		"measure_unit/пара (2 шт.)": {Code: "715", NameRu: "Пара (2 шт.)"},
+	}
+	item, ok := items[dictionary+"/"+strings.ToLower(value)]
+	if !ok {
+		return item, repository.ErrNotFound
+	}
+	return item, nil
+}
+
+func (s *fakeStore) Setting(context.Context, string) (string, error) { return s.settings, nil }
+
+func confirmedRow(id int64) repository.NCTRow {
+	fields, _ := json.Marshal(Fields{
+		OKTRU: "1068-0010-0001-100042624", NameRu: "Сверло X", NameKk: "Сверло X", ShortNameRu: "Сверло X",
+		Country: "Китай", MeasureUnit: "Штука", Quantity: "796", TNVED: "8207509000", Manufacturer: "X CO., LTD.",
+	})
+	return repository.NCTRow{ID: id, Status: "draft", Fields: fields, OKTRUConfirmed: true}
+}
+
+// fakeNCT — заглушка API НКТ: считает вызовы по методам.
+type fakeNCT struct {
+	creates, updates, moderations atomic.Int32
+	createStatus                  int
+}
+
+func (f *fakeNCT) handler(t *testing.T) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/products/requests"):
+			f.creates.Add(1)
+			if f.createStatus != 0 {
+				w.WriteHeader(f.createStatus)
+				w.Write([]byte(`{"code":"VALIDATION_ERROR","message":"Неверный ОКТРУ"}`))
+				return
+			}
+			var body ProductRequest
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Attributes) == 0 {
+				t.Errorf("тело заявки: %v", err)
+			}
+			w.Write([]byte(`{"id":4125}`))
+		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/moderation"):
+			f.moderations.Add(1)
+		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/requests/4125"):
+			f.updates.Add(1)
+		default:
+			t.Errorf("неожиданный запрос %s %s", r.Method, r.URL.Path)
+		}
+	}
+}
+
+func testService(t *testing.T, api *fakeNCT, rows ...repository.NCTRow) (*Service, *fakeStore) {
+	st := &fakeStore{rows: map[int64]repository.NCTRow{}}
+	for _, row := range rows {
+		st.rows[row.ID] = row
+	}
+	return &Service{store: st, client: testClient(t, api.handler(t))}, st
+}
+
+// Единица в настройках — только из справочника НКТ и его написанием: опечатка не сохраняется.
+func TestSettingsMeasureUnitFromDictionary(t *testing.T) {
+	svc, _ := testService(t, &fakeNCT{})
+	if name, err := svc.measureUnit(context.Background(), " штука "); err != nil || name != "Штука" {
+		t.Fatalf("штука → %q, %v", name, err)
+	}
+	if _, err := svc.measureUnit(context.Background(), "Пра"); err == nil {
+		t.Fatal("единицы «Пра» нет в справочнике — ожидалась ошибка")
+	}
+}
+
+// Список единиц в настройках: написание из справочника, без повторов, единица по умолчанию — всегда в списке.
+func TestCheckSettingsUnits(t *testing.T) {
+	svc, _ := testService(t, &fakeNCT{})
+	got, err := svc.checkSettings(context.Background(), Settings{MeasureUnit: "пара (2 шт.)", Units: []string{" штука", "Штука", ""}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MeasureUnit != "Пара (2 шт.)" || !reflect.DeepEqual(got.Units, []string{"Штука", "Пара (2 шт.)"}) {
+		t.Fatalf("единица %q, список %q", got.MeasureUnit, got.Units)
+	}
+	if _, err := svc.checkSettings(context.Background(), Settings{MeasureUnit: "Штука", Units: []string{"Штука", "Пра"}}); err == nil {
+		t.Fatal("единицы «Пра» нет в справочнике — ожидалась ошибка")
+	}
+}
+
+// «Создать заново»: отклонённая заявка без NTIN — строка снова черновик без заявки, поля и подтверждённый ОКТРУ
+// на месте, номер прежней заявки — в истории. Другие статусы и отказ с найденной карточкой (NTIN есть) — нельзя.
+func TestRecreateRejectedRow(t *testing.T) {
+	requestID := int64(4125)
+	rejected := confirmedRow(1)
+	rejected.Status, rejected.RequestID, rejected.Error = "rejected", &requestID, "старая ошибка"
+	withNTIN := confirmedRow(2)
+	withNTIN.Status, withNTIN.RequestID, withNTIN.NTIN = "rejected", &requestID, "0200451949150"
+	moderation := confirmedRow(3)
+	moderation.Status, moderation.RequestID = "onModeration", &requestID
+	svc, st := testService(t, &fakeNCT{}, rejected, withNTIN, moderation)
+
+	if err := svc.Recreate(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	row := st.rows[1]
+	if row.Status != "draft" || row.RequestID != nil || row.Error != "" || !row.OKTRUConfirmed || string(row.Fields) != string(rejected.Fields) {
+		t.Fatalf("строка после «Создать заново»: %+v", row)
+	}
+	if len(st.history) == 0 || !strings.Contains(st.history[len(st.history)-1], "4125") {
+		t.Fatalf("в истории нет прежней заявки: %v", st.history)
+	}
+	for _, id := range []int64{2, 3} {
+		if err := svc.Recreate(context.Background(), id); err == nil {
+			t.Errorf("строка %d (%s): «Создать заново» должно быть недоступно", id, st.rows[id].Status)
+		}
+	}
+}
+
+// Повторная отправка той же строки не создаёт вторую заявку: второй запуск обновляет созданную.
+func TestSendRowIsIdempotent(t *testing.T) {
+	api := &fakeNCT{}
+	svc, st := testService(t, api, confirmedRow(1))
+	ctx := context.Background()
+	if err := svc.sendRow(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	row := st.rows[1]
+	if row.RequestID == nil || *row.RequestID != 4125 || row.Status != "onModeration" {
+		t.Fatalf("после отправки: %+v", row)
+	}
+	if err := svc.sendRow(ctx, 1); err != nil { // уже на модерации — ничего не делаем
+		t.Fatal(err)
+	}
+	row.Status = "underRevision" // модератор вернул на доработку → повторная отправка обновляет заявку
+	st.rows[1] = row
+	if err := svc.sendRow(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if api.creates.Load() != 1 || api.updates.Load() != 1 || api.moderations.Load() != 2 {
+		t.Fatalf("создано %d, обновлено %d, на модерацию %d", api.creates.Load(), api.updates.Load(), api.moderations.Load())
+	}
+}
+
+// Одновременные запуски для одной строки создают одну заявку.
+func TestSendRowConcurrentCreatesOnce(t *testing.T) {
+	api := &fakeNCT{}
+	svc, _ := testService(t, api, confirmedRow(1))
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = svc.sendRow(context.Background(), 1)
+		}()
+	}
+	wg.Wait()
+	if api.creates.Load() != 1 {
+		t.Fatalf("создано заявок: %d", api.creates.Load())
+	}
+}
+
+// 422 при создании: заявки нет, строка снова draft с текстом ошибки НКТ — можно исправить и отправить.
+func TestSendRowDefiniteErrorReleasesRow(t *testing.T) {
+	api := &fakeNCT{createStatus: http.StatusUnprocessableEntity}
+	svc, st := testService(t, api, confirmedRow(1))
+	if err := svc.sendRow(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	row := st.rows[1]
+	if row.Status != "draft" || row.RequestID != nil || !strings.Contains(row.Error, "Неверный ОКТРУ") {
+		t.Fatalf("%+v", row)
+	}
+}
+
+// 500 при создании: заявка могла создаться — строка остаётся creating и повторно не отправляется.
+func TestSendRowUnknownOutcomeBlocksResend(t *testing.T) {
+	api := &fakeNCT{createStatus: http.StatusInternalServerError}
+	svc, st := testService(t, api, confirmedRow(1))
+	ctx := context.Background()
+	_ = svc.sendRow(ctx, 1)
+	_ = svc.sendRow(ctx, 1)
+	if row := st.rows[1]; row.Status != "creating" || !strings.Contains(row.Error, "Сбросить") || api.creates.Load() != 1 {
+		t.Fatalf("%+v, создано %d", row, api.creates.Load())
+	}
+	if err := svc.Reset(ctx, 1); err != nil || st.rows[1].Status != "draft" {
+		t.Fatalf("сброс: %v, %+v", err, st.rows[1])
+	}
+}
+
+func TestSendRowRequiresConfirmedOKTRU(t *testing.T) {
+	api := &fakeNCT{}
+	row := confirmedRow(1)
+	row.OKTRUConfirmed = false
+	svc, st := testService(t, api, row)
+	_ = svc.sendRow(context.Background(), 1)
+	if api.creates.Load() != 0 || !strings.Contains(st.rows[1].Error, "ОКТРУ") {
+		t.Fatalf("%+v", st.rows[1])
+	}
+}
+
+func pollingRow(status string) repository.NCTRow {
+	id := int64(4125)
+	row := confirmedRow(1)
+	row.RequestID, row.Status = &id, status
+	return row
+}
+
+func statusAPI(t *testing.T, status string, duplicates string, decisions *atomic.Int32) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/status"):
+			w.Write([]byte(status))
+		case strings.HasSuffix(r.URL.Path, "/duplicates"):
+			w.Write([]byte(duplicates))
+		case strings.HasSuffix(r.URL.Path, "/duplicate-decision"):
+			decisions.Add(1)
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["decision"] != "USE_EXISTING" || body["ntin"] != "0200289239164" {
+				t.Errorf("решение %v", body)
+			}
+		default:
+			t.Errorf("неожиданный запрос %s", r.URL.Path)
+		}
+	}
+}
+
+// Карточка уже существует: rejected с NTIN — NTIN записан, заявка завершена.
+func TestPollRowExistingCardSavesNTIN(t *testing.T) {
+	st := &fakeStore{rows: map[int64]repository.NCTRow{1: pollingRow("onModeration")}}
+	svc := &Service{store: st, client: testClient(t, statusAPI(t,
+		`{"code":"rejected","value":"Отклонено","comment":"Карточка уже существует","ntinCode":"0200121958529","productUrl":"https://nationalcatalog.kz/product/1"}`, "", nil))}
+	if err := svc.pollRow(context.Background(), st.rows[1]); err != nil {
+		t.Fatal(err)
+	}
+	row := st.rows[1]
+	if row.Status != "rejected" || row.NTIN != "0200121958529" || row.ProductURL == "" || len(st.history) != 1 {
+		t.Fatalf("%+v %v", row, st.history)
+	}
+}
+
+// Похожие карточки: список сохраняется; автовыбор выключен — решения нет.
+func TestPollRowDuplicatesWaitForUser(t *testing.T) {
+	var decisions atomic.Int32
+	st := &fakeStore{rows: map[int64]repository.NCTRow{1: pollingRow("onModeration")}}
+	svc := &Service{store: st, client: testClient(t, statusAPI(t,
+		`{"code":"underRevision","reason":"Potential duplicate products found","nextAction":{"method":"GET","endpoint":"/gwp/portal/api/v1/products/requests/4125/duplicates"}}`,
+		`[{"orderNumber":1,"name":"Сверло","ntin":"0200289239164","similarity":97.2}]`, &decisions))}
+	if err := svc.pollRow(context.Background(), st.rows[1]); err != nil {
+		t.Fatal(err)
+	}
+	row := st.rows[1]
+	if row.Status != "underRevision" || !strings.Contains(string(row.Duplicates), "0200289239164") || decisions.Load() != 0 {
+		t.Fatalf("%+v, решений %d", row, decisions.Load())
+	}
+}
+
+// Автовыбор по порогу: совпадение 97,2 % ≥ 95 % — выбрана существующая карточка.
+func TestPollRowAutoDuplicateDecision(t *testing.T) {
+	var decisions atomic.Int32
+	st := &fakeStore{rows: map[int64]repository.NCTRow{1: pollingRow("onModeration")}, settings: `{"autoDuplicateThreshold":95}`}
+	svc := &Service{store: st, client: testClient(t, statusAPI(t,
+		`{"code":"underRevision","nextAction":{"endpoint":"/gwp/portal/api/v1/products/requests/4125/duplicates"}}`,
+		`[{"ntin":"0200000000001","similarity":80},{"ntin":"0200289239164","similarity":97.2}]`, &decisions))}
+	if err := svc.pollRow(context.Background(), st.rows[1]); err != nil {
+		t.Fatal(err)
+	}
+	if decisions.Load() != 1 || st.rows[1].Status != "onModeration" {
+		t.Fatalf("решений %d, статус %s", decisions.Load(), st.rows[1].Status)
+	}
+}
+
+func TestParseRanking(t *testing.T) {
+	pool := map[string]Candidate{
+		"A": {Code: "A", Name: "Сверла"}, "B": {Code: "B", Name: "Буры"}, "C": {Code: "C", Name: "Фрезы"},
+	}
+	got, err := parseRanking("```json\n{\"candidates\":[{\"code\":\"B\",\"confidence\":40,\"reason\":\"ближе\"},{\"code\":\"Z\",\"confidence\":99},{\"code\":\"A\",\"confidence\":95,\"reason\":\"сверло\"}]}\n```", pool)
+	if err != nil || len(got) != 2 || got[0].Code != "A" || got[0].Confidence != 95 || got[0].Source != "ai" || got[1].Code != "B" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestSearchWords(t *testing.T) {
+	got := strings.Join(SearchWords("Сменная часть для ручного инструмента: Сверло 6 мм"), ",")
+	if got != "сменная,часть,ручного,инструмента,сверло" {
+		t.Fatalf("%s", got)
+	}
+}

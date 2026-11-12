@@ -19,6 +19,8 @@ import { UtilFeePage } from '@/features/utilFee/UtilFeePage'
 import { ExportCheckPage } from '@/features/exportCheck/ExportCheckPage'
 import { TranslatorPage } from '@/features/translator/TranslatorPage'
 import { TranslatorDocumentPage } from '@/features/translator/TranslatorDocumentPage'
+import { NctPage } from '@/features/nct/NctPage'
+import { NctBatchPage } from '@/features/nct/NctBatchPage'
 import { navigate, parseRoute, paths, usePathname } from '@/shared/router/router'
 
 const estimatePages: string[] = ['goods', 'products', 'decisions', 'ceramics']
@@ -34,7 +36,7 @@ export function App() {
   const authPage = route?.page === 'login' || route?.page === 'register'
   // Сотрудники и журнал агента — только администратору, «Переводчик» — переводчику и администратору, сметы,
   // справочник товаров, база решений и керамика — не переводчику; остальных на главную.
-  const adminPages: string[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates']
+  const adminPages: string[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates', 'nct']
   const knownRoute = route !== null && !(user !== null && (adminPages.includes(route.page) && !isAdmin(user) || route.page === 'translator' && !canTranslate(user) || estimatePages.includes(route.page) && !canEstimate(user)))
 
   useEffect(() => {
@@ -104,5 +106,8 @@ export function App() {
     case 'translator': return !canTranslate(user) ? null : route.documentId
       ? <TranslatorDocumentPage key={route.documentId} user={user} documentId={route.documentId} onLogout={() => void logout()} />
       : <TranslatorPage user={user} onLogout={() => void logout()} />
+    case 'nct': return !isAdmin(user) ? null : route.batchId
+      ? <NctBatchPage key={route.batchId} user={user} batchId={route.batchId} onLogout={() => void logout()} />
+      : <NctPage user={user} onLogout={() => void logout()} />
   }
 }

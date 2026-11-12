@@ -211,7 +211,8 @@ func (s *Service) Check(ctx context.Context, rows []CheckRow) ([][]Hit, error) {
 				texts = append(texts, text)
 			}
 		}
-		result[number] = index.Match(texts, row.Code)
+		hits := index.Match(texts, row.Code)
+		result[number] = hits[:min(len(hits), MaxRowHits)]
 	}
 	return result, nil
 }
