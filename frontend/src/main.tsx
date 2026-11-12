@@ -1,9 +1,10 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { App } from '@/app/App'
+// Общие стили — до App: стили страниц подключаются после них и при равной специфичности побеждают.
 import '@/shared/styles/base.css'
 import '@/shared/styles/app-shell.css'
 import '@/shared/styles/sheet.css'
+import { App } from '@/app/App'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

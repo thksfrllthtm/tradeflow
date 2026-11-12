@@ -209,7 +209,7 @@
 .ag-disclaimer { margin-left: auto; }
 
 /* Фото открываются крупно по нажатию. */
-.ag-photo { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.ag-photo, .ag-photo:hover:not(:disabled) { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; }
 .ag-photo img { display: block; }
 .ag-photo:focus-visible { outline: 2px solid var(--tf-green); outline-offset: 2px; border-radius: var(--tf-radius); }
 

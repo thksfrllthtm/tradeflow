@@ -13,7 +13,7 @@
 .xs-host .jss_content { padding: 0; border: 0; box-shadow: none; overflow: visible; }
 /* Без рамки библиотеки (снизу и справа 1px): рамку даёт карточка, а «Итого» прилипало бы выше нижней рамки. */
 .xs-host table.jss_worksheet { width: 100%; table-layout: fixed; border: 0; border-collapse: separate; border-spacing: 0; font-family: inherit; font-size: var(--fs-md); line-height: 1.3; color: var(--tf-text); }
-.xs-host table.jss_worksheet td { padding: 0 10px !important; height: 36px; border-top: 0; border-left: 0; border-right: 1px solid var(--xl-grid); border-bottom: 1px solid var(--xl-grid); font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.xs-host table.jss_worksheet td { padding: 0 10px; height: 36px; border-top: 0; border-left: 0; border-right: 1px solid var(--xl-grid); border-bottom: 1px solid var(--xl-grid); font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .xs-wrap.compact .xs-host table.jss_worksheet > tbody > tr > td { height: 32px; }
 .xs-host table.jss_worksheet td.readonly { color: inherit; }
 .xs-host table.jss_worksheet > tbody > tr > td:is([data-x="3"], [data-x="4"], [data-x="5"], [data-x="6"], [data-x="7"], [data-x="8"], [data-x="9"]) { font-variant-numeric: tabular-nums; font-family: var(--tf-num); text-align: right !important; }
@@ -21,7 +21,7 @@
 
 /* ── Шапка: названия колонок; прилипает к верху окна ── */
 .xs-host table.jss_worksheet > thead { position: sticky; top: 0; z-index: 6; }
-.xs-host table.jss_worksheet > thead > tr > td { position: static; height: 34px; padding: 0 10px !important; border-top: 0; border-left: 0; border-right: 1px solid var(--xl-grid); border-bottom: 1px solid var(--xl-grid); background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; text-align: left; white-space: nowrap; }
+.xs-host table.jss_worksheet > thead > tr > td { position: static; height: 34px; padding: 0 10px; border-top: 0; border-left: 0; border-right: 1px solid var(--xl-grid); border-bottom: 1px solid var(--xl-grid); background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; text-align: left; white-space: nowrap; }
 .xs-host table.jss_worksheet > thead > tr:last-child > td { border-bottom-color: var(--tf-border); }
 .xs-host table.jss_worksheet > thead > tr:last-child > td:is([data-x="3"], [data-x="4"], [data-x="5"], [data-x="6"], [data-x="7"], [data-x="8"], [data-x="9"]) { text-align: right; }
 .xs-host table.jss_worksheet > thead > tr:last-child > td[data-x="10"] { text-align: center; }
@@ -34,9 +34,9 @@
 .xs-host table.jss_worksheet > thead > tr > td.selected { background: var(--tf-green-soft); color: var(--tf-text); font-weight: 600; }
 
 /* ── Номер строки: точка состояния, номер; флажок выбора — при наведении и у выбранных ── */
-.xs-host table.jss_worksheet > tbody > tr > td:first-child { position: relative; padding: 0 12px 0 30px !important; background: var(--xl-head); color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-family: var(--tf-num); text-align: right; }
+.xs-host table.jss_worksheet > tbody > tr > td:first-child { position: relative; padding: 0 12px 0 30px; background: var(--xl-head); color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-family: var(--tf-num); text-align: right; }
 /* Флажок «выбрать все» в углу шапки — над флажками строк. */
-.xs-host table.jss_worksheet > thead > tr > td:first-child { position: relative; padding: 0 0 0 10px !important; }
+.xs-host table.jss_worksheet > thead > tr > td:first-child { position: relative; padding: 0 0 0 10px; }
 /* Линия между флажками и номерами — в шапке и в строках. */
 .xs-host table.jss_worksheet > :is(thead, tbody) > tr > td:first-child::after { content: ""; position: absolute; top: 0; bottom: 0; left: 33px; border-left: 1px solid var(--xl-grid); pointer-events: none; }
 .xs-host table.jss_worksheet > tbody > tr.selected > td:first-child { background: var(--tf-green-soft); color: var(--tf-text); font-weight: 600; }
@@ -84,8 +84,7 @@
 .xs-host table.jss_worksheet > tbody > tr > td.highlight { background-color: var(--tf-green-soft); }
 .xs-host table.jss_worksheet > tbody > tr > td.highlight-selected { background-color: var(--tf-card); }
 .xs-host .jss_corner { background: var(--tf-green); border-color: var(--tf-card); }
-.xs-host table.jss_worksheet > tbody > tr > td.editor { padding: 0 !important; }
-.xs-host table.jss_worksheet > tbody > tr > td.editor input { font: inherit; }
+.xs-host table.jss_worksheet > tbody > tr > td.editor { padding: 0; }
 
 /* ── Код: моноширинный, метка «ИИ», значки — у выбранной строки и при наведении; без кода — «Указать код» ── */
 .xs-code-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -113,7 +112,7 @@
 @media (prefers-reduced-motion: reduce) { .xs-host .xs-tool.agent.running svg { animation: none; } }
 
 /* ── Фото: миниатюра и «+» для добавления ── */
-.xs-host table.jss_worksheet > tbody > tr > td[data-x="0"] { padding: 0 4px !important; text-overflow: clip; text-align: center; }
+.xs-host table.jss_worksheet > tbody > tr > td[data-x="0"] { padding: 0 4px; text-overflow: clip; text-align: center; }
 .xs-thumb { position: relative; display: inline-block; width: 26px; height: 26px; padding: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); background: var(--tf-card); cursor: zoom-in; vertical-align: middle; }
 .xs-wrap:not(.compact) .xs-thumb { width: 32px; height: 32px; }
 .xs-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -125,7 +124,7 @@
 
 /* ── «Итого в расчёте»: суммы под колонками, прилипает к низу окна ── */
 .xs-host tfoot.xs-foot { position: sticky; bottom: 0; z-index: 6; }
-.xs-host tfoot.xs-foot td { height: 36px; padding: 0 10px !important; border-top: 1px solid var(--tf-border); border-left: 0; border-right: 1px solid var(--xl-grid); border-bottom: 0; background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
+.xs-host tfoot.xs-foot td { height: 36px; padding: 0 10px; border-top: 1px solid var(--tf-border); border-left: 0; border-right: 1px solid var(--xl-grid); border-bottom: 0; background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .xs-host tfoot.xs-foot td.xs-foot-name { text-align: left; }
 .xs-host tfoot.xs-foot td.xs-foot-included { text-align: center; }
 .xs-foot-count { color: var(--tf-text); font-weight: 600; }

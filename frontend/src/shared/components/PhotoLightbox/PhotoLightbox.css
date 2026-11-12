@@ -19,7 +19,7 @@
   cursor: pointer;
   box-shadow: var(--tf-shadow-pop);
 }
-.image-gallery-arrow:hover { border-color: var(--tf-green); background: var(--tf-green-soft); }
+.image-gallery-arrow:hover:not(:disabled) { border-color: var(--tf-green); background: var(--tf-green-soft); }
 .image-gallery-prev { left: 10px; }
 .image-gallery-next { right: 10px; }
 .image-gallery-counter {
@@ -33,7 +33,7 @@
   color: #fff;
   font-size: var(--fs-xs);
 }
-.image-lightbox-close:hover { color: var(--tf-error); border-color: var(--tf-error); }
+.image-lightbox-close:hover:not(:disabled) { background: var(--tf-card); color: var(--tf-error); border-color: var(--tf-error); }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 @media (max-width: 768px) {
   .image-lightbox-card { padding: 8px; }

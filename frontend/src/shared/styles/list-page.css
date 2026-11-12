@@ -45,6 +45,9 @@
 .dir-seg button { height: 26px; padding: 0 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 500; white-space: nowrap; }
 .dir-seg button:hover:not(:disabled) { background: rgba(255, 255, 255, .6); color: var(--tf-text); }
 .dir-seg button.active, .dir-seg button.active:hover:not(:disabled) { background: var(--tf-card); color: var(--tf-text); font-weight: 600; box-shadow: var(--tf-shadow-1); }
+/* Счётчик в сегменте: на сером фоне неактивного сегмента — белая плашка (как у вкладок керамики). */
+.dir-seg .dir-count { background: var(--tf-card); color: var(--tf-muted); }
+.dir-seg .active .dir-count { background: var(--tf-chip); color: var(--tf-text-2); }
 .dir-archive { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 500; white-space: nowrap; cursor: pointer; }
 .dir-archive input { width: 16px; height: 16px; margin: 0; accent-color: var(--tf-green); }
 

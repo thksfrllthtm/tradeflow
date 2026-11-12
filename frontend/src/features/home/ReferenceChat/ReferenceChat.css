@@ -212,9 +212,9 @@
 .rc-game-head b { color: var(--tf-text-2); font-weight: 600; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .rc-game-head kbd { padding: 0 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-xs); }
 .rc-game-close { display: grid; place-items: center; width: 24px; height: 24px; margin-left: auto; padding: 0; border: 0; border-radius: var(--tf-radius); background: none; color: var(--tf-muted); cursor: pointer; }
-.rc-game-close:hover { background: var(--tf-chip); color: var(--tf-text); }
+.rc-game-close:hover:not(:disabled) { background: var(--tf-chip); color: var(--tf-text); }
 .rc-game-open { padding: 4px 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
-.rc-game-open:hover { border-color: var(--tf-text); color: var(--tf-text); }
+.rc-game-open:hover:not(:disabled) { border-color: var(--tf-text); background: var(--tf-card); color: var(--tf-text); }
 .rc-game canvas { display: block; width: 100%; height: 150px; cursor: pointer; touch-action: manipulation; }
 /* Место игры — между лентой и полем ввода, не прокручивается вместе с шагами агента. */
 .rc-game-dock { flex: none; padding: 8px 20px 0; background: var(--tf-bg); }
