@@ -1,5 +1,6 @@
-import { ChangeEvent, Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
+import { DropZone } from '@/shared/components/DropZone/DropZone'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
@@ -39,15 +40,9 @@ export function ExportCheckPage({ user, onLogout }: { user: User; onLogout: () =
   const [error, setError] = useState('')
   const [tab, setTab] = useState<Tab>('all')
 
-  const onInvoice = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    event.target.value = ''
-    if (file) setInvoice(file)
-  }
+  const onInvoice = (file: File) => setInvoice(file)
 
-  const onDeclarations = async (event: ChangeEvent<HTMLInputElement>) => {
-    const files = [...(event.target.files ?? [])]
-    event.target.value = ''
+  const onDeclarations = async (files: File[]) => {
     if (files.length === 0) return
     setReading((count) => count + files.length)
     for (const file of files) {
@@ -62,6 +57,7 @@ export function ExportCheckPage({ user, onLogout }: { user: User; onLogout: () =
     }
   }
 
+  const readingText = reading > 0 ? `Читаем ${reading} ${plural(reading, 'файл', 'файла', 'файлов')}…` : ''
   const remove = (name: string) => setLoaded((list) => list.filter((item) => item.file.name !== name))
   const reset = () => {
     setInvoice(null); setLoaded([]); setReport(null); setError(''); setTab('all')
@@ -126,17 +122,13 @@ export function ExportCheckPage({ user, onLogout }: { user: User; onLogout: () =
         actions={(invoice || loaded.length > 0) && <button type="button" className="danger" onClick={reset} title="Убрать файлы и результат. Без этого сверка сохраняется при обновлении страницы и переходах">Очистить сверку</button>} />
 
       <div className="ec-files">
-        <label className={invoice ? 'ec-drop filled' : 'ec-drop'} title={invoice ? `${invoice.name}\nНажмите, чтобы заменить` : undefined}>
-          <span className="ec-drop-title">1. Инвойс Excel</span>
-          <span className="ec-drop-text">{invoice ? invoice.name : 'Перетащите файл .xlsx / .xls или нажмите'}</span>
-          <input type="file" accept=".xlsx,.xls" onChange={onInvoice} aria-label="Инвойс Excel" />
-        </label>
+        <DropZone compact accept=".xlsx,.xls" label="Инвойс Excel" onFile={onInvoice}
+          title="1. Инвойс Excel" hint="Перетащите файл .xlsx / .xls или нажмите"
+          filled={invoice?.name} filledTitle={invoice ? `${invoice.name}\nНажмите, чтобы заменить` : undefined} />
         <div className={loaded.length > 0 ? 'ec-drop-group filled' : 'ec-drop-group'}>
-          <label className="ec-drop ec-drop-pdf">
-            <span className="ec-drop-title">2. Экспортные PDF</span>
-            <span className="ec-drop-text">{reading > 0 ? `Читаем ${reading} ${plural(reading, 'файл', 'файла', 'файлов')}…` : loaded.length > 0 ? 'Добавить ещё части' : 'Перетащите один или несколько PDF или нажмите'}</span>
-            <input type="file" accept=".pdf,application/pdf" multiple onChange={(event) => void onDeclarations(event)} aria-label="Экспортные PDF" />
-          </label>
+          <DropZone compact multiple accept=".pdf,application/pdf" label="Экспортные PDF" onFiles={(files) => void onDeclarations(files)}
+            title="2. Экспортные PDF" hint={readingText || 'Перетащите один или несколько PDF или нажмите'}
+            filled={loaded.length > 0 ? readingText || 'Добавить ещё части' : undefined} />
           {loaded.length > 0 && <ul className="ec-decls" aria-label="Загруженные экспортные">
             {/* Части — плашками в ряд: имя и число товаров; места, брутто и нетто части — в подсказке
                 (итоги по всем частям сверяются в карточке ниже). */}

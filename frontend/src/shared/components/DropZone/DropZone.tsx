@@ -4,37 +4,57 @@ import './DropZone.css'
 
 type Props = {
   accept: string
-  onFile: (file: File) => void
+  // Один файл — onFile; несколько (multiple) — onFiles со всеми выбранными или перетащенными файлами.
+  onFile?: (file: File) => void
+  onFiles?: (files: File[]) => void
+  multiple?: boolean
   title: ReactNode
   hint?: ReactNode
   // Что будет после загрузки — по порядку.
   steps?: ReactNode[]
   disabled?: boolean
   label?: string
-  // Невысокая зона — в боковой панели.
+  // Невысокая зона — в боковой панели и рядом с другой зоной.
   compact?: boolean
+  // «Файл выбран»: зона сворачивается в строку — подпись (title) и этот текст (обычно имя файла).
+  // Щелчок и перетаскивание работают как раньше: заменить файл или добавить ещё.
+  filled?: ReactNode
+  // Подсказка при наведении на свёрнутую зону.
+  filledTitle?: string
 }
 
 // Зона загрузки файла: щелчок или перетаскивание. Фон — бледная сетка листа Excel, к центру растворяется;
 // при наведении и перетаскивании зеленеет. Тип файла при перетаскивании не проверяется — это делает вызывающий.
-export function DropZone({ accept, onFile, title, hint, steps, disabled, label, compact }: Props) {
+export function DropZone({ accept, onFile, onFiles, multiple, title, hint, steps, disabled, label, compact, filled, filledTitle }: Props) {
   const [dragging, setDragging] = useState(false)
+  const isFilled = filled !== undefined && filled !== null && filled !== false
+
+  function take(list: FileList | null | undefined) {
+    const files = [...(list ?? [])]
+    if (files.length === 0 || disabled) return
+    if (onFiles) onFiles(multiple ? files : files.slice(0, 1))
+    else onFile?.(files[0])
+  }
 
   function onDrop(event: DragEvent<HTMLElement>) {
     event.preventDefault()
     setDragging(false)
-    const file = event.dataTransfer.files[0]
-    if (file && !disabled) onFile(file)
+    take(event.dataTransfer.files)
   }
 
-  return <label className={['drop-zone', compact && 'compact', dragging && 'dragging', disabled && 'busy'].filter(Boolean).join(' ')}
+  return <label className={['drop-zone', compact && 'compact', isFilled && 'filled', dragging && 'dragging', disabled && 'busy'].filter(Boolean).join(' ')}
+    title={isFilled ? filledTitle : undefined}
     onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDragging(true) } }}
     onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false) }} onDrop={onDrop}>
-    <input type="file" accept={accept} disabled={disabled} aria-label={label}
-      onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) onFile(file) }} />
-    <span className="drop-zone-icon"><UploadIcon /></span>
-    <b>{title}</b>
-    {hint && <span>{hint}</span>}
-    {steps && <ol className="drop-zone-steps">{steps.map((step, index) => <li key={index}>{step}</li>)}</ol>}
+    <input type="file" accept={accept} multiple={multiple} disabled={disabled} aria-label={label}
+      onChange={(event) => { const files = event.target.files; take(files); event.target.value = '' }} />
+    {isFilled
+      ? <><b>{title}</b><span className="drop-zone-file">{filled}</span></>
+      : <>
+        <span className="drop-zone-icon"><UploadIcon /></span>
+        <b>{title}</b>
+        {hint && <span>{hint}</span>}
+        {steps && <ol className="drop-zone-steps">{steps.map((step, index) => <li key={index}>{step}</li>)}</ol>}
+      </>}
   </label>
 }
