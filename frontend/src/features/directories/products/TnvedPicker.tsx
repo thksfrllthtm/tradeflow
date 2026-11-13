@@ -1,7 +1,7 @@
 import { KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { CheckIcon } from '@/shared/components/icons'
 import { Popover } from '@/shared/components/Popover/Popover'
-import { NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
+import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatCode, nameParts } from '@/shared/tnved/codes'
@@ -63,7 +63,7 @@ export function TnvedPicker({ value, onChange, disabled = false }: { value: stri
     if (event.key === 'Escape' && open) { event.preventDefault(); setOpen(false); setQuery('') }
   }
 
-  const empty = loading ? 'Ищем…' : error || (search ? NOTHING_FOUND : 'Начните вводить код (6116 10) или слова наименования.')
+  const empty = loading ? 'Ищем…' : error || (search ? NOTHING_FOUND_SHORT : 'Начните вводить код (6116 10) или слова наименования.')
   return <div className="tnved-picker">
     <input
       ref={inputRef}

@@ -36,7 +36,8 @@
 .rs-sum-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 /* «Таможенная стоимость [По инвойсу | По СУР]» и касса — второй строкой через тонкую линию; по СУР — бежевая. */
 .rs-sum-in > .sir-bar { order: 3; flex: 1 0 100%; margin: 0 -16px; padding: 6px 16px; border: 0; border-top: 1px solid var(--tf-border-inner); border-radius: 0; border-end-start-radius: var(--tf-radius-card); border-end-end-radius: var(--tf-radius-card); background: transparent; }
-.rs-sum-in > .sir-bar.on { border-top-color: var(--tf-warn-border); background: var(--tf-warn-bg); }
+/* Режим СУР — выбранный режим, не предупреждение: зелёный «выбранного», жёлтый только у предупреждений. */
+.rs-sum-in > .sir-bar.on { border-top-color: var(--tf-green-border); background: var(--tf-green-soft); }
 .rs-summary .budget-meter { min-width: 0; }
 .rs-summary .budget-meter-top { gap: 8px; }
 

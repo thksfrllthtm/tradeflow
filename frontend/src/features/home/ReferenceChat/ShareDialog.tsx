@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { ShareUser, agentApi } from '@/features/goods/agent/agentApi'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { Button, IconButton } from '@/shared/components/Button/Button'
-import { NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
+import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { CloseIcon } from '@/shared/components/icons'
 import { Modal } from '@/shared/components/Modal/Modal'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
@@ -86,7 +86,7 @@ export function ShareDialog({ sessionId, onClose }: { sessionId: number; onClose
       <SearchField inputRef={searchRef} value={query} onChange={setQuery} placeholder="Поиск по имени" label="Поиск сотрудника по имени" />
       <ul className="rc-share-list" aria-label="Сотрудники">
         {loading ? <li className="rc-share-empty loading-text">Загружаем…</li>
-          : shown.length === 0 ? <li className="rc-share-empty">{users.length === 0 ? 'Других сотрудников нет' : NOTHING_FOUND}</li>
+          : shown.length === 0 ? <li className="rc-share-empty">{users.length === 0 ? 'Других сотрудников нет' : NOTHING_FOUND_SHORT}</li>
           : shown.map((user) => <li key={user.id}>
             <label><input type="checkbox" checked={selected.includes(user.id)} onChange={() => toggle(user.id)} />{user.name}</label>
           </li>)}

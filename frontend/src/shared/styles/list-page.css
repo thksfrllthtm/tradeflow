@@ -112,6 +112,8 @@
 
 /* Пустая таблица или список. table td.dir-empty — сильнее отступов ячеек страниц (.xxx td) без !important. */
 .dir-empty, table td.dir-empty { padding: 48px 20px; color: var(--tf-muted); text-align: center; cursor: default; }
+/* Компактная — таблица внутри панели или окна. */
+.dir-empty.compact, table td.dir-empty.compact { padding: 16px 12px; }
 .dir-foot { margin: 0; color: var(--tf-muted); font-size: var(--fs-xs); }
 
 @media (max-width: 900px) {

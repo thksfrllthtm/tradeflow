@@ -2,7 +2,7 @@ import { KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { Button, FileButton, IconButton } from '@/shared/components/Button/Button'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
-import { NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
+import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { CloseIcon } from '@/shared/components/icons'
 import { Popover } from '@/shared/components/Popover/Popover'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
@@ -149,7 +149,7 @@ function UnitList({ settings, units, onChange }: { settings: NctSettings; units:
         onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={onKey}
         onChange={(value) => { setQuery(value); setActive(0); setOpen(true) }} />
       <Popover anchor={field} open={open} onClose={() => setOpen(false)} width="anchor" role="listbox" returnFocus={false} id="nct-unit-menu" label="Единицы справочника НКТ">
-        {matches.length === 0 ? <p className="menu-label">{q ? NOTHING_FOUND : 'Все единицы уже добавлены'}</p>
+        {matches.length === 0 ? <p className="menu-label">{q ? `${NOTHING_FOUND_SHORT} — попробуйте другое слово или код` : 'Все единицы уже добавлены'}</p>
           : matches.map((unit, index) =>
             // mousedown без потери фокуса: иначе список закроется раньше щелчка
             <button key={unit.name} type="button" role="option" aria-selected={index === active} className="menu-item nct-unit-option"

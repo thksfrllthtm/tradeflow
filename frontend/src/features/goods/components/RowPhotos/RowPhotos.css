@@ -25,7 +25,9 @@
 .rp-section h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; color: var(--tf-faint); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
 .rp-section h3 .count { letter-spacing: 0; }
 .rp-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; max-height: 180px; overflow-y: auto; }
-.rp-card button.rp-thumb { position: relative; aspect-ratio: 1; margin: 0; padding: 1px; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); cursor: pointer; }
+.rp-card button.rp-thumb { position: relative; aspect-ratio: 1; margin: 0; padding: 1px; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); }
+/* cursor/opacity — только у доступной кнопки: недоступную оформляет общее button:disabled. */
+.rp-card button.rp-thumb:not(:disabled) { cursor: pointer; }
 .rp-card button.rp-thumb:hover { border-color: var(--tf-green-border); }
 .rp-card button.rp-thumb.active { padding: 0; border: 2px solid var(--tf-green); }
 .rp-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }

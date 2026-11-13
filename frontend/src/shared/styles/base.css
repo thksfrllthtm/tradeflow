@@ -365,6 +365,9 @@ button.lg, .secondary.lg { padding: 9px 17px; font-size: var(--fs-base); }
 .empty-state-title { margin: 4px 0 0; color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; }
 .empty-state-text { max-width: 440px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); line-height: var(--lh-text); }
 .empty-state > :is(button, a, .file-button):last-child { margin-top: 8px; }
+/* Пустая страница целиком (size="page"): значок 56, заголовок --fs-xl, отступ 32px. */
+.empty-state.page { padding: 32px; }
+.empty-state.page .empty-state-title { font-size: var(--fs-xl); }
 
 /* Текст загрузки — одно слово «Загружаем…». */
 .loading-text { color: var(--tf-muted); font-size: var(--fs-md); }

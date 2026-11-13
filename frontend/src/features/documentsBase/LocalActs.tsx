@@ -39,8 +39,8 @@ export function LocalActsTable({ acts, query, onOpen }: { acts: LegalActRow[] | 
   return <table className="sheet dir-table tall dbase-table">
     <thead><tr><th className="c-title">Акт</th><th className="c-act-kind">Вид</th><th className="c-when c-date">Редакция</th><th className="c-rows">Строк</th></tr></thead>
     <tbody>
-      {!acts ? <EmptyRow colSpan={4}>Загружаем…</EmptyRow>
-        : acts.length === 0 ? <EmptyRow colSpan={4}>{isCode(query) ? 'Строк на этот код в актах нет.' : query.trim() ? NOTHING_FOUND : 'Актов не найдено.'}</EmptyRow>
+      {!acts ? <EmptyRow compact colSpan={4}>Загружаем…</EmptyRow>
+        : acts.length === 0 ? <EmptyRow compact colSpan={4}>{isCode(query) ? 'Строк на этот код в актах нет.' : query.trim() ? NOTHING_FOUND : 'Актов не найдено.'}</EmptyRow>
         : acts.map((act) => <tr key={act.id} tabIndex={0} onClick={() => onOpen(act)} onKeyDown={(event) => { if (event.key === 'Enter') onOpen(act) }}>
           <td className="c-title"><span>{act.officialName || act.title}</span><small>{act.registryId} · {act.adiletCode}{act.officialName && act.title && ` · ${act.title}`}</small></td>
           <td className="c-act-kind"><span>{kindLabels[act.kind] ?? act.kind}{act.measureType && ` · ${measureLabels[act.measureType] ?? act.measureType}`}</span>

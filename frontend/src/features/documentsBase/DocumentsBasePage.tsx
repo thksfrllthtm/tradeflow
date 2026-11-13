@@ -115,8 +115,8 @@ function CodesTable({ items, query, onOpen }: { items: DocumentsBaseItem[] | nul
       <th className="c-kinds">Документы</th><th className="c-when">Сохранён</th>
     </tr></thead>
     <tbody>
-      {!items ? <EmptyRow colSpan={5}>Загружаем…</EmptyRow>
-        : items.length === 0 ? <EmptyRow colSpan={5}>{query.trim() ? NOTHING_FOUND : 'Ответов «Документы для ввоза» не найдено.'}</EmptyRow>
+      {!items ? <EmptyRow compact colSpan={5}>Загружаем…</EmptyRow>
+        : items.length === 0 ? <EmptyRow compact colSpan={5}>{query.trim() ? NOTHING_FOUND : 'Ответов «Документы для ввоза» не найдено.'}</EmptyRow>
         : items.map((item) => {
           const kinds = item.kinds.map((kind) => documentKindLabels[kind] || kind).join(' · ')
           return <tr key={item.code} tabIndex={0} onClick={() => onOpen(item.code)} onKeyDown={(event) => { if (event.key === 'Enter') onOpen(item.code) }}>
@@ -138,8 +138,8 @@ function ActsTable({ acts, query }: { acts: CachedPage[] | null; query: string }
   return <table className="sheet dir-table tall dbase-table">
     <thead><tr><th className="c-title">Документ</th><th className="c-when">Получен</th><th className="c-size">Объём</th></tr></thead>
     <tbody>
-      {!acts ? <EmptyRow colSpan={3}>Загружаем…</EmptyRow>
-        : acts.length === 0 ? <EmptyRow colSpan={3}>{query.trim() ? NOTHING_FOUND : 'Актов в кэше не найдено.'}</EmptyRow>
+      {!acts ? <EmptyRow compact colSpan={3}>Загружаем…</EmptyRow>
+        : acts.length === 0 ? <EmptyRow compact colSpan={3}>{query.trim() ? NOTHING_FOUND : 'Актов в кэше не найдено.'}</EmptyRow>
         : acts.map((act) => <tr key={act.url} className="dbase-static">
           <td className="c-title"><span>{act.title || act.url}</span><a href={act.url} target="_blank" rel="noreferrer">{act.url.replace(/^https?:\/\//, '')}</a></td>
           <td className="c-when"><When value={act.fetchedAt} /></td>
@@ -253,7 +253,7 @@ function ComparisonTable({ data, onOpen }: { data: { summary: ComparisonSummary;
         <th className="c-measures">«Возможно»</th><th className="c-measures">Акты справка / база</th><th className="c-kinds">Прогон</th>
       </tr></thead>
       <tbody>
-        {items.length === 0 ? <EmptyRow colSpan={6}>Сравнений пока нет: они появляются при TNVED_DOCUMENTS_SOURCE=both.</EmptyRow>
+        {items.length === 0 ? <EmptyRow compact colSpan={6}>Сравнений пока нет: они появляются при TNVED_DOCUMENTS_SOURCE=both.</EmptyRow>
           : items.map((item) => <tr key={item.id} tabIndex={0} onClick={() => onOpen(item.id)} onKeyDown={(event) => { if (event.key === 'Enter') onOpen(item.id) }}>
             <td className="c-code"><code>{formatCode(item.code)}</code></td>
             <td className="c-when"><When value={item.createdAt} /><small>{item.sessionId ? `подбор №${item.sessionId}` : '—'}</small></td>

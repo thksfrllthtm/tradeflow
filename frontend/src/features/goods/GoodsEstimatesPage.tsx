@@ -150,7 +150,7 @@ export function GoodsEstimatesPage({ user, estimateId, onLogout }: Props) {
           </div>}
         /> : !loading && fresh && <div className="estimates-empty">
           {/* Как карточки этапов сметы: заголовок, три шага (как в шапке сметы) и зелёная кнопка. */}
-          <EmptyState className="es-empty-card" icon={<TableIcon size={24} />} title="Начните с новой сметы"
+          <EmptyState size="page" className="es-empty-card" icon={<TableIcon size={24} />} title="Начните с новой сметы"
             text="Загрузите инвойс в Excel, проверьте строки и получите расчёт растаможки. Все сметы сохраняются в списке слева."
             action={<button type="button" className="lg with-icon" onClick={() => void create()}><PlusIcon />Создать смету</button>}>
             <ol className="es-empty-steps" aria-label="Этапы сметы">

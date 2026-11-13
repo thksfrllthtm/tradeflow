@@ -151,3 +151,7 @@
 .xs-host .xs-set { display: inline-flex; align-items: center; gap: 4px; }
 .xs-host button.xs-set-code { margin: 0; color: var(--tf-muted); font-family: var(--tf-font); font-size: var(--fs-sm); }
 .xs-host button.xs-set-code:hover { color: var(--tf-text); }
+
+/* Видимый фокус с клавиатуры: сам лист (Tab в таблицу) и флажки в ячейках (jspreadsheet гасит им outline). */
+.xs-host:focus-visible { outline: 2px solid var(--tf-green); outline-offset: -2px; }
+.xs-host table.jss_worksheet input[type="checkbox"]:focus-visible { outline: 2px solid var(--tf-green); outline-offset: 1px; }

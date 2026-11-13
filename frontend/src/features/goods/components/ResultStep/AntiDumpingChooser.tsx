@@ -1,5 +1,5 @@
 import { KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
-import { NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
+import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { ChevronDownIcon } from '@/shared/components/icons'
 import { Popover } from '@/shared/components/Popover/Popover'
 import './AntiDumpingChooser.css'
@@ -97,7 +97,7 @@ export function AntiDumpingChooser({ info, choice, disabled, onChoose }: Props) 
               <span><em>{option.countryName}</em>{option.label}</span><b>{percent(option.percent)}</b>
             </button>)}
           </section>)}
-          {groups.length === 0 && <p className="dump-menu-empty">{NOTHING_FOUND}</p>}
+          {groups.length === 0 && <p className="dump-menu-empty">{NOTHING_FOUND_SHORT}</p>}
         </div>
         <footer>
           <button type="button" aria-pressed={selected === NO_ANTIDUMPING} className={selected === NO_ANTIDUMPING ? 'active' : undefined} onClick={() => pick(NO_ANTIDUMPING)}>Не начислять</button>

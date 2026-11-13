@@ -16,8 +16,9 @@
 .sir-count { margin-left: auto; color: var(--tf-text-2); font-size: var(--fs-md); white-space: nowrap; }
 .sir-count b { color: var(--tf-text); font-weight: 600; }
 /* Колонки СУР в таблице — тем же бежевым, что полоса режима. */
-.goods-page .rs-table .rs-sir-col { background: var(--tf-warn-bg); }
-.goods-page .rs-table thead .rs-sir-col, .goods-page .rs-table tfoot .rs-sir-col { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
+/* Колонка СУР — выбранная, не предупреждение: фон --tf-green-soft, шапка и итог — --tf-green-border. */
+.goods-page .rs-table .rs-sir-col { background: var(--tf-green-soft); }
+.goods-page .rs-table thead .rs-sir-col, .goods-page .rs-table tfoot .rs-sir-col { background: var(--tf-green-border); color: var(--tf-text); }
 .rs-sir-none { color: var(--tf-muted); }
 
 @media (max-width: 760px) {

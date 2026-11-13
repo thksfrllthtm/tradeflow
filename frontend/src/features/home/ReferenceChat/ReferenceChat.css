@@ -77,7 +77,9 @@
 .rc-user { align-self: flex-end; display: grid; justify-items: end; gap: 6px; max-width: 78%; }
 .rc-user p { margin: 0; padding: 8px 12px; border-radius: var(--tf-radius-card); border-bottom-right-radius: var(--tf-radius-sm); background: var(--tf-green); color: var(--tf-on-green); font-size: var(--fs-md); line-height: var(--lh-text); white-space: pre-wrap; }
 .rc-user-photos { display: flex; gap: 6px; }
-.rc .rc-user-photos button { width: 84px; height: 84px; padding: 0; overflow: hidden; border: 0; border-radius: var(--tf-radius-card); background: var(--tf-chip); cursor: zoom-in; }
+.rc .rc-user-photos button { width: 84px; height: 84px; padding: 0; overflow: hidden; border: 0; border-radius: var(--tf-radius-card); background: var(--tf-chip); }
+/* cursor/opacity — только у доступной кнопки: недоступную оформляет общее button:disabled. */
+.rc .rc-user-photos button:not(:disabled) { cursor: zoom-in; }
 .rc-user-photos img { display: block; width: 100%; height: 100%; object-fit: cover; }
 
 .rc-bot { align-self: flex-start; max-width: 85%; padding: 8px 12px; border-radius: var(--tf-radius-card); border-bottom-left-radius: var(--tf-radius-sm); font-size: var(--fs-md); line-height: var(--lh-text); }

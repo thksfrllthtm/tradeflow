@@ -126,17 +126,17 @@
 .goods-estimates-app:has(.ag-panel) .rv-check-source { display: none; }
 
 /* ── Этап «Проверка строк»: всё управление — в два ряда ── */
-/* Ряд расчёта: параметры одной строкой (обрезаются с «…», полный список — в подсказке) и справа статус
-   сохранения, «← Файл», «Сохранить», «Рассчитать →». Узко — кнопки переносятся под параметры. */
+/* Ряд расчёта: параметры блоками «подпись сверху, значение снизу» (как итоги на результате) и справа статус
+   сохранения, «Сохранить», «Рассчитать →». На 1280 и шире — одна строка. */
 .rv-step .rv-calcbar { flex-wrap: wrap; padding: 4px 8px 4px 12px; }
 .rv-calcbar .rv-save-state { max-width: 220px; }
-.rv-pline { display: flex; flex: 1 1 360px; align-items: center; gap: 4px; min-width: 0; }
-/* Не помещается в строку — переносится между пунктами, без многоточия. */
-.rv-pline .rv-params-summary { display: block; flex: 0 1 auto; min-width: 0; min-height: 0; padding: 0; }
-.rv-pline .rv-params-item { display: inline-block; padding: 0; border: 0; white-space: nowrap; }
-.rv-pline .rv-params-item:not(:last-child)::after { content: "·"; margin: 0 6px; color: var(--tf-faint); }
-.rv-pline .rv-params-item.warn b { padding: 0 4px; border-radius: var(--tf-radius-sm); background: var(--tf-error-bg); }
-.rv-pline .rv-params-edit { flex: none; margin: 0; }
+.rv-pline { display: flex; flex: 1 1 auto; align-items: center; gap: 4px; min-width: 0; }
+.rv-pline .rv-params-summary { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; gap: 4px 0; min-width: 0; min-height: 40px; padding: 0; }
+.rv-pline .rv-params-item { display: inline-grid; gap: 0; padding: 0 8px; border-left: 1px solid var(--tf-border-inner); line-height: var(--lh-text); white-space: nowrap; }
+.rv-pline .rv-params-item:first-child { padding-left: 0; border-left: 0; }
+.rv-pline .rv-params-item.warn b { justify-self: start; padding: 0 4px; border-radius: var(--tf-radius-sm); background: var(--tf-error-bg); }
+.rv-pline .rv-params-edit { flex: none; margin: 0 0 0 4px; }
+/* Места не хватает (узкое окно, закреплён список смет) — кнопки уходят на вторую строку, блоки не сжимаются. */
 
 /* Ряд над листом: вкладки, пилюли проблем, «↓ F8» … справа подбор ИИ, поиск, «⋯». Карточка уже 1300px
    (открыта панель подбора, ноутбук) — пилюли уходят отдельной ровной строкой под ряд, не обрезаются. */
@@ -157,7 +157,7 @@
 
 /* Сводка параметров: подпись — мелко и серым, заданное значение — тёмным и полужирным, единица — серым,
    незаданное («—», «не учитывается») — бледным. Так видно, что задано, а что нет. */
-.rv-pline .rv-params-item > span { color: var(--tf-muted); font-size: var(--fs-sm); }
+.rv-pline .rv-params-item > span { color: var(--tf-muted); font-size: var(--fs-xs); }
 .rv-pline .rv-params-item b { color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; }
 .rv-pline .rv-params-item b small { color: var(--tf-muted); font-family: var(--tf-font); font-size: var(--fs-sm); font-weight: 400; }
 .rv-pline .rv-params-item.empty b { color: var(--tf-faint); font-weight: 400; }

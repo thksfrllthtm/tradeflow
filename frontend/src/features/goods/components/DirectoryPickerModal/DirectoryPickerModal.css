@@ -8,7 +8,9 @@
 .dp-modal .modal-foot { gap: 12px; }
 
 .dp-photos { display: flex; flex: 0 0 auto; align-items: center; gap: 4px; }
-.dp-photos button { width: 34px; height: 34px; padding: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); cursor: zoom-in; }
+.dp-photos button { width: 34px; height: 34px; padding: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); }
+/* cursor/opacity — только у доступной кнопки: недоступную оформляет общее button:disabled. */
+.dp-photos button:not(:disabled) { cursor: zoom-in; }
 .dp-photos button:hover:not(:disabled) { border-color: var(--tf-green); background: var(--tf-card); }
 .dp-photos img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .dp-photos span { color: var(--tf-muted); font-size: var(--fs-md); }
