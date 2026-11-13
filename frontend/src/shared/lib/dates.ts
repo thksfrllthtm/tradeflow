@@ -15,10 +15,10 @@ export function formatRuTime(value: Date = new Date()) {
   return value.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
 }
 
-// «Сохранено в 14:30»; сохранено не сегодня — «Сохранено 19.10.2026 в 14:30».
+// «Сохранено в 14:30»; сохранено не сегодня — «Сохранено 19.10 в 14:30» (без года: короче строка параметров сметы).
 export function savedAtText(value: Date | string = new Date(), now = new Date()) {
   const date = typeof value === 'string' ? new Date(value) : value
   if (Number.isNaN(date.getTime())) return 'Сохранено'
   const sameDay = date.toDateString() === now.toDateString()
-  return `Сохранено ${sameDay ? '' : `${date.toLocaleDateString('ru-RU')} `}в ${formatRuTime(date)}`
+  return `Сохранено ${sameDay ? '' : `${date.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })} `}в ${formatRuTime(date)}`
 }
