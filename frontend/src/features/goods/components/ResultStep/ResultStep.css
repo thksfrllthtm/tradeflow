@@ -173,8 +173,8 @@
 }
 
 /* ── Состояние с проблемами: строки без заливки, значок у номера; ошибки — у своих полей в панели ── */
-/* «Не указана цена» — тот же жёлтый круг, что «Проверить» (--tf-warn-dot); отличается значком. */
-.rs-state.todo { background: var(--tf-warn-dot); color: var(--tf-text); }
+/* «Не указана цена» — светлый круг с рамкой (warn-bg / warn-border / warn-text); «Проверить» — сплошной --tf-warn-dot. */
+.rs-state.todo { border: 1px solid var(--tf-warn-border); background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 .rs-reason.error { color: var(--tf-error); }
 .rs-reason.todo, .rs-reason.warn { color: var(--tf-warn-text); }
 .rp-field-error, .rp-field-todo { margin: 0; font-size: var(--fs-md); font-weight: 500; }

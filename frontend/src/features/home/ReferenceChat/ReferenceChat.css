@@ -35,7 +35,7 @@
 .rc-history li small { color: var(--tf-faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .rc-history li small code { color: var(--tf-text-2); font-family: var(--tf-mono); font-weight: 500; }
 .rc-state { font-weight: 600; }
-.rc-state.busy { color: var(--tf-ok); }
+.rc-state.busy { color: var(--tf-info); }
 .rc-state.warn { color: var(--tf-warn-text); }
 .rc-history-remove { position: absolute; top: 4px; right: 2px; opacity: 0; }
 .rc-history li:hover .rc-history-remove, .rc-history-remove:focus-visible { opacity: 1; }

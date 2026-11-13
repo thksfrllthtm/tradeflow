@@ -66,6 +66,7 @@ a.nom-ad-chip:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .dump-codes .tag:hover { border-color: var(--tf-green); background: var(--tf-green-soft); }
 .dump-codes .tag.heading { border: 1px dashed var(--tf-border-strong); color: var(--tf-warn-text); }
 .dump-table .dump-codes button.dump-codes-more { height: auto; margin: 0 4px 4px 0; padding: 1px 6px; border: 0; background: none; color: var(--tf-green); font-size: var(--fs-xs); font-weight: 600; }
+.dump-table .dump-codes button.dump-codes-more:hover { background: var(--tf-chip); }
 .dump-dates { color: var(--tf-text-2); font-size: var(--fs-xs); white-space: nowrap; }
 .dump-doc a { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-green); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
 

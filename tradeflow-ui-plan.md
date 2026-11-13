@@ -200,7 +200,9 @@
 - жёлтый статуса: только `--tf-warn-dot`. `--tf-ai` оставить только для ИИ (искра, точка ИИ-цены, «оценка ИИ»). Перевести на `--tf-warn-dot`: `.xs-dot.warn`, `.rs-problem-icon` (warn, todo), `.rs-state.todo`, `.drawer-status` (review), `.home-notice-dot`. Рамку `.rp-price.todo` заменить на `.field-warn`;
 - зелёный статуса: только `--tf-ok`. `--tf-green` оставить для действий и выбранного. Перевести на `--tf-ok`: `.alog-dot.on`, `.ag-pill.fits`, `.directory-status` (verified), `.drawer-status` (verified), `.uf-verdict` (yes);
 - `.ec-verdict-icon` warn: фон `--tf-warn-dot`, значок `--tf-text`;
-- локальную переменную тона назвать одинаково: `--tone` (сейчас `--tone`, `--st`, `--uf-state`).
+- локальную переменную тона назвать одинаково: `--tone` (сейчас `--tone`, `--st`, `--uf-state`);
+- **тон по смыслу, для всего сайта:** «идёт работа» — `info`, «готово» — `ok`, «нужно действие человека» — `warn`, ошибка — `error`, «ещё не начато» или «отменено» — нейтральный. Например: «ищет…», «проверяет…», «Переводится», «Создаётся» — info; «Ждёт ответа», «На доработке» — warn;
+- результат сметы, колонка состояния и плашка с проблемами: «Проверить» — сплошной круг `--tf-warn-dot`, значок `--tf-text`; «Не указана цена» — круг с фоном `--tf-warn-bg`, рамкой `--tf-warn-border`, значок `--tf-warn-text`.
 
 6.2. Точка: только `.status-dot`, 8px. Заменить `.xs-dot` (6), `.alog-dot` (8), `.du-row::before` (8, серый `#8a918c`), `.tr-count i` (9), `.uf-verdict h2::before` (10), `.drawer-status …::before`, `.home-notice-dot`.
 

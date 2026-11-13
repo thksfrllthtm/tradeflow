@@ -26,7 +26,7 @@ export const documentStatusLabels: Record<DocumentStatus, string> = {
   failed: 'Ошибка',
 }
 // Тон статуса документа: в списке — точка (.status-dot), в шапке документа — бейдж (.badge).
-export const documentStatusTone: Record<DocumentStatus, string> = { parsed: '', translating: 'warn', translated: 'ok', failed: 'error' }
+export const documentStatusTone: Record<DocumentStatus, string> = { parsed: '', translating: 'info', translated: 'ok', failed: 'error' }
 
 export type TranslatorDocument = {
   id: number

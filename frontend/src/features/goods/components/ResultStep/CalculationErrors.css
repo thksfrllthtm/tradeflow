@@ -7,8 +7,9 @@
 .rs-problems :is(.todo, .warn) { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 .rs-problem-icon { display: inline-grid; flex: none; place-items: center; width: 18px; height: 18px; border-radius: 50%; font-size: var(--fs-xs); font-weight: 600; line-height: 1; }
 .rs-problems .error .rs-problem-icon { background: var(--tf-error); color: var(--tf-on-green); }
-/* Жёлтый значок — --tf-warn-dot, знак тёмный (белый на нём не читается), как у .rs-state.warn. */
-.rs-problems :is(.todo, .warn) .rs-problem-icon { background: var(--tf-warn-dot); color: var(--tf-text); }
+/* Как .rs-state: «Проверить» (warn) — сплошной --tf-warn-dot, знак тёмный; «нет цены» (todo) — светлый круг с рамкой. */
+.rs-problems .warn .rs-problem-icon { background: var(--tf-warn-dot); color: var(--tf-text); }
+.rs-problems .todo .rs-problem-icon { border: 1px solid var(--tf-warn-border); background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 .rs-problem-text { flex: 1 1 260px; }
 .rs-problem-text b { font-weight: 600; }
 .rs-problems .rs-problem-toggle { padding: 0; font-size: inherit; }

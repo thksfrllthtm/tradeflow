@@ -9,7 +9,7 @@ export const statusLabels: Record<NctStatus, string> = {
 // Тон статуса заявки (ok, warn, error, info; '' — нейтральный): в таблицах и списках — точка (.status-dot),
 // в шапке партии или карточки — бейдж (.badge).
 export const statusTone: Record<NctStatus, string> = {
-  draft: '', creating: 'warn', new: 'info', onModeration: 'info', accepted: 'info', underRevision: 'warn', rejected: 'error',
+  draft: '', creating: 'info', new: 'info', onModeration: 'info', accepted: 'info', underRevision: 'warn', rejected: 'error',
   cancelled: '', readyToPublish: 'info', existingProductSelected: 'ok', completed: 'ok',
 }
 

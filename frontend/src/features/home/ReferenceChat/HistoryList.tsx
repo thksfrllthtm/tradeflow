@@ -7,7 +7,7 @@ import { authorName } from './chatSession'
 // Строка под вопросом в истории: что с ним сейчас, затем код.
 function historyState(item: ReferenceSummary) {
   if (item.status === 'running' || item.status === 'searching') return <b className="rc-state busy">{item.kind === 'trademarks' ? 'проверяет…' : 'ищет…'}</b>
-  if (item.status === 'waiting') return <b className="rc-state busy">ждёт ответа</b>
+  if (item.status === 'waiting') return <b className="rc-state warn">ждёт ответа</b>
   if (item.status === 'error' || item.status === 'cancelled') return <b className="rc-state warn">не завершён</b>
   if (item.kind === 'trademarks') return item.trademarkHits ? `ТРОИС: найдено ${item.trademarkHits}` : 'ТРОИС: нет в реестре'
   return item.bestCode ? <code>{formatCode(item.bestCode)}</code> : 'код не найден'
