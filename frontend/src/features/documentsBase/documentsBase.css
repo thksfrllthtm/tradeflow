@@ -70,7 +70,7 @@
 .dbase-product a { display: inline-flex; align-items: center; justify-self: start; gap: 4px; }
 .dbase-product small { color: var(--tf-muted); font-size: var(--fs-xs); }
 .dbase-goods { max-width: 90ch; margin-bottom: 16px; }
-.dbase-goods b { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.dbase-goods b { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 600; letter-spacing: var(--tf-caps-spacing); text-transform: uppercase; }
 .dbase-block { display: grid; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--tf-border-inner); }
 .dbase-block h3 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
 .dbase-muted { margin: 0; color: var(--tf-muted); font-size: var(--fs-md); }

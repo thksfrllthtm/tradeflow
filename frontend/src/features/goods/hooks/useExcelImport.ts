@@ -22,13 +22,15 @@ type Options = {
   setSelectedForDirectory: Dispatch<SetStateAction<string[]>>
 }
 
-// Этап 1: загрузка Excel, выбор листа и строк, сопоставление колонок и сборка строк сметы.
+// Лист показывается как в Excel: без строки заголовков, колонки A, B, …, строки с первой.
+const headerRow = 0
+const dataStartRow = 1
+
+// Этап 1: загрузка Excel, выбор листа, отметка строк, сопоставление колонок и сборка строк сметы.
 export function useExcelImport({ estimateId, items, packageWeightKg, setItems, setResult, setStep, setLoading, setError, setStorageNotice, setSourceSnapshot, setSelectedForDirectory }: Options) {
   const fileStorageKey = storageKey(FILE_KEY, estimateId)
   const [sheets, setSheets] = useState<SheetInfo[]>([])
   const [sheet, setSheet] = useState('')
-  const [headerRow, setHeaderRow] = useState(1)
-  const [dataStartRow, setDataStartRow] = useState(2)
   const [headers, setHeaders] = useState<string[]>([])
   const [rawRows, setRawRows] = useState<GoodsParseRow[]>([])
   const [parsedImages, setParsedImages] = useState<{ sourceRow: number; data: string; mimeType: string }[]>([])
@@ -125,15 +127,13 @@ export function useExcelImport({ estimateId, items, packageWeightKg, setItems, s
   // Исходная таблица Excel из сметы на сервере.
   function restore(source: GoodsSourceSnapshot & { mapping: GoodsMapping }) {
     setSheet(source.sheet || '')
-    setHeaderRow(source.headerRow || 1)
-    setDataStartRow(source.dataStartRow || 2)
     setHeaders(source.headers ?? [])
     setRawRows(source.rows ?? [])
     setMapping(source.mapping)
   }
 
   return {
-    sheets, sheet, setSheet, headerRow, setHeaderRow, dataStartRow, setDataStartRow, headers, rawRows, mapping,
+    sheets, sheet, setSheet, headers, rawRows, mapping,
     selectedFile: selectedFileRef.current,
     upload, reparseSelectedSheet, applyMapping, setMappingForHeader, setRawRowIncluded, restore,
   }

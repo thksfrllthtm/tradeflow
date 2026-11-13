@@ -14,3 +14,10 @@ export const excelColumnHtml = (values: Value[]) => {
   })
   return `<html xmlns:x="urn:schemas-microsoft-com:office:excel"><body><table>${cells.map((cell) => `<tr>${cell}</tr>`).join('')}</table></body></html>`
 }
+
+// Колонка-текст для Excel (NTIN «0200…»): формат ячейки «Текстовый», иначе Excel отрежет ведущий ноль.
+export const excelTextColumnHtml = (values: Value[]) => {
+  const escape = (value: Value) => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const rows = values.map((value) => `<tr><td style="mso-number-format:'\\@'">${escape(value)}</td></tr>`).join('')
+  return `<html><body><table>${rows}</table></body></html>`
+}

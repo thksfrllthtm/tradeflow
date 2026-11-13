@@ -1,7 +1,7 @@
 import { MouseEvent, ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { GoodsCalculationResult, GoodsItemInput, ItpSaved, SirParams } from '@/shared/types/goods'
 import { Button } from '@/shared/components/Button/Button'
-import { DownloadIcon } from '@/shared/components/icons'
+import { DownloadIcon, SaveIcon } from '@/shared/components/icons'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { BudgetMeter, BudgetRunButton, BudgetStatus, budgetAmount, RunMode } from '../BudgetTool/BudgetTool'
 import { BudgetDistributionState } from '../../hooks/useBudgetDistribution'
@@ -30,6 +30,9 @@ import '@/shared/styles/list-page.css'
 import './ResultStep.css'
 
 type Props = {
+  // «Показать все колонки» (по умолчанию выключено в каждой смете) и его переключение.
+  allColumns: boolean
+  onAllColumns: (allColumns: boolean) => void
   result: GoodsCalculationResult
   items: GoodsItemInput[]
   loading: boolean
@@ -73,12 +76,6 @@ type Props = {
 
 type Filter = 'all' | 'attention' | 'ai'
 
-// «Показать все колонки» запоминается в браузере.
-const ALL_COLUMNS_KEY = 'tradeflow.result-all-columns'
-const storedAllColumns = () => {
-  try { return localStorage.getItem(ALL_COLUMNS_KEY) === '1' } catch { return false }
-}
-
 const positive = (value: unknown) => (parseCalculatorNumber(value as string) ?? 0) > 0
 
 // Поле в фокусе (ввод текста) — стрелки принадлежат ему, а не таблице.
@@ -87,6 +84,7 @@ const typing = (target: EventTarget | null) => target instanceof HTMLElement && 
 // Этап 3: строка заголовка, полоса итогов, таблица строк и панель выбранной строки справа.
 // Прокручивается страница; шапка таблицы прилипает. Действия, которых нет на экране, — в меню «⋯».
 export function ResultStep({
+  allColumns, onAllColumns,
   result,
   items,
   loading,
@@ -118,7 +116,6 @@ export function ResultStep({
   const confirm = useConfirm()
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
-  const [allColumns, setAllColumns] = useState(storedAllColumns)
   // Выбранная строка (рамка ячейки, как в Excel) и открыта ли её карточка справа — отдельно: щелчок по цене,
   // количеству и другим ячейкам только выбирает ячейку (менять цену, копировать), карточку открывают щелчок по
   // номеру или наименованию, Enter и номер строки из плашки ошибок.
@@ -279,10 +276,6 @@ export function ResultStep({
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  function toggleAllColumns(value: boolean) {
-    setAllColumns(value)
-    try { localStorage.setItem(ALL_COLUMNS_KEY, value ? '1' : '0') } catch { /* без памяти — выбор на эту сессию */ }
-  }
 
   // Номер строки из плашки ошибок: выбрать строку, прокрутить к ней, подсветить и поставить курсор в цену.
   function showRow(rowNumber: number) {
@@ -383,12 +376,12 @@ export function ResultStep({
           {unsaved && !failed && !storageNotice.startsWith('Сохраняем')
             ? <span className="rs-save-state unsaved" role="status">Есть несохранённые изменения</span>
             : <span className={failed ? 'rs-save-state failed' : 'rs-save-state'} role={failed ? 'alert' : 'status'} title={storageNotice}>{storageNotice || 'Изменения сохраняются автоматически'}</span>}
-          <Button variant="secondary" onClick={saveDraft} disabled={loading} loading={activity === 'save'} loadingText="Сохраняем…" title="Сохранить на сервере сейчас, не дожидаясь автосохранения (Ctrl+S)">Сохранить</Button>
+          <Button variant="secondary" onClick={saveDraft} disabled={loading} loading={activity === 'save'} loadingText="Сохраняем…" title="Сохранить на сервере сейчас, не дожидаясь автосохранения (Ctrl+S)" icon={<SaveIcon />}>Сохранить</Button>
           <Button variant={noPrices || notCalculated ? 'secondary' : 'primary'} onClick={exportChecked} disabled={loading || noPrices || notCalculated} loading={activity === 'export'} loadingText="Готовим файл…" title={noPrices || notCalculated ? 'Сначала завершите расчёт' : undefined}
             icon={<DownloadIcon />}>
             Экспорт в Excel
           </Button>
-          <ResultMenu loading={loading} itpSet={Boolean(itp?.value)} allColumns={allColumns} onCompare={() => setCompareOpen(true)} onItp={() => setItpOpen(true)} onAllColumns={toggleAllColumns} />
+          <ResultMenu loading={loading} itpSet={Boolean(itp?.value)} allColumns={allColumns} onCompare={() => setCompareOpen(true)} onItp={() => setItpOpen(true)} onAllColumns={onAllColumns} />
         </div>
       </>} footer={<SirControls sir={sir} sirRows={sirRows} totalRows={includedRows.length} disabled={loading} onChange={onSirChange}>
         {/* Бюджет и подбор цен — в нижней строке справа; по СУР цены не подбираются. */}

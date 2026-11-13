@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useState } from 'react'
-import { ExternalIcon } from '@/shared/components/icons'
+import { ExternalIcon, SaveIcon } from '@/shared/components/icons'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { Button } from '@/shared/components/Button/Button'
 import { Alert } from '@/shared/components/Alert/Alert'
@@ -103,8 +103,8 @@ export function DecisionDrawer({ id, admin, onClose, onChanged }: Props) {
   const footer = admin && decision ? <>
     <Button variant="danger" className="dc-delete" onClick={async () => { if (await confirm({ title: 'Удалить запись из базы решений?', action: 'Удалить', danger: true })) void run('remove', () => decisionsApi.remove(decision.id), true) }} disabled={busy} loading={pending === 'remove'}>Удалить</Button>
     {decision.status !== 'rejected' && <Button variant="secondary" onClick={() => void run('reject', () => decisionsApi.reject(decision.id, note))} disabled={busy} loading={pending === 'reject'}>Отклонить</Button>}
-    {decision.status !== 'verified' && <Button variant="secondary" onClick={() => void run('update', () => decisionsApi.update(decision.id, edit()))} disabled={busy || !canSave} loading={pending === 'update'}>Сохранить без проверки</Button>}
-    <Button onClick={() => void run('verify', () => decisionsApi.verify(decision.id, edit()))} disabled={busy || !canSave} loading={pending === 'verify'}>{decision.status === 'verified' ? 'Сохранить' : 'Отметить «Проверено»'}</Button>
+    {decision.status !== 'verified' && <Button variant="secondary" onClick={() => void run('update', () => decisionsApi.update(decision.id, edit()))} disabled={busy || !canSave} loading={pending === 'update'} icon={<SaveIcon />}>Сохранить без проверки</Button>}
+    <Button onClick={() => void run('verify', () => decisionsApi.verify(decision.id, edit()))} disabled={busy || !canSave} loading={pending === 'verify'} icon={decision.status === 'verified' ? <SaveIcon /> : undefined}>{decision.status === 'verified' ? 'Сохранить' : 'Отметить «Проверено»'}</Button>
   </> : undefined
 
   // Пока открыто фото, Esc закрывает только его (у просмотра фото свой обработчик Esc).
@@ -115,7 +115,7 @@ export function DecisionDrawer({ id, admin, onClose, onChanged }: Props) {
           {/* Сводка: фото, справа наименование, под ним код, цена и нетто — всё копируется.
               Наименование, код и цену администратор правит здесь же, сохраняется кнопкой внизу. */}
           <section className="drawer-section dc-product">
-            {decision.photos.length > 0 && <div className="dc-photos">{decision.photos.map((photo, index) => <button key={index} type="button" className="dc-photo" onClick={() => setPhotoIndex(index)} data-tooltip="Открыть фото крупно"><img src={photo} alt={`Фото ${index + 1}`} /></button>)}</div>}
+            {decision.photos.length > 0 && <div className="dc-photos">{decision.photos.map((photo, index) => <button key={index} type="button" className="dc-photo" onClick={() => setPhotoIndex(index)} data-tip="Открыть фото крупно"><img src={photo} alt={`Фото ${index + 1}`} /></button>)}</div>}
             <div className="dc-summary">
               <div className="dc-summary-name">
                 {(admin ? invoiceName : title).trim() && <CopyButton text={admin ? invoiceName : title} label="наименование" />}

@@ -116,7 +116,7 @@ export function NomenclaturePage({ user, onLogout }: { user: User; onLogout: () 
                   <td className="nom-sir" title={item.sir ? [item.sir.file && `Файл: ${item.sir.file}`, `Профиль ${item.sir.profile}`].filter(Boolean).join(' · ') : undefined}>
                     {item.sir ? <>{formatDisplayNumber(item.sir.priceUsd)}{item.sir.file && <small> · {item.sir.file.replace(/\.xlsx?$/i, '')}</small>}</> : <span className="dir-none">—</span>}
                   </td>
-                  <td className="nom-link">{item.detailsUrl && <a href={item.detailsUrl} target="_blank" rel="noreferrer" data-tooltip={`Код ${item.code} на ${source?.source ?? 'сайте источника'}: примечания, документы, меры`} aria-label={`Подробнее о коде ${item.code}`}><ExternalIcon size={14} /></a>}</td>
+                  <td className="nom-link">{item.detailsUrl && <a href={item.detailsUrl} target="_blank" rel="noreferrer" data-tip={`Код ${item.code} на ${source?.source ?? 'сайте источника'}: примечания, документы, меры`} aria-label={`Подробнее о коде ${item.code}`}><ExternalIcon size={14} /></a>}</td>
                 </tr></Fragment>
               })}
           </tbody>

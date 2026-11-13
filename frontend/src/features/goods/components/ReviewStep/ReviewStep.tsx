@@ -23,7 +23,7 @@ import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { Button } from '@/shared/components/Button/Button'
 import { Menu, MenuItem, usePopover } from '@/shared/components/Popover/Popover'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { ArrowDownIcon, ArrowRightIcon, CheckIcon, CloseIcon, MoreIcon, PlusIcon } from '@/shared/components/icons'
+import { ArrowDownIcon, ArrowRightIcon, CheckIcon, CloseIcon, MoreIcon, PlusIcon, SaveIcon } from '@/shared/components/icons'
 import '../../goods.css'
 import '@/shared/styles/list-page.css'
 import './ReviewStep.css'
@@ -70,20 +70,13 @@ type Props = {
   startAgentBatch: () => void
   // Строка, открытая в панели «Подбор кода»: выделена в листе.
   agentRowId?: string | null
+  // Компактный вид таблицы (по умолчанию в каждой смете) и его переключение.
+  compact: boolean
+  onCompact: (compact: boolean) => void
 }
 
 // Фильтр строк: все, требующие внимания, проблема одного типа (чип), код от ИИ.
 type Filter = 'all' | 'attention' | 'ai' | `type:${string}`
-type Density = 'full' | 'compact'
-const DENSITY_KEY = 'tradeflow.review-density'
-// Выбор сотрудника запоминается; пока его нет — на низком экране (ноутбук) компактно.
-const storedDensity = (): Density => {
-  try {
-    const saved = localStorage.getItem(DENSITY_KEY)
-    if (saved === 'compact' || saved === 'full') return saved
-  } catch { /* без памяти — по высоте окна */ }
-  return window.innerHeight < 900 ? 'compact' : 'full'
-}
 
 const checkTime = (value: string) => {
   const date = new Date(value)
@@ -130,10 +123,9 @@ function useItemsHistory(items: GoodsItemInput[], replace: (items: GoodsItemInpu
 
 // Этап 2 «Проверка строк»: строка заголовка, чипы параметров, панель фильтров, строка значения и
 // лист «как в Excel». Прокручивается страница: шапка листа прилипает к верху, «Итого» — к низу окна.
-export function ReviewStep({ params, items, result, reviewCheck, selectedForDirectory, loading, usdRateLoading, usdRateNotice, storageNotice, unsaved, header, includedCount, editItems, setSelectedForDirectory, setParam, loadUsdRate, openDirectoryPicker, removeRow, removedRow, restoreRemovedRow, dismissRemovedRow, openRowPhotos, addManualPhoto, addEmptyRow, calculate, saveDraft, clearAll, agentStatuses, rowDecisions, agentBatch, openAgent, startAgentBatch, agentRowId }: Props) {
+export function ReviewStep({ compact, onCompact, params, items, result, reviewCheck, selectedForDirectory, loading, usdRateLoading, usdRateNotice, storageNotice, unsaved, header, includedCount, editItems, setSelectedForDirectory, setParam, loadUsdRate, openDirectoryPicker, removeRow, removedRow, restoreRemovedRow, dismissRemovedRow, openRowPhotos, addManualPhoto, addEmptyRow, calculate, saveDraft, clearAll, agentStatuses, rowDecisions, agentBatch, openAgent, startAgentBatch, agentRowId }: Props) {
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
-  const [density, setDensity] = useState<Density>(storedDensity)
   // Колонки «Упаковка» и «Фото», включённые в меню «⋯» (иначе — только когда нужны).
   const [forcePackage, setForcePackage] = useState(false)
   const [forcePhoto, setForcePhoto] = useState(false)
@@ -261,10 +253,6 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
   const showPhoto = forcePhoto || items.some((item) => photosOf(item).length > 0)
   const totals = reviewTotals(items, params.packageWeightKg)
 
-  function chooseDensity(value: Density) {
-    setDensity(value)
-    try { localStorage.setItem(DENSITY_KEY, value) } catch { /* без памяти — выбор на эту сессию */ }
-  }
 
   // Следующая строка, требующая внимания, после строки с курсором (по кругу): прокрутить и
   // поставить курсор в ячейку с проблемой.
@@ -297,7 +285,7 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
   }, [removedRow, onDismissRemoved])
 
   const menuButton = <>
-    <button type="button" ref={menu.anchor} className="icon-button" onClick={menu.toggle} data-tooltip="Ещё" aria-label="Ещё действия" aria-haspopup="menu" aria-expanded={menu.open}>
+    <button type="button" ref={menu.anchor} className="icon-button" onClick={menu.toggle} data-tip="Ещё" aria-label="Ещё действия" aria-haspopup="menu" aria-expanded={menu.open}>
       <MoreIcon />
     </button>
     <Menu anchor={menu.anchor} open={menu.open} onClose={menu.close} align="end" width={240} label="Ещё действия" className="rv-menu">
@@ -308,7 +296,7 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
       <label className="menu-item" title={showPhoto && !forcePhoto ? 'У строк есть фото — колонка видна всегда' : 'Фото строк'}><input type="checkbox" checked={showPhoto} disabled={showPhoto && !forcePhoto} onChange={(event) => setForcePhoto(event.target.checked)} />Фото</label>
       <hr />
       <p className="menu-label">Вид</p>
-      <Segmented role="radiogroup" label="Плотность таблицы" value={density} onChange={chooseDensity} options={[
+      <Segmented role="radiogroup" label="Плотность таблицы" value={compact ? 'compact' : 'full'} onChange={(value) => onCompact(value === 'compact')} options={[
         { value: 'full', label: 'Подробно', title: 'Выше строки и крупнее фото' },
         { value: 'compact', label: 'Компактно', title: 'Одна строка на товар: больше строк на экране' },
       ]} />
@@ -317,7 +305,7 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
     </Menu>
   </>
 
-  return <div className={`goods-step-page rv-step${density === 'compact' ? ' compact' : ''}`}>
+  return <div className={`goods-step-page rv-step${compact ? ' compact' : ''}`}>
     <div className="estimate-bar rv-titlebar">{header}</div>
 
     {/* Панель расчёта: слева параметры, справа сохранение и «Рассчитать». */}
@@ -327,7 +315,7 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
         {unsaved && !failed && !storageNotice.startsWith('Сохраняем')
           ? <span className="rv-save-state unsaved" role="status" title="Есть несохранённые изменения">Есть несохранённые изменения</span>
           : <span className={failed ? 'rv-save-state failed' : 'rv-save-state'} role={failed ? 'alert' : 'status'} title={storageNotice || 'Изменения сохраняются автоматически'}>{storageNotice || 'Изменения сохраняются автоматически'}</span>}
-        <button type="button" className="secondary" onClick={() => void saveDraft()} disabled={loading || items.length === 0} title="Сохранить на сервере сейчас (Ctrl+S)">Сохранить</button>
+        <button type="button" className="secondary with-icon" onClick={() => void saveDraft()} disabled={loading || items.length === 0} title="Сохранить на сервере сейчас (Ctrl+S)"><SaveIcon />Сохранить</button>
         <Button onClick={() => void calculate()} disabled={includedCount === 0} loading={loading} loadingText="Считаем…">Рассчитать<ArrowRightIcon /></Button>
       </div>
     </div>
@@ -378,7 +366,7 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
 
       {items.length === 0 && <p className="dir-empty rv-empty-filter">Строк пока нет. Загрузите XLSX или выберите «+ Строка» в меню «⋯» — в неё можно вставить строки из Excel (Ctrl+V).</p>}
       {items.length > 0 && visible.length === 0 && <p className="dir-empty rv-empty-filter">{NOTHING_FOUND} <button type="button" className="button-link" onClick={() => { setFilter('all'); setQuery('') }}>Показать все строки</button></p>}
-      <ReviewSheet rows={sheetRows} defaultPackageWeight={params.packageWeightKg} showPhoto={showPhoto} showPackage={showPackage} compact={density === 'compact'} apiRef={sheetApi}
+      <ReviewSheet rows={sheetRows} defaultPackageWeight={params.packageWeightKg} showPhoto={showPhoto} showPackage={showPackage} compact={compact} apiRef={sheetApi}
         totals={{ ...totals, included: includedCount, all: items.length }}
         onChanges={applyChanges} onAction={rowAction} onSelectAll={toggleAllVisible} onInsertRow={insertRow} onDeleteRows={deleteRows}
         agentRowId={agentRowId} onPickRows={(indexes) => openDirectoryPicker(indexes.map((index) => items[index]?.id ?? '').filter(Boolean))} onUndo={history.undo} onRedo={history.redo} />

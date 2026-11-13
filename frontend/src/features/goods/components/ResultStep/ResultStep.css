@@ -15,7 +15,8 @@
 /* Фокус полей — общий (base.css), у ячеек-полей — свой ниже. */
 .rs-step :is(button, summary):focus-visible { outline: 2px solid var(--tf-green); outline-offset: 2px; }
 .rs-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.rs-sum-row > button { display: inline-flex; align-items: center; gap: 8px; }
+/* Текстовые кнопки ряда; «···» (.icon-button) — со своим центрированием значка из base.css. */
+.rs-sum-row > button:not(.icon-button) { display: inline-flex; align-items: center; gap: 8px; }
 /* Поля с единицей (своё снижение СУР). */
 .rs-joined { display: inline-flex; align-items: stretch; height: 32px; margin: 0; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); overflow: hidden; }
 .rs-joined input { box-sizing: border-box; width: 72px; height: 100%; margin: 0; padding: 0 4px 0 12px; border: 0; background: transparent; color: var(--tf-text); font-size: var(--fs-md); text-align: right; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
@@ -90,10 +91,18 @@
 /* Обычный вид — таблица на всю ширину карточки: № 36 | значок 22 | Товар — всё остальное (не уже 160px) | Код 144 |
    Кол-во 88 | Цена 112 | Стоимость 140 | К оплате 136 — сумма 838px. Название обрезается многоточием в своей ячейке. */
 .goods-page .rs-table-wrap:not(.wide) .rs-table { table-layout: fixed; min-width: 838px; }
-.goods-page .rs-table-wrap:not(.wide) .rs-table th.rs-code { width: 144px; }
+/* Код со значком копирования — 136 px; 152 — с обычным отступом 10 px справа (в обоих видах). */
+.goods-page .rs-table-wrap:not(.wide) .rs-table th.rs-code { width: 152px; }
 .goods-page .rs-table-wrap:not(.wide) .rs-table th.rs-qty { width: 88px; }
 .goods-page .rs-table-wrap:not(.wide) .rs-table th:is(.rs-price-col, .rs-sir-col) { width: 112px; }
-.goods-page .rs-table-wrap:not(.wide) .rs-table th.rs-usd { width: 140px; }
+/* Значок копирования и подпись — одним блоком: значок слева по центру, подпись переносится рядом с ним
+   (иначе в узкой колонке значок оставался один на первой строке). */
+.goods-page .rs-table .rs-head { display: inline-flex; align-items: center; max-width: 100%; vertical-align: middle; }
+.goods-page .rs-table .rs-head > span { min-width: 0; }
+/* «СУР −60%, USD/кг» со значком копирования в 112 px не влезает — переносится, а не обрезается. */
+.goods-page .rs-table-wrap:not(.wide) .rs-table th.rs-sir-col { white-space: normal; }
+/* «Стоимость, USD» со значком копирования — без обрезки. */
+.goods-page .rs-table-wrap:not(.wide) .rs-table th.rs-usd { width: 148px; }
 .goods-page .rs-table-wrap:not(.wide) .rs-table th.rs-pay { width: 136px; }
 .rs-name-main, .rs-reason { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rs-name-main { font-weight: 400; }
@@ -105,7 +114,8 @@
 
 /* Цена — поле, которое выглядит как текст; рамка — при наведении и вводе. */
 .goods-page .rs-table .price-field { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
-.goods-page .rs-table .rs-price { display: inline-block; width: 80px; min-width: 44px; field-sizing: content; height: 30px; margin: 0; padding: 0 6px; border: 1px solid transparent; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-size: var(--fs-md); text-align: right; font-variant-numeric: tabular-nums; font-family: var(--tf-num); cursor: text; }
+/* Поле цены — по содержимому, но не уже 80px: и пустое поле удобно для ввода. */
+.goods-page .rs-table .rs-price { display: inline-block; width: 80px; min-width: 80px; max-width: 100%; field-sizing: content; height: 30px; margin: 0; padding: 0 6px; border: 1px solid transparent; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-size: var(--fs-md); text-align: right; font-variant-numeric: tabular-nums; font-family: var(--tf-num); cursor: text; }
 /* Поле по ширине числа — точка «оценка ИИ» стоит вплотную к цене. */
 @supports (field-sizing: content) { .goods-page .rs-table .rs-price { width: auto; } }
 .goods-page .rs-table tr:hover .rs-price:not(:disabled, :focus) { border-color: var(--tf-border); background: var(--tf-card); }
@@ -190,14 +200,17 @@
 .goods-page .rs-table-wrap.wide .rs-table { table-layout: fixed; min-width: var(--rs-min); }
 /* Узкие колонки: длинный заголовок («Стоимость, USD») переносится на вторую строку, а не обрезается. */
 .goods-page .rs-table-wrap.wide .rs-table th { white-space: normal; vertical-align: middle; }
-.goods-page .rs-table-wrap.wide .rs-table th.rs-code { width: 128px; }
+.goods-page .rs-table-wrap.wide .rs-table th.rs-code { width: 152px; }
 .goods-page .rs-table-wrap.wide .rs-table th.rs-qty { width: 88px; }
 .goods-page .rs-table-wrap.wide .rs-table th.rs-w { width: 96px; }
 /* Цена: точка «оценка ИИ», отступ и поле с рамкой — 96px, в 80 рамка вылезала за ячейку. */
 .goods-page .rs-table-wrap.wide .rs-table th:is(.rs-price-col, .rs-sir-col) { width: 96px; }
-.goods-page .rs-table-wrap.wide .rs-table th.rs-usd { width: 104px; }
+.goods-page .rs-table-wrap.wide .rs-table th.rs-usd { width: 120px; }
 .goods-page .rs-table-wrap.wide .rs-table th.rs-cv { width: 120px; }
 .goods-page .rs-table-wrap.wide .rs-table th.rs-tax { width: 112px; }
+/* «СУР −60%,» и «Антидемпинг,» со значком копирования не помещаются одним словом в 96 и 112 px. */
+.goods-page .rs-table-wrap.wide .rs-table th.rs-sir-off { width: 112px; }
+.goods-page .rs-table-wrap.wide .rs-table th.rs-ad { width: 136px; }
 .goods-page .rs-table-wrap.wide .rs-table th.rs-fee { width: 96px; }
 .goods-page .rs-table-wrap.wide .rs-table th.rs-pay { width: 136px; }
 /* «К оплате» закреплена справа в обоих видах: главное число не уходит за край при прокрутке вбок. */
@@ -206,7 +219,7 @@
 .goods-page .rs-table :is(td, th):has(+ .rs-pay) { border-right: 0; }
 .goods-page .rs-table th.rs-pay { z-index: calc(var(--z-raised) + 2); }
 .goods-page .rs-table tfoot .rs-pay { z-index: calc(var(--z-raised) + 1); }
-.goods-page .rs-table-wrap.wide .rs-table .rs-price { width: 64px; }
+.goods-page .rs-table-wrap.wide .rs-table .rs-price { width: 72px; min-width: 72px; }
 
 
 /* Строка без кода в панели итога: «Указать код» и «Подобрать ИИ» рядом. */
@@ -222,3 +235,9 @@
   .goods-page .rs-table .rs-pay { position: static; border-left: 0; }
   .goods-page .rs-table :is(td, th):has(+ .rs-pay) { border-right: 1px solid var(--xl-grid); }
 }
+
+/* Под названием: кнопка выбора антидемпинга (пока скрыта колонка «Пошлина») и причина проблемы — в одну строку. */
+.goods-page .rs-table .rs-reason-row { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 2px; }
+.goods-page .rs-table .rs-reason-row .rs-reason { flex: 1 1 auto; min-width: 0; margin-top: 0; }
+.goods-page .rs-table .rs-reason-ad { display: inline-flex; flex: none; }
+.goods-page .rs-table .rs-reason-ad button.dump-choose { margin: 0; }

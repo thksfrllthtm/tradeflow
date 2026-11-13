@@ -89,7 +89,7 @@ export function DirectoryPickerModal({ items, targetIds, mode, query, entries, c
   const currentParts = current ? nameParts(current.name) : []
   const close = onClose
   const photoThumbs = photos.length > 0 && <div className="dp-photos">
-    {photos.slice(0, 4).map(({ photo, row }, index) => <button type="button" key={`${row.id}-${index}`} onClick={() => onPreview([photo])} data-tooltip={multipleRows ? `Строка ${row.sourceRow || 'новая'} — открыть фото` : 'Открыть фото'}><img src={photo} alt={`Фото строки ${row.sourceRow || 'новой'}`} /></button>)}
+    {photos.slice(0, 4).map(({ photo, row }, index) => <button type="button" key={`${row.id}-${index}`} onClick={() => onPreview([photo])} data-tip={multipleRows ? `Строка ${row.sourceRow || 'новая'} — открыть фото` : 'Открыть фото'}><img src={photo} alt={`Фото строки ${row.sourceRow || 'новой'}`} /></button>)}
     {photos.length > 4 && <span>+{photos.length - 4}</span>}
   </div>
   const footer = <>

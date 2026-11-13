@@ -6,6 +6,8 @@ import { Button, IconButton } from '@/shared/components/Button/Button'
 import { ConfirmOptions, useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { EmptyRow, NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
+import { CopyColumn } from '@/shared/components/CopyCode/CopyColumn'
+import { excelTextColumnHtml } from '@/shared/lib/excelColumn'
 import { AlertIcon, CheckIcon, DownloadIcon, ExternalIcon, TrashIcon } from '@/shared/components/icons'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
@@ -195,10 +197,18 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
   return <main className="app-shell directory-shell">
     <AppHeader user={user} section="nct" onLogout={onLogout} />
     <section className="directory-page nct-page">
-      <PageHead title={batch?.name ?? 'Партия'}
-        back={<BackLink href={paths.nct()}>Назад к партиям</BackLink>}
+      <BackLink href={paths.nct()}>Назад к партиям</BackLink>
+      {/* Шапка партии — в белой карточке: заголовок, предупреждения и действия одним блоком. */}
+      <div className="card card-pad"><PageHead title={batch?.name ?? 'Партия'}
         subtitle={batch ? <>{rows.length} {rowsWord(rows.length)} инвойса · загружен <time dateTime={batch.createdAt}>{formatRuDate(batch.createdAt.slice(0, 10))}</time> · одна строка — одна заявка</> : 'Загружаем…'}
         actions={<>
+          {/* Постоянные предупреждения — плашками слева от кнопок (без отдельного ряда), подробности — в подсказке. */}
+          {((moduleStatus && !configured) || missingDictionaries) && <div className="nct-warnings">
+            {moduleStatus && !configured && <Alert tone="warn"><span title="Проверять и выгружать можно; отправлять — нет, пока на сервере не задан NCT_API_KEY">
+              Отправка в НКТ выключена: на сервере нет ключа API</span></Alert>}
+            {missingDictionaries && <Alert tone="warn"><span title="Откройте «Справочники и настройки» на странице партий и загрузите шаблон НКТ">
+              Справочники НКТ загружены не полностью</span></Alert>}
+          </div>}
           {/* Удаление — тихая кнопка-корзина, отдельно от основных действий; два файла — одним меню «Скачать». */}
           {canDelete && <IconButton tone="ghost" className="danger nct-delete" onClick={() => void remove()} disabled={busy}
             label="Удалить партию"><TrashIcon /></IconButton>}
@@ -210,15 +220,9 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
             title={!configured ? 'Отправка выключена: на сервере не задан ключ API НКТ' : toSend.length === 0 ? 'Нет строк с подтверждённым ОКТРУ' : undefined}>
             {picked.length > 0 ? `Отправить выбранные в НКТ · ${toSend.length}` : `Отправить в НКТ · ${toSend.length}`}
           </Button>
-        </>} />
+        </>} /></div>
 
-      {/* Постоянные предупреждения — плашками в одну строку, подробности — в подсказке; итог действия — тостом. */}
-      {((moduleStatus && !configured) || missingDictionaries) && <div className="nct-warnings">
-        {moduleStatus && !configured && <Alert tone="warn"><span title="Проверять и выгружать можно; отправлять — нет, пока на сервере не задан NCT_API_KEY">
-          Отправка в НКТ выключена: на сервере нет ключа API</span></Alert>}
-        {missingDictionaries && <Alert tone="warn"><span title="Откройте «Справочники и настройки» на странице партий и загрузите шаблон НКТ">
-          Справочники НКТ загружены не полностью</span></Alert>}
-      </div>}
+      {/* Итог действия — тостом. */}
       {loadError && <Alert>{loadError}</Alert>}
       {notice && <Toast tone="ok" onClose={() => setNotice('')}>{notice}</Toast>}
       {error && <Toast onClose={() => setError('')}>{error}</Toast>}
@@ -248,7 +252,9 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
               <th className="nct-name-col">{fieldLabels.name_ru}</th>
               <th className="nct-oktru-col">ОКТРУ</th>
               <th className="nct-status-col">Статус</th>
-              <th className="nct-ntin-col">NTIN</th>
+              {/* Все строки партии по порядку, даже при фильтре (как в смете): вставка в инвойс рядом со строками не съедет. */}
+              <th className="nct-ntin-col"><CopyColumn label="NTIN" text={() => rows.map((row) => row.ntin).join('\n')}
+                html={() => excelTextColumnHtml(rows.map((row) => row.ntin))} />NTIN</th>
               <th className="nct-tnved-col">ТН ВЭД</th>
               <th className="nct-country-col">Страна</th>
               <th className="nct-unit-col">
@@ -404,7 +410,8 @@ function NctResponse({ row, busy, running, act }: { row: NctRow; busy: boolean; 
           <p>Похожие карточки в НКТ — выберите существующую или продолжите с новой:</p>
           <ul className="nct-dups">{[...row.duplicates].sort((a, b) => b.similarity - a.similarity).map((item) => <li key={item.ntin || item.orderNumber}>
             <span className="nct-dup-score">{item.similarity.toFixed(0)}%</span>
-            <span className="nct-dup-name"><b>{item.name}</b><small>{item.brand ? `${item.brand} · ` : ''}NTIN <code>{item.ntin}</code></small></span>
+            <span className="nct-dup-name" title={item.name}>{item.name.trim()}{item.brand && <small> · {item.brand}</small>}</span>
+            <code className="nct-dup-ntin">{item.ntin}</code>
             <Button variant="secondary" size="sm" disabled={busy || !item.ntin} loading={running === `use-${row.id}-${item.ntin}`}
               onClick={() => act({ title: `Использовать существующую карточку ${item.ntin}? Новая карточка не будет создана.`, action: 'Использовать' }, () => nctApi.decide(row.id, 'USE_EXISTING', item.ntin), `use-${row.id}-${item.ntin}`)}>Использовать</Button>
           </li>)}</ul>

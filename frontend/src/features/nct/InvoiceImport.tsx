@@ -7,6 +7,7 @@ import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { GoodsParseResult } from '@/shared/types/goods'
 import { ExcelPreview } from '@/features/goods/components/ImportStep/ExcelPreview'
+import { excludeThrough, namedColumns } from '@/shared/lib/sheetHeader'
 import { findHeaderRow, guessColumns } from './nct'
 import { nctApi } from './nctApi'
 
@@ -17,33 +18,29 @@ const fields: { value: Field; label: string }[] = [
   { value: 'manufacturer', label: 'Производитель' },
 ]
 
-// Загрузка инвойса: файл → строка заголовков и колонки находятся сами (их можно поправить щелчком
+// Загрузка инвойса: файл (лист как в Excel) → строка заголовков и колонки находятся сами (их можно поправить щелчком
 // по заголовку листа) → флажками отмечены строки → партия. Строка «итого» не берётся.
 export function InvoiceImport({ onCreated }: { onCreated: (id: number) => void }) {
   const [file, setFile] = useState<File | null>(null)
   const [parsed, setParsed] = useState<GoodsParseResult | null>(null)
   const [sheet, setSheet] = useState('')
-  const [headerRow, setHeaderRow] = useState(1)
   const [mapping, setMapping] = useState<Partial<Record<Field, string>>>({})
   // Что идёт: чтение файла или создание партии — спиннер на своей кнопке, остальное недоступно.
   const [task, setTask] = useState<'' | 'read' | 'create'>('')
   const busy = task !== ''
   const [error, setError] = useState('')
 
-  // auto — найти строку заголовков самим (новый файл или лист); число, введённое сотрудником, не трогаем.
-  async function load(next: File, options: { sheet?: string; headerRow: number }, auto = false) {
+  // Лист — как в Excel (колонки A, B, …). Строка заголовков таблицы находится сама: по ней угадываются
+  // колонки, а она и шапка инвойса над ней снимаются с регистрации.
+  async function load(next: File, nextSheet?: string) {
     if (!/\.xlsx$/i.test(next.name)) { setError('Нужен файл Excel .xlsx (старый .xls пересохраните в Excel как .xlsx)'); return }
     setTask('read'); setError('')
     try {
-      let result = await goodsApi.parseXlsx(next, { ...options, dataStartRow: options.headerRow + 1 })
-      let guess = guessColumns(result.headers)
-      const found = auto && (guess.name < 0 || guess.hsCode < 0) ? findHeaderRow(result.headers, result.rows) : null
-      if (found) {
-        options = { ...options, headerRow: found }
-        result = await goodsApi.parseXlsx(next, { ...options, dataStartRow: found + 1 })
-        guess = guessColumns(result.headers)
-      }
-      setFile(next); setParsed(result); setSheet(options.sheet ?? result.sheets[0]?.name ?? ''); setHeaderRow(options.headerRow)
+      const raw = await goodsApi.parseXlsx(next, { sheet: nextSheet, headerRow: 0, dataStartRow: 1 })
+      const header = findHeaderRow(raw.headers, raw.rows)
+      const result = header ? excludeThrough(raw, header) : raw
+      const guess = guessColumns(header ? namedColumns(raw, header).names : [])
+      setFile(next); setParsed(result); setSheet(nextSheet ?? result.sheets[0]?.name ?? '')
       setMapping(Object.fromEntries(fields.filter((field) => guess[field.value] >= 0).map((field) => [field.value, result.headers[guess[field.value]]])))
     } catch (reason) {
       setError(errorMessage(reason))
@@ -67,7 +64,7 @@ export function InvoiceImport({ onCreated }: { onCreated: (id: number) => void }
     setTask('create'); setError('')
     try {
       onCreated(await nctApi.createBatch(file, {
-        sheet, headerRow, name: column('name'), hsCode: column('hsCode'), manufacturer: column('manufacturer'),
+        sheet, headerRow: 0, name: column('name'), hsCode: column('hsCode'), manufacturer: column('manufacturer'),
         rows: parsed.rows.filter((row) => row.included).map((row) => row.sourceRow),
       }))
     } catch (reason) {
@@ -79,7 +76,7 @@ export function InvoiceImport({ onCreated }: { onCreated: (id: number) => void }
   const xlsx = '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
   if (!parsed) return <section className="nct-import">
-    <DropZone accept={xlsx} disabled={busy} label="Инвойс поставщика" onFile={(next) => void load(next, { headerRow: 1 }, true)}
+    <DropZone accept={xlsx} disabled={busy} label="Инвойс поставщика" onFile={(next) => void load(next)}
       title={busy ? 'Читаю файл…' : 'Перетащите инвойс поставщика сюда'} hint="или нажмите, чтобы выбрать файл .xlsx"
       steps={['Колонки наименования, HC code и производителя найдутся по заголовкам', 'Поля заявок заполнятся по правилам шаблона НКТ', 'ОКТРУ предложит ИИ, вы подтвердите']} />
     {error && <Toast onClose={() => setError('')}>{error}</Toast>}
@@ -93,18 +90,14 @@ export function InvoiceImport({ onCreated }: { onCreated: (id: number) => void }
     <div className="card card-pad nct-setup">
       <div className="nct-setup-file">
         <FileButton className="nct-file" accept={xlsx} label="Другой инвойс" busy={task === 'read'} disabled={busy}
-          onChange={(event) => { const next = event.target.files?.[0]; event.target.value = ''; if (next) void load(next, { headerRow: 1 }, true) }}>
+          onChange={(event) => { const next = event.target.files?.[0]; event.target.value = ''; if (next) void load(next) }}>
           {file?.name} · другой файл
         </FileButton>
         {parsed.sheets.length > 1 && <label className="nct-inline">Лист
-          <select value={sheet} disabled={busy} onChange={(event) => file && void load(file, { sheet: event.target.value, headerRow: 1 }, true)}>
+          <select value={sheet} disabled={busy} onChange={(event) => file && void load(file, event.target.value)}>
             {parsed.sheets.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
           </select>
         </label>}
-        <label className="nct-inline">Заголовки в строке
-          <input type="number" min={1} value={headerRow} disabled={busy}
-            onChange={(event) => { const value = Math.max(1, Number(event.target.value) || 1); if (file) void load(file, { sheet, headerRow: value }) }} />
-        </label>
       </div>
       <div className="nct-setup-foot">
         <span>{missing.length > 0

@@ -200,9 +200,20 @@ func (c *Client) Status(ctx context.Context, id int64) (Status, json.RawMessage,
 	return status, raw, nil
 }
 
+// Duplicates — похожие карточки; Similarity — в процентах. Спецификация обещает проценты (97.2), а настоящий
+// НКТ присылает долю (0.857, заявка 50246886, 2026-11-13) — доля ≤ 1 переводится в проценты.
+// ponytail: совпадение ниже 1 % читается как доля; такие карточки НКТ в похожие не включает.
 func (c *Client) Duplicates(ctx context.Context, id int64) ([]Duplicate, error) {
 	var out []Duplicate
-	return out, c.do(ctx, http.MethodGet, requestPath(id, "/duplicates"), nil, &out)
+	if err := c.do(ctx, http.MethodGet, requestPath(id, "/duplicates"), nil, &out); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if out[i].Similarity <= 1 {
+			out[i].Similarity *= 100
+		}
+	}
+	return out, nil
 }
 
 // DuplicateDecision — CONTINUE (продолжить с новой карточкой) или USE_EXISTING с ntin выбранной карточки.

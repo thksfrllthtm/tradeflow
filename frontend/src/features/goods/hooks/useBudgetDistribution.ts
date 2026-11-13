@@ -80,6 +80,14 @@ function calculationProblem(calculated: GoodsCalculationResult) {
   return shown.join('; ') || calculated.totals.blockingErrors?.[0] || ''
 }
 
+// Проверка до запроса к ИИ (он платный): пробный расчёт, где у строк без цены временная цена 1 USD.
+// Итог всё равно не считается — мешают ошибки строк (антидемпинг, код, курс): вернуть, что исправить.
+// Пусто — ошибок нет, можно спрашивать ИИ.
+export async function precheckProblem(rows: Row[], preview: (nextItems: GoodsItemInput[]) => Promise<GoodsCalculationResult>) {
+  const calculated = await preview(rows.map((row) => access.getPrice(row) ? row.item : { ...row.item, pricePerPair: '1' }))
+  return customsPaymentUsd(calculated) === null ? calculationProblem(calculated) || 'итог не посчитан' : ''
+}
+
 function sumOver(rows: Row[], indexes: number[], value: (row: Row) => number | null) {
   return indexes.reduce((sum, index) => sum + (value(rows[index]) ?? 0), 0)
 }
@@ -228,6 +236,14 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
       const { products, request } = mode === 'ai' ? aiProducts(rows, groups, unit) : { products: [], request: [] }
       const signature = JSON.stringify(request)
       const cached = aiAnswers.current.get(signature)
+      // Сначала полная проверка сметы, потом ИИ: с ошибками в строках ответ ИИ не пригодится.
+      if (request.length > 0 && !cached) {
+        const problem = await precheckProblem(rows, preview)
+        if (problem) {
+          setWarning(`Итог «Растаможка к оплате» не посчитан — исправьте строки и повторите: ${problem}`)
+          return
+        }
+      }
       const aiAnswer = request.length === 0 ? null
         : (cached ? Promise.resolve(cached) : pricingApi.suggestPrices(request)).then((prices) => ({ prices }), (error: unknown) => ({ error }))
       if (historyCodes.length > 0) {

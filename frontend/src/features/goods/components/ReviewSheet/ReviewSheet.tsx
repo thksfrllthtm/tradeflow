@@ -95,8 +95,18 @@ export function ReviewSheet(props: ReviewSheetProps) {
     let stopGap: (() => void) | undefined
     const element = host.current
     if (!element) return
+    // Флажок ставится щелчком рядом с квадратом: флажки выбора — по всей зоне слева от линии (33px),
+    // флажок «В расчёте» — по всей ячейке.
+    const boxNear = (event: MouseEvent) => {
+      const cell = event.target as HTMLElement
+      if (!cell.matches('td')) return null
+      const box = cell.querySelector<HTMLInputElement>(':scope > input[type="checkbox"]')
+      return box && (!box.matches('.xs-pick, .xs-pick-all') || event.offsetX < 33) ? box : null
+    }
     // Кнопки внутри ячеек (фото, значки у кода, «Указать код», выбор строки, флажок «все»).
     const onClick = (event: MouseEvent) => {
+      const near = boxNear(event)
+      if (near) { near.click(); return }
       const target = (event.target as HTMLElement).closest<HTMLElement>('[data-act]')
       if (!target || !element.contains(target)) return
       // Флажок «все» ставит синхронизация. После preventDefault браузер возвращает флажок в прежнее
@@ -114,10 +124,10 @@ export function ReviewSheet(props: ReviewSheetProps) {
     }
     // Двойной щелчок по значку или кнопке в ячейке — не правка ячейки; флажок выбора строки не выделяет строку.
     const onDoubleClick = (event: MouseEvent) => {
-      if ((event.target as HTMLElement).closest('[data-act]')) event.stopPropagation()
+      if ((event.target as HTMLElement).closest('[data-act]') || boxNear(event)?.matches('.xs-pick, .xs-pick-all')) event.stopPropagation()
     }
     const onMouseDown = (event: MouseEvent) => {
-      if ((event.target as HTMLElement).closest('[data-act="select"], [data-act="select-all"]')) event.stopPropagation()
+      if ((event.target as HTMLElement).closest('[data-act="select"], [data-act="select-all"]') || boxNear(event)?.matches('.xs-pick, .xs-pick-all')) event.stopPropagation()
     }
     // Библиотека слушает клавиши на всём документе и печатает в выбранную ячейку, даже когда
     // курсор в поле поверх таблицы (поиск в окне выбора кода). Ввод в чужое поле снимает с листа фокус.

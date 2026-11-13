@@ -97,7 +97,7 @@ export function BudgetRunButton({ budget, disabled, primary, blockedReason, onRu
       icon={<SparkleIcon className={primary ? undefined : 'goods-ai-icon'} />} loading={budget.running !== null} loadingText={budget.running === 'ai' && !budget.evaluations ? 'Оцениваем товары…' : `Подбираем… ${budget.evaluations}`}>
       Подобрать цены ИИ
     </Button>
-    <button type="button" className={[primary ? '' : 'secondary', 'budget-caret', open ? 'open' : ''].filter(Boolean).join(' ')} ref={caret} onClick={() => setOpen(!open)} disabled={disabled} aria-expanded={open} aria-haspopup="dialog" data-tooltip={`Распределить под кассу, отменить подбор, вернуть цены из файла. ${settings}`} aria-label="Другие способы подбора цен">
+    <button type="button" className={[primary ? '' : 'secondary', 'budget-caret', open ? 'open' : ''].filter(Boolean).join(' ')} ref={caret} onClick={() => setOpen(!open)} disabled={disabled} aria-expanded={open} aria-haspopup="dialog" data-tip={`Распределить под кассу, отменить подбор, вернуть цены из файла. ${settings}`} aria-label="Другие способы подбора цен">
       <ChevronDownIcon />
     </button>
     <Popover anchor={caret} open={open} onClose={() => setOpen(false)} align="end" width={330} role="dialog" label="Подбор цен">

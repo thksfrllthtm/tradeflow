@@ -61,6 +61,10 @@ func TestCalculateRows(t *testing.T) {
 	if result.Total != "2457.43" {
 		t.Errorf("итог %s, ожидалось 2457.43", result.Total)
 	}
+	// за товар 484,40; за упаковку 1044,37 + 776,42 + 152,24 = 1973,03; вместе — итог
+	if result.Product != "484.40" || result.Packaging != "1973.03" {
+		t.Errorf("итог за товар %s, за упаковку %s", result.Product, result.Packaging)
+	}
 }
 
 // Свой % упаковки: брутто 100, 10 % → нетто 90, упаковка 10 кг → 0,01 × 4325 × 1,40 (полимер) = 60,55.

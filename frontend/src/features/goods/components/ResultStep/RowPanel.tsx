@@ -84,9 +84,9 @@ export function RowPanel({ item, source, index, problems, antiDumpingInfo, posit
         <span>Строка {position} из {count}</span>
         <h2 title={names.sub ? `${names.main} / ${names.sub}` : names.main}>{names.main}</h2>
       </div>
-      <button type="button" className="icon-button ghost" onClick={onPrev} disabled={!onPrev} data-tooltip="Предыдущая строка (↑)" aria-label="Предыдущая строка"><ChevronUpIcon /></button>
-      <button type="button" className="icon-button ghost" onClick={onNext} disabled={!onNext} data-tooltip="Следующая строка (↓)" aria-label="Следующая строка"><ChevronDownIcon /></button>
-      <button type="button" className="icon-button ghost" onClick={onClose} data-tooltip="Закрыть панель" aria-label="Закрыть панель строки"><CloseIcon /></button>
+      <button type="button" className="icon-button ghost" onClick={onPrev} disabled={!onPrev} data-tip="Предыдущая строка (↑)" aria-label="Предыдущая строка"><ChevronUpIcon /></button>
+      <button type="button" className="icon-button ghost" onClick={onNext} disabled={!onNext} data-tip="Следующая строка (↓)" aria-label="Следующая строка"><ChevronDownIcon /></button>
+      <button type="button" className="icon-button ghost" onClick={onClose} data-tip="Закрыть панель" aria-label="Закрыть панель строки"><CloseIcon /></button>
     </div>
 
     <section className="rp-block">

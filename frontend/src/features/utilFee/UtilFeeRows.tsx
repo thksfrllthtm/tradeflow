@@ -155,7 +155,9 @@ export function UtilFeeRows({ materials, usdRate }: { materials: UtilFeeMaterial
           })}
         </tbody>
         {result && <tfoot><tr>
-          <td colSpan={8}>Итого утильсбор по {filled} {filled % 10 === 1 && filled % 100 !== 11 ? 'строке' : 'строкам'}</td>
+          <td colSpan={6}>Итого утильсбор по {filled} {filled % 10 === 1 && filled % 100 !== 11 ? 'строке' : 'строкам'}</td>
+          <td className="c-num"><b><CopyCode number code={formatRuNumber(result.product)} /> KZT</b></td>
+          <td className="c-num"><b><CopyCode number code={formatRuNumber(result.packaging)} /> KZT</b></td>
           <td className="c-num"><b><CopyCode number code={formatRuNumber(result.total)} /> KZT</b></td>
           <td className="c-num"><b>{result.totalUsd && <><CopyCode number code={formatRuNumber(result.totalUsd)} /> USD</>}</b></td>
           <td className="c-note">{!usdRate && 'Курс НБРК не загрузился — доллары не посчитаны'}</td>

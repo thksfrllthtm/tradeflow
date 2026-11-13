@@ -3,6 +3,7 @@ import { goodsApi } from '@/shared/api/goodsApi'
 import { Button, FileButton } from '@/shared/components/Button/Button'
 import { GoodsParseResult } from '@/shared/types/goods'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { excludeThrough, namedColumns } from '@/shared/lib/sheetHeader'
 import { ceramicsApi } from '../ceramicsApi'
 import { CeramicsProductInput } from '../types'
 import { normalizeMark } from '../lib/marks'
@@ -34,21 +35,28 @@ function guess(headers: string[]): Mapping {
 export function BaseImport({ onCancel, onImported }: { onCancel: () => void; onImported: (message: string) => void }) {
   const [parsed, setParsed] = useState<GoodsParseResult | null>(null)
   const [fileName, setFileName] = useState('')
-  const [headerRow, setHeaderRow] = useState(1)
-  const [file, setFile] = useState<File | null>(null)
+  // Названия колонок из найденной строки заголовков (names[i] — у колонки parsed.headers[i]); [] — не нашлась.
+  const [names, setNames] = useState<string[]>([])
   const [mapping, setMapping] = useState<Mapping>({ name: '', mark: '', price: '' })
   const [overwrite, setOverwrite] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [onlyProblems, setOnlyProblems] = useState(false)
 
-  async function parse(nextFile: File, nextHeaderRow: number) {
+  // Лист — как в Excel (колонки A, B, …). Строка заголовков — первая (из 15), где узнаются хотя бы две
+  // колонки из трёх: по ней угадываются колонки, а она и строки над ней не загружаются.
+  async function parse(nextFile: File) {
     setBusy(true); setError('')
     try {
-      const result = await goodsApi.parseXlsx(nextFile, { headerRow: nextHeaderRow, dataStartRow: nextHeaderRow + 1 })
-      setParsed(result)
+      const raw = await goodsApi.parseXlsx(nextFile, { headerRow: 0, dataStartRow: 1 })
+      const header = raw.rows.slice(0, 15).find((row) => Object.values(guess(raw.headers.map((letter) => row.values[letter] ?? ''))).filter(Boolean).length >= 2)?.sourceRow
+      const columnNames = header ? namedColumns(raw, header).names : []
+      const found = guess(columnNames)
+      const letter = (name: string) => name ? raw.headers[columnNames.indexOf(name)] ?? '' : ''
+      setParsed(header ? excludeThrough(raw, header) : raw)
+      setNames(columnNames)
       setFileName(nextFile.name)
-      setMapping(guess(result.headers))
+      setMapping({ name: letter(found.name), mark: letter(found.mark), price: letter(found.price) })
     } catch (reason) {
       setError(errorMessage(reason))
     } finally {
@@ -60,8 +68,7 @@ export function BaseImport({ onCancel, onImported }: { onCancel: () => void; onI
     const selected = event.target.files?.[0]
     event.target.value = ''
     if (!selected) return
-    setFile(selected)
-    void parse(selected, headerRow)
+    void parse(selected)
   }
 
   const rows = useMemo<Row[]>(() => {
@@ -111,7 +118,7 @@ export function BaseImport({ onCancel, onImported }: { onCancel: () => void; onI
   const select = (field: keyof Mapping, label: string) => <label className="cer-field"><span>{label}<span className="req">*</span></span>
     <select value={mapping[field]} onChange={(event) => setMapping({ ...mapping, [field]: event.target.value })}>
       <option value="">— не выбрано —</option>
-      {parsed?.headers.map((header) => <option key={header} value={header}>{header}</option>)}
+      {parsed?.headers.map((header, index) => <option key={header} value={header}>{names[index] && names[index] !== header ? `${header} — ${names[index]}` : header}</option>)}
     </select>
   </label>
 
@@ -120,10 +127,6 @@ export function BaseImport({ onCancel, onImported }: { onCancel: () => void; onI
       <h3>Загрузка базы из Excel</h3>
       <FileButton accept=".xlsx" onChange={upload} busy={busy && !parsed} disabled={busy}>{busy && !parsed ? 'Читаем…' : parsed ? 'Другой файл' : 'Выбрать .xlsx'}</FileButton>
       {fileName && <span className="cer-file-name">{fileName}</span>}
-      {parsed && <label className="cer-field narrow" title="Номер строки Excel с названиями колонок">Заголовки в строке
-        <input type="number" min={1} value={headerRow} disabled={busy} onChange={(event) => setHeaderRow(Math.max(1, Number(event.target.value) || 1))}
-          onBlur={() => { if (file) void parse(file, headerRow) }} />
-      </label>}
       <span className="cer-toolbar-spacer" />
       <button type="button" className="secondary" onClick={onCancel}>Закрыть</button>
     </div>

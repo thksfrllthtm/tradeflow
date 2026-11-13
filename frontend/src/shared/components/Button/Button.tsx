@@ -48,7 +48,7 @@ type IconButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'>
 
 // title не выводится: его текст (или label) показывает подсказка TooltipLayer — при наведении и при фокусе.
 export function IconButton({ label, size = 'md', tone = 'outline', loading, tooltip, title, className, children, disabled, type = 'button', ...rest }: IconButtonProps) {
-  return <button {...rest} type={type} aria-label={label} data-tooltip={tooltip === false ? undefined : tooltip ?? title ?? label} disabled={disabled || loading} aria-busy={loading || undefined}
+  return <button {...rest} type={type} aria-label={label} data-tip={tooltip === false ? undefined : tooltip ?? title ?? label} disabled={disabled || loading} aria-busy={loading || undefined}
     className={cx('icon-button', size !== 'md' && size, tone === 'ghost' && 'ghost', tone === 'danger' && 'danger', tone === 'photo' && 'on-photo', className)}>
     {loading ? <span className="spinner" aria-hidden="true" /> : children}
   </button>
@@ -80,7 +80,7 @@ export function FileButton({ accept, multiple, onChange, children, variant = 'se
   const look = variant === 'icon' ? cx('icon-button', size !== 'md' && size) : variant === 'link' ? 'button-link' : cx(variant === 'secondary' && 'secondary', size !== 'md' && size)
   // У <label> нет :disabled — вид «недоступно» даёт .is-disabled; основная кнопка без класса — фон берём от button.
   return <label className={cx('file-button', look, variant === 'primary' && 'file-button-primary', off && 'is-disabled', className)} title={variant === 'icon' ? undefined : title}
-    data-tooltip={variant === 'icon' ? title ?? label : undefined} aria-busy={busy || undefined}>
+    data-tip={variant === 'icon' ? title ?? label : undefined} aria-busy={busy || undefined}>
     {busyText === undefined
       ? <>{busy && <span className="spinner" aria-hidden="true" />}{children}</>
       : <span className="btn-swap">

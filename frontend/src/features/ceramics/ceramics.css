@@ -29,7 +29,6 @@
 /* Поле — общее (base.css, 36px); отступ от подписи — gap сетки. */
 .cer-field :is(input, select, textarea) { margin: 0; }
 .cer-field textarea { resize: vertical; }
-.cer-field.narrow input { width: 80px; }
 .cer-field small { color: var(--tf-muted); font-weight: 500; }
 .cer-mapping { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
 .cer-check { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
@@ -94,7 +93,7 @@
 table.sheet.cer-table tr.cer-details-row.sheet-section > td { padding: 0; }
 .cer-details { padding: 12px 16px 12px 48px; }
 .cer-why-group { margin-bottom: 12px; }
-.cer-why-group h4 { margin: 0 0 6px; color: var(--tf-muted); font-size: var(--fs-xs); letter-spacing: .06em; text-transform: uppercase; }
+.cer-why-group h4 { margin: 0 0 6px; color: var(--tf-muted); font-size: var(--fs-xs); letter-spacing: var(--tf-caps-spacing); text-transform: uppercase; }
 .cer-why ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); }
 .cer-why li { color: var(--tf-text-2); line-height: var(--lh-text); }
 .cer-source-tag { margin-right: 6px; }

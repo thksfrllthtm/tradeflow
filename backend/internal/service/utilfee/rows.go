@@ -50,9 +50,11 @@ type RowResult struct {
 }
 
 type RowsResult struct {
-	Rows     []RowResult `json:"rows"`
-	Total    string      `json:"total"`
-	TotalUsd string      `json:"totalUsd"` // итог в тенге по курсу (не сумма строк в долларах)
+	Rows      []RowResult `json:"rows"`
+	Product   string      `json:"product"`   // за товар по посчитанным строкам (тем, что вошли в Total)
+	Packaging string      `json:"packaging"` // за упаковку по тем же строкам; Product + Packaging = Total
+	Total     string      `json:"total"`
+	TotalUsd  string      `json:"totalUsd"` // итог в тенге по курсу (не сумма строк в долларах)
 }
 
 // CalculateRows — утильсбор по строкам. Ошибки таблицы (МРП, материал, %) отклоняют запрос, ошибка строки
@@ -88,15 +90,23 @@ func CalculateRows(input RowsInput) (RowsResult, error) {
 
 	netShare := hundred.Sub(percent).Div(hundred)
 	result := RowsResult{Rows: make([]RowResult, len(input.Rows))}
-	total := decimal.Zero
-	for index, row := range input.Rows {
-		result.Rows[index] = calculateRow(row, input.Mrp, input.Material, netShare, byGross)
-		if amount := result.Rows[index].Total; amount != "" {
-			total = total.Add(service.MustDecimal(amount))
-			result.Rows[index].TotalUsd = inUsd(amount)
+	total, product, packaging := decimal.Zero, decimal.Zero, decimal.Zero
+	add := func(sum decimal.Decimal, amount string) decimal.Decimal {
+		if amount == "" {
+			return sum
 		}
+		return sum.Add(service.MustDecimal(amount))
 	}
-	result.Total = service.MoneyText(total)
+	for index, row := range input.Rows {
+		out := calculateRow(row, input.Mrp, input.Material, netShare, byGross)
+		if out.Total != "" {
+			total = add(total, out.Total)
+			product, packaging = add(product, out.Product), add(packaging, out.Packaging)
+			out.TotalUsd = inUsd(out.Total)
+		}
+		result.Rows[index] = out
+	}
+	result.Total, result.Product, result.Packaging = service.MoneyText(total), service.MoneyText(product), service.MoneyText(packaging)
 	result.TotalUsd = inUsd(result.Total)
 	return result, nil
 }

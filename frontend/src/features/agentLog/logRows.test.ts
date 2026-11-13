@@ -7,7 +7,7 @@ describe('журнал агента', () => {
   it('итог модели: код, иначе причина', () => {
     expect(modelOutcome(null)).toEqual({ text: '—', tone: 'muted' })
     expect(modelOutcome(model('done', '6116102000'))).toEqual({ text: '6116 10 200 0', tone: 'ok' })
-    expect(modelOutcome(model('done'))).toEqual({ text: 'без итога', tone: 'warn' })
+    expect(modelOutcome(model('done'))).toEqual({ text: 'без итога', tone: 'muted' })
     expect(modelOutcome(model('skipped')).text).toBe('пропущено')
     expect(modelOutcome(model('error')).tone).toBe('bad')
     expect(modelOutcome(model('running')).text).toBe('идёт')

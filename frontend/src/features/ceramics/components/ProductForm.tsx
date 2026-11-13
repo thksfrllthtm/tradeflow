@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { Button } from '@/shared/components/Button/Button'
+import { SaveIcon } from '@/shared/components/icons'
 import { ceramicsApi } from '../ceramicsApi'
 import { CeramicsProduct, CeramicsProductInput } from '../types'
 import { normalizeNumber } from '../lib/sizes'
@@ -42,7 +43,7 @@ export function ProductForm({ product, onCancel, onSaved }: Props) {
     {error && <p className="error" role="alert">{error}</p>}
     <div className="cer-editor-actions">
       <button type="button" className="secondary" onClick={onCancel}>Отмена</button>
-      <Button type="submit" loading={saving} loadingText="Сохраняем…">Сохранить</Button>
+      <Button type="submit" loading={saving} loadingText="Сохраняем…" icon={<SaveIcon />}>Сохранить</Button>
     </div>
   </form>
 }

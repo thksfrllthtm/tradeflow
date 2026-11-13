@@ -56,6 +56,7 @@ export const iconPaths = {
   StateTodo: 'M8 6.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3z', // Не указана цена: «•»
   Shield: 'M8 2.5l5 1.8v3.6c0 2.9-2.1 5-5 6.1-2.9-1.1-5-3.2-5-6.1V4.3zM6 8l1.5 1.5 2.7-2.8', // Проверка ТРОИС
   Document: 'M4 2.5h5l3 3v8H4zM9 2.5v3h3M6 8.5h4M6 11h4', // Документы для ввоза
+  Save: 'M2.5 2.5h8.5l2.5 2.5v8.5h-11zM5 2.5v3h5v-3M5 13.5v-4h6v4', // Сохранить (дискета)
 } as const
 
 export type IconName = keyof typeof iconPaths
@@ -119,6 +120,7 @@ export const StateOffIcon = make('StateOff')
 export const StateTodoIcon = make('StateTodo')
 export const ShieldIcon = make('Shield')
 export const DocumentIcon = make('Document')
+export const SaveIcon = make('Save')
 
 // Значки для разметки, собранной строкой (листы jspreadsheet): тот же рисунок и та же толщина.
 export function iconMarkup(name: IconName, size = 16) {

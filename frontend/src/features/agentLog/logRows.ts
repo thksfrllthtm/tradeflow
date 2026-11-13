@@ -28,7 +28,7 @@ export function modelOutcome(model: LogModel | null): { text: string; tone: Tone
     case 'error': return { text: 'сбой', tone: 'bad' }
     case 'cancelled': return { text: 'остановлен', tone: 'muted' }
   }
-  return model.bestCode ? { text: formatCode(model.bestCode), tone: 'ok' } : { text: 'без итога', tone: 'warn' }
+  return model.bestCode ? { text: formatCode(model.bestCode), tone: 'ok' } : { text: 'без итога', tone: 'muted' }
 }
 
 // Согласие моделей по коду и по документам, правота по проверенной записи.

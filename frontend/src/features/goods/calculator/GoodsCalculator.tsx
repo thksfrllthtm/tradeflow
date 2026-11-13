@@ -50,6 +50,9 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
   const [items, setItems] = useState<GoodsItemInput[]>(() => storedItems(estimateId))
   const [step, setStep] = useState<1 | 2 | 3>(() => storedResult(estimateId) ? 3 : storedItems(estimateId).length > 0 ? 2 : 1)
   const [result, setResult] = useState<GoodsCalculationResult | null>(() => storedResult(estimateId))
+  // Вид таблиц: каждая смета открывается компактной и без «всех колонок»; выбор живёт, пока открыта эта смета.
+  const [compact, setCompact] = useState(true)
+  const [allColumns, setAllColumns] = useState(false)
   const [previousBulkResult, setPreviousBulkResult] = useState<GoodsCalculationResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [activity, setActivity] = useState<CalculatorActivity>('')
@@ -403,8 +406,6 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
         loading={loading}
         sheets={excel.sheets}
         sheet={excel.sheet}
-        headerRow={excel.headerRow}
-        dataStartRow={excel.dataStartRow}
         headers={excel.headers}
         rawRows={excel.rawRows}
         mapping={excel.mapping}
@@ -415,8 +416,6 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
         upload={excel.upload}
         addEmptyRow={() => { addEmptyRow(); setStep(2) }}
         setSheet={excel.setSheet}
-        setHeaderRow={excel.setHeaderRow}
-        setDataStartRow={excel.setDataStartRow}
         reparseSelectedSheet={excel.reparseSelectedSheet}
         mappedFieldForHeader={mappedFieldForHeader}
         setMappingForHeader={excel.setMappingForHeader}
@@ -425,6 +424,8 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
       />}
 
       {step === 2 && <ReviewStep
+        compact={compact}
+        onCompact={setCompact}
         params={params}
         items={items}
         result={result}
@@ -460,7 +461,7 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
         startAgentBatch={() => void agentBatch.start()}
       />}
 
-      {step === 3 && result && <ResultStep agentOpen={Boolean(agentRowId)} onCloseAgent={() => setAgentRowId(null)} result={result} items={items} loading={loading} activity={activity} storageNotice={storageNotice} header={<>{headerSlot}{calculatorStepper}</>} unsaved={autosave.unsaved} saveDraft={saveDraft} exportExcel={exportExcel} onBackToReview={returnToReview} onPriceChange={changeResultPrice} onPriceBlur={recalculateResultPrice} onAntiDumpingChoice={chooseAntiDumping}
+      {step === 3 && result && <ResultStep allColumns={allColumns} onAllColumns={setAllColumns} agentOpen={Boolean(agentRowId)} onCloseAgent={() => setAgentRowId(null)} result={result} items={items} loading={loading} activity={activity} storageNotice={storageNotice} header={<>{headerSlot}{calculatorStepper}</>} unsaved={autosave.unsaved} saveDraft={saveDraft} exportExcel={exportExcel} onBackToReview={returnToReview} onPriceChange={changeResultPrice} onPriceBlur={recalculateResultPrice} onAntiDumpingChoice={chooseAntiDumping}
         onChangeCode={(index) => { const id = items[index]?.id; if (id) openDirectoryPicker([id]) }} onAgent={(index) => { const id = items[index]?.id; if (id) setAgentRowId(id) }} onToggleIncluded={setResultIncluded} sir={params} onSirChange={changeSir} previewSir={previewSir} itp={params.resultTools?.itp} onItpChange={(value) => setResultTool('itp', value)} onRestoreInitial={() => { budget.reset(); restoreInitialResult() }} onUndoPrices={() => { budget.reset(); undoLastPriceChange() }} canUndoPrices={Boolean(previousBulkResult)} budget={budget} />}
 
       {directoryOpen && <DirectoryPickerModal

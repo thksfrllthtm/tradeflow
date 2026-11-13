@@ -5,8 +5,11 @@
 .budget-field b { color: var(--tf-text); font-weight: 600; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .budget-input { position: relative; display: inline-flex; }
 /* Поле — общее (base.css, 36px); здесь ширина и место под «USD» справа. */
-.budget-input input { width: 96px; margin: 0; padding-right: 40px; text-align: right; }
-.budget-input i { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); color: var(--tf-muted); font-size: var(--fs-sm); font-style: normal; font-weight: 500; pointer-events: none; }
+/* Касса: поле шире (сумма до 9 999 999 видна целиком), подсказка «сумма» — обычным шрифтом, «USD» — того же размера,
+   что текст в поле, по центру по высоте. */
+.budget-input input { width: 132px; margin: 0; padding-right: 44px; text-align: right; }
+.budget-input input::placeholder { font-family: var(--tf-font); }
+.budget-input i { position: absolute; top: 50%; right: 12px; transform: translateY(-50%); color: var(--tf-muted); font-size: var(--fs-md); font-style: normal; font-weight: 400; line-height: var(--lh-ui); pointer-events: none; }
 .budget-rest { color: var(--tf-warn-text); font-size: var(--fs-md); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .budget-rest.over { color: var(--tf-error); }
 

@@ -36,7 +36,7 @@
 /* ── Номер строки: точка состояния, номер; флажок выбора — при наведении и у выбранных ── */
 .xs-host table.jss_worksheet > tbody > tr > td:first-child { position: relative; padding: 0 12px 0 30px; background: var(--xl-head); color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-family: var(--tf-num); text-align: right; }
 /* Флажок «выбрать все» в углу шапки — над флажками строк. */
-.xs-host table.jss_worksheet > thead > tr > td:first-child { position: relative; padding: 0 0 0 10px; }
+.xs-host table.jss_worksheet > thead > tr > td:first-child { position: relative; padding: 0; }
 /* Линия между флажками и номерами — в шапке и в строках. */
 .xs-host table.jss_worksheet > :is(thead, tbody) > tr > td:first-child::after { content: ""; position: absolute; top: 0; bottom: 0; left: 33px; border-left: 1px solid var(--xl-grid); pointer-events: none; }
 .xs-host table.jss_worksheet > tbody > tr.selected > td:first-child { background: var(--tf-green-soft); color: var(--tf-text); font-weight: 600; }
@@ -45,8 +45,8 @@
 /* Точка состояния — общая .status-dot (8px; error / warn / info — «изменено»), без текста: здесь только отступ до номера. */
 .xs-index .status-dot { margin-right: 6px; vertical-align: middle; }
 /* Флажок выбора — поверх левого края ячейки номера (номер и точка не сдвигаются). */
-.xs-host td input.xs-pick { position: absolute; top: 50%; left: 8px; width: 16px; height: 16px; margin: 0; transform: translateY(-50%); opacity: 0; }
-.xs-host input.xs-pick-all { display: block; width: 16px; height: 16px; margin: 0; }
+.xs-host td input:is(.xs-pick, .xs-pick-all) { position: absolute; top: 50%; left: 8px; width: 16px; height: 16px; margin: 0; transform: translateY(-50%); }
+.xs-host td input.xs-pick { opacity: 0; }
 .xs-host tr:hover input.xs-pick, .xs-host td.xs-picked input.xs-pick, .xs-host input.xs-pick:focus-visible { opacity: 1; }
 /* Флажок занимает место номера только у выбранных и под мышью. */
 .xs-host tr:hover td.xs-index .status-dot, .xs-host td.xs-picked .status-dot { visibility: hidden; }
@@ -83,6 +83,8 @@
 .xs-host table.jss_worksheet > tbody > tr > td.highlight { background-color: var(--tf-green-soft); }
 .xs-host table.jss_worksheet > tbody > tr > td.highlight-selected { background-color: var(--tf-card); }
 .xs-host .jss_corner { background: var(--tf-green); border-color: var(--tf-card); }
+/* У ячейки с флажком маркера заполнения нет: в углу он перехватывал щелчок по флажку. */
+.xs-host:has(td.highlight-selected > input[type="checkbox"]) .jss_corner { display: none !important; }
 .xs-host table.jss_worksheet > tbody > tr > td.editor { padding: 0; }
 
 /* ── Код: моноширинный, метка «ИИ», значки — у выбранной строки и при наведении; без кода — «Указать код» ── */
@@ -155,3 +157,8 @@
 /* Видимый фокус с клавиатуры: сам лист (Tab в таблицу) и флажки в ячейках (jspreadsheet гасит им outline). */
 .xs-host:focus-visible { outline: 2px solid var(--tf-green); outline-offset: -2px; }
 .xs-host table.jss_worksheet input[type="checkbox"]:focus-visible { outline: 2px solid var(--tf-green); outline-offset: 1px; }
+
+/* Флажки в ячейках листа (выбор строки, «В расчёте») — по центру: без отступов ячейки (0 10px) и сдвига библиотеки. */
+.xs-host table.jss_worksheet td:has(> input[type="checkbox"]) { padding: 0; text-align: center; vertical-align: middle; }
+.xs-host table.jss_worksheet td:has(> input[type="checkbox"]:not(.xs-pick, .xs-pick-all)) { cursor: pointer; }
+.xs-host table.jss_worksheet td > input[type="checkbox"] { margin: 0; vertical-align: middle; }

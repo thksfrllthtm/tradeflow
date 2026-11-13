@@ -26,13 +26,15 @@
 .rs-sum-tip dd { margin: 0; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .rs-sum-tip dd small { color: var(--tf-muted); font-weight: 400; }
 
-.rs-sum-parts { display: flex; flex-wrap: wrap; margin: 0; }
+/* Слагаемые занимают место между «К оплате» и кнопками и при нехватке переносятся внутри себя (в режиме СУР их шесть),
+   а кнопки остаются справа в первой строке, не уезжают вниз. */
+.rs-sum-parts { display: flex; flex: 1 1 0; flex-wrap: wrap; min-width: min-content; margin: 0; }
 .rs-part { display: grid; align-content: start; padding: 6px 16px; border-left: 1px solid var(--tf-border-inner); }
 .rs-part dt { color: var(--tf-muted); font-size: var(--fs-xs); white-space: nowrap; }
 .rs-part dd { margin: 0; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; line-height: var(--lh-text); white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 
 /* Справа — сохранение, «К проверке строк», экспорт и «⋯». */
-.rs-sum-tools { order: 2; display: flex; margin-left: auto; padding: 6px 0; }
+.rs-sum-tools { order: 2; display: flex; flex: none; margin-left: auto; padding: 6px 0; }
 .rs-sum-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 /* «Таможенная стоимость [По инвойсу | По СУР]» и касса — второй строкой через тонкую линию; по СУР — бежевая. */
 .rs-sum-in > .sir-bar { order: 3; flex: 1 0 100%; margin: 0 -16px; padding: 6px 16px; border: 0; border-top: 1px solid var(--tf-border-inner); border-radius: 0; border-end-start-radius: var(--tf-radius-card); border-end-end-radius: var(--tf-radius-card); background: transparent; }
@@ -40,6 +42,14 @@
 .rs-sum-in > .sir-bar.on { border-top-color: var(--tf-green-border); background: var(--tf-green-soft); }
 .rs-summary .budget-meter { min-width: 0; }
 .rs-summary .budget-meter-top { gap: 8px; }
+
+/* Полоса уже 1700px: «Сохранено… / Есть несохранённые изменения» — своей строкой над кнопками, справа, чтобы слагаемым
+   итога хватало места и они не вставали в три ряда. */
+@container rs-sum (max-width: 1699px) {
+  .rs-sum-row { row-gap: 2px; }
+  /* contain: inline-size — строка не раздвигает блок: ширину задают кнопки, длинный текст обрезается многоточием. */
+  .rs-sum-row > .rs-save-state { flex-basis: 100%; max-width: none; padding: 0; background: none; font-size: var(--fs-sm); text-align: right; contain: inline-size; }
+}
 
 /* Широкая карточка — одна строка: итоги, «ТС [По инвойсу | По СУР]», касса и подбор цен, справа инструменты.
    Порог — по ширине содержимого: посчитанные суммы длиннее прочерков; условия СУР в одну строку не входят. */

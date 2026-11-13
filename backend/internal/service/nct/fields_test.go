@@ -164,3 +164,15 @@ func TestReadInvoicePickedRows(t *testing.T) {
 		t.Fatalf("%+v %v", rows, err) // строка 44 — «итого», не берётся и отмеченной
 	}
 }
+
+// HeaderRow 0 — лист как в Excel: строки считаются с первой, берутся только отмеченные.
+func TestReadInvoiceWithoutHeaderRow(t *testing.T) {
+	invoice, err := os.ReadFile("testdata/invoice-357-72.xlsx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := ReadInvoice(invoice, Mapping{HeaderRow: 0, Name: 3, HSCode: 2, Manufacturer: 14, Rows: []int{1, 2}})
+	if err != nil || len(rows) != 2 || rows[0].Row != 1 || rows[1].Row != 2 {
+		t.Fatalf("%+v %v", rows, err)
+	}
+}

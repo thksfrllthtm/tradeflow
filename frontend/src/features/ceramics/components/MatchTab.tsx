@@ -8,6 +8,7 @@ import { DropZone } from '@/shared/components/DropZone/DropZone'
 import { saveBlob } from '@/shared/api/download'
 import { GoodsParseResult } from '@/shared/types/goods'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { excludeThrough, namedColumns } from '@/shared/lib/sheetHeader'
 import { ceramicsApi } from '../ceramicsApi'
 import { AIStatus, CeramicsType, Resolution, ResolutionStatus } from '../types'
 import { buildGroups, chunk, Draft, draftFromResolution, findHeaderRow, guessMapping, MatchGroup, MatchMapping, PHOTO_FROM_IMAGES, resultCsv } from '../lib/matchGroups'
@@ -45,7 +46,6 @@ export function MatchTab({ types, ai }: Props) {
   const [file, setFile] = useState<File | null>(null)
   const [parsed, setParsed] = useState<GoodsParseResult | null>(null)
   const [sheet, setSheet] = useState('')
-  const [headerRow, setHeaderRow] = useState(1)
   const [mapping, setMapping] = useState<MatchMapping>({ mark: '', chineseName: '', russianName: '', photo: '' })
   const [groups, setGroups] = useState<MatchGroup[]>([])
   const [loading, setLoading] = useState(false)
@@ -56,20 +56,25 @@ export function MatchTab({ types, ai }: Props) {
   const [setupOpen, setSetupOpen] = useState(true)
   const runId = useRef(0)
 
-  // findHeader: при первом открытии файла сама ищет строку заголовков, если в строке 1 их нет.
-  async function parse(nextFile: File, nextSheet: string, nextHeaderRow: number, findHeader = false) {
+  // Лист — как в Excel (колонки A, B, …). Строка заголовков находится сама: по её названиям угадываются
+  // колонки, а она и строки над ней снимаются с подбора. Не нашлась — колонки угадываются по содержимому.
+  async function parse(nextFile: File, nextSheet: string) {
     setLoading(true); setError('')
     try {
-      const read = (headerRow: number) => goodsApi.parseXlsx(nextFile, { sheet: nextSheet || undefined, headerRow, dataStartRow: headerRow + 1, shareImages: true })
-      let result = await read(nextHeaderRow)
-      const foundHeader = findHeader && !guessMapping(result.headers, false).mark ? findHeaderRow(result) : null
-      if (foundHeader) {
-        result = await read(foundHeader)
-        setHeaderRow(foundHeader)
+      const raw = await goodsApi.parseXlsx(nextFile, { sheet: nextSheet || undefined, headerRow: 0, dataStartRow: 1, shareImages: true })
+      const header = findHeaderRow(raw)
+      const result = header ? excludeThrough(raw, header) : raw
+      const hasImages = result.images.length > 0
+      let guessed = guessMapping(result.headers, hasImages, result.rows)
+      if (header) {
+        const { names, rows } = namedColumns(raw, header)
+        const byName = guessMapping(names, hasImages, rows)
+        const letter = (name: string) => name ? raw.headers[names.indexOf(name)] ?? '' : ''
+        guessed = { ...byName, mark: letter(byName.mark), chineseName: letter(byName.chineseName), russianName: letter(byName.russianName) }
       }
       setParsed(result)
       setSheet(nextSheet || result.sheets[0]?.name || '')
-      setMapping(guessMapping(result.headers, result.images.length > 0, result.rows))
+      setMapping(guessed)
       setGroups([])
       setSetupOpen(true)
     } catch (reason) {
@@ -84,8 +89,7 @@ export function MatchTab({ types, ai }: Props) {
     setRunning(false)
     setFile(selected)
     setSheet('')
-    setHeaderRow(1)
-    void parse(selected, '', 1, true)
+    void parse(selected, '')
   }
 
   const updateGroup = (key: string, change: (group: MatchGroup) => MatchGroup) =>
@@ -175,7 +179,6 @@ export function MatchTab({ types, ai }: Props) {
   const rowsIncluded = parsed?.rows.filter((row) => row.included).length ?? 0
   const photoCount = parsed ? new Set(parsed.images.map((image) => image.sourceRow)).size : 0
   const pickFile = (event: ChangeEvent<HTMLInputElement>) => { const selected = event.target.files?.[0]; event.target.value = ''; if (selected) upload(selected) }
-  const fileInput = <input type="file" accept=".xlsx" disabled={loading || running} onChange={pickFile} />
 
   return <div className="cer-match">
     {error && <Toast onClose={() => setError('')}>{error}</Toast>}
@@ -188,8 +191,8 @@ export function MatchTab({ types, ai }: Props) {
       // Как этап 1 сметы: панель «откуда читаем» и лист «как в Excel»; колонку назначают щелчком по её заголовку.
       : <div className="rv-step cer-import">
         <div className="card rv-toolbar im-toolbar">
-          <SourceSettings loading={loading || running} fileName={file?.name ?? ''} fileInput={fileInput} sheets={parsed.sheets} sheet={sheet} headerRow={headerRow}
-            selectedFileAvailable={!!file} setSheet={setSheet} setHeaderRow={setHeaderRow} reparse={() => { if (file) void parse(file, sheet, headerRow) }} />
+          <SourceSettings loading={loading || running} fileName={file?.name ?? ''} sheets={parsed.sheets} sheet={sheet}
+            selectedFileAvailable={!!file} setSheet={setSheet} reparse={() => { if (file) void parse(file, sheet) }} />
           <div className="rv-title-actions">
             <span className="rv-save-state im-count">К подбору <b>{rowsIncluded}</b> из {parsed.rows.length} строк</span>
             {!mapping.mark && <span className="rv-save-state unsaved" title="Нажмите на заголовок колонки с марками и выберите «Марка»">Выберите колонку «Марка»</span>}

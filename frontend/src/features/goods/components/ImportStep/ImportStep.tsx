@@ -20,8 +20,6 @@ type Props = {
   loading: boolean
   sheets: SheetInfo[]
   sheet: string
-  headerRow: number
-  dataStartRow: number
   headers: string[]
   rawRows: GoodsParseRow[]
   mapping: GoodsMapping
@@ -31,8 +29,6 @@ type Props = {
   upload: (file: File) => void
   addEmptyRow: () => void
   setSheet: (value: string) => void
-  setHeaderRow: (value: number) => void
-  setDataStartRow: (value: number) => void
   reparseSelectedSheet: () => void
   mappedFieldForHeader: (header: string, mapping: GoodsMapping) => keyof GoodsMapping | ''
   setMappingForHeader: (header: string, value: keyof GoodsMapping | '') => void
@@ -44,11 +40,10 @@ type Props = {
 const shortLabel: Record<keyof GoodsMapping, string> = { name: 'Наименование', data1: 'Данные 1', data2: 'Данные 2', data3: 'Данные 3', data4: 'Данные 4', data5: 'Данные 5', code: 'Код ТН ВЭД', pairs: 'Кол-во, шт / пар', places: 'Места', pairsPerPlace: 'Шт. / пар в месте', grossKg: 'Брутто, кг', netKg: 'Нетто, кг', pricePerPair: 'Цена, USD' }
 
 // Этап 1 «Файл и колонки» — в одном стиле с этапами проверки и результата (классы rv-*): строка заголовка,
-// панель файла (лист, строки заголовков и товаров, «Применить») и лист «как в Excel» до низа окна. Колонке
+// панель файла (файл, лист, «Применить») и лист «как в Excel» до низа окна. Колонке
 // назначают поле щелчком по её заголовку — назначенные видны в заголовках («Наименование ← Колонка 3»).
-export function ImportStep({ header, loading, sheets, sheet, headerRow, dataStartRow, headers, rawRows, mapping, fileName, selectedFileAvailable, mappingFieldOptions, upload, addEmptyRow, setSheet, setHeaderRow, setDataStartRow, reparseSelectedSheet, mappedFieldForHeader, setMappingForHeader, setRawRowIncluded, applyMapping }: Props) {
+export function ImportStep({ header, loading, sheets, sheet, headers, rawRows, mapping, fileName, selectedFileAvailable, mappingFieldOptions, upload, addEmptyRow, setSheet, reparseSelectedSheet, mappedFieldForHeader, setMappingForHeader, setRawRowIncluded, applyMapping }: Props) {
   const onFileChange = (event: ChangeEvent<HTMLInputElement>) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) upload(file) }
-  const fileInput = <input type="file" accept=".xlsx,.xls" disabled={loading} onChange={onFileChange} />
   const titlebar = <div className="estimate-bar rv-titlebar">{header}</div>
 
   // Файла ещё нет — строка заголовка (название сметы и этапы: видно, что это шаг 1 из 3) и зона загрузки.
@@ -69,8 +64,9 @@ export function ImportStep({ header, loading, sheets, sheet, headerRow, dataStar
 
     {/* Панель файла: слева — откуда читаем, справа — сколько строк и «Применить». */}
     <div className="rv-toolbar im-toolbar card">
-      <SourceSettings loading={loading} fileName={fileName} fileInput={fileInput} sheets={sheets} sheet={sheet} headerRow={headerRow} dataStartRow={dataStartRow}
-        selectedFileAvailable={selectedFileAvailable} setSheet={setSheet} setHeaderRow={setHeaderRow} setDataStartRow={setDataStartRow} reparse={reparseSelectedSheet} />
+      {/* Лист — как в Excel, без строки заголовков: менять можно только лист (если их несколько). */}
+      <SourceSettings loading={loading} fileName={fileName} sheets={sheets} sheet={sheet}
+        selectedFileAvailable={selectedFileAvailable} setSheet={setSheet} reparse={reparseSelectedSheet} />
       <div className="rv-title-actions">
         <span className="rv-save-state im-count">К импорту <b>{includedCount}</b> из {rawRows.length} строк</span>
         {/* Без колонки «Наименование» строки не применить — подсказка рядом со счётчиком. */}
@@ -90,73 +86,41 @@ export function ImportStep({ header, loading, sheets, sheet, headerRow, dataStar
 type SourceProps = {
   loading: boolean
   fileName: string
-  fileInput: ReactNode
   sheets: SheetInfo[]
   sheet: string
-  headerRow: number
-  // Без строки товаров (керамика: товары сразу под заголовками) — поля «Товары со строки» нет.
-  dataStartRow?: number
   selectedFileAvailable: boolean
   setSheet: (value: string) => void
-  setHeaderRow: (value: number) => void
-  setDataStartRow?: (value: number) => void
   reparse: () => void
 }
 
-// Откуда читаются строки — как «Параметры расчёта» на этапе проверки: сводка (файл, лист, строки заголовков
-// и товаров) и кнопка «Изменить», под ней — список: лист кнопками, номера строк и «Перечитать» (файла во
-// вкладке нет — вместо неё «Выбрать файл»). Лист и строки применяются только перечитыванием файла; после перезагрузки страницы файла
-// в браузере нет — тогда его нужно выбрать снова.
-export function SourceSettings({ loading, fileName, fileInput, sheets, sheet, headerRow, dataStartRow, selectedFileAvailable, setSheet, setHeaderRow, setDataStartRow, reparse }: SourceProps) {
+// Откуда читаются строки — как «Параметры расчёта» на этапе проверки: сводка (файл, лист). Лист читается
+// как в Excel, без строки заголовков, поэтому менять можно только лист: кнопка «Изменить» — когда листов
+// несколько и файл есть во вкладке (смена листа перечитывает файл; после перезагрузки страницы его нет).
+export function SourceSettings({ loading, fileName, sheets, sheet, selectedFileAvailable, setSheet, reparse }: SourceProps) {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
-
-  const sheetRows = sheets.find((value) => value.name === sheet)?.rows
-  const shown = [
-    { label: 'Файл', text: fileName || 'не выбран', empty: !fileName, file: true },
-    { label: 'Лист', text: sheet || 'первый', empty: !sheet },
-    { label: 'Заголовки', text: `строка ${headerRow}` },
-    ...(dataStartRow === undefined ? [] : [{ label: 'Товары', text: `со строки ${dataStartRow}` }]),
-  ]
-  const number = (value: string, min: number) => Math.max(min, Math.round(Number(value)) || min)
+  const editable = selectedFileAvailable && sheets.length > 1
 
   return <div className="rv-params im-source" ref={box}>
     <div className="rv-params-summary">
-      {shown.map((item) => <span key={item.label} className={`rv-params-item${item.empty ? ' empty' : ''}${item.file ? ' im-file' : ''}`} title={item.file ? fileName : undefined}><span>{item.label}</span><b>{item.text}</b></span>)}
-      <button type="button" className={open ? 'button-link rv-params-edit open' : 'button-link rv-params-edit'} onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog">Изменить
+      <span className={`rv-params-item im-file${fileName ? '' : ' empty'}`} title={fileName || undefined}><span>Файл</span><b>{fileName || 'не выбран'}</b></span>
+      <span className={`rv-params-item${sheet ? '' : ' empty'}`}><span>Лист</span><b>{sheet || 'первый'}</b></span>
+      {editable && <button type="button" className={open ? 'button-link rv-params-edit open' : 'button-link rv-params-edit'} onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog">Изменить
         <ChevronDownIcon size={14} />
-      </button>
+      </button>}
     </div>
 
-    <Popover anchor={box} open={open} onClose={() => setOpen(false)} width={380} role="dialog" label="Откуда читать строки" className="rv-params-form im-source-form">
+    {editable && <Popover anchor={box} open={open} onClose={() => setOpen(false)} width={380} role="dialog" label="Лист файла" className="rv-params-form im-source-form">
       <div className="rv-param im-sheets">
         <span>Лист</span>
-        {sheets.length > 1
-          ? <Segmented role="radiogroup" label="Лист файла" value={sheet || sheets[0].name} onChange={setSheet}
-            options={sheets.map((value) => ({ value: value.name, label: value.name, title: `${value.rows} строк` }))} />
-          : <b className="rv-param-static">{sheet || 'первый'}{sheetRows ? <small> · {sheetRows} строк</small> : null}</b>}
+        <Segmented role="radiogroup" label="Лист файла" value={sheet || sheets[0].name} onChange={setSheet}
+          options={sheets.map((value) => ({ value: value.name, label: value.name, title: `${value.rows} строк` }))} />
       </div>
-      <label className="rv-param" title="Номер строки Excel с названиями колонок">
-        <span>Заголовки в строке</span>
-        <input type="number" min={1} value={headerRow} onChange={(event) => setHeaderRow(number(event.target.value, 1))} />
-      </label>
-      {dataStartRow !== undefined && setDataStartRow && <label className="rv-param" title="Номер строки Excel, с которой начинаются товары">
-        <span>Товары со строки</span>
-        <input type="number" min={2} value={dataStartRow} onChange={(event) => setDataStartRow(number(event.target.value, 2))} />
-      </label>}
-      {selectedFileAvailable
-        ? <div className="im-source-actions">
-          <span>Лист и строки применятся после перечитывания</span>
-          <button type="button" className="sm" onClick={() => { setOpen(false); reparse() }} disabled={loading}
-            title="Прочитать файл заново с выбранным листом и строками">Перечитать</button>
-        </div>
-        : <div className="im-source-missing" role="status">
-          <span><b>Файл не загружен в этой вкладке.</b> Чтобы перечитать, выберите его снова.</span>
-          {/* Вид FileButton (те же классы), но поле — fileInput: SourceSettings общий с керамикой (MatchTab). */}
-          <label className={loading ? 'file-button secondary sm im-replace is-disabled' : 'file-button secondary sm im-replace'} aria-busy={loading || undefined}>
-            {loading && <span className="spinner" aria-hidden="true" />}{loading ? 'Обрабатываем…' : 'Выбрать файл'}{fileInput}
-          </label>
-        </div>}
-    </Popover>
+      <div className="im-source-actions">
+        <span>Лист применится после перечитывания</span>
+        <button type="button" className="sm" onClick={() => { setOpen(false); reparse() }} disabled={loading}
+          title="Прочитать файл заново с выбранным листом">Перечитать</button>
+      </div>
+    </Popover>}
   </div>
 }

@@ -119,7 +119,7 @@ export function DecisionsPage({ user, onLogout }: { user: User; onLogout: () => 
                   const name = item.finalName || item.invoiceName || item.supplierName
                   return <tr key={item.id} onClick={() => setOpenId(item.id)} tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter') setOpenId(item.id) }}>
                     <td className="dc-photo-col">{item.thumb
-                      ? <button type="button" className="dc-thumb" data-tooltip="Открыть фото" aria-label="Открыть фото" onClick={(event) => { event.stopPropagation(); void openPhotos(item) }}><img src={item.thumb} alt="" /></button>
+                      ? <button type="button" className="dc-thumb" data-tip="Открыть фото" aria-label="Открыть фото" onClick={(event) => { event.stopPropagation(); void openPhotos(item) }}><img src={item.thumb} alt="" /></button>
                       : <span className="dc-nophoto" aria-hidden="true" />}</td>
                     <td className="dc-names" title={name}>{name ? <span className="dc-name"><CopyButton text={name} label="наименование" /><span className="dc-name-text">{name}</span></span> : <span className="dir-none">—</span>}</td>
                     <td className="dc-code-col"><CopyCode code={item.code} />{!item.nomenclature && <span className="dc-warn" title="Кода нет в номенклатуре ЕАЭС" role="img" aria-label="Кода нет в номенклатуре ЕАЭС"><AlertIcon size={14} /></span>}</td>

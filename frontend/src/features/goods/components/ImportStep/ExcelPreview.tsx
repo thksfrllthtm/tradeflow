@@ -57,6 +57,12 @@ export function ExcelPreview({ headers, rows, fields, fieldForHeader, onFieldCha
       setMenu((open) => open?.header === headers[index] ? null : { header: headers[index], cell: { current: cell } })
     }
     element.addEventListener('click', openMenu)
+    // Флажок колонки «✓» ставится щелчком по всей ячейке, а не только по квадрату.
+    const toggleFromCell = (event: MouseEvent) => {
+      const target = event.target as HTMLElement
+      if (target.matches('td')) target.querySelector<HTMLInputElement>(':scope > input[type="checkbox"]')?.click()
+    }
+    element.addEventListener('click', toggleFromCell)
     // Лист — до низа окна, как на этапе проверки: --xp-top — где он начинается, --xp-below — что под ним до
     // конца сметы (подпись, отступ). Перемер — при изменении высоты страницы сметы и окна.
     const measure = () => {
@@ -125,6 +131,7 @@ export function ExcelPreview({ headers, rows, fields, fieldForHeader, onFieldCha
       cancelled = true
       sheet.current = null
       element.removeEventListener('click', openMenu)
+      element.removeEventListener('click', toggleFromCell)
       resized.disconnect()
       window.removeEventListener('resize', measure)
       if (created) created.destroy(element as unknown as jspreadsheet.JspreadsheetInstanceElement, true)

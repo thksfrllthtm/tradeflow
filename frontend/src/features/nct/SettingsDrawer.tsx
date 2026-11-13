@@ -3,7 +3,7 @@ import { Alert } from '@/shared/components/Alert/Alert'
 import { Button, FileButton, IconButton } from '@/shared/components/Button/Button'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
-import { CloseIcon } from '@/shared/components/icons'
+import { CloseIcon, SaveIcon } from '@/shared/components/icons'
 import { Popover } from '@/shared/components/Popover/Popover'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Toast } from '@/shared/components/Toast/Toast'
@@ -52,7 +52,7 @@ export function SettingsDrawer({ onClose }: { onClose: () => void }) {
 
   const footer = <>
     <button type="button" className="secondary" onClick={onClose} disabled={busy !== ''}>Закрыть</button>
-    <Button onClick={save} disabled={!settings || busy !== ''} loading={busy === 'save'} loadingText="Сохраняем…">Сохранить настройки</Button>
+    <Button onClick={save} disabled={!settings || busy !== ''} loading={busy === 'save'} loadingText="Сохраняем…" icon={<SaveIcon />}>Сохранить настройки</Button>
   </>
 
   return <Drawer title="Справочники и настройки НКТ" onClose={() => { if (!busy) onClose() }} footer={footer}>

@@ -9,7 +9,7 @@ import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuDate, todayIso } from '@/shared/lib/dates'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button } from '@/shared/components/Button/Button'
-import { TableIcon, PlusIcon } from '@/shared/components/icons'
+import { TableIcon, PlusIcon, SaveIcon } from '@/shared/components/icons'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { EmptyState } from '@/shared/components/EmptyState/EmptyState'
 import { Toast } from '@/shared/components/Toast/Toast'
@@ -146,7 +146,7 @@ export function GoodsEstimatesPage({ user, estimateId, onLogout }: Props) {
             <span className="estimate-bar-sub">{estimateName(selected).includes(formatRuDate(selected.assessmentDate)) ? '' : <><time dateTime={selected.assessmentDate.slice(0, 10)}>{formatRuDate(selected.assessmentDate)}</time> · </>}{selected.client.trim() ? estimateSubtitle(selected) : 'Клиент не указан'} ·</span>
             {employeeEstimate && <span className="badge warn estimate-owner" title="Изменения и расчёт сохраняются в смете сотрудника">Смета сотрудника: {foreign?.ownerName || 'сотрудник'} · <Link href={paths.employees}>к сотрудникам</Link></span>}
             <button type="button" ref={editor.anchor} className="button-link estimate-bar-editor" onClick={editor.toggle} aria-haspopup="dialog" aria-expanded={editor.open}>{selected.client ? 'Изменить' : 'Указать'}</button>
-            <Popover anchor={editor.anchor} open={editor.open} onClose={editor.close} width={Math.min(640, window.innerWidth - 48)} role="dialog" label="Название, клиент и дата сметы"><div className="estimate-bar-fields"><label>Название<input value={meta.name} onChange={(event) => setMeta((current) => ({ ...current, name: event.target.value }))} maxLength={200} placeholder="По клиенту или номеру" /></label><label>Клиент<input value={meta.client} onChange={(event) => setMeta((current) => ({ ...current, client: event.target.value }))} maxLength={200} placeholder="Необязательно" /></label><label>Дата<input type="date" value={meta.assessmentDate} onChange={(event) => setMeta((current) => ({ ...current, assessmentDate: event.target.value }))} /></label><Button variant="secondary" onClick={() => { void saveMeta().then((saved) => { if (saved) editor.close() }) }} loading={savingMeta} loadingText="Сохраняем…">Сохранить</Button></div></Popover>
+            <Popover anchor={editor.anchor} open={editor.open} onClose={editor.close} width={Math.min(640, window.innerWidth - 48)} role="dialog" label="Название, клиент и дата сметы"><div className="estimate-bar-fields"><label>Название<input value={meta.name} onChange={(event) => setMeta((current) => ({ ...current, name: event.target.value }))} maxLength={200} placeholder="По клиенту или номеру" /></label><label>Клиент<input value={meta.client} onChange={(event) => setMeta((current) => ({ ...current, client: event.target.value }))} maxLength={200} placeholder="Необязательно" /></label><label>Дата<input type="date" value={meta.assessmentDate} onChange={(event) => setMeta((current) => ({ ...current, assessmentDate: event.target.value }))} /></label><Button variant="secondary" onClick={() => { void saveMeta().then((saved) => { if (saved) editor.close() }) }} loading={savingMeta} loadingText="Сохраняем…" icon={<SaveIcon />}>Сохранить</Button></div></Popover>
           </div>}
         /> : !loading && fresh && <div className="estimates-empty">
           {/* Как карточки этапов сметы: заголовок, три шага (как в шапке сметы) и зелёная кнопка. */}

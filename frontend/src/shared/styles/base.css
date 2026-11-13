@@ -229,7 +229,7 @@ label {
   color: var(--tf-eyebrow);
   font-size: var(--fs-xs);
   font-weight: 600;
-  letter-spacing: .06em;
+  letter-spacing: var(--tf-caps-spacing);
   text-transform: uppercase;
 }
 .muted { color: var(--tf-muted); line-height: var(--lh-body); }

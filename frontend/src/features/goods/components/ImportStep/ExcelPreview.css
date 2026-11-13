@@ -35,7 +35,8 @@
 .xp-host table.jss_worksheet > tbody > tr > td.highlight { background-color: var(--tf-green-soft); }
 .xp-host table.jss_worksheet > tbody > tr > td.highlight-selected { background-color: var(--tf-card); }
 .xp-host table.jss_worksheet > thead > tr > td.selected { background-color: var(--tf-green-soft); }
-.xp-host .jss_corner { background: var(--tf-green); border-color: var(--tf-card); }
+/* Маркер заполнения не нужен (меняются только флажки), а в углу ячейки он перехватывал щелчок по флажку. */
+.xp-host .jss_corner { display: none !important; }
 .xp-host .jss_contextmenu { font-size: var(--fs-md); }
 .alert.xp-error { margin: 12px; }
 
@@ -47,3 +48,7 @@
 /* Видимый фокус с клавиатуры: сам лист и флажки «в импорте» в ячейках (jspreadsheet гасит им outline). */
 .xp-host :is(.jss_container, .jss_content, [tabindex]):focus-visible, .xp-host:focus-visible { outline: 2px solid var(--tf-green); outline-offset: -2px; }
 .xp-host table.jss_worksheet input[type="checkbox"]:focus-visible { outline: 2px solid var(--tf-green); outline-offset: 1px; }
+
+/* Флажок «в импорте» — по центру ячейки 32px: без отступов ячейки листа (0 10px) и без сдвига самой библиотеки. */
+.xp-host table.jss_worksheet td:has(> input[type="checkbox"]) { padding: 0; text-align: center; vertical-align: middle; cursor: pointer; }
+.xp-host table.jss_worksheet td > input[type="checkbox"] { margin: 0; vertical-align: middle; }

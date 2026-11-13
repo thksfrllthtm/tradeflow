@@ -15,7 +15,7 @@ type Props = {
 export function ResultMenu({ loading, itpSet, allColumns, onCompare, onItp, onAllColumns }: Props) {
   const menu = usePopover()
   return <>
-    <button type="button" ref={menu.anchor} className="icon-button" onClick={menu.toggle} data-tooltip="Ещё действия" aria-label="Ещё действия" aria-haspopup="menu" aria-expanded={menu.open}>
+    <button type="button" ref={menu.anchor} className="icon-button" onClick={menu.toggle} data-tip="Ещё действия" aria-label="Ещё действия" aria-haspopup="menu" aria-expanded={menu.open}>
       <MoreIcon />
     </button>
     <Menu anchor={menu.anchor} open={menu.open} onClose={menu.close} align="end" width={310} label="Ещё действия">

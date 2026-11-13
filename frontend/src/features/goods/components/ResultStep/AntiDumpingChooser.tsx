@@ -48,7 +48,7 @@ export function AntiDumpingChooser({ info, choice, disabled, onChoose }: Props) 
     const frame = requestAnimationFrame(() => {
       const menu = menuRef.current
       ;(options.length > 8 ? menu?.querySelector<HTMLInputElement>('.dump-menu-search')
-        : menu?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]') ?? menu?.querySelector<HTMLButtonElement>('button'))?.focus()
+        : menu?.querySelector<HTMLButtonElement>('button[aria-checked="true"]') ?? menu?.querySelector<HTMLButtonElement>('button'))?.focus()
     })
     return () => cancelAnimationFrame(frame)
   }, [open, options.length])
@@ -87,22 +87,29 @@ export function AntiDumpingChooser({ info, choice, disabled, onChoose }: Props) 
     <button ref={buttonRef} type="button" className={`dump-choose ${tone}`} disabled={disabled} title={info.text || fullLabel} aria-label={fullLabel} aria-haspopup="dialog" aria-expanded={open}
       onClick={() => setOpen(!open)}>{label}<ChevronDownIcon size={14} /></button>
     <Popover anchor={buttonRef} open={open} onClose={() => setOpen(false)} width={380} role="dialog" label="Варианты антидемпинга">
+      {/* Выбор одного варианта, компактно: строка — кружок, что сделать и серым к кому относится; выбранный — заполненный
+          кружок на зелёном фоне. «Не начислять» и «Как по стране» — такие же варианты под чертой. Пояснение меры — в подсказке кнопки. */}
       <div ref={menuRef} className="dump-menu" onKeyDown={moveFocus}>
-        {info.text && <p className="dump-menu-text">{info.text}</p>}
+        <p className="dump-menu-title">Как считать антидемпинг по этой строке</p>
         {options.length > 8 && <input className="dump-menu-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Страна или производитель" aria-label="Найти вариант" />}
-        <div className="dump-menu-list">
+        <div className="dump-menu-list" role="radiogroup" aria-label="Вариант антидемпинга">
           {groups.map((group) => <section key={group[0].measure}>
-            <h4>{group[0].measure} «{group[0].shortName}»</h4>
-            {group.map((option) => <button key={option.key} type="button" aria-pressed={selected === option.key} className={selected === option.key ? 'active' : undefined} onClick={() => pick(option.key)} title={option.label}>
-              <span><em>{option.countryName}</em>{option.label}</span><b>{percent(option.percent)}</b>
+            <h4>Мера {group[0].measure} «{group[0].shortName}»</h4>
+            {group.map((option) => <button key={option.key} type="button" role="radio" aria-checked={selected === option.key} className={selected === option.key ? 'dump-option active' : 'dump-option'} onClick={() => pick(option.key)}>
+              <span className="dump-option-main">Начислить <b>{percent(option.percent)}</b></span>
+              <span className="dump-option-sub" title={`${option.countryName} · ${option.label}`}>{option.countryName} · {option.label}</span>
             </button>)}
           </section>)}
           {groups.length === 0 && <p className="dump-menu-empty">{NOTHING_FOUND_SHORT}</p>}
+          <section className="dump-menu-other">
+            <button type="button" role="radio" aria-checked={selected === NO_ANTIDUMPING} className={selected === NO_ANTIDUMPING ? 'dump-option active' : 'dump-option'} onClick={() => pick(NO_ANTIDUMPING)}>
+              <span className="dump-option-main">Не начислять</span>
+            </button>
+            {choice && <button type="button" role="radio" aria-checked={false} className="dump-option" onClick={() => pick('')}>
+              <span className="dump-option-main">Как по стране сметы</span>
+            </button>}
+          </section>
         </div>
-        <footer>
-          <button type="button" aria-pressed={selected === NO_ANTIDUMPING} className={selected === NO_ANTIDUMPING ? 'active' : undefined} onClick={() => pick(NO_ANTIDUMPING)}>Не начислять</button>
-          {choice && <button type="button" onClick={() => pick('')} title="Ставку выберет программа по полю «Страна» сметы">Как по стране</button>}
-        </footer>
       </div>
     </Popover>
   </>

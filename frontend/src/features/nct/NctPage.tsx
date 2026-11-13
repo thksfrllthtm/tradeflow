@@ -3,6 +3,7 @@ import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
+import { BookIcon, UploadIcon } from '@/shared/components/icons'
 import { EmptyRow } from '@/shared/components/EmptyState/EmptyState'
 import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
 import { formatRuDate } from '@/shared/lib/dates'
@@ -13,6 +14,7 @@ import { navigate, paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { InvoiceImport } from './InvoiceImport'
 import { NctBatchSummary, nctApi } from './nctApi'
+import { batchState } from './nct'
 import { SettingsDrawer } from './SettingsDrawer'
 import '@/shared/styles/list-page.css'
 import './nct.css'
@@ -42,8 +44,8 @@ export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }
         subtitle={importing ? 'Инвойс поставщика → заявки на карточки товаров в Национальном каталоге товаров: одна строка — одна заявка.'
           : 'Заявки на карточки товаров в Национальном каталоге товаров по инвойсу и полученные коды NTIN.'}
         actions={<>
-          <button type="button" className="secondary" onClick={() => setSettingsOpen(true)}>Справочники и настройки</button>
-          {!importing && <button type="button" onClick={() => setImporting(true)}>Загрузить инвойс</button>}
+          <button type="button" className="secondary with-icon" onClick={() => setSettingsOpen(true)}><BookIcon />Справочники и настройки</button>
+          {!importing && <button type="button" className="with-icon" onClick={() => setImporting(true)}><UploadIcon />Загрузить инвойс</button>}
         </>} />
       {error && <Alert>{error}</Alert>}
       {importing ? <InvoiceImport onCreated={(id) => navigate(paths.nct(id))} />
@@ -53,7 +55,7 @@ export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }
               <thead><tr>
                 <th>Инвойс</th>
                 <th className="nct-progress-col">Ход работы</th>
-                <th className="nct-attention-col">Ждут решения</th>
+                <th className="nct-attention-col">Статус</th>
                 <th className="nct-who-col">Загрузил</th>
               </tr></thead>
               <tbody>
@@ -64,9 +66,7 @@ export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }
                       <span className="nct-sub">{item.rows} {plural(item.rows, 'строка', 'строки', 'строк')}</span>
                     </td>
                     <td className="nct-progress-col"><Progress item={item} /></td>
-                    <td className="nct-attention-col">{item.attention > 0
-                      ? <span className="status-dot warn">{item.attention} {plural(item.attention, 'строка', 'строки', 'строк')}</span>
-                      : <span className="dir-none">—</span>}</td>
+                    <td className="nct-attention-col"><BatchState item={item} /></td>
                     <td className="nct-who-col"><span>{item.createdByName || '—'}</span><span className="nct-sub"><time dateTime={item.createdAt}>{formatRuDate(item.createdAt.slice(0, 10))}</time></span></td>
                   </tr>)}
               </tbody>
@@ -87,4 +87,11 @@ function Progress({ item }: { item: NctBatchSummary }) {
       <span>{label} <b>{value}</b>/{item.rows}</span>
     </li>)}
   </ol>
+}
+
+function BatchState({ item }: { item: NctBatchSummary }) {
+  const state = batchState(item)
+  return <span className={`status-dot ${state.tone}`}>
+    {state.label}{state.count !== undefined && ` · ${state.count} ${plural(state.count, 'строка', 'строки', 'строк')}`}
+  </span>
 }

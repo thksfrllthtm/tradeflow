@@ -21,20 +21,13 @@
 .im-source .im-file b { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
 .im-count { color: var(--tf-text-2); font-size: var(--fs-sm); }
 .im-count b { color: var(--tf-text); font-weight: 600; }
-/* Список настроек: строки одного вида — подпись слева обычным шрифтом, значение справа; лист — кнопками
-   (переносятся, если листов много), номера строк — узкие поля; внизу — «Перечитать» или «Выбрать файл». */
+/* Выбор листа: подпись слева обычным шрифтом, листы — кнопками справа
+   (переносятся, если листов много); внизу — «Перечитать». */
 .im-source-form .rv-param { min-height: 40px; margin: 0; }
 .im-source-form .rv-param > span { color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 400; }
 .im-source-form .im-sheets { grid-template-columns: auto minmax(0, 1fr); }
 .im-source-form .im-sheets .dir-seg { flex-wrap: wrap; justify-self: end; }
-.im-source-form .rv-param-static { justify-self: end; padding-right: 4px; font-size: var(--fs-md); font-weight: 600; }
-.im-source-form .rv-param-static small { color: var(--tf-muted); font-weight: 400; }
-.im-source-form .rv-param input[type="number"] { width: 72px; }
 .im-source-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px -4px -4px; padding: 8px 12px; border-top: 1px solid var(--tf-border-inner); color: var(--tf-muted); font-size: var(--fs-xs); }
-/* Файла во вкладке нет: жёлтая плашка с объяснением и кнопкой выбора файла. */
-.im-source-missing { display: flex; align-items: center; gap: 12px; margin-top: 4px; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-warn-bg); color: var(--tf-warn-text); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-.im-source-missing b { font-weight: 600; }
-.im-source-missing .im-replace { flex: none; }
 
 @media (max-width: 1100px) {
   .im-toolbar { flex-wrap: wrap; }

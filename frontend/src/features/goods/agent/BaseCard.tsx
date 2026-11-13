@@ -40,7 +40,7 @@ function DecisionRow({ decision, actions, badge, meta, note }: { decision: CodeD
   const noCode = !decision.nomenclature
   return <article className="ag-row">
     {decision.thumb
-      ? <button type="button" className="ag-photo ag-thumb" onClick={() => onOpenPhotos(decision.id)} data-tooltip="Открыть фото из базы крупно" aria-label="Открыть фото записи базы крупно"><img src={decision.thumb} alt="" /></button>
+      ? <button type="button" className="ag-photo ag-thumb" onClick={() => onOpenPhotos(decision.id)} data-tip="Открыть фото из базы крупно" aria-label="Открыть фото записи базы крупно"><img src={decision.thumb} alt="" /></button>
       : <span className="ag-thumb" aria-hidden="true" />}
     <div className="ag-row-body">
       <div className="ag-row-top">

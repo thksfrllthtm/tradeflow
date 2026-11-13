@@ -1,29 +1,33 @@
 /* Выбор антидемпинга строки: кнопка под пошлиной и список вариантов по мерам реестра ЕЭК. */
 .goods-page :is(.rs-table, .rp) button.dump-choose { display: flex; align-items: center; gap: 4px; height: auto; margin: 4px 0 0 auto; padding: 0 6px; border: 1px solid transparent; border-radius: var(--tf-radius-sm); background: transparent; font-size: var(--fs-sm); font-weight: 600; line-height: var(--lh-sm); white-space: nowrap; }
 /* cursor/opacity — только у доступной кнопки: недоступную оформляет общее button:disabled. */
-.goods-page :is(.rs-table:not(:disabled), .rp) button.dump-choose:not(:disabled) { cursor: pointer; }
+.goods-page :is(.rs-table, .rp) button.dump-choose:not(:disabled) { cursor: pointer; }
 .goods-page :is(.rs-table, .rp) button.dump-choose.ask { border-color: var(--tf-warn-border); background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 .goods-page :is(.rs-table, .rp) button.dump-choose.on { border-color: var(--tf-error-border); background: var(--tf-error-bg); color: var(--tf-error); }
 .goods-page :is(.rs-table, .rp) button.dump-choose.off { color: var(--tf-muted); }
 .goods-page :is(.rs-table, .rp) button.dump-choose:hover:not(:disabled) { border-color: currentColor; }
 
 /* Содержимое поповера (Popover): описание, поиск, варианты по мерам (своя прокрутка) и кнопки внизу. */
-.dump-menu { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-height: min(452px, 70vh); padding: 8px; white-space: normal; text-align: left; }
-.dump-menu-text { margin: 0; color: var(--tf-muted); font-size: var(--fs-xs); line-height: var(--lh-text); }
+.dump-menu { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-height: min(452px, 70vh); padding: 6px 4px 4px; white-space: normal; text-align: left; }
 /* Поле — общее (base.css, 36px). */
 .dump-menu-search { margin: 0; }
 .dump-menu-list { min-width: 0; min-height: 0; overflow-y: auto; }
-.dump-menu-list section + section { margin-top: 8px; }
-.dump-menu-list h4 { margin: 0 0 4px; padding: 0 6px; color: var(--tf-muted); font-size: var(--fs-sm); font-weight: 600; }
-.dump-menu button { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; height: auto; margin: 0; padding: 6px 8px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-size: var(--fs-xs); font-weight: 500; text-align: left; }
-/* cursor/opacity — только у доступной кнопки: недоступную оформляет общее button:disabled. */
-.dump-menu button:not(:disabled) { cursor: pointer; }
-.dump-menu button:hover { background: var(--xl-hover); }
-.dump-menu button.active { background: var(--tf-green-soft); color: var(--tf-green); font-weight: 600; }
-.dump-menu button span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dump-menu button em { margin-right: 6px; color: var(--tf-muted); font-style: normal; font-weight: 600; }
-.dump-menu button b { flex: 0 0 auto; color: var(--tf-error); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-.dump-menu-empty { margin: 4px 6px; color: var(--tf-muted); font-size: var(--fs-xs); }
-.dump-menu footer { display: flex; gap: 6px; padding-top: 8px; border-top: 1px solid var(--tf-border-inner); }
-.dump-menu footer button { justify-content: center; width: auto; padding: 4px 12px; border: 1px solid var(--tf-border); color: var(--tf-text-2); font-weight: 600; }
-.dump-menu footer button.active { border-color: var(--tf-green); }
+.dump-menu-list section + section { margin-top: 6px; }
+.dump-menu-list h4 { margin: 0 0 2px; padding: 0 8px; color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 600; }
+/* Заголовок окна — что выбираем. */
+.dump-menu-title { margin: 0; padding: 0 8px; color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; }
+/* Вариант — одна строка: кружок (как радио), «Начислить 21,89%» и серым к кому относится. Выбранный — заполненный кружок
+   на зелёном фоне «выбранного». */
+.dump-menu .dump-option { display: grid; grid-template-columns: 16px auto minmax(0, 1fr); align-items: center; column-gap: 8px; width: 100%; height: auto; min-height: var(--h-sm); margin: 0; padding: 4px 8px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-weight: 400; text-align: left; white-space: nowrap; }
+/* border-box: рамка внутри 16 px — иначе выбранный (рамка 5 px) раздувался до 26 px и наезжал на текст. */
+.dump-menu .dump-option::before { content: ''; box-sizing: border-box; width: 16px; height: 16px; border: 1.5px solid var(--tf-border-strong); border-radius: 50%; background: var(--tf-card); }
+.dump-menu .dump-option:not(:disabled) { cursor: pointer; }
+.dump-menu .dump-option:hover:not(:disabled) { background: var(--tf-chip); }
+.dump-menu .dump-option.active, .dump-menu .dump-option.active:hover:not(:disabled) { background: var(--tf-green-soft); }
+.dump-menu .dump-option.active::before { border: 5px solid var(--tf-green); }
+.dump-option-main { color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; line-height: var(--lh-ui); }
+.dump-option-main b { color: var(--tf-error); font-weight: 600; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
+.dump-option-sub { overflow: hidden; color: var(--tf-text-2); font-size: var(--fs-sm); text-overflow: ellipsis; }
+/* «Не начислять», «Как по стране» — под чертой. */
+.dump-menu-other { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--tf-border-inner); }
+.dump-menu-empty { margin: 4px 0; color: var(--tf-muted); font-size: var(--fs-xs); }

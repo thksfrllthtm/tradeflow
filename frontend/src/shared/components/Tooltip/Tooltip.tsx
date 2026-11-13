@@ -3,23 +3,24 @@ import { createPortal } from 'react-dom'
 
 type Tip = { text: string; top: number; left: number; below: boolean }
 
-// Подсказка у кнопок без текста (только значок): у кнопки атрибут data-tooltip="…" вместо title.
+// Подсказка у кнопок без текста (только значок): у кнопки атрибут data-tip="…" вместо title.
+// Не data-tooltip: его перехватывает jsuites (библиотека листа) и рисует вторую, свою подсказку у курсора.
 // Один слой на приложение (main.tsx): показывается при наведении (через 400 мс) и при фокусе с клавиатуры,
-// прячется при уходе, нажатии и Esc. IconButton ставит data-tooltip сам — из label.
+// прячется при уходе, нажатии и Esc. IconButton ставит data-tip сам — из label.
 export function TooltipLayer() {
   const [tip, setTip] = useState<Tip | null>(null)
   useEffect(() => {
     let timer = 0
     let current: HTMLElement | null = null
     const show = (element: HTMLElement) => {
-      const text = element.dataset.tooltip
+      const text = element.dataset.tip
       if (!text) return
       const box = element.getBoundingClientRect()
       const below = box.top < 40
       setTip({ text, top: below ? box.bottom + 6 : box.top - 6, left: box.left + box.width / 2, below })
     }
     const hide = () => { window.clearTimeout(timer); current = null; setTip(null) }
-    const target = (event: Event) => (event.target instanceof Element ? event.target.closest<HTMLElement>('[data-tooltip]') : null)
+    const target = (event: Event) => (event.target instanceof Element ? event.target.closest<HTMLElement>('[data-tip]') : null)
     const over = (event: Event) => {
       const element = target(event)
       if (element === current) return

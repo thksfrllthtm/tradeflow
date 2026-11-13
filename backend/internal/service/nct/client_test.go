@@ -141,3 +141,14 @@ func TestClientNotConfigured(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+// Настоящий НКТ присылает совпадение долей (0.857), спецификация — процентами (97.2): наружу — проценты.
+func TestClientDuplicatesSimilarityInPercent(t *testing.T) {
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`[{"ntin":"a","similarity":0.857},{"ntin":"b","similarity":97.2}]`))
+	})
+	got, err := client.Duplicates(context.Background(), 1)
+	if err != nil || len(got) != 2 || int(got[0].Similarity*10+0.5) != 857 || got[1].Similarity != 97.2 {
+		t.Fatalf("%+v %v", got, err)
+	}
+}

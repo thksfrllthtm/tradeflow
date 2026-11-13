@@ -1,4 +1,4 @@
-import type { NctFields, NctRow, NctStatus, OktruCandidate } from './nctApi'
+import type { NctBatchSummary, NctFields, NctRow, NctStatus, OktruCandidate } from './nctApi'
 
 export const statusLabels: Record<NctStatus, string> = {
   draft: 'Не отправлена', creating: 'Создаётся', new: 'Новая', onModeration: 'На модерации', accepted: 'Принято в работу',
@@ -114,3 +114,12 @@ export function candidateNote(item: OktruCandidate): string {
 
 // Уверенность показываем только у ИИ и прошлых выборов: у поиска по словам число условное.
 export const candidateScore = (item?: OktruCandidate) => item && item.source !== 'search' ? item.confidence : undefined
+
+// Состояние партии в списке партий — подписи как у вкладок партии: сначала то, что ждёт сотрудника, потом НКТ.
+export function batchState(item: Pick<NctBatchSummary, 'rows' | 'sent' | 'completed' | 'attention'>): { tone: string; label: string; count?: number } {
+  if (item.attention > 0) return { tone: 'warn', label: 'Нужно действие', count: item.attention }
+  const inNct = item.sent - item.completed
+  if (inNct > 0) return { tone: 'info', label: 'В НКТ', count: inNct }
+  if (item.rows > 0 && item.completed === item.rows) return { tone: 'ok', label: 'Выполнено' }
+  return { tone: '', label: 'Не отправлено' }
+}

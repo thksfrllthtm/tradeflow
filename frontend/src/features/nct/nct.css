@@ -5,6 +5,8 @@
 .nct-page > .nct-card, .nct-page > .nct-import { flex: 1 1 0; }
 /* «Назад к партиям» над заголовком (BackLink). */
 .nct-page .dir-head-back { margin-bottom: 6px; }
+/* Партия: «Назад» над белой карточкой шапки — по ширине текста, не на всю колонку. */
+.nct-page > .back-link { align-self: flex-start; }
 
 .nct-sub { display: block; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); text-overflow: ellipsis; white-space: nowrap; }
 .nct-name { display: block; overflow: hidden; color: var(--tf-text); font-weight: 500; line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
@@ -12,8 +14,8 @@
 .nct-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .nct-page svg { flex: none; }
 
-/* Постоянные предупреждения партии (Alert) — по ширине текста, в одну строку; подробности — в подсказке. */
-.nct-warnings { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Постоянные предупреждения партии (Alert) в шапке слева от кнопок — по ширине текста; отступ справа отделяет от корзины. */
+.nct-warnings { display: flex; flex-wrap: wrap; gap: 8px; margin-right: 8px; }
 
 /* Карточка (.card): строка фильтров + таблица на всю оставшуюся высоту. */
 .nct-card { display: flex; flex-direction: column; min-height: 320px; overflow: hidden; }
@@ -64,7 +66,8 @@
 .nct-table .nct-sub code { color: inherit; font-size: inherit; }
 .nct-cell:hover:not(:disabled) { border-color: var(--tf-border); background: var(--tf-card); }
 .nct-cell:focus, .nct-picker[aria-expanded="true"] { border-color: transparent; background-color: var(--tf-card); outline: 2px solid var(--tf-green); outline-offset: -2px; }
-.nct-cell:disabled { opacity: 1; color: var(--tf-text-2); cursor: default; }
+/* Заявка не правится — поле как текст листа, без серой плашки общего input:disabled. */
+.nct-cell:disabled { border-color: transparent; background-color: transparent; opacity: 1; color: var(--tf-text-2); cursor: default; }
 /* Кнопка выбора ОКТРУ — как закрытый список сайта: текст в одну строку, стрелка справа. */
 .nct-picker { display: flex; align-items: center; contain: inline-size; padding-right: 28px; background: transparent var(--tf-chevron) no-repeat right 8px center; font-weight: 400; text-align: left; cursor: pointer; }
 .nct-picker > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -169,12 +172,13 @@ select.nct-cell:not(:disabled) { background-color: inherit; cursor: pointer; }
 .nct-response p { margin: 0; color: var(--tf-text); }
 
 .nct-dups { display: grid; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); list-style: none; }
-.nct-dups li { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--tf-border-inner); }
+/* Похожая карточка — одной строкой: процент, наименование (цвет текста, не тон плашки), NTIN, «Использовать». */
+.nct-dups li { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 4px 6px 4px 12px; border-bottom: 1px solid var(--tf-border-inner); }
 .nct-dups li:last-child { border-bottom: 0; }
-.nct-dup-score { color: var(--tf-text); font-family: var(--tf-num); font-size: var(--fs-lg); font-weight: 600; }
-.nct-dup-name { display: grid; min-width: 0; font-size: var(--fs-md); }
-.nct-dup-name b { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.nct-dup-name small { color: var(--tf-muted); font-size: var(--fs-xs); }
+.nct-dup-score { color: var(--tf-text); font-family: var(--tf-num); font-weight: 600; font-variant-numeric: tabular-nums; }
+.nct-dup-name { overflow: hidden; color: var(--tf-text); font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
+.nct-dup-name small { color: var(--tf-muted); font-size: inherit; }
+.nct-dup-ntin { color: var(--tf-text-2); font-family: var(--tf-mono); font-size: var(--fs-sm); }
 
 .nct-response .nct-field-name { display: inline; font-weight: 600; }
 

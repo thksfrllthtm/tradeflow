@@ -139,11 +139,12 @@ func (s *GoodsService) parseXlsx(ctx context.Context, file io.ReaderAt, size int
 		}
 	}
 
-	if headerRow < 1 {
+	// headerRow 0 — без строки заголовков: лист как в Excel, колонки по буквам (A, B, …).
+	if headerRow < 0 {
 		headerRow = 1
 	}
-	if dataStartRow < 2 {
-		dataStartRow = 2
+	if minStart := min(headerRow+1, 2); dataStartRow < minStart {
+		dataStartRow = minStart
 	}
 
 	rows, err := workbook.GetRows(targetSheet)
@@ -157,7 +158,10 @@ func (s *GoodsService) parseXlsx(ctx context.Context, file io.ReaderAt, size int
 	if dataStartRow <= headerRow {
 		return result, &service.ValidationError{Field: "dataStartRow", Message: "Первая строка товаров должна быть ниже строки заголовков"}
 	}
-	headerValues := rows[headerRow-1]
+	var headerValues []string
+	if headerRow > 0 {
+		headerValues = rows[headerRow-1]
+	}
 	headerWidth := len(headerValues)
 	for _, row := range rows {
 		if len(row) > headerWidth {
@@ -173,7 +177,9 @@ func (s *GoodsService) parseXlsx(ctx context.Context, file io.ReaderAt, size int
 		if index < len(headerValues) {
 			value = strings.TrimSpace(headerValues[index])
 		}
-		if value == "" {
+		if headerRow == 0 {
+			value, _ = excelize.ColumnNumberToName(index + 1)
+		} else if value == "" {
 			value = fmt.Sprintf("Колонка %d", index+1)
 		}
 		headerCounts[value]++

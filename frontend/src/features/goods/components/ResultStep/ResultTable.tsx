@@ -6,7 +6,7 @@ import { excelColumn, excelColumnHtml } from '@/shared/lib/excelColumn'
 import { moneyText } from '@/shared/lib/rounding'
 import { GoodsCalculationResult, GoodsItemInput, SirParams } from '@/shared/types/goods'
 import { AiDot } from '../BudgetTool/BudgetTool'
-import { AntiDumpingChooser, AntiDumpingInfo } from './AntiDumpingChooser'
+import { AntiDumpingChooser, AntiDumpingInfo, antiDumpingTone } from './AntiDumpingChooser'
 import { ProblemTone, RowProblem } from '../../lib/errorGroups'
 import { displayNumber, fixedNumber, hasAntiDumping, itemDisplayName, parseCalculatorNumber, RowState, rowPaymentKzt, rowTotals, sirTitle, textColumn } from '../../lib/resultValues'
 
@@ -70,7 +70,7 @@ export function ResultTable({ result, items, rows, visible, common, allColumns, 
   // Код — только цифры, как у CopyCode.
   const copyCodes = <CopyColumn label="Код ТН ВЭД" text={() => textColumn(rows.map((row) => row.code.replace(/\D/g, '')))} />
   // «Все колонки»: ширины колонок, px (CSS), таблица не уже их суммы — «Товар» не уже 160 px и забирает остальное место.
-  const wideMinWidth = 36 + 22 + 160 + 128 + 88 + 96 + 96 + 104 + (sirMode && sirDiscount > 0 ? 96 : 0) + (delivery ? 104 : 0) + 120 + 112 + (antiDumping ? 112 : 0) + 112 + 96 + 136
+  const wideMinWidth = 36 + 22 + 160 + 152 + 88 + 96 + 96 + 120 + (sirMode && sirDiscount > 0 ? 96 + 16 : 0 /* второй СУР 96 + «СУР −60%» шире на 16 */) + (delivery ? 120 : 0) + 120 + 112 + (antiDumping ? 136 : 0) + 112 + 96 + 136
   // Итог колонки: значения нет ни у одной строки — «—», а не 0,00. calculatedOnly — суммы, которых нет у строк с ошибкой.
   const colTotal = (get: (item: GoodsCalculationResult['items'][number]) => string | undefined, total: string, calculatedOnly = false) =>
     includedRows.some((item) => !(calculatedOnly && item.errors?.length) && String(get(item) ?? '').trim() !== '') ? total : '—'
@@ -84,29 +84,29 @@ export function ResultTable({ result, items, rows, visible, common, allColumns, 
         <tr>
           <th className="rs-num" scope="col">№</th>
           <th className="rs-mark" scope="col"><span className="rs-sr">Состояние строки</span></th>
-          <th className="rs-name" scope="col">{copyNames}Товар</th>
-          <th className="rs-code" scope="col">{copyCodes}Код ТН ВЭД</th>
-          <th className="rs-qty" scope="col">{copyCol('Кол-во', (item) => item.pairs)}Кол-во</th>
+          <th className="rs-name" scope="col"><span className="rs-head">{copyNames}<span>Товар</span></span></th>
+          <th className="rs-code" scope="col"><span className="rs-head">{copyCodes}<span>Код ТН ВЭД</span></span></th>
+          <th className="rs-qty" scope="col"><span className="rs-head">{copyCol('Кол-во', (item) => item.pairs)}<span>Кол-во</span></span></th>
           {allColumns && (sirMode ? <>
-            <th className="rs-w" scope="col" title={sirGross ? 'Вес брутто — по нему считается ТС' : 'Вес нетто — по нему считается ТС'}>{copyCol(sirGross ? 'Брутто' : 'Нетто', (item) => sirGross ? item.grossKg : item.netKg)}{sirGross ? 'Брутто' : 'Нетто'}, кг</th>
-          </> : <th className="rs-w" scope="col">{copyCol('Нетто', (item) => item.netKg)}Нетто, кг</th>)}
+            <th className="rs-w" scope="col" title={sirGross ? 'Вес брутто — по нему считается ТС' : 'Вес нетто — по нему считается ТС'}><span className="rs-head">{copyCol(sirGross ? 'Брутто' : 'Нетто', (item) => sirGross ? item.grossKg : item.netKg)}<span>{sirGross ? 'Брутто' : 'Нетто'}, кг</span></span></th>
+          </> : <th className="rs-w" scope="col"><span className="rs-head">{copyCol('Нетто', (item) => item.netKg)}<span>Нетто, кг</span></span></th>)}
           {/* Главная колонка СУР — цена со снижением, по ней считается ТС; исходный индикатор — только во «Всех колонках». */}
-          {allColumns && sirMode && sirDiscount > 0 && <th scope="col" className="rs-sir-col" title="Стоимостной индикатор риска из файла профиля, USD за 1 кг">{copyCol('СУР', (item) => item.sir?.priceUsd)}СУР, USD/кг</th>}
+          {allColumns && sirMode && sirDiscount > 0 && <th scope="col" className="rs-sir-col" title="Стоимостной индикатор риска из файла профиля, USD за 1 кг"><span className="rs-head">{copyCol('СУР', (item) => item.sir?.priceUsd)}<span>СУР, USD/кг</span></span></th>}
           {sirMode
-            ? <th scope="col" className="rs-sir-col" title={sirDiscount > 0 ? `Индикатор со снижением: берётся ${100 - sirDiscount} %` : 'Стоимостной индикатор риска из файла профиля, USD за 1 кг'}>{copyCol(sirDiscount > 0 ? 'СУР со снижением' : 'СУР', (item) => item.sir?.pricePerKgUsd)}{sirDiscount > 0 ? `СУР −${displayNumber(sir.sirDiscountPercent)}%` : 'СУР'}, USD/кг</th>
-            : <th scope="col" className="rs-price-col" title="Цену единицы можно менять прямо в таблице">{copyCol('Цена ед.', (_item, index) => priceOf(index))}Цена, USD</th>}
+            ? <th scope="col" className={sirDiscount > 0 ? "rs-sir-col rs-sir-off" : "rs-sir-col"} title={sirDiscount > 0 ? `Индикатор со снижением: берётся ${100 - sirDiscount} %` : 'Стоимостной индикатор риска из файла профиля, USD за 1 кг'}><span className="rs-head">{copyCol(sirDiscount > 0 ? 'СУР со снижением' : 'СУР', (item) => item.sir?.pricePerKgUsd)}<span>{sirDiscount > 0 ? `СУР −${displayNumber(sir.sirDiscountPercent)}%` : 'СУР'}, USD/кг</span></span></th>
+            : <th scope="col" className="rs-price-col" title="Цену единицы можно менять прямо в таблице"><span className="rs-head">{copyCol('Цена ед.', (_item, index) => priceOf(index))}<span>Цена, USD</span></span></th>}
           {sirMode
-            ? <th className="rs-usd" scope="col" title="Вес × СУР со снижением; у строк без индикатора — стоимость по инвойсу">{copyCol('ТС, USD', (item) => item.sir ? item.sir.valueUsd : item.goodsCost || item.costInput)}ТС, USD</th>
-            : <th className="rs-usd" scope="col">{copyCol('Стоимость', (item) => item.goodsCost || item.costInput)}Стоимость, USD</th>}
+            ? <th className="rs-usd" scope="col" title="Вес × СУР со снижением; у строк без индикатора — стоимость по инвойсу"><span className="rs-head">{copyCol('ТС, USD', (item) => item.sir ? item.sir.valueUsd : item.goodsCost || item.costInput)}<span>ТС, USD</span></span></th>
+            : <th className="rs-usd" scope="col"><span className="rs-head">{copyCol('Стоимость', (item) => item.goodsCost || item.costInput)}<span>Стоимость, USD</span></span></th>}
           {allColumns && <>
-            {delivery && <th className="rs-usd" scope="col">{copyCol('Доставка', (item) => item.deliveryUsd)}Доставка, USD</th>}
-            <th className="rs-cv" scope="col" title="Таможенная стоимость">{copyCol('ТС, KZT', (item) => item.customsValueKzt)}ТС, KZT</th>
-            <th className="rs-tax" scope="col">{copyCol('Пошлина', (item) => item.dutyKzt)}Пошлина, KZT</th>
-            {antiDumping && <th className="rs-tax" scope="col">{copyCol('Антидемпинг', (item) => item.antiDumpingKzt)}Антидемпинг, KZT</th>}
-            <th className="rs-tax" scope="col">{copyCol('НДС', (item) => item.vatKzt)}НДС, KZT</th>
-            <th className="rs-fee" scope="col" title="Таможенный сбор">{copyCol('Сбор', (item) => item.feeKzt)}Сбор, KZT</th>
+            {delivery && <th className="rs-usd" scope="col"><span className="rs-head">{copyCol('Доставка', (item) => item.deliveryUsd)}<span>Доставка, USD</span></span></th>}
+            <th className="rs-cv" scope="col" title="Таможенная стоимость"><span className="rs-head">{copyCol('ТС, KZT', (item) => item.customsValueKzt)}<span>ТС, KZT</span></span></th>
+            <th className="rs-tax" scope="col"><span className="rs-head">{copyCol('Пошлина', (item) => item.dutyKzt)}<span>Пошлина, KZT</span></span></th>
+            {antiDumping && <th className="rs-tax rs-ad" scope="col"><span className="rs-head">{copyCol('Антидемпинг', (item) => item.antiDumpingKzt)}<span>Антидемпинг, KZT</span></span></th>}
+            <th className="rs-tax" scope="col"><span className="rs-head">{copyCol('НДС', (item) => item.vatKzt)}<span>НДС, KZT</span></span></th>
+            <th className="rs-fee" scope="col" title="Таможенный сбор"><span className="rs-head">{copyCol('Сбор', (item) => item.feeKzt)}<span>Сбор, KZT</span></span></th>
           </>}
-          <th className="rs-pay" scope="col" title="Пошлина + антидемпинг + НДС + сбор">{copyCol('К оплате', (item) => rowPaymentKzt(item))}К оплате, KZT</th>
+          <th className="rs-pay" scope="col" title="Пошлина + антидемпинг + НДС + сбор"><span className="rs-head">{copyCol('К оплате', (item) => rowPaymentKzt(item))}<span>К оплате, KZT</span></span></th>
         </tr>
       </thead>
       <tbody>
@@ -117,8 +117,12 @@ export function ResultTable({ result, items, rows, visible, common, allColumns, 
           const source = items[index]
           // Значок и текст — только у проблем, которых нет у большинства строк (общие — в баннере).
           const reason = problems.filter((problem) => !common.has(problem.text))
-          const tone = (['error', 'warn', 'todo'] as const).find((value) => reason.some((problem) => problem.tone === value))
+          // Антидемпинг не выбран — тоже «Проверить»: строка считается во «Внимании», выбор — в панели строки или в колонке «Пошлина».
+          const adAsk = !item.excluded && antiDumpingTone(antiDumpingInfo) === 'ask'
+          const tone = (['error', 'warn', 'todo'] as const).find((value) => reason.some((problem) => problem.tone === value)) ?? (adAsk ? 'warn' : undefined)
           const mark: Mark | null = item.excluded ? 'off' : tone ? MARK[tone] : null
+          const adHint = adAsk ? `${antiDumpingInfo?.text || 'Антидемпинг: выберите вариант ставки'}. Нажмите строку — выбор в панели строки.` : ''
+          const markTitle = [...(item.excluded ? [] : reason).map((problem) => problem.text), adHint].filter(Boolean).join('\n')
           const currency = item.goodsCostCurrency || item.costCurrency || 'USD'
           const rowClass = [
             `rs-row-${state}`,
@@ -130,11 +134,17 @@ export function ResultTable({ result, items, rows, visible, common, allColumns, 
           return (
             <tr key={index} id={`rs-row-${index}`} className={rowClass} onClick={(event) => onRowClick(event, index)} aria-current={selected === index ? 'true' : undefined}>
               <td className="rs-num">{index + 1}</td>
-              <td className="rs-mark">{mark && <span className={`rs-state ${mark}`} role="img" aria-label={MARK_LABEL[mark]} title={(item.excluded ? [] : reason).map((problem) => problem.text).join('\n') || MARK_LABEL[mark]}><StateIcon state={mark} /></span>}</td>
+              <td className="rs-mark">{mark && <span className={`rs-state ${mark}`} role="img" aria-label={MARK_LABEL[mark]} title={markTitle || MARK_LABEL[mark]}><StateIcon state={mark} /></span>}</td>
               <td className="rs-name">
                 {/* Одна строка, как на этапе проверки: русское название и серым — китайское. «Все колонки» — только русское, полное — в подсказке. */}
                 <span className="rs-name-main" title={names.sub ? `${names.main} / ${names.sub}` : names.main}>{names.main}{names.sub && !allColumns && <span className="rs-name-sub"> · {names.sub}</span>}</span>
-                {reason.length > 0 && <span className={`rs-reason ${reason[0].tone}`} title={reason.map((problem) => problem.text).join('\n')}>{reason[0].text}{reason.length > 1 && ` и ещё ${reason.length - 1}`}</span>}
+                {/* Выбор антидемпинга прямо в строке, пока колонка «Пошлина» (где он тоже есть) скрыта. Щелчок по кнопке не открывает панель строки. */}
+                {(reason.length > 0 || (antiDumpingInfo && !allColumns)) && <span className="rs-reason-row">
+                  {antiDumpingInfo && !allColumns && <span className="rs-reason-ad" onClick={(event) => event.stopPropagation()}>
+                    <AntiDumpingChooser info={antiDumpingInfo} choice={source?.antiDumpingChoice} disabled={loading || item.excluded} onChoose={(key) => onAntiDumpingChoice(index, key)} />
+                  </span>}
+                  {reason.length > 0 && <span className={`rs-reason ${reason[0].tone}`} title={reason.map((problem) => problem.text).join('\n')}>{reason[0].text}{reason.length > 1 && ` и ещё ${reason.length - 1}`}</span>}
+                </span>}
               </td>
               <td className="rs-code">{code ? <CopyCode code={code} /> : '—'}</td>
               <td>{displayNumber(item.pairs)}</td>

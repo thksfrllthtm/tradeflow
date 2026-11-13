@@ -408,7 +408,7 @@ export function ReferenceChat() {
             {/* Пока агент ищет, кнопка отправки — «стоп» (если не прикреплено новое фото).
                 Идёт запрос — вместо значка спиннер (loadingText пустой: на кнопке только значок). */}
             {session?.status === 'running' && !session.shared && photos.length === 0
-              ? <Button className="rc-send" onClick={() => void stop()} loading={busy} loadingText="" aria-label="Остановить" data-tooltip="Остановить">
+              ? <Button className="rc-send" onClick={() => void stop()} loading={busy} loadingText="" aria-label="Остановить" data-tip="Остановить">
                 <StopIcon />
               </Button>
               : <Button type="submit" className="rc-send" loading={busy} loadingText="" disabled={!configured || (!text.trim() && photos.length === 0) || (working && photos.length === 0)} aria-label="Отправить">

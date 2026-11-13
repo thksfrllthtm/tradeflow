@@ -181,7 +181,7 @@ function Steps({ messages, live }: { messages: AgentMessage[]; live: boolean }) 
       Ход поиска · {count} {count === 1 ? 'шаг' : count > 1 && count < 5 ? 'шага' : 'шагов'}{!live && (expanded ? <ChevronUpIcon size={14} /> : <ChevronDownIcon size={14} />)}
     </button>
     {expanded && <ol>{messages.map((message) => message.kind === 'tool'
-      ? <li key={message.id} className={[message.content.failed && 'failed', (message.content.tool === 'photo' || message.content.tool === 'look_at_photo') && 'block'].filter(Boolean).join(' ') || undefined}><span aria-hidden="true">{toolIcons[message.content.tool] ?? '•'}</span>{message.content.label}<small>{message.content.detail}</small>{message.content.url && <a href={message.content.url} target="_blank" rel="noreferrer" aria-label="Открыть источник" data-tooltip="Открыть источник"><ExternalIcon size={14} /></a>}</li>
+      ? <li key={message.id} className={[message.content.failed && 'failed', (message.content.tool === 'photo' || message.content.tool === 'look_at_photo') && 'block'].filter(Boolean).join(' ') || undefined}><span aria-hidden="true">{toolIcons[message.content.tool] ?? '•'}</span>{message.content.label}<small>{message.content.detail}</small>{message.content.url && <a href={message.content.url} target="_blank" rel="noreferrer" aria-label="Открыть источник" data-tip="Открыть источник"><ExternalIcon size={14} /></a>}</li>
       : message.kind === 'text' ? <li key={message.id} className="thought">{message.content.text}</li> : null)}</ol>}
   </div>
 }

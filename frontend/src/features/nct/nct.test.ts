@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { candidateNote, candidateScore, duplicateNames, findHeaderRow, guessColumns, rowFilters, sendable } from './nct'
+import { batchState, candidateNote, candidateScore, duplicateNames, findHeaderRow, guessColumns, rowFilters, sendable } from './nct'
 import type { NctRow } from './nctApi'
 
 const row = (id: number, sourceRow: number, name: string, patch: Partial<NctRow> = {}): NctRow => ({
@@ -71,5 +71,14 @@ describe('candidateScore и candidateNote', () => {
     expect(candidateScore(ai)).toBe(95)
     expect(candidateNote(search)).toBe('совпадение по словам наименования')
     expect(candidateNote(ai)).toBe('ИИ: это сверло по металлу')
+  })
+})
+
+describe('batchState', () => {
+  it('сначала то, что ждёт сотрудника, потом НКТ, потом «Выполнено»', () => {
+    expect(batchState({ rows: 3, sent: 3, completed: 1, attention: 1 })).toEqual({ tone: 'warn', label: 'Нужно действие', count: 1 })
+    expect(batchState({ rows: 3, sent: 3, completed: 1, attention: 0 })).toEqual({ tone: 'info', label: 'В НКТ', count: 2 })
+    expect(batchState({ rows: 1, sent: 1, completed: 1, attention: 0 })).toEqual({ tone: 'ok', label: 'Выполнено' })
+    expect(batchState({ rows: 2, sent: 0, completed: 0, attention: 0 })).toEqual({ tone: '', label: 'Не отправлено' })
   })
 })

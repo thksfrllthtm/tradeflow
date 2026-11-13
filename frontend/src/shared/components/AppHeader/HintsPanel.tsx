@@ -6,7 +6,7 @@ import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { LinkText } from '@/shared/components/LinkText/LinkText'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { Toast } from '@/shared/components/Toast/Toast'
-import { PlusIcon } from '../icons'
+import { PlusIcon, SaveIcon } from '../icons'
 
 type Category = { title: string; text: string }
 type Hints = { categories: Category[] }
@@ -55,7 +55,7 @@ export function HintsPanel({ canEdit, onClose }: { canEdit: boolean; onClose: ()
   }
 
   const footer = draft !== null
-    ? <><button type="button" className="secondary" onClick={() => void cancel()} disabled={busy}>Отмена</button><button type="button" onClick={() => void save()} disabled={busy || !dirty}>{busy ? 'Сохраняем…' : 'Сохранить'}</button></>
+    ? <><button type="button" className="secondary" onClick={() => void cancel()} disabled={busy}>Отмена</button><button type="button" className="with-icon" onClick={() => void save()} disabled={busy || !dirty}>{busy ? 'Сохраняем…' : <><SaveIcon />Сохранить</>}</button></>
     : canEdit && categories !== null ? <button type="button" className="secondary" onClick={() => setDraft(categories.length > 0 ? categories : template)}>Изменить</button> : undefined
 
   // Читателю — только категории с текстом.

@@ -40,6 +40,30 @@ func TestGoodsParseXlsxReturnsHeadersAndSourceRows(t *testing.T) {
 	}
 }
 
+// headerRow 0 — лист как в Excel: колонки по буквам, строки с первой (шапка файла — тоже строка).
+func TestGoodsParseXlsxWithoutHeaderRowShowsSheetAsIs(t *testing.T) {
+	book := excelize.NewFile()
+	for cell, value := range map[string]any{"A1": "Инвойс 357-72", "A3": "Наименование", "B3": "Места", "A4": "Перчатки", "B4": 3} {
+		if err := book.SetCellValue("Sheet1", cell, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	buffer, err := book.WriteToBuffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := NewGoodsService().ParseXlsx(context.Background(), bytes.NewReader(buffer.Bytes()), int64(buffer.Len()), "test.xlsx", "Sheet1", 0, 1)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if strings.Join(parsed.Headers, ",") != "A,B" {
+		t.Fatalf("headers = %v, want A,B", parsed.Headers)
+	}
+	if len(parsed.Rows) != 3 || parsed.Rows[0].SourceRow != 1 || parsed.Rows[0].Values["A"] != "Инвойс 357-72" || parsed.Rows[2].SourceRow != 4 || parsed.Rows[2].Values["B"] != "3" {
+		t.Fatalf("unexpected rows: %+v", parsed.Rows)
+	}
+}
+
 func TestGoodsParseXlsxExcludesTotalRows(t *testing.T) {
 	book := excelize.NewFile()
 	if err := book.SetCellValue("Sheet1", "A1", "Наименование"); err != nil {

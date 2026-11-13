@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react'
-import { PlusIcon } from '@/shared/components/icons'
+import { PlusIcon, SaveIcon } from '@/shared/components/icons'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button } from '@/shared/components/Button/Button'
 import { Alert } from '@/shared/components/Alert/Alert'
@@ -161,13 +161,13 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
                       // Свой key у каждого набора кнопок: иначе React превратит нажатую «Изменить» в
                       // «Сохранить» (type="submit") прямо во время клика, и браузер сразу отправит форму.
                       ? <div className="emp-actions" key="editing">
-                        <button type="submit" className="sm" form={`emp-edit-${employee.id}`}>Сохранить</button>
+                        <button type="submit" className="sm with-icon" form={`emp-edit-${employee.id}`}><SaveIcon size={14} />Сохранить</button>
                         <button type="button" className="secondary sm" onClick={() => setEditing(null)}>Отмена</button>
                       </div>
                       : passwordFor === employee.id
                       ? <form className="emp-password" onSubmit={(event) => void savePassword(event, employee)}>
                         <input className="sm" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={8} required autoFocus autoComplete="new-password" placeholder="новый пароль" aria-label="Новый пароль" />
-                        <button type="submit" className="sm">Сохранить</button>
+                        <button type="submit" className="sm with-icon"><SaveIcon size={14} />Сохранить</button>
                         <button type="button" className="secondary sm" onClick={() => { setPasswordFor(null); setNewPassword('') }}>Отмена</button>
                       </form>
                       : <div className="emp-actions" key="idle">

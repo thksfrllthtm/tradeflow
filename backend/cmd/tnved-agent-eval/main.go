@@ -294,7 +294,7 @@ func loadItems(ctx context.Context, file, answersPath, rowsList string) ([]tnved
 	if err != nil {
 		return nil, err
 	}
-	parsed, err := goods.NewGoodsService().ParseXlsx(ctx, workbook, info.Size(), info.Name(), "", 0, 0)
+	parsed, err := goods.NewGoodsService().ParseXlsx(ctx, workbook, info.Size(), info.Name(), "", 1, 2)
 	if err != nil {
 		return nil, err
 	}

@@ -313,13 +313,13 @@ export function AgentPanel({ estimateId, item, rowNumber, rowCount, onPrev, onNe
         <p>Строка {rowNumber} из {rowCount}</p>
       </div>
       <div className="ag-head-actions" ref={navRef}>
-        <button type="button" className="icon-button ghost" data-nav="prev" onClick={() => navigate('prev', onPrev)} disabled={!onPrev} aria-label="Предыдущая строка" data-tooltip="Предыдущая строка">
+        <button type="button" className="icon-button ghost" data-nav="prev" onClick={() => navigate('prev', onPrev)} disabled={!onPrev} aria-label="Предыдущая строка" data-tip="Предыдущая строка">
           <ChevronUpIcon />
         </button>
-        <button type="button" className="icon-button ghost" data-nav="next" onClick={() => navigate('next', onNext)} disabled={!onNext} aria-label="Следующая строка" data-tooltip="Следующая строка">
+        <button type="button" className="icon-button ghost" data-nav="next" onClick={() => navigate('next', onNext)} disabled={!onNext} aria-label="Следующая строка" data-tip="Следующая строка">
           <ChevronDownIcon />
         </button>
-        <button type="button" ref={menu.anchor} className="icon-button ghost" onClick={menu.toggle} aria-label="Ещё действия" data-tooltip="Ещё действия" aria-haspopup="menu" aria-expanded={menu.open}>
+        <button type="button" ref={menu.anchor} className="icon-button ghost" onClick={menu.toggle} aria-label="Ещё действия" data-tip="Ещё действия" aria-haspopup="menu" aria-expanded={menu.open}>
           <MoreIcon />
         </button>
         {/* Панель fixed — меню поднимается над ней само (Popover, .layered). */}
@@ -330,7 +330,7 @@ export function AgentPanel({ estimateId, item, rowNumber, rowCount, onPrev, onNe
             title="Записать код, который сейчас стоит в строке, в базу решений (ждёт проверки администратором)">{rowCodeSaved ? <><CheckIcon size={14} className="goods-inline-icon" /> Код строки в базе решений</> : 'Записать код строки в базу решений'}</MenuItem>}
           {session && session.runs > 0 && <p className="ag-menu-note" title={`Модель ${session.model}, шагов: ${session.steps}`}>Стоимость подбора ${session.costUsd}</p>}
         </Menu>
-        <button type="button" className="icon-button ghost" onClick={onClose} aria-label="Закрыть" data-tooltip="Закрыть (Esc)">
+        <button type="button" className="icon-button ghost" onClick={onClose} aria-label="Закрыть" data-tip="Закрыть (Esc)">
           <CloseIcon />
         </button>
       </div>
@@ -386,7 +386,7 @@ export function AgentPanel({ estimateId, item, rowNumber, rowCount, onPrev, onNe
       {showCompose && <form className="ag-compose" onSubmit={(event) => void send(event)}>
         <textarea ref={composeRef} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={onComposeKeyDown} maxLength={1000} rows={2} disabled={busy || !canWrite}
           placeholder={session?.status === 'waiting' ? 'Ответьте на вопрос агента…' : running ? 'Агент работает…' : 'Уточните для агента: материал, назначение, размер…'} aria-label="Сообщение агенту" />
-        <button type="submit" className="ag-send" disabled={busy || !canWrite || !text.trim()} aria-label="Отправить" data-tooltip="Отправить (Enter)">
+        <button type="submit" className="ag-send" disabled={busy || !canWrite || !text.trim()} aria-label="Отправить" data-tip="Отправить (Enter)">
           <ArrowUpIcon />
         </button>
       </form>}

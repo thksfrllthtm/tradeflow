@@ -48,7 +48,8 @@ func ReadInvoice(data []byte, m Mapping) ([]SourceRow, error) {
 	if err != nil {
 		return nil, &service.ValidationError{Field: "sheet", Message: fmt.Sprintf("Нет листа «%s»", sheet)}
 	}
-	header := max(m.HeaderRow, 1)
+	// 0 — без строки заголовков (лист как в Excel): строки с первой, какие брать — решают отмеченные Rows.
+	header := max(m.HeaderRow, 0)
 	picked := map[int]bool{}
 	for _, row := range m.Rows {
 		picked[row] = true

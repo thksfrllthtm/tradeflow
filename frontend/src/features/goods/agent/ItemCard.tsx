@@ -14,7 +14,7 @@ export function ItemCard({ item, photos, onOpenPhoto, onAddPhoto }: { item: Agen
   const others = [...new Set([rest, item.supplierName, ...(item.otherNames ?? [])].map((name) => name?.trim()).filter((name): name is string => Boolean(name) && name !== title))]
   return <section className="ag-item card card-pad">
     {photos.length > 0
-      ? <div className="ag-item-photos">{photos.slice(0, 3).map((photo, index) => <button key={index} type="button" className="ag-photo" onClick={() => onOpenPhoto(index)} data-tooltip="Открыть фото крупно" aria-label={`Открыть фото товара ${index + 1} крупно`}><img src={photo} alt="" /></button>)}</div>
+      ? <div className="ag-item-photos">{photos.slice(0, 3).map((photo, index) => <button key={index} type="button" className="ag-photo" onClick={() => onOpenPhoto(index)} data-tip="Открыть фото крупно" aria-label={`Открыть фото товара ${index + 1} крупно`}><img src={photo} alt="" /></button>)}</div>
       : <button type="button" className="ag-add-photo" onClick={onAddPhoto} title="Фото добавится к строке сметы; агент увидит его при подборе заново">
         <PlusIcon size={20} />
         Добавить фото

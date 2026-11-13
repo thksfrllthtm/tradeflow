@@ -81,7 +81,7 @@ span.alog-mark { display: flex; font-size: var(--fs-sm); line-height: var(--lh-s
 .alog-metrics { display: flex; flex-wrap: wrap; margin: 2px 0 0; }
 .alog-metrics > div { display: grid; align-content: start; gap: 2px; min-width: 0; padding: 2px 16px 2px 0; }
 .alog-metrics > div + div { padding-left: 16px; border-left: 1px solid var(--tf-border-inner); }
-.alog-metrics small { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: .03em; text-transform: uppercase; }
+.alog-metrics small { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: var(--tf-caps-spacing); text-transform: uppercase; }
 .alog-metrics b { display: flex; align-items: center; gap: 6px; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; line-height: var(--lh-ui); white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .alog-metrics b code { font-size: var(--fs-base); }
 .alog-metrics span { color: var(--tf-muted); font-size: var(--fs-xs); }
@@ -95,7 +95,7 @@ span.alog-mark { display: flex; font-size: var(--fs-sm); line-height: var(--lh-s
 .alog-msg { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--tf-border-inner); border-radius: var(--tf-radius); background: var(--tf-card); }
 .alog-msg b { display: block; margin-bottom: 4px; font-size: var(--fs-xs); }
 .alog-msg.assistant b { color: var(--tf-green); }
-.alog-msg.tool b { color: var(--tf-warn-text); }
+.alog-msg.tool b { color: var(--tf-text-2); }
 .alog-msg.system b { color: var(--tf-muted); }
 .alog-msg b small { color: var(--tf-muted); font-weight: 400; }
 .alog-msg pre { max-height: 320px; margin: 4px 0 0; overflow: auto; font-size: var(--fs-xs); line-height: var(--lh-text); white-space: pre-wrap; word-break: break-word; }

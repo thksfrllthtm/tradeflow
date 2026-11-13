@@ -44,7 +44,7 @@ export type UtilFeeRowResult = {
   error: string
   warnings: string[]
 }
-export type UtilFeeRowsResult = { rows: UtilFeeRowResult[]; total: string; totalUsd: string }
+export type UtilFeeRowsResult = { rows: UtilFeeRowResult[]; product: string; packaging: string; total: string; totalUsd: string }
 
 export type UtilFeeSection = { number: number; title: string; kind: UtilFeeKind; items: UtilFeeMatch[] }
 

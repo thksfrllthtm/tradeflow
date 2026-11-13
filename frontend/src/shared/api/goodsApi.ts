@@ -18,7 +18,8 @@ export const goodsApi = {
     const form = new FormData(); form.append('file', file)
     const query = new URLSearchParams()
     if (options?.sheet) query.set('sheet', options.sheet)
-    if (options?.headerRow) query.set('headerRow', String(options.headerRow))
+    // headerRow 0 — лист как в Excel (колонки A, B, …), поэтому проверяем именно undefined.
+    if (options?.headerRow !== undefined) query.set('headerRow', String(options.headerRow))
     if (options?.dataStartRow) query.set('dataStartRow', String(options.dataStartRow))
     if (options?.shareImages) query.set('shareImages', 'true')
     const response = await fetch(`/api/goods/parse-xlsx?${query}`, { method: 'POST', credentials: 'include', body: form })

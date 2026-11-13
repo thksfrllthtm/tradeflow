@@ -43,7 +43,7 @@ export function EstimatesSidebar({ title, estimates, selectedId, docked, loading
   const list = <>
     <div className="es-head">
       <h2>{title}{estimates.length > 0 && <span className="count">{estimates.length}</span>}</h2>
-      {!docked && <button type="button" className="icon-button ghost" onClick={() => setOpen(false)} data-tooltip="Закрыть список (Esc)" aria-label="Закрыть список смет"><CloseIcon /></button>}
+      {!docked && <button type="button" className="icon-button ghost" onClick={() => setOpen(false)} data-tip="Закрыть список (Esc)" aria-label="Закрыть список смет"><CloseIcon /></button>}
     </div>
     <div className="es-tools">
       <button type="button" className="secondary es-create" onClick={() => { setOpen(false); onCreate() }}>
@@ -72,7 +72,7 @@ export function EstimatesSidebar({ title, estimates, selectedId, docked, loading
                 {!name.includes(date) && <span><time dateTime={estimate.assessmentDate.slice(0, 10)}>{date}</time></span>}
               </span>
             </Link>
-            <button type="button" className="icon-button ghost sm danger es-remove" onClick={() => onRemove(estimate)} data-tooltip="Удалить смету" aria-label={`Удалить смету ${name}`}><TrashIcon size={14} /></button>
+            <button type="button" className="icon-button ghost sm danger es-remove" onClick={() => onRemove(estimate)} data-tip="Удалить смету" aria-label={`Удалить смету ${name}`}><TrashIcon size={14} /></button>
           </div>
         })}
       </nav>}
@@ -86,7 +86,7 @@ export function EstimatesSidebar({ title, estimates, selectedId, docked, loading
       <span>Сметы</span>
       {estimates.length > 0 && <b>{estimates.length}</b>}
     </button>
-    <button type="button" className="icon-button" onClick={onCreate} data-tooltip="Новая смета" aria-label="Новая смета"><PlusIcon /></button>
+    <button type="button" className="icon-button" onClick={onCreate} data-tip="Новая смета" aria-label="Новая смета"><PlusIcon /></button>
     {open && <div className="es-panel" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}>{list}</div>}
   </aside>
 }
