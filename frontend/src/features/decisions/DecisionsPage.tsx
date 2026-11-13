@@ -6,7 +6,7 @@ import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { isAdmin, User } from '@/shared/types/user'
 import { formatRuDate } from '@/shared/lib/dates'
-import { SearchIcon } from '@/shared/components/icons'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { DecisionStats, decisionSourceLabels, decisionsApi } from './decisionsApi'
 import { DecisionDrawer } from './DecisionDrawer'
 import { DecisionImport } from './DecisionImport'
@@ -103,10 +103,7 @@ export function DecisionsPage({ user, onLogout }: { user: User; onLogout: () => 
       {error && <p className="dir-transfer-error" role="alert">{error}</p>}
       <section className="dc-card" aria-label="Решения">
         <div className="dc-filterbar">
-          <label className="dir-search dc-search">
-            <SearchIcon />
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Наименование или код" aria-label="Поиск по базе решений" />
-          </label>
+          <SearchField className="dc-search" value={query} onChange={setQuery} placeholder="Наименование или код" label="Поиск по базе решений" />
           <div className="dir-seg dc-tabs" role="radiogroup" aria-label="Статус">
             {filters.map((item) => <button key={item.value} type="button" role="radio" aria-checked={filter === item.value}
               className={`${filter === item.value ? 'active' : ''}${item.value === 'pending' && (stats?.pending ?? 0) > 0 ? ' warn' : ''}`} onClick={() => setFilter(item.value)}>

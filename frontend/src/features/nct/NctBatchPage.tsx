@@ -2,7 +2,8 @@ import { FocusEvent, KeyboardEvent, MouseEvent, useCallback, useEffect, useMemo,
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button } from '@/shared/components/Button/Button'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
-import { AlertIcon, CheckIcon, ChevronLeftIcon, DownloadIcon, ExternalIcon, SearchIcon, TrashIcon } from '@/shared/components/icons'
+import { AlertIcon, CheckIcon, ChevronLeftIcon, DownloadIcon, ExternalIcon, TrashIcon } from '@/shared/components/icons'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { downloadFile } from '@/shared/api/download'
 import { formatRuDate } from '@/shared/lib/dates'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -211,10 +212,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
 
       <section className="nct-card" aria-label="Строки партии">
         <div className="nct-filterbar">
-          <label className="dir-search nct-search">
-            <SearchIcon />
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Наименование, ТН ВЭД, номер строки" aria-label="Поиск по строкам" />
-          </label>
+          <SearchField className="nct-search" value={query} onChange={setQuery} placeholder="Наименование, ТН ВЭД, номер строки" label="Поиск по строкам" />
           <div className="dir-seg nct-tabs" role="radiogroup" aria-label="Шаг">
             {rowFilters.map((item) => <button key={item.value} type="button" role="radio" aria-checked={filter === item.value}
               className={[filter === item.value ? 'active' : '', item.value === 'action' && counts.action > 0 ? 'warn' : ''].join(' ').trim() || undefined}

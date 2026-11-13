@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button } from '@/shared/components/Button/Button'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
-import { SearchIcon } from '@/shared/components/icons'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { formatRuDate } from '@/shared/lib/dates'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
@@ -285,11 +285,7 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
         <div className="tr-counts">
           {statuses.map((status) => <span key={status} className={`tr-count st-${status}${counts[status] === 0 ? ' zero' : ''}`}><i aria-hidden="true" />{segmentStatusLabels[status]} <b>{counts[status]}</b></span>)}
         </div>
-        <label className="dir-search tr-search">
-          <SearchIcon />
-          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Найти в оригинале или переводе" aria-label="Поиск по сегментам" />
-          {search && <button type="button" className="icon-button ghost sm" onClick={() => setSearch('')} aria-label="Очистить поиск">×</button>}
-        </label>
+        <SearchField className="tr-search" value={search} onChange={setSearch} placeholder="Найти в оригинале или переводе" label="Поиск по сегментам" />
         <div className="dir-seg" role="radiogroup" aria-label="Показать сегменты">
           {filters.map((item) => <button key={item.value} type="button" role="radio" aria-checked={filter === item.value} className={filter === item.value ? 'active' : undefined} onClick={() => setFilter(item.value)}>
             {item.label} <span className="tr-filter-count">{filterCounts[item.value]}</span>

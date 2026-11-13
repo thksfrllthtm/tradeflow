@@ -1,0 +1,9 @@
+/* Поле поиска (SearchField): значок слева, кнопка очистки справа; поле — общее из base.css (36px).
+   Раскладку (ширина, flex) задаёт место, где поле стоит. */
+.dir-search { position: relative; flex: 1 1 auto; min-width: 0; margin: 0; color: var(--tf-muted); }
+.dir-search > svg { position: absolute; top: 50%; left: 10px; transform: translateY(-50%); pointer-events: none; }
+/* Поле — общее (base.css, 36px); здесь место под значок слева и под кнопку очистки справа. */
+.dir-search input { margin: 0; padding-left: 32px; }
+.dir-search input:not(:placeholder-shown) { padding-right: 36px; }
+.dir-search input::-webkit-search-cancel-button { display: none; appearance: none; }
+.dir-search-clear { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); }

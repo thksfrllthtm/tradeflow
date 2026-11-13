@@ -16,9 +16,12 @@
 /* Переключатель источника и поиск */
 .dp-controls { display: grid; gap: 8px; padding: 0 20px 12px; }
 .dp-tabs { justify-self: start; }
-/* Справа в поле поиска — спиннер (.spinner из base.css): текст под него не заходит. */
-.dp-controls .dp-search input { padding-right: 36px; }
+/* Справа в поле поиска — спиннер (.spinner из base.css): текст под него не заходит. Есть текст — справа
+   кнопка очистки (SearchField), спиннер стоит левее неё. */
+.dp-controls .dp-search:has(.dp-spinner) input { padding-right: 36px; }
+.dp-controls .dp-search:has(.dp-spinner):has(.dir-search-clear) input { padding-right: 60px; }
 .dp-spinner { position: absolute; top: 50%; right: 10px; margin-top: -8px; }
+.dp-search:has(.dir-search-clear) .dp-spinner { right: 36px; }
 .dp-hint { margin: 0; color: var(--tf-muted); font-size: var(--fs-md); }
 
 /* «Сейчас в строке» — закреплён над списком */

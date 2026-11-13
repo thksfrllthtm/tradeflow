@@ -24,7 +24,8 @@
 .xp-host table.jss_worksheet > tbody > tr > td.jss_row { background-color: var(--xl-head); }
 .xp-host table.jss_worksheet td[data-x="1"] { left: 32px; border-right-color: var(--tf-border); color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .xp-host table.jss_worksheet > thead > tr > td[data-x="0"], .xp-host table.jss_worksheet > thead > tr > td[data-x="1"] { z-index: 4; }
-.xp-host input[type="checkbox"] { display: block; width: 14px; height: 14px; margin: 0 auto; accent-color: var(--tf-green); cursor: pointer; vertical-align: middle; }
+/* Флажок — 16px, как общий (base.css); селектор сильнее правила Jspreadsheet (width: 12px). */
+.xp-host .jss_worksheet > tbody > tr > td > input[type="checkbox"] { display: block; width: 16px; height: 16px; margin: 0 auto; }
 
 /* Строка под курсором и строки не в импорте — бледные и зачёркнутые. */
 .xp-host table.jss_worksheet > tbody > tr:hover > td:not([data-x="0"]):not([data-x="1"]) { background-color: var(--xl-hover); }

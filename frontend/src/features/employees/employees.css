@@ -1,31 +1,21 @@
 /* Страница «Сотрудники»: таблица в стиле справочников, форма добавления и смены пароля. */
 
-.emp-password input, .emp-role {
-  height: 36px;
-  margin: 0;
-  padding: 0 12px;
-  border: 1px solid var(--tf-border);
-  border-radius: var(--tf-radius);
-  background: var(--tf-card);
-  font-size: var(--fs-md);
-}
-.emp-password input:focus, .emp-role:focus { outline: none; border-color: var(--tf-green); box-shadow: 0 0 0 3px var(--tf-focus-ring); }
+/* Поля в строках таблицы — общие малые (.sm, 28px, base.css); здесь только раскладка. */
+.emp-password input, .emp-role, .emp-edit input { margin: 0; }
 
 .emp-table { min-width: 720px; }
 .emp-table tbody tr { cursor: default; }
 .emp-table .c-name strong { display: block; color: var(--tf-text); font-weight: 600; }
 .emp-table .c-name small { display: block; color: var(--tf-muted); }
 .emp-self { color: var(--tf-muted); font-weight: 500; }
+/* .sm задаёт padding целиком — возвращаем место под стрелку списка. */
 .emp-role { min-width: 160px; }
-.emp-role:disabled { background: var(--tf-chip); color: var(--tf-muted); }
 .emp-actions, .emp-password { display: flex; align-items: center; gap: 6px; }
 .emp-password input { width: 170px; }
 
 
 /* Правка имени и email в строке, число смет, панель смет сотрудника */
 .emp-edit { display: grid; gap: 6px; }
-.emp-edit input { height: 32px; margin: 0; padding: 0 8px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); font-size: var(--fs-sm); }
-.emp-edit input:focus { outline: none; border-color: var(--tf-green); box-shadow: 0 0 0 3px var(--tf-focus-ring); }
 .emp-table .emp-count-col { width: 80px; text-align: center; }
 .emp-table .emp-count { min-width: 40px; height: var(--h-sm); padding: 0 12px; border: 1px solid var(--tf-muted); border-radius: 999px; background: var(--tf-card); color: var(--tf-green); font-size: var(--fs-sm); font-weight: 600; }
 .emp-table .emp-count:hover:not(:disabled) { border-color: var(--tf-green); background: var(--tf-green-soft); }

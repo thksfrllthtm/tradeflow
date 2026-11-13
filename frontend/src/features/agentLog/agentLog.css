@@ -22,8 +22,8 @@
 
 .alog-filterbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 12px; border-bottom: 1px solid var(--tf-border); }
 .alog-filterbar :is(.alog-period, .alog-select) { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; }
-.alog-filterbar :is(.alog-period, .alog-select) :is(input, select) { width: auto; height: 32px; margin: 0; padding: 0 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); }
-.alog-filterbar :is(.alog-period, .alog-select) :is(input, select):focus { outline: 2px solid var(--tf-focus-ring); border-color: var(--tf-green); box-shadow: none; }
+/* Поля — общие (base.css, 36px); подпись слева, поэтому без отступа сверху. */
+.alog-filterbar :is(.alog-period, .alog-select) :is(input, select) { width: auto; margin: 0; }
 .alog-filterbar .alog-period input { width: 142px; }
 .alog-period i { color: var(--tf-muted); font-style: normal; }
 .alog-select select { min-width: 170px; max-width: 240px; }

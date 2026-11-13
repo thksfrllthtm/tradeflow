@@ -1,5 +1,6 @@
 import { CSSProperties, useEffect, useRef, useState } from 'react'
-import { CheckIcon, ChevronRightIcon, SearchIcon } from '@/shared/components/icons'
+import { CheckIcon, ChevronRightIcon } from '@/shared/components/icons'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { candidateNote, candidateScore } from './nct'
 import { NctRow, nctApi } from './nctApi'
@@ -110,11 +111,8 @@ function SearchPanel({ current, maxHeight, onChoose }: { current: string; maxHei
   const status = error || (!enough ? 'Введите название (от 3 букв) или начало кода' : loading ? 'Ищу…' : items.length === 0 ? 'Ничего не нашлось — попробуйте другое слово' : '')
 
   return <div className="nct-oktru-search" role="dialog" aria-label="Поиск по справочнику ОКТРУ" style={{ maxHeight }}>
-    <label className="dir-search">
-      <SearchIcon />
-      <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Название или код ОКТРУ" aria-label="Поиск ОКТРУ"
-        onKeyDown={(event) => { if (event.key === 'Enter' && items[0]) onChoose(items[0].code) }} />
-    </label>
+    <SearchField autoFocus value={query} onChange={setQuery} placeholder="Название или код ОКТРУ" label="Поиск ОКТРУ"
+      onKeyDown={(event) => { if (event.key === 'Enter' && items[0]) onChoose(items[0].code) }} />
     {status ? <p className={error ? 'nct-oktru-status nct-error-text' : 'nct-oktru-status'}>{status}</p>
       : <ul role="listbox" aria-label="Найденные категории">{items.map((item) => <li key={item.code}>
         <button type="button" role="option" aria-selected={item.code === current} className={item.code === current ? 'active' : undefined} onClick={() => onChoose(item.code)}>

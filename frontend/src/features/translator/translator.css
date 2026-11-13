@@ -62,13 +62,14 @@
 .tr-count b { color: var(--tf-text); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 
 .tr-seg-target.editable { cursor: text; }
-.tr-seg-target.editable:focus-visible { outline: 2px solid var(--tf-focus-ring); outline-offset: -2px; }
+.tr-seg-target.editable:focus-visible { outline: 2px solid var(--tf-green); outline-offset: -2px; }
 .tr-seg.active > * { background: var(--tf-chip); }
 .tr-seg.active .tr-seg-target { background: var(--tf-card); box-shadow: inset 3px 0 0 var(--st); }
 
 /* Редактор перевода (TipTap) */
-.tr-editor { min-height: 2.8em; padding: 8px 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); outline: none; white-space: pre-wrap; overflow-wrap: anywhere; transition: border-color .12s, box-shadow .12s; }
-.tr-editor:focus { border-color: var(--tf-green); box-shadow: 0 0 0 3px var(--tf-focus-ring); }
+/* Рамка и фокус — как у общих полей (base.css). */
+.tr-editor { min-height: 2.8em; padding: 8px 12px; border: 1px solid var(--tf-border-strong); border-radius: var(--tf-radius); background: var(--tf-card); outline: none; white-space: pre-wrap; overflow-wrap: anywhere; transition: border-color .12s; }
+.tr-editor:focus { border-color: var(--tf-green); outline: 2px solid var(--tf-focus-ring); }
 .tr-editor p { margin: 0; }
 .tr-editor .tr-inline { user-select: none; }
 .tr-seg-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
@@ -104,10 +105,8 @@
 .tr-toolbar .tr-doc-progress { flex: 1 1 240px; max-width: 400px; }
 .tr-count.zero { opacity: .5; }
 
-/* Поиск по сегментам: общее поле поиска (dir-search) с крестиком очистки, вместе с фильтром прижат вправо. */
+/* Поиск по сегментам (SearchField) вместе с фильтром прижат вправо. */
 .tr-toolbar .tr-search { flex: 0 1 320px; margin-left: auto; }
-.tr-page .tr-search input { padding-right: 36px; }
-.tr-page .tr-search button { position: absolute; top: 50%; right: 2px; transform: translateY(-50%); }
 .tr-filter-count { margin-left: 2px; color: var(--tf-muted); font-weight: 500; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .dir-seg button.active .tr-filter-count { color: var(--tf-text-2); }
 

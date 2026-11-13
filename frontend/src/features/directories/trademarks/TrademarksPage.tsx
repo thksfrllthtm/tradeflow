@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
-import { SearchIcon } from '@/shared/components/icons'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatDisplayNumber } from '@/shared/lib/formatDisplayNumber'
 import { formatRuDate } from '@/shared/lib/dates'
@@ -57,7 +57,7 @@ export function TrademarksPage({ user, onLogout }: { user: User; onLogout: () =>
       {error && <p className="dir-transfer-error" role="alert">{error}</p>}
       {summary && summary.total === 0 ? <p className="sir-empty">Реестр ещё не загружен: администратор загружает его на странице «Обновление данных».</p> : <>
         <div className="tm-filters">
-          <label className="dir-search"><SearchIcon /><input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0) }} placeholder="Знак, номер или правообладатель" aria-label="Поиск по реестру" /></label>
+          <SearchField value={query} onChange={(value) => { setQuery(value); setPage(0) }} placeholder="Знак, номер или правообладатель" label="Поиск по реестру" />
           <label><input type="checkbox" checked={unnamed} onChange={(event) => { setUnnamed(event.target.checked); setPage(0) }} /> Логотипы без надписи</label>
           <span>{formatDisplayNumber(total)} найдено</span>
         </div>
@@ -68,7 +68,7 @@ export function TrademarksPage({ user, onLogout }: { user: User; onLogout: () =>
               <td className="tm-mark">
                 {item.hasLogo && <img src={trademarkLogoUrl(item.regNo)} alt={item.name || item.logoName || 'Логотип'} loading="lazy" />}
                 {item.name ? <b>{item.name}</b> : item.hasLogo && (admin
-                  ? <input key={item.logoName} defaultValue={item.logoName} placeholder={item.logoRead ? 'ИИ не прочитал — впишите' : 'ждёт ИИ — или впишите'} aria-label={`Надпись логотипа ${item.regNo}`}
+                  ? <input className="sm" key={item.logoName} defaultValue={item.logoName} placeholder={item.logoRead ? 'ИИ не прочитал — впишите' : 'ждёт ИИ — или впишите'} aria-label={`Надпись логотипа ${item.regNo}`}
                     onBlur={(event) => void saveLogoName(item, event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} />
                   : <b>{item.logoName || '—'}</b>)}
                 {!item.name && item.logoName && <small>{item.logoNameSource === 'admin' ? 'подписано вручную' : 'прочитано ИИ'}</small>}

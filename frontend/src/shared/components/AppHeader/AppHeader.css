@@ -88,9 +88,8 @@
 .app-header-converter-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "from swap" "to swap"; gap: 6px; }
 .app-header-converter-row > .cur-select:first-child { grid-area: from; }
 .app-header-converter-row > .cur-select:last-child { grid-area: to; }
-.app-header-converter-amount { box-sizing: border-box; width: 100%; height: 40px; margin: 0; padding: 0 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-lg) !important; font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-/* Фокус — как у полей этапов: зелёная рамка и мягкая подсветка, без второй тёмной обводки. */
-.app-header .app-header-converter-amount:focus, .app-header .app-header-converter-amount:focus-visible, .app-header .cur-search:focus-visible { outline: 2px solid var(--tf-focus-ring); outline-offset: 0; border-color: var(--tf-green); box-shadow: none; }
+/* Сумма в конвертере — общее поле 36px (base.css), крупнее шрифт и по правому краю. */
+.app-header-converter-amount { margin: 0; font-size: var(--fs-lg); font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .app-header .app-header-converter-row .cur-swap { grid-area: swap; align-self: stretch; height: auto; color: var(--tf-text); font-size: var(--fs-base); }
 .app-header-converter-result { color: var(--tf-text); font-size: var(--fs-xl); font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 
@@ -114,7 +113,7 @@
 .hints-editor { display: grid; gap: 12px; padding-top: 12px; }
 .hints-edit-item { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-bg); }
 .hints-edit-head { display: flex; align-items: center; gap: 12px; }
-.hints-edit-head input { flex: 1 1 auto; height: 36px; margin: 0; font-weight: 600; }
+.hints-edit-head input { flex: 1 1 auto; margin: 0; font-weight: 600; }
 .hints-edit-item textarea { margin: 0; resize: vertical; font-size: var(--fs-base); line-height: 1.55; }
 .drawer .hints-remove { flex: none; color: var(--tf-error); }
 .drawer .hints-add { justify-self: start; }
@@ -156,8 +155,7 @@
 .cur-select-button span { overflow: hidden; font-weight: 400; color: var(--tf-text-2); text-overflow: ellipsis; white-space: nowrap; }
 .cur-select-button svg { flex: none; margin-left: auto; color: var(--tf-muted); }
 .cur-list { position: absolute; left: 14px; right: 14px; z-index: 2; margin-top: 6px; padding: 6px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); }
-.cur-search { box-sizing: border-box; width: 100%; height: 34px; margin: 0 0 6px; padding: 0 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); font-size: var(--fs-md); }
-.cur-search:focus { outline: none; border-color: var(--tf-green); box-shadow: 0 0 0 3px var(--tf-focus-ring); }
+.cur-search { margin: 0 0 6px; }
 .cur-list ul { max-height: 280px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
 .cur-list li { display: flex; align-items: center; gap: 8px; padding: 8px 8px; border-radius: var(--tf-radius); color: var(--tf-text); font-size: var(--fs-md); cursor: pointer; }
 .cur-list li span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

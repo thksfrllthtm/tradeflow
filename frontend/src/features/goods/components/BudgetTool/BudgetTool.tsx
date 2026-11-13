@@ -118,9 +118,9 @@ export function BudgetRunButton({ budget, disabled, primary, blockedReason, onRu
       </div>
       <div className="budget-gap-range">
         <span>на</span>
-        <NumberField value={budget.gapMin} onChange={budget.setGapMin} aria-label="Разница с кассой от, USD" />
+        <NumberField value={budget.gapMin} onChange={budget.setGapMin} aria-label="Разница с кассой от, USD" aria-invalid={!gap || undefined} />
         <span>–</span>
-        <NumberField value={budget.gapMax} onChange={budget.setGapMax} aria-label="Разница с кассой до, USD" />
+        <NumberField value={budget.gapMax} onChange={budget.setGapMax} aria-label="Разница с кассой до, USD" aria-invalid={!gap || undefined} />
         <span>USD</span>
       </div>
       <p className={gap ? 'budget-gap-example' : 'budget-gap-example invalid'}>

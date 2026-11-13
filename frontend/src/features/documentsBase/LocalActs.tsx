@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
-import { SearchIcon } from '@/shared/components/icons'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { LegalActRow, MeasureRow, legalActsApi } from './legalActsApi'
 
@@ -83,10 +83,7 @@ export function LocalActPanel({ act, query, onClose }: { act: LegalActRow; query
           <button type="button" role="tab" className={view === 'rows' ? 'active' : undefined} aria-selected={view === 'rows'} onClick={() => setView('rows')}>Строки перечня ({act.items})</button>
           <button type="button" role="tab" className={view === 'text' ? 'active' : undefined} aria-selected={view === 'text'} onClick={() => setView('text')}>Текст акта</button>
         </div>
-        {view === 'rows' && act.items > 0 && <label className="dir-search dbase-bar-search">
-          <SearchIcon />
-          <input type="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Код или слово в строке" aria-label="Фильтр строк" />
-        </label>}
+        {view === 'rows' && act.items > 0 && <SearchField className="dbase-bar-search" value={filter} onChange={setFilter} placeholder="Код или слово в строке" label="Фильтр строк" />}
         {view === 'rows' && rows && act.items > 0 && <span className="dbase-muted">{filter.trim() ? `Подходит строк: ${matched.length} из ${rows.length}.` : `Строк: ${rows.length}.`}{matched.length > shownRows && ` Показаны первые ${shownRows} — уточните фильтр.`}</span>}
       </div>
       {view === 'rows' ? <>

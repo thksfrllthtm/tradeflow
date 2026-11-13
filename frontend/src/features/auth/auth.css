@@ -12,7 +12,8 @@
 .form-stack { display: grid; gap: 16px; margin-top: 24px; }
 .auth-notice { margin: 8px 0 0; color: var(--tf-faint); font-size: var(--fs-md); }
 .auth-switch { width: 100%; margin-top: 12px; }
-.password-field { position: relative; display: block; }
+/* Отступ от подписи — у обёртки, чтобы «Показать» стояла по центру самого поля. */
+.password-field { position: relative; display: block; margin-top: 6px; }
 /* «Показать / Скрыть» — текстовая кнопка (.button-link) внутри поля, справа. */
 .password-toggle {
   position: absolute;
@@ -20,7 +21,7 @@
   top: 50%;
   transform: translateY(-50%);
 }
-.password-field input { padding-right: 70px; }
+.password-field input { margin-top: 0; padding-right: 70px; }
 .field-hint { display: block; margin-top: 4px; color: var(--tf-muted); font-size: var(--fs-xs); }
 
 /* Курс НБРК на сегодня — внизу карточки, справочно. */

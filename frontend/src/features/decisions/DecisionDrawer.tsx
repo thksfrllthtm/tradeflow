@@ -125,16 +125,16 @@ export function DecisionDrawer({ id, admin, onClose, onChanged }: Props) {
                 <div><dt>Код ТН ВЭД</dt><dd>
                   {admin
                     ? <>{codeValid && <CopyButton text={code.replace(/\D/g, '')} label="код" />}
-                      <input className="dc-inline-input dc-code-inline" value={code} onChange={(event) => setCode(event.target.value)} inputMode="numeric" aria-label="Код ТН ВЭД" aria-invalid={!codeValid} /></>
+                      <input className="dc-inline-input dc-code-inline" value={code} onChange={(event) => setCode(event.target.value)} inputMode="numeric" aria-label="Код ТН ВЭД" aria-invalid={!codeValid || undefined} /></>
                     : <CopyCode code={decision.code} />}
-                </dd>{!codeValid && <span className="dc-field-error">Код — 10 цифр</span>}</div>
+                </dd>{!codeValid && <span className="field-error">Код — 10 цифр</span>}</div>
                 <div><dt>Цена за 1 шт</dt><dd>
                   {price.trim() && priceValid && <CopyButton text={price.trim().replace('.', ',')} label="цену" />}
                   {admin
-                    ? <input className="dc-inline-input dc-price-input" value={price} onChange={(event) => setPrice(event.target.value)} inputMode="decimal" placeholder="—" aria-label="Цена за 1 шт, USD" aria-invalid={!priceValid} />
+                    ? <input className="dc-inline-input dc-price-input" value={price} onChange={(event) => setPrice(event.target.value)} inputMode="decimal" placeholder="—" aria-label="Цена за 1 шт, USD" aria-invalid={!priceValid || undefined} />
                     : <span>{decision.unitPriceUsd.replace('.', ',') || '—'}</span>}
                   <span className="dc-unit">USD</span>
-                </dd>{!priceValid && <span className="dc-field-error">Число, например 0.5</span>}</div>
+                </dd>{!priceValid && <span className="field-error">Число, например 0.5</span>}</div>
                 {decision.unitNetKg && <div><dt>Нетто 1 шт</dt><dd>{decision.unitNetKg}<span className="dc-unit">кг</span></dd></div>}
               </dl>
             </div>

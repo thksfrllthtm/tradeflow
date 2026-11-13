@@ -52,7 +52,7 @@
 .nct-table tbody tr.selected > td { background: var(--tf-chip); }
 .nct-table .nct-check { width: 44px; padding-inline: 0; text-align: center; cursor: pointer; }
 /* Флажок — по центру ячейки (общий стиль полей делает input блочным, text-align на него не действует). */
-.nct-table .nct-check input { display: block; width: 15px; height: 15px; margin: 0 auto; accent-color: var(--tf-green); cursor: pointer; }
+.nct-table .nct-check input { display: block; margin: 0 auto; }
 .nct-table .nct-row-col { width: 52px; color: var(--tf-muted); font-family: var(--tf-num); font-variant-numeric: tabular-nums; }
 .nct-table .nct-name-col { width: 380px; }
 .nct-table .nct-oktru-col { width: 300px; }
@@ -70,16 +70,16 @@
 .nct-table .nct-row-col { left: 44px; }
 .nct-table .nct-name-col { left: 96px; box-shadow: inset -1px 0 0 var(--tf-border); }
 
-/* Поле в ячейке выглядит как текст листа; рамка — при наведении, фокус — зелёная. Замечание НКТ — красным. */
+/* Поле в ячейке выглядит как текст листа; рамка — при наведении, фокус (и открытый выбор ОКТРУ) — зелёная
+   обводка внутри ячейки, как у ячеек всех таблиц. Замечание НКТ — красным. */
 .nct-cell { display: block; width: 100%; height: 26px; margin: 0; padding: 0 6px; border: 1px solid transparent; border-radius: var(--tf-radius-sm); background: transparent; color: var(--tf-text); font: inherit; font-size: var(--fs-md); text-overflow: ellipsis; }
 .nct-name-col .nct-cell { font-weight: 500; }
 .nct-cell:hover:not(:disabled) { border-color: var(--tf-border); background: var(--tf-card); }
-.nct-cell:focus { border-color: var(--tf-green); background: var(--tf-card); outline: 2px solid var(--tf-focus-ring); outline-offset: 0; }
+.nct-cell:focus, .nct-picker[aria-expanded="true"] { border-color: transparent; background-color: var(--tf-card); outline: 2px solid var(--tf-green); outline-offset: -2px; }
 .nct-cell:disabled { opacity: 1; color: var(--tf-text-2); cursor: default; }
 /* Кнопка выбора ОКТРУ — как закрытый список сайта: текст в одну строку, стрелка справа. */
 .nct-picker { display: flex; align-items: center; contain: inline-size; padding-right: 26px; background: transparent var(--tf-chevron) no-repeat right 8px center; font-weight: 400; text-align: left; cursor: pointer; }
 .nct-picker > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nct-picker[aria-expanded="true"] { border-color: var(--tf-green); background-color: var(--tf-card); outline: 2px solid var(--tf-focus-ring); outline-offset: 0; }
 .nct-picker:disabled { background-image: none; }
 /* Список в ячейке (единица): фон — от ячейки, стрелка списка (base.css) закрывает конец текста подложкой цвета поля. */
 select.nct-cell { padding-right: 30px; background-color: inherit; cursor: pointer; }
@@ -182,9 +182,10 @@ select.nct-cell { padding-right: 30px; background-color: inherit; cursor: pointe
 .nct-setup-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 /* «имя файла · другой файл» (FileButton): длинное имя не шире строки. */
 .nct-file { position: relative; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.nct-inline { display: inline-flex; align-items: center; gap: 8px; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
-.nct-inline input { width: 64px; height: 32px; font-family: var(--tf-num); }
-.nct-inline select { height: 32px; }
+/* Подпись слева от поля (вид подписи и поля — общие): поле без отступа сверху. */
+.nct-inline { display: inline-flex; align-items: center; gap: 8px; }
+.nct-inline :is(input, select) { margin: 0; }
+.nct-inline input { width: 64px; font-family: var(--tf-num); }
 .nct-setup-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; padding-top: 12px; border-top: 1px solid var(--tf-border-inner); }
 .nct-missing { color: var(--tf-warn-text); font-weight: 500; }
 .nct-setup-foot > span { margin-right: auto; color: var(--tf-text-2); font-size: var(--fs-md); }
@@ -219,7 +220,6 @@ select.nct-cell { padding-right: 30px; background-color: inherit; cursor: pointe
 .nct-units li:last-child { border-bottom: 0; }
 .nct-units label { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; margin: 0; color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; cursor: pointer; }
 .nct-units label > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nct-units input { width: 15px; height: 15px; margin: 0; accent-color: var(--tf-green); }
 .nct-units code { color: var(--tf-muted); font-size: var(--fs-sm); }
 .nct-units .icon-button svg { width: 12px; height: 12px; }
 /* Добавление единицы: поиск по справочнику и список под полем — как раскрытый список сайта; код — справа. */

@@ -10,8 +10,7 @@
 .estimate-bar-editor > summary::-webkit-details-marker { display: none; }
 .estimate-bar-editor > summary:hover, .estimate-bar-editor[open] > summary { text-decoration: underline; }
 .estimate-bar-fields { position: absolute; top: calc(100% + 10px); left: 0; z-index: var(--z-dropdown); display: grid; grid-template-columns: minmax(170px, 1.4fr) minmax(130px, 1fr) 140px auto; align-items: end; gap: 8px; width: min(640px, calc(100vw - 48px)); padding: 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); }
-.estimate-bar-fields label { display: flex; flex-direction: column; gap: 4px; margin: 0; color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 600; }
-.estimate-bar-fields input { margin: 0; padding: 8px 8px; border: 1px solid var(--tf-border-strong); border-radius: var(--tf-radius); font-size: var(--fs-sm); }
+/* Подписи и поля — общие (base.css): подпись --fs-sm/500, поле 36px с отступом 6px. */
 
 /* Этапы: номер в кружке, пройденный — галочка, текущий — зелёный */
 .est-steps { display: flex; flex: 0 0 auto; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); }

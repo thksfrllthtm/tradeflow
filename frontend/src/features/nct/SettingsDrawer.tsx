@@ -1,7 +1,8 @@
 import { KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { Button, FileButton } from '@/shared/components/Button/Button'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
-import { CloseIcon, SearchIcon } from '@/shared/components/icons'
+import { CloseIcon } from '@/shared/components/icons'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { NctModuleStatus, NctSettings, NctUnit, nctApi } from './nctApi'
 
@@ -136,13 +137,10 @@ function UnitList({ settings, units, onChange }: { settings: NctSettings; units:
       </li>)}
     </ul>
     <div className="nct-unit-add">
-      <label className="dir-search">
-        <SearchIcon />
-        <input value={query} placeholder="Добавить единицу: название или код" aria-label="Добавить единицу"
-          role="combobox" aria-expanded={open} aria-controls="nct-unit-menu" aria-autocomplete="list"
-          onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={onKey}
-          onChange={(event) => { setQuery(event.target.value); setActive(0); setOpen(true) }} />
-      </label>
+      <SearchField value={query} placeholder="Добавить единицу: название или код" label="Добавить единицу"
+        role="combobox" aria-expanded={open} aria-controls="nct-unit-menu" aria-autocomplete="list"
+        onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={onKey}
+        onChange={(value) => { setQuery(value); setActive(0); setOpen(true) }} />
       {open && <div className="nct-unit-menu">
         {matches.length === 0 ? <p>{q ? 'Ничего не нашлось — попробуйте другое слово или код' : 'Все единицы уже добавлены'}</p>
           : <ul ref={list} id="nct-unit-menu" role="listbox" aria-label="Единицы справочника НКТ">{matches.map((unit, index) => <li key={unit.name}>

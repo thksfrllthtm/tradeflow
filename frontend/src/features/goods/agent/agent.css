@@ -173,7 +173,6 @@
 .ag-why > b { color: var(--tf-muted); font-size: var(--fs-md); font-weight: 600; }
 .ag-proposal-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding-top: 4px; }
 .ag-save { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: var(--tf-text); font-size: var(--fs-md); cursor: pointer; }
-.ag-save input { width: 16px; height: 16px; margin: 0; accent-color: var(--tf-green); }
 .ag-others { display: grid; gap: 8px; }
 .ag-others h4 { margin: 4px 0 0; color: var(--tf-muted); font-size: var(--fs-md); font-weight: 600; }
 .ag-cand { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); }
@@ -187,9 +186,8 @@
 .ag-note { margin: 0; color: var(--tf-warn-text); font-size: var(--fs-md); line-height: 1.45; }
 
 .ag-name { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--tf-border-inner); }
-.ag-name label { color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 600; }
-.ag-name textarea { box-sizing: border-box; width: 100%; min-height: 52px; padding: 8px 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font: inherit; font-size: var(--fs-md); font-weight: 600; line-height: 1.4; resize: vertical; }
-.ag-name textarea:focus { border-color: var(--tf-green); outline: 2px solid var(--tf-focus-ring); }
+/* Подпись и поле — общие (base.css); отступ до поля — gap сетки. */
+.ag-name textarea { margin: 0; resize: vertical; }
 .ag-name-final { margin: 0; color: var(--tf-green); font-size: var(--fs-md); font-weight: 600; }
 
 /* Антидемпинг ЕАЭС по коду кандидата (реестр ЕЭК). */
@@ -199,9 +197,8 @@
 /* Низ: сообщение агенту */
 .ag-foot { display: grid; gap: 6px; padding: 8px 16px; border-top: 1px solid var(--tf-border); background: var(--tf-card); }
 .ag-compose { position: relative; display: block; margin: 0; }
-.ag-compose textarea { box-sizing: border-box; display: block; width: 100%; min-height: 56px; max-height: 160px; margin: 0; padding: 8px 52px 8px 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font: inherit; font-size: var(--fs-md); line-height: 1.45; resize: vertical; }
-.ag-compose textarea:focus { outline: none; border-color: var(--tf-green); box-shadow: 0 0 0 3px var(--tf-focus-ring); }
-.ag-compose textarea:disabled { background: var(--tf-bg); }
+/* Поле — общее (base.css); справа место под кнопку «Отправить». */
+.ag-compose textarea { max-height: 160px; margin: 0; padding-right: 52px; resize: vertical; }
 /* «Отправить» — главная кнопка (общий стиль button), квадратная, в углу поля. */
 .ag-compose .ag-send { position: absolute; right: 8px; bottom: 8px; display: grid; place-items: center; width: var(--h-md); height: var(--h-md); padding: 0; }
 .ag-foot-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--tf-muted); font-size: var(--fs-sm); }

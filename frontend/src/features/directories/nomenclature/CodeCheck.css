@@ -1,7 +1,7 @@
 /* Проверка колонки кодов из Excel. Рамка панели и крестик — из DirectoryTransfer.css. */
 
-.code-check-input { width: 100%; min-height: 96px; margin: 0; padding: 8px 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-chip); color: var(--tf-text); font-family: var(--tf-mono); font-variant-numeric: tabular-nums; font-size: var(--fs-sm); line-height: 1.45; resize: vertical; }
-.code-check-input:focus { outline: none; border-color: var(--tf-green); box-shadow: 0 0 0 3px var(--tf-focus-ring); }
+/* Поле — общее (base.css); здесь моноширинный шрифт для кодов и высота. */
+.code-check-input { min-height: 96px; margin: 0; font-family: var(--tf-mono); font-variant-numeric: tabular-nums; resize: vertical; }
 .code-check-note { color: var(--tf-muted); font-size: var(--fs-xs); }
 p.code-check-note { margin: 0; }
 .code-check-actions, .code-check-row-actions { display: flex; flex: 0 0 auto; gap: 6px; }

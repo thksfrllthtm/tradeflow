@@ -108,7 +108,7 @@ export function BaseImport({ onCancel, onImported }: { onCancel: () => void; onI
     }
   }
 
-  const select = (field: keyof Mapping, label: string) => <label className="cer-field"><span>{label}<span className="cer-required"> *</span></span>
+  const select = (field: keyof Mapping, label: string) => <label className="cer-field"><span>{label}<span className="req">*</span></span>
     <select value={mapping[field]} onChange={(event) => setMapping({ ...mapping, [field]: event.target.value })}>
       <option value="">— не выбрано —</option>
       {parsed?.headers.map((header) => <option key={header} value={header}>{header}</option>)}

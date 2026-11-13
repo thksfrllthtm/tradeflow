@@ -25,17 +25,14 @@
 .cer-card-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
 .cer-card-row.end { align-items: center; justify-content: flex-end; }
 .cer-toolbar-spacer { flex: 1 1 auto; }
-.cer-field { display: grid; gap: 4px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
-.cer-field input, .cer-field select, .cer-field textarea { margin: 0; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); color: var(--tf-text); font-size: var(--fs-md); }
-.cer-field input, .cer-field select { height: 32px; padding: 0 12px; }
-.cer-field :is(input, select, textarea):focus { outline: 2px solid var(--tf-focus-ring); outline-offset: 0; border-color: var(--tf-green); }
-.cer-field textarea { padding: 8px 12px; resize: vertical; line-height: 1.4; }
+.cer-field { display: grid; gap: 6px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
+/* Поле — общее (base.css, 36px); отступ от подписи — gap сетки. */
+.cer-field :is(input, select, textarea) { margin: 0; }
+.cer-field textarea { resize: vertical; }
 .cer-field.narrow input { width: 80px; }
 .cer-field small { color: var(--tf-muted); font-weight: 500; }
-.cer-required { color: var(--tf-error); }
 .cer-mapping { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
 .cer-check { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
-.cer-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--tf-green); }
 
 .cer-note { margin: 0; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-green-soft); color: var(--tf-text-2); font-size: var(--fs-sm); }
 .cer-note.warn { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
@@ -125,7 +122,6 @@
 .cer-why summary { width: max-content; color: var(--tf-green); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
 .cer-why[open] summary { margin-bottom: 8px; }
 .cer-missing { align-self: center; color: var(--tf-warn-text); font-size: var(--fs-xs); }
-.cer-field input.cer-need { border-color: var(--tf-warn-dot); background: var(--tf-warn-bg); }
 
 /* ── База ── */
 .cer-form-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
@@ -158,11 +154,9 @@
 
 /* Тип товара: поле с поиском и свой список (TypeCombo в ResultDetails). */
 .cer-combo { position: relative; }
-.cer-combo input { box-sizing: border-box; width: 100%; height: 32px; margin: 0; padding: 0 32px 0 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; text-overflow: ellipsis; cursor: pointer; }
-.cer-combo input:hover { border-color: var(--tf-muted); }
-.cer-combo input:focus { outline: 2px solid var(--tf-focus-ring); outline-offset: 0; border-color: var(--tf-green); }
+/* Поле — общее (base.css, 36px); справа место под стрелку. */
+.cer-combo input { margin: 0; padding-right: 32px; text-overflow: ellipsis; cursor: pointer; }
 .cer-combo input:focus { cursor: text; }
-.cer-combo input::placeholder { color: var(--tf-muted); font-weight: 400; }
 .cer-combo svg { position: absolute; top: 50%; right: 11px; color: var(--tf-muted); pointer-events: none; transform: translateY(-50%); transition: transform .15s; }
 .cer-combo.open svg { transform: translateY(-50%) rotate(180deg); }
 .cer-combo-list { position: fixed; z-index: var(--z-overlay); overflow-y: auto; padding: 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); scrollbar-width: thin; }
@@ -178,6 +172,4 @@
 .cer-combo-list [role="option"].cer-combo-all { position: relative; margin-bottom: 8px; }
 .cer-combo-list [role="option"].cer-combo-all::after { content: ""; position: absolute; right: 4px; bottom: -5px; left: 4px; border-bottom: 1px solid var(--tf-border-inner); }
 
-/* Место под стрелку выпадающего списка (base.css). */
-.cer-field select { padding-right: 32px; }
 .cer-table .c-price { font-family: var(--tf-num); }

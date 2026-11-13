@@ -169,11 +169,14 @@
 .rc-attachment { position: relative; width: 56px; height: 56px; }
 .rc-attachment img { width: 100%; height: 100%; border-radius: var(--tf-radius); object-fit: cover; }
 .rc-attachment .icon-button { position: absolute; top: -8px; right: -8px; }
-.rc-input-row { display: flex; align-items: flex-end; gap: 8px; padding: 6px 6px 6px 8px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); transition: border-color .15s, outline-color .15s; }
+/* Поле ввода чата — составное: рамка, наведение и фокус как у общего поля (base.css), но на всей строке
+   со скрепкой и кнопкой отправки; сама textarea без рамки, растёт по тексту от 36px. */
+.rc-input-row { display: flex; align-items: flex-end; gap: 8px; padding: 6px 6px 6px 8px; border: 1px solid var(--tf-border-strong); border-radius: var(--tf-radius-card); background: var(--tf-card); transition: border-color .15s, outline-color .15s; }
+.rc-input-row:hover:not(:focus-within) { border-color: var(--tf-muted); }
 .rc-input-row:focus-within { border-color: var(--tf-green); outline: 2px solid var(--tf-focus-ring); }
 .rc-attach { position: relative; flex: none; }
-.rc .rc-input-row textarea { flex: 1 1 auto; min-height: 34px; max-height: 160px; margin: 0; padding: 8px 2px; border: 0; background: transparent; color: var(--tf-text); font: inherit; font-size: var(--fs-md); line-height: 1.45; resize: none; field-sizing: content; }
-.rc .rc-input-row textarea:focus { outline: none; box-shadow: none; }
+.rc .rc-input-row textarea { flex: 1 1 auto; min-height: var(--h-md); max-height: 160px; margin: 0; padding: 8px 2px; border: 0; background: transparent; resize: none; field-sizing: content; }
+.rc .rc-input-row textarea:focus { outline: none; }
 /* Отправить / Остановить — основная кнопка со значком, квадрат 36 (вид — от button). */
 .rc .rc-send { display: grid; place-items: center; flex: none; width: var(--h-md); height: var(--h-md); padding: 0; }
 .rc-hint { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; margin: 0; color: var(--tf-muted); font-size: var(--fs-sm); }
@@ -181,7 +184,8 @@
 .rc-limit { font-weight: 500; }
 .rc-limit.near { padding: 0 6px; border-radius: 5px; background: var(--tf-warn-bg); color: var(--tf-warn-text); font-weight: 600; }
 .rc-disclaimer { color: var(--tf-text-2); font-weight: 600; }
-.rc :focus-visible { outline: 2px solid var(--tf-green); outline-offset: 2px; }
+/* Поля (поиск в окне «Поделиться», чекбоксы) — с общим фокусом из base.css. */
+.rc :not(input, textarea, select):focus-visible { outline: 2px solid var(--tf-green); outline-offset: 2px; }
 .rc .rc-history :focus-visible { outline-offset: -2px; }
 .rc-sr { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
@@ -223,12 +227,9 @@
 .rc-share-current b { display: block; margin-bottom: 6px; color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 600; }
 .rc-share-current ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .rc-share-current li { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 12px; border-radius: 999px; background: var(--tf-green-soft); color: var(--tf-text); font-size: var(--fs-sm); }
-.rc-share input[type='search'] { width: 100%; height: 34px; margin: 0; padding: 0 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); font: inherit; font-size: var(--fs-md); }
-.rc-share input[type='search']:focus { outline: 2px solid var(--tf-focus-ring); border-color: var(--tf-green); }
 .rc-share-list { min-height: 120px; max-height: 280px; margin: 0; padding: 4px; overflow: auto; border: 1px solid var(--tf-border-inner); border-radius: var(--tf-radius); list-style: none; }
 .rc-share-list label { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 8px; border-radius: var(--tf-radius); color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; cursor: pointer; }
 .rc-share-list label:hover { background: var(--tf-chip); }
-.rc-share-list input { width: 16px; height: 16px; margin: 0; accent-color: var(--tf-green); }
 .rc-share-empty { padding: 8px 8px; color: var(--tf-muted); font-size: var(--fs-md); }
 .rc-share .modal-foot > span { margin-right: auto; color: var(--tf-green); font-size: var(--fs-sm); font-weight: 600; }
 

@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useState } from 'react'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatMoney, formatRuNumber } from '@/shared/lib/formatDisplayNumber'
@@ -115,7 +116,7 @@ export function UtilFeePage({ user, onLogout }: { user: User; onLogout: () => vo
       <ListTable sections={sections} query={input.code} onPick={setCode}
         showList={!/^\d{4,}$/.test(digits(input.code)) && sections.length > 0}
         fields={<>
-          <label className="uf-code">Код ТН ВЭД<input value={input.code} onChange={(event) => setCode(event.target.value)} placeholder="код (8516500000) или слово (шины)" autoFocus /></label>
+          <div className="uf-code">Код ТН ВЭД<SearchField value={input.code} onChange={setCode} label="Код ТН ВЭД" placeholder="код (8516500000) или слово (шины)" autoFocus /></div>
           <label className="uf-mrp" title="Месячный расчётный показатель; по умолчанию — на 2026 год">МРП<input value={input.mrp} onChange={(event) => set({ mrp: event.target.value })} inputMode="decimal" /><span>KZT</span></label>
         </>} />
 

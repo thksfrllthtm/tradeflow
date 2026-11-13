@@ -55,9 +55,9 @@
 .du-docsource-option { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px 10px 38px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; cursor: pointer; transition: border-color .15s, background-color .15s; }
 .du-docsource-option:hover { border-color: var(--tf-border-strong); }
 .du-docsource-option.active { border-color: var(--tf-green-border); background: var(--tf-green-soft); }
-.du-docsource-option:has(input:focus-visible) { box-shadow: 0 0 0 3px var(--tf-focus-ring); }
 .du-docsource-option:has(input:disabled) { cursor: progress; }
-.du-docsource-option input { position: absolute; top: 13px; left: 12px; width: 16px; height: 16px; margin: 0; padding: 0; border: 0; accent-color: var(--tf-green); }
+/* Радио и чекбокс — общие (base.css, 16px; фокус — у самого поля). */
+.du-docsource-option input { position: absolute; top: 13px; left: 12px; }
 .du-docsource-title { display: flex; align-items: center; gap: 8px; color: var(--tf-text); font-weight: 600; }
 .du-docsource-text { color: var(--tf-text-2); font-size: var(--fs-sm); line-height: 1.4; }
 .du-docsource-staff { margin-top: auto; color: var(--tf-muted); font-size: var(--fs-xs); }

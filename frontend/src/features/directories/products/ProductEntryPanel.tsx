@@ -34,12 +34,12 @@ export function ProductEntryPanel({ item, onClose, onSaved, readOnly = false }: 
 
     <section className="pe-card">
       <h3>Товар</h3>
-      <label className="drawer-field pe-row"><span>Наименование <b className="req">*</b></span><input value={form.name} onChange={(event) => setField('name', event.target.value)} maxLength={300} required placeholder="Например, перчатки рабочие трикотажные" autoFocus={!item} /></label>
+      <label className="drawer-field pe-row"><span>Наименование<span className="req">*</span></span><input value={form.name} onChange={(event) => setField('name', event.target.value)} maxLength={300} required placeholder="Например, перчатки рабочие трикотажные" autoFocus={!item} /></label>
       <label className="drawer-field pe-row"><span>На китайском</span><input value={form.nameZh} onChange={(event) => setField('nameZh', event.target.value)} maxLength={300} placeholder="Необязательно" /></label>
     </section>
 
     <section className="pe-card">
-      <h3>Код ТН ВЭД <b className="req">*</b></h3>
+      <h3>Код ТН ВЭД<span className="req">*</span></h3>
       <div className="pe-pad">
         <TnvedPicker value={form.code} onChange={(code) => setField('code', code)} disabled={readOnly} />
       </div>

@@ -10,7 +10,9 @@
 .rs-joined.sir-custom.invalid, .sir-country.invalid { border-color: var(--tf-error); }
 /* Страна — как текст, рамка только при наведении и вводе. */
 .sir-country { box-sizing: border-box; width: 40px; height: 30px; margin: 0; padding: 0 6px; border: 1px solid transparent; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; text-transform: uppercase; cursor: text; }
-.sir-country:hover:not(:disabled), .sir-country:focus { border-color: var(--tf-border); background: var(--tf-card); }
+.sir-country:hover:not(:disabled, :focus) { border-color: var(--tf-border); background: var(--tf-card); }
+/* Ячейка-поле: фокус — рамкой внутри поля. */
+.sir-country:focus { border-color: transparent; background: var(--tf-card); outline: 2px solid var(--tf-green); outline-offset: -2px; }
 .sir-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 .sir-count { margin-left: auto; color: var(--tf-text-2); font-size: var(--fs-md); white-space: nowrap; }
 .sir-count b { color: var(--tf-text); font-weight: 600; }

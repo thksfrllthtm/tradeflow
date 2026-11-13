@@ -12,7 +12,8 @@
   font-family: var(--tf-font);
 }
 
-.rs-step :is(button, input, summary, select):focus-visible { outline: 2px solid var(--tf-green); outline-offset: 2px; }
+/* Фокус полей — общий (base.css), у ячеек-полей — свой ниже. */
+.rs-step :is(button, summary):focus-visible { outline: 2px solid var(--tf-green); outline-offset: 2px; }
 .rs-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* «⋯» — <summary> с видом .icon-button: без маркера списка, скругление как у кнопок. */
 .rs-more > summary { list-style: none; border-radius: var(--tf-radius); cursor: pointer; }
@@ -20,9 +21,9 @@
 .rs-sum-row > button { display: inline-flex; align-items: center; gap: 8px; }
 /* Поля с единицей (своё снижение СУР). */
 .rs-joined { display: inline-flex; align-items: stretch; height: 32px; margin: 0; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); overflow: hidden; }
-.rs-joined:focus-within { border-color: var(--tf-green); box-shadow: 0 0 0 2px var(--tf-focus-ring); }
 .rs-joined input { box-sizing: border-box; width: 72px; height: 100%; margin: 0; padding: 0 4px 0 12px; border: 0; background: transparent; color: var(--tf-text); font-size: var(--fs-md); text-align: right; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-.rs-step .rs-joined input:focus-visible, .rs-step .rs-joined input:focus { outline: none; }
+/* Ячейка-поле без рамки: фокус — рамкой внутри поля. */
+.rs-step .rs-joined input:focus { outline: 2px solid var(--tf-green); outline-offset: -2px; }
 .rs-joined i { display: flex; align-items: center; padding: 0 8px 0 4px; color: var(--tf-muted); font-size: var(--fs-sm); font-style: normal; font-weight: 600; }
 
 /* ── Строка заголовка: название, дата и клиент, этапы; справа сохранение и экспорт ── */
@@ -43,7 +44,6 @@
 .rs-step .rs-menu .rs-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; height: auto; margin: 0; padding: 8px 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; text-align: left; white-space: normal; cursor: pointer; }
 .rs-step .rs-menu .rs-menu-item:hover:not(:disabled) { background: var(--tf-chip); }
 .rs-step .rs-menu .rs-menu-item:disabled { color: var(--tf-muted); opacity: .55; }
-.rs-menu-check input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--tf-green); }
 
 /* ── Таблица и панель ── */
 /* --rs-avail — высота от верха блока до низа окна за вычетом подписи под ним (--rs-* ставит ResultStep). */
@@ -121,8 +121,8 @@
 .goods-page .rs-table .rs-price { display: inline-block; width: 80px; min-width: 44px; field-sizing: content; height: 30px; margin: 0; padding: 0 6px; border: 1px solid transparent; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-size: var(--fs-md); text-align: right; font-variant-numeric: tabular-nums; font-family: var(--tf-num); cursor: text; }
 /* Поле по ширине числа — точка «оценка ИИ» стоит вплотную к цене. */
 @supports (field-sizing: content) { .goods-page .rs-table .rs-price { width: auto; } }
-.goods-page .rs-table tr:hover .rs-price:not(:disabled), .goods-page .rs-table .rs-price:focus { border-color: var(--tf-border); background: var(--tf-card); }
-.goods-page .rs-table .rs-price:focus { outline: 2px solid var(--tf-focus-ring); border-color: var(--tf-green); }
+.goods-page .rs-table tr:hover .rs-price:not(:disabled, :focus) { border-color: var(--tf-border); background: var(--tf-card); }
+.goods-page .rs-table .rs-price:focus { border-color: transparent; background: var(--tf-card); outline: 2px solid var(--tf-green); outline-offset: -2px; }
 .goods-page .rs-table .rs-price.edited { font-weight: 600; }
 .goods-page .rs-table .rs-price:disabled { color: var(--tf-muted); }
 
@@ -149,9 +149,9 @@
 .rp-chips span { padding: 4px 8px; border-radius: var(--tf-radius); background: var(--tf-chip); color: var(--tf-text); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .rp-dump { display: flex; align-items: center; gap: 8px; color: var(--tf-text-2); font-size: var(--fs-md); }
 .rp-price-field { position: relative; display: flex; align-items: center; margin: 0; }
-.rp-price-field input { height: 38px; margin: 0; padding: 0 52px 0 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); color: var(--tf-text); font-size: var(--fs-base); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
+/* Поле — общее (base.css, 36px); справа место под «USD». */
+.rp-price-field input { margin: 0; padding-right: 52px; }
 .rp-price-field input.edited { font-weight: 600; }
-.rp-price-field input:focus { outline: 2px solid var(--tf-focus-ring); border-color: var(--tf-green); }
 .rp-price-field i { position: absolute; right: 14px; color: var(--tf-muted); font-size: var(--fs-md); font-style: normal; pointer-events: none; }
 .rp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
 .rp-grid dt { color: var(--tf-muted); font-size: var(--fs-sm); }
@@ -175,17 +175,14 @@
 .rs-state.todo { background: var(--tf-warn-bg); color: var(--tf-ai); }
 .rs-reason.error { color: var(--tf-error); }
 .rs-reason.todo, .rs-reason.warn { color: var(--tf-warn-text); }
-.goods-page .rs-table .rs-price::placeholder { color: var(--tf-muted); }
 .rp-field-error, .rp-field-todo { margin: 0; font-size: var(--fs-md); font-weight: 500; }
 .rp-field-error { color: var(--tf-error); }
 .rp-field-todo { color: var(--tf-warn-text); }
-.rp-price.todo input { border-color: var(--tf-ai); background: var(--tf-warn-bg); }
 /* Итог строки и «Учитывать в расчёте» прилипают к низу панели — не обрезаются при прокрутке. */
 .rp > .rp-foot { position: sticky; bottom: 0; display: grid; gap: 12px; border-top: 1px solid var(--tf-border); background: var(--tf-card); }
 .rp-foot .rp-total { display: flex; justify-content: space-between; gap: 12px; margin: 0; font-size: var(--fs-base); font-weight: 600; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .rp-foot .rp-total dd { margin: 0; white-space: nowrap; }
 .rp-include { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; cursor: pointer; }
-.rp-include input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--tf-green); }
 
 /* «Все колонки»: №, значок и «Товар» закреплены слева при горизонтальной прокрутке; «Товар» — не уже 240px. */
 .goods-page .rs-table-wrap.wide .rs-table .rs-num { position: sticky; left: 0; z-index: 2; }

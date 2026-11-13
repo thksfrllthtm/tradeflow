@@ -123,23 +123,46 @@ h1, h2, h3, h4, h5, h6, p { margin-top: 0; }
 time, input:is([type="number"], [type="date"], [type="time"], [type="datetime-local"], [inputmode="decimal"], [inputmode="numeric"]) { font-family: var(--tf-num); }
 
 /* ── Элементы форм ──
-   Состояния disabled / focus / open — с префиксом body (специфичность 0,1,2): они перебивают правила страниц
-   вида «.x input { border… }» (0,1,1), которые подключаются позже. Правила страниц для состояния
-   («.x input:focus», 0,2,1) по-прежнему сильнее. Hover кнопок без префикса: его страницы перекрашивают сами. */
+   button:disabled и select:disabled — с префиксом body (0,1,2): они перебивают правила страниц вида
+   «.x button { cursor… }» и ячейки-селекты «select.nct-cell { background… }» (0,1,1), подключённые позже
+   (кнопки копирования, пункты меню, ячейки НКТ). Остальные состояния полей префикса не требуют: поля страниц
+   своих рамок и фонов больше не задают (шаг 4). Hover кнопок без префикса: его страницы перекрашивают сами. */
 button:hover:not(:disabled) { background: var(--tf-green-hover); }
 body button:disabled { opacity: var(--tf-disabled-opacity); cursor: not-allowed; }
+/* Поле — 36px: рамка 1 + 7 + строка 20 + 7 + 1. Малое .sm — 28px, только в строках таблиц и инлайн-правке.
+   Ячейки-поля таблиц (без рамки, по высоте строки) задают свой вид на месте. */
 input, textarea, select {
   display: block;
   width: 100%;
-  margin-top: 4px;
+  margin-top: 6px;
   border: 1px solid var(--tf-border-strong);
   border-radius: var(--tf-radius);
   background: var(--tf-card);
-  padding: 6px 12px;
+  padding: 7px 12px;
   color: var(--tf-text);
+  font-size: var(--fs-md);
+  line-height: var(--lh-ui);
 }
-body :is(input, textarea, select):focus { outline: 2px solid var(--tf-focus-ring); border-color: var(--tf-green); }
-body input:disabled { background: var(--tf-chip); color: var(--tf-muted); }
+:is(input, textarea, select).sm { padding: 3px 8px; font-size: var(--fs-sm); }
+select.sm { padding-right: 32px; }
+/* Дата и время: встроенное поле Chrome выше строки 20px — высоту задаём явно. */
+input:is([type="date"], [type="time"], [type="datetime-local"]) { height: var(--h-md); }
+input:is([type="date"], [type="time"], [type="datetime-local"]).sm { height: var(--h-sm); }
+/* Наведение — специфичность как у input (0,0,1): своё правило страницы для рамки остаётся сильнее. */
+input:where(:hover:not(:disabled, :focus)), textarea:where(:hover:not(:disabled, :focus)), select:where(:hover:not(:disabled, :focus)) { border-color: var(--tf-muted); }
+::placeholder { color: var(--tf-faint); opacity: 1; }
+:is(input, textarea, select):focus { outline: 2px solid var(--tf-focus-ring); border-color: var(--tf-green); }
+:is(input, textarea):disabled { background: var(--tf-chip); color: var(--tf-muted); }
+/* Ошибка в поле — aria-invalid="true" (рамка красная и в фокусе); текст ошибки под полем — .field-error.
+   «Нужно заполнить» — .field-warn: жёлтая рамка и фон. */
+:is(input, textarea, select)[aria-invalid="true"] { border-color: var(--tf-error); }
+:is(input, textarea, select).field-warn { border-color: var(--tf-warn-border); background-color: var(--tf-warn-bg); }
+.field-error { display: block; margin: 4px 0 0; color: var(--tf-error); font-size: var(--fs-sm); font-weight: 400; line-height: var(--lh-text); }
+/* Обязательное поле: звёздочка после подписи. */
+.req { margin-left: 2px; color: var(--tf-error); font-weight: 600; }
+/* Чекбокс и радио — 16px везде. */
+input:is([type="checkbox"], [type="radio"]) { display: inline-block; flex: none; width: 16px; height: 16px; margin: 0; padding: 0; accent-color: var(--tf-green); vertical-align: middle; cursor: pointer; }
+input:is([type="checkbox"], [type="radio"]):disabled { cursor: not-allowed; }
 
 /* ── Выпадающие списки — единый вид на всём сайте ──
    Закрытое поле: своя стрелка вместо системной, рамка как у полей. В Chrome/Edge (appearance: base-select)
@@ -153,7 +176,6 @@ select {
   background-position: right 10px center;
   cursor: pointer;
 }
-select:hover:not(:disabled) { border-color: var(--tf-muted); }
 body select:disabled { background-color: var(--tf-chip); color: var(--tf-muted); cursor: not-allowed; }
 @supports (appearance: base-select) {
   select, ::picker(select) { appearance: base-select; }
@@ -162,7 +184,7 @@ body select:disabled { background-color: var(--tf-chip); color: var(--tf-muted);
   /* Стрелка — на подложке цвета поля: закрывает конец длинного текста. */
   select::picker-icon { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 30px; border-radius: 0 var(--tf-radius) var(--tf-radius) 0; background-color: inherit; background-image: var(--tf-chevron); background-repeat: no-repeat; background-position: center; transition: transform .15s; }
   select:open::picker-icon { transform: scaleY(-1); }
-  body select:open { border-color: var(--tf-green); outline: 2px solid var(--tf-focus-ring); }
+  select:open { border-color: var(--tf-green); outline: 2px solid var(--tf-focus-ring); }
   ::picker(select) {
     max-height: min(360px, 60vh);
     margin-top: 4px;
@@ -180,10 +202,11 @@ body select:disabled { background-color: var(--tf-chip); color: var(--tf-muted);
   option::checkmark { order: 1; margin-left: auto; color: var(--tf-green); }
   option:disabled { color: var(--tf-muted); cursor: default; }
 }
+/* Подпись поля: --fs-sm / 500, до поля 6px (margin-top у поля). */
 label {
   display: block;
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--tf-text-2);
 }
 

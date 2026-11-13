@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
-import { SearchIcon } from '@/shared/components/icons'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
 import { formatRuDate } from '@/shared/lib/dates'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -40,10 +40,7 @@ export function TranslatorPage({ user, onLogout }: { user: User; onLogout: () =>
         actions={<button type="button" className="dir-add" onClick={() => setUploadOpen(true)}>Загрузить документ</button>} />
       {error && <p className="dir-transfer-error" role="alert">{error}</p>}
       <div className="dir-toolbar">
-        <label className="dir-search">
-          <SearchIcon />
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Поиск по названию" aria-label="Поиск документов" />
-        </label>
+        <SearchField value={query} onChange={setQuery} placeholder="Поиск по названию" label="Поиск документов" />
       </div>
       <div className={loading ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
         <table className="sheet sheet-rownum dir-table tr-table">

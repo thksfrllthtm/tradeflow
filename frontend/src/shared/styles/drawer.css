@@ -37,24 +37,10 @@
 .drawer-field { display: grid; gap: 6px; min-width: 0; margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
 .drawer-field > span:first-child { display: flex; align-items: baseline; gap: 4px; }
 .drawer-field > span em { margin-left: auto; color: var(--tf-muted); font-size: var(--fs-xs); font-style: normal; font-weight: 400; }
-.drawer .req { color: var(--tf-error); }
-.drawer-field input, .drawer-field select, .drawer-field textarea {
-  width: 100%;
-  min-height: 36px;
-  margin: 0;
-  padding: 8px 12px;
-  border: 1px solid var(--tf-border-strong);
-  border-radius: var(--tf-radius);
-  background: var(--tf-card);
-  color: var(--tf-text);
-  font-size: var(--fs-md);
-  font-weight: 400;
-}
-.drawer-field textarea { min-height: 0; line-height: 1.4; resize: vertical; }
-.drawer-field :is(input, select, textarea):hover:not(:disabled):not(:focus) { border-color: var(--tf-muted); }
-.drawer-field input:focus, .drawer-field select:focus, .drawer-field textarea:focus { outline: 2px solid var(--tf-focus-ring); border-color: var(--tf-green); box-shadow: none; }
-.drawer-field :is(input, select, textarea):disabled { background: var(--tf-chip); color: var(--tf-text-2); opacity: 1; }
-.drawer-field input::placeholder, .drawer-field textarea::placeholder { color: var(--tf-faint); }
+
+/* Поля — общие (base.css: 36px, рамка, фокус, наведение, подсказка, отключено); здесь только раскладка. */
+.drawer-field :is(input, select, textarea) { margin: 0; }
+.drawer-field textarea { resize: vertical; }
 .drawer-hint { margin: 0; color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 400; line-height: 1.45; }
 
 /* Поле с единицей справа (%, USD…) */

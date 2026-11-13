@@ -107,16 +107,16 @@ export function ResultDetails({ group, resolution, types, onDraft, onDraftPrice,
             hints={new Map(resolution.typeCandidates.filter((candidate) => candidate.confidence > 0).map((candidate) => [candidate.productType, candidate.confidence]))} />
         </div>
         <label className="cer-field">Размер
-          <input value={draft.sizeValue} inputMode="decimal" placeholder="нет" onChange={(event) => onDraft({ sizeValue: event.target.value, sizeUnit: draft.sizeUnit || (event.target.value ? 'inch' : '') })} />
+          <input value={draft.sizeValue} inputMode="decimal" placeholder="нет" aria-invalid={!sizeValid || undefined} onChange={(event) => onDraft({ sizeValue: event.target.value, sizeUnit: draft.sizeUnit || (event.target.value ? 'inch' : '') })} />
         </label>
         <label className="cer-field">Ед.
-          <select value={draft.sizeValue ? draft.sizeUnit : ''} disabled={!draft.sizeValue} onChange={(event) => onDraft({ sizeUnit: event.target.value as SizeUnit })}>
+          <select value={draft.sizeValue ? draft.sizeUnit : ''} disabled={!draft.sizeValue} aria-invalid={!sizeValid || undefined} onChange={(event) => onDraft({ sizeUnit: event.target.value as SizeUnit })}>
             {!draft.sizeValue && <option value="">—</option>}
             {sizeUnits.map((unit) => <option key={unit.value} value={unit.value}>{unit.label}</option>)}
           </select>
         </label>
         <label className="cer-field">Цена
-          <input value={draft.price} inputMode="decimal" placeholder={loadingPrice ? 'подбираем…' : 'введите'} className={priceValid ? undefined : 'cer-need'}
+          <input value={draft.price} inputMode="decimal" placeholder={loadingPrice ? 'подбираем…' : 'введите'} className={priceValid ? undefined : 'field-warn'}
             onChange={(event) => { setPriceTouched(true); onDraft({ price: event.target.value }) }} />
         </label>
       </div>

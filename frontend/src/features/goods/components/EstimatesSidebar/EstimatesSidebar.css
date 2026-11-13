@@ -11,7 +11,7 @@
   border-right: 1px solid var(--tf-border);
   background: var(--tf-card);
 }
-.es-sidebar :is(button, a, input):focus-visible { outline: 2px solid var(--tf-green); outline-offset: 2px; }
+.es-sidebar :is(button, a):focus-visible { outline: 2px solid var(--tf-green); outline-offset: 2px; }
 
 /* Узкая полоса: «Сметы» и «+» */
 .es-sidebar.es-rail { position: relative; z-index: var(--z-dropdown); flex-basis: 60px; align-items: center; gap: 8px; padding: 12px 0; }

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { photosOf } from '@/shared/lib/itemPhotos'
 import { GoodsItemInput } from '@/shared/types/goods'
 import { MAX_ROW_PHOTOS } from '../../lib/rowPhotos'
-import { SearchIcon } from '@/shared/components/icons'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { IconButton } from '@/shared/components/Button/Button'
 import '@/shared/styles/list-page.css'
 import './RowPhotos.css'
@@ -117,7 +117,7 @@ export function RowPhotos({ items, itemId, startIndex, onClose, onRemove, onMake
               <b aria-hidden="true">⇄</b><span>Перенести в другую строку<small>если фото попало не к тому товару</small></span>
             </button>
             {moving && <div className="rp-targets">
-              <label className="dir-search"><SearchIcon /><input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Номер строки или название" aria-label="Найти строку" /></label>
+              <SearchField inputRef={searchRef} value={query} onChange={setQuery} placeholder="Номер строки или название" label="Найти строку" />
               <ul>
                 {targets.map(({ other, at }) => {
                   const count = photosOf(other).length

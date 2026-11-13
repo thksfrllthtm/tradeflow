@@ -62,7 +62,6 @@ p.dc-warn { margin: 0; font-size: var(--fs-xs); }
 .dc-file { justify-self: start; }
 .dc-problems { margin: 8px 0 0; padding-left: 20px; color: var(--tf-error); font-size: var(--fs-xs); }
 .drawer-field.dc-check { display: flex; align-items: center; gap: 8px; align-self: end; min-height: 38px; cursor: pointer; }
-.drawer-field.dc-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--tf-green); }
 
 /* ── Карточка решения (боковая панель) ── */
 .dc-drawer { width: min(600px, 100%); }
@@ -90,8 +89,9 @@ p.dc-warn { margin: 0; font-size: var(--fs-xs); }
    и сжимается по тексту (field-sizing), поэтому «копировать» и «$» стоят вплотную; без field-sizing —
    фиксированная ширина. */
 .dc-drawer .dc-inline-input { flex: 0 1 auto; min-width: 4ch; height: auto; min-height: 0; margin: -4px 0 -4px -8px; padding: 2px 6px; border: 1px solid transparent; border-radius: var(--tf-radius); background: transparent; color: inherit; font: inherit; letter-spacing: inherit; line-height: inherit; overflow-wrap: anywhere; field-sizing: content; resize: none; }
-.dc-drawer .dc-inline-input:hover { border-color: var(--tf-border); }
-.dc-drawer .dc-inline-input:focus { outline: 2px solid var(--tf-focus-ring); border-color: var(--tf-green); background: var(--tf-card); }
+.dc-drawer .dc-inline-input:hover { border-color: var(--tf-border-strong); }
+/* Фокус — общий (base.css: outline); рамку и фон возвращаем здесь: своё правило рамки выше сильнее базы. */
+.dc-drawer .dc-inline-input:focus { border-color: var(--tf-green); background: var(--tf-card); }
 .dc-drawer .dc-inline-input[aria-invalid="true"] { border-color: var(--tf-error); }
 .dc-drawer input.dc-code-inline { font-family: var(--tf-mono); font-variant-numeric: tabular-nums; }
 .dc-drawer input.dc-price-input { font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
@@ -119,11 +119,10 @@ p.dc-warn { margin: 0; font-size: var(--fs-xs); }
 .dc-field-head small { margin-left: 6px; color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 400; }
 .dc-value { margin: 0; color: var(--tf-text); font-size: var(--fs-md); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dc-value.dc-none { color: var(--tf-muted); }
-.dc-field :is(input, textarea) { box-sizing: border-box; width: 100%; min-height: 36px; margin: 0; padding: 8px 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); line-height: 1.4; }
+/* Поле — общее (base.css); отступ от подписи — gap сетки. */
+.dc-field :is(input, textarea) { margin: 0; }
 .dc-field textarea { resize: vertical; }
-.dc-field :is(input, textarea):focus { outline: 2px solid var(--tf-focus-ring); border-color: var(--tf-green); }
 .dc-value.dc-note { color: var(--tf-text-2); font-size: var(--fs-sm); }
-.dc-field-error { color: var(--tf-error); font-size: var(--fs-xs); }
 
 /* Справка по коду из номенклатуры — серой плашкой: где код в дереве, пошлина, НДС, ссылка. */
 .dc-nomen { display: grid; gap: 4px; margin: 0; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-sm); line-height: 1.45; }

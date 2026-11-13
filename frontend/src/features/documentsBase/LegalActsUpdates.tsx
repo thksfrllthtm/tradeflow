@@ -128,7 +128,7 @@ function SuggestionRow({ group, onDone, onError }: { group: SuggestionGroup; onD
   return <tr className="dbase-static">
     <td className="c-code" title={group.quote}><code>{spaced(group.codePrefix)}</code></td>
     <td><div className="dbase-suggest">
-      <input list={`codes-${group.codePrefix}`} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} aria-label="Новый код" size={12} />
+      <input className="sm" list={`codes-${group.codePrefix}`} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} aria-label="Новый код" size={12} />
       <datalist id={`codes-${group.codePrefix}`}>{candidates.map((item) => <option key={item} value={item}>{spaced(item)}</option>)}</datalist>
       <Button size="sm" disabled={busy !== null || code.length < 2} loading={busy === 'apply'} onClick={() => void apply(false)}>Применить</Button>
       {candidates.length > 0 && <Button variant="secondary" size="sm" disabled={busy !== null} loading={busy === 'reject'} onClick={() => void apply(true)}>Отклонить</Button>}

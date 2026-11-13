@@ -3,7 +3,7 @@ import { Link } from '@/shared/router/Link'
 import { GoodsEstimateSummary } from '@/shared/types/goods'
 import { estimateSubtitle } from '@/shared/lib/estimateTitle'
 import { formatRuDate } from '@/shared/lib/dates'
-import { SearchIcon } from '@/shared/components/icons'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 import '@/shared/styles/list-page.css'
 import './EstimatesSidebar.css'
 
@@ -49,10 +49,7 @@ export function EstimatesSidebar({ title, estimates, selectedId, docked, loading
         <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M7 2.5v9M2.5 7h9" /></svg>
         Новая смета
       </button>
-      {estimates.length > 5 && <label className="dir-search">
-        <SearchIcon />
-        <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Название, клиент, дата" aria-label="Поиск сметы" autoFocus={!docked} />
-      </label>}
+      {estimates.length > 5 && <SearchField value={query} onChange={setQuery} placeholder="Название, клиент, дата" label="Поиск сметы" autoFocus={!docked} />}
     </div>
     {loading ? <p className="dir-empty es-note">Загрузка…</p>
       : estimates.length === 0 ? <p className="dir-empty es-note">Смет пока нет. Создайте первую.</p>

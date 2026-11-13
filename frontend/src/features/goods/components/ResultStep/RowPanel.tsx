@@ -105,7 +105,7 @@ export function RowPanel({ item, source, index, problems, antiDumpingInfo, posit
 
     <section className="rp-block">
       <div className="rp-block-head"><h3>Цена за шт.</h3>{aiNote && <span className="badge warn">оценка ИИ</span>}</div>
-      <div className={priceProblem ? 'rp-price todo' : 'rp-price'}>{priceField}</div>
+      {priceField}
       {priceProblem && <p className="rp-field-todo">Укажите цену</p>}
       {aiNote && <p className="rp-muted">{aiNote}</p>}
       {edited && <p className="rp-muted">В Excel: {formatMoney(source?.sourcePricePerPair, 'USD')}</p>}

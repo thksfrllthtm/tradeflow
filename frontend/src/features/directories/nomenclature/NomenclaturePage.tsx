@@ -7,7 +7,7 @@ import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatDisplayNumber } from '@/shared/lib/formatDisplayNumber'
 import { User } from '@/shared/types/user'
 import { formatRuDate } from '@/shared/lib/dates'
-import { SearchIcon } from '@/shared/components/icons'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { KzImport } from '../kzList/kzListApi'
 import { useRiskIndicatorsPanel } from '../riskIndicators/RiskIndicatorsPanel'
 import { nomenclatureApi } from './nomenclatureApi'
@@ -82,10 +82,7 @@ export function NomenclaturePage({ user, onLogout }: { user: User; onLogout: () 
       {/* Как «База решений» и этапы сметы: карточка до низа окна, в ней поиск, таблица и «Показать ещё». */}
       <section className="nom-card" aria-label="Коды ТН ВЭД">
       <div className="nom-filterbar">
-        <label className="dir-search">
-          <SearchIcon />
-          <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Начало кода (4015 19) или слова из наименования (перчатки резиновые)" aria-label="Поиск по номенклатуре" autoFocus />
-        </label>
+        <SearchField value={query} onChange={setQuery} placeholder="Начало кода (4015 19) или слова из наименования (перчатки резиновые)" label="Поиск по номенклатуре" autoFocus />
         {!loading && source && <span className="nom-found">{search ? `Найдено: ${formatDisplayNumber(total)}` : `Всего: ${formatDisplayNumber(total)}`}</span>}
       </div>
 

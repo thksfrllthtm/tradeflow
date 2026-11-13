@@ -31,12 +31,12 @@ export function ProductForm({ product, onCancel, onSaved }: Props) {
   return <form className="cer-card cer-form" onSubmit={(event) => void submit(event)}>
     <h3>{product ? `Марка ${product.mark}` : 'Новая марка'}</h3>
     <div className="cer-form-grid">
-      <label className="cer-field wide">Наименование *
+      <label className="cer-field wide"><span>Наименование<span className="req">*</span></span>
         <input value={form.name} onChange={(event) => set({ name: event.target.value })} required maxLength={500} autoFocus={!product}
           placeholder="Керамическая фруктовница 7 дюймов для взрослых/ 成年人陶瓷盘7高脚水果盘" />
       </label>
-      <label className="cer-field">Марка *<input value={form.mark} onChange={(event) => set({ mark: event.target.value })} required maxLength={128} /></label>
-      <label className="cer-field">Цена *<input value={form.price} inputMode="decimal" onChange={(event) => set({ price: event.target.value })} required /></label>
+      <label className="cer-field"><span>Марка<span className="req">*</span></span><input value={form.mark} onChange={(event) => set({ mark: event.target.value })} required maxLength={128} /></label>
+      <label className="cer-field"><span>Цена<span className="req">*</span></span><input value={form.price} inputMode="decimal" onChange={(event) => set({ price: event.target.value })} required /></label>
     </div>
     {product && <p className="cer-display-name">Распознано из наименования: <strong>{product.productType}</strong>{product.sizeValue ? `, размер ${product.sizeValue}${product.sizeUnit === 'inch' ? '"' : ` ${product.sizeUnit}`}` : ', без размера'}</p>}
     {error && <p className="error" role="alert">{error}</p>}

@@ -139,13 +139,13 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
                   <td className="c-name">
                     {edit
                       ? <form id={`emp-edit-${employee.id}`} className="emp-edit" onSubmit={(event) => void saveDetails(event, employee)}>
-                        <input value={edit.name} onChange={(event) => setEditing({ ...edit, name: event.target.value })} required maxLength={120} autoFocus placeholder="Имя" aria-label="Имя" />
-                        <input type="email" value={edit.email} onChange={(event) => setEditing({ ...edit, email: event.target.value })} required placeholder="Email" aria-label="Email" autoComplete="off" />
+                        <input className="sm" value={edit.name} onChange={(event) => setEditing({ ...edit, name: event.target.value })} required maxLength={120} autoFocus placeholder="Имя" aria-label="Имя" />
+                        <input className="sm" type="email" value={edit.email} onChange={(event) => setEditing({ ...edit, email: event.target.value })} required placeholder="Email" aria-label="Email" autoComplete="off" />
                       </form>
                       : <><strong>{employee.name || '—'}{self && <span className="emp-self"> (вы)</span>}</strong><small>{employee.email}</small></>}
                   </td>
                   <td>
-                    <select className="emp-role" value={employee.role} disabled={self} title={self ? 'Свою роль администратор изменить не может' : undefined} aria-label={`Роль ${employee.email}`}
+                    <select className="emp-role sm" value={employee.role} disabled={self} title={self ? 'Свою роль администратор изменить не может' : undefined} aria-label={`Роль ${employee.email}`}
                       onChange={(event) => void update(employee, { role: event.target.value as Role }, `${employee.name || employee.email}: роль «${roleLabels[event.target.value as Role]}».`)}>
                       {roles.map((role) => <option key={role} value={role}>{roleLabels[role]}</option>)}
                     </select>
@@ -164,7 +164,7 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
                       </div>
                       : passwordFor === employee.id
                       ? <form className="emp-password" onSubmit={(event) => void savePassword(event, employee)}>
-                        <input value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={8} required autoFocus autoComplete="new-password" placeholder="новый пароль" aria-label="Новый пароль" />
+                        <input className="sm" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={8} required autoFocus autoComplete="new-password" placeholder="новый пароль" aria-label="Новый пароль" />
                         <button type="submit" className="sm">Сохранить</button>
                         <button type="button" className="secondary sm" onClick={() => { setPasswordFor(null); setNewPassword('') }}>Отмена</button>
                       </form>

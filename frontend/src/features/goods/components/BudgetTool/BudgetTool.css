@@ -4,9 +4,8 @@
 .budget-field { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 500; white-space: nowrap; }
 .budget-field b { color: var(--tf-text); font-weight: 600; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .budget-input { position: relative; display: inline-flex; }
-.budget-input input { box-sizing: border-box; width: 92px; height: 30px; margin: 0; padding: 0 40px 0 8px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-.budget-input input::placeholder { color: var(--tf-muted); font-weight: 400; }
-.budget-input input:focus { outline: 2px solid var(--tf-focus-ring); outline-offset: 0; border-color: var(--tf-green); }
+/* Поле — общее (base.css, 36px); здесь ширина и место под «USD» справа. */
+.budget-input input { width: 96px; margin: 0; padding-right: 40px; text-align: right; }
 .budget-input i { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); color: var(--tf-muted); font-size: var(--fs-sm); font-style: normal; font-weight: 500; pointer-events: none; }
 .budget-rest { color: var(--tf-warn-text); font-size: var(--fs-md); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .budget-rest.over { color: var(--tf-error); }
@@ -27,8 +26,7 @@
 .budget-settings-row .budget-gap-seg { width: 96px; }
 .dir-seg.budget-gap-seg { display: grid; grid-template-columns: 1fr 1fr; }
 .budget-gap-range { display: flex; align-items: center; gap: 6px; color: var(--tf-text-2); font-size: var(--fs-md); }
-.budget-gap-range input { box-sizing: border-box; width: 64px; height: 30px; margin: 0; padding: 0 8px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); font-size: var(--fs-md); text-align: right; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-.budget-gap-range input:focus { outline: none; border-color: var(--tf-green); box-shadow: 0 0 0 3px var(--tf-focus-ring); }
+.budget-gap-range input { width: 64px; margin: 0; text-align: right; }
 .budget-gap-example { margin: 0; padding: 6px 8px; border-radius: var(--tf-radius); background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .budget-gap-example.invalid { background: var(--tf-error-bg); color: var(--tf-error); }
 .budget-gap-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

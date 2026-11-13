@@ -36,11 +36,7 @@
 
 /* Фильтры: поиск (.dir-search) и сегменты/вкладки (.dir-seg) */
 .dir-toolbar { display: flex; align-items: center; gap: 8px; }
-.dir-search { position: relative; flex: 1 1 auto; min-width: 0; margin: 0; color: var(--tf-muted); }
-.dir-search svg { position: absolute; top: 50%; left: 10px; transform: translateY(-50%); pointer-events: none; }
-.dir-search input { width: 100%; height: 32px; margin: 0; padding: 0 12px 0 32px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); }
-.dir-search input::placeholder { color: var(--tf-muted); }
-.dir-search input:focus { outline: 2px solid var(--tf-focus-ring); border-color: var(--tf-green); box-shadow: none; }
+/* Поиск (.dir-search) — shared/components/SearchField/SearchField.css. */
 .dir-seg { display: flex; flex: 0 0 auto; gap: 2px; padding: 2px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-chip); }
 .dir-seg button { height: 30px; padding: 0 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 500; white-space: nowrap; }
 .dir-seg button:hover:not(:disabled) { background: rgba(255, 255, 255, .6); color: var(--tf-text); }
@@ -49,7 +45,6 @@
 .dir-seg .dir-count { background: var(--tf-card); color: var(--tf-muted); }
 .dir-seg .active .dir-count { background: var(--tf-chip); color: var(--tf-text-2); }
 .dir-archive { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 500; white-space: nowrap; cursor: pointer; }
-.dir-archive input { width: 16px; height: 16px; margin: 0; accent-color: var(--tf-green); }
 
 /* Таблица — карточка этапов: рамка, скругление 12px; шапка закреплена, прокручивается только список */
 .dir-table-wrap { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); transition: opacity .15s; }

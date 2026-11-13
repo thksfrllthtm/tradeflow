@@ -1,4 +1,4 @@
-import { SearchIcon } from '@/shared/components/icons'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 
 const statuses = [
   { value: 'all', label: 'Все' },
@@ -12,10 +12,7 @@ type Props = { query: string; placeholder: string; status: string; showArchived:
 // показ архива и справа — сколько записей.
 export function DirectoryToolbar({ query, placeholder, status, showArchived, count, onQuery, onStatus, onShowArchived }: Props) {
   return <div className="dir-filterbar">
-    <label className="dir-search">
-      <SearchIcon />
-      <input type="search" value={query} onChange={(event) => onQuery(event.target.value)} placeholder={placeholder} aria-label="Поиск" autoFocus />
-    </label>
+    <SearchField value={query} onChange={onQuery} placeholder={placeholder} label="Поиск" autoFocus />
     <div className="dir-seg" role="radiogroup" aria-label="Статус проверки">
       {statuses.map((option) => <button type="button" role="radio" aria-checked={status === option.value} key={option.value} className={status === option.value ? 'active' : undefined} onClick={() => onStatus(option.value)}>{option.label}</button>)}
     </div>

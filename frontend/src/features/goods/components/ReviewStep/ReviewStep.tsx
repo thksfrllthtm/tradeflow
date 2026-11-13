@@ -17,7 +17,7 @@ import { itemNames } from '../../lib/resultValues'
 import { ReviewSheet, RowAction, SheetApi, SheetRowView } from '../ReviewSheet/ReviewSheet'
 import { applySheetChanges, SheetChange } from '../ReviewSheet/sheetModel'
 import { ParamChips } from './ParamChips'
-import { SearchIcon } from '@/shared/components/icons'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Button } from '@/shared/components/Button/Button'
 import '../../goods.css'
 import '@/shared/styles/list-page.css'
@@ -376,10 +376,7 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
           </span>}
           {agentBatch ? <span className="rv-panel-note">Запуск подбора: {agentBatch.done} из {agentBatch.total}</span>
             : agentPending > 0 && <button type="button" className="secondary sm rv-ai-batch" onClick={startAgentBatch} disabled={loading} title={`Подобрать коды для включённых строк без кода, где подбор ещё не запускали${agentStarted > 0 ? ` (ещё ${agentStarted} уже в подборе)` : ''}; результат — в чате строки`}>Подобрать коды ИИ ({agentPending})</button>}
-          <label className="dir-search rv-search">
-            <SearchIcon />
-            <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Товар или код" aria-label="Найти товар или код" />
-          </label>
+          <SearchField className="rv-search" value={query} onChange={setQuery} placeholder="Товар или код" label="Найти товар или код" />
           {menu}
         </span>
       </div>}

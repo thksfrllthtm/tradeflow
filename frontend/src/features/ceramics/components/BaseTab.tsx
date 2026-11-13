@@ -9,7 +9,7 @@ import { formatSize } from '../lib/sizes'
 import { ProductForm } from './ProductForm'
 import { BaseImport } from './BaseImport'
 import { TypeCombo } from './TypeCombo'
-import { SearchIcon } from '@/shared/components/icons'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 
 const PAGE = 100
 
@@ -87,10 +87,7 @@ export function BaseTab({ user, types, onBaseChanged }: Props) {
 
     <section className="cer-sheet-card" aria-label="База марок">
       <div className="cer-filterbar">
-        <label className="dir-search cer-search">
-          <SearchIcon />
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Марка или наименование" aria-label="Поиск по базе" />
-        </label>
+        <SearchField className="cer-search" value={query} onChange={setQuery} placeholder="Марка или наименование" label="Поиск по базе" />
         <div className="cer-type-filter">
           <TypeCombo label="Тип товара" value={type} onChange={setType} emptyLabel="Все типы" placeholder="Тип товара"
             names={types.map((item) => item.name)} counts={new Map(types.map((item) => [item.name, item.productCount]))} />

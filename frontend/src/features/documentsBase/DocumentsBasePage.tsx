@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
-import { SearchIcon } from '@/shared/components/icons'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { User } from '@/shared/types/user'
 import { formatCode, nameParts } from '@/shared/tnved/codes'
@@ -82,11 +82,8 @@ export function DocumentsBasePage({ user, onLogout }: { user: User; onLogout: ()
             <button type="button" role="tab" className={tab === 'updates' ? 'active' : undefined} aria-selected={tab === 'updates'} onClick={() => setTab('updates')}>Изменения актов</button>
           </div>
           {loading && <span className="alog-loading" role="status">Загрузка…</span>}
-          {tab !== 'compare' && tab !== 'updates' && <label className="dir-search dbase-search">
-            <SearchIcon />
-            <input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
-              placeholder={tab === 'codes' ? 'Код (начало) или товар' : tab === 'local' ? 'Код ТН ВЭД или название акта' : 'Название акта или адрес'} aria-label="Поиск" />
-          </label>}
+          {tab !== 'compare' && tab !== 'updates' && <SearchField className="dbase-search" value={query} onChange={setQuery}
+            placeholder={tab === 'codes' ? 'Код (начало) или товар' : tab === 'local' ? 'Код ТН ВЭД или название акта' : 'Название акта или адрес'} label="Поиск" />}
         </div>
         <div className={loading ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
           {tab === 'codes' ? <CodesTable items={items} onOpen={setOpenCode} />

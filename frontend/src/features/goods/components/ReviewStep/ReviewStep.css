@@ -14,7 +14,8 @@
   color: var(--tf-text);
   font-family: var(--tf-font);
 }
-.rv-step :is(button, input, select, summary):focus-visible { outline: 2px solid var(--tf-green); outline-offset: 2px; }
+/* Фокус полей — общий (base.css). */
+.rv-step :is(button, summary):focus-visible { outline: 2px solid var(--tf-green); outline-offset: 2px; }
 /* «⋯» — <summary> с видом .icon-button: без маркера списка, скругление как у кнопок. */
 .rv-more > summary { list-style: none; border-radius: var(--tf-radius); cursor: pointer; }
 .rv-more > summary::-webkit-details-marker { display: none; }
@@ -67,9 +68,9 @@
 .rv-param-note b { color: var(--tf-text); font-weight: 500; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .rv-param-op { padding: 0 2px; color: var(--tf-muted); font-size: var(--fs-sm); }
 .rv-param-static { padding-right: 8px; font-size: var(--fs-md); font-weight: 400; }
-.rv-param input, .rv-param select { box-sizing: border-box; width: 120px; height: 30px; margin: 0; padding: 0 8px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; font-variant-numeric: tabular-nums; font-family: var(--tf-num); text-align: right; text-align-last: right; cursor: text; }
+/* Поле — общее (base.css, 36px); здесь ширина и выравнивание вправо. */
+.rv-param input, .rv-param select { width: 120px; margin: 0; font-family: var(--tf-num); text-align: right; text-align-last: right; }
 .rv-param select, .rv-param input[type="date"] { cursor: pointer; }
-.rv-param input:hover, .rv-param select:hover { border-color: var(--tf-muted); }
 .rv-param input[type="date"] { width: 132px; }
 .rv-combo { position: relative; }
 .rv-param .rv-combo input { width: 160px; }
@@ -80,8 +81,6 @@
 .rv-combo-list [role="option"][aria-selected="true"] { color: var(--tf-green); font-weight: 600; }
 .rv-combo-list small { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: .03em; }
 .rv-param .rv-unit-field.narrow input { width: 52px; }
-.rv-param input::placeholder { color: var(--tf-muted); font-weight: 400; }
-.rv-param input:focus, .rv-param select:focus { outline: 2px solid var(--tf-focus-ring); outline-offset: 0; border-color: var(--tf-green); background: var(--tf-card); }
 .rv-unit-field { position: relative; display: flex; align-items: center; }
 .rv-unit-field i { position: absolute; right: 8px; color: var(--tf-muted); font-size: var(--fs-sm); font-style: normal; pointer-events: none; }
 /* «Сегодня», «НБРК» — тихие ссылки рядом с полем. */
@@ -122,7 +121,6 @@
 .rv-step .rv-menu .rv-menu-item:hover:not(:disabled) { background: var(--tf-chip); }
 .rv-step .rv-menu .rv-menu-item.danger { color: var(--tf-error); }
 .rv-step .rv-menu .rv-menu-item:disabled { opacity: .5; }
-.rv-menu-check input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--tf-green); }
 .rv-menu .dir-seg { display: grid; grid-template-columns: 1fr 1fr; margin: 0 4px 2px; }
 
 /* Удалённая строка: вернуть на место. */
@@ -148,7 +146,6 @@
    внимания 0») и метку прошлого расчёта. Панель фильтров — в одну строку. Проблемы-фильтры остаются. */
 .goods-estimates-app:has(.ag-panel) .rv-all-ok,
 .goods-estimates-app:has(.ag-panel) .rv-check-source { display: none; }
-.rv-param select { padding-right: 32px; }
 
 /* ── Этап «Проверка строк»: всё управление — в два ряда ── */
 /* Ряд расчёта: параметры одной строкой (обрезаются с «…», полный список — в подсказке) и справа статус

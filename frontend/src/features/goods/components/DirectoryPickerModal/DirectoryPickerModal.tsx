@@ -2,7 +2,7 @@ import { KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { ProductDirectoryEntry } from '@/features/directories/products/types'
 import { GoodsItemInput } from '@/shared/types/goods'
 import { photosOf } from '@/shared/lib/itemPhotos'
-import { SearchIcon } from '@/shared/components/icons'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Modal } from '@/shared/components/Modal/Modal'
 import '@/shared/styles/list-page.css'
 import '@/shared/styles/verification-status.css'
@@ -102,11 +102,9 @@ export function DirectoryPickerModal({ items, targetIds, mode, query, entries, c
       <div className="dir-seg dp-tabs" role="tablist">
         {modes.map((option) => <button type="button" role="tab" aria-selected={mode === option.value} key={option.value} className={mode === option.value ? 'active' : ''} onClick={() => onModeChange(option.value)}>{option.label}</button>)}
       </div>
-      <label className="dir-search dp-search">
-        <SearchIcon />
-        <input ref={searchRef} autoFocus value={query} onChange={(event) => onQueryChange(event.target.value)} onKeyDown={onSearchKeyDown} placeholder={modeInfo.placeholder} aria-label="Поиск" aria-controls="dp-list" />
+      <SearchField className="dp-search" inputRef={searchRef} autoFocus value={query} onChange={onQueryChange} onKeyDown={onSearchKeyDown} placeholder={modeInfo.placeholder} label="Поиск" aria-controls="dp-list">
         {loading && <span className="spinner dp-spinner" aria-label="Ищем" />}
-      </label>
+      </SearchField>
       <p className="dp-hint">{modeInfo.hint}</p>
     </div>
 

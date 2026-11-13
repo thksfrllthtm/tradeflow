@@ -7,8 +7,8 @@
 
 .dump-menu { position: fixed; z-index: var(--z-overlay); display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; box-sizing: border-box; max-height: min(460px, 70vh); white-space: normal; padding: 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); text-align: left; }
 .dump-menu-text { margin: 0; color: var(--tf-muted); font-size: var(--fs-xs); line-height: 1.4; }
-.dump-menu-search { box-sizing: border-box; width: 100%; height: 30px; margin: 0; padding: 0 12px; border: 1px solid var(--tf-border-strong); border-radius: var(--tf-radius); font-size: var(--fs-xs); }
-.dump-menu-search:focus { outline: none; border-color: var(--tf-green); box-shadow: 0 0 0 3px var(--tf-focus-ring); }
+/* Поле — общее (base.css, 36px). */
+.dump-menu-search { margin: 0; }
 .dump-menu-list { min-width: 0; min-height: 0; overflow-y: auto; }
 .dump-menu-list section + section { margin-top: 8px; }
 .dump-menu-list h4 { margin: 0 0 4px; padding: 0 6px; color: var(--tf-muted); font-size: var(--fs-sm); font-weight: 600; }

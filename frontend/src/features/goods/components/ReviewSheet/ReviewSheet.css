@@ -47,8 +47,8 @@
 .xs-dot.warn { background: var(--tf-ai); }
 .xs-dot.changed { background: var(--tf-info); }
 /* Флажок выбора — поверх левого края ячейки номера (номер и точка не сдвигаются). */
-.xs-host td input.xs-pick { position: absolute; top: 50%; left: 10px; width: 14px; height: 14px; margin: 0; transform: translateY(-50%); accent-color: var(--tf-green); cursor: pointer; opacity: 0; }
-.xs-host input.xs-pick-all { display: block; width: 14px; height: 14px; margin: 0; accent-color: var(--tf-green); cursor: pointer; }
+.xs-host td input.xs-pick { position: absolute; top: 50%; left: 10px; width: 16px; height: 16px; margin: 0; transform: translateY(-50%); opacity: 0; }
+.xs-host input.xs-pick-all { display: block; width: 16px; height: 16px; margin: 0; }
 .xs-host tr:hover input.xs-pick, .xs-host td.xs-picked input.xs-pick, .xs-host input.xs-pick:focus-visible { opacity: 1; }
 /* Флажок занимает место номера только у выбранных и под мышью. */
 .xs-host tr:hover td.xs-index .xs-dot, .xs-host td.xs-picked .xs-dot { visibility: hidden; }
@@ -68,7 +68,8 @@
 .xs-host td.xs-need { background-color: var(--tf-warn-bg); }
 .xs-host td.xs-own { color: var(--tf-text); font-weight: 600; }
 .xs-host td.xs-muted { color: var(--tf-muted); }
-.xs-host input[type="checkbox"] { display: inline-block; width: 16px; height: 16px; margin: 0; accent-color: var(--tf-green); vertical-align: middle; cursor: pointer; }
+/* Флажок — 16px, как общий (base.css); селектор сильнее правила Jspreadsheet (width: 12px). */
+.xs-host .jss_worksheet > tbody > tr > td > input[type="checkbox"] { display: inline-block; width: 16px; height: 16px; margin: 0; }
 /* Исключённая строка — бледная, в итоги не входит. */
 .xs-host tr.xs-excluded > td:not(:first-child) { opacity: .45; }
 .xs-host tr.xs-excluded > td[data-x="10"] { opacity: 1; }

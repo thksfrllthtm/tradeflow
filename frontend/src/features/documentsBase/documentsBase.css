@@ -64,7 +64,7 @@
 .drawer-body > .dbase-block:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .dbase-versions { display: flex; align-items: center; gap: 10px; margin: 0 0 16px; font-weight: 400; }
 .dbase-versions > span { color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
-.dbase-versions select { width: auto; min-width: 260px; height: 32px; margin: 0; padding-top: 0; padding-bottom: 0; font-family: var(--tf-num); font-size: var(--fs-md); }
+.dbase-versions select { width: auto; min-width: 260px; margin: 0; font-family: var(--tf-num); }
 .dbase-product { display: grid; gap: 2px; margin: 0 0 12px; color: var(--tf-text); font-size: var(--fs-md); line-height: 1.45; }
 .dbase-product small { color: var(--tf-muted); font-size: var(--fs-xs); }
 .dbase-goods { max-width: 90ch; margin-bottom: 16px; }
@@ -150,7 +150,7 @@
 .dbase-alert-main small { color: var(--tf-muted); font-size: var(--fs-sm); }
 
 .dbase-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.dbase-suggest input { width: 16ch; height: 28px; margin: 0; padding: 4px 8px; font-family: var(--tf-num); font-size: var(--fs-md); }
+.dbase-suggest input { width: 16ch; margin: 0; font-family: var(--tf-num); }
 
 .dbase-line-added { margin: 2px 0; color: var(--tf-ok); font-size: var(--fs-sm); }
 .dbase-line-removed { margin: 2px 0; color: var(--tf-error); font-size: var(--fs-sm); }

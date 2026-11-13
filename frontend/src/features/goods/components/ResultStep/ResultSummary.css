@@ -58,10 +58,10 @@
 .rs-itp-head { display: flex; align-items: center; justify-content: space-between; }
 .rs-itp-note { margin: 0; color: var(--tf-muted); font-size: var(--fs-sm); }
 .rs-its-grid { display: grid; grid-template-columns: 112px auto 112px auto 104px auto auto; justify-content: start; align-items: end; gap: 8px 8px; }
-.rs-its-grid > label { display: flex; flex-direction: column; gap: 4px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; }
+/* Подписи и поля — общие (base.css): подпись --fs-sm/500, поле 36px с отступом 6px. */
+.rs-its-grid > label { white-space: nowrap; }
 .rs-its-grid > .rs-op { align-self: end; height: 32px; color: var(--tf-muted); font-size: var(--fs-lg); line-height: 32px; text-align: center; }
-.rs-itp input { box-sizing: border-box; width: 100%; height: 32px; margin: 0; padding: 4px 8px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); text-align: right; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-.rs-itp input:focus { outline: 2px solid var(--tf-focus-ring); border-color: var(--tf-green); }
+.rs-itp input { text-align: right; }
 .rs-its-total { display: grid; margin-left: 4px; }
 .rs-its-total strong { color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .rs-its-total small { color: var(--tf-muted); font-size: var(--fs-sm); }

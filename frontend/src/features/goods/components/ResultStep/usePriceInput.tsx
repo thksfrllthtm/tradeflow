@@ -52,13 +52,14 @@ export function usePriceInput({ result, items, notes, sirMode, tableRef, onPrice
     if (next) { next.focus(); next.select() } else event.currentTarget.blur()
   }
 
-  function priceInput(index: number, inTable: boolean, label: string) {
+  // warn — «Укажите цену» у поля в панели строки (жёлтая рамка .field-warn).
+  function priceInput(index: number, inTable: boolean, label: string, warn = false) {
     const item = result.items[index]
     const source = items[index]
     const price = priceOf(index)
     const edited = !item.excluded && !notes[index] && priceDiffers(source?.sourcePricePerPair, price)
     return <input
-      className={[inTable ? 'rs-price' : 'rp-price', edited ? 'edited' : ''].filter(Boolean).join(' ')}
+      className={[inTable ? 'rs-price' : 'rp-price', edited ? 'edited' : '', warn ? 'field-warn' : ''].filter(Boolean).join(' ')}
       inputMode="decimal"
       value={price.replace('.', ',')}
       placeholder="—"

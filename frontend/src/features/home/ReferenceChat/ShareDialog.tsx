@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { ShareUser, agentApi } from '@/features/goods/agent/agentApi'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { Modal } from '@/shared/components/Modal/Modal'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { errorMessage } from '@/shared/lib/errorMessage'
 
 // Окно «Поделиться с сотрудником»: открыть вопрос коллегам (они увидят его в своей истории и только читают)
@@ -79,7 +80,7 @@ export function ShareDialog({ sessionId, onClose }: { sessionId: number; onClose
         </li>)}</ul>
       </div>}
 
-      <input ref={searchRef} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Поиск по имени" aria-label="Поиск сотрудника по имени" />
+      <SearchField inputRef={searchRef} value={query} onChange={setQuery} placeholder="Поиск по имени" label="Поиск сотрудника по имени" />
       <ul className="rc-share-list" aria-label="Сотрудники">
         {loading ? <li className="rc-share-empty">Загрузка…</li>
           : shown.length === 0 ? <li className="rc-share-empty">{users.length === 0 ? 'Других сотрудников нет' : 'Никого не нашлось'}</li>

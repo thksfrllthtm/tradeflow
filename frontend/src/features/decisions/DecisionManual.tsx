@@ -41,6 +41,7 @@ export function DecisionManual({ onClose, onAdded }: { onClose: () => void; onAd
   }
 
   const normalized = code.replace(/\D/g, '')
+  const codeInvalid = code !== '' && normalized.length !== 10
   async function submit() {
     setBusy(true); setError('')
     try {
@@ -71,10 +72,10 @@ export function DecisionManual({ onClose, onAdded }: { onClose: () => void; onAd
           <p className="drawer-hint">До {maxPhotos} фото. Можно вставить скриншот через Ctrl+V. Нажмите на фото, чтобы убрать.</p>
         </section>
         <section className="drawer-section">
-          <label className="drawer-field"><span>Наименование (как в инвойсе)<b className="req">*</b></span><input value={invoiceName} onChange={(event) => setInvoiceName(event.target.value)} disabled={busy} required autoFocus /></label>
+          <label className="drawer-field"><span>Наименование (как в инвойсе)<span className="req">*</span></span><input value={invoiceName} onChange={(event) => setInvoiceName(event.target.value)} disabled={busy} required autoFocus /></label>
           <label className="drawer-field"><span>Итоговое наименование для декларации («рус / кит»)</span><input value={finalName} onChange={(event) => setFinalName(event.target.value)} disabled={busy} /></label>
-          <label className="drawer-field"><span>Код ТН ВЭД<b className="req">*</b></span><input value={code} onChange={(event) => setCode(event.target.value)} disabled={busy} required inputMode="numeric" placeholder="8201 10 000 0" /></label>
-          {code && normalized.length !== 10 && <p className="drawer-hint">Код — 10 цифр, сейчас {normalized.length}.</p>}
+          <label className="drawer-field"><span>Код ТН ВЭД<span className="req">*</span></span><input value={code} onChange={(event) => setCode(event.target.value)} disabled={busy} required inputMode="numeric" placeholder="8201 10 000 0" aria-invalid={codeInvalid || undefined} /></label>
+          {codeInvalid && <p className="field-error">Код — 10 цифр, сейчас {normalized.length}.</p>}
         </section>
         {error && <p className="dc-error" role="alert">{error}</p>}
       </div>

@@ -20,7 +20,7 @@ import { useTableFit } from './useTableFit'
 import { plural } from '@/shared/lib/plural'
 import { commonProblems, problemGroups, rowProblems } from '../../lib/errorGroups'
 import { calculatedRows, customsPaymentsUsd, itemNames, parseCalculatorNumber, rowState } from '../../lib/resultValues'
-import { SearchIcon } from '@/shared/components/icons'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 import '../../goods.css'
 import '@/shared/styles/list-page.css'
 import './ResultStep.css'
@@ -408,10 +408,7 @@ export function ResultStep({
               {counts.warn > 0 && <span className="warn"><StateIcon state="warn" /> предупреждения {counts.warn}</span>}
             </p>}
             {changed.length > 0 && <p className="rs-changed" title="Цена единицы отличается от цены в Excel: правка или подбор под кассу">изменено цен: <b>{changed.length}</b></p>}
-            <label className="dir-search rs-search">
-              <SearchIcon />
-              <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Товар или код" aria-label="Найти товар или код" />
-            </label>
+            <SearchField className="rs-search" value={query} onChange={setQuery} placeholder="Товар или код" label="Найти товар или код" />
           </div>
 
           <ResultTable result={result} items={items} rows={rows} visible={visible} common={common} allColumns={allColumns} sir={sir} delivery={delivery} notCalculated={notCalculated}
@@ -433,7 +430,7 @@ export function ResultStep({
             onPrev={selectedPosition > 0 ? () => moveRef.current(-1) : undefined}
             onNext={selectedPosition >= 0 && selectedPosition < visible.length - 1 ? () => moveRef.current(1) : undefined}
             onClose={() => setPanelOpen(false)}
-            priceField={<label className="rp-price-field">{priceInput(selectedRow.index, false, 'Цена за штуку, USD')}<i>USD</i></label>}
+            priceField={<label className="rp-price-field">{priceInput(selectedRow.index, false, 'Цена за штуку, USD', selectedRow.problems.some((problem) => problem.kind === 'price'))}<i>USD</i></label>}
             aiNote={selectedRow.aiNote}
             edited={!selectedRow.item.excluded && !selectedRow.aiNote && priceDiffers(items[selectedRow.index]?.sourcePricePerPair, priceOf(selectedRow.index))}
             sirMode={sirMode}
