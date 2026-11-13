@@ -40,3 +40,5 @@
 @media (max-width: 1100px) {
   .im-toolbar { flex-wrap: wrap; }
 }
+/* «Применить и перейти к проверке →»: стрелка-значок после подписи. */
+.im-apply { display: inline-flex; align-items: center; gap: 6px; }

@@ -4,10 +4,12 @@
 
 .rc-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--tf-border-inner); }
 .rc-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.rc-logo { display: grid; place-items: center; flex: 0 0 auto; width: 32px; height: 32px; border-radius: var(--tf-radius); background: var(--tf-green-soft); color: var(--tf-green); }
+/* Подложки — общие .icon-tile (32) и .icon-tile.xl (56); здесь только зелёные цвета. */
+.rc-logo, .rc-empty-icon { background: var(--tf-green-soft); color: var(--tf-green); }
 .rc-title h2 { margin: 0; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; letter-spacing: 0; }
 .rc-title p { margin: 1px 0 0; color: var(--tf-muted); font-size: var(--fs-md); }
 .rc-head-actions { display: flex; flex: 0 0 auto; gap: 6px; }
+.rc-head-actions button { display: inline-flex; align-items: center; gap: 6px; }
 .rc .rc-history-toggle { display: none; }
 
 .rc-body { display: grid; grid-template-columns: 270px minmax(0, 1fr); flex: 1 1 auto; min-height: 0; }
@@ -68,7 +70,6 @@
 .rc-thread { display: flex; flex-direction: column; flex: 1 1 auto; gap: 8px; min-height: 0; overflow-y: auto; padding: 16px 20px; background: var(--tf-bg); }
 
 .rc-empty { display: grid; justify-items: center; gap: 8px; max-width: 520px; margin: auto; padding: 24px 8px; text-align: center; }
-.rc-empty-icon { display: grid; place-items: center; width: 60px; height: 60px; border-radius: var(--tf-radius-card); background: var(--tf-green-soft); color: var(--tf-green); }
 .rc-empty h3 { margin: 6px 0 0; color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; letter-spacing: 0; }
 .rc-empty p { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); line-height: 1.55; }
 
@@ -93,13 +94,12 @@
 .rc-steps { align-self: flex-start; max-width: 100%; }
 .rc .rc-steps > button { display: inline-flex; align-items: center; gap: 6px; height: auto; padding: 4px 12px; border: 1px solid var(--tf-border); border-radius: 999px; background: var(--tf-card); color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 600; line-height: 18px; }
 .rc .rc-steps > button:hover:not(:disabled) { background: var(--tf-chip); }
-.rc-steps i { font-style: normal; }
 .rc-steps ol { display: grid; gap: 4px; margin: 8px 0 0; padding: 8px 12px; border-radius: var(--tf-radius-card); background: var(--tf-card); list-style: none; }
 .rc-steps li { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--tf-text-2); font-size: var(--fs-sm); }
 .rc-steps li small { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--tf-muted); text-overflow: ellipsis; white-space: nowrap; }
 .rc-steps li.block { flex-wrap: wrap; }
 .rc-steps li.block small { flex: 1 0 100%; padding-left: 24px; white-space: pre-line; }
-.rc-steps li a { color: var(--tf-green); font-weight: 600; text-decoration: none; }
+.rc-steps li a { display: inline-flex; align-self: center; color: var(--tf-green); font-weight: 600; text-decoration: none; }
 .rc-steps li.failed small { color: var(--tf-error); }
 .rc-steps li.thought { display: block; padding-left: 24px; color: var(--tf-muted); overflow-wrap: anywhere; }
 
@@ -123,7 +123,7 @@
 .rc-cand blockquote cite { display: block; margin-top: 4px; color: var(--tf-text-2); font-size: var(--fs-sm); font-style: normal; }
 .rc-reason { margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: 1.5; }
 .rc-check { margin: 0; color: var(--tf-warn-text); font-size: var(--fs-md); line-height: 1.45; }
-.rc-more { justify-self: start; color: var(--tf-green); font-size: var(--fs-md); font-weight: 600; text-decoration: none; }
+.rc-more { display: inline-flex; align-items: center; gap: 4px; justify-self: start; color: var(--tf-green); font-size: var(--fs-md); font-weight: 600; text-decoration: none; }
 .rc-more:hover { text-decoration: underline; }
 .rc-cand-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 2px; }
 .rc-cand-actions:empty { display: none; }

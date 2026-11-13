@@ -5,6 +5,7 @@ import { formatRuDate, todayIso } from '@/shared/lib/dates'
 import { moneyText } from '@/shared/lib/rounding'
 import { NumberField } from '@/shared/components/NumberField/NumberField'
 import { Button } from '@/shared/components/Button/Button'
+import { ChevronDownIcon } from '@/shared/components/icons'
 
 type Props = {
   params: GoodsParams
@@ -132,7 +133,7 @@ export function ParamChips({ params, setParam, loadUsdRate, usdRateLoading, usdR
     </div>
     <button type="button" className={menuOpen ? 'button-link rv-params-edit open' : 'button-link rv-params-edit'}
       onClick={() => menuOpen ? close(true) : setMenuOpen(true)} aria-expanded={menuOpen} aria-haspopup="true">Изменить параметры
-      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 4.5l3 3 3-3" /></svg>
+      <ChevronDownIcon size={14} />
     </button>
 
     {menuOpen && <div className="rv-params-form" role="group" aria-label="Параметры расчёта">

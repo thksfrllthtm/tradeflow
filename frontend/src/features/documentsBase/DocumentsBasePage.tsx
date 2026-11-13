@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { CloseIcon, ExternalIcon } from '@/shared/components/icons'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -71,7 +72,7 @@ export function DocumentsBasePage({ user, onLogout }: { user: User; onLogout: ()
           <div><dt>Справок tnved.info</dt><dd>{summary.helps.toLocaleString('ru-RU')}</dd></div>
           <div><dt>Актов в кэше</dt><dd>{summary.acts.toLocaleString('ru-RU')}</dd></div>
         </dl>} />
-      {error && <p className="banner error" role="alert">{error}<button type="button" onClick={() => setError('')}>×</button></p>}
+      {error && <p className="banner error" role="alert">{error}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError('')}><CloseIcon size={14} /></button></p>}
       <div className="alog-card">
         <div className="alog-filterbar">
           <div className="dir-seg" role="tablist" aria-label="Раздел">
@@ -186,7 +187,7 @@ function CodePanel({ code, onClose }: { code: string; onClose: () => void }) {
           <section className="dbase-block">
             <h3>Справка tnved.info</h3>
             {entry.help ? <details className="dbase-help">
-              <summary>Получена <When value={entry.help.fetchedAt} /> · {sizeText(entry.help.text.length)} <a href={entry.help.url} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}>на сайте ↗</a></summary>
+              <summary>Получена <When value={entry.help.fetchedAt} /> · {sizeText(entry.help.text.length)} <a href={entry.help.url} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}>на сайте<ExternalIcon size={14} /></a></summary>
               <pre>{entry.help.text}</pre>
             </details> : <p className="dbase-muted">Справки по коду в кэше нет.</p>}
           </section>

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Button } from '@/shared/components/Button/Button'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
 import { CopyIcon } from '@/shared/components/CopyCode/CopyIcon'
+import { ExternalIcon } from '@/shared/components/icons'
 import { LinkText } from '@/shared/components/LinkText/LinkText'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { nameParts } from '@/shared/tnved/codes'
@@ -126,7 +127,7 @@ function Candidate({ candidate, documentsDisabled, onDocuments }: { candidate: A
     {candidate.check && <p className="rc-check"><b>Уточнить:</b> <LinkText text={candidate.check} /></p>}
     <div className="rc-cand-actions">
       {candidate.verdict !== 'no' && <DocumentsButton code={candidate.code} disabled={documentsDisabled} onClick={onDocuments} />}
-      {nomenclature?.detailsUrl && <a className="rc-more" href={nomenclature.detailsUrl} target="_blank" rel="noreferrer">Страница кода ↗</a>}
+      {nomenclature?.detailsUrl && <a className="rc-more" href={nomenclature.detailsUrl} target="_blank" rel="noreferrer">Страница кода<ExternalIcon size={14} /></a>}
       <DeclarationsLink candidate={candidate} className="rc-more" />
     </div>
   </article>

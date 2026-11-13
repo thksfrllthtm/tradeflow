@@ -20,7 +20,7 @@
 .uf-formula { margin: 0; color: var(--tf-muted); font-size: var(--fs-xs); }
 .uf-check { display: flex; align-items: center; gap: 8px; min-width: 0; height: 32px; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; cursor: pointer; }
 .uf-amount { margin-left: auto; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; line-height: 32px; white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-.uf-add { justify-self: start; }
+.uf-add { display: inline-flex; align-items: center; gap: 6px; justify-self: start; }
 
 
 @media (max-width: 640px) {
@@ -60,7 +60,7 @@
 .uf-table .c-note { width: 30%; }
 .uf-table td.c-note { color: var(--tf-warn-text); }
 .uf-table .c-go { width: 110px; text-align: right; }
-.uf-table .c-go span { color: var(--tf-green); font-size: var(--fs-sm); font-weight: 600; opacity: 0; transition: opacity .12s; }
+.uf-table .c-go span { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-green); font-size: var(--fs-sm); font-weight: 600; opacity: 0; transition: opacity .12s; }
 .uf-none { white-space: normal !important; }
 
 /* Как платится: точка цвета вида и короткое слово. */
@@ -140,6 +140,7 @@
 .uf-why p { margin: 4px 0 0; color: var(--tf-text); font-size: var(--fs-md); line-height: 1.5; }
 .uf-why small { display: block; margin-top: 4px; color: var(--tf-text-2); font-size: var(--fs-sm); }
 .uf-why .uf-note-line { color: var(--tf-warn-text); }
+.uf-why .uf-note-line svg { margin-right: 4px; vertical-align: -2px; }
 .uf-why .uf-pay { margin-top: 2px; font-size: var(--fs-md); font-weight: 600; }
 .uf-verdict .uf-next { padding-top: 8px; border-top: 1px solid var(--tf-border-inner); color: var(--tf-text-2); }
 

@@ -1,4 +1,5 @@
 import { ChangeEvent, useState } from 'react'
+import { CloseIcon } from '@/shared/components/icons'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { Button, FileButton } from '@/shared/components/Button/Button'
 import { DirectoryImportResult, uploadDirectory } from '../common/directoryTransfer'
@@ -67,7 +68,7 @@ export function useDirectoryTransfer({ apiPath, title, hint, onImported }: Props
           <strong>Загрузка из Excel</strong>
           <p>{hint} Проще всего — выгрузить справочник, поправить файл и загрузить обратно.</p>
         </div>
-        <button type="button" className="icon-button ghost dir-transfer-close" onClick={() => setOpen(false)} aria-label="Закрыть">×</button>
+        <button type="button" className="icon-button ghost dir-transfer-close" onClick={() => setOpen(false)} aria-label="Закрыть"><CloseIcon /></button>
       </div>
       <div className="dir-transfer-row">
         <label className="dir-transfer-check"><input type="checkbox" checked={update} onChange={(event) => setUpdate(event.target.checked)} />Обновлять записи, которые уже есть</label>

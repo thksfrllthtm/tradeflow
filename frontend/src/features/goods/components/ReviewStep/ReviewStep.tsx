@@ -19,6 +19,7 @@ import { applySheetChanges, SheetChange } from '../ReviewSheet/sheetModel'
 import { ParamChips } from './ParamChips'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Button } from '@/shared/components/Button/Button'
+import { ArrowDownIcon, ArrowRightIcon, CheckIcon, CloseIcon, MoreIcon, PlusIcon } from '@/shared/components/icons'
 import '../../goods.css'
 import '@/shared/styles/list-page.css'
 import './ReviewStep.css'
@@ -310,10 +311,10 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
 
   const menu = <details className="rv-more" ref={menuRef}>
     <summary className="icon-button" title="Ещё" aria-label="Ещё действия">
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><circle cx="3.5" cy="8" r="1.3" /><circle cx="8" cy="8" r="1.3" /><circle cx="12.5" cy="8" r="1.3" /></svg>
+      <MoreIcon />
     </summary>
     <div className="rv-menu">
-      <button type="button" className="rv-menu-item" onClick={() => { closeMenu(); addEmptyRow() }} disabled={loading}>+ Строка</button>
+      <button type="button" className="rv-menu-item" onClick={() => { closeMenu(); addEmptyRow() }} disabled={loading}><PlusIcon />Строка</button>
       <hr />
       <p className="rv-menu-label">Колонки</p>
       <label className="rv-menu-item rv-menu-check" title={ownPackageCount > 0 ? 'У строк есть своя упаковка — колонка видна всегда' : 'Вес упаковки одного места для авто-нетто'}><input type="checkbox" checked={showPackage} disabled={ownPackageCount > 0} onChange={(event) => setForcePackage(event.target.checked)} />Упаковка</label>
@@ -340,7 +341,7 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
           ? <span className="rv-save-state unsaved" role="status" title="Есть несохранённые изменения">Есть несохранённые изменения</span>
           : <span className={failed ? 'rv-save-state failed' : 'rv-save-state'} role={failed ? 'alert' : 'status'} title={storageNotice || 'Изменения сохраняются автоматически'}>{storageNotice || 'Изменения сохраняются автоматически'}</span>}
         <button type="button" className="secondary" onClick={() => void saveDraft()} disabled={loading || items.length === 0} title="Сохранить на сервере сейчас (Ctrl+S)">Сохранить</button>
-        <Button onClick={() => void calculate()} disabled={includedCount === 0} loading={loading} loadingText="Считаем…">Рассчитать <span aria-hidden="true">→</span></Button>
+        <Button onClick={() => void calculate()} disabled={includedCount === 0} loading={loading} loadingText="Считаем…">Рассчитать<ArrowRightIcon /></Button>
       </div>
     </div>
 
@@ -361,14 +362,14 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
         </div>
         {/* Пилюли проблем в одну строку: не помещаются — прокручиваются вбок, ряд не растёт. */}
         <span className="rv-chips">
-          {chips.length === 0 && counts.attention === 0 && items.length > 0 && <span className="rv-all-ok">✓ Все коды указаны, количества и вес сходятся</span>}
+          {chips.length === 0 && counts.attention === 0 && items.length > 0 && <span className="rv-all-ok"><CheckIcon size={14} className="goods-inline-icon" /> Все коды указаны, количества и вес сходятся</span>}
           {chips.map((chip) => <button key={chip.type} type="button" className={[`rv-pchip ${chip.tone}`, filter === `type:${chip.type}` ? 'active' : ''].filter(Boolean).join(' ')} onClick={() => setFilter(filter === `type:${chip.type}` ? 'all' : `type:${chip.type}`)} aria-pressed={filter === `type:${chip.type}`} title={chip.label}>
             <i aria-hidden="true" />{chip.label} · {chip.rows}
           </button>)}
           {counts.ai > 0 && <button type="button" className={filter === 'ai' ? 'rv-pchip neutral active' : 'rv-pchip neutral'} onClick={() => setFilter(filter === 'ai' ? 'all' : 'ai')} aria-pressed={filter === 'ai'} title="Строки, где код предложил подбор ИИ — просмотреть и подтвердить">Код от ИИ · {counts.ai}</button>}
         </span>
         {counts.attention > 0 && <button type="button" className="secondary sm rv-next" onClick={nextProblem} aria-label="Следующая проблема (F8)" title="Следующая проблема (F8)">
-          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3v10M3.5 8.5 8 13l4.5-4.5" /></svg><kbd>F8</kbd>
+          <ArrowDownIcon size={14} /><kbd>F8</kbd>
         </button>}
         <span className="rv-panel-end">
           {(result || pastCheck) && <span className={pastCheck ? 'rv-check-source past' : 'rv-check-source'} title={result ? 'Статусы строк — по актуальному расчёту' : 'Строки менялись после расчёта: ошибки — из прошлого расчёта, нужен пересчёт'}>
@@ -384,7 +385,7 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
       {removedRow && <div className="rv-undo" role="status">
         <span>Строка {removedRow.rowNumber}{removedRow.name ? ` «${removedRow.name.length > 60 ? `${removedRow.name.slice(0, 60)}…` : removedRow.name}»` : ''} удалена</span>
         <button type="button" className="button-link" onClick={restoreRemovedRow}>Вернуть</button>
-        <button type="button" className="icon-button ghost sm rv-undo-close" onClick={dismissRemovedRow} aria-label="Закрыть сообщение"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg></button>
+        <button type="button" className="icon-button ghost sm rv-undo-close" onClick={dismissRemovedRow} aria-label="Закрыть сообщение"><CloseIcon size={14} /></button>
       </div>}
 
       {items.length === 0 && <p className="dir-empty rv-empty-filter">Строк пока нет. Загрузите XLSX или выберите «+ Строка» в меню «⋯» — в неё можно вставить строки из Excel (Ctrl+V).</p>}

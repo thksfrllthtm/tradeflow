@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { CloseIcon, PlusIcon } from '@/shared/components/icons'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { Button } from '@/shared/components/Button/Button'
@@ -78,8 +79,8 @@ export function BaseTab({ user, types, onBaseChanged }: Props) {
 
   // Как таблица этапа «Результат» сметы: карточка, в ней строка фильтров и кнопок, лист в одну строку на марку.
   return <div className="cer-base">
-    {error && <p className="banner error" role="alert">{error}<button type="button" onClick={() => setError('')}>×</button></p>}
-    {notice && <p className="banner ok" role="status">{notice}<button type="button" onClick={() => setNotice('')}>×</button></p>}
+    {error && <p className="banner error" role="alert">{error}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError('')}><CloseIcon size={14} /></button></p>}
+    {notice && <p className="banner ok" role="status">{notice}<button type="button" aria-label="Закрыть сообщение" onClick={() => setNotice('')}><CloseIcon size={14} /></button></p>}
 
     {panel === 'add' && <ProductForm onCancel={() => setPanel('')} onSaved={(product) => changed(`Марка ${product.mark} добавлена`)} />}
     {typeof panel === 'object' && <ProductForm key={panel.edit.id} product={panel.edit} onCancel={() => setPanel('')} onSaved={(product) => changed(`Марка ${product.mark} сохранена`)} />}
@@ -95,7 +96,7 @@ export function BaseTab({ user, types, onBaseChanged }: Props) {
         <span className="dir-filter-count cer-filter-count">Показано <b>{items.length}</b> из {total}</span>
         <span className="cer-toolbar-spacer" />
         {admin && <button type="button" className="secondary" onClick={() => togglePanel('import')}>Загрузить из Excel</button>}
-        <button type="button" onClick={() => togglePanel('add')}>+ Добавить марку</button>
+        <button type="button" className="with-icon" onClick={() => togglePanel('add')}><PlusIcon />Добавить марку</button>
       </div>
       <div className={loading && items.length > 0 ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
         <table className="sheet sheet-rownum dir-table cer-table">

@@ -1,5 +1,6 @@
 import { KeyboardEvent, useRef, useState } from 'react'
 import { ReferenceSummary } from '@/features/goods/agent/agentApi'
+import { CameraIcon, CloseIcon, DocumentIcon, PersonIcon, SearchIcon, ShieldIcon } from '@/shared/components/icons'
 import { formatCode } from '@/shared/tnved/codes'
 import { authorName } from './chatSession'
 
@@ -14,22 +15,12 @@ function historyState(item: ReferenceSummary) {
 
 const kindLabels: Record<ReferenceSummary['kind'], string> = { chat: 'Чат', trademarks: 'Проверка ТРОИС', documents: 'Документы для ввоза' }
 
-// Значки вида вопроса: чат — облачко, ТРОИС — щит (защита знака), документы — лист.
-const kindPaths: Record<ReferenceSummary['kind'], string[]> = {
-  chat: ['M3 3h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7.2L4.5 13.4V11H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z'],
-  trademarks: ['M8 1.8 3 3.7v3.9c0 3 2.1 5.3 5 6.6 2.9-1.3 5-3.6 5-6.6V3.7L8 1.8Z', 'm5.9 8 1.5 1.5 2.8-3'],
-  documents: ['M4 1.8h5.4L12.4 5v9.2H4Z', 'M9.4 1.8V5h3', 'M6 8.2h4.4M6 10.8h4.4'],
-}
-
-function KindIcon({ kind, label }: { kind: ReferenceSummary['kind']; label?: string }) {
-  return <svg className={`rc-kind ${kind}`} width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"
-    role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
-    {kindPaths[kind].map((path) => <path key={path} d={path} />)}
-  </svg>
-}
-
-function PersonIcon() {
-  return <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><circle cx="8" cy="5.5" r="2.6" /><path d="M2.8 14c.7-2.6 2.7-4 5.2-4s4.5 1.4 5.2 4" /></svg>
+// Значки вида вопроса: чат — поиск кода (как в заголовке чата), документы — лист, ТРОИС — щит.
+function KindIcon({ kind, label }: { kind: ReferenceSummary['kind']; label: string }) {
+  const props = { className: `rc-kind ${kind}`, size: 14, role: 'img', 'aria-label': label, 'aria-hidden': undefined }
+  if (kind === 'chat') return <SearchIcon {...props} />
+  if (kind === 'documents') return <DocumentIcon {...props} />
+  return <ShieldIcon {...props} />
 }
 
 type HistoryListProps = { history: ReferenceSummary[]; open: boolean; activeId?: number; onOpen: (id: number) => void; onRemove: (id: number) => void }
@@ -60,11 +51,11 @@ export function HistoryList({ history, open, activeId, onOpen, onRemove }: Histo
         <p id="rc-history-help" className="rc-sr">Стрелки вверх и вниз — по вопросам, Enter — открыть, Delete — удалить</p>
         <ul ref={historyRef}>{history.map((item, index) => <li key={item.id} className={[activeId === item.id && 'active', item.shared && 'shared'].filter(Boolean).join(' ') || undefined}>
           <button type="button" className="rc-history-open" tabIndex={index === rovingIndex ? 0 : -1} onFocus={() => setHistoryFocus(index)} onKeyDown={(event) => onHistoryKey(event, index, item.id)} onClick={() => onOpen(item.id)} title={item.title} aria-describedby="rc-history-help" aria-current={activeId === item.id ? 'true' : undefined} aria-keyshortcuts="Delete">
-            <span className="rc-history-name"><KindIcon kind={item.kind} label={kindLabels[item.kind]} />{item.hasPhoto && <svg className="rc-history-photo" width="12" height="12" viewBox="0 0 12 12" aria-label="с фото" role="img" fill="none" stroke="currentColor" strokeWidth="1.3"><rect x="1.5" y="3" width="9" height="7" rx="1.5" /><circle cx="6" cy="6.5" r="1.6" /><path d="M4.2 3 5 1.8h2L7.8 3" /></svg>}{item.title}</span>
-            {item.shared && <span className="badge info rc-history-from"><PersonIcon />Чат {authorName(item.sharedBy)}</span>}
+            <span className="rc-history-name"><KindIcon kind={item.kind} label={kindLabels[item.kind]} />{item.hasPhoto && <CameraIcon className="rc-history-photo" size={14} role="img" aria-label="с фото" aria-hidden={undefined} />}{item.title}</span>
+            {item.shared && <span className="badge info rc-history-from"><PersonIcon size={14} />Чат {authorName(item.sharedBy)}</span>}
             <small>{historyState(item)} ·<time dateTime={item.updatedAt}>{new Date(item.updatedAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })}</time></small>
           </button>
-          <button type="button" className="icon-button ghost sm rc-history-remove" tabIndex={-1} onClick={() => onRemove(item.id)} aria-label={`Удалить вопрос «${item.title}»`} title="Удалить (Delete)">×</button>
+          <button type="button" className="icon-button ghost sm rc-history-remove" tabIndex={-1} onClick={() => onRemove(item.id)} aria-label={`Удалить вопрос «${item.title}»`} title="Удалить (Delete)"><CloseIcon size={14} /></button>
         </li>)}</ul>
       </>}
   </aside>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ExternalIcon } from '@/shared/components/icons'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuDate } from '@/shared/lib/dates'
 import { AntiDumpingImport, AntiDumpingMeasure, antiDumpingApi, countryNames, formatMeasureCode, percentText } from './antiDumping'
@@ -53,7 +54,7 @@ export function AntiDumpingPanel({ onPickCode, onLoaded }: Props) {
           <td className="dump-codes">{codes.slice(0, expanded ? codes.length : 6).map((code) => <button key={code} type="button" onClick={() => onPickCode(code)} title={code.length === 10 ? 'Найти код в номенклатуре' : 'Товарная позиция: мера на часть её товаров — найти коды позиции'} className={code.length === 10 ? '' : 'heading'}>{formatMeasureCode(code)}</button>)}
             {!expanded && codes.length > 6 && <button type="button" className="dump-codes-more" onClick={() => setOpen(measure.number)}>ещё {codes.length - 6}</button>}</td>
           <td className="dump-dates">{measure.startDate && <time dateTime={measure.startDate.slice(0, 10)}>{formatRuDate(measure.startDate)}</time>}<br />по {measure.endDate && <time dateTime={measure.endDate.slice(0, 10)}>{formatRuDate(measure.endDate)}</time>}</td>
-          <td className="dump-doc">{measure.documentUrl && <a href={measure.documentUrl} target="_blank" rel="noreferrer">Решение ЕЭК</a>}</td>
+          <td className="dump-doc">{measure.documentUrl && <a href={measure.documentUrl} target="_blank" rel="noreferrer">Решение ЕЭК<ExternalIcon size={14} /></a>}</td>
         </tr>
       })}</tbody>
     </table></div>}

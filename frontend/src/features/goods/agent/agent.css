@@ -87,7 +87,7 @@
 .ag-check-row.idle { color: var(--tf-muted); }
 .ag-check-row.idle .ag-check-icon { color: var(--tf-faint); }
 .ag-launch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.ag-launch span { color: var(--tf-muted); font-size: var(--fs-md); }
+.ag-launch > span { color: var(--tf-muted); font-size: var(--fs-md); }
 .ag-launch button { display: inline-flex; align-items: center; gap: 8px; }
 /* Строка без наименования и фото: подбирать не по чему. */
 .ag-empty { display: grid; gap: 8px; }
@@ -99,7 +99,7 @@
 .ag-steps button.ag-steps-toggle { display: flex; align-items: center; gap: 8px; width: 100%; height: auto; padding: 8px 0 0; border: 0; background: transparent; color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 500; text-align: left; }
 .ag-steps button.ag-steps-toggle:hover:not(:disabled) { background: transparent; color: var(--tf-text); }
 .ag-steps-toggle small { color: var(--tf-muted); font-size: var(--fs-md); font-weight: 400; }
-.ag-steps-toggle i { margin-left: auto; color: var(--tf-muted); font-style: normal; }
+.ag-steps-toggle .ag-steps-caret { margin-left: auto; color: var(--tf-muted); }
 .ag-steps-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 8px 0 0; padding: 0; list-style: none; }
 .ag-step { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--tf-text-2); font-size: var(--fs-md); }
 .ag-step-icon { flex: 0 0 16px; font-size: var(--fs-sm); text-align: center; }

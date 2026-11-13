@@ -51,6 +51,7 @@
 }
 
 .dc-warn { color: var(--tf-warn-text); }
+span.dc-warn { display: inline-flex; margin-left: 4px; vertical-align: -2px; }
 p.dc-warn { margin: 0; font-size: var(--fs-xs); }
 
 .dc-sub { margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: 1.45; }
@@ -129,7 +130,7 @@ p.dc-warn { margin: 0; font-size: var(--fs-xs); }
 .dc-nomen.warn { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 .dc-nomen-rates { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
 .dc-nomen-rates b { color: var(--tf-text); font-weight: 600; }
-.dc-nomen-rates a { margin-left: auto; color: var(--tf-green); font-weight: 600; text-decoration: none; }
+.dc-nomen-rates a { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; color: var(--tf-green); font-weight: 600; text-decoration: none; }
 .dc-nomen-rates a:hover { text-decoration: underline; }
 .dc-agent { margin: 0; font-size: var(--fs-sm); }
 .dc-rejected { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: 1.45; }

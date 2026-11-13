@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { authApi } from '@/features/auth/authApi'
 import { canEstimate, canTranslate, isAdmin, User } from '@/shared/types/user'
 import { LoginPage } from '@/features/auth/LoginPage'
@@ -24,6 +24,8 @@ import { NctBatchPage } from '@/features/nct/NctBatchPage'
 import { navigate, parseRoute, paths, usePathname } from '@/shared/router/router'
 
 const estimatePages: string[] = ['goods', 'products', 'decisions', 'ceramics']
+// Витрина иконок — только в разработке: в рабочей сборке import.meta.env.DEV = false, модуль вырезается.
+const DevIconsPage = import.meta.env.DEV ? lazy(() => import('@/dev/IconsPage')) : null
 
 export function App() {
   const [user, setUser] = useState<User | null>(null)
@@ -31,6 +33,7 @@ export function App() {
   const [sessionNotice, setSessionNotice] = useState('')
   const pathname = usePathname()
   const route = parseRoute(pathname)
+  const devIcons = DevIconsPage !== null && pathname === '/dev/icons'
   // Куда вернуться после входа, если страницу открыли без сессии.
   const returnTo = useRef<string | null>(null)
   const authPage = route?.page === 'login' || route?.page === 'register'
@@ -60,7 +63,7 @@ export function App() {
 
   // Перенаправления: неизвестный адрес → главная; без входа → /login; после входа — обратно.
   useEffect(() => {
-    if (checkingSession) return
+    if (checkingSession || devIcons) return
     if (!user && !authPage) {
       if (knownRoute) returnTo.current = pathname
       navigate(paths.login, { replace: true })
@@ -68,7 +71,7 @@ export function App() {
       navigate(returnTo.current ?? paths.home, { replace: true })
       returnTo.current = null
     }
-  }, [checkingSession, user, authPage, knownRoute, pathname])
+  }, [checkingSession, devIcons, user, authPage, knownRoute, pathname])
 
   function login(currentUser: User) {
     sessionStorage.setItem('tradeflow.authenticated', '1')
@@ -82,6 +85,7 @@ export function App() {
     setUser(null)
   }
 
+  if (devIcons && DevIconsPage) return <Suspense fallback={null}><DevIconsPage /></Suspense>
   if (checkingSession) return <main className="centered"><p>Проверяем вход…</p></main>
   if (!user) return route?.page === 'register'
     ? <RegisterPage onLogin={login} onLoginMode={() => { setSessionNotice(''); navigate(paths.login) }} />

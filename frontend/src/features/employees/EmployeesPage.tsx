@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react'
+import { CloseIcon, PlusIcon } from '@/shared/components/icons'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button } from '@/shared/components/Button/Button'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -112,9 +113,9 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
     <section className="directory-page">
       <PageHead title="Сотрудники" count={loading ? undefined : items.length}
         subtitle="Учётные записи сотрудников: роль, доступ (активен или заблокирован), пароль и их сметы."
-        actions={<button type="button" className="dir-add" onClick={() => { setAdding(true); setNotice('') }}>+ Добавить сотрудника</button>} />
-      {error && <p className="banner error" role="alert">{error}<button type="button" onClick={() => setError('')}>×</button></p>}
-      {notice && <p className="banner ok" role="status">{notice}<button type="button" onClick={() => setNotice('')}>×</button></p>}
+        actions={<button type="button" className="dir-add with-icon" onClick={() => { setAdding(true); setNotice('') }}><PlusIcon />Добавить сотрудника</button>} />
+      {error && <p className="banner error" role="alert">{error}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError('')}><CloseIcon size={14} /></button></p>}
+      {notice && <p className="banner ok" role="status">{notice}<button type="button" aria-label="Закрыть сообщение" onClick={() => setNotice('')}><CloseIcon size={14} /></button></p>}
       {adding && <Drawer title="Новый сотрудник" subtitle="Передайте сотруднику email и пароль для входа" className="emp-card" onClose={cancelAdding} onSubmit={() => void create()}
         footer={<>
           <button type="button" className="secondary" onClick={cancelAdding}>Отмена</button>

@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { ShareUser, agentApi } from '@/features/goods/agent/agentApi'
 import { Button, IconButton } from '@/shared/components/Button/Button'
+import { CloseIcon } from '@/shared/components/icons'
 import { Modal } from '@/shared/components/Modal/Modal'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -76,7 +77,7 @@ export function ShareDialog({ sessionId, onClose }: { sessionId: number; onClose
       {shares.length > 0 && <div className="rc-share-current">
         <b>Доступ открыт</b>
         <ul>{shares.map((user) => <li key={user.id}>{user.name}
-          <IconButton size="xs" tone="ghost" className="danger" onClick={() => void revoke(user)} disabled={busy} title={`Закрыть доступ: ${user.name}`} label={`Закрыть доступ: ${user.name}`}>×</IconButton>
+          <IconButton size="xs" tone="ghost" className="danger" onClick={() => void revoke(user)} disabled={busy} title={`Закрыть доступ: ${user.name}`} label={`Закрыть доступ: ${user.name}`}><CloseIcon size={14} /></IconButton>
         </li>)}</ul>
       </div>}
 

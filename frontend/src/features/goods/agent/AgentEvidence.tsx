@@ -1,3 +1,4 @@
+import { ExternalIcon } from '@/shared/components/icons'
 import { AgentResult } from './agentApi'
 import './AgentEvidence.css'
 
@@ -13,6 +14,7 @@ export function AgentEvidence({ result }: { result: AgentResult }) {
     {result.confidence && result.confidenceReason && <p className="ag-confidence-why">{result.confidenceReason}</p>}
     {result.sources?.length ? <ul className="ag-sources" aria-label="Источники">
       {result.sources.map((source) => <li key={source.url}>
+        <ExternalIcon size={14} />
         <a href={source.url} target="_blank" rel="noreferrer">{source.title || new URL(source.url).hostname}</a>
         <small>{new URL(source.url).hostname}</small>
       </li>)}

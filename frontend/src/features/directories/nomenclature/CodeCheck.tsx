@@ -1,4 +1,5 @@
 import { CopyIcon } from '@/shared/components/CopyCode/CopyIcon'
+import { CloseIcon, ExternalIcon } from '@/shared/components/icons'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
 import { Button } from '@/shared/components/Button/Button'
 import { useEffect, useRef, useState } from 'react'
@@ -68,7 +69,7 @@ export function useCodeCheck({ initialOpen = false, onOpen }: { initialOpen?: bo
         <strong>Проверка кодов по номенклатуре ТН ВЭД ЕАЭС</strong>
         <p>Скопируйте колонку кодов в Excel и вставьте сюда. Повторы и заголовок колонки можно не убирать.</p>
       </div>
-      <button type="button" className="icon-button ghost dir-transfer-close" onClick={() => setOpen(false)} aria-label="Закрыть">×</button>
+      <button type="button" className="icon-button ghost dir-transfer-close" onClick={() => setOpen(false)} aria-label="Закрыть"><CloseIcon /></button>
     </div>
     <textarea className="code-check-input" rows={5} value={text} onChange={(event) => setText(event.target.value)} placeholder={'4015190000\n6116102000\n6116990000'} spellCheck={false} ref={input}
       onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); check() } }} />
@@ -84,7 +85,7 @@ export function useCodeCheck({ initialOpen = false, onOpen }: { initialOpen?: bo
       <div className="code-check-summary" role="status">
         {unknown.length > 0 ? <span className="missing">Нет в ТН ВЭД ЕАЭС: {unknown.length}</span> : <span className="ok">Все коды есть в ТН ВЭД ЕАЭС</span>}
         {unknown.length > 0 && <span className="found">Есть в ТН ВЭД: {rows.length - unknown.length}</span>}
-        {unknown.length > 0 && <button type="button" className="secondary" onClick={() => void copyAbsent()}><CopyIcon copied={copied} />{copied ? 'Скопировано' : 'Копировать отсутствующие'}</button>}
+        {unknown.length > 0 && <button type="button" className="secondary" onClick={() => void copyAbsent()}><CopyIcon copied={copied} size={16} />{copied ? 'Скопировано' : 'Копировать отсутствующие'}</button>}
       </div>
       <ul className="code-check-list">
         {rows.map((row) => {
@@ -99,7 +100,7 @@ export function useCodeCheck({ initialOpen = false, onOpen }: { initialOpen?: bo
               {row.count > 1 && <em> · строк: {row.count}</em>}
             </span>
             <span className="code-check-row-actions">
-              {item?.detailsUrl && <a className="code-check-link" href={item.detailsUrl} target="_blank" rel="noreferrer">Подробнее</a>}
+              {item?.detailsUrl && <a className="code-check-link" href={item.detailsUrl} target="_blank" rel="noreferrer">Подробнее<ExternalIcon size={14} /></a>}
             </span>
           </li>
         })}

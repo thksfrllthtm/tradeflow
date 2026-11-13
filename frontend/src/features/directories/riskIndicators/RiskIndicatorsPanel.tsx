@@ -1,4 +1,5 @@
 import { ChangeEvent, useEffect, useState } from 'react'
+import { CloseIcon } from '@/shared/components/icons'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { FileButton } from '@/shared/components/Button/Button'
 import { formatDisplayNumber } from '@/shared/lib/formatDisplayNumber'
@@ -54,7 +55,7 @@ export function useRiskIndicatorsPanel({ onOpen }: { onOpen?: () => void }) {
         <strong>СУР — стоимостные индикаторы риска</strong>
         <p>Приложения к профилям риска КГД: стоимость 1 кг товара в USD по коду ТН ВЭД и группам стран. Смета в режиме «ТС по СУР» берёт индикатор кода для страны сметы (обычно CN). Если код есть в нескольких профилях, берётся больший индикатор.</p>
       </div>
-      <button type="button" className="icon-button ghost dir-transfer-close" onClick={() => setOpen(false)} aria-label="Закрыть">×</button>
+      <button type="button" className="icon-button ghost dir-transfer-close" onClick={() => setOpen(false)} aria-label="Закрыть"><CloseIcon /></button>
     </div>
     {profiles === null ? <p className="sir-empty">{error ? '' : 'Загрузка…'}</p>
       : profiles.length === 0 ? <p className="sir-empty">Профили ещё не загружены администратором.</p>

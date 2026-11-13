@@ -184,7 +184,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
     <AppHeader user={user} section="nct" onLogout={onLogout} />
     <section className="directory-page nct-page">
       <PageHead title={batch?.name ?? 'Партия'}
-        back={<Link className="secondary sm nct-crumb" href={paths.nct()}><ChevronLeftIcon />Назад к партиям</Link>}
+        back={<Link className="secondary sm nct-crumb" href={paths.nct()}><ChevronLeftIcon size={14} />Назад к партиям</Link>}
         subtitle={batch ? <>{rows.length} {rowsWord(rows.length)} инвойса · загружен <time dateTime={batch.createdAt}>{formatRuDate(batch.createdAt.slice(0, 10))}</time> · одна строка — одна заявка</> : 'Загрузка…'}
         actions={<>
           {/* Удаление — тихая кнопка-корзина, отдельно от основных действий; два файла — одним меню «Скачать». */}
@@ -203,11 +203,11 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
       {/* Постоянные предупреждения — компактными плашками в одну строку; итог действия — всплывает внизу и гаснет. */}
       {((moduleStatus && !configured) || missingDictionaries) && <div className="nct-warnings">
         {moduleStatus && !configured && <p className="nct-banner warn" title="Проверять и выгружать можно; отправлять — нет, пока на сервере не задан NCT_API_KEY">
-          <AlertIcon />Отправка в НКТ выключена: на сервере нет ключа API</p>}
+          <AlertIcon size={14} />Отправка в НКТ выключена: на сервере нет ключа API</p>}
         {missingDictionaries && <p className="nct-banner warn" title="Откройте «Справочники и настройки» на странице партий и загрузите шаблон НКТ">
-          <AlertIcon />Справочники НКТ загружены не полностью</p>}
+          <AlertIcon size={14} />Справочники НКТ загружены не полностью</p>}
       </div>}
-      {notice && <p className="nct-toast" role="status"><CheckIcon />{notice}</p>}
+      {notice && <p className="nct-toast" role="status"><CheckIcon size={14} />{notice}</p>}
       {error && <p className="nct-banner error" role="alert">{error}</p>}
 
       <section className="nct-card" aria-label="Строки партии">
@@ -222,7 +222,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
           </div>
           {picked.length > 0 && <div className="nct-selection" role="group" aria-label="Выбранные строки">
             <span>Выбрано <b>{picked.length}</b></span>
-            {toConfirm.length > 0 && <Button variant="secondary" size="sm" icon={<CheckIcon />} onClick={() => void confirm(toConfirm.map((row) => row.id), 'confirm')}
+            {toConfirm.length > 0 && <Button variant="secondary" size="sm" icon={<CheckIcon size={14} />} onClick={() => void confirm(toConfirm.map((row) => row.id), 'confirm')}
               disabled={busy} loading={running === 'confirm'}>
               Подтвердить ОКТРУ · {toConfirm.length}
             </Button>}
@@ -325,7 +325,7 @@ function BatchRow({ row, same, selected, history, units, actions, onToggle }: {
           {/* Выбор в списке или в поиске — решение сотрудника: ОКТРУ сразу подтверждён (и в таких же строках инвойса). */}
           <OktruPicker row={row} disabled={!canEdit} remark={remarks.oktru} onChoose={(code) => void save(row, { oktru: code }, true)} />
           {row.fields.oktru && <span className="nct-sub">
-            {row.oktruConfirmed ? <span className="nct-confirmed"><CheckIcon />подтверждён</span>
+            {row.oktruConfirmed ? <span className="nct-confirmed"><CheckIcon size={14} />подтверждён</span>
               : <>предложен
                 {row.status === 'draft' && <button type="button" className="button-link nct-confirm" disabled={busy} onClick={() => confirm(row)}>Подтвердить</button>}</>}
           </span>}
@@ -348,7 +348,7 @@ function BatchRow({ row, same, selected, history, units, actions, onToggle }: {
         </span>
       </td>
       <td className="nct-ntin-col">{row.ntin ? row.productUrl
-        ? <a href={row.productUrl} target="_blank" rel="noreferrer"><code>{row.ntin}</code><ExternalIcon /></a>
+        ? <a href={row.productUrl} target="_blank" rel="noreferrer"><code>{row.ntin}</code><ExternalIcon size={14} /></a>
         : <code>{row.ntin}</code> : <span className="dir-none">—</span>}
         {row.requestId && <span className="nct-sub">заявка {row.requestId}</span>}
       </td>
@@ -379,7 +379,7 @@ function NctResponse({ row, busy, running, act }: { row: NctRow; busy: boolean; 
   return <tr className="nct-note-row">
     <td colSpan={columns}>
       <div className={row.error || row.status === 'rejected' ? 'nct-response error' : 'nct-response warn'}>
-        <b><AlertIcon />{row.error ? `Ошибка отправки · строка ${row.sourceRow}` : `Ответ НКТ · строка ${row.sourceRow}`}</b>
+        <b><AlertIcon size={14} />{row.error ? `Ошибка отправки · строка ${row.sourceRow}` : `Ответ НКТ · строка ${row.sourceRow}`}</b>
         {row.error && <p>{row.error}</p>}
         {detail.comment && <p>{detail.comment}</p>}
         {detail.revisionDetails?.map((item, index) => <p key={index}><b className="nct-field-name">{fieldLabels[item.attributeCode as keyof NctFields] ?? item.attributeCode}:</b> {item.comment}</p>)}

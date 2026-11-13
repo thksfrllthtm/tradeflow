@@ -20,4 +20,7 @@
 
 .rv-card { display: flex; flex-direction: column; min-width: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); }
 
-
+/* Значок в строке текста (14px): «✓ применён», «Подробнее ↗». */
+.goods-inline-icon { flex: none; vertical-align: -0.2em; }
+/* Искра ИИ на светлом фоне — цвет ИИ; на зелёной (основной) кнопке — цвет текста кнопки. */
+.goods-ai-icon { color: var(--tf-ai); }

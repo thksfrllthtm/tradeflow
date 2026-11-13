@@ -20,7 +20,7 @@
 .dl-item > summary { display: grid; gap: 4px; list-style: none; cursor: pointer; }
 .dl-item > summary::-webkit-details-marker { display: none; }
 .dl-item > summary:focus-visible { outline: 2px solid var(--tf-green); outline-offset: 2px; border-radius: var(--tf-radius-sm); }
-.dl-item > summary .dl-top::after { content: '▾'; flex: none; color: var(--tf-faint); font-size: var(--fs-xs); transform: rotate(-90deg); transition: transform .15s; }
+.dl-item > summary .dl-top::after { content: ''; flex: none; align-self: center; width: 12px; height: 12px; background: var(--tf-chevron) no-repeat center; transform: rotate(-90deg); transition: transform .15s; }
 .dl-item[open] > summary .dl-top::after { transform: none; }
 .dl-item[open] > summary { margin-bottom: 4px; }
 .dl-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }

@@ -1,4 +1,5 @@
 import { KeyboardEvent, useEffect, useRef, useState } from 'react'
+import { ChevronDownIcon, SwapIcon } from '../icons'
 import { mainRates, TodayRate } from '@/shared/api/todayRates'
 import { formatRuDate } from '@/shared/lib/dates'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
@@ -48,7 +49,7 @@ function CurrencySelect({ value, codes, rates, label, onChange }: { value: strin
   return <div className="cur-select">
     <button type="button" className={open ? 'cur-select-button open' : 'cur-select-button'} onClick={() => setOpen(!open)} aria-haspopup="listbox" aria-expanded={open} aria-label={`${label}: ${value} — ${nameOf(value)}`}>
       <b>{value}</b><span>{nameOf(value)}</span>
-      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 4l2.5 2.5L7.5 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      <ChevronDownIcon size={14} />
     </button>
     {open && <div className="cur-list" onKeyDown={onKey}>
       <input className="cur-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Код или название: юань, CNY" aria-label="Поиск валюты" autoFocus />
@@ -101,7 +102,7 @@ export function RatesConverter({ rates }: { rates: TodayRate[] }) {
       <input className="app-header-converter-amount" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} aria-label="Сумма" autoFocus />
       <div className="app-header-converter-row">
         <CurrencySelect value={from} codes={codes} rates={rates} label="Из валюты" onChange={setFrom} />
-        <button type="button" className="icon-button cur-swap" onClick={() => { setFrom(to); setTo(from) }} title="Поменять местами" aria-label="Поменять валюты местами">⇅</button>
+        <button type="button" className="icon-button cur-swap" onClick={() => { setFrom(to); setTo(from) }} title="Поменять местами" aria-label="Поменять валюты местами"><SwapIcon /></button>
         <CurrencySelect value={to} codes={codes} rates={rates} label="В валюту" onChange={setTo} />
       </div>
       <output className="app-header-converter-result">{result === null ? '—' : `${amountText(result)} ${to}`}</output>

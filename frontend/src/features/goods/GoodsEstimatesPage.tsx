@@ -9,6 +9,7 @@ import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuDate, todayIso } from '@/shared/lib/dates'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button } from '@/shared/components/Button/Button'
+import { CloseIcon, TableIcon, PlusIcon } from '@/shared/components/icons'
 import { navigate, paths } from '@/shared/router/router'
 import { EstimatesSidebar } from './components/EstimatesSidebar/EstimatesSidebar'
 import './GoodsEstimatesPage.css'
@@ -120,7 +121,7 @@ export function GoodsEstimatesPage({ user, estimateId, onLogout }: Props) {
 
   return <main className="app-shell goods-estimates-app">
     <AppHeader user={user} section="estimates" onLogout={onLogout} />
-    {error && <p className="banner error" role="alert">{error}<button type="button" onClick={() => setError('')} aria-label="Закрыть сообщение">×</button></p>}
+    {error && <p className="banner error" role="alert">{error}<button type="button" onClick={() => setError('')} aria-label="Закрыть сообщение"><CloseIcon size={14} /></button></p>}
     <div className="estimates-workspace">
       <EstimatesSidebar title="Сметы товаров" estimates={estimates} selectedId={selected?.id ?? null} docked={!selected && !loading && estimates.length === 0} loading={loading} nameOf={estimateName} hrefOf={paths.goods} onCreate={() => void create()} onRemove={(estimate) => void remove(estimate)} />
       <section className="estimates-content">
@@ -139,7 +140,7 @@ export function GoodsEstimatesPage({ user, estimateId, onLogout }: Props) {
         /> : !loading && fresh && <div className="estimates-empty">
           {/* Как карточки этапов сметы: заголовок, три шага (как в шапке сметы) и зелёная кнопка. */}
           <div className="es-empty-card">
-            <svg className="es-empty-icon" width="32" height="32" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5" /><path d="M3.5 9h17M9 9v11.5M14.5 9v11.5" /></svg>
+            <span className="icon-tile xl es-empty-icon"><TableIcon size={24} /></span>
             <h1>Начните с новой сметы</h1>
             <p>Загрузите инвойс в Excel, проверьте строки и получите расчёт растаможки. Все сметы сохраняются в списке слева.</p>
             <ol className="es-empty-steps" aria-label="Этапы сметы">
@@ -147,7 +148,7 @@ export function GoodsEstimatesPage({ user, estimateId, onLogout }: Props) {
               <li><b>2</b><span>Проверка строк<small>коды, количество, вес</small></span></li>
               <li><b>3</b><span>Результат<small>пошлина, НДС, к оплате</small></span></li>
             </ol>
-            <button type="button" className="lg es-empty-create" onClick={() => void create()}>+ Создать смету</button>
+            <button type="button" className="lg es-empty-create with-icon" onClick={() => void create()}><PlusIcon />Создать смету</button>
           </div>
         </div>}
       </section>

@@ -261,6 +261,10 @@ button.lg, .secondary.lg { padding: 9px 17px; font-size: var(--fs-base); }
 /* На фото: круглая, тёмная полупрозрачная подложка, светлый значок; при наведении подложка светлее. */
 .icon-button.on-photo { border-color: transparent; border-radius: 50%; background: var(--tf-overlay-dark); color: var(--tf-on-green); }
 .icon-button.on-photo:hover:not(:disabled) { border-color: transparent; background: color-mix(in srgb, var(--tf-overlay-dark) 80%, var(--tf-on-green)); color: var(--tf-on-green); }
+/* Иконка из набора (icons.tsx) не сжимается во flex: размер на экране = size, толщина линии 1.5px. */
+.icon { flex: none; }
+/* Значок рядом с подписью кнопки или ссылки: в строку, по центру, промежуток 6px. */
+.with-icon { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 /* Кнопка-ссылка: действие внутри текста или строки. */
 .button-link { padding: 0; border: 0; background: none; color: var(--tf-green); font-size: inherit; font-weight: 500; line-height: inherit; cursor: pointer; }
 .button-link:hover:not(:disabled) { background: none; text-decoration: underline; }
@@ -279,6 +283,12 @@ button.lg, .secondary.lg { padding: 9px 17px; font-size: var(--fs-base); }
 .btn-swap { display: inline-grid; justify-items: center; }
 .btn-swap > * { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 6px; }
 .btn-swap > [aria-hidden="true"] { visibility: hidden; }
+
+/* Подложка иконки: квадрат 32 (иконка 16), .lg 40 (иконка 20) — скругление 8px; .xl 56 (иконка 24, большой пустой экран) — 12px.
+   Круглые подложки — только стрелки в просмотре фото и номера шагов. Цвет подложки и значка задаёт место. */
+.icon-tile { display: inline-grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: var(--tf-radius); background: var(--tf-chip); color: var(--tf-text-2); }
+.icon-tile.lg { width: 40px; height: 40px; }
+.icon-tile.xl { width: 56px; height: 56px; border-radius: var(--tf-radius-card); }
 
 /* Спиннер. В кнопке — 14px цветом текста кнопки. */
 .spinner { display: inline-block; flex: none; box-sizing: border-box; width: 16px; height: 16px; border: 2px solid var(--tf-border); border-top-color: var(--tf-green); border-radius: 50%; animation: tf-spin .8s linear infinite; }

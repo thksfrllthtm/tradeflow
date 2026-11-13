@@ -1,4 +1,5 @@
 import { KeyboardEvent, useEffect, useRef, useState } from 'react'
+import { CheckIcon } from '@/shared/components/icons'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatCode, nameParts } from '@/shared/tnved/codes'
@@ -76,7 +77,7 @@ export function TnvedPicker({ value, onChange, disabled = false }: { value: stri
     {open && <ul className="tnved-picker-list" ref={listRef} role="listbox">
       {matches.length === 0 ? <li className="tnved-picker-empty">{empty}</li>
         : matches.map((item, index) => <li key={item.code} role="option" aria-selected={item.code === value} className={[index === active ? 'active' : '', item.code === value ? 'selected' : ''].join(' ')} onMouseDown={(event) => { event.preventDefault(); pick(item) }} onMouseEnter={() => setActive(index)}>
-          <code>{formatCode(item.code)}</code>
+          <code>{formatCode(item.code)}{item.code === value && <> <CheckIcon size={14} className="tnved-picker-check" /></>}</code>
           <span title={nameParts(item.name).join(' ')}>{shortName(item)}</span>
           <small>{rates(item)}</small>
         </li>)}

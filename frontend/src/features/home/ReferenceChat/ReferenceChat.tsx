@@ -1,5 +1,6 @@
 import { ClipboardEvent, DragEvent, FormEvent, KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { Button, FileButton, IconButton } from '@/shared/components/Button/Button'
+import { ArrowUpIcon, CloseIcon, ImageIcon, PaperclipIcon, PlusIcon, SearchIcon, StopIcon } from '@/shared/components/icons'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { clipboardImages, clipboardText } from '@/shared/lib/clipboardImages'
@@ -330,9 +331,7 @@ export function ReferenceChat() {
     onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false) }} onDrop={onDrop}>
     <header className="rc-head">
       <div className="rc-title">
-        <span className="rc-logo" aria-hidden="true">
-          <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M4 5.5h12M4 10h8M4 14.5h5" /><circle cx="14.5" cy="13.5" r="2.6" /><path d="M16.4 15.4 18 17" /></svg>
-        </span>
+        <span className="icon-tile rc-logo" aria-hidden="true"><SearchIcon /></span>
         <div>
           <h2>Подбор кода ТН ВЭД</h2>
           <p>Фото или описание товара — код и почему именно он</p>
@@ -341,7 +340,7 @@ export function ReferenceChat() {
       <div className="rc-head-actions">
         <button type="button" className="secondary rc-history-toggle" onClick={() => setHistoryOpen((value) => !value)} aria-expanded={historyOpen}>История{history.length > 0 && ` · ${history.length}`}</button>
         {/* Всегда на месте: с пустого экрана видно, где начать заново (без разговора — неактивна). */}
-        <button type="button" className="secondary" onClick={startNew} disabled={!session} title={session ? 'Начать новый вопрос' : 'Вы уже в новом вопросе'}>+ Новый вопрос</button>
+        <button type="button" className="secondary" onClick={startNew} disabled={!session} title={session ? 'Начать новый вопрос' : 'Вы уже в новом вопросе'}><PlusIcon />Новый вопрос</button>
       </div>
     </header>
 
@@ -352,9 +351,7 @@ export function ReferenceChat() {
         <p className="rc-sr" role="status" aria-live="polite">{liveText(session)}</p>
         <div className="rc-thread" ref={threadRef}>
           {!session ? <div className="rc-empty">
-            <span className="rc-empty-icon" aria-hidden="true">
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="14" rx="3" /><circle cx="9" cy="11" r="2" /><path d="m21 16-4.5-4.5L7 19" /></svg>
-            </span>
+            <span className="icon-tile xl rc-empty-icon" aria-hidden="true"><ImageIcon size={24} /></span>
             <h3>Какой код у товара?</h3>
             <p>Перетащите фото, вставьте его через Ctrl+V или опишите товар. Сначала проверим базу решений компании, потом агент сверит примеры декларирования и пояснения к ТН ВЭД, найдёт код в номенклатуре и объяснит выбор.</p>
           </div> : <Thread session={session} onPhoto={(list, index) => setLightbox({ photos: list, index })}
@@ -376,7 +373,7 @@ export function ReferenceChat() {
           {error && <p className="rc-error" role="alert">{error}</p>}
           {photos.length > 0 && <div className="rc-attachments">{photos.map((photo, index) => <span key={index} className="rc-attachment">
             <img src={photo} alt="" />
-            <IconButton size="xs" tone="photo" onClick={() => setPhotos((current) => current.filter((_, at) => at !== index))} label="Убрать фото">×</IconButton>
+            <IconButton size="xs" tone="photo" onClick={() => setPhotos((current) => current.filter((_, at) => at !== index))} label="Убрать фото"><CloseIcon size={14} /></IconButton>
           </span>)}</div>}
           {menuActive && <ul id="rc-commands" className="rc-commands" role="listbox" aria-label="Команды">{menu.map((command) =>
             <li key={command.name} id={`rc-command-${command.name}`} role="option" aria-selected={command === menuActive}
@@ -388,7 +385,7 @@ export function ReferenceChat() {
           <div className="rc-input-row">
             <FileButton variant="icon" className="ghost rc-attach" title="Добавить фото (JPG, PNG)" label="Добавить фото" accept="image/jpeg,image/png" multiple
               onChange={(event) => { if (event.target.files) void addFiles(event.target.files); event.target.value = '' }} disabled={busy || photos.length >= maxPhotos}>
-              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15.5 9.5-5.6 5.6a3.4 3.4 0 0 1-4.8-4.8l6-6a2.3 2.3 0 0 1 3.2 3.2l-6 6a1.1 1.1 0 0 1-1.6-1.6l5.3-5.3" /></svg>
+              <PaperclipIcon />
             </FileButton>
             <textarea ref={inputRef} value={text} onChange={(event) => { setText(event.target.value); setMenuIndex(0) }} onKeyDown={onKeyDown} onPaste={onPaste} rows={1} maxLength={2000}
               placeholder={placeholder} aria-label="Вопрос о товаре" aria-autocomplete="list" aria-expanded={Boolean(menuActive)}
@@ -397,10 +394,10 @@ export function ReferenceChat() {
                 Идёт запрос — вместо значка спиннер (loadingText пустой: на кнопке только значок). */}
             {session?.status === 'running' && !session.shared && photos.length === 0
               ? <Button className="rc-send" onClick={() => void stop()} loading={busy} loadingText="" aria-label="Остановить" title="Остановить">
-                <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><rect x="2" y="2" width="10" height="10" rx="2" /></svg>
+                <StopIcon />
               </Button>
               : <Button type="submit" className="rc-send" loading={busy} loadingText="" disabled={!configured || (!text.trim() && photos.length === 0) || (working && photos.length === 0)} aria-label="Отправить">
-                <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M10 16V4M5 9l5-5 5 5" /></svg>
+                <ArrowUpIcon />
               </Button>}
           </div>
           <p className="rc-hint">

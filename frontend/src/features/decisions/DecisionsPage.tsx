@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
+import { AlertIcon, InfoIcon, PlusIcon } from '@/shared/components/icons'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
@@ -97,7 +98,7 @@ export function DecisionsPage({ user, onLogout }: { user: User; onLogout: () => 
       <PageHead title="База решений" subtitle="Проверенные примеры «товар из инвойса → код ТН ВЭД» с фото и обоснованием. На них опирается ИИ при подборе кода."
         actions={admin && <>
           <button type="button" className="secondary" onClick={() => setImportOpen(true)}>Импорт базы из Excel</button>
-          <button type="button" onClick={() => setManualOpen(true)}>+ Добавить вручную</button>
+          <button type="button" className="with-icon" onClick={() => setManualOpen(true)}><PlusIcon />Добавить вручную</button>
         </>} />
       {notice && <p className="dir-transfer-ok" role="status">{notice}</p>}
       {error && <p className="dir-transfer-error" role="alert">{error}</p>}
@@ -126,7 +127,7 @@ export function DecisionsPage({ user, onLogout }: { user: User; onLogout: () => 
                       ? <button type="button" className="dc-thumb" title="Открыть фото" aria-label="Открыть фото" onClick={(event) => { event.stopPropagation(); void openPhotos(item) }}><img src={item.thumb} alt="" /></button>
                       : <span className="dc-nophoto" aria-hidden="true" />}</td>
                     <td className="dc-names" title={name}>{name ? <span className="dc-name"><CopyButton text={name} label="наименование" /><span className="dc-name-text">{name}</span></span> : <span className="dir-none">—</span>}</td>
-                    <td className="dc-code-col"><CopyCode code={item.code} />{!item.nomenclature && <span className="dc-warn" title="Кода нет в номенклатуре ЕАЭС"> ⚠</span>}</td>
+                    <td className="dc-code-col"><CopyCode code={item.code} />{!item.nomenclature && <span className="dc-warn" title="Кода нет в номенклатуре ЕАЭС" role="img" aria-label="Кода нет в номенклатуре ЕАЭС"><AlertIcon size={14} /></span>}</td>
                     <td className="dc-price-col">{item.unitPriceUsd ? <><CopyCode code={item.unitPriceUsd.replace('.', ',')} number /> USD</> : <span className="dir-none">—</span>}</td>
                     <td className="dc-status-col">
                       <span className={`status-dot ${decisionStatusTones[item.status]} dc-status ${item.status}`}>{decisionStatusLabels[item.status]}</span>
@@ -144,7 +145,7 @@ export function DecisionsPage({ user, onLogout }: { user: User; onLogout: () => 
         {items.length < total && <div className="dc-more">Показано <b>{items.length}</b> из {total}<button type="button" className="secondary" onClick={() => void loadMore()}>Показать ещё</button></div>}
       </section>
       <p className="dc-disclaimer">
-        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><circle cx="8" cy="8" r="6.3" /><path d="M8 7.3v3.6" /><circle cx="8" cy="5" r=".4" fill="currentColor" /></svg>
+        <InfoIcon size={14} />
         <span>«Проверено» ставит администратор. Исправленный при проверке код отмечается «ИИ ошибся». Проверенное решение агент считает сильным доводом, а тот же товар находится сразу, без ИИ.</span>
       </p>
     </section>

@@ -1,11 +1,9 @@
 import { useState } from 'react'
+import { CheckIcon, ChevronDownIcon, ChevronUpIcon, CloseIcon, ExternalIcon, StateOffIcon } from '@/shared/components/icons'
 import { plural } from '@/shared/lib/plural'
 import { AgentMessage } from './agentApi'
+import { toolIcons } from './toolIcons'
 
-const toolIcons: Record<string, string> = {
-  search_nomenclature: '🔍', get_codes: '✔️', list_heading: '📂', open_details: '📄', search_decisions: '🗂️', search_directory: '📚',
-  open_goods_help: '📋', open_link: '🔗', search_in_document: '🔎', web_search: '🌐', web_page: '🌐', photo: '🖼️', look_at_photo: '📷', search_declarations: '📑', general: '🗃️', act: '📖',
-}
 
 // Сообщения чата после поиска в базе: шаги агента (инструменты и его пояснения) — одной
 // сворачиваемой группой, остальное — по одному.
@@ -52,18 +50,19 @@ export function AgentChecks({ messages, searching, running, baseFound }: { messa
   }
   return <ul className="ag-checks">
     {rows.map((row) => <li key={row.label} className={`ag-check-row ${row.state}`}>
-      <CheckIcon state={row.state} />
+      <CheckStateIcon state={row.state} />
       <span>{row.label}</span>
       <small>{row.summary}</small>
     </li>)}
   </ul>
 }
 
-function CheckIcon({ state }: { state: CheckState }) {
+// Состояние источника: готово — галочка, ошибка — крестик, не понадобился — черта.
+function CheckStateIcon({ state }: { state: CheckState }) {
   if (state === 'run') return <span className="spinner" aria-label="идёт" />
-  if (state === 'fail') return <svg className="ag-check-icon" width="16" height="16" viewBox="0 0 16 16" aria-label="ошибка" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><circle cx="8" cy="8" r="6.5" /><path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" /></svg>
-  if (state === 'idle') return <svg className="ag-check-icon" width="16" height="16" viewBox="0 0 16 16" aria-label="не было" fill="none" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2 2"><circle cx="8" cy="8" r="6.5" /></svg>
-  return <svg className="ag-check-icon" width="16" height="16" viewBox="0 0 16 16" aria-label="готово" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="8" r="6.5" /><path d="M5.3 8.2l1.9 1.9 3.6-3.8" /></svg>
+  if (state === 'fail') return <CloseIcon className="ag-check-icon" role="img" aria-hidden={false} aria-label="ошибка" />
+  if (state === 'idle') return <StateOffIcon className="ag-check-icon" role="img" aria-hidden={false} aria-label="не было" />
+  return <CheckIcon className="ag-check-icon" role="img" aria-hidden={false} aria-label="готово" />
 }
 
 // Ход подбора: свёрнут после итога, пока агент работает — открыт.
@@ -74,7 +73,7 @@ export function StepsGroup({ messages, live }: { messages: AgentMessage[]; live:
   return <section className={expanded ? 'ag-steps open' : 'ag-steps'}>
     <button type="button" className="ag-steps-toggle" onClick={() => setOpen((value) => !value)} aria-expanded={expanded} disabled={live}>
       <span>Ход подбора</span><small>{steps} {plural(steps, 'шаг', 'шага', 'шагов')}</small>
-      {!live && <i aria-hidden="true">{expanded ? '▴' : '▾'}</i>}
+      {!live && (expanded ? <ChevronUpIcon size={14} className="ag-steps-caret" /> : <ChevronDownIcon size={14} className="ag-steps-caret" />)}
     </button>
     {expanded && <ol className="ag-steps-list">
       {messages.map((message) => {
@@ -87,7 +86,7 @@ export function StepsGroup({ messages, live }: { messages: AgentMessage[]; live:
           <span className="ag-step-icon" aria-hidden="true">{toolIcons[tool] ?? '•'}</span>
           <span className="ag-step-label">{label}</span>
           <span className="ag-step-detail">{detail}</span>
-          {url && <a href={url} target="_blank" rel="noreferrer" title="Открыть страницу кода">↗</a>}
+          {url && <a href={url} target="_blank" rel="noreferrer" title="Открыть страницу кода" aria-label="Открыть страницу кода"><ExternalIcon size={14} /></a>}
         </li>
       })}
     </ol>}

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ArrowLeftIcon, ArrowRightIcon, CloseIcon } from '@/shared/components/icons'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuTime } from '@/shared/lib/dates'
@@ -56,7 +57,7 @@ export function AgentLogPage({ user, onLogout }: { user: User; onLogout: () => v
     <section className="directory-page alog">
       <PageHead title="Журнал агента" count={summary ? total : undefined}
         subtitle="Подборы кодов всех сотрудников: что предложила основная модель, что — теневая, какой код применили и что подтвердила проверка." />
-      {error && <p className="banner error" role="alert">{error}<button type="button" onClick={() => setError('')}>×</button></p>}
+      {error && <p className="banner error" role="alert">{error}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError('')}><CloseIcon size={14} /></button></p>}
       {summary && shadow && <div className="alog-summary">
         <Stat label="Подборов" value={String(total)} note={`с итогом: ${summary.withResult}`} />
         <Stat label="Модели согласны" value={percent(summary.agree, summary.agree + summary.disagree)} note={`код: ${summary.agree} из ${summary.agree + summary.disagree} · документы: ${summary.documentsAgree} из ${summary.documentsCompared}`} />
@@ -102,8 +103,8 @@ export function AgentLogPage({ user, onLogout }: { user: User; onLogout: () => v
         <div className="alog-more">
           <span>{rangeText(page, pageSize, total)}</span>
           {pages > 1 && <div>
-            <button type="button" className="secondary" onClick={() => setPage(page - 1)} disabled={page <= 1 || loading}>← Новее</button>
-            <button type="button" className="secondary" onClick={() => setPage(page + 1)} disabled={page >= pages || loading}>Старее →</button>
+            <button type="button" className="secondary" onClick={() => setPage(page - 1)} disabled={page <= 1 || loading}><ArrowLeftIcon size={14} />Новее</button>
+            <button type="button" className="secondary" onClick={() => setPage(page + 1)} disabled={page >= pages || loading}>Старее<ArrowRightIcon size={14} /></button>
           </div>}
         </div>
       </div>

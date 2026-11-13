@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from 'react'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
+import { CloseIcon, ExternalIcon, InfoIcon } from '@/shared/components/icons'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
@@ -77,7 +78,7 @@ export function NomenclaturePage({ user, onLogout }: { user: User; onLogout: () 
       {antiDumpingOpen && <AntiDumpingPanel onLoaded={setAntiDumpingCount}
         onPickCode={(code) => { setQuery(formatMeasureCode(code)); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />}
       {riskIndicators.panel}
-      {error && <p className="dir-transfer-error nom-note" role="alert">{error}<IconButton size="xs" tone="ghost" className="dir-transfer-close" onClick={() => setError('')} label="Закрыть">×</IconButton></p>}
+      {error && <p className="dir-transfer-error nom-note" role="alert">{error}<IconButton size="xs" tone="ghost" className="dir-transfer-close" onClick={() => setError('')} label="Закрыть сообщение"><CloseIcon size={14} /></IconButton></p>}
 
       {/* Как «База решений» и этапы сметы: карточка до низа окна, в ней поиск, таблица и «Показать ещё». */}
       <section className="nom-card" aria-label="Коды ТН ВЭД">
@@ -113,7 +114,7 @@ export function NomenclaturePage({ user, onLogout }: { user: User; onLogout: () 
                   <td className="nom-sir" title={item.sir ? [item.sir.file && `Файл: ${item.sir.file}`, `Профиль ${item.sir.profile}`].filter(Boolean).join(' · ') : undefined}>
                     {item.sir ? <>{formatDisplayNumber(item.sir.priceUsd)}{item.sir.file && <small> · {item.sir.file.replace(/\.xlsx?$/i, '')}</small>}</> : <span className="dir-none">—</span>}
                   </td>
-                  <td className="nom-link">{item.detailsUrl && <a href={item.detailsUrl} target="_blank" rel="noreferrer" title={`Код ${item.code} на ${source?.source ?? 'сайте источника'}: примечания, документы, меры`} aria-label={`Подробнее о коде ${item.code}`}>↗</a>}</td>
+                  <td className="nom-link">{item.detailsUrl && <a href={item.detailsUrl} target="_blank" rel="noreferrer" title={`Код ${item.code} на ${source?.source ?? 'сайте источника'}: примечания, документы, меры`} aria-label={`Подробнее о коде ${item.code}`}><ExternalIcon size={14} /></a>}</td>
                 </tr></Fragment>
               })}
           </tbody>
@@ -125,7 +126,7 @@ export function NomenclaturePage({ user, onLogout }: { user: User; onLogout: () 
       </div>
       </section>
       <p className="nom-disclaimer">
-        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><circle cx="8" cy="8" r="6.3" /><path d="M8 7.3v3.6" /><circle cx="8" cy="5" r=".4" fill="currentColor" /></svg>
+        <InfoIcon size={14} />
         <span>«Пошлина ЕТТ» — Единый таможенный тариф ЕАЭС. «Ставка РК» — ставка ниже ЕТТ по обязательствам Казахстана в ВТО (<a href="https://eec.eaeunion.org/comission/department/catr/ttr/stavki.php" target="_blank" rel="noreferrer">перечень РК</a>). НДС 16% — основная ставка Казахстана.</span>
       </p>
     </section>

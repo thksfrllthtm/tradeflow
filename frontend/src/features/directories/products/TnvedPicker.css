@@ -23,7 +23,7 @@
 }
 .tnved-picker-list li { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 1px 8px; padding: 8px 8px; border-radius: var(--tf-radius); cursor: pointer; }
 .tnved-picker-list li.active { background: var(--tf-chip); }
-.tnved-picker-list li.selected code::after { content: ' ✓'; color: var(--tf-green); }
+.tnved-picker-check { color: var(--tf-green); vertical-align: -2px; }
 .tnved-picker-list code { grid-row: span 2; color: var(--tf-text); font-family: var(--tf-mono); font-variant-numeric: tabular-nums; font-size: var(--fs-sm); font-weight: 400; white-space: nowrap; }
 .tnved-picker-list span { overflow: hidden; color: var(--tf-text); font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
 .tnved-picker-list small { color: var(--tf-muted); font-size: var(--fs-xs); }

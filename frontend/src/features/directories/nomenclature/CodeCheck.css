@@ -30,6 +30,5 @@ p.code-check-note { margin: 0; }
 }
 
 /* Номенклатура: код есть в ТН ВЭД, ссылка на страницу кода в источнике */
-.code-check-link { align-self: center; margin-right: 4px; color: var(--tf-green); font-size: var(--fs-xs); font-weight: 600; text-decoration: none; white-space: nowrap; }
-.code-check-link::after { content: " ↗"; }
+.code-check-link { display: inline-flex; align-items: center; gap: 4px; align-self: center; margin-right: 4px; color: var(--tf-green); font-size: var(--fs-xs); font-weight: 600; text-decoration: none; white-space: nowrap; }
 .code-check-link:hover { text-decoration: underline; }

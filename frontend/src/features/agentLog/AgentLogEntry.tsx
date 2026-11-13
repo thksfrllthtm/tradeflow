@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ExternalIcon } from '@/shared/components/icons'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { LinkText } from '@/shared/components/LinkText/LinkText'
@@ -59,8 +60,8 @@ export function AgentLogEntryPanel({ id, onClose }: { id: number; onClose: () =>
                 {marks.map((mark) => <span key={mark.text} className={`status-dot ${mark.tone === 'bad' ? 'error' : mark.tone} alog-mark`}>{mark.text}</span>)}
               </p>
               <div className="alog-item-links">
-                {row.estimateId && <Link href={paths.goods(row.estimateId)}>Открыть смету ↗</Link>}
-                {row.decision && <Link href={paths.decisions}>Запись в базе решений ↗</Link>}
+                {row.estimateId && <Link href={paths.goods(row.estimateId)}>Открыть смету<ExternalIcon size={14} /></Link>}
+                {row.decision && <Link href={paths.decisions}>Запись в базе решений<ExternalIcon size={14} /></Link>}
               </div>
             </div>
             {photos.length > 0 && <div className="alog-photos">

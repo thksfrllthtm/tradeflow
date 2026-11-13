@@ -9,8 +9,8 @@
 .dir-transfer-row > div { flex: 1 1 auto; min-width: 0; }
 .dir-transfer-row strong { color: var(--tf-text); font-size: var(--fs-md); }
 .dir-transfer-row p { margin: 2px 0 0; color: var(--tf-muted); font-size: var(--fs-xs); }
-/* Крестик — .icon-button.ghost; знак «×» крупнее текста кнопки. */
-.dir-transfer-close { flex: 0 0 auto; font-size: var(--fs-lg); line-height: 1; }
+/* Крестик — .icon-button.ghost с CloseIcon. */
+.dir-transfer-close { flex: 0 0 auto; }
 .dir-transfer-check { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
 .dir-transfer-ok { margin: 0; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-green-soft); color: var(--tf-green); font-size: var(--fs-sm); }
 .dir-transfer-error { margin: 0; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-error-bg); color: var(--tf-error); font-size: var(--fs-sm); font-weight: 600; }

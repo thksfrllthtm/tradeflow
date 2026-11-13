@@ -22,6 +22,7 @@
 /* Код — цифрами интерфейса (как на других страницах), а не моноширинным с широкими пробелами. */
 .dbase-table .c-code { width: 120px; white-space: nowrap; }
 .dbase-table .c-code code { font-family: var(--tf-num); font-size: var(--fs-md); font-weight: 500; }
+.dbase-approved { vertical-align: -2px; }
 .dbase-table .c-name { max-width: 0; }
 .dbase-table .c-name span { display: -webkit-box; overflow: hidden; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .dbase-table .c-measures { width: 130px; }
@@ -66,6 +67,7 @@
 .dbase-versions > span { color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
 .dbase-versions select { width: auto; min-width: 260px; margin: 0; font-family: var(--tf-num); }
 .dbase-product { display: grid; gap: 2px; margin: 0 0 12px; color: var(--tf-text); font-size: var(--fs-md); line-height: 1.45; }
+.dbase-product a { display: inline-flex; align-items: center; justify-self: start; gap: 4px; }
 .dbase-product small { color: var(--tf-muted); font-size: var(--fs-xs); }
 .dbase-goods { max-width: 90ch; margin-bottom: 16px; }
 .dbase-goods b { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
@@ -80,12 +82,12 @@
 .dbase-acts a:hover { color: var(--tf-green); text-decoration: underline; text-underline-offset: 2px; }
 .dbase-acts small { color: var(--tf-muted); font-size: var(--fs-xs); }
 .dbase-help summary { cursor: pointer; color: var(--tf-text-2); font-size: var(--fs-md); }
-.dbase-help summary a { margin-left: 6px; color: var(--tf-green); }
+.dbase-help summary a { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; color: var(--tf-green); }
 .dbase-help pre { max-height: 420px; margin: 8px 0 0; padding: 8px 12px; overflow: auto; border: 1px solid var(--tf-border-inner); border-radius: var(--tf-radius); background: var(--tf-bg); font-size: var(--fs-xs); line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
 
 /* Карточка локального акта: строка описания, полоса «переключатель · фильтр · счётчик». */
 .dbase-actmeta { margin: 0 0 12px; font-size: var(--fs-sm); }
-.dbase-actmeta a { color: var(--tf-green); white-space: nowrap; }
+.dbase-actmeta a { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-green); white-space: nowrap; }
 .dbase-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }
 .dbase-bar .dbase-bar-search { flex: 0 1 320px; }
 .dbase-bar > .dbase-muted { margin-left: auto; font-size: var(--fs-sm); }

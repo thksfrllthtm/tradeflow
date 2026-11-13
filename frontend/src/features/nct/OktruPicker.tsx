@@ -70,13 +70,13 @@ export function OktruPicker({ row, disabled, remark, onChoose }: { row: NctRow; 
           className={item.code === row.fields.oktru ? 'active' : undefined} title={`${item.code} · ${candidateNote(item)}`} onClick={() => choose(item.code)}>
           {/* Процент не отрывается от последнего слова при переносе длинного названия. */}
           <span>{item.name}{candidateScore(item) !== undefined && <span className="nct-pct">&nbsp;·&nbsp;{item.confidence}%</span>}</span>
-          {item.code === row.fields.oktru && <CheckIcon />}
+          {item.code === row.fields.oktru && <CheckIcon size={14} />}
         </button>)}
         {row.fields.oktru && !chosen && <button type="button" role="option" aria-selected className="active" onClick={close}>
-          <span>{row.oktruName || row.fields.oktru}</span><CheckIcon />
+          <span>{row.oktruName || row.fields.oktru}</span><CheckIcon size={14} />
         </button>}
         <button type="button" className={searching ? 'other open' : 'other'} aria-expanded={searching} onClick={() => setSearching((open) => !open)}>
-          <span>Другой код…</span><ChevronRightIcon />
+          <span>Другой код…</span><ChevronRightIcon size={14} />
         </button>
       </div>
       {searching && <SearchPanel current={row.fields.oktru} maxHeight={maxHeight} onChoose={choose} />}

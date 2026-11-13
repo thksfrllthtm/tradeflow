@@ -1,4 +1,5 @@
 import { ReactNode, useEffect, useRef, useState } from 'react'
+import { ChevronDownIcon } from '@/shared/components/icons'
 import './ColumnFieldMenu.css'
 
 export type ColumnField = { value: string; label: string }
@@ -70,7 +71,7 @@ export function ColumnFieldMenu({ anchor, fields, chosen, holder, ignoreSelector
       return <div key="data" className="xp-menu-names">
         <button type="button" className={inGroup ? 'xp-menu-group has-chosen' : 'xp-menu-group'} aria-expanded={dataOpen} onClick={() => setDataOpen((open) => !open)} title={dataHint}>
           <span>Данные</span>
-          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 4.5l3 3 3-3" /></svg>
+          <ChevronDownIcon size={14} />
         </button>
         {dataOpen && <div className="xp-menu-sub" role="group" aria-label="Данные">
           {data.map((field) => option(field, dataLabel[field.value] ?? field.label, dataHint))}

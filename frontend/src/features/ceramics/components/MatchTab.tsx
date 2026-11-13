@@ -1,4 +1,5 @@
 import { ChangeEvent, useMemo, useRef, useState } from 'react'
+import { ArrowRightIcon, CloseIcon } from '@/shared/components/icons'
 import { FileButton } from '@/shared/components/Button/Button'
 import { goodsApi } from '@/shared/api/goodsApi'
 import { DropZone } from '@/shared/components/DropZone/DropZone'
@@ -174,7 +175,7 @@ export function MatchTab({ types, ai }: Props) {
   const fileInput = <input type="file" accept=".xlsx" disabled={loading || running} onChange={pickFile} />
 
   return <div className="cer-match">
-    {error && <p className="banner error" role="alert">{error}<button type="button" onClick={() => setError('')}>×</button></p>}
+    {error && <p className="banner error" role="alert">{error}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError('')}><CloseIcon size={14} /></button></p>}
     {ai && !ai.configured && <p className="cer-note warn">ИИ не настроен на сервере: неизвестные марки определяются только по совпадениям с базой.</p>}
 
     {!parsed
@@ -197,7 +198,7 @@ export function MatchTab({ types, ai }: Props) {
             <FileButton accept=".xlsx" onChange={pickFile} busy={loading} disabled={running}>{loading ? 'Читаем…' : 'Заменить файл'}</FileButton>
             {running
               ? <button type="button" className="secondary" onClick={stop}>Остановить</button>
-              : <button type="button" onClick={() => void run()} disabled={loading || rowsIncluded === 0 || (!mapping.mark && !mapping.chineseName)}>{groups.length ? 'Подобрать заново' : 'Подобрать'} <span aria-hidden="true">→</span></button>}
+              : <button type="button" onClick={() => void run()} disabled={loading || rowsIncluded === 0 || (!mapping.mark && !mapping.chineseName)}>{groups.length ? 'Подобрать заново' : 'Подобрать'} <ArrowRightIcon className="cer-next" /></button>}
           </div>
         </div>
         {running && <div className="cer-progress" role="status">

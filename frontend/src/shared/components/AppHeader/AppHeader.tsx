@@ -5,6 +5,7 @@ import { paths } from '@/shared/router/router'
 import { useTodayRates } from '@/shared/api/todayRates'
 import { RatesConverter } from './RatesConverter'
 import { HintsPanel } from './HintsPanel'
+import { BookIcon, ChevronDownIcon } from '../icons'
 import './AppHeader.css'
 
 // home — главная, на неё ведут логотип и пункт «Главная».
@@ -46,8 +47,6 @@ function initials(user: User) {
   return ((parts[0]?.[0] ?? '') + (parts[1]?.[0] ?? '')).toUpperCase() || '?'
 }
 
-const bookIcon = <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h7.5a2 2 0 0 1 2 2v9H5a2 2 0 0 1-2-2v-9Zm0 9a2 2 0 0 1 2-2h7.5M6 5.5h4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
-const chevron =<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 4l2.5 2.5L7.5 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
 
 // Общая шапка всех страниц: логотип, «Главная», «Сметы», группы разделов (Коды ТН ВЭД, Инструменты, Администрирование),
 // курс НБРК с конвертером валют и меню профиля (кто вошёл, Выйти). На узком экране меню переносится на вторую строку.
@@ -126,13 +125,13 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
         // Открыта страница из группы — группа подсвечена, а рядом с её названием видно, какая именно страница.
         const current = menu.items.find((item) => item.value === section)
         return <details key={menu.label} className={current ? 'app-menu active' : 'app-menu'}>
-          <summary>{menu.label}{current && !compact && <span className="app-menu-current"> · {current.label}</span>}{chevron}</summary>
+          <summary>{menu.label}{current && !compact && <span className="app-menu-current"> · {current.label}</span>}<ChevronDownIcon size={14} /></summary>
           <div className="app-menu-pop" onClick={closeMenu}>{menu.items.map(link)}</div>
         </details>
       })}
     </nav>
     {rates && rates.length > 0 && <RatesConverter rates={rates} />}
-    <button type="button" className="secondary app-header-hints" onClick={() => setHintsOpen(true)} aria-haspopup="dialog" title="Подсказки для сотрудников">{bookIcon}Справочник</button>
+    <button type="button" className="secondary app-header-hints" onClick={() => setHintsOpen(true)} aria-haspopup="dialog" title="Подсказки для сотрудников"><BookIcon />Справочник</button>
     {hintsOpen && <HintsPanel canEdit={isAdmin(user)} onClose={() => setHintsOpen(false)} />}
     <details className="app-menu app-header-user">
       <summary className="app-header-avatar" title={user.name || user.email} aria-label={`Профиль: ${user.name || user.email}`}>{initials(user)}</summary>

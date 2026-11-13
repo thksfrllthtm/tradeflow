@@ -1,4 +1,5 @@
 import { MouseEvent, useEffect, useState } from 'react'
+import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from '../icons'
 import { useDialogFocus } from '@/shared/hooks/useDialogFocus'
 import { useEscape } from '@/shared/hooks/useEscape'
 import './PhotoLightbox.css'
@@ -34,8 +35,8 @@ export function PhotoLightbox({ photos, startIndex, onClose }: Props) {
 
   return <div ref={dialogRef} tabIndex={-1} className="image-lightbox product-lightbox" role="dialog" aria-modal="true" aria-label="Фотографии товара" onClick={onClose}>
     <div className="image-lightbox-card image-gallery-card" onClick={(event) => event.stopPropagation()}>
-      <button type="button" className="image-lightbox-close" onClick={onClose} aria-label="Закрыть">×</button>
-      {many && <button type="button" className="image-gallery-arrow image-gallery-prev" onClick={() => move(-1)} aria-label="Предыдущая фотография">‹</button>}
+      <button type="button" className="image-lightbox-close" onClick={onClose} aria-label="Закрыть"><CloseIcon /></button>
+      {many && <button type="button" className="image-gallery-arrow image-gallery-prev" onClick={() => move(-1)} aria-label="Предыдущая фотография"><ChevronLeftIcon size={20} /></button>}
       <div className="image-zoom">
         <img src={photos[index]} alt={`Фото товара ${index + 1} из ${photos.length}`} className={zoom ? 'zoomed' : undefined}
           title={zoom ? 'Щёлкните, чтобы уменьшить' : 'Щёлкните, чтобы увеличить'}
@@ -43,7 +44,7 @@ export function PhotoLightbox({ photos, startIndex, onClose }: Props) {
           onClick={(event) => setZoom(zoom ? null : point(event))}
           onMouseMove={(event) => { if (zoom) setZoom(point(event)) }} />
       </div>
-      {many && <button type="button" className="image-gallery-arrow image-gallery-next" onClick={() => move(1)} aria-label="Следующая фотография">›</button>}
+      {many && <button type="button" className="image-gallery-arrow image-gallery-next" onClick={() => move(1)} aria-label="Следующая фотография"><ChevronRightIcon size={20} /></button>}
       {many && <small className="image-gallery-counter">{index + 1} / {photos.length}</small>}
     </div>
   </div>

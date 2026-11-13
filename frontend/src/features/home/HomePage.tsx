@@ -1,5 +1,6 @@
 import { MouseEvent, ReactNode, useCallback, useEffect, useState } from 'react'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
+import { BookIcon, CalculatorIcon, CheckIcon, ChevronRightIcon, PlusIcon } from '@/shared/components/icons'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
@@ -16,13 +17,6 @@ import './HomePage.css'
 
 // Сколько последних смет в списке: он прокручивается внутри, полный список — «Все сметы».
 const recentLimit = 30
-
-const icon = { width: 20, height: 20, viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true }
-const PlusIcon = () => <svg {...icon}><path d="M10 4.5v11M4.5 10h11" /></svg>
-const CodesIcon = () => <svg {...icon}><rect x="3.5" y="3" width="13" height="14" rx="2" /><path d="M7 7h6M7 10h6M7 13h3.5" /></svg>
-const UtilFeeIcon = () => <svg {...icon}><rect x="4.5" y="3" width="11" height="14" rx="2" /><path d="M7.5 6.5h5M7.5 10h1M11.5 10h1M7.5 13.5h1M11.5 13.5h1" /></svg>
-const CheckIcon = () => <svg {...icon}><path d="M4 10.5l4 4 8-9" /><path d="M3.5 4h5M3.5 7h3" /></svg>
-const ArrowIcon = () => <svg {...icon} width={16} height={16}><path d="M7 5l5 5-5 5" /></svg>
 
 
 // Главная: приветствие и курсы; справа (на узком окне — сверху) быстрые действия, что ждёт
@@ -82,10 +76,10 @@ export function HomePage({ user, onLogout }: { user: User; onLogout: () => void 
                 <ActionBody icon={<PlusIcon />} title="Новая смета" text="Загрузите инвойс Excel и получите расчёт растаможки" />
               </Link>}
               <Link className="home-action" href={paths.nomenclature} title="Полная номенклатура ТН ВЭД ЕАЭС: поиск кода, ставки пошлины и НДС">
-                <ActionBody icon={<CodesIcon />} title="Номенклатура ТН ВЭД" text="Поиск кода, ставки пошлины и НДС" />
+                <ActionBody icon={<BookIcon />} title="Номенклатура ТН ВЭД" text="Поиск кода, ставки пошлины и НДС" />
               </Link>
               <Link className="home-action" href={paths.utilFee} title="Расчёт утильсбора за товар или упаковку">
-                <ActionBody icon={<UtilFeeIcon />} title="Утильсбор" text="Расчёт утильсбора за товар или упаковку" />
+                <ActionBody icon={<CalculatorIcon />} title="Утильсбор" text="Расчёт утильсбора за товар или упаковку" />
               </Link>
               <Link className="home-action" href={paths.exportCheck} title="Сравнить инвойс с экспортной декларацией из Китая: итоги, реквизиты и каждая строка">
                 <ActionBody icon={<CheckIcon />} title="Сверка экспортной" text="Инвойс против экспортной декларации КНР" />
@@ -95,13 +89,13 @@ export function HomePage({ user, onLogout }: { user: User; onLogout: () => void 
             {admin && decisionCount > 0 && <Link className="home-notice" href={`${paths.decisions}?status=pending`}>
               <span className="home-notice-dot" aria-hidden="true" />
               <span><b>{decisionCount} {plural(decisionCount, 'решение', 'решения', 'решений')} по кодам</b> {plural(decisionCount, 'ждёт', 'ждут', 'ждут')} вашей проверки в базе решений</span>
-              <ArrowIcon />
+              <ChevronRightIcon />
             </Link>}
 
             {estimator && <section className="home-section" aria-labelledby="home-recent">
               <div className="home-section-head">
                 <h2 id="home-recent">Последние сметы{estimates && estimates.length > 0 && <span className="dir-count home-count">{estimates.length}</span>}</h2>
-                <Link href={paths.goods()}>Все сметы<ArrowIcon /></Link>
+                <Link href={paths.goods()}>Все сметы<ChevronRightIcon size={14} /></Link>
               </div>
               {listError ? <div className="home-state error" role="alert">
                 <p><b>Сметы не загрузились.</b> {listError}</p>
@@ -130,7 +124,7 @@ export function HomePage({ user, onLogout }: { user: User; onLogout: () => void 
 
 function ActionBody({ icon, title, text }: { icon: ReactNode; title: string; text: string }) {
   return <>
-    <span className="home-action-icon">{icon}</span>
+    <span className="icon-tile home-action-icon">{icon}</span>
     <span className="home-action-title">{title}</span>
     <span className="home-action-text">{text}</span>
   </>

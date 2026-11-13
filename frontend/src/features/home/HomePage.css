@@ -32,13 +32,13 @@
 /* Быстрые действия — одной высоты, в одну строку: иконка и название; пояснение — в подсказке. */
 .home .home-action {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1fr);
+  grid-template-columns: 32px minmax(0, 1fr);
   column-gap: 12px;
   row-gap: 1px;
   align-items: center;
   min-height: 0;
   min-height: 48px;
-  padding: 8px 16px;
+  padding: 7px 16px;
   border: 1px solid var(--tf-border);
   border-radius: var(--tf-radius-card);
   background: var(--tf-card);
@@ -51,7 +51,8 @@
   transition: border-color .15s, background .15s;
 }
 .home .home-action:hover:not(:disabled) { border-color: var(--tf-muted); background: var(--tf-card); }
-.home-action-icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--tf-radius); background: var(--tf-green-soft); color: var(--tf-green); }
+/* Подложка — общая .icon-tile (32, иконка 16); здесь только зелёные цвета. */
+.home-action-icon { background: var(--tf-green-soft); color: var(--tf-green); }
 .home-action-title { font-size: var(--fs-base); font-weight: 600; letter-spacing: 0; }
 .home-action-text { display: none; }
 

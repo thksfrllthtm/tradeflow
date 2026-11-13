@@ -1,4 +1,5 @@
 import { KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDownIcon } from '@/shared/components/icons'
 import './AntiDumpingChooser.css'
 
 // Вариант ставки антидемпинга с сервера (реестр ЕЭК): страна, производитель или вид товара, ставка.
@@ -95,7 +96,7 @@ export function AntiDumpingChooser({ info, choice, disabled, onChoose }: Props) 
   const below = anchor ? window.innerHeight - anchor.bottom > 320 : true
   return <>
     <button ref={buttonRef} type="button" className={`dump-choose ${tone}`} disabled={disabled} title={info.text || fullLabel} aria-label={fullLabel} aria-haspopup="dialog" aria-expanded={Boolean(anchor)}
-      onClick={(event) => setAnchor(anchor ? null : event.currentTarget.getBoundingClientRect())}>{label}<svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 4l2.5 2.5L7.5 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
+      onClick={(event) => setAnchor(anchor ? null : event.currentTarget.getBoundingClientRect())}>{label}<ChevronDownIcon size={14} /></button>
     {anchor && <div ref={menuRef} className="dump-menu" role="dialog" aria-label="Варианты антидемпинга" onKeyDown={moveFocus}
       style={{ left, width, ...(below ? { top: anchor.bottom + 4 } : { bottom: window.innerHeight - anchor.top + 4 }) }}>
       {info.text && <p className="dump-menu-text">{info.text}</p>}

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { CheckIcon, ExternalIcon } from '@/shared/components/icons'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -74,7 +75,7 @@ export function LocalActPanel({ act, query, onClose }: { act: LegalActRow; query
     <p className="dbase-muted dbase-actmeta">
       {kindLabels[act.kind] ?? act.kind}{act.measureType && ` · ${measureLabels[act.measureType] ?? act.measureType}`} · {scopeLabels[act.scope] ?? act.scope}
       {act.revisionDate && ` · редакция от ${day(act.revisionDate)}`}{act.validFrom && ` · действует с ${day(act.validFrom)}`}{act.validTo && ` · до ${day(act.validTo)}${act.validToEstimated ? ' (расчётно)' : ''}`}{' · '}
-      {act.sourceUrl ? <a href={act.sourceUrl} target="_blank" rel="noreferrer">Источник ↗</a> : <a href={`https://adilet.zan.kz/rus/docs/${act.adiletCode}`} target="_blank" rel="noreferrer">На adilet ↗</a>}
+      {act.sourceUrl ? <a href={act.sourceUrl} target="_blank" rel="noreferrer">Источник<ExternalIcon size={14} /></a> : <a href={`https://adilet.zan.kz/rus/docs/${act.adiletCode}`} target="_blank" rel="noreferrer">На adilet<ExternalIcon size={14} /></a>}
     </p>
     {!revision ? <p className="dbase-muted">Действующей редакции нет — акт не загружен или ждёт одобрения на вкладке «Изменения актов».</p> : <>
       {/* Переключатель, фильтр строк и счётчик — одной полосой. */}
@@ -96,7 +97,7 @@ export function LocalActPanel({ act, query, onClose }: { act: LegalActRow; query
                   {row.partial && <small title="Мера только на часть позиции">из</small>}
                   {row.exclusion && <small>кроме</small>}
                   {row.needsReview && <i className="badge warn" title={row.reviewNote || undefined}>проверить</i>}
-                  {(row.suggestedCodes?.length ?? 0) > 0 && <small title={row.suggestionStatus}>новый код: {row.suggestedCodes!.map(spaced).join(', ')}{row.suggestionStatus === 'approved' ? ' ✓' : ''}</small>}
+                  {(row.suggestedCodes?.length ?? 0) > 0 && <small title={row.suggestionStatus}>новый код: {row.suggestedCodes!.map(spaced).join(', ')}{row.suggestionStatus === 'approved' && <> <CheckIcon size={14} className="dbase-approved" /></>}</small>}
                 </td>
                 <td>{row.itemText}<small>{row.section}{row.validFrom && ` · с ${day(row.validFrom)}`}{row.validTo && ` · до ${day(row.validTo)}`}</small></td>
                 <td>{row.requiredDoc}{row.docText && row.docText !== row.requiredDoc && <small>{row.docText}</small>}</td>

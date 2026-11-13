@@ -1,3 +1,4 @@
+import { CheckIcon, ExternalIcon } from '@/shared/components/icons'
 import { Link } from '@/shared/router/Link'
 import { paths } from '@/shared/router/router'
 import { CodeDecision, decisionStatusLabels } from '@/shared/tnved/decisions'
@@ -51,11 +52,11 @@ function DecisionRow({ decision, actions, badge, meta, note }: { decision: CodeD
       {note && <p className="ag-row-note">{note}</p>}
       {!decision.nomenclature && <p className="ag-warn">Кода нет в текущей номенклатуре — проверьте.</p>}
       <div className="ag-actions">
-        {codeDone && nameDone && <span className="ag-done">{name ? '✓ код и наименование применены' : '✓ код применён'}</span>}
+        {codeDone && nameDone && <span className="ag-done"><CheckIcon size={14} className="goods-inline-icon" /> {name ? 'код и наименование применены' : 'код применён'}</span>}
         {!codeDone && <button type="button" className="sm" onClick={() => onApply(decision.code, nameDone ? '' : name)} disabled={busy || noCode}>{nameDone ? 'Применить код' : 'Применить код и наименование'}</button>}
         {!codeDone && !nameDone && <button type="button" className="button-link" onClick={() => onApply(decision.code, '')} disabled={busy || noCode}>только код</button>}
         {codeDone && !nameDone && <button type="button" className="secondary sm" onClick={() => onApply('', name)} disabled={busy}>Применить наименование</button>}
-        {decision.nomenclature?.detailsUrl && <a href={decision.nomenclature.detailsUrl} target="_blank" rel="noreferrer">Подробнее ↗</a>}
+        {decision.nomenclature?.detailsUrl && <a href={decision.nomenclature.detailsUrl} target="_blank" rel="noreferrer">Подробнее <ExternalIcon size={14} className="goods-inline-icon" /></a>}
         <Link href={`${paths.decisions}?id=${decision.id}`}>В базе решений</Link>
       </div>
     </div>

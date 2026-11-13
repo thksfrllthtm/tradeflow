@@ -1,4 +1,5 @@
 import { KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
+import { ChevronDownIcon } from '@/shared/components/icons'
 
 // «Керамическая» есть у всех типов — в списке её не повторяем, остаётся то, чем типы отличаются.
 const shortType = (name: string) => {
@@ -83,7 +84,7 @@ export function TypeCombo({ value, names, onChange, hints, counts, emptyLabel, p
       value={query ?? shown} placeholder={placeholder}
       onChange={(event) => { setQuery(event.target.value); setActive(0); if (!place) open() }}
       onFocus={(event) => { event.target.select(); open() }} onClick={() => { if (!place) open() }} onBlur={close} onKeyDown={keys} />
-    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 4.5l3 3 3-3" /></svg>
+    <ChevronDownIcon />
     {place && <div ref={list} id={`${id}-list`} className="cer-combo-list" role="listbox" aria-label={label}
       style={{ left: place.left, top: place.top, width: place.width, maxHeight: place.height }}>
       {options.length === 0 && <p className="cer-combo-empty">Нет типов со словами «{query?.trim()}»</p>}

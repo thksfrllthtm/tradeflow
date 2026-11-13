@@ -1,3 +1,4 @@
+import { ExternalIcon } from '@/shared/components/icons'
 import { AgentCandidate } from './agentApi'
 
 // Ссылки у кода итога: описания из деклараций под этим кодом по словам агента (ifcg.ru), поиск по тем же
@@ -16,7 +17,7 @@ export function DeclarationsLink({ candidate, className }: { candidate: AgentCan
   if (!declarations.links?.length) {
     return <a className={className} href={declarations.url} target="_blank" rel="noreferrer"
       title={`Как декларировали другие: описания из деклараций под этим кодом по словам «${declarations.query}» (ifcg.ru). Практика, а не правило: бывают ошибки.`}>
-      Декларации{declarations.count ? ` · ${declarations.count}` : ''} ↗
+      Декларации{declarations.count ? ` · ${declarations.count}` : ''} <ExternalIcon size={14} className="goods-inline-icon" />
     </a>
   }
   return <span className="ag-decl">
@@ -24,7 +25,7 @@ export function DeclarationsLink({ candidate, className }: { candidate: AgentCan
     {declarations.links.map((link) => {
       const site = siteLabels[link.site] ?? { label: link.site, title: link.site }
       return <a key={link.site} className={className} href={link.url} target="_blank" rel="noreferrer" title={`${site.title} Слова поиска: «${declarations.query}».`}>
-        {site.label}{link.count ? ` · ${link.count}` : ''} ↗
+        {site.label}{link.count ? ` · ${link.count}` : ''} <ExternalIcon size={14} className="goods-inline-icon" />
       </a>
     })}
   </span>

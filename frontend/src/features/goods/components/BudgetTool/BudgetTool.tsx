@@ -4,6 +4,7 @@ import { decimalText, moneyText } from '@/shared/lib/rounding'
 import { BudgetDistributionState } from '../../hooks/useBudgetDistribution'
 import { NumberField } from '@/shared/components/NumberField/NumberField'
 import { Button } from '@/shared/components/Button/Button'
+import { ChevronDownIcon, SparkleIcon } from '@/shared/components/icons'
 import { BUDGET_MAX_GAP, BUDGET_MIN_GAP } from '../../lib/distributeBudget'
 import './BudgetTool.css'
 
@@ -68,8 +69,6 @@ type RunProps = {
   canRestore: boolean
 }
 
-const sparkle = <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 1.5l1.3 3.6 3.7 1.4-3.7 1.4L8 11.5 6.7 7.9 3 6.5l3.7-1.4zM12.8 10.5l.6 1.6 1.6.6-1.6.6-.6 1.7-.6-1.7-1.6-.6 1.6-.6z" /></svg>
-
 // Разделённая кнопка [✨ Подобрать цены ИИ | ▾]: основная часть — подбор по товарам (ИИ); стрелка — одна панель:
 // «Распределить под бюджет» по пропорциям с настройками (итог меньше или больше бюджета, на сколько, пример,
 // знаков в цене), «Отменить подбор цен», «Вернуть цены из файла». Закрывается щелчком мимо и Esc.
@@ -102,11 +101,11 @@ export function BudgetRunButton({ budget, disabled, primary, blockedReason, onRu
 
   return <div className={primary ? 'budget-split primary' : 'budget-split'} ref={box}>
     <Button variant={primary ? 'primary' : 'secondary'} className="budget-run" onClick={() => onRun('ai')} disabled={runBlocked} title={blockedReason ?? `${AI_RUN_HINT}\n${settings}`}
-      icon={sparkle} loading={budget.running !== null} loadingText={budget.running === 'ai' && !budget.evaluations ? 'Оцениваем товары…' : `Подбираем… ${budget.evaluations}`}>
+      icon={<SparkleIcon className={primary ? undefined : 'goods-ai-icon'} />} loading={budget.running !== null} loadingText={budget.running === 'ai' && !budget.evaluations ? 'Оцениваем товары…' : `Подбираем… ${budget.evaluations}`}>
       Подобрать цены ИИ
     </Button>
     <button type="button" className={[primary ? '' : 'secondary', 'budget-caret', open ? 'open' : ''].filter(Boolean).join(' ')} ref={caret} onClick={() => setOpen(!open)} disabled={disabled} aria-expanded={open} aria-haspopup="dialog" title={`Распределить под кассу, отменить подбор, вернуть цены из файла. ${settings}`} aria-label="Другие способы подбора цен">
-      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 4l2.5 2.5L7.5 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      <ChevronDownIcon />
     </button>
     {open && <div className="budget-settings" role="dialog" aria-label="Подбор цен">
       <p className="budget-settings-title">Распределить под кассу</p>

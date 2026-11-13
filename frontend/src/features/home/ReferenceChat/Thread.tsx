@@ -1,5 +1,6 @@
 import { RefObject, useEffect, useMemo, useState } from 'react'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
+import { ChevronDownIcon, ChevronUpIcon, ExternalIcon, ShareIcon } from '@/shared/components/icons'
 import { plural } from '@/shared/lib/plural'
 import { formatCode } from '@/shared/tnved/codes'
 import { TrademarkHits } from '@/shared/trademarks/TrademarkHits'
@@ -7,10 +8,10 @@ import { AgentMessage, AgentResult, AgentSession, BrandCheck } from '@/features/
 import { brandShortText, brandText } from '@/features/goods/agent/answerCopy'
 import { AnswerActions, CopyAnswer } from '@/features/goods/agent/CopyAnswer'
 import { DocumentsAnswer, documentsRequested } from '@/features/goods/agent/DocumentsAnswer'
+import { toolIcons } from '@/features/goods/agent/toolIcons'
 import { Answer } from './Answer'
 import { authorName, initial, isWorking } from './chatSession'
 
-const toolIcons: Record<string, string> = { search_nomenclature: '🔍', get_codes: '✔️', list_heading: '📂', open_details: '📄', search_decisions: '🗂️', search_directory: '📚', open_goods_help: '📋', open_link: '🔗', search_in_document: '🔎', web_search: '🌐', web_page: '🌐', photo: '🖼️', look_at_photo: '📷', search_declarations: '📑', check_trademarks: '®️', general: '🗃️', act: '📖' }
 
 // Ответ «/троис»: какие бренды и рисунки ИИ увидел на фото и знаки реестра (или что их нет).
 function BrandAnswer({ result, withPhotos }: { result: BrandCheck; withPhotos: boolean }) {
@@ -41,7 +42,7 @@ export function Thread({ session, onPhoto, documentsDisabled, onDocuments, onSha
   let lastAnswer = -1
   blocks.forEach((block, index) => { if (block.type !== 'steps' && (block.message.kind === 'result' || block.message.kind === 'trademarks')) lastAnswer = index })
   const share = onShare && <button type="button" className="share" onClick={onShare} title="Открыть вопрос коллеге: он увидит его в своей истории и сможет только читать">
-    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="6" cy="5.5" r="2.5" /><path d="M1.8 13.5c.6-2.3 2.2-3.5 4.2-3.5s3.6 1.2 4.2 3.5M11 4.5v4M9 6.5h4" /></svg>
+    <ShareIcon size={14} />
     Поделиться с сотрудником</button>
   return <>
     {session.shared && <div className="rc-shared-banner" role="note">
@@ -175,10 +176,10 @@ function Steps({ messages, live }: { messages: AgentMessage[]; live: boolean }) 
   const expanded = open || live
   return <div className={expanded ? 'rc-steps open' : 'rc-steps'}>
     <button type="button" onClick={() => setOpen((value) => !value)} disabled={live} aria-expanded={expanded}>
-      Ход поиска · {count} {count === 1 ? 'шаг' : count > 1 && count < 5 ? 'шага' : 'шагов'}{!live && <i aria-hidden="true">{expanded ? '▴' : '▾'}</i>}
+      Ход поиска · {count} {count === 1 ? 'шаг' : count > 1 && count < 5 ? 'шага' : 'шагов'}{!live && (expanded ? <ChevronUpIcon size={14} /> : <ChevronDownIcon size={14} />)}
     </button>
     {expanded && <ol>{messages.map((message) => message.kind === 'tool'
-      ? <li key={message.id} className={[message.content.failed && 'failed', (message.content.tool === 'photo' || message.content.tool === 'look_at_photo') && 'block'].filter(Boolean).join(' ') || undefined}><span aria-hidden="true">{toolIcons[message.content.tool] ?? '•'}</span>{message.content.label}<small>{message.content.detail}</small>{message.content.url && <a href={message.content.url} target="_blank" rel="noreferrer">↗</a>}</li>
+      ? <li key={message.id} className={[message.content.failed && 'failed', (message.content.tool === 'photo' || message.content.tool === 'look_at_photo') && 'block'].filter(Boolean).join(' ') || undefined}><span aria-hidden="true">{toolIcons[message.content.tool] ?? '•'}</span>{message.content.label}<small>{message.content.detail}</small>{message.content.url && <a href={message.content.url} target="_blank" rel="noreferrer" aria-label="Открыть источник" title="Открыть источник"><ExternalIcon size={14} /></a>}</li>
       : message.kind === 'text' ? <li key={message.id} className="thought">{message.content.text}</li> : null)}</ol>}
   </div>
 }

@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { Button } from '@/shared/components/Button/Button'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
+import { CheckIcon, ExternalIcon } from '@/shared/components/icons'
 import { LinkText } from '@/shared/components/LinkText/LinkText'
 import { nameParts, formatCode } from '@/shared/tnved/codes'
 import { TrademarkHits } from '@/shared/trademarks/TrademarkHits'
@@ -65,7 +66,7 @@ function NameEditor({ suggested, applied, busy, onApply }: { suggested: string; 
     {done && <p className="ag-name-final">{applied.name}</p>}
     <div className="ag-actions">
       {done
-        ? <span className="ag-done">✓ применено с переводом на китайский</span>
+        ? <span className="ag-done"><CheckIcon size={14} className="goods-inline-icon" /> применено с переводом на китайский</span>
         : <Button variant="secondary" size="sm" onClick={() => onApply(value)} disabled={!value} loading={busy} loadingText="Переводим…">Применить наименование</Button>}
       {!done && <span className="ag-muted">перевод на китайский добавится при применении</span>}
     </div>
@@ -108,9 +109,9 @@ function CandidateCard({ candidate, applied, busy, onApplyCode, documentsDisable
     <CandidateRates candidate={candidate} />
     <CandidateWhy candidate={candidate} />
     <div className="ag-actions">
-      {candidate.verdict !== 'no' && (applied.code === candidate.code ? <span className="ag-done">✓ применён</span> : <button type="button" className="secondary sm" onClick={() => onApplyCode(candidate.code, true)} disabled={busy}>Применить код</button>)}
+      {candidate.verdict !== 'no' && (applied.code === candidate.code ? <span className="ag-done"><CheckIcon size={14} className="goods-inline-icon" /> применён</span> : <button type="button" className="secondary sm" onClick={() => onApplyCode(candidate.code, true)} disabled={busy}>Применить код</button>)}
       {candidate.verdict !== 'no' && <DocumentsButton code={candidate.code} disabled={documentsDisabled} onClick={onDocuments} />}
-      {candidate.nomenclature?.detailsUrl && <a href={candidate.nomenclature.detailsUrl} target="_blank" rel="noreferrer">Подробнее ↗</a>}
+      {candidate.nomenclature?.detailsUrl && <a href={candidate.nomenclature.detailsUrl} target="_blank" rel="noreferrer">Подробнее <ExternalIcon size={14} className="goods-inline-icon" /></a>}
       <DeclarationsLink candidate={candidate} />
     </div>
   </article>
@@ -133,7 +134,7 @@ function ProposalCard({ candidate, result, fileCode, applied, busy, onApplyCode,
     {(candidate.quote || candidate.reason || candidate.check) && <div className="ag-why"><b>Почему</b><CandidateWhy candidate={candidate} /></div>}
     <div className="ag-proposal-actions">
       {applied.code === candidate.code
-        ? <span className="ag-done">✓ Код применён к строке</span>
+        ? <span className="ag-done"><CheckIcon size={14} className="goods-inline-icon" /> Код применён к строке</span>
         : <button type="button" onClick={() => onApplyCode(candidate.code, true)} disabled={busy}>{same ? 'Подтвердить код' : 'Применить код'}</button>}
       <label className="ag-save" htmlFor={checkboxId}>
         <input id={checkboxId} type="checkbox" checked={saveToBase} onChange={(event) => onSaveToBase(event.target.checked)} />
@@ -142,7 +143,7 @@ function ProposalCard({ candidate, result, fileCode, applied, busy, onApplyCode,
     </div>
     <div className="ag-actions">
       <DocumentsButton code={candidate.code} disabled={documentsDisabled} onClick={onDocuments} />
-      {candidate.nomenclature?.detailsUrl && <a href={candidate.nomenclature.detailsUrl} target="_blank" rel="noreferrer">Подробнее ↗</a>}
+      {candidate.nomenclature?.detailsUrl && <a href={candidate.nomenclature.detailsUrl} target="_blank" rel="noreferrer">Подробнее <ExternalIcon size={14} className="goods-inline-icon" /></a>}
       <DeclarationsLink candidate={candidate} />
     </div>
   </article>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { PlusIcon } from '@/shared/components/icons'
 import { decimalText } from '@/shared/lib/rounding'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { formatCode } from '@/shared/tnved/codes'
@@ -15,7 +16,7 @@ export function ItemCard({ item, photos, onOpenPhoto, onAddPhoto }: { item: Agen
     {photos.length > 0
       ? <div className="ag-item-photos">{photos.slice(0, 3).map((photo, index) => <button key={index} type="button" className="ag-photo" onClick={() => onOpenPhoto(index)} title="Открыть фото крупно" aria-label={`Открыть фото товара ${index + 1} крупно`}><img src={photo} alt="" /></button>)}</div>
       : <button type="button" className="ag-add-photo" onClick={onAddPhoto} title="Фото добавится к строке сметы; агент увидит его при подборе заново">
-        <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><path d="M8 4.5v7M4.5 8h7" /></svg>
+        <PlusIcon size={20} />
         Добавить фото
       </button>}
     <div className="ag-item-text">

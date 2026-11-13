@@ -1,5 +1,6 @@
 import { ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { mappedFieldForHeader, normalizeStoredMapping } from '../lib/excelColumns'
+import { CloseIcon, InfoIcon } from '@/shared/components/icons'
 import { mergeStoredPhotos } from '@/shared/lib/itemPhotos'
 import { GoodsCalculationInput, GoodsCalculationResult, GoodsEstimateSummary, GoodsItemInput, GoodsParams, GoodsResultTools, GoodsSourceSnapshot, SirParams } from '@/shared/types/goods'
 import { goodsEstimatesApi } from '../goodsEstimatesApi'
@@ -392,7 +393,7 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
   // Строку заголовка (название сметы и этапы) рисует сам этап — у каждого рядом свои кнопки.
   return <div className={`goods-calculator-embedded ${resultStep ? 'is-result' : step === 2 ? 'is-review' : 'is-import'}`}>
     <div className="goods-page">
-      {error && <div className="banner error goods-request-error" role="alert"><div><strong>Не удалось выполнить действие</strong><p>{error}</p></div><button type="button" onClick={() => setError('')} aria-label="Закрыть сообщение">×</button></div>}
+      {error && <div className="banner error goods-request-error" role="alert"><div><strong>Не удалось выполнить действие</strong><p>{error}</p></div><button type="button" onClick={() => setError('')} aria-label="Закрыть сообщение"><CloseIcon size={14} /></button></div>}
 
       {step === 1 && <ImportStep
         header={<>{headerSlot}{calculatorStepper}</>}
@@ -477,7 +478,7 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
         onPreview={openPhotoGallery}
       />}
       <p className="goods-disclaimer" title="Это внутренний предварительный расчёт. Пошлина (ЕТТ) и НДС берутся из номенклатуры ТН ВЭД ЕАЭС по коду строки, ИТС — из карточки товара; это не официальное подтверждение.">
-        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><circle cx="8" cy="8" r="6.3" /><path d="M8 7.3v3.6" /><circle cx="8" cy="5" r=".4" fill="currentColor" /></svg>
+        <InfoIcon size={14} />
         Предварительный расчёт, не официальный документ. Пошлина и НДС — из номенклатуры ТН ВЭД ЕАЭС.
       </p>
       {codeNotice && <CodeNotice notice={codeNotice} loading={loading} onUndo={undoCodeChange} onClose={() => setCodeNotice(null)} />}

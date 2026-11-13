@@ -1,4 +1,5 @@
 import { ReactNode, useEffect, useState } from 'react'
+import { ExternalIcon } from '@/shared/components/icons'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { Button } from '@/shared/components/Button/Button'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
@@ -146,7 +147,7 @@ export function DecisionDrawer({ id, admin, onClose, onChanged }: Props) {
               ? <div className="dc-nomen">
                 <span className="dc-nomen-name">{nameParts(decision.nomenclature.name).slice(-2).join(' › ')}</span>
                 <span className="dc-nomen-rates">Пошлина ЕТТ <b>{decision.nomenclature.tariffText || 'не указана'}</b> · НДС <b>{decision.nomenclature.vatPercent}%</b>
-                  {decision.nomenclature.detailsUrl && <a href={decision.nomenclature.detailsUrl} target="_blank" rel="noreferrer">Подробнее ↗</a>}</span>
+                  {decision.nomenclature.detailsUrl && <a href={decision.nomenclature.detailsUrl} target="_blank" rel="noreferrer">Подробнее<ExternalIcon size={14} /></a>}</span>
               </div>
               : <p className="dc-nomen warn">Кода нет в текущей номенклатуре ТН ВЭД ЕАЭС.</p>}
             {decision.agentCode && <p className={decision.agentCorrect === false || agentChanged ? 'dc-warn dc-agent' : 'dc-sub dc-agent'}>

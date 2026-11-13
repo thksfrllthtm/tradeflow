@@ -1,3 +1,4 @@
+import { ExternalIcon } from '@/shared/components/icons'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
 import { LinkText } from '@/shared/components/LinkText/LinkText'
 import { formatCode } from '@/shared/tnved/codes'
@@ -129,9 +130,9 @@ function DocumentRow({ item, open = false, followUp = false }: { item: AgentDocu
     </div>
     {followUp && item.was && <span className="dl-was">было: {(item.kind === 'conditional' ? conditionalLabels : appliesLabels)[item.was]}</span>}
     {item.act && item.measure && (item.url
-      ? <a className="dl-act" href={item.url} target="_blank" rel="noreferrer">{item.act} ↗</a>
+      ? <a className="dl-act" href={item.url} target="_blank" rel="noreferrer">{item.act} <ExternalIcon size={14} className="goods-inline-icon" /></a>
       : <span className="dl-act">{item.act}</span>)}
-    {!item.measure && item.url && <a className="dl-act" href={item.url} target="_blank" rel="noreferrer">Открыть акт ↗</a>}
+    {!item.measure && item.url && <a className="dl-act" href={item.url} target="_blank" rel="noreferrer">Открыть акт <ExternalIcon size={14} className="goods-inline-icon" /></a>}
   </>
   const basis = item.basis && <blockquote className="dl-basis">{item.basis}<cite>основание: {item.basisSource || 'справка или акт'}</cite></blockquote>
   if (open) {

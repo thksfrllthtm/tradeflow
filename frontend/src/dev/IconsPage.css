@@ -1,0 +1,9 @@
+/* Витрина иконок (только разработка). */
+.dev-icons { max-width: 1280px; margin: 0 auto; padding: 24px; }
+.dev-icons h1 { margin: 0 0 4px; font-size: var(--fs-xl); }
+.dev-icons p { margin: 0 0 16px; color: var(--tf-text-2); }
+.dev-icons-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.dev-icons figure { display: grid; gap: 8px; margin: 0; padding: 12px 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); }
+.dev-icons figure.drawn { border-style: dashed; border-color: var(--tf-border-strong); }
+.dev-icons-row { display: flex; align-items: flex-end; gap: 16px; color: var(--tf-text); }
+.dev-icons figcaption { color: var(--tf-text-2); font-family: var(--tf-mono); font-size: var(--fs-sm); }

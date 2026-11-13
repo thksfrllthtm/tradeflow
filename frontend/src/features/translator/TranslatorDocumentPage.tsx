@@ -3,6 +3,7 @@ import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button } from '@/shared/components/Button/Button'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
+import { AlertIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronLeftIcon, CloseIcon } from '@/shared/components/icons'
 import { formatRuDate } from '@/shared/lib/dates'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
@@ -259,7 +260,7 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
     <AppHeader user={user} section="translator" onLogout={onLogout} />
     <section className="directory-page tr-page">
       <PageHead
-        back={<Link className="secondary sm tr-back" href={paths.translator()}>← Все документы</Link>}
+        back={<Link className="secondary sm tr-back" href={paths.translator()}><ChevronLeftIcon size={14} />Все документы</Link>}
         title={<>{doc?.name ?? 'Документ'}{doc && <span className={`badge tr-status ${documentStatusTone[doc.status]}`}>{documentStatusLabels[doc.status]}</span>}</>}
         subtitle={doc && <>{languageLabel(doc.sourceLang)} → {languageLabel(doc.targetLang)} · загрузил {doc.createdByName || '—'} <time dateTime={doc.createdAt}>{formatRuDate(doc.createdAt.slice(0, 10))}</time> · сегментов: {doc.segmentCount}</>}
         actions={doc && <>
@@ -315,29 +316,29 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
                   onMove: move,
                   onClose: close,
                 }} />
-                {segment.qa.length > 0 && <small className="tr-qa tr-qa-chip">⚠ {segment.qa.map((item) => item.message).join(' · ')}</small>}
+                {segment.qa.length > 0 && <small className="tr-qa tr-qa-chip"><AlertIcon size={14} /> {segment.qa.map((item) => item.message).join(' · ')}</small>}
                 {/* Одна строка: главное действие с подсказкой клавиш внутри, вспомогательные рядом,
                     переход по абзацам и закрытие — справа. Клавиши — в подсказках кнопок. */}
                 <div className="tr-seg-tools">
-                  <button type="button" className="tr-main" onClick={() => void confirm()} title="Подтвердить и перейти к следующему абзацу">✓ Подтвердить <kbd>Ctrl+Enter</kbd></button>
+                  <button type="button" className="tr-main" onClick={() => void confirm()} title="Подтвердить и перейти к следующему абзацу"><CheckIcon />Подтвердить <kbd>Ctrl+Enter</kbd></button>
                   <Button variant="secondary" onClick={() => void retranslate(segment)} loading={retranslating === segment.id} loadingText="Переводим…">Перевести заново</Button>
                   <button type="button" className="secondary" onClick={() => setHistoryFor(segment)}>История</button>
                   <div className="tr-seg-nav">
-                    <button type="button" className="icon-button" onClick={() => move(-1)} disabled={index === 0} title="Предыдущий абзац (Alt+↑)" aria-label="Предыдущий абзац">↑</button>
-                    <button type="button" className="icon-button" onClick={() => move(1)} disabled={index === visible.length - 1} title="Следующий абзац (Alt+↓)" aria-label="Следующий абзац">↓</button>
-                    <button type="button" className="icon-button" onClick={close} title="Закрыть редактор (Esc)" aria-label="Закрыть редактор">×</button>
+                    <button type="button" className="icon-button" onClick={() => move(-1)} disabled={index === 0} title="Предыдущий абзац (Alt+↑)" aria-label="Предыдущий абзац"><ArrowUpIcon /></button>
+                    <button type="button" className="icon-button" onClick={() => move(1)} disabled={index === visible.length - 1} title="Следующий абзац (Alt+↓)" aria-label="Следующий абзац"><ArrowDownIcon /></button>
+                    <button type="button" className="icon-button" onClick={close} title="Закрыть редактор (Esc)" aria-label="Закрыть редактор"><CloseIcon /></button>
                   </div>
                 </div>
               </div>
               : <div className="tr-seg-target editable" role="button" tabIndex={0} onClick={() => open(segment)}
                 onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) { event.preventDefault(); open(segment) } }}>
                 {target ? <TaggedText text={target} tags={segment.tags} /> : <span className="tr-seg-empty">{translating && !segment.locked ? 'Переводится…' : 'Нет перевода — щёлкните, чтобы ввести'}</span>}
-                {segment.qa.length > 0 && <small className="tr-qa">⚠ {segment.qa.map((item) => item.message).join(' · ')}</small>}
+                {segment.qa.length > 0 && <small className="tr-qa"><AlertIcon size={14} /> {segment.qa.map((item) => item.message).join(' · ')}</small>}
                 {/* Быстрое действие при наведении: подтвердить прочитанный перевод или снять подтверждение. */}
                 {target && !translating && <span className="tr-quick">
                   {segment.status === 'confirmed'
                     ? <button type="button" className="secondary sm" onClick={(event) => { event.stopPropagation(); void quickStatus(segment, 'edited') }} title="Снять подтверждение">Снять</button>
-                    : <button type="button" className="secondary sm" onClick={(event) => { event.stopPropagation(); void quickStatus(segment, 'confirmed') }} title="Подтвердить, не открывая редактор">✓ Подтвердить</button>}
+                    : <button type="button" className="secondary sm" onClick={(event) => { event.stopPropagation(); void quickStatus(segment, 'confirmed') }} title="Подтвердить, не открывая редактор"><CheckIcon size={14} />Подтвердить</button>}
                 </span>}
               </div>}
           </div>

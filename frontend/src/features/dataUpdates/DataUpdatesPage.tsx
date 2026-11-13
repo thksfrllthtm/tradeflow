@@ -1,4 +1,5 @@
 import { ChangeEvent, ReactNode, useEffect, useState } from 'react'
+import { ExternalIcon } from '@/shared/components/icons'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button, FileButton } from '@/shared/components/Button/Button'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
@@ -65,7 +66,7 @@ function Row({ title, updatedAt, meta, source, sourceTitle, action, children }: 
   const stale = updatedAt !== undefined && isStale(updatedAt)
   return <li className={!updatedAt ? 'du-row' : stale ? 'du-row warn' : 'du-row ok'}>
     <div className="du-main">
-      <span className="du-title"><b>{title}</b><a className="du-source" href={source} target="_blank" rel="noreferrer" title={sourceTitle}>{new URL(source).hostname.replace(/^www\./, '')} ↗</a></span>
+      <span className="du-title"><b>{title}</b><a className="du-source" href={source} target="_blank" rel="noreferrer" title={sourceTitle}>{new URL(source).hostname.replace(/^www\./, '')}<ExternalIcon size={14} /></a></span>
       <span className="du-meta">{meta}{stale && <span className="badge warn">Не обновлялось больше {staleDays} дней</span>}</span>
     </div>
     <div className="du-action">{action}</div>

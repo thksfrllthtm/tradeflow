@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { CloseIcon, ExternalIcon } from '@/shared/components/icons'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { Button } from '@/shared/components/Button/Button'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -42,7 +43,7 @@ export function LegalActsUpdates() {
   }
 
   return <div className="dbase-updates">
-    {error && <p className="banner error" role="alert">{error}<button type="button" onClick={() => setError('')}>×</button></p>}
+    {error && <p className="banner error" role="alert">{error}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError('')}><CloseIcon size={14} /></button></p>}
     <section className="dbase-block">
       <div className="dbase-check-head">
         <h3>Проверка актов</h3>
@@ -165,7 +166,7 @@ function RevisionPanel({ id, onClose, onDecided }: { id: number; onClose: () => 
     {!revision && !error && <p className="dbase-empty">Загрузка…</p>}
     {revision && <>
       {revision.attention && <p className="dbase-alert"><b>Проверьте внимательно:</b> {revision.attention}</p>}
-      <p className="dbase-product"><a href={revision.sourceUrl} target="_blank" rel="noreferrer">Текст редакции ↗</a>
+      <p className="dbase-product"><a href={revision.sourceUrl} target="_blank" rel="noreferrer">Текст редакции<ExternalIcon size={14} /></a>
         <small>{revision.source === 'zakon' ? `с zakon.uchet.kz (API adilet: ${revision.apiProblem})` : 'API adilet'}{counts && ` · строк было ${counts.OldRows}, стало ${counts.NewRows}`}</small></p>
       {counts && <p className="dbase-muted">Строк перечня: добавлено {counts.Added}, удалено {counts.Removed}, изменено {counts.Changed}. Абзацев текста: новых {counts.AddedLines}, исчезло {counts.RemovedLines}.</p>}
       <DiffTable title="Добавленные строки" rows={diff?.addedRows} />

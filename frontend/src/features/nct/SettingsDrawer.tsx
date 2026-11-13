@@ -133,7 +133,7 @@ function UnitList({ settings, units, onChange }: { settings: NctSettings; units:
         </label>
         <button type="button" className="icon-button ghost sm" aria-label={`Убрать «${name}»`} disabled={name === settings.measureUnit}
           title={name === settings.measureUnit ? 'Единицу по умолчанию убрать нельзя — сначала отметьте другую' : 'Убрать'}
-          onClick={() => onChange({ ...settings, units: settings.units.filter((item) => item !== name) })}><CloseIcon /></button>
+          onClick={() => onChange({ ...settings, units: settings.units.filter((item) => item !== name) })}><CloseIcon size={14} /></button>
       </li>)}
     </ul>
     <div className="nct-unit-add">

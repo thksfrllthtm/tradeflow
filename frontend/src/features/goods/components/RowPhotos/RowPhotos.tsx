@@ -4,6 +4,7 @@ import { GoodsItemInput } from '@/shared/types/goods'
 import { MAX_ROW_PHOTOS } from '../../lib/rowPhotos'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { IconButton } from '@/shared/components/Button/Button'
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, StarIcon, SwapIcon, TrashIcon } from '@/shared/components/icons'
 import '@/shared/styles/list-page.css'
 import './RowPhotos.css'
 
@@ -83,8 +84,8 @@ export function RowPhotos({ items, itemId, startIndex, onClose, onRemove, onMake
       <div className="rp-stage">
         <img src={photos[current]} alt={`Фото ${current + 1} из ${photos.length}, строка ${rowIndex + 1}`} />
         {many && <>
-          <IconButton size="lg" tone="photo" className="rp-nav prev" onClick={() => step(-1)} label="Предыдущее фото">‹</IconButton>
-          <IconButton size="lg" tone="photo" className="rp-nav next" onClick={() => step(1)} label="Следующее фото">›</IconButton>
+          <IconButton size="lg" tone="photo" className="rp-nav prev" onClick={() => step(-1)} label="Предыдущее фото"><ChevronLeftIcon size={20} /></IconButton>
+          <IconButton size="lg" tone="photo" className="rp-nav next" onClick={() => step(1)} label="Следующее фото"><ChevronRightIcon size={20} /></IconButton>
         </>}
         <span className="rp-counter">{current + 1} / {photos.length}{current === 0 && ' · главное'}</span>
       </div>
@@ -95,7 +96,7 @@ export function RowPhotos({ items, itemId, startIndex, onClose, onRemove, onMake
             <span className="rp-row">Строка {rowIndex + 1}</span>
             <h2 title={rowName(item)}>{rowName(item)}</h2>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="Закрыть" title="Закрыть (Esc)">×</button>
+          <button type="button" className="icon-button" onClick={onClose} aria-label="Закрыть" title="Закрыть (Esc)"><CloseIcon /></button>
         </header>
 
         <section className="rp-section">
@@ -109,12 +110,12 @@ export function RowPhotos({ items, itemId, startIndex, onClose, onRemove, onMake
 
         <section className="rp-section rp-actions">
           {current > 0 && <button type="button" className="rp-action" onClick={() => { onMakeMain(itemId, current); select(0) }}>
-            <b aria-hidden="true">★</b><span>Сделать главным<small>миниатюра строки и первое фото для подбора кода</small></span>
+            <StarIcon className="rp-action-icon" /><span>Сделать главным<small>миниатюра строки и первое фото для подбора кода</small></span>
           </button>}
 
           <div className={moving ? 'rp-move open' : 'rp-move'}>
             <button type="button" className="rp-action" onClick={() => { setMoving((open) => !open); setConfirmDelete(false) }} aria-expanded={moving} disabled={items.length < 2}>
-              <b aria-hidden="true">⇄</b><span>Перенести в другую строку<small>если фото попало не к тому товару</small></span>
+              <SwapIcon className="rp-action-icon" /><span>Перенести в другую строку<small>если фото попало не к тому товару</small></span>
             </button>
             {moving && <div className="rp-targets">
               <SearchField inputRef={searchRef} value={query} onChange={setQuery} placeholder="Номер строки или название" label="Найти строку" />
@@ -145,12 +146,12 @@ export function RowPhotos({ items, itemId, startIndex, onClose, onRemove, onMake
                 </div>
               </div>
             : <button type="button" className="rp-action delete" onClick={() => { setConfirmDelete(true); setMoving(false) }}>
-                <b aria-hidden="true">🗑</b><span>Удалить фото</span>
+                <TrashIcon className="rp-action-icon" /><span>Удалить фото</span>
               </button>}
         </section>
 
         <footer className="rp-foot">
-          {moved ? <span className="rp-done" role="status">✓ {moved}</span> : <span>← → листать · Esc закрыть</span>}
+          {moved ? <span className="rp-done" role="status"><CheckIcon size={14} className="goods-inline-icon" /> {moved}</span> : <span>← → листать · Esc закрыть</span>}
         </footer>
       </aside>
     </div>

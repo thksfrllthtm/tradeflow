@@ -16,7 +16,7 @@
 
 /* Страница документа */
 /* Назад к списку: ссылка с видом .secondary (вид и высота — от класса). */
-.tr-back { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+.tr-back { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
 .tr-warning { margin: 0; padding: 8px 12px; border: 1px solid var(--tf-warn-border); border-radius: var(--tf-radius); background: var(--tf-warn-bg); color: var(--tf-warn-text); font-size: var(--fs-sm); }
 
 /* Сегменты: оригинал и перевод в одной строке — пары выровнены, наведение подсвечивает обе. */
@@ -46,6 +46,8 @@
 .tr-doc-progress .tr-progress { flex: 1 1 auto; }
 .tr-doc-progress b { color: var(--tf-text); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .tr-qa { display: block; margin-top: 4px; color: var(--tf-warn-text); font-size: var(--fs-xs); line-height: 1.4; }
+.tr-qa svg { vertical-align: -3px; }
+.tr-qa-chip svg { flex: none; }
 
 /* Статусы сегментов: машинный — серый, исправлен — жёлтый, подтверждён — зелёный, оригинал изменён — красный. */
 .tr-seg { --st: var(--tf-border); }
@@ -76,7 +78,6 @@
 .tr-page .tr-seg-tools .tr-main { display: inline-flex; align-items: center; gap: 8px; }
 .tr-page .tr-seg-tools .tr-main kbd { padding: 1px 6px; border: 1px solid rgba(255, 255, 255, .4); border-radius: var(--tf-radius-sm); background: rgba(255, 255, 255, .16); color: var(--tf-on-green); font-size: var(--fs-xs); font-weight: 500; }
 .tr-seg-nav { display: flex; gap: 4px; margin-left: auto; }
-.tr-seg-nav .icon-button { font-size: var(--fs-lg); }
 .tr-qa-chip { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 4px 8px; border-radius: var(--tf-radius); background: var(--tf-warn-bg); }
 
 /* История версий */
@@ -118,7 +119,7 @@
 .tr-seg-target.editable { position: relative; }
 .tr-quick { position: absolute; top: 5px; right: 8px; opacity: 0; transition: opacity .1s; }
 .tr-seg:hover .tr-quick, .tr-quick:focus-within { opacity: 1; }
-.tr-quick button { box-shadow: var(--tf-shadow-1); }
+.tr-quick button { display: inline-flex; align-items: center; gap: 6px; box-shadow: var(--tf-shadow-1); }
 
 /* Список документов: карточка таблицы заканчивается на последней строке, а не тянется до низа экрана. */
 .tr-page .dir-table-wrap { flex: 0 1 auto; }

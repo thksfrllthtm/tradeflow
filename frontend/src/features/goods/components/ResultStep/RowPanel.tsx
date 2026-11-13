@@ -1,5 +1,6 @@
 import { ReactNode } from 'react'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
+import { ChevronDownIcon, ChevronUpIcon, CloseIcon, SparkleIcon } from '@/shared/components/icons'
 import { formatMoney } from '@/shared/lib/formatDisplayNumber'
 import { nameParts } from '@/shared/tnved/codes'
 import { GoodsCalculationResult, GoodsItemInput } from '@/shared/types/goods'
@@ -35,9 +36,6 @@ type Props = {
   onToggleIncluded: (included: boolean) => void
   onAntiDumpingChoice: (key: string) => void
 }
-
-const arrow = (d: string) => <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>
-const sparkle = <span className="rp-sparkle" aria-hidden="true">✦</span>
 
 // Панель выбранной строки справа (на узком экране — выезжающая): код и ставки, цена с пояснением ИИ,
 // количество и вес, расчёт по строке, включение строки в расчёт.
@@ -76,16 +74,16 @@ export function RowPanel({ item, source, index, problems, antiDumpingInfo, posit
         <span>Строка {position} из {count}</span>
         <h2 title={names.sub ? `${names.main} / ${names.sub}` : names.main}>{names.main}</h2>
       </div>
-      <button type="button" className="icon-button ghost" onClick={onPrev} disabled={!onPrev} title="Предыдущая строка (↑)" aria-label="Предыдущая строка">{arrow('M4 10l4-4 4 4')}</button>
-      <button type="button" className="icon-button ghost" onClick={onNext} disabled={!onNext} title="Следующая строка (↓)" aria-label="Следующая строка">{arrow('M4 6l4 4 4-4')}</button>
-      <button type="button" className="icon-button ghost" onClick={onClose} title="Закрыть панель" aria-label="Закрыть панель строки">{arrow('M4.5 4.5l7 7M11.5 4.5l-7 7')}</button>
+      <button type="button" className="icon-button ghost" onClick={onPrev} disabled={!onPrev} title="Предыдущая строка (↑)" aria-label="Предыдущая строка"><ChevronUpIcon /></button>
+      <button type="button" className="icon-button ghost" onClick={onNext} disabled={!onNext} title="Следующая строка (↓)" aria-label="Следующая строка"><ChevronDownIcon /></button>
+      <button type="button" className="icon-button ghost" onClick={onClose} title="Закрыть панель" aria-label="Закрыть панель строки"><CloseIcon /></button>
     </div>
 
     <section className="rp-block">
       <div className="rp-block-head">
         <h3>Код ТН ВЭД</h3>
         {code && <span className="rp-head-actions">
-          {onAgent && <button type="button" className="secondary sm rp-agent" onClick={onAgent} disabled={loading} title="Чат подбора кода ТН ВЭД с ИИ по этой строке">{sparkle}Подбор кода ИИ</button>}
+          {onAgent && <button type="button" className="secondary sm rp-agent" onClick={onAgent} disabled={loading} title="Чат подбора кода ТН ВЭД с ИИ по этой строке"><SparkleIcon size={14} className="rp-sparkle" />Подбор кода ИИ</button>}
           <button type="button" className="button-link" onClick={onChangeCode} disabled={loading}>Сменить</button>
         </span>}
       </div>
@@ -93,7 +91,7 @@ export function RowPanel({ item, source, index, problems, antiDumpingInfo, posit
       {code && codeProblem && <p className="rp-field-error">{codeProblem.text}</p>}
       {!code && <div className="rp-set">
         <button type="button" className="secondary" onClick={onChangeCode} disabled={loading}>Указать код</button>
-        {onAgent && <button type="button" className="secondary rp-agent" onClick={onAgent} disabled={loading} title="Подобрать код ТН ВЭД с ИИ: чат по строке с фото и наименованиями">{sparkle}Подобрать ИИ</button>}
+        {onAgent && <button type="button" className="secondary rp-agent" onClick={onAgent} disabled={loading} title="Подобрать код ТН ВЭД с ИИ: чат по строке с фото и наименованиями"><SparkleIcon className="rp-sparkle" />Подобрать ИИ</button>}
       </div>}
       {description && <p className="rp-muted">{description}</p>}
       {(duty || vat) && <p className="rp-chips">{duty && <span>Пошлина {duty}</span>}{vat && <span>НДС {vat}</span>}</p>}

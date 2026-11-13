@@ -1,6 +1,7 @@
 import { MouseEvent, ReactNode, RefObject } from 'react'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
 import { CopyColumn } from '@/shared/components/CopyCode/CopyColumn'
+import { CheckIcon, StateErrorIcon, StateOffIcon, StateTodoIcon, StateWarnIcon } from '@/shared/components/icons'
 import { excelColumn, excelColumnHtml } from '@/shared/lib/excelColumn'
 import { moneyText } from '@/shared/lib/rounding'
 import { GoodsCalculationResult, GoodsItemInput, SirParams } from '@/shared/types/goods'
@@ -19,15 +20,11 @@ type Mark = 'bad' | 'warn' | 'todo' | 'off'
 const MARK_LABEL: Record<Mark, string> = { bad: 'Ошибка', warn: 'Проверить', todo: 'Не указана цена', off: 'Исключена' }
 const MARK: Record<ProblemTone, Mark> = { error: 'bad', warn: 'warn', todo: 'todo' }
 
-// Значок состояния строки: форма отличается, а не только цвет (!, ?, –).
+// Значок состояния строки (12 в круге 16px): форма отличается, а не только цвет (!, ?, –).
+const STATE_ICON = { ok: CheckIcon, bad: StateErrorIcon, warn: StateWarnIcon, off: StateOffIcon, todo: StateTodoIcon }
 export function StateIcon({ state }: { state: RowState | Mark }) {
-  return <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-    {state === 'ok' && <path d="M2.8 6.3 5 8.4l4.2-4.6" />}
-    {state === 'bad' && <><path d="M6 2.8v4" /><circle cx="6" cy="9.2" r=".5" fill="currentColor" /></>}
-    {state === 'warn' && <><path d="M4.4 4.4a1.7 1.7 0 1 1 2.4 1.5c-.5.3-.8.6-.8 1.2v.2" /><circle cx="6" cy="9.4" r=".5" fill="currentColor" /></>}
-    {state === 'off' && <path d="M3.4 6h5.2" />}
-    {state === 'todo' && <circle cx="6" cy="6" r="1.6" fill="currentColor" />}
-  </svg>
+  const Icon = STATE_ICON[state]
+  return <Icon size={12} />
 }
 
 type Props = {

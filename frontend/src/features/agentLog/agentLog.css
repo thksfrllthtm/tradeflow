@@ -55,6 +55,7 @@ span.alog-mark { display: flex; font-size: var(--fs-sm); line-height: 1.4; }
 
 .alog-more { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-top: 1px solid var(--tf-border-inner); color: var(--tf-text-2); font-size: var(--fs-sm); }
 .alog-more div { display: flex; gap: 6px; }
+.alog-more button { display: inline-flex; align-items: center; gap: 6px; }
 
 /* Карточка подбора: широкая, две колонки моделей рядом */
 .alog-entry { width: min(1240px, 100%); }
@@ -63,7 +64,7 @@ span.alog-mark { display: flex; font-size: var(--fs-sm); line-height: 1.4; }
 .alog-item p { margin: 0; }
 .alog-item small { color: var(--tf-muted); font-size: var(--fs-sm); }
 .alog-item-links { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 4px; font-size: var(--fs-sm); }
-.alog-item-links a { color: var(--tf-green); }
+.alog-item-links a { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-green); }
 .alog-applied { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; font-size: var(--fs-md); }
 .alog-photos { display: flex; flex: 0 0 auto; gap: 6px; }
 .alog-photos button { width: auto; height: auto; padding: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: none; cursor: zoom-in; }

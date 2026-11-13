@@ -14,7 +14,7 @@
 .du-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .du-title { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
 .du-title b { color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; }
-.du-source { color: var(--tf-muted); font-size: var(--fs-sm); text-decoration: none; white-space: nowrap; }
+.du-source { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-muted); font-size: var(--fs-sm); text-decoration: none; white-space: nowrap; }
 .du-source:hover { color: var(--tf-green); text-decoration: underline; }
 .du-meta { color: var(--tf-muted); font-size: var(--fs-sm); }
 .du-meta time { color: var(--tf-text); font-weight: 500; font-variant-numeric: tabular-nums; }

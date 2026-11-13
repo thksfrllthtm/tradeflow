@@ -69,8 +69,7 @@ a.nom-ad-chip:hover { box-shadow: inset 0 0 0 1px var(--tf-error-border); }
 .dump-table .dump-codes button.heading { border-style: dashed; color: var(--tf-warn-text); }
 .dump-table .dump-codes button.dump-codes-more { border: 0; color: var(--tf-green); font-family: inherit; font-weight: 600; }
 .dump-dates { color: var(--tf-text-2); font-size: var(--fs-xs); white-space: nowrap; }
-.dump-doc a { color: var(--tf-green); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
-.dump-doc a::after { content: " ↗"; }
+.dump-doc a { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-green); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
 
 @media (max-width: 760px) {
   .dump-head { flex-direction: column; }
@@ -109,7 +108,7 @@ a.nom-ad-chip:hover { box-shadow: inset 0 0 0 1px var(--tf-error-border); }
 .nom-table .nom-ad { width: 180px; overflow: hidden; text-overflow: ellipsis; }
 .nom-table .nom-sir { width: 190px; overflow: hidden; text-overflow: ellipsis; }
 .nom-table .nom-sir small { color: var(--tf-muted); font-size: var(--fs-sm); }
-/* «Подробнее» — значок ↗ в узкой колонке (текст — в подсказке): место — наименованию. */
+/* «Подробнее» — значок ExternalIcon в узкой колонке (текст — в подсказке): место — наименованию. */
 .nom-table .nom-link { width: 44px; padding: 4px 4px; text-align: center; }
 .nom-table .nom-link a { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: var(--tf-radius); font-size: var(--fs-base); }
 .nom-ad-chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 1px 8px; vertical-align: middle; }

@@ -1,4 +1,5 @@
 import { Fragment, useState } from 'react'
+import { ChevronRightIcon } from '@/shared/components/icons'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { CeramicsType, PriceResult } from '../types'
 import { Draft, draftSize, MatchGroup } from '../lib/matchGroups'
@@ -87,7 +88,7 @@ export function ResultsTable({ groups, types, running, onDraft, onDraftPrice, on
               <td className="c-chevron" onClick={(event) => event.stopPropagation()}>
                 {group.state === 'error' && !running
                   ? <button type="button" className="button-link" onClick={() => onRetry(group.key)}>Повторить</button>
-                  : resolution && <button type="button" className="icon-button ghost sm cer-chevron" onClick={() => toggle(group.key)} aria-expanded={open} aria-label={open ? 'Свернуть' : 'Подробнее'}>›</button>}
+                  : resolution && <button type="button" className="icon-button ghost sm cer-chevron" onClick={() => toggle(group.key)} aria-expanded={open} aria-label={open ? 'Свернуть' : 'Подробнее'}><ChevronRightIcon size={14} /></button>}
               </td>
             </tr>
             {open && resolution && <tr className="cer-details-row sheet-section"><td colSpan={8}>

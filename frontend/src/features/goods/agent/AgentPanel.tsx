@@ -1,5 +1,6 @@
 import { ChangeEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/shared/components/Button/Button'
+import { ArrowUpIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CloseIcon, MoreIcon, SparkleIcon } from '@/shared/components/icons'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { GoodsItemInput } from '@/shared/types/goods'
@@ -332,25 +333,25 @@ export function AgentPanel({ estimateId, item, rowNumber, rowCount, onPrev, onNe
       </div>
       <div className="ag-head-actions" ref={navRef}>
         <button type="button" className="icon-button ghost" data-nav="prev" onClick={() => navigate('prev', onPrev)} disabled={!onPrev} aria-label="Предыдущая строка" title="Предыдущая строка">
-          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M4 10l4-4 4 4" /></svg>
+          <ChevronUpIcon />
         </button>
         <button type="button" className="icon-button ghost" data-nav="next" onClick={() => navigate('next', onNext)} disabled={!onNext} aria-label="Следующая строка" title="Следующая строка">
-          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4" /></svg>
+          <ChevronDownIcon />
         </button>
         <details className="ag-menu" ref={menuRef}>
           <summary className="icon-button ghost" aria-label="Ещё действия" title="Ещё действия">
-            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><circle cx="3.5" cy="8" r="1.3" /><circle cx="8" cy="8" r="1.3" /><circle cx="12.5" cy="8" r="1.3" /></svg>
+            <MoreIcon />
           </summary>
           <div className="ag-menu-list" role="menu">
             <button type="button" role="menuitem" onClick={() => menuAction(() => void start())} disabled={!session || working || busy || !configured || empty}>Начать заново</button>
             {running && <button type="button" role="menuitem" onClick={() => menuAction(() => session && void act(() => agentApi.cancel(session.id)))} disabled={busy}>Остановить подбор</button>}
             {/^\d{10}$/.test(item.code) && <button type="button" role="menuitem" onClick={() => menuAction(() => void saveRowCode())} disabled={busy || rowCodeSaved}
-              title="Записать код, который сейчас стоит в строке, в базу решений (ждёт проверки администратором)">{rowCodeSaved ? '✓ Код строки в базе решений' : 'Записать код строки в базу решений'}</button>}
+              title="Записать код, который сейчас стоит в строке, в базу решений (ждёт проверки администратором)">{rowCodeSaved ? <><CheckIcon size={14} className="goods-inline-icon" /> Код строки в базе решений</> : 'Записать код строки в базу решений'}</button>}
             {session && session.runs > 0 && <p className="ag-menu-note" title={`Модель ${session.model}, шагов: ${session.steps}`}>Стоимость подбора ${session.costUsd}</p>}
           </div>
         </details>
         <button type="button" className="icon-button ghost" onClick={onClose} aria-label="Закрыть" title="Закрыть (Esc)">
-          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          <CloseIcon />
         </button>
       </div>
     </header>
@@ -376,7 +377,7 @@ export function AgentPanel({ estimateId, item, rowNumber, rowCount, onPrev, onNe
               <div className="ag-launch">
                 <button type="button" onClick={() => photoInput.current?.click()}>Добавить фото</button>
                 <button type="button" className="secondary" disabled title="Нет наименования и фото — подбирать не по чему">
-                  <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 1.5l1.4 3.6 3.6 1.4-3.6 1.4L8 11.5 6.6 7.9 3 6.5l3.6-1.4zM12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" /></svg>
+                  <SparkleIcon className="goods-ai-icon" />
                   Подобрать код
                 </button>
               </div>
@@ -384,7 +385,7 @@ export function AgentPanel({ estimateId, item, rowNumber, rowCount, onPrev, onNe
           : notStarted
             ? <div className="ag-launch">
               <Button variant={skippedByBase ? 'secondary' : 'primary'} onClick={launch} disabled={!configured} loading={busy}
-                icon={<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 1.5l1.4 3.6 3.6 1.4-3.6 1.4L8 11.5 6.6 7.9 3 6.5l3.6-1.4zM12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" /></svg>}>
+                icon={<SparkleIcon className={skippedByBase ? 'goods-ai-icon' : undefined} />}>
                 {skippedByBase ? 'Всё равно подобрать заново' : 'Подобрать код'}
               </Button>
               <span>{skippedByBase ? 'Проверенный код этого товара уже есть в базе решений.' : 'обычно 1–2 минуты'}</span>
@@ -406,7 +407,7 @@ export function AgentPanel({ estimateId, item, rowNumber, rowCount, onPrev, onNe
         <textarea ref={composeRef} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={onComposeKeyDown} maxLength={1000} rows={2} disabled={busy || !canWrite}
           placeholder={session?.status === 'waiting' ? 'Ответьте на вопрос агента…' : running ? 'Агент работает…' : 'Уточните для агента: материал, назначение, размер…'} aria-label="Сообщение агенту" />
         <button type="submit" className="ag-send" disabled={busy || !canWrite || !text.trim()} aria-label="Отправить" title="Отправить (Enter)">
-          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" /></svg>
+          <ArrowUpIcon />
         </button>
       </form>}
       <div className="ag-foot-row">

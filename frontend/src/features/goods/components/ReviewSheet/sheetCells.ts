@@ -1,3 +1,4 @@
+import { iconMarkup } from '@/shared/components/icons'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { photosOf } from '@/shared/lib/itemPhotos'
 import { formatCode } from '@/shared/tnved/codes'
@@ -48,7 +49,7 @@ export function cellView(key: SheetKey, row: SheetRowView, defaultPackageWeight:
   switch (key) {
     case 'photo': {
       const photos = photosOf(item)
-      const add = `<button type="button" class="xs-photo-add${photos.length ? '' : ' empty'}" data-act="upload" title="Добавить фото" aria-label="Добавить фото">+</button>`
+      const add = `<button type="button" class="xs-photo-add${photos.length ? '' : ' empty'}" data-act="upload" title="Добавить фото" aria-label="Добавить фото">${iconMarkup('Plus', 14)}</button>`
       if (photos.length === 0) return { html: add, title: '' }
       const html = `<button type="button" class="xs-thumb" data-act="photos" title="Фото строки: посмотреть, удалить, перенести"><img src="${escape(photos[0])}" alt="">${photos.length > 1 ? `<b>${photos.length}</b>` : ''}</button>${add}`
       return { html, title: '', key: `${photos.length}:${photos[0].length}:${photos[0].slice(-24)}` }
@@ -77,10 +78,10 @@ export function cellView(key: SheetKey, row: SheetRowView, defaultPackageWeight:
       const decision = !canSaveRowDecision(item) ? ''
         : saved
           ? `<span class="xs-tool saved" title="${typeof row.decision === 'number' ? `Этот товар уже сохранён в базу решений из строки ${row.decision}` : 'Строка сохранена в базу решений (ждёт проверки администратором)'}">${ICONS.saved}</span>`
-          : `<button type="button" class="xs-tool" data-act="decision"${row.decision === 'saving' ? ' disabled' : ''} title="${row.decision === 'saving' ? 'Сохраняем в базу решений…' : 'В базу решений: код, наименование и фото строки (ждёт проверки администратором)'}">${ICONS.decision}</button>`
+          : `<button type="button" class="xs-tool" data-act="decision"${row.decision === 'saving' ? ' disabled' : ''} title="${row.decision === 'saving' ? 'Сохраняем в базу решений…' : 'В базу решений: код, наименование и фото строки (ждёт проверки администратором)'}" aria-label="${row.decision === 'saving' ? 'Сохраняем в базу решений' : 'Сохранить строку в базу решений'}">${ICONS.decision}</button>`
       const tools = `<span class="xs-tools">`
-        + `<button type="button" class="xs-tool" data-act="picker" title="Выбрать товар или код ТН ВЭД из справочника">${ICONS.picker}</button>`
-        + `<button type="button" class="xs-tool agent ${agent.tone}" data-act="agent" title="${escape(agent.title)}">${ICONS.agent}${agent.mark ? `<i>${escape(agent.mark)}</i>` : ''}</button>`
+        + `<button type="button" class="xs-tool" data-act="picker" title="Выбрать товар или код ТН ВЭД из справочника" aria-label="Выбрать из справочника">${ICONS.picker}</button>`
+        + `<button type="button" class="xs-tool agent ${agent.tone}" data-act="agent" title="${escape(agent.title)}" aria-label="${escape(agent.title)}">${ICONS.agent}${agent.mark ? `<i>${escape(agent.mark)}</i>` : ''}</button>`
         + `${decision}</span>`
       const verified = hasNomenclatureRates(item)
       const ai = row.aiCode ? '<span class="xs-ai" title="Код предложил подбор ИИ">ИИ</span>' : ''
@@ -119,13 +120,12 @@ export function cellView(key: SheetKey, row: SheetRowView, defaultPackageWeight:
   }
 }
 
-// Значки кнопок в ячейке кода: справочник (лупа), подбор ИИ (искра), база решений (закладка).
-const icon = (body: string) => `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`
+// Значки кнопок в ячейке кода (.xs-tool 24px, значок 14): справочник (лупа), подбор ИИ (искра), база решений (закладка).
 const ICONS = {
-  picker: icon('<circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3"/>'),
-  agent: icon('<path d="M8 1.8 9.4 6.6 14.2 8 9.4 9.4 8 14.2 6.6 9.4 1.8 8 6.6 6.6Z"/>'),
-  decision: icon('<path d="M4 2.5h8v11L8 10.8 4 13.5Z"/><path d="M8 5v3.4M6.3 6.7h3.4"/>'),
-  saved: icon('<path d="M4 2.5h8v11L8 10.8 4 13.5Z" fill="currentColor" fill-opacity=".18"/><path d="m6 6.6 1.5 1.5 2.6-2.8"/>'),
+  picker: iconMarkup('Search', 14),
+  agent: iconMarkup('Sparkle', 14),
+  decision: iconMarkup('BookmarkPlus', 14),
+  saved: iconMarkup('BookmarkCheck', 14),
 }
 
 // Кнопка чата подбора ИИ: отметка состояния (…, ?, !, ✓ или предложенный код).

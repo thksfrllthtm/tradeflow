@@ -38,7 +38,7 @@
 
 /* Дисклеймер — одна строка внизу, полный текст — в подсказке. */
 .goods-estimates-app .goods-disclaimer { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; margin: 16px 0 0; padding: 0 2px; border: 0; background: none; color: var(--tf-muted); font-size: var(--fs-sm); }
-.goods-disclaimer svg { flex: none; }
+.goods-disclaimer > svg { flex: none; }
 
 /* Уведомление внизу после смены кода на этапе результата. */
 .code-notice { position: fixed; bottom: 24px; left: 50%; z-index: var(--z-toast); display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 32px); padding: 8px 8px 8px 16px; transform: translateX(-50%); border-radius: var(--tf-radius); background: var(--tf-text); box-shadow: var(--tf-shadow-pop); color: var(--tf-on-green); font-size: var(--fs-md); }
@@ -47,7 +47,7 @@
 .code-notice button.code-notice-undo { color: var(--tf-green-border); }
 .code-notice button:hover:not(:disabled) { background: rgba(255, 255, 255, .12); }
 .code-notice.failed button:hover:not(:disabled) { background: var(--tf-error-bg); }
-.code-notice button.code-notice-close { padding: 0 8px; font-size: var(--fs-lg); font-weight: 400; }
+.code-notice button.code-notice-close { display: inline-grid; place-items: center; padding: 0 8px; }
 
 @media (max-width: 900px) {
   .estimate-bar { flex-wrap: wrap; }

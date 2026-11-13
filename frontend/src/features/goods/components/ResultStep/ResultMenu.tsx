@@ -1,4 +1,5 @@
 import { MouseEvent, useEffect, useRef } from 'react'
+import { MoreIcon } from '@/shared/components/icons'
 
 type Props = {
   loading: boolean
@@ -36,7 +37,7 @@ export function ResultMenu({ loading, itpSet, allColumns, onCompare, onItp, onAl
 
   return <details className="rs-more" ref={menuRef}>
     <summary className="icon-button" title="Ещё действия" aria-label="Ещё действия">
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><circle cx="3.5" cy="8" r="1.3" /><circle cx="8" cy="8" r="1.3" /><circle cx="12.5" cy="8" r="1.3" /></svg>
+      <MoreIcon />
     </summary>
     <div className="rs-menu" onClick={closeMenuOnItem}>
       <p className="rs-menu-label">Проверки</p>

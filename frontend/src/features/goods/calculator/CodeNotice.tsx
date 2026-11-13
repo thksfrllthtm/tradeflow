@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { CloseIcon } from '@/shared/components/icons'
 import { GoodsItemInput } from '@/shared/types/goods'
 
 // «Отменить» (previous — строки до смены кода) или ошибка (failed).
@@ -17,6 +18,6 @@ export function CodeNotice({ notice, loading, onUndo, onClose }: Props) {
   return <div className={notice.failed ? 'code-notice failed' : 'code-notice'} role={notice.failed ? 'alert' : 'status'}>
     <span>{notice.text}</span>
     {notice.previous && <button type="button" className="code-notice-undo" onClick={() => notice.previous && onUndo(notice.previous)} disabled={loading}>Отменить</button>}
-    <button type="button" className="code-notice-close" onClick={onClose} aria-label="Закрыть уведомление">×</button>
+    <button type="button" className="code-notice-close" onClick={onClose} aria-label="Закрыть уведомление"><CloseIcon size={14} /></button>
   </div>
 }

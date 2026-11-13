@@ -4,6 +4,7 @@ import { nomenclatureApi } from '../nomenclature/nomenclatureApi'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { isAdmin, User } from '@/shared/types/user'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
+import { CloseIcon, InfoIcon, PlusIcon } from '@/shared/components/icons'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
 import { verificationStatusLabel } from '../common/directoryLabels'
@@ -72,10 +73,10 @@ export function ProductDirectoryPage({ user, onLogout }: { user: User; onLogout:
       <PageHead title="Справочник товаров" subtitle="Карточки товаров с кодом ТН ВЭД и ИТС. При выборе карточки в смете всё подставляется автоматически."
         actions={canEdit && <>
           {transfer.buttons}
-          <button type="button" className="dir-add" onClick={() => setPanel({})}>+ Добавить товар</button>
+          <button type="button" className="dir-add with-icon" onClick={() => setPanel({})}><PlusIcon />Добавить товар</button>
         </>} />
       {canEdit && transfer.panel}
-      {error && <p className="banner error" role="alert">{error}<button type="button" onClick={() => setError('')}>×</button></p>}
+      {error && <p className="banner error" role="alert">{error}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError('')}><CloseIcon size={14} /></button></p>}
       <section className="pd-card" aria-label="Карточки товаров">
         <DirectoryToolbar query={query} placeholder="Название, код или синоним" status={status} showArchived={showArchived} onQuery={setQuery} onStatus={setStatus} onShowArchived={setShowArchived}
           count={loading ? undefined : `${filtered ? 'Найдено' : 'Всего'}: ${items.length}`} />
@@ -109,7 +110,7 @@ export function ProductDirectoryPage({ user, onLogout }: { user: User; onLogout:
         </div>
       </section>
       <p className="pd-disclaimer">
-        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><circle cx="8" cy="8" r="6.3" /><path d="M8 7.3v3.6" /><circle cx="8" cy="5" r=".4" fill="currentColor" /></svg>
+        <InfoIcon size={14} />
         <span>Карточка не меняет исходный файл. Пошлина и НДС кода — из номенклатуры ТН ВЭД ЕАЭС на момент расчёта сметы.</span>
       </p>
     </section>

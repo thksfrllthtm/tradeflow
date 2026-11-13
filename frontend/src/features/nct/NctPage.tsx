@@ -35,7 +35,7 @@ export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }
     <AppHeader user={user} section="nct" onLogout={onLogout} />
     <section className="directory-page nct-page">
       <PageHead title={importing ? 'Новая партия' : 'Получение NTIN'} count={!importing && items.length > 0 ? items.length : undefined}
-        back={importing && items.length > 0 ? <button type="button" className="secondary sm nct-crumb" onClick={() => setImporting(false)}><ChevronLeftIcon />Назад к партиям</button> : undefined}
+        back={importing && items.length > 0 ? <button type="button" className="secondary sm nct-crumb" onClick={() => setImporting(false)}><ChevronLeftIcon size={14} />Назад к партиям</button> : undefined}
         subtitle={importing ? 'Инвойс поставщика → заявки на карточки товаров в Национальном каталоге товаров: одна строка — одна заявка.'
           : 'Заявки на карточки товаров в Национальном каталоге товаров по инвойсу и полученные коды NTIN.'}
         actions={<>

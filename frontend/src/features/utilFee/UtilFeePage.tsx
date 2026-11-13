@@ -1,5 +1,6 @@
 import { ReactNode, useEffect, useState } from 'react'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
+import { AlertIcon, ArrowRightIcon, ChevronRightIcon, CloseIcon, InfoIcon, PlusIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
@@ -105,7 +106,7 @@ export function UtilFeePage({ user, onLogout }: { user: User; onLogout: () => vo
         <button type="button" role="tab" aria-selected={mode === 'table'} className={mode === 'table' ? 'active' : undefined} onClick={() => setMode('table')}
           title="Много строк сразу: вставьте коды и вес из Excel поставщика">Таблица из Excel</button>
       </div>
-      {error && <p className="banner error" role="alert">{error}<button type="button" onClick={() => setError('')}>×</button></p>}
+      {error && <p className="banner error" role="alert">{error}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError('')}><CloseIcon size={14} /></button></p>}
 
       {mode === 'table' && <UtilFeeRows materials={materials} usdRate={usdRate?.rate} />}
       {mode === 'one' && <>
@@ -139,7 +140,7 @@ export function UtilFeePage({ user, onLogout }: { user: User; onLogout: () => vo
                     <b>Раздел {match.section}, пункт {match.item}{match.k !== undefined && <> · k = {formatRuNumber(match.k)}</>}</b>
                     <p>{match.title}</p>
                     <small>Позиция перечня: <code>{groupCode(match.prefix)}</code>{match.prefix.length < 10 && ' и все коды, которые с неё начинаются'}</small>
-                    {match.note && <p className="uf-note-line">⚠ {match.note}</p>}
+                    {match.note && <p className="uf-note-line"><AlertIcon size={14} />{match.note}</p>}
                   </div>
                 </li>)}</ul>
                 <p className="uf-next">Сумма — справа: заполните {[...new Set(result.matches.map((match) => match.kind))].map((kind) => needLabels[kind]).join(' и ')}.</p>
@@ -196,10 +197,10 @@ export function UtilFeePage({ user, onLogout }: { user: User; onLogout: () => vo
                   </select>
                   <input value={row.massKg} onChange={(event) => setRow(index, { massKg: event.target.value })} inputMode="decimal" placeholder="0" aria-label="Масса упаковки, кг" />
                   <span className="uf-amount" title={amount ? inUsd(amount.amount) : undefined}>{amount ? money(amount.amount) : ''}</span>
-                  {input.packaging.length > 1 && <button type="button" className="icon-button ghost sm" aria-label="Удалить строку" onClick={() => set({ packaging: input.packaging.filter((_, rowIndex) => rowIndex !== index) })}>×</button>}
+                  {input.packaging.length > 1 && <button type="button" className="icon-button ghost sm" aria-label="Удалить строку" onClick={() => set({ packaging: input.packaging.filter((_, rowIndex) => rowIndex !== index) })}><CloseIcon size={14} /></button>}
                 </div>
               })}
-              <button type="button" className="secondary uf-add" onClick={() => set({ packaging: [...input.packaging, { material: 'polymer', massKg: '' }] })}>+ Ещё материал</button>
+              <button type="button" className="secondary uf-add" onClick={() => set({ packaging: [...input.packaging, { material: 'polymer', massKg: '' }] })}><PlusIcon />Ещё материал</button>
             </div>}
 
             {has('vehicle') && <div className="uf-calc-block">
@@ -228,7 +229,7 @@ export function UtilFeePage({ user, onLogout }: { user: User; onLogout: () => vo
 
       {/* По каким документам перечень и коэффициенты — одна строка внизу страницы, и при перечне, и при расчёте. */}
       {(edition || result?.edition) && <p className="uf-disclaimer uf-foot">
-        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><circle cx="8" cy="8" r="6.3" /><path d="M8 7.3v3.6" /><circle cx="8" cy="5" r=".4" fill="currentColor" /></svg>
+        <InfoIcon size={14} />
         {edition || result?.edition}
       </p>}
     </section>
@@ -296,7 +297,7 @@ function ListTable({ sections, query, fields, showList, onPick }: ListProps) {
                 <button type="button" className="icon-button ghost sm uf-chevron" aria-expanded={expanded} disabled={searching}
                   aria-label={expanded ? `Свернуть раздел ${section.number}` : `Раскрыть раздел ${section.number}`}
                   onClick={(event) => { event.stopPropagation(); toggle(section.number) }}>
-                  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M4.5 3l3 3-3 3" /></svg>
+                  <ChevronRightIcon size={14} />
                 </button>
                 <b>Раздел {section.number}</b>
               </span>
@@ -316,7 +317,7 @@ function ListTable({ sections, query, fields, showList, onPick }: ListProps) {
             <td className="c-count" />
             <td className="c-k">{item.k !== undefined ? formatRuNumber(item.k) : <span className="uf-hint">—</span>}</td>
             <td className="c-note" title={commonNote ? undefined : item.note}>{commonNote ? '' : item.note ?? ''}</td>
-            <td className="c-go"><span>Посчитать →</span></td>
+            <td className="c-go"><span>Посчитать<ArrowRightIcon size={14} /></span></td>
           </tr>)}
         </tbody>
       })}

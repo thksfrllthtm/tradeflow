@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from 'react'
+import { AlertIcon, ArrowRightIcon } from '@/shared/components/icons'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { ceramicsApi } from '../ceramicsApi'
 import { CeramicSize, CeramicsType, Evidence, PriceResult, Resolution, SizeUnit } from '../types'
@@ -150,12 +151,12 @@ export function ResultDetails({ group, resolution, types, onDraft, onDraftPrice,
             <h4>{fieldTitles[field]}</h4>
             <ul>{items.map((item, index) => <li key={index}><span className={`badge cer-source-tag ${sourceTone[item.source] ?? ''}`}>{sourceLabels[item.source] ?? item.source}</span>{item.text}</li>)}</ul>
           </div>)}
-          {resolution.warnings.length > 0 && <ul className="cer-warnings">{resolution.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
+          {resolution.warnings.length > 0 && <ul className="cer-warnings">{resolution.warnings.map((warning) => <li key={warning}><AlertIcon size={14} className="cer-warning-icon" />{warning}</li>)}</ul>}
           {!resolution.evidence.length && !resolution.warnings.length && <p className="muted">Нет данных.</p>}
         </details>
         {missing && <span className="cer-missing">В строке {missing}</span>}
         {!found && <button type="button" className="secondary" onClick={() => { setPriceTouched(false); setNameTouched(false); onDraftPrice(undefined); onDraft(draftFromResolution(resolution, group.chineseName)) }}>Сбросить</button>}
-        <button type="submit" title="Отметить строку проверенной и открыть следующую">Готово <span aria-hidden="true">→</span></button>
+        <button type="submit" title="Отметить строку проверенной и открыть следующую">Готово <ArrowRightIcon className="cer-next" /></button>
       </div>
     </form>
   </div>

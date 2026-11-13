@@ -11,7 +11,7 @@
 .rp-stage { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; padding: 20px 64px; background: #18221c; }
 /* Фото целиком вписано в рамку (маленькие фото из Excel растягиваются). */
 .rp-stage img { position: absolute; top: 20px; left: 64px; width: calc(100% - 128px); height: calc(100% - 40px); object-fit: contain; }
-.rp-card .rp-nav { position: absolute; top: 50%; margin: 0; transform: translateY(-50%); font-size: var(--fs-2xl); line-height: 1; }
+.rp-card .rp-nav { position: absolute; top: 50%; margin: 0; transform: translateY(-50%); }
 .rp-card .rp-nav.prev { left: 12px; }
 .rp-card .rp-nav.next { right: 12px; }
 .rp-counter { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); padding: 4px 12px; border-radius: 999px; background: rgba(0, 0, 0, .5); color: var(--tf-on-green); font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums; font-family: var(--tf-num); white-space: nowrap; }
@@ -37,11 +37,11 @@
 .rp-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; flex: 1 1 auto; align-content: start; min-height: 0; overflow-y: auto; border-top: 1px solid var(--tf-border-inner); }
 .rp-card button.rp-action { display: flex; align-items: flex-start; gap: 8px; width: 100%; height: auto; margin: 0; padding: 8px 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; text-align: left; white-space: normal; }
 .rp-card button.rp-action:hover:not(:disabled), .rp-move.open > button.rp-action { background: var(--tf-green-soft); }
-.rp-action b { flex: 0 0 22px; color: var(--tf-green); font-size: var(--fs-base); text-align: center; }
+.rp-action-icon { flex: none; margin: 1px 3px 0; color: var(--tf-green); }
 .rp-action span { display: grid; gap: 1px; min-width: 0; }
 .rp-action small { color: var(--tf-faint); font-size: var(--fs-xs); font-weight: 500; }
 .rp-card button.rp-action.delete { color: var(--tf-error); }
-.rp-card button.rp-action.delete b { color: var(--tf-error); font-size: var(--fs-sm); }
+.rp-card button.rp-action.delete .rp-action-icon { color: var(--tf-error); }
 .rp-card button.rp-action.delete:hover { background: var(--tf-error-bg); }
 
 .rp-move { min-width: 0; }

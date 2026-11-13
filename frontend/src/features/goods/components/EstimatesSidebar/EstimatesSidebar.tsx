@@ -4,6 +4,7 @@ import { GoodsEstimateSummary } from '@/shared/types/goods'
 import { estimateSubtitle } from '@/shared/lib/estimateTitle'
 import { formatRuDate } from '@/shared/lib/dates'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
+import { CloseIcon, MenuIcon, PlusIcon, TrashIcon } from '@/shared/components/icons'
 import '@/shared/styles/list-page.css'
 import './EstimatesSidebar.css'
 
@@ -42,11 +43,11 @@ export function EstimatesSidebar({ title, estimates, selectedId, docked, loading
   const list = <>
     <div className="es-head">
       <h2>{title}{estimates.length > 0 && <span className="dir-count">{estimates.length}</span>}</h2>
-      {!docked && <button type="button" className="icon-button ghost" onClick={() => setOpen(false)} title="Закрыть список (Esc)" aria-label="Закрыть список смет">×</button>}
+      {!docked && <button type="button" className="icon-button ghost" onClick={() => setOpen(false)} title="Закрыть список (Esc)" aria-label="Закрыть список смет"><CloseIcon /></button>}
     </div>
     <div className="es-tools">
       <button type="button" className="secondary es-create" onClick={() => { setOpen(false); onCreate() }}>
-        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M7 2.5v9M2.5 7h9" /></svg>
+        <PlusIcon />
         Новая смета
       </button>
       {estimates.length > 5 && <SearchField value={query} onChange={setQuery} placeholder="Название, клиент, дата" label="Поиск сметы" autoFocus={!docked} />}
@@ -71,7 +72,7 @@ export function EstimatesSidebar({ title, estimates, selectedId, docked, loading
                 {!name.includes(date) && <span><time dateTime={estimate.assessmentDate.slice(0, 10)}>{date}</time></span>}
               </span>
             </Link>
-            <button type="button" className="icon-button ghost sm danger es-remove" onClick={() => onRemove(estimate)} title="Удалить смету" aria-label={`Удалить смету ${name}`}>×</button>
+            <button type="button" className="icon-button ghost sm danger es-remove" onClick={() => onRemove(estimate)} title="Удалить смету" aria-label={`Удалить смету ${name}`}><TrashIcon size={14} /></button>
           </div>
         })}
       </nav>}
@@ -81,11 +82,11 @@ export function EstimatesSidebar({ title, estimates, selectedId, docked, loading
 
   return <aside className={open ? 'es-sidebar es-rail open' : 'es-sidebar es-rail'} aria-label={title} ref={railRef}>
     <button type="button" className="es-rail-button" onClick={() => setOpen(!open)} aria-expanded={open} title={open ? 'Закрыть список смет' : 'Открыть список смет'}>
-      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M3 4.5h12M3 9h12M3 13.5h12" /></svg>
+      <MenuIcon size={20} />
       <span>Сметы</span>
       {estimates.length > 0 && <b>{estimates.length}</b>}
     </button>
-    <button type="button" className="icon-button" onClick={onCreate} title="Новая смета" aria-label="Новая смета">+</button>
+    <button type="button" className="icon-button" onClick={onCreate} title="Новая смета" aria-label="Новая смета"><PlusIcon /></button>
     {open && <div className="es-panel" role="dialog" aria-label={title}>{list}</div>}
   </aside>
 }

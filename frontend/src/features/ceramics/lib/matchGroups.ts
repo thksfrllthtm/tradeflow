@@ -137,17 +137,17 @@ export function draftSize(draft: Draft): CeramicSize | null {
 }
 
 const statusLabels: Record<ResolutionStatus, string> = {
-  FOUND_BY_MARK: '✅ Найдено по марке',
-  AUTO: '🤖 Определено автоматически',
-  NEED_REVIEW: '⚠ Требует проверки',
-  NOT_DETERMINED: '❌ Не определено',
+  FOUND_BY_MARK: 'Найдено по марке',
+  AUTO: 'Определено автоматически',
+  NEED_REVIEW: 'Требует проверки',
+  NOT_DETERMINED: 'Не определено',
 }
 
 function groupStatusLabel(group: MatchGroup) {
   if (group.state === 'pending') return 'Ожидает'
   if (group.state === 'running') return 'Анализ…'
-  if (group.state === 'error' || !group.resolution) return `❌ Ошибка${group.error ? `: ${group.error}` : ''}`
-  return group.checked ? '✔ Проверено' : statusLabels[group.resolution.status]
+  if (group.state === 'error' || !group.resolution) return `Ошибка${group.error ? `: ${group.error}` : ''}`
+  return group.checked ? 'Проверено' : statusLabels[group.resolution.status]
 }
 
 export function chunk<T>(items: T[], size: number): T[][] {

@@ -3,6 +3,7 @@ import { request } from '@/shared/api/client'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { LinkText } from '@/shared/components/LinkText/LinkText'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { PlusIcon } from '../icons'
 
 type Category = { title: string; text: string }
 type Hints = { categories: Category[] }
@@ -63,7 +64,7 @@ export function HintsPanel({ canEdit, onClose }: { canEdit: boolean; onClose: ()
         </div>
         <textarea value={item.text} onChange={(event) => edit(index, { text: event.target.value })} placeholder="Подсказки этой категории. Переносы строк сохраняются, ссылки станут кликабельными." aria-label={`Текст категории ${item.title || index + 1}`} rows={5} />
       </section>)}
-      <button type="button" className="secondary hints-add" onClick={() => setDraft((current) => [...(current ?? []), { title: '', text: '' }])}>+ Добавить категорию</button>
+      <button type="button" className="secondary hints-add with-icon" onClick={() => setDraft((current) => [...(current ?? []), { title: '', text: '' }])}><PlusIcon />Добавить категорию</button>
     </div>
       : categories === null ? !error && <p className="hints-empty">Загрузка…</p>
       : filled.length > 0 ? <div className="hints-list">{filled.map((item, index) => <details key={`${index}-${item.title}`} className="hints-item" open={filled.length === 1}>

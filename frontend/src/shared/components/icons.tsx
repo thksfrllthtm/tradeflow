@@ -1,17 +1,126 @@
-// Маленькие иконки для таблиц справочников (16×16, цвет — currentColor).
-const base = { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true }
+import { SVGProps } from 'react'
 
-export const SearchIcon = () => <svg {...base}><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></svg>
-export const EditIcon = () => <svg {...base}><path d="M10.5 2.5 13.5 5.5 6 13H3v-3z" /></svg>
-export const CopyIcon = () => <svg {...base}><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" /></svg>
-export const ArchiveIcon = () => <svg {...base}><rect x="2" y="3" width="12" height="3" rx="1" /><path d="M3 6v6.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6M6.5 9h3" /></svg>
-export const RestoreIcon = () => <svg {...base}><path d="M3 8a5 5 0 1 0 1.5-3.5M3 2.5v2.5h2.5" /></svg>
-export const CloseIcon = () => <svg {...base}><path d="m4 4 8 8M12 4l-8 8" /></svg>
-export const CheckIcon = () => <svg {...base}><path d="m3.5 8.5 3 3 6-7" /></svg>
-export const ChevronLeftIcon = () => <svg {...base}><path d="m10 3.5-4.5 4.5 4.5 4.5" /></svg>
-export const ChevronRightIcon = () => <svg {...base}><path d="m6 3.5 4.5 4.5-4.5 4.5" /></svg>
-export const UploadIcon = () => <svg {...base}><path d="M8 10.5V2.5M5 5.5l3-3 3 3M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2" /></svg>
-export const AlertIcon = () => <svg {...base}><path d="M8 2 14.5 13.5h-13z" /><path d="M8 6.5v3M8 11.5v.01" /></svg>
-export const ExternalIcon = () => <svg {...base}><path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3" /></svg>
-export const DownloadIcon = () => <svg {...base}><path d="M8 2.5v8M5 7.5l3 3 3-3M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2" /></svg>
-export const TrashIcon = () => <svg {...base}><path d="M2.5 4.5h11M6.5 4.5V3a.5.5 0 0 1 .5-.5h2a.5.5 0 0 1 .5.5v1.5M4 4.5l.6 8.1a1 1 0 0 0 1 .9h4.8a1 1 0 0 0 1-.9L12 4.5M6.75 7v4M9.25 7v4" /></svg>
+// Набор иконок TradeFlow (утверждённый стандарт, лист «4 · Иконки»).
+// Сетка: viewBox "0 0 16 16". Только контур: fill="none", stroke="currentColor", концы и углы скруглены.
+// Толщина линии на экране всегда 1.5px: strokeWidth = 1.5 * 16 / size.
+// Размеры: 14 (малые кнопки, текст), 16 (по умолчанию), 20 (плитки), 24 (пустые экраны).
+// Каждая иконка — один <path>. Точки — отрезок нулевой длины (v.01). Размер задаётся пропом size, не CSS:
+// иначе толщина линии разойдётся с расчётной.
+
+export const iconPaths = {
+  Search: 'M7 2.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 0 0 0-9zM10.5 10.5l3 3', // Поиск
+  Close: 'M4 4l8 8M12 4l-8 8', // Закрыть
+  Check: 'M3.5 8.5l3 3 6-7', // Готово
+  ChevronDown: 'M4 6l4 4 4-4', // Раскрыть
+  ChevronUp: 'M4 10l4-4 4 4', // Свернуть
+  ChevronLeft: 'M10 3.5L5.5 8l4.5 4.5', // Назад
+  ChevronRight: 'M6 3.5L10.5 8 6 12.5', // Вперёд
+  Plus: 'M8 3.5v9M3.5 8h9', // Добавить
+  Info: 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM8 7.5v3.5M8 5v.01', // Пояснение
+  Alert: 'M8 2.5l6 10.5H2zM8 6.5v3M8 11.5v.01', // Внимание
+  More: 'M3.5 8v.01M8 8v.01M12.5 8v.01', // Ещё
+  ArrowUp: 'M8 13V3M3.5 7.5L8 3l4.5 4.5', // Отправить
+  ArrowDown: 'M8 3v10M3.5 8.5L8 13l4.5-4.5', // Следующая
+  ArrowRight: 'M3 8h10M8.5 3.5L13 8l-4.5 4.5', // Дальше
+  ArrowLeft: 'M13 8H3M7.5 3.5L3 8l4.5 4.5', // Вернуться
+  Download: 'M8 2.5v8M4.5 7L8 10.5 11.5 7M3 13.5h10', // Скачать
+  Upload: 'M8 10.5v-8M4.5 6L8 2.5 11.5 6M3 13.5h10', // Загрузить
+  External: 'M9 3h4v4M13 3L7.5 8.5M11 9.5V13H3V5h3.5', // Внешняя ссылка
+  Copy: 'M5.5 5.5h7v7h-7zM3.5 10.5v-7h7', // Копировать
+  Edit: 'M3 13l.7-2.8L10.5 3.4l2.1 2.1-6.8 6.8z', // Изменить
+  Trash: 'M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5', // Удалить
+  Sparkle: 'M8 2l1.4 4.6L14 8l-4.6 1.4L8 14l-1.4-4.6L2 8l4.6-1.4z', // ИИ
+  Paperclip: 'M13 7.5l-5.2 5.2a3.2 3.2 0 0 1-4.5-4.5l5.4-5.4a2.1 2.1 0 0 1 3 3L6.4 11a1 1 0 0 1-1.5-1.5l4.9-4.9', // Вложение
+  Stop: 'M4.5 4.5h7v7h-7z', // Остановить
+  Person: 'M8 2.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5zM3 13.5a5 5 0 0 1 10 0', // Сотрудник
+  Book: 'M3 3h4a1.5 1.5 0 0 1 1 .5 1.5 1.5 0 0 1 1-.5h4v9.5H9a1.5 1.5 0 0 0-1 .5 1.5 1.5 0 0 0-1-.5H3zM8 3.5V13', // Справочник
+  Table: 'M2.5 3h11v10h-11zM2.5 6.5h11M6.5 6.5V13', // Смета
+  Image: 'M2.5 3h11v10h-11zM5.5 5.5v.01M13.5 10l-3-3-6 6', // Фото
+  Camera: 'M2.5 5H5l1-1.5h4L11 5h2.5v7.5h-11zM8 7a2 2 0 1 0 0 4a2 2 0 0 0 0-4z', // С фото
+  Menu: 'M3 4.5h10M3 8h10M3 11.5h10', // Список
+  Bookmark: 'M4.5 2.5h7v11L8 11l-3.5 2.5z', // В базу решений
+  Star: 'M8 2.5l1.7 3.5 3.8.5-2.8 2.7.7 3.8L8 11.2 4.6 13l.7-3.8L2.5 6.5l3.8-.5z', // Главное фото
+  Swap: 'M3 5.5h10M10.5 3L13 5.5 10.5 8M13 10.5H3M5.5 8L3 10.5 5.5 13', // Перенести
+  Archive: 'M2.5 3h11v3h-11zM3.5 6v7h9V6M6.5 9h3', // В архив
+  Restore: 'M3 8a5 5 0 1 0 1.5-3.5M3 3v2.5h2.5', // Вернуть
+  Calculator: 'M4 2.5h8v11H4zM6 5h4M6 8v.01M8 8v.01M10 8v.01M6 10.5v.01M8 10.5v.01M10 10.5v.01', // Расчёт
+
+  // Дорисовано в том же стиле (шаг 5): нет в утверждённом наборе, но нужно по плану.
+  Share: 'M11.5 2.5a1.75 1.75 0 1 0 0 3.5a1.75 1.75 0 0 0 0-3.5zM4.5 6.25a1.75 1.75 0 1 0 0 3.5a1.75 1.75 0 0 0 0-3.5zM11.5 10a1.75 1.75 0 1 0 0 3.5a1.75 1.75 0 0 0 0-3.5zM6 7.2l4-2.2M6 8.8l4 2.2', // Поделиться
+  BookmarkPlus: 'M4.5 2.5h7v11L8 11l-3.5 2.5zM8 4.5v4M6 6.5h4', // Сохранить в базу решений
+  BookmarkCheck: 'M4.5 2.5h7v11L8 11l-3.5 2.5zM6 6.6l1.5 1.5 2.5-2.7', // Уже в базе решений
+  // Значки состояния строки — ставятся в цветной круг 16px размером 12; форма отличается, не только цвет.
+  StateError: 'M8 4v5M8 11.5v.01', // Ошибка: «!»
+  StateWarn: 'M6 6a2 2 0 1 1 2.8 1.8c-.5.3-.8.7-.8 1.3v.3M8 11.5v.01', // Проверить: «?»
+  StateOff: 'M5 8h6', // Исключена: «–»
+  StateTodo: 'M8 6.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3z', // Не указана цена: «•»
+  Shield: 'M8 2.5l5 1.8v3.6c0 2.9-2.1 5-5 6.1-2.9-1.1-5-3.2-5-6.1V4.3zM6 8l1.5 1.5 2.7-2.8', // Проверка ТРОИС
+  Document: 'M4 2.5h5l3 3v8H4zM9 2.5v3h3M6 8.5h4M6 11h4', // Документы для ввоза
+} as const
+
+export type IconName = keyof typeof iconPaths
+export type IconProps = Omit<SVGProps<SVGSVGElement>, 'children' | 'strokeWidth' | 'name'> & { size?: number }
+
+// Одна иконка по имени — для мест, где имя приходит данными (словари, витрина).
+// Класс .icon (base.css): иконка не сжимается во flex — иначе размер на экране и толщина линии разойдутся с расчётом.
+export function Icon({ name, size = 16, className, ...rest }: IconProps & { name: IconName }) {
+  return <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={(1.5 * 16) / size}
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" {...rest} className={className ? `icon ${className}` : 'icon'}><path d={iconPaths[name]} /></svg>
+}
+
+const make = (name: IconName) => {
+  const Component = (props: IconProps) => <Icon name={name} {...props} />
+  Component.displayName = `${name}Icon`
+  return Component
+}
+
+export const SearchIcon = make('Search')
+export const CloseIcon = make('Close')
+export const CheckIcon = make('Check')
+export const ChevronDownIcon = make('ChevronDown')
+export const ChevronUpIcon = make('ChevronUp')
+export const ChevronLeftIcon = make('ChevronLeft')
+export const ChevronRightIcon = make('ChevronRight')
+export const PlusIcon = make('Plus')
+export const InfoIcon = make('Info')
+export const AlertIcon = make('Alert')
+export const MoreIcon = make('More')
+export const ArrowUpIcon = make('ArrowUp')
+export const ArrowDownIcon = make('ArrowDown')
+export const ArrowRightIcon = make('ArrowRight')
+export const ArrowLeftIcon = make('ArrowLeft')
+export const DownloadIcon = make('Download')
+export const UploadIcon = make('Upload')
+export const ExternalIcon = make('External')
+export const CopyIcon = make('Copy')
+export const EditIcon = make('Edit')
+export const TrashIcon = make('Trash')
+export const SparkleIcon = make('Sparkle')
+export const PaperclipIcon = make('Paperclip')
+export const StopIcon = make('Stop')
+export const PersonIcon = make('Person')
+export const BookIcon = make('Book')
+export const TableIcon = make('Table')
+export const ImageIcon = make('Image')
+export const CameraIcon = make('Camera')
+export const MenuIcon = make('Menu')
+export const BookmarkIcon = make('Bookmark')
+export const StarIcon = make('Star')
+export const SwapIcon = make('Swap')
+export const ArchiveIcon = make('Archive')
+export const RestoreIcon = make('Restore')
+export const CalculatorIcon = make('Calculator')
+export const ShareIcon = make('Share')
+export const BookmarkPlusIcon = make('BookmarkPlus')
+export const BookmarkCheckIcon = make('BookmarkCheck')
+export const StateErrorIcon = make('StateError')
+export const StateWarnIcon = make('StateWarn')
+export const StateOffIcon = make('StateOff')
+export const StateTodoIcon = make('StateTodo')
+export const ShieldIcon = make('Shield')
+export const DocumentIcon = make('Document')
+
+// Значки для разметки, собранной строкой (листы jspreadsheet): тот же рисунок и та же толщина.
+export function iconMarkup(name: IconName, size = 16) {
+  return `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="${(1.5 * 16) / size}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${iconPaths[name]}"/></svg>`
+}

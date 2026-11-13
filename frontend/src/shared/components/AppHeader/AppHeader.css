@@ -167,3 +167,4 @@
 .app-header-rate-date { font-family: var(--tf-num); }
 .app-menu-current { color: var(--tf-text-2); font-weight: 500; }
 @media (max-width: 1100px) { .app-menu-current { display: none; } }
+.app-header .cur-swap svg { transform: rotate(90deg); }
