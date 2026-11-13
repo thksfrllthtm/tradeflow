@@ -1,4 +1,4 @@
-import { MouseEvent, useEffect, useRef, useState } from 'react'
+import { MouseEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { canEstimate, canTranslate, isAdmin, roleLabels, User } from '@/shared/types/user'
 import { Link } from '@/shared/router/Link'
 import { paths } from '@/shared/router/router'
@@ -59,6 +59,40 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
   const headerRef = useRef<HTMLElement>(null)
   const [hintsOpen, setHintsOpen] = useState(false)
   const rates = useTodayRates()
+  // Шапка в одну строку: если с « · страница» у активной группы всё не помещается («Справочник» и аватар
+  // ушли бы на вторую строку), у группы остаётся только её название. Полная ширина пункта запоминается,
+  // чтобы вернуть страницу, когда места станет достаточно.
+  const [compact, setCompact] = useState(false)
+  const fullWidth = useRef(0)
+  useLayoutEffect(() => {
+    const header = headerRef.current
+    if (!header) return
+    const width = (el: Element) => el.getBoundingClientRect().width
+    const measure = () => {
+      const page = header.querySelector('.app-menu-current')
+      const active = header.querySelector('.app-menu.active > summary')
+      if (page && active) fullWidth.current = width(active)
+      // Свёрнут — добавляем, на сколько пункт станет шире со страницей (текст и промежуток перед ним).
+      const extra = !page && active && fullWidth.current ? fullWidth.current - width(active) : 0
+      const style = getComputedStyle(header)
+      const items = [...header.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el.offsetParent !== null)
+      let need = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + (parseFloat(style.columnGap) || 0) * Math.max(0, items.length - 1)
+      for (const el of items) {
+        if (!el.classList.contains('app-header-nav')) { need += width(el); continue }
+        // Меню растягивается на свободное место — считаем ширину его пунктов, а не его самого.
+        const links = [...el.children]
+        need += links.reduce((sum, link) => sum + width(link), 0) + (parseFloat(getComputedStyle(el).columnGap) || 0) * Math.max(0, links.length - 1)
+      }
+      // Запас 1px — без дрожания на дробных пикселях.
+      setCompact(need + extra > header.clientWidth - 1)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(header)
+    for (const el of header.children) observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
 
   // Выпадающие меню шапки закрываются щелчком вне их и клавишей Esc (фокус — обратно на кнопку меню).
   useEffect(() => {
@@ -92,7 +126,7 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
         // Открыта страница из группы — группа подсвечена, а рядом с её названием видно, какая именно страница.
         const current = menu.items.find((item) => item.value === section)
         return <details key={menu.label} className={current ? 'app-menu active' : 'app-menu'}>
-          <summary>{menu.label}{current && <span className="app-menu-current"> · {current.label}</span>}{chevron}</summary>
+          <summary>{menu.label}{current && !compact && <span className="app-menu-current"> · {current.label}</span>}{chevron}</summary>
           <div className="app-menu-pop" onClick={closeMenu}>{menu.items.map(link)}</div>
         </details>
       })}
