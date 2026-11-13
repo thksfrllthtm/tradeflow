@@ -7,7 +7,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  column-gap: 28px;
+  column-gap: 24px;
   row-gap: 4px;
   min-height: 56px;
   padding: 8px 24px;
@@ -168,3 +168,8 @@
 .app-menu-current { color: var(--tf-text-2); font-weight: 500; }
 @media (max-width: 1100px) { .app-menu-current { display: none; } }
 .app-header .cur-swap svg { transform: rotate(90deg); }
+/* От 1280px шапка всегда в одну строку: не переносится и не дёргается, пока грузится шрифт.
+   Не помещается название страницы у активной группы — его прячет AppHeader (compact). */
+@media (min-width: 1280px) {
+  .app-header, .app-header-nav { flex-wrap: nowrap; }
+}
