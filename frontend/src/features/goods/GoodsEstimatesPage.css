@@ -29,3 +29,6 @@
   .estimates-workspace { flex-direction: column; }
   .estimates-content { overflow: visible; }
 }
+
+/* Список смет не загрузился — сообщение над содержимым. */
+.alert.estimates-load-error { margin: 16px 20px 0; }

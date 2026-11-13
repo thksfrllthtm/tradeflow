@@ -44,6 +44,7 @@
 .alog-table .c-cmp { width: 190px; }
 .alog-table code { font-size: var(--fs-md); }
 .alog-state { font-size: var(--fs-sm); font-weight: 600; }
+.alog-state.info { color: var(--tf-info); }
 .alog-state.warn { color: var(--tf-warn-text); }
 .alog-state.bad { color: var(--tf-error); }
 .alog-state.muted { color: var(--tf-muted); font-weight: 500; }

@@ -1,5 +1,5 @@
-import { MouseEvent, useEffect, useRef } from 'react'
 import { MoreIcon } from '@/shared/components/icons'
+import { Menu, MenuItem, usePopover } from '@/shared/components/Popover/Popover'
 
 type Props = {
   loading: boolean
@@ -13,39 +13,18 @@ type Props = {
 
 // Меню «⋯» — проверки и вид; подбор и откат цен — в стрелке кнопки «Подобрать цены ИИ».
 export function ResultMenu({ loading, itpSet, allColumns, onCompare, onItp, onAllColumns }: Props) {
-  const menuRef = useRef<HTMLDetailsElement>(null)
-
-  // Меню «⋯» закрывается щелчком мимо и клавишей Esc.
-  useEffect(() => {
-    const close = (event: Event) => {
-      const menu = menuRef.current
-      if (!menu?.open) return
-      if (event instanceof globalThis.KeyboardEvent) {
-        if (event.key !== 'Escape') return
-        menu.open = false
-        menu.querySelector('summary')?.focus()
-      } else if (!event.composedPath().includes(menu)) menu.open = false
-    }
-    document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', close)
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close) }
-  }, [])
-
-  function closeMenuOnItem(event: MouseEvent<HTMLElement>) {
-    if ((event.target as HTMLElement).closest('.rs-menu-item') && menuRef.current) menuRef.current.open = false
-  }
-
-  return <details className="rs-more" ref={menuRef}>
-    <summary className="icon-button" title="Ещё действия" aria-label="Ещё действия">
+  const menu = usePopover()
+  return <>
+    <button type="button" ref={menu.anchor} className="icon-button" onClick={menu.toggle} title="Ещё действия" aria-label="Ещё действия" aria-haspopup="menu" aria-expanded={menu.open}>
       <MoreIcon />
-    </summary>
-    <div className="rs-menu" onClick={closeMenuOnItem}>
-      <p className="rs-menu-label">Проверки</p>
-      <button type="button" className="rs-menu-item" onClick={onCompare} disabled={loading} title="Сравнить инвойс и СУР: итоги и каждая строка рядом">Сравнить с СУР</button>
-      <button type="button" className="rs-menu-item" onClick={onItp}>Сверка по ИТП{itpSet ? ' · задана' : ''}</button>
+    </button>
+    <Menu anchor={menu.anchor} open={menu.open} onClose={menu.close} align="end" width={310} label="Ещё действия">
+      <p className="menu-label">Проверки</p>
+      <MenuItem onClick={onCompare} disabled={loading} title="Сравнить инвойс и СУР: итоги и каждая строка рядом">Сравнить с СУР</MenuItem>
+      <MenuItem onClick={onItp}>Сверка по ИТП{itpSet ? ' · задана' : ''}</MenuItem>
       <hr />
-      <p className="rs-menu-label">Вид</p>
-      <label className="rs-menu-item rs-menu-check"><input type="checkbox" checked={allColumns} onChange={(event) => onAllColumns(event.target.checked)} />Показать все колонки</label>
-    </div>
-  </details>
+      <p className="menu-label">Вид</p>
+      <label className="menu-item"><input type="checkbox" checked={allColumns} onChange={(event) => { onAllColumns(event.target.checked); menu.close() }} />Показать все колонки</label>
+    </Menu>
+  </>
 }

@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button } from '@/shared/components/Button/Button'
+import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
+import { Toast } from '@/shared/components/Toast/Toast'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { AlertIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronLeftIcon, CloseIcon } from '@/shared/components/icons'
 import { formatRuDate } from '@/shared/lib/dates'
@@ -56,6 +59,7 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
   const [historyFor, setHistoryFor] = useState<Segment | null>(null)
   const [retranslating, setRetranslating] = useState<number | null>(null)
   const [toast, setToast] = useState<{ text: string; error: boolean; key: number } | null>(null)
+  const ask = useConfirm()
   // Время последнего ответа сервера: следующий опрос получает только изменённые после него сегменты.
   const since = useRef('')
   const draft = useRef<Draft | null>(null)
@@ -89,12 +93,6 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
     }, pollInterval)
     return () => { active = false; window.clearInterval(timer) }
   }, [translating, documentId])
-
-  useEffect(() => {
-    if (!toast) return
-    const timer = window.setTimeout(() => setToast(null), toast.error ? 6000 : 1800)
-    return () => window.clearTimeout(timer)
-  }, [toast])
 
   // Уход со страницы — несохранённая правка сохраняется.
   useEffect(() => () => { void save() }, [])
@@ -171,7 +169,7 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
   }
 
   async function retranslate(segment: Segment) {
-    if (segment.locked && !window.confirm('Сегмент исправлен вручную. Заменить правку новым машинным переводом? Прежние версии останутся в истории.')) return
+    if (segment.locked && !(await ask({ title: 'Сегмент исправлен вручную. Заменить правку новым машинным переводом? Прежние версии останутся в истории.', action: 'Перевести заново' }))) return
     setRetranslating(segment.id)
     try {
       const updated = await translatorApi.retranslate(segment.id)
@@ -196,7 +194,7 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
   async function download(mode: 'target' | 'bilingual') {
     if (!doc || !(await save())) return
     const unconfirmed = segments.filter((segment) => segment.status !== 'confirmed').length
-    if (unconfirmed > 0 && !window.confirm(`Не подтверждено ${unconfirmed} ${plural(unconfirmed, 'сегмент', 'сегмента', 'сегментов')} из ${segments.length}. Скачать перевод как есть?`)) return
+    if (unconfirmed > 0 && !(await ask({ title: `Не подтверждено ${unconfirmed} ${plural(unconfirmed, 'сегмент', 'сегмента', 'сегментов')} из ${segments.length}. Скачать перевод как есть?`, action: 'Скачать' }))) return
     setRunning(mode)
     try {
       await downloadFile(translatorApi.exportPath(doc.id, mode), `${doc.name}_${mode === 'bilingual' ? `${doc.sourceLang}-` : ''}${doc.targetLang}.${doc.format}`, 'Не удалось собрать документ')
@@ -221,7 +219,7 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
   }
 
   async function remove() {
-    if (!doc || !window.confirm(`Удалить документ «${doc.name}» вместе с переводом?`)) return
+    if (!doc || !(await ask({ title: `Удалить документ «${doc.name}» вместе с переводом?`, action: 'Удалить', danger: true }))) return
     setRunning('remove')
     try {
       await translatorApi.remove(doc.id)
@@ -269,9 +267,9 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
           {doc.format === 'docx' && <Button variant="secondary" onClick={() => void download('bilingual')} disabled={busy || done === 0} loading={running === 'bilingual'} title="Под каждым абзацем оригинала — перевод серым курсивом">Скачать двуязычный</Button>}
           {!translating && segments.length > 0 && done < segments.length && <Button onClick={() => void translate()} disabled={busy} loading={running === 'translate'}>{done === 0 ? 'Перевести' : 'Перевести оставшиеся'}</Button>}
         </>} />
-      {skipped && <p className="tr-warning" role="status">Не переведено: {skipped}. Эти части останутся в файле на языке оригинала.</p>}
-      {doc?.status === 'failed' && doc.error && <p className="dir-transfer-error" role="alert">{doc.error}</p>}
-      {error && <p className="dir-transfer-error" role="alert">{error}</p>}
+      {skipped && <Alert tone="warn">Не переведено: {skipped}. Эти части останутся в файле на языке оригинала.</Alert>}
+      {doc?.status === 'failed' && doc.error && <Alert>{doc.error}</Alert>}
+      {error && <Alert>{error}</Alert>}
 
       {/* Одна строка над таблицей: ход перевода (светлое — переведено, тёмное — подтверждено),
           счётчики статусов, поиск и фильтр. На узком экране переносится. */}
@@ -347,6 +345,7 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
       </div>}
     </section>
     {historyFor && <HistoryDrawer segment={historyFor} onClose={() => setHistoryFor(null)} onRestore={(text) => restore(historyFor, text)} />}
-    {toast && <div key={toast.key} className={toast.error ? 'tr-toast error' : 'tr-toast'} role={toast.error ? 'alert' : 'status'}>{toast.text}</div>}
+    {/* «Сохранено» — коротко (1,8 с): появляется после каждой автосохранённой правки. */}
+    {toast && <Toast key={toast.key} tone={toast.error ? 'error' : 'ok'} duration={toast.error ? undefined : 1800} onClose={() => setToast(null)}>{toast.text}</Toast>}
   </main>
 }

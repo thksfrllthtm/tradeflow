@@ -2,6 +2,8 @@ import { ChangeEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, useCallbac
 import { Button } from '@/shared/components/Button/Button'
 import { ArrowUpIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CloseIcon, MoreIcon, SparkleIcon } from '@/shared/components/icons'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
+import { Menu, MenuItem, usePopover } from '@/shared/components/Popover/Popover'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { GoodsItemInput } from '@/shared/types/goods'
 import { photosOf } from '@/shared/lib/itemPhotos'
@@ -62,7 +64,7 @@ export function AgentPanel({ estimateId, item, rowNumber, rowCount, onPrev, onNe
   const [saveToBase, setSaveToBase] = useState(true)
   const lastId = useRef(0)
   const bodyRef = useRef<HTMLDivElement>(null)
-  const menuRef = useRef<HTMLDetailsElement>(null)
+  const menu = usePopover()
   const photoInput = useRef<HTMLInputElement>(null)
   const changedRef = useRef(onChanged)
   changedRef.current = onChanged
@@ -148,25 +150,14 @@ export function AgentPanel({ estimateId, item, rowNumber, rowCount, onPrev, onNe
     bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: 'smooth' })
   }, [messageCount, session?.status])
 
-  // Esc: открытое меню «⋯» закрывается первым, потом панель.
+  // Esc закрывает панель; открытое меню «⋯» закрывается первым (его Esc — у Popover).
+  const menuOpen = menu.open
   useEffect(() => {
-    if (lightbox) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      const menu = menuRef.current
-      if (menu?.open) { menu.open = false; menu.querySelector('summary')?.focus(); return }
-      onClose()
-    }
+    if (lightbox || menuOpen) return
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose, lightbox])
-
-  // Меню «⋯» закрывается щелчком мимо.
-  useEffect(() => {
-    const onMouseDown = (event: MouseEvent) => { const menu = menuRef.current; if (menu?.open && !event.composedPath().includes(menu)) menu.open = false }
-    document.addEventListener('mousedown', onMouseDown)
-    return () => document.removeEventListener('mousedown', onMouseDown)
-  }, [])
+  }, [onClose, lightbox, menuOpen])
 
   async function act(action: () => Promise<AgentSession>) {
     setBusy(true); setError('')
@@ -275,12 +266,6 @@ export function AgentPanel({ estimateId, item, rowNumber, rowCount, onPrev, onNe
     }
   }
 
-  // Пункт меню «⋯»: действие и закрыть меню.
-  function menuAction(action: () => void) {
-    if (menuRef.current) menuRef.current.open = false
-    action()
-  }
-
   // Фото подбора — снятые при его начале; подбора ещё нет — фото строки.
   const photos = session?.photos?.length ? session.photos : photosOf(item)
   const messages = session?.messages ?? []
@@ -338,18 +323,17 @@ export function AgentPanel({ estimateId, item, rowNumber, rowCount, onPrev, onNe
         <button type="button" className="icon-button ghost" data-nav="next" onClick={() => navigate('next', onNext)} disabled={!onNext} aria-label="Следующая строка" title="Следующая строка">
           <ChevronDownIcon />
         </button>
-        <details className="ag-menu" ref={menuRef}>
-          <summary className="icon-button ghost" aria-label="Ещё действия" title="Ещё действия">
-            <MoreIcon />
-          </summary>
-          <div className="ag-menu-list" role="menu">
-            <button type="button" role="menuitem" onClick={() => menuAction(() => void start())} disabled={!session || working || busy || !configured || empty}>Начать заново</button>
-            {running && <button type="button" role="menuitem" onClick={() => menuAction(() => session && void act(() => agentApi.cancel(session.id)))} disabled={busy}>Остановить подбор</button>}
-            {/^\d{10}$/.test(item.code) && <button type="button" role="menuitem" onClick={() => menuAction(() => void saveRowCode())} disabled={busy || rowCodeSaved}
-              title="Записать код, который сейчас стоит в строке, в базу решений (ждёт проверки администратором)">{rowCodeSaved ? <><CheckIcon size={14} className="goods-inline-icon" /> Код строки в базе решений</> : 'Записать код строки в базу решений'}</button>}
-            {session && session.runs > 0 && <p className="ag-menu-note" title={`Модель ${session.model}, шагов: ${session.steps}`}>Стоимость подбора ${session.costUsd}</p>}
-          </div>
-        </details>
+        <button type="button" ref={menu.anchor} className="icon-button ghost" onClick={menu.toggle} aria-label="Ещё действия" title="Ещё действия" aria-haspopup="menu" aria-expanded={menu.open}>
+          <MoreIcon />
+        </button>
+        {/* Панель fixed — меню поднимается над ней само (Popover, .layered). */}
+        <Menu anchor={menu.anchor} open={menu.open} onClose={menu.close} align="end" label="Ещё действия" className="ag-menu-list">
+          <MenuItem onClick={() => void start()} disabled={!session || working || busy || !configured || empty}>Начать заново</MenuItem>
+          {running && <MenuItem onClick={() => session && void act(() => agentApi.cancel(session.id))} disabled={busy}>Остановить подбор</MenuItem>}
+          {/^\d{10}$/.test(item.code) && <MenuItem onClick={() => void saveRowCode()} disabled={busy || rowCodeSaved}
+            title="Записать код, который сейчас стоит в строке, в базу решений (ждёт проверки администратором)">{rowCodeSaved ? <><CheckIcon size={14} className="goods-inline-icon" /> Код строки в базе решений</> : 'Записать код строки в базу решений'}</MenuItem>}
+          {session && session.runs > 0 && <p className="ag-menu-note" title={`Модель ${session.model}, шагов: ${session.steps}`}>Стоимость подбора ${session.costUsd}</p>}
+        </Menu>
         <button type="button" className="icon-button ghost" onClick={onClose} aria-label="Закрыть" title="Закрыть (Esc)">
           <CloseIcon />
         </button>
@@ -357,7 +341,7 @@ export function AgentPanel({ estimateId, item, rowNumber, rowCount, onPrev, onNe
     </header>
 
     <div className="ag-body" ref={bodyRef}>
-      {status && !status.configured && <p className="ag-error">Подбор кода не настроен: на сервере нет ключа (TNVED_AI_API_KEY или DEEPSEEK_API_KEY).</p>}
+      {status && !status.configured && <Alert>Подбор кода не настроен: на сервере нет ключа (TNVED_AI_API_KEY или DEEPSEEK_API_KEY).</Alert>}
       <ItemCard item={agentItem} photos={photos} onOpenPhoto={(index) => setLightbox({ photos, index })} onAddPhoto={() => photoInput.current?.click()} />
       <input ref={photoInput} type="file" accept="image/jpeg,image/png" style={{ display: 'none' }} onChange={onAddPhoto} />
       {agentItem.code && <FileCode code={agentItem.code} />}
@@ -399,7 +383,7 @@ export function AgentPanel({ estimateId, item, rowNumber, rowCount, onPrev, onNe
         onApplyCode={(code, record) => void applyCode(code, record && saveToBase)} onApplyName={(name) => void applyName(name)}
         saveToBase={saveToBase} onSaveToBase={setSaveToBase}
         documentsDisabled={busy || working || !configured} onDocuments={(code) => void requestDocuments(code)} />)}
-      {error && <p className="ag-error" role="alert">{error}</p>}
+      {error && <Alert>{error}</Alert>}
     </div>
 
     {!noInput && <footer className="ag-foot">

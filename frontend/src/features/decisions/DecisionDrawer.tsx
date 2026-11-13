@@ -2,6 +2,8 @@ import { ReactNode, useEffect, useState } from 'react'
 import { ExternalIcon } from '@/shared/components/icons'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { Button } from '@/shared/components/Button/Button'
+import { Alert } from '@/shared/components/Alert/Alert'
+import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
 import { formatRuDate } from '@/shared/lib/dates'
 import { decisionSourceLabels, decisionsApi } from './decisionsApi'
@@ -35,6 +37,7 @@ export function DecisionDrawer({ id, admin, onClose, onChanged }: Props) {
   const [note, setNote] = useState('')
   // Какое действие идёт: на его кнопке — спиннер, остальные недоступны.
   const [pending, setPending] = useState<'remove' | 'reject' | 'update' | 'verify' | null>(null)
+  const confirm = useConfirm()
   const busy = pending !== null
   const [error, setError] = useState('')
   // Фото открываются здесь же: data:-адрес Chrome не даёт открыть в новой вкладке.
@@ -98,7 +101,7 @@ export function DecisionDrawer({ id, admin, onClose, onChanged }: Props) {
       : <span className="dc-head-meta">Загрузка…</span>}
   </>
   const footer = admin && decision ? <>
-    <Button variant="danger" className="dc-delete" onClick={() => { if (window.confirm('Удалить запись из базы решений?')) void run('remove', () => decisionsApi.remove(decision.id), true) }} disabled={busy} loading={pending === 'remove'}>Удалить</Button>
+    <Button variant="danger" className="dc-delete" onClick={async () => { if (await confirm({ title: 'Удалить запись из базы решений?', action: 'Удалить', danger: true })) void run('remove', () => decisionsApi.remove(decision.id), true) }} disabled={busy} loading={pending === 'remove'}>Удалить</Button>
     {decision.status !== 'rejected' && <Button variant="secondary" onClick={() => void run('reject', () => decisionsApi.reject(decision.id, note))} disabled={busy} loading={pending === 'reject'}>Отклонить</Button>}
     {decision.status !== 'verified' && <Button variant="secondary" onClick={() => void run('update', () => decisionsApi.update(decision.id, edit()))} disabled={busy || !canSave} loading={pending === 'update'}>Сохранить без проверки</Button>}
     <Button onClick={() => void run('verify', () => decisionsApi.verify(decision.id, edit()))} disabled={busy || !canSave} loading={pending === 'verify'}>{decision.status === 'verified' ? 'Сохранить' : 'Отметить «Проверено»'}</Button>
@@ -107,7 +110,7 @@ export function DecisionDrawer({ id, admin, onClose, onChanged }: Props) {
   // Пока открыто фото, Esc закрывает только его (у просмотра фото свой обработчик Esc).
   return <>
     <Drawer title={head} className="dc-drawer" footer={footer} onClose={onClose}>
-        {error && <p className="dc-error" role="alert">{error}</p>}
+        {error && <Alert>{error}</Alert>}
         {decision && <>
           {/* Сводка: фото, справа наименование, под ним код, цена и нетто — всё копируется.
               Наименование, код и цену администратор правит здесь же, сохраняется кнопкой внизу. */}

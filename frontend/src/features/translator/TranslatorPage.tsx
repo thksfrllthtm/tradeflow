@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
@@ -38,7 +39,7 @@ export function TranslatorPage({ user, onLogout }: { user: User; onLogout: () =>
       <PageHead title="Переводчик" count={items.length > 0 ? items.length : undefined}
         subtitle="Перевод документов Word (.docx) и книг Excel (.xlsx) по абзацам и строкам: правка на сайте, выгрузка файла с исходным форматированием."
         actions={<button type="button" className="dir-add" onClick={() => setUploadOpen(true)}>Загрузить документ</button>} />
-      {error && <p className="dir-transfer-error" role="alert">{error}</p>}
+      {error && <Alert>{error}</Alert>}
       <div className="dir-toolbar">
         <SearchField value={query} onChange={setQuery} placeholder="Поиск по названию" label="Поиск документов" />
       </div>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowRightIcon } from '@/shared/components/icons'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { LinkText } from '@/shared/components/LinkText/LinkText'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -16,7 +17,7 @@ import { chatBlocks, StepsGroup } from '@/features/goods/agent/AgentSteps'
 import { CandidateRates, CandidateWhy, CodeLine, verdictBadge, verdictLabels } from '@/features/goods/agent/ResultCard'
 import { keptCodes, mainCodes } from '@/features/home/ReferenceChat/answerText'
 import { agentLogApi, LogEntry, LogModel, ShadowMessage, TranscriptMessage } from './agentLogApi'
-import { comparison, costText, durationText, modelOutcome, statusLabels } from './logRows'
+import { comparison, costText, durationText, modelOutcome, statusLabels, statusTones } from './logRows'
 
 // Карточка подбора: товар с фото, применённый код и проверка, две колонки — основная модель и тень:
 // лента событий как в чате сотрудника и полная переписка с моделью (каждый вызов инструмента с ответом).
@@ -44,7 +45,7 @@ export function AgentLogEntryPanel({ id, onClose }: { id: number; onClose: () =>
   return <>
     <Drawer className="alog-entry" onClose={onClose} title={row ? row.name || 'Подбор' : 'Подбор'}
       subtitle={row ? <>{row.user} · <time dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</time> · {row.mode === 'reference' ? 'чат-справочник' : 'строка сметы'}{row.runs > 1 ? ` · ходов: ${row.runs}` : ''}</> : 'Загрузка…'}>
-        {error && <p className="banner error" role="alert">{error}</p>}
+        {error && <Alert>{error}</Alert>}
         {entry && row && item && <>
           <section className="alog-item">
             <div>
@@ -85,7 +86,7 @@ function ModelColumn({ title, model, messages, transcript }: { title: string; mo
       <h3>{title}{model && <small>{model.model}</small>}</h3>
       {model ? <div className="alog-metrics">
         <div><small>Код</small><b>{outcome.tone === 'ok' ? <code>{outcome.text}</code> : <span className={`alog-state ${outcome.tone}`}>{outcome.text}</span>}</b></div>
-        <div><small>Статус</small><b><i className={model.status === 'done' ? 'status-dot ok' : 'status-dot'} aria-hidden="true" />{statusLabels[model.status] ?? model.status}</b></div>
+        <div><small>Статус</small><b><i className={`status-dot ${statusTones[model.status] ?? ''}`} aria-hidden="true" />{statusLabels[model.status] ?? model.status}</b></div>
         <div title="Токены × цены моделей из настроек сервера (запись в кэш Claude +25%). Это расчёт по прайсу, а не счёт провайдера: скидки DeepSeek за непиковые часы не учтены.">
           <small>Стоимость</small><b>{costText(model.costUsd)}</b><span>весь разговор</span>
         </div>
@@ -98,7 +99,7 @@ function ModelColumn({ title, model, messages, transcript }: { title: string; mo
           <small>Шаги</small><b>{model.steps}</b><span>весь разговор</span>
         </div>
       </div> : <p className="alog-none">Тень для этого подбора не запускалась.</p>}
-      {model?.error && <p className="ag-error">{model.error}</p>}
+      {model?.error && <Alert>{model.error}</Alert>}
     </header>
     {withPrevious(chatBlocks(messages)).map(({ block, previous }, index) => block.type === 'steps'
       ? <StepsGroup key={index} messages={block.messages} live={false} />
@@ -129,8 +130,8 @@ function LogMessage({ message, previous }: { message: AgentMessage; previous?: A
     case 'question': return <div className="ag-msg ag-question"><b>Вопрос агента</b>{message.content.text}</div>
     case 'user': return <div className="ag-msg ag-user">{message.content.text}</div>
     case 'documents': return <div className="ag-msg ag-user">Документы для ввоза · {formatCode(message.content.code)}</div>
-    case 'notice': return <p className="ag-notice">{message.content.text}</p>
-    case 'error': return <p className="ag-error">{message.content.message}</p>
+    case 'notice': return <Alert tone="info">{message.content.text}</Alert>
+    case 'error': return <Alert>{message.content.message}</Alert>
     case 'rerun': return <p className="ag-divider"><span>подбор заново</span></p>
     case 'result': return message.content.documentsCode ? <DocumentsAnswer result={message.content} /> : <ReadOnlyResult result={message.content} previous={previous} />
     default: return null
@@ -147,7 +148,7 @@ function ReadOnlyResult({ result, previous }: { result: AgentResult; previous?: 
     {result.followUp && <FollowUpDocuments followUp={result.followUp} />}
     {result.followUp?.name && <p className="ag-name">Наименование: {result.followUp.name}</p>}
     {result.notes && <p className="ag-note"><LinkText text={result.notes} /></p>}
-    <p className="ag-notice">{keptCodes(result).length > 1 ? 'Коды без изменений' : 'Код без изменений'}: {keptCodes(result).map(formatCode).join(', ')}</p>
+    <Alert tone="info">{keptCodes(result).length > 1 ? 'Коды без изменений' : 'Код без изменений'}: {keptCodes(result).map(formatCode).join(', ')}</Alert>
   </section>
   const card = (candidate: AgentResult['candidates'][number]) => <article key={candidate.code} className={`ag-cand ${candidate.verdict}`}>
     <div className="ag-row-top"><CodeLine code={candidate.code} name={candidate.nomenclature?.name} /><span className={verdictBadge[candidate.verdict]}>{verdictLabels[candidate.verdict]}</span></div>
@@ -158,7 +159,7 @@ function ReadOnlyResult({ result, previous }: { result: AgentResult; previous?: 
   return <section className="ag-result">
     <header className="ag-section-head"><h3>Предложение</h3></header>
     {result.description && <p className="ag-desc"><LinkText text={result.description} /></p>}
-    {main.length > 0 ? main.map(card) : <p className="ag-notice">Подходящего кода модель не нашла.</p>}
+    {main.length > 0 ? main.map(card) : <Alert tone="info">Подходящего кода модель не нашла.</Alert>}
     <AgentEvidence result={result} />
     {rejected.length > 0 && <details className="ag-more"><summary>Не подходят: {rejected.map((candidate) => formatCode(candidate.code)).join(', ')}</summary>{rejected.map(card)}</details>}
     {result.name && <p className="ag-name">Наименование: {result.name}</p>}

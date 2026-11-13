@@ -1,7 +1,9 @@
 import { ChangeEvent, useEffect, useState } from 'react'
 import { CloseIcon } from '@/shared/components/icons'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { FileButton } from '@/shared/components/Button/Button'
+import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { formatDisplayNumber } from '@/shared/lib/formatDisplayNumber'
 import { plural } from '@/shared/lib/plural'
 import { formatRuDate } from '@/shared/lib/dates'
@@ -60,7 +62,7 @@ export function useRiskIndicatorsPanel({ onOpen }: { onOpen?: () => void }) {
     {profiles === null ? <p className="sir-empty">{error ? '' : 'Загрузка…'}</p>
       : profiles.length === 0 ? <p className="sir-empty">Профили ещё не загружены администратором.</p>
       : <ProfilesTable profiles={profiles} />}
-    {error && <p className="dir-transfer-error" role="alert">{error}</p>}
+    {error && <Alert>{error}</Alert>}
   </section>
 
   return { button, panel, close: () => setOpen(false) }
@@ -74,6 +76,7 @@ export function useRiskIndicatorsUpload({ onUploaded }: { onUploaded?: () => voi
   const [busy, setBusy] = useState('')
   const [message, setMessage] = useState('')
   const [rowErrors, setRowErrors] = useState<DirectoryImportResult['errors']>([])
+  const confirm = useConfirm()
 
   // Можно выбрать сразу несколько файлов (24, 25, 26): загружаются по очереди, один файл — один профиль.
   async function upload(event: ChangeEvent<HTMLInputElement>) {
@@ -100,7 +103,7 @@ export function useRiskIndicatorsUpload({ onUploaded }: { onUploaded?: () => voi
   }
 
   async function remove(profile: RiskProfile) {
-    if (!window.confirm(`Удалить профиль ${profile.number} (${codes(profile.codeCount)})? Сметы по СУР перестанут брать из него индикаторы.`)) return
+    if (!(await confirm({ title: `Удалить профиль ${profile.number} (${codes(profile.codeCount)})? Сметы по СУР перестанут брать из него индикаторы.`, action: 'Удалить', danger: true }))) return
     setBusy('Удаляем…'); setMessage(''); setError(''); setRowErrors([])
     try {
       await riskIndicatorsApi.remove(profile.id)
@@ -124,8 +127,8 @@ export function useRiskIndicatorsUpload({ onUploaded }: { onUploaded?: () => voi
   const showTable = open && profiles !== null && profiles.length > 0
   const extra = showTable || message || error || rowErrors.length > 0 ? <>
     {showTable && <ProfilesTable profiles={profiles} onRemove={(profile) => void remove(profile)} busy={busy !== ''} />}
-    {message && <p className="dir-transfer-ok" role="status">{message}</p>}
-    {error && <p className="dir-transfer-error" role="alert">{error}</p>}
+    {message && <Alert tone="ok">{message}</Alert>}
+    {error && <Alert>{error}</Alert>}
     {rowErrors.length > 0 && <ul className="dir-transfer-errors">{rowErrors.map((item) => <li key={`${item.row}-${item.message}`}><b>Строка {item.row}</b> {item.message}</li>)}</ul>}
   </> : null
 

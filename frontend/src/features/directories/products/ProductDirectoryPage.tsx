@@ -4,8 +4,11 @@ import { nomenclatureApi } from '../nomenclature/nomenclatureApi'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { isAdmin, User } from '@/shared/types/user'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
-import { CloseIcon, InfoIcon, PlusIcon } from '@/shared/components/icons'
+import { InfoIcon, PlusIcon } from '@/shared/components/icons'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
+import { Alert } from '@/shared/components/Alert/Alert'
+import { Toast } from '@/shared/components/Toast/Toast'
+import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
 import { verificationStatusLabel } from '../common/directoryLabels'
 import { DirectoryToolbar } from '../components/DirectoryToolbar'
@@ -29,6 +32,9 @@ export function ProductDirectoryPage({ user, onLogout }: { user: User; onLogout:
   const [showArchived, setShowArchived] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  // Ошибка действия (архив, восстановление, копия) — тостом; ошибка загрузки списка — над таблицей.
+  const [actionError, setActionError] = useState('')
+  const confirm = useConfirm()
   const [panel, setPanel] = useState<{ item?: ProductDirectoryEntry } | null>(null)
   const [refresh, setRefresh] = useState(0)
   const search = useDebouncedValue(query.trim(), 250)
@@ -53,14 +59,14 @@ export function ProductDirectoryPage({ user, onLogout }: { user: User; onLogout:
   }, [search, status, showArchived, refresh])
 
   async function archive(item: ProductDirectoryEntry) {
-    if (!window.confirm(`Перенести в архив карточку «${item.name}»?`)) return
-    try { await productDirectoryApi.archive(item.id); setRefresh((value) => value + 1) } catch (reason) { setError(errorMessage(reason)) }
+    if (!(await confirm({ title: `Перенести в архив карточку «${item.name}»?`, action: 'В архив' }))) return
+    try { await productDirectoryApi.archive(item.id); setRefresh((value) => value + 1) } catch (reason) { setActionError(errorMessage(reason)) }
   }
   async function restore(item: ProductDirectoryEntry) {
-    try { await productDirectoryApi.restore(item.id); setRefresh((value) => value + 1) } catch (reason) { setError(errorMessage(reason)) }
+    try { await productDirectoryApi.restore(item.id); setRefresh((value) => value + 1) } catch (reason) { setActionError(errorMessage(reason)) }
   }
   async function copy(item: ProductDirectoryEntry) {
-    try { await productDirectoryApi.copy(item.id); setRefresh((value) => value + 1) } catch (reason) { setError(errorMessage(reason)) }
+    try { await productDirectoryApi.copy(item.id); setRefresh((value) => value + 1) } catch (reason) { setActionError(errorMessage(reason)) }
   }
 
   const filtered = search !== '' || status !== 'all'
@@ -75,7 +81,8 @@ export function ProductDirectoryPage({ user, onLogout }: { user: User; onLogout:
           <button type="button" className="dir-add with-icon" onClick={() => setPanel({})}><PlusIcon />Добавить товар</button>
         </>} />
       {canEdit && transfer.panel}
-      {error && <p className="banner error" role="alert">{error}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError('')}><CloseIcon size={14} /></button></p>}
+      {error && <Alert onClose={() => setError('')}>{error}</Alert>}
+      {actionError && <Toast onClose={() => setActionError('')}>{actionError}</Toast>}
       <section className="pd-card" aria-label="Карточки товаров">
         <DirectoryToolbar query={query} placeholder="Название, код или синоним" status={status} showArchived={showArchived} onQuery={setQuery} onStatus={setStatus} onShowArchived={setShowArchived}
           count={loading ? undefined : `${filtered ? 'Найдено' : 'Всего'}: ${items.length}`} />

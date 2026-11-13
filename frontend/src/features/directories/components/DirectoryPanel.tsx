@@ -1,6 +1,7 @@
 import { ReactNode, useEffect } from 'react'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { Button } from '@/shared/components/Button/Button'
+import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 
 type Props = {
   title: string
@@ -18,7 +19,8 @@ type Props = {
 // Боковая панель справочника: шапка, прокручиваемая форма и всегда видимые кнопки внизу.
 // Esc, клик по фону и «Отмена» спрашивают подтверждение, если есть несохранённые изменения.
 export function DirectoryPanel({ title, subtitle, dirty, saving, error, onClose, onSubmit, readOnly = false, children }: Props) {
-  function close() { if (!dirty || window.confirm('Есть несохранённые изменения. Закрыть форму?')) onClose() }
+  const confirm = useConfirm()
+  async function close() { if (!dirty || await confirm({ title: 'Есть несохранённые изменения. Закрыть форму?', action: 'Закрыть', danger: true })) onClose() }
 
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => { if (dirty) { event.preventDefault(); event.returnValue = '' } }

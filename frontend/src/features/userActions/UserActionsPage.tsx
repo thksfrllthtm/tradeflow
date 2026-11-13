@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeftIcon, ArrowRightIcon, CloseIcon } from '@/shared/components/icons'
+import { ArrowLeftIcon, ArrowRightIcon } from '@/shared/components/icons'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { request } from '@/shared/api/client'
@@ -56,7 +57,7 @@ export function UserActionsPage({ user, onLogout }: { user: User; onLogout: () =
     <section className="directory-page alog">
       <PageHead title="Журнал действий" count={data ? total : undefined}
         subtitle="Кто из сотрудников что изменил, когда входил и выходил. Записи хранятся полгода." />
-      {error && <p className="banner error" role="alert">{error}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError('')}><CloseIcon size={14} /></button></p>}
+      {error && <Alert onClose={() => setError('')}>{error}</Alert>}
       <div className="alog-card">
         <div className="alog-filterbar">
           <label className="alog-period">

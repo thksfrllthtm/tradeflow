@@ -19,6 +19,8 @@ import { applySheetChanges, SheetChange } from '../ReviewSheet/sheetModel'
 import { ParamChips } from './ParamChips'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Button } from '@/shared/components/Button/Button'
+import { Menu, MenuItem, usePopover } from '@/shared/components/Popover/Popover'
+import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { ArrowDownIcon, ArrowRightIcon, CheckIcon, CloseIcon, MoreIcon, PlusIcon } from '@/shared/components/icons'
 import '../../goods.css'
 import '@/shared/styles/list-page.css'
@@ -134,7 +136,8 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
   const [forcePackage, setForcePackage] = useState(false)
   const [forcePhoto, setForcePhoto] = useState(false)
   const sheetApi = useRef<SheetApi | null>(null)
-  const menuRef = useRef<HTMLDetailsElement>(null)
+  const menu = usePopover()
+  const confirm = useConfirm()
   const itemsRef = useRef(items)
   itemsRef.current = items
   const history = useItemsHistory(items, editItems)
@@ -224,10 +227,10 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
   }
 
   // Одна строка — с сообщением «Вернуть»; несколько — одним шагом, вернуть можно Ctrl+Z.
-  function deleteRows(indexes: number[]) {
+  async function deleteRows(indexes: number[]) {
     const ids = indexes.map((index) => items[index]?.id).filter((id): id is string => Boolean(id))
     if (ids.length === 1) { removeRow(ids[0]); setSelectedForDirectory((current) => current.filter((id) => id !== ids[0])); return }
-    if (ids.length === 0 || !window.confirm(`Удалить строки: ${ids.length}? Вернуть можно Ctrl+Z.`)) return
+    if (ids.length === 0 || !(await confirm({ title: `Удалить строки: ${ids.length}? Вернуть можно Ctrl+Z.`, action: 'Удалить', danger: true }))) return
     dismissRemovedRow()
     editItems(itemsRef.current.filter((item) => !ids.includes(item.id ?? '')))
     setSelectedForDirectory((current) => current.filter((id) => !ids.includes(id)))
@@ -283,20 +286,6 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  // Меню «⋯» закрывается щелчком мимо и клавишей Esc.
-  useEffect(() => {
-    const close = (event: Event) => {
-      const menu = menuRef.current
-      if (!menu?.open) return
-      if (event instanceof globalThis.KeyboardEvent) { if (event.key === 'Escape') { menu.open = false; menu.querySelector('summary')?.focus() } }
-      else if (!event.composedPath().includes(menu)) menu.open = false
-    }
-    document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', close)
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close) }
-  }, [])
-  const closeMenu = () => { if (menuRef.current) menuRef.current.open = false }
-
   // Сообщение об удалённой строке исчезает само через 12 секунд.
   const onDismissRemoved = useStableCallback(dismissRemovedRow)
   useEffect(() => {
@@ -309,26 +298,26 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
     <button type="button" role="tab" aria-selected={filter === value} className={filter === value ? 'active' : undefined} onClick={() => setFilter(value)} disabled={count === 0 && filter !== value} title={hint}>{label} <span className="count">{count}</span></button>
   )
 
-  const menu = <details className="rv-more" ref={menuRef}>
-    <summary className="icon-button" title="Ещё" aria-label="Ещё действия">
+  const menuButton = <>
+    <button type="button" ref={menu.anchor} className="icon-button" onClick={menu.toggle} title="Ещё" aria-label="Ещё действия" aria-haspopup="menu" aria-expanded={menu.open}>
       <MoreIcon />
-    </summary>
-    <div className="rv-menu">
-      <button type="button" className="rv-menu-item" onClick={() => { closeMenu(); addEmptyRow() }} disabled={loading}><PlusIcon />Строка</button>
+    </button>
+    <Menu anchor={menu.anchor} open={menu.open} onClose={menu.close} align="end" width={240} label="Ещё действия" className="rv-menu">
+      <MenuItem onClick={addEmptyRow} disabled={loading}><PlusIcon />Строка</MenuItem>
       <hr />
-      <p className="rv-menu-label">Колонки</p>
-      <label className="rv-menu-item rv-menu-check" title={ownPackageCount > 0 ? 'У строк есть своя упаковка — колонка видна всегда' : 'Вес упаковки одного места для авто-нетто'}><input type="checkbox" checked={showPackage} disabled={ownPackageCount > 0} onChange={(event) => setForcePackage(event.target.checked)} />Упаковка</label>
-      <label className="rv-menu-item rv-menu-check" title={showPhoto && !forcePhoto ? 'У строк есть фото — колонка видна всегда' : 'Фото строк'}><input type="checkbox" checked={showPhoto} disabled={showPhoto && !forcePhoto} onChange={(event) => setForcePhoto(event.target.checked)} />Фото</label>
+      <p className="menu-label">Колонки</p>
+      <label className="menu-item" title={ownPackageCount > 0 ? 'У строк есть своя упаковка — колонка видна всегда' : 'Вес упаковки одного места для авто-нетто'}><input type="checkbox" checked={showPackage} disabled={ownPackageCount > 0} onChange={(event) => setForcePackage(event.target.checked)} />Упаковка</label>
+      <label className="menu-item" title={showPhoto && !forcePhoto ? 'У строк есть фото — колонка видна всегда' : 'Фото строк'}><input type="checkbox" checked={showPhoto} disabled={showPhoto && !forcePhoto} onChange={(event) => setForcePhoto(event.target.checked)} />Фото</label>
       <hr />
-      <p className="rv-menu-label">Вид</p>
+      <p className="menu-label">Вид</p>
       <div className="dir-seg" role="radiogroup" aria-label="Плотность таблицы">
         <button type="button" role="radio" aria-checked={density === 'full'} className={density === 'full' ? 'active' : undefined} onClick={() => chooseDensity('full')} title="Выше строки и крупнее фото">Подробно</button>
         <button type="button" role="radio" aria-checked={density === 'compact'} className={density === 'compact' ? 'active' : undefined} onClick={() => chooseDensity('compact')} title="Одна строка на товар: больше строк на экране">Компактно</button>
       </div>
       <hr />
-      <button type="button" className="rv-menu-item danger" onClick={() => { closeMenu(); clearAll() }} disabled={loading || items.length === 0}>Очистить смету…</button>
-    </div>
-  </details>
+      <MenuItem danger onClick={clearAll} disabled={loading || items.length === 0}>Очистить смету…</MenuItem>
+    </Menu>
+  </>
 
   return <div className={`goods-step-page rv-step${density === 'compact' ? ' compact' : ''}`}>
     <div className="estimate-bar rv-titlebar">{header}</div>
@@ -378,7 +367,7 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
           {agentBatch ? <span className="rv-panel-note">Запуск подбора: {agentBatch.done} из {agentBatch.total}</span>
             : agentPending > 0 && <button type="button" className="secondary sm rv-ai-batch" onClick={startAgentBatch} disabled={loading} title={`Подобрать коды для включённых строк без кода, где подбор ещё не запускали${agentStarted > 0 ? ` (ещё ${agentStarted} уже в подборе)` : ''}; результат — в чате строки`}>Подобрать коды ИИ ({agentPending})</button>}
           <SearchField className="rv-search" value={query} onChange={setQuery} placeholder="Товар или код" label="Найти товар или код" />
-          {menu}
+          {menuButton}
         </span>
       </div>}
 

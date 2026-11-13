@@ -1,7 +1,10 @@
 import { FormEvent, useEffect, useState } from 'react'
-import { CloseIcon, PlusIcon } from '@/shared/components/icons'
+import { PlusIcon } from '@/shared/components/icons'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button } from '@/shared/components/Button/Button'
+import { Alert } from '@/shared/components/Alert/Alert'
+import { Toast } from '@/shared/components/Toast/Toast'
+import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { Role, roleLabels, User } from '@/shared/types/user'
@@ -23,6 +26,9 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  // Ошибка загрузки списка — над таблицей; ошибки действий (error) и «готово» (notice) — тостом.
+  const [listError, setListError] = useState('')
+  const confirm = useConfirm()
   const [adding, setAdding] = useState(false)
   const [form, setForm] = useState(emptyForm)
   const [saving, setSaving] = useState(false)
@@ -31,14 +37,8 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
   const [editing, setEditing] = useState<{ id: number; name: string; email: string } | null>(null)
   const [estimatesOf, setEstimatesOf] = useState<Employee | null>(null)
 
-  const load = () => employeesApi.list().then(setItems).catch((reason) => setError(errorMessage(reason))).finally(() => setLoading(false))
+  const load = () => employeesApi.list().then(setItems).catch((reason) => setListError(errorMessage(reason))).finally(() => setLoading(false))
   useEffect(() => { void load() }, [])
-  // Сообщение об успехе исчезает само — не закрывает кнопки в шапке. Ошибка остаётся до закрытия.
-  useEffect(() => {
-    if (!notice) return
-    const timer = window.setTimeout(() => setNotice(''), 4000)
-    return () => window.clearTimeout(timer)
-  }, [notice])
 
   // Ответ на изменение не считает сметы — число смет остаётся прежним.
   function replace(employee: Employee) {
@@ -88,16 +88,16 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
     if (await update(employee, { name: editing.name.trim(), email: editing.email.trim() }, `Данные сотрудника ${editing.name.trim() || editing.email.trim()} сохранены.`)) setEditing(null)
   }
 
-  function toggleBlocked(employee: Employee) {
+  async function toggleBlocked(employee: Employee) {
     const who = employee.name || employee.email
-    if (!employee.disabled && !window.confirm(`Заблокировать ${who}? Сотрудник сразу выйдет из системы и не сможет войти.`)) return
+    if (!employee.disabled && !(await confirm({ title: `Заблокировать ${who}? Сотрудник сразу выйдет из системы и не сможет войти.`, action: 'Заблокировать' }))) return
     void update(employee, { disabled: !employee.disabled }, employee.disabled ? `${who} разблокирован.` : `${who} заблокирован.`)
   }
 
   async function remove(employee: Employee) {
     const who = employee.name || employee.email
     const estimates = employee.estimateCount > 0 ? ` Его ${employee.estimateCount} ${estimatesWord(employee.estimateCount)} перейдут к вам.` : ''
-    if (!window.confirm(`Удалить сотрудника ${who}? Он больше не сможет войти.${estimates} Добавленные им записи справочников останутся, автором станете вы. Отменить удаление нельзя.`)) return
+    if (!(await confirm({ title: `Удалить сотрудника ${who}? Он больше не сможет войти.${estimates} Добавленные им записи справочников останутся, автором станете вы. Отменить удаление нельзя.`, action: 'Удалить', danger: true }))) return
     setError(''); setNotice('')
     try {
       const moved = await employeesApi.remove(employee.id)
@@ -114,8 +114,8 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
       <PageHead title="Сотрудники" count={loading ? undefined : items.length}
         subtitle="Учётные записи сотрудников: роль, доступ (активен или заблокирован), пароль и их сметы."
         actions={<button type="button" className="dir-add with-icon" onClick={() => { setAdding(true); setNotice('') }}><PlusIcon />Добавить сотрудника</button>} />
-      {error && <p className="banner error" role="alert">{error}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError('')}><CloseIcon size={14} /></button></p>}
-      {notice && <p className="banner ok" role="status">{notice}<button type="button" aria-label="Закрыть сообщение" onClick={() => setNotice('')}><CloseIcon size={14} /></button></p>}
+      {error && <Toast onClose={() => setError('')}>{error}</Toast>}
+      {notice && <Toast tone="ok" onClose={() => setNotice('')}>{notice}</Toast>}
       {adding && <Drawer title="Новый сотрудник" subtitle="Передайте сотруднику email и пароль для входа" className="emp-card" onClose={cancelAdding} onSubmit={() => void create()}
         footer={<>
           <button type="button" className="secondary" onClick={cancelAdding}>Отмена</button>
@@ -128,6 +128,7 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
           <label className="drawer-field"><span>Роль</span><select value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value as Role })}>{roles.map((role) => <option key={role} value={role}>{roleLabels[role]}</option>)}</select></label>
         </div>
       </Drawer>}
+      {listError && <Alert onClose={() => setListError('')}>{listError}</Alert>}
       <div className={loading && items.length > 0 ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
         <table className="sheet sheet-rownum dir-table emp-table">
           <thead><tr><th>Сотрудник</th><th>Роль</th><th className="c-status">Статус</th><th className="emp-count-col">Сметы</th><th>Действия</th></tr></thead>
@@ -172,7 +173,7 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
                       : <div className="emp-actions" key="idle">
                         <button type="button" className="secondary sm" onClick={(event) => { event.preventDefault(); setEditing({ id: employee.id, name: employee.name, email: employee.email }); setPasswordFor(null) }}>Изменить</button>
                         <button type="button" className="secondary sm" onClick={() => { setPasswordFor(employee.id); setNewPassword(''); setEditing(null) }}>Сменить пароль</button>
-                        {!self && <button type="button" className="secondary sm" onClick={() => toggleBlocked(employee)}>{employee.disabled ? 'Разблокировать' : 'Заблокировать'}</button>}
+                        {!self && <button type="button" className="secondary sm" onClick={() => void toggleBlocked(employee)}>{employee.disabled ? 'Разблокировать' : 'Заблокировать'}</button>}
                         {!self && <button type="button" className="danger sm" onClick={() => void remove(employee)}>Удалить</button>}
                       </div>}
                   </td>

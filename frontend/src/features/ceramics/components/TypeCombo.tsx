@@ -1,5 +1,6 @@
 import { KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
 import { ChevronDownIcon } from '@/shared/components/icons'
+import { Popover } from '@/shared/components/Popover/Popover'
 
 // «Керамическая» есть у всех типов — в списке её не повторяем, остаётся то, чем типы отличаются.
 const shortType = (name: string) => {
@@ -25,14 +26,14 @@ type Option = { value: string; text: string }
 
 // Тип товара: поле с поиском и свой список вместо <select> (тот рисует браузер, его не оформить).
 // Пока ничего не введено — сначала варианты ИИ, потом все типы; при вводе — типы, где есть все слова
-// запроса. Стрелки выбирают, Enter подставляет, Esc закрывает. Список — position: fixed у поля, иначе
-// его обрезала бы прокрутка таблицы; при прокрутке страницы закрывается.
+// запроса. Стрелки выбирают, Enter подставляет, Esc закрывает. Список — общий Popover у поля (в <body>), иначе
+// его обрезала бы прокрутка таблицы.
 export function TypeCombo({ value, names, onChange, hints, counts, emptyLabel, placeholder = 'Выберите или начните вводить', label }: Props) {
   const id = useId()
   const input = useRef<HTMLInputElement>(null)
-  const list = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState<string | null>(null)
-  const [place, setPlace] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
+  // Открыт ли список и его ширина (по полю, не уже 280px).
+  const [place, setPlace] = useState<{ width: number } | null>(null)
   const [active, setActive] = useState(-1)
   const words = (query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
   const found = words.length
@@ -48,18 +49,11 @@ export function TypeCombo({ value, names, onChange, hints, counts, emptyLabel, p
 
   function open() {
     const rect = input.current?.getBoundingClientRect()
-    if (rect) setPlace({ left: rect.left, top: rect.bottom + 4, width: Math.max(rect.width, 280), height: Math.max(160, Math.min(360, window.innerHeight - rect.bottom - 16)) })
+    if (rect) setPlace({ width: Math.max(rect.width, 280) })
   }
   function close() { setPlace(null); setQuery(null); setActive(-1) }
   function choose(next: string) { onChange(next); close(); input.current?.blur() }
 
-  useEffect(() => {
-    if (!place) return
-    const scrolled = (event: Event) => { if (!list.current?.contains(event.target as Node)) close() }
-    window.addEventListener('scroll', scrolled, true)
-    window.addEventListener('resize', close)
-    return () => { window.removeEventListener('scroll', scrolled, true); window.removeEventListener('resize', close) }
-  }, [place])
   useEffect(() => { if (active >= 0) document.getElementById(`${id}-${active}`)?.scrollIntoView({ block: 'nearest' }) }, [active, id])
 
   function keys(event: KeyboardEvent<HTMLInputElement>) {
@@ -85,19 +79,20 @@ export function TypeCombo({ value, names, onChange, hints, counts, emptyLabel, p
       onChange={(event) => { setQuery(event.target.value); setActive(0); if (!place) open() }}
       onFocus={(event) => { event.target.select(); open() }} onClick={() => { if (!place) open() }} onBlur={close} onKeyDown={keys} />
     <ChevronDownIcon />
-    {place && <div ref={list} id={`${id}-list`} className="cer-combo-list" role="listbox" aria-label={label}
-      style={{ left: place.left, top: place.top, width: place.width, maxHeight: place.height }}>
+    <Popover anchor={input} open={Boolean(place)} onClose={close} width={place?.width} role="listbox" returnFocus={false}
+      id={`${id}-list`} className="cer-combo-list" label={label}>
       {options.length === 0 && <p className="cer-combo-empty">Нет типов со словами «{query?.trim()}»</p>}
       {options.map((option, index) => {
         const hint = hints?.get(option.value)
         const count = counts?.get(option.value)
-        return <div key={option.value || '—'} id={`${id}-${index}`} role="option" aria-selected={option.value === value}
-          className={`${index === active ? 'active' : ''}${index === lastHint && lastHint < options.length - 1 ? ' last-hint' : ''}${option.value ? '' : ' cer-combo-all'}`}
+        // Как у общих списков: aria-selected — пункт под стрелками, .active — текущее значение.
+        return <div key={option.value || '—'} id={`${id}-${index}`} role="option" aria-selected={index === active}
+          className={`menu-item${option.value === value ? ' active' : ''}${index === lastHint && lastHint < options.length - 1 ? ' last-hint' : ''}${option.value ? '' : ' cer-combo-all'}`}
           onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setActive(index)} onClick={() => choose(option.value)}>
           <span>{option.text}</span>
           {hint !== undefined ? <small className="cer-combo-hint">ИИ {Math.round(hint * 100)}%</small> : count !== undefined && <small>{count}</small>}
         </div>
       })}
-    </div>}
+    </Popover>
   </div>
 }

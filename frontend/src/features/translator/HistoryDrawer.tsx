@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { Button } from '@/shared/components/Button/Button'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -36,7 +37,7 @@ export function HistoryDrawer({ segment, onClose, onRestore }: { segment: Segmen
     : <Button variant="secondary" size="sm" onClick={() => void restore(text)} disabled={busy} loading={restoring === text}>Вернуть</Button>
 
   return <Drawer title="История перевода" subtitle={<TaggedText text={segment.sourceText} tags={segment.tags} />} onClose={() => { if (!busy) onClose() }}>
-    {error && <p className="dir-transfer-error" role="alert">{error}</p>}
+    {error && <Alert>{error}</Alert>}
     {versions === null && !error && <p className="drawer-hint">Загрузка…</p>}
     <ol className="tr-history">
       {versions?.map((version) => <li key={version.id}>

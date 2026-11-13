@@ -39,16 +39,9 @@
 .ag-head p { margin: 1px 0 0; color: var(--tf-muted); font-size: var(--fs-md); }
 .ag-head-actions { display: flex; align-items: center; gap: 4px; }
 
-/* Меню «⋯»: кнопка-summary с видом .icon-button.ghost (у summary нет общих стилей button). */
-.ag-menu { position: relative; }
-.ag-menu > summary { border-radius: var(--tf-radius); cursor: pointer; list-style: none; }
-.ag-menu > summary::-webkit-details-marker { display: none; }
-.ag-menu > summary:focus-visible { outline: 2px solid var(--tf-green); outline-offset: 2px; }
-.ag-menu[open] > summary { background: var(--tf-chip); }
-.ag-menu-list { position: absolute; top: calc(100% + 6px); right: 0; z-index: 5; display: grid; min-width: 250px; padding: 6px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); }
-.ag-menu-list button { height: 34px; padding: 0 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; text-align: left; }
-.ag-menu-list button:hover:not(:disabled) { background: var(--tf-chip); }
-.ag-menu-list button:disabled { color: var(--tf-muted); }
+/* Меню «⋯» (Menu в <body>): открытая кнопка подсвечена; пункты — общие .menu-item. */
+.ag-head-actions .icon-button[aria-expanded="true"] { background: var(--tf-chip); }
+.popover.ag-menu-list { min-width: 250px; }
 .ag-menu-note { margin: 4px 0 0; padding: 6px 12px 2px; border-top: 1px solid var(--tf-border-inner); color: var(--tf-muted); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
 
 .ag-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; min-height: 0; padding: 12px 16px; overflow-y: auto; }
@@ -147,8 +140,6 @@
 .ag-typing span:nth-child(2) { animation-delay: .15s; }
 .ag-typing span:nth-child(3) { margin-right: 4px; animation-delay: .3s; }
 @keyframes ag-dot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
-.ag-notice { margin: 0; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-md); }
-.ag-error { margin: 0; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-error-bg); color: var(--tf-error); font-size: var(--fs-md); font-weight: 600; }
 .ag-warn { margin: 0; color: var(--tf-warn-text); font-size: var(--fs-md); }
 .ag-divider { display: flex; align-items: center; gap: 8px; margin: 4px 0; color: var(--tf-muted); font-size: var(--fs-sm); }
 .ag-divider::before, .ag-divider::after { content: ''; flex: 1; border-top: 1px solid var(--tf-border); }

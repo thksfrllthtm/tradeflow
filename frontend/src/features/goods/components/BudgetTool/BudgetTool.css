@@ -19,7 +19,8 @@
 .budget-split .secondary.budget-caret.open { background: var(--tf-chip); }
 .budget-caret svg { transition: transform .15s; }
 .budget-caret.open svg { transform: rotate(180deg); }
-.budget-settings { position: absolute; top: calc(100% + 6px); right: 0; z-index: var(--z-dropdown); display: grid; gap: 12px; width: 330px; max-width: calc(100vw - 32px); padding: 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); color: var(--tf-text); }
+/* Содержимое поповера (Popover) настроек подбора. */
+.budget-settings { display: grid; gap: 12px; padding: 12px; color: var(--tf-text); }
 .budget-settings-title { margin: 0; font-size: var(--fs-md); font-weight: 600; }
 .budget-settings-label { margin: 0 0 -6px; color: var(--tf-text-2); font-size: var(--fs-md); }
 .budget-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--tf-text-2); font-size: var(--fs-md); }
@@ -32,14 +33,10 @@
 .budget-gap-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .budget-settings .budget-gap-link { min-width: 0; font-size: var(--fs-sm); text-align: left; white-space: normal; }
 .budget-status { display: grid; gap: 4px; }
-.budget-notice, .budget-warning { margin: 0; font-size: var(--fs-md); }
-.budget-notice { color: var(--tf-warn-text); }
-.budget-warning { padding: 6px 12px; border-radius: var(--tf-radius); background: var(--tf-warn-bg); color: var(--tf-warn-text); }
+.budget-notice { margin: 0; color: var(--tf-warn-text); font-size: var(--fs-md); }
 
 /* Маркер «цена оценена ИИ». */
 .ai-dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--tf-ai); vertical-align: middle; cursor: help; }
 .budget-settings-note { margin: -8px 0 0; color: var(--tf-muted); font-size: var(--fs-sm); }
 .budget-settings hr { width: 100%; margin: 0; border: 0; border-top: 1px solid var(--tf-border-inner); }
-.rs-step .budget-settings button.budget-settings-item { width: 100%; height: auto; margin: -6px 0 0; padding: 8px 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; text-align: left; }
-.rs-step .budget-settings button.budget-settings-item:hover:not(:disabled) { background: var(--tf-chip); }
-.rs-step .budget-settings button.budget-settings-item:disabled { color: var(--tf-muted); opacity: .55; }
+.budget-settings .budget-settings-item { margin-top: -6px; }

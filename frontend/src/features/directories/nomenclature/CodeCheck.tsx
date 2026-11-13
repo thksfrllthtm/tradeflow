@@ -4,6 +4,7 @@ import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
 import { Button } from '@/shared/components/Button/Button'
 import { useEffect, useRef, useState } from 'react'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { formatRuDate } from '@/shared/lib/dates'
 import { NomenclatureImport } from '@/shared/tnved/nomenclature'
 import { nameParts } from '@/shared/tnved/codes'
@@ -80,7 +81,7 @@ export function useCodeCheck({ initialOpen = false, onOpen }: { initialOpen?: bo
         <Button onClick={check} disabled={text.trim() === ''} loading={busy} loadingText="Проверяем…">Проверить</Button>
       </div>
     </div>
-    {error && <p className="dir-transfer-error" role="alert">{error}</p>}
+    {error && <Alert>{error}</Alert>}
     {pasted && rows.length > 0 && <>
       <div className="code-check-summary" role="status">
         {unknown.length > 0 ? <span className="missing">Нет в ТН ВЭД ЕАЭС: {unknown.length}</span> : <span className="ok">Все коды есть в ТН ВЭД ЕАЭС</span>}
@@ -106,7 +107,7 @@ export function useCodeCheck({ initialOpen = false, onOpen }: { initialOpen?: bo
         })}
       </ul>
     </>}
-    {pasted && pasted.invalid.length > 0 && <p className="dir-transfer-error">Не похоже на код из 10 цифр: {pasted.invalid.join(', ')}</p>}
+    {pasted && pasted.invalid.length > 0 && <Alert>Не похоже на код из 10 цифр: {pasted.invalid.join(', ')}</Alert>}
   </section>
   return { button, panel, close: () => setOpen(false) }
 }

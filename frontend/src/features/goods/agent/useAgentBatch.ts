@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { GoodsItemInput } from '@/shared/types/goods'
 import { requestErrorMessage } from '../lib/requestErrorMessage'
+import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { AgentRowStatus, agentApi } from './agentApi'
 import { agentItemFrom, agentPhotosFrom } from './agentItem'
 
@@ -10,12 +11,13 @@ type AgentRows = { statuses: Record<string, AgentRowStatus>; refresh: () => void
 // сервере в фоне, значки в таблице обновляются сами.
 export function useAgentBatch(estimateId: number, items: GoodsItemInput[], agentRows: AgentRows, setError: (message: string) => void) {
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
+  const confirm = useConfirm()
 
   async function start() {
     // Строки, где уже был поиск в базе, но агента не запускали, тоже входят: агент запускается сразу.
     const rows = items.filter((item) => item.id && !item.excluded && !item.code && (!agentRows.statuses[item.id] || agentRows.statuses[item.id].status === 'ready'))
     if (rows.length === 0) return
-    if (!window.confirm(`Подобрать коды для ${rows.length} строк без кода? Подбор идёт на сервере, результат — в чате каждой строки (кнопка «Подбор»).`)) return
+    if (!(await confirm({ title: `Подобрать коды для ${rows.length} строк без кода? Подбор идёт на сервере, результат — в чате каждой строки (кнопка «Подбор»).`, action: 'Подобрать' }))) return
     setProgress({ done: 0, total: rows.length })
     setError('')
     try {

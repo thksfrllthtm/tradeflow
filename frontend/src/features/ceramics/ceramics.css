@@ -155,17 +155,17 @@
 .cer-combo input:focus { cursor: text; }
 .cer-combo svg { position: absolute; top: 50%; right: 9px; color: var(--tf-muted); pointer-events: none; transform: translateY(-50%); transition: transform .15s; }
 .cer-combo.open svg { transform: translateY(-50%) rotate(180deg); }
-.cer-combo-list { position: fixed; z-index: var(--z-overlay); overflow-y: auto; padding: 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); scrollbar-width: thin; }
-.cer-combo-list [role="option"] { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; padding: 6px 12px; border-radius: var(--tf-radius); color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; line-height: 1.3; cursor: pointer; }
-.cer-combo-list [role="option"].active { background: var(--tf-chip); }
-.cer-combo-list [role="option"][aria-selected="true"] { background: var(--tf-green-soft); color: var(--tf-green); font-weight: 600; }
-.cer-combo-list [role="option"].last-hint { position: relative; margin-bottom: 8px; }
-.cer-combo-list [role="option"].last-hint::after { content: ''; position: absolute; right: 4px; bottom: -5px; left: 4px; border-bottom: 1px solid var(--tf-border-inner); }
-.cer-combo-list small { flex: none; color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 600; }
-.cer-combo-list .cer-combo-hint { padding: 1px 8px; border-radius: 999px; background: var(--tf-info-bg); color: var(--tf-info); }
+/* Список — общий Popover (popover.css), пункты — .menu-item; здесь только раскладка пункта и черты-разделители. */
+.cer-combo-list .menu-item { position: relative; justify-content: space-between; }
+.cer-combo-list .menu-item.last-hint { margin-bottom: 8px; }
+.cer-combo-list .menu-item.last-hint::after { content: ''; position: absolute; right: 4px; bottom: -5px; left: 4px; border-bottom: 1px solid var(--tf-border-inner); }
+.cer-combo-list .cer-combo-hint { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--tf-info-bg); color: var(--tf-info); font-size: var(--fs-xs); font-weight: 600; }
 .cer-combo-empty { margin: 0; padding: 12px; color: var(--tf-muted); font-size: var(--fs-sm); }
 /* «Все типы» в фильтре — первым, отделён чертой от списка типов. */
-.cer-combo-list [role="option"].cer-combo-all { position: relative; margin-bottom: 8px; }
-.cer-combo-list [role="option"].cer-combo-all::after { content: ""; position: absolute; right: 4px; bottom: -5px; left: 4px; border-bottom: 1px solid var(--tf-border-inner); }
+.cer-combo-list .menu-item.cer-combo-all { margin-bottom: 8px; }
+.cer-combo-list .menu-item.cer-combo-all::after { content: ""; position: absolute; right: 4px; bottom: -5px; left: 4px; border-bottom: 1px solid var(--tf-border-inner); }
 
 .cer-table .c-price { font-family: var(--tf-num); }
+
+/* Список типов — не выше 360px (как было). */
+.popover.cer-combo-list { max-height: min(360px, var(--popover-max)); }

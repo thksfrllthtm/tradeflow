@@ -1,6 +1,7 @@
 import { ChangeEvent, ClipboardEvent, useState } from 'react'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { Button, FileButton } from '@/shared/components/Button/Button'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { clipboardImages } from '@/shared/lib/clipboardImages'
 import { resizePhoto } from '@/shared/lib/resizePhoto'
 import { decisionsApi } from './decisionsApi'
@@ -77,7 +78,7 @@ export function DecisionManual({ onClose, onAdded }: { onClose: () => void; onAd
           <label className="drawer-field"><span>Код ТН ВЭД<span className="req">*</span></span><input value={code} onChange={(event) => setCode(event.target.value)} disabled={busy} required inputMode="numeric" placeholder="8201 10 000 0" aria-invalid={codeInvalid || undefined} /></label>
           {codeInvalid && <p className="field-error">Код — 10 цифр, сейчас {normalized.length}.</p>}
         </section>
-        {error && <p className="dc-error" role="alert">{error}</p>}
+        {error && <Alert>{error}</Alert>}
       </div>
   </Drawer>
 }

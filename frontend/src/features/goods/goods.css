@@ -14,7 +14,6 @@
 .net-ok { color: var(--tf-ok); }
 .net-warn { color: var(--tf-warn-text); }
 .net-bad { color: var(--tf-error); }
-.goods-request-error { align-items: flex-start; }
 .goods-request-error strong { display: block; margin-bottom: 2px; }
 .goods-request-error p { margin: 0; line-height: 1.45; }
 

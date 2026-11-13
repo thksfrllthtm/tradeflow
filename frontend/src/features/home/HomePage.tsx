@@ -1,4 +1,5 @@
 import { MouseEvent, ReactNode, useCallback, useEffect, useState } from 'react'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { BookIcon, CalculatorIcon, CheckIcon, ChevronRightIcon, PlusIcon } from '@/shared/components/icons'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -97,10 +98,9 @@ export function HomePage({ user, onLogout }: { user: User; onLogout: () => void 
                 <h2 id="home-recent">Последние сметы{estimates && estimates.length > 0 && <span className="count home-count">{estimates.length}</span>}</h2>
                 <Link href={paths.goods()}>Все сметы<ChevronRightIcon size={14} /></Link>
               </div>
-              {listError ? <div className="home-state error" role="alert">
-                <p><b>Сметы не загрузились.</b> {listError}</p>
-                <button type="button" className="button-link" onClick={loadEstimates}>Повторить</button>
-              </div>
+              {listError ? <Alert action={<button type="button" className="button-link" onClick={loadEstimates}>Повторить</button>}>
+                <b>Сметы не загрузились.</b> {listError}
+              </Alert>
                 : estimates === null ? <div className="home-list" aria-busy="true" aria-label="Загружаем сметы">{[0, 1, 2].map((key) => <div key={key} className="home-row skeleton" />)}</div>
                 : recent.length === 0 ? <div className="home-state">Смет пока нет. Нажмите «Новая смета» — она появится здесь.</div>
                 : <div className="home-list">

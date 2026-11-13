@@ -6,6 +6,7 @@ import { moneyText } from '@/shared/lib/rounding'
 import { NumberField } from '@/shared/components/NumberField/NumberField'
 import { Button } from '@/shared/components/Button/Button'
 import { ChevronDownIcon } from '@/shared/components/icons'
+import { Popover } from '@/shared/components/Popover/Popover'
 
 type Props = {
   params: GoodsParams
@@ -39,6 +40,7 @@ export function ParamChips({ params, setParam, loadUsdRate, usdRateLoading, usdR
   const [menuOpen, setMenuOpen] = useState(false)
   const [draft, setDraft] = useState<Partial<Record<keyof GoodsParams, string>>>({})
   const menu = useRef<HTMLDivElement>(null)
+  const countryInput = useRef<HTMLInputElement>(null)
 
   const saved = (field: keyof GoodsParams) => String(params[field] ?? '')
   const value = (field: keyof GoodsParams) => draft[field] ?? saved(field)
@@ -84,14 +86,12 @@ export function ParamChips({ params, setParam, loadUsdRate, usdRateLoading, usdR
     fieldKeys('origin')(event)
   }
 
-  useEffect(() => {
-    if (!menuOpen) return
-    const outside = (event: MouseEvent) => { if (!menu.current?.contains(event.target as Node)) close(true) }
-    const escape = (event: globalThis.KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented) close(false) }
-    document.addEventListener('mousedown', outside)
-    document.addEventListener('keydown', escape)
-    return () => { document.removeEventListener('mousedown', outside); document.removeEventListener('keydown', escape) }
-  })
+  // Щелчок мимо и Esc закрывают список (Popover); введённое сохраняется. Esc в поле с вводом сначала отменяет
+  // ввод (fieldKeys), поэтому к закрытию несохранённого ввода не остаётся. Щелчок во вложенном списке стран
+  // «мимо» не считается (useDismiss).
+  function dismiss() {
+    close(true)
+  }
 
   // Enter — применить поле; Esc в поле с вводом — вернуть сохранённое значение (список остаётся открытым).
   const fieldKeys = (field: keyof GoodsParams) => (event: KeyboardEvent<HTMLInputElement>) => {
@@ -132,11 +132,11 @@ export function ParamChips({ params, setParam, loadUsdRate, usdRateLoading, usdR
       })}
     </div>
     <button type="button" className={menuOpen ? 'button-link rv-params-edit open' : 'button-link rv-params-edit'}
-      onClick={() => menuOpen ? close(true) : setMenuOpen(true)} aria-expanded={menuOpen} aria-haspopup="true">Изменить параметры
+      onClick={() => menuOpen ? close(true) : setMenuOpen(true)} aria-expanded={menuOpen} aria-haspopup="dialog">Изменить параметры
       <ChevronDownIcon size={14} />
     </button>
 
-    {menuOpen && <div className="rv-params-form" role="group" aria-label="Параметры расчёта">
+    <Popover anchor={menu} open={menuOpen} onClose={dismiss} width={360} role="dialog" label="Параметры расчёта" className="rv-params-form">
       <div className="rv-param">
         <span>Дата</span>
         <div className="rv-param-inputs">
@@ -185,18 +185,20 @@ export function ParamChips({ params, setParam, loadUsdRate, usdRateLoading, usdR
       <div className="rv-param">
         <span>Страна</span>
         <div className="rv-param-inputs rv-combo">
-          <input role="combobox" aria-expanded={countryOpen} aria-controls="rv-countries" aria-autocomplete="list" aria-activedescendant={activeCountry ? `rv-country-${activeCountry.code}` : undefined}
+          <input ref={countryInput} role="combobox" aria-expanded={countryOpen} aria-controls="rv-countries" aria-autocomplete="list" aria-activedescendant={activeCountry ? `rv-country-${activeCountry.code}` : undefined}
             value={value('origin')} onChange={(event) => { edit('origin', event.target.value); setCountryOpen(true); setCountryActive(-1) }}
             onFocus={() => setCountryOpen(true)} onClick={() => setCountryOpen(true)} onBlur={() => { commit('origin'); setCountryOpen(false) }} onKeyDown={countryKeys}
             placeholder="не указана" aria-label="Страна происхождения" title="Нужна для антидемпинговых пошлин" autoComplete="off" />
-          {countryOpen && countries.length > 0 && <div id="rv-countries" className="rv-combo-list" role="listbox" aria-label="Страны">
+          {/* Шире поля: названия стран длинные. */}
+          <Popover anchor={countryInput} open={countryOpen && countries.length > 0} onClose={() => setCountryOpen(false)} align="end" width={240}
+            role="listbox" label="Страны" id="rv-countries" className="rv-countries" returnFocus={false}>
             {countries.map((country, index) => <div key={country.code} id={`rv-country-${country.code}`} role="option" aria-selected={country.name === params.origin}
-              className={index === countryActive ? 'active' : undefined} onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setCountryActive(index)}
+              className={index === countryActive ? 'menu-item active' : 'menu-item'} onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setCountryActive(index)}
               onClick={() => chooseCountry(country.name)}><span>{country.name}</span><small>{country.code}</small></div>)}
-          </div>}
+          </Popover>
         </div>
       </div>
 
-    </div>}
+    </Popover>
   </div>
 }

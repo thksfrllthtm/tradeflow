@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type jspreadsheet from 'jspreadsheet-ce'
 import { GoodsParseRow } from '@/shared/types/goods'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { ColumnField, ColumnFieldMenu, ColumnMenuAnchor } from './ColumnFieldMenu'
 import { spaceBelow } from '../../lib/spaceBelow'
 import './ExcelPreview.css'
@@ -53,8 +54,7 @@ export function ExcelPreview({ headers, rows, fields, fieldForHeader, onFieldCha
       const cell = (event.target as HTMLElement).closest<HTMLElement>('thead td[data-x]')
       const index = cell ? Number(cell.dataset.x) - leadColumns : -1
       if (!cell || index < 0 || index >= headers.length) return
-      const rect = cell.getBoundingClientRect()
-      setMenu((open) => open?.header === headers[index] ? null : { header: headers[index], left: rect.left, top: rect.bottom, width: rect.width })
+      setMenu((open) => open?.header === headers[index] ? null : { header: headers[index], cell: { current: cell } })
     }
     element.addEventListener('click', openMenu)
     // Лист — до низа окна, как на этапе проверки: --xp-top — где он начинается, --xp-below — что под ним до
@@ -167,9 +167,9 @@ export function ExcelPreview({ headers, rows, fields, fieldForHeader, onFieldCha
   // Колонка, у которой поле уже назначено: выбор здесь переносит его сюда.
   const holder = (field: string) => headers.find((header) => header !== menu?.header && fieldForHeader(header) === field)
   return <div className="xp-wrap">
-    {error && <p className="xp-error">Не удалось открыть таблицу: {error}. Обновите страницу.</p>}
+    {error && <Alert className="xp-error">Не удалось открыть таблицу: {error}. Обновите страницу.</Alert>}
     <div ref={host} className="xp-host" />
-    {menu && <ColumnFieldMenu anchor={menu} fields={fields} chosen={chosen} holder={holder} ignoreSelector=".xp-host thead td.xp-pick"
+    {menu && <ColumnFieldMenu anchor={menu} fields={fields} chosen={chosen} holder={holder}
       onChoose={(field) => { onFieldChange(menu.header, field); setMenu(null) }} onClose={() => setMenu(null)} />}
   </div>
 }

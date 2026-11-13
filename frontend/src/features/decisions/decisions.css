@@ -57,7 +57,6 @@ p.dc-warn { margin: 0; font-size: var(--fs-xs); }
 .dc-sub { margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: 1.45; }
 .dc-sub a { color: var(--tf-green); font-weight: 600; text-decoration: none; }
 .dc-quote { margin: 0; padding: 6px 12px; border-radius: var(--tf-radius); background: var(--tf-green-soft); color: var(--tf-text-2); font-size: var(--fs-sm); font-style: italic; }
-.dc-error { margin: 0 0 8px; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-error-bg); color: var(--tf-error); font-size: var(--fs-sm); font-weight: 600; }
 .dc-muted { color: var(--tf-muted); font-size: var(--fs-sm); }
 /* Выбор файла — FileButton; в сетке секции — по ширине текста. */
 .dc-file { justify-self: start; }

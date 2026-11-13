@@ -1,6 +1,8 @@
 import { ChangeEvent, useMemo, useState } from 'react'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { Button, FileButton } from '@/shared/components/Button/Button'
+import { Alert } from '@/shared/components/Alert/Alert'
+import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { plural } from '@/shared/lib/plural'
 import { resizePhoto } from '@/shared/lib/resizePhoto'
 import { goodsApi } from '@/shared/api/goodsApi'
@@ -53,6 +55,7 @@ type ImportRow = { sourceRow: number; invoiceName: string; supplierName: string;
 // разбор Excel, что в сметах) и уменьшаются в браузере. С заменой — текущая база удаляется перед
 // первой порцией, дальше порции идут как обычно.
 export function DecisionImport({ onClose, onImported }: { onClose: () => void; onImported: (created: number, skipped: number, replaced: boolean) => void }) {
+  const confirm = useConfirm()
   const [file, setFile] = useState<File | null>(null)
   const [parsed, setParsed] = useState<GoodsParseResult | null>(null)
   const [columns, setColumns] = useState<Record<Column, string> | null>(null)
@@ -126,7 +129,7 @@ export function DecisionImport({ onClose, onImported }: { onClose: () => void; o
 
   async function runImport() {
     if (!parsed || rows.length === 0) return
-    if (replace && !window.confirm('Удалить все записи базы решений и загрузить файл заново? Отменить это нельзя.')) return
+    if (replace && !(await confirm({ title: 'Удалить все записи базы решений и загрузить файл заново? Отменить это нельзя.', action: 'Заменить', danger: true }))) return
     setBusy(true); setError(''); setProblems([])
     let created = 0
     let skipped = 0
@@ -180,10 +183,10 @@ export function DecisionImport({ onClose, onImported }: { onClose: () => void; o
         {parsed && <section className="drawer-section">
           <h3>Режим</h3>
           <label className="drawer-field dc-check"><input type="checkbox" checked={replace} onChange={(event) => setReplace(event.target.checked)} disabled={busy} /><span>Заменить базу: удалить все текущие записи и загрузить файл заново</span></label>
-          {replace && <p className="dc-error" role="alert">Все записи базы решений будут удалены, включая добавленные вручную и из подборов ИИ. Описания фото для поиска похожих ИИ составит заново (это платные запросы).</p>}
+          {replace && <Alert>Все записи базы решений будут удалены, включая добавленные вручную и из подборов ИИ. Описания фото для поиска похожих ИИ составит заново (это платные запросы).</Alert>}
         </section>}
         {progress && <p className="drawer-hint">{progress}</p>}
-        {error && <p className="dc-error" role="alert">{error}</p>}
+        {error && <Alert>{error}</Alert>}
         {problems.length > 0 && <ul className="dc-problems">{problems.map((item) => <li key={`${item.row}-${item.message}`}><b>Строка {item.row}</b> {item.message}</li>)}</ul>}
   </Drawer>
 }

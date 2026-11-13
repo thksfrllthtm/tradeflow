@@ -1,4 +1,6 @@
 import { ClipboardEvent, KeyboardEvent, useEffect, useRef, useState } from 'react'
+import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
+import { Toast } from '@/shared/components/Toast/Toast'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatMoney, formatRuNumber } from '@/shared/lib/formatDisplayNumber'
@@ -37,6 +39,7 @@ export function UtilFeeRows({ materials, usdRate }: { materials: UtilFeeMaterial
   const [result, setResult] = useState<UtilFeeRowsResult | null>(null)
   const [error, setError] = useState('')
   const table = useRef<HTMLTableElement>(null)
+  const confirm = useConfirm()
   const debounced = useDebouncedValue(state, 400)
 
   // Сохраняем сразу, а не после паузы: иначе правка, после которой сразу ушли со страницы, теряется.
@@ -109,9 +112,9 @@ export function UtilFeeRows({ materials, usdRate }: { materials: UtilFeeMaterial
       </label>
       <span className="uf-tip" />
       {filled > 0 && <button type="button" className="danger" title="Удалить все строки таблицы"
-        onClick={() => { if (window.confirm('Очистить таблицу? Все строки будут удалены.')) { set({ rows: [emptyRow()] }); setResult(null) } }}>Очистить таблицу</button>}
+        onClick={async () => { if (await confirm({ title: 'Очистить таблицу? Все строки будут удалены.', action: 'Очистить', danger: true })) { set({ rows: [emptyRow()] }); setResult(null) } }}>Очистить таблицу</button>}
     </div>
-    {error && <p className="banner error" role="alert">{error}</p>}
+    {error && <Toast onClose={() => setError('')}>{error}</Toast>}
     <div className="uf-scroll">
       <table className="sheet uf-table uf-rows-table" ref={table}>
         {/* Ширины колонок — здесь, одним списком; «Примечание» забирает остаток. */}

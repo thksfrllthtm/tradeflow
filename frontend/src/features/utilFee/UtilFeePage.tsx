@@ -1,8 +1,10 @@
 import { ReactNode, useEffect, useState } from 'react'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { AlertIcon, ArrowRightIcon, ChevronRightIcon, CloseIcon, InfoIcon, PlusIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
+import { Toast } from '@/shared/components/Toast/Toast'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatMoney, formatRuNumber } from '@/shared/lib/formatDisplayNumber'
@@ -68,10 +70,12 @@ export function UtilFeePage({ user, onLogout }: { user: User; onLogout: () => vo
   const [sections, setSections] = useState<UtilFeeSection[]>([])
   const [edition, setEdition] = useState('')
   const [materials, setMaterials] = useState<UtilFeeMaterial[]>([])
+  // Перечень не загрузился — сообщение в странице над таблицей (ошибка расчёта — тостом).
+  const [listError, setListError] = useState('')
   // Режим запоминается: таблица хранится в браузере, после обновления страницы открывается она же.
   const [mode, setModeState] = useState<'one' | 'table'>(() => { try { return localStorage.getItem('utilFee.mode') === 'table' ? 'table' : 'one' } catch { return 'one' } })
   const setMode = (next: 'one' | 'table') => { setModeState(next); try { localStorage.setItem('utilFee.mode', next) } catch { /* без сохранения */ } }
-  useEffect(() => { utilFeeApi.list().then((list) => { setSections(list.sections); setEdition(list.edition); setMaterials(list.materials) }).catch((reason) => setError(errorMessage(reason))) }, [])
+  useEffect(() => { utilFeeApi.list().then((list) => { setSections(list.sections); setEdition(list.edition); setMaterials(list.materials) }).catch((reason) => setListError(errorMessage(reason))) }, [])
 
   const set = (change: Partial<UtilFeeInput>) => setInput((value) => ({ ...value, ...change }))
   const setRow = (index: number, change: Partial<UtilFeeInput['packaging'][number]>) =>
@@ -105,7 +109,8 @@ export function UtilFeePage({ user, onLogout }: { user: User; onLogout: () => vo
         <button type="button" role="tab" aria-selected={mode === 'table'} className={mode === 'table' ? 'active' : undefined} onClick={() => setMode('table')}
           title="Много строк сразу: вставьте коды и вес из Excel поставщика">Таблица из Excel</button>
       </div>
-      {error && <p className="banner error" role="alert">{error}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError('')}><CloseIcon size={14} /></button></p>}
+      {listError && <Alert onClose={() => setListError('')}>{listError}</Alert>}
+      {error && <Toast onClose={() => setError('')}>{error}</Toast>}
 
       {mode === 'table' && <UtilFeeRows materials={materials} usdRate={usdRate?.rate} />}
       {mode === 'one' && <>

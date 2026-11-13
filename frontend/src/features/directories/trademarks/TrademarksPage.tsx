@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { formatDisplayNumber } from '@/shared/lib/formatDisplayNumber'
 import { formatRuDate } from '@/shared/lib/dates'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
@@ -54,7 +55,7 @@ export function TrademarksPage({ user, onLogout }: { user: User; onLogout: () =>
         subtitle={summary?.importedAt
             ? <>Реестр КГД · загружено <time dateTime={summary.importedAt}>{formatRuDate(summary.importedAt.slice(0, 10))}</time>{summary.importedByName && `, ${summary.importedByName}`}{summary.logos > 0 && <> · логотипов подписано ИИ {formatDisplayNumber(summary.logosRead)} из {formatDisplayNumber(summary.logos)}</>}</>
             : 'Товарные знаки под защитой таможни РК.'} />
-      {error && <p className="dir-transfer-error" role="alert">{error}</p>}
+      {error && <Alert>{error}</Alert>}
       {summary && summary.total === 0 ? <p className="sir-empty">Реестр ещё не загружен: администратор загружает его на странице «Обновление данных».</p> : <>
         <div className="tm-filters">
           <SearchField value={query} onChange={(value) => { setQuery(value); setPage(0) }} placeholder="Знак, номер или правообладатель" label="Поиск по реестру" />

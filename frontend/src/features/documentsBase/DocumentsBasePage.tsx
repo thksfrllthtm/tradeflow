@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
-import { CloseIcon, ExternalIcon } from '@/shared/components/icons'
+import { ExternalIcon } from '@/shared/components/icons'
+import { Alert } from '@/shared/components/Alert/Alert'
+import { Toast } from '@/shared/components/Toast/Toast'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -72,7 +74,7 @@ export function DocumentsBasePage({ user, onLogout }: { user: User; onLogout: ()
           <div><dt>Справок tnved.info</dt><dd>{summary.helps.toLocaleString('ru-RU')}</dd></div>
           <div><dt>Актов в кэше</dt><dd>{summary.acts.toLocaleString('ru-RU')}</dd></div>
         </dl>} />
-      {error && <p className="banner error" role="alert">{error}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError('')}><CloseIcon size={14} /></button></p>}
+      {error && <Alert onClose={() => setError('')}>{error}</Alert>}
       <div className="alog-card">
         <div className="alog-filterbar">
           <div className="dir-seg" role="tablist" aria-label="Раздел">
@@ -162,7 +164,7 @@ function CodePanel({ code, onClose }: { code: string; onClose: () => void }) {
   } : null
   const name = entry?.name ? nameParts(entry.name).at(-1) : ''
   return <Drawer className="dbase-entry" title={<code>{formatCode(code)}</code>} subtitle={name} onClose={onClose}>
-        {error && <p className="banner error" role="alert">{error}</p>}
+        {error && <Alert>{error}</Alert>}
         {!entry && !error && <p className="dbase-empty">Загрузка…</p>}
         {entry && <>
           {/* Версий бывает много — выпадающий список в одну строку вместо ряда кнопок, который переносится. */}
@@ -268,11 +270,13 @@ function ComparisonTable({ data, onOpen }: { data: { summary: ComparisonSummary;
 function ComparisonPanel({ id, onClose }: { id: number; onClose: () => void }) {
   const [row, setRow] = useState<Comparison | null>(null)
   const [error, setError] = useState('')
+  // Ошибка отметки — тостом; ошибка загрузки сравнения — в панели.
+  const [reviewError, setReviewError] = useState('')
   async function review(key: string, verdict: ReviewVerdict) {
     try {
       await documentsBaseApi.review(id, key, verdict)
       setRow((current) => current && { ...current, reviews: { ...(current.reviews ?? {}), [key]: verdict } })
-    } catch (reason) { setError(errorMessage(reason)) }
+    } catch (reason) { setReviewError(errorMessage(reason)) }
   }
   useEffect(() => {
     let active = true
@@ -281,10 +285,11 @@ function ComparisonPanel({ id, onClose }: { id: number; onClose: () => void }) {
   }, [id])
   const differences = [...(row?.differences ?? [])].sort((a, b) => differenceOrder.indexOf(a.type) - differenceOrder.indexOf(b.type))
   return <Drawer className="dbase-entry" title={row ? <code>{formatCode(row.code)}</code> : 'Сравнение'} subtitle={row ? dateTime(row.createdAt) : ''} onClose={onClose}>
-    {error && <p className="banner error" role="alert">{error}</p>}
+    {error && <Alert>{error}</Alert>}
+    {reviewError && <Toast onClose={() => setReviewError('')}>{reviewError}</Toast>}
     {!row && !error && <p className="dbase-empty">Загрузка…</p>}
     {row && <>
-      {row.error && <p className="banner error">{row.error}</p>}
+      {row.error && <Alert>{row.error}</Alert>}
       <section className="dbase-block">
         <h3>Акты</h3>
         <table className="sheet dir-table dbase-table">

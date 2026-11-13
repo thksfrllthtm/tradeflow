@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
 import { Button } from '@/shared/components/Button/Button'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
 import { CheckIcon, ExternalIcon } from '@/shared/components/icons'
 import { LinkText } from '@/shared/components/LinkText/LinkText'
@@ -38,8 +39,8 @@ export function MessageView({ message, ...props }: MessageProps) {
     case 'question': return <div className="ag-msg ag-question"><b>Вопрос агента</b>{message.content.text}</div>
     case 'user': return <div className="ag-msg ag-user">{message.content.text}</div>
     case 'documents': return <div className="ag-msg ag-user">Документы для ввоза · {formatCode(message.content.code)}</div>
-    case 'notice': return <p className="ag-notice">{message.content.text}</p>
-    case 'error': return <p className="ag-error">{message.content.message}</p>
+    case 'notice': return <Alert tone="info">{message.content.text}</Alert>
+    case 'error': return <Alert>{message.content.message}</Alert>
     case 'rerun': return <p className="ag-divider"><span>подбор заново</span></p>
     case 'result': return message.content.documentsCode ? <DocumentsAnswer result={message.content} /> : <ResultCard result={message.content} {...props} />
     default: return null
@@ -161,7 +162,7 @@ function ResultCard({ result, fileCode, applied, busy, onApplyCode, onApplyName,
     <header className="ag-section-head"><h3>Предложение агента</h3></header>
     {result.description && <p className="ag-desc"><LinkText text={result.description} /></p>}
     {best ? <ProposalCard candidate={best} result={result} fileCode={fileCode} saveToBase={saveToBase} onSaveToBase={onSaveToBase} {...shared} />
-      : <p className="ag-notice">Подходящего кода агент не нашёл — уточните товар в сообщении ниже.</p>}
+      : <Alert tone="info">Подходящего кода агент не нашёл — уточните товар в сообщении ниже.</Alert>}
     <AgentEvidence result={result} />
     {others.length > 0 && <div className="ag-others">
       <h4>Другие варианты</h4>
@@ -174,10 +175,10 @@ function ResultCard({ result, fileCode, applied, busy, onApplyCode, onApplyName,
     {result.name && <NameEditor suggested={result.name} applied={applied} busy={busy} onApply={onApplyName} />}
     {result.notes && <p className="ag-note"><LinkText text={result.notes} /></p>}
     {result.trademarks && <TrademarkHits hits={result.trademarks} />}
-    {(result.droppedCodes.length > 0 || result.quotesRemoved > 0) && <p className="ag-notice">
+    {(result.droppedCodes.length > 0 || result.quotesRemoved > 0) && <Alert tone="info">
       {result.droppedCodes.length > 0 && <>Программа убрала коды, которых нет в номенклатуре: {result.droppedCodes.map(formatCode).join(', ')}. </>}
       {result.quotesRemoved > 0 && <>Цитат, не найденных в источниках, убрано: {result.quotesRemoved}.</>}
-    </p>}
+    </Alert>}
     <CopyAnswer short={resultShortText(result)} full={resultText(result)} />
   </section>
 }

@@ -1,4 +1,5 @@
 import { RefObject, useEffect, useMemo, useState } from 'react'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
 import { ChevronDownIcon, ChevronUpIcon, ExternalIcon, ShareIcon } from '@/shared/components/icons'
 import { plural } from '@/shared/lib/plural'
@@ -74,10 +75,11 @@ export function Thread({ session, onPhoto, documentsDisabled, onDocuments, onSha
         }
         case 'result': return message.content.documentsCode ? <DocumentsAnswer key={message.id} result={message.content} />
           : <Answer key={message.id} sessionId={session?.id ?? 0} result={message.content} previous={block.previous} documentsDisabled={documentsDisabled} onDocuments={onDocuments} />
-        case 'notice': return <p key={message.id} className="rc-notice">{message.content.text}</p>
-        case 'error': return <p key={message.id} className="rc-error">{message.content.message}
-          {block.retryDocuments && <button type="button" className="secondary sm rc-retry" onClick={() => onDocuments(block.retryDocuments!)} disabled={documentsDisabled}>Повторить</button>}
-        </p>
+        case 'notice': return <Alert key={message.id} tone="info">{message.content.text}</Alert>
+        case 'error': return <Alert key={message.id}
+          action={block.retryDocuments && <button type="button" className="secondary sm" onClick={() => onDocuments(block.retryDocuments!)} disabled={documentsDisabled}>Повторить</button>}>
+          {message.content.message}
+        </Alert>
         case 'rerun': return <p key={message.id} className="rc-divider"><span>заново</span></p>
         default: return null
       }

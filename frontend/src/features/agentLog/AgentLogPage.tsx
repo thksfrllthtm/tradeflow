@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeftIcon, ArrowRightIcon, CloseIcon } from '@/shared/components/icons'
+import { ArrowLeftIcon, ArrowRightIcon } from '@/shared/components/icons'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuTime } from '@/shared/lib/dates'
@@ -57,7 +58,7 @@ export function AgentLogPage({ user, onLogout }: { user: User; onLogout: () => v
     <section className="directory-page alog">
       <PageHead title="Журнал агента" count={summary ? total : undefined}
         subtitle="Подборы кодов всех сотрудников: что предложила основная модель, что — теневая, какой код применили и что подтвердила проверка." />
-      {error && <p className="banner error" role="alert">{error}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError('')}><CloseIcon size={14} /></button></p>}
+      {error && <Alert onClose={() => setError('')}>{error}</Alert>}
       {summary && shadow && <div className="alog-summary">
         <Stat label="Подборов" value={String(total)} note={`с итогом: ${summary.withResult}`} />
         <Stat label="Модели согласны" value={percent(summary.agree, summary.agree + summary.disagree)} note={`код: ${summary.agree} из ${summary.agree + summary.disagree} · документы: ${summary.documentsAgree} из ${summary.documentsCompared}`} />

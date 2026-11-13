@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { goodsApi } from '@/shared/api/goodsApi'
 import { Button, FileButton } from '@/shared/components/Button/Button'
 import { DropZone } from '@/shared/components/DropZone/DropZone'
+import { Toast } from '@/shared/components/Toast/Toast'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { GoodsParseResult } from '@/shared/types/goods'
@@ -81,7 +82,7 @@ export function InvoiceImport({ onCreated }: { onCreated: (id: number) => void }
     <DropZone accept={xlsx} disabled={busy} label="Инвойс поставщика" onFile={(next) => void load(next, { headerRow: 1 }, true)}
       title={busy ? 'Читаю файл…' : 'Перетащите инвойс поставщика сюда'} hint="или нажмите, чтобы выбрать файл .xlsx"
       steps={['Колонки наименования, HC code и производителя найдутся по заголовкам', 'Поля заявок заполнятся по правилам шаблона НКТ', 'ОКТРУ предложит ИИ, вы подтвердите']} />
-    {error && <p className="nct-banner error" role="alert">{error}</p>}
+    {error && <Toast onClose={() => setError('')}>{error}</Toast>}
   </section>
 
   const included = parsed.rows.filter((row) => row.included)
@@ -112,7 +113,7 @@ export function InvoiceImport({ onCreated }: { onCreated: (id: number) => void }
         <Button onClick={() => void create()} disabled={!ready || busy} loading={task === 'create'} loadingText="Обрабатываем…">Создать партию · {included.length}</Button>
       </div>
     </div>
-    {error && <p className="nct-banner error" role="alert">{error}</p>}
+    {error && <Toast onClose={() => setError('')}>{error}</Toast>}
     <ExcelPreview headers={parsed.headers} rows={parsed.rows} fields={fields}
       fieldForHeader={(header) => fields.find((field) => mapping[field.value] === header)?.value ?? ''}
       onFieldChange={assign}

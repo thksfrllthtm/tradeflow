@@ -102,7 +102,7 @@
 .xs-host .xs-tool i { position: absolute; top: -3px; right: -4px; min-width: 12px; height: 12px; padding: 0 2px; border-radius: 999px; background: var(--tone); color: var(--tf-on-green); font-family: var(--tf-font); font-size: var(--fs-xs); font-style: normal; font-weight: 600; line-height: 12px; text-align: center; }
 /* Жёлтая отметка («?», «!», «≠») — фон --tf-warn-dot и тёмный знак (белый на нём не читается), как у .rs-state.warn. */
 .xs-host .xs-tool.agent:is(.waiting, .suggest) i { background: var(--tf-warn-dot); color: var(--tf-text); }
-.xs-host .xs-tool.agent.running { --tone: var(--tf-green); }
+.xs-host .xs-tool.agent.running { --tone: var(--tf-info); }
 .xs-host .xs-tool.agent.running svg { animation: xs-pulse 1.2s infinite ease-in-out; }
 .xs-host .xs-tool.agent.waiting, .xs-host .xs-tool.agent.suggest { --tone: var(--tf-warn-text); }
 .xs-host .xs-tool.agent.error { --tone: var(--tf-error); }

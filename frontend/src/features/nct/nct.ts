@@ -10,7 +10,7 @@ export const statusLabels: Record<NctStatus, string> = {
 // в шапке партии или карточки — бейдж (.badge).
 export const statusTone: Record<NctStatus, string> = {
   draft: '', creating: 'info', new: 'info', onModeration: 'info', accepted: 'info', underRevision: 'warn', rejected: 'error',
-  cancelled: '', readyToPublish: 'info', existingProductSelected: 'ok', completed: 'ok',
+  cancelled: '', readyToPublish: 'warn', existingProductSelected: 'ok', completed: 'ok',
 }
 
 // Статусы, в которых НКТ принимает правку заявки (draft — ещё не отправлялась).

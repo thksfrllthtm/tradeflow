@@ -1,33 +1,17 @@
 /* Выбор кода ТН ВЭД в карточке товара: поле поиска, список под ним, выбранный код со ставками.
    Цвета — токены --tf-* (base.css), как в этапах сметы. */
 
-.tnved-picker { position: relative; display: grid; gap: 8px; }
+.tnved-picker { display: grid; gap: 8px; }
 /* Поле — общее (base.css, 36px). */
 .tnved-picker > input { margin: 0; }
 
-.tnved-picker-list {
-  position: absolute;
-  top: 40px;
-  right: 0;
-  left: 0;
-  z-index: 5;
-  max-height: 280px;
-  margin: 0;
-  padding: 4px;
-  overflow-y: auto;
-  border: 1px solid var(--tf-border);
-  border-radius: var(--tf-radius-card);
-  background: var(--tf-card);
-  box-shadow: var(--tf-shadow-pop);
-  list-style: none;
-}
-.tnved-picker-list li { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 1px 8px; padding: 8px 8px; border-radius: var(--tf-radius); cursor: pointer; }
-.tnved-picker-list li.active { background: var(--tf-chip); }
+/* Список — общий Popover (popover.css), пункты — .menu-item; здесь раскладка пункта: код слева, справа наименование и ставки. */
+.tnved-picker-list .menu-item { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 1px 8px; padding-block: 6px; }
 .tnved-picker-check { color: var(--tf-green); vertical-align: -2px; }
 .tnved-picker-list code { grid-row: span 2; color: var(--tf-text); font-family: var(--tf-mono); font-variant-numeric: tabular-nums; font-size: var(--fs-sm); font-weight: 400; white-space: nowrap; }
 .tnved-picker-list span { overflow: hidden; color: var(--tf-text); font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
-.tnved-picker-list small { color: var(--tf-muted); font-size: var(--fs-xs); }
-.tnved-picker-list .tnved-picker-empty { display: block; color: var(--tf-muted); font-size: var(--fs-md); cursor: default; }
+.tnved-picker-list .menu-item small { color: var(--tf-muted); font-size: var(--fs-xs); }
+.tnved-picker-empty { margin: 0; padding: 8px 12px; color: var(--tf-muted); font-size: var(--fs-md); }
 
 /* Выбранный код: крупно код, под ним наименование из номенклатуры и ставки чипами */
 .tnved-picker-card { display: grid; gap: 4px; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-green-soft); }
@@ -38,3 +22,6 @@
 .tnved-picker-rates .chip { background: var(--tf-card); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .tnved-picker-rates .chip.warn { background: var(--tf-warn-bg); }
 .tnved-picker-card > .warn { color: var(--tf-warn-text); font-size: var(--fs-md); font-weight: 600; }
+
+/* Список кодов — не выше 280px (как было). */
+.popover.tnved-picker-list { max-height: min(280px, var(--popover-max)); }

@@ -3,6 +3,7 @@ import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { AlertIcon, CheckIcon, CloseIcon } from '@/shared/components/icons'
 import { DropZone } from '@/shared/components/DropZone/DropZone'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
+import { Toast } from '@/shared/components/Toast/Toast'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { User } from '@/shared/types/user'
@@ -144,7 +145,7 @@ export function ExportCheckPage({ user, onLogout }: { user: User; onLogout: () =
         </div>
       </div>
 
-      {error && <p className="banner error" role="alert">{error}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError('')}><CloseIcon size={14} /></button></p>}
+      {error && <Toast onClose={() => setError('')}>{error}</Toast>}
       {status && !report && <p className="ec-status-line" role="status">{status}</p>}
 
       {report && <ReportView report={report} files={loaded.filter((item) => item.declaration).length} unread={loaded.filter((item) => item.error).map((item) => item.file.name)} checking={checking} tab={tab} onTab={setTab} />}

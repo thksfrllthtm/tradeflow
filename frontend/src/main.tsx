@@ -5,9 +5,12 @@ import '@/shared/styles/base.css'
 import '@/shared/styles/app-shell.css'
 import '@/shared/styles/sheet.css'
 import { App } from '@/app/App'
+import { ConfirmProvider } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <ConfirmProvider>
+      <App />
+    </ConfirmProvider>
   </StrictMode>,
 )

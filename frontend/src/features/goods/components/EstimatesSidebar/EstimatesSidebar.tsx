@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link } from '@/shared/router/Link'
 import { GoodsEstimateSummary } from '@/shared/types/goods'
 import { estimateSubtitle } from '@/shared/lib/estimateTitle'
 import { formatRuDate } from '@/shared/lib/dates'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
+import { useDismiss } from '@/shared/hooks/useDismiss'
 import { CloseIcon, MenuIcon, PlusIcon, TrashIcon } from '@/shared/components/icons'
 import '@/shared/styles/list-page.css'
 import './EstimatesSidebar.css'
@@ -31,14 +32,8 @@ export function EstimatesSidebar({ title, estimates, selectedId, docked, loading
   const needle = query.trim().toLowerCase()
   const visible = needle ? estimates.filter((estimate) => [nameOf(estimate), estimate.client, estimate.ownerName, formatRuDate(estimate.assessmentDate)].join(' ').toLowerCase().includes(needle)) : estimates
 
-  useEffect(() => {
-    if (!open) return
-    const outside = (event: MouseEvent) => { if (!railRef.current?.contains(event.target as Node)) setOpen(false) }
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', outside)
-    document.addEventListener('keydown', escape)
-    return () => { document.removeEventListener('mousedown', outside); document.removeEventListener('keydown', escape) }
-  }, [open])
+  // Щелчок в окне поверх списка (подтверждение удаления сметы) список не закрывает.
+  useDismiss([railRef], () => setOpen(false), open)
 
   const list = <>
     <div className="es-head">

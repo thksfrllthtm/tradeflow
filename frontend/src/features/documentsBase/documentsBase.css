@@ -137,12 +137,12 @@
 .dbase-check-meta p { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); }
 .dbase-check-meta p + p { color: var(--tf-muted); font-size: var(--fs-sm); }
 
-.dbase-alert { margin: 4px 0 0; padding: 12px 16px; border: 1px solid var(--tf-warn-border); border-radius: var(--tf-radius-card); background: var(--tf-warn-bg); color: var(--tf-text); font-size: var(--fs-md); line-height: 1.45; }
-.dbase-alert > b { color: var(--tf-warn-text); font-weight: 600; }
+/* Предупреждения проверки актов — общий Alert tone="warn"; здесь только раскладка содержимого. */
+.dbase-alert b { font-weight: 600; }
 .dbase-alert ul { margin: 6px 0 0; padding-left: 18px; }
 .dbase-alert li { margin: 4px 0; }
 /* Список изменяющих решений: белые строки, кнопка «Учтено» справа. */
-.dbase-alert .dbase-alert-list { margin-top: 10px; padding: 0; overflow: hidden; border: 1px solid var(--tf-warn-border); border-radius: var(--tf-radius); background: var(--tf-card); list-style: none; }
+.dbase-alert .dbase-alert-list { margin-top: 10px; padding: 0; overflow: hidden; border: 1px solid var(--tf-warn-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); list-style: none; }
 .dbase-alert-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; margin: 0; padding: 8px 12px; border-top: 1px solid var(--tf-border-inner); }
 .dbase-alert-list li:first-child { border-top: 0; }
 .dbase-alert-main { display: grid; gap: 2px; min-width: 0; }

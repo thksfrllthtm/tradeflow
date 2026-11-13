@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { ShareUser, agentApi } from '@/features/goods/agent/agentApi'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { CloseIcon } from '@/shared/components/icons'
 import { Modal } from '@/shared/components/Modal/Modal'
@@ -90,7 +91,7 @@ export function ShareDialog({ sessionId, onClose }: { sessionId: number; onClose
           </li>)}
       </ul>
 
-      {error && <p className="rc-error" role="alert">{error}</p>}
+      {error && <Alert>{error}</Alert>}
     </form>
   </Modal>
 }

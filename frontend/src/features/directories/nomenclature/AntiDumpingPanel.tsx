@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ExternalIcon } from '@/shared/components/icons'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { formatRuDate } from '@/shared/lib/dates'
 import { formatCode } from '@/shared/tnved/codes'
 import { AntiDumpingImport, AntiDumpingMeasure, antiDumpingApi, countryNames, percentText } from './antiDumping'
@@ -36,7 +37,7 @@ export function AntiDumpingPanel({ onPickCode, onLoaded }: Props) {
         </p>
       </div>
     </header>
-    {error && <p className="dir-transfer-error" role="alert">{error}</p>}
+    {error && <Alert>{error}</Alert>}
     {loading ? <p className="dump-empty">Загрузка…</p> : measures.length === 0 ? <p className="dump-empty">Мер нет.</p> : <div className="dump-table-wrap"><table className="sheet dump-table">
       <thead><tr><th>Мера</th><th>Товар</th><th>Страна → ставка для прочих производителей</th><th>Коды ТН ВЭД</th><th>Действует</th><th aria-label="Решение" /></tr></thead>
       <tbody>{measures.map((measure) => {

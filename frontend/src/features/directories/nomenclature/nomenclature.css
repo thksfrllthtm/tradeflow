@@ -1,8 +1,6 @@
 /* Номенклатура ТН ВЭД: таблица страниц-списков (shared/styles/list-page.css) с многострочным наименованием,
    «Показать ещё» под таблицей. */
 
-.nom-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-
 .nom-found { flex: 0 0 auto; color: var(--tf-muted); font-size: var(--fs-md); font-variant-numeric: tabular-nums; font-family: var(--tf-num); white-space: nowrap; }
 
 .nom-table tbody tr { cursor: default; }

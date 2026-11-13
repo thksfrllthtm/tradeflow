@@ -1,6 +1,7 @@
 import { MutableRefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type jspreadsheet from 'jspreadsheet-ce'
 import { GoodsItemInput } from '@/shared/types/goods'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { ReviewProblem } from '../../lib/reviewProblems'
 import { reviewStatus } from '../../lib/reviewStatus'
 import { AgentRowStatus } from '../../agent/agentApi'
@@ -248,7 +249,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
   }, [])
 
   return <div className={props.compact ? 'xs-wrap compact' : 'xs-wrap'}>
-    {error && <p className="xp-error">Не удалось открыть таблицу: {error}</p>}
+    {error && <Alert className="xp-error">Не удалось открыть таблицу: {error}</Alert>}
     <div ref={host} className="xs-host" aria-label="Строки сметы: стрелки — переход, Enter или F2 — правка, Ctrl+C / Ctrl+V — копирование и вставка с Excel, Delete — очистить, Ctrl+Z — отменить" />
   </div>
 }

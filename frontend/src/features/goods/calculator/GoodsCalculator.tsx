@@ -1,6 +1,8 @@
 import { ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { mappedFieldForHeader, normalizeStoredMapping } from '../lib/excelColumns'
-import { CloseIcon, InfoIcon } from '@/shared/components/icons'
+import { InfoIcon } from '@/shared/components/icons'
+import { Toast } from '@/shared/components/Toast/Toast'
+import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { mergeStoredPhotos } from '@/shared/lib/itemPhotos'
 import { GoodsCalculationInput, GoodsCalculationResult, GoodsEstimateSummary, GoodsItemInput, GoodsParams, GoodsResultTools, GoodsSourceSnapshot, SirParams } from '@/shared/types/goods'
 import { goodsEstimatesApi } from '../goodsEstimatesApi'
@@ -52,6 +54,7 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
   const [loading, setLoading] = useState(false)
   const [activity, setActivity] = useState<CalculatorActivity>('')
   const [error, setError] = useState('')
+  const confirm = useConfirm()
   const [storageNotice, setStorageNotice] = useState('')
   const [photoStorageReady, setPhotoStorageReady] = useState(false)
   const [sourceSnapshot, setSourceSnapshot] = useState<GoodsSourceSnapshot | null>(null)
@@ -372,8 +375,8 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
     }
   }
 
-  function clearAll() {
-    if (!window.confirm('Очистить параметры и все строки этой сметы? Смета очистится и на сервере.')) return
+  async function clearAll() {
+    if (!(await confirm({ title: 'Очистить параметры и все строки этой сметы? Смета очистится и на сервере.', action: 'Очистить', danger: true }))) return
     setReviewCheck(null); setRemovedRow(null)
     setParams(emptyParams()); usdRate.reset(); setItems([]); setResult(null); setStep(1); setSourceSnapshot(null); setSelectedForDirectory([]); setDirectoryOpen(false); directorySearch.reset(); localStorage.removeItem(paramsStorageKey); localStorage.removeItem(itemsStorageKey); localStorage.removeItem(storageKey(RESULT_KEY, estimateId)); localStorage.removeItem(storageKey(FILE_KEY, estimateId)); localStorage.removeItem(localUpdatedStorageKey)
     void goodsPhotoStore.remove(estimateId)
@@ -393,7 +396,7 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
   // Строку заголовка (название сметы и этапы) рисует сам этап — у каждого рядом свои кнопки.
   return <div className={`goods-calculator-embedded ${resultStep ? 'is-result' : step === 2 ? 'is-review' : 'is-import'}`}>
     <div className="goods-page">
-      {error && <div className="banner error goods-request-error" role="alert"><div><strong>Не удалось выполнить действие</strong><p>{error}</p></div><button type="button" onClick={() => setError('')} aria-label="Закрыть сообщение"><CloseIcon size={14} /></button></div>}
+      {error && <Toast onClose={() => setError('')}><div className="goods-request-error"><strong>Не удалось выполнить действие</strong><p>{error}</p></div></Toast>}
 
       {step === 1 && <ImportStep
         header={<>{headerSlot}{calculatorStepper}</>}

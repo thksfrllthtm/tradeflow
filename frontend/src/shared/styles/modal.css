@@ -9,3 +9,5 @@
 .modal-foot { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--tf-border); }
 @media (max-width: 768px) { .modal { border-radius: var(--tf-radius); } .modal-head, .modal-body, .modal-foot { padding-inline: 16px; } }
 .modal:focus { outline: none; }
+.confirm-dialog .modal-body:empty { display: none; }
+.confirm-dialog .modal-head:has(+ .modal-body:empty) { border-bottom: 0; }

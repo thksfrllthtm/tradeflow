@@ -1,6 +1,7 @@
-import { ChangeEvent, ReactNode, useEffect, useRef, useState } from 'react'
+import { ChangeEvent, ReactNode, useRef, useState } from 'react'
 import { FileButton } from '@/shared/components/Button/Button'
 import { DropZone } from '@/shared/components/DropZone/DropZone'
+import { Popover } from '@/shared/components/Popover/Popover'
 import { ArrowRightIcon, ChevronDownIcon, PlusIcon } from '@/shared/components/icons'
 import { GoodsParseRow, SheetInfo } from '@/shared/types/goods'
 import { GoodsMapping } from '../../types'
@@ -108,14 +109,6 @@ type SourceProps = {
 export function SourceSettings({ loading, fileName, fileInput, sheets, sheet, headerRow, dataStartRow, selectedFileAvailable, setSheet, setHeaderRow, setDataStartRow, reparse }: SourceProps) {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!open) return
-    const outside = (event: MouseEvent) => { if (!box.current?.contains(event.target as Node)) setOpen(false) }
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', outside)
-    document.addEventListener('keydown', escape)
-    return () => { document.removeEventListener('mousedown', outside); document.removeEventListener('keydown', escape) }
-  }, [open])
 
   const sheetRows = sheets.find((value) => value.name === sheet)?.rows
   const shown = [
@@ -129,12 +122,12 @@ export function SourceSettings({ loading, fileName, fileInput, sheets, sheet, he
   return <div className="rv-params im-source" ref={box}>
     <div className="rv-params-summary">
       {shown.map((item) => <span key={item.label} className={`rv-params-item${item.empty ? ' empty' : ''}${item.file ? ' im-file' : ''}`} title={item.file ? fileName : undefined}><span>{item.label}</span><b>{item.text}</b></span>)}
-      <button type="button" className={open ? 'button-link rv-params-edit open' : 'button-link rv-params-edit'} onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="true">Изменить
+      <button type="button" className={open ? 'button-link rv-params-edit open' : 'button-link rv-params-edit'} onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog">Изменить
         <ChevronDownIcon size={14} />
       </button>
     </div>
 
-    {open && <div className="rv-params-form im-source-form" role="group" aria-label="Откуда читать строки">
+    <Popover anchor={box} open={open} onClose={() => setOpen(false)} width={380} role="dialog" label="Откуда читать строки" className="rv-params-form im-source-form">
       <div className="rv-param im-sheets">
         <span>Лист</span>
         {sheets.length > 1
@@ -165,6 +158,6 @@ export function SourceSettings({ loading, fileName, fileInput, sheets, sheet, he
             {loading && <span className="spinner" aria-hidden="true" />}{loading ? 'Обрабатываем…' : 'Выбрать файл'}{fileInput}
           </label>
         </div>}
-    </div>}
+    </Popover>
   </div>
 }

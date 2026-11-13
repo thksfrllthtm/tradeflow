@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { Button } from '@/shared/components/Button/Button'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { DropZone } from '@/shared/components/DropZone/DropZone'
@@ -81,6 +82,6 @@ export function UploadDrawer({ onClose, onUploaded }: { onClose: () => void; onU
       <h3>Языки</h3>
       <div className="drawer-row">{select('source', 'Язык оригинала')}{select('target', 'Перевести на')}</div>
     </section>
-    {error && <p className="dir-transfer-error" role="alert">{error}</p>}
+    {error && <Alert>{error}</Alert>}
   </Drawer>
 }

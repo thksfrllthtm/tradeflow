@@ -3,6 +3,7 @@ import { ExternalIcon } from '@/shared/components/icons'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button, FileButton } from '@/shared/components/Button/Button'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { request } from '@/shared/api/client'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatDisplayNumber } from '@/shared/lib/formatDisplayNumber'
@@ -95,8 +96,8 @@ function ChangeRow({ change }: { change: NomenclatureChange }) {
   </li>
 }
 
-const ok = (text: string) => text && <p className="dir-transfer-ok" role="status">{text}</p>
-const fail = (text: string) => text && <p className="dir-transfer-error" role="alert">{text}</p>
+const ok = (text: string) => text && <Alert tone="ok">{text}</Alert>
+const fail = (text: string) => text && <Alert>{text}</Alert>
 
 function NomenclatureResult({ result }: { result: NomenclatureUpload }) {
   const total = result.addedCount + result.removedCount + result.changedCount

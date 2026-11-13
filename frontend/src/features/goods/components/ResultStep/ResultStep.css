@@ -15,9 +15,6 @@
 /* Фокус полей — общий (base.css), у ячеек-полей — свой ниже. */
 .rs-step :is(button, summary):focus-visible { outline: 2px solid var(--tf-green); outline-offset: 2px; }
 .rs-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-/* «⋯» — <summary> с видом .icon-button: без маркера списка, скругление как у кнопок. */
-.rs-more > summary { list-style: none; border-radius: var(--tf-radius); cursor: pointer; }
-.rs-more > summary::-webkit-details-marker { display: none; }
 .rs-sum-row > button { display: inline-flex; align-items: center; gap: 8px; }
 /* Поля с единицей (своё снижение СУР). */
 .rs-joined { display: inline-flex; align-items: stretch; height: 32px; margin: 0; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); overflow: hidden; }
@@ -31,19 +28,10 @@
 .rs-titlebar .estimate-bar-meta { flex: 0 1 auto; }
 .rs-titlebar .estimate-bar-meta h1 { color: var(--tf-text); font-size: var(--fs-xl); font-weight: 600; letter-spacing: 0; }
 .rs-titlebar .estimate-bar-sub { color: var(--tf-muted); font-size: var(--fs-sm); }
-.rs-titlebar .estimate-bar-editor > summary { color: var(--tf-green); font-size: var(--fs-sm); text-decoration: underline; text-underline-offset: 2px; }
+.rs-titlebar .estimate-bar-editor.button-link { color: var(--tf-green); font-size: var(--fs-sm); text-decoration: underline; text-underline-offset: 2px; }
 .rs-titlebar .est-steps { margin-left: auto; }
 .rs-save-state { max-width: 280px; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; font-family: var(--tf-num); }
 .rs-save-state.failed { color: var(--tf-error); font-weight: 600; }
-
-/* ── Меню «⋯» ── */
-.rs-more { position: relative; flex: none; }
-.rs-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: var(--z-dropdown); display: grid; gap: 2px; width: 310px; padding: 6px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); }
-.rs-menu hr { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--tf-border-inner); }
-.rs-menu-label { margin: 4px 12px 2px; color: var(--tf-muted); font-size: var(--fs-sm); }
-.rs-step .rs-menu .rs-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; height: auto; margin: 0; padding: 8px 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; text-align: left; white-space: normal; cursor: pointer; }
-.rs-step .rs-menu .rs-menu-item:hover:not(:disabled) { background: var(--tf-chip); }
-.rs-step .rs-menu .rs-menu-item:disabled { color: var(--tf-muted); opacity: .55; }
 
 /* ── Таблица и панель ── */
 /* --rs-avail — высота от верха блока до низа окна за вычетом подписи под ним (--rs-* ставит ResultStep). */

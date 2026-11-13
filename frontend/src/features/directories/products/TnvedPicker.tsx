@@ -1,5 +1,6 @@
 import { KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { CheckIcon } from '@/shared/components/icons'
+import { Popover } from '@/shared/components/Popover/Popover'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatCode, nameParts } from '@/shared/tnved/codes'
@@ -21,7 +22,8 @@ export function TnvedPicker({ value, onChange, disabled = false }: { value: stri
   const [selected, setSelected] = useState<NomenclatureCode | null | undefined>(undefined)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const listRef = useRef<HTMLUListElement | null>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   const search = useDebouncedValue(query.trim(), 250)
 
   // Выбранный код: наименование и ставки из номенклатуры; кода в ней нет — selected пустой.
@@ -63,6 +65,7 @@ export function TnvedPicker({ value, onChange, disabled = false }: { value: stri
   const empty = loading ? 'Ищем…' : error || (search ? 'Ничего не найдено в номенклатуре ТН ВЭД ЕАЭС.' : 'Начните вводить код (6116 10) или слова наименования.')
   return <div className="tnved-picker">
     <input
+      ref={inputRef}
       value={open ? query : ''}
       onChange={(event) => { setQuery(event.target.value); setOpen(true) }}
       onFocus={() => setOpen(true)}
@@ -74,14 +77,17 @@ export function TnvedPicker({ value, onChange, disabled = false }: { value: stri
       aria-label="Код ТН ВЭД"
       disabled={disabled}
     />
-    {open && <ul className="tnved-picker-list" ref={listRef} role="listbox">
-      {matches.length === 0 ? <li className="tnved-picker-empty">{empty}</li>
-        : matches.map((item, index) => <li key={item.code} role="option" aria-selected={item.code === value} className={[index === active ? 'active' : '', item.code === value ? 'selected' : ''].join(' ')} onMouseDown={(event) => { event.preventDefault(); pick(item) }} onMouseEnter={() => setActive(index)}>
-          <code>{formatCode(item.code)}{item.code === value && <> <CheckIcon size={14} className="tnved-picker-check" /></>}</code>
-          <span title={nameParts(item.name).join(' ')}>{shortName(item)}</span>
-          <small>{rates(item)}</small>
-        </li>)}
-    </ul>}
+    {/* Список — общий Popover (в <body>): в боковой панели не обрезается её краем и прокруткой. */}
+    <Popover anchor={inputRef} open={open} onClose={() => { setOpen(false); setQuery('') }} width="anchor" role="listbox" returnFocus={false} className="tnved-picker-list" label="Код ТН ВЭД">
+      <div ref={listRef} role="presentation">
+        {matches.length === 0 ? <p className="tnved-picker-empty">{empty}</p>
+          : matches.map((item, index) => <div key={item.code} role="option" aria-selected={index === active} className="menu-item" onMouseDown={(event) => { event.preventDefault(); pick(item) }} onMouseEnter={() => setActive(index)}>
+            <code>{formatCode(item.code)}{item.code === value && <> <CheckIcon size={14} className="tnved-picker-check" /></>}</code>
+            <span title={nameParts(item.name).join(' ')}>{shortName(item)}</span>
+            <small>{rates(item)}</small>
+          </div>)}
+      </div>
+    </Popover>
     {value && !open && <div className="tnved-picker-card">
       <code>{formatCode(value)}</code>
       {selected === undefined ? null : selected ? <>

@@ -23,7 +23,6 @@
 .im-count b { color: var(--tf-text); font-weight: 600; }
 /* Список настроек: строки одного вида — подпись слева обычным шрифтом, значение справа; лист — кнопками
    (переносятся, если листов много), номера строк — узкие поля; внизу — «Перечитать» или «Выбрать файл». */
-.im-source-form { width: 380px; padding: 6px; }
 .im-source-form .rv-param { min-height: 40px; margin: 0; }
 .im-source-form .rv-param > span { color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 400; }
 .im-source-form .im-sheets { grid-template-columns: auto minmax(0, 1fr); }
@@ -31,7 +30,7 @@
 .im-source-form .rv-param-static { justify-self: end; padding-right: 4px; font-size: var(--fs-md); font-weight: 600; }
 .im-source-form .rv-param-static small { color: var(--tf-muted); font-weight: 400; }
 .im-source-form .rv-param input[type="number"] { width: 72px; }
-.im-source-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px -6px -6px; padding: 8px 12px; border-top: 1px solid var(--tf-border-inner); color: var(--tf-muted); font-size: var(--fs-xs); }
+.im-source-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px -4px -4px; padding: 8px 12px; border-top: 1px solid var(--tf-border-inner); color: var(--tf-muted); font-size: var(--fs-xs); }
 /* Файла во вкладке нет: жёлтая плашка с объяснением и кнопкой выбора файла. */
 .im-source-missing { display: flex; align-items: center; gap: 12px; margin-top: 4px; padding: 8px 12px 8px 12px; border-radius: var(--tf-radius); background: var(--tf-warn-bg); color: var(--tf-warn-text); font-size: var(--fs-sm); line-height: 1.35; }
 .im-source-missing b { font-weight: 600; }

@@ -23,65 +23,40 @@
 
 /* Меню разделов: не помещается — переносится, а не обрезается. */
 .app-header-nav { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
-.app-header-nav > a, .app-menu > summary {
+.app-header-nav > a, .app-header .app-menu-button {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 6px;
   padding: 8px 12px;
+  border: 0;
   border-radius: var(--tf-radius);
+  background: transparent;
   color: var(--tf-text-2);
   font-size: var(--fs-base);
   font-weight: 500;
+  line-height: inherit;
   text-decoration: none;
   white-space: nowrap;
-  list-style: none;
   cursor: pointer;
   transition: background .12s, color .12s;
 }
-.app-menu > summary::-webkit-details-marker { display: none; }
-.app-header-nav > a:hover, .app-menu > summary:hover, .app-menu[open] > summary { background: var(--tf-chip); color: var(--tf-text); }
-.app-header-nav > a.active, .app-menu.active > summary { background: var(--tf-green-soft); color: var(--tf-text); font-weight: 600; }
+.app-header-nav > a:hover, .app-header .app-menu-button:hover:not(:disabled), .app-header .app-menu-button.open { background: var(--tf-chip); color: var(--tf-text); }
+.app-header-nav > a.active, .app-header .app-menu-button.active { background: var(--tf-green-soft); color: var(--tf-text); font-weight: 600; }
 
-/* Выпадающие меню: справочники и профиль. */
-.app-menu { position: relative; flex: 0 0 auto; }
-.app-menu-pop {
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 0;
-  z-index: var(--z-dropdown);
-  display: grid;
-  min-width: 220px;
-  padding: 6px;
-  border: 1px solid var(--tf-border);
-  border-radius: var(--tf-radius-card);
-  background: var(--tf-card);
-  box-shadow: var(--tf-shadow-pop);
-}
-.app-menu-right { left: auto; right: 0; }
-.app-menu-pop a, .app-header .app-header-logout {
-  display: block;
-  padding: 8px 12px;
-  border-radius: var(--tf-radius);
-  color: var(--tf-text);
-  font-size: var(--fs-md);
-  font-weight: 500;
-  text-align: left;
-  text-decoration: none;
-}
-.app-menu-pop a:hover, .app-header .app-header-logout:hover:not(:disabled) { background: var(--tf-chip); }
-.app-menu-pop a.active { background: var(--tf-green-soft); font-weight: 600; }
+/* Выпадающие меню (разделы, профиль) — общий Menu (popover.css); ссылки — пункты .menu-item. */
+.app-menu-pop { min-width: 220px; }
+.app-menu-pop a.menu-item { text-decoration: none; }
 .app-header :focus-visible { outline: 2px solid var(--tf-green); outline-offset: 2px; }
-.app-menu-pop :focus-visible { outline-offset: -2px; }
 
 /* Курс НБРК: «USD 452,59 · EUR 507,67», под ним дата. Нажатие — конвертер. */
-.app-header-rates { position: relative; flex: 0 0 auto; margin-left: auto; }
-.app-header-rates > summary { display: grid; justify-items: end; padding: 4px 8px; border-radius: var(--tf-radius); list-style: none; cursor: pointer; }
-.app-header-rates > summary::-webkit-details-marker { display: none; }
-.app-header-rates > summary:hover, .app-header-rates[open] > summary { background: var(--tf-chip); }
+.app-header .app-header-rates { display: grid; flex: 0 0 auto; justify-items: end; margin-left: auto; padding: 4px 8px; border: 0; border-radius: var(--tf-radius); background: transparent; color: inherit; font-weight: 400; line-height: inherit; cursor: pointer; }
+.app-header .app-header-rates:hover:not(:disabled), .app-header .app-header-rates.open { background: var(--tf-chip); }
 .app-header-rate { color: var(--tf-text-2); font-size: var(--fs-md); white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .app-header-rate b { color: var(--tf-text); font-weight: 600; }
 .app-header-rate-date { color: var(--tf-muted); font-size: var(--fs-sm); white-space: nowrap; }
-.app-header-converter { position: absolute; top: calc(100% + 8px); right: 0; z-index: var(--z-dropdown); display: grid; gap: 8px; width: 380px; max-width: calc(100vw - 32px); padding: 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); color: var(--tf-text); }
+/* Конвертер — общий Popover (popover.css), содержимое — сеткой. */
+.app-header-converter { display: grid; gap: 8px; padding: 16px; }
 .app-header-converter strong { font-size: var(--fs-md); font-weight: 600; }
 .app-header-converter small { color: var(--tf-muted); font-size: var(--fs-sm); }
 /* Валюты друг под другом во всю ширину — названия не обрезаются; «поменять местами» справа на обе строки. */
@@ -90,7 +65,7 @@
 .app-header-converter-row > .cur-select:last-child { grid-area: to; }
 /* Сумма в конвертере — общее поле 36px (base.css), крупнее шрифт и по правому краю. */
 .app-header-converter-amount { margin: 0; font-size: var(--fs-lg); font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-.app-header .app-header-converter-row .cur-swap { grid-area: swap; align-self: stretch; height: auto; color: var(--tf-text); font-size: var(--fs-base); }
+.app-header-converter .cur-swap { grid-area: swap; align-self: stretch; height: auto; color: var(--tf-text); font-size: var(--fs-base); }
 .app-header-converter-result { color: var(--tf-text); font-size: var(--fs-xl); font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 
 /* «Справочник» — кнопка перед аватаром; без курса НБРК сама прижимается вправо. */
@@ -119,9 +94,9 @@
 .drawer .hints-add { justify-self: start; }
 
 /* Профиль: аватар-кнопка, в меню — email, роль, Сотрудники, Выйти. */
-.app-header-user { flex: 0 0 auto; }
-.app-header-user > summary.app-header-avatar {
+.app-header .app-header-avatar {
   display: grid;
+  flex: 0 0 auto;
   place-items: center;
   width: 36px;
   height: 36px;
@@ -133,10 +108,10 @@
   font-size: var(--fs-sm);
   font-weight: 600;
 }
+.app-header .app-header-avatar:hover:not(:disabled), .app-header .app-header-avatar.open { border-color: var(--tf-muted); background: var(--tf-card); }
 .app-header-who { display: grid; gap: 1px; margin-bottom: 4px; padding: 8px 12px 8px; border-bottom: 1px solid var(--tf-border-inner); font-size: var(--fs-md); }
 .app-header-who span { overflow: hidden; color: var(--tf-text); text-overflow: ellipsis; white-space: nowrap; }
 .app-header-who small { color: var(--tf-muted); font-size: var(--fs-sm); }
-.app-header .app-header-logout { width: 100%; border: 0; background: transparent; cursor: pointer; }
 
 @media (max-width: 900px) {
   .app-header { column-gap: 12px; padding: 8px 16px; }
@@ -144,16 +119,17 @@
 }
 @media (max-width: 560px) {
   .app-header-nav { order: 3; flex-basis: 100%; }
-  .app-header-nav > a, .app-menu > summary { padding: 6px 8px; font-size: var(--fs-md); }
+  .app-header-nav > a, .app-header .app-menu-button { padding: 6px 8px; font-size: var(--fs-md); }
 }
 
 /* Выбор валюты в конвертере: плашка «код + название», список с поиском на всю ширину окна. */
 .cur-select { min-width: 0; }
-.app-header .cur-select-button { display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; padding: 0 8px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); text-align: left; }
-.app-header .cur-select-button:hover:not(:disabled), .app-header .cur-select-button.open { border-color: var(--tf-muted); background: var(--tf-card); }
+.app-header-converter .cur-select-button { display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; padding: 0 8px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); text-align: left; }
+.app-header-converter .cur-select-button:hover:not(:disabled), .app-header-converter .cur-select-button.open { border-color: var(--tf-muted); background: var(--tf-card); }
 .cur-select-button span { overflow: hidden; font-weight: 400; color: var(--tf-text-2); text-overflow: ellipsis; white-space: nowrap; }
 .cur-select-button svg { flex: none; margin-left: auto; color: var(--tf-muted); }
-.cur-list { position: absolute; left: 14px; right: 14px; z-index: 2; margin-top: 6px; padding: 6px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); }
+/* Список валют — вложенный Popover по ширине кнопки. */
+.cur-list { padding: 6px; }
 .cur-search { margin: 0 0 6px; }
 .cur-list ul { max-height: 280px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
 .cur-list li { display: flex; align-items: center; gap: 8px; padding: 8px 8px; border-radius: var(--tf-radius); color: var(--tf-text); font-size: var(--fs-md); cursor: pointer; }
@@ -166,7 +142,7 @@
 .app-header-rate-date { font-family: var(--tf-num); }
 .app-menu-current { color: var(--tf-text-2); font-weight: 500; }
 @media (max-width: 1100px) { .app-menu-current { display: none; } }
-.app-header .cur-swap svg { transform: rotate(90deg); }
+.app-header-converter .cur-swap svg { transform: rotate(90deg); }
 /* От 1280px шапка всегда в одну строку: не переносится и не дёргается, пока грузится шрифт.
    Не помещается название страницы у активной группы — его прячет AppHeader (compact).
    Высота сразу 66px — как с курсом НБРК (две строки + отступы 8px): страница не сдвигается, когда курс догрузится. */

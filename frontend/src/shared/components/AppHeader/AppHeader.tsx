@@ -1,4 +1,4 @@
-import { MouseEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { canEstimate, canTranslate, isAdmin, roleLabels, User } from '@/shared/types/user'
 import { Link } from '@/shared/router/Link'
 import { paths } from '@/shared/router/router'
@@ -6,6 +6,7 @@ import { useTodayRates } from '@/shared/api/todayRates'
 import { RatesConverter } from './RatesConverter'
 import { HintsPanel } from './HintsPanel'
 import { BookIcon, ChevronDownIcon } from '../icons'
+import { Menu, usePopover } from '../Popover/Popover'
 import './AppHeader.css'
 
 // home — главная, на неё ведут логотип и пункт «Главная».
@@ -69,7 +70,7 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
     const width = (el: Element) => el.getBoundingClientRect().width
     const measure = () => {
       const page = header.querySelector('.app-menu-current')
-      const active = header.querySelector('.app-menu.active > summary')
+      const active = header.querySelector('.app-menu-button.active')
       if (page && active) fullWidth.current = width(active)
       // Свёрнут — добавляем, на сколько пункт станет шире со страницей (текст и промежуток перед ним).
       const extra = !page && active && fullWidth.current ? fullWidth.current - width(active) : 0
@@ -93,24 +94,9 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
     return () => observer.disconnect()
   }, [])
 
-  // Выпадающие меню шапки закрываются щелчком вне их и клавишей Esc (фокус — обратно на кнопку меню).
-  useEffect(() => {
-    const close = (event: Event) => {
-      for (const menu of headerRef.current?.querySelectorAll<HTMLDetailsElement>('details.app-menu[open]') ?? []) {
-        if (event instanceof KeyboardEvent) {
-          if (event.key !== 'Escape') continue
-          menu.open = false
-          menu.querySelector('summary')?.focus()
-        } else if (!menu.contains(event.target as Node)) menu.open = false
-      }
-    }
-    document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', close)
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close) }
-  }, [])
-
-  const closeMenu = (event: MouseEvent<HTMLElement>) => { const menu = event.currentTarget.closest('details'); if (menu) menu.open = false }
-  const link = (item: Item) => <Link key={item.value} href={item.href} title={item.hint} className={item.value === section ? 'active' : undefined} aria-current={item.value === section ? 'page' : undefined}>{item.label}</Link>
+  // close — ссылка внутри выпадающего меню: пункт меню, после перехода меню закрывается.
+  const link = (item: Item, close?: () => void) => <Link key={item.value} href={item.href} title={item.hint} role={close && 'menuitem'} onClick={close}
+    className={[close && 'menu-item', item.value === section && 'active'].filter(Boolean).join(' ') || undefined} aria-current={item.value === section ? 'page' : undefined}>{item.label}</Link>
 
   return <header className="app-header" ref={headerRef}>
     <Link className="app-header-brand" href={paths.home} aria-label="TradeFlow — на главную">
@@ -124,25 +110,36 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
       {menus.map((menu) => {
         // Открыта страница из группы — группа подсвечена, а рядом с её названием видно, какая именно страница.
         const current = menu.items.find((item) => item.value === section)
-        return <details key={menu.label} className={current ? 'app-menu active' : 'app-menu'}>
-          <summary>{menu.label}{current && !compact && <span className="app-menu-current"> · {current.label}</span>}<ChevronDownIcon size={14} /></summary>
-          <div className="app-menu-pop" onClick={closeMenu}>{menu.items.map(link)}</div>
-        </details>
+        return <HeaderMenu key={menu.label} className={current ? 'app-menu-button active' : 'app-menu-button'}
+          button={<>{menu.label}{current && !compact && <span className="app-menu-current"> · {current.label}</span>}<ChevronDownIcon size={14} /></>}>
+          {(close) => menu.items.map((item) => link(item, close))}
+        </HeaderMenu>
       })}
     </nav>
     {rates && rates.length > 0 && <RatesConverter rates={rates} />}
     <button type="button" className="secondary app-header-hints" onClick={() => setHintsOpen(true)} aria-haspopup="dialog" title="Подсказки для сотрудников"><BookIcon />Справочник</button>
     {hintsOpen && <HintsPanel canEdit={isAdmin(user)} onClose={() => setHintsOpen(false)} />}
-    <details className="app-menu app-header-user">
-      <summary className="app-header-avatar" title={user.name || user.email} aria-label={`Профиль: ${user.name || user.email}`}>{initials(user)}</summary>
-      <div className="app-menu-pop app-menu-right" onClick={closeMenu}>
+    <HeaderMenu className="app-header-avatar" align="end" title={user.name || user.email} label={`Профиль: ${user.name || user.email}`} button={initials(user)}>
+      {(close) => <>
         <div className="app-header-who">
           {user.name && <b>{user.name}</b>}
           <span>{user.email}</span>
           <small>{roleLabels[user.role] ?? ''}</small>
         </div>
-        <button type="button" className="app-header-logout" onClick={onLogout}>Выйти</button>
-      </div>
-    </details>
+        <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); onLogout() }}>Выйти</button>
+      </>}
+    </HeaderMenu>
   </header>
+}
+
+type HeaderMenuProps = { className: string; button: ReactNode; align?: 'start' | 'end'; title?: string; label?: string; children: (close: () => void) => ReactNode }
+
+// Выпадающее меню шапки: кнопка и меню под ней. Щелчок мимо и Esc закрывают (фокус — обратно на кнопку).
+function HeaderMenu({ className, button, align, title, label, children }: HeaderMenuProps) {
+  const menu = usePopover()
+  return <>
+    <button ref={menu.anchor} type="button" className={menu.open ? `${className} open` : className} title={title} aria-label={label}
+      aria-haspopup="menu" aria-expanded={menu.open} onClick={menu.toggle}>{button}</button>
+    <Menu anchor={menu.anchor} open={menu.open} onClose={menu.close} align={align} className="app-menu-pop">{children(menu.close)}</Menu>
+  </>
 }

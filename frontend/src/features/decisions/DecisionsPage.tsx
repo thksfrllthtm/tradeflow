@@ -4,6 +4,8 @@ import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
 import { AlertIcon, InfoIcon, PlusIcon } from '@/shared/components/icons'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { Alert } from '@/shared/components/Alert/Alert'
+import { Toast } from '@/shared/components/Toast/Toast'
 import { plural } from '@/shared/lib/plural'
 import { isAdmin, User } from '@/shared/types/user'
 import { formatRuDate } from '@/shared/lib/dates'
@@ -74,12 +76,6 @@ export function DecisionsPage({ user, onLogout }: { user: User; onLogout: () => 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, filter, refreshKey])
 
-  useEffect(() => {
-    if (!notice) return
-    const timer = window.setTimeout(() => setNotice(''), 4000)
-    return () => window.clearTimeout(timer)
-  }, [notice])
-
   async function loadMore() {
     try {
       const page = await decisionsApi.list({ ...params(), offset: items.length, limit: pageSize })
@@ -100,8 +96,8 @@ export function DecisionsPage({ user, onLogout }: { user: User; onLogout: () => 
           <button type="button" className="secondary" onClick={() => setImportOpen(true)}>Импорт базы из Excel</button>
           <button type="button" className="with-icon" onClick={() => setManualOpen(true)}><PlusIcon />Добавить вручную</button>
         </>} />
-      {notice && <p className="dir-transfer-ok" role="status">{notice}</p>}
-      {error && <p className="dir-transfer-error" role="alert">{error}</p>}
+      {notice && <Toast tone="ok" onClose={() => setNotice('')}>{notice}</Toast>}
+      {error && <Alert>{error}</Alert>}
       <section className="dc-card" aria-label="Решения">
         <div className="dc-filterbar">
           <SearchField className="dc-search" value={query} onChange={setQuery} placeholder="Наименование или код" label="Поиск по базе решений" />

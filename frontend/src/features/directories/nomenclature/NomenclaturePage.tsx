@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useState } from 'react'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
-import { CloseIcon, ExternalIcon, InfoIcon } from '@/shared/components/icons'
-import { Button, IconButton } from '@/shared/components/Button/Button'
+import { ExternalIcon, InfoIcon } from '@/shared/components/icons'
+import { Button } from '@/shared/components/Button/Button'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -78,7 +79,7 @@ export function NomenclaturePage({ user, onLogout }: { user: User; onLogout: () 
       {antiDumpingOpen && <AntiDumpingPanel onLoaded={setAntiDumpingCount}
         onPickCode={(code) => { setQuery(formatCode(code)); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />}
       {riskIndicators.panel}
-      {error && <p className="dir-transfer-error nom-note" role="alert">{error}<IconButton size="xs" tone="ghost" className="dir-transfer-close" onClick={() => setError('')} label="Закрыть сообщение"><CloseIcon size={14} /></IconButton></p>}
+      {error && <Alert onClose={() => setError('')}>{error}</Alert>}
 
       {/* Как «База решений» и этапы сметы: карточка до низа окна, в ней поиск, таблица и «Показать ещё». */}
       <section className="nom-card" aria-label="Коды ТН ВЭД">

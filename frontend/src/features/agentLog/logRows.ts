@@ -3,13 +3,15 @@ import { LogModel, LogRow } from './agentLogApi'
 
 // Подписи строк журнала: итог модели, сравнение, доля и время — без React, чтобы проверять тестами.
 
-export type Tone = 'ok' | 'warn' | 'bad' | 'muted'
+export type Tone = 'ok' | 'info' | 'warn' | 'bad' | 'muted'
 
 // Статусы подбора и тени по-русски.
 export const statusLabels: Record<string, string> = {
   searching: 'поиск в базе', ready: 'готов к запуску', running: 'идёт', waiting: 'ждёт ответа', done: 'готово',
   error: 'сбой', cancelled: 'остановлен', skipped: 'пропущено',
 }
+// Тон точки статуса: идёт работа — info, готово — ok, остальное — нейтральная.
+export const statusTones: Record<string, string> = { searching: 'info', running: 'info', done: 'ok' }
 
 // Доля в процентах; нет знаменателя — «—».
 export function percent(part: number, whole: number) {
@@ -21,7 +23,7 @@ export function modelOutcome(model: LogModel | null): { text: string; tone: Tone
   if (!model) return { text: '—', tone: 'muted' }
   switch (model.status) {
     case 'skipped': return { text: 'пропущено', tone: 'muted' }
-    case 'running': case 'searching': case 'ready': return { text: 'идёт', tone: 'muted' }
+    case 'running': case 'searching': case 'ready': return { text: 'идёт', tone: 'info' }
     case 'waiting': return { text: 'ждёт ответа', tone: 'muted' }
     case 'error': return { text: 'сбой', tone: 'bad' }
     case 'cancelled': return { text: 'остановлен', tone: 'muted' }

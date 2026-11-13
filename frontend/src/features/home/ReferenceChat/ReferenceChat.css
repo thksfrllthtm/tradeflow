@@ -149,18 +149,13 @@
 .rc-typing span:nth-child(2) { animation-delay: .15s; }
 .rc-typing span:nth-child(3) { margin-right: 4px; animation-delay: .3s; }
 @keyframes rc-dot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
-.rc-notice { margin: 0; padding: 6px 12px; border-radius: var(--tf-radius); background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-md); }
-.rc-error { margin: 0; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-error-bg); color: var(--tf-error); font-size: var(--fs-md); font-weight: 600; }
-.rc-retry { margin-left: 12px; }
 .rc-divider { display: flex; align-items: center; gap: 8px; margin: 4px 0; color: var(--tf-muted); font-size: var(--fs-sm); }
 .rc-divider::before, .rc-divider::after { content: ''; flex: 1; border-top: 1px solid var(--tf-border); }
 
 /* Поле вопроса */
 .rc-composer { position: relative; display: grid; gap: 8px; padding: 12px 16px 8px; border-top: 1px solid var(--tf-border-inner); background: var(--tf-card); }
-/* Меню команд «/» — над полем, поверх ленты. */
-.rc-commands { position: absolute; z-index: 2; bottom: calc(100% - 6px); left: 16px; right: 16px; display: grid; gap: 2px; max-width: 520px; margin: 0; padding: 6px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); list-style: none; }
-.rc-commands li { display: grid; grid-template-columns: 150px 1fr; gap: 0 12px; padding: 8px 12px; border-radius: var(--tf-radius); cursor: pointer; }
-.rc-commands li[aria-selected="true"] { background: var(--tf-green-soft); }
+/* Меню команд «/» (Popover у поля): команда слева, название и пояснение справа. */
+.rc-commands .menu-item { display: grid; grid-template-columns: 150px 1fr; gap: 0 12px; padding-block: 8px; }
 .rc-commands code { grid-row: span 2; align-self: center; color: var(--tf-green); font-size: var(--fs-md); font-weight: 600; }
 .rc-commands code i { color: var(--tf-muted); font-style: normal; font-weight: 400; }
 .rc-commands b { color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; }

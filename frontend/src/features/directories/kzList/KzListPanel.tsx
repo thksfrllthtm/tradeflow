@@ -1,5 +1,6 @@
 import { ChangeEvent, useState } from 'react'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { FileButton } from '@/shared/components/Button/Button'
 import { formatDisplayNumber } from '@/shared/lib/formatDisplayNumber'
 import { plural } from '@/shared/lib/plural'
@@ -66,8 +67,8 @@ export function useKzListUpload({ onImported }: { onImported: (result: KzImportR
   </>
 
   const notes = <>
-    {message && <p className="dir-transfer-ok" role="status">{message}</p>}
-    {error && <p className="dir-transfer-error" role="alert">{error}</p>}
+    {message && <Alert tone="ok">{message}</Alert>}
+    {error && <Alert>{error}</Alert>}
     {rowErrors.length > 0 && <ul className="dir-transfer-errors">{rowErrors.map((item) => <li key={`${item.row}-${item.message}`}><b>Строка {item.row}</b> {item.message}</li>)}</ul>}
   </>
 

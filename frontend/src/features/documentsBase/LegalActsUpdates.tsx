@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { CloseIcon, ExternalIcon } from '@/shared/components/icons'
+import { ExternalIcon } from '@/shared/components/icons'
+import { Alert } from '@/shared/components/Alert/Alert'
+import { Toast } from '@/shared/components/Toast/Toast'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { Button } from '@/shared/components/Button/Button'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -19,6 +21,8 @@ export function LegalActsUpdates() {
   const [suggestions, setSuggestions] = useState<SuggestionGroup[] | null>(null)
   const [openRevision, setOpenRevision] = useState(0)
   const [error, setError] = useState('')
+  // Ошибки действий («Проверить сейчас», «Учтено», «Применить» / «Отклонить») — тостом; ошибка загрузки — в странице.
+  const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(() => {
@@ -38,19 +42,20 @@ export function LegalActsUpdates() {
   }, [running, load])
 
   async function startCheck() {
-    setBusy(true); setError('')
-    try { await legalActsApi.check(); load() } catch (reason) { setError(errorMessage(reason)) } finally { setBusy(false) }
+    setBusy(true); setError(''); setActionError('')
+    try { await legalActsApi.check(); load() } catch (reason) { setActionError(errorMessage(reason)) } finally { setBusy(false) }
   }
 
   return <div className="dbase-updates">
-    {error && <p className="banner error" role="alert">{error}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError('')}><CloseIcon size={14} /></button></p>}
+    {error && <Alert onClose={() => setError('')}>{error}</Alert>}
+    {actionError && <Toast onClose={() => setActionError('')}>{actionError}</Toast>}
     <section className="dbase-block">
       <div className="dbase-check-head">
         <h3>Проверка актов</h3>
         <Button loading={busy || running} loadingText="Проверяем…" onClick={() => void startCheck()}>Проверить сейчас</Button>
       </div>
       {!checks ? <p className="dbase-muted">Загрузка…</p> : !last ? <p className="dbase-muted">Проверок ещё не было. По расписанию её запускает внешний вызов (LEGAL_ACTS_CHECK_TOKEN), раз в неделю.</p>
-        : <CheckSummary check={last} amendments={amendments} onResolved={load} onError={setError} />}
+        : <CheckSummary check={last} amendments={amendments} onResolved={load} onError={setActionError} />}
     </section>
 
     <section className="dbase-block">
@@ -73,7 +78,7 @@ export function LegalActsUpdates() {
       {!suggestions ? <p className="dbase-muted">Загрузка…</p> : suggestions.length === 0 ? <p className="dbase-muted">Неподтверждённых кодов нет.</p>
         : <table className="sheet dir-table dbase-table">
           <thead><tr><th className="c-code">Код в акте</th><th>Новый код</th><th>Откуда предложение</th><th className="c-measures">Строк</th><th>Акты</th></tr></thead>
-          <tbody>{suggestions.map((group) => <SuggestionRow key={group.codePrefix + group.suggestionSource} group={group} onDone={load} onError={setError} />)}</tbody>
+          <tbody>{suggestions.map((group) => <SuggestionRow key={group.codePrefix + group.suggestionSource} group={group} onDone={load} onError={setActionError} />)}</tbody>
         </table>}
     </section>
     {openRevision > 0 && <RevisionPanel id={openRevision} onClose={() => setOpenRevision(0)} onDecided={() => { setOpenRevision(0); load() }} />}
@@ -93,7 +98,7 @@ function CheckSummary({ check, amendments, onResolved, onError }: { check: Legal
       <p>Проверено актов {check.checked} · изменились {check.changed} · не скачались {check.failed}</p>
     </div>
     {/* Решение и кнопка «Учтено» — строкой списка: кнопка всегда справа, не внутри текста. */}
-    {amendments.length > 0 && <div className="dbase-alert">
+    {amendments.length > 0 && <Alert tone="warn" className="dbase-alert">
       <b>Изменяющие решения новее сводной редакции ({amendments.length}).</b> Сводный текст на adilet ещё не обновлён — проверьте вручную, вошло ли изменение.
       <ul className="dbase-alert-list">{amendments.map((item) => <li key={item.amendingCode + item.actId}>
         <span className="dbase-alert-main">
@@ -102,15 +107,15 @@ function CheckSummary({ check, amendments, onResolved, onError }: { check: Legal
         </span>
         <button type="button" className="secondary sm" aria-label={`Учтено: ${item.amendingTitle}`} onClick={() => void resolve(item)}>Учтено</button>
       </li>)}</ul>
-    </div>}
-    {(report.expiring?.length ?? 0) > 0 && <div className="dbase-alert">
+    </Alert>}
+    {(report.expiring?.length ?? 0) > 0 && <Alert tone="warn" className="dbase-alert">
       <b>Временные меры с расчётным сроком ({report.expiring!.length}).</b> Приказ о продлении — новый акт: найдите его и добавьте в реестр.
       <ul>{report.expiring!.map((item) => <li key={item.code}>{item.registryId} ({item.code}): {item.error}</li>)}</ul>
-    </div>}
-    {(report.apiProblems?.length ?? 0) > 0 && <div className="dbase-alert">
+    </Alert>}
+    {(report.apiProblems?.length ?? 0) > 0 && <Alert tone="warn" className="dbase-alert">
       <b>API adilet не ответил или сменил формат ({report.apiProblems!.length}).</b> Тексты взяты с zakon.uchet.kz.
       <ul>{report.apiProblems!.slice(0, 10).map((item) => <li key={item.code}>{item.registryId} ({item.code}): {item.error}</li>)}</ul>
-    </div>}
+    </Alert>}
     {(report.failed?.length ?? 0) > 0 && <details className="dbase-help"><summary>Не скачались ({report.failed!.length})</summary>
       <ul>{report.failed!.map((item, index) => <li key={index}>{item.registryId} ({item.code}): {item.error}</li>)}</ul>
     </details>}
@@ -143,6 +148,8 @@ function SuggestionRow({ group, onDone, onError }: { group: SuggestionGroup; onD
 function RevisionPanel({ id, onClose, onDecided }: { id: number; onClose: () => void; onDecided: () => void }) {
   const [revision, setRevision] = useState<RevisionDetail | null>(null)
   const [error, setError] = useState('')
+  // Ошибка одобрения / отклонения — тостом; ошибка загрузки редакции — в панели.
+  const [decideError, setDecideError] = useState('')
   // Какое решение отправляется: на его кнопке спиннер, обе недоступны.
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
   useEffect(() => {
@@ -151,8 +158,8 @@ function RevisionPanel({ id, onClose, onDecided }: { id: number; onClose: () => 
     return () => { active = false }
   }, [id])
   async function decide(approve: boolean) {
-    setBusy(approve ? 'approve' : 'reject'); setError('')
-    try { await (approve ? legalActsApi.approve(id) : legalActsApi.reject(id)); onDecided() } catch (reason) { setError(errorMessage(reason)) } finally { setBusy(null) }
+    setBusy(approve ? 'approve' : 'reject'); setDecideError('')
+    try { await (approve ? legalActsApi.approve(id) : legalActsApi.reject(id)); onDecided() } catch (reason) { setDecideError(errorMessage(reason)) } finally { setBusy(null) }
   }
   const diff = revision?.diff
   const counts = diff?.counts
@@ -162,10 +169,11 @@ function RevisionPanel({ id, onClose, onDecided }: { id: number; onClose: () => 
     <Button disabled={busy !== null} loading={busy === 'approve'} onClick={() => void decide(true)}>Одобрить — сделать действующей</Button>
   </> : undefined
   return <Drawer className="dbase-entry" title={`Редакция №${id}`} subtitle={revision ? `от ${day(revision.revisionDate)}` : ''} onClose={onClose} footer={footer}>
-    {error && <p className="banner error" role="alert">{error}</p>}
+    {error && <Alert>{error}</Alert>}
+    {decideError && <Toast onClose={() => setDecideError('')}>{decideError}</Toast>}
     {!revision && !error && <p className="dbase-empty">Загрузка…</p>}
     {revision && <>
-      {revision.attention && <p className="dbase-alert"><b>Проверьте внимательно:</b> {revision.attention}</p>}
+      {revision.attention && <Alert tone="warn" className="dbase-alert"><b>Проверьте внимательно:</b> {revision.attention}</Alert>}
       <p className="dbase-product"><a href={revision.sourceUrl} target="_blank" rel="noreferrer">Текст редакции<ExternalIcon size={14} /></a>
         <small>{revision.source === 'zakon' ? `с zakon.uchet.kz (API adilet: ${revision.apiProblem})` : 'API adilet'}{counts && ` · строк было ${counts.OldRows}, стало ${counts.NewRows}`}</small></p>
       {counts && <p className="dbase-muted">Строк перечня: добавлено {counts.Added}, удалено {counts.Removed}, изменено {counts.Changed}. Абзацев текста: новых {counts.AddedLines}, исчезло {counts.RemovedLines}.</p>}

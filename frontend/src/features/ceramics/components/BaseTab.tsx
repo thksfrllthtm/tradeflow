@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react'
-import { CloseIcon, PlusIcon } from '@/shared/components/icons'
+import { PlusIcon } from '@/shared/components/icons'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { Button } from '@/shared/components/Button/Button'
+import { Alert } from '@/shared/components/Alert/Alert'
+import { Toast } from '@/shared/components/Toast/Toast'
+import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { isAdmin, User } from '@/shared/types/user'
 import { ceramicsApi } from '../ceramicsApi'
 import { CeramicsProduct, CeramicsType } from '../types'
@@ -27,7 +30,10 @@ export function BaseTab({ user, types, onBaseChanged }: Props) {
   const [type, setType] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  // Ошибка удаления — тостом; ошибка загрузки списка (error) — над таблицей.
+  const [actionError, setActionError] = useState('')
   const [notice, setNotice] = useState('')
+  const confirm = useConfirm()
   const [panel, setPanel] = useState<Panel>('')
   const [reloadKey, setReloadKey] = useState(0)
   const debouncedQuery = useDebouncedValue(query.trim(), 300)
@@ -65,13 +71,13 @@ export function BaseTab({ user, types, onBaseChanged }: Props) {
   }
 
   async function remove(product: CeramicsProduct) {
-    if (!window.confirm(`Удалить марку ${product.mark} из базы?`)) return
-    setError(''); setNotice('')
+    if (!(await confirm({ title: `Удалить марку ${product.mark} из базы?`, action: 'Удалить', danger: true }))) return
+    setError(''); setActionError(''); setNotice('')
     try {
       await ceramicsApi.deleteProduct(product.id)
       changed(`Марка ${product.mark} удалена`)
     } catch (reason) {
-      setError(errorMessage(reason))
+      setActionError(errorMessage(reason))
     }
   }
 
@@ -79,13 +85,14 @@ export function BaseTab({ user, types, onBaseChanged }: Props) {
 
   // Как таблица этапа «Результат» сметы: карточка, в ней строка фильтров и кнопок, лист в одну строку на марку.
   return <div className="cer-base">
-    {error && <p className="banner error" role="alert">{error}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError('')}><CloseIcon size={14} /></button></p>}
-    {notice && <p className="banner ok" role="status">{notice}<button type="button" aria-label="Закрыть сообщение" onClick={() => setNotice('')}><CloseIcon size={14} /></button></p>}
+    {actionError && <Toast onClose={() => setActionError('')}>{actionError}</Toast>}
+    {notice && <Toast tone="ok" onClose={() => setNotice('')}>{notice}</Toast>}
 
     {panel === 'add' && <ProductForm onCancel={() => setPanel('')} onSaved={(product) => changed(`Марка ${product.mark} добавлена`)} />}
     {typeof panel === 'object' && <ProductForm key={panel.edit.id} product={panel.edit} onCancel={() => setPanel('')} onSaved={(product) => changed(`Марка ${product.mark} сохранена`)} />}
     {panel === 'import' && <BaseImport onCancel={() => setPanel('')} onImported={(message) => changed(message)} />}
 
+    {error && <Alert onClose={() => setError('')}>{error}</Alert>}
     <section className="cer-sheet-card" aria-label="База марок">
       <div className="cer-filterbar">
         <SearchField className="cer-search" value={query} onChange={setQuery} placeholder="Марка или наименование" label="Поиск по базе" />

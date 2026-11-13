@@ -1,6 +1,7 @@
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
 import { useEffect, useRef, useState } from 'react'
 import { Modal } from '@/shared/components/Modal/Modal'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { createPortal } from 'react-dom'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
@@ -95,7 +96,7 @@ export function SirCompareModal({ result, items, sir, preview, onClose }: Props)
       <span className="sc-status" role="status">{loading ? 'Считаем…' : ''}</span>
     </div>
 
-    {error && <p className="sc-error" role="alert">{error}</p>}
+    {error && <Alert>{error}</Alert>}
     {!ready ? <p className="sc-wait">{error ? '' : 'Считаем оба варианта…'}</p> : <div className={loading ? 'sc-body sc-stale' : 'sc-body'}>
       <table className="sheet sc-totals">
         <colgroup><col className="sc-col-label" /><col /><col /><col /></colgroup>

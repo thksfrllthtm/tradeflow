@@ -37,7 +37,7 @@
 .xp-host table.jss_worksheet > thead > tr > td.selected { background-color: var(--tf-green-soft); }
 .xp-host .jss_corner { background: var(--tf-green); border-color: var(--tf-card); }
 .xp-host .jss_contextmenu { font-size: var(--fs-md); }
-.xp-error { margin: 12px; padding: 8px 10px; border-radius: var(--tf-radius); background: var(--tf-error-bg); color: var(--tf-error); font-size: var(--fs-md); font-weight: 600; }
+.alert.xp-error { margin: 12px; }
 
 /* Заголовок колонки файла — кнопка списка «что в колонке» (стрелка справа); назначенная — зелёная с линией снизу. */
 .xp-host table.jss_worksheet > thead > tr > td.xp-pick { padding-right: 26px !important; background-image: var(--tf-chevron); background-repeat: no-repeat; background-position: right 8px center; color: var(--tf-muted); font-weight: 500; cursor: pointer; }

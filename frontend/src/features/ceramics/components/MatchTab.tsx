@@ -1,6 +1,7 @@
 import { ChangeEvent, useMemo, useRef, useState } from 'react'
-import { ArrowRightIcon, CloseIcon } from '@/shared/components/icons'
+import { ArrowRightIcon } from '@/shared/components/icons'
 import { FileButton } from '@/shared/components/Button/Button'
+import { Toast } from '@/shared/components/Toast/Toast'
 import { goodsApi } from '@/shared/api/goodsApi'
 import { DropZone } from '@/shared/components/DropZone/DropZone'
 import { saveBlob } from '@/shared/api/download'
@@ -175,7 +176,7 @@ export function MatchTab({ types, ai }: Props) {
   const fileInput = <input type="file" accept=".xlsx" disabled={loading || running} onChange={pickFile} />
 
   return <div className="cer-match">
-    {error && <p className="banner error" role="alert">{error}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError('')}><CloseIcon size={14} /></button></p>}
+    {error && <Toast onClose={() => setError('')}>{error}</Toast>}
     {ai && !ai.configured && <p className="cer-note warn">ИИ не настроен на сервере: неизвестные марки определяются только по совпадениям с базой.</p>}
 
     {!parsed

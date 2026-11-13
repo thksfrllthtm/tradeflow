@@ -13,40 +13,12 @@
   flex-direction: column;
 }
 
-
-/* ── Всплывающее сообщение: ошибка (по умолчанию) или успех (.ok). Поверх шапки, окон и панелей. ── */
-.banner {
-  position: fixed;
-  z-index: var(--z-toast);
-  right: 16px;
-  top: 64px;
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
-  max-width: 420px;
-  margin: 0;
-  padding: 8px 12px;
-  border: 1px solid var(--tf-error-border);
-  border-radius: var(--tf-radius);
-  background: var(--tf-error-bg);
-  color: var(--tf-error);
-  box-shadow: var(--tf-shadow-pop);
-  font-size: var(--fs-md);
-}
-.banner button {
-  display: inline-grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 24px;
-  height: 24px;
-  margin-left: auto;
-  padding: 0;
-  border: 0;
-  border-radius: var(--tf-radius);
-  background: transparent;
-  color: inherit;
-  font-size: var(--fs-lg);
-  line-height: 1;
-}
-.banner button:hover:not(:disabled) { background: color-mix(in srgb, currentColor 12%, transparent); }
-.banner.ok { border-color: var(--tf-green-border); background: var(--tf-ok-bg); color: var(--tf-ok); }
+/* ── Тост (Toast.tsx): сверху справа под шапкой, поверх окон и панелей; несколько — столбцом. ── */
+.toast-region { position: fixed; z-index: var(--z-toast); top: 64px; right: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: min(420px, calc(100vw - 32px)); pointer-events: none; }
+@media (min-width: 1280px) { .toast-region { top: 74px; } }
+.toast { display: flex; align-items: flex-start; gap: 8px; max-width: 100%; padding: 8px 8px 8px 12px; border: 1px solid var(--tf-error-border); border-radius: var(--tf-radius); background: var(--tf-error-bg); color: var(--tf-error); box-shadow: var(--tf-shadow-pop); font-size: var(--fs-md); line-height: 1.45; pointer-events: auto; }
+.toast.ok { border-color: var(--tf-ok-border); background: var(--tf-ok-bg); color: var(--tf-ok); }
+.toast.info { border-color: var(--tf-info-border); background: var(--tf-info-bg); color: var(--tf-info); }
+.toast-body { flex: 1 1 auto; min-width: 0; padding-block: 2px; }
+.toast .toast-action { flex: none; height: 24px; color: inherit; font-weight: 600; text-decoration: underline; }
+.toast > .icon-button { flex: none; color: inherit; }

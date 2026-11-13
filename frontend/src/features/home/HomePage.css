@@ -100,9 +100,6 @@ a.home-row:hover { background: var(--tf-chip); }
 .home-row.skeleton { min-height: 52px; background: linear-gradient(90deg, var(--tf-card) 0%, var(--tf-chip) 50%, var(--tf-card) 100%) 0 0 / 200% 100%; animation: home-shimmer 1.2s ease-in-out infinite; }
 @keyframes home-shimmer { to { background-position: -200% 0; } }
 .home-state { display: grid; justify-items: start; gap: 8px; padding: 16px 16px; border: 1px dashed var(--tf-border); border-radius: var(--tf-radius-card); color: var(--tf-muted); font-size: var(--fs-md); line-height: 1.45; }
-.home-state p { margin: 0; }
-.home-state.error { border: 1px solid var(--tf-error-border); background: var(--tf-error-bg); color: var(--tf-error); }
-.home-state.error b { color: var(--tf-error); }
 
 /* От 901px по ширине: главная ровно в высоту окна, без прокрутки страницы. Чат забирает
    свободное место, в колонке прокручивается только список смет. */

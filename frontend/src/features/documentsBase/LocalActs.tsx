@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { CheckIcon, ExternalIcon } from '@/shared/components/icons'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatCode } from '@/shared/tnved/codes'
@@ -70,7 +71,7 @@ export function LocalActPanel({ act, query, onClose }: { act: LegalActRow; query
 
   const matched = rows?.filter((row) => rowMatches(row, filter)) ?? []
   return <Drawer className="dbase-entry" title={act.officialName || act.title} subtitle={`${act.registryId} · ${act.adiletCode}`} onClose={onClose}>
-    {error && <p className="banner error" role="alert">{error}</p>}
+    {error && <Alert>{error}</Alert>}
     {/* Вид, редакция и ссылка на источник — одной строкой под заголовком. */}
     <p className="dbase-muted dbase-actmeta">
       {kindLabels[act.kind] ?? act.kind}{act.measureType && ` · ${measureLabels[act.measureType] ?? act.measureType}`} · {scopeLabels[act.scope] ?? act.scope}

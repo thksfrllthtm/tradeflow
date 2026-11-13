@@ -1,7 +1,10 @@
 import { ClipboardEvent, DragEvent, FormEvent, KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { Button, FileButton, IconButton } from '@/shared/components/Button/Button'
+import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { ArrowUpIcon, CloseIcon, ImageIcon, PaperclipIcon, PlusIcon, SearchIcon, StopIcon } from '@/shared/components/icons'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
+import { Popover } from '@/shared/components/Popover/Popover'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { clipboardImages, clipboardText } from '@/shared/lib/clipboardImages'
 import { resizePhoto } from '@/shared/lib/resizePhoto'
@@ -42,8 +45,11 @@ export function ReferenceChat() {
   const [shareOpen, setShareOpen] = useState(false)
   const [lightbox, setLightbox] = useState<{ photos: string[]; index: number } | null>(null)
   const [menuIndex, setMenuIndex] = useState(0)
-  const menu = menuCommands(text)
+  // Щелчок мимо прячет меню команд, пока поле снова не получит фокус или новый текст.
+  const [menuClosed, setMenuClosed] = useState(false)
+  const menu = menuClosed ? [] : menuCommands(text)
   const menuActive = menu[Math.min(menuIndex, menu.length - 1)]
+  const confirm = useConfirm()
   const lastId = useRef(0)
   const threadRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -304,7 +310,7 @@ export function ReferenceChat() {
     // Вопрос коллеги не удаляется, а убирается из своей истории (доступ закрывается себе).
     const item = history.find((entry) => entry.id === id)
     const shared = item?.shared ? authorName(item.sharedBy) : ""
-    if (!window.confirm(shared ? `Убрать вопрос от ${shared} из вашей истории?` : 'Удалить этот вопрос из истории?')) return
+    if (!(await confirm({ title: shared ? `Убрать вопрос от ${shared} из вашей истории?` : 'Удалить этот вопрос из истории?', action: shared ? 'Убрать' : 'Удалить', danger: true }))) return
     try {
       await (shared ? agentApi.unshare(id, 'me') : agentApi.removeQuestion(id))
       if (session?.id === id) setSession(null)
@@ -370,24 +376,26 @@ export function ReferenceChat() {
 
         <form className="rc-composer" onSubmit={(event) => void send(event)}>
           {/* Ошибка — в поле ввода, а не в ленте: фото увеличивает поле, и конец ленты уходит из вида. */}
-          {error && <p className="rc-error" role="alert">{error}</p>}
+          {error && <Alert>{error}</Alert>}
           {photos.length > 0 && <div className="rc-attachments">{photos.map((photo, index) => <span key={index} className="rc-attachment">
             <img src={photo} alt="" />
             <IconButton size="xs" tone="photo" onClick={() => setPhotos((current) => current.filter((_, at) => at !== index))} label="Убрать фото"><CloseIcon size={14} /></IconButton>
           </span>)}</div>}
-          {menuActive && <ul id="rc-commands" className="rc-commands" role="listbox" aria-label="Команды">{menu.map((command) =>
-            <li key={command.name} id={`rc-command-${command.name}`} role="option" aria-selected={command === menuActive}
-              onMouseDown={(event) => { event.preventDefault(); pick(command) }} onMouseEnter={() => setMenuIndex(menu.indexOf(command))}>
-              <code>/{command.name}{command.arg && <i> {command.arg}</i>}</code>
-              <b>{command.label}</b>
-              <small>{command.hint}</small>
-            </li>)}</ul>}
+          <Popover anchor={inputRef} open={Boolean(menuActive)} onClose={() => setMenuClosed(true)} width="anchor" role="listbox" label="Команды" id="rc-commands" className="rc-commands" returnFocus={false}>
+            {menu.map((command) =>
+              <div key={command.name} id={`rc-command-${command.name}`} className="menu-item" role="option" aria-selected={command === menuActive}
+                onMouseDown={(event) => { event.preventDefault(); pick(command) }} onMouseEnter={() => setMenuIndex(menu.indexOf(command))}>
+                <code>/{command.name}{command.arg && <i> {command.arg}</i>}</code>
+                <b>{command.label}</b>
+                <small>{command.hint}</small>
+              </div>)}
+          </Popover>
           <div className="rc-input-row">
             <FileButton variant="icon" className="ghost rc-attach" title="Добавить фото (JPG, PNG)" label="Добавить фото" accept="image/jpeg,image/png" multiple
               onChange={(event) => { if (event.target.files) void addFiles(event.target.files); event.target.value = '' }} disabled={busy || photos.length >= maxPhotos}>
               <PaperclipIcon />
             </FileButton>
-            <textarea ref={inputRef} value={text} onChange={(event) => { setText(event.target.value); setMenuIndex(0) }} onKeyDown={onKeyDown} onPaste={onPaste} rows={1} maxLength={2000}
+            <textarea ref={inputRef} value={text} onChange={(event) => { setText(event.target.value); setMenuIndex(0); setMenuClosed(false) }} onFocus={() => setMenuClosed(false)} onKeyDown={onKeyDown} onPaste={onPaste} rows={1} maxLength={2000}
               placeholder={placeholder} aria-label="Вопрос о товаре" aria-autocomplete="list" aria-expanded={Boolean(menuActive)}
               aria-controls={menuActive ? 'rc-commands' : undefined} aria-activedescendant={menuActive ? `rc-command-${menuActive.name}` : undefined} disabled={!configured || (working && photos.length === 0)} />
             {/* Пока агент ищет, кнопка отправки — «стоп» (если не прикреплено новое фото).

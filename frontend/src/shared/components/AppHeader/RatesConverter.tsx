@@ -1,4 +1,5 @@
 import { KeyboardEvent, useEffect, useRef, useState } from 'react'
+import { Popover, usePopover } from '../Popover/Popover'
 import { ChevronDownIcon, SwapIcon } from '../icons'
 import { mainRates, TodayRate } from '@/shared/api/todayRates'
 import { formatRuDate } from '@/shared/lib/dates'
@@ -26,7 +27,7 @@ const FREQUENT = ['KZT', 'USD', 'EUR', 'CNY', 'RUB']
 // Выбор валюты: плашка с кодом и названием; список — с поиском по коду и названию, частые валюты сверху,
 // у каждой — курс в тенге. ↑ ↓ — выбор, Enter — применить, Esc — закрыть список.
 function CurrencySelect({ value, codes, rates, label, onChange }: { value: string; codes: string[]; rates: TodayRate[]; label: string; onChange: (code: string) => void }) {
-  const [open, setOpen] = useState(false)
+  const { anchor, open, setOpen } = usePopover()
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const listRef = useRef<HTMLUListElement>(null)
@@ -37,21 +38,21 @@ function CurrencySelect({ value, codes, rates, label, onChange }: { value: strin
   useEffect(() => setActive(0), [query])
   useEffect(() => { listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }) }, [active, open])
 
-  function pick(code: string) { onChange(code); setOpen(false); setQuery('') }
+  function close() { setOpen(false); setQuery('') }
+  function pick(code: string) { onChange(code); close(); anchor.current?.focus() }
   function onKey(event: KeyboardEvent) {
     if (event.key === 'ArrowDown') { event.preventDefault(); setActive((index) => Math.min(index + 1, found.length - 1)) }
     if (event.key === 'ArrowUp') { event.preventDefault(); setActive((index) => Math.max(index - 1, 0)) }
     if (event.key === 'Enter') { event.preventDefault(); if (found[active]) pick(found[active]) }
-    // Esc закрывает только список, окно конвертера остаётся.
-    if (event.key === 'Escape') { event.stopPropagation(); setOpen(false); setQuery('') }
   }
 
   return <div className="cur-select">
-    <button type="button" className={open ? 'cur-select-button open' : 'cur-select-button'} onClick={() => setOpen(!open)} aria-haspopup="listbox" aria-expanded={open} aria-label={`${label}: ${value} — ${nameOf(value)}`}>
+    <button ref={anchor} type="button" className={open ? 'cur-select-button open' : 'cur-select-button'} onClick={() => open ? close() : setOpen(true)} aria-haspopup="listbox" aria-expanded={open} aria-label={`${label}: ${value} — ${nameOf(value)}`}>
       <b className="tag">{value}</b><span>{nameOf(value)}</span>
       <ChevronDownIcon size={14} />
     </button>
-    {open && <div className="cur-list" onKeyDown={onKey}>
+    {/* Esc закрывает только список (верхний в стеке), окно конвертера остаётся. */}
+    <Popover anchor={anchor} open={open} onClose={close} width="anchor" className="cur-list"><div onKeyDown={onKey}>
       <input className="cur-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Код или название: юань, CNY" aria-label="Поиск валюты" autoFocus />
       <ul role="listbox" aria-label={label} ref={listRef}>
         {found.length === 0 && <li className="cur-empty">Нет такой валюты</li>}
@@ -61,7 +62,7 @@ function CurrencySelect({ value, codes, rates, label, onChange }: { value: strin
           <b className="tag">{code}</b><span>{nameOf(code)}</span><small>{rateOf(code)}</small>
         </li>)}
       </ul>
-    </div>}
+    </div></Popover>
   </div>
 }
 
@@ -73,31 +74,17 @@ export function RatesConverter({ rates }: { rates: TodayRate[] }) {
   const [amount, setAmount] = useState('1')
   const [from, setFrom] = useState('USD')
   const [to, setTo] = useState('KZT')
-  const ref = useRef<HTMLDetailsElement>(null)
   // Содержимое окна создаётся при каждом открытии: списки валют закрыты, курсор — в сумме.
-  const [open, setOpen] = useState(false)
+  const converter = usePopover()
   const result = convert(amount, from, to, rates)
   const unit = convert('1', from, to, rates)
 
-  // Закрывается щелчком вне окна и клавишей Esc. Путь события, а не target: выбранная строка списка
-  // к этому моменту уже убрана со страницы, и клик по ней иначе считался бы щелчком снаружи.
-  useEffect(() => {
-    const close = (event: Event) => {
-      const box = ref.current
-      if (!box?.open) return
-      if (event instanceof globalThis.KeyboardEvent ? event.key === 'Escape' : !event.composedPath().includes(box)) box.open = false
-    }
-    document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', close)
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close) }
-  }, [])
-
-  return <details className="app-header-rates" ref={ref} onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary title={`Курс Национального банка РК на ${formatRuDate(rates[0].date)} — нажмите, чтобы пересчитать сумму`} aria-label="Курс НБРК и конвертер валют">
+  return <>
+    <button ref={converter.anchor} type="button" className={converter.open ? 'app-header-rates open' : 'app-header-rates'} onClick={converter.toggle} aria-haspopup="dialog" aria-expanded={converter.open} title={`Курс Национального банка РК на ${formatRuDate(rates[0].date)} — нажмите, чтобы пересчитать сумму`} aria-label="Курс НБРК и конвертер валют">
       <span className="app-header-rate">{shown.map((rate, index) => <span key={rate.currency}>{index > 0 && ' · '}{rate.currency} <b>{formatRuNumber(rate.rate)}</b></span>)}</span>
       <span className="app-header-rate-date">НБРК, {formatRuDate(rates[0].date)}</span>
-    </summary>
-    {open && <div className="app-header-converter" role="group" aria-label="Конвертер валют">
+    </button>
+    <Popover anchor={converter.anchor} open={converter.open} onClose={converter.close} align="end" width={380} role="dialog" label="Конвертер валют" className="app-header-converter">
       <strong>Конвертер валют</strong>
       <input className="app-header-converter-amount" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} aria-label="Сумма" autoFocus />
       <div className="app-header-converter-row">
@@ -107,6 +94,6 @@ export function RatesConverter({ rates }: { rates: TodayRate[] }) {
       </div>
       <output className="app-header-converter-result">{result === null ? '—' : `${amountText(result)} ${to}`}</output>
       <small>{unit !== null && from !== to && `1 ${from} = ${amountText(unit)} ${to} · `}по курсу НБРК на <time dateTime={rates[0].date.slice(0, 10)}>{formatRuDate(rates[0].date)}</time></small>
-    </div>}
-  </details>
+    </Popover>
+  </>
 }

@@ -2,6 +2,7 @@ import { ChangeEvent, useState } from 'react'
 import { CloseIcon } from '@/shared/components/icons'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { Button, FileButton } from '@/shared/components/Button/Button'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { DirectoryImportResult, uploadDirectory } from '../common/directoryTransfer'
 import { downloadFile } from '@/shared/api/download'
 import './DirectoryTransfer.css'
@@ -76,8 +77,8 @@ export function useDirectoryTransfer({ apiPath, title, hint, onImported }: Props
           {busy === 'import' ? 'Загружаем…' : 'Выбрать .xlsx'}
         </FileButton>
       </div>
-      {message && <p className="dir-transfer-ok" role="status">{message}</p>}
-      {error && <p className="dir-transfer-error" role="alert">{error}</p>}
+      {message && <Alert tone="ok">{message}</Alert>}
+      {error && <Alert>{error}</Alert>}
       {rowErrors.length > 0 && <ul className="dir-transfer-errors">
         {rowErrors.map((item) => <li key={`${item.row}-${item.message}`}><b>Строка {item.row}</b> {item.message}</li>)}
       </ul>}

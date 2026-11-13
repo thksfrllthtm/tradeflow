@@ -16,9 +16,6 @@
 }
 /* Фокус полей — общий (base.css). */
 .rv-step :is(button, summary):focus-visible { outline: 2px solid var(--tf-green); outline-offset: 2px; }
-/* «⋯» — <summary> с видом .icon-button: без маркера списка, скругление как у кнопок. */
-.rv-more > summary { list-style: none; border-radius: var(--tf-radius); cursor: pointer; }
-.rv-more > summary::-webkit-details-marker { display: none; }
 
 /* ── Строка заголовка: название и этапы ── */
 .rv-step .rv-titlebar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; margin: 0; padding: 0; }
@@ -26,7 +23,7 @@
 .rv-titlebar .est-steps { margin-left: auto; }
 .rv-titlebar .estimate-bar-meta h1 { color: var(--tf-text); font-size: var(--fs-xl); font-weight: 600; letter-spacing: 0; }
 .rv-titlebar .estimate-bar-sub { color: var(--tf-muted); font-size: var(--fs-sm); }
-.rv-titlebar .estimate-bar-editor > summary { color: var(--tf-green); font-size: var(--fs-sm); text-decoration: underline; text-underline-offset: 2px; }
+.rv-titlebar .estimate-bar-editor.button-link { color: var(--tf-green); font-size: var(--fs-sm); text-decoration: underline; text-underline-offset: 2px; }
 /* ── Панель расчёта: слева параметры, справа статус сохранения, «Сохранить», «Рассчитать →» ── */
 /* Кнопки всегда справа; не хватает места — переносятся параметры внутри своей части. */
 .rv-toolbar { display: flex; align-items: center; gap: 6px 12px; padding: 6px 12px 6px 6px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
@@ -53,10 +50,9 @@
 .rv-params-edit { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 0 8px; }
 .rv-params-edit svg { transition: transform .15s; }
 .rv-params-edit.open svg { transform: rotate(180deg); }
-/* z-index выше панели «Подбор кода» (55): список раскрывается над ней. Строка — название слева, значение
-   справа рядом с ним (поля по ширине содержимого); при наведении подсвечивается вся строка. Рамка поля —
-   только при вводе. */
-.rv-params-form { position: absolute; top: calc(100% + 6px); left: 0; z-index: var(--z-dropdown); display: grid; gap: 2px; width: 360px; max-width: calc(100vw - 32px); padding: 6px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); }
+/* Список параметров (поповер): строка — название слева, значение справа рядом с ним (поля по ширине
+   содержимого); при наведении подсвечивается вся строка. Рамка поля — только при вводе. */
+.rv-params-form { gap: 2px; }
 .rv-param { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; min-height: 38px; padding: 2px 4px 2px 4px; border-radius: var(--tf-radius); }
 /* Отступ слева 5px: подписи списка (1 рамка + 6 списка + 5) стоят ровно под подписями сводки (8 + 4). */
 .rv-param:hover, .rv-param:focus-within { background: var(--tf-chip); }
@@ -74,18 +70,14 @@
 .rv-param input[type="date"] { width: 132px; }
 .rv-combo { position: relative; }
 .rv-param .rv-combo input { width: 160px; }
-/* Список стран под полем «Страна»: название слева, код справа, выбранная — зелёным. */
-.rv-combo-list { position: absolute; top: calc(100% + 4px); right: 0; z-index: 2; width: 240px; max-height: 260px; overflow-y: auto; padding: 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); }
-.rv-combo-list [role="option"] { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; padding: 0 12px; border-radius: var(--tf-radius); color: var(--tf-text); font-size: var(--fs-md); cursor: pointer; }
-.rv-combo-list [role="option"].active { background: var(--tf-chip); }
-.rv-combo-list [role="option"][aria-selected="true"] { color: var(--tf-green); font-weight: 600; }
-.rv-combo-list small { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: .03em; }
+/* Список стран под полем «Страна» (поповер): название слева, код справа. */
+.rv-countries .menu-item { justify-content: space-between; }
 .rv-param .rv-unit-field.narrow input { width: 64px; }
 .rv-unit-field { position: relative; display: flex; align-items: center; }
 .rv-unit-field i { position: absolute; right: 8px; color: var(--tf-muted); font-size: var(--fs-sm); font-style: normal; pointer-events: none; }
 /* «Сегодня», «НБРК» — тихие ссылки рядом с полем. */
 .rv-param-link { flex: none; }
-.rv-step .rv-param-link.active { color: var(--tf-muted); font-weight: 500; }
+.rv-params-form .rv-param-link.active { color: var(--tf-muted); font-weight: 500; }
 
 /* ── Карточка листа ── */
 /* overflow: clip, а не hidden (общий стиль .rv-card) — иначе шапка листа прилипала бы к карточке, а не к окну. */
@@ -106,15 +98,7 @@
 .rv-check-source { max-width: 340px; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
 .rv-check-source.past { padding: 2px 8px; border-radius: var(--tf-radius); background: var(--tf-info-bg); color: var(--tf-info); font-weight: 500; }
 
-/* Меню «⋯»: строка, колонки, вид, очистить смету. */
-.rv-more { position: relative; }
-.rv-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: var(--z-dropdown); display: grid; gap: 2px; width: 240px; padding: 6px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); }
-.rv-menu hr { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--tf-border-inner); }
-.rv-menu-label { margin: 4px 12px 2px; color: var(--tf-muted); font-size: var(--fs-sm); }
-.rv-step .rv-menu .rv-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; height: auto; margin: 0; padding: 8px 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; text-align: left; cursor: pointer; }
-.rv-step .rv-menu .rv-menu-item:hover:not(:disabled) { background: var(--tf-chip); }
-.rv-step .rv-menu .rv-menu-item.danger { color: var(--tf-error); }
-.rv-step .rv-menu .rv-menu-item:disabled { opacity: .5; }
+/* Меню «⋯»: переключатель плотности. */
 .rv-menu .dir-seg { display: grid; grid-template-columns: 1fr 1fr; margin: 0 4px 2px; }
 
 /* Удалённая строка: вернуть на место. */

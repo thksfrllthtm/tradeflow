@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { ChevronLeftIcon } from '@/shared/components/icons'
@@ -42,7 +43,7 @@ export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }
           <button type="button" className="secondary" onClick={() => setSettingsOpen(true)}>Справочники и настройки</button>
           {!importing && <button type="button" onClick={() => setImporting(true)}>Загрузить инвойс</button>}
         </>} />
-      {error && <p className="nct-banner error" role="alert">{error}</p>}
+      {error && <Alert>{error}</Alert>}
       {importing ? <InvoiceImport onCreated={(id) => navigate(paths.nct(id))} />
         : <section className="nct-card nct-list" aria-label="Партии">
           <div className={loading ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>

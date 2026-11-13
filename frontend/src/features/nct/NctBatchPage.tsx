@@ -1,9 +1,12 @@
 import { FocusEvent, KeyboardEvent, MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button } from '@/shared/components/Button/Button'
+import { ConfirmOptions, useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { AlertIcon, CheckIcon, ChevronLeftIcon, DownloadIcon, ExternalIcon, TrashIcon } from '@/shared/components/icons'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
+import { Toast } from '@/shared/components/Toast/Toast'
 import { downloadFile } from '@/shared/api/download'
 import { formatRuDate } from '@/shared/lib/dates'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -34,7 +37,8 @@ type RowActions = {
   running: string
   save: (row: NctRow, patch: Partial<NctFields>, confirmed?: boolean) => Promise<boolean>
   confirm: (row: NctRow) => void
-  act: (question: string, action: () => Promise<void>, key?: string) => void
+  // question — вопрос перед действием; null — без вопроса.
+  act: (question: ConfirmOptions | null, action: () => Promise<void>, key?: string) => void
 }
 
 // Партия: строки инвойса — заявки в НКТ, все поля заявки прямо в таблице (правка в ячейке сохраняется сама).
@@ -48,15 +52,18 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
   // Идущее действие: ключ — чья кнопка показывает спиннер; пока оно идёт, остальные действия недоступны.
   const [running, setRunning] = useState('')
   const busy = running !== ''
+  // Не пришла партия — сообщение над таблицей; итог и ошибка действия — тостом.
+  const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const ask = useConfirm()
   // Единицы компании из настроек — выбор в колонке «Единица»; коды — из справочника (для меню заголовка).
   const [units, setUnits] = useState<string[]>([])
   const [unitCodes, setUnitCodes] = useState<NctUnit[]>([])
   const sentAt = useRef(0)
 
-  const load = useCallback(() => nctApi.batch(batchId).then((next) => { setBatch(next); return next })
-    .catch((reason) => { setError(errorMessage(reason)); return null }), [batchId])
+  const load = useCallback(() => nctApi.batch(batchId).then((next) => { setBatch(next); setLoadError(''); return next })
+    .catch((reason) => { setLoadError(errorMessage(reason)); return null }), [batchId])
 
   useEffect(() => {
     // При открытии — попросить сервер опросить НКТ сейчас (Render мог спать, и таймер стоял).
@@ -75,13 +82,6 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
     const timer = window.setTimeout(() => void load(), fast ? fastPoll : slowPoll)
     return () => window.clearTimeout(timer)
   }, [batch, fast, slow, load])
-
-  // Итог действия всплывает внизу и гаснет сам.
-  useEffect(() => {
-    if (!notice) return
-    const timer = window.setTimeout(() => setNotice(''), 4000)
-    return () => window.clearTimeout(timer)
-  }, [notice])
 
   const sameNames = useMemo(() => duplicateNames(rows), [rows])
   const counts = useMemo(() => Object.fromEntries(rowFilters.map((item) => [item.value, rows.filter(item.test).length])) as Record<RowFilter, number>, [rows])
@@ -105,15 +105,18 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
     }
   }
 
-  const send = (ids: number[]) => run(async () => {
+  // Вопрос — до run: пока открыто окно подтверждения, кнопки не стоят со спиннером.
+  const send = async (ids: number[]) => {
     if (ids.length === 0) return
-    if (!window.confirm(`Отправить в НКТ ${ids.length} ${requestsWord(ids.length)}? Это настоящие заявки в Национальном каталоге товаров.`)) return
-    await nctApi.send(ids)
-    sentAt.current = Date.now()
-    setSelected(new Set())
-    await load()
-    return `Отправляется ${ids.length} ${requestsWord(ids.length)}. Статусы обновятся здесь сами.`
-  }, 'send')
+    if (!(await ask({ title: `Отправить в НКТ ${ids.length} ${requestsWord(ids.length)}? Это настоящие заявки в Национальном каталоге товаров.`, action: 'Отправить' }))) return
+    await run(async () => {
+      await nctApi.send(ids)
+      sentAt.current = Date.now()
+      setSelected(new Set())
+      await load()
+      return `Отправляется ${ids.length} ${requestsWord(ids.length)}. Статусы обновятся здесь сами.`
+    }, 'send')
+  }
 
   const confirm = (ids: number[], key?: string) => run(async () => {
     const count = await nctApi.confirmRows(ids)
@@ -129,24 +132,28 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
   // Единица сразу во многих строках: в выбранных флажками, иначе — во всех строках вкладки; только в тех, что
   // можно править и где единица другая. По одной строке (тот же PATCH, что и правка ячейки).
   // ponytail: запрос на строку; общий запрос на сервере — если партии станут на сотни строк.
-  const setUnitForAll = (unit: string) => run(async () => {
+  const setUnitForAll = async (unit: string) => {
     const targets = (picked.length > 0 ? picked : visible).filter((row) => editable(row.status) && row.fields.measure_unit !== unit)
-    if (targets.length === 0) return `Везде уже «${unit}»`
     const where = `${targets.length} ${plural(targets.length, 'строке', 'строках', 'строках')}${picked.length > 0 ? ' из выбранных' : ''}`
-    if (!window.confirm(`Поставить единицу «${unit}» в ${where}?`)) return
-    try {
-      for (const row of targets) await nctApi.updateRow(row.id, { ...row.fields, measure_unit: unit }, row.oktruConfirmed)
-    } finally {
-      await load()
-    }
-    return `Единица «${unit}» — в ${where}`
-  })
+    if (targets.length > 0 && !(await ask({ title: `Поставить единицу «${unit}» в ${where}?`, action: 'Поставить' }))) return
+    await run(async () => {
+      if (targets.length === 0) return `Везде уже «${unit}»`
+      try {
+        for (const row of targets) await nctApi.updateRow(row.id, { ...row.fields, measure_unit: unit }, row.oktruConfirmed)
+      } finally {
+        await load()
+      }
+      return `Единица «${unit}» — в ${where}`
+    })
+  }
 
-  const remove = () => run(async () => {
-    if (!window.confirm('Удалить партию? Заявки из неё в НКТ не отправлялись.')) return
-    await nctApi.removeBatch(batchId)
-    navigate(paths.nct())
-  })
+  const remove = async () => {
+    if (!(await ask({ title: 'Удалить партию? Заявки из неё в НКТ не отправлялись.', action: 'Удалить', danger: true }))) return
+    await run(async () => {
+      await nctApi.removeBatch(batchId)
+      navigate(paths.nct())
+    })
+  }
 
   // Правка ячейки: без общего «занято», чтобы фокус и ввод в соседних ячейках не прерывались.
   const actions: RowActions = {
@@ -164,12 +171,14 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
       }
     },
     confirm: (row) => void confirm([row.id]),
-    act: (question, action, key) => void run(async () => {
-      if (question && !window.confirm(question)) return
-      await action()
-      sentAt.current = Date.now()
-      await load()
-    }, key),
+    act: async (question, action, key) => {
+      if (question && !(await ask(question))) return
+      await run(async () => {
+        await action()
+        sentAt.current = Date.now()
+        await load()
+      }, key)
+    },
   }
 
   function toggle(event: MouseEvent, id: number) {
@@ -201,15 +210,16 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
           </Button>
         </>} />
 
-      {/* Постоянные предупреждения — компактными плашками в одну строку; итог действия — всплывает внизу и гаснет. */}
+      {/* Постоянные предупреждения — плашками в одну строку, подробности — в подсказке; итог действия — тостом. */}
       {((moduleStatus && !configured) || missingDictionaries) && <div className="nct-warnings">
-        {moduleStatus && !configured && <p className="nct-banner warn" title="Проверять и выгружать можно; отправлять — нет, пока на сервере не задан NCT_API_KEY">
-          <AlertIcon size={14} />Отправка в НКТ выключена: на сервере нет ключа API</p>}
-        {missingDictionaries && <p className="nct-banner warn" title="Откройте «Справочники и настройки» на странице партий и загрузите шаблон НКТ">
-          <AlertIcon size={14} />Справочники НКТ загружены не полностью</p>}
+        {moduleStatus && !configured && <Alert tone="warn"><span title="Проверять и выгружать можно; отправлять — нет, пока на сервере не задан NCT_API_KEY">
+          Отправка в НКТ выключена: на сервере нет ключа API</span></Alert>}
+        {missingDictionaries && <Alert tone="warn"><span title="Откройте «Справочники и настройки» на странице партий и загрузите шаблон НКТ">
+          Справочники НКТ загружены не полностью</span></Alert>}
       </div>}
-      {notice && <p className="nct-toast" role="status"><CheckIcon size={14} />{notice}</p>}
-      {error && <p className="nct-banner error" role="alert">{error}</p>}
+      {loadError && <Alert>{loadError}</Alert>}
+      {notice && <Toast tone="ok" onClose={() => setNotice('')}>{notice}</Toast>}
+      {error && <Toast onClose={() => setError('')}>{error}</Toast>}
 
       <section className="nct-card" aria-label="Строки партии">
         <div className="nct-filterbar">
@@ -343,14 +353,14 @@ function BatchRow({ row, same, selected, history, units, actions, onToggle }: {
         <span className="nct-sub">
           {hint && <span className={row.error ? 'nct-error-text' : undefined} title={hint}>{hint} </span>}
           {resend && <button type="button" className="button-link nct-confirm" disabled={busy}
-            onClick={() => act('Обновить заявку в НКТ и отправить её на модерацию снова?', () => nctApi.send([row.id]))}>Отправить повторно</button>}
+            onClick={() => act({ title: 'Обновить заявку в НКТ и отправить её на модерацию снова?', action: 'Отправить повторно' }, () => nctApi.send([row.id]))}>Отправить повторно</button>}
           {row.status === 'readyToPublish' && <button type="button" className="button-link nct-confirm" disabled={busy}
-            onClick={() => act('', () => nctApi.publish(row.id))}>Опубликовать</button>}
+            onClick={() => act(null, () => nctApi.publish(row.id))}>Опубликовать</button>}
           {row.status === 'creating' && row.error && <button type="button" className="button-link nct-confirm" disabled={busy}
-            onClick={() => act('Заявки на портале НКТ точно нет? Строка снова станет неотправленной.', () => nctApi.reset(row.id))}>Сбросить</button>}
+            onClick={() => act({ title: 'Заявки на портале НКТ точно нет? Строка снова станет неотправленной.', action: 'Сбросить' }, () => nctApi.reset(row.id))}>Сбросить</button>}
           {row.status === 'rejected' && !row.ntin && <button type="button" className="button-link nct-confirm" disabled={busy}
             title="Отклонённую заявку НКТ править не даёт: строка вернётся в черновик, поправьте поля и отправьте новой заявкой"
-            onClick={() => act(`Создать заявку заново? Прежняя заявка ${row.requestId ?? ''} останется на портале отклонённой, строка вернётся в «Не отправлена» — поправьте поля и отправьте снова.`,
+            onClick={() => act({ title: `Создать заявку заново? Прежняя заявка ${row.requestId ?? ''} останется на портале отклонённой, строка вернётся в «Не отправлена» — поправьте поля и отправьте снова.`, action: 'Создать заново' },
               () => nctApi.recreate(row.id))}>Создать заново</button>}
         </span>
       </td>
@@ -398,10 +408,10 @@ function NctResponse({ row, busy, running, act }: { row: NctRow; busy: boolean; 
             <span className="nct-dup-score">{item.similarity.toFixed(0)}%</span>
             <span className="nct-dup-name"><b>{item.name}</b><small>{item.brand ? `${item.brand} · ` : ''}NTIN <code>{item.ntin}</code></small></span>
             <Button variant="secondary" size="sm" disabled={busy || !item.ntin} loading={running === `use-${row.id}-${item.ntin}`}
-              onClick={() => act(`Использовать существующую карточку ${item.ntin}? Новая карточка не будет создана.`, () => nctApi.decide(row.id, 'USE_EXISTING', item.ntin), `use-${row.id}-${item.ntin}`)}>Использовать</Button>
+              onClick={() => act({ title: `Использовать существующую карточку ${item.ntin}? Новая карточка не будет создана.`, action: 'Использовать' }, () => nctApi.decide(row.id, 'USE_EXISTING', item.ntin), `use-${row.id}-${item.ntin}`)}>Использовать</Button>
           </li>)}</ul>
           <div><Button variant="secondary" size="sm" disabled={busy} loading={running === `continue-${row.id}`}
-            onClick={() => act('Продолжить модерацию с новой карточкой?', () => nctApi.decide(row.id, 'CONTINUE'), `continue-${row.id}`)}>Продолжить с новой карточкой</Button></div>
+            onClick={() => act({ title: 'Продолжить модерацию с новой карточкой?', action: 'Продолжить' }, () => nctApi.decide(row.id, 'CONTINUE'), `continue-${row.id}`)}>Продолжить с новой карточкой</Button></div>
         </>}
       </div>
     </td>

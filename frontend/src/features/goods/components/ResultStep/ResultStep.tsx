@@ -2,6 +2,7 @@ import { MouseEvent, ReactNode, useCallback, useEffect, useLayoutEffect, useRef,
 import { GoodsCalculationResult, GoodsItemInput, ItpSaved, SirParams } from '@/shared/types/goods'
 import { Button } from '@/shared/components/Button/Button'
 import { DownloadIcon } from '@/shared/components/icons'
+import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { BudgetMeter, BudgetRunButton, BudgetStatus, budgetAmount, RunMode } from '../BudgetTool/BudgetTool'
 import { BudgetDistributionState } from '../../hooks/useBudgetDistribution'
 import { changedFromExcel, changedFromRows, priceDiffers, shownPrice } from '../../lib/priceChanges'
@@ -112,6 +113,7 @@ export function ResultStep({
   canUndoPrices,
   budget,
 }: Props) {
+  const confirm = useConfirm()
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
   const [allColumns, setAllColumns] = useState(storedAllColumns)
@@ -253,8 +255,8 @@ export function ResultStep({
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter'].includes(event.key)) return
       if (event.altKey || event.ctrlKey || event.metaKey || typing(event.target)) return
-      // Стрелки в панели «Подбор кода» — её, а не таблицы.
-      if (event.target instanceof Element && event.target.closest('.ag-panel')) return
+      // Стрелки в панели «Подбор кода» и в меню (поповеры рисуются в <body>) — их, а не таблицы.
+      if (event.target instanceof Element && event.target.closest('.ag-panel, .popover')) return
       if (document.querySelector('[aria-modal="true"], [role="dialog"]')) return
       // Enter на выбранной строке (фокус не на кнопке или ссылке) — открыть её карточку.
       if (event.key === 'Enter') {
@@ -302,19 +304,19 @@ export function ResultStep({
     if (cell && cell.cellIndex <= 2 && !target.closest('input, button, a')) setPanelOpen(true)
   }
 
-  function backToReview() {
+  async function backToReview() {
     const count = changed.length
     const bulk = canUndoPrices || Object.keys(budget.notes).length > 0
-    if (!window.confirm(count > 0
+    if (!(await confirm({ title: count > 0
       ? `Цены этапа «Результат» вернутся к ценам из Excel: изменено ${count} ${plural(count, 'цена', 'цены', 'цен')}. Перейти к проверке строк?`
       : bulk ? 'Цены подбора под кассу сбросятся. Перейти к проверке строк?'
-      : 'Перейти к проверке строк? Цены, изменённые на этапе «Результат», вернутся к ценам из Excel.')) return
+      : 'Перейти к проверке строк? Цены, изменённые на этапе «Результат», вернутся к ценам из Excel.', action: 'Перейти к проверке', danger: count > 0 || bulk }))) return
     onBackToReview()
   }
 
-  function restoreInitial() {
+  async function restoreInitial() {
     // Пункт неактивен, пока менять нечего (replaceable = 0).
-    if (!window.confirm(`Вернуть цены из файла? Изменится ${replaceable} ${plural(replaceable, 'цена', 'цены', 'цен')} после подбора под кассу; цены, введённые вручную, останутся. Вернуть подбор можно пунктом «Отменить подбор цен».`)) return
+    if (!(await confirm({ title: `Вернуть цены из файла? Изменится ${replaceable} ${plural(replaceable, 'цена', 'цены', 'цен')} после подбора под кассу; цены, введённые вручную, останутся. Вернуть подбор можно пунктом «Отменить подбор цен».`, action: 'Вернуть цены' }))) return
     onRestoreInitial()
   }
 
@@ -322,10 +324,10 @@ export function ResultStep({
   // Подбор цен: ИИ (главная кнопка) или распределение под бюджет. Без бюджета — курсор в поле бюджета.
   // Цены прошлого подбора подбор не меняет (строки с ценой неподвижны), поэтому их замена — после
   // подтверждения: «Вернуть цены из файла», а когда пересчёт закончится — тот же подбор (pendingRun).
-  function startRun(mode: RunMode) {
+  async function startRun(mode: RunMode) {
     if (budgetAmount(budget) === null) { document.getElementById('rs-budget')?.focus(); return }
     if (replaceable > 0) {
-      if (!window.confirm(`Заменить текущие цены у ${replaceable} ${plural(replaceable, 'строки', 'строк', 'строк')}? Отменить можно через «Отменить подбор цен».`)) return
+      if (!(await confirm({ title: `Заменить текущие цены у ${replaceable} ${plural(replaceable, 'строки', 'строк', 'строк')}? Отменить можно через «Отменить подбор цен».`, action: 'Заменить' }))) return
       setPendingRun(mode)
       onRestoreInitial()
       return
@@ -343,13 +345,13 @@ export function ResultStep({
   const pickPrices = () => startRun('ai')
 
   // Перед выгрузкой — предупредить о неполном итоге и невыбранном антидемпинге.
-  function exportChecked() {
+  async function exportChecked() {
     const adAsk = rows.filter((row) => !row.item.excluded && antiDumpingTone(row.antiDumpingInfo) === 'ask').length
     const notes = [
       calculatedRows(result) < result.totals.totalCount && `рассчитано ${calculatedRows(result)} из ${result.totals.totalCount} строк — итог неполный`,
       adAsk > 0 && `антидемпинг не выбран: ${adAsk} ${plural(adAsk, 'строка', 'строки', 'строк')}`,
     ].filter(Boolean)
-    if (notes.length > 0 && !window.confirm(`Перед выгрузкой: ${notes.join('; ')}. Выгрузить Excel всё равно?`)) return
+    if (notes.length > 0 && !(await confirm({ title: `Перед выгрузкой: ${notes.join('; ')}. Выгрузить Excel всё равно?`, action: 'Выгрузить' }))) return
     exportExcel()
   }
 

@@ -17,7 +17,6 @@
 /* Страница документа */
 /* Назад к списку: ссылка с видом .secondary (вид и высота — от класса). */
 .tr-back { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
-.tr-warning { margin: 0; padding: 8px 12px; border: 1px solid var(--tf-warn-border); border-radius: var(--tf-radius); background: var(--tf-warn-bg); color: var(--tf-warn-text); font-size: var(--fs-sm); }
 
 /* Сегменты: оригинал и перевод в одной строке — пары выровнены, наведение подсвечивает обе. */
 .tr-segments { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
@@ -87,10 +86,6 @@
 .tr-history footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; color: var(--tf-muted); }
 .tr-history-current { color: var(--tf-green); font-weight: 600; }
 
-/* Короткое сообщение «Сохранено» в углу экрана */
-.tr-toast { position: fixed; right: 20px; bottom: 20px; z-index: var(--z-toast); max-width: min(420px, calc(100vw - 32px)); padding: 8px 16px; border-radius: var(--tf-radius); background: var(--tf-green-hover); color: var(--tf-on-green); font-size: var(--fs-sm); box-shadow: var(--tf-shadow-pop); animation: tr-toast-in .15s ease-out; }
-.tr-toast.error { background: var(--tf-error); }
-@keyframes tr-toast-in { from { transform: translateY(6px); opacity: 0; } }
 .tr-ext { display: inline; margin-left: 1px; color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 500; }
 
 /* На всю ширину экрана: оригинал и перевод в две колонки, длинные абзацы так короче по высоте. */

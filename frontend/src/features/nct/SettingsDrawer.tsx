@@ -1,8 +1,11 @@
 import { KeyboardEvent, useEffect, useRef, useState } from 'react'
+import { Alert } from '@/shared/components/Alert/Alert'
 import { Button, FileButton } from '@/shared/components/Button/Button'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { CloseIcon } from '@/shared/components/icons'
+import { Popover } from '@/shared/components/Popover/Popover'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
+import { Toast } from '@/shared/components/Toast/Toast'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { NctModuleStatus, NctSettings, NctUnit, nctApi } from './nctApi'
 
@@ -13,6 +16,8 @@ export function SettingsDrawer({ onClose }: { onClose: () => void }) {
   const [status, setStatus] = useState<NctModuleStatus | null>(null)
   const [settings, setSettings] = useState<NctSettings | null>(null)
   const [busy, setBusy] = useState('')
+  // Не пришли данные панели — сообщение в панели; ошибка действия — тостом.
+  const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [units, setUnits] = useState<NctUnit[]>([])
@@ -20,7 +25,7 @@ export function SettingsDrawer({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     Promise.all([nctApi.status(), nctApi.settings()])
       .then(([moduleStatus, saved]) => { setStatus(moduleStatus); setSettings(saved) })
-      .catch((reason) => setError(errorMessage(reason)))
+      .catch((reason) => setLoadError(errorMessage(reason)))
     nctApi.units().then(setUnits).catch(() => undefined)
   }, [])
 
@@ -87,8 +92,9 @@ export function SettingsDrawer({ onClose }: { onClose: () => void }) {
           onChange={(event) => setSettings({ ...settings, autoDuplicateThreshold: Number(event.target.value) || 0 })} />
       </label>
     </section>}
-    {notice && <p className="nct-banner ok" role="status">{notice}</p>}
-    {error && <p className="nct-banner error" role="alert">{error}</p>}
+    {loadError && <Alert>{loadError}</Alert>}
+    {notice && <Toast tone="ok" onClose={() => setNotice('')}>{notice}</Toast>}
+    {error && <Toast onClose={() => setError('')}>{error}</Toast>}
   </Drawer>
 }
 
@@ -98,7 +104,7 @@ function UnitList({ settings, units, onChange }: { settings: NctSettings; units:
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
-  const list = useRef<HTMLUListElement>(null)
+  const field = useRef<HTMLDivElement>(null)
   const codeOf = (name: string) => units.find((unit) => unit.name.toLowerCase() === name.toLowerCase())?.code
 
   // Ещё не добавленные единицы: сначала те, что начинаются с запроса, потом — содержат его; код — с начала.
@@ -107,7 +113,7 @@ function UnitList({ settings, units, onChange }: { settings: NctSettings; units:
   const matches = units.filter((unit) => !taken.has(unit.name.toLowerCase()) && (unit.name.toLowerCase().includes(q) || unit.code.startsWith(q)))
     .sort((a, b) => Number(!a.name.toLowerCase().startsWith(q)) - Number(!b.name.toLowerCase().startsWith(q)))
 
-  useEffect(() => { list.current?.children[active]?.scrollIntoView({ block: 'nearest' }) }, [active])
+  useEffect(() => { document.getElementById('nct-unit-menu')?.children[active]?.scrollIntoView({ block: 'nearest' }) }, [active])
 
   function add(unit?: NctUnit) {
     if (!unit) return
@@ -136,21 +142,20 @@ function UnitList({ settings, units, onChange }: { settings: NctSettings; units:
           onClick={() => onChange({ ...settings, units: settings.units.filter((item) => item !== name) })}><CloseIcon size={14} /></button>
       </li>)}
     </ul>
-    <div className="nct-unit-add">
+    <div ref={field} className="nct-unit-add">
       <SearchField value={query} placeholder="Добавить единицу: название или код" label="Добавить единицу"
         role="combobox" aria-expanded={open} aria-controls="nct-unit-menu" aria-autocomplete="list"
         onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={onKey}
         onChange={(value) => { setQuery(value); setActive(0); setOpen(true) }} />
-      {open && <div className="nct-unit-menu">
-        {matches.length === 0 ? <p>{q ? 'Ничего не нашлось — попробуйте другое слово или код' : 'Все единицы уже добавлены'}</p>
-          : <ul ref={list} id="nct-unit-menu" role="listbox" aria-label="Единицы справочника НКТ">{matches.map((unit, index) => <li key={unit.name}>
-            {/* mousedown без потери фокуса: иначе список закроется раньше щелчка */}
-            <button type="button" role="option" aria-selected={index === active} className={index === active ? 'active' : undefined}
+      <Popover anchor={field} open={open} onClose={() => setOpen(false)} width="anchor" role="listbox" returnFocus={false} id="nct-unit-menu" label="Единицы справочника НКТ">
+        {matches.length === 0 ? <p className="menu-label">{q ? 'Ничего не нашлось — попробуйте другое слово или код' : 'Все единицы уже добавлены'}</p>
+          : matches.map((unit, index) =>
+            // mousedown без потери фокуса: иначе список закроется раньше щелчка
+            <button key={unit.name} type="button" role="option" aria-selected={index === active} className="menu-item nct-unit-option"
               onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setActive(index)} onClick={() => add(unit)}>
               <span>{unit.name}</span><code>{unit.code}</code>
-            </button>
-          </li>)}</ul>}
-      </div>}
+            </button>)}
+      </Popover>
     </div>
   </div>
 }

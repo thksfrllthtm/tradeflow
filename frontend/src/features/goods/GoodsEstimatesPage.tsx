@@ -9,7 +9,11 @@ import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuDate, todayIso } from '@/shared/lib/dates'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button } from '@/shared/components/Button/Button'
-import { CloseIcon, TableIcon, PlusIcon } from '@/shared/components/icons'
+import { TableIcon, PlusIcon } from '@/shared/components/icons'
+import { Alert } from '@/shared/components/Alert/Alert'
+import { Toast } from '@/shared/components/Toast/Toast'
+import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
+import { Popover, usePopover } from '@/shared/components/Popover/Popover'
 import { navigate, paths } from '@/shared/router/router'
 import { EstimatesSidebar } from './components/EstimatesSidebar/EstimatesSidebar'
 import './GoodsEstimatesPage.css'
@@ -23,7 +27,11 @@ export function GoodsEstimatesPage({ user, estimateId, onLogout }: Props) {
   const [estimates, setEstimates] = useState<GoodsEstimateSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [savingMeta, setSavingMeta] = useState(false)
+  // Список смет не загрузился — сообщение в странице; ошибка действия (создать, сохранить, удалить) — тост.
+  const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
+  const confirm = useConfirm()
+  const editor = usePopover()
   // Смета сотрудника, открытая администратором по ссылке со страницы «Сотрудники»: в его
   // списке её нет, но открыть, изменить и пересчитать её он может.
   const [foreign, setForeign] = useState<GoodsEstimateSummary | null>(null)
@@ -37,7 +45,7 @@ export function GoodsEstimatesPage({ user, estimateId, onLogout }: Props) {
       if (!active) return
       setEstimates(items)
     }).catch((reason) => {
-      if (active) setError(errorMessage(reason))
+      if (active) setLoadError(errorMessage(reason))
     }).finally(() => {
       if (active) setLoading(false)
     })
@@ -95,7 +103,7 @@ export function GoodsEstimatesPage({ user, estimateId, onLogout }: Props) {
   }
 
   async function remove(estimate: GoodsEstimateSummary) {
-    if (!window.confirm(`Удалить смету «${estimateName(estimate)}»? Все строки и результат будут удалены.`)) return
+    if (!(await confirm({ title: `Удалить смету «${estimateName(estimate)}»? Все строки и результат будут удалены.`, action: 'Удалить', danger: true }))) return
     try {
       await goodsEstimatesApi.remove(estimate.id)
       const remaining = estimates.filter((item) => item.id !== estimate.id)
@@ -121,10 +129,11 @@ export function GoodsEstimatesPage({ user, estimateId, onLogout }: Props) {
 
   return <main className="app-shell goods-estimates-app">
     <AppHeader user={user} section="estimates" onLogout={onLogout} />
-    {error && <p className="banner error" role="alert">{error}<button type="button" onClick={() => setError('')} aria-label="Закрыть сообщение"><CloseIcon size={14} /></button></p>}
+    {error && <Toast onClose={() => setError('')}>{error}</Toast>}
     <div className="estimates-workspace">
       <EstimatesSidebar title="Сметы товаров" estimates={estimates} selectedId={selected?.id ?? null} docked={!selected && !loading && estimates.length === 0} loading={loading} nameOf={estimateName} hrefOf={paths.goods} onCreate={() => void create()} onRemove={(estimate) => void remove(estimate)} />
       <section className="estimates-content">
+        {loadError && <Alert className="estimates-load-error" onClose={() => setLoadError('')}>{loadError}</Alert>}
         {selected ? <GoodsCalculator
           key={selected.id}
           estimateId={selected.id}
@@ -135,7 +144,8 @@ export function GoodsEstimatesPage({ user, estimateId, onLogout }: Props) {
             {/* Дата уже в названии — под ним не повторяется. */}
             <span className="estimate-bar-sub">{estimateName(selected).includes(formatRuDate(selected.assessmentDate)) ? '' : <><time dateTime={selected.assessmentDate.slice(0, 10)}>{formatRuDate(selected.assessmentDate)}</time> · </>}{selected.client.trim() ? estimateSubtitle(selected) : 'Клиент не указан'} ·</span>
             {employeeEstimate && <span className="badge warn estimate-owner" title="Изменения и расчёт сохраняются в смете сотрудника">Смета сотрудника: {foreign?.ownerName || 'сотрудник'} · <Link href={paths.employees}>к сотрудникам</Link></span>}
-            <details className="estimate-bar-editor"><summary>{selected.client ? 'Изменить' : 'Указать'}</summary><div className="estimate-bar-fields"><label>Название<input value={meta.name} onChange={(event) => setMeta((current) => ({ ...current, name: event.target.value }))} maxLength={200} placeholder="По клиенту или номеру" /></label><label>Клиент<input value={meta.client} onChange={(event) => setMeta((current) => ({ ...current, client: event.target.value }))} maxLength={200} placeholder="Необязательно" /></label><label>Дата<input type="date" value={meta.assessmentDate} onChange={(event) => setMeta((current) => ({ ...current, assessmentDate: event.target.value }))} /></label><Button variant="secondary" onClick={(event) => { const details = event.currentTarget.closest('details'); void saveMeta().then((saved) => { if (saved) details?.removeAttribute('open') }) }} loading={savingMeta} loadingText="Сохраняем…">Сохранить</Button></div></details>
+            <button type="button" ref={editor.anchor} className="button-link estimate-bar-editor" onClick={editor.toggle} aria-haspopup="dialog" aria-expanded={editor.open}>{selected.client ? 'Изменить' : 'Указать'}</button>
+            <Popover anchor={editor.anchor} open={editor.open} onClose={editor.close} width={Math.min(640, window.innerWidth - 48)} role="dialog" label="Название, клиент и дата сметы"><div className="estimate-bar-fields"><label>Название<input value={meta.name} onChange={(event) => setMeta((current) => ({ ...current, name: event.target.value }))} maxLength={200} placeholder="По клиенту или номеру" /></label><label>Клиент<input value={meta.client} onChange={(event) => setMeta((current) => ({ ...current, client: event.target.value }))} maxLength={200} placeholder="Необязательно" /></label><label>Дата<input type="date" value={meta.assessmentDate} onChange={(event) => setMeta((current) => ({ ...current, assessmentDate: event.target.value }))} /></label><Button variant="secondary" onClick={() => { void saveMeta().then((saved) => { if (saved) editor.close() }) }} loading={savingMeta} loadingText="Сохраняем…">Сохранить</Button></div></Popover>
           </div>}
         /> : !loading && fresh && <div className="estimates-empty">
           {/* Как карточки этапов сметы: заголовок, три шага (как в шапке сметы) и зелёная кнопка. */}

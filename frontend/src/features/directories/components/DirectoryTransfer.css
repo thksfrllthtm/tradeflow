@@ -12,8 +12,6 @@
 /* Крестик — .icon-button.ghost с CloseIcon. */
 .dir-transfer-close { flex: 0 0 auto; }
 .dir-transfer-check { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
-.dir-transfer-ok { margin: 0; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-green-soft); color: var(--tf-green); font-size: var(--fs-sm); }
-.dir-transfer-error { margin: 0; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-error-bg); color: var(--tf-error); font-size: var(--fs-sm); font-weight: 600; }
 .dir-transfer-errors { display: grid; gap: 4px; max-height: 220px; margin: 0; padding: 0; overflow: auto; list-style: none; font-size: var(--fs-xs); color: var(--tf-text-2); }
 .dir-transfer-errors b { margin-right: 6px; color: var(--tf-error); font-weight: 600; }
 

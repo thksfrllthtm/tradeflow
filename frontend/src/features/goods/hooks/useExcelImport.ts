@@ -6,6 +6,7 @@ import { columnMappingActions } from '../lib/columnMappingActions'
 import { FILE_KEY, storageKey } from '../lib/draftStorage'
 import { buildGloveItems, emptyMapping, matchImportedTnvedCodes } from '../lib/importMapping'
 import { requestErrorMessage } from '../lib/requestErrorMessage'
+import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 
 type Options = {
   estimateId: number
@@ -34,6 +35,7 @@ export function useExcelImport({ estimateId, items, packageWeightKg, setItems, s
   const [mapping, setMapping] = useState<GoodsMapping>(emptyMapping)
   const [fileSignature, setFileSignature] = useState(() => localStorage.getItem(fileStorageKey) ?? '')
   const selectedFileRef = useRef<File | null>(null)
+  const confirm = useConfirm()
   const { setMappingForHeader, setRawRowIncluded } = columnMappingActions(setMapping, setRawRows)
 
   async function parseFile(file: File, replaceExisting: boolean, requestedSheet = '') {
@@ -78,7 +80,7 @@ export function useExcelImport({ estimateId, items, packageWeightKg, setItems, s
     const signature = `${file.name}:${file.size}:${file.lastModified}`
     let replaceExisting = false
     if (items.length > 0 && fileSignature === signature) {
-      if (!window.confirm('Этот файл уже загружен в эту смету. Заменить текущие строки?')) return
+      if (!(await confirm({ title: 'Этот файл уже загружен в эту смету. Заменить текущие строки?', action: 'Заменить' }))) return
       replaceExisting = true
     }
     selectedFileRef.current = file
@@ -91,13 +93,13 @@ export function useExcelImport({ estimateId, items, packageWeightKg, setItems, s
       setError('Сначала загрузите XLSX-файл')
       return
     }
-    if (items.length > 0 && !window.confirm('Перечитать выбранный лист и заменить текущие строки? Ручные исправления строк будут заменены.')) return
+    if (items.length > 0 && !(await confirm({ title: 'Перечитать выбранный лист и заменить текущие строки? Ручные исправления строк будут заменены.', action: 'Перечитать', danger: true }))) return
     await parseFile(file, true, sheet)
   }
 
   async function applyMapping() {
     if (rawRows.length === 0) return
-    if (items.length > 0 && !window.confirm('Пересобрать строки по выбранным колонкам? Ручные исправления текущих строк будут заменены.')) return
+    if (items.length > 0 && !(await confirm({ title: 'Пересобрать строки по выбранным колонкам? Ручные исправления текущих строк будут заменены.', action: 'Пересобрать', danger: true }))) return
     setLoading(true)
     setError('')
     try {
