@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, ReactNode, useEffect, useRef, useState } from 'react'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
+import { AlertIcon, CheckIcon, CloseIcon } from '@/shared/components/icons'
 import { DropZone } from '@/shared/components/DropZone/DropZone'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -15,7 +16,7 @@ import './ExportCheckPage.css'
 type Loaded = SavedCheck['loaded'][number]
 type Tab = SavedCheck['tab']
 
-const badgeText: Record<CheckStatus, string> = { ok: '✓ совпадает', error: '✕ расхождение', warn: '! проверьте', skip: 'не сверяется' }
+const badgeText: Record<CheckStatus, ReactNode> = { ok: <><CheckIcon size={14} />совпадает</>, error: <><CloseIcon size={14} />расхождение</>, warn: <><AlertIcon size={14} />проверьте</>, skip: 'не сверяется' }
 const Badge = ({ status }: { status: CheckStatus }) => <span className={`badge ${status === 'skip' ? '' : status}`}>{badgeText[status]}</span>
 const pairColumns = ['Штук', 'Нетто, кг', 'Цена, USD', 'Сумма, USD']
 // Короткие подписи проверок в карточке. Полное название с сервера остаётся для форматирования чисел
@@ -137,13 +138,13 @@ export function ExportCheckPage({ user, onLogout }: { user: User; onLogout: () =
               <b>{file.name}</b>
               {declaration && <span>{declaration.items.length} {plural(declaration.items.length, 'товар', 'товара', 'товаров')}</span>}
               {readError && <span>{readError}</span>}
-              <button type="button" className="icon-button ghost sm" onClick={() => remove(file.name)} aria-label={`Убрать ${file.name}`} title="Убрать файл">×</button>
+              <button type="button" className="icon-button ghost sm" onClick={() => remove(file.name)} aria-label={`Убрать ${file.name}`} title="Убрать файл"><CloseIcon size={14} /></button>
             </li>)}
           </ul>}
         </div>
       </div>
 
-      {error && <p className="banner error" role="alert">{error}<button type="button" onClick={() => setError('')}>×</button></p>}
+      {error && <p className="banner error" role="alert">{error}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError('')}><CloseIcon size={14} /></button></p>}
       {status && !report && <p className="ec-status-line" role="status">{status}</p>}
 
       {report && <ReportView report={report} files={loaded.filter((item) => item.declaration).length} unread={loaded.filter((item) => item.error).map((item) => item.file.name)} checking={checking} tab={tab} onTab={setTab} />}
@@ -173,7 +174,7 @@ function ReportView({ report, files, unread, checking, tab, onTab }: { report: R
   return <div className={checking ? 'ec-report ec-stale' : 'ec-report'}>
     <section className={`ec-summary ${verdict}`} aria-label="Итоги и реквизиты">
       <div className={`ec-verdict ${verdict}`} role="status">
-        <span className="ec-verdict-icon" aria-hidden="true">{verdict === 'ok' ? '✓' : verdict === 'warn' ? '!' : '✕'}</span>
+        <span className="ec-verdict-icon" aria-hidden="true">{verdict === 'ok' ? <CheckIcon /> : verdict === 'warn' ? <AlertIcon /> : <CloseIcon />}</span>
         <div>
           <b>{title}{report.warnings > 0 && <span className="ec-verdict-warn"> · {report.warnings} {plural(report.warnings, 'предупреждение', 'предупреждения', 'предупреждений')}</span>}</b>
           <span>Инвойс {report.invoiceNumber || 'без номера'}: {report.invoiceRows} {plural(report.invoiceRows, 'строка', 'строки', 'строк')} · в {files} {plural(files, 'экспортной', 'экспортных', 'экспортных')} {report.declarationItems} {plural(report.declarationItems, 'товар', 'товара', 'товаров')}</span>
@@ -234,7 +235,7 @@ function CheckCell({ check, first, wide }: { check: Check; first?: boolean; wide
   return <div className={`ec-cell ec-${check.status}${first ? ' ec-cell-group' : ''}${wide ? ' ec-cell-wide' : ''}`} title={hint}>
     <span className="ec-cell-label">
       {shortLabel[check.label] ?? check.label}{check.status === 'skip' && ' · не сверяется'}
-      {check.status === 'ok' && <span className="ec-cell-mark" aria-label="совпадает">✓</span>}
+      {check.status === 'ok' && <span className="ec-cell-mark" role="img" aria-label="совпадает"><CheckIcon size={14} /></span>}
     </span>
     <span className="ec-cell-side"><i title="Инвойс">И</i><b>{invoice}</b></span>
     <span className="ec-cell-side"><i title="Экспортная">Э</i><b>{declaration}</b></span>

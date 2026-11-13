@@ -51,7 +51,8 @@ export function DropZone({ accept, onFile, onFiles, multiple, title, hint, steps
     {isFilled
       ? <><b>{title}</b><span className="drop-zone-file">{filled}</span></>
       : <>
-        <span className="drop-zone-icon"><UploadIcon /></span>
+        {/* Подложка 56 с иконкой 24; в компактной зоне — 40 с иконкой 20. */}
+        <span className={compact ? 'drop-zone-icon icon-tile lg' : 'drop-zone-icon icon-tile xl'}><UploadIcon size={compact ? 20 : 24} /></span>
         <b>{title}</b>
         {hint && <span>{hint}</span>}
         {steps && <ol className="drop-zone-steps">{steps.map((step, index) => <li key={index}>{step}</li>)}</ol>}
