@@ -98,7 +98,7 @@ export function ResultDetails({ group, resolution, types, onDraft, onDraftPrice,
       {!found && typeStatusText[resolution.typeStatus] && <p className="cer-review-text">{typeStatusText[resolution.typeStatus]}</p>}
       {!found && resolution.typeCandidates.length > 0 && resolution.typeStatus !== 'MATCHED' && <div className="cer-chips">
         {resolution.typeCandidates.map((candidate) => <button key={candidate.productType} type="button" title={candidate.reason}
-          className={draft.productType === candidate.productType ? 'cer-chip active' : 'cer-chip'} onClick={() => onDraft({ productType: candidate.productType })}>
+          className={draft.productType === candidate.productType ? 'chip-button active' : 'chip-button'} onClick={() => onDraft({ productType: candidate.productType })}>
           {candidate.productType}{candidate.confidence > 0 && <small>{Math.round(candidate.confidence * 100)}%</small>}
         </button>)}
       </div>}
@@ -123,7 +123,7 @@ export function ResultDetails({ group, resolution, types, onDraft, onDraftPrice,
       </div>
       {!found && sizeChoices.length > 1 && <div className="cer-chips">
         {sizeChoices.map((choice) => <button key={sizeKey(choice.size)} type="button"
-          className={sizeKey(size) === sizeKey(choice.size) ? 'cer-chip active' : 'cer-chip'} onClick={() => onDraft({ sizeValue: choice.size.value, sizeUnit: choice.size.unit })}>
+          className={sizeKey(size) === sizeKey(choice.size) ? 'chip-button active' : 'chip-button'} onClick={() => onDraft({ sizeValue: choice.size.value, sizeUnit: choice.size.unit })}>
           {formatSize(choice.size)}<small>{choice.sources.join(', ')}</small>
         </button>)}
       </div>}
@@ -131,7 +131,7 @@ export function ResultDetails({ group, resolution, types, onDraft, onDraftPrice,
 
       {priceInfo.message && <p className={`cer-price-note ${priceInfo.status}`}>{loadingPrice ? 'Подбираем цену…' : priceInfo.message}</p>}
       {priceInfo.options.length > 1 && <div className="cer-chips">
-        {priceInfo.options.map((option) => <button key={option.price} type="button" className={normalizeNumber(draft.price) === option.price ? 'cer-chip active' : 'cer-chip'}
+        {priceInfo.options.map((option) => <button key={option.price} type="button" className={normalizeNumber(draft.price) === option.price ? 'chip-button active' : 'chip-button'}
           onClick={() => { setPriceTouched(true); onDraft({ price: option.price }) }}>
           {option.price}<small>{option.count} раз</small>
         </button>)}

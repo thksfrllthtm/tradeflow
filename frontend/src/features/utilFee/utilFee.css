@@ -53,7 +53,6 @@
 .uf-table td { height: 36px; padding: 4px 12px; color: var(--tf-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .uf-table .c-item { width: 130px; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .uf-table .uf-section-num { font-size: var(--fs-md); }
-.uf-table .c-code { font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .uf-table .c-kind { width: 170px; }
 .uf-table .c-count { width: 90px; text-align: right; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .uf-table .c-k { width: 100px; text-align: right; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
@@ -126,11 +125,13 @@
 /* Ответ по коду: вывод крупно, ниже — по какому разделу и пункту, полностью, без обрезки. Цвет точки у вывода:
    зелёный — платится, жёлтый — зависит от полного кода, серый — не платится. */
 .uf-answer { display: grid; gap: 12px; min-width: 0; }
-.uf-verdict { --uf-state: var(--tf-green); display: grid; gap: 8px; padding: 16px 20px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
-.uf-verdict.maybe { --uf-state: var(--tf-warn-dot); }
-.uf-verdict.no { --uf-state: var(--tf-muted); }
+.uf-verdict { --tone: var(--tf-ok); display: grid; gap: 8px; padding: 16px 20px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.uf-verdict.maybe { --tone: var(--tf-warn-dot); }
+.uf-verdict.no { --tone: var(--tf-faint); }
 .uf-verdict h2 { margin: 0; color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; line-height: 1.4; }
-.uf-verdict h2::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 12px; border-radius: 50%; background: var(--uf-state); vertical-align: 1px; }
+/* Точка — как у .status-dot: 8px, цвета из правила тона (base.css). */
+.uf-verdict h2::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 12px; border-radius: 50%; background: var(--tone); vertical-align: 2px; }
+.uf-verdict h2 code { font-weight: 500; }
 .uf-verdict > p { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); line-height: 1.5; }
 .uf-calc { display: grid; gap: 8px; }
 

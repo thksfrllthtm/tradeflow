@@ -401,7 +401,7 @@ export function ResultStep({
           <div className="rs-filterbar">
             <div className="dir-seg" role="tablist" aria-label="Какие строки показать">
               {tabs.map((tab) => <button key={tab.value} type="button" role="tab" aria-selected={filter === tab.value} className={filter === tab.value ? 'active' : undefined} onClick={() => setFilter(tab.value)} disabled={tab.count === 0 && filter !== tab.value}>
-                {tab.value === 'ai' && <span className="ai-dot" aria-hidden="true" />}{tab.label} <span className="dir-count">{tab.count}</span>
+                {tab.value === 'ai' && <span className="ai-dot" aria-hidden="true" />}{tab.label} <span className="count">{tab.count}</span>
               </button>)}
             </div>
             {filter === 'attention' && (counts.bad > 0 || counts.warn > 0) && <p className="rs-counts">

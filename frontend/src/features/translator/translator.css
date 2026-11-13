@@ -47,26 +47,28 @@
 .tr-doc-progress b { color: var(--tf-text); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .tr-qa { display: block; margin-top: 4px; color: var(--tf-warn-text); font-size: var(--fs-xs); line-height: 1.4; }
 .tr-qa svg { vertical-align: -3px; }
+/* Замечания проверки у открытого перевода — чип (.chip) жёлтого тона; длинный текст переносится. */
+.chip.tr-qa-chip { margin-top: 8px; padding-block: 4px; white-space: normal; }
 .tr-qa-chip svg { flex: none; }
 
-/* Статусы сегментов: машинный — серый, исправлен — жёлтый, подтверждён — зелёный, оригинал изменён — красный. */
-.tr-seg { --st: var(--tf-border); }
-.tr-seg.st-edited, .tr-count.st-edited { --st: var(--tf-warn-dot); }
-.tr-seg.st-confirmed, .tr-count.st-confirmed { --st: var(--tf-ok); }
-.tr-seg.st-source_changed, .tr-count.st-source_changed { --st: var(--tf-error); }
-.tr-count.st-machine { --st: var(--tf-border); }
-.tr-seg:not(.tr-seg-head) .tr-seg-target { box-shadow: inset 3px 0 0 var(--st); }
+/* Статусы сегментов — полоса слева у перевода (не точка): машинный — светло-серый, исправлен — жёлтый,
+   подтверждён — зелёный, оригинал изменён — красный. Цвета — по правилу тона (base.css). */
+.tr-seg { --tone: var(--tf-border); }
+.tr-seg.st-edited { --tone: var(--tf-warn-dot); }
+.tr-seg.st-confirmed { --tone: var(--tf-ok); }
+.tr-seg.st-source_changed { --tone: var(--tf-error); }
+.tr-seg:not(.tr-seg-head) .tr-seg-target { box-shadow: inset 3px 0 0 var(--tone); }
 
 .tr-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.tr-toolbar .dir-seg button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .tr-counts { display: flex; flex-wrap: wrap; gap: 12px; color: var(--tf-text-2); font-size: var(--fs-sm); }
 .tr-count { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.tr-count i { width: 9px; height: 9px; border-radius: 50%; background: var(--st); }
 .tr-count b { color: var(--tf-text); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 
 .tr-seg-target.editable { cursor: text; }
 .tr-seg-target.editable:focus-visible { outline: 2px solid var(--tf-green); outline-offset: -2px; }
 .tr-seg.active > * { background: var(--tf-chip); }
-.tr-seg.active .tr-seg-target { background: var(--tf-card); box-shadow: inset 3px 0 0 var(--st); }
+.tr-seg.active .tr-seg-target { background: var(--tf-card); box-shadow: inset 3px 0 0 var(--tone); }
 
 /* Редактор перевода (TipTap) */
 /* Рамка и фокус — как у общих полей (base.css). */
@@ -78,7 +80,6 @@
 .tr-page .tr-seg-tools .tr-main { display: inline-flex; align-items: center; gap: 8px; }
 .tr-page .tr-seg-tools .tr-main kbd { padding: 1px 6px; border: 1px solid rgba(255, 255, 255, .4); border-radius: var(--tf-radius-sm); background: rgba(255, 255, 255, .16); color: var(--tf-on-green); font-size: var(--fs-xs); font-weight: 500; }
 .tr-seg-nav { display: flex; gap: 4px; margin-left: auto; }
-.tr-qa-chip { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 4px 8px; border-radius: var(--tf-radius); background: var(--tf-warn-bg); }
 
 /* История версий */
 .tr-history { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
@@ -108,8 +109,6 @@
 
 /* Поиск по сегментам (SearchField) вместе с фильтром прижат вправо. */
 .tr-toolbar .tr-search { flex: 0 1 320px; margin-left: auto; }
-.tr-filter-count { margin-left: 2px; color: var(--tf-muted); font-weight: 500; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-.dir-seg button.active .tr-filter-count { color: var(--tf-text-2); }
 
 /* Строка с предупреждением проверки — бледно-янтарный перевод, чтобы глаз цеплялся при прокрутке. */
 .tr-seg.has-qa:not(.active) .tr-seg-target { background: var(--tf-warn-bg); }

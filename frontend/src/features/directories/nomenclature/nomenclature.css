@@ -29,15 +29,12 @@
 /* Антидемпинг: колонка таблицы и панель всех мер реестра ЕЭК. */
 .nom-table .nom-ad { width: 130px; }
 .nom-table .nom-sir { width: 84px; color: var(--tf-text); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-.nom-ad-chip { display: grid; gap: 1px; width: fit-content; max-width: 100%; padding: 4px 8px; border-radius: var(--tf-radius); background: var(--tf-error-bg); color: var(--tf-error); text-decoration: none; line-height: 1.2; }
-.nom-ad-chip + .nom-ad-chip { margin-top: 4px; }
-.nom-ad-chip b { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-.nom-ad-chip small { overflow: hidden; color: var(--tf-error); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
-a.nom-ad-chip:hover { box-shadow: inset 0 0 0 1px var(--tf-error-border); }
-.nom-ad-chip.maybe { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
-.nom-ad-chip.maybe small { color: var(--tf-warn-text); }
-.nom-ad-chip.off { background: var(--tf-chip); color: var(--tf-muted); }
-.nom-ad-chip.off small { color: var(--tf-muted); }
+/* Мера в строке — .badge (error — точно, warn — возможно, без тона — приостановлена); здесь только раскладка. */
+.nom-ad-chip { max-width: 100%; vertical-align: middle; text-decoration: none; }
+.nom-ad-chip + .nom-ad-chip { margin-left: 4px; }
+.nom-ad-chip b { font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
+.nom-ad-chip small { overflow: hidden; font-size: inherit; text-overflow: ellipsis; }
+a.nom-ad-chip:hover { box-shadow: inset 0 0 0 1px currentColor; }
 
 .dump-panel { display: grid; gap: 8px; margin-bottom: 12px; padding: 12px 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
 .dump-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
@@ -64,10 +61,11 @@ a.nom-ad-chip:hover { box-shadow: inset 0 0 0 1px var(--tf-error-border); }
 .dump-rates em { color: var(--tf-text-2); font-style: normal; }
 .dump-rates b { color: var(--tf-error); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .dump-codes { max-width: 320px; }
-.dump-table .dump-codes button { height: auto; margin: 0 4px 4px 0; padding: 1px 6px; border: 1px solid var(--tf-border); border-radius: 5px; background: var(--tf-card); color: var(--tf-text); font-family: var(--tf-mono); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); cursor: pointer; }
-.dump-table .dump-codes button:hover { border-color: var(--tf-green); background: var(--tf-green-soft); }
-.dump-table .dump-codes button.heading { border-style: dashed; color: var(--tf-warn-text); }
-.dump-table .dump-codes button.dump-codes-more { border: 0; color: var(--tf-green); font-family: inherit; font-weight: 600; }
+/* Коды меры — кнопки-метки .tag (по клику — поиск кода); позиция (часть товаров) — пунктирная рамка. */
+.dump-codes .tag { margin: 0 4px 4px 0; font-family: var(--tf-mono); font-weight: 400; }
+.dump-codes .tag:hover { border-color: var(--tf-green); background: var(--tf-green-soft); }
+.dump-codes .tag.heading { border: 1px dashed var(--tf-border-strong); color: var(--tf-warn-text); }
+.dump-table .dump-codes button.dump-codes-more { height: auto; margin: 0 4px 4px 0; padding: 1px 6px; border: 0; background: none; color: var(--tf-green); font-size: var(--fs-xs); font-weight: 600; }
 .dump-dates { color: var(--tf-text-2); font-size: var(--fs-xs); white-space: nowrap; }
 .dump-doc a { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-green); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
 
@@ -77,7 +75,7 @@ a.nom-ad-chip:hover { box-shadow: inset 0 0 0 1px var(--tf-error-border); }
 
 /* Строка-заголовок товарной позиции (первые 4 цифры) и приглушённый префикс позиции в коде. */
 .nom-table tr.nom-heading td { height: 32px; padding: 4px 12px; background: var(--tf-bg); color: var(--tf-muted); font-size: var(--fs-sm); font-weight: 500; }
-.nom-table tr.nom-heading b { margin-left: 6px; color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; font-variant-numeric: tabular-nums; font-family: var(--tf-num); letter-spacing: .03em; }
+.nom-table tr.nom-heading b { margin-left: 6px; color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; font-family: var(--tf-mono); letter-spacing: 0; }
 .nom-table tbody tr.nom-heading:hover td { background: var(--tf-bg); box-shadow: none; }
 
 /* ── Как «База решений» и этапы сметы: страница во всю ширину, таблица — карточка до низа окна со своей
@@ -111,6 +109,4 @@ a.nom-ad-chip:hover { box-shadow: inset 0 0 0 1px var(--tf-error-border); }
 /* «Подробнее» — значок ExternalIcon в узкой колонке (текст — в подсказке): место — наименованию. */
 .nom-table .nom-link { width: 44px; padding: 4px 4px; text-align: center; }
 .nom-table .nom-link a { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: var(--tf-radius); font-size: var(--fs-base); }
-.nom-ad-chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 1px 8px; vertical-align: middle; }
-.nom-ad-chip + .nom-ad-chip { margin: 0 0 0 4px; }
 .nom-more { font-family: var(--tf-num); }

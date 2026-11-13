@@ -8,6 +8,7 @@ import { downloadFile } from '@/shared/api/download'
 import { formatRuDate } from '@/shared/lib/dates'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
+import { formatCode } from '@/shared/tnved/codes'
 import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
@@ -215,9 +216,9 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
           <SearchField className="nct-search" value={query} onChange={setQuery} placeholder="Наименование, ТН ВЭД, номер строки" label="Поиск по строкам" />
           <div className="dir-seg nct-tabs" role="radiogroup" aria-label="Шаг">
             {rowFilters.map((item) => <button key={item.value} type="button" role="radio" aria-checked={filter === item.value}
-              className={[filter === item.value ? 'active' : '', item.value === 'action' && counts.action > 0 ? 'warn' : ''].join(' ').trim() || undefined}
+              className={filter === item.value ? 'active' : undefined}
               onClick={() => { setFilter(item.value); setSelected(new Set()) }}>
-              {item.label}<span className="dir-count">{counts[item.value] ?? 0}</span>
+              {item.label}<span className={item.value === 'action' && counts.action > 0 ? 'count warn' : 'count'}>{counts[item.value] ?? 0}</span>
             </button>)}
           </div>
           {picked.length > 0 && <div className="nct-selection" role="group" aria-label="Выбранные строки">
@@ -277,7 +278,10 @@ const emptyText: Record<RowFilter, string> = {
 
 // Ячейка-поле: сохраняется, когда фокус уходит (Enter — сохранить, Esc — вернуть как было).
 // key по значению с сервера — после сохранения или обновления поле показывает актуальное.
-function Cell({ value, label, disabled, remark, onSave }: { value: string; label: string; disabled: boolean; remark?: string; onSave: (value: string) => Promise<boolean> }) {
+// format — вид вне режима ввода (код ТН ВЭД группами); в фокусе поле показывает значение как есть.
+function Cell({ value, label, disabled, remark, format, onSave }: {
+  value: string; label: string; disabled: boolean; remark?: string; format?: (value: string) => string; onSave: (value: string) => Promise<boolean>
+}) {
   const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') event.currentTarget.blur()
     if (event.key === 'Escape') { event.currentTarget.value = value; event.currentTarget.blur() }
@@ -286,14 +290,17 @@ function Cell({ value, label, disabled, remark, onSave }: { value: string; label
     const input = event.currentTarget
     const next = input.value.trim()
     if (next !== value && !await onSave(next)) input.value = value
+    if (format) input.value = format(input.value)
   }
-  return <input key={value} className={remark ? 'nct-cell remark' : 'nct-cell'} defaultValue={value} disabled={disabled}
-    aria-label={label} title={remark ? `Замечание НКТ: ${remark}` : value} onKeyDown={onKey} onBlur={(event) => void onBlur(event)} />
+  return <input key={value} className={remark ? 'nct-cell remark' : 'nct-cell'} defaultValue={format ? format(value) : value} disabled={disabled}
+    aria-label={label} title={remark ? `Замечание НКТ: ${remark}` : value} onKeyDown={onKey} onBlur={(event) => void onBlur(event)}
+    onFocus={format && ((event) => { event.currentTarget.value = value })} />
 }
 
 // Подпись под полем — значение из инвойса, если оно отличается от поля заявки.
-const fromInvoice = (source: string, value: string) => source && source.trim() !== value.trim()
-  ? <span className="nct-sub" title={source}>в инвойсе: {source}</span> : null
+// code — код ТН ВЭД: моноширинным и группами 4-2-3-1.
+const fromInvoice = (source: string, value: string, code = false) => source && source.trim() !== value.trim()
+  ? <span className="nct-sub" title={source}>в инвойсе: {code ? <code>{formatCode(source)}</code> : source}</span> : null
 
 function BatchRow({ row, same, selected, history, units, actions, onToggle }: {
   row: NctRow; same?: number[]; selected: boolean; history: NctHistory[]; units: string[]; actions: RowActions; onToggle: (event: MouseEvent) => void
@@ -304,8 +311,8 @@ function BatchRow({ row, same, selected, history, units, actions, onToggle }: {
   const hint = statusHint(row)
   const linked = row.fields.name_kk === row.fields.name_ru && row.fields.short_name_ru === row.fields.name_ru
   const resend = canEdit && row.status !== 'draft' && row.requestId !== null && row.duplicates.length === 0 && row.fields.oktru !== ''
-  const field = (key: keyof NctFields) => <Cell value={row.fields[key]} label={`${fieldLabels[key]}, строка ${row.sourceRow}`} disabled={!canEdit}
-    remark={remarks[key]} onSave={(value) => save(row, { [key]: value })} />
+  const field = (key: keyof NctFields, format?: (value: string) => string) => <Cell value={row.fields[key]} label={`${fieldLabels[key]}, строка ${row.sourceRow}`}
+    disabled={!canEdit} remark={remarks[key]} format={format} onSave={(value) => save(row, { [key]: value })} />
 
   return <>
     <tr className={selected ? 'selected' : undefined} title={history.length ? history.map((item) =>
@@ -352,7 +359,7 @@ function BatchRow({ row, same, selected, history, units, actions, onToggle }: {
         : <code>{row.ntin}</code> : <span className="dir-none">—</span>}
         {row.requestId && <span className="nct-sub">заявка {row.requestId}</span>}
       </td>
-      <td className="nct-tnved-col">{field('tnved')}{fromInvoice(row.source.hsCode, row.fields.tnved)}</td>
+      <td className="nct-tnved-col">{field('tnved', formatCode)}{fromInvoice(row.source.hsCode, row.fields.tnved, true)}</td>
       <td className="nct-country-col">{field('country')}</td>
       <td className="nct-unit-col">
         {/* Выбор из единиц компании (настройки); единица строки, которой там нет, остаётся в списке. */}

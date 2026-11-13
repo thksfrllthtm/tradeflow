@@ -14,13 +14,13 @@ import { useRiskIndicatorsPanel } from '../riskIndicators/RiskIndicatorsPanel'
 import { nomenclatureApi } from './nomenclatureApi'
 import { useCodeCheck } from './CodeCheck'
 import { AntiDumpingPanel } from './AntiDumpingPanel'
-import { countryNames, formatMeasureCode, percentText } from './antiDumping'
+import { countryNames, percentText } from './antiDumping'
 import '@/shared/styles/list-page.css'
 import '../components/DirectoryTransfer.css'
 import './nomenclature.css'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { AntiDumpingRef, NomenclatureCode, NomenclatureImport } from '@/shared/tnved/nomenclature'
-import { nameParts } from '@/shared/tnved/codes'
+import { formatCode, nameParts } from '@/shared/tnved/codes'
 
 const pageSize = 100
 
@@ -76,7 +76,7 @@ export function NomenclaturePage({ user, onLogout }: { user: User; onLogout: () 
 
       {codeCheck.panel}
       {antiDumpingOpen && <AntiDumpingPanel onLoaded={setAntiDumpingCount}
-        onPickCode={(code) => { setQuery(formatMeasureCode(code)); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />}
+        onPickCode={(code) => { setQuery(formatCode(code)); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />}
       {riskIndicators.panel}
       {error && <p className="dir-transfer-error nom-note" role="alert">{error}<IconButton size="xs" tone="ghost" className="dir-transfer-close" onClick={() => setError('')} label="Закрыть сообщение"><CloseIcon size={14} /></IconButton></p>}
 
@@ -144,7 +144,7 @@ function AntiDumpingCell({ measure }: { measure: AntiDumpingRef }) {
     !measure.exact && 'мера на часть товаров позиции — сверьте описание товара с решением ЕЭК',
     measure.suspended && 'временно не применяется',
   ].filter(Boolean).join(' · ')
-  const className = measure.suspended ? 'nom-ad-chip off' : measure.exact ? 'nom-ad-chip' : 'nom-ad-chip maybe'
+  const className = measure.suspended ? 'badge nom-ad-chip' : measure.exact ? 'badge error nom-ad-chip' : 'badge warn nom-ad-chip'
   const body = <><b>{measure.exact ? value : 'возможно'}</b><small>{measure.suspended ? 'не применяется' : measure.countryNames}</small></>
   return measure.documentUrl
     ? <a className={className} href={measure.documentUrl} target="_blank" rel="noreferrer" title={title}>{body}</a>

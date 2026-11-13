@@ -64,7 +64,9 @@ const isStale = (at: string) => Date.now() - Date.parse(at) > staleDays * 24 * 6
 // название и источник, дата обновления; справа кнопка; под строкой — сообщения и подробности.
 function Row({ title, updatedAt, meta, source, sourceTitle, action, children }: { title: string; updatedAt?: string; meta: ReactNode; source: string; sourceTitle: string; action: ReactNode; children?: ReactNode }) {
   const stale = updatedAt !== undefined && isStale(updatedAt)
-  return <li className={!updatedAt ? 'du-row' : stale ? 'du-row warn' : 'du-row ok'}>
+  const tone = !updatedAt ? '' : stale ? 'warn' : 'ok'
+  return <li className={tone ? `du-row ${tone}` : 'du-row'}>
+    <span className={tone ? `status-dot ${tone}` : 'status-dot'} aria-hidden="true" />
     <div className="du-main">
       <span className="du-title"><b>{title}</b><a className="du-source" href={source} target="_blank" rel="noreferrer" title={sourceTitle}>{new URL(source).hostname.replace(/^www\./, '')}<ExternalIcon size={14} /></a></span>
       <span className="du-meta">{meta}{stale && <span className="badge warn">Не обновлялось больше {staleDays} дней</span>}</span>

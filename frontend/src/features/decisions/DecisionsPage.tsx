@@ -108,7 +108,7 @@ export function DecisionsPage({ user, onLogout }: { user: User; onLogout: () => 
           <div className="dir-seg dc-tabs" role="radiogroup" aria-label="Статус">
             {filters.map((item) => <button key={item.value} type="button" role="radio" aria-checked={filter === item.value}
               className={`${filter === item.value ? 'active' : ''}${item.value === 'pending' && (stats?.pending ?? 0) > 0 ? ' warn' : ''}`} onClick={() => setFilter(item.value)}>
-              {item.label}{counts[item.value] !== undefined && <span className="dir-count">{counts[item.value]}</span>}
+              {item.label}{counts[item.value] !== undefined && <span className="count">{counts[item.value]}</span>}
             </button>)}
           </div>
         </div>
@@ -131,8 +131,8 @@ export function DecisionsPage({ user, onLogout }: { user: User; onLogout: () => 
                     <td className="dc-price-col">{item.unitPriceUsd ? <><CopyCode code={item.unitPriceUsd.replace('.', ',')} number /> USD</> : <span className="dir-none">—</span>}</td>
                     <td className="dc-status-col">
                       <span className={`status-dot ${decisionStatusTones[item.status]} dc-status ${item.status}`}>{decisionStatusLabels[item.status]}</span>
-                      {item.agentCorrect === false && <span className="dc-ai bad" title={`ИИ ошибся: предлагал ${formatCode(item.agentCode)}`}>ИИ</span>}
-                      {item.agentCorrect === true && <span className="dc-ai ok" title="ИИ подобрал этот код верно">ИИ</span>}
+                      {item.agentCorrect === false && <span className="tag dc-ai bad" title={`ИИ ошибся: предлагал ${formatCode(item.agentCode)}`}>ИИ</span>}
+                      {item.agentCorrect === true && <span className="tag dc-ai ok" title="ИИ подобрал этот код верно">ИИ</span>}
                     </td>
                     <td className="dc-source-col">{decisionSourceLabels[item.source]}</td>
                     <td className="dc-by-col">{item.createdByName || <span className="dir-none">—</span>}</td>

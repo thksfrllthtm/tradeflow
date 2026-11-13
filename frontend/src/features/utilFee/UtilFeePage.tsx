@@ -8,6 +8,7 @@ import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatMoney, formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { moneyText } from '@/shared/lib/rounding'
 import { useTodayRates } from '@/shared/api/todayRates'
+import { formatCode } from '@/shared/tnved/codes'
 import { User } from '@/shared/types/user'
 import { UtilFeeInput, UtilFeeMatch, UtilFeeMaterial, UtilFeeResult, UtilFeeSection, utilFeeApi } from './utilFeeApi'
 import { DEFAULT_MRP } from './feeRows'
@@ -23,8 +24,6 @@ const needLabels: Record<UtilFeeMatch['kind'], string> = { product: 'массу 
 
 const money = (value: string) => `${formatRuNumber(value)} KZT`
 const digits = (code: string) => code.replace(/\s/g, '')
-// Код любой длины — теми же группами, что полный (4-2-3-1): «8701 21 101», «4011 20», «8516 50 000 0».
-const groupCode = (code: string) => [code.slice(0, 4), code.slice(4, 6), code.slice(6, 9), code.slice(9)].filter(Boolean).join(' ')
 
 // «Один товар» — тоже в браузере сотрудника, как таблица: переживает обновление и переход в другой раздел.
 const ONE_KEY = 'utilFee.one'
@@ -133,13 +132,13 @@ export function UtilFeePage({ user, onLogout }: { user: User; onLogout: () => vo
           <section className="uf-answer" aria-label="Код в перечне">
             {result.matches.length > 0
               ? <div className="uf-verdict yes">
-                <h2>Код <code>{groupCode(result.code)}</code> — утильсбор платится {[...new Set(result.matches.map((match) => match.kind))].map((kind) => verdictLabels[kind]).join(' и ')}</h2>
+                <h2>Код <code>{formatCode(result.code)}</code> — утильсбор платится {[...new Set(result.matches.map((match) => match.kind))].map((kind) => verdictLabels[kind]).join(' и ')}</h2>
                 <ul className="uf-why">{result.matches.map((match) => <li key={`${match.section}-${match.item}`}>
                   <span className={`uf-pay ${match.kind}`}>{payLabels[match.kind]}</span>
                   <div>
                     <b>Раздел {match.section}, пункт {match.item}{match.k !== undefined && <> · k = {formatRuNumber(match.k)}</>}</b>
                     <p>{match.title}</p>
-                    <small>Позиция перечня: <code>{groupCode(match.prefix)}</code>{match.prefix.length < 10 && ' и все коды, которые с неё начинаются'}</small>
+                    <small>Позиция перечня: <code>{formatCode(match.prefix)}</code>{match.prefix.length < 10 && ' и все коды, которые с неё начинаются'}</small>
                     {match.note && <p className="uf-note-line"><AlertIcon size={14} />{match.note}</p>}
                   </div>
                 </li>)}</ul>
@@ -147,11 +146,11 @@ export function UtilFeePage({ user, onLogout }: { user: User; onLogout: () => vo
               </div>
               : result.possible.length > 0
                 ? <div className="uf-verdict maybe">
-                  <h2>Код <code>{groupCode(result.code)}</code> — зависит от полного кода</h2>
+                  <h2>Код <code>{formatCode(result.code)}</code> — зависит от полного кода</h2>
                   <p>Утильсбор платится, только если полный код — один из кодов ниже. Выберите его или введите код полностью.</p>
                 </div>
                 : <div className="uf-verdict no">
-                  <h2>Код <code>{groupCode(result.code)}</code> не входит в перечень</h2>
+                  <h2>Код <code>{formatCode(result.code)}</code> не входит в перечень</h2>
                   <p>Утильсбор за этот товар и его упаковку не платится.</p>
                 </div>}
 
@@ -164,7 +163,7 @@ export function UtilFeePage({ user, onLogout }: { user: User; onLogout: () => vo
                   <p>Если полный код {items.length > 1 ? 'один из этих' : 'такой'} — ещё <b>{payLabels[items[0].kind]}</b>: раздел {sectionNumber}{k !== undefined && <>, k = {formatRuNumber(k)}</>}</p>
                   <small>{items[0].title}</small>
                   <div className="uf-picks">{items.map((match) => <button type="button" className="secondary" key={match.item} onClick={() => setCode(match.prefix)} title="Посчитать по этому коду">
-                    <code>{groupCode(match.prefix)}</code><small>п. {match.item}</small>
+                    <code>{formatCode(match.prefix)}</code><small>п. {match.item}</small>
                   </button>)}</div>
                 </div>
               })}
@@ -312,7 +311,7 @@ function ListTable({ sections, query, fields, showList, onPick }: ListProps) {
           {expanded && section.items.map((item) => <tr key={item.item} className="uf-item" tabIndex={0} title="Посчитать утильсбор по этому коду"
             onClick={() => onPick(item.prefix)} onKeyDown={(event) => { if (event.key === 'Enter') onPick(item.prefix) }}>
             <td className="c-item">{item.item}</td>
-            <td className="c-code">{groupCode(item.prefix)}{item.prefix.length < 10 && <span className="uf-hint"> и все коды, что с него начинаются</span>}</td>
+            <td className="c-code"><code>{formatCode(item.prefix)}</code>{item.prefix.length < 10 && <span className="uf-hint"> и все коды, что с него начинаются</span>}</td>
             <td className="c-kind" />
             <td className="c-count" />
             <td className="c-k">{item.k !== undefined ? formatRuNumber(item.k) : <span className="uf-hint">—</span>}</td>

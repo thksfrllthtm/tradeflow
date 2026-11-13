@@ -13,7 +13,7 @@
 .dl-was { color: var(--tf-faint); font-size: var(--fs-xs); }
 .dl-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .dl-item { display: grid; gap: 4px; padding: 8px 12px; border: 1px solid var(--tf-border); border-left-width: 3px; border-radius: var(--tf-radius); background: var(--tf-bg); }
-.dl-item.yes { border-left-color: var(--tf-green); }
+.dl-item.yes { border-left-color: var(--tf-ok); }
 .dl-item.maybe { border-left-color: var(--tf-warn-dot); }
 .dl-item.no { border-left-color: var(--tf-border-strong); background: var(--tf-bg); }
 /* Свёрнутая мера: заголовок — кнопка раскрытия, стрелка справа от плашки. */
@@ -26,7 +26,7 @@
 .dl-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .dl-top .badge { flex: none; }
 .dl-top b { flex: 1; color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; }
-.dl-kind { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: var(--tf-radius-sm); background: var(--tf-green); color: var(--tf-on-green); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .02em; vertical-align: 1px; }
+.dl-kind { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: var(--tf-radius-sm); background: var(--tf-ok); color: var(--tf-on-green); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .02em; vertical-align: 1px; }
 /* Метка — в цвет статуса: «возможно» оранжевая, «не относится» серая (белый текст — контраст не ниже 4.5:1). */
 .dl-item.maybe .dl-kind { background: var(--tf-warn-text); }
 .dl-item.no .dl-kind { background: var(--tf-faint); }

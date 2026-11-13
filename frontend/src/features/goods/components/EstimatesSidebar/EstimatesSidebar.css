@@ -1,4 +1,4 @@
-/* Список смет слева. Кнопки, поиск (.dir-search), счётчик (.dir-count), статус (.badge) — общие классы
+/* Список смет слева. Кнопки, поиск (.dir-search), счётчик (.count), статус (.status-dot) — общие классы
    (base.css, list-page.css); здесь — раскладка и пункты списка. Активный пункт — мягкий зелёный фон.
    Смета открыта — узкая полоса (.es-rail), список выезжает поверх сметы (.es-panel).
    Кнопки с двумя классами — чтобы перебить общий стиль button:hover. */
@@ -55,9 +55,8 @@
 .es-item-sub .es-none { color: var(--tf-muted); }
 .es-owner { color: var(--tf-green); font-style: normal; }
 
-/* Статус — .badge (черновик — нейтральный, рассчитано — .ok); на активном пункте нейтральный — на белом. */
+/* Статус — точка .status-dot: черновик — нейтральная, рассчитано — .ok. */
 .es-status { flex: 0 0 auto; }
-.es-item.active .es-status:not(.ok) { background: var(--tf-card); }
 
 /* Удаление — .icon-button.ghost.sm.danger, появляется при наведении на пункт. */
 .es-remove { position: absolute; right: 6px; bottom: 4px; opacity: 0; }

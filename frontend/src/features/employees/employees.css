@@ -17,8 +17,8 @@
 /* Правка имени и email в строке, число смет, панель смет сотрудника */
 .emp-edit { display: grid; gap: 6px; }
 .emp-table .emp-count-col { width: 80px; text-align: center; }
-.emp-table .emp-count { min-width: 40px; height: var(--h-sm); padding: 0 12px; border: 1px solid var(--tf-muted); border-radius: 999px; background: var(--tf-card); color: var(--tf-green); font-size: var(--fs-sm); font-weight: 600; }
-.emp-table .emp-count:hover:not(:disabled) { border-color: var(--tf-green); background: var(--tf-green-soft); }
+/* Число смет — общая .chip-button; здесь только ширина. */
+.emp-table .emp-count { min-width: 40px; justify-content: center; font-variant-numeric: tabular-nums; }
 .emp-actions { flex-wrap: wrap; }
 
 .emp-estimates { width: min(520px, 100%); }
@@ -27,7 +27,7 @@
 .emp-estimates-list a:hover { border-color: var(--tf-muted); background: var(--tf-chip); }
 .emp-estimate-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .emp-estimate-top strong { overflow: hidden; font-size: var(--fs-md); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.emp-estimate-top .badge { flex: 0 0 auto; font-style: normal; }
+.emp-estimate-top .status-dot { flex: 0 0 auto; }
 .emp-estimates-list small { color: var(--tf-muted); font-size: var(--fs-xs); }
 .emp-estimates-empty { margin: 16px 0 0; color: var(--tf-muted); font-size: var(--fs-md); }
 .emp-estimates-error { margin: 16px 0 0; color: var(--tf-error); font-size: var(--fs-md); font-weight: 600; }

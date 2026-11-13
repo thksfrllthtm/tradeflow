@@ -15,7 +15,7 @@ import { russianPart } from './ItemCard'
 
 export const verdictLabels: Record<AgentCandidate['verdict'], string> = { fits: 'подходит', doubtful: 'возможно', no: 'не подходит' }
 // Тон бейджа (.badge) по вердикту.
-const verdictBadge: Record<AgentCandidate['verdict'], string> = { fits: 'badge ok', doubtful: 'badge warn', no: 'badge' }
+export const verdictBadge: Record<AgentCandidate['verdict'], string> = { fits: 'badge ok', doubtful: 'badge warn', no: 'badge' }
 
 export type Applied = { code?: string; name?: string; nameRu?: string }
 
@@ -77,8 +77,8 @@ function NameEditor({ suggested, applied, busy, onApply }: { suggested: string; 
 export function CandidateRates({ candidate }: { candidate: AgentCandidate }) {
   return <>
     {candidate.nomenclature && <div className="ag-chips">
-      <span className="ag-chip">Пошлина {candidate.nomenclature.tariffText || 'не указана'}</span>
-      <span className="ag-chip">НДС {candidate.nomenclature.vatPercent || '16'}%</span>
+      <span className="chip">Пошлина {candidate.nomenclature.tariffText || 'не указана'}</span>
+      <span className="chip">НДС {candidate.nomenclature.vatPercent || '16'}%</span>
     </div>}
     {candidate.nomenclature?.antiDumping?.map((measure) => <p key={measure.number} className={measure.exact && !measure.suspended ? 'ag-antidumping' : 'ag-antidumping maybe'}>
       {measure.suspended ? 'Антидемпинг временно не применяется' : measure.exact ? 'Антидемпинг' : 'Возможен антидемпинг'}: {measure.number} «{measure.shortName}» — {measure.countries.map((country) => `${measure.countryNames && measure.countries.length === 1 ? measure.countryNames : country} ${(measure.rates[country] ?? '').replace('.', ',')}%`).join(', ')}

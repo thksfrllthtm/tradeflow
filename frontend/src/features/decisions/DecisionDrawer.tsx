@@ -91,7 +91,7 @@ export function DecisionDrawer({ id, admin, onClose, onChanged }: Props) {
     <span className="dc-head-name">{title || 'Запись базы решений'}</span>
     {decision
       ? <span className="dc-head-meta">
-        <span className={`status-dot ${decisionStatusTones[decision.status]} dc-status ${decision.status}`}>{decisionStatusLabels[decision.status]}</span>
+        <span className={`badge ${decisionStatusTones[decision.status]} dc-status ${decision.status}`}>{decisionStatusLabels[decision.status]}</span>
         <span>{decisionSourceLabels[decision.source]}{decision.createdByName && ` · ${decision.createdByName}`} · <time dateTime={decision.createdAt}>{formatRuDate(decision.createdAt.slice(0, 10))}</time></span>
         {decision.verifiedByName && decision.verifiedAt && <span>проверил {decision.verifiedByName} · <time dateTime={decision.verifiedAt}>{formatRuDate(decision.verifiedAt.slice(0, 10))}</time></span>}
       </span>

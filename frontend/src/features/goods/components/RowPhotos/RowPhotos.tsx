@@ -100,7 +100,7 @@ export function RowPhotos({ items, itemId, startIndex, onClose, onRemove, onMake
         </header>
 
         <section className="rp-section">
-          <h3>Фото строки <span className="dir-count">{photos.length}</span></h3>
+          <h3>Фото строки <span className="count">{photos.length}</span></h3>
           <div className="rp-grid" role="listbox" aria-label="Все фото строки">
             {photos.map((photo, at) => <button key={at} type="button" role="option" aria-selected={at === current} className={at === current ? 'rp-thumb active' : 'rp-thumb'} onClick={() => select(at)} title={at === 0 ? 'Главное фото' : `Фото ${at + 1}`}>
               <img src={photo} alt="" />{at === 0 && <i>главное</i>}

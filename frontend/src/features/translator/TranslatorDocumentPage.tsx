@@ -14,7 +14,7 @@ import { isAdmin, User } from '@/shared/types/user'
 import { HistoryDrawer } from './HistoryDrawer'
 import { SegmentEditor } from './SegmentEditor'
 import { TaggedText } from './TaggedText'
-import { documentStatusLabels, documentStatusTone, languageLabel, Segment, SegmentStatus, segmentStatusLabels, skippedSummary, TranslatorDocument, translatorApi } from './translatorApi'
+import { documentStatusLabels, documentStatusTone, languageLabel, Segment, SegmentStatus, segmentStatusLabels, segmentStatusTone, skippedSummary, TranslatorDocument, translatorApi } from './translatorApi'
 import '@/shared/styles/list-page.css'
 import './translator.css'
 
@@ -284,12 +284,13 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
           <span>{translating ? 'Переводим…' : 'Переведено'} <b>{done}</b> из {segments.length}</span>
         </div>
         <div className="tr-counts">
-          {statuses.map((status) => <span key={status} className={`tr-count st-${status}${counts[status] === 0 ? ' zero' : ''}`}><i aria-hidden="true" />{segmentStatusLabels[status]} <b>{counts[status]}</b></span>)}
+          {statuses.map((status) => <span key={status} className={counts[status] === 0 ? 'tr-count zero' : 'tr-count'}>
+            <span className={`status-dot ${segmentStatusTone[status]}`} aria-hidden="true" />{segmentStatusLabels[status]} <b>{counts[status]}</b></span>)}
         </div>
         <SearchField className="tr-search" value={search} onChange={setSearch} placeholder="Найти в оригинале или переводе" label="Поиск по сегментам" />
         <div className="dir-seg" role="radiogroup" aria-label="Показать сегменты">
           {filters.map((item) => <button key={item.value} type="button" role="radio" aria-checked={filter === item.value} className={filter === item.value ? 'active' : undefined} onClick={() => setFilter(item.value)}>
-            {item.label} <span className="tr-filter-count">{filterCounts[item.value]}</span>
+            {item.label}<span className="count">{filterCounts[item.value]}</span>
           </button>)}
         </div>
       </div>}
@@ -316,7 +317,7 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
                   onMove: move,
                   onClose: close,
                 }} />
-                {segment.qa.length > 0 && <small className="tr-qa tr-qa-chip"><AlertIcon size={14} /> {segment.qa.map((item) => item.message).join(' · ')}</small>}
+                {segment.qa.length > 0 && <small className="chip warn tr-qa-chip"><AlertIcon size={14} /> {segment.qa.map((item) => item.message).join(' · ')}</small>}
                 {/* Одна строка: главное действие с подсказкой клавиш внутри, вспомогательные рядом,
                     переход по абзацам и закрытие — справа. Клавиши — в подсказках кнопок. */}
                 <div className="tr-seg-tools">

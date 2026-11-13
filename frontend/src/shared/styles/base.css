@@ -297,16 +297,38 @@ button.lg, .secondary.lg { padding: 9px 17px; font-size: var(--fs-base); }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
 
 /* ── Бейдж статуса: .badge + тон (ok, warn, error, info). Точка-статус в таблицах: .status-dot + тон. ── */
-.badge { display: inline-flex; align-items: center; gap: 4px; min-height: 22px; padding: 2px 8px; border-radius: 999px; background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 600; line-height: 1.2; white-space: nowrap; }
+.badge { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 2px 8px; border-radius: 999px; background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 600; line-height: 1.2; white-space: nowrap; }
 .badge.ok { background: var(--tf-ok-bg); color: var(--tf-ok); }
 .badge.warn { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 .badge.error { background: var(--tf-error-bg); color: var(--tf-error); }
 .badge.info { background: var(--tf-info-bg); color: var(--tf-info); }
 .status-dot { display: inline-flex; align-items: center; gap: 8px; color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 500; white-space: nowrap; }
-.status-dot::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--tf-faint); }
+.status-dot::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tf-faint); }
 .status-dot.ok::before { background: var(--tf-ok); }
 .status-dot.warn { color: var(--tf-warn-text); font-weight: 600; }
 .status-dot.warn::before { background: var(--tf-warn-dot); }
 .status-dot.error { color: var(--tf-error); font-weight: 600; }
 .status-dot.error::before { background: var(--tf-error); }
 .status-dot.info::before { background: var(--tf-info); }
+
+/* Статус: в таблицах и списках — точка (.status-dot), в шапке карточки или панели — бейдж (.badge).
+   Зелёный статуса — только --tf-ok; жёлтый — только --tf-warn-dot (точки) и --tf-warn-* (бейдж, текст).
+   --tf-green — для действий и выбранного, --tf-ai — только для ИИ. Своя переменная тона на месте — --tone. */
+
+/* Чип: значение или фильтр-«таблетка» 28px. .chip-button — нажимаемый, тона warn / error и выбранный .active. */
+.chip, .chip-button { display: inline-flex; align-items: center; gap: 6px; min-height: var(--h-sm); padding: 0 12px; border: 1px solid transparent; border-radius: 999px; background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; line-height: 18px; white-space: nowrap; }
+.chip-button { border-color: var(--tf-border); background: var(--tf-card); color: var(--tf-text); cursor: pointer; }
+.chip-button:hover:not(:disabled) { border-color: var(--tf-muted); background: var(--tf-chip); }
+.chip.warn, .chip-button.warn { border-color: var(--tf-warn-border); background: var(--tf-warn-bg); color: var(--tf-warn-text); }
+.chip.error, .chip-button.error { border-color: var(--tf-error-border); background: var(--tf-error-bg); color: var(--tf-error); }
+.chip-button.warn:hover:not(:disabled) { border-color: var(--tf-warn-text); background: var(--tf-warn-bg); }
+.chip-button.error:hover:not(:disabled) { border-color: var(--tf-error); background: var(--tf-error-bg); }
+.chip-button.active, .chip-button.active:hover:not(:disabled) { border-color: var(--tf-green); background: var(--tf-green-soft); color: var(--tf-text); }
+
+/* Мелкая метка рядом с текстом: «ИИ», код валюты, код антидемпинга. */
+.tag { display: inline-flex; align-items: center; flex: none; padding: 0 6px; border-radius: var(--tf-radius-sm); background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 600; line-height: 18px; letter-spacing: 0; white-space: nowrap; }
+
+/* Счётчик: число в таблетке; тона warn / error. В неактивном сегменте .dir-seg — белый (list-page.css). */
+.count { display: inline-block; min-width: 22px; padding: 0 8px; border-radius: 999px; background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 600; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
+.count.warn { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
+.count.error { background: var(--tf-error-bg); color: var(--tf-error); }

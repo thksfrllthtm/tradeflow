@@ -87,8 +87,8 @@ export function TnvedPicker({ value, onChange, disabled = false }: { value: stri
       {selected === undefined ? null : selected ? <>
         <span className="tnved-picker-name" title={nameParts(selected.name).join(' ')}>{shortName(selected)}</span>
         <span className="tnved-picker-rates">
-          {rateList(selected).map((rate) => <i key={rate}>{rate}</i>)}
-          {selected.antiDumping?.some((measure) => measure.exact && !measure.suspended) && <i className="warn">есть антидемпинг</i>}
+          {rateList(selected).map((rate) => <span key={rate} className="chip">{rate}</span>)}
+          {selected.antiDumping?.some((measure) => measure.exact && !measure.suspended) && <span className="chip warn">есть антидемпинг</span>}
         </span>
       </> : <span className="warn">Кода нет в номенклатуре ТН ВЭД ЕАЭС — проверьте код</span>}
     </div>}

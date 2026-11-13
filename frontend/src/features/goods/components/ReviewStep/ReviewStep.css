@@ -97,16 +97,10 @@
 .rv-panel-note { color: var(--tf-text-2); font-size: var(--fs-md); }
 .rv-panel-end { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .rv-panel .dir-seg button { display: inline-flex; align-items: center; gap: 6px; }
-.rv-all-ok { color: var(--tf-green); font-size: var(--fs-sm); font-weight: 500; }
+.rv-all-ok { color: var(--tf-ok); font-size: var(--fs-sm); font-weight: 500; }
 .rv-chips { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-/* Чипы-фильтры проблем: красные — ошибки, жёлтые — предупреждения, серый — «Код от ИИ» (не проблема). */
-.rv-step .rv-pchip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 1px solid transparent; border-radius: 999px; font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; }
-.rv-pchip i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.rv-step .rv-pchip.error { border-color: var(--tf-error-border); background: var(--tf-error-bg); color: var(--tf-error); }
-.rv-step .rv-pchip.warn { border-color: var(--tf-warn-border); background: var(--tf-warn-bg); color: var(--tf-warn-text); }
-.rv-step .rv-pchip.neutral { border-color: var(--tf-border); background: var(--tf-chip); color: var(--tf-text-2); }
-.rv-step .rv-pchip:hover:not(:disabled) { filter: brightness(.97); }
-.rv-step .rv-pchip.active { box-shadow: inset 0 0 0 1.5px currentColor; }
+/* Чипы-фильтры проблем — общие .chip-button: .error — ошибки, .warn — предупреждения, без тона — «Код от ИИ»
+   (не проблема), выбранный — .active. Точка тона — .status-dot без текста (остаётся цветной и у выбранного). */
 .rv-next { display: inline-flex; align-items: center; gap: 6px; min-height: var(--h-sm); }
 .rv-next kbd { padding: 0 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); background: var(--tf-chip); color: var(--tf-muted); font: inherit; font-size: var(--fs-xs); line-height: 14px; }
 .rv-check-source { max-width: 340px; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }

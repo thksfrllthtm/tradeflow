@@ -32,9 +32,7 @@
 .est-steps.compact .est-step-num { width: 20px; height: 20px; font-size: var(--fs-xs); }
 .est-steps.compact button.active .est-step-num { border-color: var(--tf-green); background: var(--tf-green); }
 .est-steps.compact button.done .est-step-num { border-color: var(--tf-green); background: var(--tf-green-soft); color: var(--tf-green); }
-.est-steps.compact button.unfinished .est-step-num { border: 0; color: var(--tf-ai); font-size: var(--fs-md); }
-.est-step-count { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--tf-warn-bg); color: var(--tf-warn-text); font-size: var(--fs-sm); font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-.est-step-count.bad { background: var(--tf-error-bg); color: var(--tf-error); }
+.est-steps.compact button.unfinished .est-step-num { border: 0; color: var(--tf-warn-text); font-size: var(--fs-md); }
 
 /* Дисклеймер — одна строка внизу, полный текст — в подсказке. */
 .goods-estimates-app .goods-disclaimer { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; margin: 16px 0 0; padding: 0 2px; border: 0; background: none; color: var(--tf-muted); font-size: var(--fs-sm); }

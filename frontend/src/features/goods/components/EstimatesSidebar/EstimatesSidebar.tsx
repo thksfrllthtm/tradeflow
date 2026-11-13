@@ -42,7 +42,7 @@ export function EstimatesSidebar({ title, estimates, selectedId, docked, loading
 
   const list = <>
     <div className="es-head">
-      <h2>{title}{estimates.length > 0 && <span className="dir-count">{estimates.length}</span>}</h2>
+      <h2>{title}{estimates.length > 0 && <span className="count">{estimates.length}</span>}</h2>
       {!docked && <button type="button" className="icon-button ghost" onClick={() => setOpen(false)} title="Закрыть список (Esc)" aria-label="Закрыть список смет"><CloseIcon /></button>}
     </div>
     <div className="es-tools">
@@ -64,7 +64,7 @@ export function EstimatesSidebar({ title, estimates, selectedId, docked, loading
             <Link href={hrefOf(estimate.id)} aria-current={estimate.id === selectedId ? 'page' : undefined} title={name}>
               <span className="es-item-top">
                 <strong>{name}</strong>
-                <span className={calculated ? 'badge ok es-status' : 'badge es-status'}>{estimate.status}</span>
+                <span className={calculated ? 'status-dot ok es-status' : 'status-dot es-status'}>{estimate.status}</span>
               </span>
               <span className="es-item-sub">
                 <span className={estimate.client.trim() ? undefined : 'es-none'}>{estimateSubtitle(estimate)}{estimate.ownerName && <em className="es-owner" title="Сотрудник, создавший смету"> · {estimate.ownerName}</em>}</span>

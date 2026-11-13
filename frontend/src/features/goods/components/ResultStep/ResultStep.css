@@ -113,7 +113,7 @@
 .goods-page .rs-table .rs-name-sub { color: var(--tf-muted); font-weight: 400; }
 .rs-reason { margin-top: 2px; font-size: var(--fs-sm); font-weight: 600; }
 .goods-page .rs-table .rs-code { text-align: left; }
-.goods-page .rs-table .rs-code .copy-code { margin-left: -4px; color: var(--tf-text); font-family: var(--tf-mono); font-size: var(--fs-sm); letter-spacing: 0; }
+.goods-page .rs-table .rs-code .copy-code { margin-left: -4px; color: var(--tf-text); font-family: var(--tf-mono); font-size: var(--fs-md); font-weight: 400; letter-spacing: 0; }
 .goods-page .rs-table td.rs-pay { font-weight: 600; }
 
 /* Цена — поле, которое выглядит как текст; рамка — при наведении и вводе. */
@@ -143,10 +143,11 @@
 .rp-block { display: grid; gap: 8px; }
 .rp-block h3 { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 600; }
 .rp-block-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.rs-step .rp button.rp-code, .rp .rp-code { justify-self: start; margin: 0 0 0 -4px; color: var(--tf-text); font-family: var(--tf-mono); font-size: var(--fs-lg); font-weight: 500; letter-spacing: .02em; }
+.rs-step .rp button.rp-code, .rp .rp-code { justify-self: start; margin: 0 0 0 -4px; color: var(--tf-text); font-family: var(--tf-mono); font-size: var(--fs-lg); font-weight: 500; letter-spacing: 0; }
 .rp-muted { margin: 0; color: var(--tf-muted); font-size: var(--fs-md); line-height: 1.45; overflow-wrap: anywhere; }
 .rp-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
-.rp-chips span { padding: 4px 8px; border-radius: var(--tf-radius); background: var(--tf-chip); color: var(--tf-text); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
+/* Пошлина и НДС — общие .chip (base.css); цифры — шрифтом чисел. */
+.rp-chips .chip { font-family: var(--tf-num); }
 .rp-dump { display: flex; align-items: center; gap: 8px; color: var(--tf-text-2); font-size: var(--fs-md); }
 .rp-price-field { position: relative; display: flex; align-items: center; margin: 0; }
 /* Поле — общее (base.css, 36px); справа место под «USD». */
@@ -172,7 +173,8 @@
 }
 
 /* ── Состояние с проблемами: строки без заливки, значок у номера; ошибки — у своих полей в панели ── */
-.rs-state.todo { background: var(--tf-warn-bg); color: var(--tf-ai); }
+/* «Не указана цена» — тот же жёлтый круг, что «Проверить» (--tf-warn-dot); отличается значком. */
+.rs-state.todo { background: var(--tf-warn-dot); color: var(--tf-text); }
 .rs-reason.error { color: var(--tf-error); }
 .rs-reason.todo, .rs-reason.warn { color: var(--tf-warn-text); }
 .rp-field-error, .rp-field-todo { margin: 0; font-size: var(--fs-md); font-weight: 500; }

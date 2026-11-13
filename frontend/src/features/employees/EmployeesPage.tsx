@@ -153,7 +153,7 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
                   </td>
                   <td className="c-status"><span className={employee.disabled ? 'status-dot' : 'status-dot ok'}>{employee.disabled ? 'Заблокирован' : 'Активен'}</span></td>
                   <td className="emp-count-col">
-                    <button type="button" className="emp-count" onClick={() => setEstimatesOf(employee)} disabled={employee.estimateCount === 0} title={employee.estimateCount ? 'Открыть сметы сотрудника' : 'Смет нет'}>{employee.estimateCount}</button>
+                    <button type="button" className="chip-button emp-count" onClick={() => setEstimatesOf(employee)} disabled={employee.estimateCount === 0} title={employee.estimateCount ? 'Открыть сметы сотрудника' : 'Смет нет'}>{employee.estimateCount}</button>
                   </td>
                   <td>
                     {edit

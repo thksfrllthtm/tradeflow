@@ -19,9 +19,9 @@
 .dbase-table tbody tr:focus-visible { outline: 2px solid var(--tf-green); outline-offset: -2px; }
 .dbase-table tbody tr:focus-visible > td { background: var(--xl-hover); }
 .dbase-table td small { display: block; margin-top: 2px; color: var(--tf-muted); font-size: var(--fs-xs); }
-/* Код — цифрами интерфейса (как на других страницах), а не моноширинным с широкими пробелами. */
-.dbase-table .c-code { width: 120px; white-space: nowrap; }
-.dbase-table .c-code code { font-family: var(--tf-num); font-size: var(--fs-md); font-weight: 500; }
+/* Код ТН ВЭД — моноширинным, как на других страницах (таблица: --fs-md / 400). */
+.dbase-table .c-code { width: 140px; white-space: nowrap; }
+.dbase-table .c-code code { font-family: var(--tf-mono); font-size: var(--fs-md); font-weight: 400; letter-spacing: 0; }
 .dbase-approved { vertical-align: -2px; }
 .dbase-table .c-name { max-width: 0; }
 .dbase-table .c-name span { display: -webkit-box; overflow: hidden; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
@@ -45,9 +45,8 @@
 .dbase-yesno b.ok { color: var(--tf-ok); font-weight: 600; }
 .dbase-yesno b.warn { color: var(--tf-warn-text); font-weight: 600; }
 
-/* Счётчики в таблице сравнения — .badge */
+/* Счётчики в таблице сравнения — .count (warn, если больше нуля) */
 .dbase-counts { display: inline-flex; gap: 4px; }
-.dbase-counts .badge { justify-content: center; min-width: 26px; font-family: var(--tf-num); }
 
 /* Локальная база актов */
 .dbase-table .c-act-kind { width: 300px; max-width: 300px; }
@@ -60,7 +59,7 @@
 
 /* Панели: карточка кода, акта, сравнения, редакции */
 .dbase-entry { width: min(980px, 100%); }
-.dbase-entry .drawer-head h2 code { font-family: var(--tf-num); font-size: var(--fs-lg); font-weight: 600; }
+.dbase-entry .drawer-head h2 code { font-family: var(--tf-mono); font-size: var(--fs-lg); font-weight: 500; letter-spacing: 0; }
 .dbase-entry .dbase-table { min-width: 0; }
 .drawer-body > .dbase-block:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .dbase-versions { display: flex; align-items: center; gap: 10px; margin: 0 0 16px; font-weight: 400; }

@@ -60,7 +60,7 @@
 .sc-rows .sc-name { width: 40%; max-width: 380px; text-align: left; }
 .sc-rows td.sc-name { white-space: normal; }
 .sc-name-text { display: block; overflow: hidden; color: var(--tf-text); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.sc-rows td.sc-name code, .sc-rows td.sc-name .copy-code { display: block; margin-top: 1px; color: var(--tf-muted); font-size: var(--fs-xs); }
+.sc-rows td.sc-name code, .sc-rows td.sc-name .copy-code { display: block; margin-top: 1px; color: var(--tf-muted); font-family: var(--tf-mono); font-size: var(--fs-md); font-weight: 400; letter-spacing: 0; }
 .sc-none { color: var(--tf-muted); }
 
 @media (max-width: 760px) {

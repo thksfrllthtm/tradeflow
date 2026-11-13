@@ -35,10 +35,10 @@
 .dc-table .dc-code-col { width: 160px; }
 .dc-table .dc-price-col { width: 110px; text-align: right; }
 .dc-table .dc-status-col { width: 150px; }
-/* Метка «ИИ» у статуса: красная — ИИ ошибся, зелёная — верно; подробности — в подсказке. */
-.dc-ai { display: inline-block; margin-left: 6px; padding: 0 4px; border-radius: var(--tf-radius-sm); font-size: var(--fs-xs); font-weight: 600; line-height: 16px; vertical-align: 1px; cursor: help; }
+/* Метка «ИИ» у статуса — .tag: красная — ИИ ошибся, зелёная (ok) — верно; подробности — в подсказке. */
+.dc-ai { margin-left: 6px; vertical-align: 1px; cursor: help; }
 .dc-ai.bad { background: var(--tf-error-bg); color: var(--tf-error); }
-.dc-ai.ok { background: var(--tf-green-soft); color: var(--tf-green); }
+.dc-ai.ok { background: var(--tf-ok-bg); color: var(--tf-ok); }
 .dc-table .dc-source-col { width: 100px; color: var(--tf-text-2); }
 .dc-table .dc-by-col { width: 110px; overflow: hidden; color: var(--tf-text-2); text-overflow: ellipsis; }
 .dc-table .dc-date-col { width: 104px; color: var(--tf-text-2); }
@@ -81,7 +81,7 @@ p.dc-warn { margin: 0; font-size: var(--fs-xs); }
 .dc-stats > div { display: grid; align-content: start; gap: 4px; min-width: 0; }
 .dc-stats dt { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 500; }
 .dc-stats dd { display: flex; align-items: center; gap: 2px; min-height: 30px; margin: 0; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-.dc-stats dd button.copy-code { margin-left: -4px; font-size: var(--fs-base); font-weight: 600; }
+.dc-stats dd button.copy-code { margin-left: -4px; font-size: var(--fs-lg); font-weight: 500; }
 .dc-unit { margin-left: 4px; color: var(--tf-muted); font-weight: 400; }
 .dc-photos { display: flex; flex-wrap: wrap; gap: 8px; }
 .dc-photos button.dc-photo { display: block; width: 120px; height: 120px; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-chip); cursor: zoom-in; }
@@ -94,7 +94,7 @@ p.dc-warn { margin: 0; font-size: var(--fs-xs); }
 /* Фокус — общий (base.css: outline); рамку и фон возвращаем здесь: своё правило рамки выше сильнее базы. */
 .dc-drawer .dc-inline-input:focus { border-color: var(--tf-green); background: var(--tf-card); }
 .dc-drawer .dc-inline-input[aria-invalid="true"] { border-color: var(--tf-error); }
-.dc-drawer input.dc-code-inline { font-family: var(--tf-mono); font-variant-numeric: tabular-nums; }
+.dc-drawer input.dc-code-inline { font-family: var(--tf-mono); font-size: var(--fs-lg); font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: 0; }
 .dc-drawer input.dc-price-input { font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 @supports not (field-sizing: content) {
   .dc-drawer textarea.dc-inline-input { flex: 1; }

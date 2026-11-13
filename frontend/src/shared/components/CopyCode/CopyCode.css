@@ -4,7 +4,7 @@
 .copy-icon { display: block; flex: none; }
 
 /* Код ТН ВЭД или сумма, которые копируются по нажатию: значок слева, потом значение. */
-button.copy-code { display: inline-flex; align-items: center; gap: 6px; width: auto; height: auto; margin: 0; padding: 1px 4px; border: 0; border-radius: var(--tf-radius); background: transparent; color: inherit; font: inherit; font-family: var(--tf-mono); font-size: .95em; font-weight: 400; font-variant-numeric: tabular-nums; letter-spacing: 0; text-align: left; cursor: copy; user-select: text; }
+button.copy-code { display: inline-flex; align-items: center; gap: 6px; width: auto; height: auto; margin: 0; padding: 1px 4px; border: 0; border-radius: var(--tf-radius); background: transparent; color: inherit; font: inherit; font-family: var(--tf-mono); font-size: inherit; font-weight: 400; font-variant-numeric: tabular-nums; letter-spacing: 0; text-align: left; cursor: copy; user-select: text; }
 button.copy-code:hover:not(:disabled) { background: var(--tf-chip); color: inherit; }
 button.copy-code:focus-visible { outline: 2px solid var(--tf-green); outline-offset: 1px; }
 button.copy-code .copy-code-icon { display: inline-flex; color: var(--tf-muted); font-style: normal; opacity: .6; transition: opacity .12s; }

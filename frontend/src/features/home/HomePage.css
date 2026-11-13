@@ -68,7 +68,6 @@
 .home-notice:hover { border-color: var(--tf-warn-border); background: var(--tf-warn-bg); }
 .home-notice > span:nth-child(2) { flex: 1 1 auto; }
 .home-notice b { font-weight: 600; }
-.home-notice-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--tf-ai); box-shadow: 0 0 0 4px var(--tf-warn-border); }
 
 /* Последние сметы: две строки на смету — название и статус, затем клиент или номер и время. */
 .home-section { display: flex; flex-direction: column; gap: 8px; min-height: 0; }

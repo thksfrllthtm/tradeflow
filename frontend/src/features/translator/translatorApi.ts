@@ -25,7 +25,7 @@ export const documentStatusLabels: Record<DocumentStatus, string> = {
   translated: 'Переведён',
   failed: 'Ошибка',
 }
-// Тон общего бейджа (.badge) для статуса документа.
+// Тон статуса документа: в списке — точка (.status-dot), в шапке документа — бейдж (.badge).
 export const documentStatusTone: Record<DocumentStatus, string> = { parsed: '', translating: 'warn', translated: 'ok', failed: 'error' }
 
 export type TranslatorDocument = {
@@ -69,6 +69,8 @@ export const segmentStatusLabels: Record<SegmentStatus, string> = {
   confirmed: 'Подтверждён',
   source_changed: 'Оригинал изменён',
 }
+// Тон точки статуса сегмента (.status-dot) в сводке над абзацами; полоса у перевода — те же цвета (translator.css).
+export const segmentStatusTone: Record<SegmentStatus, string> = { machine: '', edited: 'warn', confirmed: 'ok', source_changed: 'error' }
 
 export type SegmentVersion = { id: number; targetText: string; changedByName: string; changedAt: string }
 

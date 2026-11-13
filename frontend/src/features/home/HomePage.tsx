@@ -87,14 +87,14 @@ export function HomePage({ user, onLogout }: { user: User; onLogout: () => void 
             </div>
 
             {admin && decisionCount > 0 && <Link className="home-notice" href={`${paths.decisions}?status=pending`}>
-              <span className="home-notice-dot" aria-hidden="true" />
+              <span className="status-dot warn" aria-hidden="true" />
               <span><b>{decisionCount} {plural(decisionCount, 'решение', 'решения', 'решений')} по кодам</b> {plural(decisionCount, 'ждёт', 'ждут', 'ждут')} вашей проверки в базе решений</span>
               <ChevronRightIcon />
             </Link>}
 
             {estimator && <section className="home-section" aria-labelledby="home-recent">
               <div className="home-section-head">
-                <h2 id="home-recent">Последние сметы{estimates && estimates.length > 0 && <span className="dir-count home-count">{estimates.length}</span>}</h2>
+                <h2 id="home-recent">Последние сметы{estimates && estimates.length > 0 && <span className="count home-count">{estimates.length}</span>}</h2>
                 <Link href={paths.goods()}>Все сметы<ChevronRightIcon size={14} /></Link>
               </div>
               {listError ? <div className="home-state error" role="alert">
@@ -107,7 +107,7 @@ export function HomePage({ user, onLogout }: { user: User; onLogout: () => void 
                   {recent.map((estimate) =>
                     <Link key={estimate.id} className="home-row" href={paths.goods(estimate.id)} title={estimateName(estimate)}>
                       <strong>{estimateName(estimate)}</strong>
-                      <span className={estimate.status === 'Рассчитано' ? 'status-dot ok home-status' : 'status-dot warn home-status'}>{estimate.status}</span>
+                      <span className={estimate.status === 'Рассчитано' ? 'status-dot ok home-status' : 'status-dot home-status'}>{estimate.status}</span>
                       <small>{[estimateSubtitle(estimate), estimate.ownerName].filter(Boolean).join(' · ')}</small>
                       <time dateTime={estimate.updatedAt}>{updatedText(estimate.updatedAt, now)}</time>
                     </Link>

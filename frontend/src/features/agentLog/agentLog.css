@@ -11,8 +11,6 @@
 .alog-stat strong { overflow: hidden; color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; letter-spacing: 0; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
 .alog-stat span { overflow: hidden; color: var(--tf-text-2); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 .alog-stat.shadow strong { display: flex; align-items: center; gap: 8px; font-size: var(--fs-base); }
-.alog-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tf-faint); }
-.alog-dot.on { background: var(--tf-green); }
 .alog-bar { display: block; height: 4px; margin: 4px 0 1px; overflow: hidden; border-radius: 2px; background: var(--tf-border-inner); }
 .alog-bar i { display: block; height: 100%; border-radius: 2px; background: var(--tf-green); }
 

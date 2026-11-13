@@ -36,8 +36,8 @@ export function CalculatorStepper({ step, setStep, items, result, params, review
       const title = unfinished ? `${label}: ${codeProblemRows} ${plural(codeProblemRows, 'строка', 'строки', 'строк')} без кода ТН ВЭД или ставок` : label
       return <button type="button" key={value} className={step === value ? 'active' : done ? 'done' : unfinished ? 'unfinished' : undefined} aria-current={step === value ? 'step' : undefined} onClick={() => available && setStep(value)} disabled={!available} title={title}>
         <span className="est-step-num">{unfinished ? <AlertIcon size={14} /> : done ? <CheckIcon size={14} /> : value}</span><span className="est-step-label">{label}</span>
-        {unfinished && <b className="est-step-count" aria-label={title}>{codeProblemRows}</b>}
-        {value === 2 && reviewStep && reviewAttention > 0 && <b className="est-step-count bad" title={`Требуют внимания: ${reviewAttention}`}>{reviewAttention}</b>}
+        {unfinished && <b className="count warn" aria-label={title}>{codeProblemRows}</b>}
+        {value === 2 && reviewStep && reviewAttention > 0 && <b className="count error" title={`Требуют внимания: ${reviewAttention}`}>{reviewAttention}</b>}
       </button>
     })}
   </nav>

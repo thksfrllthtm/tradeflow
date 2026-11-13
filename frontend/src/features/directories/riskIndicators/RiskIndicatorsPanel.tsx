@@ -19,7 +19,7 @@ function ProfilesTable({ profiles, onRemove, busy }: { profiles: RiskProfile[]; 
     <tbody>{profiles.map((profile) => <tr key={profile.id}>
       <td><b>{profile.number}</b>{profile.fileName && <small>{profile.fileName}</small>}</td>
       <td className="sir-num">{formatDisplayNumber(profile.codeCount)}</td>
-      {!onRemove && <td><span className="sir-groups">{profile.groups.map((group, index) => <span key={`${index}-${group}`} className={group.split(', ').includes('CN') ? 'cn' : undefined}>{group}</span>)}</span></td>}
+      {!onRemove && <td><span className="sir-groups">{profile.groups.map((group, index) => <span key={`${index}-${group}`} className={group.split(', ').includes('CN') ? 'chip warn' : 'chip'}>{group}</span>)}</span></td>}
       <td><time dateTime={profile.importedAt}>{formatRuDate(profile.importedAt.slice(0, 10))}</time>{profile.importedByName && <small>{profile.importedByName}</small>}</td>
       {onRemove && <td><button type="button" className="button-link" onClick={() => onRemove(profile)} disabled={busy}>Удалить</button></td>}
     </tr>)}</tbody>

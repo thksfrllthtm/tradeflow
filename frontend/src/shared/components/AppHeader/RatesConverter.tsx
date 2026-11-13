@@ -48,7 +48,7 @@ function CurrencySelect({ value, codes, rates, label, onChange }: { value: strin
 
   return <div className="cur-select">
     <button type="button" className={open ? 'cur-select-button open' : 'cur-select-button'} onClick={() => setOpen(!open)} aria-haspopup="listbox" aria-expanded={open} aria-label={`${label}: ${value} — ${nameOf(value)}`}>
-      <b>{value}</b><span>{nameOf(value)}</span>
+      <b className="tag">{value}</b><span>{nameOf(value)}</span>
       <ChevronDownIcon size={14} />
     </button>
     {open && <div className="cur-list" onKeyDown={onKey}>
@@ -58,7 +58,7 @@ function CurrencySelect({ value, codes, rates, label, onChange }: { value: strin
         {found.map((code, index) => <li key={code} role="option" aria-selected={index === active}
           className={[code === value ? 'chosen' : '', !needle && code === FREQUENT[FREQUENT.length - 1] ? 'cur-split' : ''].filter(Boolean).join(' ')}
           onMouseDown={(event) => { event.preventDefault(); pick(code) }} onMouseEnter={() => setActive(index)}>
-          <b>{code}</b><span>{nameOf(code)}</span><small>{rateOf(code)}</small>
+          <b className="tag">{code}</b><span>{nameOf(code)}</span><small>{rateOf(code)}</small>
         </li>)}
       </ul>
     </div>}

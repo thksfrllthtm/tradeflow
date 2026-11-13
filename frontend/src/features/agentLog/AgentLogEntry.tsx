@@ -13,7 +13,7 @@ import { AgentEvidence } from '@/features/goods/agent/AgentEvidence'
 import { DocumentsAnswer, FollowUpDocuments } from '@/features/goods/agent/DocumentsAnswer'
 import { DeclarationsLink } from '@/features/goods/agent/DeclarationsLink'
 import { chatBlocks, StepsGroup } from '@/features/goods/agent/AgentSteps'
-import { CandidateRates, CandidateWhy, CodeLine, verdictLabels } from '@/features/goods/agent/ResultCard'
+import { CandidateRates, CandidateWhy, CodeLine, verdictBadge, verdictLabels } from '@/features/goods/agent/ResultCard'
 import { keptCodes, mainCodes } from '@/features/home/ReferenceChat/answerText'
 import { agentLogApi, LogEntry, LogModel, ShadowMessage, TranscriptMessage } from './agentLogApi'
 import { comparison, costText, durationText, modelOutcome, statusLabels } from './logRows'
@@ -55,7 +55,7 @@ export function AgentLogEntryPanel({ id, onClose }: { id: number; onClose: () =>
               {facts.length > 0 && <small>{facts.join(' · ')}</small>}
               <p className="alog-applied">
                 {row.decision
-                  ? <>Сотрудник применил <code>{formatCode(row.decision.code)}</code><span className={`badge ${decisionStatusTones[row.decision.status]}`}>{decisionStatusLabels[row.decision.status]}</span></>
+                  ? <>Сотрудник применил <code>{formatCode(row.decision.code)}</code><span className={`status-dot ${decisionStatusTones[row.decision.status]}`}>{decisionStatusLabels[row.decision.status]}</span></>
                   : <span className="alog-none">Код к строке не применён</span>}
                 {marks.map((mark) => <span key={mark.text} className={`status-dot ${mark.tone === 'bad' ? 'error' : mark.tone} alog-mark`}>{mark.text}</span>)}
               </p>
@@ -85,7 +85,7 @@ function ModelColumn({ title, model, messages, transcript }: { title: string; mo
       <h3>{title}{model && <small>{model.model}</small>}</h3>
       {model ? <div className="alog-metrics">
         <div><small>Код</small><b>{outcome.tone === 'ok' ? <code>{outcome.text}</code> : <span className={`alog-state ${outcome.tone}`}>{outcome.text}</span>}</b></div>
-        <div><small>Статус</small><b><i className={model.status === 'done' ? 'alog-dot on' : 'alog-dot'} aria-hidden="true" />{statusLabels[model.status] ?? model.status}</b></div>
+        <div><small>Статус</small><b><i className={model.status === 'done' ? 'status-dot ok' : 'status-dot'} aria-hidden="true" />{statusLabels[model.status] ?? model.status}</b></div>
         <div title="Токены × цены моделей из настроек сервера (запись в кэш Claude +25%). Это расчёт по прайсу, а не счёт провайдера: скидки DeepSeek за непиковые часы не учтены.">
           <small>Стоимость</small><b>{costText(model.costUsd)}</b><span>весь разговор</span>
         </div>
@@ -150,7 +150,7 @@ function ReadOnlyResult({ result, previous }: { result: AgentResult; previous?: 
     <p className="ag-notice">{keptCodes(result).length > 1 ? 'Коды без изменений' : 'Код без изменений'}: {keptCodes(result).map(formatCode).join(', ')}</p>
   </section>
   const card = (candidate: AgentResult['candidates'][number]) => <article key={candidate.code} className={`ag-cand ${candidate.verdict}`}>
-    <div className="ag-row-top"><CodeLine code={candidate.code} name={candidate.nomenclature?.name} /><i className={`ag-pill ${candidate.verdict}`}>{verdictLabels[candidate.verdict]}</i></div>
+    <div className="ag-row-top"><CodeLine code={candidate.code} name={candidate.nomenclature?.name} /><span className={verdictBadge[candidate.verdict]}>{verdictLabels[candidate.verdict]}</span></div>
     <CandidateRates candidate={candidate} />
     <CandidateWhy candidate={candidate} />
     {candidate.declarations && <div className="ag-actions"><DeclarationsLink candidate={candidate} /></div>}

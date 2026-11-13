@@ -15,7 +15,6 @@ import { ProductEntryPanel } from './ProductEntryPanel'
 import { productDirectoryApi } from './productDirectoryApi'
 import { ProductDirectoryEntry } from './types'
 import '@/shared/styles/list-page.css'
-import '@/shared/styles/verification-status.css'
 import './productDirectory.css'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 
@@ -99,7 +98,7 @@ export function ProductDirectoryPage({ user, onLogout }: { user: User; onLogout:
                     <td className="c-rates">{rates ? <>ЕТТ {rates.tariffText || '—'}{rates.vatPercent && ` · НДС ${rates.vatPercent}%`}</> : <span className="dir-none">—</span>}</td>
                     <td className="c-num">{item.companyCoefficient || <span className="dir-none">—</span>}</td>
                     <td className="c-unit">{item.unit}</td>
-                    <td className="c-status"><span className={`status-dot directory-status ${item.archivedAt ? '' : item.verificationStatus === 'operator_verified' ? 'ok' : 'warn'}`} title={item.archivedAt ? undefined : verificationStatusLabel(item.verificationStatus)}>
+                    <td className="c-status"><span className={`status-dot ${item.archivedAt ? '' : item.verificationStatus === 'operator_verified' ? 'ok' : 'warn'}`} title={item.archivedAt ? undefined : verificationStatusLabel(item.verificationStatus)}>
                       {item.archivedAt ? 'В архиве' : item.verificationStatus === 'operator_verified' ? 'Проверено' : 'Проверить'}
                     </span></td>
                     <td className="c-actions">{canEdit && <RowActions name={item.name} archived={Boolean(item.archivedAt)} onEdit={() => setPanel({ item })} onCopy={() => void copy(item)} onArchive={() => void archive(item)} onRestore={() => void restore(item)} />}</td>

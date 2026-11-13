@@ -5,7 +5,6 @@ import { photosOf } from '@/shared/lib/itemPhotos'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Modal } from '@/shared/components/Modal/Modal'
 import '@/shared/styles/list-page.css'
-import '@/shared/styles/verification-status.css'
 import '../../goods.css'
 import './DirectoryPickerModal.css'
 import { NomenclatureCode } from '@/shared/tnved/nomenclature'
@@ -135,7 +134,7 @@ export function DirectoryPickerModal({ items, targetIds, mode, query, entries, c
           </span>
           {official
             ? <><span className="dp-item-rate">{official.tariffText || '—'}</span><span className="dp-item-rate">{official.vatPercent || '16'}%</span></>
-            : <span className="dp-item-missing"><span className="directory-status needs_review">Нет в номенклатуре</span></span>}
+            : <span className="dp-item-missing"><span className="badge warn">Нет в номенклатуре</span></span>}
         </button>
       })}
       {mode === 'tnved' && moreCodes > 0 && entries.length > 0 && <p className="dp-more">Показаны первые {entries.length} из {counts.tnved}. Уточните поиск — начало кода или слова из наименования.</p>}

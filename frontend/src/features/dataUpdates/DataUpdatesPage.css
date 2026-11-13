@@ -4,11 +4,9 @@
 .du-list { flex: 0 0 auto; margin: 0; padding: 0; list-style: none; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
 .du-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; padding: 14px 16px; border-bottom: 1px solid var(--tf-border-inner); }
 .du-row:last-child { border-bottom: 0; }
-/* Точка-статус: серая — нет данных, зелёная — загружено, жёлтая — больше 30 дней назад.
-   Дублирует текст («Ещё не загружено», дату, метку), не заменяет его. */
-.du-row::before { content: ""; align-self: start; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--tf-border-strong); }
-.du-row.ok::before { background: var(--tf-ok); }
-.du-row.warn::before { background: var(--tf-warn-dot); }
+/* Точка-статус — .status-dot без текста (серая — нет данных, ok — загружено, warn — больше 30 дней назад).
+   Дублирует текст («Ещё не загружено», дату, метку), не заменяет его, поэтому aria-hidden. */
+.du-row > .status-dot { align-self: start; margin-top: 6px; }
 .du-row.warn .du-meta time { color: var(--tf-warn-text); }
 .du-meta .badge { margin-left: 8px; vertical-align: 1px; }
 .du-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -37,7 +35,7 @@
 .nom-changes { flex: 0 0 auto; max-height: 240px; margin: 0; padding: 4px 0; overflow-y: auto; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); list-style: none; font-size: var(--fs-sm); }
 .nom-change { display: grid; grid-template-columns: 70px 110px 1fr; gap: 8px; align-items: baseline; padding: 6px 12px; border-bottom: 1px solid var(--tf-border-inner); }
 .nom-change:last-child { border-bottom: 0; }
-.nom-change code { font-variant-numeric: tabular-nums; font-family: var(--tf-num); font-weight: 400; white-space: nowrap; }
+.nom-change code { font-variant-numeric: tabular-nums; font-family: var(--tf-mono); font-weight: 400; letter-spacing: 0; white-space: nowrap; }
 .nom-change-kind { justify-self: start; }
 .nom-change-text { color: var(--tf-text); line-height: 1.4; }
 .nom-change-text s { color: var(--tf-muted); }

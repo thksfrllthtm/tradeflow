@@ -7,8 +7,6 @@
 .sir-profiles td small { display: block; margin-top: 2px; color: var(--tf-text-2); font-size: var(--fs-xs); }
 .sir-profiles .sir-num { font-variant-numeric: tabular-nums; font-family: var(--tf-num); text-align: right; }
 .sir-groups { display: flex; flex-wrap: wrap; gap: 4px; }
-.sir-groups span { padding: 1px 8px; border-radius: 999px; background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-xs); white-space: nowrap; }
-.sir-groups span.cn { background: var(--tf-warn-bg); color: var(--tf-warn-text); font-weight: 600; }
 
 @media (max-width: 640px) {
   .sir-profiles thead { display: none; }

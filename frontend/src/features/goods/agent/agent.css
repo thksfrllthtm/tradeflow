@@ -71,7 +71,8 @@
 .ag-item-text strong { font-size: var(--fs-base); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .ag-item-text > span { color: var(--tf-muted); font-size: var(--fs-md); overflow-wrap: anywhere; }
 .ag-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-.ag-chip { padding: 4px 8px; border-radius: 999px; background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 500; font-variant-numeric: tabular-nums; font-family: var(--tf-num); white-space: nowrap; }
+/* Чипы — общие .chip (base.css); цифры — шрифтом чисел. */
+.ag-chips .chip { font-family: var(--tf-num); }
 
 /* Код из файла */
 .ag-filecode { margin: 0; padding: 8px 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text-2); font-size: var(--fs-md); }
@@ -82,7 +83,7 @@
 .ag-checks { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .ag-check-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 8px; font-size: var(--fs-md); }
 .ag-check-row small { color: var(--tf-muted); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
-.ag-check-row.done .ag-check-icon { color: var(--tf-green); }
+.ag-check-row.done .ag-check-icon { color: var(--tf-ok); }
 .ag-check-row.fail .ag-check-icon { color: var(--tf-error); }
 .ag-check-row.idle { color: var(--tf-muted); }
 .ag-check-row.idle .ag-check-icon { color: var(--tf-faint); }
@@ -125,22 +126,16 @@
 .ag-seen { margin: 0; padding-top: 8px; border-top: 1px dashed var(--tf-border); color: var(--tf-muted); font-size: var(--fs-md); line-height: 1.4; }
 
 .ag-code-line { display: grid; gap: 1px; min-width: 0; }
-.ag-panel .ag-code { color: var(--tf-text); font-family: var(--tf-mono); font-size: var(--fs-base); font-weight: 500; letter-spacing: 0; }
+.ag-panel .ag-code { color: var(--tf-text); font-family: var(--tf-mono); font-size: var(--fs-lg); font-weight: 500; letter-spacing: 0; }
 .ag-code-line > span { overflow: hidden; color: var(--tf-muted); font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
 .ag-pills { display: inline-flex; flex: 0 0 auto; gap: 4px; }
 .ag-score { font-family: var(--tf-num); }
-/* .ag-pill — только для журнала подборов (agentLog/AgentLogEntry); в панели — .badge. */
-.ag-pill { padding: 2px 8px; border-radius: 999px; background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-sm); font-style: normal; font-weight: 600; white-space: nowrap; }
-.ag-pill.fits { background: var(--tf-green-soft); color: var(--tf-green); }
-.ag-pill.doubtful { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
-.ag-pill.no { background: var(--tf-chip); color: var(--tf-muted); }
-.ag-pill.plain { font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 
 /* Действия */
 .ag-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 2px; }
 .ag-actions a { color: var(--tf-green); font-size: var(--fs-md); font-weight: 600; text-decoration: none; }
 .ag-actions a:hover { text-decoration: underline; }
-.ag-done { color: var(--tf-green); font-size: var(--fs-md); font-weight: 600; }
+.ag-done { color: var(--tf-ok); font-size: var(--fs-md); font-weight: 600; }
 
 /* Сообщения */
 .ag-msg { max-width: 88%; padding: 8px 12px; border-radius: var(--tf-radius-card); font-size: var(--fs-md); line-height: 1.45; white-space: pre-wrap; }
@@ -163,11 +158,11 @@
 .ag-desc { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); line-height: 1.5; }
 .ag-proposal { display: grid; gap: 8px; padding: 16px; border: 1.5px solid var(--tf-green); border-radius: var(--tf-radius-card); background: var(--tf-card); }
 .ag-proposal-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.ag-proposal .ag-proposal-code { font-family: var(--tf-mono); font-size: var(--fs-2xl); font-weight: 500; letter-spacing: .01em; }
+.ag-proposal .ag-proposal-code { font-family: var(--tf-mono); font-size: var(--fs-2xl); font-weight: 500; letter-spacing: 0; }
 .ag-proposal-name { margin: 0; overflow: hidden; color: var(--tf-text-2); font-size: var(--fs-md); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .ag-proposal .ag-chips { margin-top: 0; }
 .ag-match { justify-self: start; padding: 4px 12px; border-radius: var(--tf-radius); font-size: var(--fs-md); font-weight: 500; }
-.ag-match.same { background: var(--tf-green-soft); color: var(--tf-green); }
+.ag-match.same { background: var(--tf-ok-bg); color: var(--tf-ok); }
 .ag-match.differs { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 .ag-why { display: grid; gap: 6px; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-bg); }
 .ag-why > b { color: var(--tf-muted); font-size: var(--fs-md); font-weight: 600; }

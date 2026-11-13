@@ -24,9 +24,9 @@ export function ItemCard({ item, photos, onOpenPhoto, onAddPhoto }: { item: Agen
       {others.map((other) => <span key={other}>{other}</span>)}
       {item.details?.map((detail) => <span key={detail} className="ag-item-detail">{detail}</span>)}
       <div className="ag-chips">
-        {item.quantity && <span className="ag-chip">{formatRuNumber(item.quantity)} {item.unit}</span>}
-        {unitNet && <span className="ag-chip">{unitNet} кг / {item.unit}</span>}
-        {item.pricePerUnit && <span className="ag-chip">{formatRuNumber(item.pricePerUnit)} USD / {item.unit}</span>}
+        {item.quantity && <span className="chip">{formatRuNumber(item.quantity)} {item.unit}</span>}
+        {unitNet && <span className="chip">{unitNet} кг / {item.unit}</span>}
+        {item.pricePerUnit && <span className="chip">{formatRuNumber(item.pricePerUnit)} USD / {item.unit}</span>}
       </div>
     </div>
   </section>

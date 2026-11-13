@@ -18,7 +18,7 @@ export function PageHead({ title, count, subtitle, back, actions }: Props) {
   return <header className="dir-head">
     <div className="dir-head-text">
       {back && <div className="dir-head-back">{back}</div>}
-      <h1>{title}{count !== undefined && <span className="dir-count">{count}</span>}</h1>
+      <h1>{title}{count !== undefined && <span className="count">{count}</span>}</h1>
       {subtitle && <p>{subtitle}</p>}
     </div>
     {actions && <div className="dir-head-actions">{actions}</div>}

@@ -306,7 +306,7 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
   }, [removedRow, onDismissRemoved])
 
   const tab = (value: Filter, label: string, count: number, hint: string) => (
-    <button type="button" role="tab" aria-selected={filter === value} className={filter === value ? 'active' : undefined} onClick={() => setFilter(value)} disabled={count === 0 && filter !== value} title={hint}>{label} <span className="dir-count">{count}</span></button>
+    <button type="button" role="tab" aria-selected={filter === value} className={filter === value ? 'active' : undefined} onClick={() => setFilter(value)} disabled={count === 0 && filter !== value} title={hint}>{label} <span className="count">{count}</span></button>
   )
 
   const menu = <details className="rv-more" ref={menuRef}>
@@ -363,10 +363,10 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
         {/* Пилюли проблем в одну строку: не помещаются — прокручиваются вбок, ряд не растёт. */}
         <span className="rv-chips">
           {chips.length === 0 && counts.attention === 0 && items.length > 0 && <span className="rv-all-ok"><CheckIcon size={14} className="goods-inline-icon" /> Все коды указаны, количества и вес сходятся</span>}
-          {chips.map((chip) => <button key={chip.type} type="button" className={[`rv-pchip ${chip.tone}`, filter === `type:${chip.type}` ? 'active' : ''].filter(Boolean).join(' ')} onClick={() => setFilter(filter === `type:${chip.type}` ? 'all' : `type:${chip.type}`)} aria-pressed={filter === `type:${chip.type}`} title={chip.label}>
-            <i aria-hidden="true" />{chip.label} · {chip.rows}
+          {chips.map((chip) => <button key={chip.type} type="button" className={[`chip-button ${chip.tone}`, filter === `type:${chip.type}` ? 'active' : ''].filter(Boolean).join(' ')} onClick={() => setFilter(filter === `type:${chip.type}` ? 'all' : `type:${chip.type}`)} aria-pressed={filter === `type:${chip.type}`} title={chip.label}>
+            <i className={`status-dot ${chip.tone}`} aria-hidden="true" />{chip.label} · {chip.rows}
           </button>)}
-          {counts.ai > 0 && <button type="button" className={filter === 'ai' ? 'rv-pchip neutral active' : 'rv-pchip neutral'} onClick={() => setFilter(filter === 'ai' ? 'all' : 'ai')} aria-pressed={filter === 'ai'} title="Строки, где код предложил подбор ИИ — просмотреть и подтвердить">Код от ИИ · {counts.ai}</button>}
+          {counts.ai > 0 && <button type="button" className={filter === 'ai' ? 'chip-button active' : 'chip-button'} onClick={() => setFilter(filter === 'ai' ? 'all' : 'ai')} aria-pressed={filter === 'ai'} title="Строки, где код предложил подбор ИИ — просмотреть и подтвердить">Код от ИИ · {counts.ai}</button>}
         </span>
         {counts.attention > 0 && <button type="button" className="secondary sm rv-next" onClick={nextProblem} aria-label="Следующая проблема (F8)" title="Следующая проблема (F8)">
           <ArrowDownIcon size={14} /><kbd>F8</kbd>

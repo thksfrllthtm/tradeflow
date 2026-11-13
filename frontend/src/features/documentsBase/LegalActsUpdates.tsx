@@ -3,11 +3,11 @@ import { CloseIcon, ExternalIcon } from '@/shared/components/icons'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { Button } from '@/shared/components/Button/Button'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { formatCode } from '@/shared/tnved/codes'
 import { Amendment, DiffRow, LegalActsCheck, RevisionDetail, RevisionRow, SuggestionGroup, legalActsApi } from './legalActsApi'
 
 const dateTime = (value: string | null) => value ? new Date(value).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'
 const day = (value: string | null) => value ? new Date(value).toLocaleDateString('ru-RU') : '—'
-const spaced = (code: string) => [code.slice(0, 4), code.slice(4, 6), code.slice(6, 9), code.slice(9)].filter(Boolean).join(' ')
 
 // Изменения актов: недельная проверка (кнопка — запуск сейчас), предупреждения (API adilet, изменяющие
 // решения новее сводной редакции), новые редакции на одобрение и коды прошлой редакции ТН ВЭД с предложенными
@@ -127,14 +127,14 @@ function SuggestionRow({ group, onDone, onError }: { group: SuggestionGroup; onD
     try { await legalActsApi.applySuggestion(group.codePrefix, code, reject); onDone() } catch (reason) { onError(errorMessage(reason)) } finally { setBusy(null) }
   }
   return <tr className="dbase-static">
-    <td className="c-code" title={group.quote}><code>{spaced(group.codePrefix)}</code></td>
+    <td className="c-code" title={group.quote}><code>{formatCode(group.codePrefix)}</code></td>
     <td><div className="dbase-suggest">
       <input className="sm" list={`codes-${group.codePrefix}`} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} aria-label="Новый код" size={12} />
-      <datalist id={`codes-${group.codePrefix}`}>{candidates.map((item) => <option key={item} value={item}>{spaced(item)}</option>)}</datalist>
+      <datalist id={`codes-${group.codePrefix}`}>{candidates.map((item) => <option key={item} value={item}>{formatCode(item)}</option>)}</datalist>
       <Button size="sm" disabled={busy !== null || code.length < 2} loading={busy === 'apply'} onClick={() => void apply(false)}>Применить</Button>
       {candidates.length > 0 && <Button variant="secondary" size="sm" disabled={busy !== null} loading={busy === 'reject'} onClick={() => void apply(true)}>Отклонить</Button>}
     </div></td>
-    <td><small>{group.suggestionSource || 'кандидатов нет — укажите код вручную'}</small>{candidates.length > 1 && <small>вариантов {candidates.length}: {candidates.map(spaced).join(', ')}</small>}</td>
+    <td><small>{group.suggestionSource || 'кандидатов нет — укажите код вручную'}</small>{candidates.length > 1 && <small>вариантов {candidates.length}: {candidates.map(formatCode).join(', ')}</small>}</td>
     <td className="c-measures">{group.items}</td>
     <td><small>{group.acts}</small></td>
   </tr>
@@ -187,7 +187,7 @@ function DiffTable({ title, rows, withBefore = false }: { title: string; rows?: 
     <table className="sheet dir-table dbase-table dbase-diff">
       <thead><tr><th className="c-code">Код</th><th>Позиция</th><th>Документ</th>{withBefore && <th>Было</th>}</tr></thead>
       <tbody>{rows.map((row, index) => <tr key={index} className="dbase-static">
-        <td className="c-code"><code>{spaced(row.code)}</code></td>
+        <td className="c-code"><code>{formatCode(row.code)}</code></td>
         <td>{row.text}<small>{row.section}{row.validFrom && ` · с ${row.validFrom}`}</small></td>
         <td>{row.requiredDoc}</td>
         {withBefore && <td><small>{row.before}</small></td>}

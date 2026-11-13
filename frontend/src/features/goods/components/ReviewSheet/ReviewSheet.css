@@ -42,16 +42,14 @@
 .xs-host table.jss_worksheet > tbody > tr.selected > td:first-child { background: var(--tf-green-soft); color: var(--tf-text); font-weight: 600; }
 .xs-host td.xs-index { display: table-cell; }
 .xs-num { display: inline-block; min-width: 18px; text-align: right; }
-.xs-dot { display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; vertical-align: middle; }
-.xs-dot.error { background: var(--tf-error); }
-.xs-dot.warn { background: var(--tf-ai); }
-.xs-dot.changed { background: var(--tf-info); }
+/* Точка состояния — общая .status-dot (8px; error / warn / info — «изменено»), без текста: здесь только отступ до номера. */
+.xs-index .status-dot { margin-right: 6px; vertical-align: middle; }
 /* Флажок выбора — поверх левого края ячейки номера (номер и точка не сдвигаются). */
 .xs-host td input.xs-pick { position: absolute; top: 50%; left: 10px; width: 16px; height: 16px; margin: 0; transform: translateY(-50%); opacity: 0; }
 .xs-host input.xs-pick-all { display: block; width: 16px; height: 16px; margin: 0; }
 .xs-host tr:hover input.xs-pick, .xs-host td.xs-picked input.xs-pick, .xs-host input.xs-pick:focus-visible { opacity: 1; }
 /* Флажок занимает место номера только у выбранных и под мышью. */
-.xs-host tr:hover td.xs-index .xs-dot, .xs-host td.xs-picked .xs-dot { visibility: hidden; }
+.xs-host tr:hover td.xs-index .status-dot, .xs-host td.xs-picked .status-dot { visibility: hidden; }
 
 /* ── Ячейки ── */
 .xs-host table.jss_worksheet > tbody > tr:hover > td:not(:first-child) { background-color: var(--xl-hover); }
@@ -60,7 +58,7 @@
 .xs-host td.xs-repeat, .xs-host td.xs-repeat .xs-code-text, .xs-host td.xs-repeat .xs-zh { color: var(--tf-faint); }
 /* Начало новой группы строк — темнее нижняя граница строки над ней (одна линия, не тень). */
 .xs-host table.jss_worksheet > tbody > tr:has(+ tr.xs-group-start) > td { border-bottom-color: var(--tf-border); }
-.xs-host td.xs-code { color: var(--tf-text); font-family: var(--tf-mono); font-size: var(--fs-sm); }
+.xs-host td.xs-code { color: var(--tf-text); font-family: var(--tf-mono); font-size: var(--fs-md); font-weight: 400; letter-spacing: 0; }
 .xs-host td.xs-duty { color: var(--tf-text-2); }
 /* Проблема в ячейке: ошибка — красным, предупреждение — жёлтым. */
 .xs-host table.jss_worksheet > tbody > tr > td.xs-err { background-color: var(--tf-error-bg); color: var(--tf-error); }
@@ -90,7 +88,8 @@
 /* ── Код: моноширинный, метка «ИИ», значки — у выбранной строки и при наведении; без кода — «Указать код» ── */
 .xs-code-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .xs-code-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.xs-ai { flex: none; padding: 1px 5px; border-radius: var(--tf-radius-sm); background: var(--tf-chip); color: var(--tf-text-2); font-family: var(--tf-font); font-size: var(--fs-xs); font-weight: 600; }
+/* Метка «ИИ» — общая .tag; ячейка кода моноширинная, метка — основным шрифтом. */
+.xs-code-cell .tag { font-family: var(--tf-font); }
 /* Значки — поверх правого края ячейки (код под ними не сжимается), только у выбранной строки и при наведении. */
 .xs-host td.xs-code { position: relative; }
 /* Значки справочника, ИИ и закладки — в строку после кода, место под них зарезервировано: появляясь при наведении,
@@ -100,12 +99,14 @@
 .xs-host .xs-tool { --tone: var(--tf-muted); position: relative; display: inline-grid; place-items: center; width: 24px; height: 24px; margin: 0; padding: 0; border: 1px solid transparent; border-radius: var(--tf-radius-sm); background: transparent; color: var(--tone); font-weight: 400; letter-spacing: 0; cursor: pointer; }
 .xs-host .xs-tool:hover:not(:disabled) { border-color: var(--tf-border); background: var(--tf-chip); color: var(--tf-text); }
 .xs-host .xs-tool:disabled { opacity: .5; cursor: progress; }
-.xs-host .xs-tool i { position: absolute; top: -3px; right: -4px; min-width: 12px; height: 12px; padding: 0 2px; border-radius: var(--tf-radius); background: var(--tone); color: var(--tf-on-green); font-family: var(--tf-font); font-size: var(--fs-xs); font-style: normal; font-weight: 600; line-height: 12px; text-align: center; }
+.xs-host .xs-tool i { position: absolute; top: -3px; right: -4px; min-width: 12px; height: 12px; padding: 0 2px; border-radius: 999px; background: var(--tone); color: var(--tf-on-green); font-family: var(--tf-font); font-size: var(--fs-xs); font-style: normal; font-weight: 600; line-height: 12px; text-align: center; }
+/* Жёлтая отметка («?», «!», «≠») — фон --tf-warn-dot и тёмный знак (белый на нём не читается), как у .rs-state.warn. */
+.xs-host .xs-tool.agent:is(.waiting, .suggest) i { background: var(--tf-warn-dot); color: var(--tf-text); }
 .xs-host .xs-tool.agent.running { --tone: var(--tf-green); }
 .xs-host .xs-tool.agent.running svg { animation: xs-pulse 1.2s infinite ease-in-out; }
 .xs-host .xs-tool.agent.waiting, .xs-host .xs-tool.agent.suggest { --tone: var(--tf-warn-text); }
 .xs-host .xs-tool.agent.error { --tone: var(--tf-error); }
-.xs-host .xs-tool.agent.same, .xs-host .xs-tool.saved { --tone: var(--tf-green); }
+.xs-host .xs-tool.agent.same, .xs-host .xs-tool.saved { --tone: var(--tf-ok); }
 .xs-host .xs-tool.saved { cursor: default; }
 /* Подбор идёт или ждёт ответа — значок виден и без наведения. */
 .xs-host .xs-tools:has(.xs-tool.agent:is(.running, .waiting, .error, .suggest)) { visibility: visible; }

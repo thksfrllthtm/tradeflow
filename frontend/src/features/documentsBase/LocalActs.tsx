@@ -3,10 +3,10 @@ import { CheckIcon, ExternalIcon } from '@/shared/components/icons'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { formatCode } from '@/shared/tnved/codes'
 import { LegalActRow, MeasureRow, legalActsApi } from './legalActsApi'
 
 const day = (value: string | null) => value ? new Date(value).toLocaleDateString('ru-RU') : ''
-const spaced = (code: string) => [code.slice(0, 4), code.slice(4, 6), code.slice(6, 9), code.slice(9)].filter(Boolean).join(' ')
 const digits = (value: string) => value.replace(/\s/g, '')
 const isCode = (value: string) => /^\d+$/.test(digits(value))
 
@@ -93,11 +93,11 @@ export function LocalActPanel({ act, query, onClose }: { act: LegalActRow; query
             <table className="sheet dir-table dbase-table dbase-diff">
               <thead><tr><th className="c-code">Код</th><th className="c-pos">Позиция</th><th className="c-doc">Документ</th><th>Цитата из акта</th></tr></thead>
               <tbody>{matched.slice(0, shownRows).map((row) => <tr key={row.id} className="dbase-static">
-                <td className="c-code"><code>{spaced(row.code)}</code>
+                <td className="c-code"><code>{formatCode(row.code)}</code>
                   {row.partial && <small title="Мера только на часть позиции">из</small>}
                   {row.exclusion && <small>кроме</small>}
                   {row.needsReview && <i className="badge warn" title={row.reviewNote || undefined}>проверить</i>}
-                  {(row.suggestedCodes?.length ?? 0) > 0 && <small title={row.suggestionStatus}>новый код: {row.suggestedCodes!.map(spaced).join(', ')}{row.suggestionStatus === 'approved' && <> <CheckIcon size={14} className="dbase-approved" /></>}</small>}
+                  {(row.suggestedCodes?.length ?? 0) > 0 && <small title={row.suggestionStatus}>новый код: {row.suggestedCodes!.map(formatCode).join(', ')}{row.suggestionStatus === 'approved' && <> <CheckIcon size={14} className="dbase-approved" /></>}</small>}
                 </td>
                 <td>{row.itemText}<small>{row.section}{row.validFrom && ` · с ${day(row.validFrom)}`}{row.validTo && ` · до ${day(row.validTo)}`}</small></td>
                 <td>{row.requiredDoc}{row.docText && row.docText !== row.requiredDoc && <small>{row.docText}</small>}</td>

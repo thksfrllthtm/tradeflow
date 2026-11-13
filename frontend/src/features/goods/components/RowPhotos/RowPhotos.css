@@ -25,7 +25,7 @@
 
 .rp-section { padding: 12px 16px; }
 .rp-section h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; color: var(--tf-faint); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
-.rp-section h3 .dir-count { letter-spacing: 0; }
+.rp-section h3 .count { letter-spacing: 0; }
 .rp-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; max-height: 180px; overflow-y: auto; }
 .rp-card button.rp-thumb { position: relative; aspect-ratio: 1; margin: 0; padding: 0; overflow: hidden; border: 2px solid transparent; border-radius: var(--tf-radius); background: var(--tf-card); box-shadow: 0 0 0 1px var(--tf-border); cursor: pointer; }
 .rp-card button.rp-thumb:hover { box-shadow: 0 0 0 1px var(--tf-green-border); }

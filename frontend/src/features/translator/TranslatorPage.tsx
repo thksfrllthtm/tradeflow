@@ -55,7 +55,7 @@ export function TranslatorPage({ user, onLogout }: { user: User; onLogout: () =>
                   <span className="tr-progress" aria-hidden="true"><span style={{ width: `${item.segmentCount ? (item.confirmedCount / item.segmentCount) * 100 : 0}%` }} /></span>
                   <small>{item.confirmedCount} из {item.segmentCount}</small>
                 </td>
-                <td className="tr-status-col"><span className={`badge tr-status ${documentStatusTone[item.status]}`}>{documentStatusLabels[item.status]}</span></td>
+                <td className="tr-status-col"><span className={`status-dot ${documentStatusTone[item.status]}`}>{documentStatusLabels[item.status]}</span></td>
               </tr>)}
           </tbody>
         </table>

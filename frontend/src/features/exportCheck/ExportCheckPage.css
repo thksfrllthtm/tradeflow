@@ -45,7 +45,7 @@
 .ec-verdict.error { background: var(--tf-error-bg); color: var(--tf-error); }
 .ec-verdict-icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; color: var(--tf-on-green); }
 .ec-verdict.ok .ec-verdict-icon { background: var(--tf-ok); }
-.ec-verdict.warn .ec-verdict-icon { background: var(--tf-warn-text); }
+.ec-verdict.warn .ec-verdict-icon { background: var(--tf-warn-dot); color: var(--tf-text); }
 .ec-verdict.error .ec-verdict-icon { background: var(--tf-error); }
 .ec-verdict > div { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 16px; }
 .ec-verdict b { font-size: var(--fs-xl); font-weight: 600; }
@@ -82,12 +82,9 @@
 .ec-list.warn { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 .ec-list li + li { margin-top: 4px; }
 
-/* Вкладки строк: число в каждой, пустые неактивны. Сегменты — .dir-seg; число в кнопке — пилюлей. */
+/* Вкладки строк: число в каждой, пустые неактивны. Сегменты — .dir-seg; число — общий .count (тон у активной). */
 .ec-rows-head { display: flex; align-items: center; gap: 16px; flex: none; }
 .ec-tab { display: inline-flex; align-items: center; gap: 6px; }
-.ec-tab span { min-width: 22px; padding: 0 6px; border-radius: 999px; background: rgba(0, 0, 0, .06); font-size: var(--fs-xs); font-weight: 600; line-height: 18px; text-align: center; }
-.ec-tab-error.active span { background: var(--tf-error-bg); color: var(--tf-error); }
-.ec-tab-warn.active span { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 .ec-empty { margin: 0; border: 1px dashed var(--tf-border); border-radius: var(--tf-radius-card); }
 
 /* Таблица строк: по каждому показателю пара колонок — инвойс и экспортная. */

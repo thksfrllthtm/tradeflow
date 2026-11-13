@@ -27,7 +27,8 @@ const weightCell = (value: string) => { const text = fixedNumber(value, 1); retu
 export function numberView(row: SheetRowView, y: number): CellView {
   const tone = row.problems.some((problem) => problem.tone === 'error') ? 'error' : row.problems.length > 0 ? 'warn' : ''
   const changed = row.status.tone === 'changed'
-  const dot = tone ? `<i class="xs-dot ${tone}" aria-hidden="true"></i>` : changed ? '<i class="xs-dot changed" aria-hidden="true"></i>' : ''
+  // «Изменено — требуется пересчёт» — синяя (info). Текст состояния — в подсказке ячейки, точка скрыта от чтения.
+  const dot = tone || changed ? `<i class="status-dot ${tone || 'info'}" aria-hidden="true"></i>` : ''
   const pick = `<input type="checkbox" class="xs-pick" data-act="select"${row.selected ? ' checked' : ''} aria-label="Выбрать строку ${y + 1}">`
   const title = [row.status.label, ...row.problems.map((problem) => problem.text)].filter(Boolean).join('\n')
   return { html: `${pick}${dot}<span class="xs-num">${y + 1}</span>`, title, className: ['xs-index', row.selected ? 'xs-picked' : '', tone ? `xs-row-${tone}` : ''].filter(Boolean).join(' ') }
@@ -84,7 +85,7 @@ export function cellView(key: SheetKey, row: SheetRowView, defaultPackageWeight:
         + `<button type="button" class="xs-tool agent ${agent.tone}" data-act="agent" title="${escape(agent.title)}" aria-label="${escape(agent.title)}">${ICONS.agent}${agent.mark ? `<i>${escape(agent.mark)}</i>` : ''}</button>`
         + `${decision}</span>`
       const verified = hasNomenclatureRates(item)
-      const ai = row.aiCode ? '<span class="xs-ai" title="Код предложил подбор ИИ">ИИ</span>' : ''
+      const ai = row.aiCode ? '<span class="tag" title="Код предложил подбор ИИ">ИИ</span>' : ''
       const title = verified ? 'Ставки из номенклатуры ТН ВЭД ЕАЭС' : 'Кода нет в номенклатуре ТН ВЭД ЕАЭС или она не загружена'
       return withProblem({ html: `<span class="xs-code-cell"><span class="xs-code-text">${escape(formatCode(item.code))}</span>${ai}${tools}</span>`, title, className: ['xs-code', repeat ? 'xs-repeat' : ''].filter(Boolean).join(' ') })
     }

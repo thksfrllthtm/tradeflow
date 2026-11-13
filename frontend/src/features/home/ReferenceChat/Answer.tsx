@@ -37,7 +37,7 @@ export function Answer({ sessionId, result, previous, documentsDisabled, onDocum
       {!followUp && result.trademarks && <TrademarkHits hits={result.trademarks} />}
       <p className="rc-same-code">
         <span>{keptCodes(result).length > 1 ? 'Коды без изменений' : 'Код без изменений'}</span>
-        {keptCodes(result).map((code) => <CopyCode key={code} code={code} className="rc-code small" />)}
+        {keptCodes(result).map((code) => <CopyCode key={code} code={code} className="rc-code" />)}
       </p>
       <CopyAnswer short={resultShortText(result)} full={resultText(result)} />
     </div>
@@ -49,7 +49,7 @@ export function Answer({ sessionId, result, previous, documentsDisabled, onDocum
     {rejected.length > 0 && <div className="rc-rejected">
       <p>Когда был бы другой код</p>
       {rejected.map((candidate) => <div key={candidate.code} className="rc-rejected-row">
-        <CopyCode code={candidate.code} className="rc-code small" />
+        <CopyCode code={candidate.code} className="rc-code" />
         <span><LinkText text={candidate.reason} /> <DeclarationsLink candidate={candidate} className="rc-more" /></span>
       </div>)}
     </div>}
@@ -115,9 +115,9 @@ function Candidate({ candidate, documentsDisabled, onDocuments }: { candidate: A
     </div>
     {parts.length > 0 && <p className="rc-cand-name" title={parts.join(' › ')}>{parts.slice(-2).join(' › ')}</p>}
     {nomenclature && <p className="rc-rates">
-      <span>Пошлина {nomenclature.tariffText || 'не указана'}</span>
-      <span>НДС {nomenclature.vatPercent || '16'}%</span>
-      {nomenclature.antiDumping?.map((measure) => <span key={measure.number} className={measure.exact && !measure.suspended ? 'dump' : 'dump maybe'} title={`${measure.number} «${measure.shortName}»`}>
+      <span className="chip">Пошлина {nomenclature.tariffText || 'не указана'}</span>
+      <span className="chip">НДС {nomenclature.vatPercent || '16'}%</span>
+      {nomenclature.antiDumping?.map((measure) => <span key={measure.number} className={measure.exact && !measure.suspended ? 'chip dump' : 'chip dump maybe'} title={`${measure.number} «${measure.shortName}»`}>
         {measure.suspended ? 'антидемпинг не применяется' : `${measure.exact ? 'антидемпинг' : 'возможен антидемпинг'} ${measure.countries.map((country) => `${(measure.rates[country] ?? '').replace('.', ',')}%`).join(' / ')} (${measure.countryNames})`}
       </span>)}
     </p>}

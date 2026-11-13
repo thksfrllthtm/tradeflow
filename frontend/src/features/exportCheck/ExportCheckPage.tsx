@@ -197,7 +197,7 @@ function ReportView({ report, files, unread, checking, tab, onTab }: { report: R
       <div className="dir-seg ec-tabs" role="tablist" aria-label="Какие строки показать">
         {tabs.map(({ value, label }) => <button key={value} type="button" role="tab" aria-selected={tab === value}
           className={`ec-tab ec-tab-${value}${tab === value ? ' active' : ''}`} onClick={() => onTab(value)} disabled={value !== 'all' && counts[value] === 0}>
-          {label} <span>{counts[value]}</span>
+          {label} <span className={tab === value && (value === 'error' || value === 'warn') ? `count ${value}` : 'count'}>{counts[value]}</span>
         </button>)}
       </div>
     </div>

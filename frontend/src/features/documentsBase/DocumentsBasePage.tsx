@@ -254,7 +254,7 @@ function ComparisonTable({ data, onOpen }: { data: { summary: ComparisonSummary;
           : items.map((item) => <tr key={item.id} tabIndex={0} onClick={() => onOpen(item.id)} onKeyDown={(event) => { if (event.key === 'Enter') onOpen(item.id) }}>
             <td className="c-code"><code>{formatCode(item.code)}</code></td>
             <td className="c-when"><When value={item.createdAt} /><small>{item.sessionId ? `подбор №${item.sessionId}` : '—'}</small></td>
-            <td className="c-measures">{item.fullRun ? <span className="dbase-counts"><b className={item.needsTnvedOnly ? 'badge warn' : 'badge'}>{item.needsTnvedOnly}</b><b className={item.needsLocalOnly ? 'badge warn' : 'badge'}>{item.needsLocalOnly}</b></span> : <span className="alog-none">—</span>}</td>
+            <td className="c-measures">{item.fullRun ? <span className="dbase-counts"><b className={item.needsTnvedOnly ? 'count warn' : 'count'}>{item.needsTnvedOnly}</b><b className={item.needsLocalOnly ? 'count warn' : 'count'}>{item.needsLocalOnly}</b></span> : <span className="alog-none">—</span>}</td>
             <td className="c-measures">{item.fullRun ? item.maybeDiff : <span className="alog-none">—</span>}</td>
             <td className="c-measures">{item.actsTnvedOnly} / {item.actsLocalOnly}</td>
             <td className="c-kinds">{item.error ? <i className="badge error" title={item.error}>ошибка</i> : item.fullRun ? <i className="badge ok">полный</i> : <i className="badge">акты</i>}</td>

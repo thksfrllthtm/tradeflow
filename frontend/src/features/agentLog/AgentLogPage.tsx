@@ -129,14 +129,14 @@ function Stat({ label, value, note }: { label: string; value: string; note: stri
 function ShadowStat({ shadow }: { shadow: LogPage['shadow'] }) {
   if (!shadow.enabled) return <div className="alog-stat shadow">
     <small>Тень</small>
-    <strong><i className="alog-dot" aria-hidden="true" />выключена</strong>
+    <strong><i className="status-dot" aria-hidden="true" />выключена</strong>
     <span title="Включается на странице «Обновление данных»; на сервере нужны TNVED_AI_SHADOW_MODEL и TNVED_AI_SHADOW_BUDGET_USD">включается в «Обновлении данных»</span>
   </div>
   const spent = Number(shadow.spentUsd), budget = Number(shadow.budgetUsd)
   const share = budget > 0 ? Math.min(100, Math.round((spent * 100) / budget)) : 0
   return <div className="alog-stat shadow" title={`фото ${shadow.vision ? 'смотрит сама' : 'по описанию модели для фото'}`}>
     <small>Тень</small>
-    <strong><i className="alog-dot on" aria-hidden="true" />{shadow.model}</strong>
+    <strong><i className="status-dot ok" aria-hidden="true" />{shadow.model}</strong>
     <span className="alog-bar" role="progressbar" aria-valuenow={share} aria-valuemin={0} aria-valuemax={100} aria-label="Расход бюджета тени"><i style={{ width: `${share}%` }} /></span>
     <span>${spent.toFixed(2)} из ${budget.toFixed(2)} · сегодня {shadow.today}{shadow.dailyLimit ? ` из ${shadow.dailyLimit}` : ''}</span>
   </div>

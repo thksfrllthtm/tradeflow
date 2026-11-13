@@ -27,7 +27,7 @@
 /* «Сейчас в строке» — закреплён над списком */
 .dp-current { display: grid; grid-template-columns: auto 132px minmax(0, 1fr) auto; align-items: center; gap: 12px; margin: 0 20px 12px; padding: 8px 12px; border: 1px dashed var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-bg); font-size: var(--fs-md); }
 .dp-current-label { color: var(--tf-muted); font-size: var(--fs-md); white-space: nowrap; }
-.dp-current code, .dp-item code { color: var(--tf-text); font-family: var(--tf-mono); font-size: var(--fs-md); font-weight: 500; white-space: nowrap; }
+.dp-current code, .dp-item code { color: var(--tf-text); font-family: var(--tf-mono); font-size: var(--fs-md); font-weight: 400; letter-spacing: 0; white-space: nowrap; }
 .dp-current-name { overflow: hidden; color: var(--tf-text-2); text-overflow: ellipsis; white-space: nowrap; }
 .dp-current-rates { color: var(--tf-text-2); font-variant-numeric: tabular-nums; font-family: var(--tf-num); white-space: nowrap; }
 

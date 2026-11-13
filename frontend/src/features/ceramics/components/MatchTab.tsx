@@ -224,7 +224,7 @@ export function MatchTab({ types, ai }: Props) {
         <div className="dir-seg cer-filters" role="tablist" aria-label="Статус">
           {filters.filter((item) => item.value === 'all' || counts[item.value]).map((item) => <button key={item.value} type="button" role="tab" aria-selected={filter === item.value}
             className={filter === item.value ? 'active' : undefined} onClick={() => setFilter(item.value)}>
-            {item.value !== 'all' && <span className={`status-dot ${statusTone[item.value]}`} aria-hidden="true" />}{item.label}<span className="cer-seg-count">{counts[item.value] ?? 0}</span>
+            {item.value !== 'all' && <span className={`status-dot ${statusTone[item.value]}`} aria-hidden="true" />}{item.label}<span className="count">{counts[item.value] ?? 0}</span>
           </button>)}
         </div>
         <span className="cer-toolbar-spacer" />

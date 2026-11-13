@@ -8,7 +8,7 @@ p.code-check-note { margin: 0; }
 
 .code-check-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: var(--fs-sm); font-weight: 600; }
 .code-check-summary .missing { color: var(--tf-error); }
-.code-check-summary .found, .code-check-summary .ok { color: var(--tf-green); }
+.code-check-summary .found, .code-check-summary .ok { color: var(--tf-ok); }
 .code-check-summary button { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
 .code-check-status { justify-self: start; }
 .code-check-list li.unknown .code-check-status { background: var(--tf-card); }

@@ -94,7 +94,7 @@ export function RowPanel({ item, source, index, problems, antiDumpingInfo, posit
         {onAgent && <button type="button" className="secondary rp-agent" onClick={onAgent} disabled={loading} title="Подобрать код ТН ВЭД с ИИ: чат по строке с фото и наименованиями"><SparkleIcon className="rp-sparkle" />Подобрать ИИ</button>}
       </div>}
       {description && <p className="rp-muted">{description}</p>}
-      {(duty || vat) && <p className="rp-chips">{duty && <span>Пошлина {duty}</span>}{vat && <span>НДС {vat}</span>}</p>}
+      {(duty || vat) && <p className="rp-chips">{duty && <span className="chip">Пошлина {duty}</span>}{vat && <span className="chip">НДС {vat}</span>}</p>}
       {antiDumpingInfo && <div className="rp-dump">
         <span>Антидемпинг</span>
         <AntiDumpingChooser info={antiDumpingInfo} choice={source?.antiDumpingChoice} disabled={loading || item.excluded} onChoose={onAntiDumpingChoice} />

@@ -33,7 +33,6 @@
 .nct-search { flex: 0 1 300px; }
 .nct-tabs { flex-wrap: wrap; }
 .nct-tabs button { display: inline-flex; align-items: center; gap: 6px; }
-.nct-tabs button.warn .dir-count { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 .nct-selection { display: flex; align-items: center; gap: 12px; margin-left: auto; color: var(--tf-text-2); font-size: var(--fs-md); }
 .nct-selection b { color: var(--tf-text); font-family: var(--tf-num); }
 .nct-selection button.secondary { display: inline-flex; align-items: center; gap: 6px; }
@@ -71,6 +70,9 @@
    обводка внутри ячейки, как у ячеек всех таблиц. Замечание НКТ — красным. */
 .nct-cell { display: block; width: 100%; height: 26px; margin: 0; padding: 0 6px; border: 1px solid transparent; border-radius: var(--tf-radius-sm); background: transparent; color: var(--tf-text); font: inherit; font-size: var(--fs-md); text-overflow: ellipsis; }
 .nct-name-col .nct-cell { font-weight: 500; }
+/* Код ТН ВЭД — моноширинным; вне режима ввода — группами 4-2-3-1 (formatCode), в поле — как ввёл пользователь. */
+.nct-tnved-col .nct-cell { font-family: var(--tf-mono); letter-spacing: 0; }
+.nct-table .nct-sub code { color: inherit; font-size: inherit; }
 .nct-cell:hover:not(:disabled) { border-color: var(--tf-border); background: var(--tf-card); }
 .nct-cell:focus, .nct-picker[aria-expanded="true"] { border-color: transparent; background-color: var(--tf-card); outline: 2px solid var(--tf-green); outline-offset: -2px; }
 .nct-cell:disabled { opacity: 1; color: var(--tf-text-2); cursor: default; }
@@ -138,7 +140,6 @@ select.nct-cell { padding-right: 30px; background-color: inherit; cursor: pointe
 .nct-pending { color: var(--tf-muted); font-size: var(--fs-sm); animation: nct-pulse 1.4s ease-in-out infinite; }
 @keyframes nct-pulse { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .nct-pending { animation: none; } }
-.nct-status-col .status-dot { font-size: var(--fs-md); }
 .nct-error-text { color: var(--tf-error); }
 .nct-ntin-col a { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-green); text-decoration: none; }
 .nct-ntin-col a:hover code { text-decoration: underline; }
@@ -205,8 +206,7 @@ select.nct-cell { padding-right: 30px; background-color: inherit; cursor: pointe
 /* Панель «Справочники и настройки» */
 .nct-facts { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .nct-facts li { display: grid; gap: 2px; }
-.nct-facts .status-dot { font-size: var(--fs-md); }
-.nct-facts small { padding-left: 15px; color: var(--tf-muted); font-size: var(--fs-xs); }
+.nct-facts small { padding-left: 16px; color: var(--tf-muted); font-size: var(--fs-xs); }
 /* Единицы компании: строка — отметка «по умолчанию», название, код справочника, «убрать». */
 .nct-units { display: grid; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); list-style: none; }
 .nct-units li { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; border-bottom: 1px solid var(--tf-border-inner); }

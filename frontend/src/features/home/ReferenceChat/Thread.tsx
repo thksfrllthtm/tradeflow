@@ -175,7 +175,7 @@ function Steps({ messages, live }: { messages: AgentMessage[]; live: boolean }) 
   const count = messages.filter((message) => message.kind === 'tool').length
   const expanded = open || live
   return <div className={expanded ? 'rc-steps open' : 'rc-steps'}>
-    <button type="button" onClick={() => setOpen((value) => !value)} disabled={live} aria-expanded={expanded}>
+    <button type="button" className="chip-button" onClick={() => setOpen((value) => !value)} disabled={live} aria-expanded={expanded}>
       Ход поиска · {count} {count === 1 ? 'шаг' : count > 1 && count < 5 ? 'шага' : 'шагов'}{!live && (expanded ? <ChevronUpIcon size={14} /> : <ChevronDownIcon size={14} />)}
     </button>
     {expanded && <ol>{messages.map((message) => message.kind === 'tool'

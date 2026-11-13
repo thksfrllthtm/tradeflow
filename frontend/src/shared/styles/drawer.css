@@ -52,8 +52,9 @@
 /* Статус проверки — сегменты (.dir-seg); у выбранного варианта — цветная точка. */
 .drawer-status { justify-self: start; }
 .drawer-status button { display: inline-flex; align-items: center; gap: 8px; }
-.drawer-status button.active::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--tf-green); }
-.drawer-status button.review::before { background: var(--tf-ai); }
+/* Точка статуса — как .status-dot: 8px, «Проверено» — --tf-ok, «Требует проверки» — --tf-warn-dot. */
+.drawer-status button.active::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--tf-ok); }
+.drawer-status button.review::before { background: var(--tf-warn-dot); }
 
 /* Низ панели: состояние слева, кнопки справа — «Отмена» (.secondary), за ней главная. */
 .drawer-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--tf-border); background: var(--tf-card); }

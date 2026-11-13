@@ -21,9 +21,3 @@ export const countryNames: Record<string, string> = {
 }
 
 export const percentText = (value: string) => value ? `${value.replace('.', ',')}%` : ''
-
-// «8511 10 000 1», «7320 10», «7210» — по группам цифр, как пишут коды ТН ВЭД.
-export function formatMeasureCode(code: string) {
-  const groups = [code.slice(0, 4), code.slice(4, 6), code.slice(6, 9), code.slice(9)]
-  return groups.filter(Boolean).join(' ')
-}

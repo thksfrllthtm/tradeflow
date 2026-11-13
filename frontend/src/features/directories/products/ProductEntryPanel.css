@@ -15,7 +15,7 @@
 .drawer-field.pe-row + .drawer-field.pe-row { border-top: 1px solid var(--tf-border-inner); }
 .drawer-field.pe-row.top { align-items: start; }
 .drawer-field.pe-row.top > span:first-child { padding-top: 8px; }
-.drawer-field.pe-row > span em { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 600; line-height: 18px; }
+.drawer-field.pe-row > span .count { margin-left: 6px; }
 
 .pe-pad { padding: 6px 16px 8px; }
 .pe-foot { margin: 0; padding: 8px 16px; border-top: 1px solid var(--tf-border-inner); color: var(--tf-muted); font-size: var(--fs-sm); line-height: 1.45; }

@@ -31,9 +31,10 @@
 
 /* Выбранный код: крупно код, под ним наименование из номенклатуры и ставки чипами */
 .tnved-picker-card { display: grid; gap: 4px; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-green-soft); }
-.tnved-picker-card code { color: var(--tf-text); font-family: var(--tf-mono); font-variant-numeric: tabular-nums; font-size: var(--fs-base); font-weight: 500; letter-spacing: 0; }
+.tnved-picker-card code { color: var(--tf-text); font-family: var(--tf-mono); font-variant-numeric: tabular-nums; font-size: var(--fs-lg); font-weight: 500; letter-spacing: 0; }
 .tnved-picker-name { overflow: hidden; color: var(--tf-text-2); font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
 .tnved-picker-rates { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-.tnved-picker-rates i { height: 24px; padding: 0 8px; border: 1px solid var(--tf-border); border-radius: 999px; background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-sm); font-style: normal; font-weight: 500; line-height: 22px; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-.tnved-picker-rates i.warn { border-color: var(--tf-warn-border); background: var(--tf-warn-bg); color: var(--tf-warn-text); font-weight: 600; }
+/* Ставки — .chip; на зелёной карточке фон белый (серый --tf-chip сливается), у тона warn — свой фон. */
+.tnved-picker-rates .chip { background: var(--tf-card); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
+.tnved-picker-rates .chip.warn { background: var(--tf-warn-bg); }
 .tnved-picker-card > .warn { color: var(--tf-warn-text); font-size: var(--fs-md); font-weight: 600; }
