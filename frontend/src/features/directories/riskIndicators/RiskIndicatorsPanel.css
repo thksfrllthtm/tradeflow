@@ -1,9 +1,10 @@
 /* Панель «СУР»: рамка, крестик, сообщения — из DirectoryTransfer.css, шаг загрузки — из KzListPanel.css. */
 
 .sir-empty { margin: 0 0 8px; color: var(--tf-text-2); font-size: var(--fs-md); }
-.sir-profiles { width: 100%; margin: 0 0 8px; border-collapse: collapse; font-size: var(--fs-md); }
-.sir-profiles th { padding: 6px 8px; border-bottom: 1px solid var(--tf-border); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; text-align: left; }
-.sir-profiles td { padding: 8px; border-bottom: 1px solid var(--tf-border-inner); color: var(--tf-text); vertical-align: top; }
+/* Профили — вид «список» с двумя строками текста (.dir-table.tall): шапка 36px, строка 52px, ячейка 6px 12px. */
+.sir-profiles { width: 100%; margin: 0 0 8px; border-collapse: separate; border-spacing: 0; font-size: var(--fs-md); }
+.sir-profiles th { height: var(--row-head); padding: 6px 12px; border-bottom: 1px solid var(--tf-border); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; text-align: left; }
+.sir-profiles td { height: var(--row-list-2); padding: 6px 12px; border-bottom: 1px solid var(--tf-border-inner); color: var(--tf-text); vertical-align: middle; }
 .sir-profiles td small { display: block; margin-top: 2px; color: var(--tf-text-2); font-size: var(--fs-xs); }
 .sir-profiles .sir-num { font-variant-numeric: tabular-nums; font-family: var(--tf-num); text-align: right; }
 .sir-groups { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -11,6 +12,6 @@
 @media (max-width: 640px) {
   .sir-profiles thead { display: none; }
   .sir-profiles tr { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; padding: 8px 0; border-bottom: 1px solid var(--tf-border-inner); }
-  table.sheet.sir-profiles td { padding: 0; border: 0; }
+  table.sheet.sir-profiles td { height: auto; padding: 0; border: 0; }
   .sir-profiles td:nth-child(3) { grid-column: 1 / -1; }
 }

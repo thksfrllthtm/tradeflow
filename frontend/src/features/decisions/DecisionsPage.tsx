@@ -10,6 +10,7 @@ import { plural } from '@/shared/lib/plural'
 import { isAdmin, User } from '@/shared/types/user'
 import { formatRuDate } from '@/shared/lib/dates'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
+import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { DecisionStats, decisionSourceLabels, decisionsApi } from './decisionsApi'
 import { DecisionDrawer } from './DecisionDrawer'
 import { DecisionImport } from './DecisionImport'
@@ -101,12 +102,8 @@ export function DecisionsPage({ user, onLogout }: { user: User; onLogout: () => 
       <section className="dc-card" aria-label="Решения">
         <div className="dc-filterbar">
           <SearchField className="dc-search" value={query} onChange={setQuery} placeholder="Наименование или код" label="Поиск по базе решений" />
-          <div className="dir-seg dc-tabs" role="radiogroup" aria-label="Статус">
-            {filters.map((item) => <button key={item.value} type="button" role="radio" aria-checked={filter === item.value}
-              className={`${filter === item.value ? 'active' : ''}${item.value === 'pending' && (stats?.pending ?? 0) > 0 ? ' warn' : ''}`} onClick={() => setFilter(item.value)}>
-              {item.label}{counts[item.value] !== undefined && <span className="count">{counts[item.value]}</span>}
-            </button>)}
-          </div>
+          <Segmented className="dc-tabs" role="radiogroup" label="Статус" value={filter} onChange={setFilter}
+            options={filters.map((item) => ({ ...item, count: counts[item.value] }))} />
         </div>
         <div className={loading ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
           <table className="sheet sheet-rownum dir-table dc-table">

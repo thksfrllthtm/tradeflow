@@ -44,12 +44,12 @@ export function TranslatorPage({ user, onLogout }: { user: User; onLogout: () =>
         <SearchField value={query} onChange={setQuery} placeholder="Поиск по названию" label="Поиск документов" />
       </div>
       <div className={loading ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
-        <table className="sheet sheet-rownum dir-table tr-table">
+        <table className="sheet sheet-rownum dir-table tall tr-table">
           <thead><tr><th>Документ</th><th className="tr-langs-col">Языки</th><th className="tr-who-col">Загрузил</th><th className="tr-progress-col">Подтверждено</th><th className="tr-status-col">Статус</th></tr></thead>
           <tbody>
             {items.length === 0 ? <tr><td colSpan={5} className="dir-empty">{loading ? 'Загрузка…' : search ? 'Ничего не найдено' : 'Документов пока нет. Загрузите .docx или .xlsx, чтобы перевести.'}</td></tr>
               : items.map((item) => <tr key={item.id} onClick={() => navigate(paths.translator(item.id))}>
-                <td><Link className="dir-name" href={paths.translator(item.id)} onClick={(event) => event.stopPropagation()}>{item.name}<small className="tr-ext">.{item.format}</small></Link></td>
+                <td><Link className="dir-name" href={paths.translator(item.id)} title={`${item.name}.${item.format}`} onClick={(event) => event.stopPropagation()}>{item.name}<small className="tr-ext">.{item.format}</small></Link></td>
                 <td className="tr-langs-col">{languageLabel(item.sourceLang)} → {languageLabel(item.targetLang)}</td>
                 <td className="tr-who-col"><span>{item.createdByName || '—'}</span><small><time dateTime={item.createdAt}>{formatRuDate(item.createdAt.slice(0, 10))}</time></small></td>
                 <td className="tr-progress-col">

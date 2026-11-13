@@ -6,6 +6,7 @@ import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
+import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { AlertIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronLeftIcon, CloseIcon } from '@/shared/components/icons'
 import { formatRuDate } from '@/shared/lib/dates'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -286,11 +287,8 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
             <span className={`status-dot ${segmentStatusTone[status]}`} aria-hidden="true" />{segmentStatusLabels[status]} <b>{counts[status]}</b></span>)}
         </div>
         <SearchField className="tr-search" value={search} onChange={setSearch} placeholder="Найти в оригинале или переводе" label="Поиск по сегментам" />
-        <div className="dir-seg" role="radiogroup" aria-label="Показать сегменты">
-          {filters.map((item) => <button key={item.value} type="button" role="radio" aria-checked={filter === item.value} className={filter === item.value ? 'active' : undefined} onClick={() => setFilter(item.value)}>
-            {item.label}<span className="count">{filterCounts[item.value]}</span>
-          </button>)}
-        </div>
+        <Segmented role="radiogroup" label="Показать сегменты" value={filter} onChange={setFilter}
+          options={filters.map((item) => ({ value: item.value, label: item.label, count: filterCounts[item.value] }))} />
       </div>}
 
       {doc && <div className="tr-segments">

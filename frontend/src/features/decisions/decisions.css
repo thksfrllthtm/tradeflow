@@ -1,5 +1,5 @@
 /* База решений — как этапы 2–3 сметы: страница во всю ширину, таблица — карточка до низа окна со своей
-   прокруткой, сверху в карточке поиск, вкладки статуса со счётчиками и кнопки; строки 36px в одну линию.
+   прокруткой, сверху в карточке поиск, вкладки статуса со счётчиками и кнопки; строки 40px в одну линию.
    Карточка записи и импорт — в боковой панели (shared/styles/drawer.css). */
 
 .directory-page.dc-page { width: 100%; padding: 16px 24px; }
@@ -12,17 +12,16 @@
 .dc-filterbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border-bottom: 1px solid var(--tf-border); }
 .dc-filterbar .dc-search { flex: 0 1 280px; }
 
-/* Вкладки статуса — сегменты (.dir-seg), счётчик рядом с названием. */
+/* Фильтр статуса — Segmented (.dir-seg), счётчик рядом с названием. */
 .dc-tabs { flex-wrap: wrap; }
-.dc-tabs button { display: inline-flex; align-items: center; gap: 6px; }
 
 .dc-more { display: flex; flex: none; align-items: center; justify-content: center; gap: 12px; padding: 8px; border-top: 1px solid var(--tf-border-inner); color: var(--tf-text-2); font-size: var(--fs-md); }
 .dc-more b { color: var(--tf-text); font-weight: 600; }
 
-/* Таблица: строки 36px в одну линию, длинное наименование — с многоточием (целиком — в подсказке). */
+/* Таблица — список (.dir-table, строка 40px) в одну линию, длинное наименование — с многоточием (целиком — в подсказке). */
 .dc-table { min-width: 900px; font-size: var(--fs-md); }
-.dc-table th { height: 34px; padding: 4px 12px; font-size: var(--fs-sm); }
 .dc-table td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Миниатюра 28px: отступ 4px сверху и снизу, чтобы строка осталась 40px. */
 .dc-table .dc-photo-col { width: 44px; padding: 4px 6px; }
 .dc-table .dc-photo-col img, .dc-nophoto { display: block; width: 28px; height: 28px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); object-fit: cover; background: var(--tf-chip); }
 .dc-table .dc-names { max-width: 0; color: var(--tf-text); }
@@ -64,7 +63,6 @@ p.dc-warn { margin: 0; font-size: var(--fs-xs); }
 .drawer-field.dc-check { display: flex; align-items: center; gap: 8px; align-self: end; min-height: 38px; cursor: pointer; }
 
 /* ── Карточка решения (боковая панель) ── */
-.dc-drawer { width: min(600px, 100%); }
 /* Шапка — только статус и кто/когда; наименование и код — в сводке, без повторов. */
 .dc-drawer .drawer-head { align-items: center; }
 /* Наименование в заголовке скрыто визуально: только доступное имя панели. */

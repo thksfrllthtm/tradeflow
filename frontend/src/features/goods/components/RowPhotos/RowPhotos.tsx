@@ -4,6 +4,7 @@ import { GoodsItemInput } from '@/shared/types/goods'
 import { MAX_ROW_PHOTOS } from '../../lib/rowPhotos'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { IconButton } from '@/shared/components/Button/Button'
+import { Modal } from '@/shared/components/Modal/Modal'
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, StarIcon, SwapIcon, TrashIcon } from '@/shared/components/icons'
 import '@/shared/styles/list-page.css'
 import './RowPhotos.css'
@@ -49,20 +50,23 @@ export function RowPhotos({ items, itemId, startIndex, onClose, onRemove, onMake
     return () => window.clearTimeout(timer)
   }, [moved])
 
+  // Esc «закрыть окно» — у Modal. Открыт перенос или подтверждение удаления — Esc сначала закрывает их:
+  // перехват раньше Modal (capture) и preventDefault — общий стек Esc такое нажатие пропускает.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (!moving && !confirmDelete) return
+        event.preventDefault()
         if (moving) setMoving(false)
-        else if (confirmDelete) setConfirmDelete(false)
-        else onClose()
+        else setConfirmDelete(false)
         return
       }
       if ((event.target as HTMLElement).tagName === 'INPUT') return
       if (event.key === 'ArrowLeft' && many) step(-1)
       if (event.key === 'ArrowRight' && many) step(1)
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   })
 
   const targets = useMemo(() => {
@@ -79,8 +83,7 @@ export function RowPhotos({ items, itemId, startIndex, onClose, onRemove, onMake
     setMoved(`Фото перенесено в строку ${at + 1}`)
   }
 
-  return <div className="rp-backdrop" role="dialog" aria-modal="true" aria-label={`Фото строки ${rowIndex + 1}`} onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-    <div className="rp-card">
+  return <Modal bare dark label={`Фото строки ${rowIndex + 1}`} onClose={onClose} className="rp-card">
       <div className="rp-stage">
         <img src={photos[current]} alt={`Фото ${current + 1} из ${photos.length}, строка ${rowIndex + 1}`} />
         {many && <>
@@ -154,6 +157,5 @@ export function RowPhotos({ items, itemId, startIndex, onClose, onRemove, onMake
           {moved ? <span className="rp-done" role="status"><CheckIcon size={14} className="goods-inline-icon" /> {moved}</span> : <span>← → листать · Esc закрыть</span>}
         </footer>
       </aside>
-    </div>
-  </div>
+  </Modal>
 }

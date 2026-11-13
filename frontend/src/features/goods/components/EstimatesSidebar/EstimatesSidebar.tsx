@@ -5,6 +5,7 @@ import { estimateSubtitle } from '@/shared/lib/estimateTitle'
 import { formatRuDate } from '@/shared/lib/dates'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { useDismiss } from '@/shared/hooks/useDismiss'
+import { useFocusTrap } from '@/shared/hooks/useFocusTrap'
 import { CloseIcon, MenuIcon, PlusIcon, TrashIcon } from '@/shared/components/icons'
 import '@/shared/styles/list-page.css'
 import './EstimatesSidebar.css'
@@ -29,11 +30,14 @@ export function EstimatesSidebar({ title, estimates, selectedId, docked, loading
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const railRef = useRef<HTMLElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
   const needle = query.trim().toLowerCase()
   const visible = needle ? estimates.filter((estimate) => [nameOf(estimate), estimate.client, estimate.ownerName, formatRuDate(estimate.assessmentDate)].join(' ').toLowerCase().includes(needle)) : estimates
 
   // Щелчок в окне поверх списка (подтверждение удаления сметы) список не закрывает.
   useDismiss([railRef], () => setOpen(false), open)
+  // Выехавший список лежит поверх сметы на любой ширине — фокус внутри него, пока открыт.
+  useFocusTrap(panelRef, open)
 
   const list = <>
     <div className="es-head">
@@ -82,6 +86,6 @@ export function EstimatesSidebar({ title, estimates, selectedId, docked, loading
       {estimates.length > 0 && <b>{estimates.length}</b>}
     </button>
     <button type="button" className="icon-button" onClick={onCreate} title="Новая смета" aria-label="Новая смета"><PlusIcon /></button>
-    {open && <div className="es-panel" role="dialog" aria-label={title}>{list}</div>}
+    {open && <div className="es-panel" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}>{list}</div>}
   </aside>
 }

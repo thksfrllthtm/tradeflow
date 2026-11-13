@@ -25,19 +25,19 @@
 .alog-filterbar .alog-period input { width: 142px; }
 .alog-period i { color: var(--tf-muted); font-style: normal; }
 .alog-select select { min-width: 170px; max-width: 240px; }
-/* Переключатели фильтров: подпись и сегменты (.dir-seg). */
+/* Фильтры строк: подпись и Segmented (.dir-seg, radiogroup). */
 .alog-tabs { display: flex; align-items: center; gap: 8px; }
 .alog-tabs > span { color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; }
 .alog-loading { margin-left: auto; color: var(--tf-muted); font-size: var(--fs-sm); }
 
-/* Таблица: две строки в ячейке — главное и подпись; коды моноширинным */
+/* Таблица — список .dir-table.tall (52px): две строки в ячейке — главное и подпись; коды моноширинным */
 .alog-table { min-width: 1180px; }
-.alog-table td { height: 50px; padding: 8px 12px; }
 .alog-table td small { display: block; margin-top: 2px; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 .alog-table .c-when { width: 132px; white-space: nowrap; }
 .alog-table .c-user { width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .alog-table .c-name { max-width: 0; }
-.alog-table .c-name span { display: -webkit-box; overflow: hidden; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* Наименование — одна строка с многоточием (целиком — в подсказке): с подписью режима строка остаётся в две строки текста. */
+.alog-table .c-name span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .alog-table .c-model { width: 230px; }
 .alog-table .c-applied { width: 150px; }
 .alog-table .c-verify { width: 150px; }

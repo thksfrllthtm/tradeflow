@@ -1,4 +1,5 @@
 import { SearchField } from '@/shared/components/SearchField/SearchField'
+import { Segmented } from '@/shared/components/Segmented/Segmented'
 
 const statuses = [
   { value: 'all', label: 'Все' },
@@ -13,9 +14,7 @@ type Props = { query: string; placeholder: string; status: string; showArchived:
 export function DirectoryToolbar({ query, placeholder, status, showArchived, count, onQuery, onStatus, onShowArchived }: Props) {
   return <div className="dir-filterbar">
     <SearchField value={query} onChange={onQuery} placeholder={placeholder} label="Поиск" autoFocus />
-    <div className="dir-seg" role="radiogroup" aria-label="Статус проверки">
-      {statuses.map((option) => <button type="button" role="radio" aria-checked={status === option.value} key={option.value} className={status === option.value ? 'active' : undefined} onClick={() => onStatus(option.value)}>{option.label}</button>)}
-    </div>
+    <Segmented role="radiogroup" label="Статус проверки" value={status} onChange={onStatus} options={statuses} />
     <label className="dir-archive"><input type="checkbox" checked={showArchived} onChange={(event) => onShowArchived(event.target.checked)} />Показать архив</label>
     {count && <span className="dir-filter-count">{count}</span>}
   </div>

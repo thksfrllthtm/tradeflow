@@ -47,7 +47,7 @@ export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }
       {importing ? <InvoiceImport onCreated={(id) => navigate(paths.nct(id))} />
         : <section className="nct-card nct-list" aria-label="Партии">
           <div className={loading ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
-            <table className="sheet dir-table nct-batches">
+            <table className="sheet dir-table tall nct-batches">
               <thead><tr>
                 <th>Инвойс</th>
                 <th className="nct-progress-col">Ход работы</th>

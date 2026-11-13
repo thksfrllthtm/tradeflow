@@ -50,7 +50,6 @@
 .rs-filterbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 12px; border-bottom: 1px solid var(--tf-border-inner); }
 .rs-filterbar p { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); white-space: nowrap; }
 .rs-filterbar p b { color: var(--tf-text); font-weight: 600; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-.rs-filterbar .dir-seg button { display: inline-flex; align-items: center; gap: 6px; }
 .rs-counts { display: inline-flex; gap: 12px; }
 .rs-counts span { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
 .rs-counts .bad { color: var(--tf-error); }
@@ -60,8 +59,8 @@
 /* Обычный вид помещается без горизонтальной прокрутки — шапка прилипает к окну. «Все колонки» —
    горизонтальная прокрутка только у таблицы (там шапка не прилипает: ограничение CSS). */
 .goods-page .rs-table { width: 100%; min-width: 0; table-layout: auto; border-collapse: separate; border-spacing: 0; font-size: var(--fs-md); line-height: 1.35; }
-.goods-page .rs-table th, .goods-page .rs-table td { height: 36px; padding: 4px 12px; overflow: visible; border-right: 1px solid var(--xl-grid); border-bottom: 1px solid var(--xl-grid); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); line-height: 1.35; text-align: right; white-space: nowrap; vertical-align: middle; font-variant-numeric: tabular-nums; }
-.goods-page .rs-table th { position: sticky; top: 0; z-index: 3; height: 34px; border-bottom-color: var(--tf-border); background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; }
+.goods-page .rs-table th, .goods-page .rs-table td { height: var(--row-sheet); padding: 0 10px; overflow: visible; border-right: 1px solid var(--xl-grid); border-bottom: 1px solid var(--xl-grid); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); line-height: 1.35; text-align: right; white-space: nowrap; vertical-align: middle; font-variant-numeric: tabular-nums; }
+.goods-page .rs-table th { position: sticky; top: 0; z-index: 3; height: var(--row-head); border-bottom-color: var(--tf-border); background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; }
 .goods-page .rs-table :is(th, td):last-child { border-right: 0; }
 .goods-page .rs-table tbody tr { cursor: pointer; }
 .goods-page .rs-table tbody tr:nth-child(even) td { background: var(--tf-card); }
@@ -123,6 +122,7 @@
 /* ── Панель строки ── */
 /* Один контейнер — один скролл: прилипает к верху, не выше окна, прокручивается целиком; итог — sticky внизу. */
 .rp { position: sticky; top: 16px; display: block; max-height: min(calc(100vh - 32px), var(--rs-avail, 100vh)); overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.rp:focus { outline: none; }
 .rp > * { margin: 0; padding: 16px 20px; }
 .rp > * + * { border-top: 1px solid var(--tf-border-inner); }
 .rp-head { display: flex; align-items: center; gap: 2px; padding: 8px 12px 8px 20px; color: var(--tf-muted); font-size: var(--fs-sm); }

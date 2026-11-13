@@ -24,7 +24,8 @@ export function pushEscape(handler: () => void) {
   }
 }
 
-export function useEscape(onEscape: () => void) {
+// enabled = false — обработчик снят (панель стоит колонкой и Esc ей не нужен).
+export function useEscape(onEscape: () => void, enabled = true) {
   const handler = useStableCallback(onEscape)
-  useEffect(() => pushEscape(handler), [handler])
+  useEffect(() => enabled ? pushEscape(handler) : undefined, [handler, enabled])
 }

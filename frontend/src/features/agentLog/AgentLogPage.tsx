@@ -14,6 +14,7 @@ import { comparison, durationText, isoDaysAgo, metaText, modelOutcome, percent, 
 import '@/shared/styles/list-page.css'
 import './agentLog.css'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
+import { Segmented } from '@/shared/components/Segmented/Segmented'
 
 const pageSize = 50
 const onlyOptions: { value: LogFilter['only']; label: string }[] = [
@@ -88,7 +89,7 @@ export function AgentLogPage({ user, onLogout }: { user: User; onLogout: () => v
           {loading && <span className="alog-loading" role="status">Загрузка…</span>}
         </div>
         <div className={loading && data ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
-          <table className="sheet dir-table alog-table">
+          <table className="sheet dir-table tall alog-table">
             <thead><tr>
               <th className="c-when">Когда</th><th className="c-user">Сотрудник</th><th className="c-name">Товар</th>
               <th className="c-model">Основная модель</th><th className="c-model">Теневая модель</th>
@@ -116,9 +117,10 @@ export function AgentLogPage({ user, onLogout }: { user: User; onLogout: () => v
 }
 
 function Tabs({ label, value, options, onChange }: { label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void }) {
-  return <div className="alog-tabs" role="group" aria-label={label}>
-    <span>{label}</span>
-    <div className="dir-seg">{options.map((option) => <button key={option.value} type="button" className={option.value === value ? 'active' : undefined} aria-pressed={option.value === value} onClick={() => onChange(option.value)}>{option.label}</button>)}</div>
+  // Фильтр строк — radiogroup; видимая подпись дублирует aria-label группы, поэтому скрыта от чтения.
+  return <div className="alog-tabs">
+    <span aria-hidden="true">{label}</span>
+    <Segmented role="radiogroup" label={label} value={value} options={options} onChange={onChange} />
   </div>
 }
 

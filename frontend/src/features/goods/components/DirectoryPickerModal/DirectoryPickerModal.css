@@ -31,17 +31,18 @@
 .dp-current-name { overflow: hidden; color: var(--tf-text-2); text-overflow: ellipsis; white-space: nowrap; }
 .dp-current-rates { color: var(--tf-text-2); font-variant-numeric: tabular-nums; font-family: var(--tf-num); white-space: nowrap; }
 
-/* Список — плотная таблица: Код | Наименование | Пошлина | НДС */
+/* Список (вид «список tall», как .dir-table.tall): шапка 36 на фоне --xl-head, строка от 52 (название и подпись
+   в две строки), отступ 6px 12px. Код | Наименование | Пошлина | НДС */
 .dp-table-head, .dp-list .dp-item { display: grid; grid-template-columns: 132px minmax(0, 1fr) 120px 56px; align-items: center; column-gap: 12px; }
-.dp-table-head { margin: 0 20px; padding: 0 12px 6px; border-bottom: 1px solid var(--tf-border); color: var(--tf-muted); font-size: var(--fs-md); font-weight: 500; }
+.dp-table-head { min-height: var(--row-head); margin: 0 20px; padding: 0 12px; border-bottom: 1px solid var(--tf-border); background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; }
 .dp-table-head span:nth-child(n + 3) { text-align: right; }
 /* max-content: иначе при прокрутке grid ужимает строки и обрезает вторую строку названия и подпись. */
 .dp-list { display: grid; flex: 1 1 auto; grid-auto-rows: max-content; align-content: start; gap: 2px; min-height: 180px; padding: 6px 20px 12px; overflow-x: hidden; overflow-y: auto; transition: opacity .15s; }
 .dp-list.dp-loading { opacity: .6; }
 .dp-list .dp-item {
   width: 100%;
-  min-height: 48px;
-  padding: 8px 12px;
+  min-height: var(--row-list-2);
+  padding: 6px 12px;
   border: 1px solid transparent;
   border-radius: var(--tf-radius);
   background: var(--tf-card);

@@ -80,7 +80,7 @@ export function useExcelImport({ estimateId, items, packageWeightKg, setItems, s
     const signature = `${file.name}:${file.size}:${file.lastModified}`
     let replaceExisting = false
     if (items.length > 0 && fileSignature === signature) {
-      if (!(await confirm({ title: 'Этот файл уже загружен в эту смету. Заменить текущие строки?', action: 'Заменить' }))) return
+      if (!(await confirm({ title: 'Этот файл уже загружен в эту смету. Заменить текущие строки?', action: 'Заменить', danger: true }))) return
       replaceExisting = true
     }
     selectedFileRef.current = file

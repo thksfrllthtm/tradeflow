@@ -1,6 +1,9 @@
 import { KeyboardEvent, useRef, useState } from 'react'
 import { ReferenceSummary } from '@/features/goods/agent/agentApi'
 import { CameraIcon, CloseIcon, DocumentIcon, PersonIcon, SearchIcon, ShieldIcon } from '@/shared/components/icons'
+import { useEscape } from '@/shared/hooks/useEscape'
+import { useFocusTrap } from '@/shared/hooks/useFocusTrap'
+import { useMediaQuery } from '@/shared/hooks/useMediaQuery'
 import { formatCode } from '@/shared/tnved/codes'
 import { authorName } from './chatSession'
 
@@ -23,10 +26,16 @@ function KindIcon({ kind, label }: { kind: ReferenceSummary['kind']; label: stri
   return <ShieldIcon {...props} />
 }
 
-type HistoryListProps = { history: ReferenceSummary[]; open: boolean; activeId?: number; onOpen: (id: number) => void; onRemove: (id: number) => void }
+type HistoryListProps = { history: ReferenceSummary[]; open: boolean; activeId?: number; onOpen: (id: number) => void; onRemove: (id: number) => void; onClose: () => void }
 
 // Прошлые вопросы сотрудника. Одна остановка Tab: по вопросам — стрелками (roving tabindex).
-export function HistoryList({ history, open, activeId, onOpen, onRemove }: HistoryListProps) {
+// До 900px (порог в ReferenceChat.css) история — поповер поверх чата: тогда это окно — Esc закрывает, Tab по кругу
+// внутри, aria-modal. Шире — колонка рядом с чатом, фокус не запирается.
+export function HistoryList({ history, open, activeId, onOpen, onRemove, onClose }: HistoryListProps) {
+  const overlay = useMediaQuery('(max-width: 900px)') && open
+  const panelRef = useRef<HTMLElement>(null)
+  useEscape(onClose, overlay)
+  useFocusTrap(panelRef, overlay)
   const [historyFocus, setHistoryFocus] = useState(0)
   const historyRef = useRef<HTMLUListElement>(null)
   const rovingIndex = Math.min(historyFocus, Math.max(0, history.length - 1))
@@ -44,7 +53,8 @@ export function HistoryList({ history, open, activeId, onOpen, onRemove }: Histo
     }
   }
 
-  return <aside className={open ? 'rc-history open' : 'rc-history'} aria-label="Прошлые вопросы">
+  return <aside ref={panelRef} className={open ? 'rc-history open' : 'rc-history'} aria-label="Прошлые вопросы"
+    role={overlay ? 'dialog' : undefined} aria-modal={overlay ? 'true' : undefined} tabIndex={overlay ? -1 : undefined}>
     <p className="rc-history-title">История вопросов</p>
     {history.length === 0 ? <p className="rc-history-empty">Здесь появятся ваши вопросы.</p>
       : <>

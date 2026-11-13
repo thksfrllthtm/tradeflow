@@ -3,6 +3,7 @@ import { CheckIcon, ExternalIcon } from '@/shared/components/icons'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
+import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatCode } from '@/shared/tnved/codes'
 import { LegalActRow, MeasureRow, legalActsApi } from './legalActsApi'
@@ -34,7 +35,7 @@ function rowMatches(row: MeasureRow, filter: string) {
 // Локальная база актов: акты, из которых «Документы для ввоза» в режиме local берут меры. Поиск — по коду ТН ВЭД
 // (акты со строкой на этот код) или названию.
 export function LocalActsTable({ acts, query, onOpen }: { acts: LegalActRow[] | null; query: string; onOpen: (act: LegalActRow) => void }) {
-  return <table className="sheet dir-table dbase-table">
+  return <table className="sheet dir-table tall dbase-table">
     <thead><tr><th className="c-title">Акт</th><th className="c-act-kind">Вид</th><th className="c-when c-date">Редакция</th><th className="c-rows">Строк</th></tr></thead>
     <tbody>
       {!acts ? <tr><td colSpan={4} className="dbase-empty">Загрузка…</td></tr>
@@ -81,17 +82,15 @@ export function LocalActPanel({ act, query, onClose }: { act: LegalActRow; query
     {!revision ? <p className="dbase-muted">Действующей редакции нет — акт не загружен или ждёт одобрения на вкладке «Изменения актов».</p> : <>
       {/* Переключатель, фильтр строк и счётчик — одной полосой. */}
       <div className="dbase-bar">
-        <div className="dir-seg" role="tablist" aria-label="Что показать">
-          <button type="button" role="tab" className={view === 'rows' ? 'active' : undefined} aria-selected={view === 'rows'} onClick={() => setView('rows')}>Строки перечня ({act.items})</button>
-          <button type="button" role="tab" className={view === 'text' ? 'active' : undefined} aria-selected={view === 'text'} onClick={() => setView('text')}>Текст акта</button>
-        </div>
+        <Segmented role="tablist" label="Что показать" value={view} onChange={setView}
+          options={[{ value: 'rows', label: `Строки перечня (${act.items})` }, { value: 'text', label: 'Текст акта' }]} />
         {view === 'rows' && act.items > 0 && <SearchField className="dbase-bar-search" value={filter} onChange={setFilter} placeholder="Код или слово в строке" label="Фильтр строк" />}
         {view === 'rows' && rows && act.items > 0 && <span className="dbase-muted">{filter.trim() ? `Подходит строк: ${matched.length} из ${rows.length}.` : `Строк: ${rows.length}.`}{matched.length > shownRows && ` Показаны первые ${shownRows} — уточните фильтр.`}</span>}
       </div>
       {view === 'rows' ? <>
         {act.items === 0 ? <p className="dbase-muted">Строк с кодами ТН ВЭД в акте нет: его читают целиком (общий акт или правила).</p> : <>
           {!rows ? <p className="dbase-empty">Загрузка…</p> : <>
-            <table className="sheet dir-table dbase-table dbase-diff">
+            <table className="sheet dir-table tall dbase-table dbase-diff">
               <thead><tr><th className="c-code">Код</th><th className="c-pos">Позиция</th><th className="c-doc">Документ</th><th>Цитата из акта</th></tr></thead>
               <tbody>{matched.slice(0, shownRows).map((row) => <tr key={row.id} className="dbase-static">
                 <td className="c-code"><code>{formatCode(row.code)}</code>

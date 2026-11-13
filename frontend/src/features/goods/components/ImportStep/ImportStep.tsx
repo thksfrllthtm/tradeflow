@@ -2,6 +2,7 @@ import { ChangeEvent, ReactNode, useRef, useState } from 'react'
 import { FileButton } from '@/shared/components/Button/Button'
 import { DropZone } from '@/shared/components/DropZone/DropZone'
 import { Popover } from '@/shared/components/Popover/Popover'
+import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { ArrowRightIcon, ChevronDownIcon, PlusIcon } from '@/shared/components/icons'
 import { GoodsParseRow, SheetInfo } from '@/shared/types/goods'
 import { GoodsMapping } from '../../types'
@@ -131,10 +132,8 @@ export function SourceSettings({ loading, fileName, fileInput, sheets, sheet, he
       <div className="rv-param im-sheets">
         <span>Лист</span>
         {sheets.length > 1
-          ? <div className="dir-seg" role="radiogroup" aria-label="Лист файла">
-            {sheets.map((value) => <button key={value.name} type="button" role="radio" aria-checked={value.name === sheet} className={value.name === sheet ? 'active' : undefined}
-              onClick={() => setSheet(value.name)} title={`${value.rows} строк`}>{value.name}</button>)}
-          </div>
+          ? <Segmented role="radiogroup" label="Лист файла" value={sheet || sheets[0].name} onChange={setSheet}
+            options={sheets.map((value) => ({ value: value.name, label: value.name, title: `${value.rows} строк` }))} />
           : <b className="rv-param-static">{sheet || 'первый'}{sheetRows ? <small> · {sheetRows} строк</small> : null}</b>}
       </div>
       <label className="rv-param" title="Номер строки Excel с названиями колонок">

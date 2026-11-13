@@ -7,8 +7,10 @@ export type ConfirmOptions = {
   title: string
   // Основная кнопка — названа действием: «Удалить», «Заменить», «Очистить».
   action: string
-  // Удаление и другое необратимое — красная кнопка.
+  // Красная кнопка — когда пропадают данные, введённые человеком (удаление, сброс правок без возврата).
   danger?: boolean
+  // Кнопка отказа, если «Отмена» двусмысленна (вопрос сам про отмену): «Продолжить правку».
+  cancel?: string
   text?: ReactNode
 }
 
@@ -39,10 +41,10 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 }
 
 // Окно 440px: вопрос в заголовке, «Отмена» (в фокусе) и действие. Esc и щелчок мимо — отмена.
-export function ConfirmDialog({ title, action, danger, text, onAnswer }: ConfirmOptions & { onAnswer: (value: boolean) => void }) {
+export function ConfirmDialog({ title, action, danger, cancel = 'Отмена', text, onAnswer }: ConfirmOptions & { onAnswer: (value: boolean) => void }) {
   return <Modal title={title} width={440} className="confirm-dialog" onClose={() => onAnswer(false)}
     footer={<>
-      <Button variant="secondary" autoFocus onClick={() => onAnswer(false)}>Отмена</Button>
+      <Button variant="secondary" autoFocus onClick={() => onAnswer(false)}>{cancel}</Button>
       <Button variant={danger ? 'danger' : 'primary'} onClick={() => onAnswer(true)}>{action}</Button>
     </>}>
     {text}

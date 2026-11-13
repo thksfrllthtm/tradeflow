@@ -4,6 +4,7 @@ import { ArrowUpIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CloseIcon, More
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Menu, MenuItem, usePopover } from '@/shared/components/Popover/Popover'
 import { Alert } from '@/shared/components/Alert/Alert'
+import { useEscape } from '@/shared/hooks/useEscape'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { GoodsItemInput } from '@/shared/types/goods'
 import { photosOf } from '@/shared/lib/itemPhotos'
@@ -150,14 +151,9 @@ export function AgentPanel({ estimateId, item, rowNumber, rowCount, onPrev, onNe
     bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: 'smooth' })
   }, [messageCount, session?.status])
 
-  // Esc закрывает панель; открытое меню «⋯» закрывается первым (его Esc — у Popover).
-  const menuOpen = menu.open
-  useEffect(() => {
-    if (lightbox || menuOpen) return
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose, lightbox, menuOpen])
+  // Esc закрывает панель (на любой ширине, как и раньше) — через общий стек: окно поверх панели закрывается первым.
+  // Открытое меню «⋯» и просмотр фото закрываются первыми.
+  useEscape(onClose, !lightbox && !menu.open)
 
   async function act(action: () => Promise<AgentSession>) {
     setBusy(true); setError('')

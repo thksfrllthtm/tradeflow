@@ -10,6 +10,8 @@ type PopoverProps = {
   onClose: () => void
   // По какому краю якоря выровнять: start — левый, end — правый.
   align?: 'start' | 'end'
+  // С какой стороны якоря открываться: снизу (по умолчанию) или сверху (поле внизу экрана). Не помещается — с другой.
+  side?: 'bottom' | 'top'
   // Ширина в px; 'anchor' — по ширине якоря (выпадающий список поля). Без неё — по содержимому.
   width?: number | 'anchor'
   role?: 'menu' | 'dialog' | 'listbox'
@@ -41,7 +43,7 @@ function inLayer(element: HTMLElement | null) {
 // Выпадающее меню или поповер. Рисуется в <body> (position: fixed) — не обрезается краем окна,
 // панели или таблицы и не уходит под них. Открывается под якорем; не помещается снизу — над ним;
 // по горизонтали не выходит за экран. Щелчок мимо и Esc закрывают.
-export function Popover({ anchor, open, onClose, align = 'start', width, role, label, id, className, returnFocus = true, children }: PopoverProps) {
+export function Popover({ anchor, open, onClose, align = 'start', side = 'bottom', width, role, label, id, className, returnFocus = true, children }: PopoverProps) {
   const ref = useRef<HTMLDivElement>(null)
   // До первого размещения — прозрачный в углу экрана (не visibility: hidden — иначе autoFocus внутри не сработает).
   const [style, setStyle] = useState<CSSProperties>({ top: 0, left: 0, opacity: 0 })
@@ -65,7 +67,7 @@ export function Popover({ anchor, open, onClose, align = 'start', width, role, l
       const h = pop.offsetHeight
       const below = window.innerHeight - box.bottom - GAP - EDGE
       const above = box.top - GAP - EDGE
-      const up = h > below && above > below
+      const up = side === 'top' ? !(h > above && below > above) : h > below && above > below
       const maxHeight = Math.max(120, up ? above : below)
       const top = up ? Math.max(EDGE, box.top - GAP - Math.min(h, maxHeight)) : box.bottom + GAP
       const wanted = align === 'end' ? box.right - w : box.left
@@ -77,7 +79,7 @@ export function Popover({ anchor, open, onClose, align = 'start', width, role, l
     window.addEventListener('resize', place)
     window.addEventListener('scroll', place, true)
     return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true) }
-  }, [open, anchor, align, width])
+  }, [open, anchor, align, side, width])
 
   if (!open) return null
   return createPortal(

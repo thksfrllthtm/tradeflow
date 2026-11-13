@@ -2,6 +2,7 @@ import { ChangeEvent, useMemo, useRef, useState } from 'react'
 import { ArrowRightIcon } from '@/shared/components/icons'
 import { FileButton } from '@/shared/components/Button/Button'
 import { Toast } from '@/shared/components/Toast/Toast'
+import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { goodsApi } from '@/shared/api/goodsApi'
 import { DropZone } from '@/shared/components/DropZone/DropZone'
 import { saveBlob } from '@/shared/api/download'
@@ -222,12 +223,11 @@ export function MatchTab({ types, ai }: Props) {
     {groups.length > 0 && <>
       <section className="cer-sheet-card" aria-label="Результат подбора">
       <div className="cer-filterbar">
-        <div className="dir-seg cer-filters" role="tablist" aria-label="Статус">
-          {filters.filter((item) => item.value === 'all' || counts[item.value]).map((item) => <button key={item.value} type="button" role="tab" aria-selected={filter === item.value}
-            className={filter === item.value ? 'active' : undefined} onClick={() => setFilter(item.value)}>
-            {item.value !== 'all' && <span className={`status-dot ${statusTone[item.value]}`} aria-hidden="true" />}{item.label}<span className="count">{counts[item.value] ?? 0}</span>
-          </button>)}
-        </div>
+        <Segmented className="cer-filters" role="radiogroup" label="Статус" value={filter} onChange={setFilter}
+          options={filters.filter((item) => item.value === 'all' || counts[item.value]).map((item) => ({
+            value: item.value, count: counts[item.value] ?? 0,
+            label: <>{item.value !== 'all' && <span className={`status-dot ${statusTone[item.value]}`} aria-hidden="true" />}{item.label}</>,
+          }))} />
         <span className="cer-toolbar-spacer" />
         <button type="button" className="secondary" onClick={downloadCsv} title="Таблица по строкам файла">Скачать CSV</button>
       </div>

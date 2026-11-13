@@ -192,6 +192,8 @@
   .rc .rc-history-toggle { display: inline-flex; align-items: center; }
   .rc-history { display: none; position: absolute; top: 64px; right: 12px; z-index: 6; width: min(300px, calc(100% - 24px)); max-height: 60%; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); box-shadow: var(--tf-shadow-pop); }
   .rc-history.open { display: flex; }
+  /* Поверх чата история — окно (HistoryList): при открытии фокус на самой панели, рамку не рисуем, как у .modal. */
+  .rc-history:focus { outline: none; }
   .rc-user { max-width: 90%; }
 }
 

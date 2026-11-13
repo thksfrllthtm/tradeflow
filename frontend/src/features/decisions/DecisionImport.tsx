@@ -129,7 +129,7 @@ export function DecisionImport({ onClose, onImported }: { onClose: () => void; o
 
   async function runImport() {
     if (!parsed || rows.length === 0) return
-    if (replace && !(await confirm({ title: 'Удалить все записи базы решений и загрузить файл заново? Отменить это нельзя.', action: 'Заменить', danger: true }))) return
+    if (replace && !(await confirm({ title: 'Удалить все записи базы решений и загрузить файл заново? Отменить это нельзя.', action: 'Заменить базу', danger: true }))) return
     setBusy(true); setError(''); setProblems([])
     let created = 0
     let skipped = 0

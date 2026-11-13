@@ -43,9 +43,10 @@ a.nom-ad-chip:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .dump-head .secondary { flex: 0 0 auto; }
 .dump-empty { margin: 0; color: var(--tf-muted); font-size: var(--fs-sm); }
 .dump-table-wrap { max-height: 520px; overflow: auto; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); }
-.dump-table { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
-.dump-table th { position: sticky; top: 0; z-index: 1; padding: 8px 12px; border-bottom: 1px solid var(--tf-border); background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; text-align: left; white-space: nowrap; }
-.dump-table td { padding: 8px 12px; border-bottom: 1px solid var(--tf-border-inner); color: var(--tf-text); vertical-align: top; }
+/* Таблица мер — вид «список» (как .dir-table): шапка 36px, ячейка 6px 12px, строка от 40px (меры многострочные). */
+.dump-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-md); }
+.dump-table th { position: sticky; top: 0; z-index: 1; height: var(--row-head); padding: 6px 12px; border-bottom: 1px solid var(--tf-border); background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; text-align: left; white-space: nowrap; }
+.dump-table td { height: var(--row-list); padding: 6px 12px; border-bottom: 1px solid var(--tf-border-inner); color: var(--tf-text); vertical-align: top; }
 .dump-table tr.dump-suspended td { background: var(--tf-chip); color: var(--tf-muted); }
 .dump-table .dump-num { width: 56px; color: var(--tf-muted); font-weight: 600; white-space: nowrap; }
 .dump-name { min-width: 200px; }
@@ -73,12 +74,12 @@ a.nom-ad-chip:hover { box-shadow: inset 0 0 0 1px currentColor; }
 }
 
 /* Строка-заголовок товарной позиции (первые 4 цифры) и приглушённый префикс позиции в коде. */
-.nom-table tr.nom-heading td { height: 32px; padding: 4px 12px; background: var(--tf-bg); color: var(--tf-muted); font-size: var(--fs-sm); font-weight: 500; }
+.nom-table tr.nom-heading td { height: var(--row-head); background: var(--tf-bg); color: var(--tf-muted); font-size: var(--fs-sm); font-weight: 500; }
 .nom-table tr.nom-heading b { margin-left: 6px; color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; font-family: var(--tf-mono); letter-spacing: 0; }
 .nom-table tbody tr.nom-heading:hover td { background: var(--tf-bg); box-shadow: none; }
 
 /* ── Как «База решений» и этапы сметы: страница во всю ширину, таблица — карточка до низа окна со своей
-   прокруткой, поиск — в верхней полосе карточки, строки 36px в одну линию. Открытые панели (проверка
+   прокруткой, поиск — в верхней полосе карточки, строки — список .dir-table (40px) в одну линию. Открытые панели (проверка
    кодов, антидемпинг, СУР, перечень РК) сдвигают карточку вниз — тогда прокручивается страница. ── */
 .directory-page.nom-page { width: 100%; padding: 16px 24px; overflow-y: auto; }
 @media (max-width: 900px) { .directory-page.nom-page { padding: 16px 12px; } }
@@ -103,9 +104,9 @@ a.nom-ad-chip:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .nom-table .nom-kz { width: 150px; overflow: hidden; text-overflow: ellipsis; }
 .nom-table .nom-kz small { display: inline; margin: 0; font-size: var(--fs-sm); }
 .nom-table .nom-ad { width: 180px; overflow: hidden; text-overflow: ellipsis; }
-.nom-table .nom-sir { width: 190px; overflow: hidden; text-overflow: ellipsis; }
+.nom-table .nom-sir { width: 160px; overflow: hidden; text-overflow: ellipsis; }
 .nom-table .nom-sir small { color: var(--tf-muted); font-size: var(--fs-sm); }
 /* «Подробнее» — значок ExternalIcon в узкой колонке (текст — в подсказке): место — наименованию. */
-.nom-table .nom-link { width: 44px; padding: 4px 4px; text-align: center; }
+.nom-table .nom-link { width: 44px; padding: 4px; text-align: center; }
 .nom-table .nom-link a { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: var(--tf-radius); font-size: var(--fs-base); }
 .nom-more { font-family: var(--tf-num); }

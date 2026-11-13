@@ -88,7 +88,6 @@
 .rv-panel.selection strong { color: var(--tf-text); font-size: var(--fs-md); }
 .rv-panel-note { color: var(--tf-text-2); font-size: var(--fs-md); }
 .rv-panel-end { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-.rv-panel .dir-seg button { display: inline-flex; align-items: center; gap: 6px; }
 .rv-all-ok { color: var(--tf-ok); font-size: var(--fs-sm); font-weight: 500; }
 .rv-chips { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 /* Чипы-фильтры проблем — общие .chip-button: .error — ошибки, .warn — предупреждения, без тона — «Код от ИИ»

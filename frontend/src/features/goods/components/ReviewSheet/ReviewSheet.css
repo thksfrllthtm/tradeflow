@@ -13,15 +13,15 @@
 .xs-host .jss_content { padding: 0; border: 0; box-shadow: none; overflow: visible; }
 /* Без рамки библиотеки (снизу и справа 1px): рамку даёт карточка, а «Итого» прилипало бы выше нижней рамки. */
 .xs-host table.jss_worksheet { width: 100%; table-layout: fixed; border: 0; border-collapse: separate; border-spacing: 0; font-family: inherit; font-size: var(--fs-md); line-height: 1.3; color: var(--tf-text); }
-.xs-host table.jss_worksheet td { padding: 0 10px; height: 36px; border-top: 0; border-left: 0; border-right: 1px solid var(--xl-grid); border-bottom: 1px solid var(--xl-grid); font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.xs-host table.jss_worksheet td { padding: 0 10px; height: var(--row-sheet); border-top: 0; border-left: 0; border-right: 1px solid var(--xl-grid); border-bottom: 1px solid var(--xl-grid); font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .xs-wrap.compact .xs-host table.jss_worksheet > tbody > tr > td { height: 32px; }
 .xs-host table.jss_worksheet td.readonly { color: inherit; }
-.xs-host table.jss_worksheet > tbody > tr > td:is([data-x="3"], [data-x="4"], [data-x="5"], [data-x="6"], [data-x="7"], [data-x="8"], [data-x="9"]) { font-variant-numeric: tabular-nums; font-family: var(--tf-num); text-align: right !important; }
-.xs-host table.jss_worksheet td[data-x="10"] { text-align: center !important; }
+/* Выравнивание колонок (вправо, «В расчёте» — по центру) ставит сама библиотека из align колонки (SHEET_COLUMNS). */
+.xs-host table.jss_worksheet > tbody > tr > td:is([data-x="3"], [data-x="4"], [data-x="5"], [data-x="6"], [data-x="7"], [data-x="8"], [data-x="9"]) { font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 
 /* ── Шапка: названия колонок; прилипает к верху окна ── */
 .xs-host table.jss_worksheet > thead { position: sticky; top: 0; z-index: 6; }
-.xs-host table.jss_worksheet > thead > tr > td { position: static; height: 34px; padding: 0 10px; border-top: 0; border-left: 0; border-right: 1px solid var(--xl-grid); border-bottom: 1px solid var(--xl-grid); background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; text-align: left; white-space: nowrap; }
+.xs-host table.jss_worksheet > thead > tr > td { position: static; height: var(--row-head); padding: 0 10px; border-top: 0; border-left: 0; border-right: 1px solid var(--xl-grid); border-bottom: 1px solid var(--xl-grid); background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; text-align: left; white-space: nowrap; }
 .xs-host table.jss_worksheet > thead > tr:last-child > td { border-bottom-color: var(--tf-border); }
 .xs-host table.jss_worksheet > thead > tr:last-child > td:is([data-x="3"], [data-x="4"], [data-x="5"], [data-x="6"], [data-x="7"], [data-x="8"], [data-x="9"]) { text-align: right; }
 .xs-host table.jss_worksheet > thead > tr:last-child > td[data-x="10"] { text-align: center; }
@@ -126,7 +126,7 @@
 
 /* ── «Итого в расчёте»: суммы под колонками, прилипает к низу окна ── */
 .xs-host tfoot.xs-foot { position: sticky; bottom: 0; z-index: 6; }
-.xs-host tfoot.xs-foot td { height: 36px; padding: 0 10px; border-top: 1px solid var(--tf-border); border-left: 0; border-right: 1px solid var(--xl-grid); border-bottom: 0; background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
+.xs-host tfoot.xs-foot td { height: var(--row-sheet); padding: 0 10px; border-top: 1px solid var(--tf-border); border-left: 0; border-right: 1px solid var(--xl-grid); border-bottom: 0; background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .xs-host tfoot.xs-foot td.xs-foot-name { text-align: left; }
 .xs-host tfoot.xs-foot td.xs-foot-included { text-align: center; }
 .xs-foot-count { color: var(--tf-text); font-weight: 600; }

@@ -82,16 +82,16 @@
 .ec-list.warn { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 .ec-list li + li { margin-top: 4px; }
 
-/* Вкладки строк: число в каждой, пустые неактивны. Сегменты — .dir-seg; число — общий .count (тон у активной). */
+/* Фильтр строк: число в каждом сегменте, пустые неактивны. Сегменты — <Segmented>; число — общий .count (тон у выбранного). */
 .ec-rows-head { display: flex; align-items: center; gap: 16px; flex: none; }
-.ec-tab { display: inline-flex; align-items: center; gap: 6px; }
 .ec-empty { margin: 0; border: 1px dashed var(--tf-border); border-radius: var(--tf-radius-card); }
 
-/* Таблица строк: по каждому показателю пара колонок — инвойс и экспортная. */
-.ec-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-md); }
-.ec-table th { padding: 6px 12px; background: var(--xl-head); color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 600; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--tf-border); }
+/* Таблица строк — вид «список, две строки» (как .dir-table.tall): шапка 36, строка 52 (наименование + откуда взято),
+   ячейка 6px 12px; межстрочный 1.35 — две строки текста укладываются в 52. По каждому показателю пара колонок — инвойс и экспортная. */
+.ec-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-md); line-height: 1.35; }
+.ec-table th { height: var(--row-head); padding: 6px 12px; background: var(--xl-head); color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 600; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--tf-border); }
 .ec-table th small { display: block; font-size: var(--fs-sm); font-weight: 400; color: var(--tf-muted); }
-.ec-table td { padding: 5px 12px; border-bottom: 1px solid var(--tf-border-inner); vertical-align: middle; }
+.ec-table td { height: var(--row-list-2); padding: 6px 12px; border-bottom: 1px solid var(--tf-border-inner); vertical-align: middle; }
 .ec-table tbody tr:last-child td { border-bottom: 0; }
 .ec-table td small { display: block; margin-top: 1px; font-size: var(--fs-sm); font-weight: 400; color: var(--tf-muted); }
 
@@ -99,13 +99,14 @@
 .ec-shell:has(.ec-report) .ec-table-wrap { flex: 0 1 auto; min-height: 0; overflow: auto; }
 .ec-rows { table-layout: fixed; min-width: 1180px; }
 .ec-rows thead th { position: sticky; z-index: 2; top: 0; }
-.ec-rows thead tr:nth-child(2) th { top: 31px; }
+.ec-rows thead tr:nth-child(2) th { top: var(--row-head); }
 .ec-rows th.ec-group { text-align: center; }
 .ec-col-no { width: 44px; }
 .ec-col-name { width: 24%; }
 .ec-col-code { width: 128px; }
 .ec-col-result { width: 250px; }
-.ec-table th.ec-sub { padding-left: 8px; padding-right: 8px; font-weight: 400; font-size: var(--fs-sm); color: var(--tf-muted); text-align: right; }
+/* На 1440 колонки пар ~80px: «Экспортная» не помещается — многоточие, полное слово в подсказке. */
+.ec-table th.ec-sub { overflow: hidden; padding-left: 8px; padding-right: 8px; font-weight: 400; font-size: var(--fs-sm); color: var(--tf-muted); text-align: right; text-overflow: ellipsis; }
 .ec-table th.ec-pair, .ec-table td.ec-pair { border-left: 1px solid var(--tf-border); }
 .ec-rows tbody tr:hover > td { background: var(--xl-hover); }
 .ec-rows tr.ec-error > td { background: var(--tf-error-bg); }
@@ -119,8 +120,8 @@
 .ec-table td.ec-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .ec-table td.ec-num small { white-space: normal; text-align: right; }
 .ec-table td.ec-decl-side.ec-ok { color: var(--tf-muted); }
-.ec-table td.ec-num.ec-error { background: var(--tf-error-bg) !important; color: var(--tf-error); font-weight: 600; }
-.ec-table td.ec-num.ec-warn { background: var(--tf-warn-bg) !important; color: var(--tf-warn-text); font-weight: 600; }
+.ec-table td.ec-num.ec-error { background: var(--tf-error-bg); color: var(--tf-error); font-weight: 600; }
+.ec-table td.ec-num.ec-warn { background: var(--tf-warn-bg); color: var(--tf-warn-text); font-weight: 600; }
 .ec-table td.ec-missing { color: var(--tf-error); font-weight: 600; }
 .ec-table td.ec-code { font-family: var(--tf-mono); font-size: var(--fs-md); color: var(--tf-text-2); white-space: nowrap; }
 .ec-table td.ec-code small { margin-top: 0; font-family: var(--tf-mono); font-size: var(--fs-md); }

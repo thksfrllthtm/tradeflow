@@ -145,7 +145,8 @@ export function ExcelPreview({ headers, rows, fields, fieldForHeader, onFieldCha
       if (cell.textContent !== titles[index]) cell.textContent = titles[index]
       cell.classList.add('xp-pick')
       cell.classList.toggle('xp-mapped', titles[index] !== headers[index])
-      cell.title = 'Выбрать, что в этой колонке'
+      // Колонка 192px — длинное название обрезается многоточием: целиком оно в подсказке.
+      cell.title = `${titles[index]}\nВыбрать, что в этой колонке`
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [titlesKey, built])

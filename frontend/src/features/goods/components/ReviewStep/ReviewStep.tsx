@@ -18,6 +18,7 @@ import { ReviewSheet, RowAction, SheetApi, SheetRowView } from '../ReviewSheet/R
 import { applySheetChanges, SheetChange } from '../ReviewSheet/sheetModel'
 import { ParamChips } from './ParamChips'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
+import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { Button } from '@/shared/components/Button/Button'
 import { Menu, MenuItem, usePopover } from '@/shared/components/Popover/Popover'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
@@ -230,7 +231,7 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
   async function deleteRows(indexes: number[]) {
     const ids = indexes.map((index) => items[index]?.id).filter((id): id is string => Boolean(id))
     if (ids.length === 1) { removeRow(ids[0]); setSelectedForDirectory((current) => current.filter((id) => id !== ids[0])); return }
-    if (ids.length === 0 || !(await confirm({ title: `Удалить строки: ${ids.length}? Вернуть можно Ctrl+Z.`, action: 'Удалить', danger: true }))) return
+    if (ids.length === 0 || !(await confirm({ title: `Удалить строки: ${ids.length}? Вернуть можно Ctrl+Z.`, action: 'Удалить' }))) return
     dismissRemovedRow()
     editItems(itemsRef.current.filter((item) => !ids.includes(item.id ?? '')))
     setSelectedForDirectory((current) => current.filter((id) => !ids.includes(id)))
@@ -295,7 +296,7 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
   }, [removedRow, onDismissRemoved])
 
   const tab = (value: Filter, label: string, count: number, hint: string) => (
-    <button type="button" role="tab" aria-selected={filter === value} className={filter === value ? 'active' : undefined} onClick={() => setFilter(value)} disabled={count === 0 && filter !== value} title={hint}>{label} <span className="count">{count}</span></button>
+    <button type="button" role="radio" aria-checked={filter === value} className={filter === value ? 'active' : undefined} onClick={() => setFilter(value)} disabled={count === 0 && filter !== value} title={hint}>{label} <span className="count">{count}</span></button>
   )
 
   const menuButton = <>
@@ -310,10 +311,10 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
       <label className="menu-item" title={showPhoto && !forcePhoto ? 'У строк есть фото — колонка видна всегда' : 'Фото строк'}><input type="checkbox" checked={showPhoto} disabled={showPhoto && !forcePhoto} onChange={(event) => setForcePhoto(event.target.checked)} />Фото</label>
       <hr />
       <p className="menu-label">Вид</p>
-      <div className="dir-seg" role="radiogroup" aria-label="Плотность таблицы">
-        <button type="button" role="radio" aria-checked={density === 'full'} className={density === 'full' ? 'active' : undefined} onClick={() => chooseDensity('full')} title="Выше строки и крупнее фото">Подробно</button>
-        <button type="button" role="radio" aria-checked={density === 'compact'} className={density === 'compact' ? 'active' : undefined} onClick={() => chooseDensity('compact')} title="Одна строка на товар: больше строк на экране">Компактно</button>
-      </div>
+      <Segmented role="radiogroup" label="Плотность таблицы" value={density} onChange={chooseDensity} options={[
+        { value: 'full', label: 'Подробно', title: 'Выше строки и крупнее фото' },
+        { value: 'compact', label: 'Компактно', title: 'Одна строка на товар: больше строк на экране' },
+      ]} />
       <hr />
       <MenuItem danger onClick={clearAll} disabled={loading || items.length === 0}>Очистить смету…</MenuItem>
     </Menu>
@@ -345,7 +346,9 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
         <button type="button" className="button-link" onClick={() => { setSelectedForDirectory([]); setDecisionNote('') }}>Снять выбор</button>
         {decisionNote && <span className="rv-panel-note" role="status">{decisionNote}</span>}
       </div> : <div className="rv-panel">
-        <div className="dir-seg" role="tablist" aria-label="Какие строки показать">
+        {/* Фильтр строк — radiogroup. Не Segmented: при фильтре по пилюле проблемы ни один сегмент не выбран,
+            а у Segmented тогда нет остановки Tab; поэтому каждый сегмент — своя остановка Tab, без стрелок. */}
+        <div className="dir-seg" role="radiogroup" aria-label="Какие строки показать">
           {tab('all', 'Все', items.length, 'Все строки сметы')}
           {tab('attention', 'Требуют внимания', counts.attention, 'Ошибки и предупреждения расчёта, строки без кода, изменённые после расчёта строки с ошибками')}
         </div>

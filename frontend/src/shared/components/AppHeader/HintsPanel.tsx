@@ -35,7 +35,7 @@ export function HintsPanel({ canEdit, onClose }: { canEdit: boolean; onClose: ()
     onClose()
   }
   async function cancel() {
-    if (dirty && !(await confirm({ title: 'Отменить изменения?', action: 'Отменить изменения', danger: true }))) return
+    if (dirty && !(await confirm({ title: 'Отменить изменения?', action: 'Сбросить изменения', cancel: 'Продолжить правку', danger: true }))) return
     setDraft(null); setError('')
   }
   const edit = (index: number, change: Partial<Category>) => setDraft((current) => current && current.map((item, i) => i === index ? { ...item, ...change } : item))

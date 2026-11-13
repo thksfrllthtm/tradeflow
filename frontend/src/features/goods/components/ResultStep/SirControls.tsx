@@ -1,5 +1,6 @@
 import { ReactNode, useEffect, useState } from 'react'
 import { SirParams, SirWeight } from '@/shared/types/goods'
+import { Segmented } from '@/shared/components/Segmented/Segmented'
 import './SirControls.css'
 
 const QUICK_DISCOUNTS = ['0', '50', '60', '70']
@@ -25,12 +26,11 @@ export function SirOptions({ weight, discount, disabled, onChange }: { weight: S
   }
 
   return <>
-    <div className="dir-seg" role="radiogroup" aria-label="Вес для СУР">
-      <button type="button" role="radio" aria-checked={weight !== 'gross'} className={weight !== 'gross' ? 'active' : undefined} onClick={() => onChange({ sirWeight: 'net' })} disabled={disabled}>Нетто</button>
-      <button type="button" role="radio" aria-checked={weight === 'gross'} className={weight === 'gross' ? 'active' : undefined} onClick={() => onChange({ sirWeight: 'gross' })} disabled={disabled}>Брутто</button>
-    </div>
+    <Segmented<SirWeight> role="radiogroup" label="Вес для СУР" value={weight === 'gross' ? 'gross' : 'net'} onChange={(value) => onChange({ sirWeight: value })}
+      options={[{ value: 'net', label: 'Нетто', disabled }, { value: 'gross', label: 'Брутто', disabled }]} />
     <span className="sir-sep" aria-hidden="true" />
     <span className="sir-field">Снижение</span>
+    {/* Не Segmented: при своём снижении (поле справа) ни одна кнопка не выбрана, а у Segmented тогда нет остановки Tab. */}
     <div className="dir-seg" role="radiogroup" aria-label="Снижение индикатора">
       {QUICK_DISCOUNTS.map((value) => {
         const active = sameDiscount(value, discount)
@@ -77,10 +77,10 @@ export function SirControls({ sir, sirRows, totalRows, disabled, onChange, child
   return <div className={mode === 'sir' ? 'sir-bar on' : 'sir-bar'} role="group" aria-label="Таможенная стоимость">
     {/* В одну строку с итогами — коротко «ТС» (ResultSummary.css). */}
     <span className="sir-label" title="Таможенная стоимость"><span className="sir-label-full">Таможенная стоимость</span><span className="sir-label-short" aria-hidden="true">ТС</span></span>
-    <div className="dir-seg" role="radiogroup" aria-label="Как считать таможенную стоимость">
-      <button type="button" role="radio" aria-checked={mode === 'invoice'} className={mode === 'invoice' ? 'active' : undefined} onClick={() => onChange({ customsValueMode: 'invoice' })} disabled={disabled} title="Таможенная стоимость = стоимость по инвойсу + доставка">По инвойсу</button>
-      <button type="button" role="radio" aria-checked={mode === 'sir'} className={mode === 'sir' ? 'active' : undefined} onClick={() => onChange({ customsValueMode: 'sir' })} disabled={disabled} title="Таможенная стоимость = вес × стоимостной индикатор риска КГД (USD за 1 кг) × (1 − снижение) + доставка">По СУР</button>
-    </div>
+    <Segmented role="radiogroup" label="Как считать таможенную стоимость" value={mode} onChange={(value) => onChange({ customsValueMode: value })} options={[
+      { value: 'invoice', label: 'По инвойсу', disabled, title: 'Таможенная стоимость = стоимость по инвойсу + доставка' },
+      { value: 'sir', label: 'По СУР', disabled, title: 'Таможенная стоимость = вес × стоимостной индикатор риска КГД (USD за 1 кг) × (1 − снижение) + доставка' },
+    ]} />
     {mode === 'sir' && <>
       <span className="sir-sep" aria-hidden="true" />
       <SirOptions weight={sir.sirWeight === 'gross' ? 'gross' : 'net'} discount={sir.sirDiscountPercent ?? ''} disabled={disabled} onChange={onChange} />

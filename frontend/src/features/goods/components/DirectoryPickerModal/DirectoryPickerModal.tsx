@@ -4,6 +4,7 @@ import { GoodsItemInput } from '@/shared/types/goods'
 import { photosOf } from '@/shared/lib/itemPhotos'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Modal } from '@/shared/components/Modal/Modal'
+import { Segmented } from '@/shared/components/Segmented/Segmented'
 import '@/shared/styles/list-page.css'
 import '../../goods.css'
 import './DirectoryPickerModal.css'
@@ -98,9 +99,9 @@ export function DirectoryPickerModal({ items, targetIds, mode, query, entries, c
   </>
   return <Modal title={title} subtitle={subtitle && <span title={subtitle}>{subtitle}</span>} headExtra={photoThumbs} footer={footer} onClose={close} width={880} className="dp-modal">
     <div className="dp-controls">
-      <div className="dir-seg dp-tabs" role="tablist">
-        {modes.map((option) => <button type="button" role="tab" aria-selected={mode === option.value} key={option.value} className={mode === option.value ? 'active' : ''} onClick={() => onModeChange(option.value)}>{option.label}</button>)}
-      </div>
+      {/* tablist: переключает, что показывает список ниже (источник, подсказка, пустое состояние). */}
+      <Segmented role="tablist" label="Где искать код" className="dp-tabs" value={mode} onChange={onModeChange}
+        options={modes.map((option) => ({ value: option.value, label: option.label }))} />
       <SearchField className="dp-search" inputRef={searchRef} autoFocus value={query} onChange={onQueryChange} onKeyDown={onSearchKeyDown} placeholder={modeInfo.placeholder} label="Поиск" aria-controls="dp-list">
         {loading && <span className="spinner dp-spinner" aria-label="Ищем" />}
       </SearchField>
@@ -129,7 +130,7 @@ export function DirectoryPickerModal({ items, targetIds, mode, query, entries, c
           onClick={() => { setActive(index); searchRef.current?.focus() }} onDoubleClick={() => onPick(entry)}>
           <code>{formatCode(entry.code)}</code>
           <span className="dp-item-text">
-            <span className="dp-item-name">{product ? product.name : parts[parts.length - 1]}</span>
+            <span className="dp-item-name" title={product ? product.name : parts[parts.length - 1]}>{product ? product.name : parts[parts.length - 1]}</span>
             {path && <span className="dp-item-context" title={path}>{path}</span>}
           </span>
           {official

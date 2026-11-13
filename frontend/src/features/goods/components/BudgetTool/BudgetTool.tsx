@@ -7,6 +7,7 @@ import { Button } from '@/shared/components/Button/Button'
 import { ChevronDownIcon, SparkleIcon } from '@/shared/components/icons'
 import { Popover } from '@/shared/components/Popover/Popover'
 import { Alert } from '@/shared/components/Alert/Alert'
+import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { BUDGET_MAX_GAP, BUDGET_MIN_GAP } from '../../lib/distributeBudget'
 import './BudgetTool.css'
 
@@ -104,10 +105,8 @@ export function BudgetRunButton({ budget, disabled, primary, blockedReason, onRu
         <p className="budget-settings-title">Распределить под кассу</p>
         <p className="budget-settings-note">Без ИИ: по истории цен, весу нетто или поровну</p>
         <p className="budget-settings-label">Итог</p>
-        <div className="dir-seg budget-gap-seg" role="radiogroup" aria-label="Итог меньше или больше кассы">
-          <button type="button" role="radio" aria-checked={!over} className={!over ? 'active' : undefined} onClick={() => budget.setGapMode('under')}>Меньше кассы</button>
-          <button type="button" role="radio" aria-checked={over} className={over ? 'active' : undefined} onClick={() => budget.setGapMode('over')}>Больше кассы</button>
-        </div>
+        <Segmented role="radiogroup" label="Итог меньше или больше кассы" className="budget-gap-seg" value={over ? 'over' : 'under'} onChange={budget.setGapMode}
+          options={[{ value: 'under', label: 'Меньше кассы' }, { value: 'over', label: 'Больше кассы' }]} />
         <div className="budget-gap-range">
           <span>на</span>
           <NumberField value={budget.gapMin} onChange={budget.setGapMin} aria-label="Разница с кассой от, USD" aria-invalid={!gap || undefined} />
@@ -120,10 +119,8 @@ export function BudgetRunButton({ budget, disabled, primary, blockedReason, onRu
         </p>
         <div className="budget-settings-row">
           <span>Знаков в цене</span>
-          <div className="dir-seg budget-gap-seg" role="radiogroup" aria-label="Знаков после запятой в подобранной цене">
-            <button type="button" role="radio" aria-checked={twoDecimals} className={twoDecimals ? 'active' : undefined} onClick={() => budget.setPriceDecimals(2)} title="Например, 0,62">2</button>
-            <button type="button" role="radio" aria-checked={!twoDecimals} className={!twoDecimals ? 'active' : undefined} onClick={() => budget.setPriceDecimals(4)} title="Например, 0,6194">4</button>
-          </div>
+          <Segmented role="radiogroup" label="Знаков после запятой в подобранной цене" className="budget-gap-seg" value={twoDecimals ? '2' : '4'} onChange={(value) => budget.setPriceDecimals(value === '2' ? 2 : 4)}
+            options={[{ value: '2', label: '2', title: 'Например, 0,62' }, { value: '4', label: '4', title: 'Например, 0,6194' }]} />
         </div>
         <div className="budget-gap-foot">
           <button type="button" className="button-link budget-gap-link" onClick={budget.resetGap} disabled={isDefault}title={`По умолчанию: итог меньше кассы на ${BUDGET_MIN_GAP}–${BUDGET_MAX_GAP} USD, 2 знака`}>Сбросить к умолчанию</button>

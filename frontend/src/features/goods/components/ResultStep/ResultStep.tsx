@@ -23,6 +23,7 @@ import { plural } from '@/shared/lib/plural'
 import { commonProblems, problemGroups, rowProblems } from '../../lib/errorGroups'
 import { calculatedRows, customsPaymentsUsd, itemNames, parseCalculatorNumber, rowState } from '../../lib/resultValues'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
+import { Segmented } from '@/shared/components/Segmented/Segmented'
 import '../../goods.css'
 import '@/shared/styles/list-page.css'
 import './ResultStep.css'
@@ -254,10 +255,11 @@ export function ResultStep({
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter'].includes(event.key)) return
-      if (event.altKey || event.ctrlKey || event.metaKey || typing(event.target)) return
+      if (event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented || typing(event.target)) return
       // Стрелки в панели «Подбор кода» и в меню (поповеры рисуются в <body>) — их, а не таблицы.
       if (event.target instanceof Element && event.target.closest('.ag-panel, .popover')) return
-      if (document.querySelector('[aria-modal="true"], [role="dialog"]')) return
+      // Панель строки (.rp) на узком экране — тоже dialog, но ↑ ↓ в ней листают строки.
+      if (document.querySelector('[aria-modal="true"]:not(.rp), [role="dialog"]:not(.rp)')) return
       // Enter на выбранной строке (фокус не на кнопке или ссылке) — открыть её карточку.
       if (event.key === 'Enter') {
         if (event.target instanceof Element && event.target.closest('button, a, summary, [role="tab"]')) return
@@ -304,13 +306,14 @@ export function ResultStep({
     if (cell && cell.cellIndex <= 2 && !target.closest('input, button, a')) setPanelOpen(true)
   }
 
+  // Красная кнопка — только если пропадут цены, введённые вручную (подбор под кассу можно повторить).
   async function backToReview() {
     const count = changed.length
     const bulk = canUndoPrices || Object.keys(budget.notes).length > 0
     if (!(await confirm({ title: count > 0
       ? `Цены этапа «Результат» вернутся к ценам из Excel: изменено ${count} ${plural(count, 'цена', 'цены', 'цен')}. Перейти к проверке строк?`
       : bulk ? 'Цены подбора под кассу сбросятся. Перейти к проверке строк?'
-      : 'Перейти к проверке строк? Цены, изменённые на этапе «Результат», вернутся к ценам из Excel.', action: 'Перейти к проверке', danger: count > 0 || bulk }))) return
+      : 'Перейти к проверке строк? Цены, изменённые на этапе «Результат», вернутся к ценам из Excel.', action: 'Перейти к проверке', danger: changedFromExcel(items, null).length > 0 }))) return
     onBackToReview()
   }
 
@@ -401,11 +404,9 @@ export function ResultStep({
       <div className={selectedRow && panelOpen ? 'rs-layout with-panel' : 'rs-layout'}>
         <section className="rs-card" aria-label="Строки расчёта">
           <div className="rs-filterbar">
-            <div className="dir-seg" role="tablist" aria-label="Какие строки показать">
-              {tabs.map((tab) => <button key={tab.value} type="button" role="tab" aria-selected={filter === tab.value} className={filter === tab.value ? 'active' : undefined} onClick={() => setFilter(tab.value)} disabled={tab.count === 0 && filter !== tab.value}>
-                {tab.value === 'ai' && <span className="ai-dot" aria-hidden="true" />}{tab.label} <span className="count">{tab.count}</span>
-              </button>)}
-            </div>
+            <Segmented role="radiogroup" label="Какие строки показать" value={filter} onChange={setFilter}
+              options={tabs.map((tab) => ({ value: tab.value, count: tab.count, disabled: tab.count === 0 && filter !== tab.value,
+                label: <>{tab.value === 'ai' && <span className="ai-dot" aria-hidden="true" />}{tab.label}</> }))} />
             {filter === 'attention' && (counts.bad > 0 || counts.warn > 0) && <p className="rs-counts">
               {counts.bad > 0 && <span className="bad"><StateIcon state="bad" /> ошибки {counts.bad}</span>}
               {counts.warn > 0 && <span className="warn"><StateIcon state="warn" /> предупреждения {counts.warn}</span>}

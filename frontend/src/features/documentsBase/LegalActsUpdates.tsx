@@ -61,7 +61,7 @@ export function LegalActsUpdates() {
     <section className="dbase-block">
       <h3>Новые редакции на одобрение</h3>
       {!revisions ? <p className="dbase-muted">Загрузка…</p> : revisions.length === 0 ? <p className="dbase-muted">Новых редакций нет.</p>
-        : <table className="sheet dir-table dbase-table">
+        : <table className="sheet dir-table tall dbase-table">
           <thead><tr><th>Акт</th><th className="c-when">Редакция</th><th className="c-measures">Строк</th><th>Проверить</th></tr></thead>
           <tbody>{revisions.map((row) => <tr key={row.id} tabIndex={0} onClick={() => setOpenRevision(row.id)} onKeyDown={(event) => { if (event.key === 'Enter') setOpenRevision(row.id) }}>
             <td className="c-title"><span>{row.officialName || row.title}</span><small>{row.registryId} · {row.adiletCode}</small></td>
@@ -76,7 +76,7 @@ export function LegalActsUpdates() {
       <h3>Коды прошлой редакции ТН ВЭД</h3>
       <p className="dbase-muted">Кода нет в текущей номенклатуре. Пока новый код не подтверждён, строка находится и по предложенному коду, но только как «возможно» с пометкой «код прошлой редакции».</p>
       {!suggestions ? <p className="dbase-muted">Загрузка…</p> : suggestions.length === 0 ? <p className="dbase-muted">Неподтверждённых кодов нет.</p>
-        : <table className="sheet dir-table dbase-table">
+        : <table className="sheet dir-table tall dbase-table">
           <thead><tr><th className="c-code">Код в акте</th><th>Новый код</th><th>Откуда предложение</th><th className="c-measures">Строк</th><th>Акты</th></tr></thead>
           <tbody>{suggestions.map((group) => <SuggestionRow key={group.codePrefix + group.suggestionSource} group={group} onDone={load} onError={setActionError} />)}</tbody>
         </table>}
@@ -192,7 +192,7 @@ function DiffTable({ title, rows, withBefore = false }: { title: string; rows?: 
   if (!rows || rows.length === 0) return null
   return <section className="dbase-block">
     <h3>{title} ({rows.length})</h3>
-    <table className="sheet dir-table dbase-table dbase-diff">
+    <table className="sheet dir-table tall dbase-table dbase-diff">
       <thead><tr><th className="c-code">Код</th><th>Позиция</th><th>Документ</th>{withBefore && <th>Было</th>}</tr></thead>
       <tbody>{rows.map((row, index) => <tr key={index} className="dbase-static">
         <td className="c-code"><code>{formatCode(row.code)}</code></td>

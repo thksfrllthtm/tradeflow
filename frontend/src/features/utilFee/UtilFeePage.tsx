@@ -4,6 +4,7 @@ import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { AlertIcon, ArrowRightIcon, ChevronRightIcon, CloseIcon, InfoIcon, PlusIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
+import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -103,12 +104,10 @@ export function UtilFeePage({ user, onLogout }: { user: User; onLogout: () => vo
         ? 'Введите код ТН ВЭД — программа покажет раздел перечня и коэффициент. Затем заполните массу или категорию — сумма посчитается сама.'
         : <>1. В Excel выделите колонку кодов и нажмите Ctrl+C. 2. Щёлкните первую ячейку «Код ТН ВЭД» и нажмите Ctrl+V.
           3. Так же вставьте брутто и, если есть, нетто. Суммы посчитаются сами.</>} />
-      <div className="dir-seg uf-tabs" role="tablist" aria-label="Как считать">
-        <button type="button" role="tab" aria-selected={mode === 'one'} className={mode === 'one' ? 'active' : undefined} onClick={() => setMode('one')}
-          title="Подробный расчёт по одному коду: товар, упаковка из нескольких материалов, транспорт">Один товар</button>
-        <button type="button" role="tab" aria-selected={mode === 'table'} className={mode === 'table' ? 'active' : undefined} onClick={() => setMode('table')}
-          title="Много строк сразу: вставьте коды и вес из Excel поставщика">Таблица из Excel</button>
-      </div>
+      <Segmented role="tablist" label="Как считать" className="uf-tabs" value={mode} onChange={setMode} options={[
+        { value: 'one', label: 'Один товар', title: 'Подробный расчёт по одному коду: товар, упаковка из нескольких материалов, транспорт' },
+        { value: 'table', label: 'Таблица из Excel', title: 'Много строк сразу: вставьте коды и вес из Excel поставщика' },
+      ]} />
       {listError && <Alert onClose={() => setListError('')}>{listError}</Alert>}
       {error && <Toast onClose={() => setError('')}>{error}</Toast>}
 

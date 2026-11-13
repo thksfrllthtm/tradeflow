@@ -2,6 +2,7 @@ import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
 import { useEffect, useRef, useState } from 'react'
 import { Modal } from '@/shared/components/Modal/Modal'
 import { Alert } from '@/shared/components/Alert/Alert'
+import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { createPortal } from 'react-dom'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
@@ -122,10 +123,8 @@ export function SirCompareModal({ result, items, sir, preview, onClose }: Props)
           По СУР — <b>{counts.sir}</b> из {counts.total} строк{counts.sir < counts.total && ', у остальных индикатора нет (по инвойсу)'}.
           {counts.below > 0 && <> Цена инвойса за 1 кг ниже СУР — <b className="sc-warn">{counts.below === counts.total ? 'у всех строк' : `у ${counts.below}`}</b>: таможня может откорректировать стоимость.</>}
         </p>
-        <div className="dir-seg" role="radiogroup" aria-label="Порядок строк">
-          <button type="button" role="radio" aria-checked={order === 'smeta'} className={order === 'smeta' ? 'active' : undefined} onClick={() => setOrder('smeta')}>Как в смете</button>
-          <button type="button" role="radio" aria-checked={order === 'diff'} className={order === 'diff' ? 'active' : undefined} onClick={() => setOrder('diff')}>По разнице</button>
-        </div>
+        <Segmented role="radiogroup" label="Порядок строк" value={order} onChange={setOrder}
+          options={[{ value: 'smeta', label: 'Как в смете' }, { value: 'diff', label: 'По разнице' }]} />
       </div>
 
       <div className="sc-rows-wrap">

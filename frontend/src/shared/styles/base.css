@@ -85,6 +85,11 @@
   --lh-tight: 1.25;            /* заголовки */
   --h-sm: 28px;
   --h-md: 36px;
+  /* Таблицы: шапка 36; список (.dir-table) — строка 40, в две строки текста — 52; лист (Excel, jspreadsheet, результат) — 36. */
+  --row-head: 36px;
+  --row-list: 40px;
+  --row-list-2: 52px;
+  --row-sheet: 36px;
   --h-lg: 40px;
 
   --tf-radius-sm: 4px;

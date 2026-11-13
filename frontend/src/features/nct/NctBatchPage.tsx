@@ -6,6 +6,7 @@ import { ConfirmOptions, useConfirm } from '@/shared/components/ConfirmDialog/Co
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { AlertIcon, CheckIcon, ChevronLeftIcon, DownloadIcon, ExternalIcon, TrashIcon } from '@/shared/components/icons'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
+import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { downloadFile } from '@/shared/api/download'
 import { formatRuDate } from '@/shared/lib/dates'
@@ -224,13 +225,9 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
       <section className="nct-card" aria-label="Строки партии">
         <div className="nct-filterbar">
           <SearchField className="nct-search" value={query} onChange={setQuery} placeholder="Наименование, ТН ВЭД, номер строки" label="Поиск по строкам" />
-          <div className="dir-seg nct-tabs" role="radiogroup" aria-label="Шаг">
-            {rowFilters.map((item) => <button key={item.value} type="button" role="radio" aria-checked={filter === item.value}
-              className={filter === item.value ? 'active' : undefined}
-              onClick={() => { setFilter(item.value); setSelected(new Set()) }}>
-              {item.label}<span className={item.value === 'action' && counts.action > 0 ? 'count warn' : 'count'}>{counts[item.value] ?? 0}</span>
-            </button>)}
-          </div>
+          <Segmented className="nct-tabs" role="radiogroup" label="Шаг" value={filter} onChange={(value) => { setFilter(value); setSelected(new Set()) }}
+            options={rowFilters.map((item) => ({ value: item.value, label: item.label, count: counts[item.value] ?? 0,
+              countTone: item.value === 'action' && counts.action > 0 ? 'warn' : undefined }))} />
           {picked.length > 0 && <div className="nct-selection" role="group" aria-label="Выбранные строки">
             <span>Выбрано <b>{picked.length}</b></span>
             {toConfirm.length > 0 && <Button variant="secondary" size="sm" icon={<CheckIcon size={14} />} onClick={() => void confirm(toConfirm.map((row) => row.id), 'confirm')}
@@ -242,7 +239,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
         </div>
 
         <div className={batch ? 'dir-table-wrap' : 'dir-table-wrap dir-loading'}>
-          <table className="sheet dir-table nct-table">
+          <table className="sheet dir-table tall nct-table">
             <thead><tr>
               <th className="nct-check"><input type="checkbox" aria-label="Выбрать все строки вкладки" checked={allVisibleSelected}
                 onChange={(event) => setSelected(new Set(event.target.checked ? visible.map((row) => row.id) : []))} /></th>

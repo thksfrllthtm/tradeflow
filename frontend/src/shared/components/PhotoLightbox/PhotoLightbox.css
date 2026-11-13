@@ -59,7 +59,7 @@
   max-width: min(92vw, 900px);
   max-height: 92vh;
   padding: 16px;
-  border-radius: var(--tf-radius);
+  border-radius: var(--tf-radius-card);
   background: var(--tf-card);
   box-shadow: var(--tf-shadow-modal);
 }

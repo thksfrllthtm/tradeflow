@@ -131,7 +131,7 @@ export function UtilFeeRows({ materials, usdRate }: { materials: UtilFeeMaterial
           <th className="c-num" title="Упаковка (т) × МРП × k материала">{copy('За упаковку, KZT', (row) => row.packaging)}За упаковку<small>KZT</small></th>
           <th className="c-num">{copy('Итого, KZT', (row) => row.total)}Итого<small>KZT</small></th>
           <th className="c-num" title="Итого в тенге по курсу НБРК на сегодня">{copy('Итого, USD', (row) => row.totalUsd)}Итого<small>USD{usdRate && ` · ${formatRuNumber(usdRate)} KZT`}</small></th>
-          <th className="c-note">Примечание<small>&nbsp;</small></th>
+          <th className="c-note" title="Примечание">Примечание<small>&nbsp;</small></th>
         </tr></thead>
         <tbody>
           {state.rows.map((row, index) => {

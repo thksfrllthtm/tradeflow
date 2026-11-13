@@ -7,6 +7,7 @@ import { NumberField } from '@/shared/components/NumberField/NumberField'
 import { Button } from '@/shared/components/Button/Button'
 import { ChevronDownIcon } from '@/shared/components/icons'
 import { Popover } from '@/shared/components/Popover/Popover'
+import { Segmented } from '@/shared/components/Segmented/Segmented'
 
 type Props = {
   params: GoodsParams
@@ -157,10 +158,8 @@ export function ParamChips({ params, setParam, loadUsdRate, usdRateLoading, usdR
       <div className="rv-param">
         <span>Доставка</span>
         <div className="rv-param-inputs">
-          <div className="dir-seg" role="radiogroup" aria-label="Как учитывать доставку">
-            {DELIVERY_MODES.map(([mode, label]) => <button key={mode} type="button" role="radio" aria-checked={params.deliveryMode === mode}
-              className={params.deliveryMode === mode ? 'active' : undefined} onClick={() => setParam('deliveryMode', mode)}>{label}</button>)}
-          </div>
+          <Segmented role="radiogroup" label="Как учитывать доставку" value={params.deliveryMode} onChange={(mode) => setParam('deliveryMode', mode)}
+            options={DELIVERY_MODES.map(([mode, label]) => ({ value: mode, label }))} />
         </div>
         {params.deliveryMode === 'total' && <div className="rv-param-inputs rv-param-more">{num('deliveryTotalUsd', 'Доставка за партию', 'USD')}</div>}
         {params.deliveryMode === 'wagons' && <div className="rv-param-inputs rv-param-more">

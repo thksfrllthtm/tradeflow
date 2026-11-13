@@ -27,3 +27,6 @@
   .drawer-field.pe-row.top > span:first-child { padding-top: 0; }
   .pe-status { flex-wrap: wrap; }
 }
+
+/* Статус в форме (StatusToggle → Segmented): у выбранного «Требует проверки» точка жёлтая (общий .review из drawer.css — по data-value). */
+.drawer-status button.active[data-value="needs_review"]::before { background: var(--tf-warn-dot); }

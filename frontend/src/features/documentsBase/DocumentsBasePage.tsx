@@ -12,6 +12,7 @@ import { DocumentsAnswer, documentKindLabels } from '@/features/goods/agent/Docu
 import { CachedPage, Comparison, ComparisonSummary, MigrationReadiness, ReviewVerdict, DocumentsBaseEntry, DocumentsBaseItem, DocumentsBaseSummary, MeasureDifference, documentsBaseApi } from './documentsBaseApi'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
+import { Segmented } from '@/shared/components/Segmented/Segmented'
 import '@/features/agentLog/agentLog.css'
 import { LegalActsUpdates } from './LegalActsUpdates'
 import { LocalActPanel, LocalActsTable } from './LocalActs'
@@ -19,6 +20,10 @@ import { LegalActRow, legalActsApi } from './legalActsApi'
 import './documentsBase.css'
 
 type Tab = 'codes' | 'acts' | 'local' | 'compare' | 'updates'
+const tabs: { value: Tab; label: string }[] = [
+  { value: 'codes', label: 'Ответы' }, { value: 'acts', label: 'Кэш актов' }, { value: 'local', label: 'Локальная база' },
+  { value: 'compare', label: 'Сравнение' }, { value: 'updates', label: 'Изменения актов' },
+]
 
 const dateTime = (value: string | null) => value ? new Date(value).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'
 const When = ({ value }: { value: string | null }) => <time dateTime={value ?? undefined}>{dateTime(value)}</time>
@@ -77,13 +82,7 @@ export function DocumentsBasePage({ user, onLogout }: { user: User; onLogout: ()
       {error && <Alert onClose={() => setError('')}>{error}</Alert>}
       <div className="alog-card">
         <div className="alog-filterbar">
-          <div className="dir-seg" role="tablist" aria-label="Раздел">
-            <button type="button" role="tab" className={tab === 'codes' ? 'active' : undefined} aria-selected={tab === 'codes'} onClick={() => setTab('codes')}>Ответы</button>
-            <button type="button" role="tab" className={tab === 'acts' ? 'active' : undefined} aria-selected={tab === 'acts'} onClick={() => setTab('acts')}>Кэш актов</button>
-            <button type="button" role="tab" className={tab === 'local' ? 'active' : undefined} aria-selected={tab === 'local'} onClick={() => setTab('local')}>Локальная база</button>
-            <button type="button" role="tab" className={tab === 'compare' ? 'active' : undefined} aria-selected={tab === 'compare'} onClick={() => setTab('compare')}>Сравнение</button>
-            <button type="button" role="tab" className={tab === 'updates' ? 'active' : undefined} aria-selected={tab === 'updates'} onClick={() => setTab('updates')}>Изменения актов</button>
-          </div>
+          <Segmented role="tablist" label="Раздел" value={tab} onChange={setTab} options={tabs} />
           {loading && <span className="alog-loading" role="status">Загрузка…</span>}
           {tab !== 'compare' && tab !== 'updates' && <SearchField className="dbase-search" value={query} onChange={setQuery}
             placeholder={tab === 'codes' ? 'Код (начало) или товар' : tab === 'local' ? 'Код ТН ВЭД или название акта' : 'Название акта или адрес'} label="Поиск" />}
@@ -108,7 +107,7 @@ function Stat({ label, value, note }: { label: string; value: number; note?: str
 }
 
 function CodesTable({ items, onOpen }: { items: DocumentsBaseItem[] | null; onOpen: (code: string) => void }) {
-  return <table className="sheet dir-table dbase-table">
+  return <table className="sheet dir-table tall dbase-table">
     <thead><tr>
       <th className="c-code">Код</th><th className="c-name">Товар</th><th className="c-yesno">Меры: нужно / возможно / нет</th>
       <th className="c-kinds">Документы</th><th className="c-when">Сохранён</th>
@@ -134,7 +133,7 @@ function CodesTable({ items, onOpen }: { items: DocumentsBaseItem[] | null; onOp
 }
 
 function ActsTable({ acts }: { acts: CachedPage[] | null }) {
-  return <table className="sheet dir-table dbase-table">
+  return <table className="sheet dir-table tall dbase-table">
     <thead><tr><th className="c-title">Документ</th><th className="c-when">Получен</th><th className="c-size">Объём</th></tr></thead>
     <tbody>
       {!acts ? <tr><td colSpan={3} className="dbase-empty">Загрузка…</td></tr>
@@ -246,7 +245,7 @@ function ComparisonTable({ data, onOpen }: { data: { summary: ComparisonSummary;
       <Stat label="Актов только у справки" value={summary.actsTnvedOnly} note={`только у базы — ${summary.actsLocalOnly}`} />
     </div>
     </div>
-    <table className="sheet dir-table dbase-table">
+    <table className="sheet dir-table tall dbase-table">
       <thead><tr>
         <th className="c-code">Код</th><th className="c-when">Запуск</th><th className="c-measures">«Нужно» справка / база</th>
         <th className="c-measures">«Возможно»</th><th className="c-measures">Акты справка / база</th><th className="c-kinds">Прогон</th>
@@ -292,7 +291,7 @@ function ComparisonPanel({ id, onClose }: { id: number; onClose: () => void }) {
       {row.error && <Alert>{row.error}</Alert>}
       <section className="dbase-block">
         <h3>Акты</h3>
-        <table className="sheet dir-table dbase-table">
+        <table className="sheet dir-table tall dbase-table">
           <thead><tr><th>Акт</th><th className="c-measures">Позиций справка / база</th><th className="c-kinds">Где</th></tr></thead>
           <tbody>{(row.acts ?? []).map((act) => <tr key={act.key} className="dbase-static">
             <td className="c-title"><span>{act.localTitle || act.tnvedTitle}</span></td>
@@ -304,7 +303,7 @@ function ComparisonPanel({ id, onClose }: { id: number; onClose: () => void }) {
       <section className="dbase-block">
         <h3>Меры</h3>
         {!row.fullRun ? <p className="dbase-muted">Полного прогона по локальной базе не было — сравнены только акты.</p>
-          : <table className="sheet dir-table dbase-table dbase-diff dbase-measures">
+          : <table className="sheet dir-table tall dbase-table dbase-diff dbase-measures">
             <thead><tr><th>Расхождение</th><th>Справка tnved.info</th><th>Локальная база</th></tr></thead>
             <tbody>{differences.map((difference) => <tr key={difference.key} className="dbase-static">
               <td><i className={difference.type === 'same' || difference.type === 'known' ? 'badge' : 'badge warn'}>{differenceLabels[difference.type]}</i>

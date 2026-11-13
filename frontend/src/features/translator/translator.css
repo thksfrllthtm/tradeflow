@@ -24,7 +24,10 @@
 .tr-seg:last-child { border-bottom: 0; }
 .tr-seg > * { padding: 8px 12px; }
 .tr-seg:not(.tr-seg-head):hover > * { background: var(--tf-chip); }
-.tr-seg-head { position: sticky; top: 0; z-index: 1; border-bottom-color: var(--tf-border); background: var(--tf-chip); color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 600; }
+/* Псевдотаблица на grid — вид «список»: шапка 36 (фон и шрифт — как у .dir-table th), строка не ниже 40;
+   отступ 8px 12px оставлен — в ячейках абзацы в несколько строк и редактор перевода. */
+.tr-seg:not(.tr-seg-head) { min-height: var(--row-list); }
+.tr-seg-head { position: sticky; top: 0; z-index: 1; align-items: center; min-height: var(--row-head); border-bottom-color: var(--tf-border); background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; }
 .tr-seg-head > * { padding-block: 6px; }
 .tr-seg-num { color: var(--tf-muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; font-family: var(--tf-num); text-align: right; }
 .tr-seg-num small { display: block; font-size: var(--fs-xs); }
@@ -59,7 +62,6 @@
 .tr-seg:not(.tr-seg-head) .tr-seg-target { box-shadow: inset 3px 0 0 var(--tone); }
 
 .tr-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
-.tr-toolbar .dir-seg button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .tr-counts { display: flex; flex-wrap: wrap; gap: 12px; color: var(--tf-text-2); font-size: var(--fs-sm); }
 .tr-count { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .tr-count b { color: var(--tf-text); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }

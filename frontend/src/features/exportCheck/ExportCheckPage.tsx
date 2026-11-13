@@ -3,6 +3,7 @@ import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { AlertIcon, CheckIcon, CloseIcon } from '@/shared/components/icons'
 import { DropZone } from '@/shared/components/DropZone/DropZone'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
+import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
@@ -195,12 +196,10 @@ function ReportView({ report, files, unread, checking, tab, onTab }: { report: R
 
     <div className="ec-rows-head">
       <h2>Строки</h2>
-      <div className="dir-seg ec-tabs" role="tablist" aria-label="Какие строки показать">
-        {tabs.map(({ value, label }) => <button key={value} type="button" role="tab" aria-selected={tab === value}
-          className={`ec-tab ec-tab-${value}${tab === value ? ' active' : ''}`} onClick={() => onTab(value)} disabled={value !== 'all' && counts[value] === 0}>
-          {label} <span className={tab === value && (value === 'error' || value === 'warn') ? `count ${value}` : 'count'}>{counts[value]}</span>
-        </button>)}
-      </div>
+      {/* Фильтр строк таблицы, а не переключение панелей — radiogroup. Тон у числа — только у выбранного. */}
+      <Segmented role="radiogroup" label="Какие строки показать" className="ec-tabs" value={tab} onChange={onTab}
+        options={tabs.map(({ value, label }) => ({ value, label, count: counts[value], disabled: value !== 'all' && counts[value] === 0,
+          countTone: tab === value && (value === 'error' || value === 'warn') ? value : undefined }))} />
     </div>
     {rows.length === 0
       ? <p className="dir-empty ec-empty">Нет строк в этом списке.</p>
@@ -219,7 +218,7 @@ function ReportView({ report, files, unread, checking, tab, onTab }: { report: R
             <th rowSpan={2} className="ec-pair">Код ТН ВЭД<small>инвойс / эксп.</small></th>
             <th rowSpan={2}>Результат</th>
           </tr>
-          <tr>{pairColumns.map((label) => <Fragment key={label}><th className="ec-sub ec-pair">Инвойс</th><th className="ec-sub">Экспортная</th></Fragment>)}</tr>
+          <tr>{pairColumns.map((label) => <Fragment key={label}><th className="ec-sub ec-pair">Инвойс</th><th className="ec-sub" title="Экспортная">Экспортная</th></Fragment>)}</tr>
         </thead>
         <tbody>{rows.map((row) => <RowView key={row.no} row={row} showFile={files > 1} />)}</tbody>
       </table></div>}
@@ -254,7 +253,7 @@ function RowView({ row, showFile }: { row: RowCheck; showFile: boolean }) {
   ].filter(Boolean).join(' · ')
   return <tr className={`ec-${row.status}`}>
     <td className="ec-no">{row.no}</td>
-    <td className="ec-name"><span className="ec-name-text" title={row.name}>{row.name}</span>{source && <small title={row.file}>{source}</small>}</td>
+    <td className="ec-name"><span className="ec-name-text" title={row.name}>{row.name}</span>{source && <small title={[source, showFile ? '' : row.file].filter(Boolean).join('\n')}>{source}</small>}</td>
     {missing
       ? <td colSpan={8} className="ec-missing ec-pair">{row.checks[0].note}</td>
       : row.checks.map((check) => <Fragment key={check.label}>

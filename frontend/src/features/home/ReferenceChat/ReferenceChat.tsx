@@ -53,6 +53,7 @@ export function ReferenceChat() {
   const lastId = useRef(0)
   const threadRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const historyToggleRef = useRef<HTMLButtonElement>(null)
 
   const loadHistory = useCallback(() => agentApi.history().then((list) => setHistory(list.items)).catch(() => undefined), [])
   useEffect(() => {
@@ -310,12 +311,18 @@ export function ReferenceChat() {
     // Вопрос коллеги не удаляется, а убирается из своей истории (доступ закрывается себе).
     const item = history.find((entry) => entry.id === id)
     const shared = item?.shared ? authorName(item.sharedBy) : ""
-    if (!(await confirm({ title: shared ? `Убрать вопрос от ${shared} из вашей истории?` : 'Удалить этот вопрос из истории?', action: shared ? 'Убрать' : 'Удалить', danger: true }))) return
+    if (!(await confirm({ title: shared ? `Убрать вопрос от ${shared} из вашей истории?` : 'Удалить этот вопрос из истории?', action: shared ? 'Убрать' : 'Удалить', danger: !shared }))) return
     try {
       await (shared ? agentApi.unshare(id, 'me') : agentApi.removeQuestion(id))
       if (session?.id === id) setSession(null)
       void loadHistory()
     } catch (reason) { setError(errorMessage(reason)) }
+  }
+
+  // Esc в истории поверх чата: панель только прячется (display: none), фокус из неё ушёл бы в никуда — возвращаем на «История».
+  function closeHistory() {
+    setHistoryOpen(false)
+    historyToggleRef.current?.focus()
   }
 
   function startNew() {
@@ -344,14 +351,14 @@ export function ReferenceChat() {
         </div>
       </div>
       <div className="rc-head-actions">
-        <button type="button" className="secondary rc-history-toggle" onClick={() => setHistoryOpen((value) => !value)} aria-expanded={historyOpen}>История{history.length > 0 && ` · ${history.length}`}</button>
+        <button ref={historyToggleRef} type="button" className="secondary rc-history-toggle" onClick={() => setHistoryOpen((value) => !value)} aria-expanded={historyOpen}>История{history.length > 0 && ` · ${history.length}`}</button>
         {/* Всегда на месте: с пустого экрана видно, где начать заново (без разговора — неактивна). */}
         <button type="button" className="secondary" onClick={startNew} disabled={!session} title={session ? 'Начать новый вопрос' : 'Вы уже в новом вопросе'}><PlusIcon />Новый вопрос</button>
       </div>
     </header>
 
     <div className="rc-body">
-      <HistoryList history={history} open={historyOpen} activeId={session?.id} onOpen={(id) => void open(id)} onRemove={(id) => void remove(id)} />
+      <HistoryList history={history} open={historyOpen} activeId={session?.id} onOpen={(id) => void open(id)} onRemove={(id) => void remove(id)} onClose={closeHistory} />
 
       <div className="rc-main">
         <p className="rc-sr" role="status" aria-live="polite">{liveText(session)}</p>
@@ -381,7 +388,7 @@ export function ReferenceChat() {
             <img src={photo} alt="" />
             <IconButton size="xs" tone="photo" onClick={() => setPhotos((current) => current.filter((_, at) => at !== index))} label="Убрать фото"><CloseIcon size={14} /></IconButton>
           </span>)}</div>}
-          <Popover anchor={inputRef} open={Boolean(menuActive)} onClose={() => setMenuClosed(true)} width="anchor" role="listbox" label="Команды" id="rc-commands" className="rc-commands" returnFocus={false}>
+          <Popover anchor={inputRef} open={Boolean(menuActive)} onClose={() => setMenuClosed(true)} width="anchor" role="listbox" label="Команды" id="rc-commands" className="rc-commands" side="top" returnFocus={false}>
             {menu.map((command) =>
               <div key={command.name} id={`rc-command-${command.name}`} className="menu-item" role="option" aria-selected={command === menuActive}
                 onMouseDown={(event) => { event.preventDefault(); pick(command) }} onMouseEnter={() => setMenuIndex(menu.indexOf(command))}>

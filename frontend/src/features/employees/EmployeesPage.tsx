@@ -130,7 +130,7 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
       </Drawer>}
       {listError && <Alert onClose={() => setListError('')}>{listError}</Alert>}
       <div className={loading && items.length > 0 ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
-        <table className="sheet sheet-rownum dir-table emp-table">
+        <table className="sheet sheet-rownum dir-table tall emp-table">
           <thead><tr><th>Сотрудник</th><th>Роль</th><th className="c-status">Статус</th><th className="emp-count-col">Сметы</th><th>Действия</th></tr></thead>
           <tbody>
             {items.length === 0 ? <tr><td colSpan={5} className="dir-empty">{loading ? 'Загрузка…' : 'Сотрудников пока нет.'}</td></tr>
@@ -144,7 +144,7 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
                         <input className="sm" value={edit.name} onChange={(event) => setEditing({ ...edit, name: event.target.value })} required maxLength={120} autoFocus placeholder="Имя" aria-label="Имя" />
                         <input className="sm" type="email" value={edit.email} onChange={(event) => setEditing({ ...edit, email: event.target.value })} required placeholder="Email" aria-label="Email" autoComplete="off" />
                       </form>
-                      : <><strong>{employee.name || '—'}{self && <span className="emp-self"> (вы)</span>}</strong><small>{employee.email}</small></>}
+                      : <><strong>{employee.name || '—'}{self && <span className="emp-self"> (вы)</span>}</strong><small title={employee.email}>{employee.email}</small></>}
                   </td>
                   <td>
                     <select className="emp-role sm" value={employee.role} disabled={self} title={self ? 'Свою роль администратор изменить не может' : undefined} aria-label={`Роль ${employee.email}`}

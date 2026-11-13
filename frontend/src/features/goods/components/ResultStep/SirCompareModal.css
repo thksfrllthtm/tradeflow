@@ -20,8 +20,8 @@
 /* Итоги: растаможка к оплате крупно, ниже — из чего она складывается. */
 .sc-totals { width: 100%; border-collapse: collapse; font-size: var(--fs-md); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .sc-col-label { width: 28%; }
-.sc-totals th, .sc-totals td { padding: 8px 16px; border-bottom: 1px solid var(--tf-border-inner); text-align: right; white-space: nowrap; }
-.sc-totals thead th { padding-block: 6px; color: var(--tf-muted); font-size: var(--fs-sm); font-weight: 600; }
+.sc-totals th, .sc-totals td { height: var(--row-sheet); padding: 0 10px; border-bottom: 1px solid var(--tf-border-inner); text-align: right; white-space: nowrap; }
+.sc-totals thead th { height: var(--row-head); color: var(--tf-muted); font-size: var(--fs-sm); font-weight: 600; }
 .sc-totals tbody th { color: var(--tf-text-2); font-weight: 600; text-align: left; }
 .sc-totals tr.sc-pay th { color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; }
 .sc-totals tr.sc-pay td { padding-block: 8px; }
@@ -42,10 +42,13 @@
 /* Строки: группы колонок «Цена за 1 кг» и «Таможенная стоимость», название и код — в две строки. */
 .sc-rows-wrap { flex: 1 1 auto; min-height: 160px; overflow: auto; border: 1px solid var(--xl-head-line); border-radius: 2px; }
 .sc-rows { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
-.sc-rows th, .sc-rows td { padding: 8px 12px; border-bottom: 1px solid var(--tf-border-inner); text-align: right; white-space: nowrap; }
+.sc-rows th, .sc-rows td { height: var(--row-sheet); padding: 0 10px; border-bottom: 1px solid var(--tf-border-inner); text-align: right; white-space: nowrap; }
 .sc-rows thead { position: sticky; top: 0; z-index: 1; }
-.sc-rows thead th { background: var(--tf-bg); color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 600; }
-.sc-rows thead tr:first-child th { padding-block: 6px 2px; border-bottom: 0; color: var(--tf-muted); font-size: var(--fs-sm); font-weight: 600; }
+/* Лист: шапка 36, строка 36, ячейка 0 10px. Строки — в две строки (название и код), поэтому у ячеек тела отступ 4px
+   сверху и снизу, чтобы текст не прилипал к линиям сетки. Строка групп колонок над шапкой — низкая подпись. */
+.sc-rows tbody td { padding-block: 4px; }
+.sc-rows thead th { height: var(--row-head); background: var(--xl-head); color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 600; }
+.sc-rows thead tr:first-child th { height: auto; padding-block: 6px 2px; border-bottom: 0; color: var(--tf-muted); font-size: var(--fs-sm); font-weight: 600; }
 .sc-rows thead th.sc-span { text-align: center; border-left: 1px solid var(--tf-border); }
 .sc-rows thead th.sc-sir { background: var(--tf-warn-bg); }
 .sc-rows .sc-start { border-left: 1px solid var(--tf-border); }
@@ -53,7 +56,7 @@
 .sc-rows tbody tr:hover td.sc-sir { background: var(--tf-warn-bg); }
 .sc-rows td small { display: block; margin-top: 1px; font-size: var(--fs-xs); font-weight: 600; }
 .sc-rows td b { font-weight: 600; }
-.sc-rows tfoot td { position: sticky; bottom: 0; border-top: 1px solid var(--tf-border); border-bottom: 0; background: var(--tf-bg); font-weight: 600; }
+.sc-rows tfoot td { position: sticky; bottom: 0; border-top: 1px solid var(--tf-border); border-bottom: 0; background: var(--xl-head); font-weight: 600; }
 .sc-rows tfoot td.sc-sir { background: var(--tf-warn-bg); }
 .sc-rows .sc-num { width: 1%; color: var(--tf-muted); text-align: left; }
 .sc-rows .sc-name { width: 40%; max-width: 380px; text-align: left; }
@@ -64,7 +67,7 @@
 
 @media (max-width: 760px) {
   .sc-modal .modal-body { padding: 16px; }
-  .sc-totals th, .sc-totals td { padding: 6px 8px; }
+  .sc-totals th, .sc-totals td { padding-inline: 8px; }
   .sc-col-label { width: auto; }
   .sc-status { margin-left: 0; }
 }

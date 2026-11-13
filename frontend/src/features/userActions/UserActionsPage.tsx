@@ -76,7 +76,7 @@ export function UserActionsPage({ user, onLogout }: { user: User; onLogout: () =
           {loading && <span className="alog-loading" role="status">Загрузка…</span>}
         </div>
         <div className={loading && data ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
-          <table className="sheet dir-table alog-table">
+          <table className="sheet dir-table tall alog-table">
             <thead><tr>
               <th className="c-when">Когда</th><th className="c-user">Сотрудник</th><th>Действие</th><th className="c-applied">Запись</th>
               <th className="c-verify">Итог</th><th className="c-applied">IP</th>

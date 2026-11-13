@@ -1,5 +1,8 @@
-import { ReactNode } from 'react'
+import { ReactNode, useRef } from 'react'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
+import { useEscape } from '@/shared/hooks/useEscape'
+import { useFocusTrap } from '@/shared/hooks/useFocusTrap'
+import { useMediaQuery } from '@/shared/hooks/useMediaQuery'
 import { ChevronDownIcon, ChevronUpIcon, CloseIcon, SparkleIcon } from '@/shared/components/icons'
 import { formatMoney } from '@/shared/lib/formatDisplayNumber'
 import { nameParts } from '@/shared/tnved/codes'
@@ -67,7 +70,14 @@ export function RowPanel({ item, source, index, problems, antiDumpingInfo, posit
     { label: 'Сбор', value: formatMoney(item.feeKzt, 'KZT'), title: 'Таможенный сбор, распределённый на строку' },
   ]
 
-  return <aside className="rp" aria-label={`Строка ${index + 1}`}>
+  // Уже 1440 px панель выезжает поверх таблицы (ResultStep.css): тогда это окно — Esc, фокус внутри, aria-modal.
+  // Шире — колонка рядом с таблицей: фокус не заперт, Esc не перехватывается.
+  const overlay = useMediaQuery('(max-width: 1439px)')
+  const ref = useRef<HTMLElement>(null)
+  useEscape(onClose, overlay)
+  useFocusTrap(ref, overlay)
+
+  return <aside className="rp" ref={ref} tabIndex={-1} role={overlay ? 'dialog' : undefined} aria-modal={overlay || undefined} aria-label={`Строка ${index + 1}`}>
     {/* Наименование — одной строкой с многоточием: целиком оно в ячейке «Товар» и в подсказке. */}
     <div className="rp-head">
       <div className="rp-head-text">

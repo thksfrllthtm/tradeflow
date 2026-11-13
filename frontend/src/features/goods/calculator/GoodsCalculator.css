@@ -13,9 +13,10 @@
 .estimate-bar-fields { display: grid; grid-template-columns: minmax(170px, 1.4fr) minmax(130px, 1fr) 140px auto; align-items: end; gap: 8px; padding: 8px; }
 /* Подписи и поля — общие (base.css): подпись --fs-sm/500, поле 36px с отступом 6px. */
 
-/* Этапы: номер в кружке, пройденный — галочка, текущий — зелёный */
-.est-steps { display: flex; flex: 0 0 auto; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); }
-.est-steps button { display: inline-flex; align-items: center; gap: 8px; height: var(--h-md); padding: 0 16px 0 8px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-muted); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
+/* Этапы: номер в кружке, пройденный — галочка, текущий — зелёный. Размеры — как у сегментов (.dir-seg): кнопка 30,
+   рамка с отступом 2px — 36. Это навигация по этапам (nav + aria-current="step"), не вкладки. */
+.est-steps { display: flex; flex: 0 0 auto; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); }
+.est-steps button { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 16px 0 8px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-muted); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
 .est-steps button:hover:not(:disabled) { background: var(--tf-green-soft); color: var(--tf-text); }
 .est-steps button.active, .est-steps button.active:hover:not(:disabled) { background: var(--tf-green-soft); color: var(--tf-green); }
 .est-step-num { display: grid; place-items: center; width: 20px; height: 20px; border: 1.5px solid currentColor; border-radius: 50%; font-size: var(--fs-xs); font-weight: 600; line-height: 1; }
