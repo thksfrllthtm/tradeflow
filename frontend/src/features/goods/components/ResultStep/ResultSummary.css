@@ -60,7 +60,8 @@
 .rs-its-grid { display: grid; grid-template-columns: 112px auto 112px auto 104px auto auto; justify-content: start; align-items: end; gap: 8px 8px; }
 /* Подписи и поля — общие (base.css): подпись --fs-sm/500, поле 36px с отступом 6px. */
 .rs-its-grid > label { white-space: nowrap; }
-.rs-its-grid > .rs-op { align-self: end; height: 32px; color: var(--tf-muted); font-size: var(--fs-lg); line-height: 32px; text-align: center; }
+/* Знаки × и = — по центру поля: та же высота, что у поля, прижаты к низу ряда. */
+.rs-its-grid > .rs-op { align-self: end; height: var(--h-md); color: var(--tf-muted); font-size: var(--fs-lg); line-height: var(--h-md); text-align: center; }
 .rs-itp input { text-align: right; }
 .rs-its-total { display: grid; margin-left: 4px; }
 .rs-its-total strong { color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }

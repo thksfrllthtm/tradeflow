@@ -14,5 +14,7 @@
 .tm-filters label, .tm-filters span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .tm-mark { min-width: 140px; }
 .tm-mark img { display: block; max-width: 120px; max-height: 64px; margin-bottom: 4px; object-fit: contain; }
+/* Поле надписи в ячейке: отступ от подписи 4px, чтобы строки остались прежней высоты. */
+.tm-mark input { margin-top: 4px; }
 .tm-mark small { display: block; margin-top: 2px; color: var(--tf-text-2); font-size: var(--fs-xs); }
 .tm-goods { max-width: 360px; color: var(--tf-text-2); font-size: var(--fs-sm); }

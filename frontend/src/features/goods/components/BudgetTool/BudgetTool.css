@@ -1,7 +1,7 @@
 /* Подбор цен под бюджет растаможки на этапе результата: блок бюджета в полосе итогов, настройки — в меню «⋯». */
 .budget-meter { display: grid; min-width: 240px; }
 .budget-meter-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.budget-field { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 500; white-space: nowrap; }
+.budget-field { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 400; white-space: nowrap; }
 .budget-field b { color: var(--tf-text); font-weight: 600; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .budget-input { position: relative; display: inline-flex; }
 /* Поле — общее (base.css, 36px); здесь ширина и место под «USD» справа. */
