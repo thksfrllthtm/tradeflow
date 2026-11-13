@@ -77,16 +77,16 @@ export function RowPanel({ item, source, index, problems, antiDumpingInfo, posit
   useEscape(onClose, overlay)
   useFocusTrap(ref, overlay)
 
-  return <aside className="rp" ref={ref} tabIndex={-1} role={overlay ? 'dialog' : undefined} aria-modal={overlay || undefined} aria-label={`Строка ${index + 1}`}>
+  return <aside className="rp card" ref={ref} tabIndex={-1} role={overlay ? 'dialog' : undefined} aria-modal={overlay || undefined} aria-label={`Строка ${index + 1}`}>
     {/* Наименование — одной строкой с многоточием: целиком оно в ячейке «Товар» и в подсказке. */}
     <div className="rp-head">
       <div className="rp-head-text">
         <span>Строка {position} из {count}</span>
         <h2 title={names.sub ? `${names.main} / ${names.sub}` : names.main}>{names.main}</h2>
       </div>
-      <button type="button" className="icon-button ghost" onClick={onPrev} disabled={!onPrev} title="Предыдущая строка (↑)" aria-label="Предыдущая строка"><ChevronUpIcon /></button>
-      <button type="button" className="icon-button ghost" onClick={onNext} disabled={!onNext} title="Следующая строка (↓)" aria-label="Следующая строка"><ChevronDownIcon /></button>
-      <button type="button" className="icon-button ghost" onClick={onClose} title="Закрыть панель" aria-label="Закрыть панель строки"><CloseIcon /></button>
+      <button type="button" className="icon-button ghost" onClick={onPrev} disabled={!onPrev} data-tooltip="Предыдущая строка (↑)" aria-label="Предыдущая строка"><ChevronUpIcon /></button>
+      <button type="button" className="icon-button ghost" onClick={onNext} disabled={!onNext} data-tooltip="Следующая строка (↓)" aria-label="Следующая строка"><ChevronDownIcon /></button>
+      <button type="button" className="icon-button ghost" onClick={onClose} data-tooltip="Закрыть панель" aria-label="Закрыть панель строки"><CloseIcon /></button>
     </div>
 
     <section className="rp-block">

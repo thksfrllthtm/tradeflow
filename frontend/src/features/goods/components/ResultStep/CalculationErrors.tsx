@@ -41,7 +41,7 @@ export function CalculationErrors({ groups, onBackToReview, onPickPrices, onShow
   </span>
 
   return (
-    <section className="rs-problems" aria-label="Что мешает завершить расчёт" role={blocking ? 'alert' : 'status'}>
+    <section className="rs-problems card" aria-label="Что мешает завершить расчёт" role={blocking ? 'alert' : 'status'}>
       <div className={`rs-problem-line ${first.tone}`}>
         <ProblemIcon tone={first.tone} />
         <span className="rs-problem-text">

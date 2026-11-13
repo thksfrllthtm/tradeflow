@@ -30,14 +30,10 @@ export function SirOptions({ weight, discount, disabled, onChange }: { weight: S
       options={[{ value: 'net', label: 'Нетто', disabled }, { value: 'gross', label: 'Брутто', disabled }]} />
     <span className="sir-sep" aria-hidden="true" />
     <span className="sir-field">Снижение</span>
-    {/* Не Segmented: при своём снижении (поле справа) ни одна кнопка не выбрана, а у Segmented тогда нет остановки Tab. */}
-    <div className="dir-seg" role="radiogroup" aria-label="Снижение индикатора">
-      {QUICK_DISCOUNTS.map((value) => {
-        const active = sameDiscount(value, discount)
-        return <button key={value} type="button" role="radio" aria-checked={active} className={active ? 'active' : undefined} onClick={() => onChange({ sirDiscountPercent: value === '0' ? '' : value })} disabled={disabled}
-          title={value === '0' ? 'Индикатор без снижения' : `Берётся ${100 - Number(value)} % индикатора`}>{value === '0' ? '0' : `−${value}`}</button>
-      })}
-    </div>
+    {/* Своё снижение (поле справа) — ни одна кнопка не выбрана; остановка Tab тогда на первой. */}
+    <Segmented role="radiogroup" label="Снижение индикатора" value={QUICK_DISCOUNTS.find((value) => sameDiscount(value, discount)) ?? ''}
+      onChange={(value) => onChange({ sirDiscountPercent: value === '0' ? '' : value })}
+      options={QUICK_DISCOUNTS.map((value) => ({ value, label: value === '0' ? '0' : `−${value}`, disabled, title: value === '0' ? 'Индикатор без снижения' : `Берётся ${100 - Number(value)} % индикатора` }))} />
     <label className={['rs-joined', 'sir-custom', custom ? 'active' : '', discountOk ? '' : 'invalid'].filter(Boolean).join(' ')} title="Своё снижение, %: Enter — применить">
       <input inputMode="decimal" value={customText} onChange={(event) => setCustomText(event.target.value)} onBlur={applyDiscount}
         onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); applyDiscount() } else if (event.key === 'Escape') resetCustom() }}

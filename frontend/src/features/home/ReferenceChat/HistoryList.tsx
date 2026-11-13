@@ -1,5 +1,6 @@
 import { KeyboardEvent, useRef, useState } from 'react'
 import { ReferenceSummary } from '@/features/goods/agent/agentApi'
+import { IconButton } from '@/shared/components/Button/Button'
 import { CameraIcon, CloseIcon, DocumentIcon, PersonIcon, SearchIcon, ShieldIcon } from '@/shared/components/icons'
 import { useEscape } from '@/shared/hooks/useEscape'
 import { useFocusTrap } from '@/shared/hooks/useFocusTrap'
@@ -65,7 +66,7 @@ export function HistoryList({ history, open, activeId, onOpen, onRemove, onClose
             {item.shared && <span className="badge info rc-history-from"><PersonIcon size={14} />Чат {authorName(item.sharedBy)}</span>}
             <small>{historyState(item)} ·<time dateTime={item.updatedAt}>{new Date(item.updatedAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })}</time></small>
           </button>
-          <button type="button" className="icon-button ghost sm rc-history-remove" tabIndex={-1} onClick={() => onRemove(item.id)} aria-label={`Удалить вопрос «${item.title}»`} title="Удалить (Delete)"><CloseIcon size={14} /></button>
+          <IconButton size="sm" tone="ghost" className="rc-history-remove" tabIndex={-1} onClick={() => onRemove(item.id)} label={`Удалить вопрос «${item.title}»`} title="Удалить (Delete)"><CloseIcon size={14} /></IconButton>
         </li>)}</ul>
       </>}
   </aside>

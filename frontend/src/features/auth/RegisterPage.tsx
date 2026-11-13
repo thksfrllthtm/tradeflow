@@ -30,7 +30,7 @@ export function RegisterPage({ onLogin, onLoginMode }: { onLogin: (user: User) =
   }
 
   return <main className="login-shell">
-    <section className="login-card">
+    <section className="card login-card">
       <p className="eyebrow">TRADEFLOW</p>
       <h1>Создать аккаунт</h1>
       <p className="muted">Обычный аккаунт сотрудника с доступом только к своим сметам.</p>

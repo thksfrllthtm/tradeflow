@@ -38,7 +38,7 @@ export function HistoryDrawer({ segment, onClose, onRestore }: { segment: Segmen
 
   return <Drawer title="История перевода" subtitle={<TaggedText text={segment.sourceText} tags={segment.tags} />} onClose={() => { if (!busy) onClose() }}>
     {error && <Alert>{error}</Alert>}
-    {versions === null && !error && <p className="drawer-hint">Загрузка…</p>}
+    {versions === null && !error && <p className="drawer-hint">Загружаем…</p>}
     <ol className="tr-history">
       {versions?.map((version) => <li key={version.id}>
         <div><TaggedText text={version.targetText} tags={segment.tags} /></div>

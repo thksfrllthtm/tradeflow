@@ -1,11 +1,9 @@
 /* Экраны входа и регистрации. */
 
+/* Карточка входа — общая .card; свой отступ 32px и тень, как было. */
 .login-card {
   width: min(100%, 400px);
   padding: 32px;
-  border: 1px solid var(--tf-border);
-  border-radius: var(--tf-radius-card);
-  background: var(--tf-card);
   box-shadow: var(--tf-shadow-1);
 }
 .login-card h1 { margin-bottom: 6px; font-size: var(--fs-2xl); }
@@ -21,7 +19,7 @@
   top: 50%;
   transform: translateY(-50%);
 }
-.password-field input { margin-top: 0; padding-right: 70px; }
+.password-field input { margin-top: 0; padding-right: 72px; }
 .field-hint { display: block; margin-top: 4px; color: var(--tf-muted); font-size: var(--fs-xs); }
 
 /* Курс НБРК на сегодня — внизу карточки, справочно. */

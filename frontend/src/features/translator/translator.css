@@ -7,34 +7,28 @@
 .tr-table td small { display: block; margin-top: 2px; color: var(--tf-muted); font-size: var(--fs-xs); }
 .tr-table .tr-who-col span { color: var(--tf-text-2); }
 
-.tr-progress { display: block; height: 6px; overflow: hidden; border-radius: 999px; background: var(--tf-border-inner); }
-.tr-progress span { display: block; height: 100%; border-radius: inherit; background: var(--tf-green); }
-
 .tr-table a.dir-name { text-decoration: none; }
 
 /* Загрузка: зона перетаскивания файла (поле выбора спрятано внутри). */
 
 /* Страница документа */
-/* Назад к списку: ссылка с видом .secondary (вид и высота — от класса). */
-.tr-back { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
-
-/* Сегменты: оригинал и перевод в одной строке — пары выровнены, наведение подсвечивает обе. */
-.tr-segments { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
-.tr-seg { display: grid; grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1fr); border-bottom: 1px solid var(--tf-border-inner); font-size: var(--fs-md); line-height: 1.5; }
+/* Сегменты (карточка .card): оригинал и перевод в одной строке — пары выровнены, наведение подсвечивает обе. */
+.tr-segments { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.tr-seg { display: grid; grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1fr); border-bottom: 1px solid var(--tf-border-inner); font-size: var(--fs-md); line-height: var(--lh-text); }
 .tr-seg:last-child { border-bottom: 0; }
 .tr-seg > * { padding: 8px 12px; }
 .tr-seg:not(.tr-seg-head):hover > * { background: var(--tf-chip); }
 /* Псевдотаблица на grid — вид «список»: шапка 36 (фон и шрифт — как у .dir-table th), строка не ниже 40;
    отступ 8px 12px оставлен — в ячейках абзацы в несколько строк и редактор перевода. */
 .tr-seg:not(.tr-seg-head) { min-height: var(--row-list); }
-.tr-seg-head { position: sticky; top: 0; z-index: 1; align-items: center; min-height: var(--row-head); border-bottom-color: var(--tf-border); background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; }
+.tr-seg-head { position: sticky; top: 0; z-index: var(--z-raised); align-items: center; min-height: var(--row-head); border-bottom-color: var(--tf-border); background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; }
 .tr-seg-head > * { padding-block: 6px; }
 .tr-seg-num { color: var(--tf-muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; font-family: var(--tf-num); text-align: right; }
 .tr-seg-num small { display: block; font-size: var(--fs-xs); }
 .tr-seg-source { border-right: 1px solid var(--tf-border-inner); color: var(--tf-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .tr-seg-target { color: var(--tf-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .tr-seg-empty { color: var(--tf-muted); font-style: italic; }
-.tr-inline { display: inline-block; margin: 0 2px; padding: 0 4px; border-radius: var(--tf-radius-sm); background: var(--tf-border-inner); color: var(--tf-muted); font-size: var(--fs-xs); line-height: 1.5; vertical-align: 1px; white-space: nowrap; }
+.tr-inline { display: inline-block; margin: 0 2px; padding: 0 4px; border-radius: var(--tf-radius-sm); background: var(--tf-border-inner); color: var(--tf-muted); font-size: var(--fs-xs); line-height: var(--lh-sm); vertical-align: 1px; white-space: nowrap; }
 
 @media (max-width: 760px) {
   .tr-seg { grid-template-columns: 36px minmax(0, 1fr); }
@@ -47,7 +41,7 @@
 .tr-doc-progress { display: flex; flex: 1 1 auto; align-items: center; gap: 12px; max-width: 520px; color: var(--tf-text-2); font-size: var(--fs-sm); }
 .tr-doc-progress .tr-progress { flex: 1 1 auto; }
 .tr-doc-progress b { color: var(--tf-text); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-.tr-qa { display: block; margin-top: 4px; color: var(--tf-warn-text); font-size: var(--fs-xs); line-height: 1.4; }
+.tr-qa { display: block; margin-top: 4px; color: var(--tf-warn-text); font-size: var(--fs-xs); line-height: var(--lh-xs); }
 .tr-qa svg { vertical-align: -3px; }
 /* Замечания проверки у открытого перевода — чип (.chip) жёлтого тона; длинный текст переносится. */
 .chip.tr-qa-chip { margin-top: 8px; padding-block: 4px; white-space: normal; }
@@ -73,13 +67,13 @@
 
 /* Редактор перевода (TipTap) */
 /* Рамка и фокус — как у общих полей (base.css). */
-.tr-editor { min-height: 2.8em; padding: 8px 12px; border: 1px solid var(--tf-border-strong); border-radius: var(--tf-radius); background: var(--tf-card); outline: none; white-space: pre-wrap; overflow-wrap: anywhere; transition: border-color .12s; }
+.tr-editor { min-height: 2.8em; padding: 8px 12px; border: 1px solid var(--tf-border-strong); border-radius: var(--tf-radius); background: var(--tf-card); outline: none; white-space: pre-wrap; overflow-wrap: anywhere; transition: border-color var(--tf-transition); }
 .tr-editor:focus { border-color: var(--tf-green); outline: 2px solid var(--tf-focus-ring); }
 .tr-editor p { margin: 0; }
 .tr-editor .tr-inline { user-select: none; }
 .tr-seg-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .tr-page .tr-seg-tools .tr-main { display: inline-flex; align-items: center; gap: 8px; }
-.tr-page .tr-seg-tools .tr-main kbd { padding: 1px 6px; border: 1px solid rgba(255, 255, 255, .4); border-radius: var(--tf-radius-sm); background: rgba(255, 255, 255, .16); color: var(--tf-on-green); font-size: var(--fs-xs); font-weight: 500; }
+.tr-page .tr-seg-tools .tr-main kbd { padding: 0 6px; border: 1px solid rgba(255, 255, 255, .4); border-radius: var(--tf-radius-sm); background: rgba(255, 255, 255, .16); color: var(--tf-on-green); font-size: var(--fs-xs); font-weight: 500; }
 .tr-seg-nav { display: flex; gap: 4px; margin-left: auto; }
 
 /* История версий */
@@ -97,10 +91,8 @@
    не долистали. 60px — примерная высота строки, чтобы полоса прокрутки не прыгала. */
 .tr-seg:not(.tr-seg-head) { content-visibility: auto; contain-intrinsic-size: auto 60px; }
 
-/* Полоса хода перевода в два слоя: светлое — переведено, тёмное — подтверждено. */
-.tr-doc-progress .tr-progress { position: relative; }
+/* Полоса хода перевода в два слоя на дорожке .progress: светлое — переведено, тёмное (общий цвет заполнения) — подтверждено. */
 .tr-progress .tr-progress-done { background: var(--tf-green-border); }
-.tr-progress .tr-progress-confirmed { position: absolute; inset: 0 auto 0 0; background: var(--tf-green); }
 .tr-toolbar .tr-doc-progress { flex: 1 1 240px; max-width: 400px; }
 .tr-count.zero { opacity: .5; }
 
@@ -113,7 +105,7 @@
 
 /* Быстрое подтверждение при наведении: кнопка в правом верхнем углу перевода, поверх текста. */
 .tr-seg-target.editable { position: relative; }
-.tr-quick { position: absolute; top: 5px; right: 8px; opacity: 0; transition: opacity .1s; }
+.tr-quick { position: absolute; top: 5px; right: 8px; opacity: 0; transition: opacity var(--tf-transition); }
 .tr-seg:hover .tr-quick, .tr-quick:focus-within { opacity: 1; }
 .tr-quick button { display: inline-flex; align-items: center; gap: 6px; box-shadow: var(--tf-shadow-1); }
 

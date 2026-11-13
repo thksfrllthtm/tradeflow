@@ -1,7 +1,8 @@
 import { KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
-import { Button, FileButton } from '@/shared/components/Button/Button'
+import { Button, FileButton, IconButton } from '@/shared/components/Button/Button'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
+import { NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
 import { CloseIcon } from '@/shared/components/icons'
 import { Popover } from '@/shared/components/Popover/Popover'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
@@ -137,9 +138,9 @@ function UnitList({ settings, units, onChange }: { settings: NctSettings; units:
           <span>{name}</span>
           <code>{codeOf(name) ?? '—'}</code>
         </label>
-        <button type="button" className="icon-button ghost sm" aria-label={`Убрать «${name}»`} disabled={name === settings.measureUnit}
+        <IconButton tone="ghost" size="sm" label={`Убрать «${name}»`} disabled={name === settings.measureUnit}
           title={name === settings.measureUnit ? 'Единицу по умолчанию убрать нельзя — сначала отметьте другую' : 'Убрать'}
-          onClick={() => onChange({ ...settings, units: settings.units.filter((item) => item !== name) })}><CloseIcon size={14} /></button>
+          onClick={() => onChange({ ...settings, units: settings.units.filter((item) => item !== name) })}><CloseIcon size={14} /></IconButton>
       </li>)}
     </ul>
     <div ref={field} className="nct-unit-add">
@@ -148,7 +149,7 @@ function UnitList({ settings, units, onChange }: { settings: NctSettings; units:
         onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={onKey}
         onChange={(value) => { setQuery(value); setActive(0); setOpen(true) }} />
       <Popover anchor={field} open={open} onClose={() => setOpen(false)} width="anchor" role="listbox" returnFocus={false} id="nct-unit-menu" label="Единицы справочника НКТ">
-        {matches.length === 0 ? <p className="menu-label">{q ? 'Ничего не нашлось — попробуйте другое слово или код' : 'Все единицы уже добавлены'}</p>
+        {matches.length === 0 ? <p className="menu-label">{q ? NOTHING_FOUND : 'Все единицы уже добавлены'}</p>
           : matches.map((unit, index) =>
             // mousedown без потери фокуса: иначе список закроется раньше щелчка
             <button key={unit.name} type="button" role="option" aria-selected={index === active} className="menu-item nct-unit-option"

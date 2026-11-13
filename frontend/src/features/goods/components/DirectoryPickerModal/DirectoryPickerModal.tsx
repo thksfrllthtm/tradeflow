@@ -2,6 +2,7 @@ import { KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { ProductDirectoryEntry } from '@/features/directories/products/types'
 import { GoodsItemInput } from '@/shared/types/goods'
 import { photosOf } from '@/shared/lib/itemPhotos'
+import { NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Modal } from '@/shared/components/Modal/Modal'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
@@ -88,7 +89,7 @@ export function DirectoryPickerModal({ items, targetIds, mode, query, entries, c
   const currentParts = current ? nameParts(current.name) : []
   const close = onClose
   const photoThumbs = photos.length > 0 && <div className="dp-photos">
-    {photos.slice(0, 4).map(({ photo, row }, index) => <button type="button" key={`${row.id}-${index}`} onClick={() => onPreview([photo])} title={multipleRows ? `Строка ${row.sourceRow || 'новая'} — открыть фото` : 'Открыть фото'}><img src={photo} alt={`Фото строки ${row.sourceRow || 'новой'}`} /></button>)}
+    {photos.slice(0, 4).map(({ photo, row }, index) => <button type="button" key={`${row.id}-${index}`} onClick={() => onPreview([photo])} data-tooltip={multipleRows ? `Строка ${row.sourceRow || 'новая'} — открыть фото` : 'Открыть фото'}><img src={photo} alt={`Фото строки ${row.sourceRow || 'новой'}`} /></button>)}
     {photos.length > 4 && <span>+{photos.length - 4}</span>}
   </div>
   const footer = <>
@@ -118,7 +119,7 @@ export function DirectoryPickerModal({ items, targetIds, mode, query, entries, c
     <div className="dp-table-head" aria-hidden="true"><span>Код</span><span>Наименование</span><span>Пошлина</span><span>НДС</span></div>
     <div id="dp-list" className={loading ? 'dp-list dp-loading' : 'dp-list'} ref={listRef} role="listbox" aria-label={modeInfo.label}>
       {entries.length === 0 ? <div className="dir-empty dp-empty">
-        <p>{loading ? 'Ищем…' : query.trim() ? `Ничего не найдено по «${query.trim()}».` : 'Активных записей нет.'}</p>
+        <p>{loading ? 'Ищем…' : query.trim() ? NOTHING_FOUND : 'Активных записей нет.'}</p>
         {!loading && counts[other.value] > 0 && <button type="button" className="secondary" onClick={() => onModeChange(other.value)}>Посмотреть в «{other.label}»</button>}
         {!loading && query.trim() !== '' && <button type="button" className="button-link" onClick={() => onShowAll()}>Сбросить поиск</button>}
       </div> : entries.map((entry, index) => {

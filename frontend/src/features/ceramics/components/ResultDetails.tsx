@@ -94,7 +94,7 @@ export function ResultDetails({ group, resolution, types, onDraft, onDraftPrice,
   const missing = !draft.name.trim() ? 'нет наименования' : !priceValid ? 'нет цены' : ''
 
   return <div className="cer-details">
-    <form className="cer-editor" onSubmit={submit}>
+    <form className="card card-pad cer-editor" onSubmit={submit}>
       {!found && typeStatusText[resolution.typeStatus] && <p className="cer-review-text">{typeStatusText[resolution.typeStatus]}</p>}
       {!found && resolution.typeCandidates.length > 0 && resolution.typeStatus !== 'MATCHED' && <div className="cer-chips">
         {resolution.typeCandidates.map((candidate) => <button key={candidate.productType} type="button" title={candidate.reason}

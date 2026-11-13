@@ -13,11 +13,11 @@
 /* [Подобрать цены | ▾]: стрелка открывает одну панель настроек подбора. */
 .budget-split { position: relative; display: inline-flex; }
 /* Вид — общие кнопки (главная или .secondary); здесь только склейка двух кнопок в одну. */
-.budget-split button.budget-run { display: inline-flex; align-items: center; gap: 6px; border-radius: var(--tf-radius) 0 0 var(--tf-radius); }
-.budget-split button.budget-caret { display: grid; place-items: center; width: 30px; padding: 0; border-left-width: 0; border-radius: 0 var(--tf-radius) var(--tf-radius) 0; }
+.budget-split button.budget-run { display: inline-flex; align-items: center; gap: 6px; border-radius: 0; border-start-start-radius: var(--tf-radius); border-end-start-radius: var(--tf-radius); }
+.budget-split button.budget-caret { display: grid; place-items: center; width: 30px; padding: 0; border-left-width: 0; border-radius: 0; border-start-end-radius: var(--tf-radius); border-end-end-radius: var(--tf-radius); }
 .budget-split.primary button.budget-caret { border-left: 1px solid rgba(255, 255, 255, .3); }
 .budget-split .secondary.budget-caret.open { background: var(--tf-chip); }
-.budget-caret svg { transition: transform .15s; }
+.budget-caret svg { transition: transform var(--tf-transition); }
 .budget-caret.open svg { transform: rotate(180deg); }
 /* Содержимое поповера (Popover) настроек подбора. */
 .budget-settings { display: grid; gap: 12px; padding: 12px; color: var(--tf-text); }

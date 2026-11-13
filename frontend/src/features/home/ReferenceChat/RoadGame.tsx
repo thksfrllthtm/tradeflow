@@ -65,7 +65,7 @@ export function RoadGame({ onClose }: { onClose: () => void }) {
     return () => cancelAnimationFrame(frame)
   }, [])
 
-  return <section className="rc-game" aria-label="Игра, пока ИИ ищет код">
+  return <section className="card card-pad rc-game" aria-label="Игра, пока ИИ ищет код">
     <div className="rc-game-head">
       <span>Пока ИИ ищет код — сыграйте: <kbd>Пробел</kbd> или щелчок — прыжок</span>
       {record > 0 && <b>Рекорд {record}</b>}

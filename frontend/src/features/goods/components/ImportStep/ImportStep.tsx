@@ -68,7 +68,7 @@ export function ImportStep({ header, loading, sheets, sheet, headerRow, dataStar
     {titlebar}
 
     {/* Панель файла: слева — откуда читаем, справа — сколько строк и «Применить». */}
-    <div className="rv-toolbar im-toolbar">
+    <div className="rv-toolbar im-toolbar card">
       <SourceSettings loading={loading} fileName={fileName} fileInput={fileInput} sheets={sheets} sheet={sheet} headerRow={headerRow} dataStartRow={dataStartRow}
         selectedFileAvailable={selectedFileAvailable} setSheet={setSheet} setHeaderRow={setHeaderRow} setDataStartRow={setDataStartRow} reparse={reparseSelectedSheet} />
       <div className="rv-title-actions">
@@ -81,7 +81,7 @@ export function ImportStep({ header, loading, sheets, sheet, headerRow, dataStar
       </div>
     </div>
 
-    <section className="rv-card" aria-label="Строки файла">
+    <section className="rv-card card" aria-label="Строки файла">
       <ExcelPreview headers={headers} rows={rawRows} fields={fields} fieldForHeader={(column) => mappedFieldForHeader(column, mapping)} onFieldChange={(column, field) => setMappingForHeader(column, field as keyof GoodsMapping | '')} onIncludedChange={setRawRowIncluded} />
     </section>
   </div>

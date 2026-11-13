@@ -56,7 +56,7 @@ export function DocumentsAnswer({ result }: { result: AgentResult }) {
   const market = documents.filter((item) => item.applies === 'market')
   const rejected = documents.filter((item) => item.applies === 'no')
   const notes = documentNotes(result.notes)
-  return <section className="dl" data-documents={result.documentsCode}>
+  return <section className="dl card card-pad" data-documents={result.documentsCode}>
     <header className="dl-head">
       <h3>Документы для ввоза</h3>
       {result.documentsCode && <CopyCode code={result.documentsCode} className="dl-code" />}

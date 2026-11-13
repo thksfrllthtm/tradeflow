@@ -22,6 +22,7 @@ import { useTableFit } from './useTableFit'
 import { plural } from '@/shared/lib/plural'
 import { commonProblems, problemGroups, rowProblems } from '../../lib/errorGroups'
 import { calculatedRows, customsPaymentsUsd, itemNames, parseCalculatorNumber, rowState } from '../../lib/resultValues'
+import { NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
 import '../../goods.css'
@@ -402,7 +403,7 @@ export function ResultStep({
       {itpOpen && <ItpCalculator result={result} saved={itp} onSave={onItpChange} onClose={() => setItpOpen(false)} />}
 
       <div className={selectedRow && panelOpen ? 'rs-layout with-panel' : 'rs-layout'}>
-        <section className="rs-card" aria-label="Строки расчёта">
+        <section className="rs-card card" aria-label="Строки расчёта">
           <div className="rs-filterbar">
             <Segmented role="radiogroup" label="Какие строки показать" value={filter} onChange={setFilter}
               options={tabs.map((tab) => ({ value: tab.value, count: tab.count, disabled: tab.count === 0 && filter !== tab.value,
@@ -416,7 +417,7 @@ export function ResultStep({
           </div>
 
           <ResultTable result={result} items={items} rows={rows} visible={visible} common={common} allColumns={allColumns} sir={sir} delivery={delivery} notCalculated={notCalculated}
-            filtered={filter !== 'all' || Boolean(needle)} emptyText={needle ? 'Ничего не найдено.' : filter === 'attention' ? 'Строк, требующих внимания, больше нет.' : 'Таких строк нет.'} onShowAll={() => { setFilter('all'); setQuery('') }}
+            filtered={filter !== 'all' || Boolean(needle)} emptyText={filter === 'attention' && !needle ? 'Строк, требующих внимания, больше нет.' : NOTHING_FOUND} onShowAll={() => { setFilter('all'); setQuery('') }}
             selected={selected} flashRow={flashRow} loading={loading} onRowClick={rowClick} priceOf={priceOf} priceInput={priceInput} onAntiDumpingChoice={onAntiDumpingChoice} wrapRef={tableWrapRef} tableRef={tableRef} />
         </section>
 

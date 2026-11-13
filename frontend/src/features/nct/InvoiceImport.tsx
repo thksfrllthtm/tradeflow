@@ -90,7 +90,7 @@ export function InvoiceImport({ onCreated }: { onCreated: (id: number) => void }
   const ready = missing.length === 0 && included.length > 0
 
   return <section className="nct-import">
-    <div className="nct-setup">
+    <div className="card card-pad nct-setup">
       <div className="nct-setup-file">
         <FileButton className="nct-file" accept={xlsx} label="Другой инвойс" busy={task === 'read'} disabled={busy}
           onChange={(event) => { const next = event.target.files?.[0]; event.target.value = ''; if (next) void load(next, { headerRow: 1 }, true) }}>

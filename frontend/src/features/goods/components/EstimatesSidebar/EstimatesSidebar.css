@@ -15,10 +15,10 @@
 
 /* Узкая полоса: «Сметы» и «+» */
 .es-sidebar.es-rail { position: relative; z-index: var(--z-dropdown); flex-basis: 60px; align-items: center; gap: 8px; padding: 12px 0; }
-.es-sidebar .es-rail-button { position: relative; display: grid; justify-items: center; gap: 4px; width: 48px; padding: 8px 0 8px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 600; line-height: 1; }
+.es-sidebar .es-rail-button { position: relative; display: grid; justify-items: center; gap: 4px; width: 48px; padding: 8px 0 8px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 600; line-height: var(--lh-none); }
 .es-sidebar .es-rail-button:hover:not(:disabled) { background: var(--tf-chip); color: var(--tf-text); }
 .es-sidebar.es-rail.open .es-rail-button { background: var(--tf-green-soft); color: var(--tf-text); }
-.es-rail-button b { position: absolute; top: 3px; right: 4px; min-width: 16px; padding: 0 4px; border-radius: 999px; background: var(--tf-green); color: var(--tf-on-green); font-size: var(--fs-xs); font-weight: 600; line-height: 15px; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
+.es-rail-button b { position: absolute; top: 3px; right: 4px; min-width: 16px; padding: 0 4px; border-radius: 999px; background: var(--tf-green); color: var(--tf-on-green); font-size: var(--fs-xs); font-weight: 600; line-height: var(--lh-xs); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .es-panel { position: absolute; top: 0; bottom: 0; left: 100%; display: flex; flex-direction: column; width: 320px; min-height: 0; border-right: 1px solid var(--tf-border); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); animation: es-slide .14s ease-out; }
 .es-panel:focus { outline: none; }
 @keyframes es-slide { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }

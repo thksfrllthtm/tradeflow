@@ -1,10 +1,12 @@
 import { FocusEvent, KeyboardEvent, MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
-import { Button } from '@/shared/components/Button/Button'
+import { BackLink } from '@/shared/components/BackLink/BackLink'
+import { Button, IconButton } from '@/shared/components/Button/Button'
 import { ConfirmOptions, useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
-import { AlertIcon, CheckIcon, ChevronLeftIcon, DownloadIcon, ExternalIcon, TrashIcon } from '@/shared/components/icons'
+import { EmptyRow, NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
+import { AlertIcon, CheckIcon, DownloadIcon, ExternalIcon, TrashIcon } from '@/shared/components/icons'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { Toast } from '@/shared/components/Toast/Toast'
@@ -13,7 +15,6 @@ import { formatRuDate } from '@/shared/lib/dates'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { formatCode } from '@/shared/tnved/codes'
-import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { duplicateNames, editable, fieldLabels, matchesQuery, remarksByField, RowFilter, rowFilters, sendable, statusHint, statusLabels, statusTone, waiting } from './nct'
@@ -195,12 +196,12 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
     <AppHeader user={user} section="nct" onLogout={onLogout} />
     <section className="directory-page nct-page">
       <PageHead title={batch?.name ?? 'Партия'}
-        back={<Link className="secondary sm nct-crumb" href={paths.nct()}><ChevronLeftIcon size={14} />Назад к партиям</Link>}
-        subtitle={batch ? <>{rows.length} {rowsWord(rows.length)} инвойса · загружен <time dateTime={batch.createdAt}>{formatRuDate(batch.createdAt.slice(0, 10))}</time> · одна строка — одна заявка</> : 'Загрузка…'}
+        back={<BackLink href={paths.nct()}>Назад к партиям</BackLink>}
+        subtitle={batch ? <>{rows.length} {rowsWord(rows.length)} инвойса · загружен <time dateTime={batch.createdAt}>{formatRuDate(batch.createdAt.slice(0, 10))}</time> · одна строка — одна заявка</> : 'Загружаем…'}
         actions={<>
           {/* Удаление — тихая кнопка-корзина, отдельно от основных действий; два файла — одним меню «Скачать». */}
-          {canDelete && <button type="button" className="icon-button ghost danger nct-delete" onClick={() => void remove()} disabled={busy}
-            aria-label="Удалить партию" title="Удалить партию"><TrashIcon /></button>}
+          {canDelete && <IconButton tone="ghost" className="danger nct-delete" onClick={() => void remove()} disabled={busy}
+            label="Удалить партию"><TrashIcon /></IconButton>}
           <ActionMenu className="secondary nct-menu-button" menuClassName="nct-action-menu-wide" label={<><DownloadIcon />Скачать</>} align="right" items={[
             { key: 'import', label: 'Для портала НКТ', detail: 'Excel по шаблону НКТ (лист Import) — загрузить заявки вручную', onClick: () => void exportFile('import') },
             { key: 'result', label: 'Отчёт с NTIN', detail: 'Excel: строка инвойса, статус заявки, NTIN и ссылка на карточку', onClick: () => void exportFile('result') },
@@ -222,7 +223,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
       {notice && <Toast tone="ok" onClose={() => setNotice('')}>{notice}</Toast>}
       {error && <Toast onClose={() => setError('')}>{error}</Toast>}
 
-      <section className="nct-card" aria-label="Строки партии">
+      <section className="card nct-card" aria-label="Строки партии">
         <div className="nct-filterbar">
           <SearchField className="nct-search" value={query} onChange={setQuery} placeholder="Наименование, ТН ВЭД, номер строки" label="Поиск по строкам" />
           <Segmented className="nct-tabs" role="radiogroup" label="Шаг" value={filter} onChange={(value) => { setFilter(value); setSelected(new Set()) }}
@@ -261,7 +262,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
               <th className="nct-alt-col">{fieldLabels.short_name_ru}</th>
             </tr></thead>
             <tbody>
-              {visible.length === 0 ? <tr><td colSpan={columns} className="dir-empty">{!batch ? 'Загрузка…' : query ? 'Ничего не найдено' : emptyText[filter]}</td></tr>
+              {visible.length === 0 ? <EmptyRow colSpan={columns}>{!batch ? 'Загружаем…' : query ? NOTHING_FOUND : emptyText[filter]}</EmptyRow>
                 : visible.map((row) => <BatchRow key={row.id} row={row} same={sameNames.get(row.id)} selected={selected.has(row.id)}
                   history={batch?.history.filter((item) => item.rowId === row.id) ?? []} units={units} actions={actions} onToggle={(event) => toggle(event, row.id)} />)}
             </tbody>
@@ -335,7 +336,7 @@ function BatchRow({ row, same, selected, history, units, actions, onToggle }: {
         </span>
       </td>
       <td className="nct-oktru-col">
-        {row.oktruState === 'pending' ? <span className="nct-pending">Подбор…</span> : <>
+        {row.oktruState === 'pending' ? <span className="nct-pending pulse">Подбор…</span> : <>
           {/* Выбор в списке или в поиске — решение сотрудника: ОКТРУ сразу подтверждён (и в таких же строках инвойса). */}
           <OktruPicker row={row} disabled={!canEdit} remark={remarks.oktru} onChoose={(code) => void save(row, { oktru: code }, true)} />
           {row.fields.oktru && <span className="nct-sub">

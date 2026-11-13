@@ -63,7 +63,7 @@ export function useDirectoryTransfer({ apiPath, title, hint, onImported }: Props
       </Button>
       <button type="button" className={open ? 'secondary active' : 'secondary'} onClick={() => { setOpen(!open); setMessage(''); setError(''); setRowErrors([]) }} aria-expanded={open}>Загрузить</button>
   </div>
-  const panel = open && <section className="dir-transfer-panel">
+  const panel = open && <section className="card card-pad dir-transfer-panel">
       <div className="dir-transfer-row">
         <div>
           <strong>Загрузка из Excel</strong>

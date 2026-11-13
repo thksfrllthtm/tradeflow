@@ -124,7 +124,7 @@ function ProposalCard({ candidate, result, fileCode, applied, busy, onApplyCode,
   const parts = candidate.nomenclature ? nameParts(candidate.nomenclature.name) : []
   const same = Boolean(fileCode) && fileCode === candidate.code
   const differs = result.fileCode?.dutyDiffers ? ` · пошлина ${result.fileCode.duty} → ${result.fileCode.bestDuty}` : ''
-  return <article className="ag-proposal">
+  return <article className="ag-proposal card card-pad-lg">
     <div className="ag-proposal-top">
       <CopyCode code={candidate.code} className="ag-proposal-code" />
       <span className={verdictBadge[candidate.verdict]}>{verdictLabels[candidate.verdict]}</span>
@@ -158,7 +158,7 @@ function ResultCard({ result, fileCode, applied, busy, onApplyCode, onApplyName,
   const rejected = result.candidates.filter((candidate) => candidate.verdict === 'no')
   const [best, ...others] = main
   const shared = { applied, busy, onApplyCode, documentsDisabled, onDocuments }
-  return <section className="ag-result">
+  return <section className="ag-result card card-pad">
     <header className="ag-section-head"><h3>Предложение агента</h3></header>
     {result.description && <p className="ag-desc"><LinkText text={result.description} /></p>}
     {best ? <ProposalCard candidate={best} result={result} fileCode={fileCode} saveToBase={saveToBase} onSaveToBase={onSaveToBase} {...shared} />

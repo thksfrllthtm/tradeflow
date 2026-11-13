@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
+import { EmptyRow, NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
+import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
 import { formatRuDate } from '@/shared/lib/dates'
@@ -47,13 +49,13 @@ export function TranslatorPage({ user, onLogout }: { user: User; onLogout: () =>
         <table className="sheet sheet-rownum dir-table tall tr-table">
           <thead><tr><th>Документ</th><th className="tr-langs-col">Языки</th><th className="tr-who-col">Загрузил</th><th className="tr-progress-col">Подтверждено</th><th className="tr-status-col">Статус</th></tr></thead>
           <tbody>
-            {items.length === 0 ? <tr><td colSpan={5} className="dir-empty">{loading ? 'Загрузка…' : search ? 'Ничего не найдено' : 'Документов пока нет. Загрузите .docx или .xlsx, чтобы перевести.'}</td></tr>
+            {items.length === 0 ? <EmptyRow colSpan={5}>{loading ? 'Загружаем…' : search ? NOTHING_FOUND : 'Документов пока нет. Загрузите .docx или .xlsx, чтобы перевести.'}</EmptyRow>
               : items.map((item) => <tr key={item.id} onClick={() => navigate(paths.translator(item.id))}>
                 <td><Link className="dir-name" href={paths.translator(item.id)} title={`${item.name}.${item.format}`} onClick={(event) => event.stopPropagation()}>{item.name}<small className="tr-ext">.{item.format}</small></Link></td>
                 <td className="tr-langs-col">{languageLabel(item.sourceLang)} → {languageLabel(item.targetLang)}</td>
                 <td className="tr-who-col"><span>{item.createdByName || '—'}</span><small><time dateTime={item.createdAt}>{formatRuDate(item.createdAt.slice(0, 10))}</time></small></td>
                 <td className="tr-progress-col">
-                  <span className="tr-progress" aria-hidden="true"><span style={{ width: `${item.segmentCount ? (item.confirmedCount / item.segmentCount) * 100 : 0}%` }} /></span>
+                  <ProgressBar value={item.confirmedCount} max={item.segmentCount} label="Подтверждено" />
                   <small>{item.confirmedCount} из {item.segmentCount}</small>
                 </td>
                 <td className="tr-status-col"><span className={`status-dot ${documentStatusTone[item.status]}`}>{documentStatusLabels[item.status]}</span></td>

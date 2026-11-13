@@ -7,7 +7,8 @@
 .dc-page > * { flex-shrink: 0; }
 .dc-page > .dc-card { flex: 1 1 0; }
 
-.dc-card { display: flex; flex: 1 1 0; flex-direction: column; min-height: 320px; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+/* Карточка (.card) до низа окна: поиск, таблица, подвал «Показано X из Y» (TableMore). */
+.dc-card { display: flex; flex: 1 1 0; flex-direction: column; min-height: 320px; overflow: hidden; }
 .dc-card .dir-table-wrap { flex: 1 1 auto; min-height: 0; border: 0; border-radius: 0; }
 .dc-filterbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border-bottom: 1px solid var(--tf-border); }
 .dc-filterbar .dc-search { flex: 0 1 280px; }
@@ -15,8 +16,6 @@
 /* Фильтр статуса — Segmented (.dir-seg), счётчик рядом с названием. */
 .dc-tabs { flex-wrap: wrap; }
 
-.dc-more { display: flex; flex: none; align-items: center; justify-content: center; gap: 12px; padding: 8px; border-top: 1px solid var(--tf-border-inner); color: var(--tf-text-2); font-size: var(--fs-md); }
-.dc-more b { color: var(--tf-text); font-weight: 600; }
 
 /* Таблица — список (.dir-table, строка 40px) в одну линию, длинное наименование — с многоточием (целиком — в подсказке). */
 .dc-table { min-width: 900px; font-size: var(--fs-md); }
@@ -42,7 +41,7 @@
 .dc-table .dc-by-col { width: 110px; overflow: hidden; color: var(--tf-text-2); text-overflow: ellipsis; }
 .dc-table .dc-date-col { width: 104px; color: var(--tf-text-2); }
 
-.dc-disclaimer { display: flex; flex: none; align-items: flex-start; gap: 6px; margin: 0; padding: 0 2px; color: var(--tf-muted); font-size: var(--fs-sm); line-height: 1.4; }
+.dc-disclaimer { display: flex; flex: none; align-items: flex-start; gap: 6px; margin: 0; padding: 0 2px; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
 .dc-disclaimer svg { flex: none; margin-top: 2px; }
 
 @media (max-width: 900px) {
@@ -53,7 +52,7 @@
 span.dc-warn { display: inline-flex; margin-left: 4px; vertical-align: -2px; }
 p.dc-warn { margin: 0; font-size: var(--fs-xs); }
 
-.dc-sub { margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: 1.45; }
+.dc-sub { margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: var(--lh-text); }
 .dc-sub a { color: var(--tf-green); font-weight: 600; text-decoration: none; }
 .dc-quote { margin: 0; padding: 6px 12px; border-radius: var(--tf-radius); background: var(--tf-green-soft); color: var(--tf-text-2); font-size: var(--fs-sm); font-style: italic; }
 .dc-muted { color: var(--tf-muted); font-size: var(--fs-sm); }
@@ -72,7 +71,7 @@ p.dc-warn { margin: 0; font-size: var(--fs-xs); }
    На узком экране сводка уходит под фото. */
 .dc-drawer .dc-product { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 20px; padding-top: 20px; }
 .dc-summary { display: grid; flex: 1 1 260px; gap: 16px; min-width: 0; }
-.dc-summary-name { display: flex; align-items: flex-start; gap: 4px; min-width: 0; color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; letter-spacing: 0; line-height: 1.35; overflow-wrap: anywhere; }
+.dc-summary-name { display: flex; align-items: flex-start; gap: 4px; min-width: 0; color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; letter-spacing: 0; line-height: var(--lh-tight); overflow-wrap: anywhere; }
 .dc-summary-name button.copy-btn { margin-top: 1px; }
 .dc-stats { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 0; }
 .dc-stats > div { display: grid; align-content: start; gap: 4px; min-width: 0; }
@@ -102,7 +101,7 @@ p.dc-warn { margin: 0; font-size: var(--fs-xs); }
 
 /* Описание фото от ИИ — таблицей «подпись — значение», чтобы читалось по строкам. */
 .dc-desc-wrap { display: grid; gap: 6px; }
-.dc-desc { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; font-size: var(--fs-sm); line-height: 1.45; }
+.dc-desc { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; font-size: var(--fs-sm); line-height: var(--lh-text); }
 .dc-desc > div { display: contents; }
 .dc-desc dt { color: var(--tf-muted); font-weight: 500; white-space: nowrap; }
 .dc-desc dd { display: flex; align-items: center; gap: 2px; min-width: 0; margin: 0; color: var(--tf-text); overflow-wrap: anywhere; }
@@ -115,7 +114,7 @@ p.dc-warn { margin: 0; font-size: var(--fs-xs); }
 .dc-field { display: grid; gap: 4px; min-width: 0; }
 .dc-field-head { display: flex; align-items: center; gap: 4px; min-height: 26px; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
 .dc-field-head small { margin-left: 6px; color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 400; }
-.dc-value { margin: 0; color: var(--tf-text); font-size: var(--fs-md); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dc-value { margin: 0; color: var(--tf-text); font-size: var(--fs-md); line-height: var(--lh-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .dc-value.dc-none { color: var(--tf-muted); }
 /* Поле — общее (base.css); отступ от подписи — gap сетки. */
 .dc-field :is(input, textarea) { margin: 0; }
@@ -123,14 +122,14 @@ p.dc-warn { margin: 0; font-size: var(--fs-xs); }
 .dc-value.dc-note { color: var(--tf-text-2); font-size: var(--fs-sm); }
 
 /* Справка по коду из номенклатуры — серой плашкой: где код в дереве, пошлина, НДС, ссылка. */
-.dc-nomen { display: grid; gap: 4px; margin: 0; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-sm); line-height: 1.45; }
+.dc-nomen { display: grid; gap: 4px; margin: 0; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-sm); line-height: var(--lh-text); }
 .dc-nomen.warn { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 .dc-nomen-rates { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
 .dc-nomen-rates b { color: var(--tf-text); font-weight: 600; }
 .dc-nomen-rates a { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; color: var(--tf-green); font-weight: 600; text-decoration: none; }
 .dc-nomen-rates a:hover { text-decoration: underline; }
 .dc-agent { margin: 0; font-size: var(--fs-sm); }
-.dc-rejected { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: 1.45; }
+.dc-rejected { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: var(--lh-text); }
 .dc-rejected li { display: grid; grid-template-columns: auto 1fr; gap: 8px; }
 .dc-rejected code { color: var(--tf-text); }
 
@@ -138,4 +137,4 @@ p.dc-warn { margin: 0; font-size: var(--fs-xs); }
 .dc-drawer .drawer-foot { flex-wrap: wrap; }
 .dc-drawer .dc-delete { margin-right: auto; }
 .dc-table :is(.dc-price-col, .dc-date-col) { font-family: var(--tf-num); }
-.dc-more { font-family: var(--tf-num); }
+

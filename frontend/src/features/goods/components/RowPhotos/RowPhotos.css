@@ -6,7 +6,7 @@
 .modal.rp-card { display: grid; grid-template-columns: minmax(0, 1fr) 300px; width: min(1120px, 96vw); height: min(700px, 90vh); max-height: none; }
 
 /* Фото */
-.rp-stage { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; padding: 20px 64px; background: #18221c; }
+.rp-stage { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; padding: 20px 64px; background: var(--tf-photo-bg); }
 /* Фото целиком вписано в рамку (маленькие фото из Excel растягиваются). */
 .rp-stage img { position: absolute; top: 20px; left: 64px; width: calc(100% - 128px); height: calc(100% - 40px); object-fit: contain; }
 .rp-card .rp-nav { position: absolute; top: 50%; margin: 0; transform: translateY(-50%); }
@@ -18,18 +18,18 @@
 .rp-side { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--tf-border); background: var(--tf-bg); }
 .rp-head { display: flex; align-items: flex-start; gap: 8px; padding: 16px 16px 12px; border-bottom: 1px solid var(--tf-border-inner); }
 .rp-head > div { flex: 1 1 auto; min-width: 0; }
-.rp-row { display: inline-block; margin-bottom: 4px; padding: 1px 8px; border-radius: 999px; background: var(--tf-green-soft); color: var(--tf-green); font-size: var(--fs-xs); font-weight: 600; }
-.rp-head h2 { display: -webkit-box; margin: 0; overflow: hidden; color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.rp-row { display: inline-block; margin-bottom: 4px; padding: 0 8px; border-radius: 999px; background: var(--tf-green-soft); color: var(--tf-green); font-size: var(--fs-xs); font-weight: 600; line-height: var(--lh-xs); }
+.rp-head h2 { display: -webkit-box; margin: 0; overflow: hidden; color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; line-height: var(--lh-sm); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 
 .rp-section { padding: 12px 16px; }
 .rp-section h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; color: var(--tf-faint); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
 .rp-section h3 .count { letter-spacing: 0; }
 .rp-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; max-height: 180px; overflow-y: auto; }
-.rp-card button.rp-thumb { position: relative; aspect-ratio: 1; margin: 0; padding: 0; overflow: hidden; border: 2px solid transparent; border-radius: var(--tf-radius); background: var(--tf-card); box-shadow: 0 0 0 1px var(--tf-border); cursor: pointer; }
-.rp-card button.rp-thumb:hover { box-shadow: 0 0 0 1px var(--tf-green-border); }
-.rp-card button.rp-thumb.active { border-color: var(--tf-green); box-shadow: none; }
+.rp-card button.rp-thumb { position: relative; aspect-ratio: 1; margin: 0; padding: 1px; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); cursor: pointer; }
+.rp-card button.rp-thumb:hover { border-color: var(--tf-green-border); }
+.rp-card button.rp-thumb.active { padding: 0; border: 2px solid var(--tf-green); }
 .rp-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.rp-thumb i { position: absolute; right: 0; bottom: 0; left: 0; padding: 1px 0; background: rgba(28, 85, 56, .85); color: var(--tf-on-green); font-size: var(--fs-xs); font-style: normal; font-weight: 600; text-align: center; }
+.rp-thumb i { position: absolute; right: 0; bottom: 0; left: 0; padding: 0; background: rgba(28, 85, 56, .85); color: var(--tf-on-green); font-size: var(--fs-xs); font-style: normal; font-weight: 600; line-height: var(--lh-xs); text-align: center; }
 
 /* Действия */
 .rp-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; flex: 1 1 auto; align-content: start; min-height: 0; overflow-y: auto; border-top: 1px solid var(--tf-border-inner); }
@@ -49,7 +49,7 @@
 .rp-card .rp-targets li button { display: flex; align-items: center; gap: 8px; width: 100%; height: auto; margin: 0; padding: 6px 8px; border: 0; border-radius: 0; background: transparent; color: var(--tf-text); font-size: var(--fs-xs); font-weight: 500; text-align: left; }
 .rp-card .rp-targets li button:hover:not(:disabled) { background: var(--tf-green-soft); }
 .rp-target-num { flex: 0 0 22px; color: var(--tf-faint); font-weight: 600; font-variant-numeric: tabular-nums; font-family: var(--tf-num); text-align: right; }
-.rp-targets li img, .rp-target-empty { flex: 0 0 28px; width: 28px; height: 28px; border-radius: 5px; object-fit: cover; }
+.rp-targets li img, .rp-target-empty { flex: 0 0 28px; width: 28px; height: 28px; border-radius: var(--tf-radius-sm); object-fit: cover; }
 .rp-target-empty { box-sizing: border-box; border: 1px dashed var(--tf-border); }
 .rp-target-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rp-targets li small { flex: 0 0 auto; color: var(--tf-faint); font-size: var(--fs-xs); }

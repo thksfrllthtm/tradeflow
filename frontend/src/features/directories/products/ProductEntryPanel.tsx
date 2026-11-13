@@ -32,13 +32,13 @@ export function ProductEntryPanel({ item, onClose, onSaved, readOnly = false }: 
       <StatusToggle value={form.verificationStatus} onChange={(value) => setField('verificationStatus', value)} />
     </div>
 
-    <section className="pe-card">
+    <section className="card pe-card">
       <h3>Товар</h3>
       <label className="drawer-field pe-row"><span>Наименование<span className="req">*</span></span><input value={form.name} onChange={(event) => setField('name', event.target.value)} maxLength={300} required placeholder="Например, перчатки рабочие трикотажные" autoFocus={!item} /></label>
       <label className="drawer-field pe-row"><span>На китайском</span><input value={form.nameZh} onChange={(event) => setField('nameZh', event.target.value)} maxLength={300} placeholder="Необязательно" /></label>
     </section>
 
-    <section className="pe-card">
+    <section className="card pe-card">
       <h3>Код ТН ВЭД<span className="req">*</span></h3>
       <div className="pe-pad">
         <TnvedPicker value={form.code} onChange={(code) => setField('code', code)} disabled={readOnly} />
@@ -46,7 +46,7 @@ export function ProductEntryPanel({ item, onClose, onSaved, readOnly = false }: 
       <p className="pe-foot">Пошлина, НДС и антидемпинг в смете берутся по коду из номенклатуры ТН ВЭД ЕАЭС и реестра ЕЭК.</p>
     </section>
 
-    <section className="pe-card">
+    <section className="card pe-card">
       <h3>Цена в смете</h3>
       <label className="drawer-field pe-row"><span>ИТС</span><span className="drawer-suffix wide"><input inputMode="decimal" value={form.companyCoefficient} onChange={(event) => setField('companyCoefficient', event.target.value.replace(',', '.'))} placeholder="0.65" /><i>USD/кг</i></span></label>
       <label className="drawer-field pe-row"><span>Единица</span><input value={form.unit} onChange={(event) => setField('unit', event.target.value)} placeholder="шт." maxLength={64} /></label>

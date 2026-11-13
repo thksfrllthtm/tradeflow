@@ -133,7 +133,7 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
         <table className="sheet sheet-rownum dir-table tall emp-table">
           <thead><tr><th>Сотрудник</th><th>Роль</th><th className="c-status">Статус</th><th className="emp-count-col">Сметы</th><th>Действия</th></tr></thead>
           <tbody>
-            {items.length === 0 ? <tr><td colSpan={5} className="dir-empty">{loading ? 'Загрузка…' : 'Сотрудников пока нет.'}</td></tr>
+            {items.length === 0 ? <tr><td colSpan={5} className="dir-empty">{loading ? 'Загружаем…' : 'Сотрудников пока нет.'}</td></tr>
               : items.map((employee) => {
                 const self = employee.id === user.id
                 const edit = editing?.id === employee.id ? editing : null

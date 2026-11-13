@@ -68,7 +68,7 @@ export function DecisionManual({ onClose, onAdded }: { onClose: () => void; onAd
       <div className="drawer-fields" onPaste={paste}>
         <section className="drawer-section">
           <h3>Фото</h3>
-          {photos.length > 0 && <div className="dc-photos">{photos.map((photo, index) => <button key={index} type="button" className="dc-photo" title="Убрать фото" onClick={() => setPhotos((current) => current.filter((_, other) => other !== index))}><img src={photo} alt={`Фото ${index + 1}`} /></button>)}</div>}
+          {photos.length > 0 && <div className="dc-photos">{photos.map((photo, index) => <button key={index} type="button" className="dc-photo" data-tooltip="Убрать фото" aria-label={`Убрать фото ${index + 1}`} onClick={() => setPhotos((current) => current.filter((_, other) => other !== index))}><img src={photo} alt={`Фото ${index + 1}`} /></button>)}</div>}
           {photos.length < maxPhotos && <FileButton className="dc-file" accept="image/png,image/jpeg,image/webp" multiple onChange={pick} disabled={busy}>Выбрать фото</FileButton>}
           <p className="drawer-hint">До {maxPhotos} фото. Можно вставить скриншот через Ctrl+V. Нажмите на фото, чтобы убрать.</p>
         </section>

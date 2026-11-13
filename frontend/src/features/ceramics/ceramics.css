@@ -19,7 +19,7 @@
 .cer-tabs a.active { background: var(--tf-card); color: var(--tf-text); font-weight: 600; box-shadow: var(--tf-shadow-1); }
 
 /* ── Карточки и поля ── */
-.cer-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.cer-card { display: flex; flex-direction: column; gap: 12px; }
 .cer-card h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--tf-text); font-size: var(--fs-base); }
 .cer-card .muted { margin: 0; font-size: var(--fs-sm); }
 .cer-card-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
@@ -39,30 +39,28 @@
 
 /* Файл клиента: одна строка сводки, настройки раскрываются под ней */
 
-/* Прогресс подбора — тонкая полоса под сводкой файла */
+/* Прогресс подбора — ProgressBar под сводкой файла */
 .cer-progress { display: flex; align-items: center; gap: 8px; padding: 0 16px 12px; color: var(--tf-muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-.cer-progress-bar { position: relative; flex: 1 1 auto; height: 4px; overflow: hidden; border-radius: 999px; background: var(--tf-green-soft); }
-.cer-progress-bar span { position: absolute; inset: 0; border-radius: 999px; background: var(--tf-green); transform-origin: left; transition: transform .3s; }
+.cer-progress-bar { flex: 1 1 auto; }
 
-/* ── Карточка таблицы — как на этапе «Результат» (rs-card): сверху строка фильтров и кнопок, под ней лист ── */
-.cer-sheet-card { min-width: 0; overflow: clip; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+/* ── Карточка таблицы (.card) — как на этапе «Результат» (rs-card): сверху строка фильтров и кнопок, под ней лист,
+   у базы — подвал «Показано X из Y» (TableMore) ── */
+.cer-sheet-card { min-width: 0; overflow: clip; }
 .cer-sheet-card .dir-table-wrap { border: 0; border-radius: 0; }
 .cer-filterbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 12px; border-bottom: 1px solid var(--tf-border); }
-.cer-filter-count b { color: var(--tf-text); font-weight: 600; }
-.cer-sheet-foot { display: flex; justify-content: center; padding: 8px; border-top: 1px solid var(--tf-border-inner); }
+
 .dir-search.cer-search { flex: 0 1 300px; }
 .cer-type-filter { width: 300px; max-width: 100%; }
 
 /* Фильтр статуса — Segmented (radiogroup); в кнопке точка, слово и число. */
 .cer-filters { flex-wrap: wrap; }
 
-/* Статус строки — общая .status-dot; во время анализа точка мигает. */
-.status-dot.cer-running::before { animation: cer-pulse 1s ease-in-out infinite; }
-@keyframes cer-pulse { 50% { opacity: .3; } }
+/* Статус строки — общая .status-dot; во время анализа точка мигает (общая пульсация tf-pulse). */
+.status-dot.cer-running::before { animation: tf-pulse var(--tf-pulse); }
 
 /* ── Таблицы — общая .dir-table (список, строка 40px); здесь — в одну линию, длинный текст обрезается многоточием
    (полностью — в подсказке и в раскрытой строке). ── */
-.cer-table { line-height: 1.35; }
+.cer-table { line-height: var(--lh-sm); }
 .cer-table td { white-space: nowrap; }
 .cer-table :is(.c-name, .c-type, .c-zh) { max-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Миниатюра 30px: отступ 4px сверху и снизу, чтобы строка осталась 40px. */
@@ -78,32 +76,34 @@
 .cer-table .c-actions { width: 90px; text-align: right; }
 .cer-repeat { color: var(--tf-muted); font-weight: 500; }
 .cer-name { display: block; overflow: hidden; color: var(--tf-text); text-overflow: ellipsis; }
-.cer-thumb { display: block; width: 30px; height: 30px; padding: 0 !important; overflow: hidden; border: 0 !important; border-radius: var(--tf-radius) !important; background: var(--tf-chip) !important; }
+.cer-thumb, button.cer-thumb:hover:not(:disabled) { display: block; width: 30px; height: 30px; padding: 0; overflow: hidden; border: 0; border-radius: var(--tf-radius); background: var(--tf-chip); }
 .cer-thumb.empty { cursor: default; }
-.cer-thumb img { width: 100%; height: 100%; object-fit: cover; transition: transform .15s; }
+.cer-thumb img { width: 100%; height: 100%; object-fit: cover; transition: transform var(--tf-transition); }
 .cer-thumb:hover img { transform: scale(1.06); }
 .cer-flag { display: inline-grid; place-items: center; width: 15px; height: 15px; margin-left: 4px; border-radius: 50%; background: var(--tf-warn-bg); color: var(--tf-warn-text); font-size: var(--fs-xs); font-weight: 600; vertical-align: 1px; }
 .cer-row.idle { cursor: default; }
 .cer-row.open td { background: var(--tf-chip); }
 .cer-table .c-chevron { width: 44px; padding-left: 0; text-align: right; }
-.cer-chevron { transition: transform .15s, background .15s; }
+.cer-chevron { transition: transform var(--tf-transition), background var(--tf-transition); }
 .cer-chevron[aria-expanded="true"] { transform: rotate(90deg); }
 .cer-table tr.cer-invalid td { background: var(--tf-error-bg); }
 
 /* ── Раскрытая строка: причины и правка ── */
-.cer-details-row > td { height: auto; padding: 0 !important; background: var(--tf-chip); white-space: normal; cursor: default; }
-.cer-details { padding: 12px 16px 12px 50px; }
+.cer-details-row > td { height: auto; background: var(--tf-chip); white-space: normal; cursor: default; }
+/* Перебивает отступ строки-раздела листа (table.sheet-rownum … .sheet-section > :first-child). */
+table.sheet.cer-table tr.cer-details-row.sheet-section > td { padding: 0; }
+.cer-details { padding: 12px 16px 12px 48px; }
 .cer-why-group { margin-bottom: 12px; }
 .cer-why-group h4 { margin: 0 0 6px; color: var(--tf-muted); font-size: var(--fs-xs); letter-spacing: .06em; text-transform: uppercase; }
 .cer-why ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); }
-.cer-why li { color: var(--tf-text-2); line-height: 1.45; }
+.cer-why li { color: var(--tf-text-2); line-height: var(--lh-text); }
 .cer-source-tag { margin-right: 6px; }
-.cer-warnings { margin-top: 8px !important; }
+.cer-why ul.cer-warnings { margin-top: 8px; }
 .cer-warnings li { color: var(--tf-warn-text); }
 .cer-warning-icon { margin-right: 4px; vertical-align: -2px; }
 .cer-next { vertical-align: -3px; }
 
-.cer-editor { display: flex; flex-direction: column; gap: 8px; max-width: 1000px; padding: 12px 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.cer-editor { display: flex; flex-direction: column; gap: 8px; max-width: 1000px; }
 .cer-review-text { margin: 0; color: var(--tf-warn-text); font-size: var(--fs-sm); font-weight: 600; }
 .cer-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 /* Варианты типа, размера и цены — общая .chip-button (выбранный — .active); здесь — подпись в чипе. */
@@ -146,7 +146,7 @@
 
 /* База: строка открывает правку, «Удалить» — тихая ссылка при наведении */
 .cer-base .cer-table .c-actions { width: 90px; }
-.cer-base .cer-delete { color: var(--tf-error); opacity: 0; transition: opacity .12s; }
+.cer-base .cer-delete { color: var(--tf-error); opacity: 0; transition: opacity var(--tf-transition); }
 .cer-base tr:hover .cer-delete, .cer-base .cer-delete:focus-visible { opacity: 1; }
 
 /* Тип товара: поле с поиском и свой список (TypeCombo в ResultDetails). */
@@ -154,13 +154,13 @@
 /* Поле — общее (base.css, 36px); справа место под стрелку. */
 .cer-combo input { margin: 0; padding-right: 32px; text-overflow: ellipsis; cursor: pointer; }
 .cer-combo input:focus { cursor: text; }
-.cer-combo svg { position: absolute; top: 50%; right: 9px; color: var(--tf-muted); pointer-events: none; transform: translateY(-50%); transition: transform .15s; }
+.cer-combo svg { position: absolute; top: 50%; right: 9px; color: var(--tf-muted); pointer-events: none; transform: translateY(-50%); transition: transform var(--tf-transition); }
 .cer-combo.open svg { transform: translateY(-50%) rotate(180deg); }
 /* Список — общий Popover (popover.css), пункты — .menu-item; здесь только раскладка пункта и черты-разделители. */
 .cer-combo-list .menu-item { position: relative; justify-content: space-between; }
 .cer-combo-list .menu-item.last-hint { margin-bottom: 8px; }
 .cer-combo-list .menu-item.last-hint::after { content: ''; position: absolute; right: 4px; bottom: -5px; left: 4px; border-bottom: 1px solid var(--tf-border-inner); }
-.cer-combo-list .cer-combo-hint { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--tf-info-bg); color: var(--tf-info); font-size: var(--fs-xs); font-weight: 600; }
+.cer-combo-list .cer-combo-hint { flex: none; padding: 2px 8px; border-radius: 999px; background: var(--tf-info-bg); color: var(--tf-info); font-size: var(--fs-xs); font-weight: 600; }
 .cer-combo-empty { margin: 0; padding: 12px; color: var(--tf-muted); font-size: var(--fs-sm); }
 /* «Все типы» в фильтре — первым, отделён чертой от списка типов. */
 .cer-combo-list .menu-item.cer-combo-all { margin-bottom: 8px; }

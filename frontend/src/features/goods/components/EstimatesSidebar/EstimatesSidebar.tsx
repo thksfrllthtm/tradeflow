@@ -3,6 +3,7 @@ import { Link } from '@/shared/router/Link'
 import { GoodsEstimateSummary } from '@/shared/types/goods'
 import { estimateSubtitle } from '@/shared/lib/estimateTitle'
 import { formatRuDate } from '@/shared/lib/dates'
+import { NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { useDismiss } from '@/shared/hooks/useDismiss'
 import { useFocusTrap } from '@/shared/hooks/useFocusTrap'
@@ -42,7 +43,7 @@ export function EstimatesSidebar({ title, estimates, selectedId, docked, loading
   const list = <>
     <div className="es-head">
       <h2>{title}{estimates.length > 0 && <span className="count">{estimates.length}</span>}</h2>
-      {!docked && <button type="button" className="icon-button ghost" onClick={() => setOpen(false)} title="Закрыть список (Esc)" aria-label="Закрыть список смет"><CloseIcon /></button>}
+      {!docked && <button type="button" className="icon-button ghost" onClick={() => setOpen(false)} data-tooltip="Закрыть список (Esc)" aria-label="Закрыть список смет"><CloseIcon /></button>}
     </div>
     <div className="es-tools">
       <button type="button" className="secondary es-create" onClick={() => { setOpen(false); onCreate() }}>
@@ -51,9 +52,9 @@ export function EstimatesSidebar({ title, estimates, selectedId, docked, loading
       </button>
       {estimates.length > 5 && <SearchField value={query} onChange={setQuery} placeholder="Название, клиент, дата" label="Поиск сметы" autoFocus={!docked} />}
     </div>
-    {loading ? <p className="dir-empty es-note">Загрузка…</p>
+    {loading ? <p className="dir-empty es-note">Загружаем…</p>
       : estimates.length === 0 ? <p className="dir-empty es-note">Смет пока нет. Создайте первую.</p>
-      : visible.length === 0 ? <p className="dir-empty es-note">Ничего не найдено.</p>
+      : visible.length === 0 ? <p className="dir-empty es-note">{NOTHING_FOUND}</p>
       : <nav className="es-list" aria-label="Список смет">
         {visible.map((estimate) => {
           const name = nameOf(estimate)
@@ -71,7 +72,7 @@ export function EstimatesSidebar({ title, estimates, selectedId, docked, loading
                 {!name.includes(date) && <span><time dateTime={estimate.assessmentDate.slice(0, 10)}>{date}</time></span>}
               </span>
             </Link>
-            <button type="button" className="icon-button ghost sm danger es-remove" onClick={() => onRemove(estimate)} title="Удалить смету" aria-label={`Удалить смету ${name}`}><TrashIcon size={14} /></button>
+            <button type="button" className="icon-button ghost sm danger es-remove" onClick={() => onRemove(estimate)} data-tooltip="Удалить смету" aria-label={`Удалить смету ${name}`}><TrashIcon size={14} /></button>
           </div>
         })}
       </nav>}
@@ -85,7 +86,7 @@ export function EstimatesSidebar({ title, estimates, selectedId, docked, loading
       <span>Сметы</span>
       {estimates.length > 0 && <b>{estimates.length}</b>}
     </button>
-    <button type="button" className="icon-button" onClick={onCreate} title="Новая смета" aria-label="Новая смета"><PlusIcon /></button>
+    <button type="button" className="icon-button" onClick={onCreate} data-tooltip="Новая смета" aria-label="Новая смета"><PlusIcon /></button>
     {open && <div className="es-panel" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}>{list}</div>}
   </aside>
 }

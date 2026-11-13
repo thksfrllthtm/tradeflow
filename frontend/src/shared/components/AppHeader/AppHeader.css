@@ -39,7 +39,7 @@
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
-  transition: background .12s, color .12s;
+  transition: background var(--tf-transition), color var(--tf-transition);
 }
 .app-header-nav > a:hover, .app-header .app-menu-button:hover:not(:disabled), .app-header .app-menu-button.open { background: var(--tf-chip); color: var(--tf-text); }
 .app-header-nav > a.active, .app-header .app-menu-button.active { background: var(--tf-green-soft); color: var(--tf-text); font-weight: 600; }
@@ -76,20 +76,20 @@
 /* Панель «Справочник»: категории раскрываются по нажатию; в редакторе — название и текст каждой категории. */
 .hints-list { display: grid; gap: 8px; padding-top: 12px; }
 .hints-item { border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); }
-.hints-item > summary { display: flex; align-items: center; gap: 8px; padding: 10px 12px; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; list-style: none; cursor: pointer; }
+.hints-item > summary { display: flex; align-items: center; gap: 8px; padding: 8px 12px; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; list-style: none; cursor: pointer; }
 .hints-item > summary::-webkit-details-marker { display: none; }
-.hints-item > summary::before { content: ""; flex: none; width: 6px; height: 6px; border-right: 1.5px solid var(--tf-muted); border-bottom: 1.5px solid var(--tf-muted); transform: rotate(-45deg); transition: transform .15s; }
+.hints-item > summary::before { content: ""; flex: none; width: 6px; height: 6px; border-right: 1.5px solid var(--tf-muted); border-bottom: 1.5px solid var(--tf-muted); transform: rotate(-45deg); transition: transform var(--tf-transition); }
 .hints-item[open] > summary::before { transform: rotate(45deg); }
 .hints-item > summary:hover { background: var(--tf-chip); }
 .hints-item[open] > summary { border-bottom: 1px solid var(--tf-border-inner); }
-.hints-text { padding: 10px 12px 12px; color: var(--tf-text); font-size: var(--fs-base); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.hints-text { padding: 12px; color: var(--tf-text); font-size: var(--fs-base); line-height: var(--lh-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .hints-text a { color: var(--tf-green); }
 .hints-empty { margin: 12px 0 0; color: var(--tf-muted); font-size: var(--fs-md); }
 .hints-editor { display: grid; gap: 12px; padding-top: 12px; }
 .hints-edit-item { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-bg); }
 .hints-edit-head { display: flex; align-items: center; gap: 12px; }
 .hints-edit-head input { flex: 1 1 auto; margin: 0; font-weight: 600; }
-.hints-edit-item textarea { margin: 0; resize: vertical; font-size: var(--fs-base); line-height: 1.55; }
+.hints-edit-item textarea { margin: 0; resize: vertical; font-size: var(--fs-base); line-height: var(--lh-text); }
 .drawer .hints-remove { flex: none; color: var(--tf-error); }
 .drawer .hints-add { justify-self: start; }
 

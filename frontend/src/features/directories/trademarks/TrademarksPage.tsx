@@ -13,6 +13,8 @@ import '../components/DirectoryTransfer.css'
 import '../riskIndicators/RiskIndicatorsPanel.css'
 import './TrademarksPage.css'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
+import { EmptyRow } from '@/shared/components/EmptyState/EmptyState'
+import { TableMore } from '@/shared/components/TableMore/TableMore'
 
 // «ТРОИС» — таможенный реестр объектов интеллектуальной собственности КГД. Список и поиск видят все;
 // файл реестра администратор загружает на странице «Обновление данных». Логотипы без текста подписывает ИИ в фоне
@@ -65,7 +67,7 @@ export function TrademarksPage({ user, onLogout }: { user: User; onLogout: () =>
         <div className="dir-table-wrap">
           <table className="sheet dir-table tm-table">
             <thead><tr><th>Знак</th><th>Номер</th><th>Товары</th><th>Правообладатель</th><th>Защита до</th></tr></thead>
-            <tbody>{items.map((item) => <tr key={item.regNo}>
+            <tbody>{items.length === 0 && (search || unnamed) && <EmptyRow colSpan={5} />}{items.map((item) => <tr key={item.regNo}>
               <td className="tm-mark">
                 {item.hasLogo && <img src={trademarkLogoUrl(item.regNo)} alt={item.name || item.logoName || 'Логотип'} loading="lazy" />}
                 {item.name ? <b>{item.name}</b> : item.hasLogo && (admin
@@ -81,7 +83,7 @@ export function TrademarksPage({ user, onLogout }: { user: User; onLogout: () =>
               <td>{item.protectedUntil ? <time dateTime={item.protectedUntil.slice(0, 10)}>{formatRuDate(item.protectedUntil)}</time> : '—'}</td>
             </tr>)}</tbody>
           </table>
-          {items.length < total && <button type="button" className="button-link tm-more" onClick={() => setPage(page + 1)}>Показать ещё</button>}
+          {items.length < total && <TableMore shown={items.length} total={total} onMore={() => setPage(page + 1)} />}
         </div>
       </>}
     </section>

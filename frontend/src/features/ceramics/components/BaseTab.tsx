@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { PlusIcon } from '@/shared/components/icons'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
 import { errorMessage } from '@/shared/lib/errorMessage'
-import { Button } from '@/shared/components/Button/Button'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
@@ -14,6 +13,8 @@ import { ProductForm } from './ProductForm'
 import { BaseImport } from './BaseImport'
 import { TypeCombo } from './TypeCombo'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
+import { EmptyRow, NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
+import { Button } from '@/shared/components/Button/Button'
 
 const PAGE = 100
 
@@ -93,7 +94,7 @@ export function BaseTab({ user, types, onBaseChanged }: Props) {
     {panel === 'import' && <BaseImport onCancel={() => setPanel('')} onImported={(message) => changed(message)} />}
 
     {error && <Alert onClose={() => setError('')}>{error}</Alert>}
-    <section className="cer-sheet-card" aria-label="База марок">
+    <section className="card cer-sheet-card" aria-label="База марок">
       <div className="cer-filterbar">
         <SearchField className="cer-search" value={query} onChange={setQuery} placeholder="Марка или наименование" label="Поиск по базе" />
         <div className="cer-type-filter">
@@ -111,7 +112,7 @@ export function BaseTab({ user, types, onBaseChanged }: Props) {
             <th className="c-name">Наименование</th><th className="c-type">Тип</th><th className="c-size">Размер</th><th className="c-mark">Марка</th><th className="c-price">Цена</th><th className="c-actions" aria-label="Действия" />
           </tr></thead>
           <tbody>
-            {items.length === 0 && <tr><td colSpan={6} className="dir-empty">{loading ? 'Загрузка…' : query || type ? 'Ничего не найдено.' : 'База пуста. Добавьте марки вручную или загрузите прайс из Excel (наименование, марка, цена).'}</td></tr>}
+            {items.length === 0 && <EmptyRow colSpan={6}>{loading ? 'Загружаем…' : query || type ? NOTHING_FOUND : 'База пуста. Добавьте марки вручную или загрузите прайс из Excel (наименование, марка, цена).'}</EmptyRow>}
             {items.map((product) => {
               const size = formatSize(product.sizeValue && product.sizeUnit ? { value: product.sizeValue, unit: product.sizeUnit } : null)
               return <tr key={product.id} onClick={() => setPanel({ edit: product })}>
@@ -128,8 +129,9 @@ export function BaseTab({ user, types, onBaseChanged }: Props) {
           </tbody>
         </table>
       </div>
-      {items.length < total && <div className="cer-sheet-foot">
-        <Button variant="secondary" loading={loading} onClick={() => void loadMore()}>Показать ещё {Math.min(PAGE, total - items.length)}</Button>
+      {/* Счётчик «Показано X из Y» — в полосе фильтров (как было), внизу только «Показать ещё». */}
+      {items.length < total && <div className="table-more">
+        <Button variant="secondary" loading={loading} loadingText="Загружаем…" onClick={() => void loadMore()}>Показать ещё</Button>
       </div>}
     </section>
     <p className="dir-foot">В базе хранятся наименование, марка и цена. Тип и размер система берёт из наименования — по ним подбирается цена.</p>

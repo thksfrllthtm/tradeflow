@@ -28,7 +28,7 @@ export function LoginPage({ notice, onLogin, onRegister }: { notice: string; onL
   }
 
   return <main className="login-shell">
-    <section className="login-card">
+    <section className="card login-card">
       <p className="eyebrow">TRADEFLOW</p>
       <h1>Вход</h1>
       <p className="muted">Внутренний калькулятор для сотрудников</p>

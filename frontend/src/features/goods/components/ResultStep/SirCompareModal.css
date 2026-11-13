@@ -14,7 +14,7 @@
 
 .sc-wait { margin: 0; padding: 32px 0; color: var(--tf-muted); text-align: center; }
 
-.sc-body { display: flex; flex-direction: column; gap: 12px; min-height: 0; transition: opacity .15s; }
+.sc-body { display: flex; flex-direction: column; gap: 12px; min-height: 0; transition: opacity var(--tf-transition); }
 .sc-stale { opacity: .55; }
 
 /* Итоги: растаможка к оплате крупно, ниже — из чего она складывается. */
@@ -40,10 +40,10 @@
 .sc-note { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); }
 
 /* Строки: группы колонок «Цена за 1 кг» и «Таможенная стоимость», название и код — в две строки. */
-.sc-rows-wrap { flex: 1 1 auto; min-height: 160px; overflow: auto; border: 1px solid var(--xl-head-line); border-radius: 2px; }
+.sc-rows-wrap { flex: 1 1 auto; min-height: 160px; overflow: auto; border: 1px solid var(--xl-head-line); border-radius: var(--tf-radius-sm); }
 .sc-rows { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
 .sc-rows th, .sc-rows td { height: var(--row-sheet); padding: 0 10px; border-bottom: 1px solid var(--tf-border-inner); text-align: right; white-space: nowrap; }
-.sc-rows thead { position: sticky; top: 0; z-index: 1; }
+.sc-rows thead { position: sticky; top: 0; z-index: var(--z-raised); }
 /* Лист: шапка 36, строка 36, ячейка 0 10px. Строки — в две строки (название и код), поэтому у ячеек тела отступ 4px
    сверху и снизу, чтобы текст не прилипал к линиям сетки. Строка групп колонок над шапкой — низкая подпись. */
 .sc-rows tbody td { padding-block: 4px; }

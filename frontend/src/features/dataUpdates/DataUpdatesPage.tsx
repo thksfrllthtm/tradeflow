@@ -170,7 +170,7 @@ function DocumentsSourceCard() {
     setBusy(true); setError('')
     try { setSource((await documentsBaseApi.setSource(value)).source) } catch (reason) { setError(errorMessage(reason)) } finally { setBusy(false) }
   }
-  return <section className="du-docsource" aria-labelledby="du-docsource-title">
+  return <section className="card card-pad du-docsource" aria-labelledby="du-docsource-title">
     <div className="du-docsource-head">
       <b id="du-docsource-title">Источник «Документов для ввоза»</b>
       <span>Откуда берутся разрешительные документы и запреты по коду. Действует для всех сотрудников со следующего запуска.</span>
@@ -201,7 +201,7 @@ function AgentModelsCard() {
     { swapped: false, main: roles.first, shadow: roles.second },
     ...(roles.second ? [{ swapped: true, main: roles.second, shadow: roles.first }] : []),
   ] : []
-  return <section className="du-docsource" aria-labelledby="du-models-title">
+  return <section className="card card-pad du-docsource" aria-labelledby="du-models-title">
     <div className="du-docsource-head">
       <b id="du-models-title">Модели ИИ-агента</b>
       <span>Основная отвечает сотрудникам и думает на уровне основной роли, тень — на уровне тени. Действует со следующего хода.</span>
@@ -330,7 +330,7 @@ export function DataUpdatesPage({ user, onLogout }: { user: User; onLogout: () =
       <PageHead title="Обновление данных" subtitle="Когда обновлялись справочники, что изменилось в последний раз, где взять свежий файл и загрузка." />
       {fail(error)}
 
-      <ul className="du-list">
+      <ul className="card du-list">
         <Row title="Номенклатура ТН ВЭД ЕАЭС" updatedAt={nomenclature?.importedAt}source={links.nomenclature} sourceTitle="Excel номенклатуры на tws.by"
           meta={<>{updated(nomenclature?.importedAt, nomenclature?.importedByName, nomenclature && codes(nomenclature.codeCount))}{toggle('nomenclature')}</>}
           action={<UploadButton busy={nomBusy} label="Загрузить .xlsx" accept=".xlsx" title="Excel с tws.by: заменяет номенклатуру целиком, покажет изменённые коды" onChange={(event) => void uploadNomenclature(event)} />}>

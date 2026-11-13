@@ -4,18 +4,17 @@
 
 .directory-page.alog { width: 100%; }
 
-/* Сводка: семь карточек в ряд, на узком экране — в две колонки */
+/* Сводка: семь карточек (.card) в ряд, на узком экране — в две колонки */
 .alog-summary { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
-.alog-stat { display: grid; align-content: start; gap: 4px; min-width: 0; padding: 8px 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.alog-stat { display: grid; align-content: start; gap: 4px; min-width: 0; padding: 8px 12px; }
 .alog-stat small { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 500; }
-.alog-stat strong { overflow: hidden; color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; letter-spacing: 0; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
+.alog-stat strong { overflow: hidden; color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; letter-spacing: 0; line-height: var(--lh-tight); text-overflow: ellipsis; white-space: nowrap; }
 .alog-stat span { overflow: hidden; color: var(--tf-text-2); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 .alog-stat.shadow strong { display: flex; align-items: center; gap: 8px; font-size: var(--fs-base); }
-.alog-bar { display: block; height: 4px; margin: 4px 0 1px; overflow: hidden; border-radius: 2px; background: var(--tf-border-inner); }
-.alog-bar i { display: block; height: 100%; border-radius: 2px; background: var(--tf-green); }
+.alog-bar { margin-top: 4px; }
 
-/* Карточка списка: фильтры, таблица, подвал */
-.alog-card { display: flex; flex: 1 1 0; flex-direction: column; min-height: 320px; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+/* Карточка списка (.card): фильтры, таблица, подвал */
+.alog-card { display: flex; flex: 1 1 0; flex-direction: column; min-height: 320px; overflow: hidden; }
 .alog-card .dir-table-wrap { flex: 1 1 auto; min-height: 0; border: 0; border-radius: 0; }
 
 .alog-filterbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 12px; border-bottom: 1px solid var(--tf-border); }
@@ -28,16 +27,17 @@
 /* Фильтры строк: подпись и Segmented (.dir-seg, radiogroup). */
 .alog-tabs { display: flex; align-items: center; gap: 8px; }
 .alog-tabs > span { color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; }
-.alog-loading { margin-left: auto; color: var(--tf-muted); font-size: var(--fs-sm); }
+.alog-loading { margin-left: auto; font-size: var(--fs-sm); }
 
 /* Таблица — список .dir-table.tall (52px): две строки в ячейке — главное и подпись; коды моноширинным */
 .alog-table { min-width: 1180px; }
 .alog-table td small { display: block; margin-top: 2px; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 .alog-table .c-when { width: 132px; white-space: nowrap; }
 .alog-table .c-user { width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.alog-table .c-name { max-width: 0; }
-/* Наименование — одна строка с многоточием (целиком — в подсказке): с подписью режима строка остаётся в две строки текста. */
-.alog-table .c-name span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Наименование — до двух строк (целиком — в подсказке), под ним подпись режима; строка от 52px, растёт по тексту.
+   Колонка не уже 260px: не хватает места — таблица шире окна, прокрутка вбок. */
+.alog-table .c-name { min-width: 260px; }
+.alog-table .c-name span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .alog-table .c-model { width: 230px; }
 .alog-table .c-applied { width: 150px; }
 .alog-table .c-verify { width: 150px; }
@@ -50,9 +50,10 @@
 .alog-state.muted { color: var(--tf-muted); font-weight: 500; }
 .alog-none { color: var(--tf-faint); }
 /* Отметки сравнения — .status-dot + тон; здесь — по одной в строке, мельче. */
-span.alog-mark { display: flex; font-size: var(--fs-sm); line-height: 1.4; }
+span.alog-mark { display: flex; font-size: var(--fs-sm); line-height: var(--lh-sm); }
 
-.alog-more { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-top: 1px solid var(--tf-border-inner); color: var(--tf-text-2); font-size: var(--fs-sm); }
+/* Подвал со страницами — .table-more; «1–50 из 86» слева, «Новее / Старее» справа. */
+.alog-more { justify-content: space-between; }
 .alog-more div { display: flex; gap: 6px; }
 .alog-more button { display: inline-flex; align-items: center; gap: 6px; }
 
@@ -70,7 +71,7 @@ span.alog-mark { display: flex; font-size: var(--fs-sm); line-height: 1.4; }
 .alog-photos button:hover:not(:disabled) { border-color: var(--tf-green); background: none; }
 .alog-photos img { display: block; width: 76px; height: 76px; object-fit: cover; }
 .alog-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 16px; padding-top: 12px; }
-.alog-column { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 12px 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-bg); }
+.alog-column { display: grid; align-content: start; gap: 8px; min-width: 0; background: var(--tf-bg); }
 .alog-column > header { display: grid; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--tf-border-inner); }
 .alog-column > header h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--fs-base); font-weight: 600; }
 .alog-column > header h3 small { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 400; }
@@ -79,7 +80,7 @@ span.alog-mark { display: flex; font-size: var(--fs-sm); line-height: 1.4; }
 .alog-metrics > div { display: grid; align-content: start; gap: 2px; min-width: 0; padding: 2px 16px 2px 0; }
 .alog-metrics > div + div { padding-left: 16px; border-left: 1px solid var(--tf-border-inner); }
 .alog-metrics small { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: .03em; text-transform: uppercase; }
-.alog-metrics b { display: flex; align-items: center; gap: 6px; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; line-height: 1.3; white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
+.alog-metrics b { display: flex; align-items: center; gap: 6px; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; line-height: var(--lh-ui); white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .alog-metrics b code { font-size: var(--fs-base); }
 .alog-metrics span { color: var(--tf-muted); font-size: var(--fs-xs); }
 .alog-metrics .alog-state { font-size: var(--fs-md); }
@@ -95,7 +96,7 @@ span.alog-mark { display: flex; font-size: var(--fs-sm); line-height: 1.4; }
 .alog-msg.tool b { color: var(--tf-warn-text); }
 .alog-msg.system b { color: var(--tf-muted); }
 .alog-msg b small { color: var(--tf-muted); font-weight: 400; }
-.alog-msg pre { max-height: 320px; margin: 4px 0 0; overflow: auto; font-size: var(--fs-xs); line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
+.alog-msg pre { max-height: 320px; margin: 4px 0 0; overflow: auto; font-size: var(--fs-xs); line-height: var(--lh-text); white-space: pre-wrap; word-break: break-word; }
 .alog-msg details > summary { cursor: pointer; color: var(--tf-text-2); font-size: var(--fs-xs); }
 .alog-call small { color: var(--tf-muted); }
 

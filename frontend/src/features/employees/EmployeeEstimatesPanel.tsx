@@ -21,7 +21,7 @@ export function EmployeeEstimatesPanel({ employee, onClose }: { employee: Employ
   }, [employee.id])
 
   return <Drawer className="emp-estimates" title={`Сметы: ${who}`} onClose={onClose}
-    subtitle={items ? `${items.length} — откройте, чтобы посмотреть, изменить или пересчитать` : 'Загрузка…'}>
+    subtitle={items ? `${items.length} — откройте, чтобы посмотреть, изменить или пересчитать` : 'Загружаем…'}>
         {error && <p className="emp-estimates-error" role="alert">{error}</p>}
         {items?.length === 0 && !error && <p className="emp-estimates-empty">У сотрудника пока нет смет.</p>}
         {items && items.length > 0 && <ul className="emp-estimates-list">

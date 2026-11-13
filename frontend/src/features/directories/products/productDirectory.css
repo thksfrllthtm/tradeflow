@@ -4,7 +4,7 @@
 @media (max-width: 900px) { .directory-page.pd-page { padding: 16px 12px; } }
 .pd-page > * { flex-shrink: 0; }
 .pd-page > .pd-card { flex: 1 1 0; min-height: 320px; }
-.pd-card { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.pd-card { display: flex; flex-direction: column; overflow: hidden; }
 .pd-card .dir-table-wrap { flex: 1 1 auto; min-height: 0; border: 0; border-radius: 0; }
 
 /* Полоса карточки: поиск растягивается, фильтры и счётчик — справа. */
@@ -23,5 +23,5 @@
 .product-table .c-status { width: 130px; }
 .product-table .c-actions { width: 120px; }
 
-.pd-disclaimer { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 0 2px; color: var(--tf-muted); font-size: var(--fs-sm); line-height: 1.4; }
+.pd-disclaimer { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 0 2px; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
 .pd-disclaimer svg { flex: none; margin-top: 2px; }

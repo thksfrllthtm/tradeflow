@@ -1,6 +1,8 @@
 import { Fragment, ReactNode, useEffect, useRef, useState } from 'react'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { AlertIcon, CheckIcon, CloseIcon } from '@/shared/components/icons'
+import { IconButton } from '@/shared/components/Button/Button'
+import { NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
 import { DropZone } from '@/shared/components/DropZone/DropZone'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
@@ -114,7 +116,7 @@ export function ExportCheckPage({ user, onLogout }: { user: User; onLogout: () =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inputKey, restored])
 
-  const status = !restored ? 'Загрузка сохранённой сверки…' : checking ? 'Сверяем…' : reading > 0 ? `Читаем PDF: ${reading}…` : !invoice ? 'Загрузите инвойс Excel' : loaded.length === 0 ? 'Загрузите экспортную PDF' : ''
+  const status = !restored ? 'Загружаем…' : checking ? 'Сверяем…' : reading > 0 ? `Читаем PDF: ${reading}…` : !invoice ? 'Загрузите инвойс Excel' : loaded.length === 0 ? 'Загрузите экспортную PDF' : ''
 
   return <main className="app-shell directory-shell ec-shell">
     <AppHeader user={user} section="exportCheck" onLogout={onLogout} />
@@ -140,7 +142,7 @@ export function ExportCheckPage({ user, onLogout }: { user: User; onLogout: () =
               <b>{file.name}</b>
               {declaration && <span>{declaration.items.length} {plural(declaration.items.length, 'товар', 'товара', 'товаров')}</span>}
               {readError && <span>{readError}</span>}
-              <button type="button" className="icon-button ghost sm" onClick={() => remove(file.name)} aria-label={`Убрать ${file.name}`} title="Убрать файл"><CloseIcon size={14} /></button>
+              <IconButton size="sm" tone="ghost" onClick={() => remove(file.name)} label={`Убрать ${file.name}`} title="Убрать файл"><CloseIcon size={14} /></IconButton>
             </li>)}
           </ul>}
         </div>
@@ -174,7 +176,7 @@ function ReportView({ report, files, unread, checking, tab, onTab }: { report: R
   // Вердикт и все проверки документа — одной карточкой: итоги и реквизиты ячейками в ряд,
   // чтобы основное место на экране осталось строкам.
   return <div className={checking ? 'ec-report ec-stale' : 'ec-report'}>
-    <section className={`ec-summary ${verdict}`} aria-label="Итоги и реквизиты">
+    <section className={`card ec-summary ${verdict}`} aria-label="Итоги и реквизиты">
       <div className={`ec-verdict ${verdict}`} role="status">
         <span className="ec-verdict-icon" aria-hidden="true">{verdict === 'ok' ? <CheckIcon /> : verdict === 'warn' ? <AlertIcon /> : <CloseIcon />}</span>
         <div>
@@ -202,8 +204,8 @@ function ReportView({ report, files, unread, checking, tab, onTab }: { report: R
           countTone: tab === value && (value === 'error' || value === 'warn') ? value : undefined }))} />
     </div>
     {rows.length === 0
-      ? <p className="dir-empty ec-empty">Нет строк в этом списке.</p>
-      : <div className="ec-table-wrap"><table className="ec-table ec-rows">
+      ? <p className="dir-empty ec-empty">{NOTHING_FOUND}</p>
+      : <div className="card ec-table-wrap"><table className="ec-table ec-rows">
         {/* По каждому показателю две колонки рядом — из инвойса и из экспортной; совпавшее значение
             экспортной — серым, расхождение — обе ячейки красным. Код ТН ВЭД только для справки. */}
         <colgroup>

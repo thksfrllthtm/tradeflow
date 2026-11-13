@@ -13,6 +13,7 @@ import { AIStatus, CeramicsType, Resolution, ResolutionStatus } from '../types'
 import { buildGroups, chunk, Draft, draftFromResolution, findHeaderRow, guessMapping, MatchGroup, MatchMapping, PHOTO_FROM_IMAGES, resultCsv } from '../lib/matchGroups'
 import { AI_PHOTO_SIDE, resizePhoto } from '../lib/photos'
 import { ResultsTable, statusTone } from './ResultsTable'
+import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
 import { SourceSettings } from '@/features/goods/components/ImportStep/ImportStep'
 import { ExcelPreview } from '@/features/goods/components/ImportStep/ExcelPreview'
 
@@ -186,7 +187,7 @@ export function MatchTab({ types, ai }: Props) {
         steps={['Колонки марки, китайского наименования и фото найдутся по заголовкам', 'Марки сверятся с базой керамики', 'Неизвестные марки определит ИИ, вы проверите']} />
       // Как этап 1 сметы: панель «откуда читаем» и лист «как в Excel»; колонку назначают щелчком по её заголовку.
       : <div className="rv-step cer-import">
-        <div className="rv-toolbar im-toolbar">
+        <div className="card rv-toolbar im-toolbar">
           <SourceSettings loading={loading || running} fileName={file?.name ?? ''} fileInput={fileInput} sheets={parsed.sheets} sheet={sheet} headerRow={headerRow}
             selectedFileAvailable={!!file} setSheet={setSheet} setHeaderRow={setHeaderRow} reparse={() => { if (file) void parse(file, sheet, headerRow) }} />
           <div className="rv-title-actions">
@@ -204,10 +205,10 @@ export function MatchTab({ types, ai }: Props) {
           </div>
         </div>
         {running && <div className="cer-progress" role="status">
-          <span className="cer-progress-bar"><span style={{ transform: `scaleX(${groups.length ? processed / groups.length : 0})` }} /></span>
+          <ProgressBar className="cer-progress-bar" value={processed} max={groups.length} label="Подбор" />
           <span>{processed} из {groups.length}</span>
         </div>}
-        {setupOpen && <section className="rv-card" aria-label="Строки файла">
+        {setupOpen && <section className="card rv-card" aria-label="Строки файла">
           <ExcelPreview headers={parsed.headers} rows={parsed.rows} fields={columnFields}
             fieldForHeader={(header) => columnFields.find((field) => mapping[field.value] === header)?.value ?? ''}
             onFieldChange={(header, field) => {
@@ -221,7 +222,7 @@ export function MatchTab({ types, ai }: Props) {
       </div>}
 
     {groups.length > 0 && <>
-      <section className="cer-sheet-card" aria-label="Результат подбора">
+      <section className="card cer-sheet-card" aria-label="Результат подбора">
       <div className="cer-filterbar">
         <Segmented className="cer-filters" role="radiogroup" label="Статус" value={filter} onChange={setFilter}
           options={filters.filter((item) => item.value === 'all' || counts[item.value]).map((item) => ({

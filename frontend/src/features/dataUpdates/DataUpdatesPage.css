@@ -1,8 +1,8 @@
 /* «Обновление данных»: наборы данных — одна карточка во всю ширину, строка на набор: точка-статус, название с источником
    и дата, справа кнопка. Сообщения и таблица профилей СУР — под строкой. Ниже — редкая настройка источника «Документов». */
 .du-page { overflow-y: auto; }
-.du-list { flex: 0 0 auto; margin: 0; padding: 0; list-style: none; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
-.du-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; padding: 14px 16px; border-bottom: 1px solid var(--tf-border-inner); }
+.du-list { flex: 0 0 auto; margin: 0; padding: 0; list-style: none; }
+.du-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; padding: 12px 16px; border-bottom: 1px solid var(--tf-border-inner); }
 .du-row:last-child { border-bottom: 0; }
 /* Точка-статус — .status-dot без текста (серая — нет данных, ok — загружено, warn — больше 30 дней назад).
    Дублирует текст («Ещё не загружено», дату, метку), не заменяет его, поэтому aria-hidden. */
@@ -37,7 +37,7 @@
 .nom-change:last-child { border-bottom: 0; }
 .nom-change code { font-variant-numeric: tabular-nums; font-family: var(--tf-mono); font-weight: 400; letter-spacing: 0; white-space: nowrap; }
 .nom-change-kind { justify-self: start; }
-.nom-change-text { color: var(--tf-text); line-height: 1.4; }
+.nom-change-text { color: var(--tf-text); line-height: var(--lh-sm); }
 .nom-change-text s { color: var(--tf-muted); }
 .nom-change-text small { display: block; color: var(--tf-text-2); }
 .nom-change-more { padding: 6px 12px; color: var(--tf-muted); }
@@ -45,18 +45,18 @@
 
 
 /* Источник «Документов для ввоза»: три варианта карточками, выбранный — зелёная рамка. */
-.du-docsource { flex: 0 0 auto; display: grid; gap: 12px; margin: 0; padding: 14px 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.du-docsource { flex: 0 0 auto; display: grid; gap: 12px; margin: 0; }
 .du-docsource-head { display: flex; flex-direction: column; gap: 2px; }
 .du-docsource-head b { color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; }
 .du-docsource-head span { color: var(--tf-muted); font-size: var(--fs-sm); }
 .du-docsource-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.du-docsource-option { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px 10px 38px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; cursor: pointer; transition: border-color .15s, background-color .15s; }
+.du-docsource-option { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 12px 12px 12px 36px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; cursor: pointer; transition: border-color var(--tf-transition), background-color var(--tf-transition); }
 .du-docsource-option:hover { border-color: var(--tf-border-strong); }
 .du-docsource-option.active { border-color: var(--tf-green-border); background: var(--tf-green-soft); }
 .du-docsource-option:has(input:disabled) { cursor: progress; }
 /* Радио и чекбокс — общие (base.css, 16px; фокус — у самого поля). */
-.du-docsource-option input { position: absolute; top: 13px; left: 12px; }
+.du-docsource-option input { position: absolute; top: 15px; left: 12px; }
 .du-docsource-title { display: flex; align-items: center; gap: 8px; color: var(--tf-text); font-weight: 600; }
-.du-docsource-text { color: var(--tf-text-2); font-size: var(--fs-sm); line-height: 1.4; }
+.du-docsource-text { color: var(--tf-text-2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
 .du-docsource-staff { margin-top: auto; color: var(--tf-muted); font-size: var(--fs-xs); }
 @media (max-width: 900px) { .du-docsource-options { grid-template-columns: minmax(0, 1fr); } }

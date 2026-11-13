@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useState } from 'react'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
 import { ExternalIcon, InfoIcon } from '@/shared/components/icons'
-import { Button } from '@/shared/components/Button/Button'
+import { EmptyRow, NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
+import { TableMore } from '@/shared/components/TableMore/TableMore'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue'
@@ -82,7 +83,7 @@ export function NomenclaturePage({ user, onLogout }: { user: User; onLogout: () 
       {error && <Alert onClose={() => setError('')}>{error}</Alert>}
 
       {/* Как «База решений» и этапы сметы: карточка до низа окна, в ней поиск, таблица и «Показать ещё». */}
-      <section className="nom-card" aria-label="Коды ТН ВЭД">
+      <section className="card nom-card" aria-label="Коды ТН ВЭД">
       <div className="nom-filterbar">
         <SearchField value={query} onChange={setQuery} placeholder="Начало кода (4015 19) или слова из наименования (перчатки резиновые)" label="Поиск по номенклатуре" autoFocus />
         {!loading && source && <span className="nom-found">{search ? `Найдено: ${formatDisplayNumber(total)}` : `Всего: ${formatDisplayNumber(total)}`}</span>}
@@ -92,9 +93,9 @@ export function NomenclaturePage({ user, onLogout }: { user: User; onLogout: () 
         <table className="sheet sheet-rownum dir-table nom-table">
           <thead><tr><th className="c-code">Код ТН ВЭД</th><th>Наименование</th><th className="nom-rate">Пошлина ЕТТ</th><th className="nom-kz" title="Ставка ниже ЕТТ по обязательствам Казахстана в ВТО">Ставка РК</th><th className="nom-vat">НДС</th><th className="nom-ad" title="Антидемпинговая пошлина ЕАЭС сверх ЕТТ, % для прочих производителей">Антидемпинг</th><th className="nom-sir" title="Стоимостной индикатор риска КГД для Китая (CN), USD за 1 кг; из нескольких профилей — больший">СУР, USD/кг</th><th className="nom-link" aria-label="Подробнее" /></tr></thead>
           <tbody>
-            {items.length === 0 ? <tr><td colSpan={8} className="dir-empty">{loading ? 'Загрузка…'
+            {items.length === 0 ? <EmptyRow colSpan={8}>{loading ? 'Загружаем…'
               : !source ? 'Номенклатура ещё не загружена: администратор загружает её на странице «Обновление данных».'
-              : empty ? 'Ничего не найдено. Проверьте код или попробуйте другие слова.' : ''}</td></tr>
+              : empty ? NOTHING_FOUND : ''}</EmptyRow>
               : items.map((item, index) => {
                 const parts = nameParts(item.name)
                 // Список отсортирован по коду: перед первым кодом товарной позиции — строка-заголовок.
@@ -115,15 +116,12 @@ export function NomenclaturePage({ user, onLogout }: { user: User; onLogout: () 
                   <td className="nom-sir" title={item.sir ? [item.sir.file && `Файл: ${item.sir.file}`, `Профиль ${item.sir.profile}`].filter(Boolean).join(' · ') : undefined}>
                     {item.sir ? <>{formatDisplayNumber(item.sir.priceUsd)}{item.sir.file && <small> · {item.sir.file.replace(/\.xlsx?$/i, '')}</small>}</> : <span className="dir-none">—</span>}
                   </td>
-                  <td className="nom-link">{item.detailsUrl && <a href={item.detailsUrl} target="_blank" rel="noreferrer" title={`Код ${item.code} на ${source?.source ?? 'сайте источника'}: примечания, документы, меры`} aria-label={`Подробнее о коде ${item.code}`}><ExternalIcon size={14} /></a>}</td>
+                  <td className="nom-link">{item.detailsUrl && <a href={item.detailsUrl} target="_blank" rel="noreferrer" data-tooltip={`Код ${item.code} на ${source?.source ?? 'сайте источника'}: примечания, документы, меры`} aria-label={`Подробнее о коде ${item.code}`}><ExternalIcon size={14} /></a>}</td>
                 </tr></Fragment>
               })}
           </tbody>
         </table>
-        {items.length < total && <div className="nom-more">
-          <span>Показано {formatDisplayNumber(items.length)} из {formatDisplayNumber(total)}</span>
-          <Button variant="secondary" onClick={() => void loadMore()} loading={loadingMore} loadingText="Загружаем…">Показать ещё {Math.min(pageSize, total - items.length)}</Button>
-        </div>}
+        {items.length < total && <TableMore shown={items.length} total={total} onMore={() => void loadMore()} loading={loadingMore} />}
       </div>
       </section>
       <p className="nom-disclaimer">

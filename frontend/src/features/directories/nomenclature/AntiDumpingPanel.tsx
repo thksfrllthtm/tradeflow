@@ -27,7 +27,7 @@ export function AntiDumpingPanel({ onPickCode, onLoaded }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  return <section className="dump-panel" aria-label="Антидемпинговые меры ЕАЭС">
+  return <section className="card card-pad dump-panel" aria-label="Антидемпинговые меры ЕАЭС">
     <header className="dump-head">
       <div>
         <h2>Антидемпинговые меры ЕАЭС <span className="badge error">{measures.length}</span></h2>
@@ -38,7 +38,7 @@ export function AntiDumpingPanel({ onPickCode, onLoaded }: Props) {
       </div>
     </header>
     {error && <Alert>{error}</Alert>}
-    {loading ? <p className="dump-empty">Загрузка…</p> : measures.length === 0 ? <p className="dump-empty">Мер нет.</p> : <div className="dump-table-wrap"><table className="sheet dump-table">
+    {loading ? <p className="loading-text dump-empty">Загружаем…</p> : measures.length === 0 ? <p className="dump-empty">Мер нет.</p> : <div className="dump-table-wrap"><table className="sheet dump-table">
       <thead><tr><th>Мера</th><th>Товар</th><th>Страна → ставка для прочих производителей</th><th>Коды ТН ВЭД</th><th>Действует</th><th aria-label="Решение" /></tr></thead>
       <tbody>{measures.map((measure) => {
         const expanded = open === measure.number

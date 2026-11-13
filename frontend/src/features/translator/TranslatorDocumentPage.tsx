@@ -1,18 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
-import { Button } from '@/shared/components/Button/Button'
+import { BackLink } from '@/shared/components/BackLink/BackLink'
+import { Button, IconButton } from '@/shared/components/Button/Button'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
+import { NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
-import { AlertIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronLeftIcon, CloseIcon } from '@/shared/components/icons'
+import { AlertIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, CloseIcon } from '@/shared/components/icons'
 import { formatRuDate } from '@/shared/lib/dates'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { downloadFile } from '@/shared/api/download'
-import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { isAdmin, User } from '@/shared/types/user'
 import { HistoryDrawer } from './HistoryDrawer'
@@ -259,7 +260,7 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
     <AppHeader user={user} section="translator" onLogout={onLogout} />
     <section className="directory-page tr-page">
       <PageHead
-        back={<Link className="secondary sm tr-back" href={paths.translator()}><ChevronLeftIcon size={14} />Все документы</Link>}
+        back={<BackLink href={paths.translator()}>Все документы</BackLink>}
         title={<>{doc?.name ?? 'Документ'}{doc && <span className={`badge tr-status ${documentStatusTone[doc.status]}`}>{documentStatusLabels[doc.status]}</span>}</>}
         subtitle={doc && <>{languageLabel(doc.sourceLang)} → {languageLabel(doc.targetLang)} · загрузил {doc.createdByName || '—'} <time dateTime={doc.createdAt}>{formatRuDate(doc.createdAt.slice(0, 10))}</time> · сегментов: {doc.segmentCount}</>}
         actions={doc && <>
@@ -276,7 +277,7 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
           счётчики статусов, поиск и фильтр. На узком экране переносится. */}
       {doc && segments.length > 0 && <div className="tr-toolbar">
         <div className="tr-doc-progress" role="status">
-          <span className="tr-progress" aria-hidden="true">
+          <span className="progress tr-progress" aria-hidden="true">
             <span className="tr-progress-done" style={{ width: `${(done / segments.length) * 100}%` }} />
             <span className="tr-progress-confirmed" style={{ width: `${(counts.confirmed / segments.length) * 100}%` }} />
           </span>
@@ -291,9 +292,9 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
           options={filters.map((item) => ({ value: item.value, label: item.label, count: filterCounts[item.value] }))} />
       </div>}
 
-      {doc && <div className="tr-segments">
+      {doc && <div className="card tr-segments">
         <div className="tr-seg tr-seg-head"><span>№</span><span>Оригинал · {languageLabel(doc.sourceLang)}</span><span>Перевод · {languageLabel(doc.targetLang)}</span></div>
-        {visible.length === 0 && <p className="dir-empty">{needle ? 'Ничего не найдено' : filter === 'problems' ? 'Проблемных сегментов нет' : 'Все сегменты подтверждены'}</p>}
+        {visible.length === 0 && <p className="dir-empty">{needle ? NOTHING_FOUND : filter === 'problems' ? 'Проблемных сегментов нет' : 'Все сегменты подтверждены'}</p>}
         {visible.map((segment, index) => {
           const active = segment.id === activeId
           const target = segment.targetText || segment.mtText
@@ -321,9 +322,9 @@ export function TranslatorDocumentPage({ user, documentId, onLogout }: { user: U
                   <Button variant="secondary" onClick={() => void retranslate(segment)} loading={retranslating === segment.id} loadingText="Переводим…">Перевести заново</Button>
                   <button type="button" className="secondary" onClick={() => setHistoryFor(segment)}>История</button>
                   <div className="tr-seg-nav">
-                    <button type="button" className="icon-button" onClick={() => move(-1)} disabled={index === 0} title="Предыдущий абзац (Alt+↑)" aria-label="Предыдущий абзац"><ArrowUpIcon /></button>
-                    <button type="button" className="icon-button" onClick={() => move(1)} disabled={index === visible.length - 1} title="Следующий абзац (Alt+↓)" aria-label="Следующий абзац"><ArrowDownIcon /></button>
-                    <button type="button" className="icon-button" onClick={close} title="Закрыть редактор (Esc)" aria-label="Закрыть редактор"><CloseIcon /></button>
+                    <IconButton onClick={() => move(-1)} disabled={index === 0} title="Предыдущий абзац (Alt+↑)" label="Предыдущий абзац"><ArrowUpIcon /></IconButton>
+                    <IconButton onClick={() => move(1)} disabled={index === visible.length - 1} title="Следующий абзац (Alt+↓)" label="Следующий абзац"><ArrowDownIcon /></IconButton>
+                    <IconButton onClick={close} title="Закрыть редактор (Esc)" label="Закрыть редактор"><CloseIcon /></IconButton>
                   </div>
                 </div>
               </div>

@@ -50,9 +50,9 @@ export function cellView(key: SheetKey, row: SheetRowView, defaultPackageWeight:
   switch (key) {
     case 'photo': {
       const photos = photosOf(item)
-      const add = `<button type="button" class="xs-photo-add${photos.length ? '' : ' empty'}" data-act="upload" title="Добавить фото" aria-label="Добавить фото">${iconMarkup('Plus', 14)}</button>`
+      const add = `<button type="button" class="xs-photo-add${photos.length ? '' : ' empty'}" data-act="upload" title="" data-tooltip="Добавить фото" aria-label="Добавить фото">${iconMarkup('Plus', 14)}</button>`
       if (photos.length === 0) return { html: add, title: '' }
-      const html = `<button type="button" class="xs-thumb" data-act="photos" title="Фото строки: посмотреть, удалить, перенести"><img src="${escape(photos[0])}" alt="">${photos.length > 1 ? `<b>${photos.length}</b>` : ''}</button>${add}`
+      const html = `<button type="button" class="xs-thumb" data-act="photos" title="" data-tooltip="Фото строки: посмотреть, удалить, перенести" aria-label="Фото строки: посмотреть, удалить, перенести"><img src="${escape(photos[0])}" alt="">${photos.length > 1 ? `<b>${photos.length}</b>` : ''}</button>${add}`
       return { html, title: '', key: `${photos.length}:${photos[0].length}:${photos[0].slice(-24)}` }
     }
     case 'name': {
@@ -71,7 +71,7 @@ export function cellView(key: SheetKey, row: SheetRowView, defaultPackageWeight:
         const empty = agentView(row.agent, '')
         const agentTitle = row.agent ? empty.title : 'Подобрать код ИИ'
         const html = item.excluded ? '' : '<span class="xs-set"><button type="button" class="button-link xs-set-code" data-act="picker" title="Выбрать товар или код ТН ВЭД из справочника">Указать код</button>'
-          + `<button type="button" class="icon-button ghost sm xs-tool agent ${empty.tone}" data-act="agent" title="${escape(agentTitle)}" aria-label="${escape(agentTitle)}">${ICONS.agent}${empty.mark ? `<i>${escape(empty.mark)}</i>` : ''}</button></span>`
+          + `<button type="button" class="icon-button ghost sm xs-tool agent ${empty.tone}" data-act="agent" title="" data-tooltip="${escape(agentTitle)}" aria-label="${escape(agentTitle)}">${ICONS.agent}${empty.mark ? `<i>${escape(empty.mark)}</i>` : ''}</button></span>`
         return withProblem({ html, title: 'Выберите код в справочнике, подберите его с ИИ или введите (двойной щелчок или просто начните печатать)', className: 'xs-code-empty' })
       }
       const agent = agentView(row.agent, item.code)
@@ -79,10 +79,10 @@ export function cellView(key: SheetKey, row: SheetRowView, defaultPackageWeight:
       const decision = !canSaveRowDecision(item) ? ''
         : saved
           ? `<span class="xs-tool saved" title="${typeof row.decision === 'number' ? `Этот товар уже сохранён в базу решений из строки ${row.decision}` : 'Строка сохранена в базу решений (ждёт проверки администратором)'}">${ICONS.saved}</span>`
-          : `<button type="button" class="xs-tool" data-act="decision"${row.decision === 'saving' ? ' disabled' : ''} title="${row.decision === 'saving' ? 'Сохраняем в базу решений…' : 'В базу решений: код, наименование и фото строки (ждёт проверки администратором)'}" aria-label="${row.decision === 'saving' ? 'Сохраняем в базу решений' : 'Сохранить строку в базу решений'}">${ICONS.decision}</button>`
+          : `<button type="button" class="xs-tool" data-act="decision"${row.decision === 'saving' ? ' disabled' : ''} title="" data-tooltip="${row.decision === 'saving' ? 'Сохраняем в базу решений…' : 'В базу решений: код, наименование и фото строки (ждёт проверки администратором)'}" aria-label="${row.decision === 'saving' ? 'Сохраняем в базу решений' : 'Сохранить строку в базу решений'}">${ICONS.decision}</button>`
       const tools = `<span class="xs-tools">`
-        + `<button type="button" class="xs-tool" data-act="picker" title="Выбрать товар или код ТН ВЭД из справочника" aria-label="Выбрать из справочника">${ICONS.picker}</button>`
-        + `<button type="button" class="xs-tool agent ${agent.tone}" data-act="agent" title="${escape(agent.title)}" aria-label="${escape(agent.title)}">${ICONS.agent}${agent.mark ? `<i>${escape(agent.mark)}</i>` : ''}</button>`
+        + `<button type="button" class="xs-tool" data-act="picker" title="" data-tooltip="Выбрать товар или код ТН ВЭД из справочника" aria-label="Выбрать из справочника">${ICONS.picker}</button>`
+        + `<button type="button" class="xs-tool agent ${agent.tone}" data-act="agent" title="" data-tooltip="${escape(agent.title)}" aria-label="${escape(agent.title)}">${ICONS.agent}${agent.mark ? `<i>${escape(agent.mark)}</i>` : ''}</button>`
         + `${decision}</span>`
       const verified = hasNomenclatureRates(item)
       const ai = row.aiCode ? '<span class="tag" title="Код предложил подбор ИИ">ИИ</span>' : ''

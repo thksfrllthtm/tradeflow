@@ -98,7 +98,7 @@ export function DecisionDrawer({ id, admin, onClose, onChanged }: Props) {
         <span>{decisionSourceLabels[decision.source]}{decision.createdByName && ` · ${decision.createdByName}`} · <time dateTime={decision.createdAt}>{formatRuDate(decision.createdAt.slice(0, 10))}</time></span>
         {decision.verifiedByName && decision.verifiedAt && <span>проверил {decision.verifiedByName} · <time dateTime={decision.verifiedAt}>{formatRuDate(decision.verifiedAt.slice(0, 10))}</time></span>}
       </span>
-      : <span className="dc-head-meta">Загрузка…</span>}
+      : <span className="dc-head-meta">Загружаем…</span>}
   </>
   const footer = admin && decision ? <>
     <Button variant="danger" className="dc-delete" onClick={async () => { if (await confirm({ title: 'Удалить запись из базы решений?', action: 'Удалить', danger: true })) void run('remove', () => decisionsApi.remove(decision.id), true) }} disabled={busy} loading={pending === 'remove'}>Удалить</Button>
@@ -115,7 +115,7 @@ export function DecisionDrawer({ id, admin, onClose, onChanged }: Props) {
           {/* Сводка: фото, справа наименование, под ним код, цена и нетто — всё копируется.
               Наименование, код и цену администратор правит здесь же, сохраняется кнопкой внизу. */}
           <section className="drawer-section dc-product">
-            {decision.photos.length > 0 && <div className="dc-photos">{decision.photos.map((photo, index) => <button key={index} type="button" className="dc-photo" onClick={() => setPhotoIndex(index)} title="Открыть фото крупно"><img src={photo} alt={`Фото ${index + 1}`} /></button>)}</div>}
+            {decision.photos.length > 0 && <div className="dc-photos">{decision.photos.map((photo, index) => <button key={index} type="button" className="dc-photo" onClick={() => setPhotoIndex(index)} data-tooltip="Открыть фото крупно"><img src={photo} alt={`Фото ${index + 1}`} /></button>)}</div>}
             <div className="dc-summary">
               <div className="dc-summary-name">
                 {(admin ? invoiceName : title).trim() && <CopyButton text={admin ? invoiceName : title} label="наименование" />}

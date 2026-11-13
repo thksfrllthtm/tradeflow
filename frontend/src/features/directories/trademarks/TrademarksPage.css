@@ -7,7 +7,7 @@
 .tm-page > .dir-table-wrap { flex: 1 1 0; min-height: 360px; }
 .tm-table tbody tr { cursor: default; }
 .tm-table td { vertical-align: top; }
-.tm-more { margin: 8px 12px; }
+
 
 .tm-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); }
 .tm-filters .dir-search { flex: 1 1 240px; }

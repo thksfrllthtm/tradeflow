@@ -58,7 +58,7 @@ export function UserActionsPage({ user, onLogout }: { user: User; onLogout: () =
       <PageHead title="Журнал действий" count={data ? total : undefined}
         subtitle="Кто из сотрудников что изменил, когда входил и выходил. Записи хранятся полгода." />
       {error && <Alert onClose={() => setError('')}>{error}</Alert>}
-      <div className="alog-card">
+      <div className="card alog-card">
         <div className="alog-filterbar">
           <label className="alog-period">
             <span>Период</span>
@@ -73,7 +73,7 @@ export function UserActionsPage({ user, onLogout }: { user: User; onLogout: () =
               {employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name || employee.email}</option>)}
             </select>
           </label>
-          {loading && <span className="alog-loading" role="status">Загрузка…</span>}
+          {loading && <span className="loading-text alog-loading" role="status">Загружаем…</span>}
         </div>
         <div className={loading && data ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
           <table className="sheet dir-table tall alog-table">
@@ -83,7 +83,7 @@ export function UserActionsPage({ user, onLogout }: { user: User; onLogout: () =
             </tr></thead>
             <tbody>
               {!data || data.rows.length === 0
-                ? <tr><td colSpan={6} className="dir-empty">{loading ? 'Загрузка…' : 'Действий за период нет.'}</td></tr>
+                ? <tr><td colSpan={6} className="dir-empty">{loading ? 'Загружаем…' : 'Действий за период нет.'}</td></tr>
                 : data.rows.map((row) => <tr key={row.id}>
                   <td className="c-when">
                     <time dateTime={row.updatedAt}>{when(row.updatedAt)}</time>
@@ -100,7 +100,7 @@ export function UserActionsPage({ user, onLogout }: { user: User; onLogout: () =
             </tbody>
           </table>
         </div>
-        <div className="alog-more">
+        <div className="table-more alog-more">
           <span>{total > 0 ? rangeText(page, pageSize, total) : 'нет действий'}</span>
           {pages > 1 && <div>
             <button type="button" className="secondary" onClick={() => setPage(page - 1)} disabled={page <= 1 || loading}><ArrowLeftIcon size={14} />Новее</button>

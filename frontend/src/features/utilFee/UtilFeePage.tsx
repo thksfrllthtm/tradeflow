@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
+import { EmptyRow } from '@/shared/components/EmptyState/EmptyState'
 import { AlertIcon, ArrowRightIcon, ChevronRightIcon, CloseIcon, InfoIcon, PlusIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
@@ -135,7 +136,7 @@ export function UtilFeePage({ user, onLogout }: { user: User; onLogout: () => vo
               без обрезки. «Зависит от полного кода» — отдельной жёлтой плашкой, коды — кнопками. */}
           <section className="uf-answer" aria-label="Код в перечне">
             {result.matches.length > 0
-              ? <div className="uf-verdict yes">
+              ? <div className="card card-pad-lg uf-verdict yes">
                 <h2>Код <code>{formatCode(result.code)}</code> — утильсбор платится {[...new Set(result.matches.map((match) => match.kind))].map((kind) => verdictLabels[kind]).join(' и ')}</h2>
                 <ul className="uf-why">{result.matches.map((match) => <li key={`${match.section}-${match.item}`}>
                   <span className={`uf-pay ${match.kind}`}>{payLabels[match.kind]}</span>
@@ -149,16 +150,16 @@ export function UtilFeePage({ user, onLogout }: { user: User; onLogout: () => vo
                 <p className="uf-next">Сумма — справа: заполните {[...new Set(result.matches.map((match) => match.kind))].map((kind) => needLabels[kind]).join(' и ')}.</p>
               </div>
               : result.possible.length > 0
-                ? <div className="uf-verdict maybe">
+                ? <div className="card card-pad-lg uf-verdict maybe">
                   <h2>Код <code>{formatCode(result.code)}</code> — зависит от полного кода</h2>
                   <p>Утильсбор платится, только если полный код — один из кодов ниже. Выберите его или введите код полностью.</p>
                 </div>
-                : <div className="uf-verdict no">
+                : <div className="card card-pad-lg uf-verdict no">
                   <h2>Код <code>{formatCode(result.code)}</code> не входит в перечень</h2>
                   <p>Утильсбор за этот товар и его упаковку не платится.</p>
                 </div>}
 
-            {result.possible.length > 0 && <div className="uf-possible">
+            {result.possible.length > 0 && <div className="card card-pad-lg uf-possible">
               {result.matches.length > 0 && <h3>Может платиться ещё — зависит от полного кода</h3>}
               {[...new Set(result.possible.map((match) => match.section))].map((sectionNumber) => {
                 const items = result.possible.filter((match) => match.section === sectionNumber)
@@ -174,7 +175,7 @@ export function UtilFeePage({ user, onLogout }: { user: User; onLogout: () => vo
             </div>}
           </section>
 
-          {result.matches.length > 0 && <aside className="uf-calc" aria-label="Расчёт утильсбора">
+          {result.matches.length > 0 && <aside className="card uf-calc" aria-label="Расчёт утильсбора">
             <div className="uf-calc-total">
               <span>Итого утильсбор</span>
               <strong>{result.total ? money(result.total) : '—'}</strong>
@@ -267,7 +268,7 @@ function ListTable({ sections, query, fields, showList, onPick }: ListProps) {
     return next
   })
 
-  return <><section className={showList ? 'uf-sheet' : 'uf-sheet compact'} aria-label="Код и перечень продукции">
+  return <><section className={showList ? 'card uf-sheet' : 'card uf-sheet compact'} aria-label="Код и перечень продукции">
     <div className="uf-filterbar">
       {fields}
       {showList && <>
@@ -285,7 +286,7 @@ function ListTable({ sections, query, fields, showList, onPick }: ListProps) {
         <th className="c-item">Раздел / пункт</th><th className="c-code">Название раздела / код ТН ВЭД</th><th className="c-kind">Платится</th><th className="c-count">Позиций</th>
         <th className="c-k">k</th><th className="c-note">Примечание</th><th className="c-go" aria-label="Расчёт" />
       </tr></thead>
-      {shown.length === 0 && <tbody><tr><td colSpan={7} className="dir-empty uf-none">Ничего не найдено. Код не из перечня — утильсбор не платится.</td></tr></tbody>}
+      {shown.length === 0 && <tbody><EmptyRow colSpan={7}>Ничего не найдено. Код не из перечня — утильсбор не платится.</EmptyRow></tbody>}
       {shown.map((section) => {
         const ks = new Set(section.items.map((item) => item.k))
         const k = ks.size === 1 ? section.items[0].k : undefined

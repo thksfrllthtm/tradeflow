@@ -40,7 +40,7 @@ export function ItpCalculator({ result, saved, onSave, onClose }: { result: Good
   // Карточка под полосой итогов, открывается из меню «⋯»; Esc и ✕ закрывают.
   return (
     <section className="rs-itp" aria-label="Сверка по ИТП" onKeyDown={(event) => { if (event.key === 'Escape') onClose() }}>
-      <div className="rs-itp-pop">
+      <div className="rs-itp-pop card card-pad">
       <div className="rs-itp-head"><strong>Сверка по ИТП</strong><button type="button" className="icon-button ghost" onClick={onClose} aria-label="Закрыть сверку по ИТП"><CloseIcon /></button></div>
       <p className="rs-itp-note">ИТП × нетто × курс — только для сверки, на расчёт не влияет</p>
       <div className="rs-its-grid">

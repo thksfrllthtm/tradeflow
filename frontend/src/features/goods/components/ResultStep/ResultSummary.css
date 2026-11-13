@@ -1,8 +1,8 @@
-/* Полоса итогов — одна карточка. Уже порога — две строки: «К оплате», слагаемые и справа инструменты;
+/* Полоса итогов — одна карточка (.card, свой отступ 0 16px). Уже порога — две строки: «К оплате», слагаемые и справа инструменты;
    под ними «Таможенная стоимость» с кассой и подбором цен. Шире — всё одной строкой (@container ниже).
    Карточка — контейнер запросов по своей ширине: с панелью «Подбор кода» она уже окна. z-index — чтобы
    меню «⋯» и «Подбор цен» были над прилипающей шапкой таблицы (контейнер — свой слой). */
-.rs-summary { container: rs-sum / inline-size; position: relative; z-index: 5; padding: 0 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.rs-summary { container: rs-sum / inline-size; position: relative; z-index: calc(var(--z-raised) + 3); padding: 0 16px; }
 .rs-sum-in { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
 
 /* Итог — как слагаемые: подпись мелко сверху, значение под ней. */
@@ -10,11 +10,11 @@
 .rs-sum-label { color: var(--tf-muted); font-size: var(--fs-xs); white-space: nowrap; }
 .rs-sum-label .rs-sum-sub { font-size: var(--fs-xs); }
 .rs-sum-value { display: flex; align-items: baseline; gap: 8px; }
-.rs-sum-value strong { color: var(--tf-text); font-size: var(--fs-xl); font-weight: 600; letter-spacing: 0; line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); transition: opacity .15s; }
+.rs-sum-value strong { color: var(--tf-text); font-size: var(--fs-xl); font-weight: 600; letter-spacing: 0; line-height: var(--lh-tight); white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); transition: opacity var(--tf-transition); }
 .rs-sum-value strong button.copy-code { padding: 0; }
 .rs-summary.calculating .rs-sum-value strong { opacity: .45; }
 /* Итог не посчитан: «—» размером с остальные суммы, «расчёт не завершён» — мелко рядом. */
-.rs-sum-value strong.empty { font-size: var(--fs-base); line-height: 1.5; }
+.rs-sum-value strong.empty { font-size: var(--fs-base); line-height: var(--lh-text); }
 .rs-sum-sub { color: var(--tf-muted); font-size: var(--fs-sm); white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .rs-sum-sub em { font-style: normal; }
 /* Подсказка при наведении на «К оплате»: таможенная стоимость, доставка, курс. */
@@ -29,13 +29,13 @@
 .rs-sum-parts { display: flex; flex-wrap: wrap; margin: 0; }
 .rs-part { display: grid; align-content: start; padding: 6px 16px; border-left: 1px solid var(--tf-border-inner); }
 .rs-part dt { color: var(--tf-muted); font-size: var(--fs-xs); white-space: nowrap; }
-.rs-part dd { margin: 0; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; line-height: 1.5; white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
+.rs-part dd { margin: 0; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; line-height: var(--lh-text); white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 
 /* Справа — сохранение, «К проверке строк», экспорт и «⋯». */
 .rs-sum-tools { order: 2; display: flex; margin-left: auto; padding: 6px 0; }
 .rs-sum-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 /* «Таможенная стоимость [По инвойсу | По СУР]» и касса — второй строкой через тонкую линию; по СУР — бежевая. */
-.rs-sum-in > .sir-bar { order: 3; flex: 1 0 100%; margin: 0 -16px; padding: 6px 16px; border: 0; border-top: 1px solid var(--tf-border-inner); border-radius: 0 0 var(--tf-radius-card) var(--tf-radius-card); background: transparent; }
+.rs-sum-in > .sir-bar { order: 3; flex: 1 0 100%; margin: 0 -16px; padding: 6px 16px; border: 0; border-top: 1px solid var(--tf-border-inner); border-radius: 0; border-end-start-radius: var(--tf-radius-card); border-end-end-radius: var(--tf-radius-card); background: transparent; }
 .rs-sum-in > .sir-bar.on { border-top-color: var(--tf-warn-border); background: var(--tf-warn-bg); }
 .rs-summary .budget-meter { min-width: 0; }
 .rs-summary .budget-meter-top { gap: 8px; }
@@ -53,15 +53,15 @@
   .rs-sum-in.done:not(:has(.sir-bar.on)) .sir-label-short { display: inline; }
 }
 
-/* «Сверка по ИТП» — карточка под полосой итогов, открывается из меню «⋯». */
-.rs-itp-pop { display: grid; gap: 8px; padding: 12px 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+/* «Сверка по ИТП» — карточка (.card .card-pad) под полосой итогов, открывается из меню «⋯». */
+.rs-itp-pop { display: grid; gap: 8px; }
 .rs-itp-head { display: flex; align-items: center; justify-content: space-between; }
 .rs-itp-note { margin: 0; color: var(--tf-muted); font-size: var(--fs-sm); }
 .rs-its-grid { display: grid; grid-template-columns: 112px auto 112px auto 104px auto auto; justify-content: start; align-items: end; gap: 8px 8px; }
 /* Подписи и поля — общие (base.css): подпись --fs-sm/500, поле 36px с отступом 6px. */
 .rs-its-grid > label { white-space: nowrap; }
 /* Знаки × и = — по центру поля: та же высота, что у поля, прижаты к низу ряда. */
-.rs-its-grid > .rs-op { align-self: end; height: var(--h-md); color: var(--tf-muted); font-size: var(--fs-lg); line-height: var(--h-md); text-align: center; }
+.rs-its-grid > .rs-op { align-self: end; height: var(--h-md); color: var(--tf-muted); display: grid; place-items: center; font-size: var(--fs-lg); }
 .rs-itp input { text-align: right; }
 .rs-its-total { display: grid; margin-left: 4px; }
 .rs-its-total strong { color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }

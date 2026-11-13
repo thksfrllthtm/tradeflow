@@ -64,7 +64,7 @@ export function useCodeCheck({ initialOpen = false, onOpen }: { initialOpen?: bo
   const button = <div className="dir-transfer">
     <button type="button" className={open ? 'secondary active' : 'secondary'} onClick={() => { if (!open) onOpen?.(); setOpen(!open) }} aria-expanded={open} title="Вставить колонку кодов из Excel и проверить по номенклатуре ТН ВЭД ЕАЭС">Проверить коды</button>
   </div>
-  const panel = open && <section className="dir-transfer-panel code-check">
+  const panel = open && <section className="card card-pad dir-transfer-panel code-check">
     <div className="dir-transfer-row">
       <div>
         <strong>Проверка кодов по номенклатуре ТН ВЭД ЕАЭС</strong>

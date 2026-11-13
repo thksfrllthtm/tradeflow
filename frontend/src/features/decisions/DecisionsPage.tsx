@@ -11,6 +11,8 @@ import { isAdmin, User } from '@/shared/types/user'
 import { formatRuDate } from '@/shared/lib/dates'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
+import { EmptyRow, NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
+import { TableMore } from '@/shared/components/TableMore/TableMore'
 import { DecisionStats, decisionSourceLabels, decisionsApi } from './decisionsApi'
 import { DecisionDrawer } from './DecisionDrawer'
 import { DecisionImport } from './DecisionImport'
@@ -99,7 +101,7 @@ export function DecisionsPage({ user, onLogout }: { user: User; onLogout: () => 
         </>} />
       {notice && <Toast tone="ok" onClose={() => setNotice('')}>{notice}</Toast>}
       {error && <Alert>{error}</Alert>}
-      <section className="dc-card" aria-label="Решения">
+      <section className="card dc-card" aria-label="Решения">
         <div className="dc-filterbar">
           <SearchField className="dc-search" value={query} onChange={setQuery} placeholder="Наименование или код" label="Поиск по базе решений" />
           <Segmented className="dc-tabs" role="radiogroup" label="Статус" value={filter} onChange={setFilter}
@@ -112,12 +114,12 @@ export function DecisionsPage({ user, onLogout }: { user: User; onLogout: () => 
               <th className="dc-source-col">Источник</th><th className="dc-by-col">Добавил</th><th className="dc-date-col">Дата</th>
             </tr></thead>
             <tbody>
-              {items.length === 0 ? <tr><td colSpan={8} className="dir-empty">{loading ? 'Загрузка…' : search || filter ? 'Ничего не найдено' : 'База пока пустая. Записи появятся из подбора кода ИИ (кнопка «ИИ» в строке сметы)' + (admin ? ' или из импорта старого инвойса.' : '.')}</td></tr>
+              {items.length === 0 ? <EmptyRow colSpan={8}>{loading ? 'Загружаем…' : search || filter ? NOTHING_FOUND : 'База пока пустая. Записи появятся из подбора кода ИИ (кнопка «ИИ» в строке сметы)' + (admin ? ' или из импорта старого инвойса.' : '.')}</EmptyRow>
                 : items.map((item) => {
                   const name = item.finalName || item.invoiceName || item.supplierName
                   return <tr key={item.id} onClick={() => setOpenId(item.id)} tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter') setOpenId(item.id) }}>
                     <td className="dc-photo-col">{item.thumb
-                      ? <button type="button" className="dc-thumb" title="Открыть фото" aria-label="Открыть фото" onClick={(event) => { event.stopPropagation(); void openPhotos(item) }}><img src={item.thumb} alt="" /></button>
+                      ? <button type="button" className="dc-thumb" data-tooltip="Открыть фото" aria-label="Открыть фото" onClick={(event) => { event.stopPropagation(); void openPhotos(item) }}><img src={item.thumb} alt="" /></button>
                       : <span className="dc-nophoto" aria-hidden="true" />}</td>
                     <td className="dc-names" title={name}>{name ? <span className="dc-name"><CopyButton text={name} label="наименование" /><span className="dc-name-text">{name}</span></span> : <span className="dir-none">—</span>}</td>
                     <td className="dc-code-col"><CopyCode code={item.code} />{!item.nomenclature && <span className="dc-warn" title="Кода нет в номенклатуре ЕАЭС" role="img" aria-label="Кода нет в номенклатуре ЕАЭС"><AlertIcon size={14} /></span>}</td>
@@ -135,7 +137,7 @@ export function DecisionsPage({ user, onLogout }: { user: User; onLogout: () => 
             </tbody>
           </table>
         </div>
-        {items.length < total && <div className="dc-more">Показано <b>{items.length}</b> из {total}<button type="button" className="secondary" onClick={() => void loadMore()}>Показать ещё</button></div>}
+        {items.length < total && <TableMore shown={items.length} total={total} onMore={() => void loadMore()} />}
       </section>
       <p className="dc-disclaimer">
         <InfoIcon size={14} />

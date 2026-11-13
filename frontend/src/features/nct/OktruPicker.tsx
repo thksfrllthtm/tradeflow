@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { CheckIcon, ChevronRightIcon } from '@/shared/components/icons'
+import { NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
 import { Popover, usePopover } from '@/shared/components/Popover/Popover'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -74,7 +75,7 @@ function SearchPanel({ current, onChoose, onEscape }: { current: string; onChoos
     return () => { active = false; window.clearTimeout(timer) }
   }, [q, enough])
 
-  const status = error || (!enough ? 'Введите название (от 3 букв) или начало кода' : loading ? 'Ищу…' : items.length === 0 ? 'Ничего не нашлось — попробуйте другое слово' : '')
+  const status = error || (!enough ? 'Введите название (от 3 букв) или начало кода' : loading ? 'Ищу…' : items.length === 0 ? NOTHING_FOUND : '')
 
   return <div className="nct-oktru-search" role="dialog" aria-label="Поиск по справочнику ОКТРУ">
     <SearchField autoFocus value={query} onChange={setQuery} placeholder="Название или код ОКТРУ" label="Поиск ОКТРУ"

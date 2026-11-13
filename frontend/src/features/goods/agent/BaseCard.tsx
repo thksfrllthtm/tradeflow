@@ -14,7 +14,7 @@ const similarVerdicts: Record<SimilarMatch['verdict'], string> = { same: 'тот
 export function BaseCard({ match, similar, searching, hasPhotos, actions }: { match: SameProductMatch[]; similar?: { matches: SimilarMatch[]; description: string }; searching: boolean; hasPhotos: boolean; actions: DecisionActions }) {
   const similarMatches = similar?.matches ?? []
   const found = match.length + similarMatches.length
-  return <section className="ag-card ag-base">
+  return <section className="ag-card ag-base card card-pad">
     <header className="ag-card-head">
       <h3>В базе решений</h3>
       <small>{searching ? 'ищу…' : found ? `найдено: ${found}` : 'ничего не найдено'}</small>
@@ -40,7 +40,7 @@ function DecisionRow({ decision, actions, badge, meta, note }: { decision: CodeD
   const noCode = !decision.nomenclature
   return <article className="ag-row">
     {decision.thumb
-      ? <button type="button" className="ag-photo ag-thumb" onClick={() => onOpenPhotos(decision.id)} title="Открыть фото из базы крупно" aria-label="Открыть фото записи базы крупно"><img src={decision.thumb} alt="" /></button>
+      ? <button type="button" className="ag-photo ag-thumb" onClick={() => onOpenPhotos(decision.id)} data-tooltip="Открыть фото из базы крупно" aria-label="Открыть фото записи базы крупно"><img src={decision.thumb} alt="" /></button>
       : <span className="ag-thumb" aria-hidden="true" />}
     <div className="ag-row-body">
       <div className="ag-row-top">

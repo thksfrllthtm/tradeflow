@@ -4,6 +4,7 @@ import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
+import { EmptyRow, NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatCode } from '@/shared/tnved/codes'
 import { LegalActRow, MeasureRow, legalActsApi } from './legalActsApi'
@@ -38,8 +39,8 @@ export function LocalActsTable({ acts, query, onOpen }: { acts: LegalActRow[] | 
   return <table className="sheet dir-table tall dbase-table">
     <thead><tr><th className="c-title">Акт</th><th className="c-act-kind">Вид</th><th className="c-when c-date">Редакция</th><th className="c-rows">Строк</th></tr></thead>
     <tbody>
-      {!acts ? <tr><td colSpan={4} className="dbase-empty">Загрузка…</td></tr>
-        : acts.length === 0 ? <tr><td colSpan={4} className="dbase-empty">{isCode(query) ? 'Строк на этот код в актах нет.' : 'Актов не найдено.'}</td></tr>
+      {!acts ? <EmptyRow colSpan={4}>Загружаем…</EmptyRow>
+        : acts.length === 0 ? <EmptyRow colSpan={4}>{isCode(query) ? 'Строк на этот код в актах нет.' : query.trim() ? NOTHING_FOUND : 'Актов не найдено.'}</EmptyRow>
         : acts.map((act) => <tr key={act.id} tabIndex={0} onClick={() => onOpen(act)} onKeyDown={(event) => { if (event.key === 'Enter') onOpen(act) }}>
           <td className="c-title"><span>{act.officialName || act.title}</span><small>{act.registryId} · {act.adiletCode}{act.officialName && act.title && ` · ${act.title}`}</small></td>
           <td className="c-act-kind"><span>{kindLabels[act.kind] ?? act.kind}{act.measureType && ` · ${measureLabels[act.measureType] ?? act.measureType}`}</span>
@@ -89,7 +90,7 @@ export function LocalActPanel({ act, query, onClose }: { act: LegalActRow; query
       </div>
       {view === 'rows' ? <>
         {act.items === 0 ? <p className="dbase-muted">Строк с кодами ТН ВЭД в акте нет: его читают целиком (общий акт или правила).</p> : <>
-          {!rows ? <p className="dbase-empty">Загрузка…</p> : <>
+          {!rows ? <p className="loading-text dbase-empty">Загружаем…</p> : <>
             <table className="sheet dir-table tall dbase-table dbase-diff">
               <thead><tr><th className="c-code">Код</th><th className="c-pos">Позиция</th><th className="c-doc">Документ</th><th>Цитата из акта</th></tr></thead>
               <tbody>{matched.slice(0, shownRows).map((row) => <tr key={row.id} className="dbase-static">
@@ -106,7 +107,7 @@ export function LocalActPanel({ act, query, onClose }: { act: LegalActRow; query
             </table>
           </>}
         </>}
-      </> : text === null ? <p className="dbase-empty">Загрузка…</p> : <pre className="dbase-text">{text}</pre>}
+      </> : text === null ? <p className="loading-text dbase-empty">Загружаем…</p> : <pre className="dbase-text">{text}</pre>}
     </>}
   </Drawer>
 }

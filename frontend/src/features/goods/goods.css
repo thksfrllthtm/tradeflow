@@ -6,7 +6,7 @@
   margin: 0;
   color: var(--tf-text);
   font-size: var(--fs-base);
-  line-height: 1.45;
+  line-height: var(--lh-text);
 }
 @media (max-width: 768px) {
   .goods-page { padding: 12px; }
@@ -15,9 +15,10 @@
 .net-warn { color: var(--tf-warn-text); }
 .net-bad { color: var(--tf-error); }
 .goods-request-error strong { display: block; margin-bottom: 2px; }
-.goods-request-error p { margin: 0; line-height: 1.45; }
+.goods-request-error p { margin: 0; line-height: var(--lh-text); }
 
-.rv-card { display: flex; flex-direction: column; min-width: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); }
+/* Обёртка таблицы — .rv-card .card (без отступа). Без .card — у керамики (MatchTab): рамка здесь, пока там нет .card. */
+.rv-card { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
 
 /* Значок в строке текста (14px): «✓ применён», «Подробнее ↗». */
 .goods-inline-icon { flex: none; vertical-align: -0.2em; }

@@ -1,4 +1,4 @@
-.tm-hits { display: grid; gap: 8px; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-warn-bg); color: var(--tf-warn-text); font-size: var(--fs-md); line-height: 1.4; }
+.tm-hits { display: grid; gap: 8px; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-warn-bg); color: var(--tf-warn-text); font-size: var(--fs-md); line-height: var(--lh-text); }
 .tm-hits > strong { font-size: var(--fs-md); }
 .tm-hits ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .tm-hit { display: flex; gap: 8px; align-items: flex-start; }

@@ -28,7 +28,7 @@ export function ProductForm({ product, onCancel, onSaved }: Props) {
     }
   }
 
-  return <form className="cer-card cer-form" onSubmit={(event) => void submit(event)}>
+  return <form className="card card-pad-lg cer-card cer-form" onSubmit={(event) => void submit(event)}>
     <h3>{product ? `Марка ${product.mark}` : 'Новая марка'}</h3>
     <div className="cer-form-grid">
       <label className="cer-field wide"><span>Наименование<span className="req">*</span></span>

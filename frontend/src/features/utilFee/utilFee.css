@@ -19,7 +19,7 @@
 
 .uf-formula { margin: 0; color: var(--tf-muted); font-size: var(--fs-xs); }
 .uf-check { display: flex; align-items: center; gap: 8px; min-width: 0; height: 32px; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; cursor: pointer; }
-.uf-amount { margin-left: auto; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; line-height: 32px; white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
+.uf-amount { margin-left: auto; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .uf-add { display: inline-flex; align-items: center; gap: 6px; justify-self: start; }
 
 
@@ -29,11 +29,11 @@
   .uf-amount { margin-left: 0; }
 }
 
-/* Перечень — одной таблицей в стиле листа сметы: карточка, сверху поиск, строки 36px, .86rem,
+/* Перечень — одной таблицей в стиле листа сметы: карточка (общая .card), сверху поиск, строки 36px, .86rem,
    строка-заголовок раздела на сером. Шапка прилипает к верху при прокрутке страницы. */
 /* Перечень заполняет окно до низа; прокручивается только таблица внутри рамки (.uf-scroll). */
 .uf-page > * { flex-shrink: 0; }
-.uf-page > .uf-sheet { display: flex; flex: 1 1 0; flex-direction: column; min-height: 320px; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.uf-page > .uf-sheet { display: flex; flex: 1 1 0; flex-direction: column; min-height: 320px; overflow: hidden; }
 /* Код введён — от карточки остаётся только полоса с полями, ниже идут карточки расчёта. */
 .uf-page > .uf-sheet.compact { flex: none; min-height: 0; }
 .uf-sheet.compact .uf-filterbar { border-bottom: 0; }
@@ -47,9 +47,9 @@
 
 /* Таблица — вид «лист» (как лист этапов 2–3 сметы): сетка Excel (класс .sheet), шапка и строки по 36px в одну линию,
    ячейка 0 10px; числа — справа моноширинными цифрами, «как платится» — цветным текстом с точкой. */
-.uf-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: var(--fs-md); line-height: 1.35; }
+.uf-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: var(--fs-md); line-height: var(--lh-sm); }
 .uf-table th.c-count, .uf-table th.c-k { text-align: right; }
-.uf-table th { position: sticky; top: 0; z-index: 2; height: var(--row-head); padding: 0 10px; border-bottom: 1px solid var(--tf-border); background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; text-align: left; white-space: nowrap; }
+.uf-table th { position: sticky; top: 0; z-index: var(--z-raised); height: var(--row-head); padding: 0 10px; border-bottom: 1px solid var(--tf-border); background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; text-align: left; white-space: nowrap; }
 .uf-table td { height: var(--row-sheet); padding: 0 10px; color: var(--tf-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .uf-table .c-item { width: 140px; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .uf-table .uf-section-num { font-size: var(--fs-md); }
@@ -59,8 +59,8 @@
 .uf-table .c-note { width: 30%; }
 .uf-table td.c-note { color: var(--tf-warn-text); }
 .uf-table .c-go { width: 110px; text-align: right; }
-.uf-table .c-go span { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-green); font-size: var(--fs-sm); font-weight: 600; opacity: 0; transition: opacity .12s; }
-.uf-table td.uf-none { white-space: normal; }
+.uf-table .c-go span { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-green); font-size: var(--fs-sm); font-weight: 600; opacity: 0; transition: opacity var(--tf-transition); }
+.uf-table td.dir-empty { white-space: normal; }
 
 /* Как платится: точка цвета вида и короткое слово. */
 .uf-pay { display: inline-flex; align-items: center; gap: 8px; color: var(--tf-text); }
@@ -74,7 +74,7 @@
 .uf-section-num { display: inline-flex; align-items: center; gap: 8px; }
 .uf-section-num b { font-weight: 600; }
 .uf-chevron { flex: none; }
-.uf-chevron svg { transition: transform .15s; }
+.uf-chevron svg { transition: transform var(--tf-transition); }
 .uf-chevron[aria-expanded="true"] svg { transform: rotate(90deg); }
 
 /* Позиции: пункт — серым с отступом под словом «Раздел», «Посчитать →» — при наведении. */
@@ -99,7 +99,7 @@
 .uf-result { display: grid; grid-template-columns: minmax(0, 1fr) clamp(380px, 32vw, 500px); align-items: start; gap: 16px; }
 .uf-result.single { grid-template-columns: minmax(0, 1fr); }
 /* Панель расчёта: итог крупно сверху, ниже блоки с полями; сумма блока — справа от заголовка. */
-.uf-calc { position: sticky; top: 0; display: grid; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.uf-calc { position: sticky; top: 0; display: grid; overflow: hidden; }
 .uf-calc-total { display: grid; gap: 2px; padding: 12px 16px; border-bottom: 1px solid var(--tf-border); background: var(--tf-green-soft); }
 .uf-calc-total span { color: var(--tf-text-2); font-size: var(--fs-sm); }
 .uf-calc-total strong { color: var(--tf-text); font-size: var(--fs-2xl); font-weight: 600; font-variant-numeric: tabular-nums; font-family: var(--tf-num); letter-spacing: 0; }
@@ -108,7 +108,7 @@
 .uf-calc-block:last-child { border-bottom: 0; }
 .uf-calc-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .uf-calc-head b { color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; }
-.uf-calc .uf-amount { margin: 0; font-size: var(--fs-base); line-height: 1.3; }
+.uf-calc .uf-amount { margin: 0; font-size: var(--fs-base); line-height: var(--lh-ui); }
 .uf-calc-field { display: grid; gap: 6px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
 /* Поля панели — общие (base.css, 36px); отступ от подписи — gap у .uf-calc-field. */
 .uf-calc :is(input:not([type="checkbox"]), select) { margin: 0; }
@@ -125,20 +125,20 @@
 /* Ответ по коду: вывод крупно, ниже — по какому разделу и пункту, полностью, без обрезки. Цвет точки у вывода:
    зелёный — платится, жёлтый — зависит от полного кода, серый — не платится. */
 .uf-answer { display: grid; gap: 12px; min-width: 0; }
-.uf-verdict { --tone: var(--tf-ok); display: grid; gap: 8px; padding: 16px 20px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.uf-verdict { --tone: var(--tf-ok); display: grid; gap: 8px; }
 .uf-verdict.maybe { --tone: var(--tf-warn-dot); }
 .uf-verdict.no { --tone: var(--tf-faint); }
-.uf-verdict h2 { margin: 0; color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; line-height: 1.4; }
+.uf-verdict h2 { margin: 0; color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; line-height: var(--lh-text); }
 /* Точка — как у .status-dot: 8px, цвета из правила тона (base.css). */
 .uf-verdict h2::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 12px; border-radius: 50%; background: var(--tone); vertical-align: 2px; }
 .uf-verdict h2 code { font-weight: 500; }
-.uf-verdict > p { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); line-height: 1.5; }
+.uf-verdict > p { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); line-height: var(--lh-text); }
 .uf-calc { display: grid; gap: 8px; }
 
 .uf-why { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .uf-why li { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 12px; align-items: start; }
 .uf-why b { color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; }
-.uf-why p { margin: 4px 0 0; color: var(--tf-text); font-size: var(--fs-md); line-height: 1.5; }
+.uf-why p { margin: 4px 0 0; color: var(--tf-text); font-size: var(--fs-md); line-height: var(--lh-text); }
 .uf-why small { display: block; margin-top: 4px; color: var(--tf-text-2); font-size: var(--fs-sm); }
 .uf-why .uf-note-line { color: var(--tf-warn-text); }
 .uf-why .uf-note-line svg { margin-right: 4px; vertical-align: -2px; }
@@ -146,11 +146,11 @@
 .uf-verdict .uf-next { padding-top: 8px; border-top: 1px solid var(--tf-border-inner); color: var(--tf-text-2); }
 
 /* «Зависит от полного кода» — жёлтая плашка; коды — кнопками: щелчок подставляет код и пересчитывает. */
-.uf-possible { display: grid; gap: 12px; padding: 12px 20px; border: 1px solid var(--tf-warn-border); border-radius: var(--tf-radius-card); background: var(--tf-warn-bg); }
+.uf-possible { display: grid; gap: 12px; border-color: var(--tf-warn-border); background: var(--tf-warn-bg); }
 .uf-possible h3 { margin: 0; color: var(--tf-warn-text); font-size: var(--fs-base); font-weight: 600; }
 .uf-possible-group { display: grid; gap: 4px; }
-.uf-possible-group p { margin: 0; color: var(--tf-text); font-size: var(--fs-md); line-height: 1.5; }
-.uf-possible-group > small { color: var(--tf-text-2); font-size: var(--fs-sm); line-height: 1.45; }
+.uf-possible-group p { margin: 0; color: var(--tf-text); font-size: var(--fs-md); line-height: var(--lh-text); }
+.uf-possible-group > small { color: var(--tf-text-2); font-size: var(--fs-sm); line-height: var(--lh-text); }
 .uf-picks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .uf-picks button { display: inline-flex; align-items: baseline; gap: 8px; }
 .uf-picks button small { color: var(--tf-muted); font-size: var(--fs-xs); }
@@ -170,7 +170,7 @@
 /* Категория транспорта — список вариантов вместо выпадающего списка: название слева, коэффициент справа;
    выбранная — на зелёном с точкой. */
 .uf-options { display: grid; gap: 2px; padding: 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); }
-.uf-options button { display: flex; align-items: center; gap: 8px; min-height: 34px; margin: 0; padding: 6px 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; line-height: 1.35; text-align: left; cursor: pointer; }
+.uf-options button { display: flex; align-items: center; gap: 8px; min-height: 34px; margin: 0; padding: 6px 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; line-height: var(--lh-ui); text-align: left; cursor: pointer; }
 .uf-options button::before { content: ""; box-sizing: border-box; flex: none; width: 16px; height: 16px; border: 1.5px solid var(--tf-border-strong); border-radius: 50%; background: var(--tf-card); }
 .uf-options button span { flex: 1 1 auto; min-width: 0; }
 .uf-options button b { flex: none; color: var(--tf-text-2); font-weight: 500; font-variant-numeric: tabular-nums; font-family: var(--tf-num); white-space: nowrap; }
@@ -188,7 +188,7 @@
 .dir-seg.uf-tabs { flex: none; align-self: flex-start; }
 
 /* Таблица по Excel: карточка как у перечня, ввод прямо в ячейках сетки. */
-.uf-page > .uf-rows { display: flex; flex: 1 1 0; flex-direction: column; min-height: 320px; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.uf-page > .uf-rows { display: flex; flex: 1 1 0; flex-direction: column; min-height: 320px; overflow: hidden; }
 .uf-filterbar select { width: auto; min-width: 270px; }
 .uf-rows-table .c-n { color: var(--tf-muted); font-size: var(--fs-sm); text-align: right; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .uf-rows-table td.c-in { padding: 0; }
@@ -209,7 +209,7 @@
 .uf-filterbar select.uf-select-short { min-width: 100px; }
 .uf-rows-table th small { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 500; }
 /* Шапка в две строки: название сверху в одну линию, под ним серое пояснение (выше 36px — по содержимому). */
-.uf-rows-table thead th { padding-top: 8px; padding-bottom: 8px; line-height: 1.3; vertical-align: top; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.uf-rows-table thead th { padding-top: 8px; padding-bottom: 8px; line-height: var(--lh-xs); vertical-align: top; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .uf-rows-table th small { display: block; margin-top: 2px; }
 /* Сумма-кнопка и валюта рядом — по одной линии. */
 .uf-rows-table tfoot td.c-num b { display: inline-flex; align-items: center; gap: 2px; }

@@ -17,6 +17,7 @@ import { itemNames } from '../../lib/resultValues'
 import { ReviewSheet, RowAction, SheetApi, SheetRowView } from '../ReviewSheet/ReviewSheet'
 import { applySheetChanges, SheetChange } from '../ReviewSheet/sheetModel'
 import { ParamChips } from './ParamChips'
+import { NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { Button } from '@/shared/components/Button/Button'
@@ -231,7 +232,7 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
   async function deleteRows(indexes: number[]) {
     const ids = indexes.map((index) => items[index]?.id).filter((id): id is string => Boolean(id))
     if (ids.length === 1) { removeRow(ids[0]); setSelectedForDirectory((current) => current.filter((id) => id !== ids[0])); return }
-    if (ids.length === 0 || !(await confirm({ title: `Удалить строки: ${ids.length}? Вернуть можно Ctrl+Z.`, action: 'Удалить' }))) return
+    if (ids.length === 0 || !(await confirm({ title: `Удалить строки: ${ids.length}? Вернуть можно Ctrl+Z.`, action: 'Удалить', danger: true }))) return
     dismissRemovedRow()
     editItems(itemsRef.current.filter((item) => !ids.includes(item.id ?? '')))
     setSelectedForDirectory((current) => current.filter((id) => !ids.includes(id)))
@@ -295,12 +296,8 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
     return () => window.clearTimeout(timer)
   }, [removedRow, onDismissRemoved])
 
-  const tab = (value: Filter, label: string, count: number, hint: string) => (
-    <button type="button" role="radio" aria-checked={filter === value} className={filter === value ? 'active' : undefined} onClick={() => setFilter(value)} disabled={count === 0 && filter !== value} title={hint}>{label} <span className="count">{count}</span></button>
-  )
-
   const menuButton = <>
-    <button type="button" ref={menu.anchor} className="icon-button" onClick={menu.toggle} title="Ещё" aria-label="Ещё действия" aria-haspopup="menu" aria-expanded={menu.open}>
+    <button type="button" ref={menu.anchor} className="icon-button" onClick={menu.toggle} data-tooltip="Ещё" aria-label="Ещё действия" aria-haspopup="menu" aria-expanded={menu.open}>
       <MoreIcon />
     </button>
     <Menu anchor={menu.anchor} open={menu.open} onClose={menu.close} align="end" width={240} label="Ещё действия" className="rv-menu">
@@ -324,7 +321,7 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
     <div className="estimate-bar rv-titlebar">{header}</div>
 
     {/* Панель расчёта: слева параметры, справа сохранение и «Рассчитать». */}
-    <div className="rv-toolbar rv-calcbar">
+    <div className="rv-toolbar rv-calcbar card">
       <ParamChips params={params} setParam={setParam} loadUsdRate={loadUsdRate} usdRateLoading={usdRateLoading} usdRateNotice={usdRateNotice} ownPackageCount={ownPackageCount} />
       <div className="rv-title-actions">
         {unsaved && !failed && !storageNotice.startsWith('Сохраняем')
@@ -335,7 +332,7 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
       </div>
     </div>
 
-    <section className="rv-card" aria-label="Строки сметы">
+    <section className="rv-card card" aria-label="Строки сметы">
       {selectedForDirectory.length > 0 ? <div className="rv-panel selection">
         <strong>Выбрано: {selectedForDirectory.length}</strong>
         <button type="button" className="secondary" onClick={() => openDirectoryPicker(selectedForDirectory)}>Сменить код</button>
@@ -346,12 +343,11 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
         <button type="button" className="button-link" onClick={() => { setSelectedForDirectory([]); setDecisionNote('') }}>Снять выбор</button>
         {decisionNote && <span className="rv-panel-note" role="status">{decisionNote}</span>}
       </div> : <div className="rv-panel">
-        {/* Фильтр строк — radiogroup. Не Segmented: при фильтре по пилюле проблемы ни один сегмент не выбран,
-            а у Segmented тогда нет остановки Tab; поэтому каждый сегмент — своя остановка Tab, без стрелок. */}
-        <div className="dir-seg" role="radiogroup" aria-label="Какие строки показать">
-          {tab('all', 'Все', items.length, 'Все строки сметы')}
-          {tab('attention', 'Требуют внимания', counts.attention, 'Ошибки и предупреждения расчёта, строки без кода, изменённые после расчёта строки с ошибками')}
-        </div>
+        {/* Фильтр строк — radiogroup. При фильтре по пилюле проблемы ни один сегмент не выбран — остановка Tab на первом. */}
+        <Segmented<Filter> role="radiogroup" label="Какие строки показать" value={filter} onChange={setFilter} options={[
+          { value: 'all', label: 'Все', count: items.length, title: 'Все строки сметы', disabled: items.length === 0 && filter !== 'all' },
+          { value: 'attention', label: 'Требуют внимания', count: counts.attention, title: 'Ошибки и предупреждения расчёта, строки без кода, изменённые после расчёта строки с ошибками', disabled: counts.attention === 0 && filter !== 'attention' },
+        ]} />
         {/* Пилюли проблем в одну строку: не помещаются — прокручиваются вбок, ряд не растёт. */}
         <span className="rv-chips">
           {chips.length === 0 && counts.attention === 0 && items.length > 0 && <span className="rv-all-ok"><CheckIcon size={14} className="goods-inline-icon" /> Все коды указаны, количества и вес сходятся</span>}
@@ -381,7 +377,7 @@ export function ReviewStep({ params, items, result, reviewCheck, selectedForDire
       </div>}
 
       {items.length === 0 && <p className="dir-empty rv-empty-filter">Строк пока нет. Загрузите XLSX или выберите «+ Строка» в меню «⋯» — в неё можно вставить строки из Excel (Ctrl+V).</p>}
-      {items.length > 0 && visible.length === 0 && <p className="dir-empty rv-empty-filter">В этом фильтре строк нет. <button type="button" className="button-link" onClick={() => { setFilter('all'); setQuery('') }}>Показать все строки</button></p>}
+      {items.length > 0 && visible.length === 0 && <p className="dir-empty rv-empty-filter">{NOTHING_FOUND} <button type="button" className="button-link" onClick={() => { setFilter('all'); setQuery('') }}>Показать все строки</button></p>}
       <ReviewSheet rows={sheetRows} defaultPackageWeight={params.packageWeightKg} showPhoto={showPhoto} showPackage={showPackage} compact={density === 'compact'} apiRef={sheetApi}
         totals={{ ...totals, included: includedCount, all: items.length }}
         onChanges={applyChanges} onAction={rowAction} onSelectAll={toggleAllVisible} onInsertRow={insertRow} onDeleteRows={deleteRows}

@@ -86,7 +86,7 @@ export function StepsGroup({ messages, live }: { messages: AgentMessage[]; live:
           <span className="ag-step-icon" aria-hidden="true">{toolIcons[tool] ?? '•'}</span>
           <span className="ag-step-label">{label}</span>
           <span className="ag-step-detail">{detail}</span>
-          {url && <a href={url} target="_blank" rel="noreferrer" title="Открыть страницу кода" aria-label="Открыть страницу кода"><ExternalIcon size={14} /></a>}
+          {url && <a href={url} target="_blank" rel="noreferrer" data-tooltip="Открыть страницу кода" aria-label="Открыть страницу кода"><ExternalIcon size={14} /></a>}
         </li>
       })}
     </ol>}

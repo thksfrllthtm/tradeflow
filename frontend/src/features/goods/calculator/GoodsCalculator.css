@@ -3,7 +3,7 @@
 /* Шапка сметы: название, клиент и дата слева, этапы справа */
 .estimate-bar { display: flex; align-items: center; gap: 20px; margin: 0 0 12px; padding: 2px 2px 0; }
 .estimate-bar-meta { position: relative; display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
-.estimate-bar-meta h1 { flex: 1 0 100%; margin: 0; overflow: hidden; color: var(--tf-text); font-size: var(--fs-xl); font-weight: 600; letter-spacing: 0; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.estimate-bar-meta h1 { flex: 1 0 100%; margin: 0; overflow: hidden; color: var(--tf-text); font-size: var(--fs-xl); font-weight: 600; letter-spacing: 0; line-height: var(--lh-tight); text-overflow: ellipsis; white-space: nowrap; }
 .estimate-bar-sub { color: var(--tf-faint); font-size: var(--fs-sm); white-space: nowrap; }
 .estimate-bar-editor { flex: 0 0 auto; }
 /* «Изменить» / «Указать» — .button-link; открывает поповер с полями. */
@@ -19,7 +19,7 @@
 .est-steps button { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 16px 0 8px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-muted); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
 .est-steps button:hover:not(:disabled) { background: var(--tf-green-soft); color: var(--tf-text); }
 .est-steps button.active, .est-steps button.active:hover:not(:disabled) { background: var(--tf-green-soft); color: var(--tf-green); }
-.est-step-num { display: grid; place-items: center; width: 20px; height: 20px; border: 1.5px solid currentColor; border-radius: 50%; font-size: var(--fs-xs); font-weight: 600; line-height: 1; }
+.est-step-num { display: grid; place-items: center; width: 20px; height: 20px; border: 1.5px solid currentColor; border-radius: 50%; font-size: var(--fs-xs); font-weight: 600; line-height: var(--lh-none); }
 .est-steps button.active .est-step-num { border-color: var(--tf-green); background: var(--tf-green); color: var(--tf-on-green); }
 .est-steps button.done .est-step-num { border-color: var(--tf-green-border); background: var(--tf-green-soft); color: var(--tf-ok); }
 

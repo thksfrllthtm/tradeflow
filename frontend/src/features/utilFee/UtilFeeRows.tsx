@@ -95,7 +95,7 @@ export function UtilFeeRows({ materials, usdRate }: { materials: UtilFeeMaterial
     const values = () => state.rows.slice(0, filled).map((_, index) => { const row = result.rows[index]; return row ? get(row) : '' })
     return <CopyColumn label={label} text={() => excelColumn(values())} html={() => excelColumnHtml(values())} />
   }
-  return <section className="uf-rows" aria-label="Таблица утильсбора">
+  return <section className="card uf-rows" aria-label="Таблица утильсбора">
     <div className="uf-filterbar">
       <label className="uf-mrp" title="Месячный расчётный показатель. По умолчанию — на 2026 год; поменяйте, если МРП изменился">МРП, KZT<input value={state.mrp} onChange={(event) => set({ mrp: event.target.value })} inputMode="decimal" /></label>
       <label className="uf-mrp" title="Для строк без нетто: нетто = брутто минус этот процент, остальное — вес упаковки">Нет нетто — вычесть из брутто<input value={state.packagingPercent} onChange={(event) => set({ packagingPercent: event.target.value })} inputMode="decimal" /><span>%</span></label>

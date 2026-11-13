@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react'
 import { ChevronRightIcon } from '@/shared/components/icons'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
+import { EmptyRow } from '@/shared/components/EmptyState/EmptyState'
 import { CeramicsType, PriceResult } from '../types'
 import { Draft, draftSize, MatchGroup } from '../lib/matchGroups'
 import { formatSize } from '../lib/sizes'
@@ -58,7 +59,7 @@ export function ResultsTable({ groups, types, running, onDraft, onDraftPrice, on
         <th className="c-chevron" aria-label="Подробнее" />
       </tr></thead>
       <tbody>
-        {groups.length === 0 && <tr><td colSpan={8} className="dir-empty">Нет строк с таким статусом.</td></tr>}
+        {groups.length === 0 && <EmptyRow colSpan={8} />}
         {groups.map((group) => {
           const resolution = group.resolution
           const open = expanded.has(group.key)

@@ -28,7 +28,7 @@ export function Answer({ sessionId, result, previous, documentsDisabled, onDocum
   const rejected = result.candidates.filter((candidate) => candidate.verdict === 'no')
   const followUp = result.followUp
   if (followUp || (previous && main.length > 0 && mainCodes(previous) === mainCodes(result))) {
-    return <div className="rc-answer rc-answer-short">
+    return <div className="card card-pad rc-answer">
       {!followUp && previous && sameAnswer(result.description, previous.description) ? <p className="rc-answer-text rc-muted">Ответ тот же.</p>
         : result.description && <p className="rc-answer-text"><LinkText text={result.description} /></p>}
       {followUp && <FollowUpDocuments followUp={followUp} />}
@@ -42,7 +42,7 @@ export function Answer({ sessionId, result, previous, documentsDisabled, onDocum
       <CopyAnswer short={resultShortText(result)} full={resultText(result)} />
     </div>
   }
-  return <div className="rc-answer">
+  return <div className="card card-pad-lg rc-answer">
     {result.description && <p className="rc-answer-text"><LinkText text={result.description} /></p>}
     <AgentEvidence result={result} />
     {main.map((candidate) => <Candidate key={candidate.code} candidate={candidate} documentsDisabled={documentsDisabled} onDocuments={onDocuments} />)}
@@ -66,7 +66,7 @@ function DeclarationNames({ sessionId, short, full }: { sessionId: number; short
   const variants = [{ label: 'Краткое', name: short.trim() }, { label: 'Подробное', name: full.trim() }]
     .filter((variant, index, all) => variant.name && all.findIndex((other) => other.name === variant.name) === index)
   if (variants.length === 0) return null
-  return <div className="rc-names">
+  return <div className="card card-pad rc-names">
     <p>Наименование для декларации</p>
     {variants.map((variant) => <NameVariant key={variant.label} sessionId={sessionId} label={variants.length > 1 ? variant.label : ''} name={variant.name} />)}
   </div>
@@ -108,7 +108,7 @@ function NameVariant({ sessionId, label, name }: { sessionId: number; label: str
 function Candidate({ candidate, documentsDisabled, onDocuments }: { candidate: AgentCandidate; documentsDisabled: boolean; onDocuments: (code: string) => void }) {
   const parts = candidate.nomenclature ? nameParts(candidate.nomenclature.name) : []
   const nomenclature = candidate.nomenclature
-  return <article className={`rc-cand ${candidate.verdict}`}>
+  return <article className={`card card-pad rc-cand ${candidate.verdict}`}>
     <div className="rc-cand-top">
       <CopyCode code={candidate.code} className="rc-code big" />
       <i className={`badge rc-verdict ${verdictTone[candidate.verdict]}`}>{verdictLabels[candidate.verdict]}</i>

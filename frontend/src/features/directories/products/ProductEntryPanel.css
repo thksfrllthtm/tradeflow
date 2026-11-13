@@ -7,7 +7,7 @@
 /* Статус проверки — строкой над карточками */
 .pe-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 2px; color: var(--tf-text-2); font-size: var(--fs-md); }
 
-.pe-card { display: grid; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.pe-card { display: grid; }
 .pe-card > h3 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 12px 16px 4px; color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; letter-spacing: 0; }
 
 /* Строка: подпись 128px слева, поле справа; строки разделены тонкой линией */
@@ -18,7 +18,7 @@
 .drawer-field.pe-row > span .count { margin-left: 6px; }
 
 .pe-pad { padding: 6px 16px 8px; }
-.pe-foot { margin: 0; padding: 8px 16px; border-top: 1px solid var(--tf-border-inner); color: var(--tf-muted); font-size: var(--fs-sm); line-height: 1.45; }
+.pe-foot { margin: 0; padding: 8px 16px; border-top: 1px solid var(--tf-border-inner); color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-text); }
 .pe-foot b { color: var(--tf-text-2); font-weight: 600; }
 
 @media (max-width: 560px) {

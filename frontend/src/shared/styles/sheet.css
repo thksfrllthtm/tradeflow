@@ -11,7 +11,7 @@ table.sheet tbody tr:hover > td { background: var(--xl-hover); }
 
 table.sheet-rownum tbody { counter-reset: xl-row; }
 table.sheet-rownum tbody tr:not(.sheet-section):not(:has(> .dir-empty)) { counter-increment: xl-row; }
-table.sheet-rownum tr > :first-child { padding-left: 50px; }
+table.sheet-rownum tr > :first-child { padding-left: 48px; }
 table.sheet-rownum tbody tr > :first-child { position: relative; }
 table.sheet-rownum tr > :first-child::before {
   position: absolute;

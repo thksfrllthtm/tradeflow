@@ -115,7 +115,7 @@ export function BaseImport({ onCancel, onImported }: { onCancel: () => void; onI
     </select>
   </label>
 
-  return <section className="cer-card cer-import">
+  return <section className="card card-pad-lg cer-card cer-import">
     <div className="cer-card-row">
       <h3>Загрузка базы из Excel</h3>
       <FileButton accept=".xlsx" onChange={upload} busy={busy && !parsed} disabled={busy}>{busy && !parsed ? 'Читаем…' : parsed ? 'Другой файл' : 'Выбрать .xlsx'}</FileButton>

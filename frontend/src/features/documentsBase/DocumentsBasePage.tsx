@@ -13,6 +13,8 @@ import { CachedPage, Comparison, ComparisonSummary, MigrationReadiness, ReviewVe
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
+import { EmptyRow, NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
+import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
 import '@/features/agentLog/agentLog.css'
 import { LegalActsUpdates } from './LegalActsUpdates'
 import { LocalActPanel, LocalActsTable } from './LocalActs'
@@ -80,19 +82,19 @@ export function DocumentsBasePage({ user, onLogout }: { user: User; onLogout: ()
           <div><dt>Актов в кэше</dt><dd>{summary.acts.toLocaleString('ru-RU')}</dd></div>
         </dl>} />
       {error && <Alert onClose={() => setError('')}>{error}</Alert>}
-      <div className="alog-card">
+      <div className="card alog-card">
         <div className="alog-filterbar">
           <Segmented role="tablist" label="Раздел" value={tab} onChange={setTab} options={tabs} />
-          {loading && <span className="alog-loading" role="status">Загрузка…</span>}
+          {loading && <span className="loading-text alog-loading" role="status">Загружаем…</span>}
           {tab !== 'compare' && tab !== 'updates' && <SearchField className="dbase-search" value={query} onChange={setQuery}
             placeholder={tab === 'codes' ? 'Код (начало) или товар' : tab === 'local' ? 'Код ТН ВЭД или название акта' : 'Название акта или адрес'} label="Поиск" />}
         </div>
         <div className={loading ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
-          {tab === 'codes' ? <CodesTable items={items} onOpen={setOpenCode} />
+          {tab === 'codes' ? <CodesTable items={items} query={query} onOpen={setOpenCode} />
             : tab === 'compare' ? <ComparisonTable data={comparisons} onOpen={setOpenComparison} />
             : tab === 'updates' ? <LegalActsUpdates />
             : tab === 'local' ? <LocalActsTable acts={localActs} query={query} onOpen={setOpenAct} />
-            : <ActsTable acts={acts} />}
+            : <ActsTable acts={acts} query={query} />}
         </div>
       </div>
     </section>
@@ -103,18 +105,18 @@ export function DocumentsBasePage({ user, onLogout }: { user: User; onLogout: ()
 }
 
 function Stat({ label, value, note }: { label: string; value: number; note?: string }) {
-  return <div className="alog-stat"><small>{label}</small><strong>{value.toLocaleString('ru-RU')}</strong>{note && <span>{note}</span>}</div>
+  return <div className="card alog-stat"><small>{label}</small><strong>{value.toLocaleString('ru-RU')}</strong>{note && <span>{note}</span>}</div>
 }
 
-function CodesTable({ items, onOpen }: { items: DocumentsBaseItem[] | null; onOpen: (code: string) => void }) {
+function CodesTable({ items, query, onOpen }: { items: DocumentsBaseItem[] | null; query: string; onOpen: (code: string) => void }) {
   return <table className="sheet dir-table tall dbase-table">
     <thead><tr>
       <th className="c-code">Код</th><th className="c-name">Товар</th><th className="c-yesno">Меры: нужно / возможно / нет</th>
       <th className="c-kinds">Документы</th><th className="c-when">Сохранён</th>
     </tr></thead>
     <tbody>
-      {!items ? <tr><td colSpan={5} className="dbase-empty">Загрузка…</td></tr>
-        : items.length === 0 ? <tr><td colSpan={5} className="dbase-empty">Ответов «Документы для ввоза» не найдено.</td></tr>
+      {!items ? <EmptyRow colSpan={5}>Загружаем…</EmptyRow>
+        : items.length === 0 ? <EmptyRow colSpan={5}>{query.trim() ? NOTHING_FOUND : 'Ответов «Документы для ввоза» не найдено.'}</EmptyRow>
         : items.map((item) => {
           const kinds = item.kinds.map((kind) => documentKindLabels[kind] || kind).join(' · ')
           return <tr key={item.code} tabIndex={0} onClick={() => onOpen(item.code)} onKeyDown={(event) => { if (event.key === 'Enter') onOpen(item.code) }}>
@@ -132,12 +134,12 @@ function CodesTable({ items, onOpen }: { items: DocumentsBaseItem[] | null; onOp
   </table>
 }
 
-function ActsTable({ acts }: { acts: CachedPage[] | null }) {
+function ActsTable({ acts, query }: { acts: CachedPage[] | null; query: string }) {
   return <table className="sheet dir-table tall dbase-table">
     <thead><tr><th className="c-title">Документ</th><th className="c-when">Получен</th><th className="c-size">Объём</th></tr></thead>
     <tbody>
-      {!acts ? <tr><td colSpan={3} className="dbase-empty">Загрузка…</td></tr>
-        : acts.length === 0 ? <tr><td colSpan={3} className="dbase-empty">Актов в кэше не найдено.</td></tr>
+      {!acts ? <EmptyRow colSpan={3}>Загружаем…</EmptyRow>
+        : acts.length === 0 ? <EmptyRow colSpan={3}>{query.trim() ? NOTHING_FOUND : 'Актов в кэше не найдено.'}</EmptyRow>
         : acts.map((act) => <tr key={act.url} className="dbase-static">
           <td className="c-title"><span>{act.title || act.url}</span><a href={act.url} target="_blank" rel="noreferrer">{act.url.replace(/^https?:\/\//, '')}</a></td>
           <td className="c-when"><When value={act.fetchedAt} /></td>
@@ -164,7 +166,7 @@ function CodePanel({ code, onClose }: { code: string; onClose: () => void }) {
   const name = entry?.name ? nameParts(entry.name).at(-1) : ''
   return <Drawer className="dbase-entry" title={<code>{formatCode(code)}</code>} subtitle={name} onClose={onClose}>
         {error && <Alert>{error}</Alert>}
-        {!entry && !error && <p className="dbase-empty">Загрузка…</p>}
+        {!entry && !error && <p className="loading-text dbase-empty">Загружаем…</p>}
         {entry && <>
           {/* Версий бывает много — выпадающий список в одну строку вместо ряда кнопок, который переносится. */}
           {entry.versions.length > 1 && <label className="dbase-versions">
@@ -212,14 +214,14 @@ function Readiness({ readiness }: { readiness: MigrationReadiness }) {
   const ready = readiness.fullComparisons >= readyComparisons && readiness.localWrong === 0
   const left = readiness.needsTnvedOnly - readiness.reviewed
   // Обычное состояние «пока нет» длится неделями — поэтому белая карточка со статус-точкой, а не жёлтая тревога.
-  return <section className="dbase-readiness" aria-labelledby="dbase-readiness-title">
+  return <section className="card card-pad dbase-readiness" aria-labelledby="dbase-readiness-title">
     <header>
       <h3 id="dbase-readiness-title">Готовность к переезду на локальную базу</h3>
       <span className={`status-dot ${ready ? 'ok' : 'warn'}`}>{ready ? 'Критерий выполнен' : 'Пока нет'}</span>
     </header>
     <dl>
       <div><dt>Полных сравнений</dt><dd><b>{readiness.fullComparisons}</b> из {readyComparisons}</dd>
-        <progress value={Math.min(readiness.fullComparisons, readyComparisons)} max={readyComparisons} aria-hidden="true" /></div>
+        <ProgressBar value={Math.min(readiness.fullComparisons, readyComparisons)} max={readyComparisons} label="Полных сравнений" /></div>
       <div className={left > 0 ? 'warn' : undefined}><dt>«Нужно» у справки tnved, нет у локальной базы (без известных различий)</dt>
         <dd><b>{readiness.needsTnvedOnly}</b> · разобрано {readiness.reviewed}{left > 0 && `, осталось ${left}`}</dd></div>
       <div className={readiness.localWrong > 0 ? 'bad' : undefined}><dt>Ошибки по разбору</dt>
@@ -230,7 +232,7 @@ function Readiness({ readiness }: { readiness: MigrationReadiness }) {
 }
 
 function ComparisonTable({ data, onOpen }: { data: { summary: ComparisonSummary; readiness: MigrationReadiness; items: Comparison[] } | null; onOpen: (id: number) => void }) {
-  if (!data) return <p className="dbase-empty">Загрузка…</p>
+  if (!data) return <p className="loading-text dbase-empty">Загружаем…</p>
   const { summary, items } = data
   return <>
     <div className="dbase-compare-head">
@@ -251,7 +253,7 @@ function ComparisonTable({ data, onOpen }: { data: { summary: ComparisonSummary;
         <th className="c-measures">«Возможно»</th><th className="c-measures">Акты справка / база</th><th className="c-kinds">Прогон</th>
       </tr></thead>
       <tbody>
-        {items.length === 0 ? <tr><td colSpan={6} className="dbase-empty">Сравнений пока нет: они появляются при TNVED_DOCUMENTS_SOURCE=both.</td></tr>
+        {items.length === 0 ? <EmptyRow colSpan={6}>Сравнений пока нет: они появляются при TNVED_DOCUMENTS_SOURCE=both.</EmptyRow>
           : items.map((item) => <tr key={item.id} tabIndex={0} onClick={() => onOpen(item.id)} onKeyDown={(event) => { if (event.key === 'Enter') onOpen(item.id) }}>
             <td className="c-code"><code>{formatCode(item.code)}</code></td>
             <td className="c-when"><When value={item.createdAt} /><small>{item.sessionId ? `подбор №${item.sessionId}` : '—'}</small></td>
@@ -286,7 +288,7 @@ function ComparisonPanel({ id, onClose }: { id: number; onClose: () => void }) {
   return <Drawer className="dbase-entry" title={row ? <code>{formatCode(row.code)}</code> : 'Сравнение'} subtitle={row ? dateTime(row.createdAt) : ''} onClose={onClose}>
     {error && <Alert>{error}</Alert>}
     {reviewError && <Toast onClose={() => setReviewError('')}>{reviewError}</Toast>}
-    {!row && !error && <p className="dbase-empty">Загрузка…</p>}
+    {!row && !error && <p className="loading-text dbase-empty">Загружаем…</p>}
     {row && <>
       {row.error && <Alert>{row.error}</Alert>}
       <section className="dbase-block">

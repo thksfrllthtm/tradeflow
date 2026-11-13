@@ -26,7 +26,8 @@
 .rv-titlebar .estimate-bar-editor.button-link { color: var(--tf-green); font-size: var(--fs-sm); text-decoration: underline; text-underline-offset: 2px; }
 /* ── Панель расчёта: слева параметры, справа статус сохранения, «Сохранить», «Рассчитать →» ── */
 /* Кнопки всегда справа; не хватает места — переносятся параметры внутри своей части. */
-.rv-toolbar { display: flex; align-items: center; gap: 6px 12px; padding: 6px 12px 6px 6px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+/* Полоса инструментов — .card со своим отступом. Без .card — у керамики (MatchTab): рамка здесь, пока там нет .card. */
+.rv-toolbar { display: flex; align-items: center; gap: 6px 12px; padding: 6px 12px 6px 6px; }
 .rv-title-actions { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
 @media (max-width: 900px) {
   .rv-toolbar { flex-wrap: wrap; }
@@ -40,7 +41,7 @@
 .rv-params { position: relative; flex: 1 1 0; min-width: 0; }
 /* Каждый параметр — подпись мелко сверху, значение под ней; пустые значения серые, обязательные пустые — красные. */
 .rv-params-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 0; min-height: 40px; padding: 4px 6px 4px 8px; color: var(--tf-text); font-size: var(--fs-md); }
-.rv-params-item { display: inline-grid; gap: 2px; padding: 0 16px; border-left: 1px solid var(--tf-border-inner); line-height: 1.25; white-space: nowrap; }
+.rv-params-item { display: inline-grid; gap: 2px; padding: 0 16px; border-left: 1px solid var(--tf-border-inner); line-height: var(--lh-tight); white-space: nowrap; }
 .rv-params-item:first-child { padding-left: 4px; border-left: 0; }
 .rv-params-item > span { color: var(--tf-muted); font-size: var(--fs-xs); }
 .rv-params-item b { color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
@@ -48,7 +49,7 @@
 .rv-params-item.warn b { color: var(--tf-error); }
 /* «Изменить» — .secondary.sm; здесь раскладка и вид открытого списка (как наведение у .secondary). */
 .rv-params-edit { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 0 8px; }
-.rv-params-edit svg { transition: transform .15s; }
+.rv-params-edit svg { transition: transform var(--tf-transition); }
 .rv-params-edit.open svg { transform: rotate(180deg); }
 /* Список параметров (поповер): строка — название слева, значение справа рядом с ним (поля по ширине
    содержимого); при наведении подсвечивается вся строка. Рамка поля — только при вводе. */
@@ -81,7 +82,7 @@
 
 /* ── Карточка листа ── */
 /* overflow: clip, а не hidden (общий стиль .rv-card) — иначе шапка листа прилипала бы к карточке, а не к окну. */
-.rv-step > .rv-card { overflow: clip; border-color: var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.rv-step > .rv-card { overflow: clip; }
 
 /* Панель над листом: вкладки, чипы проблем, «Следующая проблема», поиск, «⋯»; при выборе — действия. */
 .rv-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 12px; border-bottom: 1px solid var(--tf-border-inner); }
@@ -93,7 +94,7 @@
 /* Чипы-фильтры проблем — общие .chip-button: .error — ошибки, .warn — предупреждения, без тона — «Код от ИИ»
    (не проблема), выбранный — .active. Точка тона — .status-dot без текста (остаётся цветной и у выбранного). */
 .rv-next { display: inline-flex; align-items: center; gap: 6px; min-height: var(--h-sm); }
-.rv-next kbd { padding: 0 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); background: var(--tf-chip); color: var(--tf-muted); font: inherit; font-size: var(--fs-xs); line-height: 14px; }
+.rv-next kbd { padding: 0 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); background: var(--tf-chip); color: var(--tf-muted); font: inherit; font-size: var(--fs-xs); line-height: var(--lh-xs); }
 .rv-check-source { max-width: 340px; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
 .rv-check-source.past { padding: 2px 8px; border-radius: var(--tf-radius); background: var(--tf-info-bg); color: var(--tf-info); font-weight: 500; }
 

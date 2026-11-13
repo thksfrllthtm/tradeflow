@@ -51,7 +51,7 @@ export function useRiskIndicatorsPanel({ onOpen }: { onOpen?: () => void }) {
     <button type="button" className={open ? 'secondary active' : 'secondary'} onClick={() => { if (!open) onOpen?.(); setOpen(!open) }} aria-expanded={open} title="Стоимостные индикаторы риска КГД: стоимость 1 кг товара в USD по кодам ТН ВЭД">СУР{profiles && profiles.length > 0 && ` · ${formatDisplayNumber(total)}`}</button>
   </div>
 
-  const panel = open && <section className="dir-transfer-panel kz-panel">
+  const panel = open && <section className="card card-pad dir-transfer-panel kz-panel">
     <div className="dir-transfer-row">
       <div>
         <strong>СУР — стоимостные индикаторы риска</strong>
@@ -59,7 +59,7 @@ export function useRiskIndicatorsPanel({ onOpen }: { onOpen?: () => void }) {
       </div>
       <button type="button" className="icon-button ghost dir-transfer-close" onClick={() => setOpen(false)} aria-label="Закрыть"><CloseIcon /></button>
     </div>
-    {profiles === null ? <p className="sir-empty">{error ? '' : 'Загрузка…'}</p>
+    {profiles === null ? <p className="sir-empty">{error ? '' : 'Загружаем…'}</p>
       : profiles.length === 0 ? <p className="sir-empty">Профили ещё не загружены администратором.</p>
       : <ProfilesTable profiles={profiles} />}
     {error && <Alert>{error}</Alert>}
@@ -115,7 +115,7 @@ export function useRiskIndicatorsUpload({ onUploaded }: { onUploaded?: () => voi
   // Сводка: сколько профилей и кодов, последняя загрузка.
   const latest = profiles?.reduce<RiskProfile | null>((last, profile) => !last || profile.importedAt > last.importedAt ? profile : last, null) ?? null
   const total = profiles?.reduce((sum, profile) => sum + profile.codeCount, 0) ?? 0
-  const meta = profiles === null ? (error ? '' : 'Загрузка…') : !latest ? 'Ещё не загружено.' : <>
+  const meta = profiles === null ? (error ? '' : 'Загружаем…') : !latest ? 'Ещё не загружено.' : <>
     <time dateTime={latest.importedAt}>{formatRuDate(latest.importedAt.slice(0, 10))}</time>{latest.importedByName && `, ${latest.importedByName}`} · {profiles.length} {plural(profiles.length, 'профиль', 'профиля', 'профилей')}, {codes(total)}
     {' · '}<button type="button" className="button-link" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? 'Скрыть профили' : 'Профили'}</button>
   </>

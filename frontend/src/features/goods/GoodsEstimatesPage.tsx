@@ -11,6 +11,7 @@ import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button } from '@/shared/components/Button/Button'
 import { TableIcon, PlusIcon } from '@/shared/components/icons'
 import { Alert } from '@/shared/components/Alert/Alert'
+import { EmptyState } from '@/shared/components/EmptyState/EmptyState'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { Popover, usePopover } from '@/shared/components/Popover/Popover'
@@ -149,17 +150,15 @@ export function GoodsEstimatesPage({ user, estimateId, onLogout }: Props) {
           </div>}
         /> : !loading && fresh && <div className="estimates-empty">
           {/* Как карточки этапов сметы: заголовок, три шага (как в шапке сметы) и зелёная кнопка. */}
-          <div className="es-empty-card">
-            <span className="icon-tile xl es-empty-icon"><TableIcon size={24} /></span>
-            <h1>Начните с новой сметы</h1>
-            <p>Загрузите инвойс в Excel, проверьте строки и получите расчёт растаможки. Все сметы сохраняются в списке слева.</p>
+          <EmptyState className="es-empty-card" icon={<TableIcon size={24} />} title="Начните с новой сметы"
+            text="Загрузите инвойс в Excel, проверьте строки и получите расчёт растаможки. Все сметы сохраняются в списке слева."
+            action={<button type="button" className="lg with-icon" onClick={() => void create()}><PlusIcon />Создать смету</button>}>
             <ol className="es-empty-steps" aria-label="Этапы сметы">
               <li><b>1</b><span>Файл<small>Excel поставщика</small></span></li>
               <li><b>2</b><span>Проверка строк<small>коды, количество, вес</small></span></li>
               <li><b>3</b><span>Результат<small>пошлина, НДС, к оплате</small></span></li>
             </ol>
-            <button type="button" className="lg es-empty-create with-icon" onClick={() => void create()}><PlusIcon />Создать смету</button>
-          </div>
+          </EmptyState>
         </div>}
       </section>
     </div>

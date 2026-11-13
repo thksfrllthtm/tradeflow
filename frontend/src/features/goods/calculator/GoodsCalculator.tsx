@@ -390,7 +390,7 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
   // добавленные до него (на Render после простоя ответ идёт около минуты). Шапку сметы не
   // показываем: после загрузки её рисует этап, и открытая форма названия закрылась бы.
   if (!photoStorageReady) return <div className="goods-calculator-embedded is-import">
-    <div className="goods-page"><p className="muted" role="status">Загружаем смету…</p></div>
+    <div className="goods-page"><p className="loading-text" role="status">Загружаем…</p></div>
   </div>
 
   // Строку заголовка (название сметы и этапы) рисует сам этап — у каждого рядом свои кнопки.

@@ -338,7 +338,7 @@ export function ReferenceChat() {
     : session.trademarkCheck ? 'Новый вопрос о товаре или /троис для другого бренда…'
     : session.status === 'waiting' ? 'Ответьте на вопрос…' : photos.length ? 'Добавьте пояснение к фото — это будет новый вопрос' : 'Уточните: «а если покрытие латекс?» — или добавьте фото для нового вопроса'
 
-  return <section className={dragging ? 'rc dragging' : 'rc'} aria-label="Подбор кода ТН ВЭД"
+  return <section className={dragging ? 'rc card dragging' : 'rc card'} aria-label="Подбор кода ТН ВЭД"
     onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDragging(true) } }}
     // Ушёл за пределы чата (с любого вложенного элемента, из окна, Esc) — рамка снимается.
     onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false) }} onDrop={onDrop}>
@@ -408,7 +408,7 @@ export function ReferenceChat() {
             {/* Пока агент ищет, кнопка отправки — «стоп» (если не прикреплено новое фото).
                 Идёт запрос — вместо значка спиннер (loadingText пустой: на кнопке только значок). */}
             {session?.status === 'running' && !session.shared && photos.length === 0
-              ? <Button className="rc-send" onClick={() => void stop()} loading={busy} loadingText="" aria-label="Остановить" title="Остановить">
+              ? <Button className="rc-send" onClick={() => void stop()} loading={busy} loadingText="" aria-label="Остановить" data-tooltip="Остановить">
                 <StopIcon />
               </Button>
               : <Button type="submit" className="rc-send" loading={busy} loadingText="" disabled={!configured || (!text.trim() && photos.length === 0) || (working && photos.length === 0)} aria-label="Отправить">

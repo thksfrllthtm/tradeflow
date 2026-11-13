@@ -1,12 +1,12 @@
-/* «Документы для ввоза»: ответ агента — общий для чата строки и справочника. Кнопка — .secondary.sm,
+/* «Документы для ввоза»: ответ агента — общий для чата строки и справочника. Карточка — .card .card-pad, кнопка — .secondary.sm,
    статус меры — .badge (base.css). */
 
-.dl { display: grid; gap: 8px; padding: 12px 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); scroll-margin-top: 12px; }
+.dl { display: grid; gap: 8px; scroll-margin-top: 12px; }
 .dl.dl-flash { animation: dl-flash 1.2s ease-out; }
-@keyframes dl-flash { from { box-shadow: 0 0 0 3px var(--tf-green-border); } to { box-shadow: 0 0 0 0 transparent; } }
+@keyframes dl-flash { from { box-shadow: var(--tf-shadow-ring); } to { box-shadow: none; } }
 .dl-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .dl-head h3 { margin: 0; color: var(--tf-text); font-size: var(--fs-md); }
-.dl-desc { margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: 1.5; white-space: pre-wrap; }
+.dl-desc { margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: var(--lh-text); white-space: pre-wrap; }
 .dl a { color: var(--tf-green); overflow-wrap: anywhere; }
 .dl-title { margin: 4px 0 0; color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 .dl-follow { display: grid; gap: 6px; }
@@ -20,7 +20,7 @@
 .dl-item > summary { display: grid; gap: 4px; list-style: none; cursor: pointer; }
 .dl-item > summary::-webkit-details-marker { display: none; }
 .dl-item > summary:focus-visible { outline: 2px solid var(--tf-green); outline-offset: 2px; border-radius: var(--tf-radius-sm); }
-.dl-item > summary .dl-top::after { content: ''; flex: none; align-self: center; width: 12px; height: 12px; background: var(--tf-chevron) no-repeat center; transform: rotate(-90deg); transition: transform .15s; }
+.dl-item > summary .dl-top::after { content: ''; flex: none; align-self: center; width: 12px; height: 12px; background: var(--tf-chevron) no-repeat center; transform: rotate(-90deg); transition: transform var(--tf-transition); }
 .dl-item[open] > summary .dl-top::after { transform: none; }
 .dl-item[open] > summary { margin-bottom: 4px; }
 .dl-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
@@ -32,19 +32,19 @@
 .dl-item.no .dl-kind { background: var(--tf-faint); }
 .dl-act { color: var(--tf-green); font-size: var(--fs-xs); font-weight: 600; text-decoration: none; }
 a.dl-act:hover { text-decoration: underline; }
-.dl-req { margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: 1.45; }
+.dl-req { margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: var(--lh-text); }
 .dl-req b { font-weight: 600; color: var(--tf-text); }
 /* Раскрытая мера («нужно», «возможно»): заголовок — не кнопка, цитата — под своим тогглом. */
 .dl-item.dl-open .dl-top::after { content: none; }
 .dl-quote summary { color: var(--tf-faint); font-size: var(--fs-xs); cursor: pointer; }
 .dl-quote[open] summary { margin-bottom: 2px; }
-.dl-notes { display: grid; gap: 4px; margin: 0; padding-left: 20px; color: var(--tf-muted); font-size: var(--fs-sm); line-height: 1.45; }
-.dl-basis { margin: 2px 0 0; padding: 4px 8px; border-radius: var(--tf-radius); background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-xs); font-style: italic; line-height: 1.45; }
+.dl-notes { display: grid; gap: 4px; margin: 0; padding-left: 20px; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-text); }
+.dl-basis { margin: 2px 0 0; padding: 4px 8px; border-radius: var(--tf-radius); background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-xs); font-style: italic; line-height: var(--lh-text); }
 .dl-basis cite { display: block; margin-top: 2px; color: var(--tf-faint); font-size: var(--fs-xs); font-style: normal; }
-.dl-name { margin: 2px 0 0; padding: 4px 8px; border-radius: var(--tf-radius); background: var(--tf-warn-bg); color: var(--tf-warn-text); font-size: var(--fs-xs); line-height: 1.45; }
+.dl-name { margin: 2px 0 0; padding: 4px 8px; border-radius: var(--tf-radius); background: var(--tf-warn-bg); color: var(--tf-warn-text); font-size: var(--fs-xs); line-height: var(--lh-text); }
 .dl-name b { font-weight: 600; }
 .dl-more summary { padding: 2px 0; color: var(--tf-faint); font-size: var(--fs-xs); cursor: pointer; }
 .dl-more[open] { display: grid; gap: 6px; }
-.dl-empty { margin: 0; color: var(--tf-muted); font-size: var(--fs-sm); line-height: 1.45; }
+.dl-empty { margin: 0; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-text); }
 .dl-notice { margin: 0; color: var(--tf-warn-text); font-size: var(--fs-xs); }
 .dl-disclaimer { margin: 0; color: var(--tf-faint); font-size: var(--fs-xs); }

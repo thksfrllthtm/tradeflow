@@ -1,11 +1,11 @@
-/* Баннер проблем расчёта над итогами: свёрнутый — одна строка 36px, «Показать» — все проблемы и номера строк. */
-.rs-problems { display: grid; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+/* Баннер проблем расчёта над итогами (.card): свёрнутый — одна строка 36px, «Показать» — все проблемы и номера строк. */
+.rs-problems { display: grid; overflow: hidden; }
 .rs-problem-line, .rs-problems-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 36px; padding: 4px 12px; font-size: var(--fs-md); }
 .rs-problems-list { display: grid; margin: 0; padding: 0; list-style: none; }
 .rs-problems-list li { border-top: 1px solid var(--tf-border-inner); }
 .rs-problems .error { background: var(--tf-error-bg); color: var(--tf-error); }
 .rs-problems :is(.todo, .warn) { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
-.rs-problem-icon { display: inline-grid; flex: none; place-items: center; width: 18px; height: 18px; border-radius: 50%; font-size: var(--fs-xs); font-weight: 600; line-height: 1; }
+.rs-problem-icon { display: inline-grid; flex: none; place-items: center; width: 18px; height: 18px; border-radius: 50%; font-size: var(--fs-xs); font-weight: 600; line-height: var(--lh-none); }
 .rs-problems .error .rs-problem-icon { background: var(--tf-error); color: var(--tf-on-green); }
 /* Как .rs-state: «Проверить» (warn) — сплошной --tf-warn-dot, знак тёмный; «нет цены» (todo) — светлый круг с рамкой. */
 .rs-problems .warn .rs-problem-icon { background: var(--tf-warn-dot); color: var(--tf-text); }

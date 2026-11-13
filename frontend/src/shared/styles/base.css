@@ -18,7 +18,7 @@
 :root {
   font-family: var(--tf-font);
   font-size: 15px;
-  line-height: 1.5;
+  line-height: var(--lh-body);
   color: var(--tf-text);
   background: var(--tf-bg);
   font-synthesis: none;
@@ -72,17 +72,23 @@
   --tf-focus-ring: rgba(30, 91, 60, .2);
   --tf-overlay: rgba(20, 30, 24, .35);
   --tf-overlay-dark: rgba(12, 22, 16, .72); /* под просмотром фото */
+  --tf-photo-bg: #18221c;      /* тёмный фон под фото (просмотр фото строки) */
   /* Стрелка выпадающего списка; цвет — --tf-muted (#5b635e): в data-URI переменную не подставить. */
   --tf-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%235b635e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 
   --tf-disabled-opacity: .5;
   --tf-transition: .12s ease-out;
+  --tf-pulse: 1.2s ease-in-out infinite;  /* одна пульсация: «идёт работа» */
   --tf-caps-spacing: .04em;    /* заглавные надписи */
 
   /* Межстрочные интервалы и высоты элементов управления. */
   --lh-ui: 20px;               /* кнопки, поля, пункты меню */
+  --lh-body: 1.5;              /* текст страницы по умолчанию (body) */
   --lh-text: 1.45;             /* обычный текст */
   --lh-tight: 1.25;            /* заголовки */
+  --lh-none: 1;                /* значки, цифры в кружках */
+  --lh-xs: 16px;               /* мелкие метки и подписи (--fs-xs) */
+  --lh-sm: 18px;               /* чипы, теги, подписи (--fs-sm) */
   --h-sm: 28px;
   --h-md: 36px;
   /* Таблицы: шапка 36; список (.dir-table) — строка 40, в две строки текста — 52; лист (Excel, jspreadsheet, результат) — 36. */
@@ -98,8 +104,10 @@
   --tf-shadow-1: 0 1px 2px rgba(23, 32, 27, .08);
   --tf-shadow-pop: 0 12px 32px rgba(23, 32, 27, .14);
   --tf-shadow-modal: 0 20px 60px rgba(23, 32, 27, .22);
+  --tf-shadow-ring: 0 0 0 3px var(--tf-green-border);  /* кольцо фокуса и выбранной карточки */
 
   /* Слои: выпадашки < шапка < окна и панели < всплывающие сообщения. */
+  --z-raised: 2;             /* липкие шапки таблиц и колонок внутри своей прокрутки */
   --z-dropdown: 40;
   --z-header: 60;
   --z-overlay: 70;
@@ -188,7 +196,7 @@ body select:disabled { background-color: var(--tf-chip); color: var(--tf-muted);
   /* Закрытое поле — в одну строку: длинный текст обрезается, стрелка всегда справа. */
   select { position: relative; display: flex; align-items: center; overflow: hidden; white-space: nowrap; background-image: none; }
   /* Стрелка — на подложке цвета поля: закрывает конец длинного текста. */
-  select::picker-icon { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 30px; border-radius: 0 var(--tf-radius) var(--tf-radius) 0; background-color: inherit; background-image: var(--tf-chevron); background-repeat: no-repeat; background-position: center; transition: transform .15s; }
+  select::picker-icon { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 30px; border-radius: 0 var(--tf-radius) var(--tf-radius) 0; background-color: inherit; background-image: var(--tf-chevron); background-repeat: no-repeat; background-position: center; transition: transform var(--tf-transition); }
   select:open::picker-icon { transform: scaleY(-1); }
   select:open { border-color: var(--tf-green); outline: 2px solid var(--tf-focus-ring); }
   ::picker(select) {
@@ -202,7 +210,7 @@ body select:disabled { background-color: var(--tf-chip); color: var(--tf-muted);
     box-shadow: var(--tf-shadow-pop);
     scrollbar-width: thin;
   }
-  option { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 6px 12px; border-radius: 6px; color: var(--tf-text); font-size: var(--fs-md); line-height: 1.3; cursor: pointer; }
+  option { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 6px 12px; border-radius: var(--tf-radius-sm); color: var(--tf-text); font-size: var(--fs-md); line-height: var(--lh-tight); cursor: pointer; }
   option:hover, option:focus-visible { background: var(--tf-chip); outline: none; }
   option:checked { background: var(--tf-green-soft); font-weight: 600; }
   option::checkmark { order: 1; margin-left: auto; color: var(--tf-green); }
@@ -225,7 +233,7 @@ label {
   letter-spacing: .06em;
   text-transform: uppercase;
 }
-.muted { color: var(--tf-muted); line-height: 1.5; }
+.muted { color: var(--tf-muted); line-height: var(--lh-body); }
 .error { color: var(--tf-error); margin: 0; font-size: var(--fs-md); }
 
 /* ── Кнопки — один набор на весь сайт (React: shared/components/Button — те же классы).
@@ -255,7 +263,7 @@ button {
 .secondary:hover:not(:disabled), .icon-button:hover:not(:disabled) { border-color: var(--tf-muted); background-color: var(--tf-chip); }
 .danger { color: var(--tf-error); }
 .danger:hover:not(:disabled) { border-color: var(--tf-error-border); background: var(--tf-error-bg); }
-button.sm, .secondary.sm, .danger.sm { padding: 4px 11px; font-size: var(--fs-sm); line-height: 18px; }
+button.sm, .secondary.sm, .danger.sm { padding: 4px 11px; font-size: var(--fs-sm); line-height: var(--lh-sm); }
 button.lg, .secondary.lg { padding: 9px 17px; font-size: var(--fs-base); }
 .icon-button, .icon-button.sm, .icon-button.xs, .icon-button.lg { display: inline-grid; place-items: center; width: var(--h-md); height: var(--h-md); padding: 0; color: var(--tf-text-2); }
 .icon-button.sm { width: var(--h-sm); height: var(--h-sm); }
@@ -281,7 +289,7 @@ button.lg, .secondary.lg { padding: 9px 17px; font-size: var(--fs-base); }
 .file-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; margin: 0; white-space: nowrap; }
 .file-button-primary { padding: 7px 13px; border: 1px solid transparent; border-radius: var(--tf-radius); background: var(--tf-green); color: var(--tf-on-green); font-size: var(--fs-md); font-weight: 600; line-height: var(--lh-ui); cursor: pointer; transition: background var(--tf-transition); }
 .file-button-primary:hover:not(.is-disabled) { background: var(--tf-green-hover); }
-.file-button-primary.sm { padding: 4px 11px; font-size: var(--fs-sm); line-height: 18px; }
+.file-button-primary.sm { padding: 4px 11px; font-size: var(--fs-sm); line-height: var(--lh-sm); }
 .file-button input[type="file"] { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); border: 0; opacity: 0; }
 
 /* Загрузка на кнопке (Button loading): подпись в покое и при загрузке лежат друг на друге —
@@ -303,7 +311,7 @@ button.lg, .secondary.lg { padding: 9px 17px; font-size: var(--fs-base); }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
 
 /* ── Бейдж статуса: .badge + тон (ok, warn, error, info). Точка-статус в таблицах: .status-dot + тон. ── */
-.badge { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 2px 8px; border-radius: 999px; background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 600; line-height: 1.2; white-space: nowrap; }
+.badge { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 2px 8px; border-radius: 999px; background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 600; line-height: var(--lh-tight); white-space: nowrap; }
 .badge.ok { background: var(--tf-ok-bg); color: var(--tf-ok); }
 .badge.warn { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 .badge.error { background: var(--tf-error-bg); color: var(--tf-error); }
@@ -322,7 +330,7 @@ button.lg, .secondary.lg { padding: 9px 17px; font-size: var(--fs-base); }
    --tf-green — для действий и выбранного, --tf-ai — только для ИИ. Своя переменная тона на месте — --tone. */
 
 /* Чип: значение или фильтр-«таблетка» 28px. .chip-button — нажимаемый, тона warn / error и выбранный .active. */
-.chip, .chip-button { display: inline-flex; align-items: center; gap: 6px; min-height: var(--h-sm); padding: 0 12px; border: 1px solid transparent; border-radius: 999px; background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; line-height: 18px; white-space: nowrap; }
+.chip, .chip-button { display: inline-flex; align-items: center; gap: 6px; min-height: var(--h-sm); padding: 0 12px; border: 1px solid transparent; border-radius: 999px; background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; line-height: var(--lh-sm); white-space: nowrap; }
 .chip-button { border-color: var(--tf-border); background: var(--tf-card); color: var(--tf-text); cursor: pointer; }
 .chip-button:hover:not(:disabled) { border-color: var(--tf-muted); background: var(--tf-chip); }
 .chip.warn, .chip-button.warn { border-color: var(--tf-warn-border); background: var(--tf-warn-bg); color: var(--tf-warn-text); }
@@ -332,17 +340,59 @@ button.lg, .secondary.lg { padding: 9px 17px; font-size: var(--fs-base); }
 .chip-button.active, .chip-button.active:hover:not(:disabled) { border-color: var(--tf-green); background: var(--tf-green-soft); color: var(--tf-text); }
 
 /* Мелкая метка рядом с текстом: «ИИ», код валюты, код антидемпинга. */
-.tag { display: inline-flex; align-items: center; flex: none; padding: 0 6px; border-radius: var(--tf-radius-sm); background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 600; line-height: 18px; letter-spacing: 0; white-space: nowrap; }
+.tag { display: inline-flex; align-items: center; flex: none; padding: 0 6px; border-radius: var(--tf-radius-sm); background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 600; line-height: var(--lh-sm); letter-spacing: 0; white-space: nowrap; }
 
 /* Счётчик: число в таблетке; тона warn / error. В неактивном сегменте .dir-seg — белый (list-page.css). */
-.count { display: inline-block; min-width: 22px; padding: 0 8px; border-radius: 999px; background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 600; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
+.count { display: inline-block; min-width: 22px; padding: 0 8px; border-radius: 999px; background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 600; line-height: var(--lh-ui); text-align: center; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .count.warn { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 .count.error { background: var(--tf-error-bg); color: var(--tf-error); }
 
 /* Сообщение в странице (Alert): 8px 12px, скругление 8px, рамка по тону, --fs-sm / 500. */
-.alert { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 12px; border: 1px solid var(--tf-error-border); border-radius: var(--tf-radius); background: var(--tf-error-bg); color: var(--tf-error); font-size: var(--fs-sm); font-weight: 500; line-height: 1.45; }
+.alert { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 12px; border: 1px solid var(--tf-error-border); border-radius: var(--tf-radius); background: var(--tf-error-bg); color: var(--tf-error); font-size: var(--fs-sm); font-weight: 500; line-height: var(--lh-text); }
 .alert.warn { border-color: var(--tf-warn-border); background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 .alert.ok { border-color: var(--tf-ok-border); background: var(--tf-ok-bg); color: var(--tf-ok); }
 .alert.info { border-color: var(--tf-info-border); background: var(--tf-info-bg); color: var(--tf-info); }
 .alert-body { flex: 1 1 auto; min-width: 0; padding-block: 2px; }
 .alert > .icon-button { flex: none; color: inherit; }
+
+/* Карточка: рамка, скругление 12px, фон. Отступ: 0 (обёртка таблицы), .card-pad — 12px 16px, .card-pad-lg — 16px 20px. */
+.card { border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.card.card-pad { padding: 12px 16px; }
+.card.card-pad-lg { padding: 16px 20px; }
+
+/* Пустой экран (EmptyState): карточка по центру — значок, заголовок, пояснение, кнопка. Строка в таблице — .dir-empty. */
+.empty-state { display: grid; justify-items: center; gap: 8px; text-align: center; }
+.empty-state-title { margin: 4px 0 0; color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; }
+.empty-state-text { max-width: 440px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); line-height: var(--lh-text); }
+.empty-state > :is(button, a, .file-button):last-child { margin-top: 8px; }
+
+/* Текст загрузки — одно слово «Загружаем…». */
+.loading-text { color: var(--tf-muted); font-size: var(--fs-md); }
+
+/* Пульсация «идёт работа» — одна на сайт (--tf-pulse). */
+@keyframes tf-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.pulse { animation: tf-pulse var(--tf-pulse); }
+/* Индикатор «печатает»: три точки. */
+.typing { display: inline-flex; align-items: center; gap: 4px; }
+.typing i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: tf-pulse var(--tf-pulse); }
+.typing i:nth-child(2) { animation-delay: .2s; }
+.typing i:nth-child(3) { animation-delay: .4s; }
+@media (prefers-reduced-motion: reduce) { .pulse, .typing i { animation: none; } }
+
+/* Полоса прогресса (ProgressBar): 6px, 999px, дорожка --tf-border-inner. */
+.progress { position: relative; height: 6px; overflow: hidden; border-radius: 999px; background: var(--tf-border-inner); }
+.progress > span { position: absolute; inset: 0; border-radius: inherit; background: var(--tf-green); transform-origin: left; transition: transform var(--tf-transition); }
+.progress.ok > span { background: var(--tf-ok); }
+.progress.warn > span { background: var(--tf-warn-dot); }
+.progress.error > span { background: var(--tf-error); }
+
+/* Подвал списка (TableMore): «Показано X из Y» и «Показать ещё». */
+.table-more { display: flex; flex: none; align-items: center; justify-content: center; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--tf-border-inner); color: var(--tf-muted); font-size: var(--fs-md); }
+.table-more b { color: var(--tf-text); font-weight: 600; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
+
+/* Ссылка «назад» (BackLink): вторичная sm со стрелкой влево. */
+.back-link { display: inline-flex; align-items: center; gap: 4px; padding-left: 6px; text-decoration: none; }
+
+/* Подсказка у кнопок без текста (TooltipLayer). */
+.tooltip { position: fixed; z-index: var(--z-toast); max-width: 280px; padding: 4px 8px; border-radius: var(--tf-radius-sm); background: var(--tf-text); color: var(--tf-on-green); font-size: var(--fs-sm); font-weight: 500; line-height: var(--lh-text); pointer-events: none; transform: translate(-50%, -100%); }
+.tooltip.below { transform: translate(-50%, 0); }

@@ -17,7 +17,7 @@ import { authorName, initial, isWorking } from './chatSession'
 // Ответ «/троис»: какие бренды и рисунки ИИ увидел на фото и знаки реестра (или что их нет).
 function BrandAnswer({ result, withPhotos }: { result: BrandCheck; withPhotos: boolean }) {
   return <>
-    <div className="rc-answer">
+    <div className="card card-pad-lg rc-answer">
       {withPhotos && <p className="rc-answer-text">{result.brands.length > 0 ? <>На фото: <b>{result.brands.join(', ')}</b></> : 'На фото брендов не видно.'}</p>}
       {result.pictures.length > 0 && <p className="rc-answer-text">Рисунок на знаке: <b>{result.pictures.join(', ')}</b></p>}
       {result.compared > 0 && <p className="rc-note">Фото сверено с {result.compared} {plural(result.compared, 'логотипом', 'логотипами', 'логотипами')} реестра: с похожим рисунком и той же группы товаров.</p>}
@@ -46,7 +46,7 @@ export function Thread({ session, onPhoto, documentsDisabled, onDocuments, onSha
     <ShareIcon size={14} />
     Поделиться с сотрудником</button>
   return <>
-    {session.shared && <div className="rc-shared-banner" role="note">
+    {session.shared && <div className="card card-pad rc-shared-banner" role="note">
       <span className="rc-shared-avatar" aria-hidden="true">{initial(session.sharedBy)}</span>
       <span><b>Чат {authorName(session.sharedBy)}</b><small>Открыт вам для просмотра — уточнять и перезапускать может только автор</small></span>
     </div>}
@@ -84,8 +84,8 @@ export function Thread({ session, onPhoto, documentsDisabled, onDocuments, onSha
         default: return null
       }
     })()}</AnswerActions.Provider>)}
-    {session.status === 'searching' && <p className="rc-typing"><span /><span /><span /> ищу в базе решений…</p>}
-    {session.status === 'running' && <p className="rc-typing"><span /><span /><span /> {documentsRequested(session.messages) ? 'агенты разбирают справку и перечни параллельно…' : 'агент ищет код…'}</p>}
+    {session.status === 'searching' && <p className="rc-typing"><span className="typing"><i /><i /><i /></span> ищу в базе решений…</p>}
+    {session.status === 'running' && <p className="rc-typing"><span className="typing"><i /><i /><i /></span> {documentsRequested(session.messages) ? 'агенты разбирают справку и перечни параллельно…' : 'агент ищет код…'}</p>}
   </>
 }
 
@@ -181,7 +181,7 @@ function Steps({ messages, live }: { messages: AgentMessage[]; live: boolean }) 
       Ход поиска · {count} {count === 1 ? 'шаг' : count > 1 && count < 5 ? 'шага' : 'шагов'}{!live && (expanded ? <ChevronUpIcon size={14} /> : <ChevronDownIcon size={14} />)}
     </button>
     {expanded && <ol>{messages.map((message) => message.kind === 'tool'
-      ? <li key={message.id} className={[message.content.failed && 'failed', (message.content.tool === 'photo' || message.content.tool === 'look_at_photo') && 'block'].filter(Boolean).join(' ') || undefined}><span aria-hidden="true">{toolIcons[message.content.tool] ?? '•'}</span>{message.content.label}<small>{message.content.detail}</small>{message.content.url && <a href={message.content.url} target="_blank" rel="noreferrer" aria-label="Открыть источник" title="Открыть источник"><ExternalIcon size={14} /></a>}</li>
+      ? <li key={message.id} className={[message.content.failed && 'failed', (message.content.tool === 'photo' || message.content.tool === 'look_at_photo') && 'block'].filter(Boolean).join(' ') || undefined}><span aria-hidden="true">{toolIcons[message.content.tool] ?? '•'}</span>{message.content.label}<small>{message.content.detail}</small>{message.content.url && <a href={message.content.url} target="_blank" rel="noreferrer" aria-label="Открыть источник" data-tooltip="Открыть источник"><ExternalIcon size={14} /></a>}</li>
       : message.kind === 'text' ? <li key={message.id} className="thought">{message.content.text}</li> : null)}</ol>}
   </div>
 }
@@ -189,7 +189,7 @@ function Steps({ messages, live }: { messages: AgentMessage[]; live: boolean }) 
 type Hit = { id: number; code: string; name: string; thumb: string; note: string; verified: boolean }
 
 function BaseHits({ title, items }: { title: string; items: Hit[] }) {
-  return <div className="rc-base">
+  return <div className="card card-pad rc-base">
     <p className="rc-base-title">{title}</p>
     {items.map((item) => <div key={item.id} className="rc-base-row">
       {item.thumb ? <img src={item.thumb} alt="" /> : <span className="rc-base-nophoto" aria-hidden="true" />}

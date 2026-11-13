@@ -54,13 +54,13 @@ export function LegalActsUpdates() {
         <h3>Проверка актов</h3>
         <Button loading={busy || running} loadingText="Проверяем…" onClick={() => void startCheck()}>Проверить сейчас</Button>
       </div>
-      {!checks ? <p className="dbase-muted">Загрузка…</p> : !last ? <p className="dbase-muted">Проверок ещё не было. По расписанию её запускает внешний вызов (LEGAL_ACTS_CHECK_TOKEN), раз в неделю.</p>
+      {!checks ? <p className="loading-text dbase-muted">Загружаем…</p> : !last ? <p className="dbase-muted">Проверок ещё не было. По расписанию её запускает внешний вызов (LEGAL_ACTS_CHECK_TOKEN), раз в неделю.</p>
         : <CheckSummary check={last} amendments={amendments} onResolved={load} onError={setActionError} />}
     </section>
 
     <section className="dbase-block">
       <h3>Новые редакции на одобрение</h3>
-      {!revisions ? <p className="dbase-muted">Загрузка…</p> : revisions.length === 0 ? <p className="dbase-muted">Новых редакций нет.</p>
+      {!revisions ? <p className="loading-text dbase-muted">Загружаем…</p> : revisions.length === 0 ? <p className="dbase-muted">Новых редакций нет.</p>
         : <table className="sheet dir-table tall dbase-table">
           <thead><tr><th>Акт</th><th className="c-when">Редакция</th><th className="c-measures">Строк</th><th>Проверить</th></tr></thead>
           <tbody>{revisions.map((row) => <tr key={row.id} tabIndex={0} onClick={() => setOpenRevision(row.id)} onKeyDown={(event) => { if (event.key === 'Enter') setOpenRevision(row.id) }}>
@@ -75,7 +75,7 @@ export function LegalActsUpdates() {
     <section className="dbase-block">
       <h3>Коды прошлой редакции ТН ВЭД</h3>
       <p className="dbase-muted">Кода нет в текущей номенклатуре. Пока новый код не подтверждён, строка находится и по предложенному коду, но только как «возможно» с пометкой «код прошлой редакции».</p>
-      {!suggestions ? <p className="dbase-muted">Загрузка…</p> : suggestions.length === 0 ? <p className="dbase-muted">Неподтверждённых кодов нет.</p>
+      {!suggestions ? <p className="loading-text dbase-muted">Загружаем…</p> : suggestions.length === 0 ? <p className="dbase-muted">Неподтверждённых кодов нет.</p>
         : <table className="sheet dir-table tall dbase-table">
           <thead><tr><th className="c-code">Код в акте</th><th>Новый код</th><th>Откуда предложение</th><th className="c-measures">Строк</th><th>Акты</th></tr></thead>
           <tbody>{suggestions.map((group) => <SuggestionRow key={group.codePrefix + group.suggestionSource} group={group} onDone={load} onError={setActionError} />)}</tbody>
@@ -171,7 +171,7 @@ function RevisionPanel({ id, onClose, onDecided }: { id: number; onClose: () => 
   return <Drawer className="dbase-entry" title={`Редакция №${id}`} subtitle={revision ? `от ${day(revision.revisionDate)}` : ''} onClose={onClose} footer={footer}>
     {error && <Alert>{error}</Alert>}
     {decideError && <Toast onClose={() => setDecideError('')}>{decideError}</Toast>}
-    {!revision && !error && <p className="dbase-empty">Загрузка…</p>}
+    {!revision && !error && <p className="loading-text dbase-empty">Загружаем…</p>}
     {revision && <>
       {revision.attention && <Alert tone="warn" className="dbase-alert"><b>Проверьте внимательно:</b> {revision.attention}</Alert>}
       <p className="dbase-product"><a href={revision.sourceUrl} target="_blank" rel="noreferrer">Текст редакции<ExternalIcon size={14} /></a>

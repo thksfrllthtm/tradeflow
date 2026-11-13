@@ -6,11 +6,13 @@ import '@/shared/styles/app-shell.css'
 import '@/shared/styles/sheet.css'
 import { App } from '@/app/App'
 import { ConfirmProvider } from '@/shared/components/ConfirmDialog/ConfirmDialog'
+import { TooltipLayer } from '@/shared/components/Tooltip/Tooltip'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ConfirmProvider>
       <App />
+      <TooltipLayer />
     </ConfirmProvider>
   </StrictMode>,
 )

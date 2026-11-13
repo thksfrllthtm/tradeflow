@@ -20,6 +20,7 @@ import { ProductDirectoryEntry } from './types'
 import '@/shared/styles/list-page.css'
 import './productDirectory.css'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
+import { EmptyRow, NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
 
 export function ProductDirectoryPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   // Справочники меняет только администратор; остальные сотрудники их просматривают.
@@ -83,7 +84,7 @@ export function ProductDirectoryPage({ user, onLogout }: { user: User; onLogout:
       {canEdit && transfer.panel}
       {error && <Alert onClose={() => setError('')}>{error}</Alert>}
       {actionError && <Toast onClose={() => setActionError('')}>{actionError}</Toast>}
-      <section className="pd-card" aria-label="Карточки товаров">
+      <section className="card pd-card" aria-label="Карточки товаров">
         <DirectoryToolbar query={query} placeholder="Название, код или синоним" status={status} showArchived={showArchived} onQuery={setQuery} onStatus={setStatus} onShowArchived={setShowArchived}
           count={loading ? undefined : `${filtered ? 'Найдено' : 'Всего'}: ${items.length}`} />
         <div className={loading && items.length > 0 ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
@@ -93,7 +94,7 @@ export function ProductDirectoryPage({ user, onLogout }: { user: User; onLogout:
               <th className="c-unit">Ед.</th><th className="c-status">Статус</th><th className="c-actions" aria-label="Действия" />
             </tr></thead>
             <tbody>
-              {items.length === 0 ? <tr><td colSpan={7} className="dir-empty">{loading ? 'Загрузка…' : filtered ? 'Ничего не найдено. Измените поиск или фильтр.' : canEdit ? 'Карточек товаров пока нет. Добавьте первую.' : 'Карточек товаров пока нет.'}</td></tr>
+              {items.length === 0 ? <EmptyRow colSpan={7}>{loading ? 'Загружаем…' : filtered ? NOTHING_FOUND : canEdit ? 'Карточек товаров пока нет. Добавьте первую.' : 'Карточек товаров пока нет.'}</EmptyRow>
                 : items.map((item) => {
                   const extra = [item.nameZh, item.synonymsRu[0] && `синоним: ${item.synonymsRu[0]}`].filter(Boolean).join(' · ')
                   const rates = codes[item.code]

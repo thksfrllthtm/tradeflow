@@ -73,21 +73,21 @@ export function HomePage({ user, onLogout }: { user: User; onLogout: () => void 
         <div className="home-grid">
           <aside className="home-side" aria-label="Действия и последние сметы">
             <div className="home-actions">
-              {estimator && <Link className="home-action primary" href={paths.goods()} onClick={createEstimate} title="Загрузите инвойс Excel и получите расчёт растаможки">
+              {estimator && <Link className="card home-action primary" href={paths.goods()} onClick={createEstimate} title="Загрузите инвойс Excel и получите расчёт растаможки">
                 <ActionBody icon={<PlusIcon />} title="Новая смета" text="Загрузите инвойс Excel и получите расчёт растаможки" />
               </Link>}
-              <Link className="home-action" href={paths.nomenclature} title="Полная номенклатура ТН ВЭД ЕАЭС: поиск кода, ставки пошлины и НДС">
+              <Link className="card home-action" href={paths.nomenclature} title="Полная номенклатура ТН ВЭД ЕАЭС: поиск кода, ставки пошлины и НДС">
                 <ActionBody icon={<BookIcon />} title="Номенклатура ТН ВЭД" text="Поиск кода, ставки пошлины и НДС" />
               </Link>
-              <Link className="home-action" href={paths.utilFee} title="Расчёт утильсбора за товар или упаковку">
+              <Link className="card home-action" href={paths.utilFee} title="Расчёт утильсбора за товар или упаковку">
                 <ActionBody icon={<CalculatorIcon />} title="Утильсбор" text="Расчёт утильсбора за товар или упаковку" />
               </Link>
-              <Link className="home-action" href={paths.exportCheck} title="Сравнить инвойс с экспортной декларацией из Китая: итоги, реквизиты и каждая строка">
+              <Link className="card home-action" href={paths.exportCheck} title="Сравнить инвойс с экспортной декларацией из Китая: итоги, реквизиты и каждая строка">
                 <ActionBody icon={<CheckIcon />} title="Сверка экспортной" text="Инвойс против экспортной декларации КНР" />
               </Link>
             </div>
 
-            {admin && decisionCount > 0 && <Link className="home-notice" href={`${paths.decisions}?status=pending`}>
+            {admin && decisionCount > 0 && <Link className="card home-notice" href={`${paths.decisions}?status=pending`}>
               <span className="status-dot warn" aria-hidden="true" />
               <span><b>{decisionCount} {plural(decisionCount, 'решение', 'решения', 'решений')} по кодам</b> {plural(decisionCount, 'ждёт', 'ждут', 'ждут')} вашей проверки в базе решений</span>
               <ChevronRightIcon />
@@ -101,9 +101,9 @@ export function HomePage({ user, onLogout }: { user: User; onLogout: () => void 
               {listError ? <Alert action={<button type="button" className="button-link" onClick={loadEstimates}>Повторить</button>}>
                 <b>Сметы не загрузились.</b> {listError}
               </Alert>
-                : estimates === null ? <div className="home-list" aria-busy="true" aria-label="Загружаем сметы">{[0, 1, 2].map((key) => <div key={key} className="home-row skeleton" />)}</div>
+                : estimates === null ? <div className="card home-list" aria-busy="true" aria-label="Загружаем сметы">{[0, 1, 2].map((key) => <div key={key} className="home-row skeleton pulse" />)}</div>
                 : recent.length === 0 ? <div className="home-state">Смет пока нет. Нажмите «Новая смета» — она появится здесь.</div>
-                : <div className="home-list">
+                : <div className="card home-list">
                   {recent.map((estimate) =>
                     <Link key={estimate.id} className="home-row" href={paths.goods(estimate.id)} title={estimateName(estimate)}>
                       <strong>{estimateName(estimate)}</strong>

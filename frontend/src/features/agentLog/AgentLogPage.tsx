@@ -15,6 +15,7 @@ import '@/shared/styles/list-page.css'
 import './agentLog.css'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
+import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
 
 const pageSize = 50
 const onlyOptions: { value: LogFilter['only']; label: string }[] = [
@@ -69,7 +70,7 @@ export function AgentLogPage({ user, onLogout }: { user: User; onLogout: () => v
         <Stat label="Время работы" value={durationText(summary.seconds)} note={`тень: ${durationText(summary.shadowSeconds)}`} />
         <ShadowStat shadow={shadow} />
       </div>}
-      <div className="alog-card">
+      <div className="card alog-card">
         <div className="alog-filterbar">
           <label className="alog-period">
             <span>Период</span>
@@ -86,7 +87,7 @@ export function AgentLogPage({ user, onLogout }: { user: User; onLogout: () => v
           </label>
           <Tabs label="Выборка" value={filter.only} options={onlyOptions} onChange={(value) => change({ only: value as LogFilter['only'] })} />
           <Tabs label="Режим" value={filter.mode} options={modeOptions} onChange={(value) => change({ mode: value })} />
-          {loading && <span className="alog-loading" role="status">Загрузка…</span>}
+          {loading && <span className="loading-text alog-loading" role="status">Загружаем…</span>}
         </div>
         <div className={loading && data ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
           <table className="sheet dir-table tall alog-table">
@@ -97,12 +98,12 @@ export function AgentLogPage({ user, onLogout }: { user: User; onLogout: () => v
             </tr></thead>
             <tbody>
               {!data || data.rows.length === 0
-                ? <tr><td colSpan={8} className="dir-empty">{loading ? 'Загрузка…' : 'Подборов за период нет. Расширьте период или снимите фильтры.'}</td></tr>
+                ? <tr><td colSpan={8} className="dir-empty">{loading ? 'Загружаем…' : 'Подборов за период нет. Расширьте период или снимите фильтры.'}</td></tr>
                 : data.rows.map((row) => <LogRowView key={row.id} row={row} onOpen={() => setSelected(row.id)} />)}
             </tbody>
           </table>
         </div>
-        <div className="alog-more">
+        <div className="table-more alog-more">
           <span>{rangeText(page, pageSize, total)}</span>
           {pages > 1 && <div>
             <button type="button" className="secondary" onClick={() => setPage(page - 1)} disabled={page <= 1 || loading}><ArrowLeftIcon size={14} />Новее</button>
@@ -125,22 +126,22 @@ function Tabs({ label, value, options, onChange }: { label: string; value: strin
 }
 
 function Stat({ label, value, note }: { label: string; value: string; note: string }) {
-  return <div className="alog-stat"><small>{label}</small><strong>{value}</strong><span>{note}</span></div>
+  return <div className="card alog-stat"><small>{label}</small><strong>{value}</strong><span>{note}</span></div>
 }
 
 // Тень: модель и расход против бюджета полоской; выключена — как её включить.
 function ShadowStat({ shadow }: { shadow: LogPage['shadow'] }) {
-  if (!shadow.enabled) return <div className="alog-stat shadow">
+  if (!shadow.enabled) return <div className="card alog-stat shadow">
     <small>Тень</small>
     <strong><i className="status-dot" aria-hidden="true" />выключена</strong>
     <span title="Включается на странице «Обновление данных»; на сервере нужны TNVED_AI_SHADOW_MODEL и TNVED_AI_SHADOW_BUDGET_USD">включается в «Обновлении данных»</span>
   </div>
   const spent = Number(shadow.spentUsd), budget = Number(shadow.budgetUsd)
   const share = budget > 0 ? Math.min(100, Math.round((spent * 100) / budget)) : 0
-  return <div className="alog-stat shadow" title={`фото ${shadow.vision ? 'смотрит сама' : 'по описанию модели для фото'}`}>
+  return <div className="card alog-stat shadow" title={`фото ${shadow.vision ? 'смотрит сама' : 'по описанию модели для фото'}`}>
     <small>Тень</small>
     <strong><i className="status-dot ok" aria-hidden="true" />{shadow.model}</strong>
-    <span className="alog-bar" role="progressbar" aria-valuenow={share} aria-valuemin={0} aria-valuemax={100} aria-label="Расход бюджета тени"><i style={{ width: `${share}%` }} /></span>
+    <ProgressBar className="alog-bar" value={share} label="Расход бюджета тени" />
     <span>${spent.toFixed(2)} из ${budget.toFixed(2)} · сегодня {shadow.today}{shadow.dailyLimit ? ` из ${shadow.dailyLimit}` : ''}</span>
   </div>
 }

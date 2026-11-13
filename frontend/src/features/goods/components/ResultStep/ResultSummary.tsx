@@ -48,7 +48,7 @@ export function ResultSummary({ result, calculating, delivery, sirInvoiceRows, i
   const total = displayNumber(result.totals.customsPaymentsKzt)
 
   return (
-    <section className={calculating ? 'rs-summary calculating' : 'rs-summary'} aria-label="Итоги расчёта" aria-busy={calculating}>
+    <section className={calculating ? 'rs-summary card calculating' : 'rs-summary card'} aria-label="Итоги расчёта" aria-busy={calculating}>
       <div className={notCalculated ? 'rs-sum-in' : 'rs-sum-in done'}>
         <div className="rs-sum-total">
           {/* «≈ USD», «без N строк» и «пересчёт…» — мелко в строке подписи: итог в две строки, как слагаемые. */}

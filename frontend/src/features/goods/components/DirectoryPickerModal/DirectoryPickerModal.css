@@ -37,7 +37,7 @@
 .dp-table-head { min-height: var(--row-head); margin: 0 20px; padding: 0 12px; border-bottom: 1px solid var(--tf-border); background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; }
 .dp-table-head span:nth-child(n + 3) { text-align: right; }
 /* max-content: иначе при прокрутке grid ужимает строки и обрезает вторую строку названия и подпись. */
-.dp-list { display: grid; flex: 1 1 auto; grid-auto-rows: max-content; align-content: start; gap: 2px; min-height: 180px; padding: 6px 20px 12px; overflow-x: hidden; overflow-y: auto; transition: opacity .15s; }
+.dp-list { display: grid; flex: 1 1 auto; grid-auto-rows: max-content; align-content: start; gap: 2px; min-height: 180px; padding: 6px 20px 12px; overflow-x: hidden; overflow-y: auto; transition: opacity var(--tf-transition); }
 .dp-list.dp-loading { opacity: .6; }
 .dp-list .dp-item {
   width: 100%;
@@ -55,7 +55,7 @@
 .dp-list .dp-item:hover:not(:disabled) { border-color: transparent; background: var(--tf-bg); }
 .dp-list .dp-item.active, .dp-list .dp-item.active:hover:not(:disabled) { border-color: var(--tf-green); background: var(--tf-green-soft); }
 .dp-item-text { display: grid; gap: 1px; min-width: 0; }
-.dp-item-name { overflow: hidden; color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; line-height: 1.35; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.dp-item-name { overflow: hidden; color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; line-height: var(--lh-sm); text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .dp-item-context { overflow: hidden; color: var(--tf-muted); font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
 .dp-item-rate { color: var(--tf-text); font-size: var(--fs-md); font-variant-numeric: tabular-nums; font-family: var(--tf-num); text-align: right; white-space: nowrap; }
 .dp-item-missing { grid-column: 3 / -1; justify-self: end; }
@@ -67,7 +67,7 @@
 /* Низ (.modal-foot): к каким строкам, подсказка, кнопки */
 .dp-target { color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; white-space: nowrap; }
 .dp-keys { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
-.dp-keys kbd { display: inline-block; min-width: 18px; margin-right: 2px; padding: 0 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); background: var(--tf-chip); color: var(--tf-text-2); font-family: inherit; font-size: var(--fs-sm); line-height: 17px; text-align: center; }
+.dp-keys kbd { display: inline-block; min-width: 18px; margin-right: 2px; padding: 0 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); background: var(--tf-chip); color: var(--tf-text-2); font-family: inherit; font-size: var(--fs-sm); line-height: var(--lh-sm); text-align: center; }
 
 @media (max-width: 640px) {
   .dp-table-head, .dp-list .dp-item { grid-template-columns: 112px minmax(0, 1fr) 72px; }

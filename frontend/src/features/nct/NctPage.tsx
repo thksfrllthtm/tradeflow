@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
-import { ChevronLeftIcon } from '@/shared/components/icons'
+import { BackLink } from '@/shared/components/BackLink/BackLink'
+import { EmptyRow } from '@/shared/components/EmptyState/EmptyState'
+import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
 import { formatRuDate } from '@/shared/lib/dates'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
@@ -36,7 +38,7 @@ export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }
     <AppHeader user={user} section="nct" onLogout={onLogout} />
     <section className="directory-page nct-page">
       <PageHead title={importing ? 'Новая партия' : 'Получение NTIN'} count={!importing && items.length > 0 ? items.length : undefined}
-        back={importing && items.length > 0 ? <button type="button" className="secondary sm nct-crumb" onClick={() => setImporting(false)}><ChevronLeftIcon size={14} />Назад к партиям</button> : undefined}
+        back={importing && items.length > 0 ? <BackLink onClick={() => setImporting(false)}>Назад к партиям</BackLink> : undefined}
         subtitle={importing ? 'Инвойс поставщика → заявки на карточки товаров в Национальном каталоге товаров: одна строка — одна заявка.'
           : 'Заявки на карточки товаров в Национальном каталоге товаров по инвойсу и полученные коды NTIN.'}
         actions={<>
@@ -45,7 +47,7 @@ export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }
         </>} />
       {error && <Alert>{error}</Alert>}
       {importing ? <InvoiceImport onCreated={(id) => navigate(paths.nct(id))} />
-        : <section className="nct-card nct-list" aria-label="Партии">
+        : <section className="card nct-card nct-list" aria-label="Партии">
           <div className={loading ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
             <table className="sheet dir-table tall nct-batches">
               <thead><tr>
@@ -55,7 +57,7 @@ export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }
                 <th className="nct-who-col">Загрузил</th>
               </tr></thead>
               <tbody>
-                {items.length === 0 ? <tr><td colSpan={4} className="dir-empty">{loading ? 'Загрузка…' : 'Партий пока нет.'}</td></tr>
+                {items.length === 0 ? <EmptyRow colSpan={4}>{loading ? 'Загружаем…' : 'Партий пока нет.'}</EmptyRow>
                   : items.map((item) => <tr key={item.id} onClick={() => navigate(paths.nct(item.id))}>
                     <td>
                       <Link className="nct-batch-name" href={paths.nct(item.id)} onClick={(event) => event.stopPropagation()}>{item.name}</Link>
@@ -81,7 +83,7 @@ function Progress({ item }: { item: NctBatchSummary }) {
   const stages: [string, number][] = [['ОКТРУ', item.confirmed], ['Отправлено', item.sent], ['NTIN', item.completed]]
   return <ol className="nct-progress">
     {stages.map(([label, value]) => <li key={label} className={item.rows > 0 && value >= item.rows ? 'full' : undefined}>
-      <span className="nct-bar" aria-hidden="true"><span style={{ width: `${item.rows ? Math.min(value / item.rows, 1) * 100 : 0}%` }} /></span>
+      <ProgressBar value={Math.min(value, item.rows)} max={item.rows} label={`${label}: ${value} из ${item.rows}`} />
       <span>{label} <b>{value}</b>/{item.rows}</span>
     </li>)}
   </ol>

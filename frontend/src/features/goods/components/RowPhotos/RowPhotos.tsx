@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { photosOf } from '@/shared/lib/itemPhotos'
 import { GoodsItemInput } from '@/shared/types/goods'
 import { MAX_ROW_PHOTOS } from '../../lib/rowPhotos'
+import { NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { IconButton } from '@/shared/components/Button/Button'
 import { Modal } from '@/shared/components/Modal/Modal'
@@ -99,13 +100,13 @@ export function RowPhotos({ items, itemId, startIndex, onClose, onRemove, onMake
             <span className="rp-row">Строка {rowIndex + 1}</span>
             <h2 title={rowName(item)}>{rowName(item)}</h2>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="Закрыть" title="Закрыть (Esc)"><CloseIcon /></button>
+          <button type="button" className="icon-button" onClick={onClose} aria-label="Закрыть" data-tooltip="Закрыть (Esc)"><CloseIcon /></button>
         </header>
 
         <section className="rp-section">
           <h3>Фото строки <span className="count">{photos.length}</span></h3>
           <div className="rp-grid" role="listbox" aria-label="Все фото строки">
-            {photos.map((photo, at) => <button key={at} type="button" role="option" aria-selected={at === current} className={at === current ? 'rp-thumb active' : 'rp-thumb'} onClick={() => select(at)} title={at === 0 ? 'Главное фото' : `Фото ${at + 1}`}>
+            {photos.map((photo, at) => <button key={at} type="button" role="option" aria-selected={at === current} className={at === current ? 'rp-thumb active' : 'rp-thumb'} onClick={() => select(at)} data-tooltip={at === 0 ? 'Главное фото' : `Фото ${at + 1}`} aria-label={at === 0 ? 'Главное фото' : `Фото ${at + 1}`}>
               <img src={photo} alt="" />{at === 0 && <i>главное</i>}
             </button>)}
           </div>
@@ -135,7 +136,7 @@ export function RowPhotos({ items, itemId, startIndex, onClose, onRemove, onMake
                     </button>
                   </li>
                 })}
-                {targets.length === 0 && <li className="rp-target-none">Строк не найдено</li>}
+                {targets.length === 0 && <li className="rp-target-none">{NOTHING_FOUND}</li>}
               </ul>
             </div>}
           </div>

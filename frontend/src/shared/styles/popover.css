@@ -4,7 +4,7 @@
 .popover > hr { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--tf-border-inner); }
 
 /* Пункт меню: 36px, 0 12px, скругление 8px, --fs-md / 500. */
-.menu-item { display: flex; flex: none; align-items: center; gap: 8px; width: 100%; min-height: var(--h-md); height: auto; padding: 0 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; line-height: 1.3; text-align: left; white-space: normal; cursor: pointer; }
+.menu-item { display: flex; flex: none; align-items: center; gap: 8px; width: 100%; min-height: var(--h-md); height: auto; padding: 0 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; line-height: var(--lh-tight); text-align: left; white-space: normal; cursor: pointer; }
 .menu-item:hover:not(:disabled), .menu-item:focus-visible, .menu-item[aria-selected="true"] { background: var(--tf-chip); }
 .menu-item:focus-visible { outline: 2px solid var(--tf-green); outline-offset: -2px; }
 .menu-item.active, .menu-item[aria-checked="true"] { background: var(--tf-green-soft); }

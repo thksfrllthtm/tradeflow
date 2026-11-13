@@ -44,7 +44,7 @@ export function AgentLogEntryPanel({ id, onClose }: { id: number; onClose: () =>
   // Пока открыто фото, Esc закрывает только его (у просмотра фото свой обработчик Esc).
   return <>
     <Drawer className="alog-entry" onClose={onClose} title={row ? row.name || 'Подбор' : 'Подбор'}
-      subtitle={row ? <>{row.user} · <time dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</time> · {row.mode === 'reference' ? 'чат-справочник' : 'строка сметы'}{row.runs > 1 ? ` · ходов: ${row.runs}` : ''}</> : 'Загрузка…'}>
+      subtitle={row ? <>{row.user} · <time dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</time> · {row.mode === 'reference' ? 'чат-справочник' : 'строка сметы'}{row.runs > 1 ? ` · ходов: ${row.runs}` : ''}</> : 'Загружаем…'}>
         {error && <Alert>{error}</Alert>}
         {entry && row && item && <>
           <section className="alog-item">
@@ -81,7 +81,7 @@ export function AgentLogEntryPanel({ id, onClose }: { id: number; onClose: () =>
 
 function ModelColumn({ title, model, messages, transcript }: { title: string; model: LogModel | null; messages: AgentMessage[]; transcript: TranscriptMessage[] }) {
   const outcome = modelOutcome(model)
-  return <section className="alog-column">
+  return <section className="card card-pad alog-column">
     <header>
       <h3>{title}{model && <small>{model.model}</small>}</h3>
       {model ? <div className="alog-metrics">
@@ -143,7 +143,7 @@ function LogMessage({ message, previous }: { message: AgentMessage; previous?: A
 function ReadOnlyResult({ result, previous }: { result: AgentResult; previous?: AgentResult }) {
   const main = result.candidates.filter((candidate) => candidate.verdict !== 'no')
   const rejected = result.candidates.filter((candidate) => candidate.verdict === 'no')
-  if (result.followUp || (previous && main.length > 0 && mainCodes(previous) === mainCodes(result))) return <section className="ag-result">
+  if (result.followUp || (previous && main.length > 0 && mainCodes(previous) === mainCodes(result))) return <section className="card card-pad ag-result">
     {result.description && <p className="ag-desc"><LinkText text={result.description} /></p>}
     {result.followUp && <FollowUpDocuments followUp={result.followUp} />}
     {result.followUp?.name && <p className="ag-name">Наименование: {result.followUp.name}</p>}
@@ -156,7 +156,7 @@ function ReadOnlyResult({ result, previous }: { result: AgentResult; previous?: 
     <CandidateWhy candidate={candidate} />
     {candidate.declarations && <div className="ag-actions"><DeclarationsLink candidate={candidate} /></div>}
   </article>
-  return <section className="ag-result">
+  return <section className="card card-pad ag-result">
     <header className="ag-section-head"><h3>Предложение</h3></header>
     {result.description && <p className="ag-desc"><LinkText text={result.description} /></p>}
     {main.length > 0 ? main.map(card) : <Alert tone="info">Подходящего кода модель не нашла.</Alert>}

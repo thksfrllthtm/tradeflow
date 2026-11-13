@@ -23,7 +23,7 @@
 .dbase-table .c-code code { font-family: var(--tf-mono); font-size: var(--fs-md); font-weight: 400; letter-spacing: 0; }
 .dbase-approved { vertical-align: -2px; }
 .dbase-table .c-name { max-width: 0; }
-.dbase-table .c-name span { display: -webkit-box; overflow: hidden; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.dbase-table .c-name span { display: -webkit-box; overflow: hidden; line-height: var(--lh-sm); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .dbase-table .c-measures { width: 130px; }
 /* 220px — «СС · ДС · Условный выпуск» входит целиком; длиннее — многоточие и подсказка. */
 .dbase-table .c-kinds { width: 220px; max-width: 220px; }
@@ -36,6 +36,7 @@
 .dbase-table .c-title small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dbase-table .c-title a { display: block; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-xs); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
 .dbase-table .c-title a:hover { color: var(--tf-green); text-decoration: underline; }
+/* Текст в панели (загрузка, «ответов ещё нет»); пустая таблица — EmptyRow (.dir-empty). */
 .dbase-empty { padding: 16px 12px; color: var(--tf-muted); font-size: var(--fs-md); text-align: center; }
 
 /* Меры в таблице кодов: «нужно / возможно / нет» числами, нули серые. */
@@ -65,7 +66,7 @@
 .dbase-versions { display: flex; align-items: center; gap: 10px; margin: 0 0 16px; font-weight: 400; }
 .dbase-versions > span { color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
 .dbase-versions select { width: auto; min-width: 260px; margin: 0; font-family: var(--tf-num); }
-.dbase-product { display: grid; gap: 2px; margin: 0 0 12px; color: var(--tf-text); font-size: var(--fs-md); line-height: 1.45; }
+.dbase-product { display: grid; gap: 2px; margin: 0 0 12px; color: var(--tf-text); font-size: var(--fs-md); line-height: var(--lh-text); }
 .dbase-product a { display: inline-flex; align-items: center; justify-self: start; gap: 4px; }
 .dbase-product small { color: var(--tf-muted); font-size: var(--fs-xs); }
 .dbase-goods { max-width: 90ch; margin-bottom: 16px; }
@@ -77,12 +78,12 @@
 .dbase-acts { margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); list-style: none; }
 .dbase-acts li { display: grid; gap: 2px; padding: 8px 12px; border-top: 1px solid var(--tf-border-inner); }
 .dbase-acts li:first-child { border-top: 0; }
-.dbase-acts a { display: -webkit-box; overflow: hidden; color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; line-height: 1.4; text-decoration: none; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.dbase-acts a { display: -webkit-box; overflow: hidden; color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; line-height: var(--lh-ui); text-decoration: none; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .dbase-acts a:hover { color: var(--tf-green); text-decoration: underline; text-underline-offset: 2px; }
 .dbase-acts small { color: var(--tf-muted); font-size: var(--fs-xs); }
 .dbase-help summary { cursor: pointer; color: var(--tf-text-2); font-size: var(--fs-md); }
 .dbase-help summary a { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; color: var(--tf-green); }
-.dbase-help pre { max-height: 420px; margin: 8px 0 0; padding: 8px 12px; overflow: auto; border: 1px solid var(--tf-border-inner); border-radius: var(--tf-radius); background: var(--tf-bg); font-size: var(--fs-xs); line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
+.dbase-help pre { max-height: 420px; margin: 8px 0 0; padding: 8px 12px; overflow: auto; border: 1px solid var(--tf-border-inner); border-radius: var(--tf-radius); background: var(--tf-bg); font-size: var(--fs-xs); line-height: var(--lh-text); white-space: pre-wrap; word-break: break-word; }
 
 /* Карточка локального акта: строка описания, полоса «переключатель · фильтр · счётчик». */
 .dbase-actmeta { margin: 0 0 12px; font-size: var(--fs-sm); }
@@ -92,13 +93,13 @@
 .dbase-bar > .dbase-muted { margin-left: auto; font-size: var(--fs-sm); }
 .dbase-entry .dbase-table th.c-pos { width: 30%; }
 .dbase-entry .dbase-table th.c-doc { width: 22%; }
-.dbase-text { max-width: 100ch; margin-top: 10px; font: inherit; font-size: var(--fs-md); line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+.dbase-text { max-width: 100ch; margin-top: 10px; font: inherit; font-size: var(--fs-md); line-height: var(--lh-text); white-space: pre-wrap; word-break: break-word; }
 .dbase-diff td { vertical-align: top; }
 
 /* Сравнение: готовность и сводка — шапка над таблицей. */
 .dbase-compare-head { display: grid; gap: 8px; padding: 12px; border-bottom: 1px solid var(--tf-border); }
 .dbase-compare-summary .alog-stat span { white-space: normal; }
-.dbase-readiness { display: grid; gap: 10px; padding: 12px 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.dbase-readiness { display: grid; gap: 10px; }
 .dbase-readiness header { display: flex; align-items: center; gap: 12px; }
 .dbase-readiness h3 { margin: 0; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; }
 .dbase-readiness dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; }
@@ -109,10 +110,7 @@
 .dbase-readiness dd b { color: var(--tf-text); font-family: var(--tf-num); font-size: var(--fs-lg); font-weight: 600; }
 .dbase-readiness .warn dd b { color: var(--tf-warn-text); }
 .dbase-readiness .bad dd b { color: var(--tf-error); }
-.dbase-readiness progress { appearance: none; width: 100%; height: 6px; margin-top: 6px; overflow: hidden; border: 0; border-radius: 999px; background: var(--tf-border); }
-.dbase-readiness progress::-webkit-progress-bar { background: var(--tf-border); }
-.dbase-readiness progress::-webkit-progress-value { border-radius: 999px; background: var(--tf-green); }
-.dbase-readiness progress::-moz-progress-bar { border-radius: 999px; background: var(--tf-green); }
+.dbase-readiness .progress { margin-top: 6px; }
 .dbase-readiness > small { color: var(--tf-muted); font-size: var(--fs-sm); }
 @media (max-width: 900px) {
   .dbase-readiness dl { grid-template-columns: minmax(0, 1fr); gap: 10px; }
@@ -124,7 +122,7 @@
 .dbase-measures th:first-child { width: 220px; }
 .dbase-measures td .badge { margin-right: 4px; vertical-align: 1px; }
 .dbase-review { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.dbase-quote { margin: 6px 0 0; padding-left: 8px; border-left: 2px solid var(--tf-border); color: var(--tf-text-2); font-size: var(--fs-sm); line-height: 1.45; }
+.dbase-quote { margin: 6px 0 0; padding-left: 8px; border-left: 2px solid var(--tf-border); color: var(--tf-text-2); font-size: var(--fs-sm); line-height: var(--lh-text); }
 
 /* Изменения актов */
 .dbase-updates { padding: 16px; }
@@ -139,7 +137,7 @@
 
 /* Предупреждения проверки актов — общий Alert tone="warn"; здесь только раскладка содержимого. */
 .dbase-alert b { font-weight: 600; }
-.dbase-alert ul { margin: 6px 0 0; padding-left: 18px; }
+.dbase-alert ul { margin: 6px 0 0; padding-left: 16px; }
 .dbase-alert li { margin: 4px 0; }
 /* Список изменяющих решений: белые строки, кнопка «Учтено» справа. */
 .dbase-alert .dbase-alert-list { margin-top: 10px; padding: 0; overflow: hidden; border: 1px solid var(--tf-warn-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); list-style: none; }

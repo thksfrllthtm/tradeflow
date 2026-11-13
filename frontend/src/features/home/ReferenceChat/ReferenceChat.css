@@ -1,6 +1,7 @@
 /* Чат-справочник ТН ВЭД на главной. Селекторы с .rc — чтобы перебить общий стиль button. */
 
-.rc { position: relative; display: flex; flex-direction: column; min-height: 0; height: 100%; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+/* Обёртка — общая .card (рамка, скругление, фон). */
+.rc { position: relative; display: flex; flex-direction: column; min-height: 0; height: 100%; overflow: hidden; }
 
 .rc-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--tf-border-inner); }
 .rc-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
@@ -17,14 +18,14 @@
 /* История вопросов */
 .rc-history { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding: 12px 12px; border-right: 1px solid var(--tf-border-inner); background: var(--tf-card); }
 .rc-history-title { display: flex; align-items: center; gap: 6px; margin: 0 6px 8px; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 600; }
-.rc-history-empty { margin: 0 6px; color: var(--tf-muted); font-size: var(--fs-md); line-height: 1.45; }
+.rc-history-empty { margin: 0 6px; color: var(--tf-muted); font-size: var(--fs-md); line-height: var(--lh-text); }
 .rc-history ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .rc-history li { position: relative; border-radius: var(--tf-radius); }
 .rc-history li.active { background: var(--tf-green-soft); box-shadow: inset 3px 0 0 var(--tf-green); }
 .rc .rc-history li > button:first-child { display: grid; gap: 2px; width: 100%; height: auto; padding: 8px 32px 8px 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-weight: 500; text-align: left; white-space: normal; }
 .rc .rc-history li > button:first-child:hover { background: var(--tf-chip); }
 /* Вопрос — одной строкой (целиком — в подсказке), под ним — статус и дата. */
-.rc-history-name { display: block; overflow: hidden; font-size: var(--fs-sm); font-weight: 600; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.rc-history-name { display: block; overflow: hidden; font-size: var(--fs-sm); font-weight: 600; line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
 .rc-history-photo { margin: 0 4px -1px 0; color: var(--tf-faint); vertical-align: baseline; }
 /* Вид вопроса перед названием: чат — зелёный, ТРОИС — янтарный (как пометки ИИ), документы — синий. */
 .rc-history-name .rc-kind { margin: 0 4px -2px 0; vertical-align: baseline; }
@@ -49,7 +50,7 @@
 /* Этапы разговора: справа полоса чёрточек, при наведении — карточка с подписями. */
 .rc-main:has(.rc-nav) .rc-thread { padding-right: 44px; }
 /* Цвет этапа: вопрос — зелёный, агент спрашивает — янтарный, ответ — тёмный, документы — синий. */
-.rc-nav { position: absolute; top: 16px; right: 14px; z-index: 2; display: grid; gap: 2px; max-height: 60%; overflow-y: auto; padding: 4px; border: 1px solid transparent; border-radius: var(--tf-radius-card); }
+.rc-nav { position: absolute; top: 16px; right: 14px; z-index: var(--z-raised); display: grid; gap: 2px; max-height: 60%; overflow-y: auto; padding: 4px; border: 1px solid transparent; border-radius: var(--tf-radius-card); }
 .rc-nav:hover, .rc-nav:focus-within { width: 300px; padding: 8px; border-color: var(--tf-border); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); }
 .rc-nav-title { display: none; margin: 0 8px 4px; color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 .rc .rc-nav button { --tone: var(--tf-green); display: flex; align-items: center; justify-content: flex-end; gap: 10px; height: auto; min-height: 0; padding: 4px; border: 0; border-radius: var(--tf-radius); background: transparent; text-align: left; }
@@ -58,7 +59,7 @@
 .rc .rc-nav button.docs { --tone: var(--tf-info); }
 .rc .rc-nav button:hover { background: var(--tf-chip); }
 .rc .rc-nav button.active { background: var(--tf-green-soft); }
-.rc-nav i { order: 2; flex: 0 0 auto; width: 14px; height: 3px; border-radius: 2px; background: var(--tone); opacity: 0.4; }
+.rc-nav i { order: 2; flex: 0 0 auto; width: 14px; height: 3px; border-radius: 999px; background: var(--tone); opacity: 0.4; }
 .rc-nav .active i { opacity: 1; }
 .rc-nav span { display: none; flex: 1 1 auto; min-width: 0; }
 .rc-nav small { display: block; color: var(--tone); font-size: var(--fs-xs); font-weight: 600; }
@@ -71,19 +72,20 @@
 
 .rc-empty { display: grid; justify-items: center; gap: 8px; max-width: 520px; margin: auto; padding: 24px 8px; text-align: center; }
 .rc-empty h3 { margin: 6px 0 0; color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; letter-spacing: 0; }
-.rc-empty p { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); line-height: 1.55; }
+.rc-empty p { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); line-height: var(--lh-text); }
 
 .rc-user { align-self: flex-end; display: grid; justify-items: end; gap: 6px; max-width: 78%; }
-.rc-user p { margin: 0; padding: 8px 12px; border-radius: 16px 16px var(--tf-radius-sm) 16px; background: var(--tf-green); color: var(--tf-on-green); font-size: var(--fs-md); line-height: 1.45; white-space: pre-wrap; }
+.rc-user p { margin: 0; padding: 8px 12px; border-radius: var(--tf-radius-card); border-bottom-right-radius: var(--tf-radius-sm); background: var(--tf-green); color: var(--tf-on-green); font-size: var(--fs-md); line-height: var(--lh-text); white-space: pre-wrap; }
 .rc-user-photos { display: flex; gap: 6px; }
 .rc .rc-user-photos button { width: 84px; height: 84px; padding: 0; overflow: hidden; border: 0; border-radius: var(--tf-radius-card); background: var(--tf-chip); cursor: zoom-in; }
 .rc-user-photos img { display: block; width: 100%; height: 100%; object-fit: cover; }
 
-.rc-bot { align-self: flex-start; max-width: 85%; padding: 8px 12px; border-radius: 16px 16px 16px var(--tf-radius-sm); font-size: var(--fs-md); line-height: 1.45; }
+.rc-bot { align-self: flex-start; max-width: 85%; padding: 8px 12px; border-radius: var(--tf-radius-card); border-bottom-left-radius: var(--tf-radius-sm); font-size: var(--fs-md); line-height: var(--lh-text); }
 .rc-question { display: grid; gap: 4px; border: 1px solid var(--tf-warn-border); background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 .rc-question b { color: var(--tf-warn-text); font-size: var(--fs-sm); }
 
-.rc-base { align-self: stretch; display: grid; gap: 6px; padding: 8px 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+/* Карточки ленты (база, ответ, кандидат, наименования, игра, чужой чат) — общая .card с .card-pad / .card-pad-lg. */
+.rc-base { align-self: stretch; display: grid; gap: 6px; }
 .rc-base-title { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 600; }
 .rc-base-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .rc-base-row img, .rc-base-nophoto { width: 34px; height: 34px; border-radius: var(--tf-radius); object-fit: cover; background: var(--tf-border-inner); }
@@ -102,10 +104,10 @@
 .rc-steps li.thought { display: block; padding-left: 24px; color: var(--tf-muted); overflow-wrap: anywhere; }
 
 /* Ответ */
-.rc-answer { align-self: stretch; display: grid; gap: 8px; padding: 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
-.rc-answer-text { margin: 0; color: var(--tf-text); font-size: var(--fs-md); line-height: 1.55; }
-.rc-cand { display: grid; gap: 6px; padding: 12px 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-bg); }
-.rc-cand.fits { border-color: var(--tf-green-border); background: var(--tf-ok-bg); }
+.rc-answer { align-self: stretch; display: grid; gap: 8px; }
+.rc-answer-text { margin: 0; color: var(--tf-text); font-size: var(--fs-md); line-height: var(--lh-text); }
+.rc-cand { display: grid; gap: 6px; background: var(--tf-bg); }
+.rc-cand.fits { border-color: var(--tf-ok-border); background: var(--tf-ok-bg); }
 .rc-cand.doubtful { border-color: var(--tf-warn-border); background: var(--tf-warn-bg); }
 .rc-cand-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 /* Код (шрифт mono — у CopyCode): в строках (база, ход поиска, «без изменений», другие коды) — --fs-md / 400,
@@ -119,10 +121,10 @@
 .rc-rates .chip { white-space: normal; }
 .rc-rates .chip.dump { background: var(--tf-error-bg); color: var(--tf-error); }
 .rc-rates .chip.dump.maybe { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
-.rc-cand blockquote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--tf-green-border); border-radius: 0 var(--tf-radius) var(--tf-radius) 0; background: var(--tf-green-soft); color: var(--tf-text-2); font-size: var(--fs-md); font-style: italic; line-height: 1.45; }
+.rc-cand blockquote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--tf-green-border); border-radius: var(--tf-radius); border-top-left-radius: 0; border-bottom-left-radius: 0; background: var(--tf-green-soft); color: var(--tf-text-2); font-size: var(--fs-md); font-style: italic; line-height: var(--lh-text); }
 .rc-cand blockquote cite { display: block; margin-top: 4px; color: var(--tf-text-2); font-size: var(--fs-sm); font-style: normal; }
-.rc-reason { margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: 1.5; }
-.rc-check { margin: 0; color: var(--tf-warn-text); font-size: var(--fs-md); line-height: 1.45; }
+.rc-reason { margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: var(--lh-text); }
+.rc-check { margin: 0; color: var(--tf-warn-text); font-size: var(--fs-md); line-height: var(--lh-text); }
 .rc-more { display: inline-flex; align-items: center; gap: 4px; justify-self: start; color: var(--tf-green); font-size: var(--fs-md); font-weight: 600; text-decoration: none; }
 .rc-more:hover { text-decoration: underline; }
 .rc-cand-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 2px; }
@@ -130,25 +132,22 @@
 .rc-answer-text a, .rc-note a, .rc-reason a, .rc-check a { color: var(--tf-green); overflow-wrap: anywhere; }
 .rc-rejected { display: grid; gap: 6px; padding: 8px 12px; border-radius: var(--tf-radius-card); background: var(--tf-chip); }
 .rc-rejected > p { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 600; }
-.rc-rejected-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 8px; color: var(--tf-text-2); font-size: var(--fs-md); line-height: 1.45; }
-.rc-note { margin: 0; color: var(--tf-warn-text); font-size: var(--fs-md); line-height: 1.45; }
-.rc-names { display: grid; gap: 8px; padding: 8px 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.rc-rejected-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 8px; color: var(--tf-text-2); font-size: var(--fs-md); line-height: var(--lh-text); }
+.rc-note { margin: 0; color: var(--tf-warn-text); font-size: var(--fs-md); line-height: var(--lh-text); }
+.rc-names { display: grid; gap: 8px; }
 .rc-names > p { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 600; }
-.rc-name-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 4px 8px; color: var(--tf-text); font-size: var(--fs-md); line-height: 1.45; }
+.rc-name-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 4px 8px; color: var(--tf-text); font-size: var(--fs-md); line-height: var(--lh-text); }
 .rc-name-label { color: var(--tf-muted); font-size: var(--fs-xs); }
 .rc-name-text { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 .rc-name-row:not(:has(.rc-name-label)) { grid-template-columns: minmax(0, 1fr); }
 .rc-name-actions, .rc-name-error { grid-column: -2; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--fs-sm); }
 .rc-name-error { color: var(--tf-error); font-size: var(--fs-sm); }
-.rc-answer-short { gap: 8px; padding: 12px 16px; border-color: var(--tf-border); }
 .rc-same-code { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0; padding-top: 8px; border-top: 1px solid var(--tf-border-inner); }
 .rc-same-code > span { color: var(--tf-muted); font-size: var(--fs-sm); }
 
-.rc-typing { display: flex; align-items: center; gap: 4px; margin: 0; color: var(--tf-muted); font-size: var(--fs-md); }
-.rc-typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--tf-green); animation: rc-dot 1s infinite ease-in-out; }
-.rc-typing span:nth-child(2) { animation-delay: .15s; }
-.rc-typing span:nth-child(3) { margin-right: 4px; animation-delay: .3s; }
-@keyframes rc-dot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
+/* «Печатает» — общие три точки .typing, здесь зелёные. */
+.rc-typing { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--tf-muted); font-size: var(--fs-md); }
+.rc-typing .typing { color: var(--tf-green); }
 .rc-divider { display: flex; align-items: center; gap: 8px; margin: 4px 0; color: var(--tf-muted); font-size: var(--fs-sm); }
 .rc-divider::before, .rc-divider::after { content: ''; flex: 1; border-top: 1px solid var(--tf-border); }
 
@@ -166,7 +165,7 @@
 .rc-attachment .icon-button { position: absolute; top: -8px; right: -8px; }
 /* Поле ввода чата — составное: рамка, наведение и фокус как у общего поля (base.css), но на всей строке
    со скрепкой и кнопкой отправки; сама textarea без рамки, растёт по тексту от 36px. */
-.rc-input-row { display: flex; align-items: flex-end; gap: 8px; padding: 6px 6px 6px 8px; border: 1px solid var(--tf-border-strong); border-radius: var(--tf-radius-card); background: var(--tf-card); transition: border-color .15s, outline-color .15s; }
+.rc-input-row { display: flex; align-items: flex-end; gap: 8px; padding: 6px 6px 6px 8px; border: 1px solid var(--tf-border-strong); border-radius: var(--tf-radius-card); background: var(--tf-card); transition: border-color var(--tf-transition), outline-color var(--tf-transition); }
 .rc-input-row:hover:not(:focus-within) { border-color: var(--tf-muted); }
 .rc-input-row:focus-within { border-color: var(--tf-green); outline: 2px solid var(--tf-focus-ring); }
 .rc-attach { position: relative; flex: none; }
@@ -177,34 +176,31 @@
 .rc-hint { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; margin: 0; color: var(--tf-muted); font-size: var(--fs-sm); }
 .rc-hint kbd { padding: 0 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); background: var(--tf-chip); font-size: var(--fs-sm); }
 .rc-limit { font-weight: 500; }
-.rc-limit.near { padding: 0 6px; border-radius: 5px; background: var(--tf-warn-bg); color: var(--tf-warn-text); font-weight: 600; }
+.rc-limit.near { padding: 0 6px; border-radius: var(--tf-radius-sm); background: var(--tf-warn-bg); color: var(--tf-warn-text); font-weight: 600; }
 .rc-disclaimer { color: var(--tf-text-2); font-weight: 600; }
 /* Поля (поиск в окне «Поделиться», чекбоксы) — с общим фокусом из base.css. */
 .rc :not(input, textarea, select):focus-visible { outline: 2px solid var(--tf-green); outline-offset: 2px; }
 .rc .rc-history :focus-visible { outline-offset: -2px; }
 .rc-sr { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-.rc-drop { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; border: 2px dashed var(--tf-green); border-radius: var(--tf-radius-card); background: rgba(240, 248, 243, .92); pointer-events: none; }
+.rc-drop { position: absolute; inset: 0; z-index: calc(var(--z-raised) + 1); display: grid; place-items: center; border: 2px dashed var(--tf-green); border-radius: var(--tf-radius-card); background: rgba(240, 248, 243, .92); pointer-events: none; }
 .rc-drop span { padding: 8px 16px; border-radius: var(--tf-radius-card); background: var(--tf-card); color: var(--tf-green); font-size: var(--fs-md); font-weight: 600; box-shadow: var(--tf-shadow-pop); }
 
 @media (max-width: 900px) {
   .rc-body { grid-template-columns: minmax(0, 1fr); }
   .rc .rc-history-toggle { display: inline-flex; align-items: center; }
-  .rc-history { display: none; position: absolute; top: 64px; right: 12px; z-index: 6; width: min(300px, calc(100% - 24px)); max-height: 60%; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); box-shadow: var(--tf-shadow-pop); }
+  .rc-history { display: none; position: absolute; top: 64px; right: 12px; z-index: calc(var(--z-raised) + 2); width: min(300px, calc(100% - 24px)); max-height: 60%; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); box-shadow: var(--tf-shadow-pop); }
   .rc-history.open { display: flex; }
   /* Поверх чата история — окно (HistoryList): при открытии фокус на самой панели, рамку не рисуем, как у .modal. */
   .rc-history:focus { outline: none; }
   .rc-user { max-width: 90%; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .rc-typing span { animation: none; }
-}
 /* «Копировать» — тот же значок, что у всех кнопок копирования сайта, после копирования — галочка. */
 .rc-copy { display: inline-flex; align-items: center; gap: 4px; }
 
 /* Игра, пока ИИ ищет код: грузовик и шлагбаумы. Карточка под индикатором поиска, во всю ширину чата. */
-.rc-game { display: grid; gap: 6px; width: 100%; padding: 8px 12px 8px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.rc-game { display: grid; gap: 6px; width: 100%; }
 .rc-game-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; color: var(--tf-muted); font-size: var(--fs-sm); }
 .rc-game-head b { color: var(--tf-text-2); font-weight: 600; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .rc-game-head kbd { padding: 0 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-xs); }
@@ -220,7 +216,7 @@
 .rc-shared-note { margin: 0; padding: 8px 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-md); }
 
 .rc-share form { display: grid; gap: 12px; }
-.rc-share-help { margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: 1.45; }
+.rc-share-help { margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: var(--lh-text); }
 .rc-share-current b { display: block; margin-bottom: 6px; color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 600; }
 .rc-share-current ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .rc-share-current li { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 12px; border-radius: 999px; background: var(--tf-green-soft); color: var(--tf-text); font-size: var(--fs-sm); }
@@ -231,7 +227,7 @@
 .rc-share .modal-foot > span { margin-right: auto; color: var(--tf-green); font-size: var(--fs-sm); font-weight: 600; }
 
 /* Чужой чат: плашка с автором сверху ленты, подпись автора над его вопросами, отметка в истории. */
-.rc-shared-banner { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-info-bg); color: var(--tf-info); }
+.rc-shared-banner { display: flex; align-items: center; gap: 8px; background: var(--tf-info-bg); color: var(--tf-info); }
 .rc-shared-banner > span:last-child { display: grid; gap: 1px; min-width: 0; }
 .rc-shared-banner b { font-size: var(--fs-md); font-weight: 600; }
 .rc-shared-banner small { color: var(--tf-info); font-size: var(--fs-xs); }

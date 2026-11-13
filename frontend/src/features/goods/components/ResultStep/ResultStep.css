@@ -43,8 +43,8 @@
      Панель начинается под шапкой сайта, поэтому место — у всего шага, включая строку с названием сметы. */
   .rs-step.with-agent { margin-right: calc(var(--ag-width, 440px) + 8px); }
 }
-/* overflow: clip, а не hidden — иначе шапка таблицы прилипала бы к карточке, а не к окну. */
-.rs-card { min-width: 0; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); overflow: clip; }
+/* Карточки таблицы и панели строки — .card (base.css). overflow: clip, а не hidden — иначе шапка таблицы прилипала бы к карточке, а не к окну. */
+.rs-card { min-width: 0; overflow: clip; }
 .rs-backdrop { display: none; }
 
 .rs-filterbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 12px; border-bottom: 1px solid var(--tf-border-inner); }
@@ -58,9 +58,9 @@
 
 /* Обычный вид помещается без горизонтальной прокрутки — шапка прилипает к окну. «Все колонки» —
    горизонтальная прокрутка только у таблицы (там шапка не прилипает: ограничение CSS). */
-.goods-page .rs-table { width: 100%; min-width: 0; table-layout: auto; border-collapse: separate; border-spacing: 0; font-size: var(--fs-md); line-height: 1.35; }
-.goods-page .rs-table th, .goods-page .rs-table td { height: var(--row-sheet); padding: 0 10px; overflow: visible; border-right: 1px solid var(--xl-grid); border-bottom: 1px solid var(--xl-grid); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); line-height: 1.35; text-align: right; white-space: nowrap; vertical-align: middle; font-variant-numeric: tabular-nums; }
-.goods-page .rs-table th { position: sticky; top: 0; z-index: 3; height: var(--row-head); border-bottom-color: var(--tf-border); background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; }
+.goods-page .rs-table { width: 100%; min-width: 0; table-layout: auto; border-collapse: separate; border-spacing: 0; font-size: var(--fs-md); line-height: var(--lh-sm); }
+.goods-page .rs-table th, .goods-page .rs-table td { height: var(--row-sheet); padding: 0 10px; overflow: visible; border-right: 1px solid var(--xl-grid); border-bottom: 1px solid var(--xl-grid); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); line-height: var(--lh-sm); text-align: right; white-space: nowrap; vertical-align: middle; font-variant-numeric: tabular-nums; }
+.goods-page .rs-table th { position: sticky; top: 0; z-index: calc(var(--z-raised) + 1); height: var(--row-head); border-bottom-color: var(--tf-border); background: var(--xl-head); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; }
 .goods-page .rs-table :is(th, td):last-child { border-right: 0; }
 .goods-page .rs-table tbody tr { cursor: pointer; }
 .goods-page .rs-table tbody tr:nth-child(even) td { background: var(--tf-card); }
@@ -78,7 +78,7 @@
 /* № — фиксированная ширина, номер вправо; значок состояния — в своей фиксированной ячейке. */
 /* № и значок — одна серая колонка номеров, как на этапе проверки. */
 .goods-page .rs-table .rs-num { width: 36px; min-width: 36px; padding-inline: 4px 2px; border-right: 0; color: var(--tf-muted); font-size: var(--fs-sm); text-align: right; }
-.goods-page .rs-table .rs-mark { width: 22px; min-width: 22px; padding-inline: 4px; text-align: center; line-height: 0; }
+.goods-page .rs-table .rs-mark { width: 22px; min-width: 22px; padding-inline: 4px; text-align: center; line-height: var(--lh-none); }
 .goods-page .rs-table :is(td, tbody tr:hover td, tbody tr:nth-child(even) td):is(.rs-num, .rs-mark) { background: var(--xl-head); }
 .goods-page .rs-table tbody tr.selected td:is(.rs-num, .rs-mark) { background: var(--tf-green-soft); color: var(--tf-text); font-weight: 600; }
 .rs-state { display: inline-grid; vertical-align: middle; flex: 0 0 auto; place-items: center; width: 16px; height: 16px; border-radius: 50%; }
@@ -116,23 +116,23 @@
 
 .goods-page .rs-table .rs-empty td { text-align: center; white-space: normal; }
 /* «Итого» прилипает к низу окна, пока видна таблица. */
-.goods-page .rs-table tfoot td { position: sticky; bottom: 0; z-index: 2; border-top: 1px solid var(--tf-border); border-bottom: 0; background: var(--xl-head); font-weight: 600; }
+.goods-page .rs-table tfoot td { position: sticky; bottom: 0; z-index: var(--z-raised); border-top: 1px solid var(--tf-border); border-bottom: 0; background: var(--xl-head); font-weight: 600; }
 .goods-page .rs-table tfoot small { color: var(--tf-muted); font-weight: 400; }
 
 /* ── Панель строки ── */
 /* Один контейнер — один скролл: прилипает к верху, не выше окна, прокручивается целиком; итог — sticky внизу. */
-.rp { position: sticky; top: 16px; display: block; max-height: min(calc(100vh - 32px), var(--rs-avail, 100vh)); overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
+.rp { position: sticky; top: 16px; display: block; max-height: min(calc(100vh - 32px), var(--rs-avail, 100vh)); overflow-y: auto; overscroll-behavior: contain; }
 .rp:focus { outline: none; }
 .rp > * { margin: 0; padding: 16px 20px; }
 .rp > * + * { border-top: 1px solid var(--tf-border-inner); }
 .rp-head { display: flex; align-items: center; gap: 2px; padding: 8px 12px 8px 20px; color: var(--tf-muted); font-size: var(--fs-sm); }
 .rp-head-text { display: grid; flex: 1 1 auto; min-width: 0; }
-.rp-head h2 { margin: 0; overflow: hidden; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.rp-head h2 { margin: 0; overflow: hidden; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; line-height: var(--lh-ui); text-overflow: ellipsis; white-space: nowrap; }
 .rp-block { display: grid; gap: 8px; }
 .rp-block h3 { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 600; }
 .rp-block-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .rs-step .rp button.rp-code, .rp .rp-code { justify-self: start; margin: 0 0 0 -4px; color: var(--tf-text); font-family: var(--tf-mono); font-size: var(--fs-lg); font-weight: 500; letter-spacing: 0; }
-.rp-muted { margin: 0; color: var(--tf-muted); font-size: var(--fs-md); line-height: 1.45; overflow-wrap: anywhere; }
+.rp-muted { margin: 0; color: var(--tf-muted); font-size: var(--fs-md); line-height: var(--lh-text); overflow-wrap: anywhere; }
 .rp-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
 /* Пошлина и НДС — общие .chip (base.css); цифры — шрифтом чисел. */
 .rp-chips .chip { font-family: var(--tf-num); }
@@ -175,11 +175,11 @@
 .rp-include { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; cursor: pointer; }
 
 /* «Все колонки»: №, значок и «Товар» закреплены слева при горизонтальной прокрутке; «Товар» — не уже 240px. */
-.goods-page .rs-table-wrap.wide .rs-table .rs-num { position: sticky; left: 0; z-index: 2; }
-.goods-page .rs-table-wrap.wide .rs-table .rs-mark { position: sticky; left: 36px; z-index: 2; }
-.goods-page .rs-table-wrap.wide .rs-table .rs-name { position: sticky; left: 58px; z-index: 2; border-right-color: var(--tf-border); }
-.goods-page .rs-table-wrap.wide .rs-table th:is(.rs-num, .rs-mark, .rs-name) { z-index: 4; }
-.goods-page .rs-table-wrap.wide .rs-table tfoot :is(.rs-num, .rs-mark, .rs-name) { z-index: 3; }
+.goods-page .rs-table-wrap.wide .rs-table .rs-num { position: sticky; left: 0; z-index: var(--z-raised); }
+.goods-page .rs-table-wrap.wide .rs-table .rs-mark { position: sticky; left: 36px; z-index: var(--z-raised); }
+.goods-page .rs-table-wrap.wide .rs-table .rs-name { position: sticky; left: 58px; z-index: var(--z-raised); border-right-color: var(--tf-border); }
+.goods-page .rs-table-wrap.wide .rs-table th:is(.rs-num, .rs-mark, .rs-name) { z-index: calc(var(--z-raised) + 2); }
+.goods-page .rs-table-wrap.wide .rs-table tfoot :is(.rs-num, .rs-mark, .rs-name) { z-index: calc(var(--z-raised) + 1); }
 .rs-save-state.unsaved { padding: 2px 8px; border-radius: var(--tf-radius); background: var(--tf-warn-bg); color: var(--tf-warn-text); font-weight: 500; }
 
 /* «Все колонки»: фиксированные ширины, «Товар» забирает остальное (не уже 160 px, сумма — --rs-min из разметки).
@@ -201,11 +201,11 @@
 .goods-page .rs-table-wrap.wide .rs-table th.rs-fee { width: 96px; }
 .goods-page .rs-table-wrap.wide .rs-table th.rs-pay { width: 136px; }
 /* «К оплате» закреплена справа в обоих видах: главное число не уходит за край при прокрутке вбок. */
-.goods-page .rs-table .rs-pay { position: sticky; right: 0; z-index: 2; border-left: 1px solid var(--tf-border); }
+.goods-page .rs-table .rs-pay { position: sticky; right: 0; z-index: var(--z-raised); border-left: 1px solid var(--tf-border); }
 /* Граница перед «К оплате» — одна (у самой колонки), а не две рядом. */
 .goods-page .rs-table :is(td, th):has(+ .rs-pay) { border-right: 0; }
-.goods-page .rs-table th.rs-pay { z-index: 4; }
-.goods-page .rs-table tfoot .rs-pay { z-index: 3; }
+.goods-page .rs-table th.rs-pay { z-index: calc(var(--z-raised) + 2); }
+.goods-page .rs-table tfoot .rs-pay { z-index: calc(var(--z-raised) + 1); }
 .goods-page .rs-table-wrap.wide .rs-table .rs-price { width: 64px; }
 
 
