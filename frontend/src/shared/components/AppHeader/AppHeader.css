@@ -169,7 +169,9 @@
 @media (max-width: 1100px) { .app-menu-current { display: none; } }
 .app-header .cur-swap svg { transform: rotate(90deg); }
 /* От 1280px шапка всегда в одну строку: не переносится и не дёргается, пока грузится шрифт.
-   Не помещается название страницы у активной группы — его прячет AppHeader (compact). */
+   Не помещается название страницы у активной группы — его прячет AppHeader (compact).
+   Высота сразу 66px — как с курсом НБРК (две строки + отступы 8px): страница не сдвигается, когда курс догрузится. */
 @media (min-width: 1280px) {
+  .app-header { min-height: 66px; }
   .app-header, .app-header-nav { flex-wrap: nowrap; }
 }
