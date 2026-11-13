@@ -21,7 +21,8 @@
 .emp-table .emp-count-col { width: 80px; text-align: center; }
 /* Число смет — общая .chip-button; здесь только ширина. */
 .emp-table .emp-count { min-width: 40px; justify-content: center; font-variant-numeric: tabular-nums; }
-.emp-actions { flex-wrap: wrap; }
+/* Действия в одну строку: на узком экране таблица прокручивается вбок, строка не вырастает в столбик кнопок. */
+.emp-actions { flex-wrap: nowrap; }
 
 .emp-estimates-list { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
 .emp-estimates-list a { display: grid; gap: 4px; padding: 12px 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); color: var(--tf-text); text-decoration: none; transition: border-color var(--tf-transition), background var(--tf-transition); }

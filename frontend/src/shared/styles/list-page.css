@@ -124,6 +124,9 @@
 @media (max-width: 560px) {
   .dir-head { align-items: flex-start; flex-direction: column; gap: 8px; }
   .dir-head .dir-add { justify-content: center; width: 100%; }
+  /* Кнопки шапки — во всю ширину и поровну в ряду (а не часть растянута, часть нет). */
+  .dir-head-actions { align-self: stretch; }
+  .dir-head-actions > :is(button, a, .file-button) { flex: 1 1 auto; justify-content: center; }
   .dir-seg { flex: 1 1 100%; }
   .dir-seg button { flex: 1 1 0; padding: 0 6px; }
 }

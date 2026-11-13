@@ -70,7 +70,9 @@
 .nct-picker > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nct-picker:disabled { background-image: none; }
 /* Список в ячейке (единица): фон — от ячейки, стрелка списка (base.css) закрывает конец текста подложкой цвета поля. */
-select.nct-cell { padding-right: 30px; background-color: inherit; cursor: pointer; }
+select.nct-cell { padding-right: 30px; }
+/* Фон и курсор — только у доступного: недоступный (заявка не правится) оформляет общее select:disabled. */
+select.nct-cell:not(:disabled) { background-color: inherit; cursor: pointer; }
 /* Заголовок «Единица ⌄» — меню «поставить единицу во многие строки»; выглядит как подпись колонки со стрелкой. */
 .nct-table th .nct-head-menu { display: inline-flex; align-items: center; height: 24px; margin-left: -6px; padding: 0 24px 0 6px; border: 0; border-radius: var(--tf-radius-sm); background: transparent var(--tf-chevron) no-repeat right 6px center; color: var(--tf-text); font: inherit; font-weight: 600; cursor: pointer; }
 .nct-table th .nct-head-menu:hover:not(:disabled), .nct-table th .nct-head-menu[aria-expanded="true"] { background-color: var(--tf-chip); }
@@ -112,7 +114,8 @@ select.nct-cell { padding-right: 30px; background-color: inherit; cursor: pointe
 .nct-table tbody tr:has(+ .nct-note-row) > td { border-bottom-color: transparent; }
 .nct-note-row .nct-response { position: sticky; left: 104px; max-width: 900px; }
 .nct-note-row .nct-dups { background: var(--tf-card); }
-.nct-same { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: var(--tf-radius-sm); background: var(--tf-warn-bg); color: var(--tf-warn-text); font-weight: 500; }
+/* «как в стр. N» — нейтральная .tag; строка подписи остаётся 16px. */
+.nct-same { margin-right: 6px; line-height: var(--lh-xs); }
 .nct-table .nct-sub .nct-confirm { margin-left: 8px; }
 .nct-confirmed { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-ok); font-weight: 500; }
 .nct-confirm { font-size: var(--fs-xs); }

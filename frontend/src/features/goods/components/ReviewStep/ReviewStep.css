@@ -67,7 +67,7 @@
 .rv-param-static { padding-right: 8px; font-size: var(--fs-md); font-weight: 400; }
 /* Поле — общее (base.css, 36px); здесь ширина и выравнивание вправо. */
 .rv-param input, .rv-param select { width: 120px; margin: 0; font-family: var(--tf-num); text-align: right; text-align-last: right; }
-.rv-param select, .rv-param input[type="date"] { cursor: pointer; }
+.rv-param select:not(:disabled), .rv-param input[type="date"]:not(:disabled) { cursor: pointer; }
 .rv-param input[type="date"] { width: 132px; }
 .rv-combo { position: relative; }
 .rv-param .rv-combo input { width: 160px; }
@@ -102,7 +102,7 @@
 .rv-menu .dir-seg { display: grid; grid-template-columns: 1fr 1fr; margin: 0 4px 2px; }
 
 /* Удалённая строка: вернуть на место. */
-.rv-undo { display: flex; align-items: center; gap: 12px; padding: 6px 16px; border-bottom: 1px solid var(--tf-warn-border); background: var(--tf-warn-bg); color: var(--tf-warn-text); font-size: var(--fs-md); }
+.rv-undo { display: flex; align-items: center; gap: 12px; padding: 6px 16px; border-bottom: 1px solid var(--tf-border-inner); background: var(--tf-chip); color: var(--tf-text); font-size: var(--fs-md); }
 .rv-undo-close { margin-left: auto; }
 .rv-empty-filter { margin: 0; border-bottom: 1px solid var(--tf-border-inner); }
 

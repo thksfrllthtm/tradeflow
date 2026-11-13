@@ -67,7 +67,9 @@ span.alog-mark { display: flex; font-size: var(--fs-sm); line-height: var(--lh-s
 .alog-item-links a { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-green); }
 .alog-applied { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; font-size: var(--fs-md); }
 .alog-photos { display: flex; flex: 0 0 auto; gap: 6px; }
-.alog-photos button { width: auto; height: auto; padding: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: none; cursor: zoom-in; }
+.alog-photos button { width: auto; height: auto; padding: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: none; }
+/* cursor — только у доступной: недоступную оформляет общее button:disabled / select:disabled. */
+.alog-photos button:not(:disabled) { cursor: zoom-in; }
 .alog-photos button:hover:not(:disabled) { border-color: var(--tf-green); background: none; }
 .alog-photos img { display: block; width: 76px; height: 76px; object-fit: cover; }
 .alog-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 16px; padding-top: 12px; }

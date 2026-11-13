@@ -124,8 +124,10 @@
 
 /* Выбор валюты в конвертере: плашка «код + название», список с поиском на всю ширину окна. */
 .cur-select { min-width: 0; }
-.app-header-converter .cur-select-button { display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; padding: 0 8px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); text-align: left; }
-.app-header-converter .cur-select-button:hover:not(:disabled), .app-header-converter .cur-select-button.open { border-color: var(--tf-muted); background: var(--tf-card); }
+/* Выбор валюты — кнопка в виде общего поля (base.css: 36px, отступ 12px, рамка, наведение, фокус как у поля). */
+.app-header-converter .cur-select-button { display: flex; align-items: center; gap: 8px; width: 100%; height: var(--h-md); padding: 0 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; text-align: left; }
+.app-header-converter .cur-select-button:hover:not(:disabled) { border-color: var(--tf-muted); background: var(--tf-card); }
+.app-header-converter .cur-select-button.open, .app-header-converter .cur-select-button:focus-visible { border-color: var(--tf-green); background: var(--tf-card); outline: 2px solid var(--tf-focus-ring); outline-offset: 0; }
 .cur-select-button span { overflow: hidden; font-weight: 400; color: var(--tf-text-2); text-overflow: ellipsis; white-space: nowrap; }
 .cur-select-button svg { flex: none; margin-left: auto; color: var(--tf-muted); }
 /* Список валют — вложенный Popover по ширине кнопки. */

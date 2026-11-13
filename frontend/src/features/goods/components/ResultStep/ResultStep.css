@@ -215,3 +215,10 @@
 .rp-agent { display: inline-flex; align-items: center; gap: 6px; }
 .rp-sparkle { color: var(--tf-ai); }
 .goods-page .rs-table td:not(.rs-name):not(.rs-mark):not(.rs-code) { font-family: var(--tf-num); }
+
+/* Узкий экран (до 760px): «К оплате» не закреплена справа — иначе при прокрутке вбок она закрывает соседнюю
+   колонку, и от той остаётся полоска с одной кнопкой копирования. */
+@media (max-width: 760px) {
+  .goods-page .rs-table .rs-pay { position: static; border-left: 0; }
+  .goods-page .rs-table :is(td, th):has(+ .rs-pay) { border-right: 1px solid var(--xl-grid); }
+}

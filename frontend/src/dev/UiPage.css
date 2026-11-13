@@ -1,0 +1,30 @@
+/* Витрина компонентов (только разработка). */
+.dev-ui { display: grid; gap: 16px; max-width: 1280px; margin: 0 auto; padding: 24px; }
+.dev-ui h1 { margin: 0; font-size: var(--fs-xl); }
+.dev-ui-section { display: grid; gap: 12px; }
+.dev-ui-section h2 { margin: 0; font-size: var(--fs-lg); }
+.dev-ui-note { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); }
+.dev-ui-row { display: grid; grid-template-columns: 140px minmax(0, 1fr); align-items: start; gap: 12px; }
+.dev-ui-label { padding-top: 8px; color: var(--tf-muted); font-family: var(--tf-mono); font-size: var(--fs-sm); }
+.dev-ui-items { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dev-ui-items > input, .dev-ui-items > select { width: 200px; }
+.dev-ui-items > textarea { width: 280px; }
+.dev-ui-check { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-md); }
+.dev-ui-stack { display: grid; gap: 8px; width: 100%; }
+.dev-ui-narrow { max-width: 320px; }
+.dev-ui-code-card { font-size: var(--fs-lg); font-weight: 500; }
+.dev-ui-table { flex: none; }
+.dev-ui-table .dir-table { min-width: 0; }
+.dev-ui-sheet { border-collapse: separate; border-spacing: 0; border: 1px solid var(--xl-grid); }
+.dev-ui-sheet :is(th, td) { height: var(--row-sheet); padding: 0 10px; font-size: var(--fs-md); text-align: left; }
+.dev-ui-sheet th { height: var(--row-head); }
+.dev-ui-card { min-width: 180px; color: var(--tf-text-2); font-size: var(--fs-md); }
+.dev-ui-palette { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.dev-ui-palette figure { display: flex; align-items: center; gap: 8px; margin: 0; }
+.dev-ui-palette figure > span { flex: none; width: 32px; height: 32px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); }
+.dev-ui-palette figcaption { display: grid; min-width: 0; }
+.dev-ui-palette b { overflow: hidden; font-family: var(--tf-mono); font-size: var(--fs-sm); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.dev-ui-palette small { color: var(--tf-muted); font-size: var(--fs-xs); }
+.dev-ui-font { margin: 0; }
+.dev-ui-font code { display: inline-block; min-width: 140px; color: var(--tf-muted); font-size: var(--fs-sm); }
+.dev-ui-table .tall td > :is(span, small) { display: block; }

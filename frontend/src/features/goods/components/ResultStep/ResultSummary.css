@@ -71,6 +71,8 @@
 @media (max-width: 760px) {
   .rs-sum-tools { margin-left: 0; }
   .rs-sum-row { justify-content: flex-start; }
+  /* «Сохранено…» растягивается до своих 280px: «Экспорт» и «···» переносятся вместе, «···» не остаётся один в ряду. */
+  .rs-sum-row > .rs-save-state { flex-basis: 100%; }
   .rs-its-grid { grid-template-columns: 1fr; }
   .rs-its-grid > .rs-op { display: none; }
 }

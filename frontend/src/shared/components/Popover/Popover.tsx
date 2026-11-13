@@ -1,4 +1,4 @@
-import { ButtonHTMLAttributes, CSSProperties, ReactNode, RefObject, createContext, useContext, useLayoutEffect, useRef, useState } from 'react'
+import { ButtonHTMLAttributes, CSSProperties, KeyboardEvent, ReactNode, RefObject, createContext, useContext, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useDismiss } from '@/shared/hooks/useDismiss'
 import '@/shared/styles/popover.css'
@@ -22,6 +22,9 @@ type PopoverProps = {
   returnFocus?: boolean
   children: ReactNode
 }
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+const focusable = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((item) => item.offsetParent !== null || item.getClientRects().length > 0)
 
 const GAP = 4
 const EDGE = 8
@@ -81,9 +84,25 @@ export function Popover({ anchor, open, onClose, align = 'start', side = 'bottom
     return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true) }
   }, [open, anchor, align, side, width])
 
+  // Поповер лежит в конце <body>: Tab с последнего элемента (Shift+Tab с первого) закрывает его и ведёт фокус
+  // дальше от якоря (назад — на якорь), а не в начало страницы. У списка поля фокус в поле — сюда не доходит.
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const pop = ref.current, a = anchor.current
+    if (event.key !== 'Tab' || event.defaultPrevented || !pop || !a) return
+    const items = focusable(pop)
+    if (items.length === 0) return
+    const leaving = event.shiftKey ? document.activeElement === items[0] : document.activeElement === items[items.length - 1]
+    if (!leaving) return
+    event.preventDefault()
+    onClose()
+    if (event.shiftKey) { a.focus({ preventScroll: true }); return }
+    const page = focusable(document.body).filter((item) => !pop.contains(item))
+    ;(page[page.indexOf(a) + 1] ?? a).focus({ preventScroll: true })
+  }
+
   if (!open) return null
   return createPortal(
-    <div ref={ref} id={id} role={role} aria-label={label} className={['popover', layered && 'layered', className].filter(Boolean).join(' ')} style={style}>
+    <div ref={ref} id={id} role={role} onKeyDown={onKeyDown} aria-label={label} className={['popover', layered && 'layered', className].filter(Boolean).join(' ')} style={style}>
       <CloseContext.Provider value={onClose}>{children}</CloseContext.Provider>
     </div>,
     document.body,

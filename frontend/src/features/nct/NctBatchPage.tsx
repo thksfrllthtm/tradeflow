@@ -331,7 +331,7 @@ function BatchRow({ row, same, selected, history, units, actions, onToggle }: {
         <Cell value={row.fields.name_ru} label={`Наименование, строка ${row.sourceRow}`} disabled={!canEdit} remark={remarks.name_ru}
           onSave={(value) => save(row, linked ? { name_ru: value, name_kk: value, short_name_ru: value } : { name_ru: value })} />
         <span className="nct-sub" title={row.source.name}>
-          {same && <span className="nct-same" title="Такое же наименование: НКТ может счесть строки похожими карточками">как в стр. {same.join(', ')}</span>}
+          {same && <span className="tag nct-same" title="Такое же наименование: НКТ может счесть строки похожими карточками">как в стр. {same.join(', ')}</span>}
           {row.source.name}
         </span>
       </td>

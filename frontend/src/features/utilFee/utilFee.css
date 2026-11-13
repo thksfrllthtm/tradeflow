@@ -57,16 +57,14 @@
 .uf-table .c-count { width: 90px; text-align: right; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .uf-table .c-k { width: 100px; text-align: right; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .uf-table .c-note { width: 30%; }
-.uf-table td.c-note { color: var(--tf-warn-text); }
+.uf-table td.c-note { color: var(--tf-text-2); }
 .uf-table .c-go { width: 110px; text-align: right; }
 .uf-table .c-go span { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-green); font-size: var(--fs-sm); font-weight: 600; opacity: 0; transition: opacity var(--tf-transition); }
 .uf-table td.dir-empty { white-space: normal; }
 
 /* Как платится: точка цвета вида и короткое слово. */
+/* «Платится»: категория текстом, без цветных точек (цвет — только у статусов). */
 .uf-pay { display: inline-flex; align-items: center; gap: 8px; color: var(--tf-text); }
-.uf-pay::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--tf-green); }
-.uf-pay.packaging::before { background: var(--tf-info); }
-.uf-pay.vehicle::before { background: var(--tf-warn-dot); }
 
 /* Строка раздела — раскрывает позиции: стрелка и «Раздел N» жирным, название обычным в одну строку. */
 .uf-section-row { cursor: pointer; }
@@ -86,7 +84,8 @@
 @media (max-width: 760px) {
   .uf-tip { display: none; }
   .uf-table .c-kind, .uf-table .c-count, .uf-table .c-go { display: none; }
-  .uf-table .c-item { width: 96px; }
+  /* «Раздел 10» со стрелкой: стрелка 28 + 8 + текст ~70 + отступы — не уже 128px. */
+  .uf-table .c-item { width: 128px; }
   .uf-item .c-item { padding-left: 12px; }
 }
 
@@ -140,7 +139,7 @@
 .uf-why b { color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; }
 .uf-why p { margin: 4px 0 0; color: var(--tf-text); font-size: var(--fs-md); line-height: var(--lh-text); }
 .uf-why small { display: block; margin-top: 4px; color: var(--tf-text-2); font-size: var(--fs-sm); }
-.uf-why .uf-note-line { color: var(--tf-warn-text); }
+.uf-why .uf-note-line { color: var(--tf-text-2); }
 .uf-why .uf-note-line svg { margin-right: 4px; vertical-align: -2px; }
 .uf-why .uf-pay { margin-top: 2px; font-size: var(--fs-md); font-weight: 600; }
 .uf-verdict .uf-next { padding-top: 8px; border-top: 1px solid var(--tf-border-inner); color: var(--tf-text-2); }
@@ -170,7 +169,9 @@
 /* Категория транспорта — список вариантов вместо выпадающего списка: название слева, коэффициент справа;
    выбранная — на зелёном с точкой. */
 .uf-options { display: grid; gap: 2px; padding: 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); }
-.uf-options button { display: flex; align-items: center; gap: 8px; min-height: 34px; margin: 0; padding: 6px 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; line-height: var(--lh-ui); text-align: left; cursor: pointer; }
+.uf-options button { display: flex; align-items: center; gap: 8px; min-height: 34px; margin: 0; padding: 6px 12px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; line-height: var(--lh-ui); text-align: left; }
+/* cursor — только у доступной: недоступную оформляет общее button:disabled / select:disabled. */
+.uf-options button:not(:disabled) { cursor: pointer; }
 .uf-options button::before { content: ""; box-sizing: border-box; flex: none; width: 16px; height: 16px; border: 1.5px solid var(--tf-border-strong); border-radius: 50%; background: var(--tf-card); }
 .uf-options button span { flex: 1 1 auto; min-width: 0; }
 .uf-options button b { flex: none; color: var(--tf-text-2); font-weight: 500; font-variant-numeric: tabular-nums; font-family: var(--tf-num); white-space: nowrap; }

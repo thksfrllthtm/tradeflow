@@ -137,12 +137,11 @@ h1, h2, h3, h4, h5, h6, p { margin-top: 0; }
 time, input:is([type="number"], [type="date"], [type="time"], [type="datetime-local"], [inputmode="decimal"], [inputmode="numeric"]) { font-family: var(--tf-num); }
 
 /* ── Элементы форм ──
-   button:disabled и select:disabled — с префиксом body (0,1,2): они перебивают правила страниц вида
-   «.x button { cursor… }» и ячейки-селекты «select.nct-cell { background… }» (0,1,1), подключённые позже
-   (кнопки копирования, пункты меню, ячейки НКТ). Остальные состояния полей префикса не требуют: поля страниц
-   своих рамок и фонов больше не задают (шаг 4). Hover кнопок без префикса: его страницы перекрашивают сами. */
+   button:disabled и select:disabled — без префикса body (шаг 8): страницы задают cursor, opacity и фон кнопок
+   и списков только у доступных (:not(:disabled)), поэтому правило того же веса (0,1,1), подключённое позже, их не
+   перебивает. Новое правило «.x button { cursor… }» — тоже через :not(:disabled). Hover страницы перекрашивают сами. */
 button:hover:not(:disabled) { background: var(--tf-green-hover); }
-body button:disabled { opacity: var(--tf-disabled-opacity); cursor: not-allowed; }
+button:disabled { opacity: var(--tf-disabled-opacity); cursor: not-allowed; }
 /* Поле — 36px: рамка 1 + 7 + строка 20 + 7 + 1. Малое .sm — 28px, только в строках таблиц и инлайн-правке.
    Ячейки-поля таблиц (без рамки, по высоте строки) задают свой вид на месте. */
 input, textarea, select {
@@ -170,7 +169,7 @@ input:where(:hover:not(:disabled, :focus)), textarea:where(:hover:not(:disabled,
 /* Ошибка в поле — aria-invalid="true" (рамка красная и в фокусе); текст ошибки под полем — .field-error.
    «Нужно заполнить» — .field-warn: жёлтая рамка и фон. */
 :is(input, textarea, select)[aria-invalid="true"] { border-color: var(--tf-error); }
-:is(input, textarea, select).field-warn { border-color: var(--tf-warn-border); background-color: var(--tf-warn-bg); }
+:is(input, textarea, select).field-warn:not(:disabled) { border-color: var(--tf-warn-border); background-color: var(--tf-warn-bg); }
 .field-error { display: block; margin: 4px 0 0; color: var(--tf-error); font-size: var(--fs-sm); font-weight: 400; line-height: var(--lh-text); }
 /* Обязательное поле: звёздочка после подписи. */
 .req { margin-left: 2px; color: var(--tf-error); font-weight: 600; }
@@ -190,7 +189,7 @@ select {
   background-position: right 10px center;
   cursor: pointer;
 }
-body select:disabled { background-color: var(--tf-chip); color: var(--tf-muted); cursor: not-allowed; }
+select:disabled { background-color: var(--tf-chip); color: var(--tf-muted); cursor: not-allowed; }
 @supports (appearance: base-select) {
   select, ::picker(select) { appearance: base-select; }
   /* Закрытое поле — в одну строку: длинный текст обрезается, стрелка всегда справа. */
