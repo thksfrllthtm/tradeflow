@@ -102,14 +102,30 @@ function productName(row: Row) {
   return [row.item.name, row.item.supplierName, row.result.standardName].map(clean).find(Boolean) ?? ''
 }
 
-// Один и тот же товар — тот же код и та же карточка справочника товаров, а без карточки — то же
-// название (без учёта регистра и пробелов). У одного товара одна цена, где бы ни стояли его строки.
+// Марка и модель строки («марка CNP, модель CDL4»); пусто — их нет.
+function brandModel(row: Row) {
+  const brand = clean(row.item.brand)
+  const model = clean(row.item.model)
+  return [brand && `марка ${brand}`, model && `модель ${model}`].filter(Boolean).join(', ')
+}
+
+// Название для ИИ: с маркой и моделью — чтобы он видел, чем различаются товары одного названия.
+function aiProductName(row: Row) {
+  const extra = brandModel(row)
+  return extra ? `${productName(row)} (${extra})` : productName(row)
+}
+
+// Один и тот же товар — тот же код, та же карточка справочника товаров (без карточки — то же название,
+// без учёта регистра и пробелов) и те же марка и модель, если они указаны: другая марка или модель —
+// другой товар. У одного товара одна цена, где бы ни стояли его строки.
 function productKey(row: Row, index: number) {
   const code = access.getCode(row).trim()
   if (!code) return `row:${index}`
-  if (row.item.productDirectoryId) return `${code}|product:${row.item.productDirectoryId}`
+  const extra = brandModel(row).toLowerCase().replace(/ё/g, 'е')
   const name = productName(row).toLowerCase().replace(/ё/g, 'е')
-  return name ? `${code}|${name}` : `row:${index}`
+  const base = row.item.productDirectoryId ? `product:${row.item.productDirectoryId}` : name
+  if (!base && !extra) return `row:${index}`
+  return `${code}|${base}${extra ? `|bm:${extra}` : ''}`
 }
 
 // Вес нетто единицы больше, чем на столько, — другой товар (небольшие расхождения веса в Excel не в счёт).
@@ -117,12 +133,13 @@ const SAME_PRODUCT_WEIGHT_RATIO = 1.04
 
 // Ключ товара каждой строки. Строки с одинаковыми кодом и названием (без карточки справочника)
 // делятся по весу нетто единицы: вес отличается больше чем на 4 % от самого лёгкого в подгруппе —
-// другой товар. Строки без веса относятся к первой (самой лёгкой) подгруппе.
+// другой товар. Строки без веса относятся к первой (самой лёгкой) подгруппе. Строки с маркой или
+// моделью по весу не делятся.
 export function productKeys(rows: Row[]) {
   const keys = rows.map((row, index) => productKey(row, index))
   const byKey = new Map<string, { index: number; weight: number }[]>()
   rows.forEach((row, index) => {
-    if (keys[index].startsWith('row:') || row.item.productDirectoryId) return
+    if (keys[index].startsWith('row:') || row.item.productDirectoryId || brandModel(row)) return
     const quantity = numberOf(row.result.pairs)
     const net = numberOf(row.result.netKg)
     if (!(quantity && quantity > 0 && net && net > 0)) return
@@ -140,6 +157,27 @@ export function productKeys(rows: Row[]) {
   return keys
 }
 
+// Пропорция цен товаров без ИИ: в коде, где у строк есть марка или модель, цена товара — вес нетто
+// единицы (тяжелее — дороже). Коды без марок и моделей не попадают: у всех их строк одна цена.
+export function weightPrices(rows: Row[], keys: string[]) {
+  const totals = new Map<string, { quantity: number; net: number }>()
+  const branded = new Set<string>()
+  rows.forEach((row, index) => {
+    const code = access.getCode(row).trim()
+    if (!code || !access.isIncluded?.(row)) return
+    if (brandModel(row)) branded.add(code)
+    const total = totals.get(keys[index]) ?? { quantity: 0, net: 0 }
+    total.quantity += access.getQuantity(row) ?? 0
+    total.net += numberOf(row.result.netKg) ?? 0
+    totals.set(keys[index], total)
+  })
+  const prices: Record<string, number> = {}
+  totals.forEach(({ quantity, net }, key) => {
+    if (branded.has(key.slice(0, key.indexOf('|'))) && quantity > 0 && net > 0) prices[key] = net / quantity
+  })
+  return prices
+}
+
 type AiProduct = { id: string; key: string; code: string; name: string; indexes: number[] }
 
 // Товары для ИИ: коды без цены и коды с ценой, где у другого товара цены нет (ему нужна
@@ -154,7 +192,7 @@ function aiProducts(rows: Row[], keys: string[], groups: BudgetGroup[], unit: st
     const byKey = new Map<string, AiProduct>()
     group.indexes.forEach((index) => {
       const key = keys[index]
-      const product = byKey.get(key) ?? { id: `p${products.length + byKey.size + 1}`, key, code: group.code || group.key, name: productName(rows[index]), indexes: [] }
+      const product = byKey.get(key) ?? { id: `p${products.length + byKey.size + 1}`, key, code: group.code || group.key, name: aiProductName(rows[index]), indexes: [] }
       product.indexes.push(index)
       byKey.set(key, product)
     })
@@ -317,13 +355,15 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
           setNotice(`Подбор по товарам недоступен (${errorMessage(reason)}), цены подобраны обычным способом`)
         }
       }
-      const byProduct = answered.length > 0
+      // Без ответа ИИ товары с разной маркой или моделью делят цену кода по весу единицы.
+      const shares = answered.length > 0 ? productPrices : weightPrices(rows, keys)
+      const byProduct = Object.keys(shares).length > 0
 
       let problem = ''
       const outcome = await distributeBudget(rows, amount, access, {
         weights: resolveWeights([...facts.values()]),
         productOf: byProduct ? (_row: Row, index: number) => keys[index] : undefined,
-        productPrices: byProduct ? productPrices : undefined,
+        productPrices: byProduct ? shares : undefined,
         evaluate: async (candidate) => {
           const calculated = await preview(candidate.map((row) => row.item))
           const total = customsPaymentUsd(calculated)

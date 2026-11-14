@@ -4,10 +4,12 @@ import { excelPrice, imageDataUrl, mappedValue, rowId } from './excelColumns'
 import { lookupNomenclature, normalizeTnvedCode, withNomenclatureRates } from './nomenclatureRates'
 
 // Этап 1: сопоставление колонок Excel с полями строки и сборка строк сметы.
-export function emptyMapping(): GoodsMapping { return { name: '', data1: '', data2: '', data3: '', data4: '', data5: '', code: '', pairs: '', places: '', pairsPerPlace: '', grossKg: '', netKg: '', pricePerPair: '' } }
+export function emptyMapping(): GoodsMapping { return { name: '', brand: '', model: '', data1: '', data2: '', data3: '', data4: '', data5: '', code: '', pairs: '', places: '', pairsPerPlace: '', grossKg: '', netKg: '', pricePerPair: '' } }
 
 export const mappingFieldOptions: Array<{ value: keyof GoodsMapping; label: string }> = [
   { value: 'name', label: 'Наименование' },
+  { value: 'brand', label: 'Марка' },
+  { value: 'model', label: 'Модель' },
   { value: 'code', label: 'Код ТН ВЭД' },
   { value: 'pairs', label: 'Количество товара' },
   { value: 'places', label: 'Количество мест' },
@@ -47,6 +49,8 @@ export function buildGloveItems(rows: GoodsParseRow[], images: { sourceRow: numb
     const name = mappedValue(row.values, mapping.name)
     const details = rowDetails(row.values, mapping)
     const code = mappedValue(row.values, mapping.code)
+    const brand = mappedValue(row.values, mapping.brand).trim()
+    const model = mappedValue(row.values, mapping.model).trim()
     const rowImages = images.filter((candidate) => candidate.sourceRow === row.sourceRow)
     const pairs = mappedValue(row.values, mapping.pairs)
     const places = mappedValue(row.values, mapping.places)
@@ -55,7 +59,7 @@ export function buildGloveItems(rows: GoodsParseRow[], images: { sourceRow: numb
     const netKg = mappedValue(row.values, mapping.netKg)
     const price = excelPrice(mappedValue(row.values, mapping.pricePerPair))
     return {
-      id: rowId(row.sourceRow, index + offset), sourceRow: row.sourceRow, name, supplierName: name, ...(details.length ? { details } : {}), standardName: '', code,
+      id: rowId(row.sourceRow, index + offset), sourceRow: row.sourceRow, name, supplierName: name, ...(details.length ? { details } : {}), ...(brand ? { brand } : {}), ...(model ? { model } : {}), standardName: '', code,
       pairs, places, pairsPerPlace, grossKg, grossWeightUnit: grossKg ? 'kg' : '', netKg, netWeightUnit: netKg ? 'kg' : '', netSource: netKg ? 'excel' : '', packageWeightKg,
       coefficient: '', deliveryUsd: '', deliveryManual: false, deliveryIncluded: false, excluded: false,
       deliveryAlreadyInCost: false,

@@ -31,6 +31,8 @@ export type GoodsItemInput = {
   otherNames?: string[]
   // «Данные» из файла: свойства товара с подписью колонки («Материал: сталь») — для подбора кода ИИ.
   details?: string[]
+  // Марка и модель из файла: строки одного кода с разной маркой или моделью — разные товары с разной ценой.
+  brand?: string; model?: string
   // Вариант антидемпинга, выбранный сотрудником на этапе результата ('none' — не начислять).
   antiDumpingChoice?: string
   pairs: string; places: string; pairsPerPlace: string; grossKg: string; grossWeightUnit?: string; netKg: string; netWeightUnit?: string; netSource: string; packageWeightKg: string; coefficient: string

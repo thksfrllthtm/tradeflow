@@ -60,8 +60,11 @@ export function cellView(key: SheetKey, row: SheetRowView, defaultPackageWeight:
       const names = itemNames(item, item)
       const other = (item.otherNames?.length ? `\nДругие наименования из файла: ${item.otherNames.join(' · ')}` : '')
         + (item.details?.length ? `\nДанные для ИИ: ${item.details.join(' · ')}` : '')
-      const html = item.name ? `${escape(names.main)}${names.sub ? ` <span class="xs-zh">· ${escape(names.sub)}</span>` : ''}` : auto('Название товара')
-      return withProblem({ html, title: item.name + other, className: repeat ? 'xs-repeat' : '' })
+      // Марка и модель — серым после названия: видно, что колонки распознались (по ним подбор цен различает товары).
+      const brandModel = [item.brand?.trim(), item.model?.trim()].filter(Boolean).join(' ')
+      const html = (item.name ? `${escape(names.main)}${names.sub ? ` <span class="xs-zh">· ${escape(names.sub)}</span>` : ''}` : auto('Название товара'))
+        + (brandModel ? ` <span class="xs-zh">· ${escape(brandModel)}</span>` : '')
+      return withProblem({ html, title: item.name + (brandModel ? `\nМарка и модель: ${brandModel}` : '') + other, className: repeat ? 'xs-repeat' : '' })
     }
     case 'code': {
       // Нет кода — тихая ссылка «Указать код» (справочник) и значок ИИ (чат подбора, с отметкой его состояния):

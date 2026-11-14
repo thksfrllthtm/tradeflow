@@ -103,6 +103,9 @@ type GoodsItemInput struct {
 	OtherNames []string `json:"otherNames,omitempty"`
 	// Details — «Данные» из файла: свойства товара с подписью колонки («Материал: сталь») — для подбора кода ИИ.
 	Details []string `json:"details,omitempty"`
+	// Brand, Model — марка и модель из файла: по ним подбор цен в браузере различает товары одного кода.
+	Brand string `json:"brand,omitempty"`
+	Model string `json:"model,omitempty"`
 	// AntiDumpingChoice — вариант антидемпинга, выбранный сотрудником ("none" — не начислять).
 	AntiDumpingChoice string   `json:"antiDumpingChoice,omitempty"`
 	StandardName      string   `json:"standardName"`
