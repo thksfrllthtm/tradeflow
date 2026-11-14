@@ -321,7 +321,7 @@ export function ResultStep({
   // Подбор цен: ИИ (главная кнопка) или распределение под бюджет. Без бюджета — курсор в поле бюджета.
   // Цены прошлого подбора подбор не меняет (строки с ценой неподвижны), поэтому их замена — после
   // подтверждения: «Вернуть цены из файла», а когда пересчёт закончится — тот же подбор (pendingRun).
-  async function startRun(mode: RunMode) {
+  async function startRun(mode: RunMode, decimals?: 2 | 4) {
     if (budgetAmount(budget) === null) { document.getElementById('rs-budget')?.focus(); return }
     if (replaceable > 0) {
       if (!(await confirm({ title: `Заменить текущие цены у ${replaceable} ${plural(replaceable, 'строки', 'строк', 'строк')}? Отменить можно через «Отменить подбор цен».`, action: 'Заменить' }))) return
@@ -329,7 +329,7 @@ export function ResultStep({
       onRestoreInitial()
       return
     }
-    void budget.run(mode)
+    void budget.run(mode, decimals)
   }
 
   useEffect(() => {
@@ -392,7 +392,7 @@ export function ResultStep({
       </SirControls>} />
 
       {/* Пока есть ошибки строк, причина неудачного подбора — та же, что в баннере. */}
-      {!sirMode && !blocking && <BudgetStatus budget={budget} />}
+      {!sirMode && !blocking && <BudgetStatus budget={budget} onFourDecimals={() => { budget.setPriceDecimals(4); void startRun(budget.lastMode, 4) }} />}
       {itpOpen && <ItpCalculator result={result} saved={itp} onSave={onItpChange} onClose={() => setItpOpen(false)} />}
 
       <div className={selectedRow && panelOpen ? 'rs-layout with-panel' : 'rs-layout'}>

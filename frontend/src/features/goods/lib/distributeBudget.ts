@@ -69,6 +69,8 @@ type BudgetDistribution<T> = {
   message?: string
   // Пробный расчёт вернул не все строки: в строках ошибки.
   notCalculated?: boolean
+  // Все подбираемые цены — минимальный шаг, а итог всё равно больше кассы.
+  atMinimum?: boolean
 }
 
 // Строки без кода не объединяются: у каждой своя группа.
@@ -211,6 +213,11 @@ export async function distributeBudget<T>(rows: T[], budget: number, access: Bud
     consider(trial)
     return trial
   }
+  // Даже при минимальных ценах итог выше кассы. С 2 знаками — совет перейти на 4: шаг цены 0,0001.
+  const atMinimum = (total: number): BudgetDistribution<T> => ({
+    ...nothing(`Даже при минимальных ценах (${priceText(1 / scale)} USD) растаможка к оплате ${format(total)} USD — это больше ${over ? `кассы с перерасходом (${format(budget - windowLow)} USD)` : `кассы ${format(budget)} USD`}. ${decimals < 4 ? 'Включите 4 знака после запятой — цены смогут опуститься до 0,0001 USD. Если не поможет — у' : 'У'}величьте кассу или проверьте сбор, ставки за кг или штуку и строки с уже заданной ценой`, total),
+    atMinimum: true,
+  })
   const failed = () => ({ ...nothing('Итог «Растаможка к оплате» не посчитан: сначала исправьте ошибки в строках (код ТН ВЭД, количество, вес) и повторите'), notCalculated: true })
 
   // Начальная догадка: масштаб, при котором стоимость свободных товаров равна цели.
@@ -237,9 +244,7 @@ export async function distributeBudget<T>(rows: T[], budget: number, access: Bud
     const trial = await tryFactor(next)
     if (!trial) return failed()
     if (trial.total > target) upper = trial; else lower = trial
-    if (trial.factor <= minFactor && trial.total > budget - windowLow) {
-      return nothing(`Даже при минимальных ценах растаможка к оплате ${format(trial.total)} USD — это больше ${over ? `кассы с перерасходом (${format(budget - windowLow)} USD)` : `кассы ${format(budget)} USD`}. Её дают сбор, ставки за кг или штуку и строки с уже заданной ценой. Увеличьте кассу или проверьте эти строки`, trial.total)
-    }
+    if (trial.factor <= minFactor && trial.total > budget - windowLow) return atMinimum(trial.total)
     const slope = (trial.total - previous.total) / (trial.factor - previous.factor)
     const secant = Number.isFinite(slope) && slope > 0 ? trial.factor + (target - trial.total) / slope : NaN
     // Итог не растёт с ценами (или не удалось посчитать наклон) — сужаем интервал пополам.
@@ -250,6 +255,8 @@ export async function distributeBudget<T>(rows: T[], budget: number, access: Bud
 
   // Добор округления: цена группы с наименьшим количеством — самый мелкий шаг итога.
   let chosen = best as Trial | null ?? first
+  // Цикл мог остановиться на повторе цен, не дойдя до проверки выше: все цены уже минимальные.
+  if ([...chosen.steps.values()].every((steps) => steps === 1) && chosen.total > budget - windowLow) return atMinimum(chosen.total)
   if (penalty(budget - chosen.total) > 0 && evaluations + 2 <= maxEvaluations) {
     const adjust = free.reduce((smallest, group) => group.quantity < smallest.quantity ? group : smallest)
     const base = chosen.steps.get(adjust.key) ?? 0

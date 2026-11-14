@@ -115,20 +115,48 @@ function productKey(row: Row, index: number) {
   return name ? `${code}|${name}` : `row:${index}`
 }
 
+// Вес нетто единицы больше, чем на столько, — другой товар (небольшие расхождения веса в Excel не в счёт).
+const SAME_PRODUCT_WEIGHT_RATIO = 1.04
+
+// Ключ товара каждой строки. Строки с одинаковыми кодом и названием (без карточки справочника)
+// делятся по весу нетто единицы: вес отличается больше чем на 4 % от самого лёгкого в подгруппе —
+// другой товар. Строки без веса относятся к первой (самой лёгкой) подгруппе.
+export function productKeys(rows: Row[]) {
+  const keys = rows.map((row, index) => productKey(row, index))
+  const byKey = new Map<string, { index: number; weight: number }[]>()
+  rows.forEach((row, index) => {
+    if (keys[index].startsWith('row:') || row.item.productDirectoryId) return
+    const quantity = numberOf(row.result.pairs)
+    const net = numberOf(row.result.netKg)
+    if (!(quantity && quantity > 0 && net && net > 0)) return
+    byKey.set(keys[index], [...(byKey.get(keys[index]) ?? []), { index, weight: net / quantity }])
+  })
+  byKey.forEach((weighed, key) => {
+    let start = 0
+    let part = 0
+    weighed.sort((a, b) => a.weight - b.weight).forEach(({ index, weight }) => {
+      if (start === 0) start = weight
+      else if (weight > start * SAME_PRODUCT_WEIGHT_RATIO) { start = weight; part += 1 }
+      if (part > 0) keys[index] = `${key}|weight:${part}`
+    })
+  })
+  return keys
+}
+
 type AiProduct = { id: string; key: string; code: string; name: string; indexes: number[] }
 
 // Товары для ИИ: коды без цены и коды с ценой, где у другого товара цены нет (ему нужна
 // пропорция к товару с ценой). Строки одного товара склеиваются.
-function aiProducts(rows: Row[], groups: BudgetGroup[], unit: string) {
+function aiProducts(rows: Row[], keys: string[], groups: BudgetGroup[], unit: string) {
   const products: AiProduct[] = []
   const request: PriceGroupInput[] = []
   groups.forEach((group) => {
-    const pricedKeys = new Set(group.pricedIndexes.map((index) => productKey(rows[index], index)))
-    const needsAi = group.fixedPrice === null || group.indexes.some((index) => !pricedKeys.has(productKey(rows[index], index)))
+    const pricedKeys = new Set(group.pricedIndexes.map((index) => keys[index]))
+    const needsAi = group.fixedPrice === null || group.indexes.some((index) => !pricedKeys.has(keys[index]))
     if (!needsAi) return
     const byKey = new Map<string, AiProduct>()
     group.indexes.forEach((index) => {
-      const key = productKey(rows[index], index)
+      const key = keys[index]
       const product = byKey.get(key) ?? { id: `p${products.length + byKey.size + 1}`, key, code: group.code || group.key, name: productName(rows[index]), indexes: [] }
       product.indexes.push(index)
       byKey.set(key, product)
@@ -211,12 +239,15 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
     setNotes(value?.notes ?? {}); setExplanations(value?.explanations ?? [])
   })
 
-  async function run(mode: BudgetMode) {
+  // Режим последнего подбора: для повтора с 4 знаками из предупреждения (после входа — ИИ).
+  const lastMode = useRef<BudgetMode>('ai')
+  async function run(mode: BudgetMode, decimals: PriceDecimals = priceDecimals) {
     if (!result || running || !gap) return
     const amount = Number(budget.replace(',', '.'))
     reset()
     setEvaluations(0)
     setRunning(mode)
+    lastMode.current = mode
     try {
       // Строки, которых не коснётся распределение, сохраняют цену из текущего результата.
       const rows: Row[] = result.items.map((resultItem, index) => {
@@ -231,9 +262,10 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
         return [group.key, { key: group.key, netPerUnit: net > 0 && quantity > 0 ? net / quantity : null }]
       }))
 
+      const keys = productKeys(rows)
       // История цен из прошлых смет (для групп с кодом) и ответ ИИ запрашиваются одновременно.
       const historyCodes = free.filter((group) => group.code).map((group) => group.code)
-      const { products, request } = mode === 'ai' ? aiProducts(rows, groups, unit) : { products: [], request: [] }
+      const { products, request } = mode === 'ai' ? aiProducts(rows, keys, groups, unit) : { products: [], request: [] }
       const signature = JSON.stringify(request)
       const cached = aiAnswers.current.get(signature)
       // Сначала полная проверка сметы, потом ИИ: с ошибками в строках ответ ИИ не пригодится.
@@ -279,7 +311,7 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
             let quantity = 0
             let value = 0
             group.indexes.forEach((index) => {
-              const price = productPrices[productKey(rows[index], index)]
+              const price = productPrices[keys[index]]
               const rowQuantity = access.getQuantity(rows[index]) ?? 0
               if (!price) return
               quantity += rowQuantity
@@ -296,7 +328,7 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
       let problem = ''
       const outcome = await distributeBudget(rows, amount, access, {
         weights: resolveWeights([...facts.values()]),
-        productOf: byProduct ? productKey : undefined,
+        productOf: byProduct ? (_row: Row, index: number) => keys[index] : undefined,
         productPrices: byProduct ? productPrices : undefined,
         evaluate: async (candidate) => {
           const calculated = await preview(candidate.map((row) => row.item))
@@ -307,7 +339,7 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
         minGap: gap.min,
         maxGap: gap.max,
         over: gapMode === 'over',
-        decimals: priceDecimals,
+        decimals,
         onProgress: setEvaluations,
       })
       if (outcome.status === 'nothing') {
@@ -344,7 +376,7 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
     }
   }
 
-  return { budget, setBudget, gapMin, gapMax, gapMode, setGapMin, setGapMax, setGapMode, priceDecimals, setPriceDecimals, resetGap, gap, running, evaluations, summary, warning, notice, notes, explanations, run, reset }
+  return { budget, setBudget, gapMin, gapMax, gapMode, setGapMin, setGapMax, setGapMode, priceDecimals, setPriceDecimals, resetGap, gap, running, evaluations, summary, warning, notice, notes, explanations, run, reset, lastMode: lastMode.current }
 }
 
 export type BudgetDistributionState = ReturnType<typeof useBudgetDistribution>

@@ -135,13 +135,15 @@ export function BudgetRunButton({ budget, disabled, primary, blockedReason, onRu
 }
 
 // Сообщение и предупреждение подбора. Итог — в подсказке полосы бюджета, пояснения цен — в панели строки.
-export function BudgetStatus({ budget }: { budget: BudgetDistributionState }) {
+export function BudgetStatus({ budget, onFourDecimals }: { budget: BudgetDistributionState; onFourDecimals: () => void }) {
   // «У всех строк цена уже задана…» не показываем: замену цен спрашивает подтверждение у кнопки подбора.
   const warning = budget.warning.startsWith('У всех строк цена уже задана') ? '' : budget.warning
   if (!budget.notice && !warning) return null
+  // Цены упёрлись в 0,01 — предложить подбор заново с 4 знаками.
+  const fourDecimals = budget.priceDecimals === 2 && warning.startsWith('Даже при минимальных ценах')
   return <div className="budget-status">
     {budget.notice && <p className="budget-notice">{budget.notice}</p>}
-    {warning && <Alert tone="warn">{warning}</Alert>}
+    {warning && <Alert tone="warn" action={fourDecimals ? <button type="button" className="button-link" onClick={onFourDecimals} disabled={budget.running !== null}>Подобрать с 4 знаками</button> : undefined}>{warning}</Alert>}
   </div>
 }
 

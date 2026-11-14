@@ -92,6 +92,18 @@ describe('distributeBudget', () => {
     expect(tooSmall.items[0].price).toBeUndefined()
   })
 
+  it('с 2 знаками все цены упёрлись в 0,01 — честное сообщение и совет перейти на 4 знака', async () => {
+    // По 0,01: 1000 + 2000 = 3000 USD — больше кассы 2000.
+    const rows: Row[] = [{ code: 'A', quantity: 100000 }, { code: 'B', quantity: 200000 }]
+    const two = await distributeBudget(rows, 2000, access, { evaluate: cost, decimals: 2 })
+    expect(two.status).toBe('nothing')
+    expect(two.atMinimum).toBe(true)
+    expect(two.message).toMatch(/минимальных ценах.*4 знака/)
+    // С 4 знаками цены опускаются ниже 0,01 и в кассу попадают.
+    const four = await distributeBudget(rows, 2000, access, { evaluate: cost, decimals: 4 })
+    expect(four.status).toBe('ok')
+  })
+
   it('never tries a zero price: the server does not calculate such a row', async () => {
     // Как сервер: строка без цены или с ценой 0 не рассчитана — итога нет.
     const serverLike = async (rows: Row[]) => included(rows).some((row) => !(Number(row.price) > 0)) ? null : customs(rows)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { GoodsCalculationResult, GoodsItemInput } from '@/shared/types/goods'
-import { precheckProblem } from './useBudgetDistribution'
+import { precheckProblem, productKeys } from './useBudgetDistribution'
 
 const row = (pricePerPair: string, error?: string) => ({
   result: { pairs: '10', pricePerPair, status: error ? 'error' : 'calculated', errors: error ? [error] : [] },
@@ -27,5 +27,26 @@ describe('precheckProblem', () => {
     const seen: string[][] = []
     expect(await precheckProblem([row('2.5'), row('')], async (items) => { seen.push(items.map((item) => item.pricePerPair)); return preview([])(items) })).toBe('')
     expect(seen).toEqual([['2.5', '1']])
+  })
+})
+
+describe('productKeys', () => {
+  const goods = (name: string, pairs: string, netKg: string) => ({
+    result: { code: '4202', pairs, netKg },
+    item: { name } as GoodsItemInput,
+  }) as unknown as Parameters<typeof productKeys>[0][number]
+
+  it('одно название и код, вес единицы отличается больше чем на 4 % — разные товары', () => {
+    const keys = productKeys([
+      goods('Сумка', '10', '5'), // 0,5 кг
+      goods('Сумка', '10', '5.2'), // 0,52 кг: +4 % — тот же товар
+      goods('Сумка', '10', '8'), // 0,8 кг — другой
+      goods('Сумка', '10', ''), // без веса — к первому
+      goods('Ремень', '10', '8'),
+    ])
+    expect(keys[1]).toBe(keys[0])
+    expect(keys[3]).toBe(keys[0])
+    expect(keys[2]).not.toBe(keys[0])
+    expect(new Set(keys).size).toBe(3)
   })
 })
