@@ -374,8 +374,8 @@ export function ResultStep({
         <div className="rs-sum-row">
           {/* Ошибка сохранения и «Сохраняем…» важнее; иначе — есть ли несохранённое, или когда сохранено. */}
           {unsaved && !failed && !storageNotice.startsWith('Сохраняем')
-            ? <span className="rs-save-state unsaved" role="status">Есть несохранённые изменения</span>
-            : <span className={failed ? 'rs-save-state failed' : 'rs-save-state'} role={failed ? 'alert' : 'status'} title={storageNotice}>{storageNotice || 'Изменения сохраняются автоматически'}</span>}
+            ? <span className="rs-save-state save-state unsaved" role="status"><span>Есть несохранённые изменения</span></span>
+            : <span className={failed ? 'rs-save-state save-state failed' : 'rs-save-state save-state'} role={failed ? 'alert' : 'status'} title={storageNotice}><span>{storageNotice || 'Изменения сохраняются автоматически'}</span></span>}
           <Button variant="secondary" onClick={saveDraft} disabled={loading} loading={activity === 'save'} loadingText="Сохраняем…" title="Сохранить на сервере сейчас, не дожидаясь автосохранения (Ctrl+S)" icon={<SaveIcon />}>Сохранить</Button>
           <Button variant={noPrices || notCalculated ? 'secondary' : 'primary'} onClick={exportChecked} disabled={loading || noPrices || notCalculated} loading={activity === 'export'} loadingText="Готовим файл…" title={noPrices || notCalculated ? 'Сначала завершите расчёт' : undefined}
             icon={<DownloadIcon />}>

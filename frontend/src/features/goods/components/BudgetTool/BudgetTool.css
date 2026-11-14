@@ -19,6 +19,8 @@
 .budget-split button.budget-run { display: inline-flex; align-items: center; gap: 6px; border-radius: 0; border-start-start-radius: var(--tf-radius); border-end-start-radius: var(--tf-radius); }
 .budget-split button.budget-caret { display: grid; place-items: center; width: 30px; padding: 0; border-left-width: 0; border-radius: 0; border-start-end-radius: var(--tf-radius); border-end-end-radius: var(--tf-radius); }
 .budget-split.primary button.budget-caret { border-left: 1px solid rgba(255, 255, 255, .3); }
+/* Разделитель между текстом и стрелкой — заметнее рамки, чтобы было видно две части. */
+.budget-split button.secondary.budget-run { border-right-color: var(--tf-border-strong); }
 .budget-split .secondary.budget-caret.open { background: var(--tf-chip); }
 .budget-caret svg { transition: transform var(--tf-transition); }
 .budget-caret.open svg { transform: rotate(180deg); }

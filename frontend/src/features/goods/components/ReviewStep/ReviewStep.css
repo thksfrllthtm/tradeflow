@@ -33,9 +33,9 @@
   .rv-toolbar { flex-wrap: wrap; }
   .rv-toolbar .rv-params { flex-basis: 100%; }
 }
-.rv-save-state { max-width: 300px; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; font-family: var(--tf-num); }
+.rv-save-state { max-width: 300px; padding: 4px 8px; border-radius: var(--tf-radius); overflow: hidden; color: var(--tf-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; font-family: var(--tf-num); }
 .rv-save-state.failed { color: var(--tf-error); font-weight: 600; }
-.rv-save-state.unsaved { padding: 4px 8px; border-radius: var(--tf-radius); background: var(--tf-warn-bg); color: var(--tf-warn-text); font-weight: 500; }
+.rv-save-state.unsaved { background: var(--tf-warn-bg); color: var(--tf-warn-text); font-weight: 500; }
 
 /* Параметры: все значения видны сразу; по щелчку — список, где каждый параметр правится в своём поле. */
 .rv-params { position: relative; flex: 1 1 0; min-width: 0; }

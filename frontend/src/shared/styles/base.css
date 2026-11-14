@@ -353,6 +353,11 @@ button.lg, .secondary.lg { padding: 9px 17px; font-size: var(--fs-base); }
 .alert.info { border-color: var(--tf-info-border); background: var(--tf-info-bg); color: var(--tf-info); }
 .alert-body { flex: 1 1 auto; min-width: 0; padding-block: 2px; }
 .alert > .icon-button { flex: none; color: inherit; }
+/* Строка «Сохранено в … / Есть несохранённые изменения» одной ширины во всех состояниях: невидимая копия
+   самого длинного текста держит место, кнопки рядом не сдвигаются. Текст — в дочернем span. */
+.save-state { display: inline-grid; justify-items: end; }
+.save-state > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.save-state::after { content: "Есть несохранённые изменения"; height: 0; overflow: hidden; visibility: hidden; font-weight: 500; }
 
 /* Карточка: рамка, скругление 12px, фон. Отступ: 0 (обёртка таблицы), .card-pad — 12px 16px, .card-pad-lg — 16px 20px. */
 .card { border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }

@@ -31,7 +31,7 @@
 .rs-titlebar .estimate-bar-sub { color: var(--tf-muted); font-size: var(--fs-sm); }
 .rs-titlebar .estimate-bar-editor.button-link { color: var(--tf-green); font-size: var(--fs-sm); text-decoration: underline; text-underline-offset: 2px; }
 .rs-titlebar .est-steps { margin-left: auto; }
-.rs-save-state { max-width: 280px; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; font-family: var(--tf-num); }
+.rs-save-state { max-width: 280px; padding: 2px 8px; border-radius: var(--tf-radius); overflow: hidden; color: var(--tf-muted); font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; font-family: var(--tf-num); }
 .rs-save-state.failed { color: var(--tf-error); font-weight: 600; }
 
 /* ── Таблица и панель ── */
@@ -190,7 +190,7 @@
 .goods-page .rs-table-wrap.wide .rs-table .rs-name { position: sticky; left: 58px; z-index: var(--z-raised); border-right-color: var(--tf-border); }
 .goods-page .rs-table-wrap.wide .rs-table th:is(.rs-num, .rs-mark, .rs-name) { z-index: calc(var(--z-raised) + 2); }
 .goods-page .rs-table-wrap.wide .rs-table tfoot :is(.rs-num, .rs-mark, .rs-name) { z-index: calc(var(--z-raised) + 1); }
-.rs-save-state.unsaved { padding: 2px 8px; border-radius: var(--tf-radius); background: var(--tf-warn-bg); color: var(--tf-warn-text); font-weight: 500; }
+.rs-save-state.unsaved { background: var(--tf-warn-bg); color: var(--tf-warn-text); font-weight: 500; }
 
 /* «Все колонки»: фиксированные ширины, «Товар» забирает остальное (не уже 160 px, сумма — --rs-min из разметки).
    Помещается — без прокрутки; нет — прокрутка только у таблицы. «Товар» закреплён слева, «К оплате» — справа. */

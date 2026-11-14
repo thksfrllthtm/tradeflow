@@ -313,8 +313,8 @@ export function ReviewStep({ compact, onCompact, params, items, result, reviewCh
       <ParamChips params={params} setParam={setParam} loadUsdRate={loadUsdRate} usdRateLoading={usdRateLoading} usdRateNotice={usdRateNotice} ownPackageCount={ownPackageCount} />
       <div className="rv-title-actions">
         {unsaved && !failed && !storageNotice.startsWith('Сохраняем')
-          ? <span className="rv-save-state unsaved" role="status" title="Есть несохранённые изменения">Есть несохранённые изменения</span>
-          : <span className={failed ? 'rv-save-state failed' : 'rv-save-state'} role={failed ? 'alert' : 'status'} title={storageNotice || 'Изменения сохраняются автоматически'}>{storageNotice || 'Изменения сохраняются автоматически'}</span>}
+          ? <span className="rv-save-state save-state unsaved" role="status" title="Есть несохранённые изменения"><span>Есть несохранённые изменения</span></span>
+          : <span className={failed ? 'rv-save-state save-state failed' : 'rv-save-state save-state'} role={failed ? 'alert' : 'status'} title={storageNotice || 'Изменения сохраняются автоматически'}><span>{storageNotice || 'Изменения сохраняются автоматически'}</span></span>}
         <button type="button" className="secondary with-icon" onClick={() => void saveDraft()} disabled={loading || items.length === 0} title="Сохранить на сервере сейчас (Ctrl+S)"><SaveIcon />Сохранить</button>
         <Button onClick={() => void calculate()} disabled={includedCount === 0} loading={loading} loadingText="Считаем…">Рассчитать<ArrowRightIcon /></Button>
       </div>
