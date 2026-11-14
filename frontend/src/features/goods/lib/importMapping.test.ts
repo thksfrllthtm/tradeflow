@@ -53,3 +53,13 @@ describe('марка и модель из файла', () => {
     expect(brandModelValue('Spark  Lux')).toBe('Spark Lux')
   })
 })
+
+describe('общая стоимость из файла', () => {
+  it('колонка стоимости попадает в строку в USD; без колонки — пусто, как раньше', () => {
+    const mapping = { ...emptyMapping(), name: 'Товар', pairs: 'Кол-во', costInput: 'Сумма' }
+    const [item] = buildGloveItems([row(2, { 'Товар': 'Сверло', 'Кол-во': '15000', 'Сумма': '450,37 $' })], [], mapping, '0', 0)
+    expect(item).toMatchObject({ costInput: '450.37', costCurrency: 'USD', pricePerPair: '' })
+    const [plain] = buildGloveItems([row(2, { 'Товар': 'Сверло', 'Кол-во': '15000', 'Сумма': '450.37' })], [], { ...mapping, costInput: '' }, '0', 0)
+    expect(plain).toMatchObject({ costInput: '', costCurrency: '' })
+  })
+})

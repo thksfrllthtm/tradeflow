@@ -4,7 +4,7 @@ import { excelPrice, imageDataUrl, mappedValue, rowId } from './excelColumns'
 import { lookupNomenclature, normalizeTnvedCode, withNomenclatureRates } from './nomenclatureRates'
 
 // Этап 1: сопоставление колонок Excel с полями строки и сборка строк сметы.
-export function emptyMapping(): GoodsMapping { return { name: '', brand: '', model: '', data1: '', data2: '', data3: '', data4: '', data5: '', code: '', pairs: '', places: '', pairsPerPlace: '', grossKg: '', netKg: '', pricePerPair: '' } }
+export function emptyMapping(): GoodsMapping { return { name: '', brand: '', model: '', data1: '', data2: '', data3: '', data4: '', data5: '', code: '', pairs: '', places: '', pairsPerPlace: '', grossKg: '', netKg: '', pricePerPair: '', costInput: '' } }
 
 export const mappingFieldOptions: Array<{ value: keyof GoodsMapping; label: string }> = [
   { value: 'name', label: 'Наименование' },
@@ -17,6 +17,7 @@ export const mappingFieldOptions: Array<{ value: keyof GoodsMapping; label: stri
   { value: 'grossKg', label: 'Вес брутто, кг' },
   { value: 'netKg', label: 'Вес нетто, кг' },
   { value: 'pricePerPair', label: 'Цена за единицу (пару), USD' },
+  { value: 'costInput', label: 'Общая стоимость, USD' },
   { value: 'data1', label: 'Данные 1' },
   { value: 'data2', label: 'Данные 2' },
   { value: 'data3', label: 'Данные 3' },
@@ -64,12 +65,14 @@ export function buildGloveItems(rows: GoodsParseRow[], images: { sourceRow: numb
     const grossKg = mappedValue(row.values, mapping.grossKg)
     const netKg = mappedValue(row.values, mapping.netKg)
     const price = excelPrice(mappedValue(row.values, mapping.pricePerPair))
+    // Общая стоимость строки: без цены за единицу ТС считается от неё до цента, с ценой — сверяется с цена × количество.
+    const cost = excelPrice(mappedValue(row.values, mapping.costInput))
     return {
       id: rowId(row.sourceRow, index + offset), sourceRow: row.sourceRow, name, supplierName: name, ...(details.length ? { details } : {}), ...(brand ? { brand } : {}), ...(model ? { model } : {}), standardName: '', code,
       pairs, places, pairsPerPlace, grossKg, grossWeightUnit: grossKg ? 'kg' : '', netKg, netWeightUnit: netKg ? 'kg' : '', netSource: netKg ? 'excel' : '', packageWeightKg,
       coefficient: '', deliveryUsd: '', deliveryManual: false, deliveryIncluded: false, excluded: false,
       deliveryAlreadyInCost: false,
-      pricePerPair: price, sourcePricePerPair: price, costInput: '', costCurrency: '', extraExpenses: '', customsValueDirectKzt: '',
+      pricePerPair: price, sourcePricePerPair: price, costInput: cost, costCurrency: cost ? 'USD' : '', extraExpenses: '', customsValueDirectKzt: '',
       photoUrl: imageDataUrl(rowImages[0]), photoUrls: rowImages.map(imageDataUrl),
     }
   })

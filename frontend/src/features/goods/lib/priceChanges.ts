@@ -29,9 +29,10 @@ export function changedFromExcel(items: GoodsItemInput[], result: GoodsCalculati
 
 // Строки, где цена на экране отличается от цены строки сметы (или у строки сметы цены нет, а на экране есть —
 // её поставил подбор под бюджет): их меняет «Вернуть цены из файла», их цены заменяет новый подбор.
+// Строка с общей стоимостью из файла сюда не входит: её цена — стоимость ÷ количество, подбор её не меняет.
 export function changedFromRows(items: GoodsItemInput[], result: GoodsCalculationResult | null) {
   return items.flatMap((item, index) => {
     const shown = shownPrice(items, result, index)
-    return !item.excluded && shown && (!item.pricePerPair?.trim() || priceDiffers(item.pricePerPair, shown)) ? [index] : []
+    return !item.excluded && !item.costInput?.trim() && shown && (!item.pricePerPair?.trim() || priceDiffers(item.pricePerPair, shown)) ? [index] : []
   })
 }

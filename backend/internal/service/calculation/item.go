@@ -211,7 +211,14 @@ func CalculateItem(in CalculationItemInput, usd, euro, defaultPkg decimal.Decima
 		if costCurrency == "USD" {
 			out.CostUSD = out.GoodsCost
 		}
-		if pairs != nil && pairs.IsPositive() {
+		if pairs != nil && pairs.IsPositive() && pricePerPair == nil && explicitCost != nil {
+			// Общая стоимость из инвойса без цены за единицу — основа ТС до цента: цена за единицу
+			// (4 знака) только показывается и стоимость обратно не пересчитывает.
+			out.PairPrice = cost.Div(*pairs).Round(4).StringFixed(4)
+			if costCurrency == "USD" {
+				out.PairPriceUSD = out.PairPrice
+			}
+		} else if pairs != nil && pairs.IsPositive() {
 			// Four decimal places are the displayed/source precision for pair
 			// price. Normalize the line cost from that same rounded price so the
 			// two values always agree when multiplied back.
