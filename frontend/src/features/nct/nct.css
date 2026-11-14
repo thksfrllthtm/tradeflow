@@ -134,7 +134,7 @@ select.nct-cell:not(:disabled) { background-color: inherit; cursor: pointer; }
 .nct-batches .nct-batch-name { color: var(--tf-text); font-weight: 600; text-decoration: none; }
 .nct-batches .nct-batch-name:hover { color: var(--tf-green); }
 .nct-batches .nct-progress-col { width: 420px; }
-.nct-batches .nct-attention-col { width: 160px; }
+.nct-batches .nct-attention-col { width: 220px; }
 .nct-batches .nct-who-col { width: 170px; }
 .nct-progress { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin: 0; padding: 0; list-style: none; }
 .nct-progress li { display: grid; gap: 6px; min-width: 0; color: var(--tf-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); white-space: nowrap; }
