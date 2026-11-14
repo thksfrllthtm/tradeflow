@@ -10,7 +10,7 @@
 /* Блоками, а не inline-block (как в библиотеке): у строчного блока под таблицей зазор под хвосты букв. */
 .xp-host .jss_container, .xp-host .jss_content { display: block; width: 100%; height: auto; padding: 0; border: 0; box-shadow: none; overflow: visible; }
 /* Без рамки библиотеки: рамку даёт карточка. Ширина 0 и фиксированная раскладка — колонки по своей ширине. */
-.xp-host table.jss_worksheet { width: 0; table-layout: fixed; border: 0; border-collapse: separate; border-spacing: 0; font-family: inherit; font-size: var(--fs-md); line-height: var(--lh-sm); color: var(--tf-text); }
+.xp-host table.jss_worksheet { width: 0; table-layout: fixed; border: 0; border-collapse: separate; border-spacing: 0; font-family: inherit; font-size: var(--fs-md); line-height: var(--lh-sm); color: var(--tf-text); background: var(--tf-card); }
 .xp-host table.jss_worksheet td { height: var(--row-sheet); padding: 0 10px; border-top: 0; border-left: 0; border-right: 1px solid var(--xl-grid); border-bottom: 1px solid var(--xl-grid); font-size: var(--fs-md); line-height: var(--lh-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .xp-host table.jss_worksheet td.readonly { color: var(--tf-text); }
 

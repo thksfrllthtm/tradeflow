@@ -88,6 +88,15 @@ export function ReviewSheet(props: ReviewSheetProps) {
     if (slot && slot.textContent !== selectionSum) slot.textContent = selectionSum
   })
 
+  // Место листа — до первой отрисовки: таблица грузится асинхронно, а без --xs-top/--xs-below лист на миг
+  // был высотой в окно и у страницы мелькала прокрутка. Дальше их обновляет ResizeObserver ниже.
+  useLayoutEffect(() => {
+    const element = host.current
+    if (!element) return
+    element.style.setProperty('--xs-top', `${element.getBoundingClientRect().top + window.scrollY}px`)
+    element.style.setProperty('--xs-below', `${spaceBelow(element)}px`)
+  }, [])
+
   useEffect(() => {
     let cancelled = false
     let created: typeof jspreadsheet | null = null

@@ -11,8 +11,9 @@
    «Итого» прилипало к низу таблицы на 4px выше низа прокрутки, под ним была полоса и в конце прокрутки оно прыгало. */
 .xs-host .jss_container, .xs-host .jss_content { display: block; width: 100%; }
 .xs-host .jss_content { padding: 0; border: 0; box-shadow: none; overflow: visible; }
-/* Без рамки библиотеки (снизу и справа 1px): рамку даёт карточка, а «Итого» прилипало бы выше нижней рамки. */
-.xs-host table.jss_worksheet { width: 100%; table-layout: fixed; border: 0; border-collapse: separate; border-spacing: 0; font-family: inherit; font-size: var(--fs-md); line-height: var(--lh-sm); color: var(--tf-text); }
+/* Без рамки библиотеки (снизу и справа 1px): рамку даёт карточка, а «Итого» прилипало бы выше нижней рамки.
+   Фон — цвета карточки, как таблица «Результата» (у библиотеки — чисто белый). */
+.xs-host table.jss_worksheet { width: 100%; table-layout: fixed; border: 0; border-collapse: separate; border-spacing: 0; font-family: inherit; font-size: var(--fs-md); line-height: var(--lh-sm); color: var(--tf-text); background: var(--tf-card); }
 .xs-host table.jss_worksheet td { padding: 0 10px; height: var(--row-sheet); border-top: 0; border-left: 0; border-right: 1px solid var(--xl-grid); border-bottom: 1px solid var(--xl-grid); font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .xs-wrap.compact .xs-host table.jss_worksheet > tbody > tr > td { height: 32px; }
 .xs-host table.jss_worksheet td.readonly { color: inherit; }
