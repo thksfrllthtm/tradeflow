@@ -37,6 +37,12 @@ function rowDetails(values: Record<string, string>, mapping: GoodsMapping): stri
   })
 }
 
+// Марка или модель из ячейки: «отсутствует», «нет», «-» в файлах поставщиков — значит, её нет.
+export function brandModelValue(value: string) {
+  const text = value.replace(/\s+/g, ' ').trim()
+  return /^(отсутствует|отсутствуют|нет|без (марки|модели)|не указан[аоы]?|n\/?a|none|no|[-–—.]+)$/i.test(text) ? '' : text
+}
+
 // Сохранённое раньше сопоставление: «Наименование 2/3» (name2, name3) стали «Данные 1/2».
 export function upgradeLegacyMapping(mapping: GoodsMapping & { name2?: string; name3?: string }): GoodsMapping {
   const { name2, name3, ...rest } = mapping
@@ -49,8 +55,8 @@ export function buildGloveItems(rows: GoodsParseRow[], images: { sourceRow: numb
     const name = mappedValue(row.values, mapping.name)
     const details = rowDetails(row.values, mapping)
     const code = mappedValue(row.values, mapping.code)
-    const brand = mappedValue(row.values, mapping.brand).trim()
-    const model = mappedValue(row.values, mapping.model).trim()
+    const brand = brandModelValue(mappedValue(row.values, mapping.brand))
+    const model = brandModelValue(mappedValue(row.values, mapping.model))
     const rowImages = images.filter((candidate) => candidate.sourceRow === row.sourceRow)
     const pairs = mappedValue(row.values, mapping.pairs)
     const places = mappedValue(row.values, mapping.places)

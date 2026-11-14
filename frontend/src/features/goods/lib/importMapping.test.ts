@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildGloveItems, emptyMapping, upgradeLegacyMapping } from './importMapping'
+import { brandModelValue, buildGloveItems, emptyMapping, upgradeLegacyMapping } from './importMapping'
 
 const row = (sourceRow: number, values: Record<string, string>) => ({ sourceRow, included: true, values })
 
@@ -43,5 +43,13 @@ describe('набор из объединённых строк Excel', () => {
       { ...row(5, { 'Наименование': 'Вилка', 'Количество': '200', 'Брутто': '' }), merged: { 'Брутто': 4 } },
     ], [], mapping, '0', 0)
     expect(items).toHaveLength(2)
+  })
+})
+
+describe('марка и модель из файла', () => {
+  it('«отсутствует», «нет», прочерк — пусто: такая строка делится по весу, как без марки', () => {
+    expect(['отсутствует', ' Нет ', '-', '—', 'N/A', 'без модели'].map(brandModelValue)).toEqual(['', '', '', '', '', ''])
+    expect(brandModelValue(' SL-ML150 ')).toBe('SL-ML150')
+    expect(brandModelValue('Spark  Lux')).toBe('Spark Lux')
   })
 })

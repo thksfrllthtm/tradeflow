@@ -3,9 +3,7 @@
 .xp-menu-head { max-width: 320px; margin-bottom: 4px; padding: 6px 12px; overflow: hidden; border-bottom: 1px solid var(--tf-border-inner); color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 /* Пункт: название слева, «сейчас: колонка» справа. */
 .xp-menu .menu-item { justify-content: space-between; gap: 12px; white-space: nowrap; }
-/* «Данные» — пункт со стрелкой; под ним — свой список: первое, второе… */
-.xp-menu-names { display: grid; }
-.xp-menu-group svg { color: var(--tf-muted); transition: transform var(--tf-transition); }
-.xp-menu-group[aria-expanded="true"] svg { transform: rotate(180deg); }
+/* «Марка и модель», «Данные» — пункт со стрелкой: список полей открывается справа; открыт — подсвечен. */
+.xp-menu-group svg { color: var(--tf-muted); }
+.xp-menu .xp-menu-group[aria-expanded="true"] { background: var(--tf-chip); }
 .xp-menu .xp-menu-group.has-chosen { color: var(--tf-green); font-weight: 600; }
-.xp-menu-sub { display: grid; margin: 0 0 4px 16px; padding-left: 6px; border-left: 2px solid var(--tf-border-inner); }

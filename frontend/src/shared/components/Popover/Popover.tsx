@@ -11,7 +11,8 @@ type PopoverProps = {
   // По какому краю якоря выровнять: start — левый, end — правый.
   align?: 'start' | 'end'
   // С какой стороны якоря открываться: снизу (по умолчанию) или сверху (поле внизу экрана). Не помещается — с другой.
-  side?: 'bottom' | 'top'
+  // right — справа от пункта меню, верхом вровень с ним (вложенный список); не помещается справа — слева.
+  side?: 'bottom' | 'top' | 'right'
   // Ширина в px; 'anchor' — по ширине якоря (выпадающий список поля). Без неё — по содержимому.
   width?: number | 'anchor'
   role?: 'menu' | 'dialog' | 'listbox'
@@ -68,6 +69,14 @@ export function Popover({ anchor, open, onClose, align = 'start', side = 'bottom
       if (!box || !pop) return
       const w = width === 'anchor' ? box.width : width ?? pop.offsetWidth
       const h = pop.offsetHeight
+      if (side === 'right') {
+        const maxHeight = window.innerHeight - 2 * EDGE
+        const right = box.right + GAP
+        const left = right + w <= window.innerWidth - EDGE ? right : Math.max(EDGE, box.left - GAP - w)
+        const top = Math.max(EDGE, Math.min(box.top - GAP, window.innerHeight - EDGE - Math.min(h, maxHeight)))
+        setStyle({ top, left, width: width === undefined ? undefined : w, '--popover-max': `${maxHeight}px` } as CSSProperties)
+        return
+      }
       const below = window.innerHeight - box.bottom - GAP - EDGE
       const above = box.top - GAP - EDGE
       const up = side === 'top' ? !(h > above && below > above) : h > below && above > below
