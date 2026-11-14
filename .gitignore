@@ -25,3 +25,8 @@ skills-lock.json
 # Тексты нормативных актов локальной базы (legal-acts-collect; в проде — в Postgres)
 data/
 /*.xlsx
+
+/*.pdf
+/*.png
+.impeccable/
+PRODUCT.md
