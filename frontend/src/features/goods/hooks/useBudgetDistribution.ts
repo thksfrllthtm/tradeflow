@@ -106,7 +106,7 @@ function productName(row: Row) {
 function brandModel(row: Row) {
   const brand = clean(row.item.brand)
   const model = clean(row.item.model)
-  return [brand && `марка ${brand}`, model && `модель ${model}`].filter(Boolean).join(', ')
+  return [brand && `марка ${brand}`, model && `модель (артикул) ${model}`].filter(Boolean).join(', ')
 }
 
 // Название для ИИ: с маркой и моделью — чтобы он видел, чем различаются товары одного названия.

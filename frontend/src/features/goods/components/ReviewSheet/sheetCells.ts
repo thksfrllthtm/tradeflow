@@ -64,7 +64,7 @@ export function cellView(key: SheetKey, row: SheetRowView, defaultPackageWeight:
       const brandModel = [item.brand?.trim(), item.model?.trim()].filter(Boolean).join(' ')
       const html = (item.name ? `${escape(names.main)}${names.sub ? ` <span class="xs-zh">· ${escape(names.sub)}</span>` : ''}` : auto('Название товара'))
         + (brandModel ? ` <span class="xs-zh">· ${escape(brandModel)}</span>` : '')
-      return withProblem({ html, title: item.name + (brandModel ? `\nМарка и модель: ${brandModel}` : '') + other, className: repeat ? 'xs-repeat' : '' })
+      return withProblem({ html, title: item.name + (brandModel ? `\nМарка, модель (артикул): ${brandModel}` : '') + other, className: repeat ? 'xs-repeat' : '' })
     }
     case 'code': {
       // Нет кода — тихая ссылка «Указать код» (справочник) и значок ИИ (чат подбора, с отметкой его состояния):

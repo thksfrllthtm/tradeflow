@@ -9,7 +9,7 @@ export function emptyMapping(): GoodsMapping { return { name: '', brand: '', mod
 export const mappingFieldOptions: Array<{ value: keyof GoodsMapping; label: string }> = [
   { value: 'name', label: 'Наименование' },
   { value: 'brand', label: 'Марка' },
-  { value: 'model', label: 'Модель' },
+  { value: 'model', label: 'Модель (артикул)' },
   { value: 'code', label: 'Код ТН ВЭД' },
   { value: 'pairs', label: 'Количество товара' },
   { value: 'places', label: 'Количество мест' },
@@ -40,7 +40,7 @@ function rowDetails(values: Record<string, string>, mapping: GoodsMapping): stri
 // Марка или модель из ячейки: «отсутствует», «нет», «-» в файлах поставщиков — значит, её нет.
 export function brandModelValue(value: string) {
   const text = value.replace(/\s+/g, ' ').trim()
-  return /^(отсутствует|отсутствуют|нет|без (марки|модели)|не указан[аоы]?|n\/?a|none|no|[-–—.]+)$/i.test(text) ? '' : text
+  return /^(отсутствует|отсутствуют|нет|без (марки|модели|артикула)|не указан[аоы]?|n\/?a|none|no|[-–—.]+)$/i.test(text) ? '' : text
 }
 
 // Сохранённое раньше сопоставление: «Наименование 2/3» (name2, name3) стали «Данные 1/2».
