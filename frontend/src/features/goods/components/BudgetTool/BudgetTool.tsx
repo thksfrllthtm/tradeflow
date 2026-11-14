@@ -143,7 +143,7 @@ export function BudgetStatus({ budget, onFourDecimals }: { budget: BudgetDistrib
   const fourDecimals = budget.priceDecimals === 2 && warning.startsWith('Даже при минимальных ценах')
   return <div className="budget-status">
     {budget.notice && <p className="budget-notice">{budget.notice}</p>}
-    {warning && <Alert tone="warn" action={fourDecimals ? <button type="button" className="button-link" onClick={onFourDecimals} disabled={budget.running !== null}>Подобрать с 4 знаками</button> : undefined}>{warning}</Alert>}
+    {warning && <Alert tone="warn" className={fourDecimals ? 'budget-alert-action' : undefined} action={fourDecimals ? <Button variant="secondary" size="sm" onClick={onFourDecimals} disabled={budget.running !== null}>Подобрать с 4 знаками</Button> : undefined}>{warning}</Alert>}
   </div>
 }
 

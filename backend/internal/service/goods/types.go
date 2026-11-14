@@ -51,6 +51,8 @@ type GoodsBudgetState struct {
 	Notice       string                   `json:"notice,omitempty"`
 	Notes        map[string]string        `json:"notes,omitempty"`
 	Explanations []GoodsBudgetExplanation `json:"explanations,omitempty"`
+	// PriceDecimals — знаков в подобранной цене у этой сметы (2 или 4); 0 — по умолчанию 2.
+	PriceDecimals int `json:"priceDecimals,omitempty"`
 }
 
 type GoodsBudgetSummary struct {

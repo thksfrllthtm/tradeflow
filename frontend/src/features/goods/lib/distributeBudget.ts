@@ -1,4 +1,5 @@
 import { decimalText, moneyText, roundHalfUp } from '@/shared/lib/rounding'
+import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 // Распределение бюджета по ценам единицы товаров: цены подбираются так, чтобы итог
 // «Растаможка к оплате» (пошлина + антидемпинг + НДС + сбор) не доходил до бюджета на
 // minGap…maxGap USD (по умолчанию 35–45, сотрудник меняет), а в режиме over — превышал бюджет
@@ -128,7 +129,8 @@ function productShares<T>(rows: T[], groups: BudgetGroup[], access: BudgetRowAcc
 }
 
 const money = (value: number) => roundHalfUp(value, 2)
-const format = moneyText
+// Суммы в сообщениях — как в таблице: «1 750,00».
+const format = (value: number) => formatRuNumber(moneyText(value))
 
 export async function distributeBudget<T>(rows: T[], budget: number, access: BudgetRowAccess<T>, options: BudgetOptions<T>): Promise<BudgetDistribution<T>> {
   const minGap = options.minGap ?? BUDGET_MIN_GAP
@@ -215,7 +217,7 @@ export async function distributeBudget<T>(rows: T[], budget: number, access: Bud
   }
   // Даже при минимальных ценах итог выше кассы. С 2 знаками — совет перейти на 4: шаг цены 0,0001.
   const atMinimum = (total: number): BudgetDistribution<T> => ({
-    ...nothing(`Даже при минимальных ценах (${priceText(1 / scale)} USD) растаможка к оплате ${format(total)} USD — это больше ${over ? `кассы с перерасходом (${format(budget - windowLow)} USD)` : `кассы ${format(budget)} USD`}. ${decimals < 4 ? 'Включите 4 знака после запятой — цены смогут опуститься до 0,0001 USD. Если не поможет — у' : 'У'}величьте кассу или проверьте сбор, ставки за кг или штуку и строки с уже заданной ценой`, total),
+    ...nothing(`Даже при минимальных ценах (${formatRuNumber(priceText(1 / scale))} USD) к оплате ${format(total)} USD — больше ${over ? `кассы с перерасходом (${format(budget - windowLow)} USD)` : `кассы ${format(budget)} USD`}. ${decimals < 4 ? 'С 4 знаками после запятой цены опустятся до 0,0001 USD' : 'Увеличьте кассу или проверьте сбор, ставки за кг или штуку и строки с заданной ценой'}`, total),
     atMinimum: true,
   })
   const failed = () => ({ ...nothing('Итог «Растаможка к оплате» не посчитан: сначала исправьте ошибки в строках (код ТН ВЭД, количество, вес) и повторите'), notCalculated: true })

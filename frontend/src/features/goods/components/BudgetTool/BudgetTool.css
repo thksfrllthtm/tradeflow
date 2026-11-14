@@ -36,6 +36,9 @@
 .budget-gap-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .budget-settings .budget-gap-link { min-width: 0; font-size: var(--fs-sm); text-align: left; white-space: normal; }
 .budget-status { display: grid; gap: 4px; }
+/* Предупреждение с кнопкой: текст и кнопка по центру строки, кнопка не сжимается. */
+.alert.budget-alert-action { align-items: center; }
+.alert.budget-alert-action > button { flex: none; }
 .budget-notice { margin: 0; color: var(--tf-warn-text); font-size: var(--fs-md); }
 
 /* Маркер «цена оценена ИИ». */

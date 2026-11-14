@@ -98,7 +98,7 @@ describe('distributeBudget', () => {
     const two = await distributeBudget(rows, 2000, access, { evaluate: cost, decimals: 2 })
     expect(two.status).toBe('nothing')
     expect(two.atMinimum).toBe(true)
-    expect(two.message).toMatch(/минимальных ценах.*4 знака/)
+    expect(two.message).toMatch(/минимальных ценах \(0,01 USD\).*3 000,00 USD.*4 знаками/)
     // С 4 знаками цены опускаются ниже 0,01 и в кассу попадают.
     const four = await distributeBudget(rows, 2000, access, { evaluate: cost, decimals: 4 })
     expect(four.status).toBe('ok')

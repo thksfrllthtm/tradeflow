@@ -25,12 +25,9 @@ function storedGap(): { min: string; max: string; mode: GapMode } {
   return { min: String(BUDGET_MIN_GAP), max: String(BUDGET_MAX_GAP), mode: 'under' }
 }
 
-// Знаков после запятой в подобранных ценах: 2 (по умолчанию) или 4. Браузер запоминает выбор.
+// Знаков после запятой в подобранных ценах: 2 (по умолчанию) или 4. Выбор хранится в своей смете,
+// на другие сметы не переходит.
 type PriceDecimals = 2 | 4
-const decimalsStorageKey = 'tradeflow.budgetDecimals'
-function storedDecimals(): PriceDecimals {
-  try { return localStorage.getItem(decimalsStorageKey) === '4' ? 4 : 2 } catch { return 2 }
-}
 
 // Проверка недостачи: числа не меньше нуля, «от» не больше «до». null — ввод неверный.
 export function parseGap(min: string, max: string): { min: number; max: number } | null {
@@ -204,11 +201,7 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
   const setGapMin = (value: string) => { setGapMinState(value); saveGap(value, gapMax, gapMode) }
   const setGapMax = (value: string) => { setGapMaxState(value); saveGap(gapMin, value, gapMode) }
   const setGapMode = (value: GapMode) => { setGapModeState(value); saveGap(gapMin, gapMax, value) }
-  const [priceDecimals, setPriceDecimalsState] = useState<PriceDecimals>(storedDecimals)
-  const setPriceDecimals = (value: PriceDecimals) => {
-    setPriceDecimalsState(value)
-    try { localStorage.setItem(decimalsStorageKey, String(value)) } catch { /* не запомнится — не страшно */ }
-  }
+  const [priceDecimals, setPriceDecimals] = useState<PriceDecimals>(() => saved?.priceDecimals === 4 ? 4 : 2)
   const resetGap = () => { setGapMinState(String(BUDGET_MIN_GAP)); setGapMaxState(String(BUDGET_MAX_GAP)); setGapModeState('under'); saveGap(String(BUDGET_MIN_GAP), String(BUDGET_MAX_GAP), 'under'); setPriceDecimals(2) }
   const gap = parseGap(gapMin, gapMax)
   const [running, setRunning] = useState<BudgetMode | null>(null)
@@ -228,13 +221,14 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
 
   // В смете — только когда есть что показать: пустой бюджет без подбора не сохраняется.
   const hasNotes = Object.keys(notes).length > 0
-  const current: BudgetSaved | undefined = budget.trim() || summary || warning || notice || hasNotes || explanations.length > 0
-    ? { amount: budget, gapMin, gapMax, gapMode, summary: summary ?? undefined, warning: warning || undefined, notice: notice || undefined, notes: hasNotes ? notes : undefined, explanations: explanations.length > 0 ? explanations : undefined }
+  const current: BudgetSaved | undefined = budget.trim() || summary || warning || notice || hasNotes || explanations.length > 0 || priceDecimals === 4
+    ? { amount: budget, gapMin, gapMax, gapMode, priceDecimals: priceDecimals === 4 ? 4 : undefined, summary: summary ?? undefined, warning: warning || undefined, notice: notice || undefined, notes: hasNotes ? notes : undefined, explanations: explanations.length > 0 ? explanations : undefined }
     : undefined
   useSavedSnapshot(saved, current, onSave, (value) => {
     const gapDefaults = storedGap()
     setBudget(value?.amount ?? '')
     setGapMinState(value?.gapMin ?? gapDefaults.min); setGapMaxState(value?.gapMax ?? gapDefaults.max); setGapModeState(value?.gapMode ?? gapDefaults.mode)
+    setPriceDecimals(value?.priceDecimals === 4 ? 4 : 2)
     setSummary(value?.summary ?? null); setWarning(value?.warning ?? ''); setNotice(value?.notice ?? '')
     setNotes(value?.notes ?? {}); setExplanations(value?.explanations ?? [])
   })
