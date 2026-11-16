@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { authApi } from '@/features/auth/authApi'
-import { canEstimate, canTranslate, isAdmin, User } from '@/shared/types/user'
+import { canEstimate, canTranslate, canUseNCT, isAdmin, User } from '@/shared/types/user'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { RegisterPage } from '@/features/auth/RegisterPage'
 import { NomenclaturePage } from '@/features/directories/nomenclature/NomenclaturePage'
@@ -42,8 +42,8 @@ export function App() {
   const authPage = route?.page === 'login' || route?.page === 'register'
   // Сотрудники и журнал агента — только администратору, «Переводчик» — переводчику и администратору, сметы,
   // справочник товаров, база решений и керамика — не переводчику; остальных на главную.
-  const adminPages: string[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates', 'nct']
-  const knownRoute = route !== null && !(user !== null && (adminPages.includes(route.page) && !isAdmin(user) || route.page === 'translator' && !canTranslate(user) || estimatePages.includes(route.page) && !canEstimate(user)))
+  const adminPages: string[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates']
+  const knownRoute = route !== null && !(user !== null && (adminPages.includes(route.page) && !isAdmin(user) || route.page === 'translator' && !canTranslate(user) || route.page === 'nct' && !canUseNCT(user) || estimatePages.includes(route.page) && !canEstimate(user)))
 
   useEffect(() => {
     const onSessionExpired = () => {
@@ -114,7 +114,7 @@ export function App() {
     case 'translator': return !canTranslate(user) ? null : route.documentId
       ? <TranslatorDocumentPage key={route.documentId} user={user} documentId={route.documentId} onLogout={() => void logout()} />
       : <TranslatorPage user={user} onLogout={() => void logout()} />
-    case 'nct': return !isAdmin(user) ? null : route.batchId
+    case 'nct': return !canUseNCT(user) ? null : route.batchId
       ? <NctBatchPage key={route.batchId} user={user} batchId={route.batchId} onLogout={() => void logout()} />
       : <NctPage user={user} onLogout={() => void logout()} />
   }

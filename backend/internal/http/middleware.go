@@ -43,6 +43,15 @@ func (s *Server) requireTranslator(c *gin.Context) {
 	c.Next()
 }
 
+// requireNCT follows requireUser on «Получение NTIN»: accountants and administrators only.
+func (s *Server) requireNCT(c *gin.Context) {
+	if role := currentUser(c).Role; role != repository.RoleAdmin && role != repository.RoleAccountant {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел «Получение NTIN» доступен бухгалтерам и администратору", "code": "forbidden"}})
+		return
+	}
+	c.Next()
+}
+
 // requireNotTranslator follows requireUser on estimates, the product directory, the decision base,
 // ceramics and agent runs for estimate rows: a translator works only with documents.
 func (s *Server) requireNotTranslator(c *gin.Context) {

@@ -11,7 +11,7 @@ import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
-import { User } from '@/shared/types/user'
+import { isAdmin, User } from '@/shared/types/user'
 import { InvoiceImport } from './InvoiceImport'
 import { NctBatchSummary, nctApi } from './nctApi'
 import { batchState } from './nct'
@@ -74,7 +74,7 @@ export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }
           </div>
         </section>}
     </section>
-    {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} />}
+    {settingsOpen && <SettingsDrawer canEdit={isAdmin(user)} onClose={() => setSettingsOpen(false)} />}
   </main>
 }
 

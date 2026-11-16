@@ -18,6 +18,10 @@ export const isAdmin = (user: User) => user.role === 'admin'
 // Раздел «Переводчик» — переводчикам, брокерам и администратору (на сервере — requireTranslator).
 export const canTranslate = (user: User) => user.role === 'admin' || user.role === 'translator' || user.role === 'broker'
 
+// «Получение NTIN» — бухгалтерам и администратору (на сервере — requireNCT); настройки и справочники НКТ
+// меняет только администратор.
+export const canUseNCT = (user: User) => user.role === 'admin' || user.role === 'accountant'
+
 // Сметы, справочник товаров, база решений и керамика — всем, кроме переводчика
 // (на сервере — requireNotTranslator).
 export const canEstimate = (user: User) => user.role !== 'translator'

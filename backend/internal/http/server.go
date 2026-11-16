@@ -375,14 +375,15 @@ func (s *Server) Router() *gin.Engine {
 	translatorDocs.POST("/segments/:id/retranslate", s.retranslateTranslatorSegment)
 	translatorDocs.GET("/segments/:id/history", s.translatorSegmentHistory)
 
-	// Регистрация товаров в Национальном каталоге товаров по инвойсу (NTIN) — пока только администратор.
+	// Регистрация товаров в Национальном каталоге товаров по инвойсу (NTIN) — администратор и бухгалтер;
+	// настройки и справочники меняет только администратор.
 	nctRoutes := router.Group("/api/nct")
-	nctRoutes.Use(s.requireUser, s.requireAdmin)
+	nctRoutes.Use(s.requireUser, s.requireNCT)
 	nctRoutes.GET("/status", s.nctStatus)
 	nctRoutes.GET("/settings", s.nctSettings)
-	nctRoutes.PUT("/settings", s.saveNCTSettings)
-	nctRoutes.POST("/dictionaries/import", s.importNCTDictionaries)
-	nctRoutes.POST("/dictionaries/refresh", s.refreshNCTDictionaries)
+	nctRoutes.PUT("/settings", s.requireAdmin, s.saveNCTSettings)
+	nctRoutes.POST("/dictionaries/import", s.requireAdmin, s.importNCTDictionaries)
+	nctRoutes.POST("/dictionaries/refresh", s.requireAdmin, s.refreshNCTDictionaries)
 	nctRoutes.GET("/oktru", s.searchNCTOKTRU)
 	nctRoutes.GET("/units", s.listNCTUnits)
 	nctRoutes.GET("/batches", s.listNCTBatches)

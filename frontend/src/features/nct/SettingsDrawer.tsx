@@ -13,7 +13,8 @@ import { NctModuleStatus, NctSettings, NctUnit, nctApi } from './nctApi'
 const dictionaryLabels = { oktru: 'ОКТРУ', country: 'Страны', measure_unit: 'Единицы измерения' } as const
 
 // Справочники НКТ (из шаблона импорта портала или из API) и настройки переноса инвойса в заявку.
-export function SettingsDrawer({ onClose }: { onClose: () => void }) {
+// Меняет только администратор (на сервере — requireAdmin), бухгалтер видит их для просмотра.
+export function SettingsDrawer({ canEdit, onClose }: { canEdit: boolean; onClose: () => void }) {
   const [status, setStatus] = useState<NctModuleStatus | null>(null)
   const [settings, setSettings] = useState<NctSettings | null>(null)
   const [busy, setBusy] = useState('')
@@ -52,7 +53,7 @@ export function SettingsDrawer({ onClose }: { onClose: () => void }) {
 
   const footer = <>
     <button type="button" className="secondary" onClick={onClose} disabled={busy !== ''}>Закрыть</button>
-    <Button onClick={save} disabled={!settings || busy !== ''} loading={busy === 'save'} loadingText="Сохраняем…" icon={<SaveIcon />}>Сохранить настройки</Button>
+    {canEdit && <Button onClick={save} disabled={!settings || busy !== ''} loading={busy === 'save'} loadingText="Сохраняем…" icon={<SaveIcon />}>Сохранить настройки</Button>}
   </>
 
   return <Drawer title="Справочники и настройки НКТ" onClose={() => { if (!busy) onClose() }} footer={footer}>
@@ -71,7 +72,7 @@ export function SettingsDrawer({ onClose }: { onClose: () => void }) {
         <span className={status.dictionaries[key] > 0 ? 'status-dot ok' : 'status-dot warn'}>{dictionaryLabels[key]}</span>
         <small>{status.dictionaries[key] > 0 ? status.dictionaries[key].toLocaleString('ru-RU') : 'не загружен'}</small>
       </li>)}</ul>}
-      <p className="nct-hint">Шаблон импорта с портала НКТ (.xlsx): листы OKTRU, «Страна происхождения», «Единица измерения». Страны и единицы можно обновить и из API НКТ.</p>
+      {canEdit && <><p className="nct-hint">Шаблон импорта с портала НКТ (.xlsx): листы OKTRU, «Страна происхождения», «Единица измерения». Страны и единицы можно обновить и из API НКТ.</p>
       <div className="nct-actions">
         <FileButton accept=".xlsx" disabled={busy !== ''} busy={busy === 'import'} busyText="Загружаем…" onChange={(event) => {
           const file = event.target.files?.[0]; event.target.value = ''
@@ -83,15 +84,17 @@ export function SettingsDrawer({ onClose }: { onClose: () => void }) {
           onClick={() => void run('refresh', async () => `Обновлено из НКТ — ${counts(await nctApi.refreshDictionaries())}`)}>
           Страны и единицы из API НКТ
         </Button>
-      </div>
+      </div></>}
     </section>
     {settings && <section className="drawer-section">
       <h3>Перенос инвойса в заявку</h3>
-      <UnitList settings={settings} units={units} onChange={setSettings} />
-      <label className="drawer-field"><span>Автовыбор похожей карточки, % <em>0 — выключен, решает сотрудник</em></span>
-        <input type="number" min={0} max={100} step={0.1} value={settings.autoDuplicateThreshold}
-          onChange={(event) => setSettings({ ...settings, autoDuplicateThreshold: Number(event.target.value) || 0 })} />
-      </label>
+      <fieldset className="drawer-fields" disabled={!canEdit}>
+        <UnitList settings={settings} units={units} onChange={setSettings} />
+        <label className="drawer-field"><span>Автовыбор похожей карточки, % <em>0 — выключен, решает сотрудник</em></span>
+          <input type="number" min={0} max={100} step={0.1} value={settings.autoDuplicateThreshold}
+            onChange={(event) => setSettings({ ...settings, autoDuplicateThreshold: Number(event.target.value) || 0 })} />
+        </label>
+      </fieldset>
     </section>}
     {loadError && <Alert>{loadError}</Alert>}
     {notice && <Toast tone="ok" onClose={() => setNotice('')}>{notice}</Toast>}

@@ -1,5 +1,5 @@
 import { ReactNode, useLayoutEffect, useRef, useState } from 'react'
-import { canEstimate, canTranslate, isAdmin, roleLabels, User } from '@/shared/types/user'
+import { canEstimate, canTranslate, canUseNCT, isAdmin, roleLabels, User } from '@/shared/types/user'
 import { Link } from '@/shared/router/Link'
 import { paths } from '@/shared/router/router'
 import { useTodayRates } from '@/shared/api/todayRates'
@@ -40,7 +40,7 @@ const groups: Group[] = [
 
 // Разделы, закрытые переводчику; разделы только для администратора.
 const estimateSections: AppSection[] = ['estimates', 'products', 'decisions', 'ceramics']
-const adminSections: AppSection[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates', 'nct']
+const adminSections: AppSection[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates']
 
 function initials(user: User) {
   const source = user.name?.trim() || user.email
@@ -54,7 +54,7 @@ function initials(user: User) {
 export function AppHeader({ user, section, onLogout }: { user: User; section: AppSection; onLogout: () => void }) {
   // Переводчику «Переводчик» — основная работа: ссылка в верхней строке, а не внутри «Инструментов».
   const translatorOnTop = user.role === 'translator'
-  const allowed = (item: Item) => (canEstimate(user) || !estimateSections.includes(item.value)) && (item.value !== 'translator' || (canTranslate(user) && !translatorOnTop)) && (!adminSections.includes(item.value) || isAdmin(user))
+  const allowed = (item: Item) => (canEstimate(user) || !estimateSections.includes(item.value)) && (item.value !== 'translator' || (canTranslate(user) && !translatorOnTop)) && (item.value !== 'nct' || canUseNCT(user)) && (!adminSections.includes(item.value) || isAdmin(user))
   const menus = groups.map((group) => ({ ...group, items: group.items.filter(allowed) })).filter((group) => group.items.length > 0)
   const headerRef = useRef<HTMLElement>(null)
   const [hintsOpen, setHintsOpen] = useState(false)

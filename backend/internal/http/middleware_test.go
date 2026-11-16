@@ -19,6 +19,7 @@ func routerAs(role string) *gin.Engine {
 	router.POST("/admin-only", signedIn, server.requireAdmin, func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	router.GET("/translator-only", signedIn, server.requireTranslator, func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	router.GET("/not-translator", signedIn, server.requireNotTranslator, func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	router.GET("/nct-only", signedIn, server.requireNCT, func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	router.GET("/scope", signedIn, func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"scope": estimateScope(c)}) })
 	return router
 }
@@ -51,6 +52,23 @@ func TestRequireTranslatorAllowsTranslatorsBrokersAndAdministrators(t *testing.T
 	} {
 		response := httptest.NewRecorder()
 		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/translator-only", nil))
+		if response.Code != want {
+			t.Fatalf("role %q: expected %d, got %d", role, want, response.Code)
+		}
+	}
+}
+
+func TestRequireNCTAllowsAccountantsAndAdministrators(t *testing.T) {
+	for role, want := range map[string]int{
+		repository.RoleAdmin:      http.StatusNoContent,
+		repository.RoleAccountant: http.StatusNoContent,
+		repository.RoleInvoicer:   http.StatusForbidden,
+		repository.RoleTranslator: http.StatusForbidden,
+		repository.RoleBroker:     http.StatusForbidden,
+		"":                        http.StatusForbidden,
+	} {
+		response := httptest.NewRecorder()
+		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/nct-only", nil))
 		if response.Code != want {
 			t.Fatalf("role %q: expected %d, got %d", role, want, response.Code)
 		}
@@ -119,6 +137,9 @@ func TestEmployeesAndDirectoryChangesRequireSession(t *testing.T) {
 		{http.MethodGet, "/api/translator/documents/1/export"},
 		{http.MethodPatch, "/api/translator/segments/1"},
 		{http.MethodPost, "/api/translator/segments/1/retranslate"},
+		{http.MethodGet, "/api/nct/batches"},
+		{http.MethodPut, "/api/nct/settings"},
+		{http.MethodPost, "/api/nct/dictionaries/import"},
 	} {
 		response := httptest.NewRecorder()
 		server.Router().ServeHTTP(response, httptest.NewRequest(route.method, route.path, nil))

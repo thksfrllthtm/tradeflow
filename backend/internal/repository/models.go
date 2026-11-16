@@ -61,7 +61,7 @@ const (
 	RoleInvoicer   = "invoicer"   // калькуляторы; справочники для просмотра
 	RoleTranslator = "translator" // только раздел «Переводчик» и общие справочники
 	RoleBroker     = "broker"     // права инвойсера и раздел «Переводчик»
-	RoleAccountant = "accountant" // права инвойсера
+	RoleAccountant = "accountant" // права инвойсера и «Получение NTIN» (без настроек и справочников НКТ)
 )
 
 func ValidRole(role string) bool {
