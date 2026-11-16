@@ -163,6 +163,11 @@ func (s *Service) MeasureUnits(ctx context.Context) ([]repository.NCTDictionaryI
 	return s.db.NCTDictionaryUnique(ctx, "measure_unit")
 }
 
+// Countries — страны справочника НКТ по алфавиту: выпадающий список в колонке «Страна».
+func (s *Service) Countries(ctx context.Context) ([]repository.NCTDictionaryItem, error) {
+	return s.db.NCTDictionaryUnique(ctx, "country")
+}
+
 // measureUnit — единица из справочника НКТ (по названию без учёта регистра или по коду) его написанием.
 func (s *Service) measureUnit(ctx context.Context, value string) (string, error) {
 	value = strings.TrimSpace(value)

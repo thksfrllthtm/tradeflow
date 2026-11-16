@@ -393,6 +393,7 @@ func (s *Server) Router() *gin.Engine {
 	nctRoutes.POST("/dictionaries/refresh", s.requireAdmin, s.refreshNCTDictionaries)
 	nctRoutes.GET("/oktru", s.searchNCTOKTRU)
 	nctRoutes.GET("/units", s.listNCTUnits)
+	nctRoutes.GET("/countries", s.listNCTCountries)
 	nctRoutes.GET("/batches", s.listNCTBatches)
 	nctRoutes.POST("/batches", s.createNCTBatch)
 	nctRoutes.GET("/batches/:id", s.getNCTBatch)

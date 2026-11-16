@@ -234,6 +234,15 @@ func (s *Server) listNCTUnits(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"items": names})
 }
 
+func (s *Server) listNCTCountries(c *gin.Context) {
+	items, err := s.nct.Countries(c.Request.Context())
+	if err != nil {
+		nctError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
 func (s *Server) searchNCTOKTRU(c *gin.Context) {
 	items, err := s.nct.SearchOKTRU(c.Request.Context(), c.Query("q"))
 	if err != nil {

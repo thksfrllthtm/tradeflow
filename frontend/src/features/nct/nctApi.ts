@@ -78,6 +78,7 @@ export const nctApi = {
     return upload<{ counts: Record<string, number> }>('/api/nct/dictionaries/import', form, 'Не удалось загрузить справочники').then((body) => body.counts)
   },
   units: () => request<{ items: NctUnit[] }>('/api/nct/units').then((body) => body.items),
+  countries: () => request<{ items: NctUnit[] }>('/api/nct/countries').then((body) => body.items),
   searchOktru: (query: string) => request<{ items: { code: string; name: string }[] }>(`/api/nct/oktru?q=${encodeURIComponent(query)}`).then((body) => body.items),
   refreshDictionaries: () => request<{ counts: Record<string, number> }>('/api/nct/dictionaries/refresh', { method: 'POST' }).then((body) => body.counts),
   batches: () => request<{ items: NctBatchSummary[] }>('/api/nct/batches').then((body) => body.items),
