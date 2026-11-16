@@ -59,11 +59,17 @@ type User struct {
 const (
 	RoleAdmin      = "admin"      // полный доступ, управление сотрудниками и справочниками
 	RoleInvoicer   = "invoicer"   // калькуляторы; справочники для просмотра
-	RoleTranslator = "translator" // права инвойсера и раздел «Переводчик»
+	RoleTranslator = "translator" // только раздел «Переводчик» и общие справочники
+	RoleBroker     = "broker"     // права инвойсера и раздел «Переводчик»
+	RoleAccountant = "accountant" // права инвойсера
 )
 
 func ValidRole(role string) bool {
-	return role == RoleAdmin || role == RoleInvoicer || role == RoleTranslator
+	switch role {
+	case RoleAdmin, RoleInvoicer, RoleTranslator, RoleBroker, RoleAccountant:
+		return true
+	}
+	return false
 }
 
 func (u User) IsAdmin() bool { return u.Role == RoleAdmin }

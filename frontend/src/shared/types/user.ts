@@ -1,4 +1,4 @@
-export type Role = 'admin' | 'invoicer' | 'translator'
+export type Role = 'admin' | 'invoicer' | 'translator' | 'broker' | 'accountant'
 
 export type User = { id: number; name: string; email: string; role: Role }
 
@@ -6,6 +6,8 @@ export const roleLabels: Record<Role, string> = {
   admin: 'Администратор',
   invoicer: 'Инвойсер',
   translator: 'Переводчик',
+  broker: 'Брокер',
+  accountant: 'Бухгалтер',
 }
 
 // Администратор управляет сотрудниками и справочниками и видит сметы всех сотрудников.
@@ -13,8 +15,8 @@ export const roleLabels: Record<Role, string> = {
 export const isAdmin = (user: User) => user.role === 'admin'
 
 
-// Раздел «Переводчик» — переводчикам и администратору (на сервере — requireTranslator).
-export const canTranslate = (user: User) => user.role === 'admin' || user.role === 'translator'
+// Раздел «Переводчик» — переводчикам, брокерам и администратору (на сервере — requireTranslator).
+export const canTranslate = (user: User) => user.role === 'admin' || user.role === 'translator' || user.role === 'broker'
 
 // Сметы, справочник товаров, база решений и керамика — всем, кроме переводчика
 // (на сервере — requireNotTranslator).

@@ -28,6 +28,8 @@ func TestRequireAdminAllowsOnlyAdministrators(t *testing.T) {
 		repository.RoleAdmin:      http.StatusNoContent,
 		repository.RoleInvoicer:   http.StatusForbidden,
 		repository.RoleTranslator: http.StatusForbidden,
+		repository.RoleBroker:     http.StatusForbidden,
+		repository.RoleAccountant: http.StatusForbidden,
 		"":                        http.StatusForbidden,
 	} {
 		response := httptest.NewRecorder()
@@ -38,11 +40,13 @@ func TestRequireAdminAllowsOnlyAdministrators(t *testing.T) {
 	}
 }
 
-func TestRequireTranslatorAllowsTranslatorsAndAdministrators(t *testing.T) {
+func TestRequireTranslatorAllowsTranslatorsBrokersAndAdministrators(t *testing.T) {
 	for role, want := range map[string]int{
 		repository.RoleAdmin:      http.StatusNoContent,
 		repository.RoleTranslator: http.StatusNoContent,
+		repository.RoleBroker:     http.StatusNoContent,
 		repository.RoleInvoicer:   http.StatusForbidden,
+		repository.RoleAccountant: http.StatusForbidden,
 		"":                        http.StatusForbidden,
 	} {
 		response := httptest.NewRecorder()
@@ -57,6 +61,8 @@ func TestRequireNotTranslatorBlocksOnlyTranslators(t *testing.T) {
 	for role, want := range map[string]int{
 		repository.RoleAdmin:      http.StatusNoContent,
 		repository.RoleInvoicer:   http.StatusNoContent,
+		repository.RoleBroker:     http.StatusNoContent,
+		repository.RoleAccountant: http.StatusNoContent,
 		repository.RoleTranslator: http.StatusForbidden,
 	} {
 		response := httptest.NewRecorder()
@@ -69,8 +75,10 @@ func TestRequireNotTranslatorBlocksOnlyTranslators(t *testing.T) {
 
 func TestEstimateScopeLetsOnlyAdministratorsSeeEveryone(t *testing.T) {
 	for role, want := range map[string]string{
-		repository.RoleAdmin:    `{"scope":-1}`,
-		repository.RoleInvoicer: `{"scope":7}`,
+		repository.RoleAdmin:      `{"scope":-1}`,
+		repository.RoleInvoicer:   `{"scope":7}`,
+		repository.RoleBroker:     `{"scope":7}`,
+		repository.RoleAccountant: `{"scope":7}`,
 	} {
 		response := httptest.NewRecorder()
 		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/scope", nil))
