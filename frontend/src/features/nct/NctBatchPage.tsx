@@ -361,23 +361,24 @@ function BatchRow({ row, same, selected, history, units, countries, actions, onT
       </td>
       <td className="nct-status-col">
         <span className={`status-dot ${statusTone[row.status]}`}>{statusLabels[row.status]}</span>
-        <span className="nct-sub">
-          {hint && <span className={row.error ? 'nct-error-text' : undefined} title={hint}>{hint} </span>}
-          {resend && <button type="button" className="button-link nct-confirm" disabled={busy}
+        {hint && <span className={row.error ? 'nct-sub nct-error-text' : 'nct-sub'} title={hint}>{hint}</span>}
+        {/* Действия — кнопками отдельным рядом, чтобы не сливались с подсказкой; главное — первым. */}
+        <span className="nct-row-actions">
+          {resend && <button type="button" className="sm" disabled={busy}
             onClick={() => act({ title: 'Обновить заявку в НКТ и отправить её на модерацию снова?', action: 'Отправить повторно' }, () => nctApi.send([row.id]))}>Отправить повторно</button>}
-          {row.status === 'readyToPublish' && <button type="button" className="button-link nct-confirm" disabled={busy}
+          {row.status === 'readyToPublish' && <button type="button" className="sm" disabled={busy}
             onClick={() => act(null, () => nctApi.publish(row.id))}>Опубликовать</button>}
-          {row.status === 'creating' && row.error && <button type="button" className="button-link nct-confirm" disabled={busy}
+          {row.status === 'creating' && row.error && <button type="button" className="secondary sm" disabled={busy}
             onClick={() => act({ title: 'Заявки на портале НКТ точно нет? Строка снова станет неотправленной.', action: 'Сбросить' }, () => nctApi.reset(row.id))}>Сбросить</button>}
-          {row.status === 'rejected' && !row.ntin && <button type="button" className="button-link nct-confirm" disabled={busy}
+          {row.status === 'rejected' && !row.ntin && <button type="button" className="sm" disabled={busy}
             title="Отклонённую заявку НКТ править не даёт: строка вернётся в черновик, поправьте поля и отправьте новой заявкой"
             onClick={() => act({ title: `Создать заявку заново? Прежняя заявка ${row.requestId ?? ''} останется на портале отклонённой, строка вернётся в «Не отправлена» — поправьте поля и отправьте снова.`, action: 'Создать заново' },
               () => nctApi.recreate(row.id))}>Создать заново</button>}
-          {row.status === 'onModeration' && row.requestId !== null && <button type="button" className="button-link nct-confirm" disabled={busy}
+          {row.status === 'onModeration' && row.requestId !== null && <button type="button" className="secondary sm" disabled={busy}
             title="Снять заявку с модерации: она станет «Отозвано», поля можно поправить и отправить снова"
             onClick={() => act({ title: `Отозвать заявку ${row.requestId} с модерации? Она станет «Отозвано» — поля можно будет поправить и отправить снова.`, action: 'Отозвать' },
               () => nctApi.cancel(row.id))}>Отозвать</button>}
-          {row.requestId !== null && ['new', 'underRevision', 'cancelled'].includes(row.status) && <button type="button" className="button-link nct-confirm nct-delete-link" disabled={busy}
+          {row.requestId !== null && ['new', 'underRevision', 'cancelled'].includes(row.status) && <button type="button" className="secondary sm nct-delete" disabled={busy}
             title="Удалить заявку в НКТ: строка вернётся в «Не отправлена», её можно поправить и отправить новой заявкой"
             onClick={() => act({ title: `Удалить заявку ${row.requestId} в НКТ? Строка вернётся в «Не отправлена» — поправьте поля и отправьте новой заявкой.`, action: 'Удалить', danger: true },
               () => nctApi.deleteRequest(row.id))}>Удалить заявку</button>}
@@ -413,10 +414,19 @@ function NctResponse({ row, busy, running, act }: { row: NctRow; busy: boolean; 
   const detail = row.statusDetail
   const duplicates = row.duplicates.length > 0 && row.status === 'underRevision'
   if (!row.error && !detail.comment && !(detail.reason && !row.duplicates.length) && !detail.photoModeration && !detail.revisionDetails?.length && !duplicates) return null
+  // Свёрнуто в одну строку (у 10 строк с замечаниями — 10 строк, а не 10 простыней): какие поля и начало текста.
+  // Похожие карточки ждут выбора — раскрыты сразу.
+  const fields = detail.revisionDetails?.map((item) => fieldLabels[item.attributeCode as keyof NctFields] ?? item.attributeCode) ?? []
+  const brief = fields.length ? `${fields.join(', ')} — ${detail.revisionDetails![0].comment}`
+    : duplicates ? 'Похожие карточки — выберите' : row.error || detail.comment || detail.reason || detail.photoModeration?.comment || ''
   return <tr className="nct-note-row">
     <td colSpan={columns}>
-      <div className={row.error || row.status === 'rejected' ? 'nct-response error' : 'nct-response warn'}>
-        <b><AlertIcon size={14} />{row.error ? `Ошибка отправки · строка ${row.sourceRow}` : `Ответ НКТ · строка ${row.sourceRow}`}</b>
+      <details className={row.error || row.status === 'rejected' ? 'nct-response error' : 'nct-response warn'} open={duplicates || undefined}>
+        <summary>
+          <b><AlertIcon size={14} />{row.error ? 'Ошибка отправки' : fields.length ? 'Замечания НКТ' : 'Ответ НКТ'}</b>
+          <span className="nct-brief">{brief}</span>
+          <span className="nct-more">Подробнее</span>
+        </summary>
         {row.error && <p>{row.error}</p>}
         {detail.comment && <p>{detail.comment}</p>}
         {detail.revisionDetails?.map((item, index) => <p key={index}><b className="nct-field-name">{fieldLabels[item.attributeCode as keyof NctFields] ?? item.attributeCode}:</b> {item.comment}</p>)}
@@ -434,7 +444,7 @@ function NctResponse({ row, busy, running, act }: { row: NctRow; busy: boolean; 
           <div><Button variant="secondary" size="sm" disabled={busy} loading={running === `continue-${row.id}`}
             onClick={() => act({ title: 'Продолжить модерацию с новой карточкой?', action: 'Продолжить' }, () => nctApi.decide(row.id, 'CONTINUE'), `continue-${row.id}`)}>Продолжить с новой карточкой</Button></div>
         </>}
-      </div>
+      </details>
     </td>
   </tr>
 }

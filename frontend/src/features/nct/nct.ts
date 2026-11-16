@@ -55,7 +55,7 @@ export function matchesQuery(row: NctRow, query: string) {
 export function statusHint(row: NctRow): string {
   if (row.error) return row.error
   if (row.duplicates.length > 0) return 'Похожие карточки — выберите'
-  if (row.status === 'underRevision') return row.statusDetail.revisionDetails?.length ? 'Замечания по полям' : row.statusDetail.comment ?? ''
+  if (row.status === 'underRevision') return row.statusDetail.revisionDetails?.length ? 'Исправьте поля с замечаниями' : row.statusDetail.comment ?? ''
   if (row.status === 'rejected') return row.statusDetail.comment ?? ''
   return ''
 }

@@ -132,8 +132,10 @@ select.nct-cell:not(:disabled) { background-color: inherit; cursor: pointer; }
 .nct-table .nct-sub .nct-confirm { margin-left: 8px; }
 .nct-confirmed { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-ok); font-weight: 500; }
 .nct-confirm { font-size: var(--fs-xs); }
-/* «Удалить заявку» — ссылкой, как остальные действия строки, но красной. */
-.button-link.nct-delete-link { color: var(--tf-error); }
+/* Действия строки под статусом: ряд маленьких кнопок; «Удалить заявку» — вторичная с красной подписью. */
+.nct-row-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.nct-row-actions:empty { display: none; }
+.secondary.nct-delete { color: var(--tf-error); }
 .nct-pending { color: var(--tf-muted); font-size: var(--fs-sm); }
 .nct-error-text { color: var(--tf-error); }
 .nct-ntin-col a { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-green); text-decoration: none; }
@@ -186,6 +188,18 @@ select.nct-cell:not(:disabled) { background-color: inherit; cursor: pointer; }
 .nct-response.error { border-color: var(--tf-error-border); background: var(--tf-error-bg); color: var(--tf-error); }
 .nct-response b { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 .nct-response p { margin: 0; color: var(--tf-text); }
+/* Свёрнутый ответ — одна строка: заголовок, начало текста с многоточием, «Подробнее»; раскрытый — без краткой строки. */
+details.nct-response { padding: 4px 12px; }
+details.nct-response[open] { padding-bottom: 8px; }
+.nct-response summary { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 0; list-style: none; cursor: pointer; }
+.nct-response summary::-webkit-details-marker { display: none; }
+.nct-response summary b { flex: none; }
+.nct-brief { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--tf-text); text-overflow: ellipsis; white-space: nowrap; }
+.nct-more { flex: none; color: var(--tf-muted); font-size: var(--fs-sm); }
+.nct-response summary:hover .nct-more { color: var(--tf-text); text-decoration: underline; }
+.nct-response[open] .nct-brief { visibility: hidden; }
+.nct-response[open] .nct-more { font-size: 0; }
+.nct-response[open] .nct-more::after { content: "Свернуть"; font-size: var(--fs-sm); }
 
 .nct-dups { display: grid; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); list-style: none; }
 /* Похожая карточка — одной строкой: процент, наименование (цвет текста, не тон плашки), NTIN, «Использовать». */
