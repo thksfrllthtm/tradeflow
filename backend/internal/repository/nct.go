@@ -208,6 +208,22 @@ func (r *Repository) RecreateNCTRow(ctx context.Context, id int64) (bool, error)
 	return updated, err
 }
 
+// DetachNCTRequest — заявку удалили в НКТ: строка снова черновик без заявки (поля остаются — поправить и отправить новой).
+// Только если у строки всё ещё эта заявка.
+func (r *Repository) DetachNCTRequest(ctx context.Context, id, requestID int64) (bool, error) {
+	updated := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Exec(`UPDATE nct_rows SET status = 'draft', request_id = NULL, error = '', status_detail = '{}', duplicates = '[]',
+			updated_at = now() WHERE id = ? AND request_id = ?`, id, requestID)
+		if result.Error != nil || result.RowsAffected == 0 {
+			return result.Error
+		}
+		updated = true
+		return tx.Create(&NCTStatusHistory{RowID: id, Status: "draft", Comment: fmt.Sprintf("Заявка %d удалена в НКТ", requestID)}).Error
+	})
+	return updated, err
+}
+
 func (r *Repository) SaveNCTRequestID(ctx context.Context, id, requestID int64) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`UPDATE nct_rows SET request_id = ?, status = 'new', error = '', updated_at = now() WHERE id = ?`, requestID, id).Error; err != nil {

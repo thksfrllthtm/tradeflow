@@ -84,6 +84,19 @@ func (s *fakeStore) RecreateNCTRow(_ context.Context, id int64) (bool, error) {
 	return true, nil
 }
 
+func (s *fakeStore) DetachNCTRequest(_ context.Context, id, requestID int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row := s.rows[id]
+	if row.RequestID == nil || *row.RequestID != requestID {
+		return false, nil
+	}
+	s.history = append(s.history, fmt.Sprintf("draft: заявка %d удалена в НКТ", requestID))
+	row.Status, row.RequestID, row.Error = "draft", nil, ""
+	s.rows[id] = row
+	return true, nil
+}
+
 func (s *fakeStore) SaveNCTRequestID(_ context.Context, id, requestID int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -137,7 +150,7 @@ func confirmedRow(id int64) repository.NCTRow {
 
 // fakeNCT — заглушка API НКТ: считает вызовы по методам.
 type fakeNCT struct {
-	creates, updates, moderations atomic.Int32
+	creates, updates, moderations, deletes, cancels atomic.Int32
 	createStatus                  int
 }
 
@@ -160,6 +173,10 @@ func (f *fakeNCT) handler(t *testing.T) http.HandlerFunc {
 			f.moderations.Add(1)
 		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/requests/4125"):
 			f.updates.Add(1)
+		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/requests/4125"):
+			f.deletes.Add(1)
+		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/cancel"):
+			f.cancels.Add(1)
 		default:
 			t.Errorf("неожиданный запрос %s %s", r.Method, r.URL.Path)
 		}
@@ -446,5 +463,38 @@ func TestSearchWords(t *testing.T) {
 	got := strings.Join(SearchWords("Сменная часть для ручного инструмента: Сверло 6 мм"), ",")
 	if got != "сменная,часть,ручного,инструмента,сверло" {
 		t.Fatalf("%s", got)
+	}
+}
+
+// «Удалить заявку»: заявка на доработке удаляется в НКТ, строка — снова «Не отправлена» без заявки; на модерации
+// удалить нельзя (в НКТ не уходит).
+func TestDeleteRequestDetachesRow(t *testing.T) {
+	api := &fakeNCT{}
+	svc, st := testService(t, api, pollingRow("underRevision"))
+	if err := svc.DeleteRequest(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if api.deletes.Load() != 1 || st.rows[1].Status != "draft" || st.rows[1].RequestID != nil {
+		t.Fatalf("удалений %d, %+v", api.deletes.Load(), st.rows[1])
+	}
+	svc, st = testService(t, api, pollingRow("onModeration"))
+	if err := svc.DeleteRequest(context.Background(), 1); err == nil || api.deletes.Load() != 1 || st.rows[1].Status != "onModeration" {
+		t.Fatalf("на модерации: %v, удалений %d", err, api.deletes.Load())
+	}
+}
+
+// «Отозвать»: заявка на модерации отзывается в НКТ и становится «Отозвано»; черновик отзывать нечего.
+func TestCancelRequest(t *testing.T) {
+	api := &fakeNCT{}
+	svc, st := testService(t, api, pollingRow("onModeration"))
+	if err := svc.Cancel(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if api.cancels.Load() != 1 || st.rows[1].Status != "cancelled" || len(st.history) != 1 {
+		t.Fatalf("отзывов %d, %+v %v", api.cancels.Load(), st.rows[1], st.history)
+	}
+	svc, _ = testService(t, api, confirmedRow(1))
+	if err := svc.Cancel(context.Background(), 1); err == nil || api.cancels.Load() != 1 {
+		t.Fatalf("черновик: %v, отзывов %d", err, api.cancels.Load())
 	}
 }

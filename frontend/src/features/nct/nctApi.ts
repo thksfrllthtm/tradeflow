@@ -104,4 +104,6 @@ export const nctApi = {
   reset: (id: number) => request<void>(`/api/nct/rows/${id}/reset`, { method: 'POST' }),
   // «Создать заново»: отклонённая заявка без NTIN → строка снова черновик, отправляется новой заявкой.
   recreate: (id: number) => request<void>(`/api/nct/rows/${id}/recreate`, { method: 'POST' }),
+  deleteRequest: (id: number) => request<void>(`/api/nct/rows/${id}/request`, { method: 'DELETE' }),
+  cancel: (id: number) => request<void>(`/api/nct/rows/${id}/cancel`, { method: 'POST' }),
 }

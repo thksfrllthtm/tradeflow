@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -33,6 +34,7 @@ type store interface {
 	ClaimNCTRow(ctx context.Context, id int64) (bool, error)
 	ReleaseNCTRow(ctx context.Context, id int64, message string) (bool, error)
 	RecreateNCTRow(ctx context.Context, id int64) (bool, error)
+	DetachNCTRequest(ctx context.Context, id, requestID int64) (bool, error)
 	SaveNCTRequestID(ctx context.Context, id, requestID int64) error
 	SetNCTRowError(ctx context.Context, id int64, message string) error
 	SaveNCTRowState(ctx context.Context, row repository.NCTRow, comment string) error
@@ -723,6 +725,54 @@ func (s *Service) Publish(ctx context.Context, id int64) error {
 		return err
 	}
 	if err := client.Publish(ctx, *row.RequestID); err != nil {
+		return err
+	}
+	kick(s.pollKick)
+	return nil
+}
+
+// deletableStatuses — статусы, в которых заявку можно удалить в НКТ: она ещё не на модерации и не завершена.
+var deletableStatuses = []string{"new", "underRevision", "cancelled"}
+
+// DeleteRequest — «Удалить заявку»: заявка удаляется в НКТ, строка снова «Не отправлена» с теми же полями — поправить
+// и отправить новой заявкой.
+func (s *Service) DeleteRequest(ctx context.Context, id int64) error {
+	row, err := s.store.NCTRow(ctx, id)
+	if err != nil {
+		return err
+	}
+	if row.RequestID == nil || !slices.Contains(deletableStatuses, row.Status) {
+		return &service.ValidationError{Message: "Удалить можно заявку в статусе «Новая», «На доработке» или «Отозвано»"}
+	}
+	client, err := s.clientFor(ctx, row.BatchID)
+	if err != nil {
+		return err
+	}
+	if err := client.DeleteRequest(ctx, *row.RequestID); err != nil {
+		return err
+	}
+	_, err = s.store.DetachNCTRequest(ctx, id, *row.RequestID)
+	return err
+}
+
+// Cancel — «Отозвать»: заявка снимается с модерации и становится «Отозвано» — её можно править и отправить снова.
+func (s *Service) Cancel(ctx context.Context, id int64) error {
+	row, err := s.store.NCTRow(ctx, id)
+	if err != nil {
+		return err
+	}
+	if row.RequestID == nil || row.Status != "onModeration" {
+		return &service.ValidationError{Message: "Отозвать можно заявку в статусе «На модерации»"}
+	}
+	client, err := s.clientFor(ctx, row.BatchID)
+	if err != nil {
+		return err
+	}
+	if err := client.CancelRequest(ctx, *row.RequestID); err != nil {
+		return err
+	}
+	row.Status, row.Error = "cancelled", ""
+	if err := s.store.SaveNCTRowState(ctx, row, "Отозвана с модерации"); err != nil {
 		return err
 	}
 	kick(s.pollKick)

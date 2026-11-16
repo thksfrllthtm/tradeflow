@@ -407,6 +407,8 @@ func (s *Server) Router() *gin.Engine {
 	nctRoutes.POST("/rows/:id/publish", s.publishNCTRow)
 	nctRoutes.POST("/rows/:id/reset", s.resetNCTRow)
 	nctRoutes.POST("/rows/:id/recreate", s.recreateNCTRow)
+	nctRoutes.DELETE("/rows/:id/request", s.deleteNCTRequest)
+	nctRoutes.POST("/rows/:id/cancel", s.cancelNCTRequest)
 
 	// Сервер отдаёт только API (сайт — на Vercel): любой неизвестный адрес — JSON 404.
 	router.NoRoute(func(c *gin.Context) {

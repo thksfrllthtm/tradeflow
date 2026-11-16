@@ -132,6 +132,8 @@ select.nct-cell:not(:disabled) { background-color: inherit; cursor: pointer; }
 .nct-table .nct-sub .nct-confirm { margin-left: 8px; }
 .nct-confirmed { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-ok); font-weight: 500; }
 .nct-confirm { font-size: var(--fs-xs); }
+/* «Удалить заявку» — ссылкой, как остальные действия строки, но красной. */
+.button-link.nct-delete-link { color: var(--tf-error); }
 .nct-pending { color: var(--tf-muted); font-size: var(--fs-sm); }
 .nct-error-text { color: var(--tf-error); }
 .nct-ntin-col a { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-green); text-decoration: none; }

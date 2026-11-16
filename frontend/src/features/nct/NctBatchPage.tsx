@@ -373,6 +373,14 @@ function BatchRow({ row, same, selected, history, units, countries, actions, onT
             title="Отклонённую заявку НКТ править не даёт: строка вернётся в черновик, поправьте поля и отправьте новой заявкой"
             onClick={() => act({ title: `Создать заявку заново? Прежняя заявка ${row.requestId ?? ''} останется на портале отклонённой, строка вернётся в «Не отправлена» — поправьте поля и отправьте снова.`, action: 'Создать заново' },
               () => nctApi.recreate(row.id))}>Создать заново</button>}
+          {row.status === 'onModeration' && row.requestId !== null && <button type="button" className="button-link nct-confirm" disabled={busy}
+            title="Снять заявку с модерации: она станет «Отозвано», поля можно поправить и отправить снова"
+            onClick={() => act({ title: `Отозвать заявку ${row.requestId} с модерации? Она станет «Отозвано» — поля можно будет поправить и отправить снова.`, action: 'Отозвать' },
+              () => nctApi.cancel(row.id))}>Отозвать</button>}
+          {row.requestId !== null && ['new', 'underRevision', 'cancelled'].includes(row.status) && <button type="button" className="button-link nct-confirm nct-delete-link" disabled={busy}
+            title="Удалить заявку в НКТ: строка вернётся в «Не отправлена», её можно поправить и отправить новой заявкой"
+            onClick={() => act({ title: `Удалить заявку ${row.requestId} в НКТ? Строка вернётся в «Не отправлена» — поправьте поля и отправьте новой заявкой.`, action: 'Удалить', danger: true },
+              () => nctApi.deleteRequest(row.id))}>Удалить заявку</button>}
         </span>
       </td>
       <td className="nct-ntin-col">{row.ntin ? row.productUrl

@@ -104,6 +104,8 @@ var actionLabels = map[string]string{
 	"POST /api/nct/rows/:id/publish":            "Публикация карточки НКТ",
 	"POST /api/nct/rows/:id/reset":              "Сброс зависшей заявки НКТ",
 	"POST /api/nct/rows/:id/recreate":           "Создание заново отклонённой заявки НКТ",
+	"DELETE /api/nct/rows/:id/request":          "Удаление заявки в НКТ",
+	"POST /api/nct/rows/:id/cancel":             "Отзыв заявки НКТ с модерации",
 }
 
 // notRecorded — POST без изменений данных (расчёты, проверки, поиск, выгрузки) и регистрация (на проде закрыта).

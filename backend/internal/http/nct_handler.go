@@ -322,6 +322,30 @@ func (s *Server) recreateNCTRow(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+func (s *Server) deleteNCTRequest(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	if err := s.nct.DeleteRequest(c.Request.Context(), id); err != nil {
+		nctError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (s *Server) cancelNCTRequest(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	if err := s.nct.Cancel(c.Request.Context(), id); err != nil {
+		nctError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 func (s *Server) resetNCTRow(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
