@@ -84,9 +84,16 @@ select.nct-cell:not(:disabled) { background-color: inherit; cursor: pointer; }
 .popover.nct-action-menu { min-width: 240px; }
 .nct-action-menu .menu-item small { margin-left: auto; font-family: var(--tf-num); }
 .nct-action-menu-wide { width: 320px; }
-/* «Страна ⌄» в заголовке: поле и кнопка «Поставить». */
-.nct-head-form { display: grid; gap: 8px; padding: 4px; }
-.nct-head-form .menu-label { margin: 0; }
+/* Выбор страны (заголовок «Страна ⌄» и ячейка строки): поиск, под ним список — Китай первым, код серым справа. */
+.nct-country { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 4px; max-height: 360px; }
+.nct-country .menu-label { margin: 0; }
+.nct-country .dir-search { width: 100%; }
+.nct-country ul { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 2px; margin: 0; padding: 0; overflow-y: auto; list-style: none; scrollbar-width: thin; }
+.nct-country .menu-item { width: 100%; padding-block: 6px; }
+.nct-country .menu-item > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nct-country .menu-item code { color: var(--tf-muted); font-family: var(--tf-mono); font-size: var(--fs-xs); }
+.nct-country-empty { margin: 0; padding: 8px; color: var(--tf-text-2); font-size: var(--fs-sm); }
+.nct-placeholder { color: var(--tf-muted); }
 .nct-action-menu-wide .menu-item { display: grid; gap: 2px; padding-block: 8px; }
 .nct-action-menu-wide .menu-item small { margin: 0; font-family: inherit; font-size: var(--fs-xs); line-height: var(--lh-xs); }
 

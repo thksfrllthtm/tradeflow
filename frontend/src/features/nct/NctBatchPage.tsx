@@ -1,4 +1,4 @@
-import { FocusEvent, FormEvent, KeyboardEvent, MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { FocusEvent, KeyboardEvent, MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
@@ -23,6 +23,7 @@ import { duplicateNames, editable, fieldLabels, matchesQuery, remarksByField, Ro
 import { NctBatch, NctFields, NctHistory, NctModuleStatus, NctRow, NctUnit, nctApi } from './nctApi'
 import { OktruPicker } from './OktruPicker'
 import { ActionMenu } from './ActionMenu'
+import { CountryList, CountryPicker } from './CountryPicker'
 import { Popover, usePopover } from '@/shared/components/Popover/Popover'
 import '@/shared/styles/list-page.css'
 import './nct.css'
@@ -65,7 +66,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
   // Единицы компании из настроек — выбор в колонке «Единица»; коды — из справочника (для меню заголовка).
   const [units, setUnits] = useState<string[]>([])
   const [unitCodes, setUnitCodes] = useState<NctUnit[]>([])
-  // Страны справочника НКТ — выпадающий список (datalist) в заголовке и ячейках колонки «Страна».
+  // Страны справочника НКТ — выбор в заголовке и ячейках колонки «Страна».
   const [countries, setCountries] = useState<NctUnit[]>([])
   const sentAt = useRef(0)
 
@@ -276,7 +277,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
             <tbody>
               {visible.length === 0 ? <EmptyRow colSpan={columns}>{!batch ? 'Загружаем…' : query ? NOTHING_FOUND : emptyText[filter]}</EmptyRow>
                 : visible.map((row) => <BatchRow key={row.id} row={row} same={sameNames.get(row.id)} selected={selected.has(row.id)}
-                  history={batch?.history.filter((item) => item.rowId === row.id) ?? []} units={units} actions={actions} onToggle={(event) => toggle(event, row.id)} />)}
+                  history={batch?.history.filter((item) => item.rowId === row.id) ?? []} units={units} countries={countries} actions={actions} onToggle={(event) => toggle(event, row.id)} />)}
             </tbody>
           </table>
         </div>
@@ -299,8 +300,8 @@ const emptyText: Record<RowFilter, string> = {
 // Ячейка-поле: сохраняется, когда фокус уходит (Enter — сохранить, Esc — вернуть как было).
 // key по значению с сервера — после сохранения или обновления поле показывает актуальное.
 // format — вид вне режима ввода (код ТН ВЭД группами); в фокусе поле показывает значение как есть.
-function Cell({ value, label, disabled, remark, format, list, onSave }: {
-  value: string; label: string; disabled: boolean; remark?: string; format?: (value: string) => string; list?: string; onSave: (value: string) => Promise<boolean>
+function Cell({ value, label, disabled, remark, format, onSave }: {
+  value: string; label: string; disabled: boolean; remark?: string; format?: (value: string) => string; onSave: (value: string) => Promise<boolean>
 }) {
   const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') event.currentTarget.blur()
@@ -312,7 +313,7 @@ function Cell({ value, label, disabled, remark, format, list, onSave }: {
     if (next !== value && !await onSave(next)) input.value = value
     if (format) input.value = format(input.value)
   }
-  return <input key={value} className={remark ? 'nct-cell remark' : 'nct-cell'} defaultValue={format ? format(value) : value} disabled={disabled} list={list}
+  return <input key={value} className={remark ? 'nct-cell remark' : 'nct-cell'} defaultValue={format ? format(value) : value} disabled={disabled}
     aria-label={label} title={remark ? `Замечание НКТ: ${remark}` : value} onKeyDown={onKey} onBlur={(event) => void onBlur(event)}
     onFocus={format && ((event) => { event.currentTarget.value = value })} />
 }
@@ -322,8 +323,8 @@ function Cell({ value, label, disabled, remark, format, list, onSave }: {
 const fromInvoice = (source: string, value: string, code = false) => source && source.trim() !== value.trim()
   ? <span className="nct-sub" title={source}>в инвойсе: {code ? <code>{formatCode(source)}</code> : source}</span> : null
 
-function BatchRow({ row, same, selected, history, units, actions, onToggle }: {
-  row: NctRow; same?: number[]; selected: boolean; history: NctHistory[]; units: string[]; actions: RowActions; onToggle: (event: MouseEvent) => void
+function BatchRow({ row, same, selected, history, units, countries, actions, onToggle }: {
+  row: NctRow; same?: number[]; selected: boolean; history: NctHistory[]; units: string[]; countries: NctUnit[]; actions: RowActions; onToggle: (event: MouseEvent) => void
 }) {
   const { busy, save, confirm, act } = actions
   const canEdit = editable(row.status)
@@ -332,7 +333,7 @@ function BatchRow({ row, same, selected, history, units, actions, onToggle }: {
   const linked = row.fields.name_kk === row.fields.name_ru && row.fields.short_name_ru === row.fields.name_ru
   const resend = canEdit && row.status !== 'draft' && row.requestId !== null && row.duplicates.length === 0 && row.fields.oktru !== ''
   const field = (key: keyof NctFields, format?: (value: string) => string) => <Cell value={row.fields[key]} label={`${fieldLabels[key]}, строка ${row.sourceRow}`}
-    disabled={!canEdit} remark={remarks[key]} format={format} list={key === 'country' ? COUNTRY_LIST : undefined} onSave={(value) => save(row, { [key]: value })} />
+    disabled={!canEdit} remark={remarks[key]} format={format} onSave={(value) => save(row, { [key]: value })} />
 
   return <>
     <tr className={selected ? 'selected' : undefined} title={history.length ? history.map((item) =>
@@ -380,7 +381,8 @@ function BatchRow({ row, same, selected, history, units, actions, onToggle }: {
         {row.requestId && <span className="nct-sub">заявка {row.requestId}</span>}
       </td>
       <td className="nct-tnved-col">{field('tnved', formatCode)}{fromInvoice(row.source.hsCode, row.fields.tnved, true)}</td>
-      <td className="nct-country-col">{field('country')}</td>
+      <td className="nct-country-col"><CountryPicker value={row.fields.country} countries={countries} label={`${fieldLabels.country}, строка ${row.sourceRow}`}
+        disabled={!canEdit} remark={remarks.country} onChoose={(country) => void save(row, { country })} /></td>
       <td className="nct-unit-col">
         {/* Выбор из единиц компании (настройки); единица строки, которой там нет, остаётся в списке. */}
         <select className={remarks.measure_unit ? 'nct-cell remark' : 'nct-cell'} value={row.fields.measure_unit} disabled={!canEdit}
@@ -429,33 +431,17 @@ function NctResponse({ row, busy, running, act }: { row: NctRow; busy: boolean; 
   </tr>
 }
 
-// id выпадающего списка стран (datalist рисует CountryHead).
-const COUNTRY_LIST = 'nct-countries'
-const PINNED_COUNTRY = 'CN'
-
-// Заголовок «Страна ⌄»: вписать страну и поставить её во все строки вкладки (или в выбранные флажками). Сервер
-// проверяет её по справочнику НКТ и пишет его написанием («китай», «CN» → как в справочнике).
+// Заголовок «Страна ⌄»: выбрать страну из справочника НКТ и поставить её во все строки вкладки (или в выбранные
+// флажками) — после подтверждения.
 function CountryHead({ countries, disabled, picked, onSet }: { countries: NctUnit[]; disabled: boolean; picked: number; onSet: (country: string) => void }) {
   const popover = usePopover()
-  const [value, setValue] = useState('')
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
-    if (!value.trim()) return
-    popover.close()
-    onSet(value.trim())
-  }
   return <>
-    <button ref={popover.anchor} type="button" className="nct-head-menu" disabled={disabled} aria-haspopup="dialog" aria-expanded={popover.open}
+    <button ref={popover.anchor} type="button" className="nct-head-menu" disabled={disabled} aria-haspopup="listbox" aria-expanded={popover.open}
       title={picked > 0 ? 'Поставить страну в выбранные строки' : 'Поставить страну во все строки вкладки'} onClick={popover.toggle}>Страна</button>
-    {/* Один список на страницу: им пользуются и заголовок, и ячейки строк. */}
-    {/* Китай — всегда первым (почти все инвойсы оттуда), остальные — по алфавиту и поиском по вводу. */}
-    <datalist id={COUNTRY_LIST}>{[...countries.filter((item) => item.code === PINNED_COUNTRY), ...countries.filter((item) => item.code !== PINNED_COUNTRY)].map((item) => <option key={item.code} value={item.name}>{item.code}</option>)}</datalist>
-    <Popover anchor={popover.anchor} open={popover.open} onClose={popover.close} role="dialog" label="Страна для строк" width={280}>
-      <form className="nct-head-form" onSubmit={submit}>
-        <p className="menu-label">{picked > 0 ? `Поставить в выбранные строки (${picked})` : 'Поставить во все строки вкладки'}</p>
-        <input value={value} autoFocus list={COUNTRY_LIST} placeholder="начните вводить: Китай" aria-label="Страна происхождения" onChange={(event) => setValue(event.target.value)} />
-        <button type="submit" disabled={!value.trim()}>Поставить</button>
-      </form>
+    <Popover anchor={popover.anchor} open={popover.open} onClose={popover.close} width={300} className="nct-country-pop">
+      <CountryList countries={countries} current="" onClose={popover.close}
+        caption={picked > 0 ? `Поставить в выбранные строки (${picked})` : 'Поставить во все строки вкладки'}
+        onChoose={(name) => { popover.close(); onSet(name) }} />
     </Popover>
   </>
 }
