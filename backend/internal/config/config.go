@@ -19,7 +19,7 @@ type Config struct {
 	DeepSeekAPIKey    string
 	DeepSeekModel     string
 	// PricingClaude* — второй ИИ подбора цен «По товарам» (выбор — в «Обновлении данных»): ключ PRICING_CLAUDE_API_KEY
-	// (по умолчанию ANTHROPIC_API_KEY), модель PRICING_CLAUDE_MODEL (по умолчанию claude-opus-5-5).
+	// (по умолчанию ANTHROPIC_API_KEY, затем ключ агента или тени на Claude), модель PRICING_CLAUDE_MODEL (по умолчанию claude-opus-5-5).
 	PricingClaudeAPIKey string
 	PricingClaudeModel  string
 	// Ceramics module AI: any OpenAI-compatible Chat Completions API. Empty key and model fall
@@ -150,6 +150,7 @@ func Load() (Config, error) {
 	}
 	// Тень: Claude смотрит фото сам, модель без зрения (DeepSeek) получает описание фото, как основная.
 	shadowProvider := strings.ToLower(stringEnv("TNVED_AI_SHADOW_PROVIDER", "anthropic"))
+	shadowAPIKey := stringEnv("TNVED_AI_SHADOW_API_KEY", providerAPIKey(shadowProvider))
 	shadowVision, err := boolEnv("TNVED_AI_SHADOW_VISION", shadowProvider == "anthropic")
 	if err != nil {
 		return Config{}, err
@@ -191,7 +192,7 @@ func Load() (Config, error) {
 		CookieSecure:                cookieSecure,
 		DeepSeekAPIKey:              strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")),
 		DeepSeekModel:               stringEnv("DEEPSEEK_MODEL", "deepseek-flash"),
-		PricingClaudeAPIKey:         stringEnv("PRICING_CLAUDE_API_KEY", providerAPIKey("anthropic")),
+		PricingClaudeAPIKey:         pricingClaudeKey(tnvedProvider, tnvedAPIKey, shadowProvider, shadowAPIKey),
 		PricingClaudeModel:          stringEnv("PRICING_CLAUDE_MODEL", "claude-opus-5-5"),
 		CeramicsAIAPIKey:            stringEnv("CERAMICS_AI_API_KEY", strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY"))),
 		CeramicsAIBaseURL:           stringEnv("CERAMICS_AI_BASE_URL", "https://api.deepseek.com"),
@@ -226,7 +227,7 @@ func Load() (Config, error) {
 		TNVEDAIEmbedModel:           strings.TrimSpace(os.Getenv("TNVED_AI_EMBED_MODEL")),
 		TNVEDAIShadowProvider:       shadowProvider,
 		TNVEDAIShadowModel:          strings.TrimSpace(os.Getenv("TNVED_AI_SHADOW_MODEL")),
-		TNVEDAIShadowAPIKey:         stringEnv("TNVED_AI_SHADOW_API_KEY", providerAPIKey(shadowProvider)),
+		TNVEDAIShadowAPIKey:         shadowAPIKey,
 		TNVEDAIShadowBaseURL:        strings.TrimSpace(os.Getenv("TNVED_AI_SHADOW_BASE_URL")),
 		TNVEDAIShadowEffort:         strings.ToLower(stringEnv("TNVED_AI_SHADOW_EFFORT", "high")),
 		TNVEDAIShadowVision:         shadowVision,
@@ -282,4 +283,19 @@ func nonNegativeDecimalEnv(name, fallback string) (decimal.Decimal, error) {
 		return decimal.Zero, fmt.Errorf("%s must be a non-negative number", name)
 	}
 	return parsed, nil
+}
+
+// pricingClaudeKey — ключ Claude для подбора цен: PRICING_CLAUDE_API_KEY, иначе ANTHROPIC_API_KEY, иначе ключ
+// агента или тени, если они на Claude (на Render ключ Claude задан как TNVED_AI_API_KEY — второй не нужен).
+func pricingClaudeKey(agentProvider, agentKey, shadowProvider, shadowKey string) string {
+	if key := stringEnv("PRICING_CLAUDE_API_KEY", providerAPIKey("anthropic")); key != "" {
+		return key
+	}
+	if agentProvider == "anthropic" && agentKey != "" {
+		return agentKey
+	}
+	if shadowProvider == "anthropic" {
+		return shadowKey
+	}
+	return ""
 }

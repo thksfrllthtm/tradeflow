@@ -26,3 +26,31 @@ func TestProviderDefaults(t *testing.T) {
 		t.Fatalf("как раньше: %q %q %v", cfg.TNVEDAIAPIKey, cfg.TNVEDAIShadowAPIKey, cfg.TNVEDAIShadowVision)
 	}
 }
+
+// Ключ Claude для подбора цен: свой PRICING_CLAUDE_API_KEY, иначе ANTHROPIC_API_KEY, иначе ключ агента или тени,
+// если они на Claude (на Render ключ Claude лежит в TNVED_AI_API_KEY).
+func TestPricingClaudeKey(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/test")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("PRICING_CLAUDE_API_KEY", "")
+	t.Setenv("TNVED_AI_PROVIDER", "anthropic")
+	t.Setenv("TNVED_AI_API_KEY", "agent-claude")
+	if cfg, _ := Load(); cfg.PricingClaudeAPIKey != "agent-claude" {
+		t.Fatalf("ключ агента: %q", cfg.PricingClaudeAPIKey)
+	}
+	t.Setenv("TNVED_AI_PROVIDER", "")
+	t.Setenv("TNVED_AI_SHADOW_PROVIDER", "anthropic")
+	t.Setenv("TNVED_AI_SHADOW_API_KEY", "shadow-claude")
+	if cfg, _ := Load(); cfg.PricingClaudeAPIKey != "shadow-claude" {
+		t.Fatalf("агент на DeepSeek — ключ тени на Claude: %q", cfg.PricingClaudeAPIKey)
+	}
+	t.Setenv("TNVED_AI_SHADOW_PROVIDER", "deepseek")
+	if cfg, _ := Load(); cfg.PricingClaudeAPIKey != "" {
+		t.Fatalf("ключ DeepSeek не годится: %q", cfg.PricingClaudeAPIKey)
+	}
+	t.Setenv("ANTHROPIC_API_KEY", "claude")
+	t.Setenv("PRICING_CLAUDE_API_KEY", "pricing")
+	if cfg, _ := Load(); cfg.PricingClaudeAPIKey != "pricing" {
+		t.Fatalf("свой ключ: %q", cfg.PricingClaudeAPIKey)
+	}
+}
