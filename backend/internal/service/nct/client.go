@@ -1,7 +1,7 @@
 package nct
 
 // Клиент API Национального каталога товаров (nationalcatalog.kz, спецификация /gwp/portal/v3/api-docs/portal).
-// Ключ — заголовок X-API-KEY из NCT_API_KEY: только на сервере, в логи и тексты ошибок не попадает.
+// Ключ — заголовок X-API-KEY из NCT_API_KEY_<компания>: только на сервере, в логи и тексты ошибок не попадает.
 // Не чаще одного запроса в interval; на 429 — повтор с паузой (Retry-After, если есть). На 5xx и обрыв
 // связи повторяются только запросы, которые безопасно повторить (GET, PUT, DELETE): повтор POST после
 // ответа 500 может создать вторую заявку.
@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-var ErrNotConfigured = errors.New("NCT_API_KEY не задан на сервере")
+var ErrNotConfigured = errors.New("ключи НКТ не заданы на сервере (NCT_API_KEY_<компания>)")
 
 // APIError — ответ НКТ с кодом не 2xx. Message — текст из тела ответа ({"code","message"} или сам текст).
 type APIError struct {

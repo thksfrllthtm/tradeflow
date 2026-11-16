@@ -54,3 +54,11 @@ func TestPricingClaudeKey(t *testing.T) {
 		t.Fatalf("свой ключ: %q", cfg.PricingClaudeAPIKey)
 	}
 }
+
+// Ключи НКТ: компания — хвост имени NCT_API_KEY_<компания>; пустые и прежний NCT_API_KEY без компании не берутся.
+func TestNCTAPIKeys(t *testing.T) {
+	got := nctAPIKeys([]string{"NCT_API_KEY_357= key-357 ", "NCT_API_KEY_Альфа=a=b", "NCT_API_KEY_EMPTY=", "NCT_API_KEY=old", "NCT_API_KEY_=x", "PATH=/bin"})
+	if len(got) != 2 || got["357"] != "key-357" || got["Альфа"] != "a=b" {
+		t.Fatalf("%v", got)
+	}
+}

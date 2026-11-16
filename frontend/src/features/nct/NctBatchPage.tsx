@@ -95,7 +95,8 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
   const toConfirm = picked.filter((row) => row.status === 'draft' && !row.oktruConfirmed && row.fields.oktru)
   const ready = rows.filter(rowFilters.find((item) => item.value === 'ready')!.test)
   const toSend = picked.length > 0 ? picked.filter(sendable) : ready
-  const configured = moduleStatus?.configured ?? false
+  // Отправка — с ключом компании партии: ключи других компаний не подходят.
+  const configured = batch !== null && (moduleStatus?.companies.includes(batch.company) ?? false)
 
   async function run(action: () => Promise<string | void>, key = 'other') {
     setRunning(key); setError(''); setNotice('')
@@ -200,12 +201,12 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
       <BackLink href={paths.nct()}>Назад к партиям</BackLink>
       {/* Шапка партии — в белой карточке: заголовок, предупреждения и действия одним блоком. */}
       <div className="card card-pad"><PageHead title={batch?.name ?? 'Партия'}
-        subtitle={batch ? <>{rows.length} {rowsWord(rows.length)} инвойса · загружен <time dateTime={batch.createdAt}>{formatRuDate(batch.createdAt.slice(0, 10))}</time> · одна строка — одна заявка</> : 'Загружаем…'}
+        subtitle={batch ? <>{batch.company && <>Компания {batch.company} · </>}{rows.length} {rowsWord(rows.length)} инвойса · загружен <time dateTime={batch.createdAt}>{formatRuDate(batch.createdAt.slice(0, 10))}</time> · одна строка — одна заявка</> : 'Загружаем…'}
         actions={<>
           {/* Постоянные предупреждения — плашками слева от кнопок (без отдельного ряда), подробности — в подсказке. */}
           {((moduleStatus && !configured) || missingDictionaries) && <div className="nct-warnings">
-            {moduleStatus && !configured && <Alert tone="warn"><span title="Проверять и выгружать можно; отправлять — нет, пока на сервере не задан NCT_API_KEY">
-              Отправка в НКТ выключена: на сервере нет ключа API</span></Alert>}
+            {moduleStatus && !configured && <Alert tone="warn"><span title={`Проверять и выгружать можно; отправлять — нет, пока на сервере не задан NCT_API_KEY_${batch?.company ?? ''}`}>
+              Отправка в НКТ выключена: на сервере нет ключа API компании {batch?.company}</span></Alert>}
             {missingDictionaries && <Alert tone="warn"><span title="Откройте «Справочники и настройки» на странице партий и загрузите шаблон НКТ">
               Справочники НКТ загружены не полностью</span></Alert>}
           </div>}
@@ -217,7 +218,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
             { key: 'result', label: 'Отчёт с NTIN', detail: 'Excel: строка инвойса, статус заявки, NTIN и ссылка на карточку', onClick: () => void exportFile('result') },
           ]} />
           <Button onClick={() => void send(toSend.map((row) => row.id))} disabled={busy || toSend.length === 0 || !configured} loading={running === 'send'}
-            title={!configured ? 'Отправка выключена: на сервере не задан ключ API НКТ' : toSend.length === 0 ? 'Нет строк с подтверждённым ОКТРУ' : undefined}>
+            title={!configured ? `Отправка выключена: на сервере нет ключа API НКТ компании ${batch?.company ?? ''}` : toSend.length === 0 ? 'Нет строк с подтверждённым ОКТРУ' : undefined}>
             {picked.length > 0 ? `Отправить выбранные в НКТ · ${toSend.length}` : `Отправить в НКТ · ${toSend.length}`}
           </Button>
         </>} /></div>

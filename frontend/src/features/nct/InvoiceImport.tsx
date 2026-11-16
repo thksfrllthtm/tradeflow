@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { goodsApi } from '@/shared/api/goodsApi'
 import { Button, FileButton } from '@/shared/components/Button/Button'
 import { DropZone } from '@/shared/components/DropZone/DropZone'
@@ -29,6 +29,13 @@ export function InvoiceImport({ onCreated }: { onCreated: (id: number) => void }
   const [task, setTask] = useState<'' | 'read' | 'create'>('')
   const busy = task !== ''
   const [error, setError] = useState('')
+  // Компания, от имени которой подаются заявки партии (у каждой свой ключ НКТ); без ключей — пусто.
+  const [companies, setCompanies] = useState<string[]>([])
+  const [company, setCompany] = useState('')
+
+  useEffect(() => {
+    nctApi.status().then((status) => { setCompanies(status.companies); setCompany(status.companies[0] ?? '') }).catch(() => undefined)
+  }, [])
 
   // Лист — как в Excel (колонки A, B, …). Строка заголовков таблицы находится сама: по ней угадываются
   // колонки, а она и шапка инвойса над ней снимаются с регистрации.
@@ -63,7 +70,7 @@ export function InvoiceImport({ onCreated }: { onCreated: (id: number) => void }
     if (fields.some((field) => column(field.value) < 1)) { setError('Выберите колонки: наименование, HC code и производитель'); return }
     setTask('create'); setError('')
     try {
-      onCreated(await nctApi.createBatch(file, {
+      onCreated(await nctApi.createBatch(file, company, {
         sheet, headerRow: 0, name: column('name'), hsCode: column('hsCode'), manufacturer: column('manufacturer'),
         rows: parsed.rows.filter((row) => row.included).map((row) => row.sourceRow),
       }))
@@ -96,6 +103,11 @@ export function InvoiceImport({ onCreated }: { onCreated: (id: number) => void }
         {parsed.sheets.length > 1 && <label className="nct-inline">Лист
           <select value={sheet} disabled={busy} onChange={(event) => file && void load(file, event.target.value)}>
             {parsed.sheets.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
+          </select>
+        </label>}
+        {companies.length > 0 && <label className="nct-inline">Компания
+          <select value={company} disabled={busy} onChange={(event) => setCompany(event.target.value)}>
+            {companies.map((item) => <option key={item} value={item}>{item}</option>)}
           </select>
         </label>}
       </div>

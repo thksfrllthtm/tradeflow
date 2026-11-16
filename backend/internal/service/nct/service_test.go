@@ -17,6 +17,7 @@ import (
 // fakeStore — строки партии в памяти. Claim и Release повторяют условия SQL репозитория.
 type fakeStore struct {
 	mu       sync.Mutex
+	company  string // компания партий; пусто — testCompany
 	rows     map[int64]repository.NCTRow
 	history  []string
 	settings string
@@ -30,6 +31,18 @@ func (s *fakeStore) NCTRow(_ context.Context, id int64) (repository.NCTRow, erro
 		return row, repository.ErrNotFound
 	}
 	return row, nil
+}
+
+// testCompany — компания партий в тестах, у неё есть ключ.
+const testCompany = "357"
+
+func oneCompany(client *Client) map[string]*Client { return map[string]*Client{testCompany: client} }
+
+func (s *fakeStore) NCTBatch(_ context.Context, id int64) (repository.NCTBatch, error) {
+	if s.company != "" {
+		return repository.NCTBatch{ID: id, Company: s.company}, nil
+	}
+	return repository.NCTBatch{ID: id, Company: testCompany}, nil
 }
 
 func (s *fakeStore) ClaimNCTRow(_ context.Context, id int64) (bool, error) {
@@ -156,7 +169,7 @@ func testService(t *testing.T, api *fakeNCT, rows ...repository.NCTRow) (*Servic
 	for _, row := range rows {
 		st.rows[row.ID] = row
 	}
-	return &Service{store: st, client: testClient(t, api.handler(t))}, st
+	return &Service{store: st, clients: oneCompany(testClient(t, api.handler(t)))}, st
 }
 
 // Единица в настройках — только из справочника НКТ и его написанием: опечатка не сохраняется.
@@ -285,6 +298,17 @@ func TestSendRowUnknownOutcomeBlocksResend(t *testing.T) {
 	}
 }
 
+// Партия компании без ключа НКТ: заявка не создаётся (чужим ключом тоже), строка — с ошибкой о ключе.
+func TestSendRowNeedsCompanyKey(t *testing.T) {
+	api := &fakeNCT{}
+	svc, st := testService(t, api, confirmedRow(1))
+	st.company = "Альфа"
+	_ = svc.sendRow(context.Background(), 1)
+	if api.creates.Load() != 0 || !strings.Contains(st.rows[1].Error, "NCT_API_KEY_Альфа") || st.rows[1].Status != "draft" {
+		t.Fatalf("%+v", st.rows[1])
+	}
+}
+
 func TestSendRowRequiresConfirmedOKTRU(t *testing.T) {
 	api := &fakeNCT{}
 	row := confirmedRow(1)
@@ -326,8 +350,8 @@ func statusAPI(t *testing.T, status string, duplicates string, decisions *atomic
 // Карточка уже существует: rejected с NTIN — NTIN записан, заявка завершена.
 func TestPollRowExistingCardSavesNTIN(t *testing.T) {
 	st := &fakeStore{rows: map[int64]repository.NCTRow{1: pollingRow("onModeration")}}
-	svc := &Service{store: st, client: testClient(t, statusAPI(t,
-		`{"code":"rejected","value":"Отклонено","comment":"Карточка уже существует","ntinCode":"0200121958529","productUrl":"https://nationalcatalog.kz/product/1"}`, "", nil))}
+	svc := &Service{store: st, clients: oneCompany(testClient(t, statusAPI(t,
+		`{"code":"rejected","value":"Отклонено","comment":"Карточка уже существует","ntinCode":"0200121958529","productUrl":"https://nationalcatalog.kz/product/1"}`, "", nil)))}
 	if err := svc.pollRow(context.Background(), st.rows[1]); err != nil {
 		t.Fatal(err)
 	}
@@ -341,9 +365,9 @@ func TestPollRowExistingCardSavesNTIN(t *testing.T) {
 func TestPollRowDuplicatesWaitForUser(t *testing.T) {
 	var decisions atomic.Int32
 	st := &fakeStore{rows: map[int64]repository.NCTRow{1: pollingRow("onModeration")}}
-	svc := &Service{store: st, client: testClient(t, statusAPI(t,
+	svc := &Service{store: st, clients: oneCompany(testClient(t, statusAPI(t,
 		`{"code":"underRevision","reason":"Potential duplicate products found","nextAction":{"method":"GET","endpoint":"/gwp/portal/api/v1/products/requests/4125/duplicates"}}`,
-		`[{"orderNumber":1,"name":"Сверло","ntin":"0200289239164","similarity":97.2}]`, &decisions))}
+		`[{"orderNumber":1,"name":"Сверло","ntin":"0200289239164","similarity":97.2}]`, &decisions)))}
 	if err := svc.pollRow(context.Background(), st.rows[1]); err != nil {
 		t.Fatal(err)
 	}
@@ -357,9 +381,9 @@ func TestPollRowDuplicatesWaitForUser(t *testing.T) {
 func TestPollRowAutoDuplicateDecision(t *testing.T) {
 	var decisions atomic.Int32
 	st := &fakeStore{rows: map[int64]repository.NCTRow{1: pollingRow("onModeration")}, settings: `{"autoDuplicateThreshold":95}`}
-	svc := &Service{store: st, client: testClient(t, statusAPI(t,
+	svc := &Service{store: st, clients: oneCompany(testClient(t, statusAPI(t,
 		`{"code":"underRevision","nextAction":{"endpoint":"/gwp/portal/api/v1/products/requests/4125/duplicates"}}`,
-		`[{"ntin":"0200000000001","similarity":80},{"ntin":"0200289239164","similarity":97.2}]`, &decisions))}
+		`[{"ntin":"0200000000001","similarity":80},{"ntin":"0200289239164","similarity":97.2}]`, &decisions)))}
 	if err := svc.pollRow(context.Background(), st.rows[1]); err != nil {
 		t.Fatal(err)
 	}

@@ -63,7 +63,7 @@ export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }
                   : items.map((item) => <tr key={item.id} onClick={() => navigate(paths.nct(item.id))}>
                     <td>
                       <Link className="nct-batch-name" href={paths.nct(item.id)} onClick={(event) => event.stopPropagation()}>{item.name}</Link>
-                      <span className="nct-sub">{item.rows} {plural(item.rows, 'строка', 'строки', 'строк')}</span>
+                      <span className="nct-sub">{item.rows} {plural(item.rows, 'строка', 'строки', 'строк')}{item.company && <> · {item.company}</>}</span>
                     </td>
                     <td className="nct-progress-col"><Progress item={item} /></td>
                     <td className="nct-attention-col"><BatchState item={item} /></td>

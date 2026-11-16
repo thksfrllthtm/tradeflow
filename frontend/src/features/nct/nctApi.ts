@@ -52,9 +52,10 @@ export type NctRow = {
 }
 
 export type NctHistory = { rowId: number; status: NctStatus; comment: string; createdAt: string }
-export type NctBatch = { id: number; name: string; createdAt: string; rows: NctRow[]; history: NctHistory[] }
-export type NctBatchSummary = { id: number; name: string; createdByName: string; createdAt: string; rows: number; sent: number; completed: number; confirmed: number; attention: number }
-export type NctModuleStatus = { configured: boolean; baseUrl: string; aiConfigured: boolean; dictionaries: Record<'oktru' | 'country' | 'measure_unit', number> }
+export type NctBatch = { id: number; name: string; company: string; createdAt: string; rows: NctRow[]; history: NctHistory[] }
+export type NctBatchSummary = { id: number; name: string; company: string; createdByName: string; createdAt: string; rows: number; sent: number; completed: number; confirmed: number; attention: number }
+// companies — компании с ключом НКТ (NCT_API_KEY_<компания> на сервере): от имени одной из них подаются заявки партии.
+export type NctModuleStatus = { configured: boolean; companies: string[]; baseUrl: string; aiConfigured: boolean; dictionaries: Record<'oktru' | 'country' | 'measure_unit', number> }
 export type NctSettings = { measureUnit: string; units: string[]; autoDuplicateThreshold: number }
 export type NctUnit = { code: string; name: string }
 // Номера колонок (с 1) и строки Excel, отмеченные в предпросмотре.
@@ -80,9 +81,10 @@ export const nctApi = {
   searchOktru: (query: string) => request<{ items: { code: string; name: string }[] }>(`/api/nct/oktru?q=${encodeURIComponent(query)}`).then((body) => body.items),
   refreshDictionaries: () => request<{ counts: Record<string, number> }>('/api/nct/dictionaries/refresh', { method: 'POST' }).then((body) => body.counts),
   batches: () => request<{ items: NctBatchSummary[] }>('/api/nct/batches').then((body) => body.items),
-  createBatch: (file: File, mapping: NctMapping) => {
+  createBatch: (file: File, company: string, mapping: NctMapping) => {
     const form = new FormData()
     form.append('file', file)
+    form.append('company', company)
     form.append('mapping', JSON.stringify(mapping))
     return upload<{ id: number }>('/api/nct/batches', form, 'Не удалось создать партию').then((body) => body.id)
   },

@@ -78,7 +78,12 @@ func NewServer(database *repository.Repository, cfg config.Config) *Server {
 	}
 	server.agent.SetTrademarks(server.trademarks)
 	// ОКТРУ выбирает основная модель агента ТН ВЭД (одним коротким запросом, вне дневного лимита агента).
-	server.nct = nct.NewService(database, nct.NewClient(cfg.NCTAPIKey, cfg.NCTBaseURL, cfg.NCTRPS), server.agent,
+	// Ключ НКТ у каждой компании свой: заявки партии подаются с ключом её компании.
+	nctClients := map[string]*nct.Client{}
+	for company, key := range cfg.NCTAPIKeys {
+		nctClients[company] = nct.NewClient(key, cfg.NCTBaseURL, cfg.NCTRPS)
+	}
+	server.nct = nct.NewService(database, nctClients, cfg.NCTBaseURL, server.agent,
 		time.Duration(max(cfg.NCTPollMinutes, 1))*time.Minute)
 	return server
 }

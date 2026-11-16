@@ -60,8 +60,8 @@ export function SettingsDrawer({ canEdit, onClose }: { canEdit: boolean; onClose
     <section className="drawer-section">
       <h3>Подключение</h3>
       {status && <ul className="nct-facts">
-        <li><span className={status.configured ? 'status-dot ok' : 'status-dot warn'}>{status.configured ? 'API НКТ подключён' : 'Ключ API НКТ не задан'}</span>
-          <small>{status.configured ? <code>{status.baseUrl}</code> : <>переменная <code>NCT_API_KEY</code> на сервере — без неё отправка недоступна</>}</small></li>
+        <li><span className={status.configured ? 'status-dot ok' : 'status-dot warn'}>{status.configured ? 'API НКТ подключён' : 'Ключи API НКТ не заданы'}</span>
+          <small>{status.configured ? <>{status.companies.length === 1 ? 'компания' : 'компании'} {status.companies.join(', ')} · <code>{status.baseUrl}</code></> : <>переменная <code>NCT_API_KEY_&lt;компания&gt;</code> на сервере (например, <code>NCT_API_KEY_357</code>) — без неё отправка недоступна</>}</small></li>
         <li><span className={status.aiConfigured ? 'status-dot ok' : 'status-dot'}>{status.aiConfigured ? 'ОКТРУ подбирает ИИ' : 'ИИ не настроен'}</span>
           <small>{status.aiConfigured ? 'основная модель агента ТН ВЭД выбирает 3–5 кандидатов' : 'кандидаты ОКТРУ — только поиском по словам'}</small></li>
       </ul>}

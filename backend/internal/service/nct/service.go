@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -27,6 +28,7 @@ type Ranker interface {
 
 // store — то, что отправке и опросу нужно от базы (в тестах — память процесса).
 type store interface {
+	NCTBatch(ctx context.Context, id int64) (repository.NCTBatch, error)
 	NCTRow(ctx context.Context, id int64) (repository.NCTRow, error)
 	ClaimNCTRow(ctx context.Context, id int64) (bool, error)
 	ReleaseNCTRow(ctx context.Context, id int64, message string) (bool, error)
@@ -41,7 +43,7 @@ type store interface {
 type Service struct {
 	db         *repository.Repository
 	store      store
-	client     *Client
+	clients    map[string]*Client // компания → клиент с её ключом
 	ranker     Ranker
 	baseURL    string
 	pollEvery  time.Duration
@@ -50,9 +52,9 @@ type Service struct {
 	background context.Context
 }
 
-func NewService(db *repository.Repository, client *Client, ranker Ranker, pollEvery time.Duration) *Service {
+func NewService(db *repository.Repository, clients map[string]*Client, baseURL string, ranker Ranker, pollEvery time.Duration) *Service {
 	return &Service{
-		db: db, store: db, client: client, ranker: ranker, baseURL: client.baseURL, pollEvery: pollEvery,
+		db: db, store: db, clients: clients, ranker: ranker, baseURL: baseURL, pollEvery: pollEvery,
 		pollKick: make(chan struct{}, 1), oktruKick: make(chan struct{}, 1), background: context.Background(),
 	}
 }
@@ -77,6 +79,7 @@ func kick(ch chan struct{}) {
 
 type StatusView struct {
 	Configured   bool             `json:"configured"`
+	Companies    []string         `json:"companies"` // компании с ключом НКТ, по алфавиту
 	BaseURL      string           `json:"baseUrl"`
 	AIConfigured bool             `json:"aiConfigured"`
 	Dictionaries map[string]int64 `json:"dictionaries"`
@@ -85,7 +88,7 @@ type StatusView struct {
 func (s *Service) Status(ctx context.Context) (StatusView, error) {
 	counts, err := s.db.NCTDictionaryCounts(ctx)
 	return StatusView{
-		Configured: s.client.Configured(), BaseURL: s.baseURL, AIConfigured: s.ranker != nil && s.ranker.ModelConfigured(), Dictionaries: counts,
+		Configured: len(s.clients) > 0, Companies: s.companies(), BaseURL: s.baseURL, AIConfigured: s.ranker != nil && s.ranker.ModelConfigured(), Dictionaries: counts,
 	}, err
 }
 
@@ -177,7 +180,11 @@ func (s *Service) measureUnit(ctx context.Context, value string) (string, error)
 }
 
 // CreateBatch — партия из инвойса: одна строка инвойса = одна строка партии (заявка).
-func (s *Service) CreateBatch(ctx context.Context, userID int64, filename string, data []byte, mapping Mapping) (int64, error) {
+func (s *Service) CreateBatch(ctx context.Context, userID int64, company, filename string, data []byte, mapping Mapping) (int64, error) {
+	company = strings.TrimSpace(company)
+	if len(s.clients) > 0 && s.clients[company] == nil {
+		return 0, &service.ValidationError{Field: "company", Message: "Выберите компанию, от которой подаются заявки"}
+	}
 	source, err := ReadInvoice(data, mapping)
 	if err != nil {
 		return 0, err
@@ -204,7 +211,7 @@ func (s *Service) CreateBatch(ctx context.Context, userID int64, filename string
 	if name == "" {
 		name = "Инвойс"
 	}
-	batch := repository.NCTBatch{Name: name, CreatedBy: &userID}
+	batch := repository.NCTBatch{Name: name, Company: company, CreatedBy: &userID}
 	if err := s.db.CreateNCTBatch(ctx, &batch, rows); err != nil {
 		return 0, err
 	}
@@ -246,6 +253,7 @@ type RowView struct {
 type BatchView struct {
 	ID        int64                         `json:"id"`
 	Name      string                        `json:"name"`
+	Company   string                        `json:"company"`
 	CreatedAt time.Time                     `json:"createdAt"`
 	Rows      []RowView                     `json:"rows"`
 	History   []repository.NCTStatusHistory `json:"history"`
@@ -285,7 +293,7 @@ func (s *Service) Batch(ctx context.Context, id int64) (BatchView, error) {
 	for i := range views {
 		views[i].OKTRUName = names[views[i].Fields.OKTRU]
 	}
-	return BatchView{ID: batch.ID, Name: batch.Name, CreatedAt: batch.CreatedAt, Rows: views, History: history}, nil
+	return BatchView{ID: batch.ID, Name: batch.Name, Company: batch.Company, CreatedAt: batch.CreatedAt, Rows: views, History: history}, nil
 }
 
 func rowView(row repository.NCTRow) RowView {
@@ -465,7 +473,7 @@ func NameKey(name string) string {
 
 // Send отправляет строки в фоне (по одной, с троттлингом клиента); итог — в строках партии.
 func (s *Service) Send(ctx context.Context, rowIDs []int64) error {
-	if !s.client.Configured() {
+	if len(s.clients) == 0 {
 		return ErrNotConfigured
 	}
 	if len(rowIDs) == 0 {
@@ -498,6 +506,13 @@ func (s *Service) sendRow(ctx context.Context, id int64) error {
 	if err != nil {
 		return s.store.SetNCTRowError(ctx, id, err.Error())
 	}
+	client, err := s.clientFor(ctx, row.BatchID)
+	var noKey *service.ValidationError
+	if errors.As(err, &noKey) {
+		return s.store.SetNCTRowError(ctx, id, noKey.Message)
+	} else if err != nil {
+		return err
+	}
 	var requestID int64
 	switch {
 	case row.RequestID == nil && row.Status == "draft":
@@ -505,7 +520,7 @@ func (s *Service) sendRow(ctx context.Context, id int64) error {
 		if err != nil || !claimed {
 			return err
 		}
-		requestID, err = s.client.CreateRequest(ctx, body)
+		requestID, err = client.CreateRequest(ctx, body)
 		if err != nil {
 			var apiErr *APIError
 			if errors.As(err, &apiErr) && apiErr.Definite() {
@@ -520,13 +535,13 @@ func (s *Service) sendRow(ctx context.Context, id int64) error {
 		}
 	case row.RequestID != nil && (row.Status == "new" || row.Status == "underRevision" || row.Status == "cancelled"):
 		requestID = *row.RequestID
-		if err := s.client.UpdateRequest(ctx, requestID, body); err != nil {
+		if err := client.UpdateRequest(ctx, requestID, body); err != nil {
 			return s.store.SetNCTRowError(ctx, id, err.Error())
 		}
 	default:
 		return nil // заявка создаётся или уже на модерации / завершена
 	}
-	if err := s.client.SendToModeration(ctx, requestID); err != nil {
+	if err := client.SendToModeration(ctx, requestID); err != nil {
 		return s.store.SetNCTRowError(ctx, id, err.Error())
 	}
 	row, err = s.store.NCTRow(ctx, id)
@@ -566,7 +581,7 @@ func (s *Service) pollWorker(ctx context.Context) {
 		case <-ticker.C:
 		case <-s.pollKick:
 		}
-		if !s.client.Configured() {
+		if len(s.clients) == 0 {
 			continue
 		}
 		rows, err := s.db.NCTRowsWithStatus(ctx, pollStatuses)
@@ -585,7 +600,11 @@ func (s *Service) pollWorker(ctx context.Context) {
 // pollRow — статус заявки: NTIN и ссылка (completed, existingProductSelected, rejected с существующей
 // карточкой), замечания, похожие карточки (с автовыбором по порогу, если он включён).
 func (s *Service) pollRow(ctx context.Context, row repository.NCTRow) error {
-	status, raw, err := s.client.Status(ctx, *row.RequestID)
+	client, err := s.clientFor(ctx, row.BatchID)
+	if err != nil {
+		return err
+	}
+	status, raw, err := client.Status(ctx, *row.RequestID)
 	if err != nil {
 		return err
 	}
@@ -601,13 +620,13 @@ func (s *Service) pollRow(ctx context.Context, row repository.NCTRow) error {
 		row.Duplicates = repository.JSON("[]") // решение по похожим карточкам принято
 	}
 	if status.Code == "underRevision" && status.NextAction != nil && strings.Contains(status.NextAction.Endpoint, "/duplicates") {
-		duplicates, err := s.client.Duplicates(ctx, *row.RequestID)
+		duplicates, err := client.Duplicates(ctx, *row.RequestID)
 		if err != nil {
 			return err
 		}
 		row.Duplicates, _ = json.Marshal(duplicates)
 		if best, ok := s.autoDuplicate(ctx, duplicates); ok {
-			if err := s.client.DuplicateDecision(ctx, *row.RequestID, "USE_EXISTING", best.NTIN); err != nil {
+			if err := client.DuplicateDecision(ctx, *row.RequestID, "USE_EXISTING", best.NTIN); err != nil {
 				row.Error = err.Error()
 			} else {
 				row.Status = "onModeration"
@@ -647,7 +666,11 @@ func (s *Service) DuplicateDecision(ctx context.Context, id int64, decision, nti
 	if decision == "CONTINUE" {
 		ntin = ""
 	}
-	if err := s.client.DuplicateDecision(ctx, *row.RequestID, decision, strings.TrimSpace(ntin)); err != nil {
+	client, err := s.clientFor(ctx, row.BatchID)
+	if err != nil {
+		return err
+	}
+	if err := client.DuplicateDecision(ctx, *row.RequestID, decision, strings.TrimSpace(ntin)); err != nil {
 		return err
 	}
 	comment := "Продолжить с новой карточкой"
@@ -671,7 +694,11 @@ func (s *Service) Publish(ctx context.Context, id int64) error {
 	if row.RequestID == nil || row.Status != "readyToPublish" {
 		return &service.ValidationError{Message: "Опубликовать можно заявку в статусе «Готов к публикации»"}
 	}
-	if err := s.client.Publish(ctx, *row.RequestID); err != nil {
+	client, err := s.clientFor(ctx, row.BatchID)
+	if err != nil {
+		return err
+	}
+	if err := client.Publish(ctx, *row.RequestID); err != nil {
 		return err
 	}
 	kick(s.pollKick)
@@ -704,4 +731,38 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// companies — компании с ключом НКТ по алфавиту: выбор при загрузке инвойса.
+func (s *Service) companies() []string {
+	names := make([]string, 0, len(s.clients))
+	for name := range s.clients {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// anyClient — клиент для общих справочников НКТ (страны, единицы одинаковы у всех компаний); без ключей — nil,
+// его вызовы вернут ErrNotConfigured.
+func (s *Service) anyClient() *Client {
+	if names := s.companies(); len(names) > 0 {
+		return s.clients[names[0]]
+	}
+	return nil
+}
+
+// clientFor — клиент с ключом компании партии: заявки партии подаются и опрашиваются от её имени.
+func (s *Service) clientFor(ctx context.Context, batchID int64) (*Client, error) {
+	batch, err := s.store.NCTBatch(ctx, batchID)
+	if err != nil {
+		return nil, err
+	}
+	if client := s.clients[batch.Company]; client != nil {
+		return client, nil
+	}
+	if batch.Company == "" {
+		return nil, &service.ValidationError{Message: "У партии не указана компания — ключ НКТ не выбрать"}
+	}
+	return nil, &service.ValidationError{Message: fmt.Sprintf("Нет ключа НКТ компании «%s»: задайте NCT_API_KEY_%s на сервере", batch.Company, batch.Company)}
 }

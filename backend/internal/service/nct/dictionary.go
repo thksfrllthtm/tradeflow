@@ -90,7 +90,8 @@ func cleanName(value string) string {
 
 // RefreshDictionaries — страны и единицы измерения из API НКТ.
 func (s *Service) RefreshDictionaries(ctx context.Context) (map[string]int, error) {
-	attributes, err := s.client.Attributes(ctx)
+	client := s.anyClient()
+	attributes, err := client.Attributes(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +114,7 @@ func (s *Service) RefreshDictionaries(ctx context.Context) (map[string]int, erro
 		}
 		items := []repository.NCTDictionaryItem{}
 		for page := 1; ; page++ {
-			result, err := s.client.DictionaryItems(ctx, code, page, 500)
+			result, err := client.DictionaryItems(ctx, code, page, 500)
 			if err != nil {
 				return counts, err
 			}
