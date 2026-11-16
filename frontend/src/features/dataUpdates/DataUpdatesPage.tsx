@@ -7,7 +7,7 @@ import { Alert } from '@/shared/components/Alert/Alert'
 import { request } from '@/shared/api/client'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatDisplayNumber } from '@/shared/lib/formatDisplayNumber'
-import { formatRuDate } from '@/shared/lib/dates'
+import { formatRuDate, formatRuTime } from '@/shared/lib/dates'
 import { plural } from '@/shared/lib/plural'
 import { User } from '@/shared/types/user'
 import { NomenclatureImport } from '@/shared/tnved/nomenclature'
@@ -37,6 +37,28 @@ function trademarkSourceNote(source: TrademarkSource | null, importedAt: string 
   const date = formatRuDate(source.file.date)
   if (importedAt && source.file.date <= importedAt.slice(0, 10)) return <> · на сайте КГД файл от {date} — загружен</>
   return <> · <span className="badge warn">На сайте КГД новый реестр от {date}</span> <a href={source.file.url} target="_blank" rel="noreferrer">Скачать файл</a></>
+}
+
+// Приказ утильсбора: редакция, по которой заполнены ставки в программе, и редакция на adilet ("" — не узнали).
+type UtilFeeAct = { code: string; name: string; url: string; revision: string; current?: string; newer?: boolean; failed?: boolean }
+const utilFeeLink = 'https://adilet.zan.kz/rus/docs/V2100025100'
+
+type UtilFeeCheck = { acts: UtilFeeAct[]; checkedAt: string }
+
+// Всё совпало — «Изменений нет: Методика № 448 (ред. 07.05.2026), …»; иначе по каждому приказу: новее — метка
+// и ссылка, adilet не ответил — метка. В конце — когда сверено.
+function utilFeeNote(check: UtilFeeCheck | null) {
+  if (!check) return 'Сверяем редакции приказов с adilet…'
+  if (check.acts.length === 0) return 'Не удалось сверить с adilet'
+  const at = new Date(check.checkedAt)
+  // Старый backend (frontend на Vercel выкладывается раньше Render) времени не отдаёт — без «проверено».
+  const checked = Number.isNaN(at.getTime()) ? '' : ` · проверено ${at.toLocaleDateString('ru-RU')}, ${formatRuTime(at)}`
+  if (check.acts.every((act) => !act.newer && !act.failed)) {
+    return <><span className="badge ok">Изменений нет</span> ставки по действующим редакциям: {check.acts.map((act) => `${act.name} (ред. ${formatRuDate(act.revision)})`).join(', ')}{checked}</>
+  }
+  return <>{check.acts.map((act, index) => <span key={act.code}>{index > 0 && ' · '}{act.name} — ставки по редакции {formatRuDate(act.revision)}
+    {act.newer ? <> <span className="badge warn">на adilet новая редакция от {formatRuDate(act.current!)} — ставки нужно обновить</span> <a href={act.url} target="_blank" rel="noreferrer">Открыть</a></>
+      : act.failed ? <> <span className="badge">adilet не ответил</span></> : ', на adilet та же'}</span>)}{checked}</>
 }
 
 // Откуда скачивать данные. ponytail: у КГД нет постоянной ссылки на файлы СУР — ведём на главную сайта.
@@ -74,9 +96,10 @@ const isStale = (at: string) => Date.now() - Date.parse(at) > staleDays * 24 * 6
 
 // Строка набора данных: точка-статус (зелёная — загружено, жёлтая — не обновлялось больше 30 дней, серая — ещё нет),
 // название и источник, дата обновления; справа кнопка; под строкой — сообщения и подробности.
-function Row({ title, updatedAt, meta, source, sourceTitle, action, children }: { title: string; updatedAt?: string; meta: ReactNode; source: string; sourceTitle: string; action: ReactNode; children?: ReactNode }) {
+// status — точка без даты загрузки (утильсбор: ставки в коде, «загрузки» нет).
+function Row({ title, updatedAt, status, meta, source, sourceTitle, action, children }: { title: string; updatedAt?: string; status?: 'ok' | 'warn' | ''; meta: ReactNode; source: string; sourceTitle: string; action: ReactNode; children?: ReactNode }) {
   const stale = updatedAt !== undefined && isStale(updatedAt)
-  const tone = !updatedAt ? '' : stale ? 'warn' : 'ok'
+  const tone = status ?? (!updatedAt ? '' : stale ? 'warn' : 'ok')
   return <li className={tone ? `du-row ${tone}` : 'du-row'}>
     <span className={tone ? `status-dot ${tone}` : 'status-dot'} aria-hidden="true" />
     <div className="du-main">
@@ -281,6 +304,8 @@ export function DataUpdatesPage({ user, onLogout }: { user: User; onLogout: () =
   const [antiDumping, setAntiDumping] = useState<AntiDumpingImport | null>(null)
   const [trademarks, setTrademarks] = useState<TrademarkSummary | null>(null)
   const [tmSource, setTmSource] = useState<TrademarkSource | null>(null)
+  const [utilFee, setUtilFee] = useState<UtilFeeCheck | null>(null)
+  const [ufBusy, setUfBusy] = useState(false)
   const [last, setLast] = useState<Last>({})
   const [open, setOpen] = useState<Partial<Record<Dataset, boolean>>>({})
   const [error, setError] = useState('')
@@ -320,6 +345,7 @@ export function DataUpdatesPage({ user, onLogout }: { user: User; onLogout: () =
     ]).catch((reason) => setError(errorMessage(reason)))
     // Сайт КГД отвечает долго — отдельно, страница его не ждёт.
     trademarksApi.source().then(setTmSource).catch(() => setTmSource({ page: links.kgd, error: 'Сайт КГД не ответил' }))
+    void checkUtilFee(false)
   }, [])
 
   async function uploadNomenclature(event: ChangeEvent<HTMLInputElement>) {
@@ -344,6 +370,14 @@ export function DataUpdatesPage({ user, onLogout }: { user: User; onLogout: () =
       setAntiDumping(list.import)
       if (saved.antidumping) { setLast((current) => ({ ...current, antidumping: saved.antidumping })); setOpen((current) => ({ ...current, antidumping: true })) }
     } catch (reason) { setAdError(errorMessage(reason)) } finally { setAdBusy(false) }
+  }
+
+  // Редакции приказов утильсбора; fresh — «Проверить сейчас», мимо запомненного сервером ответа.
+  async function checkUtilFee(fresh: boolean) {
+    setUfBusy(true)
+    try { setUtilFee(await request<UtilFeeCheck>(`/api/util-fee/sources${fresh ? '?fresh=1' : ''}`)) }
+    catch { setUtilFee({ acts: [], checkedAt: new Date().toISOString() }) }
+    finally { setUfBusy(false) }
   }
 
   async function uploadTrademarks(event: ChangeEvent<HTMLInputElement>) {
@@ -412,6 +446,11 @@ export function DataUpdatesPage({ user, onLogout }: { user: User; onLogout: () =
           {tmResult && <>{ok(trademarksText(tmResult))}<DataChangesResult changes={tmResult.changes} byCode={false} /></>}
           {fail(tmError)}
         </Row>
+
+        <Row title="Утильсбор — приказы № 448 и № 689" source={utilFeeLink} sourceTitle="adilet: Методика расчёта утилизационного платежа, приказ № 448"
+          status={!utilFee ? '' : utilFee.acts.length === 0 || utilFee.acts.some((act) => act.newer || act.failed) ? 'warn' : 'ok'}
+          meta={utilFeeNote(utilFee)}
+          action={<Button variant="secondary" onClick={() => void checkUtilFee(true)} loading={ufBusy} loadingText="Проверяем…">Проверить сейчас</Button>} />
       </ul>
 
       <DocumentsSourceCard />

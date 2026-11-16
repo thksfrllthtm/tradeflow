@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/legalacts"
@@ -24,8 +25,9 @@ func (s *Server) startLegalActsCheck(c *gin.Context) {
 	s.legalActsCheck(c, "manual", &user.ID)
 }
 
-// scheduledLegalActsCheck — проверка по расписанию (Render Cron Job или внешний cron): заголовок X-Check-Token.
-// Токен не задан — маршрута как будто нет.
+// scheduledLegalActsCheck — проверка по расписанию (GitHub Actions каждый день): заголовок X-Check-Token.
+// Токен не задан — маршрута как будто нет. Проверка раз в неделю: на этой неделе уже была — 200 без проверки.
+// Ежедневный вызов догоняет понедельничный запуск, который GitHub пропустил.
 func (s *Server) scheduledLegalActsCheck(c *gin.Context) {
 	token := s.config.LegalActsCheckToken
 	if token == "" {
@@ -36,7 +38,26 @@ func (s *Server) scheduledLegalActsCheck(c *gin.Context) {
 		unauthorized(c)
 		return
 	}
+	checks, err := s.actions.LegalActsChecks(c.Request.Context(), 1)
+	if err != nil {
+		internalError(c)
+		return
+	}
+	if len(checks) > 0 && checkedThisWeek(checks[0].StartedAt, time.Now()) {
+		c.JSON(http.StatusOK, gin.H{"skipped": "Проверка на этой неделе уже была", "lastStartedAt": checks[0].StartedAt})
+		return
+	}
 	s.legalActsCheck(c, "schedule", nil)
+}
+
+// checkedThisWeek — проверка начата с начала недели: понедельник 03:00 UTC (08:00 в Казахстане).
+func checkedThisWeek(last, now time.Time) bool {
+	now = now.UTC()
+	monday := time.Date(now.Year(), now.Month(), now.Day()-(int(now.Weekday())+6)%7, 3, 0, 0, 0, time.UTC)
+	if monday.After(now) {
+		monday = monday.AddDate(0, 0, -7)
+	}
+	return !last.Before(monday)
 }
 
 func (s *Server) legalActsCheck(c *gin.Context, trigger string, userID *int64) {

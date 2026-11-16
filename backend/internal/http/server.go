@@ -229,6 +229,7 @@ func (s *Server) Router() *gin.Engine {
 	router.GET("/api/util-fee", s.requireUser, s.listUtilFee)
 	router.POST("/api/util-fee", s.requireUser, s.calculateUtilFee)
 	router.POST("/api/util-fee/rows", s.requireUser, s.calculateUtilFeeRows)
+	router.GET("/api/util-fee/sources", s.requireUser, s.requireAdmin, s.utilFeeSources)
 
 	kzRates := router.Group("/api/tnved-kz-rates")
 	kzRates.Use(s.requireUser, s.requireAdmin)
