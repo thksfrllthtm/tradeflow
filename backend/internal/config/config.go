@@ -18,6 +18,10 @@ type Config struct {
 	CookieSecure      bool
 	DeepSeekAPIKey    string
 	DeepSeekModel     string
+	// PricingClaude* — второй ИИ подбора цен «По товарам» (выбор — в «Обновлении данных»): ключ PRICING_CLAUDE_API_KEY
+	// (по умолчанию ANTHROPIC_API_KEY), модель PRICING_CLAUDE_MODEL (по умолчанию claude-opus-5-5).
+	PricingClaudeAPIKey string
+	PricingClaudeModel  string
 	// Ceramics module AI: any OpenAI-compatible Chat Completions API. Empty key and model fall
 	// back to DeepSeek; CeramicsAIVision sends product photos (deepseek-flash accepts images).
 	CeramicsAIAPIKey  string
@@ -187,6 +191,8 @@ func Load() (Config, error) {
 		CookieSecure:                cookieSecure,
 		DeepSeekAPIKey:              strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")),
 		DeepSeekModel:               stringEnv("DEEPSEEK_MODEL", "deepseek-flash"),
+		PricingClaudeAPIKey:         stringEnv("PRICING_CLAUDE_API_KEY", providerAPIKey("anthropic")),
+		PricingClaudeModel:          stringEnv("PRICING_CLAUDE_MODEL", "claude-opus-5-5"),
 		CeramicsAIAPIKey:            stringEnv("CERAMICS_AI_API_KEY", strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY"))),
 		CeramicsAIBaseURL:           stringEnv("CERAMICS_AI_BASE_URL", "https://api.deepseek.com"),
 		CeramicsAIModel:             stringEnv("CERAMICS_AI_MODEL", stringEnv("DEEPSEEK_MODEL", "deepseek-flash")),

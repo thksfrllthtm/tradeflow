@@ -66,7 +66,7 @@ func NewServer(database *repository.Repository, cfg config.Config) *Server {
 		goods:             goods.NewGoodsService(database),
 		goodsEstimates:    goods.NewGoodsEstimateService(database),
 		employees:         employees.NewEmployeeService(database),
-		pricing:           goods.NewPricingService(database, ai.NewDeepSeekClient(cfg.DeepSeekAPIKey, cfg.DeepSeekModel)),
+		pricing:           goods.NewPricingService(database, ai.NewDeepSeekClient(cfg.DeepSeekAPIKey, cfg.DeepSeekModel), ai.NewClaudePriceClient(cfg.PricingClaudeAPIKey, cfg.PricingClaudeModel)),
 		ceramics: ceramics.NewCeramicsService(database, ceramics.NewCeramicsAIClient(ceramics.CeramicsAIConfig{
 			APIKey: cfg.CeramicsAIAPIKey, BaseURL: cfg.CeramicsAIBaseURL, Model: cfg.CeramicsAIModel, Vision: cfg.CeramicsAIVision,
 		})),
@@ -192,6 +192,8 @@ func (s *Server) Router() *gin.Engine {
 	pricing.Use(s.requireUser, s.requireNotTranslator)
 	pricing.POST("/price-weights", s.suggestPriceWeights)
 	pricing.POST("/price-history", s.priceHistory)
+	router.GET("/api/pricing-ai", s.requireUser, s.requireAdmin, s.priceAI)
+	router.PUT("/api/pricing-ai", s.requireUser, s.requireAdmin, s.changePriceAI)
 
 	tnvedNomenclature := router.Group("/api/tnved-nomenclature")
 	tnvedNomenclature.Use(s.requireUser)

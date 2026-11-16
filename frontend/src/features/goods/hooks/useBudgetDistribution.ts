@@ -128,33 +128,11 @@ function productKey(row: Row, index: number) {
   return `${code}|${base}${extra ? `|bm:${extra}` : ''}`
 }
 
-// Вес нетто единицы больше, чем на столько, — другой товар (небольшие расхождения веса в Excel не в счёт).
-const SAME_PRODUCT_WEIGHT_RATIO = 1.04
-
-// Ключ товара каждой строки. Строки с одинаковыми кодом и названием (без карточки справочника)
-// делятся по весу нетто единицы: вес отличается больше чем на 4 % от самого лёгкого в подгруппе —
-// другой товар. Строки без веса относятся к первой (самой лёгкой) подгруппе. Строки с маркой или
-// моделью по весу не делятся.
+// Ключ товара каждой строки. Вес единицы товары не делит: вес в Excel поставщика неточный, и один
+// товар с разным весом в строках получал бы разные цены. Разные товары различаются карточкой,
+// названием, маркой или моделью.
 export function productKeys(rows: Row[]) {
-  const keys = rows.map((row, index) => productKey(row, index))
-  const byKey = new Map<string, { index: number; weight: number }[]>()
-  rows.forEach((row, index) => {
-    if (keys[index].startsWith('row:') || row.item.productDirectoryId || brandModel(row)) return
-    const quantity = numberOf(row.result.pairs)
-    const net = numberOf(row.result.netKg)
-    if (!(quantity && quantity > 0 && net && net > 0)) return
-    byKey.set(keys[index], [...(byKey.get(keys[index]) ?? []), { index, weight: net / quantity }])
-  })
-  byKey.forEach((weighed, key) => {
-    let start = 0
-    let part = 0
-    weighed.sort((a, b) => a.weight - b.weight).forEach(({ index, weight }) => {
-      if (start === 0) start = weight
-      else if (weight > start * SAME_PRODUCT_WEIGHT_RATIO) { start = weight; part += 1 }
-      if (part > 0) keys[index] = `${key}|weight:${part}`
-    })
-  })
-  return keys
+  return rows.map((row, index) => productKey(row, index))
 }
 
 // Пропорция цен товаров без ИИ: в коде, где у строк есть марка или модель, цена товара — вес нетто

@@ -83,6 +83,7 @@ var actionLabels = map[string]string{
 	"POST /api/tnved-agent/documents-base/comparison/:id/review": "Разбор расхождения источников документов",
 	"PUT /api/tnved-agent/documents-base/source":                 "Источник «Документов для ввоза»",
 	"PUT /api/tnved-agent/models":                                "Модели ИИ-агента",
+	"PUT /api/pricing-ai":                                        "ИИ подбора цен",
 	"POST /api/legal-acts/check":                                 "Проверка обновлений актов",
 	"POST /api/legal-acts/revisions/:id/approve":                 "Одобрение редакции акта",
 	"POST /api/legal-acts/revisions/:id/reject":                  "Отклонение редакции акта",

@@ -36,18 +36,16 @@ describe('productKeys', () => {
     item: { name } as GoodsItemInput,
   }) as unknown as Parameters<typeof productKeys>[0][number]
 
-  it('одно название и код, вес единицы отличается больше чем на 4 % — разные товары', () => {
+  it('одно название и код — один товар при любом весе единицы', () => {
     const keys = productKeys([
       goods('Сумка', '10', '5'), // 0,5 кг
-      goods('Сумка', '10', '5.2'), // 0,52 кг: +4 % — тот же товар
-      goods('Сумка', '10', '8'), // 0,8 кг — другой
-      goods('Сумка', '10', ''), // без веса — к первому
+      goods('Сумка', '10', '8'), // 0,8 кг — всё равно тот же товар
+      goods('сумка ', '10', ''), // без веса, другой регистр — тот же
       goods('Ремень', '10', '8'),
     ])
     expect(keys[1]).toBe(keys[0])
-    expect(keys[3]).toBe(keys[0])
-    expect(keys[2]).not.toBe(keys[0])
-    expect(new Set(keys).size).toBe(3)
+    expect(keys[2]).toBe(keys[0])
+    expect(new Set(keys).size).toBe(2)
   })
 
   const branded = (name: string, brand: string, model: string, netKg: string, productDirectoryId?: number) => ({
@@ -63,11 +61,12 @@ describe('productKeys', () => {
       branded('Насос', 'Grundfos', '', '50'), // только марка
       branded('Насос', 'Wilo', '', '50'), // другая марка — другой товар
       branded('Шланг', 'Wilo', '', '5'), // та же марка, другое название — другой товар
-      branded('Насос', '', '', '50'), // без марки и модели — как раньше
-      branded('Насос', '', '', '90'), // вес отличается — другой товар, как раньше
+      branded('Насос', '', '', '50'), // без марки и модели
+      branded('Насос', '', '', '90'), // вес отличается — тот же товар
     ])
     expect(keys[2]).toBe(keys[0])
-    expect(new Set(keys).size).toBe(7)
+    expect(keys[7]).toBe(keys[6])
+    expect(new Set(keys).size).toBe(6)
   })
 })
 

@@ -5,12 +5,17 @@ type PriceProductInput = { id: string; name: string; quantity: number; places?: 
 export type PriceGroupInput = { code: string; unit: string; products: PriceProductInput[] }
 export type SuggestedPrice = { id: string; code: string; unitPrice: number; reason: string }
 type UnitPrice = { code: string; unitPrice: number }
+export type PriceAIProvider = 'deepseek' | 'claude'
+export type PriceAISettings = { provider: PriceAIProvider; options: { provider: PriceAIProvider; model: string; available: boolean }[] }
 
-// Подсказки для распределения бюджета: цена каждого товара от ИИ (DeepSeek) и цены за единицу
+// Подсказки для распределения бюджета: цена каждого товара от ИИ (DeepSeek или Claude — выбирает
+// администратор в «Обновлении данных») и цены за единицу
 // из прошлых смет. Бюджет на сервер не отправляется — итоговые цены считает браузер.
 export const pricingApi = {
   suggestPrices: async (groups: PriceGroupInput[]) =>
     (await request<{ prices: SuggestedPrice[] }>('/api/estimates/price-weights', { method: 'POST', body: JSON.stringify({ currency: 'USD', groups }) })).prices,
   priceHistory: async (estimateId: number, codes: string[]) =>
     (await request<{ prices: UnitPrice[] }>('/api/estimates/price-history', { method: 'POST', body: JSON.stringify({ estimateId, codes }) })).prices,
+  priceAI: () => request<PriceAISettings>('/api/pricing-ai'),
+  setPriceAI: (provider: PriceAIProvider) => request<PriceAISettings>('/api/pricing-ai', { method: 'PUT', body: JSON.stringify({ provider }) }),
 }

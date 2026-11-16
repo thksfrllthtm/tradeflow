@@ -26,6 +26,36 @@ func (s *Server) suggestPriceWeights(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"prices": prices})
 }
 
+// priceAI — какой ИИ даёт цены «По товарам» (только администратор, requireAdmin на маршруте).
+func (s *Server) priceAI(c *gin.Context) {
+	settings, err := s.pricing.PriceAI(c.Request.Context())
+	if err != nil {
+		internalError(c)
+		return
+	}
+	c.JSON(http.StatusOK, settings)
+}
+
+func (s *Server) changePriceAI(c *gin.Context) {
+	var input struct {
+		Provider string `json:"provider"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		badRequest(c, "Не удалось прочитать выбор ИИ", "provider")
+		return
+	}
+	settings, err := s.pricing.SetPriceAI(c.Request.Context(), input.Provider, currentUser(c).ID)
+	if err != nil {
+		if validation, ok := err.(*service.ValidationError); ok {
+			badRequest(c, validation.Message, validation.Field)
+			return
+		}
+		internalError(c)
+		return
+	}
+	c.JSON(http.StatusOK, settings)
+}
+
 func (s *Server) priceHistory(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 	var request struct {

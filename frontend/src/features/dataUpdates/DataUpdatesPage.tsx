@@ -23,6 +23,7 @@ import { RiskImportResult } from '@/features/directories/riskIndicators/riskIndi
 import { DataChanges } from '@/shared/types/dataChanges'
 import { DocumentsSource, documentsBaseApi } from '@/features/documentsBase/documentsBaseApi'
 import { ModelRoles, agentLogApi } from '@/features/agentLog/agentLogApi'
+import { PriceAIProvider, PriceAISettings, pricingApi } from '@/features/goods/pricingApi'
 import '@/shared/styles/list-page.css'
 import '@/features/directories/components/DirectoryTransfer.css'
 import '@/features/directories/kzList/KzListPanel.css'
@@ -226,6 +227,36 @@ function AgentModelsCard() {
   </section>
 }
 
+const priceAITitles: Record<PriceAIProvider, string> = { deepseek: 'DeepSeek', claude: 'Claude' }
+
+// Какой ИИ даёт цены «По товарам» в подборе под кассу. Одна настройка на всех, действует со следующего подбора.
+function PriceAICard() {
+  const [settings, setSettings] = useState<PriceAISettings | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => { pricingApi.priceAI().then(setSettings).catch((reason) => setError(errorMessage(reason))) }, [])
+  async function change(provider: PriceAIProvider) {
+    if (provider === settings?.provider) return
+    setBusy(true); setError('')
+    try { setSettings(await pricingApi.setPriceAI(provider)) } catch (reason) { setError(errorMessage(reason)) } finally { setBusy(false) }
+  }
+  return <section className="card card-pad du-docsource" aria-labelledby="du-priceai-title">
+    <div className="du-docsource-head">
+      <b id="du-priceai-title">ИИ подбора цен</b>
+      <span>Кто оценивает цену каждого товара при подборе «По товарам» под кассу. Действует для всех сотрудников со следующего подбора.</span>
+    </div>
+    <div className="du-docsource-options" role="radiogroup" aria-labelledby="du-priceai-title">
+      {settings?.options.map((option) => <label key={option.provider} className={settings.provider === option.provider ? 'du-docsource-option active' : 'du-docsource-option'}>
+        <input type="radio" name="price-ai" value={option.provider} checked={settings.provider === option.provider} disabled={busy || !option.available} onChange={() => void change(option.provider)} />
+        <span className="du-docsource-title">{priceAITitles[option.provider]}{settings.provider === option.provider && <i className="badge ok">Сейчас</i>}</span>
+        <span className="du-docsource-text">Модель: {option.model || '—'}</span>
+        <span className="du-docsource-staff">{option.available ? 'Настроен на сервере' : 'Не настроен на сервере: нет ключа API'}</span>
+      </label>)}
+    </div>
+    {fail(error)}
+  </section>
+}
+
 function takeFile(event: ChangeEvent<HTMLInputElement>) {
   const file = event.target.files?.[0]
   event.target.value = ''
@@ -372,6 +403,7 @@ export function DataUpdatesPage({ user, onLogout }: { user: User; onLogout: () =
 
       <DocumentsSourceCard />
       <AgentModelsCard />
+      <PriceAICard />
     </section>
   </main>
 }
