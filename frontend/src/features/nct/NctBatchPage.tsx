@@ -431,6 +431,7 @@ function NctResponse({ row, busy, running, act }: { row: NctRow; busy: boolean; 
 
 // id выпадающего списка стран (datalist рисует CountryHead).
 const COUNTRY_LIST = 'nct-countries'
+const PINNED_COUNTRY = 'CN'
 
 // Заголовок «Страна ⌄»: вписать страну и поставить её во все строки вкладки (или в выбранные флажками). Сервер
 // проверяет её по справочнику НКТ и пишет его написанием («китай», «CN» → как в справочнике).
@@ -447,7 +448,8 @@ function CountryHead({ countries, disabled, picked, onSet }: { countries: NctUni
     <button ref={popover.anchor} type="button" className="nct-head-menu" disabled={disabled} aria-haspopup="dialog" aria-expanded={popover.open}
       title={picked > 0 ? 'Поставить страну в выбранные строки' : 'Поставить страну во все строки вкладки'} onClick={popover.toggle}>Страна</button>
     {/* Один список на страницу: им пользуются и заголовок, и ячейки строк. */}
-    <datalist id={COUNTRY_LIST}>{countries.map((item) => <option key={item.code} value={item.name}>{item.code}</option>)}</datalist>
+    {/* Китай — всегда первым (почти все инвойсы оттуда), остальные — по алфавиту и поиском по вводу. */}
+    <datalist id={COUNTRY_LIST}>{[...countries.filter((item) => item.code === PINNED_COUNTRY), ...countries.filter((item) => item.code !== PINNED_COUNTRY)].map((item) => <option key={item.code} value={item.name}>{item.code}</option>)}</datalist>
     <Popover anchor={popover.anchor} open={popover.open} onClose={popover.close} role="dialog" label="Страна для строк" width={280}>
       <form className="nct-head-form" onSubmit={submit}>
         <p className="menu-label">{picked > 0 ? `Поставить в выбранные строки (${picked})` : 'Поставить во все строки вкладки'}</p>
