@@ -151,3 +151,11 @@ export function calculatedRows(result: GoodsCalculationResult) {
   const invoiceFallback = result.items.filter((item) => !item.excluded && item.status !== 'calculated' && !item.errors?.length && (item.warnings ?? []).length > 0 && item.warnings.every(isSirFallback)).length
   return result.totals.calculatedCount + invoiceFallback
 }
+
+// Касса по ИТП: ИТП (USD за 1 кг) × нетто включённых строк, до цента; «1,1» и «1.1» — одно и то же.
+// null — ИТП не задан или нетто нет: кассу не трогаем.
+export function itpCash(itp: string | undefined, items: { netKg?: string; excluded?: boolean }[]) {
+  const perKg = parseCalculatorNumber(itp?.trim() || null)
+  const netKg = items.reduce((sum, item) => item.excluded ? sum : sum + (parseCalculatorNumber(item.netKg) ?? 0), 0)
+  return perKg !== null && perKg > 0 && netKg > 0 ? moneyText(perKg * netKg) : null
+}

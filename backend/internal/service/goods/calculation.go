@@ -398,6 +398,7 @@ func (s *GoodsService) Calculate(ctx context.Context, input GoodsCalculationInpu
 		FeeMultiplier:      strings.TrimSpace(input.FeeMultiplier),
 		CashUsd:            service.DecimalPtrString(cash),
 		CustomsValueMode:   sir.mode(),
+		ItpUsdPerKg:        service.DecimalPtrString(sir.itpPerKg),
 		SirWeight:          sir.weight,
 		SirDiscountPercent: sir.discount.String(),
 		SirCountry:         sir.country,

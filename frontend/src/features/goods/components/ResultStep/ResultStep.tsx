@@ -1,5 +1,5 @@
 import { MouseEvent, ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { GoodsCalculationResult, GoodsItemInput, ItpSaved, SirParams } from '@/shared/types/goods'
+import { GoodsCalculationResult, GoodsItemInput, SirParams } from '@/shared/types/goods'
 import { Button } from '@/shared/components/Button/Button'
 import { DownloadIcon, SaveIcon } from '@/shared/components/icons'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
@@ -10,7 +10,6 @@ import { storageFailed } from '../../lib/storageNotice'
 import { CalculatorActivity } from '../../types'
 import { CalculationErrors } from './CalculationErrors'
 import { AntiDumpingInfo, antiDumpingTone } from './AntiDumpingChooser'
-import { ItpCalculator } from './ItpCalculator'
 import { ResultMenu } from './ResultMenu'
 import { ResultSummary } from './ResultSummary'
 import { ResultRow, ResultTable, StateIcon } from './ResultTable'
@@ -21,7 +20,7 @@ import { usePriceInput } from './usePriceInput'
 import { useTableFit } from './useTableFit'
 import { plural } from '@/shared/lib/plural'
 import { commonProblems, problemGroups, rowProblems } from '../../lib/errorGroups'
-import { calculatedRows, customsPaymentsUsd, itemNames, parseCalculatorNumber, rowState } from '../../lib/resultValues'
+import { calculatedRows, customsPaymentsUsd, itemNames, itpCash, parseCalculatorNumber, rowState } from '../../lib/resultValues'
 import { NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
@@ -64,9 +63,6 @@ type Props = {
   onSirChange: (patch: SirParams) => void
   // Пробный расчёт с другими параметрами СУР — для окна сравнения; смета не меняется.
   previewSir: (patch: SirParams) => Promise<GoodsCalculationResult>
-  // «Сверка по ИТП», сохраняемая в смете.
-  itp?: ItpSaved
-  onItpChange: (value: ItpSaved | undefined) => void
   onRestoreInitial: () => void
   // Откат последнего подбора под бюджет или сброса цен.
   onUndoPrices: () => void
@@ -106,8 +102,6 @@ export function ResultStep({
   sir,
   onSirChange,
   previewSir,
-  itp,
-  onItpChange,
   onRestoreInitial,
   onUndoPrices,
   canUndoPrices,
@@ -128,7 +122,6 @@ export function ResultStep({
   useEffect(() => { if (panelOpen && selected !== null) closeAgentRef.current?.() }, [panelOpen, selected])
   const [flashRow, setFlashRow] = useState<number | null>(null)
   const [compareOpen, setCompareOpen] = useState(false)
-  const [itpOpen, setItpOpen] = useState(false)
   // Подбор, который запустится, когда пересчёт после «Вернуть цены из файла» закончится.
   const [pendingRun, setPendingRun] = useState<RunMode | null>(null)
   const tableRef = useRef<HTMLTableElement>(null)
@@ -166,6 +159,12 @@ export function ResultStep({
   const delivery = positive(result.totals.totalDeliveryUsd) || result.items.some((item) => positive(item.deliveryUsd))
   // По СУР цены инвойса на ТС не влияют: подбирать их под бюджет бессмысленно.
   const sirMode = sir.customsValueMode === 'sir'
+  // По ИТП ТС — по инвойсу, а касса подбора цен = ИТП × нетто сметы: растаможка к оплате выходит под ИТП.
+  const itpMode = sir.customsValueMode === 'itp'
+  const itpBudget = itpMode ? itpCash(sir.itpUsdPerKg, result.items) : null
+  // ИТП или нетто изменились — касса пересчитывается сама; поле кассы по ИТП не правится.
+  const setBudget = budget.setBudget
+  useEffect(() => { if (itpBudget !== null) setBudget(itpBudget) }, [itpBudget, setBudget])
   const includedRows = result.items.filter((item) => !item.excluded)
   const sirRows = includedRows.filter((item) => item.customsBasis === 'sir').length
   const calculating = activity === 'calculate'
@@ -381,19 +380,18 @@ export function ResultStep({
             icon={<DownloadIcon />}>
             Экспорт в Excel
           </Button>
-          <ResultMenu loading={loading} itpSet={Boolean(itp?.value)} allColumns={allColumns} onCompare={() => setCompareOpen(true)} onItp={() => setItpOpen(true)} onAllColumns={onAllColumns} />
+          <ResultMenu loading={loading} allColumns={allColumns} onCompare={() => setCompareOpen(true)} onAllColumns={onAllColumns} />
         </div>
       </>} footer={<SirControls sir={sir} sirRows={sirRows} totalRows={includedRows.length} disabled={loading} onChange={onSirChange}>
         {/* Бюджет и подбор цен — в нижней строке справа; по СУР цены не подбираются. */}
         {!sirMode && <>
-          <BudgetMeter budget={budget} totalUsd={notCalculated ? null : customsPaymentsUsd(result)} />
+          <BudgetMeter budget={budget} totalUsd={notCalculated ? null : customsPaymentsUsd(result)} itp={itpMode} />
           <BudgetRunButton budget={budget} disabled={loading || pendingRun !== null} primary={noPrices && !hasCodeProblems} blockedReason={codeFirst ?? nothingToPrice} onRun={startRun} onUndo={onUndoPrices} canUndo={canUndoPrices} onRestore={restoreInitial} canRestore={replaceable > 0} />
         </>}
       </SirControls>} />
 
       {/* Пока есть ошибки строк, причина неудачного подбора — та же, что в баннере. */}
       {!sirMode && !blocking && <BudgetStatus budget={budget} onFourDecimals={() => { budget.setPriceDecimals(4); void startRun(budget.lastMode, 4) }} />}
-      {itpOpen && <ItpCalculator result={result} saved={itp} onSave={onItpChange} onClose={() => setItpOpen(false)} />}
 
       <div className={selectedRow && panelOpen ? 'rs-layout with-panel' : 'rs-layout'}>
         <section className="rs-card card" aria-label="Строки расчёта">

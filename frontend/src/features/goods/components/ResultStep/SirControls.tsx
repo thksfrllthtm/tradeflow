@@ -54,15 +54,21 @@ type Props = {
   children?: ReactNode
 }
 
-// Полоса под итогом: «Таможенная стоимость [По инвойсу | По СУР]». По СУР — справа вес, снижение, страна
-// и сколько строк по СУР: ТС = вес нетто или брутто × индикатор КГД × (1 − снижение %); строки без индикатора — по инвойсу.
+// Полоса под итогом: «Таможенная стоимость [По инвойсу | По ИТП | По СУР]». По ИТП — справа ИТП, USD/кг: ТС по инвойсу,
+// касса подбора цен = ИТП × нетто (растаможка к оплате под ИТП). По СУР — справа вес, снижение, страна и сколько строк
+// по СУР: ТС = вес нетто или брутто × индикатор КГД × (1 − снижение %); строки без индикатора — по инвойсу.
 export function SirControls({ sir, sirRows, totalRows, disabled, onChange, children }: Props) {
-  const mode = sir.customsValueMode === 'sir' ? 'sir' : 'invoice'
+  const mode = sir.customsValueMode === 'sir' || sir.customsValueMode === 'itp' ? sir.customsValueMode : 'invoice'
   const country = sir.sirCountry || 'CN'
   const [countryText, setCountryText] = useState(country)
   useEffect(() => setCountryText(country), [country])
   const countryOk = /^([A-Za-z]{2}|00)$/.test(countryText.trim())
   const invoiceRows = totalRows - sirRows
+  const itp = sir.itpUsdPerKg ?? ''
+  const [itpText, setItpText] = useState(itp.replace('.', ','))
+  useEffect(() => setItpText(itp.replace('.', ',')), [itp])
+  const itpValue = itpText.trim().replace(',', '.')
+  const itpOk = itpValue === '' || (/^\d+(\.\d+)?$/.test(itpValue) && Number(itpValue) > 0)
 
   function applyCountry() {
     const value = countryText.trim().toUpperCase()
@@ -70,13 +76,29 @@ export function SirControls({ sir, sirRows, totalRows, disabled, onChange, child
     if (value !== country) onChange({ sirCountry: value })
   }
 
+  function applyItp() {
+    if (!itpOk) { setItpText(itp.replace('.', ',')); return }
+    if (Number(itpValue || 0) !== Number(itp || 0)) onChange({ itpUsdPerKg: itpValue })
+  }
+
   return <div className={mode === 'sir' ? 'sir-bar on' : 'sir-bar'} role="group" aria-label="Таможенная стоимость">
     {/* В одну строку с итогами — коротко «ТС» (ResultSummary.css). */}
     <span className="sir-label" title="Таможенная стоимость"><span className="sir-label-full">Таможенная стоимость</span><span className="sir-label-short" aria-hidden="true">ТС</span></span>
     <Segmented role="radiogroup" label="Как считать таможенную стоимость" value={mode} onChange={(value) => onChange({ customsValueMode: value })} options={[
       { value: 'invoice', label: 'По инвойсу', disabled, title: 'Таможенная стоимость = стоимость по инвойсу + доставка' },
+      { value: 'itp', label: 'По ИТП', disabled, title: 'Растаможка к оплате ≈ ИТП (USD за 1 кг) × нетто: касса подбора цен = ИТП × нетто, цены строк подбираются под неё. Таможенная стоимость — по инвойсу' },
       { value: 'sir', label: 'По СУР', disabled, title: 'Таможенная стоимость = вес × стоимостной индикатор риска КГД (USD за 1 кг) × (1 − снижение) + доставка' },
     ]} />
+    {mode === 'itp' && <>
+      <span className="sir-sep" aria-hidden="true" />
+      <label className="sir-field" title="ИТП, USD за 1 кг нетто — один на всю смету: касса = ИТП × нетто. Enter — применить">
+        ИТП
+        <input className={itpOk ? 'sir-itp' : 'sir-itp invalid'} inputMode="decimal" value={itpText} placeholder="1,1" autoFocus={!itp} onChange={(event) => setItpText(event.target.value)} onBlur={applyItp}
+          onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); applyItp() } else if (event.key === 'Escape') setItpText(itp.replace('.', ',')) }}
+          disabled={disabled} aria-label="ИТП, USD за 1 кг нетто" aria-invalid={!itpOk} />
+        USD/кг
+      </label>
+    </>}
     {mode === 'sir' && <>
       <span className="sir-sep" aria-hidden="true" />
       <SirOptions weight={sir.sirWeight === 'gross' ? 'gross' : 'net'} discount={sir.sirDiscountPercent ?? ''} disabled={disabled} onChange={onChange} />

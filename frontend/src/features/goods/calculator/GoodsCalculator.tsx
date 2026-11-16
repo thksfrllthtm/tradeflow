@@ -175,7 +175,7 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
 
   const { addManualPhoto, addEmptyRow, removeRow } = rowActions({ setItems, setResult, setSelectedForDirectory, setError }, items.length, params.packageWeightKg)
   const { withResultPrices, changeResultPrice, recalculateResultPrice, restoreInitialResult, undoLastPriceChange, applyDistributedPrices, setResultIncluded, chooseAntiDumping } = resultPriceActions({ items, result, previousBulkResult, setItems, setResult, setPreviousBulkResult, calculate })
-  // Подбор под бюджет и сверка по ИТП хранятся в смете (параметр resultTools) и сохраняются автосохранением.
+  // Подбор под бюджет хранится в смете (параметр resultTools) и сохраняется автосохранением.
   const setResultTool = <K extends keyof GoodsResultTools>(key: K, value: GoodsResultTools[K]) =>
     setParams((current) => ({ ...current, resultTools: { ...current.resultTools, [key]: value } }))
   const budget = useBudgetDistribution({ estimateId, unit: 'шт', result, items, preview: previewCalculation, apply: applyDistributedPrices, saved: params.resultTools?.budget, onSave: (value) => setResultTool('budget', value) })
@@ -334,7 +334,7 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
     setStep(2)
   }
 
-  // ТС по инвойсу или по СУР, вес, снижение и страна СУР: хранятся в параметрах сметы, расчёт
+  // ТС по инвойсу, по ИТП (касса = ИТП × нетто) или по СУР, ИТП, вес, снижение и страна СУР: хранятся в параметрах сметы, расчёт
   // повторяется с ценами текущего результата. По СУР цены инвойса на ТС не влияют — подбор под бюджет сбрасывается.
   function changeSir(patch: SirParams) {
     const nextParams = { ...params, ...patch }
@@ -462,7 +462,7 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
       />}
 
       {step === 3 && result && <ResultStep allColumns={allColumns} onAllColumns={setAllColumns} agentOpen={Boolean(agentRowId)} onCloseAgent={() => setAgentRowId(null)} result={result} items={items} loading={loading} activity={activity} storageNotice={storageNotice} header={<>{headerSlot}{calculatorStepper}</>} unsaved={autosave.unsaved} saveDraft={saveDraft} exportExcel={exportExcel} onBackToReview={returnToReview} onPriceChange={changeResultPrice} onPriceBlur={recalculateResultPrice} onAntiDumpingChoice={chooseAntiDumping}
-        onChangeCode={(index) => { const id = items[index]?.id; if (id) openDirectoryPicker([id]) }} onAgent={(index) => { const id = items[index]?.id; if (id) setAgentRowId(id) }} onToggleIncluded={setResultIncluded} sir={params} onSirChange={changeSir} previewSir={previewSir} itp={params.resultTools?.itp} onItpChange={(value) => setResultTool('itp', value)} onRestoreInitial={() => { budget.reset(); restoreInitialResult() }} onUndoPrices={() => { budget.reset(); undoLastPriceChange() }} canUndoPrices={Boolean(previousBulkResult)} budget={budget} />}
+        onChangeCode={(index) => { const id = items[index]?.id; if (id) openDirectoryPicker([id]) }} onAgent={(index) => { const id = items[index]?.id; if (id) setAgentRowId(id) }} onToggleIncluded={setResultIncluded} sir={params} onSirChange={changeSir} previewSir={previewSir} onRestoreInitial={() => { budget.reset(); restoreInitialResult() }} onUndoPrices={() => { budget.reset(); undoLastPriceChange() }} canUndoPrices={Boolean(previousBulkResult)} budget={budget} />}
 
       {directoryOpen && <DirectoryPickerModal
         items={items}

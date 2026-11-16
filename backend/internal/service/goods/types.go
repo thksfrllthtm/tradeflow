@@ -18,8 +18,11 @@ type GoodsCalculationInput struct {
 	Mrp              string `json:"mrp"`
 	FeeMultiplier    string `json:"feeMultiplier"`
 	CashUsd          string `json:"cashUsd"`
-	// Таможенная стоимость: "" или "invoice" — по инвойсу, "sir" — по стоимостному индикатору риска.
+	// Таможенная стоимость: "" или "invoice" — по инвойсу, "itp" — тоже по инвойсу, но касса подбора цен
+	// = ИТП × нетто сметы, "sir" — по стоимостному индикатору риска.
 	CustomsValueMode string `json:"customsValueMode,omitempty"`
+	// ИТП, USD за 1 кг нетто — для режима «по ИТП»: растаможка к оплате ≈ ИТП × нетто; один на всю смету.
+	ItpUsdPerKg string `json:"itpUsdPerKg,omitempty"`
 	// Для режима «по СУР»: вес "net" или "gross", снижение индикатора в процентах и страна (по умолчанию CN).
 	SirWeight                string               `json:"sirWeight,omitempty"`
 	SirDiscountPercent       string               `json:"sirDiscountPercent,omitempty"`
@@ -154,6 +157,7 @@ type GoodsCalculationResult struct {
 	FeeMultiplier      string                        `json:"feeMultiplier"`
 	CashUsd            string                        `json:"cashUsd"`
 	CustomsValueMode   string                        `json:"customsValueMode"`
+	ItpUsdPerKg        string                        `json:"itpUsdPerKg,omitempty"`
 	SirWeight          string                        `json:"sirWeight,omitempty"`
 	SirDiscountPercent string                        `json:"sirDiscountPercent,omitempty"`
 	SirCountry         string                        `json:"sirCountry,omitempty"`

@@ -13,10 +13,11 @@ type CalculationItem = {
 }
 // Как посчитана ТС строки по стоимостному индикатору риска (СУР).
 export type SirResult = { profile: string; country: string; priceUsd: string; discountPercent: string; pricePerKgUsd: string; weight: SirWeight; weightKg: string; valueUsd: string }
-export type CustomsValueMode = 'invoice' | 'sir'
+export type CustomsValueMode = 'invoice' | 'itp' | 'sir'
 export type SirWeight = 'net' | 'gross'
 // Параметры СУР сметы: ТС по инвойсу или по СУР, вес, снижение индикатора, страна (по умолчанию CN).
-export type SirParams = { customsValueMode?: CustomsValueMode; sirWeight?: SirWeight; sirDiscountPercent?: string; sirCountry?: string }
+// ИТП (itpUsdPerKg, USD за 1 кг нетто) — для режима «по ИТП»: стоимость строки = нетто × ИТП; один на смету.
+export type SirParams = { customsValueMode?: CustomsValueMode; sirWeight?: SirWeight; sirDiscountPercent?: string; sirCountry?: string; itpUsdPerKg?: string }
 type CalculationTotals = { totalCostUsd: string; totalDeliveryUsd: string; deliveryKzt: string; deliveryInCustomsKzt: string; deliveryInExpensesKzt: string; customsValueKzt: string; dutyKzt: string; antiDumpingKzt: string; vatKzt: string; feeKzt: string; customsPaymentsKzt: string; expensesKzt: string; expensesUsd: string; cashBalanceUsd: string; calculatedCount: number; totalCount: number; needsReview: boolean; errorCount: number; warningCount: number; blockingErrors: string[] }
 export type GoodsCalculationResult = { assessmentDate: string; origin: string; usdKzt: string; eurKzt: string; wagons: string; wagonTariffUsd: string; deliveryMode: '' | 'none' | 'wagons' | 'total'; deliveryTotalUsd: string; packageWeightKg: string; customsFeeKzt: string; mrp: string; feeMultiplier: string; feeIncluded: boolean; cashUsd: string; deliveryIncludedDefault?: boolean; items: CalculationItem[]; totals: CalculationTotals; updatedAt: string; formulaVersion: string; roundingPolicy: string; calculatedAt?: string } & SirParams
 
@@ -45,8 +46,7 @@ export type GoodsCalculationInput = { assessmentDate: string; origin: string; us
 export type BudgetSummary = { status: 'ok' | 'closest'; budget: number; total: number; gap: number; fixedRows: number; evaluations: number }
 export type BudgetExplanation = { code: string; names: string; price: string; reason: string; rows: number[] }
 export type BudgetSaved = { amount: string; gapMin: string; gapMax: string; gapMode: 'under' | 'over'; priceDecimals?: 2 | 4; summary?: BudgetSummary; warning?: string; notice?: string; notes?: Record<string, string>; explanations?: BudgetExplanation[] }
-export type ItpSaved = { value: string; netKg: string; rate: string }
-export type GoodsResultTools = { budget?: BudgetSaved; itp?: ItpSaved }
+export type GoodsResultTools = { budget?: BudgetSaved }
 // Параметры расчёта без строк — то, что редактируется в панели «Параметры расчёта».
 export type GoodsParams = Omit<GoodsCalculationInput, 'items'>
 

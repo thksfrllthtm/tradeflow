@@ -56,3 +56,35 @@ func TestGoodsCalculationSIRModeEchoesSettings(t *testing.T) {
 		t.Fatalf("строка: основа %q, ТС %q, %v", item.CustomsBasis, item.CustomsValueKZT, item.Warnings)
 	}
 }
+
+// Смета по ИТП считается по инвойсу (касса подбора цен = ИТП × нетто — в браузере): режим и ИТП возвращаются,
+// ИТП не больше нуля — ошибка.
+func TestGoodsCalculationITPMode(t *testing.T) {
+	input := GoodsCalculationInput{
+		AssessmentDate: "2026-09-17", UsdKzt: "450", PackageWeightKg: "0", CustomsValueMode: "itp", ItpUsdPerKg: "1,1",
+		Items: []GoodsItemInput{{Name: "supplier", StandardName: "Резиновые перчатки", DirectorySnapshot: testGoodsSnapshot(), Pairs: "30", PricePerPair: "9.99", GrossKg: "110", GrossWeightUnit: "kg", NetKg: "100.5", NetWeightUnit: "kg"}},
+	}
+	result, err := NewGoodsService().Calculate(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.CustomsValueMode != "itp" || result.ItpUsdPerKg != "1.1" {
+		t.Fatalf("параметры: режим %q, ИТП %q", result.CustomsValueMode, result.ItpUsdPerKg)
+	}
+	if item := result.Items[0]; item.GoodsCost != "299.70" || item.CustomsValueKZT != "134865.00" {
+		t.Fatalf("строка: стоимость %q, ТС %q, %v", item.GoodsCost, item.CustomsValueKZT, item.Warnings)
+	}
+	for _, value := range []string{"0", "-1", "abc"} {
+		bad := input
+		bad.ItpUsdPerKg = value
+		if _, err := NewGoodsService().Calculate(context.Background(), bad); err == nil {
+			t.Errorf("ИТП %q: ожидалась ошибка", value)
+		}
+	}
+	// ИТП сохраняется и в режиме «по инвойсу», чтобы переключение не сбрасывало его.
+	invoice := input
+	invoice.CustomsValueMode = "invoice"
+	if result, err := NewGoodsService().Calculate(context.Background(), invoice); err != nil || result.ItpUsdPerKg != "1.1" || result.Items[0].GoodsCost != "299.70" {
+		t.Fatalf("по инвойсу: ИТП %q, стоимость %q, %v", result.ItpUsdPerKg, result.Items[0].GoodsCost, err)
+	}
+}
