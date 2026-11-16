@@ -200,7 +200,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
     <section className="directory-page nct-page">
       <BackLink href={paths.nct()}>Назад к партиям</BackLink>
       {/* Шапка партии — в белой карточке: заголовок, предупреждения и действия одним блоком. */}
-      <div className="card card-pad"><PageHead title={batch?.name ?? 'Партия'}
+      <div className="card card-pad"><PageHead title={batch ? batch.invoiceNumber || batch.name : 'Партия'}
         subtitle={batch ? <>{batch.company && <>Компания {batch.company} · </>}{rows.length} {rowsWord(rows.length)} инвойса · загружен <time dateTime={batch.createdAt}>{formatRuDate(batch.createdAt.slice(0, 10))}</time> · одна строка — одна заявка</> : 'Загружаем…'}
         actions={<>
           {/* Постоянные предупреждения — плашками слева от кнопок (без отдельного ряда), подробности — в подсказке. */}

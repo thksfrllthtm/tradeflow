@@ -42,9 +42,14 @@ func (s *Service) Export(ctx context.Context, batchID int64, format string) ([]b
 	book := excelize.NewFile()
 	defer book.Close()
 	var rows [][]string
-	sheet, name := "НКТ", batch.Name+"_НКТ.xlsx"
+	// Имя файла — по названию инвойса (у прежних партий его нет — по имени файла инвойса).
+	title := batch.Name
+	if batch.InvoiceNumber != "" {
+		title = batch.InvoiceNumber
+	}
+	sheet, name := "НКТ", title+"_НКТ.xlsx"
 	if format == "import" {
-		sheet, name = "Import", batch.Name+"_Import.xlsx"
+		sheet, name = "Import", title+"_Import.xlsx"
 		rows = append(rows, importHeader...)
 		for _, row := range batch.Rows {
 			values := importValues(row.Fields)

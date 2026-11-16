@@ -135,8 +135,8 @@ func (s *Server) listNCTBatches(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
-// createNCTBatch — multipart: file (инвойс .xlsx), company (компания с ключом НКТ) и mapping (JSON: sheet, headerRow,
-// name, hsCode, manufacturer).
+// createNCTBatch — multipart: file (инвойс .xlsx), invoiceNumber (название инвойса), company (компания с ключом НКТ) и
+// mapping (JSON: sheet, headerRow, name, hsCode, manufacturer).
 func (s *Server) createNCTBatch(c *gin.Context) {
 	data, filename, ok := nctFile(c)
 	if !ok {
@@ -147,7 +147,7 @@ func (s *Server) createNCTBatch(c *gin.Context) {
 		badRequest(c, "Выберите колонки наименования, HC code и производителя", "mapping")
 		return
 	}
-	id, err := s.nct.CreateBatch(c.Request.Context(), currentUser(c).ID, c.PostForm("company"), filename, data, mapping)
+	id, err := s.nct.CreateBatch(c.Request.Context(), currentUser(c).ID, c.PostForm("company"), c.PostForm("invoiceNumber"), filename, data, mapping)
 	if err != nil {
 		nctError(c, err)
 		return

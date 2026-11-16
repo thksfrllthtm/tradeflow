@@ -179,11 +179,12 @@ func (s *Service) measureUnit(ctx context.Context, value string) (string, error)
 	return item.NameRu, nil
 }
 
-// CreateBatch — партия из инвойса: одна строка инвойса = одна строка партии (заявка).
-func (s *Service) CreateBatch(ctx context.Context, userID int64, company, filename string, data []byte, mapping Mapping) (int64, error) {
-	company = strings.TrimSpace(company)
-	if len(s.clients) > 0 && s.clients[company] == nil {
-		return 0, &service.ValidationError{Field: "company", Message: "Выберите компанию, от которой подаются заявки"}
+// CreateBatch — партия из инвойса: одна строка инвойса = одна строка партии (заявка). Название инвойса и компания
+// (одна из тех, у кого есть ключ НКТ) — обязательно.
+func (s *Service) CreateBatch(ctx context.Context, userID int64, company, invoiceNumber, filename string, data []byte, mapping Mapping) (int64, error) {
+	invoiceNumber, company, err := s.checkBatchInput(invoiceNumber, company)
+	if err != nil {
+		return 0, err
 	}
 	source, err := ReadInvoice(data, mapping)
 	if err != nil {
@@ -211,7 +212,7 @@ func (s *Service) CreateBatch(ctx context.Context, userID int64, company, filena
 	if name == "" {
 		name = "Инвойс"
 	}
-	batch := repository.NCTBatch{Name: name, Company: company, CreatedBy: &userID}
+	batch := repository.NCTBatch{Name: name, Company: company, InvoiceNumber: invoiceNumber, CreatedBy: &userID}
 	if err := s.db.CreateNCTBatch(ctx, &batch, rows); err != nil {
 		return 0, err
 	}
@@ -251,12 +252,13 @@ type RowView struct {
 }
 
 type BatchView struct {
-	ID        int64                         `json:"id"`
-	Name      string                        `json:"name"`
-	Company   string                        `json:"company"`
-	CreatedAt time.Time                     `json:"createdAt"`
-	Rows      []RowView                     `json:"rows"`
-	History   []repository.NCTStatusHistory `json:"history"`
+	ID            int64                         `json:"id"`
+	Name          string                        `json:"name"`
+	Company       string                        `json:"company"`
+	InvoiceNumber string                        `json:"invoiceNumber"`
+	CreatedAt     time.Time                     `json:"createdAt"`
+	Rows          []RowView                     `json:"rows"`
+	History       []repository.NCTStatusHistory `json:"history"`
 }
 
 func (s *Service) Batch(ctx context.Context, id int64) (BatchView, error) {
@@ -293,7 +295,7 @@ func (s *Service) Batch(ctx context.Context, id int64) (BatchView, error) {
 	for i := range views {
 		views[i].OKTRUName = names[views[i].Fields.OKTRU]
 	}
-	return BatchView{ID: batch.ID, Name: batch.Name, Company: batch.Company, CreatedAt: batch.CreatedAt, Rows: views, History: history}, nil
+	return BatchView{ID: batch.ID, Name: batch.Name, Company: batch.Company, InvoiceNumber: batch.InvoiceNumber, CreatedAt: batch.CreatedAt, Rows: views, History: history}, nil
 }
 
 func rowView(row repository.NCTRow) RowView {
@@ -765,4 +767,22 @@ func (s *Service) clientFor(ctx context.Context, batchID int64) (*Client, error)
 		return nil, &service.ValidationError{Message: "У партии не указана компания — ключ НКТ не выбрать"}
 	}
 	return nil, &service.ValidationError{Message: fmt.Sprintf("Нет ключа НКТ компании «%s»: задайте NCT_API_KEY_%s на сервере", batch.Company, batch.Company)}
+}
+
+// checkBatchInput — название инвойса (обязательно, до 100 знаков; заголовок партии в списке) и компания (только с ключом НКТ: иначе заявки партии
+// не отправить); возвращает их без лишних пробелов.
+func (s *Service) checkBatchInput(invoiceNumber, company string) (string, string, error) {
+	invoiceNumber = strings.Join(strings.Fields(strings.ToValidUTF8(invoiceNumber, "")), " ")
+	company = strings.TrimSpace(company)
+	switch {
+	case invoiceNumber == "":
+		return "", "", &service.ValidationError{Field: "invoiceNumber", Message: "Укажите название инвойса"}
+	case len([]rune(invoiceNumber)) > 100:
+		return "", "", &service.ValidationError{Field: "invoiceNumber", Message: "Название инвойса — не длиннее 100 знаков"}
+	case len(s.clients) == 0:
+		return "", "", &service.ValidationError{Field: "company", Message: "Нет компаний с ключом НКТ: задайте на сервере NCT_API_KEY_<компания>"}
+	case s.clients[company] == nil:
+		return "", "", &service.ValidationError{Field: "company", Message: "Выберите компанию, от которой подаются заявки в НКТ"}
+	}
+	return invoiceNumber, company, nil
 }

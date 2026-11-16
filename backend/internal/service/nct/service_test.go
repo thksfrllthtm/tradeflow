@@ -3,6 +3,7 @@ package nct
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 )
 
 // fakeStore — строки партии в памяти. Claim и Release повторяют условия SQL репозитория.
@@ -306,6 +308,29 @@ func TestSendRowNeedsCompanyKey(t *testing.T) {
 	_ = svc.sendRow(context.Background(), 1)
 	if api.creates.Load() != 0 || !strings.Contains(st.rows[1].Error, "NCT_API_KEY_Альфа") || st.rows[1].Status != "draft" {
 		t.Fatalf("%+v", st.rows[1])
+	}
+}
+
+// Партия без номера инвойса или от компании без ключа НКТ не создаётся — ещё до разбора файла.
+func TestCreateBatchRequiresInvoiceNumberAndCompany(t *testing.T) {
+	svc := &Service{clients: oneCompany(NewClient("k", "https://x", 1))}
+	for _, tc := range []struct{ invoice, company, field string }{
+		{"  ", testCompany, "invoiceNumber"},
+		{strings.Repeat("1", 101), testCompany, "invoiceNumber"},
+		{"INV-1", "", "company"},
+		{"INV-1", "Альфа", "company"},
+	} {
+		_, err := svc.CreateBatch(context.Background(), 1, tc.company, tc.invoice, "a.xlsx", nil, Mapping{})
+		var validation *service.ValidationError
+		if !errors.As(err, &validation) || validation.Field != tc.field {
+			t.Fatalf("%q/%q: %v", tc.invoice, tc.company, err)
+		}
+	}
+	if _, err := (&Service{}).CreateBatch(context.Background(), 1, testCompany, "INV-1", "a.xlsx", nil, Mapping{}); err == nil || !strings.Contains(err.Error(), "NCT_API_KEY_") {
+		t.Fatalf("без ключей: %v", err)
+	}
+	if invoice, company, err := svc.checkBatchInput("  INV  12 ", " 357 "); err != nil || invoice != "INV 12" || company != testCompany {
+		t.Fatalf("%q %q %v", invoice, company, err)
 	}
 }
 

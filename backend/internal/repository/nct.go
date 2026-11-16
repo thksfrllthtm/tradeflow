@@ -15,11 +15,12 @@ import (
 )
 
 type NCTBatch struct {
-	ID        int64 `gorm:"primaryKey"`
-	Name      string
-	Company   string
-	CreatedBy *int64
-	CreatedAt time.Time `gorm:"default:now()"`
+	ID            int64 `gorm:"primaryKey"`
+	Name          string
+	Company       string
+	InvoiceNumber string
+	CreatedBy     *int64
+	CreatedAt     time.Time `gorm:"default:now()"`
 }
 
 func (NCTBatch) TableName() string { return "nct_batches" }
@@ -68,6 +69,7 @@ type NCTBatchSummary struct {
 	ID            int64     `json:"id"`
 	Name          string    `json:"name"`
 	Company       string    `json:"company"`
+	InvoiceNumber string    `json:"invoiceNumber"`
 	CreatedByName string    `json:"createdByName"`
 	CreatedAt     time.Time `json:"createdAt"`
 	Rows          int64     `json:"rows"`
@@ -101,7 +103,7 @@ func (r *Repository) NCTBatches(ctx context.Context) ([]NCTBatchSummary, error) 
 	err := r.db.WithContext(ctx).Table("nct_batches AS b").
 		Joins("LEFT JOIN users u ON u.id = b.created_by").
 		Joins("LEFT JOIN nct_rows s ON s.batch_id = b.id").
-		Select(`b.id, b.name, b.company, b.created_at, COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name,
+		Select(`b.id, b.name, b.company, b.invoice_number, b.created_at, COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name,
 			count(s.id) AS rows, count(s.request_id) AS sent,
 			count(s.id) FILTER (WHERE s.ntin <> '') AS completed,
 			count(s.id) FILTER (WHERE s.oktru_confirmed) AS confirmed,

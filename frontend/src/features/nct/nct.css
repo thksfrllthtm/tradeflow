@@ -159,6 +159,10 @@ select.nct-cell:not(:disabled) { background-color: inherit; cursor: pointer; }
 .nct-inline { display: inline-flex; align-items: center; gap: 8px; }
 .nct-inline :is(input, select) { margin: 0; }
 .nct-inline input { width: 64px; font-family: var(--tf-num); }
+/* Название инвойса и компания: кнопка открывает окно, чтобы их поправить; длинное название не шире строки. */
+.nct-details { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nct-details-form { display: grid; gap: 16px; }
+.nct-details-form .nct-missing { margin: 0; font-size: var(--fs-sm); }
 .nct-setup-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; padding-top: 12px; border-top: 1px solid var(--tf-border-inner); }
 .nct-missing { color: var(--tf-warn-text); font-weight: 500; }
 .nct-setup-foot > span { margin-right: auto; color: var(--tf-text-2); font-size: var(--fs-md); }
