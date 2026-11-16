@@ -344,6 +344,15 @@ func (s *Service) UpdateRow(ctx context.Context, id int64, fields Fields, confir
 		}
 		fields.MeasureUnit, fields.Quantity = item.NameRu, item.Code
 	}
+	// Страна — сразу по справочнику НКТ (название без учёта регистра или код: «китай», «CN» → «Китай»): опечатка
+	// видна при вводе, а не отказом при отправке.
+	if fields.Country != previous.Country && fields.Country != "" {
+		item, err := s.store.NCTDictionaryLookup(ctx, "country", fields.Country)
+		if err != nil {
+			return RowView{}, &service.ValidationError{Field: "country", Message: fmt.Sprintf("Страны «%s» нет в справочнике НКТ — впишите как в справочнике, например «Китай»", fields.Country)}
+		}
+		fields.Country = item.NameRu
+	}
 	if fields.OKTRU == "" {
 		confirmed = false
 	}

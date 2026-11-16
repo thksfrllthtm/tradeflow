@@ -1,4 +1,4 @@
-import { FocusEvent, KeyboardEvent, MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { FocusEvent, FormEvent, KeyboardEvent, MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
@@ -23,6 +23,7 @@ import { duplicateNames, editable, fieldLabels, matchesQuery, remarksByField, Ro
 import { NctBatch, NctFields, NctHistory, NctModuleStatus, NctRow, NctUnit, nctApi } from './nctApi'
 import { OktruPicker } from './OktruPicker'
 import { ActionMenu } from './ActionMenu'
+import { Popover, usePopover } from '@/shared/components/Popover/Popover'
 import '@/shared/styles/list-page.css'
 import './nct.css'
 
@@ -134,21 +135,22 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
     await downloadFile(nctApi.exportPath(batchId, format), format === 'import' ? 'Import.xlsx' : 'НКТ.xlsx')
   })
 
-  // Единица сразу во многих строках: в выбранных флажками, иначе — во всех строках вкладки; только в тех, что
-  // можно править и где единица другая. По одной строке (тот же PATCH, что и правка ячейки).
+  // Единица или страна сразу во многих строках: в выбранных флажками, иначе — во всех строках вкладки; только в тех,
+  // что можно править и где значение другое. По одной строке (тот же PATCH, что и правка ячейки).
   // ponytail: запрос на строку; общий запрос на сервере — если партии станут на сотни строк.
-  const setUnitForAll = async (unit: string) => {
-    const targets = (picked.length > 0 ? picked : visible).filter((row) => editable(row.status) && row.fields.measure_unit !== unit)
+  const setForAll = async (key: 'measure_unit' | 'country', value: string) => {
+    const what = key === 'country' ? 'страну' : 'единицу'
+    const targets = (picked.length > 0 ? picked : visible).filter((row) => editable(row.status) && row.fields[key].toLowerCase() !== value.toLowerCase())
     const where = `${targets.length} ${plural(targets.length, 'строке', 'строках', 'строках')}${picked.length > 0 ? ' из выбранных' : ''}`
-    if (targets.length > 0 && !(await ask({ title: `Поставить единицу «${unit}» в ${where}?`, action: 'Поставить' }))) return
+    if (targets.length > 0 && !(await ask({ title: `Поставить ${what} «${value}» в ${where}?`, action: 'Поставить' }))) return
     await run(async () => {
-      if (targets.length === 0) return `Везде уже «${unit}»`
+      if (targets.length === 0) return `Везде уже «${value}»`
       try {
-        for (const row of targets) await nctApi.updateRow(row.id, { ...row.fields, measure_unit: unit }, row.oktruConfirmed)
+        for (const row of targets) await nctApi.updateRow(row.id, { ...row.fields, [key]: value }, row.oktruConfirmed)
       } finally {
         await load()
       }
-      return `Единица «${unit}» — в ${where}`
+      return `${key === 'country' ? 'Страна' : 'Единица'} «${value}» — в ${where}`
     })
   }
 
@@ -257,12 +259,12 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
               <th className="nct-ntin-col"><CopyColumn label="NTIN" text={() => rows.map((row) => row.ntin).join('\n')}
                 html={() => excelTextColumnHtml(rows.map((row) => row.ntin))} />NTIN</th>
               <th className="nct-tnved-col">ТН ВЭД</th>
-              <th className="nct-country-col">Страна</th>
+              <th className="nct-country-col"><CountryHead disabled={busy} picked={picked.length} onSet={(country) => void setForAll('country', country)} /></th>
               <th className="nct-unit-col">
                 <ActionMenu className="nct-head-menu" label="Единица" disabled={busy || units.length === 0}
                   title={picked.length > 0 ? 'Сменить единицу в выбранных строках' : 'Сменить единицу во всех строках вкладки'}
                   caption={picked.length > 0 ? `Поставить в выбранные строки (${picked.length})` : 'Поставить во все строки вкладки'}
-                  items={units.map((name) => ({ key: name, label: name, detail: unitCodes.find((unit) => unit.name === name)?.code, onClick: () => void setUnitForAll(name) }))} />
+                  items={units.map((name) => ({ key: name, label: name, detail: unitCodes.find((unit) => unit.name === name)?.code, onClick: () => void setForAll('measure_unit', name) }))} />
               </th>
               <th className="nct-maker-col">Производитель</th>
               <th className="nct-alt-col">{fieldLabels.name_kk}</th>
@@ -422,4 +424,28 @@ function NctResponse({ row, busy, running, act }: { row: NctRow; busy: boolean; 
       </div>
     </td>
   </tr>
+}
+
+// Заголовок «Страна ⌄»: вписать страну и поставить её во все строки вкладки (или в выбранные флажками). Сервер
+// проверяет её по справочнику НКТ и пишет его написанием («китай», «CN» → как в справочнике).
+function CountryHead({ disabled, picked, onSet }: { disabled: boolean; picked: number; onSet: (country: string) => void }) {
+  const popover = usePopover()
+  const [value, setValue] = useState('')
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (!value.trim()) return
+    popover.close()
+    onSet(value.trim())
+  }
+  return <>
+    <button ref={popover.anchor} type="button" className="nct-head-menu" disabled={disabled} aria-haspopup="dialog" aria-expanded={popover.open}
+      title={picked > 0 ? 'Поставить страну в выбранные строки' : 'Поставить страну во все строки вкладки'} onClick={popover.toggle}>Страна</button>
+    <Popover anchor={popover.anchor} open={popover.open} onClose={popover.close} role="dialog" label="Страна для строк" width={280}>
+      <form className="nct-head-form" onSubmit={submit}>
+        <p className="menu-label">{picked > 0 ? `Поставить в выбранные строки (${picked})` : 'Поставить во все строки вкладки'}</p>
+        <input value={value} autoFocus placeholder="например, Китай" aria-label="Страна происхождения" onChange={(event) => setValue(event.target.value)} />
+        <button type="submit" disabled={!value.trim()}>Поставить</button>
+      </form>
+    </Popover>
+  </>
 }
