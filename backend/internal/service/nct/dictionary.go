@@ -7,6 +7,7 @@ package nct
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -112,20 +113,9 @@ func (s *Service) RefreshDictionaries(ctx context.Context) (map[string]int, erro
 		if code == "" {
 			return counts, fmt.Errorf("в ответе метода атрибутов нет справочника для «%s»", dictionary)
 		}
-		items := []repository.NCTDictionaryItem{}
-		for page := 1; ; page++ {
-			result, err := client.DictionaryItems(ctx, code, page, 500)
-			if err != nil {
-				return counts, err
-			}
-			for _, item := range result.Content {
-				if item.Code != "" {
-					items = append(items, repository.NCTDictionaryItem{Code: item.Code, NameRu: cleanName(item.Properties.NameRu), NameKk: cleanName(item.Properties.NameKk)})
-				}
-			}
-			if page >= result.TotalPages || len(result.Content) == 0 || page >= 100 {
-				break
-			}
+		items, err := dictionaryItems(ctx, client, code)
+		if err != nil {
+			return counts, err
 		}
 		if len(items) == 0 {
 			return counts, fmt.Errorf("справочник %s пуст", code)
@@ -136,4 +126,44 @@ func (s *Service) RefreshDictionaries(ctx context.Context) (map[string]int, erro
 		counts[dictionary] = len(items)
 	}
 	return counts, nil
+}
+
+// dictionaryPageSize — НКТ отдаёт не больше 100 элементов на страницу (size > 100 — 422).
+const dictionaryPageSize = 100
+
+// dictionaryItems — все элементы справочника постранично. С какого номера НКТ считает страницы, спецификация не
+// говорит: начинаем с 0, а если её НКТ не принимает (4xx) — с 1. Повторы отбрасываются по коду (страница 0 может
+// оказаться первой ещё раз). Конец — набраны все totalElements, пустая страница или две подряд без новых элементов.
+func dictionaryItems(ctx context.Context, client *Client, code string) ([]repository.NCTDictionaryItem, error) {
+	start := 0
+	result, err := client.DictionaryItems(ctx, code, start, dictionaryPageSize)
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr.Definite() {
+		start = 1
+		result, err = client.DictionaryItems(ctx, code, start, dictionaryPageSize)
+	}
+	items := []repository.NCTDictionaryItem{}
+	seen := map[string]bool{}
+	idle := 0 // страниц подряд без новых элементов
+	// ponytail: не больше 200 страниц (20 000 элементов) — у стран и единиц их сотни.
+	for page := start; err == nil; page++ {
+		added := 0
+		for _, item := range result.Content {
+			if item.Code != "" && !seen[item.Code] {
+				seen[item.Code] = true
+				items = append(items, repository.NCTDictionaryItem{Code: item.Code, NameRu: cleanName(item.Properties.NameRu), NameKk: cleanName(item.Properties.NameKk)})
+				added++
+			}
+		}
+		if added == 0 {
+			idle++
+		} else {
+			idle = 0
+		}
+		if len(result.Content) == 0 || idle >= 2 || result.TotalElements > 0 && len(items) >= result.TotalElements || page >= start+200 {
+			return items, nil
+		}
+		result, err = client.DictionaryItems(ctx, code, page+1, dictionaryPageSize)
+	}
+	return items, err
 }

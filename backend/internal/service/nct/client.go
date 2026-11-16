@@ -148,8 +148,8 @@ type DictionaryItem struct {
 }
 
 type DictionaryPage struct {
-	Content    []DictionaryItem `json:"content"`
-	TotalPages int              `json:"totalPages"`
+	Content       []DictionaryItem `json:"content"`
+	TotalElements int              `json:"totalElements"`
 }
 
 const requestsPath = "/portal/api/v1/products/requests"
