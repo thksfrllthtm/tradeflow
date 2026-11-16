@@ -91,10 +91,16 @@ export function documentsText(result: AgentResult): string {
 
 // Проверка «/троис»: бренды с фото и найденные знаки.
 export function brandText(check: BrandCheck): string {
+  const possible = check.possible ?? []
   return join([
     check.brands.length > 0 && `На фото: ${check.brands.join(', ')}`,
-    check.hits.length > 0 ? trademarksText(check.hits) : 'В реестре ТРОИС по написанию не найдено.',
+    check.hits.length > 0 ? trademarksText(check.hits) : possible.length > 0 ? 'В реестре ТРОИС точного совпадения нет.' : 'В реестре ТРОИС по написанию не найдено.',
     check.hits.length > 0 && 'Решение за декларантом: совпадение — повод проверить, нужен ли товарный знак и согласие правообладателя.',
+    possible.length > 0 && join(['Похожие написания — тот ли это бренд, решите сами:', ...possible.map((hit) => {
+      const note = goodsNote(hit)
+      const details = join([`№ ${hit.regNo}`, hit.holder && shortHolder(hit.holder), hit.protectedUntil && `защита до ${formatRuDate(hit.protectedUntil)}`], ', ')
+      return `• ${trademarkName(hit)} — похоже на «${hit.found}»${note ? ` (${note.toLowerCase()})` : ''}; ${details}`
+    })], '\n'),
   ], '\n\n')
 }
 
@@ -133,5 +139,6 @@ export function documentsShortText(result: AgentResult): string {
 }
 
 export function brandShortText(check: BrandCheck): string {
-  return check.hits.length > 0 ? `ТРОИС: ${check.hits.map(trademarkName).join(', ')} — есть в реестре` : 'ТРОИС: в реестре не найдено'
+  if (check.hits.length > 0) return `ТРОИС: ${check.hits.map(trademarkName).join(', ')} — есть в реестре`
+  return check.possible?.length ? `ТРОИС: точного совпадения нет; похожие написания: ${check.possible.map(trademarkName).join(', ')}` : 'ТРОИС: в реестре не найдено'
 }

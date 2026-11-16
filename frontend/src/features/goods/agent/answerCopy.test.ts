@@ -44,6 +44,13 @@ describe('копирование ответа ИИ', () => {
     expect(brandText({ brands: [], pictures: [], hits: [], compared: 0 })).toBe('В реестре ТРОИС по написанию не найдено.')
   })
 
+  it('ТРОИС: похожие написания — отдельно, решает сотрудник', () => {
+    const xpert = { ...siemens, regNo: '02457/ТЗ', name: 'X-PERT', fromLogo: true, kind: 'lookalike' as const, found: 'PERT', holder: 'ТОО «TRADE CK»', protectedUntil: undefined, otherGoods: false }
+    const check = { brands: ['XTech PERT'], pictures: [], hits: [], compared: 0, possible: [xpert] }
+    expect(brandText(check)).toBe('На фото: XTech PERT\n\nВ реестре ТРОИС точного совпадения нет.\n\nПохожие написания — тот ли это бренд, решите сами:\n• «X-PERT» (логотип) — похоже на «PERT»; № 02457/ТЗ, ТОО «TRADE CK»')
+    expect(brandShortText(check)).toBe('ТРОИС: точного совпадения нет; похожие написания: «X-PERT» (логотип)')
+  })
+
   it("коротко: только код, наименование, ставки и есть ли знак; без обоснования и заметок", () => {
     expect(resultShortText(answer)).toBe('Код ТН ВЭД: 8538 90 920 0\nНаименование: Модуль электронный дискретного вывода\nПошлина 0%, НДС 16%\nТРОИС: «SIEMENS» — есть в реестре')
     expect(documentsShortText({ ...answer, documentsCode: "8538909200", documents: [

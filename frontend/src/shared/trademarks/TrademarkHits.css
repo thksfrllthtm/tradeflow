@@ -7,3 +7,4 @@
 .tm-hit b { color: var(--tf-text); font-weight: 600; }
 .tm-hit.lookalike b { color: var(--tf-error); }
 .tm-hit small { color: var(--tf-text-2); overflow-wrap: anywhere; }
+.tm-hits.possible { background: var(--tf-info-bg); border: 1px solid var(--tf-info-border); color: var(--tf-text); }

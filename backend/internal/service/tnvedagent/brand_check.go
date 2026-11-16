@@ -26,6 +26,8 @@ type BrandCheck struct {
 	Brands   []string         `json:"brands"`
 	Pictures []string         `json:"pictures"`
 	Hits     []trademarks.Hit `json:"hits"`
+	// Possible — знаки реестра с похожим написанием, которые не подтвердились: тот ли это бренд, решает сотрудник.
+	Possible []trademarks.Hit `json:"possible,omitempty"`
 	// Compared — со сколькими логотипами реестра ИИ сверил фото (похожий рисунок или та же группа товаров).
 	Compared int `json:"compared"`
 	// PhotoNote — что не получилось с фото ("" — всё в порядке или фото нет).
@@ -155,8 +157,8 @@ func (s *TNVEDAgentService) launchBrandCheck(session repository.TNVEDAgentSessio
 // логотипами реестра с похожим рисунком или той же группы товаров. Надпись, которой нет в реестре, модель
 // рассуждений сверяет с известными брендами (Abibas → ADIDAS). step — шаг для чата, spent — расход (vision —
 // модели для фото).
-func (s *TNVEDAgentService) checkBrand(ctx context.Context, text string, photos []string, step func(agentToolEvent), spent func(agentUsage, bool)) (BrandCheck, error) {
-	result := BrandCheck{Brands: []string{}, Pictures: []string{}, Hits: []trademarks.Hit{}}
+func (s *TNVEDAgentService) checkBrand(ctx context.Context, text string, photos []string, step func(agentToolEvent), spent func(agentUsage, bool)) (result BrandCheck, err error) {
+	result = BrandCheck{Brands: []string{}, Pictures: []string{}, Hits: []trademarks.Hit{}}
 	reading := brandReading{}
 	vision := len(photos) > 0 && s.visionModel.Configured() && s.visionModel.Vision()
 	if len(photos) > 0 && !vision {
@@ -195,6 +197,23 @@ func (s *TNVEDAgentService) checkBrand(ctx context.Context, text string, photos 
 		}
 	}
 	code := nonDigits.ReplaceAllString(text, "")
+	brands := []string{text}
+	for _, brand := range reading.brands {
+		brands = append(brands, brand.written, brand.similar)
+	}
+	// В конце — похожие написания, которых нет среди найденных: решает сотрудник («XTech PERT» и «X-PERT»).
+	defer func() {
+		if err != nil {
+			return
+		}
+		found := map[string]bool{}
+		for _, hit := range result.Hits {
+			found[hit.RegNo] = true
+		}
+		if possible, failed := s.trademarks.Similar(ctx, brands, names, code, found, maxPossible); failed == nil {
+			result.Possible = possible
+		}
+	}()
 	if hits := trademarkHits(ctx, s.trademarks.Match, names, reading.brands, code); hits != nil {
 		result.Hits = hits
 	}
@@ -235,7 +254,7 @@ func (s *TNVEDAgentService) checkBrand(ctx context.Context, text string, photos 
 	for _, hit := range result.Hits {
 		found[hit.RegNo] = true
 	}
-	candidates, err := s.trademarks.PictureCandidates(ctx, reading.pictures, names, code, found, pictureCandidates)
+	candidates, err := s.trademarks.PictureCandidates(ctx, reading.pictures, names, brands, code, found, pictureCandidates)
 	if err != nil || len(candidates) == 0 {
 		return result, nil
 	}
@@ -257,6 +276,9 @@ func (s *TNVEDAgentService) checkBrand(ctx context.Context, text string, photos 
 	result.Hits = append(result.Hits, matched...)
 	return result, nil
 }
+
+// maxPossible — похожих написаний в ответе «/троис».
+const maxPossible = 10
 
 // maxPhotoBrands — предел брендов с фото: защита от бесконечного ответа модели, а не отбор.
 const maxPhotoBrands = 50

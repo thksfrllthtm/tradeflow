@@ -241,12 +241,12 @@ func (s *Service) SaveLogoReadings(ctx context.Context, readings map[string]repo
 }
 
 // PictureCandidates — логотипы реестра для сверки с фото товара, см. Index.PictureCandidates.
-func (s *Service) PictureCandidates(ctx context.Context, pictures, texts []string, code string, exclude map[string]bool, limit int) ([]Hit, error) {
+func (s *Service) PictureCandidates(ctx context.Context, pictures, texts, brands []string, code string, exclude map[string]bool, limit int) ([]Hit, error) {
 	index, err := s.loadIndex(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return index.PictureCandidates(pictures, texts, code, exclude, limit), nil
+	return index.PictureCandidates(pictures, texts, brands, code, exclude, limit), nil
 }
 
 // AILogos — логотипы записей по номеру копиями для ИИ (см. AILogo).
@@ -297,4 +297,13 @@ func nonNil(values []string) []string {
 		return []string{}
 	}
 	return values
+}
+
+// Similar — знаки реестра, похожие по написанию на бренды, для решения сотрудника, см. Index.Similar.
+func (s *Service) Similar(ctx context.Context, brands, texts []string, code string, exclude map[string]bool, limit int) ([]Hit, error) {
+	index, err := s.loadIndex(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return index.Similar(brands, texts, code, exclude, limit), nil
 }

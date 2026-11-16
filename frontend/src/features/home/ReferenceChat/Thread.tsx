@@ -26,7 +26,10 @@ function BrandAnswer({ result, withPhotos }: { result: BrandCheck; withPhotos: b
       {result.hits.length > 0 ? <>
         <TrademarkHits hits={result.hits} />
         <p className="rc-note">Решение за декларантом: совпадение — повод проверить, нужен ли товарный знак и согласие правообладателя.</p>
-      </> : <p className="rc-answer-text">В реестре ТРОИС по написанию не найдено: ни этого знака, ни отличающихся на одну букву. Это не значит, что знака нет у правообладателя.</p>}
+      </> : (result.possible?.length ?? 0) > 0
+        ? <p className="rc-answer-text">В реестре ТРОИС точного совпадения нет, но есть похожие написания — посмотрите ниже.</p>
+        : <p className="rc-answer-text">В реестре ТРОИС по написанию не найдено: ни этого знака, ни отличающихся на одну букву. Это не значит, что знака нет у правообладателя.</p>}
+      {result.possible && <TrademarkHits hits={result.possible} possible />}
       <CopyAnswer short={brandShortText(result)} full={brandText(result)} />
     </div>
   </>

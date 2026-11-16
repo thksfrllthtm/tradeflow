@@ -82,10 +82,12 @@ type Index struct {
 	goods []map[string]bool
 	// pictures — основы слов описания рисунка логотипа.
 	pictures []map[string]bool
+	// spellings — ключи «на вид» наименования и надписи логотипа каждой записи.
+	spellings [][]string
 }
 
 func NewIndex(records []Record) *Index {
-	index := &Index{records: records, exact: map[string][]int{}, deletes: map[string][]int{}, goods: make([]map[string]bool, len(records)), pictures: make([]map[string]bool, len(records))}
+	index := &Index{records: records, exact: map[string][]int{}, deletes: map[string][]int{}, goods: make([]map[string]bool, len(records)), pictures: make([]map[string]bool, len(records)), spellings: make([][]string, len(records))}
 	for number, record := range records {
 		index.goods[number] = goodsStems(record.Goods)
 		index.pictures[number] = pictureStems(record.LogoPicture)
@@ -107,6 +109,9 @@ func NewIndex(records []Record) *Index {
 					position := len(index.variants)
 					index.variants = append(index.variants, variant{record: number, key: item.key, raw: raw, translit: item.translit, fromLogo: source.logo})
 					index.exact[item.key] = append(index.exact[item.key], position)
+					if !item.translit {
+						index.spellings[number] = append(index.spellings[number], item.key)
+					}
 					if !item.translit && len([]rune(item.key)) >= 4 {
 						for _, deleted := range deletions(item.key) {
 							index.deletes[deleted] = append(index.deletes[deleted], position)
@@ -296,12 +301,13 @@ func pictureStems(text string) map[string]bool {
 	return stems
 }
 
-// PictureCandidates — логотипы реестра для сверки с фото товара (до limit, лучшие первыми): с похожим
-// рисунком (общее слово в описании рисунка: «поезд») и той же группы товаров (по коду или описанию).
-// exclude — уже найденные по надписи.
-func (index *Index) PictureCandidates(pictures, texts []string, code string, exclude map[string]bool, limit int) []Hit {
+// PictureCandidates — логотипы реестра для сверки с фото товара (до limit, лучшие первыми): с надписью,
+// похожей на бренд с фото (brands: «XTech PERT» и знак «X-PERT»), с похожим рисунком (общее слово в описании
+// рисунка: «поезд») и той же группы товаров (по коду или описанию). exclude — уже найденные по надписи.
+func (index *Index) PictureCandidates(pictures, texts, brands []string, code string, exclude map[string]bool, limit int) []Hit {
 	code = digitsOnly(code)
 	wanted, itemStems := pictureStems(strings.Join(pictures, " ")), goodsStems(strings.Join(texts, " "))
+	brandKeys := spellingKeys(brands)
 	type scored struct {
 		hit   Hit
 		score int
@@ -312,6 +318,9 @@ func (index *Index) PictureCandidates(pictures, texts []string, code string, exc
 			continue
 		}
 		score := 0
+		if spellingMatch(brandKeys, index.spellings[number]) != "" {
+			score += 4
+		}
 		for stem := range wanted {
 			if index.pictures[number][stem] {
 				score += 2
@@ -337,6 +346,79 @@ func (index *Index) PictureCandidates(pictures, texts []string, code string, exc
 		hits = append(hits, item.hit)
 	}
 	return hits
+}
+
+// Similar — знаки реестра, похожие по написанию на бренды (надписи с фото, текст сотрудника), для решения
+// сотрудника: шире, чем Match, — не тревога, а «проверьте сами». Found — слово бренда. exclude — уже найденные.
+func (index *Index) Similar(brands, texts []string, code string, exclude map[string]bool, limit int) []Hit {
+	code = digitsOnly(code)
+	keys, itemStems := spellingKeys(brands), goodsStems(strings.Join(texts, " "))
+	hits := []Hit{}
+	for number, record := range index.records {
+		if exclude[record.RegNo] {
+			continue
+		}
+		if word := spellingMatch(keys, index.spellings[number]); word != "" {
+			hits = append(hits, index.hit(found{record: number, kind: KindLookalike, logo: record.Name == ""}, word, code, itemStems))
+		}
+	}
+	return SortHits(hits)[:min(len(hits), limit)]
+}
+
+type spellingKey struct{ key, text string }
+
+// spellingKeys — ключи «на вид» брендов целиком и по словам.
+func spellingKeys(brands []string) []spellingKey {
+	keys := []spellingKey{}
+	for _, brand := range brands {
+		keys = append(keys, spellingKey{visualKey(brand), strings.TrimSpace(brand)})
+		for _, word := range splitWords(brand) {
+			keys = append(keys, spellingKey{visualKey(word), word})
+		}
+	}
+	return keys
+}
+
+// spellingMatch — слово бренда, похожее на знак записи ("" — нет): одно написание входит в другое и занимает
+// в нём не меньше 60% букв («PERT» в «XPERT»; «TECH» в «TECHNOLOGIESOFFUTURE» — нет) или отличается одной
+// буквой («CLEAN» и «CLEAR»); короткое — от 4 букв. Шире Match: решает ИИ по картинкам или сотрудник.
+func spellingMatch(keys []spellingKey, recordKeys []string) string {
+	for _, brand := range keys {
+		for _, key := range recordKeys {
+			short, long := []rune(brand.key), []rune(key)
+			if len(short) > len(long) {
+				short, long = long, short
+			}
+			if len(short) < 4 {
+				continue
+			}
+			if (len(short)*5 >= len(long)*3 && strings.Contains(string(long), string(short))) || oneEdit(short, long) {
+				return brand.text
+			}
+		}
+	}
+	return ""
+}
+
+// oneEdit — короткое слово получается из длинного заменой или удалением одной буквы.
+func oneEdit(short, long []rune) bool {
+	switch len(long) - len(short) {
+	case 0:
+		diff := 0
+		for i := range short {
+			if short[i] != long[i] {
+				diff++
+			}
+		}
+		return diff == 1
+	case 1:
+		for i := range long {
+			if string(long[:i])+string(long[i+1:]) == string(short) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func letterCount(text string) int {

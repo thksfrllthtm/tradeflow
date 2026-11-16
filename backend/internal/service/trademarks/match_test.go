@@ -129,7 +129,7 @@ func TestPictureCandidates(t *testing.T) {
 		{RegNo: "4/ТЗ", HasLogo: false, LogoPicture: "поезд", Goods: "Вагоны / 12 / 860500"},
 		{RegNo: "5/ТЗ", HasLogo: true, LogoPicture: "поезд", Goods: "Кофе / 30 / 090121"},
 	})
-	hits := index.PictureCandidates([]string{"Поезд", "полосы"}, []string{"вагоны пассажирские"}, "", map[string]bool{"5/ТЗ": true}, 10)
+	hits := index.PictureCandidates([]string{"Поезд", "полосы"}, []string{"вагоны пассажирские"}, nil, "", map[string]bool{"5/ТЗ": true}, 10)
 	got := []string{}
 	for _, hit := range hits {
 		got = append(got, hit.RegNo)
@@ -139,6 +139,46 @@ func TestPictureCandidates(t *testing.T) {
 	}
 	// 1 — тот же рисунок; 2 — та же группа товаров по описанию; 3 — только «полосы» (общее слово) — нет.
 	if strings.Join(got, ",") != "1/ТЗ,2/ТЗ" {
+		t.Fatalf("%v", got)
+	}
+}
+
+// Надпись с фото «XTech PERT» (клещи), в реестре — логотип «X-PERT» (рисунок «стрелка», герметики): ни рисунок,
+// ни товары не совпали, но написание похоже — логотип идёт на сверку первым. Короткое общее слово — нет.
+func TestPictureCandidatesByBrandSpelling(t *testing.T) {
+	index := NewIndex([]Record{
+		{RegNo: "1/ТЗ", HasLogo: true, LogoPicture: "шестерня", Goods: "Инструменты ручные / 8 / 820320"},
+		{RegNo: "2/ТЗ", HasLogo: true, Name: "X-PERT", LogoName: "X-PERT", LogoPicture: "стрелка", Goods: "Герметик силиконовый / 17 / 321410"},
+		{RegNo: "3/ТЗ", HasLogo: true, LogoName: "TECHNOLOGIES OF FUTURE", Goods: "Кофе / 30 / 090121"},
+	})
+	hits := index.PictureCandidates([]string{"шестерня"}, []string{"клещи, инструменты"}, []string{"XTech PERT"}, "820320", nil, 10)
+	got := []string{}
+	for _, hit := range hits {
+		got = append(got, hit.RegNo)
+	}
+	if strings.Join(got, ",") != "2/ТЗ,1/ТЗ" {
+		t.Fatalf("%v", got)
+	}
+}
+
+// Похожие написания для решения сотрудника: входит в знак («PERT» в «X-PERT») или одна буква разницы
+// («CLEAN» и «CLEAR»); уже найденные и короткие общие совпадения — нет.
+func TestSimilarSpellings(t *testing.T) {
+	index := NewIndex([]Record{
+		{RegNo: "1/ТЗ", HasLogo: true, LogoName: "X-PERT", Goods: "Герметик / 17 / 321410"},
+		{RegNo: "2/ТЗ", Name: "CLEAR"},
+		{RegNo: "3/ТЗ", Name: "TECHNOLOGIES OF FUTURE"},
+		{RegNo: "4/ТЗ", Name: "SONY"},
+	})
+	hits := index.Similar([]string{"XTech PERT", "CLEAN"}, nil, "", map[string]bool{"4/ТЗ": true}, 10)
+	got := []string{}
+	for _, hit := range hits {
+		got = append(got, hit.RegNo+":"+hit.Found)
+		if hit.Kind != KindLookalike {
+			t.Fatalf("%+v", hit)
+		}
+	}
+	if strings.Join(got, ",") != "2/ТЗ:CLEAN,1/ТЗ:PERT" {
 		t.Fatalf("%v", got)
 	}
 }
