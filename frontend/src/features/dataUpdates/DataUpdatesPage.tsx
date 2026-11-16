@@ -12,7 +12,7 @@ import { plural } from '@/shared/lib/plural'
 import { User } from '@/shared/types/user'
 import { NomenclatureImport } from '@/shared/tnved/nomenclature'
 import { formatCode } from '@/shared/tnved/codes'
-import { TrademarkImport, TrademarkSummary, trademarksApi } from '@/shared/trademarks/trademarks'
+import { TrademarkImport, TrademarkSource, TrademarkSummary, trademarksApi } from '@/shared/trademarks/trademarks'
 import { DirectoryImportResult } from '@/features/directories/common/directoryTransfer'
 import { NomenclatureChange, NomenclatureUpload, nomenclatureApi } from '@/features/directories/nomenclature/nomenclatureApi'
 import { AntiDumpingImport, antiDumpingApi } from '@/features/directories/nomenclature/antiDumping'
@@ -29,7 +29,17 @@ import '@/features/directories/components/DirectoryTransfer.css'
 import '@/features/directories/kzList/KzListPanel.css'
 import './DataUpdatesPage.css'
 
-// Откуда скачивать данные. ponytail: у КГД нет постоянной ссылки на файлы СУР и ТРОИС — ведём на главную сайта.
+// Файл ТРОИС на сайте КГД новее последней загрузки: «новый реестр от 09.11.2026 · Скачать файл»; тот же или
+// старше — дата файла на сайте; сайт не ответил — так и пишем.
+function trademarkSourceNote(source: TrademarkSource | null, importedAt: string | undefined) {
+  if (!source) return null
+  if (!source.file) return <> · <span className="badge">Сайт КГД не ответил</span></>
+  const date = formatRuDate(source.file.date)
+  if (importedAt && source.file.date <= importedAt.slice(0, 10)) return <> · на сайте КГД файл от {date} — загружен</>
+  return <> · <span className="badge warn">На сайте КГД новый реестр от {date}</span> <a href={source.file.url} target="_blank" rel="noreferrer">Скачать файл</a></>
+}
+
+// Откуда скачивать данные. ponytail: у КГД нет постоянной ссылки на файлы СУР — ведём на главную сайта.
 const links = {
   nomenclature: 'https://www.tws.by/tws/tnved/download',
   kzList: 'https://eec.eaeunion.org/comission/department/catr/ttr/stavki.php',
@@ -270,6 +280,7 @@ export function DataUpdatesPage({ user, onLogout }: { user: User; onLogout: () =
   const [kz, setKz] = useState<KzImport | null>(null)
   const [antiDumping, setAntiDumping] = useState<AntiDumpingImport | null>(null)
   const [trademarks, setTrademarks] = useState<TrademarkSummary | null>(null)
+  const [tmSource, setTmSource] = useState<TrademarkSource | null>(null)
   const [last, setLast] = useState<Last>({})
   const [open, setOpen] = useState<Partial<Record<Dataset, boolean>>>({})
   const [error, setError] = useState('')
@@ -307,6 +318,8 @@ export function DataUpdatesPage({ user, onLogout }: { user: User; onLogout: () =
       trademarksApi.list('', false, 0).then((body) => setTrademarks(body.summary)),
       loadSaved().then(setLast),
     ]).catch((reason) => setError(errorMessage(reason)))
+    // Сайт КГД отвечает долго — отдельно, страница его не ждёт.
+    trademarksApi.source().then(setTmSource).catch(() => setTmSource({ page: links.kgd, error: 'Сайт КГД не ответил' }))
   }, [])
 
   async function uploadNomenclature(event: ChangeEvent<HTMLInputElement>) {
@@ -393,8 +406,8 @@ export function DataUpdatesPage({ user, onLogout }: { user: User; onLogout: () =
           </div>)}
         </Row>
 
-        <Row title="ТРОИС — реестр интеллектуальной собственности" updatedAt={trademarks?.importedAt || undefined}source={links.kgd} sourceTitle="Сайт КГД: файл реестра"
-          meta={<>{updated(trademarks?.importedAt || undefined, trademarks?.importedByName, trademarks && trademarks.total > 0 && `записей: ${formatDisplayNumber(trademarks.total)}`)}{toggle('trademarks')}</>}
+        <Row title="ТРОИС — реестр интеллектуальной собственности" updatedAt={trademarks?.importedAt || undefined} source={tmSource?.page || links.kgd} sourceTitle="Сайт КГД: страница реестра ТРОИС"
+          meta={<>{updated(trademarks?.importedAt || undefined, trademarks?.importedByName, trademarks && trademarks.total > 0 && `записей: ${formatDisplayNumber(trademarks.total)}`)}{trademarks && trademarkSourceNote(tmSource, trademarks.importedAt || undefined)}{toggle('trademarks')}</>}
           action={<UploadButton busy={tmBusy} label="Загрузить файл" accept=".xls,.xlsx" title="Файл КГД как есть (.xls), без пересохранения — так логотипы сохраняются в исходном качестве. Заменяет реестр целиком" onChange={(event) => void uploadTrademarks(event)} />}>
           {tmResult && <>{ok(trademarksText(tmResult))}<DataChangesResult changes={tmResult.changes} byCode={false} /></>}
           {fail(tmError)}

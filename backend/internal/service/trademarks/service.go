@@ -29,6 +29,8 @@ type Service struct {
 	// ponytail: кеш в памяти одного экземпляра backend; при нескольких экземплярах — сбрасывать по времени.
 	mu    sync.Mutex
 	index *Index
+	// source — файл реестра на сайте КГД (см. LatestSource).
+	source sourceCache
 }
 
 func NewService(r *repository.Repository) *Service { return &Service{repository: r} }

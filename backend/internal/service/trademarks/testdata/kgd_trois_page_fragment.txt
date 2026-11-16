@@ -1,0 +1,3 @@
+"downloadLink\",\"/api/v1/public/assets/2026/11/9/08774af72874ed5d43491f685f0cf46e07f40be385b2a44dab5840e6e386788c_original.33900032.xls\",\"name\",\"slug\",\"kgd\",\"isMainFile\",\"extension\",\"xls\",\"size\",\"33106 КБ\",\"files\",[83],\"documentId\",\"mainF
+"document\",\"/uploads/2026/11/9/08774af72874ed5d43491f685f0cf46e07f40be385b2a44dab5840e6e386788c_original.33900032.xls\",\"projects\",\"getStructureTabs\",{\"_130\":131,\"_132\":
+"/uploads/2025/3/17/2447ab0ad72e2ce19c448b1e9d0167d4_original.1730.svg

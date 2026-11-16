@@ -223,6 +223,7 @@ func (s *Server) Router() *gin.Engine {
 	trademarkRoutes.POST("/check", s.checkTrademarks)
 	trademarkRoutes.POST("/import", s.requireAdmin, s.importTrademarks)
 	trademarkRoutes.PATCH("/logo-name", s.requireAdmin, s.setTrademarkLogoName)
+	trademarkRoutes.GET("/source", s.requireAdmin, s.trademarkSource)
 
 	// Калькулятор утильсбора (перечень № 689, Методика № 448) — справочник в коде, без БД.
 	router.GET("/api/util-fee", s.requireUser, s.listUtilFee)

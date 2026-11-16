@@ -4,6 +4,7 @@ package httpapi
 // администратор. Регистрационный номер с «/», поэтому он в запросе или теле, а не в пути.
 
 import (
+	"log"
 	"net/http"
 	"strconv"
 
@@ -102,4 +103,16 @@ func (s *Server) setTrademarkLogoName(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+// trademarkSource — файл реестра на сайте КГД (дата выкладки): страница «Обновление данных» сравнивает его
+// с последней загрузкой. Сайт не ответил — 200 с сообщением: это подсказка, а не ошибка страницы.
+func (s *Server) trademarkSource(c *gin.Context) {
+	file, err := s.trademarks.LatestSource(c.Request.Context())
+	if err != nil {
+		log.Printf("trademarks source: %v", err)
+		c.JSON(http.StatusOK, gin.H{"page": trademarks.SourcePage, "error": "Не удалось проверить сайт КГД"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"page": trademarks.SourcePage, "file": file})
 }

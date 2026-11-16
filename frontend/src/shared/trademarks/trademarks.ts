@@ -24,6 +24,8 @@ export type TrademarkItem = {
 }
 export type TrademarkImport = { summary: TrademarkSummary; excluded: number; badLogos: string[]; skipped: string[]; changes?: DataChanges }
 export type TrademarkCheckRow = { texts: string[]; code: string }
+// Файл реестра на сайте КГД: ссылка и дата выкладки (ГГГГ-ММ-ДД); error — сайт не ответил.
+export type TrademarkSource = { page: string; file?: { url: string; date: string }; error?: string }
 
 export const trademarkLogoUrl = (regNo: string) => `/api/trademarks/logo?reg=${encodeURIComponent(regNo)}`
 
@@ -32,6 +34,7 @@ export const trademarksApi = {
     request<{ summary: TrademarkSummary; items: TrademarkItem[]; total: number }>(`/api/trademarks?q=${encodeURIComponent(query)}&unnamed=${unnamed ? 1 : 0}&page=${page}`),
   check: (rows: TrademarkCheckRow[]) =>
     request<{ results: TrademarkHit[][] }>('/api/trademarks/check', { method: 'POST', body: JSON.stringify({ rows }) }).then((body) => body.results),
+  source: () => request<TrademarkSource>('/api/trademarks/source'),
   setLogoName: (regNo: string, name: string) =>
     request<void>('/api/trademarks/logo-name', { method: 'PATCH', body: JSON.stringify({ regNo, name }) }),
   async upload(file: File): Promise<TrademarkImport> {
