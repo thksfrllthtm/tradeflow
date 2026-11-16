@@ -31,17 +31,12 @@ type APIError struct {
 	Message string
 }
 
+// Error — понятный сотруднику текст (messages.go): английский ответ НКТ переведён, поле названо колонкой таблицы.
 func (e *APIError) Error() string {
-	switch e.Status {
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return fmt.Sprintf("НКТ не принял ключ API (%d)", e.Status)
-	case http.StatusTooManyRequests:
-		return "НКТ ограничил частоту запросов (429). Повторите позже"
+	if e.Status < 300 { // ответ 2xx, который не удалось разобрать
+		return "НКТ: " + e.Message
 	}
-	if e.Message != "" {
-		return fmt.Sprintf("НКТ (%d): %s", e.Status, e.Message)
-	}
-	return fmt.Sprintf("НКТ ответил кодом %d", e.Status)
+	return friendlyMessage(e.Status, e.Message)
 }
 
 // Definite — НКТ точно отказал (4xx): заявка не создана, повторять то же бесполезно.

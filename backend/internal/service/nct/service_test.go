@@ -334,6 +334,21 @@ func TestCreateBatchRequiresInvoiceNumberAndCompany(t *testing.T) {
 	}
 }
 
+// Без страны заявка в НКТ не уходит (там 422 «Country of origin is required»): строка — с понятной ошибкой.
+func TestSendRowRequiresCountry(t *testing.T) {
+	api := &fakeNCT{}
+	row := confirmedRow(1)
+	var fields Fields
+	_ = json.Unmarshal(row.Fields, &fields)
+	fields.Country = " "
+	row.Fields, _ = json.Marshal(fields)
+	svc, st := testService(t, api, row)
+	_ = svc.sendRow(context.Background(), 1)
+	if api.creates.Load() != 0 || !strings.Contains(st.rows[1].Error, "страна") || st.rows[1].Status != "draft" {
+		t.Fatalf("%+v", st.rows[1])
+	}
+}
+
 func TestSendRowRequiresConfirmedOKTRU(t *testing.T) {
 	api := &fakeNCT{}
 	row := confirmedRow(1)

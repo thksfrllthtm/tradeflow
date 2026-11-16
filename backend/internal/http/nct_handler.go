@@ -28,7 +28,7 @@ func nctError(c *gin.Context, err error) {
 	case service.IsNotFound(err):
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": "Не найдено"}})
 	case errors.Is(err, nct.ErrNotConfigured):
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"message": "Ключ API НКТ (NCT_API_KEY) не задан на сервере", "code": "nct_not_configured"}})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"message": "Ключи API НКТ не заданы на сервере (NCT_API_KEY_<компания>)", "code": "nct_not_configured"}})
 	case errors.As(err, &apiErr):
 		c.JSON(http.StatusBadGateway, gin.H{"error": gin.H{"message": apiErr.Error(), "code": "nct_error"}})
 	default:

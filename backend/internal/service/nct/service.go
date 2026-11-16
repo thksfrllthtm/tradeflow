@@ -556,6 +556,11 @@ func (s *Service) sendRow(ctx context.Context, id int64) error {
 
 // requestBody — тело заявки с кодами справочников вместо названий страны и единицы.
 func (s *Service) requestBody(ctx context.Context, f Fields) (ProductRequest, error) {
+	// Страна обязательна для НКТ (без неё — 422 «Country of origin is required»). Она берётся из ячейки производителя
+	// инвойса («…», Китай); нет её там — сотрудник вписывает в колонку «Страна».
+	if strings.TrimSpace(f.Country) == "" {
+		return ProductRequest{}, errors.New("Не указана страна происхождения: в ячейке производителя инвойса её нет — впишите страну в колонку «Страна»")
+	}
 	country, err := s.store.NCTDictionaryLookup(ctx, "country", f.Country)
 	if err != nil && f.Country != "" {
 		return ProductRequest{}, fmt.Errorf("Страны «%s» нет в справочнике НКТ — исправьте страну", f.Country)
@@ -618,6 +623,9 @@ func (s *Service) pollRow(ctx context.Context, row repository.NCTRow) error {
 	}
 	row.StatusDetail, row.Error = repository.JSON(raw), ""
 	comment := firstNonEmpty(status.Comment, status.Reason, status.Value)
+	if !hasCyrillic(comment) { // английский комментарий НКТ («Potential duplicate products found») — по-русски
+		comment, _ = translatePhrase(comment)
+	}
 	if status.Code != "underRevision" {
 		row.Duplicates = repository.JSON("[]") // решение по похожим карточкам принято
 	}
