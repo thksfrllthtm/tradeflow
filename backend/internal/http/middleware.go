@@ -52,8 +52,27 @@ func (s *Server) requireNCT(c *gin.Context) {
 	c.Next()
 }
 
-// requireNotTranslator follows requireUser on estimates, the product directory, the decision base,
-// ceramics and agent runs for estimate rows: a translator works only with documents.
+// requireEstimates follows requireUser on estimates, price matching, ceramics and agent runs for estimate rows:
+// closed to translators and accountants.
+func (s *Server) requireEstimates(c *gin.Context) {
+	if role := currentUser(c).Role; role == repository.RoleTranslator || role == repository.RoleAccountant {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел недоступен переводчику и бухгалтеру", "code": "forbidden"}})
+		return
+	}
+	c.Next()
+}
+
+// requireExportCheck follows requireUser on the export declaration check: closed to accountants.
+func (s *Server) requireExportCheck(c *gin.Context) {
+	if currentUser(c).Role == repository.RoleAccountant {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Сверка с экспортной декларацией недоступна бухгалтеру", "code": "forbidden"}})
+		return
+	}
+	c.Next()
+}
+
+// requireNotTranslator follows requireUser on the product directory and the decision base:
+// a translator works only with documents.
 func (s *Server) requireNotTranslator(c *gin.Context) {
 	if currentUser(c).Role == repository.RoleTranslator {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел недоступен переводчику", "code": "forbidden"}})

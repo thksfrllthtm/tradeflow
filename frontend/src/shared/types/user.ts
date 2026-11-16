@@ -22,6 +22,11 @@ export const canTranslate = (user: User) => user.role === 'admin' || user.role =
 // меняет только администратор.
 export const canUseNCT = (user: User) => user.role === 'admin' || user.role === 'accountant'
 
-// Сметы, справочник товаров, база решений и керамика — всем, кроме переводчика
-// (на сервере — requireNotTranslator).
-export const canEstimate = (user: User) => user.role !== 'translator'
+// Сметы и керамика — всем, кроме переводчика и бухгалтера (на сервере — requireEstimates).
+export const canEstimate = (user: User) => user.role !== 'translator' && user.role !== 'accountant'
+
+// Справочник товаров и база решений — всем, кроме переводчика (на сервере — requireNotTranslator).
+export const canSeeCodeBase = (user: User) => user.role !== 'translator'
+
+// Сверка с экспортной декларацией — всем, кроме бухгалтера (на сервере — requireExportCheck).
+export const canExportCheck = (user: User) => user.role !== 'accountant'

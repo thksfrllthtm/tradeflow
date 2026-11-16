@@ -189,7 +189,7 @@ func (s *Server) Router() *gin.Engine {
 
 	// Подсказки для подбора цен под бюджет в сметах товаров.
 	pricing := router.Group("/api/estimates")
-	pricing.Use(s.requireUser, s.requireNotTranslator)
+	pricing.Use(s.requireUser, s.requireEstimates)
 	pricing.POST("/price-weights", s.suggestPriceWeights)
 	pricing.POST("/price-history", s.priceHistory)
 	router.GET("/api/pricing-ai", s.requireUser, s.requireAdmin, s.priceAI)
@@ -248,19 +248,20 @@ func (s *Server) Router() *gin.Engine {
 	productsDirectory.POST("/:id/restore", s.requireAdmin, s.restoreProductDirectory)
 	productsDirectory.POST("/:id/copy", s.requireAdmin, s.copyProductDirectory)
 
-	// Разбор Excel, расчёт растаможки и экспорт смет товаров.
+	// Разбор Excel, расчёт растаможки и экспорт смет товаров. Разбор Excel нужен и без смет — инвойсу
+	// в «Получении NTIN» и импорту базы решений, поэтому он открыт и бухгалтеру.
 	goods := router.Group("/api/goods")
-	goods.Use(s.requireUser, s.requireNotTranslator)
-	goods.POST("/parse-xlsx", s.parseGoodsXlsx)
-	goods.POST("/calculate", s.calculateGoods)
-	goods.POST("/export", s.exportGoods)
+	goods.Use(s.requireUser)
+	goods.POST("/parse-xlsx", s.requireNotTranslator, s.parseGoodsXlsx)
+	goods.POST("/calculate", s.requireEstimates, s.calculateGoods)
+	goods.POST("/export", s.requireEstimates, s.exportGoods)
 
-	// Сверка инвойса с китайской экспортной декларацией (без сохранения): всем вошедшим, включая переводчика.
-	router.POST("/api/export-check", s.requireUser, s.exportCheck)
+	// Сверка инвойса с китайской экспортной декларацией (без сохранения): всем вошедшим, кроме бухгалтера.
+	router.POST("/api/export-check", s.requireUser, s.requireExportCheck, s.exportCheck)
 
 	// Сметы товаров: список, карточка и сохранённый черновик с результатом.
 	goodsEstimates := router.Group("/api/goods-estimates")
-	goodsEstimates.Use(s.requireUser, s.requireNotTranslator)
+	goodsEstimates.Use(s.requireUser, s.requireEstimates)
 	goodsEstimates.GET("", s.listGoodsEstimates)
 	goodsEstimates.POST("", s.createGoodsEstimate)
 	goodsEstimates.GET("/:id", s.getGoodsEstimate)
@@ -289,7 +290,7 @@ func (s *Server) Router() *gin.Engine {
 	decisions.POST("/:id/reject", s.requireAdmin, s.rejectCodeDecision)
 	decisions.DELETE("/:id", s.requireAdmin, s.deleteCodeDecision)
 
-	// ИИ-агент подбора кода ТН ВЭД для строки сметы. Переводчику — только справка с главной
+	// ИИ-агент подбора кода ТН ВЭД для строки сметы. Переводчику и бухгалтеру — только справка с главной
 	// (вопрос, ответ, документы, наименование): подбор по сметам и запись в базу решений закрыты.
 	agent := router.Group("/api/tnved-agent")
 	agent.Use(s.requireUser)
@@ -326,16 +327,17 @@ func (s *Server) Router() *gin.Engine {
 	legalActs.GET("/suggestions", s.legalActSuggestions)
 	legalActs.POST("/suggestions", s.applyLegalActSuggestion)
 	legalActs.POST("/amendments/resolve", s.resolveLegalActAmendment)
-	agent.GET("/sessions", s.requireNotTranslator, s.listAgentSessions)
-	agent.POST("/sessions", s.requireNotTranslator, s.startAgentSession)
+	agent.GET("/sessions", s.requireEstimates, s.listAgentSessions)
+	agent.POST("/sessions", s.requireEstimates, s.startAgentSession)
 	agent.GET("/sessions/:id", s.getAgentSession)
-	agent.POST("/sessions/:id/begin", s.requireNotTranslator, s.beginAgentSession)
+	agent.POST("/sessions/:id/begin", s.requireEstimates, s.beginAgentSession)
 	agent.POST("/sessions/:id/messages", s.messageAgentSession)
-	agent.POST("/sessions/:id/rerun", s.requireNotTranslator, s.rerunAgentSession)
+	agent.POST("/sessions/:id/rerun", s.requireEstimates, s.rerunAgentSession)
 	agent.POST("/sessions/:id/documents", s.documentsAgentSession)
 	agent.GET("/documents/:code", s.savedCodeDocuments)
+	// Отмена — и подбора по смете, и вопроса в чате на главной (бухгалтер чатом пользуется).
 	agent.POST("/sessions/:id/cancel", s.requireNotTranslator, s.cancelAgentSession)
-	agent.POST("/sessions/:id/apply", s.requireNotTranslator, s.applyAgentSession)
+	agent.POST("/sessions/:id/apply", s.requireEstimates, s.applyAgentSession)
 	agent.POST("/sessions/:id/name", s.applyAgentName)
 	agent.GET("/reference", s.referenceHistory)
 	agent.POST("/reference", s.askReference)
@@ -350,7 +352,7 @@ func (s *Server) Router() *gin.Engine {
 
 	// Подбор наименования и цены керамики — отдельный модуль, не связан со сметами и растаможкой.
 	ceramics := router.Group("/api/ceramics")
-	ceramics.Use(s.requireUser, s.requireNotTranslator)
+	ceramics.Use(s.requireUser, s.requireEstimates)
 	ceramics.GET("/status", s.ceramicsStatus)
 	ceramics.GET("/types", s.listCeramicsTypes)
 	ceramics.GET("/products", s.listCeramicsProducts)

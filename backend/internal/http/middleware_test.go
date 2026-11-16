@@ -20,6 +20,8 @@ func routerAs(role string) *gin.Engine {
 	router.GET("/translator-only", signedIn, server.requireTranslator, func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	router.GET("/not-translator", signedIn, server.requireNotTranslator, func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	router.GET("/nct-only", signedIn, server.requireNCT, func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	router.GET("/estimates", signedIn, server.requireEstimates, func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	router.GET("/export-check", signedIn, server.requireExportCheck, func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	router.GET("/scope", signedIn, func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"scope": estimateScope(c)}) })
 	return router
 }
@@ -69,6 +71,38 @@ func TestRequireNCTAllowsAccountantsAndAdministrators(t *testing.T) {
 	} {
 		response := httptest.NewRecorder()
 		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/nct-only", nil))
+		if response.Code != want {
+			t.Fatalf("role %q: expected %d, got %d", role, want, response.Code)
+		}
+	}
+}
+
+func TestRequireEstimatesBlocksTranslatorsAndAccountants(t *testing.T) {
+	for role, want := range map[string]int{
+		repository.RoleAdmin:      http.StatusNoContent,
+		repository.RoleInvoicer:   http.StatusNoContent,
+		repository.RoleBroker:     http.StatusNoContent,
+		repository.RoleTranslator: http.StatusForbidden,
+		repository.RoleAccountant: http.StatusForbidden,
+	} {
+		response := httptest.NewRecorder()
+		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/estimates", nil))
+		if response.Code != want {
+			t.Fatalf("role %q: expected %d, got %d", role, want, response.Code)
+		}
+	}
+}
+
+func TestRequireExportCheckBlocksOnlyAccountants(t *testing.T) {
+	for role, want := range map[string]int{
+		repository.RoleAdmin:      http.StatusNoContent,
+		repository.RoleInvoicer:   http.StatusNoContent,
+		repository.RoleBroker:     http.StatusNoContent,
+		repository.RoleTranslator: http.StatusNoContent,
+		repository.RoleAccountant: http.StatusForbidden,
+	} {
+		response := httptest.NewRecorder()
+		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/export-check", nil))
 		if response.Code != want {
 			t.Fatalf("role %q: expected %d, got %d", role, want, response.Code)
 		}
