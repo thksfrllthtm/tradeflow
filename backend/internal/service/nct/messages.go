@@ -19,7 +19,7 @@ var nctFieldNames = map[string]string{
 	"short name": "Краткое наименование (рус)", "short name (ru)": "Краткое наименование (рус)", "short_name_ru": "Краткое наименование (рус)",
 	"unit of measure": "Единица измерения", "measure unit": "Единица измерения", "measure_unit": "Единица измерения",
 	"quantity": "Количественное значение",
-	"tn ved": "ТН ВЭД", "tnved": "ТН ВЭД", "tn ved code": "ТН ВЭД", "hs code": "ТН ВЭД",
+	"tn ved":   "ТН ВЭД", "tnved": "ТН ВЭД", "tn ved code": "ТН ВЭД", "hs code": "ТН ВЭД",
 	"manufacturer": "Наименование производителя", "manufacturer name": "Наименование производителя", "a4282e5d": "Наименование производителя",
 	"oktru": "ОКТРУ", "oktru code": "ОКТРУ", "category": "ОКТРУ",
 }
@@ -89,4 +89,19 @@ func friendlyMessage(status int, message string) string {
 		message = strings.Join(parts, "; ")
 	}
 	return fmt.Sprintf("НКТ не принял данные: %s (код %d)", message, status)
+}
+
+// legacyError — текст ошибки, сохранённый в строке партии до понятных сообщений: «НКТ (422): 'Country of origin' is
+// required», «НКТ ответил кодом 500», «НКТ не принял ключ API (401)».
+var legacyError = regexp.MustCompile(`^НКТ (?:\((\d{3})\): (.*)|ответил кодом (\d{3})|не принял ключ API \((\d{3})\))$`)
+
+// legacyMessage — сохранённая ошибка строки для показа: старый формат — понятным текстом, остальное — как есть.
+func legacyMessage(text string) string {
+	m := legacyError.FindStringSubmatch(text)
+	if m == nil {
+		return text
+	}
+	status := 0
+	fmt.Sscan(m[1]+m[3]+m[4], &status)
+	return friendlyMessage(status, m[2])
 }

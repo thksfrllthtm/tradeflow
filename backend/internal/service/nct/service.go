@@ -302,7 +302,7 @@ func rowView(row repository.NCTRow) RowView {
 	view := RowView{
 		ID: row.ID, SourceRow: row.SourceRow, OKTRUCandidates: rawOr(row.OKTRUCandidates, "[]"), OKTRUState: row.OKTRUState,
 		OKTRUConfirmed: row.OKTRUConfirmed, RequestID: row.RequestID, Status: row.Status, NTIN: row.NTIN, ProductURL: row.ProductURL,
-		StatusDetail: rawOr(row.StatusDetail, "{}"), Duplicates: rawOr(row.Duplicates, "[]"), Error: row.Error, UpdatedAt: row.UpdatedAt,
+		StatusDetail: rawOr(row.StatusDetail, "{}"), Duplicates: rawOr(row.Duplicates, "[]"), Error: legacyMessage(row.Error), UpdatedAt: row.UpdatedAt,
 	}
 	_ = json.Unmarshal(row.Source, &view.Source)
 	_ = json.Unmarshal(row.Fields, &view.Fields)

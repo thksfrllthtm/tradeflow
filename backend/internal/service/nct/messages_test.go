@@ -26,3 +26,17 @@ func TestFriendlyMessage(t *testing.T) {
 		}
 	}
 }
+
+// Ошибки, сохранённые в строках до понятных сообщений, показываются по-новому; новые и чужие тексты — как есть.
+func TestLegacyMessage(t *testing.T) {
+	for text, want := range map[string]string{
+		"НКТ (422): 'Country of origin' is required": "не заполнено поле «Страна происхождения»",
+		"НКТ ответил кодом 502":                      "НКТ временно не работает (ошибка 502",
+		"НКТ не принял ключ API (401)":               "НКТ не принял ключ API компании (код 401)",
+		"Подтвердите ОКТРУ перед отправкой":          "Подтвердите ОКТРУ перед отправкой",
+	} {
+		if got := legacyMessage(text); !strings.Contains(got, want) {
+			t.Errorf("%q → %q, ждали %q", text, got, want)
+		}
+	}
+}
