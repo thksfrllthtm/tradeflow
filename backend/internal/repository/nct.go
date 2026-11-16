@@ -150,10 +150,11 @@ func (r *Repository) NCTHistory(ctx context.Context, batchID int64) ([]NCTStatus
 	return items, err
 }
 
-// UpdateNCTRowFields — правка полей строки; false — строка в статусе, где править нельзя.
+// UpdateNCTRowFields — правка полей строки; false — строка в статусе, где править нельзя. Прежняя ошибка отправки
+// стирается: она про старые поля, а с ней строка не попадает в «Готовы к отправке».
 func (r *Repository) UpdateNCTRowFields(ctx context.Context, id int64, fields JSON, confirmed bool) (bool, error) {
 	result := r.db.WithContext(ctx).Model(&NCTRow{}).Where("id = ? AND status IN ?", id, NCTEditableStatuses).
-		Updates(map[string]any{"fields": fields, "oktru_confirmed": confirmed, "updated_at": time.Now()})
+		Updates(map[string]any{"fields": fields, "oktru_confirmed": confirmed, "error": "", "updated_at": time.Now()})
 	return result.RowsAffected > 0, result.Error
 }
 
