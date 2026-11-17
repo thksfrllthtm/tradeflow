@@ -121,11 +121,24 @@ func (r *Repository) NCTBatch(ctx context.Context, id int64) (NCTBatch, error) {
 	return batch, err
 }
 
-// DeleteNCTBatch удаляет партию, если ни одна строка не отправлена в НКТ (иначе теряются id заявок).
-func (r *Repository) DeleteNCTBatch(ctx context.Context, id int64) (bool, error) {
-	result := r.db.WithContext(ctx).Exec(`DELETE FROM nct_batches WHERE id = ?
-		AND NOT EXISTS (SELECT 1 FROM nct_rows WHERE batch_id = ? AND (request_id IS NOT NULL OR status = 'creating'))`, id, id)
+// DeleteNCTBatch удаляет партию со строками и историей. sent=false — только если ни одна строка не отправлена в НКТ
+// (иначе теряются id заявок и NTIN); sent=true — любую (администратор): заявки и карточки в НКТ остаются.
+func (r *Repository) DeleteNCTBatch(ctx context.Context, id int64, sent bool) (bool, error) {
+	query, args := `DELETE FROM nct_batches WHERE id = ?`, []any{id}
+	if !sent {
+		query += ` AND NOT EXISTS (SELECT 1 FROM nct_rows WHERE batch_id = ? AND (request_id IS NOT NULL OR status = 'creating'))`
+		args = append(args, id)
+	}
+	result := r.db.WithContext(ctx).Exec(query, args...)
 	return result.RowsAffected > 0, result.Error
+}
+
+// NCTInvoiceNumberTaken — есть ли уже партия с таким названием (без учёта регистра). У партий, загруженных до
+// появления названия инвойса, названием служит имя файла — в списке показано оно.
+func (r *Repository) NCTInvoiceNumberTaken(ctx context.Context, invoiceNumber string) (bool, error) {
+	var taken bool
+	err := r.db.WithContext(ctx).Raw(`SELECT EXISTS (SELECT 1 FROM nct_batches WHERE lower(COALESCE(NULLIF(invoice_number, ''), name)) = lower(?))`, invoiceNumber).Scan(&taken).Error
+	return taken, err
 }
 
 func (r *Repository) NCTRows(ctx context.Context, batchID int64) ([]NCTRow, error) {

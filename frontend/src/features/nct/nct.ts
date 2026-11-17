@@ -126,6 +126,14 @@ export function candidateNote(item: OktruCandidate): string {
 // Уверенность показываем только у ИИ и прошлых выборов: у поиска по словам число условное.
 export const candidateScore = (item?: OktruCandidate) => item && item.source !== 'search' ? item.confidence : undefined
 
+// Вопрос перед удалением партии. Отправленную удаляет только администратор: из программы пропадают номера заявок и NTIN.
+export const deleteBatchQuestion = (name: string, sent: number, completed: number) => ({
+  title: `Удалить партию «${name}»?`, action: 'Удалить', danger: true,
+  text: sent > 0
+    ? `Отправлено заявок: ${sent}, получено NTIN: ${completed}. В НКТ заявки и карточки останутся, а из программы номера заявок и NTIN пропадут — вернуть партию будет нельзя.`
+    : 'Заявки из неё в НКТ не отправлялись.',
+})
+
 // Состояние партии в списке партий — подписи как у вкладок партии: сначала то, что ждёт сотрудника, потом НКТ.
 export function batchState(item: Pick<NctBatchSummary, 'rows' | 'sent' | 'completed' | 'attention'>): { tone: string; label: string; count?: number } {
   if (item.attention > 0) return { tone: 'warn', label: 'Нужно действие', count: item.attention }

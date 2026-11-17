@@ -193,6 +193,14 @@ func (s *Service) CreateBatch(ctx context.Context, userID int64, company, invoic
 	if err != nil {
 		return 0, err
 	}
+	// Названия инвойсов не повторяются (без учёта регистра), в том числе у разных компаний: партии различают по ним.
+	// ponytail: проверка в коде, а не уникальным индексом — в базе уже есть одинаковые названия (357-72), индекс
+	// сломал бы миграцию; две одновременные загрузки с одним названием пройдут обе.
+	if taken, err := s.db.NCTInvoiceNumberTaken(ctx, invoiceNumber); err != nil {
+		return 0, err
+	} else if taken {
+		return 0, &service.ValidationError{Field: "invoiceNumber", Message: fmt.Sprintf("Партия с названием «%s» уже есть — назовите инвойс иначе", invoiceNumber)}
+	}
 	source, err := ReadInvoice(data, mapping)
 	if err != nil {
 		return 0, err
@@ -329,13 +337,15 @@ func rawOr(value repository.JSON, fallback string) json.RawMessage {
 	return json.RawMessage(value)
 }
 
-func (s *Service) DeleteBatch(ctx context.Context, id int64) error {
+// DeleteBatch — удаление партии из программы (заявки и карточки в НКТ остаются). Партию, из которой уже отправлены
+// заявки, удаляет только администратор: вместе с ней пропадают номера заявок и NTIN.
+func (s *Service) DeleteBatch(ctx context.Context, id int64, admin bool) error {
 	if _, err := s.db.NCTBatch(ctx, id); err != nil {
 		return err
 	}
-	deleted, err := s.db.DeleteNCTBatch(ctx, id)
+	deleted, err := s.db.DeleteNCTBatch(ctx, id, admin)
 	if err == nil && !deleted {
-		return &service.ValidationError{Message: "Из партии уже отправлены заявки в НКТ — удалить её нельзя, иначе потеряются номера заявок и NTIN"}
+		return &service.ValidationError{Message: "Из партии уже отправлены заявки в НКТ — удалить её может только администратор: вместе с ней пропадут номера заявок и NTIN"}
 	}
 	return err
 }

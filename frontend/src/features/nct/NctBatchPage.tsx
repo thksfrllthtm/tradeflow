@@ -18,8 +18,8 @@ import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { formatCode } from '@/shared/tnved/codes'
 import { navigate, paths } from '@/shared/router/router'
-import { User } from '@/shared/types/user'
-import { duplicateNames, editable, fieldLabels, manufacturerPatch, matchesQuery, ntinSources, remarksByField, RowFilter, rowFilters, sendable, statusLabels, statusTone, waiting } from './nct'
+import { isAdmin, User } from '@/shared/types/user'
+import { deleteBatchQuestion, duplicateNames, editable, fieldLabels, manufacturerPatch, matchesQuery, ntinSources, remarksByField, RowFilter, rowFilters, sendable, statusLabels, statusTone, waiting } from './nct'
 import { NctBatch, NctFields, NctHistory, NctModuleStatus, NctRow, NctUnit, nctApi } from './nctApi'
 import { OktruPicker } from './OktruPicker'
 import { ActionMenu } from './ActionMenu'
@@ -160,7 +160,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
   }
 
   const remove = async () => {
-    if (!(await ask({ title: 'Удалить партию? Заявки из неё в НКТ не отправлялись.', action: 'Удалить', danger: true }))) return
+    if (!(await ask(deleteBatchQuestion(batch?.invoiceNumber || batch?.name || '', rows.filter((row) => row.requestId !== null).length, rows.filter((row) => row.ntin !== '').length)))) return
     await run(async () => {
       await nctApi.removeBatch(batchId)
       navigate(paths.nct())
@@ -200,7 +200,8 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
 
   const allVisibleSelected = visible.length > 0 && visible.every((row) => selected.has(row.id))
   const missingDictionaries = moduleStatus && (moduleStatus.dictionaries.oktru === 0 || moduleStatus.dictionaries.country === 0 || moduleStatus.dictionaries.measure_unit === 0)
-  const canDelete = rows.length > 0 && rows.every((row) => row.requestId === null && row.status === 'draft')
+  // Партию без отправленных заявок удаляет любой сотрудник раздела, отправленную — только администратор (сервер проверяет то же).
+  const canDelete = batch !== null && (isAdmin(user) || (rows.length > 0 && rows.every((row) => row.requestId === null && row.status === 'draft')))
 
   return <main className="app-shell directory-shell">
     <AppHeader user={user} section="nct" onLogout={onLogout} />

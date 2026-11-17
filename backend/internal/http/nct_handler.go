@@ -173,7 +173,8 @@ func (s *Server) deleteNCTBatch(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := s.nct.DeleteBatch(c.Request.Context(), id); err != nil {
+	// Отправленную партию удаляет только администратор — проверка здесь, на сервере.
+	if err := s.nct.DeleteBatch(c.Request.Context(), id, currentUser(c).IsAdmin()); err != nil {
 		nctError(c, err)
 		return
 	}

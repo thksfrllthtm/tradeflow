@@ -3,7 +3,9 @@ import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
-import { BookIcon, UploadIcon } from '@/shared/components/icons'
+import { IconButton } from '@/shared/components/Button/Button'
+import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
+import { BookIcon, TrashIcon, UploadIcon } from '@/shared/components/icons'
 import { EmptyRow } from '@/shared/components/EmptyState/EmptyState'
 import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
 import { formatRuDate } from '@/shared/lib/dates'
@@ -14,7 +16,7 @@ import { navigate, paths } from '@/shared/router/router'
 import { isAdmin, User } from '@/shared/types/user'
 import { InvoiceImport } from './InvoiceImport'
 import { NctBatchSummary, nctApi } from './nctApi'
-import { batchState } from './nct'
+import { batchState, deleteBatchQuestion } from './nct'
 import { SettingsDrawer } from './SettingsDrawer'
 import '@/shared/styles/list-page.css'
 import './nct.css'
@@ -26,6 +28,23 @@ export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }
   const [error, setError] = useState('')
   const [importing, setImporting] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const ask = useConfirm()
+  // Партия, которая удаляется сейчас: её корзина показывает спиннер, остальные недоступны.
+  const [removing, setRemoving] = useState(0)
+  const admin = isAdmin(user)
+
+  const remove = async (item: NctBatchSummary) => {
+    if (!(await ask(deleteBatchQuestion(item.invoiceNumber || item.name, item.sent, item.completed)))) return
+    setRemoving(item.id); setError('')
+    try {
+      await nctApi.removeBatch(item.id)
+      setItems((list) => list.filter((other) => other.id !== item.id))
+    } catch (reason) {
+      setError(errorMessage(reason))
+    } finally {
+      setRemoving(0)
+    }
+  }
 
   useEffect(() => {
     let active = true
@@ -57,9 +76,10 @@ export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }
                 <th className="nct-progress-col">Ход работы</th>
                 <th className="nct-attention-col">Статус</th>
                 <th className="nct-who-col">Загрузил</th>
+                <th className="nct-del-col" aria-label="Удаление" />
               </tr></thead>
               <tbody>
-                {items.length === 0 ? <EmptyRow colSpan={4}>{loading ? 'Загружаем…' : 'Партий пока нет.'}</EmptyRow>
+                {items.length === 0 ? <EmptyRow colSpan={5}>{loading ? 'Загружаем…' : 'Партий пока нет.'}</EmptyRow>
                   : items.map((item) => <tr key={item.id} onClick={() => navigate(paths.nct(item.id))}>
                     <td>
                       <Link className="nct-batch-name" href={paths.nct(item.id)} onClick={(event) => event.stopPropagation()}>{item.invoiceNumber || item.name}</Link>
@@ -68,6 +88,10 @@ export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }
                     <td className="nct-progress-col"><Progress item={item} /></td>
                     <td className="nct-attention-col"><BatchState item={item} /></td>
                     <td className="nct-who-col"><span>{item.createdByName || '—'}</span><span className="nct-sub"><time dateTime={item.createdAt}>{formatRuDate(item.createdAt.slice(0, 10))}</time></span></td>
+                    {/* Партию без отправленных заявок удаляет любой сотрудник раздела, отправленную — только администратор (сервер проверяет то же). */}
+                    <td className="nct-del-col">{(admin || item.sent === 0) && <IconButton tone="ghost" size="sm" className="danger" label="Удалить партию"
+                      disabled={removing !== 0} loading={removing === item.id || undefined}
+                      onClick={(event) => { event.stopPropagation(); void remove(item) }}><TrashIcon size={16} /></IconButton>}</td>
                   </tr>)}
               </tbody>
             </table>
