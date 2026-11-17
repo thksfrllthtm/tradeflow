@@ -7,7 +7,7 @@ import { ConfirmOptions, useConfirm } from '@/shared/components/ConfirmDialog/Co
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { EmptyRow, NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
 import { CopyColumn } from '@/shared/components/CopyCode/CopyColumn'
-import { excelTextColumnHtml } from '@/shared/lib/excelColumn'
+import { excelCodeColumnHtml } from '@/shared/lib/excelColumn'
 import { AlertIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, DownloadIcon, ExternalIcon, TrashIcon } from '@/shared/components/icons'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
@@ -262,7 +262,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
               <th className="nct-status-col">Статус</th>
               {/* Все строки партии по порядку, даже при фильтре (как в смете): вставка в инвойс рядом со строками не съедет. */}
               <th className="nct-ntin-col"><CopyColumn label="NTIN" text={() => rows.map((row) => row.ntin).join('\n')}
-                html={() => excelTextColumnHtml(rows.map((row) => row.ntin))} />NTIN</th>
+                html={() => excelCodeColumnHtml(rows.map((row) => row.ntin))} />NTIN</th>
               <th className="nct-tnved-col">ТН ВЭД</th>
               <th className="nct-country-col"><CountryHead countries={countries} disabled={busy} picked={picked.length} onSet={(country) => void setForAll('country', country)} /></th>
               <th className="nct-unit-col">

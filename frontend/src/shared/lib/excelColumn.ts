@@ -15,9 +15,16 @@ export const excelColumnHtml = (values: Value[]) => {
   return `<html xmlns:x="urn:schemas-microsoft-com:office:excel"><body><table>${cells.map((cell) => `<tr>${cell}</tr>`).join('')}</table></body></html>`
 }
 
-// Колонка-текст для Excel (NTIN «0200…»): формат ячейки «Текстовый», иначе Excel отрежет ведущий ноль.
-export const excelTextColumnHtml = (values: Value[]) => {
-  const escape = (value: Value) => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  const rows = values.map((value) => `<tr><td style="mso-number-format:'\\@'">${escape(value)}</td></tr>`).join('')
-  return `<html><body><table>${rows}</table></body></html>`
+// Колонка кодов для Excel (NTIN «0200…»): ячейка — число, как цены из смет (без зелёной пометки «число сохранено
+// как текст»), а ведущий ноль держит числовой формат из нулей по длине кода. Не цифры — текстом как есть.
+// ponytail: в ячейке лежит число без ведущего нуля (ноль — в формате); до 15 цифр — точность чисел Excel.
+export const excelCodeColumnHtml = (values: Value[]) => {
+  const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const cell = (value: Value) => {
+    const text = String(value ?? '').trim()
+    if (!text) return '<td></td>'
+    return /^\d{1,15}$/.test(text) ? `<td x:num="${Number(text)}" style='mso-number-format:"${'0'.repeat(text.length)}"'>${text}</td>`
+      : `<td style="mso-number-format:'\\@'">${escape(text)}</td>`
+  }
+  return `<html xmlns:x="urn:schemas-microsoft-com:office:excel"><body><table>${values.map((value) => `<tr>${cell(value)}</tr>`).join('')}</table></body></html>`
 }
