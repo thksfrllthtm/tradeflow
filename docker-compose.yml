@@ -72,6 +72,7 @@ services:
       NCT_API_KEY_357: ${NCT_API_KEY_357:-}
       NCT_API_KEY_LIDER: ${NCT_API_KEY_LIDER:-} # компания «Лидер»
       NCT_API_KEY_BKT: ${NCT_API_KEY_BKT:-}
+      NCT_API_KEY_EAST: ${NCT_API_KEY_EAST:-} # компания «East»
       NCT_BASE_URL: ${NCT_BASE_URL:-}
       NCT_RPS: ${NCT_RPS:-}
       NCT_POLL_MINUTES: ${NCT_POLL_MINUTES:-}

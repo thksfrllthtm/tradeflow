@@ -318,5 +318,5 @@ func nctAPIKeys(environ []string) map[string]string {
 }
 
 // nctCompanyNames — как компания называется для сотрудника, если имя переменной на хостинге пришлось писать
-// латиницей: NCT_API_KEY_LIDER — компания «Лидер».
-var nctCompanyNames = map[string]string{"LIDER": "Лидер"}
+// латиницей или заглавными: NCT_API_KEY_LIDER — компания «Лидер», NCT_API_KEY_EAST — «East».
+var nctCompanyNames = map[string]string{"LIDER": "Лидер", "EAST": "East"}

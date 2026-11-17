@@ -49,5 +49,7 @@ services:
         sync: false
       - key: NCT_API_KEY_BKT
         sync: false
+      - key: NCT_API_KEY_EAST
+        sync: false
       - key: NCT_BASE_URL
         value: "https://nationalcatalog.kz/gwp"
