@@ -70,6 +70,7 @@ services:
       LEGAL_ACTS_CHECK_TOKEN: ${LEGAL_ACTS_CHECK_TOKEN:-}
       # Ключи НКТ компаний: NCT_API_KEY_<компания>, каждая компания — своей строкой.
       NCT_API_KEY_357: ${NCT_API_KEY_357:-}
+      NCT_API_KEY_LIDER: ${NCT_API_KEY_LIDER:-} # компания «Лидер»
       NCT_BASE_URL: ${NCT_BASE_URL:-}
       NCT_RPS: ${NCT_RPS:-}
       NCT_POLL_MINUTES: ${NCT_POLL_MINUTES:-}

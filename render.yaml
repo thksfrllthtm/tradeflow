@@ -44,5 +44,8 @@ services:
       # (без ключа компании её заявки не отправляются). Новую компанию добавить такой же переменной.
       - key: NCT_API_KEY_357
         sync: false
+      # Компания «Лидер» (имя переменной латиницей, сотрудник видит «Лидер»).
+      - key: NCT_API_KEY_LIDER
+        sync: false
       - key: NCT_BASE_URL
         value: "https://nationalcatalog.kz/gwp"

@@ -61,4 +61,8 @@ func TestNCTAPIKeys(t *testing.T) {
 	if len(got) != 2 || got["357"] != "key-357" || got["Альфа"] != "a=b" {
 		t.Fatalf("%v", got)
 	}
+	// Имя переменной на хостинге — латиницей; сотрудник видит компанию по-русски.
+	if got := nctAPIKeys([]string{"NCT_API_KEY_LIDER=key-lider"}); len(got) != 1 || got["Лидер"] != "key-lider" {
+		t.Fatalf("%v", got)
+	}
 }

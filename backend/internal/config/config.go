@@ -308,8 +308,15 @@ func nctAPIKeys(environ []string) map[string]string {
 		name, value, _ := strings.Cut(entry, "=")
 		company, ok := strings.CutPrefix(name, "NCT_API_KEY_")
 		if value = strings.TrimSpace(value); ok && company != "" && value != "" {
+			if shown, named := nctCompanyNames[company]; named {
+				company = shown
+			}
 			keys[company] = value
 		}
 	}
 	return keys
 }
+
+// nctCompanyNames — как компания называется для сотрудника, если имя переменной на хостинге пришлось писать
+// латиницей: NCT_API_KEY_LIDER — компания «Лидер».
+var nctCompanyNames = map[string]string{"LIDER": "Лидер"}
