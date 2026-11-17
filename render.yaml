@@ -47,5 +47,7 @@ services:
       # Компания «Лидер» (имя переменной латиницей, сотрудник видит «Лидер»).
       - key: NCT_API_KEY_LIDER
         sync: false
+      - key: NCT_API_KEY_BKT
+        sync: false
       - key: NCT_BASE_URL
         value: "https://nationalcatalog.kz/gwp"
