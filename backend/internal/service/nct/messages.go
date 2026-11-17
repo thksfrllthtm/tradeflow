@@ -5,10 +5,13 @@ package nct
 // тоже, с пояснением по коду ответа.
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // nctFieldNames — поля НКТ (английское название или код атрибута, в нижнем регистре) → колонка таблицы партии.
@@ -42,7 +45,9 @@ var nctPhrases = []struct {
 	{regexp.MustCompile(`(?i)^(?:field |attribute )?(.+?) (?:is invalid|has invalid (?:value|format)|is not valid)$`), "неверное значение поля «%s» — исправьте его в таблице"},
 	{regexp.MustCompile(`(?i)^(?:field |attribute )?(.+?) not found in dictionary$`), "значения поля «%s» нет в справочнике НКТ — выберите значение из справочника"},
 	{regexp.MustCompile(`(?i)potential duplicate products? found`), "в НКТ есть похожие карточки — выберите одну из них или продолжите с новой"},
+	{regexp.MustCompile(`(?i)rejected: this product card already exists`), "заявка отклонена: такая карточка товара уже есть в НКТ"},
 	{regexp.MustCompile(`(?i)already exists`), "такая карточка или заявка уже есть в НКТ"},
+	{regexp.MustCompile(`(?i)is not in DUPLICATE_REVIEW`), "заявка уже не ждёт выбора похожих карточек — обновите страницу"},
 	{regexp.MustCompile(`(?i)not found`), "НКТ не нашёл заявку или карточку"},
 }
 
@@ -64,6 +69,37 @@ func translatePhrase(phrase string) (string, bool) {
 		return fmt.Sprintf(p.text, args...), true
 	}
 	return phrase, false
+}
+
+// statusDetailView — ответ НКТ о заявке для показа: английские comment и reason («The request was rejected: this
+// product card already exists») — по-русски, с заглавной буквы. Русский и незнакомый текст, остальные поля — как есть.
+func statusDetailView(raw json.RawMessage) json.RawMessage {
+	var detail map[string]json.RawMessage
+	if json.Unmarshal(raw, &detail) != nil {
+		return raw
+	}
+	changed := false
+	for _, key := range []string{"comment", "reason"} {
+		var text string
+		if json.Unmarshal(detail[key], &text) != nil || text == "" || hasCyrillic(text) {
+			continue
+		}
+		translated, ok := translatePhrase(text)
+		if !ok {
+			continue
+		}
+		first, size := utf8.DecodeRuneInString(translated)
+		detail[key], _ = json.Marshal(string(unicode.ToUpper(first)) + translated[size:])
+		changed = true
+	}
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(detail)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 // friendlyMessage — текст ошибки НКТ для строки партии и тостов.

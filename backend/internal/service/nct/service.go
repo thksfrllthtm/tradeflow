@@ -309,7 +309,13 @@ func rowView(row repository.NCTRow) RowView {
 	view := RowView{
 		ID: row.ID, SourceRow: row.SourceRow, OKTRUCandidates: rawOr(row.OKTRUCandidates, "[]"), OKTRUState: row.OKTRUState,
 		OKTRUConfirmed: row.OKTRUConfirmed, RequestID: row.RequestID, Status: row.Status, NTIN: row.NTIN, ProductURL: row.ProductURL,
-		StatusDetail: rawOr(row.StatusDetail, "{}"), Duplicates: rawOr(row.Duplicates, "[]"), Error: legacyMessage(row.Error), UpdatedAt: row.UpdatedAt,
+		StatusDetail: statusDetailView(rawOr(row.StatusDetail, "{}")), Duplicates: rawOr(row.Duplicates, "[]"), Error: legacyMessage(row.Error), UpdatedAt: row.UpdatedAt,
+	}
+	// НКТ отклоняет заявку, если такая карточка уже есть, и в том же ответе отдаёт её NTIN (заявки 50533492 и
+	// 50533546, 2026-11-17: одинаковые строки инвойса, карточка создана по первой). Сотруднику это не отказ:
+	// NTIN получен — в таблице и в отчёте строка «Выбран существующий». В базе статус остаётся как у НКТ.
+	if view.Status == "rejected" && view.NTIN != "" {
+		view.Status = "existingProductSelected"
 	}
 	_ = json.Unmarshal(row.Source, &view.Source)
 	_ = json.Unmarshal(row.Fields, &view.Fields)
@@ -498,71 +504,135 @@ func (s *Service) Send(ctx context.Context, rowIDs []int64) error {
 		return &service.ValidationError{Field: "rowIds", Message: "Выберите строки для отправки"}
 	}
 	go func() {
-		for _, id := range rowIDs {
-			if err := s.sendRow(s.background, id); err != nil {
-				log.Printf("nct: send row %d: %v", id, err)
-			}
-		}
+		s.sendRows(s.background, rowIDs)
 		kick(s.pollKick)
 	}()
 	return nil
 }
 
+// sendRows — отправка по порядку; строки с одинаковым наименованием — группой на месте первой из них: сначала
+// черновики всех, затем все подряд на модерацию. НКТ заводит карточку секунд через десять после модерации и с этого
+// момента отклоняет такую же заявку, отдавая NTIN существующей карточки (2026-11-17, шуруповёрт: строки 19, 22, 50).
+// Пока карточки нет, каждая строка получает свою карточку и свой NTIN — так решено (одна строка инвойса — один NTIN).
+// ponytail: без гарантии — при большой группе или медленном НКТ хвост группы получит NTIN первой карточки;
+// надёжно — только разные наименования (модель или артикул в наименовании).
+func (s *Service) sendRows(ctx context.Context, rowIDs []int64) {
+	type prepared struct {
+		id, requestID int64
+		client        *Client
+	}
+	for _, group := range s.sameNameGroups(ctx, rowIDs) {
+		ready := make([]prepared, 0, len(group))
+		for _, id := range group {
+			client, requestID, err := s.prepareRow(ctx, id)
+			if err != nil {
+				log.Printf("nct: send row %d: %v", id, err)
+			} else if client != nil {
+				ready = append(ready, prepared{id: id, requestID: requestID, client: client})
+			}
+		}
+		for _, item := range ready {
+			if err := s.moderateRow(ctx, item.id, item.client, item.requestID); err != nil {
+				log.Printf("nct: send row %d: %v", item.id, err)
+			}
+		}
+	}
+}
+
+// sameNameGroups — строки в порядке отправки; с одинаковым name_ru (без регистра и пробелов по краям) — в одной
+// группе на месте первой. Строка, которая не прочиталась или без наименования, — сама по себе.
+func (s *Service) sameNameGroups(ctx context.Context, rowIDs []int64) [][]int64 {
+	groups := make([][]int64, 0, len(rowIDs))
+	index := map[string]int{}
+	for _, id := range rowIDs {
+		key := ""
+		if row, err := s.store.NCTRow(ctx, id); err == nil {
+			var fields Fields
+			_ = json.Unmarshal(row.Fields, &fields)
+			key = strings.ToLower(strings.TrimSpace(fields.NameRu))
+		}
+		if at, ok := index[key]; ok {
+			groups[at] = append(groups[at], id)
+			continue
+		}
+		if key != "" {
+			index[key] = len(groups)
+		}
+		groups = append(groups, []int64{id})
+	}
+	return groups
+}
+
 // sendRow — черновик (если заявки ещё нет) → обновление (если есть) → модерация. Идемпотентно: заявка
 // создаётся, только если ClaimNCTRow перевёл строку из draft в creating; повторный запуск её не создаст.
 func (s *Service) sendRow(ctx context.Context, id int64) error {
+	client, requestID, err := s.prepareRow(ctx, id)
+	if err != nil || client == nil {
+		return err
+	}
+	return s.moderateRow(ctx, id, client, requestID)
+}
+
+// prepareRow — первая половина отправки: заявка создана или обновлена, осталось отправить её на модерацию.
+// Клиент nil — отправлять нечего: причина записана в строке или заявка уже на модерации / завершена.
+func (s *Service) prepareRow(ctx context.Context, id int64) (*Client, int64, error) {
 	row, err := s.store.NCTRow(ctx, id)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
 	var fields Fields
 	_ = json.Unmarshal(row.Fields, &fields)
 	if !row.OKTRUConfirmed || fields.OKTRU == "" {
-		return s.store.SetNCTRowError(ctx, id, "Подтвердите ОКТРУ перед отправкой")
+		return nil, 0, s.store.SetNCTRowError(ctx, id, "Подтвердите ОКТРУ перед отправкой")
 	}
 	body, err := s.requestBody(ctx, fields)
 	if err != nil {
-		return s.store.SetNCTRowError(ctx, id, err.Error())
+		return nil, 0, s.store.SetNCTRowError(ctx, id, err.Error())
 	}
 	client, err := s.clientFor(ctx, row.BatchID)
 	var noKey *service.ValidationError
 	if errors.As(err, &noKey) {
-		return s.store.SetNCTRowError(ctx, id, noKey.Message)
+		return nil, 0, s.store.SetNCTRowError(ctx, id, noKey.Message)
 	} else if err != nil {
-		return err
+		return nil, 0, err
 	}
 	var requestID int64
 	switch {
 	case row.RequestID == nil && row.Status == "draft":
 		claimed, err := s.store.ClaimNCTRow(ctx, id)
 		if err != nil || !claimed {
-			return err
+			return nil, 0, err
 		}
 		requestID, err = client.CreateRequest(ctx, body)
 		if err != nil {
 			var apiErr *APIError
 			if errors.As(err, &apiErr) && apiErr.Definite() {
 				_, releaseErr := s.store.ReleaseNCTRow(ctx, id, err.Error())
-				return releaseErr
+				return nil, 0, releaseErr
 			}
 			// Ответа нет (обрыв, 5xx): заявка могла создаться. Повторно не создаём — сотрудник проверяет портал.
-			return s.store.SetNCTRowError(ctx, id, "Не удалось понять, создана ли заявка ("+err.Error()+"). Проверьте список заявок на портале НКТ; если заявки нет — нажмите «Сбросить» и отправьте снова")
+			return nil, 0, s.store.SetNCTRowError(ctx, id, "Не удалось понять, создана ли заявка ("+err.Error()+"). Проверьте список заявок на портале НКТ; если заявки нет — нажмите «Сбросить» и отправьте снова")
 		}
 		if err := s.store.SaveNCTRequestID(ctx, id, requestID); err != nil {
-			return fmt.Errorf("заявка %d создана, но не сохранена: %w", requestID, err)
+			return nil, 0, fmt.Errorf("заявка %d создана, но не сохранена: %w", requestID, err)
 		}
 	case row.RequestID != nil && (row.Status == "new" || row.Status == "underRevision" || row.Status == "cancelled"):
 		requestID = *row.RequestID
 		if err := client.UpdateRequest(ctx, requestID, body); err != nil {
-			return s.store.SetNCTRowError(ctx, id, err.Error())
+			return nil, 0, s.store.SetNCTRowError(ctx, id, err.Error())
 		}
 	default:
-		return nil // заявка создаётся или уже на модерации / завершена
+		return nil, 0, nil // заявка создаётся или уже на модерации / завершена
 	}
+	return client, requestID, nil
+}
+
+// moderateRow — вторая половина отправки: заявка уходит на модерацию, строка — «На модерации».
+func (s *Service) moderateRow(ctx context.Context, id int64, client *Client, requestID int64) error {
 	if err := client.SendToModeration(ctx, requestID); err != nil {
 		return s.store.SetNCTRowError(ctx, id, err.Error())
 	}
-	row, err = s.store.NCTRow(ctx, id)
+	row, err := s.store.NCTRow(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -612,12 +682,28 @@ func (s *Service) pollWorker(ctx context.Context) {
 			log.Printf("nct: poll: %v", err)
 			continue
 		}
+		// Заявки, которые ждут решения по похожим карточкам (в том числе с прошлых версий): опрос сам продолжит с новой.
+		revision, err := s.db.NCTRowsWithStatus(ctx, []string{"underRevision"})
+		if err != nil {
+			log.Printf("nct: poll: %v", err)
+		}
+		for _, row := range revision {
+			if hasDuplicates(row.Duplicates) {
+				rows = append(rows, row)
+			}
+		}
 		for _, row := range rows {
 			if err := s.pollRow(ctx, row); err != nil {
 				log.Printf("nct: poll row %d: %v", row.ID, err)
 			}
 		}
 	}
+}
+
+// hasDuplicates — в строке сохранён непустой список похожих карточек.
+func hasDuplicates(raw repository.JSON) bool {
+	var items []json.RawMessage
+	return json.Unmarshal(raw, &items) == nil && len(items) > 0
 }
 
 // pollRow — статус заявки: NTIN и ссылка (completed, existingProductSelected, rejected с существующей
@@ -658,6 +744,13 @@ func (s *Service) pollRow(ctx context.Context, row repository.NCTRow) error {
 				row.Status = "onModeration"
 				comment = fmt.Sprintf("Автоматически выбрана существующая карточка %s (совпадение %.1f %%)", best.NTIN, best.Similarity)
 			}
+		} else if err := client.DuplicateDecision(ctx, *row.RequestID, "CONTINUE", ""); err != nil {
+			// Решение не прошло — похожие карточки остаются в строке: сотрудник выберет сам, опрос попробует ещё раз.
+			row.Error = err.Error()
+		} else {
+			// Каждой строке инвойса — своя карточка (решение 2026-11-17): похожие карточки НКТ не выбираем и не спрашиваем.
+			row.Status, row.Duplicates = "onModeration", repository.JSON("[]")
+			comment = "Похожие карточки в НКТ — продолжено с новой карточкой"
 		}
 	}
 	return s.store.SaveNCTRowState(ctx, row, comment)
@@ -697,6 +790,11 @@ func (s *Service) DuplicateDecision(ctx context.Context, id int64, decision, nti
 		return err
 	}
 	if err := client.DuplicateDecision(ctx, *row.RequestID, decision, strings.TrimSpace(ntin)); err != nil {
+		// Строка могла устареть: НКТ уже решил сам («is not in DUPLICATE_REVIEW (current=PASSED)», заявка 50537379,
+		// 2026-11-17). Заявка больше не на доработке — вместо ошибки записываем её настоящий статус и NTIN.
+		if status, _, statusErr := client.Status(ctx, *row.RequestID); statusErr == nil && status.Code != "" && status.Code != "underRevision" {
+			return s.pollRow(ctx, row)
+		}
 		return err
 	}
 	comment := "Продолжить с новой карточкой"

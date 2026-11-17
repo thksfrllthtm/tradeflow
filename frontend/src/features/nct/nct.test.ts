@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { batchState, candidateNote, candidateScore, duplicateNames, findHeaderRow, guessColumns, rowFilters, sendable } from './nct'
+import { batchState, candidateNote, candidateScore, duplicateNames, findHeaderRow, guessColumns, manufacturerPatch, ntinSources, rowFilters, sendable } from './nct'
 import type { NctRow } from './nctApi'
 
 const row = (id: number, sourceRow: number, name: string, patch: Partial<NctRow> = {}): NctRow => ({
@@ -15,6 +15,28 @@ describe('duplicateNames', () => {
     expect(result.get(1)).toEqual([12])
     expect(result.get(2)).toEqual([11])
     expect(result.has(3)).toBe(false)
+  })
+})
+
+describe('ntinSources', () => {
+  it('называет строку партии, чью карточку взяла заявка; 0 — карточка не из партии', () => {
+    const result = ntinSources([
+      row(1, 19, 'Дрель', { status: 'completed', ntin: 'A' }), row(2, 22, 'Дрель', { status: 'existingProductSelected', ntin: 'A' }),
+      row(3, 30, 'Нож', { status: 'existingProductSelected', ntin: 'B' }),
+    ])
+    expect([...result]).toEqual([[2, 19], [3, 0]])
+  })
+})
+
+describe('manufacturerPatch', () => {
+  it('меняет производителя и в наименованиях, где он стоит', () => {
+    const fields = { ...row(1, 19, 'Сабвуферы Zunlang Factory').fields, short_name_ru: 'Сабвуферы', a4282e5d: 'Zunlang Factory' }
+    expect(manufacturerPatch(fields, 'Zunlang Factory Co., Ltd.')).toEqual({
+      a4282e5d: 'Zunlang Factory Co., Ltd.', name_ru: 'Сабвуферы Zunlang Factory Co., Ltd.', name_kk: 'Сабвуферы Zunlang Factory Co., Ltd.',
+    })
+  })
+  it('без прежнего производителя наименования не трогает', () => {
+    expect(manufacturerPatch(row(1, 19, 'Сабвуферы').fields, 'X Ltd.')).toEqual({ a4282e5d: 'X Ltd.' })
   })
 })
 

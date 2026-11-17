@@ -51,15 +51,6 @@ export function matchesQuery(row: NctRow, query: string) {
   return String(row.sourceRow) === q || [row.fields.name_ru, row.source.name, row.fields.tnved, row.ntin, row.oktruName].some((value) => value.toLowerCase().includes(q))
 }
 
-// Короткая подсказка под статусом: что случилось и что делать.
-export function statusHint(row: NctRow): string {
-  if (row.error) return row.error
-  if (row.duplicates.length > 0) return 'Похожие карточки — выберите'
-  if (row.status === 'underRevision') return row.statusDetail.revisionDetails?.length ? 'Исправьте поля с замечаниями' : row.statusDetail.comment ?? ''
-  if (row.status === 'rejected') return row.statusDetail.comment ?? ''
-  return ''
-}
-
 // Номера строк с одинаковым name_ru внутри партии: предупреждение (НКТ проверяет уникальность наименования).
 export function duplicateNames(rows: NctRow[]): Map<number, number[]> {
   const byName = new Map<string, number[]>()
@@ -73,6 +64,14 @@ export function duplicateNames(rows: NctRow[]): Map<number, number[]> {
     if (same.length > 1) result.set(row.id, same.filter((source) => source !== row.sourceRow))
   }
   return result
+}
+
+// Строки «Выбран существующий» — заявка взяла NTIN карточки, которая уже была в НКТ: номер строки партии, по которой
+// эта карточка создана (первая «Выполнено» с тем же NTIN); 0 — карточка не из этой партии.
+export function ntinSources(rows: NctRow[]): Map<number, number> {
+  const created = new Map<string, number>()
+  for (const row of rows) if (row.status === 'completed' && row.ntin && !created.has(row.ntin)) created.set(row.ntin, row.sourceRow)
+  return new Map(rows.filter((row) => row.status === 'existingProductSelected').map((row) => [row.id, created.get(row.ntin) ?? 0]))
 }
 
 // Колонки инвойса по заголовкам: наименование, HC code, производитель (−1 — не найдена; сотрудник выберет сам).
@@ -103,6 +102,18 @@ export function remarksByField(row: NctRow): Partial<Record<keyof NctFields, str
     for (const key of keys) if (key in row.fields) result[key as keyof NctFields] = item.comment
   }
   return result
+}
+
+// Правка производителя: загрузка инвойса дописывает его в конец наименований, поэтому в наименованиях, где он
+// стоит, он меняется вместе с полем (НКТ сверяет их между собой). Наименование без производителя не трогаем.
+export function manufacturerPatch(fields: NctFields, value: string): Partial<NctFields> {
+  const old = fields.a4282e5d.trim()
+  const patch: Partial<NctFields> = { a4282e5d: value }
+  if (old) for (const key of ['name_ru', 'name_kk', 'short_name_ru'] as const) {
+    // Замена функцией: в названии может быть «$», а в строке замены он служебный.
+    if (fields[key].includes(old)) patch[key] = fields[key].replace(old, () => value)
+  }
+  return patch
 }
 
 // Откуда кандидат ОКТРУ и почему: у ИИ — его объяснение, у прошлых выборов — для какого кода, у поиска — просто «по словам».

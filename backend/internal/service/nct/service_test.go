@@ -151,7 +151,15 @@ func confirmedRow(id int64) repository.NCTRow {
 // fakeNCT — заглушка API НКТ: считает вызовы по методам.
 type fakeNCT struct {
 	creates, updates, moderations, deletes, cancels atomic.Int32
-	createStatus                  int
+	createStatus                                    int
+	mu                                              sync.Mutex
+	calls                                           []string // порядок создания и отправки на модерацию
+}
+
+func (f *fakeNCT) call(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, name)
 }
 
 func (f *fakeNCT) handler(t *testing.T) http.HandlerFunc {
@@ -159,6 +167,7 @@ func (f *fakeNCT) handler(t *testing.T) http.HandlerFunc {
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/products/requests"):
 			f.creates.Add(1)
+			f.call("create")
 			if f.createStatus != 0 {
 				w.WriteHeader(f.createStatus)
 				w.Write([]byte(`{"code":"VALIDATION_ERROR","message":"Неверный ОКТРУ"}`))
@@ -171,6 +180,7 @@ func (f *fakeNCT) handler(t *testing.T) http.HandlerFunc {
 			w.Write([]byte(`{"id":4125}`))
 		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/moderation"):
 			f.moderations.Add(1)
+			f.call("moderate")
 		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/requests/4125"):
 			f.updates.Add(1)
 		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/requests/4125"):
@@ -268,6 +278,25 @@ func TestSendRowIsIdempotent(t *testing.T) {
 	}
 	if api.creates.Load() != 1 || api.updates.Load() != 1 || api.moderations.Load() != 2 {
 		t.Fatalf("создано %d, обновлено %d, на модерацию %d", api.creates.Load(), api.updates.Load(), api.moderations.Load())
+	}
+}
+
+// Одинаковые строки отправляются группой на месте первой из них: сначала черновики всех, потом все подряд на
+// модерацию — пока НКТ не завёл карточку по первой (после этого такие же заявки отклоняются с её NTIN).
+// Строки с другим наименованием — как раньше, по одной.
+func TestSendRowsGroupsSameNames(t *testing.T) {
+	api := &fakeNCT{}
+	other := confirmedRow(2)
+	other.Fields = repository.JSON(strings.ReplaceAll(string(other.Fields), "Сверло X", "Бита Y"))
+	svc, st := testService(t, api, confirmedRow(1), other, confirmedRow(3))
+	svc.sendRows(context.Background(), []int64{1, 2, 3})
+	if got, want := strings.Join(api.calls, " "), "create create moderate moderate create moderate"; got != want {
+		t.Fatalf("порядок запросов: получили %q, ждали %q", got, want)
+	}
+	for id, row := range st.rows {
+		if row.Status != "onModeration" {
+			t.Fatalf("строка %d: %+v", id, row)
+		}
 	}
 }
 
@@ -384,7 +413,8 @@ func pollingRow(status string) repository.NCTRow {
 	return row
 }
 
-func statusAPI(t *testing.T, status string, duplicates string, decisions *atomic.Int32) http.HandlerFunc {
+// statusAPI — заглушка опроса заявки; want — какое решение по похожим карточкам ждём (USE_EXISTING — с лучшей карточкой).
+func statusAPI(t *testing.T, status string, duplicates string, decisions *atomic.Int32, want string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/status"):
@@ -395,7 +425,7 @@ func statusAPI(t *testing.T, status string, duplicates string, decisions *atomic
 			decisions.Add(1)
 			var body map[string]string
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			if body["decision"] != "USE_EXISTING" || body["ntin"] != "0200289239164" {
+			if body["decision"] != want || want == "USE_EXISTING" && body["ntin"] != "0200289239164" || want == "CONTINUE" && body["ntin"] != "" {
 				t.Errorf("решение %v", body)
 			}
 		default:
@@ -408,7 +438,7 @@ func statusAPI(t *testing.T, status string, duplicates string, decisions *atomic
 func TestPollRowExistingCardSavesNTIN(t *testing.T) {
 	st := &fakeStore{rows: map[int64]repository.NCTRow{1: pollingRow("onModeration")}}
 	svc := &Service{store: st, clients: oneCompany(testClient(t, statusAPI(t,
-		`{"code":"rejected","value":"Отклонено","comment":"Карточка уже существует","ntinCode":"0200121958529","productUrl":"https://nationalcatalog.kz/product/1"}`, "", nil)))}
+		`{"code":"rejected","value":"Отклонено","comment":"Карточка уже существует","ntinCode":"0200121958529","productUrl":"https://nationalcatalog.kz/product/1"}`, "", nil, "")))}
 	if err := svc.pollRow(context.Background(), st.rows[1]); err != nil {
 		t.Fatal(err)
 	}
@@ -416,21 +446,55 @@ func TestPollRowExistingCardSavesNTIN(t *testing.T) {
 	if row.Status != "rejected" || row.NTIN != "0200121958529" || row.ProductURL == "" || len(st.history) != 1 {
 		t.Fatalf("%+v %v", row, st.history)
 	}
+	// Сотруднику это не отказ: NTIN получен — строка показывается как «Выбран существующий». Отказ без NTIN — отказ.
+	if got := rowView(row).Status; got != "existingProductSelected" {
+		t.Fatalf("отказ с NTIN показан как %q", got)
+	}
+	row.NTIN = ""
+	if got := rowView(row).Status; got != "rejected" {
+		t.Fatalf("отказ без NTIN показан как %q", got)
+	}
 }
 
-// Похожие карточки: список сохраняется; автовыбор выключен — решения нет.
-func TestPollRowDuplicatesWaitForUser(t *testing.T) {
+// Похожие карточки: автовыбор существующей выключен — заявка сама продолжается с новой карточкой (строке нужен
+// свой NTIN), сотрудника не спрашиваем.
+func TestPollRowDuplicatesContinueWithNewCard(t *testing.T) {
 	var decisions atomic.Int32
 	st := &fakeStore{rows: map[int64]repository.NCTRow{1: pollingRow("onModeration")}}
 	svc := &Service{store: st, clients: oneCompany(testClient(t, statusAPI(t,
 		`{"code":"underRevision","reason":"Potential duplicate products found","nextAction":{"method":"GET","endpoint":"/gwp/portal/api/v1/products/requests/4125/duplicates"}}`,
-		`[{"orderNumber":1,"name":"Сверло","ntin":"0200289239164","similarity":97.2}]`, &decisions)))}
+		`[{"orderNumber":1,"name":"Сверло","ntin":"0200289239164","similarity":97.2}]`, &decisions, "CONTINUE")))}
 	if err := svc.pollRow(context.Background(), st.rows[1]); err != nil {
 		t.Fatal(err)
 	}
 	row := st.rows[1]
-	if row.Status != "underRevision" || !strings.Contains(string(row.Duplicates), "0200289239164") || decisions.Load() != 0 {
+	if row.Status != "onModeration" || string(row.Duplicates) != "[]" || row.Error != "" || decisions.Load() != 1 {
 		t.Fatalf("%+v, решений %d", row, decisions.Load())
+	}
+}
+
+// Строка устарела: у нас она ждёт выбора похожей карточки, а в НКТ заявка уже выполнена (заявка 50537379, 2026-11-17:
+// «is not in DUPLICATE_REVIEW (current=PASSED)»). Решение не проходит — вместо ошибки строка получает настоящий статус.
+func TestDuplicateDecisionOnStaleRowRefreshesStatus(t *testing.T) {
+	row := pollingRow("underRevision")
+	row.Duplicates = repository.JSON(`[{"ntin":"0200289239164","similarity":85}]`)
+	st := &fakeStore{rows: map[int64]repository.NCTRow{1: row}}
+	svc := &Service{store: st, pollKick: make(chan struct{}, 1), clients: oneCompany(testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/duplicate-decision"):
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			w.Write([]byte(`{"message":"Request 4125 is not in DUPLICATE_REVIEW (current=PASSED)"}`))
+		case strings.HasSuffix(r.URL.Path, "/status"):
+			w.Write([]byte(`{"code":"completed","value":"Completed","ntinCode":"0200454580862","productUrl":"https://nationalcatalog.kz/product/52956289"}`))
+		default:
+			t.Errorf("неожиданный запрос %s", r.URL.Path)
+		}
+	}))}
+	if err := svc.DuplicateDecision(context.Background(), 1, "CONTINUE", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.rows[1]; got.Status != "completed" || got.NTIN != "0200454580862" || string(got.Duplicates) != "[]" {
+		t.Fatalf("%+v", got)
 	}
 }
 
@@ -440,7 +504,7 @@ func TestPollRowAutoDuplicateDecision(t *testing.T) {
 	st := &fakeStore{rows: map[int64]repository.NCTRow{1: pollingRow("onModeration")}, settings: `{"autoDuplicateThreshold":95}`}
 	svc := &Service{store: st, clients: oneCompany(testClient(t, statusAPI(t,
 		`{"code":"underRevision","nextAction":{"endpoint":"/gwp/portal/api/v1/products/requests/4125/duplicates"}}`,
-		`[{"ntin":"0200000000001","similarity":80},{"ntin":"0200289239164","similarity":97.2}]`, &decisions)))}
+		`[{"ntin":"0200000000001","similarity":80},{"ntin":"0200289239164","similarity":97.2}]`, &decisions, "USE_EXISTING")))}
 	if err := svc.pollRow(context.Background(), st.rows[1]); err != nil {
 		t.Fatal(err)
 	}

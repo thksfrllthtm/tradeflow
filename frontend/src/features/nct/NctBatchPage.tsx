@@ -1,4 +1,4 @@
-import { FocusEvent, KeyboardEvent, MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { FocusEvent, KeyboardEvent, MouseEvent, ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
@@ -8,7 +8,7 @@ import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { EmptyRow, NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
 import { CopyColumn } from '@/shared/components/CopyCode/CopyColumn'
 import { excelTextColumnHtml } from '@/shared/lib/excelColumn'
-import { AlertIcon, CheckIcon, DownloadIcon, ExternalIcon, TrashIcon } from '@/shared/components/icons'
+import { AlertIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, DownloadIcon, ExternalIcon, TrashIcon } from '@/shared/components/icons'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { Toast } from '@/shared/components/Toast/Toast'
@@ -19,7 +19,7 @@ import { plural } from '@/shared/lib/plural'
 import { formatCode } from '@/shared/tnved/codes'
 import { navigate, paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
-import { duplicateNames, editable, fieldLabels, matchesQuery, remarksByField, RowFilter, rowFilters, sendable, statusHint, statusLabels, statusTone, waiting } from './nct'
+import { duplicateNames, editable, fieldLabels, manufacturerPatch, matchesQuery, ntinSources, remarksByField, RowFilter, rowFilters, sendable, statusLabels, statusTone, waiting } from './nct'
 import { NctBatch, NctFields, NctHistory, NctModuleStatus, NctRow, NctUnit, nctApi } from './nctApi'
 import { OktruPicker } from './OktruPicker'
 import { ActionMenu } from './ActionMenu'
@@ -93,6 +93,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
   }, [batch, fast, slow, load])
 
   const sameNames = useMemo(() => duplicateNames(rows), [rows])
+  const ntinFrom = useMemo(() => ntinSources(rows), [rows])
   const counts = useMemo(() => Object.fromEntries(rowFilters.map((item) => [item.value, rows.filter(item.test).length])) as Record<RowFilter, number>, [rows])
   const activeTest = rowFilters.find((item) => item.value === filter)!.test
   const visible = rows.filter((row) => activeTest(row) && matchesQuery(row, query))
@@ -276,7 +277,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
             </tr></thead>
             <tbody>
               {visible.length === 0 ? <EmptyRow colSpan={columns}>{!batch ? 'Загружаем…' : query ? NOTHING_FOUND : emptyText[filter]}</EmptyRow>
-                : visible.map((row) => <BatchRow key={row.id} row={row} same={sameNames.get(row.id)} selected={selected.has(row.id)}
+                : visible.map((row) => <BatchRow key={row.id} row={row} same={sameNames.get(row.id)} ntinFrom={ntinFrom.get(row.id)} selected={selected.has(row.id)}
                   history={batch?.history.filter((item) => item.rowId === row.id) ?? []} units={units} countries={countries} actions={actions} onToggle={(event) => toggle(event, row.id)} />)}
             </tbody>
           </table>
@@ -323,17 +324,34 @@ function Cell({ value, label, disabled, remark, format, onSave }: {
 const fromInvoice = (source: string, value: string, code = false) => source && source.trim() !== value.trim()
   ? <span className="nct-sub" title={source}>в инвойсе: {code ? <code>{formatCode(source)}</code> : source}</span> : null
 
-function BatchRow({ row, same, selected, history, units, countries, actions, onToggle }: {
-  row: NctRow; same?: number[]; selected: boolean; history: NctHistory[]; units: string[]; countries: NctUnit[]; actions: RowActions; onToggle: (event: MouseEvent) => void
+function BatchRow({ row, same, ntinFrom, selected, history, units, countries, actions, onToggle }: {
+  // ntinFrom — строка взяла NTIN готовой карточки: номер строки партии с этой карточкой (0 — карточка не из партии).
+  row: NctRow; same?: number[]; ntinFrom?: number; selected: boolean; history: NctHistory[]; units: string[]; countries: NctUnit[]; actions: RowActions; onToggle: (event: MouseEvent) => void
 }) {
   const { busy, save, confirm, act } = actions
   const canEdit = editable(row.status)
   const remarks = remarksByField(row)
-  const hint = statusHint(row)
   const linked = row.fields.name_kk === row.fields.name_ru && row.fields.short_name_ru === row.fields.name_ru
   const resend = canEdit && row.status !== 'draft' && row.requestId !== null && row.duplicates.length === 0 && row.fields.oktru !== ''
   const field = (key: keyof NctFields, format?: (value: string) => string) => <Cell value={row.fields[key]} label={`${fieldLabels[key]}, строка ${row.sourceRow}`}
-    disabled={!canEdit} remark={remarks[key]} format={format} onSave={(value) => save(row, { [key]: value })} />
+    disabled={!canEdit} remark={remarks[key]} format={format} onSave={(value) => save(row, key === 'a4282e5d' ? manufacturerPatch(row.fields, value) : { [key]: value })} />
+  // Поля заявки: в своей колонке и — если у НКТ к полю замечание — ещё раз в строке замечания (правка там же, где текст).
+  const nameCell = <Cell value={row.fields.name_ru} label={`Наименование, строка ${row.sourceRow}`} disabled={!canEdit} remark={remarks.name_ru}
+    onSave={(value) => save(row, linked ? { name_ru: value, name_kk: value, short_name_ru: value } : { name_ru: value })} />
+  // Выбор в списке или в поиске — решение сотрудника: ОКТРУ сразу подтверждён (и в таких же строках инвойса).
+  const oktruPicker = <OktruPicker row={row} disabled={!canEdit} remark={remarks.oktru} onChoose={(code) => void save(row, { oktru: code }, true)} />
+  const countryPicker = <CountryPicker value={row.fields.country} countries={countries} label={`${fieldLabels.country}, строка ${row.sourceRow}`}
+    disabled={!canEdit} remark={remarks.country} onChoose={(country) => void save(row, { country })} />
+  // Выбор из единиц компании (настройки); единица строки, которой там нет, остаётся в списке.
+  const unitSelect = <select className={remarks.measure_unit ? 'nct-cell remark' : 'nct-cell'} value={row.fields.measure_unit} disabled={!canEdit}
+    aria-label={`${fieldLabels.measure_unit}, строка ${row.sourceRow}`} title={remarks.measure_unit ? `Замечание НКТ: ${remarks.measure_unit}` : undefined}
+    onChange={(event) => void save(row, { measure_unit: event.target.value })}>
+    {(units.includes(row.fields.measure_unit) ? units : [row.fields.measure_unit, ...units]).map((name) => <option key={name} value={name}>{name}</option>)}
+  </select>
+  // code — код атрибута из замечания НКТ (measure — единица с количеством).
+  const edit = (code: string): ReactNode => code === 'name_ru' ? nameCell : code === 'oktru' ? oktruPicker : code === 'country' ? countryPicker
+    : code === 'measure' || code === 'measure_unit' ? unitSelect : code === 'tnved' ? field('tnved', formatCode)
+    : code === 'a4282e5d' || code === 'name_kk' || code === 'short_name_ru' ? field(code) : null
 
   return <>
     <tr className={selected ? 'selected' : undefined} title={history.length ? history.map((item) =>
@@ -341,8 +359,7 @@ function BatchRow({ row, same, selected, history, units, countries, actions, onT
       <td className="nct-check" onClick={onToggle}><input type="checkbox" checked={selected} readOnly aria-label={`Выбрать строку ${row.sourceRow}`} /></td>
       <td className="nct-row-col">{row.sourceRow}</td>
       <td className="nct-name-col">
-        <Cell value={row.fields.name_ru} label={`Наименование, строка ${row.sourceRow}`} disabled={!canEdit} remark={remarks.name_ru}
-          onSave={(value) => save(row, linked ? { name_ru: value, name_kk: value, short_name_ru: value } : { name_ru: value })} />
+        {nameCell}
         <span className="nct-sub" title={row.source.name}>
           {same && <span className="tag nct-same" title="Такое же наименование: НКТ может счесть строки похожими карточками">как в стр. {same.join(', ')}</span>}
           {row.source.name}
@@ -350,8 +367,7 @@ function BatchRow({ row, same, selected, history, units, countries, actions, onT
       </td>
       <td className="nct-oktru-col">
         {row.oktruState === 'pending' ? <span className="nct-pending pulse">Подбор…</span> : <>
-          {/* Выбор в списке или в поиске — решение сотрудника: ОКТРУ сразу подтверждён (и в таких же строках инвойса). */}
-          <OktruPicker row={row} disabled={!canEdit} remark={remarks.oktru} onChoose={(code) => void save(row, { oktru: code }, true)} />
+          {oktruPicker}
           {row.fields.oktru && <span className="nct-sub">
             {row.oktruConfirmed ? <span className="nct-confirmed"><CheckIcon size={14} />подтверждён</span>
               : <>предложен
@@ -361,28 +377,28 @@ function BatchRow({ row, same, selected, history, units, countries, actions, onT
       </td>
       <td className="nct-status-col">
         <span className={`status-dot ${statusTone[row.status]}`}>{statusLabels[row.status]}</span>
-        {hint && <span className={row.error ? 'nct-sub nct-error-text' : 'nct-sub'} title={hint}>{hint}</span>}
-        {/* Действия — кнопками отдельным рядом, чтобы не сливались с подсказкой; главное — первым. */}
-        <span className="nct-row-actions">
-          {resend && <button type="button" className="sm" disabled={busy}
+        {/* Под статусом — одно действие; что не так и где править — строкой ниже (NctResponse). Удаление — тихая корзина справа. */}
+        <span className="nct-sub">
+          {ntinFrom !== undefined && (ntinFrom ? `взят NTIN строки ${ntinFrom}` : 'взят NTIN готовой карточки НКТ')}
+          {resend && <button type="button" className="button-link nct-confirm" disabled={busy}
             onClick={() => act({ title: 'Обновить заявку в НКТ и отправить её на модерацию снова?', action: 'Отправить повторно' }, () => nctApi.send([row.id]))}>Отправить повторно</button>}
-          {row.status === 'readyToPublish' && <button type="button" className="sm" disabled={busy}
+          {row.status === 'readyToPublish' && <button type="button" className="button-link nct-confirm" disabled={busy}
             onClick={() => act(null, () => nctApi.publish(row.id))}>Опубликовать</button>}
-          {row.status === 'creating' && row.error && <button type="button" className="secondary sm" disabled={busy}
+          {row.status === 'creating' && row.error && <button type="button" className="button-link nct-confirm" disabled={busy}
             onClick={() => act({ title: 'Заявки на портале НКТ точно нет? Строка снова станет неотправленной.', action: 'Сбросить' }, () => nctApi.reset(row.id))}>Сбросить</button>}
-          {row.status === 'rejected' && !row.ntin && <button type="button" className="sm" disabled={busy}
+          {row.status === 'rejected' && !row.ntin && <button type="button" className="button-link nct-confirm" disabled={busy}
             title="Отклонённую заявку НКТ править не даёт: строка вернётся в черновик, поправьте поля и отправьте новой заявкой"
             onClick={() => act({ title: `Создать заявку заново? Прежняя заявка ${row.requestId ?? ''} останется на портале отклонённой, строка вернётся в «Не отправлена» — поправьте поля и отправьте снова.`, action: 'Создать заново' },
               () => nctApi.recreate(row.id))}>Создать заново</button>}
-          {row.status === 'onModeration' && row.requestId !== null && <button type="button" className="secondary sm" disabled={busy}
+          {row.status === 'onModeration' && row.requestId !== null && <button type="button" className="button-link nct-confirm" disabled={busy}
             title="Снять заявку с модерации: она станет «Отозвано», поля можно поправить и отправить снова"
             onClick={() => act({ title: `Отозвать заявку ${row.requestId} с модерации? Она станет «Отозвано» — поля можно будет поправить и отправить снова.`, action: 'Отозвать' },
               () => nctApi.cancel(row.id))}>Отозвать</button>}
-          {row.requestId !== null && ['new', 'underRevision', 'cancelled'].includes(row.status) && <button type="button" className="secondary sm nct-delete" disabled={busy}
-            title="Удалить заявку в НКТ: строка вернётся в «Не отправлена», её можно поправить и отправить новой заявкой"
-            onClick={() => act({ title: `Удалить заявку ${row.requestId} в НКТ? Строка вернётся в «Не отправлена» — поправьте поля и отправьте новой заявкой.`, action: 'Удалить', danger: true },
-              () => nctApi.deleteRequest(row.id))}>Удалить заявку</button>}
         </span>
+        {row.requestId !== null && ['new', 'underRevision', 'cancelled'].includes(row.status) && <IconButton tone="ghost" size="xs" className="danger nct-row-delete" disabled={busy}
+          label="Удалить заявку в НКТ" title="Удалить заявку в НКТ: строка вернётся в «Не отправлена»"
+          onClick={() => act({ title: `Удалить заявку ${row.requestId} в НКТ? Строка вернётся в «Не отправлена» — поправьте поля и отправьте новой заявкой.`, action: 'Удалить', danger: true },
+            () => nctApi.deleteRequest(row.id))}><TrashIcon size={14} /></IconButton>}
       </td>
       <td className="nct-ntin-col">{row.ntin ? row.productUrl
         ? <a href={row.productUrl} target="_blank" rel="noreferrer"><code>{row.ntin}</code><ExternalIcon size={14} /></a>
@@ -390,61 +406,70 @@ function BatchRow({ row, same, selected, history, units, countries, actions, onT
         {row.requestId && <span className="nct-sub">заявка {row.requestId}</span>}
       </td>
       <td className="nct-tnved-col">{field('tnved', formatCode)}{fromInvoice(row.source.hsCode, row.fields.tnved, true)}</td>
-      <td className="nct-country-col"><CountryPicker value={row.fields.country} countries={countries} label={`${fieldLabels.country}, строка ${row.sourceRow}`}
-        disabled={!canEdit} remark={remarks.country} onChoose={(country) => void save(row, { country })} /></td>
+      <td className="nct-country-col">{countryPicker}</td>
       <td className="nct-unit-col">
-        {/* Выбор из единиц компании (настройки); единица строки, которой там нет, остаётся в списке. */}
-        <select className={remarks.measure_unit ? 'nct-cell remark' : 'nct-cell'} value={row.fields.measure_unit} disabled={!canEdit}
-          aria-label={`${fieldLabels.measure_unit}, строка ${row.sourceRow}`} title={remarks.measure_unit ? `Замечание НКТ: ${remarks.measure_unit}` : undefined}
-          onChange={(event) => void save(row, { measure_unit: event.target.value })}>
-          {(units.includes(row.fields.measure_unit) ? units : [row.fields.measure_unit, ...units]).map((name) => <option key={name} value={name}>{name}</option>)}
-        </select>
+        {unitSelect}
         <span className="nct-sub" title={fieldLabels.quantity}>код {row.fields.quantity || '—'}</span>
       </td>
       <td className="nct-maker-col">{field('a4282e5d')}{fromInvoice(row.source.manufacturer, row.fields.a4282e5d)}</td>
       <td className="nct-alt-col">{field('name_kk')}</td>
       <td className="nct-alt-col">{field('short_name_ru')}</td>
     </tr>
-    <NctResponse row={row} busy={busy} running={actions.running} act={act} />
+    <NctResponse row={row} busy={busy} running={actions.running} act={act} edit={canEdit ? edit : undefined} />
   </>
 }
 
 // Ответ НКТ (ошибка, замечания, похожие карточки) — строкой под строкой таблицы, только если он есть.
-function NctResponse({ row, busy, running, act }: { row: NctRow; busy: boolean; running: string; act: RowActions['act'] }) {
+function NctResponse({ row, busy, running, act, edit }: { row: NctRow; busy: boolean; running: string; act: RowActions['act']; edit?: (code: string) => ReactNode }) {
+  const [open, setOpen] = useState(false)
+  // Стрелка нужна, только если есть что раскрыть: скрытый текст или строка, обрезанная многоточием.
+  const box = useRef<HTMLDivElement>(null)
+  const [clipped, setClipped] = useState(false)
+  useLayoutEffect(() => {
+    if (!open) setClipped([...box.current?.querySelectorAll('.nct-fix-text') ?? []].some((item) => item.scrollWidth > item.clientWidth))
+  })
   const detail = row.statusDetail
   const duplicates = row.duplicates.length > 0 && row.status === 'underRevision'
-  if (!row.error && !detail.comment && !(detail.reason && !row.duplicates.length) && !detail.photoModeration && !detail.revisionDetails?.length && !duplicates) return null
-  // Свёрнуто в одну строку (у 10 строк с замечаниями — 10 строк, а не 10 простыней): какие поля и начало текста.
-  // Похожие карточки ждут выбора — раскрыты сразу.
-  const fields = detail.revisionDetails?.map((item) => fieldLabels[item.attributeCode as keyof NctFields] ?? item.attributeCode) ?? []
-  const brief = fields.length ? `${fields.join(', ')} — ${detail.revisionDetails![0].comment}`
-    : duplicates ? 'Похожие карточки — выберите' : row.error || detail.comment || detail.reason || detail.photoModeration?.comment || ''
+  const remarks = detail.revisionDetails ?? []
+  const notes = [row.error, detail.comment, !row.duplicates.length && detail.reason,
+    detail.photoModeration && `Фото: ${detail.photoModeration.score}% — ${detail.photoModeration.comment}`].filter(Boolean) as string[]
+  // Заявка завершена с NTIN — ответ НКТ уже не требует действий (в том числе «карточка уже есть»): строки под ней нет.
+  const done = (row.status === 'completed' || row.status === 'existingProductSelected') && !row.error
+  if (done || (!remarks.length && !notes.length && !duplicates)) return null
+  // Свёрнуто — по одной строке на замечание: поле, его значение (правится тут же) и начало текста. У десяти строк
+  // с замечаниями — десять коротких строк. Стрелка раскрывает текст целиком и общий ответ НКТ.
+  const head = remarks.length ? null : notes[0]
+  const rest = remarks.length ? notes : notes.slice(1)
   return <tr className="nct-note-row">
     <td colSpan={columns}>
-      <details className={row.error || row.status === 'rejected' ? 'nct-response error' : 'nct-response warn'} open={duplicates || undefined}>
-        <summary>
-          <b><AlertIcon size={14} />{row.error ? 'Ошибка отправки' : fields.length ? 'Замечания НКТ' : 'Ответ НКТ'}</b>
-          <span className="nct-brief">{brief}</span>
-          <span className="nct-more">Подробнее</span>
-        </summary>
-        {row.error && <p>{row.error}</p>}
-        {detail.comment && <p>{detail.comment}</p>}
-        {detail.revisionDetails?.map((item, index) => <p key={index}><b className="nct-field-name">{fieldLabels[item.attributeCode as keyof NctFields] ?? item.attributeCode}:</b> {item.comment}</p>)}
-        {detail.reason && !row.duplicates.length && <p>{detail.reason}</p>}
-        {detail.photoModeration && <p>Фото: {detail.photoModeration.score}% — {detail.photoModeration.comment}</p>}
-        {duplicates && <>
-          <p>Похожие карточки в НКТ — выберите существующую или продолжите с новой:</p>
-          <ul className="nct-dups">{[...row.duplicates].sort((a, b) => b.similarity - a.similarity).map((item) => <li key={item.ntin || item.orderNumber}>
-            <span className="nct-dup-score">{item.similarity.toFixed(0)}%</span>
-            <span className="nct-dup-name" title={item.name}>{item.name.trim()}{item.brand && <small> · {item.brand}</small>}</span>
-            <code className="nct-dup-ntin">{item.ntin}</code>
-            <Button variant="secondary" size="sm" disabled={busy || !item.ntin} loading={running === `use-${row.id}-${item.ntin}`}
-              onClick={() => act({ title: `Использовать существующую карточку ${item.ntin}? Новая карточка не будет создана.`, action: 'Использовать' }, () => nctApi.decide(row.id, 'USE_EXISTING', item.ntin), `use-${row.id}-${item.ntin}`)}>Использовать</Button>
-          </li>)}</ul>
-          <div><Button variant="secondary" size="sm" disabled={busy} loading={running === `continue-${row.id}`}
-            onClick={() => act({ title: 'Продолжить модерацию с новой карточкой?', action: 'Продолжить' }, () => nctApi.decide(row.id, 'CONTINUE'), `continue-${row.id}`)}>Продолжить с новой карточкой</Button></div>
-        </>}
-      </details>
+      <div ref={box} className={`nct-response ${row.error || row.status === 'rejected' ? 'error' : 'warn'}${open ? ' open' : ''}`}>
+        <div className="nct-lines">
+          {remarks.map((item, index) => <div className="nct-fix field" key={index}>
+            <b><AlertIcon size={14} />{fieldLabels[item.attributeCode as keyof NctFields] ?? item.attributeCode}</b>
+            {edit?.(item.attributeCode) && <span className="nct-fix-field">{edit(item.attributeCode)}</span>}
+            <span className="nct-fix-text" title={open ? undefined : item.comment}>{item.comment}</span>
+          </div>)}
+          {head && <div className="nct-fix">
+            <b><AlertIcon size={14} />{row.error ? 'Ошибка отправки' : 'Ответ НКТ'}</b>
+            <span className="nct-fix-text" title={open ? undefined : head}>{head}</span>
+          </div>}
+          {open && rest.map((text, index) => <p key={index}>{text}</p>)}
+          {duplicates && <>
+            <p>Похожие карточки в НКТ — выберите существующую или продолжите с новой:</p>
+            <ul className="nct-dups">{[...row.duplicates].sort((a, b) => b.similarity - a.similarity).map((item) => <li key={item.ntin || item.orderNumber}>
+              <span className="nct-dup-score">{item.similarity.toFixed(0)}%</span>
+              <span className="nct-dup-name" title={item.name}>{item.name.trim()}{item.brand && <small> · {item.brand}</small>}</span>
+              <code className="nct-dup-ntin">{item.ntin}</code>
+              <Button variant="secondary" size="sm" disabled={busy || !item.ntin} loading={running === `use-${row.id}-${item.ntin}`}
+                onClick={() => act({ title: `Использовать существующую карточку ${item.ntin}? Новая карточка не будет создана.`, action: 'Использовать' }, () => nctApi.decide(row.id, 'USE_EXISTING', item.ntin), `use-${row.id}-${item.ntin}`)}>Использовать</Button>
+            </li>)}</ul>
+            <div><Button variant="secondary" size="sm" disabled={busy} loading={running === `continue-${row.id}`}
+              onClick={() => act({ title: 'Продолжить модерацию с новой карточкой?', action: 'Продолжить' }, () => nctApi.decide(row.id, 'CONTINUE'), `continue-${row.id}`)}>Продолжить с новой карточкой</Button></div>
+          </>}
+        </div>
+        {(open || clipped || rest.length > 0) && <IconButton tone="ghost" size="xs" label={open ? 'Свернуть' : 'Показать текст полностью'} aria-expanded={open}
+          onClick={() => setOpen(!open)}>{open ? <ChevronUpIcon size={14} /> : <ChevronDownIcon size={14} />}</IconButton>}
+      </div>
     </td>
   </tr>
 }
