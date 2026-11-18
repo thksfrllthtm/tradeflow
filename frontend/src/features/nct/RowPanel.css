@@ -1,0 +1,48 @@
+/* Боковая панель строки партии (RowPanel): только раскладка. Вид — общие классы: drawer.css (разделы, поля),
+   nct.css (ответ НКТ, похожие карточки, выбор ОКТРУ и страны), base.css (бейдж, карточка, поля). */
+
+/* Шапка: «Строка 34 из 39» с бейджем статуса; под ней — переходы по ошибкам и меню «Ещё». */
+.row-panel .drawer-head h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 500; }
+.row-panel .drawer-head p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 8px; }
+.rp-nav { display: inline-flex; align-items: center; gap: 4px; }
+.rp-more { margin-left: auto; }
+
+.rp-title { margin: 16px 0 0; color: var(--tf-text); font-size: var(--fs-xl); font-weight: 600; letter-spacing: 0; line-height: var(--lh-tight); overflow-wrap: anywhere; }
+.rp-meta { margin: 4px 0 0; color: var(--tf-muted); font-size: var(--fs-md); }
+.rp-meta a { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-green); text-decoration: none; }
+.rp-meta a:hover { text-decoration: underline; }
+
+/* Ответ НКТ (.nct-response): заголовок со временем, замечания — поле и текст, похожие карточки, галочка. */
+.nct-response.rp-error { gap: 12px; margin-top: 16px; padding: 12px 16px; }
+.rp-remark { display: grid; gap: 4px; }
+.rp-remark .drawer-field > span:first-child { color: var(--tf-text); }
+.rp-code { color: var(--tf-text); font-family: var(--tf-mono); font-size: var(--fs-sm); font-weight: 600; }
+.rp-check { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; cursor: pointer; }
+
+/* Классификация: карточки ОКТРУ и ТН ВЭД рядом. */
+.rp-class { display: grid; grid-template-columns: minmax(0, 1fr) 180px; gap: 8px; }
+.rp-card { display: grid; align-content: start; gap: 6px; min-width: 0; margin: 0; }
+.rp-caption { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: var(--tf-caps-spacing); text-transform: uppercase; }
+.rp-mono { font-family: var(--tf-mono); letter-spacing: 0; }
+.rp-control { display: block; min-width: 0; }
+
+/* Выбор ОКТРУ и страны — общие с ячейками таблицы (.nct-cell); в панели — как обычное поле 36px. */
+.row-panel .nct-cell { width: 100%; height: var(--h-md); margin: 0; padding: 7px 32px 7px 12px; border-color: var(--tf-border-strong); border-radius: var(--tf-radius); background-color: var(--tf-card); background-position: right 12px center; font-size: var(--fs-md); }
+.row-panel .nct-cell:hover:not(:disabled) { border-color: var(--tf-muted); }
+.row-panel .nct-cell.remark { border-color: var(--tf-error); }
+.row-panel .nct-cell:disabled { background-color: var(--tf-chip); color: var(--tf-muted); }
+
+.rp-source { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 6px 12px; margin: 0; font-size: var(--fs-md); line-height: var(--lh-text); }
+.rp-source dt { color: var(--tf-muted); }
+.rp-source dd { margin: 0; color: var(--tf-text); overflow-wrap: anywhere; }
+.rp-source code { font-family: var(--tf-mono); }
+
+/* Подвал: кнопки слева, подсказка «Esc закрыть» справа. */
+.row-panel .drawer-foot { justify-content: flex-start; }
+.rp-hint { margin-left: auto; color: var(--tf-muted); font-size: var(--fs-sm); white-space: nowrap; }
+.rp-hint kbd { padding: 0 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); background: var(--tf-chip); color: var(--tf-text-2); font: inherit; font-size: var(--fs-xs); line-height: var(--lh-xs); }
+
+@media (max-width: 560px) {
+  .rp-class { grid-template-columns: minmax(0, 1fr); }
+  .rp-hint { display: none; }
+}
