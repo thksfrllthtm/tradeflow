@@ -53,50 +53,33 @@
 /* Карточка (.card): строка фильтров + таблица на всю оставшуюся высоту. */
 .nct-card { display: flex; flex-direction: column; min-height: 320px; overflow: hidden; }
 .nct-card .dir-table-wrap { flex: 1 1 auto; min-height: 0; border: 0; border-radius: 0; }
-.nct-filterbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border-bottom: 1px solid var(--tf-border); }
 .nct-search { flex: 0 1 300px; }
 .nct-tabs { flex-wrap: wrap; }
+
+/* Строки партии: панель инструментов, под ней таблица (BatchTable) или проверка ОКТРУ. Шапка партии высокая, поэтому
+   строки идут во всю длину и прокручивается страница (как на макетах), а не таблица внутри; вбок — только таблица. */
+.nct-page > .nct-rows { display: flex; flex: none; flex-direction: column; gap: 12px; }
+.nct-toolbar { flex: none; flex-wrap: wrap; gap: 8px 12px; }
+.nct-rows > .dir-table-wrap { flex: none; overflow: auto hidden; }
+/* Справа от вкладок: поиск, «Колонки», «Скопировать NTIN». */
+.nct-tools { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.nct-tabs-note { color: var(--tf-muted); font-size: var(--fs-sm); }
+.nct-toolbar .nct-selection { margin-left: 0; }
+/* Пустая вкладка «Нужно действие» — EmptyState в строке таблицы: без своей карточки, галочка зелёная. */
+.dir-empty > .nct-empty-ok { padding: 0; border: 0; background: none; }
+.nct-empty-ok .empty-state-icon { color: var(--tf-ok); }
 .nct-selection { display: flex; align-items: center; gap: 12px; margin-left: auto; color: var(--tf-text-2); font-size: var(--fs-md); }
 .nct-selection b { color: var(--tf-text); font-family: var(--tf-num); }
 .nct-selection button.secondary { display: inline-flex; align-items: center; gap: 6px; }
 
-/* Таблица партии: все поля заявки колонками, правка прямо в ячейке. Шире экрана — прокрутка вбок,
-   флажок, номер и наименование закреплены слева. Вид «список tall» (.dir-table.tall): строка 52 — поле 24
-   и пояснение 16 под ним, отступы ячейки общие (6px 12px). */
-.nct-table { width: max-content; min-width: 100%; table-layout: fixed; }
-.nct-table td { cursor: default; }
-.nct-table tbody tr { cursor: default; }
-.nct-table tbody tr.selected > td { background: var(--tf-chip); }
-.nct-table .nct-check { width: 44px; padding-inline: 0; text-align: center; cursor: pointer; }
 /* Флажок — по центру ячейки (общий стиль полей делает input блочным, text-align на него не действует). */
-.nct-table .nct-check input { display: block; margin: 0 auto; }
 /* Номер строки — узкая колонка: отступ 8 (как был), чтобы влезали четыре цифры. */
-.nct-table .nct-row-col { width: 52px; padding-inline: 8px; color: var(--tf-muted); font-family: var(--tf-num); font-variant-numeric: tabular-nums; }
-.nct-table .nct-name-col { width: 380px; }
-.nct-table .nct-oktru-col { width: 300px; }
-.nct-table .nct-status-col { width: 220px; }
-.nct-table .nct-ntin-col { width: 160px; }
-.nct-table .nct-tnved-col { width: 140px; }
-.nct-table .nct-country-col { width: 130px; }
-.nct-table .nct-unit-col { width: 120px; }
-.nct-table .nct-maker-col { width: 280px; }
-.nct-table .nct-alt-col { width: 300px; }
-.nct-table :is(th, td):is(.nct-check, .nct-row-col, .nct-name-col) { position: sticky; z-index: var(--z-raised); }
-.nct-table thead :is(th):is(.nct-check, .nct-row-col, .nct-name-col) { z-index: calc(var(--z-raised) + 1); }
-.nct-table tbody td { background-color: var(--tf-card); }
-.nct-table .nct-check { left: 0; }
-.nct-table .nct-row-col { left: 44px; }
-.nct-table .nct-name-col { left: 96px; box-shadow: inset -1px 0 0 var(--tf-border); }
 
 /* Поле в ячейке выглядит как текст листа; рамка — при наведении, фокус (и открытый выбор ОКТРУ) — зелёная
    обводка внутри ячейки, как у ячеек всех таблиц. Замечание НКТ — красным.
    Поле выходит за отступ ячейки на 7px (рамка 1 + отступ 6): текст в поле — на одной линии с подписью колонки
    и пояснением под полем (отступ ячейки 12). */
 .nct-cell { display: block; width: calc(100% + 14px); height: 24px; margin: 0 -7px; padding: 0 6px; border: 1px solid transparent; border-radius: var(--tf-radius-sm); background: transparent; color: var(--tf-text); font: inherit; font-size: var(--fs-md); text-overflow: ellipsis; }
-.nct-name-col .nct-cell { font-weight: 500; }
-/* Код ТН ВЭД — моноширинным; вне режима ввода — группами 4-2-3-1 (formatCode), в поле — как ввёл пользователь. */
-.nct-tnved-col .nct-cell { font-family: var(--tf-mono); letter-spacing: 0; }
-.nct-table .nct-sub code { color: inherit; font-size: inherit; }
 .nct-cell:hover:not(:disabled) { border-color: var(--tf-border); background: var(--tf-card); }
 .nct-cell:focus, .nct-picker[aria-expanded="true"] { border-color: transparent; background-color: var(--tf-card); outline: 2px solid var(--tf-green); outline-offset: -2px; }
 /* Заявка не правится — поле как текст листа, без серой плашки общего input:disabled. */
@@ -109,10 +92,6 @@
 select.nct-cell { padding-right: 30px; }
 /* Фон и курсор — только у доступного: недоступный (заявка не правится) оформляет общее select:disabled. */
 select.nct-cell:not(:disabled) { background-color: inherit; cursor: pointer; }
-/* Заголовок «Единица ⌄» — меню «поставить единицу во многие строки»; выглядит как подпись колонки со стрелкой. */
-.nct-table th .nct-head-menu { display: inline-flex; align-items: center; height: 24px; margin-left: -6px; padding: 0 24px 0 6px; border: 0; border-radius: var(--tf-radius-sm); background: transparent var(--tf-chevron) no-repeat right 6px center; color: var(--tf-text); font: inherit; font-weight: 600; cursor: pointer; }
-.nct-table th .nct-head-menu:hover:not(:disabled), .nct-table th .nct-head-menu[aria-expanded="true"] { background-color: var(--tf-chip); }
-.nct-table th .nct-head-menu:disabled { background-image: none; opacity: 1; cursor: default; }
 /* Меню действий (ActionMenu, общий Menu): пункт — название и пояснение справа (код единицы) или под ним (файлы). */
 .popover.nct-action-menu { min-width: 240px; }
 .nct-action-menu .menu-item small { margin-left: auto; font-family: var(--tf-num); }
@@ -149,26 +128,12 @@ select.nct-cell:not(:disabled) { background-color: inherit; cursor: pointer; }
 .nct-oktru-search .menu-item { display: grid; gap: 2px; }
 .nct-oktru-search li code { color: var(--tf-muted); font-family: var(--tf-mono); font-size: var(--fs-xs); }
 .nct-oktru-status { margin: 0; padding: 8px; color: var(--tf-muted); font-size: var(--fs-sm); }
+/* Тот же поиск в своём поповере (проверка ОКТРУ, .oc-search): без отступа и черты слева — списка рядом нет. */
+.oc-search .nct-oktru-search { width: auto; padding-left: 0; border-left: 0; }
 
-/* Ответ НКТ — строкой под строкой заявки. */
-.nct-table tbody tr.nct-note-row > td { height: auto; padding: 0 8px 8px 104px; background: var(--tf-card); }
-.nct-table tbody tr:has(+ .nct-note-row) > td { border-bottom-color: transparent; }
-/* Не шире видимой части таблицы (поля страницы и отступ строки): стрелка справа не уезжает за край. */
-.nct-note-row .nct-response { position: sticky; left: 104px; max-width: min(1200px, 100vw - 176px); }
-.nct-note-row .nct-dups { background: var(--tf-card); }
-/* «как в стр. N» — нейтральная .tag; строка подписи остаётся 16px. */
-.nct-same { margin-right: 6px; line-height: var(--lh-xs); }
-.nct-table .nct-sub .nct-confirm { margin-left: 8px; }
 .nct-confirmed { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-ok); font-weight: 500; }
 .nct-confirm { font-size: var(--fs-xs); }
-/* Под статусом — одно действие ссылкой (без отступа: перед ним нет текста); удаление заявки — тихая корзина справа. */
-.nct-table td.nct-status-col { position: relative; padding-right: 40px; }
-.nct-table .nct-status-col .nct-confirm { margin-left: 0; }
-.nct-row-delete { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); }
 .nct-pending { color: var(--tf-muted); font-size: var(--fs-sm); }
-.nct-ntin-col a { display: inline-flex; align-items: center; gap: 4px; color: var(--tf-green); text-decoration: none; }
-.nct-ntin-col a:hover code { text-decoration: underline; }
-.nct-ntin-col a code { color: inherit; }
 
 /* Список партий: поиск и вкладки над карточкой; карточка по высоте содержимого (партий немного — без пустого белого поля);
    ход работы — три шага (ProgressBar), у каждого шага своя доля строк. */
@@ -223,19 +188,7 @@ select.nct-cell:not(:disabled) { background-color: inherit; cursor: pointer; }
 .nct-response.error { border-color: var(--tf-error-border); background: var(--tf-error-bg); color: var(--tf-error); }
 .nct-response b { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 .nct-response p { margin: 0; color: var(--tf-text); }
-/* Строка ответа: слева текст, справа стрелка «показать полностью». Замечание к полю — подпись поля (одной ширины,
-   чтобы поля стояли в столбик), само поле — правится тут же — и текст; свёрнуто — в одну строку с многоточием. */
-.nct-note-row .nct-response { grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; padding: 4px 4px 4px 12px; }
-.nct-lines { display: grid; gap: 4px; min-width: 0; padding-block: 2px; }
-.nct-fix { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 24px; }
-.nct-fix > b { flex: none; }
-.nct-fix.field > b { flex-basis: 236px; }
-.nct-fix-field { flex: 0 1 340px; min-width: 160px; padding: 0 7px; }
 .nct-response :is(.nct-cell, .nct-cell.remark, select.nct-cell:not(:disabled)) { border-color: var(--tf-border); background-color: var(--tf-card); }
-.nct-fix-text { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--tf-text); text-overflow: ellipsis; white-space: nowrap; }
-.nct-response.open .nct-fix { align-items: start; }
-.nct-response.open .nct-fix > b, .nct-response.open .nct-fix-text { padding-block: 2px; }
-.nct-response.open .nct-fix-text { white-space: normal; }
 
 .nct-dups { display: grid; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); list-style: none; }
 /* Похожая карточка — одной строкой: процент, наименование (цвет текста, не тон плашки), NTIN, «Использовать». */

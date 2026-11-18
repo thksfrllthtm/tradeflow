@@ -54,7 +54,8 @@ export function OktruPicker({ row, disabled, remark, onChoose }: { row: NctRow; 
 const withScore = (name: string, score?: number) => score !== undefined ? `${name} · ${score}%` : name
 
 // Поиск по всему справочнику: название — от трёх букв, код — с первых цифр. Enter выбирает первый найденный.
-function SearchPanel({ current, onChoose, onEscape }: { current: string; onChoose: (code: string) => void; onEscape: () => void }) {
+// Общий с проверкой ОКТРУ (OktruCheck): там он в своём поповере.
+export function SearchPanel({ current, onChoose, onEscape }: { current: string; onChoose: (code: string) => void; onEscape: () => void }) {
   const [query, setQuery] = useState('')
   const [items, setItems] = useState<{ code: string; name: string }[]>([])
   const [loading, setLoading] = useState(false)

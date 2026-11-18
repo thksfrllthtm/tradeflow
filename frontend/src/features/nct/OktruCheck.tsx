@@ -1,14 +1,13 @@
-import { KeyboardEvent, useEffect, useRef, useState } from 'react'
+import { KeyboardEvent, useRef, useState } from 'react'
 import { Button, IconButton } from '@/shared/components/Button/Button'
-import { EmptyState, NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
+import { EmptyState } from '@/shared/components/EmptyState/EmptyState'
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, CloseIcon, SearchIcon } from '@/shared/components/icons'
 import { Popover, usePopover } from '@/shared/components/Popover/Popover'
-import { SearchField } from '@/shared/components/SearchField/SearchField'
-import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { formatCode } from '@/shared/tnved/codes'
 import { candidateNote, candidateScore, RowGroup, rowFilters, rowGroups, rowNumbers } from './nct'
-import { NctRow, nctApi, OktruCandidate } from './nctApi'
+import { NctRow, OktruCandidate } from './nctApi'
+import { SearchPanel } from './OktruPicker'
 import './OktruCheck.css'
 
 // Действия делает родитель (запросы, вопрос перед отправкой, перечитывание партии); промис — чтобы шаги шли по очереди.
@@ -16,7 +15,8 @@ type Props = {
   rows: NctRow[]
   busy: boolean
   running: string
-  // Подтвердить предложенный ОКТРУ (nctApi.confirmRows).
+  // Подтвердить предложенный ОКТРУ (nctApi.confirmRows). Неуспех отклоняет промис (ошибку показывает родитель):
+  // отправка после подтверждения не начнётся.
   confirm: (rowIds: number[], key?: string) => Promise<unknown> | void
   // Другой код для группы: по первой строке с подтверждением — сервер разнесёт его на такие же строки.
   choose: (row: NctRow, code: string, key?: string) => Promise<unknown> | void
@@ -203,54 +203,22 @@ export function OktruCheck({ rows, busy, running, confirm, choose, send, onShowC
 
     {selected.length > 0 && <div className="oc-selection" role="group" aria-label="Выбранные группы">
       <span>{plural(selectedRows, 'Выбрана', 'Выбраны', 'Выбрано')} {selectedRows} {plural(selectedRows, 'строка', 'строки', 'строк')} ({selected.length} {plural(selected.length, 'группа', 'группы', 'групп')})</span>
-      <Button variant="secondary" size="sm" disabled={busy || !selected.some(canApply)} loading={running === 'oktru-selected'} onClick={() => void applySelected()}>Подтвердить выбранные</Button>
-      <Button variant="secondary" size="sm" disabled={busy || !selected.some(canApply)} onClick={() => void sendSelected()}>Отправить в НКТ</Button>
+      <Button variant="secondary" size="sm" disabled={busy || !selected.some(canApply)} loading={running === 'oktru-selected'} onClick={() => void applySelected().catch(() => undefined)}>Подтвердить выбранные</Button>
+      <Button variant="secondary" size="sm" disabled={busy || !selected.some(canApply)} onClick={() => void sendSelected().catch(() => undefined)}>Отправить в НКТ</Button>
       <IconButton tone="ghost" size="sm" label="Снять выбор" onClick={() => setChecked(new Set())}><CloseIcon /></IconButton>
     </div>}
   </section>
 }
 
-// Поиск по всему справочнику ОКТРУ у ссылки: название — от трёх букв, код — с первых цифр. Enter выбирает первый найденный.
-// ponytail: повторяет SearchPanel из OktruPicker.tsx (он не экспортирован) — вынести общий, когда будут править тот файл.
+// Поиск по всему справочнику ОКТРУ у ссылки — тот же SearchPanel, что в выборе ОКТРУ ячейки, в своём поповере.
+// Поле поиска внутри панели: при закрытии поповера панель размонтируется, и запрос сбрасывается сам.
 function OktruSearch({ label, disabled, onChoose }: { label: string; disabled: boolean; onChoose: (code: string) => void }) {
   const pop = usePopover()
-  const [query, setQuery] = useState('')
-  const [items, setItems] = useState<{ code: string; name: string }[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
-  const q = query.trim()
-  const enough = /^\d/.test(q) ? q.length >= 2 : q.length >= 3
-
-  useEffect(() => {
-    if (!enough) { setItems([]); return }
-    let active = true
-    const timer = window.setTimeout(() => {
-      setLoading(true); setError('')
-      nctApi.searchOktru(q)
-        .then((list) => { if (active) setItems(list) })
-        .catch((reason) => { if (active) setError(errorMessage(reason)) })
-        .finally(() => { if (active) setLoading(false) })
-    }, 250)
-    return () => { active = false; window.clearTimeout(timer) }
-  }, [q, enough])
-
-  const close = () => { pop.close(); setQuery('') }
-  const choose = (code: string) => { close(); onChoose(code) }
-  const status = error || (!enough ? 'Введите название (от 3 букв) или начало кода' : loading ? 'Ищу…' : items.length === 0 ? NOTHING_FOUND_SHORT : '')
-
   return <>
     <button ref={pop.anchor} type="button" className="button-link oc-find" disabled={disabled} aria-haspopup="dialog" aria-expanded={pop.open}
-      onClick={() => pop.open ? close() : pop.setOpen(true)}><SearchIcon size={14} />{label}</button>
-    <Popover anchor={pop.anchor} open={pop.open} onClose={close} width={400} role="dialog" label="Поиск по справочнику ОКТРУ" className="oc-search">
-      <SearchField autoFocus value={query} onChange={setQuery} placeholder="Название или код ОКТРУ" label="Поиск ОКТРУ"
-        // Esc поля поиска до общего стека не доходит (SearchField гасит его) — закрываем сами.
-        onKeyDown={(event) => { if (event.key === 'Enter' && items[0]) choose(items[0].code); if (event.key === 'Escape') { close(); pop.anchor.current?.focus() } }} />
-      {status ? <p className={error ? 'oc-search-status error' : 'oc-search-status'}>{status}</p>
-        : <ul role="listbox" aria-label="Найденные категории">{items.map((item) => <li key={item.code}>
-          <button type="button" role="option" aria-selected={false} className="menu-item" onClick={() => choose(item.code)}>
-            <span>{item.name}</span><code>{item.code}</code>
-          </button>
-        </li>)}</ul>}
+      onClick={pop.toggle}><SearchIcon size={14} />{label}</button>
+    <Popover anchor={pop.anchor} open={pop.open} onClose={pop.close} width={400} className="oc-search">
+      <SearchPanel current="" onChoose={(code) => { pop.close(); onChoose(code) }} onEscape={() => { pop.close(); pop.anchor.current?.focus() }} />
     </Popover>
   </>
 }

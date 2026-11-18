@@ -1,0 +1,61 @@
+/* Таблица строк партии (BatchTable): только чтение, вид «список tall» (.dir-table.tall). Постоянные колонки — своей
+   ширины, наименование забирает остаток и обрезается многоточием: на 1366 без прокрутки вбок. Дополнительные колонки
+   раздвигают таблицу (--bt-min-width), тогда — прокрутка вбок в .dir-table-wrap. */
+.bt-table { width: max(100%, var(--bt-min-width)); table-layout: fixed; }
+.bt-table td { vertical-align: top; }
+.bt-table tbody tr:focus-visible { outline: 2px solid var(--tf-green); outline-offset: -2px; }
+
+.bt-table .bt-check { width: 44px; padding-inline: 0; text-align: center; }
+.bt-table td.bt-check { cursor: pointer; }
+/* Флажок по центру ячейки и на линии первой строки текста. */
+.bt-table .bt-check input { display: block; margin: 2px auto 0; }
+.bt-table th.bt-check input { margin-top: 0; }
+.bt-table .bt-num { width: 60px; padding-inline: 8px; color: var(--tf-muted); font-family: var(--tf-num); font-variant-numeric: tabular-nums; }
+.bt-table .bt-oktru { width: 240px; }
+.bt-table .bt-tnved { width: 140px; }
+.bt-table .bt-ntin { width: 200px; }
+.bt-table .bt-status { width: 170px; }
+
+/* Текст ячейки в одну строку с многоточием; подпись под ним — мелко серым. */
+.bt-line { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bt-sub { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 2px; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-xs); line-height: var(--lh-sm); white-space: nowrap; }
+.bt-muted { color: var(--tf-muted); }
+.bt-info { color: var(--tf-info); }
+
+/* Наименование: у отдельной строки — среднее, у группы — жирное с меткой «×N», в раскрытой группе — серым с отступом. */
+.bt-name { font-weight: 500; }
+.bt-name-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bt-group .bt-name { font-weight: 600; }
+.bt-child .bt-name { padding-left: 20px; color: var(--tf-muted); font-weight: 400; }
+.tag.bt-maker { display: inline-block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.tag.bt-same { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+
+/* ОКТРУ: «подтверждён, 91%» с галочкой; не подтверждён — жёлтая метка и кнопка «Подтвердить» под ней. */
+.bt-ok svg { flex: none; color: var(--tf-ok); }
+.tag.bt-warn { background: var(--tf-warn-bg); color: var(--tf-warn-text); }
+.bt-table .bt-confirm { margin-top: 4px; }
+
+/* NTIN: код (CopyCode) с копированием и ссылкой на карточку; взятый у другой строки — серым. */
+.bt-codes { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.bt-table button.copy-code { margin-left: -4px; }
+.bt-table button.copy-code.bt-muted { color: var(--tf-muted); }
+.bt-ext { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: var(--tf-radius); color: var(--tf-muted); transition: background var(--tf-transition); }
+.bt-ext:hover { background: var(--tf-chip); color: var(--tf-text); }
+.bt-table .bt-from { display: block; margin-top: 2px; font-size: var(--fs-xs); line-height: var(--lh-sm); }
+
+/* Ошибка НКТ под наименованием: розовый блок, текст до трёх строк (целиком — в панели), кнопка справа. */
+.bt-issue { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; padding: 8px 12px; border: 1px solid var(--tf-error-border); border-radius: var(--tf-radius); background: var(--tf-error-bg); color: var(--tf-error); font-size: var(--fs-sm); line-height: var(--lh-text); white-space: normal; cursor: default; }
+.bt-issue > svg { flex: none; margin-top: 2px; }
+.bt-issue p { display: -webkit-box; flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.bt-issue > button { flex: none; }
+.bt-issue-body { display: grid; flex: 1 1 auto; gap: 8px; min-width: 0; }
+.bt-issue-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+
+/* Фон строк: с ошибкой — розовый, выбранная — серый, после «из стр. N» — коротко зелёный.
+   table.bt-table — сильнее наведения .dir-table tbody tr:hover td. */
+table.bt-table tbody tr.bt-error > td { background: color-mix(in srgb, var(--tf-error-bg) 60%, var(--tf-card)); }
+table.bt-table tbody tr.bt-selected > td { background: var(--tf-chip); }
+table.bt-table tbody tr > td { transition: background var(--tf-transition); }
+table.bt-table tbody tr.bt-flash > td { background: var(--tf-green-soft); }
+
+.bt-foot { padding: 8px 4px 0; }

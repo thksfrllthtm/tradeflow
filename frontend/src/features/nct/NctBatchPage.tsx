@@ -1,13 +1,13 @@
-import { FocusEvent, Fragment, KeyboardEvent, MouseEvent, ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
-import { Button, IconButton } from '@/shared/components/Button/Button'
+import { Button } from '@/shared/components/Button/Button'
 import { ConfirmOptions, useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { EmptyRow, NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
-import { CopyColumn } from '@/shared/components/CopyCode/CopyColumn'
+import { EmptyState, NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
+import { copyColumn } from '@/shared/components/CopyCode/CopyColumn'
 import { excelCodeColumnHtml } from '@/shared/lib/excelColumn'
-import { AlertIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, DownloadIcon, ExternalIcon, MoreIcon, RestoreIcon, TrashIcon } from '@/shared/components/icons'
+import { AlertIcon, CheckIcon, ChevronDownIcon, CopyIcon, DownloadIcon, MoreIcon, RestoreIcon, TableIcon } from '@/shared/components/icons'
 import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
@@ -16,15 +16,15 @@ import { downloadFile } from '@/shared/api/download'
 import { formatRuTime } from '@/shared/lib/dates'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
-import { formatCode } from '@/shared/tnved/codes'
 import { navigate, paths } from '@/shared/router/router'
 import { isAdmin, User } from '@/shared/types/user'
-import { batchCommon, batchStage, Counted, deleteBatchQuestion, duplicateNames, editable, fieldLabels, headerPlan, manufacturerPatch, matchesQuery, ntinSources, remarksByField,
-  RowFilter, rowFilters, rowNumbers, sendable, statusLabels, statusTone, Step, waiting } from './nct'
-import { NctBatch, NctFields, NctHistory, NctModuleStatus, NctRow, NctUnit, nctApi } from './nctApi'
-import { OktruPicker } from './OktruPicker'
-import { ActionMenu } from './ActionMenu'
-import { countryLabel, CountryList, CountryPicker } from './CountryPicker'
+import { batchCommon, batchStage, Counted, deleteBatchQuestion, editable, errorRows, fieldLabels, headerPlan, matchesQuery,
+  RowFilter, rowFilters, rowNumbers, sendable, Step, waiting } from './nct'
+import { NctBatch, NctFields, NctModuleStatus, NctRow, NctUnit, nctApi } from './nctApi'
+import { countryLabel, CountryList } from './CountryPicker'
+import { BatchTable, optionalColumns, TableColumn } from './BatchTable'
+import { RowPanel } from './RowPanel'
+import { OktruCheck } from './OktruCheck'
 import { Menu, MenuItem, Popover, usePopover } from '@/shared/components/Popover/Popover'
 import '@/shared/styles/list-page.css'
 import './nct.css'
@@ -38,24 +38,28 @@ const afterSendMs = 60000
 const rowsWord = (count: number) => plural(count, 'строка', 'строки', 'строк')
 const requestsWord = (count: number) => plural(count, 'заявку', 'заявки', 'заявок')
 
-type RowActions = {
-  busy: boolean
-  // Какое действие идёт (ключ из run) — спиннер на его кнопке.
-  running: string
-  save: (row: NctRow, patch: Partial<NctFields>, confirmed?: boolean) => Promise<boolean>
-  confirm: (row: NctRow) => void
-  // question — вопрос перед действием; null — без вопроса.
-  act: (question: ConfirmOptions | null, action: () => Promise<void>, key?: string) => void
+// Выбор необязательных колонок таблицы — в браузере (localStorage), по умолчанию ни одной.
+const columnsKey = 'nct-columns'
+function savedColumns(): TableColumn[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(columnsKey) ?? '[]')
+    return Array.isArray(saved) ? optionalColumns.map((item) => item.key).filter((key) => saved.includes(key)) : []
+  } catch {
+    return []
+  }
 }
 
-// Партия: строки инвойса — заявки в НКТ, все поля заявки прямо в таблице (правка в ячейке сохраняется сама).
-// Вкладки — шаги работы со счётчиками; ответ НКТ — строкой под строкой таблицы.
+// Партия: строки инвойса — заявки в НКТ. Таблица только для чтения, поля правятся в боковой панели строки.
+// Вкладки — шаги работы со счётчиками; «Проверить ОКТРУ» — проверка группами вместо таблицы.
 export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId: number; onLogout: () => void }) {
   const [batch, setBatch] = useState<NctBatch | null>(null)
   const [moduleStatus, setModuleStatus] = useState<NctModuleStatus | null>(null)
   const [filter, setFilter] = useState<RowFilter>('all')
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<Set<number>>(new Set())
+  // Открытая панель строки; focus — код атрибута, на поле которого встать.
+  const [panel, setPanel] = useState<{ rowId: number; focus?: string } | null>(null)
+  const [columns, setColumns] = useState<TableColumn[]>(savedColumns)
   // Идущее действие: ключ — чья кнопка показывает спиннер; пока оно идёт, остальные действия недоступны.
   const [running, setRunning] = useState('')
   const busy = running !== ''
@@ -64,10 +68,10 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const ask = useConfirm()
-  // Единицы компании из настроек — выбор в колонке «Единица»; коды — из справочника (для меню заголовка).
+  // Единицы компании из настроек — выбор в панели строки и в «Изменить для всех»; коды — из справочника.
   const [units, setUnits] = useState<string[]>([])
   const [unitCodes, setUnitCodes] = useState<NctUnit[]>([])
-  // Страны справочника НКТ — выбор в заголовке и ячейках колонки «Страна».
+  // Страны справочника НКТ — выбор в панели строки и в «Изменить для всех».
   const [countries, setCountries] = useState<NctUnit[]>([])
   const sentAt = useRef(0)
 
@@ -93,10 +97,12 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
     return () => window.clearTimeout(timer)
   }, [batch, fast, slow, load])
 
-  const sameNames = useMemo(() => duplicateNames(rows), [rows])
-  const ntinFrom = useMemo(() => ntinSources(rows), [rows])
   const counts = useMemo(() => Object.fromEntries(rowFilters.map((item) => [item.value, rows.filter(item.test).length])) as Record<RowFilter, number>, [rows])
-  const activeTest = rowFilters.find((item) => item.value === filter)!.test
+  const stage = batchStage(rows)
+  // У готовой партии пустые вкладки скрыты: если открытая опустела (партия стала готовой, пока её смотрели) — «Все».
+  const tabs = stage === 'done' ? rowFilters.filter((item) => counts[item.value] > 0) : rowFilters
+  const tab = stage === 'done' && counts[filter] === 0 ? 'all' : filter
+  const activeTest = rowFilters.find((item) => item.value === tab)!.test
   const visible = rows.filter((row) => activeTest(row) && matchesQuery(row, query))
   const picked = rows.filter((row) => selected.has(row.id))
   const toConfirm = picked.filter((row) => row.status === 'draft' && !row.oktruConfirmed && row.fields.oktru)
@@ -104,17 +110,29 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
   const toSend = picked.length > 0 ? picked.filter(sendable) : ready
   // Отправка — с ключом компании партии: ключи других компаний не подходят.
   const configured = batch !== null && (moduleStatus?.companies.includes(batch.company) ?? false)
+  const sendOff = configured ? '' : `Отправка выключена: на сервере нет ключа API НКТ компании ${batch?.company ?? ''}`
 
+  // true — действие прошло; ошибку показывает тост.
   async function run(action: () => Promise<string | void>, key = 'other') {
     setRunning(key); setError(''); setNotice('')
     try {
       const message = await action()
       if (message) setNotice(message)
+      return true
     } catch (reason) {
       setError(errorMessage(reason))
+      return false
     } finally {
       setRunning('')
     }
+  }
+
+  // Для проверки ОКТРУ: неуспех (ошибку уже показал тост) отклоняет промис — отправка после подтверждения не начнётся.
+  // Отказ помечен обработанным: вызов без await не даёт «Uncaught (in promise)».
+  const orReject = (done: Promise<boolean>) => {
+    const result = done.then((ok) => { if (!ok) throw new Error('Действие не выполнено') })
+    result.catch(() => undefined)
+    return result
   }
 
   // Вопрос — до run: пока открыто окно подтверждения, кнопки не стоят со спиннером.
@@ -142,7 +160,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
   })
 
   // Единица или страна сразу во многих строках: в выбранных флажками, иначе — во всех строках партии; только в тех,
-  // что можно править и где значение другое. По одной строке (тот же PATCH, что и правка ячейки).
+  // что можно править и где значение другое. По одной строке (тот же PATCH, что и сохранение строки).
   // ponytail: запрос на строку; общий запрос на сервере — если партии станут на сотни строк.
   const setForAll = async (key: 'measure_unit' | 'country', value: string) => {
     const what = key === 'country' ? 'страну' : 'единицу'
@@ -169,52 +187,61 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
     })
   }
 
-  // Правка ячейки: без общего «занято», чтобы фокус и ввод в соседних ячейках не прерывались.
-  const actions: RowActions = {
-    busy,
-    running,
-    save: async (row, patch, confirmed = row.oktruConfirmed) => {
-      setError(''); setNotice('')
-      try {
-        await nctApi.updateRow(row.id, { ...row.fields, ...patch }, confirmed)
-        await load()
-        return true
-      } catch (reason) {
-        setError(`Строка ${row.sourceRow}: ${errorMessage(reason)}`)
-        return false
-      }
-    },
-    confirm: (row) => void confirm([row.id]),
-    act: async (question, action, key) => {
-      if (question && !(await ask(question))) return
-      await run(async () => {
-        await action()
-        sentAt.current = Date.now()
-        await load()
-      }, key)
-    },
+  // Сохранение строки (панель, выбор ОКТРУ): без общего «занято» — ошибка с номером строки тостом, false — не сохранено.
+  const save = async (row: NctRow, patch: Partial<NctFields>, confirmed = row.oktruConfirmed) => {
+    setError(''); setNotice('')
+    try {
+      await nctApi.updateRow(row.id, { ...row.fields, ...patch }, confirmed)
+      await load()
+      return true
+    } catch (reason) {
+      setError(`Строка ${row.sourceRow}: ${errorMessage(reason)}`)
+      return false
+    }
   }
 
-  function toggle(event: MouseEvent, id: number) {
-    event.stopPropagation()
-    setSelected((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next })
+  // Действие с заявкой строки; question — вопрос перед ним, null — без вопроса.
+  const act = async (question: ConfirmOptions | null, action: () => Promise<void>, key?: string) => {
+    if (question && !(await ask(question))) return
+    await run(async () => {
+      await action()
+      sentAt.current = Date.now()
+      await load()
+    }, key)
   }
 
-  const allVisibleSelected = visible.length > 0 && visible.every((row) => selected.has(row.id))
+  const select = (ids: number[], on: boolean) => setSelected((current) => {
+    const next = new Set(current)
+    for (const id of ids) if (on) next.add(id); else next.delete(id)
+    return next
+  })
+
   const missingDictionaries = moduleStatus && (moduleStatus.dictionaries.oktru === 0 || moduleStatus.dictionaries.country === 0 || moduleStatus.dictionaries.measure_unit === 0)
   // Партию без отправленных заявок удаляет любой сотрудник раздела, отправленную — только администратор (сервер проверяет то же).
   const canDelete = batch !== null && (isAdmin(user) || (rows.length > 0 && rows.every((row) => row.requestId === null && row.status === 'draft')))
-  const stage = batchStage(rows)
   const plan = headerPlan(rows)
   // Выбранные флажками отправляются кнопкой шага «отправить»; если её нет в шапке — отдельной вторичной.
   const extraSend = picked.length > 0 && stage !== 'done' && plan.primary?.kind !== 'send' && plan.secondary?.kind !== 'send'
   const created = batch ? new Date(batch.createdAt) : null
 
   const showTab = (value: RowFilter) => { setFilter(value); setSelected(new Set()) }
-  // «Исправить N строк»: пока — вкладка «Нужно действие»; этап C добавит сюда открытие панели первой ошибки.
-  const startFix = () => showTab('action')
+  // «Исправить N строк»: вкладка «Нужно действие» и панель первой строки с ошибкой — на поле её первого замечания.
+  const startFix = () => {
+    showTab('action')
+    const first = errorRows(rows)[0]
+    const code = first?.statusDetail.revisionDetails?.[0]?.attributeCode
+    if (first) setPanel({ rowId: first.id, focus: code && code in fieldLabels ? code : undefined })
+  }
+  const panelRow = panel ? rows.find((row) => row.id === panel.rowId) : undefined
 
-  // NTIN всех строк столбцом, в порядке строк инвойса — тем же способом, что кнопка в заголовке колонки NTIN.
+  const toggleColumn = (key: TableColumn, on: boolean) => {
+    const next = optionalColumns.map((item) => item.key).filter((item) => item === key ? on : columns.includes(item))
+    setColumns(next)
+    try { localStorage.setItem(columnsKey, JSON.stringify(next)) } catch { /* не запомнится — не страшно */ }
+  }
+
+  // NTIN всех строк столбцом, в порядке строк инвойса (пустые — у строк без NTIN): вставка в Excel рядом с инвойсом не съедет.
+  const ntinCount = rows.filter((row) => row.ntin !== '').length
   const copyNtin = () => {
     setError(''); setNotice('')
     const ntins = [...rows].sort((a, b) => a.sourceRow - b.sourceRow).map((row) => row.ntin)
@@ -224,7 +251,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
 
   const sendButton = (main: boolean) => <Button variant={main ? 'primary' : 'secondary'} onClick={() => void send(toSend.map((row) => row.id))}
     disabled={busy || toSend.length === 0 || !configured} loading={running === 'send'}
-    title={!configured ? `Отправка выключена: на сервере нет ключа API НКТ компании ${batch?.company ?? ''}` : toSend.length === 0 ? 'Нет строк с подтверждённым ОКТРУ' : undefined}>
+    title={sendOff || (toSend.length === 0 ? 'Нет строк с подтверждённым ОКТРУ' : undefined)}>
     {picked.length > 0 ? `Отправить выбранные в НКТ: ${toSend.length}`
       : main ? `Отправить в НКТ: ${toSend.length}` : `Отправить ${toSend.length} ${plural(toSend.length, 'готовую', 'готовые', 'готовых')} в НКТ`}
   </Button>
@@ -287,12 +314,13 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
       {notice && <Toast tone="ok" onClose={() => setNotice('')}>{notice}</Toast>}
       {error && <Toast onClose={() => setError('')}>{error}</Toast>}
 
-      <section className="card nct-card" aria-label="Строки партии">
-        <div className="nct-filterbar">
-          <SearchField className="nct-search" value={query} onChange={setQuery} placeholder="Наименование, ТН ВЭД, номер строки" label="Поиск по строкам" />
-          <Segmented className="nct-tabs" role="radiogroup" label="Шаг" value={filter} onChange={(value) => { setFilter(value); setSelected(new Set()) }}
-            options={rowFilters.map((item) => ({ value: item.value, label: item.label, count: counts[item.value] ?? 0,
-              countTone: item.value === 'action' && counts.action > 0 ? 'warn' : undefined }))} />
+      {/* Строки партии: слева вкладки, справа поиск, «Колонки», «Скопировать NTIN»; под ними таблица или проверка ОКТРУ. */}
+      <section className="nct-rows" aria-label="Строки партии">
+        <div className="dir-toolbar nct-toolbar">
+          <Segmented className="nct-tabs" role="radiogroup" label="Шаг" value={tab} onChange={showTab}
+            options={tabs.map((item) => ({ value: item.value, label: item.label, count: counts[item.value],
+              countTone: counts[item.value] > 0 ? tabTones[item.value] : undefined }))} />
+          {tabs.length < rowFilters.length && <span className="nct-tabs-note">Остальные вкладки скрыты: в них пусто.</span>}
           {picked.length > 0 && <div className="nct-selection" role="group" aria-label="Выбранные строки">
             <span>Выбрано <b>{picked.length}</b></span>
             {toConfirm.length > 0 && <Button variant="secondary" size="sm" icon={<CheckIcon size={14} />} onClick={() => void confirm(toConfirm.map((row) => row.id), 'confirm')}
@@ -301,45 +329,35 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
             </Button>}
             <button type="button" className="button-link" onClick={() => setSelected(new Set())}>Снять выбор</button>
           </div>}
+          <div className="nct-tools">
+            {/* Проверка ОКТРУ показывает все ждущие группы: поиск и колонки там ни на что не влияют. */}
+            {tab !== 'check' && <>
+              <SearchField className="nct-search" value={query} onChange={setQuery} placeholder="Наименование, ТН ВЭД, номер строки" label="Поиск по строкам" />
+              <ColumnsMenu columns={columns} onToggle={toggleColumn} />
+            </>}
+            {/* У готовой партии эта кнопка — в шапке. */}
+            {stage !== 'done' && <Button variant="secondary" className="with-icon" icon={<CopyIcon />} disabled={ntinCount === 0} onClick={copyNtin}>
+              Скопировать NTIN: {ntinCount}</Button>}
+          </div>
         </div>
 
-        <div className={batch ? 'dir-table-wrap' : 'dir-table-wrap dir-loading'}>
-          <table className="sheet dir-table tall nct-table">
-            <thead><tr>
-              <th className="nct-check"><input type="checkbox" aria-label="Выбрать все строки вкладки" checked={allVisibleSelected}
-                onChange={(event) => setSelected(new Set(event.target.checked ? visible.map((row) => row.id) : []))} /></th>
-              <th className="nct-row-col">Стр.</th>
-              <th className="nct-name-col">{fieldLabels.name_ru}</th>
-              <th className="nct-oktru-col">ОКТРУ</th>
-              <th className="nct-status-col">Статус</th>
-              {/* Все строки партии по порядку, даже при фильтре (как в смете): вставка в инвойс рядом со строками не съедет. */}
-              <th className="nct-ntin-col"><CopyColumn label="NTIN" text={() => rows.map((row) => row.ntin).join('\n')}
-                html={() => excelCodeColumnHtml(rows.map((row) => row.ntin))} />NTIN</th>
-              <th className="nct-tnved-col">ТН ВЭД</th>
-              <th className="nct-country-col"><CountryHead countries={countries} disabled={busy} picked={picked.length} onSet={(country) => void setForAll('country', country)} /></th>
-              <th className="nct-unit-col">
-                <ActionMenu className="nct-head-menu" label="Единица" disabled={busy || units.length === 0}
-                  title={picked.length > 0 ? 'Сменить единицу в выбранных строках' : 'Сменить единицу во всех строках партии'}
-                  caption={picked.length > 0 ? `Поставить в выбранные строки (${picked.length})` : 'Поставить во все строки партии'}
-                  items={units.map((name) => ({ key: name, label: name, detail: unitCodes.find((unit) => unit.name === name)?.code, onClick: () => void setForAll('measure_unit', name) }))} />
-              </th>
-              <th className="nct-maker-col">Производитель</th>
-              <th className="nct-alt-col">{fieldLabels.name_kk}</th>
-              <th className="nct-alt-col">{fieldLabels.short_name_ru}</th>
-            </tr></thead>
-            <tbody>
-              {visible.length === 0 ? <EmptyRow colSpan={columns}>{!batch ? 'Загружаем…' : query ? NOTHING_FOUND : emptyText[filter]}</EmptyRow>
-                : visible.map((row) => <BatchRow key={row.id} row={row} same={sameNames.get(row.id)} ntinFrom={ntinFrom.get(row.id)} selected={selected.has(row.id)}
-                  history={batch?.history.filter((item) => item.rowId === row.id) ?? []} units={units} countries={countries} actions={actions} onToggle={(event) => toggle(event, row.id)} />)}
-            </tbody>
-          </table>
-        </div>
+        {tab === 'check' && batch
+          ? <OktruCheck rows={rows} busy={busy} running={running} confirm={(ids, key) => orReject(confirm(ids, key))}
+            choose={(row, code) => orReject(save(row, { oktru: code }, true))} send={send} onShowConfirmed={() => showTab('all')} />
+          : <BatchTable rows={visible} allRows={rows} done={stage === 'done'} columns={columns} selected={selected} onSelect={select}
+            onOpen={(rowId, focus) => setPanel({ rowId, focus })} busy={busy} running={running} confirm={confirm} act={act} loading={!batch}
+            empty={query ? NOTHING_FOUND : tab === 'action'
+              ? <EmptyState className="nct-empty-ok" icon={<CheckIcon size={20} />} title="Строк, которые требуют действия, нет"
+                text="Если НКТ вернёт заявку с замечанием, строка появится здесь, а кнопка «Исправить» — в шапке партии."
+                action={<Button variant="secondary" onClick={() => showTab('all')}>Показать все строки</Button>} />
+              : emptyText[tab]} />}
       </section>
+
+      {panelRow && <RowPanel row={panelRow} rows={rows} units={units} countries={countries} busy={busy} running={running} focus={panel?.focus} sendOff={sendOff}
+        onNavigate={(rowId) => setPanel({ rowId })} onClose={() => setPanel(null)} save={save} send={send} act={act} />}
     </section>
   </main>
 }
-
-const columns = 12
 
 const emptyText: Record<RowFilter, string> = {
   all: 'В партии нет строк.',
@@ -350,215 +368,26 @@ const emptyText: Record<RowFilter, string> = {
   done: 'NTIN пока не получен ни по одной строке.',
 }
 
-// Ячейка-поле: сохраняется, когда фокус уходит (Enter — сохранить, Esc — вернуть как было).
-// key по значению с сервера — после сохранения или обновления поле показывает актуальное.
-// format — вид вне режима ввода (код ТН ВЭД группами); в фокусе поле показывает значение как есть.
-function Cell({ value, label, disabled, remark, format, onSave }: {
-  value: string; label: string; disabled: boolean; remark?: string; format?: (value: string) => string; onSave: (value: string) => Promise<boolean>
-}) {
-  const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter') event.currentTarget.blur()
-    if (event.key === 'Escape') { event.currentTarget.value = value; event.currentTarget.blur() }
-  }
-  const onBlur = async (event: FocusEvent<HTMLInputElement>) => {
-    const input = event.currentTarget
-    const next = input.value.trim()
-    if (next !== value && !await onSave(next)) input.value = value
-    if (format) input.value = format(input.value)
-  }
-  return <input key={value} className={remark ? 'nct-cell remark' : 'nct-cell'} defaultValue={format ? format(value) : value} disabled={disabled}
-    aria-label={label} title={remark ? `Замечание НКТ: ${remark}` : value} onKeyDown={onKey} onBlur={(event) => void onBlur(event)}
-    onFocus={format && ((event) => { event.currentTarget.value = value })} />
-}
+// Тон счётчика вкладки, когда в ней есть строки: ошибки — красный, ждут проверки — жёлтый.
+const tabTones: Partial<Record<RowFilter, 'error' | 'warn'>> = { action: 'error', check: 'warn' }
 
-// Подпись под полем — значение из инвойса, если оно отличается от поля заявки.
-// code — код ТН ВЭД: моноширинным и группами 4-2-3-1.
-const fromInvoice = (source: string, value: string, code = false) => source && source.trim() !== value.trim()
-  ? <span className="nct-sub" title={source}>в инвойсе: {code ? <code>{formatCode(source)}</code> : source}</span> : null
-
-function BatchRow({ row, same, ntinFrom, selected, history, units, countries, actions, onToggle }: {
-  // ntinFrom — строка взяла NTIN готовой карточки: номер строки партии с этой карточкой (0 — карточка не из партии).
-  row: NctRow; same?: number[]; ntinFrom?: number; selected: boolean; history: NctHistory[]; units: string[]; countries: NctUnit[]; actions: RowActions; onToggle: (event: MouseEvent) => void
-}) {
-  const { busy, save, confirm, act } = actions
-  const canEdit = editable(row.status)
-  const remarks = remarksByField(row)
-  const linked = row.fields.name_kk === row.fields.name_ru && row.fields.short_name_ru === row.fields.name_ru
-  const resend = canEdit && row.status !== 'draft' && row.requestId !== null && row.duplicates.length === 0 && row.fields.oktru !== ''
-  const field = (key: keyof NctFields, format?: (value: string) => string) => <Cell value={row.fields[key]} label={`${fieldLabels[key]}, строка ${row.sourceRow}`}
-    disabled={!canEdit} remark={remarks[key]} format={format} onSave={(value) => save(row, key === 'a4282e5d' ? manufacturerPatch(row.fields, value) : { [key]: value })} />
-  // Поля заявки: в своей колонке и — если у НКТ к полю замечание — ещё раз в строке замечания (правка там же, где текст).
-  const nameCell = <Cell value={row.fields.name_ru} label={`Наименование, строка ${row.sourceRow}`} disabled={!canEdit} remark={remarks.name_ru}
-    onSave={(value) => save(row, linked ? { name_ru: value, name_kk: value, short_name_ru: value } : { name_ru: value })} />
-  // Выбор в списке или в поиске — решение сотрудника: ОКТРУ сразу подтверждён (и в таких же строках инвойса).
-  const oktruPicker = <OktruPicker row={row} disabled={!canEdit} remark={remarks.oktru} onChoose={(code) => void save(row, { oktru: code }, true)} />
-  const countryPicker = <CountryPicker value={row.fields.country} countries={countries} label={`${fieldLabels.country}, строка ${row.sourceRow}`}
-    disabled={!canEdit} remark={remarks.country} onChoose={(country) => void save(row, { country })} />
-  // Выбор из единиц компании (настройки); единица строки, которой там нет, остаётся в списке.
-  const unitSelect = <select className={remarks.measure_unit ? 'nct-cell remark' : 'nct-cell'} value={row.fields.measure_unit} disabled={!canEdit}
-    aria-label={`${fieldLabels.measure_unit}, строка ${row.sourceRow}`} title={remarks.measure_unit ? `Замечание НКТ: ${remarks.measure_unit}` : undefined}
-    onChange={(event) => void save(row, { measure_unit: event.target.value })}>
-    {(units.includes(row.fields.measure_unit) ? units : [row.fields.measure_unit, ...units]).map((name) => <option key={name} value={name}>{name}</option>)}
-  </select>
-  // code — код атрибута из замечания НКТ (measure — единица с количеством).
-  const edit = (code: string): ReactNode => code === 'name_ru' ? nameCell : code === 'oktru' ? oktruPicker : code === 'country' ? countryPicker
-    : code === 'measure' || code === 'measure_unit' ? unitSelect : code === 'tnved' ? field('tnved', formatCode)
-    : code === 'a4282e5d' || code === 'name_kk' || code === 'short_name_ru' ? field(code) : null
-
+// «Колонки»: необязательные колонки таблицы флажками; меню не закрывается, пока их отмечают.
+function ColumnsMenu({ columns, onToggle }: { columns: TableColumn[]; onToggle: (key: TableColumn, on: boolean) => void }) {
+  const menu = usePopover()
   return <>
-    <tr className={selected ? 'selected' : undefined} title={history.length ? history.map((item) =>
-      `${new Date(item.createdAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} — ${statusLabels[item.status] ?? item.status}${item.comment ? `: ${item.comment}` : ''}`).join('\n') : undefined}>
-      <td className="nct-check" onClick={onToggle}><input type="checkbox" checked={selected} readOnly aria-label={`Выбрать строку ${row.sourceRow}`} /></td>
-      <td className="nct-row-col">{row.sourceRow}</td>
-      <td className="nct-name-col">
-        {nameCell}
-        <span className="nct-sub" title={row.source.name}>
-          {same && <span className="tag nct-same" title="Такое же наименование: НКТ может счесть строки похожими карточками">как в стр. {same.join(', ')}</span>}
-          {row.source.name}
-        </span>
-      </td>
-      <td className="nct-oktru-col">
-        {row.oktruState === 'pending' ? <span className="nct-pending pulse">Подбор…</span> : <>
-          {oktruPicker}
-          {row.fields.oktru && <span className="nct-sub">
-            {row.oktruConfirmed ? <span className="nct-confirmed"><CheckIcon size={14} />подтверждён</span>
-              : <>предложен
-                {row.status === 'draft' && <button type="button" className="button-link nct-confirm" disabled={busy} onClick={() => confirm(row)}>Подтвердить</button>}</>}
-          </span>}
-        </>}
-      </td>
-      <td className="nct-status-col">
-        <span className={`status-dot ${statusTone[row.status]}`}>{statusLabels[row.status]}</span>
-        {/* Под статусом — одно действие; что не так и где править — строкой ниже (NctResponse). Удаление — тихая корзина справа. */}
-        <span className="nct-sub">
-          {ntinFrom !== undefined && (ntinFrom ? `взят NTIN строки ${ntinFrom}` : 'взят NTIN готовой карточки НКТ')}
-          {resend && <button type="button" className="button-link nct-confirm" disabled={busy}
-            onClick={() => act({ title: 'Обновить заявку в НКТ и отправить её на модерацию снова?', action: 'Отправить повторно' }, () => nctApi.send([row.id]))}>Отправить повторно</button>}
-          {row.status === 'readyToPublish' && <button type="button" className="button-link nct-confirm" disabled={busy}
-            onClick={() => act(null, () => nctApi.publish(row.id))}>Опубликовать</button>}
-          {row.status === 'creating' && row.error && <button type="button" className="button-link nct-confirm" disabled={busy}
-            onClick={() => act({ title: 'Заявки на портале НКТ точно нет? Строка снова станет неотправленной.', action: 'Сбросить' }, () => nctApi.reset(row.id))}>Сбросить</button>}
-          {row.status === 'rejected' && !row.ntin && <button type="button" className="button-link nct-confirm" disabled={busy}
-            title="Отклонённую заявку НКТ править не даёт: строка вернётся в черновик, поправьте поля и отправьте новой заявкой"
-            onClick={() => act({ title: `Создать заявку заново? Прежняя заявка ${row.requestId ?? ''} останется на портале отклонённой, строка вернётся в «Не отправлена» — поправьте поля и отправьте снова.`, action: 'Создать заново' },
-              () => nctApi.recreate(row.id))}>Создать заново</button>}
-          {row.status === 'onModeration' && row.requestId !== null && <button type="button" className="button-link nct-confirm" disabled={busy}
-            title="Снять заявку с модерации: она станет «Отозвано», поля можно поправить и отправить снова"
-            onClick={() => act({ title: `Отозвать заявку ${row.requestId} с модерации? Она станет «Отозвано» — поля можно будет поправить и отправить снова.`, action: 'Отозвать' },
-              () => nctApi.cancel(row.id))}>Отозвать</button>}
-        </span>
-        {row.requestId !== null && ['new', 'underRevision', 'cancelled'].includes(row.status) && <IconButton tone="ghost" size="xs" className="danger nct-row-delete" disabled={busy}
-          label="Удалить заявку в НКТ" title="Удалить заявку в НКТ: строка вернётся в «Не отправлена»"
-          onClick={() => act({ title: `Удалить заявку ${row.requestId} в НКТ? Строка вернётся в «Не отправлена» — поправьте поля и отправьте новой заявкой.`, action: 'Удалить', danger: true },
-            () => nctApi.deleteRequest(row.id))}><TrashIcon size={14} /></IconButton>}
-      </td>
-      <td className="nct-ntin-col">{row.ntin ? row.productUrl
-        ? <a href={row.productUrl} target="_blank" rel="noreferrer"><code>{row.ntin}</code><ExternalIcon size={14} /></a>
-        : <code>{row.ntin}</code> : <span className="dir-none">—</span>}
-        {row.requestId && <span className="nct-sub">заявка {row.requestId}</span>}
-      </td>
-      <td className="nct-tnved-col">{field('tnved', formatCode)}{fromInvoice(row.source.hsCode, row.fields.tnved, true)}</td>
-      <td className="nct-country-col">{countryPicker}</td>
-      <td className="nct-unit-col">
-        {unitSelect}
-        <span className="nct-sub" title={fieldLabels.quantity}>код {row.fields.quantity || '—'}</span>
-      </td>
-      <td className="nct-maker-col">{field('a4282e5d')}{fromInvoice(row.source.manufacturer, row.fields.a4282e5d)}</td>
-      <td className="nct-alt-col">{field('name_kk')}</td>
-      <td className="nct-alt-col">{field('short_name_ru')}</td>
-    </tr>
-    <NctResponse row={row} busy={busy} running={actions.running} act={act} edit={canEdit ? edit : undefined} />
-  </>
-}
-
-// Ответ НКТ (ошибка, замечания, похожие карточки) — строкой под строкой таблицы, только если он есть.
-function NctResponse({ row, busy, running, act, edit }: { row: NctRow; busy: boolean; running: string; act: RowActions['act']; edit?: (code: string) => ReactNode }) {
-  const [open, setOpen] = useState(false)
-  // Стрелка нужна, только если есть что раскрыть: скрытый текст или строка, обрезанная многоточием.
-  const box = useRef<HTMLDivElement>(null)
-  const [clipped, setClipped] = useState(false)
-  useLayoutEffect(() => {
-    if (!open) setClipped([...box.current?.querySelectorAll('.nct-fix-text') ?? []].some((item) => item.scrollWidth > item.clientWidth))
-  })
-  const detail = row.statusDetail
-  const duplicates = row.duplicates.length > 0 && row.status === 'underRevision'
-  const remarks = detail.revisionDetails ?? []
-  const notes = [row.error, detail.comment, !row.duplicates.length && detail.reason,
-    detail.photoModeration && `Фото: ${detail.photoModeration.score}% — ${detail.photoModeration.comment}`].filter(Boolean) as string[]
-  // Заявка завершена с NTIN — ответ НКТ уже не требует действий (в том числе «карточка уже есть»): строки под ней нет.
-  const done = (row.status === 'completed' || row.status === 'existingProductSelected') && !row.error
-  if (done || (!remarks.length && !notes.length && !duplicates)) return null
-  // Свёрнуто — по одной строке на замечание: поле, его значение (правится тут же) и начало текста. У десяти строк
-  // с замечаниями — десять коротких строк. Стрелка раскрывает текст целиком и общий ответ НКТ.
-  const head = remarks.length ? null : notes[0]
-  const rest = remarks.length ? notes : notes.slice(1)
-  return <tr className="nct-note-row">
-    <td colSpan={columns}>
-      <div ref={box} className={`nct-response ${row.error || row.status === 'rejected' ? 'error' : 'warn'}${open ? ' open' : ''}`}>
-        <div className="nct-lines">
-          {remarks.map((item, index) => <div className="nct-fix field" key={index}>
-            <b><AlertIcon size={14} />{fieldLabels[item.attributeCode as keyof NctFields] ?? item.attributeCode}</b>
-            {edit?.(item.attributeCode) && <span className="nct-fix-field">{edit(item.attributeCode)}</span>}
-            <span className="nct-fix-text" title={open ? undefined : item.comment}>{item.comment}</span>
-          </div>)}
-          {head && <div className="nct-fix">
-            <b><AlertIcon size={14} />{row.error ? 'Ошибка отправки' : 'Ответ НКТ'}</b>
-            <span className="nct-fix-text" title={open ? undefined : head}>{head}</span>
-          </div>}
-          {open && rest.map((text, index) => <p key={index}>{text}</p>)}
-          {duplicates && <>
-            <p>Похожие карточки в НКТ — выберите существующую или продолжите с новой:</p>
-            <ul className="nct-dups">{[...row.duplicates].sort((a, b) => b.similarity - a.similarity).map((item) => <li key={item.ntin || item.orderNumber}>
-              <span className="nct-dup-score">{item.similarity.toFixed(0)}%</span>
-              <span className="nct-dup-name" title={item.name}>{item.name.trim()}{item.brand && <small> · {item.brand}</small>}</span>
-              <code className="nct-dup-ntin">{item.ntin}</code>
-              <Button variant="secondary" size="sm" disabled={busy || !item.ntin} loading={running === `use-${row.id}-${item.ntin}`}
-                onClick={() => act({ title: `Использовать существующую карточку ${item.ntin}? Новая карточка не будет создана.`, action: 'Использовать' }, () => nctApi.decide(row.id, 'USE_EXISTING', item.ntin), `use-${row.id}-${item.ntin}`)}>Использовать</Button>
-            </li>)}</ul>
-            <div><Button variant="secondary" size="sm" disabled={busy} loading={running === `continue-${row.id}`}
-              onClick={() => act({ title: 'Продолжить модерацию с новой карточкой?', action: 'Продолжить' }, () => nctApi.decide(row.id, 'CONTINUE'), `continue-${row.id}`)}>Продолжить с новой карточкой</Button></div>
-          </>}
-        </div>
-        {(open || clipped || rest.length > 0) && <IconButton tone="ghost" size="xs" label={open ? 'Свернуть' : 'Показать текст полностью'} aria-expanded={open}
-          onClick={() => setOpen(!open)}>{open ? <ChevronUpIcon size={14} /> : <ChevronDownIcon size={14} />}</IconButton>}
-      </div>
-    </td>
-  </tr>
-}
-
-// Заголовок «Страна ⌄»: выбрать страну из справочника НКТ и поставить её во все строки партии (или в выбранные
-// флажками) — после подтверждения.
-function CountryHead({ countries, disabled, picked, onSet }: { countries: NctUnit[]; disabled: boolean; picked: number; onSet: (country: string) => void }) {
-  const popover = usePopover()
-  return <>
-    <button ref={popover.anchor} type="button" className="nct-head-menu" disabled={disabled} aria-haspopup="listbox" aria-expanded={popover.open}
-      title={picked > 0 ? 'Поставить страну в выбранные строки' : 'Поставить страну во все строки партии'} onClick={popover.toggle}>Страна</button>
-    <Popover anchor={popover.anchor} open={popover.open} onClose={popover.close} width={300} className="nct-country-pop">
-      <CountryList countries={countries} current="" onClose={popover.close}
-        caption={picked > 0 ? `Поставить в выбранные строки (${picked})` : 'Поставить во все строки партии'}
-        onChoose={(name) => { popover.close(); onSet(name) }} />
-    </Popover>
+    <Button ref={menu.anchor} variant="secondary" className="with-icon" icon={<TableIcon />} aria-haspopup="menu" aria-expanded={menu.open} onClick={menu.toggle}>Колонки</Button>
+    <Menu anchor={menu.anchor} open={menu.open} onClose={menu.close} align="end" label="Колонки">
+      <p className="menu-label">Дополнительные колонки</p>
+      {optionalColumns.map((item) => <label key={item.key} className="menu-item">
+        <input type="checkbox" checked={columns.includes(item.key)} onChange={(event) => onToggle(item.key, event.target.checked)} />{item.label}
+      </label>)}
+    </Menu>
   </>
 }
 
 // Бейдж этапа партии в шапке.
 const stageBadges: Record<'check' | 'work' | 'done', { tone: string; label: string }> = {
   check: { tone: 'warn', label: 'Проверка ОКТРУ' }, work: { tone: 'info', label: 'В НКТ' }, done: { tone: 'ok', label: 'Готово' },
-}
-
-// Колонка в буфер для вставки в Excel — как CopyColumn: через событие copy (text + html), иначе Excel теряет формат кодов.
-function copyColumn(text: string, html: string) {
-  const onCopy = (event: ClipboardEvent) => {
-    event.preventDefault()
-    event.clipboardData?.setData('text/plain', text)
-    event.clipboardData?.setData('text/html', html)
-  }
-  document.addEventListener('copy', onCopy)
-  try {
-    return document.execCommand('copy')
-  } finally {
-    document.removeEventListener('copy', onCopy)
-  }
 }
 
 // «··· Ещё»: выгрузки (у готовой партии они в главной кнопке) и удаление партии.
