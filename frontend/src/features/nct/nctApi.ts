@@ -54,7 +54,7 @@ export type NctRow = {
 export type NctHistory = { rowId: number; status: NctStatus; comment: string; createdAt: string }
 // createdByName — имя (или email) загрузившего; нет у бэкенда до этой версии.
 export type NctBatch = { id: number; name: string; company: string; invoiceNumber: string; createdAt: string; createdByName?: string; rows: NctRow[]; history: NctHistory[] }
-export type NctBatchSummary = { id: number; name: string; company: string; invoiceNumber: string; createdByName: string; createdAt: string; rows: number; sent: number; completed: number; confirmed: number; attention: number; pending: number }
+export type NctBatchSummary = { id: number; name: string; company: string; invoiceNumber: string; createdByName: string; createdAt: string; rows: number; sent: number; completed: number; confirmed: number; attention: number; pending: number; waiting: number }
 // companies — компании с ключом НКТ (NCT_API_KEY_<компания> на сервере): от имени одной из них подаются заявки партии.
 export type NctModuleStatus = { configured: boolean; companies: string[]; baseUrl: string; aiConfigured: boolean; dictionaries: Record<'oktru' | 'country' | 'measure_unit', number> }
 export type NctSettings = { measureUnit: string; units: string[]; autoDuplicateThreshold: number }
@@ -82,7 +82,11 @@ export const nctApi = {
   countries: () => request<{ items: NctUnit[] }>('/api/nct/countries').then((body) => body.items),
   searchOktru: (query: string) => request<{ items: { code: string; name: string }[] }>(`/api/nct/oktru?q=${encodeURIComponent(query)}`).then((body) => body.items),
   refreshDictionaries: () => request<{ counts: Record<string, number> }>('/api/nct/dictionaries/refresh', { method: 'POST' }).then((body) => body.counts),
-  batches: () => request<{ items: NctBatchSummary[] }>('/api/nct/batches').then((body) => body.items),
+  // pending и waiting есть только у нового бэкенда: Vercel выкатывается раньше Render, а превью ветки ходит в прод —
+  // до его обновления считаем по-старому.
+  batches: () => request<{ items: NctBatchSummary[] }>('/api/nct/batches').then((body) => body.items.map((item) => ({
+    ...item, pending: item.pending ?? 0, waiting: item.waiting ?? Math.max(item.sent - item.completed - item.attention, 0),
+  }))),
   createBatch: (file: File, invoiceNumber: string, company: string, mapping: NctMapping) => {
     const form = new FormData()
     form.append('file', file)

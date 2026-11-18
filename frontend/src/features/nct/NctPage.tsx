@@ -55,7 +55,7 @@ export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }
   useEffect(() => { void load().finally(() => setLoading(false)) }, [load])
 
   // В работе — идёт подбор или есть заявки в НКТ без ответа (отклонённые без NTIN ждут человека, а не НКТ).
-  const working = items.some((item) => item.pending > 0 || item.sent - item.completed - item.attention > 0)
+  const working = items.some((item) => item.waiting > 0)
   useEffect(() => {
     if (!working || importing) return
     const timer = window.setTimeout(() => void load(), poll)
