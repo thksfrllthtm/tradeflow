@@ -1,0 +1,63 @@
+/* Проверка ОКТРУ группами (OktruCheck.tsx). */
+.oc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 16px 20px; }
+.oc-head h2 { margin: 0 0 4px; font-size: var(--fs-lg); line-height: var(--lh-tight); }
+.oc-head p { margin: 0; color: var(--tf-muted); font-size: var(--fs-md); line-height: var(--lh-text); }
+.oc-head > button { flex: none; }
+
+.oc kbd { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); background: var(--tf-card); color: var(--tf-text-2); font-size: var(--fs-xs); line-height: var(--lh-none); }
+.oc-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 0; padding: 8px 20px; border-block: 1px solid var(--tf-border-inner); color: var(--tf-muted); font-size: var(--fs-sm); }
+.oc-keys > span { display: inline-flex; align-items: center; gap: 4px; }
+
+/* Группа: слева что за товар, в центре варианты, справа подтверждение. В фокусе — зелёная полоса слева. */
+.oc-group { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) 220px; gap: 16px 24px; padding: 16px 20px 16px 16px; border-bottom: 1px solid var(--tf-border-inner); border-left: 4px solid transparent; scroll-margin: 16px 0 88px; }
+.oc-group.focused { border-left-color: var(--tf-green); }
+.oc-group:focus-visible { outline: 2px solid var(--tf-green); outline-offset: -2px; }
+.oc-info { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.oc-info > input { margin-top: 2px; }
+.oc-name { margin: 0 0 4px; font-size: var(--fs-base); font-weight: 600; line-height: var(--lh-tight); }
+.oc-name .count { margin-left: 4px; vertical-align: 1px; }
+.oc-rows { margin: 0 0 8px; color: var(--tf-muted); font-size: var(--fs-md); }
+.oc-meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; margin: 0; font-size: var(--fs-md); line-height: var(--lh-text); }
+.oc-meta dt { color: var(--tf-muted); }
+.oc-meta dd { margin: 0; overflow-wrap: anywhere; }
+
+.oc-options { display: grid; align-content: start; justify-items: start; gap: 8px; min-width: 0; }
+.oc-radios { display: grid; gap: 8px; width: 100%; }
+.oc-option { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 8px 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); cursor: pointer; transition: border-color var(--tf-transition), background-color var(--tf-transition); }
+.oc-option:hover { border-color: var(--tf-muted); }
+.oc-option.checked { border-color: var(--tf-green-border); background: var(--tf-green-soft); }
+.oc-option:has(input:focus-visible) { outline: 2px solid var(--tf-green); outline-offset: 2px; }
+.oc-option-name { font-size: var(--fs-md); font-weight: 500; line-height: var(--lh-tight); }
+.oc-option-name .tag { margin-left: 8px; vertical-align: 1px; }
+.oc-score { display: inline-flex; align-items: center; gap: 12px; min-width: 7ch; font-family: var(--tf-num); font-size: var(--fs-md); font-weight: 600; }
+.oc-meter { display: block; width: 120px; height: 6px; overflow: hidden; border-radius: 999px; background: var(--tf-chip); }
+.oc-meter i { display: block; height: 100%; background: var(--tf-green); }
+.oc-meter.ai i { background: var(--tf-ai); }
+.oc-find { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-md); }
+.oc-pending { margin: 0; color: var(--tf-muted); font-size: var(--fs-md); }
+
+.oc-action { display: grid; align-content: start; gap: 8px; }
+.oc-action > button { width: 100%; }
+.oc-note { margin: 0; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-text); }
+
+.oc-foot { display: flex; align-items: center; gap: 8px; margin: 0; padding: 12px 20px; font-size: var(--fs-md); }
+.oc-foot > svg { color: var(--tf-ok); }
+
+/* Плавающая панель выбранных групп — внизу экрана по центру. */
+.oc-selection { position: fixed; bottom: 24px; left: 50%; z-index: var(--z-dropdown); display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 32px); padding: 8px 8px 8px 20px; border-radius: var(--tf-radius-card); background: var(--tf-text); box-shadow: var(--tf-shadow-pop); color: var(--tf-on-green); font-size: var(--fs-md); font-weight: 600; white-space: nowrap; transform: translateX(-50%); }
+.oc-selection > span { margin-right: 8px; }
+.oc-selection .icon-button { color: var(--tf-on-green); }
+
+/* Поиск по справочнику в поповере. */
+.popover.oc-search { gap: 4px; }
+.oc-search .dir-search { width: 100%; }
+.oc-search ul { display: grid; align-content: start; gap: 2px; margin: 0; padding: 0; overflow: auto; list-style: none; scrollbar-width: thin; }
+.oc-search .menu-item { display: grid; gap: 2px; padding-block: 6px; }
+.oc-search code { color: var(--tf-muted); font-family: var(--tf-mono); font-size: var(--fs-xs); }
+.oc-search-status { margin: 0; padding: 8px; color: var(--tf-muted); font-size: var(--fs-sm); }
+.oc-search-status.error { color: var(--tf-error); }
+
+@media (max-width: 1100px) {
+  .oc-group { grid-template-columns: minmax(0, 1fr); }
+  .oc-action > button { width: auto; justify-self: start; }
+}
