@@ -79,6 +79,8 @@ type NCTBatchSummary struct {
 	// NTIN, ошибка отправки).
 	Confirmed int64 `json:"confirmed"`
 	Attention int64 `json:"attention"`
+	// Pending — строк, для которых ОКТРУ ещё подбирается.
+	Pending int64 `json:"pending"`
 }
 
 // NCTEditableStatuses — статусы, в которых поля строки можно править (НКТ принимает PUT в new,
@@ -107,6 +109,7 @@ func (r *Repository) NCTBatches(ctx context.Context) ([]NCTBatchSummary, error) 
 			count(s.id) AS rows, count(s.request_id) AS sent,
 			count(s.id) FILTER (WHERE s.ntin <> '') AS completed,
 			count(s.id) FILTER (WHERE s.oktru_confirmed) AS confirmed,
+			count(s.id) FILTER (WHERE s.oktru_state = 'pending') AS pending,
 			count(s.id) FILTER (WHERE s.ntin = '' AND (s.status IN ('underRevision', 'rejected', 'cancelled') OR s.error <> '')) AS attention`).
 		Group("b.id, u.id").Order("b.created_at DESC").Limit(200).Scan(&items).Error
 	return items, err

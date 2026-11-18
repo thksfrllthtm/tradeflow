@@ -53,7 +53,7 @@ export type NctRow = {
 
 export type NctHistory = { rowId: number; status: NctStatus; comment: string; createdAt: string }
 export type NctBatch = { id: number; name: string; company: string; invoiceNumber: string; createdAt: string; rows: NctRow[]; history: NctHistory[] }
-export type NctBatchSummary = { id: number; name: string; company: string; invoiceNumber: string; createdByName: string; createdAt: string; rows: number; sent: number; completed: number; confirmed: number; attention: number }
+export type NctBatchSummary = { id: number; name: string; company: string; invoiceNumber: string; createdByName: string; createdAt: string; rows: number; sent: number; completed: number; confirmed: number; attention: number; pending: number }
 // companies — компании с ключом НКТ (NCT_API_KEY_<компания> на сервере): от имени одной из них подаются заявки партии.
 export type NctModuleStatus = { configured: boolean; companies: string[]; baseUrl: string; aiConfigured: boolean; dictionaries: Record<'oktru' | 'country' | 'measure_unit', number> }
 export type NctSettings = { measureUnit: string; units: string[]; autoDuplicateThreshold: number }
