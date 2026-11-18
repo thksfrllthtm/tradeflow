@@ -498,6 +498,63 @@ func TestPollRowDuplicatesAlreadyDecided(t *testing.T) {
 	}
 }
 
+// Повторная отправка, а НКТ ждёт решения по похожим карточкам (422 «error.product.request.duplicate.review.required»,
+// партия 357-78): продолжаем с новой карточкой, ошибки в строке нет.
+func TestSendRowDuplicateReviewRequiredContinues(t *testing.T) {
+	var decisions atomic.Int32
+	row := pollingRow("underRevision")
+	st := &fakeStore{rows: map[int64]repository.NCTRow{1: row}}
+	svc := &Service{store: st, clients: oneCompany(testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/moderation"):
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			w.Write([]byte(`{"message":"error.product.request.duplicate.review.required"}`))
+		case strings.HasSuffix(r.URL.Path, "/duplicate-decision"):
+			decisions.Add(1)
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["decision"] != "CONTINUE" {
+				t.Errorf("решение %v", body)
+			}
+		case r.Method == http.MethodPut: // обновление заявки
+		default:
+			t.Errorf("неожиданный запрос %s %s", r.Method, r.URL.Path)
+		}
+	}))}
+	if err := svc.sendRow(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.rows[1]; got.Status != "onModeration" || got.Error != "" || decisions.Load() != 1 {
+		t.Fatalf("%+v, решений %d", got, decisions.Load())
+	}
+}
+
+// Повторная отправка, а заявка в НКТ уже в другом статусе (422 «Cannot edit request in current status: 'Rejected'»,
+// «Transition not allowed…», «error.product.request.on.moderation»): вместо ошибки — настоящий статус из НКТ.
+func TestSendRowWrongStatusRefreshes(t *testing.T) {
+	for _, message := range []string{
+		"Cannot edit request in current status: 'Rejected'",
+		`Transition not allowed. Request must be in status: \"Cancelled, New, Returned for revision\"`,
+		"error.product.request.on.moderation",
+	} {
+		st := &fakeStore{rows: map[int64]repository.NCTRow{1: pollingRow("underRevision")}}
+		svc := &Service{store: st, clients: oneCompany(testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/status") {
+				w.Write([]byte(`{"code":"rejected","comment":"Карточка уже существует","ntinCode":"0200121958529"}`))
+				return
+			}
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			w.Write([]byte(`{"message":"` + message + `"}`))
+		}))}
+		if err := svc.sendRow(context.Background(), 1); err != nil {
+			t.Fatal(err)
+		}
+		if got := st.rows[1]; got.Status != "rejected" || got.NTIN != "0200121958529" || got.Error != "" {
+			t.Fatalf("%s: %+v", message, got)
+		}
+	}
+}
+
 // Строка устарела: у нас она ждёт выбора похожей карточки, а в НКТ заявка уже выполнена (заявка 50537379, 2026-11-17:
 // «is not in DUPLICATE_REVIEW (current=PASSED)»). Решение не проходит — вместо ошибки строка получает настоящий статус.
 func TestDuplicateDecisionOnStaleRowRefreshesStatus(t *testing.T) {

@@ -630,7 +630,7 @@ func (s *Service) prepareRow(ctx context.Context, id int64) (*Client, int64, err
 	case row.RequestID != nil && (row.Status == "new" || row.Status == "underRevision" || row.Status == "cancelled"):
 		requestID = *row.RequestID
 		if err := client.UpdateRequest(ctx, requestID, body); err != nil {
-			return nil, 0, s.store.SetNCTRowError(ctx, id, err.Error())
+			return nil, 0, s.sendFailed(ctx, id, client, requestID, err)
 		}
 	default:
 		return nil, 0, nil // заявка создаётся или уже на модерации / завершена
@@ -641,7 +641,7 @@ func (s *Service) prepareRow(ctx context.Context, id int64) (*Client, int64, err
 // moderateRow — вторая половина отправки: заявка уходит на модерацию, строка — «На модерации».
 func (s *Service) moderateRow(ctx context.Context, id int64, client *Client, requestID int64) error {
 	if err := client.SendToModeration(ctx, requestID); err != nil {
-		return s.store.SetNCTRowError(ctx, id, err.Error())
+		return s.sendFailed(ctx, id, client, requestID, err)
 	}
 	row, err := s.store.NCTRow(ctx, id)
 	if err != nil {
@@ -649,6 +649,37 @@ func (s *Service) moderateRow(ctx context.Context, id int64, client *Client, req
 	}
 	row.Status, row.Error, row.StatusDetail, row.Duplicates = "onModeration", "", repository.JSON("{}"), repository.JSON("[]")
 	return s.store.SaveNCTRowState(ctx, row, "Отправлена на модерацию")
+}
+
+// sendFailed — НКТ не принял обновление или модерацию. Отказ из‑за статуса заявки — не ошибка сотрудника: строку
+// отправили повторно, а НКТ заявку уже двигал (партия 357-78, 2026-11-18). Ждёт выбора похожих карточек — продолжаем
+// с новой (решение 2026-11-17); статус другой («Transition not allowed», «Cannot edit request in current status»,
+// «request.on.moderation») — записываем настоящий статус из НКТ. Остальное — ошибка в строке.
+func (s *Service) sendFailed(ctx context.Context, id int64, client *Client, requestID int64, err error) error {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		return s.store.SetNCTRowError(ctx, id, err.Error())
+	}
+	switch message := apiErr.Message; {
+	case strings.Contains(message, "duplicate.review.required"):
+		if err := client.DuplicateDecision(ctx, requestID, "CONTINUE", ""); err != nil && !notInDuplicateReview(err) {
+			return s.store.SetNCTRowError(ctx, id, err.Error())
+		}
+		row, err := s.store.NCTRow(ctx, id)
+		if err != nil {
+			return err
+		}
+		row.Status, row.Error, row.Duplicates = "onModeration", "", repository.JSON("[]")
+		return s.store.SaveNCTRowState(ctx, row, "Похожие карточки в НКТ — продолжено с новой карточкой")
+	case strings.Contains(message, "Transition not allowed"), strings.Contains(message, "Cannot edit request in current status"),
+		strings.Contains(message, "request.on.moderation"):
+		row, err := s.store.NCTRow(ctx, id)
+		if err != nil {
+			return err
+		}
+		return s.pollRow(ctx, row)
+	}
+	return s.store.SetNCTRowError(ctx, id, err.Error())
 }
 
 // requestBody — тело заявки с кодами справочников вместо названий страны и единицы.
