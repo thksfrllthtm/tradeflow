@@ -1,5 +1,5 @@
 import { ReactNode, useLayoutEffect, useRef, useState } from 'react'
-import { canEstimate, canExportCheck, canSeeCodeBase, canTranslate, canUseNCT, isAdmin, roleLabels, User } from '@/shared/types/user'
+import { canCeramics, canEstimate, canExportCheck, canSeeCodeBase, canTranslate, canUseNCT, isAdmin, roleLabels, User } from '@/shared/types/user'
 import { Link } from '@/shared/router/Link'
 import { paths } from '@/shared/router/router'
 import { useTodayRates } from '@/shared/api/todayRates'
@@ -38,9 +38,9 @@ const groups: Group[] = [
   ] },
 ]
 
-// Сметы и керамика — не для переводчика и бухгалтера; справочник товаров и база решений — не для переводчика;
+// Сметы — не для переводчика и бухгалтера; справочник товаров и база решений — не для переводчика;
 // разделы только для администратора.
-const estimateSections: AppSection[] = ['estimates', 'ceramics']
+const estimateSections: AppSection[] = ['estimates']
 const codeBaseSections: AppSection[] = ['products', 'decisions']
 const adminSections: AppSection[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates']
 
@@ -56,7 +56,7 @@ function initials(user: User) {
 export function AppHeader({ user, section, onLogout }: { user: User; section: AppSection; onLogout: () => void }) {
   // Переводчику «Переводчик» — основная работа: ссылка в верхней строке, а не внутри «Инструментов».
   const translatorOnTop = user.role === 'translator'
-  const allowed = (item: Item) => (canEstimate(user) || !estimateSections.includes(item.value)) && (canSeeCodeBase(user) || !codeBaseSections.includes(item.value)) && (item.value !== 'exportCheck' || canExportCheck(user)) && (item.value !== 'translator' || (canTranslate(user) && !translatorOnTop)) && (item.value !== 'nct' || canUseNCT(user)) && (!adminSections.includes(item.value) || isAdmin(user))
+  const allowed = (item: Item) => (canEstimate(user) || !estimateSections.includes(item.value)) && (canSeeCodeBase(user) || !codeBaseSections.includes(item.value)) && (item.value !== 'exportCheck' || canExportCheck(user)) && (item.value !== 'ceramics' || canCeramics(user)) && (item.value !== 'translator' || (canTranslate(user) && !translatorOnTop)) && (item.value !== 'nct' || canUseNCT(user)) && (!adminSections.includes(item.value) || isAdmin(user))
   const menus = groups.map((group) => ({ ...group, items: group.items.filter(allowed) })).filter((group) => group.items.length > 0)
   const headerRef = useRef<HTMLElement>(null)
   const [hintsOpen, setHintsOpen] = useState(false)

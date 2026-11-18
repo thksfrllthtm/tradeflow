@@ -15,18 +15,21 @@ export const roleLabels: Record<Role, string> = {
 export const isAdmin = (user: User) => user.role === 'admin'
 
 
-// Раздел «Переводчик» — переводчикам, брокерам и администратору (на сервере — requireTranslator).
-export const canTranslate = (user: User) => user.role === 'admin' || user.role === 'translator' || user.role === 'broker'
+// Раздел «Переводчик» — переводчикам и администратору (на сервере — requireTranslator).
+export const canTranslate = (user: User) => user.role === 'admin' || user.role === 'translator'
 
 // «Получение NTIN» — бухгалтерам и администратору (на сервере — requireNCT); настройки и справочники НКТ
 // меняет только администратор.
 export const canUseNCT = (user: User) => user.role === 'admin' || user.role === 'accountant'
 
-// Сметы и керамика — всем, кроме переводчика и бухгалтера (на сервере — requireEstimates).
+// Сметы — всем, кроме переводчика и бухгалтера (на сервере — requireEstimates).
 export const canEstimate = (user: User) => user.role !== 'translator' && user.role !== 'accountant'
+
+// Керамика — как сметы, но без брокера (на сервере — requireCeramics).
+export const canCeramics = (user: User) => canEstimate(user) && user.role !== 'broker'
 
 // Справочник товаров и база решений — всем, кроме переводчика (на сервере — requireNotTranslator).
 export const canSeeCodeBase = (user: User) => user.role !== 'translator'
 
-// Сверка с экспортной декларацией — всем, кроме бухгалтера (на сервере — requireExportCheck).
-export const canExportCheck = (user: User) => user.role !== 'accountant'
+// Сверка с экспортной декларацией — всем, кроме бухгалтера и брокера (на сервере — requireExportCheck).
+export const canExportCheck = (user: User) => user.role !== 'accountant' && user.role !== 'broker'

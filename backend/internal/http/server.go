@@ -357,7 +357,7 @@ func (s *Server) Router() *gin.Engine {
 
 	// Подбор наименования и цены керамики — отдельный модуль, не связан со сметами и растаможкой.
 	ceramics := router.Group("/api/ceramics")
-	ceramics.Use(s.requireUser, s.requireEstimates)
+	ceramics.Use(s.requireUser, s.requireCeramics)
 	ceramics.GET("/status", s.ceramicsStatus)
 	ceramics.GET("/types", s.listCeramicsTypes)
 	ceramics.GET("/products", s.listCeramicsProducts)

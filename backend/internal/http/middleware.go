@@ -34,10 +34,10 @@ func (s *Server) requireAdmin(c *gin.Context) {
 	c.Next()
 }
 
-// requireTranslator follows requireUser on the «Переводчик» section: translators, brokers and administrators only.
+// requireTranslator follows requireUser on the «Переводчик» section: translators and administrators only.
 func (s *Server) requireTranslator(c *gin.Context) {
-	if role := currentUser(c).Role; role != repository.RoleAdmin && role != repository.RoleTranslator && role != repository.RoleBroker {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел «Переводчик» доступен переводчикам, брокерам и администратору", "code": "forbidden"}})
+	if role := currentUser(c).Role; role != repository.RoleAdmin && role != repository.RoleTranslator {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел «Переводчик» доступен переводчикам и администратору", "code": "forbidden"}})
 		return
 	}
 	c.Next()
@@ -52,7 +52,7 @@ func (s *Server) requireNCT(c *gin.Context) {
 	c.Next()
 }
 
-// requireEstimates follows requireUser on estimates, price matching, ceramics and agent runs for estimate rows:
+// requireEstimates follows requireUser on estimates, price matching and agent runs for estimate rows:
 // closed to translators and accountants.
 func (s *Server) requireEstimates(c *gin.Context) {
 	if role := currentUser(c).Role; role == repository.RoleTranslator || role == repository.RoleAccountant {
@@ -62,10 +62,19 @@ func (s *Server) requireEstimates(c *gin.Context) {
 	c.Next()
 }
 
-// requireExportCheck follows requireUser on the export declaration check: closed to accountants.
+// requireCeramics follows requireUser on «Керамика»: closed to translators, accountants and brokers.
+func (s *Server) requireCeramics(c *gin.Context) {
+	if role := currentUser(c).Role; role == repository.RoleTranslator || role == repository.RoleAccountant || role == repository.RoleBroker {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел «Керамика» недоступен переводчику, бухгалтеру и брокеру", "code": "forbidden"}})
+		return
+	}
+	c.Next()
+}
+
+// requireExportCheck follows requireUser on the export declaration check: closed to accountants and brokers.
 func (s *Server) requireExportCheck(c *gin.Context) {
-	if currentUser(c).Role == repository.RoleAccountant {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Сверка с экспортной декларацией недоступна бухгалтеру", "code": "forbidden"}})
+	if role := currentUser(c).Role; role == repository.RoleAccountant || role == repository.RoleBroker {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Сверка с экспортной декларацией недоступна бухгалтеру и брокеру", "code": "forbidden"}})
 		return
 	}
 	c.Next()
