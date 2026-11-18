@@ -37,8 +37,12 @@
 .rp-source dd { margin: 0; color: var(--tf-text); overflow-wrap: anywhere; }
 .rp-source code { font-family: var(--tf-mono); }
 
-/* Подвал: кнопки слева, подсказка «Esc закрыть» справа. */
-.row-panel .drawer-foot { justify-content: flex-start; }
+/* История статусов строки: новые сверху, мелко серым. */
+.rp-history { display: grid; gap: 2px; margin: 0; padding: 0; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-text); list-style: none; overflow-wrap: anywhere; }
+
+/* Подвал: кнопки слева (не сжимаются), подсказка «Esc закрыть» справа; не помещается — уходит строкой ниже. */
+.row-panel .drawer-foot { flex-wrap: wrap; justify-content: flex-start; }
+.row-panel .drawer-foot > button { flex: none; }
 .rp-hint { margin-left: auto; color: var(--tf-muted); font-size: var(--fs-sm); white-space: nowrap; }
 .rp-hint kbd { padding: 0 4px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); background: var(--tf-chip); color: var(--tf-text-2); font: inherit; font-size: var(--fs-xs); line-height: var(--lh-xs); }
 

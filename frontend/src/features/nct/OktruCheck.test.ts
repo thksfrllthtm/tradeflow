@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { oktruOptions } from './OktruCheck'
+import { oktruOptions, proposedRows } from './OktruCheck'
 import type { NctRow, OktruCandidate } from './nctApi'
 
 const candidate = (code: string, source: OktruCandidate['source'] = 'ai'): OktruCandidate => ({ code, name: `Категория ${code}`, confidence: 50, reason: '', source })
@@ -24,5 +24,20 @@ describe('oktruOptions', () => {
 
   it('без кандидатов и предложения — пусто (только поиск по справочнику)', () => {
     expect(oktruOptions(row('', []))).toEqual([])
+  })
+})
+
+describe('proposedRows', () => {
+  const at = (id: number, oktru: string) => ({ ...row(oktru, []), id })
+  const groups = [
+    { key: 'a', rows: [at(1, 'A'), at(2, 'A')] },
+    { key: 'b', rows: [at(3, 'B')] },
+    { key: 'c', rows: [at(4, 'C')] },
+    { key: 'd', rows: [at(5, '')] },
+  ]
+
+  it('строки с предложенным кодом; группы, где выбран другой вариант, — нет', () => {
+    expect(proposedRows(groups, {}).map((item) => item.id)).toEqual([1, 2, 3, 4])
+    expect(proposedRows(groups, { a: 'X', b: 'B', d: 'Y' }).map((item) => item.id)).toEqual([3, 4])
   })
 })

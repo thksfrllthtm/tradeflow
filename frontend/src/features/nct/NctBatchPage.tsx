@@ -74,9 +74,11 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
   // Страны справочника НКТ — выбор в панели строки и в «Изменить для всех».
   const [countries, setCountries] = useState<NctUnit[]>([])
   const sentAt = useRef(0)
+  // Неудачные загрузки: партия не меняется, а опрос должен идти дальше — счётчик перезапускает таймер.
+  const [loadFails, setLoadFails] = useState(0)
 
   const load = useCallback(() => nctApi.batch(batchId).then((next) => { setBatch(next); setLoadError(''); return next })
-    .catch((reason) => { setLoadError(errorMessage(reason)); return null }), [batchId])
+    .catch((reason) => { setLoadError(errorMessage(reason)); setLoadFails((count) => count + 1); return null }), [batchId])
 
   useEffect(() => {
     // При открытии — попросить сервер опросить НКТ сейчас (Render мог спать, и таймер стоял).
@@ -95,7 +97,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
     if (!batch || (!fast && !slow)) return
     const timer = window.setTimeout(() => void load(), fast ? fastPoll : slowPoll)
     return () => window.clearTimeout(timer)
-  }, [batch, fast, slow, load])
+  }, [batch, fast, slow, load, loadFails])
 
   const counts = useMemo(() => Object.fromEntries(rowFilters.map((item) => [item.value, rows.filter(item.test).length])) as Record<RowFilter, number>, [rows])
   const stage = batchStage(rows)
@@ -187,7 +189,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
     })
   }
 
-  // Сохранение строки (панель, выбор ОКТРУ): без общего «занято» — ошибка с номером строки тостом, false — не сохранено.
+  // Сохранение строки панели: без общего «занято» — ошибка с номером строки тостом, false — не сохранено.
   const save = async (row: NctRow, patch: Partial<NctFields>, confirmed = row.oktruConfirmed) => {
     setError(''); setNotice('')
     try {
@@ -199,6 +201,13 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
       return false
     }
   }
+
+  // Другой ОКТРУ в проверке группами: через run — кнопки заняты, у группы спиннер; неуспех отклоняет промис.
+  const choose = (row: NctRow, code: string, key?: string) => orReject(run(async () => {
+    await nctApi.updateRow(row.id, { ...row.fields, oktru: code }, true)
+      .catch((reason) => { throw new Error(`Строка ${row.sourceRow}: ${errorMessage(reason)}`) })
+    await load()
+  }, key))
 
   // Действие с заявкой строки; question — вопрос перед ним, null — без вопроса.
   const act = async (question: ConfirmOptions | null, action: () => Promise<void>, key?: string) => {
@@ -230,7 +239,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
     showTab('action')
     const first = errorRows(rows)[0]
     const code = first?.statusDetail.revisionDetails?.[0]?.attributeCode
-    if (first) setPanel({ rowId: first.id, focus: code && code in fieldLabels ? code : undefined })
+    if (first) setPanel({ rowId: first.id, focus: code && (code === 'measure' || code in fieldLabels) ? code : undefined })
   }
   const panelRow = panel ? rows.find((row) => row.id === panel.rowId) : undefined
 
@@ -261,7 +270,8 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
     if (!step) return null
     if (step.kind === 'fix') return <Button variant="danger" className="with-icon" icon={<AlertIcon />} onClick={startFix}>
       Исправить {step.count} {plural(step.count, 'строку', 'строки', 'строк')}</Button>
-    if (step.kind === 'check') return <Button variant={main ? 'primary' : 'secondary'} onClick={() => showTab('check')}>Проверить ОКТРУ: {step.count}</Button>
+    // На открытой вкладке проверки основная кнопка — у группы в OktruCheck: здесь вторичная.
+    if (step.kind === 'check') return <Button variant={main && tab !== 'check' ? 'primary' : 'secondary'} onClick={() => showTab('check')}>Проверить ОКТРУ: {step.count}</Button>
     if (step.kind === 'send') return sendButton(main)
     return <DownloadSplit disabled={busy} onExport={(format) => void exportFile(format)} />
   }
@@ -342,8 +352,8 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
         </div>
 
         {tab === 'check' && batch
-          ? <OktruCheck rows={rows} busy={busy} running={running} confirm={(ids, key) => orReject(confirm(ids, key))}
-            choose={(row, code) => orReject(save(row, { oktru: code }, true))} send={send} onShowConfirmed={() => showTab('all')} />
+          ? <OktruCheck rows={rows} busy={busy} running={running} sendOff={sendOff} confirm={(ids, key) => orReject(confirm(ids, key))}
+            choose={choose} send={send} onShowConfirmed={() => showTab('all')} />
           : <BatchTable rows={visible} allRows={rows} done={stage === 'done'} columns={columns} selected={selected} onSelect={select}
             onOpen={(rowId, focus) => setPanel({ rowId, focus })} busy={busy} running={running} confirm={confirm} act={act} loading={!batch}
             empty={query ? NOTHING_FOUND : tab === 'action'
@@ -354,6 +364,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
       </section>
 
       {panelRow && <RowPanel row={panelRow} rows={rows} units={units} countries={countries} busy={busy} running={running} focus={panel?.focus} sendOff={sendOff}
+        history={batch?.history.filter((item) => item.rowId === panelRow.id) ?? []}
         onNavigate={(rowId) => setPanel({ rowId })} onClose={() => setPanel(null)} save={save} send={send} act={act} />}
     </section>
   </main>

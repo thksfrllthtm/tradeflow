@@ -32,19 +32,24 @@ const fixedWidth = 44 + 60 + 240 + 140 + 200 + 170
 const minNameWidth = 320
 
 // Состояние строки в таблице — шаг работы; группа показывает самое важное из своих строк.
-export type RowState = 'action' | 'check' | 'nkt' | 'ready' | 'done'
-const stateOrder: RowState[] = ['action', 'check', 'nkt', 'ready', 'done']
+// publish — НКТ одобрил, автопубликация не прошла: ждёт сотрудника («Опубликовать»), а не НКТ.
+export type RowState = 'action' | 'publish' | 'check' | 'nkt' | 'ready' | 'done'
+const stateOrder: RowState[] = ['action', 'publish', 'check', 'nkt', 'ready', 'done']
 export const stateLabels: Record<RowState, { label: string; tone: string }> = {
-  action: { label: 'Нужно действие', tone: 'error' }, check: { label: 'Проверить ОКТРУ', tone: 'warn' }, nkt: { label: 'В НКТ', tone: 'info' },
+  action: { label: 'Нужно действие', tone: 'error' }, publish: { label: 'Готов к публикации', tone: 'warn' }, check: { label: 'Проверить ОКТРУ', tone: 'warn' }, nkt: { label: 'В НКТ', tone: 'info' },
   ready: { label: 'Готов к отправке', tone: '' }, done: { label: 'Получен', tone: 'ok' },
 }
 
 export function rowState(row: NctRow): RowState {
   if (needsAction(row)) return 'action'
   if (row.ntin) return 'done'
+  if (row.status === 'readyToPublish') return 'publish'
   if (row.requestId !== null || row.status !== 'draft') return 'nkt'
   return row.oktruConfirmed && row.fields.oktru ? 'ready' : 'check'
 }
+
+// В группе разные ОКТРУ (сервер не меняет уже подтверждённые): общий не показываем, у строк — свой.
+export const mixedOktru = (rows: NctRow[]) => new Set(rows.map((row) => row.fields.oktru)).size > 1
 
 export const groupState = (rows: NctRow[]): RowState => stateOrder[Math.min(...rows.map((row) => stateOrder.indexOf(rowState(row))))]
 
@@ -161,7 +166,8 @@ export function BatchTable(props: Props) {
     return () => window.clearTimeout(timer)
   }, [flash])
 
-  const expanded = (group: RowGroup) => toggled[group.key] ?? group.rows.some(needsAction)
+  // Сама раскрыта группа, где строка ждёт сотрудника: ошибка или «Опубликовать».
+  const expanded = (group: RowGroup) => toggled[group.key] ?? group.rows.some((row) => needsAction(row) || rowState(row) === 'publish')
 
   // К строке-источнику NTIN: раскрыть её группу и подсветить; не видна во вкладке — открыть её панель.
   const goTo = (sourceRow: number) => {
@@ -206,8 +212,9 @@ export function BatchTable(props: Props) {
   }
   const rowClass = (list: NctRow[]) => [list.some(needsAction) ? 'bt-error' : '', list.every((row) => selected.has(row.id)) ? 'bt-selected' : '']
 
-  // Строка партии: отдельная (child = false) или внутри раскрытой группы — без повторов ОКТРУ и ТН ВЭД.
-  const single = (row: NctRow, child: boolean, showIssue: boolean) => {
+  // Строка партии: отдельная (child = false) или внутри раскрытой группы — без повторов ТН ВЭД и ОКТРУ (oktru —
+  // свой ОКТРУ у строки группы, где они разные).
+  const single = (row: NctRow, child: boolean, showIssue: boolean, oktru = !child) => {
     const issue = showIssue ? rowIssue(row) : null
     const sub = !child && (makerTag(row) || sameTag(row))
     return <tr key={row.id} ref={register(row.id)} {...rowProps(row.id, [...rowClass([row]), child ? 'bt-child' : '', flash === row.id ? 'bt-flash' : ''])}>
@@ -218,9 +225,9 @@ export function BatchTable(props: Props) {
         {sub && <span className="bt-sub">{makerTag(row)}{sameTag(row)}</span>}
         {issue && <IssueBlock issue={issue} row={row} count={1} props={props} />}
       </td>
-      <td className="bt-oktru">{!child && <OktruCell rows={[row]} props={props} />}</td>
+      <td className="bt-oktru">{oktru && <OktruCell rows={[row]} props={props} />}</td>
       <td className="bt-tnved">{!child && <code>{formatCode(row.fields.tnved)}</code>}</td>
-      <td className="bt-ntin"><NtinCell row={row} from={ntinFrom.get(row.id)} done={done} onGoTo={goTo} /></td>
+      <td className="bt-ntin"><NtinCell row={row} from={ntinFrom.get(row.id)} onGoTo={goTo} props={props} /></td>
       <td className="bt-status">{done ? row.requestId ?? <span className="dir-none">—</span> : <StateDot state={rowState(row)} tip={statusLabels[row.status]} />}</td>
       {extras.map((item) => <td key={item.key}><span className="bt-line" title={columnText[item.key](row)}>{columnText[item.key](row)}</span></td>)}
     </tr>
@@ -263,7 +270,7 @@ export function BatchTable(props: Props) {
         <td className="bt-status">{done ? <span className="bt-muted">{requestsCount(requests)}</span> : <StateDot state={groupState(item.rows)} />}</td>
         {extras.map((column) => <td key={column.key}><span className="bt-line" title={columnText[column.key](head)}>{columnText[column.key](head)}</span></td>)}
       </tr>,
-      ...open ? item.rows.map((row) => single(row, true, !shared)) : [],
+      ...open ? item.rows.map((row) => single(row, true, !shared, mixedOktru(item.rows))) : [],
     ]
   }
 
@@ -278,8 +285,8 @@ export function BatchTable(props: Props) {
           <th className="bt-name-col">Наименование</th>
           <th className="bt-oktru">ОКТРУ</th>
           <th className="bt-tnved">ТН ВЭД</th>
-          {/* Готовая партия: все NTIN по порядку строк инвойса, даже при поиске — вставка в инвойс рядом со строками не съедет. */}
-          <th className="bt-ntin">{done && <CopyColumn label="NTIN" text={() => ntinColumn(allRows).join('\n')} html={() => excelCodeColumnHtml(ntinColumn(allRows))} />}NTIN</th>
+          {/* Все NTIN партии столбцом — кнопкой в шапке готовой партии, здесь не дублируем. */}
+          <th className="bt-ntin">NTIN</th>
           <th className="bt-status">{done ? 'Заявка в НКТ' : 'Статус'}</th>
           {extras.map((item) => <th key={item.key} style={{ width: columnWidth[item.key] }}>{item.label}</th>)}
         </tr></thead>
@@ -309,10 +316,12 @@ function StateDot({ state, tip }: { state: RowState; tip?: string }) {
 }
 
 // ОКТРУ строки или группы (по первой строке): подтверждён с уверенностью ИИ или «проверьте» с быстрым подтверждением.
+// Разные ОКТРУ в группе — серой подписью, подтверждение — у строк.
 function OktruCell({ rows, props }: { rows: NctRow[]; props: Props }) {
   const { busy, running, confirm, done } = props
   const head = rows[0]
   if (rows.some((row) => row.oktruState === 'pending')) return <span className="bt-sub pulse">Подбор…</span>
+  if (mixedOktru(rows)) return <span className="bt-line bt-muted">разные ОКТРУ</span>
   const name = head.oktruName || head.fields.oktru
   if (!name) return <span className="dir-none">—</span>
   const score = candidateScore(head.oktruCandidates.find((item) => item.code === head.fields.oktru))
@@ -330,9 +339,14 @@ function OktruCell({ rows, props }: { rows: NctRow[]; props: Props }) {
 }
 
 // NTIN строки: код с копированием и ссылкой на свою карточку; взятый у другой строки — серым со ссылкой «из стр. N».
-function NtinCell({ row, from, done, onGoTo }: { row: NctRow; from?: number; done: boolean; onGoTo: (sourceRow: number) => void }) {
+// Готов к публикации — быстрая кнопка «Опубликовать» (без вопроса, как раньше в таблице).
+function NtinCell({ row, from, onGoTo, props }: { row: NctRow; from?: number; onGoTo: (sourceRow: number) => void; props: Props }) {
+  const { done, busy, running, act } = props
   if (!row.ntin) {
-    if (rowState(row) !== 'nkt') return <span className="dir-none">—</span>
+    const state = rowState(row), key = `publish-${row.id}`
+    if (state === 'publish') return <Button variant="secondary" size="sm" disabled={busy} loading={running === key}
+      onClick={quick(() => act(null, () => nctApi.publish(row.id), key))}>Опубликовать</Button>
+    if (state !== 'nkt') return <span className="dir-none">—</span>
     return <><span className="bt-line bt-info">Ждём ответ НКТ</span>{row.requestId !== null && <span className="bt-sub">заявка {row.requestId}</span>}</>
   }
   return <>

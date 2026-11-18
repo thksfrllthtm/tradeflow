@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupIssue, groupNtin, groupState, issueText, rowIssue, rowState } from './BatchTable'
+import { groupIssue, groupNtin, groupState, issueText, mixedOktru, rowIssue, rowState } from './BatchTable'
 import type { NctRow } from './nctApi'
 
 const row = (id: number, patch: Partial<NctRow> = {}): NctRow => ({
@@ -25,6 +25,21 @@ describe('rowState и groupState', () => {
     expect(groupState([ok, row(2, { status: 'onModeration', requestId: 6 }), row(3)])).toBe('nkt')
     expect(groupState([ok, row(2, { oktruConfirmed: false }), row(3, remark('oktru', 'Не тот ОКТРУ'))])).toBe('action')
     expect(groupState([ok, ok])).toBe('done')
+  })
+
+  it('готов к публикации — ждёт сотрудника, не НКТ; в группе — после «Нужно действие», перед «Проверить ОКТРУ»', () => {
+    const publish = row(2, { status: 'readyToPublish', requestId: 6 })
+    expect(rowState(publish)).toBe('publish')
+    expect(groupNtin([row(1, { ntin: 'A' }), publish])).toBeNull()
+    expect(groupState([row(1, { status: 'onModeration', requestId: 5 }), publish, row(3, { oktruConfirmed: false })])).toBe('publish')
+    expect(groupState([publish, row(3, { error: 'нет связи' })])).toBe('action')
+  })
+})
+
+describe('mixedOktru', () => {
+  it('разные ОКТРУ в группе — у строк свой; одинаковые — общий', () => {
+    expect(mixedOktru([row(1), row(2), row(3, { oktruConfirmed: false })])).toBe(false)
+    expect(mixedOktru([row(1), row(2, { fields: { ...row(2).fields, oktru: 'Y' } })])).toBe(true)
   })
 })
 

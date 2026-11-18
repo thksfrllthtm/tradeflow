@@ -45,19 +45,22 @@ export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }
   // Партия, которая удаляется сейчас: её меню показывает спиннер, остальные недоступны.
   const [removing, setRemoving] = useState(0)
   const admin = isAdmin(user)
+  // Неудачные загрузки: список не меняется, а опрос должен идти дальше — счётчик перезапускает таймер.
+  const [loadFails, setLoadFails] = useState(0)
 
   const load = useCallback(() => nctApi.batches()
     .then((list) => { setItems(list); setUpdatedAt(new Date()); setLoadError('') })
-    .catch((reason) => setLoadError(errorMessage(reason))), [])
+    .catch((reason) => { setLoadError(errorMessage(reason)); setLoadFails((count) => count + 1) }), [])
 
   useEffect(() => { void load().finally(() => setLoading(false)) }, [load])
 
-  const working = items.some((item) => item.pending > 0 || item.sent > item.completed)
+  // В работе — идёт подбор или есть заявки в НКТ без ответа (отклонённые без NTIN ждут человека, а не НКТ).
+  const working = items.some((item) => item.pending > 0 || item.sent - item.completed - item.attention > 0)
   useEffect(() => {
     if (!working || importing) return
     const timer = window.setTimeout(() => void load(), poll)
     return () => window.clearTimeout(timer)
-  }, [items, working, importing, load])
+  }, [items, working, importing, load, loadFails])
 
   const remove = async (item: NctBatchSummary) => {
     if (!(await ask({ ...deleteBatchQuestion(item.invoiceNumber || item.name, item.sent, item.completed), action: 'Удалить партию' }))) return

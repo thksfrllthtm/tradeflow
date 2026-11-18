@@ -1,4 +1,4 @@
-import { KeyboardEvent, useRef, useState } from 'react'
+import { KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { EmptyState } from '@/shared/components/EmptyState/EmptyState'
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, CloseIcon, SearchIcon } from '@/shared/components/icons'
@@ -21,6 +21,8 @@ type Props = {
   // Другой код для группы: по первой строке с подтверждением — сервер разнесёт его на такие же строки.
   choose: (row: NctRow, code: string, key?: string) => Promise<unknown> | void
   send: (rowIds: number[]) => Promise<unknown> | void
+  // Причина, по которой отправка выключена (нет ключа API компании); пусто — можно отправлять.
+  sendOff?: string
   onShowConfirmed: () => void
 }
 
@@ -36,13 +38,19 @@ export function oktruOptions(row: NctRow): OktruCandidate[] {
   return [own, ...top.slice(0, 2)]
 }
 
+// «Подтвердить все предложенные»: строки с предложенным кодом, кроме групп, где сотрудник выбрал другой вариант.
+export function proposedRows(groups: RowGroup[], picked: Record<string, string>): NctRow[] {
+  return groups.filter((group) => picked[group.key] === undefined || picked[group.key] === group.rows[0].fields.oktru)
+    .flatMap((group) => group.rows.filter((row) => row.fields.oktru))
+}
+
 const proposedLabel = (item: OktruCandidate) => item.source === 'ai' ? 'предложено ИИ' : item.source === 'memory' ? 'выбирали раньше' : 'предложено'
 
 // Русская часть наименования из инвойса (до «/китайский текст»).
 const russianName = (name: string) => name.replace(/\s*\/[^/]*\p{Script=Han}[^/]*$/u, '').trim() || name
 
 // Проверка ОКТРУ группами одинаковых товаров: три варианта радиокнопками, клавиши ↑↓ / 1–3 / Enter / Пробел.
-export function OktruCheck({ rows, busy, running, confirm, choose, send, onShowConfirmed }: Props) {
+export function OktruCheck({ rows, busy, running, confirm, choose, send, sendOff = '', onShowConfirmed }: Props) {
   // Выбранный вариант по ключу группы; нет — предложенный (fields.oktru первой строки).
   const [picked, setPicked] = useState<Record<string, string>>({})
   const [focusKey, setFocusKey] = useState('')
@@ -52,7 +60,7 @@ export function OktruCheck({ rows, busy, running, confirm, choose, send, onShowC
   const check = rows.filter(checkTest)
   const groups = rowGroups(check)
   const current = groups.find((group) => group.key === focusKey) ?? groups[0]
-  const proposed = check.filter((row) => row.fields.oktru)
+  const proposed = proposedRows(groups, picked)
   const confirmedCount = rows.filter((row) => row.oktruConfirmed).length
   const selected = groups.filter((group) => checked.has(group.key))
   const selectedRows = selected.reduce((sum, group) => sum + group.rows.length, 0)
@@ -67,6 +75,14 @@ export function OktruCheck({ rows, busy, running, confirm, choose, send, onShowC
     const head = group.rows[0], code = choice(group)
     return code === head.fields.oktru ? confirm(group.rows.filter((row) => row.fields.oktru).map((row) => row.id), key) : choose(head, code, key)
   }
+
+  // Открыли вкладку — фокус на первую группу, чтобы клавиши работали сразу (если человек не печатает в поле).
+  useEffect(() => {
+    const active = document.activeElement
+    if (active?.matches('input:not([type="radio"], [type="checkbox"]), textarea, select, [contenteditable="true"]')) return
+    const first = refs.current.values().next().value
+    first?.focus({ preventScroll: true })
+  }, [])
 
   const moveTo = (key: string) => {
     setFocusKey(key)
@@ -154,7 +170,7 @@ export function OktruCheck({ rows, busy, running, confirm, choose, send, onShowC
         <div className="oc-info">
           <input type="checkbox" aria-label={`Выбрать группу, стр. ${nums}`} checked={checked.has(group.key)} onChange={() => toggle(group.key)} />
           <div>
-            <h3 className="oc-name">{name} <span className="count">×{count}</span></h3>
+            <h3 className="oc-name">{name} {count > 1 && <span className="count">×{count}</span>}</h3>
             <p className="oc-rows">Стр. {nums}</p>
             <dl className="oc-meta">
               <dt>ТН ВЭД</dt><dd><code>{formatCode(head.fields.tnved)}</code></dd>
@@ -204,7 +220,8 @@ export function OktruCheck({ rows, busy, running, confirm, choose, send, onShowC
     {selected.length > 0 && <div className="oc-selection" role="group" aria-label="Выбранные группы">
       <span>{plural(selectedRows, 'Выбрана', 'Выбраны', 'Выбрано')} {selectedRows} {plural(selectedRows, 'строка', 'строки', 'строк')} ({selected.length} {plural(selected.length, 'группа', 'группы', 'групп')})</span>
       <Button variant="secondary" size="sm" disabled={busy || !selected.some(canApply)} loading={running === 'oktru-selected'} onClick={() => void applySelected().catch(() => undefined)}>Подтвердить выбранные</Button>
-      <Button variant="secondary" size="sm" disabled={busy || !selected.some(canApply)} onClick={() => void sendSelected().catch(() => undefined)}>Отправить в НКТ</Button>
+      <Button variant="secondary" size="sm" disabled={busy || !selected.some(canApply) || sendOff !== ''} title={sendOff || undefined}
+        onClick={() => void sendSelected().catch(() => undefined)}>Отправить в НКТ</Button>
       <IconButton tone="ghost" size="sm" label="Снять выбор" onClick={() => setChecked(new Set())}><CloseIcon /></IconButton>
     </div>}
   </section>

@@ -8,7 +8,7 @@ import { formatRuTime } from '@/shared/lib/dates'
 import { plural } from '@/shared/lib/plural'
 import { formatCode } from '@/shared/tnved/codes'
 import { batchCommon, editable, fieldLabels, manufacturerPatch, needsAction, neighborError, remarksByField, rowNumbers, sameErrorRows, sendable, statusLabels, statusTone } from './nct'
-import { NctFields, NctRow, NctUnit, nctApi } from './nctApi'
+import { NctFields, NctHistory, NctRow, NctStatus, NctUnit, nctApi } from './nctApi'
 import { OktruPicker } from './OktruPicker'
 import { CountryPicker } from './CountryPicker'
 import './nct.css'
@@ -38,6 +38,24 @@ export function sameErrorPatch(target: NctRow, patch: Partial<NctFields>, keys: 
   return result
 }
 
+// Строки с той же ошибкой, которые уйдут вместе с этой: правка касается полей замечаний — только те, кому она что-то
+// меняет; замечания без полей (ошибка текстом) или правки нет — все (решает галочка).
+export function sameTargets(same: NctRow[], patch: Partial<NctFields>, keys: (keyof NctFields)[]): NctRow[] {
+  if (keys.length === 0 || Object.keys(patch).length === 0) return same
+  return same.filter((item) => Object.keys(sameErrorPatch(item, patch, keys)).length > 0)
+}
+
+// Когда НКТ поставил текущий статус: последняя такая запись истории (история — по времени); нет — ''.
+export function statusTime(history: NctHistory[], status: NctStatus): string {
+  return [...history].reverse().find((item) => item.status === status)?.createdAt ?? ''
+}
+
+// Запись истории: «17.11 16:42 — На доработке: комментарий».
+export function historyLine(item: NctHistory): string {
+  const date = new Date(item.createdAt)
+  return `${date.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })} ${formatRuTime(date)} — ${statusLabels[item.status] ?? item.status}${item.comment ? `: ${item.comment}` : ''}`
+}
+
 // Когда пришёл ответ: «сегодня в 16:42», иначе «17.11 в 16:42».
 export function whenText(iso: string, now = new Date()) {
   const date = new Date(iso)
@@ -53,6 +71,8 @@ export type RowPanelProps = {
   // Строка и вся партия: номер «Строка 34 из 39», соседние ошибки, та же ошибка, «как у партии».
   row: NctRow
   rows: NctRow[]
+  // История статусов этой строки (по времени, как отдаёт сервер).
+  history?: NctHistory[]
   // Единицы компании (настройки) и страны справочника НКТ.
   units: string[]
   countries: NctUnit[]
@@ -76,13 +96,16 @@ export type RowPanelProps = {
 
 // Боковая панель строки партии: ответ НКТ с полями для исправления, все поля заявки, как в инвойсе, действия с заявкой.
 // Правка — черновиком в панели (не по уходу из поля): страница перечитывает партию каждые 4–30 с, ввод не теряется.
-export function RowPanel({ row, rows, units, countries, busy, running, focus, sendOff, onNavigate, onClose, save, send, act }: RowPanelProps) {
+export function RowPanel({ row, rows, history = [], units, countries, busy, running, focus, sendOff, onNavigate, onClose, save, send, act }: RowPanelProps) {
   const ask = useConfirm()
   // Черновик — только изменённые поля; сбрасывается при смене строки, а не при обновлении партии.
   const [edits, setEdits] = useState<Partial<NctFields>>({})
+  // Правка, сохранённая в этой строке, но не во всех строках с той же ошибкой: после перечитывания партии она уже
+  // не отличается от полей строки — держим её, чтобы «Сохранить» можно было нажать снова.
+  const [unsaved, setUnsaved] = useState<Partial<NctFields>>({})
   const [applySame, setApplySame] = useState(true)
   const [shownId, setShownId] = useState(row.id)
-  if (shownId !== row.id) { setShownId(row.id); setEdits({}); setApplySame(true) }
+  if (shownId !== row.id) { setShownId(row.id); setEdits({}); setUnsaved({}); setApplySame(true) }
   const [pending, setPending] = useState<'' | 'save' | 'send'>('')
   // ТН ВЭД вне ввода — группами 4-2-3-1, в фокусе — как есть.
   const [tnvedFocus, setTnvedFocus] = useState(false)
@@ -92,7 +115,7 @@ export function RowPanel({ row, rows, units, countries, busy, running, focus, se
   const more = usePopover()
 
   const values = { ...row.fields, ...edits }
-  const patch = draftPatch(row.fields, edits)
+  const patch = { ...unsaved, ...draftPatch(row.fields, edits) }
   const dirty = Object.keys(patch).length > 0
   const canEdit = editable(row.status)
   const remarks = remarksByField(row)
@@ -102,7 +125,8 @@ export function RowPanel({ row, rows, units, countries, busy, running, focus, se
   const notes = [row.error, detail.comment, !row.duplicates.length && detail.reason,
     detail.photoModeration && `Фото: ${detail.photoModeration.score}% — ${detail.photoModeration.comment}`].filter(Boolean) as string[]
   const same = useMemo(() => sameErrorRows(rows, row).filter((item) => editable(item.status) && item.duplicates.length === 0), [rows, row])
-  const targets = applySame && canEdit ? same : []
+  const keys = Object.keys(remarks) as (keyof NctFields)[]
+  const targets = applySame && canEdit ? sameTargets(same, patch, keys) : []
   const common = useMemo(() => batchCommon(rows), [rows])
   const asBatch = (list: { value: string }[], value: string) => rows.length > 1 && list[0]?.value === value.trim() ? <em>как у партии</em> : null
   const prev = neighborError(rows, row.id, -1)
@@ -144,18 +168,19 @@ export function RowPanel({ row, rows, units, countries, busy, running, focus, se
   }
 
   // Сохранить строку, затем — те же поля замечаний в строках с той же ошибкой (если галочка). false — что-то не
-  // сохранилось (ошибку показала страница): не отправляем.
+  // сохранилось (ошибку показала страница): не отправляем, черновик остаётся — повторное сохранение тем же патчем безвредно.
   // ponytail: запрос на строку; общий запрос на сервере — если таких строк станут десятки.
   async function saveAll() {
-    if (dirty) {
-      if (!(await save(row, patch, edits.oktru !== undefined ? true : undefined))) return false
-      setEdits({})
-    }
-    const keys = Object.keys(remarks) as (keyof NctFields)[]
+    if (dirty && !(await save(row, patch, patch.oktru !== undefined ? true : undefined))) return false
     for (const target of targets) {
       const part = sameErrorPatch(target, patch, keys)
-      if (Object.keys(part).length > 0 && !(await save(target, part, part.oktru !== undefined ? true : undefined))) return false
+      if (Object.keys(part).length > 0 && !(await save(target, part, part.oktru !== undefined ? true : undefined))) {
+        setUnsaved(patch)
+        return false
+      }
     }
+    setEdits({})
+    setUnsaved({})
     return true
   }
   async function submit(andSend: boolean) {
@@ -212,6 +237,8 @@ export function RowPanel({ row, rows, units, countries, busy, running, focus, se
   ].filter(Boolean) as { key: string; label: string; danger?: boolean; question: ConfirmOptions | null; action: () => Promise<void> }[]
 
   const heading = row.error ? 'Ошибка отправки' : row.status === 'rejected' ? 'НКТ отклонил заявку' : row.status === 'cancelled' ? 'Заявка отозвана' : 'НКТ вернул заявку'
+  // Время — из истории статусов, а не updatedAt: тот меняется при любом сохранении строки.
+  const when = whenText(statusTime(history, row.status))
   const fillable = details.some((item) => fieldOf(row, item.attributeCode))
   const sameNums = rowNumbers(same.map((item) => item.sourceRow))
   const sameText = fillable
@@ -253,7 +280,7 @@ export function RowPanel({ row, rows, units, countries, busy, running, focus, se
         </p>}
 
         {(needsAction(row) || duplicates) && <section className={`nct-response rp-error ${row.error || row.status === 'rejected' ? 'error' : 'warn'}`} aria-label="Ответ НКТ">
-          <b><AlertIcon size={16} />{heading}{row.updatedAt && ` ${whenText(row.updatedAt)}`}</b>
+          <b><AlertIcon size={16} />{heading}{when && ` ${when}`}</b>
           {details.map((item, index) => {
             const key = fieldOf(row, item.attributeCode)
             return <div className="rp-remark" key={index}>
@@ -321,6 +348,11 @@ export function RowPanel({ row, rows, units, countries, busy, running, focus, se
             <dt>Производитель</dt><dd>{row.source.manufacturer || '—'}</dd>
           </dl>
         </section>
+
+        {history.length > 0 && <section className="drawer-section">
+          <h3>История</h3>
+          <ul className="rp-history">{[...history].reverse().map((item, index) => <li key={index}>{historyLine(item)}</li>)}</ul>
+        </section>}
       </fieldset>
     </div>
   </Drawer>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { draftPatch, sameErrorPatch, whenText } from './RowPanel'
-import type { NctFields, NctRow } from './nctApi'
+import { draftPatch, historyLine, sameErrorPatch, sameTargets, statusTime, whenText } from './RowPanel'
+import type { NctFields, NctHistory, NctRow } from './nctApi'
 
 const fields = (patch: Partial<NctFields> = {}): NctFields => ({
   oktru: 'X', name_ru: 'Молоток ABC', name_kk: 'Молоток ABC', short_name_ru: 'Молоток ABC', country: 'Китай', measure_unit: 'Штука',
@@ -27,6 +27,38 @@ describe('sameErrorPatch', () => {
   it('одинаковые наименования строки меняются вместе, разные — только замеченное', () => {
     expect(sameErrorPatch(row(), { name_ru: 'Дрель' }, ['name_ru'])).toEqual({ name_ru: 'Дрель', name_kk: 'Дрель', short_name_ru: 'Дрель' })
     expect(sameErrorPatch(row({ name_kk: 'Балға' }), { name_ru: 'Дрель' }, ['name_ru'])).toEqual({ name_ru: 'Дрель' })
+  })
+})
+
+describe('sameTargets', () => {
+  const other = (id: number, patch: Partial<NctFields> = {}) => ({ ...row(patch), id })
+  it('правка полей замечаний — только строки, которым она что-то меняет', () => {
+    const same = [other(3), other(4)]
+    expect(sameTargets(same, { tnved: '8467 29' }, ['tnved']).map((item) => item.id)).toEqual([3, 4])
+    expect(sameTargets(same, { country: 'Вьетнам' }, ['tnved'])).toEqual([])
+  })
+  it('замечание без полей или правки нет — все строки с той же ошибкой', () => {
+    const same = [other(3), other(4)]
+    expect(sameTargets(same, { country: 'Вьетнам' }, [])).toEqual(same)
+    expect(sameTargets(same, {}, ['tnved'])).toEqual(same)
+  })
+})
+
+describe('statusTime и historyLine', () => {
+  const history: NctHistory[] = [
+    { rowId: 2, status: 'underRevision', comment: '', createdAt: '2026-11-17T08:00:00Z' },
+    { rowId: 2, status: 'onModeration', comment: '', createdAt: '2026-11-17T09:00:00Z' },
+    { rowId: 2, status: 'underRevision', comment: 'Нет атрибута', createdAt: '2026-11-17T10:00:00Z' },
+  ]
+  it('время текущего статуса — последняя такая запись; нет записи — пусто', () => {
+    expect(statusTime(history, 'underRevision')).toBe('2026-11-17T10:00:00Z')
+    expect(statusTime(history, 'rejected')).toBe('')
+    expect(statusTime([], 'underRevision')).toBe('')
+  })
+  it('запись: дата, время, статус и комментарий', () => {
+    const at = new Date(2026, 10, 17, 16, 42).toISOString()
+    expect(historyLine({ rowId: 2, status: 'underRevision', comment: 'Нет атрибута', createdAt: at })).toBe('17.11 16:42 — На доработке: Нет атрибута')
+    expect(historyLine({ rowId: 2, status: 'onModeration', comment: '', createdAt: at })).toBe('17.11 16:42 — На модерации')
   })
 })
 

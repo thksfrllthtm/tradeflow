@@ -51,11 +51,8 @@
 /* Поиск по справочнику в поповере. */
 .popover.oc-search { gap: 4px; }
 .oc-search .dir-search { width: 100%; }
-.oc-search ul { display: grid; align-content: start; gap: 2px; margin: 0; padding: 0; overflow: auto; list-style: none; scrollbar-width: thin; }
-.oc-search .menu-item { display: grid; gap: 2px; padding-block: 6px; }
-.oc-search code { color: var(--tf-muted); font-family: var(--tf-mono); font-size: var(--fs-xs); }
-.oc-search-status { margin: 0; padding: 8px; color: var(--tf-muted); font-size: var(--fs-sm); }
-.oc-search-status.error { color: var(--tf-error); }
+/* Пункты — как в выборе ОКТРУ ячейки (.nct-oktru-pop); остальное — общий .nct-oktru-search (nct.css). */
+.oc-search .menu-item { padding-block: 6px; }
 
 @media (max-width: 1100px) {
   .oc-group { grid-template-columns: minmax(0, 1fr); }

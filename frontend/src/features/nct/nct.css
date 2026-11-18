@@ -92,7 +92,7 @@
 select.nct-cell { padding-right: 30px; }
 /* Фон и курсор — только у доступного: недоступный (заявка не правится) оформляет общее select:disabled. */
 select.nct-cell:not(:disabled) { background-color: inherit; cursor: pointer; }
-/* Меню действий (ActionMenu, общий Menu): пункт — название и пояснение справа (код единицы) или под ним (файлы). */
+/* Меню действий шапки партии (общий Menu): пункт — название и пояснение справа (код единицы) или под ним (файлы). */
 .popover.nct-action-menu { min-width: 240px; }
 .nct-action-menu .menu-item small { margin-left: auto; font-family: var(--tf-num); }
 .nct-action-menu-wide { width: 320px; }
