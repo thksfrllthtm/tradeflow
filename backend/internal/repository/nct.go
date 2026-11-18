@@ -21,6 +21,8 @@ type NCTBatch struct {
 	InvoiceNumber string
 	CreatedBy     *int64
 	CreatedAt     time.Time `gorm:"default:now()"`
+	// CreatedByName — имя (или email) загрузившего; только чтение (NCTBatch), в таблице колонки нет.
+	CreatedByName string `gorm:"->;-:migration"`
 }
 
 func (NCTBatch) TableName() string { return "nct_batches" }
@@ -117,7 +119,8 @@ func (r *Repository) NCTBatches(ctx context.Context) ([]NCTBatchSummary, error) 
 
 func (r *Repository) NCTBatch(ctx context.Context, id int64) (NCTBatch, error) {
 	var batch NCTBatch
-	err := r.db.WithContext(ctx).First(&batch, id).Error
+	err := r.db.WithContext(ctx).Table("nct_batches AS b").Joins("LEFT JOIN users u ON u.id = b.created_by").
+		Select("b.*, COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name").Where("b.id = ?", id).Take(&batch).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return batch, ErrNotFound
 	}

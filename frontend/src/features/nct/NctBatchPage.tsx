@@ -292,7 +292,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
               {(fast || slow) && <span className="nct-head-auto"><RestoreIcon size={14} />статусы обновляются сами</span>}
             </div>
             <p className="nct-head-sub">{batch && created ? <>{batch.company && `Компания ${batch.company}, `}{rows.length} {rowsWord(rows.length)}.
-              Загружен <time dateTime={batch.createdAt}>{created.toLocaleDateString('ru-RU')} в {formatRuTime(created)}</time></> : 'Загружаем…'}</p>
+              {batch.createdByName ? `Загрузил(а) ${batch.createdByName}` : 'Загружен'} <time dateTime={batch.createdAt}>{created.toLocaleDateString('ru-RU')} в {formatRuTime(created)}</time></> : 'Загружаем…'}</p>
           </div>
           {batch && <div className="nct-head-side">
             <div className="nct-head-actions">

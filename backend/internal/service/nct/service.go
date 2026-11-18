@@ -272,6 +272,7 @@ type BatchView struct {
 	Company       string                        `json:"company"`
 	InvoiceNumber string                        `json:"invoiceNumber"`
 	CreatedAt     time.Time                     `json:"createdAt"`
+	CreatedByName string                        `json:"createdByName"`
 	Rows          []RowView                     `json:"rows"`
 	History       []repository.NCTStatusHistory `json:"history"`
 }
@@ -310,7 +311,7 @@ func (s *Service) Batch(ctx context.Context, id int64) (BatchView, error) {
 	for i := range views {
 		views[i].OKTRUName = names[views[i].Fields.OKTRU]
 	}
-	return BatchView{ID: batch.ID, Name: batch.Name, Company: batch.Company, InvoiceNumber: batch.InvoiceNumber, CreatedAt: batch.CreatedAt, Rows: views, History: history}, nil
+	return BatchView{ID: batch.ID, Name: batch.Name, Company: batch.Company, InvoiceNumber: batch.InvoiceNumber, CreatedAt: batch.CreatedAt, CreatedByName: batch.CreatedByName, Rows: views, History: history}, nil
 }
 
 func rowView(row repository.NCTRow) RowView {
