@@ -473,6 +473,31 @@ func TestPollRowDuplicatesContinueWithNewCard(t *testing.T) {
 	}
 }
 
+// Статус ещё просит выбрать похожую, а решение НКТ уже не принимает (422 «is not in DUPLICATE_REVIEW», заявка 50693719,
+// 2026-11-18): строка продолжена с новой карточкой — без ошибки и без списка похожих.
+func TestPollRowDuplicatesAlreadyDecided(t *testing.T) {
+	var decisions atomic.Int32
+	st := &fakeStore{rows: map[int64]repository.NCTRow{1: pollingRow("underRevision")}}
+	svc := &Service{store: st, clients: oneCompany(testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/status"):
+			w.Write([]byte(`{"code":"underRevision","nextAction":{"endpoint":"/gwp/portal/api/v1/products/requests/4125/duplicates"}}`))
+		case strings.HasSuffix(r.URL.Path, "/duplicates"):
+			w.Write([]byte(`[{"ntin":"0200453375322","similarity":0.82}]`))
+		case strings.HasSuffix(r.URL.Path, "/duplicate-decision"):
+			decisions.Add(1)
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			w.Write([]byte(`{"message":"Request 4125 is not in DUPLICATE_REVIEW (current=PASSED)"}`))
+		}
+	}))}
+	if err := svc.pollRow(context.Background(), st.rows[1]); err != nil {
+		t.Fatal(err)
+	}
+	if row := st.rows[1]; row.Status != "onModeration" || string(row.Duplicates) != "[]" || row.Error != "" || decisions.Load() != 1 {
+		t.Fatalf("%+v, решений %d", row, decisions.Load())
+	}
+}
+
 // Строка устарела: у нас она ждёт выбора похожей карточки, а в НКТ заявка уже выполнена (заявка 50537379, 2026-11-17:
 // «is not in DUPLICATE_REVIEW (current=PASSED)»). Решение не проходит — вместо ошибки строка получает настоящий статус.
 func TestDuplicateDecisionOnStaleRowRefreshesStatus(t *testing.T) {

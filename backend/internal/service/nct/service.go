@@ -755,7 +755,7 @@ func (s *Service) pollRow(ctx context.Context, row repository.NCTRow) error {
 				row.Status = "onModeration"
 				comment = fmt.Sprintf("Автоматически выбрана существующая карточка %s (совпадение %.1f %%)", best.NTIN, best.Similarity)
 			}
-		} else if err := client.DuplicateDecision(ctx, *row.RequestID, "CONTINUE", ""); err != nil {
+		} else if err := client.DuplicateDecision(ctx, *row.RequestID, "CONTINUE", ""); err != nil && !notInDuplicateReview(err) {
 			// Решение не прошло — похожие карточки остаются в строке: сотрудник выберет сам, опрос попробует ещё раз.
 			row.Error = err.Error()
 		} else {
@@ -765,6 +765,14 @@ func (s *Service) pollRow(ctx context.Context, row repository.NCTRow) error {
 		}
 	}
 	return s.store.SaveNCTRowState(ctx, row, comment)
+}
+
+// notInDuplicateReview — решение по похожим карточкам НКТ уже принял: статус ещё отдаёт «выберите похожую», а
+// duplicate-decision отвечает 422 «is not in DUPLICATE_REVIEW» (заявка 50693719, 2026-11-18). Считаем, что продолжено
+// с новой карточкой, и ждём следующего статуса — без ошибки и выбора у сотрудника.
+func notInDuplicateReview(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && strings.Contains(apiErr.Message, "not in DUPLICATE_REVIEW")
 }
 
 func (s *Service) autoDuplicate(ctx context.Context, duplicates []Duplicate) (Duplicate, bool) {
@@ -803,7 +811,7 @@ func (s *Service) DuplicateDecision(ctx context.Context, id int64, decision, nti
 	if err := client.DuplicateDecision(ctx, *row.RequestID, decision, strings.TrimSpace(ntin)); err != nil {
 		// Строка могла устареть: НКТ уже решил сам («is not in DUPLICATE_REVIEW (current=PASSED)», заявка 50537379,
 		// 2026-11-17). Заявка больше не на доработке — вместо ошибки записываем её настоящий статус и NTIN.
-		if status, _, statusErr := client.Status(ctx, *row.RequestID); statusErr == nil && status.Code != "" && status.Code != "underRevision" {
+		if status, _, statusErr := client.Status(ctx, *row.RequestID); statusErr == nil && status.Code != "" && (status.Code != "underRevision" || notInDuplicateReview(err)) {
 			return s.pollRow(ctx, row)
 		}
 		return err
