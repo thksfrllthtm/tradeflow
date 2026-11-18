@@ -142,19 +142,25 @@ select.nct-cell:not(:disabled) { background-color: inherit; cursor: pointer; }
 .nct-ntin-col a:hover code { text-decoration: underline; }
 .nct-ntin-col a code { color: inherit; }
 
-/* Список партий: карточка по высоте содержимого (партий немного — без пустого белого поля);
+/* Список партий: поиск и вкладки над карточкой; карточка по высоте содержимого (партий немного — без пустого белого поля);
    ход работы — три шага (ProgressBar), у каждого шага своя доля строк. */
+.nct-list-toolbar { flex-wrap: wrap; gap: 8px 12px; }
+.nct-list-search { flex: 0 1 360px; }
+.nct-updated { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--tf-muted); font-size: var(--fs-sm); white-space: nowrap; }
 .nct-page > .nct-card.nct-list { flex: 0 1 auto; min-height: 0; }
 .nct-batches .nct-batch-name { color: var(--tf-text); font-weight: 600; text-decoration: none; }
 .nct-batches .nct-batch-name:hover { color: var(--tf-green); }
 .nct-batches .nct-progress-col { width: 420px; }
 .nct-batches .nct-attention-col { width: 220px; }
-.nct-batches .nct-who-col { width: 170px; }
-.nct-batches .nct-del-col { width: 52px; padding-inline: 8px; text-align: center; }
-.nct-progress { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin: 0; padding: 0; list-style: none; }
-.nct-progress li { display: grid; gap: 6px; min-width: 0; color: var(--tf-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); white-space: nowrap; }
-.nct-progress b { color: var(--tf-text); font-family: var(--tf-num); font-weight: 600; }
-.nct-progress li.full, .nct-progress li.full b { color: var(--tf-ok); }
+.nct-batches .nct-state-col { width: 150px; }
+.nct-batches .nct-who-col { width: 140px; }
+.nct-batches .nct-menu-col { width: 48px; padding-inline: 8px; text-align: center; cursor: default; }
+/* Подзаголовок группы «Сегодня / Вчера / Ранее»: не нажимается и не подсвечивается. */
+.nct-batches tbody tr.nct-group { cursor: default; }
+.nct-batches tbody tr.nct-group td, .nct-batches tbody tr.nct-group:hover td { height: var(--row-head); background: var(--xl-head); color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 600; }
+.nct-progress { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.nct-progress li { display: grid; gap: 6px; min-width: 0; color: var(--tf-text-2); font-family: var(--tf-num); font-size: var(--fs-xs); line-height: var(--lh-xs); white-space: nowrap; }
+.nct-attention { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding-block: 4px; }
 
 /* Загрузка инвойса: зона перетаскивания, затем настройка колонок над листом «Как в Excel». */
 .nct-import { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
