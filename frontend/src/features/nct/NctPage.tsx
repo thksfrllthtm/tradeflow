@@ -116,6 +116,6 @@ function Progress({ item }: { item: NctBatchSummary }) {
 function BatchState({ item }: { item: NctBatchSummary }) {
   const state = batchState(item)
   return <span className={`status-dot ${state.tone}`}>
-    {state.label}{state.count !== undefined && ` · ${state.count} ${plural(state.count, 'строка', 'строки', 'строк')}`}
+    {state.label}
   </span>
 }

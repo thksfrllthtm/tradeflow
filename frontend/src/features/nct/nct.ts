@@ -1,3 +1,4 @@
+import { plural } from '@/shared/lib/plural'
 import type { NctBatchSummary, NctFields, NctRow, NctStatus, OktruCandidate } from './nctApi'
 
 export const statusLabels: Record<NctStatus, string> = {
@@ -134,11 +135,162 @@ export const deleteBatchQuestion = (name: string, sent: number, completed: numbe
     : 'Заявки из неё в НКТ не отправлялись.',
 })
 
-// Состояние партии в списке партий — подписи как у вкладок партии: сначала то, что ждёт сотрудника, потом НКТ.
-export function batchState(item: Pick<NctBatchSummary, 'rows' | 'sent' | 'completed' | 'attention'>): { tone: string; label: string; count?: number } {
-  if (item.attention > 0) return { tone: 'warn', label: 'Нужно действие', count: item.attention }
-  const inNct = item.sent - item.completed
-  if (inNct > 0) return { tone: 'info', label: 'В НКТ', count: inNct }
-  if (item.rows > 0 && item.completed === item.rows) return { tone: 'ok', label: 'Выполнено' }
-  return { tone: '', label: 'Не отправлено' }
+// Ключ наименования как на сервере (nct.NameKey): русская часть до «/китайский текст», без регистра и лишних пробелов.
+function nameKey(name: string): string {
+  let russian = name
+  for (let i = name.indexOf('/'); i >= 0; i = name.indexOf('/', i + 1)) {
+    const rest = name.slice(i + 1)
+    if (/\p{Script=Han}/u.test(rest) && !/\p{Script=Cyrillic}/u.test(rest)) {
+      russian = name.slice(0, i)
+      break
+    }
+  }
+  return russian.trim().split(/\s+/).filter(Boolean).join(' ').toLowerCase()
+}
+
+const bySourceRow = (rows: NctRow[]) => [...rows].sort((a, b) => a.sourceRow - b.sourceRow)
+
+// Одинаковые товары партии (наименование из инвойса + ТН ВЭД, как сервер при подтверждении ОКТРУ) — одной группой.
+// Группы в порядке инвойса, строки внутри — по номеру строки.
+export type RowGroup = { key: string; rows: NctRow[] }
+export function rowGroups(rows: NctRow[]): RowGroup[] {
+  const groups = new Map<string, NctRow[]>()
+  for (const row of bySourceRow(rows)) {
+    const key = nameKey(row.source.name) + '\x00' + row.fields.tnved
+    groups.set(key, [...(groups.get(key) ?? []), row])
+  }
+  return [...groups].map(([key, items]) => ({ key, rows: items }))
+}
+
+// Номера строк подписью: серия подряд — «23–28»; пара подряд среди других номеров — через запятую («20, 21, 31»).
+export function rowNumbers(nums: number[]): string {
+  const sorted = [...new Set(nums)].sort((a, b) => a - b)
+  const runs: number[][] = []
+  for (const n of sorted) {
+    const last = runs.at(-1)
+    if (last && n === last[last.length - 1] + 1) last.push(n)
+    else runs.push([n])
+  }
+  return runs.flatMap((run) => run.length >= 3 || run.length === 2 && runs.length === 1
+    ? [`${run[0]}–${run[run.length - 1]}`] : run.map(String)).join(', ')
+}
+
+// «Общее для партии»: страны, единицы (с кодом) и производители с числом строк — сначала самые частые.
+export type Counted = { value: string; count: number; code?: string }
+export function batchCommon(rows: NctRow[]): { countries: Counted[]; units: Counted[]; manufacturers: Counted[] } {
+  const count = (pick: (row: NctRow) => string, code?: (row: NctRow) => string) => {
+    const result = new Map<string, Counted>()
+    for (const row of rows) {
+      const value = pick(row).trim()
+      if (!value) continue
+      const item = result.get(value) ?? { value, count: 0, ...(code && { code: code(row) }) }
+      item.count++
+      result.set(value, item)
+    }
+    return [...result.values()].sort((a, b) => b.count - a.count || a.value.localeCompare(b.value))
+  }
+  return {
+    countries: count((row) => row.fields.country),
+    units: count((row) => row.fields.measure_unit, (row) => row.fields.quantity),
+    manufacturers: count((row) => row.fields.a4282e5d),
+  }
+}
+
+// Строки, ждущие действия, в порядке инвойса.
+export const errorRows = (rows: NctRow[]) => bySourceRow(rows).filter(needsAction)
+
+// Следующая (1) или предыдущая (−1) строка с ошибкой относительно текущей, без перехода по кругу.
+export function neighborError(rows: NctRow[], currentId: number, dir: 1 | -1): NctRow | null {
+  const sorted = bySourceRow(rows)
+  const index = sorted.findIndex((row) => row.id === currentId)
+  if (index < 0) return null
+  for (let i = index + dir; i >= 0 && i < sorted.length; i += dir) if (needsAction(sorted[i])) return sorted[i]
+  return null
+}
+
+// Чем ошибка строки отличается от других: замечания модератора (код атрибута + текст, без порядка),
+// без замечаний — текст ошибки или ответа НКТ. '' — сравнивать не с чем.
+function errorKey(row: NctRow): string {
+  const details = row.statusDetail.revisionDetails ?? []
+  if (details.length > 0) return 'r:' + details.map((item) => JSON.stringify([item.attributeCode, item.comment])).sort().join('\n')
+  const text = [row.error, row.statusDetail.comment ?? '', row.statusDetail.reason ?? ''].map((value) => value.trim()).find(Boolean)
+  return text ? 't:' + text : ''
+}
+
+// Другие строки, ждущие действия, с той же ошибкой — для «Применить к строкам с той же ошибкой».
+export function sameErrorRows(rows: NctRow[], row: NctRow): NctRow[] {
+  const key = errorKey(row)
+  if (!key) return []
+  return rows.filter((item) => item.id !== row.id && needsAction(item) && errorKey(item) === key)
+}
+
+const countOf = (rows: NctRow[], value: RowFilter) => rows.filter(rowFilters.find((item) => item.value === value)!.test).length
+
+// Этап партии: проверка ОКТРУ (ничего не отправлено, есть что проверять или идёт подбор), в работе, готова.
+export function batchStage(rows: NctRow[]): 'empty' | 'check' | 'work' | 'done' {
+  if (rows.length === 0) return 'empty'
+  if (rows.every((row) => row.ntin !== '')) return 'done'
+  if (rows.every((row) => row.requestId === null) && (countOf(rows, 'check') > 0 || rows.some((row) => row.oktruState === 'pending'))) return 'check'
+  return 'work'
+}
+
+// Кнопки шапки партии: главная — первый шаг, ждущий сотрудника; вторичная — независимый следующий шаг;
+// next — хвост подписи «Дальше: …» про шаг, не попавший в кнопки.
+export type Step = { kind: 'fix' | 'check' | 'send' | 'download'; count: number }
+export function headerPlan(rows: NctRow[]): { primary: Step | null; secondary: Step | null; next: string } {
+  if (batchStage(rows) === 'done') return { primary: { kind: 'download', count: rows.length }, secondary: null, next: '' }
+  const action = countOf(rows, 'action'), check = countOf(rows, 'check'), ready = countOf(rows, 'ready')
+  if (action > 0) {
+    const secondary: Step | null = ready > 0 ? { kind: 'send', count: ready } : check > 0 ? { kind: 'check', count: check } : null
+    const next = check > 0 && secondary?.kind !== 'check' ? `проверить ОКТРУ у ${check} ${plural(check, 'строки', 'строк', 'строк')}` : ''
+    return { primary: { kind: 'fix', count: action }, secondary, next }
+  }
+  if (check > 0) {
+    const unsent = rows.filter((row) => !row.ntin && row.requestId === null).length
+    return {
+      primary: { kind: 'check', count: check }, secondary: ready > 0 ? { kind: 'send', count: ready } : null,
+      next: `отправить в НКТ все ${unsent} ${plural(unsent, 'строку', 'строки', 'строк')}`,
+    }
+  }
+  if (ready > 0) return { primary: { kind: 'send', count: ready }, secondary: null, next: '' }
+  return { primary: null, secondary: null, next: '' }
+}
+
+// Ход работы партии в списке: ОКТРУ подтверждён → отправлено → NTIN; pending — ОКТРУ ещё подбирается.
+export const batchProgress = (item: Pick<NctBatchSummary, 'rows' | 'confirmed' | 'sent' | 'completed' | 'pending'>) =>
+  ({ rows: item.rows, oktru: item.confirmed, sent: item.sent, ntin: item.completed, pending: item.pending })
+
+// Состояние партии в списке партий: этап работы (что требует действия — в batchAttention).
+export function batchState(item: Pick<NctBatchSummary, 'rows' | 'confirmed' | 'sent' | 'completed' | 'pending'>): { tone: string; label: string } {
+  if (item.pending > 0) return { tone: '', label: 'Подбор ОКТРУ' }
+  if (item.rows > 0 && item.completed === item.rows) return { tone: 'ok', label: 'Готово' }
+  if (item.sent - item.completed > 0) return { tone: 'info', label: 'В НКТ' }
+  if (item.rows > 0 && item.confirmed === item.rows) return { tone: '', label: 'Ждёт отправки' }
+  return { tone: 'warn', label: 'Проверка ОКТРУ' }
+}
+
+// Плашки «Внимание» в списке партий; пустой список — всё в порядке.
+export function batchAttention(item: Pick<NctBatchSummary, 'rows' | 'confirmed' | 'sent' | 'attention' | 'pending'>): { tone: 'error' | 'warn' | ''; label: string }[] {
+  const result: { tone: 'error' | 'warn' | ''; label: string }[] = []
+  if (item.attention > 0) result.push({ tone: 'error', label: `Нужно действие: ${item.attention}` })
+  const check = item.rows - item.confirmed - item.pending
+  if (check > 0) result.push({ tone: 'warn', label: `Проверить ОКТРУ: ${check}` })
+  const ready = item.confirmed - item.sent
+  if (result.length === 0 && ready > 0) result.push({ tone: '', label: `Готовы к отправке: ${ready}` })
+  return result
+}
+
+// Вкладка списка партий (взаимоисключающие): требует действия → готова → в работе.
+export function batchTab(item: Pick<NctBatchSummary, 'rows' | 'completed' | 'attention'>): 'action' | 'work' | 'done' {
+  if (item.attention > 0) return 'action'
+  if (item.rows > 0 && item.completed === item.rows) return 'done'
+  return 'work'
+}
+
+// Группа списка партий по локальной календарной дате создания.
+export function dateGroup(iso: string, now: Date): 'Сегодня' | 'Вчера' | 'Ранее' {
+  const day = new Date(iso).toDateString()
+  if (day === now.toDateString()) return 'Сегодня'
+  if (day === new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).toDateString()) return 'Вчера'
+  return 'Ранее'
 }
