@@ -268,7 +268,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
   // Кнопка шага из headerPlan: главная (main) или вторичная.
   const stepButton = (step: Step | null, main: boolean) => {
     if (!step) return null
-    if (step.kind === 'fix') return <Button variant="danger" className="with-icon" icon={<AlertIcon />} onClick={startFix}>
+    if (step.kind === 'fix') return <Button variant="danger-solid" className="with-icon" icon={<AlertIcon />} onClick={startFix}>
       Исправить {step.count} {plural(step.count, 'строку', 'строки', 'строк')}</Button>
     // На открытой вкладке проверки основная кнопка — у группы в OktruCheck: здесь вторичная.
     if (step.kind === 'check') return <Button variant={main && tab !== 'check' ? 'primary' : 'secondary'} onClick={() => showTab('check')}>Проверить ОКТРУ: {step.count}</Button>
@@ -292,7 +292,7 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
               {(fast || slow) && <span className="nct-head-auto"><RestoreIcon size={14} />статусы обновляются сами</span>}
             </div>
             <p className="nct-head-sub">{batch && created ? <>{batch.company && `Компания ${batch.company}, `}{rows.length} {rowsWord(rows.length)}.
-              {batch.createdByName ? `Загрузил(а) ${batch.createdByName}` : 'Загружен'} <time dateTime={batch.createdAt}>{created.toLocaleDateString('ru-RU')} в {formatRuTime(created)}</time></> : 'Загружаем…'}</p>
+              {batch.createdByName ? ` Загрузил(а) ${batch.createdByName}` : ' Загружен'} <time dateTime={batch.createdAt}>{created.toLocaleDateString('ru-RU')} в {formatRuTime(created)}</time></> : 'Загружаем…'}</p>
           </div>
           {batch && <div className="nct-head-side">
             <div className="nct-head-actions">

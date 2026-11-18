@@ -3,11 +3,12 @@ import { ButtonHTMLAttributes, ChangeEvent, ReactNode, Ref } from 'react'
 // Кнопки — обёртки над классами из base.css (button / .secondary / .danger / .button-link / .icon-button, .sm / .lg / .xs).
 // Переносить на них можно постепенно: свёрстанная вручную <button className="secondary sm"> выглядит так же.
 
-type Variant = 'primary' | 'secondary' | 'danger' | 'link'
+// danger-solid — залитая красная главная кнопка шага «исправить ошибки»; удаление — по-прежнему danger.
+type Variant = 'primary' | 'secondary' | 'danger' | 'danger-solid' | 'link'
 type Size = 'sm' | 'md' | 'lg'
 
 const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ')
-const variantClass = (variant: Variant) => variant === 'secondary' ? 'secondary' : variant === 'danger' ? 'danger' : variant === 'link' ? 'button-link' : ''
+const variantClass = (variant: Variant) => variant === 'secondary' ? 'secondary' : variant === 'danger' ? 'danger' : variant === 'danger-solid' ? 'danger-solid' : variant === 'link' ? 'button-link' : ''
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: Variant

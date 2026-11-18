@@ -70,6 +70,7 @@ export default function UiPage() {
         <Button>Основная</Button>
         <Button variant="secondary">Вторичная</Button>
         <Button variant="danger">Удалить</Button>
+        <Button variant="danger-solid">Исправить 3 строки</Button>
         <Button variant="link">Ссылка</Button>
         <Button icon={<PlusIcon />}>С иконкой</Button>
         <Button loading loadingText="Сохраняем…">Сохранить</Button>

@@ -65,6 +65,7 @@
   --tf-error: #a32626;
   --tf-error-bg: #fef2f2;
   --tf-error-border: #f1c9c9;
+  --tf-error-hover: #861d1d;   /* наведение на залитую красную кнопку */
   --tf-info: #2c4f86;
   --tf-info-bg: #eef2fa;
   --tf-info-border: #c5d3ea;
@@ -262,6 +263,9 @@ button {
 .secondary:hover:not(:disabled), .icon-button:hover:not(:disabled) { border-color: var(--tf-muted); background-color: var(--tf-chip); }
 .danger { color: var(--tf-error); }
 .danger:hover:not(:disabled) { border-color: var(--tf-error-border); background: var(--tf-error-bg); }
+/* .danger-solid — залитая красная: главная кнопка, когда главный шаг — исправить ошибки («Исправить N строк», «Заполнить»). */
+button.danger-solid { background: var(--tf-error); color: var(--tf-on-green); }
+button.danger-solid:hover:not(:disabled) { background: var(--tf-error-hover); }
 button.sm, .secondary.sm, .danger.sm { padding: 4px 11px; font-size: var(--fs-sm); line-height: var(--lh-sm); }
 button.lg, .secondary.lg { padding: 9px 17px; font-size: var(--fs-base); }
 .icon-button, .icon-button.sm, .icon-button.xs, .icon-button.lg { display: inline-grid; place-items: center; width: var(--h-md); height: var(--h-md); padding: 0; color: var(--tf-text-2); }

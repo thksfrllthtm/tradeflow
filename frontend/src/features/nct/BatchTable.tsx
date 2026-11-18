@@ -369,7 +369,7 @@ function IssueBlock({ issue, row, count, props }: { issue: RowIssue; row: NctRow
     <AlertIcon size={16} />
     <p title={text}>{text}</p>
     {issue.kind === 'remark' && fillable(issue.code)
-      ? <Button variant="danger" size="sm" onClick={quick(() => onOpen(row.id, issue.code))}>Заполнить</Button>
+      ? <Button variant="danger-solid" size="sm" onClick={quick(() => onOpen(row.id, issue.code))}>Заполнить</Button>
       : <Button variant="secondary" size="sm" onClick={quick(() => onOpen(row.id))}>Подробнее</Button>}
   </div>
   const { ntin } = issue.duplicate
