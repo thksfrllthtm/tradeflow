@@ -1,30 +1,31 @@
-import { FocusEvent, KeyboardEvent, MouseEvent, ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { FocusEvent, Fragment, KeyboardEvent, MouseEvent, ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { ConfirmOptions, useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { EmptyRow, NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
 import { CopyColumn } from '@/shared/components/CopyCode/CopyColumn'
 import { excelCodeColumnHtml } from '@/shared/lib/excelColumn'
-import { AlertIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, DownloadIcon, ExternalIcon, TrashIcon } from '@/shared/components/icons'
+import { AlertIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, DownloadIcon, ExternalIcon, MoreIcon, RestoreIcon, TrashIcon } from '@/shared/components/icons'
+import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { downloadFile } from '@/shared/api/download'
-import { formatRuDate } from '@/shared/lib/dates'
+import { formatRuTime } from '@/shared/lib/dates'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { formatCode } from '@/shared/tnved/codes'
 import { navigate, paths } from '@/shared/router/router'
 import { isAdmin, User } from '@/shared/types/user'
-import { deleteBatchQuestion, duplicateNames, editable, fieldLabels, manufacturerPatch, matchesQuery, ntinSources, remarksByField, RowFilter, rowFilters, sendable, statusLabels, statusTone, waiting } from './nct'
+import { batchCommon, batchStage, Counted, deleteBatchQuestion, duplicateNames, editable, fieldLabels, headerPlan, manufacturerPatch, matchesQuery, ntinSources, remarksByField,
+  RowFilter, rowFilters, rowNumbers, sendable, statusLabels, statusTone, Step, waiting } from './nct'
 import { NctBatch, NctFields, NctHistory, NctModuleStatus, NctRow, NctUnit, nctApi } from './nctApi'
 import { OktruPicker } from './OktruPicker'
 import { ActionMenu } from './ActionMenu'
-import { CountryList, CountryPicker } from './CountryPicker'
-import { Popover, usePopover } from '@/shared/components/Popover/Popover'
+import { countryLabel, CountryList, CountryPicker } from './CountryPicker'
+import { Menu, MenuItem, Popover, usePopover } from '@/shared/components/Popover/Popover'
 import '@/shared/styles/list-page.css'
 import './nct.css'
 
@@ -140,12 +141,12 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
     await downloadFile(nctApi.exportPath(batchId, format), format === 'import' ? 'Import.xlsx' : 'НКТ.xlsx')
   })
 
-  // Единица или страна сразу во многих строках: в выбранных флажками, иначе — во всех строках вкладки; только в тех,
+  // Единица или страна сразу во многих строках: в выбранных флажками, иначе — во всех строках партии; только в тех,
   // что можно править и где значение другое. По одной строке (тот же PATCH, что и правка ячейки).
   // ponytail: запрос на строку; общий запрос на сервере — если партии станут на сотни строк.
   const setForAll = async (key: 'measure_unit' | 'country', value: string) => {
     const what = key === 'country' ? 'страну' : 'единицу'
-    const targets = (picked.length > 0 ? picked : visible).filter((row) => editable(row.status) && row.fields[key].toLowerCase() !== value.toLowerCase())
+    const targets = (picked.length > 0 ? picked : rows).filter((row) => editable(row.status) && row.fields[key].toLowerCase() !== value.toLowerCase())
     const where = `${targets.length} ${plural(targets.length, 'строке', 'строках', 'строках')}${picked.length > 0 ? ' из выбранных' : ''}`
     if (targets.length > 0 && !(await ask({ title: `Поставить ${what} «${value}» в ${where}?`, action: 'Поставить' }))) return
     await run(async () => {
@@ -160,7 +161,8 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
   }
 
   const remove = async () => {
-    if (!(await ask(deleteBatchQuestion(batch?.invoiceNumber || batch?.name || '', rows.filter((row) => row.requestId !== null).length, rows.filter((row) => row.ntin !== '').length)))) return
+    const question = deleteBatchQuestion(batch?.invoiceNumber || batch?.name || '', rows.filter((row) => row.requestId !== null).length, rows.filter((row) => row.ntin !== '').length)
+    if (!(await ask({ ...question, action: 'Удалить партию' }))) return
     await run(async () => {
       await nctApi.removeBatch(batchId)
       navigate(paths.nct())
@@ -202,34 +204,83 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
   const missingDictionaries = moduleStatus && (moduleStatus.dictionaries.oktru === 0 || moduleStatus.dictionaries.country === 0 || moduleStatus.dictionaries.measure_unit === 0)
   // Партию без отправленных заявок удаляет любой сотрудник раздела, отправленную — только администратор (сервер проверяет то же).
   const canDelete = batch !== null && (isAdmin(user) || (rows.length > 0 && rows.every((row) => row.requestId === null && row.status === 'draft')))
+  const stage = batchStage(rows)
+  const plan = headerPlan(rows)
+  // Выбранные флажками отправляются кнопкой шага «отправить»; если её нет в шапке — отдельной вторичной.
+  const extraSend = picked.length > 0 && stage !== 'done' && plan.primary?.kind !== 'send' && plan.secondary?.kind !== 'send'
+  const created = batch ? new Date(batch.createdAt) : null
+
+  const showTab = (value: RowFilter) => { setFilter(value); setSelected(new Set()) }
+  // «Исправить N строк»: пока — вкладка «Нужно действие»; этап C добавит сюда открытие панели первой ошибки.
+  const startFix = () => showTab('action')
+
+  // NTIN всех строк столбцом, в порядке строк инвойса — тем же способом, что кнопка в заголовке колонки NTIN.
+  const copyNtin = () => {
+    setError(''); setNotice('')
+    const ntins = [...rows].sort((a, b) => a.sourceRow - b.sourceRow).map((row) => row.ntin)
+    if (!copyColumn(ntins.join('\n'), excelCodeColumnHtml(ntins))) { setError('Не удалось скопировать: браузер не дал доступ к буферу обмена'); return }
+    setNotice(`Скопировано ${ntins.filter(Boolean).length} NTIN столбцом, в порядке строк инвойса. Можно вставлять в Excel.`)
+  }
+
+  const sendButton = (main: boolean) => <Button variant={main ? 'primary' : 'secondary'} onClick={() => void send(toSend.map((row) => row.id))}
+    disabled={busy || toSend.length === 0 || !configured} loading={running === 'send'}
+    title={!configured ? `Отправка выключена: на сервере нет ключа API НКТ компании ${batch?.company ?? ''}` : toSend.length === 0 ? 'Нет строк с подтверждённым ОКТРУ' : undefined}>
+    {picked.length > 0 ? `Отправить выбранные в НКТ: ${toSend.length}`
+      : main ? `Отправить в НКТ: ${toSend.length}` : `Отправить ${toSend.length} ${plural(toSend.length, 'готовую', 'готовые', 'готовых')} в НКТ`}
+  </Button>
+
+  // Кнопка шага из headerPlan: главная (main) или вторичная.
+  const stepButton = (step: Step | null, main: boolean) => {
+    if (!step) return null
+    if (step.kind === 'fix') return <Button variant="danger" className="with-icon" icon={<AlertIcon />} onClick={startFix}>
+      Исправить {step.count} {plural(step.count, 'строку', 'строки', 'строк')}</Button>
+    if (step.kind === 'check') return <Button variant={main ? 'primary' : 'secondary'} onClick={() => showTab('check')}>Проверить ОКТРУ: {step.count}</Button>
+    if (step.kind === 'send') return sendButton(main)
+    return <DownloadSplit disabled={busy} onExport={(format) => void exportFile(format)} />
+  }
 
   return <main className="app-shell directory-shell">
     <AppHeader user={user} section="nct" onLogout={onLogout} />
     <section className="directory-page nct-page">
-      <BackLink href={paths.nct()}>Назад к партиям</BackLink>
-      {/* Шапка партии — в белой карточке: заголовок, предупреждения и действия одним блоком. */}
-      <div className="card card-pad"><PageHead title={batch ? batch.invoiceNumber || batch.name : 'Партия'}
-        subtitle={batch ? <>{batch.company && <>Компания {batch.company} · </>}{rows.length} {rowsWord(rows.length)} инвойса · загружен <time dateTime={batch.createdAt}>{formatRuDate(batch.createdAt.slice(0, 10))}</time> · одна строка — одна заявка</> : 'Загружаем…'}
-        actions={<>
-          {/* Постоянные предупреждения — плашками слева от кнопок (без отдельного ряда), подробности — в подсказке. */}
-          {((moduleStatus && !configured) || missingDictionaries) && <div className="nct-warnings">
-            {moduleStatus && !configured && <Alert tone="warn"><span title={`Проверять и выгружать можно; отправлять — нет, пока на сервере не задан NCT_API_KEY_${batch?.company ?? ''}`}>
-              Отправка в НКТ выключена: на сервере нет ключа API компании {batch?.company}</span></Alert>}
-            {missingDictionaries && <Alert tone="warn"><span title="Откройте «Справочники и настройки» на странице партий и загрузите шаблон НКТ">
-              Справочники НКТ загружены не полностью</span></Alert>}
+      <BackLink href={paths.nct()}>Все партии</BackLink>
+      {/* Шапка партии — белая карточка: номер и этап, кнопки следующего шага, предупреждения, ход работы
+          (у готовой партии — итоги) и общее для партии. */}
+      <section className="card card-pad-lg nct-head" aria-label="Партия">
+        <div className="nct-head-top">
+          <div className="nct-head-title">
+            <div className="nct-head-name">
+              <h1>{batch ? batch.invoiceNumber || batch.name : 'Партия'}</h1>
+              {stage !== 'empty' && <span className={`badge ${stageBadges[stage].tone}`}>{stageBadges[stage].label}</span>}
+              {/* Без «каждые 30 секунд»: страница перечитывает партию, а НКТ сервер опрашивает реже. */}
+              {(fast || slow) && <span className="nct-head-auto"><RestoreIcon size={14} />статусы обновляются сами</span>}
+            </div>
+            <p className="nct-head-sub">{batch && created ? <>{batch.company && `Компания ${batch.company}, `}{rows.length} {rowsWord(rows.length)}.
+              Загружен <time dateTime={batch.createdAt}>{created.toLocaleDateString('ru-RU')} в {formatRuTime(created)}</time></> : 'Загружаем…'}</p>
+          </div>
+          {batch && <div className="nct-head-side">
+            <div className="nct-head-actions">
+              <MoreMenu exports={stage !== 'done'} canDelete={canDelete} busy={busy} onExport={(format) => void exportFile(format)} onDelete={() => void remove()} />
+              {extraSend && sendButton(false)}
+              {stage === 'done' ? <Button variant="secondary" className="with-icon" icon={<CopyIcon />} onClick={copyNtin}>Скопировать NTIN столбцом</Button>
+                : stepButton(plan.secondary, false)}
+              {stepButton(plan.primary, true)}
+            </div>
+            {plan.next && <p className="nct-head-next">Дальше: {plan.next}</p>}
           </div>}
-          {/* Удаление — тихая кнопка-корзина, отдельно от основных действий; два файла — одним меню «Скачать». */}
-          {canDelete && <IconButton tone="ghost" className="danger nct-delete" onClick={() => void remove()} disabled={busy}
-            label="Удалить партию"><TrashIcon /></IconButton>}
-          <ActionMenu className="secondary nct-menu-button" menuClassName="nct-action-menu-wide" label={<><DownloadIcon />Скачать</>} align="right" items={[
-            { key: 'import', label: 'Для портала НКТ', detail: 'Excel по шаблону НКТ (лист Import) — загрузить заявки вручную', onClick: () => void exportFile('import') },
-            { key: 'result', label: 'Отчёт с NTIN', detail: 'Excel: строка инвойса, статус заявки, NTIN и ссылка на карточку', onClick: () => void exportFile('result') },
-          ]} />
-          <Button onClick={() => void send(toSend.map((row) => row.id))} disabled={busy || toSend.length === 0 || !configured} loading={running === 'send'}
-            title={!configured ? `Отправка выключена: на сервере нет ключа API НКТ компании ${batch?.company ?? ''}` : toSend.length === 0 ? 'Нет строк с подтверждённым ОКТРУ' : undefined}>
-            {picked.length > 0 ? `Отправить выбранные в НКТ · ${toSend.length}` : `Отправить в НКТ · ${toSend.length}`}
-          </Button>
-        </>} /></div>
+        </div>
+        {/* Постоянные предупреждения, подробности — в подсказке. */}
+        {((moduleStatus && !configured) || missingDictionaries) && <div className="nct-head-warnings">
+          {moduleStatus && !configured && <Alert tone="warn"><span title={`Проверять и выгружать можно; отправлять — нет, пока на сервере не задан NCT_API_KEY_${batch?.company ?? ''}`}>
+            Отправка в НКТ выключена: на сервере нет ключа API компании {batch?.company}</span></Alert>}
+          {missingDictionaries && <Alert tone="warn"><span title="Откройте «Справочники и настройки» на странице партий и загрузите шаблон НКТ">
+            Справочники НКТ загружены не полностью</span></Alert>}
+        </div>}
+        {stage === 'done' ? <HeadTotals rows={rows} /> : stage !== 'empty' && <>
+          <HeadProgress rows={rows} />
+          <CommonForAll rows={rows} countries={countries} units={units} unitCodes={unitCodes} picked={picked.length} disabled={busy}
+            onSet={(key, value) => void setForAll(key, value)} />
+        </>}
+      </section>
 
       {/* Итог действия — тостом. */}
       {loadError && <Alert>{loadError}</Alert>}
@@ -268,8 +319,8 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
               <th className="nct-country-col"><CountryHead countries={countries} disabled={busy} picked={picked.length} onSet={(country) => void setForAll('country', country)} /></th>
               <th className="nct-unit-col">
                 <ActionMenu className="nct-head-menu" label="Единица" disabled={busy || units.length === 0}
-                  title={picked.length > 0 ? 'Сменить единицу в выбранных строках' : 'Сменить единицу во всех строках вкладки'}
-                  caption={picked.length > 0 ? `Поставить в выбранные строки (${picked.length})` : 'Поставить во все строки вкладки'}
+                  title={picked.length > 0 ? 'Сменить единицу в выбранных строках' : 'Сменить единицу во всех строках партии'}
+                  caption={picked.length > 0 ? `Поставить в выбранные строки (${picked.length})` : 'Поставить во все строки партии'}
                   items={units.map((name) => ({ key: name, label: name, detail: unitCodes.find((unit) => unit.name === name)?.code, onClick: () => void setForAll('measure_unit', name) }))} />
               </th>
               <th className="nct-maker-col">Производитель</th>
@@ -475,17 +526,139 @@ function NctResponse({ row, busy, running, act, edit }: { row: NctRow; busy: boo
   </tr>
 }
 
-// Заголовок «Страна ⌄»: выбрать страну из справочника НКТ и поставить её во все строки вкладки (или в выбранные
+// Заголовок «Страна ⌄»: выбрать страну из справочника НКТ и поставить её во все строки партии (или в выбранные
 // флажками) — после подтверждения.
 function CountryHead({ countries, disabled, picked, onSet }: { countries: NctUnit[]; disabled: boolean; picked: number; onSet: (country: string) => void }) {
   const popover = usePopover()
   return <>
     <button ref={popover.anchor} type="button" className="nct-head-menu" disabled={disabled} aria-haspopup="listbox" aria-expanded={popover.open}
-      title={picked > 0 ? 'Поставить страну в выбранные строки' : 'Поставить страну во все строки вкладки'} onClick={popover.toggle}>Страна</button>
+      title={picked > 0 ? 'Поставить страну в выбранные строки' : 'Поставить страну во все строки партии'} onClick={popover.toggle}>Страна</button>
     <Popover anchor={popover.anchor} open={popover.open} onClose={popover.close} width={300} className="nct-country-pop">
       <CountryList countries={countries} current="" onClose={popover.close}
-        caption={picked > 0 ? `Поставить в выбранные строки (${picked})` : 'Поставить во все строки вкладки'}
+        caption={picked > 0 ? `Поставить в выбранные строки (${picked})` : 'Поставить во все строки партии'}
         onChoose={(name) => { popover.close(); onSet(name) }} />
     </Popover>
   </>
+}
+
+// Бейдж этапа партии в шапке.
+const stageBadges: Record<'check' | 'work' | 'done', { tone: string; label: string }> = {
+  check: { tone: 'warn', label: 'Проверка ОКТРУ' }, work: { tone: 'info', label: 'В НКТ' }, done: { tone: 'ok', label: 'Готово' },
+}
+
+// Колонка в буфер для вставки в Excel — как CopyColumn: через событие copy (text + html), иначе Excel теряет формат кодов.
+function copyColumn(text: string, html: string) {
+  const onCopy = (event: ClipboardEvent) => {
+    event.preventDefault()
+    event.clipboardData?.setData('text/plain', text)
+    event.clipboardData?.setData('text/html', html)
+  }
+  document.addEventListener('copy', onCopy)
+  try {
+    return document.execCommand('copy')
+  } finally {
+    document.removeEventListener('copy', onCopy)
+  }
+}
+
+// «··· Ещё»: выгрузки (у готовой партии они в главной кнопке) и удаление партии.
+function MoreMenu({ exports, canDelete, busy, onExport, onDelete }: {
+  exports: boolean; canDelete: boolean; busy: boolean; onExport: (format: 'result' | 'import') => void; onDelete: () => void
+}) {
+  const menu = usePopover()
+  if (!exports && !canDelete) return null
+  return <>
+    <Button ref={menu.anchor} variant="secondary" className="with-icon" icon={<MoreIcon />} aria-haspopup="menu" aria-expanded={menu.open} onClick={menu.toggle}>Ещё</Button>
+    <Menu anchor={menu.anchor} open={menu.open} onClose={menu.close} align="end" className="nct-action-menu nct-action-menu-wide">
+      {exports && <>
+        <MenuItem onClick={() => onExport('import')}><span>Для портала НКТ</span><small>Excel по шаблону НКТ (лист Import) — загрузить заявки вручную</small></MenuItem>
+        <MenuItem onClick={() => onExport('result')}><span>Отчёт с NTIN</span><small>Excel: строка инвойса, статус заявки, NTIN и ссылка на карточку</small></MenuItem>
+      </>}
+      {exports && canDelete && <hr />}
+      {canDelete && <MenuItem danger disabled={busy} onClick={onDelete}><span>Удалить партию</span></MenuItem>}
+    </Menu>
+  </>
+}
+
+// «Скачать отчёт с NTIN» у готовой партии: основная часть скачивает отчёт, стрелка — меню с обоими файлами.
+function DownloadSplit({ disabled, onExport }: { disabled: boolean; onExport: (format: 'result' | 'import') => void }) {
+  const menu = usePopover()
+  return <div className="nct-head-split">
+    <Button className="with-icon" icon={<DownloadIcon />} disabled={disabled} onClick={() => onExport('result')}>Скачать отчёт с NTIN</Button>
+    <Button ref={menu.anchor} className="nct-head-caret" aria-label="Выбрать файл" data-tip="Выбрать файл" aria-haspopup="menu" aria-expanded={menu.open}
+      disabled={disabled} onClick={menu.toggle}><ChevronDownIcon /></Button>
+    <Menu anchor={menu.anchor} open={menu.open} onClose={menu.close} align="end" className="nct-action-menu nct-action-menu-wide">
+      <MenuItem onClick={() => onExport('result')}><span>Отчёт с NTIN, .xlsx</span><small>Все строки инвойса и полученные коды</small></MenuItem>
+      <MenuItem onClick={() => onExport('import')}><span>Шаблон для портала НКТ, .xlsx</span><small>В формате загрузки Национального каталога</small></MenuItem>
+    </Menu>
+  </div>
+}
+
+// Ход работы партии: три полосы — ОКТРУ подтверждён → отправлено в НКТ → получен NTIN.
+function HeadProgress({ rows }: { rows: NctRow[] }) {
+  const steps: [string, number][] = [
+    ['ОКТРУ подтверждён', rows.filter((row) => row.oktruConfirmed).length],
+    ['Отправлено в НКТ', rows.filter((row) => row.requestId !== null).length],
+    ['Получен NTIN', rows.filter((row) => row.ntin !== '').length],
+  ]
+  return <ul className="nct-head-progress" aria-label="Ход работы">
+    {steps.map(([label, value]) => <li key={label}>
+      <span className="nct-head-step"><b>{label}</b><span>{value} из {rows.length}</span></span>
+      <ProgressBar value={value} max={rows.length} label={`${label}: ${value} из ${rows.length}`} />
+    </li>)}
+  </ul>
+}
+
+// Итоги готовой партии: NTIN получен, новые карточки, NTIN взят у карточки, которая уже была (если такие есть).
+function HeadTotals({ rows }: { rows: NctRow[] }) {
+  const ntin = rows.filter((row) => row.ntin !== '').length
+  const taken = rows.filter((row) => row.status === 'existingProductSelected')
+  return <ul className="nct-head-totals" aria-label="Итоги партии">
+    <li>
+      <span>Получен NTIN</span>
+      <span><b>{ntin}</b>из {rows.length} {rowsWord(rows.length)}</span>
+      <ProgressBar value={ntin} max={rows.length} label={`Получен NTIN: ${ntin} из ${rows.length}`} />
+    </li>
+    <li><span>Новых карточек в НКТ</span><span><b>{rows.filter((row) => row.status === 'completed').length}</b></span></li>
+    {taken.length > 0 && <li><span>Взят NTIN другой карточки</span><span><b>{taken.length}</b>стр. {rowNumbers(taken.map((row) => row.sourceRow))}</span></li>}
+  </ul>
+}
+
+// Значения «Общего для партии»: одно на всю партию — без числа строк, несколько — с числом строк у каждого.
+function countedList(items: Counted[], show: (item: Counted) => string) {
+  return items.map((item, index) => <Fragment key={item.value}>{index > 0 && ', '}{show(item)}
+    {items.length > 1 && <span className="nct-head-muted"> ({item.count} {rowsWord(item.count)})</span>}</Fragment>)
+}
+
+// «Общее для партии»: страна, единица, производители. «Изменить для всех» ставит страну или единицу в выбранные
+// флажками строки, иначе во все строки партии (setForAll).
+function CommonForAll({ rows, countries, units, unitCodes, picked, disabled, onSet }: {
+  rows: NctRow[]; countries: NctUnit[]; units: string[]; unitCodes: NctUnit[]; picked: number; disabled: boolean
+  onSet: (key: 'country' | 'measure_unit', value: string) => void
+}) {
+  const popover = usePopover()
+  const [what, setWhat] = useState<'country' | 'unit'>('country')
+  const common = useMemo(() => batchCommon(rows), [rows])
+  const caption = picked > 0 ? `Поставить в выбранные строки (${picked})` : 'Поставить во все строки партии'
+  return <div className="nct-head-common">
+    <b>Общее для партии</b>
+    {common.countries.length > 0 && <span><span className="nct-head-muted">Страна</span> {countedList(common.countries, (item) => countryLabel(item.value))}</span>}
+    {common.units.length > 0 && <span><span className="nct-head-muted">Единица</span> {countedList(common.units, (item) => item.code ? `${item.value}, код ${item.code}` : item.value)}</span>}
+    {common.manufacturers.length > 0 && <span><span className="nct-head-muted">Производитель</span> {countedList(common.manufacturers, (item) => item.value)}</span>}
+    <Button ref={popover.anchor} variant="secondary" size="sm" disabled={disabled} aria-haspopup="dialog" aria-expanded={popover.open} onClick={popover.toggle}>Изменить для всех</Button>
+    <Popover anchor={popover.anchor} open={popover.open} onClose={popover.close} align="end" width={300} role="dialog" label="Изменить для всех"
+      className="nct-country-pop nct-action-menu nct-head-change">
+      <Segmented role="radiogroup" label="Что изменить" value={what} onChange={setWhat}
+        options={[{ value: 'country', label: 'Страна' }, { value: 'unit', label: 'Единица' }]} />
+      {what === 'country' ? <CountryList countries={countries} current="" caption={caption} onClose={popover.close}
+        onChoose={(name) => { popover.close(); onSet('country', name) }} />
+        : <>
+          <p className="menu-label">{caption}</p>
+          {units.length === 0 ? <p className="nct-country-empty">Единицы компании не заданы — «Справочники и настройки» на странице партий</p>
+            : units.map((name) => <MenuItem key={name} onClick={() => onSet('measure_unit', name)}>
+              <span>{name}</span><small>{unitCodes.find((unit) => unit.name === name)?.code}</small>
+            </MenuItem>)}
+        </>}
+    </Popover>
+  </div>
 }

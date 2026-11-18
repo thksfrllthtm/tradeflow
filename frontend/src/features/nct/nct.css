@@ -14,8 +14,41 @@
 .nct-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .nct-page svg { flex: none; }
 
-/* Постоянные предупреждения партии (Alert) в шапке слева от кнопок — по ширине текста; отступ справа отделяет от корзины. */
-.nct-warnings { display: flex; flex-wrap: wrap; gap: 8px; margin-right: 8px; }
+/* Шапка партии (.card.card-pad-lg): номер с бейджем этапа и кнопки справа, под ними «Дальше: …»; предупреждения;
+   три полосы хода работы (у готовой партии — карточки итогов); «Общее для партии». */
+.nct-head { display: grid; gap: 16px; }
+.nct-head-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 20px; }
+.nct-head-title { min-width: 0; }
+.nct-head-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.nct-head-name h1 { margin: 0; color: var(--tf-text); font-size: var(--fs-xl); font-weight: 600; line-height: var(--lh-tight); }
+.nct-head-auto { display: inline-flex; align-items: center; gap: 6px; color: var(--tf-muted); font-size: var(--fs-sm); }
+.nct-head-sub { margin: 4px 0 0; color: var(--tf-text-2); font-size: var(--fs-md); }
+.nct-head-side { display: grid; justify-items: end; gap: 6px; margin-left: auto; }
+.nct-head-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.nct-head-next { margin: 0; color: var(--tf-muted); font-size: var(--fs-sm); }
+.nct-head-warnings { display: flex; flex-wrap: wrap; gap: 8px; }
+/* «Скачать отчёт с NTIN | ⌄»: две общие главные кнопки склеены, между ними — просвет фона карточки. */
+.nct-head-split { display: inline-flex; gap: 1px; }
+.nct-head-split > button:first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
+.nct-head-split > button.nct-head-caret { display: grid; place-items: center; width: 32px; padding: 0; border-start-start-radius: 0; border-end-start-radius: 0; }
+.nct-head-progress, .nct-head-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 24px; margin: 0; padding: 0; list-style: none; }
+.nct-head-progress li { display: grid; gap: 8px; min-width: 0; }
+.nct-head-step { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-md); }
+.nct-head-step b { overflow: hidden; color: var(--tf-text); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.nct-head-step span { color: var(--tf-muted); font-family: var(--tf-num); white-space: nowrap; }
+.nct-head-totals { gap: 12px; }
+.nct-head-totals li { display: grid; align-content: start; gap: 6px; min-width: 0; padding: 12px 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); color: var(--tf-text-2); font-size: var(--fs-md); }
+.nct-head-totals b { margin-right: 6px; color: var(--tf-text); font-family: var(--tf-num); font-size: var(--fs-2xl); font-weight: 600; line-height: var(--lh-tight); }
+.nct-head-common { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding-top: 16px; border-top: 1px solid var(--tf-border-inner); color: var(--tf-text); font-size: var(--fs-md); }
+.nct-head-common > b { font-weight: 600; }
+.nct-head-common > span { min-width: 0; }
+.nct-head-common > button { margin-left: auto; }
+.nct-head-muted { color: var(--tf-muted); }
+/* Поповер «Изменить для всех»: сверху выбор «Страна / Единица» на всю ширину, под ним — список. */
+.nct-head-change > .dir-seg { display: grid; grid-template-columns: 1fr 1fr; }
+@media (max-width: 900px) {
+  .nct-head-progress, .nct-head-totals { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* Карточка (.card): строка фильтров + таблица на всю оставшуюся высоту. */
 .nct-card { display: flex; flex-direction: column; min-height: 320px; overflow: hidden; }
@@ -97,11 +130,6 @@ select.nct-cell:not(:disabled) { background-color: inherit; cursor: pointer; }
 .nct-action-menu-wide .menu-item { display: grid; gap: 2px; padding-block: 8px; }
 .nct-action-menu-wide .menu-item small { margin: 0; font-family: inherit; font-size: var(--fs-xs); line-height: var(--lh-xs); }
 
-/* Шапка партии: «Скачать ⌄» — вторичная со значком и стрелкой (стрелка не пропадает при наведении: общий hover
-   кнопок задаёт background целиком); удаление — тихая корзина, краснеет при наведении. */
-.nct-menu-button { display: inline-flex; align-items: center; gap: 6px; padding-right: 30px; }
-.nct-menu-button, .nct-menu-button:hover:not(:disabled) { background-image: var(--tf-chevron); background-repeat: no-repeat; background-position: right 11px center; }
-.nct-menu-button[aria-expanded="true"] { border-color: var(--tf-muted); background-color: var(--tf-chip); }
 .nct-cell.remark { border-color: var(--tf-error); background: var(--tf-error-bg); }
 
 /* Выбор ОКТРУ (общий Popover): список по ширине ячейки, поиск по справочнику — справа, той же высоты. */
