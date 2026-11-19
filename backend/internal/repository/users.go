@@ -132,6 +132,9 @@ func (r *Repository) DeleteUserSessions(ctx context.Context, userID int64) error
 }
 
 func (r *Repository) CreateSession(ctx context.Context, token string, userID int64, expiresAt time.Time) error {
+	// Попутно чистим истёкшие сессии. Ошибку не возвращаем: вход не должен
+	// падать из-за уборки, а истёкшие сессии и так не принимаются.
+	_ = r.db.WithContext(ctx).Where("expires_at < ?", time.Now().UTC()).Delete(&Session{}).Error
 	return r.db.WithContext(ctx).Create(&Session{
 		TokenHash: hashToken(token),
 		UserID:    userID,

@@ -20,6 +20,15 @@ var ErrInvalidCredentials = errors.New("invalid credentials")
 var ErrInvalidBootstrapUser = errors.New("bootstrap email and password are required")
 var ErrEmailAlreadyExists = errors.New("email already exists")
 
+// Фиктивный хеш для входа с несуществующим email. Стоимость та же, что в HashPassword.
+var dummyPasswordHash = func() string {
+	hash, err := bcrypt.GenerateFromPassword([]byte("dummy-password-for-timing"), bcrypt.DefaultCost)
+	if err != nil {
+		panic(fmt.Sprintf("generate dummy password hash: %v", err))
+	}
+	return string(hash)
+}()
+
 type AuthService struct {
 	repository AuthRepository
 	sessionTTL time.Duration
@@ -41,8 +50,15 @@ func NewAuthService(repository AuthRepository, sessionTTL time.Duration) *AuthSe
 
 func (s *AuthService) Login(ctx context.Context, email, password string) (repository.User, string, time.Time, error) {
 	user, err := s.repository.UserByEmail(ctx, email)
+	// bcrypt выполняется всегда (для ненайденного — с фиктивным хешем), чтобы
+	// время ответа не выдавало, существует ли email.
+	hash := dummyPasswordHash
+	if err == nil {
+		hash = user.PasswordHash
+	}
+	matches := PasswordMatches(hash, password)
 	// A blocked employee gets the same answer as a wrong password.
-	if err != nil || user.DisabledAt != nil || !PasswordMatches(user.PasswordHash, password) {
+	if err != nil || user.DisabledAt != nil || !matches {
 		return repository.User{}, "", time.Time{}, ErrInvalidCredentials
 	}
 

@@ -64,8 +64,17 @@ func (s *Server) setSessionCookie(c *gin.Context, token string, expiresAt time.T
 	c.SetCookie(s.config.SessionCookieName, token, maxAge, "/", "", s.config.CookieSecure, true)
 }
 
+// Лимиты попыток входа за минуту. Счётчики независимые: IP подделывается через
+// X-Forwarded-For, поэтому email ограничен отдельно, а IP — чтобы с одного адреса
+// не перебирали разные email.
+const (
+	authEmailAttemptLimit = 10
+	authIPAttemptLimit    = 30
+)
+
 func (s *Server) allowAuthAttempt(ip, email string) bool {
-	key := strings.ToLower(strings.TrimSpace(ip)) + "|" + strings.ToLower(strings.TrimSpace(email))
+	emailKey := "email:" + strings.ToLower(strings.TrimSpace(email))
+	ipKey := "ip:" + strings.ToLower(strings.TrimSpace(ip))
 	now := time.Now().UTC()
 	s.authMu.Lock()
 	defer s.authMu.Unlock()
@@ -77,16 +86,22 @@ func (s *Server) allowAuthAttempt(ip, email string) bool {
 			delete(s.authRates, existingKey)
 		}
 	}
-	rate := s.authRates[key]
-	if rate.Window.IsZero() || now.Sub(rate.Window) >= time.Minute {
-		rate = authRate{Window: now}
+	emailRate := s.authRates[emailKey]
+	if emailRate.Window.IsZero() {
+		emailRate = authRate{Window: now}
 	}
-	if rate.Count >= 10 {
-		s.authRates[key] = rate
+	ipRate := s.authRates[ipKey]
+	if ipRate.Window.IsZero() {
+		ipRate = authRate{Window: now}
+	}
+	// Отклонённая попытка счётчики не увеличивает.
+	if emailRate.Count >= authEmailAttemptLimit || ipRate.Count >= authIPAttemptLimit {
 		return false
 	}
-	rate.Count++
-	s.authRates[key] = rate
+	emailRate.Count++
+	ipRate.Count++
+	s.authRates[emailKey] = emailRate
+	s.authRates[ipKey] = ipRate
 	return true
 }
 

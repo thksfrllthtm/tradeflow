@@ -180,3 +180,35 @@ func TestLoginRejectsBlockedEmployee(t *testing.T) {
 		t.Fatalf("blocked employee must not log in, got %v", err)
 	}
 }
+
+// Несуществующий email — тот же ответ, что и неверный пароль (bcrypt идёт с фиктивным хешем).
+func TestLoginUnknownEmailReturnsInvalidCredentials(t *testing.T) {
+	store := &fakeAuthRepository{users: make(map[string]repository.User)}
+	_, token, _, err := NewAuthService(store, time.Hour).Login(context.Background(), "nobody@example.com", "dummy-password-for-timing")
+	if !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("Login() error = %v, want ErrInvalidCredentials", err)
+	}
+	if token != "" || store.createdSession {
+		t.Fatalf("сессия не должна создаваться: token=%q", token)
+	}
+}
+
+func TestLoginWithCorrectPasswordCreatesSession(t *testing.T) {
+	hash, err := HashPassword("correct horse battery staple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeAuthRepository{users: map[string]repository.User{
+		"employee@example.com": {ID: 1, Email: "employee@example.com", PasswordHash: string(hash)},
+	}}
+	user, token, expiresAt, err := NewAuthService(store, time.Hour).Login(context.Background(), "employee@example.com", "correct horse battery staple")
+	if err != nil {
+		t.Fatalf("Login() error = %v", err)
+	}
+	if user.ID != 1 || token == "" || !store.createdSession || !expiresAt.After(time.Now()) {
+		t.Fatalf("неверный результат входа: user=%+v token=%q expires=%v", user, token, expiresAt)
+	}
+	if got, err := NewAuthService(store, time.Hour).UserForToken(context.Background(), token); err != nil || got.ID != 1 {
+		t.Fatalf("сессия по токену не находится: %+v %v", got, err)
+	}
+}

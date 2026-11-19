@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -67,6 +68,66 @@ func TestAuthAttemptRateLimit(t *testing.T) {
 	if server.allowAuthAttempt("127.0.0.1", "employee@example.com") {
 		t.Fatal("11th attempt should be limited")
 	}
+}
+
+// Лимит по email не зависит от IP (X-Forwarded-For подделывается), лимит по IP — от email.
+func TestAuthAttemptRateLimitIsIndependentPerEmailAndIP(t *testing.T) {
+	newServer := func() *Server {
+		return NewServer(nil, config.Config{SessionCookieName: "test_session", SessionTTL: time.Hour})
+	}
+	t.Run("email с разных IP", func(t *testing.T) {
+		server := newServer()
+		for i := 1; i <= 10; i++ {
+			if !server.allowAuthAttempt(fmt.Sprintf("10.0.0.%d", i), "victim@x.kz") {
+				t.Fatalf("попытка %d отклонена раньше лимита", i)
+			}
+		}
+		if server.allowAuthAttempt("10.0.0.11", "victim@x.kz") {
+			t.Fatal("11-я попытка на тот же email с нового IP должна быть отклонена")
+		}
+	})
+	t.Run("IP с разными email", func(t *testing.T) {
+		server := newServer()
+		for i := 1; i <= 30; i++ {
+			if !server.allowAuthAttempt("10.0.0.1", fmt.Sprintf("user%d@x.kz", i)) {
+				t.Fatalf("попытка %d отклонена раньше лимита", i)
+			}
+		}
+		if server.allowAuthAttempt("10.0.0.1", "user31@x.kz") {
+			t.Fatal("31-я попытка с того же IP должна быть отклонена")
+		}
+	})
+	t.Run("email нормализуется", func(t *testing.T) {
+		server := newServer()
+		for i := 1; i <= 10; i++ {
+			email := "admin@x.kz"
+			if i%2 == 0 {
+				email = " Admin@X.kz "
+			}
+			if !server.allowAuthAttempt(fmt.Sprintf("10.0.1.%d", i), email) {
+				t.Fatalf("попытка %d отклонена раньше лимита", i)
+			}
+		}
+		if server.allowAuthAttempt("10.0.1.11", "ADMIN@x.kz") {
+			t.Fatal("разное написание одного email должно идти в один счётчик")
+		}
+	})
+	t.Run("отклонённая попытка не увеличивает счётчики", func(t *testing.T) {
+		server := newServer()
+		for i := 1; i <= 30; i++ {
+			if !server.allowAuthAttempt("10.0.0.1", fmt.Sprintf("user%d@x.kz", i)) {
+				t.Fatalf("попытка %d отклонена раньше лимита", i)
+			}
+		}
+		for i := 0; i < 10; i++ {
+			if server.allowAuthAttempt("10.0.0.1", "fresh@x.kz") {
+				t.Fatal("IP исчерпал лимит, попытка должна быть отклонена")
+			}
+		}
+		if !server.allowAuthAttempt("10.0.0.2", "fresh@x.kz") {
+			t.Fatal("отклонённые попытки не должны были расходовать лимит email")
+		}
+	})
 }
 
 func TestUnknownAPIPathStaysJSON404(t *testing.T) {
