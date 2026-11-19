@@ -22,6 +22,7 @@
 /* Колонка СУР — выбранная, не предупреждение: одна заливка --tf-green-soft на всю колонку — шапка, ячейки, итог,
    чётные строки и строка под мышью (иначе «зебра» и наведение перекрашивают её через строку). */
 .goods-page .rs-table :is(td, th, tbody tr:nth-child(even) td, tbody tr:hover td).rs-sir-col { background: var(--tf-green-soft); color: var(--tf-text); }
+.goods-page .rs-table :is(td, th, tbody tr:nth-child(even) td, tbody tr:hover td).rs-its-col { background: var(--tf-violet-bg); color: var(--tf-text); }
 .rs-sir-none { color: var(--tf-muted); }
 
 @media (max-width: 760px) {

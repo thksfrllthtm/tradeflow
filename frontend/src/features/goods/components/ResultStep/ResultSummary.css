@@ -49,6 +49,9 @@
 .rs-sum-in > .sir-bar { order: 3; flex: 1 0 100%; margin: 0 -16px; padding: 6px 16px; border: 0; border-top: 1px solid var(--tf-border-inner); border-radius: 0; border-end-start-radius: var(--tf-radius-card); border-end-end-radius: var(--tf-radius-card); background: transparent; }
 /* Режим СУР — выбранный режим, не предупреждение: зелёный «выбранного», жёлтый только у предупреждений. */
 .rs-sum-in > .sir-bar.on { border-top-color: var(--tf-green-border); background: var(--tf-green-soft); }
+/* У каждого режима свой цвет: ИТП — синий, ИТС — фиолетовый (та же заливка — у колонки ИТС в таблице). */
+.rs-sum-in > .sir-bar.on.itp { border-top-color: var(--tf-info-border); background: var(--tf-info-bg); }
+.rs-sum-in > .sir-bar.on.its { border-top-color: var(--tf-violet-border); background: var(--tf-violet-bg); }
 .rs-summary .budget-meter { min-width: 0; }
 .rs-summary .budget-meter-top { gap: 8px; }
 

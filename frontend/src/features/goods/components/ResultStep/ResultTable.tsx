@@ -97,7 +97,7 @@ export function ResultTable({ result, items, rows, visible, common, allColumns, 
           {sirMode
             ? <th scope="col" className={sirDiscount > 0 ? "rs-sir-col rs-sir-off" : "rs-sir-col"} title={sirDiscount > 0 ? `Индикатор со снижением: берётся ${100 - sirDiscount} %` : 'Стоимостной индикатор риска из файла профиля, USD за 1 кг'}><span className="rs-head">{copyCol(sirDiscount > 0 ? 'СУР со снижением' : 'СУР', (item) => item.sir?.pricePerKgUsd)}<span>{sirDiscount > 0 ? `СУР −${displayNumber(sir.sirDiscountPercent)}%` : 'СУР'}, USD/кг</span></span></th>
             : itsMode
-              ? <th scope="col" className="rs-price-col" title="ИТС строки, USD за 1 кг: стоимость = ИТС × нетто. Меняется прямо в таблице"><span className="rs-head">{copyCol('ИТС', (_item, index) => priceOf(index))}<span>ИТС, USD/кг</span></span></th>
+              ? <th scope="col" className="rs-price-col rs-its-col" title="ИТС строки, USD за 1 кг: стоимость = ИТС × нетто. Меняется прямо в таблице"><span className="rs-head">{copyCol('ИТС', (_item, index) => priceOf(index))}<span>ИТС, USD/кг</span></span></th>
               : <th scope="col" className="rs-price-col" title="Цену единицы можно менять прямо в таблице"><span className="rs-head">{copyCol('Цена ед.', (_item, index) => priceOf(index))}<span>Цена, USD</span></span></th>}
           {sirMode
             ? <th className="rs-usd" scope="col" title="Вес × СУР со снижением; у строк без индикатора — стоимость по инвойсу"><span className="rs-head">{copyCol('ТС, USD', (item) => item.sir ? item.sir.valueUsd : item.goodsCost || item.costInput)}<span>ТС, USD</span></span></th>
@@ -156,7 +156,7 @@ export function ResultTable({ result, items, rows, visible, common, allColumns, 
               {allColumns && sirMode && sirDiscount > 0 && <td className="rs-sir-col">{item.sir ? fixedNumber(item.sir.priceUsd, 2) : '—'}</td>}
               {sirMode
                 ? <td className="rs-sir-col" title={item.sir ? `Профиль риска ${item.sir.profile}, страна ${item.sir.country}` : 'Для кода индикатора нет — строка считается по инвойсу'}>{item.sir ? fixedNumber(item.sir.pricePerKgUsd, 2) : <span className="rs-sir-none">нет</span>}</td>
-                : <td className="rs-price-col"><span className="price-field">{!itsMode && <AiDot note={aiNote} />}{priceInput(index, true, `${itsMode ? 'ИТС, USD за 1 кг' : 'Цена за единицу, USD'}, строка ${index + 1}: ${names.main}`)}</span></td>}
+                : <td className={itsMode ? 'rs-price-col rs-its-col' : 'rs-price-col'}><span className="price-field">{!itsMode && <AiDot note={aiNote} />}{priceInput(index, true, `${itsMode ? 'ИТС, USD за 1 кг' : 'Цена за единицу, USD'}, строка ${index + 1}: ${names.main}`)}</span></td>}
               {sirMode
                 ? <td>{item.sir ? displayNumber(item.sir.valueUsd) : <>{displayNumber(item.goodsCost || item.costInput)}{currency !== 'USD' && <small> {currency}</small>}</>}</td>
                 : <td>{displayNumber(item.goodsCost || item.costInput)}{currency !== 'USD' && <small> {currency}</small>}</td>}
@@ -181,7 +181,7 @@ export function ResultTable({ result, items, rows, visible, common, allColumns, 
           <td className="rs-code" />
           <td>{displayNumber(checkTotals.quantity)}</td>
           {allColumns && <td>{colTotal((item) => sirMode && sirGross ? item.grossKg : item.netKg, fixedNumber(sirMode && sirGross ? checkTotals.grossKg : checkTotals.netKg, 1))}</td>}
-          <td className={sirMode ? 'rs-sir-col' : 'rs-price-col'} />
+          <td className={sirMode ? 'rs-sir-col' : itsMode ? 'rs-price-col rs-its-col' : 'rs-price-col'} />
           {allColumns && sirMode && sirDiscount > 0 && <td className="rs-sir-col" />}
           <td>{sirMode ? colTotal((item) => item.sir ? item.sir.valueUsd : item.goodsCost || item.costInput, displayNumber(moneyText(sirValueUsd))) : colTotal((item) => item.goodsCost || item.costInput, displayNumber(result.totals.totalCostUsd))}</td>
           {allColumns && <>

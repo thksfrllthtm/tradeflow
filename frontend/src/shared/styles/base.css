@@ -69,6 +69,8 @@
   --tf-info: #2c4f86;
   --tf-info-bg: #eef2fa;
   --tf-info-border: #c5d3ea;
+  --tf-violet-bg: #f2eefa;     /* режим сметы «По ИТС»: полоса и колонка ИТС */
+  --tf-violet-border: #d8cdee;
   --tf-ai: #c98a12;            /* значок ИИ, не для текста */
   --tf-focus-ring: rgba(30, 91, 60, .2);
   --tf-overlay: rgba(20, 30, 24, .35);
