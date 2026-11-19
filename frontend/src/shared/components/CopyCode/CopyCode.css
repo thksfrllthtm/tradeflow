@@ -3,13 +3,15 @@
    (CopyCode — код или сумма), значок рядом с текстом (CopyButton), значок в заголовке колонки (CopyColumn). */
 .copy-icon { display: block; flex: none; }
 
-/* Код ТН ВЭД или сумма, которые копируются по нажатию: значок слева, потом значение. */
-button.copy-code { display: inline-flex; align-items: center; gap: 6px; width: auto; height: auto; margin: 0; padding: 2px 4px; border: 0; border-radius: var(--tf-radius); background: transparent; color: inherit; font: inherit; font-family: var(--tf-mono); font-size: inherit; font-weight: 400; font-variant-numeric: tabular-nums; letter-spacing: 0; text-align: left; user-select: text; }
+/* Код ТН ВЭД или сумма, которые копируются по нажатию: значок слева, потом значение. Выравнивание по базовой
+   линии текста, значок — по центру: иначе базовой линией кнопки становится низ значка и значение съезжает
+   вниз относительно текста рядом («KZT»). */
+button.copy-code { display: inline-flex; align-items: baseline; gap: 6px; width: auto; height: auto; margin: 0; padding: 2px 4px; border: 0; border-radius: var(--tf-radius); background: transparent; color: inherit; font: inherit; font-family: var(--tf-mono); font-size: inherit; font-weight: 400; font-variant-numeric: tabular-nums; letter-spacing: 0; text-align: left; user-select: text; }
 /* cursor/opacity — только у доступной кнопки: недоступную оформляет общее button:disabled. */
 button.copy-code:not(:disabled) { cursor: copy; }
 button.copy-code:hover:not(:disabled) { background: var(--tf-chip); color: inherit; }
 button.copy-code:focus-visible { outline: 2px solid var(--tf-green); outline-offset: 1px; }
-button.copy-code .copy-code-icon { display: inline-flex; color: var(--tf-muted); font-style: normal; opacity: .6; transition: opacity var(--tf-transition); }
+button.copy-code .copy-code-icon { display: inline-flex; align-self: center; color: var(--tf-muted); font-style: normal; opacity: .6; transition: opacity var(--tf-transition); }
 button.copy-code:hover .copy-code-icon, button.copy-code:focus-visible .copy-code-icon, button.copy-code.copied .copy-code-icon { opacity: 1; }
 button.copy-code.copied .copy-code-icon { color: var(--tf-green); }
 button.copy-code.number { font-family: inherit; font-size: inherit; font-weight: inherit; letter-spacing: inherit; }
