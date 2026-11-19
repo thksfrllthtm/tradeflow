@@ -32,6 +32,8 @@ type Props = {
   aiNote?: string
   edited: boolean
   sirMode: boolean
+  // По ИТС в блоке цены — поле ИТС строки, USD за 1 кг.
+  itsMode: boolean
   loading: boolean
   onChangeCode: () => void
   // Открыть чат подбора кода ИИ для строки (нет — кнопки нет).
@@ -42,7 +44,7 @@ type Props = {
 
 // Панель выбранной строки справа (на узком экране — выезжающая): код и ставки, цена с пояснением ИИ,
 // количество и вес, расчёт по строке, включение строки в расчёт.
-export function RowPanel({ item, source, index, problems, antiDumpingInfo, position, count, onPrev, onNext, onClose, priceField, aiNote, edited, sirMode, loading, onChangeCode, onAgent, onToggleIncluded, onAntiDumpingChoice }: Props) {
+export function RowPanel({ item, source, index, problems, antiDumpingInfo, position, count, onPrev, onNext, onClose, priceField, aiNote, edited, sirMode, itsMode, loading, onChangeCode, onAgent, onToggleIncluded, onAntiDumpingChoice }: Props) {
   const names = itemNames(item, source)
   const code = item.code || source?.code || ''
   const snapshot = item.directorySnapshot
@@ -112,7 +114,7 @@ export function RowPanel({ item, source, index, problems, antiDumpingInfo, posit
     </section>
 
     <section className="rp-block">
-      <div className="rp-block-head"><h3>Цена за шт.</h3>{aiNote && <span className="badge warn">оценка ИИ</span>}</div>
+      <div className="rp-block-head"><h3>{itsMode ? 'ИТС, USD за 1 кг' : 'Цена за шт.'}</h3>{aiNote && <span className="badge warn">оценка ИИ</span>}</div>
       {priceField}
       {priceProblem && <p className="rp-field-todo">Укажите цену</p>}
       {aiNote && <p className="rp-muted">{aiNote}</p>}

@@ -6,6 +6,7 @@ import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { BudgetMeter, BudgetRunButton, BudgetStatus, budgetAmount, RunMode } from '../BudgetTool/BudgetTool'
 import { BudgetDistributionState } from '../../hooks/useBudgetDistribution'
 import { changedFromExcel, changedFromRows, priceDiffers, shownPrice } from '../../lib/priceChanges'
+import { PriceField } from '../../lib/resultPriceActions'
 import { storageFailed } from '../../lib/storageNotice'
 import { CalculatorActivity } from '../../types'
 import { CalculationErrors } from './CalculationErrors'
@@ -20,7 +21,7 @@ import { usePriceInput } from './usePriceInput'
 import { useTableFit } from './useTableFit'
 import { plural } from '@/shared/lib/plural'
 import { commonProblems, problemGroups, rowProblems } from '../../lib/errorGroups'
-import { calculatedRows, customsPaymentsUsd, itemNames, itpCash, parseCalculatorNumber, rowState } from '../../lib/resultValues'
+import { calculatedRows, customsPaymentsUsd, itemNames, parseCalculatorNumber, rowState } from '../../lib/resultValues'
 import { NOTHING_FOUND } from '@/shared/components/EmptyState/EmptyState'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
@@ -44,8 +45,9 @@ type Props = {
   saveDraft: () => void
   exportExcel: () => void
   onBackToReview: () => void
-  onPriceChange: (index: number, value: string) => void
-  onPriceBlur: (index: number, value: string) => void
+  // field — цена единицы или, в режиме «по ИТС», ИТС строки.
+  onPriceChange: (index: number, value: string, field: PriceField) => void
+  onPriceBlur: (index: number, value: string, field: PriceField) => void
   // Вариант антидемпинга строки ('' — как по стране, 'none' — не начислять); строка пересчитывается.
   onAntiDumpingChoice: (index: number, key: string) => void
   // «Сменить» код строки: выбор из справочника, затем пересчёт с текущими ценами.
@@ -157,25 +159,24 @@ export function ResultStep({
 
   // Колонка доставки нужна, только если доставка есть.
   const delivery = positive(result.totals.totalDeliveryUsd) || result.items.some((item) => positive(item.deliveryUsd))
-  // По СУР цены инвойса на ТС не влияют: подбирать их под бюджет бессмысленно.
+  // Колонки и пояснения СУР — только по СУР.
   const sirMode = sir.customsValueMode === 'sir'
-  // По ИТП ТС — по инвойсу, а касса подбора цен = ИТП × нетто сметы: растаможка к оплате выходит под ИТП.
-  const itpMode = sir.customsValueMode === 'itp'
-  const itpBudget = itpMode ? itpCash(sir.itpUsdPerKg, result.items) : null
-  // ИТП или нетто изменились — касса пересчитывается сама; поле кассы по ИТП не правится.
-  const setBudget = budget.setBudget
-  useEffect(() => { if (itpBudget !== null) setBudget(itpBudget) }, [itpBudget, setBudget])
+  // По ИТС в колонке цены и в панели строки вместо цены — ИТС строки, USD за 1 кг.
+  const itsMode = sir.customsValueMode === 'its'
+  // По СУР, по ИТП и по ИТС (стоимость строки = нетто × ИТП или ИТС строки, цена из файла не учитывается) цены инвойса на ТС не влияют:
+  // подбирать их под бюджет бессмысленно — ни кассы, ни подбора.
+  const fixedValue = sirMode || sir.customsValueMode === 'itp' || itsMode
   const includedRows = result.items.filter((item) => !item.excluded)
   const sirRows = includedRows.filter((item) => item.customsBasis === 'sir').length
   const calculating = activity === 'calculate'
   const { priceOf, priceInput } = usePriceInput({
-    result, items, notes: budget.notes, sirMode, tableRef, onPriceChange, onPriceBlur,
+    result, items, notes: budget.notes, sirMode, field: itsMode ? 'itsUsdPerKg' : 'pricePerPair', tableRef, onPriceChange, onPriceBlur,
     onFocusCell: (index, cellIndex) => { setSelected(index); if (cellIndex !== null) setActiveCol(cellIndex) },
   })
 
   // Цены нет ни у одной строки: следующий шаг — подбор цен (главная кнопка), выгружать ещё нечего. Тогда «нет цены»
   // не проблема строк: ни баннера, ни вкладки «Внимание», ни значков.
-  const noPrices = !sirMode && includedRows.length > 0 && result.items.every((item, index) => item.excluded || !positive(item.pricePerPair || item.pairPrice || items[index]?.pricePerPair))
+  const noPrices = !fixedValue && includedRows.length > 0 && result.items.every((item, index) => item.excluded || !positive(item.pricePerPair || item.pairPrice || items[index]?.pricePerPair))
   const rows: ResultRow[] = result.items.map((item, index) => {
     const state = rowState(item)
     const antiDumpingInfo = item.directorySnapshot?.antiDumping as AntiDumpingInfo | undefined
@@ -367,9 +368,9 @@ export function ResultStep({
         {header}
       </div>
 
-      <CalculationErrors groups={shownGroups} onBackToReview={backToReview} onPickPrices={sirMode ? undefined : pickPrices} onShowRow={showRow} />
-
-      <ResultSummary result={result} calculating={calculating} delivery={delivery} sirInvoiceRows={sirMode ? includedRows.length - sirRows : null} invoiceTotal={invoiceTotal} onCompare={() => setCompareOpen(true)} tools={<>
+      {/* Проблемы расчёта — строкой внутри итогов, на месте «расчёт не завершён»: страница не прыгает при пересчёте. */}
+      <ResultSummary result={result} calculating={calculating} delivery={delivery} sirInvoiceRows={sirMode ? includedRows.length - sirRows : null} invoiceTotal={invoiceTotal} onCompare={() => setCompareOpen(true)}
+        problems={shownGroups.length > 0 ? <CalculationErrors groups={shownGroups} onBackToReview={backToReview} onPickPrices={fixedValue ? undefined : pickPrices} onShowRow={showRow} /> : undefined} tools={<>
         <div className="rs-sum-row">
           {/* Ошибка сохранения и «Сохраняем…» важнее; иначе — есть ли несохранённое, или когда сохранено. */}
           {unsaved && !failed && !storageNotice.startsWith('Сохраняем')
@@ -383,15 +384,15 @@ export function ResultStep({
           <ResultMenu loading={loading} allColumns={allColumns} onCompare={() => setCompareOpen(true)} onAllColumns={onAllColumns} />
         </div>
       </>} footer={<SirControls sir={sir} sirRows={sirRows} totalRows={includedRows.length} disabled={loading} onChange={onSirChange}>
-        {/* Бюджет и подбор цен — в нижней строке справа; по СУР цены не подбираются. */}
-        {!sirMode && <>
-          <BudgetMeter budget={budget} totalUsd={notCalculated ? null : customsPaymentsUsd(result)} itp={itpMode} />
+        {/* Бюджет и подбор цен — в нижней строке справа; по ИТП и по СУР цены не подбираются. */}
+        {!fixedValue && <>
+          <BudgetMeter budget={budget} totalUsd={notCalculated ? null : customsPaymentsUsd(result)} />
           <BudgetRunButton budget={budget} disabled={loading || pendingRun !== null} primary={noPrices && !hasCodeProblems} blockedReason={codeFirst ?? nothingToPrice} onRun={startRun} onUndo={onUndoPrices} canUndo={canUndoPrices} onRestore={restoreInitial} canRestore={replaceable > 0} />
         </>}
       </SirControls>} />
 
       {/* Пока есть ошибки строк, причина неудачного подбора — та же, что в баннере. */}
-      {!sirMode && !blocking && <BudgetStatus budget={budget} onFourDecimals={() => { budget.setPriceDecimals(4); void startRun(budget.lastMode, 4) }} />}
+      {!fixedValue && !blocking && <BudgetStatus budget={budget} onFourDecimals={() => { budget.setPriceDecimals(4); void startRun(budget.lastMode, 4) }} />}
 
       <div className={selectedRow && panelOpen ? 'rs-layout with-panel' : 'rs-layout'}>
         <section className="rs-card card" aria-label="Строки расчёта">
@@ -426,10 +427,11 @@ export function ResultStep({
             onPrev={selectedPosition > 0 ? () => moveRef.current(-1) : undefined}
             onNext={selectedPosition >= 0 && selectedPosition < visible.length - 1 ? () => moveRef.current(1) : undefined}
             onClose={() => setPanelOpen(false)}
-            priceField={<label className="rp-price-field">{priceInput(selectedRow.index, false, 'Цена за штуку, USD', selectedRow.problems.some((problem) => problem.kind === 'price'))}<i>USD</i></label>}
+            priceField={<label className="rp-price-field">{priceInput(selectedRow.index, false, itsMode ? 'ИТС, USD за 1 кг' : 'Цена за штуку, USD', selectedRow.problems.some((problem) => problem.kind === 'price'))}<i>{itsMode ? 'USD/кг' : 'USD'}</i></label>}
             aiNote={selectedRow.aiNote}
-            edited={!selectedRow.item.excluded && !selectedRow.aiNote && priceDiffers(items[selectedRow.index]?.sourcePricePerPair, priceOf(selectedRow.index))}
+            edited={!itsMode && !selectedRow.item.excluded && !selectedRow.aiNote && priceDiffers(items[selectedRow.index]?.sourcePricePerPair, priceOf(selectedRow.index))}
             sirMode={sirMode}
+            itsMode={itsMode}
             loading={loading}
             onChangeCode={() => onChangeCode(selectedRow.index)}
             onAgent={onAgent ? () => { const index = selectedRow.index; setPanelOpen(false); onAgent(index) } : undefined}

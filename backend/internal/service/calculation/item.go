@@ -185,6 +185,9 @@ func CalculateItem(in CalculationItemInput, usd, euro, defaultPkg decimal.Decima
 		}
 	} else if explicitCost != nil {
 		cost = explicitCost
+	} else if in.ValueMissing != "" {
+		// По ИТП/ИТС без значения стоимости нет: ИТС карточки её не заменяет, цена не нужна.
+		warnings = append(warnings, in.ValueMissing)
 	} else {
 		coeff := service.ParseItemDecimal(in.Coefficient, "ИТС", &warnings)
 		if coeff != nil && coeff.IsNegative() {
@@ -360,7 +363,7 @@ func customsValueForItem(out *CalculationItem, usd, euro decimal.Decimal, warnin
 		currency = out.GoodsCostCurrency
 	}
 	if cost == nil {
-		if out.GenericItems {
+		if out.GenericItems || out.ValueMissing != "" {
 			// The universal calculator already reports the missing manual price
 			// above. Do not add a second, duplicate customs-value error for the
 			// same row while the operator is still filling in the price.

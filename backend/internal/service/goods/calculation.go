@@ -204,6 +204,33 @@ func (s *GoodsService) Calculate(ctx context.Context, input GoodsCalculationInpu
 				}
 			}
 		}
+		// По ИТП значение одно на смету, по ИТС — своё у строки; ИТС карточки не подставляется.
+		perKg, missing := sir.itpPerKg, "Укажите ИТП, USD за 1 кг"
+		if sir.its {
+			perKg, missing = nil, "Укажите ИТС, USD за 1 кг"
+			if text := strings.TrimSpace(inItem.ItsUsdPerKg); text != "" {
+				// Опечатка в ИТС — ошибка этой строки, а не всего запроса: остальная смета считается.
+				if value, err := service.ParseDecimal(text); err == nil && value.IsPositive() {
+					perKg = &value
+					itemIn.ItsUsdPerKg = value.String()
+				} else {
+					missing = "ИТС — число больше нуля, USD за 1 кг"
+				}
+			}
+		}
+		if (sir.itp || sir.its) && perKg == nil {
+			// ИТП/ИТС ещё не введён: цена и стоимость из файла не участвуют, строка просит значение.
+			itemIn.PricePerPair, itemIn.CostInput = "", ""
+			itemIn.ValueMissing = missing
+		}
+		if (sir.itp || sir.its) && perKg != nil {
+			// Стоимость строки = ИТП/ИТС × нетто в USD: цена и стоимость из файла не участвуют,
+			// значение заменяет ИТС карточки, а доставка всегда идёт в ТС сверху. Прямая ТС в тенге
+			// по-прежнему важнее.
+			itemIn.PricePerPair, itemIn.CostInput, itemIn.CostCurrency = "", "", "USD"
+			itemIn.Coefficient = perKg.String()
+			itemIn.DeliveryAlreadyInCost = false
+		}
 		if itemIn.SupplierName == "" {
 			itemIn.SupplierName = strings.TrimSpace(inItem.Name)
 		}

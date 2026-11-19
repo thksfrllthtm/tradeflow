@@ -255,7 +255,7 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
   function undoCodeChange(previous: GoodsItemInput[]) {
     const nextItems = items.map((item) => {
       const before = previous.find((row) => row.id === item.id)
-      return before ? { ...before, pricePerPair: item.pricePerPair, antiDumpingChoice: item.antiDumpingChoice, excluded: item.excluded } : item
+      return before ? { ...before, pricePerPair: item.pricePerPair, itsUsdPerKg: item.itsUsdPerKg, antiDumpingChoice: item.antiDumpingChoice, excluded: item.excluded } : item
     })
     setCodeNotice(null)
     void recalculateCode(nextItems)
@@ -334,12 +334,12 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
     setStep(2)
   }
 
-  // ТС по инвойсу, по ИТП (касса = ИТП × нетто) или по СУР, ИТП, вес, снижение и страна СУР: хранятся в параметрах сметы, расчёт
-  // повторяется с ценами текущего результата. По СУР цены инвойса на ТС не влияют — подбор под бюджет сбрасывается.
+  // ТС по инвойсу, по ИТП (стоимость строки = нетто × ИТП), по ИТС (ИТС строки × нетто) или по СУР, ИТП, вес, снижение и страна СУР: хранятся в параметрах
+  // сметы, расчёт повторяется с ценами текущего результата. По ИТП, ИТС и СУР цены инвойса на ТС не влияют — подбор под бюджет сбрасывается.
   function changeSir(patch: SirParams) {
     const nextParams = { ...params, ...patch }
     setParams(nextParams)
-    if (patch.customsValueMode === 'sir') budget.reset()
+    if (patch.customsValueMode === 'sir' || patch.customsValueMode === 'itp' || patch.customsValueMode === 'its') budget.reset()
     void calculate(withResultPrices(items), false, nextParams)
   }
 

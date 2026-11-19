@@ -38,7 +38,8 @@ const discountLabel = (discount: string) => Number(discount) > 0 ? ` −${format
 // и меняют только окно; режим сметы переключается в полосе «Таможенная стоимость».
 // Окно — в document.body: общий мелкий стиль таблиц страницы сметы на него не действует.
 export function SirCompareModal({ result, items, sir, preview, onClose }: Props) {
-  const currentMode = sir.customsValueMode === 'sir' ? 'sir' : 'invoice'
+  // По ИТП и по ИТС результат сметы — не «по инвойсу»: столбец инвойса считается отдельно, как при СУР.
+  const currentMode = sir.customsValueMode || 'invoice'
   const currentWeight: SirWeight = sir.sirWeight === 'gross' ? 'gross' : 'net'
   const currentDiscount = sir.sirDiscountPercent ?? ''
   const [weight, setWeight] = useState<SirWeight>(currentWeight)
@@ -88,7 +89,7 @@ export function SirCompareModal({ result, items, sir, preview, onClose }: Props)
     if (patch.sirDiscountPercent !== undefined) setDiscount(patch.sirDiscountPercent)
   }
 
-  const subtitle = `Смета сейчас считается ${currentMode === 'sir' ? `по СУР (${currentWeight === 'gross' ? 'брутто' : 'нетто'}${discountLabel(currentDiscount)})` : 'по инвойсу'}. Вес и снижение здесь — только для сравнения.`
+  const subtitle = `Смета сейчас считается ${currentMode === 'sir' ? `по СУР (${currentWeight === 'gross' ? 'брутто' : 'нетто'}${discountLabel(currentDiscount)})` : currentMode === 'itp' ? 'по ИТП' : currentMode === 'its' ? 'по ИТС' : 'по инвойсу'}. Вес и снижение здесь — только для сравнения.`
   return createPortal(<Modal title="Сравнение: по инвойсу и по СУР" subtitle={subtitle} onClose={onClose} width={1240} className="rs-step sc-modal">
     <div className="sc-options" role="group" aria-label="Условия СУР для сравнения">
       <span className="sir-field">По СУР:</span>

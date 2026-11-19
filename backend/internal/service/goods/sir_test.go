@@ -2,6 +2,7 @@ package goods
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -57,7 +58,8 @@ func TestGoodsCalculationSIRModeEchoesSettings(t *testing.T) {
 	}
 }
 
-// Смета по ИТП считается по инвойсу (касса подбора цен = ИТП × нетто — в браузере): режим и ИТП возвращаются,
+// Смета по ИТП: стоимость каждой строки = ИТП × нетто в USD (цена из файла и ИТС карточки не участвуют),
+// дальше ТС, пошлина и НДС — как по инвойсу; доставка всегда сверху. Режим и ИТП возвращаются,
 // ИТП не больше нуля — ошибка.
 func TestGoodsCalculationITPMode(t *testing.T) {
 	input := GoodsCalculationInput{
@@ -71,8 +73,18 @@ func TestGoodsCalculationITPMode(t *testing.T) {
 	if result.CustomsValueMode != "itp" || result.ItpUsdPerKg != "1.1" {
 		t.Fatalf("параметры: режим %q, ИТП %q", result.CustomsValueMode, result.ItpUsdPerKg)
 	}
-	if item := result.Items[0]; item.GoodsCost != "299.70" || item.CustomsValueKZT != "134865.00" {
-		t.Fatalf("строка: стоимость %q, ТС %q, %v", item.GoodsCost, item.CustomsValueKZT, item.Warnings)
+	// 1,1 × 100,5 = 110,55 USD; ТС = 110,55 × 450 = 49 747,50.
+	if item := result.Items[0]; item.GoodsCost != "110.55" || item.GoodsCostCurrency != "USD" || item.CustomsValueKZT != "49747.50" || item.Status != "calculated" {
+		t.Fatalf("строка: стоимость %q %q, ТС %q, %s, %v %v", item.GoodsCost, item.GoodsCostCurrency, item.CustomsValueKZT, item.Status, item.Errors, item.Warnings)
+	}
+	// Доставка, даже отмеченная «уже в цене», добавляется сверху: цена инвойса в ИТП не участвует.
+	// Одна строка получает всю доставку 10 USD: ТС = (110,55 + 10) × 450 = 54 247,50.
+	withDelivery := input
+	withDelivery.DeliveryMode, withDelivery.DeliveryTotalUsd = "total", "10"
+	withDelivery.Items = []GoodsItemInput{input.Items[0]}
+	withDelivery.Items[0].DeliveryAlreadyInCost = true
+	if result, err := NewGoodsService().Calculate(context.Background(), withDelivery); err != nil || result.Items[0].GoodsCost != "110.55" || result.Items[0].DeliveryUSD != "10.00" || result.Items[0].CustomsValueKZT != "54247.50" {
+		t.Fatalf("с доставкой: стоимость %q, доставка %q, ТС %q, %v", result.Items[0].GoodsCost, result.Items[0].DeliveryUSD, result.Items[0].CustomsValueKZT, err)
 	}
 	for _, value := range []string{"0", "-1", "abc"} {
 		bad := input
@@ -81,10 +93,70 @@ func TestGoodsCalculationITPMode(t *testing.T) {
 			t.Errorf("ИТП %q: ожидалась ошибка", value)
 		}
 	}
+	// Режим ИТП без ИТП: цена из файла и ИТС карточки стоимость не дают, строка просит ИТП.
+	for _, generic := range []bool{false, true} {
+		missing := input
+		missing.ItpUsdPerKg, missing.GenericItems = "", generic
+		result, err := NewGoodsService().Calculate(context.Background(), missing)
+		if err != nil {
+			t.Fatal(err)
+		}
+		item := result.Items[0]
+		if item.GoodsCost != "" || item.CustomsValueKZT != "" || item.Status == "calculated" || !slices.Contains(item.Errors, "Укажите ИТП, USD за 1 кг") {
+			t.Fatalf("без ИТП (generic=%v): стоимость %q, ТС %q, %s, %v %v", generic, item.GoodsCost, item.CustomsValueKZT, item.Status, item.Errors, item.Warnings)
+		}
+		for _, message := range append(slices.Clone(item.Errors), item.Warnings...) {
+			if strings.Contains(message, "цен") || strings.Contains(message, "стоимост") {
+				t.Fatalf("без ИТП (generic=%v): лишнее сообщение %q", generic, message)
+			}
+		}
+	}
 	// ИТП сохраняется и в режиме «по инвойсу», чтобы переключение не сбрасывало его.
 	invoice := input
 	invoice.CustomsValueMode = "invoice"
 	if result, err := NewGoodsService().Calculate(context.Background(), invoice); err != nil || result.ItpUsdPerKg != "1.1" || result.Items[0].GoodsCost != "299.70" {
 		t.Fatalf("по инвойсу: ИТП %q, стоимость %q, %v", result.ItpUsdPerKg, result.Items[0].GoodsCost, err)
+	}
+}
+
+// Смета по ИТС: стоимость строки = ИТС этой строки × нетто в USD; цена из файла и ИТС карточки
+// не участвуют. Нет ИТС или он не число больше нуля — у строки нет стоимости и блокирующая ошибка,
+// остальная смета считается. По инвойсу ИТС строки не участвует.
+func TestGoodsCalculationITSMode(t *testing.T) {
+	row := func(its string) GoodsItemInput {
+		return GoodsItemInput{Name: "supplier", StandardName: "Резиновые перчатки", DirectorySnapshot: testGoodsSnapshot(), Pairs: "30", PricePerPair: "9.99", GrossKg: "110", GrossWeightUnit: "kg", NetKg: "100", NetWeightUnit: "kg", ItsUsdPerKg: its}
+	}
+	input := GoodsCalculationInput{
+		AssessmentDate: "2026-09-17", UsdKzt: "450", PackageWeightKg: "0", CustomsValueMode: "its",
+		Items: []GoodsItemInput{row("0,8"), row(""), row("abc"), row("0")},
+	}
+	result, err := NewGoodsService().Calculate(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.CustomsValueMode != "its" {
+		t.Fatalf("режим %q", result.CustomsValueMode)
+	}
+	// 0,8 × 100 = 80 USD; цена за пару 80 / 30 = 2,6667 (4 знака) × 30 = 80,001 → 80,00; ТС = 80,00 × 450 = 36 000,00.
+	if item := result.Items[0]; item.GoodsCost != "80.00" || item.GoodsCostCurrency != "USD" || item.CustomsValueKZT != "36000.00" || item.Status != "calculated" || item.ItsUsdPerKg != "0.8" {
+		t.Fatalf("строка A: стоимость %q %q, ТС %q, ИТС %q, %s, %v %v", item.GoodsCost, item.GoodsCostCurrency, item.CustomsValueKZT, item.ItsUsdPerKg, item.Status, item.Errors, item.Warnings)
+	}
+	for index, want := range map[int]string{1: "Укажите ИТС, USD за 1 кг", 2: "ИТС — число больше нуля, USD за 1 кг", 3: "ИТС — число больше нуля, USD за 1 кг"} {
+		item := result.Items[index]
+		if item.GoodsCost != "" || item.CustomsValueKZT != "" || item.Status == "calculated" || !slices.Contains(item.Errors, want) {
+			t.Fatalf("строка %d: стоимость %q, ТС %q, %s, %v %v", index, item.GoodsCost, item.CustomsValueKZT, item.Status, item.Errors, item.Warnings)
+		}
+		for _, message := range append(slices.Clone(item.Errors), item.Warnings...) {
+			if strings.Contains(message, "цен") || strings.Contains(message, "стоимост") {
+				t.Fatalf("строка %d: лишнее сообщение %q", index, message)
+			}
+		}
+	}
+	// По инвойсу ИТС строки не участвует: 9,99 × 30 = 299,70.
+	invoice := input
+	invoice.CustomsValueMode = "invoice"
+	invoice.Items = []GoodsItemInput{row("0,8")}
+	if result, err := NewGoodsService().Calculate(context.Background(), invoice); err != nil || result.Items[0].GoodsCost != "299.70" {
+		t.Fatalf("по инвойсу: стоимость %q, %v", result.Items[0].GoodsCost, err)
 	}
 }

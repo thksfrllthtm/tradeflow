@@ -18,10 +18,11 @@ type GoodsCalculationInput struct {
 	Mrp              string `json:"mrp"`
 	FeeMultiplier    string `json:"feeMultiplier"`
 	CashUsd          string `json:"cashUsd"`
-	// Таможенная стоимость: "" или "invoice" — по инвойсу, "itp" — тоже по инвойсу, но касса подбора цен
-	// = ИТП × нетто сметы, "sir" — по стоимостному индикатору риска.
+	// Таможенная стоимость: "" или "invoice" — по инвойсу, "itp" — по инвойсу, где стоимость каждой строки
+	// = ИТП × нетто (цена из файла не участвует), "its" — то же, но ИТС свой у каждой строки (ItsUsdPerKg),
+	// "sir" — по стоимостному индикатору риска.
 	CustomsValueMode string `json:"customsValueMode,omitempty"`
-	// ИТП, USD за 1 кг нетто — для режима «по ИТП»: растаможка к оплате ≈ ИТП × нетто; один на всю смету.
+	// ИТП, USD за 1 кг нетто — для режима «по ИТП»: стоимость строки = ИТП × нетто; один на всю смету.
 	ItpUsdPerKg string `json:"itpUsdPerKg,omitempty"`
 	// Для режима «по СУР»: вес "net" или "gross", снижение индикатора в процентах и страна (по умолчанию CN).
 	SirWeight                string               `json:"sirWeight,omitempty"`
@@ -125,7 +126,9 @@ type GoodsItemInput struct {
 	NetSource         string   `json:"netSource"`
 	PackageWeightKg   string   `json:"packageWeightKg"`
 	Coefficient       string   `json:"coefficient"`
-	PricePerPair      string   `json:"pricePerPair"`
+	// ItsUsdPerKg — ИТС строки, USD за 1 кг нетто, для режима «по ИТС»; пусто — не указан.
+	ItsUsdPerKg  string `json:"itsUsdPerKg,omitempty"`
+	PricePerPair string `json:"pricePerPair"`
 	// SourcePricePerPair is the price from the imported Excel file. It is only
 	// kept in drafts so the browser can restore PricePerPair from it; the
 	// calculation itself uses PricePerPair.

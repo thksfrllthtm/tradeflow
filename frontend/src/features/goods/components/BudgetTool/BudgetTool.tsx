@@ -29,8 +29,7 @@ const AI_RUN_HINT = '«По товарам»: каждый товар оцени
 
 // Касса в карточке итогов: «9 456,49 / [9 500] USD» и остаток; итог последнего подбора — в подсказке у остатка.
 // Подбор цен — кнопка «Подобрать цены ИИ», распределение под бюджет и откат — в её стрелке.
-// itp — касса задана ИТП × нетто (режим «По ИТП»): поле только показывает её.
-export function BudgetMeter({ budget, totalUsd, itp = false }: { budget: BudgetDistributionState; totalUsd: number | null; itp?: boolean }) {
+export function BudgetMeter({ budget, totalUsd }: { budget: BudgetDistributionState; totalUsd: number | null }) {
   const amount = budgetAmount(budget)
   const rest = amount !== null && totalUsd !== null ? amount - totalUsd : null
   const { summary } = budget
@@ -39,10 +38,10 @@ export function BudgetMeter({ budget, totalUsd, itp = false }: { budget: BudgetD
     : budgetHint(budget)
   return <div className="budget-meter">
     <div className="budget-meter-top">
-      <label className="budget-field" title={itp ? 'Касса = ИТП × нетто сметы. Чтобы изменить, поменяйте ИТП' : budgetHint(budget)}>
+      <label className="budget-field" title={budgetHint(budget)}>
         <span>Касса</span>
         {totalUsd !== null && amount !== null && <b>{money(totalUsd)} /</b>}
-        <span className="budget-input"><NumberField id="rs-budget" value={budget.budget} onChange={budget.setBudget} placeholder={itp ? 'ИТП' : 'сумма'} readOnly={itp} aria-label="Касса растаможки, USD" /><i>USD</i></span>
+        <span className="budget-input"><NumberField id="rs-budget" value={budget.budget} onChange={budget.setBudget} placeholder="сумма" aria-label="Касса растаможки, USD" /><i>USD</i></span>
       </label>
       {rest !== null && <span className={rest < 0 ? 'budget-rest over' : 'budget-rest'} title={summaryText}>{rest >= 0 ? `ещё ${money(rest)}` : `перерасход ${money(-rest)}`}</span>}
     </div>

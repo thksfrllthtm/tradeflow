@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { GoodsCalculationResult } from '@/shared/types/goods'
 import { excelColumn, excelColumnHtml } from '@/shared/lib/excelColumn'
-import { calculatedRows, fixedNumber, itemNames, itpCash, rowPaymentKzt, textColumn } from './resultValues'
+import { calculatedRows, fixedNumber, itemNames, rowPaymentKzt, textColumn } from './resultValues'
 
 describe('excelColumnHtml', () => {
   it('passes the exact number in x:num so Excel separators do not matter', () => {
@@ -64,16 +64,5 @@ describe('calculatedRows', () => {
       { status: 'needs_review', errors: ['Укажите цену за единицу товара'], warnings: [] },
     ] } as unknown as GoodsCalculationResult
     expect(calculatedRows(result)).toBe(29)
-  })
-})
-
-describe('itpCash', () => {
-  it('ИТП × нетто включённых строк до цента: 0,18 × 27 686,5 = 4 983,57', () => {
-    expect(itpCash('0,18', [{ netKg: '5889' }, { netKg: '21797.5' }, { netKg: '1000', excluded: true }])).toBe('4983.57')
-  })
-  it('без ИТП или без нетто — null', () => {
-    expect(itpCash('', [{ netKg: '10' }])).toBeNull()
-    expect(itpCash(undefined, [{ netKg: '10' }])).toBeNull()
-    expect(itpCash('0,18', [{ netKg: '' }])).toBeNull()
   })
 })

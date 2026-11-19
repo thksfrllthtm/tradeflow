@@ -17,13 +17,15 @@ type sirSettings struct {
 	weight   string
 	discount decimal.Decimal
 	country  string
-	// itp — режим «по ИТП»: ТС по инвойсу, а касса подбора цен = itpPerKg × нетто сметы (считает браузер);
-	// сервер только проверяет и сохраняет ИТП. itpPerKg nil — ИТП не указан.
+	// itp — режим «по ИТП»: стоимость каждой строки = itpPerKg × нетто в USD, дальше ТС как по инвойсу.
+	// itpPerKg nil — ИТП не указан: стоимости у строк нет, каждая просит ИТП.
 	itp      bool
 	itpPerKg *decimal.Decimal
+	// its — режим «по ИТС»: как ИТП, но значение своё у каждой строки (GoodsItemInput.ItsUsdPerKg).
+	its bool
 }
 
-// parseSIRSettings проверяет параметры СУР и ИТП; они сохраняются и в режиме «по инвойсу», чтобы
+// parseSIRSettings проверяет параметры СУР и ИТП; они сохраняются и в других режимах, чтобы
 // переключение режима не сбрасывало вес, снижение, страну и ИТП.
 func parseSIRSettings(input GoodsCalculationInput) (sirSettings, error) {
 	settings := sirSettings{weight: "net", country: riskindicators.NormalizeCountry(input.SirCountry)}
@@ -33,8 +35,10 @@ func parseSIRSettings(input GoodsCalculationInput) (sirSettings, error) {
 		settings.enabled = true
 	case "itp":
 		settings.itp = true
+	case "its":
+		settings.its = true
 	default:
-		return settings, &service.ValidationError{Field: "customsValueMode", Message: "Выберите, как считать таможенную стоимость: по инвойсу, по ИТП или по СУР"}
+		return settings, &service.ValidationError{Field: "customsValueMode", Message: "Выберите, как считать таможенную стоимость: по инвойсу, по ИТП, по ИТС или по СУР"}
 	}
 	if text := strings.TrimSpace(input.ItpUsdPerKg); text != "" {
 		value, err := service.ParseDecimal(text)
@@ -69,6 +73,9 @@ func (s sirSettings) mode() string {
 	}
 	if s.itp {
 		return "itp"
+	}
+	if s.its {
+		return "its"
 	}
 	return "invoice"
 }

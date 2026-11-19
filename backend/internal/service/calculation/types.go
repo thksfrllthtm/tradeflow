@@ -37,6 +37,11 @@ type CalculationItemInput struct {
 	GenericItems          bool           `json:"-"`
 	// SIR — смета в режиме «ТС по СУР»; nil — ТС по инвойсу. Задаёт только сервер.
 	SIR *SIRBasis `json:"-"`
+	// ItsUsdPerKg — ИТС строки в смете «по ИТС» (нормализованный), только для показа: расчёт идёт через Coefficient.
+	ItsUsdPerKg string `json:"itsUsdPerKg,omitempty"`
+	// ValueMissing — смета «по ИТП»/«по ИТС» без значения: стоимости у строки нет, вместо сообщения о цене
+	// строка выдаёт этот текст. Задаёт только сервер.
+	ValueMissing string `json:"-"`
 }
 
 // SIRBasis — условия расчёта ТС строки по стоимостному индикатору риска:

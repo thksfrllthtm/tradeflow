@@ -1,6 +1,7 @@
 import { KeyboardEvent, RefObject, useRef, useState } from 'react'
 import { GoodsCalculationResult, GoodsItemInput } from '@/shared/types/goods'
 import { priceDiffers } from '../../lib/priceChanges'
+import { PriceField } from '../../lib/resultPriceActions'
 import { displayNumber } from '../../lib/resultValues'
 
 type Options = {
@@ -9,22 +10,26 @@ type Options = {
   // Строки с ценой, оценённой ИИ: их цена не считается правкой.
   notes: Record<number, string>
   sirMode: boolean
+  // Что в поле: цена единицы или, в режиме «по ИТС», ИТС строки (USD за 1 кг; источник — строки сметы).
+  field: PriceField
   tableRef: RefObject<HTMLTableElement | null>
-  onPriceChange: (index: number, value: string) => void
-  onPriceBlur: (index: number, value: string) => void
+  onPriceChange: (index: number, value: string, field: PriceField) => void
+  onPriceBlur: (index: number, value: string, field: PriceField) => void
   // Фокус в поле цены выбирает строку и ячейку (номер ячейки в строке).
   onFocusCell: (index: number, cellIndex: number | null) => void
 }
 
 // Поле цены строки — одно и то же в таблице и в панели.
-export function usePriceInput({ result, items, notes, sirMode, tableRef, onPriceChange, onPriceBlur, onFocusCell }: Options) {
+export function usePriceInput({ result, items, notes, sirMode, field, tableRef, onPriceChange, onPriceBlur, onFocusCell }: Options) {
   // Цена, которую сейчас вводят: пока поле в фокусе, показываем ровно её (в том числе пустую),
   // иначе стёртое поле сразу заполнилось бы рассчитанной ценой. Пересчёт — при выходе из поля.
   const [draftPrices, setDraftPrices] = useState<Record<number, string>>({})
   // Цена до начала ввода (для Esc) и строка, выход из которой не должен пересчитывать.
   const editStartRef = useRef<{ index: number; value: string } | null>(null)
   const skipBlurRef = useRef<number | null>(null)
-  const priceOf = (index: number) => draftPrices[index] ?? (result.items[index]?.pricePerPair || result.items[index]?.pairPrice || items[index]?.pricePerPair || '')
+  const priceOf = (index: number) => draftPrices[index] ?? (field === 'itsUsdPerKg'
+    ? items[index]?.itsUsdPerKg || result.items[index]?.itsUsdPerKg || ''
+    : result.items[index]?.pricePerPair || result.items[index]?.pairPrice || items[index]?.pricePerPair || '')
 
   // Excel-привычка в таблице: Enter / ↓ — следующая цена, Shift+Enter / ↑ — предыдущая, Esc — вернуть цену.
   // В панели Enter применяет цену.
@@ -33,7 +38,7 @@ export function usePriceInput({ result, items, notes, sirMode, tableRef, onPrice
       const start = editStartRef.current
       if (start?.index === index && draftPrices[index] !== undefined) {
         event.preventDefault()
-        onPriceChange(index, start.value)
+        onPriceChange(index, start.value, field)
         setDraftPrices(({ [index]: _done, ...rest }) => rest)
         skipBlurRef.current = index
         event.currentTarget.blur()
@@ -57,7 +62,7 @@ export function usePriceInput({ result, items, notes, sirMode, tableRef, onPrice
     const item = result.items[index]
     const source = items[index]
     const price = priceOf(index)
-    const edited = !item.excluded && !notes[index] && priceDiffers(source?.sourcePricePerPair, price)
+    const edited = field === 'pricePerPair' && !item.excluded && !notes[index] && priceDiffers(source?.sourcePricePerPair, price)
     return <input
       className={[inTable ? 'rs-price' : 'rp-price', edited ? 'edited' : '', warn ? 'field-warn' : ''].filter(Boolean).join(' ')}
       inputMode="decimal"
@@ -71,14 +76,14 @@ export function usePriceInput({ result, items, notes, sirMode, tableRef, onPrice
         onFocusCell(index, event.currentTarget.closest('td')?.cellIndex ?? null)
       }}
       onClick={(event) => event.stopPropagation()}
-      onChange={(event) => { const value = event.target.value.replace(',', '.'); setDraftPrices((current) => ({ ...current, [index]: value })); onPriceChange(index, value) }}
+      onChange={(event) => { const value = event.target.value.replace(',', '.'); setDraftPrices((current) => ({ ...current, [index]: value })); onPriceChange(index, value, field) }}
       onBlur={() => {
         if (skipBlurRef.current === index) { skipBlurRef.current = null; return }
         const value = draftPrices[index]
         if (value === undefined) return
         setDraftPrices(({ [index]: _done, ...rest }) => rest)
         // Пустое поле — убрать цену: строка считается без неё (по ИТП или с пометкой «Укажите цену»).
-        onPriceBlur(index, value.trim())
+        onPriceBlur(index, value.trim(), field)
       }}
       onKeyDown={(event) => priceKeyDown(event, index, inTable)}
       aria-label={label}
