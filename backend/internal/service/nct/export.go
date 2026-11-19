@@ -87,6 +87,8 @@ func (s *Service) Export(ctx context.Context, batchID int64, format string) ([]b
 		headerRows = len(importHeader)
 	}
 	_ = book.SetCellStyle(sheet, "A1", lastCol+strconv.Itoa(len(rows)), text)
+	// Цифры хранятся текстом намеренно — без зелёных уголков Excel «число сохранено как текст».
+	_ = book.AddIgnoredErrors(sheet, "A1:"+lastCol+strconv.Itoa(len(rows)), excelize.IgnoredErrorsNumberStoredAsText)
 	_ = book.SetCellStyle(sheet, "A1", lastCol+strconv.Itoa(headerRows), bold)
 	_ = book.SetColWidth(sheet, "A", lastCol, 22)
 	_ = book.SetPanes(sheet, &excelize.Panes{Freeze: true, YSplit: headerRows, TopLeftCell: "A" + strconv.Itoa(headerRows+1), ActivePane: "bottomLeft"})

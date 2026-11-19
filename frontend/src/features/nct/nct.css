@@ -56,11 +56,13 @@
 .nct-search { flex: 0 1 300px; }
 .nct-tabs { flex-wrap: wrap; }
 
-/* Строки партии: панель инструментов, под ней таблица (BatchTable) или проверка ОКТРУ. Шапка партии высокая, поэтому
-   строки идут во всю длину и прокручивается страница (как на макетах), а не таблица внутри; вбок — только таблица. */
+/* Строки партии: панель инструментов, под ней таблица (BatchTable) или проверка ОКТРУ. Таблица — как в смете: занимает
+   остаток экрана и прокручивается сама, шапка закреплена; не ниже 360px — на низком экране прокрутится страница.
+   Проверка ОКТРУ (карточки групп) — во всю длину, прокручивается страница. */
 .nct-page > .nct-rows { display: flex; flex: none; flex-direction: column; gap: 12px; }
+.nct-page > .nct-rows:has(> .dir-table-wrap) { flex: 1 1 0; min-height: 360px; }
 .nct-toolbar { flex: none; flex-wrap: wrap; gap: 8px 12px; }
-.nct-rows > .dir-table-wrap { flex: none; overflow: auto hidden; }
+.nct-rows > .dir-table-wrap { flex: 1 1 auto; min-height: 0; }
 /* Справа от вкладок: поиск, «Колонки», «Скопировать NTIN». */
 .nct-tools { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .nct-tabs-note { color: var(--tf-muted); font-size: var(--fs-sm); }

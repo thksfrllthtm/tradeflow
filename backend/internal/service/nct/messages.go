@@ -48,6 +48,12 @@ var nctPhrases = []struct {
 	{regexp.MustCompile(`(?i)rejected: this product card already exists`), "заявка отклонена: такая карточка товара уже есть в НКТ"},
 	{regexp.MustCompile(`(?i)already exists`), "такая карточка или заявка уже есть в НКТ"},
 	{regexp.MustCompile(`(?i)is not in DUPLICATE_REVIEW`), "заявка уже не ждёт выбора похожих карточек — обновите страницу"},
+	// Ответы НКТ на повторную отправку (партия 357-78, 2026-11-18).
+	{regexp.MustCompile(`(?i)duplicate\.review\.required`), "заявка ждёт решения по похожим карточкам — продолжите с новой карточкой или выберите существующую"},
+	{regexp.MustCompile(`(?i)request\.on\.moderation`), "заявка уже на модерации — изменить её сейчас нельзя, дождитесь ответа НКТ"},
+	{regexp.MustCompile(`(?i)transition not allowed`), "в текущем статусе заявку нельзя отправить на модерацию — только новую, отозванную или возвращённую на доработку"},
+	{regexp.MustCompile(`(?i)cannot edit request in current status:? '?rejected`), "заявка отклонена — изменить её нельзя; если NTIN нет, нажмите «Создать заново»"},
+	{regexp.MustCompile(`(?i)cannot edit request`), "в текущем статусе заявку изменить нельзя — обновите страницу"},
 	{regexp.MustCompile(`(?i)not found`), "НКТ не нашёл заявку или карточку"},
 }
 
@@ -128,8 +134,9 @@ func friendlyMessage(status int, message string) string {
 }
 
 // legacyError — текст ошибки, сохранённый в строке партии до понятных сообщений: «НКТ (422): 'Country of origin' is
-// required», «НКТ ответил кодом 500», «НКТ не принял ключ API (401)».
-var legacyError = regexp.MustCompile(`^НКТ (?:\((\d{3})\): (.*)|ответил кодом (\d{3})|не принял ключ API \((\d{3})\))$`)
+// required», «НКТ ответил кодом 500», «НКТ не принял ключ API (401)», а также «НКТ не принял данные: <английский ответ,
+// перевода которого тогда не было> (код 422)».
+var legacyError = regexp.MustCompile(`^НКТ (?:\((\d{3})\): (.*)|ответил кодом (\d{3})|не принял ключ API \((\d{3})\)|не принял данные: ([^А-Яа-яЁё]*) \(код (\d{3})\))$`)
 
 // legacyMessage — сохранённая ошибка строки для показа: старый формат — понятным текстом, остальное — как есть.
 func legacyMessage(text string) string {
@@ -138,6 +145,6 @@ func legacyMessage(text string) string {
 		return text
 	}
 	status := 0
-	fmt.Sscan(m[1]+m[3]+m[4], &status)
-	return friendlyMessage(status, m[2])
+	fmt.Sscan(m[1]+m[3]+m[4]+m[6], &status)
+	return friendlyMessage(status, m[2]+m[5])
 }
