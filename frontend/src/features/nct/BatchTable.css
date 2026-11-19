@@ -58,4 +58,5 @@ table.bt-table tbody tr.bt-selected > td { background: var(--tf-chip); }
 table.bt-table tbody tr > td { transition: background var(--tf-transition); }
 table.bt-table tbody tr.bt-flash > td { background: var(--tf-green-soft); }
 
-.bt-foot { padding: 8px 4px 0; }
+/* Подпись прижата к таблице: 12px отступа блока строк минус 6. */
+.bt-foot { margin-top: -6px; padding: 0 4px; }
