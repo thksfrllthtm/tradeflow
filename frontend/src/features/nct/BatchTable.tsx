@@ -296,7 +296,7 @@ export function BatchTable(props: Props) {
         </tbody>
       </table>
     </div>
-    {rows.length > 0 && <p className="dir-foot bt-foot">Строки идут в порядке инвойса. Одинаковые товары собраны в группы, группа с ошибкой раскрыта сама.</p>}
+    {rows.length > 0 && <p className="dir-foot">Строки идут в порядке инвойса. Одинаковые товары собраны в группы, группа с ошибкой раскрыта сама.</p>}
   </>
 }
 

@@ -57,6 +57,3 @@ table.bt-table tbody tr.bt-error > td { background: color-mix(in srgb, var(--tf-
 table.bt-table tbody tr.bt-selected > td { background: var(--tf-chip); }
 table.bt-table tbody tr > td { transition: background var(--tf-transition); }
 table.bt-table tbody tr.bt-flash > td { background: var(--tf-green-soft); }
-
-/* Подпись прижата к таблице: 12px отступа блока строк минус 6. */
-.bt-foot { margin-top: -6px; padding: 0 4px; }
