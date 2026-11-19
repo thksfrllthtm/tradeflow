@@ -1,6 +1,6 @@
 import { MutableRefObject, useEffect, useRef } from 'react'
 import { GoodsCalculationResult, GoodsItemInput, GoodsParams } from '@/shared/types/goods'
-import { draftSnapshot, goodsPhotoStore, ITEMS_KEY, LOCAL_UPDATED_KEY, MAX_LOCAL_STORAGE_CHARS, PARAMS_KEY, RESULT_KEY, storageKey } from '../lib/draftStorage'
+import { draftSnapshot, goodsPhotoStore, ITEMS_KEY, LOCAL_UPDATED_KEY, MAX_LOCAL_STORAGE_CHARS, PARAMS_KEY, pruneDrafts, RESULT_KEY, setDraftItem, storageKey } from '../lib/draftStorage'
 
 // Сохранение черновика в браузер откладывается до паузы в вводе, чтобы не
 // сериализовать все строки и фотографии на каждое нажатие клавиши.
@@ -33,13 +33,17 @@ export function useDraftAutosave({ estimateId, params, items, result, photoStora
   const persistRef = useRef<(() => void) | null>(null)
   const savedPhotosRef = useRef(new Map<string, unknown>())
 
+  // При открытии сметы убираем копии других смет без несохранённых правок, чтобы хранилище не
+  // доходило до предела. Цена: другие сметы откроются пустыми, пока не ответит сервер.
+  useEffect(() => { pruneDrafts(estimateId) }, [estimateId])
+
   useEffect(() => {
     persistRef.current = () => {
       persistRef.current = null
       try {
-        localStorage.setItem(paramsStorageKey, JSON.stringify(params))
-        localStorage.setItem(itemsStorageKey, JSON.stringify(items.map((item) => ({ ...item, photoUrl: '', photoUrls: [] }))))
-        if (result) localStorage.setItem(resultStorageKey, JSON.stringify(result))
+        setDraftItem(paramsStorageKey, JSON.stringify(params), estimateId)
+        setDraftItem(itemsStorageKey, JSON.stringify(items.map((item) => ({ ...item, photoUrl: '', photoUrls: [] }))), estimateId)
+        if (result) setDraftItem(resultStorageKey, JSON.stringify(result), estimateId)
         else localStorage.removeItem(resultStorageKey)
         const saved = savedPhotosRef.current
         const photosChanged = saved.size !== items.length || items.some((item) => saved.get(item.id ?? '') !== (item.photoUrls ?? item.photoUrl))
@@ -48,7 +52,7 @@ export function useDraftAutosave({ estimateId, params, items, result, photoStora
           void goodsPhotoStore.save(estimateId, items).catch(() => {
             savedPhotosRef.current = new Map()
             const serialized = JSON.stringify(items)
-            if (serialized.length <= MAX_LOCAL_STORAGE_CHARS) localStorage.setItem(itemsStorageKey, serialized)
+            if (serialized.length <= MAX_LOCAL_STORAGE_CHARS) setDraftItem(itemsStorageKey, serialized, estimateId)
             else onNotice('Не удалось сохранить фотографии в браузере. Сохраните черновик на сервере.')
           })
         }
@@ -56,7 +60,7 @@ export function useDraftAutosave({ estimateId, params, items, result, photoStora
         // открытие сметы делало бы браузерную копию главной, и результат с сервера терялся.
         if (hydrationRef.current) {
           if (draftSnapshot(params, items, result) === savedSnapshotRef.current) localStorage.removeItem(localUpdatedStorageKey)
-          else localStorage.setItem(localUpdatedStorageKey, String(Date.now()))
+          else setDraftItem(localUpdatedStorageKey, String(Date.now()), estimateId)
         }
       } catch {
         onNotice('Не удалось сохранить черновик в браузере. Экспортируйте результат перед закрытием страницы.')

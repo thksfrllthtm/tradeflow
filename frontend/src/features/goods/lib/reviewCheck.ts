@@ -26,8 +26,8 @@ export function checkFromResult(estimateId: number, items: GoodsItemInput[], res
   return { estimateId, at: result.calculatedAt || result.updatedAt || new Date().toISOString(), rows }
 }
 
-const KEY = 'tradeflow.review-check'
-const keyFor = (estimateId: number) => `${KEY}.${estimateId}`
+export const REVIEW_CHECK_KEY = 'tradeflow.review-check'
+const keyFor = (estimateId: number) => `${REVIEW_CHECK_KEY}.${estimateId}`
 
 // Копия хранится в браузере по номеру сметы: после перезагрузки страницы ошибки остаются, другая
 // смета их не видит. Без доступа к хранилищу копия живёт до перезагрузки.

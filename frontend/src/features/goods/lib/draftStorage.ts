@@ -1,4 +1,5 @@
 import { createPhotoStore } from './photoStore'
+import { REVIEW_CHECK_KEY } from './reviewCheck'
 import { todayIso } from '@/shared/lib/dates'
 import { GoodsCalculationResult, GoodsItemInput, GoodsParams } from '@/shared/types/goods'
 
@@ -16,6 +17,41 @@ export const LOCAL_UPDATED_KEY = 'tradeflow.gloves-copy.localUpdatedAt'
 // Ключи localStorage черновика: у каждой сметы свой набор с суффиксом id.
 export function storageKey(base: string, estimateId: number) {
   return `${base}.${estimateId}`
+}
+
+// Копии смет в браузере, которые можно удалить: смета целиком лежит на сервере.
+const PRUNABLE_KEYS = [PARAMS_KEY, ITEMS_KEY, RESULT_KEY, FILE_KEY, REVIEW_CHECK_KEY]
+
+// Удаляет копии чужих смет (id ≠ keepEstimateId), иначе они копятся навсегда и localStorage
+// упирается в предел. Смету с отметкой LOCAL_UPDATED_KEY не трогаем: в браузере есть правки,
+// которых нет на сервере. Без отметки при открытии сметы всё равно берётся серверная версия.
+// Возвращает число удалённых ключей.
+export function pruneDrafts(keepEstimateId: number): number {
+  try {
+    const stale: string[] = []
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index) ?? ''
+      const match = /^(.+)\.(\d+)$/.exec(key)
+      if (!match || !PRUNABLE_KEYS.includes(match[1])) continue
+      const id = Number(match[2])
+      if (id !== keepEstimateId && localStorage.getItem(storageKey(LOCAL_UPDATED_KEY, id)) === null) stale.push(key)
+    }
+    stale.forEach((key) => localStorage.removeItem(key))
+    return stale.length
+  } catch {
+    return 0
+  }
+}
+
+// Запись черновика: при переполнении хранилища удаляем копии других смет и пробуем ещё раз.
+// Повторная ошибка уходит вызывающему — он сам сообщает, что сохранить не удалось.
+export function setDraftItem(key: string, value: string, keepEstimateId: number) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    pruneDrafts(keepEstimateId)
+    localStorage.setItem(key, value)
+  }
 }
 
 // Предел для запасного сохранения строк вместе с фото в localStorage.

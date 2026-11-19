@@ -3,7 +3,7 @@ import { GoodsCalculationResult, GoodsItemInput, GoodsParseRow, GoodsSourceSnaps
 import { goodsEstimatesApi } from '../goodsEstimatesApi'
 import { GoodsMapping } from '../types'
 import { columnMappingActions } from '../lib/columnMappingActions'
-import { FILE_KEY, storageKey } from '../lib/draftStorage'
+import { FILE_KEY, setDraftItem, storageKey } from '../lib/draftStorage'
 import { buildGloveItems, emptyMapping, matchImportedTnvedCodes } from '../lib/importMapping'
 import { requestErrorMessage } from '../lib/requestErrorMessage'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
@@ -58,7 +58,8 @@ export function useExcelImport({ estimateId, items, packageWeightKg, setItems, s
       setSourceSnapshot({ filename: file.name, signature, sheet: selectedSheet, headerRow, dataStartRow, headers: parsed.headers ?? [], rows: parsed.rows, mapping: nextMapping })
       setItems((current) => replaceExisting ? newItems : [...current, ...newItems])
       setFileSignature(signature)
-      localStorage.setItem(fileStorageKey, signature)
+      // Подпись нужна только для вопроса о повторной загрузке того же файла: без неё разбор не ломаем.
+      try { setDraftItem(fileStorageKey, signature, estimateId) } catch { /* не запомнится — не страшно */ }
       if (parsed.warnings?.length) setStorageNotice(parsed.warnings.join(' '))
       else setStorageNotice('Файл обработан. Проверьте исключённые строки и сопоставление колонок.')
       if (newItems.length === 0) setError('В выбранном диапазоне нет заполненных строк товаров')
