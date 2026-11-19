@@ -100,7 +100,7 @@
 .goods-page .rs-table .rs-head { display: inline-flex; align-items: center; max-width: 100%; vertical-align: middle; }
 .goods-page .rs-table .rs-head > span { min-width: 0; }
 /* «СУР −60%, USD/кг» со значком копирования в 112 px не влезает — переносится, а не обрезается. */
-.goods-page .rs-table-wrap:not(.wide) .rs-table th.rs-sir-col { white-space: normal; }
+.goods-page .rs-table-wrap:not(.wide) .rs-table th.rs-sir-col, .goods-page .rs-table th.rs-its-col { white-space: normal; }
 /* «Стоимость, USD» со значком копирования — без обрезки. */
 .goods-page .rs-table-wrap:not(.wide) .rs-table th.rs-usd { width: 148px; }
 .goods-page .rs-table-wrap:not(.wide) .rs-table th.rs-pay { width: 136px; }
