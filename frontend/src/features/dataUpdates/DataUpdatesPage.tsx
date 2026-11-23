@@ -246,14 +246,12 @@ function AgentModelsCard() {
         <input type="radio" name="agent-main-model" checked={roles?.swapped === option.swapped} disabled={busy}
           onChange={() => roles && void change(option.swapped, roles.shadowEnabled)} />
         {/* Старый сервер не присылает список моделей — только показываем. Список внутри <label> радио не переключает. */}
-        <span className="du-docsource-title">{option.models?.length
-          ? <>Основная:
-            <select aria-label="Основная модель" value={option.main} disabled={busy}
-              onChange={(event) => roles && void change(roles.swapped, roles.shadowEnabled, option.pick(event.target.value))}>
-              {(!option.main || option.models.includes(option.main) ? option.models : [option.main, ...option.models]).map((model) =>
-                <option key={model} value={model}>{priceAIModelTitles[model] ?? model}</option>)}
-            </select></>
-          : `Основная: ${option.main}`}{roles?.swapped === option.swapped && <i className="badge ok">Сейчас</i>}</span>
+        <span className="du-docsource-title">{option.models?.length ? 'Основная' : `Основная: ${option.main}`}{roles?.swapped === option.swapped && <i className="badge ok">Сейчас</i>}</span>
+        {option.models?.length ? <select aria-label="Основная модель" value={option.main} disabled={busy}
+          onChange={(event) => roles && void change(roles.swapped, roles.shadowEnabled, option.pick(event.target.value))}>
+          {(!option.main || option.models.includes(option.main) ? option.models : [option.main, ...option.models]).map((model) =>
+            <option key={model} value={model}>{priceAIModelTitles[model] ?? model}</option>)}
+        </select> : null}
         <span className="du-docsource-text">{option.shadow ? `Тень: ${option.shadow}` : 'Второй модели нет'}</span>
         <span className="du-docsource-staff">Сотрудник видит: ответ {option.main}</span>
       </label>)}
@@ -299,12 +297,10 @@ function PriceAICard() {
         {/* Старый сервер не присылает models — модель только показываем. Список внутри <label>: клик по нему
             радио не переключает (интерактивный потомок метки), провайдера делает текущим сам выбор модели. */}
         {option.models?.length
-          ? <span className="du-docsource-text">Модель
-            <select aria-label="Модель" value={option.model} disabled={busy || !option.available} onChange={(event) => void change(option.provider, event.target.value)}>
-              {(!option.model || option.models.includes(option.model) ? option.models : [option.model, ...option.models]).map((model) =>
-                <option key={model} value={model}>{priceAIModelTitles[model] ?? model}</option>)}
-            </select>
-          </span>
+          ? <select aria-label="Модель" value={option.model} disabled={busy || !option.available} onChange={(event) => void change(option.provider, event.target.value)}>
+            {(!option.model || option.models.includes(option.model) ? option.models : [option.model, ...option.models]).map((model) =>
+              <option key={model} value={model}>{priceAIModelTitles[model] ?? model}</option>)}
+          </select>
           : <span className="du-docsource-text">Модель: {option.model || '—'}</span>}
         <span className="du-docsource-staff">{option.available ? 'Настроен на сервере' : 'Не настроен на сервере: нет ключа API'}</span>
       </label>)}
