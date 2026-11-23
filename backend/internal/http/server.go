@@ -294,6 +294,7 @@ func (s *Server) Router() *gin.Engine {
 	decisions.POST("/:id/verify", s.requireAdmin, s.verifyCodeDecision)
 	decisions.POST("/:id/reject", s.requireAdmin, s.rejectCodeDecision)
 	decisions.DELETE("/:id", s.requireAdmin, s.deleteCodeDecision)
+	decisions.POST("/delete", s.requireAdmin, s.deleteCodeDecisions)
 
 	// ИИ-агент подбора кода ТН ВЭД для строки сметы. Переводчику и бухгалтеру — только справка с главной
 	// (вопрос, ответ, документы, наименование): подбор по сметам и запись в базу решений закрыты.

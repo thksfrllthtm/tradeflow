@@ -15,6 +15,7 @@ export function DecisionManual({ onClose, onAdded }: { onClose: () => void; onAd
   const [invoiceName, setInvoiceName] = useState('')
   const [finalName, setFinalName] = useState('')
   const [code, setCode] = useState('')
+  const [price, setPrice] = useState('')
   const [photos, setPhotos] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -43,11 +44,12 @@ export function DecisionManual({ onClose, onAdded }: { onClose: () => void; onAd
 
   const normalized = code.replace(/\D/g, '')
   const codeInvalid = code !== '' && normalized.length !== 10
+  const priceInvalid = !/^\s*(\d+([.,]\d+)?)?\s*$/.test(price)
   async function submit() {
     setBusy(true); setError('')
     try {
       const thumb = photos[0] ? await resizePhoto(photos[0], 160, 0.7) : ''
-      const result = await decisionsApi.importRows([{ invoiceName: invoiceName.trim(), finalName: finalName.trim(), code: normalized, photos, thumb, note: 'Добавлено вручную' }])
+      const result = await decisionsApi.importRows([{ invoiceName: invoiceName.trim(), finalName: finalName.trim(), code: normalized, unitPriceUsd: price.trim().replace(',', '.'), photos, thumb, note: 'Добавлено вручную' }])
       if (result.errors.length) setError(result.errors[0].message)
       else if (result.skipped) setError('Такой товар с этим кодом уже есть в базе')
       else { onAdded(); onClose() }
@@ -63,7 +65,7 @@ export function DecisionManual({ onClose, onAdded }: { onClose: () => void; onAd
   return <Drawer title="Добавить вручную" subtitle="Запись попадёт в базу сразу как «Проверено»." onClose={close} onSubmit={() => void submit()}
     footer={<>
       <button type="button" className="secondary" onClick={close} disabled={busy}>Отмена</button>
-      <Button type="submit" disabled={!invoiceName.trim() || normalized.length !== 10} loading={busy} loadingText="Сохраняем…">Добавить</Button>
+      <Button type="submit" disabled={!invoiceName.trim() || normalized.length !== 10 || priceInvalid} loading={busy} loadingText="Сохраняем…">Добавить</Button>
     </>}>
       <div className="drawer-fields" onPaste={paste}>
         <section className="drawer-section">
@@ -77,6 +79,8 @@ export function DecisionManual({ onClose, onAdded }: { onClose: () => void; onAd
           <label className="drawer-field"><span>Итоговое наименование для декларации («рус / кит»)</span><input value={finalName} onChange={(event) => setFinalName(event.target.value)} disabled={busy} /></label>
           <label className="drawer-field"><span>Код ТН ВЭД<span className="req">*</span></span><input value={code} onChange={(event) => setCode(event.target.value)} disabled={busy} required inputMode="numeric" placeholder="8201 10 000 0" aria-invalid={codeInvalid || undefined} /></label>
           {codeInvalid && <p className="field-error">Код — 10 цифр, сейчас {normalized.length}.</p>}
+          <label className="drawer-field"><span>Цена за 1 шт, USD</span><input value={price} onChange={(event) => setPrice(event.target.value)} disabled={busy} inputMode="decimal" placeholder="0,5" aria-invalid={priceInvalid || undefined} /></label>
+          {priceInvalid && <p className="field-error">Число, например 0,5</p>}
         </section>
         {error && <Alert>{error}</Alert>}
       </div>

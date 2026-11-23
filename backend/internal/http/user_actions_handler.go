@@ -54,6 +54,7 @@ var actionLabels = map[string]string{
 	"POST /api/code-decisions/:id/verify": "Подтверждение решения",
 	"POST /api/code-decisions/:id/reject": "Отклонение решения",
 	"DELETE /api/code-decisions/:id":      "Удаление решения",
+	"POST /api/code-decisions/delete":     "Удаление решений",
 
 	"POST /api/tnved-agent/sessions":                      "Подбор кода агентом",
 	"POST /api/tnved-agent/sessions/:id/begin":            "Запуск агента",

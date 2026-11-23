@@ -104,3 +104,7 @@ func (s *CodeDecisionService) edit(ctx context.Context, adminID, id int64, edit 
 func (s *CodeDecisionService) Delete(ctx context.Context, id int64) error {
 	return s.repository.DeleteCodeDecision(ctx, id)
 }
+
+func (s *CodeDecisionService) DeleteMany(ctx context.Context, ids []int64) (int64, error) {
+	return s.repository.DeleteCodeDecisions(ctx, ids)
+}

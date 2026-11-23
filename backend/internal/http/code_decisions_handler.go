@@ -194,6 +194,23 @@ func (s *Server) deleteCodeDecision(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// deleteCodeDecisions — удаление выбранных записей одним запросом.
+func (s *Server) deleteCodeDecisions(c *gin.Context) {
+	var input struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil || len(input.IDs) == 0 || len(input.IDs) > 1000 {
+		badRequest(c, "Выберите от 1 до 1000 записей", "ids")
+		return
+	}
+	deleted, err := s.decisions.DeleteMany(c.Request.Context(), input.IDs)
+	if err != nil {
+		decisionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": deleted})
+}
+
 // importCodeDecisions — часть строк старого инвойса (браузер шлёт частями по 50 с фото).
 func (s *Server) importCodeDecisions(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 60<<20)

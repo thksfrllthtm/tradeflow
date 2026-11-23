@@ -58,7 +58,7 @@ export function DecisionDrawer({ id, admin, onClose, onChanged }: Props) {
     let active = true
     decisionsApi.get(id).then((value) => {
       if (!active) return
-      setDecision(value); setCode(formatCode(value.code)); setFinalName(value.finalName); setInvoiceName(value.invoiceName); setPrice(value.unitPriceUsd); setReason(value.reason); setNote(value.note)
+      setDecision(value); setCode(formatCode(value.code)); setFinalName(value.finalName); setInvoiceName(value.invoiceName); setPrice(value.unitPriceUsd.replace('.', ',')); setReason(value.reason); setNote(value.note)
     }).catch((reason) => { if (active) setError(errorMessage(reason)) })
     return () => { active = false }
   }, [id])
@@ -74,7 +74,7 @@ export function DecisionDrawer({ id, admin, onClose, onChanged }: Props) {
     try {
       const result = await action()
       if (result) {
-        setDecision(result); setCode(formatCode(result.code)); setPrice(result.unitPriceUsd)
+        setDecision(result); setCode(formatCode(result.code)); setPrice(result.unitPriceUsd.replace('.', ','))
       }
       onChanged(result ?? null)
       if (closeAfter) onClose()
@@ -138,7 +138,7 @@ export function DecisionDrawer({ id, admin, onClose, onChanged }: Props) {
                     ? <input className="dc-inline-input dc-price-input" value={price} onChange={(event) => setPrice(event.target.value)} inputMode="decimal" placeholder="—" aria-label="Цена за 1 шт, USD" aria-invalid={!priceValid || undefined} />
                     : <span>{decision.unitPriceUsd.replace('.', ',') || '—'}</span>}
                   <span className="dc-unit">USD</span>
-                </dd>{!priceValid && <span className="field-error">Число, например 0.5</span>}</div>
+                </dd>{!priceValid && <span className="field-error">Число, например 0,5</span>}</div>
                 {decision.unitNetKg && <div><dt>Нетто 1 шт</dt><dd>{decision.unitNetKg}<span className="dc-unit">кг</span></dd></div>}
               </dl>
             </div>

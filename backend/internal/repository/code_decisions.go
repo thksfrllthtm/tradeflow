@@ -177,6 +177,12 @@ func (r *Repository) DeleteCodeDecision(ctx context.Context, id int64) error {
 	return nil
 }
 
+// DeleteCodeDecisions удаляет записи по списку id одним запросом. Возвращает число удалённых.
+func (r *Repository) DeleteCodeDecisions(ctx context.Context, ids []int64) (int64, error) {
+	result := r.db.WithContext(ctx).Where("id IN ?", ids).Delete(&CodeDecision{})
+	return result.RowsAffected, result.Error
+}
+
 // SearchCodeDecisions — примеры для агента: не отклонённые, где встречается хотя бы одно слово запроса
 // (по основе). Сверху — больше совпавших слов, среди равных — проверенные и свежие. Все слова сразу
 // не требуются: «отвертка крестовая» должна находить образец «Ручной инструмент: Отвертка».

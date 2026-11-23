@@ -15,11 +15,15 @@
 
 /* Фильтр статуса — Segmented (.dir-seg), счётчик рядом с названием. */
 .dc-tabs { flex-wrap: wrap; }
+.dc-filterbar .dc-remove-selected { margin-left: auto; }
 
 
 /* Таблица — список (.dir-table, строка 40px) в одну линию, длинное наименование — с многоточием (целиком — в подсказке). */
 .dc-table { min-width: 900px; font-size: var(--fs-md); }
 .dc-table td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Выбор строк (администратор) — первая колонка: слева 48px под номер строки (.sheet-rownum), затем чекбокс. */
+.dc-table .dc-check-col { width: 76px; padding-right: 12px; }
+.dc-table .dc-check-col input { display: block; margin: 0; }
 /* Миниатюра 28px: отступ 4px сверху и снизу, чтобы строка осталась 40px. */
 .dc-table .dc-photo-col { width: 44px; padding: 4px 6px; }
 .dc-table .dc-photo-col img, .dc-nophoto { display: block; width: 28px; height: 28px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); object-fit: cover; background: var(--tf-chip); }
@@ -76,9 +80,9 @@ p.dc-warn { margin: 0; font-size: var(--fs-xs); }
 .dc-stats { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 0; }
 .dc-stats > div { display: grid; align-content: start; gap: 4px; min-width: 0; }
 .dc-stats dt { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 500; }
-.dc-stats dd { display: flex; align-items: center; gap: 2px; min-height: 30px; margin: 0; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
+.dc-stats dd { display: flex; align-items: center; gap: 2px; min-height: 30px; margin: 0; color: var(--tf-text); font-size: var(--fs-lg); font-weight: 500; font-variant-numeric: tabular-nums; font-family: var(--tf-mono); }
 .dc-stats dd button.copy-code { margin-left: -4px; font-size: var(--fs-lg); font-weight: 500; }
-.dc-unit { margin-left: 4px; color: var(--tf-muted); font-weight: 400; }
+.dc-unit { margin-left: 4px; color: var(--tf-muted); font-family: var(--tf-font); font-size: var(--fs-base); font-weight: 400; }
 .dc-photos { display: flex; flex-wrap: wrap; gap: 8px; }
 .dc-photos button.dc-photo { display: block; width: 120px; height: 120px; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-chip); cursor: zoom-in; }
 
@@ -91,7 +95,6 @@ p.dc-warn { margin: 0; font-size: var(--fs-xs); }
 .dc-drawer .dc-inline-input:focus { border-color: var(--tf-green); background: var(--tf-card); }
 .dc-drawer .dc-inline-input[aria-invalid="true"] { border-color: var(--tf-error); }
 .dc-drawer input.dc-code-inline { font-family: var(--tf-mono); font-size: var(--fs-lg); font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: 0; }
-.dc-drawer input.dc-price-input { font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 @supports not (field-sizing: content) {
   .dc-drawer textarea.dc-inline-input { flex: 1; }
   .dc-drawer input.dc-code-inline { width: 15ch; }
