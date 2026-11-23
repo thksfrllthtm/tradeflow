@@ -163,7 +163,7 @@ export function ResultStep({
   const sirMode = sir.customsValueMode === 'sir'
   // По ИТС в колонке цены и в панели строки вместо цены — ИТС строки, USD за 1 кг.
   const itsMode = sir.customsValueMode === 'its'
-  // По СУР, по ИТП и по ИТС (стоимость строки = нетто × ИТП или ИТС строки, цена из файла не учитывается) цены инвойса на ТС не влияют:
+  // По СУР, по ИТП и по ИТС (стоимость строк подбирается по нетто под кассу Σ нетто × ИТП или = ИТС строки × нетто, цена из файла не учитывается) цены инвойса на ТС не влияют:
   // подбирать их под бюджет бессмысленно — ни кассы, ни подбора.
   const fixedValue = sirMode || sir.customsValueMode === 'itp' || itsMode
   const includedRows = result.items.filter((item) => !item.excluded)
@@ -383,7 +383,7 @@ export function ResultStep({
           </Button>
           <ResultMenu loading={loading} allColumns={allColumns} onCompare={() => setCompareOpen(true)} onAllColumns={onAllColumns} />
         </div>
-      </>} footer={<SirControls sir={sir} sirRows={sirRows} totalRows={includedRows.length} disabled={loading} onChange={onSirChange}>
+      </>} footer={<SirControls sir={sir} sirRows={sirRows} totalRows={includedRows.length} netKg={includedRows.reduce((sum, item) => sum + (Number(item.netKg) || 0), 0)} disabled={loading} onChange={onSirChange}>
         {/* Бюджет и подбор цен — в нижней строке справа; по ИТП и по СУР цены не подбираются. */}
         {!fixedValue && <>
           <BudgetMeter budget={budget} totalUsd={notCalculated ? null : customsPaymentsUsd(result)} />

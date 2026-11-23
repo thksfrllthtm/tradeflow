@@ -1,7 +1,16 @@
-import { ReactNode, useEffect, useState } from 'react'
-import { SirParams, SirWeight } from '@/shared/types/goods'
+import { KeyboardEvent, ReactNode, useEffect, useState } from 'react'
+import { ItpGapMode, SirParams, SirWeight } from '@/shared/types/goods'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
+import { NumberField } from '@/shared/components/NumberField/NumberField'
+import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
+import { decimalText } from '@/shared/lib/rounding'
+import { parseGap } from '../../hooks/useBudgetDistribution'
+import { BUDGET_MAX_GAP, BUDGET_MIN_GAP } from '../../lib/distributeBudget'
+import '../BudgetTool/BudgetTool.css'
 import './SirControls.css'
+
+const usd = (value: number) => formatRuNumber(decimalText(value, 2))
+const ITP_GAP_HINT = `на заданную разницу меньше или больше кассы (по умолчанию меньше на ${BUDGET_MIN_GAP}–${BUDGET_MAX_GAP} USD)`
 
 const QUICK_DISCOUNTS = ['0', '50', '60', '70']
 
@@ -48,17 +57,20 @@ type Props = {
   // Строки, посчитанные по СУР, и включённые строки сметы.
   sirRows: number
   totalRows: number
+  // Σ нетто включённых строк, кг — для примера кассы по ИТП.
+  netKg: number
   disabled: boolean
   onChange: (patch: SirParams) => void
   // Справа в той же строке (по инвойсу — бюджет и «Подобрать цены»).
   children?: ReactNode
 }
 
-// Полоса под итогом: «Таможенная стоимость [По инвойсу | По ИТП | По ИТС | По СУР]». По ИТП — справа ИТП, USD/кг: стоимость строки =
-// нетто × ИТП, цена из файла не учитывается; ТС считается от неё, доставка сверху. По ИТС — то же, но ИТС у каждой строки свой и вводится
+// Полоса под итогом: «Таможенная стоимость [По инвойсу | По ИТП | По ИТС | По СУР]». По ИТП — справа ИТП, USD/кг: касса = нетто × ИТП;
+// стоимость строк подбирается по весу нетто так, чтобы растаможка к оплате была меньше или больше кассы на заданную разницу (справа «Итог»,
+// как в подборе цен под кассу; по умолчанию меньше на 35–45 USD), цена из файла не учитывается; ТС считается от неё, доставка сверху. По ИТС — стоимость строки = ИТС строки × нетто, ИТС у каждой строки свой и вводится
 // в таблице вместо цены, справа полей нет. По СУР — справа вес, снижение, страна и сколько строк
 // по СУР: ТС = вес нетто или брутто × индикатор КГД × (1 − снижение %); строки без индикатора — по инвойсу.
-export function SirControls({ sir, sirRows, totalRows, disabled, onChange, children }: Props) {
+export function SirControls({ sir, sirRows, totalRows, netKg, disabled, onChange, children }: Props) {
   const mode = sir.customsValueMode === 'sir' || sir.customsValueMode === 'itp' || sir.customsValueMode === 'its' ? sir.customsValueMode : 'invoice'
   const country = sir.sirCountry || 'CN'
   const [countryText, setCountryText] = useState(country)
@@ -71,6 +83,20 @@ export function SirControls({ sir, sirRows, totalRows, disabled, onChange, child
   const itpValue = itpText.trim().replace(',', '.')
   const itpOk = itpValue === '' || (/^\d+(\.\d+)?$/.test(itpValue) && Number(itpValue) > 0)
 
+  // Разница с кассой по ИТП: не задана (и старый сервер) — меньше на 35–45. Неверный ввод помечается и в расчёт не уходит.
+  const gapOver = sir.itpGapMode === 'over'
+  const gapMin = sir.itpGapMin || String(BUDGET_MIN_GAP)
+  const gapMax = sir.itpGapMax || String(BUDGET_MAX_GAP)
+  const [gapMinText, setGapMinText] = useState(gapMin)
+  const [gapMaxText, setGapMaxText] = useState(gapMax)
+  useEffect(() => setGapMinText(gapMin), [gapMin])
+  useEffect(() => setGapMaxText(gapMax), [gapMax])
+  const gap = parseGap(gapMinText, gapMaxText)
+  // Пример: касса = Σ нетто × ИТП (или условная 11 000, пока ИТП не введён) → итог.
+  const itpCash = itpOk && itpValue !== '' ? netKg * Number(itpValue) : null
+  const example = itpCash ?? 11000
+  const range = gap ? (gapOver ? [example + gap.min, example + gap.max] : [example - gap.max, example - gap.min]) : null
+
   function applyCountry() {
     const value = countryText.trim().toUpperCase()
     if (!countryOk) { setCountryText(country); return }
@@ -82,25 +108,48 @@ export function SirControls({ sir, sirRows, totalRows, disabled, onChange, child
     if (Number(itpValue || 0) !== Number(itp || 0)) onChange({ itpUsdPerKg: itpValue })
   }
 
+  function applyGap() {
+    if (!gap) return
+    if (gap.min !== Number(gapMin) || gap.max !== Number(gapMax)) onChange({ itpGapMin: gapMinText.trim(), itpGapMax: gapMaxText.trim() })
+  }
+
+  const gapKeys = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') { event.preventDefault(); applyGap() } else if (event.key === 'Escape') { setGapMinText(gapMin); setGapMaxText(gapMax) }
+  }
+
   // Не по инвойсу — полоса своего цвета (ResultSummary.css): СУР зелёная, ИТП синяя, ИТС фиолетовая.
   return <div className={mode === 'invoice' ? 'sir-bar' : `sir-bar on ${mode}`} role="group" aria-label="Таможенная стоимость">
     {/* Всегда коротко «ТС»: подпись одной ширины во всех режимах — кнопки не сдвигаются. Полное название — в title и aria-label группы. */}
     <span className="sir-label" title="Таможенная стоимость" aria-hidden="true">ТС</span>
     <Segmented role="radiogroup" label="Как считать таможенную стоимость" value={mode} onChange={(value) => onChange({ customsValueMode: value })} options={[
       { value: 'invoice', label: 'По инвойсу', disabled, title: 'Таможенная стоимость = стоимость по инвойсу + доставка' },
-      { value: 'itp', label: 'По ИТП', disabled, title: 'Стоимость строки = нетто × ИТП (USD за 1 кг), цена из файла не учитывается. Таможенная стоимость = эта стоимость + доставка' },
+      { value: 'itp', label: 'По ИТП', disabled, title: `Касса = нетто × ИТП (USD за 1 кг); стоимость строк подбирается по весу нетто так, чтобы растаможка к оплате была ${ITP_GAP_HINT}, цена из файла не учитывается. Таможенная стоимость = эта стоимость + доставка` },
       { value: 'its', label: 'По ИТС', disabled, title: 'Стоимость строки = ИТС строки (USD за 1 кг) × нетто, ИТС вводится в таблице вместо цены; цена из файла не учитывается. Таможенная стоимость = эта стоимость + доставка' },
       { value: 'sir', label: 'По СУР', disabled, title: 'Таможенная стоимость = вес × стоимостной индикатор риска КГД (USD за 1 кг) × (1 − снижение) + доставка' },
     ]} />
     {mode === 'itp' && <>
       <span className="sir-sep" aria-hidden="true" />
-      <label className="sir-field" title="ИТП, USD за 1 кг нетто — один на всю смету: стоимость строки = нетто × ИТП. Enter — применить">
+      <label className="sir-field" title={`ИТП, USD за 1 кг нетто — один на всю смету: касса = нетто × ИТП; стоимость строк подбирается по весу нетто так, чтобы растаможка к оплате была ${ITP_GAP_HINT}. Enter — применить`}>
         ИТП
         <input className={itpOk ? 'sir-itp' : 'sir-itp invalid'} inputMode="decimal" value={itpText} placeholder="укажите" autoFocus={!itp} onChange={(event) => setItpText(event.target.value)} onBlur={applyItp}
           onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); applyItp() } else if (event.key === 'Escape') setItpText(itp.replace('.', ',')) }}
           disabled={disabled} aria-label="ИТП, USD за 1 кг нетто" aria-invalid={!itpOk} />
         USD/кг
       </label>
+      <span className="sir-sep" aria-hidden="true" />
+      <span className="sir-field">Итог</span>
+      <Segmented<ItpGapMode> role="radiogroup" label="Итог меньше или больше кассы" value={gapOver ? 'over' : 'under'} onChange={(value) => onChange({ itpGapMode: value })}
+        options={[{ value: 'under', label: 'Меньше кассы', disabled }, { value: 'over', label: 'Больше кассы', disabled }]} />
+      <span className="budget-gap-range">
+        <span>на</span>
+        <NumberField className={gap ? 'sir-itp' : 'sir-itp invalid'} value={gapMinText} onChange={setGapMinText} onBlur={applyGap} onKeyDown={gapKeys} disabled={disabled} aria-label="Разница с кассой от, USD" aria-invalid={!gap || undefined} />
+        <span>–</span>
+        <NumberField className={gap ? 'sir-itp' : 'sir-itp invalid'} value={gapMaxText} onChange={setGapMaxText} onBlur={applyGap} onKeyDown={gapKeys} disabled={disabled} aria-label="Разница с кассой до, USD" aria-invalid={!gap || undefined} />
+        <span>USD</span>
+      </span>
+      <span className={gap ? 'budget-gap-example' : 'budget-gap-example invalid'}>
+        {gap && range ? <>{itpCash !== null ? 'Касса' : 'Например, касса'} {usd(example)} → итог {usd(range[0])}–{usd(range[1])}</> : 'Числа не меньше нуля, «от» не больше «до»'}
+      </span>
     </>}
     {mode === 'sir' && <>
       <span className="sir-sep" aria-hidden="true" />

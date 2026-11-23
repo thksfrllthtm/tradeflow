@@ -151,6 +151,42 @@ func (s *GoodsService) Calculate(ctx context.Context, input GoodsCalculationInpu
 		}
 	}
 
+	prepared := preparedCalculation{
+		input: input, assessmentDate: assessmentDate, usd: usd, euro: euro, deliveryMode: deliveryMode, wagons: wagons,
+		deliveryTotalUSD: deliveryTotalUSD, tariff: tariff, pkg: pkg, fee: fee, cash: cash, sir: sir,
+		snapshots: snapshots, indicators: indicators, indicatorsLoaded: indicatorsLoaded,
+	}
+	if sir.itp && sir.itpPerKg != nil {
+		// По ИТП стоимость строк подбирается под кассу: расчёт в памяти повторяется, БД не читается.
+		return fitITP(func(perKg decimal.Decimal) GoodsCalculationResult {
+			return calculatePrepared(prepared, &perKg)
+		}, *sir.itpPerKg, usd, sir), nil
+	}
+	return calculatePrepared(prepared, sir.itpPerKg), nil
+}
+
+// preparedCalculation — данные сметы, прочитанные и проверенные Calculate (в том числе из БД);
+// calculatePrepared считает по ним в памяти.
+type preparedCalculation struct {
+	input                   GoodsCalculationInput
+	assessmentDate          time.Time
+	usd, tariff, pkg        decimal.Decimal
+	euro, wagons, fee, cash *decimal.Decimal
+	deliveryTotalUSD        *decimal.Decimal
+	deliveryMode            string
+	sir                     sirSettings
+	snapshots               []map[string]any
+	indicators              map[string]riskindicators.Indicator
+	indicatorsLoaded        bool
+}
+
+// calculatePrepared — расчёт строк и итогов. itpPerKg — стоимость за 1 кг нетто в режиме «по ИТП»
+// (nil — ИТП не указан); введённый ИТП в результате берётся из p.sir.
+func calculatePrepared(p preparedCalculation, itpPerKg *decimal.Decimal) GoodsCalculationResult {
+	input, assessmentDate, usd, euro, deliveryMode, wagons := p.input, p.assessmentDate, p.usd, p.euro, p.deliveryMode, p.wagons
+	deliveryTotalUSD, tariff, pkg, fee, cash, sir := p.deliveryTotalUSD, p.tariff, p.pkg, p.fee, p.cash, p.sir
+	snapshots, indicators, indicatorsLoaded := p.snapshots, p.indicators, p.indicatorsLoaded
+
 	items := make([]calculation.CalculationItem, 0, len(input.Items))
 	for index, inItem := range input.Items {
 		snapshot := snapshots[index]
@@ -204,8 +240,9 @@ func (s *GoodsService) Calculate(ctx context.Context, input GoodsCalculationInpu
 				}
 			}
 		}
-		// По ИТП значение одно на смету, по ИТС — своё у строки; ИТС карточки не подставляется.
-		perKg, missing := sir.itpPerKg, "Укажите ИТП, USD за 1 кг"
+		// По ИТП стоимость за кг одна на смету (подобрана под кассу, см. fitITP), по ИТС — своя у строки;
+		// ИТС карточки не подставляется.
+		perKg, missing := itpPerKg, "Укажите ИТП, USD за 1 кг"
 		if sir.its {
 			perKg, missing = nil, "Укажите ИТС, USD за 1 кг"
 			if text := strings.TrimSpace(inItem.ItsUsdPerKg); text != "" {
@@ -224,7 +261,7 @@ func (s *GoodsService) Calculate(ctx context.Context, input GoodsCalculationInpu
 			itemIn.ValueMissing = missing
 		}
 		if (sir.itp || sir.its) && perKg != nil {
-			// Стоимость строки = ИТП/ИТС × нетто в USD: цена и стоимость из файла не участвуют,
+			// Стоимость строки = (стоимость за кг по ИТП или ИТС) × нетто в USD: цена и стоимость из файла не участвуют,
 			// значение заменяет ИТС карточки, а доставка всегда идёт в ТС сверху. Прямая ТС в тенге
 			// по-прежнему важнее.
 			itemIn.PricePerPair, itemIn.CostInput, itemIn.CostCurrency = "", "", "USD"
@@ -426,6 +463,9 @@ func (s *GoodsService) Calculate(ctx context.Context, input GoodsCalculationInpu
 		CashUsd:            service.DecimalPtrString(cash),
 		CustomsValueMode:   sir.mode(),
 		ItpUsdPerKg:        service.DecimalPtrString(sir.itpPerKg),
+		ItpGapMode:         sir.itpGapMode(),
+		ItpGapMin:          sir.itpGapMin.String(),
+		ItpGapMax:          sir.itpGapMax.String(),
 		SirWeight:          sir.weight,
 		SirDiscountPercent: sir.discount.String(),
 		SirCountry:         sir.country,
@@ -455,5 +495,5 @@ func (s *GoodsService) Calculate(ctx context.Context, input GoodsCalculationInpu
 		BlockingErrors:        blockingErrors,
 	}
 
-	return result, nil
+	return result
 }

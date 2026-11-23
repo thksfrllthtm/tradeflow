@@ -18,12 +18,18 @@ type GoodsCalculationInput struct {
 	Mrp              string `json:"mrp"`
 	FeeMultiplier    string `json:"feeMultiplier"`
 	CashUsd          string `json:"cashUsd"`
-	// Таможенная стоимость: "" или "invoice" — по инвойсу, "itp" — по инвойсу, где стоимость каждой строки
-	// = ИТП × нетто (цена из файла не участвует), "its" — то же, но ИТС свой у каждой строки (ItsUsdPerKg),
-	// "sir" — по стоимостному индикатору риска.
+	// Таможенная стоимость: "" или "invoice" — по инвойсу, "itp" — по инвойсу, где касса = Σ нетто × ИТП,
+	// а стоимость строк = k × нетто с k, подобранным под кассу (цена из файла не участвует), "its" —
+	// стоимость строки = ИТС этой строки × нетто (ItsUsdPerKg), "sir" — по стоимостному индикатору риска.
 	CustomsValueMode string `json:"customsValueMode,omitempty"`
-	// ИТП, USD за 1 кг нетто — для режима «по ИТП»: стоимость строки = ИТП × нетто; один на всю смету.
+	// ИТП, USD за 1 кг нетто — индикатор таможенных платежей для режима «по ИТП», один на всю смету:
+	// касса = Σ нетто × ИТП; стоимость строк подбирается так, чтобы растаможка отличалась от кассы на заданную разницу.
 	ItpUsdPerKg string `json:"itpUsdPerKg,omitempty"`
+	// Разница растаможки с кассой по ИТП: "under" (меньше кассы, по умолчанию) или "over" (больше),
+	// на ItpGapMin–ItpGapMax USD (по умолчанию 35–45).
+	ItpGapMode string `json:"itpGapMode,omitempty"`
+	ItpGapMin  string `json:"itpGapMin,omitempty"`
+	ItpGapMax  string `json:"itpGapMax,omitempty"`
 	// Для режима «по СУР»: вес "net" или "gross", снижение индикатора в процентах и страна (по умолчанию CN).
 	SirWeight                string               `json:"sirWeight,omitempty"`
 	SirDiscountPercent       string               `json:"sirDiscountPercent,omitempty"`
@@ -161,6 +167,9 @@ type GoodsCalculationResult struct {
 	CashUsd            string                        `json:"cashUsd"`
 	CustomsValueMode   string                        `json:"customsValueMode"`
 	ItpUsdPerKg        string                        `json:"itpUsdPerKg,omitempty"`
+	ItpGapMode         string                        `json:"itpGapMode,omitempty"`
+	ItpGapMin          string                        `json:"itpGapMin,omitempty"`
+	ItpGapMax          string                        `json:"itpGapMax,omitempty"`
 	SirWeight          string                        `json:"sirWeight,omitempty"`
 	SirDiscountPercent string                        `json:"sirDiscountPercent,omitempty"`
 	SirCountry         string                        `json:"sirCountry,omitempty"`
