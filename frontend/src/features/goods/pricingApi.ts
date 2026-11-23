@@ -6,7 +6,7 @@ export type PriceGroupInput = { code: string; unit: string; products: PriceProdu
 export type SuggestedPrice = { id: string; code: string; unitPrice: number; reason: string }
 type UnitPrice = { code: string; unitPrice: number }
 export type PriceAIProvider = 'deepseek' | 'claude'
-export type PriceAISettings = { provider: PriceAIProvider; options: { provider: PriceAIProvider; model: string; available: boolean }[] }
+export type PriceAISettings = { provider: PriceAIProvider; options: { provider: PriceAIProvider; model: string; models?: string[]; available: boolean }[] }
 
 // Подсказки для распределения бюджета: цена каждого товара от ИИ (DeepSeek или Claude — выбирает
 // администратор в «Обновлении данных») и цены за единицу
@@ -17,5 +17,7 @@ export const pricingApi = {
   priceHistory: async (estimateId: number, codes: string[]) =>
     (await request<{ prices: UnitPrice[] }>('/api/estimates/price-history', { method: 'POST', body: JSON.stringify({ estimateId, codes }) })).prices,
   priceAI: () => request<PriceAISettings>('/api/pricing-ai'),
-  setPriceAI: (provider: PriceAIProvider) => request<PriceAISettings>('/api/pricing-ai', { method: 'PUT', body: JSON.stringify({ provider }) }),
+  // model — модель этого провайдера: сервер сохраняет её и делает провайдера текущим. Без model — только провайдер.
+  setPriceAI: (provider: PriceAIProvider, model?: string) =>
+    request<PriceAISettings>('/api/pricing-ai', { method: 'PUT', body: JSON.stringify(model ? { provider, model } : { provider }) }),
 }

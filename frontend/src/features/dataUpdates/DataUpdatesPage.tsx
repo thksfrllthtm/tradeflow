@@ -261,6 +261,10 @@ function AgentModelsCard() {
 }
 
 const priceAITitles: Record<PriceAIProvider, string> = { deepseek: 'DeepSeek', claude: 'Claude' }
+const priceAIModelTitles: Record<string, string> = {
+  'deepseek-flash': 'DeepSeek Flash', 'deepseek-v4-pro': 'DeepSeek Pro',
+  'claude-haiku-5-5': 'Claude Haiku 5.5', 'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-opus-5-5': 'Claude Opus 5.5',
+}
 
 // Какой ИИ даёт цены «По товарам» в подборе под кассу. Одна настройка на всех, действует со следующего подбора.
 function PriceAICard() {
@@ -268,10 +272,11 @@ function PriceAICard() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => { pricingApi.priceAI().then(setSettings).catch((reason) => setError(errorMessage(reason))) }, [])
-  async function change(provider: PriceAIProvider) {
-    if (provider === settings?.provider) return
+  // С model — сохранить модель провайдера и сделать его текущим.
+  async function change(provider: PriceAIProvider, model?: string) {
+    if (provider === settings?.provider && !model) return
     setBusy(true); setError('')
-    try { setSettings(await pricingApi.setPriceAI(provider)) } catch (reason) { setError(errorMessage(reason)) } finally { setBusy(false) }
+    try { setSettings(await pricingApi.setPriceAI(provider, model)) } catch (reason) { setError(errorMessage(reason)) } finally { setBusy(false) }
   }
   return <section className="card card-pad du-docsource" aria-labelledby="du-priceai-title">
     <div className="du-docsource-head">
@@ -282,7 +287,16 @@ function PriceAICard() {
       {settings?.options.map((option) => <label key={option.provider} className={settings.provider === option.provider ? 'du-docsource-option active' : 'du-docsource-option'}>
         <input type="radio" name="price-ai" value={option.provider} checked={settings.provider === option.provider} disabled={busy || !option.available} onChange={() => void change(option.provider)} />
         <span className="du-docsource-title">{priceAITitles[option.provider]}{settings.provider === option.provider && <i className="badge ok">Сейчас</i>}</span>
-        <span className="du-docsource-text">Модель: {option.model || '—'}</span>
+        {/* Старый сервер не присылает models — модель только показываем. Список внутри <label>: клик по нему
+            радио не переключает (интерактивный потомок метки), провайдера делает текущим сам выбор модели. */}
+        {option.models?.length
+          ? <span className="du-docsource-text">Модель
+            <select aria-label="Модель" value={option.model} disabled={busy || !option.available} onChange={(event) => void change(option.provider, event.target.value)}>
+              {(!option.model || option.models.includes(option.model) ? option.models : [option.model, ...option.models]).map((model) =>
+                <option key={model} value={model}>{priceAIModelTitles[model] ?? model}</option>)}
+            </select>
+          </span>
+          : <span className="du-docsource-text">Модель: {option.model || '—'}</span>}
         <span className="du-docsource-staff">{option.available ? 'Настроен на сервере' : 'Не настроен на сервере: нет ключа API'}</span>
       </label>)}
     </div>

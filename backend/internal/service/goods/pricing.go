@@ -6,6 +6,7 @@ package goods
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
@@ -28,12 +29,22 @@ const (
 	priceAISettingKey = "pricing_ai"
 	PriceAIDeepSeek   = "deepseek"
 	PriceAIClaude     = "claude"
+	// Модель своя у каждого провайдера: ключ priceAIModelSettingKey + провайдер.
+	priceAIModelSettingKey = "pricing_ai_model_"
 )
 
+// priceAIModels — модели, которые администратор может выбрать у провайдера.
+var priceAIModels = map[string][]string{
+	PriceAIDeepSeek: {"deepseek-flash", "deepseek-v4-pro"},
+	PriceAIClaude:   {"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"},
+}
+
 type PriceAIOption struct {
-	Provider  string `json:"provider"`
-	Model     string `json:"model"`
-	Available bool   `json:"available"`
+	Provider string `json:"provider"`
+	// Model — выбранная модель провайдера (не задана или вне списка — из переменных окружения).
+	Model     string   `json:"model"`
+	Models    []string `json:"models"`
+	Available bool     `json:"available"`
 }
 
 type PriceAISettings struct {
@@ -41,27 +52,54 @@ type PriceAISettings struct {
 	Options  []PriceAIOption `json:"options"`
 }
 
-// PriceAI — выбранный ИИ цен (по умолчанию DeepSeek) и какие доступны на сервере.
+func (s *PricingService) priceAIClient(provider string) *ai.DeepSeekClient {
+	if provider == PriceAIClaude {
+		return s.claude
+	}
+	return s.deepSeek
+}
+
+// PriceAI — выбранный ИИ цен (по умолчанию DeepSeek), модели провайдеров и какие доступны на сервере.
 func (s *PricingService) PriceAI(ctx context.Context) (PriceAISettings, error) {
-	provider := PriceAIDeepSeek
+	settings := PriceAISettings{Provider: PriceAIDeepSeek}
 	if s.repository != nil {
 		value, err := s.repository.Setting(ctx, priceAISettingKey)
 		if err != nil {
 			return PriceAISettings{}, err
 		}
 		if value == PriceAIClaude {
-			provider = value
+			settings.Provider = value
 		}
 	}
-	return PriceAISettings{Provider: provider, Options: []PriceAIOption{
-		{Provider: PriceAIDeepSeek, Model: s.deepSeek.Model(), Available: s.deepSeek.Configured()},
-		{Provider: PriceAIClaude, Model: s.claude.Model(), Available: s.claude.Configured()},
-	}}, nil
+	for _, provider := range []string{PriceAIDeepSeek, PriceAIClaude} {
+		client := s.priceAIClient(provider)
+		option := PriceAIOption{Provider: provider, Model: client.Model(), Models: priceAIModels[provider], Available: client.Configured()}
+		if s.repository != nil {
+			value, err := s.repository.Setting(ctx, priceAIModelSettingKey+provider)
+			if err != nil {
+				return PriceAISettings{}, err
+			}
+			if slices.Contains(option.Models, value) {
+				option.Model = value
+			}
+		}
+		settings.Options = append(settings.Options, option)
+	}
+	return settings, nil
 }
 
-func (s *PricingService) SetPriceAI(ctx context.Context, provider string, userID int64) (PriceAISettings, error) {
+// SetPriceAI делает провайдера текущим; model не пустая — ещё и модель этого провайдера.
+func (s *PricingService) SetPriceAI(ctx context.Context, provider, model string, userID int64) (PriceAISettings, error) {
 	if provider != PriceAIDeepSeek && provider != PriceAIClaude {
 		return PriceAISettings{}, &service.ValidationError{Field: "provider", Message: "Неизвестный ИИ: deepseek или claude"}
+	}
+	if model != "" {
+		if !slices.Contains(priceAIModels[provider], model) {
+			return PriceAISettings{}, &service.ValidationError{Field: "model", Message: "Неизвестная модель: " + strings.Join(priceAIModels[provider], ", ")}
+		}
+		if err := s.repository.SaveSetting(ctx, priceAIModelSettingKey+provider, model, userID); err != nil {
+			return PriceAISettings{}, err
+		}
 	}
 	if err := s.repository.SaveSetting(ctx, priceAISettingKey, provider, userID); err != nil {
 		return PriceAISettings{}, err
@@ -74,10 +112,13 @@ func (s *PricingService) SuggestPrices(ctx context.Context, userID int64, reques
 	if err != nil {
 		return nil, err
 	}
-	if settings.Provider == PriceAIClaude {
-		return s.claude.SuggestUnitPrices(ctx, userID, request)
+	model := ""
+	for _, option := range settings.Options {
+		if option.Provider == settings.Provider {
+			model = option.Model
+		}
 	}
-	return s.deepSeek.SuggestUnitPrices(ctx, userID, request)
+	return s.priceAIClient(settings.Provider).SuggestUnitPricesModel(ctx, userID, model, request)
 }
 
 type UnitPrice struct {

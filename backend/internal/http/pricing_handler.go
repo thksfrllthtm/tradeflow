@@ -39,12 +39,13 @@ func (s *Server) priceAI(c *gin.Context) {
 func (s *Server) changePriceAI(c *gin.Context) {
 	var input struct {
 		Provider string `json:"provider"`
+		Model    string `json:"model"` // необязательно: пустая — меняется только провайдер
 	}
 	if c.ShouldBindJSON(&input) != nil {
 		badRequest(c, "Не удалось прочитать выбор ИИ", "provider")
 		return
 	}
-	settings, err := s.pricing.SetPriceAI(c.Request.Context(), input.Provider, currentUser(c).ID)
+	settings, err := s.pricing.SetPriceAI(c.Request.Context(), input.Provider, input.Model, currentUser(c).ID)
 	if err != nil {
 		if validation, ok := err.(*service.ValidationError); ok {
 			badRequest(c, validation.Message, validation.Field)

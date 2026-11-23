@@ -143,3 +143,17 @@ func TestDeepSeekValidatesRequestBeforeCalling(t *testing.T) {
 		t.Fatalf("missing key must report not configured, got %v", err)
 	}
 }
+
+func TestDeepSeekSuggestUnitPricesModelSendsChosenModel(t *testing.T) {
+	answer := `{"prices":[{"id":"p1","unitPrice":2}]}`
+	for model, want := range map[string]string{"deepseek-v4-pro": "deepseek-v4-pro", "": "deepseek-flash"} {
+		var sent any
+		client := deepSeekServer(t, http.StatusOK, answer, func(body map[string]any, _ *http.Request) { sent = body["model"] })
+		if _, err := client.SuggestUnitPricesModel(context.Background(), 1, model, testPriceRequest); err != nil {
+			t.Fatal(err)
+		}
+		if sent != want {
+			t.Fatalf("model %q: expected %q in the request, got %v", model, want, sent)
+		}
+	}
+}

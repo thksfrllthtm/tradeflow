@@ -246,6 +246,14 @@ func promptCodes(groups []PriceGroup) []promptCode {
 // Products the model invented, non-positive or non-numeric prices are dropped;
 // if no valid price remains the whole answer counts as invalid.
 func (c *DeepSeekClient) SuggestUnitPrices(ctx context.Context, userID int64, request PriceWeightsRequest) ([]SuggestedPrice, error) {
+	return c.SuggestUnitPricesModel(ctx, userID, "", request)
+}
+
+// SuggestUnitPricesModel — SuggestUnitPrices моделью model ("" — модель клиента из переменных окружения).
+func (c *DeepSeekClient) SuggestUnitPricesModel(ctx context.Context, userID int64, model string, request PriceWeightsRequest) ([]SuggestedPrice, error) {
+	if model == "" {
+		model = c.model
+	}
 	if !c.Configured() {
 		return nil, ErrAINotConfigured
 	}
@@ -266,9 +274,9 @@ func (c *DeepSeekClient) SuggestUnitPrices(ctx context.Context, userID int64, re
 		"\n\nПример ответа в формате json: {\"prices\":[{\"id\":\"p1\",\"unitPrice\":7.5,\"reason\":\"стальная бочка 200 л около 11 кг, типичная оптовая цена\"}]}"
 	var content string
 	if c.claude {
-		content, err = c.claudeContent(ctx, prompt)
+		content, err = c.claudeContent(ctx, model, prompt)
 	} else {
-		content, err = c.deepSeekContent(ctx, prompt)
+		content, err = c.deepSeekContent(ctx, model, prompt)
 	}
 	if err != nil {
 		return nil, err
@@ -277,9 +285,9 @@ func (c *DeepSeekClient) SuggestUnitPrices(ctx context.Context, userID int64, re
 }
 
 // deepSeekContent — текст ответа DeepSeek (OpenAI-совместимый Chat Completions) на подсказку цен.
-func (c *DeepSeekClient) deepSeekContent(ctx context.Context, prompt string) (string, error) {
+func (c *DeepSeekClient) deepSeekContent(ctx context.Context, model, prompt string) (string, error) {
 	body, err := json.Marshal(deepSeekRequest{
-		Model:          c.model,
+		Model:          model,
 		Messages:       []deepSeekMessage{{Role: "system", Content: priceWeightsSystemPrompt}, {Role: "user", Content: prompt}},
 		ResponseFormat: map[string]string{"type": "json_object"},
 		MaxTokens:      aiMaxTokens,
