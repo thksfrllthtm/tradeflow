@@ -227,13 +227,14 @@ function AgentModelsCard() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => { agentLogApi.models().then(setRoles).catch((reason) => setError(errorMessage(reason))) }, [])
-  async function change(swapped: boolean, shadowEnabled: boolean) {
+  // models — выбор модели слота; роли (swapped, shadowEnabled) при этом передаём текущие.
+  async function change(swapped: boolean, shadowEnabled: boolean, models?: { firstModel?: string; secondModel?: string }) {
     setBusy(true); setError('')
-    try { setRoles(await agentLogApi.setModels(swapped, shadowEnabled)) } catch (reason) { setError(errorMessage(reason)) } finally { setBusy(false) }
+    try { setRoles(await agentLogApi.setModels(swapped, shadowEnabled, models)) } catch (reason) { setError(errorMessage(reason)) } finally { setBusy(false) }
   }
   const options = roles ? [
-    { swapped: false, main: roles.first, shadow: roles.second },
-    ...(roles.second ? [{ swapped: true, main: roles.second, shadow: roles.first }] : []),
+    { swapped: false, main: roles.first, shadow: roles.second, models: roles.firstModels, pick: (model: string) => ({ firstModel: model }) },
+    ...(roles.second ? [{ swapped: true, main: roles.second, shadow: roles.first, models: roles.secondModels, pick: (model: string) => ({ secondModel: model }) }] : []),
   ] : []
   return <section className="card card-pad du-docsource" aria-labelledby="du-models-title">
     <div className="du-docsource-head">
@@ -244,7 +245,15 @@ function AgentModelsCard() {
       {options.map((option) => <label key={String(option.swapped)} className={roles?.swapped === option.swapped ? 'du-docsource-option active' : 'du-docsource-option'}>
         <input type="radio" name="agent-main-model" checked={roles?.swapped === option.swapped} disabled={busy}
           onChange={() => roles && void change(option.swapped, roles.shadowEnabled)} />
-        <span className="du-docsource-title">Основная: {option.main}{roles?.swapped === option.swapped && <i className="badge ok">Сейчас</i>}</span>
+        {/* Старый сервер не присылает список моделей — только показываем. Список внутри <label> радио не переключает. */}
+        <span className="du-docsource-title">{option.models?.length
+          ? <>Основная:
+            <select aria-label="Основная модель" value={option.main} disabled={busy}
+              onChange={(event) => roles && void change(roles.swapped, roles.shadowEnabled, option.pick(event.target.value))}>
+              {(!option.main || option.models.includes(option.main) ? option.models : [option.main, ...option.models]).map((model) =>
+                <option key={model} value={model}>{priceAIModelTitles[model] ?? model}</option>)}
+            </select></>
+          : `Основная: ${option.main}`}{roles?.swapped === option.swapped && <i className="badge ok">Сейчас</i>}</span>
         <span className="du-docsource-text">{option.shadow ? `Тень: ${option.shadow}` : 'Второй модели нет'}</span>
         <span className="du-docsource-staff">Сотрудник видит: ответ {option.main}</span>
       </label>)}

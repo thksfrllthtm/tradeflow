@@ -164,10 +164,11 @@ type TNVEDAgentService struct {
 	// shadowLast — конец последнего хода тени по сессиям: следующий ход той же сессии ждёт его (shadowOrder).
 	shadowLast map[int64]chan struct{}
 	// pair — модели из переменных окружения; rolesMu охраняет роли (model, documentsModel, shadow, swapped),
-	// которые администратор меняет на ходу (models.go).
-	pair    ModelPair
-	swapped bool
-	rolesMu sync.RWMutex
+	// которые администратор меняет на ходу (models.go); firstModel, secondModel — выбранные модели слотов ("" — из окружения).
+	pair                    ModelPair
+	swapped                 bool
+	firstModel, secondModel string
+	rolesMu                 sync.RWMutex
 }
 
 // SetTrademarks подключает реестр ТРОИС: инструмент check_trademarks, проверку итога и чтение логотипов.

@@ -53,7 +53,8 @@ export type ShadowRun = {
 export type LogEntry = { row: LogRow; session: AgentSession; transcript: TranscriptMessage[]; shadow: ShadowRun | null }
 
 // Роли моделей: first — основная из настроек сервера, second — теневая; swapped — поменяны местами.
-export type ModelRoles = { first: string; second: string; swapped: boolean; shadowEnabled: boolean; shadowAvailable: boolean }
+// firstModels/secondModels — из чего выбрать модель слота (старый сервер не присылает).
+export type ModelRoles = { first: string; second: string; swapped: boolean; shadowEnabled: boolean; shadowAvailable: boolean; firstModels?: string[]; secondModels?: string[] }
 
 export type LogFilter = { from: string; to: string; userId: string; mode: string; only: '' | 'disagree' | 'verified' | 'wrong' | 'shadow' | 'documents' }
 
@@ -65,6 +66,6 @@ export const agentLogApi = {
   },
   entry: (id: number) => request<LogEntry>(`/api/tnved-agent/log/${id}`),
   models: () => request<ModelRoles>('/api/tnved-agent/models'),
-  setModels: (swapped: boolean, shadowEnabled: boolean) =>
-    request<ModelRoles>('/api/tnved-agent/models', { method: 'PUT', body: JSON.stringify({ swapped, shadowEnabled }) }),
+  setModels: (swapped: boolean, shadowEnabled: boolean, models?: { firstModel?: string; secondModel?: string }) =>
+    request<ModelRoles>('/api/tnved-agent/models', { method: 'PUT', body: JSON.stringify({ swapped, shadowEnabled, ...models }) }),
 }

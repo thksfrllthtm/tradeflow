@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 	"github.com/shopspring/decimal"
 )
 
@@ -62,7 +63,7 @@ func TestModelRolesWithoutShadowBudget(t *testing.T) {
 	if agent.mainModel().Name() != "deepseek" || agent.currentShadow() != nil {
 		t.Fatalf("основная %s, тень %v", agent.mainModel().Name(), agent.currentShadow())
 	}
-	if err := agent.ChangeModelRoles(context.Background(), false, true, 1); err == nil {
+	if err := agent.ChangeModelRoles(context.Background(), false, true, "", "", 1); err == nil {
 		t.Fatal("включить тень без бюджета нельзя")
 	}
 }
@@ -76,7 +77,7 @@ func TestModelRolesWithoutSecondModel(t *testing.T) {
 	if agent.mainModel().Name() != "claude" || agent.currentShadow() != nil || agent.ModelRoles().Swapped {
 		t.Fatalf("без второй модели: основная %s, тень %v", agent.mainModel().Name(), agent.currentShadow())
 	}
-	if err := agent.ChangeModelRoles(context.Background(), true, false, 1); err == nil {
+	if err := agent.ChangeModelRoles(context.Background(), true, false, "", "", 1); err == nil {
 		t.Fatal("поменять местами без второй модели нельзя")
 	}
 }
@@ -125,5 +126,86 @@ func TestWorkSeconds(t *testing.T) {
 		if got == nil || *got != c.want || isWhole != c.whole {
 			t.Fatalf("%s: %v %v", c.name, got, isWhole)
 		}
+	}
+}
+
+// Haiku: ввод больше 100 000 токенов — все цены ×5.
+func TestHaikuLongPromptCost(t *testing.T) {
+	slot := NewAgentModelClient(AgentModelConfig{Provider: providerAnthropic, APIKey: "a", Model: "claude-sonnet-5-5", Vision: true})
+	haiku := slot.WithModel("claude-haiku-5-5")
+	// 100 000 ввода (из них 20 000 из кэша) и 10 000 вывода: 80 000×0.10 + 20 000×0.01 + 10 000×0.50 = 13 200 / 1M.
+	if got := haiku.Cost(agentUsage{PromptTokens: 100_000, CachedTokens: 20_000, CompletionTokens: 10_000}); !got.Equal(decimal.RequireFromString("0.0132")) {
+		t.Fatalf("100 000 токенов: %s, нужно 0.0132", got)
+	}
+	// 100 001 ввода: 80 001×0.50 + 20 000×0.05 + 10 000×2.50 = 66 000.5 / 1M.
+	if got := haiku.Cost(agentUsage{PromptTokens: 100_001, CachedTokens: 20_000, CompletionTokens: 10_000}); !got.Equal(decimal.RequireFromString("0.0660005")) {
+		t.Fatalf("100 001 токен: %s, нужно 0.0660005", got)
+	}
+}
+
+func modelSlotsForTest() ModelPair {
+	return ModelPair{
+		First: NewAgentModelClient(AgentModelConfig{APIKey: "d", Model: "deepseek-v4-pro", Vision: false,
+			PriceInput: decimal.RequireFromString("9"), PriceCached: decimal.RequireFromString("9"), PriceOutput: decimal.RequireFromString("9")}),
+		Second: NewAgentModelClient(AgentModelConfig{Provider: providerAnthropic, APIKey: "a", Model: "claude-sonnet-5-5", Vision: true,
+			PriceInput: decimal.RequireFromString("2"), PriceCached: decimal.RequireFromString("0.10"), PriceOutput: decimal.RequireFromString("10")}),
+		MainEffort: "high", ShadowEffort: "low",
+		Shadow: ShadowSettings{BudgetUSD: decimal.RequireFromString("80")},
+	}
+}
+
+func TestChangeSlotModelOutsideList(t *testing.T) {
+	agent := &TNVEDAgentService{}
+	agent.SetModels(modelSlotsForTest())
+	err := agent.ChangeModelRoles(context.Background(), false, true, "claude-opus-5-5", "", 1)
+	if validation, ok := err.(*service.ValidationError); !ok || validation.Field != "firstModel" {
+		t.Fatalf("opus в слоте DeepSeek: %v", err)
+	}
+	err = agent.ChangeModelRoles(context.Background(), false, true, "", "deepseek-flash", 1)
+	if validation, ok := err.(*service.ValidationError); !ok || validation.Field != "secondModel" {
+		t.Fatalf("flash в слоте Claude: %v", err)
+	}
+}
+
+func TestSlotModels(t *testing.T) {
+	agent := &TNVEDAgentService{}
+	agent.SetModels(modelSlotsForTest())
+	usage := agentUsage{PromptTokens: 100_000}
+	if roles := agent.ModelRoles(); roles.First != "deepseek-v4-pro" || roles.Second != "claude-sonnet-5-5" ||
+		len(roles.FirstModels) != 2 || len(roles.SecondModels) != 3 {
+		t.Fatalf("из окружения: %+v", roles)
+	}
+	// Модель из окружения — цены из окружения.
+	if got := agent.mainModel().Cost(usage); !got.Equal(decimal.RequireFromString("0.9")) {
+		t.Fatalf("цена модели из окружения: %s", got)
+	}
+
+	agent.setSlotModels("deepseek-flash", "claude-haiku-5-5")
+	agent.applyRoles(false, true)
+	main, shadow := agent.mainModel(), agent.currentShadow()
+	if main.Name() != "deepseek-flash" || !main.Cost(usage).Equal(decimal.RequireFromString("0.03")) || main.Vision() || main.config.Effort != "high" {
+		t.Fatalf("основная: %s %s vision=%v effort=%s", main.Name(), main.Cost(usage), main.Vision(), main.config.Effort)
+	}
+	if shadow.Name() != "claude-haiku-5-5" || !shadow.Cost(usage).Equal(decimal.RequireFromString("0.01")) || !shadow.Vision() {
+		t.Fatalf("тень: %s %s vision=%v", shadow.Name(), shadow.Cost(usage), shadow.Vision())
+	}
+	if roles := agent.ModelRoles(); roles.First != "deepseek-flash" || roles.Second != "claude-haiku-5-5" {
+		t.Fatalf("роли: %+v", roles)
+	}
+
+	// Поменяли местами: основная — выбранная модель второго слота с уровнем основной роли.
+	agent.applyRoles(true, true)
+	if main := agent.mainModel(); main.Name() != "claude-haiku-5-5" || main.config.Effort != "high" {
+		t.Fatalf("после смены основная: %s %s", main.Name(), main.config.Effort)
+	}
+	if shadow := agent.currentShadow(); shadow.Name() != "deepseek-flash" || !shadow.Cost(usage).Equal(decimal.RequireFromString("0.03")) {
+		t.Fatalf("после смены тень: %s %s", shadow.Name(), shadow.Cost(usage))
+	}
+
+	// Сохранённая модель не из списка слота (окружение поменяли) — модель из окружения.
+	agent.firstModel = "claude-opus-5-5"
+	agent.applyRoles(false, true)
+	if main := agent.mainModel(); main.Name() != "deepseek-v4-pro" || !main.Cost(usage).Equal(decimal.RequireFromString("0.9")) {
+		t.Fatalf("не из списка: %s %s", main.Name(), main.Cost(usage))
 	}
 }

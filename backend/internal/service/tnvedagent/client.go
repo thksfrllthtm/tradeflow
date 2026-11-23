@@ -38,6 +38,10 @@ type AgentModelConfig struct {
 	PriceInput  decimal.Decimal
 	PriceCached decimal.Decimal
 	PriceOutput decimal.Decimal
+	// LongPromptTokens, LongPriceFactor — длинный запрос дороже: ввод ответа больше LongPromptTokens — все цены
+	// ×LongPriceFactor (Claude Haiku: больше 100 000 — ×5). 0 — цена одна.
+	LongPromptTokens int64
+	LongPriceFactor  decimal.Decimal
 }
 
 // agentToolCall — вызов инструмента в ответе модели.
@@ -149,14 +153,18 @@ var (
 	cacheWriteExtra = decimal.RequireFromString("0.25")
 )
 
-// Cost — стоимость ответа в USD по ценам из настроек; запись в кэш — +25% к цене ввода (Claude).
+// Cost — стоимость ответа в USD по ценам из настроек; запись в кэш — +25% к цене ввода (Claude);
+// длинный запрос — все цены ×LongPriceFactor.
 func (c *AgentModelClient) Cost(usage agentUsage) decimal.Decimal {
 	fresh := max(usage.PromptTokens-usage.CachedTokens, 0)
-	return decimal.NewFromInt(fresh).Mul(c.config.PriceInput).
+	cost := decimal.NewFromInt(fresh).Mul(c.config.PriceInput).
 		Add(decimal.NewFromInt(usage.CacheWriteTokens).Mul(c.config.PriceInput).Mul(cacheWriteExtra)).
 		Add(decimal.NewFromInt(usage.CachedTokens).Mul(c.config.PriceCached)).
-		Add(decimal.NewFromInt(usage.CompletionTokens).Mul(c.config.PriceOutput)).
-		Div(million)
+		Add(decimal.NewFromInt(usage.CompletionTokens).Mul(c.config.PriceOutput))
+	if c.config.LongPromptTokens > 0 && usage.PromptTokens > c.config.LongPromptTokens {
+		cost = cost.Mul(c.config.LongPriceFactor)
+	}
+	return cost.Div(million)
 }
 
 func (c *AgentModelClient) Complete(ctx context.Context, messages []agentMessage, tools []agentTool, forceTool string) (agentReply, error) {
