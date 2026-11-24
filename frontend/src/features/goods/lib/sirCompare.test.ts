@@ -35,6 +35,16 @@ describe('сравнение по инвойсу и по СУР', () => {
     expect(compareCounts(rows)).toEqual({ sir: 1, below: 1, total: 3 })
   })
 
+  it('индикатор без веса: цены из sirIndicator, но строка не «по СУР»', () => {
+    const noWeight = result([item({ costUsd: '500.00', customsValueKzt: '250000.00' })], {})
+    const withIndicator = result([
+      item({ customsValueKzt: '250000.00', sirIndicator: { profile: '26', country: 'CN', priceUsd: '4', pricePerKgUsd: '1.6' } }),
+    ], {})
+    const rows = compareRows(noWeight, withIndicator, 'net')
+    expect(rows[0]).toMatchObject({ bySir: false, sirPerKg: 4, sirDiscountedPerKg: 1.6, profile: '26', weightKg: null, belowSir: false })
+    expect(compareCounts(rows)).toEqual({ sir: 0, below: 0, total: 1 })
+  })
+
   it('итоги: разница по каждой строке, антидемпинг только если он есть, растаможка в USD', () => {
     const lines = compareTotals(invoice, byIndicator)
     expect(lines.map((line) => line.label)).toEqual(['Таможенная стоимость', 'Пошлина', 'НДС', 'Сбор', 'Растаможка к оплате', 'Растаможка к оплате, USD'])

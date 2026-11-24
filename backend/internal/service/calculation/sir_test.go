@@ -85,3 +85,35 @@ func TestSIRRequiresWeight(t *testing.T) {
 		t.Fatalf("ТС %s, ошибки %v", out.CustomsValueKZT, out.Errors)
 	}
 }
+
+// Индикатор есть, веса нет: ТС по СУР не посчитана (sir и основы нет), но индикатор строки отдаётся.
+func TestSIRIndicatorWithoutWeight(t *testing.T) {
+	price := decimal.RequireFromString("4")
+	basis := &SIRBasis{PriceUSD: &price, DiscountPercent: decimal.RequireFromString("60"), Profile: "26", Country: "CN", Weight: "net"}
+	out := CalculateItem(sirItem(basis, func(input *CalculationItemInput) { input.NetKG = "" }), decimal.RequireFromString("500"), decimal.Zero, decimal.Zero)
+	if out.SIRResult != nil || out.CustomsBasis != "" {
+		t.Fatalf("без веса ТС не по СУР: %q %+v", out.CustomsBasis, out.SIRResult)
+	}
+	want := SIRIndicator{Profile: "26", Country: "CN", PriceUSD: "4", PricePerKgUSD: "1.6"}
+	if out.SIRIndicator == nil || *out.SIRIndicator != want {
+		t.Fatalf("индикатор %+v", out.SIRIndicator)
+	}
+	issues := append(slices.Clone(out.Errors), out.Warnings...)
+	if !slices.ContainsFunc(issues, func(issue string) bool { return strings.Contains(issue, "нужен вес нетто") }) {
+		t.Fatalf("нет сообщения о весе: %v", issues)
+	}
+}
+
+// С весом индикатор отдаётся вместе с расчётом по СУР; без индикатора его нет.
+func TestSIRIndicatorWithWeightAndWithoutIndicator(t *testing.T) {
+	usd := decimal.RequireFromString("500")
+	out := CalculateItem(sirItem(sirBasis("27", "60", "net"), nil), usd, decimal.Zero, decimal.Zero)
+	want := SIRIndicator{Profile: "50100/190318/00024", Country: "CN", PriceUSD: "27", PricePerKgUSD: "10.8"}
+	if out.SIRResult == nil || out.CustomsBasis != "sir" || out.SIRIndicator == nil || *out.SIRIndicator != want {
+		t.Fatalf("основа %q, sir %+v, индикатор %+v", out.CustomsBasis, out.SIRResult, out.SIRIndicator)
+	}
+	out = CalculateItem(sirItem(&SIRBasis{Missing: "нет индикатора", Country: "CN", Weight: "net"}, nil), usd, decimal.Zero, decimal.Zero)
+	if out.SIRIndicator != nil || out.SIRResult != nil || out.CustomsValueKZT != "10000.00" {
+		t.Fatalf("индикатор %+v, sir %+v, ТС %s", out.SIRIndicator, out.SIRResult, out.CustomsValueKZT)
+	}
+}

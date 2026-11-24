@@ -119,7 +119,7 @@ export function RowPanel({ item, source, index, problems, antiDumpingInfo, posit
       {priceProblem && <p className="rp-field-todo">Укажите цену</p>}
       {aiNote && <p className="rp-muted">{aiNote}</p>}
       {edited && <p className="rp-muted">В Excel: {formatMoney(source?.sourcePricePerPair, 'USD')}</p>}
-      {sirMode && <p className="rp-muted">{item.sir ? `ТС по СУР: ${fixedNumber(item.sir.pricePerKgUsd, 2)} USD/кг × ${fixedNumber(item.sir.weightKg, 1)} кг. Цена инвойса на ТС не влияет` : 'Для кода нет индикатора СУР — строка считается по инвойсу'}</p>}
+      {sirMode && <p className="rp-muted">{item.sir ? `ТС по СУР: ${fixedNumber(item.sir.pricePerKgUsd, 2)} USD/кг × ${fixedNumber(item.sir.weightKg, 1)} кг. Цена инвойса на ТС не влияет` : item.sirIndicator ? `Индикатор СУР ${fixedNumber(item.sirIndicator.pricePerKgUsd, 2)} USD/кг есть, но ТС по нему не посчитана (нет веса или ТС задана вручную)` : 'Для кода нет индикатора СУР — строка считается по инвойсу'}</p>}
     </section>
 
     <div className="rp-block">

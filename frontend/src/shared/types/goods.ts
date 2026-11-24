@@ -10,11 +10,15 @@ type CalculationItem = {
   costUsd: string; pairPriceUsd: string; goodsCost: string; goodsCostCurrency: string; pairPrice: string; customsValueKzt: string; dutyKzt: string; antiDumpingKzt: string; vatKzt: string; vatBaseKzt: string; feeKzt: string; deliveryKzt: string; status: string; errors: string[]; warnings: string[]
   // ТС по СУР: customsBasis = 'sir' и sir — как посчитано; без них — по инвойсу.
   customsBasis?: 'sir'; sir?: SirResult
+  // Индикатор СУР строки, даже если ТС по нему не посчитана (нет веса). Старый сервер поле не возвращает —
+  // превью Vercel ходит в прод-backend, поэтому всё должно работать и без поля.
+  sirIndicator?: SirIndicator
   // ИТС строки, USD за 1 кг (режим «по ИТС»), как его понял сервер («0.65»); старый сервер поле не возвращает.
   itsUsdPerKg?: string
 }
 // Как посчитана ТС строки по стоимостному индикатору риска (СУР).
-export type SirResult = { profile: string; country: string; priceUsd: string; discountPercent: string; pricePerKgUsd: string; weight: SirWeight; weightKg: string; valueUsd: string }
+export type SirIndicator = { profile: string; country: string; priceUsd: string; pricePerKgUsd: string }
+export type SirResult = {profile: string; country: string; priceUsd: string; discountPercent: string; pricePerKgUsd: string; weight: SirWeight; weightKg: string; valueUsd: string }
 export type CustomsValueMode = 'invoice' | 'itp' | 'its' | 'sir'
 export type SirWeight = 'net' | 'gross'
 // Параметры СУР сметы: ТС по инвойсу или по СУР, вес, снижение индикатора, страна (по умолчанию CN).

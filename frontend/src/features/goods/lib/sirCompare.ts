@@ -15,7 +15,10 @@ export type SirCompareRow = {
   weightKg: number | null
   // Цена 1 кг по инвойсу, USD: стоимость в USD / вес; null — стоимость не в USD или нет веса.
   invoicePerKg: number | null
+  // ТС строки посчитана по СУР (индикатор есть и есть вес).
+  bySir: boolean
   // Индикатор из файла и со снижением; null — для кода индикатора нет (строка по инвойсу).
+  // Индикатор есть и у строки без веса — тогда bySir = false, ТС не посчитана (ошибка «нужен вес»).
   sirPerKg: number | null
   sirDiscountedPerKg: number | null
   profile: string
@@ -35,11 +38,12 @@ export function compareRows(invoice: GoodsCalculationResult, sir: GoodsCalculati
     const weightKg = number(other.sir?.weightKg) ?? number(weight === 'gross' ? item.grossKg : item.netKg)
     const costUsd = number(item.costUsd)
     const invoicePerKg = costUsd !== null && weightKg ? costUsd / weightKg : null
-    const sirPerKg = number(other.sir?.priceUsd)
+    const indicator = other.sir ?? other.sirIndicator
+    const sirPerKg = number(indicator?.priceUsd)
     const customsInvoice = number(item.customsValueKzt)
     const customsSir = number(other.customsValueKzt)
     return [{
-      index, weightKg, invoicePerKg, sirPerKg, sirDiscountedPerKg: number(other.sir?.pricePerKgUsd), profile: other.sir?.profile ?? '',
+      index, weightKg, invoicePerKg, bySir: !!other.sir, sirPerKg, sirDiscountedPerKg: number(indicator?.pricePerKgUsd), profile: indicator?.profile ?? '',
       belowSir: invoicePerKg !== null && sirPerKg !== null && invoicePerKg < sirPerKg,
       customsInvoice, customsSir, customsDiff: diff(customsInvoice, customsSir),
     }]
@@ -71,7 +75,7 @@ export function compareTotals(invoice: GoodsCalculationResult, sir: GoodsCalcula
 
 // Сколько строк сравнения посчитано по СУР и сколько из них дешевле индикатора по инвойсу.
 export function compareCounts(rows: SirCompareRow[]) {
-  return { sir: rows.filter((row) => row.sirPerKg !== null).length, below: rows.filter((row) => row.belowSir).length, total: rows.length }
+  return { sir: rows.filter((row) => row.bySir).length, below: rows.filter((row) => row.belowSir).length, total: rows.length }
 }
 
 export const totalOf = (values: (number | null)[]) => sum(...values)

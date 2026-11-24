@@ -69,6 +69,14 @@ type SIRResult struct {
 	ValueUSD        string `json:"valueUsd"`
 }
 
+// SIRIndicator — индикатор СУР строки (есть у кода для страны), даже если ТС по нему не посчитана (нет веса).
+type SIRIndicator struct {
+	Profile       string `json:"profile"`
+	Country       string `json:"country"`
+	PriceUSD      string `json:"priceUsd"`
+	PricePerKgUSD string `json:"pricePerKgUsd"`
+}
+
 type CalculationItem struct {
 	CalculationItemInput
 	CostUSD           string   `json:"costUsd"`
@@ -87,8 +95,9 @@ type CalculationItem struct {
 	Errors            []string `json:"errors"`
 	Warnings          []string `json:"warnings"`
 	// CustomsBasis — "sir", когда ТС строки посчитана по СУР (SIRResult — как); иначе пусто (по инвойсу).
-	CustomsBasis string     `json:"customsBasis,omitempty"`
-	SIRResult    *SIRResult `json:"sir,omitempty"`
+	CustomsBasis string        `json:"customsBasis,omitempty"`
+	SIRResult    *SIRResult    `json:"sir,omitempty"`
+	SIRIndicator *SIRIndicator `json:"sirIndicator,omitempty"`
 
 	// Derived working values for the current recalculation. They are never
 	// persisted and keep the exact decimal inputs until the customs value is

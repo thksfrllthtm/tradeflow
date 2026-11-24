@@ -329,7 +329,13 @@ func antiDumpingDuty(snapshot map[string]any, customs decimal.Decimal, warnings 
 }
 
 func customsValueForItem(out *CalculationItem, usd, euro decimal.Decimal, warnings *[]string) (decimal.Decimal, bool) {
-	out.CustomsBasis, out.SIRResult = "", nil
+	out.CustomsBasis, out.SIRResult, out.SIRIndicator = "", nil, nil
+	if out.SIR.HasIndicator() {
+		out.SIRIndicator = &SIRIndicator{
+			Profile: out.SIR.Profile, Country: out.SIR.Country, PriceUSD: out.SIR.PriceUSD.String(),
+			PricePerKgUSD: out.SIR.pricePerKg().Round(4).String(),
+		}
+	}
 	if direct := strings.TrimSpace(out.CustomsValueDirectKZT); direct != "" {
 		value := service.ParseItemDecimal(direct, "Таможенная стоимость в тенге", warnings)
 		if value == nil {
@@ -430,8 +436,7 @@ func sirCustomsValue(out *CalculationItem, usd, euro decimal.Decimal, warnings *
 		}
 		return decimal.Zero, false
 	}
-	hundred := decimal.NewFromInt(100)
-	perKg := sir.PriceUSD.Mul(hundred.Sub(sir.DiscountPercent)).Div(hundred)
+	perKg := sir.pricePerKg()
 	valueUSD := service.RoundMoney(weight.Mul(perKg))
 	customs := valueUSD.Mul(usd)
 	if out.extraDecimal != nil {
@@ -454,6 +459,12 @@ func sirCustomsValue(out *CalculationItem, usd, euro decimal.Decimal, warnings *
 		PricePerKgUSD: perKg.Round(4).String(), Weight: sir.Weight, WeightKg: weight.String(), ValueUSD: valueUSD.StringFixed(2),
 	}
 	return customs.Round(2), true
+}
+
+// pricePerKg — индикатор со снижением, USD за 1 кг; вызывать только при HasIndicator.
+func (b *SIRBasis) pricePerKg() decimal.Decimal {
+	hundred := decimal.NewFromInt(100)
+	return b.PriceUSD.Mul(hundred.Sub(b.DiscountPercent)).Div(hundred)
 }
 
 // HasIndicator — ТС строки считается по СУР (режим сметы и индикатор для кода есть).
