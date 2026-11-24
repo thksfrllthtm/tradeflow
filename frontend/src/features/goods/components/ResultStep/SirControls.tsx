@@ -92,10 +92,8 @@ export function SirControls({ sir, sirRows, totalRows, netKg, disabled, onChange
   useEffect(() => setGapMinText(gapMin), [gapMin])
   useEffect(() => setGapMaxText(gapMax), [gapMax])
   const gap = parseGap(gapMinText, gapMaxText)
-  // Пример: касса = Σ нетто × ИТП (или условная 11 000, пока ИТП не введён) → итог.
+  // Касса = Σ нетто × ИТП — справа от поля ИТП.
   const itpCash = itpOk && itpValue !== '' ? netKg * Number(itpValue) : null
-  const example = itpCash ?? 11000
-  const range = gap ? (gapOver ? [example + gap.min, example + gap.max] : [example - gap.max, example - gap.min]) : null
 
   function applyCountry() {
     const value = countryText.trim().toUpperCase()
@@ -136,20 +134,22 @@ export function SirControls({ sir, sirRows, totalRows, netKg, disabled, onChange
           disabled={disabled} aria-label="ИТП, USD за 1 кг нетто" aria-invalid={!itpOk} />
         USD/кг
       </label>
+      {itpCash !== null && <>
+        <span className="sir-sep" aria-hidden="true" />
+        <span className="sir-field" title="Касса = Σ нетто × ИТП">Касса <b className="sir-cash">{usd(itpCash)}</b> USD</span>
+      </>}
       <span className="sir-sep" aria-hidden="true" />
       <span className="sir-field">Итог</span>
       <Segmented<ItpGapMode> role="radiogroup" label="Итог меньше или больше кассы" value={gapOver ? 'over' : 'under'} onChange={(value) => onChange({ itpGapMode: value })}
-        options={[{ value: 'under', label: 'Меньше кассы', disabled }, { value: 'over', label: 'Больше кассы', disabled }]} />
+        options={[{ value: 'under', label: 'Меньше', disabled }, { value: 'over', label: 'Больше', disabled }]} />
       <span className="budget-gap-range">
-        <span>на</span>
+        <span>кассы на</span>
         <NumberField className={gap ? 'sir-itp' : 'sir-itp invalid'} value={gapMinText} onChange={setGapMinText} onBlur={applyGap} onKeyDown={gapKeys} disabled={disabled} aria-label="Разница с кассой от, USD" aria-invalid={!gap || undefined} />
         <span>–</span>
         <NumberField className={gap ? 'sir-itp' : 'sir-itp invalid'} value={gapMaxText} onChange={setGapMaxText} onBlur={applyGap} onKeyDown={gapKeys} disabled={disabled} aria-label="Разница с кассой до, USD" aria-invalid={!gap || undefined} />
         <span>USD</span>
       </span>
-      <span className={gap ? 'budget-gap-example' : 'budget-gap-example invalid'}>
-        {gap && range ? <>{itpCash !== null ? 'Касса' : 'Например, касса'} {usd(example)} → итог {usd(range[0])}–{usd(range[1])}</> : 'Числа не меньше нуля, «от» не больше «до»'}
-      </span>
+      {!gap && <span className="budget-gap-example invalid">Числа не меньше нуля, «от» не больше «до»</span>}
     </>}
     {mode === 'sir' && <>
       <span className="sir-sep" aria-hidden="true" />

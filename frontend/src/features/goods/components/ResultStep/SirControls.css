@@ -13,8 +13,13 @@
 .sir-country:focus { border-color: transparent; background: var(--tf-card); outline: 2px solid var(--tf-green); outline-offset: -2px; }
 /* ИТП — поле с рамкой всегда: от него считается стоимость строк. */
 .sir-itp::placeholder { color: var(--tf-muted); font-weight: 400; }
-.sir-itp { box-sizing: border-box; width: 84px; height: 30px; margin: 0; padding: 0 6px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.sir-itp { box-sizing: border-box; width: 64px; height: 30px; margin: 0; padding: 0 6px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
 .sir-itp:focus { border-color: transparent; outline: 2px solid var(--tf-green); outline-offset: -2px; }
+/* Разница с кассой в полосе — узкие поля, ошибка простым текстом без плашки: всё в одну строку. */
+.sir-bar .budget-gap-range input { width: 48px; }
+/* Касса — числом как в поле ИТП. */
+.sir-cash { color: var(--tf-text); font-weight: 600; font-family: var(--tf-num); font-variant-numeric: tabular-nums; }
+.sir-bar .budget-gap-example.invalid { padding: 0; background: none; white-space: nowrap; }
 .sir-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 .sir-count { margin-left: auto; color: var(--tf-text-2); font-size: var(--fs-md); white-space: nowrap; }
 .sir-count b { color: var(--tf-text); font-weight: 600; }

@@ -29,8 +29,8 @@
 .budget-settings-title { margin: 0; font-size: var(--fs-md); font-weight: 600; }
 .budget-settings-label { margin: 0 0 -6px; color: var(--tf-text-2); font-size: var(--fs-md); }
 .budget-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--tf-text-2); font-size: var(--fs-md); }
-.budget-settings-row .budget-gap-seg { width: 96px; }
-.dir-seg.budget-gap-seg { display: grid; grid-template-columns: 1fr 1fr; }
+.budget-settings-row .budget-gap-seg { width: 132px; }
+.dir-seg.budget-gap-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
 .budget-gap-range { display: flex; align-items: center; gap: 6px; color: var(--tf-text-2); font-size: var(--fs-md); }
 .budget-gap-range input { width: 64px; margin: 0; text-align: right; }
 .budget-gap-example { margin: 0; padding: 6px 8px; border-radius: var(--tf-radius); background: var(--tf-chip); color: var(--tf-text-2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }

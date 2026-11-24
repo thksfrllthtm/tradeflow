@@ -53,7 +53,7 @@ export type GoodsCalculationInput = { assessmentDate: string; origin: string; us
 // итог, сообщения, пояснения к ценам «По товарам» по номеру строки). Расчёт их не читает.
 export type BudgetSummary = { status: 'ok' | 'closest'; budget: number; total: number; gap: number; fixedRows: number; evaluations: number }
 export type BudgetExplanation = { code: string; names: string; price: string; reason: string; rows: number[] }
-export type BudgetSaved = { amount: string; gapMin: string; gapMax: string; gapMode: 'under' | 'over'; priceDecimals?: 2 | 4; summary?: BudgetSummary; warning?: string; notice?: string; notes?: Record<string, string>; explanations?: BudgetExplanation[] }
+export type BudgetSaved = { amount: string; gapMin: string; gapMax: string; gapMode: 'under' | 'over'; priceDecimals?: 2 | 3 | 4; summary?: BudgetSummary; warning?: string; notice?: string; notes?: Record<string, string>; explanations?: BudgetExplanation[] }
 export type GoodsResultTools = { budget?: BudgetSaved }
 // Параметры расчёта без строк — то, что редактируется в панели «Параметры расчёта».
 export type GoodsParams = Omit<GoodsCalculationInput, 'items'>

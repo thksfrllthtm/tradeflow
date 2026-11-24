@@ -119,8 +119,8 @@ export function BudgetRunButton({ budget, disabled, primary, blockedReason, onRu
         </p>
         <div className="budget-settings-row">
           <span>Знаков в цене</span>
-          <Segmented role="radiogroup" label="Знаков после запятой в подобранной цене" className="budget-gap-seg" value={twoDecimals ? '2' : '4'} onChange={(value) => budget.setPriceDecimals(value === '2' ? 2 : 4)}
-            options={[{ value: '2', label: '2', title: 'Например, 0,62' }, { value: '4', label: '4', title: 'Например, 0,6194' }]} />
+          <Segmented role="radiogroup" label="Знаков после запятой в подобранной цене" className="budget-gap-seg" value={String(budget.priceDecimals)} onChange={(value) => budget.setPriceDecimals(Number(value) as 2 | 3 | 4)}
+            options={[{ value: '2', label: '2', title: 'Например, 0,62' }, { value: '3', label: '3', title: 'Например, 0,619' }, { value: '4', label: '4', title: 'Например, 0,6194' }]} />
         </div>
         <div className="budget-gap-foot">
           <button type="button" className="button-link budget-gap-link" onClick={budget.resetGap} disabled={isDefault}title={`По умолчанию: итог меньше кассы на ${BUDGET_MIN_GAP}–${BUDGET_MAX_GAP} USD, 2 знака`}>Сбросить к умолчанию</button>
@@ -140,7 +140,7 @@ export function BudgetStatus({ budget, onFourDecimals }: { budget: BudgetDistrib
   const warning = budget.warning.startsWith('У всех строк цена уже задана') ? '' : budget.warning
   if (!budget.notice && !warning) return null
   // Цены упёрлись в 0,01 — предложить подбор заново с 4 знаками.
-  const fourDecimals = budget.priceDecimals === 2 && warning.startsWith('Даже при минимальных ценах')
+  const fourDecimals = budget.priceDecimals < 4 && warning.startsWith('Даже при минимальных ценах')
   return <div className="budget-status">
     {budget.notice && <p className="budget-notice">{budget.notice}</p>}
     {warning && <Alert tone="warn" className={fourDecimals ? 'budget-alert-action' : undefined} action={fourDecimals ? <Button variant="secondary" size="sm" onClick={onFourDecimals} disabled={budget.running !== null}>Подобрать с 4 знаками</Button> : undefined}>{warning}</Alert>}
