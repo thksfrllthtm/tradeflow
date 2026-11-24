@@ -1,0 +1,49 @@
+/* TradeFlow — новогоднее оформление. Подключено один раз глобально в main.tsx.
+   SVG лежат в /public/xmas/. Анимируются только transform и opacity (идёт на видеокарте). */
+
+@keyframes xmas-blink { 0%, 100% { opacity: 1 } 50% { opacity: .5 } }
+.xmas-b1 { animation: xmas-blink 2.2s ease-in-out infinite }
+.xmas-b2 { animation: xmas-blink 2.8s ease-in-out -.9s infinite }
+.xmas-b3 { animation: xmas-blink 3.3s ease-in-out -1.7s infinite }
+
+/* --- гирлянда: класть внутрь шапки (шапка должна быть position: relative/sticky/fixed) --- */
+/* Рисунок 1500×130 уменьшен до 60% (900×78); нить (y=14 в рисунке → 8px) — на 7px выше нижней кромки шапки. */
+.xmas-garland { position: absolute; left: 0; right: 0; top: calc(100% - 15px); height: 78px; pointer-events: none; z-index: 31; overflow: hidden }
+.xmas-garland i { position: absolute; inset: 0; background-repeat: repeat-x; background-size: 900px 78px; background-position: left top }
+/* шары/шишки не заходят на приветствие слева: первые 450px скрыты */
+.xmas-orn { -webkit-mask-image: linear-gradient(90deg, transparent 0 450px, #000 450px); mask-image: linear-gradient(90deg, transparent 0 450px, #000 450px) }
+
+/* --- снег на весь экран --- */
+.xmas-snow { position: fixed; inset: 0; pointer-events: none; overflow: hidden; contain: layout paint; z-index: 30 }
+.xmas-flake { position: absolute; top: 0; border-radius: 50%; animation-name: xmas-fall; animation-timing-function: linear; animation-iteration-count: infinite }
+@keyframes xmas-fall {
+  0% { transform: translate3d(0, -10px, 0); opacity: 0 }
+  5% { opacity: var(--o) }
+  92% { opacity: var(--o) }
+  100% { transform: translate3d(var(--dx), calc(100vh + 10px), 0); opacity: 0 }
+}
+
+/* --- уважаем системную настройку «уменьшить анимацию» --- */
+@media (prefers-reduced-motion: reduce) {
+  .xmas-snow { display: none }
+  .xmas-b1, .xmas-b2, .xmas-b3 { animation: none }
+}
+
+/* --- снежные шапки на карточках и фигурки на них (SnowDecor): в потоке ничего не занимают --- */
+/* По ширине не выходят за карточку: на узком окне обрезаются, а не налезают на соседние блоки. */
+.xmas-decor { position: absolute; inset: 0; pointer-events: none; overflow-x: clip }
+.home-chat:has(> .xmas-decor), .home-action:has(> .xmas-decor) { position: relative } /* опора для декора; вне сезона не применяется */
+.xmas-cap { position: absolute; top: -9px }
+.xmas-fig { position: absolute } /* bottom — в SnowDecor: по поверхности снега под фигуркой */
+/* сугроб под фигуркой: центр по низу фигурки */
+.xmas-drift { position: absolute; height: 6px; box-sizing: border-box; border: .9px solid #cfdbe8; border-radius: 50%; background: #fff }
+/* До 900px карточки идут вплотную к приветствию: фигурки налезали бы на текст, остаются только шапки. */
+@media (max-width: 900px) { .xmas-fig, .xmas-drift { display: none } }
+
+/* --- сцены в пустом состоянии чата: только при ширине области от 780px без отступов (иначе ёлки налезают на текст) --- */
+.rc-thread:has(> .xmas-scene) { position: relative; container-type: inline-size }
+.xmas-scene { position: absolute; inset: 0; pointer-events: none } /* вне потока: иначе gap ленты сдвигает текст */
+.xmas-scene img { position: absolute; bottom: 11px }
+.xmas-scene .left { left: 0 }
+.xmas-scene .right { right: 0 }
+@container (max-width: 779px) { .xmas-scene { display: none } }

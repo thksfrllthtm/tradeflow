@@ -16,6 +16,7 @@ import { HistoryList } from './HistoryList'
 import { Thread, ThreadNav } from './Thread'
 import { RoadGame } from './RoadGame'
 import { ShareDialog } from './ShareDialog'
+import { EmptyScene } from '@/shared/xmas/EmptyScene'
 import './ReferenceChat.css'
 
 const pollInterval = 1500
@@ -370,6 +371,7 @@ export function ReferenceChat() {
           </div> : <Thread session={session} onPhoto={(list, index) => setLightbox({ photos: list, index })}
             documentsDisabled={busy || working || !configured || Boolean(session.shared)} onDocuments={(code) => void requestDocuments(code)}
             onShare={session.shared || working ? undefined : () => setShareOpen(true)} />}
+          {!session && <EmptyScene />}
           {session?.shared && <p className="rc-shared-note">Это чат {authorName(session.sharedBy)}: только просмотр. Свой вопрос задайте в поле ниже — он будет вашим.</p>}
         </div>
         {session && <ThreadNav session={session} threadRef={threadRef} />}
