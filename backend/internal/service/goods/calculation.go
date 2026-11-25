@@ -116,6 +116,8 @@ func (s *GoodsService) Calculate(ctx context.Context, input GoodsCalculationInpu
 	if err != nil {
 		return GoodsCalculationResult{}, err
 	}
+	// «ВТО+ЕТТ» — только по инвойсу: выбор сохраняется в смете и в других режимах, но там не действует.
+	input.WTO = input.WTO && sir.mode() == "invoice"
 
 	// A browser may keep a stale snapshot in local storage.  In the running
 	// server the directory entry id is the only trusted reference; names and
@@ -177,8 +179,8 @@ func (s *GoodsService) Calculate(ctx context.Context, input GoodsCalculationInpu
 		deliveryTotalUSD: deliveryTotalUSD, tariff: tariff, pkg: pkg, fee: fee, cash: cash, sir: sir,
 		snapshots: snapshots, indicators: indicators, indicatorsLoaded: indicatorsLoaded,
 	}
-	// calculate — один расчёт при стоимости perKg USD/кг (ИТП). С ВТО — по ставкам РК и рядом без ВТО
-	// при том же perKg: по ИТП k подбирается под кассу только для варианта с ВТО, чтобы разница была видна.
+	// calculate — один расчёт при стоимости perKg USD/кг (ИТП). С ВТО (только по инвойсу, perKg не действует) —
+	// по ставкам РК и рядом тот же расчёт без ВТО.
 	calculate := func(perKg *decimal.Decimal) GoodsCalculationResult {
 		if !input.WTO {
 			return calculatePrepared(prepared, perKg)

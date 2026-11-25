@@ -147,31 +147,37 @@ func TestExportWTOAddsWithoutWTOColumnAndTotal(t *testing.T) {
 	}
 }
 
-// По ИТП k подбирается под кассу для варианта с ВТО, без ВТО считается при том же k — разница видна.
-func TestCalculationWTOITPKeepsSameCostPerKg(t *testing.T) {
-	input := wtoInput(true)
-	input.CustomsValueMode, input.ItpUsdPerKg, input.CustomsFeeKzt, input.PackageWeightKg = "itp", "1", "10000", "0"
-	input.Items[0].Pairs, input.Items[0].GrossKg, input.Items[0].GrossWeightUnit, input.Items[0].NetKg, input.Items[0].NetWeightUnit = "1000", "2000", "kg", "1000", "kg"
-	result, err := (&GoodsService{kzRates: []repository.TNVEDKZRate{kzFivePercent()}}).Calculate(context.Background(), input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Касса 1000 USD. С ВТО: растаможка, USD = 0,05 × С + 0,16 × (1,05 × С + 20) + 20 = 0,218 × С + 23,2;
-	// бисекция 6, 5, 4,5, 4,25, 4,375, 4,3125 → стоимость 4312,50, ТС 2 156 250,00; пошлина 5% 107 812,50;
-	// НДС 16% от 2 274 062,50 = 363 850,00; растаможка 481 662,50 (963,33 USD, недостача 36,67).
-	// Без ВТО при той же стоимости: пошлина 10% 215 625,00; НДС 16% от 2 381 875 = 381 100,00; растаможка 606 725,00.
-	if !result.WTO || result.WithoutWTO == nil || len(result.Totals.BlockingErrors) != 0 {
-		t.Fatalf("wto %v withoutWto %v errors %v", result.WTO, result.WithoutWTO, result.Totals.BlockingErrors)
-	}
-	item, plain := result.Items[0], result.WithoutWTO.Items[0]
-	if item.CostUSD != "4312.50" || plain.CostUSD != item.CostUSD {
-		t.Fatalf("same k expected: with WTO %s, without %s", item.CostUSD, plain.CostUSD)
-	}
-	if item.DutyKZT != "107812.50" || item.VATKZT != "363850.00" || result.Totals.CustomsPaymentsKZT != "481662.50" {
-		t.Fatalf("with WTO: duty %s VAT %s payments %s", item.DutyKZT, item.VATKZT, result.Totals.CustomsPaymentsKZT)
-	}
-	if plain.DutyKZT != "215625.00" || plain.VATKZT != "381100.00" || result.WithoutWTO.Totals.CustomsPaymentsKZT != "606725.00" {
-		t.Fatalf("without WTO: duty %s VAT %s payments %s", plain.DutyKZT, plain.VATKZT, result.WithoutWTO.Totals.CustomsPaymentsKZT)
+// «ВТО+ЕТТ» — только по инвойсу: сохранённый в смете wto по ИТП, ИТС и СУР не действует — ставок РК нет,
+// расчёт тот же, что без ВТО. Пошлина — ЕТТ 10%: по ИТС стоимость 2 × 1000 кг = 2000 USD, ТС 1 000 000, пошлина 100 000
+// (по ставке РК 5% было бы 50 000); по СУР без файлов индикаторов — по инвойсу: 100 USD, ТС 50 000, пошлина 5 000;
+// по ИТП стоимость подбирается под кассу 1000 USD — пошлина больше нуля и та же, что без ВТО.
+func TestCalculationWTOOnlyByInvoice(t *testing.T) {
+	svc := &GoodsService{kzRates: []repository.TNVEDKZRate{kzFivePercent()}}
+	for mode, wantDuty := range map[string]string{"itp": "", "its": "100000.00", "sir": "5000.00"} {
+		inputs := [2]GoodsCalculationInput{}
+		for index, wto := range []bool{true, false} {
+			input := wtoInput(wto)
+			input.CustomsValueMode, input.ItpUsdPerKg, input.CustomsFeeKzt, input.PackageWeightKg = mode, "1", "10000", "0"
+			input.Items[0].NetKg, input.Items[0].NetWeightUnit, input.Items[0].ItsUsdPerKg = "1000", "kg", "2"
+			input.Items[0].GrossKg, input.Items[0].GrossWeightUnit = "2000", "kg"
+			inputs[index] = input
+		}
+		result, err := svc.Calculate(context.Background(), inputs[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain, err := svc.Calculate(context.Background(), inputs[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		item := result.Items[0]
+		duty, dutyErr := decimal.NewFromString(item.DutyKZT)
+		if dutyErr != nil || !duty.IsPositive() || (wantDuty != "" && item.DutyKZT != wantDuty) || len(result.Totals.BlockingErrors) != 0 {
+			t.Fatalf("%s: duty %q, want %q (errors %v, blocking %v)", mode, item.DutyKZT, wantDuty, item.Errors, result.Totals.BlockingErrors)
+		}
+		if result.WTO || result.WithoutWTO != nil || item.WTORate != "" || item.DutyKZT != plain.Items[0].DutyKZT || result.Totals.CustomsPaymentsKZT != plain.Totals.CustomsPaymentsKZT {
+			t.Fatalf("%s: wto %v withoutWto %v wtoRate %q duty %s (без ВТО %s) payments %s (без ВТО %s) errors %v", mode, result.WTO, result.WithoutWTO, item.WTORate, item.DutyKZT, plain.Items[0].DutyKZT, result.Totals.CustomsPaymentsKZT, plain.Totals.CustomsPaymentsKZT, item.Errors)
+		}
 	}
 }
 

@@ -18,6 +18,7 @@ import { RowPanel } from './RowPanel'
 import { SirControls } from './SirControls'
 import { SirCompareModal } from './SirCompareModal'
 import { usePriceInput } from './usePriceInput'
+import { wtoActive } from '../../lib/customsMode'
 import { useTableFit } from './useTableFit'
 import { plural } from '@/shared/lib/plural'
 import { commonProblems, problemGroups, rowProblems } from '../../lib/errorGroups'
@@ -166,11 +167,13 @@ export function ResultStep({
   // По СУР, по ИТП и по ИТС (стоимость строк подбирается по нетто под кассу Σ нетто × ИТП или = ИТС строки × нетто, цена из файла не учитывается) цены инвойса на ТС не влияют:
   // подбирать их под бюджет бессмысленно — ни кассы, ни подбора.
   const fixedValue = sirMode || sir.customsValueMode === 'itp' || itsMode
+  // Пояснения ИИ к ценам подбора — только по инвойсу; в смете они остаются и после возврата видны снова.
+  const aiNotes: Record<number, string> = fixedValue ? {} : budget.notes
   const includedRows = result.items.filter((item) => !item.excluded)
   const sirRows = includedRows.filter((item) => item.customsBasis === 'sir').length
   const calculating = activity === 'calculate'
   const { priceOf, priceInput } = usePriceInput({
-    result, items, notes: budget.notes, sirMode, field: itsMode ? 'itsUsdPerKg' : 'pricePerPair', tableRef, onPriceChange, onPriceBlur,
+    result, items, notes: aiNotes, sirMode, field: itsMode ? 'itsUsdPerKg' : 'pricePerPair', tableRef, onPriceChange, onPriceBlur,
     onFocusCell: (index, cellIndex) => { setSelected(index); if (cellIndex !== null) setActiveCol(cellIndex) },
   })
 
@@ -186,7 +189,7 @@ export function ResultStep({
     const problems = item.excluded ? [] : rowProblems(item, code).filter((problem) => !(noPrices && problem.kind === 'price'))
 
     // «Внимание» — строки с проблемами (строка по инвойсу без индикатора СУР — не проблема) и невыбранным антидемпингом.
-    return { item, index, state, problems, antiDumpingInfo, names, code, aiNote: budget.notes[index], attention: problems.length > 0 || adAsk }
+    return { item, index, state, problems, antiDumpingInfo, names, code, aiNote: aiNotes[index], attention: problems.length > 0 || adAsk }
   })
   // Проблемы большинства строк уже в баннере — под названием только то, чем строка отличается.
   const common = commonProblems(rows.filter((row) => !row.item.excluded).map((row) => row.problems.map((problem) => problem.text)))
@@ -323,7 +326,7 @@ export function ResultStep({
   // подтверждения: «Вернуть цены из файла», а когда пересчёт закончится — тот же подбор (pendingRun).
   async function startRun(mode: RunMode, decimals?: 2 | 3 | 4) {
     // Пошлина по ВТО — подбор цен только по ЕТТ (кнопки неактивны; здесь — и для «Подобрать с 4 знаками»).
-    if (sir.wto) return
+    if (wtoActive(sir)) return
     if (budgetAmount(budget) === null) { document.getElementById('rs-budget')?.focus(); return }
     if (replaceable > 0) {
       if (!(await confirm({ title: `Заменить текущие цены у ${replaceable} ${plural(replaceable, 'строки', 'строк', 'строк')}? Отменить можно через «Отменить подбор цен».`, action: 'Заменить' }))) return
@@ -372,7 +375,7 @@ export function ResultStep({
 
       {/* Проблемы расчёта — строкой внутри итогов, на месте «расчёт не завершён»: страница не прыгает при пересчёте. */}
       <ResultSummary result={result} calculating={calculating} delivery={delivery} sirInvoiceRows={sirMode ? includedRows.length - sirRows : null} invoiceTotal={invoiceTotal} onCompare={() => setCompareOpen(true)}
-        problems={shownGroups.length > 0 ? <CalculationErrors groups={shownGroups} onBackToReview={backToReview} onPickPrices={fixedValue || sir.wto ? undefined : pickPrices} onShowRow={showRow} /> : undefined} tools={<>
+        problems={shownGroups.length > 0 ? <CalculationErrors groups={shownGroups} onBackToReview={backToReview} onPickPrices={fixedValue || wtoActive(sir) ? undefined : pickPrices} onShowRow={showRow} /> : undefined} tools={<>
         <div className="rs-sum-row">
           {/* Ошибка сохранения и «Сохраняем…» важнее; иначе — есть ли несохранённое, или когда сохранено. */}
           {unsaved && !failed && !storageNotice.startsWith('Сохраняем')
@@ -389,7 +392,7 @@ export function ResultStep({
         {/* Бюджет и подбор цен — в нижней строке справа; по ИТП и по СУР цены не подбираются. */}
         {!fixedValue && <>
           <BudgetMeter budget={budget} totalUsd={notCalculated ? null : customsPaymentsUsd(result)} />
-          <BudgetRunButton budget={budget} disabled={loading || pendingRun !== null} primary={noPrices && !hasCodeProblems} blockedReason={codeFirst ?? nothingToPrice} wto={Boolean(sir.wto)} onRun={startRun} onUndo={onUndoPrices} canUndo={canUndoPrices} onRestore={restoreInitial} canRestore={replaceable > 0} />
+          <BudgetRunButton budget={budget} disabled={loading || pendingRun !== null} primary={noPrices && !hasCodeProblems} blockedReason={codeFirst ?? nothingToPrice} wto={wtoActive(sir)} onRun={startRun} onUndo={onUndoPrices} canUndo={canUndoPrices} onRestore={restoreInitial} canRestore={replaceable > 0} />
         </>}
       </SirControls>} />
 

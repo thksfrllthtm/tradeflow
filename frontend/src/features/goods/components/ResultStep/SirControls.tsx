@@ -5,6 +5,7 @@ import { NumberField } from '@/shared/components/NumberField/NumberField'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { decimalText } from '@/shared/lib/rounding'
 import { parseGap } from '../../hooks/useBudgetDistribution'
+import { wtoActive } from '../../lib/customsMode'
 import { BUDGET_MAX_GAP, BUDGET_MIN_GAP } from '../../lib/distributeBudget'
 import '../BudgetTool/BudgetTool.css'
 import './SirControls.css'
@@ -117,12 +118,12 @@ export function SirControls({ sir, sirRows, totalRows, netKg, disabled, onChange
   }
 
   // Не по инвойсу — полоса своего цвета (ResultSummary.css): СУР зелёная, ИТП синяя, ИТС фиолетовая; по инвойсу с ВТО — бирюзовая.
-  const wto = mode === 'invoice' && Boolean(sir.wto)
+  const wto = wtoActive(sir)
   return <div className={wto ? 'sir-bar on wto' : mode === 'invoice' ? 'sir-bar' : `sir-bar on ${mode}`} role="group" aria-label="Таможенная стоимость">
     {/* Всегда коротко «ТС»: подпись одной ширины во всех режимах — кнопки не сдвигаются. Полное название — в title и aria-label группы. */}
     <span className="sir-label" title="Таможенная стоимость" aria-hidden="true">ТС</span>
-    {/* Смена вкладки снимает ВТО: пошлина по ВТО — только по инвойсу, выбирается справа. */}
-    <Segmented role="radiogroup" label="Как считать таможенную стоимость" value={mode} onChange={(value) => onChange({ customsValueMode: value, wto: false })} options={[
+    {/* Смена вкладки ВТО не снимает: выбор «ВТО+ЕТТ» действует только по инвойсу (wtoActive) и возвращается вместе с ним. */}
+    <Segmented role="radiogroup" label="Как считать таможенную стоимость" value={mode} onChange={(value) => onChange({ customsValueMode: value })} options={[
       { value: 'invoice', label: 'По инвойсу', disabled, title: 'Таможенная стоимость = стоимость по инвойсу + доставка' },
       { value: 'itp', label: 'По ИТП', disabled, title: `Касса = нетто × ИТП (USD за 1 кг); стоимость строк подбирается по весу нетто так, чтобы растаможка к оплате была ${ITP_GAP_HINT}, цена из файла не учитывается. Таможенная стоимость = эта стоимость + доставка` },
       { value: 'its', label: 'По ИТС', disabled, title: 'Стоимость строки = ИТС строки (USD за 1 кг) × нетто, ИТС вводится в таблице вместо цены; цена из файла не учитывается. Таможенная стоимость = эта стоимость + доставка' },

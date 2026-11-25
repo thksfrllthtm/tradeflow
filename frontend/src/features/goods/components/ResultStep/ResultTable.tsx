@@ -8,6 +8,7 @@ import { GoodsCalculationResult, GoodsItemInput, SirParams } from '@/shared/type
 import { AiDot } from '../BudgetTool/BudgetTool'
 import { AntiDumpingChooser, AntiDumpingInfo, antiDumpingTone } from './AntiDumpingChooser'
 import { ProblemTone, RowProblem } from '../../lib/errorGroups'
+import { wtoActive } from '../../lib/customsMode'
 import { displayNumber, dutyRateText, fixedNumber, hasAntiDumping, itemDisplayName, parseCalculatorNumber, RowState, rowPaymentKzt, rowTotals, sirTitle, textColumn } from '../../lib/resultValues'
 
 type ResultItem = GoodsCalculationResult['items'][number]
@@ -69,7 +70,7 @@ export function ResultTable({ result, items, rows, visible, common, allColumns, 
   const noWto = result.withoutWto
   const noWtoPay = (index: number) => { const other = noWto?.items[index]; return other ? rowPaymentKzt(other) : '' }
   // Пошлина по ВТО: колонка «Пошлина, %» в любом виде — у строки со ставкой РК «ЕТТ → ВТО» («10% → 5%»), у остальных — ставка ЕТТ.
-  const wtoMode = Boolean(sir.wto)
+  const wtoMode = wtoActive(sir)
   const rateText = (snapshot?: Record<string, unknown>) => dutyRateText(snapshot).replace(/^ЕТТ /, '')
   const dutyRate = (item: ResultItem, index: number) => {
     if (!item.wtoRate) return rateText(item.directorySnapshot)

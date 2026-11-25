@@ -36,7 +36,7 @@ describe('SirControls: пошлина ЕТТ | ВТО', () => {
     expect(html).toContain('class="sir-bar on wto"')
   })
 
-  it('выбор ВТО → wto: true, ЕТТ → wto: false; другая вкладка снимает wto', () => {
+  it('выбор ВТО → wto: true, ЕТТ → wto: false; другая вкладка wto не трогает', () => {
     const onChange = vi.fn()
     render({ customsValueMode: 'invoice' }, onChange)
     segmented.get(DUTY)?.('wto')
@@ -44,7 +44,7 @@ describe('SirControls: пошлина ЕТТ | ВТО', () => {
     segmented.get(DUTY)?.('ett')
     expect(onChange).toHaveBeenLastCalledWith({ wto: false })
     segmented.get(MODE)?.('sir')
-    expect(onChange).toHaveBeenLastCalledWith({ customsValueMode: 'sir', wto: false })
+    expect(onChange).toHaveBeenLastCalledWith({ customsValueMode: 'sir' })
   })
 
   it('по ИТП и по СУР переключателя нет, и при старом wto=true тоже', () => {
@@ -118,6 +118,10 @@ describe('ResultTable: пошлина по ВТО', () => {
     expect(html).toContain('<td class="rs-duty-rate">10%</td>')
     expect(html).not.toContain('rs-wto-row')
     expect(html).not.toContain('по ЕТТ')
+  })
+
+  it('сохранённый выбор ВТО по ИТП и СУР не действует — колонки ставки нет', () => {
+    for (const customsValueMode of ['itp', 'sir'] as const) expect(render(ett, { customsValueMode, wto: true })).not.toContain('Пошлина, %')
   })
 
   it('пошлина по ЕТТ — колонки ставки нет', () => {

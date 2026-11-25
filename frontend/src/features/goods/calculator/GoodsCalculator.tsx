@@ -28,7 +28,8 @@ import { DirectoryPickerEntry, DirectoryPickerModal } from '../components/Direct
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { RowPhotos } from '../components/RowPhotos/RowPhotos'
 import { makeMainRowPhoto, moveRowPhoto, removeRowPhoto } from '../lib/rowPhotos'
-import { resultPriceActions } from '../lib/resultPriceActions'
+import { pricelessMode, rememberPrices, resultPriceActions, withoutInvoicePrices } from '../lib/resultPriceActions'
+import { wtoActive } from '../lib/customsMode'
 import { exportItems } from '../lib/exportItems'
 import { useBudgetDistribution } from '../hooks/useBudgetDistribution'
 import { rowActions } from '../lib/rowActions'
@@ -174,11 +175,16 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
   }, [estimateId, localUpdatedStorageKey])
 
   const { addManualPhoto, addEmptyRow, removeRow } = rowActions({ setItems, setResult, setSelectedForDirectory, setError }, items.length, params.packageWeightKg)
-  const { withResultPrices, changeResultPrice, recalculateResultPrice, restoreInitialResult, undoLastPriceChange, applyDistributedPrices, setResultIncluded, chooseAntiDumping } = resultPriceActions({ items, result, previousBulkResult, setItems, setResult, setPreviousBulkResult, calculate })
+  const { withResultPrices, changeResultPrice, recalculateResultPrice, restoreInitialResult, undoLastPriceChange, applyDistributedPrices, setResultIncluded, chooseAntiDumping } = resultPriceActions({ items, result, invoicePrices: params.resultTools?.invoicePrices, previousBulkResult, setItems, setResult, setPreviousBulkResult, calculate })
   // Подбор под бюджет хранится в смете (параметр resultTools) и сохраняется автосохранением.
   const setResultTool = <K extends keyof GoodsResultTools>(key: K, value: GoodsResultTools[K]) =>
     setParams((current) => ({ ...current, resultTools: { ...current.resultTools, [key]: value } }))
-  const budget = useBudgetDistribution({ estimateId, unit: 'шт', result, items, preview: previewCalculation, apply: applyDistributedPrices, saved: params.resultTools?.budget, onSave: (value) => setResultTool('budget', value) })
+  // Цены по инвойсу на время режимов ИТП и ИТС хранятся в смете; без результата (правка строк, новый файл,
+  // очистка, возврат к проверке) — забываются.
+  useEffect(() => {
+    if (!result) setParams(withoutInvoicePrices)
+  }, [result])
+  const budget = useBudgetDistribution({ estimateId, unit: 'шт', result, items: withResultPrices(items), preview: previewCalculation, apply: applyDistributedPrices, saved: params.resultTools?.budget, onSave: (value) => setResultTool('budget', value) })
 
   useEffect(() => { saveReviewCheck(reviewCheck, estimateId) }, [reviewCheck, estimateId])
 
@@ -300,9 +306,12 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
     if (itemsOverride && updateInputItems) setItems(itemsOverride)
     try {
       const itemsForRequest = itemsToCalculate.map(({ photoUrl: _photoUrl, photoUrls: _photoUrls, ...item }) => ({ ...item, photoUrl: '' }))
-      const calculated = await goodsEstimatesApi.calculate({ ...(paramsOverride ?? params), items: itemsForRequest, source: sourceSnapshot ?? undefined })
+      const requestParams = paramsOverride ?? params
+      const calculated = await goodsEstimatesApi.calculate({ ...requestParams, wto: wtoActive(requestParams), items: itemsForRequest, source: sourceSnapshot ?? undefined })
       if (requestId !== calculationRequestRef.current) return 'расчёт прерван более новым'
       setResult(calculated)
+      // Пересчитано в режиме с ценами: цены по инвойсу уже в результате, запомненные на время ИТП и ИТС не нужны.
+      if (!pricelessMode(calculated.customsValueMode)) setParams((current) => pricelessMode(current.customsValueMode) ? current : withoutInvoicePrices(current))
       setReviewCheck(checkFromResult(estimateId, itemsToCalculate, calculated))
       setStep(3)
       return null
@@ -318,7 +327,8 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
   // Пробный расчёт для подбора цен под бюджет: без показа результата и без сохранения черновика.
   function previewCalculation(nextItems: GoodsItemInput[], paramsOverride?: GoodsParams) {
     const itemsForRequest = nextItems.map(({ photoUrl: _photoUrl, photoUrls: _photoUrls, ...item }) => ({ ...item, photoUrl: '' }))
-    return goodsEstimatesApi.calculate({ ...(paramsOverride ?? params), items: itemsForRequest, source: sourceSnapshot ?? undefined })
+    const requestParams = paramsOverride ?? params
+    return goodsEstimatesApi.calculate({ ...requestParams, wto: wtoActive(requestParams), items: itemsForRequest, source: sourceSnapshot ?? undefined })
   }
 
   function returnToReview() {
@@ -335,12 +345,21 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
   }
 
   // ТС по инвойсу, по ИТП (касса = нетто × ИТП, стоимость строк подбирается по нетто под кассу), по ИТС (ИТС строки × нетто) или по СУР, ИТП, вес, снижение и страна СУР: хранятся в параметрах
-  // сметы, расчёт повторяется с ценами текущего результата. По ИТП, ИТС и СУР цены инвойса на ТС не влияют — подбор под бюджет сбрасывается.
+  // сметы, расчёт повторяется с ценами текущего результата. Подбор под бюджет (итог, пояснения) остаётся в смете:
+  // по ИТП, ИТС и СУР он не показывается, после возврата «По инвойсу» виден снова.
   function changeSir(patch: SirParams) {
-    const nextParams = { ...params, ...patch }
+    const priced = withResultPrices(items)
+    const nextMode = patch.customsValueMode ?? params.customsValueMode
+    // По ИТП и ИТС цены в результате очищены: цены по инвойсу запоминаются в смете до возврата.
+    const leaving = !pricelessMode(params.customsValueMode) && pricelessMode(nextMode)
+    const nextParams = leaving ? { ...params, ...patch, resultTools: { ...params.resultTools, invoicePrices: rememberPrices(items, priced) } } : { ...params, ...patch }
     setParams(nextParams)
-    if (patch.customsValueMode === 'sir' || patch.customsValueMode === 'itp' || patch.customsValueMode === 'its') budget.reset()
-    void calculate(withResultPrices(items), false, nextParams)
+    // «Отменить подбор» не должен вернуть результат другого режима или другой пошлины (Обычный / ВТО+ЕТТ).
+    const modeChanged = patch.customsValueMode !== undefined && (patch.customsValueMode || 'invoice') !== (params.customsValueMode || 'invoice')
+    const wtoChanged = patch.wto !== undefined && Boolean(patch.wto) !== Boolean(params.wto)
+    if (modeChanged || wtoChanged) setPreviousBulkResult(null)
+    // Запомненные цены забываются после успешного расчёта в режиме с ценами (calculate); не пересчиталось — остаются.
+    void calculate(priced, false, nextParams)
   }
 
   // Окно сравнения: та же смета с ценами текущего результата, но с другими параметрами СУР.
@@ -365,7 +384,7 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
   async function exportExcel() {
     setLoading(true); setActivity('export'); setError('')
     try {
-      const blob = await goodsEstimatesApi.exportXlsx({ ...params, items: exportItems(items, result), source: sourceSnapshot ?? undefined })
+      const blob = await goodsEstimatesApi.exportXlsx({ ...params, wto: wtoActive(params), items: exportItems(items, result), source: sourceSnapshot ?? undefined })
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       // Имя файла — по смете и клиенту: в переписке с клиентом видно, к какой смете он относится.

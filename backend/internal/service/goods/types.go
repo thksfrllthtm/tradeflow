@@ -49,6 +49,15 @@ type GoodsCalculationInput struct {
 type GoodsResultTools struct {
 	Budget *GoodsBudgetState `json:"budget,omitempty"`
 	ITP    *GoodsITPState    `json:"itp,omitempty"`
+	// InvoicePrices — цены по инвойсу (правка, подбор под кассу), запомненные при переходе «По ИТП» или
+	// «По ИТС», где цена в результате очищается; по id строки. Возвращаются при возврате «По инвойсу».
+	InvoicePrices map[string]GoodsInvoicePrice `json:"invoicePrices,omitempty"`
+}
+
+// GoodsInvoicePrice — цена строки по инвойсу и цена строки сметы (Base) в момент перехода.
+type GoodsInvoicePrice struct {
+	Price string `json:"price"`
+	Base  string `json:"base"`
 }
 
 // GoodsBudgetState — бюджет, разница с ним и последний подбор: итог, сообщения, пояснения к ценам

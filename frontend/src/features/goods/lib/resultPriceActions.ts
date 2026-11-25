@@ -1,9 +1,11 @@
 import { Dispatch, SetStateAction } from 'react'
-import { GoodsCalculationResult, GoodsItemInput } from '@/shared/types/goods'
+import { GoodsCalculationResult, GoodsItemInput, GoodsResultTools, InvoicePrices } from '@/shared/types/goods'
 
 type PriceState = {
   items: GoodsItemInput[]
   result: GoodsCalculationResult | null
+  // Цены по инвойсу, запомненные на время ИТП и ИТС (resultTools.invoicePrices сметы).
+  invoicePrices?: InvoicePrices
   previousBulkResult: GoodsCalculationResult | null
   setItems: Dispatch<SetStateAction<GoodsItemInput[]>>
   setResult: Dispatch<SetStateAction<GoodsCalculationResult | null>>
@@ -15,11 +17,42 @@ type PriceState = {
 // Поле строки в колонке цены таблицы результата: цена единицы или ИТС (USD за 1 кг, режим «по ИТС»).
 export type PriceField = 'pricePerPair' | 'itsUsdPerKg'
 
+// По ИТП и по ИТС сервер очищает цену в результате, поэтому цены по инвойсу (правка, подбор под кассу)
+// запоминаются в смете (resultTools.invoicePrices) при переходе туда и возвращаются при возврате.
+// base — цена строки сметы в момент перехода: если её с тех пор поменяли, остаётся новая. После открытия
+// сметы цена строки — снова из Excel (ensureItemIds): это не правка, запомненная цена возвращается.
+// Ограничение: цену, которую в ИТП вручную вернули ровно к значению из Excel, от перезагрузки не отличить —
+// её тоже заменит запомненная.
+const rowKey = (item: GoodsItemInput, index: number) => item.id ?? String(index)
+
+// priced — те же строки с ценами текущего результата (withResultPrices).
+export function rememberPrices(items: GoodsItemInput[], priced: GoodsItemInput[]): InvoicePrices {
+  return Object.fromEntries(items.map((item, index) => [rowKey(item, index), { price: priced[index]?.pricePerPair ?? item.pricePerPair, base: item.pricePerPair }]))
+}
+
+export function withRememberedPrices(items: GoodsItemInput[], saved: InvoicePrices | undefined) {
+  if (!saved) return items
+  return items.map((item, index) => {
+    const kept = saved[rowKey(item, index)]
+    const untouched = kept && (item.pricePerPair === kept.base || item.pricePerPair === (item.sourcePricePerPair ?? ''))
+    return untouched ? { ...item, pricePerPair: kept.price } : item
+  })
+}
+
+// Режимы, где сервер очищает цену единицы в результате.
+export const pricelessMode = (mode?: string) => mode === 'itp' || mode === 'its'
+
+// Запомненные цены больше не нужны: строки сметы сменились или смета пересчитана в режиме с ценами.
+export const withoutInvoicePrices = <T extends { resultTools?: GoodsResultTools }>(params: T): T =>
+  params.resultTools?.invoicePrices ? { ...params, resultTools: { ...params.resultTools, invoicePrices: undefined } } : params
+
 // Этап 3: временные цены единицы — ручная правка, цены подбора под бюджет и откат; пересчёт с этими ценами.
-export function resultPriceActions({ items, result, previousBulkResult, setItems, setResult, setPreviousBulkResult, calculate }: PriceState) {
+export function resultPriceActions({ items, result, invoicePrices, previousBulkResult, setItems, setResult, setPreviousBulkResult, calculate }: PriceState) {
   // Строки с ценами текущего результата (правка, подбор под бюджет) — для пересчёта без потери этих цен.
+  // Результат по ИТП или ИТС цен не содержит — тогда цены по инвойсу берутся из запомненных.
   function withResultPrices(list: GoodsItemInput[]) {
-    return list.map((item, itemIndex) => ({ ...item, pricePerPair: result?.items[itemIndex]?.pricePerPair || item.pricePerPair }))
+    const base = pricelessMode(result?.customsValueMode) ? withRememberedPrices(list, invoicePrices) : list
+    return base.map((item, itemIndex) => ({ ...item, pricePerPair: result?.items[itemIndex]?.pricePerPair || item.pricePerPair }))
   }
 
   return {

@@ -29,3 +29,23 @@ func TestDraftPatchKeepsResultTools(t *testing.T) {
 		t.Fatal("испорченное состояние должно отклоняться")
 	}
 }
+
+// Цены по инвойсу, запомненные на время «По ИТП» и «По ИТС», сохраняются патчем и приходят обратно при открытии сметы.
+func TestDraftPatchKeepsInvoicePrices(t *testing.T) {
+	tools := `{"budget":{"amount":"1000","gapMin":"35","gapMax":"45","gapMode":"under"},"invoicePrices":{"row-1":{"price":"7.5","base":""},"row-2":{"price":"12","base":"10"}}}`
+	var change repository.GoodsDraftPatch
+	if err := prepareInputPatch(map[string]json.RawMessage{"resultTools": json.RawMessage(tools)}, &change); err != nil {
+		t.Fatal(err)
+	}
+	record, err := decodeGoodsEstimate(repository.GoodsEstimate{InputSnapshot: repository.JSON(change.Input)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prices := record.Input.ResultTools.InvoicePrices
+	if prices["row-1"] != (GoodsInvoicePrice{Price: "7.5", Base: ""}) || prices["row-2"] != (GoodsInvoicePrice{Price: "12", Base: "10"}) {
+		t.Fatalf("invoicePrices = %+v (input %s)", prices, change.Input)
+	}
+	if err := prepareInputPatch(map[string]json.RawMessage{"resultTools": json.RawMessage(`{"invoicePrices":{"row-1":{"price":7.5}}}`)}, &change); err == nil {
+		t.Fatal("цена не строкой должна отклоняться")
+	}
+}
