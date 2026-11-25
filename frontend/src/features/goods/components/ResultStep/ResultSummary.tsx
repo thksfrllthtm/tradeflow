@@ -4,7 +4,7 @@ import { formatRuDate } from '@/shared/lib/dates'
 import { moneyText } from '@/shared/lib/rounding'
 import { GoodsCalculationResult } from '@/shared/types/goods'
 import { CopyCode } from '@/shared/components/CopyCode/CopyCode'
-import { calculatedRows, customsPaymentsUsd, displayNumber, hasAntiDumping, parseCalculatorNumber } from '../../lib/resultValues'
+import { calculatedRows, customsPaymentsUsd, displayNumber, hasAntiDumping, parseCalculatorNumber, rowPaymentKzt } from '../../lib/resultValues'
 import './ResultSummary.css'
 
 type SummaryProps = {
@@ -49,9 +49,17 @@ export function ResultSummary({ result, calculating, delivery, sirInvoiceRows, i
     { label: 'Сбор', value: result.totals.feeKzt, title: 'Таможенный сбор' },
   ]
   const total = displayNumber(result.totals.customsPaymentsKzt)
-  // «По ВТО»: растаможка по ЕТТ (тот же расчёт без ВТО) и по ВТО — двумя строками; старый сервер расчёта по ЕТТ не присылает.
-  const ett = notCalculated ? undefined : result.withoutWto
   const usdText = (value: number | null) => value === null ? '—' : formatMoney(moneyText(value), 'USD')
+  // «По ВТО»: «К оплате» двумя частями — товары со ставкой РК по ВТО (сумма колонки «К оплате» их строк) и остальные,
+  // по ЕТТ (итог минус ВТО: сюда же сбор строк с ошибкой, который входит в итог). В тиынах — части в сумме дают итог.
+  // Ни у одной строки нет ставки ВТО (старый сервер или ставок РК нет) — таблицы нет.
+  const wtoRows = notCalculated || sirTotal === null ? [] : result.items.filter((item) => !item.excluded && item.wtoRate)
+  const wtoCents = wtoRows.reduce((total, item) => total + Math.round((parseCalculatorNumber(rowPaymentKzt(item)) ?? 0) * 100), 0)
+  const rate = parseCalculatorNumber(result.usdKzt)
+  const wtoParts = wtoRows.length === 0 ? [] : [
+    { label: 'ЕТТ', cents: Math.round((sirTotal ?? 0) * 100) - wtoCents, title: 'Растаможка товаров без ставки РК по ВТО (по ЕТТ)' },
+    { label: 'ВТО', cents: wtoCents, title: 'Растаможка товаров со ставкой РК по ВТО' },
+  ]
 
   return (
     <section className={calculating ? 'rs-summary card calculating' : 'rs-summary card'} aria-label="Итоги расчёта" aria-busy={calculating}>
@@ -76,10 +84,9 @@ export function ResultSummary({ result, calculating, delivery, sirInvoiceRows, i
             {result.eurKzt && <div><dt>Курс EUR</dt><dd>{formatMoney(result.eurKzt, 'KZT')}</dd></div>}
           </dl>
         </div>
-        {ett && <table className="rs-wto-sum" aria-label="Растаможка по ЕТТ и по ВТО">
+        {wtoParts.length > 0 && <table className="rs-wto-sum" aria-label="Растаможка по ЕТТ и по ВТО">
           <tbody>
-            <tr title="Растаможка к оплате по ставкам ЕТТ"><th scope="row">ЕТТ</th><td>{formatMoney(ett.totals.customsPaymentsKzt, 'KZT')}</td><td>{usdText(customsPaymentsUsd(ett))}</td></tr>
-            <tr title="Растаможка к оплате по ставкам РК по ВТО; где ставки РК нет — по ЕТТ"><th scope="row">ВТО</th><td>{formatMoney(result.totals.customsPaymentsKzt, 'KZT')}</td><td>{usdText(usd)}</td></tr>
+            {wtoParts.map((part) => <tr key={part.label} title={part.title}><th scope="row">{part.label}</th><td>{formatMoney(moneyText(part.cents / 100), 'KZT')}</td><td>{usdText(rate !== null && rate > 0 ? part.cents / 100 / rate : null)}</td></tr>)}
           </tbody>
         </table>}
         <dl className="rs-sum-parts">

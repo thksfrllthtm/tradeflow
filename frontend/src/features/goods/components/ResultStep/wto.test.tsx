@@ -53,14 +53,16 @@ const wtoResult = (withoutWto?: GoodsCalculationResult) => ({ usdKzt: '500', ite
 describe('ResultSummary: «По ВТО»', () => {
   const render = (result: GoodsCalculationResult) => renderToStaticMarkup(<ResultSummary result={result} calculating={false} delivery={false} sirInvoiceRows={null} invoiceTotal={null} onCompare={() => {}} tools={null} />)
 
-  it('итог по ЕТТ и по ВТО — двумя строками, KZT и USD', () => {
-    const html = render(wtoResult(ett))
-    expect(html).toContain(`<th scope="row">ЕТТ</th><td>${formatMoney('500.00', 'KZT')}</td><td>${formatMoney('1.00', 'USD')}</td>`)
-    expect(html).toContain(`<th scope="row">ВТО</th><td>${formatMoney('450.00', 'KZT')}</td><td>${formatMoney('0.90', 'USD')}</td>`)
+  it('«К оплате» двумя частями: строки без ставки РК (ЕТТ) и со ставкой РК (ВТО), KZT и USD', () => {
+    // Строка без ВТО: 80 + 160 = 240; со ставкой РК: 50 + 160 = 210; вместе — итог 450. Расчёт по ЕТТ (withoutWto) не нужен.
+    const html = render(wtoResult())
+    expect(html).toContain(`<tr title="Растаможка товаров без ставки РК по ВТО (по ЕТТ)"><th scope="row">ЕТТ</th><td>${formatMoney('240.00', 'KZT')}</td><td>${formatMoney('0.48', 'USD')}</td></tr>`)
+    expect(html).toContain(`<tr title="Растаможка товаров со ставкой РК по ВТО"><th scope="row">ВТО</th><td>${formatMoney('210.00', 'KZT')}</td><td>${formatMoney('0.42', 'USD')}</td></tr>`)
+    expect(render(wtoResult(ett))).toContain(formatMoney('240.00', 'KZT'))
   })
 
-  it('нет расчёта по ЕТТ (старый сервер) — строк ЕТТ/ВТО нет', () => {
-    expect(render(wtoResult())).not.toContain('rs-wto-sum')
+  it('ни у одной строки нет ставки ВТО (старый сервер) — строк ЕТТ/ВТО нет', () => {
+    expect(render(ett)).not.toContain('rs-wto-sum')
   })
 })
 
