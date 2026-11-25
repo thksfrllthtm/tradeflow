@@ -173,7 +173,7 @@ export function ResultStep({
   const sirRows = includedRows.filter((item) => item.customsBasis === 'sir').length
   const calculating = activity === 'calculate'
   const { priceOf, priceInput } = usePriceInput({
-    result, items, notes: aiNotes, sirMode, field: itsMode ? 'itsUsdPerKg' : 'pricePerPair', tableRef, onPriceChange, onPriceBlur,
+    result, items, notes: aiNotes, sirMode, locked: wtoActive(sir), field: itsMode ? 'itsUsdPerKg' : 'pricePerPair', tableRef, onPriceChange, onPriceBlur,
     onFocusCell: (index, cellIndex) => { setSelected(index); if (cellIndex !== null) setActiveCol(cellIndex) },
   })
 
@@ -391,7 +391,7 @@ export function ResultStep({
       </>} footer={<SirControls sir={sir} sirRows={sirRows} totalRows={includedRows.length} netKg={includedRows.reduce((sum, item) => sum + (Number(item.netKg) || 0), 0)} disabled={loading} onChange={onSirChange}>
         {/* Бюджет и подбор цен — в нижней строке справа; по ИТП и по СУР цены не подбираются. */}
         {!fixedValue && <>
-          <BudgetMeter budget={budget} totalUsd={notCalculated ? null : customsPaymentsUsd(result)} />
+          {!wtoActive(sir) && <BudgetMeter budget={budget} totalUsd={notCalculated ? null : customsPaymentsUsd(result)} />}
           <BudgetRunButton budget={budget} disabled={loading || pendingRun !== null} primary={noPrices && !hasCodeProblems} blockedReason={codeFirst ?? nothingToPrice} wto={wtoActive(sir)} onRun={startRun} onUndo={onUndoPrices} canUndo={canUndoPrices} onRestore={restoreInitial} canRestore={replaceable > 0} />
         </>}
       </SirControls>} />

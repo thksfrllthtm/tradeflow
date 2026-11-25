@@ -28,11 +28,11 @@ describe('SirControls: пошлина ЕТТ | ВТО', () => {
   it('вкладки «По ВТО» нет; по инвойсу — «Пошлина ЕТТ | ВТО», с ВТО полоса бирюзовая', () => {
     const ettHtml = render({ customsValueMode: 'invoice' })
     expect(ettHtml).not.toContain('По ВТО')
-    expect(ettHtml).toContain('<span class="sir-field">Пошлина</span><button type="button" aria-checked="true">Обычный</button><button type="button" aria-checked="false">ВТО+ЕТТ</button>')
+    expect(ettHtml).toContain('<span class="sir-field">Пошлина</span><button type="button" aria-checked="true">Обычный</button><button type="button" aria-checked="false">ВТО + ЕТТ</button>')
     expect(ettHtml).toContain('class="sir-bar"')
     const html = render({ customsValueMode: 'invoice', wto: true })
     expect(html).toContain('<button type="button" aria-checked="true">По инвойсу</button>')
-    expect(html).toContain('<button type="button" aria-checked="true">ВТО+ЕТТ</button>')
+    expect(html).toContain('<button type="button" aria-checked="true">ВТО + ЕТТ</button>')
     expect(html).toContain('class="sir-bar on wto"')
   })
 

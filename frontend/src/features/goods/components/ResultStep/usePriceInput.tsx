@@ -10,6 +10,8 @@ type Options = {
   // Строки с ценой, оценённой ИИ: их цена не считается правкой.
   notes: Record<number, string>
   sirMode: boolean
+  // Пошлина «ВТО + ЕТТ»: цены не меняются — их подбирают и правят при пошлине «Обычный».
+  locked?: boolean
   // Что в поле: цена единицы или, в режиме «по ИТС», ИТС строки (USD за 1 кг; источник — строки сметы).
   field: PriceField
   tableRef: RefObject<HTMLTableElement | null>
@@ -20,7 +22,7 @@ type Options = {
 }
 
 // Поле цены строки — одно и то же в таблице и в панели.
-export function usePriceInput({ result, items, notes, sirMode, field, tableRef, onPriceChange, onPriceBlur, onFocusCell }: Options) {
+export function usePriceInput({ result, items, notes, sirMode, locked = false, field, tableRef, onPriceChange, onPriceBlur, onFocusCell }: Options) {
   // Цена, которую сейчас вводят: пока поле в фокусе, показываем ровно её (в том числе пустую),
   // иначе стёртое поле сразу заполнилось бы рассчитанной ценой. Пересчёт — при выходе из поля.
   const [draftPrices, setDraftPrices] = useState<Record<number, string>>({})
@@ -68,8 +70,8 @@ export function usePriceInput({ result, items, notes, sirMode, field, tableRef, 
       inputMode="decimal"
       value={price.replace('.', ',')}
       placeholder="—"
-      disabled={item.excluded || (sirMode && !inTable)}
-      title={edited ? `В Excel: ${displayNumber(source?.sourcePricePerPair)} USD` : undefined}
+      disabled={item.excluded || locked || (sirMode && !inTable)}
+      title={locked ? 'Цены меняются при пошлине «Обычный»' : edited ? `В Excel: ${displayNumber(source?.sourcePricePerPair)} USD` : undefined}
       onFocus={(event) => {
         editStartRef.current = { index, value: price }
         // Поле в таблице — рамка выбранной ячейки на цене (щелчок по полю до строки не доходит, фокус — с клавиатуры).

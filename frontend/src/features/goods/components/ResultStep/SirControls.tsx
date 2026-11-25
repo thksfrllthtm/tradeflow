@@ -134,7 +134,7 @@ export function SirControls({ sir, sirRows, totalRows, netKg, disabled, onChange
       <span className="sir-field">Пошлина</span>
       <Segmented role="radiogroup" label="Пошлина по ЕТТ или по ВТО" value={wto ? 'wto' : 'ett'} onChange={(value) => onChange({ wto: value === 'wto' })} options={[
         { value: 'ett', label: 'Обычный', disabled, title: 'Пошлина по Единому таможенному тарифу ЕАЭС' },
-        { value: 'wto', label: 'ВТО+ЕТТ', disabled, title: 'Пошлина по ставкам РК по обязательствам ВТО (перечень, Решение Совета ЕЭК № 59); где ставки РК нет — по ЕТТ' },
+        { value: 'wto', label: 'ВТО + ЕТТ', disabled, title: 'Пошлина по ставкам РК по обязательствам ВТО (перечень, Решение Совета ЕЭК № 59); где ставки РК нет — по ЕТТ' },
       ]} />
     </>}
     {mode === 'itp' && <>
