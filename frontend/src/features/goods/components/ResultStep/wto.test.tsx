@@ -1,70 +1,98 @@
-import { isValidElement, ReactElement, ReactNode } from 'react'
+import { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { GoodsCalculationResult } from '@/shared/types/goods'
-import { ResultMenu } from './ResultMenu'
+import { formatMoney } from '@/shared/lib/formatDisplayNumber'
+import { GoodsCalculationResult, SirParams } from '@/shared/types/goods'
 import { ResultRow, ResultTable } from './ResultTable'
+import { ResultSummary } from './ResultSummary'
+import { SirControls } from './SirControls'
 
-// Без DOM: меню рисуется открытым на месте (без портала).
-const close = vi.fn()
-vi.mock('@/shared/components/Popover/Popover', () => ({
-  usePopover: () => ({ anchor: { current: null }, open: true, setOpen: () => {}, toggle: () => {}, close }),
-  Menu: ({ children }: { children: ReactNode }) => <>{children}</>,
-  MenuItem: ({ children }: { children: ReactNode }) => <button type="button">{children}</button>,
+// Без DOM: переключатель рисуется кнопками, его onChange запоминается по подписи группы.
+const segmented = new Map<string, (value: string) => void>()
+vi.mock('@/shared/components/Segmented/Segmented', () => ({
+  Segmented: ({ label, value, options, onChange }: { label: string; value: string; options: { value: string; label: ReactNode }[]; onChange: (value: string) => void }) => {
+    segmented.set(label, onChange)
+    return <>{options.map((option) => <button key={option.value} type="button" aria-checked={option.value === value}>{option.label}</button>)}</>
+  },
 }))
 
-type Props = { children?: ReactNode; type?: string; onChange?: (event: unknown) => void }
-function findWtoCheckbox(node: ReactNode): ReactElement<Props> | null {
-  if (Array.isArray(node)) return node.map(findWtoCheckbox).find(Boolean) ?? null
-  if (!isValidElement<Props>(node)) return null
-  const children = ([] as ReactNode[]).concat(node.props.children)
-  if (node.type === 'label' && children.includes('С ВТО (ставки РК)')) return children.find((child) => isValidElement<Props>(child) && child.props.type === 'checkbox') as ReactElement<Props>
-  return findWtoCheckbox(node.props.children)
-}
+const MODE = 'Как считать таможенную стоимость'
 
-describe('ResultMenu: «С ВТО»', () => {
-  const props = { loading: false, allColumns: false, onCompare: () => {}, onAllColumns: () => {} }
+describe('SirControls: вкладка «По ВТО»', () => {
+  const render = (sir: SirParams, onChange: (patch: SirParams) => void = () => {}) =>
+    renderToStaticMarkup(<SirControls sir={sir} sirRows={0} totalRows={1} netKg={0} disabled={false} onChange={onChange} />)
 
-  it('показывает состояние галочки', () => {
-    expect(renderToStaticMarkup(<ResultMenu {...props} wto onWto={() => {}} />)).toMatch(/<input type="checkbox" checked=""\/>С ВТО \(ставки РК\)/)
-    expect(renderToStaticMarkup(<ResultMenu {...props} wto={false} onWto={() => {}} />)).toMatch(/<input type="checkbox"\/>С ВТО \(ставки РК\)/)
+  it('есть пятой вкладкой и активна при wto', () => {
+    expect(render({ customsValueMode: 'invoice' })).toContain('<button type="button" aria-checked="false">По ВТО</button>')
+    const html = render({ customsValueMode: 'invoice', wto: true })
+    expect(html).toContain('<button type="button" aria-checked="true">По ВТО</button>')
+    expect(html).toContain('<button type="button" aria-checked="false">По инвойсу</button>')
+    expect(html).toContain('class="sir-bar on wto"')
   })
 
-  it('переключает и закрывает меню', () => {
-    const onWto = vi.fn()
-    findWtoCheckbox(ResultMenu({ ...props, wto: false, onWto }))?.props.onChange?.({ target: { checked: true } })
-    expect(onWto).toHaveBeenCalledWith(true)
-    expect(close).toHaveBeenCalled()
+  it('«По ВТО» — ТС по инвойсу и wto, другая вкладка снимает wto', () => {
+    const onChange = vi.fn()
+    render({ customsValueMode: 'sir' }, onChange)
+    segmented.get(MODE)?.('wto')
+    expect(onChange).toHaveBeenLastCalledWith({ customsValueMode: 'invoice', wto: true })
+    render({ customsValueMode: 'invoice', wto: true }, onChange)
+    segmented.get(MODE)?.('sir')
+    expect(onChange).toHaveBeenLastCalledWith({ customsValueMode: 'sir', wto: false })
+    segmented.get(MODE)?.('invoice')
+    expect(onChange).toHaveBeenLastCalledWith({ customsValueMode: 'invoice', wto: false })
   })
 })
 
-describe('ResultTable: «К оплате без ВТО»', () => {
-  const item = (dutyKzt: string, wtoRate?: string) => ({ code: '6403', pairs: '10', dutyKzt, antiDumpingKzt: '', vatKzt: '160.00', feeKzt: '', errors: [], warnings: [], excluded: false, wtoRate })
-  const result = (withoutWto?: GoodsCalculationResult) => ({
-    usdKzt: '500', items: [item('50.00', '5%'), item('100.00')],
-    totals: { totalCount: 2, calculatedCount: 2, customsPaymentsKzt: '470.00', totalCostUsd: '', totalDeliveryUsd: '' },
-    withoutWto,
-  }) as unknown as GoodsCalculationResult
-  const render = (value: GoodsCalculationResult) => {
+const snapshot = (percent: string) => ({ duty: { type: 'percentage', percent } })
+const item = (dutyKzt: string, duty: string, wtoRate?: string) => ({ code: '6403', pairs: '10', dutyKzt, antiDumpingKzt: '', vatKzt: '160.00', feeKzt: '', errors: [], warnings: [], excluded: false, status: 'calculated', directorySnapshot: snapshot(duty), wtoRate })
+const totals = (customsPaymentsKzt: string) => ({ totalCount: 2, calculatedCount: 2, customsPaymentsKzt, dutyKzt: '', antiDumpingKzt: '', vatKzt: '', feeKzt: '', customsValueKzt: '', totalCostUsd: '', totalDeliveryUsd: '' })
+// С ВТО: строка 1 — ставка РК 5% (ЕТТ 10%), строка 2 — ставки РК нет, ЕТТ 8%.
+const ett = { usdKzt: '500', items: [item('100.00', '10'), item('80.00', '8')], totals: totals('500.00') } as unknown as GoodsCalculationResult
+const wtoResult = (withoutWto?: GoodsCalculationResult) => ({ usdKzt: '500', items: [item('50.00', '5', '5'), item('80.00', '8')], totals: totals('450.00'), withoutWto }) as unknown as GoodsCalculationResult
+
+describe('ResultSummary: «По ВТО»', () => {
+  const render = (result: GoodsCalculationResult) => renderToStaticMarkup(<ResultSummary result={result} calculating={false} delivery={false} sirInvoiceRows={null} invoiceTotal={null} onCompare={() => {}} tools={null} />)
+
+  it('итог по ЕТТ и по ВТО — двумя строками, KZT и USD', () => {
+    const html = render(wtoResult(ett))
+    expect(html).toContain(`<th scope="row">ЕТТ</th><td>${formatMoney('500.00', 'KZT')}</td><td>${formatMoney('1.00', 'USD')}</td>`)
+    expect(html).toContain(`<th scope="row">ВТО</th><td>${formatMoney('450.00', 'KZT')}</td><td>${formatMoney('0.90', 'USD')}</td>`)
+  })
+
+  it('нет расчёта по ЕТТ (старый сервер) — строк ЕТТ/ВТО нет', () => {
+    expect(render(wtoResult())).not.toContain('rs-wto-sum')
+  })
+})
+
+describe('ResultTable: «По ВТО»', () => {
+  const render = (value: GoodsCalculationResult, sir: SirParams) => {
     const rows = value.items.map((row, index) => ({ item: row, index, state: 'ok', problems: [], names: { main: `Товар ${index + 1}`, sub: '' }, code: row.code, attention: false }) as ResultRow)
-    return renderToStaticMarkup(<ResultTable result={value} items={[]} rows={rows} visible={rows} common={new Set()} allColumns={false} sir={{}} delivery={false} notCalculated={false}
+    return renderToStaticMarkup(<ResultTable result={value} items={[]} rows={rows} visible={rows} common={new Set()} allColumns={false} sir={sir} delivery={false} notCalculated={false}
       filtered={false} emptyText="" onShowAll={() => {}} selected={null} flashRow={null} loading={false} onRowClick={() => {}} priceOf={() => ''} priceInput={() => null}
       onAntiDumpingChoice={() => {}} wrapRef={{ current: null }} tableRef={{ current: null }} />)
   }
 
-  it('есть расчёт без ВТО — колонка с его суммами по строкам и пометка «ВТО» у строки со ставкой РК', () => {
-    const plain = result()
-    plain.items[0].dutyKzt = '150.00'
-    plain.totals.customsPaymentsKzt = '570.00'
-    const html = render(result(plain))
-    expect(html).toContain('К оплате без ВТО, KZT')
-    expect(html).toContain('title="Ставка РК по ВТО: 5%">ВТО</small>')
-    expect(html.match(/ВТО<\/small>/g)).toHaveLength(1)
-    expect(html).toMatch(/<td>310(,|\.)00<\/td>/)
-    expect(html).toMatch(/<td>570(,|\.)00<\/td>/)
+  it('строка со ставкой РК подсвечена, пошлина «ЕТТ → ВТО», колонка «К оплате по ЕТТ»', () => {
+    const html = render(wtoResult(ett), { customsValueMode: 'invoice', wto: true })
+    expect(html.match(/class="[^"]*rs-wto-row/g)).toHaveLength(1)
+    expect(html).toMatch(/id="rs-row-0" class="[^"]*rs-wto-row/)
+    expect(html).toContain('Пошлина, %')
+    expect(html).toContain('<td class="rs-duty-rate">10% → 5%</td>')
+    expect(html).toContain('<td class="rs-duty-rate">8%</td>')
+    expect(html).toContain('К оплате по ЕТТ, KZT')
+    expect(html).toMatch(/<td>260(,|\.)00<\/td>/)
+    expect(html).toMatch(/<td>500(,|\.)00<\/td>/)
   })
 
-  it('нет расчёта без ВТО (старый сервер) — колонки нет', () => {
-    expect(render(result())).not.toContain('без ВТО')
+  it('старый сервер — колонка ставки есть, без стрелки, подсветки и «К оплате по ЕТТ»', () => {
+    const old = { usdKzt: '500', items: [item('100.00', '10'), item('80.00', '8')], totals: totals('500.00') } as unknown as GoodsCalculationResult
+    const html = render(old, { customsValueMode: 'invoice', wto: true })
+    expect(html).toContain('<td class="rs-duty-rate">10%</td>')
+    expect(html).not.toContain('rs-wto-row')
+    expect(html).not.toContain('по ЕТТ')
+  })
+
+  it('не «По ВТО» — колонки ставки нет', () => {
+    expect(render(ett, { customsValueMode: 'invoice' })).not.toContain('Пошлина, %')
   })
 })

@@ -65,6 +65,8 @@
 .goods-page .rs-table :is(th, td):last-child { border-right: 0; }
 .goods-page .rs-table tbody tr { cursor: pointer; }
 .goods-page .rs-table tbody tr:nth-child(even) td { background: var(--tf-card); }
+/* «По ВТО»: строка со ставкой РК — цветом режима; наведение и выбор (ниже) — поверх. */
+.goods-page .rs-table tbody tr.rs-wto-row td { background: var(--tf-teal-bg); }
 .goods-page .rs-table tbody tr:hover td { background: var(--xl-hover); }
 /* Выбранная строка — светлая, выбранная ячейка — в зелёной рамке, заголовок её колонки подсвечен (как в Excel). */
 .goods-page .rs-table tbody tr.selected td, .goods-page .rs-table tbody tr.selected:hover td { background: var(--tf-green-soft); }
@@ -111,10 +113,13 @@
 .goods-page .rs-table .rs-code { text-align: left; }
 .goods-page .rs-table .rs-code .copy-code { margin-left: -4px; color: var(--tf-text); font-family: var(--tf-mono); font-size: var(--fs-md); font-weight: 400; letter-spacing: 0; }
 .goods-page .rs-table td.rs-pay { font-weight: 600; }
-/* «С ВТО»: колонка «К оплате без ВТО» (в обоих видах) и пометка «ВТО» у строки со ставкой РК по ВТО. */
+/* «По ВТО»: колонки «Пошлина, %» и «К оплате по ЕТТ» (в обоих видах); длинная ставка («8% плюс 0,05 EUR/кг → …») переносится. */
+.goods-page .rs-table th.rs-duty-rate { width: 120px; white-space: normal; }
+.goods-page .rs-table td.rs-duty-rate { white-space: normal; }
 .goods-page .rs-table th.rs-pay-nowto { width: 136px; white-space: normal; }
+.goods-page .rs-table-wrap:not(.wide) .rs-table:has(th.rs-duty-rate) { min-width: 958px; }
 .goods-page .rs-table-wrap:not(.wide) .rs-table:has(th.rs-pay-nowto) { min-width: 974px; }
-.goods-page .rs-table .rs-wto { margin-right: 6px; color: var(--tf-muted); font-weight: 400; cursor: help; }
+.goods-page .rs-table-wrap:not(.wide) .rs-table:has(th.rs-duty-rate):has(th.rs-pay-nowto) { min-width: 1094px; }
 
 /* Цена — поле, которое выглядит как текст; рамка — при наведении и вводе. */
 .goods-page .rs-table .price-field { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }

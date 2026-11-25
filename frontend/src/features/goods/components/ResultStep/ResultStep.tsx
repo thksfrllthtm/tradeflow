@@ -60,7 +60,7 @@ type Props = {
   onCloseAgent?: () => void
   // «Учитывать строку в расчёте»; смета пересчитывается.
   onToggleIncluded: (index: number, included: boolean) => void
-  // Таможенная стоимость по инвойсу или по СУР, параметры СУР и «С ВТО» (wto); смета пересчитывается.
+  // Таможенная стоимость по инвойсу, по ИТП, по ИТС, по СУР или «По ВТО» (по инвойсу + wto), параметры СУР; смета пересчитывается.
   sir: SirParams
   onSirChange: (patch: SirParams) => void
   // Пробный расчёт с другими параметрами СУР — для окна сравнения; смета не меняется.
@@ -381,7 +381,7 @@ export function ResultStep({
             icon={<DownloadIcon />}>
             Экспорт в Excel
           </Button>
-          <ResultMenu loading={loading} allColumns={allColumns} wto={Boolean(sir.wto)} onCompare={() => setCompareOpen(true)} onAllColumns={onAllColumns} onWto={(wto) => onSirChange({ wto })} />
+          <ResultMenu loading={loading} allColumns={allColumns} onCompare={() => setCompareOpen(true)} onAllColumns={onAllColumns} />
         </div>
       </>} footer={<SirControls sir={sir} sirRows={sirRows} totalRows={includedRows.length} netKg={includedRows.reduce((sum, item) => sum + (Number(item.netKg) || 0), 0)} disabled={loading} onChange={onSirChange}>
         {/* Бюджет и подбор цен — в нижней строке справа; по ИТП и по СУР цены не подбираются. */}

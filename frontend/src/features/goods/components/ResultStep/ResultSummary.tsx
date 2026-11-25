@@ -49,8 +49,9 @@ export function ResultSummary({ result, calculating, delivery, sirInvoiceRows, i
     { label: 'Сбор', value: result.totals.feeKzt, title: 'Таможенный сбор' },
   ]
   const total = displayNumber(result.totals.customsPaymentsKzt)
-  // «С ВТО»: итог того же расчёта без ВТО (старый сервер его не присылает).
-  const noWtoTotal = notCalculated ? '' : String(result.withoutWto?.totals.customsPaymentsKzt ?? '').trim()
+  // «По ВТО»: растаможка по ЕТТ (тот же расчёт без ВТО) и по ВТО — двумя строками; старый сервер расчёта по ЕТТ не присылает.
+  const ett = notCalculated ? undefined : result.withoutWto
+  const usdText = (value: number | null) => value === null ? '—' : formatMoney(moneyText(value), 'USD')
 
   return (
     <section className={calculating ? 'rs-summary card calculating' : 'rs-summary card'} aria-label="Итоги расчёта" aria-busy={calculating}>
@@ -58,7 +59,7 @@ export function ResultSummary({ result, calculating, delivery, sirInvoiceRows, i
         <div className="rs-sum-total">
           {/* «≈ USD», «без N строк» (или проблемы) и «пересчёт…» — мелко в строке подписи: итог в две строки, как слагаемые. */}
           <span className="rs-sum-label">К оплате{!notCalculated && <><span className="rs-sum-sub">
-            {` · ≈ ${usd === null ? '—' : formatMoney(moneyText(usd), 'USD')}`}
+            {` · ≈ ${usdText(usd)}`}
             {!problems && missing > 0 && ` · без ${missing} из ${result.totals.totalCount} строк`}
             {calculating && <em> · пересчёт…</em>}
           </span>{problems && <> · {problems}</>}</>}</span>
@@ -75,15 +76,17 @@ export function ResultSummary({ result, calculating, delivery, sirInvoiceRows, i
             {result.eurKzt && <div><dt>Курс EUR</dt><dd>{formatMoney(result.eurKzt, 'KZT')}</dd></div>}
           </dl>
         </div>
+        {ett && <table className="rs-wto-sum" aria-label="Растаможка по ЕТТ и по ВТО">
+          <tbody>
+            <tr title="Растаможка к оплате по ставкам ЕТТ"><th scope="row">ЕТТ</th><td>{formatMoney(ett.totals.customsPaymentsKzt, 'KZT')}</td><td>{usdText(customsPaymentsUsd(ett))}</td></tr>
+            <tr title="Растаможка к оплате по ставкам РК по ВТО; где ставки РК нет — по ЕТТ"><th scope="row">ВТО</th><td>{formatMoney(result.totals.customsPaymentsKzt, 'KZT')}</td><td>{usdText(usd)}</td></tr>
+          </tbody>
+        </table>}
         <dl className="rs-sum-parts">
           {parts.map((part) => <div className="rs-part" key={part.label} title={part.title}>
             <dt>{part.label}</dt>
             <dd>{formatMoney(part.value, 'KZT')}</dd>
           </div>)}
-          {noWtoTotal && <div className="rs-part" title="Растаможка к оплате по обычным ставкам, без ставок РК по ВТО">
-            <dt>Без ВТО</dt>
-            <dd>{formatMoney(noWtoTotal, 'KZT')}</dd>
-          </div>}
           {/* По СУР — насколько больше или меньше, чем по инвойсу; по нажатию — сравнение. */}
           {diff !== null && <div className="rs-part">
             <dt>Разница с инвойсом</dt>
