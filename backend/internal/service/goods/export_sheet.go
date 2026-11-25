@@ -10,6 +10,7 @@ import (
 	"fmt"
 	_ "image/jpeg" // photo decoders for AddPictureFromBytes
 	_ "image/png"
+	"slices"
 	"strings"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
@@ -137,7 +138,30 @@ func writeExportRows(book *excelize.File, styles exportStyles, input GoodsCalcul
 	_ = book.SetCellStyle(sheet, exportCell(exportFirstNumber, totalRow), exportCell(exportLastNumber, totalRow), styles.totalNumber)
 	_ = book.SetCellStyle(sheet, exportCell(exportGrossColumn, totalRow), exportCell(exportNetColumn, totalRow), styles.totalWeight)
 	_ = book.AutoFilter(sheet, "A1:"+exportCell(len(headers), len(result.Items)+1), nil)
+	if result.WithoutWTO != nil {
+		writeExportWithoutWTOColumn(book, styles, sheet, result)
+	}
 	return nil
+}
+
+// writeExportWithoutWTOColumn — смета «с ВТО»: справа от «Растаможка, KZT» вставляется растаможка
+// строк по ЕТТ (тот же расчёт без ставок РК, строки в том же порядке).
+func writeExportWithoutWTOColumn(book *excelize.File, styles exportStyles, sheet string, result GoodsCalculationResult) {
+	const col = 27 // сразу после «Растаможка, KZT» (26-я колонка)
+	_ = book.InsertCols(sheet, exportColumn(col), 1)
+	_ = book.SetCellValue(sheet, exportCell(col, 1), "Растаможка без ВТО, KZT")
+	_ = book.SetCellStyle(sheet, exportCell(col, 1), exportCell(col, 1), styles.header)
+	for index := range result.Items {
+		if index >= len(result.WithoutWTO.Items) {
+			break
+		}
+		item, cell := result.WithoutWTO.Items[index], exportCell(col, index+2)
+		_ = book.SetCellValue(sheet, cell, exportNumericCell(sumDecimalStrings(item.DutyKZT, item.AntiDumpingKZT, item.VATKZT, item.FeeKZT)))
+		_ = book.SetCellStyle(sheet, cell, cell, styles.number)
+	}
+	total := exportCell(col, len(result.Items)+2)
+	_ = book.SetCellValue(sheet, total, exportNumericCell(result.WithoutWTO.Totals.CustomsPaymentsKZT))
+	_ = book.SetCellStyle(sheet, total, total, styles.totalNumber)
 }
 
 func exportRowValues(input GoodsCalculationInput, index int, item calculation.CalculationItem) []any {
@@ -231,12 +255,19 @@ func writeExportSummary(book *excelize.File, styles exportStyles, input GoodsCal
 		{"Всего расходов (растаможка + доставка)", exportNumericCell(totals.ExpensesKZT), exportNumericCell(totals.ExpensesUSD)},
 	}
 	const paymentRow = 18 // «Растаможка к оплате»
+	if result.WithoutWTO != nil {
+		payment := result.WithoutWTO.Totals.CustomsPaymentsKZT
+		rows = slices.Insert(rows, paymentRow, []any{"Растаможка к оплате без ВТО", exportNumericCell(payment), usd(payment)})
+	}
 	if strings.TrimSpace(result.CashUsd) != "" {
 		rows = append(rows, []any{"Касса", "", exportNumericCell(result.CashUsd)}, []any{"Остаток кассы", "", exportNumericCell(totals.CashBalanceUSD)})
 	}
 	rows = append(rows, []any{}, []any{"Рассчитано строк", fmt.Sprintf("%d из %d", totals.CalculatedCount, totals.TotalCount)})
 	if result.CustomsValueMode == "sir" {
 		rows = append(rows, []any{"Таможенная стоимость", exportSIRSettings(result)})
+	}
+	if result.WTO {
+		rows = append(rows, []any{"Ставки пошлин", "с ВТО (перечень РК)"})
 	}
 	if len(totals.BlockingErrors) > 0 {
 		rows = append(rows, []any{"Ошибки", strings.Join(totals.BlockingErrors, "; ")})

@@ -2,12 +2,14 @@ package calculation
 
 // Ставки строки сметы — из номенклатуры ТН ВЭД ЕАЭС (пошлина ЕТТ и НДС кода) и реестра мер
 // защиты рынка ЕЭК (антидемпинг по коду и стране происхождения сметы). Справочник ТН ВЭД и
-// карточка товара дают строке название и ИТС, но не ставки. Ставки перечня РК пока не применяются.
+// карточка товара дают строке название и ИТС, но не ставки. Ставки перечня РК — только в смете
+// «с ВТО» (ApplyKZRate).
 
 import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
@@ -119,5 +121,32 @@ func ApplyNomenclatureRates(snapshot map[string]any, cell string, rates Nomencla
 	if resolution.Warning != "" {
 		result["antiDumpingWarning"] = resolution.Warning
 	}
+	return result
+}
+
+// KZWTOSourceKind — sourceKind пошлины строки, взятой из перечня ставок РК (ВТО).
+const KZWTOSourceKind = "kz_wto"
+
+// ApplyKZRate — смета «с ВТО»: пошлина строки по ставке перечня РК (Решение Совета ЕЭК № 59),
+// если для кода есть разобранная ставка, действующая на дату сметы; иначе снимок как был (ЕТТ).
+// Строка без ставок номенклатуры (rateError) не меняется. НДС, антидемпинг и СУР не трогаются.
+// Возвращает копию: исходный снимок нужен для расчёта без ВТО.
+func ApplyKZRate(snapshot map[string]any, rates map[string]repository.TNVEDKZRate, date time.Time) map[string]any {
+	code := service.StringValue(snapshot, "code")
+	rate, found := rates[code]
+	if code == "" || !found || service.StringValue(snapshot, "rateError") != "" || nomenclatureDutyType(rate.DutyType) == "unknown" || !directory.KZRateActive(rate.ValidFrom, rate.ValidTo, date) {
+		return snapshot
+	}
+	result := make(map[string]any, len(snapshot))
+	for key, value := range snapshot {
+		result[key] = value
+	}
+	result["duty"] = map[string]any{
+		"type": nomenclatureDutyType(rate.DutyType), "percent": service.DecimalText(rate.DutyPercent), "amount": service.DecimalText(rate.DutyAmount),
+		"currency": rate.DutyCurrency, "unit": rate.DutyUnit, "source": "Перечень ставок РК (ВТО), Решение Совета ЕЭК № 59",
+		"sourceKind": KZWTOSourceKind, "rateText": rate.RateText,
+	}
+	// Текст ставки в предупреждениях расчёта (duty.go) — ставка РК, а не ЕТТ.
+	result["tariffText"] = rate.RateText
 	return result
 }

@@ -165,6 +165,12 @@ func kzStatus(from, to *time.Time, today time.Time) (bool, string) {
 	return true, "действует"
 }
 
+// KZRateActive — действует ли ставка РК на дату (например, дату сметы): до «с» и после «по» — ставка ЕТТ.
+func KZRateActive(from, to *time.Time, date time.Time) bool {
+	active, _ := kzStatus(from, to, date)
+	return active
+}
+
 // ── Строки ──
 
 type kzRowErrors struct{ list []DirectoryImportError }

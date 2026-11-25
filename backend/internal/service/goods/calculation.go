@@ -16,7 +16,11 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-type GoodsService struct{ repository *repository.Repository }
+type GoodsService struct {
+	repository *repository.Repository
+	// kzRates — перечень ставок РК для юнит-тестов без базы (repository == nil).
+	kzRates []repository.TNVEDKZRate
+}
 
 // NewGoodsService accepts the repository optionally to keep the service easy
 // to construct in isolated tests. In the running server it is always supplied
@@ -143,7 +147,24 @@ func (s *GoodsService) Calculate(ctx context.Context, input GoodsCalculationInpu
 			snapshots[index] = calculation.ApplyNomenclatureRates(snapshots[index], inItem.Code, rates, inItem.AntiDumpingChoice)
 		}
 	}
+	// Смета «с ВТО»: пошлина по перечню РК там, где ставка есть и действует на дату сметы.
+	// Исходные snapshots остаются для расчёта без ВТО.
+	var wtoSnapshots []map[string]any
+	if input.WTO {
+		kzRates, err := s.loadKZRates(ctx, codes)
+		if err != nil {
+			return GoodsCalculationResult{}, err
+		}
+		wtoSnapshots = make([]map[string]any, len(snapshots))
+		for index, snapshot := range snapshots {
+			wtoSnapshots[index] = calculation.ApplyKZRate(snapshot, kzRates, assessmentDate)
+		}
+	}
 	euro = resolveEUR(ctx, euro, assessmentDate.Format("2006-01-02"), input.Items, snapshots)
+	if input.WTO {
+		// Ставка РК может быть в евро, когда ставка ЕТТ — нет.
+		euro = resolveEUR(ctx, euro, assessmentDate.Format("2006-01-02"), input.Items, wtoSnapshots)
+	}
 	indicators, indicatorsLoaded := map[string]riskindicators.Indicator{}, false
 	if sir.enabled && s.repository != nil {
 		if indicators, indicatorsLoaded, err = riskindicators.NewService(s.repository).Lookup(ctx, riskindicators.SortedCodes(codes), sir.country); err != nil {
@@ -156,13 +177,26 @@ func (s *GoodsService) Calculate(ctx context.Context, input GoodsCalculationInpu
 		deliveryTotalUSD: deliveryTotalUSD, tariff: tariff, pkg: pkg, fee: fee, cash: cash, sir: sir,
 		snapshots: snapshots, indicators: indicators, indicatorsLoaded: indicatorsLoaded,
 	}
+	// calculate — один расчёт при стоимости perKg USD/кг (ИТП). С ВТО — по ставкам РК и рядом без ВТО
+	// при том же perKg: по ИТП k подбирается под кассу только для варианта с ВТО, чтобы разница была видна.
+	calculate := func(perKg *decimal.Decimal) GoodsCalculationResult {
+		if !input.WTO {
+			return calculatePrepared(prepared, perKg)
+		}
+		wto := prepared
+		wto.snapshots = wtoSnapshots
+		result := calculatePrepared(wto, perKg)
+		withoutWTO := calculatePrepared(prepared, perKg)
+		result.WTO, result.WithoutWTO = true, &withoutWTO
+		return result
+	}
 	if sir.itp && sir.itpPerKg != nil {
 		// По ИТП стоимость строк подбирается под кассу: расчёт в памяти повторяется, БД не читается.
 		return fitITP(func(perKg decimal.Decimal) GoodsCalculationResult {
-			return calculatePrepared(prepared, &perKg)
+			return calculate(&perKg)
 		}, *sir.itpPerKg, usd, sir), nil
 	}
-	return calculatePrepared(prepared, sir.itpPerKg), nil
+	return calculate(sir.itpPerKg), nil
 }
 
 // preparedCalculation — данные сметы, прочитанные и проверенные Calculate (в том числе из БД);
@@ -287,7 +321,11 @@ func calculatePrepared(p preparedCalculation, itpPerKg *decimal.Decimal) GoodsCa
 		if itemIn.NetWeightUnit == "" && inItem.NetKg != "" {
 			itemIn.NetWeightUnit = "kg"
 		}
-		items = append(items, calculation.CalculateItem(itemIn, usd, service.DecimalValueOrZero(euro), pkg))
+		item := calculation.CalculateItem(itemIn, usd, service.DecimalValueOrZero(euro), pkg)
+		if duty, _ := snapshot["duty"].(map[string]any); service.StringValue(duty, "sourceKind") == calculation.KZWTOSourceKind {
+			item.WTORate = service.StringValue(duty, "rateText")
+		}
+		items = append(items, item)
 	}
 
 	calculation.AllocateDelivery(items, deliveryTotalUSD, usd)

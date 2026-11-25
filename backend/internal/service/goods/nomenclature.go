@@ -31,3 +31,20 @@ func (s *GoodsService) loadNomenclatureRates(ctx context.Context, codes []string
 	}
 	return rates, nil
 }
+
+// loadKZRates читает перечень ставок РК (ВТО) для кодов сметы одним запросом; без базы
+// (юнит-тесты) — s.kzRates.
+func (s *GoodsService) loadKZRates(ctx context.Context, codes []string) (map[string]repository.TNVEDKZRate, error) {
+	rows := s.kzRates
+	if s.repository != nil {
+		var err error
+		if rows, err = s.repository.TNVEDKZRatesByCodes(ctx, codes); err != nil {
+			return nil, err
+		}
+	}
+	rates := make(map[string]repository.TNVEDKZRate, len(rows))
+	for _, row := range rows {
+		rates[row.Code] = row
+	}
+	return rates, nil
+}

@@ -15,6 +15,8 @@ type CalculationItem = {
   sirIndicator?: SirIndicator
   // ИТС строки, USD за 1 кг (режим «по ИТС»), как его понял сервер («0.65»); старый сервер поле не возвращает.
   itsUsdPerKg?: string
+  // Ставка РК по ВТО, если она применена к строке (смета «С ВТО»); старый сервер поле не возвращает.
+  wtoRate?: string
 }
 // Как посчитана ТС строки по стоимостному индикатору риска (СУР).
 export type SirIndicator = { profile: string; country: string; priceUsd: string; pricePerKgUsd: string }
@@ -27,9 +29,12 @@ export type SirWeight = 'net' | 'gross'
 // на itpGapMin–itpGapMax USD; не заданы (и в ответе старого сервера) — меньше на 35–45.
 // По ИТС у каждой строки свой ИТС (GoodsItemInput.itsUsdPerKg): стоимость строки = ИТС × нетто.
 export type ItpGapMode = 'under' | 'over'
-export type SirParams = { customsValueMode?: CustomsValueMode; sirWeight?: SirWeight; sirDiscountPercent?: string; sirCountry?: string; itpUsdPerKg?: string; itpGapMode?: ItpGapMode; itpGapMin?: string; itpGapMax?: string }
+// wto — пошлина по ставкам РК по ВТО (галочка «С ВТО» в меню «⋯» результата), тоже параметр сметы.
+export type SirParams = { wto?: boolean; customsValueMode?: CustomsValueMode; sirWeight?: SirWeight; sirDiscountPercent?: string; sirCountry?: string; itpUsdPerKg?: string; itpGapMode?: ItpGapMode; itpGapMin?: string; itpGapMax?: string }
 type CalculationTotals = { totalCostUsd: string; totalDeliveryUsd: string; deliveryKzt: string; deliveryInCustomsKzt: string; deliveryInExpensesKzt: string; customsValueKzt: string; dutyKzt: string; antiDumpingKzt: string; vatKzt: string; feeKzt: string; customsPaymentsKzt: string; expensesKzt: string; expensesUsd: string; cashBalanceUsd: string; calculatedCount: number; totalCount: number; needsReview: boolean; errorCount: number; warningCount: number; blockingErrors: string[] }
-export type GoodsCalculationResult = { assessmentDate: string; origin: string; usdKzt: string; eurKzt: string; wagons: string; wagonTariffUsd: string; deliveryMode: '' | 'none' | 'wagons' | 'total'; deliveryTotalUsd: string; packageWeightKg: string; customsFeeKzt: string; mrp: string; feeMultiplier: string; feeIncluded: boolean; cashUsd: string; deliveryIncludedDefault?: boolean; items: CalculationItem[]; totals: CalculationTotals; updatedAt: string; formulaVersion: string; roundingPolicy: string; calculatedAt?: string } & SirParams
+export type GoodsCalculationResult = { assessmentDate: string; origin: string; usdKzt: string; eurKzt: string; wagons: string; wagonTariffUsd: string; deliveryMode: '' | 'none' | 'wagons' | 'total'; deliveryTotalUsd: string; packageWeightKg: string; customsFeeKzt: string; mrp: string; feeMultiplier: string; feeIncluded: boolean; cashUsd: string; deliveryIncludedDefault?: boolean; items: CalculationItem[]; totals: CalculationTotals; updatedAt: string; formulaVersion: string; roundingPolicy: string; calculatedAt?: string
+  // При wto — тот же расчёт без ВТО (строки в том же порядке); старый сервер поле не возвращает.
+  withoutWto?: GoodsCalculationResult } & SirParams
 
 // merged — колонки, где ячейка строки входит в объединённую ячейку Excel, начатую в строке N (заголовок → N).
 export type GoodsParseRow = { sourceRow: number; values: Record<string, string>; included: boolean; warnings?: string[]; merged?: Record<string, number> }

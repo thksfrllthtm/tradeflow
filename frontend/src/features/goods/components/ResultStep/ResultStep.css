@@ -111,6 +111,10 @@
 .goods-page .rs-table .rs-code { text-align: left; }
 .goods-page .rs-table .rs-code .copy-code { margin-left: -4px; color: var(--tf-text); font-family: var(--tf-mono); font-size: var(--fs-md); font-weight: 400; letter-spacing: 0; }
 .goods-page .rs-table td.rs-pay { font-weight: 600; }
+/* «С ВТО»: колонка «К оплате без ВТО» (в обоих видах) и пометка «ВТО» у строки со ставкой РК по ВТО. */
+.goods-page .rs-table th.rs-pay-nowto { width: 136px; white-space: normal; }
+.goods-page .rs-table-wrap:not(.wide) .rs-table:has(th.rs-pay-nowto) { min-width: 974px; }
+.goods-page .rs-table .rs-wto { margin-right: 6px; color: var(--tf-muted); font-weight: 400; cursor: help; }
 
 /* Цена — поле, которое выглядит как текст; рамка — при наведении и вводе. */
 .goods-page .rs-table .price-field { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }

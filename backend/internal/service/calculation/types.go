@@ -98,6 +98,8 @@ type CalculationItem struct {
 	CustomsBasis string        `json:"customsBasis,omitempty"`
 	SIRResult    *SIRResult    `json:"sir,omitempty"`
 	SIRIndicator *SIRIndicator `json:"sirIndicator,omitempty"`
+	// WTORate — текст ставки перечня РК, когда пошлина строки посчитана по ней (смета «с ВТО»).
+	WTORate string `json:"wtoRate,omitempty"`
 
 	// Derived working values for the current recalculation. They are never
 	// persisted and keep the exact decimal inputs until the customs value is

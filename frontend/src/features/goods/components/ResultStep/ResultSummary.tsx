@@ -49,6 +49,8 @@ export function ResultSummary({ result, calculating, delivery, sirInvoiceRows, i
     { label: 'Сбор', value: result.totals.feeKzt, title: 'Таможенный сбор' },
   ]
   const total = displayNumber(result.totals.customsPaymentsKzt)
+  // «С ВТО»: итог того же расчёта без ВТО (старый сервер его не присылает).
+  const noWtoTotal = notCalculated ? '' : String(result.withoutWto?.totals.customsPaymentsKzt ?? '').trim()
 
   return (
     <section className={calculating ? 'rs-summary card calculating' : 'rs-summary card'} aria-label="Итоги расчёта" aria-busy={calculating}>
@@ -78,6 +80,10 @@ export function ResultSummary({ result, calculating, delivery, sirInvoiceRows, i
             <dt>{part.label}</dt>
             <dd>{formatMoney(part.value, 'KZT')}</dd>
           </div>)}
+          {noWtoTotal && <div className="rs-part" title="Растаможка к оплате по обычным ставкам, без ставок РК по ВТО">
+            <dt>Без ВТО</dt>
+            <dd>{formatMoney(noWtoTotal, 'KZT')}</dd>
+          </div>}
           {/* По СУР — насколько больше или меньше, чем по инвойсу; по нажатию — сравнение. */}
           {diff !== null && <div className="rs-part">
             <dt>Разница с инвойсом</dt>

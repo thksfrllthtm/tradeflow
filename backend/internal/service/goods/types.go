@@ -31,13 +31,15 @@ type GoodsCalculationInput struct {
 	ItpGapMin  string `json:"itpGapMin,omitempty"`
 	ItpGapMax  string `json:"itpGapMax,omitempty"`
 	// Для режима «по СУР»: вес "net" или "gross", снижение индикатора в процентах и страна (по умолчанию CN).
-	SirWeight                string               `json:"sirWeight,omitempty"`
-	SirDiscountPercent       string               `json:"sirDiscountPercent,omitempty"`
-	SirCountry               string               `json:"sirCountry,omitempty"`
-	DirectoryCoefficientOnly bool                 `json:"directoryCoefficientOnly,omitempty"`
-	GenericItems             bool                 `json:"genericItems,omitempty"`
-	Items                    []GoodsItemInput     `json:"items"`
-	Source                   *GoodsSourceSnapshot `json:"source,omitempty"`
+	SirWeight                string `json:"sirWeight,omitempty"`
+	SirDiscountPercent       string `json:"sirDiscountPercent,omitempty"`
+	SirCountry               string `json:"sirCountry,omitempty"`
+	DirectoryCoefficientOnly bool   `json:"directoryCoefficientOnly,omitempty"`
+	GenericItems             bool   `json:"genericItems,omitempty"`
+	// WTO — пошлина по ставкам перечня РК ниже ЕТТ (обязательства ВТО), где ставка есть и действует.
+	WTO    bool                 `json:"wto,omitempty"`
+	Items  []GoodsItemInput     `json:"items"`
+	Source *GoodsSourceSnapshot `json:"source,omitempty"`
 	// ResultTools — что сотрудник сделал инструментами этапа «Результат»; хранится со сметой,
 	// чтобы после выхода и входа было видно то же самое. Расчёт его не читает.
 	ResultTools *GoodsResultTools `json:"resultTools,omitempty"`
@@ -175,6 +177,9 @@ type GoodsCalculationResult struct {
 	SirCountry         string                        `json:"sirCountry,omitempty"`
 	Items              []calculation.CalculationItem `json:"items"`
 	Totals             calculation.CalculationTotals `json:"totals"`
+	// WTO — смета посчитана по ставкам перечня РК; WithoutWTO — тот же расчёт по ЕТТ (только при WTO).
+	WTO        bool                    `json:"wto,omitempty"`
+	WithoutWTO *GoodsCalculationResult `json:"withoutWto,omitempty"`
 }
 
 type GoodsEstimateInput struct {

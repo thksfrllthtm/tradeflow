@@ -1,0 +1,204 @@
+package goods
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/calculation"
+	"github.com/shopspring/decimal"
+	"github.com/xuri/excelize/v2"
+)
+
+// wtoInput — одна строка кода 4015 19 000 0 (ЕТТ 10%, НДС 16%): 100 × 1 USD × 500 = 50 000 ₸ ТС.
+func wtoInput(wto bool) GoodsCalculationInput {
+	snapshot := calculation.ApplyNomenclatureRates(nil, "4015190000", testNomenclature(), "")
+	return GoodsCalculationInput{
+		AssessmentDate: "2026-09-29", UsdKzt: "500", DeliveryMode: "none", GenericItems: true, WTO: wto,
+		Items: []GoodsItemInput{{Name: "Перчатки", SupplierName: "Перчатки", Code: "4015190000", StandardName: directoryDisplayName(snapshot), DirectorySnapshot: snapshot, Pairs: "100", Places: "1", GrossKg: "10", PricePerPair: "1"}},
+	}
+}
+
+func kzFivePercent() repository.TNVEDKZRate {
+	five := decimal.RequireFromString("5")
+	return repository.TNVEDKZRate{Code: "4015190000", RateText: "5", DutyType: "percentage", DutyPercent: &five}
+}
+
+func wtoDate(value string) *time.Time {
+	date, _ := time.Parse("2006-01-02", value)
+	return &date
+}
+
+func TestCalculationWTOUsesKZRate(t *testing.T) {
+	svc := &GoodsService{kzRates: []repository.TNVEDKZRate{kzFivePercent()}}
+	result, err := svc.Calculate(context.Background(), wtoInput(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := result.Items[0]
+	// Пошлина РК 5% = 2 500; НДС 16% от 52 500 = 8 400; растаможка 10 900.
+	if !result.WTO || item.DutyKZT != "2500.00" || item.VATKZT != "8400.00" || result.Totals.CustomsPaymentsKZT != "10900.00" {
+		t.Fatalf("WTO calculation: wto %v duty %s VAT %s payments %s (errors %v)", result.WTO, item.DutyKZT, item.VATKZT, result.Totals.CustomsPaymentsKZT, item.Errors)
+	}
+	if item.WTORate != "5" {
+		t.Fatalf("wtoRate must carry the KZ rate text, got %q", item.WTORate)
+	}
+	duty, _ := item.DirectorySnapshot["duty"].(map[string]any)
+	if service.StringValue(duty, "sourceKind") != "kz_wto" || service.StringValue(duty, "source") != "Перечень ставок РК (ВТО), Решение Совета ЕЭК № 59" {
+		t.Fatalf("duty source must be the KZ list, got %v", duty)
+	}
+	if result.WithoutWTO == nil || len(result.WithoutWTO.Items) != 1 {
+		t.Fatalf("withoutWto must hold the usual calculation, got %+v", result.WithoutWTO)
+	}
+	plain := result.WithoutWTO.Items[0]
+	// ЕТТ 10% = 5 000; НДС 16% от 55 000 = 8 800; растаможка 13 800.
+	if plain.DutyKZT != "5000.00" || plain.VATKZT != "8800.00" || plain.WTORate != "" || result.WithoutWTO.Totals.CustomsPaymentsKZT != "13800.00" || result.WithoutWTO.WTO || result.WithoutWTO.WithoutWTO != nil {
+		t.Fatalf("withoutWto: duty %s VAT %s wtoRate %q payments %s", plain.DutyKZT, plain.VATKZT, plain.WTORate, result.WithoutWTO.Totals.CustomsPaymentsKZT)
+	}
+}
+
+func TestCalculationWithoutWTOIgnoresKZRate(t *testing.T) {
+	svc := &GoodsService{kzRates: []repository.TNVEDKZRate{kzFivePercent()}}
+	result, err := svc.Calculate(context.Background(), wtoInput(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item := result.Items[0]; result.WTO || item.DutyKZT != "5000.00" || item.WTORate != "" || result.WithoutWTO != nil {
+		t.Fatalf("without WTO: wto %v duty %s wtoRate %q withoutWto %v", result.WTO, item.DutyKZT, item.WTORate, result.WithoutWTO)
+	}
+}
+
+func TestCalculationWTOFallsBackToETT(t *testing.T) {
+	notYet, expired, other, otherCode := kzFivePercent(), kzFivePercent(), kzFivePercent(), kzFivePercent()
+	notYet.ValidFrom = wtoDate("2026-09-30")
+	expired.ValidTo = wtoDate("2026-09-28")
+	other.RateText, other.DutyType, other.DutyPercent = "5 или 0,1 евро за 1 л", "other", nil
+	otherCode.Code = "4015110000"
+	for name, rates := range map[string][]repository.TNVEDKZRate{
+		"ставка РК ещё не действует": {notYet}, "ставка РК уже не действует": {expired},
+		"ставка не разобрана": {other}, "кода нет в перечне": {otherCode}, "перечень пуст": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			result, err := (&GoodsService{kzRates: rates}).Calculate(context.Background(), wtoInput(true))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if item := result.Items[0]; item.DutyKZT != "5000.00" || item.WTORate != "" || result.WithoutWTO == nil || result.WithoutWTO.Items[0].DutyKZT != "5000.00" {
+				t.Fatalf("ETT expected: duty %s wtoRate %q", item.DutyKZT, item.WTORate)
+			}
+		})
+	}
+	// Граничные даты включительно: «с» и «по» в день сметы — ставка РК.
+	edge := kzFivePercent()
+	edge.ValidFrom, edge.ValidTo = wtoDate("2026-09-29"), wtoDate("2026-09-29")
+	result, err := (&GoodsService{kzRates: []repository.TNVEDKZRate{edge}}).Calculate(context.Background(), wtoInput(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Items[0].DutyKZT != "2500.00" {
+		t.Fatalf("a KZ rate valid on the assessment date must apply, got %s", result.Items[0].DutyKZT)
+	}
+}
+
+func TestExportWTOAddsWithoutWTOColumnAndTotal(t *testing.T) {
+	open := func(wto bool) *excelize.File {
+		buffer, err := (&GoodsService{kzRates: []repository.TNVEDKZRate{kzFivePercent()}}).Export(context.Background(), wtoInput(wto))
+		if err != nil {
+			t.Fatal(err)
+		}
+		book, err := excelize.OpenReader(buffer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return book
+	}
+	raw := func(book *excelize.File, sheet, cell string) string {
+		value, _ := book.GetCellValue(sheet, cell, excelize.Options{RawCellValue: true})
+		return value
+	}
+	book := open(true)
+	if raw(book, "Расчёт", "Z1") != "Растаможка, KZT" || raw(book, "Расчёт", "AA1") != "Растаможка без ВТО, KZT" || raw(book, "Расчёт", "AB1") != "Доставка, USD" {
+		t.Fatalf("columns: %q %q %q", raw(book, "Расчёт", "Z1"), raw(book, "Расчёт", "AA1"), raw(book, "Расчёт", "AB1"))
+	}
+	if raw(book, "Расчёт", "Z2") != "10900" || raw(book, "Расчёт", "AA2") != "13800" || raw(book, "Расчёт", "AA3") != "13800" {
+		t.Fatalf("row/total: with WTO %q, without %q, total without %q", raw(book, "Расчёт", "Z2"), raw(book, "Расчёт", "AA2"), raw(book, "Расчёт", "AA3"))
+	}
+	if raw(book, "Итоги", "A18") != "Растаможка к оплате" || raw(book, "Итоги", "B18") != "10900" ||
+		raw(book, "Итоги", "A19") != "Растаможка к оплате без ВТО" || raw(book, "Итоги", "B19") != "13800" || raw(book, "Итоги", "C19") != "27.6" {
+		t.Fatalf("summary: %q %q / %q %q %q", raw(book, "Итоги", "A18"), raw(book, "Итоги", "B18"), raw(book, "Итоги", "A19"), raw(book, "Итоги", "B19"), raw(book, "Итоги", "C19"))
+	}
+	marked := false
+	rows, _ := book.GetRows("Итоги")
+	for _, row := range rows {
+		if len(row) > 1 && row[0] == "Ставки пошлин" && row[1] == "с ВТО (перечень РК)" {
+			marked = true
+		}
+	}
+	if !marked {
+		t.Fatalf("the summary must say the estimate uses WTO rates: %v", rows)
+	}
+
+	plain := open(false)
+	if raw(plain, "Расчёт", "AA1") != "Доставка, USD" || raw(plain, "Итоги", "A19") == "Растаможка к оплате без ВТО" {
+		t.Fatalf("without WTO the export must not change: %q %q", raw(plain, "Расчёт", "AA1"), raw(plain, "Итоги", "A19"))
+	}
+}
+
+// По ИТП k подбирается под кассу для варианта с ВТО, без ВТО считается при том же k — разница видна.
+func TestCalculationWTOITPKeepsSameCostPerKg(t *testing.T) {
+	input := wtoInput(true)
+	input.CustomsValueMode, input.ItpUsdPerKg, input.CustomsFeeKzt, input.PackageWeightKg = "itp", "1", "10000", "0"
+	input.Items[0].Pairs, input.Items[0].GrossKg, input.Items[0].GrossWeightUnit, input.Items[0].NetKg, input.Items[0].NetWeightUnit = "1000", "2000", "kg", "1000", "kg"
+	result, err := (&GoodsService{kzRates: []repository.TNVEDKZRate{kzFivePercent()}}).Calculate(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Касса 1000 USD. С ВТО: растаможка, USD = 0,05 × С + 0,16 × (1,05 × С + 20) + 20 = 0,218 × С + 23,2;
+	// бисекция 6, 5, 4,5, 4,25, 4,375, 4,3125 → стоимость 4312,50, ТС 2 156 250,00; пошлина 5% 107 812,50;
+	// НДС 16% от 2 274 062,50 = 363 850,00; растаможка 481 662,50 (963,33 USD, недостача 36,67).
+	// Без ВТО при той же стоимости: пошлина 10% 215 625,00; НДС 16% от 2 381 875 = 381 100,00; растаможка 606 725,00.
+	if !result.WTO || result.WithoutWTO == nil || len(result.Totals.BlockingErrors) != 0 {
+		t.Fatalf("wto %v withoutWto %v errors %v", result.WTO, result.WithoutWTO, result.Totals.BlockingErrors)
+	}
+	item, plain := result.Items[0], result.WithoutWTO.Items[0]
+	if item.CostUSD != "4312.50" || plain.CostUSD != item.CostUSD {
+		t.Fatalf("same k expected: with WTO %s, without %s", item.CostUSD, plain.CostUSD)
+	}
+	if item.DutyKZT != "107812.50" || item.VATKZT != "363850.00" || result.Totals.CustomsPaymentsKZT != "481662.50" {
+		t.Fatalf("with WTO: duty %s VAT %s payments %s", item.DutyKZT, item.VATKZT, result.Totals.CustomsPaymentsKZT)
+	}
+	if plain.DutyKZT != "215625.00" || plain.VATKZT != "381100.00" || result.WithoutWTO.Totals.CustomsPaymentsKZT != "606725.00" {
+		t.Fatalf("without WTO: duty %s VAT %s payments %s", plain.DutyKZT, plain.VATKZT, result.WithoutWTO.Totals.CustomsPaymentsKZT)
+	}
+}
+
+// Ставка РК за литры не считается: в сообщении строки — текст ставки РК, а не ЕТТ; без ВТО — по ЕТТ.
+func TestCalculationWTOUnsupportedKZRateShowsKZText(t *testing.T) {
+	litre := repository.TNVEDKZRate{Code: "4015190000", RateText: "0,6 евро за 1 л", DutyType: "specific", DutyAmount: new(decimal.RequireFromString("0.6")), DutyCurrency: "EUR", DutyUnit: "л"}
+	input := wtoInput(true)
+	input.EurKzt = "600"
+	result, err := (&GoodsService{kzRates: []repository.TNVEDKZRate{litre}}).Calculate(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := result.Items[0]
+	messages := append(append([]string{}, item.Errors...), item.Warnings...)
+	found := false
+	for _, message := range messages {
+		if strings.Contains(message, "«0,6 евро за 1 л»") {
+			found = true
+		}
+		if strings.Contains(message, "10%") {
+			t.Fatalf("the message must not show the ETT rate: %q", message)
+		}
+	}
+	if !found {
+		t.Fatalf("the row message must carry the KZ rate text, got %v", messages)
+	}
+	if result.WithoutWTO == nil || result.WithoutWTO.Items[0].DutyKZT != "5000.00" {
+		t.Fatalf("withoutWto must use ETT 10%%: %+v", result.WithoutWTO)
+	}
+}

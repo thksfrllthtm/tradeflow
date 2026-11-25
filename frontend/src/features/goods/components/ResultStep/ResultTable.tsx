@@ -65,6 +65,9 @@ export function ResultTable({ result, items, rows, visible, common, allColumns, 
   const sirGross = sir.sirWeight === 'gross'
   const sirDiscount = Number(sir.sirDiscountPercent || 0)
   const sirValueUsd = includedRows.reduce((total, item) => total + (parseCalculatorNumber(item.sir ? item.sir.valueUsd : item.costUsd) ?? 0), 0)
+  // «С ВТО»: тот же расчёт без ВТО (строки в том же порядке) — колонка «К оплате без ВТО» в любом виде. Старый сервер его не присылает.
+  const noWto = result.withoutWto
+  const noWtoPay = (index: number) => { const other = noWto?.items[index]; return other ? rowPaymentKzt(other) : '' }
   // Копируются все строки, даже при фильтре: иначе в Excel значения съедут.
   const copyCol = (label: string, get: (item: GoodsCalculationResult['items'][number], index: number) => string | undefined) =>
     <CopyColumn label={label} text={() => excelColumn(result.items.map(get))} html={() => excelColumnHtml(result.items.map(get))} />
@@ -72,12 +75,12 @@ export function ResultTable({ result, items, rows, visible, common, allColumns, 
   // Код — только цифры, как у CopyCode.
   const copyCodes = <CopyColumn label="Код ТН ВЭД" text={() => textColumn(rows.map((row) => row.code.replace(/\D/g, '')))} />
   // «Все колонки»: ширины колонок, px (CSS), таблица не уже их суммы — «Товар» не уже 160 px и забирает остальное место.
-  const wideMinWidth = 36 + 22 + 160 + 152 + 88 + 96 + 96 + 120 + (sirMode && sirDiscount > 0 ? 96 + 16 : 0 /* второй СУР 96 + «СУР −60%» шире на 16 */) + (delivery ? 120 : 0) + 120 + 112 + (antiDumping ? 136 : 0) + 112 + 96 + 136
+  const wideMinWidth = 36 + 22 + 160 + 152 + 88 + 96 + 96 + 120 + (sirMode && sirDiscount > 0 ? 96 + 16 : 0 /* второй СУР 96 + «СУР −60%» шире на 16 */) + (delivery ? 120 : 0) + 120 + 112 + (antiDumping ? 136 : 0) + 112 + 96 + 136 + (noWto ? 136 : 0)
   // Итог колонки: значения нет ни у одной строки — «—», а не 0,00. calculatedOnly — суммы, которых нет у строк с ошибкой.
   const colTotal = (get: (item: GoodsCalculationResult['items'][number]) => string | undefined, total: string, calculatedOnly = false) =>
     includedRows.some((item) => !(calculatedOnly && item.errors?.length) && String(get(item) ?? '').trim() !== '') ? total : '—'
   // Стоимость, USD — и в обычном виде (8 колонок), остальные — только во «Всех колонках».
-  const columns = 8 + (allColumns ? 1 + (sirMode && sirDiscount > 0 ? 1 : 0) + (delivery ? 1 : 0) + 4 + (antiDumping ? 1 : 0) : 0)
+  const columns = 8 + (noWto ? 1 : 0) + (allColumns ? 1 + (sirMode && sirDiscount > 0 ? 1 : 0) + (delivery ? 1 : 0) + 4 + (antiDumping ? 1 : 0) : 0)
 
   return <div className={allColumns ? 'rs-table-wrap wide' : 'rs-table-wrap'} ref={wrapRef}>
     <table className="rs-table" ref={tableRef} style={allColumns ? { ['--rs-min' as string]: `${wideMinWidth}px` } : undefined}>
@@ -110,6 +113,7 @@ export function ResultTable({ result, items, rows, visible, common, allColumns, 
             <th className="rs-tax" scope="col"><span className="rs-head">{copyCol('НДС', (item) => item.vatKzt)}<span>НДС, KZT</span></span></th>
             <th className="rs-fee" scope="col" title="Таможенный сбор"><span className="rs-head">{copyCol('Сбор', (item) => item.feeKzt)}<span>Сбор, KZT</span></span></th>
           </>}
+          {noWto && <th className="rs-pay-nowto" scope="col" title="К оплате по обычным ставкам, без ставок РК по ВТО"><span className="rs-head">{copyCol('К оплате без ВТО', (_item, index) => noWtoPay(index))}<span>К оплате без ВТО, KZT</span></span></th>}
           <th className="rs-pay" scope="col" title="Пошлина + антидемпинг + НДС + сбор"><span className="rs-head">{copyCol('К оплате', (item) => rowPaymentKzt(item))}<span>К оплате, KZT</span></span></th>
         </tr>
       </thead>
@@ -170,7 +174,8 @@ export function ResultTable({ result, items, rows, visible, common, allColumns, 
                 <td>{displayNumber(item.vatKzt)}</td>
                 <td>{displayNumber(item.feeKzt)}</td>
               </>}
-              <td className="rs-pay">{displayNumber(rowPaymentKzt(item))}</td>
+              {noWto && <td>{displayNumber(noWtoPay(index))}</td>}
+              <td className="rs-pay">{item.wtoRate && <small className="rs-wto" title={`Ставка РК по ВТО: ${item.wtoRate}`}>ВТО</small>}{displayNumber(rowPaymentKzt(item))}</td>
             </tr>
           )
         })}
@@ -194,6 +199,7 @@ export function ResultTable({ result, items, rows, visible, common, allColumns, 
             <td>{colTotal((item) => item.vatKzt, displayNumber(result.totals.vatKzt), true)}</td>
             <td>{colTotal((item) => item.feeKzt, displayNumber(result.totals.feeKzt))}</td>
           </>}
+          {noWto && <td>{notCalculated ? '—' : displayNumber(noWto.totals.customsPaymentsKzt)}</td>}
           <td className="rs-pay">{notCalculated ? '—' : displayNumber(result.totals.customsPaymentsKzt)}</td>
         </tr>
       </tfoot>
