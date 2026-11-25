@@ -28,11 +28,11 @@ describe('SirControls: пошлина ЕТТ | ВТО', () => {
   it('вкладки «По ВТО» нет; по инвойсу — «Пошлина ЕТТ | ВТО», с ВТО полоса бирюзовая', () => {
     const ettHtml = render({ customsValueMode: 'invoice' })
     expect(ettHtml).not.toContain('По ВТО')
-    expect(ettHtml).toContain('<span class="sir-field">Пошлина</span><button type="button" aria-checked="true">ЕТТ</button><button type="button" aria-checked="false">ВТО</button>')
+    expect(ettHtml).toContain('<span class="sir-field">Пошлина</span><button type="button" aria-checked="true">Обычный</button><button type="button" aria-checked="false">ВТО+ЕТТ</button>')
     expect(ettHtml).toContain('class="sir-bar"')
     const html = render({ customsValueMode: 'invoice', wto: true })
     expect(html).toContain('<button type="button" aria-checked="true">По инвойсу</button>')
-    expect(html).toContain('<button type="button" aria-checked="true">ВТО</button>')
+    expect(html).toContain('<button type="button" aria-checked="true">ВТО+ЕТТ</button>')
     expect(html).toContain('class="sir-bar on wto"')
   })
 
@@ -51,7 +51,7 @@ describe('SirControls: пошлина ЕТТ | ВТО', () => {
     for (const customsValueMode of ['itp', 'sir'] as const) {
       const html = render({ customsValueMode, wto: true })
       expect(html).not.toContain('Пошлина</span>')
-      expect(html).not.toContain('>ЕТТ<')
+      expect(html).not.toContain('>Обычный<')
       expect(html).toContain(`class="sir-bar on ${customsValueMode}"`)
     }
   })
@@ -63,7 +63,7 @@ describe('BudgetRunButton: пошлина по ВТО', () => {
 
   it('подбор цен и стрелка неактивны, подсказка — переключить на ЕТТ', () => {
     const html = render(true)
-    expect(html).toMatch(/<button title="Подбор цен — по ЕТТ: переключите пошлину на ЕТТ"[^>]*class="[^"]*budget-run"[^>]*disabled=""/)
+    expect(html).toMatch(/<button title="Подбор цен — только по обычной пошлине: переключите на «Обычный»"[^>]*class="[^"]*budget-run"[^>]*disabled=""/)
     expect(html.match(/disabled=""/g)).toHaveLength(2)
     expect(render(false)).not.toContain('disabled=""')
   })

@@ -56,7 +56,7 @@ const usd = (value: number) => formatRuNumber(decimalText(value, 2))
 
 export type RunMode = 'ai' | 'math'
 
-export const WTO_BLOCKED = 'Подбор цен — по ЕТТ: переключите пошлину на ЕТТ'
+export const WTO_BLOCKED = 'Подбор цен — только по обычной пошлине: переключите на «Обычный»'
 
 type RunProps = {
   budget: BudgetDistributionState

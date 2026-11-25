@@ -70,7 +70,7 @@ type Props = {
 // как в подборе цен под кассу; по умолчанию меньше на 35–45 USD), цена из файла не учитывается; ТС считается от неё, доставка сверху. По ИТС — стоимость строки = ИТС строки × нетто, ИТС у каждой строки свой и вводится
 // в таблице вместо цены, справа полей нет. По СУР — справа вес, снижение, страна и сколько строк
 // по СУР: ТС = вес нетто или брутто × индикатор КГД × (1 − снижение %); строки без индикатора — по инвойсу.
-// По инвойсу — справа «Пошлина [ЕТТ | ВТО]»: ВТО — пошлина по ставкам РК по ВТО (wto); с ИТП, ИТС и СУР не сочетается.
+// По инвойсу — справа «Пошлина [Обычный | ВТО+ЕТТ]»: ВТО — пошлина по ставкам РК по ВТО (wto); с ИТП, ИТС и СУР не сочетается.
 export function SirControls({ sir, sirRows, totalRows, netKg, disabled, onChange, children }: Props) {
   const mode = sir.customsValueMode === 'sir' || sir.customsValueMode === 'itp' || sir.customsValueMode === 'its' ? sir.customsValueMode : 'invoice'
   const country = sir.sirCountry || 'CN'
@@ -132,8 +132,8 @@ export function SirControls({ sir, sirRows, totalRows, netKg, disabled, onChange
       <span className="sir-sep" aria-hidden="true" />
       <span className="sir-field">Пошлина</span>
       <Segmented role="radiogroup" label="Пошлина по ЕТТ или по ВТО" value={wto ? 'wto' : 'ett'} onChange={(value) => onChange({ wto: value === 'wto' })} options={[
-        { value: 'ett', label: 'ЕТТ', disabled, title: 'Пошлина по Единому таможенному тарифу ЕАЭС' },
-        { value: 'wto', label: 'ВТО', disabled, title: 'Пошлина по ставкам РК по обязательствам ВТО (перечень, Решение Совета ЕЭК № 59); где ставки РК нет — по ЕТТ' },
+        { value: 'ett', label: 'Обычный', disabled, title: 'Пошлина по Единому таможенному тарифу ЕАЭС' },
+        { value: 'wto', label: 'ВТО+ЕТТ', disabled, title: 'Пошлина по ставкам РК по обязательствам ВТО (перечень, Решение Совета ЕЭК № 59); где ставки РК нет — по ЕТТ' },
       ]} />
     </>}
     {mode === 'itp' && <>
