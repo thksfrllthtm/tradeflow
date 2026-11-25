@@ -3,7 +3,7 @@ import { errorMessage } from '@/shared/lib/errorMessage'
 import { BudgetExplanation, BudgetSaved, BudgetSummary, GoodsCalculationResult, GoodsItemInput } from '@/shared/types/goods'
 import { pricingApi, PriceGroupInput, SuggestedPrice } from '../pricingApi'
 import { BUDGET_MAX_GAP, BUDGET_MIN_GAP, BudgetGroup, budgetGroups, BudgetRowAccess, distributeBudget } from '../lib/distributeBudget'
-import { GroupFacts, resolveWeights } from '../lib/budgetWeights'
+import { GroupFacts, limitProductSpread, resolveWeights } from '../lib/budgetWeights'
 import { useSavedSnapshot } from './useSavedSnapshot'
 
 type BudgetMode = 'math' | 'ai'
@@ -316,6 +316,18 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
             if (!price) return
             productPrices[product.key] = price.unitPrice
             answered.push({ product, reason: price.reason })
+          })
+          // Выбросы внутри кода: цены товаров зажимаются вокруг медианы (за кг, если вес есть у всех).
+          free.forEach((group) => {
+            const productKeysOfGroup = [...new Set(group.indexes.map((index) => keys[index]))].filter((key) => productPrices[key])
+            const netPerUnit = (key: string) => {
+              const indexes = group.indexes.filter((index) => keys[index] === key)
+              const net = sumOver(rows, indexes, (row) => numberOf(row.result.netKg))
+              const quantity = sumOver(rows, indexes, (row) => access.getQuantity(row))
+              return net > 0 && quantity > 0 ? net / quantity : null
+            }
+            const limited = limitProductSpread(productKeysOfGroup.map((key) => ({ price: productPrices[key], netPerUnit: netPerUnit(key) })))
+            productKeysOfGroup.forEach((key, index) => { productPrices[key] = limited[index] })
           })
           free.forEach((group) => {
             const fact = facts.get(group.key)
