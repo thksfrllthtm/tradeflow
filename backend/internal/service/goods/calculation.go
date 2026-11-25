@@ -214,6 +214,18 @@ type preparedCalculation struct {
 	indicatorsLoaded        bool
 }
 
+// splitsWTODeclarations — среди невыключенных строк есть и посчитанные по ставке РК (ВТО), и по ЕТТ:
+// такая смета оформляется двумя ДТ.
+func splitsWTODeclarations(items []calculation.CalculationItem) bool {
+	wto, ett := false, false
+	for _, item := range items {
+		if !item.Excluded {
+			wto, ett = wto || item.WTORate != "", ett || item.WTORate == ""
+		}
+	}
+	return wto && ett
+}
+
 // calculatePrepared — расчёт строк и итогов. itpPerKg — стоимость за 1 кг нетто в режиме «по ИТП»
 // (nil — ИТП не указан); введённый ИТП в результате берётся из p.sir.
 func calculatePrepared(p preparedCalculation, itpPerKg *decimal.Decimal) GoodsCalculationResult {
@@ -402,6 +414,22 @@ func calculatePrepared(p preparedCalculation, itpPerKg *decimal.Decimal) GoodsCa
 	}
 
 	calculation.AllocateFee(items, fee, true)
+	if splitsWTODeclarations(items) {
+		// Как в «Брокере»: товары со ставками ВТО и ЕТТ оформляются двумя ДТ — у каждой свой полный сбор.
+		for _, wto := range []bool{true, false} {
+			var group []calculation.CalculationItem
+			var indexes []int
+			for i := range items {
+				if !items[i].Excluded && (items[i].WTORate != "") == wto {
+					group, indexes = append(group, items[i]), append(indexes, i)
+				}
+			}
+			calculation.AllocateFee(group, fee, true)
+			for j, i := range indexes {
+				items[i].FeeKZT = group[j].FeeKZT
+			}
+		}
+	}
 
 	for i := range items {
 		calculation.UpdateVATWithFee(&items[i])

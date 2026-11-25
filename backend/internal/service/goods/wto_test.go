@@ -202,3 +202,96 @@ func TestCalculationWTOUnsupportedKZRateShowsKZText(t *testing.T) {
 		t.Fatalf("withoutWto must use ETT 10%%: %+v", result.WithoutWTO)
 	}
 }
+
+// wtoFeeInput — смета «ВТО+ЕТТ» со сбором 25 950: строка на каждый код из codes, каждая 100 × 1 USD × 500 = 50 000 ₸ ТС.
+// 4015190000 — ЕТТ 10%, ставка РК 5%; 4015110000 — ЕТТ 10%, ставки РК нет. НДС 16%.
+func wtoFeeInput(codes ...string) GoodsCalculationInput {
+	nomenclature := testNomenclature()
+	ten := decimal.RequireFromString("10")
+	nomenclature.ByCode["4015110000"] = repository.TNVEDNomenclatureCode{Code: "4015110000", Name: "хирургические перчатки", TariffText: "10%", DutyType: "percentage", DutyPercent: &ten, VATPercent: decimal.RequireFromString("16")}
+	input := wtoInput(true)
+	input.CustomsFeeKzt, input.Items = "25950", nil
+	for _, code := range codes {
+		snapshot := calculation.ApplyNomenclatureRates(nil, code, nomenclature, "")
+		input.Items = append(input.Items, GoodsItemInput{Name: "Перчатки", SupplierName: "Перчатки", Code: code, StandardName: directoryDisplayName(snapshot), DirectorySnapshot: snapshot, Pairs: "100", Places: "1", GrossKg: "10", PricePerPair: "1"})
+	}
+	return input
+}
+
+func wtoFees(result GoodsCalculationResult) []string {
+	fees := make([]string, 0, len(result.Items))
+	for _, item := range result.Items {
+		fees = append(fees, item.FeeKZT)
+	}
+	return fees
+}
+
+// Как в «Брокере»: товары со ставками ВТО и ЕТТ — две ДТ, у каждой свой полный сбор.
+func TestCalculationWTOMixedRowsPayTwoFees(t *testing.T) {
+	svc := &GoodsService{kzRates: []repository.TNVEDKZRate{kzFivePercent()}}
+	result, err := svc.Calculate(context.Background(), wtoFeeInput("4015190000", "4015110000"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ВТО: пошлина 2 500; НДС 16% от 50 000 + 2 500 + 25 950 = 12 552; растаможка 41 002.
+	// ЕТТ: пошлина 5 000; НДС 16% от 50 000 + 5 000 + 25 950 = 12 952; растаможка 43 902. Итог 84 904.
+	wto, ett := result.Items[0], result.Items[1]
+	if wto.WTORate != "5" || ett.WTORate != "" || wto.FeeKZT != "25950.00" || ett.FeeKZT != "25950.00" || wto.VATKZT != "12552.00" || ett.VATKZT != "12952.00" {
+		t.Fatalf("rows: wtoRate %q/%q fee %s/%s VAT %s/%s", wto.WTORate, ett.WTORate, wto.FeeKZT, ett.FeeKZT, wto.VATKZT, ett.VATKZT)
+	}
+	if result.Totals.FeeKZT != "51900.00" || result.Totals.CustomsPaymentsKZT != "84904.00" {
+		t.Fatalf("totals: fee %s payments %s", result.Totals.FeeKZT, result.Totals.CustomsPaymentsKZT)
+	}
+	// Без ВТО — одна ДТ: сбор пополам; НДС 16% от 50 000 + 5 000 + 12 975 = 10 876; итог 2 × 28 851.
+	plain := result.WithoutWTO
+	if plain == nil || plain.Totals.FeeKZT != "25950.00" || plain.Items[0].FeeKZT != "12975.00" || plain.Items[1].FeeKZT != "12975.00" || plain.Totals.CustomsPaymentsKZT != "57702.00" {
+		t.Fatalf("withoutWto: %+v", plain)
+	}
+	buffer, err := svc.Export(context.Background(), wtoFeeInput("4015190000", "4015110000"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := excelize.OpenReader(buffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := book.GetRows("Итоги", excelize.Options{RawCellValue: true})
+	var fee []string
+	for _, row := range rows {
+		if len(row) > 1 && row[0] == "Сбор" {
+			fee = append(fee, row[1])
+		}
+	}
+	if strings.Join(fee, " | ") != "Фиксированный × 2 ДТ (ВТО и ЕТТ) | 51900" {
+		t.Fatalf("summary fee rows: %q", fee)
+	}
+}
+
+func TestCalculationWTOFeeGroups(t *testing.T) {
+	svc := &GoodsService{kzRates: []repository.TNVEDKZRate{kzFivePercent()}}
+	excludedETT := wtoFeeInput("4015190000", "4015190000", "4015110000")
+	excludedETT.Items[2].Excluded = true
+	withoutWTO := wtoFeeInput("4015190000", "4015110000")
+	withoutWTO.WTO = false
+	for name, test := range map[string]struct {
+		input GoodsCalculationInput
+		fees  []string
+		total string
+	}{
+		"все строки с ВТО — одна ДТ":         {wtoFeeInput("4015190000", "4015190000"), []string{"12975.00", "12975.00"}, "25950.00"},
+		"все строки без ВТО — одна ДТ":       {wtoFeeInput("4015110000", "4015110000"), []string{"12975.00", "12975.00"}, "25950.00"},
+		"две строки ВТО и одна ЕТТ — две ДТ": {wtoFeeInput("4015190000", "4015190000", "4015110000"), []string{"12975.00", "12975.00", "25950.00"}, "51900.00"},
+		"строка ЕТТ выключена — одна ДТ":     {excludedETT, []string{"12975.00", "12975.00", ""}, "25950.00"},
+		"смета без ВТО — одна ДТ":            {withoutWTO, []string{"12975.00", "12975.00"}, "25950.00"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			result, err := svc.Calculate(context.Background(), test.input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fees := wtoFees(result); strings.Join(fees, " ") != strings.Join(test.fees, " ") || result.Totals.FeeKZT != test.total {
+				t.Fatalf("fees %v total %s, want %v %s", fees, result.Totals.FeeKZT, test.fees, test.total)
+			}
+		})
+	}
+}

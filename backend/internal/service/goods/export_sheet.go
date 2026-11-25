@@ -228,6 +228,9 @@ func writeExportSummary(book *excelize.File, styles exportStyles, input GoodsCal
 	if strings.TrimSpace(input.CustomsFeeKzt) == "" && result.Mrp != "" && result.FeeMultiplier != "" {
 		fee = fmt.Sprintf("МРП %s × %s", formatExportNumber(result.Mrp), formatExportNumber(result.FeeMultiplier))
 	}
+	if splitsWTODeclarations(result.Items) {
+		fee += " × 2 ДТ (ВТО и ЕТТ)"
+	}
 	kind := "Смета перчаток"
 	if input.GenericItems {
 		kind = "Смета товаров"
