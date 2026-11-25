@@ -56,6 +56,8 @@ const usd = (value: number) => formatRuNumber(decimalText(value, 2))
 
 export type RunMode = 'ai' | 'math'
 
+export const WTO_BLOCKED = 'Подбор цен — по ЕТТ: переключите пошлину на ЕТТ'
+
 type RunProps = {
   budget: BudgetDistributionState
   disabled: boolean
@@ -63,6 +65,8 @@ type RunProps = {
   primary?: boolean
   // Почему подбор сейчас невозможен (нет кодов, у всех строк своя цена) — кнопки неактивны, причина в подсказке.
   blockedReason?: string
+  // Пошлина по ВТО: подбор цен — только по ЕТТ, кнопка и стрелка неактивны.
+  wto?: boolean
   // Запуск подбора: проверка бюджета и подтверждение замены цен — у вызывающего.
   onRun: (mode: RunMode) => void
   onUndo: () => void
@@ -75,7 +79,9 @@ type RunProps = {
 // Разделённая кнопка [✨ Подобрать цены ИИ | ▾]: основная часть — подбор по товарам (ИИ); стрелка — одна панель:
 // «Распределить под бюджет» по пропорциям с настройками (итог меньше или больше бюджета, на сколько, пример,
 // знаков в цене), «Отменить подбор цен», «Вернуть цены из файла». Закрывается щелчком мимо и Esc.
-export function BudgetRunButton({ budget, disabled, primary, blockedReason, onRun, onUndo, canUndo, onRestore, canRestore }: RunProps) {
+export function BudgetRunButton({ budget, disabled: busyOuter, primary, blockedReason: blockedOuter, wto, onRun, onUndo, canUndo, onRestore, canRestore }: RunProps) {
+  const disabled = busyOuter || Boolean(wto)
+  const blockedReason = wto ? WTO_BLOCKED : blockedOuter
   const [open, setOpen] = useState(false)
   const caret = useRef<HTMLButtonElement>(null)
   const over = budget.gapMode === 'over'
@@ -97,7 +103,7 @@ export function BudgetRunButton({ budget, disabled, primary, blockedReason, onRu
       icon={<SparkleIcon className={primary ? undefined : 'goods-ai-icon'} />} loading={budget.running !== null} loadingText={budget.running === 'ai' && !budget.evaluations ? 'Оцениваем товары…' : `Подбираем… ${budget.evaluations}`}>
       Подобрать цены ИИ
     </Button>
-    <button type="button" className={[primary ? '' : 'secondary', 'budget-caret', open ? 'open' : ''].filter(Boolean).join(' ')} ref={caret} onClick={() => setOpen(!open)} disabled={disabled} aria-expanded={open} aria-haspopup="dialog" data-tip={`Распределить под кассу, отменить подбор, вернуть цены из файла. ${settings}`} aria-label="Другие способы подбора цен">
+    <button type="button" className={[primary ? '' : 'secondary', 'budget-caret', open ? 'open' : ''].filter(Boolean).join(' ')} ref={caret} onClick={() => setOpen(!open)} disabled={disabled} aria-expanded={open} aria-haspopup="dialog" data-tip={wto ? WTO_BLOCKED : `Распределить под кассу, отменить подбор, вернуть цены из файла. ${settings}`} aria-label="Другие способы подбора цен">
       <ChevronDownIcon />
     </button>
     <Popover anchor={caret} open={open} onClose={() => setOpen(false)} align="end" width={330} role="dialog" label="Подбор цен">

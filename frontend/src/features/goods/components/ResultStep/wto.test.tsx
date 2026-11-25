@@ -6,6 +6,8 @@ import { GoodsCalculationResult, SirParams } from '@/shared/types/goods'
 import { ResultRow, ResultTable } from './ResultTable'
 import { ResultSummary } from './ResultSummary'
 import { SirControls } from './SirControls'
+import { BudgetRunButton } from '../BudgetTool/BudgetTool'
+import { BudgetDistributionState } from '../../hooks/useBudgetDistribution'
 
 // Без DOM: переключатель рисуется кнопками, его onChange запоминается по подписи группы.
 const segmented = new Map<string, (value: string) => void>()
@@ -17,29 +19,53 @@ vi.mock('@/shared/components/Segmented/Segmented', () => ({
 }))
 
 const MODE = 'Как считать таможенную стоимость'
+const DUTY = 'Пошлина по ЕТТ или по ВТО'
 
-describe('SirControls: вкладка «По ВТО»', () => {
+describe('SirControls: пошлина ЕТТ | ВТО', () => {
   const render = (sir: SirParams, onChange: (patch: SirParams) => void = () => {}) =>
     renderToStaticMarkup(<SirControls sir={sir} sirRows={0} totalRows={1} netKg={0} disabled={false} onChange={onChange} />)
 
-  it('есть пятой вкладкой и активна при wto', () => {
-    expect(render({ customsValueMode: 'invoice' })).toContain('<button type="button" aria-checked="false">По ВТО</button>')
+  it('вкладки «По ВТО» нет; по инвойсу — «Пошлина ЕТТ | ВТО», с ВТО полоса бирюзовая', () => {
+    const ettHtml = render({ customsValueMode: 'invoice' })
+    expect(ettHtml).not.toContain('По ВТО')
+    expect(ettHtml).toContain('<span class="sir-field">Пошлина</span><button type="button" aria-checked="true">ЕТТ</button><button type="button" aria-checked="false">ВТО</button>')
+    expect(ettHtml).toContain('class="sir-bar"')
     const html = render({ customsValueMode: 'invoice', wto: true })
-    expect(html).toContain('<button type="button" aria-checked="true">По ВТО</button>')
-    expect(html).toContain('<button type="button" aria-checked="false">По инвойсу</button>')
+    expect(html).toContain('<button type="button" aria-checked="true">По инвойсу</button>')
+    expect(html).toContain('<button type="button" aria-checked="true">ВТО</button>')
     expect(html).toContain('class="sir-bar on wto"')
   })
 
-  it('«По ВТО» — ТС по инвойсу и wto, другая вкладка снимает wto', () => {
+  it('выбор ВТО → wto: true, ЕТТ → wto: false; другая вкладка снимает wto', () => {
     const onChange = vi.fn()
-    render({ customsValueMode: 'sir' }, onChange)
-    segmented.get(MODE)?.('wto')
-    expect(onChange).toHaveBeenLastCalledWith({ customsValueMode: 'invoice', wto: true })
-    render({ customsValueMode: 'invoice', wto: true }, onChange)
+    render({ customsValueMode: 'invoice' }, onChange)
+    segmented.get(DUTY)?.('wto')
+    expect(onChange).toHaveBeenLastCalledWith({ wto: true })
+    segmented.get(DUTY)?.('ett')
+    expect(onChange).toHaveBeenLastCalledWith({ wto: false })
     segmented.get(MODE)?.('sir')
     expect(onChange).toHaveBeenLastCalledWith({ customsValueMode: 'sir', wto: false })
-    segmented.get(MODE)?.('invoice')
-    expect(onChange).toHaveBeenLastCalledWith({ customsValueMode: 'invoice', wto: false })
+  })
+
+  it('по ИТП и по СУР переключателя нет, и при старом wto=true тоже', () => {
+    for (const customsValueMode of ['itp', 'sir'] as const) {
+      const html = render({ customsValueMode, wto: true })
+      expect(html).not.toContain('Пошлина</span>')
+      expect(html).not.toContain('>ЕТТ<')
+      expect(html).toContain(`class="sir-bar on ${customsValueMode}"`)
+    }
+  })
+})
+
+describe('BudgetRunButton: пошлина по ВТО', () => {
+  const budget = { gapMode: 'under', gap: { min: 35, max: 45 }, gapMin: '35', gapMax: '45', priceDecimals: 2, budget: '1000', running: null, evaluations: 0 } as unknown as BudgetDistributionState
+  const render = (wto: boolean) => renderToStaticMarkup(<BudgetRunButton budget={budget} disabled={false} wto={wto} onRun={() => {}} onUndo={() => {}} canUndo={false} onRestore={() => {}} canRestore={false} />)
+
+  it('подбор цен и стрелка неактивны, подсказка — переключить на ЕТТ', () => {
+    const html = render(true)
+    expect(html).toMatch(/<button title="Подбор цен — по ЕТТ: переключите пошлину на ЕТТ"[^>]*class="[^"]*budget-run"[^>]*disabled=""/)
+    expect(html.match(/disabled=""/g)).toHaveLength(2)
+    expect(render(false)).not.toContain('disabled=""')
   })
 })
 
@@ -50,7 +76,7 @@ const totals = (customsPaymentsKzt: string) => ({ totalCount: 2, calculatedCount
 const ett = { usdKzt: '500', items: [item('100.00', '10'), item('80.00', '8')], totals: totals('500.00') } as unknown as GoodsCalculationResult
 const wtoResult = (withoutWto?: GoodsCalculationResult) => ({ usdKzt: '500', items: [item('50.00', '5', '5'), item('80.00', '8')], totals: totals('450.00'), withoutWto }) as unknown as GoodsCalculationResult
 
-describe('ResultSummary: «По ВТО»', () => {
+describe('ResultSummary: пошлина по ВТО', () => {
   const render = (result: GoodsCalculationResult) => renderToStaticMarkup(<ResultSummary result={result} calculating={false} delivery={false} sirInvoiceRows={null} invoiceTotal={null} onCompare={() => {}} tools={null} />)
 
   it('«К оплате» двумя частями: строки без ставки РК (ЕТТ) и со ставкой РК (ВТО), KZT и USD', () => {
@@ -66,7 +92,7 @@ describe('ResultSummary: «По ВТО»', () => {
   })
 })
 
-describe('ResultTable: «По ВТО»', () => {
+describe('ResultTable: пошлина по ВТО', () => {
   const render = (value: GoodsCalculationResult, sir: SirParams) => {
     const rows = value.items.map((row, index) => ({ item: row, index, state: 'ok', problems: [], names: { main: `Товар ${index + 1}`, sub: '' }, code: row.code, attention: false }) as ResultRow)
     return renderToStaticMarkup(<ResultTable result={value} items={[]} rows={rows} visible={rows} common={new Set()} allColumns={false} sir={sir} delivery={false} notCalculated={false}
@@ -94,7 +120,7 @@ describe('ResultTable: «По ВТО»', () => {
     expect(html).not.toContain('по ЕТТ')
   })
 
-  it('не «По ВТО» — колонки ставки нет', () => {
+  it('пошлина по ЕТТ — колонки ставки нет', () => {
     expect(render(ett, { customsValueMode: 'invoice' })).not.toContain('Пошлина, %')
   })
 })

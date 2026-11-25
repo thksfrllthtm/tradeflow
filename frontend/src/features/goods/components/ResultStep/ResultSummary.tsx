@@ -50,7 +50,7 @@ export function ResultSummary({ result, calculating, delivery, sirInvoiceRows, i
   ]
   const total = displayNumber(result.totals.customsPaymentsKzt)
   const usdText = (value: number | null) => value === null ? '—' : formatMoney(moneyText(value), 'USD')
-  // «По ВТО»: «К оплате» двумя частями — товары со ставкой РК по ВТО (сумма колонки «К оплате» их строк) и остальные,
+  // Пошлина по ВТО: «К оплате» двумя частями — товары со ставкой РК по ВТО (сумма колонки «К оплате» их строк) и остальные,
   // по ЕТТ (итог минус ВТО: сюда же сбор строк с ошибкой, который входит в итог). В тиынах — части в сумме дают итог.
   // Ни у одной строки нет ставки ВТО (старый сервер или ставок РК нет) — таблицы нет.
   const wtoRows = notCalculated || sirTotal === null ? [] : result.items.filter((item) => !item.excluded && item.wtoRate)

@@ -65,14 +65,14 @@ type Props = {
   children?: ReactNode
 }
 
-// Полоса под итогом: «Таможенная стоимость [По инвойсу | По ИТП | По ИТС | По СУР | По ВТО]». По ИТП — справа ИТП, USD/кг: касса = нетто × ИТП;
+// Полоса под итогом: «Таможенная стоимость [По инвойсу | По ИТП | По ИТС | По СУР]». По ИТП — справа ИТП, USD/кг: касса = нетто × ИТП;
 // стоимость строк подбирается по весу нетто так, чтобы растаможка к оплате была меньше или больше кассы на заданную разницу (справа «Итог»,
 // как в подборе цен под кассу; по умолчанию меньше на 35–45 USD), цена из файла не учитывается; ТС считается от неё, доставка сверху. По ИТС — стоимость строки = ИТС строки × нетто, ИТС у каждой строки свой и вводится
 // в таблице вместо цены, справа полей нет. По СУР — справа вес, снижение, страна и сколько строк
 // по СУР: ТС = вес нетто или брутто × индикатор КГД × (1 − снижение %); строки без индикатора — по инвойсу.
-// По ВТО — ТС по инвойсу, пошлина по ставкам РК по ВТО (wto); с ИТП, ИТС и СУР не сочетается.
+// По инвойсу — справа «Пошлина [ЕТТ | ВТО]»: ВТО — пошлина по ставкам РК по ВТО (wto); с ИТП, ИТС и СУР не сочетается.
 export function SirControls({ sir, sirRows, totalRows, netKg, disabled, onChange, children }: Props) {
-  const mode = sir.wto ? 'wto' : sir.customsValueMode === 'sir' || sir.customsValueMode === 'itp' || sir.customsValueMode === 'its' ? sir.customsValueMode : 'invoice'
+  const mode = sir.customsValueMode === 'sir' || sir.customsValueMode === 'itp' || sir.customsValueMode === 'its' ? sir.customsValueMode : 'invoice'
   const country = sir.sirCountry || 'CN'
   const [countryText, setCountryText] = useState(country)
   useEffect(() => setCountryText(country), [country])
@@ -116,18 +116,26 @@ export function SirControls({ sir, sirRows, totalRows, netKg, disabled, onChange
     if (event.key === 'Enter') { event.preventDefault(); applyGap() } else if (event.key === 'Escape') { setGapMinText(gapMin); setGapMaxText(gapMax) }
   }
 
-  // Не по инвойсу — полоса своего цвета (ResultSummary.css): СУР зелёная, ИТП синяя, ИТС фиолетовая, ВТО бирюзовая.
-  return <div className={mode === 'invoice' ? 'sir-bar' : `sir-bar on ${mode}`} role="group" aria-label="Таможенная стоимость">
+  // Не по инвойсу — полоса своего цвета (ResultSummary.css): СУР зелёная, ИТП синяя, ИТС фиолетовая; по инвойсу с ВТО — бирюзовая.
+  const wto = mode === 'invoice' && Boolean(sir.wto)
+  return <div className={wto ? 'sir-bar on wto' : mode === 'invoice' ? 'sir-bar' : `sir-bar on ${mode}`} role="group" aria-label="Таможенная стоимость">
     {/* Всегда коротко «ТС»: подпись одной ширины во всех режимах — кнопки не сдвигаются. Полное название — в title и aria-label группы. */}
     <span className="sir-label" title="Таможенная стоимость" aria-hidden="true">ТС</span>
-    {/* «По ВТО» — ТС по инвойсу + wto; любая другая вкладка wto снимает. */}
-    <Segmented role="radiogroup" label="Как считать таможенную стоимость" value={mode} onChange={(value) => onChange(value === 'wto' ? { customsValueMode: 'invoice', wto: true } : { customsValueMode: value, wto: false })} options={[
+    {/* Смена вкладки снимает ВТО: пошлина по ВТО — только по инвойсу, выбирается справа. */}
+    <Segmented role="radiogroup" label="Как считать таможенную стоимость" value={mode} onChange={(value) => onChange({ customsValueMode: value, wto: false })} options={[
       { value: 'invoice', label: 'По инвойсу', disabled, title: 'Таможенная стоимость = стоимость по инвойсу + доставка' },
       { value: 'itp', label: 'По ИТП', disabled, title: `Касса = нетто × ИТП (USD за 1 кг); стоимость строк подбирается по весу нетто так, чтобы растаможка к оплате была ${ITP_GAP_HINT}, цена из файла не учитывается. Таможенная стоимость = эта стоимость + доставка` },
       { value: 'its', label: 'По ИТС', disabled, title: 'Стоимость строки = ИТС строки (USD за 1 кг) × нетто, ИТС вводится в таблице вместо цены; цена из файла не учитывается. Таможенная стоимость = эта стоимость + доставка' },
       { value: 'sir', label: 'По СУР', disabled, title: 'Таможенная стоимость = вес × стоимостной индикатор риска КГД (USD за 1 кг) × (1 − снижение) + доставка' },
-      { value: 'wto', label: 'По ВТО', disabled, title: 'Таможенная стоимость по инвойсу, пошлина по ставкам РК по обязательствам ВТО (перечень, Решение Совета ЕЭК № 59); где ставки РК нет — по ЕТТ' },
     ]} />
+    {mode === 'invoice' && <>
+      <span className="sir-sep" aria-hidden="true" />
+      <span className="sir-field">Пошлина</span>
+      <Segmented role="radiogroup" label="Пошлина по ЕТТ или по ВТО" value={wto ? 'wto' : 'ett'} onChange={(value) => onChange({ wto: value === 'wto' })} options={[
+        { value: 'ett', label: 'ЕТТ', disabled, title: 'Пошлина по Единому таможенному тарифу ЕАЭС' },
+        { value: 'wto', label: 'ВТО', disabled, title: 'Пошлина по ставкам РК по обязательствам ВТО (перечень, Решение Совета ЕЭК № 59); где ставки РК нет — по ЕТТ' },
+      ]} />
+    </>}
     {mode === 'itp' && <>
       <span className="sir-sep" aria-hidden="true" />
       <label className="sir-field" title={`ИТП, USD за 1 кг нетто — один на всю смету: касса = нетто × ИТП; стоимость строк подбирается по весу нетто так, чтобы растаможка к оплате была ${ITP_GAP_HINT}. Enter — применить`}>

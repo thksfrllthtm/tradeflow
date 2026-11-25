@@ -29,7 +29,7 @@ export type SirWeight = 'net' | 'gross'
 // на itpGapMin–itpGapMax USD; не заданы (и в ответе старого сервера) — меньше на 35–45.
 // По ИТС у каждой строки свой ИТС (GoodsItemInput.itsUsdPerKg): стоимость строки = ИТС × нетто.
 export type ItpGapMode = 'under' | 'over'
-// wto — пошлина по ставкам РК по ВТО (вкладка «По ВТО»: ТС по инвойсу + wto), тоже параметр сметы.
+// wto — пошлина по ставкам РК по ВТО (по инвойсу: «Пошлина [ЕТТ | ВТО]»), тоже параметр сметы.
 export type SirParams = { wto?: boolean; customsValueMode?: CustomsValueMode; sirWeight?: SirWeight; sirDiscountPercent?: string; sirCountry?: string; itpUsdPerKg?: string; itpGapMode?: ItpGapMode; itpGapMin?: string; itpGapMax?: string }
 type CalculationTotals = { totalCostUsd: string; totalDeliveryUsd: string; deliveryKzt: string; deliveryInCustomsKzt: string; deliveryInExpensesKzt: string; customsValueKzt: string; dutyKzt: string; antiDumpingKzt: string; vatKzt: string; feeKzt: string; customsPaymentsKzt: string; expensesKzt: string; expensesUsd: string; cashBalanceUsd: string; calculatedCount: number; totalCount: number; needsReview: boolean; errorCount: number; warningCount: number; blockingErrors: string[] }
 export type GoodsCalculationResult = { assessmentDate: string; origin: string; usdKzt: string; eurKzt: string; wagons: string; wagonTariffUsd: string; deliveryMode: '' | 'none' | 'wagons' | 'total'; deliveryTotalUsd: string; packageWeightKg: string; customsFeeKzt: string; mrp: string; feeMultiplier: string; feeIncluded: boolean; cashUsd: string; deliveryIncludedDefault?: boolean; items: CalculationItem[]; totals: CalculationTotals; updatedAt: string; formulaVersion: string; roundingPolicy: string; calculatedAt?: string

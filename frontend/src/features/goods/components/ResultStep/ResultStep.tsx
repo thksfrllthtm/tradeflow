@@ -60,7 +60,7 @@ type Props = {
   onCloseAgent?: () => void
   // «Учитывать строку в расчёте»; смета пересчитывается.
   onToggleIncluded: (index: number, included: boolean) => void
-  // Таможенная стоимость по инвойсу, по ИТП, по ИТС, по СУР или «По ВТО» (по инвойсу + wto), параметры СУР; смета пересчитывается.
+  // Таможенная стоимость по инвойсу, по ИТП, по ИТС, по СУР (по инвойсу — пошлина по ЕТТ или по ВТО, wto), параметры СУР; смета пересчитывается.
   sir: SirParams
   onSirChange: (patch: SirParams) => void
   // Пробный расчёт с другими параметрами СУР — для окна сравнения; смета не меняется.
@@ -322,6 +322,8 @@ export function ResultStep({
   // Цены прошлого подбора подбор не меняет (строки с ценой неподвижны), поэтому их замена — после
   // подтверждения: «Вернуть цены из файла», а когда пересчёт закончится — тот же подбор (pendingRun).
   async function startRun(mode: RunMode, decimals?: 2 | 3 | 4) {
+    // Пошлина по ВТО — подбор цен только по ЕТТ (кнопки неактивны; здесь — и для «Подобрать с 4 знаками»).
+    if (sir.wto) return
     if (budgetAmount(budget) === null) { document.getElementById('rs-budget')?.focus(); return }
     if (replaceable > 0) {
       if (!(await confirm({ title: `Заменить текущие цены у ${replaceable} ${plural(replaceable, 'строки', 'строк', 'строк')}? Отменить можно через «Отменить подбор цен».`, action: 'Заменить' }))) return
@@ -370,7 +372,7 @@ export function ResultStep({
 
       {/* Проблемы расчёта — строкой внутри итогов, на месте «расчёт не завершён»: страница не прыгает при пересчёте. */}
       <ResultSummary result={result} calculating={calculating} delivery={delivery} sirInvoiceRows={sirMode ? includedRows.length - sirRows : null} invoiceTotal={invoiceTotal} onCompare={() => setCompareOpen(true)}
-        problems={shownGroups.length > 0 ? <CalculationErrors groups={shownGroups} onBackToReview={backToReview} onPickPrices={fixedValue ? undefined : pickPrices} onShowRow={showRow} /> : undefined} tools={<>
+        problems={shownGroups.length > 0 ? <CalculationErrors groups={shownGroups} onBackToReview={backToReview} onPickPrices={fixedValue || sir.wto ? undefined : pickPrices} onShowRow={showRow} /> : undefined} tools={<>
         <div className="rs-sum-row">
           {/* Ошибка сохранения и «Сохраняем…» важнее; иначе — есть ли несохранённое, или когда сохранено. */}
           {unsaved && !failed && !storageNotice.startsWith('Сохраняем')
@@ -387,7 +389,7 @@ export function ResultStep({
         {/* Бюджет и подбор цен — в нижней строке справа; по ИТП и по СУР цены не подбираются. */}
         {!fixedValue && <>
           <BudgetMeter budget={budget} totalUsd={notCalculated ? null : customsPaymentsUsd(result)} />
-          <BudgetRunButton budget={budget} disabled={loading || pendingRun !== null} primary={noPrices && !hasCodeProblems} blockedReason={codeFirst ?? nothingToPrice} onRun={startRun} onUndo={onUndoPrices} canUndo={canUndoPrices} onRestore={restoreInitial} canRestore={replaceable > 0} />
+          <BudgetRunButton budget={budget} disabled={loading || pendingRun !== null} primary={noPrices && !hasCodeProblems} blockedReason={codeFirst ?? nothingToPrice} wto={Boolean(sir.wto)} onRun={startRun} onUndo={onUndoPrices} canUndo={canUndoPrices} onRestore={restoreInitial} canRestore={replaceable > 0} />
         </>}
       </SirControls>} />
 

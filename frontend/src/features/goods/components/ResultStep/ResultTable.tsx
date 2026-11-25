@@ -65,10 +65,10 @@ export function ResultTable({ result, items, rows, visible, common, allColumns, 
   const sirGross = sir.sirWeight === 'gross'
   const sirDiscount = Number(sir.sirDiscountPercent || 0)
   const sirValueUsd = includedRows.reduce((total, item) => total + (parseCalculatorNumber(item.sir ? item.sir.valueUsd : item.costUsd) ?? 0), 0)
-  // «По ВТО»: тот же расчёт по ЕТТ (строки в том же порядке) — колонка «К оплате по ЕТТ» в любом виде. Старый сервер его не присылает.
+  // Пошлина по ВТО: тот же расчёт по ЕТТ (строки в том же порядке) — колонка «К оплате по ЕТТ» в любом виде. Старый сервер его не присылает.
   const noWto = result.withoutWto
   const noWtoPay = (index: number) => { const other = noWto?.items[index]; return other ? rowPaymentKzt(other) : '' }
-  // «По ВТО»: колонка «Пошлина, %» в любом виде — у строки со ставкой РК «ЕТТ → ВТО» («10% → 5%»), у остальных — ставка ЕТТ.
+  // Пошлина по ВТО: колонка «Пошлина, %» в любом виде — у строки со ставкой РК «ЕТТ → ВТО» («10% → 5%»), у остальных — ставка ЕТТ.
   const wtoMode = Boolean(sir.wto)
   const rateText = (snapshot?: Record<string, unknown>) => dutyRateText(snapshot).replace(/^ЕТТ /, '')
   const dutyRate = (item: ResultItem, index: number) => {

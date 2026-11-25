@@ -41,7 +41,7 @@
 .rs-part { display: grid; align-content: start; padding: 6px 16px; border-left: 1px solid var(--tf-border-inner); }
 .rs-part dt { color: var(--tf-muted); font-size: var(--fs-xs); white-space: nowrap; }
 .rs-part dd { margin: 0; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; line-height: var(--lh-text); white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-/* «По ВТО»: растаможка по ЕТТ и по ВТО — две строки рядом с «К оплате», высотой как слагаемые. */
+/* Пошлина по ВТО: растаможка по ЕТТ и по ВТО — две строки рядом с «К оплате», высотой как слагаемые. */
 .rs-wto-sum { margin: 6px 0; border-collapse: collapse; border-left: 1px solid var(--tf-border-inner); }
 .rs-wto-sum :is(th, td) { padding: 0 0 0 12px; font-size: var(--fs-sm); line-height: var(--lh-sm); text-align: right; white-space: nowrap; }
 .rs-wto-sum th { padding-left: 16px; color: var(--tf-muted); font-weight: 400; text-align: left; }
