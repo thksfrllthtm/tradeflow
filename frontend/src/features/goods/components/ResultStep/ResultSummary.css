@@ -69,15 +69,6 @@
   .rs-sum-row > .rs-save-state { flex-basis: 100%; max-width: none; padding: 0; background: none; font-size: var(--fs-sm); text-align: right; contain: inline-size; }
 }
 
-/* Широкая карточка — одна строка: итоги, «ТС [По инвойсу | По СУР]», касса и подбор цен, справа инструменты.
-   Порог — по ширине содержимого: посчитанные суммы длиннее прочерков; условия СУР в одну строку не входят. */
-@container rs-sum (min-width: 1500px) {
-  .rs-sum-in:not(.done):not(:has(.sir-bar.on)) > .sir-bar { order: 1; flex: 0 1 auto; margin: 0; padding: 0 0 0 16px; border: 0; border-left: 1px solid var(--tf-border-inner); border-radius: 0; }
-}
-@container rs-sum (min-width: 2080px) {
-  .rs-sum-in.done:not(:has(.sir-bar.on)) > .sir-bar { order: 1; flex: 0 1 auto; margin: 0; padding: 0 0 0 16px; border: 0; border-left: 1px solid var(--tf-border-inner); border-radius: 0; }
-}
-
 @media (max-width: 760px) {
   .rs-sum-tools { margin-left: 0; }
   .rs-sum-row { justify-content: flex-start; }
