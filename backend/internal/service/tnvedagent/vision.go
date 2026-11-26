@@ -60,6 +60,7 @@ func photoNoteText(transcript []map[string]any) string {
 // или не вышло. Одной модели (Flash) отдельный шаг с надписями не даётся: замер 2026-10-16 — Flash
 // сочиняет надписи («EASY GRIP HANDLE» вместо «КЕЛЬМА ПРОЗРАЧНАЯ»), и точность падает; Claude читает верно.
 func (s *TNVEDAgentService) photoNote(ctx context.Context, photos, names []string, transcript []map[string]any, emit func(kind string, content any)) (map[string]any, agentUsage) {
+	photos = availablePhotos(photos)
 	if !s.twoModels() || len(photos) == 0 || !s.visionModel.Configured() || !s.visionModel.Vision() || hasPhotoNote(transcript) {
 		return nil, agentUsage{}
 	}
@@ -91,6 +92,7 @@ func (s *TNVEDAgentService) photoNote(ctx context.Context, photos, names []strin
 // photoQuestions — ответы модели для фото на вопросы модели рассуждений (look_at_photo); spent — расход
 // каждого ответа. nil — инструмента нет: одна модель видит фото сама или фото нет.
 func (s *TNVEDAgentService) photoQuestions(photos []string, spent func(agentUsage)) func(context.Context, string) (string, error) {
+	photos = availablePhotos(photos)
 	if !s.twoModels() || len(photos) == 0 || !s.visionModel.Configured() || !s.visionModel.Vision() {
 		return nil
 	}

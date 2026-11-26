@@ -19,6 +19,8 @@ import (
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/goods"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/legalacts"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/nct"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/photojobs"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/photostore"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/riskindicators"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/tnvedagent"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/trademarks"
@@ -47,6 +49,7 @@ type Server struct {
 	translator        *translator.Service
 	legalActs         *legalacts.Updater
 	nct               *nct.Service
+	photos            *photostore.Store
 	actions           *repository.Repository
 	authMu            sync.Mutex
 	authRates         map[string]authRate
@@ -54,7 +57,16 @@ type Server struct {
 
 func NewServer(database *repository.Repository, cfg config.Config) *Server {
 	decisions := decisions.NewCodeDecisionService(database)
+	// Фото в R2: настройки проверены в config.Load, ошибка здесь — только неверный R2_ACCOUNT_ID.
+	photos, err := photostore.New(photostore.Config{
+		AccountID: cfg.R2AccountID, AccessKeyID: cfg.R2AccessKeyID, SecretAccessKey: cfg.R2SecretAccessKey, Bucket: cfg.R2Bucket,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	decisions.SetPhotos(photos)
 	server := &Server{
+		photos:            photos,
 		config:            cfg,
 		auth:              auth.NewAuthService(database, cfg.SessionTTL),
 		tnvedNomenclature: directory.NewTNVEDNomenclatureService(database),
@@ -77,6 +89,9 @@ func NewServer(database *repository.Repository, cfg config.Config) *Server {
 		legalActs:  legalacts.NewUpdater(database),
 	}
 	server.agent.SetTrademarks(server.trademarks)
+	server.agent.SetPhotos(photos)
+	server.goods.SetPhotoStore(photos)
+	server.goodsEstimates.SetPhotoStore(photos)
 	// ОКТРУ выбирает основная модель агента ТН ВЭД (одним коротким запросом, вне дневного лимита агента).
 	// Ключ НКТ у каждой компании свой: заявки партии подаются с ключом её компании.
 	nctClients := map[string]*nct.Client{}
@@ -141,8 +156,9 @@ func newAgentService(database *repository.Repository, decisions *decisions.CodeD
 
 // StartBackground запускает фоновые задачи: антидемпинговые меры из файла программы (если их ещё
 // не загружали), миниатюры записей базы решений без неё, описания фото для поиска похожих и
-// переводы документов, прерванные перезапуском.
+// переводы документов, прерванные перезапуском; с R2 — перенос старых фото в R2 и сборку мусора в R2.
 func (s *Server) StartBackground(ctx context.Context) {
+	photojobs.Start(ctx, s.actions, s.photos)
 	if err := s.antiDumping.SeedIfEmpty(ctx); err != nil {
 		log.Printf("anti-dumping measures: initial load failed: %v", err)
 	}
@@ -295,6 +311,10 @@ func (s *Server) Router() *gin.Engine {
 	decisions.POST("/:id/reject", s.requireAdmin, s.rejectCodeDecision)
 	decisions.DELETE("/:id", s.requireAdmin, s.deleteCodeDecision)
 	decisions.POST("/delete", s.requireAdmin, s.deleteCodeDecisions)
+
+	// Фото товаров из R2 по ссылке /api/photos/<ключ> — любому вошедшему сотруднику: переводчику тоже, в справке
+	// с главной фото его сессий — такие же ссылки.
+	router.GET("/api/photos/:key", s.requireUser, s.photo)
 
 	// ИИ-агент подбора кода ТН ВЭД для строки сметы. Переводчику и бухгалтеру — только справка с главной
 	// (вопрос, ответ, документы, наименование): подбор по сметам и запись в базу решений закрыты.

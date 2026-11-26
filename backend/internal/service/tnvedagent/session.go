@@ -183,9 +183,8 @@ func (s *TNVEDAgentService) resume(ctx context.Context, user repository.User, id
 	if len(transcript) == 0 {
 		// Товар был найден в базе без ИИ — первое сообщение модели собирается сейчас.
 		var item AgentItemInput
-		var photos []string
 		_ = json.Unmarshal(session.Item, &item)
-		_ = json.Unmarshal(session.Photos, &photos)
+		photos := s.sessionPhotos(ctx, session)
 		hashes := []string{}
 		for _, photo := range photos {
 			if hash := decisions.PhotoHash(photo); hash != "" {

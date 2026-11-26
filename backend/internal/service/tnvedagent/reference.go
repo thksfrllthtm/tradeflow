@@ -130,16 +130,12 @@ func referenceFollowUp(text string) string {
 // AskReference — новый вопрос: поиск в базе решений и сразу агент (считается в дневной лимит).
 func (s *TNVEDAgentService) AskReference(ctx context.Context, user repository.User, input ReferenceInput) (AgentSessionView, error) {
 	text := service.TruncateRunes(strings.TrimSpace(input.Text), maxReferenceQuestion)
-	photos := []string{}
+	data, photos, err := s.takePhotos(ctx, input.Photos)
+	if err != nil {
+		return AgentSessionView{}, err
+	}
 	hashes := []string{}
-	for _, photo := range input.Photos {
-		if len(photos) == agentMaxPhotos {
-			break
-		}
-		if !decisions.ValidPhoto(photo, agentMaxPhotoBytes) {
-			return AgentSessionView{}, &service.ValidationError{Field: "photos", Message: "Фото — JPEG или PNG до 2 МБ"}
-		}
-		photos = append(photos, photo)
+	for _, photo := range data {
 		if hash := decisions.PhotoHash(photo); hash != "" {
 			hashes = append(hashes, hash)
 		}

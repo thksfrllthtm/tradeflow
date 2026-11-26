@@ -18,6 +18,7 @@ import (
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/ai"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/decisions"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/photostore"
 	"github.com/shopspring/decimal"
 )
 
@@ -88,6 +89,9 @@ func (s *TNVEDAgentService) verifyPhotos(ctx context.Context, photo string, cand
 		if json.Unmarshal(candidate.Photos, &photos) != nil || len(photos) == 0 {
 			continue
 		}
+		if photos = decisions.PhotoDataURLs(ctx, s.photos, photos[:1]); len(photos) == 0 {
+			continue
+		}
 		ids = append(ids, candidate.ID)
 		content = append(content, map[string]any{"type": "text", "text": fmt.Sprintf("Кандидат %d:", len(ids))}, map[string]any{"type": "image_url", "image_url": map[string]string{"url": photos[0]}})
 	}
@@ -126,13 +130,12 @@ func (s *TNVEDAgentService) verifyPhotos(ctx context.Context, photo string, cand
 var verdictRank = map[string]int{"same": 0, "similar": 1, "": 2}
 
 // similarByPhoto — похожие по фото записи базы для строки подбора: сообщение «similar» в чат и
-// подсказка для модели. Без фото — ничего; без ИИ со зрением — только по отпечатку.
-func (s *TNVEDAgentService) similarByPhoto(ctx, store context.Context, session repository.TNVEDAgentSession) (string, agentUsage) {
-	var photos []string
+// подсказка для модели. Без фото — ничего; без ИИ со зрением — только по отпечатку. photos — фото сессии data URL.
+func (s *TNVEDAgentService) similarByPhoto(ctx, store context.Context, session repository.TNVEDAgentSession, photos []string) (string, agentUsage) {
 	var item AgentItemInput
-	_ = json.Unmarshal(session.Photos, &photos)
 	_ = json.Unmarshal(session.Item, &item)
 	usage := agentUsage{}
+	photos = availablePhotos(photos)
 	if len(photos) == 0 {
 		return "", usage
 	}
@@ -273,7 +276,18 @@ func (s *TNVEDAgentService) describeDecisionPhotos(ctx context.Context) {
 			_ = s.repository.SaveDecisionPhotoFeatures(ctx, row.ID, repository.JSON("null"))
 			continue
 		}
-		features, usage, err := s.describePhoto(ctx, photos[0])
+		// Фото нет в хранилище — запись помечается, как фото, которое ИИ не смог описать (иначе она выбиралась
+		// бы в каждую порцию и занимала очередь); хранилище недоступно — как недоступный ИИ: повтор в следующий раз.
+		photo, err := s.photos.DataURL(ctx, photos[0])
+		if err != nil {
+			log.Printf("photo features: decision %d: %v", row.ID, err)
+			if errors.Is(err, photostore.ErrNotFound) {
+				_ = s.repository.SaveDecisionPhotoFeatures(ctx, row.ID, repository.JSON("null"))
+				continue
+			}
+			break
+		}
+		features, usage, err := s.describePhoto(ctx, photo)
 		cost = cost.Add(s.visionModel.Cost(usage))
 		if err != nil && !errors.Is(err, ai.ErrAIBadResponse) && !errors.Is(err, ai.ErrAIRequestRejected) {
 			break

@@ -6,8 +6,10 @@ import (
 	"encoding/base64"
 	"image"
 	"image/png"
+	"strings"
 	"testing"
 
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/photostore"
 	"github.com/xuri/excelize/v2"
 )
 
@@ -85,5 +87,50 @@ func TestExportContainsRowsPhotoTotalsAndSummary(t *testing.T) {
 	}
 	if cell("Итоги", "B9") != "МРП 4 325 × 6" {
 		t.Fatalf("fee parameters expected, got %q", cell("Итоги", "B9"))
+	}
+}
+
+func TestExportLoadsPhotoReferencesFromPhotoStore(t *testing.T) {
+	ctx := context.Background()
+	var photo bytes.Buffer
+	if err := png.Encode(&photo, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	store := photostore.NewMemory()
+	ref, err := store.Put(ctx, "data:image/png;base64,"+base64.StdEncoding.EncodeToString(photo.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := photostore.RefPrefix + strings.Repeat("0", 64) + ".png"
+	row := func(photos ...string) GoodsItemInput {
+		return GoodsItemInput{Name: "Бочка", SupplierName: "Бочка", StandardName: "Бочка", DirectorySnapshot: testGoodsSnapshot(), Pairs: "10", Places: "1", GrossKg: "5", Coefficient: "1", PhotoURLs: photos}
+	}
+	input := GoodsCalculationInput{
+		AssessmentDate: "2026-09-17", UsdKzt: "500", DeliveryMode: "none", GenericItems: true,
+		Items: []GoodsItemInput{row(ref), row(missing)},
+	}
+	pictures := func(svc *GoodsService) (int, int) {
+		buffer, err := svc.Export(ctx, input)
+		if err != nil {
+			t.Fatalf("an unavailable photo must not fail the export: %v", err)
+		}
+		book, err := excelize.OpenReader(buffer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first, _ := book.GetPictures("Расчёт", "B2")
+		second, _ := book.GetPictures("Расчёт", "B3")
+		return len(first), len(second)
+	}
+	svc := NewGoodsService()
+	svc.SetPhotoStore(store)
+	if first, second := pictures(svc); first != 1 || second != 0 {
+		t.Fatalf("the stored photo must be embedded and the missing one skipped, got %d and %d pictures", first, second)
+	}
+	if input.Items[0].PhotoURLs[0] != ref {
+		t.Fatal("export must not change the caller's rows")
+	}
+	if first, second := pictures(NewGoodsService()); first != 0 || second != 0 {
+		t.Fatalf("without a photo store references are skipped, got %d and %d pictures", first, second)
 	}
 }

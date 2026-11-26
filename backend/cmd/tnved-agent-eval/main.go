@@ -42,6 +42,7 @@ import (
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/ai"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/decisions"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/goods"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/photostore"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/tnvedagent"
 	"github.com/shopspring/decimal"
 	"golang.org/x/image/draw"
@@ -124,7 +125,7 @@ func main() {
 	case *single:
 		model, vision = tnvedagent.NewAgentModelClient(visionConfig(cfg)), nil
 	}
-	agent := tnvedagent.NewTNVEDAgentService(database, model, vision, decisions.NewCodeDecisionService(database), settings)
+	agent := newAgent(cfg, database, model, vision, settings)
 	fmt.Printf("Модель %s, фото: %s, записей до %d, интернет: %v\n", model.Name(), visionName(vision), *limit, settings.WebSearchKey != "")
 	summary, err := agent.Evaluate(ctx, *limit, func(line string) { fmt.Println(line) })
 	if err != nil {
@@ -152,7 +153,7 @@ func runSchemes(ctx context.Context, cfg config.Config, database *repository.Rep
 	for index, name := range names {
 		name = strings.ToUpper(strings.TrimSpace(name))
 		model, vision := schemeModels(cfg, name)
-		agents[index] = tnvedagent.NewTNVEDAgentService(database, model, vision, decisions.NewCodeDecisionService(database), settings)
+		agents[index] = newAgent(cfg, database, model, vision, settings)
 		runs[index] = schemeRun{Scheme: name, Vision: visionName(vision), Model: model.Name()}
 		fmt.Printf("Схема %s: фото — %s, подбор — %s, интернет: %v\n", name, runs[index].Vision, runs[index].Model, settings.WebSearchKey != "")
 	}
@@ -360,4 +361,20 @@ func visionName(vision *tnvedagent.AgentModelClient) string {
 		return "та же модель"
 	}
 	return vision.Name()
+}
+
+// newAgent — агент с хранилищем фото, как в httpapi.NewServer: иначе ссылки /api/photos/… в базе решений
+// не загрузятся и записи пойдут без фото.
+func newAgent(cfg config.Config, database *repository.Repository, model, vision *tnvedagent.AgentModelClient, settings tnvedagent.AgentSettings) *tnvedagent.TNVEDAgentService {
+	photos, err := photostore.New(photostore.Config{
+		AccountID: cfg.R2AccountID, AccessKeyID: cfg.R2AccessKeyID, SecretAccessKey: cfg.R2SecretAccessKey, Bucket: cfg.R2Bucket,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	codeDecisions := decisions.NewCodeDecisionService(database)
+	codeDecisions.SetPhotos(photos)
+	agent := tnvedagent.NewTNVEDAgentService(database, model, vision, codeDecisions, settings)
+	agent.SetPhotos(photos)
+	return agent
 }

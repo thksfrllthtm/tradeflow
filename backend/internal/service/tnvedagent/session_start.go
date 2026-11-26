@@ -28,16 +28,12 @@ func (s *TNVEDAgentService) Start(ctx context.Context, user repository.User, inp
 	if item.Name == "" && item.SupplierName == "" && len(input.Photos) == 0 {
 		return AgentSessionView{}, &service.ValidationError{Field: "item", Message: "У строки нет ни наименования, ни фото — подбирать не по чему"}
 	}
-	photos := []string{}
+	data, photos, err := s.takePhotos(ctx, input.Photos)
+	if err != nil {
+		return AgentSessionView{}, err
+	}
 	hashes := []string{}
-	for _, photo := range input.Photos {
-		if len(photos) == agentMaxPhotos {
-			break
-		}
-		if !decisions.ValidPhoto(photo, agentMaxPhotoBytes) {
-			return AgentSessionView{}, &service.ValidationError{Field: "photos", Message: "Фото — JPEG или PNG до 2 МБ"}
-		}
-		photos = append(photos, photo)
+	for _, photo := range data {
 		if hash := decisions.PhotoHash(photo); hash != "" {
 			hashes = append(hashes, hash)
 		}
@@ -99,13 +95,12 @@ func (s *TNVEDAgentService) launchSearch(sessionID int64, auto bool) {
 			return
 		}
 		var transcript []map[string]any
-		var photos []string
 		_ = json.Unmarshal(session.Transcript, &transcript)
-		_ = json.Unmarshal(session.Photos, &photos)
+		photos := s.sessionPhotos(ctx, session)
 		usage := usageOf(session)
 		emit := func(kind string, content any) { s.emit(store, sessionID, kind, content) }
 		note, noteUsage := s.photoNote(ctx, photos, sessionNames(session), transcript, emit)
-		hint, similarUsage := s.similarByPhoto(ctx, store, session)
+		hint, similarUsage := s.similarByPhoto(ctx, store, session, photos)
 		usage.add(noteUsage, s.visionModel.Cost(noteUsage), true)
 		usage.add(similarUsage, s.visionModel.Cost(similarUsage), true)
 		changes := usage.changes()

@@ -80,8 +80,10 @@ func (s *CodeDecisionService) EstimateStatus(ctx context.Context, estimateID, sc
 		}
 		hashes := []string{}
 		if list := photos[item.ID]; len(list) > 0 {
-			if hash := PhotoHash(list[0]); hash != "" {
-				hashes = append(hashes, hash)
+			for _, photo := range PhotoDataURLs(ctx, s.photos, list[:1]) {
+				if hash := PhotoHash(photo); hash != "" {
+					hashes = append(hashes, hash)
+				}
 			}
 		}
 		if match := findSame(saved, code, name, hashes); match != nil {

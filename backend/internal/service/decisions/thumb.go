@@ -83,6 +83,9 @@ func (s *CodeDecisionService) FillMissingThumbs(ctx context.Context) {
 			if json.Unmarshal(row.Photos, &photos) != nil || len(photos) == 0 {
 				continue
 			}
+			if photos = PhotoDataURLs(ctx, s.photos, photos[:1]); len(photos) == 0 {
+				continue
+			}
 			if thumb := MakeThumb(photos[0]); thumb != "" && s.repository.SaveDecisionThumb(ctx, row.ID, thumb) == nil {
 				filled++
 			}

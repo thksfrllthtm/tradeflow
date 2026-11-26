@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,7 @@ import (
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/ai"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/decisions"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/directory"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/photostore"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/trademarks"
 	"github.com/shopspring/decimal"
 )
@@ -157,6 +159,8 @@ type TNVEDAgentService struct {
 	cancels       map[int64]context.CancelFunc
 	// trademarks — реестр ТРОИС (nil — не подключён): проверка брендов и подписи логотипов.
 	trademarks *trademarks.Service
+	// photos — хранилище фото (ссылки /api/photos/… в сессиях и базе решений); nil — фото data URL в БД.
+	photos *photostore.Store
 	// shadow — модель теневого подбора (shadow.go); nil — тени нет. shadowSlots — её параллельность, отдельно от slots.
 	shadow         shadowModel
 	shadowSettings ShadowSettings
@@ -173,6 +177,60 @@ type TNVEDAgentService struct {
 
 // SetTrademarks подключает реестр ТРОИС: инструмент check_trademarks, проверку итога и чтение логотипов.
 func (s *TNVEDAgentService) SetTrademarks(registry *trademarks.Service) { s.trademarks = registry }
+
+// SetPhotos подключает хранилище фото: фото из запросов сохраняются в нём, ИИ получает их data URL.
+func (s *TNVEDAgentService) SetPhotos(store *photostore.Store) { s.photos = store }
+
+// takePhotos — фото из запроса (не больше agentMaxPhotos) после проверки: data URL для ИИ и хешей (ссылка
+// загружается из хранилища) и строки для БД (data URL сохраняется в хранилище).
+func (s *TNVEDAgentService) takePhotos(ctx context.Context, input []string) (data, stored []string, err error) {
+	data, stored = []string{}, []string{}
+	for _, photo := range input {
+		if len(data) == agentMaxPhotos {
+			break
+		}
+		if !decisions.ValidPhoto(photo, agentMaxPhotoBytes) {
+			return nil, nil, &service.ValidationError{Field: "photos", Message: "Фото — JPEG или PNG до 2 МБ"}
+		}
+		dataURL, err := decisions.LoadPhoto(ctx, s.photos, photo, agentMaxPhotoBytes)
+		if err != nil {
+			return nil, nil, err
+		}
+		ref, err := s.photos.Put(ctx, photo)
+		if err != nil {
+			return nil, nil, err
+		}
+		data, stored = append(data, dataURL), append(stored, ref)
+	}
+	return data, stored, nil
+}
+
+// sessionPhotos — фото сессии как data URL для ИИ и хешей: ссылки загружаются из хранилища. Недоступное
+// фото — "" на своём месте, чтобы номера фото в image_ref не сдвинулись; модели "" не отправляется
+// (materialize, availablePhotos).
+func (s *TNVEDAgentService) sessionPhotos(ctx context.Context, session repository.TNVEDAgentSession) []string {
+	var photos []string
+	_ = json.Unmarshal(session.Photos, &photos)
+	for index, photo := range photos {
+		data, err := s.photos.DataURL(ctx, photo)
+		if err != nil {
+			log.Printf("photos: session %d: load %s: %v", session.ID, photo, err)
+		}
+		photos[index] = data
+	}
+	return photos
+}
+
+// availablePhotos — фото сессии без недоступных ("" из sessionPhotos): для описания фото и поиска похожих.
+func availablePhotos(photos []string) []string {
+	result := make([]string, 0, len(photos))
+	for _, photo := range photos {
+		if photo != "" {
+			result = append(result, photo)
+		}
+	}
+	return result
+}
 
 // SetDocumentsCompare — TNVED_DOCUMENTS_COMPARE_FULL и TNVED_DOCUMENTS_COMPARE_FULL_SAMPLE.
 func (s *TNVEDAgentService) SetDocumentsCompare(all bool, sample float64) {

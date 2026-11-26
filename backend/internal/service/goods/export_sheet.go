@@ -10,13 +10,16 @@ import (
 	"fmt"
 	_ "image/jpeg" // photo decoders for AddPictureFromBytes
 	_ "image/png"
+	"log"
 	"slices"
 	"strings"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/calculation"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/photostore"
 	"github.com/shopspring/decimal"
 	"github.com/xuri/excelize/v2"
+	"golang.org/x/sync/errgroup"
 )
 
 // Columns of sheet «Расчёт» (1-based).
@@ -42,6 +45,7 @@ func (s *GoodsService) Export(ctx context.Context, input GoodsCalculationInput) 
 	if err != nil {
 		return nil, err
 	}
+	input.Items = s.loadExportPhotos(ctx, input.Items)
 	book := excelize.NewFile()
 	styles, err := newExportStyles(book)
 	if err != nil {
@@ -394,6 +398,34 @@ func exportStatus(item calculation.CalculationItem) string {
 	default:
 		return "Проверить"
 	}
+}
+
+// loadExportPhotos returns the rows with the first photo loaded from the photo store when it is
+// a reference; a photo that can't be loaded is left out of the export.
+func (s *GoodsService) loadExportPhotos(ctx context.Context, items []GoodsItemInput) []GoodsItemInput {
+	items = slices.Clone(items)
+	var group errgroup.Group
+	group.SetLimit(8)
+	for index := range items {
+		item := &items[index]
+		value := strings.TrimSpace(item.PhotoURL)
+		if value == "" && len(item.PhotoURLs) > 0 {
+			value = strings.TrimSpace(item.PhotoURLs[0])
+		}
+		if !photostore.IsRef(value) {
+			continue
+		}
+		group.Go(func() error {
+			photo, err := s.photos.DataURL(ctx, value)
+			if err != nil {
+				log.Printf("goods export: photo %s: %v", value, err)
+			}
+			item.PhotoURL, item.PhotoURLs = photo, nil
+			return nil
+		})
+	}
+	_ = group.Wait()
+	return items
 }
 
 // exportPhoto decodes the first photo of a row sent as a data URL (JPG or PNG).

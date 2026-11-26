@@ -150,6 +150,7 @@ func (s *TNVEDAgentService) EvaluateDecisions(ctx context.Context, limit int, re
 		}
 		var photos []string
 		_ = json.Unmarshal(decision.Photos, &photos)
+		photos = decisions.PhotoDataURLs(ctx, s.photos, photos)
 		item := AgentItemInput{Name: evalName(decision), SupplierName: decision.SupplierName, Quantity: "1", Unit: "шт"}
 		if decision.UnitNetKg != nil {
 			item.NetKg = decision.UnitNetKg.String()

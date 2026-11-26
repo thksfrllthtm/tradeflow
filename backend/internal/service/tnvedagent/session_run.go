@@ -46,9 +46,8 @@ func (s *TNVEDAgentService) run(ctx context.Context, sessionID int64) {
 		return
 	}
 	var transcript []map[string]any
-	var photos []string
 	_ = json.Unmarshal(session.Transcript, &transcript)
-	_ = json.Unmarshal(session.Photos, &photos)
+	photos := s.sessionPhotos(ctx, session)
 	usage := usageOf(session)
 	steps := session.Steps
 	documents := session.DocumentsCode != ""

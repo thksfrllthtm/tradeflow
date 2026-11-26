@@ -16,6 +16,7 @@ import (
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/directory"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/photostore"
 )
 
 const (
@@ -33,6 +34,8 @@ type CodeDecisionService struct {
 	repository *repository.Repository
 	// embedder — модель эмбеддингов для поиска по смыслу; nil — только по словам.
 	embedder Embedder
+	// photos — хранилище фото (photos.go); nil — фото хранятся data URL в БД.
+	photos *photostore.Store
 }
 
 func NewCodeDecisionService(r *repository.Repository) *CodeDecisionService {

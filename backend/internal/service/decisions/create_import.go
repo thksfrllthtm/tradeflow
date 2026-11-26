@@ -12,6 +12,7 @@ import (
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/photostore"
 	"github.com/shopspring/decimal"
 )
 
@@ -43,7 +44,11 @@ func optionalDecimalText(value string, field string) (*decimal.Decimal, error) {
 	return &parsed, nil
 }
 
+// ValidPhoto — фото из запроса: data URL картинки не больше limit байт или ссылка на хранилище фото.
 func ValidPhoto(value string, limit int) bool {
+	if photostore.IsRef(value) {
+		return true
+	}
 	if len(value) > limit*4/3+64 {
 		return false
 	}
@@ -51,8 +56,9 @@ func ValidPhoto(value string, limit int) bool {
 	return ok && (mime == "image/jpeg" || mime == "image/png" || mime == "image/webp" || mime == "image/gif")
 }
 
-// decisionRow проверяет ввод и собирает запись базы; хеши фото считаются здесь.
-func decisionRow(input CodeDecisionInput, source string) (repository.CodeDecision, error) {
+// decisionRow проверяет ввод и собирает запись базы; хеши фото считаются здесь (ссылки на хранилище
+// загружаются из store). Фото в записи — как пришли: в хранилище их сохраняет storePhotos.
+func decisionRow(ctx context.Context, store *photostore.Store, input CodeDecisionInput, source string) (repository.CodeDecision, error) {
 	code := NormalizeCode(input.Code)
 	if !tnvedCodePattern.MatchString(code) {
 		return repository.CodeDecision{}, &service.ValidationError{Field: "code", Message: "Код ТН ВЭД — 10 цифр"}
@@ -72,21 +78,30 @@ func decisionRow(input CodeDecisionInput, source string) (repository.CodeDecisio
 	}
 	photos := make([]string, 0, len(input.Photos))
 	hashes := make([]string, 0, len(input.Photos))
+	first := ""
 	for _, photo := range input.Photos {
 		if !ValidPhoto(photo, maxDecisionPhotoBytes) {
 			return repository.CodeDecision{}, &service.ValidationError{Field: "photos", Message: "Фото — JPEG или PNG до 2 МБ"}
 		}
+		data, err := LoadPhoto(ctx, store, photo, maxDecisionPhotoBytes)
+		if err != nil {
+			return repository.CodeDecision{}, err
+		}
+		if len(photos) == 0 {
+			first = data
+		}
 		photos = append(photos, photo)
-		if hash := PhotoHash(photo); hash != "" {
+		if hash := PhotoHash(data); hash != "" {
 			hashes = append(hashes, hash)
 		}
 	}
+	// Миниатюра остаётся data URL в БД: ссылку на хранилище вместо неё не принимаем.
 	thumb := input.Thumb
-	if thumb != "" && !ValidPhoto(thumb, maxDecisionThumbBytes) {
+	if thumb != "" && (photostore.IsRef(thumb) || !ValidPhoto(thumb, maxDecisionThumbBytes)) {
 		thumb = ""
 	}
-	if thumb == "" && len(photos) > 0 {
-		thumb = MakeThumb(photos[0])
+	if thumb == "" && first != "" {
+		thumb = MakeThumb(first)
 	}
 	rejected := make([]RejectedCode, 0, len(input.RejectedCodes))
 	for _, item := range input.RejectedCodes {
@@ -121,7 +136,7 @@ func (s *CodeDecisionService) Create(ctx context.Context, userID int64, input Co
 	if source != "agent" {
 		source = "manual"
 	}
-	row, err := decisionRow(input, source)
+	row, err := decisionRow(ctx, s.photos, input, source)
 	if err != nil {
 		return CodeDecisionView{}, err
 	}
@@ -141,7 +156,11 @@ func (s *CodeDecisionService) Create(ctx context.Context, userID int64, input Co
 		}
 	}
 	row.CreatedBy = &userID
-	created, err := s.repository.CreateCodeDecisions(ctx, []repository.CodeDecision{row})
+	rows := []repository.CodeDecision{row}
+	if err := s.storePhotos(ctx, rows); err != nil {
+		return CodeDecisionView{}, err
+	}
+	created, err := s.repository.CreateCodeDecisions(ctx, rows)
 	if err != nil {
 		return CodeDecisionView{}, err
 	}
@@ -170,16 +189,14 @@ func (s *CodeDecisionService) Import(ctx context.Context, adminID int64, rows []
 	if len(rows) > maxDecisionImportRows {
 		return 0, 0, nil, &service.ValidationError{Field: "rows", Message: fmt.Sprintf("Не больше %d строк за раз", maxDecisionImportRows)}
 	}
-	if options.Replace {
-		deleted, err := s.repository.DeleteAllCodeDecisions(ctx)
-		if err != nil {
+	// При замене база очищается только после того, как строки собраны и фото сохранены в хранилище: сбой
+	// хранилища не должен оставить пустую базу. Старые записи при замене не считаются повторами.
+	var keys []repository.CodeDecisionKey
+	if !options.Replace {
+		var err error
+		if keys, err = s.repository.CodeDecisionKeys(ctx); err != nil {
 			return 0, 0, nil, err
 		}
-		log.Printf("decisions: base cleared before import by user %d, %d records deleted", adminID, deleted)
-	}
-	keys, err := s.repository.CodeDecisionKeys(ctx)
-	if err != nil {
-		return 0, 0, nil, err
 	}
 	// Тот же код с тем же наименованием и похожим фото уже есть (или повторяется в файле) — строка
 	// пропускается. По ключу хранятся отпечатки фото каждой такой записи.
@@ -195,13 +212,14 @@ func (s *CodeDecisionService) Import(ctx context.Context, adminID int64, rows []
 	valid := make([]repository.CodeDecision, 0, len(rows))
 	problems := []DecisionImportError{}
 	for index, input := range rows {
-		row, err := decisionRow(input, "import")
+		row, err := decisionRow(ctx, s.photos, input, "import")
 		if err != nil {
-			message := err.Error()
-			if validation, ok := err.(*service.ValidationError); ok {
-				message = validation.Message
+			// Ошибка проверки — строка пропускается; недоступное хранилище фото прерывает импорт.
+			validation, ok := err.(*service.ValidationError)
+			if !ok {
+				return 0, skipped, problems, fmt.Errorf("import row %d: %w", index+1, err)
 			}
-			problems = append(problems, DecisionImportError{Row: index + 1, Message: message})
+			problems = append(problems, DecisionImportError{Row: index + 1, Message: validation.Message})
 			continue
 		}
 		key := decisionImportKey(row.Code, row.FinalName, row.InvoiceName, row.SupplierName)
@@ -214,6 +232,16 @@ func (s *CodeDecisionService) Import(ctx context.Context, adminID int64, rows []
 		known[key] = append(known[key], hashes)
 		row.Status, row.CreatedBy, row.VerifiedBy, row.VerifiedAt = "verified", &adminID, &adminID, &now
 		valid = append(valid, row)
+	}
+	if err := s.storePhotos(ctx, valid); err != nil {
+		return 0, skipped, problems, err
+	}
+	if options.Replace {
+		deleted, err := s.repository.DeleteAllCodeDecisions(ctx)
+		if err != nil {
+			return 0, skipped, problems, err
+		}
+		log.Printf("decisions: base cleared before import by user %d, %d records deleted", adminID, deleted)
 	}
 	created, err := s.repository.CreateCodeDecisions(ctx, valid)
 	return len(created), skipped, problems, err

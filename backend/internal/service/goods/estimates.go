@@ -10,16 +10,23 @@ import (
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/photostore"
 )
 
 // GoodsEstimateService manages «Сметы товаров»: estimates and drafts for any goods
 // (table goods_estimates, API /api/goods-estimates; row photos in goods_estimate_photos).
 // XLSX parsing and the calculation itself live in GoodsService (/api/goods).
-type GoodsEstimateService struct{ repository *repository.Repository }
+type GoodsEstimateService struct {
+	repository *repository.Repository
+	photos     *photostore.Store
+}
 
 func NewGoodsEstimateService(repo *repository.Repository) *GoodsEstimateService {
 	return &GoodsEstimateService{repository: repo}
 }
+
+// SetPhotoStore — фото строк сохраняются в хранилище фото, в БД — ссылки на них.
+func (s *GoodsEstimateService) SetPhotoStore(store *photostore.Store) { s.photos = store }
 
 func (s *GoodsEstimateService) CreateEstimate(ctx context.Context, userID int64, input GoodsEstimateInput) (GoodsEstimateSummary, error) {
 	if s.repository == nil {
@@ -133,7 +140,7 @@ func parseGoodsEstimateDate(value string) (time.Time, error) {
 }
 
 func validateGoodsPhotoData(value string) error {
-	if strings.TrimSpace(value) == "" {
+	if strings.TrimSpace(value) == "" || photostore.IsRef(value) {
 		return nil
 	}
 	comma := strings.IndexByte(value, ',')

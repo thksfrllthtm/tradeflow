@@ -82,7 +82,7 @@ func (r *agentRunner) materialize() []agentMessage {
 				}
 				if object["type"] == "image_ref" {
 					index, _ := object["index"].(float64)
-					if r.vision && int(index) >= 0 && int(index) < len(r.photos) {
+					if r.vision && int(index) >= 0 && int(index) < len(r.photos) && r.photos[int(index)] != "" {
 						content = append(content, map[string]any{"type": "image_url", "image_url": map[string]string{"url": r.photos[int(index)]}})
 					}
 					continue

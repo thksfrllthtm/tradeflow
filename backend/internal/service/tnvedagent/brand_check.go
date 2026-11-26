@@ -15,7 +15,6 @@ import (
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/ai"
-	"github.com/east-trans-logistic/import-calculator/backend/internal/service/decisions"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/trademarks"
 	"github.com/shopspring/decimal"
 )
@@ -65,23 +64,14 @@ func (s *TNVEDAgentService) similarBrand(ctx context.Context, text string, spent
 	return service.TruncateRunes(strings.TrimSpace(answer.Similar), 100), nil
 }
 
-// brandInput — текст и фото «/троис» после проверки.
-func brandInput(input ReferenceInput) (string, []string, error) {
+// brandInput — текст и фото «/троис» после проверки: фото data URL для ИИ и строки для БД (takePhotos).
+func (s *TNVEDAgentService) brandInput(ctx context.Context, input ReferenceInput) (string, []string, []string, error) {
 	text := service.TruncateRunes(strings.TrimSpace(input.Text), maxReferenceQuestion)
-	photos := []string{}
-	for _, photo := range input.Photos {
-		if len(photos) == agentMaxPhotos {
-			break
-		}
-		if !decisions.ValidPhoto(photo, agentMaxPhotoBytes) {
-			return "", nil, &service.ValidationError{Field: "photos", Message: "Фото — JPEG или PNG до 2 МБ"}
-		}
-		photos = append(photos, photo)
+	if text == "" && len(input.Photos) == 0 {
+		return "", nil, nil, &service.ValidationError{Field: "text", Message: "Напишите бренд или добавьте фото: /троис SONV"}
 	}
-	if text == "" && len(photos) == 0 {
-		return "", nil, &service.ValidationError{Field: "text", Message: "Напишите бренд или добавьте фото: /троис SONV"}
-	}
-	return text, photos, nil
+	data, stored, err := s.takePhotos(ctx, input.Photos)
+	return text, data, stored, err
 }
 
 // AskTrademarks — «/троис» в чате-справочнике: вопрос в истории, как обычный; проверка идёт в фоне, ход и
@@ -90,13 +80,13 @@ func (s *TNVEDAgentService) AskTrademarks(ctx context.Context, user repository.U
 	if s.trademarks == nil {
 		return AgentSessionView{}, &service.ValidationError{Field: "text", Message: "Реестр ТРОИС не подключён"}
 	}
-	text, photos, err := brandInput(input)
+	text, photos, stored, err := s.brandInput(ctx, input)
 	if err != nil {
 		return AgentSessionView{}, err
 	}
 	item := AgentItemInput{Name: text}
 	itemJSON, _ := json.Marshal(item)
-	photosJSON, _ := json.Marshal(photos)
+	photosJSON, _ := json.Marshal(stored)
 	zero := 0
 	now := time.Now().UTC()
 	session, err := s.repository.CreateAgentSession(ctx, repository.TNVEDAgentSession{

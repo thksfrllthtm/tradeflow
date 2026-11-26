@@ -100,6 +100,12 @@ type Config struct {
 	NCTBaseURL     string
 	NCTRPS         float64
 	NCTPollMinutes int
+	// Фото товаров в Cloudflare R2 (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET): заданы все
+	// четыре — фото хранятся в R2, в БД ссылка /api/photos/<ключ>; не задано ничего — data URL в БД, как раньше.
+	R2AccountID       string
+	R2AccessKeyID     string
+	R2SecretAccessKey string
+	R2Bucket          string
 }
 
 func Load() (Config, error) {
@@ -178,6 +184,18 @@ func Load() (Config, error) {
 	tnvedAPIKey := stringEnv("TNVED_AI_API_KEY", providerAPIKey(tnvedProvider))
 	tnvedBaseURL := stringEnv("TNVED_AI_BASE_URL", "https://api.deepseek.com")
 
+	// R2 задан частично — ошибка: иначе фото молча остались бы в БД.
+	r2 := [4]string{stringEnv("R2_ACCOUNT_ID", ""), stringEnv("R2_ACCESS_KEY_ID", ""), stringEnv("R2_SECRET_ACCESS_KEY", ""), stringEnv("R2_BUCKET", "")}
+	r2Set := 0
+	for _, value := range r2 {
+		if value != "" {
+			r2Set++
+		}
+	}
+	if r2Set != 0 && r2Set != len(r2) {
+		return Config{}, fmt.Errorf("R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET must be set together")
+	}
+
 	databaseURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
 	if databaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")
@@ -241,6 +259,10 @@ func Load() (Config, error) {
 		NCTBaseURL:                  stringEnv("NCT_BASE_URL", "https://nationalcatalog.kz/gwp"),
 		NCTRPS:                      nctRPS,
 		NCTPollMinutes:              nctPollMinutes,
+		R2AccountID:                 r2[0],
+		R2AccessKeyID:               r2[1],
+		R2SecretAccessKey:           r2[2],
+		R2Bucket:                    r2[3],
 	}, nil
 }
 

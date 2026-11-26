@@ -11,6 +11,7 @@ import (
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
+	"golang.org/x/sync/errgroup"
 )
 
 // Список, открытие и автосохранение сметы товаров частями: фото строк хранятся отдельно
@@ -131,29 +132,61 @@ func (s *GoodsEstimateService) PatchEstimateDraft(ctx context.Context, id, userI
 		change.Result = result
 	}
 	if len(patch.Photos) > 0 {
-		for itemID, photos := range patch.Photos {
-			if strings.TrimSpace(itemID) == "" || len(itemID) > 128 {
-				return GoodsEstimateSummary{}, &service.ValidationError{Field: "photos", Message: "Фото без строки сметы"}
-			}
-			if len(photos) > maxPhotosPerRow {
-				return GoodsEstimateSummary{}, &service.ValidationError{Field: "photos", Message: fmt.Sprintf("У строки не может быть больше %d фото", maxPhotosPerRow)}
-			}
-			for _, photo := range photos {
-				if strings.TrimSpace(photo) == "" {
-					return GoodsEstimateSummary{}, &service.ValidationError{Field: "photos", Message: "Пустое фото"}
-				}
-				if err := validateGoodsPhotoData(photo); err != nil {
-					return GoodsEstimateSummary{}, &service.ValidationError{Field: "photos", Message: err.Error()}
-				}
-			}
+		photos, err := s.preparePhotosPatch(ctx, patch.Photos)
+		if err != nil {
+			return GoodsEstimateSummary{}, err
 		}
-		change.Photos = patch.Photos
+		change.Photos = photos
 	}
 	row, err := s.repository.PatchGoodsEstimateDraft(ctx, id, userID, change)
 	if err != nil {
 		return GoodsEstimateSummary{}, err
 	}
 	return goodsSummary(row), nil
+}
+
+// preparePhotosPatch checks the row photos (JPG/PNG data URLs or photo store references) and
+// moves them to the photo store; it returns what to persist. Without a photo store the photos
+// are persisted as they are.
+func (s *GoodsEstimateService) preparePhotosPatch(ctx context.Context, photos map[string][]string) (map[string][]string, error) {
+	for itemID, list := range photos {
+		if strings.TrimSpace(itemID) == "" || len(itemID) > 128 {
+			return nil, &service.ValidationError{Field: "photos", Message: "Фото без строки сметы"}
+		}
+		if len(list) > maxPhotosPerRow {
+			return nil, &service.ValidationError{Field: "photos", Message: fmt.Sprintf("У строки не может быть больше %d фото", maxPhotosPerRow)}
+		}
+		for _, photo := range list {
+			if strings.TrimSpace(photo) == "" {
+				return nil, &service.ValidationError{Field: "photos", Message: "Пустое фото"}
+			}
+			if err := validateGoodsPhotoData(photo); err != nil {
+				return nil, &service.ValidationError{Field: "photos", Message: err.Error()}
+			}
+		}
+	}
+	if s.photos == nil {
+		return photos, nil
+	}
+	// After an Excel import one request carries hundreds of photos: upload them in parallel.
+	stored := make(map[string][]string, len(photos))
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(8)
+	for itemID, list := range photos {
+		refs := make([]string, len(list))
+		stored[itemID] = refs
+		for index, photo := range list {
+			group.Go(func() error {
+				ref, err := s.photos.Put(groupCtx, photo)
+				refs[index] = ref
+				return err
+			})
+		}
+	}
+	if err := group.Wait(); err != nil {
+		return nil, fmt.Errorf("save estimate photos: %w", err)
+	}
+	return stored, nil
 }
 
 // prepareInputPatch checks the changed input fields by decoding them into the input type.

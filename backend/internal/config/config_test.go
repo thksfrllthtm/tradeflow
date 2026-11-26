@@ -66,3 +66,25 @@ func TestNCTAPIKeys(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+// R2: ничего не задано — выключено, задано всё — включено, задано частично — ошибка запуска.
+func TestR2AllOrNothing(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/test")
+	names := []string{"R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"}
+	for _, name := range names {
+		t.Setenv(name, "")
+	}
+	if cfg, err := Load(); err != nil || cfg.R2AccountID != "" {
+		t.Fatalf("без R2: %q %v", cfg.R2AccountID, err)
+	}
+	t.Setenv("R2_ACCOUNT_ID", "account")
+	if _, err := Load(); err == nil {
+		t.Fatal("частично заданный R2 должен быть ошибкой")
+	}
+	for _, name := range names {
+		t.Setenv(name, "value-"+name)
+	}
+	if cfg, err := Load(); err != nil || cfg.R2Bucket != "value-R2_BUCKET" || cfg.R2SecretAccessKey != "value-R2_SECRET_ACCESS_KEY" {
+		t.Fatalf("с R2: %+v %v", cfg, err)
+	}
+}

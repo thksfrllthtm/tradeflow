@@ -2,6 +2,8 @@
 // в несколько мегабайт. Возвращает JPEG data URL; если картинку не прочитать — исходное значение.
 
 export async function resizePhoto(source: string, maxSide = 1024, quality = 0.85): Promise<string> {
+  // Ссылка на фото в хранилище (/api/photos/…) уже сохранена на сервере — не пересжимать и не загружать заново.
+  if (source.startsWith('/api/photos/')) return source
   try {
     const image = await loadImage(source)
     const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight))

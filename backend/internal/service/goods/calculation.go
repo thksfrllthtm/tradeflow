@@ -12,6 +12,7 @@ import (
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/antidumping"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/calculation"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/photostore"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/riskindicators"
 	"github.com/shopspring/decimal"
 )
@@ -20,6 +21,8 @@ type GoodsService struct {
 	repository *repository.Repository
 	// kzRates — перечень ставок РК для юнит-тестов без базы (repository == nil).
 	kzRates []repository.TNVEDKZRate
+	// photos — хранилище фото: выгрузка в XLSX загружает из него фото по ссылкам.
+	photos *photostore.Store
 }
 
 // NewGoodsService accepts the repository optionally to keep the service easy
@@ -32,6 +35,9 @@ func NewGoodsService(repositories ...*repository.Repository) *GoodsService {
 	}
 	return &GoodsService{repository: repo}
 }
+
+// SetPhotoStore — хранилище фото для выгрузки строк, у которых фото — ссылка /api/photos/….
+func (s *GoodsService) SetPhotoStore(store *photostore.Store) { s.photos = store }
 
 func (s *GoodsService) Calculate(ctx context.Context, input GoodsCalculationInput) (GoodsCalculationResult, error) {
 	_ = ctx

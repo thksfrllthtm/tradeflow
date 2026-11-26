@@ -40,6 +40,15 @@ services:
       # Поиск в интернете для агента подбора кода (Tavily); без ключа агент работает без интернета.
       - key: TAVILY_API_KEY
         sync: false
+      # Фото товаров в Cloudflare R2: все четыре или ни одной (без них фото хранятся в БД).
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET
+        sync: false
       # «Получение NTIN»: ключи API Национального каталога товаров по компаниям — NCT_API_KEY_<компания>
       # (без ключа компании её заявки не отправляются). Новую компанию добавить такой же переменной.
       - key: NCT_API_KEY_357
