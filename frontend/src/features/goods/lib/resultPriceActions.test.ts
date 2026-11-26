@@ -20,6 +20,18 @@ describe('resultPriceActions', () => {
     expect(calculate).toHaveBeenCalledWith([{ pricePerPair: '8', itsUsdPerKg: '0.5' }, { pricePerPair: '9', itsUsdPerKg: '0.65' }], false)
   })
 
+  it('«ИТС на все» ставит ИТС всем строкам и пересчитывает с ценами результата', () => {
+    let items = [row('10', '0.5'), row('20')]
+    const setItems = vi.fn((update: (current: GoodsItemInput[]) => GoodsItemInput[]) => { items = update(items) })
+    const calculate = vi.fn(() => Promise.resolve())
+    const actions = resultPriceActions({ items, result: result('8', '9'), previousBulkResult: null, setItems: setItems as never, setResult: vi.fn(), setPreviousBulkResult: vi.fn(), calculate })
+
+    actions.applyItsToAll('1.2')
+
+    expect(items.map((item) => item.itsUsdPerKg)).toEqual(['1.2', '1.2'])
+    expect(calculate).toHaveBeenCalledWith([{ pricePerPair: '8', itsUsdPerKg: '1.2' }, { pricePerPair: '9', itsUsdPerKg: '1.2' }], false)
+  })
+
   it('price edit keeps the ITS of the row', () => {
     const calculate = vi.fn(() => Promise.resolve())
     const actions = resultPriceActions({ items: [row('10', '0.5')], result: result('8'), previousBulkResult: null, setItems: vi.fn(), setResult: vi.fn(), setPreviousBulkResult: vi.fn(), calculate })

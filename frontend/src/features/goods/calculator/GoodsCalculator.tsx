@@ -175,7 +175,7 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
   }, [estimateId, localUpdatedStorageKey])
 
   const { addManualPhoto, addEmptyRow, removeRow } = rowActions({ setItems, setResult, setSelectedForDirectory, setError }, items.length, params.packageWeightKg)
-  const { withResultPrices, changeResultPrice, recalculateResultPrice, restoreInitialResult, undoLastPriceChange, applyDistributedPrices, setResultIncluded, chooseAntiDumping } = resultPriceActions({ items, result, invoicePrices: params.resultTools?.invoicePrices, previousBulkResult, setItems, setResult, setPreviousBulkResult, calculate })
+  const { withResultPrices, changeResultPrice, recalculateResultPrice, applyItsToAll, restoreInitialResult, undoLastPriceChange, applyDistributedPrices, setResultIncluded, chooseAntiDumping } = resultPriceActions({ items, result, invoicePrices: params.resultTools?.invoicePrices, previousBulkResult, setItems, setResult, setPreviousBulkResult, calculate })
   // Подбор под бюджет хранится в смете (параметр resultTools) и сохраняется автосохранением.
   const setResultTool = <K extends keyof GoodsResultTools>(key: K, value: GoodsResultTools[K]) =>
     setParams((current) => ({ ...current, resultTools: { ...current.resultTools, [key]: value } }))
@@ -480,7 +480,7 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
         startAgentBatch={() => void agentBatch.start()}
       />}
 
-      {step === 3 && result && <ResultStep allColumns={allColumns} onAllColumns={setAllColumns} agentOpen={Boolean(agentRowId)} onCloseAgent={() => setAgentRowId(null)} result={result} items={items} loading={loading} activity={activity} storageNotice={storageNotice} header={<>{headerSlot}{calculatorStepper}</>} unsaved={autosave.unsaved} saveDraft={saveDraft} exportExcel={exportExcel} onBackToReview={returnToReview} onPriceChange={changeResultPrice} onPriceBlur={recalculateResultPrice} onAntiDumpingChoice={chooseAntiDumping}
+      {step === 3 && result && <ResultStep allColumns={allColumns} onAllColumns={setAllColumns} agentOpen={Boolean(agentRowId)} onCloseAgent={() => setAgentRowId(null)} result={result} items={items} loading={loading} activity={activity} storageNotice={storageNotice} header={<>{headerSlot}{calculatorStepper}</>} unsaved={autosave.unsaved} saveDraft={saveDraft} exportExcel={exportExcel} onBackToReview={returnToReview} onPriceChange={changeResultPrice} onPriceBlur={recalculateResultPrice} onItsAll={applyItsToAll} onAntiDumpingChoice={chooseAntiDumping}
         onChangeCode={(index) => { const id = items[index]?.id; if (id) openDirectoryPicker([id]) }} onAgent={(index) => { const id = items[index]?.id; if (id) setAgentRowId(id) }} onToggleIncluded={setResultIncluded} sir={params} onSirChange={changeSir} previewSir={previewSir} onRestoreInitial={() => { budget.reset(); restoreInitialResult() }} onUndoPrices={() => { budget.reset(); undoLastPriceChange() }} canUndoPrices={Boolean(previousBulkResult)} budget={budget} />}
 
       {directoryOpen && <DirectoryPickerModal

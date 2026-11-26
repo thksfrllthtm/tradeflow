@@ -49,6 +49,8 @@ type Props = {
   // field — цена единицы или, в режиме «по ИТС», ИТС строки.
   onPriceChange: (index: number, value: string, field: PriceField) => void
   onPriceBlur: (index: number, value: string, field: PriceField) => void
+  // «ИТС на все» в полосе ТС (режим «по ИТС»): один ИТС всем строкам; смета пересчитывается.
+  onItsAll: (value: string) => void
   // Вариант антидемпинга строки ('' — как по стране, 'none' — не начислять); строка пересчитывается.
   onAntiDumpingChoice: (index: number, key: string) => void
   // «Сменить» код строки: выбор из справочника, затем пересчёт с текущими ценами.
@@ -96,6 +98,7 @@ export function ResultStep({
   onBackToReview,
   onPriceChange,
   onPriceBlur,
+  onItsAll,
   onAntiDumpingChoice,
   onChangeCode,
   onAgent,
@@ -388,7 +391,7 @@ export function ResultStep({
           </Button>
           <ResultMenu loading={loading} allColumns={allColumns} onCompare={() => setCompareOpen(true)} onAllColumns={onAllColumns} />
         </div>
-      </>} footer={<SirControls sir={sir} sirRows={sirRows} totalRows={includedRows.length} netKg={includedRows.reduce((sum, item) => sum + (Number(item.netKg) || 0), 0)} disabled={loading} onChange={onSirChange}>
+      </>} footer={<SirControls sir={sir} sirRows={sirRows} totalRows={includedRows.length} netKg={includedRows.reduce((sum, item) => sum + (Number(item.netKg) || 0), 0)} disabled={loading} onChange={onSirChange} onItsAll={onItsAll}>
         {/* Бюджет и подбор цен — в нижней строке справа; по ИТП и по СУР цены не подбираются. */}
         {!fixedValue && <>
           {!wtoActive(sir) && <BudgetMeter budget={budget} totalUsd={notCalculated ? null : customsPaymentsUsd(result)} />}

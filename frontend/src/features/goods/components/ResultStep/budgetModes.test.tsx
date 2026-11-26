@@ -18,7 +18,7 @@ const budget = {
 } as unknown as BudgetDistributionState
 
 const render = (sir: SirParams) => renderToStaticMarkup(<ResultStep allColumns={false} onAllColumns={() => {}} result={result} items={items} loading={false} activity="" storageNotice="" header={null}
-  unsaved={false} saveDraft={() => {}} exportExcel={() => {}} onBackToReview={() => {}} onPriceChange={() => {}} onPriceBlur={() => {}} onAntiDumpingChoice={() => {}} onChangeCode={() => {}}
+  unsaved={false} saveDraft={() => {}} exportExcel={() => {}} onBackToReview={() => {}} onPriceChange={() => {}} onPriceBlur={() => {}} onItsAll={() => {}} onAntiDumpingChoice={() => {}} onChangeCode={() => {}}
   onToggleIncluded={() => {}} sir={sir} onSirChange={() => {}} previewSir={() => new Promise(() => {})} onRestoreInitial={() => {}} onUndoPrices={() => {}} canUndoPrices={false} budget={budget} />)
 
 describe('ResultStep: подбор под кассу в режимах ТС', () => {

@@ -2,6 +2,7 @@ import { KeyboardEvent, ReactNode, useEffect, useState } from 'react'
 import { ItpGapMode, SirParams, SirWeight } from '@/shared/types/goods'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { NumberField } from '@/shared/components/NumberField/NumberField'
+import { Button } from '@/shared/components/Button/Button'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { decimalText } from '@/shared/lib/rounding'
 import { parseGap } from '../../hooks/useBudgetDistribution'
@@ -62,6 +63,8 @@ type Props = {
   netKg: number
   disabled: boolean
   onChange: (patch: SirParams) => void
+  // «ИТС на все» (режим «по ИТС»): один ИТС всем строкам.
+  onItsAll?: (value: string) => void
   // Справа в той же строке (по инвойсу — бюджет и «Подобрать цены»).
   children?: ReactNode
 }
@@ -69,10 +72,10 @@ type Props = {
 // Полоса под итогом: «Таможенная стоимость [По инвойсу | По ИТП | По ИТС | По СУР]». По ИТП — справа ИТП, USD/кг: касса = нетто × ИТП;
 // стоимость строк подбирается по весу нетто так, чтобы растаможка к оплате была меньше или больше кассы на заданную разницу (справа «Итог»,
 // как в подборе цен под кассу; по умолчанию меньше на 35–45 USD), цена из файла не учитывается; ТС считается от неё, доставка сверху. По ИТС — стоимость строки = ИТС строки × нетто, ИТС у каждой строки свой и вводится
-// в таблице вместо цены, справа полей нет. По СУР — справа вес, снижение, страна и сколько строк
+// в таблице вместо цены; справа «ИТС на все» — один ИТС всем строкам (Enter или «Применить», не по уходу из поля). По СУР — справа вес, снижение, страна и сколько строк
 // по СУР: ТС = вес нетто или брутто × индикатор КГД × (1 − снижение %); строки без индикатора — по инвойсу.
 // По инвойсу — справа «Пошлина [Обычный | ВТО+ЕТТ]»: ВТО — пошлина по ставкам РК по ВТО (wto); с ИТП, ИТС и СУР не сочетается.
-export function SirControls({ sir, sirRows, totalRows, netKg, disabled, onChange, children }: Props) {
+export function SirControls({ sir, sirRows, totalRows, netKg, disabled, onChange, onItsAll, children }: Props) {
   const mode = sir.customsValueMode === 'sir' || sir.customsValueMode === 'itp' || sir.customsValueMode === 'its' ? sir.customsValueMode : 'invoice'
   const country = sir.sirCountry || 'CN'
   const [countryText, setCountryText] = useState(country)
@@ -84,6 +87,10 @@ export function SirControls({ sir, sirRows, totalRows, netKg, disabled, onChange
   useEffect(() => setItpText(itp.replace('.', ',')), [itp])
   const itpValue = itpText.trim().replace(',', '.')
   const itpOk = itpValue === '' || (/^\d+(\.\d+)?$/.test(itpValue) && Number(itpValue) > 0)
+  // «ИТС на все»: поле не связано со строками, после применения очищается.
+  const [itsText, setItsText] = useState('')
+  const itsValue = itsText.trim().replace(',', '.')
+  const itsOk = itsValue === '' || (/^\d+(\.\d+)?$/.test(itsValue) && Number(itsValue) > 0)
 
   // Разница с кассой по ИТП: не задана (и старый сервер) — меньше на 35–45. Неверный ввод помечается и в расчёт не уходит.
   const gapOver = sir.itpGapMode === 'over'
@@ -106,6 +113,13 @@ export function SirControls({ sir, sirRows, totalRows, netKg, disabled, onChange
   function applyItp() {
     if (!itpOk) { setItpText(itp.replace('.', ',')); return }
     if (Number(itpValue || 0) !== Number(itp || 0)) onChange({ itpUsdPerKg: itpValue })
+  }
+
+  // Только Enter или кнопка: уход из поля не перезаписывает построчные ИТС.
+  function applyItsAll() {
+    if (!itsOk || itsValue === '' || !onItsAll) return
+    onItsAll(itsValue)
+    setItsText('')
   }
 
   function applyGap() {
@@ -162,6 +176,17 @@ export function SirControls({ sir, sirRows, totalRows, netKg, disabled, onChange
         <span>USD</span>
       </span>
       {!gap && <span className="budget-gap-example invalid">Числа не меньше нуля, «от» не больше «до»</span>}
+    </>}
+    {mode === 'its' && onItsAll && <>
+      <span className="sir-sep" aria-hidden="true" />
+      <label className="sir-field" title="ИТС, USD за 1 кг нетто — ставится всем строкам сметы, построчные ИТС заменяются. Enter — применить, Esc — очистить">
+        ИТС на все
+        <input className={itsOk ? 'sir-itp' : 'sir-itp invalid'} inputMode="decimal" value={itsText} onChange={(event) => setItsText(event.target.value)}
+          onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); applyItsAll() } else if (event.key === 'Escape') setItsText('') }}
+          disabled={disabled} aria-label="ИТС на все строки, USD за 1 кг нетто" aria-invalid={!itsOk} />
+        USD/кг
+      </label>
+      <Button variant="secondary" size="sm" onClick={applyItsAll} disabled={disabled}>Применить</Button>
     </>}
     {mode === 'sir' && <>
       <span className="sir-sep" aria-hidden="true" />

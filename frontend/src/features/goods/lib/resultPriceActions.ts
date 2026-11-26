@@ -76,6 +76,13 @@ export function resultPriceActions({ items, result, invoicePrices, previousBulkR
       void calculate(nextItems, false)
     },
 
+    // «ИТС на все» (режим «по ИТС»): один ИТС всем строкам, пересчёт с ценами текущего результата.
+    applyItsToAll(value: string) {
+      setItems((current) => current.map((item) => ({ ...item, itsUsdPerKg: value })))
+      setResult((current) => current ? { ...current, items: current.items.map((item) => ({ ...item, itsUsdPerKg: value })) } : current)
+      void calculate(withResultPrices(items).map((item) => ({ ...item, itsUsdPerKg: value })), false)
+    },
+
     // Цены после распределения бюджета: прежний результат остаётся для отката.
     applyDistributedPrices(nextItems: GoodsItemInput[]) {
       if (result) setPreviousBulkResult(result)
