@@ -14,9 +14,6 @@ var PhotoTables = []string{"code_decisions", "tnved_agent_sessions", "goods_esti
 // goodsPhotosTable — единственная таблица с составным ключом (estimate_id, item_id).
 const goodsPhotosTable = "goods_estimate_photos"
 
-// photosHaveDataURL — в photos есть data URL JPEG или PNG (их переносим в R2; WebP и GIF остаются в БД).
-const photosHaveDataURL = "(photos::text LIKE '%data:image/jpeg;base64,%' OR photos::text LIKE '%data:image/png;base64,%')"
-
 // PhotoRow — photos одной строки: ID — id или estimate_id, ItemID — item_id (только goods_estimate_photos).
 type PhotoRow struct {
 	ID     int64
@@ -24,9 +21,11 @@ type PhotoRow struct {
 	Photos JSON
 }
 
-// PhotoRowsWithDataURLs — строки table с data URL JPEG/PNG в photos, по возрастанию ключа после after.
+// PhotoRowsWithDataURLs — следующие строки table по возрастанию ключа после after (обход по первичному ключу).
+// Фильтра по photos в SQL нет: LIKE по photos::text заставлял Postgres читать фото всей таблицы на каждую
+// порцию (12 с на 5 строк). Строки без data URL пропускает перенос (convertPhotos).
 func (r *Repository) PhotoRowsWithDataURLs(ctx context.Context, table string, after PhotoRow, limit int) ([]PhotoRow, error) {
-	query := r.db.WithContext(ctx).Table(table).Where(photosHaveDataURL).Limit(limit)
+	query := r.db.WithContext(ctx).Table(table).Limit(limit)
 	if table == goodsPhotosTable {
 		query = query.Select("estimate_id AS id, item_id, photos").
 			Where("(estimate_id, item_id) > (?, ?)", after.ID, after.ItemID).Order("estimate_id, item_id")
