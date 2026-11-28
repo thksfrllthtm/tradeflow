@@ -107,6 +107,9 @@ var actionLabels = map[string]string{
 	"POST /api/nct/rows/:id/recreate":           "Создание заново отклонённой заявки НКТ",
 	"DELETE /api/nct/rows/:id/request":          "Удаление заявки в НКТ",
 	"POST /api/nct/rows/:id/cancel":             "Отзыв заявки НКТ с модерации",
+
+	"POST /api/marking/decisions": "Решение по маркировке",
+	"PUT /api/marking/ai":         "Модели ИИ маркировок",
 }
 
 // notRecorded — POST без изменений данных (расчёты, проверки, поиск, выгрузки) и регистрация (на проде закрыта).
@@ -129,6 +132,8 @@ var notRecorded = map[string]bool{
 	"POST /api/ceramics/analyze":           true,
 	"POST /api/ceramics/price":             true,
 	"POST /api/nct/refresh":                true,
+	"POST /api/marking/parse":              true,
+	"POST /api/marking/export":             true,
 }
 
 // recordAction — после обработчика: изменение от вошедшего сотрудника (его кладёт requireUser) пишется

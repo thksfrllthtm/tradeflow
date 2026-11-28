@@ -12,6 +12,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 	"github.com/shopspring/decimal"
@@ -253,3 +254,40 @@ func (s *TNVEDAgentService) AskJSON(ctx context.Context, system, user string) (s
 
 // ModelConfigured — основная модель задана (ключ и название).
 func (s *TNVEDAgentService) ModelConfigured() bool { return s.mainModel().Configured() }
+
+// SlotModel — модель слота для разовых запросов вне агента (маркировки): first — TNVED_AI_*, иначе
+// TNVED_AI_SHADOW_*; выбранная администратором модель слота и уровень размышлений роли слота (MainEffort,
+// ShadowEffort) — независимо от того, кто сейчас основная и включена ли тень. Лимиты агента и бюджет тени не
+// расходует. Слота нет — пустой клиент (Configured false, Name "").
+func (s *TNVEDAgentService) SlotModel(first bool) *AgentModelClient {
+	s.rolesMu.RLock()
+	defer s.rolesMu.RUnlock()
+	slot, model, effort := s.pair.Second, s.secondModel, s.pair.ShadowEffort
+	if first {
+		slot, model, effort = s.pair.First, s.firstModel, s.pair.MainEffort
+	}
+	if slot == nil {
+		return &AgentModelClient{}
+	}
+	return slot.WithModel(model).WithEffort(effort)
+}
+
+// AskJSON — один запрос модели без инструментов, ответ — JSON. В лог — модель, длительность, токены и цена
+// (строка «ask-json:»), без текста запроса и ответа.
+func (c *AgentModelClient) AskJSON(ctx context.Context, system, user string) (string, error) {
+	start := time.Now()
+	reply, err := c.CompleteJSON(ctx, []agentMessage{{Role: "system", Content: system}, {Role: "user", Content: user}})
+	ms := time.Since(start).Milliseconds()
+	if err != nil {
+		model := ""
+		if c != nil {
+			model = c.config.Model
+		}
+		log.Printf("ask-json: %s %d мс, ошибка: %v", model, ms, err)
+		return reply.Content, err
+	}
+	usage := reply.Usage
+	log.Printf("ask-json: %s %d мс, ввод %d (кэш %d), вывод %d, $%s", c.config.Model, ms,
+		usage.PromptTokens, usage.CachedTokens, usage.CompletionTokens, c.Cost(usage).StringFixed(6))
+	return reply.Content, err
+}

@@ -18,6 +18,7 @@ import (
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/employees"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/goods"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/legalacts"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/marking"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/nct"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/photojobs"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/photostore"
@@ -49,6 +50,7 @@ type Server struct {
 	translator        *translator.Service
 	legalActs         *legalacts.Updater
 	nct               *nct.Service
+	marking           *marking.Service
 	photos            *photostore.Store
 	actions           *repository.Repository
 	authMu            sync.Mutex
@@ -100,6 +102,8 @@ func NewServer(database *repository.Repository, cfg config.Config) *Server {
 	}
 	server.nct = nct.NewService(database, nctClients, cfg.NCTBaseURL, server.agent,
 		time.Duration(max(cfg.NCTPollMinutes, 1))*time.Minute)
+	// Маркировки спрашивают обе модели агента напрямую (слоты), вне ролей, дневного лимита и бюджета тени.
+	server.marking = marking.NewService(database, func(first bool) marking.SlotModel { return server.agent.SlotModel(first) })
 	return server
 }
 
@@ -430,6 +434,15 @@ func (s *Server) Router() *gin.Engine {
 	nctRoutes.POST("/rows/:id/recreate", s.recreateNCTRow)
 	nctRoutes.DELETE("/rows/:id/request", s.deleteNCTRequest)
 	nctRoutes.POST("/rows/:id/cancel", s.cancelNCTRequest)
+
+	// Маркировки обуви для m-ark.asia — только администратор.
+	markingRoutes := router.Group("/api/marking")
+	markingRoutes.Use(s.requireUser, s.requireAdmin)
+	markingRoutes.POST("/parse", s.parseMarking)
+	markingRoutes.POST("/decisions", s.saveMarkingDecision)
+	markingRoutes.POST("/export", s.exportMarking)
+	markingRoutes.GET("/ai", s.markingAI)
+	markingRoutes.PUT("/ai", s.changeMarkingAI)
 
 	// Сервер отдаёт только API (сайт — на Vercel): любой неизвестный адрес — JSON 404.
 	router.NoRoute(func(c *gin.Context) {

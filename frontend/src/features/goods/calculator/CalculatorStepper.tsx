@@ -4,6 +4,7 @@ import { plural } from '@/shared/lib/plural'
 import { rowProblems } from '../lib/errorGroups'
 import { ReviewCheck } from '../lib/reviewCheck'
 import { reviewStatus, rowMissing } from '../lib/reviewStatus'
+import '@/shared/styles/steps.css'
 
 type Step = 1 | 2 | 3
 

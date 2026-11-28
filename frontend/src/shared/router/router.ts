@@ -13,6 +13,7 @@ import { useEffect, useState } from 'react'
 //   /user-actions            — журнал действий сотрудников: изменения, вход и выход (только администратор)
 //   /documents-base         — база документов: ответы «Документы для ввоза» по кодам, справки и акты (только администратор)
 //   /data-updates            — обновление данных: номенклатура, перечень РК, антидемпинг, СУР, ТРОИС (только администратор)
+//   /marking                 — маркировки: Excel поставщика → таблица для m-ark.asia (только администратор)
 //   /ceramics[/base]         — подбор наименования и цены керамики (отдельно от смет)
 //   /util-fee                — калькулятор утильсбора
 //   /export-check            — сверка инвойса с экспортной декларацией КНР
@@ -31,6 +32,7 @@ type Route =
   | { page: 'userActions' }
   | { page: 'documentsBase' }
   | { page: 'dataUpdates' }
+  | { page: 'marking' }
   | { page: 'ceramics'; tab: 'match' | 'base' }
   | { page: 'utilFee' }
   | { page: 'exportCheck' }
@@ -51,6 +53,7 @@ export const paths = {
   userActions: '/user-actions',
   documentsBase: '/documents-base',
   dataUpdates: '/data-updates',
+  marking: '/marking',
   ceramics: '/ceramics',
   ceramicsBase: '/ceramics/base',
   utilFee: '/util-fee',
@@ -76,6 +79,7 @@ export function parseRoute(pathname: string): Route | null {
   if (path === paths.userActions) return { page: 'userActions' }
   if (path === paths.documentsBase) return { page: 'documentsBase' }
   if (path === paths.dataUpdates) return { page: 'dataUpdates' }
+  if (path === paths.marking) return { page: 'marking' }
   if (path === paths.ceramics) return { page: 'ceramics', tab: 'match' }
   if (path === paths.ceramicsBase) return { page: 'ceramics', tab: 'base' }
   if (path === paths.utilFee) return { page: 'utilFee' }

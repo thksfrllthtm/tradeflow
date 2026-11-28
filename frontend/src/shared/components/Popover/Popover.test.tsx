@@ -1,0 +1,93 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Popover } from './Popover'
+
+// В jsdom нет раскладки: размеры якоря, шапки, поповера и окна подменяем.
+const rect = (top: number, bottom: number) =>
+  ({ top, bottom, left: 100, right: 300, width: 200, height: bottom - top, x: 100, y: top, toJSON: () => ({}) }) as DOMRect
+
+function header(bottom: number) {
+  const element = document.createElement('header')
+  element.className = 'app-header'
+  element.getBoundingClientRect = () => rect(0, bottom)
+  document.body.append(element)
+}
+
+// Якорь с заданными границами; parent — предок-слой (или body).
+function anchorAt(top: number, bottom: number, parent: HTMLElement = document.body) {
+  const element = document.createElement('button')
+  element.getBoundingClientRect = () => rect(top, bottom)
+  parent.append(element)
+  return { current: element }
+}
+
+function open(anchor: { current: HTMLElement }, height: number) {
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(height)
+  render(<Popover anchor={anchor} open onClose={() => undefined} role="dialog" label="Окошко" width={320}>содержимое</Popover>)
+  const pop = screen.getByRole('dialog', { name: 'Окошко' })
+  return { top: pop.style.top, max: pop.style.getPropertyValue('--popover-max'), layered: pop.classList.contains('layered') }
+}
+
+beforeEach(() => {
+  vi.stubGlobal('innerHeight', 912)
+  vi.stubGlobal('innerWidth', 1280)
+})
+afterEach(() => {
+  cleanup()
+  document.body.innerHTML = ''
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('Popover: место сверху', () => {
+  it('случай из баг-репорта: под шапкой места сверху меньше — открывается вниз', () => {
+    header(84)
+    // Снизу 912 − 515 − 4 − 8 = 385, сверху 465 − 4 − (84 + 4) = 373: вниз.
+    expect(open(anchorAt(465, 515), 420)).toEqual({ top: '519px', max: '385px', layered: false })
+  })
+
+  it('якорь у низа экрана — вверх, но не выше низа шапки + 4', () => {
+    header(84)
+    // Сверху 820 − 4 − 88 = 728 < 900: прижимается к 88, а не к 8.
+    expect(open(anchorAt(820, 860), 900)).toEqual({ top: '88px', max: '728px', layered: false })
+  })
+
+  it('без шапки — граница 8px от края экрана', () => {
+    expect(open(anchorAt(820, 860), 900)).toEqual({ top: '8px', max: '808px', layered: false })
+  })
+
+  it('без шапки случай из баг-репорта открывается вверх (сверху места больше)', () => {
+    // Сверху 465 − 4 − 8 = 453 > 385 снизу: вверх, top = 461 − 420 = 41.
+    expect(open(anchorAt(465, 515), 420)).toEqual({ top: '41px', max: '453px', layered: false })
+  })
+
+  it('якорь в слое с position: fixed — граница 8px даже при шапке', () => {
+    header(84)
+    const layer = document.createElement('div')
+    layer.style.position = 'fixed'
+    document.body.append(layer)
+
+    expect(open(anchorAt(820, 860, layer), 900)).toEqual({ top: '8px', max: '808px', layered: true })
+  })
+
+  it('якорь в слое с z-index выше выпадашек — граница 8px даже при шапке', () => {
+    header(84)
+    const layer = document.createElement('div')
+    layer.style.position = 'relative'
+    layer.style.zIndex = '50'
+    document.body.append(layer)
+
+    expect(open(anchorAt(820, 860, layer), 900)).toEqual({ top: '8px', max: '808px', layered: true })
+  })
+
+  it('z-index не выше выпадашек — не слой, граница от шапки', () => {
+    header(84)
+    const layer = document.createElement('div')
+    layer.style.position = 'relative'
+    layer.style.zIndex = '10'
+    document.body.append(layer)
+
+    expect(open(anchorAt(820, 860, layer), 900)).toEqual({ top: '88px', max: '728px', layered: false })
+  })
+})

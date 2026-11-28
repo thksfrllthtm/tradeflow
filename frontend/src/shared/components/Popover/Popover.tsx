@@ -62,26 +62,30 @@ export function Popover({ anchor, open, onClose, align = 'start', side = 'bottom
 
   useLayoutEffect(() => {
     if (!open) return
-    setLayered(inLayer(anchor.current))
+    const isLayered = inLayer(anchor.current)
+    setLayered(isLayered)
     const place = () => {
       const box = anchor.current?.getBoundingClientRect()
       const pop = ref.current
       if (!box || !pop) return
+      // Обычный поповер лежит под шапкой сайта (--z-dropdown < --z-header): место сверху — до её низа, а не до края экрана.
+      // Шапка меняет высоту при resize — считаем при каждом размещении.
+      const topEdge = isLayered ? EDGE : Math.max(EDGE, (document.querySelector('.app-header')?.getBoundingClientRect().bottom ?? 0) + GAP)
       const w = width === 'anchor' ? box.width : width ?? pop.offsetWidth
       const h = pop.offsetHeight
       if (side === 'right') {
-        const maxHeight = window.innerHeight - 2 * EDGE
+        const maxHeight = window.innerHeight - topEdge - EDGE
         const right = box.right + GAP
         const left = right + w <= window.innerWidth - EDGE ? right : Math.max(EDGE, box.left - GAP - w)
-        const top = Math.max(EDGE, Math.min(box.top - GAP, window.innerHeight - EDGE - Math.min(h, maxHeight)))
+        const top = Math.max(topEdge, Math.min(box.top - GAP, window.innerHeight - EDGE - Math.min(h, maxHeight)))
         setStyle({ top, left, width: width === undefined ? undefined : w, '--popover-max': `${maxHeight}px` } as CSSProperties)
         return
       }
       const below = window.innerHeight - box.bottom - GAP - EDGE
-      const above = box.top - GAP - EDGE
+      const above = box.top - GAP - topEdge
       const up = side === 'top' ? !(h > above && below > above) : h > below && above > below
       const maxHeight = Math.max(120, up ? above : below)
-      const top = up ? Math.max(EDGE, box.top - GAP - Math.min(h, maxHeight)) : box.bottom + GAP
+      const top = up ? Math.max(topEdge, box.top - GAP - Math.min(h, maxHeight)) : box.bottom + GAP
       const wanted = align === 'end' ? box.right - w : box.left
       const left = Math.min(Math.max(EDGE, wanted), window.innerWidth - EDGE - w)
       // Высота до края экрана — переменной: CSS компонента может опустить потолок (max-height: min(280px, var(--popover-max))).

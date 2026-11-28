@@ -1,0 +1,32 @@
+/* Этапы (смета, маркировки): номер в кружке, пройденный — галочка, текущий — зелёный. Размеры — как у сегментов (.dir-seg): кнопка 30,
+   рамка с отступом 2px — 36. Это навигация по этапам (nav + aria-current="step"), не вкладки. */
+.est-steps { display: flex; flex: 0 0 auto; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); }
+.est-steps button { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 16px 0 8px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-muted); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
+.est-steps button:hover:not(:disabled) { background: var(--tf-green-soft); color: var(--tf-text); }
+.est-steps button.active, .est-steps button.active:hover:not(:disabled) { background: var(--tf-green-soft); color: var(--tf-green); }
+.est-step-num { display: grid; place-items: center; width: 20px; height: 20px; border: 1.5px solid currentColor; border-radius: 50%; font-size: var(--fs-xs); font-weight: 600; line-height: var(--lh-none); }
+.est-steps button.active .est-step-num { border-color: var(--tf-green); background: var(--tf-green); color: var(--tf-on-green); }
+.est-steps button.done .est-step-num { border-color: var(--tf-green-border); background: var(--tf-green-soft); color: var(--tf-ok); }
+
+/* Компактные этапы (проверка, результат): «(✓) Файл — (2) Проверка строк — (3) Результат».
+   Номер в кружке и линия между этапами — чтобы читалось как последовательность шагов. */
+.est-steps.compact { gap: 20px; padding: 0; border: 0; background: transparent; }
+.est-steps.compact button { position: relative; gap: 8px; height: 30px; padding: 0 12px 0 6px; border-radius: var(--tf-radius); color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 500; }
+.est-steps.compact button + button::before { content: ''; position: absolute; top: 50%; left: -17px; width: 14px; border-top: 1.5px solid var(--tf-border); }
+.est-steps.compact button.done + button::before { border-color: var(--tf-green); }
+.est-steps.compact button:hover:not(:disabled) { background: var(--tf-chip); color: var(--tf-text); }
+.est-steps.compact button.active, .est-steps.compact button.active:hover:not(:disabled) { background: var(--tf-green-soft); color: var(--tf-text); font-weight: 600; }
+.est-steps.compact .est-step-num { width: 20px; height: 20px; font-size: var(--fs-xs); }
+.est-steps.compact button.active .est-step-num { border-color: var(--tf-green); background: var(--tf-green); }
+.est-steps.compact button.done .est-step-num { border-color: var(--tf-green); background: var(--tf-green-soft); color: var(--tf-green); }
+.est-steps.compact button.unfinished .est-step-num { border: 0; color: var(--tf-warn-text); font-size: var(--fs-md); }
+
+@media (max-width: 900px) {
+  .est-steps { flex: 1 1 100%; }
+  .est-steps button { flex: 1 1 0; justify-content: center; }
+}
+
+@media (max-width: 640px) {
+  .est-steps button:not(.active) { flex: 0 0 auto; padding: 0 8px; }
+  .est-steps button:not(.active) .est-step-label { display: none; }
+}
