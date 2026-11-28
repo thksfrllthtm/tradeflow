@@ -16,6 +16,18 @@
 .mk-summary > .mk-key-ai { background: var(--tf-info-bg); }
 .mk-summary > .mk-key-ask { background: var(--tf-warn-bg); }
 
+/* Замечания проверки: карточка над таблицей со своей прокруткой — таблице остаётся место. Строка замечания:
+   строки и поле мелко, текст замечания, «предлагает» и выбор значения справа. */
+.mk-check { display: flex; flex: none; flex-direction: column; gap: 8px; max-height: 40vh; overflow-y: auto; }
+.mk-check h2 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.mk-check p { margin: 0; color: var(--tf-text-2); font-size: var(--fs-base); }
+.mk-check ul { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.mk-check li { display: flex; align-items: center; gap: 12px; }
+.mk-check-text { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; line-height: var(--lh-text); }
+.mk-check small { color: var(--tf-muted); font-size: var(--fs-sm); }
+.mk-check-hint { flex: none; white-space: nowrap; }
+.mk-check select { flex: none; width: auto; max-width: 260px; margin: 0; }
+
 /* Таблица результата: высота по строкам, но не больше оставшегося места (сильнее flex: 1 у .dir-table-wrap);
    фон ячейки — кто менял значение (ok — без фона). */
 .dir-table-wrap.mk-table-wrap { flex: 0 1 auto; }

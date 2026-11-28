@@ -202,6 +202,34 @@ func TestSlotModels(t *testing.T) {
 		t.Fatalf("после смены тень: %s %s", shadow.Name(), shadow.Cost(usage))
 	}
 
+	// Маркировки выбирают модель слота сами: из окружения слота, а не поверх выбора агента.
+	if model := agent.SlotModel(true, "deepseek-v4-pro"); model.Name() != "deepseek-v4-pro" ||
+		!model.Cost(usage).Equal(decimal.RequireFromString("0.9")) || model.config.Effort != "high" {
+		t.Fatalf("маркировки, модель из окружения: %s %s %s", model.Name(), model.Cost(usage), model.config.Effort)
+	}
+	if model := agent.SlotModel(false, "claude-opus-5-5"); model.Name() != "claude-opus-5-5" || !model.Vision() || model.config.Effort != "low" {
+		t.Fatalf("маркировки, второй слот: %s vision=%v %s", model.Name(), model.Vision(), model.config.Effort)
+	}
+	// Не задано или не из списка слота — модель, выбранная для агента.
+	for _, choice := range []string{"", "claude-opus-5-5"} {
+		if model := agent.SlotModel(true, choice); model.Name() != "deepseek-flash" {
+			t.Fatalf("маркировки %q: %s, нужна модель агента", choice, model.Name())
+		}
+	}
+	if main := agent.mainModel(); main.Name() != "claude-haiku-5-5" {
+		t.Fatalf("выбор маркировок поменял агента: %s", main.Name())
+	}
+
+	// Агент выбрал модель без зрения — модель маркировок со зрением фото всё равно видит.
+	pair := modelSlotsForTest()
+	pair.First = NewAgentModelClient(AgentModelConfig{APIKey: "d", Model: "deepseek-flash", Vision: true})
+	sighted := &TNVEDAgentService{}
+	sighted.SetModels(pair)
+	sighted.setSlotModels("deepseek-v4-pro", "")
+	if model := sighted.SlotModel(true, "deepseek-flash"); model.Name() != "deepseek-flash" || !model.Vision() {
+		t.Fatalf("маркировки поверх агента без зрения: %s vision=%v", model.Name(), model.Vision())
+	}
+
 	// Сохранённая модель не из списка слота (окружение поменяли) — модель из окружения.
 	agent.firstModel = "claude-opus-5-5"
 	agent.applyRoles(false, true)

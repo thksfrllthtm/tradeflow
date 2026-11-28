@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingCell, MarkingResult } from './markingApi'
-import { applyDecision, BY_HUMAN, countStatuses, sameCells, selectOptions, sourceCells } from './markingGroups'
+import { applyDecision, applyToRows, BY_HUMAN, countStatuses, sameCells, selectOptions, sourceCells, toClipboardText } from './markingGroups'
 
 const fields = [
   { key: 'brand', title: 'Торговая марка', options: ['24PFM', 'Nike'] },
@@ -170,5 +170,66 @@ describe('selectOptions', () => {
     expect(selectOptions(undefined, ['a', 'b'])).toEqual(['a', 'b'])
     expect(selectOptions(['a'], undefined)).toEqual(['a'])
     expect(selectOptions()).toEqual([])
+  })
+})
+
+describe('applyToRows', () => {
+  it('значение человека только в этом поле у строк sourceRows; остальные строки и поля — те же объекты', () => {
+    const before = data()
+    const next = applyToRows(before, 'upper', [3, 5], 'Текстиль')
+    expect(next.rows.map((row) => row.cells.upper)).toEqual([
+      { source: 'Иск.  Кожа', value: '', status: 'ask', options: ['Искусственная кожа'], note: 'не узнали' },
+      // Строка 3 — тот же текст и значение, что у строки 2, но меняется только она.
+      { source: 'иск. кожа', value: 'Текстиль', status: 'fixed', by: 'человек' },
+      { source: 'иск.кожа', value: '', status: 'ask' },
+      { source: 'ИСК. КОЖА', value: 'Текстиль', status: 'fixed', by: 'человек' },
+      { source: ' иск. кожа ', value: 'Текстиль', status: 'ok' },
+    ])
+    expect(next.rows[0]).toBe(before.rows[0])
+    expect(next.rows[2]).toBe(before.rows[2])
+    expect(next.rows[4]).toBe(before.rows[4])
+    expect(next.rows[1].cells.lining).toBe(before.rows[1].cells.lining)
+    expect(next.rows.map((row) => row.sourceRow)).toEqual([2, 3, 4, 5, 6])
+  })
+
+  it('строки без этого поля пропускаются', () => {
+    const before = data()
+    const next = applyToRows(before, 'lining', [2, 4], 'Текстиль')
+    expect(next.rows[0].cells.lining).toEqual({ source: 'иск. кожа', value: 'Текстиль', status: 'fixed', by: 'человек' })
+    expect(next.rows[2]).toBe(before.rows[2])
+    expect(next.rows[2].cells).toEqual({ upper: { source: 'иск.кожа', value: '', status: 'ask' } })
+  })
+
+  it('нет таких строк — ничего не меняется', () => {
+    const before = data()
+    const next = applyToRows(before, 'upper', [99], 'Текстиль')
+    next.rows.forEach((row, index) => expect(row).toBe(before.rows[index]))
+  })
+
+  it('не мутирует исходный объект', () => {
+    const before = data()
+    const copy = structuredClone(before)
+    const next = applyToRows(before, 'upper', [2, 3, 4], 'Натуральная кожа')
+    expect(before).toEqual(copy)
+    expect(next).not.toBe(before)
+    expect(next.rows).not.toBe(before.rows)
+  })
+})
+
+describe('toClipboardText', () => {
+  it('заголовки первой строкой, значения в порядке полей, ячейки через табуляцию, строки через \r\n и в конце', () => {
+    const table = result([
+      { lining: cell('', 'Текстиль', 'ok'), brand: cell('Nike', 'Nike', 'ok'), article: cell('A-1', 'A-1', 'ok'), upper: cell('кожа', 'Натуральная кожа', 'fixed') },
+      // Табуляция и переводы строки внутри значения — пробел; нет ячейки или пустое значение — пустая ячейка.
+      { brand: cell('', '', 'ask'), article: cell('', 'A\t2\nB\r\nC\rD', 'fixed'), lining: cell('', '', 'ask') },
+    ])
+    expect(toClipboardText(table)).toBe(
+      'Торговая марка\tАртикул\tМатериал верха\tМатериал подкладки\r\n' +
+      'Nike\tA-1\tНатуральная кожа\tТекстиль\r\n' +
+      '\tA 2 B C D\t\t\r\n')
+  })
+
+  it('без строк — только заголовки', () => {
+    expect(toClipboardText(result([]))).toBe('Торговая марка\tАртикул\tМатериал верха\tМатериал подкладки\r\n')
   })
 })

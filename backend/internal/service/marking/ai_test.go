@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,6 +27,7 @@ type reply struct {
 type scriptedModel struct {
 	name       string
 	configured bool
+	models     []string
 	answer     func(field, source string) reply
 	fail       error
 	raw        string // ответ как есть, вместо JSON по answer
@@ -37,6 +40,11 @@ type scriptedModel struct {
 
 func (m *scriptedModel) Name() string     { return m.name }
 func (m *scriptedModel) Configured() bool { return m.configured }
+func (m *scriptedModel) Vision() bool     { return false }
+func (m *scriptedModel) Models() []string { return m.models }
+func (m *scriptedModel) AskJSONImages(context.Context, string, string, []string) (string, error) {
+	return "", errors.New("фото сценарной моделью не смотрятся")
+}
 
 func (m *scriptedModel) AskJSON(_ context.Context, _, user string) (string, error) {
 	var request struct {
@@ -326,13 +334,25 @@ func (r *memoryRepository) SaveSetting(_ context.Context, key, value string, _ i
 	return nil
 }
 
-func newTestService(repo *memoryRepository, first, second *scriptedModel) *Service {
-	return NewService(repo, func(isFirst bool) SlotModel {
+// newTestService — сервис со сценарными моделями слотов: first, second — модели агента, chosen — модели, которые
+// маркировки могут выбрать (по имени).
+func newTestService(repo *memoryRepository, first, second *scriptedModel, chosen ...*scriptedModel) *Service {
+	return NewService(repo, slotSource(first, second, chosen))
+}
+
+// slotSource — источник слота: выбранная для маркировок модель из chosen по имени, иначе модель агента first, second.
+func slotSource[M SlotModel](first, second M, chosen []M) func(bool, string) SlotModel {
+	return func(isFirst bool, model string) SlotModel {
+		for _, m := range chosen {
+			if m.Name() == model {
+				return m
+			}
+		}
 		if isFirst {
 			return first
 		}
 		return second
-	})
+	}
 }
 
 // Книга с одним значением, которое словарь не решает: подкладка «Экокожа».
@@ -356,19 +376,26 @@ func TestServiceProcessSlots(t *testing.T) {
 		{"вторая выключена", map[string]string{"marking_ai_second_enabled": "false"}, true, true, [2]int{1, 0}, "first"},
 		{"первая не настроена", nil, false, true, [2]int{0, 1}, "second"},
 		{"обе недоступны", map[string]string{"marking_ai_second_enabled": "false"}, false, true, [2]int{0, 0}, ""},
+		{"первой выбрана opus", map[string]string{"marking_ai_first_model": "opus"}, true, true, [2]int{0, 1}, "opus, second"},
+		{"выбранная opus выключена", map[string]string{"marking_ai_first_model": "opus", "marking_ai_first_enabled": "false"},
+			true, true, [2]int{0, 1}, "second"},
 	}
 	data := buildBook(t, serviceBook)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			first := &scriptedModel{name: "first", configured: tc.firstConfigured, answer: artificial}
 			second := &scriptedModel{name: "second", configured: tc.secondConfigured, answer: artificial}
-			svc := newTestService(&memoryRepository{settings: tc.settings}, first, second)
+			opus := &scriptedModel{name: "opus", configured: true, answer: artificial}
+			svc := newTestService(&memoryRepository{settings: tc.settings}, first, second, opus)
 			response, err := svc.Process(context.Background(), bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "")
 			if err != nil {
 				t.Fatal(err)
 			}
 			if first.calls != tc.wantCalls[0] || second.calls != tc.wantCalls[1] {
 				t.Errorf("запросы %d/%d, ожидалось %v", first.calls, second.calls, tc.wantCalls)
+			}
+			if wantUsed := strings.Split(tc.wantBy, ", "); tc.wantBy != "" && !slices.Equal(response.AI.Used, wantUsed) {
+				t.Errorf("ai.used %v, ожидалось %v", response.AI.Used, wantUsed)
 			}
 			for _, row := range response.Rows {
 				cell := row.Cells["lining"]
@@ -435,23 +462,54 @@ func TestServiceSaveDecision(t *testing.T) {
 
 func TestServiceAISettings(t *testing.T) {
 	repo := &memoryRepository{}
-	svc := newTestService(repo, &scriptedModel{name: "claude", configured: true}, &scriptedModel{name: "deepseek"})
+	claudeModels := []string{"claude", "opus"}
+	svc := newTestService(repo, &scriptedModel{name: "claude", configured: true, models: claudeModels},
+		&scriptedModel{name: "deepseek", models: []string{"deepseek-flash"}},
+		&scriptedModel{name: "opus", configured: true, models: claudeModels})
 	ctx := context.Background()
 	settings, err := svc.AISettings(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := AISettings{First: AIModel{Name: "claude", Enabled: true, Available: true}, Second: AIModel{Name: "deepseek", Enabled: true}}
-	if settings != want {
+	// Не настроенный слот — выбора нет, models пустой массив, а не null.
+	want := AISettings{First: AIModel{Name: "claude", Enabled: true, Available: true, Models: claudeModels},
+		Second: AIModel{Name: "deepseek", Enabled: true, Models: []string{}}}
+	if !reflect.DeepEqual(settings, want) {
 		t.Errorf("по умолчанию %+v", settings)
 	}
-	settings, err = svc.SetAISettings(ctx, false, true, 7)
+	settings, err = svc.SetAISettings(ctx, false, true, "opus", "", 7)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want.First.Enabled = false
-	if settings != want || repo.settings["marking_ai_first_enabled"] != "false" || repo.settings["marking_ai_second_enabled"] != "true" {
+	want.First.Enabled, want.First.Name = false, "opus"
+	if !reflect.DeepEqual(settings, want) || !maps.Equal(repo.settings, map[string]string{"marking_ai_first_enabled": "false",
+		"marking_ai_second_enabled": "true", "marking_ai_first_model": "opus"}) {
 		t.Errorf("после переключения %+v, настройки %v", settings, repo.settings)
+	}
+
+	// Модель не из списка слота (у второго слота нет ключа — выбора нет): 400, ничего не сохранено.
+	saved := maps.Clone(repo.settings)
+	for _, tc := range []struct{ first, second, field string }{
+		{"deepseek-flash", "", "firstModel"},
+		{"claude", "deepseek-flash", "secondModel"},
+	} {
+		_, err := svc.SetAISettings(ctx, true, false, tc.first, tc.second, 7)
+		var validation *service.ValidationError
+		if !errors.As(err, &validation) || validation.Field != tc.field {
+			t.Errorf("%s/%s: %v, ожидалась проверка поля %s", tc.first, tc.second, err, tc.field)
+		}
+	}
+	if !maps.Equal(repo.settings, saved) {
+		t.Errorf("записано при ошибке: %v", repo.settings)
+	}
+
+	// Без моделей выбор не сбрасывается.
+	settings, err = svc.SetAISettings(ctx, true, true, "", "", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.First.Name != "opus" || repo.settings["marking_ai_first_model"] != "opus" {
+		t.Errorf("без моделей: %+v, настройки %v", settings, repo.settings)
 	}
 
 	repo.err = errors.New("db down")

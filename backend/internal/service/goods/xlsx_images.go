@@ -116,6 +116,26 @@ func goodsXLSXPictureMIME(extension string) string {
 // any XLSX internals from excelize. GetPictures still supplies the decoded
 // image bytes, while the drawing XML tells us which rows the image covers.
 func parseGoodsSpanningImages(file io.ReaderAt, size int64, workbook *excelize.File, targetSheet string) ([]GoodsParseImage, [][]byte, error) {
+	spanning, imageFiles, err := spanningImages(file, size, workbook, targetSheet)
+	if spanning == nil {
+		return nil, imageFiles, err
+	}
+	images := make([]GoodsParseImage, len(spanning))
+	for i, image := range spanning {
+		images[i] = image.GoodsParseImage
+	}
+	return images, imageFiles, err
+}
+
+// SpanningImage — фото строки (GoodsParseImage) и как картинка к ней относится: Own — якорь картинки начинается в
+// этой строке; Covers — строка лежит внутри картинки целиком (между строкой начала и строкой конца якоря) или в
+// объединённой ячейке, где стоит картинка. Ни то ни другое — картинка лишь краем заходит в строку.
+type SpanningImage struct {
+	GoodsParseImage
+	Own, Covers bool
+}
+
+func spanningImages(file io.ReaderAt, size int64, workbook *excelize.File, targetSheet string) ([]SpanningImage, [][]byte, error) {
 	archive, err := zip.NewReader(file, size)
 	if err != nil {
 		return nil, nil, err
@@ -187,8 +207,8 @@ func parseGoodsSpanningImages(file io.ReaderAt, size int64, workbook *excelize.F
 	}
 
 	// anchorRow — строка, где стоит картинка (по ней её отдаёт excelize); startRow…endRow — строки,
-	// которые получают фото.
-	type imageRange struct{ anchorRow, startRow, endRow, col int }
+	// которые получают фото; coverStart…coverEnd — строки, которые картинка покрывает целиком (SpanningImage.Covers).
+	type imageRange struct{ anchorRow, startRow, endRow, coverStart, coverEnd, col int }
 	ranges := make([]imageRange, 0, len(drawing.TwoCellAnchors)+len(drawing.OneCellAnchors))
 	for _, anchor := range drawing.TwoCellAnchors {
 		if anchor.Pic == nil {
@@ -201,7 +221,8 @@ func parseGoodsSpanningImages(file io.ReaderAt, size int64, workbook *excelize.F
 		if endRow <= anchor.From.Row {
 			endRow = anchor.From.Row + 1
 		}
-		ranges = append(ranges, imageRange{anchorRow: anchor.From.Row, startRow: anchor.From.Row, endRow: endRow, col: anchor.From.Col})
+		ranges = append(ranges, imageRange{anchorRow: anchor.From.Row, startRow: anchor.From.Row, endRow: endRow,
+			coverStart: anchor.From.Row + 1, coverEnd: anchor.To.Row, col: anchor.From.Col})
 	}
 	for _, anchor := range drawing.OneCellAnchors {
 		if anchor.Pic == nil {
@@ -220,10 +241,12 @@ func parseGoodsSpanningImages(file io.ReaderAt, size int64, workbook *excelize.F
 			}
 			ranges[index].startRow = min(imageRange.startRow, first[1])
 			ranges[index].endRow = max(imageRange.endRow, last[1]+1)
+			ranges[index].coverStart = min(ranges[index].coverStart, first[1])
+			ranges[index].coverEnd = max(ranges[index].coverEnd, last[1]+1)
 		}
 	}
 
-	images := make([]GoodsParseImage, 0)
+	images := make([]SpanningImage, 0)
 	imageFiles := make([][]byte, 0)
 	for _, imageRange := range ranges {
 		cell, cellErr := excelize.CoordinatesToCellName(imageRange.col+1, imageRange.anchorRow+1)
@@ -244,11 +267,21 @@ func parseGoodsSpanningImages(file io.ReaderAt, size int64, workbook *excelize.F
 			}
 			imageFiles = append(imageFiles, picture.File)
 			for row := imageRange.startRow; row < imageRange.endRow; row++ {
-				images = append(images, GoodsParseImage{SourceRow: row + 1, DataIndex: len(imageFiles) - 1, MimeType: mimeType})
+				images = append(images, SpanningImage{
+					GoodsParseImage: GoodsParseImage{SourceRow: row + 1, DataIndex: len(imageFiles) - 1, MimeType: mimeType},
+					Own:             row == imageRange.anchorRow,
+					Covers:          row >= imageRange.coverStart && row < imageRange.coverEnd,
+				})
 			}
 		}
 	}
 	return images, imageFiles, nil
+}
+
+// SpanningImages — фото листа .xlsx по строкам с учётом картинок на несколько строк, как в parseGoodsSpanningImages,
+// плюс Own и Covers: для других разделов (маркировки).
+func SpanningImages(file io.ReaderAt, size int64, workbook *excelize.File, sheet string) ([]SpanningImage, [][]byte, error) {
+	return spanningImages(file, size, workbook, sheet)
 }
 
 // goodsXLSXMergedRange — объединённая ячейка «A22:A27» как первая и последняя клетка {колонка, строка}

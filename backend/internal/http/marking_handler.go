@@ -1,11 +1,13 @@
 package httpapi
 
 // Маркировки (только администратор, requireAdmin на маршрутах): Excel поставщика → строки в порядке столбцов
-// m-ark.asia, решения человека, выгрузка Excel и переключатели моделей ИИ.
+// m-ark.asia, решения человека, выгрузка Excel, переключатели и выбор моделей ИИ.
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -93,6 +95,32 @@ func (s *Server) exportMarking(c *gin.Context) {
 	c.Data(http.StatusOK, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer.Bytes())
 }
 
+// checkMarking — multipart: rows — таблица страницы JSON-строкой; file и sheet — необязательные исходный Excel и лист
+// (фото — только из .xlsx до markingMaxFileBytes; иначе проверка без фото).
+func (s *Server) checkMarking(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, markingMaxFileBytes+(20<<20)) // файл и таблица
+	var rows []marking.Row
+	if json.Unmarshal([]byte(c.PostForm("rows")), &rows) != nil {
+		badRequest(c, "Не удалось прочитать таблицу", "rows")
+		return
+	}
+	var source io.ReaderAt
+	var size int64
+	var fileName string
+	if file, header, err := c.Request.FormFile("file"); err == nil {
+		defer file.Close()
+		if header.Size <= markingMaxFileBytes && strings.HasSuffix(strings.ToLower(header.Filename), ".xlsx") {
+			source, size, fileName = file, header.Size, header.Filename
+		}
+	}
+	result, err := s.marking.Check(c.Request.Context(), rows, source, size, fileName, c.PostForm("sheet"))
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
 func (s *Server) markingAI(c *gin.Context) {
 	settings, err := s.marking.AISettings(c.Request.Context())
 	if err != nil {
@@ -105,16 +133,19 @@ func (s *Server) markingAI(c *gin.Context) {
 func (s *Server) changeMarkingAI(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 	var input struct {
-		FirstEnabled  *bool `json:"firstEnabled"`
-		SecondEnabled *bool `json:"secondEnabled"`
+		FirstEnabled  *bool  `json:"firstEnabled"`
+		SecondEnabled *bool  `json:"secondEnabled"`
+		FirstModel    string `json:"firstModel"`
+		SecondModel   string `json:"secondModel"`
 	}
 	if c.ShouldBindJSON(&input) != nil || input.FirstEnabled == nil || input.SecondEnabled == nil {
 		badRequest(c, "Укажите firstEnabled и secondEnabled", "")
 		return
 	}
-	settings, err := s.marking.SetAISettings(c.Request.Context(), *input.FirstEnabled, *input.SecondEnabled, currentUser(c).ID)
+	settings, err := s.marking.SetAISettings(c.Request.Context(), *input.FirstEnabled, *input.SecondEnabled,
+		input.FirstModel, input.SecondModel, currentUser(c).ID)
 	if err != nil {
-		internalError(c)
+		markingError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, settings)

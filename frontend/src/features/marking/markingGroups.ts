@@ -47,3 +47,24 @@ export function countStatuses(result: MarkingResult) {
 
 // Варианты выпадающего списка: сначала предложенные, потом остальные из списка сайта, без повторов.
 export const selectOptions = (suggested: string[] = [], all: string[] = []) => [...new Set([...suggested, ...all])]
+
+// Новый результат: значение человека в поле field только у строк файла sourceRows (правка по замечанию проверки).
+export function applyToRows(result: MarkingResult, field: string, sourceRows: number[], value: string): MarkingResult {
+  const wanted = new Set(sourceRows)
+  return {
+    ...result,
+    rows: result.rows.map((row) => {
+      const cell = row.cells[field]
+      if (!cell || !wanted.has(row.sourceRow)) return row
+      return { ...row, cells: { ...row.cells, [field]: { ...cell, value, status: 'fixed', by: BY_HUMAN } } }
+    }),
+  }
+}
+
+// Таблица для вставки на m-ark.asia по Ctrl+V — как диапазон из Excel: заголовки сайта первой строкой, ячейки через
+// табуляцию, строки через \r\n (и в конце). Табуляция или перевод строки внутри значения сломали бы сетку — пробел.
+const clip = (text: string) => text.replace(/\r\n|[\t\r\n]/g, ' ')
+export function toClipboardText(result: MarkingResult): string {
+  const lines = [result.fields.map((field) => clip(field.title)), ...result.rows.map((row) => result.fields.map((field) => clip(row.cells[field.key]?.value ?? '')))]
+  return lines.map((line) => `${line.join('\t')}\r\n`).join('')
+}

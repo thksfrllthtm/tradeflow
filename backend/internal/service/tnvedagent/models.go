@@ -9,6 +9,7 @@ package tnvedagent
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"slices"
 	"strings"
@@ -256,38 +257,54 @@ func (s *TNVEDAgentService) AskJSON(ctx context.Context, system, user string) (s
 func (s *TNVEDAgentService) ModelConfigured() bool { return s.mainModel().Configured() }
 
 // SlotModel — модель слота для разовых запросов вне агента (маркировки): first — TNVED_AI_*, иначе
-// TNVED_AI_SHADOW_*; выбранная администратором модель слота и уровень размышлений роли слота (MainEffort,
-// ShadowEffort) — независимо от того, кто сейчас основная и включена ли тень. Лимиты агента и бюджет тени не
-// расходует. Слота нет — пустой клиент (Configured false, Name "").
-func (s *TNVEDAgentService) SlotModel(first bool) *AgentModelClient {
+// TNVED_AI_SHADOW_*; model — модель из списка слота, "" или не из списка — выбранная для агента; уровень
+// размышлений роли слота (MainEffort, ShadowEffort) — независимо от того, кто сейчас основная и включена ли тень.
+// Лимиты агента и бюджет тени не расходует. Слота нет — пустой клиент (Configured false, Name "").
+func (s *TNVEDAgentService) SlotModel(first bool, model string) *AgentModelClient {
 	s.rolesMu.RLock()
 	defer s.rolesMu.RUnlock()
-	slot, model, effort := s.pair.Second, s.secondModel, s.pair.ShadowEffort
+	slot, chosen, effort := s.pair.Second, s.secondModel, s.pair.ShadowEffort
 	if first {
-		slot, model, effort = s.pair.First, s.firstModel, s.pair.MainEffort
+		slot, chosen, effort = s.pair.First, s.firstModel, s.pair.MainEffort
 	}
 	if slot == nil {
 		return &AgentModelClient{}
 	}
-	return slot.WithModel(model).WithEffort(effort)
+	if slices.Contains(slot.Models(), model) {
+		chosen = model
+	}
+	return slot.WithModel(chosen).WithEffort(effort)
 }
 
 // AskJSON — один запрос модели без инструментов, ответ — JSON. В лог — модель, длительность, токены и цена
 // (строка «ask-json:»), без текста запроса и ответа.
 func (c *AgentModelClient) AskJSON(ctx context.Context, system, user string) (string, error) {
+	return c.askJSON(ctx, system, user, 0)
+}
+
+// AskJSONImages — AskJSON с фото (data URL) в сообщении пользователя; модель должна уметь смотреть фото (Vision).
+func (c *AgentModelClient) AskJSONImages(ctx context.Context, system, user string, images []string) (string, error) {
+	return c.askJSON(ctx, system, photoContent(user, images), len(images))
+}
+
+func (c *AgentModelClient) askJSON(ctx context.Context, system string, user any, photos int) (string, error) {
 	start := time.Now()
 	reply, err := c.CompleteJSON(ctx, []agentMessage{{Role: "system", Content: system}, {Role: "user", Content: user}})
 	ms := time.Since(start).Milliseconds()
+	withPhotos := ""
+	if photos > 0 {
+		withPhotos = fmt.Sprintf(", фото %d", photos)
+	}
 	if err != nil {
 		model := ""
 		if c != nil {
 			model = c.config.Model
 		}
-		log.Printf("ask-json: %s %d мс, ошибка: %v", model, ms, err)
+		log.Printf("ask-json: %s %d мс%s, ошибка: %v", model, ms, withPhotos, err)
 		return reply.Content, err
 	}
 	usage := reply.Usage
-	log.Printf("ask-json: %s %d мс, ввод %d (кэш %d), вывод %d, $%s", c.config.Model, ms,
+	log.Printf("ask-json: %s %d мс%s, ввод %d (кэш %d), вывод %d, $%s", c.config.Model, ms, withPhotos,
 		usage.PromptTokens, usage.CachedTokens, usage.CompletionTokens, c.Cost(usage).StringFixed(6))
 	return reply.Content, err
 }

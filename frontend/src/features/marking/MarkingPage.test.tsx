@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { User } from '@/shared/types/user'
-import { MarkingCell, MarkingResult, markingApi } from './markingApi'
+import { MarkingCell, MarkingCheck, MarkingRemark, MarkingResult, markingApi } from './markingApi'
 import { markingStore } from './markingStore'
 import { MarkingPage } from './MarkingPage'
 
 // Сеть и IndexedDB подменены; шапка с курсами валют не нужна — заглушка.
-vi.mock('./markingApi', () => ({ markingApi: { parse: vi.fn(), saveDecision: vi.fn(), exportXlsx: vi.fn() } }))
+vi.mock('./markingApi', () => ({ markingApi: { parse: vi.fn(), check: vi.fn(), saveDecision: vi.fn(), exportXlsx: vi.fn() } }))
 vi.mock('./markingStore', () => ({ markingStore: { load: vi.fn(), save: vi.fn() } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
@@ -60,9 +60,17 @@ function sample(extra: Partial<MarkingResult> = {}): MarkingResult {
   }
 }
 
+// Все вопросы отвечены: ячейки ask стали ok, значения прежние.
+function answered(): MarkingResult {
+  const data = sample()
+  for (const row of data.rows) for (const value of Object.values(row.cells)) if (value.status === 'ask') value.status = 'ok'
+  return data
+}
+
 const parse = vi.mocked(markingApi.parse)
 const saveDecision = vi.mocked(markingApi.saveDecision)
 const exportXlsx = vi.mocked(markingApi.exportXlsx)
+const check = vi.mocked(markingApi.check)
 const load = vi.mocked(markingStore.load)
 const save = vi.mocked(markingStore.save)
 
@@ -85,9 +93,12 @@ const currentStage = () => within(stages()).getAllByRole('button').find((button)
 const goStage = (user: Ev, label: Stage) => user.click(stageButton(label))
 const downloadButton = () => screen.getByRole('button', { name: 'Скачать Excel' })
 
-// Кнопка ячейки таблицы: «{поле}, строка N: {значение}».
+// Строка таблицы по номеру строки файла (подсказка у ячейки номера — «Строка N в файле»).
+const tableRow = (sourceRow: number) => within(screen.getByRole('table')).getAllByRole('row')
+  .find((tr) => (tr as HTMLTableRowElement).cells[0].title === `Строка ${sourceRow} в файле`) as HTMLTableRowElement
+// Кнопка ячейки таблицы: «{поле}, строка N: {значение}» (N — номер строки таблицы).
 const cellButton = (title: string, sourceRow: number) =>
-  within(screen.getByRole('table')).getByRole('button', { name: new RegExp(`^${title}, строка ${sourceRow}:`) })
+  within(tableRow(sourceRow)).getByRole('button', { name: new RegExp(`^${title}, строка \\d+:`) })
 // Окошко ячейки (портал в <body>) — по имени поля.
 const dialog = (title: string) => screen.getByRole('dialog', { name: title })
 const noDialog = () => expect(screen.queryByRole('dialog')).toBeNull()
@@ -125,8 +136,7 @@ async function uploadSample(result = sample()) {
 function tableCell(sourceRow: number, title: string) {
   const table = screen.getByRole('table')
   const column = within(table).getAllByRole('columnheader').map((header) => header.textContent).indexOf(title)
-  const row = within(table).getAllByRole('row').find((tr) => (tr as HTMLTableRowElement).cells[0].textContent === String(sourceRow)) as HTMLTableRowElement
-  return row.cells[column].textContent
+  return tableRow(sourceRow).cells[column].textContent
 }
 
 const summary = () => screen.getByText(/^Строк:/).textContent
@@ -179,7 +189,7 @@ describe('MarkingPage', () => {
       expect(downloadButton().getAttribute('title')).toBe('Остались ячейки без ответа: 3')
 
       await choose(user, 'Пол', 3, 'Женский')
-      const sizes = within(await openCell(user, 'Размеры', 3)).getByRole('textbox', { name: 'Размеры, строка 3 файла' })
+      const sizes = within(await openCell(user, 'Размеры', 3)).getByRole('textbox', { name: 'Размеры, строка 2' })
       await user.type(sizes, '{Enter}')
 
       expect(summary()).toBe('Строк: 4 · исправлено: 6 · решил ИИ: 1 · ждёт ответа: 0')
@@ -416,12 +426,22 @@ describe('MarkingPage', () => {
       await uploadSample(data)
 
       const upper = cellButton('Материал верха', 2)
-      expect(upper.getAttribute('aria-label')).toBe('Материал верха, строка 2: не заполнено')
+      expect(upper.getAttribute('aria-label')).toBe('Материал верха, строка 1: не заполнено')
       expect(upper.getAttribute('aria-haspopup')).toBe('dialog')
       expect(upper.getAttribute('aria-expanded')).toBe('false')
       expect(upper.textContent).toBe('выберите')
       expect(cellButton('Размеры', 4).textContent).toBe('укажите')
-      expect(cellButton('Торговая марка', 5).getAttribute('aria-label')).toBe('Торговая марка, строка 5: Adidas')
+      expect(cellButton('Торговая марка', 5).getAttribute('aria-label')).toBe('Торговая марка, строка 4: Adidas')
+    })
+
+    it('столбец «Строка» нумерует строки таблицы с 1, номер строки файла — в подсказке', async () => {
+      const data = sample()
+      data.rows = data.rows.slice(1).map((row, index) => ({ ...row, sourceRow: 3 + index }))
+      await uploadSample(data)
+
+      const numbers = within(screen.getByRole('table')).getAllByRole('row').slice(1).map((tr) => (tr as HTMLTableRowElement).cells[0])
+      expect(numbers.map((td) => td.textContent)).toEqual(['1', '2', '3'])
+      expect(numbers.map((td) => td.title)).toEqual(['Строка 3 в файле', 'Строка 4 в файле', 'Строка 5 в файле'])
     })
 
     it('щелчок открывает окошко со сведениями, поиском, списком и флажком в подвале; повторный щелчок закрывает', async () => {
@@ -814,7 +834,7 @@ describe('MarkingPage', () => {
       const { user } = await uploadSample()
 
       const popup = await openCell(user, 'Размеры', 3)
-      const input = within(popup).getByRole('textbox', { name: 'Размеры, строка 3 файла' }) as HTMLInputElement
+      const input = within(popup).getByRole('textbox', { name: 'Размеры, строка 2' }) as HTMLInputElement
       expect(input.value).toBe('36--41')
       expect(document.activeElement).toBe(input)
       expect(within(popup).getByText('В файле')).toBeTruthy()
@@ -836,7 +856,7 @@ describe('MarkingPage', () => {
 
     it('Enter сохраняет', async () => {
       const { user } = await uploadSample()
-      const input = within(await openCell(user, 'Размеры', 3)).getByRole('textbox', { name: 'Размеры, строка 3 файла' })
+      const input = within(await openCell(user, 'Размеры', 3)).getByRole('textbox', { name: 'Размеры, строка 2' })
 
       await user.clear(input)
       await user.type(input, '36-41{Enter}')
@@ -894,7 +914,7 @@ describe('MarkingPage', () => {
 
     it('Esc закрывает без сохранения', async () => {
       const { user } = await uploadSample()
-      const input = within(await openCell(user, 'Размеры', 3)).getByRole('textbox', { name: 'Размеры, строка 3 файла' })
+      const input = within(await openCell(user, 'Размеры', 3)).getByRole('textbox', { name: 'Размеры, строка 2' })
 
       await user.clear(input)
       await user.type(input, '99')
@@ -919,5 +939,257 @@ describe('MarkingPage', () => {
     expect(rows.map((row) => row.cells.upper.value)).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
     expect(rows[0].cells.upper.status).toBe('fixed')
     expect(rows[0].cells.brand.value).toBe('Nike')
+  })
+
+  describe('проверка таблицы', () => {
+    const checkButton = () => screen.getByRole('button', { name: 'Проверить' }) as HTMLButtonElement
+    const remarksBlock = () => screen.queryByRole('region', { name: 'Замечания проверки' })
+    const remarks: MarkingRemark[] = [
+      { rows: [3], field: 'gender', text: 'Размеры детские, а пол не указан', suggestion: 'Женский', byPhoto: true },
+      { rows: [5], field: 'upper', text: 'В файле «иск. кожа», значение не из списка' },
+    ]
+
+    it('с вопросами «Проверить» недоступна, без вопросов — доступна', async () => {
+      await uploadSample()
+      expect(checkButton().disabled).toBe(true)
+      expect(checkButton().getAttribute('title')).toBe('Сначала ответьте на вопросы')
+      cleanup()
+
+      await uploadSample(answered())
+      expect(checkButton().disabled).toBe(false)
+      expect(checkButton().getAttribute('title')).toBeNull()
+    })
+
+    it('отправляет текущие строки, файл и лист; показывает замечания', async () => {
+      check.mockResolvedValue({ remarks, checked: 3, ai: { used: ['first'], error: '' } })
+      const { user, file } = await uploadSample(answered())
+      await choose(user, 'Материал верха', 2, 'Текстиль')
+
+      await user.click(checkButton())
+
+      expect(check).toHaveBeenCalledTimes(1)
+      const [rows, sent, sheet] = check.mock.calls[0]
+      expect(rows.map((row) => row.cells.upper.value)).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
+      expect(sent).toBe(file)
+      expect(sheet).toBe('Лист1')
+      const block = await screen.findByRole('region', { name: 'Замечания проверки' })
+      expect(within(block).getAllByRole('listitem')).toHaveLength(2)
+      expect(within(block).getByText('Строка 2 · Пол · по фото')).toBeTruthy()
+      expect(within(block).getByText('Размеры детские, а пол не указан')).toBeTruthy()
+      expect(within(block).getByText('предлагает: Женский')).toBeTruthy()
+      expect(within(block).getByText('Строка 4 · Материал верха')).toBeTruthy()
+      expect(within(block).getAllByText(/предлагает/)).toHaveLength(1)
+    })
+
+    it('строки замечания подписаны номерами строк таблицы, а не файла', async () => {
+      check.mockResolvedValue({ remarks: [{ rows: [4, 5], field: 'upper', text: 'Разный материал' }], checked: 3, ai: { used: ['first'], error: '' } })
+      const data = answered()
+      data.rows = data.rows.slice(1)
+      const { user } = await uploadSample(data)
+
+      await user.click(checkButton())
+
+      const block = await screen.findByRole('region', { name: 'Замечания проверки' })
+      expect(within(block).getByText('Строки 2, 3 · Материал верха')).toBeTruthy()
+    })
+
+    it('выбор в замечании меняет только строки замечания, убирает замечание и не запоминается', async () => {
+      check.mockResolvedValue({ remarks, checked: 3, ai: { used: ['first'], error: '' } })
+      const { user } = await uploadSample(answered())
+      await user.click(checkButton())
+      const block = await screen.findByRole('region', { name: 'Замечания проверки' })
+
+      await user.selectOptions(within(block).getByRole('combobox', { name: 'Пол, строка 2' }), 'Мужской')
+
+      expect(tableCell(3, 'Пол')).toBe('Мужской')
+      // Строка 4: тот же текст из файла и то же пустое значение, но в замечание не входит — не тронута.
+      expect(tableCell(4, 'Пол')).toBe('выберите')
+      expect(tableCell(2, 'Пол')).toBe('Мужской')
+      expect(summary()).toBe('Строк: 4 · исправлено: 2 · решил ИИ: 1 · ждёт ответа: 0')
+      expect(within(block).queryByText('Строка 2 · Пол · по фото')).toBeNull()
+      expect(within(block).getAllByRole('listitem')).toHaveLength(1)
+      expect(within(block).getByText('Строка 4 · Материал верха')).toBeTruthy()
+      expect(saveDecision).not.toHaveBeenCalled()
+    })
+
+    it('замечаний нет — сколько сочетаний проверено', async () => {
+      check.mockResolvedValue({ remarks: [], checked: 3, ai: { used: ['first'], error: '' } })
+      const { user } = await uploadSample(answered())
+
+      await user.click(checkButton())
+
+      expect(await screen.findByText('Замечаний нет. Проверено сочетаний: 3')).toBeTruthy()
+      expect(screen.queryByText(/Проверка неполная/)).toBeNull()
+    })
+
+    it('сбой ИИ при проверке — предупреждение «Проверка неполная»', async () => {
+      check.mockResolvedValue({ remarks: [], checked: 1, ai: { used: ['first'], error: 'first: тайм-аут' } })
+      const { user } = await uploadSample(answered())
+
+      await user.click(checkButton())
+
+      expect(await screen.findByText('Проверка неполная: first: тайм-аут')).toBeTruthy()
+    })
+
+    it('ошибка проверки — текст ошибки, замечаний нет', async () => {
+      check.mockRejectedValue(new Error('ИИ выключен: проверка недоступна'))
+      const { user } = await uploadSample(answered())
+
+      await user.click(checkButton())
+
+      expect((await screen.findByRole('alert')).textContent).toBe('ИИ выключен: проверка недоступна')
+      expect(remarksBlock()).toBeNull()
+      expect(checkButton().disabled).toBe(false)
+    })
+
+    it('новый разбор убирает замечания', async () => {
+      check.mockResolvedValue({ remarks, checked: 3, ai: { used: ['first'], error: 'first: тайм-аут' } })
+      const { user } = await uploadSample(answered())
+      await user.click(checkButton())
+      await screen.findByRole('region', { name: 'Замечания проверки' })
+
+      fireEvent.click(stageButton('Файл'))
+      parse.mockResolvedValue(answered())
+      fireEvent.change(screen.getByLabelText('Excel поставщика'), { target: { files: [new File(['xlsx'], 'новый.xlsx')] } })
+      await waitFor(() => expect(currentStage()).toBe(stageButton('Таблица')))
+
+      expect(remarksBlock()).toBeNull()
+      expect(screen.queryByText(/Проверка неполная/)).toBeNull()
+    })
+
+    it('ничего не проверено и замечаний нет — «Проверка не выполнена»', async () => {
+      check.mockResolvedValue({ remarks: [], checked: 0, ai: { used: [], error: 'first: тайм-аут' } })
+      const { user } = await uploadSample(answered())
+
+      await user.click(checkButton())
+
+      const block = await screen.findByRole('region', { name: 'Замечания проверки' })
+      expect(within(block).getByText('Проверка не выполнена')).toBeTruthy()
+      expect(within(block).queryByText(/Замечаний нет/)).toBeNull()
+    })
+
+    it('последнее замечание разобрано человеком — «Замечания разобраны»', async () => {
+      check.mockResolvedValue({ remarks: [remarks[0]], checked: 3, ai: { used: ['first'], error: '' } })
+      const { user } = await uploadSample(answered())
+      await user.click(checkButton())
+      const block = await screen.findByRole('region', { name: 'Замечания проверки' })
+
+      await user.selectOptions(within(block).getByRole('combobox', { name: 'Пол, строка 2' }), 'Мужской')
+
+      expect(within(block).queryAllByRole('listitem')).toHaveLength(0)
+      expect(within(block).getByText('Замечания разобраны')).toBeTruthy()
+      expect(within(block).queryByText(/Замечаний нет/)).toBeNull()
+      expect(within(block).queryByText('Проверка не выполнена')).toBeNull()
+    })
+
+    it('ответ проверки, пришедший после нового разбора, не показывается', async () => {
+      let finish: (value: MarkingCheck) => void = () => undefined
+      check.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+      const { user } = await uploadSample(answered())
+      await user.click(checkButton())
+      expect(screen.getByRole('button', { name: 'Проверяем…' })).toBeTruthy()
+
+      fireEvent.click(stageButton('Файл'))
+      parse.mockResolvedValue(answered())
+      fireEvent.change(screen.getByLabelText('Excel поставщика'), { target: { files: [new File(['xlsx'], 'новый.xlsx')] } })
+      await waitFor(() => expect(currentStage()).toBe(stageButton('Таблица')))
+      await act(async () => finish({ remarks, checked: 3, ai: { used: ['first'], error: '' } }))
+
+      expect(remarksBlock()).toBeNull()
+      expect(checkButton().disabled).toBe(false)
+    })
+  })
+
+  describe('«Скопировать для сайта»', () => {
+    function stubClipboard(writeText: (text: string) => Promise<void>) {
+      // userEvent.setup ставит свою заглушку буфера — подменяем после него.
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    }
+
+    it('кладёт таблицу в буфер как диапазон Excel и пишет, сколько строк', async () => {
+      const { user } = await uploadSample(answered())
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      stubClipboard(writeText)
+
+      await user.click(screen.getByRole('button', { name: 'Скопировать для сайта' }))
+
+      expect(writeText).toHaveBeenCalledTimes(1)
+      expect(writeText).toHaveBeenCalledWith(
+        'Торговая марка\tМатериал верха\tПол\tРазмеры\r\n' +
+        'Nike\t\tМужской\t36-40\r\n' +
+        'Nike\t\t\t36--41\r\n' +
+        'Nike\tИскусственная кожа\t\t40\r\n' +
+        'Adidas\tиск. кожа\tЖенский\t38\r\n')
+      expect(await screen.findByText('Скопировано строк: 4. На сайте: обновите страницу (F5) и не щёлкайте по ячейкам → нажмите «Черновик» над таблицей → Tab 6 раз, пока вокруг таблицы не появится голубая рамка → Ctrl+V. Вставка идёт сверху вниз: уже имеющиеся черновики перезаписываются, недостающие сайт создаёт сам.')).toBeTruthy()
+    })
+
+    it('буфер недоступен — ошибка', async () => {
+      const { user } = await uploadSample(answered())
+      stubClipboard(vi.fn().mockRejectedValue(new Error('нет доступа')))
+
+      await user.click(screen.getByRole('button', { name: 'Скопировать для сайта' }))
+
+      expect((await screen.findByRole('alert')).textContent).toBe('Не удалось скопировать: нет доступа')
+      expect(screen.queryByText(/Скопировано строк/)).toBeNull()
+    })
+
+    const copyButton = () => screen.getByRole('button', { name: 'Скопировать для сайта' }) as HTMLButtonElement
+
+    it('с вопросами недоступна (подсказка «Сначала ответьте на вопросы»), буфер не трогается; без вопросов — доступна', async () => {
+      await uploadSample()
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      stubClipboard(writeText)
+
+      expect(copyButton().disabled).toBe(true)
+      expect(copyButton().getAttribute('title')).toBe('Сначала ответьте на вопросы')
+      fireEvent.click(copyButton())
+      await act(async () => undefined)
+      expect(writeText).not.toHaveBeenCalled()
+      expect(screen.queryByText(/Скопировано строк/)).toBeNull()
+      cleanup()
+
+      await uploadSample(answered())
+      expect(copyButton().disabled).toBe(false)
+      expect(copyButton().getAttribute('title')).toBeNull()
+    })
+
+    it('сообщение «Скопировано…» исчезает после ответа в ячейке', async () => {
+      const { user } = await uploadSample(answered())
+      stubClipboard(vi.fn().mockResolvedValue(undefined))
+      await user.click(copyButton())
+      expect(await screen.findByText(/^Скопировано строк: 4/)).toBeTruthy()
+
+      await choose(user, 'Материал верха', 2, 'Текстиль')
+
+      expect(screen.queryByText(/Скопировано строк/)).toBeNull()
+    })
+
+    it('сообщение «Скопировано…» исчезает после правки текстовой ячейки', async () => {
+      const { user } = await uploadSample(answered())
+      stubClipboard(vi.fn().mockResolvedValue(undefined))
+      await user.click(copyButton())
+      expect(await screen.findByText(/^Скопировано строк: 4/)).toBeTruthy()
+
+      const input = within(await openCell(user, 'Размеры', 3)).getByRole('textbox', { name: 'Размеры, строка 2' })
+      await user.clear(input)
+      await user.type(input, '36-41{Enter}')
+
+      expect(screen.queryByText(/Скопировано строк/)).toBeNull()
+    })
+
+    it('сообщение «Скопировано…» исчезает после правки по замечанию', async () => {
+      check.mockResolvedValue({ remarks: [{ rows: [3], field: 'gender', text: 'Пол не указан', suggestion: 'Женский' }], checked: 3, ai: { used: ['first'], error: '' } })
+      const { user } = await uploadSample(answered())
+      stubClipboard(vi.fn().mockResolvedValue(undefined))
+      await user.click(screen.getByRole('button', { name: 'Проверить' }))
+      const block = await screen.findByRole('region', { name: 'Замечания проверки' })
+      await user.click(copyButton())
+      expect(await screen.findByText(/^Скопировано строк: 4/)).toBeTruthy()
+
+      await user.selectOptions(within(block).getByRole('combobox', { name: 'Пол, строка 2' }), 'Женский')
+
+      expect(tableCell(3, 'Пол')).toBe('Женский')
+      expect(screen.queryByText(/Скопировано строк/)).toBeNull()
+    })
   })
 })

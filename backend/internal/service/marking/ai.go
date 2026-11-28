@@ -27,6 +27,8 @@ const (
 	aiBatch    = 12
 	aiParallel = 4
 	aiTimeout  = 90 * time.Second
+	// requestTimeout — общий срок одного разбора или проверки целиком (текст, извлечение фото, фото).
+	requestTimeout = 120 * time.Second
 )
 
 const resolveSystem = `Ты заполняешь карточку обуви для заказа маркировки на сайте. Дано: поле карточки (field), список значений сайта (options) и значения из Excel поставщика (values): id, source — текст из файла, context — другие данные той же строки (name — наименование, gender — пол, color — цвет, upper, lining, sole — материал верха, подкладки, подошвы).
@@ -188,11 +190,6 @@ func askModel(ctx context.Context, model Model, field string, pending []Pending,
 	if err != nil {
 		return nil, err
 	}
-	// Модель без режима JSON бывает пишет текст или ```json вокруг объекта: берём от первой { до последней }.
-	start, end := strings.Index(reply, "{"), strings.LastIndex(reply, "}")
-	if start < 0 || end < start {
-		return nil, ai.ErrAIBadResponse
-	}
 	var parsed struct {
 		Items []struct {
 			ID           int      `json:"id"`
@@ -201,8 +198,8 @@ func askModel(ctx context.Context, model Model, field string, pending []Pending,
 			Alternatives []string `json:"alternatives"`
 		} `json:"items"`
 	}
-	if err := json.Unmarshal([]byte(reply[start:end+1]), &parsed); err != nil {
-		return nil, ai.ErrAIBadResponse
+	if err := decodeReply(reply, &parsed); err != nil {
+		return nil, err
 	}
 	out := map[int]*answer{}
 	for _, item := range parsed.Items {
@@ -219,6 +216,16 @@ func askModel(ctx context.Context, model Model, field string, pending []Pending,
 		out[batch[item.ID-1]] = a
 	}
 	return out, nil
+}
+
+// decodeReply — JSON-объект из ответа модели. Модель без режима JSON бывает пишет текст или ```json вокруг объекта:
+// берём от первой { до последней }.
+func decodeReply(reply string, v any) error {
+	start, end := strings.Index(reply, "{"), strings.LastIndex(reply, "}")
+	if start < 0 || end < start || json.Unmarshal([]byte(reply[start:end+1]), v) != nil {
+		return ai.ErrAIBadResponse
+	}
+	return nil
 }
 
 // toOption — значение списка поля, совпадающее с ответом модели без учёта регистра и ё; "" — нет в списке.

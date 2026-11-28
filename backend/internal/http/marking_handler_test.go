@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -62,12 +64,19 @@ func (r *markingRepository) SaveSetting(_ context.Context, key, value string, _ 
 
 // markingSlot — модель слота; ни один тест не должен до неё дойти (ИИ в тестах не вызывается).
 type markingSlot struct {
-	name  string
-	calls int
+	name   string
+	models []string
+	calls  int
 }
 
 func (m *markingSlot) Name() string     { return m.name }
 func (m *markingSlot) Configured() bool { return false }
+func (m *markingSlot) Vision() bool     { return false }
+func (m *markingSlot) Models() []string { return m.models }
+func (m *markingSlot) AskJSONImages(context.Context, string, string, []string) (string, error) {
+	m.calls++
+	return "", errors.New("ИИ в тестах не вызывается")
+}
 func (m *markingSlot) AskJSON(context.Context, string, string) (string, error) {
 	m.calls++
 	return "", errors.New("ИИ в тестах не вызывается")
@@ -78,14 +87,23 @@ func markingServer(role string) (*Server, *markingRepository) {
 	server := NewServer(nil, config.Config{SessionCookieName: "test_session", SessionTTL: time.Hour})
 	server.auth = auth.NewAuthService(sessionUser{user: repository.User{ID: 1, Email: "a@test", Role: role}}, time.Hour)
 	repo := &markingRepository{settings: map[string]string{}}
-	slots := [2]*markingSlot{{name: "first"}, {name: "second"}}
-	server.marking = marking.NewService(repo, func(first bool) marking.SlotModel {
-		if first {
-			return slots[0]
-		}
-		return slots[1]
-	})
+	server.marking = marking.NewService(repo, slotSource(&markingSlot{name: "first"}, &markingSlot{name: "second"}))
 	return server, repo
+}
+
+// slotSource — источник слотов маркировок: выбранная модель из chosen по имени, иначе модель агента first, second.
+func slotSource(first, second marking.SlotModel, chosen ...marking.SlotModel) func(bool, string) marking.SlotModel {
+	return func(isFirst bool, model string) marking.SlotModel {
+		for _, slot := range chosen {
+			if slot.Name() == model {
+				return slot
+			}
+		}
+		if isFirst {
+			return first
+		}
+		return second
+	}
 }
 
 // serveMarking — запрос через настоящий Router. Журнал действий пишется в БД уже после ответа, а БД в тестах нет
@@ -106,6 +124,7 @@ var markingRoutes = []struct{ method, path, body string }{
 	{http.MethodPost, "/api/marking/parse", ""},
 	{http.MethodPost, "/api/marking/decisions", `{"field":"lining","source":"Экокожа","value":"Искусственная кожа"}`},
 	{http.MethodPost, "/api/marking/export", `{"rows":[]}`},
+	{http.MethodPost, "/api/marking/check", ""},
 	{http.MethodGet, "/api/marking/ai", ""},
 	{http.MethodPut, "/api/marking/ai", `{"firstEnabled":true,"secondEnabled":true}`},
 }
@@ -305,12 +324,13 @@ func TestExportMarking(t *testing.T) {
 func TestMarkingAISettings(t *testing.T) {
 	server, repo := markingServer(repository.RoleAdmin)
 	response := serveMarking(server, true, httptest.NewRequest(http.MethodGet, "/api/marking/ai", nil))
-	want := `{"first":{"name":"first","enabled":true,"available":false},"second":{"name":"second","enabled":true,"available":false}}`
+	// Слоты не настроены — выбора нет: models пустой массив.
+	want := `{"first":{"name":"first","enabled":true,"available":false,"models":[]},"second":{"name":"second","enabled":true,"available":false,"models":[]}}`
 	if response.Code != http.StatusOK || response.Body.String() != want {
 		t.Errorf("GET: %d %s", response.Code, response.Body.String())
 	}
 	response = serveMarking(server, true, httptest.NewRequest(http.MethodPut, "/api/marking/ai", strings.NewReader(`{"firstEnabled":true,"secondEnabled":false}`)))
-	want = `{"first":{"name":"first","enabled":true,"available":false},"second":{"name":"second","enabled":false,"available":false}}`
+	want = `{"first":{"name":"first","enabled":true,"available":false,"models":[]},"second":{"name":"second","enabled":false,"available":false,"models":[]}}`
 	if response.Code != http.StatusOK || response.Body.String() != want {
 		t.Errorf("PUT: %d %s", response.Code, response.Body.String())
 	}
@@ -336,6 +356,207 @@ func TestMarkingAISettingsRequiresBoth(t *testing.T) {
 	response := serveMarking(server, true, httptest.NewRequest(http.MethodPut, "/api/marking/ai", strings.NewReader(`{"firstEnabled":false,"secondEnabled":false}`)))
 	if response.Code != http.StatusOK || repo.settings["marking_ai_first_enabled"] != "false" || repo.settings["marking_ai_second_enabled"] != "false" {
 		t.Errorf("оба: %d %s, настройки %v", response.Code, response.Body.String(), repo.settings)
+	}
+}
+
+// Выбор модели слота для маркировок: не задано — модель агента; не из списка — 400 и ничего не сохранено; без моделей
+// в запросе выбор не сбрасывается.
+func TestMarkingAIModels(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	claude := []string{"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"}
+	deepseek := []string{"deepseek-flash", "deepseek-v4-pro"}
+	slot := func(name string, models []string) *checkSlot {
+		return &checkSlot{markingSlot: markingSlot{name: name, models: models}}
+	}
+	server.marking = marking.NewService(repo, slotSource(slot("claude-sonnet-5-5", claude), slot("deepseek-v4-pro", deepseek),
+		slot("claude-opus-5-5", claude), slot("deepseek-flash", deepseek)))
+	put := func(body string) *httptest.ResponseRecorder {
+		return serveMarking(server, true, httptest.NewRequest(http.MethodPut, "/api/marking/ai", strings.NewReader(body)))
+	}
+
+	response := serveMarking(server, true, httptest.NewRequest(http.MethodGet, "/api/marking/ai", nil))
+	want := `{"first":{"name":"claude-sonnet-5-5","enabled":true,"available":true,"models":["claude-haiku-5-5","claude-sonnet-5-5","claude-opus-5-5"]},` +
+		`"second":{"name":"deepseek-v4-pro","enabled":true,"available":true,"models":["deepseek-flash","deepseek-v4-pro"]}}`
+	if response.Code != http.StatusOK || response.Body.String() != want {
+		t.Errorf("GET: %d %s", response.Code, response.Body.String())
+	}
+
+	response = put(`{"firstEnabled":true,"secondEnabled":false,"firstModel":"claude-opus-5-5","secondModel":""}`)
+	want = `{"first":{"name":"claude-opus-5-5","enabled":true,"available":true,"models":["claude-haiku-5-5","claude-sonnet-5-5","claude-opus-5-5"]},` +
+		`"second":{"name":"deepseek-v4-pro","enabled":false,"available":true,"models":["deepseek-flash","deepseek-v4-pro"]}}`
+	if response.Code != http.StatusOK || response.Body.String() != want {
+		t.Errorf("PUT: %d %s", response.Code, response.Body.String())
+	}
+	saved := map[string]string{"marking_ai_first_enabled": "true", "marking_ai_second_enabled": "false", "marking_ai_first_model": "claude-opus-5-5"}
+	if !maps.Equal(repo.settings, saved) {
+		t.Errorf("настройки %v", repo.settings)
+	}
+
+	// Модель не из списка слота — 400 с полем, ни переключатели, ни вторая модель не сохранены.
+	for body, field := range map[string]string{
+		`{"firstEnabled":false,"secondEnabled":true,"firstModel":"claude-haiku-5-5","secondModel":"claude-opus-5-5"}`: "secondModel",
+		`{"firstEnabled":false,"secondEnabled":true,"firstModel":"deepseek-flash","secondModel":"deepseek-flash"}`:    "firstModel",
+	} {
+		response := put(body)
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"`+field+`"`) ||
+			!strings.Contains(response.Body.String(), "в этом слоте выбрать нельзя") {
+			t.Errorf("%s: %d %s", body, response.Code, response.Body.String())
+		}
+	}
+	if !maps.Equal(repo.settings, saved) {
+		t.Errorf("записано при ошибке: %v", repo.settings)
+	}
+
+	// Без моделей выбор не сбрасывается.
+	response = put(`{"firstEnabled":true,"secondEnabled":true}`)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"first":{"name":"claude-opus-5-5"`) ||
+		repo.settings["marking_ai_first_model"] != "claude-opus-5-5" {
+		t.Errorf("без моделей: %d %s, настройки %v", response.Code, response.Body.String(), repo.settings)
+	}
+}
+
+// checkSlot — настроенная сценарная модель проверки: на любой запрос отвечает reply (настоящий ИИ не вызывается).
+type checkSlot struct {
+	markingSlot
+	reply string
+	users []string
+}
+
+func (m *checkSlot) Configured() bool { return true }
+func (m *checkSlot) AskJSON(_ context.Context, _, user string) (string, error) {
+	m.calls++
+	m.users = append(m.users, user)
+	return m.reply, nil
+}
+
+// checkServer — сервер администратора, первый слот маркировок — checkSlot.
+func checkServer(reply string) (*Server, *checkSlot) {
+	server, repo := markingServer(repository.RoleAdmin)
+	slot := &checkSlot{markingSlot: markingSlot{name: "checker"}, reply: reply}
+	server.marking = marking.NewService(repo, slotSource(slot, &markingSlot{name: "second"}))
+	return server, slot
+}
+
+// markingCheckRequest — multipart для /api/marking/check: поля формы и необязательный файл.
+func markingCheckRequest(t *testing.T, fields map[string]string, fileName string, content []byte) *http.Request {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	for key, value := range fields {
+		writer.WriteField(key, value)
+	}
+	if fileName != "" {
+		part, err := writer.CreateFormFile("file", fileName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		part.Write(content)
+	}
+	writer.Close()
+	request := httptest.NewRequest(http.MethodPost, "/api/marking/check", &body)
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	return request
+}
+
+// Две строки с одинаковым сочетанием (босоножки, зимняя обувь) — одно сочетание, замечание к обеим строкам.
+const checkRowsJSON = `[{"sourceRow":5,"cells":{"brand":{"source":"BONAVI","value":"BONAVI","status":"ok"},
+"kind":{"source":"Босоножки женские","value":"Босоножки","status":"fixed"},"usage":{"source":"Босоножки женские","value":"Зимняя обувь","status":"fixed"},
+"sizes":{"source":"","value":"36-2, 37-4","status":"ok"}}},
+{"sourceRow":6,"cells":{"brand":{"source":"BONAVI","value":"BONAVI","status":"ok"},
+"kind":{"source":"Босоножки женские","value":"Босоножки","status":"fixed"},"usage":{"source":"Босоножки женские","value":"Зимняя обувь","status":"fixed"},
+"sizes":{"source":"","value":"37-1, 36-3","status":"ok"}}}]`
+
+func TestCheckMarking(t *testing.T) {
+	const reply = `{"items":[{"id":1,"field":"usage","text":"Босоножки, а сезон — зимняя обувь","suggestion":"летняя обувь"}]}`
+	server, slot := checkServer(reply)
+	response := serveMarking(server, true, markingCheckRequest(t, map[string]string{"rows": checkRowsJSON}, "", nil))
+	want := `{"remarks":[{"rows":[5,6],"field":"usage","text":"Босоножки, а сезон — зимняя обувь","suggestion":"Летняя обувь","byPhoto":false}],` +
+		`"checked":1,"ai":{"used":["checker"],"error":""}}`
+	if response.Code != http.StatusOK || response.Body.String() != want {
+		t.Errorf("%d %s", response.Code, response.Body.String())
+	}
+	if slot.calls != 1 || strings.Contains(slot.users[0], "BONAVI") {
+		t.Errorf("запросов %d: %v", slot.calls, slot.users)
+	}
+
+	// Замечаний нет — remarks: [].
+	server, _ = checkServer(`{"items":[]}`)
+	response = serveMarking(server, true, markingCheckRequest(t, map[string]string{"rows": checkRowsJSON}, "", nil))
+	if want := `{"remarks":[],"checked":1,"ai":{"used":["checker"],"error":""}}`; response.Code != http.StatusOK || response.Body.String() != want {
+		t.Errorf("без замечаний: %d %s", response.Code, response.Body.String())
+	}
+
+	// Файл .xls (фото нет) и битый .xlsx запрос не ломают: проверка идёт без фото.
+	for _, name := range []string{"заказ.xls", "заказ.xlsx"} {
+		server, slot := checkServer(reply)
+		response := serveMarking(server, true, markingCheckRequest(t, map[string]string{"rows": checkRowsJSON, "sheet": "Лист1"}, name, []byte("не excel")))
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"byPhoto":false`) || slot.calls != 1 {
+			t.Errorf("%s: %d %s", name, response.Code, response.Body.String())
+		}
+	}
+}
+
+func TestCheckMarkingErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		fields map[string]string
+	}{
+		{"нет rows", map[string]string{"sheet": "Лист1"}},
+		{"rows не JSON", map[string]string{"rows": "таблица"}},
+		{"rows не массив", map[string]string{"rows": `{"sourceRow":1}`}},
+	} {
+		server, slot := checkServer(`{"items":[]}`)
+		response := serveMarking(server, true, markingCheckRequest(t, tc.fields, "", nil))
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"rows"`) || slot.calls != 0 {
+			t.Errorf("%s: %d %s, запросов %d", tc.name, response.Code, response.Body.String(), slot.calls)
+		}
+	}
+	// Больше 5000 строк — 400 по rows.
+	server, slot := checkServer(`{"items":[]}`)
+	tooMany := "[" + strings.TrimSuffix(strings.Repeat(`{"cells":{}},`, marking.MaxRows+1), ",") + "]"
+	response := serveMarking(server, true, markingCheckRequest(t, map[string]string{"rows": tooMany}, "", nil))
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"rows"`) || slot.calls != 0 {
+		t.Errorf("больше 5000 строк: %d %s", response.Code, response.Body.String())
+	}
+	// Модели не настроены — 400 «ИИ выключен».
+	plain, _ := markingServer(repository.RoleAdmin)
+	response = serveMarking(plain, true, markingCheckRequest(t, map[string]string{"rows": checkRowsJSON}, "", nil))
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "ИИ выключен: проверка недоступна") ||
+		!strings.Contains(response.Body.String(), `"field":"ai"`) {
+		t.Errorf("без ИИ: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// Большая таблица (3000 строк, все 15 полей) вместе с небольшим .xlsx укладывается в лимит тела запроса.
+func TestCheckMarkingLargeTable(t *testing.T) {
+	cells := `"brand":{"source":"BONAVI","value":"BONAVI","status":"ok"},"article":{"source":"S1","value":"S1","status":"ok"},` +
+		`"color":{"source":"Черный","value":"Черный","status":"ok"},"kind":{"source":"Кроссовки летние женские","value":"Кроссовки","status":"fixed"},` +
+		`"child":{"source":"Ж","value":"Нет","status":"fixed"},"gender":{"source":"Ж","value":"Женский","status":"fixed"},` +
+		`"usage":{"source":"Кроссовки летние женские","value":"Летняя обувь","status":"fixed"},"upper":{"source":"Текстиль","value":"Текстиль","status":"ok"},` +
+		`"lining":{"source":"Экокожа","value":"Искусственная кожа","status":"ai"},"sole":{"source":"ПУ","value":"Полиуретан","status":"fixed"},` +
+		`"heel":{"source":"","value":"","status":"ok"},"sizes":{"source":"36-40 (12221)","value":"36-2, 37-4","status":"ok"},` +
+		`"boxes":{"source":"1","value":"1","status":"ok"},"pairsPerBox":{"source":"6","value":"6","status":"ok"},"totalPairs":{"source":"6","value":"6","status":"ok"}`
+	rows := make([]string, 3000)
+	for i := range rows {
+		rows[i] = `{"sourceRow":` + strconv.Itoa(i+2) + `,"cells":{` + cells + `}}`
+	}
+	book := excelize.NewFile()
+	defer book.Close()
+	if err := book.SetCellStr("Sheet1", "A1", "Артикул"); err != nil {
+		t.Fatal(err)
+	}
+	buffer, err := book.WriteToBuffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, slot := checkServer(`{"items":[]}`)
+	response := serveMarking(server, true, markingCheckRequest(t, map[string]string{"rows": "[" + strings.Join(rows, ",") + "]", "sheet": "Sheet1"},
+		"заказ.xlsx", buffer.Bytes()))
+	if want := `{"remarks":[],"checked":1,"ai":{"used":["checker"],"error":""}}`; response.Code != http.StatusOK || response.Body.String() != want {
+		t.Errorf("%d %s", response.Code, response.Body.String())
+	}
+	if slot.calls != 1 {
+		t.Errorf("запросов %d", slot.calls)
 	}
 }
 

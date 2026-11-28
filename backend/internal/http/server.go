@@ -103,7 +103,9 @@ func NewServer(database *repository.Repository, cfg config.Config) *Server {
 	server.nct = nct.NewService(database, nctClients, cfg.NCTBaseURL, server.agent,
 		time.Duration(max(cfg.NCTPollMinutes, 1))*time.Minute)
 	// Маркировки спрашивают обе модели агента напрямую (слоты), вне ролей, дневного лимита и бюджета тени.
-	server.marking = marking.NewService(database, func(first bool) marking.SlotModel { return server.agent.SlotModel(first) })
+	server.marking = marking.NewService(database, func(first bool, model string) marking.SlotModel {
+		return server.agent.SlotModel(first, model)
+	})
 	return server
 }
 
@@ -441,6 +443,7 @@ func (s *Server) Router() *gin.Engine {
 	markingRoutes.POST("/parse", s.parseMarking)
 	markingRoutes.POST("/decisions", s.saveMarkingDecision)
 	markingRoutes.POST("/export", s.exportMarking)
+	markingRoutes.POST("/check", s.checkMarking)
 	markingRoutes.GET("/ai", s.markingAI)
 	markingRoutes.PUT("/ai", s.changeMarkingAI)
 

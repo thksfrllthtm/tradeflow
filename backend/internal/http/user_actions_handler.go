@@ -134,6 +134,7 @@ var notRecorded = map[string]bool{
 	"POST /api/nct/refresh":                true,
 	"POST /api/marking/parse":              true,
 	"POST /api/marking/export":             true,
+	"POST /api/marking/check":              true,
 }
 
 // recordAction — после обработчика: изменение от вошедшего сотрудника (его кладёт requireUser) пишется

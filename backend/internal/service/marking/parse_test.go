@@ -110,8 +110,15 @@ func TestCountCells(t *testing.T) {
 		{"пар в коробке из итого ÷ коробок", "36-39 (2222)", "2", "", "16", map[string]string{
 			"sizes": "36-4, 37-4, 38-4, 39-4|fixed", "pairsPerBox": "8|fixed|итого ÷ коробок", "totalPairs": "16|ok",
 		}},
-		{"сдвоенные размеры", "40-41,42-43,44-45 (4,4,4)", "", "", "12", map[string]string{
-			"sizes": "40-41-4, 42-43-4, 44-45-4|ask|сдвоенные размеры", "totalPairs": "12|ok",
+		// Сдвоенные размеры сайт принимает как есть («40-41-4»): статус — по арифметике, как у обычных.
+		{"сдвоенные размеры", "40-41,42-43,44-45 (4,4,4)", "1", "", "12", map[string]string{
+			"sizes": "40-41-4, 42-43-4, 44-45-4|ok", "totalPairs": "12|ok",
+		}},
+		{"сдвоенные на одну коробку × коробок", "40-41,42-43 (4,4)", "2", "", "16", map[string]string{
+			"sizes": "40-41-8, 42-43-8|fixed|умножено на 2", "totalPairs": "16|ok",
+		}},
+		{"сдвоенные не сходятся с итого", "40-41,42-43 (4,4)", "", "", "10", map[string]string{
+			"sizes": "40-41-4, 42-43-4|ask|по размерам 8 пар, а итого 10", "totalPairs": "10|ok",
 		}},
 		// Итога и пар в коробке нет: на одну ли коробку размеры — не известно, умноженный ряд — на проверку.
 		{"коробок 3 без итога", "36-39 (2222)", "3", "", "", map[string]string{
@@ -145,6 +152,9 @@ func TestCountCells(t *testing.T) {
 			}
 			for field, want := range tc.want {
 				checkCell(t, field, cells[field], want)
+			}
+			if strings.Contains(cells["sizes"].Note, "сдвоен") || (tc.name == "сдвоенные размеры" && cells["sizes"].Note != "") {
+				t.Errorf("заметка размеров %q", cells["sizes"].Note)
 			}
 		})
 	}
@@ -293,7 +303,7 @@ func TestParseSizeColumns(t *testing.T) {
 		{"Артикул", "36-37", "38-39", "40-41", "Пар"},
 		{"C1", 2, 2, 2, 6},
 	}, nil)
-	checkCell(t, "C1", findRow(t, paired, "C1").Cells["sizes"], "36-37-2, 38-39-2, 40-41-2|ask|сдвоенные размеры")
+	checkCell(t, "C1", findRow(t, paired, "C1").Cells["sizes"], "36-37-2, 38-39-2, 40-41-2|ok")
 }
 
 func TestParseErrors(t *testing.T) {

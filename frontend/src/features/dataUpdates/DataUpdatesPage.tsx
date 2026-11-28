@@ -269,29 +269,38 @@ function AgentModelsCard() {
 }
 
 // Две модели ИИ маркировок, каждую можно выключить. Действует со следующего разбора файла.
-function MarkingAICard() {
+export function MarkingAICard() {
   const [settings, setSettings] = useState<MarkingAISettings | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => { markingApi.aiSettings().then(setSettings).catch((reason) => setError(errorMessage(reason))) }, [])
-  async function change(firstEnabled: boolean, secondEnabled: boolean) {
+  // models — выбор модели слота; переключатели при этом передаём текущие.
+  async function change(firstEnabled: boolean, secondEnabled: boolean, models?: { firstModel?: string; secondModel?: string }) {
     setBusy(true); setError('')
-    try { setSettings(await markingApi.changeAiSettings(firstEnabled, secondEnabled)) } catch (reason) { setError(errorMessage(reason)) } finally { setBusy(false) }
+    try { setSettings(await markingApi.changeAiSettings(firstEnabled, secondEnabled, models)) } catch (reason) { setError(errorMessage(reason)) } finally { setBusy(false) }
   }
-  const models = settings ? [
-    { model: settings.first, toggle: (enabled: boolean) => change(enabled, settings.second.enabled) },
-    { model: settings.second, toggle: (enabled: boolean) => change(settings.first.enabled, enabled) },
+  const slots = settings ? [
+    { model: settings.first, label: 'Первая модель', toggle: (enabled: boolean) => change(enabled, settings.second.enabled),
+      pick: (name: string) => change(settings.first.enabled, settings.second.enabled, { firstModel: name }) },
+    { model: settings.second, label: 'Вторая модель', toggle: (enabled: boolean) => change(settings.first.enabled, enabled),
+      pick: (name: string) => change(settings.first.enabled, settings.second.enabled, { secondModel: name }) },
   ] : []
   return <section className="card card-pad du-docsource" aria-labelledby="du-markingai-title">
     <div className="du-docsource-head">
       <b id="du-markingai-title">ИИ маркировок</b>
-      <span>Обе включены — ответ принимается, когда модели совпали; одна — решает она; обе выключены — всё спорное идёт человеку.</span>
+      <span>Обе включены — ответ принимается, когда модели совпали; одна — решает она; обе выключены — всё спорное идёт человеку. Модель слота выбирается отдельно от агента.</span>
     </div>
     <div className="du-docsource-options">
-      {models.map(({ model, toggle }, index) => <label key={index} className={model.enabled ? 'du-docsource-option active' : 'du-docsource-option'}>
-        <input type="checkbox" checked={model.enabled} disabled={busy || !model.available} onChange={(event) => void toggle(event.target.checked)} />
-        <span className="du-docsource-title">{priceAIModelTitles[model.name] ?? model.name}</span>
-        <span className="du-docsource-text">Включена</span>
+      {slots.map(({ model, label, toggle, pick }, index) => <label key={index} className={model.enabled ? 'du-docsource-option active' : 'du-docsource-option'}>
+        <input type="checkbox" aria-label={label} checked={model.enabled} disabled={busy || !model.available} onChange={(event) => void toggle(event.target.checked)} />
+        {/* Старый сервер не присылает models — модель только показываем. Список внутри <label> галочку не переключает. */}
+        {model.available && model.models?.length
+          ? <select aria-label={`${label}: выбор`} value={model.name} disabled={busy} onChange={(event) => void pick(event.target.value)}>
+            {(!model.name || model.models.includes(model.name) ? model.models : [model.name, ...model.models]).map((name) =>
+              <option key={name} value={name}>{priceAIModelTitles[name] ?? name}</option>)}
+          </select>
+          : <span className="du-docsource-title">{priceAIModelTitles[model.name] ?? model.name}</span>}
+        <span className="du-docsource-text">{model.enabled ? 'Включена' : 'Выключена'}</span>
         {!model.available && <span className="du-docsource-staff">Недоступна: нет ключа</span>}
       </label>)}
     </div>

@@ -463,10 +463,8 @@ func countCells(sizes []sizeQty, source, boxes, perBox, total string) (sizesCell
 	perBoxCell, P := countCell(perBox)
 	totalCell, T := countCell(total)
 	S := 0
-	paired := false
 	for _, size := range sizes {
 		S += size.qty
-		paired = paired || strings.Contains(size.label, "-")
 	}
 	if T == 0 && B > 0 && P > 0 {
 		T = B * P
@@ -495,13 +493,6 @@ func countCells(sizes []sizeQty, source, boxes, perBox, total string) (sizesCell
 		default:
 			sizesCell = ask(source, fmt.Sprintf("по размерам %d пар, а итого %d", S, T))
 			sizesCell.Value = formatSizes(sizes, 1)
-		}
-		if paired {
-			note := "сдвоенные размеры: уточните, как писать на сайте"
-			if sizesCell.Status != StatusOK {
-				note = sizesCell.Note + "; " + note
-			}
-			sizesCell.Status, sizesCell.Note = StatusAsk, note
 		}
 	}
 	if P == 0 && B > 0 && T > 0 && T%B == 0 {

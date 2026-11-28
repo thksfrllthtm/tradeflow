@@ -4,6 +4,7 @@ package marking
 
 import (
 	"context"
+	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -20,22 +21,31 @@ type Repository interface {
 	SaveSetting(ctx context.Context, key, value string, userID int64) error
 }
 
-// SlotModel — модель слота ИИ; Configured — у сервера есть её ключ и название.
+// SlotModel — модель слота ИИ; Configured — у сервера есть её ключ и название; Vision — смотрит фото;
+// Models — какие модели можно выбрать в слоте.
 type SlotModel interface {
 	Model
+	VisionModel
 	Configured() bool
+	Vision() bool
+	Models() []string
 }
 
-// aiSettings — переключатели слотов в app_settings: первый (TNVED_AI_*) и второй (TNVED_AI_SHADOW_*).
-var aiSettings = [2]string{"marking_ai_first_enabled", "marking_ai_second_enabled"}
+// aiSettings — переключатели слотов в app_settings: первый (TNVED_AI_*) и второй (TNVED_AI_SHADOW_*);
+// modelSettings — выбранные для маркировок модели слотов (не задано — модель агента ТН ВЭД).
+var (
+	aiSettings    = [2]string{"marking_ai_first_enabled", "marking_ai_second_enabled"}
+	modelSettings = [2]string{"marking_ai_first_model", "marking_ai_second_model"}
+)
 
 type Service struct {
 	repository Repository
-	slot       func(first bool) SlotModel
+	slot       func(first bool, model string) SlotModel
 }
 
-// NewService — slot отдаёт модель слота: first — первый, иначе второй; никогда не nil.
-func NewService(repository Repository, slot func(first bool) SlotModel) *Service {
+// NewService — slot отдаёт модель слота: first — первый, иначе второй; model — выбранная для маркировок, "" или не
+// из списка слота — модель агента ТН ВЭД; никогда не nil.
+func NewService(repository Repository, slot func(first bool, model string) SlotModel) *Service {
 	return &Service{repository: repository, slot: slot}
 }
 
@@ -51,8 +61,11 @@ type ParseResponse struct {
 	AI AIStatus `json:"ai"`
 }
 
-// Process — разбор Excel: прошлые решения человека, словарь, затем включённые и настроенные модели.
+// Process — разбор Excel: прошлые решения человека, словарь, затем включённые и настроенные модели и, в спорных
+// случаях, фото (ResolvePhotos).
 func (s *Service) Process(ctx context.Context, file io.ReaderAt, size int64, fileName, sheet string) (*ParseResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
 	learned, err := s.repository.MarkingDecisions(ctx)
 	if err != nil {
 		return nil, err
@@ -61,18 +74,55 @@ func (s *Service) Process(ctx context.Context, file io.ReaderAt, size int64, fil
 	if err != nil {
 		return nil, err
 	}
-	enabled, err := s.enabled(ctx)
+	slots, err := s.slots(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var models []Model
-	for i, on := range enabled {
-		if model := s.slot(i == 0); on && model.Configured() {
-			models = append(models, model)
-		}
+	models := make([]Model, len(slots))
+	for i, slot := range slots {
+		models[i] = slot
 	}
 	used, problem := Resolve(ctx, result, models)
-	return &ParseResponse{Result: result, AI: AIStatus{Used: used, Error: problem}}, nil
+	status := AIStatus{Used: used, Error: problem}
+	if vision := visionModels(slots); len(vision) > 0 && ctx.Err() == nil && needsPhotos(result) {
+		status.add(ResolvePhotos(ctx, result, Photos(file, size, fileName, result.Sheet), vision))
+	}
+	status.addDeadline(ctx)
+	return &ParseResponse{Result: result, AI: status}, nil
+}
+
+// slots — включённые переключателями и настроенные слоты по порядку: первый, второй.
+func (s *Service) slots(ctx context.Context) ([]SlotModel, error) {
+	models, enabled, err := s.slotModels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []SlotModel
+	for i, model := range models {
+		if enabled[i] && model.Configured() {
+			out = append(out, model)
+		}
+	}
+	return out, nil
+}
+
+// visionModels — модели для фото: те из включённых и настроенных слотов, что смотрят фото, без повторов по имени.
+// Других моделей для фото нет: нет работающего текстового ИИ — фото не смотрим.
+func visionModels(slots []SlotModel) []VisionModel {
+	var out []VisionModel
+	for _, model := range slots {
+		if model.Vision() && !slices.ContainsFunc(out, func(m VisionModel) bool { return m.Name() == model.Name() }) {
+			out = append(out, model)
+		}
+	}
+	return out
+}
+
+// addDeadline — общий срок запроса (requestTimeout) истёк: что успели — в ответе, причина — в Error.
+func (a *AIStatus) addDeadline(ctx context.Context) {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		a.add(nil, "общий срок 2 мин истёк — часть ответов ИИ не получена")
+	}
 }
 
 // SaveDecision — запомнить решение человека: этот текст из файла в этом поле больше не спрашивается.
@@ -91,11 +141,13 @@ func (s *Service) SaveDecision(ctx context.Context, field, source, value string,
 	return s.repository.SaveMarkingDecision(ctx, field, NormKey(source), source, value, userID)
 }
 
-// AIModel — переключатель модели слота; Available — у сервера есть ключ.
+// AIModel — модель слота для маркировок: Name — которой пользуемся сейчас, Enabled — переключатель, Available — у
+// сервера есть ключ, Models — из чего можно выбрать (пусто — только модель из окружения или слот не настроен).
 type AIModel struct {
-	Name      string `json:"name"`
-	Enabled   bool   `json:"enabled"`
-	Available bool   `json:"available"`
+	Name      string   `json:"name"`
+	Enabled   bool     `json:"enabled"`
+	Available bool     `json:"available"`
+	Models    []string `json:"models"`
 }
 
 type AISettings struct {
@@ -103,38 +155,65 @@ type AISettings struct {
 	Second AIModel `json:"second"`
 }
 
-// enabled — переключатели слотов; не задано — включено.
-func (s *Service) enabled(ctx context.Context) ([2]bool, error) {
+// slotModels — модели слотов с учётом выбора для маркировок и переключатели слотов (не задано — включено).
+func (s *Service) slotModels(ctx context.Context) ([2]SlotModel, [2]bool, error) {
+	var models [2]SlotModel
 	var enabled [2]bool
-	for i, key := range aiSettings {
-		value, err := s.repository.Setting(ctx, key)
+	for i := range models {
+		on, err := s.repository.Setting(ctx, aiSettings[i])
 		if err != nil {
-			return enabled, err
+			return models, enabled, err
 		}
-		enabled[i] = value != "false"
+		model, err := s.repository.Setting(ctx, modelSettings[i])
+		if err != nil {
+			return models, enabled, err
+		}
+		models[i], enabled[i] = s.slot(i == 0, model), on != "false"
 	}
-	return enabled, nil
+	return models, enabled, nil
 }
 
 func (s *Service) AISettings(ctx context.Context) (AISettings, error) {
-	enabled, err := s.enabled(ctx)
+	models, enabled, err := s.slotModels(ctx)
 	if err != nil {
 		return AISettings{}, err
 	}
-	model := func(i int) AIModel {
-		slot := s.slot(i == 0)
-		return AIModel{Name: slot.Name(), Enabled: enabled[i], Available: slot.Configured()}
+	var out [2]AIModel
+	for i, slot := range models {
+		out[i] = AIModel{Name: slot.Name(), Enabled: enabled[i], Available: slot.Configured(), Models: []string{}}
+		if slot.Configured() {
+			out[i].Models = append(out[i].Models, slot.Models()...)
+		}
 	}
-	return AISettings{First: model(0), Second: model(1)}, nil
+	return AISettings{First: out[0], Second: out[1]}, nil
 }
 
-func (s *Service) SetAISettings(ctx context.Context, firstEnabled, secondEnabled bool, userID int64) (AISettings, error) {
+// SetAISettings — переключатели слотов и модели слотов (firstModel, secondModel; "" — не менять). Модель не из
+// списка слота — ошибка проверки, ничего не сохраняется.
+func (s *Service) SetAISettings(ctx context.Context, firstEnabled, secondEnabled bool, firstModel, secondModel string, userID int64) (AISettings, error) {
+	current, err := s.AISettings(ctx)
+	if err != nil {
+		return AISettings{}, err
+	}
+	models := [2]string{firstModel, secondModel}
+	for i, slot := range [2]AIModel{current.First, current.Second} {
+		if models[i] != "" && !slices.Contains(slot.Models, models[i]) {
+			return AISettings{}, &service.ValidationError{Field: [2]string{"firstModel", "secondModel"}[i],
+				Message: "Модель «" + models[i] + "» в этом слоте выбрать нельзя"}
+		}
+	}
 	for i, on := range [2]bool{firstEnabled, secondEnabled} {
 		value := "false"
 		if on {
 			value = "true"
 		}
 		if err := s.repository.SaveSetting(ctx, aiSettings[i], value, userID); err != nil {
+			return AISettings{}, err
+		}
+		if models[i] == "" {
+			continue
+		}
+		if err := s.repository.SaveSetting(ctx, modelSettings[i], models[i], userID); err != nil {
 			return AISettings{}, err
 		}
 	}
