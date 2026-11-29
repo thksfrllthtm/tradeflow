@@ -33,8 +33,16 @@ const (
 	ReasonSizes = "sizes" // размеры не сходятся с итого / посчитаны как на одну коробку
 )
 
-// ByHuman — «by» ячейки, решённой прошлым решением человека; по нему frontend даёт это решение изменить.
-const ByHuman = "человек"
+// Значения Cell.By.
+const (
+	// ByHuman — правка человека в таблице; ставит frontend, backend не выставляет. Константа оставлена:
+	// это значение есть в сохранённых таблицах и в коде frontend.
+	ByHuman = "человек"
+	// ByLearned — ячейка решена ответом, запомненным из прошлых файлов; по нему frontend даёт ответ изменить.
+	ByLearned = "решение"
+	// ByCalc — значение посчитано из коробок и пар в коробке.
+	ByCalc = "расчёт"
+)
 
 type Cell struct {
 	Source  string   `json:"source"`
@@ -222,7 +230,7 @@ func fromLearned(field, source string, learned map[string]string) (Cell, bool) {
 		return Cell{}, false
 	}
 	cell := fixed(source, value, "по прошлому решению")
-	cell.By = ByHuman
+	cell.By = ByLearned
 	return cell, true
 }
 

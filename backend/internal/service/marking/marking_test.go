@@ -98,11 +98,13 @@ func TestParseExamples(t *testing.T) {
 	}
 }
 
-// Apply меняет только pending: решённое словарём, человеком или уже спрошенное с тем же источником не трогается.
+// Apply меняет только pending: решённое словарём, прошлым решением, человеком или уже спрошенное с тем же источником
+// не трогается.
 func TestApplyOnlyPending(t *testing.T) {
 	before := []Cell{
 		{Source: "Экокожа", Status: StatusPending},
-		{Source: " ЭКОКОЖА ", Value: "Кожа", Status: StatusFixed, Note: "по прошлому решению", By: ByHuman},
+		{Source: " ЭКОКОЖА ", Value: "Кожа", Status: StatusFixed, Note: "по прошлому решению", By: ByLearned},
+		{Source: "Экокожа", Value: "Кожа", Status: StatusFixed, By: ByHuman},
 		{Source: "экокожа", Value: "Искусственная кожа", Status: StatusOK},
 		{Source: "Экокожа", Status: StatusAsk, Options: []string{"Кожа"}, Note: "в файле не указано, какая кожа"},
 		{Source: "Экокожа", Value: "Текстиль", Status: StatusAI, By: "first"},

@@ -448,12 +448,17 @@ func countCell(source string) (Cell, int) {
 	return Cell{Source: source, Value: strconv.Itoa(n), Status: StatusOK}, n
 }
 
-// recount — посчитанное значение вместо ячейки; нечитаемое число из файла остаётся вопросом.
-func recount(current Cell, source string, value int, note string) Cell {
+// recount — посчитанное значение вместо ячейки; нечитаемое число из файла остаётся вопросом. by — Cell.By:
+// ByCalc только для посчитанного из коробок и пар в коробке — frontend очищает и пересчитывает ячейки с by
+// «расчёт», когда коробки или пары в коробке меняются; итого по размерам от коробок не зависит и стёрлось бы,
+// поэтому там by пустой.
+func recount(current Cell, source string, value int, note, by string) Cell {
 	if current.Status == StatusAsk {
 		return current
 	}
-	return fixed(source, strconv.Itoa(value), note)
+	cell := fixed(source, strconv.Itoa(value), note)
+	cell.By = by
+	return cell
 }
 
 // countCells — размерный ряд на всю строку и количества с пересчётом: S — пар по размерам, B — коробок,
@@ -468,7 +473,7 @@ func countCells(sizes []sizeQty, source, boxes, perBox, total string) (sizesCell
 	}
 	if T == 0 && B > 0 && P > 0 {
 		T = B * P
-		totalCell = recount(totalCell, total, T, "посчитано: коробок × пар в коробке")
+		totalCell = recount(totalCell, total, T, "посчитано: коробок × пар в коробке", ByCalc)
 	}
 	if S == 0 {
 		sizesCell = ask(source, "в файле нет количества по размерам")
@@ -479,7 +484,7 @@ func countCells(sizes []sizeQty, source, boxes, perBox, total string) (sizesCell
 		case B > 0 && (S*B == T || T == 0): // T == 0 здесь — в файле нет ни итога, ни пар в коробке
 			sizesCell = fixed(source, formatSizes(sizes, B), fmt.Sprintf("в файле на одну коробку, умножено на %d", B))
 			if T == 0 {
-				totalCell = recount(totalCell, total, S*B, "посчитано по размерам")
+				totalCell = recount(totalCell, total, S*B, "посчитано по размерам", "")
 				if B > 1 {
 					sizesCell = ask(source, fmt.Sprintf("в файле нет итога пар: размеры посчитаны как на одну коробку и умножены на %d — проверьте", B))
 					sizesCell.Value = formatSizes(sizes, B)
@@ -490,7 +495,7 @@ func countCells(sizes []sizeQty, source, boxes, perBox, total string) (sizesCell
 		case T == 0 && B == 0:
 			T = S
 			sizesCell = Cell{Source: source, Value: formatSizes(sizes, 1), Status: StatusOK}
-			totalCell = recount(totalCell, total, T, "посчитано по размерам")
+			totalCell = recount(totalCell, total, T, "посчитано по размерам", "")
 		default:
 			sizesCell = ask(source, fmt.Sprintf("по размерам %d пар, а итого %d", S, T))
 			sizesCell.Value = formatSizes(sizes, 1)
@@ -499,7 +504,7 @@ func countCells(sizes []sizeQty, source, boxes, perBox, total string) (sizesCell
 	}
 	if P == 0 && B > 0 && T > 0 && T%B == 0 {
 		P = T / B
-		perBoxCell = recount(perBoxCell, perBox, P, "посчитано: итого ÷ коробок")
+		perBoxCell = recount(perBoxCell, perBox, P, "посчитано: итого ÷ коробок", ByCalc)
 	}
 	if B > 0 && P > 0 && T > 0 && B*P != T {
 		totalCell = ask(total, fmt.Sprintf("коробок %d × пар в коробке %d = %d, а итого %d", B, P, B*P, T))

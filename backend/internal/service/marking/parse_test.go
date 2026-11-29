@@ -211,6 +211,55 @@ func TestCountCellsReason(t *testing.T) {
 	}
 }
 
+// By «расчёт» — только у посчитанного из коробок и пар в коробке (frontend пересчитывает такие ячейки при правке
+// коробок); итого по размерам, нечитаемое число и значения из файла — без by. want — статус|by[|часть заметки].
+func TestCountCellsBy(t *testing.T) {
+	cases := []struct {
+		name, sizes, boxes, perBox, total string
+		want                              map[string]string
+	}{
+		{"итого = коробок × пар", "36-39 (2222)", "2", "8", "", map[string]string{
+			"totalPairs": "fixed|расчёт|посчитано: коробок × пар в коробке", "boxes": "ok|", "pairsPerBox": "ok|", "sizes": "fixed|",
+		}},
+		{"пар в коробке = итого ÷ коробок", "36-39 (2222)", "2", "", "16", map[string]string{
+			"pairsPerBox": "fixed|расчёт|посчитано: итого ÷ коробок", "totalPairs": "ok|", "boxes": "ok|",
+		}},
+		{"итого по размерам без коробок", "36-40 (22222)", "", "", "", map[string]string{
+			"totalPairs": "fixed||посчитано по размерам", "sizes": "ok|",
+		}},
+		{"итого по размерам: на одну коробку × коробок", "36-39 (2222)", "3", "", "", map[string]string{
+			"totalPairs": "fixed||посчитано по размерам", "pairsPerBox": "fixed|расчёт|посчитано: итого ÷ коробок", "sizes": "ask|",
+		}},
+		{"нечитаемое итого не пересчитывается", "36-39 (2222)", "2", "8", "16 пар", map[string]string{
+			"totalPairs": "ask||не удалось прочитать число", "boxes": "ok|", "pairsPerBox": "ok|",
+		}},
+		{"всё из файла", "36-39 (2222)", "2", "8", "16", map[string]string{
+			"totalPairs": "ok|", "boxes": "ok|", "pairsPerBox": "ok|", "sizes": "fixed|",
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			labels, counts, _ := parseSizesText(tc.sizes, "")
+			var sizes []sizeQty
+			for i, qty := range counts {
+				sizes = append(sizes, sizeQty{labels[i], qty})
+			}
+			cells := map[string]Cell{}
+			cells["sizes"], cells["boxes"], cells["pairsPerBox"], cells["totalPairs"] = countCells(sizes, tc.sizes, tc.boxes, tc.perBox, tc.total)
+			for field, want := range tc.want {
+				parts := strings.Split(want, "|")
+				cell := cells[field]
+				if cell.Status != parts[0] || cell.By != parts[1] {
+					t.Errorf("%s: %s/by %q, ожидалось %s/by %q (%+v)", field, cell.Status, cell.By, parts[0], parts[1], cell)
+				}
+				if len(parts) > 2 && cell.Note != parts[2] {
+					t.Errorf("%s: заметка %q, ожидалась %q", field, cell.Note, parts[2])
+				}
+			}
+		})
+	}
+}
+
 // Причина вопроса переживает круг JSON → Cell → JSON; пустая в JSON не выводится.
 func TestCellReasonJSON(t *testing.T) {
 	raw := `{"sourceRow":4,"cells":{"totalPairs":{"source":"10","value":"10","status":"ask","note":"коробок 2 × пар в коробке 8 = 16, а итого 10","reason":"boxes"},` +

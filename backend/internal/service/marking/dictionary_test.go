@@ -205,13 +205,13 @@ func TestLearnedOverridesDictionary(t *testing.T) {
 	if cell := material("upper", "кожа", learned); cell.Note != "по прошлому решению" || cell.Source != "кожа" {
 		t.Errorf("заметка и источник: %+v", cell)
 	}
-	// Решение из памяти помечено как решение человека — frontend даёт его изменить.
+	// Решение из памяти помечено «решение» (не «человек» — так помечает правки сам frontend) — frontend даёт его изменить.
 	for name, cell := range map[string]Cell{
 		"материал": material("upper", "кожа", learned), "цвет": color("灰", learned), "марка": brand("ПРОВОКАТОР", learned),
 		"вид": kind("Полуботинки(лоферы)", learned), "назначение": usage("Полуботинки(лоферы)", "Нет", learned),
 		"пол": gender, "для детей": child,
 	} {
-		if cell.By != "человек" || cell.Status != StatusFixed {
+		if cell.By != "решение" || cell.Status != StatusFixed {
 			t.Errorf("%s: by %q, статус %s", name, cell.By, cell.Status)
 		}
 	}
@@ -232,6 +232,18 @@ func TestLearnedOverridesDictionary(t *testing.T) {
 		row := findRow(t, result, article)
 		checkCell(t, article+"/upper", row.Cells["upper"], "Натуральная кожа|fixed|по прошлому решению")
 		checkCell(t, article+"/lining", row.Cells["lining"], "Искусственная кожа|fixed|по прошлому решению")
+		for _, field := range []string{"upper", "lining"} {
+			if by := row.Cells[field].By; by != "решение" {
+				t.Errorf("%s/%s: by %q, ожидалось «решение»", article, field, by)
+			}
+		}
+	}
+}
+
+// Значения Cell.By — часть контракта с frontend и сохранённых таблиц: менять нельзя.
+func TestByValues(t *testing.T) {
+	if ByHuman != "человек" || ByLearned != "решение" || ByCalc != "расчёт" {
+		t.Errorf("ByHuman %q, ByLearned %q, ByCalc %q", ByHuman, ByLearned, ByCalc)
 	}
 }
 
