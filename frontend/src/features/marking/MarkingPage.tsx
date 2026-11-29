@@ -13,7 +13,7 @@ import { plural } from '@/shared/lib/plural'
 import { paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
-import { BY_HUMAN, MarkingScope, RowFilter, applyDecision, applyEdit, applyToRows, askByField, countStatuses, nextAsk, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, toClipboardText } from './markingGroups'
+import { MarkingScope, RowFilter, applyDecision, applyEdit, applyToRows, askByField, countStatuses, nextAsk, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, sourceKey, toClipboardText } from './markingGroups'
 import '@/shared/components/SearchField/SearchField.css'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
@@ -29,9 +29,13 @@ type Pending = { sheet: string; rows: MarkingRow[]; remarks?: MarkingRemark[] }
 type SaveState = { state: 'idle' | 'saving' | 'saved' } | { state: 'error'; message: string }
 // Ячейка таблицы (индекс строки в result.rows) и область ответа, с которой открыть окошко.
 type CellRef = { index: number; key: string; scope?: MarkingScope }
-// Запомненное этой правкой решение («С таким же текстом»); previous — что было запомнено для пары до неё (нет — ничего).
-type Decision = { field: string; source: string; value: string; previous?: string }
+// Запомненное этой правкой решение («С таким же текстом»); prevRemembered — что запомнили для пары раньше на этой
+// странице (null — ничего). При сомнении отзываем, а не записываем: решение, запомненное до открытия страницы,
+// отмена удаляет, а не восстанавливает.
+type Decision = { field: string; source: string; value: string; prevRemembered: string | null }
 type HistoryEntry = { file: MarkingFile; remarks?: MarkingRemark[]; decision?: Decision }
+// Ключ запомненного решения — как на сервере: поле + нормализованный текст.
+const rememberKey = (field: string, source: string) => `${field}\u0000${sourceKey(source)}`
 
 // Файл маркировок: таблица в порядке столбцов m-ark.asia со значениями из списков сайта, хранится на сервере.
 // Очевидное решили словарь и ИИ; остальное — щелчком по ячейке (окошко с выбором и областью ответа: ячейка, тот же
@@ -70,6 +74,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const [save, setSave] = useState<SaveState>({ state: 'idle' })
   // Запросы к запомненным решениям — тоже по очереди: «отменить → вернуть» не придут на сервер в обратном порядке.
   const decisions = useRef<Promise<void>>(Promise.resolve())
+  // Запомненное на этой странице: rememberKey → значение. Смена листа не сбрасывает, другой файл — новая страница.
+  const remembered = useRef(new Map<string, string>())
 
   // Отмена и возврат правок: снимки таблицы до правки; remarks — список замечаний до правки, только если правка его меняла.
   // ponytail: 100 снимков таблицы в past — строки делят неизменённые объекты, память умеренная; больше — хранить разницу.
@@ -153,8 +159,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   }
 
   // Отмена (undo) и возврат (redo): запись из одного стека, текущее состояние — в другой; сохраняется как обычная правка.
-  // Запомненное правкой решение («С таким же текстом») едет вместе с записью: отмена возвращает прежнее запомненное
-  // (не было — забывает), возврат запоминает снова. Таблица меняется сразу, от ответа сервера не зависит.
+  // Запомненное правкой решение («С таким же текстом») едет вместе с записью: отмена возвращает запомненное раньше на
+  // этой странице (не было — забывает), возврат запоминает снова. Таблица и remembered меняются сразу, от ответа сервера не зависят.
   function travel(from: HistoryEntry[], to: HistoryEntry[], back: boolean) {
     if (!latest.current) return
     const entry = from.pop()
@@ -163,10 +169,18 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     if (entry.remarks !== undefined && check) setCheck({ ...check, remarks: entry.remarks })
     change(entry.file, entry.remarks, false)
     if (!entry.decision) return
-    const { field, source, value, previous } = entry.decision
-    if (!back) sendDecision(() => markingApi.saveDecision(field, source, value), 'Ответ не запомнен на будущее')
-    else if (previous !== undefined) sendDecision(() => markingApi.saveDecision(field, source, previous), 'Не удалось отозвать запомненный ответ')
-    else sendDecision(() => markingApi.deleteDecision(field, source), 'Не удалось отозвать запомненный ответ')
+    const { field, source, value, prevRemembered } = entry.decision
+    const key = rememberKey(field, source)
+    if (!back) {
+      remembered.current.set(key, value)
+      sendDecision(() => markingApi.saveDecision(field, source, value), 'Ответ не запомнен на будущее')
+    } else if (prevRemembered !== null) {
+      remembered.current.set(key, prevRemembered)
+      sendDecision(() => markingApi.saveDecision(field, source, prevRemembered), 'Не удалось отозвать запомненный ответ')
+    } else {
+      remembered.current.delete(key)
+      sendDecision(() => markingApi.deleteDecision(field, source), 'Не удалось отозвать запомненный ответ')
+    }
   }
   const undo = () => travel(history.current.past, history.current.future, true)
   const redo = () => travel(history.current.future, history.current.past, false)
@@ -202,15 +216,14 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // ячеек с этим текстом: такая же ошибка не одна или ячейка с таким текстом одна. Пустой текст не запоминается.
   function decide(field: string, cell: MarkingCell, value: string, remember: boolean) {
     if (!latest.current) return
-    const options = latest.current.fields.find((item) => item.key === field)?.options
     change(applyDecision(latest.current, field, cell.source, cell.value, value))
     if (!remember || !cell.source.trim()) return
-    // Было ли для пары запомнено другое значение (его вернёт отмена): by «человек» сервер ставит и ответам, запомненным
-    // из прошлых файлов, и ответам «С таким же текстом» — это и есть признак «было запомнено»; значение — из списка поля.
-    const remembered = cell.status === 'fixed' && cell.by === BY_HUMAN && cell.value !== '' && cell.value !== value && options?.includes(cell.value)
+    const key = rememberKey(field, cell.source)
+    const prevRemembered = remembered.current.get(key) ?? null
+    remembered.current.set(key, value)
     const { past } = history.current
     const last = past[past.length - 1]
-    if (last) last.decision = { field, source: cell.source, value, ...(remembered ? { previous: cell.value } : {}) }
+    if (last) last.decision = { field, source: cell.source, value, prevRemembered }
     sendDecision(() => markingApi.saveDecision(field, cell.source, value), 'Ответ не запомнен на будущее')
   }
 

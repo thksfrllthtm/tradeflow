@@ -1527,7 +1527,7 @@ describe('MarkingPage', () => {
       return data
     }
 
-    it('отмена ответа поверх ответа человека возвращает запомненным прежний ответ; повтор — новый', async () => {
+    it('ответ поверх ответа человека, запомненного до открытия страницы: отмена отзывает решение (прежнее не возвращает), повтор запоминает новый', async () => {
       const { user } = await openFile(answeredByHuman())
       await choose(user, 'Материал верха', 2, 'Натуральная кожа')
       // Ячейка не была вопросом — окошко закрылось само.
@@ -1538,23 +1538,25 @@ describe('MarkingPage', () => {
 
       await user.click(undoButton())
 
+      // Таблица вернулась к прежнему ответу, а решение на сервере отозвано: эта сессия его не запоминала.
       expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
-      await waitFor(() => expect(saveDecision).toHaveBeenCalledTimes(2))
-      expect(saveDecision).toHaveBeenLastCalledWith('upper', 'кожзам', 'Текстиль')
+      await waitFor(() => expect(deleteDecision).toHaveBeenCalledTimes(1))
+      expect(deleteDecision).toHaveBeenCalledWith('upper', 'кожзам')
+      expect(saveDecision).toHaveBeenCalledTimes(1)
 
       await user.click(redoButton())
 
       expect(uppers()).toEqual(['Натуральная кожа', 'Натуральная кожа', 'Искусственная кожа', 'иск. кожа'])
-      await waitFor(() => expect(saveDecision).toHaveBeenCalledTimes(3))
+      await waitFor(() => expect(saveDecision).toHaveBeenCalledTimes(2))
       expect(saveDecision).toHaveBeenLastCalledWith('upper', 'кожзам', 'Натуральная кожа')
-      expect(deleteDecision).not.toHaveBeenCalled()
+      expect(deleteDecision).toHaveBeenCalledTimes(1)
     })
 
     it.each([
       ['решил ИИ', { status: 'ai', by: 'DeepSeek' }],
       ['исправил словарь', { by: 'словарь' }],
       ['значение не из списка', { value: 'Кожзаменитель' }],
-    ] as [string, Partial<MarkingCell>][])('прежнее значение не ответ человека из списка (%s) — отмена отзывает решение, а не возвращает его', async (_, prev) => {
+    ] as [string, Partial<MarkingCell>][])('прежнее значение — не ответ человека (%s): отмена тоже отзывает решение', async (_, prev) => {
       const { user } = await openFile(answeredByHuman(prev))
       await choose(user, 'Материал верха', 2, 'Натуральная кожа')
       expect(saveDecision).toHaveBeenCalledWith('upper', 'кожзам', 'Натуральная кожа')
@@ -1564,6 +1566,92 @@ describe('MarkingPage', () => {
       await waitFor(() => expect(deleteDecision).toHaveBeenCalledTimes(1))
       expect(deleteDecision).toHaveBeenCalledWith('upper', 'кожзам')
       expect(saveDecision).toHaveBeenCalledTimes(1)
+    })
+
+    it('«Эта ячейка», затем «С таким же текстом» на той же паре: отмена отзывает решение, а не запоминает ответ «Эта ячейка»', async () => {
+      // «кожзам» — единственная ячейка с таким текстом: ответ «С таким же текстом» на неё запоминается.
+      const data = sample()
+      data.rows[0].cells.upper = cell('кожзам', '', 'ask', { options: ['Текстиль'] })
+      const { user } = await openFile(data)
+      let popup = await openCell(user, 'Материал верха', 2)
+      await user.click(scopeRadio(popup, 'Эта ячейка'))
+      await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
+      await user.keyboard('{Escape}')
+      // Ячейка стала ответом человека из списка, но в решения не ушла.
+      expect(tableCell(2, 'Материал верха')).toBe('Текстиль')
+      expect(tableTd(2, 'Материал верха').className).toBe('mk-fixed')
+      expect(saveDecision).not.toHaveBeenCalled()
+
+      popup = await openCell(user, 'Материал верха', 2)
+      await user.click(scopeRadio(popup, /^С таким же текстом/))
+      await user.click(within(popup).getByRole('option', { name: 'Натуральная кожа' }))
+      expect(saveDecision).toHaveBeenCalledTimes(1)
+      expect(saveDecision).toHaveBeenCalledWith('upper', 'кожзам', 'Натуральная кожа')
+
+      await user.click(undoButton())
+
+      expect(tableCell(2, 'Материал верха')).toBe('Текстиль')
+      await waitFor(() => expect(deleteDecision).toHaveBeenCalledTimes(1))
+      expect(deleteDecision).toHaveBeenCalledWith('upper', 'кожзам')
+      await act(async () => undefined)
+      expect(saveDecision).toHaveBeenCalledTimes(1)
+    })
+
+    it('два запоминания одной пары за сессию (текст отличается регистром): отмена второго запоминает первый ответ, отмена первого отзывает; повтор — по порядку', async () => {
+      const log: string[] = []
+      saveDecision.mockImplementation(async (field, source, value) => { log.push(`save ${field} ${source} ${value}`) })
+      deleteDecision.mockImplementation(async (field, source) => { log.push(`delete ${field} ${source}`) })
+      const { user } = await openFile()
+      // Строки 2 и 3: «иск. кожа» и «Иск. Кожа» — одна пара для запоминания.
+      await choose(user, 'Материал верха', 2, 'Текстиль')
+      await user.keyboard('{Escape}')
+      const popup = await openCell(user, 'Материал верха', 3)
+      await user.click(scopeRadio(popup, /^С таким же текстом/))
+      await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
+      expect(uppers()).toEqual(['Шёлк', 'Шёлк', 'Искусственная кожа', 'иск. кожа'])
+      await waitFor(() => expect(log).toEqual(['save upper иск. кожа Текстиль', 'save upper Иск. Кожа Шёлк']))
+
+      await user.click(undoButton())
+      expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
+      await waitFor(() => expect(log).toHaveLength(3))
+      expect(log[2]).toBe('save upper Иск. Кожа Текстиль')
+
+      await user.click(undoButton())
+      expect(uppers()).toEqual(['выберите', 'выберите', 'Искусственная кожа', 'иск. кожа'])
+      await waitFor(() => expect(log).toHaveLength(4))
+      expect(log[3]).toBe('delete upper иск. кожа')
+
+      await user.click(redoButton())
+      expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
+      await waitFor(() => expect(log).toHaveLength(5))
+      expect(log[4]).toBe('save upper иск. кожа Текстиль')
+
+      await user.click(redoButton())
+      expect(uppers()).toEqual(['Шёлк', 'Шёлк', 'Искусственная кожа', 'иск. кожа'])
+      await waitFor(() => expect(log).toHaveLength(6))
+      expect(log[5]).toBe('save upper Иск. Кожа Шёлк')
+    })
+
+    it('после отмены с отзывом новое запоминание той же пары при отмене снова отзывается', async () => {
+      const { user } = await openFile()
+      await choose(user, 'Материал верха', 2, 'Текстиль')
+      await user.keyboard('{Escape}')
+      await user.click(undoButton())
+      await waitFor(() => expect(deleteDecision).toHaveBeenCalledTimes(1))
+
+      await choose(user, 'Материал верха', 2, 'Шёлк')
+      await user.keyboard('{Escape}')
+      expect(uppers()).toEqual(['Шёлк', 'Шёлк', 'Искусственная кожа', 'иск. кожа'])
+      expect(saveDecision).toHaveBeenCalledTimes(2)
+      expect(saveDecision).toHaveBeenLastCalledWith('upper', 'иск. кожа', 'Шёлк')
+
+      await user.click(undoButton())
+
+      expect(uppers()).toEqual(['выберите', 'выберите', 'Искусственная кожа', 'иск. кожа'])
+      await waitFor(() => expect(deleteDecision).toHaveBeenCalledTimes(2))
+      expect(deleteDecision).toHaveBeenLastCalledWith('upper', 'иск. кожа')
+      await act(async () => undefined)
+      expect(saveDecision).toHaveBeenCalledTimes(2)
     })
 
     it('Ctrl+Z отзывает запомненное, Ctrl+Shift+Z запоминает снова', async () => {

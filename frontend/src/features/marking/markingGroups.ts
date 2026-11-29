@@ -2,7 +2,7 @@ import { plural } from '@/shared/lib/plural'
 import { MarkingCell, MarkingResult, MarkingRow } from './markingApi'
 
 // Текст из файла без учёта регистра, ё и лишних пробелов — так же, как сервер сравнивает запомненные решения (marking.NormKey).
-const sourceKey = (source: string) => source.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim()
+export const sourceKey = (source: string) => source.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim()
 
 // Кто решил ячейку: сервер так помечает ответы человека (в этом файле и запомненные из прошлых).
 export const BY_HUMAN = 'человек'
