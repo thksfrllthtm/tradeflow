@@ -59,6 +59,7 @@ const row = (name: string) => screen.getByRole('link', { name }).closest('tr') a
 const bodyRows = () => [...document.querySelectorAll('tbody tr')].map((tr) =>
   tr.classList.contains('nct-group') ? `[${tr.textContent}]` : tr.querySelector('a')?.textContent ?? tr.textContent)
 const tabs = () => screen.getAllByRole('radio').map((radio) => radio.textContent)
+const fileInput = () => document.querySelector('input[type=file]') as HTMLInputElement
 
 describe('MarkingListPage', () => {
   describe('загрузка списка', () => {
@@ -79,8 +80,9 @@ describe('MarkingListPage', () => {
       expect(screen.queryByText('Файлов пока нет')).toBeNull()
     })
 
-    it('пусто — «Файлов пока нет» с кнопкой загрузки, кнопки в шапке нет', async () => {
+    it('пусто — «Файлов пока нет» с кнопкой загрузки, кнопки в шапке нет; кнопка открывает выбор файла', async () => {
       files.mockResolvedValue([])
+      const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined)
       const user = userEvent.setup()
 
       render(<MarkingListPage user={admin} onLogout={() => undefined} />)
@@ -90,7 +92,9 @@ describe('MarkingListPage', () => {
       const buttons = screen.getAllByRole('button', { name: 'Загрузить файл' })
       expect(buttons).toHaveLength(1)
       await user.click(buttons[0])
-      expect(screen.getByLabelText('Excel поставщика')).toBeTruthy()
+      expect(click).toHaveBeenCalledTimes(1)
+      expect(click.mock.contexts[0]).toBe(fileInput())
+      expect(screen.getByText('Файлов пока нет')).toBeTruthy()
     })
   })
 
@@ -188,21 +192,37 @@ describe('MarkingListPage', () => {
   describe('загрузка файла', () => {
     const excel = () => new File(['x'], 'новый.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
 
-    it('«Загрузить файл» открывает зону; во время разбора — «Разбираем файл…», после — страница файла', async () => {
+    it('«Загрузить файл» сразу открывает окно выбора файла — без отдельного экрана', async () => {
+      const { user } = await openList()
+      const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined)
+
+      await user.click(screen.getByRole('button', { name: 'Загрузить файл' }))
+
+      expect(click).toHaveBeenCalledTimes(1)
+      expect(click.mock.contexts[0]).toBe(fileInput())
+      expect(fileInput().accept).toBe('.xlsx,.xls')
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Маркировки')
+      expect(screen.getByRole('link', { name: 'заказ.xlsx' })).toBeTruthy()
+    })
+
+    it('выбран файл — во время разбора кнопка недоступна и строка статуса, список виден; после — страница файла', async () => {
       const { user } = await openList()
       let finish: (value: MarkingFile) => void = () => undefined
       createFile.mockReturnValue(new Promise((resolve) => { finish = resolve }))
 
-      await user.click(screen.getByRole('button', { name: 'Загрузить файл' }))
-      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Новый файл')
-      const input = screen.getByLabelText('Excel поставщика') as HTMLInputElement
       const upload = excel()
-      await user.upload(input, upload)
+      await user.upload(fileInput(), upload)
 
       expect(createFile).toHaveBeenCalledTimes(1)
       expect(createFile.mock.calls[0][0]).toBe(upload)
-      expect(screen.getByText('Разбираем файл…')).toBeTruthy()
-      expect(input.disabled).toBe(true)
+      // Значение поля сброшено — тот же файл можно выбрать снова.
+      expect(fileInput().value).toBe('')
+      const button = screen.getByRole('button', { name: 'Разбираем файл…' }) as HTMLButtonElement
+      expect(button.disabled).toBe(true)
+      expect(screen.queryByRole('button', { name: 'Загрузить файл' })).toBeNull()
+      expect(screen.getByRole('status').textContent)
+        .toBe('Разбираем файл «новый.xlsx»: словарь и ИИ подбирают значения — это может занять до двух минут')
+      expect(screen.getByRole('link', { name: 'заказ.xlsx' })).toBeTruthy()
       expect(window.location.pathname).toBe('/marking')
 
       await act(async () => finish({ id: 15 } as MarkingFile))
@@ -210,28 +230,43 @@ describe('MarkingListPage', () => {
       expect(window.location.pathname).toBe('/marking/15')
     })
 
-    it('ошибка разбора — текст ошибки, зона загрузки остаётся', async () => {
+    it('пустой список: во время разбора кнопка на экране «Файлов пока нет» недоступна', async () => {
+      files.mockResolvedValue([])
+      createFile.mockReturnValue(new Promise(() => undefined))
+      const user = userEvent.setup()
+      render(<MarkingListPage user={admin} onLogout={() => undefined} />)
+      await screen.findByText('Файлов пока нет')
+
+      await user.upload(fileInput(), excel())
+
+      expect((screen.getByRole('button', { name: 'Разбираем файл…' }) as HTMLButtonElement).disabled).toBe(true)
+      expect(screen.getByRole('status').textContent).toContain('«новый.xlsx»')
+    })
+
+    it('ошибка разбора — Alert под шапкой с крестиком, список виден, кнопка снова доступна', async () => {
       const { user } = await openList()
       createFile.mockRejectedValue(new Error('В файле нет строк с товарами'))
 
-      await user.click(screen.getByRole('button', { name: 'Загрузить файл' }))
-      await user.upload(screen.getByLabelText('Excel поставщика'), excel())
+      await user.upload(fileInput(), excel())
 
-      expect((await screen.findByRole('alert')).textContent).toBe('В файле нет строк с товарами')
-      const input = screen.getByLabelText('Excel поставщика') as HTMLInputElement
-      expect(input.disabled).toBe(false)
-      expect(screen.queryByText('Разбираем файл…')).toBeNull()
+      expect((await screen.findByRole('alert')).textContent).toContain('В файле нет строк с товарами')
+      expect((screen.getByRole('button', { name: 'Загрузить файл' }) as HTMLButtonElement).disabled).toBe(false)
+      expect(screen.queryByRole('status')).toBeNull()
+      expect(screen.getByRole('link', { name: 'заказ.xlsx' })).toBeTruthy()
       expect(window.location.pathname).toBe('/marking')
+
+      await user.click(within(screen.getByRole('alert')).getByRole('button'))
+      expect(screen.queryByRole('alert')).toBeNull()
     })
 
-    it('не Excel — сообщение, на сервер не уходит', async () => {
-      const { user } = await openList()
+    it('не Excel — Alert, на сервер не уходит, список виден', async () => {
+      await openList()
 
-      await user.click(screen.getByRole('button', { name: 'Загрузить файл' }))
-      fireEvent.change(screen.getByLabelText('Excel поставщика'), { target: { files: [new File(['x'], 'фото.png')] } })
+      fireEvent.change(fileInput(), { target: { files: [new File(['x'], 'фото.png')] } })
 
-      expect((await screen.findByRole('alert')).textContent).toBe('Нужен файл Excel .xlsx или .xls')
+      expect((await screen.findByRole('alert')).textContent).toContain('Нужен файл Excel .xlsx или .xls')
       expect(createFile).not.toHaveBeenCalled()
+      expect(screen.getByRole('link', { name: 'заказ.xlsx' })).toBeTruthy()
     })
   })
 

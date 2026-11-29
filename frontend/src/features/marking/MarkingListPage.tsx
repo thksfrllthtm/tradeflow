@@ -1,9 +1,8 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
-import { BackLink } from '@/shared/components/BackLink/BackLink'
+import { Button } from '@/shared/components/Button/Button'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { DropZone } from '@/shared/components/DropZone/DropZone'
 import { EmptyRow, EmptyState } from '@/shared/components/EmptyState/EmptyState'
 import { MoreIcon, TrashIcon, UploadIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
@@ -34,16 +33,17 @@ const subtitle = 'Excel поставщика → таблица для загр�
 export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [items, setItems] = useState<MarkingFileSummary[]>([])
   const [loading, setLoading] = useState(true)
-  // Не пришёл список — сообщение над таблицей; ошибка удаления — тостом; ошибка разбора — над зоной загрузки.
+  // Не пришёл список и ошибка разбора — сообщения под шапкой; ошибка удаления — тостом.
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const [tab, setTab] = useState<Tab>('all')
-  const [importing, setImporting] = useState(false)
-  const [parsing, setParsing] = useState(false)
+  // Имя файла, который сейчас разбирается; пусто — разбора нет.
+  const [parsing, setParsing] = useState('')
   const [parseError, setParseError] = useState('')
   const ask = useConfirm()
   const [removing, setRemoving] = useState(0)
+  const fileInput = useRef<HTMLInputElement>(null)
 
   const load = () => markingApi.files()
     .then((list) => { setItems(list); setLoadError('') })
@@ -53,13 +53,13 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
 
   async function create(upload: File) {
     if (!/\.xlsx?$/i.test(upload.name)) { setParseError('Нужен файл Excel .xlsx или .xls'); return }
-    setParsing(true); setParseError('')
+    setParsing(upload.name); setParseError('')
     try {
       const created = await markingApi.createFile(upload)
       navigate(paths.marking(created.id))
     } catch (reason) {
       setParseError(errorMessage(reason))
-      setParsing(false)
+      setParsing('')
     }
   }
 
@@ -82,24 +82,26 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
   // Пустой список — экран «Файлов пока нет» с главной кнопкой вместо таблицы (кнопка в шапке не дублируется).
   const empty = !loading && !loadError && items.length === 0
   const now = new Date()
+  // Кнопки «Загрузить файл» сразу открывают окно выбора файла.
+  const pick = () => fileInput.current?.click()
 
   return <main className="app-shell directory-shell">
     <AppHeader user={user} section="marking" onLogout={onLogout} />
     <section className="directory-page nct-page mk-page">
-      <PageHead title={importing ? 'Новый файл' : 'Маркировки'} subtitle={subtitle}
-        back={importing ? <BackLink onClick={() => { if (!parsing) { setImporting(false); setParseError('') } }}>Назад к файлам</BackLink> : undefined}
-        actions={!importing && !empty ? <button type="button" className="with-icon" onClick={() => setImporting(true)}><UploadIcon />Загрузить файл</button> : undefined} />
-      {loadError && !importing && <Alert>{loadError}</Alert>}
-      {importing ? <>
-        {parseError && <Alert onClose={() => setParseError('')}>{parseError}</Alert>}
-        <DropZone accept=".xlsx,.xls" label="Excel поставщика" onFile={(upload) => void create(upload)} disabled={parsing}
-          title={parsing ? 'Разбираем файл…' : 'Excel поставщика'}
-          hint={parsing ? 'Словарь и ИИ подбирают значения — это может занять до двух минут' : 'Перетащите файл .xlsx / .xls или нажмите'}
-          steps={parsing ? undefined : ['Словарь и ИИ подставят значения из списков m-ark.asia', 'Вы заполните в таблице ячейки, где программа не уверена', 'Скачаете готовую таблицу Excel']} />
-      </>
-        : empty ? <EmptyState icon={<UploadIcon size={20} />} title="Файлов пока нет"
+      <PageHead title="Маркировки" subtitle={subtitle}
+        actions={empty ? undefined : <Button className="with-icon" icon={<UploadIcon />} onClick={pick} loading={parsing !== ''} loadingText="Разбираем файл…">Загрузить файл</Button>} />
+      {/* Значение сбрасывается — тот же файл можно выбрать снова. */}
+      <input ref={fileInput} type="file" accept=".xlsx,.xls" hidden onChange={(event) => {
+        const upload = event.target.files?.[0]
+        event.target.value = ''
+        if (upload) void create(upload)
+      }} />
+      {loadError && <Alert>{loadError}</Alert>}
+      {parseError && <Alert onClose={() => setParseError('')}>{parseError}</Alert>}
+      {parsing && <p className="mk-status-line" role="status">Разбираем файл «{parsing}»: словарь и ИИ подбирают значения — это может занять до двух минут</p>}
+      {empty ? <EmptyState icon={<UploadIcon size={20} />} title="Файлов пока нет"
           text="Загрузите Excel поставщика: словарь и ИИ подставят значения из списков m-ark.asia."
-          action={<button type="button" onClick={() => setImporting(true)}>Загрузить файл</button>} />
+          action={<Button onClick={pick} loading={parsing !== ''} loadingText="Разбираем файл…">Загрузить файл</Button>} />
         // Первая загрузка — только строка статуса: таблица с поиском не мелькает перед «Файлов пока нет».
         : loading && items.length === 0 ? <p className="mk-status-line" role="status">Загружаем…</p>
         : <>
