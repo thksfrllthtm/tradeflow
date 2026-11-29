@@ -146,16 +146,25 @@ describe('sourceCells', () => {
 })
 
 describe('countStatuses', () => {
-  it('считает fixed, ai и ask по всем ячейкам, ok не считает', () => {
+  it('считает исправления (без автора — auto), ai и ask по всем ячейкам, ok не считает', () => {
     const counts = result([
       { brand: cell('a', 'a', 'ok'), upper: cell('b', 'b', 'fixed'), lining: cell('c', '', 'ask'), article: cell('d', 'd', 'ask') },
       { brand: cell('a', 'a', 'ai'), upper: cell('b', 'b', 'fixed'), lining: cell('c', 'c', 'ok') },
     ])
-    expect(countStatuses(counts)).toEqual({ fixed: 2, ai: 1, ask: 2 })
+    expect(countStatuses(counts)).toEqual({ human: 0, auto: 2, ai: 1, ask: 2 })
+  })
+
+  it('human — человек и расчёт; auto — решение, пустой by, без by и прочие авторы', () => {
+    const counts = result([
+      { brand: cell('a', 'b', 'fixed', { by: 'человек' }), upper: cell('b', 'c', 'fixed', { by: 'решение', note: 'по прошлому решению' }), lining: cell('c', 'd', 'fixed', { by: '' }), article: cell('d', '5', 'fixed', { by: 'расчёт' }) },
+      { brand: cell('a', 'b', 'fixed'), upper: cell('b', 'c', 'ai', { by: 'DeepSeek' }), lining: cell('c', '', 'ask'), article: cell('d', 'e', 'fixed', { by: 'DeepSeek' }) },
+      { brand: cell('a', 'a', 'ok', { by: 'человек' }), upper: cell('b', '', 'ask', { by: 'человек' }), lining: cell('c', 'c', 'ai') },
+    ])
+    expect(countStatuses(counts)).toEqual({ human: 2, auto: 4, ai: 2, ask: 2 })
   })
 
   it('пустой результат — нули', () => {
-    expect(countStatuses(result([]))).toEqual({ fixed: 0, ai: 0, ask: 0 })
+    expect(countStatuses(result([]))).toEqual({ human: 0, auto: 0, ai: 0, ask: 0 })
   })
 })
 
@@ -319,11 +328,22 @@ describe('nextAsk', () => {
 describe('rowMatches', () => {
   const row = (cells: Record<string, MarkingCell>): MarkingRow => ({ sourceRow: 2, cells })
 
-  it('all — любая строка; иначе есть ячейка с таким статусом', () => {
+  it('all — любая строка; ask, ai — есть ячейка с таким статусом; fixed — есть правка человека', () => {
     const aiRow = row({ brand: cell('a', 'a', 'ok'), upper: cell('b', 'Текстиль', 'ai', { by: 'claude' }) })
     expect(['all', 'ask', 'fixed', 'ai'].map((filter) => rowMatches(aiRow, filter as RowFilter))).toEqual([true, false, false, true])
-    const mixed = row({ brand: cell('a', '', 'ask'), upper: cell('b', 'Текстиль', 'fixed') })
+    const mixed = row({ brand: cell('a', '', 'ask'), upper: cell('b', 'Текстиль', 'fixed', { by: BY_HUMAN }) })
     expect(['all', 'ask', 'fixed', 'ai'].map((filter) => rowMatches(mixed, filter as RowFilter))).toEqual([true, true, true, false])
+  })
+
+  it('fixed: только словарь (без by), пустой by или «решение» — нет; человек или расчёт — да', () => {
+    expect(rowMatches(row({ upper: cell('b', 'Текстиль', 'fixed') }), 'fixed')).toBe(false)
+    expect(rowMatches(row({ upper: cell('b', 'Текстиль', 'fixed', { by: '' }) }), 'fixed')).toBe(false)
+    expect(rowMatches(row({ upper: cell('b', 'Текстиль', 'fixed', { by: 'решение', note: 'по прошлому решению' }) }), 'fixed')).toBe(false)
+    expect(rowMatches(row({ upper: cell('b', 'Текстиль', 'fixed'), lining: cell('c', 'Текстиль', 'fixed', { by: 'решение' }) }), 'fixed')).toBe(false)
+    expect(rowMatches(row({ upper: cell('b', 'Текстиль', 'fixed'), lining: cell('c', 'Текстиль', 'fixed', { by: 'человек' }) }), 'fixed')).toBe(true)
+    expect(rowMatches(row({ upper: cell('b', 'Текстиль', 'fixed', { by: 'решение' }), article: cell('', '120', 'fixed', { by: 'расчёт' }) }), 'fixed')).toBe(true)
+    // «человек» у не исправленной ячейки — не правка.
+    expect(rowMatches(row({ upper: cell('b', '', 'ask', { by: 'человек' }) }), 'fixed')).toBe(false)
   })
 
   it('строка только с ok или без ячеек подходит лишь под all', () => {

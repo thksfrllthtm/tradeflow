@@ -26,6 +26,8 @@
 .mk-summary > .mk-key-fixed { background: var(--tf-ok-bg); }
 .mk-summary > .mk-key-ai { background: var(--tf-info-bg); }
 .mk-summary > .mk-key-ask { background: var(--tf-warn-bg); }
+/* Исправлено словарём — без плашки, как и сами ячейки; прижато к строке итога (gap страницы 12px). */
+.mk-summary-auto { margin: -8px 0 0; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 /* Тулбар над таблицей: фильтр строк, «Следующий вопрос», чипы вопросов по столбцам (chip-button из base.css);
    не помещается — переносится. */
 .mk-toolbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; }

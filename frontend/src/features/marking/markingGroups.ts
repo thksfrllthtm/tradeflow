@@ -114,11 +114,15 @@ export function applyDecision<T extends MarkingResult>(result: T, field: string,
   }
 }
 
-// Сколько ячеек исправлено, решено ИИ и ждёт ответа.
+// Сколько ячеек: human — зелёные правки (человек или расчёт, isGreenFix), auto — прочие исправления (словарь),
+// ai — решено ИИ, ask — ждёт ответа.
 export function countStatuses(result: MarkingResult) {
-  const counts = { fixed: 0, ai: 0, ask: 0 }
+  const counts = { human: 0, auto: 0, ai: 0, ask: 0 }
   for (const row of result.rows) {
-    for (const cell of Object.values(row.cells)) if (cell.status !== 'ok') counts[cell.status]++
+    for (const cell of Object.values(row.cells)) {
+      if (cell.status === 'fixed') counts[isGreenFix(cell) ? 'human' : 'auto']++
+      else if (cell.status !== 'ok') counts[cell.status]++
+    }
   }
   return counts
 }
@@ -223,9 +227,11 @@ export function nextAsk(result: MarkingResult, from: { index: number; key: strin
 
 export type RowFilter = 'all' | 'ask' | 'fixed' | 'ai' | 'remark'
 // Строка подходит под фильтр: all — любая; remark — по строке есть замечание проверки (remarkRows);
+// fixed — есть правка человека (зелёная ячейка, isGreenFix), исправления словарём не в счёт;
 // иначе есть хотя бы одна ячейка с таким статусом.
 export function rowMatches(row: MarkingRow, filter: RowFilter, remarkRows?: ReadonlySet<number>): boolean {
   if (filter === 'remark') return remarkRows?.has(row.sourceRow) ?? false
+  if (filter === 'fixed') return Object.values(row.cells).some(isGreenFix)
   return filter === 'all' || Object.values(row.cells).some((cell) => cell.status === filter)
 }
 

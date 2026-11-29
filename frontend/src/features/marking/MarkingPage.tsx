@@ -486,7 +486,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       {/* Пока идёт разбор другого листа — таблицы нет: ответы в прежнюю пропали бы. */}
       {result && counts && !parsing && <>
         <div className="mk-summary-line">
-          <p className="mk-summary">Строк: {result.rows.length} · <span className="mk-key-fixed">исправлено: {counts.fixed}</span> · <span className="mk-key-ai">решил ИИ: {counts.ai}</span> · <span className="mk-key-ask">ждёт ответа: {counts.ask}</span></p>
+          <p className="mk-summary">Строк: {result.rows.length} · <span className="mk-key-fixed">правки человека: {counts.human}</span> · <span className="mk-key-ai">ИИ: {counts.ai}</span> · <span className="mk-key-ask">ждёт ответа: {counts.ask}</span></p>
           {/* Стеки — в ref: каждая правка, отмена и возврат перерисовывают страницу (setResult), состояние кнопок свежее. */}
           <span className="mk-history">
             <IconButton size="sm" label="Отменить правку" tooltip="Отменить (Ctrl+Z)" aria-keyshortcuts="Control+Z"
@@ -496,12 +496,14 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           </span>
           {(save.state === 'saving' || save.state === 'saved') && <span className="mk-save" aria-live="polite">{save.state === 'saving' ? 'Сохраняем…' : 'Сохранено'}</span>}
         </div>
+        {/* Исправления словарём — без фона, как их ячейки; мелко отдельной строкой. */}
+        {counts.auto > 0 && <p className="mk-summary-auto">исправлено автоматически: {counts.auto}</p>}
         {/* Фильтр строк, переход по вопросам и вопросы по столбцам (щелчок — окошко первого вопроса столбца). */}
         <div className="mk-toolbar">
           <Segmented role="radiogroup" label="Строки" value={filter} onChange={setFilter} options={[
             { value: 'all', label: 'Все' },
             { value: 'ask', label: 'С вопросами' },
-            { value: 'fixed', label: 'Исправленные' },
+            { value: 'fixed', label: 'Правки человека' },
             { value: 'ai', label: 'ИИ' },
             { value: 'remark', label: 'С замечаниями' },
           ]} />
