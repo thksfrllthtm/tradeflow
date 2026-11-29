@@ -91,7 +91,7 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
       <PageHead title="Маркировки" subtitle={subtitle}
         actions={empty ? undefined : <Button className="with-icon" icon={<UploadIcon />} onClick={pick} loading={parsing !== ''} loadingText="Разбираем файл…">Загрузить файл</Button>} />
       {/* Значение сбрасывается — тот же файл можно выбрать снова. */}
-      <input ref={fileInput} type="file" accept=".xlsx,.xls" hidden onChange={(event) => {
+      <input ref={fileInput} type="file" accept=".xlsx,.xls" style={{ display: 'none' }} onChange={(event) => {
         const upload = event.target.files?.[0]
         event.target.value = ''
         if (upload) void create(upload)
