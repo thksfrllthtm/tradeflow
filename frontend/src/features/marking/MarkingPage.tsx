@@ -12,13 +12,16 @@ import { plural } from '@/shared/lib/plural'
 import { paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
-import { BY_HUMAN, applyDecision, applyToRows, countStatuses, sameCells, selectOptions, sourceCells, toClipboardText } from './markingGroups'
+import { applyDecision, applyEdit, applyToRows, countStatuses, sameCells, selectOptions, sourceCells, toClipboardText } from './markingGroups'
 import '@/shared/components/SearchField/SearchField.css'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
 
 // Пауза после последней правки до сохранения на сервер: несколько правок подряд — один запрос.
 const SAVE_DELAY = 800
+
+// Короткие заголовки таблицы — столбцы уже; полное название — в подсказке заголовка, окошке и подписях ячеек.
+const SHORT_TITLES: Record<string, string> = { child: 'Детская', gender: 'Пол', usage: 'Назначение', boxes: 'Коробок', pairsPerBox: 'Пар в коробке' }
 
 // sheet — лист таблицы в момент правки: опоздавшее сохранение прежнего листа сервер отклонит (409), а не затрёт новый разбор.
 type Pending = { sheet: string; rows: MarkingRow[]; remarks?: MarkingRemark[] }
@@ -144,11 +147,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   }
 
   // Правка одной ячейки человеком (текст или исключение по списку) — только в этой таблице, в решения не уходит.
+  // Правка коробок, пар в коробке или итого пересчитывает соседнее количество (applyEdit → recountRow).
   function editCell(index: number, key: string, value: string) {
     const current = latest.current
     if (!current) return
-    change({ ...current, rows: current.rows.map((row, rowIndex) => rowIndex !== index ? row
-      : { ...row, cells: { ...row.cells, [key]: { ...row.cells[key], value: value.trim(), status: 'fixed', by: BY_HUMAN } } }) })
+    change({ ...current, rows: current.rows.map((row, rowIndex) => rowIndex !== index ? row : applyEdit(row, key, value.trim())) })
   }
 
   // Окошко закрыто ответом — фокус обратно на ячейку.
@@ -249,7 +252,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             : <ul>{check.remarks.map((remark, index) => <RemarkItem key={index} result={result} remark={remark} onPick={(value) => fixRemark(index, remark, value)} />)}</ul>}
         </section>}
         <div className="dir-table-wrap mk-table-wrap" onScroll={(event) => {
-          // Ячейка окошка целиком ушла под закреплённые шапку или столбец «Строка» либо за край обёртки — закрываем,
+          // Ячейка окошка целиком ушла под закреплённые шапку или столбцы «Строка» и «Артикул» либо за край обёртки — закрываем,
           // иначе окошко поедет за невидимой ячейкой (под шапку сайта). Пока видна хоть частично — едет за ней.
           if (!editing || !anchor.current) return
           const wrap = event.currentTarget.getBoundingClientRect()
@@ -257,19 +260,29 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           // Закреплены ячейки шапки (th), а не thead — он уезжает со строками; угловая th стоит на месте.
           const corner = event.currentTarget.querySelector('th')?.getBoundingClientRect()
           const headBottom = corner?.bottom ?? wrap.top
-          const stickyRight = corner?.right ?? wrap.left
-          if (cell.bottom <= headBottom || cell.top >= wrap.bottom || cell.right <= stickyRight || cell.left >= wrap.right) setEditing(null)
+          const cornerRight = corner?.right ?? wrap.left
+          // Артикул уже прилип к «Строке» — закреплённая область до его правого края; до того он едет со всеми.
+          const article = event.currentTarget.querySelector('th.mk-article')?.getBoundingClientRect()
+          const stickyRight = article && article.left <= cornerRight + 1 ? article.right : cornerRight
+          // Ячейка самого артикула закреплена — по горизонтали не уезжает.
+          const pinned = anchor.current.closest('td.mk-article') !== null
+          if (cell.bottom <= headBottom || cell.top >= wrap.bottom || (!pinned && (cell.right <= stickyRight || cell.left >= wrap.right))) setEditing(null)
         }}>
-          <table className="dir-table mk-table">
-            <thead><tr><th>Строка</th>{result.fields.map((field) => <th key={field.key}>{field.title}</th>)}</tr></thead>
+          {/* mk-pin-article — столбец «Артикул» закреплён рядом со «Строкой» (разделитель — справа от него). */}
+          <table className={result.fields.some((field) => field.key === 'article') ? 'dir-table mk-table mk-pin-article' : 'dir-table mk-table'}>
+            <thead><tr><th>Строка</th>{result.fields.map((field) => {
+              const short = SHORT_TITLES[field.key]
+              return <th key={field.key} className={field.key === 'article' ? 'mk-article' : undefined} title={short ? field.title : undefined}><span className="mk-th">{short ?? field.title}</span></th>
+            })}</tr></thead>
             {/* ponytail: вся таблица перерисовывается на каждый щелчок и ответ — на сотнях строк незаметно; при тысячах — вынести строку в memo. */}
             <tbody>{result.rows.map((row, index) => <tr key={index}>
               <td className="mk-row-no" title={`Строка ${row.sourceRow} в файле`}>{index + 1}</td>
               {result.fields.map((field) => {
                 const cell = row.cells[field.key]
-                if (!cell) return <td key={field.key} />
+                const pin = field.key === 'article' ? 'mk-article' : ''
+                if (!cell) return <td key={field.key} className={pin || undefined} />
                 const open = editing?.index === index && editing.key === field.key
-                return <td key={field.key} className={cell.status !== 'ok' ? `mk-${cell.status}` : undefined}>
+                return <td key={field.key} className={[cell.status !== 'ok' ? `mk-${cell.status}` : '', pin].filter(Boolean).join(' ') || undefined}>
                   <button type="button" className="mk-cell" aria-haspopup="dialog" aria-expanded={open}
                     aria-label={`${field.title}, строка ${index + 1}: ${cell.value || 'не заполнено'}`}
                     onClick={(event) => {
@@ -277,7 +290,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                       anchor.current = event.currentTarget
                       setEditing({ index, key: field.key })
                     }}>
-                    {cell.value || <span className="dir-none">{field.options ? 'выберите' : 'укажите'}</span>}
+                    {/* Пустая: ждёт ответа — подсказка, что сделать; иначе просто прочерк. */}
+                    {cell.value || (cell.status === 'ask' ? <span className="dir-none">{field.options ? 'выберите' : 'укажите'}</span>
+                      : <span className="dir-none" aria-hidden="true">—</span>)}
                   </button>
                 </td>
               })}

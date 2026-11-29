@@ -77,24 +77,24 @@ describe('MarkingListPage', () => {
       render(<MarkingListPage user={admin} onLogout={() => undefined} />)
 
       expect((await screen.findByRole('alert')).textContent).toBe('сеть недоступна')
-      expect(screen.queryByText('Файлов пока нет')).toBeNull()
+      expect(screen.queryByText('Перетащите Excel поставщика сюда')).toBeNull()
     })
 
-    it('пусто — «Файлов пока нет» с кнопкой загрузки, кнопки в шапке нет; кнопка открывает выбор файла', async () => {
+    it('пусто — зона загрузки вместо таблицы, кнопки в шапке нет; файл из зоны уходит на разбор', async () => {
       files.mockResolvedValue([])
-      const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined)
+      createFile.mockReturnValue(new Promise(() => undefined))
       const user = userEvent.setup()
 
       render(<MarkingListPage user={admin} onLogout={() => undefined} />)
 
-      expect(await screen.findByText('Файлов пока нет')).toBeTruthy()
+      expect(await screen.findByText('Перетащите Excel поставщика сюда')).toBeTruthy()
       expect(screen.queryByRole('table')).toBeNull()
-      const buttons = screen.getAllByRole('button', { name: 'Загрузить файл' })
-      expect(buttons).toHaveLength(1)
-      await user.click(buttons[0])
-      expect(click).toHaveBeenCalledTimes(1)
-      expect(click.mock.contexts[0]).toBe(fileInput())
-      expect(screen.getByText('Файлов пока нет')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Загрузить файл' })).toBeNull()
+      expect(document.querySelectorAll('input[type=file]')).toHaveLength(1)
+      expect(fileInput().accept).toBe('.xlsx,.xls')
+      const upload = new File(['x'], 'новый.xlsx')
+      await user.upload(screen.getByLabelText('Excel поставщика'), upload)
+      expect(createFile.mock.calls[0][0]).toBe(upload)
     })
   })
 
@@ -230,16 +230,17 @@ describe('MarkingListPage', () => {
       expect(window.location.pathname).toBe('/marking/15')
     })
 
-    it('пустой список: во время разбора кнопка на экране «Файлов пока нет» недоступна', async () => {
+    it('пустой список: во время разбора зона загрузки недоступна', async () => {
       files.mockResolvedValue([])
       createFile.mockReturnValue(new Promise(() => undefined))
       const user = userEvent.setup()
       render(<MarkingListPage user={admin} onLogout={() => undefined} />)
-      await screen.findByText('Файлов пока нет')
+      await screen.findByText('Перетащите Excel поставщика сюда')
 
       await user.upload(fileInput(), excel())
 
-      expect((screen.getByRole('button', { name: 'Разбираем файл…' }) as HTMLButtonElement).disabled).toBe(true)
+      expect(screen.getByText('Разбираем файл…')).toBeTruthy()
+      expect(fileInput().disabled).toBe(true)
       expect(screen.getByRole('status').textContent).toContain('«новый.xlsx»')
     })
 

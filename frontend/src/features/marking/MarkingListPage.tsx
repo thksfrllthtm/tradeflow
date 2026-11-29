@@ -3,7 +3,8 @@ import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button } from '@/shared/components/Button/Button'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { EmptyRow, EmptyState } from '@/shared/components/EmptyState/EmptyState'
+import { DropZone } from '@/shared/components/DropZone/DropZone'
+import { EmptyRow } from '@/shared/components/EmptyState/EmptyState'
 import { MoreIcon, TrashIcon, UploadIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { Menu, MenuItem, usePopover } from '@/shared/components/Popover/Popover'
@@ -79,7 +80,7 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
   const counts: Record<Tab, number> = { all: items.length, action: 0, ready: 0, exported: 0 }
   for (const item of items) counts[fileTab(item)]++
   const visible = items.filter((item) => (tab === 'all' || fileTab(item) === tab) && fileMatches(item, query))
-  // Пустой список — экран «Файлов пока нет» с главной кнопкой вместо таблицы (кнопка в шапке не дублируется).
+  // Пустой список — зона загрузки вместо таблицы (кнопки в шапке нет).
   const empty = !loading && !loadError && items.length === 0
   const now = new Date()
   // Кнопки «Загрузить файл» сразу открывают окно выбора файла.
@@ -90,19 +91,21 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
     <section className="directory-page nct-page mk-page">
       <PageHead title="Маркировки" subtitle={subtitle}
         actions={empty ? undefined : <Button className="with-icon" icon={<UploadIcon />} onClick={pick} loading={parsing !== ''} loadingText="Разбираем файл…">Загрузить файл</Button>} />
-      {/* Значение сбрасывается — тот же файл можно выбрать снова. */}
-      <input ref={fileInput} type="file" accept=".xlsx,.xls" style={{ display: 'none' }} onChange={(event) => {
+      {/* Поле для кнопки в шапке; у пустого экрана своё — в зоне загрузки. Значение сбрасывается — тот же файл можно выбрать снова. */}
+      {!empty && <input ref={fileInput} type="file" accept=".xlsx,.xls" style={{ display: 'none' }} onChange={(event) => {
         const upload = event.target.files?.[0]
         event.target.value = ''
         if (upload) void create(upload)
-      }} />
+      }} />}
       {loadError && <Alert>{loadError}</Alert>}
       {parseError && <Alert onClose={() => setParseError('')}>{parseError}</Alert>}
       {parsing && <p className="mk-status-line" role="status">Разбираем файл «{parsing}»: словарь и ИИ подбирают значения — это может занять до двух минут</p>}
-      {empty ? <EmptyState icon={<UploadIcon size={20} />} title="Файлов пока нет"
-          text="Загрузите Excel поставщика: словарь и ИИ подставят значения из списков m-ark.asia."
-          action={<Button onClick={pick} loading={parsing !== ''} loadingText="Разбираем файл…">Загрузить файл</Button>} />
-        // Первая загрузка — только строка статуса: таблица с поиском не мелькает перед «Файлов пока нет».
+      {/* Пустой список — зона загрузки, как в сметах. */}
+      {empty ? <DropZone accept=".xlsx,.xls" disabled={parsing !== ''} label="Excel поставщика" onFile={(upload) => void create(upload)}
+          title={parsing ? 'Разбираем файл…' : 'Перетащите Excel поставщика сюда'}
+          hint="или нажмите, чтобы выбрать файл .xlsx или .xls"
+          steps={['Словарь и ИИ подставят значения из списков m-ark.asia', 'Ответьте на вопросы, ИИ проверит таблицу', 'Готовую таблицу скопируйте для загрузки на сайт']} />
+        // Первая загрузка — только строка статуса: таблица с поиском не мелькает перед зоной загрузки.
         : loading && items.length === 0 ? <p className="mk-status-line" role="status">Загружаем…</p>
         : <>
           <div className="dir-toolbar nct-list-toolbar">

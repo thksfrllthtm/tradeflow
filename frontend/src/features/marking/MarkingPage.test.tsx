@@ -68,6 +68,30 @@ function answered(extra: Partial<MarkingFile> = {}): MarkingFile {
   return data
 }
 
+// Артикул, детская и количества: длинные названия полей, в шапке — короткие. Строка 2: 10 коробок, пар в коробке и итого
+// пусто (пары ждут ответа); строка 3 — артикул исправлен.
+function counts(): MarkingFile {
+  return sample({
+    fields: [
+      { key: 'article', title: 'Артикул' },
+      { key: 'child', title: 'Продукция для детей/подростков', options: ['Да', 'Нет'] },
+      { key: 'boxes', title: 'Количество коробок' },
+      { key: 'pairsPerBox', title: 'Количество пар в одной коробке' },
+      { key: 'totalPairs', title: 'Итого пар' },
+    ],
+    rows: [
+      { sourceRow: 2, cells: {
+        article: cell('A-1', 'A-1', 'ok'), child: cell('нет', 'Нет', 'ok'),
+        boxes: cell('10', '10', 'ok'), pairsPerBox: cell('', '', 'ask'), totalPairs: cell('', '', 'ok'),
+      } },
+      { sourceRow: 3, cells: {
+        article: cell('A 2', 'A-2', 'fixed'), child: cell('', '', 'ask'),
+        boxes: cell('5', '5', 'ok'), pairsPerBox: cell('6', '6', 'ok'), totalPairs: cell('30', '30', 'ok'),
+      } },
+    ],
+  })
+}
+
 const file = vi.mocked(markingApi.file)
 const takeCreated = vi.mocked(markingApi.takeCreated)
 const saveFile = vi.mocked(markingApi.saveFile)
@@ -120,12 +144,13 @@ async function openFile(result = sample()) {
   return { user }
 }
 
-// Текст ячейки таблицы по номеру строки файла и заголовку поля (пустая — «выберите» / «укажите»).
-function tableCell(sourceRow: number, title: string) {
+// Текст ячейки таблицы по номеру строки файла и (короткому) заголовку поля. Пустая с вопросом — «выберите» / «укажите», без вопроса — «—».
+function tableTd(sourceRow: number, title: string) {
   const table = screen.getByRole('table')
   const column = within(table).getAllByRole('columnheader').map((header) => header.textContent).indexOf(title)
-  return tableRow(sourceRow).cells[column].textContent
+  return tableRow(sourceRow).cells[column]
 }
+const tableCell = (sourceRow: number, title: string) => tableTd(sourceRow, title).textContent
 
 const summary = () => screen.getByText(/^Строк:/).textContent
 
@@ -290,15 +315,25 @@ describe('MarkingPage', () => {
     const place = (element: Element, rect: DOMRect) => { element.getBoundingClientRect = () => rect }
 
     // Обёртка 100–500 × 0–800; угловая th «Строка» (закреплена и сверху, и слева) — 100–140 × 0–60:
-    // по ней низ шапки (140) и правый край закреплённого столбца (60). Ячейка «Материал верха», строка 2 — в заданном месте.
+    // по ней низ шапки (140) и правый край закреплённого столбца (60). Ячейка поля title (по умолчанию «Материал верха»), строка 2 — в заданном месте.
     // Возвращает обёртку для прокрутки.
-    function layout(cell: DOMRect) {
+    function layout(cell: DOMRect, title = 'Материал верха') {
       const table = screen.getByRole('table')
       const wrap = table.parentElement as HTMLElement
       place(wrap, box(100, 500, 0, 800))
       place(within(table).getAllByRole('columnheader')[0], box(100, 140, 0, 60))
-      place(cellButton('Материал верха', 2), cell)
+      place(cellButton(title, 2), cell)
       return wrap
+    }
+
+    // Файл с артикулом (counts()): шапка «Артикул» в заданном месте, открыта ячейка поля title строки 2 в месте cell.
+    async function scrollWithArticle(title: string, article: DOMRect, cell: DOMRect) {
+      const { user } = await openFile(counts())
+      await openCell(user, title, 2)
+      const wrap = layout(cell, title)
+      place(within(screen.getByRole('table')).getByRole('columnheader', { name: 'Артикул' }), article)
+      fireEvent.scroll(wrap)
+      return { wrap }
     }
 
     async function scrollWithCellAt(cell: DOMRect) {
@@ -356,6 +391,41 @@ describe('MarkingPage', () => {
       noDialog()
     })
 
+    it('«Артикул» прилип к «Строке» (60–160): ячейка соседнего столбца целиком под ним — окошко закрывается', async () => {
+      // Правее угловой (60), но не правее артикула (160).
+      await scrollWithArticle('Продукция для детей/подростков', box(100, 140, 60, 160), box(200, 230, 100, 160))
+
+      noDialog()
+      expect(cellButton('Продукция для детей/подростков', 2).getAttribute('aria-expanded')).toBe('false')
+    })
+
+    it('«Артикул» прилип: ячейка соседнего столбца выглядывает из-под него — окошко остаётся', async () => {
+      await scrollWithArticle('Продукция для детей/подростков', box(100, 140, 60, 160), box(200, 230, 100, 161))
+
+      expect(dialog('Продукция для детей/подростков')).toBeTruthy()
+    })
+
+    it('«Артикул» ещё не прилип (едет со всеми): граница — правый край угловой, ячейка частично правее неё — окошко остаётся', async () => {
+      // Если бы граница была по артикулу (400), ячейка 40–140 считалась бы скрытой.
+      await scrollWithArticle('Продукция для детей/подростков', box(100, 140, 300, 400), box(200, 230, 40, 140))
+
+      expect(dialog('Продукция для детей/подростков')).toBeTruthy()
+    })
+
+    it('открыта ячейка самого артикула: горизонтальная прокрутка её не закрывает, уход под шапку — закрывает', async () => {
+      // Закреплённая ячейка по горизонтали не уезжает; даже если rect левее угловой или правее обёртки — окошко остаётся.
+      const { wrap } = await scrollWithArticle('Артикул', box(100, 140, 60, 160), box(200, 230, 0, 60))
+      expect(dialog('Артикул')).toBeTruthy()
+
+      place(cellButton('Артикул', 2), box(200, 230, 800, 900))
+      fireEvent.scroll(wrap)
+      expect(dialog('Артикул')).toBeTruthy()
+
+      place(cellButton('Артикул', 2), box(110, 140, 60, 160))
+      fireEvent.scroll(wrap)
+      noDialog()
+    })
+
     it('прокрутка без открытого окошка ничего не ломает, окошко потом открывается', async () => {
       const { user } = await openFile()
 
@@ -380,6 +450,56 @@ describe('MarkingPage', () => {
       expect(upper.textContent).toBe('выберите')
       expect(cellButton('Размеры', 4).textContent).toBe('укажите')
       expect(cellButton('Торговая марка', 5).getAttribute('aria-label')).toBe('Торговая марка, строка 4: Adidas')
+    })
+
+    it('пустая ячейка: вопрос со списком — «выберите», без списка — «укажите»; без вопроса (ok, fixed) — «—»', async () => {
+      const data = sample()
+      data.rows[2].cells.sizes = cell('', '', 'ask')
+      data.rows[0].cells.sizes = cell('36-40', '', 'ok')
+      data.rows[3].cells.brand = cell('Adidas', '', 'fixed', { by: 'человек' })
+      await openFile(data)
+
+      expect(tableCell(3, 'Пол')).toBe('выберите')
+      expect(tableCell(4, 'Размеры')).toBe('укажите')
+      expect(tableCell(2, 'Размеры')).toBe('—')
+      expect(tableCell(5, 'Торговая марка')).toBe('—')
+      expect(cellButton('Размеры', 2).getAttribute('aria-label')).toBe('Размеры, строка 1: не заполнено')
+    })
+
+    it('короткие заголовки: полное название — в подсказке шапки, в подписях ячеек и в окошке', async () => {
+      const { user } = await openFile(counts())
+
+      const headers = within(screen.getByRole('table')).getAllByRole('columnheader')
+      expect(headers.map((header) => header.textContent)).toEqual(['Строка', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
+      expect(headers.map((header) => header.getAttribute('title')))
+        .toEqual([null, null, 'Продукция для детей/подростков', 'Количество коробок', 'Количество пар в одной коробке', null])
+      expect(headers.slice(1).map((header) => header.querySelector('span.mk-th')?.textContent))
+        .toEqual(['Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
+      expect(cellButton('Количество коробок', 2).getAttribute('aria-label')).toBe('Количество коробок, строка 1: 10')
+      expect(cellButton('Количество пар в одной коробке', 2).textContent).toBe('укажите')
+
+      const popup = await openCell(user, 'Продукция для детей/подростков', 3)
+      expect(within(popup).getByRole('listbox', { name: 'Продукция для детей/подростков' })).toBeTruthy()
+    })
+
+    it('«Артикул» закреплён: у таблицы mk-pin-article, у шапки и ячеек артикула — mk-article (вместе со статусом)', async () => {
+      await openFile(counts())
+
+      expect(screen.getByRole('table').classList.contains('mk-pin-article')).toBe(true)
+      const article = within(screen.getByRole('table')).getByRole('columnheader', { name: 'Артикул' })
+      expect(article.className).toBe('mk-article')
+      expect(tableRow(2).cells[1].className).toBe('mk-article')
+      expect([...tableRow(3).cells[1].classList].sort()).toEqual(['mk-article', 'mk-fixed'])
+      // Другие столбцы не закреплены.
+      expect(tableRow(3).cells[2].className).toBe('mk-ask')
+      expect(document.querySelectorAll('.mk-article')).toHaveLength(3)
+    })
+
+    it('без поля «Артикул» таблица не закрепляет столбец', async () => {
+      await openFile()
+
+      expect(screen.getByRole('table').classList.contains('mk-pin-article')).toBe(false)
+      expect(document.querySelector('.mk-article')).toBeNull()
     })
 
     it('столбец «Строка» нумерует строки таблицы с 1, номер строки файла — в подсказке', async () => {
@@ -546,6 +666,19 @@ describe('MarkingPage', () => {
 
     it('пустой текст из файла: ответ применяется, но на сервер не уходит', async () => {
       const { user } = await openFile()
+
+      await choose(user, 'Пол', 3, 'Женский')
+
+      expect(tableCell(3, 'Пол')).toBe('Женский')
+      expect(tableCell(4, 'Пол')).toBe('Женский')
+      expect(saveDecision).not.toHaveBeenCalled()
+    })
+
+    it('текст из файла из одних пробелов: ответ применяется, но на сервер не уходит', async () => {
+      const data = sample()
+      data.rows[1].cells.gender.source = '   '
+      data.rows[2].cells.gender.source = '   '
+      const { user } = await openFile(data)
 
       await choose(user, 'Пол', 3, 'Женский')
 
@@ -873,6 +1006,88 @@ describe('MarkingPage', () => {
       expect(document.activeElement).toBe(cellButton('Размеры', 3))
       expect(summary()).toBe('Строк: 4 · исправлено: 1 · решил ИИ: 1 · ждёт ответа: 5')
     })
+
+    it('пары в коробке → итого пересчитывается в этой строке', async () => {
+      const { user } = await openFile(counts())
+      const input = within(await openCell(user, 'Количество пар в одной коробке', 2)).getByRole('textbox')
+
+      await user.type(input, '12')
+      await user.click(within(dialog('Количество пар в одной коробке')).getByRole('button', { name: 'Сохранить' }))
+
+      expect(tableCell(2, 'Пар в коробке')).toBe('12')
+      expect(tableCell(2, 'Итого пар')).toBe('120')
+      // Другая строка не тронута.
+      expect(tableCell(3, 'Итого пар')).toBe('30')
+    })
+
+    it('итого не делится на коробки — итого под вопросом с введённым значением, пустые пары в коробке как были', async () => {
+      // В counts() пустые пары строки 2 уже ждут ответа (ask), детская строки 3 — тоже.
+      const { user } = await openFile(counts())
+      expect(summary()).toBe('Строк: 2 · исправлено: 1 · решил ИИ: 0 · ждёт ответа: 2')
+      const input = within(await openCell(user, 'Итого пар', 2)).getByRole('textbox')
+
+      await user.type(input, '125{Enter}')
+
+      expect(tableCell(2, 'Итого пар')).toBe('125')
+      expect(tableTd(2, 'Итого пар').className).toBe('mk-ask')
+      expect(tableCell(2, 'Пар в коробке')).toBe('укажите')
+      expect(tableTd(2, 'Пар в коробке').className).toBe('mk-ask')
+      expect(summary()).toBe('Строк: 2 · исправлено: 1 · решил ИИ: 0 · ждёт ответа: 3')
+    })
+
+    it('итого не делится на коробки — итого становится вопросом с причиной, пары в коробке не меняются, «Проверить» недоступна', async () => {
+      // Вопросов нет: 10 коробок × 12 пар = 120, детская строки 3 указана.
+      const data = counts()
+      data.rows[0].cells.pairsPerBox = cell('12', '12', 'ok')
+      data.rows[0].cells.totalPairs = cell('120', '120', 'ok')
+      data.rows[1].cells.child = cell('нет', 'Нет', 'ok')
+      const { user } = await openFile(data)
+      const checkButton = () => screen.getByRole('button', { name: 'Проверить' }) as HTMLButtonElement
+      expect(summary()).toBe('Строк: 2 · исправлено: 1 · решил ИИ: 0 · ждёт ответа: 0')
+      expect(checkButton().disabled).toBe(false)
+
+      const input = within(await openCell(user, 'Итого пар', 2)).getByRole('textbox')
+      await user.clear(input)
+      await user.type(input, '125{Enter}')
+
+      // Введённое итого видно, ячейка жёлтая — ждёт ответа; пары в коробке как были.
+      expect(tableCell(2, 'Итого пар')).toBe('125')
+      expect(tableTd(2, 'Итого пар').className).toBe('mk-ask')
+      expect(tableCell(2, 'Пар в коробке')).toBe('12')
+      expect(tableTd(2, 'Пар в коробке').className).toBe('')
+      expect(summary()).toBe('Строк: 2 · исправлено: 1 · решил ИИ: 0 · ждёт ответа: 1')
+      expect(checkButton().disabled).toBe(true)
+      expect(checkButton().getAttribute('title')).toBe('Сначала ответьте на вопросы')
+      expect(within(await openCell(user, 'Итого пар', 2)).getByText('итого 125 не делится на 10 коробок')).toBeTruthy()
+    })
+
+    it('коробки очищены после пар, посчитанных из итого, — пары в коробке очищаются, итого остаётся', async () => {
+      const { user } = await openFile(counts())
+      await user.type(within(await openCell(user, 'Итого пар', 2)).getByRole('textbox'), '120{Enter}')
+      expect(tableCell(2, 'Пар в коробке')).toBe('12')
+
+      const input = within(await openCell(user, 'Количество коробок', 2)).getByRole('textbox')
+      await user.clear(input)
+      await user.keyboard('{Enter}')
+
+      expect(tableCell(2, 'Пар в коробке')).toBe('—')
+      expect(tableTd(2, 'Пар в коробке').className).toBe('')
+      expect(tableCell(2, 'Итого пар')).toBe('120')
+    })
+
+    it('коробки очищены после посчитанного итого — итого очищается', async () => {
+      const { user } = await openFile(counts())
+      await user.type(within(await openCell(user, 'Количество пар в одной коробке', 2)).getByRole('textbox'), '12{Enter}')
+      expect(tableCell(2, 'Итого пар')).toBe('120')
+
+      const input = within(await openCell(user, 'Количество коробок', 2)).getByRole('textbox')
+      await user.clear(input)
+      await user.keyboard('{Enter}')
+
+      expect(tableCell(2, 'Итого пар')).toBe('—')
+      expect(tableTd(2, 'Итого пар').className).toBe('')
+      expect(tableCell(2, 'Пар в коробке')).toBe('12')
+    })
   })
 
   it('«Скачать Excel» сначала досылает текущие строки — уже с ответом, потом скачивает файл', async () => {
@@ -955,8 +1170,9 @@ describe('MarkingPage', () => {
       await user.selectOptions(within(block).getByRole('combobox', { name: 'Пол, строка 2' }), 'Мужской')
 
       expect(tableCell(3, 'Пол')).toBe('Мужской')
-      // Строка 4: тот же текст из файла и то же пустое значение, но в замечание не входит — не тронута.
-      expect(tableCell(4, 'Пол')).toBe('выберите')
+      // Строка 4: тот же текст из файла и то же пустое значение, но в замечание не входит — не тронута
+      // (вопросов уже нет — пустая ячейка показана прочерком).
+      expect(tableCell(4, 'Пол')).toBe('—')
       expect(tableCell(2, 'Пол')).toBe('Мужской')
       expect(summary()).toBe('Строк: 4 · исправлено: 2 · решил ИИ: 1 · ждёт ответа: 0')
       expect(within(block).queryByText('Строка 2 · Пол · по фото')).toBeNull()
@@ -1228,6 +1444,22 @@ describe('MarkingPage', () => {
       expect(rows.map((row) => row.sourceRow)).toEqual([2, 3, 4, 5])
       expect(sentRemarks).toBeUndefined()
       expect(saveMark()).toBe('Сохранено')
+    })
+
+    it('пересчитанное итого уходит на сервер вместе с правкой: fixed, by «расчёт»', async () => {
+      await openFake(counts())
+
+      fireEvent.click(cellButton('Количество пар в одной коробке', 2))
+      const input = within(dialog('Количество пар в одной коробке')).getByRole('textbox')
+      fireEvent.change(input, { target: { value: '12' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await tick(800)
+
+      expect(saveFile).toHaveBeenCalledTimes(1)
+      const [, , rows] = saveFile.mock.calls[0]
+      expect(rows[0].cells.pairsPerBox).toMatchObject({ value: '12', status: 'fixed', by: 'человек' })
+      expect(rows[0].cells.totalPairs).toEqual({ source: '', value: '120', status: 'fixed', by: 'расчёт', note: 'посчитано: коробок × пар в коробке' })
+      expect(rows[1].cells.totalPairs).toEqual({ source: '30', value: '30', status: 'ok' })
     })
 
     it('несколько правок в пределах задержки — один запрос с последним состоянием', async () => {

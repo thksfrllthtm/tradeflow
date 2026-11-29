@@ -1,5 +1,5 @@
 /* Маркировки: каркас — .directory-page и .dir-head (list-page.css); список файлов — классы списка партий NTIN (nct.css).
-   Страница файла — на высоту экрана, прокручивается только таблица (шапка и столбец «Строка» закреплены). */
+   Страница файла — на высоту экрана, прокручивается только таблица (шапка и столбцы «Строка» и «Артикул» закреплены). */
 
 /* Список: загрузка файла — зона на всю оставшуюся высоту. Подписи хода работы длиннее, чем у партий NTIN, — столбец шире. */
 .mk-page > .drop-zone { flex: 1 1 auto; }
@@ -37,15 +37,24 @@
    фон ячейки — кто менял значение (ok — без фона). */
 .dir-table-wrap.mk-table-wrap { flex: 0 1 auto; }
 .mk-table tbody tr { cursor: default; }
+.mk-table { --mk-no-w: 76px; }
 .mk-table td { white-space: nowrap; }
+/* Заголовки короткие, длинные — не больше двух строк (без max-width в прокручиваемой обёртке не переносятся). */
+.mk-table th { white-space: normal; }
+.mk-th { display: -webkit-box; max-width: 160px; overflow: hidden; line-height: var(--lh-text); -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .mk-table .mk-row-no { color: var(--tf-muted); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-/* Столбец «Строка» закреплён слева; угловая ячейка шапки — поверх и строк, и столбца. */
-.mk-table th:first-child, .mk-table td.mk-row-no { position: sticky; left: 0; box-shadow: inset -1px 0 0 var(--tf-border-inner); }
-.mk-table td.mk-row-no { z-index: var(--z-raised); background: var(--tf-card); }
-.mk-table th:first-child { z-index: calc(var(--z-raised) + 1); }
+/* Столбцы «Строка» (ширина --mk-no-w — от неё отступ артикула) и «Артикул» закреплены слева; разделитель — справа
+   от последнего закреплённого. Угловые ячейки шапки — поверх и строк, и столбцов. Фон закреплённых непрозрачный. */
+.mk-table th:first-child, .mk-table td.mk-row-no { position: sticky; left: 0; box-sizing: border-box; width: var(--mk-no-w); min-width: var(--mk-no-w); max-width: var(--mk-no-w); white-space: nowrap; box-shadow: inset -1px 0 0 var(--tf-border-inner); }
+.mk-table.mk-pin-article th:first-child, .mk-table.mk-pin-article td.mk-row-no { box-shadow: none; }
+.mk-table .mk-article { position: sticky; left: var(--mk-no-w); box-shadow: inset -1px 0 0 var(--tf-border-inner); }
+.mk-table td.mk-row-no, .mk-table td.mk-article { z-index: var(--z-raised); background: var(--tf-card); }
+.mk-table th:first-child, .mk-table th.mk-article { z-index: calc(var(--z-raised) + 1); }
 .mk-table.dir-table tbody td.mk-fixed { background: var(--tf-ok-bg); }
 .mk-table.dir-table tbody td.mk-ai { background: var(--tf-info-bg); }
-.mk-table.dir-table tbody td.mk-ask { background: var(--tf-warn-bg); }
+/* Ждёт ответа — ещё и полоска слева, чтобы видеть без различения цвета; у артикула — вместе с разделителем. */
+.mk-table.dir-table tbody td.mk-ask { background: var(--tf-warn-bg); box-shadow: inset 3px 0 0 var(--tf-warn-text); }
+.mk-table.dir-table tbody td.mk-ask.mk-article { box-shadow: inset 3px 0 0 var(--tf-warn-text), inset -1px 0 0 var(--tf-border-inner); }
 
 /* Ячейка данных — кнопка на всю ячейку (отступы — у кнопки): без зелёного фона общей кнопки, фон — у td.
    Наведение — тонкая рамка внутри, фокус и открытое окошко — зелёная (вместо outline, чтобы не двоилось). */
