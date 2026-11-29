@@ -98,6 +98,51 @@ func TestListAndDelete(t *testing.T) {
 	}
 }
 
+// Исходник маркировок: ключ marking/<id>-<случайное>.<расширение>, разный при каждой записи; Get фото его не отдаёт;
+// чтение и удаление — только своими методами; выключенное хранилище — пустой ключ и «нет».
+func TestMarkingSource(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemory()
+	key, err := store.PutMarkingSource(ctx, 12, "Заказ.XLS", strings.NewReader("excel"), int64(len("excel")))
+	if err != nil || !markingKeyPattern.MatchString(key) || !strings.HasPrefix(key, "marking/12-") || !strings.HasSuffix(key, ".xls") {
+		t.Fatalf("key %q, %v", key, err)
+	}
+	if again, _ := store.PutMarkingSource(ctx, 12, "Заказ.xls", strings.NewReader("excel"), int64(len("excel"))); again == key {
+		t.Fatalf("ключ предсказуем: %q", again)
+	}
+	if _, err := store.PutMarkingSource(ctx, 12, "заказ.csv", strings.NewReader("x"), int64(len("x"))); err == nil {
+		t.Fatal("не Excel: ждали ошибку")
+	}
+	if data, err := store.MarkingSource(ctx, key); err != nil || string(data) != "excel" {
+		t.Fatalf("MarkingSource: %q %v", data, err)
+	}
+	if _, _, err := store.Get(ctx, key); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Get фото отдал исходник: %v", err)
+	}
+	if err := store.Delete(ctx, key); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Delete фото удалил исходник: %v", err)
+	}
+	for _, bad := range []string{"marking/../x.xlsx", "marking/1-abc.xlsx", strings.Repeat("a", 64) + ".png"} {
+		if _, err := store.MarkingSource(ctx, bad); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%q: %v", bad, err)
+		}
+	}
+	if err := store.DeleteMarkingSource(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.MarkingSource(ctx, key); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("после удаления: %v", err)
+	}
+
+	disabled, _ := New(Config{})
+	if key, err := disabled.PutMarkingSource(ctx, 1, "заказ.xlsx", strings.NewReader("x"), int64(len("x"))); key != "" || err != nil {
+		t.Fatalf("выключенное: %q %v", key, err)
+	}
+	if _, err := disabled.MarkingSource(ctx, "marking/1-"+strings.Repeat("a", 32)+".xlsx"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("выключенное чтение: %v", err)
+	}
+}
+
 func TestGetInvalidOrMissingKey(t *testing.T) {
 	store := NewMemory()
 	for _, key := range []string{"", "../secret", strings.Repeat("A", 64) + ".png", strings.Repeat("a", 64) + ".gif", strings.Repeat("a", 64) + ".png"} {

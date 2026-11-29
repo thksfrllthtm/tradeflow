@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
 	"maps"
 	"mime/multipart"
 	"net/http"
@@ -12,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,6 +24,7 @@ import (
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/auth"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/marking"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/photostore"
 	"github.com/gin-gonic/gin"
 	"github.com/xuri/excelize/v2"
 )
@@ -35,10 +39,13 @@ func (s sessionUser) UserBySessionToken(context.Context, string) (repository.Use
 	return s.user, nil
 }
 
-// markingRepository — память решений и настроек маркировок без БД.
+// markingRepository — память БД маркировок (решения, настройки, файлы) и хранилище исходников в памяти.
 type markingRepository struct {
 	saved    []string
 	settings map[string]string
+	files    map[int64]*repository.MarkingFile
+	nextID   int64
+	store    *photostore.Store
 }
 
 func (r *markingRepository) MarkingDecisions(context.Context) (map[string]string, error) {
@@ -62,6 +69,113 @@ func (r *markingRepository) SaveSetting(_ context.Context, key, value string, _ 
 	return nil
 }
 
+func (r *markingRepository) CreateMarkingFile(_ context.Context, file *repository.MarkingFile) error {
+	r.nextID++
+	file.ID, file.CreatedAt = r.nextID, time.Now()
+	stored := *file
+	r.files[file.ID] = &stored
+	return nil
+}
+
+func (r *markingRepository) file(id int64) (*repository.MarkingFile, error) {
+	if file, ok := r.files[id]; ok {
+		return file, nil
+	}
+	return nil, repository.ErrNotFound
+}
+
+func (r *markingRepository) SetMarkingFileSource(_ context.Context, id int64, key string) error {
+	file, err := r.file(id)
+	if err == nil {
+		file.SourceKey = key
+	}
+	return err
+}
+
+// MarkingFiles — как SQL репозитория: новые сверху, имя загрузившего — «Alina» (сотрудник 1).
+func (r *markingRepository) MarkingFiles(context.Context) ([]repository.MarkingFileSummary, error) {
+	items := []repository.MarkingFileSummary{}
+	for _, id := range slices.Backward(slices.Sorted(maps.Keys(r.files))) {
+		f := r.files[id]
+		items = append(items, repository.MarkingFileSummary{ID: f.ID, Name: f.Name, Sheet: f.Sheet, Rows: f.RowCount,
+			Ready: f.ReadyCount, Ask: f.AskCount, Checked: f.CheckedAt != nil, Remarks: f.RemarkCount, ExportedAt: f.ExportedAt,
+			HasSource: f.SourceKey != "", CreatedByName: "Alina", CreatedAt: f.CreatedAt})
+	}
+	return items, nil
+}
+
+func (r *markingRepository) MarkingFile(_ context.Context, id int64) (repository.MarkingFile, error) {
+	file, err := r.file(id)
+	if err != nil {
+		return repository.MarkingFile{}, err
+	}
+	out := *file
+	out.CreatedByName = "Alina"
+	return out, nil
+}
+
+// SaveMarkingTable — как условный UPDATE репозитория: только на том же листе, пустая таблица — только поверх пустой.
+func (r *markingRepository) SaveMarkingTable(_ context.Context, in *repository.MarkingFile, withRemarks bool) error {
+	file, err := r.file(in.ID)
+	if err != nil {
+		return err
+	}
+	if file.Sheet != in.Sheet {
+		return repository.ErrMarkingSheetChanged
+	}
+	if in.RowCount == 0 && file.RowCount > 0 {
+		return repository.ErrMarkingTableNotEmpty
+	}
+	file.TableRows, file.RowCount, file.ReadyCount, file.AskCount = in.TableRows, in.RowCount, in.ReadyCount, in.AskCount
+	if withRemarks {
+		file.Remarks, file.RemarkCount = in.Remarks, in.RemarkCount
+	}
+	return nil
+}
+
+func (r *markingRepository) ReplaceMarkingSheet(_ context.Context, in *repository.MarkingFile) error {
+	file, err := r.file(in.ID)
+	if err != nil {
+		return err
+	}
+	file.Sheets, file.Sheet, file.TableRows = in.Sheets, in.Sheet, in.TableRows
+	file.RowCount, file.ReadyCount, file.AskCount = in.RowCount, in.ReadyCount, in.AskCount
+	file.Remarks, file.RemarkCount, file.CheckCount, file.CheckAI = repository.JSON("[]"), 0, 0, repository.JSON("{}")
+	file.CheckedAt, file.ExportedAt = nil, nil
+	return nil
+}
+
+// SaveMarkingCheck — как условный UPDATE репозитория: только на том же листе.
+func (r *markingRepository) SaveMarkingCheck(_ context.Context, in *repository.MarkingFile) error {
+	file, err := r.file(in.ID)
+	if err != nil {
+		return err
+	}
+	if file.Sheet != in.Sheet {
+		return repository.ErrMarkingSheetChanged
+	}
+	now := time.Now()
+	file.Remarks, file.RemarkCount, file.CheckCount, file.CheckAI, file.CheckedAt = in.Remarks, in.RemarkCount, in.CheckCount, in.CheckAI, &now
+	return nil
+}
+
+func (r *markingRepository) MarkMarkingExported(_ context.Context, id int64) error {
+	file, err := r.file(id)
+	if err == nil {
+		now := time.Now()
+		file.ExportedAt = &now
+	}
+	return err
+}
+
+func (r *markingRepository) DeleteMarkingFile(_ context.Context, id int64) error {
+	if _, err := r.file(id); err != nil {
+		return err
+	}
+	delete(r.files, id)
+	return nil
+}
+
 // markingSlot — модель слота; ни один тест не должен до неё дойти (ИИ в тестах не вызывается).
 type markingSlot struct {
 	name   string
@@ -82,13 +196,18 @@ func (m *markingSlot) AskJSON(context.Context, string, string) (string, error) {
 	return "", errors.New("ИИ в тестах не вызывается")
 }
 
-// markingServer — настоящий сервер и маршруты; вход — сессией сотрудника role ("" — без входа).
+// markingServer — настоящий сервер и маршруты; вход — сессией сотрудника role ("" — без входа); БД и R2 — в памяти.
 func markingServer(role string) (*Server, *markingRepository) {
 	server := NewServer(nil, config.Config{SessionCookieName: "test_session", SessionTTL: time.Hour})
 	server.auth = auth.NewAuthService(sessionUser{user: repository.User{ID: 1, Email: "a@test", Role: role}}, time.Hour)
-	repo := &markingRepository{settings: map[string]string{}}
-	server.marking = marking.NewService(repo, slotSource(&markingSlot{name: "first"}, &markingSlot{name: "second"}))
+	repo := &markingRepository{settings: map[string]string{}, files: map[int64]*repository.MarkingFile{}, store: photostore.NewMemory()}
+	useSlots(server, repo, &markingSlot{name: "first"}, &markingSlot{name: "second"})
 	return server, repo
+}
+
+// useSlots — сервис маркировок сервера поверх repo с этими слотами ИИ.
+func useSlots(server *Server, repo *markingRepository, first, second marking.SlotModel, chosen ...marking.SlotModel) {
+	server.marking = marking.NewService(repo, repo, repo.store, slotSource(first, second, chosen...))
 }
 
 // slotSource — источник слотов маркировок: выбранная модель из chosen по имени, иначе модель агента first, second.
@@ -120,16 +239,41 @@ func serveMarking(server *Server, signedIn bool, request *http.Request) *httptes
 	return response
 }
 
+// serveHandler — обработчик напрямую с вошедшим администратором: 204 gin отправляет только после журнала действий,
+// а журналу нужна БД.
+func serveHandler(method, route, target, body string, handler gin.HandlerFunc) *httptest.ResponseRecorder {
+	router := gin.New()
+	signedIn := func(c *gin.Context) { c.Set(userContextKey, repository.User{ID: 1, Role: repository.RoleAdmin}) }
+	router.Handle(method, route, signedIn, handler)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(method, target, strings.NewReader(body)))
+	return response
+}
+
+func markingGet(server *Server, target string) *httptest.ResponseRecorder {
+	return serveMarking(server, true, httptest.NewRequest(http.MethodGet, target, nil))
+}
+
+func markingSend(server *Server, method, target, body string) *httptest.ResponseRecorder {
+	return serveMarking(server, true, httptest.NewRequest(method, target, strings.NewReader(body)))
+}
+
 var markingRoutes = []struct{ method, path, body string }{
-	{http.MethodPost, "/api/marking/parse", ""},
+	{http.MethodGet, "/api/marking/files", ""},
+	{http.MethodPost, "/api/marking/files", ""},
+	{http.MethodGet, "/api/marking/files/1", ""},
+	{http.MethodPut, "/api/marking/files/1", `{"sheet":"Sheet1","rows":[]}`},
+	{http.MethodDelete, "/api/marking/files/1", ""},
+	{http.MethodPost, "/api/marking/files/1/sheet", `{"sheet":"Лист1"}`},
+	{http.MethodPost, "/api/marking/files/1/check", ""},
+	{http.MethodGet, "/api/marking/files/1/export", ""},
+	{http.MethodPost, "/api/marking/files/1/exported", ""},
 	{http.MethodPost, "/api/marking/decisions", `{"field":"lining","source":"Экокожа","value":"Искусственная кожа"}`},
-	{http.MethodPost, "/api/marking/export", `{"rows":[]}`},
-	{http.MethodPost, "/api/marking/check", ""},
 	{http.MethodGet, "/api/marking/ai", ""},
 	{http.MethodPut, "/api/marking/ai", `{"firstEnabled":true,"secondEnabled":true}`},
 }
 
-// Маркировки — только администратору: без входа 401, сотрудникам 403 на настоящих маршрутах.
+// Маркировки — только администратору: без входа 401, сотрудникам 403 на настоящих маршрутах; данные не меняются.
 func TestMarkingRoutesRequireAdmin(t *testing.T) {
 	for _, route := range markingRoutes {
 		server, _ := markingServer(repository.RoleAdmin)
@@ -139,20 +283,47 @@ func TestMarkingRoutesRequireAdmin(t *testing.T) {
 		}
 		for _, role := range []string{repository.RoleInvoicer, repository.RoleTranslator, repository.RoleBroker, repository.RoleAccountant} {
 			server, repo := markingServer(role)
+			id := addFile(t, repo, "заказ.xlsx", checkRowsJSON, "")
+			before := *repo.files[id]
 			response := serveMarking(server, true, httptest.NewRequest(route.method, route.path, strings.NewReader(route.body)))
 			if response.Code != http.StatusForbidden {
 				t.Errorf("%s %s %s: %d", role, route.method, route.path, response.Code)
 			}
-			if len(repo.saved) != 0 || len(repo.settings) != 0 {
-				t.Errorf("%s %s %s: изменены данные %v %v", role, route.method, route.path, repo.saved, repo.settings)
+			if len(repo.saved) != 0 || len(repo.settings) != 0 || len(repo.files) != 1 || !reflectEqualFile(before, *repo.files[id]) {
+				t.Errorf("%s %s %s: изменены данные %v %v %d", role, route.method, route.path, repo.saved, repo.settings, len(repo.files))
 			}
 		}
 	}
 	// Администратор проходит проверку прав на тех же маршрутах.
 	server, _ := markingServer(repository.RoleAdmin)
-	if response := serveMarking(server, true, httptest.NewRequest(http.MethodGet, "/api/marking/ai", nil)); response.Code != http.StatusOK {
-		t.Errorf("администратор GET /api/marking/ai: %d %s", response.Code, response.Body.String())
+	for _, target := range []string{"/api/marking/ai", "/api/marking/files"} {
+		if response := markingGet(server, target); response.Code != http.StatusOK {
+			t.Errorf("администратор GET %s: %d %s", target, response.Code, response.Body.String())
+		}
 	}
+}
+
+func reflectEqualFile(a, b repository.MarkingFile) bool {
+	left, _ := json.Marshal(a)
+	right, _ := json.Marshal(b)
+	return bytes.Equal(left, right)
+}
+
+// addFile — файл прямо в память БД (без разбора) на листе Sheet1; rows — таблица JSON, sourceKey — ключ исходника
+// ("" — нет).
+func addFile(t *testing.T, repo *markingRepository, name, rows, sourceKey string) int64 {
+	t.Helper()
+	user := int64(1)
+	var count []json.RawMessage
+	if err := json.Unmarshal([]byte(rows), &count); err != nil {
+		t.Fatal(err)
+	}
+	file := repository.MarkingFile{Name: name, Sheets: repository.JSON(`["Sheet1"]`), Sheet: "Sheet1", TableRows: repository.JSON(rows),
+		RowCount: len(count), Remarks: repository.JSON("[]"), CheckAI: repository.JSON("{}"), SourceKey: sourceKey, CreatedBy: &user}
+	if err := repo.CreateMarkingFile(context.Background(), &file); err != nil {
+		t.Fatal(err)
+	}
+	return file.ID
 }
 
 func multipartRequest(t *testing.T, fileName string, content []byte, sheet string) *http.Request {
@@ -170,116 +341,610 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 		writer.WriteField("sheet", sheet)
 	}
 	writer.Close()
-	request := httptest.NewRequest(http.MethodPost, "/api/marking/parse", &body)
+	request := httptest.NewRequest(http.MethodPost, "/api/marking/files", &body)
 	request.Header.Set("Content-Type", writer.FormDataContentType())
 	return request
 }
 
-func TestParseMarking(t *testing.T) {
-	volkova, err := os.ReadFile(filepath.Join("..", "service", "marking", "testdata", "volkova.xlsx"))
+// fileKeys, listKeys — ключи ответов «файл» и строки списка из задания: frontend читает ровно их.
+var (
+	fileKeys = []string{"ai", "check", "createdAt", "createdByName", "exportedAt", "fields", "fileName", "hasSource", "id", "rows", "sheet", "sheets"}
+	listKeys = []string{"ask", "checked", "createdAt", "createdByName", "exportedAt", "hasSource", "id", "name", "ready", "remarks", "rows", "sheet"}
+)
+
+func jsonKeys(t *testing.T, raw []byte) []string {
+	t.Helper()
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &object); err != nil {
+		t.Fatalf("%v: %s", err, raw)
+	}
+	return slices.Sorted(maps.Keys(object))
+}
+
+// markingList — список файлов: ключи каждой строки — listKeys.
+func markingList(t *testing.T, server *Server) []repository.MarkingFileSummary {
+	t.Helper()
+	response := markingGet(server, "/api/marking/files")
+	if response.Code != http.StatusOK {
+		t.Fatalf("список: %d %s", response.Code, response.Body.String())
+	}
+	var raw []json.RawMessage
+	if err := json.Unmarshal(response.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("список: %v %s", err, response.Body.String())
+	}
+	for _, item := range raw {
+		if keys := jsonKeys(t, item); !slices.Equal(keys, listKeys) {
+			t.Errorf("ключи строки списка %v", keys)
+		}
+	}
+	var items []repository.MarkingFileSummary
+	json.Unmarshal(response.Body.Bytes(), &items)
+	return items
+}
+
+type fileResponse struct {
+	ID       int64    `json:"id"`
+	FileName string   `json:"fileName"`
+	Sheets   []string `json:"sheets"`
+	Sheet    string   `json:"sheet"`
+	Fields   []struct {
+		Key     string   `json:"key"`
+		Options []string `json:"options"`
+	} `json:"fields"`
+	Rows []struct {
+		SourceRow int                     `json:"sourceRow"`
+		Cells     map[string]marking.Cell `json:"cells"`
+	} `json:"rows"`
+	AI *struct {
+		Used  []string `json:"used"`
+		Error *string  `json:"error"`
+	} `json:"ai"`
+	Check      *marking.CheckResponse `json:"check"`
+	ExportedAt *time.Time             `json:"exportedAt"`
+	HasSource  bool                   `json:"hasSource"`
+	CreatedBy  string                 `json:"createdByName"`
+	CreatedAt  time.Time              `json:"createdAt"`
+}
+
+// decodeFile — ответ «файл»: ключи — fileKeys.
+func decodeFile(t *testing.T, response *httptest.ResponseRecorder, code int) fileResponse {
+	t.Helper()
+	if response.Code != code {
+		t.Fatalf("%d %s", response.Code, response.Body.String())
+	}
+	if keys := jsonKeys(t, response.Body.Bytes()); !slices.Equal(keys, fileKeys) {
+		t.Errorf("ключи файла %v", keys)
+	}
+	var file fileResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &file); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+func errorField(response *httptest.ResponseRecorder) string {
+	var body struct {
+		Error struct{ Field string } `json:"error"`
+	}
+	json.Unmarshal(response.Body.Bytes(), &body)
+	return body.Error.Field
+}
+
+func volkova(t *testing.T) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "service", "marking", "testdata", "volkova.xlsx"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return data
+}
+
+// Загрузка: ошибки файла — 400 и ничего не создано; удачная — 201, файл в БД, исходник в R2, тот же файл по GET и
+// в списке со счётчиками.
+func TestCreateMarkingFile(t *testing.T) {
+	data := volkova(t)
 	for _, tc := range []struct {
 		name, fileName, sheet string
 		content               []byte
 		wantField             string
 	}{
-		{"не Excel", "заказ.csv", "", volkova, "file"},
+		{"не Excel", "заказ.csv", "", data, "file"},
 		{"без файла", "", "", nil, "file"},
 		{"битый xlsx", "заказ.xlsx", "", []byte("не excel"), "file"},
-		{"нет листа", "volkova.xlsx", "Нет такого", volkova, "sheet"},
+		{"нет листа", "volkova.xlsx", "Нет такого", data, "sheet"},
 	} {
-		server, _ := markingServer(repository.RoleAdmin)
+		server, repo := markingServer(repository.RoleAdmin)
 		response := serveMarking(server, true, multipartRequest(t, tc.fileName, tc.content, tc.sheet))
-		var body struct {
-			Error struct{ Field string } `json:"error"`
-		}
-		json.Unmarshal(response.Body.Bytes(), &body)
-		if response.Code != http.StatusBadRequest || body.Error.Field != tc.wantField {
-			t.Errorf("%s: %d %s", tc.name, response.Code, response.Body.String())
+		if response.Code != http.StatusBadRequest || errorField(response) != tc.wantField || len(repo.files) != 0 {
+			t.Errorf("%s: %d %s, файлов %d", tc.name, response.Code, response.Body.String(), len(repo.files))
 		}
 	}
 
-	server, _ := markingServer(repository.RoleAdmin)
-	response := serveMarking(server, true, multipartRequest(t, "volkova.xlsx", volkova, ""))
-	if response.Code != http.StatusOK {
-		t.Fatalf("%d %s", response.Code, response.Body.String())
+	server, repo := markingServer(repository.RoleAdmin)
+	created := decodeFile(t, serveMarking(server, true, multipartRequest(t, "volkova.xlsx", data, "")), http.StatusCreated)
+	if created.ID != 1 || created.FileName != "volkova.xlsx" || created.Sheet != "Обработка" || len(created.Sheets) != 3 ||
+		len(created.Fields) != 15 || len(created.Rows) == 0 {
+		t.Fatalf("ответ: id %d, файл %q, лист %q, листы %v, полей %d, строк %d", created.ID, created.FileName, created.Sheet,
+			created.Sheets, len(created.Fields), len(created.Rows))
 	}
-	var result struct {
-		FileName string   `json:"fileName"`
-		Sheets   []string `json:"sheets"`
-		Sheet    string   `json:"sheet"`
-		Fields   []struct {
-			Key     string   `json:"key"`
-			Options []string `json:"options"`
-		} `json:"fields"`
-		Rows []struct {
-			SourceRow int                     `json:"sourceRow"`
-			Cells     map[string]marking.Cell `json:"cells"`
-		} `json:"rows"`
-		AI *struct {
-			Used  []string `json:"used"`
-			Error *string  `json:"error"`
-		} `json:"ai"`
+	if created.Fields[0].Key != "brand" || len(created.Fields[0].Options) == 0 || created.Fields[1].Key != "article" || created.Fields[1].Options != nil {
+		t.Errorf("поля: %+v", created.Fields[:2])
 	}
-	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
-		t.Fatal(err)
+	if created.AI == nil || created.AI.Used == nil || len(created.AI.Used) != 0 || created.AI.Error == nil || *created.AI.Error != "" {
+		t.Errorf("ai: %+v", created.AI)
 	}
-	if result.FileName != "volkova.xlsx" || result.Sheet != "Обработка" || len(result.Sheets) != 3 || len(result.Fields) != 15 || len(result.Rows) == 0 {
-		t.Fatalf("ответ: файл %q, лист %q, листы %v, полей %d, строк %d", result.FileName, result.Sheet, result.Sheets, len(result.Fields), len(result.Rows))
+	if created.Check != nil || created.ExportedAt != nil || !created.HasSource || created.CreatedBy != "Alina" || created.CreatedAt.IsZero() {
+		t.Errorf("check %v, exportedAt %v, hasSource %v, загрузил %q %v", created.Check, created.ExportedAt, created.HasSource, created.CreatedBy, created.CreatedAt)
 	}
-	if result.Fields[0].Key != "brand" || len(result.Fields[0].Options) == 0 || result.Fields[1].Key != "article" || result.Fields[1].Options != nil {
-		t.Errorf("поля: %+v", result.Fields[:2])
-	}
-	if result.AI == nil || result.AI.Used == nil || len(result.AI.Used) != 0 || result.AI.Error == nil || *result.AI.Error != "" {
-		t.Errorf("ai: %s", response.Body.String()[strings.LastIndex(response.Body.String(), `"ai"`):])
-	}
-	for _, row := range result.Rows {
+	ask, ready := 0, 0
+	for _, row := range created.Rows {
 		if len(row.Cells) != 15 || row.SourceRow < 2 {
 			t.Fatalf("строка %d: %d ячеек", row.SourceRow, len(row.Cells))
 		}
+		asks := 0
 		for key, cell := range row.Cells {
 			if cell.Status == marking.StatusPending {
 				t.Errorf("строка %d, %s: pending в ответе", row.SourceRow, key)
 			}
+			if cell.Status == marking.StatusAsk {
+				asks++
+			}
 		}
+		ask += asks
+		if asks == 0 {
+			ready++
+		}
+	}
+
+	// Исходник — в R2 под marking/1-…, ровно тот же файл.
+	objects, _ := repo.store.List(context.Background())
+	if len(objects) != 1 || !strings.HasPrefix(objects[0].Key, "marking/1-") || repo.files[1].SourceKey != objects[0].Key {
+		t.Fatalf("объекты R2 %+v, ключ в БД %q", objects, repo.files[1].SourceKey)
+	}
+	if stored, _ := repo.store.MarkingSource(context.Background(), objects[0].Key); !bytes.Equal(stored, data) {
+		t.Error("в R2 не тот файл")
+	}
+
+	opened := decodeFile(t, markingGet(server, "/api/marking/files/1"), http.StatusOK)
+	if opened.FileName != created.FileName || opened.Sheet != created.Sheet || len(opened.Rows) != len(created.Rows) || !opened.HasSource ||
+		opened.AI == nil || len(opened.AI.Used) != 0 || opened.AI.Used == nil || *opened.AI.Error != "" {
+		t.Errorf("открыт: %+v", opened)
+	}
+	if !strings.Contains(markingGet(server, "/api/marking/files/1").Body.String(), `"check":null,"exportedAt":null`) {
+		t.Error("check и exportedAt — null")
+	}
+	items := markingList(t, server)
+	want := repository.MarkingFileSummary{ID: 1, Name: "volkova.xlsx", Sheet: "Обработка", Rows: len(created.Rows), Ready: ready, Ask: ask,
+		HasSource: true, CreatedByName: "Alina"}
+	if len(items) != 1 || items[0].CreatedAt.IsZero() {
+		t.Fatalf("список %+v", items)
+	}
+	items[0].CreatedAt = time.Time{}
+	if items[0] != want {
+		t.Errorf("список %+v, ждали %+v", items[0], want)
+	}
+	if ask == 0 {
+		t.Error("в примере без ИИ ждали вопросы")
+	}
+
+	// Второй файл — сверху; пустой список — [].
+	serveMarking(server, true, multipartRequest(t, "второй.xlsx", data, ""))
+	if items := markingList(t, server); len(items) != 2 || items[0].ID != 2 || items[0].Name != "второй.xlsx" {
+		t.Errorf("порядок списка %+v", items)
+	}
+	empty, _ := markingServer(repository.RoleAdmin)
+	if response := markingGet(empty, "/api/marking/files"); response.Body.String() != "[]" {
+		t.Errorf("пустой список: %s", response.Body.String())
 	}
 }
 
-// Решения проверяются обработчиком напрямую: 204 gin отправляет только после журнала действий, а журналу нужна БД.
-func TestSaveMarkingDecision(t *testing.T) {
-	send := func(body string) (*httptest.ResponseRecorder, *markingRepository) {
+// Выключенное хранилище (нет R2_*) или сбой R2 — файл создан без исходника, остальное работает; смена листа — 400.
+func TestMarkingFileWithoutSource(t *testing.T) {
+	disabled, err := photostore.New(photostore.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, store := range map[string]*photostore.Store{"выключено": disabled, "сбой R2": photostore.NewFailing(errors.New("R2 недоступен"))} {
 		server, repo := markingServer(repository.RoleAdmin)
-		router := gin.New()
-		signedIn := func(c *gin.Context) { c.Set(userContextKey, repository.User{ID: 1, Role: repository.RoleAdmin}) }
-		router.POST("/decisions", signedIn, server.saveMarkingDecision)
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/decisions", strings.NewReader(body)))
-		return response, repo
-	}
-	for _, tc := range []struct{ name, body, wantField string }{
-		{"значения нет в списке", `{"field":"lining","source":"Экокожа","value":"Экокожа"}`, "value"},
-		{"поле не список", `{"field":"article","source":"A1","value":"A1"}`, "field"},
-		{"пустой источник", `{"field":"lining","source":" ","value":"Текстиль"}`, "source"},
-		{"длинный источник", `{"field":"lining","source":"` + strings.Repeat("я", 501) + `","value":"Текстиль"}`, "source"},
-		{"не JSON", `решение`, ""},
-	} {
-		response, repo := send(tc.body)
-		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"`+tc.wantField+`"`) || len(repo.saved) != 0 {
-			t.Errorf("%s: %d %s, записано %v", tc.name, response.Code, response.Body.String(), repo.saved)
+		repo.store = store
+		useSlots(server, repo, &markingSlot{name: "first"}, &markingSlot{name: "second"})
+		created := decodeFile(t, serveMarking(server, true, multipartRequest(t, "volkova.xlsx", volkova(t), "")), http.StatusCreated)
+		if created.HasSource || repo.files[created.ID].SourceKey != "" {
+			t.Errorf("%s: hasSource %v, ключ %q", name, created.HasSource, repo.files[created.ID].SourceKey)
 		}
-	}
-	response, repo := send(`{"field":"lining","source":"ЭкоКожа ","value":"Искусственная кожа"}`)
-	if response.Code != http.StatusNoContent || len(repo.saved) != 1 || repo.saved[0] != "lining|экокожа|ЭкоКожа |Искусственная кожа" {
-		t.Errorf("%d %s, записано %v", response.Code, response.Body.String(), repo.saved)
+		if items := markingList(t, server); len(items) != 1 || items[0].HasSource {
+			t.Errorf("%s: список %+v", name, items)
+		}
+		response := markingSend(server, http.MethodPost, "/api/marking/files/1/sheet", `{"sheet":"Лист_1"}`)
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "Исходный файл не сохранён: загрузите его заново") {
+			t.Errorf("%s: смена листа %d %s", name, response.Code, response.Body.String())
+		}
+		rows, _ := json.Marshal(created.Rows)
+		if response := markingSend(server, http.MethodPut, "/api/marking/files/1", `{"sheet":"Обработка","rows":`+string(rows)+`}`); response.Code != http.StatusNoContent {
+			t.Errorf("%s: сохранение %d %s", name, response.Code, response.Body.String())
+		}
+		if response := markingGet(server, "/api/marking/files/1/export"); response.Code != http.StatusOK {
+			t.Errorf("%s: выгрузка %d", name, response.Code)
+		}
+		if response := serveHandler(http.MethodDelete, "/files/:id", "/files/1", "", server.deleteMarkingFile); response.Code != http.StatusNoContent || len(repo.files) != 0 {
+			t.Errorf("%s: удаление %d %s", name, response.Code, response.Body.String())
+		}
 	}
 }
 
-func TestExportMarking(t *testing.T) {
+// Две строки: в первой два вопроса, вторая готова.
+const twoRowsJSON = `[{"sourceRow":2,"cells":{"brand":{"source":"BONAVI","value":"BONAVI","status":"ok"},` +
+	`"upper":{"source":"кожа","value":"","status":"ask","options":["Кожа","Натуральная кожа"],"note":"какая кожа"},` +
+	`"lining":{"source":"Экокожа","value":"","status":"ask"}}},` +
+	`{"sourceRow":3,"cells":{"brand":{"source":"BONAVI","value":"BONAVI","status":"fixed","by":"человек"},"heel":{"source":"","value":"мой текст","status":"ok"}}}]`
+
+// fullRows — строки JSON, где недостающие из 15 полей — пустые ячейки ok (PUT принимает только строки со всеми полями).
+func fullRows(t *testing.T, raw string) string {
+	t.Helper()
+	var rows []marking.Row
+	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		for _, field := range marking.Fields() {
+			if _, ok := row.Cells[field.Key]; !ok {
+				row.Cells[field.Key] = marking.Cell{Status: marking.StatusOK}
+			}
+		}
+	}
+	out, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+// Сохранение таблицы: счётчики пересчитывает сервер; таблица возвращается как сохранили; неверный вход — 400 и
+// ничего не записано; remarks нет — замечания не трогаются, есть — заменяются.
+func TestSaveMarkingFile(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	id := addFile(t, repo, "заказ.xlsx", "[]", "")
+	path := "/api/marking/files/" + strconv.FormatInt(id, 10)
+	two := fullRows(t, twoRowsJSON)
+	if response := markingSend(server, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+two+`}`); response.Code != http.StatusNoContent {
+		t.Fatalf("%d %s", response.Code, response.Body.String())
+	}
+	items := markingList(t, server)
+	if items[0].Rows != 2 || items[0].Ready != 1 || items[0].Ask != 2 || items[0].Remarks != 0 || items[0].Checked {
+		t.Errorf("счётчики %+v", items[0])
+	}
+	opened := decodeFile(t, markingGet(server, path), http.StatusOK)
+	if len(opened.Rows) != 2 || opened.Rows[0].Cells["upper"].Note != "какая кожа" || opened.Rows[1].Cells["brand"].By != marking.ByHuman ||
+		opened.Rows[1].Cells["heel"].Value != "мой текст" {
+		t.Errorf("таблица %+v", opened.Rows)
+	}
+
+	before := *repo.files[id]
+	row := func(sourceRow int, cells string) string {
+		return `{"sheet":"Sheet1","rows":` + fullRows(t, `[{"sourceRow":`+strconv.Itoa(sourceRow)+`,"cells":{`+cells+`}}]`) + `}`
+	}
+	without := fullRows(t, `[{"sourceRow":7,"cells":{}}]`)
+	without = strings.Replace(without, `"color":{"source":"","value":"","status":"ok"},`, "", 1)
+	tooMany := `{"sheet":"Sheet1","rows":[` + strings.TrimSuffix(strings.Repeat(`{"cells":{}},`, marking.MaxRows+1), ",") + `]}`
+	for _, tc := range []struct{ name, body, field, message string }{
+		{"неверный статус", row(2, `"brand":{"value":"X","status":"pending"}`), "rows", "Неизвестный статус ячейки «pending»"},
+		{"пустой статус", row(2, `"brand":{"value":"X"}`), "rows", "Неизвестный статус ячейки «»"},
+		{"неизвестное поле", row(2, `"price":{"value":"1","status":"ok"}`), "rows", "Неизвестное поле «price»"},
+		{"не все поля", `{"sheet":"Sheet1","rows":` + without + `}`, "rows", "Строка 7: нет поля «Цвет»"},
+		{"sourceRow 0", row(0, ""), "rows", "Номер строки файла должен быть больше нуля"},
+		{"без sourceRow", `{"sheet":"Sheet1","rows":` + strings.Replace(fullRows(t, `[{"sourceRow":1,"cells":{}}]`), `"sourceRow":1,`, "", 1) + `}`, "rows", "больше нуля"},
+		{"дубль sourceRow", `{"sheet":"Sheet1","rows":` + fullRows(t, `[{"sourceRow":4,"cells":{}},{"sourceRow":4,"cells":{}}]`) + `}`, "rows", "Строка 4 повторяется"},
+		{"больше 5000 строк", tooMany, "rows", "больше 5000"},
+		{"не JSON", `таблица`, "rows", ""},
+		{"поле замечания чужое", `{"sheet":"Sheet1","rows":` + two + `,"remarks":[{"rows":[2],"field":"price","text":"?"}]}`, "remarks", "price"},
+		{"rows не массив", `{"sheet":"Sheet1","rows":{"sourceRow":1}}`, "rows", ""},
+		{"без sheet", `{"rows":` + two + `}`, "sheet", "Не указан лист таблицы"},
+		{"sheet null", `{"sheet":null,"rows":` + two + `}`, "sheet", "Не указан лист таблицы"},
+		{"без rows", `{"sheet":"Sheet1","remarks":[]}`, "rows", "Нет строк таблицы"},
+		{"rows null", `{"sheet":"Sheet1","rows":null,"remarks":[]}`, "rows", "Нет строк таблицы"},
+		{"пустая таблица поверх непустой", `{"sheet":"Sheet1","rows":[],"remarks":[]}`, "rows", "Пустая таблица не сохраняется"},
+	} {
+		response := markingSend(server, http.MethodPut, path, tc.body)
+		if response.Code != http.StatusBadRequest || errorField(response) != tc.field || !strings.Contains(response.Body.String(), tc.message) {
+			t.Errorf("%s: %d %s", tc.name, response.Code, response.Body.String())
+		}
+		if !reflectEqualFile(before, *repo.files[id]) {
+			t.Fatalf("%s: записано при ошибке", tc.name)
+		}
+	}
+
+	// Таблица другого листа (лист файла сменили, страница устарела) — 409, ничего не записано.
+	response := markingSend(server, http.MethodPut, path, `{"sheet":"Второй","rows":`+fullRows(t, checkRowsJSON)+`,"remarks":[]}`)
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "Таблица относится к другому листу: обновите страницу") {
+		t.Errorf("чужой лист: %d %s", response.Code, response.Body.String())
+	}
+	if !reflectEqualFile(before, *repo.files[id]) {
+		t.Fatal("чужой лист: записано")
+	}
+
+	// Замечания: есть — заменяются (и их число), нет — остаются.
+	remark := `{"rows":[2],"field":"upper","text":"Верх под вопросом","suggestion":"Кожа","byPhoto":false}`
+	markingSend(server, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+two+`,"remarks":[`+remark+`,`+remark+`]}`)
+	if items := markingList(t, server); items[0].Remarks != 2 {
+		t.Errorf("замечаний %d", items[0].Remarks)
+	}
+	one := fullRows(t, `[{"sourceRow":3,"cells":{"brand":{"source":"X","value":"X","status":"ok"}}}]`)
+	markingSend(server, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+one+`}`)
+	if items := markingList(t, server); items[0].Remarks != 2 || items[0].Rows != 1 || items[0].Ready != 1 || items[0].Ask != 0 {
+		t.Errorf("без remarks: %+v", items[0])
+	}
+	markingSend(server, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+one+`,"remarks":[]}`)
+	if items := markingList(t, server); items[0].Remarks != 0 || string(repo.files[id].Remarks) != "[]" {
+		t.Errorf("remarks []: %+v %s", items[0], repo.files[id].Remarks)
+	}
+
+	// Пустая таблица поверх пустой — можно.
+	empty := addFile(t, repo, "пустой.xlsx", "[]", "")
+	if response := markingSend(server, http.MethodPut, "/api/marking/files/"+strconv.FormatInt(empty, 10), `{"sheet":"Sheet1","rows":[]}`); response.Code != http.StatusNoContent {
+		t.Errorf("пустая поверх пустой: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// Большая таблица (3000 строк, все 15 полей) укладывается в лимит тела PUT.
+func TestSaveMarkingFileLargeTable(t *testing.T) {
+	cells := `"brand":{"source":"BONAVI","value":"BONAVI","status":"ok"},"article":{"source":"S1","value":"S1","status":"ok"},` +
+		`"color":{"source":"Черный","value":"Черный","status":"ok"},"kind":{"source":"Кроссовки летние женские","value":"Кроссовки","status":"fixed"},` +
+		`"child":{"source":"Ж","value":"Нет","status":"fixed"},"gender":{"source":"Ж","value":"Женский","status":"fixed"},` +
+		`"usage":{"source":"Кроссовки летние женские","value":"Летняя обувь","status":"fixed"},"upper":{"source":"Текстиль","value":"Текстиль","status":"ok"},` +
+		`"lining":{"source":"Экокожа","value":"Искусственная кожа","status":"ai"},"sole":{"source":"ПУ","value":"Полиуретан","status":"fixed"},` +
+		`"heel":{"source":"","value":"","status":"ok"},"sizes":{"source":"36-40 (12221)","value":"36-2, 37-4","status":"ok"},` +
+		`"boxes":{"source":"1","value":"1","status":"ok"},"pairsPerBox":{"source":"6","value":"6","status":"ok"},"totalPairs":{"source":"6","value":"6","status":"ok"}`
+	rows := make([]string, 3000)
+	for i := range rows {
+		rows[i] = `{"sourceRow":` + strconv.Itoa(i+2) + `,"cells":{` + cells + `}}`
+	}
+	server, repo := markingServer(repository.RoleAdmin)
+	id := addFile(t, repo, "заказ.xlsx", "[]", "")
+	response := markingSend(server, http.MethodPut, "/api/marking/files/"+strconv.FormatInt(id, 10), `{"sheet":"Sheet1","rows":[`+strings.Join(rows, ",")+`]}`)
+	if response.Code != http.StatusNoContent || repo.files[id].RowCount != 3000 || repo.files[id].ReadyCount != 3000 {
+		t.Errorf("%d %s, строк %d", response.Code, response.Body.String(), repo.files[id].RowCount)
+	}
+}
+
+// Несуществующий файл — 404 на всех маршрутах с id; неверный id — 400.
+func TestMarkingFileNotFound(t *testing.T) {
 	server, _ := markingServer(repository.RoleAdmin)
-	body := `{"fileName":"заказ.xls","rows":[{"cells":{"brand":{"value":"BONAVI","status":"ok"},"upper":{"value":"","status":"ask"}}}]}`
-	response := serveMarking(server, true, httptest.NewRequest(http.MethodPost, "/api/marking/export", strings.NewReader(body)))
+	for _, route := range markingRoutes {
+		if !strings.Contains(route.path, "/files/1") {
+			continue
+		}
+		target := strings.Replace(route.path, "/files/1", "/files/99", 1)
+		response := markingSend(server, route.method, target, route.body)
+		if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), "Файл не найден") {
+			t.Errorf("%s %s: %d %s", route.method, target, response.Code, response.Body.String())
+		}
+	}
+	if response := markingGet(server, "/api/marking/files/abc"); response.Code != http.StatusBadRequest {
+		t.Errorf("неверный id: %d", response.Code)
+	}
+}
+
+// twoSheetBook — xlsx с листами Sheet1 (одна строка заказа) и «Второй» (две строки).
+func twoSheetBook(t *testing.T) []byte {
+	t.Helper()
+	header := []any{"Артикул", "Марка", "Наименование", "Пол", "Цвет", "Материал верха", "Материал подкладки", "Материал подошвы", "Размер", "Общее кол-во пар"}
+	book := excelize.NewFile()
+	defer book.Close()
+	if _, err := book.NewSheet("Второй"); err != nil {
+		t.Fatal(err)
+	}
+	sheets := map[string][][]any{
+		"Sheet1": {header, {"S1", "BONAVI", "Кроссовки летние женские", "Ж", "Черный", "Текстиль", "Текстиль", "Резина", "36-40 (12221)", 8}},
+		"Второй": {header, {"S2", "BONAVI", "Кроссовки летние женские", "Ж", "Черный", "Текстиль", "Текстиль", "Резина", "36-40 (12221)", 8},
+			{"S3", "BONAVI", "Кроссовки летние женские", "Ж", "Белый", "Текстиль", "Текстиль", "Резина", "36-40 (12221)", 8}},
+	}
+	for sheet, rows := range sheets {
+		for r, row := range rows {
+			cell, _ := excelize.CoordinatesToCellName(1, r+1)
+			if err := book.SetSheetRow(sheet, cell, &row); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	buffer, err := book.WriteToBuffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
+// Смена листа: исходник из R2 разбирается заново по другому листу; проверка и отметка о выгрузке сбрасываются.
+func TestChangeMarkingSheet(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	created := decodeFile(t, serveMarking(server, true, multipartRequest(t, "заказ.xlsx", twoSheetBook(t), "Sheet1")), http.StatusCreated)
+	if created.Sheet != "Sheet1" || len(created.Rows) != 1 || !slices.Equal(created.Sheets, []string{"Sheet1", "Второй"}) {
+		t.Fatalf("создан: лист %q, строк %d, листы %v", created.Sheet, len(created.Rows), created.Sheets)
+	}
+	now := time.Now()
+	file := repo.files[created.ID]
+	file.CheckedAt, file.ExportedAt, file.RemarkCount, file.Remarks = &now, &now, 1, repository.JSON(`[{"rows":[2],"field":"usage","text":"?","byPhoto":false}]`)
+
+	path := "/api/marking/files/" + strconv.FormatInt(created.ID, 10) + "/sheet"
+	for body, field := range map[string]string{`{"sheet":""}`: "sheet", `{"sheet":"Нет такого"}`: "sheet", `лист`: "sheet"} {
+		if response := markingSend(server, http.MethodPost, path, body); response.Code != http.StatusBadRequest || errorField(response) != field {
+			t.Errorf("%s: %d %s", body, response.Code, response.Body.String())
+		}
+	}
+	changed := decodeFile(t, markingSend(server, http.MethodPost, path, `{"sheet":"Второй"}`), http.StatusOK)
+	if changed.Sheet != "Второй" || len(changed.Rows) != 2 || changed.Rows[1].Cells["article"].Value != "S3" || changed.Check != nil ||
+		changed.ExportedAt != nil || !changed.HasSource || changed.AI == nil || changed.AI.Used == nil {
+		t.Errorf("после смены: лист %q, строк %d, check %v, exportedAt %v", changed.Sheet, len(changed.Rows), changed.Check, changed.ExportedAt)
+	}
+	items := markingList(t, server)
+	if items[0].Sheet != "Второй" || items[0].Rows != 2 || items[0].Checked || items[0].Remarks != 0 || items[0].ExportedAt != nil {
+		t.Errorf("список после смены %+v", items[0])
+	}
+}
+
+// Две строки с одинаковым сочетанием (босоножки, зимняя обувь) — одно сочетание, замечание к обеим строкам.
+const checkRowsJSON = `[{"sourceRow":5,"cells":{"brand":{"source":"BONAVI","value":"BONAVI","status":"ok"},
+"kind":{"source":"Босоножки женские","value":"Босоножки","status":"fixed"},"usage":{"source":"Босоножки женские","value":"Зимняя обувь","status":"fixed"},
+"sizes":{"source":"","value":"36-2, 37-4","status":"ok"}}},
+{"sourceRow":6,"cells":{"brand":{"source":"BONAVI","value":"BONAVI","status":"ok"},
+"kind":{"source":"Босоножки женские","value":"Босоножки","status":"fixed"},"usage":{"source":"Босоножки женские","value":"Зимняя обувь","status":"fixed"},
+"sizes":{"source":"","value":"37-1, 36-3","status":"ok"}}}]`
+
+// checkSlot — настроенная сценарная модель проверки: на любой запрос отвечает reply (настоящий ИИ не вызывается);
+// beforeReply (если задан) выполняется перед ответом — «пока ИИ думал».
+type checkSlot struct {
+	markingSlot
+	reply       string
+	users       []string
+	beforeReply func()
+}
+
+func (m *checkSlot) Configured() bool { return true }
+func (m *checkSlot) AskJSON(_ context.Context, _, user string) (string, error) {
+	m.calls++
+	m.users = append(m.users, user)
+	if m.beforeReply != nil {
+		m.beforeReply()
+	}
+	return m.reply, nil
+}
+
+// checkServer — сервер администратора, первый слот маркировок — checkSlot.
+func checkServer(reply string) (*Server, *markingRepository, *checkSlot) {
+	server, repo := markingServer(repository.RoleAdmin)
+	slot := &checkSlot{markingSlot: markingSlot{name: "checker"}, reply: reply}
+	useSlots(server, repo, slot, &markingSlot{name: "second"})
+	return server, repo, slot
+}
+
+// Проверка — по сохранённой таблице; замечания, число проверенных и итог ИИ сохраняются и приходят в «файле».
+func TestCheckMarkingFile(t *testing.T) {
+	const reply = `{"items":[{"id":1,"field":"usage","text":"Босоножки, а сезон — зимняя обувь","suggestion":"летняя обувь"}]}`
+	const want = `{"remarks":[{"rows":[5,6],"field":"usage","text":"Босоножки, а сезон — зимняя обувь","suggestion":"Летняя обувь","byPhoto":false}],` +
+		`"checked":1,"ai":{"used":["checker"],"error":""}}`
+	server, repo, slot := checkServer(reply)
+	id := addFile(t, repo, "заказ.xlsx", checkRowsJSON, "")
+	response := markingSend(server, http.MethodPost, "/api/marking/files/1/check", "")
+	if response.Code != http.StatusOK || response.Body.String() != want {
+		t.Errorf("%d %s", response.Code, response.Body.String())
+	}
+	if slot.calls != 1 || strings.Contains(slot.users[0], "BONAVI") {
+		t.Errorf("запросов %d: %v", slot.calls, slot.users)
+	}
+	if body := markingGet(server, "/api/marking/files/1").Body.String(); !strings.Contains(body, `"check":`+want+`,`) {
+		t.Errorf("check в файле: %s", body[strings.Index(body, `"check"`):])
+	}
+	if items := markingList(t, server); !items[0].Checked || items[0].Remarks != 1 {
+		t.Errorf("список %+v", items[0])
+	}
+	// Разобрали замечание — PUT с remarks: [] — проверка остаётся, замечаний нет.
+	markingSend(server, http.MethodPut, "/api/marking/files/1", `{"sheet":"Sheet1","rows":`+fullRows(t, checkRowsJSON)+`,"remarks":[]}`)
+	opened := decodeFile(t, markingGet(server, "/api/marking/files/1"), http.StatusOK)
+	if opened.Check == nil || opened.Check.Remarks == nil || len(opened.Check.Remarks) != 0 || opened.Check.Checked != 1 {
+		t.Errorf("после разбора: %+v", opened.Check)
+	}
+	if string(repo.files[id].Remarks) != "[]" {
+		t.Errorf("замечания в БД %s", repo.files[id].Remarks)
+	}
+
+	// Замечаний нет — remarks: []; битый сохранённый исходник проверку не ломает (без фото).
+	server, repo, slot = checkServer(`{"items":[]}`)
+	key, _ := repo.store.PutMarkingSource(context.Background(), 1, "заказ.xlsx", strings.NewReader("не excel"), int64(len("не excel")))
+	addFile(t, repo, "заказ.xlsx", checkRowsJSON, key)
+	response = markingSend(server, http.MethodPost, "/api/marking/files/1/check", "")
+	if want := `{"remarks":[],"checked":1,"ai":{"used":["checker"],"error":""}}`; response.Code != http.StatusOK || response.Body.String() != want || slot.calls != 1 {
+		t.Errorf("без замечаний: %d %s", response.Code, response.Body.String())
+	}
+	if items := markingList(t, server); !items[0].Checked || items[0].Remarks != 0 {
+		t.Errorf("список %+v", items[0])
+	}
+
+	// Модели не настроены — 400 «ИИ выключен», итог не записан.
+	plain, repo := markingServer(repository.RoleAdmin)
+	addFile(t, repo, "заказ.xlsx", checkRowsJSON, "")
+	response = markingSend(plain, http.MethodPost, "/api/marking/files/1/check", "")
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "ИИ выключен: проверка недоступна") ||
+		errorField(response) != "ai" || repo.files[1].CheckedAt != nil {
+		t.Errorf("без ИИ: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// Лист сменили, пока ИИ проверял: замечания по строкам прежнего листа не сохраняются — 409, проверки в записи нет.
+func TestCheckMarkingFileSheetChanged(t *testing.T) {
+	server, repo, slot := checkServer(`{"items":[{"id":1,"field":"usage","text":"Босоножки, а сезон — зимняя обувь","suggestion":"летняя обувь"}]}`)
+	id := addFile(t, repo, "заказ.xlsx", checkRowsJSON, "")
+	slot.beforeReply = func() {
+		// То же, что делает POST …/sheet: таблица другого листа, проверка сброшена.
+		changed := repository.MarkingFile{ID: id, Sheets: repository.JSON(`["Sheet1","Второй"]`), Sheet: "Второй", TableRows: repository.JSON("[]")}
+		if err := repo.ReplaceMarkingSheet(context.Background(), &changed); err != nil {
+			t.Error(err)
+		}
+	}
+	response := markingSend(server, http.MethodPost, "/api/marking/files/1/check", "")
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "Лист сменили, пока шла проверка: запустите проверку ещё раз") || slot.calls != 1 {
+		t.Errorf("%d %s, запросов %d", response.Code, response.Body.String(), slot.calls)
+	}
+	file := repo.files[id]
+	if file.CheckedAt != nil || file.RemarkCount != 0 || string(file.Remarks) != "[]" || file.CheckCount != 0 || file.Sheet != "Второй" {
+		t.Errorf("записано: checked %v, замечаний %d %s, лист %q", file.CheckedAt, file.RemarkCount, file.Remarks, file.Sheet)
+	}
+	if items := markingList(t, server); items[0].Checked || items[0].Remarks != 0 {
+		t.Errorf("список %+v", items[0])
+	}
+	if opened := decodeFile(t, markingGet(server, "/api/marking/files/1"), http.StatusOK); opened.Check != nil {
+		t.Errorf("check в файле: %+v", opened.Check)
+	}
+}
+
+// visionSlot — checkSlot со зрением: на запрос по фото отвечает photoReply.
+type visionSlot struct {
+	checkSlot
+	photoReply string
+	photos     int
+}
+
+func (m *visionSlot) Vision() bool { return true }
+func (m *visionSlot) AskJSONImages(context.Context, string, string, []string) (string, error) {
+	m.photos++
+	return m.photoReply, nil
+}
+
+// Фото для проверки берутся из сохранённого исходника (лист файла).
+func TestCheckMarkingFilePhotosFromSource(t *testing.T) {
+	book := excelize.NewFile()
+	defer book.Close()
+	header := []any{"Артикул", "Цвет"}
+	if err := book.SetSheetRow("Sheet1", "A1", &header); err != nil {
+		t.Fatal(err)
+	}
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 3, 2))); err != nil {
+		t.Fatal(err)
+	}
+	if err := book.AddPictureFromBytes("Sheet1", "K2", &excelize.Picture{Extension: ".png", File: picture.Bytes()}); err != nil {
+		t.Fatal(err)
+	}
+	buffer, err := book.WriteToBuffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, repo := markingServer(repository.RoleAdmin)
+	slot := &visionSlot{checkSlot: checkSlot{markingSlot: markingSlot{name: "checker"},
+		reply: `{"items":[{"id":1,"field":"color","text":"в файле 蓝色","suggestion":"Голубой"}]}`}, photoReply: `{"value":"Темно-синий","sure":true}`}
+	useSlots(server, repo, slot, &markingSlot{name: "second"})
+	key, _ := repo.store.PutMarkingSource(context.Background(), 1, "заказ.xlsx", bytes.NewReader(buffer.Bytes()), int64(buffer.Len()))
+	addFile(t, repo, "заказ.xlsx", `[{"sourceRow":2,"cells":{"color":{"source":"蓝色","value":"Синий","status":"fixed"}}}]`, key)
+	response := markingSend(server, http.MethodPost, "/api/marking/files/1/check", "")
+	if response.Code != http.StatusOK || slot.photos != 1 || !strings.Contains(response.Body.String(), `"suggestion":"Темно-синий","byPhoto":true`) {
+		t.Errorf("%d %s, запросов по фото %d", response.Code, response.Body.String(), slot.photos)
+	}
+}
+
+// Выгрузка: xlsx сохранённой таблицы с именем «<имя> — маркировки.xlsx»; ставит отметку о выгрузке; «Скопировать для
+// сайта» — тоже.
+func TestExportMarkingFile(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	addFile(t, repo, "заказ.xls", `[{"sourceRow":2,"cells":{"brand":{"value":"BONAVI","status":"ok"},"upper":{"value":"","status":"ask"}}}]`, "")
+	response := markingGet(server, "/api/marking/files/1/export")
 	if response.Code != http.StatusOK {
 		t.Fatalf("%d %s", response.Code, response.Body.String())
 	}
@@ -306,18 +971,74 @@ func TestExportMarking(t *testing.T) {
 	if value, _ := book.GetCellValue(book.GetSheetName(0), "A2"); value != "BONAVI" {
 		t.Errorf("A2 %q", value)
 	}
-
-	// Без имени файла — «маркировки.xlsx»; не JSON и больше 5000 строк — 400.
-	response = serveMarking(server, true, httptest.NewRequest(http.MethodPost, "/api/marking/export", strings.NewReader(`{"rows":[]}`)))
-	if disposition := response.Header().Get("Content-Disposition"); response.Code != http.StatusOK || !strings.HasSuffix(disposition, url.PathEscape("маркировки.xlsx")) {
-		t.Errorf("без имени: %d %q", response.Code, disposition)
+	if items := markingList(t, server); items[0].ExportedAt == nil {
+		t.Error("выгрузка не отмечена")
 	}
-	tooMany := `{"rows":[` + strings.TrimSuffix(strings.Repeat(`{"cells":{}},`, marking.MaxRows+1), ",") + `]}`
-	for name, body := range map[string]string{"не JSON": "таблица", "больше 5000 строк": tooMany} {
-		response := serveMarking(server, true, httptest.NewRequest(http.MethodPost, "/api/marking/export", strings.NewReader(body)))
-		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"rows"`) {
-			t.Errorf("%s: %d %s", name, response.Code, response.Body.String())
+	if opened := decodeFile(t, markingGet(server, "/api/marking/files/1"), http.StatusOK); opened.ExportedAt == nil {
+		t.Error("exportedAt в файле")
+	}
+
+	// «Скопировать для сайта» — 204 и отметка.
+	addFile(t, repo, "второй.xlsx", "[]", "")
+	if response := markingSend(server, http.MethodPost, "/api/marking/files/2/exported", ""); response.Code != http.StatusNoContent || repo.files[2].ExportedAt == nil {
+		t.Errorf("exported: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// Удаление убирает запись и исходник в R2.
+func TestDeleteMarkingFile(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	decodeFile(t, serveMarking(server, true, multipartRequest(t, "заказ.xlsx", twoSheetBook(t), "")), http.StatusCreated)
+	if objects, _ := repo.store.List(context.Background()); len(objects) != 1 {
+		t.Fatalf("объектов %d", len(objects))
+	}
+	if response := serveHandler(http.MethodDelete, "/files/:id", "/files/1", "", server.deleteMarkingFile); response.Code != http.StatusNoContent {
+		t.Fatalf("%d %s", response.Code, response.Body.String())
+	}
+	if objects, _ := repo.store.List(context.Background()); len(objects) != 0 || len(repo.files) != 0 {
+		t.Errorf("осталось объектов %d, файлов %d", len(objects), len(repo.files))
+	}
+	if response := markingGet(server, "/api/marking/files/1"); response.Code != http.StatusNotFound {
+		t.Errorf("после удаления: %d", response.Code)
+	}
+}
+
+// /api/photos/:key исходники маркировок не отдаёт, даже вошедшему администратору.
+func TestPhotosDoNotServeMarkingSources(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	server.photos = repo.store
+	key, err := repo.store.PutMarkingSource(context.Background(), 1, "заказ.xlsx", strings.NewReader("excel"), int64(len("excel")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"/api/photos/" + key, "/api/photos/" + url.PathEscape(key), "/api/photos/" + strings.TrimPrefix(key, "marking/")} {
+		if response := markingGet(server, target); response.Code != http.StatusNotFound || strings.Contains(response.Body.String(), "excel") {
+			t.Errorf("%s: %d %s", target, response.Code, response.Body.String())
 		}
+	}
+}
+
+// Решения проверяются обработчиком напрямую: 204 gin отправляет только после журнала действий, а журналу нужна БД.
+func TestSaveMarkingDecision(t *testing.T) {
+	send := func(body string) (*httptest.ResponseRecorder, *markingRepository) {
+		server, repo := markingServer(repository.RoleAdmin)
+		return serveHandler(http.MethodPost, "/decisions", "/decisions", body, server.saveMarkingDecision), repo
+	}
+	for _, tc := range []struct{ name, body, wantField string }{
+		{"значения нет в списке", `{"field":"lining","source":"Экокожа","value":"Экокожа"}`, "value"},
+		{"поле не список", `{"field":"article","source":"A1","value":"A1"}`, "field"},
+		{"пустой источник", `{"field":"lining","source":" ","value":"Текстиль"}`, "source"},
+		{"длинный источник", `{"field":"lining","source":"` + strings.Repeat("я", 501) + `","value":"Текстиль"}`, "source"},
+		{"не JSON", `решение`, ""},
+	} {
+		response, repo := send(tc.body)
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"`+tc.wantField+`"`) || len(repo.saved) != 0 {
+			t.Errorf("%s: %d %s, записано %v", tc.name, response.Code, response.Body.String(), repo.saved)
+		}
+	}
+	response, repo := send(`{"field":"lining","source":"ЭкоКожа ","value":"Искусственная кожа"}`)
+	if response.Code != http.StatusNoContent || len(repo.saved) != 1 || repo.saved[0] != "lining|экокожа|ЭкоКожа |Искусственная кожа" {
+		t.Errorf("%d %s, записано %v", response.Code, response.Body.String(), repo.saved)
 	}
 }
 
@@ -368,8 +1089,8 @@ func TestMarkingAIModels(t *testing.T) {
 	slot := func(name string, models []string) *checkSlot {
 		return &checkSlot{markingSlot: markingSlot{name: name, models: models}}
 	}
-	server.marking = marking.NewService(repo, slotSource(slot("claude-sonnet-5-5", claude), slot("deepseek-v4-pro", deepseek),
-		slot("claude-opus-5-5", claude), slot("deepseek-flash", deepseek)))
+	useSlots(server, repo, slot("claude-sonnet-5-5", claude), slot("deepseek-v4-pro", deepseek),
+		slot("claude-opus-5-5", claude), slot("deepseek-flash", deepseek))
 	put := func(body string) *httptest.ResponseRecorder {
 		return serveMarking(server, true, httptest.NewRequest(http.MethodPut, "/api/marking/ai", strings.NewReader(body)))
 	}
@@ -415,153 +1136,8 @@ func TestMarkingAIModels(t *testing.T) {
 	}
 }
 
-// checkSlot — настроенная сценарная модель проверки: на любой запрос отвечает reply (настоящий ИИ не вызывается).
-type checkSlot struct {
-	markingSlot
-	reply string
-	users []string
-}
-
-func (m *checkSlot) Configured() bool { return true }
-func (m *checkSlot) AskJSON(_ context.Context, _, user string) (string, error) {
-	m.calls++
-	m.users = append(m.users, user)
-	return m.reply, nil
-}
-
-// checkServer — сервер администратора, первый слот маркировок — checkSlot.
-func checkServer(reply string) (*Server, *checkSlot) {
-	server, repo := markingServer(repository.RoleAdmin)
-	slot := &checkSlot{markingSlot: markingSlot{name: "checker"}, reply: reply}
-	server.marking = marking.NewService(repo, slotSource(slot, &markingSlot{name: "second"}))
-	return server, slot
-}
-
-// markingCheckRequest — multipart для /api/marking/check: поля формы и необязательный файл.
-func markingCheckRequest(t *testing.T, fields map[string]string, fileName string, content []byte) *http.Request {
-	t.Helper()
-	var body bytes.Buffer
-	writer := multipart.NewWriter(&body)
-	for key, value := range fields {
-		writer.WriteField(key, value)
-	}
-	if fileName != "" {
-		part, err := writer.CreateFormFile("file", fileName)
-		if err != nil {
-			t.Fatal(err)
-		}
-		part.Write(content)
-	}
-	writer.Close()
-	request := httptest.NewRequest(http.MethodPost, "/api/marking/check", &body)
-	request.Header.Set("Content-Type", writer.FormDataContentType())
-	return request
-}
-
-// Две строки с одинаковым сочетанием (босоножки, зимняя обувь) — одно сочетание, замечание к обеим строкам.
-const checkRowsJSON = `[{"sourceRow":5,"cells":{"brand":{"source":"BONAVI","value":"BONAVI","status":"ok"},
-"kind":{"source":"Босоножки женские","value":"Босоножки","status":"fixed"},"usage":{"source":"Босоножки женские","value":"Зимняя обувь","status":"fixed"},
-"sizes":{"source":"","value":"36-2, 37-4","status":"ok"}}},
-{"sourceRow":6,"cells":{"brand":{"source":"BONAVI","value":"BONAVI","status":"ok"},
-"kind":{"source":"Босоножки женские","value":"Босоножки","status":"fixed"},"usage":{"source":"Босоножки женские","value":"Зимняя обувь","status":"fixed"},
-"sizes":{"source":"","value":"37-1, 36-3","status":"ok"}}}]`
-
-func TestCheckMarking(t *testing.T) {
-	const reply = `{"items":[{"id":1,"field":"usage","text":"Босоножки, а сезон — зимняя обувь","suggestion":"летняя обувь"}]}`
-	server, slot := checkServer(reply)
-	response := serveMarking(server, true, markingCheckRequest(t, map[string]string{"rows": checkRowsJSON}, "", nil))
-	want := `{"remarks":[{"rows":[5,6],"field":"usage","text":"Босоножки, а сезон — зимняя обувь","suggestion":"Летняя обувь","byPhoto":false}],` +
-		`"checked":1,"ai":{"used":["checker"],"error":""}}`
-	if response.Code != http.StatusOK || response.Body.String() != want {
-		t.Errorf("%d %s", response.Code, response.Body.String())
-	}
-	if slot.calls != 1 || strings.Contains(slot.users[0], "BONAVI") {
-		t.Errorf("запросов %d: %v", slot.calls, slot.users)
-	}
-
-	// Замечаний нет — remarks: [].
-	server, _ = checkServer(`{"items":[]}`)
-	response = serveMarking(server, true, markingCheckRequest(t, map[string]string{"rows": checkRowsJSON}, "", nil))
-	if want := `{"remarks":[],"checked":1,"ai":{"used":["checker"],"error":""}}`; response.Code != http.StatusOK || response.Body.String() != want {
-		t.Errorf("без замечаний: %d %s", response.Code, response.Body.String())
-	}
-
-	// Файл .xls (фото нет) и битый .xlsx запрос не ломают: проверка идёт без фото.
-	for _, name := range []string{"заказ.xls", "заказ.xlsx"} {
-		server, slot := checkServer(reply)
-		response := serveMarking(server, true, markingCheckRequest(t, map[string]string{"rows": checkRowsJSON, "sheet": "Лист1"}, name, []byte("не excel")))
-		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"byPhoto":false`) || slot.calls != 1 {
-			t.Errorf("%s: %d %s", name, response.Code, response.Body.String())
-		}
-	}
-}
-
-func TestCheckMarkingErrors(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		fields map[string]string
-	}{
-		{"нет rows", map[string]string{"sheet": "Лист1"}},
-		{"rows не JSON", map[string]string{"rows": "таблица"}},
-		{"rows не массив", map[string]string{"rows": `{"sourceRow":1}`}},
-	} {
-		server, slot := checkServer(`{"items":[]}`)
-		response := serveMarking(server, true, markingCheckRequest(t, tc.fields, "", nil))
-		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"rows"`) || slot.calls != 0 {
-			t.Errorf("%s: %d %s, запросов %d", tc.name, response.Code, response.Body.String(), slot.calls)
-		}
-	}
-	// Больше 5000 строк — 400 по rows.
-	server, slot := checkServer(`{"items":[]}`)
-	tooMany := "[" + strings.TrimSuffix(strings.Repeat(`{"cells":{}},`, marking.MaxRows+1), ",") + "]"
-	response := serveMarking(server, true, markingCheckRequest(t, map[string]string{"rows": tooMany}, "", nil))
-	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"rows"`) || slot.calls != 0 {
-		t.Errorf("больше 5000 строк: %d %s", response.Code, response.Body.String())
-	}
-	// Модели не настроены — 400 «ИИ выключен».
-	plain, _ := markingServer(repository.RoleAdmin)
-	response = serveMarking(plain, true, markingCheckRequest(t, map[string]string{"rows": checkRowsJSON}, "", nil))
-	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "ИИ выключен: проверка недоступна") ||
-		!strings.Contains(response.Body.String(), `"field":"ai"`) {
-		t.Errorf("без ИИ: %d %s", response.Code, response.Body.String())
-	}
-}
-
-// Большая таблица (3000 строк, все 15 полей) вместе с небольшим .xlsx укладывается в лимит тела запроса.
-func TestCheckMarkingLargeTable(t *testing.T) {
-	cells := `"brand":{"source":"BONAVI","value":"BONAVI","status":"ok"},"article":{"source":"S1","value":"S1","status":"ok"},` +
-		`"color":{"source":"Черный","value":"Черный","status":"ok"},"kind":{"source":"Кроссовки летние женские","value":"Кроссовки","status":"fixed"},` +
-		`"child":{"source":"Ж","value":"Нет","status":"fixed"},"gender":{"source":"Ж","value":"Женский","status":"fixed"},` +
-		`"usage":{"source":"Кроссовки летние женские","value":"Летняя обувь","status":"fixed"},"upper":{"source":"Текстиль","value":"Текстиль","status":"ok"},` +
-		`"lining":{"source":"Экокожа","value":"Искусственная кожа","status":"ai"},"sole":{"source":"ПУ","value":"Полиуретан","status":"fixed"},` +
-		`"heel":{"source":"","value":"","status":"ok"},"sizes":{"source":"36-40 (12221)","value":"36-2, 37-4","status":"ok"},` +
-		`"boxes":{"source":"1","value":"1","status":"ok"},"pairsPerBox":{"source":"6","value":"6","status":"ok"},"totalPairs":{"source":"6","value":"6","status":"ok"}`
-	rows := make([]string, 3000)
-	for i := range rows {
-		rows[i] = `{"sourceRow":` + strconv.Itoa(i+2) + `,"cells":{` + cells + `}}`
-	}
-	book := excelize.NewFile()
-	defer book.Close()
-	if err := book.SetCellStr("Sheet1", "A1", "Артикул"); err != nil {
-		t.Fatal(err)
-	}
-	buffer, err := book.WriteToBuffer()
-	if err != nil {
-		t.Fatal(err)
-	}
-	server, slot := checkServer(`{"items":[]}`)
-	response := serveMarking(server, true, markingCheckRequest(t, map[string]string{"rows": "[" + strings.Join(rows, ",") + "]", "sheet": "Sheet1"},
-		"заказ.xlsx", buffer.Bytes()))
-	if want := `{"remarks":[],"checked":1,"ai":{"used":["checker"],"error":""}}`; response.Code != http.StatusOK || response.Body.String() != want {
-		t.Errorf("%d %s", response.Code, response.Body.String())
-	}
-	if slot.calls != 1 {
-		t.Errorf("запросов %d", slot.calls)
-	}
-}
-
 // Лист шире 200 столбцов — 400 с полем file.
-func TestParseMarkingTooWide(t *testing.T) {
+func TestCreateMarkingFileTooWide(t *testing.T) {
 	book := excelize.NewFile()
 	defer book.Close()
 	row := []any{"Артикул"}

@@ -28,7 +28,7 @@ const groups: Group[] = [
     { value: 'ceramics', label: 'Керамика', href: paths.ceramics, hint: 'Наименование и цена керамики по марке и фото' },
     { value: 'translator', label: 'Переводчик', href: paths.translator(), hint: 'Перевод документов Word' },
     { value: 'nct', label: 'Получение NTIN', href: paths.nct(), hint: 'Карточки товаров в Национальном каталоге по инвойсу поставщика и их коды NTIN' },
-    { value: 'marking', label: 'Маркировки', href: paths.marking, hint: 'Excel поставщика → таблица для заказа маркировки на m-ark.asia' },
+    { value: 'marking', label: 'Маркировки', href: paths.marking(), hint: 'Excel поставщика → таблица для заказа маркировки на m-ark.asia' },
   ] },
   { label: 'Администрирование', items: [
     { value: 'employees', label: 'Сотрудники', href: paths.employees, hint: 'Учётные записи, роли и сметы сотрудников' },

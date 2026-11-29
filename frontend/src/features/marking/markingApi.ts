@@ -1,5 +1,5 @@
 import { request } from '@/shared/api/client'
-import { saveResponse } from '@/shared/api/download'
+import { downloadFile } from '@/shared/api/download'
 
 // Ячейка результата: source — что было в файле; status: ok — подошло как есть, fixed — исправил словарь,
 // прошлое решение человека или пересчёт, ai — решил ИИ (by — модели), ask — нужен человек (options — варианты,
@@ -15,50 +15,98 @@ export type MarkingResult = { fileName: string; sheets: string[]; sheet: string;
 // (если ИИ уверен), byPhoto — предложено по фото. checked — сколько разных сочетаний проверено.
 export type MarkingRemark = { rows: number[]; field: string; text: string; suggestion?: string; byPhoto?: boolean }
 export type MarkingCheck = { remarks: MarkingRemark[]; checked: number; ai: MarkingAI }
+// Файл на сервере: таблица (ai — итог ИИ при разборе, при повторном открытии пустой), последняя проверка (null — не
+// проверяли; remarks — только неразобранные), когда выгрузили, хранится ли исходный Excel (без него лист не сменить).
+export type MarkingFile = MarkingResult & {
+  id: number
+  check: MarkingCheck | null
+  exportedAt: string | null
+  hasSource: boolean
+  createdByName: string
+  createdAt: string
+}
+// Строка списка файлов: rows — строк, ready — строк без вопросов, ask — ячеек с вопросом, checked — проверку запускали,
+// remarks — неразобранных замечаний.
+export type MarkingFileSummary = {
+  id: number
+  name: string
+  sheet: string
+  rows: number
+  ready: number
+  ask: number
+  checked: boolean
+  remarks: number
+  exportedAt: string | null
+  hasSource: boolean
+  createdByName: string
+  createdAt: string
+}
 // Переключатели моделей ИИ маркировок; available: false — у сервера нет ключа. models — из чего можно выбрать
 // модель слота (старый сервер не присылает — выбора нет).
 export type MarkingModel = { name: string; enabled: boolean; available: boolean; models?: string[] }
 export type MarkingAISettings = { first: MarkingModel; second: MarkingModel }
 
-// Маркировки (только администратор): Excel поставщика → строки в порядке столбцов m-ark.asia.
+// Vercel выкатывается раньше Render, а превью ветки ходит в прод: поля, которых нет у старого сервера, — запасными значениями.
+const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFileSummary => ({
+  id: item.id, name: item.name ?? '', sheet: item.sheet ?? '', rows: item.rows ?? 0, ready: item.ready ?? 0, ask: item.ask ?? 0,
+  checked: item.checked ?? false, remarks: item.remarks ?? 0, exportedAt: item.exportedAt ?? null, hasSource: item.hasSource ?? false,
+  createdByName: item.createdByName ?? '', createdAt: item.createdAt ?? '',
+})
+
+const file = (body: MarkingFile): MarkingFile => ({
+  ...body, sheets: body.sheets ?? [], fields: body.fields ?? [], rows: body.rows ?? [], ai: body.ai ?? { used: [], error: '' },
+  check: body.check ?? null, exportedAt: body.exportedAt ?? null, hasSource: body.hasSource ?? false,
+  createdByName: body.createdByName ?? '', createdAt: body.createdAt ?? '',
+})
+
+const filePath = (id: number) => `/api/marking/files/${id}`
+
+// Только что созданный файл (с итогом ИИ, которого нет в GET): страница файла забирает его один раз вместо GET.
+let created: MarkingFile | null = null
+
+// Маркировки (только администратор): Excel поставщика → строки в порядке столбцов m-ark.asia; каждый файл хранится на сервере.
 export const markingApi = {
-  parse: async (file: File, sheet?: string): Promise<MarkingResult> => {
+  files: () => request<MarkingFileSummary[]>('/api/marking/files').then((list) => (Array.isArray(list) ? list : []).map(summary)),
+  // Разбор (словарь, ИИ, фото) идёт до двух минут; ответ — уже сохранённый файл.
+  createFile: async (upload: File, sheet?: string): Promise<MarkingFile> => {
     const form = new FormData()
-    form.append('file', file)
+    form.append('file', upload)
     if (sheet) form.append('sheet', sheet)
-    const response = await fetch('/api/marking/parse', { method: 'POST', credentials: 'include', body: form })
-    const body = await response.json().catch(() => ({})) as MarkingResult & { error?: { message?: string } }
+    const response = await fetch('/api/marking/files', { method: 'POST', credentials: 'include', body: form })
+    const body = await response.json().catch(() => ({})) as MarkingFile & { error?: { message?: string } }
     if (!response.ok) throw new Error(body.error?.message ?? 'Не удалось разобрать файл')
-    return body
+    created = file(body)
+    return created
   },
-  // ИИ проверяет готовую таблицу (ничего не меняет — только замечания). Файл и лист — для фото, только .xlsx
-  // (из .xls сервер фото не читает — файл не нужен).
-  check: async (rows: MarkingRow[], file?: File, sheet?: string): Promise<MarkingCheck> => {
-    const form = new FormData()
-    form.append('rows', JSON.stringify(rows.map((row) => ({ sourceRow: row.sourceRow,
-      cells: Object.fromEntries(Object.entries(row.cells).map(([key, cell]) => [key, { source: cell.source, value: cell.value, status: cell.status }])) }))))
-    if (file && /\.xlsx$/i.test(file.name)) {
-      form.append('file', file)
-      if (sheet) form.append('sheet', sheet)
-    }
-    const response = await fetch('/api/marking/check', { method: 'POST', credentials: 'include', body: form })
-    const body = await response.json().catch(() => ({})) as MarkingCheck & { error?: { message?: string } }
-    if (!response.ok) throw new Error(body.error?.message ?? 'Не удалось проверить таблицу')
-    return body
+  // Ответ создания этого файла, если его ещё не забрали; второй раз — undefined (обычное открытие — через file).
+  takeCreated: (id: number): MarkingFile | undefined => {
+    if (created?.id !== id) return undefined
+    const taken = created
+    created = null
+    return taken
   },
+  // Нет такого файла — ошибка со status 404 и понятным текстом (удалили или ссылка неверная).
+  file: (id: number) => request<MarkingFile>(filePath(id)).then(file, (reason: Error & { status?: number }) => {
+    if (reason.status === 404) throw Object.assign(new Error('Файл не найден: его удалили или ссылка неверная'), { status: 404 })
+    throw reason
+  }),
+  // Сохранить таблицу целиком; sheet — лист, к которому относятся строки (на сервере уже другой — 409); remarks —
+  // только когда список неразобранных замечаний изменился (нет — не трогать).
+  saveFile: (id: number, sheet: string, rows: MarkingRow[], remarks?: MarkingRemark[]) =>
+    request<void>(filePath(id), { method: 'PUT', body: JSON.stringify(remarks ? { sheet, rows, remarks } : { sheet, rows }) }),
+  // Разобрать заново по другому листу (нужен сохранённый исходник); проверка и отметка о выгрузке сбрасываются.
+  changeSheet: (id: number, sheet: string) =>
+    request<MarkingFile>(`${filePath(id)}/sheet`, { method: 'POST', body: JSON.stringify({ sheet }) }).then(file),
+  // ИИ проверяет СОХРАНЁННУЮ таблицу (ничего не меняет — только замечания, они сохраняются на сервере).
+  checkFile: (id: number) => request<MarkingCheck>(`${filePath(id)}/check`, { method: 'POST' }),
+  // Скачать таблицу Excel сохранённого состояния; сервер ставит отметку о выгрузке.
+  exportFile: (id: number) => downloadFile(`${filePath(id)}/export`, 'маркировки.xlsx', 'Не удалось скачать Excel'),
+  // Отметка о выгрузке после «Скопировать для сайта».
+  markExported: (id: number) => request<void>(`${filePath(id)}/exported`, { method: 'POST' }),
+  deleteFile: (id: number) => request<void>(filePath(id), { method: 'DELETE' }),
   // Запомнить решение человека: этот текст из файла в этом поле больше не спрашивается.
   saveDecision: (field: string, source: string, value: string) =>
     request<void>('/api/marking/decisions', { method: 'POST', body: JSON.stringify({ field, source, value }) }),
-  // Скачать таблицу Excel текущего состояния (с ответами на вопросы).
-  exportXlsx: async (fileName: string, rows: MarkingRow[]) => {
-    const body = { fileName, rows: rows.map((row) => ({ cells: Object.fromEntries(Object.entries(row.cells).map(([key, cell]) => [key, { value: cell.value, status: cell.status }])) })) }
-    const response = await fetch('/api/marking/export', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({})) as { error?: { message?: string } }
-      throw new Error(error.error?.message ?? 'Не удалось скачать Excel')
-    }
-    await saveResponse(response, `${fileName.replace(/\.[^.]+$/, '')}-маркировка.xlsx`)
-  },
   aiSettings: () => request<MarkingAISettings>('/api/marking/ai'),
   // models — выбор модели слота; не заданная модель не меняется.
   changeAiSettings: (firstEnabled: boolean, secondEnabled: boolean, models?: { firstModel?: string; secondModel?: string }) =>

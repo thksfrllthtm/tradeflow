@@ -1,15 +1,20 @@
-/* Маркировки: каркас — .directory-page и .dir-head (list-page.css), этапы — steps.css. Страница — на высоту экрана,
-   прокручивается только таблица (шапка и столбец «Строка» закреплены). */
+/* Маркировки: каркас — .directory-page и .dir-head (list-page.css); список файлов — классы списка партий NTIN (nct.css).
+   Страница файла — на высоту экрана, прокручивается только таблица (шапка и столбец «Строка» закреплены). */
 
-/* Этап «Файл»: зона загрузки — на всю оставшуюся высоту (и с файлом — заменить); выбор листа — строкой над ней. */
+/* Список: загрузка файла — зона на всю оставшуюся высоту. Подписи хода работы длиннее, чем у партий NTIN, — столбец шире. */
 .mk-page > .drop-zone { flex: 1 1 auto; }
-.mk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.mk-page .nct-batches .nct-progress-col { width: 500px; }
+.mk-page .nct-progress li > span { overflow: hidden; text-overflow: ellipsis; }
+
+/* Выбор листа — в шапке рядом с кнопками. */
 .mk-sheet { display: flex; align-items: center; gap: 8px; }
 .mk-sheet select { width: auto; max-width: 240px; margin: 0; }
 
 .mk-status-line { margin: 0; padding: 12px 16px; border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text-2); font-size: var(--fs-base); }
 
-/* Этап «Таблица»: итог — он же легенда цветов ячеек (плашки — те же фоны). */
+/* Итог — он же легенда цветов ячеек (плашки — те же фоны); справа — ненавязчиво, сохранена ли таблица. */
+.mk-summary-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+.mk-save { color: var(--tf-muted); font-size: var(--fs-sm); }
 .mk-summary { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
 .mk-summary > span { padding: 1px 8px; border-radius: var(--tf-radius-sm); color: var(--tf-text); }
 .mk-summary > .mk-key-fixed { background: var(--tf-ok-bg); }

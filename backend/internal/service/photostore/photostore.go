@@ -7,12 +7,14 @@ package photostore
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"regexp"
 	"strings"
 	"sync"
@@ -41,6 +43,16 @@ var dataURLPrefixes = map[string]string{
 
 var contentTypes = map[string]string{"jpg": "image/jpeg", "png": "image/png"}
 
+// Исходные Excel раздела «Маркировки» лежат в том же бакете под ключом marking/<id файла>-<случайное>.<xlsx|xls>.
+// Это не фото: keyPattern их не пропускает, поэтому /api/photos их не отдаёт, а сборка мусора фото не удаляет.
+var (
+	markingKeyPattern = regexp.MustCompile(`^marking/[0-9]+-[0-9a-f]{32}\.(xlsx|xls)$`)
+	markingTypes      = map[string]string{
+		".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+		".xls":  "application/vnd.ms-excel",
+	}
+)
+
 // Config — доступ к бакету R2: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET.
 type Config struct {
 	AccountID       string
@@ -57,7 +69,7 @@ type Object struct {
 
 // backend — где лежат байты фото: R2 или память (тесты).
 type backend interface {
-	put(ctx context.Context, key string, data []byte, contentType string) error
+	put(ctx context.Context, key string, body io.Reader, size int64, contentType string) error
 	get(ctx context.Context, key string) ([]byte, error)
 	list(ctx context.Context) ([]Object, error)
 	remove(ctx context.Context, key string) error
@@ -122,7 +134,7 @@ func (s *Store) Put(ctx context.Context, value string) (string, error) {
 		}
 		sum := sha256.Sum256(data)
 		key := hex.EncodeToString(sum[:]) + "." + ext
-		if err := s.backend.put(ctx, key, data, contentTypes[ext]); err != nil {
+		if err := s.backend.put(ctx, key, bytes.NewReader(data), int64(len(data)), contentTypes[ext]); err != nil {
 			return "", fmt.Errorf("photo store: put %s: %w", key, err)
 		}
 		return RefPrefix + key, nil
@@ -175,14 +187,59 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 	return s.backend.remove(ctx, key)
 }
 
+// IsMarkingKey — ключ исходника маркировок (marking/…) в формате PutMarkingSource.
+func IsMarkingKey(key string) bool {
+	return markingKeyPattern.MatchString(key)
+}
+
+// PutMarkingSource сохраняет исходный Excel файла маркировок id (body длиной size байт пишется потоком) и возвращает
+// его ключ: marking/<id>-<32 случайных hex>.<расширение fileName> — непредсказуемый. Выключенное хранилище — "" без
+// ошибки; не .xlsx и не .xls — ошибка.
+func (s *Store) PutMarkingSource(ctx context.Context, id int64, fileName string, body io.Reader, size int64) (string, error) {
+	if !s.Enabled() {
+		return "", nil
+	}
+	ext := strings.ToLower(path.Ext(fileName))
+	contentType, ok := markingTypes[ext]
+	if !ok {
+		return "", fmt.Errorf("photo store: not an Excel file %q", fileName)
+	}
+	key := fmt.Sprintf("marking/%d-%s%s", id, hex.EncodeToString(randomBytes(16)), ext)
+	if err := s.backend.put(ctx, key, body, size, contentType); err != nil {
+		return "", fmt.Errorf("photo store: put %s: %w", key, err)
+	}
+	return key, nil
+}
+
+// MarkingSource — исходный Excel по ключу из PutMarkingSource; нет, ключ чужой или хранилище выключено — ErrNotFound.
+func (s *Store) MarkingSource(ctx context.Context, key string) ([]byte, error) {
+	if !s.Enabled() || !markingKeyPattern.MatchString(key) {
+		return nil, ErrNotFound
+	}
+	return s.backend.get(ctx, key)
+}
+
+// DeleteMarkingSource удаляет исходный Excel; удалённый раньше — не ошибка.
+func (s *Store) DeleteMarkingSource(ctx context.Context, key string) error {
+	if !s.Enabled() || !markingKeyPattern.MatchString(key) {
+		return ErrNotFound
+	}
+	return s.backend.remove(ctx, key)
+}
+
+func randomBytes(n int) []byte {
+	b := make([]byte, n)
+	_, _ = rand.Read(b) // crypto/rand.Read не возвращает ошибок
+	return b
+}
+
 type r2Backend struct {
 	client *minio.Client
 	bucket string
 }
 
-func (b *r2Backend) put(ctx context.Context, key string, data []byte, contentType string) error {
-	_, err := b.client.PutObject(ctx, b.bucket, key, bytes.NewReader(data), int64(len(data)),
-		minio.PutObjectOptions{ContentType: contentType})
+func (b *r2Backend) put(ctx context.Context, key string, body io.Reader, size int64, contentType string) error {
+	_, err := b.client.PutObject(ctx, b.bucket, key, body, size, minio.PutObjectOptions{ContentType: contentType})
 	return err
 }
 
@@ -229,10 +286,14 @@ type memoryBackend struct {
 	objects map[string]memoryObject
 }
 
-func (b *memoryBackend) put(_ context.Context, key string, data []byte, _ string) error {
+func (b *memoryBackend) put(_ context.Context, key string, body io.Reader, _ int64, _ string) error {
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return err
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.objects[key] = memoryObject{data: bytes.Clone(data), modified: time.Now()}
+	b.objects[key] = memoryObject{data: data, modified: time.Now()}
 	return nil
 }
 
@@ -265,7 +326,7 @@ func (b *memoryBackend) remove(_ context.Context, key string) error {
 
 type failingBackend struct{ err error }
 
-func (b failingBackend) put(context.Context, string, []byte, string) error { return b.err }
+func (b failingBackend) put(context.Context, string, io.Reader, int64, string) error { return b.err }
 
 func (b failingBackend) get(context.Context, string) ([]byte, error) { return nil, b.err }
 

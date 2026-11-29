@@ -94,7 +94,7 @@ func remarksReply(items ...map[string]any) string {
 }
 
 func fakeService(repo *memoryRepository, first, second *fakeModel, chosen ...*fakeModel) *Service {
-	return NewService(repo, slotSource(first, second, chosen))
+	return NewService(repo, nil, nil, slotSource(first, second, chosen))
 }
 
 func okCell(source, value string) Cell { return Cell{Source: source, Value: value, Status: StatusOK} }

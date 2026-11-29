@@ -13,6 +13,7 @@ import { UserActionsPage } from '@/features/userActions/UserActionsPage'
 import { DocumentsBasePage } from '@/features/documentsBase/DocumentsBasePage'
 import { DataUpdatesPage } from '@/features/dataUpdates/DataUpdatesPage'
 import { MarkingPage } from '@/features/marking/MarkingPage'
+import { MarkingListPage } from '@/features/marking/MarkingListPage'
 import { CeramicsPage } from '@/features/ceramics/CeramicsPage'
 import { DecisionsPage } from '@/features/decisions/DecisionsPage'
 import { HomePage } from '@/features/home/HomePage'
@@ -109,7 +110,9 @@ export function App() {
     case 'userActions': return isAdmin(user) ? <UserActionsPage user={user} onLogout={() => void logout()} /> : null
     case 'documentsBase': return isAdmin(user) ? <DocumentsBasePage user={user} onLogout={() => void logout()} /> : null
     case 'dataUpdates': return isAdmin(user) ? <DataUpdatesPage user={user} onLogout={() => void logout()} /> : null
-    case 'marking': return isAdmin(user) ? <MarkingPage user={user} onLogout={() => void logout()} /> : null
+    case 'marking': return !isAdmin(user) ? null : route.fileId
+      ? <MarkingPage key={route.fileId} user={user} fileId={route.fileId} onLogout={() => void logout()} />
+      : <MarkingListPage user={user} onLogout={() => void logout()} />
     case 'decisions': return <DecisionsPage user={user} onLogout={() => void logout()} />
     case 'ceramics': return !canCeramics(user) ? null : <CeramicsPage user={user} tab={route.tab} onLogout={() => void logout()} />
     case 'utilFee': return <UtilFeePage user={user} onLogout={() => void logout()} />

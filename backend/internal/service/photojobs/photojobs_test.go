@@ -86,7 +86,7 @@ func TestOrphanKeys(t *testing.T) {
 		{Key: key(3), LastModified: fresh}, // свежее: может быть ещё не сохранено
 		{Key: "readme.txt", LastModified: old},
 	}
-	got, err := orphanKeys(list, map[string]bool{key(2): true}, now)
+	got, err := orphanKeys(list, map[string]bool{key(2): true}, now, isPhotoKey)
 	if err != nil || fmt.Sprint(got) != fmt.Sprint([]string{key(1)}) {
 		t.Fatalf("got %v, %v", got, err)
 	}
@@ -97,24 +97,24 @@ func TestOrphanKeys(t *testing.T) {
 	for i := 61; i < 300; i++ {
 		referenced[key(i)] = true
 	}
-	if got, err := orphanKeys(list, referenced, now); err == nil || got != nil {
+	if got, err := orphanKeys(list, referenced, now, isPhotoKey); err == nil || got != nil {
 		t.Fatalf("61 из 300: ждали предохранитель, got %d, %v", len(got), err)
 	}
 	// 51 из 300 (17%) и 50 из 100 (50%, но не больше 50) — удаляются.
 	for i := 51; i <= 60; i++ {
 		referenced[key(i)] = true
 	}
-	if got, err := orphanKeys(list, referenced, now); err != nil || len(got) != 51 {
+	if got, err := orphanKeys(list, referenced, now, isPhotoKey); err != nil || len(got) != 51 {
 		t.Fatalf("51 из 300: got %d, %v", len(got), err)
 	}
-	if got, err := orphanKeys(objects(100, old), map[string]bool{}, now); err == nil {
+	if got, err := orphanKeys(objects(100, old), map[string]bool{}, now, isPhotoKey); err == nil {
 		t.Fatalf("100 из 100: ждали предохранитель, got %d", len(got))
 	}
 	half := map[string]bool{}
 	for i := 50; i < 100; i++ {
 		half[key(i)] = true
 	}
-	if got, err := orphanKeys(objects(100, old), half, now); err != nil || len(got) != 50 {
+	if got, err := orphanKeys(objects(100, old), half, now, isPhotoKey); err != nil || len(got) != 50 {
 		t.Fatalf("50 из 100: got %d, %v", len(got), err)
 	}
 }
@@ -150,5 +150,94 @@ func TestCollectGarbage(t *testing.T) {
 	}
 	if _, _, err := store.Get(ctx, keptKey); err != nil {
 		t.Fatalf("нужное фото удалено: %v", err)
+	}
+}
+
+// Исходники маркировок marking/… — не фото: сборка мусора их не удаляет (ссылок на них в photos нет).
+func TestCollectGarbageKeepsMarkingSources(t *testing.T) {
+	ctx := context.Background()
+	store := photostore.NewMemory()
+	source, err := store.PutMarkingSource(ctx, 7, "заказ.xlsx", strings.NewReader("excel"), int64(len("excel")))
+	if err != nil || !strings.HasPrefix(source, "marking/7-") {
+		t.Fatalf("key %q, %v", source, err)
+	}
+	orphan, _ := store.Put(ctx, pngDataURL)
+	none := func(context.Context) (map[string]bool, error) { return map[string]bool{}, nil }
+	if deleted, err := collectGarbage(ctx, store, none, time.Now().Add(72*time.Hour)); err != nil || deleted != 1 {
+		t.Fatalf("deleted=%d err=%v", deleted, err)
+	}
+	if _, _, err := store.Get(ctx, strings.TrimPrefix(orphan, photostore.RefPrefix)); !errors.Is(err, photostore.ErrNotFound) {
+		t.Fatalf("мусор не удалён: %v", err)
+	}
+	if data, err := store.MarkingSource(ctx, source); err != nil || string(data) != "excel" {
+		t.Fatalf("исходник маркировок удалён: %q %v", data, err)
+	}
+}
+
+// Предохранитель считает долю только среди фото: много исходников маркировок его не ослабляют.
+func TestOrphanKeysShareCountsOnlyPhotos(t *testing.T) {
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	list := objects(100, now.Add(-49*time.Hour))
+	for i := range 1000 {
+		list = append(list, photostore.Object{Key: fmt.Sprintf("marking/%d-%032x.xlsx", i, i), LastModified: now.Add(-49 * time.Hour)})
+	}
+	if got, err := orphanKeys(list, map[string]bool{}, now, isPhotoKey); err == nil {
+		t.Fatalf("100 фото из 100 без ссылок: ждали предохранитель, got %d", len(got))
+	}
+}
+
+// Сироты исходников маркировок: без записи и старше порога — удаляются; свежие и со ссылкой из marking_files — нет;
+// фото проход маркировок не трогает.
+func TestCollectMarkingGarbage(t *testing.T) {
+	ctx := context.Background()
+	store := photostore.NewMemory()
+	put := func(id int64) string {
+		key, err := store.PutMarkingSource(ctx, id, "заказ.xlsx", strings.NewReader("excel"), int64(len("excel")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	kept, orphan := put(1), put(2)
+	photo, _ := store.Put(ctx, pngDataURL)
+	referenced := func(context.Context) (map[string]bool, error) { return map[string]bool{kept: true}, nil }
+
+	if deleted, err := collectMarkingGarbage(ctx, store, referenced, time.Now()); err != nil || deleted != 0 {
+		t.Fatalf("свежие: deleted=%d err=%v", deleted, err)
+	}
+	if deleted, err := collectMarkingGarbage(ctx, store, referenced, time.Now().Add(72*time.Hour)); err != nil || deleted != 1 {
+		t.Fatalf("deleted=%d err=%v", deleted, err)
+	}
+	if _, err := store.MarkingSource(ctx, orphan); !errors.Is(err, photostore.ErrNotFound) {
+		t.Fatalf("сирота не удалена: %v", err)
+	}
+	if _, err := store.MarkingSource(ctx, kept); err != nil {
+		t.Fatalf("исходник со ссылкой удалён: %v", err)
+	}
+	if _, _, err := store.Get(ctx, strings.TrimPrefix(photo, photostore.RefPrefix)); err != nil {
+		t.Fatalf("фото удалено проходом маркировок: %v", err)
+	}
+}
+
+// Предохранитель исходников считается отдельно от фото: много фото со ссылками его не ослабляют.
+func TestOrphanMarkingKeysSafetyGuard(t *testing.T) {
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	old := now.Add(-49 * time.Hour)
+	list := objects(1000, old)
+	referenced := map[string]bool{}
+	for _, object := range list {
+		referenced[object.Key] = true
+	}
+	for i := range 100 {
+		list = append(list, photostore.Object{Key: fmt.Sprintf("marking/%d-%032x.xlsx", i, i), LastModified: old})
+	}
+	if got, err := orphanKeys(list, referenced, now, photostore.IsMarkingKey); err == nil {
+		t.Fatalf("100 исходников из 100 без ссылок: ждали предохранитель, got %d", len(got))
+	}
+	for i := range 50 {
+		referenced[fmt.Sprintf("marking/%d-%032x.xlsx", i, i)] = true
+	}
+	if got, err := orphanKeys(list, referenced, now, photostore.IsMarkingKey); err != nil || len(got) != 50 {
+		t.Fatalf("50 из 100: got %d, %v", len(got), err)
 	}
 }

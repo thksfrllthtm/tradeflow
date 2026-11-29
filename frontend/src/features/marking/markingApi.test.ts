@@ -1,94 +1,120 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MarkingRow, markingApi } from './markingApi'
 
-// Настоящий markingApi.check: сеть подменена — fetch возвращает заготовленный ответ, форма разбирается из вызова.
+// Настоящий markingApi: сеть подменена — fetch возвращает заготовленный ответ, запрос разбирается из вызова.
 const fetchMock = vi.fn()
 
 beforeEach(() => {
   fetchMock.mockReset()
-  fetchMock.mockResolvedValue(new Response(JSON.stringify({ remarks: [], checked: 1, ai: { used: ['first'], error: '' } }), { status: 200 }))
+  fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
   vi.stubGlobal('fetch', fetchMock)
 })
 afterEach(() => { vi.unstubAllGlobals() })
 
-const rows: MarkingRow[] = [
-  { sourceRow: 5, cells: {
-    upper: { source: 'иск. кожа', value: 'Искусственная кожа', status: 'ai', by: 'DeepSeek', options: ['Искусственная кожа', 'Текстиль'], note: 'ИИ не уверен' },
-    sizes: { source: '36-40', value: '36-2, 37-4', status: 'ok' },
-  } },
-  { sourceRow: 7, cells: { upper: { source: '', value: '', status: 'ask' } } },
-]
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
-// Форма последнего запроса.
-function sentForm() {
+// Адрес, метод и тело последнего запроса.
+function sent() {
   const [url, init] = fetchMock.mock.calls[fetchMock.mock.calls.length - 1] as [string, RequestInit]
-  expect(url).toBe('/api/marking/check')
-  expect(init.method).toBe('POST')
-  return init.body as FormData
+  return { url, method: init.method ?? 'GET', body: init.body }
 }
 
-describe('markingApi.check', () => {
-  it('rows — JSON с номером строки и ячейками: только source, value, status', async () => {
-    const result = await markingApi.check(rows)
+const rows: MarkingRow[] = [
+  { sourceRow: 5, cells: { upper: { source: 'иск. кожа', value: 'Искусственная кожа', status: 'ai', by: 'DeepSeek', options: ['Текстиль'], note: 'ИИ не уверен' } } },
+]
 
-    expect(result).toEqual({ remarks: [], checked: 1, ai: { used: ['first'], error: '' } })
-    const form = sentForm()
-    expect(JSON.parse(form.get('rows') as string)).toEqual([
-      { sourceRow: 5, cells: {
-        upper: { source: 'иск. кожа', value: 'Искусственная кожа', status: 'ai' },
-        sizes: { source: '36-40', value: '36-2, 37-4', status: 'ok' },
-      } },
-      { sourceRow: 7, cells: { upper: { source: '', value: '', status: 'ask' } } },
-    ])
-    expect(form.has('file')).toBe(false)
-    expect(form.has('sheet')).toBe(false)
+describe('markingApi.saveFile', () => {
+  it('PUT листа и строк целиком; без remarks — поля нет (замечания на сервере не трогаются)', async () => {
+    await markingApi.saveFile(12, 'Лист1', rows)
+
+    const request = sent()
+    expect(request.url).toBe('/api/marking/files/12')
+    expect(request.method).toBe('PUT')
+    expect(JSON.parse(request.body as string)).toEqual({ sheet: 'Лист1', rows })
   })
 
-  it.each(['заказ.xlsx', 'ЗАКАЗ.XLSX'])('файл %s — в форме file и sheet', async (name) => {
-    await markingApi.check(rows, new File(['xlsx'], name), 'Лист1')
+  it('с remarks — заменяет список неразобранных', async () => {
+    await markingApi.saveFile(12, 'Лист1', rows, [])
 
-    const form = sentForm()
-    expect((form.get('file') as File).name).toBe(name)
+    expect(JSON.parse(sent().body as string)).toEqual({ sheet: 'Лист1', rows, remarks: [] })
+  })
+})
+
+describe('markingApi.takeCreated', () => {
+  it('ответ создания (с итогом ИИ) забирается один раз и только по своему id', async () => {
+    fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', fields: [], rows: [],
+      ai: { used: [], error: 'таймаут DeepSeek' } }, 201))
+    await markingApi.createFile(new File(['xlsx'], 'заказ.xlsx'))
+
+    expect(markingApi.takeCreated(13)).toBeUndefined()
+    expect(markingApi.takeCreated(12)).toMatchObject({ id: 12, ai: { used: [], error: 'таймаут DeepSeek' } })
+    expect(markingApi.takeCreated(12)).toBeUndefined()
+  })
+})
+
+describe('markingApi.file', () => {
+  it('404 — ошибка со status 404 и понятным текстом', async () => {
+    fetchMock.mockResolvedValue(json({ error: { message: 'not found' } }, 404))
+
+    await expect(markingApi.file(12)).rejects.toMatchObject({ status: 404, message: 'Файл не найден: его удалили или ссылка неверная' })
+  })
+
+  it('старый сервер без новых полей — запасные значения', async () => {
+    fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', fields: [], rows: [] }))
+
+    expect(await markingApi.file(12)).toMatchObject({ ai: { used: [], error: '' }, check: null, exportedAt: null, hasSource: false })
+  })
+})
+
+describe('markingApi.files', () => {
+  it('нет полей в строке списка — нули, false и пустые строки', async () => {
+    fetchMock.mockResolvedValue(json([{ id: 3, name: 'заказ.xlsx' }]))
+
+    expect(await markingApi.files()).toEqual([{ id: 3, name: 'заказ.xlsx', sheet: '', rows: 0, ready: 0, ask: 0, checked: false, remarks: 0,
+      exportedAt: null, hasSource: false, createdByName: '', createdAt: '' }])
+  })
+})
+
+describe('markingApi.createFile', () => {
+  it('multipart: file и лист', async () => {
+    fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', fields: [], rows: [] }, 201))
+
+    const created = await markingApi.createFile(new File(['xlsx'], 'заказ.xlsx'), 'Лист1')
+
+    expect(created.id).toBe(12)
+    const request = sent()
+    expect(request.url).toBe('/api/marking/files')
+    expect(request.method).toBe('POST')
+    const form = request.body as FormData
+    expect((form.get('file') as File).name).toBe('заказ.xlsx')
     expect(form.get('sheet')).toBe('Лист1')
-    expect(form.has('rows')).toBe(true)
-  })
-
-  it('файл .xls — только rows (фото из .xls сервер не читает)', async () => {
-    await markingApi.check(rows, new File(['xls'], 'заказ.xls'), 'Лист1')
-
-    const form = sentForm()
-    expect([...form.keys()]).toEqual(['rows'])
-  })
-
-  it('ошибка сервера {error:{message}} — исключение с этим текстом', async () => {
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: { message: 'ИИ выключен: проверка недоступна', field: 'ai' } }), { status: 400 }))
-
-    await expect(markingApi.check(rows)).rejects.toThrow('ИИ выключен: проверка недоступна')
   })
 
   it('ошибка сервера без тела — общий текст', async () => {
     fetchMock.mockResolvedValue(new Response('Bad Gateway', { status: 502 }))
 
-    await expect(markingApi.check(rows)).rejects.toThrow('Не удалось проверить таблицу')
+    await expect(markingApi.createFile(new File(['xlsx'], 'заказ.xlsx'))).rejects.toThrow('Не удалось разобрать файл')
   })
 })
 
 describe('markingApi.changeAiSettings', () => {
   // Тело последнего запроса PUT /api/marking/ai.
   function sentBody() {
-    const [url, init] = fetchMock.mock.calls[fetchMock.mock.calls.length - 1] as [string, RequestInit]
-    expect(url).toBe('/api/marking/ai')
-    expect(init.method).toBe('PUT')
-    return JSON.parse(init.body as string)
+    const request = sent()
+    expect(request.url).toBe('/api/marking/ai')
+    expect(request.method).toBe('PUT')
+    return JSON.parse(request.body as string)
   }
 
   it('без моделей — только переключатели', async () => {
+    fetchMock.mockResolvedValue(json({}))
     await markingApi.changeAiSettings(true, false)
 
     expect(sentBody()).toEqual({ firstEnabled: true, secondEnabled: false })
   })
 
   it('с моделью слота — только заданная модель', async () => {
+    fetchMock.mockResolvedValue(json({}))
     await markingApi.changeAiSettings(false, true, { secondModel: 'deepseek-flash' })
 
     expect(sentBody()).toEqual({ firstEnabled: false, secondEnabled: true, secondModel: 'deepseek-flash' })

@@ -1,6 +1,7 @@
 package marking
 
-// Сервис раздела: разбор файла с памятью решений человека и ИИ, запись решений, переключатели моделей.
+// Сервис раздела: разбор файла с памятью решений человека и ИИ, запись решений, переключатели моделей; загруженные
+// файлы — files.go.
 
 import (
 	"context"
@@ -40,13 +41,16 @@ var (
 
 type Service struct {
 	repository Repository
+	files      FileRepository
+	sources    SourceStore
 	slot       func(first bool, model string) SlotModel
 }
 
-// NewService — slot отдаёт модель слота: first — первый, иначе второй; model — выбранная для маркировок, "" или не
-// из списка слота — модель агента ТН ВЭД; никогда не nil.
-func NewService(repository Repository, slot func(first bool, model string) SlotModel) *Service {
-	return &Service{repository: repository, slot: slot}
+// NewService — files — загруженные файлы в БД, sources — их исходные Excel (R2); slot отдаёт модель слота: first —
+// первый, иначе второй; model — выбранная для маркировок, "" или не из списка слота — модель агента ТН ВЭД; никогда
+// не nil.
+func NewService(repository Repository, files FileRepository, sources SourceStore, slot func(first bool, model string) SlotModel) *Service {
+	return &Service{repository: repository, files: files, sources: sources, slot: slot}
 }
 
 // AIStatus — какие модели ответили и что сломалось.

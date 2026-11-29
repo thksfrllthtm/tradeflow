@@ -102,8 +102,9 @@ func NewServer(database *repository.Repository, cfg config.Config) *Server {
 	}
 	server.nct = nct.NewService(database, nctClients, cfg.NCTBaseURL, server.agent,
 		time.Duration(max(cfg.NCTPollMinutes, 1))*time.Minute)
-	// Маркировки спрашивают обе модели агента напрямую (слоты), вне ролей, дневного лимита и бюджета тени.
-	server.marking = marking.NewService(database, func(first bool, model string) marking.SlotModel {
+	// Маркировки спрашивают обе модели агента напрямую (слоты), вне ролей, дневного лимита и бюджета тени;
+	// исходные Excel загруженных файлов — в том же R2, что и фото (под marking/…).
+	server.marking = marking.NewService(database, database, photos, func(first bool, model string) marking.SlotModel {
 		return server.agent.SlotModel(first, model)
 	})
 	return server
@@ -440,10 +441,16 @@ func (s *Server) Router() *gin.Engine {
 	// Маркировки обуви для m-ark.asia — только администратор.
 	markingRoutes := router.Group("/api/marking")
 	markingRoutes.Use(s.requireUser, s.requireAdmin)
-	markingRoutes.POST("/parse", s.parseMarking)
+	markingRoutes.GET("/files", s.listMarkingFiles)
+	markingRoutes.POST("/files", s.createMarkingFile)
+	markingRoutes.GET("/files/:id", s.markingFile)
+	markingRoutes.PUT("/files/:id", s.saveMarkingFile)
+	markingRoutes.DELETE("/files/:id", s.deleteMarkingFile)
+	markingRoutes.POST("/files/:id/sheet", s.changeMarkingSheet)
+	markingRoutes.POST("/files/:id/check", s.checkMarkingFile)
+	markingRoutes.GET("/files/:id/export", s.exportMarkingFile)
+	markingRoutes.POST("/files/:id/exported", s.markMarkingExported)
 	markingRoutes.POST("/decisions", s.saveMarkingDecision)
-	markingRoutes.POST("/export", s.exportMarking)
-	markingRoutes.POST("/check", s.checkMarking)
 	markingRoutes.GET("/ai", s.markingAI)
 	markingRoutes.PUT("/ai", s.changeMarkingAI)
 

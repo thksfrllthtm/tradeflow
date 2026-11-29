@@ -24,7 +24,7 @@ export function sourceCells(result: MarkingResult, field: string, source: string
 
 // Новый результат: ответ человека во все ячейки поля с той же ошибкой (тот же текст из файла и то же значение from).
 // Варианты и пояснение остаются — понадобятся, если человек передумает.
-export function applyDecision(result: MarkingResult, field: string, source: string, from: string, value: string): MarkingResult {
+export function applyDecision<T extends MarkingResult>(result: T, field: string, source: string, from: string, value: string): T {
   const key = sourceKey(source)
   return {
     ...result,
@@ -49,7 +49,7 @@ export function countStatuses(result: MarkingResult) {
 export const selectOptions = (suggested: string[] = [], all: string[] = []) => [...new Set([...suggested, ...all])]
 
 // Новый результат: значение человека в поле field только у строк файла sourceRows (правка по замечанию проверки).
-export function applyToRows(result: MarkingResult, field: string, sourceRows: number[], value: string): MarkingResult {
+export function applyToRows<T extends MarkingResult>(result: T, field: string, sourceRows: number[], value: string): T {
   const wanted = new Set(sourceRows)
   return {
     ...result,

@@ -1,5 +1,6 @@
 // Package photojobs — фоновые задачи фото в R2: однократный перенос старых data URL из БД в R2 и ежедневная
-// сборка мусора (фото в R2, на которые не ссылается ни одна строка БД). Работают только при настроенном R2.
+// сборка мусора (фото и исходники маркировок в R2, на которые не ссылается ни одна строка БД; каждый вид — своим
+// проходом). Работают только при настроенном R2.
 package photojobs
 
 import (
@@ -22,7 +23,8 @@ const (
 	gcInterval   = 24 * time.Hour
 	// gcMinAge — свежие фото не удаляются: загруженное фото попадает в БД при сохранении, чуть позже.
 	gcMinAge = 48 * time.Hour
-	// Предохранитель: удалить больше gcMaxShare всех фото и больше gcMaxCount — похоже на чужую или пустую БД
+	// Предохранитель (у фото и у исходников маркировок — отдельно): удалить больше gcMaxShare всех объектов своего
+	// вида и больше gcMaxCount — похоже на чужую или пустую БД
 	// (локальная БД с бакетом прода), удаление не выполняется.
 	gcMaxShare = 0.2
 	gcMaxCount = 50
@@ -45,6 +47,9 @@ func Start(ctx context.Context, repo *repository.Repository, store *photostore.S
 			}
 			if _, err := collectGarbage(ctx, store, repo.ReferencedPhotoKeys, time.Now()); err != nil {
 				log.Printf("photo gc: %v", err)
+			}
+			if _, err := collectMarkingGarbage(ctx, store, repo.MarkingSourceKeys, time.Now()); err != nil {
+				log.Printf("marking gc: %v", err)
 			}
 			timer.Reset(gcInterval)
 		}
@@ -120,45 +125,66 @@ func convertPhotos(ctx context.Context, store *photostore.Store, raw repository.
 }
 
 // collectGarbage удаляет из R2 фото, на которые не ссылается БД и которые старше gcMinAge; возвращает число
-// удалённых. Список R2 читается до ссылок из БД: фото, сохранённое в БД между ними, не удалится.
+// удалённых. Исходники маркировок не трогает.
 func collectGarbage(ctx context.Context, store *photostore.Store, referenced func(context.Context) (map[string]bool, error), now time.Time) (int, error) {
+	return sweep(ctx, "photo gc", store, referenced, isPhotoKey, store.Delete, now)
+}
+
+// collectMarkingGarbage удаляет из R2 исходники маркировок marking/…, на которые не ссылается ни один
+// marking_files.source_key (запись удалили при недоступном R2, процесс упал до записи ключа) и которые старше
+// gcMinAge; фото не трогает, предохранитель считает долю только среди исходников.
+func collectMarkingGarbage(ctx context.Context, store *photostore.Store, referenced func(context.Context) (map[string]bool, error), now time.Time) (int, error) {
+	return sweep(ctx, "marking gc", store, referenced, photostore.IsMarkingKey, store.DeleteMarkingSource, now)
+}
+
+func isPhotoKey(key string) bool { return photostore.IsRef(photostore.RefPrefix + key) }
+
+// sweep удаляет объекты своего вида (match), на которые не ссылается БД; name — начало строки журнала. Список R2
+// читается до ссылок из БД: объект, сохранённый в БД между ними, не удалится.
+func sweep(ctx context.Context, name string, store *photostore.Store, referenced func(context.Context) (map[string]bool, error),
+	match func(string) bool, remove func(context.Context, string) error, now time.Time) (int, error) {
 	objects, err := store.List(ctx)
 	if err != nil {
 		return 0, err
 	}
-	// Без ссылок из БД нельзя отличить мусор от нужных фото — пропуск.
+	// Без ссылок из БД нельзя отличить мусор от нужных объектов — пропуск.
 	keys, err := referenced(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("referenced keys: %w", err)
 	}
-	orphans, err := orphanKeys(objects, keys, now)
+	orphans, err := orphanKeys(objects, keys, now, match)
 	if err != nil {
 		return 0, err
 	}
 	deleted := 0
 	for _, key := range orphans {
-		if err := store.Delete(ctx, key); err != nil {
-			log.Printf("photo gc: %d objects, %d referenced, deleted %d of %d", len(objects), len(keys), deleted, len(orphans))
+		if err := remove(ctx, key); err != nil {
+			log.Printf("%s: %d objects, %d referenced, deleted %d of %d", name, len(objects), len(keys), deleted, len(orphans))
 			return deleted, err
 		}
 		deleted++
 	}
-	log.Printf("photo gc: %d objects, %d referenced, deleted %d", len(objects), len(keys), deleted)
+	log.Printf("%s: %d objects, %d referenced, deleted %d", name, len(objects), len(keys), deleted)
 	return deleted, nil
 }
 
-// orphanKeys — ключи фото без ссылок из БД и старше gcMinAge (объекты с чужими ключами не трогаются).
-// Ошибка — сработал предохранитель: удалять пришлось бы слишком много.
-func orphanKeys(objects []photostore.Object, referenced map[string]bool, now time.Time) ([]string, error) {
+// orphanKeys — ключи своего вида (match) без ссылок из БД и старше gcMinAge; объекты другого вида не трогаются и в
+// долю предохранителя не входят. Ошибка — сработал предохранитель: удалять пришлось бы слишком много.
+func orphanKeys(objects []photostore.Object, referenced map[string]bool, now time.Time, match func(string) bool) ([]string, error) {
 	var orphans []string
+	total := 0
 	for _, object := range objects {
-		if !referenced[object.Key] && now.Sub(object.LastModified) > gcMinAge && photostore.IsRef(photostore.RefPrefix+object.Key) {
+		if !match(object.Key) {
+			continue
+		}
+		total++
+		if !referenced[object.Key] && now.Sub(object.LastModified) > gcMinAge {
 			orphans = append(orphans, object.Key)
 		}
 	}
-	if len(orphans) > gcMaxCount && float64(len(orphans)) > gcMaxShare*float64(len(objects)) {
+	if len(orphans) > gcMaxCount && float64(len(orphans)) > gcMaxShare*float64(total) {
 		return nil, fmt.Errorf("SAFETY GUARD: %d of %d objects unreferenced, nothing deleted (database does not match the bucket?)",
-			len(orphans), len(objects))
+			len(orphans), total)
 	}
 	return orphans, nil
 }

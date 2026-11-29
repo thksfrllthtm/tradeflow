@@ -337,7 +337,7 @@ func (r *memoryRepository) SaveSetting(_ context.Context, key, value string, _ i
 // newTestService — сервис со сценарными моделями слотов: first, second — модели агента, chosen — модели, которые
 // маркировки могут выбрать (по имени).
 func newTestService(repo *memoryRepository, first, second *scriptedModel, chosen ...*scriptedModel) *Service {
-	return NewService(repo, slotSource(first, second, chosen))
+	return NewService(repo, nil, nil, slotSource(first, second, chosen))
 }
 
 // slotSource — источник слота: выбранная для маркировок модель из chosen по имени, иначе модель агента first, second.

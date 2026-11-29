@@ -108,8 +108,11 @@ var actionLabels = map[string]string{
 	"DELETE /api/nct/rows/:id/request":          "Удаление заявки в НКТ",
 	"POST /api/nct/rows/:id/cancel":             "Отзыв заявки НКТ с модерации",
 
-	"POST /api/marking/decisions": "Решение по маркировке",
-	"PUT /api/marking/ai":         "Модели ИИ маркировок",
+	"POST /api/marking/files":           "Загрузка файла маркировок",
+	"DELETE /api/marking/files/:id":     "Удаление файла маркировок",
+	"POST /api/marking/files/:id/sheet": "Смена листа файла маркировок",
+	"POST /api/marking/decisions":       "Решение по маркировке",
+	"PUT /api/marking/ai":               "Модели ИИ маркировок",
 }
 
 // notRecorded — POST без изменений данных (расчёты, проверки, поиск, выгрузки) и регистрация (на проде закрыта).
@@ -132,9 +135,10 @@ var notRecorded = map[string]bool{
 	"POST /api/ceramics/analyze":           true,
 	"POST /api/ceramics/price":             true,
 	"POST /api/nct/refresh":                true,
-	"POST /api/marking/parse":              true,
-	"POST /api/marking/export":             true,
-	"POST /api/marking/check":              true,
+	// Маркировки: сохранение таблицы после каждого ответа человека, проверка и отметка о выгрузке — слишком часто.
+	"PUT /api/marking/files/:id":           true,
+	"POST /api/marking/files/:id/check":    true,
+	"POST /api/marking/files/:id/exported": true,
 }
 
 // recordAction — после обработчика: изменение от вошедшего сотрудника (его кладёт requireUser) пишется
