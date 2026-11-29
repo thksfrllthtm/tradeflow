@@ -1,4 +1,4 @@
-import { Fragment, KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
+import { Fragment, KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
@@ -7,7 +7,7 @@ import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, DownloadIcon, InfoIcon, RedoIcon, SearchIcon, UndoIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { Popover, usePopover } from '@/shared/components/Popover/Popover'
-import { Segmented } from '@/shared/components/Segmented/Segmented'
+import { Segmented, SegmentedOption } from '@/shared/components/Segmented/Segmented'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { paths } from '@/shared/router/router'
@@ -609,7 +609,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       </>}
 
       {/* В ключе и область: бейдж столбца на уже открытой ячейке открывает окошко заново с «все незаполненные». */}
-      {!parsing && editing && editRow && editField && editCellValue && <Popover key={`${editing.index}|${editing.key}|${editing.scope ?? ''}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} width={360} className="mk-pop">
+      {/* Ширина — в CSS (.mk-pop-cell): с ней окошко меряется уже при первом размещении. */}
+      {!parsing && editing && editRow && editField && editCellValue && <Popover key={`${editing.index}|${editing.key}|${editing.scope ?? ''}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} className="mk-pop mk-pop-cell">
         <CellEditor field={editField} rows={`строка ${editing.index + 1}`} cell={editCellValue} same={same} empty={emptyRows} all={columnRows} remember={remember} scope={editing.scope}
           onPick={(value, scope) => {
             // Незаполненные и весь столбец — всегда (другие ячейки могут отличаться); «эта ячейка» — исключение, не запоминается.
@@ -773,10 +774,21 @@ function CellEditor({ field, rows, noScope, cell, same, empty, all, remember, sc
   const [active, setActive] = useState(() => field.options && cell.value ? selectOptions(cell.options, field.options).indexOf(cell.value) : -1)
   // «С таким же текстом» — только у списка и непустого текста из файла (по нему сервер запоминает ответ).
   const bySource = Boolean(field.options && cell.source.trim())
+  // Вариант «Куда» показываем, только если он отличается от «Ячейки»: такой же текст — есть ещё такие ячейки или ответ
+  // запомнится на будущее; пустые — есть пустые кроме открытой (empty — вместе с ней); весь столбец — в нём не одна строка.
+  const shown: Record<MarkingScope, boolean> = { cell: true, same: bySource && (same > 1 || remember), empty: empty > 1, all: all > 1 }
+  const scopes = ([
+    { value: 'cell', label: 'Ячейка' },
+    { value: 'same', label: 'Такой же текст', count: same },
+    { value: 'empty', label: 'Пустые', count: empty - (cell.value.trim() ? 1 : 0) },
+    { value: 'all', label: 'Весь столбец', count: all },
+  ] satisfies SegmentedOption<MarkingScope>[]).filter((option) => shown[option.value])
   // По умолчанию — область бейджа столбца; у вопроса со списком: в файле пусто — все незаполненные, такая же ошибка
-  // ещё есть — с таким же текстом, иначе ячейка; не вопрос или текст — ячейка.
-  const [scope, setScope] = useState<MarkingScope>(() => initial && (initial !== 'same' || bySource) ? initial
-    : cell.status !== 'ask' || !field.options ? 'cell' : !cell.source.trim() ? 'empty' : same > 1 || remember ? 'same' : 'cell')
+  // ещё есть — с таким же текстом, иначе ячейка; не вопрос или текст — ячейка. Вариант скрыт — ячейка.
+  const [scope, setScope] = useState<MarkingScope>(() => {
+    const wanted = initial ?? (cell.status !== 'ask' || !field.options ? 'cell' : !cell.source.trim() ? 'empty' : same > 1 || remember ? 'same' : 'cell')
+    return shown[wanted] ? wanted : 'cell'
+  })
   const pick = (value: string) => onPick(value, scope)
   const words = norm(query).split(/\s+/).filter(Boolean)
   const options = field.options ? selectOptions(cell.options, field.options).filter((option) => words.every((word) => norm(option).includes(word))) : []
@@ -787,6 +799,22 @@ function CellEditor({ field, rows, noScope, cell, same, empty, all, remember, sc
     if (byMouse.current) { byMouse.current = false; return }
     if (active >= 0) document.getElementById(`${id}-${active}`)?.scrollIntoView?.({ block: 'nearest' })
   }, [active, id])
+
+  // При открытии — текущее значение посередине списка. Окошко размещает Popover в своём useLayoutEffect (после этого,
+  // и список может ещё сжаться под --popover-max) — поэтому в следующем кадре, до отрисовки. Двигаем только список.
+  const list = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const box = list.current, item = active >= 0 ? document.getElementById(`${id}-${active}`) : null
+      // Высота списка при открытии — его минимум: поиск сужает список, а окошко (открытое вверх) не уезжает от ячейки.
+      if (box?.offsetHeight) box.style.minHeight = `${box.offsetHeight}px`
+      if (!box || !item) return
+      const at = item.getBoundingClientRect(), view = box.getBoundingClientRect()
+      box.scrollTop += at.top - view.top - (box.clientHeight - at.height) / 2
+    })
+    return () => cancelAnimationFrame(frame)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   function keys(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -819,7 +847,7 @@ function CellEditor({ field, rows, noScope, cell, same, empty, all, remember, sc
           autoFocus autoComplete="off" value={query} onChange={(event) => { setQuery(event.target.value); setActive(event.target.value.trim() ? 0 : -1) }} onKeyDown={keys} />
       </label>
       {/* Щелчок по списку (пункту, подписи, отступу) не забирает фокус у поиска — стрелки и Esc продолжают работать. */}
-      <div id={`${id}-list`} role="listbox" aria-label={field.title} tabIndex={-1} className="mk-pop-list" onMouseDown={(event) => event.preventDefault()}>
+      <div ref={list} id={`${id}-list`} role="listbox" aria-label={field.title} tabIndex={-1} className="mk-pop-list" onMouseDown={(event) => event.preventDefault()}>
         {options.length === 0 && <p className="mk-pop-empty">{NOTHING_FOUND_SHORT}</p>}
         {grouped && <p className="menu-label" aria-hidden="true">Предложенные</p>}
         {options.map((option, index) => <Fragment key={option}>
@@ -836,14 +864,11 @@ function CellEditor({ field, rows, noScope, cell, same, empty, all, remember, sc
         onFocus={(event) => event.target.select()} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); onSave(event.currentTarget.value, scope) } }} />
       <Button onClick={() => onSave(text.current?.value ?? '', scope)}>Сохранить</Button>
     </div>}
-    {/* Куда встанет ответ. Щелчок мышью не забирает фокус у поиска или поля — стрелки, Enter и Esc работают дальше. */}
-    {!noScope && <fieldset className="mk-pop-foot mk-pop-scope" onMouseDown={(event) => event.preventDefault()}>
-      <legend>Куда</legend>
-      <label><input type="radio" name={`${id}-scope`} checked={scope === 'cell'} onChange={() => setScope('cell')} />Эта ячейка</label>
-      {bySource && <label><input type="radio" name={`${id}-scope`} checked={scope === 'same'} onChange={() => setScope('same')} />
-        <span>С таким же текстом · {same}{remember && <small>ответ запомнится для следующих файлов</small>}</span></label>}
-      <label><input type="radio" name={`${id}-scope`} checked={scope === 'empty'} onChange={() => setScope('empty')} />Все незаполненные · {empty}</label>
-      <label><input type="radio" name={`${id}-scope`} checked={scope === 'all'} onChange={() => setScope('all')} />Весь столбец · {all}</label>
-    </fieldset>}
+    {/* Куда встанет ответ; кроме ячейки вариантов нет — не показываем. Щелчок мышью не забирает фокус у поиска или поля —
+        стрелки, Enter и Esc работают дальше; с клавиатуры — Tab до переключателя. */}
+    {!noScope && scopes.length > 1 && <div className="mk-pop-foot mk-pop-scope" onMouseDown={(event) => event.preventDefault()}>
+      <Segmented role="radiogroup" label="Куда" options={scopes} value={scope} onChange={setScope} />
+      {scope === 'same' && remember && <small>ответ запомнится для следующих файлов</small>}
+    </div>}
   </>
 }

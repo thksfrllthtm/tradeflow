@@ -25,11 +25,11 @@
 .mk-save { color: var(--tf-muted); font-size: var(--fs-sm); }
 /* Исправлено словарём — без плашки, как и сами ячейки; мелко справа в строке вкладок. */
 .mk-summary-auto { color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* Точка во вкладке — фон ячеек этого вида с рамкой насыщеннее, чтобы светлая заливка была видна. */
-.mk-dot { flex: none; box-sizing: border-box; width: 8px; height: 8px; border: 1px solid; border-radius: 50%; }
-.mk-dot-ask { border-color: var(--tf-warn-dot); background: var(--tf-warn-bg); }
-.mk-dot-fixed { border-color: var(--tf-ok); background: var(--tf-ok-bg); }
-.mk-dot-ai { border-color: var(--tf-info); background: var(--tf-info-bg); }
+/* Точка во вкладке — сплошная, насыщенным цветом вида ячеек. */
+.mk-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.mk-dot-ask { background: var(--tf-warn-dot); }
+.mk-dot-fixed { background: var(--tf-ok); }
+.mk-dot-ai { background: var(--tf-info); }
 
 /* Замечания проверки: карточка над таблицей со своей прокруткой — таблице остаётся место. Шапка: заголовок-кнопка
    (свернуть/развернуть) и «Принять все подсказки». Группа замечаний: строки-ссылки и поле мелко, тексты; справа —
@@ -109,9 +109,12 @@
 
 /* Окошко ячейки (Popover): шапка, «что в файле», поиск и список (или поле текста), подвал с галочкой.
    Две вертикали: плашка, поле и подсветка пунктов — от края окошка (8px); тексты — на 20px (8 + 12).
-   Не помещается по высоте — сжимается только список, заголовок и сведения остаются на месте; потолок
-   (--popover-max) и запасная прокрутка всего окошка, когда список уже ужат до минимума, — от .popover (popover.css). */
-.popover.mk-pop { gap: 8px; padding: 8px; }
+   Само окошко не прокручивается: не помещается по высоте — сжимается только список (до 4 пунктов), остальное на месте.
+   Ширина и высота без потолка до первого размещения: Popover меряет полное окошко (список в 6 пунктов) и по нему
+   решает, открываться вниз или вверх; потом потолок — место до края экрана (--popover-max). */
+.popover.mk-pop { width: 360px; max-height: var(--popover-max, none); gap: 8px; padding: 8px; overflow: hidden; }
+/* Окошко ячейки шире — «Куда» в одну строку. */
+.popover.mk-pop-cell { width: 440px; }
 .popover.mk-pop > * { flex: none; }
 .mk-pop input { margin: 0; }
 /* Шапка: поле слева (может переноситься), номер строки справа по первой строке. */
@@ -126,21 +129,23 @@
 /* Пояснения сервера начинаются со строчной («в файле не указана марка») — здесь это отдельные строки. */
 .mk-pop-source small::first-letter { text-transform: uppercase; }
 .mk-pop-source-text { color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; }
-/* Список: 7 пунктов по 36px; предложенные — группой сверху. Значок — у текущего значения. */
-.popover.mk-pop > .mk-pop-list { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 36px; max-height: 252px; overflow-y: auto; scrollbar-width: thin; }
+/* Список: 6 пунктов по 36px, при нехватке места — не меньше 4 (короткий список — по содержимому); предложенные —
+   группой сверху. Значок — у текущего значения. */
+.popover.mk-pop > .mk-pop-list { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; max-height: 220px; overflow-y: auto; scrollbar-width: thin; }
+.popover.mk-pop > .mk-pop-list:has(> :nth-child(4)) { min-height: 144px; }
 .mk-pop-list > * { flex: none; }
 .mk-pop-list > hr { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--tf-border-inner); }
 .mk-pop-list .menu-item > svg { margin-left: auto; color: var(--tf-green); }
 .mk-pop-empty { margin: 0; padding: 8px 12px; color: var(--tf-muted); font-size: var(--fs-sm); }
 /* Подвал: под чертой; до черты 4px (gap 8 минус 4). */
 .mk-pop-foot { display: flex; align-items: center; gap: 8px; margin: -4px 0 0; padding: 8px 12px 0; border-top: 1px solid var(--tf-border-inner); color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 400; line-height: var(--lh-text); cursor: pointer; }
-/* Область ответа «Куда»: радио столбиком, пояснение про запоминание — мелко под пунктом. */
-.mk-pop-scope { flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; border-right: 0; border-bottom: 0; border-left: 0; cursor: default; }
-.mk-pop-scope legend { float: left; margin: 0; padding: 0; color: var(--tf-muted); font-size: var(--fs-xs); }
-.mk-pop-scope label { display: flex; align-items: baseline; gap: 8px; font-weight: 400; cursor: pointer; }
-.mk-pop-scope input { position: relative; top: 3px; }
-.mk-pop-scope label > span { display: flex; flex-direction: column; }
-.mk-pop-scope small { color: var(--tf-muted); font-size: var(--fs-xs); }
+/* Область ответа «Куда»: сегменты в одну строку (компактнее общих), под ними — мелко про запоминание.
+   Отступ подвала — как у поля и плашки (8px от края), а не текста. Не влезло (большие счётчики) — перенос, не обрезка. */
+.mk-pop-scope { flex-direction: column; align-items: stretch; gap: 4px; padding: 8px 0 0; cursor: default; }
+.mk-pop-scope .dir-seg { flex-wrap: wrap; }
+.mk-pop-scope .dir-seg button { flex: 1 1 auto; gap: 4px; padding: 0 6px; font-size: var(--fs-sm); }
+.mk-pop-scope .dir-seg .count { min-width: 18px; padding: 0 5px; }
+.mk-pop-scope small { padding: 0 12px; color: var(--tf-muted); font-size: var(--fs-xs); white-space: nowrap; }
 /* Текстовое поле: поле на всю ширину и «Сохранить» — оба 36px. */
 .mk-pop-text { display: flex; align-items: center; gap: 8px; }
 .mk-pop-text input { flex: 1 1 auto; width: auto; min-width: 0; }
