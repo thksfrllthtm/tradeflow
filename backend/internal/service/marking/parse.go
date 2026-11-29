@@ -483,6 +483,7 @@ func countCells(sizes []sizeQty, source, boxes, perBox, total string) (sizesCell
 				if B > 1 {
 					sizesCell = ask(source, fmt.Sprintf("в файле нет итога пар: размеры посчитаны как на одну коробку и умножены на %d — проверьте", B))
 					sizesCell.Value = formatSizes(sizes, B)
+					sizesCell.Reason = ReasonSizes
 				}
 			}
 			T = S * B
@@ -493,6 +494,7 @@ func countCells(sizes []sizeQty, source, boxes, perBox, total string) (sizesCell
 		default:
 			sizesCell = ask(source, fmt.Sprintf("по размерам %d пар, а итого %d", S, T))
 			sizesCell.Value = formatSizes(sizes, 1)
+			sizesCell.Reason = ReasonSizes
 		}
 	}
 	if P == 0 && B > 0 && T > 0 && T%B == 0 {
@@ -502,6 +504,7 @@ func countCells(sizes []sizeQty, source, boxes, perBox, total string) (sizesCell
 	if B > 0 && P > 0 && T > 0 && B*P != T {
 		totalCell = ask(total, fmt.Sprintf("коробок %d × пар в коробке %d = %d, а итого %d", B, P, B*P, T))
 		totalCell.Value = strconv.Itoa(T)
+		totalCell.Reason = ReasonBoxes
 	}
 	return sizesCell, boxesCell, perBoxCell, totalCell
 }

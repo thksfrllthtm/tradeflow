@@ -5,7 +5,9 @@ import { downloadFile } from '@/shared/api/download'
 // прошлое решение человека или пересчёт, ai — решил ИИ (by — модели), ask — нужен человек (options — варианты,
 // сначала вероятные; note — в чём вопрос).
 export type MarkingStatus = 'ok' | 'fixed' | 'ai' | 'ask'
-export type MarkingCell = { source: string; value: string; status: MarkingStatus; by?: string; options?: string[]; note?: string }
+// reason — причина вопроса (ask) с сервера или пересчёта: 'boxes' — коробок × пар ≠ итого / итого не делится на коробки,
+// 'sizes' — размеры не сходятся с итого; нет — не размечена.
+export type MarkingCell = { source: string; value: string; status: MarkingStatus; by?: string; options?: string[]; note?: string; reason?: string }
 export type MarkingRow = { sourceRow: number; cells: Record<string, MarkingCell> }
 // options — только у полей-списков (значения выпадающего списка m-ark.asia).
 export type MarkingField = { key: string; title: string; options?: string[] }

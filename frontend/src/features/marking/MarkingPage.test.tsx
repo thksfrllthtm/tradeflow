@@ -144,13 +144,26 @@ async function openFile(result = sample()) {
   return { user }
 }
 
+// Названия столбцов шапки: текст span.mk-th (без бейджа с числом вопросов); у «Строка» — весь текст.
+const headerTitles = () => within(screen.getByRole('table')).getAllByRole('columnheader')
+  .map((header) => header.querySelector('span.mk-th')?.textContent ?? header.textContent)
 // Текст ячейки таблицы по номеру строки файла и (короткому) заголовку поля. Пустая с вопросом — «выберите» / «укажите», без вопроса — «—».
 function tableTd(sourceRow: number, title: string) {
-  const table = screen.getByRole('table')
-  const column = within(table).getAllByRole('columnheader').map((header) => header.textContent).indexOf(title)
-  return tableRow(sourceRow).cells[column]
+  return tableRow(sourceRow).cells[headerTitles().indexOf(title)]
 }
 const tableCell = (sourceRow: number, title: string) => tableTd(sourceRow, title).textContent
+// Номера строк файла, видимых в таблице (с учётом фильтра), и их номера в столбце «Строка».
+const visibleRows = () => within(screen.getByRole('table')).getAllByRole('row').slice(1)
+  .map((tr) => [(tr as HTMLTableRowElement).cells[0].title, (tr as HTMLTableRowElement).cells[0].textContent])
+// Область ответа в окошке: радио группы «Куда».
+const scopeRadio = (popup: HTMLElement, name: string | RegExp) => within(within(popup).getByRole('group', { name: 'Куда' })).getByRole('radio', { name }) as HTMLInputElement
+const scopeNames = (popup: HTMLElement) => within(within(popup).getByRole('group', { name: 'Куда' })).getAllByRole('radio').map((radio) => (radio.closest('label') as HTMLElement).textContent)
+const checkedScope = (popup: HTMLElement) => (within(popup).getAllByRole('radio').find((radio) => (radio as HTMLInputElement).checked)?.closest('label') as HTMLElement | undefined)?.textContent
+// Ячейка, окошко которой открыто сейчас.
+const expectOpen = (title: string, sourceRow: number) => {
+  expect(dialog(title)).toBeTruthy()
+  expect(cellButton(title, sourceRow).getAttribute('aria-expanded')).toBe('true')
+}
 
 const summary = () => screen.getByText(/^Строк:/).textContent
 
@@ -164,8 +177,7 @@ describe('MarkingPage', () => {
       expect(screen.getByText('лист «Лист1» · 4 строки')).toBeTruthy()
       expect(screen.getByRole('link', { name: 'Все файлы' }).getAttribute('href')).toBe('/marking')
       expect(summary()).toBe('Строк: 4 · исправлено: 1 · решил ИИ: 1 · ждёт ответа: 5')
-      expect(within(screen.getByRole('table')).getAllByRole('columnheader').map((header) => header.textContent))
-        .toEqual(['Строка', 'Торговая марка', 'Материал верха', 'Пол', 'Размеры'])
+      expect(headerTitles()).toEqual(['Строка', 'Торговая марка', 'Материал верха', 'Пол', 'Размеры'])
       expect(tableCell(5, 'Торговая марка')).toBe('Adidas')
       expect(screen.queryByLabelText('Excel поставщика')).toBeNull()
     })
@@ -212,8 +224,9 @@ describe('MarkingPage', () => {
 
       expect(downloadButton().getAttribute('title')).toBe('Остались ячейки без ответа: 3')
 
-      await choose(user, 'Пол', 3, 'Женский')
-      const sizes = within(await openCell(user, 'Размеры', 3)).getByRole('textbox', { name: 'Размеры, строка 2' })
+      // Дальше — окошки следующих вопросов открываются сами: пол строки 3, затем размеры строки 3.
+      await user.click(within(dialog('Пол')).getByRole('option', { name: 'Женский' }))
+      const sizes = within(dialog('Размеры')).getByRole('textbox', { name: 'Размеры, строка 2' })
       await user.type(sizes, '{Enter}')
 
       expect(summary()).toBe('Строк: 4 · исправлено: 6 · решил ИИ: 1 · ждёт ответа: 0')
@@ -470,9 +483,13 @@ describe('MarkingPage', () => {
       const { user } = await openFile(counts())
 
       const headers = within(screen.getByRole('table')).getAllByRole('columnheader')
-      expect(headers.map((header) => header.textContent)).toEqual(['Строка', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
-      expect(headers.map((header) => header.getAttribute('title')))
-        .toEqual([null, null, 'Продукция для детей/подростков', 'Количество коробок', 'Количество пар в одной коробке', null])
+      expect(headerTitles()).toEqual(['Строка', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
+      // Бейдж с числом вопросов — только у столбцов с вопросами (детская строки 3, пары в коробке строки 2).
+      expect(headers.map((header) => header.querySelector('.mk-col-ask')?.textContent ?? null)).toEqual([null, null, '1', null, '1', null])
+      // Полное название — подсказкой на тексте заголовка (span.mk-th), не на th: над бейджем — только его подсказка.
+      expect(headers.map((header) => header.getAttribute('title'))).toEqual([null, null, null, null, null, null])
+      expect(headers.slice(1).map((header) => header.querySelector('span.mk-th')?.getAttribute('title') ?? null))
+        .toEqual([null, 'Продукция для детей/подростков', 'Количество коробок', 'Количество пар в одной коробке', null])
       expect(headers.slice(1).map((header) => header.querySelector('span.mk-th')?.textContent))
         .toEqual(['Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
       expect(cellButton('Количество коробок', 2).getAttribute('aria-label')).toBe('Количество коробок, строка 1: 10')
@@ -512,7 +529,7 @@ describe('MarkingPage', () => {
       expect(numbers.map((td) => td.title)).toEqual(['Строка 3 в файле', 'Строка 4 в файле', 'Строка 5 в файле'])
     })
 
-    it('щелчок открывает окошко со сведениями, поиском, списком и флажком в подвале; повторный щелчок закрывает', async () => {
+    it('щелчок открывает окошко со сведениями, поиском, списком и областью ответа в подвале; повторный щелчок закрывает', async () => {
       const { user } = await openFile()
 
       const popup = await openCell(user, 'Материал верха', 2)
@@ -529,9 +546,11 @@ describe('MarkingPage', () => {
       expect(document.activeElement).toBe(within(popup).getByRole('combobox', { name: 'Поиск по списку' }))
       const list = within(popup).getByRole('listbox', { name: 'Материал верха' })
       expect(optionNames(list)).toEqual(['Искусственная кожа', 'Натуральная кожа', 'Текстиль', 'Шёлк'])
-      const all = within(popup).getByRole('checkbox', { name: 'Во все 2 строки с таким же текстом' }) as HTMLInputElement
-      expect(all.checked).toBe(true)
-      expect(list.compareDocumentPosition(all) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      // Область «Куда»: такая же ошибка ещё в строке 3 — по умолчанию «С таким же текстом», ответ запомнится.
+      const scope = within(popup).getByRole('group', { name: 'Куда' })
+      expect(scopeNames(popup)).toEqual(['Эта ячейка', 'С таким же текстом · 2ответ запомнится для следующих файлов', 'Все незаполненные · 2', 'Весь столбец · 4'])
+      expect(checkedScope(popup)).toMatch(/^С таким же текстом · 2/)
+      expect(list.compareDocumentPosition(scope) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
       await user.click(cellButton('Материал верха', 2))
 
@@ -539,7 +558,7 @@ describe('MarkingPage', () => {
       expect(cellButton('Материал верха', 2).getAttribute('aria-expanded')).toBe('false')
     })
 
-    it('решение ИИ: «Решил ИИ: …», одна такая ячейка — без флажка «Во все…»', async () => {
+    it('решение ИИ: «Решил ИИ: …»; текст в поле один — «С таким же текстом · 1» по умолчанию, ответ запомнится', async () => {
       const { user } = await openFile()
 
       const popup = await openCell(user, 'Пол', 2)
@@ -548,40 +567,46 @@ describe('MarkingPage', () => {
       expect(within(popup).getByText('муж')).toBeTruthy()
       expect(within(popup).getByText('Решил ИИ: DeepSeek')).toBeTruthy()
       expect(within(popup).queryByRole('checkbox')).toBeNull()
+      expect(checkedScope(popup)).toBe('С таким же текстом · 1ответ запомнится для следующих файлов')
     })
 
-    it('пустой текст в файле — «В файле не указано» и флажок «…где в файле не указано»', async () => {
+    it('пустой текст в файле — «В файле не указано», «С таким же текстом» нет, по умолчанию «Все незаполненные»', async () => {
       const { user } = await openFile()
 
       const popup = await openCell(user, 'Пол', 3)
 
       expect(within(popup).getByText('В файле не указано')).toBeTruthy()
-      expect((within(popup).getByRole('checkbox', { name: 'Во все 2 строки, где в файле не указано' }) as HTMLInputElement).checked).toBe(true)
+      expect(scopeNames(popup)).toEqual(['Эта ячейка', 'Все незаполненные · 2', 'Весь столбец · 4'])
+      expect(scopeRadio(popup, 'Все незаполненные · 2').checked).toBe(true)
     })
 
-    it('флажок «Во все…» снят — ответ только в эту ячейку, на сервер не уходит', async () => {
+    it('«Эта ячейка» — ответ только в неё, на сервер не уходит; дальше — окошко следующего вопроса', async () => {
       const { user } = await openFile()
       const popup = await openCell(user, 'Материал верха', 2)
 
-      await user.click(within(popup).getByRole('checkbox', { name: 'Во все 2 строки с таким же текстом' }))
+      await user.click(scopeRadio(popup, 'Эта ячейка'))
+      expect(scopeRadio(popup, 'Эта ячейка').checked).toBe(true)
       await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
 
-      noDialog()
       expect(tableCell(2, 'Материал верха')).toBe('Текстиль')
       expect(tableCell(3, 'Материал верха')).toBe('выберите')
       expect(saveDecision).not.toHaveBeenCalled()
       expect(summary()).toBe('Строк: 4 · исправлено: 2 · решил ИИ: 1 · ждёт ответа: 4')
-      // Оставшаяся ячейка с той же ошибкой — одна, флажка у неё нет.
-      expect(within(await openCell(user, 'Материал верха', 3)).queryByRole('checkbox')).toBeNull()
+      // Следующий вопрос — оставшаяся ячейка с той же ошибкой: она одна, по умолчанию «Эта ячейка», без «запомнится».
+      expectOpen('Материал верха', 3)
+      const next = dialog('Материал верха')
+      expect(checkedScope(next)).toBe('Эта ячейка')
+      expect(scopeRadio(next, /^С таким же текстом/).closest('label')?.textContent).toBe('С таким же текстом · 1')
     })
 
-    it('выбор из списка — во все ячейки с той же ошибкой, запоминается один раз; окошко закрывается, фокус на ячейке', async () => {
+    it('выбор из списка — во все ячейки с той же ошибкой, запоминается один раз; открывается окошко следующего вопроса', async () => {
       const { user } = await openFile()
 
       await choose(user, 'Материал верха', 2, 'Текстиль')
 
-      noDialog()
-      expect(document.activeElement).toBe(cellButton('Материал верха', 2))
+      // Следующий вопрос после верха строки 2 — пол строки 3 (верх строки 3 уже отвечен).
+      expectOpen('Пол', 3)
+      expect(cellButton('Материал верха', 2).getAttribute('aria-expanded')).toBe('false')
       expect(tableCell(2, 'Материал верха')).toBe('Текстиль')
       expect(tableCell(3, 'Материал верха')).toBe('Текстиль')
       expect(saveDecision).toHaveBeenCalledTimes(1)
@@ -657,11 +682,10 @@ describe('MarkingPage', () => {
       expect(optionNames(popup)[0]).toBe('Искусственная кожа')
       await user.click(within(popup).getByRole('option', { name: 'Искусственная кожа' }))
 
-      noDialog()
       expect(tableCell(2, 'Материал верха')).toBe('Искусственная кожа')
       expect(tableCell(3, 'Материал верха')).toBe('Искусственная кожа')
       expect(saveDecision).toHaveBeenCalledWith('upper', 'Иск. Кожа', 'Искусственная кожа')
-      expect(document.activeElement).toBe(cellButton('Материал верха', 3))
+      expectOpen('Пол', 3)
     })
 
     it('пустой текст из файла: ответ применяется, но на сервер не уходит', async () => {
@@ -725,9 +749,9 @@ describe('MarkingPage', () => {
       expect(activeOption(popup)).toBe('Текстиль')
       await user.keyboard('{Enter}')
 
-      noDialog()
       expect(tableCell(2, 'Материал верха')).toBe('Текстиль')
       expect(saveDecision).toHaveBeenCalledWith('upper', 'иск. кожа', 'Текстиль')
+      expectOpen('Пол', 3)
     })
 
     it('стрелки ходят по списку по кругу, Enter выбирает активный пункт', async () => {
@@ -751,10 +775,9 @@ describe('MarkingPage', () => {
 
       await user.keyboard('{Enter}')
 
-      noDialog()
       expect(tableCell(2, 'Материал верха')).toBe('Натуральная кожа')
       expect(tableCell(3, 'Материал верха')).toBe('Натуральная кожа')
-      expect(document.activeElement).toBe(cellButton('Материал верха', 2))
+      expectOpen('Пол', 3)
     })
 
     it('при открытии заполненной ячейки под стрелками её текущее значение, стрелки идут от него', async () => {
@@ -853,7 +876,7 @@ describe('MarkingPage', () => {
       expect(tableCell(5, 'Материал верха')).toBe('иск. кожа')
     })
 
-    it('во все строки с флажком → одна без флажка → она же ещё раз: меняется только она, новых запоминаний нет', async () => {
+    it('«С таким же текстом» → «Эта ячейка» → она же ещё раз: меняется только она, новых запоминаний нет', async () => {
       const { user } = await openFile()
 
       await choose(user, 'Материал верха', 2, 'Текстиль')
@@ -861,8 +884,11 @@ describe('MarkingPage', () => {
       expect(saveDecision).toHaveBeenLastCalledWith('upper', 'иск. кожа', 'Текстиль')
 
       const popup = await openCell(user, 'Материал верха', 2)
-      await user.click(within(popup).getByRole('checkbox', { name: 'Во все 2 строки с таким же текстом' }))
+      expect(checkedScope(popup)).toMatch(/^С таким же текстом · 2/)
+      await user.click(scopeRadio(popup, 'Эта ячейка'))
       await user.click(within(popup).getByRole('option', { name: 'Натуральная кожа' }))
+      // Ячейка не была вопросом — окошко закрывается.
+      noDialog()
       expect(tableCell(2, 'Материал верха')).toBe('Натуральная кожа')
       expect(tableCell(3, 'Материал верха')).toBe('Текстиль')
 
@@ -923,37 +949,42 @@ describe('MarkingPage', () => {
       expect(within(popup).getByText('проверьте размеры')).toBeTruthy()
       expect(within(popup).queryByRole('checkbox')).toBeNull()
       expect(within(popup).queryByRole('combobox')).toBeNull()
+      // У текстового поля нет «С таким же текстом»; по умолчанию — «Эта ячейка».
+      expect(scopeNames(popup)).toEqual(['Эта ячейка', 'Все незаполненные · 1', 'Весь столбец · 4'])
+      expect(scopeRadio(popup, 'Эта ячейка').checked).toBe(true)
 
       await user.clear(input)
       await user.type(input, ' 36-41 ')
       await user.click(within(popup).getByRole('button', { name: 'Сохранить' }))
 
-      noDialog()
-      expect(document.activeElement).toBe(cellButton('Размеры', 3))
       expect(tableCell(3, 'Размеры')).toBe('36-41')
+      expect(tableCell(2, 'Размеры')).toBe('36-40')
       expect(saveDecision).not.toHaveBeenCalled()
       expect(summary()).toBe('Строк: 4 · исправлено: 2 · решил ИИ: 1 · ждёт ответа: 4')
+      // Размеры строки 3 были вопросом — открылось окошко следующего: пол строки 4.
+      expectOpen('Пол', 4)
     })
 
-    it('Enter сохраняет', async () => {
+    it('Enter сохраняет; ячейка не была вопросом — окошко закрыто, фокус на ячейке', async () => {
       const { user } = await openFile()
-      const input = within(await openCell(user, 'Размеры', 3)).getByRole('textbox', { name: 'Размеры, строка 2' })
+      const input = within(await openCell(user, 'Размеры', 2)).getByRole('textbox', { name: 'Размеры, строка 1' })
 
       await user.clear(input)
       await user.type(input, '36-41{Enter}')
 
       noDialog()
-      expect(tableCell(3, 'Размеры')).toBe('36-41')
-      expect(document.activeElement).toBe(cellButton('Размеры', 3))
+      expect(tableCell(2, 'Размеры')).toBe('36-41')
+      expect(document.activeElement).toBe(cellButton('Размеры', 2))
       // Enter не «нажимает» кнопку ячейки, на которую вернулся фокус: окошко не открылось снова.
-      expect(cellButton('Размеры', 3).getAttribute('aria-expanded')).toBe('false')
+      expect(cellButton('Размеры', 2).getAttribute('aria-expanded')).toBe('false')
     })
 
-    // Сохранить без правки и проверить: окошко закрыто, фокус на ячейке.
-    async function saveUnchanged(user: Ev, title: string, sourceRow: number, key: 'click' | 'enter') {
+    // Сохранить без правки и проверить: next нет — окошко закрыто, фокус на ячейке; иначе открыто окошко следующего вопроса.
+    async function saveUnchanged(user: Ev, title: string, sourceRow: number, key: 'click' | 'enter', next?: [string, number]) {
       const popup = await openCell(user, title, sourceRow)
       if (key === 'click') await user.click(within(popup).getByRole('button', { name: 'Сохранить' }))
       else await user.keyboard('{Enter}')
+      if (next) { expectOpen(...next); return }
       noDialog()
       expect(document.activeElement).toBe(cellButton(title, sourceRow))
     }
@@ -961,18 +992,19 @@ describe('MarkingPage', () => {
     it('вопрос (ask) с непустым значением: «Сохранить» без правки подтверждает — вопрос снят', async () => {
       const { user } = await openFile()
 
-      await saveUnchanged(user, 'Размеры', 3, 'click')
+      await saveUnchanged(user, 'Размеры', 3, 'click', ['Пол', 4])
 
       expect(tableCell(3, 'Размеры')).toBe('36--41')
       expect(summary()).toBe('Строк: 4 · исправлено: 2 · решил ИИ: 1 · ждёт ответа: 4')
     })
 
-    it('вопрос (ask) с пустым значением: «Сохранить» без правки вопрос не снимает', async () => {
+    it('вопрос (ask) с пустым значением: «Сохранить» без правки вопрос не снимает, окошко переходит к следующему', async () => {
       const data = sample()
       data.rows[2].cells.sizes = cell('', '', 'ask')
       const { user } = await openFile(data)
 
-      await saveUnchanged(user, 'Размеры', 4, 'click')
+      // После последнего вопроса таблицы — по кругу на первый: верх строки 2.
+      await saveUnchanged(user, 'Размеры', 4, 'click', ['Материал верха', 2])
 
       expect(tableCell(4, 'Размеры')).toBe('укажите')
       expect(summary()).toBe('Строк: 4 · исправлено: 1 · решил ИИ: 1 · ждёт ответа: 6')
@@ -1057,7 +1089,7 @@ describe('MarkingPage', () => {
       expect(tableTd(2, 'Пар в коробке').className).toBe('')
       expect(summary()).toBe('Строк: 2 · исправлено: 1 · решил ИИ: 0 · ждёт ответа: 1')
       expect(checkButton().disabled).toBe(true)
-      expect(checkButton().getAttribute('title')).toBe('Сначала ответьте на вопросы')
+      expect(document.getElementById(checkButton().getAttribute('aria-describedby') ?? '')?.textContent).toBe('Чтобы проверить и скопировать, ответьте на вопросы: 1')
       expect(within(await openCell(user, 'Итого пар', 2)).getByText('итого 125 не делится на 10 коробок')).toBeTruthy()
     })
 
@@ -1090,6 +1122,280 @@ describe('MarkingPage', () => {
     })
   })
 
+  describe('вопросы: чипы, бейджи столбцов, область ответа, переход', () => {
+    // Чипы вопросов в тулбаре над таблицей; подпись — видимый текст «{короткий заголовок} · N», полное название — в title.
+    const chips = () => [...document.querySelectorAll<HTMLButtonElement>('.mk-toolbar button.chip-button')]
+
+    it('чипы вопросов по столбцам: короткий заголовок и число, полное название в подсказке; щелчок — первый вопрос столбца', async () => {
+      const { user } = await openFile()
+
+      expect(chips().map((chip) => chip.textContent)).toEqual(['Материал верха · 2', 'Пол · 2', 'Размеры · 1'])
+      expect(chips().map((chip) => chip.title)).toEqual(['Вопросы в столбце «Материал верха»', 'Вопросы в столбце «Пол»', 'Вопросы в столбце «Размеры»'])
+      expect(chips().every((chip) => chip.classList.contains('warn'))).toBe(true)
+
+      await user.click(screen.getByRole('button', { name: 'Пол · 2' }))
+      expectOpen('Пол', 3)
+
+      await user.click(screen.getByRole('button', { name: 'Размеры · 1' }))
+      expectOpen('Размеры', 3)
+    })
+
+    it('чип с коротким заголовком; вопросов нет — чипов нет', async () => {
+      await openFile(counts())
+      expect(screen.getByRole('button', { name: 'Пар в коробке · 1' }).title).toBe('Вопросы в столбце «Количество пар в одной коробке»')
+      cleanup()
+
+      await openFile(answered())
+      expect(chips()).toEqual([])
+      expect(document.querySelector('.mk-col-ask')).toBeNull()
+    })
+
+    it('бейдж в заголовке — окошко первого вопроса столбца с областью «Все незаполненные»', async () => {
+      const { user } = await openFile()
+      const badge = screen.getByRole('button', { name: 'Заполнить столбец «Материал верха»: вопросов 2' })
+      expect(badge.textContent).toBe('2')
+      expect(badge.getAttribute('data-tip')).toBe('Заполнить столбец…')
+      expect(screen.getByRole('table').contains(badge)).toBe(true)
+
+      await user.click(badge)
+
+      expectOpen('Материал верха', 2)
+      // По ячейке было бы «С таким же текстом» — бейдж задаёт «Все незаполненные».
+      expect(checkedScope(dialog('Материал верха'))).toBe('Все незаполненные · 2')
+    })
+
+    it('бейдж: первый вопрос столбца заполнен — окошко первого пустого вопроса; пустых нет — первого вопроса с областью по умолчанию', async () => {
+      const data = sample()
+      data.rows[2].cells.sizes = cell('', '', 'ask')
+      const { user } = await openFile(data)
+
+      // Размеры строки 3 — вопрос с текстом, строки 4 — пустой.
+      await user.click(screen.getByRole('button', { name: 'Заполнить столбец «Размеры»: вопросов 2' }))
+      expectOpen('Размеры', 4)
+      expect(checkedScope(dialog('Размеры'))).toBe('Все незаполненные · 1')
+      cleanup()
+
+      const { user: again } = await openFile()
+      await again.click(screen.getByRole('button', { name: 'Заполнить столбец «Размеры»: вопросов 1' }))
+      expectOpen('Размеры', 3)
+      expect(checkedScope(dialog('Размеры'))).toBe('Эта ячейка')
+    })
+
+    // Верх строки 4 — другой текст («замша»), тоже пустой: «С таким же текстом» его не берёт, «Все незаполненные» — берёт.
+    function suede() {
+      const data = sample()
+      data.rows[2].cells.upper = cell('замша', '', 'ask')
+      return data
+    }
+
+    it('«Все незаполненные» — во все пустые ячейки столбца, заполненные не трогаются, на сервер не уходит', async () => {
+      const { user } = await openFile(suede())
+      const popup = await openCell(user, 'Материал верха', 2)
+
+      await user.click(scopeRadio(popup, 'Все незаполненные · 3'))
+      await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
+
+      expect([2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Шёлк', 'Шёлк', 'Шёлк', 'иск. кожа'])
+      expect(saveDecision).not.toHaveBeenCalled()
+      expect(summary()).toBe('Строк: 4 · исправлено: 3 · решил ИИ: 1 · ждёт ответа: 3')
+    })
+
+    it('«Весь столбец» — меняет и заполненные ячейки, на сервер не уходит', async () => {
+      const { user } = await openFile()
+      const popup = await openCell(user, 'Материал верха', 2)
+
+      await user.click(scopeRadio(popup, 'Весь столбец · 4'))
+      await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
+
+      expect([2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Шёлк', 'Шёлк', 'Шёлк', 'Шёлк'])
+      expect(saveDecision).not.toHaveBeenCalled()
+      expect(summary()).toBe('Строк: 4 · исправлено: 4 · решил ИИ: 1 · ждёт ответа: 3')
+    })
+
+    it('«С таким же текстом», выбранное вручную, — только та же ошибка, ответ запоминается', async () => {
+      const { user } = await openFile(suede())
+      const popup = await openCell(user, 'Материал верха', 2)
+
+      await user.click(scopeRadio(popup, 'Все незаполненные · 3'))
+      await user.click(scopeRadio(popup, /^С таким же текстом · 2/))
+      await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
+
+      expect([2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Шёлк', 'Шёлк', 'выберите', 'иск. кожа'])
+      expect(saveDecision).toHaveBeenCalledTimes(1)
+      expect(saveDecision).toHaveBeenCalledWith('upper', 'иск. кожа', 'Шёлк')
+    })
+
+    it('«С таким же текстом» у ячейки без такой же ошибки (текст в поле не один) — только она, не запоминается', async () => {
+      const { user } = await openFile()
+      // Строка 5: «иск. кожа» как есть — тот же текст ещё в строках 2–4 с другими значениями.
+      const popup = await openCell(user, 'Материал верха', 5)
+      expect(checkedScope(popup)).toBe('Эта ячейка')
+
+      await user.click(scopeRadio(popup, 'С таким же текстом · 1'))
+      await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
+
+      expect([2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))).toEqual(['выберите', 'выберите', 'Искусственная кожа', 'Шёлк'])
+      expect(saveDecision).not.toHaveBeenCalled()
+    })
+
+    it('массовая правка коробок («Все незаполненные») пересчитывает итого в каждой затронутой строке', async () => {
+      // Коробки пусты в строках 2 и 3 (12 и 6 пар в коробке), в строке 4 — 3 коробки по 2 пары, итого 6.
+      const data = counts()
+      data.rows[0].cells.boxes = cell('', '', 'ask')
+      data.rows[0].cells.pairsPerBox = cell('12', '12', 'ok')
+      data.rows[1].cells.boxes = cell('', '', 'ask')
+      data.rows[1].cells.totalPairs = cell('', '', 'ok')
+      data.rows.push({ sourceRow: 4, cells: {
+        article: cell('A-3', 'A-3', 'ok'), child: cell('нет', 'Нет', 'ok'),
+        boxes: cell('3', '3', 'ok'), pairsPerBox: cell('2', '2', 'ok'), totalPairs: cell('6', '6', 'ok'),
+      } })
+      const { user } = await openFile(data)
+      const popup = await openCell(user, 'Количество коробок', 2)
+      expect(checkedScope(popup)).toBe('Эта ячейка')
+
+      await user.click(scopeRadio(popup, 'Все незаполненные · 2'))
+      await user.type(within(popup).getByRole('textbox', { name: 'Количество коробок, строка 1' }), '10{Enter}')
+
+      expect([2, 3, 4].map((row) => tableCell(row, 'Коробок'))).toEqual(['10', '10', '3'])
+      expect([2, 3, 4].map((row) => tableCell(row, 'Итого пар'))).toEqual(['120', '60', '6'])
+      expect(tableTd(2, 'Итого пар').className).toBe('mk-fixed')
+      expect(tableTd(4, 'Итого пар').className).toBe('')
+      expect(saveDecision).not.toHaveBeenCalled()
+    })
+
+    it('ответ на вопрос открывает следующий; после последнего окошко закрыто, фокус на ячейке', async () => {
+      const data = answered()
+      data.rows[1].cells.sizes.status = 'ask'
+      data.rows[2].cells.sizes = cell('40', '40', 'ask')
+      const { user } = await openFile(data)
+
+      await user.type(within(await openCell(user, 'Размеры', 3)).getByRole('textbox', { name: 'Размеры, строка 2' }), '{Enter}')
+
+      expectOpen('Размеры', 4)
+      expect(cellButton('Размеры', 3).getAttribute('aria-expanded')).toBe('false')
+      await user.type(within(dialog('Размеры')).getByRole('textbox', { name: 'Размеры, строка 3' }), '{Enter}')
+
+      noDialog()
+      expect(document.activeElement).toBe(cellButton('Размеры', 4))
+      expect(summary()).toBe('Строк: 4 · исправлено: 3 · решил ИИ: 1 · ждёт ответа: 0')
+    })
+
+    const nextButton = () => screen.getByRole('button', { name: 'Следующий вопрос →' }) as HTMLButtonElement
+
+    it('«Следующий вопрос →»: первый вопрос, затем следующий после открытой ячейки', async () => {
+      const { user } = await openFile()
+      expect(nextButton().getAttribute('aria-keyshortcuts')).toBe('N')
+      expect(nextButton().disabled).toBe(false)
+
+      await user.click(nextButton())
+      expectOpen('Материал верха', 2)
+
+      await user.click(nextButton())
+      expectOpen('Материал верха', 3)
+
+      // Окошко закрыто — от последней открывавшейся ячейки.
+      await user.keyboard('{Escape}')
+      noDialog()
+      await user.click(nextButton())
+      expectOpen('Пол', 3)
+    })
+
+    it('клавиша N открывает следующий вопрос; в поле поиска N — просто буква', async () => {
+      const { user } = await openFile()
+
+      await user.keyboard('n')
+      expectOpen('Материал верха', 2)
+      const search = within(dialog('Материал верха')).getByRole('combobox', { name: 'Поиск по списку' }) as HTMLInputElement
+      expect(document.activeElement).toBe(search)
+
+      await user.keyboard('n')
+
+      expect(search.value).toBe('n')
+      expectOpen('Материал верха', 2)
+      expect(cellButton('Материал верха', 3).getAttribute('aria-expanded')).toBe('false')
+    })
+
+    it('N с модификатором не срабатывает', async () => {
+      const { user } = await openFile()
+
+      await user.keyboard('{Control>}n{/Control}')
+      await user.keyboard('{Shift>}N{/Shift}')
+
+      noDialog()
+    })
+
+    it('вопросов нет — «Следующий вопрос →» недоступна, N ничего не открывает', async () => {
+      const { user } = await openFile(answered())
+
+      expect(nextButton().disabled).toBe(true)
+      await user.keyboard('n')
+
+      noDialog()
+    })
+  })
+
+  describe('фильтр строк', () => {
+    const filter = () => screen.getByRole('radiogroup', { name: 'Строки' })
+    const segment = (name: RegExp) => within(filter()).getByRole('radio', { name })
+
+    it('«С вопросами», «Исправленные», «ИИ» показывают свои строки с исходными номерами', async () => {
+      const { user } = await openFile()
+
+      expect(within(filter()).getAllByRole('radio').map((radio) => radio.textContent)).toEqual(['Все', 'С вопросами', 'Исправленные', 'ИИ'])
+      expect(segment(/^Все/).getAttribute('aria-checked')).toBe('true')
+
+      await user.click(segment(/^С вопросами/))
+      expect(segment(/^С вопросами/).getAttribute('aria-checked')).toBe('true')
+      expect(visibleRows()).toEqual([['Строка 2 в файле', '1'], ['Строка 3 в файле', '2'], ['Строка 4 в файле', '3']])
+
+      await user.click(segment(/^Исправленные/))
+      expect(visibleRows()).toEqual([['Строка 4 в файле', '3']])
+      expect(tableCell(4, 'Материал верха')).toBe('Искусственная кожа')
+
+      await user.click(segment(/^ИИ/))
+      expect(visibleRows()).toEqual([['Строка 2 в файле', '1']])
+
+      await user.click(segment(/^Все/))
+      expect(visibleRows().map(([, no]) => no)).toEqual(['1', '2', '3', '4'])
+    })
+
+    it('фильтр по живой таблице: строка, где ответили на все вопросы, уходит из «С вопросами», ИИ-строка — из «ИИ»', async () => {
+      const data = sample()
+      data.rows[3].cells.gender = cell('жен', 'Женский', 'ai', { by: 'DeepSeek' })
+      const { user } = await openFile(data)
+      await user.click(segment(/^С вопросами/))
+      expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле', 'Строка 3 в файле', 'Строка 4 в файле'])
+
+      // Строка 2: единственный вопрос — верх («Эта ячейка», чтобы не тронуть строку 3).
+      const popup = await openCell(user, 'Материал верха', 2)
+      await user.click(scopeRadio(popup, 'Эта ячейка'))
+      await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
+
+      expect(visibleRows()).toEqual([['Строка 3 в файле', '2'], ['Строка 4 в файле', '3']])
+      await user.keyboard('{Escape}')
+
+      await user.click(segment(/^ИИ/))
+      expect(visibleRows()).toEqual([['Строка 2 в файле', '1'], ['Строка 5 в файле', '4']])
+      await user.click(cellButton('Пол', 5))
+      await user.click(within(dialog('Пол')).getByRole('option', { name: 'Мужской' }))
+      expect(visibleRows()).toEqual([['Строка 2 в файле', '1']])
+    })
+
+    it('следующий вопрос в строке, скрытой фильтром, — фильтр сбрасывается на «Все» и окошко открывается', async () => {
+      const { user } = await openFile()
+      await user.click(segment(/^ИИ/))
+      // Видна только строка 2, вопрос в ней — верх; следующий после него — верх строки 3 (скрыта).
+      await user.click(screen.getByRole('button', { name: 'Следующий вопрос →' }))
+      expectOpen('Материал верха', 2)
+
+      await user.keyboard('{Escape}')
+      await user.click(screen.getByRole('button', { name: 'Следующий вопрос →' }))
+
+      expect(segment(/^Все/).getAttribute('aria-checked')).toBe('true')
+      expectOpen('Материал верха', 3)
+    })
+  })
+
   it('«Скачать Excel» сначала досылает текущие строки — уже с ответом, потом скачивает файл', async () => {
     const { user } = await openFile()
     await choose(user, 'Материал верха', 2, 'Текстиль')
@@ -1116,15 +1422,35 @@ describe('MarkingPage', () => {
       { rows: [5], field: 'upper', text: 'В файле «иск. кожа», значение не из списка' },
     ]
 
-    it('с вопросами «Проверить» недоступна, без вопросов — доступна', async () => {
+    const hint = () => document.querySelector('.mk-actions-hint')
+
+    it('с вопросами «Проверить» недоступна, причина — текстом рядом (aria-describedby); без вопросов — доступна и главная', async () => {
       await openFile()
       expect(checkButton().disabled).toBe(true)
-      expect(checkButton().getAttribute('title')).toBe('Сначала ответьте на вопросы')
+      expect(checkButton().getAttribute('title')).toBeNull()
+      expect(hint()?.textContent).toBe('Чтобы проверить и скопировать, ответьте на вопросы: 5')
+      expect(hint()?.id).toBeTruthy()
+      expect(checkButton().getAttribute('aria-describedby')).toBe(hint()?.id)
+      expect(checkButton().classList.contains('secondary')).toBe(true)
+      expect(downloadButton().classList.contains('secondary')).toBe(true)
       cleanup()
 
       await openFile(answered())
       expect(checkButton().disabled).toBe(false)
       expect(checkButton().getAttribute('title')).toBeNull()
+      expect(hint()).toBeNull()
+      expect(checkButton().getAttribute('aria-describedby')).toBeNull()
+      // Без вопросов «Проверить» — главная (primary: без класса secondary), «Скачать Excel» — по-прежнему вторичная.
+      expect(checkButton().classList.contains('secondary')).toBe(false)
+      expect(downloadButton().classList.contains('secondary')).toBe(true)
+    })
+
+    it('подсказка обновляет число вопросов после ответа', async () => {
+      const { user } = await openFile()
+
+      await choose(user, 'Материал верха', 2, 'Текстиль')
+
+      expect(hint()?.textContent).toBe('Чтобы проверить и скопировать, ответьте на вопросы: 3')
     })
 
     it('сначала досылает текущие строки, потом проверяет сохранённое; показывает замечания', async () => {
@@ -1333,13 +1659,14 @@ describe('MarkingPage', () => {
 
     const copyButton = () => screen.getByRole('button', { name: 'Скопировать для сайта' }) as HTMLButtonElement
 
-    it('с вопросами недоступна (подсказка «Сначала ответьте на вопросы»), буфер не трогается; без вопросов — доступна', async () => {
+    it('с вопросами недоступна (причина — текстом «…ответьте на вопросы: N» через aria-describedby), буфер не трогается; без вопросов — доступна', async () => {
       await openFile()
       const writeText = vi.fn().mockResolvedValue(undefined)
       stubClipboard(writeText)
 
       expect(copyButton().disabled).toBe(true)
-      expect(copyButton().getAttribute('title')).toBe('Сначала ответьте на вопросы')
+      expect(copyButton().getAttribute('title')).toBeNull()
+      expect(document.getElementById(copyButton().getAttribute('aria-describedby') ?? '')?.textContent).toBe('Чтобы проверить и скопировать, ответьте на вопросы: 5')
       fireEvent.click(copyButton())
       await act(async () => undefined)
       expect(writeText).not.toHaveBeenCalled()
@@ -1651,6 +1978,65 @@ describe('MarkingPage', () => {
       view.unmount()
       await settle()
 
+      expect(saveFile).not.toHaveBeenCalled()
+    })
+
+    // Текстовое поле: окошко, область ответа, значение, затем «Сохранить» (click) или Enter.
+    function saveScoped(title: string, sourceRow: number, scope: RegExp, value: string, how: 'click' | 'enter') {
+      fireEvent.click(cellButton(title, sourceRow))
+      const popup = dialog(title)
+      fireEvent.click(scopeRadio(popup, scope))
+      expect(checkedScope(popup)).toMatch(scope)
+      const input = within(popup).getByRole('textbox')
+      fireEvent.change(input, { target: { value } })
+      if (how === 'click') fireEvent.click(within(popup).getByRole('button', { name: 'Сохранить' }))
+      else fireEvent.keyDown(input, { key: 'Enter' })
+    }
+
+    it('«Весь столбец» с пустым значением — ничего не меняется и не сохраняется, окошко закрыто', async () => {
+      await openFake()
+      const before = summary()
+
+      saveScoped('Размеры', 2, /^Весь столбец · 4$/, '', 'click')
+
+      noDialog()
+      expect([2, 3, 4, 5].map((row) => tableCell(row, 'Размеры'))).toEqual(['36-40', '36--41', '40', '38'])
+      expect(summary()).toBe(before)
+      expect(saveMark()).toBeNull()
+      await tick(2000)
+      expect(saveFile).not.toHaveBeenCalled()
+    })
+
+    it('«Все незаполненные» с пробелами и Enter — вопросы столбца остаются вопросами, ничего не сохраняется', async () => {
+      // Размеры строк 4 и 5 пусты и ждут ответа.
+      const data = sample()
+      data.rows[2].cells.sizes = cell('', '', 'ask')
+      data.rows[3].cells.sizes = cell('', '', 'ask')
+      await openFake(data)
+      expect(summary()).toBe('Строк: 4 · исправлено: 1 · решил ИИ: 1 · ждёт ответа: 7')
+
+      saveScoped('Размеры', 4, /^Все незаполненные · 2$/, '   ', 'enter')
+
+      noDialog()
+      expect([4, 5].map((row) => tableCell(row, 'Размеры'))).toEqual(['укажите', 'укажите'])
+      expect([4, 5].map((row) => tableTd(row, 'Размеры').className)).toEqual(['mk-ask', 'mk-ask'])
+      expect(summary()).toBe('Строк: 4 · исправлено: 1 · решил ИИ: 1 · ждёт ответа: 7')
+      await tick(2000)
+      expect(saveFile).not.toHaveBeenCalled()
+    })
+
+    it('«Все незаполненные» с пустыми коробками (counts) — итого не пересчитывается, ничего не сохраняется', async () => {
+      const data = counts()
+      data.rows[1].cells.boxes = cell('', '', 'ask')
+      await openFake(data)
+      const before = summary()
+
+      saveScoped('Количество коробок', 3, /^Все незаполненные · 1$/, '', 'click')
+
+      noDialog()
+      expect([2, 3].map((row) => [tableCell(row, 'Коробок'), tableCell(row, 'Итого пар')])).toEqual([['10', '—'], ['укажите', '30']])
+      expect(summary()).toBe(before)
+      await tick(2000)
       expect(saveFile).not.toHaveBeenCalled()
     })
 

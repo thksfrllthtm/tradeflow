@@ -27,6 +27,12 @@ const (
 	StatusPending = "pending" // только внутри разбора: ждёт ИИ
 )
 
+// Причины вопроса (Cell.Reason при status ask).
+const (
+	ReasonBoxes = "boxes" // коробок × пар в коробке ≠ итого
+	ReasonSizes = "sizes" // размеры не сходятся с итого / посчитаны как на одну коробку
+)
+
 // ByHuman — «by» ячейки, решённой прошлым решением человека; по нему frontend даёт это решение изменить.
 const ByHuman = "человек"
 
@@ -37,6 +43,9 @@ type Cell struct {
 	By      string   `json:"by,omitempty"`
 	Options []string `json:"options,omitempty"`
 	Note    string   `json:"note,omitempty"`
+	// Reason — причина вопроса (status ask): ReasonBoxes — коробок × пар в коробке ≠ итого, ReasonSizes — размеры
+	// не сходятся с итого / посчитаны как на одну коробку; пусто — причина не размечена.
+	Reason string `json:"reason,omitempty"`
 }
 
 type Row struct {

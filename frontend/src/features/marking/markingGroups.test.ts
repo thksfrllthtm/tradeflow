@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingCell, MarkingResult, MarkingRow } from './markingApi'
-import { applyDecision, applyEdit, applyToRows, BY_CALC, BY_HUMAN, countStatuses, recountRow, sameCells, selectOptions, sourceCells, toClipboardText } from './markingGroups'
+import { applyDecision, applyEdit, applyToRows, askByField, BY_CALC, RowFilter, BY_HUMAN, countStatuses, nextAsk, recountRow, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, toClipboardText } from './markingGroups'
 
 const fields = [
   { key: 'brand', title: 'Торговая марка', options: ['24PFM', 'Nike'] },
@@ -216,6 +216,119 @@ describe('applyToRows', () => {
   })
 })
 
+describe('scopeRows', () => {
+  // data(): «Материал верха» есть во всех строках 2–6, пусто в 2–4; подкладка — только в строках 2 и 3; артикул — в строке 2.
+  it('cell — только открытая ячейка', () => {
+    expect(scopeRows(data(), 'upper', 1, 'cell')).toEqual([3])
+    expect(scopeRows(data(), 'article', 0, 'cell')).toEqual([2])
+  })
+
+  it('same — тот же текст из файла (регистр, пробелы) и то же значение, как applyDecision', () => {
+    expect(scopeRows(data(), 'upper', 0, 'same')).toEqual([2, 3])
+    expect(scopeRows(data(), 'upper', 1, 'same')).toEqual([2, 3])
+    // «иск.кожа» без пробела — один такой; словарное значение — одно такое.
+    expect(scopeRows(data(), 'upper', 2, 'same')).toEqual([4])
+    expect(scopeRows(data(), 'upper', 3, 'same')).toEqual([5])
+  })
+
+  it('empty — все пустые ячейки поля (и из пробелов) плюс открытая, даже заполненная', () => {
+    expect(scopeRows(data(), 'upper', 0, 'empty')).toEqual([2, 3, 4])
+    expect(scopeRows(data(), 'upper', 4, 'empty')).toEqual([2, 3, 4, 6])
+    const spaces = result([{ upper: cell('a', 'Текстиль', 'ok') }, { upper: cell('b', '  ', 'ask') }, { upper: cell('c', 'Шёлк', 'ok') }])
+    expect(scopeRows(spaces, 'upper', 0, 'empty')).toEqual([2, 3])
+  })
+
+  it('all — все строки с ячейкой поля, строки без неё пропускаются', () => {
+    expect(scopeRows(data(), 'upper', 2, 'all')).toEqual([2, 3, 4, 5, 6])
+    expect(scopeRows(data(), 'lining', 0, 'all')).toEqual([2, 3])
+    expect(scopeRows(data(), 'lining', 1, 'empty')).toEqual([2, 3])
+  })
+
+  it('у открытой строки нет ячейки поля — её в ответе нет', () => {
+    expect(scopeRows(data(), 'lining', 2, 'cell')).toEqual([])
+    expect(scopeRows(data(), 'lining', 2, 'same')).toEqual([])
+    expect(scopeRows(data(), 'lining', 2, 'empty')).toEqual([2])
+    expect(scopeRows(data(), 'lining', 2, 'all')).toEqual([2, 3])
+  })
+
+  it('строки файла не повторяются', () => {
+    const twice: MarkingResult = { ...result([]), rows: [{ sourceRow: 7, cells: { upper: cell('', '', 'ask') } }, { sourceRow: 7, cells: { upper: cell('', '', 'ask') } }] }
+    expect(scopeRows(twice, 'upper', 0, 'all')).toEqual([7])
+  })
+})
+
+describe('askByField', () => {
+  it('число вопросов по полям в порядке полей, поля без вопросов пропускаются', () => {
+    expect(askByField(data())).toEqual([{ key: 'upper', count: 3 }, { key: 'lining', count: 1 }])
+    // Порядок — по полям, а не по первой встрече в строках.
+    const order = result([{ lining: cell('', '', 'ask') }, { brand: cell('', '', 'ask'), upper: cell('', 'Текстиль', 'ok') }])
+    expect(askByField(order)).toEqual([{ key: 'brand', count: 1 }, { key: 'lining', count: 1 }])
+  })
+
+  it('вопросов нет — пусто', () => {
+    expect(askByField(result([{ upper: cell('a', 'Текстиль', 'fixed') }]))).toEqual([])
+    expect(askByField(result([]))).toEqual([])
+  })
+})
+
+describe('nextAsk', () => {
+  // Вопросы data() в порядке чтения: строка 0 — верх, подкладка; строка 1 — верх; строка 2 — верх.
+  it('без from — первый вопрос таблицы', () => {
+    expect(nextAsk(data(), null)).toEqual({ index: 0, key: 'upper' })
+  })
+
+  it('после from — следующий в строке по порядку полей, потом в следующих строках', () => {
+    expect(nextAsk(data(), { index: 0, key: 'upper' })).toEqual({ index: 0, key: 'lining' })
+    expect(nextAsk(data(), { index: 0, key: 'lining' })).toEqual({ index: 1, key: 'upper' })
+    // from — не вопрос и поле раньше вопроса в той же строке.
+    expect(nextAsk(data(), { index: 1, key: 'brand' })).toEqual({ index: 1, key: 'upper' })
+    expect(nextAsk(data(), { index: 1, key: 'upper' })).toEqual({ index: 2, key: 'upper' })
+  })
+
+  it('после последнего — по кругу на первый', () => {
+    expect(nextAsk(data(), { index: 2, key: 'upper' })).toEqual({ index: 0, key: 'upper' })
+    expect(nextAsk(data(), { index: 4, key: 'upper' })).toEqual({ index: 0, key: 'upper' })
+  })
+
+  it('field — только в этом поле', () => {
+    expect(nextAsk(data(), null, 'lining')).toEqual({ index: 0, key: 'lining' })
+    expect(nextAsk(data(), { index: 0, key: 'upper' }, 'upper')).toEqual({ index: 1, key: 'upper' })
+    expect(nextAsk(data(), null, 'brand')).toBeNull()
+  })
+
+  it('единственный вопрос — сама from', () => {
+    expect(nextAsk(data(), { index: 0, key: 'lining' }, 'lining')).toEqual({ index: 0, key: 'lining' })
+    const one = result([{ upper: cell('a', 'Текстиль', 'ok') }, { brand: cell('', '', 'ask') }])
+    expect(nextAsk(one, { index: 1, key: 'brand' })).toEqual({ index: 1, key: 'brand' })
+  })
+
+  it('вопросов нет — null', () => {
+    expect(nextAsk(result([{ upper: cell('a', 'Текстиль', 'fixed') }]), null)).toBeNull()
+    expect(nextAsk(result([{ upper: cell('a', 'Текстиль', 'ai') }]), { index: 0, key: 'upper' })).toBeNull()
+    expect(nextAsk(result([]), null)).toBeNull()
+  })
+})
+
+describe('rowMatches', () => {
+  const row = (cells: Record<string, MarkingCell>): MarkingRow => ({ sourceRow: 2, cells })
+
+  it('all — любая строка; иначе есть ячейка с таким статусом', () => {
+    const aiRow = row({ brand: cell('a', 'a', 'ok'), upper: cell('b', 'Текстиль', 'ai', { by: 'claude' }) })
+    expect(['all', 'ask', 'fixed', 'ai'].map((filter) => rowMatches(aiRow, filter as RowFilter))).toEqual([true, false, false, true])
+    const mixed = row({ brand: cell('a', '', 'ask'), upper: cell('b', 'Текстиль', 'fixed') })
+    expect(['all', 'ask', 'fixed', 'ai'].map((filter) => rowMatches(mixed, filter as RowFilter))).toEqual([true, true, true, false])
+  })
+
+  it('строка только с ok или без ячеек подходит лишь под all', () => {
+    for (const plain of [row({ brand: cell('a', 'a', 'ok') }), row({})]) {
+      expect(rowMatches(plain, 'all')).toBe(true)
+      expect(rowMatches(plain, 'ask')).toBe(false)
+      expect(rowMatches(plain, 'fixed')).toBe(false)
+      expect(rowMatches(plain, 'ai')).toBe(false)
+    }
+  })
+})
+
 describe('toClipboardText', () => {
   it('заголовки первой строкой, значения в порядке полей, ячейки через табуляцию, строки через \r\n и в конце', () => {
     const table = result([
@@ -273,7 +386,7 @@ describe('recountRow', () => {
   ])('итого не делится — итого под вопросом, значение прежнее, пары в коробке не трогаются: %s', (_, edited, boxes, pairs, total, note) => {
     const before = counts(boxes, pairs, total)
     const next = recountRow(before, edited)
-    expect(next.cells.totalPairs).toEqual({ source: total, value: total, status: 'ask', note })
+    expect(next.cells.totalPairs).toEqual({ source: total, value: total, status: 'ask', reason: 'boxes', note })
     expect('by' in next.cells.totalPairs).toBe(false)
     expect(next.cells.pairsPerBox).toBe(before.cells.pairsPerBox)
     expect(next.cells.boxes).toBe(before.cells.boxes)
@@ -287,7 +400,7 @@ describe('recountRow', () => {
       totalPairs: cell('43 пары', '43', 'fixed', { by: BY_HUMAN, options: ['43'], note: 'старое' }),
     } }
     const next = recountRow(before, 'totalPairs')
-    expect(next.cells.totalPairs).toEqual({ source: '43 пары', value: '43', status: 'ask', options: ['43'], note: 'итого 43 не делится на 21 коробку' })
+    expect(next.cells.totalPairs).toEqual({ source: '43 пары', value: '43', status: 'ask', reason: 'boxes', options: ['43'], note: 'итого 43 не делится на 21 коробку' })
     expect('by' in next.cells.totalPairs).toBe(false)
     expect(next.cells.pairsPerBox).toBe(before.cells.pairsPerBox)
   })
@@ -296,25 +409,88 @@ describe('recountRow', () => {
     const before: MarkingRow = { sourceRow: 6, cells: {
       boxes: cell('10', '10', 'ok'),
       pairsPerBox: cell('', '12', 'fixed', { by: BY_CALC, note: byTotal }),
-      totalPairs: cell('', '125', 'ask', { by: BY_HUMAN, note: 'итого 125 не делится на 10 коробок' }),
+      totalPairs: cell('', '125', 'ask', { by: BY_HUMAN, reason: 'boxes', note: 'итого 125 не делится на 10 коробок' }),
     } }
     const next = applyEdit(before, 'boxes', '5')
     expect(next.cells.pairsPerBox).toEqual({ source: '', value: '25', status: 'fixed', by: 'расчёт', note: byTotal })
     expect(next.cells.totalPairs).toEqual({ source: '', value: '125', status: 'fixed', by: 'человек' })
     expect('note' in next.cells.totalPairs).toBe(false)
+    expect('reason' in next.cells.totalPairs).toBe(false)
   })
 
-  it('вопрос сервера на итого снимается: коробки при пустых парах делят итого нацело', () => {
+  it('вопрос «не делится», поставленный пересчётом, снимается следующей правкой коробок', () => {
+    const asked = applyEdit(fromTotal(), 'boxes', '7')
+    expect(asked.cells.totalPairs).toEqual({ source: '', value: '120', status: 'ask', reason: 'boxes', note: 'итого 120 не делится на 7 коробок' })
+    const next = applyEdit(asked, 'boxes', '8')
+    expect(next.cells.pairsPerBox).toEqual({ source: '', value: '15', status: 'fixed', by: 'расчёт', note: byTotal })
+    expect(next.cells.totalPairs).toEqual({ source: '', value: '120', status: 'fixed' })
+  })
+
+  it('вопрос сервера на итого с причиной boxes снимается: коробки при пустых парах делят итого нацело', () => {
     const before: MarkingRow = { sourceRow: 6, cells: {
       boxes: cell('10', '10', 'ok'),
       pairsPerBox: cell('', '', 'ok'),
-      totalPairs: cell('125', '125', 'ask', { note: 'коробок 10 × пар в коробке 12 = 120, а итого 125' }),
+      totalPairs: cell('125', '125', 'ask', { reason: 'boxes', note: 'коробок 10 × пар в коробке 12 = 120, а итого 125' }),
     } }
     const next = applyEdit(before, 'boxes', '5')
     expect(next.cells.pairsPerBox).toEqual({ source: '', value: '25', status: 'fixed', by: 'расчёт', note: byTotal })
     expect(next.cells.totalPairs).toEqual({ source: '125', value: '125', status: 'fixed' })
     expect('note' in next.cells.totalPairs).toBe(false)
+    expect('reason' in next.cells.totalPairs).toBe(false)
     expect(next.cells.totalPairs.by).toBeUndefined()
+  })
+
+  it.each([
+    ['вопрос про размеры остаётся после правки коробок', { reason: 'sizes', note: 'размеры не сходятся с итого' }],
+    ['вопрос без причины (сервер не разметил) остаётся после правки коробок', { note: 'не прочитали итого' }],
+  ])('%s: пары пересчитаны, итого — прежний вопрос с прежним пояснением', (_, extra) => {
+    const before: MarkingRow = { sourceRow: 6, cells: {
+      boxes: cell('10', '10', 'ok'),
+      pairsPerBox: cell('', '', 'ok'),
+      totalPairs: cell('125', '125', 'ask', extra),
+    } }
+    const next = applyEdit(before, 'boxes', '5')
+    expect(next.cells.pairsPerBox).toEqual({ source: '', value: '25', status: 'fixed', by: 'расчёт', note: byTotal })
+    expect(next.cells.totalPairs).toEqual({ source: '125', value: '125', status: 'ask', ...extra })
+    expect(next.cells.totalPairs).toBe(before.cells.totalPairs)
+  })
+
+  it('причина вопроса убирается: правка самой ячейки (applyEdit) и перезапись посчитанным (putCount)', () => {
+    const asked = (reason: string): MarkingRow => ({ sourceRow: 6, cells: {
+      boxes: cell('10', '10', 'ok'),
+      pairsPerBox: cell('12', '12', 'ok'),
+      totalPairs: cell('125', '125', 'ask', { reason, note: 'итого 125 не делится на 10 коробок' }),
+    } })
+    // Человек вписал итого: вопрос снят правкой, пояснение остаётся, причины нет; пары пересчитаны из итого.
+    const edited = applyEdit(asked('boxes'), 'totalPairs', '120')
+    expect(edited.cells.totalPairs).toEqual({ source: '125', value: '120', status: 'fixed', by: 'человек', note: 'итого 125 не делится на 10 коробок' })
+    expect(edited.cells.pairsPerBox.value).toBe('12')
+    // Человек поправил пары в коробке: итого посчитано заново — без причины (любой).
+    for (const reason of ['boxes', 'sizes']) {
+      const counted = applyEdit(asked(reason), 'pairsPerBox', '13')
+      expect(counted.cells.totalPairs).toEqual({ source: '125', value: '130', status: 'fixed', by: 'расчёт', note: byBoxes })
+    }
+  })
+
+  it('итого очищено — посчитанные из него пары в коробке очищаются (без «кто решил», пояснения и причины)', () => {
+    const before = fromTotal()
+    before.cells.pairsPerBox = { ...before.cells.pairsPerBox, options: ['12'], reason: 'sizes' }
+    const next = applyEdit(before, 'totalPairs', '')
+    expect(next.cells.pairsPerBox).toEqual({ source: '', value: '', status: 'ok', options: ['12'] })
+    expect(next.cells.totalPairs).toEqual({ source: '', value: '', status: 'fixed', by: 'человек' })
+    expect(next.cells.boxes).toBe(before.cells.boxes)
+  })
+
+  it('итого не числом — посчитанные пары в коробке тоже очищаются', () => {
+    expect(applyEdit(fromTotal(), 'totalPairs', 'много').cells.pairsPerBox).toEqual({ source: '', value: '', status: 'ok' })
+  })
+
+  it.each([
+    ['вписанные человеком', cell('', '12', 'fixed', { by: BY_HUMAN })],
+    ['из файла', cell('12', '12', 'ok')],
+  ])('итого очищено — пары в коробке %s не трогаются', (_, pairs) => {
+    const before: MarkingRow = { sourceRow: 6, cells: { boxes: cell('10', '10', 'ok'), pairsPerBox: pairs, totalPairs: cell('', '', 'fixed', { by: BY_HUMAN }) } }
+    expect(recountRow(before, 'totalPairs')).toBe(before)
   })
 
   it.each([
@@ -425,7 +601,7 @@ describe('recountRow', () => {
   it('коробки при посчитанных парах и итого человека, не делится — итого под вопросом, пары не трогаются', () => {
     const before = fromTotal()
     const next = applyEdit(before, 'boxes', '7')
-    expect(next.cells.totalPairs).toEqual({ source: '', value: '120', status: 'ask', note: 'итого 120 не делится на 7 коробок' })
+    expect(next.cells.totalPairs).toEqual({ source: '', value: '120', status: 'ask', reason: 'boxes', note: 'итого 120 не делится на 7 коробок' })
     expect('by' in next.cells.totalPairs).toBe(false)
     expect(next.cells.pairsPerBox).toBe(before.cells.pairsPerBox)
     expect(next.cells.pairsPerBox).toEqual({ source: '', value: '12', status: 'fixed', by: 'расчёт', note: byTotal })

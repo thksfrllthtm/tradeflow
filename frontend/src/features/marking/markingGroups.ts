@@ -18,28 +18,32 @@ function count(cell: MarkingCell | undefined): number {
 }
 
 // Посчитанное значение в ячейку; уже такое же — строку не трогаем (не перекрашиваем «ok» зря), кроме вопроса:
-// совпадение снимает расхождение, из-за которого он стоял.
+// совпадение снимает расхождение, из-за которого он стоял. Причина нужна только вопросу — убираем.
 function putCount(row: MarkingRow, key: string, cell: MarkingCell, n: number, note: string): MarkingRow {
   const value = String(n)
-  return value === cell.value && cell.status !== 'ask' ? row : { ...row, cells: { ...row.cells, [key]: { ...cell, value, status: 'fixed', by: BY_CALC, note } } }
+  if (value === cell.value && cell.status !== 'ask') return row
+  const { reason: _reason, ...rest } = cell
+  return { ...row, cells: { ...row.cells, [key]: { ...rest, value, status: 'fixed', by: BY_CALC, note } } }
 }
 
-// Пустая ячейка без отметок «кто решил» и пояснения; источник и варианты остаются. Ячейки нет — та же строка.
+// Пустая ячейка без отметок «кто решил», пояснения и причины вопроса; источник и варианты остаются. Ячейки нет — та же строка.
 function clearCell(row: MarkingRow, key: string): MarkingRow {
   const cell = row.cells[key]
   if (!cell) return row
-  const { by: _by, note: _note, ...rest } = cell
+  const { by: _by, note: _note, reason: _reason, ...rest } = cell
   return { ...row, cells: { ...row.cells, [key]: { ...rest, value: '', status: 'ok' } } }
 }
 
 // Пересчёт количеств после правки поля edited (по мотивам countCells на сервере):
 // 0) коробки очищены (или не число) — посчитанные из них пары в коробке и итого очищаются (они уже неверны);
+//    итого очищено (или не число) — посчитанные из него пары в коробке очищаются;
 // 1) коробки или пары в коробке → итого = коробок × пар; одно из них пусто — посчитанное раньше итого очищается,
 //    итого человека не трогаем; пары в коробке были посчитаны из итого человека — смена коробок пересчитывает пары
 //    (правило 2), а не затирает итого;
-// 2) итого (или коробки при пустых парах в коробке) → пар в коробке = итого ÷ коробок; не делится — вопрос на итого,
-//    как сервер (parse.go), пары в коробке не трогаем; вопрос на итого снимается, когда пары в коробке посчитаны
-//    из итого без остатка.
+// 2) итого (или коробки при пустых парах в коробке) → пар в коробке = итого ÷ коробок; не делится — вопрос на итого
+//    с причиной 'boxes', как сервер (parse.go), пары в коробке не трогаем; когда пары в коробке посчитаны из итого
+//    без остатка, снимается только вопрос с причиной 'boxes' — вопросы с другой причиной или без неё (например,
+//    сервер не прочитал число) остаются.
 // В отличие от сервера, вопрос (ask) в посчитанной ячейке перезаписывается: правка человека разрешает расхождение.
 // Нечего считать — та же строка.
 export function recountRow(row: MarkingRow, edited: string): MarkingRow {
@@ -51,6 +55,7 @@ export function recountRow(row: MarkingRow, edited: string): MarkingRow {
     if (totalPairs?.by === BY_CALC) next = clearCell(next, 'totalPairs')
     return next
   }
+  if (edited === 'totalPairs' && T === 0) return pairsPerBox?.by === BY_CALC ? clearCell(row, 'pairsPerBox') : row
   if (edited === 'boxes' || edited === 'pairsPerBox') {
     const fromTotal = edited === 'boxes' && pairsPerBox?.by === BY_CALC && totalPairs && totalPairs.by !== BY_CALC && T > 0
     if (!fromTotal) {
@@ -63,23 +68,24 @@ export function recountRow(row: MarkingRow, edited: string): MarkingRow {
   if (T % B !== 0) {
     // Значения не меняем: человек сам решит, что неверно — итого или коробки.
     const { by: _by, ...rest } = totalPairs
-    return { ...row, cells: { ...row.cells, totalPairs: { ...rest, status: 'ask', note: `итого ${T} не делится на ${B} ${plural(B, 'коробку', 'коробки', 'коробок')}` } } }
+    return { ...row, cells: { ...row.cells, totalPairs: { ...rest, status: 'ask', reason: 'boxes', note: `итого ${T} не делится на ${B} ${plural(B, 'коробку', 'коробки', 'коробок')}` } } }
   }
   if (!pairsPerBox) return row
   const next = putCount(row, 'pairsPerBox', pairsPerBox, T / B, 'посчитано: итого ÷ коробок')
   const total = next.cells.totalPairs
-  if (total?.status !== 'ask') return next
-  const { note: _note, ...rest } = total
+  if (total?.status !== 'ask' || total.reason !== 'boxes') return next
+  const { note: _note, reason: _reason, ...rest } = total
   return { ...next, cells: { ...next.cells, totalPairs: { ...rest, status: 'fixed' } } }
 }
 
 // Правка ячейки key значением value (value уже очищено вызывающим). Любая правка — одиночная и массовая (в будущем
 // весь столбец, незаполненные, диапазон) — идёт через applyEdit, чтобы пересчёт количеств шёл в каждой строке.
-// Источник, варианты и пояснение ячейки остаются. Ячейки нет — та же строка.
+// Источник, варианты и пояснение ячейки остаются, причина вопроса — нет. Ячейки нет — та же строка.
 export function applyEdit(row: MarkingRow, key: string, value: string, by: string = BY_HUMAN): MarkingRow {
   const cell = row.cells[key]
   if (!cell) return row
-  return recountRow({ ...row, cells: { ...row.cells, [key]: { ...cell, value, status: 'fixed', by } } }, key)
+  const { reason: _reason, ...rest } = cell
+  return recountRow({ ...row, cells: { ...row.cells, [key]: { ...rest, value, status: 'fixed', by } } }, key)
 }
 
 // Та же ошибка: в файле тот же текст (по sourceKey) и сейчас то же значение. Статус не важен.
@@ -127,6 +133,44 @@ export function applyToRows<T extends MarkingResult>(result: T, field: string, s
     ...result,
     rows: result.rows.map((row) => wanted.has(row.sourceRow) ? applyEdit(row, field, value) : row),
   }
+}
+
+export type MarkingScope = 'cell' | 'same' | 'empty' | 'all'
+// Строки файла (sourceRow) поля field, куда уйдёт ответ при области scope; index — индекс открытой ячейки в result.rows.
+// cell — только она; same — та же ошибка (как applyDecision); empty — пустые ячейки поля плюс сама открытая;
+// all — все строки с ячейкой поля. Порядок — как в таблице, без повторов; строк без ячейки поля нет.
+export function scopeRows(result: MarkingResult, field: string, index: number, scope: MarkingScope): number[] {
+  const open = result.rows[index]?.cells[field]
+  const key = open ? sourceKey(open.source) : ''
+  const fits = (cell: MarkingCell, i: number) =>
+    scope === 'all' || i === index || (scope === 'same' && open !== undefined && sameAs(cell, key, open.value)) || (scope === 'empty' && cell.value.trim() === '')
+  const rows = result.rows.filter((row, i) => { const cell = row.cells[field]; return cell !== undefined && fits(cell, i) })
+  return [...new Set(rows.map((row) => row.sourceRow))]
+}
+
+// Вопросы по полям в порядке result.fields: только поля, где они есть.
+export function askByField(result: MarkingResult): { key: string; count: number }[] {
+  return result.fields
+    .map((field) => ({ key: field.key, count: result.rows.filter((row) => row.cells[field.key]?.status === 'ask').length }))
+    .filter((item) => item.count > 0)
+}
+
+// Следующий вопрос после from в порядке чтения (строки сверху вниз, в строке — по порядку result.fields), по кругу;
+// from null — с начала таблицы; field — только в этом поле. Единственный вопрос — сама from — вернётся она. Вопросов нет — null.
+export function nextAsk(result: MarkingResult, from: { index: number; key: string } | null, field?: string): { index: number; key: string } | null {
+  const keys = result.fields.map((f) => f.key).filter((key) => field === undefined || key === field)
+  const asks = result.rows.flatMap((row, index) => keys.filter((key) => row.cells[key]?.status === 'ask').map((key) => ({ index, key })))
+  if (asks.length === 0) return null
+  if (!from) return asks[0]
+  const order = (key: string) => result.fields.findIndex((f) => f.key === key)
+  const fromOrder = order(from.key)
+  return asks.find((a) => a.index > from.index || (a.index === from.index && order(a.key) > fromOrder)) ?? asks[0]
+}
+
+export type RowFilter = 'all' | 'ask' | 'fixed' | 'ai'
+// Строка подходит под фильтр: all — любая; иначе есть хотя бы одна ячейка с таким статусом.
+export function rowMatches(row: MarkingRow, filter: RowFilter): boolean {
+  return filter === 'all' || Object.values(row.cells).some((cell) => cell.status === filter)
 }
 
 // Таблица для вставки на m-ark.asia по Ctrl+V — как диапазон из Excel: заголовки сайта первой строкой, ячейки через

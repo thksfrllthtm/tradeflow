@@ -7,12 +7,13 @@ import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { CheckIcon, DownloadIcon, SearchIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { Popover } from '@/shared/components/Popover/Popover'
+import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
-import { applyDecision, applyEdit, applyToRows, countStatuses, sameCells, selectOptions, sourceCells, toClipboardText } from './markingGroups'
+import { MarkingScope, RowFilter, applyDecision, applyEdit, applyToRows, askByField, countStatuses, nextAsk, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, toClipboardText } from './markingGroups'
 import '@/shared/components/SearchField/SearchField.css'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
@@ -26,10 +27,12 @@ const SHORT_TITLES: Record<string, string> = { child: 'Детская', gender: 
 // sheet — лист таблицы в момент правки: опоздавшее сохранение прежнего листа сервер отклонит (409), а не затрёт новый разбор.
 type Pending = { sheet: string; rows: MarkingRow[]; remarks?: MarkingRemark[] }
 type SaveState = { state: 'idle' | 'saving' | 'saved' } | { state: 'error'; message: string }
+// Ячейка таблицы (индекс строки в result.rows) и область ответа, с которой открыть окошко.
+type CellRef = { index: number; key: string; scope?: MarkingScope }
 
 // Файл маркировок: таблица в порядке столбцов m-ark.asia со значениями из списков сайта, хранится на сервере.
-// Очевидное решили словарь и ИИ; остальное — щелчком по ячейке (окошко с выбором). Ответ по списку встаёт во все
-// ячейки с той же ошибкой и запоминается на сервере. Каждая правка таблицы сохраняется (с паузой SAVE_DELAY).
+// Очевидное решили словарь и ИИ; остальное — щелчком по ячейке (окошко с выбором и областью ответа: ячейка, тот же
+// текст — запоминается на сервере, незаполненные, весь столбец). Каждая правка таблицы сохраняется (с паузой SAVE_DELAY).
 export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: number; onLogout: () => void }) {
   const [result, setResult] = useState<MarkingFile | null>(null)
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'notFound' | 'error'>('loading')
@@ -44,8 +47,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const checkRun = useRef(0)
   const [copied, setCopied] = useState('')
   // Открытое окошко ячейки (одно на страницу) и кнопка ячейки, к которой оно привязано.
-  const [editing, setEditing] = useState<{ index: number; key: string } | null>(null)
+  const [editing, setEditing] = useState<CellRef | null>(null)
   const anchor = useRef<HTMLElement | null>(null)
+  // Ячейка, окошко которой открыть программно (вопрос, бейдж столбца), — эффект ниже после перерисовки;
+  // lastCell — последняя открывавшаяся: «Следующий вопрос» идёт от неё, когда окошко закрыто.
+  const [target, setTarget] = useState<CellRef | null>(null)
+  const lastCell = useRef<CellRef | null>(null)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const [filter, setFilter] = useState<RowFilter>('all')
+  const hintId = useId()
 
   // Сохранение: latest — таблица после последней правки (правки подряд не ждут перерисовки), pending — ещё не
   // отправленное, queue — запросы по очереди (следующий — после ответа на предыдущий, иначе старый мог бы затереть новый).
@@ -135,9 +145,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     } catch (reason) { setError(errorMessage(reason)) } finally { setParsing(false) }
   }
 
-  // Ответ по списку — во все ячейки поля с той же ошибкой (тот же текст из файла и то же значение).
+  // Ответ «с таким же текстом» — во все ячейки поля с той же ошибкой (тот же текст из файла и то же значение).
   // Сервер запоминает по паре «поле + текст» без значения, поэтому remember — только когда ответ годится для всех
-  // ячеек с этим текстом: с галочкой «Во все…» или ячейка с таким текстом одна. Пустой текст не запоминается.
+  // ячеек с этим текстом: такая же ошибка не одна или ячейка с таким текстом одна. Пустой текст не запоминается.
   function decide(field: string, cell: MarkingCell, value: string, remember: boolean) {
     if (!latest.current) return
     change(applyDecision(latest.current, field, cell.source, cell.value, value))
@@ -154,11 +164,65 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     change({ ...current, rows: current.rows.map((row, rowIndex) => rowIndex !== index ? row : applyEdit(row, key, value.trim())) })
   }
 
-  // Окошко закрыто ответом — фокус обратно на ячейку.
+  // Окошко закрыто ответом — фокус обратно на ячейку; строка пропала из фильтра (узел отсоединён) — фокус не ставим.
   function closeEditor() {
     setEditing(null)
-    anchor.current?.focus()
+    if (anchor.current?.isConnected) anchor.current.focus()
   }
+
+  // Ответ «все незаполненные» или «весь столбец» — через applyToRows (пересчёт количеств в каждой строке); не запоминается.
+  // Пустой ответ на много ячеек не применяется: стёр бы весь столбец одним Enter.
+  function fill(index: number, key: string, scope: MarkingScope, value: string) {
+    const current = latest.current
+    if (!current || !value.trim()) return
+    change(applyToRows(current, key, scopeRows(current, key, index, scope), value.trim()))
+  }
+
+  // После ответа: отвечали на вопрос — сразу окошко следующего (по новой таблице); вопросов нет или ячейка не была вопросом — закрыть.
+  function afterAnswer(from: CellRef, wasAsk: boolean) {
+    const at = wasAsk && latest.current ? nextAsk(latest.current, from) : null
+    if (at) setTarget(at)
+    else closeEditor()
+  }
+
+  function nextQuestion() {
+    if (result) setTarget(nextAsk(result, editing ?? lastCell.current))
+  }
+
+  // Открыть окошко ячейки target: строка скрыта фильтром — сначала показать все (эффект повторится после перерисовки).
+  // Прокрутка — так, чтобы ячейка не осталась под закреплёнными шапкой и столбцами (scroll-padding обёртки).
+  useEffect(() => {
+    if (!target || !result) return
+    const row = result.rows[target.index]
+    if (row && !rowMatches(row, filter)) { setFilter('all'); return }
+    const wrap = wrapRef.current
+    // Ключи полей — латинские идентификаторы сервера, экранировать нечего (CSS.escape в jsdom нет).
+    const button = wrap?.querySelector<HTMLElement>(`[data-cell="${target.index}|${target.key}"]`)
+    setTarget(null)
+    if (!wrap || !button) return
+    const head = wrap.querySelector<HTMLElement>('th')
+    const article = wrap.querySelector<HTMLElement>('th.mk-article')
+    wrap.style.scrollPaddingTop = `${head?.offsetHeight ?? 0}px`
+    // Закреплённая область — «Строка» и прилипший «Артикул»; сама ячейка артикула закреплена — только «Строка».
+    const pinned = button.closest('td.mk-article') !== null
+    wrap.style.scrollPaddingLeft = `${(head?.offsetWidth ?? 0) + (article && !pinned ? article.offsetWidth : 0)}px`
+    button.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    anchor.current = button
+    lastCell.current = target
+    setEditing(target)
+  }, [target, result, filter])
+
+  // N — следующий вопрос, если фокус не в поле ввода. Слушатель на каждую перерисовку — со свежими result и editing.
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.code !== 'KeyN' || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || parsing) return
+      if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]')) return
+      event.preventDefault()
+      nextQuestion()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  })
 
   // Excel собирает сервер из сохранённой таблицы — сначала дослать правки.
   async function download() {
@@ -212,6 +276,22 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // До ответа: сколько ячеек с той же ошибкой и сколько всего с этим текстом из файла.
   const same = result && editField && editCellValue ? sameCells(result, editField.key, editCellValue.source, editCellValue.value) : 0
   const sources = result && editField && editCellValue ? sourceCells(result, editField.key, editCellValue.source) : 0
+  // Сервер запоминает по паре «поле + текст» без значения — только когда ответ годится для всех ячеек с этим текстом.
+  const remember = same > 1 || sources === 1
+  const emptyRows = result && editing ? scopeRows(result, editing.key, editing.index, 'empty').length : 0
+  const columnRows = result && editing ? scopeRows(result, editing.key, editing.index, 'all').length : 0
+
+  // Вопросы по столбцам (чипы и бейджи в заголовках).
+  const asks = result ? askByField(result) : []
+  const askIn = new Map(asks.map((ask) => [ask.key, ask.count]))
+
+  // Бейдж столбца: первый пустой вопрос — с областью «все незаполненные»; пустых нет — первый вопрос, область по умолчанию.
+  function fillColumn(key: string) {
+    if (!result) return
+    const index = result.rows.findIndex((row) => row.cells[key]?.status === 'ask' && !row.cells[key].value.trim())
+    if (index >= 0) { setTarget({ index, key, scope: 'empty' }); return }
+    setTarget(nextAsk(result, null, key))
+  }
 
   return <main className="app-shell directory-shell">
     <AppHeader user={user} section="marking" onLogout={onLogout} />
@@ -223,11 +303,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             {result.sheets.map((sheet) => <option key={sheet} value={sheet}>{sheet}</option>)}
           </select>
         </label>}
-        <Button variant="secondary" title={askCount > 0 ? 'Сначала ответьте на вопросы' : undefined}
+        {/* Причина недоступности — текстом, а не только подсказкой при наведении. */}
+        {askCount > 0 && <span id={hintId} className="mk-actions-hint">Чтобы проверить и скопировать, ответьте на вопросы: {askCount}</span>}
+        <Button variant={askCount > 0 ? 'secondary' : 'primary'} aria-describedby={askCount > 0 ? hintId : undefined}
           onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing || askCount > 0}>Проверить</Button>
-        <Button variant="secondary" title={askCount > 0 ? 'Сначала ответьте на вопросы' : undefined}
+        <Button variant="secondary" aria-describedby={askCount > 0 ? hintId : undefined}
           onClick={() => void copy()} disabled={parsing || askCount > 0}>Скопировать для сайта</Button>
-        <Button variant={askCount > 0 ? 'secondary' : 'primary'} icon={<DownloadIcon size={16} />}
+        <Button variant="secondary" icon={<DownloadIcon size={16} />}
           title={askCount > 0 ? `Остались ячейки без ответа: ${askCount}` : undefined}
           onClick={() => void download()} loading={exporting} loadingText="Готовим…" disabled={parsing}>Скачать Excel</Button>
       </>} />
@@ -245,13 +327,29 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           <p className="mk-summary">Строк: {result.rows.length} · <span className="mk-key-fixed">исправлено: {counts.fixed}</span> · <span className="mk-key-ai">решил ИИ: {counts.ai}</span> · <span className="mk-key-ask">ждёт ответа: {counts.ask}</span></p>
           {(save.state === 'saving' || save.state === 'saved') && <span className="mk-save" aria-live="polite">{save.state === 'saving' ? 'Сохраняем…' : 'Сохранено'}</span>}
         </div>
+        {/* Фильтр строк, переход по вопросам и вопросы по столбцам (щелчок — окошко первого вопроса столбца). */}
+        <div className="mk-toolbar">
+          <Segmented role="radiogroup" label="Строки" value={filter} onChange={setFilter} options={[
+            { value: 'all', label: 'Все' },
+            { value: 'ask', label: 'С вопросами' },
+            { value: 'fixed', label: 'Исправленные' },
+            { value: 'ai', label: 'ИИ' },
+          ]} />
+          <Button variant="secondary" size="sm" aria-keyshortcuts="N" data-tip="Следующий вопрос (N)" disabled={askCount === 0} onClick={nextQuestion}>Следующий вопрос →</Button>
+          {asks.map(({ key, count }) => {
+            const field = result.fields.find((item) => item.key === key)
+            const title = field?.title ?? key
+            return <button key={key} type="button" className="chip-button warn" title={`Вопросы в столбце «${title}»`}
+              onClick={() => setTarget(nextAsk(result, null, key))}>{SHORT_TITLES[key] ?? title} · {count}</button>
+          })}
+        </div>
         {save.state === 'error' && <Alert action={<button type="button" className="button-link" onClick={() => void flush()}>Повторить</button>}>Не сохранено: {save.message}</Alert>}
         {check && <section className="card card-pad mk-check" aria-label="Замечания проверки">
           <h2>Замечания проверки</h2>
           {check.remarks.length === 0 ? <p>{check.resolved ? 'Замечания разобраны' : check.checked === 0 ? 'Проверка не выполнена' : `Замечаний нет. Проверено сочетаний: ${check.checked}`}</p>
             : <ul>{check.remarks.map((remark, index) => <RemarkItem key={index} result={result} remark={remark} onPick={(value) => fixRemark(index, remark, value)} />)}</ul>}
         </section>}
-        <div className="dir-table-wrap mk-table-wrap" onScroll={(event) => {
+        <div ref={wrapRef} className="dir-table-wrap mk-table-wrap" onScroll={(event) => {
           // Ячейка окошка целиком ушла под закреплённые шапку или столбцы «Строка» и «Артикул» либо за край обёртки — закрываем,
           // иначе окошко поедет за невидимой ячейкой (под шапку сайта). Пока видна хоть частично — едет за ней.
           if (!editing || !anchor.current) return
@@ -272,10 +370,19 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           <table className={result.fields.some((field) => field.key === 'article') ? 'dir-table mk-table mk-pin-article' : 'dir-table mk-table'}>
             <thead><tr><th>Строка</th>{result.fields.map((field) => {
               const short = SHORT_TITLES[field.key]
-              return <th key={field.key} className={field.key === 'article' ? 'mk-article' : undefined} title={short ? field.title : undefined}><span className="mk-th">{short ?? field.title}</span></th>
+              // Полное название — подсказкой на тексте заголовка, а не на th: над бейджем — только его data-tip.
+              const name = <span className="mk-th" title={short ? field.title : undefined}>{short ?? field.title}</span>
+              const count = askIn.get(field.key)
+              return <th key={field.key} className={field.key === 'article' ? 'mk-article' : undefined}>
+                {count ? <div className="mk-th-ask">{name}
+                  <button type="button" className="count warn mk-col-ask" data-tip="Заполнить столбец…" aria-label={`Заполнить столбец «${field.title}»: вопросов ${count}`}
+                    onClick={() => fillColumn(field.key)}>{count}</button>
+                </div> : name}
+              </th>
             })}</tr></thead>
             {/* ponytail: вся таблица перерисовывается на каждый щелчок и ответ — на сотнях строк незаметно; при тысячах — вынести строку в memo. */}
-            <tbody>{result.rows.map((row, index) => <tr key={index}>
+            {/* Фильтр прячет строки, но индекс — исходный в result.rows (номер «Строка», окошко, data-cell). */}
+            <tbody>{result.rows.map((row, index) => rowMatches(row, filter) && <tr key={index}>
               <td className="mk-row-no" title={`Строка ${row.sourceRow} в файле`}>{index + 1}</td>
               {result.fields.map((field) => {
                 const cell = row.cells[field.key]
@@ -283,11 +390,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                 if (!cell) return <td key={field.key} className={pin || undefined} />
                 const open = editing?.index === index && editing.key === field.key
                 return <td key={field.key} className={[cell.status !== 'ok' ? `mk-${cell.status}` : '', pin].filter(Boolean).join(' ') || undefined}>
-                  <button type="button" className="mk-cell" aria-haspopup="dialog" aria-expanded={open}
+                  <button type="button" className="mk-cell" aria-haspopup="dialog" aria-expanded={open} data-cell={`${index}|${field.key}`}
                     aria-label={`${field.title}, строка ${index + 1}: ${cell.value || 'не заполнено'}`}
                     onClick={(event) => {
                       if (open) { setEditing(null); return }
                       anchor.current = event.currentTarget
+                      lastCell.current = { index, key: field.key }
                       setEditing({ index, key: field.key })
                     }}>
                     {/* Пустая: ждёт ответа — подсказка, что сделать; иначе просто прочерк. */}
@@ -301,21 +409,26 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         </div>
       </>}
 
-      {!parsing && editing && editRow && editField && editCellValue && <Popover key={`${editing.index}|${editing.key}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} width={360} className="mk-pop">
-        <CellEditor field={editField} rowNo={editing.index + 1} cell={editCellValue} same={same}
-          onPick={(value, all) => {
-            // Без галочки «Во все…» — исключение: только эта ячейка, не запоминается.
-            if (value !== editCellValue.value) {
-              if (all) decide(editField.key, editCellValue, value, same > 1 || sources === 1)
+      {/* В ключе и область: бейдж столбца на уже открытой ячейке открывает окошко заново с «все незаполненные». */}
+      {!parsing && editing && editRow && editField && editCellValue && <Popover key={`${editing.index}|${editing.key}|${editing.scope ?? ''}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} width={360} className="mk-pop">
+        <CellEditor field={editField} rowNo={editing.index + 1} cell={editCellValue} same={same} empty={emptyRows} all={columnRows} remember={remember} scope={editing.scope}
+          onPick={(value, scope) => {
+            // Незаполненные и весь столбец — всегда (другие ячейки могут отличаться); «эта ячейка» — исключение, не запоминается.
+            if (scope === 'empty' || scope === 'all') fill(editing.index, editField.key, scope, value)
+            else if (value !== editCellValue.value) {
+              if (scope === 'same') decide(editField.key, editCellValue, value, remember)
               else editCell(editing.index, editField.key, value)
             }
-            closeEditor()
+            afterAnswer(editing, editCellValue.status === 'ask')
           }}
-          onSave={(value) => {
+          onSave={(value, scope) => {
             // Без правки ячейку не трогаем; исключение — непустой ответ на вопрос (ask): подтверждение снимает вопрос.
+            // Пустой ответ на незаполненные или весь столбец — ничего не применяем, только закрываем.
             const unchanged = value.trim() === editCellValue.value.trim()
-            if (!unchanged || (editCellValue.status === 'ask' && value.trim())) editCell(editing.index, editField.key, value)
-            closeEditor()
+            if ((scope === 'empty' || scope === 'all') && !value.trim()) { closeEditor(); return }
+            if (scope === 'empty' || scope === 'all') fill(editing.index, editField.key, scope, value)
+            else if (!unchanged || (editCellValue.status === 'ask' && value.trim())) editCell(editing.index, editField.key, value)
+            afterAnswer(editing, editCellValue.status === 'ask')
           }} />
       </Popover>}
     </section>
@@ -361,23 +474,32 @@ type EditorProps = {
   // Номер строки в таблице (с 1).
   rowNo: number
   cell: MarkingCell
-  // Сколько ячеек получит ответ по списку (та же ошибка).
+  // Сколько ячеек получит ответ: та же ошибка, незаполненные (вместе с открытой), весь столбец.
   same: number
-  // all — во все ячейки с той же ошибкой (галочка «Во все…» включена или её нет).
-  onPick: (value: string, all: boolean) => void
-  onSave: (value: string) => void
+  empty: number
+  all: number
+  // Ответ «с таким же текстом» запомнится на сервере для следующих файлов.
+  remember: boolean
+  // Область при открытии (бейдж столбца — «все незаполненные»); нет — по ячейке.
+  scope?: MarkingScope
+  onPick: (value: string, scope: MarkingScope) => void
+  onSave: (value: string, scope: MarkingScope) => void
 }
 
 // Окошко ячейки: что было в файле и почему, выбор из списка сайта (с поиском) или правка текста.
 // Список: стрелки — по пунктам, Enter — выбрать; при вводе активен первый найденный.
-function CellEditor({ field, rowNo, cell, same, onPick, onSave }: EditorProps) {
+function CellEditor({ field, rowNo, cell, same, empty, all, remember, scope: initial, onPick, onSave }: EditorProps) {
   const id = useId()
   const text = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
   // При открытии под стрелками — текущее значение ячейки: список прокручен к нему, стрелки идут от него.
   const [active, setActive] = useState(() => field.options && cell.value ? selectOptions(cell.options, field.options).indexOf(cell.value) : -1)
-  const [all, setAll] = useState(true)
-  const pick = (value: string) => onPick(value, all || same <= 1)
+  // «С таким же текстом» — только у списка и непустого текста из файла (по нему сервер запоминает ответ).
+  const bySource = Boolean(field.options && cell.source.trim())
+  // По умолчанию у списка: в файле пусто — все незаполненные, такая же ошибка ещё есть — с таким же текстом, иначе ячейка.
+  const [scope, setScope] = useState<MarkingScope>(() => initial && (initial !== 'same' || bySource) ? initial
+    : !field.options ? 'cell' : !cell.source.trim() ? 'empty' : same > 1 || remember ? 'same' : 'cell')
+  const pick = (value: string) => onPick(value, scope)
   const words = norm(query).split(/\s+/).filter(Boolean)
   const options = field.options ? selectOptions(cell.options, field.options).filter((option) => words.every((word) => norm(option).includes(word))) : []
 
@@ -431,12 +553,19 @@ function CellEditor({ field, rowNo, cell, same, onPick, onSave }: EditorProps) {
           </div>
         </Fragment>)}
       </div>
-      {same > 1 && <label className="mk-pop-foot"><input type="checkbox" checked={all} onChange={(event) => setAll(event.target.checked)} />
-        Во все {same} {plural(same, 'строку', 'строки', 'строк')}{cell.source.trim() ? ' с таким же текстом' : ', где в файле не указано'}</label>}
     </> : <div className="mk-pop-text">
       <input ref={text} autoFocus aria-label={`${field.title}, строка ${rowNo}`} defaultValue={cell.value}
-        onFocus={(event) => event.target.select()} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); onSave(event.currentTarget.value) } }} />
-      <Button onClick={() => onSave(text.current?.value ?? '')}>Сохранить</Button>
+        onFocus={(event) => event.target.select()} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); onSave(event.currentTarget.value, scope) } }} />
+      <Button onClick={() => onSave(text.current?.value ?? '', scope)}>Сохранить</Button>
     </div>}
+    {/* Куда встанет ответ. Щелчок мышью не забирает фокус у поиска или поля — стрелки, Enter и Esc работают дальше. */}
+    <fieldset className="mk-pop-foot mk-pop-scope" onMouseDown={(event) => event.preventDefault()}>
+      <legend>Куда</legend>
+      <label><input type="radio" name={`${id}-scope`} checked={scope === 'cell'} onChange={() => setScope('cell')} />Эта ячейка</label>
+      {bySource && <label><input type="radio" name={`${id}-scope`} checked={scope === 'same'} onChange={() => setScope('same')} />
+        <span>С таким же текстом · {same}{remember && <small>ответ запомнится для следующих файлов</small>}</span></label>}
+      <label><input type="radio" name={`${id}-scope`} checked={scope === 'empty'} onChange={() => setScope('empty')} />Все незаполненные · {empty}</label>
+      <label><input type="radio" name={`${id}-scope`} checked={scope === 'all'} onChange={() => setScope('all')} />Весь столбец · {all}</label>
+    </fieldset>
   </>
 }

@@ -572,10 +572,10 @@ func TestMarkingFileWithoutSource(t *testing.T) {
 	}
 }
 
-// Две строки: в первой два вопроса, вторая готова.
+// Две строки: в первой два вопроса (у одного — причина), вторая готова.
 const twoRowsJSON = `[{"sourceRow":2,"cells":{"brand":{"source":"BONAVI","value":"BONAVI","status":"ok"},` +
 	`"upper":{"source":"кожа","value":"","status":"ask","options":["Кожа","Натуральная кожа"],"note":"какая кожа"},` +
-	`"lining":{"source":"Экокожа","value":"","status":"ask"}}},` +
+	`"lining":{"source":"Экокожа","value":"","status":"ask","reason":"boxes"}}},` +
 	`{"sourceRow":3,"cells":{"brand":{"source":"BONAVI","value":"BONAVI","status":"fixed","by":"человек"},"heel":{"source":"","value":"мой текст","status":"ok"}}}]`
 
 // fullRows — строки JSON, где недостающие из 15 полей — пустые ячейки ok (PUT принимает только строки со всеми полями).
@@ -615,7 +615,8 @@ func TestSaveMarkingFile(t *testing.T) {
 	}
 	opened := decodeFile(t, markingGet(server, path), http.StatusOK)
 	if len(opened.Rows) != 2 || opened.Rows[0].Cells["upper"].Note != "какая кожа" || opened.Rows[1].Cells["brand"].By != marking.ByHuman ||
-		opened.Rows[1].Cells["heel"].Value != "мой текст" {
+		opened.Rows[1].Cells["heel"].Value != "мой текст" || opened.Rows[0].Cells["lining"].Reason != marking.ReasonBoxes ||
+		opened.Rows[0].Cells["upper"].Reason != "" {
 		t.Errorf("таблица %+v", opened.Rows)
 	}
 

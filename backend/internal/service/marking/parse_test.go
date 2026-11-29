@@ -2,6 +2,7 @@ package marking
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -157,6 +158,83 @@ func TestCountCells(t *testing.T) {
 				t.Errorf("заметка размеров %q", cells["sizes"].Note)
 			}
 		})
+	}
+}
+
+// Причина вопроса: boxes — у итого при коробок × пар ≠ итого, sizes — у размеров, не сошедшихся с итого или умноженных
+// без итога; прочие вопросы и ячейки без вопроса — без причины. Пустая строка в want — причины нет.
+func TestCountCellsReason(t *testing.T) {
+	cases := []struct {
+		name, sizes, boxes, perBox, total string
+		want                              map[string]string
+	}{
+		{"коробки × пары ≠ итого", "36-40 (22222)", "2", "8", "10", map[string]string{
+			"totalPairs": ReasonBoxes, "sizes": "", "boxes": "", "pairsPerBox": "",
+		}},
+		{"размеры не сходятся с итого", "36-40 (22222)", "", "", "25", map[string]string{
+			"sizes": ReasonSizes, "totalPairs": "",
+		}},
+		{"нет итога, коробок 3", "36-39 (2222)", "3", "", "", map[string]string{
+			"sizes": ReasonSizes, "totalPairs": "", "pairsPerBox": "",
+		}},
+		{"размеры равны итого", "36-40 (12221)", "", "", "8", map[string]string{
+			"sizes": "", "totalPairs": "",
+		}},
+		{"на одну коробку × коробок", "36-39 (2222)", "2", "8", "16", map[string]string{
+			"sizes": "", "totalPairs": "",
+		}},
+		{"нечитаемые коробки", "36-39 (2222)", "10 кор.", "", "8", map[string]string{
+			"boxes": "", "sizes": "", "totalPairs": "",
+		}},
+		{"нечитаемое итого", "36-39 (2222)", "2", "8", "16 пар", map[string]string{
+			"totalPairs": "",
+		}},
+		{"нет количества по размерам", "36-40", "", "", "10", map[string]string{
+			"sizes": "",
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			labels, counts, _ := parseSizesText(tc.sizes, "")
+			var sizes []sizeQty
+			for i, qty := range counts {
+				sizes = append(sizes, sizeQty{labels[i], qty})
+			}
+			cells := map[string]Cell{}
+			cells["sizes"], cells["boxes"], cells["pairsPerBox"], cells["totalPairs"] = countCells(sizes, tc.sizes, tc.boxes, tc.perBox, tc.total)
+			for field, want := range tc.want {
+				if cells[field].Reason != want {
+					t.Errorf("%s: причина %q, ожидалась %q (%+v)", field, cells[field].Reason, want, cells[field])
+				}
+			}
+		})
+	}
+}
+
+// Причина вопроса переживает круг JSON → Cell → JSON; пустая в JSON не выводится.
+func TestCellReasonJSON(t *testing.T) {
+	raw := `{"sourceRow":4,"cells":{"totalPairs":{"source":"10","value":"10","status":"ask","note":"коробок 2 × пар в коробке 8 = 16, а итого 10","reason":"boxes"},` +
+		`"brand":{"source":"BONAVI","value":"BONAVI","status":"ok"}}}`
+	var row Row
+	if err := json.Unmarshal([]byte(raw), &row); err != nil {
+		t.Fatal(err)
+	}
+	if row.Cells["totalPairs"].Reason != ReasonBoxes || row.Cells["brand"].Reason != "" {
+		t.Fatalf("после разбора JSON: %+v", row.Cells)
+	}
+	out, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(out), `"reason"`) != 1 || !strings.Contains(string(out), `"reason":"boxes"`) {
+		t.Errorf("JSON %s", out)
+	}
+	var again Row
+	if err := json.Unmarshal(out, &again); err != nil {
+		t.Fatal(err)
+	}
+	if again.Cells["totalPairs"].Reason != ReasonBoxes {
+		t.Errorf("после круга: %+v", again.Cells["totalPairs"])
 	}
 }
 
