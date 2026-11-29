@@ -100,6 +100,8 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
         : empty ? <EmptyState icon={<UploadIcon size={20} />} title="Файлов пока нет"
           text="Загрузите Excel поставщика: словарь и ИИ подставят значения из списков m-ark.asia."
           action={<button type="button" onClick={() => setImporting(true)}>Загрузить файл</button>} />
+        // Первая загрузка — только строка статуса: таблица с поиском не мелькает перед «Файлов пока нет».
+        : loading && items.length === 0 ? <p className="mk-status-line" role="status">Загружаем…</p>
         : <>
           <div className="dir-toolbar nct-list-toolbar">
             <SearchField className="nct-list-search" value={query} onChange={setQuery} label="Поиск файлов" placeholder="Имя файла" />
