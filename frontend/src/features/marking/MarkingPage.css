@@ -16,6 +16,8 @@
 
 /* Итог — он же легенда цветов ячеек (плашки — те же фоны); справа — ненавязчиво, сохранена ли таблица. */
 .mk-summary-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+/* Отменить и вернуть — парой, без общего зазора строки между ними. */
+.mk-history { display: inline-flex; gap: 2px; }
 .mk-save { color: var(--tf-muted); font-size: var(--fs-sm); }
 .mk-summary { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
 .mk-summary > span { padding: 1px 8px; border-radius: var(--tf-radius-sm); color: var(--tf-text); }

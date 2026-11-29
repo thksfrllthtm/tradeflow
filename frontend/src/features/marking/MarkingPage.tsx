@@ -29,6 +29,7 @@ type Pending = { sheet: string; rows: MarkingRow[]; remarks?: MarkingRemark[] }
 type SaveState = { state: 'idle' | 'saving' | 'saved' } | { state: 'error'; message: string }
 // Ячейка таблицы (индекс строки в result.rows) и область ответа, с которой открыть окошко.
 type CellRef = { index: number; key: string; scope?: MarkingScope }
+type HistoryEntry = { file: MarkingFile; remarks?: MarkingRemark[] }
 
 // Файл маркировок: таблица в порядке столбцов m-ark.asia со значениями из списков сайта, хранится на сервере.
 // Очевидное решили словарь и ИИ; остальное — щелчком по ячейке (окошко с выбором и областью ответа: ячейка, тот же
@@ -65,8 +66,14 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const queue = useRef<Promise<boolean>>(Promise.resolve(true))
   const [save, setSave] = useState<SaveState>({ state: 'idle' })
 
+  // Отмена и возврат правок: снимки таблицы до правки; remarks — список замечаний до правки, только если правка его меняла.
+  // ponytail: 100 снимков таблицы в past — строки делят неизменённые объекты, память умеренная; больше — хранить разницу.
+  const history = useRef<{ past: HistoryEntry[]; future: HistoryEntry[] }>({ past: [], future: [] })
+
+  // Открытие файла и смена листа — история с чистого листа: снимки прежнего листа к новому не относятся.
   function show(next: MarkingFile) {
     latest.current = next; setResult(next); setCheck(next.check)
+    history.current = { past: [], future: [] }
   }
 
   // Сразу после загрузки — ответ создания (с итогом ИИ, в GET его нет), без лишнего GET. В ref — потому что StrictMode
@@ -125,13 +132,33 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   }, [unsaved])
 
   // Правка таблицы: показать и отправить после паузы; remarks — новый список неразобранных замечаний (правка по замечанию).
-  function change(next: MarkingFile, remarks?: MarkingRemark[]) {
+  // Одно действие человека — один вызов change и одна запись истории; record = false — отмена или возврат.
+  function change(next: MarkingFile, remarks?: MarkingRemark[], record = true) {
+    if (record && latest.current) {
+      const { past } = history.current
+      past.push({ file: latest.current, remarks: remarks !== undefined ? (check?.remarks ?? []) : undefined })
+      if (past.length > 100) past.shift()
+      history.current.future = []
+    }
     latest.current = next; setResult(next); setCopied('')
     pending.current = { sheet: next.sheet, rows: next.rows, remarks: remarks ?? pending.current?.remarks }
     setSave({ state: 'saving' })
     window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => void flush(), SAVE_DELAY)
   }
+
+  // Отмена (undo) и возврат (redo): запись из одного стека, текущее состояние — в другой; сохраняется как обычная правка.
+  // Запомненное на сервере решение («С таким же текстом») отмена не отзывает — меняется только эта таблица.
+  function travel(from: HistoryEntry[], to: HistoryEntry[]) {
+    if (!latest.current) return
+    const entry = from.pop()
+    if (!entry) return
+    to.push({ file: latest.current, remarks: entry.remarks !== undefined ? (check?.remarks ?? []) : undefined })
+    if (entry.remarks !== undefined && check) setCheck({ ...check, remarks: entry.remarks })
+    change(entry.file, entry.remarks, false)
+  }
+  const undo = () => travel(history.current.past, history.current.future)
+  const redo = () => travel(history.current.future, history.current.past)
 
   // Другой лист — разбор заново на сервере. Сначала дослать правки прежнего листа: не сохранились — лист не меняем
   // (видна обычная ошибка сохранения). Пока идёт смена, таблицы нет — новых правок прежнего листа не появится.
@@ -212,11 +239,18 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     setEditing(target)
   }, [target, result, filter])
 
-  // N — следующий вопрос, если фокус не в поле ввода. Слушатель на каждую перерисовку — со свежими result и editing.
+  // N — следующий вопрос, Ctrl+Z — отменить, Ctrl+Shift+Z — вернуть, если фокус не в поле ввода (там своя отмена текста).
+  // По event.code — работает и на русской раскладке. Слушатель на каждую перерисовку — со свежими result, editing и check.
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.code !== 'KeyN' || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || parsing) return
-      if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]')) return
+      if (parsing || (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]'))) return
+      if (event.code === 'KeyZ' && (event.ctrlKey || event.metaKey) && !event.altKey) {
+        event.preventDefault()
+        if (event.shiftKey) redo()
+        else undo()
+        return
+      }
+      if (event.code !== 'KeyN' || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
       event.preventDefault()
       nextQuestion()
     }
@@ -240,7 +274,10 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       if (!(await flush()) || run !== checkRun.current) return
       setCheck(null)
       const next = await markingApi.checkFile(fileId)
-      if (run === checkRun.current) setCheck(next)
+      if (run !== checkRun.current) return
+      setCheck(next)
+      // Новая проверка — свежий список замечаний: отмена прежних правок возвращает только таблицу, не старые замечания.
+      for (const entry of [...history.current.past, ...history.current.future]) entry.remarks = undefined
     } catch (reason) { if (run === checkRun.current) setError(errorMessage(reason)) } finally { if (run === checkRun.current) setChecking(false) }
   }
 
@@ -325,6 +362,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       {result && counts && !parsing && <>
         <div className="mk-summary-line">
           <p className="mk-summary">Строк: {result.rows.length} · <span className="mk-key-fixed">исправлено: {counts.fixed}</span> · <span className="mk-key-ai">решил ИИ: {counts.ai}</span> · <span className="mk-key-ask">ждёт ответа: {counts.ask}</span></p>
+          {/* Стеки — в ref: каждая правка, отмена и возврат перерисовывают страницу (setResult), состояние кнопок свежее. */}
+          <span className="mk-history">
+            <button type="button" className="icon-button sm ghost" aria-label="Отменить правку" data-tip="Отменить (Ctrl+Z)" aria-keyshortcuts="Control+Z"
+              disabled={parsing || history.current.past.length === 0} onClick={undo}>↶</button>
+            <button type="button" className="icon-button sm ghost" aria-label="Вернуть правку" data-tip="Вернуть (Ctrl+Shift+Z)" aria-keyshortcuts="Control+Shift+Z"
+              disabled={parsing || history.current.future.length === 0} onClick={redo}>↷</button>
+          </span>
           {(save.state === 'saving' || save.state === 'saved') && <span className="mk-save" aria-live="polite">{save.state === 'saving' ? 'Сохраняем…' : 'Сохранено'}</span>}
         </div>
         {/* Фильтр строк, переход по вопросам и вопросы по столбцам (щелчок — окошко первого вопроса столбца). */}

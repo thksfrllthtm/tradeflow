@@ -1324,6 +1324,16 @@ describe('MarkingPage', () => {
       noDialog()
     })
 
+    it('N — по физической клавише: на русской раскладке («т», KeyN) открывает вопрос, буква n на другой клавише — нет', async () => {
+      await openFile()
+
+      fireEvent.keyDown(document.body, { key: 'n', code: 'KeyY' })
+      noDialog()
+
+      fireEvent.keyDown(document.body, { key: 'т', code: 'KeyN' })
+      expectOpen('Материал верха', 2)
+    })
+
     it('вопросов нет — «Следующий вопрос →» недоступна, N ничего не открывает', async () => {
       const { user } = await openFile(answered())
 
@@ -1393,6 +1403,217 @@ describe('MarkingPage', () => {
 
       expect(segment(/^Все/).getAttribute('aria-checked')).toBe('true')
       expectOpen('Материал верха', 3)
+    })
+  })
+
+  describe('отмена и повтор правок', () => {
+    const undoButton = () => screen.getByRole('button', { name: 'Отменить правку' }) as HTMLButtonElement
+    const redoButton = () => screen.getByRole('button', { name: 'Вернуть правку' }) as HTMLButtonElement
+    const enabled = () => [!undoButton().disabled, !redoButton().disabled]
+    const sizes = () => [2, 3, 4, 5].map((row) => tableCell(row, 'Размеры'))
+    const uppers = () => [2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))
+    const initialSummary = 'Строк: 4 · исправлено: 1 · решил ИИ: 1 · ждёт ответа: 5'
+    // Правка текстовой ячейки «Размеры» (строки 2, 4, 5 — не вопросы: окошко после Enter закрывается).
+    async function typeSizes(user: Ev, sourceRow: number, value: string) {
+      const input = within(await openCell(user, 'Размеры', sourceRow)).getByRole('textbox')
+      await user.clear(input)
+      await user.type(input, `${value}{Enter}`)
+    }
+    const ctrlZ = (target: Element = document.body, extra: Partial<KeyboardEventInit> = {}) =>
+      fireEvent.keyDown(target, { key: 'z', code: 'KeyZ', ctrlKey: true, ...extra })
+
+    it('кнопки ↶ и ↷ в строке сводки, с подсказками клавиш; при открытии файла обе недоступны', async () => {
+      await openFile()
+
+      expect(undoButton().textContent?.trim()).toBe('↶')
+      expect(undoButton().getAttribute('aria-keyshortcuts')).toBe('Control+Z')
+      expect(redoButton().textContent?.trim()).toBe('↷')
+      expect(redoButton().getAttribute('aria-keyshortcuts')).toBe('Control+Shift+Z')
+      expect(undoButton().closest('.mk-summary-line')).not.toBeNull()
+      expect(redoButton().closest('.mk-summary-line')).not.toBeNull()
+      expect(enabled()).toEqual([false, false])
+    })
+
+    it('правка одной ячейки: отмена возвращает значение и итог, повтор — правку', async () => {
+      const { user } = await openFile()
+
+      await typeSizes(user, 2, '37')
+      expect(sizes()).toEqual(['37', '36--41', '40', '38'])
+      expect(enabled()).toEqual([true, false])
+
+      await user.click(undoButton())
+      expect(sizes()).toEqual(['36-40', '36--41', '40', '38'])
+      expect(tableTd(2, 'Размеры').className).toBe('')
+      expect(summary()).toBe(initialSummary)
+      expect(enabled()).toEqual([false, true])
+
+      await user.click(redoButton())
+      expect(sizes()).toEqual(['37', '36--41', '40', '38'])
+      expect(tableTd(2, 'Размеры').className).toBe('mk-fixed')
+      expect(summary()).toBe('Строк: 4 · исправлено: 2 · решил ИИ: 1 · ждёт ответа: 5')
+      expect(enabled()).toEqual([true, false])
+    })
+
+    it('несколько правок отменяются по одной; новая правка после отмены очищает «вернуть»', async () => {
+      const { user } = await openFile()
+      await typeSizes(user, 2, '37')
+      await typeSizes(user, 4, '41')
+
+      await user.click(undoButton())
+      expect(sizes()).toEqual(['37', '36--41', '40', '38'])
+      await user.click(undoButton())
+      expect(sizes()).toEqual(['36-40', '36--41', '40', '38'])
+      expect(enabled()).toEqual([false, true])
+
+      await user.click(redoButton())
+      expect(sizes()).toEqual(['37', '36--41', '40', '38'])
+      expect(enabled()).toEqual([true, true])
+
+      await typeSizes(user, 5, '39')
+      expect(enabled()).toEqual([true, false])
+      await user.click(undoButton())
+      expect(sizes()).toEqual(['37', '36--41', '40', '38'])
+    })
+
+    it('«С таким же текстом» отменяется одним шагом; запомненное решение не отзывается', async () => {
+      const { user } = await openFile()
+      await choose(user, 'Материал верха', 2, 'Текстиль')
+      // После ответа открылось окошко следующего вопроса — закрываем.
+      await user.keyboard('{Escape}')
+      expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
+
+      await user.click(undoButton())
+
+      expect(uppers()).toEqual(['выберите', 'выберите', 'Искусственная кожа', 'иск. кожа'])
+      expect(summary()).toBe(initialSummary)
+      expect(saveDecision).toHaveBeenCalledTimes(1)
+      expect(saveDecision).toHaveBeenCalledWith('upper', 'иск. кожа', 'Текстиль')
+
+      await user.click(redoButton())
+
+      expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
+      expect(saveDecision).toHaveBeenCalledTimes(1)
+    })
+
+    it('«Весь столбец» отменяется одним шагом', async () => {
+      const { user } = await openFile()
+      const popup = await openCell(user, 'Материал верха', 2)
+      await user.click(scopeRadio(popup, 'Весь столбец · 4'))
+      await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
+      await user.keyboard('{Escape}')
+      expect(uppers()).toEqual(['Шёлк', 'Шёлк', 'Шёлк', 'Шёлк'])
+
+      await user.click(undoButton())
+
+      expect(uppers()).toEqual(['выберите', 'выберите', 'Искусственная кожа', 'иск. кожа'])
+      expect(summary()).toBe(initialSummary)
+      expect(enabled()).toEqual([false, true])
+    })
+
+    it('«Все незаполненные» по коробкам отменяется одним шагом вместе с пересчитанным итого', async () => {
+      // Как в тесте массовой правки коробок: пусты коробки строк 2 и 3, строка 4 — 3 × 2 = 6.
+      const data = counts()
+      data.rows[0].cells.boxes = cell('', '', 'ask')
+      data.rows[0].cells.pairsPerBox = cell('12', '12', 'ok')
+      data.rows[1].cells.boxes = cell('', '', 'ask')
+      data.rows[1].cells.totalPairs = cell('', '', 'ok')
+      data.rows.push({ sourceRow: 4, cells: {
+        article: cell('A-3', 'A-3', 'ok'), child: cell('нет', 'Нет', 'ok'),
+        boxes: cell('3', '3', 'ok'), pairsPerBox: cell('2', '2', 'ok'), totalPairs: cell('6', '6', 'ok'),
+      } })
+      const { user } = await openFile(data)
+      const popup = await openCell(user, 'Количество коробок', 2)
+      await user.click(scopeRadio(popup, 'Все незаполненные · 2'))
+      await user.type(within(popup).getByRole('textbox', { name: 'Количество коробок, строка 1' }), '10{Enter}')
+      await user.keyboard('{Escape}')
+      expect([2, 3, 4].map((row) => tableCell(row, 'Итого пар'))).toEqual(['120', '60', '6'])
+
+      await user.click(undoButton())
+
+      expect([2, 3, 4].map((row) => tableCell(row, 'Коробок'))).toEqual(['укажите', 'укажите', '3'])
+      expect([2, 3, 4].map((row) => tableCell(row, 'Итого пар'))).toEqual(['—', '—', '6'])
+      expect(tableTd(2, 'Итого пар').className).toBe('')
+      expect(enabled()).toEqual([false, true])
+
+      await user.click(redoButton())
+
+      expect([2, 3, 4].map((row) => tableCell(row, 'Коробок'))).toEqual(['10', '10', '3'])
+      expect([2, 3, 4].map((row) => tableCell(row, 'Итого пар'))).toEqual(['120', '60', '6'])
+    })
+
+    it('отмена выбора в замечании возвращает и значение, и замечание; повтор снова убирает его', async () => {
+      const remarks: MarkingRemark[] = [
+        { rows: [3], field: 'gender', text: 'Размеры детские, а пол не указан', suggestion: 'Женский', byPhoto: true },
+        { rows: [5], field: 'upper', text: 'В файле «иск. кожа», значение не из списка' },
+      ]
+      const { user } = await openFile(answered({ check: { remarks, checked: 3, ai: { used: [], error: '' } } }))
+      const block = screen.getByRole('region', { name: 'Замечания проверки' })
+      await user.selectOptions(within(block).getByRole('combobox', { name: 'Пол, строка 2' }), 'Мужской')
+      expect(within(block).getAllByRole('listitem')).toHaveLength(1)
+
+      await user.click(undoButton())
+
+      expect(tableCell(3, 'Пол')).toBe('—')
+      const restored = screen.getByRole('region', { name: 'Замечания проверки' })
+      expect(within(restored).getAllByRole('listitem')).toHaveLength(2)
+      expect(within(restored).getByText('Строка 2 · Пол · по фото')).toBeTruthy()
+
+      await user.click(redoButton())
+
+      expect(tableCell(3, 'Пол')).toBe('Мужской')
+      expect(within(screen.getByRole('region', { name: 'Замечания проверки' })).getAllByRole('listitem')).toHaveLength(1)
+    })
+
+    it('Ctrl+Z — отмена, Ctrl+Shift+Z — повтор, по физической клавише (русская раскладка «я»); Cmd тоже; с Alt — нет', async () => {
+      const { user } = await openFile()
+      await typeSizes(user, 2, '37')
+
+      ctrlZ(document.body, { key: 'я' })
+      expect(tableCell(2, 'Размеры')).toBe('36-40')
+
+      ctrlZ(document.body, { key: 'Я', shiftKey: true })
+      expect(tableCell(2, 'Размеры')).toBe('37')
+
+      ctrlZ(document.body, { altKey: true })
+      expect(tableCell(2, 'Размеры')).toBe('37')
+
+      ctrlZ(document.body, { ctrlKey: false, metaKey: true })
+      expect(tableCell(2, 'Размеры')).toBe('36-40')
+      ctrlZ(document.body, { ctrlKey: false, metaKey: true, shiftKey: true, key: 'Z' })
+      expect(tableCell(2, 'Размеры')).toBe('37')
+
+      // Буква z на другой физической клавише — не отмена.
+      fireEvent.keyDown(document.body, { key: 'z', code: 'KeyY', ctrlKey: true })
+      expect(tableCell(2, 'Размеры')).toBe('37')
+    })
+
+    it('Ctrl+Z в поле ввода (поиск в окошке) таблицу не отменяет', async () => {
+      const { user } = await openFile()
+      await typeSizes(user, 2, '37')
+      const search = within(await openCell(user, 'Материал верха', 2)).getByRole('combobox', { name: 'Поиск по списку' })
+      expect(document.activeElement).toBe(search)
+
+      ctrlZ(search)
+
+      expect(tableCell(2, 'Размеры')).toBe('37')
+      expect(undoButton().disabled).toBe(false)
+    })
+
+    it('смена листа сбрасывает историю: обе кнопки недоступны, Ctrl+Z ничего не делает', async () => {
+      const sheets = ['Лист1', 'Лист2']
+      const { user } = await openFile(sample({ sheets }))
+      await typeSizes(user, 2, '37')
+      await typeSizes(user, 4, '41')
+      await user.click(undoButton())
+      expect(enabled()).toEqual([true, true])
+
+      changeSheet.mockResolvedValue(sample({ sheets, sheet: 'Лист2' }))
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Лист' }), 'Лист2')
+      await screen.findByText('лист «Лист2» · 4 строки')
+
+      expect(enabled()).toEqual([false, false])
+      ctrlZ()
+      expect(sizes()).toEqual(['36-40', '36--41', '40', '38'])
     })
   })
 
@@ -2136,6 +2357,86 @@ describe('MarkingPage', () => {
       expect(saveMark()).toBe('Сохранено')
       await tick(2000)
       expect(saveFile).toHaveBeenCalledTimes(1)
+    })
+
+    const undoButton = () => screen.getByRole('button', { name: 'Отменить правку' })
+    const redoButton = () => screen.getByRole('button', { name: 'Вернуть правку' })
+
+    it('отмена и повтор сохраняются: через 800 мс уходит таблица после отмены, затем после повтора', async () => {
+      await openFake()
+      typeSizes(2, '37')
+      await tick(800)
+      expect(sentSizes(0)).toEqual(['37', '36--41', '40', '38'])
+
+      fireEvent.click(undoButton())
+      await tick(799)
+      expect(saveFile).toHaveBeenCalledTimes(1)
+      await tick(1)
+      expect(saveFile).toHaveBeenCalledTimes(2)
+      expect(sentSizes(1)).toEqual(['36-40', '36--41', '40', '38'])
+      expect(saveFile.mock.calls[1][2][0].cells.sizes).toEqual({ source: '36-40', value: '36-40', status: 'ok' })
+
+      fireEvent.click(redoButton())
+      await tick(800)
+      expect(saveFile).toHaveBeenCalledTimes(3)
+      expect(sentSizes(2)).toEqual(['37', '36--41', '40', '38'])
+    })
+
+    it('Ctrl+Z тоже сохраняется автосохранением', async () => {
+      await openFake()
+      typeSizes(2, '37')
+      await tick(800)
+
+      fireEvent.keyDown(document.body, { key: 'я', code: 'KeyZ', ctrlKey: true })
+      await tick(800)
+
+      expect(saveFile).toHaveBeenCalledTimes(2)
+      expect(sentSizes(1)).toEqual(['36-40', '36--41', '40', '38'])
+    })
+
+    it('отмена правки по замечанию — уходит прежняя таблица и прежний список замечаний', async () => {
+      await openFake(answered({ check: { remarks, checked: 3, ai: { used: [], error: '' } } }))
+      const block = screen.getByRole('region', { name: 'Замечания проверки' })
+      fireEvent.change(within(block).getByRole('combobox', { name: 'Пол, строка 2' }), { target: { value: 'Мужской' } })
+      await tick(800)
+      expect(saveFile.mock.calls[0][3]).toEqual([remarks[1]])
+
+      fireEvent.click(undoButton())
+      await tick(800)
+
+      expect(saveFile).toHaveBeenCalledTimes(2)
+      const [, , rows, sent] = saveFile.mock.calls[1]
+      expect(rows[1].cells.gender.value).toBe('')
+      expect(sent).toEqual(remarks)
+      expect(within(screen.getByRole('region', { name: 'Замечания проверки' })).getAllByRole('listitem')).toHaveLength(2)
+    })
+
+    it('после новой проверки отмена прежней правки по замечанию возвращает только таблицу — замечания остаются от новой проверки', async () => {
+      await openFake(answered({ check: { remarks, checked: 3, ai: { used: [], error: '' } } }))
+      fireEvent.change(within(screen.getByRole('region', { name: 'Замечания проверки' })).getByRole('combobox', { name: 'Пол, строка 2' }), { target: { value: 'Мужской' } })
+      const fresh: MarkingRemark = { rows: [4], field: 'sizes', text: 'Размер 40 без пары' }
+      checkFile.mockResolvedValue({ remarks: [fresh], checked: 3, ai: { used: [], error: '' } })
+
+      fireEvent.click(screen.getByRole('button', { name: 'Проверить' }))
+      await settle()
+      expect(saveFile).toHaveBeenCalledTimes(1)
+      expect(saveFile.mock.calls[0][3]).toEqual([remarks[1]])
+      expect(checkFile).toHaveBeenCalledTimes(1)
+      expect(screen.getByText('Размер 40 без пары')).toBeTruthy()
+
+      fireEvent.click(undoButton())
+      await tick(800)
+
+      expect(tableCell(3, 'Пол')).toBe('—')
+      const block = screen.getByRole('region', { name: 'Замечания проверки' })
+      expect(within(block).getAllByRole('listitem')).toHaveLength(1)
+      expect(within(block).getByText('Строка 3 · Размеры')).toBeTruthy()
+      expect(within(block).queryByText('Размеры детские, а пол не указан')).toBeNull()
+      expect(saveFile).toHaveBeenCalledTimes(2)
+      const [, , rows, sent] = saveFile.mock.calls[1]
+      expect(rows[1].cells.gender.value).toBe('')
+      // Фактическое поведение: список замечаний с отменой не шлётся (на сервере остаётся список новой проверки).
+      expect(sent).toBeUndefined()
     })
 
     // Закрытие вкладки: true — браузер спросит (обработчик отменил событие).
