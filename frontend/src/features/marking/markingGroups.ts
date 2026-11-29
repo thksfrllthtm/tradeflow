@@ -1,5 +1,5 @@
 import { plural } from '@/shared/lib/plural'
-import { MarkingCell, MarkingResult, MarkingRow } from './markingApi'
+import { MarkingCell, MarkingRemark, MarkingResult, MarkingRow } from './markingApi'
 
 // Текст из файла без учёта регистра, ё и лишних пробелов — так же, как сервер сравнивает запомненные решения (marking.NormKey).
 export const sourceKey = (source: string) => source.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim()
@@ -123,8 +123,62 @@ export function countStatuses(result: MarkingResult) {
   return counts
 }
 
-// Варианты выпадающего списка: сначала предложенные, потом остальные из списка сайта, без повторов.
-export const selectOptions = (suggested: string[] = [], all: string[] = []) => [...new Set([...suggested, ...all])]
+// Варианты выпадающего списка: сначала предложенные в их порядке, потом остальные из списка сайта, без повторов.
+// Список сайта показываем по алфавиту, чтобы «Замша, Велюр…» не стояли после «Т».
+export function selectOptions(suggested: string[] = [], all: string[] = []): string[] {
+  const first = new Set(suggested)
+  const rest = [...new Set(all)].filter((option) => !first.has(option)).sort((a, b) => a.localeCompare(b, 'ru'))
+  return [...first, ...rest]
+}
+
+export type RemarkGroup = { key: string; field: string; value: string; suggestion?: string; rows: number[]; texts: string[]; byPhoto: boolean; indexes: number[] }
+// Замечания проверки с одинаковыми полем, текущим значением (ячейка поля в первой строке замечания; строки нет — '')
+// и предложением — одна группа. Строки группы — в порядке таблицы, строки не из таблицы — в конце в порядке появления;
+// тексты без повторов в порядке появления; indexes — индексы замечаний в remarks. Порядок групп — по первому замечанию.
+export function groupRemarks(result: MarkingResult, remarks: MarkingRemark[]): RemarkGroup[] {
+  const order = new Map(result.rows.map((row, i) => [row.sourceRow, i]))
+  const groups = new Map<string, RemarkGroup>()
+  remarks.forEach((remark, index) => {
+    const at = order.get(remark.rows[0])
+    const value = (at === undefined ? undefined : result.rows[at].cells[remark.field]?.value) ?? ''
+    const key = `${remark.field}\u0000${value}\u0000${remark.suggestion ?? ''}`
+    let group = groups.get(key)
+    if (!group) {
+      group = { key, field: remark.field, value, suggestion: remark.suggestion, rows: [], texts: [], byPhoto: false, indexes: [] }
+      groups.set(key, group)
+    }
+    group.rows.push(...remark.rows)
+    group.texts.push(remark.text)
+    group.byPhoto ||= remark.byPhoto === true
+    group.indexes.push(index)
+  })
+  return [...groups.values()].map((group) => {
+    const rows = [...new Set(group.rows)]
+    const inTable = rows.filter((r) => order.has(r)).sort((a, b) => order.get(a)! - order.get(b)!)
+    return { ...group, rows: [...inTable, ...rows.filter((r) => !order.has(r))], texts: [...new Set(group.texts)] }
+  })
+}
+
+// Все строки файла (sourceRow), по которым есть замечания.
+export const remarkRowSet = (remarks: MarkingRemark[]) => new Set(remarks.flatMap((remark) => remark.rows))
+
+// Замечания по ячейкам: `${sourceRow}|${field}` → тексты без повторов в порядке появления.
+export function remarkCells(remarks: MarkingRemark[]): Map<string, string[]> {
+  const cells = new Map<string, string[]>()
+  for (const remark of remarks) {
+    for (const row of remark.rows) {
+      const key = `${row}|${remark.field}`
+      const texts = cells.get(key) ?? []
+      if (!texts.includes(remark.text)) texts.push(remark.text)
+      cells.set(key, texts)
+    }
+  }
+  return cells
+}
+
+// Зелёный — правка человека или расчёт; исправления словарём (by пустой) — без фона. Ответы, запомненные из прошлых
+// файлов, сервер тоже помечает by «человек» (marking.go fromLearned) — их пока не отличить.
+export const isGreenFix = (cell: MarkingCell) => cell.status === 'fixed' && (cell.by === BY_HUMAN || cell.by === BY_CALC)
 
 // Новый результат: значение человека в поле field только у строк файла sourceRows (правка по замечанию проверки).
 export function applyToRows<T extends MarkingResult>(result: T, field: string, sourceRows: number[], value: string): T {
@@ -167,9 +221,11 @@ export function nextAsk(result: MarkingResult, from: { index: number; key: strin
   return asks.find((a) => a.index > from.index || (a.index === from.index && order(a.key) > fromOrder)) ?? asks[0]
 }
 
-export type RowFilter = 'all' | 'ask' | 'fixed' | 'ai'
-// Строка подходит под фильтр: all — любая; иначе есть хотя бы одна ячейка с таким статусом.
-export function rowMatches(row: MarkingRow, filter: RowFilter): boolean {
+export type RowFilter = 'all' | 'ask' | 'fixed' | 'ai' | 'remark'
+// Строка подходит под фильтр: all — любая; remark — по строке есть замечание проверки (remarkRows);
+// иначе есть хотя бы одна ячейка с таким статусом.
+export function rowMatches(row: MarkingRow, filter: RowFilter, remarkRows?: ReadonlySet<number>): boolean {
+  if (filter === 'remark') return remarkRows?.has(row.sourceRow) ?? false
   return filter === 'all' || Object.values(row.cells).some((cell) => cell.status === filter)
 }
 

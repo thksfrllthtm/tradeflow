@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingCell, MarkingResult, MarkingRow } from './markingApi'
-import { applyDecision, applyEdit, applyToRows, askByField, BY_CALC, RowFilter, BY_HUMAN, countStatuses, nextAsk, recountRow, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, toClipboardText } from './markingGroups'
+import { applyDecision, applyEdit, applyToRows, askByField, BY_CALC, RowFilter, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, nextAsk, recountRow, remarkCells, remarkRowSet, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, toClipboardText } from './markingGroups'
 
 const fields = [
   { key: 'brand', title: 'Торговая марка', options: ['24PFM', 'Nike'] },
@@ -160,13 +160,20 @@ describe('countStatuses', () => {
 })
 
 describe('selectOptions', () => {
-  it('сначала предложенные, потом остальные, без повторов', () => {
+  it('сначала предложенные в их порядке, потом остальные по алфавиту, без повторов', () => {
     expect(selectOptions(['Текстиль', 'Искусственная кожа'], ['Искусственная кожа', 'Натуральная кожа', 'Текстиль', 'Войлок']))
-      .toEqual(['Текстиль', 'Искусственная кожа', 'Натуральная кожа', 'Войлок'])
+      .toEqual(['Текстиль', 'Искусственная кожа', 'Войлок', 'Натуральная кожа'])
     expect(selectOptions(['Nike', 'Nike'], ['24PFM', 'Nike'])).toEqual(['Nike', '24PFM'])
   })
 
+  it('список сайта — по русскому алфавиту, предложенные сверху и ниже не повторяются', () => {
+    const site = ['Текстиль', 'Замша', 'Велюр', 'Нубук', 'Микрофибра', 'Замша', 'Натуральная кожа', 'Ёлочка', 'Искусственная кожа']
+    expect(selectOptions([], site)).toEqual(['Велюр', 'Ёлочка', 'Замша', 'Искусственная кожа', 'Микрофибра', 'Натуральная кожа', 'Нубук', 'Текстиль'])
+    expect(selectOptions(['Нубук', 'Велюр'], site)).toEqual(['Нубук', 'Велюр', 'Ёлочка', 'Замша', 'Искусственная кожа', 'Микрофибра', 'Натуральная кожа', 'Текстиль'])
+  })
+
   it('работает без предложенных и без списка', () => {
+    expect(selectOptions(undefined, ['b', 'a'])).toEqual(['a', 'b'])
     expect(selectOptions(undefined, ['a', 'b'])).toEqual(['a', 'b'])
     expect(selectOptions(['a'], undefined)).toEqual(['a'])
     expect(selectOptions()).toEqual([])
@@ -326,6 +333,112 @@ describe('rowMatches', () => {
       expect(rowMatches(plain, 'fixed')).toBe(false)
       expect(rowMatches(plain, 'ai')).toBe(false)
     }
+  })
+
+  it('remark — только строки из набора строк с замечаниями; без набора — никакая', () => {
+    const asked = row({ brand: cell('a', '', 'ask') })
+    expect(rowMatches(asked, 'remark', new Set([2, 5]))).toBe(true)
+    expect(rowMatches(asked, 'remark', new Set([3]))).toBe(false)
+    expect(rowMatches(asked, 'remark', new Set())).toBe(false)
+    expect(rowMatches(asked, 'remark')).toBe(false)
+    // Набор строк на остальные фильтры не влияет.
+    expect(rowMatches(asked, 'all', new Set())).toBe(true)
+    expect(rowMatches(asked, 'ask', new Set())).toBe(true)
+    expect(rowMatches(row({ brand: cell('a', 'a', 'ok') }), 'fixed', new Set([2]))).toBe(false)
+  })
+})
+
+describe('groupRemarks', () => {
+  // data(): строки 2–6; верх: '', '', '', 'Искусственная кожа', 'Текстиль'; подкладка: '' (2), 'Текстиль' (3).
+  it('одинаковые поле, текущее значение и предложение — одна группа; строки по порядку таблицы без повторов, тексты без повторов', () => {
+    const groups = groupRemarks(data(), [
+      { rows: [4, 2], field: 'upper', text: 'Пусто', suggestion: 'Текстиль' },
+      { rows: [3, 2], field: 'upper', text: 'Пусто', suggestion: 'Текстиль', byPhoto: true },
+      { rows: [3], field: 'upper', text: 'Не указано', suggestion: 'Текстиль' },
+    ])
+    expect(groups).toEqual([{
+      key: expect.any(String), field: 'upper', value: '', suggestion: 'Текстиль',
+      rows: [2, 3, 4], texts: ['Пусто', 'Не указано'], byPhoto: true, indexes: [0, 1, 2],
+    }])
+  })
+
+  it('разные предложения, значения или поля — разные группы в порядке первого замечания', () => {
+    const groups = groupRemarks(data(), [
+      { rows: [2], field: 'upper', text: 'a', suggestion: 'Текстиль' },
+      { rows: [3], field: 'upper', text: 'b', suggestion: 'Натуральная кожа' },
+      { rows: [6], field: 'upper', text: 'c', suggestion: 'Текстиль' },
+      { rows: [4], field: 'upper', text: 'd' },
+      { rows: [2], field: 'lining', text: 'e', suggestion: 'Текстиль' },
+      { rows: [4], field: 'upper', text: 'f', suggestion: 'Текстиль' },
+    ])
+    expect(groups.map(({ field, value, suggestion, rows, texts, byPhoto, indexes }) => ({ field, value, suggestion, rows, texts, byPhoto, indexes }))).toEqual([
+      { field: 'upper', value: '', suggestion: 'Текстиль', rows: [2, 4], texts: ['a', 'f'], byPhoto: false, indexes: [0, 5] },
+      { field: 'upper', value: '', suggestion: 'Натуральная кожа', rows: [3], texts: ['b'], byPhoto: false, indexes: [1] },
+      // Значение — у первой строки замечания: «Текстиль» в строке 6.
+      { field: 'upper', value: 'Текстиль', suggestion: 'Текстиль', rows: [6], texts: ['c'], byPhoto: false, indexes: [2] },
+      { field: 'upper', value: '', suggestion: undefined, rows: [4], texts: ['d'], byPhoto: false, indexes: [3] },
+      { field: 'lining', value: '', suggestion: 'Текстиль', rows: [2], texts: ['e'], byPhoto: false, indexes: [4] },
+    ])
+    expect(new Set(groups.map((group) => group.key)).size).toBe(5)
+  })
+
+  it('значение группы — по первой строке замечания; строки не из таблицы — в конце в порядке появления', () => {
+    const groups = groupRemarks(data(), [{ rows: [5, 99, 2, 50, 99], field: 'upper', text: 'x' }])
+    expect(groups).toHaveLength(1)
+    expect(groups[0].value).toBe('Искусственная кожа')
+    expect(groups[0].rows).toEqual([2, 5, 99, 50])
+  })
+
+  it('первой строки нет в таблице или у неё нет поля — значение пустое', () => {
+    const groups = groupRemarks(data(), [
+      { rows: [99, 6], field: 'upper', text: 'x' },
+      { rows: [4], field: 'lining', text: 'y' },
+    ])
+    expect(groups.map((group) => [group.value, group.rows])).toEqual([['', [6, 99]], ['', [4]]])
+  })
+
+  it('замечаний нет — групп нет', () => {
+    expect(groupRemarks(data(), [])).toEqual([])
+  })
+})
+
+describe('remarkRowSet и remarkCells', () => {
+  const remarks = [
+    { rows: [3, 2], field: 'upper', text: 'Пусто' },
+    { rows: [2], field: 'upper', text: 'Пусто' },
+    { rows: [2], field: 'upper', text: 'Странно' },
+    { rows: [7], field: 'lining', text: 'Нет подкладки' },
+  ]
+
+  it('remarkRowSet — все строки файла из замечаний', () => {
+    expect([...remarkRowSet(remarks)].sort((a, b) => a - b)).toEqual([2, 3, 7])
+    expect(remarkRowSet([]).size).toBe(0)
+  })
+
+  it('remarkCells — «строка|поле» → тексты без повторов в порядке появления', () => {
+    expect(Object.fromEntries(remarkCells(remarks))).toEqual({
+      '3|upper': ['Пусто'],
+      '2|upper': ['Пусто', 'Странно'],
+      '7|lining': ['Нет подкладки'],
+    })
+    expect(remarkCells([]).size).toBe(0)
+  })
+})
+
+describe('isGreenFix', () => {
+  it('зелёный — только исправление человеком или расчётом', () => {
+    expect(isGreenFix(cell('a', 'b', 'fixed', { by: BY_HUMAN }))).toBe(true)
+    expect(isGreenFix(cell('a', 'b', 'fixed', { by: BY_CALC }))).toBe(true)
+    expect(isGreenFix(cell('a', 'b', 'fixed', { by: 'человек' }))).toBe(true)
+    expect(isGreenFix(cell('a', 'b', 'fixed', { by: 'расчёт' }))).toBe(true)
+  })
+
+  it('словарь (by пустой или нет), ИИ и не fixed — нет', () => {
+    expect(isGreenFix(cell('a', 'b', 'fixed'))).toBe(false)
+    expect(isGreenFix(cell('a', 'b', 'fixed', { by: '' }))).toBe(false)
+    expect(isGreenFix(cell('a', 'b', 'fixed', { by: 'DeepSeek' }))).toBe(false)
+    expect(isGreenFix(cell('a', 'b', 'ok', { by: BY_HUMAN }))).toBe(false)
+    expect(isGreenFix(cell('a', 'b', 'ai', { by: BY_CALC }))).toBe(false)
   })
 })
 

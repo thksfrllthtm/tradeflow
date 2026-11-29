@@ -2,18 +2,18 @@ import { Fragment, KeyboardEvent, useEffect, useId, useRef, useState } from 'rea
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
-import { Button } from '@/shared/components/Button/Button'
+import { Button, IconButton } from '@/shared/components/Button/Button'
 import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
-import { CheckIcon, DownloadIcon, SearchIcon } from '@/shared/components/icons'
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, DownloadIcon, InfoIcon, RedoIcon, SearchIcon, UndoIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
-import { Popover } from '@/shared/components/Popover/Popover'
+import { Popover, usePopover } from '@/shared/components/Popover/Popover'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
-import { MarkingScope, RowFilter, applyDecision, applyEdit, applyToRows, askByField, countStatuses, nextAsk, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, sourceKey, toClipboardText } from './markingGroups'
+import { MarkingScope, RemarkGroup, RowFilter, applyDecision, applyEdit, applyToRows, askByField, countStatuses, groupRemarks, isGreenFix, nextAsk, remarkCells, remarkRowSet, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, sourceKey, toClipboardText } from './markingGroups'
 import '@/shared/components/SearchField/SearchField.css'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
@@ -29,6 +29,12 @@ type Pending = { sheet: string; rows: MarkingRow[]; remarks?: MarkingRemark[] }
 type SaveState = { state: 'idle' | 'saving' | 'saved' } | { state: 'error'; message: string }
 // Ячейка таблицы (индекс строки в result.rows) и область ответа, с которой открыть окошко.
 type CellRef = { index: number; key: string; scope?: MarkingScope }
+// Куда перейти программно: окошко ячейки или (flash — номер строки в замечании) только прокрутка и подсветка.
+type Target = CellRef & { flash?: boolean }
+// Свёрнута ли карточка замечаний — между открытиями страницы.
+const REMARKS_COLLAPSED = 'marking.remarksCollapsed'
+// Сколько держится подсветка ячейки после перехода из замечания.
+const FLASH_MS = 2000
 // Запомненное этой правкой решение («С таким же текстом»); prevRemembered — что запомнили для пары раньше на этой
 // странице (null — ничего). При сомнении отзываем, а не записываем: решение, запомненное до открытия страницы,
 // отмена удаляет, а не восстанавливает.
@@ -59,10 +65,20 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const anchor = useRef<HTMLElement | null>(null)
   // Ячейка, окошко которой открыть программно (вопрос, бейдж столбца), — эффект ниже после перерисовки;
   // lastCell — последняя открывавшаяся: «Следующий вопрос» идёт от неё, когда окошко закрыто.
-  const [target, setTarget] = useState<CellRef | null>(null)
+  const [target, setTarget] = useState<Target | null>(null)
   const lastCell = useRef<CellRef | null>(null)
+  // Подсвеченная ячейка (`${index}|${key}`) после перехода из замечания; снимается через FLASH_MS.
+  const [flash, setFlash] = useState('')
+  const flashTimer = useRef(0)
+  useEffect(() => () => window.clearTimeout(flashTimer.current), [])
   const wrapRef = useRef<HTMLDivElement>(null)
+  // Куда перевести фокус после разбора группы замечаний (группа исчезла): индекс группы, вставшей на её место, или
+  // 'head' — заголовок карточки. Эффект ниже после перерисовки.
+  const focusAfter = useRef<number | 'head' | null>(null)
+  const checkRef = useRef<HTMLElement>(null)
   const [filter, setFilter] = useState<RowFilter>('all')
+  // localStorage недоступен (приватный режим, запрет) — просто развёрнута и не запоминается.
+  const [remarksCollapsed, setRemarksCollapsed] = useState(() => { try { return localStorage.getItem(REMARKS_COLLAPSED) === '1' } catch { return false } })
   const hintId = useId()
 
   // Сохранение: latest — таблица после последней правки (правки подряд не ждут перерисовки), pending — ещё не
@@ -85,6 +101,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   function show(next: MarkingFile) {
     latest.current = next; setResult(next); setCheck(next.check)
     history.current = { past: [], future: [] }
+    window.clearTimeout(flashTimer.current); setFlash('')
   }
 
   // Сразу после загрузки — ответ создания (с итогом ИИ, в GET его нет), без лишнего GET. В ref — потому что StrictMode
@@ -260,28 +277,51 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     if (result) setTarget(nextAsk(result, editing ?? lastCell.current))
   }
 
-  // Открыть окошко ячейки target: строка скрыта фильтром — сначала показать все (эффект повторится после перерисовки).
-  // Прокрутка — так, чтобы ячейка не осталась под закреплёнными шапкой и столбцами (scroll-padding обёртки).
+  // Открыть окошко ячейки target (flash — только подсветить её на FLASH_MS): строка скрыта фильтром — сначала показать
+  // все (эффект повторится после перерисовки). Прокрутка — так, чтобы ячейка не осталась под закреплёнными шапкой и
+  // столбцами (scroll-padding обёртки). Подсветка, а в строке нет ячейки поля (или поля нет в таблице), — ячейка номера строки.
   useEffect(() => {
     if (!target || !result) return
     const row = result.rows[target.index]
-    if (row && !rowMatches(row, filter)) { setFilter('all'); return }
+    if (row && !rowMatches(row, filter, remarkRowSet(check?.remarks ?? []))) { setFilter('all'); return }
     const wrap = wrapRef.current
     // Ключи полей — латинские идентификаторы сервера, экранировать нечего (CSS.escape в jsdom нет).
-    const button = wrap?.querySelector<HTMLElement>(`[data-cell="${target.index}|${target.key}"]`)
+    const cell = wrap?.querySelector<HTMLElement>(`[data-cell="${target.index}|${target.key}"]`)
+    const button = cell ?? (target.flash ? wrap?.querySelector<HTMLElement>(`td.mk-row-no[data-row="${target.index}"]`) : null)
     setTarget(null)
     if (!wrap || !button) return
     const head = wrap.querySelector<HTMLElement>('th')
     const article = wrap.querySelector<HTMLElement>('th.mk-article')
     wrap.style.scrollPaddingTop = `${head?.offsetHeight ?? 0}px`
-    // Закреплённая область — «Строка» и прилипший «Артикул»; сама ячейка артикула закреплена — только «Строка».
+    // Закреплённая область — «Строка» и прилипший «Артикул»; сама ячейка артикула закреплена — только «Строка»,
+    // ячейка номера строки — ничего (она и есть закреплённая область).
     const pinned = button.closest('td.mk-article') !== null
-    wrap.style.scrollPaddingLeft = `${(head?.offsetWidth ?? 0) + (article && !pinned ? article.offsetWidth : 0)}px`
+    wrap.style.scrollPaddingLeft = cell ? `${(head?.offsetWidth ?? 0) + (article && !pinned ? article.offsetWidth : 0)}px` : '0px'
     button.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    if (target.flash) {
+      setFlash(cell ? `${target.index}|${target.key}` : `${target.index}`)
+      window.clearTimeout(flashTimer.current)
+      flashTimer.current = window.setTimeout(() => setFlash(''), FLASH_MS)
+      return
+    }
     anchor.current = button
     lastCell.current = target
     setEditing(target)
-  }, [target, result, filter])
+  }, [target, result, filter, check])
+
+  // Группа замечаний разобрана — фокус на первую кнопку действия группы, вставшей на её место (разобрана последняя —
+  // предыдущей); групп не осталось или «Принять все» — на заголовок карточки. Иначе фокус ушёл бы на body.
+  useEffect(() => {
+    const at = focusAfter.current
+    if (at === null) return
+    focusAfter.current = null
+    const card = checkRef.current
+    if (!card) return
+    const items = card.querySelectorAll('.mk-check-actions')
+    const item = at === 'head' || items.length === 0 ? null : items[Math.min(at, items.length - 1)]
+    const next = item?.querySelector<HTMLElement>('button') ?? card.querySelector<HTMLElement>('.mk-check-toggle')
+    next?.focus()
+  })
 
   // N — следующий вопрос, Ctrl+Z — отменить, Ctrl+Shift+Z — вернуть, если фокус не в поле ввода (там своя отмена текста).
   // По event.code — работает и на русской раскладке. Слушатель на каждую перерисовку — со свежими result, editing и check.
@@ -325,13 +365,44 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     } catch (reason) { if (run === checkRun.current) setError(errorMessage(reason)) } finally { if (run === checkRun.current) setChecking(false) }
   }
 
-  // Выбор по замечанию — только в строках замечания и только в этой таблице: в решения не уходит (не правило на будущее).
-  // Замечание разобрано — вместе с таблицей сохраняется новый список неразобранных.
-  function fixRemark(index: number, remark: MarkingRemark, value: string) {
-    if (!latest.current || !check) return
-    const remarks = check.remarks.filter((_, at) => at !== index)
+  // Замечания indexes (индексы в check.remarks) разобраны, next — таблица после этого (та же — «оставить как есть»).
+  // Выбор по замечанию — только в его строках и только в этой таблице: в решения не уходит (не правило на будущее).
+  // Одно действие — один change: вместе с таблицей сохраняется новый список неразобранных, отмена вернёт оба.
+  // focus — куда перевести фокус после перерисовки (индекс разобранной группы или заголовок карточки).
+  function resolveRemarks(indexes: number[], next: MarkingFile, focus: number | 'head') {
+    if (!check) return
+    const drop = new Set(indexes)
+    const remarks = check.remarks.filter((_, at) => !drop.has(at))
     setCheck({ ...check, remarks, resolved: true })
-    change(applyToRows(latest.current, remark.field, remark.rows, value), remarks)
+    change(next, remarks)
+    focusAfter.current = focus
+  }
+
+  // Принять предложения групп — все в одну таблицу и одну запись истории (какие можно — отбирает acceptable).
+  function acceptRemarks(groups: RemarkGroup[], focus: number | 'head') {
+    if (!latest.current) return
+    let next = latest.current
+    for (const group of groups) if (group.suggestion) next = applyToRows(next, group.field, group.rows, group.suggestion)
+    resolveRemarks(groups.flatMap((group) => group.indexes), next, focus)
+  }
+
+  // Оставить строки группы как есть: замечания разобраны, таблица та же.
+  function keepRemark(group: RemarkGroup, at: number) {
+    if (latest.current) resolveRemarks(group.indexes, latest.current, at)
+  }
+
+  // Своё значение для строк группы; равное текущему — как «Оставить как есть»; пустое (текстовое поле) — ничего не делаем.
+  function pickRemark(group: RemarkGroup, at: number, value: string) {
+    const picked = value.trim()
+    if (picked === group.value.trim()) { keepRemark(group, at); return }
+    if (!latest.current || !picked) return
+    resolveRemarks(group.indexes, applyToRows(latest.current, group.field, group.rows, picked), at)
+  }
+
+  function toggleRemarks() {
+    const next = !remarksCollapsed
+    setRemarksCollapsed(next)
+    try { localStorage.setItem(REMARKS_COLLAPSED, next ? '1' : '0') } catch { /* не запомнится — не страшно */ }
   }
 
   async function copy() {
@@ -347,6 +418,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const status = loadState === 'loading' ? 'Загружаем…' : parsing ? 'Разбираем файл…' : copied
   const counts = result ? countStatuses(result) : null
   const askCount = counts?.ask ?? 0
+  // Главная кнопка — по этапу: вопросы — никакой; проверки не было или остались замечания — «Проверить»; иначе — «Скопировать».
+  const checkFirst = askCount === 0 && (!check || check.checked === 0 || check.remarks.length > 0)
+  const copyFirst = askCount === 0 && !checkFirst
+
+  const remarks = check?.remarks ?? []
+  const groups = result ? groupRemarks(result, remarks) : []
+  const hinted = acceptable(groups)
+  const remarkRows = remarkRowSet(remarks)
+  const cellRemarks = remarkCells(remarks)
 
   const rowCount = result ? `${result.rows.length} ${plural(result.rows.length, 'строка', 'строки', 'строк')}` : ''
   const subtitle = result ? (result.sheet ? `лист «${result.sheet}» · ${rowCount}` : rowCount) : undefined
@@ -386,9 +466,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         </label>}
         {/* Причина недоступности — текстом, а не только подсказкой при наведении. */}
         {askCount > 0 && <span id={hintId} className="mk-actions-hint">Чтобы проверить и скопировать, ответьте на вопросы: {askCount}</span>}
-        <Button variant={askCount > 0 ? 'secondary' : 'primary'} aria-describedby={askCount > 0 ? hintId : undefined}
+        <Button variant={checkFirst ? 'primary' : 'secondary'} aria-describedby={askCount > 0 ? hintId : undefined}
           onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing || askCount > 0}>Проверить</Button>
-        <Button variant="secondary" aria-describedby={askCount > 0 ? hintId : undefined}
+        <Button variant={copyFirst ? 'primary' : 'secondary'} aria-describedby={askCount > 0 ? hintId : undefined}
           onClick={() => void copy()} disabled={parsing || askCount > 0}>Скопировать для сайта</Button>
         <Button variant="secondary" icon={<DownloadIcon size={16} />}
           title={askCount > 0 ? `Остались ячейки без ответа: ${askCount}` : undefined}
@@ -409,10 +489,10 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           <p className="mk-summary">Строк: {result.rows.length} · <span className="mk-key-fixed">исправлено: {counts.fixed}</span> · <span className="mk-key-ai">решил ИИ: {counts.ai}</span> · <span className="mk-key-ask">ждёт ответа: {counts.ask}</span></p>
           {/* Стеки — в ref: каждая правка, отмена и возврат перерисовывают страницу (setResult), состояние кнопок свежее. */}
           <span className="mk-history">
-            <button type="button" className="icon-button sm ghost" aria-label="Отменить правку" data-tip="Отменить (Ctrl+Z)" aria-keyshortcuts="Control+Z"
-              disabled={parsing || history.current.past.length === 0} onClick={undo}>↶</button>
-            <button type="button" className="icon-button sm ghost" aria-label="Вернуть правку" data-tip="Вернуть (Ctrl+Shift+Z)" aria-keyshortcuts="Control+Shift+Z"
-              disabled={parsing || history.current.future.length === 0} onClick={redo}>↷</button>
+            <IconButton size="sm" label="Отменить правку" tooltip="Отменить (Ctrl+Z)" aria-keyshortcuts="Control+Z"
+              disabled={parsing || history.current.past.length === 0} onClick={undo}><UndoIcon size={14} /></IconButton>
+            <IconButton size="sm" label="Вернуть правку" tooltip="Вернуть (Ctrl+Shift+Z)" aria-keyshortcuts="Control+Shift+Z"
+              disabled={parsing || history.current.future.length === 0} onClick={redo}><RedoIcon size={14} /></IconButton>
           </span>
           {(save.state === 'saving' || save.state === 'saved') && <span className="mk-save" aria-live="polite">{save.state === 'saving' ? 'Сохраняем…' : 'Сохранено'}</span>}
         </div>
@@ -423,8 +503,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             { value: 'ask', label: 'С вопросами' },
             { value: 'fixed', label: 'Исправленные' },
             { value: 'ai', label: 'ИИ' },
+            { value: 'remark', label: 'С замечаниями' },
           ]} />
-          <Button variant="secondary" size="sm" aria-keyshortcuts="N" data-tip="Следующий вопрос (N)" disabled={askCount === 0} onClick={nextQuestion}>Следующий вопрос →</Button>
+          {askCount > 0 && <Button variant="secondary" size="sm" aria-keyshortcuts="N" data-tip="Следующий вопрос (N)" onClick={nextQuestion}>Следующий вопрос →</Button>}
           {asks.map(({ key, count }) => {
             const field = result.fields.find((item) => item.key === key)
             const title = field?.title ?? key
@@ -433,10 +514,19 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           })}
         </div>
         {save.state === 'error' && <Alert action={<button type="button" className="button-link" onClick={() => void flush()}>Повторить</button>}>Не сохранено: {save.message}</Alert>}
-        {check && <section className="card card-pad mk-check" aria-label="Замечания проверки">
-          <h2>Замечания проверки</h2>
-          {check.remarks.length === 0 ? <p>{check.resolved ? 'Замечания разобраны' : check.checked === 0 ? 'Проверка не выполнена' : `Замечаний нет. Проверено сочетаний: ${check.checked}`}</p>
-            : <ul>{check.remarks.map((remark, index) => <RemarkItem key={index} result={result} remark={remark} onPick={(value) => fixRemark(index, remark, value)} />)}</ul>}
+        {check && <section ref={checkRef} className="card card-pad mk-check" aria-label="Замечания проверки">
+          <div className="mk-check-head">
+            <h2><button type="button" className="mk-check-toggle" aria-expanded={!remarksCollapsed} onClick={toggleRemarks}>
+              Замечания · {check.remarks.length}{remarksCollapsed ? <ChevronRightIcon size={14} /> : <ChevronDownIcon size={14} />}
+            </button></h2>
+            {!remarksCollapsed && hinted.length > 0 && <Button variant="secondary" size="sm" onClick={() => acceptRemarks(hinted, 'head')}>Принять все подсказки ({hinted.length})</Button>}
+          </div>
+          {!remarksCollapsed && (check.remarks.length === 0 ? <p>{check.resolved ? 'Замечания разобраны' : check.checked === 0 ? 'Проверка не выполнена' : `Замечаний нет. Проверено сочетаний: ${check.checked}`}</p>
+            : <ul>{groups.map((group, at) => <RemarkGroupItem key={group.key} result={result} group={group}
+              onJump={(index) => setTarget({ index, key: group.field, flash: true })}
+              onAccept={() => acceptRemarks([group], at)}
+              onKeep={() => keepRemark(group, at)}
+              onPick={(value) => pickRemark(group, at, value)} />)}</ul>)}
         </section>}
         <div ref={wrapRef} className="dir-table-wrap mk-table-wrap" onScroll={(event) => {
           // Ячейка окошка целиком ушла под закреплённые шапку или столбцы «Строка» и «Артикул» либо за край обёртки — закрываем,
@@ -471,14 +561,18 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             })}</tr></thead>
             {/* ponytail: вся таблица перерисовывается на каждый щелчок и ответ — на сотнях строк незаметно; при тысячах — вынести строку в memo. */}
             {/* Фильтр прячет строки, но индекс — исходный в result.rows (номер «Строка», окошко, data-cell). */}
-            <tbody>{result.rows.map((row, index) => rowMatches(row, filter) && <tr key={index}>
-              <td className="mk-row-no" title={`Строка ${row.sourceRow} в файле`}>{index + 1}</td>
+            <tbody>{result.rows.map((row, index) => rowMatches(row, filter, remarkRows) && <tr key={index}>
+              <td className={flash === `${index}` ? 'mk-row-no mk-flash' : 'mk-row-no'} data-row={index} title={`Строка ${row.sourceRow} в файле`}>{index + 1}</td>
               {result.fields.map((field) => {
                 const cell = row.cells[field.key]
                 const pin = field.key === 'article' ? 'mk-article' : ''
                 if (!cell) return <td key={field.key} className={pin || undefined} />
                 const open = editing?.index === index && editing.key === field.key
-                return <td key={field.key} className={[cell.status !== 'ok' ? `mk-${cell.status}` : '', pin].filter(Boolean).join(' ') || undefined}>
+                const notes = cellRemarks.get(`${row.sourceRow}|${field.key}`)
+                // Зелёный фон — только правка человека или расчёт; исправленное словарём или сервером — без фона, с подсказкой.
+                const tone = cell.status === 'fixed' ? (isGreenFix(cell) ? 'mk-fixed' : '') : cell.status !== 'ok' ? `mk-${cell.status}` : ''
+                return <td key={field.key} className={[tone, pin, notes && 'mk-has-remark', flash === `${index}|${field.key}` && 'mk-flash'].filter(Boolean).join(' ') || undefined}
+                  title={cell.status === 'fixed' && !tone ? cell.note || 'Исправлено автоматически' : undefined}>
                   <button type="button" className="mk-cell" aria-haspopup="dialog" aria-expanded={open} data-cell={`${index}|${field.key}`}
                     aria-label={`${field.title}, строка ${index + 1}: ${cell.value || 'не заполнено'}`}
                     onClick={(event) => {
@@ -491,6 +585,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                     {cell.value || (cell.status === 'ask' ? <span className="dir-none">{field.options ? 'выберите' : 'укажите'}</span>
                       : <span className="dir-none" aria-hidden="true">—</span>)}
                   </button>
+                  {notes && <RemarkBadge texts={notes} label={`Замечание проверки: ${field.title}, строка ${index + 1}`} />}
                 </td>
               })}
             </tr>)}</tbody>
@@ -500,7 +595,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
       {/* В ключе и область: бейдж столбца на уже открытой ячейке открывает окошко заново с «все незаполненные». */}
       {!parsing && editing && editRow && editField && editCellValue && <Popover key={`${editing.index}|${editing.key}|${editing.scope ?? ''}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} width={360} className="mk-pop">
-        <CellEditor field={editField} rowNo={editing.index + 1} cell={editCellValue} same={same} empty={emptyRows} all={columnRows} remember={remember} scope={editing.scope}
+        <CellEditor field={editField} rows={`строка ${editing.index + 1}`} cell={editCellValue} same={same} empty={emptyRows} all={columnRows} remember={remember} scope={editing.scope}
           onPick={(value, scope) => {
             // Незаполненные и весь столбец — всегда (другие ячейки могут отличаться); «эта ячейка» — исключение, не запоминается.
             if (scope === 'empty' || scope === 'all') fill(editing.index, editField.key, scope, value)
@@ -524,35 +619,106 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   </main>
 }
 
-// «Строки 5, 6, 7»; больше пяти — первые пять и «и ещё N». Сервер шлёт строки файла (sourceRow) — показываем номера
-// строк таблицы (с 1); строки нет в таблице — номер как есть.
+// Строк в подписи замечания; дальше — «… (N)».
+const ROWS_SHOWN = 4
+
+// Сервер шлёт строки файла (sourceRow) — показываем номера строк таблицы (с 1, index — в result.rows);
+// строки нет в таблице — номер как есть, index -1.
+const tableRows = (result: MarkingResult, rows: number[]) => rows.map((sourceRow) => {
+  const index = result.rows.findIndex((row) => row.sourceRow === sourceRow)
+  return { index, no: index >= 0 ? index + 1 : sourceRow }
+})
+
+// «Строка 5» / «Строки 90, 91, 92, 112… (14)».
 function rowsLabel(result: MarkingResult, rows: number[]) {
-  const head = rows.slice(0, 5).map((sourceRow) => {
-    const index = result.rows.findIndex((row) => row.sourceRow === sourceRow)
-    return index >= 0 ? index + 1 : sourceRow
-  }).join(', ')
-  return `${rows.length === 1 ? 'Строка' : 'Строки'} ${head}${rows.length > 5 ? ` и ещё ${rows.length - 5}` : ''}`
+  const head = tableRows(result, rows.slice(0, ROWS_SHOWN)).map(({ no }) => no).join(', ')
+  return `${rows.length === 1 ? 'Строка' : 'Строки'} ${head}${rows.length > ROWS_SHOWN ? `… (${rows.length})` : ''}`
 }
 
-// Замечание проверки: строки, поле, что смущает; справа — выбор значения (сейчас — значение первой из строк).
-function RemarkItem({ result, remark, onPick }: { result: MarkingResult; remark: MarkingRemark; onPick: (value: string) => void }) {
-  const field = result.fields.find((item) => item.key === remark.field)
-  const title = field?.title ?? remark.field
-  const current = result.rows.find((row) => row.sourceRow === remark.rows[0])?.cells[remark.field]?.value ?? ''
-  const options = selectOptions(remark.suggestion ? [remark.suggestion] : [], field?.options)
-  const label = rowsLabel(result, remark.rows)
+// Предложение группы, если оно меняет значение; совпадает с текущим — нет предложения.
+const newSuggestion = (group: RemarkGroup) => group.suggestion && group.suggestion !== group.value ? group.suggestion : undefined
+
+// Группы для «Принять все подсказки»: с предложением, меняющим значение, и без общих строк того же поля с группой,
+// принятой раньше по порядку (две подсказки в одну ячейку — вторая затёрла бы первую; такая остаётся неразобранной).
+function acceptable(groups: RemarkGroup[]) {
+  const taken = new Set<string>()
+  return groups.filter((group) => {
+    if (!newSuggestion(group)) return false
+    const cells = group.rows.map((row) => `${group.field}|${row}`)
+    if (cells.some((cell) => taken.has(cell))) return false
+    cells.forEach((cell) => taken.add(cell))
+    return true
+  })
+}
+
+type GroupProps = {
+  result: MarkingResult
+  group: RemarkGroup
+  // Номер строки — прокрутить к ячейке поля в этой строке (index в result.rows; нет ячейки — к номеру строки) и подсветить.
+  onJump: (index: number) => void
+  onAccept: () => void
+  onKeep: () => void
+  onPick: (value: string) => void
+}
+
+// Группа замечаний (одно поле, одно текущее значение, одно предложение): строки — ссылками, поле, что смущает;
+// справа — принять предложение, оставить как есть или выбрать своё значение для всех строк группы.
+function RemarkGroupItem({ result, group, onJump, onAccept, onKeep, onPick }: GroupProps) {
+  const pop = usePopover()
+  const field = result.fields.find((item) => item.key === group.field) ?? { key: group.field, title: group.field }
+  const label = rowsLabel(result, group.rows)
+  const many = group.rows.length > 1
+  // Предложение, совпадающее с текущим значением, — не предложение: принимать нечего.
+  const hint = newSuggestion(group)
+  // Окошку — ячейка группы: текущее значение и предложение сверху списка; что в файле — у строк разное, не показываем.
+  const cell: MarkingCell = { source: '', value: group.value, status: 'ok', options: hint ? [hint] : undefined }
   return <li>
     <div className="mk-check-text">
-      <small>{label} · {title}{remark.byPhoto && ' · по фото'}</small>
-      <span>{remark.text}</span>
+      <small>{many ? 'Строки' : 'Строка'} {tableRows(result, group.rows.slice(0, ROWS_SHOWN)).map(({ index, no }, at) => <Fragment key={at}>
+        {at > 0 && ', '}
+        {index >= 0 ? <button type="button" className="button-link" aria-label={`Показать строку ${no}`} onClick={() => onJump(index)}>{no}</button> : no}
+      </Fragment>)}{group.rows.length > ROWS_SHOWN && `… (${group.rows.length})`} · {field.title}{group.byPhoto && ' · по фото'}</small>
+      {group.texts.map((text) => <span key={text}>{text}</span>)}
     </div>
-    {remark.suggestion && remark.suggestion !== current && <small className="mk-check-hint">предлагает: {remark.suggestion}</small>}
-    <select aria-label={`${title}, ${label.toLowerCase()}`} value={current} onChange={(event) => { if (event.target.value !== current) onPick(event.target.value) }}>
-      {/* Текущего значения нет в списке (пусто или текст) — показываем его, чтобы выбранным было именно оно. */}
-      {!options.includes(current) && <option value={current}>{current || 'не заполнено'}</option>}
-      {options.map((option) => <option key={option} value={option}>{option}</option>)}
-    </select>
+    <div className="mk-check-actions">
+      {hint && <>
+        <small className="mk-check-hint">предлагает: {hint}</small>
+        <Button variant="secondary" size="sm" onClick={onAccept}>{many ? `Принять для ${group.rows.length} строк` : 'Принять'}</Button>
+      </>}
+      <Button variant="secondary" size="sm" onClick={onKeep}>Оставить как есть</Button>
+      <button ref={pop.anchor} type="button" className="secondary sm with-icon mk-check-value" aria-haspopup="dialog" aria-expanded={pop.open}
+        aria-label={`${field.title}, ${label.toLowerCase()}: ${group.value || 'не заполнено'}`} onClick={pop.toggle}>
+        <span>{group.value || 'не заполнено'}</span><ChevronDownIcon size={14} />
+      </button>
+    </div>
+    <Popover anchor={pop.anchor} open={pop.open} onClose={pop.close} role="dialog" label={field.title} width={360} className="mk-pop">
+      <CellEditor field={field} rows={label} noScope cell={cell} same={0} empty={0} all={0} remember={false}
+        onPick={(value) => { pop.close(); onPick(value) }}
+        onSave={(value) => { pop.close(); onPick(value) }} />
+    </Popover>
   </li>
+}
+
+// Значок замечания в ячейке: щелчок — тексты замечаний этой ячейки (повторный щелчок, Esc, щелчок мимо, прокрутка
+// таблицы — закрыть: иначе окошко поехало бы за ячейкой под закреплённые шапку и столбцы).
+function RemarkBadge({ texts, label }: { texts: string[]; label: string }) {
+  const pop = usePopover()
+  const { anchor, open, setOpen } = pop
+  useEffect(() => {
+    const wrap = open ? anchor.current?.closest('.mk-table-wrap') : null
+    if (!wrap) return
+    const close = () => setOpen(false)
+    wrap.addEventListener('scroll', close)
+    return () => wrap.removeEventListener('scroll', close)
+  }, [anchor, open, setOpen])
+  return <>
+    <button ref={pop.anchor} type="button" className="mk-remark-badge" aria-label={label} aria-haspopup="dialog" aria-expanded={pop.open} onClick={pop.toggle}>
+      <InfoIcon size={12} />
+    </button>
+    <Popover anchor={pop.anchor} open={pop.open} onClose={pop.close} role="dialog" label="Замечание проверки" width={280} className="mk-remark-pop">
+      {texts.map((text) => <p key={text}>{text}</p>)}
+    </Popover>
+  </>
 }
 
 // Без учёта регистра и ё/е — для поиска по списку.
@@ -560,8 +726,10 @@ const norm = (text: string) => text.toLowerCase().replace(/ё/g, 'е')
 
 type EditorProps = {
   field: MarkingField
-  // Номер строки в таблице (с 1).
-  rowNo: number
+  // Подпись строк в шапке: «строка 5» (номер в таблице, с 1) или строки группы замечаний.
+  rows: string
+  // Окошко группы замечаний: без области ответа и без «что в файле» (у строк группы оно разное).
+  noScope?: boolean
   cell: MarkingCell
   // Сколько ячеек получит ответ: та же ошибка, незаполненные (вместе с открытой), весь столбец.
   same: number
@@ -577,7 +745,7 @@ type EditorProps = {
 
 // Окошко ячейки: что было в файле и почему, выбор из списка сайта (с поиском) или правка текста.
 // Список: стрелки — по пунктам, Enter — выбрать; при вводе активен первый найденный.
-function CellEditor({ field, rowNo, cell, same, empty, all, remember, scope: initial, onPick, onSave }: EditorProps) {
+function CellEditor({ field, rows, noScope, cell, same, empty, all, remember, scope: initial, onPick, onSave }: EditorProps) {
   const id = useId()
   const text = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
@@ -585,9 +753,10 @@ function CellEditor({ field, rowNo, cell, same, empty, all, remember, scope: ini
   const [active, setActive] = useState(() => field.options && cell.value ? selectOptions(cell.options, field.options).indexOf(cell.value) : -1)
   // «С таким же текстом» — только у списка и непустого текста из файла (по нему сервер запоминает ответ).
   const bySource = Boolean(field.options && cell.source.trim())
-  // По умолчанию у списка: в файле пусто — все незаполненные, такая же ошибка ещё есть — с таким же текстом, иначе ячейка.
+  // По умолчанию — область бейджа столбца; у вопроса со списком: в файле пусто — все незаполненные, такая же ошибка
+  // ещё есть — с таким же текстом, иначе ячейка; не вопрос или текст — ячейка.
   const [scope, setScope] = useState<MarkingScope>(() => initial && (initial !== 'same' || bySource) ? initial
-    : !field.options ? 'cell' : !cell.source.trim() ? 'empty' : same > 1 || remember ? 'same' : 'cell')
+    : cell.status !== 'ask' || !field.options ? 'cell' : !cell.source.trim() ? 'empty' : same > 1 || remember ? 'same' : 'cell')
   const pick = (value: string) => onPick(value, scope)
   const words = norm(query).split(/\s+/).filter(Boolean)
   const options = field.options ? selectOptions(cell.options, field.options).filter((option) => words.every((word) => norm(option).includes(word))) : []
@@ -615,12 +784,12 @@ function CellEditor({ field, rowNo, cell, same, empty, all, remember, scope: ini
   const grouped = suggested > 0
 
   return <>
-    <p className="mk-pop-head"><b>{field.title}</b><span>строка {rowNo}</span></p>
-    <div className="mk-pop-source">
+    <p className="mk-pop-head"><b>{field.title}</b><span>{rows}</span></p>
+    {!noScope && <div className="mk-pop-source">
       {cell.source.trim() ? <><small>В файле</small><span className="mk-pop-source-text">{cell.source}</span></> : !cell.note && <small>В файле не указано</small>}
       {cell.note && <small>{cell.note}</small>}
       {cell.status === 'ai' && cell.by && <small>Решил ИИ: {cell.by}</small>}
-    </div>
+    </div>}
     {field.options ? <>
       {/* Вид — как у SearchField (.dir-search), но без него: тот гасит Esc (preventDefault), и окошко бы не закрывалось. */}
       <label className="dir-search">
@@ -643,18 +812,18 @@ function CellEditor({ field, rowNo, cell, same, empty, all, remember, scope: ini
         </Fragment>)}
       </div>
     </> : <div className="mk-pop-text">
-      <input ref={text} autoFocus aria-label={`${field.title}, строка ${rowNo}`} defaultValue={cell.value}
+      <input ref={text} autoFocus aria-label={`${field.title}, ${rows.toLowerCase()}`} defaultValue={cell.value}
         onFocus={(event) => event.target.select()} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); onSave(event.currentTarget.value, scope) } }} />
       <Button onClick={() => onSave(text.current?.value ?? '', scope)}>Сохранить</Button>
     </div>}
     {/* Куда встанет ответ. Щелчок мышью не забирает фокус у поиска или поля — стрелки, Enter и Esc работают дальше. */}
-    <fieldset className="mk-pop-foot mk-pop-scope" onMouseDown={(event) => event.preventDefault()}>
+    {!noScope && <fieldset className="mk-pop-foot mk-pop-scope" onMouseDown={(event) => event.preventDefault()}>
       <legend>Куда</legend>
       <label><input type="radio" name={`${id}-scope`} checked={scope === 'cell'} onChange={() => setScope('cell')} />Эта ячейка</label>
       {bySource && <label><input type="radio" name={`${id}-scope`} checked={scope === 'same'} onChange={() => setScope('same')} />
         <span>С таким же текстом · {same}{remember && <small>ответ запомнится для следующих файлов</small>}</span></label>}
       <label><input type="radio" name={`${id}-scope`} checked={scope === 'empty'} onChange={() => setScope('empty')} />Все незаполненные · {empty}</label>
       <label><input type="radio" name={`${id}-scope`} checked={scope === 'all'} onChange={() => setScope('all')} />Весь столбец · {all}</label>
-    </fieldset>
+    </fieldset>}
   </>
 }
