@@ -418,15 +418,18 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const status = loadState === 'loading' ? 'Загружаем…' : parsing ? 'Разбираем файл…' : copied
   const counts = result ? countStatuses(result) : null
   const askCount = counts?.ask ?? 0
-  // Главная кнопка — по этапу: вопросы — никакой; проверки не было или остались замечания — «Проверить»; иначе — «Скопировать».
-  const checkFirst = askCount === 0 && (!check || check.checked === 0 || check.remarks.length > 0)
-  const copyFirst = askCount === 0 && !checkFirst
 
   const remarks = check?.remarks ?? []
+  // Главная кнопка — по этапу: вопросы или неразобранные замечания — никакой; проверки не было — «Проверить»;
+  // проверено и замечаний нет — «Скопировать для сайта» (а проверка — «Проверить заново»).
+  const checkPrimary = askCount === 0 && remarks.length === 0 && (!check || check.checked === 0)
+  const copyPrimary = askCount === 0 && remarks.length === 0 && Boolean(check && check.checked > 0)
   const groups = result ? groupRemarks(result, remarks) : []
   const hinted = acceptable(groups)
   const remarkRows = remarkRowSet(remarks)
   const cellRemarks = remarkCells(remarks)
+  // Число строк вкладки фильтра.
+  const rowsIn = (by: RowFilter) => result ? result.rows.filter((row) => rowMatches(row, by, remarkRows)).length : 0
 
   const rowCount = result ? `${result.rows.length} ${plural(result.rows.length, 'строка', 'строки', 'строк')}` : ''
   const subtitle = result ? (result.sheet ? `лист «${result.sheet}» · ${rowCount}` : rowCount) : undefined
@@ -466,9 +469,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         </label>}
         {/* Причина недоступности — текстом, а не только подсказкой при наведении. */}
         {askCount > 0 && <span id={hintId} className="mk-actions-hint">Чтобы проверить и скопировать, ответьте на вопросы: {askCount}</span>}
-        <Button variant={checkFirst ? 'primary' : 'secondary'} aria-describedby={askCount > 0 ? hintId : undefined}
-          onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing || askCount > 0}>Проверить</Button>
-        <Button variant={copyFirst ? 'primary' : 'secondary'} aria-describedby={askCount > 0 ? hintId : undefined}
+        <Button variant={checkPrimary ? 'primary' : 'secondary'} aria-describedby={askCount > 0 ? hintId : undefined}
+          onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing || askCount > 0}>{copyPrimary ? 'Проверить заново' : 'Проверить'}</Button>
+        <Button variant={copyPrimary ? 'primary' : 'secondary'} aria-describedby={askCount > 0 ? hintId : undefined}
           onClick={() => void copy()} disabled={parsing || askCount > 0}>Скопировать для сайта</Button>
         <Button variant="secondary" icon={<DownloadIcon size={16} />}
           title={askCount > 0 ? `Остались ячейки без ответа: ${askCount}` : undefined}
@@ -485,27 +488,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
       {/* Пока идёт разбор другого листа — таблицы нет: ответы в прежнюю пропали бы. */}
       {result && counts && !parsing && <>
-        <div className="mk-summary-line">
-          <p className="mk-summary">Строк: {result.rows.length} · <span className="mk-key-fixed">правки человека: {counts.human}</span> · <span className="mk-key-ai">ИИ: {counts.ai}</span> · <span className="mk-key-ask">ждёт ответа: {counts.ask}</span></p>
-          {/* Стеки — в ref: каждая правка, отмена и возврат перерисовывают страницу (setResult), состояние кнопок свежее. */}
-          <span className="mk-history">
-            <IconButton size="sm" label="Отменить правку" tooltip="Отменить (Ctrl+Z)" aria-keyshortcuts="Control+Z"
-              disabled={parsing || history.current.past.length === 0} onClick={undo}><UndoIcon size={14} /></IconButton>
-            <IconButton size="sm" label="Вернуть правку" tooltip="Вернуть (Ctrl+Shift+Z)" aria-keyshortcuts="Control+Shift+Z"
-              disabled={parsing || history.current.future.length === 0} onClick={redo}><RedoIcon size={14} /></IconButton>
-          </span>
-          {(save.state === 'saving' || save.state === 'saved') && <span className="mk-save" aria-live="polite">{save.state === 'saving' ? 'Сохраняем…' : 'Сохранено'}</span>}
-        </div>
-        {/* Исправления словарём — без фона, как их ячейки; мелко отдельной строкой. */}
-        {counts.auto > 0 && <p className="mk-summary-auto">исправлено автоматически: {counts.auto}</p>}
-        {/* Фильтр строк, переход по вопросам и вопросы по столбцам (щелчок — окошко первого вопроса столбца). */}
+        {/* Фильтр строк (вкладки с числом строк — он же итог), переход по вопросам и вопросы по столбцам (щелчок — окошко
+            первого вопроса столбца); справа — отмена, возврат и сохранена ли таблица. */}
         <div className="mk-toolbar">
           <Segmented role="radiogroup" label="Строки" value={filter} onChange={setFilter} options={[
-            { value: 'all', label: 'Все' },
-            { value: 'ask', label: 'С вопросами' },
-            { value: 'fixed', label: 'Правки человека' },
-            { value: 'ai', label: 'ИИ' },
-            { value: 'remark', label: 'С замечаниями' },
+            { value: 'all', label: 'Все', count: rowsIn('all') },
+            { value: 'ask', label: 'С вопросами', count: rowsIn('ask'), countTone: 'warn' },
+            { value: 'fixed', label: 'Правки человека', count: rowsIn('fixed') },
+            { value: 'ai', label: 'ИИ', count: rowsIn('ai') },
+            { value: 'remark', label: 'С замечаниями', count: rowsIn('remark') },
           ]} />
           {askCount > 0 && <Button variant="secondary" size="sm" aria-keyshortcuts="N" data-tip="Следующий вопрос (N)" onClick={nextQuestion}>Следующий вопрос →</Button>}
           {asks.map(({ key, count }) => {
@@ -514,7 +505,19 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             return <button key={key} type="button" className="chip-button warn" title={`Вопросы в столбце «${title}»`}
               onClick={() => setTarget(nextAsk(result, null, key))}>{SHORT_TITLES[key] ?? title} · {count}</button>
           })}
+          <span className="mk-toolbar-end">
+            {/* Стеки — в ref: каждая правка, отмена и возврат перерисовывают страницу (setResult), состояние кнопок свежее. */}
+            <span className="mk-history">
+              <IconButton size="sm" label="Отменить правку" tooltip="Отменить (Ctrl+Z)" aria-keyshortcuts="Control+Z"
+                disabled={parsing || history.current.past.length === 0} onClick={undo}><UndoIcon size={14} /></IconButton>
+              <IconButton size="sm" label="Вернуть правку" tooltip="Вернуть (Ctrl+Shift+Z)" aria-keyshortcuts="Control+Shift+Z"
+                disabled={parsing || history.current.future.length === 0} onClick={redo}><RedoIcon size={14} /></IconButton>
+            </span>
+            {(save.state === 'saving' || save.state === 'saved') && <span className="mk-save" aria-live="polite">{save.state === 'saving' ? 'Сохраняем…' : 'Сохранено'}</span>}
+          </span>
         </div>
+        {/* Исправления словарём — без фона, как их ячейки; мелко отдельной строкой под тулбаром. */}
+        {counts.auto > 0 && <p className="mk-summary-auto">исправлено автоматически: {counts.auto}</p>}
         {save.state === 'error' && <Alert action={<button type="button" className="button-link" onClick={() => void flush()}>Повторить</button>}>Не сохранено: {save.message}</Alert>}
         {check && <section ref={checkRef} className="card card-pad mk-check" aria-label="Замечания проверки">
           <div className="mk-check-head">
@@ -663,15 +666,19 @@ type GroupProps = {
   onPick: (value: string) => void
 }
 
-// Группа замечаний (одно поле, одно текущее значение, одно предложение): строки — ссылками, поле, что смущает;
-// справа — принять предложение, оставить как есть или выбрать своё значение для всех строк группы.
+// Группа замечаний (одно поле, одно текущее значение, одно предложение): строки — ссылками, поле, первое пояснение
+// (остальные — под «ещё N пояснений»); справа — «текущее → предложение» и принять, выбрать другое значение для всех
+// строк группы (окошко) или оставить как есть.
 function RemarkGroupItem({ result, group, onJump, onAccept, onKeep, onPick }: GroupProps) {
   const pop = usePopover()
+  const [expanded, setExpanded] = useState(false)
   const field = result.fields.find((item) => item.key === group.field) ?? { key: group.field, title: group.field }
   const label = rowsLabel(result, group.rows)
   const many = group.rows.length > 1
   // Предложение, совпадающее с текущим значением, — не предложение: принимать нечего.
   const hint = newSuggestion(group)
+  const swap = hint ? `${group.value || 'не заполнено'} → ${hint}` : ''
+  const more = group.texts.length - 1
   // Окошку — ячейка группы: текущее значение и предложение сверху списка; что в файле — у строк разное, не показываем.
   const cell: MarkingCell = { source: '', value: group.value, status: 'ok', options: hint ? [hint] : undefined }
   return <li>
@@ -680,18 +687,19 @@ function RemarkGroupItem({ result, group, onJump, onAccept, onKeep, onPick }: Gr
         {at > 0 && ', '}
         {index >= 0 ? <button type="button" className="button-link" aria-label={`Показать строку ${no}`} onClick={() => onJump(index)}>{no}</button> : no}
       </Fragment>)}{group.rows.length > ROWS_SHOWN && `… (${group.rows.length})`} · {field.title}{group.byPhoto && ' · по фото'}</small>
-      {group.texts.map((text) => <span key={text}>{text}</span>)}
+      {(expanded ? group.texts : group.texts.slice(0, 1)).map((text) => <span key={text}>{text}</span>)}
+      {more > 0 && <button type="button" className="button-link mk-check-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {`ещё ${more} ${plural(more, 'пояснение', 'пояснения', 'пояснений')} ${expanded ? '▾' : '▸'}`}
+      </button>}
     </div>
-    <div className="mk-check-actions">
-      {hint && <>
-        <small className="mk-check-hint">предлагает: {hint}</small>
-        <Button variant="secondary" size="sm" onClick={onAccept}>{many ? `Принять для ${group.rows.length} строк` : 'Принять'}</Button>
-      </>}
-      <Button variant="secondary" size="sm" onClick={onKeep}>Оставить как есть</Button>
-      <button ref={pop.anchor} type="button" className="secondary sm with-icon mk-check-value" aria-haspopup="dialog" aria-expanded={pop.open}
-        aria-label={`${field.title}, ${label.toLowerCase()}: ${group.value || 'не заполнено'}`} onClick={pop.toggle}>
-        <span>{group.value || 'не заполнено'}</span><ChevronDownIcon size={14} />
-      </button>
+    {/* Блок действий фиксированной ширины: кнопки на одном месте во всех группах, длинное «текущее → предложение» — с многоточием. */}
+    <div className="mk-check-side">
+      {hint && <span className="mk-check-change" title={swap}>{swap}</span>}
+      <div className="mk-check-actions">
+        {hint && <Button size="sm" onClick={onAccept}>Принять</Button>}
+        <Button ref={pop.anchor} variant="secondary" size="sm" aria-haspopup="dialog" aria-expanded={pop.open} onClick={pop.toggle}>{hint ? 'Другое ▾' : 'Изменить ▾'}</Button>
+        <Button variant="secondary" size="sm" onClick={onKeep}>Оставить</Button>
+      </div>
     </div>
     <Popover anchor={pop.anchor} open={pop.open} onClose={pop.close} role="dialog" label={field.title} width={360} className="mk-pop">
       <CellEditor field={field} rows={label} noScope cell={cell} same={0} empty={0} all={0} remember={false}

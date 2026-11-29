@@ -14,42 +14,38 @@
 
 .mk-status-line { margin: 0; padding: 12px 16px; border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text-2); font-size: var(--fs-base); }
 
-/* Итог — он же легенда цветов ячеек (плашки — те же фоны); справа — ненавязчиво, сохранена ли таблица. */
-.mk-summary-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+/* Тулбар над таблицей: фильтр строк с числами строк, «Следующий вопрос», чипы вопросов по столбцам (chip-button из
+   base.css); справа — отмена, возврат и ненавязчиво, сохранена ли таблица. Не помещается — переносится. */
+.mk-toolbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mk-toolbar-end { display: inline-flex; align-items: center; gap: 8px 16px; margin-left: auto; }
 /* Отменить и вернуть — парой, без общего зазора строки между ними. */
 .mk-history { display: inline-flex; gap: 2px; }
 /* Неактивные «отменить» и «вернуть» — явно серые (значок --tf-faint на сером фоне), а не только полупрозрачные. */
 .mk-history .icon-button:disabled { border-color: var(--tf-border); background: var(--tf-chip); color: var(--tf-faint); }
 .mk-save { color: var(--tf-muted); font-size: var(--fs-sm); }
-.mk-summary { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
-.mk-summary > span { padding: 1px 8px; border-radius: var(--tf-radius-sm); color: var(--tf-text); }
-.mk-summary > .mk-key-fixed { background: var(--tf-ok-bg); }
-.mk-summary > .mk-key-ai { background: var(--tf-info-bg); }
-.mk-summary > .mk-key-ask { background: var(--tf-warn-bg); }
-/* Исправлено словарём — без плашки, как и сами ячейки; прижато к строке итога (gap страницы 12px). */
+/* Исправлено словарём — без плашки, как и сами ячейки; прижато к тулбару (gap страницы 12px). */
 .mk-summary-auto { margin: -8px 0 0; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
-/* Тулбар над таблицей: фильтр строк, «Следующий вопрос», чипы вопросов по столбцам (chip-button из base.css);
-   не помещается — переносится. */
-.mk-toolbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 /* Замечания проверки: карточка над таблицей со своей прокруткой — таблице остаётся место. Шапка: заголовок-кнопка
    (свернуть/развернуть) и «Принять все подсказки». Группа замечаний: строки-ссылки и поле мелко, тексты; справа —
-   «предлагает», принять, оставить, выбор значения (кнопка с окошком). Не помещается — действия переносятся. */
+   блок действий фиксированной ширины: «текущее → предложение», принять, другое значение (окошко), оставить. */
 .mk-check { display: flex; flex: none; flex-direction: column; gap: 8px; max-height: 30vh; overflow-y: auto; }
-.mk-check-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+/* Шапка прилипает к верху прокрутки карточки: залезает на её отступ (12px 16px .card-pad) — фон карточки закрывает
+   уезжающие группы от самого края; нижний отступ 8px с отрицательным полем — зазор до списка прежний. */
+.mk-check-head { position: sticky; top: 0; z-index: var(--z-raised); display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -12px -16px -8px; padding: 12px 16px 8px; background: var(--tf-card); }
 .mk-check h2 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
 .mk-check-toggle, .mk-check-toggle:hover:not(:disabled) { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--tf-text); font: inherit; }
 .mk-check-toggle > svg { color: var(--tf-muted); }
 .mk-check p { margin: 0; color: var(--tf-text-2); font-size: var(--fs-base); }
 .mk-check ul { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.mk-check li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.mk-check-text { display: flex; flex: 1 1 280px; flex-direction: column; min-width: 0; line-height: var(--lh-text); }
+/* Слева — текст группы, справа — блок действий 300px (влезают «Принять», «Другое ▾», «Оставить» в sm). */
+.mk-check li { display: grid; grid-template-columns: minmax(0, 1fr) 300px; align-items: start; gap: 8px 16px; }
+.mk-check-text { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; line-height: var(--lh-text); }
 .mk-check small { color: var(--tf-muted); font-size: var(--fs-sm); }
-.mk-check-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; }
-.mk-check-hint { white-space: nowrap; }
-/* Текущее значение группы: длинное — с многоточием. */
-.mk-check-value { max-width: 260px; }
-.mk-check-value > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mk-check-more { font-size: var(--fs-sm); }
+.mk-check-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 0; }
+.mk-check-change { max-width: 100%; overflow: hidden; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: var(--lh-text); text-overflow: ellipsis; white-space: nowrap; }
+.mk-check-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* Значок замечания в ячейке — в правом верхнем углу; текст ячейки отступает от него. */
 .mk-table td.mk-has-remark:not(.mk-article) { position: relative; }
@@ -142,4 +138,9 @@
   .mk-page > .drop-zone { flex: none; }
   .dir-table-wrap.mk-table-wrap { flex: none; max-height: 80vh; }
   .mk-actions-hint { white-space: normal; }
+}
+/* Узкий экран: блок действий замечания — под текстом на всю ширину. */
+@media (max-width: 760px) {
+  .mk-check li { grid-template-columns: minmax(0, 1fr); }
+  .mk-check-side { align-items: flex-start; }
 }
