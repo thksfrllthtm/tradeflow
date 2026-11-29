@@ -208,6 +208,23 @@ func (s *Server) saveMarkingDecision(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+func (s *Server) deleteMarkingDecision(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	var input struct {
+		Field  string `json:"field"`
+		Source string `json:"source"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		badRequest(c, "Не удалось прочитать решение", "")
+		return
+	}
+	if err := s.marking.DeleteDecision(c.Request.Context(), input.Field, input.Source); err != nil {
+		markingError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 func (s *Server) markingAI(c *gin.Context) {
 	settings, err := s.marking.AISettings(c.Request.Context())
 	if err != nil {

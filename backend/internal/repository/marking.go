@@ -202,3 +202,8 @@ func (r *Repository) SaveMarkingDecision(ctx context.Context, field, sourceKey, 
 		ON CONFLICT (field, source_key) DO UPDATE SET source = EXCLUDED.source, value = EXCLUDED.value, updated_at = now()`,
 		field, sourceKey, source, value, userID).Error
 }
+
+// DeleteMarkingDecision — забыть решение (нет такого — не ошибка).
+func (r *Repository) DeleteMarkingDecision(ctx context.Context, field, sourceKey string) error {
+	return r.db.WithContext(ctx).Exec(`DELETE FROM marking_decisions WHERE field = ? AND source_key = ?`, field, sourceKey).Error
+}

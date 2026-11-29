@@ -18,6 +18,7 @@ import (
 type Repository interface {
 	MarkingDecisions(ctx context.Context) (map[string]string, error)
 	SaveMarkingDecision(ctx context.Context, field, sourceKey, source, value string, userID int64) error
+	DeleteMarkingDecision(ctx context.Context, field, sourceKey string) error
 	Setting(ctx context.Context, key string) (string, error)
 	SaveSetting(ctx context.Context, key, value string, userID int64) error
 }
@@ -143,6 +144,20 @@ func (s *Service) SaveDecision(ctx context.Context, field, source, value string,
 		return &service.ValidationError{Field: "source", Message: "Текст из файла длиннее 500 символов"}
 	}
 	return s.repository.SaveMarkingDecision(ctx, field, NormKey(source), source, value, userID)
+}
+
+// DeleteDecision — забыть решение человека: этот текст из файла в этом поле снова спрашивается (прежнее не
+// восстанавливается).
+func (s *Service) DeleteDecision(ctx context.Context, field, source string) error {
+	switch {
+	case Options(field) == nil:
+		return &service.ValidationError{Field: "field", Message: "Это поле не выбирается из списка"}
+	case strings.TrimSpace(source) == "":
+		return &service.ValidationError{Field: "source", Message: "Не указан текст из файла"}
+	case utf8.RuneCountInString(source) > 500:
+		return &service.ValidationError{Field: "source", Message: "Текст из файла длиннее 500 символов"}
+	}
+	return s.repository.DeleteMarkingDecision(ctx, field, NormKey(source))
 }
 
 // AIModel — модель слота для маркировок: Name — которой пользуемся сейчас, Enabled — переключатель, Available — у

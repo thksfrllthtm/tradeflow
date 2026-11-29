@@ -451,6 +451,7 @@ func (s *Server) Router() *gin.Engine {
 	markingRoutes.GET("/files/:id/export", s.exportMarkingFile)
 	markingRoutes.POST("/files/:id/exported", s.markMarkingExported)
 	markingRoutes.POST("/decisions", s.saveMarkingDecision)
+	markingRoutes.DELETE("/decisions", s.deleteMarkingDecision)
 	markingRoutes.GET("/ai", s.markingAI)
 	markingRoutes.PUT("/ai", s.changeMarkingAI)
 

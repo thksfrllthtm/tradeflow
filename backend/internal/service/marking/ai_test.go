@@ -322,6 +322,12 @@ func (r *memoryRepository) SaveMarkingDecision(_ context.Context, field, sourceK
 	return nil
 }
 
+func (r *memoryRepository) DeleteMarkingDecision(_ context.Context, field, sourceKey string) error {
+	delete(r.decisions, field+"\x00"+sourceKey)
+	r.saved = slices.DeleteFunc(r.saved, func(s string) bool { return strings.HasPrefix(s, field+"|"+sourceKey+"|") })
+	return nil
+}
+
 func (r *memoryRepository) Setting(_ context.Context, key string) (string, error) {
 	return r.settings[key], r.err
 }
@@ -457,6 +463,68 @@ func TestServiceSaveDecision(t *testing.T) {
 	}
 	if first.calls != 0 {
 		t.Errorf("ИИ спрошен %d раз", first.calls)
+	}
+}
+
+func TestServiceDeleteDecision(t *testing.T) {
+	ctx := context.Background()
+	repo := &memoryRepository{}
+	svc := newTestService(repo, &scriptedModel{name: "first"}, &scriptedModel{name: "second"})
+	for _, d := range [][2]string{{"lining", " ЭкоКожа "}, {"upper", "Экокожа"}, {"lining", "Текстиль"}} {
+		if err := svc.SaveDecision(ctx, d[0], d[1], "Искусственная кожа", 7); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := slices.Clone(repo.saved)
+	for _, tc := range []struct {
+		name, field, source, wantField string
+	}{
+		{"поле не список", "article", "Экокожа", "field"},
+		{"неизвестное поле", "nope", "Экокожа", "field"},
+		{"пустой источник", "lining", "", "source"},
+		{"пробельный источник", "lining", " \t ", "source"},
+		{"длинный источник", "lining", strings.Repeat("я", 501), "source"},
+	} {
+		err := svc.DeleteDecision(ctx, tc.field, tc.source)
+		var validation *service.ValidationError
+		if !errors.As(err, &validation) || validation.Field != tc.wantField {
+			t.Errorf("%s: %v, ожидалась проверка поля %s", tc.name, err, tc.wantField)
+		}
+	}
+	if !slices.Equal(repo.saved, saved) || len(repo.decisions) != 3 {
+		t.Fatalf("удалено при ошибке: %v %v", repo.saved, repo.decisions)
+	}
+	if err := svc.DeleteDecision(ctx, "lining", strings.Repeat("я", 500)); err != nil {
+		t.Errorf("несуществующее, 500 символов: %v", err)
+	}
+
+	// Другой регистр и пробелы — то же решение (по NormKey); другое поле и другой текст остаются.
+	if err := svc.DeleteDecision(ctx, "lining", "экокожа"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := repo.decisions["lining\x00экокожа"]; ok || len(repo.decisions) != 2 {
+		t.Errorf("решения после удаления: %v", repo.decisions)
+	}
+	if want := []string{"upper|экокожа|Экокожа|Искусственная кожа|7", "lining|текстиль|Текстиль|Искусственная кожа|7"}; !slices.Equal(repo.saved, want) {
+		t.Errorf("записи %v, ожидалось %v", repo.saved, want)
+	}
+	if err := svc.DeleteDecision(ctx, "lining", "Экокожа"); err != nil {
+		t.Errorf("повторное удаление: %v", err)
+	}
+
+	// Следующий разбор прошлым решением не пользуется: подкладку снова решает ИИ.
+	first := &scriptedModel{name: "first", configured: true, answer: always(reply{Value: "Синтетическая кожа", Sure: true})}
+	svc = newTestService(repo, first, first)
+	data := buildBook(t, serviceBook)
+	response, err := svc.Process(ctx, bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range response.Rows {
+		checkCell(t, "lining", row.Cells["lining"], "Синтетическая кожа|ai")
+	}
+	if first.calls == 0 {
+		t.Error("ИИ не спрошен")
 	}
 }
 

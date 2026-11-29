@@ -60,6 +60,11 @@ func (r *markingRepository) SaveMarkingDecision(_ context.Context, field, source
 	return nil
 }
 
+func (r *markingRepository) DeleteMarkingDecision(_ context.Context, field, sourceKey string) error {
+	r.saved = slices.DeleteFunc(r.saved, func(s string) bool { return strings.HasPrefix(s, field+"|"+sourceKey+"|") })
+	return nil
+}
+
 func (r *markingRepository) Setting(_ context.Context, key string) (string, error) {
 	return r.settings[key], nil
 }
@@ -269,6 +274,7 @@ var markingRoutes = []struct{ method, path, body string }{
 	{http.MethodGet, "/api/marking/files/1/export", ""},
 	{http.MethodPost, "/api/marking/files/1/exported", ""},
 	{http.MethodPost, "/api/marking/decisions", `{"field":"lining","source":"Экокожа","value":"Искусственная кожа"}`},
+	{http.MethodDelete, "/api/marking/decisions", `{"field":"lining","source":"Экокожа"}`},
 	{http.MethodGet, "/api/marking/ai", ""},
 	{http.MethodPut, "/api/marking/ai", `{"firstEnabled":true,"secondEnabled":true}`},
 }
@@ -1040,6 +1046,31 @@ func TestSaveMarkingDecision(t *testing.T) {
 	response, repo := send(`{"field":"lining","source":"ЭкоКожа ","value":"Искусственная кожа"}`)
 	if response.Code != http.StatusNoContent || len(repo.saved) != 1 || repo.saved[0] != "lining|экокожа|ЭкоКожа |Искусственная кожа" {
 		t.Errorf("%d %s, записано %v", response.Code, response.Body.String(), repo.saved)
+	}
+}
+
+// Забыть решение: ошибка — 400 с полем и ничего не удалено; успех — 204 и удалена только запись этого поля и текста.
+func TestDeleteMarkingDecision(t *testing.T) {
+	send := func(body string) (*httptest.ResponseRecorder, *markingRepository) {
+		server, repo := markingServer(repository.RoleAdmin)
+		repo.saved = []string{"lining|экокожа|Экокожа|Искусственная кожа", "upper|экокожа|Экокожа|Искусственная кожа"}
+		return serveHandler(http.MethodDelete, "/decisions", "/decisions", body, server.deleteMarkingDecision), repo
+	}
+	for _, tc := range []struct{ name, body, wantField string }{
+		{"поле не список", `{"field":"article","source":"Экокожа"}`, "field"},
+		{"неизвестное поле", `{"field":"nope","source":"Экокожа"}`, "field"},
+		{"пустой источник", `{"field":"lining","source":" "}`, "source"},
+		{"длинный источник", `{"field":"lining","source":"` + strings.Repeat("я", 501) + `"}`, "source"},
+		{"не JSON", `решение`, ""},
+	} {
+		response, repo := send(tc.body)
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"`+tc.wantField+`"`) || len(repo.saved) != 2 {
+			t.Errorf("%s: %d %s, осталось %v", tc.name, response.Code, response.Body.String(), repo.saved)
+		}
+	}
+	response, repo := send(`{"field":"lining","source":" ЭКОКОЖА"}`)
+	if response.Code != http.StatusNoContent || !slices.Equal(repo.saved, []string{"upper|экокожа|Экокожа|Искусственная кожа"}) {
+		t.Errorf("%d %s, осталось %v", response.Code, response.Body.String(), repo.saved)
 	}
 }
 
