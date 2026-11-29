@@ -109,6 +109,9 @@ export const markingApi = {
   // Запомнить решение человека: этот текст из файла в этом поле больше не спрашивается.
   saveDecision: (field: string, source: string, value: string) =>
     request<void>('/api/marking/decisions', { method: 'POST', body: JSON.stringify({ field, source, value }) }),
+  // Забыть решение по паре «поле + текст» (отмена ответа «С таким же текстом», прежнего решения не было).
+  deleteDecision: (field: string, source: string) =>
+    request<void>('/api/marking/decisions', { method: 'DELETE', body: JSON.stringify({ field, source }) }),
   aiSettings: () => request<MarkingAISettings>('/api/marking/ai'),
   // models — выбор модели слота; не заданная модель не меняется.
   changeAiSettings: (firstEnabled: boolean, secondEnabled: boolean, models?: { firstModel?: string; secondModel?: string }) =>

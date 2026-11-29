@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { User } from '@/shared/types/user'
@@ -9,6 +9,7 @@ import { MarkingPage } from './MarkingPage'
 // Сеть подменена; шапка с курсами валют не нужна — заглушка.
 vi.mock('./markingApi', () => ({ markingApi: {
   file: vi.fn(), takeCreated: vi.fn(), saveFile: vi.fn(), changeSheet: vi.fn(), checkFile: vi.fn(), exportFile: vi.fn(), markExported: vi.fn(), saveDecision: vi.fn(),
+  deleteDecision: vi.fn(),
 } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
@@ -100,11 +101,13 @@ const checkFile = vi.mocked(markingApi.checkFile)
 const exportFile = vi.mocked(markingApi.exportFile)
 const markExported = vi.mocked(markingApi.markExported)
 const saveDecision = vi.mocked(markingApi.saveDecision)
+const deleteDecision = vi.mocked(markingApi.deleteDecision)
 
 beforeEach(() => {
   vi.resetAllMocks()
   saveFile.mockResolvedValue(undefined)
   saveDecision.mockResolvedValue(undefined)
+  deleteDecision.mockResolvedValue(undefined)
   exportFile.mockResolvedValue(undefined)
   markExported.mockResolvedValue(undefined)
 })
@@ -166,6 +169,15 @@ const expectOpen = (title: string, sourceRow: number) => {
 }
 
 const summary = () => screen.getByText(/^Строк:/).textContent
+// Сообщение об ошибке (role alert), текст которого начинается с prefix; нет — null.
+const alertStarting = (prefix: string) => screen.queryAllByRole('alert').find((alert) => alert.textContent?.startsWith(prefix)) ?? null
+// Обещание, которое тест завершает сам: запрос «висит», пока не вызван resolve или reject.
+const deferred = () => {
+  let resolve: () => void = () => undefined
+  let reject: (reason: Error) => void = () => undefined
+  const promise = new Promise<void>((ok, fail) => { resolve = () => ok(); reject = fail })
+  return { promise, resolve, reject }
+}
 
 describe('MarkingPage', () => {
   describe('открытие и лист', () => {
@@ -924,15 +936,22 @@ describe('MarkingPage', () => {
       expect(summary()).toBe('Строк: 4 · исправлено: 1 · решил ИИ: 1 · ждёт ответа: 5')
     })
 
-    it('ошибка запоминания — предупреждение, ответ в таблице остаётся', async () => {
-      saveDecision.mockRejectedValue(new Error('сеть недоступна'))
+    it('ошибка запоминания — предупреждение, ответ в таблице остаётся; «Повторить» запоминает ещё раз', async () => {
+      saveDecision.mockRejectedValueOnce(new Error('сеть недоступна'))
       const { user } = await openFile()
 
       await choose(user, 'Материал верха', 2, 'Текстиль')
 
-      expect(await screen.findByText('Ответ не запомнен на будущее: сеть недоступна')).toBeTruthy()
+      await waitFor(() => expect(alertStarting('Ответ не запомнен на будущее')).not.toBeNull())
+      expect(alertStarting('Ответ не запомнен на будущее')?.textContent).toContain('сеть недоступна')
       expect(tableCell(2, 'Материал верха')).toBe('Текстиль')
       expect(tableCell(3, 'Материал верха')).toBe('Текстиль')
+
+      await user.click(within(alertStarting('Ответ не запомнен на будущее') as HTMLElement).getByRole('button', { name: 'Повторить' }))
+
+      await waitFor(() => expect(alertStarting('Ответ не запомнен на будущее')).toBeNull())
+      expect(saveDecision).toHaveBeenCalledTimes(2)
+      expect(saveDecision).toHaveBeenLastCalledWith('upper', 'иск. кожа', 'Текстиль')
     })
   })
 
@@ -1475,24 +1494,207 @@ describe('MarkingPage', () => {
       expect(sizes()).toEqual(['37', '36--41', '40', '38'])
     })
 
-    it('«С таким же текстом» отменяется одним шагом; запомненное решение не отзывается', async () => {
+    it('«С таким же текстом» отменяется одним шагом; отмена отзывает запомненное (прежнего ответа не было), повтор запоминает снова', async () => {
       const { user } = await openFile()
       await choose(user, 'Материал верха', 2, 'Текстиль')
       // После ответа открылось окошко следующего вопроса — закрываем.
       await user.keyboard('{Escape}')
       expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
+      expect(saveDecision).toHaveBeenCalledTimes(1)
+      expect(saveDecision).toHaveBeenCalledWith('upper', 'иск. кожа', 'Текстиль')
 
       await user.click(undoButton())
 
       expect(uppers()).toEqual(['выберите', 'выберите', 'Искусственная кожа', 'иск. кожа'])
       expect(summary()).toBe(initialSummary)
+      await waitFor(() => expect(deleteDecision).toHaveBeenCalledTimes(1))
+      expect(deleteDecision).toHaveBeenCalledWith('upper', 'иск. кожа')
       expect(saveDecision).toHaveBeenCalledTimes(1)
-      expect(saveDecision).toHaveBeenCalledWith('upper', 'иск. кожа', 'Текстиль')
 
       await user.click(redoButton())
 
       expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
+      await waitFor(() => expect(saveDecision).toHaveBeenCalledTimes(2))
+      expect(saveDecision).toHaveBeenLastCalledWith('upper', 'иск. кожа', 'Текстиль')
+      expect(deleteDecision).toHaveBeenCalledTimes(1)
+    })
+
+    // Ячейки «кожзам» (строки 2, 3) уже исправлены человеком на «Текстиль» — такой ответ сервер и помнит.
+    function answeredByHuman(prev: Partial<MarkingCell> = {}) {
+      const data = sample()
+      data.rows[0].cells.upper = cell('кожзам', 'Текстиль', 'fixed', { by: 'человек', ...prev })
+      data.rows[1].cells.upper = cell('кожзам', 'Текстиль', 'fixed', { by: 'человек', ...prev })
+      return data
+    }
+
+    it('отмена ответа поверх ответа человека возвращает запомненным прежний ответ; повтор — новый', async () => {
+      const { user } = await openFile(answeredByHuman())
+      await choose(user, 'Материал верха', 2, 'Натуральная кожа')
+      // Ячейка не была вопросом — окошко закрылось само.
+      noDialog()
+      expect(uppers()).toEqual(['Натуральная кожа', 'Натуральная кожа', 'Искусственная кожа', 'иск. кожа'])
       expect(saveDecision).toHaveBeenCalledTimes(1)
+      expect(saveDecision).toHaveBeenCalledWith('upper', 'кожзам', 'Натуральная кожа')
+
+      await user.click(undoButton())
+
+      expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
+      await waitFor(() => expect(saveDecision).toHaveBeenCalledTimes(2))
+      expect(saveDecision).toHaveBeenLastCalledWith('upper', 'кожзам', 'Текстиль')
+
+      await user.click(redoButton())
+
+      expect(uppers()).toEqual(['Натуральная кожа', 'Натуральная кожа', 'Искусственная кожа', 'иск. кожа'])
+      await waitFor(() => expect(saveDecision).toHaveBeenCalledTimes(3))
+      expect(saveDecision).toHaveBeenLastCalledWith('upper', 'кожзам', 'Натуральная кожа')
+      expect(deleteDecision).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['решил ИИ', { status: 'ai', by: 'DeepSeek' }],
+      ['исправил словарь', { by: 'словарь' }],
+      ['значение не из списка', { value: 'Кожзаменитель' }],
+    ] as [string, Partial<MarkingCell>][])('прежнее значение не ответ человека из списка (%s) — отмена отзывает решение, а не возвращает его', async (_, prev) => {
+      const { user } = await openFile(answeredByHuman(prev))
+      await choose(user, 'Материал верха', 2, 'Натуральная кожа')
+      expect(saveDecision).toHaveBeenCalledWith('upper', 'кожзам', 'Натуральная кожа')
+
+      await user.click(undoButton())
+
+      await waitFor(() => expect(deleteDecision).toHaveBeenCalledTimes(1))
+      expect(deleteDecision).toHaveBeenCalledWith('upper', 'кожзам')
+      expect(saveDecision).toHaveBeenCalledTimes(1)
+    })
+
+    it('Ctrl+Z отзывает запомненное, Ctrl+Shift+Z запоминает снова', async () => {
+      const { user } = await openFile()
+      await choose(user, 'Материал верха', 3, 'Текстиль')
+      await user.keyboard('{Escape}')
+
+      ctrlZ()
+
+      expect(uppers()).toEqual(['выберите', 'выберите', 'Искусственная кожа', 'иск. кожа'])
+      await waitFor(() => expect(deleteDecision).toHaveBeenCalledTimes(1))
+      expect(deleteDecision).toHaveBeenCalledWith('upper', 'Иск. Кожа')
+
+      ctrlZ(document.body, { key: 'Z', shiftKey: true })
+
+      expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
+      await waitFor(() => expect(saveDecision).toHaveBeenCalledTimes(2))
+      expect(saveDecision).toHaveBeenLastCalledWith('upper', 'Иск. Кожа', 'Текстиль')
+    })
+
+    it('правки без запоминания при отмене и повторе решений не трогают', async () => {
+      const { user } = await openFile()
+      // «Эта ячейка».
+      let popup = await openCell(user, 'Материал верха', 2)
+      await user.click(scopeRadio(popup, 'Эта ячейка'))
+      await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
+      await user.keyboard('{Escape}')
+      // «С таким же текстом» без запоминания: у «иск. кожа» в других строках другие значения.
+      popup = await openCell(user, 'Материал верха', 4)
+      await user.click(scopeRadio(popup, /^С таким же текстом/))
+      await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
+      // «Все незаполненные».
+      await choose(user, 'Пол', 3, 'Женский')
+      await user.keyboard('{Escape}')
+      // «Весь столбец».
+      popup = await openCell(user, 'Торговая марка', 5)
+      await user.click(scopeRadio(popup, 'Весь столбец · 4'))
+      await user.click(within(popup).getByRole('option', { name: 'Nike' }))
+      expect(saveDecision).not.toHaveBeenCalled()
+
+      for (let step = 0; step < 4; step++) await user.click(undoButton())
+      expect(summary()).toBe(initialSummary)
+      for (let step = 0; step < 4; step++) await user.click(redoButton())
+      expect(uppers()).toEqual(['Текстиль', 'выберите', 'Шёлк', 'иск. кожа'])
+      await act(async () => undefined)
+
+      expect(saveDecision).not.toHaveBeenCalled()
+      expect(deleteDecision).not.toHaveBeenCalled()
+    })
+
+    it('запросы к решениям по очереди: отзыв — после ответа на запоминание, повтор — после ответа на отзыв', async () => {
+      const remembered = deferred()
+      const revoked = deferred()
+      saveDecision.mockReturnValueOnce(remembered.promise)
+      deleteDecision.mockReturnValueOnce(revoked.promise)
+      const { user } = await openFile()
+      await choose(user, 'Материал верха', 2, 'Текстиль')
+      await user.keyboard('{Escape}')
+      expect(saveDecision).toHaveBeenCalledTimes(1)
+
+      await user.click(undoButton())
+      // Таблица откатилась сразу, отзыв ждёт ответа на запоминание.
+      expect(uppers()).toEqual(['выберите', 'выберите', 'Искусственная кожа', 'иск. кожа'])
+      expect(deleteDecision).not.toHaveBeenCalled()
+
+      await act(async () => remembered.resolve())
+      await waitFor(() => expect(deleteDecision).toHaveBeenCalledTimes(1))
+      expect(deleteDecision).toHaveBeenCalledWith('upper', 'иск. кожа')
+
+      await user.click(redoButton())
+      expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
+      expect(saveDecision).toHaveBeenCalledTimes(1)
+
+      await act(async () => revoked.resolve())
+      await waitFor(() => expect(saveDecision).toHaveBeenCalledTimes(2))
+      expect(saveDecision).toHaveBeenLastCalledWith('upper', 'иск. кожа', 'Текстиль')
+    })
+
+    it('ошибка отзыва: таблица откатилась, «Не удалось отозвать запомненный ответ…»; «Повторить» отзывает ещё раз и убирает сообщение', async () => {
+      deleteDecision.mockRejectedValueOnce(new Error('сеть недоступна'))
+      const { user } = await openFile()
+      await choose(user, 'Материал верха', 2, 'Текстиль')
+      await user.keyboard('{Escape}')
+
+      await user.click(undoButton())
+
+      expect(uppers()).toEqual(['выберите', 'выберите', 'Искусственная кожа', 'иск. кожа'])
+      await waitFor(() => expect(alertStarting('Не удалось отозвать запомненный ответ')).not.toBeNull())
+      expect(deleteDecision).toHaveBeenCalledTimes(1)
+
+      await user.click(within(alertStarting('Не удалось отозвать запомненный ответ') as HTMLElement).getByRole('button', { name: 'Повторить' }))
+
+      await waitFor(() => expect(alertStarting('Не удалось отозвать запомненный ответ')).toBeNull())
+      expect(deleteDecision).toHaveBeenCalledTimes(2)
+      expect(deleteDecision).toHaveBeenLastCalledWith('upper', 'иск. кожа')
+      expect(uppers()).toEqual(['выберите', 'выберите', 'Искусственная кожа', 'иск. кожа'])
+    })
+
+    it('ошибка повторного запоминания: «Ответ не запомнен на будущее…»; «Повторить» запоминает ещё раз', async () => {
+      saveDecision.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('сеть недоступна'))
+      const { user } = await openFile()
+      await choose(user, 'Материал верха', 2, 'Текстиль')
+      await user.keyboard('{Escape}')
+      await user.click(undoButton())
+      await waitFor(() => expect(deleteDecision).toHaveBeenCalledTimes(1))
+
+      await user.click(redoButton())
+
+      expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
+      await waitFor(() => expect(alertStarting('Ответ не запомнен на будущее')).not.toBeNull())
+      expect(saveDecision).toHaveBeenCalledTimes(2)
+
+      await user.click(within(alertStarting('Ответ не запомнен на будущее') as HTMLElement).getByRole('button', { name: 'Повторить' }))
+
+      await waitFor(() => expect(alertStarting('Ответ не запомнен на будущее')).toBeNull())
+      expect(saveDecision).toHaveBeenCalledTimes(3)
+      expect(saveDecision).toHaveBeenLastCalledWith('upper', 'иск. кожа', 'Текстиль')
+    })
+
+    it('сообщение об ошибке отзыва закрывается крестиком, запрос не повторяется', async () => {
+      deleteDecision.mockRejectedValueOnce(new Error('сеть недоступна'))
+      const { user } = await openFile()
+      await choose(user, 'Материал верха', 2, 'Текстиль')
+      await user.keyboard('{Escape}')
+      await user.click(undoButton())
+      await waitFor(() => expect(alertStarting('Не удалось отозвать запомненный ответ')).not.toBeNull())
+
+      await user.click(within(alertStarting('Не удалось отозвать запомненный ответ') as HTMLElement).getByRole('button', { name: 'Закрыть' }))
+
+      expect(alertStarting('Не удалось отозвать запомненный ответ')).toBeNull()
+      expect(deleteDecision).toHaveBeenCalledTimes(1)
     })
 
     it('«Весь столбец» отменяется одним шагом', async () => {
@@ -1562,6 +1764,10 @@ describe('MarkingPage', () => {
 
       expect(tableCell(3, 'Пол')).toBe('Мужской')
       expect(within(screen.getByRole('region', { name: 'Замечания проверки' })).getAllByRole('listitem')).toHaveLength(1)
+      // Выбор в замечании не запоминается — и отмена с повтором решений не трогают.
+      await act(async () => undefined)
+      expect(saveDecision).not.toHaveBeenCalled()
+      expect(deleteDecision).not.toHaveBeenCalled()
     })
 
     it('Ctrl+Z — отмена, Ctrl+Shift+Z — повтор, по физической клавише (русская раскладка «я»); Cmd тоже; с Alt — нет', async () => {
@@ -1962,12 +2168,6 @@ describe('MarkingPage', () => {
     }
     const sentSizes = (call: number) => saveFile.mock.calls[call][2].map((row) => row.cells.sizes.value)
     const saveMark = () => document.querySelector('.mk-save')?.textContent ?? null
-    const deferred = () => {
-      let resolve: () => void = () => undefined
-      let reject: (reason: Error) => void = () => undefined
-      const promise = new Promise<void>((ok, fail) => { resolve = () => ok(); reject = fail })
-      return { promise, resolve, reject }
-    }
     const remarks: MarkingRemark[] = [
       { rows: [3], field: 'gender', text: 'Размеры детские, а пол не указан', suggestion: 'Женский' },
       { rows: [5], field: 'upper', text: 'В файле «иск. кожа», значение не из списка' },

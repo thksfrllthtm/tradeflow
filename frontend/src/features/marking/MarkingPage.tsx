@@ -13,7 +13,7 @@ import { plural } from '@/shared/lib/plural'
 import { paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
-import { MarkingScope, RowFilter, applyDecision, applyEdit, applyToRows, askByField, countStatuses, nextAsk, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, toClipboardText } from './markingGroups'
+import { BY_HUMAN, MarkingScope, RowFilter, applyDecision, applyEdit, applyToRows, askByField, countStatuses, nextAsk, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, toClipboardText } from './markingGroups'
 import '@/shared/components/SearchField/SearchField.css'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
@@ -29,7 +29,9 @@ type Pending = { sheet: string; rows: MarkingRow[]; remarks?: MarkingRemark[] }
 type SaveState = { state: 'idle' | 'saving' | 'saved' } | { state: 'error'; message: string }
 // Ячейка таблицы (индекс строки в result.rows) и область ответа, с которой открыть окошко.
 type CellRef = { index: number; key: string; scope?: MarkingScope }
-type HistoryEntry = { file: MarkingFile; remarks?: MarkingRemark[] }
+// Запомненное этой правкой решение («С таким же текстом»); previous — что было запомнено для пары до неё (нет — ничего).
+type Decision = { field: string; source: string; value: string; previous?: string }
+type HistoryEntry = { file: MarkingFile; remarks?: MarkingRemark[]; decision?: Decision }
 
 // Файл маркировок: таблица в порядке столбцов m-ark.asia со значениями из списков сайта, хранится на сервере.
 // Очевидное решили словарь и ИИ; остальное — щелчком по ячейке (окошко с выбором и областью ответа: ячейка, тот же
@@ -40,7 +42,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const [parsing, setParsing] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [error, setError] = useState('')
-  const [saveError, setSaveError] = useState('')
+  // Ошибка запоминания или отзыва решения; retry — тот же запрос заново (через очередь decisions).
+  const [decisionError, setDecisionError] = useState<{ message: string; retry: () => void } | null>(null)
   // Замечания проверки — до смены листа; номер запуска отсекает ответ, пришедший после неё.
   const [checking, setChecking] = useState(false)
   // resolved — человек разобрал хотя бы одно замечание (пустой список — «разобраны», а не «нет»).
@@ -65,6 +68,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const timer = useRef(0)
   const queue = useRef<Promise<boolean>>(Promise.resolve(true))
   const [save, setSave] = useState<SaveState>({ state: 'idle' })
+  // Запросы к запомненным решениям — тоже по очереди: «отменить → вернуть» не придут на сервер в обратном порядке.
+  const decisions = useRef<Promise<void>>(Promise.resolve())
 
   // Отмена и возврат правок: снимки таблицы до правки; remarks — список замечаний до правки, только если правка его меняла.
   // ponytail: 100 снимков таблицы в past — строки делят неизменённые объекты, память умеренная; больше — хранить разницу.
@@ -148,17 +153,37 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   }
 
   // Отмена (undo) и возврат (redo): запись из одного стека, текущее состояние — в другой; сохраняется как обычная правка.
-  // Запомненное на сервере решение («С таким же текстом») отмена не отзывает — меняется только эта таблица.
-  function travel(from: HistoryEntry[], to: HistoryEntry[]) {
+  // Запомненное правкой решение («С таким же текстом») едет вместе с записью: отмена возвращает прежнее запомненное
+  // (не было — забывает), возврат запоминает снова. Таблица меняется сразу, от ответа сервера не зависит.
+  function travel(from: HistoryEntry[], to: HistoryEntry[], back: boolean) {
     if (!latest.current) return
     const entry = from.pop()
     if (!entry) return
-    to.push({ file: latest.current, remarks: entry.remarks !== undefined ? (check?.remarks ?? []) : undefined })
+    to.push({ file: latest.current, remarks: entry.remarks !== undefined ? (check?.remarks ?? []) : undefined, decision: entry.decision })
     if (entry.remarks !== undefined && check) setCheck({ ...check, remarks: entry.remarks })
     change(entry.file, entry.remarks, false)
+    if (!entry.decision) return
+    const { field, source, value, previous } = entry.decision
+    if (!back) sendDecision(() => markingApi.saveDecision(field, source, value), 'Ответ не запомнен на будущее')
+    else if (previous !== undefined) sendDecision(() => markingApi.saveDecision(field, source, previous), 'Не удалось отозвать запомненный ответ')
+    else sendDecision(() => markingApi.deleteDecision(field, source), 'Не удалось отозвать запомненный ответ')
   }
-  const undo = () => travel(history.current.past, history.current.future)
-  const redo = () => travel(history.current.future, history.current.past)
+  const undo = () => travel(history.current.past, history.current.future, true)
+  const redo = () => travel(history.current.future, history.current.past, false)
+
+  // Запрос к решениям — в очередь decisions. Ошибка — предупреждение с «Повторить» (тот же запрос в ту же очередь),
+  // новая ошибка заменяет прежнюю; успех запроса убирает его же предупреждение.
+  function sendDecision(send: () => Promise<void>, message: string) {
+    const run = () => {
+      decisions.current = decisions.current.then(send).then(
+        () => setDecisionError((current) => (current?.retry === run ? null : current)),
+        (reason) => {
+          const detail = errorMessage(reason)
+          setDecisionError({ message: detail ? `${message}: ${detail}` : message, retry: run })
+        })
+    }
+    run()
+  }
 
   // Другой лист — разбор заново на сервере. Сначала дослать правки прежнего листа: не сохранились — лист не меняем
   // (видна обычная ошибка сохранения). Пока идёт смена, таблицы нет — новых правок прежнего листа не появится.
@@ -177,10 +202,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // ячеек с этим текстом: такая же ошибка не одна или ячейка с таким текстом одна. Пустой текст не запоминается.
   function decide(field: string, cell: MarkingCell, value: string, remember: boolean) {
     if (!latest.current) return
+    const options = latest.current.fields.find((item) => item.key === field)?.options
     change(applyDecision(latest.current, field, cell.source, cell.value, value))
     if (!remember || !cell.source.trim()) return
-    setSaveError('')
-    markingApi.saveDecision(field, cell.source, value).catch((reason) => setSaveError(`Ответ не запомнен на будущее: ${errorMessage(reason)}`))
+    // Было ли для пары запомнено другое значение (его вернёт отмена): by «человек» сервер ставит и ответам, запомненным
+    // из прошлых файлов, и ответам «С таким же текстом» — это и есть признак «было запомнено»; значение — из списка поля.
+    const remembered = cell.status === 'fixed' && cell.by === BY_HUMAN && cell.value !== '' && cell.value !== value && options?.includes(cell.value)
+    const { past } = history.current
+    const last = past[past.length - 1]
+    if (last) last.decision = { field, source: cell.source, value, ...(remembered ? { previous: cell.value } : {}) }
+    sendDecision(() => markingApi.saveDecision(field, cell.source, value), 'Ответ не запомнен на будущее')
   }
 
   // Правка одной ячейки человеком (текст или исключение по списку) — только в этой таблице, в решения не уходит.
@@ -355,7 +386,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       {loadState === 'notFound' && <Alert>Файл не найден: его удалили или ссылка неверная. Вернитесь к списку файлов.</Alert>}
       {error && <Alert onClose={loadState === 'error' ? undefined : () => setError('')}>{error}</Alert>}
       {result?.ai?.error && <Alert tone="warn">ИИ не ответил: {result.ai.error}, нерешённое оставлено человеку</Alert>}
-      {saveError && <Alert onClose={() => setSaveError('')}>{saveError}</Alert>}
+      {decisionError && <Alert onClose={() => setDecisionError(null)}
+        action={<button type="button" className="button-link" onClick={decisionError.retry}>Повторить</button>}>{decisionError.message}</Alert>}
       {check?.ai?.error && <Alert tone="warn">Проверка неполная: {check.ai.error}</Alert>}
 
       {/* Пока идёт разбор другого листа — таблицы нет: ответы в прежнюю пропали бы. */}
