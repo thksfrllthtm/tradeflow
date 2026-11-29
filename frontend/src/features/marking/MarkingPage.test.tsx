@@ -147,6 +147,25 @@ async function chooseIn(user: Ev, title: string, sourceRow: number, scope: strin
 const SAME = /^С таким же текстом/
 // Карточка замечаний проверки; подписи групп («Строки 2, 3 · Материал верха») — текстом, номера строк в них — кнопки.
 const remarksRegion = () => screen.getByRole('region', { name: 'Замечания проверки' })
+const noRemarksRegion = () => screen.queryByRole('region', { name: 'Замечания проверки' })
+// Строка «✓ Замечаний нет» (role status, вместо карточки, когда проверено и замечаний нет); нет — undefined.
+const checkOk = () => screen.queryAllByRole('status').find((el) => el.classList.contains('mk-check-ok'))
+const recheckInRow = () => within(checkOk() as HTMLElement).getByRole('button', { name: 'Проверить заново' })
+// Кнопки шапки страницы (PageHead actions).
+const headActions = () => document.querySelector('.dir-head-actions') as HTMLElement
+// Проверено, замечаний нет: строка с одной кнопкой «Проверить заново» (вторичной), карточки нет, в шапке кнопки проверки нет.
+function expectCheckOk() {
+  const row = checkOk()
+  expect(row).toBeTruthy()
+  expect(within(row as HTMLElement).getByText('Замечаний нет')).toBeTruthy()
+  expect(within(row as HTMLElement).getAllByRole('button')).toEqual([recheckInRow()])
+  expect(recheckInRow().classList.contains('secondary')).toBe(true)
+  expect(screen.getAllByRole('button', { name: 'Проверить заново' })).toHaveLength(1)
+  expect(within(headActions()).queryByRole('button', { name: /^Провер/ })).toBeNull()
+  expect(noRemarksRegion()).toBeNull()
+  expect(screen.queryByText('Замечания разобраны')).toBeNull()
+  expect(screen.queryByText(/Проверено сочетаний/)).toBeNull()
+}
 const captions = (block: HTMLElement) => within(block).queryAllByRole('listitem').map((li) => li.querySelector('.mk-check-text small')?.textContent)
 // Группа в карточке замечаний — по подписи.
 const remarkGroup = (caption: string) => within(remarksRegion()).getAllByRole('listitem').find((li) => li.querySelector('.mk-check-text small')?.textContent === caption) as HTMLElement
@@ -2293,13 +2312,30 @@ describe('MarkingPage', () => {
       expect(saveDecision).not.toHaveBeenCalled()
     })
 
-    it('замечаний нет — сколько сочетаний проверено', async () => {
+    it('до проверки нет ни карточки замечаний, ни строки «Замечаний нет» (и при проверке из файла, где ничего не проверено)', async () => {
+      await openFile(answered())
+      expect(remarksBlock()).toBeNull()
+      expect(checkOk()).toBeUndefined()
+      expect(screen.queryByText('Проверка не выполнена')).toBeNull()
+      expect(within(headActions()).getByRole('button', { name: 'Проверить' })).toBeTruthy()
+      cleanup()
+
+      await openFile(answered({ check: { remarks: [], checked: 0, ai: { used: [], error: '' } } }))
+      expect(remarksBlock()).toBeNull()
+      expect(checkOk()).toBeUndefined()
+      expect(screen.queryByText('Проверка не выполнена')).toBeNull()
+      expect(within(headActions()).getByRole('button', { name: 'Проверить' })).toBeTruthy()
+    })
+
+    it('замечаний нет — строка «✓ Замечаний нет» с «Проверить заново» вместо карточки, в шапке проверки нет', async () => {
       checkFile.mockResolvedValue({ remarks: [], checked: 3, ai: { used: ['first'], error: '' } })
       const { user } = await openFile(answered())
 
       await user.click(checkButton())
 
-      expect(await screen.findByText('Замечаний нет. Проверено сочетаний: 3')).toBeTruthy()
+      await waitFor(() => expect(checkOk()).toBeTruthy())
+      expectCheckOk()
+      expect(checkOk()?.querySelector('svg')).toBeTruthy()
       expect(screen.queryByText(/Проверка неполная/)).toBeNull()
     })
 
@@ -2347,29 +2383,30 @@ describe('MarkingPage', () => {
       expect(screen.queryByText(/Проверка неполная/)).toBeNull()
     })
 
-    it('ничего не проверено и замечаний нет — «Проверка не выполнена»', async () => {
+    it('ничего не проверено и замечаний нет — ни карточки, ни строки «Замечаний нет»; предупреждение и «Проверить» в шапке', async () => {
       checkFile.mockResolvedValue({ remarks: [], checked: 0, ai: { used: [], error: 'first: тайм-аут' } })
       const { user } = await openFile(answered())
 
       await user.click(checkButton())
 
-      const block = await screen.findByRole('region', { name: 'Замечания проверки' })
-      expect(within(block).getByText('Проверка не выполнена')).toBeTruthy()
-      expect(within(block).queryByText(/Замечаний нет/)).toBeNull()
+      expect(await screen.findByText('Проверка неполная: first: тайм-аут')).toBeTruthy()
+      expect(remarksBlock()).toBeNull()
+      expect(checkOk()).toBeUndefined()
+      expect(screen.queryByText('Проверка не выполнена')).toBeNull()
+      expect(screen.queryByText(/Замечаний нет/)).toBeNull()
+      expect(within(headActions()).getByRole('button', { name: 'Проверить' })).toBeTruthy()
     })
 
-    it('последнее замечание разобрано человеком — «Замечания разобраны»', async () => {
+    it('последнее замечание разобрано человеком — карточка уходит, строка «✓ Замечаний нет»', async () => {
       checkFile.mockResolvedValue({ remarks: [remarks[0]], checked: 3, ai: { used: ['first'], error: '' } })
       const { user } = await openFile(answered())
       await user.click(checkButton())
-      const block = await screen.findByRole('region', { name: 'Замечания проверки' })
+      await screen.findByRole('region', { name: 'Замечания проверки' })
 
       await pickRemark(user, 'Строка 2 · Пол · по фото', 'Пол', 'Мужской')
 
-      expect(within(block).queryAllByRole('listitem')).toHaveLength(0)
-      expect(within(block).getByText('Замечания разобраны')).toBeTruthy()
-      expect(within(block).queryByText(/Замечаний нет/)).toBeNull()
-      expect(within(block).queryByText('Проверка не выполнена')).toBeNull()
+      expectCheckOk()
+      expect(screen.queryByText('Проверка не выполнена')).toBeNull()
     })
 
     const sheetSelect = () => screen.getByRole('combobox', { name: 'Лист' }) as HTMLSelectElement
@@ -2691,7 +2728,7 @@ describe('MarkingPage', () => {
       await pickRemark(user, 'Строка 1 · Пол', 'Пол', 'Мужской')
 
       expect(tableTd(2, 'Пол').className).toBe('mk-ai')
-      expect(screen.getByText('Замечания разобраны')).toBeTruthy()
+      expectCheckOk()
     })
 
     it('«Принять все»: две подсказки в одну ячейку — принимается первая, вторая группа остаётся', async () => {
@@ -2796,14 +2833,31 @@ describe('MarkingPage', () => {
         expect(document.activeElement).toBe(firstAction('Строка 1 · Размеры'))
       })
 
-      it('групп не осталось — фокус на заголовке карточки', async () => {
+      it('групп не осталось — строка «✓ Замечаний нет», фокус на «Проверить заново» в ней', async () => {
         const { user } = await openFile(withCheck([three[2]]))
 
         await user.click(within(group('Строка 4 · Материал верха')).getByRole('button', { name: 'Оставить' }))
 
-        expect(screen.getByText('Замечания разобраны')).toBeTruthy()
-        expect(document.activeElement).toBe(toggle())
-        expect(document.activeElement?.getAttribute('aria-expanded')).toBe('true')
+        expectCheckOk()
+        expect(document.activeElement).toBe(recheckInRow())
+      })
+
+      it('«Принять» последней группы — тоже фокус на «Проверить заново» в строке', async () => {
+        const { user } = await openFile(withCheck([three[0]]))
+
+        await user.click(within(group('Строка 2 · Пол')).getByRole('button', { name: 'Принять' }))
+
+        expectCheckOk()
+        expect(document.activeElement).toBe(recheckInRow())
+      })
+
+      it('«Принять все подсказки» разобрали всё — фокус на «Проверить заново» в строке', async () => {
+        const { user } = await openFile(withCheck([three[0], three[1]]))
+
+        await user.click(within(remarksRegion()).getByRole('button', { name: 'Принять все подсказки (2)' }))
+
+        expectCheckOk()
+        expect(document.activeElement).toBe(recheckInRow())
       })
 
       it('«Принять все подсказки» — фокус на заголовке карточки, хотя группа без подсказки осталась', async () => {
@@ -3010,10 +3064,10 @@ describe('MarkingPage', () => {
   })
 
   describe('главная кнопка по этапу', () => {
-    // Кнопки шапки (какие показаны) и главные среди них (primary: без класса secondary).
+    // Кнопки шапки страницы (какие показаны) и главные среди них (primary: без класса secondary).
     const MAIN = ['Проверить', 'Проверить заново', 'Скопировать для сайта', 'Скачать Excel']
-    const shown = () => MAIN.filter((name) => screen.queryByRole('button', { name }))
-    const primary = () => MAIN.filter((name) => { const button = screen.queryByRole('button', { name }); return button !== null && !button.classList.contains('secondary') })
+    const shown = () => MAIN.filter((name) => within(headActions()).queryByRole('button', { name }))
+    const primary = () => MAIN.filter((name) => { const button = within(headActions()).queryByRole('button', { name }); return button !== null && !button.classList.contains('secondary') })
     const check = (remarks: MarkingRemark[], checked = 3) => ({ remarks, checked, ai: { used: [], error: '' } })
 
     it('есть вопросы — главной нет', async () => {
@@ -3044,54 +3098,76 @@ describe('MarkingPage', () => {
       expect(primary()).toEqual([])
     })
 
-    it('после проверки замечаний нет — «Скопировать для сайта», проверка — «Проверить заново»', async () => {
+    it('после проверки замечаний нет — в шапке «Скопировать для сайта» (главная) и «Скачать Excel», «Проверить заново» — в строке', async () => {
       await openFile(answered({ check: check([]) }))
-      expect(shown()).toEqual(['Проверить заново', 'Скопировать для сайта', 'Скачать Excel'])
+      expect(shown()).toEqual(['Скопировать для сайта', 'Скачать Excel'])
       expect(primary()).toEqual(['Скопировать для сайта'])
+      expectCheckOk()
     })
 
-    it('после «Принять все подсказки» замечаний не осталось — «Скопировать для сайта» и «Проверить заново»', async () => {
+    it('после «Принять все подсказки» замечаний не осталось — строка «Замечаний нет», в шапке «Скопировать для сайта» главная', async () => {
       const { user } = await openFile(answered({ check: check([{ rows: [3], field: 'gender', text: 'Пол не указан', suggestion: 'Женский' }]) }))
       expect(primary()).toEqual([])
 
       await user.click(screen.getByRole('button', { name: 'Принять все подсказки (1)' }))
 
-      expect(screen.getByText('Замечания разобраны')).toBeTruthy()
-      expect(shown()).toEqual(['Проверить заново', 'Скопировать для сайта', 'Скачать Excel'])
+      expectCheckOk()
+      expect(shown()).toEqual(['Скопировать для сайта', 'Скачать Excel'])
       expect(primary()).toEqual(['Скопировать для сайта'])
     })
 
-    it('«Оставить» последнего замечания — тоже «Скопировать для сайта» и «Проверить заново»; отмена возвращает', async () => {
+    it('«Оставить» последнего замечания — строка «Замечаний нет»; отмена возвращает карточку и «Проверить» в шапке', async () => {
       const { user } = await openFile(answered({ check: check([{ rows: [5], field: 'upper', text: 'Не из списка' }]) }))
 
       await user.click(within(remarksRegion()).getByRole('button', { name: 'Оставить' }))
 
-      expect(shown()).toEqual(['Проверить заново', 'Скопировать для сайта', 'Скачать Excel'])
+      expectCheckOk()
+      expect(shown()).toEqual(['Скопировать для сайта', 'Скачать Excel'])
       expect(primary()).toEqual(['Скопировать для сайта'])
 
       await user.click(screen.getByRole('button', { name: 'Отменить правку' }))
 
+      expect(checkOk()).toBeUndefined()
+      expect(captions(remarksRegion())).toEqual(['Строка 4 · Материал верха'])
+      expect(screen.queryByRole('button', { name: 'Проверить заново' })).toBeNull()
       expect(shown()).toEqual(['Проверить', 'Скопировать для сайта', 'Скачать Excel'])
       expect(primary()).toEqual([])
     })
 
-    it('проверка из кнопки без замечаний — главной становится «Скопировать для сайта», проверка — «Проверить заново»; повторная проверка работает', async () => {
+    it('проверка из кнопки без замечаний — строка «Замечаний нет»; «Проверить заново» из строки проверяет снова, новые замечания возвращают карточку и «Проверить»', async () => {
       checkFile.mockResolvedValue(check([]))
       const { user } = await openFile(answered())
 
       await user.click(screen.getByRole('button', { name: 'Проверить' }))
 
-      await screen.findByText('Замечаний нет. Проверено сочетаний: 3')
-      expect(shown()).toEqual(['Проверить заново', 'Скопировать для сайта', 'Скачать Excel'])
+      await waitFor(() => expect(checkOk()).toBeTruthy())
+      expectCheckOk()
+      expect(shown()).toEqual(['Скопировать для сайта', 'Скачать Excel'])
       expect(primary()).toEqual(['Скопировать для сайта'])
 
       checkFile.mockResolvedValue(check([{ rows: [5], field: 'upper', text: 'Не из списка' }]))
-      await user.click(screen.getByRole('button', { name: 'Проверить заново' }))
+      await user.click(recheckInRow())
 
       await screen.findByText('Не из списка')
       expect(checkFile).toHaveBeenCalledTimes(2)
+      expect(checkFile).toHaveBeenLastCalledWith(12)
+      expect(captions(remarksRegion())).toEqual(['Строка 4 · Материал верха'])
+      expect(checkOk()).toBeUndefined()
+      expect(screen.queryByRole('button', { name: 'Проверить заново' })).toBeNull()
       expect(shown()).toEqual(['Проверить', 'Скопировать для сайта', 'Скачать Excel'])
       expect(primary()).toEqual([])
+    })
+
+    it('«Проверить заново» из строки без новых замечаний — снова строка «Замечаний нет»', async () => {
+      checkFile.mockResolvedValue(check([]))
+      const { user } = await openFile(answered({ check: check([]) }))
+
+      await user.click(recheckInRow())
+
+      await waitFor(() => expect(checkFile).toHaveBeenCalledTimes(1))
+      await waitFor(() => expect(checkOk()).toBeTruthy())
+      expectCheckOk()
+      expect(shown()).toEqual(['Скопировать для сайта', 'Скачать Excel'])
     })
 
     it('ответ на последний вопрос — «Проверить» становится главной', async () => {
@@ -3383,7 +3459,7 @@ describe('MarkingPage', () => {
       await act(async () => save.resolve())
 
       expect(checkFile).toHaveBeenCalledWith(12)
-      expect(screen.getByText('Замечаний нет. Проверено сочетаний: 3')).toBeTruthy()
+      expectCheckOk()
       // Задержка истекла — повторно то же самое не уходит.
       await tick(800)
       expect(saveFile).toHaveBeenCalledTimes(1)

@@ -76,6 +76,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // 'head' — заголовок карточки. Эффект ниже после перерисовки.
   const focusAfter = useRef<number | 'head' | null>(null)
   const checkRef = useRef<HTMLElement>(null)
+  const checkOkRef = useRef<HTMLDivElement>(null)
   const [filter, setFilter] = useState<RowFilter>('all')
   // localStorage недоступен (приватный режим, запрет) — просто развёрнута и не запоминается.
   const [remarksCollapsed, setRemarksCollapsed] = useState(() => { try { return localStorage.getItem(REMARKS_COLLAPSED) === '1' } catch { return false } })
@@ -310,16 +311,17 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   }, [target, result, filter, check])
 
   // Группа замечаний разобрана — фокус на первую кнопку действия группы, вставшей на её место (разобрана последняя —
-  // предыдущей); групп не осталось или «Принять все» — на заголовок карточки. Иначе фокус ушёл бы на body.
+  // предыдущей); «Принять все» — на заголовок карточки; групп не осталось — на «Проверить заново» в строке «Замечаний нет».
+  // Иначе фокус ушёл бы на body.
   useEffect(() => {
     const at = focusAfter.current
     if (at === null) return
     focusAfter.current = null
-    const card = checkRef.current
+    const card = checkRef.current ?? checkOkRef.current
     if (!card) return
     const items = card.querySelectorAll('.mk-check-actions')
     const item = at === 'head' || items.length === 0 ? null : items[Math.min(at, items.length - 1)]
-    const next = item?.querySelector<HTMLElement>('button') ?? card.querySelector<HTMLElement>('.mk-check-toggle')
+    const next = item?.querySelector<HTMLElement>('button') ?? card.querySelector<HTMLElement>('.mk-check-toggle') ?? card.querySelector<HTMLElement>('button')
     next?.focus()
   })
 
@@ -355,8 +357,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     const run = ++checkRun.current
     setChecking(true); setError('')
     try {
+      // Прежний результат остаётся до ответа: строка «Замечаний нет» и кнопка с фокусом не исчезают на время проверки.
       if (!(await flush()) || run !== checkRun.current) return
-      setCheck(null)
       const next = await markingApi.checkFile(fileId)
       if (run !== checkRun.current) return
       setCheck(next)
@@ -421,9 +423,10 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
   const remarks = check?.remarks ?? []
   // Главная кнопка — по этапу: вопросы или неразобранные замечания — никакой; проверки не было — «Проверить»;
-  // проверено и замечаний нет — «Скопировать для сайта» (а проверка — «Проверить заново»).
+  // проверено и замечаний нет — «Скопировать для сайта» (а «Проверить заново» — в строке «Замечаний нет», не в шапке).
+  const checkedClean = Boolean(check && check.checked > 0) && remarks.length === 0
   const checkPrimary = askCount === 0 && remarks.length === 0 && (!check || check.checked === 0)
-  const copyPrimary = askCount === 0 && remarks.length === 0 && Boolean(check && check.checked > 0)
+  const copyPrimary = askCount === 0 && checkedClean
   const groups = result ? groupRemarks(result, remarks) : []
   const hinted = acceptable(groups)
   const remarkRows = remarkRowSet(remarks)
@@ -470,8 +473,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         {askCount > 0 && <span id={hintId} className="mk-actions-hint">
           Чтобы проверить и скопировать, ответьте на {askCount} {plural(askCount, 'вопрос', 'вопроса', 'вопросов')} в {askRows} {plural(askRows, 'строке', 'строках', 'строках')}
         </span>}
-        <Button variant={checkPrimary ? 'primary' : 'secondary'} aria-describedby={askCount > 0 ? hintId : undefined}
-          onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing || askCount > 0}>{copyPrimary ? 'Проверить заново' : 'Проверить'}</Button>
+        {!checkedClean && <Button variant={checkPrimary ? 'primary' : 'secondary'} aria-describedby={askCount > 0 ? hintId : undefined}
+          onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing || askCount > 0}>Проверить</Button>}
         <Button variant={copyPrimary ? 'primary' : 'secondary'} aria-describedby={askCount > 0 ? hintId : undefined}
           onClick={() => void copy()} disabled={parsing || askCount > 0}>Скопировать для сайта</Button>
         <Button variant="secondary" icon={<DownloadIcon size={16} />}
@@ -521,19 +524,24 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           </span>
         </div>
         {save.state === 'error' && <Alert action={<button type="button" className="button-link" onClick={() => void flush()}>Повторить</button>}>Не сохранено: {save.message}</Alert>}
-        {check && <section ref={checkRef} className="card card-pad mk-check" aria-label="Замечания проверки">
+        {/* Проверено, замечаний нет (или все разобраны) — одна строка вместо карточки; до проверки — ничего. */}
+        {checkedClean && <div ref={checkOkRef} className="mk-check-ok" role="status">
+          <span><CheckIcon size={16} />Замечаний нет</span>
+          <Button variant="secondary" size="sm" aria-describedby={askCount > 0 ? hintId : undefined}
+            onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing || askCount > 0}>Проверить заново</Button>
+        </div>}
+        {check && remarks.length > 0 && <section ref={checkRef} className="card card-pad mk-check" aria-label="Замечания проверки">
           <div className="mk-check-head">
             <h2><button type="button" className="mk-check-toggle" aria-expanded={!remarksCollapsed} onClick={toggleRemarks}>
               Замечания · {groups.length} {plural(groups.length, 'группа', 'группы', 'групп')} · {remarkRowCount} {plural(remarkRowCount, 'строка', 'строки', 'строк')}{remarksCollapsed ? <ChevronRightIcon size={14} /> : <ChevronDownIcon size={14} />}
             </button></h2>
             {!remarksCollapsed && hinted.length > 0 && <Button size="sm" onClick={() => acceptRemarks(hinted, 'head')}>Принять все подсказки ({hinted.length})</Button>}
           </div>
-          {!remarksCollapsed && (check.remarks.length === 0 ? <p>{check.resolved ? 'Замечания разобраны' : check.checked === 0 ? 'Проверка не выполнена' : `Замечаний нет. Проверено сочетаний: ${check.checked}`}</p>
-            : <ul>{groups.map((group, at) => <RemarkGroupItem key={group.key} result={result} group={group}
-              onJump={(index) => setTarget({ index, key: group.field, flash: true })}
-              onAccept={() => acceptRemarks([group], at)}
-              onKeep={() => keepRemark(group, at)}
-              onPick={(value) => pickRemark(group, at, value)} />)}</ul>)}
+          {!remarksCollapsed && <ul>{groups.map((group, at) => <RemarkGroupItem key={group.key} result={result} group={group}
+            onJump={(index) => setTarget({ index, key: group.field, flash: true })}
+            onAccept={() => acceptRemarks([group], at)}
+            onKeep={() => keepRemark(group, at)}
+            onPick={(value) => pickRemark(group, at, value)} />)}</ul>}
         </section>}
         <div ref={wrapRef} className="dir-table-wrap mk-table-wrap" onScroll={(event) => {
           // Ячейка окошка целиком ушла под закреплённые шапку или столбцы «Строка» и «Артикул» либо за край обёртки — закрываем,
