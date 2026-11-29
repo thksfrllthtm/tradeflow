@@ -1080,6 +1080,92 @@ describe('MarkingPage', () => {
       expect(tabs()).toBe(SAMPLE_TABS)
     })
 
+    it('наведение мыши не меняет активный пункт; после ухода мыши активно текущее значение', async () => {
+      const { user } = await openFile()
+      const popup = await openCell(user, 'Торговая марка', 5)
+      const search = within(popup).getByRole('combobox', { name: 'Поиск по списку' })
+      const adidas = within(popup).getByRole('option', { name: 'Adidas' })
+      const nike = within(popup).getByRole('option', { name: 'Nike' })
+
+      await user.hover(nike)
+      expect(activeOption(popup)).toBe('Adidas')
+      expect(nike.getAttribute('aria-selected')).toBe('false')
+      expect(search.getAttribute('aria-activedescendant')).toBe(adidas.id)
+
+      await user.unhover(nike)
+      expect(activeOption(popup)).toBe('Adidas')
+      expect(search.getAttribute('aria-activedescendant')).toBe(adidas.id)
+    })
+
+    it('признак клавиатурной навигации у списка: до стрелок нет, после стрелок есть, после ввода в поиск снова нет', async () => {
+      const { user } = await openFile()
+      const popup = await openCell(user, 'Материал верха', 2)
+      const list = within(popup).getByRole('listbox', { name: 'Материал верха' })
+      expect(list.classList.contains('keys')).toBe(false)
+
+      await user.keyboard('{ArrowDown}')
+      expect(list.classList.contains('keys')).toBe(true)
+
+      await user.type(within(popup).getByRole('combobox', { name: 'Поиск по списку' }), 'к')
+      expect(list.classList.contains('keys')).toBe(false)
+    })
+
+    it('наведение не сбивает пункт, выбранный стрелками', async () => {
+      const { user } = await openFile()
+      const popup = await openCell(user, 'Материал верха', 2)
+
+      await user.keyboard('{ArrowDown}')
+      expect(activeOption(popup)).toBe('Искусственная кожа')
+      const silk = within(popup).getByRole('option', { name: 'Шёлк' })
+      await user.hover(silk)
+      expect(activeOption(popup)).toBe('Искусственная кожа')
+      await user.unhover(silk)
+      expect(activeOption(popup)).toBe('Искусственная кожа')
+    })
+
+    it('Enter после наведения и ухода мыши выбирает текущее значение, а не наведённый пункт', async () => {
+      const { user } = await openFile()
+      const popup = await openCell(user, 'Торговая марка', 5)
+      const nike = within(popup).getByRole('option', { name: 'Nike' })
+
+      await user.hover(nike)
+      await user.unhover(nike)
+      await user.keyboard('{Enter}')
+
+      // Enter на текущем значении — окошко закрывается, ничего не меняется.
+      noDialog()
+      expect(tableCell(5, 'Торговая марка')).toBe('Adidas')
+      expect(saveDecision).not.toHaveBeenCalled()
+      expect(tabs()).toBe(SAMPLE_TABS)
+    })
+
+    it('Enter после наведения при поиске выбирает первый найденный, а не наведённый пункт', async () => {
+      const { user } = await openFile()
+      const popup = await openCell(user, 'Материал верха', 2)
+      await user.type(within(popup).getByRole('combobox', { name: 'Поиск по списку' }), 'кож')
+      expect(activeOption(popup)).toBe('Искусственная кожа')
+
+      const natural = within(popup).getByRole('option', { name: 'Натуральная кожа' })
+      await user.hover(natural)
+      expect(activeOption(popup)).toBe('Искусственная кожа')
+      await user.unhover(natural)
+      await user.keyboard('{Enter}')
+
+      expect(tableCell(2, 'Материал верха')).toBe('Искусственная кожа')
+      expect(saveDecision).toHaveBeenCalledWith('upper', 'иск. кожа', 'Искусственная кожа')
+    })
+
+    it('клик по наведённому пункту сразу выбирает его', async () => {
+      const { user } = await openFile()
+      const popup = await openCell(user, 'Торговая марка', 5)
+      const nike = within(popup).getByRole('option', { name: 'Nike' })
+
+      await user.hover(nike)
+      await user.click(nike)
+
+      expect(tableCell(5, 'Торговая марка')).toBe('Nike')
+    })
+
     it('Enter при пустом запросе без стрелок ничего не выбирает', async () => {
       const { user } = await openFile()
       await openCell(user, 'Материал верха', 2)
@@ -3350,8 +3436,48 @@ describe('MarkingPage', () => {
         'Nike\t\t\t36--41\r\n' +
         'Nike\tИскусственная кожа\t\t40\r\n' +
         'Adidas\tиск. кожа\tЖенский\t38\r\n')
-      expect(await screen.findByText('Скопировано строк: 4. На сайте: обновите страницу (F5) и не щёлкайте по ячейкам → нажмите «Черновик» над таблицей → Tab 6 раз, пока вокруг таблицы не появится голубая рамка → Ctrl+V. Вставка идёт сверху вниз: уже имеющиеся черновики перезаписываются, недостающие сайт создаёт сам.')).toBeTruthy()
+      expect(await screen.findByText('Скопировано строк: 4. Как вставить на m-ark.asia:')).toBeTruthy()
       expect(markExported).toHaveBeenCalledWith(12)
+    })
+
+    // Блок инструкции (role status) по заголовку «Скопировано строк: …»; нет — null.
+    const copyHelp = () => screen.queryByText(/^Скопировано строк/)?.closest<HTMLElement>('[role="status"]') ?? null
+
+    it('инструкция: заголовок, 4 нумерованных шага, приписка о порядке вставки', async () => {
+      const { user } = await openFile(answered())
+      stubClipboard(vi.fn().mockResolvedValue(undefined))
+
+      await user.click(copyButton())
+
+      await screen.findByText(/^Скопировано строк/)
+      const help = copyHelp() as HTMLElement
+      expect(help).toBeTruthy()
+      expect(within(help).getByText('Скопировано строк: 4. Как вставить на m-ark.asia:')).toBeTruthy()
+      const list = within(help).getByRole('list')
+      expect(list.tagName).toBe('OL')
+      expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+        'Обновите страницу (F5) и не щёлкайте по ячейкам.',
+        'Нажмите «Черновик» над таблицей.',
+        'Нажмите Tab 6 раз, пока вокруг таблицы не появится голубая рамка.',
+        'Нажмите Ctrl+V.',
+      ])
+      expect(within(help).getByText(/^Вставка идёт сверху вниз:/)).toBeTruthy()
+    })
+
+    it('× «Закрыть инструкцию» закрывает её; повторное копирование показывает снова', async () => {
+      const { user } = await openFile(answered())
+      stubClipboard(vi.fn().mockResolvedValue(undefined))
+      await user.click(copyButton())
+      await screen.findByText(/^Скопировано строк: 4/)
+
+      await user.click(within(copyHelp() as HTMLElement).getByRole('button', { name: 'Закрыть инструкцию' }))
+
+      expect(copyHelp()).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Закрыть инструкцию' })).toBeNull()
+
+      await user.click(copyButton())
+      expect(await screen.findByText('Скопировано строк: 4. Как вставить на m-ark.asia:')).toBeTruthy()
+      expect(within(copyHelp() as HTMLElement).getAllByRole('listitem')).toHaveLength(4)
     })
 
     it('буфер недоступен — ошибка', async () => {

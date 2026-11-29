@@ -13,6 +13,12 @@
 .mk-actions-hint { color: var(--tf-warn-text); font-size: var(--fs-sm); line-height: var(--lh-text); white-space: nowrap; }
 
 .mk-status-line { margin: 0; padding: 12px 16px; border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text-2); font-size: var(--fs-base); }
+/* Как вставить скопированное на сайт: шаги списком, крестик справа вверху. */
+.mk-copy-help { position: relative; flex: none; padding: 12px 48px 12px 16px; border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text-2); font-size: var(--fs-base); line-height: var(--lh-text); }
+.mk-copy-help-title { margin: 0; color: var(--tf-text); font-weight: 600; }
+.mk-copy-help ol { margin: 4px 0; padding-left: 24px; }
+.mk-copy-help small { color: var(--tf-muted); font-size: var(--fs-sm); }
+.mk-copy-help-close { position: absolute; top: 6px; right: 6px; }
 
 /* Тулбар над таблицей: фильтр строк с числами строк, «Следующий вопрос», чипы вопросов по столбцам (chip-button из
    base.css); справа — отмена, возврат и ненавязчиво, сохранена ли таблица. Не помещается — переносится. */
@@ -136,6 +142,12 @@
 .mk-pop-list > * { flex: none; }
 .mk-pop-list > hr { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--tf-border-inner); }
 .mk-pop-list .menu-item > svg { margin-left: auto; color: var(--tf-green); }
+/* Пункт под стрелками — без серого фона, рамкой и только после стрелок (.keys); наведение — едва заметный фон;
+   текущее значение — зелёное всегда. */
+.mk-pop-list .menu-item[aria-selected="true"] { background: transparent; }
+.mk-pop-list .menu-item:hover:not(:disabled) { background: var(--tf-bg); }
+.mk-pop-list .menu-item.active, .mk-pop-list .menu-item.active:hover { background: var(--tf-green-soft); }
+.mk-pop-list.keys .menu-item[aria-selected="true"] { box-shadow: inset 0 0 0 2px var(--tf-green); }
 .mk-pop-empty { margin: 0; padding: 8px 12px; color: var(--tf-muted); font-size: var(--fs-sm); }
 /* Подвал: под чертой; до черты 4px (gap 8 минус 4). */
 .mk-pop-foot { display: flex; align-items: center; gap: 8px; margin: -4px 0 0; padding: 8px 12px 0; border-top: 1px solid var(--tf-border-inner); color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 400; line-height: var(--lh-text); cursor: pointer; }

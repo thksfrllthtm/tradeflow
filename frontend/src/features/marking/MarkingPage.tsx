@@ -4,7 +4,7 @@ import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, DownloadIcon, InfoIcon, RedoIcon, SearchIcon, UndoIcon } from '@/shared/components/icons'
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, DownloadIcon, InfoIcon, RedoIcon, SearchIcon, UndoIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { Popover, usePopover } from '@/shared/components/Popover/Popover'
 import { Segmented, SegmentedOption } from '@/shared/components/Segmented/Segmented'
@@ -59,7 +59,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // resolved — человек разобрал хотя бы одно замечание (пустой список — «разобраны», а не «нет»).
   const [check, setCheck] = useState<(MarkingCheck & { resolved?: boolean }) | null>(null)
   const checkRun = useRef(0)
-  const [copied, setCopied] = useState('')
+  // Сколько строк скопировано для сайта — показываем инструкцию вставки; сбрасывается при правке таблицы.
+  const [copied, setCopied] = useState<number | null>(null)
   // Открытое окошко ячейки (одно на страницу) и кнопка ячейки, к которой оно привязано.
   const [editing, setEditing] = useState<CellRef | null>(null)
   const anchor = useRef<HTMLElement | null>(null)
@@ -169,7 +170,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       if (past.length > 100) past.shift()
       history.current.future = []
     }
-    latest.current = next; setResult(next); setCopied('')
+    latest.current = next; setResult(next); setCopied(null)
     pending.current = { sheet: next.sheet, rows: next.rows, remarks: remarks ?? pending.current?.remarks }
     setSave({ state: 'saving' })
     window.clearTimeout(timer.current)
@@ -220,7 +221,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Другой лист — разбор заново на сервере. Сначала дослать правки прежнего листа: не сохранились — лист не меняем
   // (видна обычная ошибка сохранения). Пока идёт смена, таблицы нет — новых правок прежнего листа не появится.
   async function changeSheet(sheet: string) {
-    setParsing(true); setError(''); setEditing(null); setCopied('')
+    setParsing(true); setError(''); setEditing(null); setCopied(null)
     try {
       if (!(await flush())) return
       const next = await markingApi.changeSheet(fileId, sheet)
@@ -409,15 +410,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
   async function copy() {
     if (!result) return
-    setCopied(''); setError('')
+    setCopied(null); setError('')
     try {
       await navigator.clipboard.writeText(toClipboardText(result))
-      setCopied(`Скопировано строк: ${result.rows.length}. На сайте: обновите страницу (F5) и не щёлкайте по ячейкам → нажмите «Черновик» над таблицей → Tab 6 раз, пока вокруг таблицы не появится голубая рамка → Ctrl+V. Вставка идёт сверху вниз: уже имеющиеся черновики перезаписываются, недостающие сайт создаёт сам.`)
+      setCopied(result.rows.length)
     } catch (reason) { setError(`Не удалось скопировать: ${errorMessage(reason)}`); return }
     markingApi.markExported(fileId).catch((reason) => setError(`Не удалось отметить выгрузку: ${errorMessage(reason)}`))
   }
 
-  const status = loadState === 'loading' ? 'Загружаем…' : parsing ? 'Разбираем файл…' : copied
+  const status = loadState === 'loading' ? 'Загружаем…' : parsing ? 'Разбираем файл…' : ''
   const counts = result ? countStatuses(result) : null
   const askCount = counts?.ask ?? 0
 
@@ -483,6 +484,17 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       </>} />
 
       {status && <p className="mk-status-line" role="status">{status}</p>}
+      {copied !== null && <div className="mk-copy-help" role="status">
+        <p className="mk-copy-help-title">Скопировано строк: {copied}. Как вставить на m-ark.asia:</p>
+        <ol>
+          <li>Обновите страницу (F5) и не щёлкайте по ячейкам.</li>
+          <li>Нажмите «Черновик» над таблицей.</li>
+          <li>Нажмите Tab 6 раз, пока вокруг таблицы не появится голубая рамка.</li>
+          <li>Нажмите Ctrl+V.</li>
+        </ol>
+        <small>Вставка идёт сверху вниз: уже имеющиеся черновики перезаписываются, недостающие сайт создаёт сам.</small>
+        <button type="button" className="icon-button ghost mk-copy-help-close" aria-label="Закрыть инструкцию" title="Закрыть" onClick={() => setCopied(null)}><CloseIcon /></button>
+      </div>}
       {loadState === 'notFound' && <Alert>Файл не найден: его удалили или ссылка неверная. Вернитесь к списку файлов.</Alert>}
       {error && <Alert onClose={loadState === 'error' ? undefined : () => setError('')}>{error}</Alert>}
       {result?.ai?.error && <Alert tone="warn">ИИ не ответил: {result.ai.error}, нерешённое оставлено человеку</Alert>}
@@ -793,10 +805,9 @@ function CellEditor({ field, rows, noScope, cell, same, empty, all, remember, sc
   const words = norm(query).split(/\s+/).filter(Boolean)
   const options = field.options ? selectOptions(cell.options, field.options).filter((option) => words.every((word) => norm(option).includes(word))) : []
 
-  // К пункту прокручиваем только при ходе стрелками: подсветка от наведения мыши список не двигает.
-  const byMouse = useRef(false)
+  // Рамку активного пункта показываем только после стрелок; ввод в поиск её прячет. Мышь активный пункт не меняет.
+  const [keyNav, setKeyNav] = useState(false)
   useEffect(() => {
-    if (byMouse.current) { byMouse.current = false; return }
     if (active >= 0) document.getElementById(`${id}-${active}`)?.scrollIntoView?.({ block: 'nearest' })
   }, [active, id])
 
@@ -820,6 +831,7 @@ function CellEditor({ field, rows, noScope, cell, same, empty, all, remember, sc
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       const step = event.key === 'ArrowDown' ? 1 : -1
+      setKeyNav(true)
       setActive((index) => options.length === 0 ? -1 : index < 0 ? (step > 0 ? 0 : options.length - 1) : (index + step + options.length) % options.length)
     } else if (event.key === 'Enter') {
       event.preventDefault()
@@ -844,17 +856,16 @@ function CellEditor({ field, rows, noScope, cell, same, empty, all, remember, sc
         <SearchIcon />
         <input role="combobox" aria-expanded="true" aria-controls={`${id}-list`} aria-autocomplete="list"
           aria-activedescendant={active >= 0 && options[active] ? `${id}-${active}` : undefined} aria-label="Поиск по списку" placeholder="Поиск по списку"
-          autoFocus autoComplete="off" value={query} onChange={(event) => { setQuery(event.target.value); setActive(event.target.value.trim() ? 0 : -1) }} onKeyDown={keys} />
+          autoFocus autoComplete="off" value={query} onChange={(event) => { setQuery(event.target.value); setActive(event.target.value.trim() ? 0 : -1); setKeyNav(false) }} onKeyDown={keys} />
       </label>
       {/* Щелчок по списку (пункту, подписи, отступу) не забирает фокус у поиска — стрелки и Esc продолжают работать. */}
-      <div ref={list} id={`${id}-list`} role="listbox" aria-label={field.title} tabIndex={-1} className="mk-pop-list" onMouseDown={(event) => event.preventDefault()}>
+      <div ref={list} id={`${id}-list`} role="listbox" aria-label={field.title} tabIndex={-1} className={keyNav ? 'mk-pop-list keys' : 'mk-pop-list'} onMouseDown={(event) => event.preventDefault()}>
         {options.length === 0 && <p className="mk-pop-empty">{NOTHING_FOUND_SHORT}</p>}
         {grouped && <p className="menu-label" aria-hidden="true">Предложенные</p>}
         {options.map((option, index) => <Fragment key={option}>
           {grouped && index === suggested && <><hr aria-hidden="true" /><p className="menu-label" aria-hidden="true">Весь список</p></>}
           <div id={`${id}-${index}`} role="option" aria-selected={index === active}
-            className={option === cell.value ? 'menu-item active' : 'menu-item'}
-            onMouseEnter={() => { if (index !== active) { byMouse.current = true; setActive(index) } }} onClick={() => pick(option)}>
+            className={option === cell.value ? 'menu-item active' : 'menu-item'} onClick={() => pick(option)}>
             {option}{option === cell.value && <CheckIcon size={16} />}
           </div>
         </Fragment>)}
