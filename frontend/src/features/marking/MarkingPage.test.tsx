@@ -207,6 +207,12 @@ const SAMPLE_TABS = 'Все 4 · С вопросами 3 · Правки чел�
 // Ячеек без ответа — подсказка у «Скачать Excel»; вопросов нет — подсказки нет.
 const askCells = () => downloadButton().getAttribute('title')
 // Сообщение об ошибке (role alert), текст которого начинается с prefix; нет — null.
+// Выбранный лист в шапке (подзаголовка с листом нет — смену листа видно по выбору).
+const sheetSelectValue = () => (screen.getByRole('combobox', { name: 'Лист' }) as HTMLSelectElement).value
+// Подпись под кнопками «Проверить» и «Скопировать для сайта»; вопросов нет — null.
+const hintText = () => document.querySelector('.mk-actions-hint')?.textContent ?? null
+// Заголовок карточки замечаний (кнопка свёртывания) — текстом.
+const remarksTitle = () => remarksRegion().querySelector('.mk-check-toggle')?.textContent?.trim()
 const alertStarting = (prefix: string) => screen.queryAllByRole('alert').find((alert) => alert.textContent?.startsWith(prefix)) ?? null
 // Обещание, которое тест завершает сам: запрос «висит», пока не вызван resolve или reject.
 const deferred = () => {
@@ -218,12 +224,14 @@ const deferred = () => {
 
 describe('MarkingPage', () => {
   describe('открытие и лист', () => {
-    it('открывает файл по id: таблица с итогом сразу, заголовок — имя файла, подзаголовок — лист и число строк', async () => {
+    it('открывает файл по id: таблица с итогом сразу, заголовок — имя файла, подзаголовка «лист «…» · N строк» нет', async () => {
       await openFile()
 
       expect(file).toHaveBeenCalledWith(12)
       expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('заказ.xlsx')
-      expect(screen.getByText('лист «Лист1» · 4 строки')).toBeTruthy()
+      expect(screen.queryByText(/^лист «/)).toBeNull()
+      expect(screen.queryByText(/4 строки/)).toBeNull()
+      expect(document.querySelector('.dir-head-text p')).toBeNull()
       expect(screen.getByRole('link', { name: 'Все файлы' }).getAttribute('href')).toBe('/marking')
       expect(tabs()).toBe(SAMPLE_TABS)
       expect(headerTitles()).toEqual(['Строка', 'Торговая марка', 'Материал верха', 'Пол', 'Размеры'])
@@ -231,7 +239,7 @@ describe('MarkingPage', () => {
       expect(screen.queryByLabelText('Excel поставщика')).toBeNull()
     })
 
-    // Строка «исправлено автоматически: M» под сводкой; нет — null.
+    // Подпись «исправлено автоматически: M» в строке вкладок; нет — null.
     const autoLine = () => screen.queryByText(/^исправлено автоматически:/)?.textContent ?? null
 
     it('итог — числа строк во вкладках фильтра; словарь и прошлые решения — строкой «исправлено автоматически» (ячейки)', async () => {
@@ -245,6 +253,33 @@ describe('MarkingPage', () => {
       // Человек (строка 2) и расчёт (строка 4) — 2 строки; словарь строки 4, «решение» и пустой by в строке 5 — 3 ячейки автоматически.
       expect(tabs()).toBe('Все 4 · С вопросами 3 · Правки человека 2 · ИИ 1 · С замечаниями 0')
       expect(autoLine()).toBe('исправлено автоматически: 3')
+    })
+
+    it('«исправлено автоматически» — в строке вкладок справа (mk-toolbar-end), перед кнопкой «Отменить правку»', async () => {
+      await openFile()
+
+      const auto = screen.getByText(/^исправлено автоматически:/)
+      const end = auto.closest('.mk-toolbar-end') as HTMLElement
+      expect(end).not.toBeNull()
+      const undo = within(end).getByRole('button', { name: 'Отменить правку' })
+      expect(auto.compareDocumentPosition(undo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      // Одна такая строка: прежней отдельной строки под вкладками нет.
+      expect(screen.getAllByText(/^исправлено автоматически:/)).toHaveLength(1)
+    })
+
+    it('во вкладках «С вопросами», «Правки человека», «ИИ» — декоративная точка (aria-hidden), имена вкладок прежние', async () => {
+      await openFile()
+      const filter = screen.getByRole('radiogroup', { name: 'Строки' })
+
+      for (const [name, count] of [['С вопросами', 3], ['Правки человека', 0], ['ИИ', 1]] as [string, number][]) {
+        const radio = within(filter).getByRole('radio', { name: new RegExp(`^${name}\\s*${count}$`) })
+        expect(radio.querySelector('[aria-hidden="true"]'), name).not.toBeNull()
+      }
+      expect(within(filter).getByRole('radio', { name: /^С вопросами/ })).toBeTruthy()
+      for (const name of ['Все', 'С замечаниями']) {
+        expect(within(filter).getByRole('radio', { name: new RegExp(`^${name}\\s*\\d+$`) }).querySelector('[aria-hidden="true"]'), name).toBeNull()
+      }
+      expect(tabs()).toBe(SAMPLE_TABS)
     })
 
     it('строки сводки «Строк: N · правки человека… · ИИ… · ждёт ответа…» нет', async () => {
@@ -411,7 +446,9 @@ describe('MarkingPage', () => {
       await user.selectOptions(sheet, 'Лист2')
 
       expect(changeSheet).toHaveBeenCalledWith(12, 'Лист2')
-      expect(await screen.findByText('лист «Лист2» · 4 строки')).toBeTruthy()
+      // Пока идёт разбор, таблицы нет; появилась — разбор закончен.
+      await screen.findByRole('table')
+      expect(screen.queryByText(/^лист «/)).toBeNull()
       expect((screen.getByRole('combobox', { name: 'Лист' }) as HTMLSelectElement).value).toBe('Лист2')
     })
 
@@ -443,7 +480,8 @@ describe('MarkingPage', () => {
       fireEvent.change(screen.getByRole('combobox', { name: 'Лист' }), { target: { value: 'Лист2' } })
       noDialog()
 
-      await screen.findByText('лист «Лист2» · 4 строки')
+      await screen.findByRole('table')
+      expect(sheetSelectValue()).toBe('Лист2')
       noDialog()
       expect(cellButton('Материал верха', 2).getAttribute('aria-expanded')).toBe('false')
     })
@@ -1244,7 +1282,7 @@ describe('MarkingPage', () => {
       expect(tableTd(2, 'Пар в коробке').className).toBe('')
       expect(tabs()).toBe('Все 2 · С вопросами 1 · Правки человека 0 · ИИ 0 · С замечаниями 0')
       expect(checkButton().disabled).toBe(true)
-      expect(document.getElementById(checkButton().getAttribute('aria-describedby') ?? '')?.textContent).toBe('Чтобы проверить и скопировать, ответьте на вопросы: 1')
+      expect(document.getElementById(checkButton().getAttribute('aria-describedby') ?? '')?.textContent).toBe('Чтобы проверить и скопировать, ответьте на 1 вопрос в 1 строке')
       expect(within(await openCell(user, 'Итого пар', 2)).getByText('итого 125 не делится на 10 коробок')).toBeTruthy()
     })
 
@@ -2077,7 +2115,8 @@ describe('MarkingPage', () => {
 
       changeSheet.mockResolvedValue(sample({ sheets, sheet: 'Лист2' }))
       await user.selectOptions(screen.getByRole('combobox', { name: 'Лист' }), 'Лист2')
-      await screen.findByText('лист «Лист2» · 4 строки')
+      await screen.findByRole('table')
+      expect(sheetSelectValue()).toBe('Лист2')
 
       expect(enabled()).toEqual([false, false])
       ctrlZ()
@@ -2117,7 +2156,7 @@ describe('MarkingPage', () => {
       await openFile()
       expect(checkButton().disabled).toBe(true)
       expect(checkButton().getAttribute('title')).toBeNull()
-      expect(hint()?.textContent).toBe('Чтобы проверить и скопировать, ответьте на вопросы: 5')
+      expect(hint()?.textContent).toBe('Чтобы проверить и скопировать, ответьте на 5 вопросов в 3 строках')
       expect(hint()?.id).toBeTruthy()
       expect(checkButton().getAttribute('aria-describedby')).toBe(hint()?.id)
       expect(checkButton().classList.contains('secondary')).toBe(true)
@@ -2134,12 +2173,54 @@ describe('MarkingPage', () => {
       expect(downloadButton().classList.contains('secondary')).toBe(true)
     })
 
-    it('подсказка обновляет число вопросов после ответа', async () => {
+    it('подсказка обновляет число вопросов и строк после ответа', async () => {
       const { user } = await openFile()
+      expect(hintText()).toBe('Чтобы проверить и скопировать, ответьте на 5 вопросов в 3 строках')
 
+      // «С таким же текстом»: верх строк 2 и 3 — остались вопросы строк 3 (пол, размеры) и 4 (пол).
       await choose(user, 'Материал верха', 2, 'Текстиль')
 
-      expect(hint()?.textContent).toBe('Чтобы проверить и скопировать, ответьте на вопросы: 3')
+      expect(hintText()).toBe('Чтобы проверить и скопировать, ответьте на 3 вопроса в 2 строках')
+      expect(tabCount('С вопросами')).toBe(2)
+    })
+
+    it('подсказка: склонение «вопрос / вопроса / вопросов» и «строке / строках»', async () => {
+      // n ячеек-вопросов (размеры) в первых rows строках, остальные вопросы отвечены; строк в файле — сколько нужно.
+      const withAsks = (asks: number[]) => {
+        const data = answered()
+        const template = data.rows[3]
+        data.rows = asks.map((ask, i) => ({
+          sourceRow: i + 2,
+          cells: {
+            ...template.cells,
+            upper: cell('иск. кожа', 'иск. кожа', ask >= 2 ? 'ask' : 'ok'),
+            gender: cell('жен', 'Женский', ask >= 3 ? 'ask' : 'ok'),
+            sizes: cell('38', '38', ask >= 1 ? 'ask' : 'ok'),
+          },
+        }))
+        return data
+      }
+      const cases: [number[], string][] = [
+        [[1], 'ответьте на 1 вопрос в 1 строке'],
+        [[2], 'ответьте на 2 вопроса в 1 строке'],
+        [[2, 1], 'ответьте на 3 вопроса в 2 строках'],
+        [[3, 2, 0], 'ответьте на 5 вопросов в 2 строках'],
+        [[1, 1, 1, 1, 1], 'ответьте на 5 вопросов в 5 строках'],
+        [Array(11).fill(1), 'ответьте на 11 вопросов в 11 строках'],
+        [Array(21).fill(1), 'ответьте на 21 вопрос в 21 строке'],
+        [[3, ...Array(21).fill(1)], 'ответьте на 24 вопроса в 22 строках'],
+      ]
+      for (const [asks, text] of cases) {
+        await openFile(withAsks(asks))
+        expect(hintText(), asks.join(',')).toBe(`Чтобы проверить и скопировать, ${text}`)
+        expect(checkButton().getAttribute('aria-describedby')).toBe(hint()?.id)
+        cleanup()
+      }
+
+      // Вопросов нет — подсказки нет.
+      await openFile(withAsks([0, 0]))
+      expect(hint()).toBeNull()
+      expect(checkButton().getAttribute('aria-describedby')).toBeNull()
     })
 
     it('сначала досылает текущие строки, потом проверяет сохранённое; показывает замечания', async () => {
@@ -2259,7 +2340,8 @@ describe('MarkingPage', () => {
 
       changeSheet.mockResolvedValue(answered({ sheets: ['Лист1', 'Лист2'], sheet: 'Лист2' }))
       fireEvent.change(screen.getByRole('combobox', { name: 'Лист' }), { target: { value: 'Лист2' } })
-      await screen.findByText('лист «Лист2» · 4 строки')
+      await screen.findByRole('table')
+      expect(sheetSelectValue()).toBe('Лист2')
 
       expect(remarksBlock()).toBeNull()
       expect(screen.queryByText(/Проверка неполная/)).toBeNull()
@@ -2337,6 +2419,8 @@ describe('MarkingPage', () => {
       { rows: [3], field: 'gender', text: 'Размеры детские', suggestion: 'Женский', byPhoto: true },
       { rows: [5], field: 'upper', text: 'В файле «иск. кожа», значение не из списка' },
     ]
+    // Заголовок карточки для grouped: группы «Строки 2, 3 · Пол» и «Строка 4 · Материал верха», строки файла 3, 4, 5.
+    const GROUPED_TITLE = 'Замечания · 2 группы · 3 строки'
     const withCheck = (remarks: MarkingRemark[], checked = 3) => answered({ check: { remarks, checked, ai: { used: [], error: '' } } })
     const group = remarkGroup
     const lastSentRemarks = () => saveFile.mock.calls[saveFile.mock.calls.length - 1][3]
@@ -2733,9 +2817,76 @@ describe('MarkingPage', () => {
       })
     })
 
-    it('заголовок — кнопка «Замечания · N»: сворачивает список, «Принять все» прячется; состояние — в localStorage', async () => {
+    it('заголовок карточки — «Замечания · G групп… · R строк…»: G — группы, R — строки таблицы с замечаниями (= «С замечаниями»)', async () => {
+      await openFile(withCheck(grouped))
+      expect(remarksTitle()).toBe(GROUPED_TITLE)
+      expect(within(remarksRegion()).getByRole('button', { name: GROUPED_TITLE }).getAttribute('aria-expanded')).toBe('true')
+      expect(tabCount('С замечаниями')).toBe(3)
+      cleanup()
+
+      await openFile(withCheck([{ rows: [3], field: 'gender', text: 'Пол не указан', suggestion: 'Женский' }]))
+      expect(remarksTitle()).toBe('Замечания · 1 группа · 1 строка')
+      expect(tabCount('С замечаниями')).toBe(1)
+      cleanup()
+
+      // Пятая строка файла (6) и пять разных значений размеров — пять групп в пяти строках.
+      const five = withCheck([2, 3, 4, 5, 6].map((row) => ({ rows: [row], field: 'sizes', text: `Размеры строки ${row}` })))
+      five.rows.push({ sourceRow: 6, cells: { ...five.rows[3].cells, sizes: cell('42', '42', 'ok') } })
+      await openFile(five)
+      expect(captions(remarksRegion())).toHaveLength(5)
+      expect(remarksTitle()).toBe('Замечания · 5 групп · 5 строк')
+      expect(tabCount('С замечаниями')).toBe(5)
+      cleanup()
+
+      // Строка не из таблицы: замечание о строке 99 — группа есть, строки таблицы нет.
+      await openFile(withCheck([grouped[0], { rows: [99], field: 'upper', text: 'Нет такой строки' }]))
+      expect(captions(remarksRegion())).toHaveLength(2)
+      expect(remarksTitle()).toBe('Замечания · 2 группы · 1 строка')
+      expect(tabCount('С замечаниями')).toBe(1)
+    })
+
+    it('заголовок карточки уменьшается после «Принять» и «Оставить»; отмена возвращает', async () => {
       const { user } = await openFile(withCheck(grouped))
-      const toggle = within(remarksRegion()).getByRole('button', { name: 'Замечания · 4' })
+
+      await user.click(within(group('Строки 2, 3 · Пол · по фото')).getByRole('button', { name: 'Принять' }))
+
+      expect(remarksTitle()).toBe('Замечания · 1 группа · 1 строка')
+      expect(tabCount('С замечаниями')).toBe(1)
+
+      await user.click(undoButton())
+
+      expect(remarksTitle()).toBe(GROUPED_TITLE)
+      expect(tabCount('С замечаниями')).toBe(3)
+
+      await user.click(within(group('Строка 4 · Материал верха')).getByRole('button', { name: 'Оставить' }))
+
+      expect(remarksTitle()).toBe('Замечания · 1 группа · 2 строки')
+      expect(tabCount('С замечаниями')).toBe(2)
+    })
+
+    it('«Принять все подсказки (N)» — главная кнопка (primary); в шапке страницы главной нет; после нажатия заголовок — оставшиеся группы', async () => {
+      const remarks = [...grouped, { rows: [2], field: 'sizes', text: 'Размер с двумя дефисами', suggestion: '36-41' }]
+      const { user } = await openFile(withCheck(remarks))
+      expect(remarksTitle()).toBe('Замечания · 3 группы · 4 строки')
+
+      const acceptAll = within(remarksRegion()).getByRole('button', { name: 'Принять все подсказки (2)' })
+      expect(isPrimary(acceptAll)).toBe(true)
+      // Шапка страницы: «Проверить», «Скопировать для сайта», «Скачать Excel» — все вторичные.
+      const head = document.querySelector('.dir-head') as HTMLElement
+      const headButtons = within(head).getAllByRole('button')
+      expect(headButtons).toHaveLength(3)
+      expect(within(head).getByRole('button', { name: 'Проверить' })).toBeTruthy()
+      expect(headButtons.filter(isPrimary)).toEqual([])
+
+      await user.click(acceptAll)
+
+      expect(remarksTitle()).toBe('Замечания · 1 группа · 1 строка')
+      expect(tabCount('С замечаниями')).toBe(1)
+    })
+
+    it('заголовок — кнопка «Замечания · …»: сворачивает список, «Принять все» прячется; состояние — в localStorage', async () => {
+      const { user } = await openFile(withCheck(grouped))
+      const toggle = within(remarksRegion()).getByRole('button', { name: GROUPED_TITLE })
       expect(toggle.getAttribute('aria-expanded')).toBe('true')
 
       await user.click(toggle)
@@ -2756,7 +2907,7 @@ describe('MarkingPage', () => {
       localStorage.setItem('marking.remarksCollapsed', '1')
       await openFile(withCheck(grouped))
 
-      expect(within(remarksRegion()).getByRole('button', { name: 'Замечания · 4' }).getAttribute('aria-expanded')).toBe('false')
+      expect(within(remarksRegion()).getByRole('button', { name: GROUPED_TITLE }).getAttribute('aria-expanded')).toBe('false')
       expect(within(remarksRegion()).queryAllByRole('listitem')).toHaveLength(0)
     })
 
@@ -2765,7 +2916,7 @@ describe('MarkingPage', () => {
       const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('доступ запрещён') })
       try {
         const { user } = await openFile(withCheck(grouped))
-        const toggle = within(remarksRegion()).getByRole('button', { name: 'Замечания · 4' })
+        const toggle = within(remarksRegion()).getByRole('button', { name: GROUPED_TITLE })
         expect(toggle.getAttribute('aria-expanded')).toBe('true')
 
         await user.click(toggle)
@@ -2992,14 +3143,14 @@ describe('MarkingPage', () => {
 
     const copyButton = () => screen.getByRole('button', { name: 'Скопировать для сайта' }) as HTMLButtonElement
 
-    it('с вопросами недоступна (причина — текстом «…ответьте на вопросы: N» через aria-describedby), буфер не трогается; без вопросов — доступна', async () => {
+    it('с вопросами недоступна (причина — текстом «…ответьте на N вопросов в M строках» через aria-describedby), буфер не трогается; без вопросов — доступна', async () => {
       await openFile()
       const writeText = vi.fn().mockResolvedValue(undefined)
       stubClipboard(writeText)
 
       expect(copyButton().disabled).toBe(true)
       expect(copyButton().getAttribute('title')).toBeNull()
-      expect(document.getElementById(copyButton().getAttribute('aria-describedby') ?? '')?.textContent).toBe('Чтобы проверить и скопировать, ответьте на вопросы: 5')
+      expect(document.getElementById(copyButton().getAttribute('aria-describedby') ?? '')?.textContent).toBe('Чтобы проверить и скопировать, ответьте на 5 вопросов в 3 строках')
       fireEvent.click(copyButton())
       await act(async () => undefined)
       expect(writeText).not.toHaveBeenCalled()
@@ -3391,7 +3542,8 @@ describe('MarkingPage', () => {
       expect(sentSizes(0)).toEqual(['37', '36--41', '40', '38'])
       expect(changeSheet).toHaveBeenCalledWith(12, 'Лист2')
       expect(saveFile.mock.invocationCallOrder[0]).toBeLessThan(changeSheet.mock.invocationCallOrder[0])
-      expect(screen.getByText('лист «Лист2» · 4 строки')).toBeTruthy()
+      expect(sheetSelect().value).toBe('Лист2')
+      expect(screen.getByRole('table')).toBeTruthy()
       expect(saveMark()).toBeNull()
       await tick(2000)
       expect(saveFile).toHaveBeenCalledTimes(1)
@@ -3432,7 +3584,8 @@ describe('MarkingPage', () => {
       expect(sentSizes(1)).toEqual(['37', '36--41', '40', '38'])
       expect(changeSheet).toHaveBeenCalledWith(12, 'Лист2')
       expect(saveFile.mock.invocationCallOrder[1]).toBeLessThan(changeSheet.mock.invocationCallOrder[0])
-      expect(screen.getByText('лист «Лист2» · 4 строки')).toBeTruthy()
+      expect(sheetSelect().value).toBe('Лист2')
+      expect(screen.getByRole('table')).toBeTruthy()
       expect(screen.queryByText(/Не сохранено/)).toBeNull()
 
       // Следующая правка — только строки нового листа.

@@ -23,21 +23,31 @@
 /* Неактивные «отменить» и «вернуть» — явно серые (значок --tf-faint на сером фоне), а не только полупрозрачные. */
 .mk-history .icon-button:disabled { border-color: var(--tf-border); background: var(--tf-chip); color: var(--tf-faint); }
 .mk-save { color: var(--tf-muted); font-size: var(--fs-sm); }
-/* Исправлено словарём — без плашки, как и сами ячейки; прижато к тулбару (gap страницы 12px). */
-.mk-summary-auto { margin: -8px 0 0; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+/* Исправлено словарём — без плашки, как и сами ячейки; мелко справа в строке вкладок. */
+.mk-summary-auto { color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Точка во вкладке — фон ячеек этого вида с рамкой насыщеннее, чтобы светлая заливка была видна. */
+.mk-dot { flex: none; box-sizing: border-box; width: 8px; height: 8px; border: 1px solid; border-radius: 50%; }
+.mk-dot-ask { border-color: var(--tf-warn-dot); background: var(--tf-warn-bg); }
+.mk-dot-fixed { border-color: var(--tf-ok); background: var(--tf-ok-bg); }
+.mk-dot-ai { border-color: var(--tf-info); background: var(--tf-info-bg); }
 
 /* Замечания проверки: карточка над таблицей со своей прокруткой — таблице остаётся место. Шапка: заголовок-кнопка
    (свернуть/развернуть) и «Принять все подсказки». Группа замечаний: строки-ссылки и поле мелко, тексты; справа —
    блок действий фиксированной ширины: «текущее → предложение», принять, другое значение (окошко), оставить. */
+/* Отступы .card-pad (12px 16px) — у шапки и списка, а не у прокручиваемой карточки: над липкой шапкой нет полосы,
+   в которой видны уезжающие группы, а фон шапки закрывает всю ширину. */
 .mk-check { display: flex; flex: none; flex-direction: column; gap: 8px; max-height: 30vh; overflow-y: auto; }
-/* Шапка прилипает к верху прокрутки карточки: залезает на её отступ (12px 16px .card-pad) — фон карточки закрывает
-   уезжающие группы от самого края; нижний отступ 8px с отрицательным полем — зазор до списка прежний. */
-.mk-check-head { position: sticky; top: 0; z-index: var(--z-raised); display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -12px -16px -8px; padding: 12px 16px 8px; background: var(--tf-card); }
+.card.card-pad.mk-check { padding: 0 0 12px; }
+.mk-check > p { padding: 0 16px; }
+/* Шапка прилипает к верху прокрутки карточки, поверх групп (у их кнопок своего position и z-index нет). */
+.mk-check-head { position: sticky; top: 0; z-index: var(--z-raised); display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px 8px; border-bottom: 1px solid var(--tf-border-inner); background: var(--tf-card); }
+/* Свёрнута — одна шапка: без черты и нижнего отступа (снизу — отступ карточки). */
+.mk-check-head:only-child { padding-bottom: 0; border-bottom: 0; }
 .mk-check h2 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
 .mk-check-toggle, .mk-check-toggle:hover:not(:disabled) { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--tf-text); font: inherit; }
 .mk-check-toggle > svg { color: var(--tf-muted); }
 .mk-check p { margin: 0; color: var(--tf-text-2); font-size: var(--fs-base); }
-.mk-check ul { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.mk-check ul { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0 16px; list-style: none; }
 /* Слева — текст группы, справа — блок действий 300px (влезают «Принять», «Другое ▾», «Оставить» в sm). */
 .mk-check li { display: grid; grid-template-columns: minmax(0, 1fr) 300px; align-items: start; gap: 8px 16px; }
 .mk-check-text { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; line-height: var(--lh-text); }
@@ -59,7 +69,8 @@
    фон ячейки — кто менял значение (ok — без фона). */
 .dir-table-wrap.mk-table-wrap { flex: 0 1 auto; }
 .mk-table tbody tr { cursor: default; }
-.mk-table { --mk-no-w: 76px; }
+/* Строка плотнее общей (--row-list 40px): от неё высота td и line-height кнопки ячейки (37 = 36 + граница). */
+.mk-table { --mk-no-w: 76px; --row-list: 37px; }
 .mk-table td { white-space: nowrap; }
 /* Заголовки короткие, длинные — не больше двух строк (без max-width в прокручиваемой обёртке не переносятся). */
 .mk-table th { white-space: normal; }
