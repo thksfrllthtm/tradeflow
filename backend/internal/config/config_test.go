@@ -28,7 +28,7 @@ func TestProviderDefaults(t *testing.T) {
 }
 
 // Ключ Claude для подбора цен: свой PRICING_CLAUDE_API_KEY, иначе ANTHROPIC_API_KEY, иначе ключ агента или тени,
-// если они на Claude (на Render ключ Claude лежит в TNVED_AI_API_KEY).
+// если они на Claude (на проде ключ Claude лежит в TNVED_AI_API_KEY).
 func TestPricingClaudeKey(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost/test")
 	t.Setenv("ANTHROPIC_API_KEY", "")

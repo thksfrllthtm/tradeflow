@@ -1,4 +1,4 @@
-# Контекст сборки образа для Render и Railway (deploy/render/Dockerfile) — корень репозитория.
+# Контекст сборки образа (deploy/Dockerfile) — корень репозитория.
 .git
 .env
 .agents

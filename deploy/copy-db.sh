@@ -1,7 +1,7 @@
 #!/bin/sh
 # Перенос данных из Supabase (SRC) в базу Railway (DST). Таблицы в Railway уже созданы миграциями при первом
 # запуске сервера, поэтому копируются только данные схемы public; в конце — сверка числа строк по каждой таблице.
-# Запуск — deploy/README.md, раздел «Railway».
+# Запуск — deploy/README.md, раздел «Перенос базы из Supabase в Railway».
 set -eu
 
 v1=$(psql "$SRC" -Atc "SELECT version FROM schema_migrations")

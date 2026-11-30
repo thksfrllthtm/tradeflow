@@ -463,7 +463,7 @@ func (s *Server) Router() *gin.Engine {
 	markingRoutes.PUT("/ai", s.requireAdmin, s.changeMarkingAI)
 
 	// Неизвестный адрес. С STATIC_DIR (Railway) сервер отдаёт и сайт: GET/HEAD не к /api — файл из папки сайта
-	// или index.html (маршруты SPA). Без STATIC_DIR (сайт на Vercel), для /api и других методов — JSON 404.
+	// или index.html (маршруты SPA). Без STATIC_DIR (локально сайт отдаёт Vite), для /api и других методов — JSON 404.
 	router.NoRoute(func(c *gin.Context) {
 		method := c.Request.Method
 		if s.config.StaticDir != "" && (method == http.MethodGet || method == http.MethodHead) &&

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Запуск на Render: миграции → первый сотрудник (если задан) → сервер.
+# Запуск сервера: миграции → первый сотрудник (если задан) → сервер.
 set -eu
 
 # Некоторые провайдеры (Neon) добавляют в адрес channel_binding=require, а используемые драйверы (lib/pq в migrate,
@@ -12,7 +12,7 @@ if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
   migrate -path /app/migrations -database "$DATABASE_URL" up
 fi
 
-# Консоли на бесплатном Render нет, поэтому первого сотрудника создаём при запуске.
+# Первого сотрудника создаём при запуске, если заданы BOOTSTRAP_ADMIN_*.
 # Если он уже есть, bootstrap-admin сообщит об этом, и запуск продолжится.
 if [ -n "${BOOTSTRAP_ADMIN_EMAIL:-}" ]; then
   su-exec app /app/bootstrap-admin || echo "Bootstrap employee not created (probably already exists)"

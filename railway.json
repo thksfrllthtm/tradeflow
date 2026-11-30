@@ -2,7 +2,7 @@
   "$schema": "https://railway.com/railway.schema.json",
   "build": {
     "builder": "DOCKERFILE",
-    "dockerfilePath": "deploy/render/Dockerfile"
+    "dockerfilePath": "deploy/Dockerfile"
   },
   "deploy": {
     "healthcheckPath": "/api/health",

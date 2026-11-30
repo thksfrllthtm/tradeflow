@@ -66,7 +66,7 @@ type Config struct {
 	TNVEDDocumentsCompareFull   bool
 	TNVEDDocumentsCompareSample float64
 	// LegalActsCheckToken — токен внешнего вызова недельной проверки актов (LEGAL_ACTS_CHECK_TOKEN, заголовок
-	// X-Check-Token): Render Cron Job или внешний cron; пусто — проверка только кнопкой администратора.
+	// X-Check-Token): GitHub Actions или внешний cron; пусто — проверка только кнопкой администратора.
 	LegalActsCheckToken string
 	// Теневой подбор (TNVED_AI_SHADOW_*): вторая модель подбирает код параллельно с основной, сотрудник её не
 	// видит, итоги сравнивает администратор в журнале агента. Без TNVED_AI_SHADOW_MODEL тени нет. Provider —
@@ -107,7 +107,7 @@ type Config struct {
 	R2SecretAccessKey string
 	R2Bucket          string
 	// StaticDir — папка собранного сайта (STATIC_DIR, в образе /app/public): сервер сам отдаёт сайт на том же
-	// домене, что и /api (Railway). Пусто — только API, сайт отдаёт Vercel.
+	// домене, что и /api (Railway). Пусто — только API (локальная разработка: сайт отдаёт Vite).
 	StaticDir string
 	// BackgroundJobs (BACKGROUND_JOBS, по умолчанию true): false — второй экземпляр на той же базе (переезд на
 	// Railway), без фоновых задач и восстановления прерванных подборов.
@@ -213,7 +213,7 @@ func Load() (Config, error) {
 
 	return Config{
 		DatabaseURL: databaseURL,
-		// PORT задают хостинги вроде Render; BACKEND_PORT — docker-compose.
+		// PORT задаёт Railway; BACKEND_PORT — docker-compose.
 		Port:                        stringEnv("BACKEND_PORT", stringEnv("PORT", "8080")),
 		SessionCookieName:           stringEnv("SESSION_COOKIE_NAME", "import_calculator_session"),
 		SessionTTL:                  time.Duration(ttlHours) * time.Hour,
@@ -320,7 +320,7 @@ func nonNegativeDecimalEnv(name, fallback string) (decimal.Decimal, error) {
 }
 
 // pricingClaudeKey — ключ Claude для подбора цен: PRICING_CLAUDE_API_KEY, иначе ANTHROPIC_API_KEY, иначе ключ
-// агента или тени, если они на Claude (на Render ключ Claude задан как TNVED_AI_API_KEY — второй не нужен).
+// агента или тени, если они на Claude (на проде ключ Claude задан как TNVED_AI_API_KEY — второй не нужен).
 func pricingClaudeKey(agentProvider, agentKey, shadowProvider, shadowKey string) string {
 	if key := stringEnv("PRICING_CLAUDE_API_KEY", providerAPIKey("anthropic")); key != "" {
 		return key

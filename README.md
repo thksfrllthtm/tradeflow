@@ -15,7 +15,7 @@
 - **frontend** — React 19, TypeScript, Vite, Vitest; псевдоним `@/` → `frontend/src`.
 - **ИИ** — DeepSeek (OpenAI-совместимый API): подбор цен, керамика, перевод; агент подбора кода ТН ВЭД —
   DeepSeek или Claude (`TNVED_AI_PROVIDER`), фото — отдельная модель (`TNVED_AI_VISION_*`).
-- **Деплой** — сайт на Vercel, API на Render, база в Supabase.
+- **Деплой** — сайт и API одним сервисом на Railway, база в Supabase, фото в Cloudflare R2.
 
 ## Локальный запуск (Docker Compose)
 
@@ -60,15 +60,15 @@ cd frontend; npm ci; npm run dev               # сайт на :5173, /api пр�
 
 | Переменная | Назначение |
 |---|---|
-| `DATABASE_URL` | строка подключения PostgreSQL (вне Docker Compose и на Render) |
-| `BACKEND_PORT` / `PORT` | порт API (Render задаёт `PORT`) |
+| `DATABASE_URL` | строка подключения PostgreSQL (вне Docker Compose и на Railway) |
+| `BACKEND_PORT` / `PORT` | порт API (Railway задаёт `PORT`) |
 | `SESSION_COOKIE_NAME`, `SESSION_TTL_HOURS`, `COOKIE_SECURE` | сессия; `COOKIE_SECURE=true` за HTTPS |
 | `ALLOW_REGISTRATION` | самостоятельная регистрация (на сервере `false`) |
 | `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL` | ИИ для подбора цен; по умолчанию и для керамики, и для агента |
 | `CERAMICS_AI_*` | свой провайдер ИИ для керамики |
 | `TNVED_AI_*` | агент подбора кода: ключ, модель, фото, дневной лимит, цены токенов, правило наименования |
 | `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | первый сотрудник (`cmd/bootstrap-admin`) |
-| `RUN_MIGRATIONS` | применять миграции при старте образа Render (по умолчанию `true`) |
+| `RUN_MIGRATIONS` | применять миграции при старте образа `deploy/Dockerfile` (по умолчанию `true`) |
 
 ## Проверки
 
@@ -85,7 +85,7 @@ cd frontend && npm ci && npm run check && npm test && npm run build
 
 SQL-миграции — `backend/migrations`, golang-migrate; GORM схему не создаёт. Уже применённые
 миграции не меняются и не удаляются (боевая база хранит номер версии): изменения схемы — только
-новыми файлами со следующим номером. Render применяет миграции сам при старте (`RUN_MIGRATIONS=true`).
+новыми файлами со следующим номером. На Railway миграции применяются сами при старте (`RUN_MIGRATIONS=true`).
 
 ## Структура
 
