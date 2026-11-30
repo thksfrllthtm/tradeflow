@@ -12,11 +12,11 @@ const user = (role: User['role']): User => ({ id: 1, name: 'Тест', email: 't
 afterEach(cleanup)
 
 describe('AppHeader: администрирование', () => {
-  it('администратор видит «Решения маркировок» в «Администрировании»', () => {
+  it('«Решения маркировок» нет в «Администрировании» — вход кнопкой на странице «Маркировки»', () => {
     render(<AppHeader user={user('admin')} section="home" onLogout={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: /Администрирование/ }))
 
-    expect(screen.getByRole('menuitem', { name: 'Решения маркировок' }).getAttribute('href')).toBe('/marking-decisions')
+    expect(screen.queryByRole('menuitem', { name: 'Решения маркировок' })).toBeNull()
     expect(screen.getByRole('menuitem', { name: 'Обновление данных' })).toBeTruthy()
   })
 

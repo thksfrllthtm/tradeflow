@@ -107,7 +107,7 @@ export function MarkingDecisionsPage({ user, onLogout }: { user: User; onLogout:
   function cancelAdding() { setAdding(false); setForm(emptyForm) }
 
   return <main className="app-shell directory-shell">
-    <AppHeader user={user} section="markingDecisions" onLogout={onLogout} />
+    <AppHeader user={user} section="marking" onLogout={onLogout} />
     <section className="directory-page">
       <PageHead title="Решения маркировок" subtitle="Ответы, которые программа запомнила: этот текст из файла в этом поле больше не спрашивается"
         actions={<button type="button" className="dir-add with-icon" onClick={() => setAdding(true)} disabled={loading || data.fields.length === 0}><PlusIcon />Добавить решение</button>} />
