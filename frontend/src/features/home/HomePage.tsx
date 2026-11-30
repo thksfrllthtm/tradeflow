@@ -6,7 +6,7 @@ import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
-import { canEstimate, canExportCheck, isAdmin, User } from '@/shared/types/user'
+import { canEstimate, canExportCheck, canUtilFee, isAdmin, User } from '@/shared/types/user'
 import { decisionsApi } from '@/features/decisions/decisionsApi'
 import { goodsEstimatesApi } from '@/features/goods/goodsEstimatesApi'
 import { estimateName, estimateSubtitle } from '@/shared/lib/estimateTitle'
@@ -79,9 +79,9 @@ export function HomePage({ user, onLogout }: { user: User; onLogout: () => void 
               <Link className="card home-action" href={paths.nomenclature} title="Полная номенклатура ТН ВЭД ЕАЭС: поиск кода, ставки пошлины и НДС">
                 <ActionBody icon={<BookIcon />} title="Номенклатура ТН ВЭД" text="Поиск кода, ставки пошлины и НДС" />
               </Link>
-              <Link className="card home-action" href={paths.utilFee} title="Расчёт утильсбора за товар или упаковку">
+              {canUtilFee(user) && <Link className="card home-action" href={paths.utilFee} title="Расчёт утильсбора за товар или упаковку">
                 <ActionBody icon={<CalculatorIcon />} title="Утильсбор" text="Расчёт утильсбора за товар или упаковку" />
-              </Link>
+              </Link>}
               {canExportCheck(user) && <Link className="card home-action" href={paths.exportCheck} title="Сравнить инвойс с экспортной декларацией из Китая: итоги, реквизиты и каждая строка">
                 <ActionBody icon={<CheckIcon />} title="Сверка экспортной" text="Инвойс против экспортной декларации КНР" />
               </Link>}

@@ -21,7 +21,7 @@ func TestShareQueriesFilterByUser(t *testing.T) {
 			t.Errorf("открытые вопросы: нет %q в %s", want, shared)
 		}
 	}
-	for _, want := range []string{"disabled_at IS NULL", "id <> 42", "name <> ''", "role <> 'marker'"} {
+	for _, want := range []string{"disabled_at IS NULL", "id <> 42", "name <> ''"} {
 		if !strings.Contains(users, want) {
 			t.Errorf("сотрудники: нет %q в %s", want, users)
 		}

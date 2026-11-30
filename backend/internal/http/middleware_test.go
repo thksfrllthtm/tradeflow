@@ -101,46 +101,54 @@ func TestRequireMarkingAllowsMarkersAndAdministrators(t *testing.T) {
 	}
 }
 
-// Маркировщику — только /api/auth/*, /api/marking/* и GET /api/hints (белый список requireUser на настоящем Router).
-// Разделы, открытые всем вошедшим (и прошедшие бы проверки ролей ниже), — 403 forbidden; для инвойсера те же
-// маршруты не 403, то есть закрывает именно белый список.
-func TestRequireUserLimitsMarkerToMarking(t *testing.T) {
+// Маркировщику — вход, «Маркировки», чат справки на главной, группа «Коды ТН ВЭД» и GET /api/hints (белый список
+// requireUser на настоящем Router). Остальное — 403 forbidden; для администратора те же маршруты не 403, то есть
+// закрывают белый список и проверки ролей, а не сам маршрут.
+func TestRequireUserLimitsMarkerToMarkingAndCodes(t *testing.T) {
 	for _, route := range []struct{ method, path string }{
-		{http.MethodGet, "/api/tnved-nomenclature"},
-		{http.MethodPost, "/api/tnved-nomenclature/lookup"},
-		{http.MethodGet, "/api/tnved-antidumping"},
-		{http.MethodGet, "/api/risk-indicators"},
-		{http.MethodGet, "/api/trademarks"},
 		{http.MethodGet, "/api/util-fee"},
 		{http.MethodPost, "/api/util-fee"},
-		{http.MethodGet, "/api/tnved-agent/reference"},
-		{http.MethodGet, "/api/photos/x"},
 		{http.MethodGet, "/api/rates/nbk"},
-		{http.MethodGet, "/api/product-directory"},
-		{http.MethodGet, "/api/code-decisions"},
 		{http.MethodPost, "/api/goods/parse-xlsx"},
 		{http.MethodGet, "/api/goods-estimates"},
 		{http.MethodPost, "/api/export-check"},
+		{http.MethodGet, "/api/ceramics/status"},
+		{http.MethodGet, "/api/translator/documents"},
+		{http.MethodGet, "/api/nct/status"},
+		// Подбор кода по сметам закрывает requireEstimates, хотя /api/tnved-agent/ в белом списке.
+		{http.MethodGet, "/api/tnved-agent/sessions"},
+		{http.MethodPost, "/api/tnved-agent/sessions"},
 	} {
 		marker, _ := markingServer(repository.RoleMarker)
 		response := serveMarking(marker, true, httptest.NewRequest(route.method, route.path, nil))
 		if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), `"code":"forbidden"`) {
 			t.Errorf("маркировщик %s %s: %d %s", route.method, route.path, response.Code, response.Body.String())
 		}
-		invoicer, _ := markingServer(repository.RoleInvoicer)
-		if response := serveMarking(invoicer, true, httptest.NewRequest(route.method, route.path, nil)); response.Code == http.StatusForbidden {
-			t.Errorf("инвойсер %s %s: 403 — проверка не отличает белый список", route.method, route.path)
+		admin, _ := markingServer(repository.RoleAdmin)
+		if response := serveMarking(admin, true, httptest.NewRequest(route.method, route.path, nil)); response.Code == http.StatusForbidden {
+			t.Errorf("администратор %s %s: 403 — проверка не отличает маркировщика", route.method, route.path)
 		}
 	}
-	// PUT /api/hints правит только администратор: маркировщику 403, хотя GET того же адреса открыт.
+	// PUT /api/hints и импорт справочников правит только администратор: маркировщику 403, хотя чтение открыто.
 	for _, route := range []struct {
 		method, path string
 		forbidden    bool
 	}{
 		{http.MethodPut, "/api/hints", true},
+		{http.MethodPost, "/api/tnved-nomenclature/import", true},
+		{http.MethodPost, "/api/code-decisions/import", true},
 		{http.MethodGet, "/api/hints", false},
 		{http.MethodGet, "/api/auth/me", false},
 		{http.MethodGet, "/api/marking/files", false},
+		{http.MethodGet, "/api/tnved-nomenclature", false},
+		{http.MethodPost, "/api/tnved-nomenclature/lookup", false},
+		{http.MethodGet, "/api/tnved-antidumping", false},
+		{http.MethodGet, "/api/risk-indicators", false},
+		{http.MethodGet, "/api/trademarks", false},
+		{http.MethodGet, "/api/product-directory", false},
+		{http.MethodGet, "/api/code-decisions", false},
+		{http.MethodGet, "/api/tnved-agent/reference", false},
+		{http.MethodGet, "/api/photos/x", false},
 	} {
 		marker, _ := markingServer(repository.RoleMarker)
 		response := serveMarking(marker, true, httptest.NewRequest(route.method, route.path, strings.NewReader("{}")))
@@ -152,17 +160,22 @@ func TestRequireUserLimitsMarkerToMarking(t *testing.T) {
 	if response := markingGet(marker, "/api/auth/me"); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"role":"marker"`) {
 		t.Errorf("маркировщик GET /api/auth/me: %d %s", response.Code, response.Body.String())
 	}
+	// Префикс — целый сегмент пути: /api/trademarksX под /api/trademarks не попадает.
+	for path, want := range map[string]bool{"/api/trademarks": true, "/api/trademarks/logo": true, "/api/trademarksX": false, "/api/authX": false} {
+		if got := markerAllowed(http.MethodGet, path); got != want {
+			t.Errorf("markerAllowed(%s) = %v, ожидалось %v", path, got, want)
+		}
+	}
 }
 
-func TestRequireEstimatesBlocksTranslatorsAndAccountants(t *testing.T) {
+func TestRequireEstimatesBlocksTranslatorsAccountantsAndMarkers(t *testing.T) {
 	for role, want := range map[string]int{
 		repository.RoleAdmin:      http.StatusNoContent,
 		repository.RoleInvoicer:   http.StatusNoContent,
 		repository.RoleBroker:     http.StatusNoContent,
 		repository.RoleTranslator: http.StatusForbidden,
 		repository.RoleAccountant: http.StatusForbidden,
-		// Маркировщика закрывает белый список requireUser (TestRequireUserLimitsMarkerToMarking), а не эта проверка.
-		repository.RoleMarker: http.StatusNoContent,
+		repository.RoleMarker:     http.StatusForbidden,
 	} {
 		response := httptest.NewRecorder()
 		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/estimates", nil))
@@ -172,15 +185,14 @@ func TestRequireEstimatesBlocksTranslatorsAndAccountants(t *testing.T) {
 	}
 }
 
-func TestRequireCeramicsBlocksTranslatorsAccountantsAndBrokers(t *testing.T) {
+func TestRequireCeramicsBlocksTranslatorsAccountantsBrokersAndMarkers(t *testing.T) {
 	for role, want := range map[string]int{
 		repository.RoleAdmin:      http.StatusNoContent,
 		repository.RoleInvoicer:   http.StatusNoContent,
 		repository.RoleBroker:     http.StatusForbidden,
 		repository.RoleTranslator: http.StatusForbidden,
 		repository.RoleAccountant: http.StatusForbidden,
-		// Маркировщика закрывает белый список requireUser (TestRequireUserLimitsMarkerToMarking), а не эта проверка.
-		repository.RoleMarker: http.StatusNoContent,
+		repository.RoleMarker:     http.StatusForbidden,
 	} {
 		response := httptest.NewRecorder()
 		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/ceramics", nil))
@@ -190,15 +202,14 @@ func TestRequireCeramicsBlocksTranslatorsAccountantsAndBrokers(t *testing.T) {
 	}
 }
 
-func TestRequireExportCheckBlocksAccountantsAndBrokers(t *testing.T) {
+func TestRequireExportCheckBlocksAccountantsBrokersAndMarkers(t *testing.T) {
 	for role, want := range map[string]int{
 		repository.RoleAdmin:      http.StatusNoContent,
 		repository.RoleInvoicer:   http.StatusNoContent,
 		repository.RoleBroker:     http.StatusForbidden,
 		repository.RoleTranslator: http.StatusNoContent,
 		repository.RoleAccountant: http.StatusForbidden,
-		// Маркировщика закрывает белый список requireUser (TestRequireUserLimitsMarkerToMarking), а не эта проверка.
-		repository.RoleMarker: http.StatusNoContent,
+		repository.RoleMarker:     http.StatusForbidden,
 	} {
 		response := httptest.NewRecorder()
 		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/export-check", nil))
@@ -215,7 +226,7 @@ func TestRequireNotTranslatorBlocksOnlyTranslators(t *testing.T) {
 		repository.RoleBroker:     http.StatusNoContent,
 		repository.RoleAccountant: http.StatusNoContent,
 		repository.RoleTranslator: http.StatusForbidden,
-		// Маркировщика закрывает белый список requireUser (TestRequireUserLimitsMarkerToMarking), а не эта проверка.
+		// Маркировщику справочник товаров и база решений открыты, как бухгалтеру.
 		repository.RoleMarker: http.StatusNoContent,
 	} {
 		response := httptest.NewRecorder()

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { authApi } from '@/features/auth/authApi'
-import { canCeramics, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, isAdmin, User } from '@/shared/types/user'
+import { canCeramics, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, isAdmin, User } from '@/shared/types/user'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { RegisterPage } from '@/features/auth/RegisterPage'
 import { NomenclaturePage } from '@/features/directories/nomenclature/NomenclaturePage'
@@ -44,12 +44,10 @@ export function App() {
   const returnTo = useRef<string | null>(null)
   const authPage = route?.page === 'login' || route?.page === 'register'
   // Сотрудники и журнал агента — только администратору, «Переводчик» — переводчику и администратору, сметы,
-  // справочник товаров, база решений и керамика — не переводчику; остальных на главную. Маркировщику —
-  // только «Маркировки», с любой другой страницы (и с главной) — туда.
+  // справочник товаров, база решений и керамика — не переводчику, «Маркировки» — маркировщику и администратору,
+  // утильсбор — не маркировщику; остальных на главную.
   const adminPages: string[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates']
-  const markerOnly = user?.role === 'marker'
-  const startPath = markerOnly ? paths.marking() : paths.home
-  const knownRoute = route !== null && !(user !== null && (markerOnly && route.page !== 'marking' || adminPages.includes(route.page) && !isAdmin(user) || route.page === 'marking' && !canMark(user) || route.page === 'translator' && !canTranslate(user) || route.page === 'nct' && !canUseNCT(user) || estimatePages.includes(route.page) && !canEstimate(user) || codeBasePages.includes(route.page) && !canSeeCodeBase(user) || route.page === 'exportCheck' && !canExportCheck(user) || route.page === 'ceramics' && !canCeramics(user)))
+  const knownRoute = route !== null && !(user !== null && (adminPages.includes(route.page) && !isAdmin(user) || route.page === 'marking' && !canMark(user) || route.page === 'utilFee' && !canUtilFee(user) || route.page === 'translator' && !canTranslate(user) || route.page === 'nct' && !canUseNCT(user) || estimatePages.includes(route.page) && !canEstimate(user) || codeBasePages.includes(route.page) && !canSeeCodeBase(user) || route.page === 'exportCheck' && !canExportCheck(user) || route.page === 'ceramics' && !canCeramics(user)))
 
   useEffect(() => {
     const onSessionExpired = () => {
@@ -77,10 +75,10 @@ export function App() {
       if (knownRoute) returnTo.current = pathname
       navigate(paths.login, { replace: true })
     } else if (user && (authPage || !knownRoute)) {
-      navigate(returnTo.current ?? startPath, { replace: true })
+      navigate(returnTo.current ?? paths.home, { replace: true })
       returnTo.current = null
     }
-  }, [checkingSession, devIcons, devUi, user, authPage, knownRoute, pathname, startPath])
+  }, [checkingSession, devIcons, devUi, user, authPage, knownRoute, pathname])
 
   function login(currentUser: User) {
     sessionStorage.setItem('tradeflow.authenticated', '1')
@@ -118,7 +116,7 @@ export function App() {
       : <MarkingListPage user={user} onLogout={() => void logout()} />
     case 'decisions': return <DecisionsPage user={user} onLogout={() => void logout()} />
     case 'ceramics': return !canCeramics(user) ? null : <CeramicsPage user={user} tab={route.tab} onLogout={() => void logout()} />
-    case 'utilFee': return <UtilFeePage user={user} onLogout={() => void logout()} />
+    case 'utilFee': return !canUtilFee(user) ? null : <UtilFeePage user={user} onLogout={() => void logout()} />
     case 'exportCheck': return !canExportCheck(user) ? null : <ExportCheckPage user={user} onLogout={() => void logout()} />
     case 'translator': return !canTranslate(user) ? null : route.documentId
       ? <TranslatorDocumentPage key={route.documentId} user={user} documentId={route.documentId} onLogout={() => void logout()} />

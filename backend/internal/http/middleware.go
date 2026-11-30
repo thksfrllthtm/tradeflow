@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
@@ -21,17 +22,33 @@ func (s *Server) requireUser(c *gin.Context) {
 		unauthorized(c)
 		return
 	}
-	// Маркировщику — только «Маркировки», вход и «Справочник» в шапке; любой другой (и новый) раздел закрыт.
-	if user.Role == repository.RoleMarker {
-		path := c.FullPath()
-		if !strings.HasPrefix(path, "/api/auth/") && !strings.HasPrefix(path, "/api/marking/") &&
-			(c.Request.Method != http.MethodGet || path != "/api/hints") {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел недоступен маркировщику", "code": "forbidden"}})
-			return
-		}
+	if user.Role == repository.RoleMarker && !markerAllowed(c.Request.Method, c.FullPath()) {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел недоступен маркировщику", "code": "forbidden"}})
+		return
 	}
 	c.Set(userContextKey, user)
 	c.Next()
+}
+
+// markerPrefixes — белый список маркировщика: вход, «Маркировки», чат справки на главной (фото его вопросов — тоже)
+// и группа «Коды ТН ВЭД» (номенклатура с антидемпингом и СУР, база решений, справочник товаров, ТРОИС). Любой
+// другой (и новый) раздел закрыт. Права внутри — как у бухгалтера: админские действия закрывает requireAdmin,
+// подбор по сметам — requireEstimates.
+var markerPrefixes = []string{
+	"/api/auth", "/api/marking", "/api/tnved-agent", "/api/photos",
+	"/api/tnved-nomenclature", "/api/tnved-antidumping", "/api/risk-indicators", "/api/code-decisions",
+	"/api/product-directory", "/api/trademarks",
+}
+
+// markerAllowed — открыт ли маршрут (c.FullPath()) маркировщику: префикс целиком или с «/» после него
+// (/api/trademarks — да, /api/trademarksX — нет), плюс чтение «Справочника» в шапке (GET /api/hints).
+func markerAllowed(method, path string) bool {
+	if method == http.MethodGet && path == "/api/hints" {
+		return true
+	}
+	return slices.ContainsFunc(markerPrefixes, func(prefix string) bool {
+		return path == prefix || strings.HasPrefix(path, prefix+"/")
+	})
 }
 
 // requireAdmin follows requireUser on routes only administrators may use:
@@ -92,28 +109,28 @@ func (s *Server) requireNCT(c *gin.Context) {
 }
 
 // requireEstimates follows requireUser on estimates, price matching and agent runs for estimate rows:
-// closed to translators and accountants.
+// closed to translators, accountants and markers.
 func (s *Server) requireEstimates(c *gin.Context) {
-	if role := currentUser(c).Role; role == repository.RoleTranslator || role == repository.RoleAccountant {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел недоступен переводчику и бухгалтеру", "code": "forbidden"}})
+	if role := currentUser(c).Role; role == repository.RoleTranslator || role == repository.RoleAccountant || role == repository.RoleMarker {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел недоступен переводчику, бухгалтеру и маркировщику", "code": "forbidden"}})
 		return
 	}
 	c.Next()
 }
 
-// requireCeramics follows requireUser on «Керамика»: closed to translators, accountants and brokers.
+// requireCeramics follows requireUser on «Керамика»: closed to translators, accountants, brokers and markers.
 func (s *Server) requireCeramics(c *gin.Context) {
-	if role := currentUser(c).Role; role == repository.RoleTranslator || role == repository.RoleAccountant || role == repository.RoleBroker {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел «Керамика» недоступен переводчику, бухгалтеру и брокеру", "code": "forbidden"}})
+	if role := currentUser(c).Role; role == repository.RoleTranslator || role == repository.RoleAccountant || role == repository.RoleBroker || role == repository.RoleMarker {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел «Керамика» недоступен переводчику, бухгалтеру, брокеру и маркировщику", "code": "forbidden"}})
 		return
 	}
 	c.Next()
 }
 
-// requireExportCheck follows requireUser on the export declaration check: closed to accountants and brokers.
+// requireExportCheck follows requireUser on the export declaration check: closed to accountants, brokers and markers.
 func (s *Server) requireExportCheck(c *gin.Context) {
-	if role := currentUser(c).Role; role == repository.RoleAccountant || role == repository.RoleBroker {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Сверка с экспортной декларацией недоступна бухгалтеру и брокеру", "code": "forbidden"}})
+	if role := currentUser(c).Role; role == repository.RoleAccountant || role == repository.RoleBroker || role == repository.RoleMarker {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Сверка с экспортной декларацией недоступна бухгалтеру, брокеру и маркировщику", "code": "forbidden"}})
 		return
 	}
 	c.Next()

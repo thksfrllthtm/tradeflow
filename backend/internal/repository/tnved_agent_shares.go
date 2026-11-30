@@ -23,22 +23,21 @@ type AgentShareUser struct {
 	Name string `json:"name"`
 }
 
-// ShareUsers — кому можно открыть вопрос: работающие сотрудники с именем, кроме самого себя и маркировщиков
-// (чат им закрыт).
+// ShareUsers — кому можно открыть вопрос: работающие сотрудники с именем, кроме самого себя.
 func (r *Repository) ShareUsers(ctx context.Context, excludeID int64) ([]AgentShareUser, error) {
 	users := []AgentShareUser{}
 	err := r.db.WithContext(ctx).Table("users").Select("id, name").
-		Where("disabled_at IS NULL AND id <> ? AND name <> '' AND role <> ?", excludeID, RoleMarker).Order("name, id").Scan(&users).Error
+		Where("disabled_at IS NULL AND id <> ? AND name <> ''", excludeID).Order("name, id").Scan(&users).Error
 	return users, err
 }
 
-// ExistingShareUsers — из номеров userIDs те, кому можно открыть вопрос (работающие сотрудники, не маркировщики).
+// ExistingShareUsers — из номеров userIDs те, кому можно открыть вопрос (работающие сотрудники).
 func (r *Repository) ExistingShareUsers(ctx context.Context, userIDs []int64) ([]int64, error) {
 	var ids []int64
 	if len(userIDs) == 0 {
 		return ids, nil
 	}
-	err := r.db.WithContext(ctx).Table("users").Where("disabled_at IS NULL AND id IN ? AND role <> ?", userIDs, RoleMarker).Pluck("id", &ids).Error
+	err := r.db.WithContext(ctx).Table("users").Where("disabled_at IS NULL AND id IN ?", userIDs).Pluck("id", &ids).Error
 	return ids, err
 }
 
