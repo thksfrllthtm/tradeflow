@@ -45,35 +45,85 @@ func TestParseExamples(t *testing.T) {
 		"boxes": "2|ok", "pairsPerBox": "8|ok", "totalPairs": "16|ok",
 	}
 	provokatorSizes := map[string]string{"sizes": "39-2, 40-2, 41-4, 42-4, 43-2, 44-2|ok", "totalPairs": "16|ok"}
+	brunoSheets := []string{"TDSheet", "TDSheet · L999", "TDSheet · LS7721"}
 	cases := []struct {
 		file, sheet, wantSheet, article string
 		want                            map[string]string
+		sheets                          []string // nil — список листов не проверяется
 	}{
-		{"volkova.xlsx", "", "Обработка", "12F2-2-1105", volkova},
-		{"volkova.xlsx", "1", "1", "12F2-2-1105", volkova},
+		{"volkova.xlsx", "", "Обработка", "12F2-2-1105", volkova, nil},
+		{"volkova.xlsx", "1", "1", "12F2-2-1105", volkova, nil},
 		{"provokator.xls", "", "Обработка", "181-20U", map[string]string{
 			"kind": "|ask|Полуботинки;Лоферы", "gender": "Мужской|fixed", "child": "Нет|fixed", "brand": "PROVOKATOR|ok",
-			"upper": "|ask|Кожа;Натуральная кожа", "lining": "|pending", "sole": "Термопластичный эластомер|fixed",
+			"upper": "|ask|Кожа;Натуральная кожа", "lining": "Искусственная кожа|fixed", "sole": "Термопластичный эластомер|fixed",
 			"color": "Черный|ok", "sizes": "39-2, 40-2, 41-4, 42-4, 43-2, 44-2|ok", "totalPairs": "16|ok",
-		}},
-		{"provokator.xls", "样板文件", "样板文件", "181-20U", provokatorSizes},
+		}, nil},
+		{"provokator.xls", "样板文件", "样板文件", "181-20U", provokatorSizes, nil},
 		{"specification.xlsx", "", "Лист_1", "AA084-021", map[string]string{
 			"kind": "Кроссовки|fixed", "usage": "Летняя обувь|fixed", "gender": "Женский|fixed", "brand": "BADEN|ok",
 			"upper": "Текстиль|ok", "lining": "Без подкладки|fixed", "sole": "Поливинилхлорид|fixed", "color": "Серый|fixed",
 			"heel": "4,5|ok", "sizes": "36-2, 37-4, 38-4, 39-4, 40-4, 41-2|fixed", "boxes": "2|ok", "pairsPerBox": "10|ok",
 			"totalPairs": "20|ok",
-		}},
+		}, nil},
 		{"sales-zh.xlsx", "", "Обработка", "A09-21-6188-2", map[string]string{
 			"color": "Серый|fixed", "upper": "|ask|Комбинированный;Микрофибра", "lining": "|pending", "sole": "Резина|fixed",
 			"sizes": "36-1, 37-2, 38-3, 39-2, 40-2|ok", "totalPairs": "10|ok", "pairsPerBox": "10|fixed",
 			"brand": "|ask", "kind": "|ask", "gender": "|ask", "child": "|ask", "usage": "|ask",
-		}},
+		}, nil},
+		// Урезанные копии реальных файлов (лист TDSheet, шапка и несколько строк, без картинок и данных покупателя).
+		// TOFA: «Размеры» 36-41 + «Размерная сетка» 112211 на коробку, «Пар в коробе» 8.00, «Количество» — итого.
+		{"tofa.xlsx", "", "TDSheet", "604739-8", map[string]string{
+			"brand": "TOFA|ok", "kind": "Туфли|ok", "gender": "Женский|fixed", "usage": "Весенне-осенняя обувь|fixed",
+			"upper": "Натуральная кожа|fixed", "lining": "Текстиль|fixed", "sole": "Полиуретан|fixed",
+			"sizes": "36-2, 37-2, 38-4, 39-4, 40-2, 41-2|fixed", "boxes": "2|fixed", "pairsPerBox": "8|ok", "totalPairs": "16|ok",
+		}, []string{"TDSheet"}},
+		{"tofa.xlsx", "", "TDSheet", "612943-5", map[string]string{
+			"sizes": "36-3, 37-3, 38-6, 39-6, 40-3, 41-3, 42-3, 43-3|fixed", "boxes": "3|fixed", "pairsPerBox": "10|ok",
+			"totalPairs": "30|ok", "sole": "Поливинилхлорид|fixed",
+		}, nil},
+		// MADELLA: размеры на три строки ниже шапки, «Кол-во пар в месте / мест / всего».
+		{"madella.xlsx", "", "TDSheet", "UBU-71205-1B-RU", map[string]string{
+			"brand": "MADELLA|ok", "kind": "Кеды|ok", "gender": "Женский|fixed", "lining": "Без подкладки|ok",
+			"sizes": "36-2, 37-4, 38-4, 39-2, 40-2, 41-2|fixed", "boxes": "2|ok", "pairsPerBox": "8|ok", "totalPairs": "16|ok",
+		}, nil},
+		{"madella.xlsx", "", "TDSheet", "UZG-71266-1B-RP", map[string]string{
+			"sizes": "36-3, 37-6, 38-6, 39-3, 40-3, 41-3|fixed", "boxes": "3|ok", "pairsPerBox": "8|ok", "totalPairs": "24|ok",
+			"lining": "Искусственная кожа|fixed",
+		}, nil},
+		// GIOVANNI BRUNO: двухстрочная шапка, клиенты L999 и LS7721, марка в «Код товара», вторая Lining — подошва.
+		{"bruno.xlsx", "", "TDSheet", "G72601-3-1118", map[string]string{
+			"brand": "GIOVANNI BRUNO|ok", "color": "Черный|fixed", "sole": "Резина|fixed", "pairsPerBox": "12|ok",
+			"boxes": "2|ask", "totalPairs": "24|ask", "sizes": "39-4, 40-4, 41-4, 42-4, 43-4, 44-2, 45-2|fixed",
+		}, brunoSheets},
+		{"bruno.xlsx", "TDSheet · L999", "TDSheet · L999", "G72601-3-1118", map[string]string{
+			"sizes": "39-4, 40-4, 41-4, 42-4, 43-4, 44-2, 45-2|fixed", "boxes": "2|ok", "pairsPerBox": "12|ok", "totalPairs": "24|ok",
+		}, brunoSheets},
+		{"bruno.xlsx", "TDSheet · LS7721", "TDSheet · LS7721", "G72601-3-1118", map[string]string{
+			"sizes": "39-2, 40-2, 41-2, 42-2, 43-2, 44-1, 45-1|ok", "boxes": "1|ok", "pairsPerBox": "12|ok", "totalPairs": "12|ok",
+		}, brunoSheets},
+		{"bruno.xlsx", "TDSheet · L999", "TDSheet · L999", "H7105-252-1118", map[string]string{"sole": "Полимер|fixed"}, nil},
+		// BONAVI из 1С: «Ростовка» «36-40 (12221)» на коробку, «Количество» «24.00».
+		{"bonavi.xlsx", "", "TDSheet", "16-TZE19-10-301A", map[string]string{
+			"color": "Черный|ok", "gender": "Женский|fixed", "child": "Нет|fixed", "upper": "|ask|Кожа;Натуральная кожа",
+			"lining": "Микрофибра|fixed", "sole": "Резина|fixed",
+			"sizes": "36-3, 37-6, 38-6, 39-6, 40-3|fixed", "boxes": "3|fixed", "pairsPerBox": "8|fixed", "totalPairs": "24|ok",
+		}, []string{"TDSheet"}},
+		{"bonavi.xlsx", "", "TDSheet", "16-KZY10-24-309", map[string]string{
+			"sizes": "36-4, 37-4, 38-8, 39-8, 40-4, 41-4|fixed", "boxes": "4|fixed", "pairsPerBox": "8|fixed", "totalPairs": "32|ok",
+		}, nil},
+		// Два размера «34-35 (33)» и итого 12: на коробку ли размеры — не ясно, вопрос.
+		{"bonavi.xlsx", "", "TDSheet", "22V24-3-301BXS", map[string]string{
+			"sizes": "34-6, 35-6|ask", "boxes": "2|ask", "pairsPerBox": "6|ask", "totalPairs": "12|ok",
+		}, nil},
 	}
 	for _, tc := range cases {
-		t.Run(tc.file+"/"+tc.sheet, func(t *testing.T) {
+		t.Run(tc.file+"/"+tc.sheet+"/"+tc.article, func(t *testing.T) {
 			result := parseFile(t, tc.file, tc.sheet)
 			if result.Sheet != tc.wantSheet {
 				t.Fatalf("лист %q, ожидался %q", result.Sheet, tc.wantSheet)
+			}
+			if tc.sheets != nil && !slices.Equal(result.Sheets, tc.sheets) {
+				t.Errorf("листы %v, ожидались %v", result.Sheets, tc.sheets)
 			}
 			for _, row := range result.Rows {
 				if len(row.Cells) != len(fieldOrder) {
@@ -129,16 +179,16 @@ func TestApplyOnlyPending(t *testing.T) {
 func TestPendingApplyAsk(t *testing.T) {
 	result := parseFile(t, "provokator.xls", "")
 	pending := result.Pending()
-	index := slices.IndexFunc(pending, func(p Pending) bool { return p.Field == "lining" && p.Source == "Экокожа" })
+	index := slices.IndexFunc(pending, func(p Pending) bool { return p.Field == "usage" && p.Source == "Полуботинки(кеды)" })
 	if index < 0 {
-		t.Fatalf("нет pending для подкладки «Экокожа»: %+v", pending)
+		t.Fatalf("нет pending для назначения «Полуботинки(кеды)»: %+v", pending)
 	}
-	if pending[index].Context["name"] != "Полуботинки(лоферы)" {
+	if pending[index].Context["name"] != "Полуботинки(кеды)" {
 		t.Errorf("контекст: %+v", pending[index].Context)
 	}
-	result.Apply("lining", "экокожа", Cell{Value: "Искусственная кожа", Status: StatusAI, By: "test"})
-	if cell := findRow(t, result, "181-22U").Cells["lining"]; cell.Value != "Искусственная кожа" || cell.Source != "Экокожа" {
-		t.Errorf("после Apply подкладка %+v", cell)
+	result.Apply("usage", "полуботинки(кеды)", Cell{Value: "Повседневная обувь", Status: StatusAI, By: "test"})
+	if cell := findRow(t, result, "181-490U").Cells["usage"]; cell.Value != "Повседневная обувь" || cell.Source != "Полуботинки(кеды)" {
+		t.Errorf("после Apply назначение %+v", cell)
 	}
 	usage := findRow(t, result, "181-20U").Cells["usage"]
 	result.AskPending("ИИ выключен")

@@ -268,6 +268,17 @@ var materialRules = map[string]string{
 	"без подкладки": "Без подкладки", "без.под": "Без подкладки", "без под": "Без подкладки",
 	"фетр": "Войлок", "毛毡": "Войлок",
 	"布": "Текстиль", "橡胶": "Резина", "木材": "Дерево", "绒布": "Байка", "毛": "Мех", "натуральный мех": "Мех",
+	// «Полимер» есть только в списке подошвы: в верхе и подкладке ЭВА остаётся ИИ.
+	"эва": "Полимер", "eva": "Полимер", "э.в.а": "Полимер", "乙烯-醋酸乙烯共聚物-eva": "Полимер",
+	"rubber": "Резина", "резинового": "Резина", "резинки": "Резина", "橡胶底": "Резина",
+	// «Замши» нет в списке подкладки — там решает ИИ.
+	"замш": "Замша", "нат.замша": "Замша", "нат. замша": "Замша", "нат замша": "Замша", "натуральная замша": "Замша",
+	"нат.нубук": "Нубук",
+	// «Мех» есть только в списке подкладки.
+	"нат.мех": "Мех", "нат мех": "Мех", "на.мех": "Мех", "иск.мех": "Мех", "искусственный мех": "Мех", "真毛": "Мех", "人造毛": "Мех",
+	"экокожа": "Искусственная кожа", "эко кожа": "Искусственная кожа", "эко-кожа": "Искусственная кожа",
+	"кожа иск.": "Искусственная кожа", "кожа иск": "Искусственная кожа",
+	"текстильный": "Текстиль", "ткань": "Текстиль",
 }
 
 // leather — «кожа» без уточнения: какая именно, решает человек.
@@ -297,21 +308,128 @@ func material(field, source string, learned map[string]string) Cell {
 	if cell, ok := listOrRule(field, source, materialRules[key]); ok {
 		return cell
 	}
+	// «+» — составной материал («Текстиль+PU»), а не та же ячейка на двух языках.
+	if !strings.Contains(key, "+") {
+		if cell, ok := bilingual(source, func(part string) Cell { return material(field, part, nil) }); ok {
+			return cell
+		}
+	}
 	if parts := strings.FieldsFunc(key, func(r rune) bool { return strings.ContainsRune("+/,-", r) }); len(parts) > 1 {
 		options := []string{"Комбинированный"}
+		var materials []string // части без каблука: каблук — не материал подошвы
+		resolved := true
 		for _, part := range parts {
 			part = strings.TrimSpace(part)
+			if strings.HasPrefix(part, "каблук") {
+				continue
+			}
+			materials = append(materials, part)
 			value, ok := inList(field, materialRules[part])
 			if matched := matchList(field, part); !ok && len(matched) == 1 {
 				value, ok = matched[0], true
 			}
+			resolved = resolved && ok
 			if ok && !slices.Contains(options, value) {
 				options = append(options, value)
 			}
 		}
+		// «резина+каблук», «tpr/тэп» — один материал: решается как одна часть («кожа/кожа» — тот же вопрос, что «кожа»).
+		if len(materials) == 1 || resolved && len(options) == 2 {
+			return wholeCell(material(field, materials[0], nil), source)
+		}
 		return ask(source, "составной материал", options...)
 	}
 	return typoOrPending(field, source)
+}
+
+// wholeCell — решение части ячейки как решение всей ячейки: источник — вся ячейка, ok становится fixed.
+func wholeCell(cell Cell, source string) Cell {
+	cell.Source = source
+	if cell.Status == StatusOK {
+		cell.Status = StatusFixed
+	}
+	return cell
+}
+
+// scriptParts — части ячейки по письменности: кириллица, иероглифы, латиница («黑色 чер» → «чер», «黑色»).
+// Знаки и цифры идут к части перед ними; нужна хотя бы одна буква.
+func scriptParts(source string) []string {
+	var parts [3]strings.Builder
+	last := -1
+	for _, r := range source {
+		script := last
+		switch {
+		case unicode.Is(unicode.Cyrillic, r):
+			script = 0
+		case unicode.Is(unicode.Han, r):
+			script = 1
+		case unicode.IsLetter(r):
+			script = 2
+		}
+		if script >= 0 {
+			parts[script].WriteRune(r)
+		}
+		last = script
+	}
+	var out []string
+	for _, part := range parts {
+		// Точку на конце оставляем: «кожа иск.», «чер.».
+		if text := strings.TrimFunc(part.String(), func(r rune) bool { return !isWordRune(r) && r != '.' }); text != "" {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// bilingual — ячейка на двух-трёх языках («黑色 чер», «кожа LEATHER»): каждая часть решается отдельно. Решившиеся
+// части согласны — их значение; противоречат — вопрос со всеми вариантами; решилась только вопросом — тот же вопрос.
+// false — письменность одна или ни одна часть не решилась. С разделителем «/», «,», «-», «+» («Текстиль/EVA»,
+// «Черный/Blue») ячейка бывает составной: двуязычная, только если все части решились одним значением, иначе false —
+// её разбирает составной материал или пара цветов.
+func bilingual(source string, resolve func(string) Cell) (Cell, bool) {
+	parts := scriptParts(source)
+	if len(parts) < 2 {
+		return Cell{}, false
+	}
+	var values, asked []string
+	note := ""
+	resolved := true
+	for _, part := range parts {
+		cell := resolve(part)
+		resolved = resolved && (cell.Status == StatusOK || cell.Status == StatusFixed)
+		switch cell.Status {
+		case StatusOK, StatusFixed:
+			if !slices.Contains(values, cell.Value) {
+				values = append(values, cell.Value)
+			}
+		case StatusAsk:
+			if note == "" {
+				note = cell.Note
+			}
+			for _, option := range cell.Options {
+				if !slices.Contains(asked, option) {
+					asked = append(asked, option)
+				}
+			}
+		}
+	}
+	if strings.ContainsAny(source, "/,-+") && (!resolved || len(values) != 1) {
+		return Cell{}, false
+	}
+	switch {
+	case len(values) == 1 && (asked == nil || slices.Contains(asked, values[0])):
+		return fixed(source, values[0], ""), true
+	case len(values) == 0 && note != "":
+		return ask(source, note, asked...), true
+	case len(values) > 0:
+		for _, option := range asked {
+			if !slices.Contains(values, option) {
+				values = append(values, option)
+			}
+		}
+		return ask(source, "части ячейки на разных языках противоречат", values...), true
+	}
+	return Cell{}, false
 }
 
 // listOrRule — шаги 2 и 3 словаря: совпадение со списком сайта, затем значение по правилу.
@@ -371,8 +489,17 @@ var colorRules = map[string]string{
 	"深蓝": "Темно-синий", "绿": "Зелёный", "黄": "Жёлтый", "棕": "Коричневый", "咖啡": "Коричневый",
 	"粉": "Розовый", "紫": "Фиолетовый", "米": "Бежевый", "卡其": "Хаки", "金": "Золотой", "银": "Серебряный",
 	"橙": "Оранжевый", "乳白": "Молочный", "多": "Разноцветный",
+	"咖": "Коричневый", "深棕": "Темно-коричневый", "杏": "Бежевый", "酒红": "Бордовый",
 	"многоцветный": "Разноцветный", "мульти": "Разноцветный", "мультиколор": "Разноцветный",
+	// Сокращения поставщиков; точка на конце снимается до поиска.
+	"чер": "Черный", "черн": "Черный", "кор": "Коричневый", "корич": "Коричневый", "бел": "Белый", "беж": "Бежевый",
+	"крас": "Красный", "красн": "Красный", "роз": "Розовый", "сер": "Серый", "син": "Синий", "зел": "Зелёный",
+	"борд": "Бордовый", "гол": "Голубой", "шоколад": "Шоколадный",
+	"т.корич": "Темно-коричневый", "т-корич": "Темно-коричневый", "т. корич": "Темно-коричневый",
 }
+
+// shades — «Коричневый темный» → «Темно-коричневый».
+var shades = map[string]string{"темный": "Темно-", "светлый": "Светло-"}
 
 func color(source string, learned map[string]string) Cell {
 	if strings.TrimSpace(source) == "" {
@@ -382,6 +509,9 @@ func color(source string, learned map[string]string) Cell {
 		return cell
 	}
 	key := NormKey(source)
+	if strings.HasSuffix(key, ".") && key != "." {
+		key = strings.TrimSuffix(key, ".")
+	}
 	if strings.HasSuffix(key, "色") && key != "色" {
 		key = strings.TrimSuffix(key, "色")
 	}
@@ -391,6 +521,30 @@ func color(source string, learned map[string]string) Cell {
 	}
 	if cell, ok := listOrRule("color", source, colorRules[key]); ok {
 		return cell
+	}
+	// Оттенок отдельным словом в любом порядке: «серый светлый» → «Светло-серый», если такой вариант есть.
+	if words := strings.Fields(key); len(words) == 2 {
+		for i, word := range words {
+			if prefix, ok := shades[word]; ok {
+				if base := color(words[1-i], nil); base.Value != "" {
+					if matched := matchList("color", prefix+strings.ToLower(base.Value)); len(matched) == 1 {
+						return fixed(source, matched[0], "")
+					}
+				}
+			}
+		}
+	}
+	if cell, ok := bilingual(source, func(part string) Cell { return color(part, nil) }); ok {
+		return cell
+	}
+	// Пара цветов: «Чер-бел» → «Черный/белый», если такая пара есть в списке.
+	if parts := strings.FieldsFunc(key, func(r rune) bool { return r == '-' || r == '/' }); len(parts) == 2 {
+		first, second := color(parts[0], nil), color(parts[1], nil)
+		if first.Value != "" && second.Value != "" {
+			if matched := matchList("color", first.Value+"/"+strings.ToLower(second.Value)); len(matched) == 1 {
+				return fixed(source, matched[0], "")
+			}
+		}
 	}
 	return typoOrPending("color", source)
 }
@@ -418,7 +572,12 @@ func brand(source string, learned map[string]string) Cell {
 	return ask(source, "марки нет в списке сайта — сначала заведите её на сайте", near...)
 }
 
-// kind — вид обуви: варианты списка сайта, найденные в наименовании целыми словами.
+// kindRules — слова наименования, которые пишут не как в списке сайта.
+var kindRules = map[string]string{"уги": "Угги", "туфль": "Туфли"}
+
+func notWordRune(r rune) bool { return !isWordRune(r) }
+
+// kind — вид обуви: варианты списка сайта, найденные целыми словами в наименовании или в столбце «Вид обуви».
 func kind(name string, learned map[string]string) Cell {
 	if strings.TrimSpace(name) == "" {
 		return ask(name, "в файле нет наименования")
@@ -427,11 +586,39 @@ func kind(name string, learned map[string]string) Cell {
 		return cell
 	}
 	text := NormKey(name)
+	words := strings.FieldsFunc(text, notWordRune)
 	var found []string
 	for _, option := range Options("kind") {
-		if containsWord(text, NormKey(option)) {
+		key := NormKey(option)
+		// Многословный вариант — и в другом порядке: «Обувь домашняя женская» → «Домашняя обувь».
+		optionWords := strings.FieldsFunc(key, notWordRune)
+		if containsWord(text, key) || len(optionWords) > 1 && !slices.ContainsFunc(optionWords, func(word string) bool {
+			return !slices.Contains(words, word)
+		}) {
 			found = append(found, option)
 		}
+	}
+	for _, word := range words {
+		if value, ok := kindRules[word]; ok && !slices.Contains(found, value) {
+			found = append(found, value)
+		}
+	}
+	// Опечатка в одну букву в слове от 6 букв: «боспножки» → «Босоножки»; только если вариант один.
+	if len(found) == 0 {
+		for _, word := range words {
+			if utf8.RuneCountInString(word) < 6 {
+				continue
+			}
+			for _, option := range Options("kind") {
+				if levenshtein([]rune(word), []rune(NormKey(option))) == 1 && !slices.Contains(found, option) {
+					found = append(found, option)
+				}
+			}
+		}
+		if len(found) == 1 {
+			return fixed(name, found[0], "")
+		}
+		return Cell{Source: name, Status: StatusPending}
 	}
 	// «Кроссовки высокие» поглощают «Кроссовки».
 	var longest []string
@@ -492,6 +679,7 @@ const (
 var genderWords = map[string]int{
 	"жен": genderFemale, "женский": genderFemale, "женская": genderFemale, "женское": genderFemale, "женские": genderFemale,
 	"муж": genderMale, "мужской": genderMale, "мужская": genderMale, "мужское": genderMale, "мужские": genderMale,
+	"мужчин": genderMale, "женщин": genderFemale, "мужкие": genderMale, "женкие": genderFemale, // «для мужчин», опечатки
 	"унисекс": genderUnisex,
 	"мал":     genderBoy, "мальчик": genderBoy, "мальчики": genderBoy, "мальчиков": genderBoy,
 	"дев": genderGirl, "девочка": genderGirl, "девочки": genderGirl, "девочек": genderGirl,
@@ -568,7 +756,7 @@ func genderCells(source string, column bool, learned map[string]string) (gender,
 	return gender, child
 }
 
-// usage — назначение обуви при применении по наименованию.
+// usage — назначение обуви при применении по наименованию или столбцу «Сезон».
 func usage(name, child string, learned map[string]string) Cell {
 	if strings.TrimSpace(name) == "" {
 		return ask(name, "в файле нет наименования")
@@ -586,10 +774,12 @@ func usage(name, child string, learned map[string]string) Cell {
 		value string
 		marks []string
 	}{
-		{"Летняя обувь", []string{"летн"}},
-		{"Зимняя обувь", []string{"зимн"}},
-		{"Весенне-осенняя обувь", []string{"демисез", "весен", "осен"}},
+		// «лето», «зима», «деми», «всесезон» — столбец «Сезон» поставщиков 1С.
+		{"Летняя обувь", []string{"летн", "лето"}},
+		{"Зимняя обувь", []string{"зимн", "зима"}},
+		{"Весенне-осенняя обувь", []string{"деми", "весен", "осен"}},
 		{"Домашняя обувь", []string{"домашн"}},
+		{"Круглосезонная обувь", []string{"всесезон", "круглогод", "круглосезон"}},
 	} {
 		if slices.ContainsFunc(words, func(word string) bool {
 			return slices.ContainsFunc(rule.marks, func(mark string) bool { return strings.HasPrefix(word, mark) })

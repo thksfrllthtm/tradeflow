@@ -41,7 +41,7 @@ func TestMaterialDictionary(t *testing.T) {
 		{"Кожа как в списке", material("upper", "Кожа", nil), "|ask|Кожа;Натуральная кожа"},
 		{"КОЖА в подкладке", material("lining", "КОЖА", nil), "|ask|Кожа;Натуральная кожа"},
 		{"кожа-текстиль", material("upper", "кожа-текстиль", nil), "|ask|Комбинированный;Кожа;Текстиль"},
-		{"эва+тпр", material("sole", "эва+тпр", nil), "|ask|Комбинированный;Термопластичный эластомер"},
+		{"эва+тпр", material("sole", "эва+тпр", nil), "|ask|Комбинированный;Полимер;Термопластичный эластомер"},
 		{"Микрофибра+Сетка", material("upper", "Микрофибра+Сетка", nil), "|ask|Комбинированный;Микрофибра"},
 		{"Нат.кожа", material("upper", "Нат.кожа", nil), "Натуральная кожа|fixed"},
 		{"иск. кожа", material("upper", "иск. кожа", nil), "Искусственная кожа|fixed"},
@@ -61,7 +61,7 @@ func TestMaterialDictionary(t *testing.T) {
 		{"毛 в верхе — ни меха, ни шерсти в списке", material("upper", "毛", nil), "|pending"},
 		{"Мех нет в списке подошвы", material("sole", "натуральный мех", nil), "|pending"},
 		{"пусто", material("upper", "  ", nil), "|ask|-"},
-		{"неизвестный", material("lining", "Экокожа", nil), "|pending"},
+		{"неизвестный", material("lining", "Флис", nil), "|pending"},
 	})
 }
 
@@ -193,7 +193,7 @@ func TestLearnedOverridesDictionary(t *testing.T) {
 		{"кожа в верхе", material("upper", "кожа", learned), "Натуральная кожа|fixed"},
 		{"Экокожа в подкладке", material("lining", "Экокожа", learned), "Искусственная кожа|fixed"},
 		{"ЭкоКожа с пробелом", material("lining", "  ЭкоКожа ", learned), "Искусственная кожа|fixed"},
-		{"решение другого поля", material("upper", "Экокожа", learned), "|pending"},
+		{"решение другого поля", material("upper", "Экокожа", learned), "Искусственная кожа|fixed"},
 		{"значение не из списка", material("sole", "кожа", learned), "|ask|Кожа;Натуральная кожа"},
 		{"цвет", color("灰", learned), "Темно-серый|fixed"},
 		{"марка", brand("ПРОВОКАТОР", learned), "PROVOKATOR|fixed"},
@@ -217,6 +217,10 @@ func TestLearnedOverridesDictionary(t *testing.T) {
 	}
 	if cell := material("upper", "Нат.кожа", nil); cell.By != "" {
 		t.Errorf("словарное значение с by %q", cell.By)
+	}
+	// Решение подкладки «Экокожа» верху не применяется: там значение — по словарю.
+	if cell := material("upper", "Экокожа", learned); cell.By != "" || cell.Note != "" {
+		t.Errorf("решение другого поля применено: %+v", cell)
 	}
 	if NormKey(" ЭкоКожа  ") != "экокожа" || NormKey("Чёрный   Цвет") != "черный цвет" {
 		t.Errorf("NormKey: %q, %q", NormKey(" ЭкоКожа  "), NormKey("Чёрный   Цвет"))
@@ -328,4 +332,186 @@ func TestParseGenderFromName(t *testing.T) {
 			checkCell(t, article+"/"+field, row.Cells[field], w)
 		}
 	}
+}
+
+// Ячейки на двух-трёх языках: части решаются по отдельности, согласные — одно значение, противоречивые — вопрос.
+func TestBilingualCells(t *testing.T) {
+	runDict(t, []dictCase{
+		{"黑色 чер", color("黑色 чер", nil), "Черный|fixed"},
+		{"чер 黑色", color("чер 黑色", nil), "Черный|fixed"},
+		{"棕色 кор", color("棕色 кор", nil), "Коричневый|fixed"},
+		{"ЧЁРНЫЙ BLACK 黑色", color("ЧЁРНЫЙ BLACK 黑色", nil), "Черный|fixed"},
+		{"белый 黑色 — противоречие", color("белый 黑色", nil), "|ask|Белый;Черный"},
+		{"чер-бел 黑白", color("чер-бел 黑白", nil), "Черный/белый|fixed"},
+		{"резина 橡胶底", material("sole", "резина 橡胶底", nil), "Резина|fixed"},
+		{"кожа皮", material("upper", "кожа皮", nil), "|ask|Кожа;Натуральная кожа"},
+		{"кожа LEATHER", material("upper", "кожа LEATHER", nil), "|ask|Кожа;Натуральная кожа"},
+		{"PIGSKIN КОЖА （猪皮）", material("upper", "PIGSKIN КОЖА （猪皮）", nil), "|ask|Кожа;Натуральная кожа"},
+		{"байка绒里", material("lining", "байка绒里", nil), "Байка|fixed"},
+		{"нат мех 真毛", material("lining", "нат мех 真毛", nil), "Мех|fixed"},
+		{"超纤 иск кожа", material("upper", "超纤 иск кожа", nil), "Искусственная кожа|fixed"},
+		{"резина 皮 — противоречие", material("sole", "резина 皮", nil), "|ask|Резина;Кожа;Натуральная кожа"},
+		{"части не решились", material("upper", "сетка MESH", nil), "|pending"},
+		// С разделителем «/», «,», «-», «+» — двуязычная ячейка, только если все части решились и согласны; иначе
+		// составной материал или пара цветов.
+		{"Текстиль/EVA — составной", material("upper", "Текстиль/EVA", nil), "|ask|Комбинированный;Текстиль"},
+		{"Текстиль/PVC — части противоречат", material("upper", "Текстиль/PVC", nil), "|ask|Комбинированный;Текстиль;Поливинилхлорид"},
+		{"Текстиль, EVA", material("upper", "Текстиль, EVA", nil), "|ask|Комбинированный;Текстиль"},
+		{"резина-皮", material("sole", "резина-皮", nil), "|ask|Комбинированный;Резина"},
+		{"Черный/Blue", color("Черный/Blue", nil), "|pending"},
+		{"Черный, Blue", color("Черный, Blue", nil), "|pending"},
+	})
+	if cell := color("黑色 чер", nil); cell.Source != "黑色 чер" {
+		t.Errorf("источник %q", cell.Source)
+	}
+	// Решение человека — по исходному тексту ячейки целиком.
+	learned := map[string]string{learnedKey("color", "黑色 чер"): "Темно-серый"}
+	runDict(t, []dictCase{{"learned по ячейке", color("黑色 чер", learned), "Темно-серый|fixed"}})
+}
+
+func TestColorRules(t *testing.T) {
+	runDict(t, []dictCase{
+		{"чер", color("чер", nil), "Черный|fixed"},
+		{"черн", color("черн", nil), "Черный|fixed"},
+		{"чёр", color("чёр", nil), "Черный|fixed"},
+		{"чер.", color("чер.", nil), "Черный|fixed"},
+		{"кор", color("кор", nil), "Коричневый|fixed"},
+		{"корич.", color("корич.", nil), "Коричневый|fixed"},
+		{"бел", color("бел", nil), "Белый|fixed"},
+		{"беж", color("беж", nil), "Бежевый|fixed"},
+		{"крас", color("крас", nil), "Красный|fixed"},
+		{"красн", color("красн", nil), "Красный|fixed"},
+		{"роз", color("роз", nil), "Розовый|fixed"},
+		{"сер", color("сер", nil), "Серый|fixed"},
+		{"син", color("син", nil), "Синий|fixed"},
+		{"зел", color("зел", nil), "Зелёный|fixed"},
+		{"борд", color("борд", nil), "Бордовый|fixed"},
+		{"гол", color("гол", nil), "Голубой|fixed"},
+		{"шоколад", color("шоколад", nil), "Шоколадный|fixed"},
+		{"т.корич", color("т.корич", nil), "Темно-коричневый|fixed"},
+		{"т-корич", color("т-корич", nil), "Темно-коричневый|fixed"},
+		{"т. корич", color("т. корич", nil), "Темно-коричневый|fixed"},
+		{"Чер-бел", color("Чер-бел", nil), "Черный/белый|fixed"},
+		{"Белый/серый", color("Белый/серый", nil), "Белый/серый|ok"},
+		{"бел/сер", color("бел/сер", nil), "Белый/серый|fixed"},
+		{"пары нет в списке", color("бел-крас", nil), "|pending"},
+		{"Темно-коричневый как в списке", color("Темно-коричневый", nil), "Темно-коричневый|ok"},
+		{"Коричневый темный", color("Коричневый темный", nil), "Темно-коричневый|fixed"},
+		{"серый светлый", color("серый светлый", nil), "Светло-серый|fixed"},
+		{"темный зеленый", color("темный зеленый", nil), "Темно-зеленый|fixed"},
+		{"варианта нет в списке", color("красный темный", nil), "|pending"},
+		{"咖色", color("咖色", nil), "Коричневый|fixed"},
+		{"咖", color("咖", nil), "Коричневый|fixed"},
+		{"深棕", color("深棕", nil), "Темно-коричневый|fixed"},
+		{"杏色", color("杏色", nil), "Бежевый|fixed"},
+		{"酒红色", color("酒红色", nil), "Бордовый|fixed"},
+	})
+}
+
+func TestMaterialRules(t *testing.T) {
+	runDict(t, []dictCase{
+		// ЭВА — «Полимер» только в подошве: в списках верха и подкладки его нет.
+		{"эва в подошве", material("sole", "эва", nil), "Полимер|fixed"},
+		{"EVA в подошве", material("sole", "EVA", nil), "Полимер|fixed"},
+		{"э.в.а", material("sole", "э.в.а", nil), "Полимер|fixed"},
+		{"乙烯-醋酸乙烯共聚物-EVA", material("sole", "乙烯-醋酸乙烯共聚物-EVA", nil), "Полимер|fixed"},
+		{"эва в верхе", material("upper", "эва", nil), "|pending"},
+		{"эва в подкладке", material("lining", "ЭВА", nil), "|pending"},
+		{"rubber", material("sole", "rubber", nil), "Резина|fixed"},
+		{"резинового", material("sole", "резинового", nil), "Резина|fixed"},
+		{"резинки", material("sole", "резинки", nil), "Резина|fixed"},
+		{"橡胶底", material("sole", "橡胶底", nil), "Резина|fixed"},
+		{"замша", material("upper", "замша", nil), "Замша|fixed"},
+		{"замш", material("upper", "замш", nil), "Замша|fixed"},
+		{"нат.замша", material("upper", "нат.замша", nil), "Замша|fixed"},
+		{"нат. замша", material("upper", "нат. замша", nil), "Замша|fixed"},
+		{"нат замша", material("upper", "нат замша", nil), "Замша|fixed"},
+		{"натуральная замша", material("upper", "Натуральная замша", nil), "Замша|fixed"},
+		{"замша в подкладке", material("lining", "замша", nil), "|pending"},
+		{"нубук", material("upper", "нубук", nil), "Нубук|fixed"},
+		{"нат.нубук", material("upper", "нат.нубук", nil), "Нубук|fixed"},
+		{"велюр", material("upper", "велюр", nil), "Велюр|fixed"},
+		{"нат.мех", material("lining", "нат.мех", nil), "Мех|fixed"},
+		{"нат мех", material("lining", "нат мех", nil), "Мех|fixed"},
+		{"на.мех", material("lining", "на.мех", nil), "Мех|fixed"},
+		{"иск.мех", material("lining", "иск.мех", nil), "Мех|fixed"},
+		{"искусственный мех", material("lining", "искусственный мех", nil), "Мех|fixed"},
+		{"мех", material("lining", "мех", nil), "Мех|fixed"},
+		{"真毛", material("lining", "真毛", nil), "Мех|fixed"},
+		{"人造毛", material("lining", "人造毛", nil), "Мех|fixed"},
+		{"мех в верхе", material("upper", "мех", nil), "|pending"},
+		{"экокожа", material("upper", "экокожа", nil), "Искусственная кожа|fixed"},
+		{"эко кожа", material("lining", "эко кожа", nil), "Искусственная кожа|fixed"},
+		{"эко-кожа", material("upper", "эко-кожа", nil), "Искусственная кожа|fixed"},
+		{"кожа иск.", material("upper", "кожа иск.", nil), "Искусственная кожа|fixed"},
+		{"иск кожа", material("upper", "иск кожа", nil), "Искусственная кожа|fixed"},
+		{"текстильный", material("upper", "текстильный", nil), "Текстиль|fixed"},
+		{"ткань", material("lining", "ткань", nil), "Текстиль|fixed"},
+		// Каблук — не материал подошвы; части, сводящиеся к одному значению, — это значение.
+		{"резина+каблук", material("sole", "резина+каблук", nil), "Резина|fixed"},
+		{"ТЭП+каблук", material("sole", "ТЭП+каблук", nil), "Термопластичный эластомер|fixed"},
+		{"tpr/тэп", material("sole", "tpr/тэп", nil), "Термопластичный эластомер|fixed"},
+		{"резина/rubber", material("sole", "резина/rubber", nil), "Резина|fixed"},
+		{"кожа/кожа — какая кожа", material("upper", "кожа/кожа", nil), "|ask|Кожа;Натуральная кожа"},
+		{"Текстиль+PU — составной", material("upper", "Текстиль+PU", nil), "|ask|Комбинированный;Текстиль;Полиуретан"},
+		{"кожа без уточнения", material("upper", "кожа", nil), "|ask|Кожа;Натуральная кожа"},
+		{"ПУ в верхе", material("upper", "ПУ", nil), "|ask|Искусственная кожа;Полиуретан"},
+		{"TPU в верхе", material("upper", "TPU", nil), "|pending"},
+		{"ТПУ в верхе", material("upper", "ТПУ", nil), "|pending"},
+		{"полимер в верхе", material("upper", "полимер", nil), "|pending"},
+	})
+	if cell := material("sole", "резина+каблук", nil); cell.Source != "резина+каблук" {
+		t.Errorf("источник %q", cell.Source)
+	}
+}
+
+func TestKindRules(t *testing.T) {
+	runDict(t, []dictCase{
+		// Значение столбца «Вид обуви».
+		{"Туфли", kind("Туфли", nil), "Туфли|ok"},
+		{"Сабо", kind("Сабо", nil), "Сабо|ok"},
+		{"Мокасины", kind("Мокасины", nil), "Мокасины|ok"},
+		{"боспножки", kind("Боспножки женские", nil), "Босоножки|fixed"},
+		{"ботинги", kind("ботинги мужские", nil), "Ботинки|fixed"},
+		{"уги", kind("Уги женские", nil), "Угги|fixed"},
+		{"туфль", kind("Туфль женские", nil), "Туфли|fixed"},
+		{"сапо не угадываем", kind("Сапо женские", nil), "|pending"},
+		{"Обувь домашняя женская", kind("Обувь домашняя женская", nil), "Домашняя обувь|fixed"},
+		{"Обувь домашняя мужская", kind("Обувь домашняя мужская", nil), "Домашняя обувь|fixed"},
+		{"цвет вместо наименования", kind("черный", nil), "|pending"},
+		{"размеры вместо наименования", kind("32-37", nil), "|pending"},
+		{"число вместо наименования", kind("1", nil), "|pending"},
+		// Решения владельца продукта: остаются вопросом.
+		{"Полуботинки(кроссовки)", kind("Полуботинки(кроссовки)", nil), "|ask|Полуботинки;Кроссовки"},
+		{"Полусапоги(ботильоны)", kind("Полусапоги(ботильоны)", nil), "|ask|Полусапоги;Ботильоны"},
+		{"Туфли(балетки)", kind("Туфли(балетки)", nil), "|ask|Туфли;Балетки"},
+	})
+}
+
+func TestGenderAndSeasonRules(t *testing.T) {
+	cases := []struct {
+		source        string
+		column        bool
+		gender, child string
+	}{
+		{"Кроссовки для мужчин", false, "Мужской|fixed", "Нет|fixed"},
+		{"Туфли для женщин", false, "Женский|fixed", "Нет|fixed"},
+		{"мужкие", true, "Мужской|fixed", "Нет|fixed"},
+		{"Ботинки женкие", false, "Женский|fixed", "Нет|fixed"},
+		{"Детская девочка", true, "|ask|Детский", "Да|fixed"},
+	}
+	var dict []dictCase
+	for _, tc := range cases {
+		gender, child := genderCells(tc.source, tc.column, nil)
+		dict = append(dict, dictCase{tc.source + "/gender", gender, tc.gender}, dictCase{tc.source + "/child", child, tc.child})
+	}
+	dict = append(dict,
+		dictCase{"Деми", usage("Деми", "Нет", nil), "Весенне-осенняя обувь|fixed"},
+		dictCase{"демисезон", usage("демисезон", "Нет", nil), "Весенне-осенняя обувь|fixed"},
+		dictCase{"Лето", usage("Лето", "Нет", nil), "Летняя обувь|fixed"},
+		dictCase{"Зима", usage("Зима", "Нет", nil), "Зимняя обувь|fixed"},
+		dictCase{"Всесезон", usage("Всесезон", "Нет", nil), "Круглосезонная обувь|fixed"},
+		dictCase{"круглогодичная", usage("круглогодичная", "Нет", nil), "Круглосезонная обувь|fixed"},
+	)
+	runDict(t, dict)
 }

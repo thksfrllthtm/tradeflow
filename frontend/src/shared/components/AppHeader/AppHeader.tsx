@@ -10,7 +10,7 @@ import { Menu, usePopover } from '../Popover/Popover'
 import './AppHeader.css'
 
 // home — главная, на неё ведут логотип и пункт «Главная».
-type AppSection = 'home' | 'estimates' | 'products' | 'nomenclature' | 'trademarks' | 'decisions' | 'ceramics' | 'utilFee' | 'exportCheck' | 'employees' | 'agentLog' | 'userActions' | 'documentsBase' | 'dataUpdates' | 'translator' | 'nct' | 'marking'
+type AppSection = 'home' | 'estimates' | 'products' | 'nomenclature' | 'trademarks' | 'decisions' | 'ceramics' | 'utilFee' | 'exportCheck' | 'employees' | 'agentLog' | 'userActions' | 'documentsBase' | 'dataUpdates' | 'markingDecisions' | 'translator' | 'nct' | 'marking'
 type Item = { value: AppSection; label: string; href: string; hint?: string }
 type Group = { label: string; items: Item[] }
 
@@ -36,6 +36,7 @@ const groups: Group[] = [
     { value: 'userActions', label: 'Журнал действий', href: paths.userActions, hint: 'Изменения, вход и выход сотрудников' },
     { value: 'documentsBase', label: 'База документов', href: paths.documentsBase, hint: 'Ответы «Документы для ввоза» по кодам и акты' },
     { value: 'dataUpdates', label: 'Обновление данных', href: paths.dataUpdates, hint: 'Номенклатура, перечень РК, антидемпинг, СУР, ТРОИС: даты, источники, загрузка' },
+    { value: 'markingDecisions', label: 'Решения маркировок', href: paths.markingDecisions, hint: 'Запомненные ответы маркировок: текст из файла поставщика → значение m-ark.asia' },
   ] },
 ]
 
@@ -43,7 +44,7 @@ const groups: Group[] = [
 // разделы только для администратора.
 const estimateSections: AppSection[] = ['estimates']
 const codeBaseSections: AppSection[] = ['products', 'decisions']
-const adminSections: AppSection[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates']
+const adminSections: AppSection[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates', 'markingDecisions']
 
 function initials(user: User) {
   const source = user.name?.trim() || user.email

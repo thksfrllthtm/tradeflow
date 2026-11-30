@@ -209,6 +209,39 @@ func (s *Server) saveMarkingDecision(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+func (s *Server) listMarkingDecisions(c *gin.Context) {
+	decisions, err := s.marking.ListDecisions(c.Request.Context())
+	if err != nil {
+		internalError(c)
+		return
+	}
+	c.JSON(http.StatusOK, decisions)
+}
+
+// updateMarkingDecision — изменить решение (field, oldSource): нет такого — 404, новый текст занят — 409.
+func (s *Server) updateMarkingDecision(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	var input struct {
+		Field     string `json:"field"`
+		OldSource string `json:"oldSource"`
+		Source    string `json:"source"`
+		Value     string `json:"value"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		badRequest(c, "Не удалось прочитать решение", "")
+		return
+	}
+	err := s.marking.UpdateDecision(c.Request.Context(), input.Field, input.OldSource, input.Source, input.Value)
+	switch {
+	case service.IsNotFound(err):
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": "Решение не найдено"}})
+	case err != nil:
+		markingError(c, err)
+	default:
+		c.Status(http.StatusNoContent)
+	}
+}
+
 func (s *Server) deleteMarkingDecision(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 	var input struct {

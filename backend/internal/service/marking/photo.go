@@ -62,6 +62,10 @@ func Photos(file io.ReaderAt, size int64, fileName, sheet string) map[int][]byte
 		return nil
 	}
 	defer book.Close()
+	// «TDSheet · L999» — лист с выбранным клиентом (parse.go): фото лежат на самом листе.
+	if at := strings.LastIndex(sheet, clientSep); at >= 0 && !slices.Contains(book.GetSheetList(), sheet) {
+		sheet = sheet[:at]
+	}
 	photos, covering := map[int][]byte{}, map[int][]byte{}
 	// ponytail: GetPictures на каждый рисунок — 443 фото ≈ 5 с; быстрее — читать картинки из zip по связям drawing.
 	if images, files, err := goods.SpanningImages(file, size, book, sheet); err == nil {

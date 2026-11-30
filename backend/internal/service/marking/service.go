@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 )
 
@@ -19,6 +20,8 @@ type Repository interface {
 	MarkingDecisions(ctx context.Context) (map[string]string, error)
 	SaveMarkingDecision(ctx context.Context, field, sourceKey, source, value string, userID int64) error
 	DeleteMarkingDecision(ctx context.Context, field, sourceKey string) error
+	ListMarkingDecisions(ctx context.Context) ([]repository.MarkingDecision, error)
+	UpdateMarkingDecision(ctx context.Context, field, oldKey, sourceKey, source, value string) error
 	Setting(ctx context.Context, key string) (string, error)
 	SaveSetting(ctx context.Context, key, value string, userID int64) error
 }
@@ -130,8 +133,48 @@ func (a *AIStatus) addDeadline(ctx context.Context) {
 	}
 }
 
+// Decisions — страница решений администратора: поля-списки (в порядке Fields) и все решения, в том числе по полям,
+// которых среди списков больше нет.
+type Decisions struct {
+	Fields    []Field                      `json:"fields"`
+	Decisions []repository.MarkingDecision `json:"decisions"`
+}
+
+func (s *Service) ListDecisions(ctx context.Context) (Decisions, error) {
+	decisions, err := s.repository.ListMarkingDecisions(ctx)
+	if err != nil {
+		return Decisions{}, err
+	}
+	fields := slices.DeleteFunc(Fields(), func(f Field) bool { return f.Options == nil })
+	return Decisions{Fields: fields, Decisions: decisions}, nil
+}
+
 // SaveDecision — запомнить решение человека: этот текст из файла в этом поле больше не спрашивается.
 func (s *Service) SaveDecision(ctx context.Context, field, source, value string, userID int64) error {
+	if err := validateDecision(field, source, value); err != nil {
+		return err
+	}
+	return s.repository.SaveMarkingDecision(ctx, field, NormKey(source), source, value, userID)
+}
+
+// UpdateDecision — изменить текст и/или значение решения (field, oldSource); автор прежний. Нет решения —
+// repository.ErrNotFound; новый текст уже занят другим решением этого поля — ConflictError.
+func (s *Service) UpdateDecision(ctx context.Context, field, oldSource, source, value string) error {
+	if err := validateDecision(field, source, value); err != nil {
+		return err
+	}
+	if strings.TrimSpace(oldSource) == "" {
+		return &service.ValidationError{Field: "oldSource", Message: "Не указан прежний текст из файла"}
+	}
+	err := s.repository.UpdateMarkingDecision(ctx, field, NormKey(oldSource), NormKey(source), source, value)
+	if errors.Is(err, repository.ErrMarkingDecisionExists) {
+		return &ConflictError{Message: "Для этого текста в этом поле решение уже есть"}
+	}
+	return err
+}
+
+// validateDecision — поле — список сайта, значение из него, текст из файла не пустой и не длиннее 500 символов.
+func validateDecision(field, source, value string) error {
 	options := Options(field)
 	switch {
 	case options == nil:
@@ -143,7 +186,7 @@ func (s *Service) SaveDecision(ctx context.Context, field, source, value string,
 	case utf8.RuneCountInString(source) > 500: // для вида обуви и сезона источник — всё наименование
 		return &service.ValidationError{Field: "source", Message: "Текст из файла длиннее 500 символов"}
 	}
-	return s.repository.SaveMarkingDecision(ctx, field, NormKey(source), source, value, userID)
+	return nil
 }
 
 // DeleteDecision — забыть решение человека: этот текст из файла в этом поле снова спрашивается (прежнее не

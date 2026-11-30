@@ -3,8 +3,10 @@ package repository
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -99,5 +101,99 @@ func TestMarkingFileQueries(t *testing.T) {
 	}
 	if sources[0] != `SELECT "source_key" FROM "marking_files" WHERE source_key <> ''` {
 		t.Errorf("ключи исходников:\n%s", sources[0])
+	}
+}
+
+// Список решений: автор — имя, иначе email, удалён — NULL (LEFT JOIN users); недавно изменённые сверху.
+func TestListMarkingDecisionsQuery(t *testing.T) {
+	repo, recorder := dryRunRepository(t)
+	_, _ = repo.ListMarkingDecisions(context.Background())
+	if len(recorder.sql) != 1 {
+		t.Fatalf("запросы %v", recorder.sql)
+	}
+	for _, part := range []string{"LEFT JOIN users u ON u.id = d.created_by", "COALESCE(NULLIF(u.name, ''), u.email) AS created_by",
+		"ORDER BY d.updated_at DESC"} {
+		if !strings.Contains(recorder.sql[0], part) {
+			t.Errorf("в запросе нет %q:\n%s", part, recorder.sql[0])
+		}
+	}
+}
+
+// Правка решения (на настоящей базе: TEST_DATABASE_URL, иначе тест пропускается): тот же ключ — меняются текст и
+// значение; другой ключ — старая строка заменена новой с прежним автором и датой создания; нет решения — ErrNotFound;
+// ключ занят — ErrMarkingDecisionExists и ничего не изменено.
+func TestUpdateMarkingDecision(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL не задан")
+	}
+	repo, err := Open(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	var userID int64
+	repo.db.Raw("SELECT id FROM users ORDER BY id LIMIT 1").Scan(&userID)
+	if userID == 0 {
+		t.Skip("в базе нет сотрудников")
+	}
+	const field = "test_marking_field"
+	defer repo.db.Exec("DELETE FROM marking_decisions WHERE field = ?", field)
+	for _, key := range []string{"a", "b"} {
+		if err := repo.SaveMarkingDecision(ctx, field, key, strings.ToUpper(key), "v", userID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	find := func(key string) (row struct {
+		Source, Value string
+		CreatedBy     *int64
+		CreatedAt     time.Time
+	}, ok bool) {
+		ok = repo.db.Raw("SELECT source, value, created_by, created_at FROM marking_decisions WHERE field = ? AND source_key = ?", field, key).Scan(&row).RowsAffected == 1
+		return row, ok
+	}
+	before, _ := find("a")
+
+	if err := repo.UpdateMarkingDecision(ctx, field, "a", "a", " A ", "w"); err != nil {
+		t.Fatal(err)
+	}
+	if row, ok := find("a"); !ok || row.Source != " A " || row.Value != "w" {
+		t.Errorf("тот же ключ: %+v %v", row, ok)
+	}
+	if err := repo.UpdateMarkingDecision(ctx, field, "a", "b", "B", "x"); !errors.Is(err, ErrMarkingDecisionExists) {
+		t.Errorf("ключ занят: %v", err)
+	}
+	if row, ok := find("a"); !ok || row.Value != "w" {
+		t.Errorf("после конфликта старая строка: %+v %v", row, ok)
+	}
+	if err := repo.UpdateMarkingDecision(ctx, field, "nope", "c", "C", "x"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("нет решения: %v", err)
+	}
+	if err := repo.UpdateMarkingDecision(ctx, field, "nope", "nope", "C", "x"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("нет решения, тот же ключ: %v", err)
+	}
+	if err := repo.UpdateMarkingDecision(ctx, field, "a", "c", "C", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := find("a"); ok {
+		t.Error("старая строка осталась")
+	}
+	if row, ok := find("c"); !ok || row.Source != "C" || row.Value != "x" || row.CreatedBy == nil || *row.CreatedBy != userID ||
+		!row.CreatedAt.Equal(before.CreatedAt) {
+		t.Errorf("новая строка: %+v %v, было %+v", row, ok, before)
+	}
+
+	items, err := repo.ListMarkingDecisions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mine []MarkingDecision
+	for _, item := range items {
+		if item.Field == field {
+			mine = append(mine, item)
+		}
+	}
+	if len(mine) != 2 || mine[0].Source != "C" || mine[0].CreatedBy == nil || *mine[0].CreatedBy == "" {
+		t.Errorf("список: %+v", mine)
 	}
 }

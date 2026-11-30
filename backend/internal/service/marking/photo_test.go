@@ -93,6 +93,10 @@ func TestPhotos(t *testing.T) {
 	if got := open(data, "ЗАКАЗ.XLSX", "Sheet1"); len(got) != 2 {
 		t.Errorf("расширение заглавными: %d фото", len(got))
 	}
+	// Лист с выбранным клиентом «Sheet1 · L999» — фото листа Sheet1.
+	if got := open(data, "заказ.xlsx", "Sheet1 · L999"); len(got) != 2 || !bytes.Equal(got[2], redPNG) {
+		t.Errorf("лист с клиентом: %d фото", len(got))
+	}
 
 	// Высокая картинка: строку 3 покрывает целиком — фото строк 2 и 3; в строку 4 заходит краем — не её фото.
 	tall := open(photoBook(t, colorBook, map[string][]byte{"K2": tinyPNG(t, red, 3, 45)}), "заказ.xlsx", "Sheet1")

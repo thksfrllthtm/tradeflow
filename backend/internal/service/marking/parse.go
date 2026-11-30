@@ -4,6 +4,7 @@ package marking
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"io"
 	"regexp"
@@ -21,9 +22,17 @@ func containsAny(text string, parts ...string) bool {
 }
 
 // classifyHeader — какое поле за заголовком столбца; sizesText — размеры текстом. Порядок важен:
-// «Материал верха КШП» и «Наименование КШП» не наши; «Кол-во пар в 1 коробке» — пар в коробке, а не итого.
+// «Материал верха КШП» и «Наименование КШП» не наши; «Кол-во пар в 1 коробке» и «Кол-во пар в месте» — пар в коробке,
+// «Кол-во мест» — коробки, а не итого. Голое «подошв» — не подошва: есть «Метод крепления подошвы». quantity —
+// «Количество» из 1С: итого пар, только если на листе нет столбца итого (findLayout). Английские «pairs», «ctn» —
+// целыми словами: «PAIRS/CTN», «QTY/CTN» — пар в коробке, «CTN NO.», «G.W./CTN» — не наши.
 func classifyHeader(header string) string {
 	h := NormKey(header)
+	words := strings.FieldsFunc(h, notWordRune)
+	hasWord := func(list ...string) bool {
+		return slices.ContainsFunc(words, func(word string) bool { return slices.Contains(list, word) })
+	}
+	perBox := strings.Contains(h, "/") || hasWord("per")
 	switch {
 	case h == "":
 		return ""
@@ -31,30 +40,45 @@ func classifyHeader(header string) string {
 		return "article"
 	case containsAny(h, "кшп"):
 		return ""
+	// «Цвет подкладки» — не подкладка и не цвет обуви.
+	case containsAny(h, "цвет", "颜色", "color") && containsAny(h, "подклад", "под-ка", "内衬", "鞋里", "内里", "подошв", "鞋底", "каблук", "鞋跟"):
+		return ""
 	case containsAny(h, "каблук", "鞋跟"):
 		return "heel"
-	case containsAny(h, "подкладк", "内衬", "鞋里") || h == "подклад":
+	case containsAny(h, "подклад", "под-ка", "内衬", "鞋里", "内里"):
 		return "lining"
-	case containsAny(h, "материал подошв", "鞋底") || h == "подошвы" || h == "подошва":
+	case containsAny(h, "материал подошв", "материал подошев", "материал низа", "鞋底") || h == "подошвы" || h == "подошва":
 		return "sole"
-	case containsAny(h, "материал верха", "鞋面") || h == "материал":
+	case containsAny(h, "материал верх", "матириал верх", "鞋面") || h == "материал":
 		return "upper"
-	case containsAny(h, "цвет", "颜色"):
+	case containsAny(h, "цвет", "颜色", "color"):
 		return "color"
-	case containsAny(h, "марка", "бренд", "品牌"):
+	case containsAny(h, "марка", "бренд", "品牌") || h == "тм":
 		return "brand"
-	case containsAny(h, "жен", "муж", "性别") || h == "пол":
+	case containsAny(h, "вид обуви", "类型") || h == "вид":
+		return "kind"
+	case containsAny(h, "сезон"):
+		return "season"
+	// «жен», «муж» — с начала слова: «Изображение» — не пол.
+	case slices.ContainsFunc(words, func(word string) bool { return strings.HasPrefix(word, "жен") || strings.HasPrefix(word, "муж") }) ||
+		containsAny(h, "性别") || h == "пол":
 		return "gender"
-	case containsAny(h, "пар в 1 коробке", "пар в одной коробке", "в кор", "单箱双数", "一个大盒双数"):
+	case containsAny(h, "пар в 1 коробке", "пар в одной коробке", "в кор", "пар в месте", "в одном месте", "单箱双数", "一个大盒双数") ||
+		strings.HasPrefix(h, "1 короб") ||
+		perBox && hasWord("pairs", "qty", "双数") && hasWord("ctn", "ctns", "carton", "cartons", "箱"):
 		return "pairsPerBox"
-	case containsAny(h, "общее кол-во пар", "итого пар", "总双数", "кол-во, ед") || h == "пар":
+	case containsAny(h, "общее кол-во пар", "итого пар", "пар всего", "总双数", "кол-во, ед") || h == "пар" ||
+		hasWord("pairs") && !perBox:
 		return "totalPairs"
-	case containsAny(h, "коробок", "кол-во, кор", "件数", "箱数") || h == "корб":
+	case containsAny(h, "коробок", "кол-во, кор", "кол-во мест", "件数", "箱数") || h == "корб" || h == "мест" ||
+		hasWord("ctn", "ctns", "cartons") && !perBox && !hasWord("no"):
 		return "boxes"
 	case containsAny(h, "размер", "ростовка", "配码"):
 		return "sizesText"
-	case containsAny(h, "наименование", "описание", "品名"):
+	case containsAny(h, "наименование", "номенклатура", "описание", "品名"):
 		return "name"
+	case h == "количество" || h == "кол-во":
+		return "quantity"
 	}
 	return ""
 }
@@ -90,6 +114,9 @@ func sizeHeader(text string) bool {
 	return len(parts) == 2 && err == nil && second == first+1 && second <= 48
 }
 
+// sizeLabel — размер из заголовка столбца: «36», «Размер 36» → «36».
+func sizeLabel(text string) string { return strings.TrimPrefix(NormKey(text), "размер ") }
+
 // sizeColumns — столбцы размеров: не меньше трёх заголовков-размеров подряд.
 func sizeColumns(row []string) map[int]string {
 	columns := map[int]string{}
@@ -97,13 +124,13 @@ func sizeColumns(row []string) map[int]string {
 	flush := func() {
 		if len(run) >= 3 {
 			for _, c := range run {
-				columns[c] = strings.TrimSpace(row[c])
+				columns[c] = sizeLabel(row[c])
 			}
 		}
 		run = run[:0]
 	}
 	for c, cell := range row {
-		if sizeHeader(cell) {
+		if sizeHeader(sizeLabel(cell)) {
 			run = append(run, c)
 		} else {
 			flush()
@@ -121,23 +148,115 @@ type layout struct {
 	qtyCol    int            // столбец количеств к размерам текстом (справа, без заголовка), -1 — нет
 	sizeCols  map[int]string // столбец → размер
 	data      []int          // индексы строк данных
+	clients   []client       // заказы нескольких клиентов (≥2), иначе nil
+	// clientNote — клиент не выбран: коробки и итого каждой строки — вопрос с этой заметкой.
+	clientNote string
 }
 
-// findLayout — строка заголовков среди первых 20 (где распознано больше всего полей); nil — нет столбца артикула.
+// client — столбцы коробок и итого одного клиента (-1 — нет).
+type client struct {
+	code         string
+	boxes, total int
+}
+
+// clientRe — код клиента в заголовке группы: «Quantity 订单 L999».
+var clientRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9])([A-Za-z]{1,2}\d{3,5})(?:[^A-Za-z0-9]|$)`)
+
+// clientGroups — заказы нескольких клиентов: в строке заголовков не меньше двух нераспознанных ячеек с кодом клиента
+// (объединённая ячейка — текст в первом столбце группы), под каждой до следующей в подзаголовке есть коробки или итого.
+// Иначе nil.
+func clientGroups(header, sub []string) []client {
+	var clients []client
+	var starts []int
+	for c, cell := range header {
+		if m := clientRe.FindStringSubmatch(cell); m != nil && classifyHeader(cell) == "" {
+			clients, starts = append(clients, client{m[1], -1, -1}), append(starts, c)
+		}
+	}
+	if len(clients) < 2 {
+		return nil
+	}
+	for i := range clients {
+		end := len(sub)
+		if i+1 < len(starts) {
+			end = starts[i+1]
+		}
+		for c := starts[i]; c < end; c++ {
+			switch classifyHeader(cellAt(sub, c)) {
+			case "boxes":
+				if clients[i].boxes < 0 {
+					clients[i].boxes = c
+				}
+			case "totalPairs":
+				if clients[i].total < 0 {
+					clients[i].total = c
+				}
+			}
+		}
+		if clients[i].boxes < 0 && clients[i].total < 0 {
+			return nil
+		}
+	}
+	return clients
+}
+
+// useClient — коробки и итого из столбцов клиента i; note — вопрос на этих ячейках, "" — без вопроса.
+func (l *layout) useClient(i int, note string) {
+	for key, col := range map[string]int{"boxes": l.clients[i].boxes, "totalPairs": l.clients[i].total} {
+		if col < 0 {
+			delete(l.columns, key)
+		} else {
+			l.columns[key] = col
+		}
+	}
+	l.clientNote = note
+}
+
+// brandColumn — столбец марки по значениям, когда нет заголовка (GIOVANNI BRUNO: марка в «Код товара»): свободный
+// столбец, где не меньше чем в 90% строк данных значение — марка из списка сайта; -1 — нет.
+func (l *layout) brandColumn() int {
+	brands := map[string]bool{}
+	for _, option := range Options("brand") {
+		brands[NormKey(option)] = true
+	}
+	taken := map[int]bool{}
+	for _, col := range l.columns {
+		taken[col] = true
+	}
+	width := 0
+	for _, i := range l.data {
+		width = max(width, len(l.rows[i]))
+	}
+	for col := 0; col < width; col++ {
+		if taken[col] {
+			continue
+		}
+		count := 0
+		for _, i := range l.data {
+			if brands[NormKey(cellAt(l.rows[i], col))] {
+				count++
+			}
+		}
+		if count*10 >= len(l.data)*9 {
+			return col
+		}
+	}
+	return -1
+}
+
+// findLayout — строка заголовков среди первых 20: со столбцом артикула и больше всего распознанных полей
+// (подзаголовок «CTN | Pairs» без артикула заголовком не станет); nil — нет столбца артикула.
 func findLayout(rows [][]string) *layout {
 	header, best := -1, 0
 	for i := 0; i < min(20, len(rows)); i++ {
-		if count := len(headerColumns(rows[i])); count > best {
-			header, best = i, count
+		if columns := headerColumns(rows[i]); len(columns) > best && len(columns["article"]) > 0 {
+			header, best = i, len(columns)
 		}
 	}
 	if header < 0 {
 		return nil
 	}
 	candidates := headerColumns(rows[header])
-	if len(candidates["article"]) == 0 {
-		return nil
-	}
 	nonEmpty := func(col int) int {
 		count := 0
 		for _, row := range rows[header+1:] {
@@ -155,16 +274,55 @@ func findLayout(rows [][]string) *layout {
 			article = col
 		}
 	}
+	// Двухстрочный заголовок: строка под ним без артикула, где не меньше двух полей (размеры — тоже поле), —
+	// подзаголовок; строка раздела «Женская обувь» — нет. Его ячейки — для столбцов, не распознанных основной строкой
+	// или распознанных только как «Количество» (объединённая ячейка над «Кол-во мест | Пар в месте»): основная важнее,
+	// её столбцы в candidates идут первыми. Артикул — только из основной.
+	var sub []string
+	if header+1 < len(rows) && cellAt(rows[header+1], article) == "" {
+		next := rows[header+1]
+		fields := headerColumns(next)
+		delete(fields, "article")
+		if len(sizeColumns(next)) > 0 {
+			fields["sizes"] = nil
+		}
+		if len(fields) >= 2 {
+			sub = next
+		}
+	}
+	for c, cell := range sub {
+		key, main := classifyHeader(cell), classifyHeader(cellAt(rows[header], c))
+		if key == "" || key == "article" || main != "" && main != "quantity" {
+			continue
+		}
+		candidates[key] = append(candidates[key], c)
+		if main == "quantity" {
+			candidates["quantity"] = slices.DeleteFunc(candidates["quantity"], func(col int) bool { return col == c })
+		}
+	}
+	// Подкладка дважды с одинаковым заголовком, а подошвы нет — ошибка шапки: во втором столбце подошва (RUBBER, ЭВА).
+	if lining := candidates["lining"]; len(lining) == 2 && len(candidates["sole"]) == 0 &&
+		NormKey(cellAt(rows[header], lining[0])) == NormKey(cellAt(rows[header], lining[1])) &&
+		NormKey(cellAt(sub, lining[0])) == NormKey(cellAt(sub, lining[1])) {
+		candidates["sole"], candidates["lining"] = lining[1:], lining[:1]
+	}
 	for key, cols := range candidates {
-		if key != "sizesText" {
+		if key != "sizesText" && key != "quantity" {
 			l.columns[key] = cols[0]
 		}
 	}
 	l.columns["article"] = article
+	if _, ok := l.columns["totalPairs"]; !ok && len(candidates["quantity"]) > 0 {
+		l.columns["totalPairs"] = candidates["quantity"][0]
+	}
+	if sub != nil {
+		l.clients = clientGroups(rows[header], sub)
+	}
 
+	// Размеры — в строке заголовка или до трёх строк ниже, пока в них нет артикула (между — служебные строки).
 	l.sizeCols = sizeColumns(rows[header])
-	if len(l.sizeCols) == 0 && header+1 < len(rows) && cellAt(rows[header+1], article) == "" {
-		l.sizeCols = sizeColumns(rows[header+1]) // двухстрочный заголовок
+	for i := header + 1; len(l.sizeCols) == 0 && i <= header+3 && i < len(rows) && cellAt(rows[i], article) == ""; i++ {
+		l.sizeCols = sizeColumns(rows[i])
 	}
 
 	for i := header + 1; i < len(rows); i++ {
@@ -175,24 +333,45 @@ func findLayout(rows [][]string) *layout {
 		l.data = append(l.data, i)
 	}
 
-	// Размеры текстом: из нескольких кандидатов — тот, что чаще разбирается в размеры с количествами.
-	// Количества бывают в соседнем справа столбце, только если у него нет заголовка.
+	if _, ok := l.columns["brand"]; !ok && len(l.data) > 0 {
+		if col := l.brandColumn(); col >= 0 {
+			l.columns["brand"] = col
+		}
+	}
+
+	// Размеры текстом: из нескольких кандидатов (кроме столбцов размеров «Размер 35») — тот, что чаще разбирается в
+	// размеры с количествами. Количества бывают в соседнем справа столбце, только если у него нет заголовка, или в
+	// другом столбце размеров (TOFA: «Размеры» 36-41, «Размерная сетка» 112211).
 	qtyCol := func(col int) int {
 		if cellAt(rows[header], col+1) != "" {
 			return -1
 		}
 		return col + 1
 	}
-	bestParsed := -1
+	var texts []int
 	for _, col := range candidates["sizesText"] {
-		parsed := 0
-		for _, i := range l.data {
-			if _, counts, _ := parseSizesText(cellAt(rows[i], col), cellAt(rows[i], qtyCol(col))); counts != nil {
-				parsed++
+		if _, ok := l.sizeCols[col]; !ok {
+			texts = append(texts, col)
+		}
+	}
+	bestParsed := -1
+	for _, col := range texts {
+		qtys := []int{qtyCol(col)}
+		for _, other := range texts {
+			if other != col {
+				qtys = append(qtys, other)
 			}
 		}
-		if parsed > bestParsed {
-			l.sizesText, l.qtyCol, bestParsed = col, qtyCol(col), parsed
+		for _, q := range qtys {
+			parsed := 0
+			for _, i := range l.data {
+				if _, counts, _ := parseSizesText(cellAt(rows[i], col), cellAt(rows[i], q)); counts != nil {
+					parsed++
+				}
+			}
+			if parsed > bestParsed {
+				l.sizesText, l.qtyCol, bestParsed = col, q, parsed
+			}
 		}
 	}
 	return l
@@ -245,32 +424,64 @@ func Parse(file io.ReaderAt, size int64, fileName, sheet string, learned map[str
 	}
 	defer book.Close()
 
-	result := &Result{FileName: fileName, Sheets: book.GetSheetList(), Fields: Fields()}
-	if sheet != "" && !slices.Contains(result.Sheets, sheet) {
-		return nil, &service.ValidationError{Field: "sheet", Message: "В файле нет листа «" + sheet + "»"}
+	// Лист с заказами нескольких клиентов в списке листов — сам лист (клиент не выбран: первый клиент, коробки и итого —
+	// вопрос) и по листу на клиента: «TDSheet», «TDSheet · L999», «TDSheet · LS7721». sheet — лист книги с клиентом
+	// или без. Коды клиентов повторяются — лист не делится, коробки и итого — вопрос.
+	names := book.GetSheetList()
+	result := &Result{FileName: fileName, Fields: Fields()}
+	noSheet := &service.ValidationError{Field: "sheet", Message: "В файле нет листа «" + sheet + "»"}
+	bookSheet, clientCode := sheet, ""
+	if at := strings.LastIndex(sheet, clientSep); at >= 0 && !slices.Contains(names, sheet) {
+		bookSheet, clientCode = sheet[:at], sheet[at+len(clientSep):]
+	}
+	if sheet != "" && !slices.Contains(names, bookSheet) {
+		return nil, noSheet
 	}
 	var chosen *layout
 	bestScore := -1
-	for _, name := range result.Sheets {
-		if sheet != "" && name != sheet {
+	for _, name := range names {
+		selected := sheet == "" || name == bookSheet
+		rows, err := readSheet(book, name)
+		if err != nil {
+			if selected {
+				return nil, err
+			}
+			result.Sheets = append(result.Sheets, name) // не выбранный лист со сбоем только называется
 			continue
 		}
-		rows, err := book.GetRows(name)
-		if err != nil {
-			return nil, &service.ValidationError{Field: "file", Message: "Не удалось прочитать лист «" + name + "»"}
-		}
-		if len(rows) > maxSheetRows {
-			return nil, &service.ValidationError{Field: "file", Message: fmt.Sprintf("Лист «%s» содержит больше %d строк", name, maxSheetRows)}
-		}
-		for _, row := range rows {
-			if len(row) > maxColumns {
-				return nil, &service.ValidationError{Field: "file", Message: fmt.Sprintf("Лист «%s» содержит больше %d столбцов", name, maxColumns)}
+		l := findLayout(rows)
+		result.Sheets = append(result.Sheets, name)
+		var codes []string
+		if l != nil {
+			for _, c := range l.clients {
+				codes = append(codes, c.code)
 			}
 		}
-		if l := findLayout(rows); l != nil {
-			if score := l.score(); score > bestScore {
-				chosen, bestScore, result.Sheet = l, score, name
+		unique := slices.Compact(slices.Sorted(slices.Values(codes)))
+		split := len(codes) > 0 && len(unique) == len(codes)
+		if split {
+			for _, code := range codes {
+				result.Sheets = append(result.Sheets, name+clientSep+code)
 			}
+		}
+		if l == nil || !selected {
+			continue
+		}
+		label := name
+		i := slices.Index(codes, clientCode)
+		switch {
+		case split && i >= 0:
+			l.useClient(i, "")
+			label = name + clientSep + clientCode
+		case clientCode != "":
+			return nil, noSheet
+		case split:
+			l.useClient(0, fmt.Sprintf("в файле заказы нескольких клиентов (%s): выберите лист с нужным клиентом", strings.Join(codes, ", ")))
+		case len(codes) > 0:
+			l.useClient(0, fmt.Sprintf("в файле заказы нескольких клиентов с одинаковым кодом (%s): коробки и итого взяты у первого — проверьте", strings.Join(unique, ", ")))
+		}
+		if score := l.score(); score > bestScore {
+			chosen, bestScore, result.Sheet = l, score, label
 		}
 	}
 	if chosen == nil {
@@ -287,6 +498,26 @@ func Parse(file io.ReaderAt, size int64, fileName, sheet string, learned map[str
 	return result, nil
 }
 
+// clientSep — разделитель листа и клиента в имени листа: «TDSheet · L999».
+const clientSep = " · "
+
+// readSheet — строки листа в пределах maxSheetRows × maxColumns.
+func readSheet(book *excelize.File, name string) ([][]string, error) {
+	rows, err := book.GetRows(name)
+	if err != nil {
+		return nil, &service.ValidationError{Field: "file", Message: "Не удалось прочитать лист «" + name + "»"}
+	}
+	if len(rows) > maxSheetRows {
+		return nil, &service.ValidationError{Field: "file", Message: fmt.Sprintf("Лист «%s» содержит больше %d строк", name, maxSheetRows)}
+	}
+	for _, row := range rows {
+		if len(row) > maxColumns {
+			return nil, &service.ValidationError{Field: "file", Message: fmt.Sprintf("Лист «%s» содержит больше %d столбцов", name, maxColumns)}
+		}
+	}
+	return rows, nil
+}
+
 // row — 15 ячеек одной строки данных и её сырые значения.
 func (l *layout) row(row []string, learned map[string]string) (map[string]Cell, map[string]string) {
 	raw := map[string]string{}
@@ -298,13 +529,23 @@ func (l *layout) row(row []string, learned map[string]string) (map[string]Cell, 
 	cells["brand"] = brand(raw["brand"], learned)
 	cells["article"] = text(raw["article"])
 	cells["color"] = color(raw["color"], learned)
-	cells["kind"] = kind(raw["name"], learned)
+	// Столбец «Вид обуви» или «Сезон» не решился («FW24») — решает наименование, если решается.
+	orName := func(cell Cell, byName func() Cell) Cell {
+		if cell.Status == StatusPending && raw["name"] != "" {
+			if named := byName(); named.Status == StatusOK || named.Status == StatusFixed {
+				return named
+			}
+		}
+		return cell
+	}
+	cells["kind"] = orName(kind(cmp.Or(raw["kind"], raw["name"]), learned), func() Cell { return kind(raw["name"], learned) })
 	if raw["gender"] != "" {
 		cells["gender"], cells["child"] = genderCells(raw["gender"], true, learned)
 	} else {
 		cells["gender"], cells["child"] = genderCells(raw["name"], false, learned)
 	}
-	cells["usage"] = usage(raw["name"], cells["child"].Value, learned)
+	cells["usage"] = orName(usage(cmp.Or(raw["season"], raw["name"]), cells["child"].Value, learned),
+		func() Cell { return usage(raw["name"], cells["child"].Value, learned) })
 	for _, field := range []string{"upper", "lining", "sole"} {
 		cells[field] = material(field, raw[field], learned)
 	}
@@ -314,6 +555,13 @@ func (l *layout) row(row []string, learned map[string]string) (map[string]Cell, 
 	if sizes := cells["sizes"]; unclear {
 		sizes.Status, sizes.Note = StatusAsk, strings.TrimPrefix(sizes.Note+"; не ясно, что значат цифры в скобках", "; ")
 		cells["sizes"] = sizes
+	}
+	if l.clientNote != "" {
+		for _, key := range []string{"boxes", "totalPairs"} {
+			cell := cells[key]
+			cell.Status, cell.Note = StatusAsk, strings.TrimPrefix(cell.Note+"; "+l.clientNote, "; ")
+			cells[key] = cell
+		}
 	}
 	return cells, raw
 }
@@ -360,22 +608,26 @@ func (l *layout) sizes(row []string) ([]sizeQty, string, bool) {
 
 var digitsRe = regexp.MustCompile(`\d+`)
 
+// sizesQtyRe — размеры через дефис и количества в той же ячейке через пробел или «/»: «36-41 222211», «32-37/111111».
+var sizesQtyRe = regexp.MustCompile(`^(\d{2}(?:-\d{2})+)(?:\s+|\s*/\s*)(\d+)$`)
+
 func isSize(text string) bool {
 	n, err := strconv.Atoi(text)
 	return err == nil && n >= 10 && n <= 50
 }
 
 // parseSizesText разбирает размеры текстом: «36-40 (12221)», «36-37-38-39-40（ 1-2-3-2-2）»,
-// «36,37,38 (1,2,2)», «40-41,42-43 (4,4)», «36 37 38» с количествами «1 2 3» в соседнем справа столбце.
+// «36,37,38 (1,2,2)», «40-41,42-43 (4,4)», «36-41 222211», «32-37/111111»; «36 37 38» и «36-37-38» с количествами
+// «1 2 3» в next — соседнем справа столбце или другом столбце размеров (если в самой ячейке количеств нет).
 // labels nil — размеров нет; counts nil — размеры есть, количеств нет. unclear — количества цифрой на размер и среди
 // них 0: «35-36 (10)» бывает и «35 — 1 пара», и «10 пар сдвоенного размера».
 func parseSizesText(text, next string) (labels []string, counts []int, unclear bool) {
 	text = strings.NewReplacer("（", "(", "）", ")", "，", ",").Replace(strings.TrimSpace(text))
-	sizesPart, qtyPart := text, ""
+	sizesPart, qtyPart, fromNext := text, next, true
 	if at := strings.Index(text, "("); at >= 0 {
-		sizesPart, qtyPart = strings.TrimSpace(text[:at]), text[at+1:]
-	} else if strings.Contains(text, " ") {
-		qtyPart = next
+		sizesPart, qtyPart, fromNext = strings.TrimSpace(text[:at]), text[at+1:], false
+	} else if m := sizesQtyRe.FindStringSubmatch(text); m != nil {
+		sizesPart, qtyPart, fromNext = m[1], m[2], false
 	}
 	if sizesPart == "" {
 		return nil, nil, false
@@ -417,6 +669,10 @@ func parseSizesText(text, next string) (labels []string, counts []int, unclear b
 	if len(labels) == 0 {
 		return nil, nil, false
 	}
+	// Соседний столбец — количества, только если размеров не меньше трёх: «36-37» и «12» — сдвоенный размер и 12 пар.
+	if fromNext && len(labels) < 3 {
+		return labels, nil, false
+	}
 	if len(qty) == 1 && len(labels) > 1 && len(qty[0]) == len(labels) {
 		qty = strings.Split(qty[0], "") // «(12221)» — по цифре на размер
 		unclear = slices.Contains(qty, "0")
@@ -452,9 +708,14 @@ func sizeQtyList(tokens []string) (labels []string, counts []int, unclear, ok bo
 	return labels, counts, ambiguous > 0, ambiguous < len(tokens)
 }
 
-// parseCount — целое неотрицательное число из ячейки; нецелое или не число — false.
+// parseCount — целое неотрицательное число из ячейки; нецелое или не число — false. Нулевая дробь в один-два знака
+// («8.0», «16,00» — так пишут 1С и формат числа в Excel) — целое; «1,000» — не число: похоже на разряды.
 func parseCount(text string) (int, bool) {
-	n, err := strconv.Atoi(strings.ReplaceAll(strings.TrimSpace(text), " ", ""))
+	text = strings.ReplaceAll(strings.TrimSpace(text), " ", "")
+	if whole, frac, ok := strings.Cut(strings.Replace(text, ",", ".", 1), "."); ok && len(frac) >= 1 && len(frac) <= 2 && strings.Trim(frac, "0") == "" {
+		text = whole
+	}
+	n, err := strconv.Atoi(text)
 	if err != nil || n < 0 || n > 1_000_000 {
 		return 0, false
 	}
@@ -500,6 +761,29 @@ func countCells(sizes []sizeQty, source, boxes, perBox, total string) (sizesCell
 		T = B * P
 		totalCell = recount(totalCell, total, T, "посчитано: коробок × пар в коробке", ByCalc)
 	}
+	// Коробок нет, итого кратно парам по размерам: размеры даны на одну коробку (TOFA: пар в коробке = сумме размеров;
+	// BONAVI из 1С: нет и пар в коробке). Ниже размеры умножаются на коробки. By пустой: коробки frontend не пересчитывает,
+	// а пары в коробке посчитаны не из коробок и итого — очищать их при правке коробок не нужно. Пар в коробке нет,
+	// а размеров меньше трёх («38 — 1, итого 8») — на коробку ли размеры, не ясно: всё посчитанное — вопрос.
+	guessed := false
+	if B == 0 && boxesCell.Status == StatusOK && S > 0 && T > S && T%S == 0 {
+		switch {
+		case P == S:
+			B = T / P
+		case P == 0 && perBoxCell.Status == StatusOK:
+			B, P = T/S, S
+			perBoxCell = recount(perBoxCell, perBox, P, "посчитано: пар по размерам на коробку", "")
+			guessed = len(sizes) < 3
+		}
+		if B > 0 {
+			boxesCell = recount(boxesCell, boxes, B, "посчитано: итого ÷ пар в коробке", "")
+		}
+		if guessed {
+			const check = "размеров меньше трёх: посчитано как на одну коробку — проверьте"
+			boxesCell.Status, boxesCell.Note = StatusAsk, "посчитано: итого ÷ пар по размерам; "+check
+			perBoxCell.Status, perBoxCell.Note = StatusAsk, "посчитано: пар по размерам на коробку; "+check
+		}
+	}
 	if S == 0 {
 		sizesCell = ask(source, "в файле нет количества по размерам")
 	} else {
@@ -517,6 +801,11 @@ func countCells(sizes []sizeQty, source, boxes, perBox, total string) (sizesCell
 				}
 			}
 			T = S * B
+			if guessed {
+				sizesCell = ask(source, fmt.Sprintf("размеров меньше трёх: посчитаны как на одну коробку и умножены на %d — проверьте", B))
+				sizesCell.Value = formatSizes(sizes, B)
+				sizesCell.Reason = ReasonSizes
+			}
 		case T == 0 && B == 0:
 			T = S
 			sizesCell = Cell{Source: source, Value: formatSizes(sizes, 1), Status: StatusOK}
