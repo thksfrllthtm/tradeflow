@@ -1,0 +1,52 @@
+# Ежедневная резервная копия базы Railway в Cloudflare R2: pg_dump 17 (образ pgvector/pgvector:pg17 — клиент
+# той же версии, что сервер), проверка pg_restore --list, загрузка в s3://<бакет>/backups/tradeflow-ГГГГ-ММ-ДД.dump.
+# Секреты репозитория: BACKUP_DATABASE_URL (DATABASE_PUBLIC_URL сервиса базы Railway), R2_ACCOUNT_ID,
+# R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET (тот же бакет, что у фото). Папку backups/ сборка мусора фото
+# не трогает: она удаляет только ключи <64 hex>.jpg|png и marking/<id>-<32 hex>.xlsx|xls (photostore.go).
+# Старые копии удаляет правило жизненного цикла R2 (prefix backups/, через 30 дней). Восстановление — deploy/README.md.
+name: Резервная копия базы
+
+on:
+  schedule:
+    - cron: "41 21 * * *" # каждый день 21:41 UTC = 02:41 в Казахстане; не ровно в начале часа — тогда GitHub чаще задерживает и пропускает запуски
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Выгрузка и загрузка в R2
+        env:
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          # Новые AWS CLI считают контрольные суммы, которые R2 не принимает.
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: |
+          if [ -z "$DATABASE_URL" ] || [ -z "$R2_ACCOUNT_ID" ] || [ -z "$R2_BUCKET" ] \
+            || [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "Не заданы секреты BACKUP_DATABASE_URL, R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY и R2_BUCKET" >&2
+            exit 1
+          fi
+          file="tradeflow-$(date -u +%F).dump"
+          # Строка подключения — только через env (-e без значения), не аргументом: аргументы видны в логе и ps.
+          docker run --rm -e DATABASE_URL pgvector/pgvector:pg17 \
+            sh -c 'pg_dump --format=custom --no-owner --no-privileges "$DATABASE_URL"' > "$file"
+          size=$(stat -c %s "$file")
+          if [ "$size" -lt 1048576 ]; then
+            echo "Выгрузка меньше 1 МБ ($size байт) — похоже, база пустая или выгрузка оборвалась" >&2
+            exit 1
+          fi
+          if ! docker run --rm -v "$PWD:/b" pgvector/pgvector:pg17 pg_restore --list "/b/$file" > /dev/null; then
+            echo "pg_restore не читает выгрузку" >&2
+            exit 1
+          fi
+          aws s3 cp "$file" "s3://$R2_BUCKET/backups/$file" \
+            --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --region auto --no-progress
+          echo "Загружено: backups/$file, $(numfmt --to=iec "$size")"
