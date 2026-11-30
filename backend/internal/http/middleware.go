@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/gin-gonic/gin"
@@ -19,6 +20,15 @@ func (s *Server) requireUser(c *gin.Context) {
 	if err != nil {
 		unauthorized(c)
 		return
+	}
+	// Маркировщику — только «Маркировки», вход и «Справочник» в шапке; любой другой (и новый) раздел закрыт.
+	if user.Role == repository.RoleMarker {
+		path := c.FullPath()
+		if !strings.HasPrefix(path, "/api/auth/") && !strings.HasPrefix(path, "/api/marking/") &&
+			(c.Request.Method != http.MethodGet || path != "/api/hints") {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел недоступен маркировщику", "code": "forbidden"}})
+			return
+		}
 	}
 	c.Set(userContextKey, user)
 	c.Next()
@@ -38,6 +48,35 @@ func (s *Server) requireAdmin(c *gin.Context) {
 func (s *Server) requireTranslator(c *gin.Context) {
 	if role := currentUser(c).Role; role != repository.RoleAdmin && role != repository.RoleTranslator {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел «Переводчик» доступен переводчикам и администратору", "code": "forbidden"}})
+		return
+	}
+	c.Next()
+}
+
+// requireMarking follows requireUser on «Маркировки»: markers and administrators only.
+func (s *Server) requireMarking(c *gin.Context) {
+	if role := currentUser(c).Role; role != repository.RoleAdmin && role != repository.RoleMarker {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел «Маркировки» доступен маркировщикам и администратору", "code": "forbidden"}})
+		return
+	}
+	c.Next()
+}
+
+// requireOwnMarkingFile follows requireMarking on /api/marking/files/:id: only the uploader works with a file,
+// an administrator included; someone else's file (or one without an uploader) answers 404 like a missing one.
+func (s *Server) requireOwnMarkingFile(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		c.Abort()
+		return
+	}
+	owner, err := s.marking.FileOwner(c.Request.Context(), id)
+	if err == nil && owner != currentUser(c).ID {
+		err = repository.ErrNotFound
+	}
+	if err != nil {
+		markingError(c, err)
+		c.Abort()
 		return
 	}
 	c.Next()

@@ -24,7 +24,8 @@ import (
 type FileRepository interface {
 	CreateMarkingFile(ctx context.Context, file *repository.MarkingFile) error
 	SetMarkingFileSource(ctx context.Context, id int64, key string) error
-	MarkingFiles(ctx context.Context) ([]repository.MarkingFileSummary, error)
+	MarkingFiles(ctx context.Context, userID int64) ([]repository.MarkingFileSummary, error)
+	MarkingFileOwner(ctx context.Context, id int64) (int64, error)
 	MarkingFile(ctx context.Context, id int64) (repository.MarkingFile, error)
 	SaveMarkingTable(ctx context.Context, file *repository.MarkingFile, withRemarks bool) error
 	ReplaceMarkingSheet(ctx context.Context, file *repository.MarkingFile) error
@@ -145,9 +146,14 @@ func setRows(file *repository.MarkingFile, rows []Row) error {
 	return nil
 }
 
-// Files — список файлов, новые сверху.
-func (s *Service) Files(ctx context.Context) ([]repository.MarkingFileSummary, error) {
-	return s.files.MarkingFiles(ctx)
+// Files — список файлов сотрудника userID, новые сверху.
+func (s *Service) Files(ctx context.Context, userID int64) ([]repository.MarkingFileSummary, error) {
+	return s.files.MarkingFiles(ctx, userID)
+}
+
+// FileOwner — кто загрузил файл; файла нет или загрузивший неизвестен — repository.ErrNotFound.
+func (s *Service) FileOwner(ctx context.Context, id int64) (int64, error) {
+	return s.files.MarkingFileOwner(ctx, id)
 }
 
 // File — сохранённый файл; нет такого — repository.ErrNotFound.

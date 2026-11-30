@@ -69,7 +69,7 @@ func (r *Repository) EstimateCountsByUser(ctx context.Context) (map[int64]int64,
 	return counts, nil
 }
 
-// DeleteUser удаляет сотрудника в одной транзакции. Его сметы, документы переводчика и авторство
+// DeleteUser удаляет сотрудника в одной транзакции. Его сметы, документы переводчика, файлы маркировок и авторство
 // записей справочников переходят к heirID (администратору, который удаляет): иначе сметы удалились бы вместе с
 // сотрудником (ON DELETE CASCADE), а записи справочников не дали бы его удалить. Сессии
 // удаляются каскадом, в керамике и журналах загрузок ссылка обнуляется. Возвращает число
@@ -89,8 +89,11 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 				}
 			}
 		}
-		if err := tx.Table("translator_documents").Where("created_by = ?", id).Update("created_by", heirID).Error; err != nil {
-			return err
+		// Файлы маркировок видит только загрузивший: без передачи они стали бы ничьими (created_by NULL) и недоступными.
+		for _, table := range []string{"translator_documents", "marking_files"} {
+			if err := tx.Table(table).Where("created_by = ?", id).Update("created_by", heirID).Error; err != nil {
+				return err
+			}
 		}
 		deleted := tx.Delete(&User{}, id)
 		if deleted.Error != nil {

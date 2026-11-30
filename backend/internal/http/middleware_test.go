@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ func routerAs(role string) *gin.Engine {
 	router.GET("/nct-only", signedIn, server.requireNCT, func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	router.GET("/estimates", signedIn, server.requireEstimates, func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	router.GET("/ceramics", signedIn, server.requireCeramics, func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	router.GET("/marking", signedIn, server.requireMarking, func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	router.GET("/export-check", signedIn, server.requireExportCheck, func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	router.GET("/scope", signedIn, func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"scope": estimateScope(c)}) })
 	return router
@@ -34,6 +36,7 @@ func TestRequireAdminAllowsOnlyAdministrators(t *testing.T) {
 		repository.RoleTranslator: http.StatusForbidden,
 		repository.RoleBroker:     http.StatusForbidden,
 		repository.RoleAccountant: http.StatusForbidden,
+		repository.RoleMarker:     http.StatusForbidden,
 		"":                        http.StatusForbidden,
 	} {
 		response := httptest.NewRecorder()
@@ -51,6 +54,7 @@ func TestRequireTranslatorAllowsTranslatorsAndAdministrators(t *testing.T) {
 		repository.RoleBroker:     http.StatusForbidden,
 		repository.RoleInvoicer:   http.StatusForbidden,
 		repository.RoleAccountant: http.StatusForbidden,
+		repository.RoleMarker:     http.StatusForbidden,
 		"":                        http.StatusForbidden,
 	} {
 		response := httptest.NewRecorder()
@@ -68,6 +72,7 @@ func TestRequireNCTAllowsAccountantsAndAdministrators(t *testing.T) {
 		repository.RoleInvoicer:   http.StatusForbidden,
 		repository.RoleTranslator: http.StatusForbidden,
 		repository.RoleBroker:     http.StatusForbidden,
+		repository.RoleMarker:     http.StatusForbidden,
 		"":                        http.StatusForbidden,
 	} {
 		response := httptest.NewRecorder()
@@ -78,6 +83,77 @@ func TestRequireNCTAllowsAccountantsAndAdministrators(t *testing.T) {
 	}
 }
 
+func TestRequireMarkingAllowsMarkersAndAdministrators(t *testing.T) {
+	for role, want := range map[string]int{
+		repository.RoleAdmin:      http.StatusNoContent,
+		repository.RoleMarker:     http.StatusNoContent,
+		repository.RoleInvoicer:   http.StatusForbidden,
+		repository.RoleTranslator: http.StatusForbidden,
+		repository.RoleBroker:     http.StatusForbidden,
+		repository.RoleAccountant: http.StatusForbidden,
+		"":                        http.StatusForbidden,
+	} {
+		response := httptest.NewRecorder()
+		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/marking", nil))
+		if response.Code != want {
+			t.Fatalf("role %q: expected %d, got %d", role, want, response.Code)
+		}
+	}
+}
+
+// Маркировщику — только /api/auth/*, /api/marking/* и GET /api/hints (белый список requireUser на настоящем Router).
+// Разделы, открытые всем вошедшим (и прошедшие бы проверки ролей ниже), — 403 forbidden; для инвойсера те же
+// маршруты не 403, то есть закрывает именно белый список.
+func TestRequireUserLimitsMarkerToMarking(t *testing.T) {
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, "/api/tnved-nomenclature"},
+		{http.MethodPost, "/api/tnved-nomenclature/lookup"},
+		{http.MethodGet, "/api/tnved-antidumping"},
+		{http.MethodGet, "/api/risk-indicators"},
+		{http.MethodGet, "/api/trademarks"},
+		{http.MethodGet, "/api/util-fee"},
+		{http.MethodPost, "/api/util-fee"},
+		{http.MethodGet, "/api/tnved-agent/reference"},
+		{http.MethodGet, "/api/photos/x"},
+		{http.MethodGet, "/api/rates/nbk"},
+		{http.MethodGet, "/api/product-directory"},
+		{http.MethodGet, "/api/code-decisions"},
+		{http.MethodPost, "/api/goods/parse-xlsx"},
+		{http.MethodGet, "/api/goods-estimates"},
+		{http.MethodPost, "/api/export-check"},
+	} {
+		marker, _ := markingServer(repository.RoleMarker)
+		response := serveMarking(marker, true, httptest.NewRequest(route.method, route.path, nil))
+		if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), `"code":"forbidden"`) {
+			t.Errorf("маркировщик %s %s: %d %s", route.method, route.path, response.Code, response.Body.String())
+		}
+		invoicer, _ := markingServer(repository.RoleInvoicer)
+		if response := serveMarking(invoicer, true, httptest.NewRequest(route.method, route.path, nil)); response.Code == http.StatusForbidden {
+			t.Errorf("инвойсер %s %s: 403 — проверка не отличает белый список", route.method, route.path)
+		}
+	}
+	// PUT /api/hints правит только администратор: маркировщику 403, хотя GET того же адреса открыт.
+	for _, route := range []struct {
+		method, path string
+		forbidden    bool
+	}{
+		{http.MethodPut, "/api/hints", true},
+		{http.MethodGet, "/api/hints", false},
+		{http.MethodGet, "/api/auth/me", false},
+		{http.MethodGet, "/api/marking/files", false},
+	} {
+		marker, _ := markingServer(repository.RoleMarker)
+		response := serveMarking(marker, true, httptest.NewRequest(route.method, route.path, strings.NewReader("{}")))
+		if (response.Code == http.StatusForbidden) != route.forbidden || response.Code == http.StatusUnauthorized {
+			t.Errorf("маркировщик %s %s: %d %s", route.method, route.path, response.Code, response.Body.String())
+		}
+	}
+	marker, _ := markingServer(repository.RoleMarker)
+	if response := markingGet(marker, "/api/auth/me"); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"role":"marker"`) {
+		t.Errorf("маркировщик GET /api/auth/me: %d %s", response.Code, response.Body.String())
+	}
+}
+
 func TestRequireEstimatesBlocksTranslatorsAndAccountants(t *testing.T) {
 	for role, want := range map[string]int{
 		repository.RoleAdmin:      http.StatusNoContent,
@@ -85,6 +161,8 @@ func TestRequireEstimatesBlocksTranslatorsAndAccountants(t *testing.T) {
 		repository.RoleBroker:     http.StatusNoContent,
 		repository.RoleTranslator: http.StatusForbidden,
 		repository.RoleAccountant: http.StatusForbidden,
+		// Маркировщика закрывает белый список requireUser (TestRequireUserLimitsMarkerToMarking), а не эта проверка.
+		repository.RoleMarker: http.StatusNoContent,
 	} {
 		response := httptest.NewRecorder()
 		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/estimates", nil))
@@ -101,6 +179,8 @@ func TestRequireCeramicsBlocksTranslatorsAccountantsAndBrokers(t *testing.T) {
 		repository.RoleBroker:     http.StatusForbidden,
 		repository.RoleTranslator: http.StatusForbidden,
 		repository.RoleAccountant: http.StatusForbidden,
+		// Маркировщика закрывает белый список requireUser (TestRequireUserLimitsMarkerToMarking), а не эта проверка.
+		repository.RoleMarker: http.StatusNoContent,
 	} {
 		response := httptest.NewRecorder()
 		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/ceramics", nil))
@@ -117,6 +197,8 @@ func TestRequireExportCheckBlocksAccountantsAndBrokers(t *testing.T) {
 		repository.RoleBroker:     http.StatusForbidden,
 		repository.RoleTranslator: http.StatusNoContent,
 		repository.RoleAccountant: http.StatusForbidden,
+		// Маркировщика закрывает белый список requireUser (TestRequireUserLimitsMarkerToMarking), а не эта проверка.
+		repository.RoleMarker: http.StatusNoContent,
 	} {
 		response := httptest.NewRecorder()
 		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/export-check", nil))
@@ -133,6 +215,8 @@ func TestRequireNotTranslatorBlocksOnlyTranslators(t *testing.T) {
 		repository.RoleBroker:     http.StatusNoContent,
 		repository.RoleAccountant: http.StatusNoContent,
 		repository.RoleTranslator: http.StatusForbidden,
+		// Маркировщика закрывает белый список requireUser (TestRequireUserLimitsMarkerToMarking), а не эта проверка.
+		repository.RoleMarker: http.StatusNoContent,
 	} {
 		response := httptest.NewRecorder()
 		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/not-translator", nil))
@@ -148,6 +232,7 @@ func TestEstimateScopeLetsOnlyAdministratorsSeeEveryone(t *testing.T) {
 		repository.RoleInvoicer:   `{"scope":7}`,
 		repository.RoleBroker:     `{"scope":7}`,
 		repository.RoleAccountant: `{"scope":7}`,
+		repository.RoleMarker:     `{"scope":7}`,
 	} {
 		response := httptest.NewRecorder()
 		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/scope", nil))

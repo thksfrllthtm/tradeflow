@@ -9,7 +9,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// Список файлов не читает jsonb таблицы: только счётчики, имя загрузившего — через LEFT JOIN users, новые сверху, 200.
+// Список файлов — только свои, не читает jsonb таблицы: только счётчики, имя загрузившего — через LEFT JOIN users,
+// новые сверху, 200.
 // Записи меняют только свои колонки: сохранение без замечаний их не трогает, смена листа сбрасывает проверку и выгрузку.
 // Сохранение таблицы и итога проверки — только на том же листе (условие в самом UPDATE), пустая таблица — только
 // поверх пустой; не изменено — причина читается вторым запросом.
@@ -24,7 +25,7 @@ func TestMarkingFileQueries(t *testing.T) {
 		f()
 		return recorder.sql[from:]
 	}
-	list := run(func() { _, _ = repo.MarkingFiles(ctx) })
+	list := run(func() { _, _ = repo.MarkingFiles(ctx, 3) })
 	one := run(func() { _, _ = repo.MarkingFile(ctx, 7) })
 	file := &MarkingFile{ID: 7, TableRows: JSON("[]"), Remarks: JSON("[]"), CheckAI: JSON("{}"), Sheets: JSON(`["Лист1"]`), Sheet: "Лист1", RowCount: 2, ReadyCount: 1, AskCount: 3, RemarkCount: 4}
 	var tableErr error
@@ -38,6 +39,12 @@ func TestMarkingFileQueries(t *testing.T) {
 	empty.RowCount = 0
 	emptyTable := run(func() { _ = repo.SaveMarkingTable(ctx, &empty, false) })
 	sources := run(func() { _, _ = repo.MarkingSourceKeys(ctx) })
+	var ownerErr error
+	owner := run(func() { _, ownerErr = repo.MarkingFileOwner(ctx, 7) })
+	// В DryRun строк нет — как файла нет: ErrNotFound.
+	if len(owner) != 1 || owner[0] != `SELECT "created_by" FROM "marking_files" WHERE id = 7` || !errors.Is(ownerErr, ErrNotFound) {
+		t.Errorf("владелец файла: %v, %v", owner, ownerErr)
+	}
 
 	for name, got := range map[string][]string{"список": list, "файл": one, "смена листа": sheet, "выгрузка": exported, "удаление": deleted, "ключи": sources} {
 		if len(got) != 1 {
@@ -53,7 +60,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	if !errors.Is(tableErr, ErrNotFound) {
 		t.Errorf("файла нет: %v", tableErr)
 	}
-	for _, part := range []string{"LEFT JOIN users u ON u.id = f.created_by", "f.row_count AS rows", "f.checked_at IS NOT NULL AS checked",
+	for _, part := range []string{"LEFT JOIN users u ON u.id = f.created_by", "WHERE f.created_by = 3", "f.row_count AS rows", "f.checked_at IS NOT NULL AS checked",
 		"f.source_key <> '' AS has_source", "ORDER BY f.created_at DESC, f.id DESC", "LIMIT 200"} {
 		if !strings.Contains(list[0], part) {
 			t.Errorf("в списке нет %q:\n%s", part, list[0])

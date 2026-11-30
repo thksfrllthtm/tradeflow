@@ -57,16 +57,29 @@ func (r *Repository) CreateMarkingFile(ctx context.Context, file *MarkingFile) e
 	return r.db.WithContext(ctx).Create(file).Error
 }
 
+// MarkingFiles — файлы сотрудника userID (чужие не видит никто, и администратор тоже).
 // ponytail: без постраничной выдачи — последние 200 файлов; добавить offset, когда их станет больше.
-func (r *Repository) MarkingFiles(ctx context.Context) ([]MarkingFileSummary, error) {
+func (r *Repository) MarkingFiles(ctx context.Context, userID int64) ([]MarkingFileSummary, error) {
 	items := []MarkingFileSummary{}
 	err := r.db.WithContext(ctx).Table("marking_files AS f").
-		Joins("LEFT JOIN users u ON u.id = f.created_by").
+		Joins("LEFT JOIN users u ON u.id = f.created_by").Where("f.created_by = ?", userID).
 		Select(`f.id, f.name, f.sheet, f.row_count AS rows, f.ready_count AS ready, f.ask_count AS ask,
 			f.checked_at IS NOT NULL AS checked, f.remark_count AS remarks, f.exported_at, f.source_key <> '' AS has_source,
 			COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name, f.created_at`).
 		Order("f.created_at DESC, f.id DESC").Limit(200).Scan(&items).Error
 	return items, err
+}
+
+// MarkingFileOwner — кто загрузил файл; файла нет или загрузивший неизвестен (created_by NULL) — ErrNotFound.
+func (r *Repository) MarkingFileOwner(ctx context.Context, id int64) (int64, error) {
+	var owners []*int64
+	if err := r.db.WithContext(ctx).Model(&MarkingFile{}).Where("id = ?", id).Pluck("created_by", &owners).Error; err != nil {
+		return 0, err
+	}
+	if len(owners) == 0 || owners[0] == nil {
+		return 0, ErrNotFound
+	}
+	return *owners[0], nil
 }
 
 func (r *Repository) MarkingFile(ctx context.Context, id int64) (MarkingFile, error) {

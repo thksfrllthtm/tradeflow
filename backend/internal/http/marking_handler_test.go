@@ -97,16 +97,30 @@ func (r *markingRepository) SetMarkingFileSource(_ context.Context, id int64, ke
 	return err
 }
 
-// MarkingFiles — как SQL репозитория: новые сверху, имя загрузившего — «Alina» (сотрудник 1).
-func (r *markingRepository) MarkingFiles(context.Context) ([]repository.MarkingFileSummary, error) {
+// MarkingFiles — как SQL репозитория: только файлы userID, новые сверху, имя загрузившего — «Alina» (сотрудник 1).
+func (r *markingRepository) MarkingFiles(_ context.Context, userID int64) ([]repository.MarkingFileSummary, error) {
 	items := []repository.MarkingFileSummary{}
 	for _, id := range slices.Backward(slices.Sorted(maps.Keys(r.files))) {
 		f := r.files[id]
+		if f.CreatedBy == nil || *f.CreatedBy != userID {
+			continue
+		}
 		items = append(items, repository.MarkingFileSummary{ID: f.ID, Name: f.Name, Sheet: f.Sheet, Rows: f.RowCount,
 			Ready: f.ReadyCount, Ask: f.AskCount, Checked: f.CheckedAt != nil, Remarks: f.RemarkCount, ExportedAt: f.ExportedAt,
 			HasSource: f.SourceKey != "", CreatedByName: "Alina", CreatedAt: f.CreatedAt})
 	}
 	return items, nil
+}
+
+func (r *markingRepository) MarkingFileOwner(_ context.Context, id int64) (int64, error) {
+	file, err := r.file(id)
+	if err != nil {
+		return 0, err
+	}
+	if file.CreatedBy == nil {
+		return 0, repository.ErrNotFound
+	}
+	return *file.CreatedBy, nil
 }
 
 func (r *markingRepository) MarkingFile(_ context.Context, id int64) (repository.MarkingFile, error) {
@@ -279,7 +293,8 @@ var markingRoutes = []struct{ method, path, body string }{
 	{http.MethodPut, "/api/marking/ai", `{"firstEnabled":true,"secondEnabled":true}`},
 }
 
-// Маркировки — только администратору: без входа 401, сотрудникам 403 на настоящих маршрутах; данные не меняются.
+// Маркировки — администратору и маркировщику: без входа 401, остальным сотрудникам 403 на настоящих маршрутах;
+// данные не меняются.
 func TestMarkingRoutesRequireAdmin(t *testing.T) {
 	for _, route := range markingRoutes {
 		server, _ := markingServer(repository.RoleAdmin)
@@ -306,6 +321,14 @@ func TestMarkingRoutesRequireAdmin(t *testing.T) {
 		if response := markingGet(server, target); response.Code != http.StatusOK {
 			t.Errorf("администратор GET %s: %d %s", target, response.Code, response.Body.String())
 		}
+	}
+	// Маркировщик проходит в файлы, но не в настройки ИИ.
+	marker, _ := markingServer(repository.RoleMarker)
+	if response := markingGet(marker, "/api/marking/files"); response.Code != http.StatusOK {
+		t.Errorf("маркировщик GET /api/marking/files: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingGet(marker, "/api/marking/ai"); response.Code != http.StatusForbidden {
+		t.Errorf("маркировщик GET /api/marking/ai: %d", response.Code)
 	}
 }
 
@@ -729,6 +752,59 @@ func TestMarkingFileNotFound(t *testing.T) {
 	if response := markingGet(server, "/api/marking/files/abc"); response.Code != http.StatusBadRequest {
 		t.Errorf("неверный id: %d", response.Code)
 	}
+}
+
+// Файлы у каждого свои: файл маркировщика 1 не виден в списке другого маркировщика и администратора, а маршруты
+// с его id отвечают 404 «Файл не найден» как несуществующему, данные не меняются. Владелец работает с файлом.
+// Файл без загрузившего (created_by NULL) — 404 всем, и в список не попадает.
+func TestMarkingFilesOwnOnly(t *testing.T) {
+	// as — сервер маркировок поверх repo, вход — сотрудником id с ролью role.
+	as := func(repo *markingRepository, id int64, role string) *Server {
+		server, _ := markingServer(role)
+		server.auth = auth.NewAuthService(sessionUser{user: repository.User{ID: id, Email: "b@test", Role: role}}, time.Hour)
+		useSlots(server, repo, &markingSlot{name: "first"}, &markingSlot{name: "second"})
+		return server
+	}
+	expectHidden := func(t *testing.T, who string, server *Server, repo *markingRepository, id int64) {
+		t.Helper()
+		before := *repo.files[id]
+		if response := markingGet(server, "/api/marking/files"); response.Code != http.StatusOK || response.Body.String() != "[]" {
+			t.Errorf("%s: список %d %s", who, response.Code, response.Body.String())
+		}
+		for _, route := range markingRoutes {
+			if !strings.Contains(route.path, "/files/1") {
+				continue
+			}
+			target := strings.Replace(route.path, "/files/1", "/files/"+strconv.FormatInt(id, 10), 1)
+			response := markingSend(server, route.method, target, route.body)
+			if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), "Файл не найден") {
+				t.Errorf("%s %s %s: %d %s", who, route.method, target, response.Code, response.Body.String())
+			}
+		}
+		if len(repo.files) != 1 || !reflectEqualFile(before, *repo.files[id]) {
+			t.Errorf("%s: изменён файл, файлов %d", who, len(repo.files))
+		}
+	}
+
+	_, repo := markingServer(repository.RoleMarker)
+	id := addFile(t, repo, "заказ.xlsx", checkRowsJSON, "") // загрузил сотрудник 1
+	expectHidden(t, "другой маркировщик", as(repo, 2, repository.RoleMarker), repo, id)
+	expectHidden(t, "администратор", as(repo, 2, repository.RoleAdmin), repo, id)
+
+	owner := as(repo, 1, repository.RoleMarker)
+	if opened := decodeFile(t, markingGet(owner, "/api/marking/files/"+strconv.FormatInt(id, 10)), http.StatusOK); opened.ID != id || opened.FileName != "заказ.xlsx" {
+		t.Errorf("владелец: %+v", opened)
+	}
+	if items := markingList(t, owner); len(items) != 1 || items[0].ID != id {
+		t.Errorf("владелец, список %+v", items)
+	}
+	if response := markingGet(owner, "/api/marking/files/"+strconv.FormatInt(id, 10)+"/export"); response.Code != http.StatusOK {
+		t.Errorf("владелец, выгрузка %d %s", response.Code, response.Body.String())
+	}
+
+	repo.files[id].CreatedBy = nil
+	expectHidden(t, "без загрузившего, сотрудник 1", as(repo, 1, repository.RoleMarker), repo, id)
+	expectHidden(t, "без загрузившего, администратор 1", as(repo, 1, repository.RoleAdmin), repo, id)
 }
 
 // twoSheetBook — xlsx с листами Sheet1 (одна строка заказа) и «Второй» (две строки).

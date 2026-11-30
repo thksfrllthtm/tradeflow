@@ -438,22 +438,24 @@ func (s *Server) Router() *gin.Engine {
 	nctRoutes.DELETE("/rows/:id/request", s.deleteNCTRequest)
 	nctRoutes.POST("/rows/:id/cancel", s.cancelNCTRequest)
 
-	// Маркировки обуви для m-ark.asia — только администратор.
+	// Маркировки обуви для m-ark.asia — администратор и маркировщик. Файлы у каждого свои: чужой файл — 404 для всех,
+	// и для администратора тоже. Решения общие. Настройки ИИ (страница «Обновление данных») — только администратор.
 	markingRoutes := router.Group("/api/marking")
-	markingRoutes.Use(s.requireUser, s.requireAdmin)
+	markingRoutes.Use(s.requireUser, s.requireMarking)
 	markingRoutes.GET("/files", s.listMarkingFiles)
 	markingRoutes.POST("/files", s.createMarkingFile)
-	markingRoutes.GET("/files/:id", s.markingFile)
-	markingRoutes.PUT("/files/:id", s.saveMarkingFile)
-	markingRoutes.DELETE("/files/:id", s.deleteMarkingFile)
-	markingRoutes.POST("/files/:id/sheet", s.changeMarkingSheet)
-	markingRoutes.POST("/files/:id/check", s.checkMarkingFile)
-	markingRoutes.GET("/files/:id/export", s.exportMarkingFile)
-	markingRoutes.POST("/files/:id/exported", s.markMarkingExported)
+	markingFileRoutes := markingRoutes.Group("/files/:id", s.requireOwnMarkingFile)
+	markingFileRoutes.GET("", s.markingFile)
+	markingFileRoutes.PUT("", s.saveMarkingFile)
+	markingFileRoutes.DELETE("", s.deleteMarkingFile)
+	markingFileRoutes.POST("/sheet", s.changeMarkingSheet)
+	markingFileRoutes.POST("/check", s.checkMarkingFile)
+	markingFileRoutes.GET("/export", s.exportMarkingFile)
+	markingFileRoutes.POST("/exported", s.markMarkingExported)
 	markingRoutes.POST("/decisions", s.saveMarkingDecision)
 	markingRoutes.DELETE("/decisions", s.deleteMarkingDecision)
-	markingRoutes.GET("/ai", s.markingAI)
-	markingRoutes.PUT("/ai", s.changeMarkingAI)
+	markingRoutes.GET("/ai", s.requireAdmin, s.markingAI)
+	markingRoutes.PUT("/ai", s.requireAdmin, s.changeMarkingAI)
 
 	// Сервер отдаёт только API (сайт — на Vercel): любой неизвестный адрес — JSON 404.
 	router.NoRoute(func(c *gin.Context) {

@@ -1,6 +1,7 @@
 package httpapi
 
-// Маркировки (только администратор, requireAdmin на маршрутах): загруженные файлы (Excel поставщика → строки в
+// Маркировки (администратор и маркировщик, requireMarking на маршрутах; файлы — только свои, requireOwnMarkingFile;
+// настройки ИИ — только администратор): загруженные файлы (Excel поставщика → строки в
 // порядке столбцов m-ark.asia), решения человека, проверка, выгрузка Excel, переключатели и выбор моделей ИИ.
 
 import (
@@ -35,7 +36,7 @@ func markingError(c *gin.Context, err error) {
 }
 
 func (s *Server) listMarkingFiles(c *gin.Context) {
-	items, err := s.marking.Files(c.Request.Context())
+	items, err := s.marking.Files(c.Request.Context(), currentUser(c).ID)
 	if err != nil {
 		markingError(c, err)
 		return
