@@ -5,6 +5,7 @@ package marking
 // первая модель с зрением. Фото есть только в .xlsx; в .xls проект их не читает.
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -53,20 +54,26 @@ const photoSystem = `Ты заполняешь карточку обуви дл�
 // Своя картинка — та, что начинается в строке; картинка, начавшаяся выше, — только строке без своей и только если
 // покрывает её целиком или стоит в объединённой ячейке с этой строкой: краем зашедшая картинка соседа — не фото
 // строки. .xls, нет листа, нет фото или файл не читается — пусто.
-func Photos(file io.ReaderAt, size int64, fileName, sheet string) map[int][]byte {
+func Photos(file io.ReaderAt, size int64, fileName, sheet string) (photos map[int][]byte) {
 	if file == nil || !strings.HasSuffix(strings.ToLower(fileName), ".xlsx") {
 		return nil
 	}
-	book, err := excelize.OpenReader(io.NewSectionReader(file, 0, size))
+	book, stubs, err := openXLSX(file, size)
 	if err != nil {
 		return nil
 	}
 	defer book.Close()
+	if stubs {
+		// В книге вместо картинок их имена (openXLSX): на выходе — сами картинки; больше
+		// MaxGoodsParseImageBytes отбрасывает mediaFiles.
+		defer func() { photos = mediaFiles(file, size, photos) }()
+	}
 	// «TDSheet · L999» — лист с выбранным клиентом (parse.go): фото лежат на самом листе.
 	if at := strings.LastIndex(sheet, clientSep); at >= 0 && !slices.Contains(book.GetSheetList(), sheet) {
 		sheet = sheet[:at]
 	}
-	photos, covering := map[int][]byte{}, map[int][]byte{}
+	photos = map[int][]byte{}
+	covering := map[int][]byte{}
 	// ponytail: GetPictures на каждый рисунок — 443 фото ≈ 5 с; быстрее — читать картинки из zip по связям drawing.
 	if images, files, err := goods.SpanningImages(file, size, book, sheet); err == nil {
 		for _, image := range images {
@@ -103,6 +110,50 @@ func Photos(file io.ReaderAt, size int64, fileName, sheet string) map[int][]byte
 		}
 	}
 	return photos
+}
+
+// mediaFiles — фото строк по именам картинок в архиве (stubs из openXLSX): каждая картинка читается из файла один раз
+// (строки с одной картинкой делят её байты, как раньше); нет в архиве, не читается или больше
+// MaxGoodsParseImageBytes — у строки фото нет.
+func mediaFiles(file io.ReaderAt, size int64, stubs map[int][]byte) map[int][]byte {
+	archive, err := zip.NewReader(file, size)
+	if err != nil {
+		return nil
+	}
+	entries := map[string]*zip.File{}
+	for _, entry := range archive.File {
+		entries[entry.Name] = entry
+	}
+	read := map[string][]byte{}
+	photos := map[int][]byte{}
+	for row, stub := range stubs {
+		name := string(stub)
+		data, ok := read[name]
+		if !ok {
+			data = readMedia(entries[name])
+			read[name] = data
+		}
+		if data != nil {
+			photos[row] = data
+		}
+	}
+	return photos
+}
+
+func readMedia(entry *zip.File) []byte {
+	if entry == nil || entry.UncompressedSize64 > goods.MaxGoodsParseImageBytes {
+		return nil
+	}
+	reader, err := entry.Open()
+	if err != nil {
+		return nil
+	}
+	defer reader.Close()
+	data := make([]byte, entry.UncompressedSize64)
+	if _, err := io.ReadFull(reader, data); err != nil {
+		return nil
+	}
+	return data
 }
 
 // photoURLs — фото строк для модели: JPEG data URL не больше photoSize по большей стороне; нечитаемые и больше

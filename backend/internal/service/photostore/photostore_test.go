@@ -3,6 +3,7 @@ package photostore
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
@@ -140,6 +141,39 @@ func TestMarkingSource(t *testing.T) {
 	}
 	if _, err := disabled.MarkingSource(ctx, "marking/1-"+strings.Repeat("a", 32)+".xlsx"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("выключенное чтение: %v", err)
+	}
+}
+
+// MarkingSourceFile — исходник во временном файле в os.TempDir; release удаляет файл, при ошибке файла не остаётся.
+func TestMarkingSourceFile(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, dir)
+	}
+	left := func() int {
+		entries, _ := os.ReadDir(dir)
+		return len(entries)
+	}
+	ctx := context.Background()
+	store := NewMemory()
+	key, _ := store.PutMarkingSource(ctx, 3, "заказ.xlsx", strings.NewReader("excel"), int64(len("excel")))
+	source, size, release, err := store.MarkingSourceFile(ctx, key)
+	if err != nil || size != 5 || left() != 1 {
+		t.Fatalf("size %d, файлов %d, %v", size, left(), err)
+	}
+	data := make([]byte, size)
+	if _, err := source.ReadAt(data, 0); err != nil || string(data) != "excel" {
+		t.Fatalf("содержимое %q %v", data, err)
+	}
+	release()
+	if left() != 0 {
+		t.Fatal("release не удалил временный файл")
+	}
+	errR2 := errors.New("R2 недоступен")
+	for name, store := range map[string]*Store{"нет объекта": NewMemory(), "сбой R2": NewFailing(errR2)} {
+		if _, _, _, err := store.MarkingSourceFile(ctx, key); err == nil || left() != 0 {
+			t.Errorf("%s: %v, файлов %d", name, err, left())
+		}
 	}
 }
 

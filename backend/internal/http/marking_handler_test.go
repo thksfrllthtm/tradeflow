@@ -129,7 +129,7 @@ func (r *markingRepository) MarkingFiles(_ context.Context, userID int64) ([]rep
 	items := []repository.MarkingFileSummary{}
 	for _, id := range slices.Backward(slices.Sorted(maps.Keys(r.files))) {
 		f := r.files[id]
-		if f.CreatedBy == nil || *f.CreatedBy != userID {
+		if userID != repository.AllUsers && (f.CreatedBy == nil || *f.CreatedBy != userID) {
 			continue
 		}
 		items = append(items, repository.MarkingFileSummary{ID: f.ID, Name: f.Name, Sheet: f.Sheet, Rows: f.RowCount,
@@ -793,9 +793,9 @@ func TestMarkingFileNotFound(t *testing.T) {
 	}
 }
 
-// Файлы у каждого свои: файл маркировщика 1 не виден в списке другого маркировщика и администратора, а маршруты
-// с его id отвечают 404 «Файл не найден» как несуществующему, данные не меняются. Владелец работает с файлом.
-// Файл без загрузившего (created_by NULL) — 404 всем, и в список не попадает.
+// Файлы у каждого маркировщика свои: файл маркировщика 1 не виден в списке другого маркировщика, а маршруты
+// с его id отвечают 404 «Файл не найден» как несуществующему, данные не меняются. Владелец и администратор
+// работают с файлом. Файл без загрузившего (created_by NULL) — маркировщику 404, администратору виден.
 func TestMarkingFilesOwnOnly(t *testing.T) {
 	// as — сервер маркировок поверх repo, вход — сотрудником id с ролью role.
 	as := func(repo *markingRepository, id int64, role string) *Server {
@@ -828,22 +828,24 @@ func TestMarkingFilesOwnOnly(t *testing.T) {
 	_, repo := markingServer(repository.RoleMarker)
 	id := addFile(t, repo, "заказ.xlsx", checkRowsJSON, "") // загрузил сотрудник 1
 	expectHidden(t, "другой маркировщик", as(repo, 2, repository.RoleMarker), repo, id)
-	expectHidden(t, "администратор", as(repo, 2, repository.RoleAdmin), repo, id)
-
-	owner := as(repo, 1, repository.RoleMarker)
-	if opened := decodeFile(t, markingGet(owner, "/api/marking/files/"+strconv.FormatInt(id, 10)), http.StatusOK); opened.ID != id || opened.FileName != "заказ.xlsx" {
-		t.Errorf("владелец: %+v", opened)
+	expectVisible := func(t *testing.T, who string, server *Server) {
+		t.Helper()
+		if opened := decodeFile(t, markingGet(server, "/api/marking/files/"+strconv.FormatInt(id, 10)), http.StatusOK); opened.ID != id || opened.FileName != "заказ.xlsx" {
+			t.Errorf("%s: %+v", who, opened)
+		}
+		if items := markingList(t, server); len(items) != 1 || items[0].ID != id {
+			t.Errorf("%s, список %+v", who, items)
+		}
+		if response := markingGet(server, "/api/marking/files/"+strconv.FormatInt(id, 10)+"/export"); response.Code != http.StatusOK {
+			t.Errorf("%s, выгрузка %d %s", who, response.Code, response.Body.String())
+		}
 	}
-	if items := markingList(t, owner); len(items) != 1 || items[0].ID != id {
-		t.Errorf("владелец, список %+v", items)
-	}
-	if response := markingGet(owner, "/api/marking/files/"+strconv.FormatInt(id, 10)+"/export"); response.Code != http.StatusOK {
-		t.Errorf("владелец, выгрузка %d %s", response.Code, response.Body.String())
-	}
+	expectVisible(t, "владелец", as(repo, 1, repository.RoleMarker))
+	expectVisible(t, "администратор", as(repo, 2, repository.RoleAdmin))
 
 	repo.files[id].CreatedBy = nil
 	expectHidden(t, "без загрузившего, сотрудник 1", as(repo, 1, repository.RoleMarker), repo, id)
-	expectHidden(t, "без загрузившего, администратор 1", as(repo, 1, repository.RoleAdmin), repo, id)
+	expectVisible(t, "без загрузившего, администратор", as(repo, 2, repository.RoleAdmin))
 }
 
 // twoSheetBook — xlsx с листами Sheet1 (одна строка заказа) и «Второй» (две строки).
@@ -876,7 +878,23 @@ func twoSheetBook(t *testing.T) []byte {
 }
 
 // Смена листа: исходник из R2 разбирается заново по другому листу; проверка и отметка о выгрузке сбрасываются.
+// noTempLeft — os.TempDir теста — пустая папка; в конце теста в ней не должно остаться временных файлов (исходник,
+// скачанный для разбора или проверки, удаляется и при ошибке разбора).
+func noTempLeft(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, dir)
+	}
+	t.Cleanup(func() {
+		if left, _ := os.ReadDir(dir); len(left) != 0 {
+			t.Errorf("временные файлы не удалены: %v", left)
+		}
+	})
+}
+
 func TestChangeMarkingSheet(t *testing.T) {
+	noTempLeft(t)
 	server, repo := markingServer(repository.RoleAdmin)
 	created := decodeFile(t, serveMarking(server, true, multipartRequest(t, "заказ.xlsx", twoSheetBook(t), "Sheet1")), http.StatusCreated)
 	if created.Sheet != "Sheet1" || len(created.Rows) != 1 || !slices.Equal(created.Sheets, []string{"Sheet1", "Второй"}) {
@@ -940,6 +958,7 @@ func checkServer(reply string) (*Server, *markingRepository, *checkSlot) {
 
 // Проверка — по сохранённой таблице; замечания, число проверенных и итог ИИ сохраняются и приходят в «файле».
 func TestCheckMarkingFile(t *testing.T) {
+	noTempLeft(t)
 	const reply = `{"items":[{"id":1,"field":"usage","text":"Босоножки, а сезон — зимняя обувь","suggestion":"летняя обувь"}]}`
 	const want = `{"remarks":[{"rows":[5,6],"field":"usage","text":"Босоножки, а сезон — зимняя обувь","suggestion":"Летняя обувь","byPhoto":false}],` +
 		`"checked":1,"ai":{"used":["checker"],"error":""}}`
@@ -1032,6 +1051,7 @@ func (m *visionSlot) AskJSONImages(context.Context, string, string, []string) (s
 
 // Фото для проверки берутся из сохранённого исходника (лист файла).
 func TestCheckMarkingFilePhotosFromSource(t *testing.T) {
+	noTempLeft(t)
 	book := excelize.NewFile()
 	defer book.Close()
 	header := []any{"Артикул", "Цвет"}

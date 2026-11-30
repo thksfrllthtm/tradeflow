@@ -3,6 +3,7 @@ package marking
 // Чтение Excel поставщика: выбор листа и строки заголовков, строки данных, размеры и пересчёт количеств.
 
 import (
+	"archive/zip"
 	"bytes"
 	"cmp"
 	"fmt"
@@ -417,7 +418,7 @@ func Parse(file io.ReaderAt, size int64, fileName, sheet string, learned map[str
 		}
 		book, err = excelize.OpenReader(bytes.NewReader(converted))
 	} else {
-		book, err = excelize.OpenReader(io.NewSectionReader(file, 0, size))
+		book, _, err = openXLSX(file, size)
 	}
 	if err != nil {
 		return nil, &service.ValidationError{Field: "file", Message: "Не удалось открыть файл Excel: " + err.Error()}
@@ -496,6 +497,62 @@ func Parse(file io.ReaderAt, size int64, fileName, sheet string, learned map[str
 		result.raw = append(result.raw, raw)
 	}
 	return result, nil
+}
+
+// openXLSX — книга .xlsx без содержимого картинок: excelize держит в памяти весь файл и все его части, а фото
+// поставщиков — почти весь вес файла (в .xlsx на 91 МБ — 91 МБ картинок). Вместо картинки xl/media/… в книге
+// лежит её имя в архиве (stubs = true): строкам картинки не нужны, Photos читает нужные сама (mediaFiles). Архив
+// не читается zip'ом (зашифрованная книга) — книга целиком, как есть (stubs = false).
+func openXLSX(file io.ReaderAt, size int64) (book *excelize.File, stubs bool, err error) {
+	if lite, liteErr := withMediaStubs(file, size); liteErr == nil {
+		book, err = excelize.OpenReader(bytes.NewReader(lite))
+		return book, true, err
+	}
+	book, err = excelize.OpenReader(io.NewSectionReader(file, 0, size))
+	return book, false, err
+}
+
+// withMediaStubs — копия архива, где картинки xl/media/… заменены их именами; остальные записи копируются сжатыми
+// как есть, без перепаковки.
+func withMediaStubs(file io.ReaderAt, size int64) ([]byte, error) {
+	archive, err := zip.NewReader(file, size)
+	if err != nil {
+		return nil, err
+	}
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	for _, entry := range archive.File {
+		if isMedia(entry.Name) && !entry.FileInfo().IsDir() {
+			w, err := writer.CreateHeader(&zip.FileHeader{Name: entry.Name, Method: zip.Store})
+			if err == nil {
+				_, err = io.WriteString(w, entry.Name)
+			}
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
+		raw, err := entry.OpenRaw()
+		if err != nil {
+			return nil, err
+		}
+		header := entry.FileHeader
+		w, err := writer.CreateRaw(&header)
+		if err == nil {
+			_, err = io.Copy(w, raw)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	return buffer.Bytes(), nil
+}
+
+func isMedia(name string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.ReplaceAll(name, "\\", "/")), "xl/media/")
 }
 
 // clientSep — разделитель листа и клиента в имени листа: «TDSheet · L999».

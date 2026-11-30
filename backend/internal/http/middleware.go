@@ -79,9 +79,13 @@ func (s *Server) requireMarking(c *gin.Context) {
 	c.Next()
 }
 
-// requireOwnMarkingFile follows requireMarking on /api/marking/files/:id: only the uploader works with a file,
-// an administrator included; someone else's file (or one without an uploader) answers 404 like a missing one.
+// requireOwnMarkingFile follows requireMarking on /api/marking/files/:id: a marker works only with own files,
+// someone else's file (or one without an uploader) answers 404 like a missing one; an administrator works with all.
 func (s *Server) requireOwnMarkingFile(c *gin.Context) {
+	if currentUser(c).IsAdmin() {
+		c.Next()
+		return
+	}
 	id, ok := nctID(c)
 	if !ok {
 		c.Abort()

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -71,6 +72,7 @@ type Object struct {
 type backend interface {
 	put(ctx context.Context, key string, body io.Reader, size int64, contentType string) error
 	get(ctx context.Context, key string) ([]byte, error)
+	download(ctx context.Context, key string, w io.Writer) (int64, error)
 	list(ctx context.Context) ([]Object, error)
 	remove(ctx context.Context, key string) error
 }
@@ -219,6 +221,28 @@ func (s *Store) MarkingSource(ctx context.Context, key string) ([]byte, error) {
 	return s.backend.get(ctx, key)
 }
 
+// MarkingSourceFile — исходный Excel по ключу, скачанный потоком во временный файл (os.TempDir), чтобы не держать
+// весь файл в памяти. release закрывает и удаляет файл — вызывать обязательно, когда source больше не нужен. Ошибки —
+// как у MarkingSource; при ошибке временного файла не остаётся.
+func (s *Store) MarkingSourceFile(ctx context.Context, key string) (source io.ReaderAt, size int64, release func(), err error) {
+	if !s.Enabled() || !markingKeyPattern.MatchString(key) {
+		return nil, 0, nil, ErrNotFound
+	}
+	file, err := os.CreateTemp("", "marking-*"+path.Ext(key))
+	if err != nil {
+		return nil, 0, nil, fmt.Errorf("photo store: temp file: %w", err)
+	}
+	release = func() {
+		_ = file.Close() // до удаления: на Windows открытый файл не удалить
+		_ = os.Remove(file.Name())
+	}
+	if size, err = s.backend.download(ctx, key, file); err != nil {
+		release()
+		return nil, 0, nil, err
+	}
+	return file, size, release, nil
+}
+
 // DeleteMarkingSource удаляет исходный Excel; удалённый раньше — не ошибка.
 func (s *Store) DeleteMarkingSource(ctx context.Context, key string) error {
 	if !s.Enabled() || !markingKeyPattern.MatchString(key) {
@@ -247,15 +271,35 @@ func (b *r2Backend) get(ctx context.Context, key string) ([]byte, error) {
 	object, err := b.client.GetObject(ctx, b.bucket, key, minio.GetObjectOptions{})
 	if err == nil {
 		defer object.Close()
-		var data []byte
-		if data, err = io.ReadAll(object); err == nil {
-			return data, nil
+		// Размер известен заранее: io.ReadAll держал бы куски и итоговую копию — вдвое больше файла (исходник
+		// маркировок до 200 МБ).
+		var info minio.ObjectInfo
+		if info, err = object.Stat(); err == nil {
+			data := make([]byte, info.Size)
+			if _, err = io.ReadFull(object, data); err == nil {
+				return data, nil
+			}
 		}
 	}
 	if minio.ToErrorResponse(err).Code == minio.NoSuchKey {
 		return nil, ErrNotFound
 	}
 	return nil, fmt.Errorf("photo store: get %s: %w", key, err)
+}
+
+func (b *r2Backend) download(ctx context.Context, key string, w io.Writer) (int64, error) {
+	object, err := b.client.GetObject(ctx, b.bucket, key, minio.GetObjectOptions{})
+	if err == nil {
+		defer object.Close()
+		var n int64
+		if n, err = io.Copy(w, object); err == nil {
+			return n, nil
+		}
+	}
+	if minio.ToErrorResponse(err).Code == minio.NoSuchKey {
+		return 0, ErrNotFound
+	}
+	return 0, fmt.Errorf("photo store: get %s: %w", key, err)
 }
 
 func (b *r2Backend) list(ctx context.Context) ([]Object, error) {
@@ -307,6 +351,17 @@ func (b *memoryBackend) get(_ context.Context, key string) ([]byte, error) {
 	return bytes.Clone(object.data), nil
 }
 
+func (b *memoryBackend) download(_ context.Context, key string, w io.Writer) (int64, error) {
+	b.mu.Lock()
+	object, ok := b.objects[key]
+	b.mu.Unlock()
+	if !ok {
+		return 0, ErrNotFound
+	}
+	n, err := w.Write(object.data) // data после put не меняется
+	return int64(n), err
+}
+
 func (b *memoryBackend) list(context.Context) ([]Object, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -329,6 +384,8 @@ type failingBackend struct{ err error }
 func (b failingBackend) put(context.Context, string, io.Reader, int64, string) error { return b.err }
 
 func (b failingBackend) get(context.Context, string) ([]byte, error) { return nil, b.err }
+
+func (b failingBackend) download(context.Context, string, io.Writer) (int64, error) { return 0, b.err }
 
 func (b failingBackend) list(context.Context) ([]Object, error) { return nil, b.err }
 

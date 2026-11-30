@@ -1,6 +1,7 @@
 package marking
 
 import (
+	"archive/zip"
 	"bytes"
 	"compress/zlib"
 	"context"
@@ -11,6 +12,7 @@ import (
 	"image"
 	pixel "image/color"
 	"image/png"
+	"io"
 	"maps"
 	"runtime"
 	"slices"
@@ -114,6 +116,55 @@ func TestPhotos(t *testing.T) {
 		if len(got) != 0 {
 			t.Errorf("%s: %d фото", name, len(got))
 		}
+	}
+}
+
+// Книга открывается без картинок (openXLSX): строки те же, что у книги без фото, в книге вместо картинок их имена,
+// а Photos отдаёт сами картинки из исходного файла.
+func TestParseWithoutMedia(t *testing.T) {
+	redPNG := tinyPNG(t, red, 3, 2)
+	data := photoBook(t, colorBook, map[string][]byte{"K2": redPNG, "K4": redPNG})
+	plain := buildBook(t, colorBook)
+	parse := func(data []byte) []byte {
+		result, err := Parse(bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, _ := json.Marshal(result.Rows)
+		return rows
+	}
+	if got, want := parse(data), parse(plain); !bytes.Equal(got, want) {
+		t.Errorf("строки книги с фото:\n%s\nбез фото:\n%s", got, want)
+	}
+
+	lite, err := withMediaStubs(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(lite), int64(len(lite)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	media := 0
+	for _, entry := range archive.File {
+		if !isMedia(entry.Name) {
+			continue
+		}
+		media++
+		reader, _ := entry.Open()
+		content, _ := io.ReadAll(reader)
+		reader.Close()
+		if string(content) != entry.Name {
+			t.Errorf("%s в облегчённой книге: %d байт, а не имя", entry.Name, len(content))
+		}
+	}
+	if media == 0 {
+		t.Error("в облегчённой книге нет записей xl/media")
+	}
+
+	photos := Photos(bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "Sheet1")
+	if len(photos) != 2 || !bytes.Equal(photos[2], redPNG) || !bytes.Equal(photos[4], redPNG) {
+		t.Errorf("фото: %v", slices.Sorted(maps.Keys(photos)))
 	}
 }
 

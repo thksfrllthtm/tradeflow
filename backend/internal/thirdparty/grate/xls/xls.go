@@ -7,6 +7,7 @@ package xls
 // https://docs.microsoft.com/en-us/openspecs/office_file_formats/ms-xls/cd03cb5f-ca02-4934-a391-bb674cb8aa06
 
 import (
+	"bufio"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -26,7 +27,6 @@ var _ = grate.Register("xls", 1, Open)
 type WorkBook struct {
 	filename string
 	ctx      context.Context
-	doc      *cfb.Document
 
 	prot     bool
 	h        *header
@@ -54,10 +54,10 @@ func Open(filename string) (grate.Source, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer doc.Close()
 
 	b := &WorkBook{
 		filename: filename,
-		doc:      doc,
 
 		pos2substream: make(map[int64]int, 16),
 		xfs:           make([]uint16, 0, 128),
@@ -67,13 +67,83 @@ func Open(filename string) (grate.Source, error) {
 	if err != nil {
 		return nil, grate.WrapErr(err, grate.ErrNotInFormat)
 	}
-	raw, err := io.ReadAll(rdr)
+	raw, encrypted, err := readWithoutDrawings(rdr)
+	if err == nil && encrypted {
+		// RC4 depends on byte positions in the stream: the whole stream is needed.
+		if rdr, err = doc.Open("Workbook"); err == nil {
+			raw, err = io.ReadAll(rdr)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
 
 	err = b.loadFromStream(raw)
 	return b, err
+}
+
+// readWithoutDrawings (East Trans Logistic) reads the Workbook stream without
+// drawing records (MsoDrawingGroup, MsoDrawing, MsoDrawingSelection and their
+// Continue records): photos in supplier files are nearly the whole stream, and
+// grate doesn't read them. Sheet positions in BoundSheet8 are moved to the
+// shorter stream. A FilePass record (encryption) stops reading: encrypted = true.
+func readWithoutDrawings(r io.Reader) (raw []byte, encrypted bool, err error) {
+	br := bufio.NewReaderSize(r, 1<<16)
+	bofAt := map[uint32]uint32{} // BOF position in the stream → in raw
+	var sheetsAt []int           // BoundSheet8 positions in raw
+	var pos int64                // position in the stream
+	dropped := false
+	header := make([]byte, 4)
+	for {
+		n, err := io.ReadFull(br, header)
+		if err != nil {
+			if err != io.EOF && err != io.ErrUnexpectedEOF {
+				return nil, false, err
+			}
+			raw = append(raw, header[:n]...) // a short tail stays as in the stream
+			break
+		}
+		recType := recordType(binary.LittleEndian.Uint16(header))
+		size := int(binary.LittleEndian.Uint16(header[2:]))
+		if recType == RecTypeFilePass {
+			return nil, true, nil
+		}
+		dropped = recType == RecTypeMsoDrawingGroup || recType == RecTypeMsoDrawing ||
+			recType == RecTypeMsoDrawingSelection || (recType == RecTypeContinue && dropped)
+		if dropped {
+			if _, err := br.Discard(size); err != nil {
+				break
+			}
+			pos += int64(4 + size)
+			continue
+		}
+		switch recType {
+		case RecTypeBOF:
+			bofAt[uint32(pos)] = uint32(len(raw))
+		case RecTypeBoundSheet8:
+			sheetsAt = append(sheetsAt, len(raw)+4)
+		}
+		raw = append(raw, header...)
+		start := len(raw)
+		raw = append(raw, make([]byte, size)...)
+		n, err = io.ReadFull(br, raw[start:])
+		raw = raw[:start+n]
+		if err != nil {
+			if err != io.EOF && err != io.ErrUnexpectedEOF {
+				return nil, false, err
+			}
+			break
+		}
+		pos += int64(4 + size)
+	}
+	for _, at := range sheetsAt {
+		if at+4 <= len(raw) {
+			if moved, ok := bofAt[binary.LittleEndian.Uint32(raw[at:])]; ok {
+				binary.LittleEndian.PutUint32(raw[at:], moved)
+			}
+		}
+	}
+	return raw, false, nil
 }
 
 func (b *WorkBook) loadFromStream(raw []byte) error {

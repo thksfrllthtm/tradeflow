@@ -57,12 +57,15 @@ func (r *Repository) CreateMarkingFile(ctx context.Context, file *MarkingFile) e
 	return r.db.WithContext(ctx).Create(file).Error
 }
 
-// MarkingFiles — файлы сотрудника userID (чужие не видит никто, и администратор тоже).
+// MarkingFiles — файлы сотрудника userID; AllUsers (администратор) — файлы всех.
 // ponytail: без постраничной выдачи — последние 200 файлов; добавить offset, когда их станет больше.
 func (r *Repository) MarkingFiles(ctx context.Context, userID int64) ([]MarkingFileSummary, error) {
 	items := []MarkingFileSummary{}
-	err := r.db.WithContext(ctx).Table("marking_files AS f").
-		Joins("LEFT JOIN users u ON u.id = f.created_by").Where("f.created_by = ?", userID).
+	query := r.db.WithContext(ctx).Table("marking_files AS f").Joins("LEFT JOIN users u ON u.id = f.created_by")
+	if userID != AllUsers {
+		query = query.Where("f.created_by = ?", userID)
+	}
+	err := query.
 		Select(`f.id, f.name, f.sheet, f.row_count AS rows, f.ready_count AS ready, f.ask_count AS ask,
 			f.checked_at IS NOT NULL AS checked, f.remark_count AS remarks, f.exported_at, f.source_key <> '' AS has_source,
 			COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name, f.created_at`).

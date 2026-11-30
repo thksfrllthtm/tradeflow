@@ -35,10 +35,10 @@ type FileRepository interface {
 }
 
 // SourceStore — исходные Excel (photostore.Store): выключенное хранилище пишет "" без ошибки, читает и удаляет
-// с ErrNotFound.
+// с ErrNotFound. MarkingSourceFile отдаёт исходник временным файлом, release его закрывает и удаляет.
 type SourceStore interface {
 	PutMarkingSource(ctx context.Context, id int64, fileName string, body io.Reader, size int64) (string, error)
-	MarkingSource(ctx context.Context, key string) ([]byte, error)
+	MarkingSourceFile(ctx context.Context, key string) (source io.ReaderAt, size int64, release func(), err error)
 	DeleteMarkingSource(ctx context.Context, key string) error
 }
 
@@ -279,14 +279,15 @@ func (s *Service) ChangeSheet(ctx context.Context, id int64, sheet string) (*Fil
 	if file.SourceKey == "" {
 		return nil, errNoSource
 	}
-	data, err := s.sources.MarkingSource(ctx, file.SourceKey)
+	source, size, release, err := s.sources.MarkingSourceFile(ctx, file.SourceKey)
 	if errors.Is(err, photostore.ErrNotFound) {
 		return nil, errNoSource
 	}
 	if err != nil {
 		return nil, err
 	}
-	parsed, err := s.Process(ctx, bytes.NewReader(data), int64(len(data)), file.Name, sheet)
+	defer release()
+	parsed, err := s.Process(ctx, source, size, file.Name, sheet)
 	if err != nil {
 		return nil, err
 	}
@@ -319,10 +320,11 @@ func (s *Service) CheckFile(ctx context.Context, id int64) (*CheckResponse, erro
 	var source io.ReaderAt
 	var size int64
 	if file.SourceKey != "" {
-		// ponytail: исходник (до 50 МБ) читается на каждую проверку, даже если фото не понадобятся; читать по
-		// требованию, если память Render станет тесной.
-		if data, err := s.sources.MarkingSource(ctx, file.SourceKey); err == nil {
-			source, size = bytes.NewReader(data), int64(len(data))
+		// ponytail: исходник (до 200 МБ) скачивается во временный файл на каждую проверку, даже если фото не
+		// понадобятся; скачивать по требованию, если трафик R2 или диск станут тесными.
+		var release func()
+		if source, size, release, err = s.sources.MarkingSourceFile(ctx, file.SourceKey); err == nil {
+			defer release()
 		} else {
 			log.Printf("marking file %d: source not read, check without photos: %v", id, err)
 		}

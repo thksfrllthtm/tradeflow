@@ -28,6 +28,9 @@ func TestMarkingFileQueries(t *testing.T) {
 		return recorder.sql[from:]
 	}
 	list := run(func() { _, _ = repo.MarkingFiles(ctx, 3) })
+	if all := run(func() { _, _ = repo.MarkingFiles(ctx, AllUsers) }); len(all) != 1 || strings.Contains(all[0], "WHERE") {
+		t.Errorf("администратору — файлы всех, без фильтра: %v", all)
+	}
 	one := run(func() { _, _ = repo.MarkingFile(ctx, 7) })
 	file := &MarkingFile{ID: 7, TableRows: JSON("[]"), Remarks: JSON("[]"), CheckAI: JSON("{}"), Sheets: JSON(`["Лист1"]`), Sheet: "Лист1", RowCount: 2, ReadyCount: 1, AskCount: 3, RemarkCount: 4}
 	var tableErr error

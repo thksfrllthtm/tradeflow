@@ -7,12 +7,11 @@ package cfb
 //   Stream = File
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"io"
-	"io/ioutil"
 	"log"
+	"os"
 	"unicode/utf16"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/thirdparty/grate"
@@ -87,8 +86,10 @@ func (d *directory) String() string {
 
 // Document represents a Compound File Binary Format document.
 type Document struct {
-	// the entire file, loaded into memory
-	data []byte
+	// East Trans Logistic: the file is read by sectors on demand instead of
+	// being loaded into memory (supplier .xls files with photos are 100+ MB).
+	file *os.File
+	size int64
 
 	// pre-parsed info
 	header *header
@@ -102,13 +103,24 @@ type Document struct {
 	ministreamsize  uint32
 }
 
-func (d *Document) load(rx io.ReadSeeker) error {
-	var err error
-	d.data, err = ioutil.ReadAll(rx)
-	if err != nil {
-		return err
+// sector reads one whole sector from the file.
+func (d *Document) sector(sid uint32) ([]byte, error) {
+	secSize := int64(1) << int32(d.header.SectorShift)
+	offs := int64(1+sid) << int32(d.header.SectorShift)
+	if offs+secSize > d.size {
+		return nil, errors.New("xls/cfb: unable to load file")
 	}
-	br := bytes.NewReader(d.data)
+	data := make([]byte, secSize)
+	if _, err := d.file.ReadAt(data, offs); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func (d *Document) load(file *os.File, size int64) error {
+	var err error
+	d.file, d.size = file, size
+	br := io.NewSectionReader(file, 0, size)
 
 	h := &header{}
 	err = binary.Read(br, binary.LittleEndian, h)
@@ -168,11 +180,10 @@ func (d *Document) load(rx io.ReadSeeker) error {
 		if sid == secFree {
 			break
 		}
-		offs := int64(1+sid) << int32(h.SectorShift)
-		if offs >= int64(len(d.data)) {
-			return errors.New("xls/cfb: unable to load file")
+		sector, err := d.sector(sid)
+		if err != nil {
+			return err
 		}
-		sector := d.data[offs:]
 		for j := 0; j < numFATentries; j++ {
 			sid2 := le.Uint32(sector)
 			d.fat = append(d.fat, sid2)
@@ -183,8 +194,10 @@ func (d *Document) load(rx io.ReadSeeker) error {
 		sid1 := h.FirstDIFATSectorLocation
 
 		for sid1 != secEndOfChain {
-			offs := int64(1+sid1) << int32(h.SectorShift)
-			difatSector := d.data[offs:]
+			difatSector, err := d.sector(sid1)
+			if err != nil {
+				return err
+			}
 
 			for i := 0; i < numFATentries-1; i++ {
 				sid2 := le.Uint32(difatSector)
@@ -193,11 +206,10 @@ func (d *Document) load(rx io.ReadSeeker) error {
 					continue
 				}
 
-				offs := int64(1+sid2) << int32(h.SectorShift)
-				if offs >= int64(len(d.data)) {
-					return errors.New("xls/cfb: unable to load file")
+				sector, err := d.sector(sid2)
+				if err != nil {
+					return err
 				}
-				sector := d.data[offs:]
 				for j := 0; j < numFATentries; j++ {
 					sid3 := le.Uint32(sector)
 					d.fat = append(d.fat, sid3)
@@ -214,14 +226,12 @@ func (d *Document) load(rx io.ReadSeeker) error {
 	// step 2: read the mini FAT
 	sid := h.FirstMiniFATSectorLocation
 	for sid != secEndOfChain {
-		offs := int64(1+sid) << int32(h.SectorShift)
-		if offs >= int64(len(d.data)) {
-			return errors.New("xls/cfb: unable to load file")
+		sector, err := d.sector(sid)
+		if err != nil {
+			return err
 		}
-		sector := d.data[offs:]
 		for j := 0; j < numFATentries; j++ {
-			sid = le.Uint32(sector)
-			d.minifat = append(d.minifat, sid)
+			d.minifat = append(d.minifat, le.Uint32(sector))
 			sector = sector[4:]
 		}
 
@@ -229,8 +239,12 @@ func (d *Document) load(rx io.ReadSeeker) error {
 			break
 		}
 
-		// chain the next mini FAT sector
-		sid = le.Uint32(sector)
+		// chain the next mini FAT sector (East Trans Logistic: by the FAT; the
+		// original read past the sector, which needs the whole file in memory)
+		if int(sid) >= len(d.fat) {
+			return errors.New("xls/cfb: unable to load file")
+		}
+		sid = d.fat[sid]
 	}
 
 	// step 3: read the Directory Entries
@@ -239,7 +253,7 @@ func (d *Document) load(rx io.ReadSeeker) error {
 	return err
 }
 
-func (d *Document) buildDirs(br *bytes.Reader) error {
+func (d *Document) buildDirs(br io.ReadSeeker) error {
 	h := d.header
 	le := binary.LittleEndian
 
@@ -280,37 +294,43 @@ func (d *Document) buildDirs(br *bytes.Reader) error {
 	return nil
 }
 
-func (d *Document) getStreamReader(sid uint32, size uint64) (io.ReadSeeker, error) {
-	// NB streamData is a slice of slices of the raw data, so this is the
-	// only allocation - for the (much smaller) list of sector slices
-	streamData := make([][]byte, 1+(size>>d.header.SectorShift))
-
-	x := 0
+// getStreamReader (East Trans Logistic) reads the stream from the file while it
+// is read; consecutive sectors are one section of the file.
+func (d *Document) getStreamReader(sid uint32, size uint64) (io.Reader, error) {
+	var parts []io.Reader
+	var start, length int64
 	secSize := int64(1) << int32(d.header.SectorShift)
 	for sid != secEndOfChain && sid != secFree {
 		offs := int64(1+sid) << int64(d.header.SectorShift)
-		if offs > int64(len(d.data)) {
+		n := secSize
+		if size < uint64(n) {
+			n = int64(size)
+		}
+		if offs+n > d.size {
 			return nil, errors.New("ole2: corrupt data format")
 		}
-		slice := d.data[offs : offs+secSize]
-		if size < uint64(len(slice)) {
-			slice = slice[:size]
-			size = 0
+		if length > 0 && start+length == offs {
+			length += n
 		} else {
-			size -= uint64(len(slice))
+			if length > 0 {
+				parts = append(parts, io.NewSectionReader(d.file, start, length))
+			}
+			start, length = offs, n
 		}
-		streamData[x] = slice
+		size -= uint64(n)
 		if size == 0 {
 			break
 		}
+		if int(sid) >= len(d.fat) {
+			return nil, errors.New("ole2: corrupt data format")
+		}
 		sid = d.fat[sid]
-		x++
 	}
 	if size != 0 {
 		return nil, errors.New("ole2: incomplete read")
 	}
-
-	return &SliceReader{Data: streamData}, nil
+	parts = append(parts, io.NewSectionReader(d.file, start, length))
+	return io.MultiReader(parts...), nil
 }
 
 func (d *Document) getMiniStreamReader(sid uint32, size uint64) (io.ReadSeeker, error) {
@@ -326,8 +346,10 @@ func (d *Document) getMiniStreamReader(sid uint32, size uint64) (io.ReadSeeker, 
 	fsize := uint64(d.ministreamsize)
 	secSize := int64(1) << int64(d.header.SectorShift)
 	for fsid != secEndOfChain && fsid != secFree {
-		offs := int64(1+fsid) << int64(d.header.SectorShift)
-		slice := d.data[offs : offs+secSize]
+		slice, err := d.sector(fsid)
+		if err != nil {
+			return nil, err
+		}
 		if fsize < uint64(len(slice)) {
 			slice = slice[:fsize]
 			fsize = 0

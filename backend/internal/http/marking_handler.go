@@ -1,6 +1,6 @@
 package httpapi
 
-// Маркировки (администратор и маркировщик, requireMarking на маршрутах; файлы — только свои, requireOwnMarkingFile;
+// Маркировки (администратор и маркировщик, requireMarking на маршрутах; файлы — маркировщику только свои, администратору все, requireOwnMarkingFile;
 // настройки ИИ — только администратор): загруженные файлы (Excel поставщика → строки в
 // порядке столбцов m-ark.asia), решения человека, проверка, выгрузка Excel, переключатели и выбор моделей ИИ.
 
@@ -17,7 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const markingMaxFileBytes = 50 << 20
+const markingMaxFileBytes = 200 << 20
 
 // markingError — ошибка пользователя 400, нет файла 404, лист сменили — 409, остальное — 500.
 func markingError(c *gin.Context, err error) {
@@ -36,7 +36,7 @@ func markingError(c *gin.Context, err error) {
 }
 
 func (s *Server) listMarkingFiles(c *gin.Context) {
-	items, err := s.marking.Files(c.Request.Context(), currentUser(c).ID)
+	items, err := s.marking.Files(c.Request.Context(), estimateScope(c))
 	if err != nil {
 		markingError(c, err)
 		return
