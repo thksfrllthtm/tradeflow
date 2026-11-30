@@ -1168,24 +1168,29 @@ func TestSaveMarkingDecision(t *testing.T) {
 func TestDeleteMarkingDecision(t *testing.T) {
 	send := func(body string) (*httptest.ResponseRecorder, *markingRepository) {
 		server, repo := markingServer(repository.RoleAdmin)
-		repo.saved = []string{"lining|экокожа|Экокожа|Искусственная кожа", "upper|экокожа|Экокожа|Искусственная кожа"}
+		repo.saved = []string{"lining|экокожа|Экокожа|Искусственная кожа", "upper|экокожа|Экокожа|Искусственная кожа", "oldfield|экокожа|Экокожа|Текстиль"}
 		return serveHandler(http.MethodDelete, "/decisions", "/decisions", body, server.deleteMarkingDecision), repo
 	}
 	for _, tc := range []struct{ name, body, wantField string }{
-		{"поле не список", `{"field":"article","source":"Экокожа"}`, "field"},
-		{"неизвестное поле", `{"field":"nope","source":"Экокожа"}`, "field"},
+		{"пустое поле", `{"field":"","source":"Экокожа"}`, "field"},
+		{"нет поля", `{"source":"Экокожа"}`, "field"},
 		{"пустой источник", `{"field":"lining","source":" "}`, "source"},
 		{"длинный источник", `{"field":"lining","source":"` + strings.Repeat("я", 501) + `"}`, "source"},
 		{"не JSON", `решение`, ""},
 	} {
 		response, repo := send(tc.body)
-		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"`+tc.wantField+`"`) || len(repo.saved) != 2 {
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"`+tc.wantField+`"`) || len(repo.saved) != 3 {
 			t.Errorf("%s: %d %s, осталось %v", tc.name, response.Code, response.Body.String(), repo.saved)
 		}
 	}
 	response, repo := send(`{"field":"lining","source":" ЭКОКОЖА"}`)
-	if response.Code != http.StatusNoContent || !slices.Equal(repo.saved, []string{"upper|экокожа|Экокожа|Искусственная кожа"}) {
+	if response.Code != http.StatusNoContent || !slices.Equal(repo.saved, []string{"upper|экокожа|Экокожа|Искусственная кожа", "oldfield|экокожа|Экокожа|Текстиль"}) {
 		t.Errorf("%d %s, осталось %v", response.Code, response.Body.String(), repo.saved)
+	}
+	// Поле, которого среди списков нет (страница показывает и такие решения), — тоже удаляется.
+	response, repo = send(`{"field":"oldfield","source":"Экокожа"}`)
+	if response.Code != http.StatusNoContent || !slices.Equal(repo.saved, []string{"lining|экокожа|Экокожа|Искусственная кожа", "upper|экокожа|Экокожа|Искусственная кожа"}) {
+		t.Errorf("поле не список: %d %s, осталось %v", response.Code, response.Body.String(), repo.saved)
 	}
 }
 

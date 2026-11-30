@@ -190,11 +190,11 @@ func validateDecision(field, source, value string) error {
 }
 
 // DeleteDecision — забыть решение человека: этот текст из файла в этом поле снова спрашивается (прежнее не
-// восстанавливается).
+// восстанавливается). Поле не обязано быть списком: страница показывает и решения по полям, которых в списках уже нет.
 func (s *Service) DeleteDecision(ctx context.Context, field, source string) error {
 	switch {
-	case Options(field) == nil:
-		return &service.ValidationError{Field: "field", Message: "Это поле не выбирается из списка"}
+	case strings.TrimSpace(field) == "":
+		return &service.ValidationError{Field: "field", Message: "Не указано поле"}
 	case strings.TrimSpace(source) == "":
 		return &service.ValidationError{Field: "source", Message: "Не указан текст из файла"}
 	case utf8.RuneCountInString(source) > 500:

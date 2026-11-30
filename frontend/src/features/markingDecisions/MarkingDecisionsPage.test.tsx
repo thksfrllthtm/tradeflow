@@ -136,6 +136,33 @@ describe('MarkingDecisionsPage', () => {
     expect(screen.getByRole('button', { name: 'Сохранить' })).toBeTruthy()
   })
 
+  it('изменение: два быстрых сабмита — один PUT, кнопка занята до ответа', async () => {
+    let finish = () => {}
+    vi.mocked(markingApi.updateDecision).mockReturnValue(new Promise<undefined>((resolve) => { finish = () => resolve(undefined) }))
+    await renderPage()
+    fireEvent.click(within(rowOf('кожа')).getByRole('button', { name: 'Изменить' }))
+    fireEvent.change(screen.getByLabelText('Текст из файла'), { target: { value: 'нат. кожа' } })
+
+    const form = screen.getByLabelText('Текст из файла').closest('form') as HTMLFormElement
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+    expect(markingApi.updateDecision).toHaveBeenCalledTimes(1)
+    expect((screen.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(true)
+
+    finish()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Сохранить' })).toBeNull())
+    expect(markingApi.updateDecision).toHaveBeenCalledTimes(1)
+  })
+
+  it('удаление решения по неизвестному полю: DELETE с ключом поля', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await renderPage()
+
+    fireEvent.click(within(rowOf('что-то')).getByRole('button', { name: 'Удалить' }))
+    await waitFor(() => expect(markingApi.deleteDecision).toHaveBeenCalledWith('oldField', 'что-то'))
+    await waitFor(() => expect(markingApi.decisions).toHaveBeenCalledTimes(2))
+  })
+
   it('удаление: DELETE только после подтверждения', async () => {
     const ask = vi.spyOn(window, 'confirm').mockReturnValue(false)
     await renderPage()

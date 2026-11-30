@@ -41,6 +41,7 @@ export function MarkingDecisionsPage({ user, onLogout }: { user: User; onLogout:
   const [adding, setAdding] = useState(false)
   const [form, setForm] = useState(emptyForm)
   const [saving, setSaving] = useState(false)
+  const [savingEdit, setSavingEdit] = useState(false)
   const confirm = useConfirm()
 
   const load = () => markingApi.decisions().then(setData).catch((reason) => setError(errorMessage(reason))).finally(() => setLoading(false))
@@ -59,8 +60,9 @@ export function MarkingDecisionsPage({ user, onLogout }: { user: User; onLogout:
 
   async function saveEdit(event: FormEvent) {
     event.preventDefault()
-    if (!editing) return
-    setError('')
+    // Повторный Enter или двойное нажатие во время запроса — второй PUT получил бы 404 по уже изменённому тексту.
+    if (!editing || savingEdit) return
+    setSavingEdit(true); setError('')
     try {
       await markingApi.updateDecision(editing.field, editing.oldSource, editing.source.trim(), editing.value)
       setEditing(null)
@@ -69,6 +71,8 @@ export function MarkingDecisionsPage({ user, onLogout }: { user: User; onLogout:
       setError(errorMessage(reason))
       // Решение уже удалили — правка не нужна, список обновляется.
       if ((reason as { status?: number }).status === 404) { setEditing(null); await load() }
+    } finally {
+      setSavingEdit(false)
     }
   }
 
@@ -162,7 +166,7 @@ export function MarkingDecisionsPage({ user, onLogout }: { user: User; onLogout:
                   <td>{edit
                     // Свой key у каждого набора кнопок: иначе React превратит нажатую «Изменить» в «Сохранить» (submit) во время клика.
                     ? <div className="mkd-actions" key="editing">
-                      <button type="submit" className="sm with-icon" form="mkd-edit" disabled={!edit.source.trim() || !edit.value}><SaveIcon size={14} />Сохранить</button>
+                      <Button type="submit" size="sm" className="with-icon" form="mkd-edit" icon={<SaveIcon size={14} />} loading={savingEdit} disabled={!edit.source.trim() || !edit.value}>Сохранить</Button>
                       <button type="button" className="secondary sm" onClick={() => setEditing(null)}>Отмена</button>
                     </div>
                     : <div className="mkd-actions" key="idle">

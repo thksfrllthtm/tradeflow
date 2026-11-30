@@ -507,8 +507,8 @@ func TestServiceDeleteDecision(t *testing.T) {
 	for _, tc := range []struct {
 		name, field, source, wantField string
 	}{
-		{"поле не список", "article", "Флис", "field"},
-		{"неизвестное поле", "nope", "Флис", "field"},
+		{"пустое поле", "", "Флис", "field"},
+		{"пробельное поле", "  ", "Флис", "field"},
 		{"пустой источник", "lining", "", "source"},
 		{"пробельный источник", "lining", " \t ", "source"},
 		{"длинный источник", "lining", strings.Repeat("я", 501), "source"},
@@ -538,6 +538,17 @@ func TestServiceDeleteDecision(t *testing.T) {
 	}
 	if err := svc.DeleteDecision(ctx, "lining", "Флис"); err != nil {
 		t.Errorf("повторное удаление: %v", err)
+	}
+
+	// Решение по полю, которого среди списков нет (страница его показывает), тоже удаляется.
+	if err := repo.SaveMarkingDecision(ctx, "oldfield", "флис", "Флис", "Текстиль", 7); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteDecision(ctx, "oldfield", " ФЛИС "); err != nil {
+		t.Fatalf("поле не список: %v", err)
+	}
+	if _, ok := repo.decisions["oldfield\x00флис"]; ok || len(repo.decisions) != 2 || len(repo.saved) != 2 {
+		t.Errorf("после удаления по полю не списку: %v %v", repo.decisions, repo.saved)
 	}
 
 	// Следующий разбор прошлым решением не пользуется: подкладку снова решает ИИ.
