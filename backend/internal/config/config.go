@@ -109,6 +109,9 @@ type Config struct {
 	// StaticDir — папка собранного сайта (STATIC_DIR, в образе /app/public): сервер сам отдаёт сайт на том же
 	// домене, что и /api (Railway). Пусто — только API, сайт отдаёт Vercel.
 	StaticDir string
+	// BackgroundJobs (BACKGROUND_JOBS, по умолчанию true): false — второй экземпляр на той же базе (переезд на
+	// Railway), без фоновых задач и восстановления прерванных подборов.
+	BackgroundJobs bool
 }
 
 func Load() (Config, error) {
@@ -128,6 +131,10 @@ func Load() (Config, error) {
 	}
 
 	compareFull, err := boolEnv("TNVED_DOCUMENTS_COMPARE_FULL", false)
+	if err != nil {
+		return Config{}, err
+	}
+	backgroundJobs, err := boolEnv("BACKGROUND_JOBS", true)
 	if err != nil {
 		return Config{}, err
 	}
@@ -267,6 +274,7 @@ func Load() (Config, error) {
 		R2SecretAccessKey:           r2[2],
 		R2Bucket:                    r2[3],
 		StaticDir:                   stringEnv("STATIC_DIR", ""),
+		BackgroundJobs:              backgroundJobs,
 	}, nil
 }
 

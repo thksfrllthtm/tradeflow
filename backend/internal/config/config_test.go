@@ -67,6 +67,19 @@ func TestNCTAPIKeys(t *testing.T) {
 	}
 }
 
+// Фоновые задачи по умолчанию включены; BACKGROUND_JOBS=false — второй экземпляр на той же базе.
+func TestBackgroundJobs(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/test")
+	t.Setenv("BACKGROUND_JOBS", "")
+	if cfg, err := Load(); err != nil || !cfg.BackgroundJobs {
+		t.Fatalf("по умолчанию: %v %v", cfg.BackgroundJobs, err)
+	}
+	t.Setenv("BACKGROUND_JOBS", "false")
+	if cfg, err := Load(); err != nil || cfg.BackgroundJobs {
+		t.Fatalf("выключено: %v %v", cfg.BackgroundJobs, err)
+	}
+}
+
 // R2: ничего не задано — выключено, задано всё — включено, задано частично — ошибка запуска.
 func TestR2AllOrNothing(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost/test")

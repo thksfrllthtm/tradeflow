@@ -4,6 +4,14 @@
 база — PostgreSQL 17 с pgvector в том же проекте, фото остаются в Cloudflare R2. Обновление — `git push` в `main`.
 Пока не переключились, Render + Vercel + Supabase работают как раньше (разделы ниже).
 
+## Переходный период: Railway на базе Supabase
+
+Пока проверяем, Railway работает с той же базой Supabase и тем же R2, что и Render (раздел 1 и шаг 3 не нужны):
+в переменных Railway — `DATABASE_URL` из Render и `BACKGROUND_JOBS=false`. С этим флагом второй сервер не запускает
+фоновые задачи и не помечает ошибкой идущие подборы при своём перезапуске. Когда сотрудники перешли на Railway:
+**Render → Suspend**, в Railway удалить `BACKGROUND_JOBS` (фоновые задачи переходят на Railway), GitHub-секрет
+`BACKEND_URL` — адрес Railway. Перенос базы в Railway (разделы 1 и 3) — отдельно, если понадобится.
+
 ## 1. База
 
 1. Railway → **New Project** → **Deploy a Template** → найдите **pgvector-pg17** (образ `pgvector/pgvector:pg17`).
