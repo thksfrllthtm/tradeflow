@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -153,6 +154,16 @@ func TestCollectGarbage(t *testing.T) {
 	}
 }
 
+// markingSource — содержимое исходника маркировок через MarkingSourceFile.
+func markingSource(ctx context.Context, store *photostore.Store, key string) ([]byte, error) {
+	source, size, release, err := store.MarkingSourceFile(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return io.ReadAll(io.NewSectionReader(source, 0, size))
+}
+
 // Исходники маркировок marking/… — не фото: сборка мусора их не удаляет (ссылок на них в photos нет).
 func TestCollectGarbageKeepsMarkingSources(t *testing.T) {
 	ctx := context.Background()
@@ -169,7 +180,7 @@ func TestCollectGarbageKeepsMarkingSources(t *testing.T) {
 	if _, _, err := store.Get(ctx, strings.TrimPrefix(orphan, photostore.RefPrefix)); !errors.Is(err, photostore.ErrNotFound) {
 		t.Fatalf("мусор не удалён: %v", err)
 	}
-	if data, err := store.MarkingSource(ctx, source); err != nil || string(data) != "excel" {
+	if data, err := markingSource(ctx, store, source); err != nil || string(data) != "excel" {
 		t.Fatalf("исходник маркировок удалён: %q %v", data, err)
 	}
 }
@@ -208,10 +219,10 @@ func TestCollectMarkingGarbage(t *testing.T) {
 	if deleted, err := collectMarkingGarbage(ctx, store, referenced, time.Now().Add(72*time.Hour)); err != nil || deleted != 1 {
 		t.Fatalf("deleted=%d err=%v", deleted, err)
 	}
-	if _, err := store.MarkingSource(ctx, orphan); !errors.Is(err, photostore.ErrNotFound) {
+	if _, err := markingSource(ctx, store, orphan); !errors.Is(err, photostore.ErrNotFound) {
 		t.Fatalf("сирота не удалена: %v", err)
 	}
-	if _, err := store.MarkingSource(ctx, kept); err != nil {
+	if _, err := markingSource(ctx, store, kept); err != nil {
 		t.Fatalf("исходник со ссылкой удалён: %v", err)
 	}
 	if _, _, err := store.Get(ctx, strings.TrimPrefix(photo, photostore.RefPrefix)); err != nil {

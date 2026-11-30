@@ -113,8 +113,8 @@ func Photos(file io.ReaderAt, size int64, fileName, sheet string) (photos map[in
 }
 
 // mediaFiles — фото строк по именам картинок в архиве (stubs из openXLSX): каждая картинка читается из файла один раз
-// (строки с одной картинкой делят её байты, как раньше); нет в архиве, не читается или больше
-// MaxGoodsParseImageBytes — у строки фото нет.
+// (строки с одной картинкой делят её байты, как раньше); не читается или больше MaxGoodsParseImageBytes — у строки
+// фото нет. Байты, которые не имя записи xl/media, — сама картинка (лежит вне xl/media, именем не заменялась).
 func mediaFiles(file io.ReaderAt, size int64, stubs map[int][]byte) map[int][]byte {
 	archive, err := zip.NewReader(file, size)
 	if err != nil {
@@ -128,6 +128,13 @@ func mediaFiles(file io.ReaderAt, size int64, stubs map[int][]byte) map[int][]by
 	photos := map[int][]byte{}
 	for row, stub := range stubs {
 		name := string(stub)
+		if entries[name] == nil || !isMedia(name) {
+			// Картинка не из xl/media (например, xl/images/…) в книге осталась сама собой.
+			if len(stub) <= goods.MaxGoodsParseImageBytes {
+				photos[row] = stub
+			}
+			continue
+		}
 		data, ok := read[name]
 		if !ok {
 			data = readMedia(entries[name])

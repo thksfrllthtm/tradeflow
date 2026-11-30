@@ -1,3 +1,55 @@
+# Railway: переезд (всё в одном проекте)
+
+Один сервис Railway отдаёт и сайт, и `/api` (образ `deploy/render/Dockerfile`, настройки — `railway.json`),
+база — PostgreSQL 17 с pgvector в том же проекте, фото остаются в Cloudflare R2. Обновление — `git push` в `main`.
+Пока не переключились, Render + Vercel + Supabase работают как раньше (разделы ниже).
+
+## 1. База
+
+1. Railway → **New Project** → **Deploy a Template** → найдите **pgvector-pg17** (образ `pgvector/pgvector:pg17`).
+   Стандартный Postgres Railway не подходит: в нём нет pgvector (миграция 000042).
+2. После запуска: сервис базы → **Volumes** — том подключён к `/var/lib/postgresql/data`; **Variables** — есть
+   `DATABASE_URL` и `DATABASE_PUBLIC_URL`. Запомните имя сервиса базы (например, `pgvector`).
+
+## 2. Сервер и сайт
+
+1. В том же проекте **Create → GitHub Repo** → репозиторий `tradeflow`, ветка `main`. Railway сам возьмёт `railway.json`.
+2. Сервис → **Variables → Raw Editor**: вставьте все переменные из Render (**Render → tradeflow → Environment**),
+   **кроме** `DATABASE_URL`, `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` (сотрудники придут из старой базы), и добавьте:
+
+   | Переменная | Значение |
+   |---|---|
+   | `DATABASE_URL` | `${{pgvector.DATABASE_URL}}?sslmode=disable` — вместо `pgvector` имя сервиса базы. Внутренняя сеть Railway, без SSL: иначе migrate не подключится |
+   | `GOMEMLIMIT` | `1500MiB` — на Railway памяти больше, чем 512 МБ Render |
+
+   `PORT` задаёт Railway сам.
+3. **Settings → Networking → Generate Domain** — адрес вида `https://tradeflow-production.up.railway.app`.
+4. **Deployments → Logs**: `Applying database migrations` … `backend listening on :…`. Таблицы созданы, пока пустые.
+
+## 3. Перенос данных и переключение
+
+Займёт ~15 минут; данные, внесённые в старую базу после переноса, потеряются, поэтому:
+
+1. Предупредите сотрудников, чтобы не работали, затем **Render → tradeflow → Settings → Suspend** — старый сайт больше
+   ничего не запишет в Supabase.
+2. В PowerShell из корня репозитория (нужен Docker; строки в одинарных кавычках):
+
+   ```powershell
+   docker run --rm -v "${PWD}\deploy\railway:/s" `
+     -e SRC='<DATABASE_URL из Render: Supabase Session pooler>' `
+     -e DST='<DATABASE_PUBLIC_URL из сервиса базы Railway>' `
+     pgvector/pgvector:pg17 sh /s/copy-db.sh
+   ```
+
+   Скрипт сверяет версии схемы, очищает таблицы Railway, копирует данные и печатает число строк по каждой таблице
+   в обеих базах. Должно закончиться словами `Готово: все таблицы совпадают`. Если есть `РАЗНИЦА` или ошибка —
+   не переключайтесь: верните Render (**Resume**) и пришлите вывод. Запускать повторно можно: таблицы очищаются заново.
+3. Проверьте на адресе Railway: вход (старые пароли), сметы с фото, курс НБРК, маркировки и загрузку большого Excel.
+4. Разошлите сотрудникам новый адрес. GitHub → **Settings → Secrets → Actions** → `BACKEND_URL` = адрес Railway
+   (проверка актов). У сервиса базы **Settings → Networking** удалите публичный адрес (TCP Proxy): серверу он
+   не нужен, а без него базу не видно из интернета.
+5. Через неделю без проблем: удалить сервис Render и проект Vercel, проект Supabase — после финальной выгрузки.
+
 # Развёртывание: Vercel + Render + Supabase (бесплатно)
 
 | Что | Где | Файлы в репозитории |

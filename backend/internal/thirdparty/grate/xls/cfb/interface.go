@@ -14,14 +14,20 @@ func Open(filename string) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
+	ok := false
+	defer func() {
+		if !ok { // also on a panic in load
+			f.Close()
+		}
+	}()
 	info, err := f.Stat()
 	if err == nil {
 		err = d.load(f, info.Size())
 	}
 	if err != nil {
-		f.Close()
 		return nil, err
 	}
+	ok = true
 	return d, nil
 }
 

@@ -168,6 +168,43 @@ func TestParseWithoutMedia(t *testing.T) {
 	}
 }
 
+// Картинка лежит не в xl/media (xl/images/…): облегчённая книга её не заменяет именем — фото строки её байты.
+func TestPhotosOutsideMedia(t *testing.T) {
+	redPNG := tinyPNG(t, red, 3, 2)
+	data := photoBook(t, colorBook, map[string][]byte{"K2": redPNG})
+	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	moved := 0
+	for _, entry := range archive.File {
+		reader, _ := entry.Open()
+		content, _ := io.ReadAll(reader)
+		reader.Close()
+		name := entry.Name
+		if isMedia(name) {
+			name = "xl/images/" + strings.TrimPrefix(name, "xl/media/")
+			moved++
+		}
+		if strings.HasSuffix(name, ".rels") {
+			content = bytes.ReplaceAll(content, []byte("../media/"), []byte("../images/"))
+		}
+		w, _ := writer.Create(name)
+		w.Write(content)
+	}
+	if err := writer.Close(); err != nil || moved != 1 {
+		t.Fatalf("перенесено %d картинок, %v", moved, err)
+	}
+	data = buffer.Bytes()
+
+	photos := Photos(bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "Sheet1")
+	if len(photos) != 1 || !bytes.Equal(photos[2], redPNG) {
+		t.Errorf("фото: %v", slices.Sorted(maps.Keys(photos)))
+	}
+}
+
 // Фото строки 2 нижним краем заходит в строку 3 — у строки 3 всё равно своя картинка, а не соседская.
 func TestPhotosOwnPictureWins(t *testing.T) {
 	redPNG, bluePNG := tinyPNG(t, red, 3, 25), tinyPNG(t, blue, 3, 2) // строка по умолчанию — 20 px

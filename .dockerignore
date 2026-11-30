@@ -1,4 +1,4 @@
-# Контекст сборки образа API для Render (deploy/render/Dockerfile) — корень репозитория.
+# Контекст сборки образа для Render и Railway (deploy/render/Dockerfile) — корень репозитория.
 .git
 .env
 .agents
@@ -9,5 +9,6 @@ graphify-out
 backend/.gocache-*
 backend/bin
 **/*.tsbuildinfo
-# Сайт собирает Vercel — в образ API он не нужен.
-frontend
+# Сайт собирается в образе с нуля: локальные зависимости и сборка не нужны.
+frontend/node_modules
+frontend/dist

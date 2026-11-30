@@ -106,6 +106,9 @@ type Config struct {
 	R2AccessKeyID     string
 	R2SecretAccessKey string
 	R2Bucket          string
+	// StaticDir — папка собранного сайта (STATIC_DIR, в образе /app/public): сервер сам отдаёт сайт на том же
+	// домене, что и /api (Railway). Пусто — только API, сайт отдаёт Vercel.
+	StaticDir string
 }
 
 func Load() (Config, error) {
@@ -263,6 +266,7 @@ func Load() (Config, error) {
 		R2AccessKeyID:               r2[1],
 		R2SecretAccessKey:           r2[2],
 		R2Bucket:                    r2[3],
+		StaticDir:                   stringEnv("STATIC_DIR", ""),
 	}, nil
 }
 

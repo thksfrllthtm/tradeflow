@@ -213,17 +213,9 @@ func (s *Store) PutMarkingSource(ctx context.Context, id int64, fileName string,
 	return key, nil
 }
 
-// MarkingSource — исходный Excel по ключу из PutMarkingSource; нет, ключ чужой или хранилище выключено — ErrNotFound.
-func (s *Store) MarkingSource(ctx context.Context, key string) ([]byte, error) {
-	if !s.Enabled() || !markingKeyPattern.MatchString(key) {
-		return nil, ErrNotFound
-	}
-	return s.backend.get(ctx, key)
-}
-
-// MarkingSourceFile — исходный Excel по ключу, скачанный потоком во временный файл (os.TempDir), чтобы не держать
-// весь файл в памяти. release закрывает и удаляет файл — вызывать обязательно, когда source больше не нужен. Ошибки —
-// как у MarkingSource; при ошибке временного файла не остаётся.
+// MarkingSourceFile — исходный Excel по ключу из PutMarkingSource, скачанный потоком во временный файл (os.TempDir),
+// чтобы не держать весь файл в памяти. release закрывает и удаляет файл — вызывать обязательно, когда source больше не
+// нужен. Нет, ключ чужой или хранилище выключено — ErrNotFound; при ошибке временного файла не остаётся.
 func (s *Store) MarkingSourceFile(ctx context.Context, key string) (source io.ReaderAt, size int64, release func(), err error) {
 	if !s.Enabled() || !markingKeyPattern.MatchString(key) {
 		return nil, 0, nil, ErrNotFound

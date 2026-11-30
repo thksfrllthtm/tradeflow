@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -136,6 +138,60 @@ func TestUnknownAPIPathStaysJSON404(t *testing.T) {
 	server.Router().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/unknown", nil))
 	if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), "not_found") {
 		t.Fatalf("expected JSON 404, got %d %q", response.Code, response.Body.String())
+	}
+}
+
+func TestStaticSiteServedWithSPAFallback(t *testing.T) {
+	base := t.TempDir()
+	public := filepath.Join(base, "public")
+	for name, body := range map[string]string{
+		filepath.Join(base, "secret.txt"):           "SECRET",
+		filepath.Join(public, "index.html"):         "<html>app</html>",
+		filepath.Join(public, "assets", "app.js"):   "console.log(1)",
+		filepath.Join(public, "tradeflow-c-32.png"): "png",
+	} {
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	router := NewServer(nil, config.Config{SessionCookieName: "test_session", SessionTTL: time.Hour, StaticDir: public}).Router()
+	get := func(method, target string) *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(method, target, nil))
+		return response
+	}
+
+	for _, target := range []string{"/", "/estimates/5", "/index.html", "/assets", "/../secret.txt", "/%2e%2e/secret.txt", "/assets/../../secret.txt"} {
+		response := get(http.MethodGet, target)
+		if response.Code != http.StatusOK || response.Body.String() != "<html>app</html>" || response.Header().Get("Cache-Control") != "no-cache" {
+			t.Fatalf("%s: expected index.html with no-cache, got %d %q %q", target, response.Code, response.Body.String(), response.Header().Get("Cache-Control"))
+		}
+	}
+	if response := get(http.MethodGet, "/assets/app.js"); response.Code != http.StatusOK || response.Body.String() != "console.log(1)" ||
+		response.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
+		t.Fatalf("asset: got %d %q %q", response.Code, response.Body.String(), response.Header().Get("Cache-Control"))
+	}
+	if response := get(http.MethodGet, "/tradeflow-c-32.png"); response.Code != http.StatusOK || response.Body.String() != "png" || response.Header().Get("Cache-Control") != "" {
+		t.Fatalf("public file: got %d %q %q", response.Code, response.Body.String(), response.Header().Get("Cache-Control"))
+	}
+	if response := get(http.MethodHead, "/estimates/5"); response.Code != http.StatusOK || response.Body.Len() != 0 {
+		t.Fatalf("HEAD: got %d %q", response.Code, response.Body.String())
+	}
+	for _, request := range []struct{ method, target string }{{http.MethodGet, "/api/nope"}, {http.MethodGet, "/api"}, {http.MethodPost, "/estimates/5"}, {http.MethodGet, "/assets/old-hash.js"}} {
+		response := get(request.method, request.target)
+		if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), "not_found") {
+			t.Fatalf("%s %s: expected JSON 404, got %d %q", request.method, request.target, response.Code, response.Body.String())
+		}
+	}
+
+	withoutStatic := NewServer(nil, config.Config{SessionCookieName: "test_session", SessionTTL: time.Hour}).Router()
+	response := httptest.NewRecorder()
+	withoutStatic.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), "not_found") {
+		t.Fatalf("without STATIC_DIR: expected JSON 404, got %d %q", response.Code, response.Body.String())
 	}
 }
 

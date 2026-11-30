@@ -171,6 +171,14 @@ func (d *Document) load(file *os.File, size int64) error {
 
 	numFATentries := (1 << (h.SectorShift - 2))
 	le := binary.LittleEndian
+	// East Trans Logistic: counts from a corrupt header must not size allocations
+	// or loops beyond the sectors of the file.
+	maxSectors := d.size >> h.SectorShift
+	for _, n := range []int32{h.NumFATSectors, h.NumMiniFATSectors, h.NumDIFATSectors} {
+		if n < 0 || int64(n) > maxSectors {
+			return errors.New("ole2: invalid sector count")
+		}
+	}
 	d.fat = make([]uint32, 0, numFATentries*int(1+d.header.NumFATSectors))
 	d.minifat = make([]uint32, 0, numFATentries*int(1+h.NumMiniFATSectors))
 
@@ -193,7 +201,7 @@ func (d *Document) load(file *os.File, size int64) error {
 	if h.NumDIFATSectors > 0 {
 		sid1 := h.FirstDIFATSectorLocation
 
-		for sid1 != secEndOfChain {
+		for n := int32(0); n < h.NumDIFATSectors && sid1 != secEndOfChain; n++ {
 			difatSector, err := d.sector(sid1)
 			if err != nil {
 				return err
@@ -235,7 +243,7 @@ func (d *Document) load(file *os.File, size int64) error {
 			sector = sector[4:]
 		}
 
-		if len(d.minifat) >= int(h.NumMiniFATSectors) {
+		if len(d.minifat) >= int(h.NumMiniFATSectors)*numFATentries {
 			break
 		}
 
@@ -300,7 +308,15 @@ func (d *Document) getStreamReader(sid uint32, size uint64) (io.Reader, error) {
 	var parts []io.Reader
 	var start, length int64
 	secSize := int64(1) << int32(d.header.SectorShift)
+	// a corrupt size or a closed FAT chain must not loop and allocate without end
+	if size > uint64(d.size) {
+		return nil, errors.New("ole2: corrupt data format")
+	}
+	steps := d.size>>d.header.SectorShift + 1
 	for sid != secEndOfChain && sid != secFree {
+		if steps--; steps < 0 {
+			return nil, errors.New("ole2: corrupt data format")
+		}
 		offs := int64(1+sid) << int64(d.header.SectorShift)
 		n := secSize
 		if size < uint64(n) {
@@ -334,6 +350,12 @@ func (d *Document) getStreamReader(sid uint32, size uint64) (io.Reader, error) {
 }
 
 func (d *Document) getMiniStreamReader(sid uint32, size uint64) (io.ReadSeeker, error) {
+	// East Trans Logistic: both chains stop when the size is read, and every index
+	// is checked — a corrupt file is an error, not a panic, a loop or a huge make.
+	corrupt := errors.New("ole2: corrupt data format")
+	if int64(d.ministreamsize) > d.size {
+		return nil, corrupt
+	}
 	// TODO: move into a separate cache so we don't recalculate it each time
 	fatStreamData := make([][]byte, 1+(d.ministreamsize>>d.header.SectorShift))
 
@@ -345,7 +367,10 @@ func (d *Document) getMiniStreamReader(sid uint32, size uint64) (io.ReadSeeker, 
 	fsid := d.ministreamstart
 	fsize := uint64(d.ministreamsize)
 	secSize := int64(1) << int64(d.header.SectorShift)
-	for fsid != secEndOfChain && fsid != secFree {
+	for fsize > 0 && fsid != secEndOfChain && fsid != secFree {
+		if x >= len(fatStreamData) || int(fsid) >= len(d.fat) {
+			return nil, corrupt
+		}
 		slice, err := d.sector(fsid)
 		if err != nil {
 			return nil, err
@@ -363,10 +388,13 @@ func (d *Document) getMiniStreamReader(sid uint32, size uint64) (io.ReadSeeker, 
 
 	x = 0
 	miniSecSize := int64(1) << int64(d.header.MiniSectorShift)
-	for sid != secEndOfChain && sid != secFree {
+	for size > 0 && sid != secEndOfChain && sid != secFree {
 		offs := int64(sid) << int64(d.header.MiniSectorShift)
 
 		so, si := offs/secSize, offs%secSize
+		if so >= int64(len(fatStreamData)) || fatStreamData[so] == nil || x >= len(streamData) || int(sid) >= len(d.minifat) {
+			return nil, corrupt
+		}
 		data := fatStreamData[so]
 
 		slice := data[si : si+miniSecSize]

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"image"
 	"image/png"
+	"io"
 	"maps"
 	"mime/multipart"
 	"net/http"
@@ -569,7 +570,13 @@ func TestCreateMarkingFile(t *testing.T) {
 	if len(objects) != 1 || !strings.HasPrefix(objects[0].Key, "marking/1-") || repo.files[1].SourceKey != objects[0].Key {
 		t.Fatalf("объекты R2 %+v, ключ в БД %q", objects, repo.files[1].SourceKey)
 	}
-	if stored, _ := repo.store.MarkingSource(context.Background(), objects[0].Key); !bytes.Equal(stored, data) {
+	source, size, release, err := repo.store.MarkingSourceFile(context.Background(), objects[0].Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := io.ReadAll(io.NewSectionReader(source, 0, size))
+	release()
+	if !bytes.Equal(stored, data) {
 		t.Error("в R2 не тот файл")
 	}
 

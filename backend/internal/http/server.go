@@ -4,6 +4,9 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"os"
+	"path"
+	"strings"
 	"sync"
 	"time"
 
@@ -459,9 +462,56 @@ func (s *Server) Router() *gin.Engine {
 	markingRoutes.GET("/ai", s.requireAdmin, s.markingAI)
 	markingRoutes.PUT("/ai", s.requireAdmin, s.changeMarkingAI)
 
-	// Сервер отдаёт только API (сайт — на Vercel): любой неизвестный адрес — JSON 404.
+	// Неизвестный адрес. С STATIC_DIR (Railway) сервер отдаёт и сайт: GET/HEAD не к /api — файл из папки сайта
+	// или index.html (маршруты SPA). Без STATIC_DIR (сайт на Vercel), для /api и других методов — JSON 404.
 	router.NoRoute(func(c *gin.Context) {
+		method := c.Request.Method
+		if s.config.StaticDir != "" && (method == http.MethodGet || method == http.MethodHead) &&
+			!strings.HasPrefix(c.Request.URL.Path, "/api") && serveStatic(c, s.config.StaticDir) {
+			return
+		}
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": "Не найдено", "code": "not_found"}})
 	})
 	return router
+}
+
+// serveStatic отдаёт файл сайта из dir, а если его нет — index.html. http.Dir не выпускает за пределы dir
+// («..» отрезается). Хешированные файлы Vite (/assets/*) кешируются навсегда, index.html — проверяется
+// при каждом заходе, чтобы после выкладки браузер получил новые ссылки на assets. false — нет и index.html.
+func serveStatic(c *gin.Context, dir string) bool {
+	root := http.Dir(dir)
+	name := path.Clean("/" + c.Request.URL.Path)
+	file, info := openStaticFile(root, name)
+	if file == nil {
+		if strings.HasPrefix(name, "/assets/") { // файл старой сборки: 404, а не index.html вместо скрипта
+			return false
+		}
+		name = "/index.html"
+		if file, info = openStaticFile(root, name); file == nil {
+			return false
+		}
+	}
+	defer file.Close()
+	switch {
+	case name == "/index.html":
+		c.Header("Cache-Control", "no-cache")
+	case strings.HasPrefix(name, "/assets/"):
+		c.Header("Cache-Control", "public, max-age=31536000, immutable")
+	}
+	http.ServeContent(c.Writer, c.Request, info.Name(), info.ModTime(), file)
+	return true
+}
+
+// openStaticFile открывает обычный файл; папка или отсутствующий файл — nil.
+func openStaticFile(root http.Dir, name string) (http.File, os.FileInfo) {
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, nil
+	}
+	info, err := file.Stat()
+	if err != nil || info.IsDir() {
+		file.Close()
+		return nil, nil
+	}
+	return file, info
 }

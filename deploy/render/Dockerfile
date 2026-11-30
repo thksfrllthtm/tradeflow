@@ -1,8 +1,17 @@
-# Образ API для Render: backend, миграции и команда создания сотрудника.
-# Сайт собирает и отдаёт Vercel (frontend/vercel.json), база — в Supabase.
-# Собирается из корня репозитория (см. render.yaml). Локальный docker-compose его не использует.
+# Образ для Render и Railway: backend, миграции, команда создания сотрудника и собранный сайт.
+# Сервер отдаёт сайт сам (STATIC_DIR), поэтому сайт и /api — на одном домене (Railway, railway.json).
+# На Render сайт по-прежнему отдаёт Vercel (frontend/vercel.json), STATIC_DIR там не мешает. База — в Supabase.
+# Собирается из корня репозитория (см. render.yaml, railway.json). Локальный docker-compose его не использует.
 
-# 1. Сборка API и команды создания сотрудника
+# 1. Сборка сайта
+FROM node:20-alpine AS frontend
+WORKDIR /src
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
+# 2. Сборка API и команды создания сотрудника
 FROM golang:1.26-alpine AS backend
 WORKDIR /src
 COPY backend/go.mod backend/go.sum ./
@@ -10,19 +19,21 @@ RUN go mod download
 COPY backend/ ./
 RUN CGO_ENABLED=0 go build -o /out/server ./cmd/server && CGO_ENABLED=0 go build -o /out/bootstrap-admin ./cmd/bootstrap-admin
 
-# 2. Та же версия migrate, что и в docker-compose.yml
+# 3. Та же версия migrate, что и в docker-compose.yml
 FROM migrate/migrate:v4.18.3 AS migrate
 
-# 3. Итоговый образ
+# 4. Итоговый образ
 FROM alpine:3.21
 RUN apk add --no-cache su-exec ca-certificates tzdata && addgroup -S app && adduser -S app -G app
 WORKDIR /app
 COPY --from=backend /out/server /out/bootstrap-admin /app/
 COPY --from=migrate /usr/local/bin/migrate /usr/local/bin/migrate
+COPY --from=frontend /src/dist /app/public
 COPY backend/migrations /app/migrations
 COPY --chmod=755 deploy/render/entrypoint.sh /app/entrypoint.sh
-# Бесплатный Render даёт 512 МБ: разбор XLSX с фото держит в памяти сотни МБ, поэтому
-# сборщик мусора Go должен освобождать память раньше, чем контейнер упрётся в лимит.
+ENV STATIC_DIR=/app/public
+# Значение по умолчанию — под бесплатный Render (512 МБ): разбор XLSX с фото держит в памяти сотни МБ, поэтому
+# сборщик мусора Go должен освобождать память раньше, чем контейнер упрётся в лимит. На Railway — переменной GOMEMLIMIT.
 ENV GOMEMLIMIT=400MiB
 EXPOSE 10000
 ENTRYPOINT ["/app/entrypoint.sh"]

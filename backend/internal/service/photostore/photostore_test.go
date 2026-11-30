@@ -3,6 +3,7 @@ package photostore
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -99,6 +100,16 @@ func TestListAndDelete(t *testing.T) {
 	}
 }
 
+// markingSource — содержимое исходника маркировок через MarkingSourceFile.
+func markingSource(ctx context.Context, store *Store, key string) ([]byte, error) {
+	source, size, release, err := store.MarkingSourceFile(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return io.ReadAll(io.NewSectionReader(source, 0, size))
+}
+
 // Исходник маркировок: ключ marking/<id>-<случайное>.<расширение>, разный при каждой записи; Get фото его не отдаёт;
 // чтение и удаление — только своими методами; выключенное хранилище — пустой ключ и «нет».
 func TestMarkingSource(t *testing.T) {
@@ -114,7 +125,7 @@ func TestMarkingSource(t *testing.T) {
 	if _, err := store.PutMarkingSource(ctx, 12, "заказ.csv", strings.NewReader("x"), int64(len("x"))); err == nil {
 		t.Fatal("не Excel: ждали ошибку")
 	}
-	if data, err := store.MarkingSource(ctx, key); err != nil || string(data) != "excel" {
+	if data, err := markingSource(ctx, store, key); err != nil || string(data) != "excel" {
 		t.Fatalf("MarkingSource: %q %v", data, err)
 	}
 	if _, _, err := store.Get(ctx, key); !errors.Is(err, ErrNotFound) {
@@ -124,14 +135,14 @@ func TestMarkingSource(t *testing.T) {
 		t.Fatalf("Delete фото удалил исходник: %v", err)
 	}
 	for _, bad := range []string{"marking/../x.xlsx", "marking/1-abc.xlsx", strings.Repeat("a", 64) + ".png"} {
-		if _, err := store.MarkingSource(ctx, bad); !errors.Is(err, ErrNotFound) {
+		if _, err := markingSource(ctx, store, bad); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("%q: %v", bad, err)
 		}
 	}
 	if err := store.DeleteMarkingSource(ctx, key); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.MarkingSource(ctx, key); !errors.Is(err, ErrNotFound) {
+	if _, err := markingSource(ctx, store, key); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("после удаления: %v", err)
 	}
 
@@ -139,7 +150,7 @@ func TestMarkingSource(t *testing.T) {
 	if key, err := disabled.PutMarkingSource(ctx, 1, "заказ.xlsx", strings.NewReader("x"), int64(len("x"))); key != "" || err != nil {
 		t.Fatalf("выключенное: %q %v", key, err)
 	}
-	if _, err := disabled.MarkingSource(ctx, "marking/1-"+strings.Repeat("a", 32)+".xlsx"); !errors.Is(err, ErrNotFound) {
+	if _, err := markingSource(ctx, disabled, "marking/1-"+strings.Repeat("a", 32)+".xlsx"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("выключенное чтение: %v", err)
 	}
 }
