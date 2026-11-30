@@ -1,10 +1,10 @@
 import { plural } from '@/shared/lib/plural'
 import { MarkingCell, MarkingRemark, MarkingResult, MarkingRow } from './markingApi'
 
-// Текст из файла без учёта регистра, ё и лишних пробелов — так же, как сервер сравнивает запомненные решения (marking.NormKey).
+// Текст из файла без учёта регистра, ё и лишних пробелов — для поиска ячеек с таким же текстом.
 export const sourceKey = (source: string) => source.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim()
 
-// Кто решил ячейку: сервер так помечает ответы человека (в этом файле и запомненные из прошлых).
+// Кто решил ячейку: так помечаются ответы человека.
 export const BY_HUMAN = 'человек'
 // Значение посчитано из соседних количеств после правки человека.
 export const BY_CALC = 'расчёт'
@@ -98,12 +98,6 @@ export function sameCells(result: MarkingResult, field: string, source: string, 
   return result.rows.filter((row) => sameAs(row.cells[field], key, from)).length
 }
 
-// Сколько ячеек поля с этим текстом из файла (любое значение) — так сервер группирует запомненные ответы.
-export function sourceCells(result: MarkingResult, field: string, source: string): number {
-  const key = sourceKey(source)
-  return result.rows.filter((row) => { const cell = row.cells[field]; return cell !== undefined && sourceKey(cell.source) === key }).length
-}
-
 // Новый результат: ответ человека во все ячейки поля с той же ошибкой (тот же текст из файла и то же значение from).
 // Варианты и пояснение остаются — понадобятся, если человек передумает.
 export function applyDecision<T extends MarkingResult>(result: T, field: string, source: string, from: string, value: string): T {
@@ -180,8 +174,7 @@ export function remarkCells(remarks: MarkingRemark[]): Map<string, string[]> {
   return cells
 }
 
-// Зелёный — правка человека или расчёт; исправления словарём (by пустой) — без фона. Ответы, запомненные из прошлых
-// файлов, сервер тоже помечает by «человек» (marking.go fromLearned) — их пока не отличить.
+// Зелёный — правка человека или расчёт; исправления словарём (by пустой) — без фона.
 export const isGreenFix = (cell: MarkingCell) => cell.status === 'fixed' && (cell.by === BY_HUMAN || cell.by === BY_CALC)
 
 // Новый результат: значение человека в поле field только у строк файла sourceRows (правка по замечанию проверки).

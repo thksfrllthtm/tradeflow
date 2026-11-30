@@ -406,9 +406,8 @@ const (
 	maxColumns   = 200
 )
 
-// Parse читает Excel (.xlsx или .xls) и применяет словарь. learned — прошлые решения человека:
-// ключ field + "\x00" + NormKey(source) → значение; они важнее словаря. sheet "" — лист выбирается сам.
-func Parse(file io.ReaderAt, size int64, fileName, sheet string, learned map[string]string) (*Result, error) {
+// Parse читает Excel (.xlsx или .xls) и применяет словарь. sheet "" — лист выбирается сам.
+func Parse(file io.ReaderAt, size int64, fileName, sheet string) (*Result, error) {
 	var book *excelize.File
 	var err error
 	if strings.HasSuffix(strings.ToLower(fileName), ".xls") {
@@ -492,7 +491,7 @@ func Parse(file io.ReaderAt, size int64, fileName, sheet string, learned map[str
 		return nil, &service.ValidationError{Field: "file", Message: "Слишком много строк: больше 5000"}
 	}
 	for _, i := range chosen.data {
-		row, raw := chosen.row(chosen.rows[i], learned)
+		row, raw := chosen.row(chosen.rows[i])
 		result.Rows = append(result.Rows, Row{SourceRow: i + 1, Cells: row})
 		result.raw = append(result.raw, raw)
 	}
@@ -576,16 +575,16 @@ func readSheet(book *excelize.File, name string) ([][]string, error) {
 }
 
 // row — 15 ячеек одной строки данных и её сырые значения.
-func (l *layout) row(row []string, learned map[string]string) (map[string]Cell, map[string]string) {
+func (l *layout) row(row []string) (map[string]Cell, map[string]string) {
 	raw := map[string]string{}
 	for key, col := range l.columns {
 		raw[key] = cellAt(row, col)
 	}
 	cells := map[string]Cell{}
 	text := func(value string) Cell { return Cell{Source: value, Value: value, Status: StatusOK} }
-	cells["brand"] = brand(raw["brand"], learned)
+	cells["brand"] = brand(raw["brand"])
 	cells["article"] = text(raw["article"])
-	cells["color"] = color(raw["color"], learned)
+	cells["color"] = color(raw["color"])
 	// Столбец «Вид обуви» или «Сезон» не решился («FW24») — решает наименование, если решается.
 	orName := func(cell Cell, byName func() Cell) Cell {
 		if cell.Status == StatusPending && raw["name"] != "" {
@@ -595,16 +594,16 @@ func (l *layout) row(row []string, learned map[string]string) (map[string]Cell, 
 		}
 		return cell
 	}
-	cells["kind"] = orName(kind(cmp.Or(raw["kind"], raw["name"]), learned), func() Cell { return kind(raw["name"], learned) })
+	cells["kind"] = orName(kind(cmp.Or(raw["kind"], raw["name"])), func() Cell { return kind(raw["name"]) })
 	if raw["gender"] != "" {
-		cells["gender"], cells["child"] = genderCells(raw["gender"], true, learned)
+		cells["gender"], cells["child"] = genderCells(raw["gender"], true)
 	} else {
-		cells["gender"], cells["child"] = genderCells(raw["name"], false, learned)
+		cells["gender"], cells["child"] = genderCells(raw["name"], false)
 	}
-	cells["usage"] = orName(usage(cmp.Or(raw["season"], raw["name"]), cells["child"].Value, learned),
-		func() Cell { return usage(raw["name"], cells["child"].Value, learned) })
+	cells["usage"] = orName(usage(cmp.Or(raw["season"], raw["name"]), cells["child"].Value),
+		func() Cell { return usage(raw["name"], cells["child"].Value) })
 	for _, field := range []string{"upper", "lining", "sole"} {
-		cells[field] = material(field, raw[field], learned)
+		cells[field] = material(field, raw[field])
 	}
 	cells["heel"] = text(raw["heel"])
 	sizes, source, unclear := l.sizes(row)

@@ -38,8 +38,6 @@ const (
 	// ByHuman — правка человека в таблице; ставит frontend, backend не выставляет. Константа оставлена:
 	// это значение есть в сохранённых таблицах и в коде frontend.
 	ByHuman = "человек"
-	// ByLearned — ячейка решена ответом, запомненным из прошлых файлов; по нему frontend даёт ответ изменить.
-	ByLearned = "решение"
 	// ByCalc — значение посчитано из коробок и пар в коробке.
 	ByCalc = "расчёт"
 )
@@ -123,8 +121,6 @@ func NormKey(s string) string {
 	return strings.Join(strings.Fields(strings.ReplaceAll(strings.ToLower(s), "ё", "е")), " ")
 }
 
-func learnedKey(field, source string) string { return field + "\x00" + NormKey(source) }
-
 // Pending — уникальные (поле, источник) со статусом pending, в порядке строк.
 func (r *Result) Pending() []Pending {
 	var out []Pending
@@ -132,7 +128,7 @@ func (r *Result) Pending() []Pending {
 	for i, row := range r.Rows {
 		for _, field := range fieldOrder {
 			cell := row.Cells[field.Key]
-			key := learnedKey(field.Key, cell.Source)
+			key := field.Key + "\x00" + NormKey(cell.Source)
 			if cell.Status != StatusPending || seen[key] {
 				continue
 			}
@@ -223,17 +219,6 @@ func okOrFixed(source, value string) Cell {
 	return fixed(source, value, "")
 }
 
-// fromLearned — прошлое решение человека, если оно ещё есть в списке сайта.
-func fromLearned(field, source string, learned map[string]string) (Cell, bool) {
-	value, ok := learned[learnedKey(field, source)]
-	if !ok || !slices.Contains(Options(field), value) {
-		return Cell{}, false
-	}
-	cell := fixed(source, value, "по прошлому решению")
-	cell.By = ByLearned
-	return cell, true
-}
-
 // matchList — точное совпадение со списком: строка в строку, иначе по NormKey.
 func matchList(field, source string) []string {
 	source = strings.TrimSpace(source)
@@ -287,12 +272,9 @@ var leather = map[string]bool{"кожа": true, "皮": true}
 // polyurethane — «ПУ» в верхе и подкладке бывает и полиуретаном, и искусственной кожей; в подошве — полиуретан.
 var polyurethane = map[string]bool{"пу": true, "pu": true, "革-pu": true, "革": true}
 
-func material(field, source string, learned map[string]string) Cell {
+func material(field, source string) Cell {
 	if strings.TrimSpace(source) == "" {
 		return ask(source, "в файле не указано")
-	}
-	if cell, ok := fromLearned(field, source, learned); ok {
-		return cell
 	}
 	key := NormKey(source)
 	if leather[key] {
@@ -310,7 +292,7 @@ func material(field, source string, learned map[string]string) Cell {
 	}
 	// «+» — составной материал («Текстиль+PU»), а не та же ячейка на двух языках.
 	if !strings.Contains(key, "+") {
-		if cell, ok := bilingual(source, func(part string) Cell { return material(field, part, nil) }); ok {
+		if cell, ok := bilingual(source, func(part string) Cell { return material(field, part) }); ok {
 			return cell
 		}
 	}
@@ -335,7 +317,7 @@ func material(field, source string, learned map[string]string) Cell {
 		}
 		// «резина+каблук», «tpr/тэп» — один материал: решается как одна часть («кожа/кожа» — тот же вопрос, что «кожа»).
 		if len(materials) == 1 || resolved && len(options) == 2 {
-			return wholeCell(material(field, materials[0], nil), source)
+			return wholeCell(material(field, materials[0]), source)
 		}
 		return ask(source, "составной материал", options...)
 	}
@@ -501,12 +483,9 @@ var colorRules = map[string]string{
 // shades — «Коричневый темный» → «Темно-коричневый».
 var shades = map[string]string{"темный": "Темно-", "светлый": "Светло-"}
 
-func color(source string, learned map[string]string) Cell {
+func color(source string) Cell {
 	if strings.TrimSpace(source) == "" {
 		return ask(source, "в файле не указано")
-	}
-	if cell, ok := fromLearned("color", source, learned); ok {
-		return cell
 	}
 	key := NormKey(source)
 	if strings.HasSuffix(key, ".") && key != "." {
@@ -526,7 +505,7 @@ func color(source string, learned map[string]string) Cell {
 	if words := strings.Fields(key); len(words) == 2 {
 		for i, word := range words {
 			if prefix, ok := shades[word]; ok {
-				if base := color(words[1-i], nil); base.Value != "" {
+				if base := color(words[1-i]); base.Value != "" {
 					if matched := matchList("color", prefix+strings.ToLower(base.Value)); len(matched) == 1 {
 						return fixed(source, matched[0], "")
 					}
@@ -534,12 +513,12 @@ func color(source string, learned map[string]string) Cell {
 			}
 		}
 	}
-	if cell, ok := bilingual(source, func(part string) Cell { return color(part, nil) }); ok {
+	if cell, ok := bilingual(source, func(part string) Cell { return color(part) }); ok {
 		return cell
 	}
 	// Пара цветов: «Чер-бел» → «Черный/белый», если такая пара есть в списке.
 	if parts := strings.FieldsFunc(key, func(r rune) bool { return r == '-' || r == '/' }); len(parts) == 2 {
-		first, second := color(parts[0], nil), color(parts[1], nil)
+		first, second := color(parts[0]), color(parts[1])
 		if first.Value != "" && second.Value != "" {
 			if matched := matchList("color", first.Value+"/"+strings.ToLower(second.Value)); len(matched) == 1 {
 				return fixed(source, matched[0], "")
@@ -549,12 +528,9 @@ func color(source string, learned map[string]string) Cell {
 	return typoOrPending("color", source)
 }
 
-func brand(source string, learned map[string]string) Cell {
+func brand(source string) Cell {
 	if strings.TrimSpace(source) == "" {
 		return ask(source, "в файле не указана марка")
-	}
-	if cell, ok := fromLearned("brand", source, learned); ok {
-		return cell
 	}
 	if cell, ok := listOrRule("brand", source, ""); ok {
 		return cell
@@ -578,12 +554,9 @@ var kindRules = map[string]string{"уги": "Угги", "туфль": "Туфл�
 func notWordRune(r rune) bool { return !isWordRune(r) }
 
 // kind — вид обуви: варианты списка сайта, найденные целыми словами в наименовании или в столбце «Вид обуви».
-func kind(name string, learned map[string]string) Cell {
+func kind(name string) Cell {
 	if strings.TrimSpace(name) == "" {
 		return ask(name, "в файле нет наименования")
-	}
-	if cell, ok := fromLearned("kind", name, learned); ok {
-		return cell
 	}
 	text := NormKey(name)
 	words := strings.FieldsFunc(text, notWordRune)
@@ -728,7 +701,7 @@ func detectGender(text string, column bool) int {
 }
 
 // genderCells — назначение (пол) и «продукция для детей» по одному источнику: столбцу «пол» (column) или наименованию.
-func genderCells(source string, column bool, learned map[string]string) (gender, child Cell) {
+func genderCells(source string, column bool) (gender, child Cell) {
 	detected := 0
 	if strings.TrimSpace(source) != "" {
 		detected = detectGender(source, column)
@@ -747,22 +720,13 @@ func genderCells(source string, column bool, learned map[string]string) (gender,
 	default:
 		gender, child = ask(source, "в файле не указан пол"), ask(source, "в файле не указан пол")
 	}
-	if cell, ok := fromLearned("gender", source, learned); ok {
-		gender = cell
-	}
-	if cell, ok := fromLearned("child", source, learned); ok {
-		child = cell
-	}
 	return gender, child
 }
 
 // usage — назначение обуви при применении по наименованию или столбцу «Сезон».
-func usage(name, child string, learned map[string]string) Cell {
+func usage(name, child string) Cell {
 	if strings.TrimSpace(name) == "" {
 		return ask(name, "в файле нет наименования")
-	}
-	if cell, ok := fromLearned("usage", name, learned); ok {
-		return cell
 	}
 	if matched := matchList("usage", name); len(matched) == 1 {
 		return okOrFixed(name, matched[0])

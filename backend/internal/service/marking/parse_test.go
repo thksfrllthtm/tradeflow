@@ -34,10 +34,10 @@ func buildBook(t *testing.T, rows [][]any) []byte {
 	return buffer.Bytes()
 }
 
-func parseRows(t *testing.T, rows [][]any, learned map[string]string) *Result {
+func parseRows(t *testing.T, rows [][]any) *Result {
 	t.Helper()
 	data := buildBook(t, rows)
-	result, err := Parse(bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "", learned)
+	result, err := Parse(bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "")
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -399,7 +399,7 @@ func TestParseSizesTextUnclear(t *testing.T) {
 	result := parseRows(t, [][]any{
 		{"Артикул", "Размер"},
 		{"U1", "35-36 (10)"},
-	}, nil)
+	})
 	checkCell(t, "U1/sizes", findRow(t, result, "U1").Cells["sizes"], "35-1|ask|не ясно, что значат цифры в скобках")
 }
 
@@ -416,7 +416,7 @@ func TestParseSizesNextColumn(t *testing.T) {
 			result := parseRows(t, [][]any{
 				{"Артикул", "Наименование", "Размер", tc.nextHeader, "Пар"},
 				{"N1", "Туфли женские", "36 37 38", "1 2 3", 6},
-			}, nil)
+			})
 			checkCell(t, "N1/sizes", findRow(t, result, "N1").Cells["sizes"], tc.want)
 		})
 	}
@@ -424,7 +424,7 @@ func TestParseSizesNextColumn(t *testing.T) {
 	paired := parseRows(t, [][]any{
 		{"Артикул", "Наименование", "Размер", "", "Пар"},
 		{"N2", "Туфли женские", "36-37", "12", 12},
-	}, nil)
+	})
 	checkCell(t, "N2/sizes", findRow(t, paired, "N2").Cells["sizes"], "|ask|в файле нет количества по размерам")
 }
 
@@ -450,7 +450,7 @@ func TestParseBuiltBook(t *testing.T) {
 		{"A2", "BONAVI", "Туфли", "жен.", "СИНИЙ", "кожа", "Экокожа", "тэп", "36 37 38 39 40", "1 2 3 2 2", "", "", 10},
 		{"A3", "Неизвестная марка", "Ботинки мужские", "Мужское", "коричиневый", "кожа-текстиль", "Экокожа", "эва+тпр", "36-39 (2222)", "", 2, 8, 16},
 		{"Итого", "", "", "", "", "", "", "", "", "", 3, "", 34},
-	}, nil)
+	})
 	if result.Sheet != "Sheet1" || len(result.Rows) != 3 {
 		t.Fatalf("лист %q, строк %d", result.Sheet, len(result.Rows))
 	}
@@ -492,14 +492,14 @@ func TestParseSizeColumns(t *testing.T) {
 		{"Артикул", "Наименование", 36, 37, 38, 39, 40, "Пар"},
 		{"B1", "Туфли женские", 1, 2, 2, 2, 1, 8},
 		{"B2", "Туфли женские", "", 4, 4, "", "", 8},
-	}, nil)
+	})
 	checkCell(t, "B1", findRow(t, result, "B1").Cells["sizes"], "36-1, 37-2, 38-2, 39-2, 40-1|ok")
 	checkCell(t, "B2", findRow(t, result, "B2").Cells["sizes"], "37-4, 38-4|ok")
 
 	paired := parseRows(t, [][]any{
 		{"Артикул", "36-37", "38-39", "40-41", "Пар"},
 		{"C1", 2, 2, 2, 6},
-	}, nil)
+	})
 	checkCell(t, "C1", findRow(t, paired, "C1").Cells["sizes"], "36-37-2, 38-39-2, 40-41-2|ok")
 }
 
@@ -563,7 +563,7 @@ func TestSubHeader(t *testing.T) {
 		{"Артикул", "Наименование", "Размер", "Количество", "", ""},
 		{"", "", "", "Кол-во мест", "Пар в месте", "Итого пар"},
 		{"Q1", "Туфли женские", "36-40 (12221)", 2, 8, 16},
-	}, nil)
+	})
 	cells := findRow(t, result, "Q1").Cells
 	for field, want := range map[string]string{"boxes": "2|ok", "pairsPerBox": "8|ok", "totalPairs": "16|ok"} {
 		checkCell(t, "Q1/"+field, cells[field], want)
@@ -573,7 +573,7 @@ func TestSubHeader(t *testing.T) {
 		{"Артикул", "Наименование", "Размер", "Количество", ""},
 		{"", "", "", "Кол-во мест", "Пар в месте"},
 		{"Q2", "Туфли женские", "36-40 (12221)", 2, 8},
-	}, nil)
+	})
 	cells = findRow(t, noTotal, "Q2").Cells
 	for field, want := range map[string]string{"boxes": "2|ok", "pairsPerBox": "8|ok", "totalPairs": "16|fixed"} {
 		checkCell(t, "Q2/"+field, cells[field], want)
@@ -607,13 +607,13 @@ func TestParseQuantityColumn(t *testing.T) {
 	only := parseRows(t, [][]any{
 		{"Артикул", "Наименование", "Размер", "Количество"},
 		{"Q1", "Туфли женские", "36-40 (12221)", "8.00"},
-	}, nil)
+	})
 	checkCell(t, "Q1/totalPairs", findRow(t, only, "Q1").Cells["totalPairs"], "8|ok")
 
 	both := parseRows(t, [][]any{
 		{"Артикул", "Количество", "Размер", "Общее кол-во пар"},
 		{"Q2", 3, "36-40 (12221)", 8},
-	}, nil)
+	})
 	checkCell(t, "Q2/totalPairs", findRow(t, both, "Q2").Cells["totalPairs"], "8|ok")
 }
 
@@ -625,7 +625,7 @@ func TestParseKindSeasonColumns(t *testing.T) {
 		{"K2", "Ботинки зимние", "", "", "жен"},
 		{"K3", "Ботинки зимние", "Обувь", "FW24", "жен"},
 		{"K4", "Обувь", "Обувь", "FW24", "жен"},
-	}, nil)
+	})
 	// Столбец не решился — решает наименование, если оно решается.
 	k3 := findRow(t, result, "K3")
 	checkCell(t, "K3/kind", k3.Cells["kind"], "Ботинки|fixed")
@@ -652,13 +652,13 @@ func TestParseSizeRowBelowHeader(t *testing.T) {
 		{},
 		{"", "", 22, 23, 24, ""},
 		{"M1", "Туфли женские", 1, 2, 1, 1},
-	}, nil)
+	})
 	checkCell(t, "M1/sizes", findRow(t, result, "M1").Cells["sizes"], "22-1, 23-2, 24-1|fixed")
 
 	prefixed := parseRows(t, [][]any{
 		{"Артикул", "Размер 35", "Размер 36", "Размер 37", "Пар"},
 		{"R1", 1, 2, 1, 4},
-	}, nil)
+	})
 	checkCell(t, "R1/sizes", findRow(t, prefixed, "R1").Cells["sizes"], "35-1, 36-2, 37-1|ok")
 }
 
@@ -671,7 +671,7 @@ func TestParseGiovanniBruno(t *testing.T) {
 		{"", "", "", "", "", "", "", "", "", 39, 40, 41, "1 короб 箱", "CTN 箱", "Pairs 总双数"},
 		{1, "GIOVANNI BRUNO", "", "G1", "черный", "PU", "текстиль", "RUBBER", "", 2, 4, 2, 8, 2, 16},
 		{2, "GIOVANNI BRUNO", "", "G2", "черный", "PU", "текстиль", "ЭВА", "", 1, 2, 1, 4, 1, 4},
-	}, nil)
+	})
 	if len(result.Rows) != 2 || !slices.Equal(result.Sheets, []string{"Sheet1"}) {
 		t.Fatalf("строк %d, листы %v", len(result.Rows), result.Sheets)
 	}
@@ -691,7 +691,7 @@ func TestParseGiovanniBruno(t *testing.T) {
 		{"Артикул", "Цвет", "Материал верха", "Размер", "Кол-во коробок", "Пар в 1 коробке", "Общее кол-во пар"},
 		{"款号", "颜色", "鞋面", "配码", "箱数", "单箱双数", "总双数"},
 		{"Z1", "черный", "PU", "36-40 (12221)", 2, 8, 16},
-	}, nil)
+	})
 	if len(zh.Rows) != 1 {
 		t.Fatalf("строк %d", len(zh.Rows))
 	}
@@ -706,7 +706,7 @@ func TestParseSizesQtyColumns(t *testing.T) {
 	farinni := parseRows(t, [][]any{
 		{"Артикул", "Наименование", "Размеры", "", "Пар"},
 		{"F1", "Туфли женские", "36-37-38-39-40", "1 2 2 2 1", 8},
-	}, nil)
+	})
 	checkCell(t, "F1/sizes", findRow(t, farinni, "F1").Cells["sizes"], "36-1, 37-2, 38-2, 39-2, 40-1|ok")
 
 	for _, order := range [][2]int{{2, 3}, {3, 2}} {
@@ -714,7 +714,7 @@ func TestParseSizesQtyColumns(t *testing.T) {
 		row := []any{"T1", "Ботинки женские", "", "", 8, "16.00"}
 		header[order[0]], row[order[0]] = "Размерная сетка", "112211"
 		header[order[1]], row[order[1]] = "Размеры", "36-41"
-		tofa := parseRows(t, [][]any{header, row}, nil)
+		tofa := parseRows(t, [][]any{header, row})
 		cells := findRow(t, tofa, "T1").Cells
 		for field, want := range map[string]string{
 			"sizes": "36-2, 37-2, 38-4, 39-4, 40-2, 41-2|fixed|умножено на 2", "boxes": "2|fixed|итого ÷ пар в коробке",
@@ -735,7 +735,7 @@ func TestParseClients(t *testing.T) {
 		{"G1", "GIOVANNI BRUNO", "черный", "PU", "текстиль", 2, 2, "", 4, 1, 4, 3, 12},
 	})
 	parse := func(sheet string) (*Result, error) {
-		return Parse(bytes.NewReader(data), int64(len(data)), "заказ.xlsx", sheet, nil)
+		return Parse(bytes.NewReader(data), int64(len(data)), "заказ.xlsx", sheet)
 	}
 	auto, err := parse("")
 	if err != nil {
@@ -790,7 +790,7 @@ func TestParseClients(t *testing.T) {
 		{"", "", "", 39, 40, "1 короб 箱", "CTN 箱", "Pairs 总双数", "CTN 箱", "Pairs 总双数"},
 		{"G1", "GIOVANNI BRUNO", "черный", 2, 2, 4, 1, 4, 3, 12},
 	})
-	dup, err := Parse(bytes.NewReader(same), int64(len(same)), "заказ.xlsx", "", nil)
+	dup, err := Parse(bytes.NewReader(same), int64(len(same)), "заказ.xlsx", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -798,7 +798,7 @@ func TestParseClients(t *testing.T) {
 		t.Fatalf("повтор кодов: листы %v, лист %q", dup.Sheets, dup.Sheet)
 	}
 	checkCell(t, "повтор/boxes", findRow(t, dup, "G1").Cells["boxes"], "1|ask|нескольких клиентов")
-	if _, err := Parse(bytes.NewReader(same), int64(len(same)), "заказ.xlsx", "Sheet1 · L999", nil); !errors.As(err, &validation) {
+	if _, err := Parse(bytes.NewReader(same), int64(len(same)), "заказ.xlsx", "Sheet1 · L999"); !errors.As(err, &validation) {
 		t.Errorf("повтор кодов, лист с клиентом: %v", err)
 	}
 }
@@ -827,7 +827,7 @@ func TestParseErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Parse(bytes.NewReader(tc.data), int64(len(tc.data)), tc.fileName, tc.sheet, nil)
+			_, err := Parse(bytes.NewReader(tc.data), int64(len(tc.data)), tc.fileName, tc.sheet)
 			var validation *service.ValidationError
 			if !errors.As(err, &validation) || validation.Field != tc.field {
 				t.Fatalf("ошибка %v, ожидалась проверка поля %s", err, tc.field)
@@ -836,7 +836,7 @@ func TestParseErrors(t *testing.T) {
 	}
 	// Ровно 200 столбцов — ещё можно.
 	edge := buildBook(t, [][]any{wideRow(200), {"A1"}})
-	if _, err := Parse(bytes.NewReader(edge), int64(len(edge)), "заказ.xlsx", "", nil); err != nil {
+	if _, err := Parse(bytes.NewReader(edge), int64(len(edge)), "заказ.xlsx", ""); err != nil {
 		t.Errorf("200 столбцов: %v", err)
 	}
 }
@@ -914,7 +914,7 @@ func TestExportRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := buffer.Bytes()
-	result, err := Parse(bytes.NewReader(data), int64(len(data)), "маркировки.xlsx", "", nil)
+	result, err := Parse(bytes.NewReader(data), int64(len(data)), "маркировки.xlsx", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -946,7 +946,7 @@ func TestRealFiles(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := Parse(bytes.NewReader(data), int64(len(data)), name, "", nil)
+			result, err := Parse(bytes.NewReader(data), int64(len(data)), name, "")
 			if err != nil {
 				var validation *service.ValidationError
 				if errors.As(err, &validation) && validation.Message == "Не нашёл в файле столбец с артикулом" {

@@ -13,7 +13,7 @@ import { plural } from '@/shared/lib/plural'
 import { paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
-import { MarkingScope, RemarkGroup, RowFilter, applyDecision, applyEdit, applyToRows, askByField, countStatuses, groupRemarks, isGreenFix, nextAsk, remarkCells, remarkRowSet, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, sourceKey, toClipboardText } from './markingGroups'
+import { MarkingScope, RemarkGroup, RowFilter, applyDecision, applyEdit, applyToRows, askByField, countStatuses, groupRemarks, isGreenFix, nextAsk, remarkCells, remarkRowSet, rowMatches, sameCells, scopeRows, selectOptions, toClipboardText } from './markingGroups'
 import '@/shared/components/SearchField/SearchField.css'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
@@ -35,25 +35,17 @@ type Target = CellRef & { flash?: boolean }
 const REMARKS_COLLAPSED = 'marking.remarksCollapsed'
 // Сколько держится подсветка ячейки после перехода из замечания.
 const FLASH_MS = 2000
-// Запомненное этой правкой решение («С таким же текстом»); prevRemembered — что запомнили для пары раньше на этой
-// странице (null — ничего). При сомнении отзываем, а не записываем: решение, запомненное до открытия страницы,
-// отмена удаляет, а не восстанавливает.
-type Decision = { field: string; source: string; value: string; prevRemembered: string | null }
-type HistoryEntry = { file: MarkingFile; remarks?: MarkingRemark[]; decision?: Decision }
-// Ключ запомненного решения — как на сервере: поле + нормализованный текст.
-const rememberKey = (field: string, source: string) => `${field}\u0000${sourceKey(source)}`
+type HistoryEntry = { file: MarkingFile; remarks?: MarkingRemark[] }
 
 // Файл маркировок: таблица в порядке столбцов m-ark.asia со значениями из списков сайта, хранится на сервере.
 // Очевидное решили словарь и ИИ; остальное — щелчком по ячейке (окошко с выбором и областью ответа: ячейка, тот же
-// текст — запоминается на сервере, незаполненные, весь столбец). Каждая правка таблицы сохраняется (с паузой SAVE_DELAY).
+// текст в этом файле, незаполненные, весь столбец). Каждая правка таблицы сохраняется (с паузой SAVE_DELAY).
 export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: number; onLogout: () => void }) {
   const [result, setResult] = useState<MarkingFile | null>(null)
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'notFound' | 'error'>('loading')
   const [parsing, setParsing] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [error, setError] = useState('')
-  // Ошибка запоминания или отзыва решения; retry — тот же запрос заново (через очередь decisions).
-  const [decisionError, setDecisionError] = useState<{ message: string; retry: () => void } | null>(null)
   // Замечания проверки — до смены листа; номер запуска отсекает ответ, пришедший после неё.
   const [checking, setChecking] = useState(false)
   // resolved — человек разобрал хотя бы одно замечание (пустой список — «разобраны», а не «нет»).
@@ -90,10 +82,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const timer = useRef(0)
   const queue = useRef<Promise<boolean>>(Promise.resolve(true))
   const [save, setSave] = useState<SaveState>({ state: 'idle' })
-  // Запросы к запомненным решениям — тоже по очереди: «отменить → вернуть» не придут на сервер в обратном порядке.
-  const decisions = useRef<Promise<void>>(Promise.resolve())
-  // Запомненное на этой странице: rememberKey → значение. Смена листа не сбрасывает, другой файл — новая страница.
-  const remembered = useRef(new Map<string, string>())
 
   // Отмена и возврат правок: снимки таблицы до правки; remarks — список замечаний до правки, только если правка его меняла.
   // ponytail: 100 снимков таблицы в past — строки делят неизменённые объекты, память умеренная; больше — хранить разницу.
@@ -178,45 +166,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   }
 
   // Отмена (undo) и возврат (redo): запись из одного стека, текущее состояние — в другой; сохраняется как обычная правка.
-  // Запомненное правкой решение («С таким же текстом») едет вместе с записью: отмена возвращает запомненное раньше на
-  // этой странице (не было — забывает), возврат запоминает снова. Таблица и remembered меняются сразу, от ответа сервера не зависят.
-  function travel(from: HistoryEntry[], to: HistoryEntry[], back: boolean) {
+  function travel(from: HistoryEntry[], to: HistoryEntry[]) {
     if (!latest.current) return
     const entry = from.pop()
     if (!entry) return
-    to.push({ file: latest.current, remarks: entry.remarks !== undefined ? (check?.remarks ?? []) : undefined, decision: entry.decision })
+    to.push({ file: latest.current, remarks: entry.remarks !== undefined ? (check?.remarks ?? []) : undefined })
     if (entry.remarks !== undefined && check) setCheck({ ...check, remarks: entry.remarks })
     change(entry.file, entry.remarks, false)
-    if (!entry.decision) return
-    const { field, source, value, prevRemembered } = entry.decision
-    const key = rememberKey(field, source)
-    if (!back) {
-      remembered.current.set(key, value)
-      sendDecision(() => markingApi.saveDecision(field, source, value), 'Ответ не запомнен на будущее')
-    } else if (prevRemembered !== null) {
-      remembered.current.set(key, prevRemembered)
-      sendDecision(() => markingApi.saveDecision(field, source, prevRemembered), 'Не удалось отозвать запомненный ответ')
-    } else {
-      remembered.current.delete(key)
-      sendDecision(() => markingApi.deleteDecision(field, source), 'Не удалось отозвать запомненный ответ')
-    }
   }
-  const undo = () => travel(history.current.past, history.current.future, true)
-  const redo = () => travel(history.current.future, history.current.past, false)
-
-  // Запрос к решениям — в очередь decisions. Ошибка — предупреждение с «Повторить» (тот же запрос в ту же очередь),
-  // новая ошибка заменяет прежнюю; успех запроса убирает его же предупреждение.
-  function sendDecision(send: () => Promise<void>, message: string) {
-    const run = () => {
-      decisions.current = decisions.current.then(send).then(
-        () => setDecisionError((current) => (current?.retry === run ? null : current)),
-        (reason) => {
-          const detail = errorMessage(reason)
-          setDecisionError({ message: detail ? `${message}: ${detail}` : message, retry: run })
-        })
-    }
-    run()
-  }
+  const undo = () => travel(history.current.past, history.current.future)
+  const redo = () => travel(history.current.future, history.current.past)
 
   // Другой лист — разбор заново на сервере. Сначала дослать правки прежнего листа: не сохранились — лист не меняем
   // (видна обычная ошибка сохранения). Пока идёт смена, таблицы нет — новых правок прежнего листа не появится.
@@ -230,23 +189,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     } catch (reason) { setError(errorMessage(reason)) } finally { setParsing(false) }
   }
 
-  // Ответ «с таким же текстом» — во все ячейки поля с той же ошибкой (тот же текст из файла и то же значение).
-  // Сервер запоминает по паре «поле + текст» без значения, поэтому remember — только когда ответ годится для всех
-  // ячеек с этим текстом: такая же ошибка не одна или ячейка с таким текстом одна. Пустой текст не запоминается.
-  function decide(field: string, cell: MarkingCell, value: string, remember: boolean) {
-    if (!latest.current) return
-    change(applyDecision(latest.current, field, cell.source, cell.value, value))
-    if (!remember || !cell.source.trim()) return
-    const key = rememberKey(field, cell.source)
-    const prevRemembered = remembered.current.get(key) ?? null
-    remembered.current.set(key, value)
-    const { past } = history.current
-    const last = past[past.length - 1]
-    if (last) last.decision = { field, source: cell.source, value, prevRemembered }
-    sendDecision(() => markingApi.saveDecision(field, cell.source, value), 'Ответ не запомнен на будущее')
+  // Ответ «с таким же текстом» — во все ячейки поля этого файла с той же ошибкой (тот же текст из файла и то же значение).
+  function decide(field: string, cell: MarkingCell, value: string) {
+    if (latest.current) change(applyDecision(latest.current, field, cell.source, cell.value, value))
   }
 
-  // Правка одной ячейки человеком (текст или исключение по списку) — только в этой таблице, в решения не уходит.
+  // Правка одной ячейки человеком (текст или исключение по списку).
   // Правка коробок, пар в коробке или итого пересчитывает соседнее количество (applyEdit → recountRow).
   function editCell(index: number, key: string, value: string) {
     const current = latest.current
@@ -260,7 +208,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     if (anchor.current?.isConnected) anchor.current.focus()
   }
 
-  // Ответ «все незаполненные» или «весь столбец» — через applyToRows (пересчёт количеств в каждой строке); не запоминается.
+  // Ответ «все незаполненные» или «весь столбец» — через applyToRows (пересчёт количеств в каждой строке).
   // Пустой ответ на много ячеек не применяется: стёр бы весь столбец одним Enter.
   function fill(index: number, key: string, scope: MarkingScope, value: string) {
     const current = latest.current
@@ -369,7 +317,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   }
 
   // Замечания indexes (индексы в check.remarks) разобраны, next — таблица после этого (та же — «оставить как есть»).
-  // Выбор по замечанию — только в его строках и только в этой таблице: в решения не уходит (не правило на будущее).
+  // Выбор по замечанию — только в его строках.
   // Одно действие — один change: вместе с таблицей сохраняется новый список неразобранных, отмена вернёт оба.
   // focus — куда перевести фокус после перерисовки (индекс разобранной группы или заголовок карточки).
   function resolveRemarks(indexes: number[], next: MarkingFile, focus: number | 'head') {
@@ -440,11 +388,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const editRow = result && editing ? result.rows[editing.index] : undefined
   const editField = result && editing ? result.fields.find((field) => field.key === editing.key) : undefined
   const editCellValue = editRow && editing ? editRow.cells[editing.key] : undefined
-  // До ответа: сколько ячеек с той же ошибкой и сколько всего с этим текстом из файла.
+  // До ответа: сколько ячеек с той же ошибкой.
   const same = result && editField && editCellValue ? sameCells(result, editField.key, editCellValue.source, editCellValue.value) : 0
-  const sources = result && editField && editCellValue ? sourceCells(result, editField.key, editCellValue.source) : 0
-  // Сервер запоминает по паре «поле + текст» без значения — только когда ответ годится для всех ячеек с этим текстом.
-  const remember = same > 1 || sources === 1
   const emptyRows = result && editing ? scopeRows(result, editing.key, editing.index, 'empty').length : 0
   const columnRows = result && editing ? scopeRows(result, editing.key, editing.index, 'all').length : 0
 
@@ -498,8 +443,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       {loadState === 'notFound' && <Alert>Файл не найден: его удалили или ссылка неверная. Вернитесь к списку файлов.</Alert>}
       {error && <Alert onClose={loadState === 'error' ? undefined : () => setError('')}>{error}</Alert>}
       {result?.ai?.error && <Alert tone="warn">ИИ не ответил: {result.ai.error}, нерешённое оставлено человеку</Alert>}
-      {decisionError && <Alert onClose={() => setDecisionError(null)}
-        action={<button type="button" className="button-link" onClick={decisionError.retry}>Повторить</button>}>{decisionError.message}</Alert>}
       {check?.ai?.error && <Alert tone="warn">Проверка неполная: {check.ai.error}</Alert>}
 
       {/* Пока идёт разбор другого листа — таблицы нет: ответы в прежнюю пропали бы. */}
@@ -623,12 +566,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       {/* В ключе и область: бейдж столбца на уже открытой ячейке открывает окошко заново с «все незаполненные». */}
       {/* Ширина — в CSS (.mk-pop-cell): с ней окошко меряется уже при первом размещении. */}
       {!parsing && editing && editRow && editField && editCellValue && <Popover key={`${editing.index}|${editing.key}|${editing.scope ?? ''}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} className="mk-pop mk-pop-cell">
-        <CellEditor field={editField} rows={`строка ${editing.index + 1}`} cell={editCellValue} same={same} empty={emptyRows} all={columnRows} remember={remember} scope={editing.scope}
+        <CellEditor field={editField} rows={`строка ${editing.index + 1}`} cell={editCellValue} same={same} empty={emptyRows} all={columnRows} scope={editing.scope}
           onPick={(value, scope) => {
-            // Незаполненные и весь столбец — всегда (другие ячейки могут отличаться); «эта ячейка» — исключение, не запоминается.
+            // Незаполненные и весь столбец — всегда (другие ячейки могут отличаться); «эта ячейка» — только она.
             if (scope === 'empty' || scope === 'all') fill(editing.index, editField.key, scope, value)
             else if (value !== editCellValue.value) {
-              if (scope === 'same') decide(editField.key, editCellValue, value, remember)
+              if (scope === 'same') decide(editField.key, editCellValue, value)
               else editCell(editing.index, editField.key, value)
             }
             afterAnswer(editing, editCellValue.status === 'ask')
@@ -725,7 +668,7 @@ function RemarkGroupItem({ result, group, onJump, onAccept, onKeep, onPick }: Gr
       </div>
     </div>
     <Popover anchor={pop.anchor} open={pop.open} onClose={pop.close} role="dialog" label={field.title} width={360} className="mk-pop">
-      <CellEditor field={field} rows={label} noScope cell={cell} same={0} empty={0} all={0} remember={false}
+      <CellEditor field={field} rows={label} noScope cell={cell} same={0} empty={0} all={0}
         onPick={(value) => { pop.close(); onPick(value) }}
         onSave={(value) => { pop.close(); onPick(value) }} />
     </Popover>
@@ -768,8 +711,6 @@ type EditorProps = {
   same: number
   empty: number
   all: number
-  // Ответ «с таким же текстом» запомнится на сервере для следующих файлов.
-  remember: boolean
   // Область при открытии (бейдж столбца — «все незаполненные»); нет — по ячейке.
   scope?: MarkingScope
   onPick: (value: string, scope: MarkingScope) => void
@@ -778,17 +719,17 @@ type EditorProps = {
 
 // Окошко ячейки: что было в файле и почему, выбор из списка сайта (с поиском) или правка текста.
 // Список: стрелки — по пунктам, Enter — выбрать; при вводе активен первый найденный.
-function CellEditor({ field, rows, noScope, cell, same, empty, all, remember, scope: initial, onPick, onSave }: EditorProps) {
+function CellEditor({ field, rows, noScope, cell, same, empty, all, scope: initial, onPick, onSave }: EditorProps) {
   const id = useId()
   const text = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
   // При открытии под стрелками — текущее значение ячейки: список прокручен к нему, стрелки идут от него.
   const [active, setActive] = useState(() => field.options && cell.value ? selectOptions(cell.options, field.options).indexOf(cell.value) : -1)
-  // «С таким же текстом» — только у списка и непустого текста из файла (по нему сервер запоминает ответ).
+  // «С таким же текстом» — только у списка и непустого текста из файла.
   const bySource = Boolean(field.options && cell.source.trim())
-  // Вариант «Куда» показываем, только если он отличается от «Ячейки»: такой же текст — есть ещё такие ячейки или ответ
-  // запомнится на будущее; пустые — есть пустые кроме открытой (empty — вместе с ней); весь столбец — в нём не одна строка.
-  const shown: Record<MarkingScope, boolean> = { cell: true, same: bySource && (same > 1 || remember), empty: empty > 1, all: all > 1 }
+  // Вариант «Куда» показываем, только если он отличается от «Ячейки»: такой же текст — есть ещё такие ячейки;
+  // пустые — есть пустые кроме открытой (empty — вместе с ней); весь столбец — в нём не одна строка.
+  const shown: Record<MarkingScope, boolean> = { cell: true, same: bySource && same > 1, empty: empty > 1, all: all > 1 }
   const scopes = ([
     { value: 'cell', label: 'Ячейка' },
     { value: 'same', label: 'Такой же текст', count: same },
@@ -798,7 +739,7 @@ function CellEditor({ field, rows, noScope, cell, same, empty, all, remember, sc
   // По умолчанию — область бейджа столбца; у вопроса со списком: в файле пусто — все незаполненные, такая же ошибка
   // ещё есть — с таким же текстом, иначе ячейка; не вопрос или текст — ячейка. Вариант скрыт — ячейка.
   const [scope, setScope] = useState<MarkingScope>(() => {
-    const wanted = initial ?? (cell.status !== 'ask' || !field.options ? 'cell' : !cell.source.trim() ? 'empty' : same > 1 || remember ? 'same' : 'cell')
+    const wanted = initial ?? (cell.status !== 'ask' || !field.options ? 'cell' : !cell.source.trim() ? 'empty' : same > 1 ? 'same' : 'cell')
     return shown[wanted] ? wanted : 'cell'
   })
   const pick = (value: string) => onPick(value, scope)
@@ -878,8 +819,6 @@ function CellEditor({ field, rows, noScope, cell, same, empty, all, remember, sc
     {/* Куда встанет ответ; кроме ячейки вариантов нет — не показываем. Щелчок мышью не забирает фокус у поиска или поля —
         стрелки, Enter и Esc работают дальше; с клавиатуры — Tab до переключателя. */}
     {!noScope && scopes.length > 1 && <div className="mk-pop-foot mk-pop-scope" onMouseDown={(event) => event.preventDefault()}>
-      <Segmented role="radiogroup" label="Куда" options={scopes} value={scope} onChange={setScope} />
-      {scope === 'same' && remember && <small>ответ запомнится для следующих файлов</small>}
-    </div>}
+      <Segmented role="radiogroup" label="Куда" options={scopes} value={scope} onChange={setScope} />    </div>}
   </>
 }

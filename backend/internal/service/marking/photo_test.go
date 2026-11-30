@@ -126,7 +126,7 @@ func TestParseWithoutMedia(t *testing.T) {
 	data := photoBook(t, colorBook, map[string][]byte{"K2": redPNG, "K4": redPNG})
 	plain := buildBook(t, colorBook)
 	parse := func(data []byte) []byte {
-		result, err := Parse(bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "", nil)
+		result, err := Parse(bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "")
 		if err != nil {
 			t.Fatal(err)
 		}

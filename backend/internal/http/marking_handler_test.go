@@ -40,57 +40,12 @@ func (s sessionUser) UserBySessionToken(context.Context, string) (repository.Use
 	return s.user, nil
 }
 
-// markingRepository — память БД маркировок (решения, настройки, файлы) и хранилище исходников в памяти.
+// markingRepository — память БД маркировок (настройки, файлы) и хранилище исходников в памяти.
 type markingRepository struct {
-	saved    []string
 	settings map[string]string
 	files    map[int64]*repository.MarkingFile
 	nextID   int64
 	store    *photostore.Store
-}
-
-func (r *markingRepository) MarkingDecisions(context.Context) (map[string]string, error) {
-	return map[string]string{}, nil
-}
-
-func (r *markingRepository) SaveMarkingDecision(_ context.Context, field, sourceKey, source, value string, userID int64) error {
-	r.saved = append(r.saved, strings.Join([]string{field, sourceKey, source, value}, "|"))
-	if userID != 1 {
-		return errors.New("не тот сотрудник")
-	}
-	return nil
-}
-
-func (r *markingRepository) DeleteMarkingDecision(_ context.Context, field, sourceKey string) error {
-	r.saved = slices.DeleteFunc(r.saved, func(s string) bool { return strings.HasPrefix(s, field+"|"+sourceKey+"|") })
-	return nil
-}
-
-// ListMarkingDecisions — записи saved по порядку; автор — «Alina», даты — нулевые.
-func (r *markingRepository) ListMarkingDecisions(context.Context) ([]repository.MarkingDecision, error) {
-	items := []repository.MarkingDecision{}
-	author := "Alina"
-	for _, s := range r.saved {
-		parts := strings.Split(s, "|")
-		items = append(items, repository.MarkingDecision{Field: parts[0], Source: parts[2], Value: parts[3], CreatedBy: &author})
-	}
-	return items, nil
-}
-
-// UpdateMarkingDecision — как SQL репозитория: нет (field, oldKey) — ErrNotFound, новый ключ занят — ErrMarkingDecisionExists.
-func (r *markingRepository) UpdateMarkingDecision(_ context.Context, field, oldKey, sourceKey, source, value string) error {
-	has := func(key string) func(string) bool {
-		return func(s string) bool { return strings.HasPrefix(s, field+"|"+key+"|") }
-	}
-	i := slices.IndexFunc(r.saved, has(oldKey))
-	switch {
-	case i < 0:
-		return repository.ErrNotFound
-	case sourceKey != oldKey && slices.ContainsFunc(r.saved, has(sourceKey)):
-		return repository.ErrMarkingDecisionExists
-	}
-	r.saved[i] = strings.Join([]string{field, sourceKey, source, value}, "|")
-	return nil
 }
 
 func (r *markingRepository) Setting(_ context.Context, key string) (string, error) {
@@ -315,10 +270,6 @@ var markingRoutes = []struct{ method, path, body string }{
 	{http.MethodPost, "/api/marking/files/1/check", ""},
 	{http.MethodGet, "/api/marking/files/1/export", ""},
 	{http.MethodPost, "/api/marking/files/1/exported", ""},
-	{http.MethodGet, "/api/marking/decisions", ""},
-	{http.MethodPost, "/api/marking/decisions", `{"field":"lining","source":"Экокожа","value":"Искусственная кожа"}`},
-	{http.MethodPut, "/api/marking/decisions", `{"field":"lining","oldSource":"Экокожа","source":"Экокожа","value":"Текстиль"}`},
-	{http.MethodDelete, "/api/marking/decisions", `{"field":"lining","source":"Экокожа"}`},
 	{http.MethodGet, "/api/marking/ai", ""},
 	{http.MethodPut, "/api/marking/ai", `{"firstEnabled":true,"secondEnabled":true}`},
 }
@@ -340,14 +291,14 @@ func TestMarkingRoutesRequireAdmin(t *testing.T) {
 			if response.Code != http.StatusForbidden {
 				t.Errorf("%s %s %s: %d", role, route.method, route.path, response.Code)
 			}
-			if len(repo.saved) != 0 || len(repo.settings) != 0 || len(repo.files) != 1 || !reflectEqualFile(before, *repo.files[id]) {
-				t.Errorf("%s %s %s: изменены данные %v %v %d", role, route.method, route.path, repo.saved, repo.settings, len(repo.files))
+			if len(repo.settings) != 0 || len(repo.files) != 1 || !reflectEqualFile(before, *repo.files[id]) {
+				t.Errorf("%s %s %s: изменены данные %v %d", role, route.method, route.path, repo.settings, len(repo.files))
 			}
 		}
 	}
 	// Администратор проходит проверку прав на тех же маршрутах.
 	server, _ := markingServer(repository.RoleAdmin)
-	for _, target := range []string{"/api/marking/ai", "/api/marking/files", "/api/marking/decisions"} {
+	for _, target := range []string{"/api/marking/ai", "/api/marking/files"} {
 		if response := markingGet(server, target); response.Code != http.StatusOK {
 			t.Errorf("администратор GET %s: %d %s", target, response.Code, response.Body.String())
 		}
@@ -360,15 +311,9 @@ func TestMarkingRoutesRequireAdmin(t *testing.T) {
 	if response := markingGet(marker, "/api/marking/ai"); response.Code != http.StatusForbidden {
 		t.Errorf("маркировщик GET /api/marking/ai: %d", response.Code)
 	}
-	// Страница решений и их правка — только администратору; маркировщик ничего не меняет.
-	marker, repo := markingServer(repository.RoleMarker)
-	repo.saved = []string{"lining|экокожа|Экокожа|Искусственная кожа"}
-	if response := markingGet(marker, "/api/marking/decisions"); response.Code != http.StatusForbidden {
-		t.Errorf("маркировщик GET /api/marking/decisions: %d", response.Code)
-	}
-	put := markingSend(marker, http.MethodPut, "/api/marking/decisions", `{"field":"lining","oldSource":"Экокожа","source":"Экокожа","value":"Текстиль"}`)
-	if put.Code != http.StatusForbidden || repo.saved[0] != "lining|экокожа|Экокожа|Искусственная кожа" {
-		t.Errorf("маркировщик PUT /api/marking/decisions: %d, записи %v", put.Code, repo.saved)
+	// Память решений убрана: маршрута /api/marking/decisions больше нет.
+	if response := markingGet(server, "/api/marking/decisions"); response.Code != http.StatusNotFound {
+		t.Errorf("администратор GET /api/marking/decisions: %d", response.Code)
 	}
 }
 
@@ -1164,117 +1109,6 @@ func TestPhotosDoNotServeMarkingSources(t *testing.T) {
 		if response := markingGet(server, target); response.Code != http.StatusNotFound || strings.Contains(response.Body.String(), "excel") {
 			t.Errorf("%s: %d %s", target, response.Code, response.Body.String())
 		}
-	}
-}
-
-// Решения проверяются обработчиком напрямую: 204 gin отправляет только после журнала действий, а журналу нужна БД.
-func TestSaveMarkingDecision(t *testing.T) {
-	send := func(body string) (*httptest.ResponseRecorder, *markingRepository) {
-		server, repo := markingServer(repository.RoleAdmin)
-		return serveHandler(http.MethodPost, "/decisions", "/decisions", body, server.saveMarkingDecision), repo
-	}
-	for _, tc := range []struct{ name, body, wantField string }{
-		{"значения нет в списке", `{"field":"lining","source":"Экокожа","value":"Экокожа"}`, "value"},
-		{"поле не список", `{"field":"article","source":"A1","value":"A1"}`, "field"},
-		{"пустой источник", `{"field":"lining","source":" ","value":"Текстиль"}`, "source"},
-		{"длинный источник", `{"field":"lining","source":"` + strings.Repeat("я", 501) + `","value":"Текстиль"}`, "source"},
-		{"не JSON", `решение`, ""},
-	} {
-		response, repo := send(tc.body)
-		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"`+tc.wantField+`"`) || len(repo.saved) != 0 {
-			t.Errorf("%s: %d %s, записано %v", tc.name, response.Code, response.Body.String(), repo.saved)
-		}
-	}
-	response, repo := send(`{"field":"lining","source":"ЭкоКожа ","value":"Искусственная кожа"}`)
-	if response.Code != http.StatusNoContent || len(repo.saved) != 1 || repo.saved[0] != "lining|экокожа|ЭкоКожа |Искусственная кожа" {
-		t.Errorf("%d %s, записано %v", response.Code, response.Body.String(), repo.saved)
-	}
-}
-
-// Забыть решение: ошибка — 400 с полем и ничего не удалено; успех — 204 и удалена только запись этого поля и текста.
-func TestDeleteMarkingDecision(t *testing.T) {
-	send := func(body string) (*httptest.ResponseRecorder, *markingRepository) {
-		server, repo := markingServer(repository.RoleAdmin)
-		repo.saved = []string{"lining|экокожа|Экокожа|Искусственная кожа", "upper|экокожа|Экокожа|Искусственная кожа", "oldfield|экокожа|Экокожа|Текстиль"}
-		return serveHandler(http.MethodDelete, "/decisions", "/decisions", body, server.deleteMarkingDecision), repo
-	}
-	for _, tc := range []struct{ name, body, wantField string }{
-		{"пустое поле", `{"field":"","source":"Экокожа"}`, "field"},
-		{"нет поля", `{"source":"Экокожа"}`, "field"},
-		{"пустой источник", `{"field":"lining","source":" "}`, "source"},
-		{"длинный источник", `{"field":"lining","source":"` + strings.Repeat("я", 501) + `"}`, "source"},
-		{"не JSON", `решение`, ""},
-	} {
-		response, repo := send(tc.body)
-		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"`+tc.wantField+`"`) || len(repo.saved) != 3 {
-			t.Errorf("%s: %d %s, осталось %v", tc.name, response.Code, response.Body.String(), repo.saved)
-		}
-	}
-	response, repo := send(`{"field":"lining","source":" ЭКОКОЖА"}`)
-	if response.Code != http.StatusNoContent || !slices.Equal(repo.saved, []string{"upper|экокожа|Экокожа|Искусственная кожа", "oldfield|экокожа|Экокожа|Текстиль"}) {
-		t.Errorf("%d %s, осталось %v", response.Code, response.Body.String(), repo.saved)
-	}
-	// Поле, которого среди списков нет (страница показывает и такие решения), — тоже удаляется.
-	response, repo = send(`{"field":"oldfield","source":"Экокожа"}`)
-	if response.Code != http.StatusNoContent || !slices.Equal(repo.saved, []string{"lining|экокожа|Экокожа|Искусственная кожа", "upper|экокожа|Экокожа|Искусственная кожа"}) {
-		t.Errorf("поле не список: %d %s, осталось %v", response.Code, response.Body.String(), repo.saved)
-	}
-}
-
-// Страница решений: поля-списки со списками и все решения с автором.
-func TestListMarkingDecisions(t *testing.T) {
-	server, repo := markingServer(repository.RoleAdmin)
-	repo.saved = []string{"lining|экокожа|Экокожа|Искусственная кожа"}
-	response := markingGet(server, "/api/marking/decisions")
-	var got struct {
-		Fields    []marking.Field `json:"fields"`
-		Decisions []struct {
-			Field, Source, Value, CreatedBy string
-			CreatedAt, UpdatedAt            time.Time
-		} `json:"decisions"`
-	}
-	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &got) != nil {
-		t.Fatalf("%d %s", response.Code, response.Body.String())
-	}
-	if len(got.Fields) == 0 || slices.ContainsFunc(got.Fields, func(f marking.Field) bool { return len(f.Options) == 0 }) {
-		t.Errorf("поля %+v", got.Fields)
-	}
-	if len(got.Decisions) != 1 || got.Decisions[0].Field != "lining" || got.Decisions[0].Source != "Экокожа" ||
-		got.Decisions[0].Value != "Искусственная кожа" || got.Decisions[0].CreatedBy != "Alina" ||
-		!strings.Contains(response.Body.String(), `"createdAt":`) || !strings.Contains(response.Body.String(), `"updatedAt":`) {
-		t.Errorf("решения %s", response.Body.String())
-	}
-}
-
-// Правка решения: ошибка — 400 с полем, нет решения — 404, новый текст занят — 409, ничего не изменено; успех — 204.
-func TestUpdateMarkingDecision(t *testing.T) {
-	initial := []string{"lining|экокожа|Экокожа|Искусственная кожа", "lining|флис|Флис|Текстиль"}
-	send := func(body string) (*httptest.ResponseRecorder, *markingRepository) {
-		server, repo := markingServer(repository.RoleAdmin)
-		repo.saved = slices.Clone(initial)
-		return serveHandler(http.MethodPut, "/decisions", "/decisions", body, server.updateMarkingDecision), repo
-	}
-	for _, tc := range []struct {
-		name, body string
-		code       int
-		want       string
-	}{
-		{"значения нет в списке", `{"field":"lining","oldSource":"Экокожа","source":"Экокожа","value":"Экокожа"}`, http.StatusBadRequest, `"field":"value"`},
-		{"поле не список", `{"field":"article","oldSource":"A1","source":"A1","value":"A1"}`, http.StatusBadRequest, `"field":"field"`},
-		{"пустой источник", `{"field":"lining","oldSource":"Экокожа","source":" ","value":"Текстиль"}`, http.StatusBadRequest, `"field":"source"`},
-		{"пустой прежний источник", `{"field":"lining","oldSource":"","source":"Экокожа","value":"Текстиль"}`, http.StatusBadRequest, `"field":"oldSource"`},
-		{"не JSON", `решение`, http.StatusBadRequest, `"field":""`},
-		{"нет решения", `{"field":"upper","oldSource":"Экокожа","source":"Экокожа","value":"Текстиль"}`, http.StatusNotFound, "Решение не найдено"},
-		{"текст занят", `{"field":"lining","oldSource":"Экокожа","source":" ФЛИС","value":"Текстиль"}`, http.StatusConflict, "Для этого текста в этом поле решение уже есть"},
-	} {
-		response, repo := send(tc.body)
-		if response.Code != tc.code || !strings.Contains(response.Body.String(), tc.want) || !slices.Equal(repo.saved, initial) {
-			t.Errorf("%s: %d %s, записи %v", tc.name, response.Code, response.Body.String(), repo.saved)
-		}
-	}
-	response, repo := send(`{"field":"lining","oldSource":"экокожа","source":"Кожзам","value":"Текстиль"}`)
-	if response.Code != http.StatusNoContent || !slices.Equal(repo.saved, []string{"lining|кожзам|Кожзам|Текстиль", "lining|флис|Флис|Текстиль"}) {
-		t.Errorf("%d %s, записи %v", response.Code, response.Body.String(), repo.saved)
 	}
 }
 

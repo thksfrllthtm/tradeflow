@@ -111,9 +111,6 @@ var actionLabels = map[string]string{
 	"POST /api/marking/files":           "Загрузка файла маркировок",
 	"DELETE /api/marking/files/:id":     "Удаление файла маркировок",
 	"POST /api/marking/files/:id/sheet": "Смена листа файла маркировок",
-	"POST /api/marking/decisions":       "Решение по маркировке",
-	"PUT /api/marking/decisions":        "Изменение решения по маркировке",
-	"DELETE /api/marking/decisions":     "Отзыв решения по маркировке",
 	"PUT /api/marking/ai":               "Модели ИИ маркировок",
 }
 
