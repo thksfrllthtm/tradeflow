@@ -6,7 +6,9 @@ import { Button } from '@/shared/components/Button/Button'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { EmptyRow } from '@/shared/components/EmptyState/EmptyState'
+import { BackLink } from '@/shared/components/BackLink/BackLink'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
+import { paths } from '@/shared/router/router'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { formatRuTime } from '@/shared/lib/dates'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -109,7 +111,7 @@ export function MarkingDecisionsPage({ user, onLogout }: { user: User; onLogout:
   return <main className="app-shell directory-shell">
     <AppHeader user={user} section="marking" onLogout={onLogout} />
     <section className="directory-page">
-      <PageHead title="Решения маркировок" subtitle="Ответы, которые программа запомнила: этот текст из файла в этом поле больше не спрашивается"
+      <PageHead title="Решения маркировок" back={<BackLink href={paths.marking()}>Маркировки</BackLink>} subtitle="Ответы, которые программа запомнила: этот текст из файла в этом поле больше не спрашивается"
         actions={<button type="button" className="dir-add with-icon" onClick={() => setAdding(true)} disabled={loading || data.fields.length === 0}><PlusIcon />Добавить решение</button>} />
       {error && <Alert onClose={() => setError('')}>{error}</Alert>}
       {adding && <Drawer title="Новое решение" subtitle="Этот текст из файла в выбранном поле больше не будет спрашиваться" onClose={cancelAdding} onSubmit={() => void create()}
