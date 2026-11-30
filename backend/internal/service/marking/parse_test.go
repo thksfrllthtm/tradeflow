@@ -59,6 +59,8 @@ func TestParseSizesText(t *testing.T) {
 		{"40-41,42-43,44-45 (4,4,4)", "", []string{"40-41", "42-43", "44-45"}, []int{4, 4, 4}},
 		{"40-41 (4)", "", []string{"40-41"}, []int{4}},
 		{"36 37 38 39 40", "1 2 3 2 2", []string{"36", "37", "38", "39", "40"}, []int{1, 2, 3, 2, 2}},
+		{"39-2, 40-2, 41-4, 42-4, 43-2, 44-2", "", []string{"39", "40", "41", "42", "43", "44"}, []int{2, 2, 4, 4, 2, 2}},
+		{"39-2,40-12", "", []string{"39", "40"}, []int{2, 12}},
 		// Размеры есть, количеств нет или они не сходятся с размерами.
 		{"36-40 (1222)", "", []string{"36", "37", "38", "39", "40"}, nil},
 		{"36-40", "", []string{"36", "37", "38", "39", "40"}, nil},
@@ -323,6 +325,7 @@ func TestParseSizesTextUnclear(t *testing.T) {
 		{"36-40 (12221)", []int{1, 2, 2, 2, 1}, false},
 		{"40-41 (4)", []int{4}, false},
 		{"36,37 (1,0)", []int{1, 0}, false}, // через запятую — однозначно
+		{"39-2, 40-41", []int{2, 41}, true}, // «40-41» — 41 пара или сдвоенный размер
 	}
 	for _, tc := range cases {
 		t.Run(tc.text, func(t *testing.T) {
@@ -526,6 +529,33 @@ func TestExport(t *testing.T) {
 	var validation *service.ValidationError
 	if _, err := Export(make([]Row, MaxRows+1)); !errors.As(err, &validation) {
 		t.Errorf("больше %d строк: %v", MaxRows, err)
+	}
+}
+
+// Наша выгрузка, загруженная обратно: размеры и количества те же, без умножения на коробки.
+func TestExportRoundTrip(t *testing.T) {
+	values := map[string]string{"brand": "PROVOKATOR", "article": "181-20U", "color": "Черный", "kind": "Полуботинки",
+		"child": "Нет", "gender": "Мужской", "usage": "Повседневная обувь", "upper": "Кожа", "lining": "Искусственная кожа",
+		"sole": "Термопластичный эластомер", "heel": "", "sizes": "39-2, 40-2, 41-4, 42-4, 43-2, 44-2",
+		"boxes": "2", "pairsPerBox": "8", "totalPairs": "16"}
+	cells := map[string]Cell{}
+	for key, value := range values {
+		cells[key] = Cell{Value: value, Status: StatusOK}
+	}
+	buffer, err := Export([]Row{{Cells: cells}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := buffer.Bytes()
+	result, err := Parse(bytes.NewReader(data), int64(len(data)), "маркировки.xlsx", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := findRow(t, result, "181-20U")
+	for _, key := range []string{"sizes", "boxes", "pairsPerBox", "totalPairs"} {
+		if got, value := row.Cells[key], values[key]; got.Value != value || got.Status != StatusOK {
+			t.Errorf("%s = %q %s (%s), ожидалось %q", key, got.Value, got.Status, got.Note, value)
+		}
 	}
 }
 

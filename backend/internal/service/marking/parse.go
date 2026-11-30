@@ -45,9 +45,9 @@ func classifyHeader(header string) string {
 		return "brand"
 	case containsAny(h, "жен", "муж", "性别") || h == "пол":
 		return "gender"
-	case containsAny(h, "пар в 1 коробке", "в кор", "单箱双数", "一个大盒双数"):
+	case containsAny(h, "пар в 1 коробке", "пар в одной коробке", "в кор", "单箱双数", "一个大盒双数"):
 		return "pairsPerBox"
-	case containsAny(h, "общее кол-во пар", "总双数", "кол-во, ед") || h == "пар":
+	case containsAny(h, "общее кол-во пар", "итого пар", "总双数", "кол-во, ед") || h == "пар":
 		return "totalPairs"
 	case containsAny(h, "коробок", "кол-во, кор", "件数", "箱数") || h == "корб":
 		return "boxes"
@@ -382,7 +382,11 @@ func parseSizesText(text, next string) (labels []string, counts []int, unclear b
 	}
 	qty := digitsRe.FindAllString(qtyPart, -1)
 	if strings.ContainsAny(sizesPart, ", ") {
-		for _, token := range strings.FieldsFunc(sizesPart, func(r rune) bool { return r == ',' || r == ' ' }) {
+		tokens := strings.FieldsFunc(sizesPart, func(r rune) bool { return r == ',' || r == ' ' })
+		if labels, counts, unclear, ok := sizeQtyList(tokens); ok && !strings.Contains(text, "(") {
+			return labels, counts, unclear
+		}
+		for _, token := range tokens {
 			nums := strings.Split(token, "-")
 			switch {
 			case len(nums) == 1 && isSize(nums[0]):
@@ -425,6 +429,27 @@ func parseSizesText(text, next string) (labels []string, counts []int, unclear b
 		counts = append(counts, n)
 	}
 	return labels, counts, unclear
+}
+
+// sizeQtyList — «39-2, 40-2, 41-4»: размер-количество, как в нашей выгрузке. Пара с количеством больше размера
+// («40-41», «36-40») похожа на сдвоенный размер или диапазон: если такие все — это не список количеств (ok false),
+// если часть — unclear.
+func sizeQtyList(tokens []string) (labels []string, counts []int, unclear, ok bool) {
+	ambiguous := 0
+	for _, token := range tokens {
+		size, qty, found := strings.Cut(token, "-")
+		s, _ := strconv.Atoi(size)
+		n, err := strconv.Atoi(qty)
+		if !found || !isSize(size) || err != nil {
+			return nil, nil, false, false
+		}
+		if n > s {
+			ambiguous++
+		}
+		labels = append(labels, size)
+		counts = append(counts, n)
+	}
+	return labels, counts, ambiguous > 0, ambiguous < len(tokens)
 }
 
 // parseCount — целое неотрицательное число из ячейки; нецелое или не число — false.
