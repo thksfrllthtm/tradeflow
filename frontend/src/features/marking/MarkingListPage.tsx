@@ -17,7 +17,7 @@ import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
-import { User } from '@/shared/types/user'
+import { User, isAdmin } from '@/shared/types/user'
 import { dateGroup } from '@/features/nct/nct'
 import { MarkingFileSummary, markingApi } from './markingApi'
 import { MarkingTab, fileAttention, fileMatches, fileProgress, fileState, fileTab } from './markingList'
@@ -90,7 +90,10 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
     <AppHeader user={user} section="marking" onLogout={onLogout} />
     <section className="directory-page nct-page mk-page">
       <PageHead title="Маркировки" subtitle={subtitle}
-        actions={empty ? undefined : <Button className="with-icon" icon={<UploadIcon />} onClick={pick} loading={parsing !== ''} loadingText="Разбираем файл…">Загрузить файл</Button>} />
+        actions={(isAdmin(user) || !empty) && <>
+          {isAdmin(user) && <Button variant="secondary" onClick={() => navigate(paths.markingDecisions)}>Решения маркировок</Button>}
+          {!empty && <Button className="with-icon" icon={<UploadIcon />} onClick={pick} loading={parsing !== ''} loadingText="Разбираем файл…">Загрузить файл</Button>}
+        </>} />
       {/* Поле для кнопки в шапке; у пустого экрана своё — в зоне загрузки. Значение сбрасывается — тот же файл можно выбрать снова. */}
       {!empty && <input ref={fileInput} type="file" accept=".xlsx,.xls" style={{ display: 'none' }} onChange={(event) => {
         const upload = event.target.files?.[0]

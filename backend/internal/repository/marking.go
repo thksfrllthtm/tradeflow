@@ -1,6 +1,7 @@
 package repository
 
-// Маркировки: загруженные файлы (миграция 000074).
+// Маркировки: решения человека «текст из файла → значение списка сайта» по полю (миграция 000073) и загруженные
+// файлы (миграция 000074).
 
 import (
 	"context"
@@ -196,4 +197,83 @@ func (r *Repository) DeleteMarkingFile(ctx context.Context, id int64) error {
 		return ErrNotFound
 	}
 	return result.Error
+}
+
+// MarkingDecisions — все решения: ключ field + "\x00" + source_key → значение (формат learned для marking.Parse).
+func (r *Repository) MarkingDecisions(ctx context.Context) (map[string]string, error) {
+	var rows []struct{ Field, SourceKey, Value string }
+	if err := r.db.WithContext(ctx).Table("marking_decisions").Select("field, source_key, value").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	decisions := make(map[string]string, len(rows))
+	for _, row := range rows {
+		decisions[row.Field+"\x00"+row.SourceKey] = row.Value
+	}
+	return decisions, nil
+}
+
+// SaveMarkingDecision — запомнить решение (повторно по тому же полю и тексту — заменить значение).
+func (r *Repository) SaveMarkingDecision(ctx context.Context, field, sourceKey, source, value string, userID int64) error {
+	return r.db.WithContext(ctx).Exec(`INSERT INTO marking_decisions (field, source_key, source, value, created_by) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (field, source_key) DO UPDATE SET source = EXCLUDED.source, value = EXCLUDED.value, updated_at = now()`,
+		field, sourceKey, source, value, userID).Error
+}
+
+// DeleteMarkingDecision — забыть решение (нет такого — не ошибка).
+func (r *Repository) DeleteMarkingDecision(ctx context.Context, field, sourceKey string) error {
+	return r.db.WithContext(ctx).Exec(`DELETE FROM marking_decisions WHERE field = ? AND source_key = ?`, field, sourceKey).Error
+}
+
+// MarkingDecision — решение для страницы администратора; CreatedBy — имя (или email) автора, nil — автор удалён.
+type MarkingDecision struct {
+	Field     string    `json:"field"`
+	Source    string    `json:"source"`
+	Value     string    `json:"value"`
+	CreatedBy *string   `json:"createdBy"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// ErrMarkingDecisionExists — решение для нового текста в этом поле уже есть: ничего не изменено.
+var ErrMarkingDecisionExists = errors.New("marking decision already exists")
+
+// ListMarkingDecisions — все решения, недавно изменённые сверху.
+// ponytail: без постраничной выдачи — решений сотни, добавить limit/offset, когда станут тысячи.
+func (r *Repository) ListMarkingDecisions(ctx context.Context) ([]MarkingDecision, error) {
+	items := []MarkingDecision{}
+	err := r.db.WithContext(ctx).Table("marking_decisions AS d").Joins("LEFT JOIN users u ON u.id = d.created_by").
+		Select("d.field, d.source, d.value, COALESCE(NULLIF(u.name, ''), u.email) AS created_by, d.created_at, d.updated_at").
+		Order("d.updated_at DESC, d.field, d.source_key").Scan(&items).Error
+	return items, err
+}
+
+// UpdateMarkingDecision — изменить текст и значение решения (field, oldKey); автор и дата создания прежние. Нет решения —
+// ErrNotFound; ключ меняется, а решение (field, sourceKey) уже есть — ErrMarkingDecisionExists.
+func (r *Repository) UpdateMarkingDecision(ctx context.Context, field, oldKey, sourceKey, source, value string) error {
+	if oldKey == sourceKey {
+		result := r.db.WithContext(ctx).Exec(`UPDATE marking_decisions SET source = ?, value = ?, updated_at = now() WHERE field = ? AND source_key = ?`,
+			source, value, field, oldKey)
+		if result.Error == nil && result.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return result.Error
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var old []struct {
+			CreatedBy *int64
+			CreatedAt time.Time
+		}
+		if err := tx.Raw(`DELETE FROM marking_decisions WHERE field = ? AND source_key = ? RETURNING created_by, created_at`, field, oldKey).Scan(&old).Error; err != nil {
+			return err
+		}
+		if len(old) == 0 {
+			return ErrNotFound
+		}
+		result := tx.Exec(`INSERT INTO marking_decisions (field, source_key, source, value, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT (field, source_key) DO NOTHING`, field, sourceKey, source, value, old[0].CreatedBy, old[0].CreatedAt)
+		if result.Error == nil && result.RowsAffected == 0 {
+			return ErrMarkingDecisionExists
+		}
+		return result.Error
+	})
 }

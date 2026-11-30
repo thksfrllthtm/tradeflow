@@ -157,6 +157,7 @@
 .mk-pop-scope .dir-seg { flex-wrap: wrap; }
 .mk-pop-scope .dir-seg button { flex: 1 1 auto; gap: 4px; padding: 0 6px; font-size: var(--fs-sm); }
 .mk-pop-scope .dir-seg .count { min-width: 18px; padding: 0 5px; }
+.mk-pop-scope small { padding: 0 12px; color: var(--tf-muted); font-size: var(--fs-xs); white-space: nowrap; }
 /* Текстовое поле: поле на всю ширину и «Сохранить» — оба 36px. */
 .mk-pop-text { display: flex; align-items: center; gap: 8px; }
 .mk-pop-text input { flex: 1 1 auto; width: auto; min-width: 0; }

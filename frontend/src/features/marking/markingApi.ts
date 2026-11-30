@@ -2,7 +2,7 @@ import { request } from '@/shared/api/client'
 import { downloadFile } from '@/shared/api/download'
 
 // Ячейка результата: source — что было в файле; status: ok — подошло как есть, fixed — исправил словарь,
-// человек или пересчёт, ai — решил ИИ (by — модели), ask — нужен человек (options — варианты,
+// прошлое решение человека или пересчёт, ai — решил ИИ (by — модели), ask — нужен человек (options — варианты,
 // сначала вероятные; note — в чём вопрос).
 export type MarkingStatus = 'ok' | 'fixed' | 'ai' | 'ask'
 // reason — причина вопроса (ask) с сервера или пересчёта: 'boxes' — коробок × пар ≠ итого / итого не делится на коробки,
@@ -47,6 +47,9 @@ export type MarkingFileSummary = {
 // модель слота (старый сервер не присылает — выбора нет).
 export type MarkingModel = { name: string; enabled: boolean; available: boolean; models?: string[] }
 export type MarkingAISettings = { first: MarkingModel; second: MarkingModel }
+// Запомненное решение: текст из файла (source) в поле field → значение из списка сайта. createdBy — кто запомнил.
+export type MarkingDecision = { field: string; source: string; value: string; createdBy: string | null; createdAt: string; updatedAt: string }
+export type MarkingDecisions = { fields: MarkingField[]; decisions: MarkingDecision[] }
 
 // Vercel выкатывается раньше Render, а превью ветки ходит в прод: поля, которых нет у старого сервера, — запасными значениями.
 const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFileSummary => ({
@@ -106,6 +109,18 @@ export const markingApi = {
   // Отметка о выгрузке после «Скопировать для сайта».
   markExported: (id: number) => request<void>(`${filePath(id)}/exported`, { method: 'POST' }),
   deleteFile: (id: number) => request<void>(filePath(id), { method: 'DELETE' }),
+  // Запомнить решение человека: этот текст из файла в этом поле больше не спрашивается.
+  saveDecision: (field: string, source: string, value: string) =>
+    request<void>('/api/marking/decisions', { method: 'POST', body: JSON.stringify({ field, source, value }) }),
+  // Забыть решение по паре «поле + текст» (отмена ответа «С таким же текстом», прежнего решения не было).
+  deleteDecision: (field: string, source: string) =>
+    request<void>('/api/marking/decisions', { method: 'DELETE', body: JSON.stringify({ field, source }) }),
+  // Все решения (только администратор), новые сверху; fields — поля-списки с вариантами.
+  decisions: () => request<Partial<MarkingDecisions>>('/api/marking/decisions')
+    .then((body): MarkingDecisions => ({ fields: body.fields ?? [], decisions: body.decisions ?? [] })),
+  // Изменить текст и/или значение решения: 404 — его уже удалили, 409 — для нового текста решение уже есть.
+  updateDecision: (field: string, oldSource: string, source: string, value: string) =>
+    request<void>('/api/marking/decisions', { method: 'PUT', body: JSON.stringify({ field, oldSource, source, value }) }),
   aiSettings: () => request<MarkingAISettings>('/api/marking/ai'),
   // models — выбор модели слота; не заданная модель не меняется.
   changeAiSettings: (firstEnabled: boolean, secondEnabled: boolean, models?: { firstModel?: string; secondModel?: string }) =>

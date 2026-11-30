@@ -2,7 +2,7 @@ package httpapi
 
 // Маркировки (администратор и маркировщик, requireMarking на маршрутах; файлы — маркировщику только свои, администратору все, requireOwnMarkingFile;
 // настройки ИИ — только администратор): загруженные файлы (Excel поставщика → строки в
-// порядке столбцов m-ark.asia), проверка, выгрузка Excel, переключатели и выбор моделей ИИ.
+// порядке столбцов m-ark.asia), решения человека, проверка, выгрузка Excel, переключатели и выбор моделей ИИ.
 
 import (
 	"errors"
@@ -185,6 +185,74 @@ func (s *Server) markMarkingExported(c *gin.Context) {
 		return
 	}
 	if err := s.marking.MarkExported(c.Request.Context(), id); err != nil {
+		markingError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (s *Server) saveMarkingDecision(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	var input struct {
+		Field  string `json:"field"`
+		Source string `json:"source"`
+		Value  string `json:"value"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		badRequest(c, "Не удалось прочитать решение", "")
+		return
+	}
+	if err := s.marking.SaveDecision(c.Request.Context(), input.Field, input.Source, input.Value, currentUser(c).ID); err != nil {
+		markingError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (s *Server) listMarkingDecisions(c *gin.Context) {
+	decisions, err := s.marking.ListDecisions(c.Request.Context())
+	if err != nil {
+		internalError(c)
+		return
+	}
+	c.JSON(http.StatusOK, decisions)
+}
+
+// updateMarkingDecision — изменить решение (field, oldSource): нет такого — 404, новый текст занят — 409.
+func (s *Server) updateMarkingDecision(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	var input struct {
+		Field     string `json:"field"`
+		OldSource string `json:"oldSource"`
+		Source    string `json:"source"`
+		Value     string `json:"value"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		badRequest(c, "Не удалось прочитать решение", "")
+		return
+	}
+	err := s.marking.UpdateDecision(c.Request.Context(), input.Field, input.OldSource, input.Source, input.Value)
+	switch {
+	case service.IsNotFound(err):
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": "Решение не найдено"}})
+	case err != nil:
+		markingError(c, err)
+	default:
+		c.Status(http.StatusNoContent)
+	}
+}
+
+func (s *Server) deleteMarkingDecision(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	var input struct {
+		Field  string `json:"field"`
+		Source string `json:"source"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		badRequest(c, "Не удалось прочитать решение", "")
+		return
+	}
+	if err := s.marking.DeleteDecision(c.Request.Context(), input.Field, input.Source); err != nil {
 		markingError(c, err)
 		return
 	}

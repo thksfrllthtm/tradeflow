@@ -442,7 +442,7 @@ func (s *Server) Router() *gin.Engine {
 	nctRoutes.POST("/rows/:id/cancel", s.cancelNCTRequest)
 
 	// Маркировки обуви для m-ark.asia — администратор и маркировщик. Маркировщику — только свои файлы (чужой — 404),
-	// администратору — все. Настройки ИИ (страница «Обновление данных») — только администратор.
+	// администратору — все. Решения общие. Настройки ИИ (страница «Обновление данных») — только администратор.
 	markingRoutes := router.Group("/api/marking")
 	markingRoutes.Use(s.requireUser, s.requireMarking)
 	markingRoutes.GET("/files", s.listMarkingFiles)
@@ -455,6 +455,10 @@ func (s *Server) Router() *gin.Engine {
 	markingFileRoutes.POST("/check", s.checkMarkingFile)
 	markingFileRoutes.GET("/export", s.exportMarkingFile)
 	markingFileRoutes.POST("/exported", s.markMarkingExported)
+	markingRoutes.GET("/decisions", s.requireAdmin, s.listMarkingDecisions)
+	markingRoutes.POST("/decisions", s.saveMarkingDecision)
+	markingRoutes.PUT("/decisions", s.requireAdmin, s.updateMarkingDecision)
+	markingRoutes.DELETE("/decisions", s.deleteMarkingDecision)
 	markingRoutes.GET("/ai", s.requireAdmin, s.markingAI)
 	markingRoutes.PUT("/ai", s.requireAdmin, s.changeMarkingAI)
 

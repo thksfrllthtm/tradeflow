@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 )
 
@@ -301,10 +302,58 @@ func TestCombineAsked(t *testing.T) {
 	}
 }
 
-// memoryRepository — Repository в памяти: настройки приложения.
+// memoryRepository — Repository в памяти: решения в формате repository.MarkingDecisions.
 type memoryRepository struct {
-	settings map[string]string
-	err      error
+	decisions map[string]string
+	saved     []string // field|sourceKey|source|value|userID
+	settings  map[string]string
+	err       error
+}
+
+func (r *memoryRepository) MarkingDecisions(context.Context) (map[string]string, error) {
+	return r.decisions, r.err
+}
+
+func (r *memoryRepository) SaveMarkingDecision(_ context.Context, field, sourceKey, source, value string, userID int64) error {
+	if r.decisions == nil {
+		r.decisions = map[string]string{}
+	}
+	r.decisions[field+"\x00"+sourceKey] = value
+	r.saved = append(r.saved, strings.Join([]string{field, sourceKey, source, value, strconv.FormatInt(userID, 10)}, "|"))
+	return nil
+}
+
+func (r *memoryRepository) DeleteMarkingDecision(_ context.Context, field, sourceKey string) error {
+	delete(r.decisions, field+"\x00"+sourceKey)
+	r.saved = slices.DeleteFunc(r.saved, func(s string) bool { return strings.HasPrefix(s, field+"|"+sourceKey+"|") })
+	return nil
+}
+
+// ListMarkingDecisions — записи saved по порядку (дат и автора в памяти нет).
+func (r *memoryRepository) ListMarkingDecisions(context.Context) ([]repository.MarkingDecision, error) {
+	items := []repository.MarkingDecision{}
+	for _, s := range r.saved {
+		parts := strings.Split(s, "|")
+		items = append(items, repository.MarkingDecision{Field: parts[0], Source: parts[2], Value: parts[3]})
+	}
+	return items, r.err
+}
+
+// UpdateMarkingDecision — как SQL репозитория: нет (field, oldKey) — ErrNotFound, новый ключ занят —
+// ErrMarkingDecisionExists; автор прежний.
+func (r *memoryRepository) UpdateMarkingDecision(_ context.Context, field, oldKey, sourceKey, source, value string) error {
+	i := slices.IndexFunc(r.saved, func(s string) bool { return strings.HasPrefix(s, field+"|"+oldKey+"|") })
+	switch {
+	case i < 0:
+		return repository.ErrNotFound
+	case sourceKey != oldKey && r.decisions[field+"\x00"+sourceKey] != "":
+		return repository.ErrMarkingDecisionExists
+	}
+	author := r.saved[i][strings.LastIndex(r.saved[i], "|")+1:]
+	r.saved[i] = strings.Join([]string{field, sourceKey, source, value, author}, "|")
+	delete(r.decisions, field+"\x00"+oldKey)
+	r.decisions[field+"\x00"+sourceKey] = value
+	return nil
 }
 
 func (r *memoryRepository) Setting(_ context.Context, key string) (string, error) {
@@ -394,6 +443,210 @@ func TestServiceProcessSlots(t *testing.T) {
 			}
 			assertNoPending(t, response.Result)
 		})
+	}
+}
+
+func TestServiceSaveDecision(t *testing.T) {
+	repo := &memoryRepository{}
+	svc := newTestService(repo, &scriptedModel{name: "first"}, &scriptedModel{name: "second"})
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, field, source, value, wantField string
+	}{
+		{"поле не список", "article", "A1", "A1", "field"},
+		{"неизвестное поле", "nope", "x", "Текстиль", "field"},
+		{"значения нет в списке", "lining", "Флис", "Флис", "value"},
+		{"пустой источник", "lining", "  ", "Искусственная кожа", "source"},
+		{"длинный источник", "lining", strings.Repeat("я", 501), "Искусственная кожа", "source"},
+	} {
+		err := svc.SaveDecision(ctx, tc.field, tc.source, tc.value, 7)
+		var validation *service.ValidationError
+		if !errors.As(err, &validation) || validation.Field != tc.wantField {
+			t.Errorf("%s: %v, ожидалась проверка поля %s", tc.name, err, tc.wantField)
+		}
+	}
+	if len(repo.saved) != 0 {
+		t.Fatalf("записано при ошибке: %v", repo.saved)
+	}
+	if err := svc.SaveDecision(ctx, "lining", strings.Repeat("я", 500), "Текстиль", 7); err != nil {
+		t.Errorf("500 символов: %v", err)
+	}
+	if err := svc.SaveDecision(ctx, "lining", " ФлИс ", "Синтетическая кожа", 7); err != nil {
+		t.Fatal(err)
+	}
+	if last := repo.saved[len(repo.saved)-1]; last != "lining|флис| ФлИс |Синтетическая кожа|7" {
+		t.Errorf("запись %q", last)
+	}
+
+	// Следующий разбор берёт решение человека и ИИ не спрашивает.
+	first := &scriptedModel{name: "first", configured: true, answer: always(reply{Value: "Искусственная кожа", Sure: true})}
+	svc = newTestService(repo, first, first)
+	data := buildBook(t, serviceBook)
+	response, err := svc.Process(ctx, bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range response.Rows {
+		checkCell(t, "lining", row.Cells["lining"], "Синтетическая кожа|fixed|по прошлому решению")
+	}
+	if first.calls != 0 {
+		t.Errorf("ИИ спрошен %d раз", first.calls)
+	}
+}
+
+func TestServiceDeleteDecision(t *testing.T) {
+	ctx := context.Background()
+	repo := &memoryRepository{}
+	svc := newTestService(repo, &scriptedModel{name: "first"}, &scriptedModel{name: "second"})
+	for _, d := range [][2]string{{"lining", " ФлИс "}, {"upper", "Флис"}, {"lining", "Текстиль"}} {
+		if err := svc.SaveDecision(ctx, d[0], d[1], "Искусственная кожа", 7); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := slices.Clone(repo.saved)
+	for _, tc := range []struct {
+		name, field, source, wantField string
+	}{
+		{"пустое поле", "", "Флис", "field"},
+		{"пробельное поле", "  ", "Флис", "field"},
+		{"пустой источник", "lining", "", "source"},
+		{"пробельный источник", "lining", " \t ", "source"},
+		{"длинный источник", "lining", strings.Repeat("я", 501), "source"},
+	} {
+		err := svc.DeleteDecision(ctx, tc.field, tc.source)
+		var validation *service.ValidationError
+		if !errors.As(err, &validation) || validation.Field != tc.wantField {
+			t.Errorf("%s: %v, ожидалась проверка поля %s", tc.name, err, tc.wantField)
+		}
+	}
+	if !slices.Equal(repo.saved, saved) || len(repo.decisions) != 3 {
+		t.Fatalf("удалено при ошибке: %v %v", repo.saved, repo.decisions)
+	}
+	if err := svc.DeleteDecision(ctx, "lining", strings.Repeat("я", 500)); err != nil {
+		t.Errorf("несуществующее, 500 символов: %v", err)
+	}
+
+	// Другой регистр и пробелы — то же решение (по NormKey); другое поле и другой текст остаются.
+	if err := svc.DeleteDecision(ctx, "lining", "флис"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := repo.decisions["lining\x00флис"]; ok || len(repo.decisions) != 2 {
+		t.Errorf("решения после удаления: %v", repo.decisions)
+	}
+	if want := []string{"upper|флис|Флис|Искусственная кожа|7", "lining|текстиль|Текстиль|Искусственная кожа|7"}; !slices.Equal(repo.saved, want) {
+		t.Errorf("записи %v, ожидалось %v", repo.saved, want)
+	}
+	if err := svc.DeleteDecision(ctx, "lining", "Флис"); err != nil {
+		t.Errorf("повторное удаление: %v", err)
+	}
+
+	// Решение по полю, которого среди списков нет (страница его показывает), тоже удаляется.
+	if err := repo.SaveMarkingDecision(ctx, "oldfield", "флис", "Флис", "Текстиль", 7); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteDecision(ctx, "oldfield", " ФЛИС "); err != nil {
+		t.Fatalf("поле не список: %v", err)
+	}
+	if _, ok := repo.decisions["oldfield\x00флис"]; ok || len(repo.decisions) != 2 || len(repo.saved) != 2 {
+		t.Errorf("после удаления по полю не списку: %v %v", repo.decisions, repo.saved)
+	}
+
+	// Следующий разбор прошлым решением не пользуется: подкладку снова решает ИИ.
+	first := &scriptedModel{name: "first", configured: true, answer: always(reply{Value: "Синтетическая кожа", Sure: true})}
+	svc = newTestService(repo, first, first)
+	data := buildBook(t, serviceBook)
+	response, err := svc.Process(ctx, bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range response.Rows {
+		checkCell(t, "lining", row.Cells["lining"], "Синтетическая кожа|ai")
+	}
+	if first.calls == 0 {
+		t.Error("ИИ не спрошен")
+	}
+}
+
+// Страница решений: только поля-списки в порядке Fields, решения — все, и по полю, которого среди списков нет.
+func TestServiceListDecisions(t *testing.T) {
+	repo := &memoryRepository{saved: []string{"lining|флис|Флис|Синтетическая кожа|7", "gone|x|X|Y|7"}}
+	svc := newTestService(repo, &scriptedModel{name: "first"}, &scriptedModel{name: "second"})
+	got, err := svc.ListDecisions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, field := range Fields() {
+		if Options(field.Key) != nil {
+			want = append(want, field.Key)
+		}
+	}
+	var keys []string
+	for _, field := range got.Fields {
+		if len(field.Options) == 0 || field.Title == "" {
+			t.Errorf("поле %s без списка или названия", field.Key)
+		}
+		keys = append(keys, field.Key)
+	}
+	if len(want) == 0 || len(want) == len(Fields()) || !slices.Equal(keys, want) {
+		t.Errorf("поля %v, ожидались %v из %d", keys, want, len(Fields()))
+	}
+	if len(got.Decisions) != 2 || got.Decisions[1].Field != "gone" {
+		t.Errorf("решения %+v", got.Decisions)
+	}
+}
+
+func TestServiceUpdateDecision(t *testing.T) {
+	ctx := context.Background()
+	repo := &memoryRepository{}
+	svc := newTestService(repo, &scriptedModel{name: "first"}, &scriptedModel{name: "second"})
+	for _, source := range []string{"Флис", "Текстиль"} {
+		if err := svc.SaveDecision(ctx, "lining", source, "Искусственная кожа", 7); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := slices.Clone(repo.saved)
+	for _, tc := range []struct {
+		name, field, oldSource, source, value, wantField string
+	}{
+		{"поле не список", "article", "Флис", "Флис", "A1", "field"},
+		{"неизвестное поле", "nope", "Флис", "Флис", "Текстиль", "field"},
+		{"значения нет в списке", "lining", "Флис", "Флис", "Флис", "value"},
+		{"пустой источник", "lining", "Флис", " ", "Текстиль", "source"},
+		{"длинный источник", "lining", "Флис", strings.Repeat("я", 501), "Текстиль", "source"},
+		{"пустой прежний источник", "lining", " ", "Флис", "Текстиль", "oldSource"},
+	} {
+		err := svc.UpdateDecision(ctx, tc.field, tc.oldSource, tc.source, tc.value)
+		var validation *service.ValidationError
+		if !errors.As(err, &validation) || validation.Field != tc.wantField {
+			t.Errorf("%s: %v, ожидалась проверка поля %s", tc.name, err, tc.wantField)
+		}
+	}
+	if err := svc.UpdateDecision(ctx, "upper", "Флис", "Флис", "Текстиль"); !service.IsNotFound(err) {
+		t.Errorf("нет решения в этом поле: %v", err)
+	}
+	var conflict *ConflictError
+	if err := svc.UpdateDecision(ctx, "lining", "флис", " ТЕКСТИЛЬ", "Текстиль"); !errors.As(err, &conflict) ||
+		conflict.Message != "Для этого текста в этом поле решение уже есть" {
+		t.Errorf("новый текст занят: %v", err)
+	}
+	if !slices.Equal(repo.saved, saved) {
+		t.Fatalf("изменено при ошибке: %v", repo.saved)
+	}
+
+	// Только значение (текст тот же по NormKey) — ключ прежний, текст как прислали.
+	if err := svc.UpdateDecision(ctx, "lining", "флис", "ФЛИС", "Текстиль"); err != nil {
+		t.Fatal(err)
+	}
+	// Другой текст — ключ меняется, автор прежний.
+	if err := svc.UpdateDecision(ctx, "lining", "Текстиль", "Сетка", "Текстиль"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"lining|флис|ФЛИС|Текстиль|7", "lining|сетка|Сетка|Текстиль|7"}; !slices.Equal(repo.saved, want) {
+		t.Errorf("записи %v, ожидалось %v", repo.saved, want)
+	}
+	if _, ok := repo.decisions["lining\x00текстиль"]; ok || repo.decisions["lining\x00сетка"] != "Текстиль" {
+		t.Errorf("решения %v", repo.decisions)
 	}
 }
 
