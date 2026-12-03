@@ -109,6 +109,8 @@ export const markingApi = {
   checkFile: (id: number) => request<MarkingCheck>(`${filePath(id)}/check`, { method: 'POST' }),
   // Скачать таблицу Excel сохранённого состояния; сервер ставит отметку о выгрузке.
   exportFile: (id: number) => downloadFile(`${filePath(id)}/export`, 'маркировки.xlsx', 'Не удалось скачать Excel'),
+  // Данные для «робота m-ark» (заполняет колонки m-ark.asia, куда Ctrl+V не вставляет) из сохранённой таблицы — как есть.
+  robotData: (id: number) => request<unknown>(`${filePath(id)}/robot`),
   // Отметка о выгрузке после «Скопировать для сайта».
   markExported: (id: number) => request<void>(`${filePath(id)}/exported`, { method: 'POST' }),
   deleteFile: (id: number) => request<void>(filePath(id), { method: 'DELETE' }),

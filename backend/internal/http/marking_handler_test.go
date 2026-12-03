@@ -317,6 +317,7 @@ var markingRoutes = []struct{ method, path, body string }{
 	{http.MethodPost, "/api/marking/files/1/exported", ""},
 	{http.MethodGet, "/api/marking/files/1/photos", ""},
 	{http.MethodGet, "/api/marking/files/1/photos/2", ""},
+	{http.MethodGet, "/api/marking/files/1/robot", ""},
 	{http.MethodGet, "/api/marking/decisions", ""},
 	{http.MethodPost, "/api/marking/decisions", `{"field":"lining","source":"Экокожа","value":"Искусственная кожа"}`},
 	{http.MethodPut, "/api/marking/decisions", `{"field":"lining","oldSource":"Экокожа","source":"Экокожа","value":"Текстиль"}`},
@@ -899,6 +900,38 @@ func TestMarkingRules(t *testing.T) {
 		if repo.settings["marking.rules"] != stored {
 			t.Errorf("%s: правило изменено", tc.name)
 		}
+	}
+}
+
+// Данные робота m-ark: 200, форма ответа — контракт с роботом; ячейки правила считаются при запросе.
+func TestMarkingFileRobot(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	id := addFile(t, repo, "заказ.xlsx", leatherBootsRow(t, "Женский", "36-1, 38-1", `,"article":{"value":"TEST-001","status":"ok"}`), "")
+	response := markingGet(server, "/api/marking/files/"+strconv.FormatInt(id, 10)+"/robot")
+	if response.Code != http.StatusOK {
+		t.Fatalf("%d %s", response.Code, response.Body.String())
+	}
+	if keys := jsonKeys(t, response.Body.Bytes()); !slices.Equal(keys, []string{"etlMarkRobot", "file", "rows"}) {
+		t.Errorf("ключи %v", keys)
+	}
+	var body struct {
+		Version int               `json:"etlMarkRobot"`
+		File    string            `json:"file"`
+		Rows    []json.RawMessage `json:"rows"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || body.Version != 1 || body.File != "заказ.xlsx" || len(body.Rows) != 1 {
+		t.Fatalf("%v %s", err, response.Body.String())
+	}
+	want := []string{"article", "color", "conformityDoc", "manufacturer", "problems", "sizeClassification", "sizes", "sourceRow"}
+	if keys := jsonKeys(t, body.Rows[0]); !slices.Equal(keys, want) {
+		t.Errorf("ключи строки %v", keys)
+	}
+	var row marking.RobotRow
+	json.Unmarshal(body.Rows[0], &row)
+	if row.SourceRow != 2 || row.Article != "TEST-001" || !slices.Equal(row.Sizes, []string{"36", "38"}) || len(row.Problems) != 0 ||
+		row.ConformityDoc == nil || row.ConformityDoc.IssuedAt != "2026-07-10" || row.Manufacturer == nil || row.Manufacturer.TaxID != "923303027519" ||
+		len(row.SizeClassification) != 2 || row.SizeClassification[1] != (marking.RobotSize{Size: "38", Category: "301811", TNVED: "6403911800", GPC: "10001076"}) {
+		t.Errorf("строка %s", body.Rows[0])
 	}
 }
 

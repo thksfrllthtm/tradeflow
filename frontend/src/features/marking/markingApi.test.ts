@@ -152,3 +152,13 @@ describe('markingApi.photos', () => {
     expect(markingApi.photoUrl(12, 6)).toBe('/api/marking/files/12/photos/6')
   })
 })
+
+describe('markingApi.robotData', () => {
+  it('GET данных робота m-ark — тело как есть', async () => {
+    const body = { etlMarkRobot: 1, file: 'заказ.xlsx', rows: [{ row: 2 }] }
+    fetchMock.mockResolvedValue(json(body))
+
+    expect(await markingApi.robotData(12)).toEqual(body)
+    expect(sent()).toMatchObject({ url: '/api/marking/files/12/robot', method: 'GET' })
+  })
+})

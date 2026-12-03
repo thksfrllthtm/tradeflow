@@ -276,10 +276,9 @@ func parseSizeToken(text string) sizeToken {
 	return t
 }
 
-// tnvedCell — коды ТН ВЭД по размерам «36-2, 37-2, 40-41-4»: подряд идущие размеры с одним кодом — одним диапазоном
-// в порядке файла; кода нет — «?» и вопрос. Часть не «размер-количество» — «?» и вопрос: код не угадывается.
-// «36-41» — пары, только если количества сходятся с итого пар (total). Нужен код по полу, а пола нет — ждём.
-func tnvedCell(group RuleGroup, gender, sizes, total string) Cell {
+// sizeTokens — части ячейки «Размерный ряд» (тире приведены к «-»). Неоднозначная («36-41») разобрана (ok), только
+// если количества всех частей сходятся с итого пар (total).
+func sizeTokens(sizes, total string) []sizeToken {
 	var tokens []sizeToken
 	sum := 0
 	for text := range strings.SplitSeq(dashRe.ReplaceAllString(sizes, "-"), ",") {
@@ -289,11 +288,22 @@ func tnvedCell(group RuleGroup, gender, sizes, total string) Cell {
 			sum += token.qty
 		}
 	}
+	if totalPairs, ok := parseCount(total); !ok || totalPairs != sum {
+		for i := range tokens {
+			tokens[i].ok = tokens[i].ok && !tokens[i].ambiguous
+		}
+	}
+	return tokens
+}
+
+// tnvedCell — коды ТН ВЭД по размерам «36-2, 37-2, 40-41-4»: подряд идущие размеры с одним кодом — одним диапазоном
+// в порядке файла; кода нет — «?» и вопрос. Часть не «размер-количество» — «?» и вопрос: код не угадывается.
+// «36-41» — пары, только если количества сходятся с итого пар (total). Нужен код по полу, а пола нет — ждём.
+func tnvedCell(group RuleGroup, gender, sizes, total string) Cell {
+	tokens := sizeTokens(sizes, total)
 	if len(tokens) == 0 {
 		return Cell{Status: StatusOK}
 	}
-	totalPairs, ok := parseCount(total)
-	confirmed := ok && totalPairs == sum
 	type span struct {
 		first, last, code string
 		bad               bool // не разобрана: не склеивается с соседними
@@ -302,7 +312,7 @@ func tnvedCell(group RuleGroup, gender, sizes, total string) Cell {
 	var unparsed []string
 	wait := false
 	for _, t := range tokens {
-		if !t.ok || t.ambiguous && !confirmed {
+		if !t.ok {
 			spans = append(spans, span{t.text, t.text, "?", true})
 			unparsed = append(unparsed, "«"+t.text+"»")
 			continue

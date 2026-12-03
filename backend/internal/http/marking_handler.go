@@ -353,3 +353,17 @@ func (s *Server) changeMarkingRules(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, rules)
 }
+
+// markingFileRobot — данные для «робота m-ark» (marking.RobotPayload) по сохранённой таблице файла.
+func (s *Server) markingFileRobot(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	payload, err := s.marking.RobotFile(c.Request.Context(), id)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, payload)
+}

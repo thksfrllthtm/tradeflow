@@ -28,6 +28,10 @@ const SHORT_TITLES: Record<string, string> = {
   document: 'Документ', producer: 'Производитель', kpved: 'КП ВЭД', tnved: 'ТН ВЭД',
 }
 
+// Закладка «Робот m-ark»: на m-ark.asia подгружает скрипт робота с нашего сайта (v — мимо кеша браузера).
+const robotBookmark = () =>
+  `javascript:(()=>{const s=document.createElement('script');s.src='${window.location.origin}/m-ark-robot.js?v='+Date.now();document.body.appendChild(s)})()`
+
 // sheet — лист таблицы в момент правки: опоздавшее сохранение прежнего листа сервер отклонит (409), а не затрёт новый разбор.
 type Pending = { sheet: string; rows: MarkingRow[]; remarks?: MarkingRemark[] }
 type SaveState = { state: 'idle' | 'saving' | 'saved' } | { state: 'error'; message: string }
@@ -65,6 +69,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const checkRun = useRef(0)
   // Сколько строк скопировано для сайта — показываем инструкцию вставки; сбрасывается при правке таблицы.
   const [copied, setCopied] = useState<number | null>(null)
+  // Скопировано для «робота m-ark» — показываем инструкцию и закладку.
+  const [robotCopied, setRobotCopied] = useState(false)
   // Открытое окошко ячейки (одно на страницу) и кнопка ячейки, к которой оно привязано.
   const [editing, setEditing] = useState<CellRef | null>(null)
   const anchor = useRef<HTMLElement | null>(null)
@@ -443,6 +449,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     markingApi.markExported(fileId).catch((reason) => setError(`Не удалось отметить выгрузку: ${errorMessage(reason)}`))
   }
 
+  // Данные «робота m-ark» сервер собирает из сохранённой таблицы — сначала дослать правки. Не заполненное робот покажет сам.
+  async function copyRobot() {
+    setRobotCopied(false); setError('')
+    try {
+      if (!(await flush())) return
+      await navigator.clipboard.writeText(JSON.stringify(await markingApi.robotData(fileId)))
+      setRobotCopied(true)
+    } catch (reason) { setError(`Не удалось скопировать: ${errorMessage(reason)}`) }
+  }
+
   const status = loadState === 'loading' ? 'Загружаем…' : parsing ? 'Разбираем файл…' : ''
   const counts = result ? countStatuses(result) : null
   const askCount = counts?.ask ?? 0
@@ -509,6 +525,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing || siteAskCount > 0}>Проверить</Button>}
         <Button variant={copyPrimary ? 'primary' : 'secondary'} aria-describedby={siteAskCount > 0 ? hintId : undefined}
           onClick={() => void copy()} disabled={parsing || siteAskCount > 0}>Скопировать для сайта</Button>
+        <Button variant="secondary" onClick={() => void copyRobot()} disabled={parsing}>Скопировать для робота</Button>
         <Button variant="secondary" icon={<DownloadIcon size={16} />}
           title={askCount > 0 ? `Остались ячейки без ответа: ${askCount}` : undefined}
           onClick={() => void download()} loading={exporting} loadingText="Готовим…" disabled={parsing}>Скачать Excel</Button>
@@ -525,6 +542,18 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         </ol>
         <small>Вставка идёт сверху вниз: уже имеющиеся черновики перезаписываются, недостающие сайт создаёт сам.</small>
         <button type="button" className="icon-button ghost mk-copy-help-close" aria-label="Закрыть инструкцию" title="Закрыть" onClick={() => setCopied(null)}><CloseIcon /></button>
+      </div>}
+      {robotCopied && <div className="mk-copy-help" role="status">
+        <p className="mk-copy-help-title">Скопировано для робота. Как заполнить на m-ark.asia:</p>
+        <ol>
+          <li>Сначала вставьте строки на m-ark.asia, как обычно («Скопировать для сайта» и Ctrl+V).</li>
+          <li>На странице черновиков m-ark.asia нажмите закладку «Робот m-ark».</li>
+          <li>В окне робота нажмите Ctrl+V, затем «Заполнить».</li>
+        </ol>
+        {/* React 19 не рендерит javascript: в href — ставим через ref; щелчок здесь ничего не запускает, ссылку перетаскивают в закладки. */}
+        <small>Закладки ещё нет? Перетащите эту ссылку на панель закладок браузера: <a ref={(link) => link?.setAttribute('href', robotBookmark())}
+          title="Перетащите на панель закладок" onClick={(event) => event.preventDefault()}>Робот m-ark</a></small>
+        <button type="button" className="icon-button ghost mk-copy-help-close" aria-label="Закрыть инструкцию для робота" title="Закрыть" onClick={() => setRobotCopied(false)}><CloseIcon /></button>
       </div>}
       {loadState === 'notFound' && <Alert>Файл не найден: его удалили или ссылка неверная. Вернитесь к списку файлов.</Alert>}
       {error && <Alert onClose={loadState === 'error' ? undefined : () => setError('')}>{error}</Alert>}

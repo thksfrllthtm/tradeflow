@@ -9,7 +9,7 @@ import { MarkingPage } from './MarkingPage'
 // Сеть подменена; шапка с курсами валют не нужна — заглушка.
 vi.mock('./markingApi', () => ({ markingApi: {
   file: vi.fn(), takeCreated: vi.fn(), saveFile: vi.fn(), changeSheet: vi.fn(), checkFile: vi.fn(), exportFile: vi.fn(), markExported: vi.fn(), saveDecision: vi.fn(),
-  deleteDecision: vi.fn(), photos: vi.fn(), photoUrl: vi.fn(),
+  deleteDecision: vi.fn(), photos: vi.fn(), photoUrl: vi.fn(), robotData: vi.fn(),
 } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
@@ -105,6 +105,7 @@ const saveDecision = vi.mocked(markingApi.saveDecision)
 const deleteDecision = vi.mocked(markingApi.deleteDecision)
 const photos = vi.mocked(markingApi.photos)
 const photoUrl = vi.mocked(markingApi.photoUrl)
+const robotData = vi.mocked(markingApi.robotData)
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -3162,10 +3163,10 @@ describe('MarkingPage', () => {
 
       const acceptAll = within(remarksRegion()).getByRole('button', { name: 'Принять все подсказки (2)' })
       expect(isPrimary(acceptAll)).toBe(true)
-      // Шапка страницы: «Проверить», «Скопировать для сайта», «Скачать Excel» — все вторичные.
+      // Шапка страницы: «Проверить», «Скопировать для сайта», «Скопировать для робота», «Скачать Excel» — все вторичные.
       const head = document.querySelector('.dir-head') as HTMLElement
       const headButtons = within(head).getAllByRole('button')
-      expect(headButtons).toHaveLength(3)
+      expect(headButtons).toHaveLength(4)
       expect(within(head).getByRole('button', { name: 'Проверить' })).toBeTruthy()
       expect(headButtons.filter(isPrimary)).toEqual([])
 
@@ -3553,6 +3554,48 @@ describe('MarkingPage', () => {
 
       expect(tableCell(3, 'Пол')).toBe('Женский')
       expect(screen.queryByText(/Скопировано строк/)).toBeNull()
+    })
+
+    const robotButton = () => screen.getByRole('button', { name: 'Скопировать для робота' }) as HTMLButtonElement
+
+    it('«Скопировать для робота» (и при вопросах): сначала досылает правку, потом данные робота — JSON в буфер, инструкция и закладка', async () => {
+      const data = { etlMarkRobot: 1, file: 'заказ.xlsx', rows: [{ row: 2 }] }
+      robotData.mockResolvedValue(data)
+      const { user } = await openFile()
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      stubClipboard(writeText)
+      const popup = await openCell(user, 'Размеры', 2)
+      fireEvent.change(within(popup).getByRole('textbox'), { target: { value: '37' } })
+      fireEvent.keyDown(within(popup).getByRole('textbox'), { key: 'Enter' })
+
+      expect(robotButton().disabled).toBe(false)
+      await user.click(robotButton())
+
+      await screen.findByText('Скопировано для робота. Как заполнить на m-ark.asia:')
+      expect(saveFile).toHaveBeenCalledTimes(1)
+      expect(saveFile.mock.invocationCallOrder[0]).toBeLessThan(robotData.mock.invocationCallOrder[0])
+      expect(robotData).toHaveBeenCalledWith(12)
+      expect(writeText).toHaveBeenCalledWith(JSON.stringify(data))
+      const link = screen.getByRole('link', { name: 'Робот m-ark' })
+      expect(link.getAttribute('href')).toMatch(/^javascript:/)
+      expect(link.getAttribute('href')).toContain(`${window.location.origin}/m-ark-robot.js`)
+      expect(link.title).toBe('Перетащите на панель закладок')
+
+      await user.click(screen.getByRole('button', { name: 'Закрыть инструкцию для робота' }))
+      expect(screen.queryByText(/Скопировано для робота/)).toBeNull()
+    })
+
+    it('«Скопировать для робота»: ошибка запроса — сообщение, буфер не трогается, инструкции нет', async () => {
+      robotData.mockRejectedValue(new Error('сервер недоступен'))
+      const { user } = await openFile()
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      stubClipboard(writeText)
+
+      await user.click(robotButton())
+
+      expect(await screen.findByText('Не удалось скопировать: сервер недоступен')).toBeTruthy()
+      expect(writeText).not.toHaveBeenCalled()
+      expect(screen.queryByText(/Скопировано для робота/)).toBeNull()
     })
   })
 
