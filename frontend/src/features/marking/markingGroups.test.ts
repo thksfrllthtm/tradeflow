@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingCell, MarkingResult, MarkingRow } from './markingApi'
-import { applyDecision, applyEdit, applyToRows, askByField, BY_CALC, RowFilter, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, nextAsk, recountRow, remarkCells, remarkRowSet, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, toClipboardText } from './markingGroups'
+import { applyDecision, applyEdit, applyToRows, askByField, BY_CALC, RowFilter, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, nextAsk, recountRow, remarkCells, remarkRowSet, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, toClipboardText } from './markingGroups'
 
 const fields = [
   { key: 'brand', title: 'Торговая марка', options: ['24PFM', 'Nike'] },
@@ -254,6 +254,15 @@ describe('scopeRows', () => {
     expect(scopeRows(spaces, 'upper', 0, 'empty')).toEqual([2, 3])
   })
 
+  it('empty у поля правила (rule) — только пустые вопросы плюс открытая; пустая ok-ячейка (ждёт данных строки) не попадает', () => {
+    const table = { ...result([
+      { document: cell('', '', 'ask') }, { document: cell('', '', 'ok') }, { document: cell('', '', 'ask') },
+      { document: cell('', 'ЕАЭС RU Д-1', 'ok', { by: 'правило' }) }, { document: cell('', '36–37: 1; 40–45: ?', 'ask') },
+    ]), fields: [...fields, { key: 'document', title: 'Документ соответствия', rule: true }] }
+    expect(scopeRows(table, 'document', 0, 'empty')).toEqual([2, 4])
+    expect(scopeRows(table, 'document', 1, 'empty')).toEqual([2, 3, 4])
+  })
+
   it('all — все строки с ячейкой поля, строки без неё пропускаются', () => {
     expect(scopeRows(data(), 'upper', 2, 'all')).toEqual([2, 3, 4, 5, 6])
     expect(scopeRows(data(), 'lining', 0, 'all')).toEqual([2, 3])
@@ -477,6 +486,41 @@ describe('toClipboardText', () => {
 
   it('без строк — только заголовки', () => {
     expect(toClipboardText(result([]))).toBe('Торговая марка\tАртикул\tМатериал верха\tМатериал подкладки\r\n')
+  })
+
+  it('поля правила маркировок (rule) на сайт не копируются', () => {
+    const table = { ...result([{ brand: cell('Nike', 'Nike', 'ok'), tnved: cell('', '36–37: 6403911100', 'ok', { by: 'правило' }) }]),
+      fields: [fields[0], { key: 'tnved', title: 'ТН ВЭД по размерам', rule: true }, fields[1]] }
+    expect(toClipboardText(table)).toBe('Торговая марка\tАртикул\r\nNike\t\r\n')
+  })
+})
+
+describe('mergeRuleCells', () => {
+  const ruleFields = [...fields, { key: 'tnved', title: 'ТН ВЭД по размерам', rule: true }, { key: 'gpc', title: 'GPC', rule: true }]
+  const table = (): MarkingResult => ({ ...result([
+    { brand: cell('Nike', 'Nike', 'ok'), tnved: cell('', '', 'ok'), gpc: cell('', '10001234', 'ok', { by: 'правило' }) },
+    { brand: cell('Nike', 'Nike', 'ok'), tnved: cell('', '6403911100', 'fixed', { by: BY_HUMAN }) },
+  ]), fields: ruleFields })
+
+  it('ячейки полей rule — из ответа по sourceRow; остальные поля и ячейки, которых нет в ответе, не трогаются', () => {
+    const before = table()
+    const ask = cell('', '36–37: 6403919100; 40–45: ?', 'ask', { note: 'нет правила для 40–45' })
+    const next = mergeRuleCells(before, [
+      { sourceRow: 3, cells: { brand: cell('x', 'чужое', 'ok'), tnved: ask, gpc: cell('', '10005678', 'ok', { by: 'правило' }) } },
+      { sourceRow: 99, cells: { tnved: cell('', 'лишняя', 'ok') } },
+    ])
+
+    expect(next).not.toBe(before)
+    expect(next.rows[0]).toBe(before.rows[0])
+    expect(next.rows[1].cells.brand).toBe(before.rows[1].cells.brand)
+    expect(next.rows[1].cells.tnved).toEqual(ask)
+    expect(next.rows[1].cells.gpc).toEqual(cell('', '10005678', 'ok', { by: 'правило' }))
+  })
+
+  it('ничего не изменилось (value, status, by, note те же) — тот же объект', () => {
+    const before = table()
+    expect(mergeRuleCells(before, before.rows.map((row) => ({ ...row, cells: { ...row.cells, tnved: { ...row.cells.tnved, options: ['лишнее'] } } })))).toBe(before)
+    expect(mergeRuleCells(before, [])).toBe(before)
   })
 })
 

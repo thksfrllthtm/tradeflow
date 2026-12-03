@@ -180,6 +180,24 @@ export function remarkCells(remarks: MarkingRemark[]): Map<string, string[]> {
   return cells
 }
 
+// Ячейки полей правила маркировок (rule) из ответа сохранения — по sourceRow: их пересчитал сервер, это не правка
+// человека. Сравнение по value/status/by/note; ячейки нет в ответе — остаётся своя. Ничего не изменилось — тот же объект.
+const sameRuleCell = (a: MarkingCell | undefined, b: MarkingCell) =>
+  a !== undefined && a.value === b.value && a.status === b.status && a.by === b.by && a.note === b.note
+export function mergeRuleCells<T extends MarkingResult>(result: T, rows: MarkingRow[]): T {
+  const keys = result.fields.filter((field) => field.rule).map((field) => field.key)
+  const saved = new Map(rows.map((row) => [row.sourceRow, row.cells]))
+  let changed = false
+  const next = result.rows.map((row) => {
+    const cells = saved.get(row.sourceRow)
+    const fresh = cells ? keys.filter((key) => cells[key] && !sameRuleCell(row.cells[key], cells[key])) : []
+    if (!cells || fresh.length === 0) return row
+    changed = true
+    return { ...row, cells: { ...row.cells, ...Object.fromEntries(fresh.map((key) => [key, cells[key]])) } }
+  })
+  return changed ? { ...result, rows: next } : result
+}
+
 // Зелёный — правка человека или расчёт; исправления словарём (by пустой) — без фона. Ответы, запомненные из прошлых
 // файлов, сервер тоже помечает by «человек» (marking.go fromLearned) — их пока не отличить.
 export const isGreenFix = (cell: MarkingCell) => cell.status === 'fixed' && (cell.by === BY_HUMAN || cell.by === BY_CALC)
@@ -197,11 +215,15 @@ export type MarkingScope = 'cell' | 'same' | 'empty' | 'all'
 // Строки файла (sourceRow) поля field, куда уйдёт ответ при области scope; index — индекс открытой ячейки в result.rows.
 // cell — только она; same — та же ошибка (как applyDecision); empty — пустые ячейки поля плюс сама открытая;
 // all — все строки с ячейкой поля. Порядок — как в таблице, без повторов; строк без ячейки поля нет.
+// Поле правила маркировок (rule): пустые — только вопросы (пустая ok-ячейка ждёт данных строки, правка человека
+// навсегда закрыла бы её от пересчёта сервером).
 export function scopeRows(result: MarkingResult, field: string, index: number, scope: MarkingScope): number[] {
   const open = result.rows[index]?.cells[field]
   const key = open ? sourceKey(open.source) : ''
+  const rule = result.fields.some((item) => item.key === field && item.rule)
   const fits = (cell: MarkingCell, i: number) =>
-    scope === 'all' || i === index || (scope === 'same' && open !== undefined && sameAs(cell, key, open.value)) || (scope === 'empty' && cell.value.trim() === '')
+    scope === 'all' || i === index || (scope === 'same' && open !== undefined && sameAs(cell, key, open.value)) ||
+    (scope === 'empty' && cell.value.trim() === '' && (!rule || cell.status === 'ask'))
   const rows = result.rows.filter((row, i) => { const cell = row.cells[field]; return cell !== undefined && fits(cell, i) })
   return [...new Set(rows.map((row) => row.sourceRow))]
 }
@@ -237,8 +259,10 @@ export function rowMatches(row: MarkingRow, filter: RowFilter, remarkRows?: Read
 
 // Таблица для вставки на m-ark.asia по Ctrl+V — как диапазон из Excel: заголовки сайта первой строкой, ячейки через
 // табуляцию, строки через \r\n (и в конце). Табуляция или перевод строки внутри значения сломали бы сетку — пробел.
+// Поля правила маркировок (rule) сайт не принимает — только прежние столбцы.
 const clip = (text: string) => text.replace(/\r\n|[\t\r\n]/g, ' ')
 export function toClipboardText(result: MarkingResult): string {
-  const lines = [result.fields.map((field) => clip(field.title)), ...result.rows.map((row) => result.fields.map((field) => clip(row.cells[field.key]?.value ?? '')))]
+  const fields = result.fields.filter((field) => !field.rule)
+  const lines = [fields.map((field) => clip(field.title)), ...result.rows.map((row) => fields.map((field) => clip(row.cells[field.key]?.value ?? '')))]
   return lines.map((line) => `${line.join('\t')}\r\n`).join('')
 }

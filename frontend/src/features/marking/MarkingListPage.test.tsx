@@ -155,6 +155,24 @@ describe('MarkingListPage', () => {
     })
   })
 
+  describe('кнопки администратора', () => {
+    it('администратору — «Правила маркировок», ведёт на страницу правил', async () => {
+      const { user } = await openList()
+
+      await user.click(screen.getByRole('button', { name: 'Правила маркировок' }))
+
+      expect(window.location.pathname).toBe('/marking-rules')
+    })
+
+    it('маркировщику кнопок «Правила маркировок» и «Решения маркировок» нет', async () => {
+      render(<MarkingListPage user={{ ...admin, role: 'marker' }} onLogout={() => undefined} />)
+      await screen.findByRole('link', { name: 'заказ.xlsx' })
+
+      expect(screen.queryByRole('button', { name: 'Правила маркировок' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Решения маркировок' })).toBeNull()
+    })
+  })
+
   describe('вкладки и поиск', () => {
     it('счётчики вкладок и фильтр по вкладке', async () => {
       const { user } = await openList()

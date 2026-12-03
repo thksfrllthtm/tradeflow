@@ -6,6 +6,7 @@ import { Button, IconButton } from '@/shared/components/Button/Button'
 import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, DownloadIcon, InfoIcon, RedoIcon, SearchIcon, UndoIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
+import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Popover, usePopover } from '@/shared/components/Popover/Popover'
 import { Segmented, SegmentedOption } from '@/shared/components/Segmented/Segmented'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -13,7 +14,7 @@ import { plural } from '@/shared/lib/plural'
 import { paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
-import { MarkingScope, RemarkGroup, RowFilter, applyDecision, applyEdit, applyToRows, askByField, countStatuses, groupRemarks, isGreenFix, nextAsk, remarkCells, remarkRowSet, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, sourceKey, toClipboardText } from './markingGroups'
+import { MarkingScope, RemarkGroup, RowFilter, applyDecision, applyEdit, applyToRows, askByField, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, nextAsk, remarkCells, remarkRowSet, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, sourceKey, toClipboardText } from './markingGroups'
 import '@/shared/components/SearchField/SearchField.css'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
@@ -22,7 +23,10 @@ import './MarkingPage.css'
 const SAVE_DELAY = 800
 
 // Короткие заголовки таблицы — столбцы уже; полное название — в подсказке заголовка, окошке и подписях ячеек.
-const SHORT_TITLES: Record<string, string> = { child: 'Детская', gender: 'Пол', usage: 'Назначение', boxes: 'Коробок', pairsPerBox: 'Пар в коробке' }
+const SHORT_TITLES: Record<string, string> = {
+  child: 'Детская', gender: 'Пол', usage: 'Назначение', boxes: 'Коробок', pairsPerBox: 'Пар в коробке',
+  document: 'Документ', producer: 'Производитель', kpved: 'КП ВЭД', tnved: 'ТН ВЭД',
+}
 
 // sheet — лист таблицы в момент правки: опоздавшее сохранение прежнего листа сервер отклонит (409), а не затрёт новый разбор.
 type Pending = { sheet: string; rows: MarkingRow[]; remarks?: MarkingRemark[] }
@@ -123,6 +127,20 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     return () => { current = false }
   }, [fileId])
 
+  // Превью фото строк (sourceRow → data: URL) — отдельным запросом, таблица его не ждёт; заново — при смене листа.
+  // Ошибка (старый сервер без адреса — 404) — просто без фото. photo — адрес полного фото в открытом окне.
+  const [photos, setPhotos] = useState<Record<string, string>>({})
+  const [photo, setPhoto] = useState('')
+  const sheet = result ? result.sheet : null
+  useEffect(() => {
+    setPhotos({})
+    if (sheet === null) return
+    let current = true
+    markingApi.photos(fileId).then((next) => { if (current) setPhotos(next) }, () => {})
+    return () => { current = false }
+  }, [fileId, sheet])
+  const hasPhotos = Object.keys(photos).length > 0
+
   // Отправить несохранённое сейчас и дождаться ответа; true — на сервере всё, что есть в таблице.
   function flush(): Promise<boolean> {
     window.clearTimeout(timer.current)
@@ -133,8 +151,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         pending.current = null
         setSave({ state: 'saving' })
         try {
-          await markingApi.saveFile(fileId, body.sheet, body.rows, body.remarks)
+          const saved = await markingApi.saveFile(fileId, body.sheet, body.rows, body.remarks)
           sent = true
+          // Сервер пересчитал поля правила маркировок — влить их (не правка: без истории и нового сохранения). Пока шёл
+          // запрос, таблицу правили — пропускаем: свежее принесёт ответ на следующее сохранение.
+          const current = latest.current
+          if (saved && current && pending.current === null && current.sheet === body.sheet) {
+            const merged = mergeRuleCells(current, saved)
+            if (merged !== current) { latest.current = merged; setResult(merged) }
+          }
         } catch (reason) {
           // Не ушло — вернуть в очередь; более новая правка (если успела) важнее по строкам, замечания — какие есть.
           const newer = pending.current as Pending | null
@@ -421,13 +446,19 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const status = loadState === 'loading' ? 'Загружаем…' : parsing ? 'Разбираем файл…' : ''
   const counts = result ? countStatuses(result) : null
   const askCount = counts?.ask ?? 0
+  // «Проверить» и «Скопировать для сайта» держат только вопросы полей сайта: поля правила маркировок (rule) на сайт не
+  // идут (а, например, документа для детской обуви в правиле нет). Чипы, вкладка и «Следующий вопрос» — по всем вопросам.
+  const siteKeys = result ? result.fields.filter((field) => !field.rule).map((field) => field.key) : []
+  const siteAsks = result ? result.rows.map((row) => siteKeys.filter((key) => row.cells[key]?.status === 'ask').length) : []
+  const siteAskCount = siteAsks.reduce((sum, n) => sum + n, 0)
+  const siteAskRows = siteAsks.filter((n) => n > 0).length
 
   const remarks = check?.remarks ?? []
   // Главная кнопка — по этапу: вопросы или неразобранные замечания — никакой; проверки не было — «Проверить»;
   // проверено и замечаний нет — «Скопировать для сайта» (а «Проверить заново» — в строке «Замечаний нет», не в шапке).
   const checkedClean = Boolean(check && check.checked > 0) && remarks.length === 0
-  const checkPrimary = askCount === 0 && remarks.length === 0 && (!check || check.checked === 0)
-  const copyPrimary = askCount === 0 && checkedClean
+  const checkPrimary = siteAskCount === 0 && remarks.length === 0 && (!check || check.checked === 0)
+  const copyPrimary = siteAskCount === 0 && checkedClean
   const groups = result ? groupRemarks(result, remarks) : []
   const hinted = acceptable(groups)
   const remarkRows = remarkRowSet(remarks)
@@ -471,13 +502,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           </select>
         </label>}
         {/* Причина недоступности — текстом, а не только подсказкой при наведении. */}
-        {askCount > 0 && <span id={hintId} className="mk-actions-hint">
-          Чтобы проверить и скопировать, ответьте на {askCount} {plural(askCount, 'вопрос', 'вопроса', 'вопросов')} в {askRows} {plural(askRows, 'строке', 'строках', 'строках')}
+        {siteAskCount > 0 && <span id={hintId} className="mk-actions-hint">
+          Чтобы проверить и скопировать, ответьте на {siteAskCount} {plural(siteAskCount, 'вопрос', 'вопроса', 'вопросов')} в {siteAskRows} {plural(siteAskRows, 'строке', 'строках', 'строках')}
         </span>}
-        {!checkedClean && <Button variant={checkPrimary ? 'primary' : 'secondary'} aria-describedby={askCount > 0 ? hintId : undefined}
-          onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing || askCount > 0}>Проверить</Button>}
-        <Button variant={copyPrimary ? 'primary' : 'secondary'} aria-describedby={askCount > 0 ? hintId : undefined}
-          onClick={() => void copy()} disabled={parsing || askCount > 0}>Скопировать для сайта</Button>
+        {!checkedClean && <Button variant={checkPrimary ? 'primary' : 'secondary'} aria-describedby={siteAskCount > 0 ? hintId : undefined}
+          onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing || siteAskCount > 0}>Проверить</Button>}
+        <Button variant={copyPrimary ? 'primary' : 'secondary'} aria-describedby={siteAskCount > 0 ? hintId : undefined}
+          onClick={() => void copy()} disabled={parsing || siteAskCount > 0}>Скопировать для сайта</Button>
         <Button variant="secondary" icon={<DownloadIcon size={16} />}
           title={askCount > 0 ? `Остались ячейки без ответа: ${askCount}` : undefined}
           onClick={() => void download()} loading={exporting} loadingText="Готовим…" disabled={parsing}>Скачать Excel</Button>
@@ -539,8 +570,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         {/* Проверено, замечаний нет (или все разобраны) — одна строка вместо карточки; до проверки — ничего. */}
         {checkedClean && <div ref={checkOkRef} className="mk-check-ok" role="status">
           <span><CheckIcon size={16} />Замечаний нет</span>
-          <Button variant="secondary" size="sm" aria-describedby={askCount > 0 ? hintId : undefined}
-            onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing || askCount > 0}>Проверить заново</Button>
+          <Button variant="secondary" size="sm" aria-describedby={siteAskCount > 0 ? hintId : undefined}
+            onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing || siteAskCount > 0}>Проверить заново</Button>
         </div>}
         {check && remarks.length > 0 && <section ref={checkRef} className="card card-pad mk-check" aria-label="Замечания проверки">
           <div className="mk-check-head">
@@ -574,7 +605,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         }}>
           {/* mk-pin-article — столбец «Артикул» закреплён рядом со «Строкой» (разделитель — справа от него). */}
           <table className={result.fields.some((field) => field.key === 'article') ? 'dir-table mk-table mk-pin-article' : 'dir-table mk-table'}>
-            <thead><tr><th>Строка</th>{result.fields.map((field) => {
+            {/* «Фото» (если у файла есть фото) не закреплён: уезжает под «Строку», «Артикул» прилипает к ней, как без фото. */}
+            <thead><tr><th title="Номер строки">№</th>{hasPhotos && <th>Фото</th>}{result.fields.map((field) => {
               const short = SHORT_TITLES[field.key]
               // Полное название — подсказкой на тексте заголовка, а не на th: над бейджем — только его data-tip.
               const name = <span className="mk-th" title={short ? field.title : undefined}>{short ?? field.title}</span>
@@ -590,6 +622,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             {/* Фильтр прячет строки, но индекс — исходный в result.rows (номер «Строка», окошко, data-cell). */}
             <tbody>{result.rows.map((row, index) => rowMatches(row, filter, remarkRows) && <tr key={index}>
               <td className={flash === `${index}` ? 'mk-row-no mk-flash' : 'mk-row-no'} data-row={index} title={`Строка ${row.sourceRow} в файле`}>{index + 1}</td>
+              {hasPhotos && <td className="mk-photo">{photos[row.sourceRow] && <button type="button" className="mk-thumb" aria-label={`Фото строки ${index + 1}`}
+                onClick={() => setPhoto(markingApi.photoUrl(fileId, row.sourceRow))}><img src={photos[row.sourceRow]} alt="" /></button>}</td>}
               {result.fields.map((field) => {
                 const cell = row.cells[field.key]
                 const pin = field.key === 'article' ? 'mk-article' : ''
@@ -598,9 +632,10 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                 const notes = cellRemarks.get(`${row.sourceRow}|${field.key}`)
                 // Зелёный фон — только правка человека или расчёт; исправленное словарём или сервером — без фона, с подсказкой.
                 const tone = cell.status === 'fixed' ? (isGreenFix(cell) ? 'mk-fixed' : '') : cell.status !== 'ok' ? `mk-${cell.status}` : ''
-                return <td key={field.key} className={[tone, pin, notes && 'mk-has-remark', flash === `${index}|${field.key}` && 'mk-flash'].filter(Boolean).join(' ') || undefined}
+                // mk-rule — поля правила маркировок: длинные (ТН ВЭД по размерам, документ) обрезаются, целиком — в подсказке.
+                return <td key={field.key} className={[tone, pin, field.rule && 'mk-rule', notes && 'mk-has-remark', flash === `${index}|${field.key}` && 'mk-flash'].filter(Boolean).join(' ') || undefined}
                   title={cell.status === 'fixed' && !tone ? cell.note || 'Исправлено автоматически' : undefined}>
-                  <button type="button" className="mk-cell" aria-haspopup="dialog" aria-expanded={open} data-cell={`${index}|${field.key}`}
+                  <button type="button" className="mk-cell" aria-haspopup="dialog" aria-expanded={open} data-cell={`${index}|${field.key}`} title={field.rule && cell.value ? cell.value : undefined}
                     aria-label={`${field.title}, строка ${index + 1}: ${cell.value || 'не заполнено'}`}
                     onClick={(event) => {
                       if (open) { setEditing(null); return }
@@ -643,6 +678,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             afterAnswer(editing, editCellValue.status === 'ask')
           }} />
       </Popover>}
+      {photo && <PhotoLightbox photos={[photo]} startIndex={0} onClose={() => setPhoto('')} />}
     </section>
   </main>
 }
@@ -787,8 +823,9 @@ function CellEditor({ field, rows, noScope, cell, same, empty, all, remember, sc
   // «С таким же текстом» — только у списка и непустого текста из файла (по нему сервер запоминает ответ).
   const bySource = Boolean(field.options && cell.source.trim())
   // Вариант «Куда» показываем, только если он отличается от «Ячейки»: такой же текст — есть ещё такие ячейки или ответ
-  // запомнится на будущее; пустые — есть пустые кроме открытой (empty — вместе с ней); весь столбец — в нём не одна строка.
-  const shown: Record<MarkingScope, boolean> = { cell: true, same: bySource && (same > 1 || remember), empty: empty > 1, all: all > 1 }
+  // запомнится на будущее; пустые — есть пустые кроме открытой (empty — вместе с ней); весь столбец — в нём не одна строка
+  // и поле не правила маркировок (затёр бы посчитанное правилом в других строках).
+  const shown: Record<MarkingScope, boolean> = { cell: true, same: bySource && (same > 1 || remember), empty: empty > 1, all: all > 1 && !field.rule }
   const scopes = ([
     { value: 'cell', label: 'Ячейка' },
     { value: 'same', label: 'Такой же текст', count: same },
@@ -872,7 +909,8 @@ function CellEditor({ field, rows, noScope, cell, same, empty, all, remember, sc
       </div>
     </> : <div className="mk-pop-text">
       <input ref={text} autoFocus aria-label={`${field.title}, ${rows.toLowerCase()}`} defaultValue={cell.value}
-        onFocus={(event) => event.target.select()} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); onSave(event.currentTarget.value, scope) } }} />
+        // Поле правила с частичным значением («…; 40–45: ?») дописывают — курсор в конец, а не выделение всего текста.
+        onFocus={(event) => { const input = event.target; if (field.rule && input.value) input.setSelectionRange(input.value.length, input.value.length); else input.select() }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); onSave(event.currentTarget.value, scope) } }} />
       <Button onClick={() => onSave(text.current?.value ?? '', scope)}>Сохранить</Button>
     </div>}
     {/* Куда встанет ответ; кроме ячейки вариантов нет — не показываем. Щелчок мышью не забирает фокус у поиска или поля —

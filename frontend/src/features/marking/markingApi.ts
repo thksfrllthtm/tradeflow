@@ -9,8 +9,9 @@ export type MarkingStatus = 'ok' | 'fixed' | 'ai' | 'ask'
 // 'sizes' — размеры не сходятся с итого; нет — не размечена.
 export type MarkingCell = { source: string; value: string; status: MarkingStatus; by?: string; options?: string[]; note?: string; reason?: string }
 export type MarkingRow = { sourceRow: number; cells: Record<string, MarkingCell> }
-// options — только у полей-списков (значения выпадающего списка m-ark.asia).
-export type MarkingField = { key: string; title: string; options?: string[] }
+// options — только у полей-списков (значения выпадающего списка m-ark.asia); rule — поле правила маркировок (документ,
+// производитель, КП ВЭД, ТН ВЭД, GPC): считает сервер, на сайт не копируется.
+export type MarkingField = { key: string; title: string; options?: string[]; rule?: boolean }
 export type MarkingAI = { used: string[]; error: string }
 export type MarkingResult = { fileName: string; sheets: string[]; sheet: string; fields: MarkingField[]; rows: MarkingRow[]; ai: MarkingAI }
 // Замечание проверки: rows — номера строк файла (sourceRow), field — ключ поля, suggestion — значение из списка сайта
@@ -96,9 +97,11 @@ export const markingApi = {
     throw reason
   }),
   // Сохранить таблицу целиком; sheet — лист, к которому относятся строки (на сервере уже другой — 409); remarks —
-  // только когда список неразобранных замечаний изменился (нет — не трогать).
-  saveFile: (id: number, sheet: string, rows: MarkingRow[], remarks?: MarkingRemark[]) =>
-    request<void>(filePath(id), { method: 'PUT', body: JSON.stringify(remarks ? { sheet, rows, remarks } : { sheet, rows }) }),
+  // только когда список неразобранных замечаний изменился (нет — не трогать). Ответ — строки после пересчёта полей
+  // правила маркировок; старый сервер отвечает 204 без тела — undefined.
+  saveFile: (id: number, sheet: string, rows: MarkingRow[], remarks?: MarkingRemark[]): Promise<MarkingRow[] | undefined> =>
+    request<{ rows?: MarkingRow[] } | undefined>(filePath(id), { method: 'PUT', body: JSON.stringify(remarks ? { sheet, rows, remarks } : { sheet, rows }) })
+      .then((body) => body?.rows),
   // Разобрать заново по другому листу (нужен сохранённый исходник); проверка и отметка о выгрузке сбрасываются.
   changeSheet: (id: number, sheet: string) =>
     request<MarkingFile>(`${filePath(id)}/sheet`, { method: 'POST', body: JSON.stringify({ sheet }) }).then(file),
@@ -109,6 +112,10 @@ export const markingApi = {
   // Отметка о выгрузке после «Скопировать для сайта».
   markExported: (id: number) => request<void>(`${filePath(id)}/exported`, { method: 'POST' }),
   deleteFile: (id: number) => request<void>(filePath(id), { method: 'DELETE' }),
+  // Превью фото строк: sourceRow (строкой) → data: URL ~96 px; нет фото — пустой объект.
+  photos: (id: number) => request<{ photos?: Record<string, string> }>(`${filePath(id)}/photos`).then((body) => body.photos ?? {}),
+  // Фото строки в полном размере — адрес для <img src> (cookie того же домена).
+  photoUrl: (id: number, sourceRow: number) => `${filePath(id)}/photos/${sourceRow}`,
   // Запомнить решение человека: этот текст из файла в этом поле больше не спрашивается.
   saveDecision: (field: string, source: string, value: string) =>
     request<void>('/api/marking/decisions', { method: 'POST', body: JSON.stringify({ field, source, value }) }),

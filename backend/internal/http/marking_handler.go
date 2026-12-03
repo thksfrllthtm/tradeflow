@@ -1,8 +1,8 @@
 package httpapi
 
 // Маркировки (администратор и маркировщик, requireMarking на маршрутах; файлы — маркировщику только свои, администратору все, requireOwnMarkingFile;
-// настройки ИИ — только администратор): загруженные файлы (Excel поставщика → строки в
-// порядке столбцов m-ark.asia), решения человека, проверка, выгрузка Excel, переключатели и выбор моделей ИИ.
+// настройки ИИ и правило маркировок — только администратор): загруженные файлы (Excel поставщика → строки в
+// порядке столбцов m-ark.asia), решения человека, проверка, выгрузка Excel, переключатели и выбор моделей ИИ, правило маркировок.
 
 import (
 	"errors"
@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
@@ -84,7 +85,7 @@ func (s *Server) markingFile(c *gin.Context) {
 }
 
 // saveMarkingFile — JSON {"sheet":"…","rows":[…],"remarks":[…]}: таблица целиком листа sheet (лист файла другой —
-// 409); sheet и rows обязательны; remarks нет — замечания не трогаются.
+// 409); sheet и rows обязательны; remarks нет — замечания не трогаются. Ответ — {"rows":[…]} с ячейками правила.
 func (s *Server) saveMarkingFile(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
@@ -108,11 +109,12 @@ func (s *Server) saveMarkingFile(c *gin.Context) {
 		badRequest(c, "Нет строк таблицы", "rows")
 		return
 	}
-	if err := s.marking.SaveFile(c.Request.Context(), id, *input.Sheet, *input.Rows, input.Remarks); err != nil {
+	rows, err := s.marking.SaveFile(c.Request.Context(), id, *input.Sheet, *input.Rows, input.Remarks)
+	if err != nil {
 		markingError(c, err)
 		return
 	}
-	c.Status(http.StatusNoContent)
+	c.JSON(http.StatusOK, gin.H{"rows": rows})
 }
 
 func (s *Server) deleteMarkingFile(c *gin.Context) {
@@ -177,6 +179,44 @@ func (s *Server) exportMarkingFile(c *gin.Context) {
 	}
 	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="marking.xlsx"; filename*=UTF-8''%s`, url.PathEscape(name)))
 	c.Data(http.StatusOK, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer.Bytes())
+}
+
+// markingFilePhotos — превью фото строк: {"photos": {"6": "data:image/jpeg;base64,…"}}, ключ — sourceRow; нет фото — {}.
+func (s *Server) markingFilePhotos(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	thumbs, err := s.marking.FileThumbs(c.Request.Context(), id)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"photos": thumbs})
+}
+
+// markingFilePhoto — фото строки :row как в Excel (PNG или JPEG); у строки фото нет — 404.
+func (s *Server) markingFilePhoto(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	row, err := strconv.Atoi(c.Param("row"))
+	if err != nil || row <= 0 {
+		badRequest(c, "Неверный номер строки", "row")
+		return
+	}
+	photo, err := s.marking.FilePhoto(c.Request.Context(), id, row)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	if photo == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": "У строки нет фото"}})
+		return
+	}
+	c.Header("Cache-Control", "private, max-age=3600")
+	c.Data(http.StatusOK, http.DetectContentType(photo), photo)
 }
 
 func (s *Server) markMarkingExported(c *gin.Context) {
@@ -287,4 +327,29 @@ func (s *Server) changeMarkingAI(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, settings)
+}
+
+func (s *Server) markingRules(c *gin.Context) {
+	rules, err := s.marking.Rules(c.Request.Context())
+	if err != nil {
+		internalError(c)
+		return
+	}
+	c.JSON(http.StatusOK, rules)
+}
+
+// changeMarkingRules — тело — правило маркировок целиком; ответ — сохранённое правило.
+func (s *Server) changeMarkingRules(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
+	var input marking.Rules
+	if c.ShouldBindJSON(&input) != nil {
+		badRequest(c, "Не удалось прочитать правило", "rules")
+		return
+	}
+	rules, err := s.marking.SaveRules(c.Request.Context(), input, currentUser(c).ID)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, rules)
 }

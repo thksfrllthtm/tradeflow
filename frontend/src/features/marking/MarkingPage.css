@@ -79,7 +79,7 @@
 .dir-table-wrap.mk-table-wrap { flex: 0 1 auto; }
 .mk-table tbody tr { cursor: default; }
 /* Строка плотнее общей (--row-list 40px): от неё высота td и line-height кнопки ячейки (37 = 36 + граница). */
-.mk-table { --mk-no-w: 76px; --row-list: 37px; }
+.mk-table { --mk-no-w: 48px; --row-list: 37px; }
 .mk-table td { white-space: nowrap; }
 /* Заголовки короткие, длинные — не больше двух строк (без max-width в прокручиваемой обёртке не переносятся). */
 .mk-table th { white-space: normal; }
@@ -111,7 +111,13 @@
 .mk-table.dir-table td:not(.mk-row-no) { padding: 0; }
 .mk-table .mk-cell, .mk-table .mk-cell:hover:not(:disabled) { display: block; width: 100%; padding: 0 12px; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; line-height: calc(var(--row-list) - 1px); text-align: left; white-space: nowrap; cursor: pointer; }
 .mk-table .mk-cell:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--tf-border-strong); }
+/* Поля правила маркировок («ТН ВЭД по размерам», «Документ соответствия» — длинные): в строку с многоточием, высота строки та же. */
+.mk-table td.mk-rule .mk-cell { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
 .mk-table .mk-cell:is(:focus-visible, [aria-expanded="true"]):not(:disabled) { outline: 0; box-shadow: inset 0 0 0 2px var(--tf-green); }
+/* Превью фото строки — кнопка (щелчок — окно с полным фото); высота — в строку таблицы (--row-list), картинка целиком. */
+.mk-table.dir-table td.mk-photo { padding: 0 8px; }
+.mk-thumb, .mk-thumb:hover:not(:disabled) { display: block; padding: 0; border: 0; border-radius: var(--tf-radius); background: none; cursor: zoom-in; }
+.mk-thumb img { display: block; width: 48px; height: 32px; object-fit: contain; }
 
 /* Окошко ячейки (Popover): шапка, «что в файле», поиск и список (или поле текста), подвал с галочкой.
    Две вертикали: плашка, поле и подсветка пунктов — от края окошка (8px); тексты — на 20px (8 + 12).

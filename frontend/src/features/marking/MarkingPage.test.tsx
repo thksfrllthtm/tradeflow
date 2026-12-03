@@ -3,13 +3,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { User } from '@/shared/types/user'
-import { MarkingCell, MarkingCheck, MarkingFile, MarkingRemark, markingApi } from './markingApi'
+import { MarkingCell, MarkingCheck, MarkingFile, MarkingRemark, MarkingRow, markingApi } from './markingApi'
 import { MarkingPage } from './MarkingPage'
 
 // Сеть подменена; шапка с курсами валют не нужна — заглушка.
 vi.mock('./markingApi', () => ({ markingApi: {
   file: vi.fn(), takeCreated: vi.fn(), saveFile: vi.fn(), changeSheet: vi.fn(), checkFile: vi.fn(), exportFile: vi.fn(), markExported: vi.fn(), saveDecision: vi.fn(),
-  deleteDecision: vi.fn(),
+  deleteDecision: vi.fn(), photos: vi.fn(), photoUrl: vi.fn(),
 } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
@@ -103,6 +103,8 @@ const exportFile = vi.mocked(markingApi.exportFile)
 const markExported = vi.mocked(markingApi.markExported)
 const saveDecision = vi.mocked(markingApi.saveDecision)
 const deleteDecision = vi.mocked(markingApi.deleteDecision)
+const photos = vi.mocked(markingApi.photos)
+const photoUrl = vi.mocked(markingApi.photoUrl)
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -111,6 +113,8 @@ beforeEach(() => {
   deleteDecision.mockResolvedValue(undefined)
   exportFile.mockResolvedValue(undefined)
   markExported.mockResolvedValue(undefined)
+  photos.mockResolvedValue({})
+  photoUrl.mockImplementation((id, row) => `/api/marking/files/${id}/photos/${row}`)
 })
 afterEach(cleanup)
 
@@ -263,7 +267,7 @@ describe('MarkingPage', () => {
       expect(document.querySelector('.dir-head-text p')).toBeNull()
       expect(screen.getByRole('link', { name: 'Все файлы' }).getAttribute('href')).toBe('/marking')
       expect(tabs()).toBe(SAMPLE_TABS)
-      expect(headerTitles()).toEqual(['Строка', 'Торговая марка', 'Материал верха', 'Пол', 'Размеры'])
+      expect(headerTitles()).toEqual(['№', 'Торговая марка', 'Материал верха', 'Пол', 'Размеры'])
       expect(tableCell(5, 'Торговая марка')).toBe('Adidas')
       expect(screen.queryByLabelText('Excel поставщика')).toBeNull()
     })
@@ -677,11 +681,11 @@ describe('MarkingPage', () => {
       const { user } = await openFile(counts())
 
       const headers = within(screen.getByRole('table')).getAllByRole('columnheader')
-      expect(headerTitles()).toEqual(['Строка', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
+      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
       // Бейдж с числом вопросов — только у столбцов с вопросами (детская строки 3, пары в коробке строки 2).
       expect(headers.map((header) => header.querySelector('.mk-col-ask')?.textContent ?? null)).toEqual([null, null, '1', null, '1', null])
       // Полное название — подсказкой на тексте заголовка (span.mk-th), не на th: над бейджем — только его подсказка.
-      expect(headers.map((header) => header.getAttribute('title'))).toEqual([null, null, null, null, null, null])
+      expect(headers.map((header) => header.getAttribute('title'))).toEqual(['Номер строки', null, null, null, null, null])
       expect(headers.slice(1).map((header) => header.querySelector('span.mk-th')?.getAttribute('title') ?? null))
         .toEqual([null, 'Продукция для детей/подростков', 'Количество коробок', 'Количество пар в одной коробке', null])
       expect(headers.slice(1).map((header) => header.querySelector('span.mk-th')?.textContent))
@@ -3579,6 +3583,60 @@ describe('MarkingPage', () => {
       { rows: [3], field: 'gender', text: 'Размеры детские, а пол не указан', suggestion: 'Женский' },
       { rows: [5], field: 'upper', text: 'В файле «иск. кожа», значение не из списка' },
     ]
+    // Поле правила маркировок «ТН ВЭД по размерам» (пустое — ждёт данных); его считает сервер.
+    function withRule(): MarkingFile {
+      const data = sample()
+      data.fields = [...data.fields, { key: 'tnved', title: 'ТН ВЭД по размерам', rule: true }]
+      for (const row of data.rows) row.cells.tnved = cell('', '', 'ok')
+      return data
+    }
+    // Ответ сервера на сохранение: ТН ВЭД посчитан во всех строках, кроме правки человека.
+    const ruleReply = (rows: MarkingRow[]) => rows.map((row) => row.cells.tnved.by === 'человек' ? row
+      : { ...row, cells: { ...row.cells, tnved: cell('', '36–37: 6403911100', 'ok', { by: 'правило' }) } })
+
+    it('ответ сохранения приносит поля правила — они в таблице; это не правка: без записи истории и нового сохранения', async () => {
+      await openFake(withRule())
+      saveFile.mockImplementation(async (_id, _sheet, rows) => ruleReply(rows))
+
+      typeSizes(2, '37')
+      await tick(800)
+
+      expect(tableCell(2, 'ТН ВЭД')).toBe('36–37: 6403911100')
+      expect(tableCell(5, 'ТН ВЭД')).toBe('36–37: 6403911100')
+      expect(saveMark()).toBe('Сохранено')
+      await tick(800)
+      expect(saveFile).toHaveBeenCalledTimes(1)
+      // Одна отмена возвращает таблицу до правки человека, дальше отменять нечего.
+      fireEvent.click(screen.getByRole('button', { name: 'Отменить правку' }))
+      expect(tableCell(2, 'Размеры')).toBe('36-40')
+      expect((screen.getByRole('button', { name: 'Отменить правку' }) as HTMLButtonElement).disabled).toBe(true)
+    })
+
+    it('правка во время запроса — его ответ не вливается (не затирает правку), поля правила приходят со следующим', async () => {
+      await openFake(withRule())
+      const first = deferred(), second = deferred()
+      saveFile.mockImplementation(async (_id, _sheet, rows) => {
+        await (saveFile.mock.calls.length === 1 ? first : second).promise
+        return ruleReply(rows)
+      })
+
+      typeSizes(2, '37')
+      await tick(800)
+      fireEvent.click(cellButton('ТН ВЭД по размерам', 2))
+      const input = within(dialog('ТН ВЭД по размерам')).getByRole('textbox')
+      fireEvent.change(input, { target: { value: '6403999999' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await act(async () => first.resolve())
+
+      expect(saveFile).toHaveBeenCalledTimes(2)
+      expect(tableCell(2, 'ТН ВЭД')).toBe('6403999999')
+      expect(tableCell(4, 'ТН ВЭД')).toBe('—')
+
+      await act(async () => second.resolve())
+
+      expect(tableCell(2, 'ТН ВЭД')).toBe('6403999999')
+      expect(tableCell(4, 'ТН ВЭД')).toBe('36–37: 6403911100')
+    })
 
     it('правка ячейки — один запрос с текущими строками через 800 мс, раньше запроса нет; «Сохраняем…» → «Сохранено»', async () => {
       await openFake()
@@ -3635,7 +3693,7 @@ describe('MarkingPage', () => {
       await openFake()
       const first = deferred()
       let inFlight = 0, maxInFlight = 0
-      saveFile.mockImplementation(async () => {
+      saveFile.mockImplementation(async (): Promise<undefined> => {
         inFlight++; maxInFlight = Math.max(maxInFlight, inFlight)
         try { if (saveFile.mock.calls.length === 1) await first.promise } finally { inFlight-- }
       })
@@ -3719,7 +3777,7 @@ describe('MarkingPage', () => {
     it('«Проверить» с несохранённой правкой: сначала сохранение, проверка — только после его ответа', async () => {
       await openFake(answered())
       const save = deferred()
-      saveFile.mockReturnValueOnce(save.promise)
+      saveFile.mockReturnValueOnce(save.promise.then(() => undefined))
       checkFile.mockResolvedValue({ remarks: [], checked: 3, ai: { used: [], error: '' } })
 
       typeSizes(2, '37')
@@ -3756,7 +3814,7 @@ describe('MarkingPage', () => {
     it('«Скачать Excel» с несохранённой правкой: сначала сохранение, скачивание — только после его ответа', async () => {
       await openFake()
       const save = deferred()
-      saveFile.mockReturnValueOnce(save.promise)
+      saveFile.mockReturnValueOnce(save.promise.then(() => undefined))
 
       typeSizes(2, '37')
       fireEvent.click(downloadButton())
@@ -3919,7 +3977,7 @@ describe('MarkingPage', () => {
     it('идущее сохранение упало при смене листа — правка досылается до разбора; потом строки прежнего листа не уходят', async () => {
       const view = await openFake(sample({ sheets }))
       const first = deferred()
-      saveFile.mockReturnValueOnce(first.promise)
+      saveFile.mockReturnValueOnce(first.promise.then(() => undefined))
       changeSheet.mockResolvedValue(sample({ sheets, sheet: 'Лист2' }))
 
       typeSizes(2, '37')
@@ -4076,5 +4134,119 @@ describe('MarkingPage', () => {
       expect(screen.getByText('Не сохранено: сеть недоступна')).toBeTruthy()
       expect(closeTab()).toBe(true)
     })
+  })
+})
+
+describe('MarkingPage: фото строк', () => {
+  const thumb = 'data:image/jpeg;base64,AAAA'
+
+  it('есть фото — столбец «Фото» после «Строка», превью в строке с фото, у строки без фото ячейка пустая', async () => {
+    photos.mockResolvedValue({ 3: thumb })
+    await openFile()
+
+    await screen.findByRole('button', { name: 'Фото строки 2' })
+    expect(photos).toHaveBeenCalledWith(12)
+    expect(headerTitles().slice(0, 3)).toEqual(['№', 'Фото', 'Торговая марка'])
+    expect(tableRow(3).cells[1].querySelector('img')?.getAttribute('src')).toBe(thumb)
+    expect(tableRow(2).cells[1].innerHTML).toBe('')
+    // Индексы ячеек полей не сдвинулись.
+    expect(cellButton('Торговая марка', 3).getAttribute('data-cell')).toBe('1|brand')
+  })
+
+  it('нет фото или сервер не знает адреса — столбца нет, ошибки нет', async () => {
+    await openFile()
+    await waitFor(() => expect(photos).toHaveBeenCalled())
+    expect(headerTitles()).not.toContain('Фото')
+    cleanup()
+
+    photos.mockRejectedValue(Object.assign(new Error('not found'), { status: 404 }))
+    await openFile()
+    await waitFor(() => expect(photos).toHaveBeenCalledTimes(2))
+    expect(headerTitles()).not.toContain('Фото')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('щелчок по превью — окно с полным фото строки', async () => {
+    photos.mockResolvedValue({ 3: thumb })
+    const { user } = await openFile()
+
+    await user.click(await screen.findByRole('button', { name: 'Фото строки 2' }))
+
+    const lightbox = screen.getByRole('dialog', { name: 'Фотографии товара' })
+    expect(within(lightbox).getByRole('img').getAttribute('src')).toBe('/api/marking/files/12/photos/3')
+    await user.click(within(lightbox).getByRole('button', { name: 'Закрыть' }))
+    expect(screen.queryByRole('dialog', { name: 'Фотографии товара' })).toBeNull()
+  })
+
+  it('другой лист — превью загружаются заново', async () => {
+    photos.mockResolvedValue({ 3: thumb })
+    const { user } = await openFile(sample({ sheets: ['Лист1', 'Лист2'] }))
+    await screen.findByRole('button', { name: 'Фото строки 2' })
+    photos.mockResolvedValue({})
+    changeSheet.mockResolvedValue(sample({ sheets: ['Лист1', 'Лист2'], sheet: 'Лист2' }))
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Лист' }), 'Лист2')
+
+    await waitFor(() => expect(photos).toHaveBeenCalledTimes(2))
+    await screen.findByRole('table')
+    expect(headerTitles()).not.toContain('Фото')
+  })
+})
+
+describe('MarkingPage: поля правила маркировок', () => {
+  // Поле правила «Документ соответствия» после полей сайта; cells — его ячейки строк 2–5 по порядку.
+  function withDocument(cells: MarkingCell[], base = sample()): MarkingFile {
+    base.fields = [...base.fields, { key: 'document', title: 'Документ соответствия', rule: true }]
+    base.rows.forEach((row, i) => { row.cells.document = cells[i] })
+    return base
+  }
+  const rule = (value: string) => cell('', value, 'ok', { by: 'правило' })
+
+  it('«Пустые» в столбце правила — только вопросы: пустая ok-ячейка (строка ещё ждёт данных) не затирается; «Весь столбец» нет', async () => {
+    // Строки 2 и 4 — вопросы правила; в строке 3 документ ещё не посчитан (например, не выбрано «Детская»).
+    const { user } = await openFile(withDocument([cell('', '', 'ask', { note: 'нет правила' }), cell('', '', 'ok'), cell('', '', 'ask'), rule('ЕАЭС RU Д-1')]))
+
+    await user.click(screen.getByRole('button', { name: 'Заполнить столбец «Документ соответствия»: вопросов 2' }))
+    const popup = dialog('Документ соответствия')
+    expect(scopeNames(popup)).toEqual(['Ячейка', 'Пустые 2'])
+    expect(checkedScope(popup)).toBe('Пустые 2')
+    const input = within(popup).getByRole('textbox')
+    fireEvent.change(input, { target: { value: 'ЕАЭС RU Д-2' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    expect(tableCell(2, 'Документ')).toBe('ЕАЭС RU Д-2')
+    expect(tableCell(3, 'Документ')).toBe('—')
+    expect(tableCell(4, 'Документ')).toBe('ЕАЭС RU Д-2')
+    expect(tableCell(5, 'Документ')).toBe('ЕАЭС RU Д-1')
+  })
+
+  it('вопросы правила не держат «Проверить» и «Скопировать для сайта»; чипы, вкладка и «Следующий вопрос» их считают', async () => {
+    await openFile(withDocument([rule('Д-1'), rule('Д-1'), rule('Д-1'), cell('', '', 'ask')], answered()))
+
+    expect(hintText()).toBeNull()
+    expect((screen.getByRole('button', { name: 'Проверить' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: 'Скопировать для сайта' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.getByRole('button', { name: 'Документ · 1' }).title).toBe('Вопросы в столбце «Документ соответствия»')
+    expect(tabCount('С вопросами')).toBe(1)
+    expect(screen.getByRole('button', { name: 'Следующий вопрос →' })).toBeTruthy()
+  })
+
+  it('подсказка над кнопками считает только вопросы полей сайта', async () => {
+    // sample(): 5 вопросов сайта в строках 2–4; вопрос правила — в строке 5.
+    await openFile(withDocument([rule('Д-1'), rule('Д-1'), rule('Д-1'), cell('', '', 'ask')]))
+
+    expect(hintText()).toBe('Чтобы проверить и скопировать, ответьте на 5 вопросов в 3 строках')
+    expect(tabCount('С вопросами')).toBe(4)
+  })
+
+  it('окошко вопроса правила с частичным значением — курсор в конце, текст не выделен (дописать вместо «?»)', async () => {
+    const value = '36–37: 6403919100; 40–45: ?'
+    const { user } = await openFile(withDocument([cell('', value, 'ask', { note: 'нет кода для 40–45' }), rule('Д-1'), rule('Д-1'), rule('Д-1')]))
+
+    const popup = await openCell(user, 'Документ соответствия', 2)
+    const input = within(popup).getByRole('textbox') as HTMLInputElement
+    expect(input.value).toBe(value)
+    expect([input.selectionStart, input.selectionEnd]).toEqual([value.length, value.length])
+    expect(within(popup).getByText('нет кода для 40–45')).toBeTruthy()
   })
 })

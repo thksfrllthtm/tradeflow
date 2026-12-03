@@ -34,6 +34,7 @@ type Route =
   | { page: 'documentsBase' }
   | { page: 'dataUpdates' }
   | { page: 'markingDecisions' }
+  | { page: 'markingRules' }
   | { page: 'marking'; fileId: number | null }
   | { page: 'ceramics'; tab: 'match' | 'base' }
   | { page: 'utilFee' }
@@ -56,6 +57,7 @@ export const paths = {
   documentsBase: '/documents-base',
   dataUpdates: '/data-updates',
   markingDecisions: '/marking-decisions',
+  markingRules: '/marking-rules',
   marking: (id?: number | null) => id ? `/marking/${id}` : '/marking',
   ceramics: '/ceramics',
   ceramicsBase: '/ceramics/base',
@@ -83,6 +85,7 @@ export function parseRoute(pathname: string): Route | null {
   if (path === paths.documentsBase) return { page: 'documentsBase' }
   if (path === paths.dataUpdates) return { page: 'dataUpdates' }
   if (path === paths.markingDecisions) return { page: 'markingDecisions' }
+  if (path === paths.markingRules) return { page: 'markingRules' }
   const markingFile = /^\/marking(?:\/(\d+))?$/.exec(path)
   if (markingFile) return { page: 'marking', fileId: markingFile[1] ? Number(markingFile[1]) : null }
   if (path === paths.ceramics) return { page: 'ceramics', tab: 'match' }

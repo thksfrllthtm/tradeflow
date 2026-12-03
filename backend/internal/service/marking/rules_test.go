@@ -1,0 +1,289 @@
+package marking
+
+import (
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
+)
+
+// ruleRow — строка с входными ячейками правила: материал верха, вид, пол, детская, размеры.
+func ruleRow(upper, kind, gender, child, sizes string) Row {
+	cells := map[string]Cell{}
+	for key, value := range map[string]string{"upper": upper, "kind": kind, "gender": gender, "child": child, "sizes": sizes} {
+		cells[key] = Cell{Value: value, Status: StatusOK}
+	}
+	return Row{SourceRow: 1, Cells: cells}
+}
+
+func byRule(value string) Cell { return Cell{Value: value, Status: StatusOK, By: ByRule} }
+
+var waiting = Cell{Status: StatusOK}
+
+// askRule — вопрос правила: значение и (если не "") точная заметка.
+func askRule(value, note string) Cell { return Cell{Value: value, Status: StatusAsk, Note: note} }
+
+// checkRuleCells — ячейки правила строки как ожидалось; у вопроса без заданной заметки заметка должна быть.
+func checkRuleCells(t *testing.T, row Row, want map[string]Cell) {
+	t.Helper()
+	for key, expected := range want {
+		got := row.Cells[key]
+		if got.Value != expected.Value || got.Status != expected.Status || got.By != expected.By ||
+			expected.Note != "" && got.Note != expected.Note || got.Status == StatusAsk && got.Note == "" {
+			t.Errorf("%s: %+v, ожидалось %+v", key, got, expected)
+		}
+	}
+}
+
+const (
+	women36to41 = "36-2, 37-2, 38-1, 39-1, 40-1, 41-1"
+	men40to45   = "40-1, 41-1, 42-1, 43-1, 44-1, 45-1"
+)
+
+func TestApplyRulesCodes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		row  Row
+		want map[string]Cell
+	}{
+		// Группа 1: кожа, ботинки и подобные.
+		{"кожа ботинки женские", ruleRow("Кожа", "Ботинки", "Женский", "Нет", women36to41), map[string]Cell{
+			"kpved": byRule("15.20.13"), "gpc": byRule("10001076"), "tnved": byRule("36–37: 6403911100; 38–41: 6403911800")}},
+		{"нат. кожа кроссовки мужские", ruleRow("Натуральная кожа", "Кроссовки", "Мужской", "Нет", men40to45), map[string]Cell{
+			"tnved": byRule("40–45: 6403911600")}},
+		{"кожа ботинки маленькие", ruleRow("Кожа", "Ботинки", "Женский", "Нет", "35-1, 36-1, 37-1"), map[string]Cell{
+			"tnved": byRule("35–37: 6403911100")}},
+		// Группа 2: кожаные сапоги, мужского кода нет.
+		{"замша сапоги женские", ruleRow("Замша", "Сапоги", "Женский", "Нет", women36to41), map[string]Cell{
+			"kpved": byRule("15.20.13"), "gpc": byRule("10001076"), "tnved": byRule("36–37: 6403919100; 38–41: 6403919800")}},
+		{"кожа сапоги мужские", ruleRow("Кожа", "Сапоги", "Мужской", "Нет", men40to45), map[string]Cell{
+			"kpved": byRule("15.20.13"), "tnved": askRule("40–45: ?", "Для размеров 40–45 кода в правиле нет: впишите вместо «?»")}},
+		{"кожа сапоги мужские маленькие", ruleRow("Кожа", "Сапоги", "Мужской", "Нет", "36-1, 37-1"), map[string]Cell{
+			"tnved": byRule("36–37: 6403919100")}},
+		// Группа 3: кожа, туфли и открытая обувь.
+		{"нубук туфли женские", ruleRow("Нубук", "Туфли", "Женский", "Нет", women36to41), map[string]Cell{
+			"kpved": byRule("15.20.13"), "gpc": byRule("10001077"), "tnved": byRule("36–37: 6403999100; 38–41: 6403999800")}},
+		{"велюр мокасины мужские", ruleRow("Велюр", "Мокасины", "Мужской", "Нет", men40to45), map[string]Cell{
+			"tnved": byRule("40–45: 6403999600")}},
+		// Группа 4: искусственная кожа, ботинки.
+		{"иск. кожа ботинки женские", ruleRow("Искусственная кожа", "Ботинки", "Женский", "Нет", women36to41), map[string]Cell{
+			"kpved": byRule("15.20.12"), "gpc": byRule("10001076"), "tnved": byRule("36–37: 6402999100; 38–41: 6402999800")}},
+		// Группа 5: полиуретан, сандалии.
+		{"полиуретан сандалии мужские", ruleRow("Полиуретан", "Сандалии", "Мужской", "Нет", men40to45), map[string]Cell{
+			"kpved": byRule("15.20.12"), "gpc": byRule("10001077"), "tnved": byRule("40–45: 6402999600")}},
+		// Группы 6, 7: текстиль — один код на все размеры.
+		{"текстиль кеды женские", ruleRow("Текстиль", "Кеды", "Женский", "Нет", women36to41), map[string]Cell{
+			"kpved": byRule("15.20.14"), "gpc": byRule("10001076"), "tnved": byRule("36–41: 6404199000")}},
+		{"текстиль балетки мужские", ruleRow("Текстиль", "Балетки", "Мужской", "Нет", men40to45), map[string]Cell{
+			"kpved": byRule("15.20.14"), "gpc": byRule("10001077"), "tnved": byRule("40–45: 6404199000")}},
+		// Детская: большой код известен, только если он не зависит от пола.
+		{"детские кожаные 36-39", ruleRow("Кожа", "Ботинки", "Детский", "Да", "36-1, 37-1, 38-1, 39-1"), map[string]Cell{
+			"tnved": askRule("36–37: 6403911100; 38–39: ?", "Для размеров 38–39 кода в правиле нет: впишите вместо «?»")}},
+		{"детские текстильные 30-39", ruleRow("Текстиль", "Ботинки", "Детский", "Да", "30-1, 31-1, 32-1, 33-1, 34-1, 35-1, 36-1, 37-1, 38-1, 39-1"), map[string]Cell{
+			"tnved": byRule("30–39: 6404199000")}},
+		// Сдвоенные размеры.
+		{"сдвоенные", ruleRow("Искусственная кожа", "Ботинки", "Женский", "Нет", "36-37-2, 38-39-2, 40-41-2"), map[string]Cell{
+			"tnved": byRule("36/37: 6402999100; 38/39–40/41: 6402999800")}},
+		{"сдвоенный через границу", ruleRow("Искусственная кожа", "Ботинки", "Женский", "Нет", "37-38-2"), map[string]Cell{
+			"tnved": askRule("37/38: ?", "")}},
+		{"дробный размер", ruleRow("Кожа", "Ботинки", "Женский", "Нет", "37.5-1, 38-1"), map[string]Cell{
+			"tnved": askRule("37.5: ?; 38: 6403911800", "")}},
+		// Не «размер-количество» — вопрос, а не молчаливый код.
+		{"диапазон без количеств", ruleRow("Кожа", "Ботинки", "Женский", "Нет", "36-41"), map[string]Cell{
+			"tnved": askRule("36-41: ?", "Размеры «36-41» не разобраны: нужен вид «36-2, 37-2» (размер-количество); впишите коды вместо «?»")}},
+		{"сдвоенный без количества", ruleRow("Кожа", "Ботинки", "Женский", "Нет", "37-38"), map[string]Cell{
+			"tnved": askRule("37-38: ?", "")}},
+		{"дробный через запятую", ruleRow("Кожа", "Ботинки", "Женский", "Нет", "37,5-2, 38-2"), map[string]Cell{
+			"tnved": askRule("37: ?; 5-2: ?; 38: 6403911800", "Размеры «37», «5-2» не разобраны: нужен вид «36-2, 37-2» (размер-количество); впишите коды вместо «?»")}},
+		{"нулевое количество", ruleRow("Кожа", "Ботинки", "Женский", "Нет", "36-0, 37-1"), map[string]Cell{
+			"tnved": askRule("36-0: ?; 37: 6403911100", "")}},
+		{"текст", ruleRow("Кожа", "Ботинки", "Женский", "Нет", "36-37 (2,2)"), map[string]Cell{"tnved": askRule("36-37 (2: ?; 2): ?", "")}},
+		{"количество как размер без итого", ruleRow("Кожа", "Ботинки", "Женский", "Нет", "38-40, 39-40"), map[string]Cell{
+			"tnved": askRule("38-40: ?; 39-40: ?", "")}},
+		{"код без количества и непонятный размер без пола", ruleRow("Кожа", "Ботинки", "", "", "38-1, 36-41"), map[string]Cell{
+			"tnved": askRule("", "Размеры «36-41» не разобраны: нужен вид «36-2, 37-2» (размер-количество); впишите коды вместо «?»")}},
+		// Тире и пробелы приводятся к «-», запятая без пробела — разделитель.
+		{"пробелы вокруг дефиса", ruleRow("Кожа", "Ботинки", "Женский", "Нет", "36 - 2, 37 - 2"), map[string]Cell{
+			"tnved": byRule("36–37: 6403911100")}},
+		{"длинное тире", ruleRow("Кожа", "Ботинки", "Женский", "Нет", "36–2, 38—1"), map[string]Cell{
+			"tnved": byRule("36: 6403911100; 38: 6403911800")}},
+		{"без пробела после запятой", ruleRow("Кожа", "Ботинки", "Женский", "Нет", "36-2,37-2"), map[string]Cell{
+			"tnved": byRule("36–37: 6403911100")}},
+		{"сдвоенный с количеством", ruleRow("Кожа", "Ботинки", "Женский", "Нет", "40-41-4"), map[string]Cell{
+			"tnved": byRule("40/41: 6403911800")}},
+		// Пол не указан: большой код ждёт пола, маленький и текстиль считаются.
+		{"без пола большие", ruleRow("Кожа", "Ботинки", "", "", "38-1, 39-1"), map[string]Cell{
+			"kpved": byRule("15.20.13"), "tnved": waiting}},
+		{"без пола маленькие", ruleRow("Кожа", "Ботинки", "", "", "36-1"), map[string]Cell{"tnved": byRule("36: 6403911100")}},
+		{"без пола текстиль", ruleRow("Текстиль", "Кеды", "", "", "38-1"), map[string]Cell{"tnved": byRule("38: 6404199000")}},
+		// Сочетания вне правила и пустые входы.
+		{"замша челси", ruleRow("Замша", "Челси", "Женский", "Нет", women36to41), map[string]Cell{
+			"kpved": askRule("", "В правиле нет сочетания «Замша» + «Челси»: укажите вручную"), "gpc": askRule("", ""), "tnved": askRule("", "")}},
+		{"резина ботинки", ruleRow("Резина", "Ботинки", "Женский", "Нет", women36to41), map[string]Cell{
+			"kpved": askRule("", ""), "gpc": askRule("", ""), "tnved": askRule("", "")}},
+		{"пустой материал", ruleRow("", "Ботинки", "Женский", "Нет", women36to41), map[string]Cell{
+			"kpved": waiting, "gpc": waiting, "tnved": waiting}},
+		{"пустые размеры", ruleRow("Кожа", "Ботинки", "Женский", "Нет", ""), map[string]Cell{
+			"kpved": byRule("15.20.13"), "tnved": waiting}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := []Row{tc.row}
+			ApplyRules(rows, defaultRules())
+			checkRuleCells(t, rows[0], tc.want)
+		})
+	}
+}
+
+// Количество больше размера («36-41», «38-40») — пары, если количества сходятся с итого пар.
+func TestApplyRulesSizesConfirmedByTotal(t *testing.T) {
+	for _, tc := range []struct{ sizes, total string }{{"36-41", "41"}, {"38-40, 39-40", "80"}, {"38-40, 39-40", "80,00"}} {
+		row := ruleRow("Кожа", "Ботинки", "Женский", "Нет", tc.sizes)
+		row.Cells["totalPairs"] = Cell{Value: tc.total, Status: StatusOK}
+		rows := []Row{row}
+		ApplyRules(rows, defaultRules())
+		if got := rows[0].Cells["tnved"]; got.Status != StatusOK || got.By != ByRule || strings.Contains(got.Value, "?") {
+			t.Errorf("%s при итого %s: %+v", tc.sizes, tc.total, got)
+		}
+	}
+}
+
+func TestApplyRulesProfiles(t *testing.T) {
+	for _, tc := range []struct {
+		child string
+		want  map[string]Cell
+	}{
+		{"Нет", map[string]Cell{
+			"document": byRule("Декларация ЕАЭС № BY/112 11.01. ТР017 122.01 32853, 10.07.2026 – 13.07.2028"),
+			"producer": byRule("温州市鹿城区嘉昇电子商务商行|Wenzhou Lucheng District Jiasheng E-commerce Firm")}},
+		{"Да", map[string]Cell{
+			"document": askRule("", "Документ для детской обуви в правиле не задан: укажите вручную"),
+			"producer": byRule("台州凌豪鞋业有限公司|Taizhou Linghao Shoes Co., Ltd.")}},
+		{"", map[string]Cell{"document": waiting, "producer": waiting}},
+		{"Может быть", map[string]Cell{"document": askRule("", ""), "producer": askRule("", "")}},
+	} {
+		t.Run(tc.child, func(t *testing.T) {
+			rows := []Row{ruleRow("Кожа", "Ботинки", "Женский", tc.child, women36to41)}
+			ApplyRules(rows, defaultRules())
+			checkRuleCells(t, rows[0], tc.want)
+		})
+	}
+}
+
+func TestRuleDocumentDates(t *testing.T) {
+	for _, tc := range []struct {
+		document RuleDocument
+		want     string
+	}{
+		{RuleDocument{Kind: "Сертификат", Number: "№ 1"}, "Сертификат № 1"},
+		{RuleDocument{Kind: "Сертификат", Number: "№ 1", From: "2026-01-02"}, "Сертификат № 1, с 02.01.2026"},
+		{RuleDocument{Kind: "Сертификат", Number: "№ 1", To: "2027-01-02"}, "Сертификат № 1, до 02.01.2027"},
+	} {
+		rules := defaultRules()
+		rules.Adult.Document = tc.document
+		rows := []Row{ruleRow("Кожа", "Ботинки", "Женский", "Нет", "")}
+		ApplyRules(rows, rules)
+		if got := rows[0].Cells["document"]; !reflect.DeepEqual(got, byRule(tc.want)) {
+			t.Errorf("%+v: %+v", tc.document, got)
+		}
+	}
+}
+
+// Ручная правка человека не затирается; пустая ручная правка возвращает авторасчёт; повтор ничего не меняет.
+func TestApplyRulesHumanAndIdempotent(t *testing.T) {
+	row := ruleRow("Кожа", "Ботинки", "Женский", "Нет", women36to41)
+	row.Cells["kpved"] = Cell{Value: "мой код", Status: StatusOK, By: ByHuman}
+	row.Cells["gpc"] = Cell{Value: " ", Status: StatusOK, By: ByHuman}
+	row.Cells["tnved"] = Cell{Value: "старое", Status: StatusAsk, Note: "старое"}
+	row.Cells["circulationMark"] = Cell{Value: "Да", Status: StatusOK, By: ByHuman}
+	row.Cells["conformityMark"] = Cell{Value: "", Status: StatusOK, By: ByHuman}
+	rows := []Row{row, ruleRow("Кожа", "Сапоги", "Мужской", "Да", men40to45), {SourceRow: 3}}
+	ApplyRules(rows, defaultRules())
+	checkRuleCells(t, rows[0], map[string]Cell{
+		"kpved": {Value: "мой код", Status: StatusOK, By: ByHuman}, "gpc": byRule("10001076"),
+		"tnved":           byRule("36–37: 6403911100; 38–41: 6403911800"),
+		"circulationMark": {Value: "Да", Status: StatusOK, By: ByHuman}, "conformityMark": byRule("Нет")})
+	// Знаки обращения и соответствия — «Нет» в любой строке, даже без материала и вида.
+	checkRuleCells(t, rows[2], map[string]Cell{"circulationMark": byRule("Нет"), "conformityMark": byRule("Нет")})
+	if rows[2].Cells == nil || !reflect.DeepEqual(rows[2].Cells["kpved"], waiting) {
+		t.Errorf("строка без ячеек: %+v", rows[2].Cells)
+	}
+	before := []map[string]Cell{}
+	for _, row := range rows {
+		cells := map[string]Cell{}
+		for key, cell := range row.Cells {
+			cells[key] = cell
+		}
+		before = append(before, cells)
+	}
+	ApplyRules(rows, defaultRules())
+	for i, row := range rows {
+		if !reflect.DeepEqual(row.Cells, before[i]) {
+			t.Errorf("строка %d после повтора: %+v, было %+v", i, row.Cells, before[i])
+		}
+	}
+}
+
+// Значения встроенного правила — ровно из списков сайта.
+func TestDefaultRulesInOptions(t *testing.T) {
+	rules := defaultRules()
+	if len(rules.Groups) != 7 {
+		t.Fatalf("групп %d", len(rules.Groups))
+	}
+	for i, group := range rules.Groups {
+		for _, upper := range group.Upper {
+			if !slices.Contains(Options("upper"), upper) {
+				t.Errorf("группа %d: материала «%s» нет в списке сайта", i+1, upper)
+			}
+		}
+		for _, kind := range group.Kinds {
+			if !slices.Contains(Options("kind"), kind) {
+				t.Errorf("группа %d: вида «%s» нет в списке сайта", i+1, kind)
+			}
+		}
+	}
+}
+
+func TestRulesValidate(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		change  func(*Rules)
+		message string // часть сообщения; "" — правило верное
+	}{
+		{"встроенное", func(*Rules) {}, ""},
+		{"пробелы обрезаются", func(r *Rules) { r.Groups[0].KPVED = " 15.20.13 "; r.Groups[0].Upper[0] = "Кожа " }, ""},
+		{"неизвестный материал", func(r *Rules) { r.Groups[1].Upper = []string{"Картон"} }, "Строка 2 правила: материала верха «Картон»"},
+		{"неизвестный вид", func(r *Rules) { r.Groups[0].Kinds = append(r.Groups[0].Kinds, "Лапти") }, "вида обуви «Лапти»"},
+		{"пустой список", func(r *Rules) { r.Groups[0].Kinds = nil }, "Строка 1 правила"},
+		{"дубль пары", func(r *Rules) { r.Groups[6].Kinds = append(r.Groups[6].Kinds, "Кеды") }, "«Текстиль» + «Кеды» уже есть в строке 6"},
+		{"плохой ТН ВЭД", func(r *Rules) { r.Groups[2].Women = "64039998" }, "Строка 3 правила: код ТН ВЭД «64039998»"},
+		{"нет кодов", func(r *Rules) { r.Groups[0].Small, r.Groups[0].Women, r.Groups[0].Men = "", "", "" }, "Строка 1 правила"},
+		{"плохой КП ВЭД", func(r *Rules) { r.Groups[0].KPVED = "15.2.13" }, "«15.2.13»"},
+		{"плохой GPC", func(r *Rules) { r.Groups[0].GPC = "1000107" }, "«1000107»"},
+		{"вид документа", func(r *Rules) { r.Adult.Document.Kind = "Справка" }, "«Справка»"},
+		{"номер без вида", func(r *Rules) { r.Child.Document.Number = "№ 1" }, "детской"},
+		{"плохая дата", func(r *Rules) { r.Adult.Document.To = "13.07.2028" }, "«13.07.2028»"},
+		{"длинный адрес", func(r *Rules) { r.Child.Producer.Address = strings.Repeat("а", 501) }, "500"},
+		{"много групп", func(r *Rules) { r.Groups = slices.Repeat(r.Groups[:1], 101) }, "100"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rules := defaultRules()
+			tc.change(&rules)
+			err := rules.validate()
+			var validation *service.ValidationError
+			switch {
+			case tc.message == "" && err != nil:
+				t.Errorf("ошибка %v", err)
+			case tc.message != "" && (!errors.As(err, &validation) || validation.Field != "rules" || !strings.Contains(validation.Message, tc.message)):
+				t.Errorf("ошибка %v, ожидалась с «%s»", err, tc.message)
+			}
+		})
+	}
+	rules := defaultRules()
+	rules.Groups[0].KPVED, rules.Groups[0].Upper[0] = " 15.20.13 ", " Кожа"
+	if err := rules.validate(); err != nil || rules.Groups[0].KPVED != "15.20.13" || rules.Groups[0].Upper[0] != "Кожа" {
+		t.Errorf("пробелы не обрезаны: %v %+v", err, rules.Groups[0])
+	}
+}

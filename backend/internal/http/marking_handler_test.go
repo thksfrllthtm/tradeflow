@@ -315,12 +315,16 @@ var markingRoutes = []struct{ method, path, body string }{
 	{http.MethodPost, "/api/marking/files/1/check", ""},
 	{http.MethodGet, "/api/marking/files/1/export", ""},
 	{http.MethodPost, "/api/marking/files/1/exported", ""},
+	{http.MethodGet, "/api/marking/files/1/photos", ""},
+	{http.MethodGet, "/api/marking/files/1/photos/2", ""},
 	{http.MethodGet, "/api/marking/decisions", ""},
 	{http.MethodPost, "/api/marking/decisions", `{"field":"lining","source":"Экокожа","value":"Искусственная кожа"}`},
 	{http.MethodPut, "/api/marking/decisions", `{"field":"lining","oldSource":"Экокожа","source":"Экокожа","value":"Текстиль"}`},
 	{http.MethodDelete, "/api/marking/decisions", `{"field":"lining","source":"Экокожа"}`},
 	{http.MethodGet, "/api/marking/ai", ""},
 	{http.MethodPut, "/api/marking/ai", `{"firstEnabled":true,"secondEnabled":true}`},
+	{http.MethodGet, "/api/marking/rules", ""},
+	{http.MethodPut, "/api/marking/rules", `{"groups":[]}`},
 }
 
 // Маркировки — администратору и маркировщику: без входа 401, остальным сотрудникам 403 на настоящих маршрутах;
@@ -360,8 +364,16 @@ func TestMarkingRoutesRequireAdmin(t *testing.T) {
 	if response := markingGet(marker, "/api/marking/ai"); response.Code != http.StatusForbidden {
 		t.Errorf("маркировщик GET /api/marking/ai: %d", response.Code)
 	}
-	// Страница решений и их правка — только администратору; маркировщик ничего не меняет.
+	// Правило маркировок — только администратору.
 	marker, repo := markingServer(repository.RoleMarker)
+	if response := markingGet(marker, "/api/marking/rules"); response.Code != http.StatusForbidden {
+		t.Errorf("маркировщик GET /api/marking/rules: %d", response.Code)
+	}
+	if response := markingSend(marker, http.MethodPut, "/api/marking/rules", `{"groups":[]}`); response.Code != http.StatusForbidden || len(repo.settings) != 0 {
+		t.Errorf("маркировщик PUT /api/marking/rules: %d, настройки %v", response.Code, repo.settings)
+	}
+	// Страница решений и их правка — только администратору; маркировщик ничего не меняет.
+	marker, repo = markingServer(repository.RoleMarker)
 	repo.saved = []string{"lining|экокожа|Экокожа|Искусственная кожа"}
 	if response := markingGet(marker, "/api/marking/decisions"); response.Code != http.StatusForbidden {
 		t.Errorf("маркировщик GET /api/marking/decisions: %d", response.Code)
@@ -532,7 +544,7 @@ func TestCreateMarkingFile(t *testing.T) {
 	server, repo := markingServer(repository.RoleAdmin)
 	created := decodeFile(t, serveMarking(server, true, multipartRequest(t, "volkova.xlsx", data, "")), http.StatusCreated)
 	if created.ID != 1 || created.FileName != "volkova.xlsx" || created.Sheet != "Обработка" || len(created.Sheets) != 3 ||
-		len(created.Fields) != 15 || len(created.Rows) == 0 {
+		len(created.Fields) != 22 || len(created.Rows) == 0 {
 		t.Fatalf("ответ: id %d, файл %q, лист %q, листы %v, полей %d, строк %d", created.ID, created.FileName, created.Sheet,
 			created.Sheets, len(created.Fields), len(created.Rows))
 	}
@@ -547,7 +559,7 @@ func TestCreateMarkingFile(t *testing.T) {
 	}
 	ask, ready := 0, 0
 	for _, row := range created.Rows {
-		if len(row.Cells) != 15 || row.SourceRow < 2 {
+		if len(row.Cells) != 22 || row.SourceRow < 2 {
 			t.Fatalf("строка %d: %d ячеек", row.SourceRow, len(row.Cells))
 		}
 		asks := 0
@@ -635,7 +647,7 @@ func TestMarkingFileWithoutSource(t *testing.T) {
 			t.Errorf("%s: смена листа %d %s", name, response.Code, response.Body.String())
 		}
 		rows, _ := json.Marshal(created.Rows)
-		if response := markingSend(server, http.MethodPut, "/api/marking/files/1", `{"sheet":"Обработка","rows":`+string(rows)+`}`); response.Code != http.StatusNoContent {
+		if response := markingSend(server, http.MethodPut, "/api/marking/files/1", `{"sheet":"Обработка","rows":`+string(rows)+`}`); response.Code != http.StatusOK {
 			t.Errorf("%s: сохранение %d %s", name, response.Code, response.Body.String())
 		}
 		if response := markingGet(server, "/api/marking/files/1/export"); response.Code != http.StatusOK {
@@ -653,7 +665,7 @@ const twoRowsJSON = `[{"sourceRow":2,"cells":{"brand":{"source":"BONAVI","value"
 	`"lining":{"source":"Экокожа","value":"","status":"ask","reason":"boxes"}}},` +
 	`{"sourceRow":3,"cells":{"brand":{"source":"BONAVI","value":"BONAVI","status":"fixed","by":"человек"},"heel":{"source":"","value":"мой текст","status":"ok"}}}]`
 
-// fullRows — строки JSON, где недостающие из 15 полей — пустые ячейки ok (PUT принимает только строки со всеми полями).
+// fullRows — строки JSON, где недостающие из 22 полей — пустые ячейки ok (PUT принимает только строки со всеми полями).
 func fullRows(t *testing.T, raw string) string {
 	t.Helper()
 	var rows []marking.Row
@@ -681,7 +693,7 @@ func TestSaveMarkingFile(t *testing.T) {
 	id := addFile(t, repo, "заказ.xlsx", "[]", "")
 	path := "/api/marking/files/" + strconv.FormatInt(id, 10)
 	two := fullRows(t, twoRowsJSON)
-	if response := markingSend(server, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+two+`}`); response.Code != http.StatusNoContent {
+	if response := markingSend(server, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+two+`}`); response.Code != http.StatusOK {
 		t.Fatalf("%d %s", response.Code, response.Body.String())
 	}
 	items := markingList(t, server)
@@ -756,12 +768,12 @@ func TestSaveMarkingFile(t *testing.T) {
 
 	// Пустая таблица поверх пустой — можно.
 	empty := addFile(t, repo, "пустой.xlsx", "[]", "")
-	if response := markingSend(server, http.MethodPut, "/api/marking/files/"+strconv.FormatInt(empty, 10), `{"sheet":"Sheet1","rows":[]}`); response.Code != http.StatusNoContent {
+	if response := markingSend(server, http.MethodPut, "/api/marking/files/"+strconv.FormatInt(empty, 10), `{"sheet":"Sheet1","rows":[]}`); response.Code != http.StatusOK || response.Body.String() != `{"rows":[]}` {
 		t.Errorf("пустая поверх пустой: %d %s", response.Code, response.Body.String())
 	}
 }
 
-// Большая таблица (3000 строк, все 15 полей) укладывается в лимит тела PUT.
+// Большая таблица (3000 строк, все 15 полей сайта) укладывается в лимит тела PUT.
 func TestSaveMarkingFileLargeTable(t *testing.T) {
 	cells := `"brand":{"source":"BONAVI","value":"BONAVI","status":"ok"},"article":{"source":"S1","value":"S1","status":"ok"},` +
 		`"color":{"source":"Черный","value":"Черный","status":"ok"},"kind":{"source":"Кроссовки летние женские","value":"Кроссовки","status":"fixed"},` +
@@ -777,8 +789,116 @@ func TestSaveMarkingFileLargeTable(t *testing.T) {
 	server, repo := markingServer(repository.RoleAdmin)
 	id := addFile(t, repo, "заказ.xlsx", "[]", "")
 	response := markingSend(server, http.MethodPut, "/api/marking/files/"+strconv.FormatInt(id, 10), `{"sheet":"Sheet1","rows":[`+strings.Join(rows, ",")+`]}`)
-	if response.Code != http.StatusNoContent || repo.files[id].RowCount != 3000 || repo.files[id].ReadyCount != 3000 {
+	if response.Code != http.StatusOK || repo.files[id].RowCount != 3000 || repo.files[id].ReadyCount != 3000 {
 		t.Errorf("%d %s, строк %d", response.Code, response.Body.String(), repo.files[id].RowCount)
+	}
+}
+
+// ruleCellsMatch — ячейки строки совпадают с want по значению, статусу и автору.
+func ruleCellsMatch(t *testing.T, where string, cells map[string]marking.Cell, want map[string]marking.Cell) {
+	t.Helper()
+	for key, cell := range want {
+		if got := cells[key]; got.Value != cell.Value || got.Status != cell.Status || got.By != cell.By {
+			t.Errorf("%s, %s: %+v, ожидалось %+v", where, key, got, cell)
+		}
+	}
+}
+
+// leatherBootsRow — строка с полями сайта для правила маркировок: кожаные ботинки, sizes, gender; extra — свои ячейки.
+func leatherBootsRow(t *testing.T, gender, sizes, extra string) string {
+	t.Helper()
+	return fullRows(t, `[{"sourceRow":2,"cells":{"upper":{"value":"Кожа","status":"ok"},"kind":{"value":"Ботинки","status":"ok"},`+
+		`"gender":{"value":"`+gender+`","status":"ok"},"child":{"value":"Нет","status":"ok"},"sizes":{"value":"`+sizes+`","status":"ok"}`+extra+`}}]`)
+}
+
+// PUT файла пересчитывает ячейки правила и возвращает строки; непустая правка человека остаётся. Старый файл без
+// ячеек правила получает их при открытии без записи в БД.
+func TestSaveMarkingFileAppliesRules(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	id := addFile(t, repo, "заказ.xlsx", "[]", "")
+	path := "/api/marking/files/" + strconv.FormatInt(id, 10)
+	rows := leatherBootsRow(t, "Женский", "36-1, 38-1",
+		`,"kpved":{"value":"мой код","status":"ok","by":"человек"},"tnved":{"value":"старое","status":"ok","by":"правило"}`)
+	response := markingSend(server, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+rows+`}`)
+	var saved struct {
+		Rows []marking.Row `json:"rows"`
+	}
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &saved) != nil || len(saved.Rows) != 1 {
+		t.Fatalf("%d %s", response.Code, response.Body.String())
+	}
+	want := map[string]marking.Cell{
+		"kpved":    {Value: "мой код", Status: marking.StatusOK, By: marking.ByHuman},
+		"tnved":    {Value: "36: 6403911100; 38: 6403911800", Status: marking.StatusOK, By: marking.ByRule},
+		"gpc":      {Value: "10001076", Status: marking.StatusOK, By: marking.ByRule},
+		"document": {Value: "Декларация ЕАЭС № BY/112 11.01. ТР017 122.01 32853, 10.07.2026 – 13.07.2028", Status: marking.StatusOK, By: marking.ByRule},
+		"producer": {Value: "温州市鹿城区嘉昇电子商务商行|Wenzhou Lucheng District Jiasheng E-commerce Firm", Status: marking.StatusOK, By: marking.ByRule},
+	}
+	ruleCellsMatch(t, "ответ PUT", saved.Rows[0].Cells, want)
+	var stored []marking.Row
+	if err := json.Unmarshal(repo.files[id].TableRows, &stored); err != nil || len(stored) != 1 {
+		t.Fatalf("в БД: %v %s", err, repo.files[id].TableRows)
+	}
+	ruleCellsMatch(t, "в БД", stored[0].Cells, want)
+
+	old := addFile(t, repo, "старый.xlsx", checkRowsJSON, "")
+	before := *repo.files[old]
+	opened := decodeFile(t, markingGet(server, "/api/marking/files/"+strconv.FormatInt(old, 10)), http.StatusOK)
+	for _, row := range opened.Rows {
+		if _, ok := row.Cells["tnved"]; !ok {
+			t.Errorf("строка %d без ячеек правила: %+v", row.SourceRow, row.Cells)
+		}
+	}
+	if !reflectEqualFile(before, *repo.files[old]) {
+		t.Error("открытие записало файл")
+	}
+}
+
+// Правило маркировок: по умолчанию — встроенное; сохранённое администратором действует на файлы при открытии;
+// неверное — 400, ничего не сохранено.
+func TestMarkingRules(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	response := markingGet(server, "/api/marking/rules")
+	var rules marking.Rules
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &rules) != nil || len(rules.Groups) != 7 ||
+		rules.Adult.Producer.TaxID != "923303027519" || !strings.Contains(response.Body.String(), `"taxId":"923303027519"`) {
+		t.Fatalf("GET: %d %s", response.Code, response.Body.String())
+	}
+	if keys := jsonKeys(t, response.Body.Bytes()); !slices.Equal(keys, []string{"adult", "child", "groups"}) {
+		t.Errorf("ключи правила %v", keys)
+	}
+
+	id := addFile(t, repo, "заказ.xlsx", leatherBootsRow(t, "Мужской", "40-1, 41-1", ""), "")
+	rules.Groups[0].Men = " 6403911700 "
+	body, _ := json.Marshal(rules)
+	response = markingSend(server, http.MethodPut, "/api/marking/rules", string(body))
+	var saved marking.Rules
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &saved) != nil || saved.Groups[0].Men != "6403911700" ||
+		!strings.Contains(repo.settings["marking.rules"], `"men":"6403911700"`) {
+		t.Fatalf("PUT: %d %s", response.Code, response.Body.String())
+	}
+	if again := markingGet(server, "/api/marking/rules"); !strings.Contains(again.Body.String(), `"men":"6403911700"`) {
+		t.Errorf("GET после PUT: %s", again.Body.String())
+	}
+	opened := decodeFile(t, markingGet(server, "/api/marking/files/"+strconv.FormatInt(id, 10)), http.StatusOK)
+	ruleCellsMatch(t, "файл после правки правила", opened.Rows[0].Cells, map[string]marking.Cell{
+		"tnved": {Value: "40–41: 6403911700", Status: marking.StatusOK, By: marking.ByRule}})
+
+	stored := repo.settings["marking.rules"]
+	bad := saved
+	bad.Groups = slices.Clone(saved.Groups)
+	bad.Groups[0].Upper = []string{"Картон"}
+	badBody, _ := json.Marshal(bad)
+	for _, tc := range []struct{ name, body, message string }{
+		{"неизвестный материал", string(badBody), "Строка 1 правила: материала верха «Картон» нет в списке сайта"},
+		{"не JSON", "правило", "Не удалось прочитать правило"},
+	} {
+		response := markingSend(server, http.MethodPut, "/api/marking/rules", tc.body)
+		if response.Code != http.StatusBadRequest || errorField(response) != "rules" || !strings.Contains(response.Body.String(), tc.message) {
+			t.Errorf("%s: %d %s", tc.name, response.Code, response.Body.String())
+		}
+		if repo.settings["marking.rules"] != stored {
+			t.Errorf("%s: правило изменено", tc.name)
+		}
 	}
 }
 
@@ -1085,6 +1205,57 @@ func TestCheckMarkingFilePhotosFromSource(t *testing.T) {
 	response := markingSend(server, http.MethodPost, "/api/marking/files/1/check", "")
 	if response.Code != http.StatusOK || slot.photos != 1 || !strings.Contains(response.Body.String(), `"suggestion":"Темно-синий","byPhoto":true`) {
 		t.Errorf("%d %s, запросов по фото %d", response.Code, response.Body.String(), slot.photos)
+	}
+}
+
+// Фото строк на странице файла — из сохранённого исходника .xls по листу файла: превью всех строк JSON, фото строки —
+// PNG как в файле; у строки без фото — 404, номер не число — 400. Фото держатся в кэше: исходник уже удалён — отдаются.
+// Файл без исходника — пустые превью.
+func TestMarkingFilePhotos(t *testing.T) {
+	noTempLeft(t)
+	data, err := os.ReadFile(filepath.Join("..", "service", "marking", "testdata", "volkova_order.xls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, repo := markingServer(repository.RoleAdmin)
+	key, _ := repo.store.PutMarkingSource(context.Background(), 1, "заказ.xls", bytes.NewReader(data), int64(len(data)))
+	id := addFile(t, repo, "заказ.xls", "[]", key)
+	repo.files[id].Sheet = "Обработка"
+
+	response := markingGet(server, "/api/marking/files/1/photos")
+	var thumbs struct {
+		Photos map[string]string `json:"photos"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &thumbs); response.Code != http.StatusOK || err != nil {
+		t.Fatalf("%d %s", response.Code, response.Body.String())
+	}
+	if len(thumbs.Photos) != 316 || !strings.HasPrefix(thumbs.Photos["6"], "data:image/jpeg;base64,") {
+		t.Errorf("превью: %d, строка 6 %.40q", len(thumbs.Photos), thumbs.Photos["6"])
+	}
+
+	if err := repo.store.DeleteMarkingSource(context.Background(), key); err != nil {
+		t.Fatal(err)
+	}
+	photo := markingGet(server, "/api/marking/files/1/photos/6")
+	if photo.Code != http.StatusOK || photo.Header().Get("Content-Type") != "image/png" ||
+		photo.Header().Get("Cache-Control") != "private, max-age=3600" || !bytes.HasPrefix(photo.Body.Bytes(), []byte("\x89PNG")) {
+		t.Errorf("фото: %d %v %.20q", photo.Code, photo.Header(), photo.Body.String())
+	}
+	if response := markingGet(server, "/api/marking/files/1/photos/999"); response.Code != http.StatusNotFound {
+		t.Errorf("строка без фото: %d %s", response.Code, response.Body.String())
+	}
+	for _, row := range []string{"abc", "0", "-1"} {
+		if response := markingGet(server, "/api/marking/files/1/photos/"+row); response.Code != http.StatusBadRequest {
+			t.Errorf("строка %q: %d %s", row, response.Code, response.Body.String())
+		}
+	}
+
+	addFile(t, repo, "без исходника.xls", "[]", "")
+	if response := markingGet(server, "/api/marking/files/2/photos"); response.Code != http.StatusOK || response.Body.String() != `{"photos":{}}` {
+		t.Errorf("без исходника: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingGet(server, "/api/marking/files/2/photos/2"); response.Code != http.StatusNotFound {
+		t.Errorf("без исходника, фото строки: %d", response.Code)
 	}
 }
 

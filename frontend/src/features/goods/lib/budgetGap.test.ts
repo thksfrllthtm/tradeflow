@@ -60,8 +60,9 @@ describe('budget gap', () => {
     expect(result.gap).toBeGreaterThan(-45 - 46.88)
   })
 
-  it('keeps evaluations for the rounding fix: a small group lands two decimals in the window', async () => {
-    const result = await distributeBudget([{ code: 'A', quantity: 20000 }, { code: 'B', quantity: 300 }], 9500, access, { evaluate: customs, decimals: 2 })
+  // B: шаг 0,01 меняет растаможку на ~7 USD (меньше окна), правки цены B в пределах 10% хватает.
+  it('keeps evaluations for the rounding fix: a smaller group lands two decimals in the window', async () => {
+    const result = await distributeBudget([{ code: 'A', quantity: 20000 }, { code: 'B', quantity: 3000 }], 9500, access, { evaluate: customs, decimals: 2 })
     expect(result.status).toBe('ok')
     expect(result.evaluations).toBeLessThanOrEqual(14)
   })

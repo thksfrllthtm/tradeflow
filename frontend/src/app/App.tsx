@@ -13,6 +13,7 @@ import { UserActionsPage } from '@/features/userActions/UserActionsPage'
 import { DocumentsBasePage } from '@/features/documentsBase/DocumentsBasePage'
 import { DataUpdatesPage } from '@/features/dataUpdates/DataUpdatesPage'
 import { MarkingDecisionsPage } from '@/features/markingDecisions/MarkingDecisionsPage'
+import { MarkingRulesPage } from '@/features/markingRules/MarkingRulesPage'
 import { MarkingPage } from '@/features/marking/MarkingPage'
 import { MarkingListPage } from '@/features/marking/MarkingListPage'
 import { CeramicsPage } from '@/features/ceramics/CeramicsPage'
@@ -47,7 +48,7 @@ export function App() {
   // Сотрудники и журнал агента — только администратору, «Переводчик» — переводчику и администратору, сметы,
   // справочник товаров, база решений и керамика — не переводчику, «Маркировки» — маркировщику и администратору,
   // утильсбор — не маркировщику; остальных на главную.
-  const adminPages: string[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates', 'markingDecisions']
+  const adminPages: string[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates', 'markingDecisions', 'markingRules']
   const knownRoute = route !== null && !(user !== null && (adminPages.includes(route.page) && !isAdmin(user) || route.page === 'marking' && !canMark(user) || route.page === 'utilFee' && !canUtilFee(user) || route.page === 'translator' && !canTranslate(user) || route.page === 'nct' && !canUseNCT(user) || estimatePages.includes(route.page) && !canEstimate(user) || codeBasePages.includes(route.page) && !canSeeCodeBase(user) || route.page === 'exportCheck' && !canExportCheck(user) || route.page === 'ceramics' && !canCeramics(user)))
 
   useEffect(() => {
@@ -113,6 +114,7 @@ export function App() {
     case 'documentsBase': return isAdmin(user) ? <DocumentsBasePage user={user} onLogout={() => void logout()} /> : null
     case 'dataUpdates': return isAdmin(user) ? <DataUpdatesPage user={user} onLogout={() => void logout()} /> : null
     case 'markingDecisions': return isAdmin(user) ? <MarkingDecisionsPage user={user} onLogout={() => void logout()} /> : null
+    case 'markingRules': return isAdmin(user) ? <MarkingRulesPage user={user} onLogout={() => void logout()} /> : null
     case 'marking': return !canMark(user) ? null : route.fileId
       ? <MarkingPage key={route.fileId} user={user} fileId={route.fileId} onLogout={() => void logout()} />
       : <MarkingListPage user={user} onLogout={() => void logout()} />

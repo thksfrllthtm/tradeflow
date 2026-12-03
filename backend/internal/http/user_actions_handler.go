@@ -115,6 +115,7 @@ var actionLabels = map[string]string{
 	"PUT /api/marking/decisions":        "Изменение решения по маркировке",
 	"DELETE /api/marking/decisions":     "Отзыв решения по маркировке",
 	"PUT /api/marking/ai":               "Модели ИИ маркировок",
+	"PUT /api/marking/rules":            "Правило маркировок",
 }
 
 // notRecorded — POST без изменений данных (расчёты, проверки, поиск, выгрузки) и регистрация (на проде закрыта).

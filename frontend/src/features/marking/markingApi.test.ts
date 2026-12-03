@@ -38,6 +38,17 @@ describe('markingApi.saveFile', () => {
 
     expect(JSON.parse(sent().body as string)).toEqual({ sheet: 'Лист1', rows, remarks: [] })
   })
+
+  it('ответ 200 — строки после пересчёта правила; старый сервер (204 без тела) или ответ без rows — undefined', async () => {
+    fetchMock.mockResolvedValue(json({ rows }))
+    expect(await markingApi.saveFile(12, 'Лист1', rows)).toEqual(rows)
+
+    fetchMock.mockResolvedValue(json({}))
+    expect(await markingApi.saveFile(12, 'Лист1', rows)).toBeUndefined()
+
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
+    expect(await markingApi.saveFile(12, 'Лист1', rows)).toBeUndefined()
+  })
 })
 
 describe('markingApi.takeCreated', () => {
@@ -129,5 +140,15 @@ describe('markingApi.changeAiSettings', () => {
     await markingApi.changeAiSettings(false, true, { secondModel: 'deepseek-flash' })
 
     expect(sentBody()).toEqual({ firstEnabled: false, secondEnabled: true, secondModel: 'deepseek-flash' })
+  })
+})
+
+describe('markingApi.photos', () => {
+  it('GET превью строк; адрес полного фото — по sourceRow', async () => {
+    fetchMock.mockResolvedValue(json({ photos: { 6: 'data:image/jpeg;base64,AAAA' } }))
+
+    expect(await markingApi.photos(12)).toEqual({ 6: 'data:image/jpeg;base64,AAAA' })
+    expect(sent().url).toBe('/api/marking/files/12/photos')
+    expect(markingApi.photoUrl(12, 6)).toBe('/api/marking/files/12/photos/6')
   })
 })

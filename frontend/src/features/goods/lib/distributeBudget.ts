@@ -14,8 +14,10 @@ import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 // 2. Свободные строки группируются по коду: одинаковый код → одинаковая цена.
 // 3. Цена группы = round(вес × масштаб). Масштаб ищется методом секущих с удержанием интервала
 //    (итог растёт вместе с ценами) до попадания в окно minGap…maxGap под бюджетом.
-// 4. Остаток от округления добирается ценой группы с наименьшим количеством (шаг 10^−decimals),
-//    перерасход штрафуется сильно. Не попали в окно — 'closest' и предупреждение.
+// 4. Остаток от округления добирается ценой 1–3 товаров с нормальной ценой: шаг 10^−decimals не больше
+//    3% цены, шаг меняет итог не больше ширины окна, правка цены ≤ 10% (секущие по общей правке).
+//    Такие не нашлись — ценой группы с наименьшим количеством (секущие по её шагам, тоже не дальше ±10%).
+//    Перерасход штрафуется сильно. Не попали в окно — 'closest' и предупреждение.
 // 5. Товары внутри кода (productOf + productPrices, режим ИИ): цена кода делится между товарами
 //    в пропорции их цен, сумма кода (цена × количество) не меняется. Одинаковый товар — одна цена.
 //    Без этих опций у всех строк кода одна цена.
@@ -24,8 +26,12 @@ export const BUDGET_MIN_GAP = 35
 export const BUDGET_MAX_GAP = 45
 const BUDGET_PRICE_DECIMALS = 4
 const BUDGET_MAX_EVALUATIONS = 14
-// Замеры, оставляемые на добор округления: пробный шаг и два соседних варианта.
+// Замеры, оставляемые на добор округления (минимум): пробный шаг и уточнения секущими.
 const ADJUST_EVALUATIONS = 3
+// Добор товарами: шаг цены не больше 3% цены, правка цены не больше 10%, не больше 3 товаров.
+const ADJUST_MAX_STEP_SHARE = 0.03
+const ADJUST_MAX_CHANGE = 0.1
+const ADJUST_MAX_UNITS = 3
 
 export type BudgetRowAccess<T> = {
   getCode: (row: T) => string
@@ -128,6 +134,25 @@ function productShares<T>(rows: T[], groups: BudgetGroup[], access: BudgetRowAcc
   return shares
 }
 
+// Единица добора — товар (или вся группа без товаров): одна цена на все её строки.
+export type AdjustUnit = { key: string; quantity: number; price: number }
+
+// Какими товарами добрать остаток shift (USD к оплате): годны товары, у которых шаг цены ≤ 3% цены
+// (0,02 уменьшать некуда) и шаг сдвигает оплату не больше ширины окна (ratio — оплата на 1 USD
+// стоимости). Берутся самые дорогие по стоимости, 1–3 штуки, чтобы хватило правки ≤ 10%. Нет — [].
+export function pickAdjustUnits(units: AdjustUnit[], shift: number, ratio: number, decimals: number, windowWidth: number): string[] {
+  const step = 10 ** -decimals
+  const fit = units
+    .filter((unit) => unit.price > 0 && unit.quantity > 0 && step / unit.price <= ADJUST_MAX_STEP_SHARE + 1e-9 && (windowWidth <= 0 || ratio * unit.quantity * step <= windowWidth))
+    .sort((a, b) => b.price * b.quantity - a.price * a.quantity || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+  let value = 0
+  for (let n = 0; n < Math.min(ADJUST_MAX_UNITS, fit.length); n += 1) {
+    value += fit[n].price * fit[n].quantity
+    if (Math.abs(shift) <= ratio * value * ADJUST_MAX_CHANGE) return fit.slice(0, n + 1).map((unit) => unit.key)
+  }
+  return []
+}
+
 const money = (value: number) => roundHalfUp(value, 2)
 // Суммы в сообщениях — как в таблице: «1 750,00».
 const format = (value: number) => formatRuNumber(moneyText(value))
@@ -180,17 +205,27 @@ export async function distributeBudget<T>(rows: T[], budget: number, access: Bud
   // Ниже этого масштаба цены всех свободных групп — один шаг (0.0001), дальше опускать некуда.
   const minFactor = Math.min(...free.map((group) => 1 / (weightOf(group) * scale)))
   const stepsFor = (factor: number) => new Map(free.map((group) => [group.key, Math.max(1, Math.round(weightOf(group) * factor * scale))]))
-  const rowsFor = (steps: Map<string, number>) => {
+  // Единица добора строки свободной группы: товар внутри кода или вся группа.
+  const unitOf = (group: BudgetGroup, index: number) => productOf ? `${group.key}|${productOf(rows[index], index)}` : group.key
+  // Цены строк, которые подбор меняет. overrides — цена единицы добора в шагах вместо доли от цены группы.
+  const pricesFor = (steps: Map<string, number>, overrides?: Map<string, number>) => {
     const priceByIndex = new Map<number, string>()
     // В группе с ценой строки без цены получают цену группы; строки со своей ценой не трогаем.
     fixed.forEach((group) => group.indexes.filter((index) => !group.pricedIndexes.includes(index)).forEach((index) => priceByIndex.set(index, priceText(fixedPriceFor(group, index)))))
-    free.forEach((group) => group.indexes.forEach((index) => priceByIndex.set(index, priceText(Math.max(1, Math.round((steps.get(group.key) ?? 1) * (relative.get(index) ?? 1))) / scale))))
+    free.forEach((group) => group.indexes.forEach((index) => {
+      const override = overrides?.get(unitOf(group, index))
+      priceByIndex.set(index, priceText((override ?? Math.max(1, Math.round((steps.get(group.key) ?? 1) * (relative.get(index) ?? 1)))) / scale))
+    }))
+    return priceByIndex
+  }
+  const rowsFor = (steps: Map<string, number>, overrides?: Map<string, number>) => {
+    const priceByIndex = pricesFor(steps, overrides)
     return rows.map((row, index) => priceByIndex.has(index) ? access.setPrice(row, priceByIndex.get(index) ?? '') : row)
   }
-  const measure = async (steps: Map<string, number>) => {
+  const measure = async (steps: Map<string, number>, overrides?: Map<string, number>) => {
     evaluations += 1
     options.onProgress?.(evaluations)
-    const total = await options.evaluate(rowsFor(steps))
+    const total = await options.evaluate(rowsFor(steps, overrides))
     return total === null || !Number.isFinite(total) ? null : money(total)
   }
   // Не попали в окно — промах только в бóльшую разницу: разница меньше «от» штрафуется сильнее
@@ -202,7 +237,7 @@ export async function distributeBudget<T>(rows: T[], budget: number, access: Bud
     return 0
   }
 
-  type Trial = { factor: number; steps: Map<string, number>; total: number }
+  type Trial = { factor: number; steps: Map<string, number>; overrides?: Map<string, number>; total: number }
   let best: Trial | null = null
   const consider = (trial: Trial) => {
     if (!best || penalty(budget - trial.total) < penalty(budget - best.total)) best = trial
@@ -255,31 +290,87 @@ export async function distributeBudget<T>(rows: T[], budget: number, access: Bud
     if (upper && upper.factor <= minFactor) break
   }
 
-  // Добор округления: цена группы с наименьшим количеством — самый мелкий шаг итога.
+  // Добор округления: ценой 1–3 товаров с нормальной ценой, иначе ценой группы с наименьшим количеством.
   let chosen = best as Trial | null ?? first
   // Цикл мог остановиться на повторе цен, не дойдя до проверки выше: все цены уже минимальные.
   if ([...chosen.steps.values()].every((steps) => steps === 1) && chosen.total > budget - windowLow) return atMinimum(chosen.total)
   if (penalty(budget - chosen.total) > 0 && evaluations + 2 <= maxEvaluations) {
-    const adjust = free.reduce((smallest, group) => group.quantity < smallest.quantity ? group : smallest)
-    const base = chosen.steps.get(adjust.key) ?? 0
     const middle = budget - target
-    const probeSize = Math.max(1, Math.round(base * 0.01))
-    const probe = new Map(chosen.steps)
-    probe.set(adjust.key, base + probeSize)
-    const probeTotal = await measure(probe)
-    if (probeTotal !== null) {
-      consider({ factor: chosen.factor, steps: probe, total: probeTotal })
-      const perStep = (probeTotal - chosen.total) / probeSize
-      if (perStep > 0) {
-        // Оба соседних шага: если ни один не в окне, выберется тот, что с большей разницей.
-        const exact = base + (budget - chosen.total - middle) / perStep
-        for (const candidate of new Set([Math.floor(exact), Math.ceil(exact)].map((value) => Math.max(1, value)))) {
-          if (evaluations >= maxEvaluations) break
-          const shifted = new Map(chosen.steps)
-          shifted.set(adjust.key, candidate)
-          const shiftedTotal = await measure(shifted)
-          if (shiftedTotal !== null) consider({ factor: chosen.factor, steps: shifted, total: shiftedTotal })
+    // Единицы добора — товары свободных групп с ценой при выбранном масштабе.
+    const prices = pricesFor(chosen.steps)
+    const units = new Map<string, AdjustUnit>()
+    free.forEach((group) => group.indexes.forEach((index) => {
+      const key = unitOf(group, index)
+      const quantity = access.getQuantity(rows[index]) ?? 0
+      const unit = units.get(key)
+      if (unit) unit.quantity += quantity
+      else units.set(key, { key, quantity, price: Number(prices.get(index)) })
+    }))
+    // Оплата на 1 USD стоимости — грубо, для выбора товаров.
+    const value = groups.reduce((sum, group) => sum + group.indexes.reduce((groupSum, index) => {
+      const price = prices.has(index) ? Number(prices.get(index)) : access.getPrice(rows[index]) ?? 0
+      return groupSum + price * (access.getQuantity(rows[index]) ?? 0)
+    }, 0), 0)
+    const ratio = chosen.total / value
+    const picked = ratio > 0 && Number.isFinite(ratio) ? pickAdjustUnits([...units.values()], budget - chosen.total - middle, ratio, decimals, maxGap - minGap) : []
+    if (picked.length > 0) {
+      // Одна правка k для выбранных товаров: цена × (1 + k) в шагах, не дальше ±10% от исходной.
+      const pickedSteps = picked.map((key) => [key, Math.round((units.get(key)?.price ?? 0) * scale)] as const)
+      const overridesAt = (k: number) => new Map(pickedSteps.map(([key, steps]) => [key, Math.max(1, Math.min(Math.floor(steps * (1 + ADJUST_MAX_CHANGE)), Math.max(Math.ceil(steps * (1 - ADJUST_MAX_CHANGE)), Math.round(steps * (1 + k)))))]))
+      const overridesKey = (overrides: Map<string, number>) => [...overrides.values()].join(',')
+      const clampK = (k: number) => Math.min(ADJUST_MAX_CHANGE, Math.max(-ADJUST_MAX_CHANGE, k))
+      const pickedValue = picked.reduce((sum, key) => sum + (units.get(key)?.price ?? 0) * (units.get(key)?.quantity ?? 0), 0)
+      const maxSteps = Math.max(...pickedSteps.map(([, steps]) => steps))
+      const tried = new Set([overridesKey(overridesAt(0))])
+      let point = { k: 0, total: chosen.total }
+      let k = clampK((budget - chosen.total - middle) / (ratio * pickedValue))
+      let nudged = false
+      // Секущие по k; набор цен уже мерили или наклон не посчитан — один раз шаг у самого дорогого товара.
+      while (evaluations < maxEvaluations) {
+        let overrides = overridesAt(k)
+        if (tried.has(overridesKey(overrides))) {
+          if (nudged) break
+          nudged = true
+          k = clampK(point.k + Math.sign(budget - point.total - middle) / maxSteps)
+          overrides = overridesAt(k)
+          if (tried.has(overridesKey(overrides))) break
         }
+        tried.add(overridesKey(overrides))
+        const total = await measure(chosen.steps, overrides)
+        if (total === null) break
+        consider({ factor: chosen.factor, steps: chosen.steps, overrides, total })
+        if (penalty(budget - (best as Trial | null ?? chosen).total) === 0) break
+        const slope = (total - point.total) / (k - point.k)
+        point = { k, total }
+        k = Number.isFinite(slope) && slope > 0 ? clampK(k + (budget - total - middle) / slope) : k
+      }
+    } else {
+      const adjust = free.reduce((smallest, group) => group.quantity < smallest.quantity ? group : smallest)
+      const base = chosen.steps.get(adjust.key) ?? 0
+      const probeSize = Math.max(1, Math.round(base * 0.01))
+      // Шаги группы не дальше ±10% от исходных, как и при доборе товарами.
+      const low = Math.max(1, Math.ceil(base * (1 - ADJUST_MAX_CHANGE)))
+      const high = Math.floor(base * (1 + ADJUST_MAX_CHANGE))
+      const clampSteps = (steps: number) => Math.min(high, Math.max(low, steps))
+      // Секущие по шагу группы: округление цен внутри группы искажает «итог за шаг», и один прыжок
+      // может перелететь окно — уточняем по двум последним замерам, пока есть замеры.
+      let previousPoint = { steps: base, total: chosen.total }
+      let candidate = clampSteps(base + probeSize)
+      const tried = new Set([base])
+      while (evaluations < maxEvaluations && !tried.has(candidate)) {
+        tried.add(candidate)
+        const shifted = new Map(chosen.steps)
+        shifted.set(adjust.key, candidate)
+        const total = await measure(shifted)
+        if (total === null) break
+        consider({ factor: chosen.factor, steps: shifted, total })
+        if (penalty(budget - (best as Trial | null ?? chosen).total) === 0) break
+        const perStep = (total - previousPoint.total) / (candidate - previousPoint.steps)
+        if (!Number.isFinite(perStep) || !(perStep > 0)) break
+        previousPoint = { steps: candidate, total }
+        candidate = clampSteps(Math.round(candidate + (budget - total - middle) / perStep))
+        // Шаг уже мерили — пробуем соседний в сторону окна.
+        if (tried.has(candidate)) candidate = clampSteps(previousPoint.steps + Math.sign(budget - total - middle))
       }
     }
     chosen = best as Trial | null ?? chosen
@@ -288,7 +379,7 @@ export async function distributeBudget<T>(rows: T[], budget: number, access: Bud
   const gap = money(budget - chosen.total)
   const inWindow = penalty(gap) === 0
   return {
-    items: rowsFor(chosen.steps),
+    items: rowsFor(chosen.steps, chosen.overrides),
     status: inWindow ? 'ok' : 'closest',
     total: chosen.total,
     gap,

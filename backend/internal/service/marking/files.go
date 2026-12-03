@@ -9,14 +9,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"log"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/decisions"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/photostore"
 )
 
@@ -72,6 +75,9 @@ func (s *Service) CreateFile(ctx context.Context, source io.ReaderAt, size int64
 		return nil, err
 	}
 	file := repository.MarkingFile{Name: name, CreatedBy: &userID, Remarks: repository.JSON("[]"), CheckAI: repository.JSON("{}")}
+	if err := s.applyRules(ctx, parsed.Rows); err != nil {
+		return nil, err
+	}
 	if err := setTable(&file, parsed.Result); err != nil {
 		return nil, err
 	}
@@ -172,6 +178,10 @@ func (s *Service) File(ctx context.Context, id int64) (*FileView, error) {
 	if view.Rows, err = fileRows(file); err != nil {
 		return nil, err
 	}
+	// Правило — на лету: старые файлы получают его ячейки, изменённое правило действует без записи в БД.
+	if err := s.applyRules(ctx, view.Rows); err != nil {
+		return nil, err
+	}
 	if file.CheckedAt != nil {
 		check := &CheckResponse{Remarks: []Remark{}, Checked: file.CheckCount, AI: AIStatus{Used: []string{}}}
 		if err := json.Unmarshal(file.Remarks, &check.Remarks); err != nil {
@@ -195,14 +205,21 @@ func fileRows(file repository.MarkingFile) ([]Row, error) {
 
 // SaveFile — сохранить таблицу целиком (счётчики считает сервер), только если лист файла — sheet (иначе
 // ConflictError); пустая таблица — только поверх пустой. remarks nil — замечания не трогать, иначе — заменить список
-// неразобранных. Значения ячеек по спискам не проверяются: человек мог ввести своё.
-func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []Row, remarks *[]Remark) error {
+// неразобранных. Значения ячеек по спискам не проверяются: человек мог ввести своё. Ячейки правила маркировок
+// пересчитываются; возвращает сохранённые строки.
+func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []Row, remarks *[]Remark) ([]Row, error) {
 	if err := validateRows(rows); err != nil {
-		return err
+		return nil, err
+	}
+	if rows == nil {
+		rows = []Row{}
+	}
+	if err := s.applyRules(ctx, rows); err != nil {
+		return nil, err
 	}
 	file := repository.MarkingFile{ID: id, Sheet: sheet}
 	if err := setRows(&file, rows); err != nil {
-		return err
+		return nil, err
 	}
 	if remarks != nil {
 		list := *remarks
@@ -211,32 +228,34 @@ func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []R
 		}
 		for _, remark := range list {
 			if !knownField(remark.Field) {
-				return &service.ValidationError{Field: "remarks", Message: "Неизвестное поле замечания «" + remark.Field + "»"}
+				return nil, &service.ValidationError{Field: "remarks", Message: "Неизвестное поле замечания «" + remark.Field + "»"}
 			}
 		}
 		encoded, err := json.Marshal(list)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		file.Remarks, file.RemarkCount = encoded, len(list)
 	}
 	err := s.files.SaveMarkingTable(ctx, &file, remarks != nil)
 	switch {
 	case errors.Is(err, repository.ErrMarkingSheetChanged):
-		return &ConflictError{Message: "Таблица относится к другому листу: обновите страницу"}
+		return nil, &ConflictError{Message: "Таблица относится к другому листу: обновите страницу"}
 	case errors.Is(err, repository.ErrMarkingTableNotEmpty):
-		return &service.ValidationError{Field: "rows", Message: "Пустая таблица не сохраняется: в файле есть строки"}
+		return nil, &service.ValidationError{Field: "rows", Message: "Пустая таблица не сохраняется: в файле есть строки"}
+	case err != nil:
+		return nil, err
 	}
-	return err
+	return rows, nil
 }
 
-// validateRows — не больше MaxRows строк; у каждой строки номер больше нуля и без повторов, все 15 полей, у ячеек
-// только известные поля и статусы ok, fixed, ai, ask.
+// validateRows — не больше MaxRows строк; у каждой строки номер больше нуля и без повторов, все 15 полей сайта
+// (ячейки markFields и полей правила — по желанию), у ячеек только известные поля и статусы ok, fixed, ai, ask.
 func validateRows(rows []Row) error {
 	if len(rows) > MaxRows {
 		return &service.ValidationError{Field: "rows", Message: "Слишком много строк: больше 5000"}
 	}
-	seen, fields := make(map[int]bool, len(rows)), Fields()
+	seen, fields := make(map[int]bool, len(rows)), Fields()[:len(fieldOrder)] // заголовки списков — из Fields
 	for _, row := range rows {
 		if row.SourceRow <= 0 {
 			return &service.ValidationError{Field: "rows", Message: "Номер строки файла должен быть больше нуля"}
@@ -263,7 +282,8 @@ func validateRows(rows []Row) error {
 }
 
 func knownField(key string) bool {
-	return slices.ContainsFunc(fieldOrder, func(f Field) bool { return f.Key == key })
+	isKey := func(f Field) bool { return f.Key == key }
+	return slices.ContainsFunc(fieldOrder, isKey) || slices.ContainsFunc(markFields, isKey) || slices.ContainsFunc(ruleFields, isKey)
 }
 
 // ChangeSheet — разобрать сохранённый исходник заново по другому листу (с ИИ, как при загрузке); проверка и
@@ -289,6 +309,9 @@ func (s *Service) ChangeSheet(ctx context.Context, id int64, sheet string) (*Fil
 	defer release()
 	parsed, err := s.Process(ctx, source, size, file.Name, sheet)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.applyRules(ctx, parsed.Rows); err != nil {
 		return nil, err
 	}
 	if err := setTable(&file, parsed.Result); err != nil {
@@ -360,6 +383,9 @@ func (s *Service) ExportFile(ctx context.Context, id int64) (string, *bytes.Buff
 	if err != nil {
 		return "", nil, err
 	}
+	if err := s.applyRules(ctx, rows); err != nil {
+		return "", nil, err
+	}
 	buffer, err := Export(rows)
 	if err != nil {
 		return "", nil, err
@@ -387,5 +413,92 @@ func (s *Service) DeleteFile(ctx context.Context, id int64) error {
 	if file.SourceKey != "" {
 		s.deleteSource(ctx, id, file.SourceKey)
 	}
+	s.photoMu.Lock()
+	s.photos = slices.DeleteFunc(s.photos, func(p *filePhotos) bool { return p.id == id })
+	s.photoMu.Unlock()
 	return nil
+}
+
+// Фото строк на странице файла: превью filePhotoThumb px по большей стороне и само фото по щелчку.
+const (
+	filePhotoThumb   = 96
+	filePhotoQuality = 75
+	filePhotoCache   = 3 // файлов в кэше
+)
+
+// filePhotos — фото строк листа файла (Photos по исходнику) и их превью: sourceRow строкой → data URL.
+type filePhotos struct {
+	id     int64
+	sheet  string
+	photos map[int][]byte
+	thumbs map[string]string
+}
+
+// FileThumbs — превью фото строк сохранённого файла по текущему листу; нет файла — repository.ErrNotFound; нет
+// исходника, фото или файл не читается — пусто без ошибки.
+func (s *Service) FileThumbs(ctx context.Context, id int64) (map[string]string, error) {
+	photos, err := s.filePhotos(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return photos.thumbs, nil
+}
+
+// FilePhoto — фото строки sourceRow сохранённого файла (байты как в Excel); у строки фото нет — nil без ошибки.
+func (s *Service) FilePhoto(ctx context.Context, id int64, sourceRow int) ([]byte, error) {
+	photos, err := s.filePhotos(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return photos.photos[sourceRow], nil
+}
+
+// filePhotos — фото файла из кэша или из исходника. Исходник не скачался (кроме «нет объекта») — пусто и в кэш не
+// попадает: следующий запрос попробует снова.
+// ponytail: кэш в памяти одного экземпляра backend, filePhotoCache файлов целиком (фото — почти весь вес Excel, до
+// 3 × 200 МБ); ограничивать по байтам или держать на диске, если памяти станет мало.
+func (s *Service) filePhotos(ctx context.Context, id int64) (*filePhotos, error) {
+	file, err := s.files.MarkingFile(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	s.photoMu.Lock()
+	for _, cached := range s.photos {
+		if cached.id == id && cached.sheet == file.Sheet {
+			s.photoMu.Unlock()
+			return cached, nil
+		}
+	}
+	s.photoMu.Unlock()
+
+	loaded := &filePhotos{id: id, sheet: file.Sheet, thumbs: map[string]string{}}
+	if file.SourceKey != "" {
+		source, size, release, err := s.sources.MarkingSourceFile(ctx, file.SourceKey)
+		if err != nil && !errors.Is(err, photostore.ErrNotFound) {
+			log.Printf("marking file %d: source not read, no photos: %v", id, err)
+			return loaded, nil
+		}
+		if err == nil {
+			loaded.photos = Photos(source, size, file.Name, file.Sheet)
+			release()
+		}
+	}
+	for row, photo := range loaded.photos {
+		// Огромную картинку не декодируем (память), как photoURLs: превью у строки нет, фото по щелчку — есть.
+		config, _, err := image.DecodeConfig(bytes.NewReader(photo))
+		if err != nil || int64(config.Width)*int64(config.Height) > photoMaxPixels {
+			continue
+		}
+		if thumb := decisions.ImageThumb(photo, filePhotoThumb, filePhotoQuality); thumb != "" {
+			loaded.thumbs[strconv.Itoa(row)] = thumb
+		}
+	}
+	s.photoMu.Lock()
+	defer s.photoMu.Unlock()
+	s.photos = slices.DeleteFunc(s.photos, func(p *filePhotos) bool { return p.id == id })
+	if len(s.photos) >= filePhotoCache {
+		s.photos = slices.Delete(s.photos, 0, 1) // самый старый
+	}
+	s.photos = append(s.photos, loaded)
+	return loaded, nil
 }

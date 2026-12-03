@@ -65,6 +65,7 @@ type Field struct {
 	Key     string   `json:"key"`
 	Title   string   `json:"title"`
 	Options []string `json:"options,omitempty"`
+	Rule    bool     `json:"rule,omitempty"` // поле правила маркировок (rules.go): на сайт не копируется
 }
 
 type Result struct {
@@ -103,10 +104,11 @@ var fieldOrder = []Field{
 	{Key: "pairsPerBox", Title: "Количество пар в одной коробке"}, {Key: "totalPairs", Title: "Итого пар"},
 }
 
-// Fields — 15 полей в порядке сайта, у списков — варианты.
+// Fields — 15 полей в порядке сайта, у списков — варианты, за ними 2 поля сайта со значением «Нет» (markFields)
+// и 5 полей правила маркировок (ruleFields).
 func Fields() []Field {
-	fields := make([]Field, len(fieldOrder))
-	for i, field := range fieldOrder {
+	fields := slices.Concat(fieldOrder, markFields, ruleFields)
+	for i, field := range fields {
 		if list, ok := lists[field.Key]; ok {
 			field.Title, field.Options = list.Title, slices.Clone(list.Options)
 		}
@@ -175,7 +177,7 @@ func (r *Result) AskPending(note string) {
 	}
 }
 
-// Export — xlsx: заголовки сайта и строки; ячейки, где нужен человек, залиты жёлтым.
+// Export — xlsx: заголовки сайта и правила маркировок и строки; ячейки, где нужен человек, залиты жёлтым.
 func Export(rows []Row) (*bytes.Buffer, error) {
 	if len(rows) > MaxRows {
 		return nil, &service.ValidationError{Field: "rows", Message: "Слишком много строк: больше 5000"}

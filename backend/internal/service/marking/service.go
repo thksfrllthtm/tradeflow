@@ -9,6 +9,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
@@ -48,6 +49,9 @@ type Service struct {
 	files      FileRepository
 	sources    SourceStore
 	slot       func(first bool, model string) SlotModel
+
+	photoMu sync.Mutex
+	photos  []*filePhotos // последние открытые фото файлов (files.go), новые в конце
 }
 
 // NewService — files — загруженные файлы в БД, sources — их исходные Excel (R2); slot отдаёт модель слота: first —

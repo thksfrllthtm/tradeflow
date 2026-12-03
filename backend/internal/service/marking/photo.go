@@ -2,7 +2,8 @@ package marking
 
 // Фото из Excel — только в спорных случаях. При разборе: цвет и вид обуви, которые остались вопросом с вариантами,
 // смотрят по фото те же модели (правило combine). При проверке: замечания по цвету, виду и сезону сверяет по фото
-// первая модель с зрением. Фото есть только в .xlsx; в .xls проект их не читает.
+// первая модель с зрением. Фото .xlsx читает excelize, .xls — photo_xls.go. На странице файла — превью и фото строк
+// (Service.FileThumbs, FilePhoto).
 
 import (
 	"archive/zip"
@@ -50,12 +51,18 @@ const photoSystem = `Ты заполняешь карточку обуви дл�
 Если по фото этого не видно или ты не уверен — поставь "sure": false.
 Ответ — только JSON без пояснений: {"value":"…","sure":true}`
 
-// Photos — фото строк листа .xlsx: номер строки файла (sourceRow) → картинка строки (JPEG или PNG как в файле).
-// Своя картинка — та, что начинается в строке; картинка, начавшаяся выше, — только строке без своей и только если
-// покрывает её целиком или стоит в объединённой ячейке с этой строкой: краем зашедшая картинка соседа — не фото
-// строки. .xls, нет листа, нет фото или файл не читается — пусто.
+// Photos — фото строк листа .xlsx или .xls: номер строки файла (sourceRow) → картинка строки (JPEG или PNG как в
+// файле). Своя картинка — та, что начинается в строке; картинка, начавшаяся выше, — только строке без своей и только
+// если покрывает её целиком или (в .xlsx) стоит в объединённой ячейке с этой строкой: краем зашедшая картинка соседа —
+// не фото строки. Нет листа, нет фото или файл не читается — пусто.
 func Photos(file io.ReaderAt, size int64, fileName, sheet string) (photos map[int][]byte) {
-	if file == nil || !strings.HasSuffix(strings.ToLower(fileName), ".xlsx") {
+	name := strings.ToLower(fileName)
+	switch {
+	case file == nil:
+		return nil
+	case strings.HasSuffix(name, ".xls"):
+		return rowPhotos(xlsImages(file, size, sheet))
+	case !strings.HasSuffix(name, ".xlsx"):
 		return nil
 	}
 	book, stubs, err := openXLSX(file, size)
@@ -72,25 +79,12 @@ func Photos(file io.ReaderAt, size int64, fileName, sheet string) (photos map[in
 	if at := strings.LastIndex(sheet, clientSep); at >= 0 && !slices.Contains(book.GetSheetList(), sheet) {
 		sheet = sheet[:at]
 	}
-	photos = map[int][]byte{}
-	covering := map[int][]byte{}
 	// ponytail: GetPictures на каждый рисунок — 443 фото ≈ 5 с; быстрее — читать картинки из zip по связям drawing.
-	if images, files, err := goods.SpanningImages(file, size, book, sheet); err == nil {
-		for _, image := range images {
-			switch {
-			case image.Own && photos[image.SourceRow] == nil:
-				photos[image.SourceRow] = files[image.DataIndex]
-			case image.Covers && covering[image.SourceRow] == nil:
-				covering[image.SourceRow] = files[image.DataIndex]
-			}
-		}
+	images, files, err := goods.SpanningImages(file, size, book, sheet)
+	if err != nil {
+		images = nil
 	}
-	for row, picture := range covering {
-		if photos[row] == nil {
-			photos[row] = picture
-		}
-	}
-	if len(photos) > 0 {
+	if photos = rowPhotos(images, files); len(photos) > 0 {
 		return photos
 	}
 	// Рисунков поверх листа нет или их разметка не разобралась — картинки ячеек, как в goods.
@@ -107,6 +101,25 @@ func Photos(file io.ReaderAt, size int64, fileName, sheet string) (photos map[in
 				photos[row] = picture.File
 				break
 			}
+		}
+	}
+	return photos
+}
+
+// rowPhotos — фото строк по картинкам листа (Own и Covers): своя картинка строки важнее покрывающей.
+func rowPhotos(images []goods.SpanningImage, files [][]byte) map[int][]byte {
+	photos, covering := map[int][]byte{}, map[int][]byte{}
+	for _, image := range images {
+		switch {
+		case image.Own && photos[image.SourceRow] == nil:
+			photos[image.SourceRow] = files[image.DataIndex]
+		case image.Covers && covering[image.SourceRow] == nil:
+			covering[image.SourceRow] = files[image.DataIndex]
+		}
+	}
+	for row, picture := range covering {
+		if photos[row] == nil {
+			photos[row] = picture
 		}
 	}
 	return photos

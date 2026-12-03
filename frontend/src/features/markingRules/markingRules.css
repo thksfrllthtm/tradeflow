@@ -1,0 +1,11 @@
+/* Страница «Правила маркировок»: таблица правки в строке (как «Решения маркировок») и два блока полей (классы боковой панели). */
+.mkr-table { min-width: 1100px; }
+.mkr-table tbody tr { cursor: default; }
+.mkr-table input { width: 100%; margin: 0; }
+.mkr-add { align-self: flex-start; }
+.mkr-profiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 0 32px; }
+.mkr-profile { border-bottom: 0; }
+.mkr-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.mkr-wide { grid-column: 1 / -1; }
+/* Обёртка-fieldset без своей рамки: блокирует поля на время сохранения, раскладка — как у страницы. */
+.mkr-form { display: flex; flex-direction: column; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
