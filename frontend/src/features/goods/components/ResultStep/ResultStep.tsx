@@ -376,7 +376,7 @@ export function ResultStep({
         {header}
       </div>
 
-      {/* Проблемы расчёта — строкой внутри итогов, на месте «расчёт не завершён»: страница не прыгает при пересчёте. */}
+      {/* Проблемы расчёта — своей полосой внутри карточки итогов, над «Таможенной стоимостью». */}
       <ResultSummary result={result} calculating={calculating} delivery={delivery} sirInvoiceRows={sirMode ? includedRows.length - sirRows : null} invoiceTotal={invoiceTotal} onCompare={() => setCompareOpen(true)}
         problems={shownGroups.length > 0 ? <CalculationErrors groups={shownGroups} onBackToReview={backToReview} onPickPrices={fixedValue || wtoActive(sir) ? undefined : pickPrices} onShowRow={showRow} /> : undefined} tools={<>
         <div className="rs-sum-row">

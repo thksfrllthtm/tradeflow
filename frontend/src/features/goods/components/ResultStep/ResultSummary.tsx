@@ -18,16 +18,16 @@ type SummaryProps = {
   onCompare: () => void
   // «Таможенная стоимость [По инвойсу | По СУР]», условия СУР или, по инвойсу, касса и подбор цен.
   footer?: ReactNode
-  // Что мешает расчёту (CalculationErrors) — одной строкой: итог не посчитан — вместо «расчёт не завершён»,
-  // посчитан — в подписи «К оплате» вместо «без N из M строк». Высота карточки от него не меняется.
+  // Что мешает расчёту (CalculationErrors) — отдельной полосой во всю ширину карточки, между итогами и «Таможенной
+  // стоимостью»; есть проблемы — в подписи «К оплате» нет «без N из M строк». Нет — полосы нет.
   problems?: ReactNode
   // Справа: сохранение, экспорт и меню «⋯».
   tools: ReactNode
 }
 
 // Полоса итогов: «К оплате» (таможенная стоимость, доставка и курс — в подсказке при наведении), слагаемые,
-// «Таможенная стоимость» с кассой (footer) и инструменты. Итоги и инструменты — первой строкой, footer —
-// всегда второй, при любом режиме ТС и ширине: полоса ТС не прыгает (ResultSummary.css). Пока идёт пересчёт, итог приглушён и помечен «пересчёт…».
+// «Таможенная стоимость» с кассой (footer) и инструменты. Итоги и инструменты — первой строкой, под ними полоса
+// проблем (если есть), footer — всегда последней, при любом режиме ТС и ширине: полоса ТС не прыгает (ResultSummary.css). Пока идёт пересчёт, итог приглушён и помечен «пересчёт…».
 // Не посчитано — «—», а не ноль: ни одна строка не рассчитана — пошлина, НДС и итог не известны.
 export function ResultSummary({ result, calculating, delivery, sirInvoiceRows, invoiceTotal, onCompare, tools, footer, problems }: SummaryProps) {
   const calculated = calculatedRows(result)
@@ -65,16 +65,16 @@ export function ResultSummary({ result, calculating, delivery, sirInvoiceRows, i
     <section className={calculating ? 'rs-summary card calculating' : 'rs-summary card'} aria-label="Итоги расчёта" aria-busy={calculating}>
       <div className={notCalculated ? 'rs-sum-in' : 'rs-sum-in done'}>
         <div className="rs-sum-total">
-          {/* «≈ USD», «без N строк» (или проблемы) и «пересчёт…» — мелко в строке подписи: итог в две строки, как слагаемые. */}
+          {/* «≈ USD», «без N строк» и «пересчёт…» — мелко в строке подписи: итог в две строки, как слагаемые. */}
           <span className="rs-sum-label">К оплате{!notCalculated && <><span className="rs-sum-sub">
             {` · ≈ ${usdText(usd)}`}
             {!problems && missing > 0 && ` · без ${missing} из ${result.totals.totalCount} строк`}
             {calculating && <em> · пересчёт…</em>}
-          </span>{problems && <> · {problems}</>}</>}</span>
+          </span></>}</span>
           <span className="rs-sum-value">
-            {/* Сумма по нажатию копируется без пробелов — для вставки в Excel. «—» и «расчёт не завершён» (или главная проблема) — одной строкой. */}
+            {/* Сумма по нажатию копируется без пробелов — для вставки в Excel. «—» и «расчёт не завершён» — одной строкой. */}
             <strong aria-live="polite" className={notCalculated ? 'empty' : undefined}>{notCalculated ? '—' : <><CopyCode code={total} number />{' '}KZT</>}</strong>
-            {notCalculated && (problems ?? <span className="rs-sum-sub">расчёт не завершён{calculating && <em> · пересчёт…</em>}</span>)}
+            {notCalculated && <span className="rs-sum-sub">расчёт не завершён{calculating && <em> · пересчёт…</em>}</span>}
           </span>
           <dl className="rs-sum-tip" role="tooltip">
             <div><dt>Таможенная стоимость</dt><dd>{formatMoney(known(result.totals.customsValueKzt), 'KZT')}</dd></div>
@@ -102,6 +102,8 @@ export function ResultSummary({ result, calculating, delivery, sirInvoiceRows, i
         </dl>
         {footer}
         <div className="rs-sum-tools">{tools}</div>
+        {/* Проблемы — своей полосой под итогами, над «Таможенной стоимостью» (порядок — в ResultSummary.css). */}
+        {problems && <div className="rs-sum-problems">{problems}</div>}
       </div>
     </section>
   )

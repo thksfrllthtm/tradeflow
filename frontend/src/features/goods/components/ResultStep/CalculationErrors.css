@@ -1,13 +1,16 @@
-/* Проблемы расчёта — одна строка в карточке итогов: значок, первая проблема, «Показать» и действие. Без переноса:
-   длинный текст обрезается многоточием, высота карточки не меняется. «Показать» — все проблемы слоем поверх, как подсказка у суммы. */
-.rs-problems { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; font-size: var(--fs-sm); vertical-align: bottom; }
+/* Проблемы расчёта — строка в полосе проблем карточки итогов (.rs-sum-problems): значок, первая проблема, «Показать» и
+   действие. Без переноса: не хватает места — текст обрезается многоточием, кнопка остаётся целиком. «Показать» — все
+   проблемы слоем поверх полосы ТС, как подсказка у суммы. */
+.rs-problems { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; font-size: var(--fs-sm); }
 .rs-problems.error { color: var(--tf-error); }
 .rs-problems:is(.todo, .warn) { color: var(--tf-warn-text); }
-.rs-problems > .rs-problem-text { min-width: 0; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rs-problems > .rs-problem-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rs-problem-more { flex: none; white-space: nowrap; }
 .rs-problems .rs-problem-toggle { padding: 0; font-size: inherit; }
-/* Кнопка 28px — в строке текста: отрицательные поля, чтобы не раздвигала строку итога; не влезает — многоточие. */
-.rs-problems > .rs-problem-action { flex: 0 1 auto; min-width: 0; margin-block: -5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Кнопка — справа от текста и не сжимается; высоту полосы задаёт она (28px + поля полосы). */
+.rs-problems > .rs-problem-action { flex: none; white-space: nowrap; }
+/* Кнопка первой проблемы уже видна в полосе — в списке её не повторяем. */
+.rs-problems-list li:first-child .rs-problem-action { display: none; }
 .rs-problem-icon { display: inline-grid; flex: none; place-items: center; width: 16px; height: 16px; border-radius: 50%; font-size: var(--fs-xs); font-weight: 600; line-height: var(--lh-none); }
 .error > .rs-problem-icon { background: var(--tf-error); color: var(--tf-on-green); }
 /* Как .rs-state: «Проверить» (warn) — сплошной --tf-warn-dot, знак тёмный; «нет цены» (todo) — светлый круг с рамкой. */
@@ -15,8 +18,8 @@
 .todo > .rs-problem-icon { border: 1px solid var(--tf-warn-border); background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 .rs-problem-text b { font-weight: 600; }
 
-/* Все проблемы — под итогом (позиционируется от .rs-sum-total), не шире карточки: 100cqw — ширина контейнера rs-sum. */
-.rs-problems-list { position: absolute; top: calc(100% + 2px); left: 0; z-index: var(--z-dropdown); display: grid; width: max-content; min-width: min(320px, 100cqw); max-width: min(560px, 100cqw); margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; white-space: normal; list-style: none; }
+/* Все проблемы — под полосой проблем (позиционируется от .rs-sum-problems, от значка), не шире карточки: 100cqw — ширина контейнера rs-sum. */
+.rs-problems-list { position: absolute; top: calc(100% + 2px); left: 16px; z-index: var(--z-dropdown); display: grid; width: max-content; min-width: min(320px, 100cqw); max-width: min(560px, 100cqw); margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; white-space: normal; list-style: none; }
 .rs-problems-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 36px; padding: 4px 12px; }
 .rs-problems-list li + li { border-top: 1px solid var(--tf-border-inner); }
 .rs-problems-list .error { background: var(--tf-error-bg); color: var(--tf-error); }

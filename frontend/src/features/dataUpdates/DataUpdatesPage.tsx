@@ -290,7 +290,7 @@ export function MarkingAICard() {
   return <section className="card card-pad du-docsource" aria-labelledby="du-markingai-title">
     <div className="du-docsource-head">
       <b id="du-markingai-title">ИИ маркировок</b>
-      <span>Разбор файла: обе модели включены — ответ принимается, когда они совпали; одна — решает она; обе выключены — всё спорное идёт человеку. Вид обуви по фото — отдельная кнопка в файле.</span>
+      <span>Разбор файла: обе модели включены — ответ принимается, когда они совпали; одна — решает она; обе выключены — всё спорное идёт человеку. Вид обуви и цвет по фото — отдельная кнопка в файле.</span>
     </div>
     <div className="du-docsource-options">
       {slots.map(({ model, label, title, toggle, pick }, index) => <label key={index} className={model.enabled ? 'du-docsource-option active' : 'du-docsource-option'}>
@@ -309,11 +309,11 @@ export function MarkingAICard() {
       {/* Старый сервер photo не присылает — пункта нет. Галочка и список не блокируются по !available: выключить
           оценку и выбрать настроенную модель можно всегда. */}
       {settings && photo && <label className={photo.enabled ? 'du-docsource-option active' : 'du-docsource-option'}>
-        <input type="checkbox" aria-label="Вид обуви по фото" checked={photo.enabled} disabled={busy}
+        <input type="checkbox" aria-label="Вид обуви и цвет по фото" checked={photo.enabled} disabled={busy}
           onChange={(event) => void change(settings.first.enabled, settings.second.enabled, { photoEnabled: event.target.checked, photoModel: photo.name })} />
-        <span className="du-docsource-title">Вид обуви по фото{photo.enabled && <i className="badge ok">Включена</i>}</span>
+        <span className="du-docsource-title">Вид обуви и цвет по фото{photo.enabled && <i className="badge ok">Включена</i>}</span>
         {photo.models?.length
-          ? <select aria-label="Вид обуви по фото: выбор" value={photo.name} disabled={busy}
+          ? <select aria-label="Вид обуви и цвет по фото: выбор" value={photo.name} disabled={busy}
             onChange={(event) => void change(settings.first.enabled, settings.second.enabled, { photoEnabled: photo.enabled, photoModel: event.target.value })}>
             {(!photo.name || photo.models.includes(photo.name) ? photo.models : [photo.name, ...photo.models]).map((name) =>
               <option key={name} value={name}>{priceAIModelTitles[name] ?? name}</option>)}

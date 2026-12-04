@@ -27,7 +27,7 @@ describe('MarkingAICard', () => {
 
     expect(await screen.findByText('Разбор файла · модель 1')).toBeTruthy()
     expect(screen.getByText('Разбор файла · модель 2')).toBeTruthy()
-    expect(screen.getByText('Вид обуви по фото')).toBeTruthy()
+    expect(screen.getByText('Вид обуви и цвет по фото')).toBeTruthy()
     expect(screen.getAllByText('Включена')).toHaveLength(1)
     expect(screen.getByText('Разбор файла · модель 1').querySelector('.badge')?.textContent).toBe('Включена')
     expect(screen.queryByText('Выключена')).toBeNull()
@@ -93,7 +93,7 @@ describe('MarkingAICard', () => {
       render(<MarkingAICard />)
 
       expect(await screen.findByLabelText('Первая модель')).toBeTruthy()
-      expect(screen.queryByLabelText('Вид обуви по фото')).toBeNull()
+      expect(screen.queryByLabelText('Вид обуви и цвет по фото')).toBeNull()
       expect(screen.queryByText('Кнопка «Оценить по фото» в файле маркировки')).toBeNull()
     })
 
@@ -101,8 +101,8 @@ describe('MarkingAICard', () => {
       vi.mocked(markingApi.aiSettings).mockResolvedValue(withPhoto())
       render(<MarkingAICard />)
 
-      expect((await screen.findByLabelText('Вид обуви по фото') as HTMLInputElement).checked).toBe(true)
-      const select = screen.getByLabelText('Вид обуви по фото: выбор') as HTMLSelectElement
+      expect((await screen.findByLabelText('Вид обуви и цвет по фото') as HTMLInputElement).checked).toBe(true)
+      const select = screen.getByLabelText('Вид обуви и цвет по фото: выбор') as HTMLSelectElement
       expect(select.value).toBe('claude-sonnet-5-5')
       expect([...select.options].map((option) => option.text)).toEqual(['Claude Haiku 5.5', 'Claude Sonnet 5.5', 'Claude Opus 5.5'])
       expect(screen.getByText('Кнопка «Оценить по фото» в файле маркировки')).toBeTruthy()
@@ -112,7 +112,7 @@ describe('MarkingAICard', () => {
       vi.mocked(markingApi.aiSettings).mockResolvedValue(withPhoto())
       render(<MarkingAICard />)
 
-      fireEvent.click(await screen.findByLabelText('Вид обуви по фото'))
+      fireEvent.click(await screen.findByLabelText('Вид обуви и цвет по фото'))
 
       await waitFor(() => expect(markingApi.changeAiSettings).toHaveBeenCalledWith(true, false, { photoEnabled: false, photoModel: 'claude-sonnet-5-5' }))
       expect(markingApi.changeAiSettings).toHaveBeenCalledTimes(1)
@@ -122,7 +122,7 @@ describe('MarkingAICard', () => {
       vi.mocked(markingApi.aiSettings).mockResolvedValue(withPhoto())
       render(<MarkingAICard />)
 
-      fireEvent.change(await screen.findByLabelText('Вид обуви по фото: выбор'), { target: { value: 'claude-haiku-5-5' } })
+      fireEvent.change(await screen.findByLabelText('Вид обуви и цвет по фото: выбор'), { target: { value: 'claude-haiku-5-5' } })
 
       await waitFor(() => expect(markingApi.changeAiSettings).toHaveBeenCalledWith(true, false, { photoEnabled: true, photoModel: 'claude-haiku-5-5' }))
     })
@@ -132,8 +132,8 @@ describe('MarkingAICard', () => {
       render(<MarkingAICard />)
 
       expect(await screen.findByText('Недоступна: модель не настроена на сервере')).toBeTruthy()
-      expect((screen.getByLabelText('Вид обуви по фото') as HTMLInputElement).disabled).toBe(false)
-      expect(screen.getByLabelText('Вид обуви по фото: выбор')).toBeTruthy()
+      expect((screen.getByLabelText('Вид обуви и цвет по фото') as HTMLInputElement).disabled).toBe(false)
+      expect(screen.getByLabelText('Вид обуви и цвет по фото: выбор')).toBeTruthy()
     })
   })
 })

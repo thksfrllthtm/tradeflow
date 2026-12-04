@@ -20,6 +20,8 @@ export type ResultRow = { item: ResultItem; index: number; state: RowState; prob
 type Mark = 'bad' | 'warn' | 'todo' | 'off'
 const MARK_LABEL: Record<Mark, string> = { bad: 'Ошибка', warn: 'Проверить', todo: 'Не указана цена', off: 'Исключена' }
 const MARK: Record<ProblemTone, Mark> = { error: 'bad', warn: 'warn', todo: 'todo' }
+// Тоны проблем от самого серьёзного.
+const TONES: ProblemTone[] = ['error', 'warn', 'todo']
 
 // Значок состояния строки (12 в круге 16px): форма отличается, а не только цвет (!, ?, –).
 const STATE_ICON = { ok: CheckIcon, bad: StateErrorIcon, warn: StateWarnIcon, off: StateOffIcon, todo: StateTodoIcon }
@@ -134,11 +136,12 @@ export function ResultTable({ result, items, rows, visible, common, allColumns, 
         </td></tr>}
         {visible.map(({ item, index, state, problems, antiDumpingInfo, names, code, aiNote }) => {
           const source = items[index]
-          // Значок и текст — только у проблем, которых нет у большинства строк (общие — в баннере).
-          const reason = problems.filter((problem) => !common.has(problem.text))
+          // Значок и текст — только у проблем, которых нет у большинства строк (общие — в баннере). Самая серьёзная — первой:
+          // подпись под товаром совпадает со значком (нет кода важнее, чем нет цены).
+          const reason = problems.filter((problem) => !common.has(problem.text)).sort((a, b) => TONES.indexOf(a.tone) - TONES.indexOf(b.tone))
           // Антидемпинг не выбран — тоже «Проверить»: строка считается во «Внимании», выбор — в панели строки или в колонке «Пошлина».
           const adAsk = !item.excluded && antiDumpingTone(antiDumpingInfo) === 'ask'
-          const tone = (['error', 'warn', 'todo'] as const).find((value) => reason.some((problem) => problem.tone === value)) ?? (adAsk ? 'warn' : undefined)
+          const tone = TONES.find((value) => reason.some((problem) => problem.tone === value)) ?? (adAsk ? 'warn' : undefined)
           const mark: Mark | null = item.excluded ? 'off' : tone ? MARK[tone] : null
           const adHint = adAsk ? `${antiDumpingInfo?.text || 'Антидемпинг: выберите вариант ставки'}. Нажмите строку — выбор в панели строки.` : ''
           const markTitle = [...(item.excluded ? [] : reason).map((problem) => problem.text), adHint].filter(Boolean).join('\n')

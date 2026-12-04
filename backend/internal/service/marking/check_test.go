@@ -23,10 +23,12 @@ type photoAsk struct {
 	Name    string   `json:"name"`
 	Hints   []string `json:"hints"`
 	Remark  string   `json:"remark"`
-	Items   []struct {
-		Photo  int    `json:"photo"`
-		Source string `json:"source"`
-	} `json:"items"` // запрос «Оценить по фото» (photo_kind.go)
+	// Запрос «Оценить по фото» (photo_kind.go): списки сайта и тексты поставщика по полям.
+	Lists map[string][]string `json:"lists"`
+	Items []struct {
+		Photo  int               `json:"photo"`
+		Source map[string]string `json:"source"`
+	} `json:"items"`
 	Images []string `json:"-"`
 }
 

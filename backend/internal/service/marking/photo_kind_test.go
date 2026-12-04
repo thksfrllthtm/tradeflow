@@ -78,15 +78,21 @@ func kindService(t *testing.T, rows []Row, book []byte, first, second *fakeModel
 // sonnet — настроенный Claude Sonnet с зрением (модель оценки по фото по умолчанию).
 func sonnet(kinds map[string]string) *fakeModel { return kindModel(defaultPhotoKindModel, kinds) }
 
-// kindModel — настроенная модель name с зрением, в выборе слота только она; ответ по фото — kinds[source]
-// (вид|sure), остальное — без ответа.
-func kindModel(name string, kinds map[string]string) *fakeModel {
+// kindModel — настроенная модель name с зрением, в выборе слота только она; ответ по фото — по тексту вида
+// answers[source.kind]: «вид|sure» или «вид|sure|цвет|sure»; остальное — без ответа.
+func kindModel(name string, answers map[string]string) *fakeModel {
 	return &fakeModel{name: name, configured: true, vision: true, models: []string{name}, photo: func(request photoAsk) (string, error) {
 		items := []map[string]any{}
 		for _, item := range request.Items {
-			if kind, sure, ok := strings.Cut(kinds[item.Source], "|"); ok {
-				items = append(items, map[string]any{"photo": item.Photo, "kind": kind, "sure": sure == "true"})
+			parts := strings.Split(answers[item.Source["kind"]], "|")
+			if len(parts) < 2 {
+				continue
 			}
+			it := map[string]any{"photo": item.Photo, "kind": parts[0], "kindSure": parts[1] == "true"}
+			if len(parts) == 4 {
+				it["color"], it["colorSure"] = parts[2], parts[3] == "true"
+			}
+			items = append(items, it)
 		}
 		data, _ := json.Marshal(map[string]any{"items": items})
 		return string(data), nil
@@ -95,6 +101,11 @@ func kindModel(name string, kinds map[string]string) *fakeModel {
 
 func kindAskCell(source string) Cell {
 	return askCell(source, "ИИ не уверен", "Кеды", "Кроссовки")
+}
+
+// kindRow — строка заказа с ячейкой вида kind; цвет — правка человека, по фото не оценивается.
+func kindRow(sourceRow int, kind Cell) Row {
+	return shoeRow(sourceRow, map[string]Cell{"kind": kind, "color": {Source: "Черный", Value: "Черный", Status: StatusFixed, By: ByHuman}})
 }
 
 // Вид обуви по фото: вопрос и пустое значение получают уверенный ответ из списка, решённая ячейка с другим значением
@@ -111,17 +122,17 @@ func TestPhotoKinds(t *testing.T) {
 	learned := Cell{Source: "Обувь Ж", Value: "Туфли", Status: StatusFixed, By: ByLearned}
 	earlier := Cell{Source: "Обувь И", Value: "Кеды", Status: StatusAI, By: "deepseek · фото"}
 	rows := []Row{
-		shoeRow(2, map[string]Cell{"kind": kindAskCell("Обувь А")}),
-		shoeRow(3, map[string]Cell{"kind": kindAskCell("Обувь Б")}),
-		shoeRow(4, map[string]Cell{"kind": {Source: "Обувь В", Value: "Кроссовки", Status: StatusOK, Note: "по фото: Сапоги ковбойские"}}),
-		shoeRow(5, map[string]Cell{"kind": human}),
-		shoeRow(6, map[string]Cell{"kind": kindAskCell("Обувь Г")}),
-		shoeRow(7, map[string]Cell{"kind": kindAskCell("Обувь Д")}), // фото как у строки 2
-		shoeRow(8, map[string]Cell{"kind": learned}),
-		shoeRow(9, map[string]Cell{"kind": kindAskCell("Обувь З")}), // без фото
-		shoeRow(10, map[string]Cell{"kind": earlier}),
-		shoeRow(11, map[string]Cell{"kind": unsure}),
-		shoeRow(12, map[string]Cell{"kind": {Source: "Обувь Л", Status: StatusOK}}),
+		kindRow(2, kindAskCell("Обувь А")),
+		kindRow(3, kindAskCell("Обувь Б")),
+		kindRow(4, Cell{Source: "Обувь В", Value: "Кроссовки", Status: StatusOK, Note: "по фото: Сапоги ковбойские"}),
+		kindRow(5, human),
+		kindRow(6, kindAskCell("Обувь Г")),
+		kindRow(7, kindAskCell("Обувь Д")), // фото как у строки 2
+		kindRow(8, learned),
+		kindRow(9, kindAskCell("Обувь З")), // без фото
+		kindRow(10, earlier),
+		kindRow(11, unsure),
+		kindRow(12, Cell{Source: "Обувь Л", Status: StatusOK}),
 	}
 	model := sonnet(map[string]string{"Обувь А": "кеды|true", "Обувь Б": "Скороходы|true", "Обувь В": "Сапоги|true",
 		"Обувь Г": "Кеды|false", "Обувь Е": "Кеды|true", "Обувь Ж": "Кеды|true", "Обувь И": "Сапоги|true",
@@ -174,11 +185,86 @@ func TestPhotoKinds(t *testing.T) {
 	for n, request := range model.photoCalls {
 		var sources []string
 		for _, item := range request.Items {
-			sources = append(sources, strconv.Itoa(item.Photo)+" "+item.Source)
+			sources = append(sources, strconv.Itoa(item.Photo)+" "+item.Source["kind"])
 		}
-		if !slices.Equal(sources, wantCalls[n]) || len(request.Images) != len(wantCalls[n]) || !slices.Equal(request.Options, Options("kind")) {
+		if !slices.Equal(sources, wantCalls[n]) || len(request.Images) != len(wantCalls[n]) {
 			t.Errorf("запрос %d: %v, фото %d", n+1, sources, len(request.Images))
 		}
+	}
+}
+
+// Цвет по фото — тем же запросом и по тем же правилам, что вид, каждое поле отдельно: уверенный цвет заменяет цвет из
+// файла (was — прежний), неуверенный не трогает при уверенном виде и наоборот; вопрос получает ответ без was. Строка
+// с прошлой оценкой вида по фото идёт в запрос ради цвета, но вид не меняется; правки человека в цвете и виде не
+// трогаются; строка без ячеек-кандидатов в запрос не идёт. В запросе — списки сайта обоих полей и тексты поставщика.
+func TestPhotoKindsColor(t *testing.T) {
+	pic := func(height int) []byte { return tinyPNG(t, red, 3, height) }
+	book := kindPhotos(t, map[int][]byte{2: pic(2), 3: pic(3), 4: pic(4), 5: pic(5), 6: pic(6), 7: pic(7), 8: pic(8)})
+	black := okCell("black", "Черный")
+	earlier := Cell{Source: "Обувь Г", Value: "Кеды", Status: StatusAI, By: "deepseek · фото"}
+	humanColor := Cell{Source: "black", Value: "Черный", Status: StatusFixed, By: ByHuman}
+	humanKind := Cell{Source: "Обувь Е", Value: "Туфли", Status: StatusFixed, By: ByHuman}
+	colorAsk := askCell("пёстрый", "ИИ не уверен", "Разноцветный", "Черный")
+	learnedColor := Cell{Source: "black", Value: "Черный", Status: StatusFixed, By: ByLearned}
+	rows := []Row{
+		shoeRow(2, map[string]Cell{"kind": kindAskCell("Обувь А"), "color": black}),
+		shoeRow(3, map[string]Cell{"kind": {Source: "Обувь Б", Value: "Кроссовки", Status: StatusOK}, "color": black}),
+		shoeRow(4, map[string]Cell{"kind": {Source: "Обувь В", Value: "Кроссовки", Status: StatusOK}, "color": black}),
+		shoeRow(5, map[string]Cell{"kind": earlier, "color": black}),
+		shoeRow(6, map[string]Cell{"kind": kindAskCell("Обувь Д"), "color": humanColor}),
+		shoeRow(7, map[string]Cell{"kind": humanKind, "color": colorAsk}),
+		shoeRow(8, map[string]Cell{"kind": {Source: "Обувь Ж", Value: "Туфли", Status: StatusFixed, By: ByHuman}, "color": learnedColor}),
+	}
+	model := sonnet(map[string]string{"Обувь А": "Кеды|true|белый|true", "Обувь Б": "Сапоги|true|Белый|false",
+		"Обувь В": "Сапоги|false|Белый|true", "Обувь Г": "Сапоги|true|Белый|true", "Обувь Д": "Кеды|true|Белый|true",
+		"Обувь Е": "Кеды|true|разноцветный|true", "Обувь Ж": "Кеды|true|Белый|true"})
+	svc, files := kindService(t, rows, book, &fakeModel{name: "deepseek", configured: true}, model)
+	view, err := svc.PhotoKinds(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := defaultPhotoKindModel + " · фото"
+	white := Cell{Source: "black", Value: "Белый", Status: StatusAI, By: by, Was: "Черный"}
+	want := map[int]map[string]Cell{
+		2: {"kind": {Source: "Обувь А", Value: "Кеды", Status: StatusAI, By: by}, "color": white},
+		3: {"kind": {Source: "Обувь Б", Value: "Сапоги", Status: StatusAI, By: by, Was: "Кроссовки"}, "color": black},
+		4: {"kind": {Source: "Обувь В", Value: "Кроссовки", Status: StatusOK}, "color": white},
+		5: {"kind": earlier, "color": white},
+		6: {"kind": {Source: "Обувь Д", Value: "Кеды", Status: StatusAI, By: by}, "color": humanColor},
+		7: {"kind": humanKind, "color": {Source: "пёстрый", Value: "Разноцветный", Status: StatusAI, By: by}},
+		8: {"kind": {Source: "Обувь Ж", Value: "Туфли", Status: StatusFixed, By: ByHuman}, "color": learnedColor},
+	}
+	for _, row := range view.Rows {
+		for _, field := range []string{"kind", "color"} {
+			if got, w := row.Cells[field], want[row.SourceRow][field]; !reflect.DeepEqual(got, w) {
+				t.Errorf("строка %d, %s: %+v, ожидалось %+v", row.SourceRow, field, got, w)
+			}
+		}
+	}
+	if files.saves != 1 {
+		t.Errorf("сохранений %d", files.saves)
+	}
+
+	// Один запрос: вопросы (А, Д, Е — вопрос в цвете) раньше решённых; строка 8 — без кандидатов, не идёт.
+	if len(model.photoCalls) != 1 {
+		t.Fatalf("запросов %d, ожидалось 1", len(model.photoCalls))
+	}
+	request := model.photoCalls[0]
+	var sources []string
+	for _, item := range request.Items {
+		sources = append(sources, strconv.Itoa(item.Photo)+" "+item.Source["kind"]+" / "+item.Source["color"])
+	}
+	wantSources := []string{"1 Обувь А / black", "2 Обувь Д / black", "3 Обувь Е / пёстрый", "4 Обувь Б / black", "5 Обувь В / black",
+		"6 Обувь Г / black"}
+	if !slices.Equal(sources, wantSources) || len(request.Images) != len(wantSources) {
+		t.Errorf("запрос: %v, фото %d", sources, len(request.Images))
+	}
+	if len(request.Lists) != 2 || !slices.Equal(request.Lists["kind"], Options("kind")) || !slices.Equal(request.Lists["color"], Options("color")) {
+		t.Errorf("списки в запросе: %d полей", len(request.Lists))
+	}
+	// Промпт называет «Разноцветный» для многоцветной обуви — значение должно быть в списке цветов.
+	if !slices.Contains(Options("color"), "Разноцветный") || !strings.Contains(photoKindSystem, `"Разноцветный"`) {
+		t.Error("«Разноцветный» нет в списке цветов или в промпте")
 	}
 }
 
@@ -305,10 +391,11 @@ func TestApplyPhotoKindsReplaces(t *testing.T) {
 		{"не уверена", Cell{Value: "Кроссовки", Status: StatusOK}, false, Cell{Value: "Кроссовки", Status: StatusOK}, false},
 		{"правка человека", Cell{Value: "Туфли", Status: StatusFixed, By: ByHuman}, true, Cell{Value: "Туфли", Status: StatusFixed, By: ByHuman}, false},
 		{"память решений", Cell{Value: "Туфли", Status: StatusFixed, By: ByLearned}, true, Cell{Value: "Туфли", Status: StatusFixed, By: ByLearned}, false},
+		{"прошлая оценка по фото", Cell{Value: "Кеды", Status: StatusAI, By: "deepseek · фото"}, true, Cell{Value: "Кеды", Status: StatusAI, By: "deepseek · фото"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rows := []Row{{SourceRow: 2, Cells: map[string]Cell{"kind": tc.cell}}}
-			changed := applyPhotoKinds(rows, []kindGroup{{sourceRows: []int{2}}}, []*answer{{value: "Сапоги", sure: tc.sure}}, by)
+			changed := applyPhotoKinds(rows, []photoGroup{{sourceRows: []int{2}}}, []map[string]*answer{{"kind": {value: "Сапоги", sure: tc.sure}}}, by)
 			if got := rows[0].Cells["kind"]; changed != tc.changed || !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("%+v, изменилось %v; ожидалось %+v, %v", got, changed, tc.want, tc.changed)
 			}

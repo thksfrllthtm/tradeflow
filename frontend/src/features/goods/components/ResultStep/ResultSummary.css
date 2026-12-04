@@ -1,5 +1,6 @@
-/* Полоса итогов — одна карточка (.card, свой отступ 0 16px). Всегда две строки — при любом режиме ТС, ошибках и ширине:
-   «К оплате», слагаемые и справа инструменты; под ними «ТС [По инвойсу | …]» с кассой и подбором цен.
+/* Полоса итогов — одна карточка (.card, свой отступ 0 16px). Всегда две строки — при любом режиме ТС и ширине:
+   «К оплате», слагаемые и справа инструменты; под ними «ТС [По инвойсу | …]» с кассой и подбором цен. Есть проблемы
+   расчёта — между ними третья полоса (.rs-sum-problems).
    Карточка — контейнер запросов по своей ширине: с панелью «Подбор кода» она уже окна. z-index — чтобы
    меню «⋯» и «Подбор цен» были над прилипающей шапкой таблицы (контейнер — свой слой). */
 .rs-summary { container: rs-sum / inline-size; position: relative; z-index: calc(var(--z-raised) + 3); padding: 0 16px; }
@@ -10,25 +11,17 @@
 .rs-sum-label { color: var(--tf-muted); font-size: var(--fs-xs); white-space: nowrap; }
 .rs-sum-label .rs-sum-sub { font-size: var(--fs-xs); }
 .rs-sum-label, .rs-sum-value { min-width: 0; }
-/* С проблемами (CalculationErrors) подпись — flex: при нехватке места сжимается текст проблемы (многоточие), а не карточка;
-   pre — чтобы не терялись пробелы « · » на стыках. Шрифт — как у подписи. */
-.rs-sum-label:has(.rs-problems) { display: flex; align-items: center; white-space: pre; }
-.rs-sum-label .rs-problems { font-size: inherit; }
-/* Кнопка действия — только в строке суммы (итог не посчитан): в мелкой подписи ей не место, действия — в списке «Показать».
-   В строке суммы кнопка первой проблемы уже видна — в списке её не повторяем. По центру строки: «—» не сдвигается. */
-.rs-sum-label .rs-problems > .rs-problem-action, .rs-sum-value .rs-problems-list li:first-child .rs-problem-action { display: none; }
-.rs-sum-value > .rs-problems { align-self: center; }
 .rs-sum-value { display: flex; align-items: baseline; gap: 8px; }
 .rs-sum-value strong { color: var(--tf-text); font-size: var(--fs-xl); font-weight: 600; letter-spacing: 0; line-height: var(--lh-tight); white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); transition: opacity var(--tf-transition); }
 .rs-sum-value strong button.copy-code { padding: 0; }
 .rs-summary.calculating .rs-sum-value strong { opacity: .45; }
-/* Итог не посчитан: «—» размером с остальные суммы, «расчёт не завершён» или главная проблема — мелко рядом. */
+/* Итог не посчитан: «—» размером с остальные суммы, «расчёт не завершён» — мелко рядом. */
 .rs-sum-value strong.empty { font-size: var(--fs-base); line-height: var(--lh-text); }
 .rs-sum-sub { color: var(--tf-muted); font-size: var(--fs-sm); white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .rs-sum-sub em { font-style: normal; }
-/* Подсказка при наведении на «К оплате»: таможенная стоимость, доставка, курс. Не над проблемами: у них свой слой. */
+/* Подсказка при наведении на «К оплате»: таможенная стоимость, доставка, курс. */
 .rs-sum-tip { position: absolute; top: calc(100% + 2px); left: 0; z-index: var(--z-dropdown); display: none; gap: 6px; min-width: 320px; margin: 0; padding: 12px 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); }
-.rs-sum-value:is(:hover, :focus-within):not(:has(.rs-problems:is(:hover, :focus-within))) ~ .rs-sum-tip { display: grid; }
+.rs-sum-value:is(:hover, :focus-within) ~ .rs-sum-tip { display: grid; }
 .rs-step .rs-sum-diff { padding: 0; font-size: inherit; font-weight: 600; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 .rs-sum-tip div { display: flex; justify-content: space-between; gap: 16px; font-size: var(--fs-md); }
 .rs-sum-tip dt { color: var(--tf-muted); }
@@ -50,8 +43,12 @@
 /* Справа — сохранение, «К проверке строк», экспорт и «⋯». */
 .rs-sum-tools { order: 2; display: flex; flex: none; margin-left: auto; padding: 6px 0; }
 .rs-sum-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-/* «Таможенная стоимость [По инвойсу | По СУР]» и касса — второй строкой через тонкую линию; по СУР — бежевая. */
-.rs-sum-in > .sir-bar { order: 3; flex: 1 0 100%; margin: 0 -16px; padding: 6px 16px; border: 0; border-top: 1px solid var(--tf-border-inner); border-radius: 0; border-end-start-radius: var(--tf-radius-card); border-end-end-radius: var(--tf-radius-card); background: transparent; }
+/* Проблемы расчёта (CalculationErrors) — своей полосой во всю ширину под итогами, над «Таможенной стоимостью»; цвет — по
+   главной проблеме: ошибка — красная, нет цены и предупреждения — жёлтые. relative — список «Показать» открывается от неё вниз. */
+.rs-sum-problems { position: relative; order: 3; display: flex; flex: 1 0 100%; align-items: center; min-width: 0; min-height: 37px; margin: 0 -16px; padding: 4px 16px; border-top: 1px solid var(--tf-warn-border); background: var(--tf-warn-bg); }
+.rs-sum-problems:has(> .rs-problems.error) { border-top-color: var(--tf-error-border); background: var(--tf-error-bg); }
+/* «Таможенная стоимость [По инвойсу | По СУР]» и касса — последней строкой через тонкую линию; по СУР — бежевая. */
+.rs-sum-in > .sir-bar { order: 4; flex: 1 0 100%; margin: 0 -16px; padding: 6px 16px; border: 0; border-top: 1px solid var(--tf-border-inner); border-radius: 0; border-end-start-radius: var(--tf-radius-card); border-end-end-radius: var(--tf-radius-card); background: transparent; }
 /* Режим СУР — выбранный режим, не предупреждение: зелёный «выбранного», жёлтый только у предупреждений. */
 .rs-sum-in > .sir-bar.on { border-top-color: var(--tf-green-border); background: var(--tf-green-soft); }
 /* У каждого режима свой цвет: ИТП — синий, ИТС — фиолетовый, ВТО — бирюзовый (та же заливка — у колонки ИТС и у строк со ставкой ВТО в таблице). */

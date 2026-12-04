@@ -109,7 +109,7 @@ export const markingApi = {
   // Разобрать заново по другому листу (нужен сохранённый исходник); проверка и отметка о выгрузке сбрасываются.
   changeSheet: (id: number, sheet: string) =>
     request<MarkingFile>(`${filePath(id)}/sheet`, { method: 'POST', body: JSON.stringify({ sheet }) }).then(file),
-  // Вид обуви по фото каждой строки (ИИ на сервере, до ~4 минут); ответ — файл после сохранения таблицы.
+  // Вид обуви и цвет по фото каждой строки (ИИ на сервере, до ~4 минут); ответ — файл после сохранения таблицы.
   photoKinds: (id: number) => request<MarkingFile>(`${filePath(id)}/photo-kinds`, { method: 'POST' }).then(file),
   // ИИ проверяет СОХРАНЁННУЮ таблицу (ничего не меняет — только замечания, они сохраняются на сервере).
   checkFile: (id: number) => request<MarkingCheck>(`${filePath(id)}/check`, { method: 'POST' }),

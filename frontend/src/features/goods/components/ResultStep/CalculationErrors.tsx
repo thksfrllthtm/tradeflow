@@ -19,8 +19,8 @@ const countText = (group: ProblemGroup) => group.rows.length > 0 ? ` — ${rowsT
 const ICON = { error: StateErrorIcon, todo: StateTodoIcon, warn: StateWarnIcon }
 const ProblemIcon = ({ tone }: { tone: ProblemGroup['tone'] }) => { const Icon = ICON[tone]; return <span className="rs-problem-icon"><Icon size={12} /></span> }
 
-// Проблемы расчёта — одна строка в карточке итогов (ResultSummary): первая (главная) проблема со счётчиком строк,
-// «и ещё N» и кнопка действия. «Показать» открывает слой со всеми проблемами и номерами строк (номер — переход
+// Проблемы расчёта — строка в полосе проблем карточки итогов (ResultSummary): первая (главная) проблема со счётчиком
+// строк, «и ещё N» и кнопка действия. «Показать» открывает слой со всеми проблемами и номерами строк (номер — переход
 // к строке); закрывается повторным нажатием, Esc и щелчком мимо. Ошибки (нет кода, ставок) — красные, нет цены —
 // следующий шаг (жёлтый), предупреждения — жёлтые.
 export function CalculationErrors({ groups, onBackToReview, onPickPrices, onShowRow }: Props) {
