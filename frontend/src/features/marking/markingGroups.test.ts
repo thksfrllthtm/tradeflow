@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingCell, MarkingResult, MarkingRow } from './markingApi'
-import { applyDecision, applyEdit, applyToRows, askByField, BY_CALC, RowFilter, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, nextAsk, recountRow, remarkCells, remarkRowSet, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, toClipboardText } from './markingGroups'
+import { applyDecision, applyEdit, applyToRows, askByField, AskGroup, askGroups, BY_CALC, canRemember, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, RowFilter, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, nextAsk, recountRow, rememberFits, remarkCells, remarkRowSet, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, toClipboardText } from './markingGroups'
 
 const fields = [
   { key: 'brand', title: 'Торговая марка', options: ['24PFM', 'Nike'] },
@@ -882,5 +882,378 @@ describe('пересчёт количеств при ответе', () => {
     const next = applyToRows(before, 'boxes', [2], '10')
     expect(next.rows[0].cells.totalPairs).toEqual({ source: '', value: '120', status: 'fixed', by: 'расчёт', note: 'посчитано: коробок × пар в коробке' })
     expect(next.rows[1]).toBe(before.rows[1])
+  })
+})
+
+describe('rememberFits', () => {
+  it('подходит, если таких же ячеек (текст и значение) больше одной или текст в поле один раз', () => {
+    // «иск. кожа» с пустым значением — две ячейки.
+    expect(rememberFits(data(), 'upper', 'ИСК. КОЖА', '')).toBe(true)
+    // «иск.кожа» без пробела — единственная ячейка с таким текстом.
+    expect(rememberFits(data(), 'upper', 'иск.кожа', '')).toBe(true)
+  })
+
+  it('не подходит: ячейка одна, а текст в поле встречается с другими значениями; текста нет', () => {
+    expect(rememberFits(data(), 'upper', 'иск. кожа', 'Текстиль')).toBe(false)
+    expect(rememberFits(data(), 'upper', 'сетка', '')).toBe(false)
+  })
+})
+
+describe('askGroups', () => {
+  const ruleFields = [...fields, { key: 'document', title: 'Документ соответствия', rule: true }]
+  const countFields = [...fields, { key: 'boxes', title: 'Коробок' }, { key: 'totalPairs', title: 'Итого пар' }]
+
+  it('вопросы с тем же текстом (регистр, пробелы) и значением — одна группа; другой текст или поле — свои; не-вопросы не попадают', () => {
+    expect(askGroups(data())).toEqual([
+      { key: 'upper\u0000иск. кожа\u0000', field: 'upper', text: 'Иск.  Кожа', note: 'не узнали', value: '', indexes: [0, 1] },
+      { key: 'upper\u0000иск.кожа\u0000', field: 'upper', text: 'иск.кожа', note: '', value: '', indexes: [2] },
+      { key: 'lining\u0000иск. кожа\u0000', field: 'lining', text: 'иск. кожа', note: '', value: '', indexes: [0] },
+    ])
+  })
+
+  it('одинаковый текст с разными значениями — разные группы', () => {
+    const table = result([{ upper: cell('кожа', '', 'ask') }, { upper: cell('Кожа', 'Текстиль', 'ask') }, { upper: cell('кожа', '', 'ask') }])
+    expect(askGroups(table).map(({ key, text, value, indexes }) => ({ key, text, value, indexes }))).toEqual([
+      { key: 'upper\u0000кожа\u0000', text: 'кожа', value: '', indexes: [0, 2] },
+      { key: 'upper\u0000кожа\u0000Текстиль', text: 'Кожа', value: 'Текстиль', indexes: [1] },
+    ])
+  })
+
+  it('ё и е не различаются', () => {
+    const table = result([{ upper: cell('Ёлочка', '', 'ask') }, { upper: cell(' елочка  ', '', 'ask') }])
+    expect(askGroups(table).map(({ key, text, indexes }) => ({ key, text, indexes }))).toEqual([{ key: 'upper\u0000елочка\u0000', text: 'Ёлочка', indexes: [0, 1] }])
+  })
+
+  it('пустые тексты (и из пробелов) с разными значениями — одна группа на поле', () => {
+    const table = result([
+      { upper: cell('', '', 'ask') }, { upper: cell(' ', 'Текстиль', 'ask') }, { upper: cell('', 'Натуральная кожа', 'ask') }, { upper: cell('', '', 'ok') },
+    ])
+    expect(askGroups(table)).toEqual([{ key: 'upper\u0000', field: 'upper', text: '', note: '', value: '', indexes: [0, 1, 2] }])
+  })
+
+  it('поле правила — по пояснению (note), а не по тексту из файла', () => {
+    const table = { ...result([
+      { document: cell('a', '', 'ask', { note: 'нет правила для 40–45' }) },
+      { document: cell('b', 'ЕАЭС RU Д-1', 'ask', { note: 'нет правила для 40–45' }) },
+      { document: cell('a', '', 'ask', { note: 'другое' }) },
+      { document: cell('a', '', 'ask') },
+      { document: cell('a', '', 'ok', { note: 'другое' }) },
+    ]), fields: ruleFields }
+    expect(askGroups(table)).toEqual([
+      { key: 'document\u0000note\u0000нет правила для 40–45', field: 'document', text: 'a', note: 'нет правила для 40–45', value: '', indexes: [0, 1] },
+      { key: 'document\u0000note\u0000другое', field: 'document', text: 'a', note: 'другое', value: '', indexes: [2] },
+      { key: 'document\u0000note\u0000', field: 'document', text: 'a', note: '', value: '', indexes: [3] },
+    ])
+  })
+
+  it('количества с причиной boxes или sizes — каждая ячейка своя группа; без причины — как обычное поле', () => {
+    const table = { ...result([
+      { totalPairs: cell('120', '120', 'ask', { reason: 'boxes', note: 'итого 120 не делится на 7 коробок' }) },
+      { totalPairs: cell('120', '120', 'ask', { reason: 'boxes', note: 'итого 120 не делится на 7 коробок' }) },
+      { totalPairs: cell('120', '120', 'ask') },
+      { totalPairs: cell('120', '120', 'ask', { reason: 'sizes' }) },
+      { totalPairs: cell('120', '120', 'ask') },
+    ]), fields: countFields }
+    expect(askGroups(table).map(({ key, note, indexes }) => ({ key, note, indexes }))).toEqual([
+      { key: 'totalPairs\u0000120\u0000120', note: '', indexes: [2, 4] },
+      { key: 'totalPairs\u0000#0', note: 'итого 120 не делится на 7 коробок', indexes: [0] },
+      { key: 'totalPairs\u0000#1', note: 'итого 120 не делится на 7 коробок', indexes: [1] },
+      { key: 'totalPairs\u0000#3', note: '', indexes: [3] },
+    ])
+  })
+
+  it('порядок — по полям, внутри поля по убыванию числа ячеек, при равенстве — по первому появлению', () => {
+    const table = result([
+      { lining: cell('сетка', '', 'ask'), upper: cell('замша', '', 'ask') },
+      { upper: cell('кожа', '', 'ask'), brand: cell('найк', '', 'ask') },
+      { upper: cell('кожа', '', 'ask') },
+      { upper: cell('текстиль', '', 'ask') },
+    ])
+    expect(askGroups(table).map(({ field, text, indexes }) => [field, text, indexes])).toEqual([
+      ['brand', 'найк', [1]],
+      ['upper', 'кожа', [1, 2]],
+      ['upper', 'замша', [0]],
+      ['upper', 'текстиль', [3]],
+      ['lining', 'сетка', [0]],
+    ])
+  })
+
+  it('вопросов нет — пусто', () => {
+    expect(askGroups(result([{ upper: cell('a', 'Текстиль', 'fixed') }]))).toEqual([])
+    expect(askGroups(result([]))).toEqual([])
+  })
+})
+
+describe('matchesColumnFilter', () => {
+  const row: MarkingRow = { sourceRow: 2, cells: {
+    upper: cell(' Иск.  Кожа ', 'Искусственная Ёлочка', 'ask'),
+    lining: cell('текстиль', 'Текстиль', 'ok'),
+  } }
+
+  it('нет ячейки поля — не подходит даже без условий', () => {
+    expect(matchesColumnFilter(row, { field: 'brand', by: 'source' })).toBe(false)
+  })
+
+  it('без условий — подходит любая строка с ячейкой', () => {
+    expect(matchesColumnFilter(row, { field: 'upper', by: 'source' })).toBe(true)
+    expect(matchesColumnFilter(row, { field: 'lining', by: 'value' })).toBe(true)
+  })
+
+  it('values — ключ текста (sourceKey) из набора; пустой набор — ничего', () => {
+    expect(matchesColumnFilter(row, { field: 'upper', by: 'source', values: new Set(['иск. кожа']) })).toBe(true)
+    expect(matchesColumnFilter(row, { field: 'upper', by: 'source', values: new Set(['текстиль', 'замша']) })).toBe(false)
+    expect(matchesColumnFilter(row, { field: 'upper', by: 'source', values: new Set() })).toBe(false)
+    // by value — сравнивается значение, а не текст из файла.
+    expect(matchesColumnFilter(row, { field: 'upper', by: 'value', values: new Set(['искусственная елочка']) })).toBe(true)
+    expect(matchesColumnFilter(row, { field: 'upper', by: 'value', values: new Set(['иск. кожа']) })).toBe(false)
+  })
+
+  it('contains — подстрока без учёта регистра, ё и лишних пробелов; пустой contains не мешает', () => {
+    expect(matchesColumnFilter(row, { field: 'upper', by: 'source', contains: 'КОЖА' })).toBe(true)
+    expect(matchesColumnFilter(row, { field: 'upper', by: 'source', contains: '  иск.   к' })).toBe(true)
+    expect(matchesColumnFilter(row, { field: 'upper', by: 'source', contains: 'замша' })).toBe(false)
+    expect(matchesColumnFilter(row, { field: 'upper', by: 'value', contains: 'ЕЛОЧ' })).toBe(true)
+    expect(matchesColumnFilter(row, { field: 'upper', by: 'value', contains: 'кожа' })).toBe(false)
+    expect(matchesColumnFilter(row, { field: 'upper', by: 'source', contains: '' })).toBe(true)
+    expect(matchesColumnFilter(row, { field: 'upper', by: 'source', contains: '   ' })).toBe(true)
+  })
+
+  it('asksOnly — только вопросы', () => {
+    expect(matchesColumnFilter(row, { field: 'upper', by: 'source', asksOnly: true })).toBe(true)
+    expect(matchesColumnFilter(row, { field: 'lining', by: 'source', asksOnly: true })).toBe(false)
+    expect(matchesColumnFilter(row, { field: 'lining', by: 'source', asksOnly: false })).toBe(true)
+  })
+
+  it('условия складываются через И', () => {
+    expect(matchesColumnFilter(row, { field: 'lining', by: 'source', values: new Set(['текстиль']), contains: 'текст' })).toBe(true)
+    expect(matchesColumnFilter(row, { field: 'lining', by: 'source', values: new Set(['текстиль']), asksOnly: true })).toBe(false)
+    expect(matchesColumnFilter(row, { field: 'lining', by: 'source', values: new Set(['текстиль']), contains: 'кожа' })).toBe(false)
+    expect(matchesColumnFilter(row, { field: 'upper', by: 'source', values: new Set(['текстиль']), contains: 'кожа', asksOnly: true })).toBe(false)
+  })
+})
+
+describe('filterOptions', () => {
+  it('по тексту из файла: группы по sourceKey, первое написание, число ячеек и вопросов, по убыванию ячеек', () => {
+    expect(filterOptions(data(), 'upper', 'source')).toEqual([
+      { key: 'иск. кожа', text: 'Иск.  Кожа', cells: 4, asks: 2 },
+      { key: 'иск.кожа', text: 'иск.кожа', cells: 1, asks: 1 },
+    ])
+  })
+
+  it('по значению; при равенстве — по первому появлению', () => {
+    expect(filterOptions(data(), 'upper', 'value')).toEqual([
+      { key: '', text: '', cells: 3, asks: 3 },
+      { key: 'искусственная кожа', text: 'Искусственная кожа', cells: 1, asks: 0 },
+      { key: 'текстиль', text: 'Текстиль', cells: 1, asks: 0 },
+    ])
+  })
+
+  it('больше ячеек — выше, даже если появился позже', () => {
+    const table = result([{ upper: cell('a', '', 'ok') }, { upper: cell('B', '', 'ask') }, { upper: cell('b', '', 'ok') }])
+    expect(filterOptions(table, 'upper', 'source')).toEqual([
+      { key: 'b', text: 'B', cells: 2, asks: 1 },
+      { key: 'a', text: 'a', cells: 1, asks: 0 },
+    ])
+  })
+
+  it('строки без ячейки поля пропускаются; поля нигде нет — пусто', () => {
+    expect(filterOptions(data(), 'lining', 'source')).toEqual([
+      { key: 'иск. кожа', text: 'иск. кожа', cells: 1, asks: 1 },
+      { key: 'текстиль', text: 'текстиль', cells: 1, asks: 0 },
+    ])
+    expect(filterOptions(data(), 'brand', 'source')).toEqual([])
+  })
+})
+
+describe('fillRows', () => {
+  it('значение (обрезанное) в выбранные строки как правка человека; остальное — те же объекты', () => {
+    const before = data()
+    const { result: next, filled, skipped } = fillRows(before, 'upper', [2, 1], '  Текстиль ')
+    expect([filled, skipped]).toEqual([2, 0])
+    expect(next.rows[1].cells.upper).toEqual({ source: 'иск. кожа', value: 'Текстиль', status: 'fixed', by: 'человек' })
+    expect(next.rows[2].cells.upper).toEqual({ source: 'иск.кожа', value: 'Текстиль', status: 'fixed', by: 'человек' })
+    expect(next.rows[0]).toBe(before.rows[0])
+    expect(next.rows[3]).toBe(before.rows[3])
+    expect(next.rows[1].cells.lining).toBe(before.rows[1].cells.lining)
+  })
+
+  it('как applyEdit: варианты и пояснение остаются, причина и замена ИИ (was) убираются, количества пересчитываются', () => {
+    const table = result([
+      { upper: cell('туфли', 'Текстиль', 'ai', { by: 'claude · фото', was: 'Туфли', options: ['Текстиль'], note: 'по фото' }) },
+      { boxes: cell('', '', 'ask', { reason: 'boxes' }), pairsPerBox: cell('12', '12', 'ok'), totalPairs: cell('', '', 'ok') },
+    ])
+    expect(fillRows(table, 'upper', [0], 'Натуральная кожа').result.rows[0].cells.upper)
+      .toEqual({ source: 'туфли', value: 'Натуральная кожа', status: 'fixed', by: 'человек', options: ['Текстиль'], note: 'по фото' })
+    const counted = fillRows(table, 'boxes', [1], '10').result.rows[1].cells
+    expect(counted.boxes).toEqual({ source: '', value: '10', status: 'fixed', by: 'человек' })
+    expect(counted.totalPairs).toEqual({ source: '', value: '120', status: 'fixed', by: 'расчёт', note: 'посчитано: коробок × пар в коробке' })
+  })
+
+  it('строки без ячейки поля пропускаются', () => {
+    const before = data()
+    const { result: next, filled, skipped } = fillRows(before, 'lining', [0, 1, 2], 'Текстиль')
+    expect([filled, skipped]).toEqual([2, 1])
+    expect(next.rows[2]).toBe(before.rows[2])
+  })
+
+  it('повторы индексов считаются один раз', () => {
+    const { result: next, filled, skipped } = fillRows(data(), 'upper', [1, 1, 2, 2], 'Текстиль')
+    expect([filled, skipped]).toEqual([2, 0])
+    expect(next.rows.map((row) => row.cells.upper.value)).toEqual(['', 'Текстиль', 'Текстиль', 'Искусственная кожа', 'Текстиль'])
+  })
+
+  it('пустое значение на несколько строк — ничего не меняется, все пропущены', () => {
+    const before = data()
+    expect(fillRows(before, 'upper', [0, 1, 1], '   ')).toEqual({ result: before, filled: 0, skipped: 2 })
+    expect(fillRows(before, 'upper', [0, 1, 1], '   ').result).toBe(before)
+    expect(fillRows(before, 'upper', [3, 4], '').result).toBe(before)
+  })
+
+  it('пустое значение в одну строку — очищает её', () => {
+    const { result: next, filled, skipped } = fillRows(data(), 'upper', [3], ' ')
+    expect([filled, skipped]).toEqual([1, 0])
+    expect(next.rows[3].cells.upper).toEqual({ source: 'ИСК. КОЖА', value: '', status: 'fixed', by: 'человек' })
+  })
+
+  it('ничего не заполнено — тот же объект', () => {
+    const before = data()
+    const none = fillRows(before, 'lining', [2], 'Текстиль')
+    expect(none.result).toBe(before)
+    expect([none.filled, none.skipped]).toEqual([0, 1])
+    expect(fillRows(before, 'upper', [], 'Текстиль')).toEqual({ result: before, filled: 0, skipped: 0 })
+  })
+
+  it('поле правила — заполняются только вопросы, остальные ячейки не трогаются и идут в пропущенные', () => {
+    const before = { ...result([
+      { document: cell('', '', 'ask') },
+      { document: cell('', 'ЕАЭС RU Д-1', 'ok', { by: 'правило' }) },
+      { document: cell('', '36–37: 1; 40–45: ?', 'ask', { note: 'нет правила для 40–45' }) },
+      { document: cell('', 'ЕАЭС RU Д-2', 'fixed', { by: BY_HUMAN }) },
+      { document: cell('', '', 'ok') },
+    ]), fields: [...fields, { key: 'document', title: 'Документ соответствия', rule: true }] }
+    const { result: next, filled, skipped } = fillRows(before, 'document', [0, 1, 2, 3, 4], 'ЕАЭС RU Д-3')
+    expect([filled, skipped]).toEqual([2, 3])
+    expect(next.rows[0].cells.document).toEqual({ source: '', value: 'ЕАЭС RU Д-3', status: 'fixed', by: 'человек' })
+    expect(next.rows[2].cells.document).toEqual({ source: '', value: 'ЕАЭС RU Д-3', status: 'fixed', by: 'человек', note: 'нет правила для 40–45' })
+    expect(next.rows[1]).toBe(before.rows[1])
+    expect(next.rows[3]).toBe(before.rows[3])
+    expect(next.rows[4]).toBe(before.rows[4])
+  })
+
+  it('поле правила без вопросов среди выбранных — тот же объект', () => {
+    const before = { ...result([{ document: cell('', 'ЕАЭС RU Д-1', 'ok', { by: 'правило' }) }]),
+      fields: [...fields, { key: 'document', title: 'Документ соответствия', rule: true }] }
+    expect(fillRows(before, 'document', [0], 'X')).toEqual({ result: before, filled: 0, skipped: 1 })
+    expect(fillRows(before, 'document', [0], 'X').result).toBe(before)
+  })
+
+  it('не мутирует исходный объект', () => {
+    const before = data()
+    const copy = structuredClone(before)
+    fillRows(before, 'upper', [0, 1, 2], 'Текстиль')
+    expect(before).toEqual(copy)
+  })
+})
+
+describe('canRemember', () => {
+  const no = (reason: string) => ({ ok: false, reason })
+
+  it('вся группа одного текста выбрана — можно', () => {
+    expect(canRemember(data(), 'upper', [0, 1])).toEqual({ ok: true })
+    expect(canRemember(data(), 'upper', [1, 0])).toEqual({ ok: true })
+  })
+
+  it('одиночная ячейка с текстом, который больше нигде в поле не встречается, — можно', () => {
+    expect(canRemember(data(), 'upper', [2])).toEqual({ ok: true })
+  })
+
+  it('выбраны не все вопросы с этим текстом — нельзя', () => {
+    expect(canRemember(data(), 'upper', [0])).toEqual(no('выбраны не все строки с этим текстом'))
+    // Выбраны только не-вопросы, а вопросы с тем же текстом остались.
+    expect(canRemember(data(), 'upper', [3, 4])).toEqual(no('выбраны не все строки с этим текстом'))
+  })
+
+  it('разные тексты среди выбранных — нельзя', () => {
+    expect(canRemember(data(), 'upper', [1, 2])).toEqual(no('разные тексты в файле'))
+    expect(canRemember(data(), 'upper', [0, 1, 2])).toEqual(no('разные тексты в файле'))
+  })
+
+  it('текст в файле с разными значениями, а выбранная ячейка одна такая — нельзя', () => {
+    const table = result([{ upper: cell('кожа', '', 'ask') }, { upper: cell('Кожа', 'Текстиль', 'ok') }])
+    expect(canRemember(table, 'upper', [0])).toEqual(no('этот текст в файле с разными значениями'))
+  })
+
+  it('пусто в файле — нельзя', () => {
+    const table = result([{ upper: cell('', '', 'ask') }, { upper: cell('  ', '', 'ask') }])
+    expect(canRemember(table, 'upper', [0, 1])).toEqual(no('в файле пусто'))
+  })
+
+  it('нет ячеек: пустой выбор или у строки нет ячейки поля', () => {
+    expect(canRemember(data(), 'upper', [])).toEqual(no('нет ячеек'))
+    expect(canRemember(data(), 'lining', [2])).toEqual(no('нет ячеек'))
+    expect(canRemember(data(), 'lining', [0, 2])).toEqual(no('нет ячеек'))
+  })
+
+  it('не поле-список или поле правила — нельзя', () => {
+    expect(canRemember(data(), 'article', [0])).toEqual(no('не поле-список'))
+    expect(canRemember(data(), 'missing', [0])).toEqual(no('не поле-список'))
+    const rule = { ...result([{ document: cell('Д-1', '', 'ask') }]),
+      fields: [...fields, { key: 'document', title: 'Документ соответствия', options: ['Д-1'], rule: true }] }
+    expect(canRemember(rule, 'document', [0])).toEqual(no('поле правила'))
+  })
+})
+
+describe('nextGroup', () => {
+  const g = (key: string, field: string): AskGroup => ({ key, field, text: key, note: '', value: '', indexes: [0] })
+  const keys = ['brand', 'article', 'upper', 'lining']
+  const groups = [g('b1', 'brand'), g('u1', 'upper'), g('u2', 'upper'), g('l1', 'lining')]
+
+  it('без текущей — первая группа', () => {
+    expect(nextGroup(groups, null, keys)).toBe(groups[0])
+  })
+
+  it('следующая в том же столбце; столбец закончился — первая в следующем', () => {
+    expect(nextGroup(groups, { key: 'u1', field: 'upper' }, keys)).toBe(groups[2])
+    expect(nextGroup(groups, { key: 'u2', field: 'upper' }, keys)).toBe(groups[3])
+  })
+
+  it('после последней — по кругу; единственная — она же', () => {
+    expect(nextGroup(groups, { key: 'l1', field: 'lining' }, keys)).toBe(groups[0])
+    const one = [g('u1', 'upper')]
+    expect(nextGroup(one, { key: 'u1', field: 'upper' }, keys)).toBe(one[0])
+  })
+
+  it('текущей нет в списке (решена) — первая в её столбце, иначе первая в следующем столбце, иначе первая', () => {
+    expect(nextGroup(groups, { key: 'u0', field: 'upper' }, keys)).toBe(groups[1])
+    // В «Артикуле» групп нет — первая в следующем столбце, а не первая вообще.
+    expect(nextGroup(groups, { key: 'a1', field: 'article' }, keys)).toBe(groups[1])
+    expect(nextGroup(groups, { key: 'l0', field: 'lining' }, keys)).toBe(groups[3])
+    // После «Подкладки» столбцов нет — по кругу.
+    const early = [g('b1', 'brand'), g('u1', 'upper')]
+    expect(nextGroup(early, { key: 'l0', field: 'lining' }, keys)).toBe(early[0])
+  })
+
+  it('групп нет — null', () => {
+    expect(nextGroup([], null, keys)).toBeNull()
+    expect(nextGroup([], { key: 'u1', field: 'upper' }, keys)).toBeNull()
+  })
+})
+
+describe('initialFields', () => {
+  it('артикул и бренд всегда, плюс поля с вопросами — в порядке полей', () => {
+    expect(initialFields(data())).toEqual(['brand', 'article', 'upper', 'lining'])
+    expect(initialFields(result([{ upper: cell('a', 'Текстиль', 'ok'), lining: cell('', '', 'ask') }]))).toEqual(['brand', 'article', 'lining'])
+  })
+
+  it('вопросов нет — только артикул и бренд', () => {
+    expect(initialFields(result([{ upper: cell('a', 'Текстиль', 'fixed') }]))).toEqual(['brand', 'article'])
+    expect(initialFields(result([]))).toEqual(['brand', 'article'])
+  })
+
+  it('порядок — по result.fields; артикула и бренда нет в полях — их нет и в ответе', () => {
+    const reordered = { ...result([{ upper: cell('', '', 'ask') }]), fields: [fields[2], fields[1], fields[0], fields[3]] }
+    expect(initialFields(reordered)).toEqual(['upper', 'article', 'brand'])
+    const plain = { ...result([{ lining: cell('', '', 'ask') }]), fields: [fields[2], fields[3]] }
+    expect(initialFields(plain)).toEqual(['lining'])
   })
 })

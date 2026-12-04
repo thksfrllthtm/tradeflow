@@ -14,7 +14,7 @@ import { plural } from '@/shared/lib/plural'
 import { paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
-import { BY_HUMAN, MarkingScope, RemarkGroup, RowFilter, applyDecision, applyEdit, applyToRows, askByField, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, nextAsk, remarkCells, remarkRowSet, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, sourceKey, toClipboardText } from './markingGroups'
+import { BY_HUMAN, MarkingScope, RemarkGroup, RowFilter, applyDecision, applyEdit, applyToRows, askByField, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, nextAsk, remarkCells, remarkRowSet, rememberFits, rowMatches, sameCells, scopeRows, selectOptions, sourceKey, toClipboardText } from './markingGroups'
 import '@/shared/components/SearchField/SearchField.css'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
@@ -507,11 +507,10 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     ? result.fields.filter((field) => field.key !== editing.key && QTY_KEYS.includes(field.key) && editRow.cells[field.key])
       .map((field) => ({ title: SHORT_TITLES[field.key] ?? field.title, source: editRow.cells[field.key].source, from: editRow.cells[field.key].from }))
     : undefined
-  // До ответа: сколько ячеек с той же ошибкой и сколько всего с этим текстом из файла.
+  // До ответа: сколько ячеек с той же ошибкой.
   const same = result && editField && editCellValue ? sameCells(result, editField.key, editCellValue.source, editCellValue.value) : 0
-  const sources = result && editField && editCellValue ? sourceCells(result, editField.key, editCellValue.source) : 0
   // Сервер запоминает по паре «поле + текст» без значения — только когда ответ годится для всех ячеек с этим текстом.
-  const remember = same > 1 || sources === 1
+  const remember = result && editField && editCellValue ? rememberFits(result, editField.key, editCellValue.source, editCellValue.value) : false
   const emptyRows = result && editing ? scopeRows(result, editing.key, editing.index, 'empty').length : 0
   const columnRows = result && editing ? scopeRows(result, editing.key, editing.index, 'all').length : 0
 

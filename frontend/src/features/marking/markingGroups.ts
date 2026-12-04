@@ -104,6 +104,11 @@ export function sourceCells(result: MarkingResult, field: string, source: string
   return result.rows.filter((row) => { const cell = row.cells[field]; return cell !== undefined && sourceKey(cell.source) === key }).length
 }
 
+// Сервер запоминает по паре «поле + текст» без значения — ответ годится для запоминания, только когда он подходит
+// всем ячейкам с этим текстом: та же ошибка ещё где-то или текст в поле единственный.
+export const rememberFits = (result: MarkingResult, field: string, source: string, value: string): boolean =>
+  sameCells(result, field, source, value) > 1 || sourceCells(result, field, source) === 1
+
 // Новый результат: ответ человека во все ячейки поля с той же ошибкой (тот же текст из файла и то же значение from).
 // Варианты и пояснение остаются — понадобятся, если человек передумает.
 export function applyDecision<T extends MarkingResult>(result: T, field: string, source: string, from: string, value: string): T {
@@ -267,4 +272,117 @@ export function toClipboardText(result: MarkingResult): string {
   const fields = result.fields.filter((field) => !field.rule)
   const lines = [fields.map((field) => clip(field.title)), ...result.rows.map((row) => fields.map((field) => clip(row.cells[field.key]?.value ?? '')))]
   return lines.map((line) => `${line.join('\t')}\r\n`).join('')
+}
+
+export type AskGroup = { key: string; field: string; text: string; note: string; value: string; indexes: number[] }
+// Вопросы, на которые отвечают разом: вопрос количеств (reason boxes/sizes) — каждый сам по себе; поле правила — по
+// пояснению; пустой текст в файле — один на поле; иначе тот же текст (sourceKey) и то же значение, как sameAs.
+// text, note, value — первой ячейки; indexes — индексы в result.rows по возрастанию. Порядок — по result.fields,
+// в поле — сначала большие группы, при равенстве — по первому появлению.
+export function askGroups(result: MarkingResult): AskGroup[] {
+  return result.fields.flatMap((field) => {
+    const groups = new Map<string, AskGroup>()
+    result.rows.forEach((row, index) => {
+      const cell = row.cells[field.key]
+      if (cell?.status !== 'ask') return
+      const text = sourceKey(cell.source)
+      const key = cell.reason === 'boxes' || cell.reason === 'sizes' ? `${field.key}\u0000#${index}`
+        : field.rule ? `${field.key}\u0000note\u0000${cell.note ?? ''}`
+          : text === '' ? `${field.key}\u0000` : `${field.key}\u0000${text}\u0000${cell.value}`
+      let group = groups.get(key)
+      if (!group) groups.set(key, group = { key, field: field.key, text: cell.source, note: cell.note ?? '', value: cell.value, indexes: [] })
+      group.indexes.push(index)
+    })
+    return [...groups.values()].sort((a, b) => b.indexes.length - a.indexes.length)
+  })
+}
+
+export type ColumnFilter = { field: string; by: 'source' | 'value'; values?: ReadonlySet<string>; contains?: string; asksOnly?: boolean }
+// Строка подходит под фильтр столбца: есть ячейка поля; текст (в файле или значение, по sourceKey) входит в values
+// (набор ключей sourceKey; пустой — ничего не подходит, не задан — любой) и содержит contains; asksOnly — только вопросы.
+export function matchesColumnFilter(row: MarkingRow, filter: ColumnFilter): boolean {
+  const cell = row.cells[filter.field]
+  if (!cell) return false
+  const text = sourceKey(filter.by === 'source' ? cell.source : cell.value)
+  return (!filter.values || filter.values.has(text)) && text.includes(sourceKey(filter.contains ?? '')) &&
+    (!filter.asksOnly || cell.status === 'ask')
+}
+
+export type FilterOption = { key: string; text: string; cells: number; asks: number }
+// Разные значения столбца (по sourceKey) для фильтра: text — первое встреченное написание, cells — сколько ячеек,
+// asks — сколько из них вопросы. Строки без ячейки поля пропускаются. Сначала частые, при равенстве — по появлению.
+export function filterOptions(result: MarkingResult, field: string, by: 'source' | 'value'): FilterOption[] {
+  const options = new Map<string, FilterOption>()
+  for (const row of result.rows) {
+    const cell = row.cells[field]
+    if (!cell) continue
+    const text = by === 'source' ? cell.source : cell.value
+    const key = sourceKey(text)
+    const option = options.get(key) ?? { key, text, cells: 0, asks: 0 }
+    option.cells++
+    if (cell.status === 'ask') option.asks++
+    options.set(key, option)
+  }
+  return [...options.values()].sort((a, b) => b.cells - a.cells)
+}
+
+// Одно значение в строки indexes (индексы в result.rows, повторы считаются один раз) через applyToRows. Пустое значение
+// в несколько строк не ставим — всё пропущено. Подходят строки с ячейкой поля, в поле правила — только вопросы
+// (как scopeRows 'empty'); остальные — skipped. Ничего не подошло — тот же объект.
+export function fillRows<T extends MarkingResult>(result: T, field: string, indexes: number[], value: string): { result: T; filled: number; skipped: number } {
+  const unique = [...new Set(indexes)]
+  const text = value.trim()
+  if (text === '' && unique.length > 1) return { result, filled: 0, skipped: unique.length }
+  const rule = result.fields.some((item) => item.key === field && item.rule)
+  const rows = unique.map((i) => result.rows[i]).filter((row) => {
+    const cell = row?.cells[field]
+    return cell !== undefined && (!rule || cell.status === 'ask')
+  })
+  return {
+    result: rows.length > 0 ? applyToRows(result, field, rows.map((row) => row.sourceRow), text) : result,
+    filled: rows.length,
+    skipped: unique.length - rows.length,
+  }
+}
+
+export type RememberCheck = { ok: true } | { ok: false; reason: string }
+// Можно ли запомнить ответ для строк indexes на следующие файлы: поле-список не правила, у всех выбранных ячеек один
+// непустой текст в файле, выбраны все вопросы с этим текстом и ответ годится для всех ячеек с ним (rememberFits).
+export function canRemember(result: MarkingResult, field: string, indexes: number[]): RememberCheck {
+  const info = result.fields.find((item) => item.key === field)
+  if (info?.rule) return { ok: false, reason: 'поле правила' }
+  if (!info?.options) return { ok: false, reason: 'не поле-список' }
+  const cells = indexes.map((i) => result.rows[i]?.cells[field]).filter((cell): cell is MarkingCell => cell !== undefined)
+  if (indexes.length === 0 || cells.length < indexes.length) return { ok: false, reason: 'нет ячеек' }
+  const keys = new Set(cells.map((cell) => sourceKey(cell.source)))
+  if (keys.size > 1) return { ok: false, reason: 'разные тексты в файле' }
+  const [key] = keys
+  if (key === '') return { ok: false, reason: 'в файле пусто' }
+  const chosen = new Set(indexes)
+  const missed = result.rows.some((row, i) => {
+    const cell = row.cells[field]
+    return !chosen.has(i) && cell?.status === 'ask' && sourceKey(cell.source) === key
+  })
+  if (missed) return { ok: false, reason: 'выбраны не все строки с этим текстом' }
+  if (!rememberFits(result, field, cells[0].source, cells[0].value)) return { ok: false, reason: 'этот текст в файле с разными значениями' }
+  return { ok: true }
+}
+
+// Следующая группа вопросов (groups — из askGroups, только нерешённые; fields — ключи полей по result.fields):
+// после current по кругу (единственная — она сама); current решена — первая группа того же поля, нет — следующего
+// поля с вопросами, нет — первая. current null — первая. Групп нет — null.
+export function nextGroup(groups: AskGroup[], current: { key: string; field: string } | null, fields: string[]): AskGroup | null {
+  if (groups.length === 0) return null
+  if (!current) return groups[0]
+  const i = groups.findIndex((group) => group.key === current.key)
+  if (i >= 0) return groups[(i + 1) % groups.length]
+  const at = fields.indexOf(current.field)
+  return groups.find((group) => group.field === current.field) ?? groups.find((group) => fields.indexOf(group.field) > at) ?? groups[0]
+}
+
+// Столбцы, видимые сразу: артикул и бренд всегда, плюс поля с вопросами; в порядке result.fields.
+export function initialFields(result: MarkingResult): string[] {
+  return result.fields
+    .filter((field) => field.key === 'article' || field.key === 'brand' || result.rows.some((row) => row.cells[field.key]?.status === 'ask'))
+    .map((field) => field.key)
 }
