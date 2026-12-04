@@ -103,7 +103,7 @@ func TestCountCells(t *testing.T) {
 		want                              map[string]string
 	}{
 		{"на одну коробку × коробок", "36-39 (2222)", "2", "8", "16", map[string]string{
-			"sizes": "36-4, 37-4, 38-4, 39-4|fixed|умножено на 2", "totalPairs": "16|ok", "pairsPerBox": "8|ok", "boxes": "2|ok",
+			"sizes": "36-2, 37-2, 38-2, 39-2|ok", "totalPairs": "16|ok", "pairsPerBox": "8|ok", "boxes": "2|ok",
 		}},
 		{"сумма равна итого", "36-40 (12221)", "", "", "8", map[string]string{
 			"sizes": "36-1, 37-2, 38-2, 39-2, 40-1|ok", "totalPairs": "8|ok",
@@ -121,31 +121,31 @@ func TestCountCells(t *testing.T) {
 			"sizes": "|ask|в файле нет количества по размерам",
 		}},
 		{"итого из коробок × пар", "36-39 (2222)", "2", "8", "", map[string]string{
-			"sizes": "36-4, 37-4, 38-4, 39-4|fixed|умножено на 2", "totalPairs": "16|fixed|коробок × пар в коробке",
+			"sizes": "36-2, 37-2, 38-2, 39-2|ok", "totalPairs": "16|fixed|коробок × пар в коробке",
 		}},
 		{"итого по размерам", "36-40 (22222)", "", "", "", map[string]string{
 			"sizes": "36-2, 37-2, 38-2, 39-2, 40-2|ok", "totalPairs": "10|fixed|посчитано по размерам",
 		}},
 		{"пар в коробке из итого ÷ коробок", "36-39 (2222)", "2", "", "16", map[string]string{
-			"sizes": "36-4, 37-4, 38-4, 39-4|fixed", "pairsPerBox": "8|fixed|итого ÷ коробок", "totalPairs": "16|ok",
+			"sizes": "36-2, 37-2, 38-2, 39-2|ok", "pairsPerBox": "8|fixed|итого ÷ коробок", "totalPairs": "16|ok",
 		}},
 		// Сдвоенные размеры сайт принимает как есть («40-41-4»): статус — по арифметике, как у обычных.
 		{"сдвоенные размеры", "40-41,42-43,44-45 (4,4,4)", "1", "", "12", map[string]string{
 			"sizes": "40-41-4, 42-43-4, 44-45-4|ok", "totalPairs": "12|ok",
 		}},
 		{"сдвоенные на одну коробку × коробок", "40-41,42-43 (4,4)", "2", "", "16", map[string]string{
-			"sizes": "40-41-8, 42-43-8|fixed|умножено на 2", "totalPairs": "16|ok",
+			"sizes": "40-41-4, 42-43-4|ok", "totalPairs": "16|ok",
 		}},
 		{"сдвоенные не сходятся с итого", "40-41,42-43 (4,4)", "", "", "10", map[string]string{
 			"sizes": "40-41-4, 42-43-4|ask|по размерам 8 пар, а итого 10", "totalPairs": "10|ok",
 		}},
-		// Итога и пар в коробке нет: на одну ли коробку размеры — не известно, умноженный ряд — на проверку.
+		// Итога и пар в коробке нет: на одну ли коробку размеры — не известно, ряд одной коробки — на проверку.
 		{"коробок 3 без итога", "36-39 (2222)", "3", "", "", map[string]string{
-			"sizes": "36-6, 37-6, 38-6, 39-6|ask|проверьте", "totalPairs": "24|fixed|посчитано по размерам",
+			"sizes": "36-2, 37-2, 38-2, 39-2|ask|проверьте", "totalPairs": "24|fixed|посчитано по размерам",
 			"pairsPerBox": "8|fixed|итого ÷ коробок", "boxes": "3|ok",
 		}},
 		{"коробка 1 без итога", "36-39 (2222)", "1", "", "", map[string]string{
-			"sizes": "36-2, 37-2, 38-2, 39-2|fixed", "totalPairs": "8|fixed", "pairsPerBox": "8|fixed", "boxes": "1|ok",
+			"sizes": "36-2, 37-2, 38-2, 39-2|ok", "totalPairs": "8|fixed", "pairsPerBox": "8|fixed", "boxes": "1|ok",
 		}},
 		{"коробки «10 кор.»", "36-39 (2222)", "10 кор.", "", "", map[string]string{
 			"boxes": "|ask|не удалось прочитать число", "sizes": "36-2, 37-2, 38-2, 39-2|ok", "totalPairs": "8|fixed",
@@ -158,12 +158,12 @@ func TestCountCells(t *testing.T) {
 		}},
 		// Коробок нет: TOFA — сетка на коробку, «Пар в коробе» 8, «Количество» 16.
 		{"коробки из итого ÷ пар в коробке", "36-41 (112211)", "", "8", "16", map[string]string{
-			"sizes": "36-2, 37-2, 38-4, 39-4, 40-2, 41-2|fixed|в файле на одну коробку, умножено на 2",
+			"sizes": "36-1, 37-1, 38-2, 39-2, 40-1, 41-1|ok",
 			"boxes": "2|fixed|посчитано: итого ÷ пар в коробке", "pairsPerBox": "8|ok", "totalPairs": "16|ok",
 		}},
 		// BONAVI из 1С: «Ростовка» на коробку, «Количество» 24.00, ни коробок, ни пар в коробке.
 		{"размеры на коробку, итого кратно", "36-40 (12221)", "", "", "24.00", map[string]string{
-			"sizes": "36-3, 37-6, 38-6, 39-6, 40-3|fixed|умножено на 3", "boxes": "3|fixed|итого ÷ пар в коробке",
+			"sizes": "36-1, 37-2, 38-2, 39-2, 40-1|ok", "boxes": "3|fixed|итого ÷ пар в коробке",
 			"pairsPerBox": "8|fixed", "totalPairs": "24|ok",
 		}},
 		{"пар в коробке не равно размерам", "36-40 (12221)", "", "10", "20", map[string]string{
@@ -174,14 +174,14 @@ func TestCountCells(t *testing.T) {
 		}},
 		// Размеров меньше трёх, пар в коробке нет: «38 — 1, итого 8» — не обязательно 8 коробок по паре. Вопрос.
 		{"один размер, итого кратно", "38 (1)", "", "", "8", map[string]string{
-			"sizes": "38-8|ask|проверьте", "boxes": "8|ask|проверьте", "pairsPerBox": "1|ask|проверьте", "totalPairs": "8|ok",
+			"sizes": "38-1|ask|проверьте", "boxes": "8|ask|проверьте", "pairsPerBox": "1|ask|проверьте", "totalPairs": "8|ok",
 		}},
 		{"два размера, итого кратно", "34-35 (33)", "", "", "12", map[string]string{
-			"sizes": "34-6, 35-6|ask|проверьте", "boxes": "2|ask", "pairsPerBox": "6|ask", "totalPairs": "12|ok",
+			"sizes": "34-3, 35-3|ask|проверьте", "boxes": "2|ask", "pairsPerBox": "6|ask", "totalPairs": "12|ok",
 		}},
 		// Пар в коробке из файла равно сумме размеров — коробки считаются и при одном размере.
 		{"один размер, пар в коробке из файла", "38 (8)", "", "8", "16", map[string]string{
-			"sizes": "38-16|fixed", "boxes": "2|fixed", "pairsPerBox": "8|ok", "totalPairs": "16|ok",
+			"sizes": "38-8|ok", "boxes": "2|fixed", "pairsPerBox": "8|ok", "totalPairs": "16|ok",
 		}},
 	}
 	for _, tc := range cases {
@@ -206,8 +206,8 @@ func TestCountCells(t *testing.T) {
 	}
 }
 
-// Причина вопроса: boxes — у итого при коробок × пар ≠ итого, sizes — у размеров, не сошедшихся с итого или умноженных
-// без итога; прочие вопросы и ячейки без вопроса — без причины. Пустая строка в want — причины нет.
+// Причина вопроса: boxes — у итого при коробок × пар ≠ итого, sizes — у размеров, не сошедшихся с итого или посчитанных как на
+// одну коробку без итога; прочие вопросы и ячейки без вопроса — без причины. Пустая строка в want — причины нет.
 func TestCountCellsReason(t *testing.T) {
 	cases := []struct {
 		name, sizes, boxes, perBox, total string
@@ -267,7 +267,7 @@ func TestCountCellsBy(t *testing.T) {
 		want                              map[string]string
 	}{
 		{"итого = коробок × пар", "36-39 (2222)", "2", "8", "", map[string]string{
-			"totalPairs": "fixed|расчёт|посчитано: коробок × пар в коробке", "boxes": "ok|", "pairsPerBox": "ok|", "sizes": "fixed|",
+			"totalPairs": "fixed|расчёт|посчитано: коробок × пар в коробке", "boxes": "ok|", "pairsPerBox": "ok|", "sizes": "ok|",
 		}},
 		{"пар в коробке = итого ÷ коробок", "36-39 (2222)", "2", "", "16", map[string]string{
 			"pairsPerBox": "fixed|расчёт|посчитано: итого ÷ коробок", "totalPairs": "ok|", "boxes": "ok|",
@@ -282,7 +282,7 @@ func TestCountCellsBy(t *testing.T) {
 			"totalPairs": "ask||не удалось прочитать число", "boxes": "ok|", "pairsPerBox": "ok|",
 		}},
 		{"всё из файла", "36-39 (2222)", "2", "8", "16", map[string]string{
-			"totalPairs": "ok|", "boxes": "ok|", "pairsPerBox": "ok|", "sizes": "fixed|",
+			"totalPairs": "ok|", "boxes": "ok|", "pairsPerBox": "ok|", "sizes": "ok|",
 		}},
 		// Коробки из итого frontend не пересчитывает и не очищает: by пустой.
 		{"коробки = итого ÷ пар в коробке", "36-39 (2222)", "", "8", "16", map[string]string{
@@ -493,7 +493,7 @@ func TestParseBuiltBook(t *testing.T) {
 			"lining": "Искусственная кожа|fixed", "sole": "Термопластичный эластомер|fixed", "usage": "|pending",
 			"sizes": "36-1, 37-2, 38-3, 39-2, 40-2|ok", "totalPairs": "10|ok"},
 		"A3": {"brand": "|ask|марки нет в списке", "kind": "Ботинки|fixed", "gender": "Мужской|fixed", "color": "Коричневый|fixed",
-			"upper": "|ask|составной", "sole": "|ask|составной", "sizes": "36-4, 37-4, 38-4, 39-4|fixed", "totalPairs": "16|ok"},
+			"upper": "|ask|составной", "sole": "|ask|составной", "sizes": "36-2, 37-2, 38-2, 39-2|ok", "totalPairs": "16|ok"},
 	}
 	for article, fields := range want {
 		row := findRow(t, result, article)
@@ -683,7 +683,7 @@ func TestParseSizeRowBelowHeader(t *testing.T) {
 		{"", "", 22, 23, 24, ""},
 		{"M1", "Туфли женские", 1, 2, 1, 1},
 	}, nil)
-	checkCell(t, "M1/sizes", findRow(t, result, "M1").Cells["sizes"], "22-1, 23-2, 24-1|fixed")
+	checkCell(t, "M1/sizes", findRow(t, result, "M1").Cells["sizes"], "22-1, 23-2, 24-1|ok")
 
 	prefixed := parseRows(t, [][]any{
 		{"Артикул", "Размер 35", "Размер 36", "Размер 37", "Пар"},
@@ -707,7 +707,7 @@ func TestParseGiovanniBruno(t *testing.T) {
 	}
 	g1 := findRow(t, result, "G1")
 	for field, want := range map[string]string{
-		"brand": "GIOVANNI BRUNO|ok", "lining": "Текстиль|fixed", "sizes": "39-4, 40-8, 41-4|fixed|умножено на 2",
+		"brand": "GIOVANNI BRUNO|ok", "lining": "Текстиль|fixed", "sizes": "39-2, 40-4, 41-2|ok",
 		"boxes": "2|ok", "pairsPerBox": "8|ok", "totalPairs": "16|ok",
 	} {
 		checkCell(t, "G1/"+field, g1.Cells[field], want)
@@ -726,7 +726,7 @@ func TestParseGiovanniBruno(t *testing.T) {
 		t.Fatalf("строк %d", len(zh.Rows))
 	}
 	z1 := findRow(t, zh, "Z1")
-	for field, want := range map[string]string{"color": "Черный|fixed", "sizes": "36-2, 37-4, 38-4, 39-4, 40-2|fixed", "boxes": "2|ok", "totalPairs": "16|ok"} {
+	for field, want := range map[string]string{"color": "Черный|fixed", "sizes": "36-1, 37-2, 38-2, 39-2, 40-1|ok", "boxes": "2|ok", "totalPairs": "16|ok"} {
 		checkCell(t, "Z1/"+field, z1.Cells[field], want)
 	}
 }
@@ -747,7 +747,7 @@ func TestParseSizesQtyColumns(t *testing.T) {
 		tofa := parseRows(t, [][]any{header, row}, nil)
 		cells := findRow(t, tofa, "T1").Cells
 		for field, want := range map[string]string{
-			"sizes": "36-2, 37-2, 38-4, 39-4, 40-2, 41-2|fixed|умножено на 2", "boxes": "2|fixed|итого ÷ пар в коробке",
+			"sizes": "36-1, 37-1, 38-2, 39-2, 40-1, 41-1|ok", "boxes": "2|fixed|итого ÷ пар в коробке",
 			"pairsPerBox": "8|ok", "totalPairs": "16|ok",
 		} {
 			checkCell(t, "T1/"+field, cells[field], want)
@@ -791,7 +791,7 @@ func TestParseClients(t *testing.T) {
 	}
 	cells = findRow(t, second, "G1").Cells
 	for field, want := range map[string]string{
-		"boxes": "3|ok", "totalPairs": "12|ok", "sizes": "39-6, 40-6|fixed|умножено на 3", "pairsPerBox": "4|ok",
+		"boxes": "3|ok", "totalPairs": "12|ok", "sizes": "39-2, 40-2|ok", "pairsPerBox": "4|ok",
 	} {
 		checkCell(t, "LS7721/"+field, cells[field], want)
 	}
@@ -1022,5 +1022,73 @@ func TestRealFiles(t *testing.T) {
 				t.Errorf("лист %q без строк данных", result.Sheet)
 			}
 		})
+	}
+}
+
+// Cell.From — откуда значение: столбец файла (вид, пол и назначение — из наименования, если их столбца нет или он
+// пуст или не решился), «по полу, …» у детской обуви, клиент у коробок и итого; не из файла — пусто.
+func TestParseCellFrom(t *testing.T) {
+	name := "B «Наименование»"
+	plain := parseRows(t, [][]any{
+		{"Артикул", "Наименование", "", "Количество", "Размер", "Подкладка", "Сезон", "Вид обуви"},
+		{"A1", "Ботинки женские зимние", "GIOVANNI BRUNO", 8, "36-40 (12221)", "текстиль", "FW24", ""},
+		{"A2", "Обувь", "GIOVANNI BRUNO", 8, "36-40 (12221)", "текстиль", "Летний", "Кроссовки"},
+		{"A3", "Обувь непонятная", "GIOVANNI BRUNO", 8, "36-40 (12221)", "текстиль", "", "Обувь"},
+	}, map[string]string{learnedKey("child", "Обувь непонятная"): "Нет"})
+	data := buildBook(t, [][]any{
+		{"Артикул", "Код товара", "Цвет", "Материал верха", "Подкладка", "", "", "", "",
+			"Quantity 订单 L999", "", "Quantity 订单 LS7721", ""},
+		{"", "", "", "", "", 39, 40, 41, "1 короб 箱", "CTN 箱", "Pairs 总双数", "CTN 箱", "Pairs 总双数"},
+		{"G1", "GIOVANNI BRUNO", "черный", "PU", "текстиль", 2, 2, "", 4, 1, 4, 3, 12},
+	})
+	client, err := Parse(bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "Sheet1 · LS7721", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		result         *Result
+		article, field string
+		want           string
+	}{
+		{plain, "A1", "kind", name},
+		{plain, "A1", "brand", "C (без заголовка)"},
+		{plain, "A1", "gender", name},
+		{plain, "A1", "child", "по полу, " + name},
+		{plain, "A1", "usage", name}, // «FW24» не решился — назначение из наименования
+		{plain, "A1", "totalPairs", "D «Количество»"},
+		{plain, "A1", "lining", "F «Подкладка»"},
+		{plain, "A1", "sizes", ""},
+		{plain, "A1", "boxes", ""},
+		{plain, "A1", "color", ""},
+		{plain, "A2", "kind", "H «Вид обуви»"},
+		{plain, "A2", "usage", "G «Сезон»"},
+		{plain, "A3", "kind", "H «Вид обуви»"}, // не решился ни столбцом, ни наименованием — остаётся столбец
+		{plain, "A3", "usage", name},           // столбец пуст — текст из наименования
+		{plain, "A3", "child", name}, // прошлое решение — не «по полу», только столбец
+		{client, "G1", "brand", "B «Код товара»"},
+		{client, "G1", "boxes", "L «CTN 箱», клиент LS7721"},
+		{client, "G1", "totalPairs", "M «Pairs 总双数», клиент LS7721"},
+		{client, "G1", "pairsPerBox", "I «1 короб 箱»"},
+		{client, "G1", "upper", "D «Материал верха»"},
+	}
+	for _, tc := range cases {
+		if got := findRow(t, tc.result, tc.article).Cells[tc.field].From; got != tc.want {
+			t.Errorf("%s/%s: from %q, ожидалось %q", tc.article, tc.field, got, tc.want)
+		}
+	}
+	if child := findRow(t, plain, "A3").Cells["child"]; child.By != ByLearned {
+		t.Errorf("A3/child не из прошлого решения: %+v", child)
+	}
+}
+
+// Apply (ответ ИИ) сохраняет источник и подпись столбца ячейки.
+func TestApplyKeepsFrom(t *testing.T) {
+	result := &Result{Rows: []Row{{SourceRow: 2, Cells: map[string]Cell{
+		"kind": {Source: "Обувь", From: "B «Наименование»", Status: StatusPending},
+	}}}}
+	result.Apply("kind", "обувь", Cell{Value: "Ботинки", Status: StatusAI, By: "deepseek"})
+	got := result.Rows[0].Cells["kind"]
+	if got.Value != "Ботинки" || got.Source != "Обувь" || got.From != "B «Наименование»" {
+		t.Errorf("после Apply: %+v", got)
 	}
 }

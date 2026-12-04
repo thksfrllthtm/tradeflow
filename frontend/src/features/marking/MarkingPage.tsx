@@ -14,7 +14,7 @@ import { plural } from '@/shared/lib/plural'
 import { paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
-import { MarkingScope, RemarkGroup, RowFilter, applyDecision, applyEdit, applyToRows, askByField, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, nextAsk, remarkCells, remarkRowSet, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, sourceKey, toClipboardText } from './markingGroups'
+import { BY_HUMAN, MarkingScope, RemarkGroup, RowFilter, applyDecision, applyEdit, applyToRows, askByField, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, nextAsk, remarkCells, remarkRowSet, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, sourceKey, toClipboardText } from './markingGroups'
 import '@/shared/components/SearchField/SearchField.css'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
@@ -505,7 +505,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Количества связаны: в окошке одного — что в файле у остальных той же строки (названия — как в шапке таблицы).
   const linked = result && editRow && editing && QTY_KEYS.includes(editing.key)
     ? result.fields.filter((field) => field.key !== editing.key && QTY_KEYS.includes(field.key) && editRow.cells[field.key])
-      .map((field) => ({ title: SHORT_TITLES[field.key] ?? field.title, source: editRow.cells[field.key].source }))
+      .map((field) => ({ title: SHORT_TITLES[field.key] ?? field.title, source: editRow.cells[field.key].source, from: editRow.cells[field.key].from }))
     : undefined
   // До ответа: сколько ячеек с той же ошибкой и сколько всего с этим текстом из файла.
   const same = result && editField && editCellValue ? sameCells(result, editField.key, editCellValue.source, editCellValue.value) : 0
@@ -854,7 +854,7 @@ type EditorProps = {
   noScope?: boolean
   cell: MarkingCell
   // Что в файле у связанных полей той же строки (количества) — строками под текстом из файла.
-  linked?: { title: string; source: string }[]
+  linked?: { title: string; source: string; from?: string }[]
   // Сколько ячеек получит ответ: та же ошибка, незаполненные (вместе с открытой), весь столбец.
   same: number
   empty: number
@@ -935,11 +935,18 @@ function CellEditor({ field, rows, noScope, cell, linked, same, empty, all, reme
   const suggested = words.length ? 0 : new Set(cell.options ?? []).size
   const grouped = suggested > 0
 
+  // Откуда значение (from — от сервера, у старых файлов нет): столбец файла, «по правилу» или «по полу, C «Наименование»».
+  const from = cell.from?.trim()
+  const byRule = field.rule || from?.startsWith('по правилу')
+  const byGender = from?.startsWith('по полу')
+  const label = byRule ? (cell.by === BY_HUMAN ? 'Исправлено вручную' : 'По правилу') : byGender ? `Определено ${from}` : from ? `В файле · ${from}` : 'В файле'
+
   return <>
     <p className="mk-pop-head"><b>{field.title}</b><span>{rows}</span></p>
     {!noScope && <div className="mk-pop-source">
-      {cell.source.trim() ? <><small>В файле</small><span className="mk-pop-source-text">{cell.source}</span></> : !cell.note && <small>В файле не указано</small>}
-      {linked?.map(({ title, source }) => <small key={title}>{title}: {source.trim() || 'не указано'}</small>)}
+      {cell.source.trim() ? <><small>{label}</small><span className="mk-pop-source-text">{cell.source}</span></>
+        : byRule || byGender ? <small>{label}</small> : from ? <small>{cell.note ? label : `${label}: не указано`}</small> : !cell.note && <small>В файле не указано</small>}
+      {linked?.map(({ title, source, from }) => <small key={title}>{title}{from && ` (${from})`}: {source.trim() || 'не указано'}</small>)}
       {cell.note && <small>{cell.note}</small>}
       {cell.status === 'ai' && cell.by && <small>Решил ИИ: {cell.by}</small>}
       {cell.was && <small>ИИ заменил по фото, было: {cell.was}</small>}

@@ -41,7 +41,7 @@ func findRow(t *testing.T, result *Result, article string) Row {
 func TestParseExamples(t *testing.T) {
 	volkova := map[string]string{
 		"kind": "Туфли|ok", "gender": "Женский|fixed", "child": "Нет|fixed", "brand": "BONAVI|ok", "color": "Серый|fixed",
-		"upper": "|ask|Кожа;Натуральная кожа", "sole": "Полиуретан|fixed", "sizes": "36-2, 37-4, 38-4, 39-4, 40-2|fixed",
+		"upper": "|ask|Кожа;Натуральная кожа", "sole": "Полиуретан|fixed", "sizes": "36-1, 37-2, 38-2, 39-2, 40-1|ok",
 		"boxes": "2|ok", "pairsPerBox": "8|ok", "totalPairs": "16|ok",
 	}
 	provokatorSizes := map[string]string{"sizes": "39-2, 40-2, 41-4, 42-4, 43-2, 44-2|ok", "totalPairs": "16|ok"}
@@ -62,7 +62,7 @@ func TestParseExamples(t *testing.T) {
 		{"specification.xlsx", "", "Лист_1", "AA084-021", map[string]string{
 			"kind": "Кроссовки|fixed", "usage": "Летняя обувь|fixed", "gender": "Женский|fixed", "brand": "BADEN|ok",
 			"upper": "Текстиль|ok", "lining": "Без подкладки|fixed", "sole": "Поливинилхлорид|fixed", "color": "Серый|fixed",
-			"heel": "4,5|ok", "sizes": "36-2, 37-4, 38-4, 39-4, 40-4, 41-2|fixed", "boxes": "2|ok", "pairsPerBox": "10|ok",
+			"heel": "4,5|ok", "sizes": "36-1, 37-2, 38-2, 39-2, 40-2, 41-1|ok", "boxes": "2|ok", "pairsPerBox": "10|ok",
 			"totalPairs": "20|ok",
 		}, nil},
 		{"sales-zh.xlsx", "", "Обработка", "A09-21-6188-2", map[string]string{
@@ -75,28 +75,28 @@ func TestParseExamples(t *testing.T) {
 		{"tofa.xlsx", "", "TDSheet", "604739-8", map[string]string{
 			"brand": "TOFA|ok", "kind": "Туфли|ok", "gender": "Женский|fixed", "usage": "Весенне-осенняя обувь|fixed",
 			"upper": "Натуральная кожа|fixed", "lining": "Текстиль|fixed", "sole": "Полиуретан|fixed",
-			"sizes": "36-2, 37-2, 38-4, 39-4, 40-2, 41-2|fixed", "boxes": "2|fixed", "pairsPerBox": "8|ok", "totalPairs": "16|ok",
+			"sizes": "36-1, 37-1, 38-2, 39-2, 40-1, 41-1|ok", "boxes": "2|fixed", "pairsPerBox": "8|ok", "totalPairs": "16|ok",
 		}, []string{"TDSheet"}},
 		{"tofa.xlsx", "", "TDSheet", "612943-5", map[string]string{
-			"sizes": "36-3, 37-3, 38-6, 39-6, 40-3, 41-3, 42-3, 43-3|fixed", "boxes": "3|fixed", "pairsPerBox": "10|ok",
+			"sizes": "36-1, 37-1, 38-2, 39-2, 40-1, 41-1, 42-1, 43-1|ok", "boxes": "3|fixed", "pairsPerBox": "10|ok",
 			"totalPairs": "30|ok", "sole": "Поливинилхлорид|fixed",
 		}, nil},
 		// MADELLA: размеры на три строки ниже шапки, «Кол-во пар в месте / мест / всего».
 		{"madella.xlsx", "", "TDSheet", "UBU-71205-1B-RU", map[string]string{
 			"brand": "MADELLA|ok", "kind": "Кеды|ok", "gender": "Женский|fixed", "lining": "Без подкладки|ok",
-			"sizes": "36-2, 37-4, 38-4, 39-2, 40-2, 41-2|fixed", "boxes": "2|ok", "pairsPerBox": "8|ok", "totalPairs": "16|ok",
+			"sizes": "36-1, 37-2, 38-2, 39-1, 40-1, 41-1|ok", "boxes": "2|ok", "pairsPerBox": "8|ok", "totalPairs": "16|ok",
 		}, nil},
 		{"madella.xlsx", "", "TDSheet", "UZG-71266-1B-RP", map[string]string{
-			"sizes": "36-3, 37-6, 38-6, 39-3, 40-3, 41-3|fixed", "boxes": "3|ok", "pairsPerBox": "8|ok", "totalPairs": "24|ok",
+			"sizes": "36-1, 37-2, 38-2, 39-1, 40-1, 41-1|ok", "boxes": "3|ok", "pairsPerBox": "8|ok", "totalPairs": "24|ok",
 			"lining": "Искусственная кожа|fixed",
 		}, nil},
 		// GIOVANNI BRUNO: двухстрочная шапка, клиенты L999 и LS7721, марка в «Код товара», вторая Lining — подошва.
 		{"bruno.xlsx", "", "TDSheet", "G72601-3-1118", map[string]string{
 			"brand": "GIOVANNI BRUNO|ok", "color": "Черный|fixed", "sole": "Резина|fixed", "pairsPerBox": "12|ok",
-			"boxes": "2|ask", "totalPairs": "24|ask", "sizes": "39-4, 40-4, 41-4, 42-4, 43-4, 44-2, 45-2|fixed",
+			"boxes": "2|ask", "totalPairs": "24|ask", "sizes": "39-2, 40-2, 41-2, 42-2, 43-2, 44-1, 45-1|ok",
 		}, brunoSheets},
 		{"bruno.xlsx", "TDSheet · L999", "TDSheet · L999", "G72601-3-1118", map[string]string{
-			"sizes": "39-4, 40-4, 41-4, 42-4, 43-4, 44-2, 45-2|fixed", "boxes": "2|ok", "pairsPerBox": "12|ok", "totalPairs": "24|ok",
+			"sizes": "39-2, 40-2, 41-2, 42-2, 43-2, 44-1, 45-1|ok", "boxes": "2|ok", "pairsPerBox": "12|ok", "totalPairs": "24|ok",
 		}, brunoSheets},
 		{"bruno.xlsx", "TDSheet · LS7721", "TDSheet · LS7721", "G72601-3-1118", map[string]string{
 			"sizes": "39-2, 40-2, 41-2, 42-2, 43-2, 44-1, 45-1|ok", "boxes": "1|ok", "pairsPerBox": "12|ok", "totalPairs": "12|ok",
@@ -106,14 +106,14 @@ func TestParseExamples(t *testing.T) {
 		{"bonavi.xlsx", "", "TDSheet", "16-TZE19-10-301A", map[string]string{
 			"color": "Черный|ok", "gender": "Женский|fixed", "child": "Нет|fixed", "upper": "|ask|Кожа;Натуральная кожа",
 			"lining": "Микрофибра|fixed", "sole": "Резина|fixed",
-			"sizes": "36-3, 37-6, 38-6, 39-6, 40-3|fixed", "boxes": "3|fixed", "pairsPerBox": "8|fixed", "totalPairs": "24|ok",
+			"sizes": "36-1, 37-2, 38-2, 39-2, 40-1|ok", "boxes": "3|fixed", "pairsPerBox": "8|fixed", "totalPairs": "24|ok",
 		}, []string{"TDSheet"}},
 		{"bonavi.xlsx", "", "TDSheet", "16-KZY10-24-309", map[string]string{
-			"sizes": "36-4, 37-4, 38-8, 39-8, 40-4, 41-4|fixed", "boxes": "4|fixed", "pairsPerBox": "8|fixed", "totalPairs": "32|ok",
+			"sizes": "36-1, 37-1, 38-2, 39-2, 40-1, 41-1|ok", "boxes": "4|fixed", "pairsPerBox": "8|fixed", "totalPairs": "32|ok",
 		}, nil},
 		// Два размера «34-35 (33)» и итого 12: на коробку ли размеры — не ясно, вопрос.
 		{"bonavi.xlsx", "", "TDSheet", "22V24-3-301BXS", map[string]string{
-			"sizes": "34-6, 35-6|ask", "boxes": "2|ask", "pairsPerBox": "6|ask", "totalPairs": "12|ok",
+			"sizes": "34-3, 35-3|ask", "boxes": "2|ask", "pairsPerBox": "6|ask", "totalPairs": "12|ok",
 		}, nil},
 	}
 	for _, tc := range cases {

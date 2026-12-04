@@ -87,7 +87,7 @@ func RobotRows(rows []Row, rules Rules) []RobotRow {
 			hasProfile = false
 		}
 
-		tokens := sizeTokens(cells["sizes"].Value, cells["totalPairs"].Value)
+		tokens := sizeTokens(cells["sizes"].Value, cells["pairsPerBox"].Value, cells["totalPairs"].Value)
 		var unparsed []string
 		for _, t := range tokens {
 			if !t.ok {

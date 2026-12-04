@@ -56,6 +56,9 @@ type Cell struct {
 	Reason string `json:"reason,omitempty"`
 	// Was — значение, которое стояло до замены ИИ по фото (PhotoKinds); пусто — ИИ не заменял.
 	Was string `json:"was,omitempty"`
+	// From — откуда значение: подпись столбца файла («C «Наименование»»), «по полу, …», «по правилу»; пусто — не
+	// из файла или файл разобран раньше. Source — ключ запомненных ответов, поэтому подпись отдельно.
+	From string `json:"from,omitempty"`
 }
 
 type Row struct {
@@ -153,8 +156,8 @@ func (r *Result) Pending() []Pending {
 	return out
 }
 
-// Apply проставляет решение во все pending-ячейки поля с тем же источником (по NormKey); источник ячейки
-// сохраняется. Решённое словарём не трогается.
+// Apply проставляет решение во все pending-ячейки поля с тем же источником (по NormKey); источник ячейки и
+// подпись столбца сохраняются. Решённое словарём не трогается.
 func (r *Result) Apply(field, source string, cell Cell) {
 	key := NormKey(source)
 	for _, row := range r.Rows {
@@ -162,7 +165,7 @@ func (r *Result) Apply(field, source string, cell Cell) {
 		if !ok || current.Status != StatusPending || NormKey(current.Source) != key {
 			continue
 		}
-		cell.Source = current.Source
+		cell.Source, cell.From = current.Source, current.From
 		row.Cells[field] = cell
 	}
 }

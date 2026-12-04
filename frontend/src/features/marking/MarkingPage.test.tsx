@@ -1419,6 +1419,64 @@ describe('MarkingPage', () => {
       expect(Array.from(article.querySelectorAll('small'), (el) => el.textContent)).toEqual(['В файле'])
     })
 
+    describe('откуда значение (from)', () => {
+      const source = (popup: HTMLElement) => popup.querySelector('.mk-pop-source') as HTMLElement
+      const notes = (popup: HTMLElement) => Array.from(source(popup).querySelectorAll('small'), (el) => el.textContent)
+      const text = (popup: HTMLElement) => source(popup).querySelector('.mk-pop-source-text')?.textContent
+
+      it('столбец файла — «В файле · C «Наименование»» и текст из файла', async () => {
+        const data = counts()
+        data.fields.push({ key: 'kind', title: 'Вид обуви', options: ['Кроссовки'] })
+        data.rows[0].cells.kind = cell('Кроссовки мужские', 'Кроссовки', 'ok', { from: 'C «Наименование»' })
+        data.rows[1].cells.kind = cell('', '', 'ask', { from: 'G (без заголовка)' })
+        const { user } = await openFile(data)
+
+        let popup = await openCell(user, 'Вид обуви', 2)
+        expect(notes(popup)).toEqual(['В файле · C «Наименование»'])
+        expect(text(popup)).toBe('Кроссовки мужские')
+        await user.keyboard('{Escape}')
+
+        // Пусто в столбце — столбец и «не указано» одной строкой.
+        popup = await openCell(user, 'Вид обуви', 3)
+        expect(notes(popup)).toEqual(['В файле · G (без заголовка): не указано'])
+      })
+
+      it('поле правила без текста в файле — «По правилу», без «В файле не указано»', async () => {
+        const data = counts()
+        data.fields.push({ key: 'document', title: 'Документ', rule: true })
+        data.rows[0].cells.document = cell('', 'ДС', 'ok')
+        data.rows[1].cells.document = cell('', 'ДС', 'ok', { from: 'по правилу' })
+        const { user } = await openFile(data)
+
+        for (const row of [2, 3]) {
+          const popup = await openCell(user, 'Документ', row)
+          expect(notes(popup)).toEqual(['По правилу'])
+          expect(within(popup).queryByText(/В файле/)).toBeNull()
+          await user.keyboard('{Escape}')
+        }
+      })
+
+      it('детская по полу — «Определено по полу, …» и текст из файла', async () => {
+        const data = counts()
+        data.rows[0].cells.child = cell('муж', 'Нет', 'ok', { from: 'по полу, C «Наименование»' })
+        const { user } = await openFile(data)
+
+        const popup = await openCell(user, 'Продукция для детей/подростков', 2)
+        expect(notes(popup)).toEqual(['Определено по полу, C «Наименование»'])
+        expect(text(popup)).toBe('муж')
+      })
+
+      it('связанные количества — со столбцом файла в скобках', async () => {
+        const data = counts()
+        data.rows[0].cells.boxes = cell('10', '10', 'ok', { from: 'F «Коробок», клиент L999' })
+        data.rows[0].cells.totalPairs = cell('', '', 'ok', { from: 'H (без заголовка)' })
+        const { user } = await openFile(data)
+
+        const popup = await openCell(user, 'Количество пар в одной коробке', 2)
+        expect(notes(popup)).toEqual(['В файле не указано', 'Коробок (F «Коробок», клиент L999): 10', 'Итого пар (H (без заголовка)): не указано'])
+      })
+    })
+
     it('Enter сохраняет; ячейка не была вопросом — окошко закрыто, фокус на ячейке', async () => {
       const { user } = await openFile()
       const input = within(await openCell(user, 'Размеры', 2)).getByRole('textbox', { name: 'Размеры, строка 1' })

@@ -24,6 +24,9 @@ import (
 // ByRule — ячейка посчитана правилом маркировок.
 const ByRule = "правило"
 
+// fromRule — Cell.From ячеек правила.
+const fromRule = "по правилу"
+
 // smallMaxSize — размеры до этого включительно — «маленький» код ТН ВЭД (Small), от следующего — по полу.
 const smallMaxSize = 37
 
@@ -150,7 +153,7 @@ func ApplyRules(rows []Row, rules Rules) {
 			row.Cells = map[string]Cell{}
 		}
 		value := func(key string) string { return strings.TrimSpace(row.Cells[key].Value) }
-		computed := ruleCells(rules, value("upper"), value("kind"), value("gender"), value("child"), value("sizes"), value("totalPairs"))
+		computed := ruleCells(rules, value("upper"), value("kind"), value("gender"), value("child"), value("sizes"), value("pairsPerBox"), value("totalPairs"))
 		for key, cell := range computed {
 			if current := row.Cells[key]; current.By == ByHuman && strings.TrimSpace(current.Value) != "" {
 				continue
@@ -165,7 +168,7 @@ func ruleOK(value string) Cell { return Cell{Value: value, Status: StatusOK, By:
 func ruleAsk(value, note string) Cell { return Cell{Value: value, Status: StatusAsk, Note: note} }
 
 // ruleCells — пять ячеек правила по входным значениям строки и всегда «Нет» в полях markFields.
-func ruleCells(rules Rules, upper, kind, gender, child, sizes, total string) map[string]Cell {
+func ruleCells(rules Rules, upper, kind, gender, child, sizes, perBox, total string) map[string]Cell {
 	wait := Cell{Status: StatusOK}
 	cells := map[string]Cell{"document": wait, "producer": wait, "kpved": wait, "tnved": wait, "gpc": wait,
 		"circulationMark": ruleOK(markNo), "conformityMark": ruleOK(markNo)}
@@ -180,7 +183,7 @@ func ruleCells(rules Rules, upper, kind, gender, child, sizes, total string) map
 			group := rules.Groups[i]
 			cells["kpved"], cells["gpc"] = ruleOK(group.KPVED), ruleOK(group.GPC)
 			if sizes != "" {
-				cells["tnved"] = tnvedCell(group, gender, sizes, total)
+				cells["tnved"] = tnvedCell(group, gender, sizes, perBox, total)
 			}
 		}
 	}
@@ -193,6 +196,10 @@ func ruleCells(rules Rules, upper, kind, gender, child, sizes, total string) map
 	default:
 		note := "Не понятно, детская обувь или взрослая: в «Продукция для детей» нужно «Да» или «Нет»"
 		cells["document"], cells["producer"] = ruleAsk("", note), ruleAsk("", note)
+	}
+	for key, cell := range cells {
+		cell.From = fromRule
+		cells[key] = cell
 	}
 	return cells
 }
@@ -277,8 +284,8 @@ func parseSizeToken(text string) sizeToken {
 }
 
 // sizeTokens — части ячейки «Размерный ряд» (тире приведены к «-»). Неоднозначная («36-41») разобрана (ok), только
-// если количества всех частей сходятся с итого пар (total).
-func sizeTokens(sizes, total string) []sizeToken {
+// если сумма количеств всех частей совпала хотя бы с одним из totals (пары в коробке, итого пар).
+func sizeTokens(sizes string, totals ...string) []sizeToken {
 	var tokens []sizeToken
 	sum := 0
 	for text := range strings.SplitSeq(dashRe.ReplaceAllString(sizes, "-"), ",") {
@@ -288,7 +295,7 @@ func sizeTokens(sizes, total string) []sizeToken {
 			sum += token.qty
 		}
 	}
-	if totalPairs, ok := parseCount(total); !ok || totalPairs != sum {
+	if !slices.ContainsFunc(totals, func(total string) bool { n, ok := parseCount(total); return ok && n == sum }) {
 		for i := range tokens {
 			tokens[i].ok = tokens[i].ok && !tokens[i].ambiguous
 		}
@@ -298,9 +305,10 @@ func sizeTokens(sizes, total string) []sizeToken {
 
 // tnvedCell — коды ТН ВЭД по размерам «36-2, 37-2, 40-41-4»: подряд идущие размеры с одним кодом — одним диапазоном
 // в порядке файла; кода нет — «?» и вопрос. Часть не «размер-количество» — «?» и вопрос: код не угадывается.
-// «36-41» — пары, только если количества сходятся с итого пар (total). Нужен код по полу, а пола нет — ждём.
-func tnvedCell(group RuleGroup, gender, sizes, total string) Cell {
-	tokens := sizeTokens(sizes, total)
+// «36-41» — пары, только если количества сходятся с парами в коробке (perBox) или итого пар (total). Нужен код по
+// полу, а пола нет — ждём.
+func tnvedCell(group RuleGroup, gender, sizes, perBox, total string) Cell {
+	tokens := sizeTokens(sizes, perBox, total)
 	if len(tokens) == 0 {
 		return Cell{Status: StatusOK}
 	}

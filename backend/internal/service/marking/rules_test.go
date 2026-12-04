@@ -19,19 +19,23 @@ func ruleRow(upper, kind, gender, child, sizes string) Row {
 	return Row{SourceRow: 1, Cells: cells}
 }
 
-func byRule(value string) Cell { return Cell{Value: value, Status: StatusOK, By: ByRule} }
+func byRule(value string) Cell {
+	return Cell{Value: value, Status: StatusOK, By: ByRule, From: fromRule}
+}
 
-var waiting = Cell{Status: StatusOK}
+var waiting = Cell{Status: StatusOK, From: fromRule}
 
 // askRule — вопрос правила: значение и (если не "") точная заметка.
-func askRule(value, note string) Cell { return Cell{Value: value, Status: StatusAsk, Note: note} }
+func askRule(value, note string) Cell {
+	return Cell{Value: value, Status: StatusAsk, Note: note, From: fromRule}
+}
 
 // checkRuleCells — ячейки правила строки как ожидалось; у вопроса без заданной заметки заметка должна быть.
 func checkRuleCells(t *testing.T, row Row, want map[string]Cell) {
 	t.Helper()
 	for key, expected := range want {
 		got := row.Cells[key]
-		if got.Value != expected.Value || got.Status != expected.Status || got.By != expected.By ||
+		if got.Value != expected.Value || got.Status != expected.Status || got.By != expected.By || got.From != expected.From ||
 			expected.Note != "" && got.Note != expected.Note || got.Status == StatusAsk && got.Note == "" {
 			t.Errorf("%s: %+v, ожидалось %+v", key, got, expected)
 		}
@@ -137,11 +141,15 @@ func TestApplyRulesCodes(t *testing.T) {
 	}
 }
 
-// Количество больше размера («36-41», «38-40») — пары, если количества сходятся с итого пар.
+// Количество больше размера («36-41», «38-40») — пары, если количества сходятся с итого пар или с парами в коробке
+// (в ячейке ряд одной коробки).
 func TestApplyRulesSizesConfirmedByTotal(t *testing.T) {
-	for _, tc := range []struct{ sizes, total string }{{"36-41", "41"}, {"38-40, 39-40", "80"}, {"38-40, 39-40", "80,00"}} {
+	for _, tc := range []struct{ sizes, perBox, total string }{
+		{"36-41", "", "41"}, {"38-40, 39-40", "", "80"}, {"38-40, 39-40", "", "80,00"}, {"36-41", "41", "82"},
+	} {
 		row := ruleRow("Кожа", "Ботинки", "Женский", "Нет", tc.sizes)
 		row.Cells["totalPairs"] = Cell{Value: tc.total, Status: StatusOK}
+		row.Cells["pairsPerBox"] = Cell{Value: tc.perBox, Status: StatusOK}
 		rows := []Row{row}
 		ApplyRules(rows, defaultRules())
 		if got := rows[0].Cells["tnved"]; got.Status != StatusOK || got.By != ByRule || strings.Contains(got.Value, "?") {

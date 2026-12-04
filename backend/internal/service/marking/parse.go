@@ -155,6 +155,7 @@ type layout struct {
 	clients   []client       // заказы нескольких клиентов (≥2), иначе nil
 	// clientNote — клиент не выбран: коробки и итого каждой строки — вопрос с этой заметкой.
 	clientNote string
+	clientCode string // код клиента, чьи коробки и итого взяты; "" — клиент один
 }
 
 // client — столбцы коробок и итого одного клиента (-1 — нет).
@@ -213,7 +214,7 @@ func (l *layout) useClient(i int, note string) {
 			l.columns[key] = col
 		}
 	}
-	l.clientNote = note
+	l.clientNote, l.clientCode = note, l.clients[i].code
 }
 
 // brandColumn — столбец марки по значениям, когда нет заголовка (GIOVANNI BRUNO: марка в «Код товара»): свободный
@@ -590,22 +591,46 @@ func (l *layout) row(row []string, learned map[string]string) (map[string]Cell, 
 	cells["brand"] = brand(raw["brand"], learned)
 	cells["article"] = text(raw["article"])
 	cells["color"] = color(raw["color"], learned)
+	// label — подпись столбца поля для Cell.From; "" — столбца нет. Столбец из подзаголовка (над ним группа
+	// «Quantity 订单 L999» или «Количество») — заголовок из подзаголовка.
+	label := func(key string) string {
+		col, ok := l.columns[key]
+		if !ok {
+			return ""
+		}
+		titleRow := l.header
+		// Пустой основной заголовок columnLabel и так берёт из подзаголовка; здесь — групповой над столбцом.
+		if top := cellAt(l.rows[l.header], col); l.sub && (classifyHeader(top) == "quantity" || clientRe.MatchString(top)) &&
+			cellAt(l.rows[l.header+1], col) != "" {
+			titleRow = l.header + 1
+		}
+		return l.columnLabel(col, titleRow)
+	}
+	// orNameLabel — подпись столбца key; его нет или он пуст при непустом наименовании — наименования: текст из него.
+	orNameLabel := func(key string) string {
+		if _, ok := l.columns[key]; ok && (raw[key] != "" || raw["name"] == "") {
+			return label(key)
+		}
+		return label("name")
+	}
 	// Столбец «Вид обуви» или «Сезон» не решился («FW24») — решает наименование, если решается.
-	orName := func(cell Cell, byName func() Cell) Cell {
+	orName := func(key string, cell Cell, byName func() Cell) Cell {
+		cell.From = orNameLabel(key)
 		if cell.Status == StatusPending && raw["name"] != "" {
 			if named := byName(); named.Status == StatusOK || named.Status == StatusFixed {
+				named.From = label("name")
 				return named
 			}
 		}
 		return cell
 	}
-	cells["kind"] = orName(kind(cmp.Or(raw["kind"], raw["name"]), learned), func() Cell { return kind(raw["name"], learned) })
+	cells["kind"] = orName("kind", kind(cmp.Or(raw["kind"], raw["name"]), learned), func() Cell { return kind(raw["name"], learned) })
 	if raw["gender"] != "" {
 		cells["gender"], cells["child"] = genderCells(raw["gender"], true, learned)
 	} else {
 		cells["gender"], cells["child"] = genderCells(raw["name"], false, learned)
 	}
-	cells["usage"] = orName(usage(cmp.Or(raw["season"], raw["name"]), cells["child"].Value, learned),
+	cells["usage"] = orName("season", usage(cmp.Or(raw["season"], raw["name"]), cells["child"].Value, learned),
 		func() Cell { return usage(raw["name"], cells["child"].Value, learned) })
 	for _, field := range []string{"upper", "lining", "sole"} {
 		cells[field] = material(field, raw[field], learned)
@@ -624,6 +649,28 @@ func (l *layout) row(row []string, learned map[string]string) (map[string]Cell, 
 			cells[key] = cell
 		}
 	}
+	// From — откуда значение; у посчитанных тоже столбец (объяснение — в заметке). У размеров не нужен: в Source
+	// уже столбцы с буквами.
+	from := map[string]string{"gender": orNameLabel("gender")}
+	for _, key := range []string{"brand", "article", "color", "upper", "lining", "sole", "heel", "boxes", "pairsPerBox", "totalPairs"} {
+		from[key] = label(key)
+	}
+	// «По полу» — только если детская и правда определена по полу, а не вопрос и не прошлое решение.
+	if child := cells["child"]; from["gender"] != "" && child.Status != StatusAsk && child.By != ByLearned {
+		from["child"] = "по полу, " + from["gender"]
+	} else {
+		from["child"] = from["gender"]
+	}
+	for _, key := range []string{"boxes", "totalPairs"} {
+		if from[key] != "" && l.clientCode != "" {
+			from[key] += ", клиент " + l.clientCode
+		}
+	}
+	for key, text := range from {
+		cell := cells[key]
+		cell.From = text
+		cells[key] = cell
+	}
 	return cells, raw
 }
 
@@ -640,22 +687,28 @@ func formatSizes(sizes []sizeQty, factor int) string {
 	return strings.Join(parts, ", ")
 }
 
-// sourceLine — строка «В файле»: «G «Размерный ряд»: 36 37 38» — буква столбца, заголовок из строки titleRow
-// (пустой — из подзаголовка), значение; "" — ячейка пустая.
+// sourceLine — строка «В файле»: «G «Размерный ряд»: 36 37 38» — подпись столбца (columnLabel) и значение;
+// "" — ячейка пустая.
 func (l *layout) sourceLine(row []string, col, titleRow int) string {
 	value := cellAt(row, col)
 	if value == "" {
 		return ""
 	}
+	return l.columnLabel(col, titleRow) + ": " + value
+}
+
+// columnLabel — подпись столбца: «G «Размерный ряд»» — буква и заголовок из строки titleRow (пустой — из
+// подзаголовка); без заголовка — «G (без заголовка)».
+func (l *layout) columnLabel(col, titleRow int) string {
 	title := cellAt(l.rows[titleRow], col)
 	if title == "" && l.sub && titleRow == l.header {
 		title = cellAt(l.rows[l.header+1], col)
 	}
 	name, _ := excelize.ColumnNumberToName(col + 1)
 	if title == "" {
-		return name + " (без заголовка): " + value
+		return name + " (без заголовка)"
 	}
-	return name + " «" + title + "»: " + value
+	return name + " «" + title + "»"
 }
 
 // sizes — пары по размерам из строки: столбцы размеров, если в них есть числа, иначе текст. source — что было в файле:
@@ -850,9 +903,9 @@ func countCells(sizes []sizeQty, source, boxes, perBox, total string) (sizesCell
 		totalCell = recount(totalCell, total, T, "посчитано: коробок × пар в коробке", ByCalc)
 	}
 	// Коробок нет, итого кратно парам по размерам: размеры даны на одну коробку (TOFA: пар в коробке = сумме размеров;
-	// BONAVI из 1С: нет и пар в коробке). Ниже размеры умножаются на коробки. By пустой: коробки frontend не пересчитывает,
-	// а пары в коробке посчитаны не из коробок и итого — очищать их при правке коробок не нужно. Пар в коробке нет,
-	// а размеров меньше трёх («38 — 1, итого 8») — на коробку ли размеры, не ясно: всё посчитанное — вопрос.
+	// BONAVI из 1С: нет и пар в коробке). Ниже в ячейке остаётся ряд одной коробки, итого = коробок × пар по размерам.
+	// By пустой: коробки frontend не пересчитывает, а пары в коробке посчитаны не из коробок и итого — очищать их при
+	// правке коробок не нужно. Пар в коробке нет, а размеров меньше трёх («38 — 1, итого 8») — на коробку ли размеры, не ясно: всё посчитанное — вопрос.
 	guessed := false
 	if B == 0 && boxesCell.Status == StatusOK && S > 0 && T > S && T%S == 0 {
 		switch {
@@ -879,19 +932,19 @@ func countCells(sizes []sizeQty, source, boxes, perBox, total string) (sizesCell
 		case S == T:
 			sizesCell = Cell{Source: source, Value: formatSizes(sizes, 1), Status: StatusOK}
 		case B > 0 && (S*B == T || T == 0): // T == 0 здесь — в файле нет ни итога, ни пар в коробке
-			sizesCell = fixed(source, formatSizes(sizes, B), fmt.Sprintf("в файле на одну коробку, умножено на %d", B))
+			sizesCell = Cell{Source: source, Value: formatSizes(sizes, 1), Status: StatusOK}
 			if T == 0 {
 				totalCell = recount(totalCell, total, S*B, "посчитано по размерам", "")
 				if B > 1 {
-					sizesCell = ask(source, fmt.Sprintf("в файле нет итога пар: размеры посчитаны как на одну коробку и умножены на %d — проверьте", B))
-					sizesCell.Value = formatSizes(sizes, B)
+					sizesCell = ask(source, "в файле нет итога пар: размеры посчитаны как на одну коробку, итого = коробок × пар по размерам — проверьте")
+					sizesCell.Value = formatSizes(sizes, 1)
 					sizesCell.Reason = ReasonSizes
 				}
 			}
 			T = S * B
 			if guessed {
-				sizesCell = ask(source, fmt.Sprintf("размеров меньше трёх: посчитаны как на одну коробку и умножены на %d — проверьте", B))
-				sizesCell.Value = formatSizes(sizes, B)
+				sizesCell = ask(source, "размеров меньше трёх: посчитаны как на одну коробку — проверьте")
+				sizesCell.Value = formatSizes(sizes, 1)
 				sizesCell.Reason = ReasonSizes
 			}
 		case T == 0 && B == 0:
