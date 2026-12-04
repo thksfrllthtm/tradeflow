@@ -268,7 +268,7 @@ function AgentModelsCard() {
   </section>
 }
 
-// Две модели ИИ маркировок, каждую можно выключить. Действует со следующего разбора файла.
+// Две модели разбора файла маркировок (каждую можно выключить) и модель кнопки «Оценить по фото». Действует со следующего запуска.
 export function MarkingAICard() {
   const [settings, setSettings] = useState<MarkingAISettings | null>(null)
   const [busy, setBusy] = useState(false)
@@ -281,28 +281,29 @@ export function MarkingAICard() {
     try { setSettings(await markingApi.changeAiSettings(firstEnabled, secondEnabled, models)) } catch (reason) { setError(errorMessage(reason)) } finally { setBusy(false) }
   }
   const slots = settings ? [
-    { model: settings.first, label: 'Первая модель', toggle: (enabled: boolean) => change(enabled, settings.second.enabled),
+    { model: settings.first, label: 'Первая модель', title: 'Разбор файла · модель 1', toggle: (enabled: boolean) => change(enabled, settings.second.enabled),
       pick: (name: string) => change(settings.first.enabled, settings.second.enabled, { firstModel: name }) },
-    { model: settings.second, label: 'Вторая модель', toggle: (enabled: boolean) => change(settings.first.enabled, enabled),
+    { model: settings.second, label: 'Вторая модель', title: 'Разбор файла · модель 2', toggle: (enabled: boolean) => change(settings.first.enabled, enabled),
       pick: (name: string) => change(settings.first.enabled, settings.second.enabled, { secondModel: name }) },
   ] : []
   const photo = settings?.photo
   return <section className="card card-pad du-docsource" aria-labelledby="du-markingai-title">
     <div className="du-docsource-head">
       <b id="du-markingai-title">ИИ маркировок</b>
-      <span>Обе включены — ответ принимается, когда модели совпали; одна — решает она; обе выключены — всё спорное идёт человеку. Модель слота выбирается отдельно от агента.</span>
+      <span>Разбор файла: обе модели включены — ответ принимается, когда они совпали; одна — решает она; обе выключены — всё спорное идёт человеку. Вид обуви по фото — отдельная кнопка в файле.</span>
     </div>
     <div className="du-docsource-options">
-      {slots.map(({ model, label, toggle, pick }, index) => <label key={index} className={model.enabled ? 'du-docsource-option active' : 'du-docsource-option'}>
+      {slots.map(({ model, label, title, toggle, pick }, index) => <label key={index} className={model.enabled ? 'du-docsource-option active' : 'du-docsource-option'}>
         <input type="checkbox" aria-label={label} checked={model.enabled} disabled={busy || !model.available} onChange={(event) => void toggle(event.target.checked)} />
+        <span className="du-docsource-title">{title}{model.enabled && <i className="badge ok">Включена</i>}</span>
         {/* Старый сервер не присылает models — модель только показываем. Список внутри <label> галочку не переключает. */}
         {model.available && model.models?.length
           ? <select aria-label={`${label}: выбор`} value={model.name} disabled={busy} onChange={(event) => void pick(event.target.value)}>
             {(!model.name || model.models.includes(model.name) ? model.models : [model.name, ...model.models]).map((name) =>
               <option key={name} value={name}>{priceAIModelTitles[name] ?? name}</option>)}
           </select>
-          : <span className="du-docsource-title">{priceAIModelTitles[model.name] ?? model.name}</span>}
-        <span className="du-docsource-text">{model.enabled ? 'Включена' : 'Выключена'}</span>
+          : <span className="du-docsource-text">{priceAIModelTitles[model.name] ?? model.name}</span>}
+        <span className="du-docsource-text">Отвечает на спорные ячейки при загрузке файла</span>
         {!model.available && <span className="du-docsource-staff">Недоступна: нет ключа</span>}
       </label>)}
       {/* Старый сервер photo не присылает — пункта нет. Галочка и список не блокируются по !available: выключить
@@ -310,15 +311,15 @@ export function MarkingAICard() {
       {settings && photo && <label className={photo.enabled ? 'du-docsource-option active' : 'du-docsource-option'}>
         <input type="checkbox" aria-label="Вид обуви по фото" checked={photo.enabled} disabled={busy}
           onChange={(event) => void change(settings.first.enabled, settings.second.enabled, { photoEnabled: event.target.checked, photoModel: photo.name })} />
+        <span className="du-docsource-title">Вид обуви по фото{photo.enabled && <i className="badge ok">Включена</i>}</span>
         {photo.models?.length
           ? <select aria-label="Вид обуви по фото: выбор" value={photo.name} disabled={busy}
             onChange={(event) => void change(settings.first.enabled, settings.second.enabled, { photoEnabled: photo.enabled, photoModel: event.target.value })}>
             {(!photo.name || photo.models.includes(photo.name) ? photo.models : [photo.name, ...photo.models]).map((name) =>
               <option key={name} value={name}>{priceAIModelTitles[name] ?? name}</option>)}
           </select>
-          : <span className="du-docsource-title">{priceAIModelTitles[photo.name] ?? photo.name}</span>}
-        <span className="du-docsource-text">{photo.enabled ? 'Включена' : 'Выключена'}</span>
-        <span className="du-docsource-staff">Кнопка «Оценить по фото» в файле маркировки</span>
+          : <span className="du-docsource-text">{priceAIModelTitles[photo.name] ?? photo.name}</span>}
+        <span className="du-docsource-text">Кнопка «Оценить по фото» в файле маркировки</span>
         {!photo.available && <span className="du-docsource-staff">Недоступна: модель не настроена на сервере</span>}
       </label>}
     </div>

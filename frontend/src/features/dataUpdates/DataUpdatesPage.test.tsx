@@ -20,11 +20,18 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 describe('MarkingAICard', () => {
-  it('подпись по переключателю: «Включена» / «Выключена»', async () => {
+  it('заголовки блоков; бейдж «Включена» только у включённой модели', async () => {
+    vi.mocked(markingApi.aiSettings).mockResolvedValue({ ...settings(),
+      photo: { name: 'claude-sonnet-5-5', enabled: false, available: true, models: ['claude-sonnet-5-5'] } })
     render(<MarkingAICard />)
 
-    expect(await screen.findByText('Включена')).toBeTruthy()
-    expect(screen.getByText('Выключена')).toBeTruthy()
+    expect(await screen.findByText('Разбор файла · модель 1')).toBeTruthy()
+    expect(screen.getByText('Разбор файла · модель 2')).toBeTruthy()
+    expect(screen.getByText('Вид обуви по фото')).toBeTruthy()
+    expect(screen.getAllByText('Включена')).toHaveLength(1)
+    expect(screen.getByText('Разбор файла · модель 1').querySelector('.badge')?.textContent).toBe('Включена')
+    expect(screen.queryByText('Выключена')).toBeNull()
+    expect(screen.getAllByText('Отвечает на спорные ячейки при загрузке файла')).toHaveLength(2)
   })
 
   it('выбор модели — текущие переключатели и модель этого слота', async () => {
