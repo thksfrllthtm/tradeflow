@@ -6,11 +6,13 @@
 .mk-page .nct-batches .nct-progress-col { width: 500px; }
 .mk-page .nct-progress li > span { overflow: hidden; text-overflow: ellipsis; }
 
-/* Шапка файла: кнопки не помещаются рядом с названием — переносятся строкой ниже, а не сжимают название в столбик. */
-.mk-page .dir-head { flex-wrap: wrap; }
-.mk-page .dir-head-text { flex: 1 1 320px; }
-.mk-page .dir-head h1 { overflow-wrap: anywhere; }
-.mk-page .dir-head-actions { flex: 0 1 auto; min-width: 0; justify-content: flex-end; }
+/* Шапка файла: название — своей строкой, под ним строка «Лист + кнопки» слева направо, подсказка о вопросах — строкой ниже кнопок. */
+.mk-file-page .dir-head { flex-wrap: wrap; row-gap: 12px; }
+.mk-file-page .dir-head-text { flex: 1 1 100%; }
+.mk-file-page .dir-head h1 { overflow-wrap: anywhere; }
+.mk-file-page .dir-head-actions { flex: 1 1 100%; min-width: 0; justify-content: flex-start; }
+.mk-file-page .mk-sheet { margin-right: 8px; }
+.mk-file-page .mk-actions-hint { order: 1; flex-basis: 100%; }
 /* Выбор листа — в шапке рядом с кнопками. */
 .mk-sheet { display: flex; align-items: center; gap: 8px; }
 .mk-sheet select { width: auto; max-width: 240px; margin: 0; }

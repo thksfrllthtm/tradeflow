@@ -522,7 +522,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
   return <main className="app-shell directory-shell">
     <AppHeader user={user} section="marking" onLogout={onLogout} />
-    <section className="directory-page mk-page">
+    <section className="directory-page mk-page mk-file-page">
       <PageHead title={result?.fileName ?? 'Маркировки'} back={<BackLink href={paths.marking()}>Все файлы</BackLink>} actions={result && <>
         {/* Лист — только если есть из чего выбрать и исходный Excel хранится (без него сервер заново не разберёт). */}
         {result.sheets.length > 1 && result.hasSource && <label className="mk-sheet">Лист
