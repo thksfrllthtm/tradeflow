@@ -54,6 +54,8 @@ type Cell struct {
 	// Reason — причина вопроса (status ask): ReasonBoxes — коробок × пар в коробке ≠ итого, ReasonSizes — размеры
 	// не сходятся с итого / посчитаны как на одну коробку; пусто — причина не размечена.
 	Reason string `json:"reason,omitempty"`
+	// Was — значение, которое стояло до замены ИИ по фото (PhotoKinds); пусто — ИИ не заменял.
+	Was string `json:"was,omitempty"`
 }
 
 type Row struct {

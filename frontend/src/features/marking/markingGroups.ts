@@ -80,11 +80,11 @@ export function recountRow(row: MarkingRow, edited: string): MarkingRow {
 
 // Правка ячейки key значением value (value уже очищено вызывающим). Любая правка — одиночная и массовая (в будущем
 // весь столбец, незаполненные, диапазон) — идёт через applyEdit, чтобы пересчёт количеств шёл в каждой строке.
-// Источник, варианты и пояснение ячейки остаются, причина вопроса — нет. Ячейки нет — та же строка.
+// Источник, варианты и пояснение ячейки остаются, причина вопроса и замена ИИ по фото (was) — нет. Ячейки нет — та же строка.
 export function applyEdit(row: MarkingRow, key: string, value: string, by: string = BY_HUMAN): MarkingRow {
   const cell = row.cells[key]
   if (!cell) return row
-  const { reason: _reason, ...rest } = cell
+  const { reason: _reason, was: _was, ...rest } = cell
   return recountRow({ ...row, cells: { ...row.cells, [key]: { ...rest, value, status: 'fixed', by } } }, key)
 }
 
@@ -247,13 +247,15 @@ export function nextAsk(result: MarkingResult, from: { index: number; key: strin
   return asks.find((a) => a.index > from.index || (a.index === from.index && order(a.key) > fromOrder)) ?? asks[0]
 }
 
-export type RowFilter = 'all' | 'ask' | 'fixed' | 'ai' | 'remark'
+export type RowFilter = 'all' | 'ask' | 'fixed' | 'ai' | 'replaced' | 'remark'
 // Строка подходит под фильтр: all — любая; remark — по строке есть замечание проверки (remarkRows);
 // fixed — есть правка человека (зелёная ячейка, isGreenFix), исправления словарём не в счёт;
+// replaced — ИИ по фото заменил значение из файла (непустой was);
 // иначе есть хотя бы одна ячейка с таким статусом.
 export function rowMatches(row: MarkingRow, filter: RowFilter, remarkRows?: ReadonlySet<number>): boolean {
   if (filter === 'remark') return remarkRows?.has(row.sourceRow) ?? false
   if (filter === 'fixed') return Object.values(row.cells).some(isGreenFix)
+  if (filter === 'replaced') return Object.values(row.cells).some((cell) => !!cell.was)
   return filter === 'all' || Object.values(row.cells).some((cell) => cell.status === filter)
 }
 

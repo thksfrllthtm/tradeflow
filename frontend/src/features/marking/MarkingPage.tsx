@@ -589,6 +589,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             { value: 'ask', label: <><span className="mk-dot mk-dot-ask" aria-hidden="true" />С вопросами</>, count: askRows, countTone: 'warn' },
             { value: 'fixed', label: <><span className="mk-dot mk-dot-fixed" aria-hidden="true" />Правки человека</>, count: rowsIn('fixed') },
             { value: 'ai', label: <><span className="mk-dot mk-dot-ai" aria-hidden="true" />ИИ</>, count: rowsIn('ai') },
+            { value: 'replaced', label: <><span className="mk-dot mk-dot-ai" aria-hidden="true" />ИИ заменил</>, count: rowsIn('replaced') },
             { value: 'remark', label: 'С замечаниями', count: remarkRowCount },
           ]} />
           {askCount > 0 && <Button variant="secondary" size="sm" aria-keyshortcuts="N" data-tip="Следующий вопрос (N)" onClick={nextQuestion}>Следующий вопрос →</Button>}
@@ -931,6 +932,7 @@ function CellEditor({ field, rows, noScope, cell, same, empty, all, remember, sc
       {cell.source.trim() ? <><small>В файле</small><span className="mk-pop-source-text">{cell.source}</span></> : !cell.note && <small>В файле не указано</small>}
       {cell.note && <small>{cell.note}</small>}
       {cell.status === 'ai' && cell.by && <small>Решил ИИ: {cell.by}</small>}
+      {cell.was && <small>ИИ заменил по фото, было: {cell.was}</small>}
     </div>}
     {field.options ? <>
       {/* Вид — как у SearchField (.dir-search), но без него: тот гасит Esc (preventDefault), и окошко бы не закрывалось. */}

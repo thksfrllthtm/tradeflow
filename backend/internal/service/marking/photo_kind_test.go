@@ -97,14 +97,16 @@ func kindAskCell(source string) Cell {
 	return askCell(source, "ИИ не уверен", "Кеды", "Кроссовки")
 }
 
-// Вид обуви по фото: вопрос получает уверенный ответ из списка, решённая ячейка с другим значением — только заметку
-// (кусок с тем же началом — не дубль); не из списка, не уверена, правка человека, память решений и прошлый ответ по
-// фото — как были, последние три в запрос не идут. Картинки с вопросами — первыми. Одинаковое фото — одна картинка
-// в запросе, ответ во все её строки. Sonnet ищется и во втором слоте. Повторная оценка не шлёт ответы по фото и
-// заметку не дублирует.
+// Вид обуви по фото: вопрос и пустое значение получают уверенный ответ из списка, решённая ячейка с другим значением
+// заменяется (прежнее — в was, заметка убрана); не из списка, не уверена, правка человека, память решений и прошлый
+// ответ по фото — как были, последние три в запрос не идут. Картинки с вопросами — первыми. Одинаковое фото — одна
+// картинка в запросе, ответ во все её строки. Sonnet ищется и во втором слоте. Повторная оценка не шлёт ответы по
+// фото и заменённую ячейку не трогает.
 func TestPhotoKinds(t *testing.T) {
 	pic := func(height int) []byte { return tinyPNG(t, red, 3, height) }
-	book := kindPhotos(t, map[int][]byte{2: pic(2), 3: pic(3), 4: pic(4), 5: pic(5), 6: pic(6), 7: pic(2), 8: pic(8), 10: pic(10)})
+	book := kindPhotos(t, map[int][]byte{2: pic(2), 3: pic(3), 4: pic(4), 5: pic(5), 6: pic(6), 7: pic(2), 8: pic(8), 10: pic(10),
+		11: pic(11), 12: pic(12)})
+	unsure := Cell{Source: "Обувь К", Value: "Кроссовки", Status: StatusOK}
 	human := Cell{Source: "Обувь Е", Value: "Туфли", Status: StatusFixed, By: ByHuman}
 	learned := Cell{Source: "Обувь Ж", Value: "Туфли", Status: StatusFixed, By: ByLearned}
 	earlier := Cell{Source: "Обувь И", Value: "Кеды", Status: StatusAI, By: "deepseek · фото"}
@@ -118,9 +120,12 @@ func TestPhotoKinds(t *testing.T) {
 		shoeRow(8, map[string]Cell{"kind": learned}),
 		shoeRow(9, map[string]Cell{"kind": kindAskCell("Обувь З")}), // без фото
 		shoeRow(10, map[string]Cell{"kind": earlier}),
+		shoeRow(11, map[string]Cell{"kind": unsure}),
+		shoeRow(12, map[string]Cell{"kind": {Source: "Обувь Л", Status: StatusOK}}),
 	}
 	model := sonnet(map[string]string{"Обувь А": "кеды|true", "Обувь Б": "Скороходы|true", "Обувь В": "Сапоги|true",
-		"Обувь Г": "Кеды|false", "Обувь Е": "Кеды|true", "Обувь Ж": "Кеды|true", "Обувь И": "Сапоги|true"})
+		"Обувь Г": "Кеды|false", "Обувь Е": "Кеды|true", "Обувь Ж": "Кеды|true", "Обувь И": "Сапоги|true",
+		"Обувь К": "Сапоги|false", "Обувь Л": "Кеды|true"})
 	svc, files := kindService(t, rows, book, &fakeModel{name: "deepseek", configured: true}, model)
 
 	for range 2 {
@@ -135,18 +140,20 @@ func TestPhotoKinds(t *testing.T) {
 		want := map[int]Cell{
 			2:  {Source: "Обувь А", Value: "Кеды", Status: StatusAI, By: by},
 			3:  kindAskCell("Обувь Б"),
-			4:  {Source: "Обувь В", Value: "Кроссовки", Status: StatusOK, Note: "по фото: Сапоги ковбойские; по фото: Сапоги"},
+			4:  {Source: "Обувь В", Value: "Сапоги", Status: StatusAI, By: by, Was: "Кроссовки"},
 			5:  human,
 			6:  kindAskCell("Обувь Г"),
 			7:  {Source: "Обувь Д", Value: "Кеды", Status: StatusAI, By: by},
 			8:  learned,
 			9:  kindAskCell("Обувь З"),
 			10: earlier,
+			11: unsure,
+			12: {Source: "Обувь Л", Value: "Кеды", Status: StatusAI, By: by},
 		}
 		for _, row := range view.Rows {
 			got, w := row.Cells["kind"], want[row.SourceRow]
 			if got.Source != w.Source || got.Value != w.Value || got.Status != w.Status || got.By != w.By || got.Note != w.Note ||
-				!slices.Equal(got.Options, w.Options) {
+				got.Was != w.Was || !slices.Equal(got.Options, w.Options) {
 				t.Errorf("строка %d: %+v, ожидалось %+v", row.SourceRow, got, w)
 			}
 		}
@@ -158,8 +165,9 @@ func TestPhotoKinds(t *testing.T) {
 		t.Error("счётчики не пересчитаны")
 	}
 
-	// Первый запуск: вопросы (А с Д, Б, Г) раньше решённой В. Второй: А и Д уже по фото — не идут.
-	wantCalls := [][]string{{"1 Обувь А", "2 Обувь Б", "3 Обувь Г", "4 Обувь В"}, {"1 Обувь Б", "2 Обувь Г", "3 Обувь В"}}
+	// Первый запуск: вопросы (А с Д, Б, Г) раньше решённых В, К, Л. Второй: А, Д, В и Л уже по фото — не идут.
+	wantCalls := [][]string{{"1 Обувь А", "2 Обувь Б", "3 Обувь Г", "4 Обувь В", "5 Обувь К", "6 Обувь Л"},
+		{"1 Обувь Б", "2 Обувь Г", "3 Обувь К"}}
 	if len(model.photoCalls) != len(wantCalls) {
 		t.Fatalf("запросов %d, ожидалось %d", len(model.photoCalls), len(wantCalls))
 	}
@@ -276,6 +284,35 @@ func TestWithPhotoNote(t *testing.T) {
 		if got := withPhotoNote(tc.note, tc.value); got != tc.want {
 			t.Errorf("%q + %q: %q, ожидалось %q", tc.note, tc.value, got, tc.want)
 		}
+	}
+}
+
+// applyPhotoKinds на решённых ячейках: другое значение заменяется (was — прежнее), то же — без изменений, правка
+// человека и память решений (могли появиться за время оценки) не трогаются, неуверенный ответ — мимо.
+func TestApplyPhotoKindsReplaces(t *testing.T) {
+	by := "sonnet · фото"
+	for _, tc := range []struct {
+		name    string
+		cell    Cell
+		sure    bool
+		want    Cell
+		changed bool
+	}{
+		{"другое значение", Cell{Value: "Кроссовки", Status: StatusFixed, By: "deepseek", Options: []string{"Кеды"}, Note: "заметка"}, true,
+			Cell{Value: "Сапоги", Status: StatusAI, By: by, Was: "Кроссовки"}, true},
+		{"то же значение", Cell{Value: "Сапоги", Status: StatusOK}, true, Cell{Value: "Сапоги", Status: StatusOK}, false},
+		{"пустое", Cell{Status: StatusOK}, true, Cell{Value: "Сапоги", Status: StatusAI, By: by}, true},
+		{"не уверена", Cell{Value: "Кроссовки", Status: StatusOK}, false, Cell{Value: "Кроссовки", Status: StatusOK}, false},
+		{"правка человека", Cell{Value: "Туфли", Status: StatusFixed, By: ByHuman}, true, Cell{Value: "Туфли", Status: StatusFixed, By: ByHuman}, false},
+		{"память решений", Cell{Value: "Туфли", Status: StatusFixed, By: ByLearned}, true, Cell{Value: "Туфли", Status: StatusFixed, By: ByLearned}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := []Row{{SourceRow: 2, Cells: map[string]Cell{"kind": tc.cell}}}
+			changed := applyPhotoKinds(rows, []kindGroup{{sourceRows: []int{2}}}, []*answer{{value: "Сапоги", sure: tc.sure}}, by)
+			if got := rows[0].Cells["kind"]; changed != tc.changed || !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("%+v, изменилось %v; ожидалось %+v, %v", got, changed, tc.want, tc.changed)
+			}
+		})
 	}
 }
 

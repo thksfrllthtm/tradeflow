@@ -337,6 +337,13 @@ describe('nextAsk', () => {
 describe('rowMatches', () => {
   const row = (cells: Record<string, MarkingCell>): MarkingRow => ({ sourceRow: 2, cells })
 
+  it('replaced — есть ячейка с непустым was (ИИ заменил по фото); правка человека его убирает', () => {
+    const replaced = row({ kind: cell('туфли', 'Ботинки', 'ai', { by: 'claude · фото', was: 'Туфли' }) })
+    expect(rowMatches(replaced, 'replaced')).toBe(true)
+    expect(rowMatches(row({ kind: cell('туфли', 'Туфли', 'ai', { by: 'claude', was: '' }) }), 'replaced')).toBe(false)
+    expect(rowMatches(applyEdit(replaced, 'kind', 'Кроссовки'), 'replaced')).toBe(false)
+  })
+
   it('all — любая строка; ask, ai — есть ячейка с таким статусом; fixed — есть правка человека', () => {
     const aiRow = row({ brand: cell('a', 'a', 'ok'), upper: cell('b', 'Текстиль', 'ai', { by: 'claude' }) })
     expect(['all', 'ask', 'fixed', 'ai'].map((filter) => rowMatches(aiRow, filter as RowFilter))).toEqual([true, false, false, true])

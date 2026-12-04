@@ -6,8 +6,9 @@ import { downloadFile } from '@/shared/api/download'
 // сначала вероятные; note — в чём вопрос).
 export type MarkingStatus = 'ok' | 'fixed' | 'ai' | 'ask'
 // reason — причина вопроса (ask) с сервера или пересчёта: 'boxes' — коробок × пар ≠ итого / итого не делится на коробки,
-// 'sizes' — размеры не сходятся с итого; нет — не размечена.
-export type MarkingCell = { source: string; value: string; status: MarkingStatus; by?: string; options?: string[]; note?: string; reason?: string }
+// 'sizes' — размеры не сходятся с итого; нет — не размечена. was — значение до замены ИИ по фото («Оценить по фото»);
+// пусто или нет — ИИ не заменял; правка человека его убирает (applyEdit).
+export type MarkingCell = { source: string; value: string; status: MarkingStatus; by?: string; options?: string[]; note?: string; reason?: string; was?: string }
 export type MarkingRow = { sourceRow: number; cells: Record<string, MarkingCell> }
 // options — только у полей-списков (значения выпадающего списка m-ark.asia); rule — поле правила маркировок (документ,
 // производитель, КП ВЭД, ТН ВЭД, GPC): считает сервер, на сайт не копируется.

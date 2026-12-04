@@ -107,8 +107,8 @@ func photoKindCandidate(cell Cell) bool {
 
 // PhotoKinds — вид обуви по фото всех строк сохранённого файла моделью из настройки (photoSettings, слот —
 // photoSlot); оценка выключена или модель не настроена — ошибка проверки без запросов. Ячейка-вопрос получает
-// уверенный ответ (ai, by «модель · фото»), решённая ячейка с другим значением — заметку «по фото: …»; правки
-// человека, память решений и прошлые ответы по фото не трогаются. Картинки с вопросами — первыми: срок вышел — решены хотя бы они.
+// уверенный ответ (ai, by «модель · фото»), решённая ячейка с другим значением — заменяется, прежнее значение — в was;
+// правки человека, память решений и прошлые ответы по фото не трогаются. Картинки с вопросами — первыми: срок вышел — решены хотя бы они.
 // Сбой модели не ошибка: что успели — сохраняется, причина — в view.AI. Ответы ложатся на таблицу, перечитанную
 // после запросов (по sourceRow): правки человека за время оценки остаются; лист сменили — ConflictError.
 // ponytail: между перечитыванием и записью — миллисекунды без блокировки, правка в это окно затрётся; условная
@@ -294,9 +294,9 @@ func askPhotoKinds(ctx context.Context, model VisionModel, batch []kindGroup) (m
 	return out, nil
 }
 
-// applyPhotoKinds — уверенные ответы в ячейки kind строк групп по sourceRow (строки, которой уже нет, — мимо): вопрос —
-// ответ (ai, by), без вариантов и заметки; другое значение — заметка «по фото: …» (один раз). Правку человека и память
-// решений не трогает. true — что-то изменилось.
+// applyPhotoKinds — уверенные ответы в ячейки kind строк групп по sourceRow (строки, которой уже нет, — мимо): вопрос
+// или пустое значение — ответ (ai, by), без вариантов и заметки; другое значение — заменяется так же, прежнее — в was.
+// Правку человека и память решений не трогает. true — что-то изменилось.
 func applyPhotoKinds(rows []Row, groups []kindGroup, answers []*answer, by string) bool {
 	bySource := make(map[int]int, len(rows))
 	for i, row := range rows {
@@ -318,13 +318,13 @@ func applyPhotoKinds(rows []Row, groups []kindGroup, answers []*answer, by strin
 				continue
 			}
 			switch {
-			case cell.Status == StatusAsk:
-				cell.Value, cell.Status, cell.By, cell.Options, cell.Note = a.value, StatusAI, by, nil, ""
-			case cell.Value != a.value && withPhotoNote(cell.Note, a.value) != cell.Note:
-				cell.Note = withPhotoNote(cell.Note, a.value)
+			case cell.Status == StatusAsk || cell.Value == "":
+			case cell.Value != a.value:
+				cell.Was = cell.Value
 			default:
 				continue
 			}
+			cell.Value, cell.Status, cell.By, cell.Options, cell.Note = a.value, StatusAI, by, nil, ""
 			rows[i].Cells["kind"] = cell
 			changed = true
 		}
