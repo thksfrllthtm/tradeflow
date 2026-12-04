@@ -6,6 +6,11 @@
 .mk-page .nct-batches .nct-progress-col { width: 500px; }
 .mk-page .nct-progress li > span { overflow: hidden; text-overflow: ellipsis; }
 
+/* Шапка файла: кнопки не помещаются рядом с названием — переносятся строкой ниже, а не сжимают название в столбик. */
+.mk-page .dir-head { flex-wrap: wrap; }
+.mk-page .dir-head-text { flex: 1 1 320px; }
+.mk-page .dir-head h1 { overflow-wrap: anywhere; }
+.mk-page .dir-head-actions { flex: 0 1 auto; min-width: 0; justify-content: flex-end; }
 /* Выбор листа — в шапке рядом с кнопками. */
 .mk-sheet { display: flex; align-items: center; gap: 8px; }
 .mk-sheet select { width: auto; max-width: 240px; margin: 0; }
