@@ -9,7 +9,7 @@ import { MarkingPage } from './MarkingPage'
 // Сеть подменена; шапка с курсами валют не нужна — заглушка.
 vi.mock('./markingApi', () => ({ markingApi: {
   file: vi.fn(), takeCreated: vi.fn(), saveFile: vi.fn(), changeSheet: vi.fn(), checkFile: vi.fn(), exportFile: vi.fn(), markExported: vi.fn(), saveDecision: vi.fn(),
-  deleteDecision: vi.fn(), photos: vi.fn(), photoUrl: vi.fn(), robotData: vi.fn(),
+  deleteDecision: vi.fn(), photos: vi.fn(), photoUrl: vi.fn(), robotData: vi.fn(), photoKinds: vi.fn(),
 } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
@@ -24,7 +24,7 @@ const cell = (source: string, value: string, status: MarkingCell['status'], extr
 // Пол строки 2 решил ИИ.
 function sample(extra: Partial<MarkingFile> = {}): MarkingFile {
   return {
-    id: 12, check: null, exportedAt: null, hasSource: true, createdByName: 'Alina', createdAt: '2026-11-28T10:00:00Z',
+    id: 12, check: null, exportedAt: null, hasSource: true, photoKinds: true, createdByName: 'Alina', createdAt: '2026-11-28T10:00:00Z',
     fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1',
     fields: [
       { key: 'brand', title: 'Торговая марка', options: ['Nike', 'Adidas'] },
@@ -98,6 +98,7 @@ const file = vi.mocked(markingApi.file)
 const takeCreated = vi.mocked(markingApi.takeCreated)
 const saveFile = vi.mocked(markingApi.saveFile)
 const changeSheet = vi.mocked(markingApi.changeSheet)
+const photoKinds = vi.mocked(markingApi.photoKinds)
 const checkFile = vi.mocked(markingApi.checkFile)
 const exportFile = vi.mocked(markingApi.exportFile)
 const markExported = vi.mocked(markingApi.markExported)
@@ -493,6 +494,51 @@ describe('MarkingPage', () => {
 
       await openFile(sample({ sheets: ['Лист1', 'Лист2'], hasSource: false }))
       expect(screen.queryByRole('combobox', { name: 'Лист' })).toBeNull()
+    })
+
+    const photoButton = () => screen.queryByRole('button', { name: 'Оценить по фото' })
+
+    it('«Оценить по фото» — только когда исходный Excel хранится', async () => {
+      await openFile()
+      expect(photoButton()).toBeTruthy()
+      cleanup()
+
+      await openFile(sample({ hasSource: false }))
+      expect(photoButton()).toBeNull()
+    })
+
+    it('оценка по фото выключена или модель не настроена — кнопки нет', async () => {
+      await openFile(sample({ photoKinds: false }))
+      expect(photoButton()).toBeNull()
+    })
+
+    it('«Оценить по фото» — POST, пока идёт таблицы нет, потом таблица и итог ИИ из ответа', async () => {
+      const { user } = await openFile()
+      let finish: (value: MarkingFile) => void = () => undefined
+      photoKinds.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+      const next = sample({ ai: { used: ['Claude Sonnet'], error: 'таймаут Claude' } })
+      next.rows[3].cells.brand = cell('Adidas', 'Nike', 'ai', { by: 'Claude Sonnet' })
+
+      await user.click(photoButton() as HTMLElement)
+
+      expect(photoKinds).toHaveBeenCalledWith(12)
+      expect(saveFile).not.toHaveBeenCalled()
+      expect(screen.queryByRole('table')).toBeNull()
+      expect((screen.getByRole('button', { name: 'Смотрим фото…' }) as HTMLButtonElement).disabled).toBe(true)
+      await act(async () => finish(next))
+      expect(tableCell(5, 'Торговая марка')).toBe('Nike')
+      expect(screen.getByText('ИИ не ответил: таймаут Claude, нерешённое оставлено человеку')).toBeTruthy()
+      expect((photoButton() as HTMLButtonElement).disabled).toBe(false)
+    })
+
+    it('ошибка «Оценить по фото» — текст ошибки, таблица прежняя', async () => {
+      const { user } = await openFile()
+      photoKinds.mockRejectedValue(new Error('В файле нет фото'))
+
+      await user.click(photoButton() as HTMLElement)
+
+      expect((await screen.findByRole('alert')).textContent).toBe('В файле нет фото')
+      expect(tableCell(5, 'Торговая марка')).toBe('Adidas')
     })
 
     it('ошибка смены листа — текст ошибки, таблица прежняя', async () => {
@@ -3163,10 +3209,10 @@ describe('MarkingPage', () => {
 
       const acceptAll = within(remarksRegion()).getByRole('button', { name: 'Принять все подсказки (2)' })
       expect(isPrimary(acceptAll)).toBe(true)
-      // Шапка страницы: «Проверить», «Скопировать для сайта», «Скопировать для робота», «Скачать Excel» — все вторичные.
+      // Шапка страницы: «Проверить», «Скопировать для сайта», «Скопировать для робота», «Оценить по фото», «Скачать Excel» — все вторичные.
       const head = document.querySelector('.dir-head') as HTMLElement
       const headButtons = within(head).getAllByRole('button')
-      expect(headButtons).toHaveLength(4)
+      expect(headButtons).toHaveLength(5)
       expect(within(head).getByRole('button', { name: 'Проверить' })).toBeTruthy()
       expect(headButtons.filter(isPrimary)).toEqual([])
 
@@ -4067,6 +4113,31 @@ describe('MarkingPage', () => {
       expect(saveMark()).toBe('Сохранено')
       await tick(2000)
       expect(saveFile).toHaveBeenCalledTimes(1)
+    })
+
+    it('«Оценить по фото» с несохранённой правкой — сначала она уходит, потом запрос; не сохранилась — запроса нет', async () => {
+      await openFake()
+      photoKinds.mockResolvedValue(sample())
+
+      typeSizes(2, '37')
+      fireEvent.click(screen.getByRole('button', { name: 'Оценить по фото' }))
+      await settle()
+
+      expect(sentSizes(0)).toEqual(['37', '36--41', '40', '38'])
+      expect(photoKinds).toHaveBeenCalledWith(12)
+      expect(saveFile.mock.invocationCallOrder[0]).toBeLessThan(photoKinds.mock.invocationCallOrder[0])
+      expect(tableCell(2, 'Размеры')).toBe('36-40')
+      expect(saveMark()).toBeNull()
+
+      photoKinds.mockClear()
+      saveFile.mockRejectedValue(new Error('сеть недоступна'))
+      typeSizes(2, '37')
+      fireEvent.click(screen.getByRole('button', { name: 'Оценить по фото' }))
+      await settle()
+
+      expect(photoKinds).not.toHaveBeenCalled()
+      expect(screen.getByText('Не сохранено: сеть недоступна')).toBeTruthy()
+      expect(tableCell(2, 'Размеры')).toBe('37')
     })
 
     const undoButton = () => screen.getByRole('button', { name: 'Отменить правку' })

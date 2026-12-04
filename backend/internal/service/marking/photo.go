@@ -1,9 +1,9 @@
 package marking
 
-// Фото из Excel — только в спорных случаях. При разборе: цвет и вид обуви, которые остались вопросом с вариантами,
-// смотрят по фото те же модели (правило combine). При проверке: замечания по цвету, виду и сезону сверяет по фото
-// первая модель с зрением. Фото .xlsx читает excelize, .xls — photo_xls.go. На странице файла — превью и фото строк
-// (Service.FileThumbs, FilePhoto).
+// Фото из Excel — только в спорных случаях. При разборе: вид обуви, который остался вопросом с вариантами, смотрят
+// по фото те же модели (правило combine); цвет по фото не определяется. При проверке: замечания по цвету, виду и
+// сезону сверяет по фото первая модель с зрением. Вид обуви по фото всех строк — отдельной кнопкой (photo_kind.go).
+// Фото .xlsx читает excelize, .xls — photo_xls.go. На странице файла — превью и фото строк (Service.FileThumbs, FilePhoto).
 
 import (
 	"archive/zip"
@@ -39,9 +39,9 @@ const (
 )
 
 // photoFields — поля, которые при разборе уточняются по фото; photoCheckFields — поля замечаний, которые при проверке
-// сверяются по фото. Сезон и материалы при разборе по фото не определяются.
+// сверяются по фото. Цвет, сезон и материалы при разборе по фото не определяются.
 var (
-	photoFields      = []string{"color", "kind"}
+	photoFields      = []string{"kind"}
 	photoCheckFields = []string{"color", "kind", "usage"}
 )
 
@@ -184,15 +184,20 @@ func photoURLs(ctx context.Context, photos map[int][]byte, rows []int) []string 
 		if ctx.Err() != nil {
 			break
 		}
-		config, _, err := image.DecodeConfig(bytes.NewReader(photos[row]))
-		if err != nil || int64(config.Width)*int64(config.Height) > photoMaxPixels {
-			continue
-		}
-		if url := decisions.ImageThumb(photos[row], photoSize, photoQuality); url != "" {
+		if url := photoURL(photos[row]); url != "" {
 			out = append(out, url)
 		}
 	}
 	return out
+}
+
+// photoURL — одно фото для модели, как в photoURLs; "" — не читается или больше photoMaxPixels.
+func photoURL(photo []byte) string {
+	config, _, err := image.DecodeConfig(bytes.NewReader(photo))
+	if err != nil || int64(config.Width)*int64(config.Height) > photoMaxPixels {
+		return ""
+	}
+	return decisions.ImageThumb(photo, photoSize, photoQuality)
 }
 
 // photoRequest — текст запроса по фото: поле, список сайта, текст поставщика и необязательные наименование,
@@ -255,7 +260,7 @@ func needsPhotos(result *Result) bool {
 	})
 }
 
-// photoQuestions — группы ячеек color и kind со статусом ask и вариантами, у строк которых есть фото, в порядке
+// photoQuestions — группы ячеек photoFields со статусом ask и вариантами, у строк которых есть фото, в порядке
 // строк; не больше photoAskLimit.
 func photoQuestions(result *Result, photos map[int][]byte) []photoQuestion {
 	var out []photoQuestion
@@ -293,7 +298,7 @@ func applyPhotoAnswer(result *Result, q photoQuestion, accepted Cell) {
 	}
 }
 
-// ResolvePhotos — вопросы color и kind по фото (после Resolve): каждый вопрос — каждой моделью, принятие — как в
+// ResolvePhotos — вопросы photoFields (вид обуви) по фото (после Resolve): каждый вопрос — каждой моделью, принятие — как в
 // combine и только значением из вариантов ячейки; не принято — ячейки остаются вопросом как были (уверенный ответ
 // не из вариантов — в заметку). used и problem — как у Resolve.
 func ResolvePhotos(ctx context.Context, result *Result, photos map[int][]byte, models []VisionModel) (used []string, problem string) {
@@ -367,15 +372,21 @@ func ResolvePhotos(ctx context.Context, result *Result, photos map[int][]byte, m
 func notePhotoAnswer(result *Result, q photoQuestion, value string) {
 	for _, i := range q.cells {
 		cell := result.Rows[i].Cells[q.field]
-		if strings.Contains(cell.Note, "по фото: "+value) {
-			continue
-		}
-		if cell.Note != "" {
-			cell.Note += "; "
-		}
-		cell.Note += "по фото: " + value
+		cell.Note = withPhotoNote(cell.Note, value)
 		result.Rows[i].Cells[q.field] = cell
 	}
+}
+
+// withPhotoNote — заметка с куском «по фото: value» через «; »; такой кусок уже есть (точно, не префиксом) — как была.
+func withPhotoNote(note, value string) string {
+	part := "по фото: " + value
+	switch {
+	case slices.Contains(strings.Split(note, "; "), part):
+		return note
+	case note == "":
+		return part
+	}
+	return note + "; " + part
 }
 
 // photoReport — ответившие модели и сбои запросов по фото.

@@ -662,12 +662,14 @@ func TestServiceAISettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Не настроенный слот — выбора нет, models пустой массив, а не null.
+	// Ни одна модель не смотрит фото — для фото выбора нет, Sonnet по умолчанию недоступен.
 	want := AISettings{First: AIModel{Name: "claude", Enabled: true, Available: true, Models: claudeModels},
-		Second: AIModel{Name: "deepseek", Enabled: true, Models: []string{}}}
+		Second: AIModel{Name: "deepseek", Enabled: true, Models: []string{}},
+		Photo:  AIModel{Name: defaultPhotoKindModel, Enabled: true, Models: []string{}}}
 	if !reflect.DeepEqual(settings, want) {
 		t.Errorf("по умолчанию %+v", settings)
 	}
-	settings, err = svc.SetAISettings(ctx, false, true, "opus", "", 7)
+	settings, err = svc.SetAISettings(ctx, false, true, "opus", "", nil, "", 7)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -683,7 +685,7 @@ func TestServiceAISettings(t *testing.T) {
 		{"deepseek-flash", "", "firstModel"},
 		{"claude", "deepseek-flash", "secondModel"},
 	} {
-		_, err := svc.SetAISettings(ctx, true, false, tc.first, tc.second, 7)
+		_, err := svc.SetAISettings(ctx, true, false, tc.first, tc.second, nil, "", 7)
 		var validation *service.ValidationError
 		if !errors.As(err, &validation) || validation.Field != tc.field {
 			t.Errorf("%s/%s: %v, ожидалась проверка поля %s", tc.first, tc.second, err, tc.field)
@@ -694,7 +696,7 @@ func TestServiceAISettings(t *testing.T) {
 	}
 
 	// Без моделей выбор не сбрасывается.
-	settings, err = svc.SetAISettings(ctx, true, true, "", "", 7)
+	settings, err = svc.SetAISettings(ctx, true, true, "", "", nil, "", 7)
 	if err != nil {
 		t.Fatal(err)
 	}

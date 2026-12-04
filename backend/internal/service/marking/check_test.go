@@ -23,7 +23,11 @@ type photoAsk struct {
 	Name    string   `json:"name"`
 	Hints   []string `json:"hints"`
 	Remark  string   `json:"remark"`
-	Images  []string `json:"-"`
+	Items   []struct {
+		Photo  int    `json:"photo"`
+		Source string `json:"source"`
+	} `json:"items"` // запрос «Оценить по фото» (photo_kind.go)
+	Images []string `json:"-"`
 }
 
 // fakeModel — сценарная модель слота для проверки и фото: check отвечает на пачку сочетаний (nil — замечаний нет),

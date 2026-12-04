@@ -78,6 +78,20 @@ var colorBook = [][]any{
 	{"S3", "BONAVI", "Кроссовки летние женские", "Ж", "蓝色", "Текстиль", "Текстиль", "Резина", "36-40 (12221)", 8},
 }
 
+// kindBook — colorBook, где и вид обуви словарь не решает: наименование «Обувь женская».
+var kindBook = func() [][]any {
+	rows := [][]any{colorBook[0]}
+	for _, row := range colorBook[1:] {
+		row = slices.Clone(row)
+		row[2] = "Обувь женская"
+		rows = append(rows, row)
+	}
+	return rows
+}()
+
+// kindUnsure — ответ модели при разборе: вид «Кеды», не уверена, вариант «Кроссовки» (для других полей — не из списка).
+const kindUnsure = `{"items":[{"id":1,"value":"Кеды","sure":false,"alternatives":["Кроссовки"]}]}`
+
 func TestPhotos(t *testing.T) {
 	redPNG, bluePNG := tinyPNG(t, red, 3, 2), tinyPNG(t, blue, 3, 2)
 	data := photoBook(t, colorBook, map[string][]byte{"K2": redPNG, "K4": bluePNG})
@@ -267,15 +281,13 @@ func TestPhotoQuestions(t *testing.T) {
 	for _, q := range questions {
 		got = append(got, q.field+"|"+q.source+"|"+q.name+"|"+strings.Join(q.hints, ",")+"|"+intsText(q.photos)+"|"+intsText(q.cells))
 	}
-	want := []string{
-		"color|蓝色|Обувь женская|Синий,Голубой|2 6|0 4 5",
-		"kind|Обувь женская|Обувь женская|Кеды,Кроссовки|2|0",
-	}
+	// Цвет при разборе по фото не смотрится.
+	want := []string{"kind|Обувь женская|Обувь женская|Кеды,Кроссовки|2|0"}
 	if !slices.Equal(got, want) {
 		t.Errorf("вопросы\n%s\nожидалось\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	if !needsPhotos(result) {
-		t.Error("needsPhotos: есть цвет-вопрос с вариантами")
+		t.Error("needsPhotos: есть вид-вопрос с вариантами")
 	}
 	if len(photoQuestions(result, nil)) != 0 {
 		t.Error("без фото — вопросы есть")
@@ -285,15 +297,15 @@ func TestPhotoQuestions(t *testing.T) {
 	many := &Result{}
 	manyPhotos := map[int][]byte{}
 	for i := range 5 {
-		many.Rows = append(many.Rows, Row{SourceRow: i + 2, Cells: map[string]Cell{"color": blueAsk}})
+		many.Rows = append(many.Rows, Row{SourceRow: i + 2, Cells: map[string]Cell{"kind": kindAsk}})
 		manyPhotos[i+2] = photo
 	}
 	for i := range 35 {
-		many.Rows = append(many.Rows, Row{SourceRow: i + 10, Cells: map[string]Cell{"color": askCell("цвет "+strconv.Itoa(i), "", "Синий", "Голубой")}})
+		many.Rows = append(many.Rows, Row{SourceRow: i + 10, Cells: map[string]Cell{"kind": askCell("вид "+strconv.Itoa(i), "", "Кеды", "Кроссовки")}})
 		manyPhotos[i+10] = photo
 	}
 	questions = photoQuestions(many, manyPhotos)
-	if len(questions) != 30 || intsText(questions[0].photos) != "2 3 4" || len(questions[0].cells) != 5 || questions[29].source != "цвет 28" {
+	if len(questions) != 30 || intsText(questions[0].photos) != "2 3 4" || len(questions[0].cells) != 5 || questions[29].source != "вид 28" {
 		t.Errorf("вопросов %d, фото первого %v, ячеек %d", len(questions), questions[0].photos, len(questions[0].cells))
 	}
 }
@@ -312,7 +324,7 @@ func TestNeedsPhotos(t *testing.T) {
 		cells map[string]Cell
 		want  bool
 	}{
-		{"цвет: вопрос с вариантами", map[string]Cell{"color": askCell("蓝色", "", "Синий", "Голубой")}, true},
+		{"цвет: вопрос с вариантами — по фото не смотрится", map[string]Cell{"color": askCell("蓝色", "", "Синий", "Голубой")}, false},
 		{"вид: вопрос с вариантами", map[string]Cell{"kind": askCell("Обувь", "", "Кеды")}, true},
 		{"цвет: вопрос без вариантов", map[string]Cell{"color": askCell("пёстрый", "ИИ не ответил")}, false},
 		{"цвет решён ИИ", map[string]Cell{"color": {Source: "蓝色", Value: "Синий", Status: StatusAI, Options: []string{"Синий"}}}, false},
@@ -336,8 +348,8 @@ func photoReply(value string, sure bool) func(photoAsk) (string, error) {
 func photoFail(photoAsk) (string, error) { return "", errors.New("boom") }
 
 func TestResolvePhotos(t *testing.T) {
-	note := "蓝 переводят и как синий, и как голубой"
-	asked := askCell("蓝色", note, "Синий", "Голубой")
+	note := "ИИ не уверен"
+	asked := askCell("Обувь женская", note, "Кеды", "Кроссовки")
 	type model struct {
 		name  string
 		reply func(photoAsk) (string, error)
@@ -349,24 +361,25 @@ func TestResolvePhotos(t *testing.T) {
 		wantUsed    []string
 		wantProblem string
 	}{
-		{"обе уверены и согласны", []model{{"a", photoReply("синий", true)}, {"b", photoReply("Синий", true)}},
-			Cell{Source: "蓝色", Value: "Синий", Status: StatusAI, By: "a, b · фото"}, []string{"a", "b"}, ""},
-		{"разошлись", []model{{"a", photoReply("Синий", true)}, {"b", photoReply("Голубой", true)}}, asked, []string{"a", "b"}, ""},
-		{"одна не уверена", []model{{"a", photoReply("Синий", true)}, {"b", photoReply("Синий", false)}}, asked, []string{"a", "b"}, ""},
-		{"одна упала", []model{{"a", photoReply("Синий", true)}, {"b", photoFail}}, asked, []string{"a"}, "b (фото): Не удалось получить ответ ИИ"},
-		{"ответ не из списка", []model{{"a", photoReply("Морская волна", true)}, {"b", photoReply("Морская волна", true)}}, asked, []string{"a", "b"}, ""},
-		{"одна модель уверена", []model{{"a", photoReply("Голубой", true)}},
-			Cell{Source: "蓝色", Value: "Голубой", Status: StatusAI, By: "a · фото"}, []string{"a"}, ""},
-		{"одна модель, ответ не из списка", []model{{"a", photoReply("Лазурный", true)}}, asked, []string{"a"}, ""},
-		{"одна модель не уверена", []model{{"a", photoReply("Голубой", false)}}, asked, []string{"a"}, ""},
+		{"обе уверены и согласны", []model{{"a", photoReply("кеды", true)}, {"b", photoReply("Кеды", true)}},
+			Cell{Source: "Обувь женская", Value: "Кеды", Status: StatusAI, By: "a, b · фото"}, []string{"a", "b"}, ""},
+		{"разошлись", []model{{"a", photoReply("Кеды", true)}, {"b", photoReply("Кроссовки", true)}}, asked, []string{"a", "b"}, ""},
+		{"одна не уверена", []model{{"a", photoReply("Кеды", true)}, {"b", photoReply("Кеды", false)}}, asked, []string{"a", "b"}, ""},
+		{"одна упала", []model{{"a", photoReply("Кеды", true)}, {"b", photoFail}}, asked, []string{"a"}, "b (фото): Не удалось получить ответ ИИ"},
+		{"ответ не из списка", []model{{"a", photoReply("Скороходы", true)}, {"b", photoReply("Скороходы", true)}}, asked, []string{"a", "b"}, ""},
+		{"одна модель уверена", []model{{"a", photoReply("Кроссовки", true)}},
+			Cell{Source: "Обувь женская", Value: "Кроссовки", Status: StatusAI, By: "a · фото"}, []string{"a"}, ""},
+		{"одна модель, ответ не из списка", []model{{"a", photoReply("Скороходы", true)}}, asked, []string{"a"}, ""},
+		{"одна модель не уверена", []model{{"a", photoReply("Кроссовки", false)}}, asked, []string{"a"}, ""},
 		{"без моделей", nil, asked, []string{}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			kind := Cell{Source: "Кеды женские", Value: "Кеды", Status: StatusOK}
+			// Цвет-вопрос с вариантами при разборе по фото не смотрится.
+			color := askCell("蓝色", "заметка", "Синий", "Голубой")
 			result := &Result{Rows: []Row{
-				{SourceRow: 2, Cells: map[string]Cell{"color": asked, "kind": kind}},
-				{SourceRow: 3, Cells: map[string]Cell{"color": asked, "kind": kind}},
-				{SourceRow: 4, Cells: map[string]Cell{"color": asked, "kind": kind}},
+				{SourceRow: 2, Cells: map[string]Cell{"color": color, "kind": asked}},
+				{SourceRow: 3, Cells: map[string]Cell{"color": color, "kind": asked}},
+				{SourceRow: 4, Cells: map[string]Cell{"color": color, "kind": asked}},
 			}}
 			photos := map[int][]byte{2: tinyPNG(t, red, 3, 2), 3: tinyPNG(t, blue, 3, 2)}
 			var fakes []*fakeModel
@@ -380,10 +393,13 @@ func TestResolvePhotos(t *testing.T) {
 				t.Errorf("used %#v, problem %q; ожидалось %v, %q", used, problem, tc.wantUsed, tc.wantProblem)
 			}
 			for _, row := range result.Rows {
-				got := row.Cells["color"]
+				got := row.Cells["kind"]
 				if got.Source != tc.want.Source || got.Value != tc.want.Value || got.Status != tc.want.Status || got.By != tc.want.By ||
 					got.Note != tc.want.Note || !slices.Equal(got.Options, tc.want.Options) {
 					t.Errorf("строка %d: %+v, ожидалось %+v", row.SourceRow, got, tc.want)
+				}
+				if got := row.Cells["color"]; got.Status != StatusAsk || got.Note != "заметка" {
+					t.Errorf("строка %d: цвет %+v", row.SourceRow, got)
 				}
 			}
 			for _, fake := range fakes {
@@ -391,8 +407,9 @@ func TestResolvePhotos(t *testing.T) {
 					t.Fatalf("%s: %d запросов", fake.name, len(fake.photoCalls))
 				}
 				request := fake.photoCalls[0]
-				if request.Field != "Цвет" || request.Source != "蓝色" || request.Name != "Кеды женские" || request.Remark != "" ||
-					!slices.Equal(request.Hints, []string{"Синий", "Голубой"}) || !slices.Equal(request.Options, Options("color")) {
+				// Наименование совпадает с текстом вида — в запрос не идёт.
+				if request.Field != "Вид обуви" || request.Source != "Обувь женская" || request.Name != "" || request.Remark != "" ||
+					!slices.Equal(request.Hints, []string{"Кеды", "Кроссовки"}) || !slices.Equal(request.Options, Options("kind")) {
 					t.Errorf("%s: запрос %+v", fake.name, request)
 				}
 				if len(request.Images) != 2 || !strings.HasPrefix(request.Images[0], "data:image/jpeg;base64,") {
@@ -405,12 +422,12 @@ func TestResolvePhotos(t *testing.T) {
 
 // Фото не читаются — модель не спрашивается, ячейки как были.
 func TestResolvePhotosUnreadable(t *testing.T) {
-	asked := askCell("蓝色", "заметка", "Синий", "Голубой")
-	result := &Result{Rows: []Row{{SourceRow: 2, Cells: map[string]Cell{"color": asked}}}}
-	fake := &fakeModel{name: "a", configured: true, vision: true, photo: photoReply("Синий", true)}
+	asked := askCell("Обувь женская", "заметка", "Кеды", "Кроссовки")
+	result := &Result{Rows: []Row{{SourceRow: 2, Cells: map[string]Cell{"kind": asked}}}}
+	fake := &fakeModel{name: "a", configured: true, vision: true, photo: photoReply("Кеды", true)}
 	used, problem := ResolvePhotos(context.Background(), result, map[int][]byte{2: []byte("не картинка")}, []VisionModel{fake})
-	if len(fake.photoCalls) != 0 || len(used) != 0 || problem != "" || result.Rows[0].Cells["color"].Status != StatusAsk {
-		t.Errorf("запросов %d, used %v, problem %q, ячейка %+v", len(fake.photoCalls), used, problem, result.Rows[0].Cells["color"])
+	if len(fake.photoCalls) != 0 || len(used) != 0 || problem != "" || result.Rows[0].Cells["kind"].Status != StatusAsk {
+		t.Errorf("запросов %d, used %v, problem %q, ячейка %+v", len(fake.photoCalls), used, problem, result.Rows[0].Cells["kind"])
 	}
 }
 
@@ -454,22 +471,24 @@ func TestVisionModels(t *testing.T) {
 	}
 }
 
-// Разбор: спорный цвет «蓝色» смотрится по фото вторым слотом с зрением; без фото остаётся вопросом.
+// Разбор: спорный вид обуви смотрится по фото вторым слотом с зрением; без фото остаётся вопросом. Спорный цвет
+// «蓝色» по фото при разборе не смотрится.
 func TestServiceProcessPhotos(t *testing.T) {
 	ctx := context.Background()
 	slot := &fakeModel{name: "slot"} // первый слот не настроен
 	for _, tc := range []struct {
 		name     string
 		pictures map[string][]byte
-		want     string // цвет строк 2 и 4: значение|статус|by
+		want     string // вид всех строк: значение|статус|by
 		calls    int
 	}{
-		{"с фото", map[string][]byte{"K2": tinyPNG(t, blue, 3, 2)}, "Синий|ai|vision · фото", 1},
+		{"с фото", map[string][]byte{"K2": tinyPNG(t, blue, 3, 2)}, "Кроссовки|ai|vision · фото", 1},
 		{"без фото", nil, "|ask|", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			vision := &fakeModel{name: "vision", configured: true, vision: true, photo: photoReply("Синий", true)}
-			data := photoBook(t, colorBook, tc.pictures)
+			vision := &fakeModel{name: "vision", configured: true, vision: true, photo: photoReply("Кроссовки", true),
+				check: func([]checkItem) (string, error) { return kindUnsure, nil }}
+			data := photoBook(t, kindBook, tc.pictures)
 			response, err := fakeService(&memoryRepository{}, slot, vision).Process(ctx, bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "")
 			if err != nil {
 				t.Fatal(err)
@@ -477,26 +496,24 @@ func TestServiceProcessPhotos(t *testing.T) {
 			if len(vision.photoCalls) != tc.calls {
 				t.Errorf("запросов по фото %d, ожидалось %d", len(vision.photoCalls), tc.calls)
 			}
-			for _, row := range response.Rows {
-				cell := row.Cells["color"]
-				if row.SourceRow == 3 {
-					if cell.Value != "Черный" {
-						t.Errorf("строка 3: %+v", cell)
-					}
-					continue
+			for _, request := range vision.photoCalls {
+				if request.Field != "Вид обуви" {
+					t.Errorf("запрос по фото: %+v", request)
 				}
+			}
+			for _, row := range response.Rows {
+				cell := row.Cells["kind"]
 				if got := cell.Value + "|" + cell.Status + "|" + cell.By; got != tc.want {
 					t.Errorf("строка %d: %s, ожидалось %s (%+v)", row.SourceRow, got, tc.want, cell)
 				}
-				if tc.calls == 0 && !slices.Equal(cell.Options, []string{"Синий", "Голубой"}) {
+				if tc.calls == 0 && !slices.Equal(cell.Options, []string{"Кеды", "Кроссовки"}) {
 					t.Errorf("строка %d: варианты %v", row.SourceRow, cell.Options)
 				}
+				if color := row.Cells["color"]; row.SourceRow != 3 && (color.Status != StatusAsk || !slices.Equal(color.Options, []string{"Синий", "Голубой"})) {
+					t.Errorf("строка %d: цвет %+v", row.SourceRow, color)
+				}
 			}
-			wantUsed := []string{}
-			if tc.calls > 0 {
-				wantUsed = []string{"vision"}
-			}
-			if !slices.Equal(response.AI.Used, wantUsed) || response.AI.Error != "" {
+			if !slices.Equal(response.AI.Used, []string{"vision"}) || response.AI.Error != "" {
 				t.Errorf("ai %+v", response.AI)
 			}
 		})
@@ -580,11 +597,11 @@ func TestServiceCheckPhotos(t *testing.T) {
 	}
 }
 
-// colorRows — строки с цветом-вопросом «蓝色» (варианты «Синий», «Голубой») и заметкой note, строки файла с 2.
-func colorRows(note string, n int) *Result {
+// kindRows — строки с видом-вопросом «Обувь женская» (варианты «Кеды», «Кроссовки») и заметкой note, строки файла с 2.
+func kindRows(note string, n int) *Result {
 	result := &Result{}
 	for i := range n {
-		result.Rows = append(result.Rows, Row{SourceRow: i + 2, Cells: map[string]Cell{"color": askCell("蓝色", note, "Синий", "Голубой")}})
+		result.Rows = append(result.Rows, Row{SourceRow: i + 2, Cells: map[string]Cell{"kind": askCell("Обувь женская", note, "Кеды", "Кроссовки")}})
 	}
 	return result
 }
@@ -604,28 +621,28 @@ func visionFakes(replies ...func(photoAsk) (string, error)) ([]*fakeModel, []Vis
 // ответ — в заметку. Ответ из вариантов — принят.
 func TestResolvePhotosOnlyFromHints(t *testing.T) {
 	type replies = []func(photoAsk) (string, error)
-	hints := []string{"Синий", "Голубой"}
+	hints := []string{"Кеды", "Кроссовки"}
 	for _, tc := range []struct {
 		name    string
 		note    string
 		replies replies
 		want    Cell // без Source
 	}{
-		{"одна модель: не из вариантов — в заметку", "заметка", replies{photoReply("черный", true)},
-			Cell{Status: StatusAsk, Options: hints, Note: "заметка; по фото: Черный"}},
-		{"две модели согласны не из вариантов — в заметку", "заметка", replies{photoReply("Черный", true), photoReply("Черный", true)},
-			Cell{Status: StatusAsk, Options: hints, Note: "заметка; по фото: Черный"}},
-		{"пустая заметка — без «; »", "", replies{photoReply("Черный", true)},
-			Cell{Status: StatusAsk, Options: hints, Note: "по фото: Черный"}},
-		{"модели разошлись не из вариантов — заметка как была", "заметка", replies{photoReply("Черный", true), photoReply("Белый", true)},
+		{"одна модель: не из вариантов — в заметку", "заметка", replies{photoReply("сапоги", true)},
+			Cell{Status: StatusAsk, Options: hints, Note: "заметка; по фото: Сапоги"}},
+		{"две модели согласны не из вариантов — в заметку", "заметка", replies{photoReply("Сапоги", true), photoReply("Сапоги", true)},
+			Cell{Status: StatusAsk, Options: hints, Note: "заметка; по фото: Сапоги"}},
+		{"пустая заметка — без «; »", "", replies{photoReply("Сапоги", true)},
+			Cell{Status: StatusAsk, Options: hints, Note: "по фото: Сапоги"}},
+		{"модели разошлись не из вариантов — заметка как была", "заметка", replies{photoReply("Сапоги", true), photoReply("Туфли", true)},
 			Cell{Status: StatusAsk, Options: hints, Note: "заметка"}},
-		{"не уверена — заметка как была", "заметка", replies{photoReply("Черный", false)},
+		{"не уверена — заметка как была", "заметка", replies{photoReply("Сапоги", false)},
 			Cell{Status: StatusAsk, Options: hints, Note: "заметка"}},
-		{"ответ из вариантов — принят", "заметка", replies{photoReply("голубой", true)},
-			Cell{Value: "Голубой", Status: StatusAI, By: "a · фото"}},
+		{"ответ из вариантов — принят", "заметка", replies{photoReply("кроссовки", true)},
+			Cell{Value: "Кроссовки", Status: StatusAI, By: "a · фото"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result := colorRows(tc.note, 2)
+			result := kindRows(tc.note, 2)
 			photos := map[int][]byte{2: tinyPNG(t, red, 3, 2)}
 			_, vision := visionFakes(tc.replies...)
 			// Второй вызов на том же результате заметку не дублирует.
@@ -633,8 +650,8 @@ func TestResolvePhotosOnlyFromHints(t *testing.T) {
 				ResolvePhotos(context.Background(), result, photos, vision)
 			}
 			for _, row := range result.Rows {
-				got := row.Cells["color"]
-				if got.Source != "蓝色" || got.Value != tc.want.Value || got.Status != tc.want.Status || got.By != tc.want.By ||
+				got := row.Cells["kind"]
+				if got.Source != "Обувь женская" || got.Value != tc.want.Value || got.Status != tc.want.Status || got.By != tc.want.By ||
 					got.Note != tc.want.Note || !slices.Equal(got.Options, tc.want.Options) {
 					t.Errorf("строка %d: %+v, ожидалось %+v", row.SourceRow, got, tc.want)
 				}
@@ -735,8 +752,8 @@ func TestResolvePhotosSkipsBadPictures(t *testing.T) {
 		{"отменённый контекст", canceled, map[int][]byte{2: good}, 0, StatusAsk},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result := colorRows("заметка", 2)
-			fakes, vision := visionFakes(photoReply("Синий", true))
+			result := kindRows("заметка", 2)
+			fakes, vision := visionFakes(photoReply("Кеды", true))
 			used, problem := ResolvePhotos(tc.ctx, result, tc.photos, vision)
 			if len(fakes[0].photoCalls) != tc.calls {
 				t.Fatalf("запросов %d, ожидалось %d", len(fakes[0].photoCalls), tc.calls)
@@ -748,7 +765,7 @@ func TestResolvePhotosSkipsBadPictures(t *testing.T) {
 				t.Errorf("used %v, problem %q", used, problem)
 			}
 			for _, row := range result.Rows {
-				if got := row.Cells["color"]; got.Status != tc.want || (tc.want == StatusAsk && (got.Note != "заметка" || len(got.Options) != 2)) {
+				if got := row.Cells["kind"]; got.Status != tc.want || (tc.want == StatusAsk && (got.Note != "заметка" || len(got.Options) != 2)) {
 					t.Errorf("строка %d: %+v", row.SourceRow, got)
 				}
 			}
@@ -830,9 +847,14 @@ func TestPhotosCoveringAndMerged(t *testing.T) {
 
 // Фото смотрят только включённые и настроенные слоты с зрением: нет работающего текстового ИИ — фото не смотрим.
 func TestServicePhotosNeedWorkingSlot(t *testing.T) {
-	data := photoBook(t, colorBook, map[string][]byte{"K2": tinyPNG(t, blue, 3, 2)})
+	// Разбор: вид обуви — вопрос с вариантами (kindUnsure), по фото его смотрит слот с зрением.
+	data := photoBook(t, kindBook, map[string][]byte{"K2": tinyPNG(t, blue, 3, 2)})
 	rows := []Row{shoeRow(2, map[string]Cell{"color": {Source: "蓝色", Value: "Синий", Status: StatusFixed, By: ByHuman}})}
-	colorRemark := func([]checkItem) (string, error) {
+	// reply — при разборе (items нет) вид под вопросом, при проверке — замечание по цвету.
+	reply := func(items []checkItem) (string, error) {
+		if items == nil {
+			return kindUnsure, nil
+		}
 		return remarksReply(map[string]any{"id": 1, "field": "color", "text": "в файле 蓝色", "suggestion": "Голубой"}), nil
 	}
 	for _, tc := range []struct {
@@ -852,7 +874,7 @@ func TestServicePhotosNeedWorkingSlot(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, model := range []*fakeModel{tc.first, tc.second} {
-				model.photo, model.check = photoReply("Синий", true), colorRemark
+				model.photo, model.check = photoReply("Кеды", true), reply
 			}
 			svc := fakeService(&memoryRepository{settings: tc.settings}, tc.first, tc.second)
 			response, err := svc.Process(context.Background(), bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "")
@@ -863,8 +885,8 @@ func TestServicePhotosNeedWorkingSlot(t *testing.T) {
 				t.Errorf("разбор: запросов по фото %d, ожидалось %d", got, tc.processCalls)
 			}
 			if tc.processCalls == 0 {
-				if cell := response.Rows[0].Cells["color"]; cell.Status != StatusAsk || !slices.Equal(cell.Options, []string{"Синий", "Голубой"}) {
-					t.Errorf("разбор: цвет %+v", cell)
+				if cell := response.Rows[0].Cells["kind"]; cell.Status != StatusAsk {
+					t.Errorf("разбор: вид %+v", cell)
 				}
 			}
 

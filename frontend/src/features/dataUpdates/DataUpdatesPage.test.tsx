@@ -77,4 +77,56 @@ describe('MarkingAICard', () => {
     expect(screen.queryByLabelText('Вторая модель: выбор')).toBeNull()
     expect(screen.getByText('DeepSeek Pro')).toBeTruthy()
   })
+
+  describe('вид обуви по фото', () => {
+    const withPhoto = (photo: Partial<NonNullable<MarkingAISettings['photo']>> = {}): MarkingAISettings => ({ ...settings(),
+      photo: { name: 'claude-sonnet-5-5', enabled: true, available: true, models: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5'], ...photo } })
+
+    it('сервер без photo — пункта нет', async () => {
+      render(<MarkingAICard />)
+
+      expect(await screen.findByLabelText('Первая модель')).toBeTruthy()
+      expect(screen.queryByLabelText('Вид обуви по фото')).toBeNull()
+      expect(screen.queryByText('Кнопка «Оценить по фото» в файле маркировки')).toBeNull()
+    })
+
+    it('пункт виден: галочка, список моделей, подпись', async () => {
+      vi.mocked(markingApi.aiSettings).mockResolvedValue(withPhoto())
+      render(<MarkingAICard />)
+
+      expect((await screen.findByLabelText('Вид обуви по фото') as HTMLInputElement).checked).toBe(true)
+      const select = screen.getByLabelText('Вид обуви по фото: выбор') as HTMLSelectElement
+      expect(select.value).toBe('claude-sonnet-5-5')
+      expect([...select.options].map((option) => option.text)).toEqual(['Claude Haiku 5.5', 'Claude Sonnet 5.5', 'Claude Opus 5.5'])
+      expect(screen.getByText('Кнопка «Оценить по фото» в файле маркировки')).toBeTruthy()
+    })
+
+    it('выключение — photoEnabled: false и текущие слоты', async () => {
+      vi.mocked(markingApi.aiSettings).mockResolvedValue(withPhoto())
+      render(<MarkingAICard />)
+
+      fireEvent.click(await screen.findByLabelText('Вид обуви по фото'))
+
+      await waitFor(() => expect(markingApi.changeAiSettings).toHaveBeenCalledWith(true, false, { photoEnabled: false, photoModel: 'claude-sonnet-5-5' }))
+      expect(markingApi.changeAiSettings).toHaveBeenCalledTimes(1)
+    })
+
+    it('выбор модели — photoModel, галочка текущая', async () => {
+      vi.mocked(markingApi.aiSettings).mockResolvedValue(withPhoto())
+      render(<MarkingAICard />)
+
+      fireEvent.change(await screen.findByLabelText('Вид обуви по фото: выбор'), { target: { value: 'claude-haiku-5-5' } })
+
+      await waitFor(() => expect(markingApi.changeAiSettings).toHaveBeenCalledWith(true, false, { photoEnabled: true, photoModel: 'claude-haiku-5-5' }))
+    })
+
+    it('модель не настроена — подпись, галочку всё равно можно снять', async () => {
+      vi.mocked(markingApi.aiSettings).mockResolvedValue(withPhoto({ available: false }))
+      render(<MarkingAICard />)
+
+      expect(await screen.findByText('Недоступна: модель не настроена на сервере')).toBeTruthy()
+      expect((screen.getByLabelText('Вид обуви по фото') as HTMLInputElement).disabled).toBe(false)
+      expect(screen.getByLabelText('Вид обуви по фото: выбор')).toBeTruthy()
+    })
+  })
 })

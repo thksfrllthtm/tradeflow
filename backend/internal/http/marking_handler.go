@@ -163,6 +163,20 @@ func (s *Server) checkMarkingFile(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+// markingPhotoKinds — «Оценить по фото»: вид обуви по фото всех строк файла.
+func (s *Server) markingPhotoKinds(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	view, err := s.marking.PhotoKinds(c.Request.Context(), id)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, view)
+}
+
 func (s *Server) exportMarkingFile(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
@@ -315,13 +329,15 @@ func (s *Server) changeMarkingAI(c *gin.Context) {
 		SecondEnabled *bool  `json:"secondEnabled"`
 		FirstModel    string `json:"firstModel"`
 		SecondModel   string `json:"secondModel"`
+		PhotoEnabled  *bool  `json:"photoEnabled"` // nil — не менять
+		PhotoModel    string `json:"photoModel"`
 	}
 	if c.ShouldBindJSON(&input) != nil || input.FirstEnabled == nil || input.SecondEnabled == nil {
 		badRequest(c, "Укажите firstEnabled и secondEnabled", "")
 		return
 	}
 	settings, err := s.marking.SetAISettings(c.Request.Context(), *input.FirstEnabled, *input.SecondEnabled,
-		input.FirstModel, input.SecondModel, currentUser(c).ID)
+		input.FirstModel, input.SecondModel, input.PhotoEnabled, input.PhotoModel, currentUser(c).ID)
 	if err != nil {
 		markingError(c, err)
 		return

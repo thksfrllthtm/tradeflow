@@ -73,7 +73,25 @@ describe('markingApi.file', () => {
   it('старый сервер без новых полей — запасные значения', async () => {
     fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', fields: [], rows: [] }))
 
-    expect(await markingApi.file(12)).toMatchObject({ ai: { used: [], error: '' }, check: null, exportedAt: null, hasSource: false })
+    expect(await markingApi.file(12)).toMatchObject({ ai: { used: [], error: '' }, check: null, exportedAt: null, hasSource: false, photoKinds: true })
+  })
+
+  it('photoKinds: false от сервера сохраняется', async () => {
+    fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', fields: [], rows: [], photoKinds: false }))
+
+    expect((await markingApi.file(12)).photoKinds).toBe(false)
+  })
+})
+
+describe('markingApi.photoKinds', () => {
+  it('POST без тела на photo-kinds; ответ нормализуется как файл', async () => {
+    fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', rows }))
+
+    expect(await markingApi.photoKinds(12)).toMatchObject({ id: 12, rows, fields: [], ai: { used: [], error: '' }, check: null, hasSource: false })
+    const request = sent()
+    expect(request.url).toBe('/api/marking/files/12/photo-kinds')
+    expect(request.method).toBe('POST')
+    expect(request.body).toBeUndefined()
   })
 })
 
@@ -140,6 +158,13 @@ describe('markingApi.changeAiSettings', () => {
     await markingApi.changeAiSettings(false, true, { secondModel: 'deepseek-flash' })
 
     expect(sentBody()).toEqual({ firstEnabled: false, secondEnabled: true, secondModel: 'deepseek-flash' })
+  })
+
+  it('с настройками оценки по фото — шлются вместе с переключателями', async () => {
+    fetchMock.mockResolvedValue(json({}))
+    await markingApi.changeAiSettings(true, false, { photoEnabled: false, photoModel: 'claude-haiku-5-5' })
+
+    expect(sentBody()).toEqual({ firstEnabled: true, secondEnabled: false, photoEnabled: false, photoModel: 'claude-haiku-5-5' })
   })
 })
 

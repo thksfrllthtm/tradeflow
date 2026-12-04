@@ -58,6 +58,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const [result, setResult] = useState<MarkingFile | null>(null)
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'notFound' | 'error'>('loading')
   const [parsing, setParsing] = useState(false)
+  // Идёт «Оценить по фото» (вместе с parsing — таблица и правки недоступны).
+  const [estimating, setEstimating] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [error, setError] = useState('')
   // Ошибка запоминания или отзыва решения; retry — тот же запрос заново (через очередь decisions).
@@ -261,6 +263,17 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     } catch (reason) { setError(errorMessage(reason)) } finally { setParsing(false) }
   }
 
+  // «Оценить по фото» — сервер смотрит фото строк (до ~4 минут) и сохраняет таблицу; как смена листа: сначала дослать
+  // правки, пока идёт — таблицы нет (parsing), ответ — файл целиком с итогом ИИ.
+  async function estimatePhotos() {
+    setParsing(true); setEstimating(true); setError(''); setEditing(null); setCopied(null)
+    try {
+      if (!(await flush())) return
+      const next = await markingApi.photoKinds(fileId)
+      show(next); setSave({ state: 'idle' })
+    } catch (reason) { setError(errorMessage(reason)) } finally { setParsing(false); setEstimating(false) }
+  }
+
   // Ответ «с таким же текстом» — во все ячейки поля с той же ошибкой (тот же текст из файла и то же значение).
   // Сервер запоминает по паре «поле + текст» без значения, поэтому remember — только когда ответ годится для всех
   // ячеек с этим текстом: такая же ошибка не одна или ячейка с таким текстом одна. Пустой текст не запоминается.
@@ -459,7 +472,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     } catch (reason) { setError(`Не удалось скопировать: ${errorMessage(reason)}`) }
   }
 
-  const status = loadState === 'loading' ? 'Загружаем…' : parsing ? 'Разбираем файл…' : ''
+  const status = loadState === 'loading' ? 'Загружаем…' : estimating ? 'Смотрим фото…' : parsing ? 'Разбираем файл…' : ''
   const counts = result ? countStatuses(result) : null
   const askCount = counts?.ask ?? 0
   // «Проверить» и «Скопировать для сайта» держат только вопросы полей сайта: поля правила маркировок (rule) на сайт не
@@ -526,6 +539,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         <Button variant={copyPrimary ? 'primary' : 'secondary'} aria-describedby={siteAskCount > 0 ? hintId : undefined}
           onClick={() => void copy()} disabled={parsing || siteAskCount > 0}>Скопировать для сайта</Button>
         <Button variant="secondary" onClick={() => void copyRobot()} disabled={parsing}>Скопировать для робота</Button>
+        {/* Фото — из исходного Excel: без него оценивать нечего; администратор может выключить оценку. */}
+        {result.hasSource && result.photoKinds && <Button variant="secondary" onClick={() => void estimatePhotos()}
+          loading={estimating} loadingText="Смотрим фото…" disabled={parsing || checking}>Оценить по фото</Button>}
         <Button variant="secondary" icon={<DownloadIcon size={16} />}
           title={askCount > 0 ? `Остались ячейки без ответа: ${askCount}` : undefined}
           onClick={() => void download()} loading={exporting} loadingText="Готовим…" disabled={parsing}>Скачать Excel</Button>

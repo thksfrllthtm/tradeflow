@@ -108,14 +108,15 @@ var actionLabels = map[string]string{
 	"DELETE /api/nct/rows/:id/request":          "Удаление заявки в НКТ",
 	"POST /api/nct/rows/:id/cancel":             "Отзыв заявки НКТ с модерации",
 
-	"POST /api/marking/files":           "Загрузка файла маркировок",
-	"DELETE /api/marking/files/:id":     "Удаление файла маркировок",
-	"POST /api/marking/files/:id/sheet": "Смена листа файла маркировок",
-	"POST /api/marking/decisions":       "Решение по маркировке",
-	"PUT /api/marking/decisions":        "Изменение решения по маркировке",
-	"DELETE /api/marking/decisions":     "Отзыв решения по маркировке",
-	"PUT /api/marking/ai":               "Модели ИИ маркировок",
-	"PUT /api/marking/rules":            "Правило маркировок",
+	"POST /api/marking/files":                 "Загрузка файла маркировок",
+	"DELETE /api/marking/files/:id":           "Удаление файла маркировок",
+	"POST /api/marking/files/:id/sheet":       "Смена листа файла маркировок",
+	"POST /api/marking/files/:id/photo-kinds": "Вид обуви по фото в файле маркировок",
+	"POST /api/marking/decisions":             "Решение по маркировке",
+	"PUT /api/marking/decisions":              "Изменение решения по маркировке",
+	"DELETE /api/marking/decisions":           "Отзыв решения по маркировке",
+	"PUT /api/marking/ai":                     "Модели ИИ маркировок",
+	"PUT /api/marking/rules":                  "Правило маркировок",
 }
 
 // notRecorded — POST без изменений данных (расчёты, проверки, поиск, выгрузки) и регистрация (на проде закрыта).

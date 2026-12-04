@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -216,9 +217,12 @@ type AIModel struct {
 	Models    []string `json:"models"`
 }
 
+// AISettings — слоты маркировок и «Оценить по фото» (Photo: Name — выбранная модель, Enabled — переключатель,
+// Available — она среди photoModels, Models — photoModels).
 type AISettings struct {
 	First  AIModel `json:"first"`
 	Second AIModel `json:"second"`
+	Photo  AIModel `json:"photo"`
 }
 
 // slotModels — модели слотов с учётом выбора для маркировок и переключатели слотов (не задано — включено).
@@ -251,12 +255,20 @@ func (s *Service) AISettings(ctx context.Context) (AISettings, error) {
 			out[i].Models = append(out[i].Models, slot.Models()...)
 		}
 	}
-	return AISettings{First: out[0], Second: out[1]}, nil
+	photoOn, name, err := s.photoSettings(ctx)
+	if err != nil {
+		return AISettings{}, err
+	}
+	photo := s.photoModels()
+	return AISettings{First: out[0], Second: out[1],
+		Photo: AIModel{Name: name, Enabled: photoOn, Available: slices.Contains(photo, name), Models: photo}}, nil
 }
 
-// SetAISettings — переключатели слотов и модели слотов (firstModel, secondModel; "" — не менять). Модель не из
-// списка слота — ошибка проверки, ничего не сохраняется.
-func (s *Service) SetAISettings(ctx context.Context, firstEnabled, secondEnabled bool, firstModel, secondModel string, userID int64) (AISettings, error) {
+// SetAISettings — переключатели слотов и модели слотов (firstModel, secondModel; "" — не менять), переключатель
+// оценки по фото (photoEnabled; nil — не менять) и её модель (photoModel; "" — не менять). Модель не из списка слота
+// или photoModels — ошибка проверки, ничего не сохраняется.
+func (s *Service) SetAISettings(ctx context.Context, firstEnabled, secondEnabled bool, firstModel, secondModel string,
+	photoEnabled *bool, photoModel string, userID int64) (AISettings, error) {
 	current, err := s.AISettings(ctx)
 	if err != nil {
 		return AISettings{}, err
@@ -266,6 +278,20 @@ func (s *Service) SetAISettings(ctx context.Context, firstEnabled, secondEnabled
 		if models[i] != "" && !slices.Contains(slot.Models, models[i]) {
 			return AISettings{}, &service.ValidationError{Field: [2]string{"firstModel", "secondModel"}[i],
 				Message: "Модель «" + models[i] + "» в этом слоте выбрать нельзя"}
+		}
+	}
+	if photoModel != "" && !slices.Contains(current.Photo.Models, photoModel) {
+		return AISettings{}, &service.ValidationError{Field: "photoModel",
+			Message: "Модель «" + photoModel + "» для фото выбрать нельзя"}
+	}
+	if photoEnabled != nil {
+		if err := s.repository.SaveSetting(ctx, photoEnabledSetting, strconv.FormatBool(*photoEnabled), userID); err != nil {
+			return AISettings{}, err
+		}
+	}
+	if photoModel != "" {
+		if err := s.repository.SaveSetting(ctx, photoModelSetting, photoModel, userID); err != nil {
+			return AISettings{}, err
 		}
 	}
 	for i, on := range [2]bool{firstEnabled, secondEnabled} {

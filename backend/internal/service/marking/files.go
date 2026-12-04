@@ -46,7 +46,8 @@ type SourceStore interface {
 }
 
 // FileView — файл для страницы: поля Result на верхнем уровне JSON; AI — итог ИИ разбора (при повторном открытии —
-// пустой); Check — последняя проверка (nil — не проверяли), в ней только неразобранные замечания.
+// пустой); Check — последняя проверка (nil — не проверяли), в ней только неразобранные замечания; PhotoKinds —
+// «Оценить по фото» включена и её модель настроена.
 type FileView struct {
 	ID int64 `json:"id"`
 	*Result
@@ -54,6 +55,7 @@ type FileView struct {
 	Check         *CheckResponse `json:"check"`
 	ExportedAt    *time.Time     `json:"exportedAt"`
 	HasSource     bool           `json:"hasSource"`
+	PhotoKinds    bool           `json:"photoKinds"`
 	CreatedByName string         `json:"createdByName"`
 	CreatedAt     time.Time      `json:"createdAt"`
 }
@@ -180,6 +182,9 @@ func (s *Service) File(ctx context.Context, id int64) (*FileView, error) {
 	}
 	// Правило — на лету: старые файлы получают его ячейки, изменённое правило действует без записи в БД.
 	if err := s.applyRules(ctx, view.Rows); err != nil {
+		return nil, err
+	}
+	if view.PhotoKinds, err = s.photoKindsReady(ctx); err != nil {
 		return nil, err
 	}
 	if file.CheckedAt != nil {

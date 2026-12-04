@@ -25,6 +25,8 @@ export type MarkingFile = MarkingResult & {
   check: MarkingCheck | null
   exportedAt: string | null
   hasSource: boolean
+  // Кнопка «Оценить по фото»: оценка включена и модель настроена (старый сервер не присылает — true).
+  photoKinds: boolean
   createdByName: string
   createdAt: string
 }
@@ -45,9 +47,10 @@ export type MarkingFileSummary = {
   createdAt: string
 }
 // Переключатели моделей ИИ маркировок; available: false — у сервера нет ключа. models — из чего можно выбрать
-// модель слота (старый сервер не присылает — выбора нет).
+// модель слота (старый сервер не присылает — выбора нет). photo — вид обуви по фото («Оценить по фото»); у photo
+// available: false — выбранная модель не настроена; старый сервер photo не присылает.
 export type MarkingModel = { name: string; enabled: boolean; available: boolean; models?: string[] }
-export type MarkingAISettings = { first: MarkingModel; second: MarkingModel }
+export type MarkingAISettings = { first: MarkingModel; second: MarkingModel; photo?: MarkingModel }
 // Запомненное решение: текст из файла (source) в поле field → значение из списка сайта. createdBy — кто запомнил.
 export type MarkingDecision = { field: string; source: string; value: string; createdBy: string | null; createdAt: string; updatedAt: string }
 export type MarkingDecisions = { fields: MarkingField[]; decisions: MarkingDecision[] }
@@ -62,7 +65,7 @@ const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFil
 const file = (body: MarkingFile): MarkingFile => ({
   ...body, sheets: body.sheets ?? [], fields: body.fields ?? [], rows: body.rows ?? [], ai: body.ai ?? { used: [], error: '' },
   check: body.check ?? null, exportedAt: body.exportedAt ?? null, hasSource: body.hasSource ?? false,
-  createdByName: body.createdByName ?? '', createdAt: body.createdAt ?? '',
+  photoKinds: body.photoKinds ?? true, createdByName: body.createdByName ?? '', createdAt: body.createdAt ?? '',
 })
 
 const filePath = (id: number) => `/api/marking/files/${id}`
@@ -105,6 +108,8 @@ export const markingApi = {
   // Разобрать заново по другому листу (нужен сохранённый исходник); проверка и отметка о выгрузке сбрасываются.
   changeSheet: (id: number, sheet: string) =>
     request<MarkingFile>(`${filePath(id)}/sheet`, { method: 'POST', body: JSON.stringify({ sheet }) }).then(file),
+  // Вид обуви по фото каждой строки (ИИ на сервере, до ~4 минут); ответ — файл после сохранения таблицы.
+  photoKinds: (id: number) => request<MarkingFile>(`${filePath(id)}/photo-kinds`, { method: 'POST' }).then(file),
   // ИИ проверяет СОХРАНЁННУЮ таблицу (ничего не меняет — только замечания, они сохраняются на сервере).
   checkFile: (id: number) => request<MarkingCheck>(`${filePath(id)}/check`, { method: 'POST' }),
   // Скачать таблицу Excel сохранённого состояния; сервер ставит отметку о выгрузке.
@@ -131,7 +136,8 @@ export const markingApi = {
   updateDecision: (field: string, oldSource: string, source: string, value: string) =>
     request<void>('/api/marking/decisions', { method: 'PUT', body: JSON.stringify({ field, oldSource, source, value }) }),
   aiSettings: () => request<MarkingAISettings>('/api/marking/ai'),
-  // models — выбор модели слота; не заданная модель не меняется.
-  changeAiSettings: (firstEnabled: boolean, secondEnabled: boolean, models?: { firstModel?: string; secondModel?: string }) =>
+  // models — выбор модели слота и настройки оценки по фото; не заданное не меняется.
+  changeAiSettings: (firstEnabled: boolean, secondEnabled: boolean,
+    models?: { firstModel?: string; secondModel?: string; photoEnabled?: boolean; photoModel?: string }) =>
     request<MarkingAISettings>('/api/marking/ai', { method: 'PUT', body: JSON.stringify({ firstEnabled, secondEnabled, ...models }) }),
 }
