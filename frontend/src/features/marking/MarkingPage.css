@@ -143,7 +143,7 @@
 /* Что в файле: подпись, сам текст, пояснение и кто решил. --tf-muted на --tf-chip — темнее --tf-faint (4.76:1). */
 /* Кнопки очистки в этом поиске нет — место под неё (SearchField.css) не резервируем. */
 .mk-pop .dir-search input:not(:placeholder-shown) { padding-right: 12px; }
-.mk-pop-source { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-chip); line-height: var(--lh-text); overflow-wrap: anywhere; }
+.mk-pop-source { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-chip); line-height: var(--lh-text); overflow-wrap: anywhere; white-space: pre-line; }
 .mk-pop-source small { color: var(--tf-muted); font-size: var(--fs-sm); }
 /* Пояснения сервера начинаются со строчной («в файле не указана марка») — здесь это отдельные строки. */
 .mk-pop-source small::first-letter { text-transform: uppercase; }

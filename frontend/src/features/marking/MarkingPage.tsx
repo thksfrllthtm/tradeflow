@@ -27,6 +27,8 @@ const SHORT_TITLES: Record<string, string> = {
   child: 'Детская', gender: 'Пол', usage: 'Назначение', boxes: 'Коробок', pairsPerBox: 'Пар в коробке',
   document: 'Документ', producer: 'Производитель', kpved: 'КП ВЭД', tnved: 'ТН ВЭД',
 }
+// Связанные поля количеств: окошко одного показывает, что в файле у остальных.
+const QTY_KEYS = ['sizes', 'boxes', 'pairsPerBox', 'totalPairs']
 
 // Закладка «Робот m-ark»: на m-ark.asia подгружает скрипт робота с нашего сайта (v — мимо кеша браузера).
 const robotBookmark = () =>
@@ -500,6 +502,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const editRow = result && editing ? result.rows[editing.index] : undefined
   const editField = result && editing ? result.fields.find((field) => field.key === editing.key) : undefined
   const editCellValue = editRow && editing ? editRow.cells[editing.key] : undefined
+  // Количества связаны: в окошке одного — что в файле у остальных той же строки (названия — как в шапке таблицы).
+  const linked = result && editRow && editing && QTY_KEYS.includes(editing.key)
+    ? result.fields.filter((field) => field.key !== editing.key && QTY_KEYS.includes(field.key) && editRow.cells[field.key])
+      .map((field) => ({ title: SHORT_TITLES[field.key] ?? field.title, source: editRow.cells[field.key].source }))
+    : undefined
   // До ответа: сколько ячеек с той же ошибкой и сколько всего с этим текстом из файла.
   const same = result && editField && editCellValue ? sameCells(result, editField.key, editCellValue.source, editCellValue.value) : 0
   const sources = result && editField && editCellValue ? sourceCells(result, editField.key, editCellValue.source) : 0
@@ -704,7 +711,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       {/* В ключе и область: бейдж столбца на уже открытой ячейке открывает окошко заново с «все незаполненные». */}
       {/* Ширина — в CSS (.mk-pop-cell): с ней окошко меряется уже при первом размещении. */}
       {!parsing && editing && editRow && editField && editCellValue && <Popover key={`${editing.index}|${editing.key}|${editing.scope ?? ''}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} className="mk-pop mk-pop-cell">
-        <CellEditor field={editField} rows={`строка ${editing.index + 1}`} cell={editCellValue} same={same} empty={emptyRows} all={columnRows} remember={remember} scope={editing.scope}
+        <CellEditor field={editField} rows={`строка ${editing.index + 1}`} cell={editCellValue} linked={linked} same={same} empty={emptyRows} all={columnRows} remember={remember} scope={editing.scope}
           onPick={(value, scope) => {
             // Незаполненные и весь столбец — всегда (другие ячейки могут отличаться); «эта ячейка» — исключение, не запоминается.
             if (scope === 'empty' || scope === 'all') fill(editing.index, editField.key, scope, value)
@@ -846,6 +853,8 @@ type EditorProps = {
   // Окошко группы замечаний: без области ответа и без «что в файле» (у строк группы оно разное).
   noScope?: boolean
   cell: MarkingCell
+  // Что в файле у связанных полей той же строки (количества) — строками под текстом из файла.
+  linked?: { title: string; source: string }[]
   // Сколько ячеек получит ответ: та же ошибка, незаполненные (вместе с открытой), весь столбец.
   same: number
   empty: number
@@ -860,7 +869,7 @@ type EditorProps = {
 
 // Окошко ячейки: что было в файле и почему, выбор из списка сайта (с поиском) или правка текста.
 // Список: стрелки — по пунктам, Enter — выбрать; при вводе активен первый найденный.
-function CellEditor({ field, rows, noScope, cell, same, empty, all, remember, scope: initial, onPick, onSave }: EditorProps) {
+function CellEditor({ field, rows, noScope, cell, linked, same, empty, all, remember, scope: initial, onPick, onSave }: EditorProps) {
   const id = useId()
   const text = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
@@ -930,6 +939,7 @@ function CellEditor({ field, rows, noScope, cell, same, empty, all, remember, sc
     <p className="mk-pop-head"><b>{field.title}</b><span>{rows}</span></p>
     {!noScope && <div className="mk-pop-source">
       {cell.source.trim() ? <><small>В файле</small><span className="mk-pop-source-text">{cell.source}</span></> : !cell.note && <small>В файле не указано</small>}
+      {linked?.map(({ title, source }) => <small key={title}>{title}: {source.trim() || 'не указано'}</small>)}
       {cell.note && <small>{cell.note}</small>}
       {cell.status === 'ai' && cell.by && <small>Решил ИИ: {cell.by}</small>}
       {cell.was && <small>ИИ заменил по фото, было: {cell.was}</small>}

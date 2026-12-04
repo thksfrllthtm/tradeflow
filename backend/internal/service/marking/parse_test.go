@@ -428,6 +428,36 @@ func TestParseSizesNextColumn(t *testing.T) {
 	checkCell(t, "N2/sizes", findRow(t, paired, "N2").Cells["sizes"], "|ask|в файле нет количества по размерам")
 }
 
+// «В файле» у размеров — по строке на каждый столбец, откуда они взяты: буква, заголовок, значение.
+func TestParseSizesSource(t *testing.T) {
+	text := parseRows(t, [][]any{
+		{"Артикул", "Наименование", "Размерный ряд", "", "Пар"},
+		{"S1", "Туфли женские", "36 37 38 39 40", "1 2 3 2 2", 10},
+		{"S2", "Туфли женские", "36-40 (12221)", "", 8},
+		{"S3", "Туфли женские", "", "", 8},
+	}, nil)
+	columns := parseRows(t, [][]any{
+		{"Артикул", "Наименование", 36, 37, 38, "Пар"},
+		{"S4", "Туфли женские", 1, "", 2, 3},
+	}, nil)
+	cases := []struct {
+		result      *Result
+		article     string
+		want, value string
+	}{
+		{text, "S1", "C «Размерный ряд»: 36 37 38 39 40\nD (без заголовка): 1 2 3 2 2", "36-1, 37-2, 38-3, 39-2, 40-2"},
+		{text, "S2", "C «Размерный ряд»: 36-40 (12221)", "36-1, 37-2, 38-2, 39-2, 40-1"},
+		{text, "S3", "", ""},
+		{columns, "S4", "C «36»: 1\nE «38»: 2", "36-1, 38-2"},
+	}
+	for _, tc := range cases {
+		cell := findRow(t, tc.result, tc.article).Cells["sizes"]
+		if cell.Source != tc.want || cell.Value != tc.value {
+			t.Errorf("%s: источник %q, значение %q; ожидалось %q, %q", tc.article, cell.Source, cell.Value, tc.want, tc.value)
+		}
+	}
+}
+
 // checkCell — want: значение|статус|подстрока заметки (необязательно).
 func checkCell(t *testing.T, field string, cell Cell, want string) {
 	t.Helper()

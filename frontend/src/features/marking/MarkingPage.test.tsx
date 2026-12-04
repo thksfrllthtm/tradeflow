@@ -1399,6 +1399,26 @@ describe('MarkingPage', () => {
       expectOpen('Пол', 4)
     })
 
+    it('окошко количества: многострочный текст из файла и что в файле у связанных количеств строки', async () => {
+      const data = counts()
+      data.fields.push({ key: 'sizes', title: 'Размерный ряд' })
+      data.rows[0].cells.sizes = cell('G «Размерный ряд»: 36 37 38 39 40\nH (без заголовка): 1 2 3 2 2', '36-1, 37-2, 38-3, 39-2, 40-2', 'ok')
+      data.rows[0].cells.totalPairs = cell('120', '120', 'ok')
+      data.rows[1].cells.sizes = cell('36-40', '36-40', 'ok')
+      const { user } = await openFile(data)
+
+      const source = (await openCell(user, 'Размерный ряд', 2)).querySelector('.mk-pop-source') as HTMLElement
+      expect(within(source).getByText('В файле')).toBeTruthy()
+      expect(source.querySelector('.mk-pop-source-text')?.textContent).toBe('G «Размерный ряд»: 36 37 38 39 40\nH (без заголовка): 1 2 3 2 2')
+      // Названия — как в шапке таблицы; пустой текст в файле — «не указано».
+      expect(Array.from(source.querySelectorAll('small'), (el) => el.textContent)).toEqual(['В файле', 'Коробок: 10', 'Пар в коробке: не указано', 'Итого пар: 120'])
+      await user.keyboard('{Escape}')
+
+      // У поля не из количеств связанных строк нет.
+      const article = (await openCell(user, 'Артикул', 2)).querySelector('.mk-pop-source') as HTMLElement
+      expect(Array.from(article.querySelectorAll('small'), (el) => el.textContent)).toEqual(['В файле'])
+    })
+
     it('Enter сохраняет; ячейка не была вопросом — окошко закрыто, фокус на ячейке', async () => {
       const { user } = await openFile()
       const input = within(await openCell(user, 'Размеры', 2)).getByRole('textbox', { name: 'Размеры, строка 1' })

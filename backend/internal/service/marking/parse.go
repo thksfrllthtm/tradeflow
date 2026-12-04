@@ -144,6 +144,9 @@ func sizeColumns(row []string) map[int]string {
 // layout — где на листе заголовок, какие столбцы чьи и какие строки — данные.
 type layout struct {
 	rows      [][]string
+	header    int            // строка заголовков
+	sub       bool           // под ней подзаголовок
+	sizeRow   int            // строка, где размеры столбцов sizeCols
 	columns   map[string]int // поле → столбец
 	sizesText int            // столбец размеров текстом, -1 — нет
 	qtyCol    int            // столбец количеств к размерам текстом (справа, без заголовка), -1 — нет
@@ -267,7 +270,7 @@ func findLayout(rows [][]string) *layout {
 		}
 		return count
 	}
-	l := &layout{rows: rows, columns: map[string]int{}, sizesText: -1, qtyCol: -1}
+	l := &layout{rows: rows, header: header, columns: map[string]int{}, sizesText: -1, qtyCol: -1}
 	// «Модель поставщика/артикул» бывает пустой рядом с настоящим «артикул»: берём столбец, где больше значений.
 	article := candidates["article"][0]
 	for _, col := range candidates["article"][1:] {
@@ -317,13 +320,14 @@ func findLayout(rows [][]string) *layout {
 		l.columns["totalPairs"] = candidates["quantity"][0]
 	}
 	if sub != nil {
+		l.sub = true
 		l.clients = clientGroups(rows[header], sub)
 	}
 
 	// Размеры — в строке заголовка или до трёх строк ниже, пока в них нет артикула (между — служебные строки).
-	l.sizeCols = sizeColumns(rows[header])
+	l.sizeCols, l.sizeRow = sizeColumns(rows[header]), header
 	for i := header + 1; len(l.sizeCols) == 0 && i <= header+3 && i < len(rows) && cellAt(rows[i], article) == ""; i++ {
-		l.sizeCols = sizeColumns(rows[i])
+		l.sizeCols, l.sizeRow = sizeColumns(rows[i]), i
 	}
 
 	for i := header + 1; i < len(rows); i++ {
@@ -636,8 +640,26 @@ func formatSizes(sizes []sizeQty, factor int) string {
 	return strings.Join(parts, ", ")
 }
 
-// sizes — пары по размерам из строки: столбцы размеров, если в них есть числа, иначе текст. source — что было в файле;
-// unclear — в тексте количества цифрой на размер, среди них 0.
+// sourceLine — строка «В файле»: «G «Размерный ряд»: 36 37 38» — буква столбца, заголовок из строки titleRow
+// (пустой — из подзаголовка), значение; "" — ячейка пустая.
+func (l *layout) sourceLine(row []string, col, titleRow int) string {
+	value := cellAt(row, col)
+	if value == "" {
+		return ""
+	}
+	title := cellAt(l.rows[titleRow], col)
+	if title == "" && l.sub && titleRow == l.header {
+		title = cellAt(l.rows[l.header+1], col)
+	}
+	name, _ := excelize.ColumnNumberToName(col + 1)
+	if title == "" {
+		return name + " (без заголовка): " + value
+	}
+	return name + " «" + title + "»: " + value
+}
+
+// sizes — пары по размерам из строки: столбцы размеров, если в них есть числа, иначе текст. source — что было в файле:
+// по строке на каждый столбец, откуда взяты размеры; unclear — в тексте количества цифрой на размер, среди них 0.
 func (l *layout) sizes(row []string) ([]sizeQty, string, bool) {
 	cols := make([]int, 0, len(l.sizeCols))
 	for col := range l.sizeCols {
@@ -645,22 +667,31 @@ func (l *layout) sizes(row []string) ([]sizeQty, string, bool) {
 	}
 	slices.Sort(cols)
 	var sizes []sizeQty
+	var lines []string
 	for _, col := range cols {
 		if qty, ok := parseCount(cellAt(row, col)); ok && qty > 0 {
 			sizes = append(sizes, sizeQty{l.sizeCols[col], qty})
 		}
+		if line := l.sourceLine(row, col, l.sizeRow); line != "" {
+			lines = append(lines, line)
+		}
 	}
 	if len(sizes) > 0 {
-		return sizes, formatSizes(sizes, 1), false
+		return sizes, strings.Join(lines, "\n"), false
 	}
-	source := cellAt(row, l.sizesText)
-	labels, counts, unclear := parseSizesText(source, cellAt(row, l.qtyCol))
+	labels, counts, unclear := parseSizesText(cellAt(row, l.sizesText), cellAt(row, l.qtyCol))
 	for i, qty := range counts {
 		if qty > 0 {
 			sizes = append(sizes, sizeQty{labels[i], qty})
 		}
 	}
-	return sizes, source, unclear
+	lines = lines[:0]
+	for _, col := range []int{l.sizesText, l.qtyCol} {
+		if line := l.sourceLine(row, col, l.header); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return sizes, strings.Join(lines, "\n"), unclear
 }
 
 var digitsRe = regexp.MustCompile(`\d+`)
