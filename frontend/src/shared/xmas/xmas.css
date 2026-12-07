@@ -7,9 +7,9 @@
 .xmas-b3 { animation: xmas-blink 3.3s ease-in-out -1.7s infinite }
 
 /* --- гирлянда: класть внутрь шапки (шапка должна быть position: relative/sticky/fixed) --- */
-/* Рисунок 1500×130 уменьшен до 60% (900×78); нить (y=14 в рисунке → 8px) — на 7px выше нижней кромки шапки. */
-.xmas-garland { position: absolute; left: 0; right: 0; top: calc(100% - 15px); height: 78px; pointer-events: none; z-index: 31; overflow: hidden }
-.xmas-garland i { position: absolute; inset: 0; background-repeat: repeat-x; background-size: 900px 78px; background-position: left top }
+/* Рисунок 1500×130 уменьшен до 40% (600×52); нить (y=14 в рисунке → 6px) — на 7px выше нижней кромки шапки. */
+.xmas-garland { position: absolute; left: 0; right: 0; top: calc(100% - 13px); height: 52px; pointer-events: none; z-index: 31; overflow: hidden }
+.xmas-garland i { position: absolute; inset: 0; background-repeat: repeat-x; background-size: 600px 52px; background-position: left top }
 /* шары/шишки не заходят на приветствие слева: первые 450px скрыты */
 .xmas-orn { -webkit-mask-image: linear-gradient(90deg, transparent 0 450px, #000 450px); mask-image: linear-gradient(90deg, transparent 0 450px, #000 450px) }
 
