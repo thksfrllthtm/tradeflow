@@ -1040,17 +1040,18 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         {/* Фото — из исходного Excel: без него оценивать нечего; администратор может выключить оценку. */}
         {result.hasSource && result.photoKinds && <Button variant="secondary" onClick={() => void estimatePhotos()}
           loading={estimating} loadingText="Смотрим фото…" disabled={parsing || checking}>Оценить по фото</Button>}
-        <Button variant="secondary" icon={<DownloadIcon size={16} />}
-          title={askCount > 0 ? `Остались ячейки без ответа: ${askCount}` : undefined}
-          onClick={() => void download()} loading={exporting} loadingText="Готовим…" disabled={parsing}>Скачать Excel</Button>
-        <Button variant="secondary" aria-label="Скопировать для робота" onClick={() => void copyRobot()} disabled={parsing}>Для робота</Button>
-        {/* Главная — последней. Пока есть вопросы полей сайта, проверять и копировать рано — вместо них «Отвечать». */}
+        {/* По ходу работы (здесь и главная). Пока есть вопросы полей сайта, проверять и копировать рано — вместо них «Отвечать». */}
         {siteAskCount > 0 && askList.length > 0 ? <Button variant={bar ? 'secondary' : 'primary'} onClick={() => openGroup(cards[0]?.items[0]?.groups[0] ?? askList[0], result)} disabled={parsing}
           aria-keyshortcuts="F8" data-tip="Следующий вопрос — F8, предыдущий — Shift+F8">Отвечать на вопросы · {decisionsLeft}</Button> : <>
           {!checkedClean && <Button variant={checkPrimary ? 'primary' : 'secondary'}
             onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing}>Проверить</Button>}
           <Button variant={copyPrimary ? 'primary' : 'secondary'} onClick={() => void copy()} disabled={parsing}>Скопировать для сайта</Button>
         </>}
+        {/* Редкие — отдельной группой, прижаты вправо. */}
+        <Button variant="secondary" className="mk-head-rare" icon={<DownloadIcon size={16} />}
+          title={askCount > 0 ? `Остались ячейки без ответа: ${askCount}` : undefined}
+          onClick={() => void download()} loading={exporting} loadingText="Готовим…" disabled={parsing}>Скачать Excel</Button>
+        <Button variant="secondary" onClick={() => void copyRobot()} disabled={parsing}>Скопировать для робота</Button>
       </>} />
 
       {status && <p className="mk-status-line" role="status">{status}</p>}
@@ -1097,11 +1098,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               disabled={parsing || history.current.future.length === 0} onClick={redo}><RedoIcon size={14} /></IconButton>
           </span>
           {/* Выбран фильтр из «Ещё» — в переключателе ничего не выбрано, кнопка меню выделена и называет фильтр. */}
-          <Segmented role="radiogroup" label="Строки" value={filter} onChange={pickFilter} options={[
-            { value: 'all', label: 'Все', count: rowsIn('all') },
-            { value: 'ask', label: 'Вопросы', count: rowsIn('ask'), countTone: 'warn' },
-            { value: 'remark', label: 'Замечания', count: remarkRowCount },
-          ]} />
+          {/* Подпись группы видна глазами; скринридер читает aria-label переключателя. */}
+          <span className="mk-group"><span className="mk-group-label" aria-hidden="true">Строки</span>
+            <Segmented role="radiogroup" label="Строки" value={filter} onChange={pickFilter} options={[
+              { value: 'all', label: 'Все', count: rowsIn('all') },
+              { value: 'ask', label: 'С вопросами', count: rowsIn('ask'), countTone: 'warn' },
+              { value: 'remark', label: 'С замечаниями', count: remarkRowCount },
+            ]} /></span>
           <Button ref={morePop.anchor} variant="secondary" size="sm" className={moreFilter ? 'active' : undefined} aria-haspopup="menu" aria-expanded={morePop.open}
             onClick={morePop.toggle}>{moreFilter?.label ?? 'Ещё'}<ChevronDownIcon size={14} /></Button>
           <Menu anchor={morePop.anchor} open={morePop.open} onClose={morePop.close} label="Другие фильтры строк" className="mk-more-menu">
@@ -1109,10 +1112,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               aria-current={item.value === filter || undefined} onClick={() => pickFilter(item.value)}>{item.label}<span className="count">{rowsIn(item.value)}</span></MenuItem>)}
           </Menu>
           {/* Столбцы: вопросов не было или набор «С вопросами» — все столбцы файла — переключать нечего. */}
-          {hadAsks && askFields.length < result.fields.length && <Segmented role="radiogroup" label="Столбцы" value={cols} onChange={pickCols} options={[
-            { value: 'ask', label: 'С вопросами', count: askFields.length },
-            { value: 'all', label: 'Все столбцы', count: result.fields.length },
-          ]} />}
+          {hadAsks && askFields.length < result.fields.length && <span className="mk-group"><span className="mk-group-label" aria-hidden="true">Столбцы</span>
+            <Segmented role="radiogroup" label="Столбцы" value={cols} onChange={pickCols} options={[
+              { value: 'ask', label: 'С вопросами', count: askFields.length },
+              { value: 'all', label: 'Все столбцы', count: result.fields.length },
+            ]} /></span>}
           {/* Фильтр столбца (решение): поле, текст из файла, только вопросы; крестик — снять. */}
           {colFilter && <span className="chip mk-filter-chip">
             <span className="mk-filter-chip-text" data-tip={chipText}>{chipText}</span>

@@ -7,12 +7,15 @@
 .mk-page .nct-batches .nct-progress-col { width: 500px; }
 .mk-page .nct-progress li > span { overflow: hidden; text-overflow: ellipsis; }
 
-/* Шапка файла: название — своей строкой, под ним строка «Лист + кнопки» слева направо. */
-.mk-file-page .dir-head { flex-wrap: wrap; row-gap: 12px; }
-.mk-file-page .dir-head-text { flex: 1 1 100%; }
-.mk-file-page .dir-head h1 { overflow-wrap: anywhere; }
+/* Шапка файла: «‹ Все файлы» и название — одной строкой (длинное название — переносится ниже), под ними строка
+   «Лист + кнопки» слева направо; редкие кнопки («Скачать Excel», «Скопировать для робота») прижаты вправо. */
+.mk-file-page .dir-head { flex-direction: row; flex-wrap: wrap; row-gap: 12px; }
+.mk-file-page .dir-head-text { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+.mk-file-page .dir-head-back { flex: none; margin-bottom: 0; }
+.mk-file-page .dir-head h1 { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .mk-file-page .dir-head-actions { flex: 1 1 100%; min-width: 0; justify-content: flex-start; }
 .mk-file-page .mk-sheet { margin-right: 8px; }
+.mk-file-page .mk-head-rare { margin-left: auto; }
 /* Выбор листа — в шапке рядом с кнопками. */
 .mk-sheet { display: flex; align-items: center; gap: 8px; }
 .mk-sheet select { width: auto; max-width: 240px; margin: 0; }
@@ -35,6 +38,9 @@
 .mk-history { display: inline-flex; gap: 2px; }
 /* Неактивные «отменить» и «вернуть» — явно серые (значок --tf-faint на сером фоне), а не только полупрозрачные. */
 .mk-history .icon-button:disabled { border-color: var(--tf-border); background: var(--tf-chip); color: var(--tf-faint); }
+/* Подпись и переключатель («Строки», «Столбцы») — одна группа: при переносе не разрываются. */
+.mk-group { display: inline-flex; align-items: center; gap: 8px; }
+.mk-group-label { color: var(--tf-muted); font-size: var(--fs-sm); white-space: nowrap; }
 .mk-save { color: var(--tf-muted); font-size: var(--fs-sm); }
 /* Меню «Ещё»: число строк фильтра — справа. */
 .mk-more-menu .count { margin-left: auto; }
@@ -294,4 +300,8 @@ table.sheet.mk-table tbody td[aria-selected="true"] { background-image: linear-g
   /* Свёрнутая панель — строка под таблицей, вкладки горизонтально. */
   .mk-side > .mk-side-rail { flex-direction: row; }
   .mk-side > .mk-side-rail button { flex: 1 1 0; width: auto; height: 30px; padding: 0 6px; writing-mode: horizontal-tb; }
+}
+/* Телефон: переключатель на всю ширину (list-page.css), подпись группы — над ним. */
+@media (max-width: 560px) {
+  .mk-group { flex: 1 1 100%; flex-wrap: wrap; gap: 4px; }
 }
