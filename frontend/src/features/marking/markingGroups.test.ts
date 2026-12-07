@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingCell, MarkingResult, MarkingRow } from './markingApi'
-import { applyEdit, applyToRows, askByField, AskGroup, askGroups, BY_CALC, canRemember, clearToAsk, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, RowFilter, BY_HUMAN, countStatuses, groupRemarks, humanValues, isGreenFix, mergeRuleCells, recountRow, rememberFits, remarkCells, remarkRowSet, rowMatches, sameCells, selectOptions, sourceCells, stepAsk, toClipboardText } from './markingGroups'
+import { applyEdit, applyToRows, askByField, AskGroup, askGroups, BY_CALC, canRemember, clearToAsk, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, BY_HUMAN, countStatuses, groupRemarks, humanValues, isGreenFix, mergeRuleCells, recountRow, rememberFits, remarkCells, remarkRowSet, rowMatches, sameCells, selectOptions, sourceCells, stepAsk, toClipboardText } from './markingGroups'
 
 const fields = [
   { key: 'brand', title: 'Торговая марка', options: ['24PFM', 'Nike'] },
@@ -1210,6 +1210,173 @@ describe('nextGroup', () => {
   it('групп нет — null', () => {
     expect(nextGroup([], null, keys)).toBeNull()
     expect(nextGroup([], { key: 'u1', field: 'upper' }, keys)).toBeNull()
+  })
+})
+
+describe('panelItems и countDecisions', () => {
+  // Три поля правила после полей сайта. Пояснения без «: » и «; » — подпись пункта правила совпадает с пояснением.
+  const ruleFields = [...fields, { key: 'doc', title: 'Документ', rule: true }, { key: 'code', title: 'Код', rule: true }, { key: 'cert', title: 'Сертификат', rule: true }]
+  const ask = (note: string, source = '') => cell(source, '', 'ask', { note })
+  // Строки 0–4. Сайт: подкладка «сетка» ×3 и пустая (4 строки), верх «кожа» ×2 и пустой (3 строки).
+  // Правило: «нет правила» — doc[1], code[0, 4], cert[1] (с пробелами по краям), cert[2]: 4 разные строки; «другое» —
+  // doc[0]; «третье» — doc[3]. Всего у правила 5 разных строк — больше, чем у любой карточки поля.
+  const table = (): MarkingResult => ({ ...result([
+    { upper: cell('кожа', '', 'ask'), lining: cell('сетка', '', 'ask'), doc: ask('другое'), code: ask('нет правила') },
+    { upper: cell('кожа', '', 'ask'), lining: cell('сетка', '', 'ask'), doc: ask('нет правила'), cert: ask(' нет правила ') },
+    { lining: cell('сетка', '', 'ask'), cert: ask('нет правила') },
+    { upper: cell('', '', 'ask'), lining: cell('', '', 'ask'), doc: ask('третье') },
+    { code: ask('нет правила') },
+  ]), fields: ruleFields })
+  const cardsOf = () => { const t = table(); return panelItems(t, askGroups(t)) }
+
+  it('карточки полей — по убыванию строк, «Нет в правиле» — последней, хотя строк у неё больше', () => {
+    expect(cardsOf().map((card) => [card.kind, card.title, card.rows])).toEqual([
+      ['field', 'Материал подкладки', 4],
+      ['field', 'Материал верха', 3],
+      ['rule', 'Нет в правиле', 5],
+    ])
+  })
+
+  it('одно пояснение в трёх полях правила — один пункт: все его группы по порядку полей, count — разных строк; пробелы по краям не различают', () => {
+    const rule = cardsOf()[2]
+    expect(rule.kind === 'rule' && rule.fields).toEqual(['doc', 'code', 'cert'])
+    expect(rule.items.map((item) => [item.label, item.count])).toEqual([['нет правила', 4], ['другое', 1], ['третье', 1]])
+    const [item] = rule.items
+    expect(item.qty).toBe(false)
+    expect(item.groups.map((group) => [group.field, group.indexes])).toEqual([['doc', [1]], ['code', [0, 4]], ['cert', [1]], ['cert', [2]]])
+  })
+
+  it('пункты по убыванию count, при равенстве — порядок групп («другое» встретилось раньше «нет правила», но ниже)', () => {
+    const [lining, upper, rule] = cardsOf()
+    expect(lining.items.map((item) => [item.label, item.count])).toEqual([['«сетка»', 3], ['(пусто)', 1]])
+    expect(upper.items.map((item) => [item.label, item.count])).toEqual([['«кожа»', 2], ['(пусто)', 1]])
+    // «другое» и «третье» — по одной строке: остаются в порядке появления.
+    expect(rule.items.map((item) => item.label).slice(1)).toEqual(['другое', 'третье'])
+  })
+
+  it('пункт поля — одна группа, текст из файла в кавычках (без пробелов по краям), пустой — «(пусто)»; причина — note без пробелов', () => {
+    const t = result([
+      { upper: cell('  Иск. кожа ', '', 'ask', { note: ' не узнали материал ' }) },
+      { upper: cell('   ', '', 'ask') },
+    ])
+    const groups = askGroups(t)
+    const [card] = panelItems(t, groups)
+    expect(card.kind).toBe('field')
+    expect(card.items.map(({ label, note, count, qty }) => ({ label, note, count, qty }))).toEqual([
+      { label: '«Иск. кожа»', note: 'не узнали материал', count: 1, qty: false },
+      { label: '(пусто)', note: '', count: 1, qty: false },
+    ])
+    expect(card.items.map((item) => item.groups)).toEqual([[groups[0]], [groups[1]]])
+  })
+
+  it('вопрос количеств (boxes, sizes) — «Строка N» (строка таблицы), qty; без пояснения — «количества не сходятся»; без причины — обычный пункт', () => {
+    const t = { ...result([
+      { totalPairs: cell('120', '120', 'ok') },
+      { totalPairs: cell('125', '125', 'ask', { reason: 'boxes', note: 'итого 125 не делится на 10 коробок' }) },
+      { totalPairs: cell('30', '30', 'ask', { reason: 'sizes' }) },
+      { totalPairs: cell('40', '40', 'ask') },
+    ]), fields: [...fields, { key: 'totalPairs', title: 'Итого пар' }] }
+    const [card] = panelItems(t, askGroups(t))
+    expect(card.rows).toBe(3)
+    expect(card.items.map(({ label, note, count, qty }) => ({ label, note, count, qty }))).toEqual([
+      { label: 'Строка 2', note: 'итого 125 не делится на 10 коробок', count: 1, qty: true },
+      { label: 'Строка 3', note: 'количества не сходятся', count: 1, qty: true },
+      { label: '«40»', note: '', count: 1, qty: false },
+    ])
+  })
+
+  it('карточка поля — число ячеек всех пунктов; поля без вопросов карточки нет', () => {
+    const t = result([{ upper: cell('кожа', '', 'ask'), brand: cell('Nike', 'Nike', 'ok') }, { upper: cell('кожа', '', 'ask') }, { upper: cell('замша', '', 'ask') }])
+    expect(panelItems(t, askGroups(t)).map((card) => [card.title, card.rows, card.items.length])).toEqual([['Материал верха', 3, 2]])
+  })
+
+  it('вопросов нет — карточек нет; countDecisions — пунктов всех карточек (пункт правила — одно решение)', () => {
+    expect(panelItems(data(), [])).toEqual([])
+    expect(countDecisions([])).toBe(0)
+    // Подкладка 2 + верх 2 + правило 3 (а групп правила — 6).
+    expect(countDecisions(cardsOf())).toBe(7)
+    expect(askGroups(table()).filter((group) => ['doc', 'code', 'cert'].includes(group.field))).toHaveLength(6)
+  })
+
+  it('пункт правила: сочетание верха и вида — «X + Y» без причины, combo; пустое — «нет значения по правилу»; иначе метка до первого «: » или «; », причина после', () => {
+    const notes = [
+      'В правиле нет сочетания «Натуральная кожа» + «Туфли»: укажите вручную',
+      '',
+      // rules.go: первый разделитель — «: », «; » дальше остаётся в причине.
+      'Размеры «36/37» не разобраны: нужен вид «36-2, 37-2» (размер-количество); впишите коды вместо «?»',
+      // Первый — «; »: «: » дальше остаётся в причине.
+      'Для размеров 36, 37 кода в правиле нет; впишите вместо «?»: через запятую',
+      ' нет кода: впишите вручную ',
+      'нет правила',
+      // Двоеточие без пробела — не разделитель.
+      'ТН ВЭД:6403 не найден',
+    ]
+    const t = { ...result(notes.map((note) => ({ doc: ask(note) }))), fields: ruleFields }
+    const [card] = panelItems(t, askGroups(t))
+    expect(card.items.map(({ label, note, combo }) => ({ label, note, combo }))).toEqual([
+      { label: 'Натуральная кожа + Туфли', note: '', combo: true },
+      { label: 'нет значения по правилу', note: '', combo: false },
+      { label: 'Размеры «36/37» не разобраны', note: 'нужен вид «36-2, 37-2» (размер-количество); впишите коды вместо «?»', combo: false },
+      { label: 'Для размеров 36, 37 кода в правиле нет', note: 'впишите вместо «?»: через запятую', combo: false },
+      { label: 'нет кода', note: 'впишите вручную', combo: false },
+      { label: 'нет правила', note: '', combo: false },
+      { label: 'ТН ВЭД:6403 не найден', note: '', combo: false },
+    ])
+    // Похоже на сочетание, но без хвоста «: укажите вручную» — не combo, режется по «: ».
+    const almost = { ...result([{ doc: ask('В правиле нет сочетания «A» + «B»: впишите') }]), fields: ruleFields }
+    expect(panelItems(almost, askGroups(almost))[0].items.map(({ label, note, combo }) => ({ label, note, combo })))
+      .toEqual([{ label: 'В правиле нет сочетания «A» + «B»', note: 'впишите', combo: false }])
+  })
+
+  it('пункты полей сайта — combo false', () => {
+    expect(cardsOf().filter((card) => card.kind === 'field').flatMap((card) => card.items.map((item) => item.combo))).toEqual([false, false, false, false])
+  })
+})
+
+describe('nextPanelGroup', () => {
+  const g = (key: string, field: string): AskGroup => ({ key, field, text: '', note: '', value: '', indexes: [0] })
+  const item = (key: string, ...groups: AskGroup[]): PanelItem => ({ key, label: key, note: '', count: 1, qty: false, combo: false, groups })
+  const fieldCard = (key: string, ...items: PanelItem[]): PanelCard => ({ kind: 'field', key, title: key, rows: items.length, items })
+  const ruleCard = (...items: PanelItem[]): PanelCard => ({ kind: 'rule', key: 'rule', fields: ['doc', 'kpved'], title: 'Нет в правиле', rows: items.length, items })
+  // Группы: верх a1, a2; пол b1; правило: r1 — doc и kpved, r2 — только doc.
+  const gA1 = g('a1', 'upper'), gA2 = g('a2', 'upper'), gB1 = g('b1', 'gender')
+  const gD1 = g('d1', 'doc'), gK1 = g('k1', 'kpved'), gD2 = g('d2', 'doc')
+  // Плоский порядок: a1, a2, b1, r1, r2.
+  const before = [fieldCard('upper', item('a1', gA1), item('a2', gA2)), fieldCard('gender', item('b1', gB1)), ruleCard(item('r1', gD1, gK1), item('r2', gD2))]
+
+  it('заполнили не решение (группы нет в before) — null; решений после не осталось — null', () => {
+    expect(nextPanelGroup(before, before, g('x', 'upper'))).toBeNull()
+    expect(nextPanelGroup(before, [], gA1)).toBeNull()
+    expect(nextPanelGroup([], [], gA1)).toBeNull()
+  })
+
+  it('пункт правила остался (то же пояснение в других полях) — его первая группа из after', () => {
+    const after = [fieldCard('upper', item('a1', gA1), item('a2', gA2)), fieldCard('gender', item('b1', gB1)), ruleCard(item('r1', gK1), item('r2', gD2))]
+    expect(nextPanelGroup(before, after, gD1)).toBe(gK1)
+  })
+
+  it('пункт правила ушёл — следующий пункт before, который есть в after', () => {
+    const after = [fieldCard('upper', item('a1', gA1), item('a2', gA2)), fieldCard('gender', item('b1', gB1)), ruleCard(item('r2', gD2))]
+    expect(nextPanelGroup(before, after, gK1)).toBe(gD2)
+  })
+
+  it('обычное поле заново не открывается, даже если пункт остался, — следующий по порядку', () => {
+    expect(nextPanelGroup(before, before, gA1)).toBe(gA2)
+  })
+
+  it('следующие пункты, которых нет в after, пропускаются; берётся группа из after', () => {
+    const gD1left = g('d1', 'doc')
+    const after = [fieldCard('upper', item('a1', gA1)), ruleCard(item('r1', gD1left), item('r2', gD2))]
+    expect(nextPanelGroup(before, after, gA1)).toBe(gD1left)
+  })
+
+  it('после найденного в after ничего нет — по кругу первый пункт after (порядок after, не before)', () => {
+    // r2 — последний; в after первым стоит пол (после заполнения карточки пересортировались).
+    const after = [fieldCard('gender', item('b1', gB1)), fieldCard('upper', item('a2', gA2))]
+    expect(nextPanelGroup(before, after, gD2)).toBe(gB1)
+    // Следующих нет в after, есть только новый пункт (пересчёт количеств добавил вопрос).
+    const gN = g('n1', 'totalPairs')
+    expect(nextPanelGroup(before, [fieldCard('totalPairs', item('n1', gN))], gB1)).toBe(gN)
   })
 })
 

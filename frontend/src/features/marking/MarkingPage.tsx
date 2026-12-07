@@ -5,7 +5,7 @@ import { BackLink } from '@/shared/components/BackLink/BackLink'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { ArrowRightIcon, CheckIcon, ChevronDownIcon, CloseIcon, DownloadIcon, FilterIcon, InfoIcon, RedoIcon, SearchIcon, UndoIcon } from '@/shared/components/icons'
+import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, DownloadIcon, FilterIcon, InfoIcon, RedoIcon, SearchIcon, UndoIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Menu, MenuItem, Popover, usePopover } from '@/shared/components/Popover/Popover'
@@ -15,10 +15,11 @@ import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
+import { Link } from '@/shared/router/Link'
 import { paths } from '@/shared/router/router'
-import { User } from '@/shared/types/user'
+import { User, isAdmin } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
-import { AskGroup, BY_CALC, BY_HUMAN, BY_MEMORY, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, canRemember, clearToAsk, countStatuses, fillRows, filterOptions, groupRemarks, humanValues, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, nextGroup, remarkCells, remarkRowSet, rowMatches, selectOptions, sourceKey, stepAsk, toClipboardText } from './markingGroups'
+import { AskGroup, BY_CALC, BY_HUMAN, BY_MEMORY, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, canRemember, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, humanValues, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, selectOptions, sourceKey, stepAsk, toClipboardText } from './markingGroups'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
 
@@ -87,7 +88,13 @@ function useEvent<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) =
   return useCallback((...args: A) => ref.current(...args), [])
 }
 
-// Счётчики таблицы — на правку (result) и список замечаний, а не на каждую перерисовку: решения (askGroups), вопросы по
+// Решений во вкладке «Вопросы» (пунктов панели) в таблице.
+const decisionsIn = (table: MarkingResult) => countDecisions(panelItems(table, askGroups(table)))
+// Свёрнутая карточка вкладки «Вопросы» показывает столько пунктов.
+const ASK_FOLD = 4
+
+// Счётчики таблицы — на правку (result) и список замечаний, а не на каждую перерисовку: группы вопросов (askGroups),
+// карточки вкладки «Вопросы» и число решений в них (cards, decisions), вопросы по
 // столбцам (askIn; каждая ячейка-вопрос — ровно в одном решении), вопросы полей сайта, статусы ячеек, строки фильтров
 // (rows) и самый длинный текст ячейки столбца в символах (widths — ширина столбца не зависит от окна строк).
 function tableStats(result: MarkingResult, remarkRows: ReadonlySet<number>) {
@@ -108,7 +115,8 @@ function tableStats(result: MarkingResult, remarkRows: ReadonlySet<number>) {
       if (length > (widths.get(key) ?? 0)) widths.set(key, length)
     }
   }
-  return { askList, askIn, siteAskCount, counts: countStatuses(result), rows, widths }
+  const cards = panelItems(result, askList)
+  return { askList, cards, decisions: countDecisions(cards), askIn, siteAskCount, counts: countStatuses(result), rows, widths }
 }
 
 // Файл маркировок: таблица в порядке столбцов m-ark.asia со значениями из списков сайта, хранится на сервере.
@@ -146,9 +154,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const [target, setTarget] = useState<Target | null>(null)
   const [active, setActive] = useState<CellRef | null>(null)
   const [selection, setSelection] = useState<Selection | null>(null)
-  // Решений (askGroups) при открытии файла или смене листа — знаменатель «X из Y решений».
+  // Решений (пунктов вкладки «Вопросы») при открытии файла или смене листа — знаменатель «Решено X из Y».
   const [askTotal, setAskTotal] = useState(0)
   const [panel, setPanel] = useState<Panel>('ask')
+  // Развёрнутые карточки вкладки «Вопросы» (ключи карточек); сбрасываются при смене листа.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const morePop = usePopover()
   const legendPop = usePopover()
   const confirm = useConfirm()
@@ -209,7 +219,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // keepCols — оценка по фото: выбор столбцов человека остаётся (переключатель пропал — все столбцы).
   function show(next: MarkingFile, keepCols = false) {
     latest.current = next; setResult(next); setCheck(next.check)
-    setActive(null); setSelection(null); setColFilter(null); setFilterField(null); setPick(null); setToast(null); setAskTotal(askGroups(next).length)
+    setActive(null); setSelection(null); setColFilter(null); setFilterField(null); setPick(null); setToast(null); setAskTotal(decisionsIn(next)); setExpanded(new Set())
     history.current = { past: [], future: [] }
     window.clearTimeout(flashTimer.current); setFlash('')
     // Вопросов нет — сразу все столбцы: файл без вопросов не открывается урезанным.
@@ -268,7 +278,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           const current = latest.current
           if (saved && current && pending.current === null && current.sheet === body.sheet) {
             const merged = mergeRuleCells(current, saved)
-            if (merged !== current) { latest.current = merged; setResult(merged); setAskTotal((total) => Math.max(total, askGroups(merged).length)) }
+            if (merged !== current) { latest.current = merged; setResult(merged); setAskTotal((total) => Math.max(total, decisionsIn(merged))) }
           }
         } catch (reason) {
           // Не ушло — вернуть в очередь; более новая правка (если успела) важнее по строкам, замечания — какие есть.
@@ -311,7 +321,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     edits.current++
     if (markPending) setCopyStale(true)
     // Знаменатель «X из Y решений» только растёт: новые вопросы (пересчёт количеств) добавляют решений, ответы — нет.
-    setAskTotal((total) => Math.max(total, askGroups(next).length))
+    setAskTotal((total) => Math.max(total, decisionsIn(next)))
     pending.current = { sheet: next.sheet, rows: next.rows, remarks: remarks ?? pending.current?.remarks }
     setSave({ state: 'saving' })
     window.clearTimeout(timer.current)
@@ -690,9 +700,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // «Проверить» и «Скопировать для сайта» держат только вопросы полей сайта: поля правила маркировок (rule) на сайт не
   // идут (а, например, документа для детской обуви в правиле нет). Решения, вкладка и F8 — по всем вопросам.
   const siteAskCount = stats?.siteAskCount ?? 0
-  // Решения (поле + текст из файла); askAll — сколько их было при загрузке (новые вопросы — правка — его увеличивают).
+  // Группы вопросов (поле + текст из файла) — для «Отвечать на вопросы», F8 и следующего решения; решения — пункты
+  // вкладки «Вопросы» (cards; пункт правила — одно на все поля правила); askAll — сколько решений было при загрузке
+  // (новые вопросы — правка — его увеличивают).
   const askList = stats?.askList ?? []
-  const askAll = Math.max(askTotal, askList.length)
+  const cards = stats?.cards ?? []
+  const decisionsLeft = stats?.decisions ?? 0
+  const askAll = Math.max(askTotal, decisionsLeft)
 
   // Главная кнопка — по этапу: есть вопросы полей сайта — «Отвечать на вопросы» (вместо «Проверить» и «Скопировать»);
   // неразобранные замечания — никакой; проверки не было — «Проверить»; проверено и замечаний нет — «Скопировать для
@@ -930,7 +944,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
   // Заполнить видимые выделенные ячейки подсвеченным значением (Ctrl+Enter, кнопка полосы) — одна запись истории; при
   // включённой галочке ответ запоминается (текст из файла — первой выделенной ячейки). Потом — следующее решение
-  // (nextGroup от решения активной ячейки), решений нет — фильтр столбца снимается, окошко закрывается.
+  // (по порядку вкладки «Вопросы», nextPanelGroup; заполняли не решение — nextGroup от поля активной ячейки), решений
+  // нет — фильтр столбца снимается, окошко закрывается.
   function fillSelection() {
     const current = latest.current
     if (!current || !bar || !sel || !pickValue.trim()) return
@@ -938,7 +953,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     if (filled === 0) return
     const source = current.rows[sel.indexes[0]].cells[sel.key]?.source ?? ''
     const from = editing ?? active
-    const was = from ? askGroups(current).find((group) => group.field === from.key && group.indexes.includes(from.index)) : undefined
+    const asked = askGroups(current)
+    const was = from ? asked.find((group) => group.field === from.key && group.indexes.includes(from.index)) : undefined
     change(next)
     if (willRemember) remember(sel.key, source, pickValue.trim())
     // Снятая галочка — только на это заполнение: те же ячейки, выделенные снова, — галочка включена.
@@ -947,7 +963,10 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     setToast({ id: Date.now(), filled })
     // Окошко закрыть сейчас: следующее решение откроет новое (с подсветкой с чистого листа).
     setEditing(null)
-    const group = nextGroup(askGroups(next), was ?? { key: '', field: from?.key ?? sel.key }, next.fields.map((field) => field.key))
+    // Решение — следующее по порядку вкладки (nextPanelGroup); заполняли не решение — nextGroup, как раньше.
+    const left = askGroups(next)
+    const group = (was && nextPanelGroup(panelItems(current, asked), panelItems(next, left), was)) ??
+      nextGroup(left, was ?? { key: '', field: from?.key ?? sel.key }, next.fields.map((field) => field.key))
     if (group) openGroup(group, next)
     else { setColFilter(null); closeEditor() }
   }
@@ -962,11 +981,21 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Ответ из окошка (щелчок по пункту, Enter, цифра, «Сохранить»): только в активную ячейку. Одна выделенная — при
   // включённой галочке полосы ответ ещё и запоминается, после вопроса — следующий вопрос столбца; несколько выделенных —
   // окошко закрывается, выделение остаётся. changed — ячейку править (без правки — не трогаем).
+  // Вопрос в поле правила без ручного фильтра — дальше следующее решение по вкладке «Вопросы» (как fillSelection: то же
+  // сочетание в следующем поле правила), а не следующий вопрос столбца.
   function answer(value: string, changed: boolean) {
     if (!editing || !editField || !editCellValue) return
+    const before = latest.current
     if (changed) editCell(editing.index, editField.key, value)
     if (multi) { closeEditor(); return }
     if (changed && willRemember && sel?.indexes[0] === editing.index && sel.key === editing.key) remember(editField.key, editCellValue.source, value.trim())
+    const after = latest.current
+    if (changed && editField.rule && editCellValue.status === 'ask' && !colFilter?.manual && before && after) {
+      const asked = askGroups(before)
+      const was = asked.find((group) => group.field === editing.key && group.indexes.includes(editing.index))
+      const group = was && nextPanelGroup(panelItems(before, asked), panelItems(after, askGroups(after)), was)
+      if (group) { openGroup(group, after); return }
+    }
     afterAnswer(editing, editCellValue.status === 'ask')
   }
 
@@ -1011,8 +1040,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           onClick={() => void download()} loading={exporting} loadingText="Готовим…" disabled={parsing}>Скачать Excel</Button>
         <Button variant="secondary" aria-label="Скопировать для робота" onClick={() => void copyRobot()} disabled={parsing}>Для робота</Button>
         {/* Главная — последней. Пока есть вопросы полей сайта, проверять и копировать рано — вместо них «Отвечать». */}
-        {siteAskCount > 0 && askList.length > 0 ? <Button variant={bar ? 'secondary' : 'primary'} onClick={() => openGroup(askList[0], result)} disabled={parsing}
-          aria-keyshortcuts="F8" data-tip="Следующий вопрос — F8, предыдущий — Shift+F8">Отвечать на вопросы · {askList.length}</Button> : <>
+        {siteAskCount > 0 && askList.length > 0 ? <Button variant={bar ? 'secondary' : 'primary'} onClick={() => openGroup(cards[0]?.items[0]?.groups[0] ?? askList[0], result)} disabled={parsing}
+          aria-keyshortcuts="F8" data-tip="Следующий вопрос — F8, предыдущий — Shift+F8">Отвечать на вопросы · {decisionsLeft}</Button> : <>
           {!checkedClean && <Button variant={checkPrimary ? 'primary' : 'secondary'}
             onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing}>Проверить</Button>}
           <Button variant={copyPrimary ? 'primary' : 'secondary'} onClick={() => void copy()} disabled={parsing}>Скопировать для сайта</Button>
@@ -1181,26 +1210,55 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             { value: 'row', label: 'Строка' },
             { value: 'remarks', label: 'Замечания', count: groups.length || undefined, countTone: 'warn' },
           ]} />
-          {/* Решения по столбцам: щелчок — окошко первой ячейки решения. */}
+          {/* Решения карточками (panelItems): поле или «Нет в правиле»; щелчок по пункту — его ячейки выделены, окошко первой
+              открыто (пункт правила — в первом поле правила). Открытое сейчас решение — то, где активная ячейка. */}
           {panel === 'ask' && <div className="mk-side-body" role="tabpanel" aria-label="Вопросы">
             {askAll > 0 && <div className="mk-side-progress">
-              <p><b>{askAll - askList.length} из {askAll}</b> {plural(askAll, 'решения', 'решений', 'решений')}</p>
-              <ProgressBar value={askAll - askList.length} max={askAll} label="Решено" />
+              <p>Решено <b>{askAll - decisionsLeft} из {askAll}</b></p>
+              <ProgressBar value={askAll - decisionsLeft} max={askAll} label="Решено" />
             </div>}
-            {askList.length === 0 ? <p className="mk-side-empty">Вопросов нет</p> : result.fields.map((field) => {
-              const items = askList.filter((group) => group.field === field.key)
-              if (items.length === 0) return null
-              const cells = items.reduce((sum, group) => sum + group.indexes.length, 0)
-              return <section key={field.key} className="mk-ask-field">
-                <h3><span>{field.title}</span><small>{items.length > 1 ? `${items.length} ${plural(items.length, 'текст', 'текста', 'текстов')} · ${cells} ${plural(cells, 'ячейка', 'ячейки', 'ячеек')}` : cells}</small></h3>
-                <ul>{items.map((group) => {
-                  const label = groupLabel(result, group)
-                  const n = group.indexes.length
-                  return <li key={group.key}><button type="button" className="mk-ask-group" aria-label={`${field.title}: ${label}, ${n} ${plural(n, 'ячейка', 'ячейки', 'ячеек')}`}
-                    onClick={() => openGroup(group, result)}><span>{label}</span><span className="mk-ask-n">{n}</span></button></li>
-                })}</ul>
-              </section>
-            })}
+            {cards.length === 0 ? <p className="mk-side-empty">Вопросов нет</p> : <>
+              {cards.map((card) => {
+                const on = (item: PanelItem) => Boolean(active && item.groups.some((group) => group.field === active.key && group.indexes.includes(active.index)))
+                // Открытое решение в свёрнутой части — карточка раскрыта (кнопки «Свернуть» тогда нет).
+                const at = card.items.findIndex(on)
+                const open = expanded.has(card.key) || at >= ASK_FOLD
+                const toggle = () => setExpanded((prev) => {
+                  const next = new Set(prev)
+                  if (!next.delete(card.key)) next.add(card.key)
+                  return next
+                })
+                return <section key={card.key} className="card mk-ask-card">
+                  <h3><span className="status-dot warn" aria-hidden="true" /><span className="mk-ask-title">{card.title}</span>
+                    <small>{card.rows} {plural(card.rows, 'строка', 'строки', 'строк')}</small></h3>
+                  {card.kind === 'rule' && <>
+                    <p className="mk-ask-tags">{card.fields.map((key) => <span key={key} className="tag">{SHORT_TITLES[key] ?? result.fields.find((field) => field.key === key)?.title ?? key}</span>)}</p>
+                    {card.items.some((item) => item.combo) && <p className="mk-ask-hint">Сочетаний верха и вида обуви нет в правиле — впишите значения вручную</p>}
+                  </>}
+                  <ul>{(open ? card.items : card.items.slice(0, ASK_FOLD)).map((item) => {
+                    const n = item.count
+                    const text = [item.label, item.note].filter(Boolean).join(', ')
+                    const label = card.kind === 'rule' ? `Нет в правиле: ${text}, ${n} ${plural(n, 'строка', 'строки', 'строк')}`
+                      : `${card.title}: ${text}, ${n} ${plural(n, 'ячейка', 'ячейки', 'ячеек')}`
+                    return <li key={item.key}><button type="button" className="mk-ask-item" aria-label={label} aria-current={on(item) || undefined}
+                      onClick={() => openGroup(item.groups[0], result)}>
+                      <span className="mk-ask-item-top">
+                        <span className="mk-ask-item-label">{item.label}</span>
+                        {!item.qty && <span className="mk-ask-n">{n}</span>}
+                        <ChevronRightIcon size={14} />
+                      </span>
+                      {item.note && <span className="mk-ask-item-note">{item.note}</span>}
+                    </button></li>
+                  })}</ul>
+                  {card.items.length > ASK_FOLD && (!open || at < ASK_FOLD) && <button type="button" className="button-link mk-ask-more" aria-expanded={open} onClick={toggle}>
+                    {open ? <>Свернуть<ChevronUpIcon size={14} /></> : <>Ещё {card.items.length - ASK_FOLD}<ChevronDownIcon size={14} /></>}
+                  </button>}
+                  {/* Правило маркировок правит администратор; несохранённое досылает уход со страницы (эффект с flush). */}
+                  {card.kind === 'rule' && isAdmin(user) && <Link href={paths.markingRules} className="button-link mk-ask-rules">Открыть правило маркировок</Link>}
+                </section>
+              })}
+              <p className="mk-ask-help">Щелчок по пункту выделяет его ячейки. Дальше — выбрать значение и Ctrl+Enter.</p>
+            </>}
           </div>}
           {/* Строка активной ячейки: фото, наименование, все поля с тем, откуда значение. */}
           {panel === 'row' && <div className="mk-side-body" role="tabpanel" aria-label="Строка">
@@ -1266,7 +1324,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         </Toast>}
         <div className="mk-statusbar">
           <span>Показано {shown.length} из {result.rows.length} {plural(result.rows.length, 'строки', 'строк', 'строк')}</span>
-          <span>{askList.length > 0 ? `Осталось ${askList.length} ${plural(askList.length, 'решение', 'решения', 'решений')}` : 'Вопросов нет'}</span>
+          <span>{decisionsLeft > 0 ? `Осталось ${decisionsLeft} ${plural(decisionsLeft, 'решение', 'решения', 'решений')}` : 'Вопросов нет'}</span>
           {counts.auto > 0 && <span>Исправлено автоматически: {counts.auto}</span>}
           {hiddenCols > 0 && <span>Скрыто {hiddenCols} {plural(hiddenCols, 'столбец', 'столбца', 'столбцов')}{hiddenAsks > 0 && ` · в них ${hiddenAsks} ${plural(hiddenAsks, 'вопрос', 'вопроса', 'вопросов')}`}</span>}
         </div>
@@ -1363,16 +1421,6 @@ function tabStop(result: MarkingResult, fields: MarkingField[], shown: ReadonlyM
     if (field) return `${index}|${field.key}`
   }
   return ''
-}
-
-// Подпись решения во вкладке «Вопросы»: текст из файла в кавычках; у поля правила и вопроса количеств — пояснение.
-function groupLabel(result: MarkingResult, group: AskGroup) {
-  const rule = result.fields.some((field) => field.key === group.field && field.rule)
-  const reason = result.rows[group.indexes[0]]?.cells[group.field]?.reason
-  // Вопрос количеств — каждая ячейка своя группа: без номера строки одинаковые пояснения не различить.
-  if (reason === 'boxes' || reason === 'sizes') return `строка ${group.indexes[0] + 1}: ${group.note.trim() || 'количества не сходятся'}`
-  if (rule) return group.note.trim() || 'нет значения по правилу'
-  return group.text.trim() ? `«${group.text.trim()}»` : '(пусто)'
 }
 
 // Подпись чипа фильтра столбца (title — короткое название поля): «Верх: в файле “кожа” · вопросы»; 2–3 значения —

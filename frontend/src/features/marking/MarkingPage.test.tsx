@@ -1855,9 +1855,10 @@ describe('MarkingPage', () => {
       const { user } = await openFile()
 
       expect(sideTab('Вопросы').getAttribute('aria-selected')).toBe('true')
-      expect(groupLabels()).toEqual(['Материал верха: «иск. кожа», 2 ячейки', 'Пол: (пусто), 2 ячейки', 'Размеры: «36--41», 1 ячейка'])
-      // Заголовок столбца — полное название и число ячеек (одно решение в столбце).
-      expect(within(askPanel()).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Материал верха2', 'Пол2', 'Размеры1'])
+      // Причина (note первой ячейки решения) — после метки.
+      expect(groupLabels()).toEqual(['Материал верха: «иск. кожа», не узнали материал, 2 ячейки', 'Пол: (пусто), 2 ячейки', 'Размеры: «36--41», проверьте размеры, 1 ячейка'])
+      // Заголовок карточки — полное название и число строк с вопросами.
+      expect(within(askPanel()).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Материал верха2 строки', 'Пол2 строки', 'Размеры1 строка'])
 
       await user.click(within(askPanel()).getByRole('button', { name: /^Пол:/ }))
       expectOpen('Пол', 3)
@@ -3391,12 +3392,13 @@ describe('MarkingPage', () => {
         return data
       }
       const cases: [number, string, string, string][] = [
-        [1, 'Осталось 1 решение', 'Показано 1 из 1 строки', '0 из 1 решения'],
-        [2, 'Осталось 2 решения', 'Показано 2 из 2 строк', '0 из 2 решений'],
-        [5, 'Осталось 5 решений', 'Показано 5 из 5 строк', '0 из 5 решений'],
-        [11, 'Осталось 11 решений', 'Показано 11 из 11 строк', '0 из 11 решений'],
-        [21, 'Осталось 21 решение', 'Показано 21 из 21 строки', '0 из 21 решения'],
-        [22, 'Осталось 22 решения', 'Показано 22 из 22 строк', '0 из 22 решений'],
+        // Во вкладке «Вопросы» — «Решено X из N» без склоняемого слова.
+        [1, 'Осталось 1 решение', 'Показано 1 из 1 строки', 'Решено 0 из 1'],
+        [2, 'Осталось 2 решения', 'Показано 2 из 2 строк', 'Решено 0 из 2'],
+        [5, 'Осталось 5 решений', 'Показано 5 из 5 строк', 'Решено 0 из 5'],
+        [11, 'Осталось 11 решений', 'Показано 11 из 11 строк', 'Решено 0 из 11'],
+        [21, 'Осталось 21 решение', 'Показано 21 из 21 строки', 'Решено 0 из 21'],
+        [22, 'Осталось 22 решения', 'Показано 22 из 22 строк', 'Решено 0 из 22'],
       ]
       for (const [n, left, rows, progress] of cases) {
         await openFile(withAsks(n))
@@ -4176,23 +4178,26 @@ describe('MarkingPage', () => {
       await openFile(data)
       const panel = sidePanel('Вопросы')
 
-      expect(panel.querySelector('.mk-side-progress p')?.textContent).toBe('0 из 4 решений')
+      expect(panel.querySelector('.mk-side-progress p')?.textContent).toBe('Решено 0 из 4')
       const bar = within(panel).getByRole('progressbar', { name: 'Решено' })
       expect([bar.getAttribute('aria-valuenow'), bar.getAttribute('aria-valuemax')]).toEqual(['0', '4'])
-      expect(within(panel).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Материал верха2 текста · 2 ячейки', 'Пол2', 'Размеры1'])
-      expect(within(panel).getAllByRole('button').map((button) => button.textContent)).toEqual(['«иск. кожа»1', '«Иск. Кожа»1', '(пусто)2', '«36--41»1'])
+      // Карточка поля — число строк с вопросами (два текста в разных строках — 2 строки).
+      expect(within(panel).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Материал верха2 строки', 'Пол2 строки', 'Размеры1 строка'])
+      // Пункт: метка и число ячеек, причина — второй строкой (.mk-ask-item-note).
+      expect(within(panel).getAllByRole('button').map((button) => button.textContent)).toEqual(['«иск. кожа»1не узнали материал', '«Иск. Кожа»1', '(пусто)2', '«36--41»1проверьте размеры'])
+      expect(Array.from(panel.querySelectorAll('.mk-ask-item-note'), (el) => el.textContent)).toEqual(['не узнали материал', 'проверьте размеры'])
     })
 
     it('вкладка «Вопросы»: после заполнения решения решений меньше, X растёт; строка состояния — тоже', async () => {
       const { user } = await openFile()
       const progress = () => sidePanel('Вопросы').querySelector('.mk-side-progress p')?.textContent
-      expect(progress()).toBe('0 из 3 решений')
+      expect(progress()).toBe('Решено 0 из 3')
       expect(within(statusBar()).getByText('Осталось 3 решения')).toBeTruthy()
 
       await fillDecision(user, /^Материал верха:/, 'Текстиль')
 
-      expect(progress()).toBe('1 из 3 решений')
-      expect(within(sidePanel('Вопросы')).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Пол: (пусто), 2 ячейки', 'Размеры: «36--41», 1 ячейка'])
+      expect(progress()).toBe('Решено 1 из 3')
+      expect(within(sidePanel('Вопросы')).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Пол: (пусто), 2 ячейки', 'Размеры: «36--41», проверьте размеры, 1 ячейка'])
       expect(within(statusBar()).getByText('Осталось 2 решения')).toBeTruthy()
       expect(within(sidePanel('Вопросы')).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('1')
     })
@@ -4895,7 +4900,8 @@ describe('MarkingPage', () => {
       await openDecision(user, /^Продукция для детей\/подростков:/)
       expect(filterChip()).toBe('Детская: в файле (пусто) · вопросы')
 
-      await openDecision(user, 'Итого пар: строка 1: итого 125 не делится на 10 коробок, 1 ячейка')
+      // Вопрос количеств: метка «Строка N», причина — после неё.
+      await openDecision(user, 'Итого пар: Строка 1, итого 125 не делится на 10 коробок, 1 ячейка')
 
       expect(filterChip()).toBeNull()
       expect(shownLine()).toBe('Показано 2 из 2 строк')
@@ -6936,7 +6942,8 @@ describe('MarkingPage: поля правила маркировок', () => {
     await openDecision(user, /^Материал верха:/)
     expect(document.querySelector('.mk-filter-chip')).not.toBeNull()
 
-    await openDecision(user, 'Документ соответствия: нет правила, 2 ячейки')
+    // Поле правила — в карточке «Нет в правиле»: пункт — пояснение, число — строк.
+    await openDecision(user, 'Нет в правиле: нет правила, 2 строки')
 
     expect(document.querySelector('.mk-filter-chip')).toBeNull()
     expect(within(statusBar()).getByText('Показано 4 из 4 строк')).toBeTruthy()
@@ -6951,7 +6958,7 @@ describe('MarkingPage: поля правила маркировок', () => {
     expect(answerButton()).toBeNull()
     expect((screen.getByRole('button', { name: 'Проверить' }) as HTMLButtonElement).disabled).toBe(false)
     expect((screen.getByRole('button', { name: 'Скопировать для сайта' }) as HTMLButtonElement).disabled).toBe(false)
-    expect(within(sidePanel('Вопросы')).getByRole('button', { name: 'Документ соответствия: нет значения по правилу, 1 ячейка' })).toBeTruthy()
+    expect(within(sidePanel('Вопросы')).getByRole('button', { name: 'Нет в правиле: нет значения по правилу, 1 строка' })).toBeTruthy()
     expect(within(statusBar()).getByText('Осталось 1 решение')).toBeTruthy()
     expect(tabCount('Вопросы')).toBe(1)
     fireEvent.keyDown(document.body, { key: 'F8', code: 'F8' })
@@ -7007,6 +7014,298 @@ describe('MarkingPage: поля правила маркировок', () => {
     expect([input.selectionStart, input.selectionEnd]).toEqual([value.length, value.length])
     // Пояснение — в строке fx.
     expect(within(fxBar()).getByText('нет кода для 40–45')).toBeTruthy()
+  })
+
+  // Три поля правила (Документ, Производитель, КП ВЭД) с одним пояснением «нет правила»: документ — строки 2, 3;
+  // производитель — строка 3; КП ВЭД — строка 4. Всего 3 разные строки. Остальные ячейки правила посчитаны.
+  function threeRuleFields(base = sample()): MarkingFile {
+    const none = { note: 'нет правила' }
+    base.fields = [...base.fields,
+      { key: 'document', title: 'Документ соответствия', rule: true },
+      { key: 'producer', title: 'Производитель', rule: true },
+      { key: 'kpved', title: 'Код КП ВЭД', rule: true }]
+    const cols: Record<string, MarkingCell[]> = {
+      document: [cell('', '', 'ask', none), cell('', '', 'ask', none), rule('Д-1'), rule('Д-1')],
+      producer: [rule('ООО'), cell('', '', 'ask', none), rule('ООО'), rule('ООО')],
+      kpved: [rule('15.20'), rule('15.20'), cell('', '', 'ask', none), rule('15.20')],
+    }
+    base.rows.forEach((row, i) => { for (const key in cols) row.cells[key] = cols[key][i] })
+    return base
+  }
+  const askCards = () => Array.from(sidePanel('Вопросы').querySelectorAll('.mk-ask-card')) as HTMLElement[]
+
+  it('одно пояснение в трёх полях правила — одно решение: «Отвечать на вопросы · 4», «Решено 0 из 4»; карточка «Нет в правиле» последней, метки полей, один пункт', async () => {
+    await openFile(threeRuleFields())
+
+    // 3 решения полей сайта + 1 пункт правила (а групп правила — 3).
+    expect(answerButton()?.textContent).toBe('Отвечать на вопросы · 4')
+    expect(sidePanel('Вопросы').querySelector('.mk-side-progress p')?.textContent).toBe('Решено 0 из 4')
+    expect(within(statusBar()).getByText('Осталось 4 решения')).toBeTruthy()
+    expect(within(sidePanel('Вопросы')).getAllByRole('heading', { level: 3 }).map((h) => h.textContent))
+      .toEqual(['Материал верха2 строки', 'Пол2 строки', 'Размеры1 строка', 'Нет в правиле3 строки'])
+    const ruleCard = askCards()[3]
+    // Метки — короткие названия затронутых полей в порядке полей.
+    expect(Array.from(ruleCard.querySelectorAll('.tag'), (tag) => tag.textContent)).toEqual(['Документ', 'Производитель', 'КП ВЭД'])
+    expect(within(ruleCard).getAllByRole('button', { name: /^Нет в правиле:/ }).map((button) => button.getAttribute('aria-label')))
+      .toEqual(['Нет в правиле: нет правила, 3 строки'])
+  })
+
+  it('щелчок по пункту правила — первое поле правила: его ячейки выделены, окошко первой открыто; после заполнения пункт остаётся, пока есть другие поля', async () => {
+    const { user } = await openFile(threeRuleFields())
+
+    const popup = await openDecision(user, 'Нет в правиле: нет правила, 3 строки')
+
+    expect(selected()).toEqual(['Документ соответствия, строка 1', 'Документ соответствия, строка 2'])
+    expect(cellButton('Документ соответствия', 2).getAttribute('aria-expanded')).toBe('true')
+    await user.type(within(popup).getByRole('textbox'), 'ЕАЭС RU Д-2')
+    await ctrlEnter(user)
+
+    expect([2, 3].map((row) => tableCell(row, 'Документ'))).toEqual(['ЕАЭС RU Д-2', 'ЕАЭС RU Д-2'])
+    // Пункт правила — одно решение на все поля: пока остались производитель и КП ВЭД, решённым не считается.
+    expect(within(sidePanel('Вопросы')).getByRole('button', { name: 'Нет в правиле: нет правила, 2 строки' })).toBeTruthy()
+    expect(sidePanel('Вопросы').querySelector('.mk-side-progress p')?.textContent).toBe('Решено 0 из 4')
+    expect(within(statusBar()).getByText('Осталось 4 решения')).toBeTruthy()
+    expect(Array.from(askCards()[3].querySelectorAll('.tag'), (tag) => tag.textContent)).toEqual(['Производитель', 'КП ВЭД'])
+  })
+
+  it('«Открыть правило маркировок» — у администратора в карточке «Нет в правиле»; у маркировщика нет; без вопросов правила нет и у администратора', async () => {
+    await openFile(threeRuleFields())
+    // Ссылка (<a>) на страницу правила, а не кнопка.
+    const link = within(askCards()[3]).getByRole('link', { name: 'Открыть правило маркировок' })
+    expect(link.tagName).toBe('A')
+    expect(link.getAttribute('href')).toBe('/marking-rules')
+    expect(screen.getAllByText('Открыть правило маркировок')).toHaveLength(1)
+    // Сочетаний нет — пояснения про сочетания нет.
+    expect(within(askCards()[3]).queryByText(/^Сочетаний верха и вида обуви нет в правиле/)).toBeNull()
+    cleanup()
+
+    file.mockResolvedValue(threeRuleFields())
+    render(<MarkingPage user={{ ...admin, role: 'marker' }} fileId={12} onLogout={() => undefined} />)
+    await screen.findByRole('grid')
+    expect(askCards()).toHaveLength(4)
+    expect(screen.queryByText('Открыть правило маркировок')).toBeNull()
+    cleanup()
+
+    await openFile()
+    expect(screen.queryByText('Открыть правило маркировок')).toBeNull()
+  })
+
+  // Два сочетания верха и вида в трёх полях правила (Документ, КП ВЭД, GPC), строки 2–5 файла.
+  // dense — в каждом поле A «Натуральная кожа + Туфли» в строках 2, 3 и B «Текстиль + Кеды» в строках 4, 5 (группы по 2
+  // ячейки — заполнение через полосу). sparse — A: документ 2, 3; КП ВЭД 3; GPC 2. B: документ 4; КП ВЭД 5; GPC 4.
+  const COMBO_A = 'В правиле нет сочетания «Натуральная кожа» + «Туфли»: укажите вручную'
+  const COMBO_B = 'В правиле нет сочетания «Текстиль» + «Кеды»: укажите вручную'
+  function twoCombos(layout: 'dense' | 'sparse' = 'sparse', base = sample()): MarkingFile {
+    const a = () => cell('', '', 'ask', { note: COMBO_A })
+    const b = () => cell('', '', 'ask', { note: COMBO_B })
+    base.fields = [...base.fields,
+      { key: 'document', title: 'Документ соответствия', rule: true },
+      { key: 'kpved', title: 'Код КП ВЭД', rule: true },
+      { key: 'gpc', title: 'GPC', rule: true }]
+    const cols: Record<string, MarkingCell[]> = layout === 'dense' ? {
+      document: [a(), a(), b(), b()], kpved: [a(), a(), b(), b()], gpc: [a(), a(), b(), b()],
+    } : {
+      document: [a(), a(), b(), rule('Д-1')],
+      kpved: [rule('15.20'), a(), rule('15.20'), b()],
+      gpc: [a(), rule('100'), b(), rule('100')],
+    }
+    base.rows.forEach((row, i) => { for (const key in cols) row.cells[key] = cols[key][i] })
+    return base
+  }
+  // Вписать текст в поле открытого окошка и Ctrl+Enter.
+  async function typeAndFill(user: Ev, value: string) {
+    const input = within(openDialog()).getByRole('textbox')
+    await user.clear(input)
+    await user.type(input, value)
+    await ctrlEnter(user)
+  }
+  const rulePoints = () => within(sidePanel('Вопросы')).getAllByRole('button', { name: /^Нет в правиле:/ }).map((button) => button.getAttribute('aria-label'))
+
+  it('сочетания: пункты «X + Y» без причины, пояснение про сочетания; каждое сочетание — одно решение', async () => {
+    await openFile(twoCombos())
+    const ruleCard = askCards()[3]
+    expect(rulePoints()).toEqual(['Нет в правиле: Натуральная кожа + Туфли, 2 строки', 'Нет в правиле: Текстиль + Кеды, 2 строки'])
+    expect(ruleCard.querySelector('.mk-ask-item-note')).toBeNull()
+    expect(within(ruleCard).getByText('Сочетаний верха и вида обуви нет в правиле — впишите значения вручную')).toBeTruthy()
+    expect(Array.from(ruleCard.querySelectorAll('.tag'), (tag) => tag.textContent)).toEqual(['Документ', 'КП ВЭД', 'GPC'])
+    // 3 решения полей сайта + 2 сочетания (групп правила — 6).
+    expect(answerButton()?.textContent).toBe('Отвечать на вопросы · 5')
+  })
+
+  it('после Ctrl+Enter — то же сочетание в следующем поле правила; заполнено во всех полях — второе сочетание в первом поле с ним', async () => {
+    const { user } = await openFile(twoCombos('dense'))
+
+    await openDecision(user, 'Нет в правиле: Натуральная кожа + Туфли, 2 строки')
+    expect(selected()).toEqual(['Документ соответствия, строка 1', 'Документ соответствия, строка 2'])
+    await typeAndFill(user, 'ДС-1')
+
+    // То же сочетание — в КП ВЭД.
+    expect(selected()).toEqual(['Код КП ВЭД, строка 1', 'Код КП ВЭД, строка 2'])
+    expectOpen('Код КП ВЭД', 2)
+    await typeAndFill(user, '15.21')
+
+    // Потом — в GPC.
+    expect(selected()).toEqual(['GPC, строка 1', 'GPC, строка 2'])
+    expectOpen('GPC', 2)
+    await typeAndFill(user, '101')
+
+    // Сочетание A заполнено везде — следующий пункт панели, «Текстиль + Кеды», в первом поле с ним (документ).
+    expect(selected()).toEqual(['Документ соответствия, строка 3', 'Документ соответствия, строка 4'])
+    expectOpen('Документ соответствия', 4)
+    expect(rulePoints()).toEqual(['Нет в правиле: Текстиль + Кеды, 2 строки'])
+    expect(answerButton()?.textContent).toBe('Отвечать на вопросы · 4')
+    expect([2, 3].map((row) => [tableCell(row, 'Документ'), tableCell(row, 'КП ВЭД'), tableCell(row, 'GPC')])).toEqual([['ДС-1', '15.21', '101'], ['ДС-1', '15.21', '101']])
+  })
+
+  it('сочетание в поле правила из одной ячейки: после ответа — то же сочетание в следующем поле правила, а не следующий вопрос столбца', async () => {
+    const { user } = await openFile(twoCombos('sparse'))
+
+    await openDecision(user, 'Нет в правиле: Натуральная кожа + Туфли, 2 строки')
+    await typeAndFill(user, 'ДС-1')
+    // В КП ВЭД сочетание A — одна ячейка (строка 3 файла).
+    expect(selected()).toEqual(['Код КП ВЭД, строка 2'])
+    expectOpen('Код КП ВЭД', 3)
+
+    await typeAndFill(user, '15.21')
+
+    // Ожидается A в GPC (строка 2 файла), а не B в КП ВЭД (строка 5 файла).
+    expect(selected()).toEqual(['GPC, строка 1'])
+    expectOpen('GPC', 2)
+  })
+
+  it('пояснение с разделителем — метка до «; », причина второй строкой и в aria-label', async () => {
+    const note = { note: 'Для размеров 36, 37 кода в правиле нет; впишите вместо «?»' }
+    await openFile(withDocument([cell('', '36: ?', 'ask', note), rule('Д-1'), rule('Д-1'), rule('Д-1')]))
+    const ruleCard = askCards()[3]
+    expect(within(ruleCard).getByRole('button', { name: 'Нет в правиле: Для размеров 36, 37 кода в правиле нет, впишите вместо «?», 1 строка' })).toBeTruthy()
+    expect(ruleCard.querySelector('.mk-ask-item-label')?.textContent).toBe('Для размеров 36, 37 кода в правиле нет')
+    expect(ruleCard.querySelector('.mk-ask-item-note')?.textContent).toBe('впишите вместо «?»')
+    expect(within(ruleCard).queryByText(/^Сочетаний верха и вида обуви/)).toBeNull()
+  })
+})
+
+describe('MarkingPage: карточки вкладки «Вопросы»', () => {
+  const askPanel = () => sidePanel('Вопросы')
+  const current = () => within(askPanel()).queryAllByRole('button')
+    .filter((button) => button.getAttribute('aria-current') === 'true').map((button) => button.getAttribute('aria-label'))
+  const itemLabels = () => Array.from(askPanel().querySelectorAll('.mk-ask-item'), (button) => button.getAttribute('aria-label'))
+
+  it('«Отвечать на вопросы» открывает первый пункт панели (карточка с большим числом строк), а не первое по порядку поле', async () => {
+    // Пустой пол — в строках 3, 4, 5 (3 строки) — больше, чем у «Материала верха» (2).
+    const data = sample()
+    data.rows[3].cells.gender = cell('', '', 'ask')
+    const { user } = await openFile(data)
+    expect(within(askPanel()).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Пол3 строки', 'Материал верха2 строки', 'Размеры1 строка'])
+
+    await user.click(answerButton() as HTMLElement)
+
+    expectOpen('Пол', 3)
+    expect(selected()).toEqual(['Пол, строка 2', 'Пол, строка 3', 'Пол, строка 4'])
+  })
+
+  it('после заполнения пункта поля — следующий по порядку панели (а не следующий столбец таблицы)', async () => {
+    // Панель: Пол (3 строки), Материал верха (2), Размеры (1). Следующий столбец после «Пола» в таблице — «Размеры».
+    const data = sample()
+    data.rows[3].cells.gender = cell('', '', 'ask')
+    const { user } = await openFile(data)
+
+    await fillDecision(user, /^Пол:/, 'Женский')
+
+    expectOpen('Материал верха', 2)
+    expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
+
+    await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Текстиль' }))
+    await ctrlEnter(user)
+    expectOpen('Размеры', 3)
+  })
+
+  it('пункт поля остался (строку исключили Ctrl+щелчком) — заново не открывается, открывается следующий пункт', async () => {
+    // «иск. кожа» — вопросы в строках 2, 3, 4: Материал верха (3 строки) первым, затем Пол.
+    const data = sample()
+    data.rows[2].cells.upper = cell('иск. кожа', '', 'ask')
+    const { user } = await openFile(data)
+    const popup = await openDecision(user, /^Материал верха:/)
+    await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
+    await user.keyboard('{Control>}')
+    await user.click(cellButton('Материал верха', 4))
+    await user.keyboard('{/Control}')
+
+    await user.click(fillButton())
+
+    expectOpen('Пол', 3)
+    expect(within(askPanel()).getByRole('button', { name: /^Материал верха: «иск\. кожа».*, 1 ячейка$/ })).toBeTruthy()
+  })
+
+  it('aria-current — у пункта, в группах которого активная ячейка; активная вне вопросов — ни у одного; подсказка под карточками', async () => {
+    const { user } = await openFile()
+    expect(current()).toEqual([])
+    expect(within(askPanel()).getByText('Щелчок по пункту выделяет его ячейки. Дальше — выбрать значение и Ctrl+Enter.')).toBeTruthy()
+
+    await openDecision(user, /^Пол:/)
+    expect(current()).toEqual(['Пол: (пусто), 2 ячейки'])
+
+    await user.keyboard('{Escape}')
+    await user.click(within(askPanel()).getByRole('button', { name: /^Материал верха:/ }))
+    expect(current()).toEqual(['Материал верха: «иск. кожа», не узнали материал, 2 ячейки'])
+
+    await backToTable(user)
+    await user.click(cellButton('Торговая марка', 5))
+    expect(current()).toEqual([])
+  })
+
+  it('вопросов нет — «Вопросов нет», ни карточек, ни подсказки', async () => {
+    await openFile(answered())
+    expect(within(askPanel()).getByText('Вопросов нет')).toBeTruthy()
+    expect(askPanel().querySelector('.mk-ask-card')).toBeNull()
+    expect(within(askPanel()).queryByText(/^Щелчок по пункту/)).toBeNull()
+  })
+
+  describe('свёртка после 4 пунктов', () => {
+    // Шесть строк, у каждой свой текст верха — 6 пунктов по одной ячейке (порядок — по строкам).
+    function sixTexts() {
+      const data = answered()
+      const template = data.rows[3]
+      data.rows = Array.from({ length: 6 }, (_, i) => ({ sourceRow: i + 2, cells: { ...template.cells, upper: cell(`т${i + 1}`, '', 'ask') } }))
+      return data
+    }
+    const labels = (n: number) => Array.from({ length: n }, (_, i) => `Материал верха: «т${i + 1}», 1 ячейка`)
+    const toggle = () => within(askPanel()).queryByRole('button', { name: /^(Ещё \d+|Свернуть)$/ })
+
+    it('видно 4 пункта и «Ещё 2» (aria-expanded false); «Ещё» — все 6 и «Свернуть» (true); «Свернуть» — снова 4', async () => {
+      const { user } = await openFile(sixTexts())
+      expect(itemLabels()).toEqual(labels(4))
+      expect(toggle()?.textContent).toBe('Ещё 2')
+      expect(toggle()?.getAttribute('aria-expanded')).toBe('false')
+      // Заголовок карточки — все 6 строк, не только видимые.
+      expect(within(askPanel()).getByRole('heading', { level: 3 }).textContent).toBe('Материал верха6 строк')
+
+      await user.click(toggle() as HTMLElement)
+      expect(itemLabels()).toEqual(labels(6))
+      expect(toggle()?.textContent).toBe('Свернуть')
+      expect(toggle()?.getAttribute('aria-expanded')).toBe('true')
+
+      await user.click(toggle() as HTMLElement)
+      expect(itemLabels()).toEqual(labels(4))
+      expect(toggle()?.textContent).toBe('Ещё 2')
+    })
+
+    it('ровно 4 пункта — кнопки свёртки нет', async () => {
+      const data = sixTexts()
+      data.rows = data.rows.slice(0, 4)
+      await openFile(data)
+      expect(itemLabels()).toEqual(labels(4))
+      expect(toggle()).toBeNull()
+    })
+
+    it('открытое решение в свёрнутой части — карточка раскрыта, пункт отмечен, кнопки свёртки нет', async () => {
+      const { user } = await openFile(sixTexts())
+
+      await openCell(user, 'Материал верха', 7)
+
+      expect(itemLabels()).toEqual(labels(6))
+      expect(current()).toEqual(['Материал верха: «т6», 1 ячейка'])
+      expect(toggle()).toBeNull()
+    })
   })
 })
 

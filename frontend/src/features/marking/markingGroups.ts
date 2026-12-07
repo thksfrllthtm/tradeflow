@@ -393,6 +393,100 @@ export function nextGroup(groups: AskGroup[], current: { key: string; field: str
   return groups.find((group) => group.field === current.field) ?? groups.find((group) => fields.indexOf(group.field) > at) ?? groups[0]
 }
 
+// Пункт вкладки «Вопросы» — одно решение: у обычного поля — одна группа askGroups; у «Нет в правиле» — все группы полей
+// правила с одним пояснением (note без пробелов по краям), groups — по result.fields. label — первая строка, note — причина
+// второй строкой, count — ячеек (поле) или разных строк (правило), qty — вопрос количеств, combo — пункт правила про
+// сочетание верха и вида обуви, которого нет в правиле.
+export type PanelItem = { key: string; label: string; note: string; count: number; qty: boolean; combo: boolean; groups: AskGroup[] }
+// Карточка вкладки: поле или одна «Нет в правиле» на все поля правила (fields — затронутые, по result.fields);
+// rows — разных строк с вопросами карточки.
+export type PanelCard = { kind: 'field'; key: string; title: string; rows: number; items: PanelItem[] }
+  | { kind: 'rule'; key: string; fields: string[]; title: string; rows: number; items: PanelItem[] }
+
+// Пояснения сервера к полям правила (marking/rules.go): сочетание верха и вида — метка «X + Y» без второй строки; иначе
+// метка — текст до первого «: » или «; » (что раньше), note — после него («впишите вместо «?»» и т. п.); разделителя
+// нет — весь текст в метке. Пустое пояснение — «нет значения по правилу».
+const RULE_COMBO = /^В правиле нет сочетания «(.+)» \+ «(.+)»: укажите вручную$/
+function ruleText(note: string): Pick<PanelItem, 'label' | 'note' | 'combo'> {
+  const combo = RULE_COMBO.exec(note)
+  if (combo) return { label: `${combo[1]} + ${combo[2]}`, note: '', combo: true }
+  if (note === '') return { label: 'нет значения по правилу', note: '', combo: false }
+  const at = /: |; /.exec(note)
+  return at ? { label: note.slice(0, at.index), note: note.slice(at.index + 2), combo: false } : { label: note, note: '', combo: false }
+}
+
+// Карточки вкладки «Вопросы» из групп askGroups (groups — по этой таблице). Обычное поле — своя карточка, пункт — группа
+// («текст» из файла, «(пусто)», у вопроса количеств — «Строка N»); поля правила — одна карточка, пункт — одно пояснение
+// во всех полях правила (одни и те же сочетания не повторяются в каждом столбце). Карточки полей — по убыванию строк,
+// «Нет в правиле» — последней (сначала то, без чего не скопировать на сайт); пункты — по убыванию count; при равенстве у
+// поля — порядок групп (как askGroups), у правила — по наименьшей строке среди всех его групп (не зависит от того,
+// какое поле правила сейчас первое с вопросами).
+export function panelItems(result: MarkingResult, groups: AskGroup[]): PanelCard[] {
+  const cards: PanelCard[] = []
+  let rule: Extract<PanelCard, { kind: 'rule' }> | null = null
+  const byNote = new Map<string, PanelItem>()
+  for (const field of result.fields) {
+    const own = groups.filter((group) => group.field === field.key)
+    if (own.length === 0) continue
+    if (field.rule) {
+      if (!rule) cards.push(rule = { kind: 'rule', key: 'rule', fields: [], title: 'Нет в правиле', rows: 0, items: [] })
+      rule.fields.push(field.key)
+      for (const group of own) {
+        const note = group.note.trim()
+        let item = byNote.get(note)
+        if (!item) {
+          byNote.set(note, item = { key: `rule\u0000${note}`, ...ruleText(note), count: 0, qty: false, groups: [] })
+          rule.items.push(item)
+        }
+        item.groups.push(group)
+      }
+      continue
+    }
+    const items = own.map((group): PanelItem => {
+      const reason = result.rows[group.indexes[0]]?.cells[field.key]?.reason
+      const qty = reason === 'boxes' || reason === 'sizes'
+      const text = group.text.trim()
+      return {
+        key: group.key, label: qty ? `Строка ${group.indexes[0] + 1}` : text ? `«${text}»` : '(пусто)',
+        note: qty ? group.note.trim() || 'количества не сходятся' : group.note.trim(),
+        count: group.indexes.length, qty, combo: false, groups: [group],
+      }
+    })
+    cards.push({ kind: 'field', key: field.key, title: field.title, rows: items.reduce((sum, item) => sum + item.count, 0), items })
+  }
+  const rowsOf = (items: PanelItem[]) => new Set(items.flatMap((item) => item.groups.flatMap((group) => group.indexes))).size
+  if (rule) {
+    for (const item of rule.items) item.count = rowsOf([item])
+    rule.rows = rowsOf(rule.items)
+  }
+  // sort устойчивая: при равенстве у поля остаётся порядок групп, у правила — по первой строке пункта.
+  const firstRow = (item: PanelItem) => Math.min(...item.groups.flatMap((group) => group.indexes))
+  for (const card of cards) card.items.sort((a, b) => b.count - a.count || (card.kind === 'rule' ? firstRow(a) - firstRow(b) : 0))
+  return cards.sort((a, b) => Number(a.kind === 'rule') - Number(b.kind === 'rule') || b.rows - a.rows)
+}
+
+// Решений во вкладке «Вопросы» — пунктов всех карточек (пункт правила — одно решение на все его поля).
+export const countDecisions = (cards: PanelCard[]) => cards.reduce((sum, card) => sum + card.items.length, 0)
+
+// Следующее решение после заполнения группы done — по порядку вкладки «Вопросы». before — карточки panelItems до
+// заполнения, after — после. Ищем пункт before, в группах которого done (по group.key); не нашли (заполняли не решение) —
+// null, пусть решает вызывающий. Пункт правила, у которого в after остался пункт с тем же key (то же пояснение ещё в
+// других полях), — его первая группа (самое левое по result.fields поле с вопросом). Иначе — первый пункт before после
+// найденного (плоским порядком по карточкам), который есть в after, — его первая группа; такого нет — по кругу первый
+// пункт after; after пуст — null. Обычное поле заново не открываем, даже если пункт остался (часть строк сняли
+// Ctrl+щелчком): идём к следующему, как nextGroup.
+export function nextPanelGroup(before: PanelCard[], after: PanelCard[], done: AskGroup): AskGroup | null {
+  const flat = (cards: PanelCard[]) => cards.flatMap((card) => card.items.map((item) => ({ rule: card.kind === 'rule', item })))
+  const was = flat(before)
+  const at = was.findIndex(({ item }) => item.groups.some((group) => group.key === done.key))
+  if (at < 0) return null
+  const left = new Map(flat(after).map(({ item }) => [item.key, item]))
+  if (left.size === 0) return null
+  const same = was[at].rule ? left.get(was[at].item.key) : undefined
+  const next = same ?? was.slice(at + 1).map(({ item }) => left.get(item.key)).find(Boolean) ?? left.values().next().value
+  return next?.groups[0] ?? null
+}
+
 // Столбцы, видимые сразу: артикул и бренд всегда, плюс поля с вопросами; в порядке result.fields.
 export function initialFields(result: MarkingResult): string[] {
   return result.fields
