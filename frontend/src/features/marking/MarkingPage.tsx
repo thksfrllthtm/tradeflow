@@ -1074,10 +1074,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           <Link href={paths.marking()} className="icon-button sm" aria-label="Все файлы" data-tip="Все файлы"><ArrowLeftIcon size={16} /></Link>
           <h1 data-tip={result?.fileName}>{result?.fileName ?? 'Маркировки'}</h1>
           {/* Лист — только если есть из чего выбрать и исходный Excel хранится (без него сервер заново не разберёт). */}
-          {result && result.sheets.length > 1 && result.hasSource && <select className="sm" aria-label="Лист" value={result.sheet} disabled={parsing || checking}
-            onChange={(event) => void pickSheet(event.target.value)}>
-            {result.sheets.map((sheet) => <option key={sheet} value={sheet}>{sheet}</option>)}
-          </select>}
+          {result && result.sheets.length > 1 && result.hasSource && <span className="mk-sheet-pick">
+            <select aria-label="Лист" value={result.sheet} disabled={parsing || checking}
+              onChange={(event) => void pickSheet(event.target.value)}>
+              {result.sheets.map((sheet) => <option key={sheet} value={sheet}>{sheet}</option>)}
+            </select>
+            <ChevronDownIcon size={14} />
+          </span>}
         </div>
         {result && <>
           <MarkingPath asks={siteAskCount > 0 ? 'current' : 'done'} check={siteAskCount > 0 ? 'ahead' : checkedClean ? 'done' : 'current'} site={copyPrimary ? 'current' : 'ahead'}

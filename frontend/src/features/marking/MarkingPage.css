@@ -12,7 +12,16 @@
 .mk-head { display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: 8px 16px; min-height: var(--h-md); }
 .mk-head-file { display: flex; flex: 0 1 auto; align-items: center; gap: 8px; min-width: 0; }
 .mk-head h1 { min-width: 0; margin: 0; overflow: hidden; color: var(--tf-text); font-size: var(--fs-xl); font-weight: 600; line-height: var(--lh-tight); text-overflow: ellipsis; white-space: nowrap; }
-.mk-head select { flex: none; width: auto; max-width: 200px; margin: 0; }
+/* Лист — тихий выбор в стиле шапки: без рамки и фона, своя стрелка справа; наведение — фон как у остановок пути. */
+.mk-sheet-pick { position: relative; display: inline-flex; flex: none; align-items: center; min-width: 0; }
+.mk-sheet-pick select { display: block; width: auto; max-width: 200px; margin: 0; padding: 2px 22px 2px 6px; overflow: hidden; border-color: transparent; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text-2); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.mk-sheet-pick select::picker-icon { display: none; }
+.mk-sheet-pick select:hover:not(:disabled) { border-color: transparent; background: var(--tf-chip); }
+.mk-sheet-pick select:focus { border-color: transparent; outline: none; }
+.mk-sheet-pick select:focus-visible { outline: 2px solid var(--tf-green); outline-offset: 2px; }
+.mk-sheet-pick select:disabled { background: transparent; color: var(--tf-faint); cursor: not-allowed; }
+.mk-sheet-pick .icon { position: absolute; top: 50%; right: 6px; color: var(--tf-text-2); transform: translateY(-50%); pointer-events: none; }
+.mk-sheet-pick:has(select:disabled) .icon { color: var(--tf-faint); }
 /* Путь — всё место между файлом и действиями; ширина не от содержимого (container-type), не уже остановок (~360px):
    при длинном названии сжимается файл (многоточие), а не путь. */
 .mk-head .mk-path { flex: 1 1 0; min-width: 360px; justify-content: center; }
