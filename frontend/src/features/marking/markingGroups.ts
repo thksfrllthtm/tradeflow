@@ -88,6 +88,16 @@ export function applyEdit(row: MarkingRow, key: string, value: string, by: strin
   return recountRow({ ...row, cells: { ...row.cells, [key]: { ...rest, value, status: 'fixed', by } } }, key)
 }
 
+// Очистка ячейки поля сайта (Delete): как applyEdit с пустым значением (пересчёт количеств тот же), но ячейка — снова
+// вопрос, а не правка человека (by нет): иначе пустое поле выпало бы из вопросов и ушло на сайт пустым.
+export function clearToAsk(row: MarkingRow, key: string): MarkingRow {
+  const next = applyEdit(row, key, '')
+  const cell = next.cells[key]
+  if (!cell) return row
+  const { by: _by, ...rest } = cell
+  return { ...next, cells: { ...next.cells, [key]: { ...rest, status: 'ask' } } }
+}
+
 // Та же ошибка: в файле тот же текст (по sourceKey) и сейчас то же значение. Статус не важен.
 const sameAs = (cell: MarkingCell | undefined, key: string, from: string): cell is MarkingCell =>
   cell !== undefined && sourceKey(cell.source) === key && cell.value === from
@@ -250,6 +260,22 @@ export function nextAsk(result: MarkingResult, from: { index: number; key: strin
   const order = (key: string) => result.fields.findIndex((f) => f.key === key)
   const fromOrder = order(from.key)
   return asks.find((a) => a.index > from.index || (a.index === from.index && order(a.key) > fromOrder)) ?? asks[0]
+}
+
+// F8 (dir 1) — следующий вопрос по столбцам: ниже from.index в столбце from.key; в столбце больше нет — первый вопрос
+// следующего по result.fields столбца с вопросами; после последнего — по кругу с первого. Shift+F8 (dir -1) — зеркально:
+// выше в том же столбце, потом последний вопрос предыдущего столбца с вопросами, по кругу. Порядок — по всем строкам
+// таблицы, а не только видимым. Единственный вопрос — сама from — вернётся она. from null — первый вопрос первого
+// столбца с вопросами. Вопросов нет — null.
+export function stepAsk(result: MarkingResult, from: { index: number; key: string } | null, dir: 1 | -1): { index: number; key: string } | null {
+  // Вопросы по столбцам: столбцы по порядку, в столбце строки сверху вниз; col — номер столбца в result.fields.
+  const asks = result.fields.flatMap((field, col) => result.rows.flatMap((row, index) => row.cells[field.key]?.status === 'ask' ? [{ index, key: field.key, col }] : []))
+  if (asks.length === 0) return null
+  const pick = (ask: { index: number; key: string }) => ({ index: ask.index, key: ask.key })
+  if (!from) return pick(asks[0])
+  const at = result.fields.findIndex((field) => field.key === from.key)
+  if (dir === 1) return pick(asks.find((ask) => ask.col > at || (ask.col === at && ask.index > from.index)) ?? asks[0])
+  return pick([...asks].reverse().find((ask) => ask.col < at || (ask.col === at && ask.index < from.index)) ?? asks[asks.length - 1])
 }
 
 export type RowFilter = 'all' | 'ask' | 'fixed' | 'ai' | 'replaced' | 'remark'

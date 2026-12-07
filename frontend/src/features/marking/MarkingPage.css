@@ -158,6 +158,14 @@ table.sheet.mk-table tbody td.mk-flash, table.sheet.mk-table tbody td.mk-flash.m
 /* Поля правила маркировок («ТН ВЭД по размерам», «Документ соответствия» — длинные): в строку с многоточием, высота строки та же. */
 .mk-table td.mk-rule .mk-cell { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
 .mk-table .mk-cell:is(:focus-visible, [aria-expanded="true"]):not(:disabled) { outline: 0; box-shadow: inset 0 0 0 2px var(--tf-green); }
+/* Выделенные ячейки: зелёный «выбранного» слоем поверх фона статуса (вопрос, ИИ, человек видны сквозь него, полоска
+   вопроса — тоже) и тонкая зелёная рамка внутри. После правил фона статусов: те задают background целиком. */
+table.sheet.mk-table tbody td[aria-selected="true"] { background-image: linear-gradient(color-mix(in srgb, var(--tf-green-border) 45%, transparent), color-mix(in srgb, var(--tf-green-border) 45%, transparent)); }
+.mk-table td[aria-selected="true"] .mk-cell:not(:disabled) { box-shadow: inset 0 0 0 1px var(--tf-green-border); }
+/* Активная ячейка — рамка 2px, как у фокуса (и когда фокус ушёл в боковую панель). */
+.mk-table td.mk-active .mk-cell:not(:disabled) { box-shadow: inset 0 0 0 2px var(--tf-green); }
+/* Строки отфильтрованы — номера строк синим, как в Excel: видно, что показаны не все. */
+.mk-table.mk-filtered td.mk-row-no { color: var(--tf-info); }
 /* Превью фото строки — кнопка (щелчок — окно с полным фото); высота — в строку таблицы (--row-sheet), картинка целиком. */
 .mk-table td.mk-photo { padding: 0 8px; }
 .mk-thumb, .mk-thumb:hover:not(:disabled) { display: block; padding: 0; border: 0; border-radius: var(--tf-radius); background: none; cursor: zoom-in; }

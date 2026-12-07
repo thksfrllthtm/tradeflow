@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Popover } from './Popover'
 
@@ -89,5 +89,53 @@ describe('Popover: место сверху', () => {
     document.body.append(layer)
 
     expect(open(anchorAt(820, 860, layer), 900)).toEqual({ top: '88px', max: '728px', layered: false })
+  })
+})
+
+describe('Popover: Tab с последнего элемента', () => {
+  // Страница: кнопка до якоря, якорь, за ним соседняя «ячейка сетки» (tabindex -1), потом обычная кнопка. Кнопка до
+  // якоря ловит потерю точки отсчёта (якорь с -1 выпал бы из списка — фокус ушёл бы на неё). В jsdom нет раскладки —
+  // элементы «видимы» (getClientRects не пуст), иначе фокусируемых не найдётся.
+  function page(anchorTabIndex?: number) {
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList)
+    const make = (text: string, tabIndex?: number) => {
+      const button = document.createElement('button')
+      button.textContent = text
+      if (tabIndex !== undefined) button.tabIndex = tabIndex
+      document.body.append(button)
+      return button
+    }
+    make('раньше')
+    const anchor = make('якорь', anchorTabIndex)
+    make('соседняя ячейка', -1)
+    const next = make('дальше')
+    const onClose = vi.fn()
+    render(<Popover anchor={{ current: anchor }} open onClose={onClose} role="dialog" label="Окошко"><button>первая</button><button>последняя</button></Popover>)
+    return { anchor, next, onClose }
+  }
+
+  it.each([
+    ['якорь в порядке Tab', undefined],
+    ['якорь сам с tabindex -1 (ячейка сетки) — всё равно точка отсчёта', -1],
+  ])('%s: фокус на следующий элемент с tabindex ≥ 0, а не на соседний с -1; поповер закрывается', (_, tabIndex) => {
+    const { next, onClose } = page(tabIndex)
+    const last = screen.getByRole('button', { name: 'последняя' })
+    last.focus()
+
+    fireEvent.keyDown(last, { key: 'Tab' })
+
+    expect(document.activeElement).toBe(next)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('Shift+Tab с первого — фокус на якорь', () => {
+    const { anchor, onClose } = page()
+    const first = screen.getByRole('button', { name: 'первая' })
+    first.focus()
+
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true })
+
+    expect(document.activeElement).toBe(anchor)
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 })

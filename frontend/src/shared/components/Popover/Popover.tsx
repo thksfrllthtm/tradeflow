@@ -109,7 +109,8 @@ export function Popover({ anchor, open, onClose, align = 'start', side = 'bottom
     event.preventDefault()
     onClose()
     if (event.shiftKey) { a.focus({ preventScroll: true }); return }
-    const page = focusable(document.body).filter((item) => !pop.contains(item))
+    // Элементы с tabindex="-1" (ячейки сетки, кнопки вне порядка Tab) — не следующая остановка; якорь — точка отсчёта.
+    const page = focusable(document.body).filter((item) => !pop.contains(item) && (item === a || item.getAttribute('tabindex') !== '-1'))
     ;(page[page.indexOf(a) + 1] ?? a).focus({ preventScroll: true })
   }
 

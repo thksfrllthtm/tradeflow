@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingCell, MarkingResult, MarkingRow } from './markingApi'
-import { applyDecision, applyEdit, applyToRows, askByField, AskGroup, askGroups, BY_CALC, canRemember, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, RowFilter, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, nextAsk, recountRow, rememberFits, remarkCells, remarkRowSet, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, toClipboardText } from './markingGroups'
+import { applyDecision, applyEdit, applyToRows, askByField, AskGroup, askGroups, BY_CALC, canRemember, clearToAsk, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, RowFilter, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, nextAsk, recountRow, rememberFits, remarkCells, remarkRowSet, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, stepAsk, toClipboardText } from './markingGroups'
 
 const fields = [
   { key: 'brand', title: 'Торговая марка', options: ['24PFM', 'Nike'] },
@@ -331,6 +331,51 @@ describe('nextAsk', () => {
     expect(nextAsk(result([{ upper: cell('a', 'Текстиль', 'fixed') }]), null)).toBeNull()
     expect(nextAsk(result([{ upper: cell('a', 'Текстиль', 'ai') }]), { index: 0, key: 'upper' })).toBeNull()
     expect(nextAsk(result([]), null)).toBeNull()
+  })
+})
+
+describe('stepAsk', () => {
+  // Вопросы data() по столбцам (brand, article, upper, lining): верх строк 0, 1, 2; подкладка строки 0.
+  it('F8 (1): ниже в том же столбце, потом первый вопрос следующего столбца с вопросами', () => {
+    expect(stepAsk(data(), { index: 0, key: 'upper' }, 1)).toEqual({ index: 1, key: 'upper' })
+    expect(stepAsk(data(), { index: 1, key: 'upper' }, 1)).toEqual({ index: 2, key: 'upper' })
+    // Строка 0 подкладки выше строки 2 верха — но столбец следующий, туда и переход.
+    expect(stepAsk(data(), { index: 2, key: 'upper' }, 1)).toEqual({ index: 0, key: 'lining' })
+    // from — не вопрос: ниже в его столбце или в следующих столбцах.
+    expect(stepAsk(data(), { index: 3, key: 'upper' }, 1)).toEqual({ index: 0, key: 'lining' })
+    expect(stepAsk(data(), { index: 4, key: 'brand' }, 1)).toEqual({ index: 0, key: 'upper' })
+  })
+
+  it('Shift+F8 (-1): выше в том же столбце, потом последний вопрос предыдущего столбца с вопросами', () => {
+    expect(stepAsk(data(), { index: 2, key: 'upper' }, -1)).toEqual({ index: 1, key: 'upper' })
+    expect(stepAsk(data(), { index: 0, key: 'lining' }, -1)).toEqual({ index: 2, key: 'upper' })
+    expect(stepAsk(data(), { index: 4, key: 'lining' }, -1)).toEqual({ index: 0, key: 'lining' })
+  })
+
+  it('по кругу: после последнего — первый, перед первым — последний', () => {
+    expect(stepAsk(data(), { index: 0, key: 'lining' }, 1)).toEqual({ index: 0, key: 'upper' })
+    expect(stepAsk(data(), { index: 0, key: 'upper' }, -1)).toEqual({ index: 0, key: 'lining' })
+    expect(stepAsk(data(), { index: 0, key: 'brand' }, -1)).toEqual({ index: 0, key: 'lining' })
+  })
+
+  it('единственный вопрос — сама from в обе стороны', () => {
+    const one = result([{ upper: cell('a', 'Текстиль', 'ok') }, { lining: cell('', '', 'ask') }])
+    expect(stepAsk(one, { index: 1, key: 'lining' }, 1)).toEqual({ index: 1, key: 'lining' })
+    expect(stepAsk(one, { index: 1, key: 'lining' }, -1)).toEqual({ index: 1, key: 'lining' })
+  })
+
+  it('без from — первый вопрос первого столбца с вопросами (в обе стороны)', () => {
+    expect(stepAsk(data(), null, 1)).toEqual({ index: 0, key: 'upper' })
+    expect(stepAsk(data(), null, -1)).toEqual({ index: 0, key: 'upper' })
+    // Первый вопрос по строкам — подкладка строки 0, но первый столбец с вопросами — верх (строка 1).
+    const rows = result([{ lining: cell('', '', 'ask') }, { upper: cell('', '', 'ask') }])
+    expect(stepAsk(rows, null, 1)).toEqual({ index: 1, key: 'upper' })
+  })
+
+  it('вопросов нет — null', () => {
+    expect(stepAsk(result([{ upper: cell('a', 'Текстиль', 'fixed') }]), null, 1)).toBeNull()
+    expect(stepAsk(result([{ upper: cell('a', 'Текстиль', 'ai') }]), { index: 0, key: 'upper' }, -1)).toBeNull()
+    expect(stepAsk(result([]), null, 1)).toBeNull()
   })
 })
 
@@ -863,6 +908,56 @@ describe('applyEdit', () => {
     expect(next.cells.boxes).toEqual({ source: '', value: '10', status: 'fixed', by: 'человек' })
     expect(next.cells.totalPairs).toEqual({ source: '', value: '120', status: 'fixed', by: 'расчёт', note: 'посчитано: коробок × пар в коробке' })
     expect(next.cells.pairsPerBox).toBe(before.cells.pairsPerBox)
+  })
+})
+
+describe('clearToAsk', () => {
+  it('пустое значение, снова вопрос без «кто решил»; текст из файла, варианты и пояснение остаются, причина и замена ИИ — нет; остальное — те же объекты', () => {
+    const before: MarkingRow = { sourceRow: 2, cells: {
+      brand: cell('nike', 'Nike', 'fixed', { by: BY_HUMAN, options: ['Nike'], note: 'не узнали', reason: 'sizes', was: 'Adidas' }),
+      article: cell('A-1', 'A-1', 'ok'),
+    } }
+    const copy = structuredClone(before)
+    const next = clearToAsk(before, 'brand')
+    expect(next.cells.brand).toEqual({ source: 'nike', value: '', status: 'ask', options: ['Nike'], note: 'не узнали' })
+    expect('by' in next.cells.brand).toBe(false)
+    expect(next.cells.article).toBe(before.cells.article)
+    expect(next.sourceRow).toBe(2)
+    expect(before).toEqual(copy)
+  })
+
+  it('ячейка ИИ (by — модель) тоже становится вопросом без by', () => {
+    const before: MarkingRow = { sourceRow: 3, cells: { gender: cell('муж', 'Мужской', 'ai', { by: 'DeepSeek' }) } }
+    expect(clearToAsk(before, 'gender').cells.gender).toEqual({ source: 'муж', value: '', status: 'ask' })
+  })
+
+  it('очистка коробок — посчитанное из них итого очищается (как при applyEdit с пустыми коробками), пары в коробке не трогаются', () => {
+    const before: MarkingRow = { sourceRow: 4, cells: {
+      boxes: cell('10', '10', 'ok'),
+      pairsPerBox: cell('12', '12', 'ok'),
+      totalPairs: cell('', '120', 'fixed', { by: BY_CALC, note: 'посчитано: коробок × пар в коробке' }),
+    } }
+    const next = clearToAsk(before, 'boxes')
+    expect(next.cells.boxes).toEqual({ source: '10', value: '', status: 'ask' })
+    expect(next.cells.totalPairs).toEqual({ source: '', value: '', status: 'ok' })
+    expect(next.cells.pairsPerBox).toBe(before.cells.pairsPerBox)
+  })
+
+  it('очистка коробок — посчитанные из итого человека пары очищаются, итого человека не трогается', () => {
+    const before: MarkingRow = { sourceRow: 5, cells: {
+      boxes: cell('10', '10', 'ok'),
+      pairsPerBox: cell('', '12', 'fixed', { by: BY_CALC, note: 'посчитано: итого ÷ коробок' }),
+      totalPairs: cell('', '120', 'fixed', { by: BY_HUMAN }),
+    } }
+    const next = clearToAsk(before, 'boxes')
+    expect(next.cells.boxes).toEqual({ source: '10', value: '', status: 'ask' })
+    expect(next.cells.pairsPerBox).toEqual({ source: '', value: '', status: 'ok' })
+    expect(next.cells.totalPairs).toBe(before.cells.totalPairs)
+  })
+
+  it('нет такой ячейки — та же строка', () => {
+    const before: MarkingRow = { sourceRow: 2, cells: { brand: cell('nike', 'Nike', 'ok') } }
+    expect(clearToAsk(before, 'upper')).toBe(before)
   })
 })
 
