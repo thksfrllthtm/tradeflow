@@ -5,11 +5,12 @@ import { BackLink } from '@/shared/components/BackLink/BackLink'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { ArrowRightIcon, CheckIcon, ChevronDownIcon, CloseIcon, DownloadIcon, InfoIcon, RedoIcon, SearchIcon, UndoIcon } from '@/shared/components/icons'
+import { ArrowRightIcon, CheckIcon, ChevronDownIcon, CloseIcon, DownloadIcon, FilterIcon, InfoIcon, RedoIcon, SearchIcon, UndoIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Menu, MenuItem, Popover, usePopover } from '@/shared/components/Popover/Popover'
 import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -17,8 +18,7 @@ import { plural } from '@/shared/lib/plural'
 import { paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
-import { AskGroup, BY_CALC, BY_HUMAN, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, canRemember, clearToAsk, countStatuses, fillRows, groupRemarks, isGreenFix, matchesColumnFilter, mergeRuleCells, nextAsk, nextGroup, remarkCells, remarkRowSet, rowMatches, selectOptions, sourceKey, stepAsk, toClipboardText } from './markingGroups'
-import '@/shared/components/SearchField/SearchField.css'
+import { AskGroup, BY_CALC, BY_HUMAN, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, canRemember, clearToAsk, countStatuses, fillRows, filterOptions, groupRemarks, humanValues, isGreenFix, matchesColumnFilter, mergeRuleCells, nextGroup, remarkCells, remarkRowSet, rowMatches, selectOptions, sourceKey, stepAsk, toClipboardText } from './markingGroups'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
 
@@ -49,8 +49,10 @@ type Selection = { key: string; indexes: number[]; anchor: number }
 // move — сделать активной, прокрутить и перевести на неё фокус, без окошка (стрелки); select — выделение вместо
 // одной этой ячейки (решение целиком).
 type Target = CellRef & { flash?: boolean; move?: boolean; select?: Selection }
-// Фильтр столбца и текст из файла, по которому он поставлен (для чипа).
-type ColFilter = ColumnFilter & { text: string }
+// Фильтр столбца и что нужно для подписи чипа: texts — отмеченные значения (как написаны в файле или таблице), если
+// отмечены не все из списка окошка фильтра; нет — фильтр не по отдельным значениям. manual — поставлен окошком фильтра
+// (не фильтр решения из openGroup).
+type ColFilter = ColumnFilter & { texts?: string[]; manual?: boolean }
 const single = (cell: { index: number; key: string }): Selection => ({ key: cell.key, indexes: [cell.index], anchor: cell.index })
 // Вкладка боковой панели.
 type Panel = 'ask' | 'row' | 'remarks'
@@ -93,7 +95,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Открытое окошко ячейки (одно на страницу) и кнопка ячейки, к которой оно привязано.
   const [editing, setEditing] = useState<CellRef | null>(null)
   const anchor = useRef<HTMLElement | null>(null)
-  // Ячейка, окошко которой открыть программно (вопрос, бейдж столбца, F8) или куда перейти стрелкой, — эффект ниже
+  // Ячейка, окошко которой открыть программно (вопрос, решение, F8) или куда перейти стрелкой, — эффект ниже
   // после перерисовки; active — активная ячейка: её показывают строка fx и вкладка «Строка», от неё идут стрелки и F8;
   // selection — выделенные ячейки (в одном столбце).
   const [target, setTarget] = useState<Target | null>(null)
@@ -117,8 +119,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Подпись-причина у недоступной «Проверить заново».
   const recheckReason = useId()
   const [filter, setFilter] = useState<RowFilter>('all')
-  // Фильтр столбца (решение: «поле + текст из файла», только вопросы) — вместе с фильтром строк.
+  // Фильтр столбца (решение или окошко фильтра в заголовке; один столбец) — вместе с фильтром строк.
   const [colFilter, setColFilter] = useState<ColFilter | null>(null)
+  // Открытое окошко фильтра — ключ столбца; кнопка заголовка, к которой оно привязано.
+  const [filterField, setFilterField] = useState<string | null>(null)
+  const filterAnchor = useRef<HTMLButtonElement | null>(null)
   // Подсвеченный пункт списка (или набранный текст) в окошке столбца key — значение для нижней полосы и Ctrl+Enter.
   // Действует, пока выделение в том же столбце; закрытие окошка его не сбрасывает, заполнение — сбрасывает.
   const [pick, setPick] = useState<{ key: string; value: string } | null>(null)
@@ -146,7 +151,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Открытие файла и смена листа — история с чистого листа: снимки прежнего листа к новому не относятся.
   function show(next: MarkingFile) {
     latest.current = next; setResult(next); setCheck(next.check)
-    setActive(null); setSelection(null); setColFilter(null); setPick(null); setToast(null); setAskTotal(askGroups(next).length)
+    setActive(null); setSelection(null); setColFilter(null); setFilterField(null); setPick(null); setToast(null); setAskTotal(askGroups(next).length)
     history.current = { past: [], future: [] }
     window.clearTimeout(flashTimer.current); setFlash('')
   }
@@ -353,18 +358,32 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // После ответа: отвечали на вопрос — сразу окошко следующего вопроса того же столбца, как F8 (по новой таблице; столбец
   // кончился — следующего; он в решении из нескольких ячеек — решение целиком, openGroup); вопросов нет или ячейка не
   // была вопросом — закрыть.
+  // Стоит ручной фильтр (окошко фильтра) — следующий вопрос только среди видимых строк, по тому же порядку; видимых
+  // вопросов не осталось — как без фильтра, а после последнего вопроса ручной фильтр не снимается.
   function afterAnswer(from: CellRef, wasAsk: boolean) {
     const table = latest.current
-    const at = wasAsk && table ? stepAsk(table, from, 1) : null
+    let at = wasAsk && table ? stepAsk(table, from, 1) : null
+    let keepFilter = false
+    if (at && table && colFilter?.manual) {
+      // ponytail: stepAsk по кругу до видимого — O(вопросов × ячеек); на тысячах вопросов — один проход по видимым строкам.
+      const seen = new Set<string>()
+      let next: CellRef | null = at
+      while (next && !visible(table.rows[next.index], filter) && !seen.has(`${next.index}|${next.key}`)) {
+        seen.add(`${next.index}|${next.key}`)
+        next = stepAsk(table, next, 1)
+      }
+      if (next && visible(table.rows[next.index], filter)) { at = next; keepFilter = true }
+    }
     if (at && table) {
       const group = askGroups(table).find((item) => item.field === at.key && item.indexes.includes(at.index))
-      if (group && group.indexes.length > 1) openGroup(group, table)
+      // Видимый вопрос под ручным фильтром — фильтр решением не заменяем: только переход к ячейке.
+      if (group && group.indexes.length > 1 && !keepFilter) openGroup(group, table)
       else setTarget(at)
       return
     }
     closeEditor()
     // Ответили на последний вопрос — фильтр решения больше ничего не покажет («Показано 0»): снять, как после заполнения.
-    if (wasAsk) clearColFilter()
+    if (wasAsk && !colFilter?.manual) clearColFilter()
   }
 
   // F8 — следующий вопрос (dir 1), Shift+F8 — предыдущий (stepAsk): ячейка активная, выделена одна, окошко открыто.
@@ -374,7 +393,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   }
 
   // Открыть окошко ячейки target (flash — только подсветить её на FLASH_MS; move — только сделать активной и перевести
-  // фокус; иначе ячейка ещё и выделена — одна или target.select): строка скрыта фильтром строк — сначала показать все,
+  // фокус, с select — ещё и выделить; иначе ячейка ещё и выделена — одна или target.select): строка скрыта фильтром строк — сначала показать все,
   // скрыта фильтром столбца — снять его (эффект повторится после перерисовки).
   // Прокрутка — так, чтобы ячейка не осталась под закреплёнными шапкой и столбцами (scroll-padding обёртки). Подсветка, а в строке нет ячейки поля (или поля нет в таблице), — ячейка номера строки.
   useEffect(() => {
@@ -405,7 +424,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     const at = { index: target.index, key: target.key }
     anchor.current = button
     setActive(at)
-    if (target.move) { button.focus({ preventScroll: true }); return }
+    if (target.move) { if (target.select) setSelection(target.select); button.focus({ preventScroll: true }); return }
     setSelection(target.select ?? single(at))
     setEditing({ index: target.index, key: target.key, query: target.query })
   }, [target, result, filter, colFilter, check])
@@ -521,6 +540,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       await navigator.clipboard.writeText(toClipboardText(result))
       setCopied(result.rows.length)
     } catch (reason) { setError(`Не удалось скопировать: ${errorMessage(reason)}`); return }
+    // Досылка — после записи в буфер (буфер требует свежего жеста пользователя), но до отметки «выгружено».
+    if (!(await flush())) return
     markingApi.markExported(fileId).catch((reason) => setError(`Не удалось отметить выгрузку: ${errorMessage(reason)}`))
   }
 
@@ -565,6 +586,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const editRow = result && editing ? result.rows[editing.index] : undefined
   const editField = result && editing ? result.fields.find((field) => field.key === editing.key) : undefined
   const editCellValue = editRow && editing ? editRow.cells[editing.key] : undefined
+  const filterInfo = result && filterField ? result.fields.find((field) => field.key === filterField) : undefined
   // Активная ячейка (строка fx, вкладка «Строка»): открытая, иначе последняя открывавшаяся.
   const current = editing ?? active
   const activeRow = result && current ? result.rows[current.index] : undefined
@@ -599,6 +621,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const willRemember = bar && memo?.ok === true && rememberOn
   // Текст из файла у всех выделенных один — его показываем в полосе.
   const selSource = selCells.length > 0 && new Set(selCells.map((cell) => sourceKey(cell.source))).size === 1 ? selCells[0].source.trim() : null
+  // У галочки «Запомнить» — не блокируя: в других ячейках с этим текстом человек уже поставил другое значение.
+  const humans = willRemember && result && sel ? humanValues(result, sel.key, sel.indexes, pickValue) : []
   const tabCell = result ? tabStop(result, shown, active) : ''
   // Видимые строки с ячейкой поля key — по ним идут стрелки, Shift и Ctrl+Пробел.
   const visibleIn = (key: string) => shown.filter((index) => result?.rows[index].cells[key])
@@ -632,7 +656,28 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   }
 
   // Подпись чипа фильтра столбца (и подсказка с полным текстом).
-  const chipText = result && colFilter ? `${SHORT_TITLES[colFilter.field] ?? result.fields.find((field) => field.key === colFilter.field)?.title ?? colFilter.field}: в файле ${colFilter.text.trim() ? `“${colFilter.text.trim()}”` : '(пусто)'} · вопросы` : ''
+  const chipText = result && colFilter ? filterLabel(SHORT_TITLES[colFilter.field] ?? result.fields.find((field) => field.key === colFilter.field)?.title ?? colFilter.field, colFilter) : ''
+
+  // «Показать N и выделить» в окошке фильтра: фильтр столбца (прежний, на любом столбце, заменяется); выделены
+  // подходящие видимые вопросы столбца (вопросов среди них нет — все подходящие видимые ячейки), активная — первая,
+  // прокрутка к ней, окошко ячейки не открывается. Фильтр строк остаётся. Фильтр без условий (все значения, без «только
+  // вопросы» и поиска) не ставится, прежний снимается: иначе он прятал бы строки без ячейки поля.
+  function applyColFilter(next: ColFilter) {
+    setFilterField(null)
+    if (!result) return
+    const rows = result.rows.flatMap((row, index) => rowMatches(row, filter, remarkRows) && matchesColumnFilter(row, next) ? [index] : [])
+    const asks = rows.filter((index) => result.rows[index].cells[next.field]?.status === 'ask')
+    const chosen = asks.length > 0 ? asks : rows
+    if (chosen.length === 0) return
+    setColFilter(next.values || next.contains || next.asksOnly ? next : null); setEditing(null)
+    setTarget({ index: chosen[0], key: next.field, move: true, select: { key: next.field, indexes: chosen, anchor: chosen[0] } })
+  }
+
+  // «Отмена» в окошке фильтра — фокус обратно на кнопку заголовка (Esc и щелчок мимо закрывают сам Popover).
+  function cancelColFilter() {
+    setFilterField(null)
+    filterAnchor.current?.focus()
+  }
 
   // Щелчок по ячейке: Shift — диапазон от якоря по видимым строкам столбца, Ctrl/⌘ — добавить или убрать ячейку (в другом
   // столбце — выделение заново), окошко они не открывают; обычный — ячейка активная и выделена одна, по уже активной —
@@ -730,7 +775,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     const first = group.indexes[0]
     const reason = table.rows[first]?.cells[group.field]?.reason
     const byText = !table.fields.some((field) => field.key === group.field && field.rule) && reason !== 'boxes' && reason !== 'sizes'
-    setColFilter(byText ? { field: group.field, by: 'source', values: new Set([sourceKey(group.text)]), asksOnly: true, text: group.text } : null)
+    setColFilter(byText ? { field: group.field, by: 'source', values: new Set([sourceKey(group.text)]), asksOnly: true, texts: [group.text] } : null)
     if (group.indexes.some((index) => !rowMatches(table.rows[index], filter, remarkRows))) setFilter('all')
     setTarget({ index: first, key: group.field, select: { key: group.field, indexes: group.indexes, anchor: first } })
   }
@@ -764,14 +809,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     setColFilter(null)
     setEditing(null)
     undo()
-  }
-
-  // Бейдж столбца: первый пустой вопрос; пустых нет — первый вопрос столбца.
-  function fillColumn(key: string) {
-    if (!result) return
-    const index = result.rows.findIndex((row) => row.cells[key]?.status === 'ask' && !row.cells[key].value.trim())
-    if (index >= 0) { setTarget({ index, key }); return }
-    setTarget(nextAsk(result, null, key))
   }
 
   // Ответ из окошка (щелчок по пункту, Enter, цифра, «Сохранить»): только в активную ячейку. Одна выделенная — при
@@ -921,14 +958,18 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             {/* «Фото» (если у файла есть фото) не закреплён: уезжает под «Строку», «Артикул» прилипает к ней, как без фото. */}
             <thead><tr><th title="Номер строки">№</th>{hasPhotos && <th>Фото</th>}{result.fields.map((field) => {
               const short = SHORT_TITLES[field.key]
-              // Полное название — подсказкой на тексте заголовка, а не на th: над бейджем — только его data-tip.
-              const name = <span className="mk-th" title={short ? field.title : undefined}>{short ?? field.title}</span>
+              // Полное название — подсказкой на тексте заголовка, а не на th: над кнопкой фильтра — только её подсказка.
               const count = askIn.get(field.key)
+              const filtered = colFilter?.field === field.key
+              // Название, сколько вопросов в столбце, кнопка фильтра (активная — на столбце стоит фильтр).
               return <th key={field.key} className={field.key === 'article' ? 'mk-article' : undefined}>
-                {count ? <div className="mk-th-ask">{name}
-                  <button type="button" className="count warn mk-col-ask" data-tip="Заполнить столбец…" aria-label={`Заполнить столбец «${field.title}»: вопросов ${count}`}
-                    onClick={() => fillColumn(field.key)}>{count}</button>
-                </div> : name}
+                <div className="mk-th-box">
+                  <span className="mk-th" title={short ? field.title : undefined}>{short ?? field.title}</span>
+                  {count ? <span className="count warn mk-col-ask" aria-label={`${count} ${plural(count, 'вопрос', 'вопроса', 'вопросов')}`}>{count}</span> : null}
+                  <IconButton size="xs" tone="ghost" className={filtered ? 'mk-col-filter active' : 'mk-col-filter'} label={`Фильтр: ${field.title}${filtered ? ' (включён)' : ''}`}
+                    aria-haspopup="dialog" aria-expanded={filterField === field.key}
+                    onClick={(event) => { filterAnchor.current = event.currentTarget; setFilterField((open) => open === field.key ? null : field.key) }}><FilterIcon size={14} /></IconButton>
+                </div>
               </th>
             })}</tr></thead>
             {/* ponytail: вся таблица перерисовывается на каждый щелчок и ответ — на сотнях строк незаметно; при тысячах — вынести строку в memo. */}
@@ -1043,6 +1084,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           </span>
           {memo?.ok && <label className="mk-fillbar-remember"><input type="checkbox" checked={rememberOn}
             onChange={(event) => setRememberOff(event.target.checked ? null : selSig)} />Запомнить для следующих файлов</label>}
+          {humans.length > 0 && <small className="mk-fillbar-note">{humans.map(({ value, count }) =>
+            `в ${count} ${plural(count, 'ячейке', 'ячейках', 'ячейках')} с этим текстом уже стоит “${value}”`).join('; ')}</small>}
           {memo && !memo.ok && <small className="mk-fillbar-note">не запомнится: {memo.reason}</small>}
           <Button size="sm" onClick={fillSelection} disabled={!pickValue.trim() || fillCount === 0}
             aria-keyshortcuts="Control+Enter">Заполнить {fillCount} · Ctrl+Enter</Button>
@@ -1066,6 +1109,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           onPick={(value) => answer(value, value !== editCellValue.value)}
           // Текст: без правки ячейку не трогаем; исключение — непустой ответ на вопрос (ask): подтверждение снимает вопрос.
           onSave={(value) => answer(value, value.trim() !== editCellValue.value.trim() || (editCellValue.status === 'ask' && Boolean(value.trim())))} />
+      </Popover>}
+      {/* Окошко фильтра столбца — у кнопки в заголовке; «Показать N» считает строки вместе с фильтром строк. */}
+      {!parsing && result && filterInfo && <Popover key={filterInfo.key} anchor={filterAnchor} open onClose={() => setFilterField(null)} role="dialog" label={`Фильтр: ${filterInfo.title}`} className="mk-filter-pop">
+        <ColumnFilterEditor result={result} field={filterInfo} initial={colFilter?.field === filterInfo.key ? colFilter : null}
+          rows={result.rows.flatMap((row, index) => rowMatches(row, filter, remarkRows) ? [index] : [])} onApply={applyColFilter} onCancel={cancelColFilter} />
       </Popover>}
       {photo && <PhotoLightbox photos={[photo]} startIndex={0} onClose={() => setPhoto('')} />}
     </section>
@@ -1097,6 +1145,97 @@ function groupLabel(result: MarkingResult, group: AskGroup) {
   if (reason === 'boxes' || reason === 'sizes') return `строка ${group.indexes[0] + 1}: ${group.note.trim() || 'количества не сходятся'}`
   if (rule) return group.note.trim() || 'нет значения по правилу'
   return group.text.trim() ? `«${group.text.trim()}»` : '(пусто)'
+}
+
+// Подпись чипа фильтра столбца (title — короткое название поля): «Верх: в файле “кожа” · вопросы»; 2–3 значения —
+// через запятую, больше — «N значений»; «содержит “…”»; пустой текст — «(пусто)»; ни значений, ни условий — «все».
+function filterLabel(title: string, filter: ColFilter) {
+  const texts = filter.texts ?? []
+  const quoted = texts.length > 3 ? `${texts.length} ${plural(texts.length, 'значение', 'значения', 'значений')}`
+    : texts.map((text) => text.trim() ? `“${text.trim()}”` : '(пусто)').join(', ')
+  const contains = filter.contains?.trim()
+  const parts: string[] = []
+  if (quoted || contains) parts.push(`${filter.by === 'source' ? 'в файле' : 'значение'} ${[quoted, contains && `содержит “${contains}”`].filter(Boolean).join(' ')}`)
+  if (filter.asksOnly) parts.push('вопросы')
+  return `${title}: ${parts.join(' · ') || 'все'}`
+}
+
+type FilterProps = {
+  result: MarkingResult
+  field: MarkingField
+  // Фильтр этого столбца, если уже стоит: окошко открывается с его состоянием.
+  initial: ColFilter | null
+  // Строки, видимые по фильтру строк (индексы в result.rows), — из них считается «Показать N».
+  rows: number[]
+  onApply: (filter: ColFilter) => void
+  onCancel: () => void
+}
+
+// Окошко фильтра столбца: по тексту в файле или значению в таблице, «Содержит…» (сужает список и само условие),
+// «Только вопросы», список значений с галочками (число — вопросов или ячеек; сколько уже решено), «Показать N и выделить».
+function ColumnFilterEditor({ result, field, initial, rows, onApply, onCancel }: FilterProps) {
+  // Числа в окошке — по строкам фильтра строк (rows), как «Показать N».
+  const asks = rows.filter((index) => result.rows[index].cells[field.key]?.status === 'ask').length
+  const [by, setBy] = useState<'source' | 'value'>(initial?.by ?? 'source')
+  const [query, setQuery] = useState(initial?.contains ?? '')
+  // По умолчанию — только вопросы, если они в столбце есть.
+  const [asksOnly, setAsksOnly] = useState(asks > 0 && (initial ? Boolean(initial.asksOnly) : true))
+  // Отмеченные значения (ключи sourceKey); undefined — все, в том числе появившиеся потом. Прежний фильтр по
+  // отдельным значениям (texts) — его отметки.
+  const [checked, setChecked] = useState<ReadonlySet<string> | undefined>(initial?.texts ? initial.values : undefined)
+  const all = filterOptions({ ...result, rows: rows.map((index) => result.rows[index]) }, field.key, by)
+  const list = all.filter((option) => (!asksOnly || option.asks > 0) && option.key.includes(sourceKey(query)))
+  const isOn = (key: string) => !checked || checked.has(key)
+  const on = list.filter((option) => isOn(option.key))
+
+  // Отметить или снять значения keys; отмечены все значения столбца — снова «все» (undefined).
+  function toggle(keys: string[], value: boolean) {
+    const next = new Set(checked ?? all.map((option) => option.key))
+    for (const key of keys) {
+      if (value) next.add(key)
+      else next.delete(key)
+    }
+    setChecked(all.every((option) => next.has(option.key)) ? undefined : next)
+  }
+
+  const contains = query.trim()
+  const filter: ColFilter = {
+    field: field.key, by, asksOnly, contains: contains || undefined, manual: true,
+    values: checked === undefined && !contains ? undefined : new Set(on.map((option) => option.key)),
+    texts: on.length < list.length ? on.map((option) => option.text) : undefined,
+  }
+  const n = rows.filter((index) => matchesColumnFilter(result.rows[index], filter)).length
+
+  return <>
+    <Segmented role="radiogroup" label="Фильтровать по" value={by} onChange={(next) => { setBy(next); setChecked(undefined) }} options={[
+      { value: 'source', label: 'Текст в файле' }, { value: 'value', label: 'Значение в таблице' },
+    ]} />
+    <SearchField value={query} onChange={setQuery} label="Содержит" placeholder="Содержит…" autoFocus autoComplete="off" />
+    <label className="mk-filter-check"><input type="checkbox" checked={asksOnly} disabled={asks === 0}
+      onChange={(event) => setAsksOnly(event.target.checked)} />Только вопросы · {asks}</label>
+    <div className="mk-filter-list" role="group" aria-label="Значения">
+      {list.length === 0 ? <p className="mk-pop-empty">{NOTHING_FOUND_SHORT}</p> : <>
+        <label className="mk-filter-check"><input type="checkbox" checked={on.length === list.length}
+          ref={(element) => { if (element) element.indeterminate = on.length > 0 && on.length < list.length }}
+          onChange={() => toggle(list.map((option) => option.key), on.length < list.length)} />(Выделить все)</label>
+        {list.map((option) => {
+          const decided = option.cells - option.asks
+          return <label key={option.key} className="mk-filter-check">
+            <input type="checkbox" checked={isOn(option.key)} onChange={(event) => toggle([option.key], event.target.checked)} />
+            <span className="mk-filter-text">{option.text.trim() ? `«${option.text.trim()}»` : '(пусто)'}</span>
+            {/* Только вопросы — число вопросов, остальные ячейки с этим текстом уже решены; иначе число — все ячейки.
+                Вопросов нет совсем — просто «решено». */}
+            {decided > 0 && <small>{option.asks === 0 ? 'решено' : asksOnly ? `ещё ${decided} решено` : `${decided} решено`}</small>}
+            <span className="mk-filter-n">{asksOnly ? option.asks : option.cells}</span>
+          </label>
+        })}
+      </>}
+    </div>
+    <div className="mk-filter-foot">
+      <Button variant="secondary" size="sm" onClick={onCancel}>Отмена</Button>
+      <Button size="sm" disabled={n === 0} onClick={() => onApply(filter)}>Показать {n} и выделить</Button>
+    </div>
+  </>
 }
 
 // Откуда значение ячейки — для вкладки «Строка».

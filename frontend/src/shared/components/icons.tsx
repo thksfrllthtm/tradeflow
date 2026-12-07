@@ -59,6 +59,7 @@ export const iconPaths = {
   Save: 'M2.5 2.5h8.5l2.5 2.5v8.5h-11zM5 2.5v3h5v-3M5 13.5v-4h6v4', // Сохранить (дискета)
   Undo: 'M6 3.5L3 6.5l3 3M3 6.5h6.5a3.5 3.5 0 0 1 0 7H7', // Отменить правку
   Redo: 'M10 3.5l3 3-3 3M13 6.5H6.5a3.5 3.5 0 0 0 0 7H9', // Вернуть правку
+  Filter: 'M2.5 3.5h11L9.5 8.5v4l-3 1.5V8.5z', // Фильтр столбца
 } as const
 
 export type IconName = keyof typeof iconPaths
@@ -125,6 +126,7 @@ export const DocumentIcon = make('Document')
 export const SaveIcon = make('Save')
 export const UndoIcon = make('Undo')
 export const RedoIcon = make('Redo')
+export const FilterIcon = make('Filter')
 
 // Значки для разметки, собранной строкой (листы jspreadsheet): тот же рисунок и та же толщина.
 export function iconMarkup(name: IconName, size = 16) {

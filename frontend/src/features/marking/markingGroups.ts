@@ -394,6 +394,27 @@ export function canRemember(result: MarkingResult, field: string, indexes: numbe
   return { ok: true }
 }
 
+// Значения, которые человек (by BY_HUMAN) уже поставил ячейкам поля field с тем же текстом из файла (sourceKey), что у
+// строк indexes, — не считая самих indexes и вопросов; совпадающие с value (выбранное значение) не считаются, пустое
+// value — считаются все. Для предупреждения у галочки «Запомнить»: запомненный ответ разойдётся с этими правками.
+// У indexes разный или пустой текст — пусто. Порядок — по убыванию числа ячеек, при равенстве — по первому появлению.
+export function humanValues(result: MarkingResult, field: string, indexes: number[], value: string): { value: string; count: number }[] {
+  const keys = new Set(indexes.map((i) => sourceKey(result.rows[i]?.cells[field]?.source ?? '')))
+  const [key] = keys
+  if (keys.size !== 1 || !key) return []
+  const chosen = new Set(indexes)
+  const picked = value.trim()
+  const counts = new Map<string, number>()
+  result.rows.forEach((row, i) => {
+    const cell = row.cells[field]
+    const text = cell?.value.trim() ?? ''
+    if (!cell || chosen.has(i) || cell.status === 'ask' || cell.by !== BY_HUMAN || !text || text === picked || sourceKey(cell.source) !== key) return
+    counts.set(text, (counts.get(text) ?? 0) + 1)
+  })
+  // sort устойчивая: при равенстве остаётся порядок появления.
+  return [...counts].map(([text, count]) => ({ value: text, count })).sort((a, b) => b.count - a.count)
+}
+
 // Следующая группа вопросов (groups — из askGroups, только нерешённые; fields — ключи полей по result.fields):
 // после current по кругу (единственная — она сама); current решена — первая группа того же поля, нет — следующего
 // поля с вопросами, нет — первая. current null — первая. Групп нет — null.

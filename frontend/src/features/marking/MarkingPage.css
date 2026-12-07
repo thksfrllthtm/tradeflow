@@ -145,11 +145,12 @@
 .mk-table th { position: sticky; top: 0; z-index: var(--z-raised); height: var(--row-head); padding: 0 10px; font-size: var(--fs-sm); text-align: left; white-space: normal; }
 .mk-table td { height: var(--row-sheet); padding: 0 10px; color: var(--tf-text); vertical-align: middle; white-space: nowrap; }
 .mk-th { display: -webkit-box; max-width: 160px; overflow: hidden; line-height: var(--lh-text); -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
-/* Заголовок с вопросами: название и бейдж-кнопка (.count из base.css) в строку, бейдж не переносится и не сжимается. */
-.mk-th-ask { display: flex; align-items: center; gap: 6px; }
-.mk-table .mk-col-ask { flex: none; border: 0; white-space: nowrap; cursor: pointer; }
-/* Наведение — рамка тоном бейджа вместо зелёного фона общей кнопки. */
-.mk-table .mk-col-ask:hover:not(:disabled) { background: var(--tf-warn-bg); box-shadow: inset 0 0 0 1px var(--tf-warn-text); }
+/* Заголовок: название, счётчик вопросов (.count из base.css) и кнопка фильтра у правого края в строку; счётчик и кнопка
+   не сжимаются. Столбец с фильтром — кнопка зелёным «выбранного». */
+.mk-th-box { display: flex; align-items: center; gap: 6px; }
+.mk-th-box .mk-col-ask { flex: none; white-space: nowrap; }
+.mk-table .mk-col-filter { flex: none; margin: 0 -6px 0 auto; }
+.mk-table .mk-col-filter.active, .mk-table .mk-col-filter.active:hover:not(:disabled) { background: var(--tf-green-soft); color: var(--tf-green); }
 .mk-table .mk-row-no { color: var(--tf-muted); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
 /* Столбцы «Строка» (ширина --mk-no-w — от неё отступ артикула) и «Артикул» закреплены слева; разделитель — справа
    от последнего закреплённого. Угловые ячейки шапки — поверх и строк, и столбцов. Фон закреплённых непрозрачный. */
@@ -233,6 +234,21 @@ table.sheet.mk-table tbody td[aria-selected="true"] { background-image: linear-g
 .mk-pop-scope .dir-seg button { flex: 1 1 auto; gap: 4px; padding: 0 6px; font-size: var(--fs-sm); }
 .mk-pop-scope .dir-seg .count { min-width: 18px; padding: 0 5px; }
 .mk-pop-scope small { padding: 0 12px; color: var(--tf-muted); font-size: var(--fs-xs); white-space: nowrap; }
+/* Окошко фильтра столбца: переключатель, поиск, «Только вопросы», список значений (прокручивается только он),
+   внизу «Отмена» и «Показать N». Строка значения: галочка, текст, мелко — сколько решено, число справа. */
+.popover.mk-filter-pop { width: 360px; max-height: var(--popover-max, none); gap: 8px; padding: 8px; overflow: hidden; }
+.popover.mk-filter-pop > * { flex: none; }
+.mk-filter-pop .dir-seg button { flex: 1 1 0; }
+.mk-filter-check { display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 0; padding: 0 8px; border-radius: var(--tf-radius); color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; line-height: var(--lh-text); cursor: pointer; }
+.mk-filter-check:not(:has(:disabled)):hover { background: var(--tf-bg); }
+.mk-filter-check:has(:disabled) { color: var(--tf-faint); cursor: default; }
+.popover.mk-filter-pop > .mk-filter-list { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; max-height: 240px; padding: 4px 0; overflow-y: auto; border-top: 1px solid var(--tf-border-inner); border-bottom: 1px solid var(--tf-border-inner); scrollbar-width: thin; }
+.mk-filter-list > * { flex: none; }
+.mk-filter-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.mk-filter-check small { flex: none; color: var(--tf-ok); font-size: var(--fs-xs); }
+.mk-filter-n { flex: none; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
+.mk-filter-foot { display: flex; justify-content: flex-end; gap: 8px; }
+
 /* Текстовое поле: поле на всю ширину и «Сохранить» — оба 36px. */
 .mk-pop-text { display: flex; align-items: center; gap: 8px; }
 .mk-pop-text input { flex: 1 1 auto; width: auto; min-width: 0; }

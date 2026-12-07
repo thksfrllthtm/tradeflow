@@ -5,7 +5,7 @@ import './IconsPage.css'
 // в рабочую сборку не попадает). Все иконки набора в размерах 14, 16, 20, 24.
 const SIZES = [14, 16, 20, 24]
 // Дорисованные на шаге 5 — помечены, чтобы отличать от утверждённого набора.
-const DRAWN = new Set<IconName>(['Share', 'BookmarkPlus', 'BookmarkCheck', 'StateError', 'StateWarn', 'StateOff', 'StateTodo', 'Shield', 'Document'])
+const DRAWN = new Set<IconName>(['Share', 'BookmarkPlus', 'BookmarkCheck', 'StateError', 'StateWarn', 'StateOff', 'StateTodo', 'Shield', 'Document', 'Filter'])
 
 export default function IconsPage() {
   const names = Object.keys(iconPaths) as IconName[]

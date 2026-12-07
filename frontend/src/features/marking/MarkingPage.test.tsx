@@ -305,6 +305,29 @@ const fillNote = () => fillBar()?.querySelector('.mk-fillbar-note')?.textContent
 const fillButton = () => within(fillBar() as HTMLElement).getByRole('button', { name: /^Заполнить/ }) as HTMLButtonElement
 // Чип фильтра столбца в панели инструментов (текст без крестика); нет — null.
 const filterChip = () => document.querySelector('.mk-filter-chip')?.textContent ?? null
+// Окошко фильтра столбца: кнопка «Фильтр: {полное название}» в заголовке, диалог «Фильтр: …» (портал в <body>).
+// Кнопка столбца с фильтром подписана «Фильтр: … (включён)» — находим обе; filterOn — включён ли.
+const filterButton = (title: string) => within(screen.getByRole('grid'))
+  .getByRole('button', { name: new RegExp(`^Фильтр: ${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( \\(включён\\))?$`) })
+const filterOn = (title: string) => filterButton(title).getAttribute('aria-label')?.endsWith(' (включён)')
+const filterDialog = () => screen.getByRole('dialog', { name: /^Фильтр: / })
+async function openFilter(user: Ev, title: string) {
+  await user.click(filterButton(title))
+  return screen.getByRole('dialog', { name: `Фильтр: ${title}` })
+}
+const onlyAsksBox = () => within(filterDialog()).getByRole('checkbox', { name: /^Только вопросы · \d+$/ }) as HTMLInputElement
+const selectAllBox = () => within(filterDialog()).getByRole('checkbox', { name: '(Выделить все)' }) as HTMLInputElement
+// Значения списка: «☑ «текст» (пометка) число» — отметка, текст (пустой — «(пусто)»), сколько решено, число справа.
+const valueLabels = () => Array.from(filterDialog().querySelectorAll('.mk-filter-list label'))
+  .filter((label) => label.querySelector('.mk-filter-text'))
+const filterItems = () => valueLabels().map((label) => {
+  const box = label.querySelector('input') as HTMLInputElement
+  const note = label.querySelector('small')?.textContent
+  return `${box.checked ? '☑' : '☐'} ${label.querySelector('.mk-filter-text')?.textContent}${note ? ` (${note})` : ''} ${label.querySelector('.mk-filter-n')?.textContent}`
+})
+const valueBox = (text: string) => valueLabels().find((label) => label.querySelector('.mk-filter-text')?.textContent === text)?.querySelector('input') as HTMLInputElement
+const showButton = () => within(filterDialog()).getByRole('button', { name: /^Показать \d+ и выделить$/ }) as HTMLButtonElement
+const shownStatus = () => within(statusBar()).getByText(/^Показано/).textContent
 
 // Фильтр строк: «Все», «Вопросы», «Замечания» — переключатель (radiogroup «Строки»); «Правки человека», «ИИ», «ИИ заменил» —
 // пункты меню «Ещё» (выбран пункт меню — кнопка называется им). У каждого — число СТРОК (.count).
@@ -1837,49 +1860,70 @@ describe('MarkingPage', () => {
       expect(document.querySelector('.mk-col-ask')).toBeNull()
     })
 
-    it('бейдж в заголовке — окошко первого вопроса столбца, выделена одна эта ячейка', async () => {
+    it('число вопросов в заголовке — текст, не кнопка; к вопросам столбца — фильтр «Только вопросы» → «Показать N и выделить»: выделены вопросы, активная — первая, окошко не открыто', async () => {
       const { user } = await openFile()
-      const badge = screen.getByRole('button', { name: 'Заполнить столбец «Материал верха»: вопросов 2' })
-      expect(badge.textContent).toBe('2')
-      expect(badge.getAttribute('data-tip')).toBe('Заполнить столбец…')
-      expect(screen.getByRole('grid').contains(badge)).toBe(true)
+      const header = filterButton('Материал верха').closest('th') as HTMLElement
+      const count = header.querySelector('.mk-col-ask') as HTMLElement
+      expect(count.textContent).toBe('2')
+      expect(count.tagName).toBe('SPAN')
+      expect(screen.queryByRole('button', { name: /^Заполнить столбец/ })).toBeNull()
 
-      await user.click(badge)
+      await openFilter(user, 'Материал верха')
+      expect(onlyAsksBox().checked).toBe(true)
+      await user.click(showButton())
 
-      expectOpen('Материал верха', 2)
-      expect(selected()).toEqual(['Материал верха, строка 1'])
+      noDialog()
+      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
+      expect(activeCell()).toBe('Материал верха, строка 1')
+      expect(document.activeElement).toBe(cellButton('Материал верха', 2))
     })
 
-    it('бейдж: первый вопрос столбца заполнен — окошко первого пустого вопроса; пустых нет — первого вопроса', async () => {
+    it('фильтр «Только вопросы»: выделены все вопросы столбца, активная — первая по таблице (заполненный вопрос тоже); один вопрос — Enter открывает его окошко', async () => {
       const data = sample()
       data.rows[2].cells.sizes = cell('', '', 'ask')
       data.rows[3].cells.sizes = cell('', '', 'ask')
       const { user } = await openFile(data)
 
       // Размеры строки 3 — вопрос с текстом, строк 4 и 5 — пустые.
-      await user.click(screen.getByRole('button', { name: 'Заполнить столбец «Размеры»: вопросов 3' }))
-      expectOpen('Размеры', 4)
+      await openFilter(user, 'Размеры')
+      expect(showButton().textContent).toBe('Показать 3 и выделить')
+      await user.click(showButton())
+      expect(selected()).toEqual(['Размеры, строка 2', 'Размеры, строка 3', 'Размеры, строка 4'])
+      expect(activeCell()).toBe('Размеры, строка 2')
+      noDialog()
       cleanup()
 
       const { user: again } = await openFile()
-      await again.click(screen.getByRole('button', { name: 'Заполнить столбец «Размеры»: вопросов 1' }))
+      await openFilter(again, 'Размеры')
+      await again.click(showButton())
+      expect(selected()).toEqual(['Размеры, строка 2'])
+      noDialog()
+      await again.keyboard('{Enter}')
       expectOpen('Размеры', 3)
     })
 
-    it('бейдж: пустой вопрос — окошко этой ячейки, выделена одна она; ответ только в неё', async () => {
+    it('фильтр: среди вопросов отмечено только «(пусто)» — выделена одна пустая ячейка, окошко не открыто; Enter — её окошко, ответ только в неё', async () => {
       const data = sample()
       data.rows[2].cells.sizes = cell('', '', 'ask')
       const { user } = await openFile(data)
 
-      await user.click(screen.getByRole('button', { name: 'Заполнить столбец «Размеры»: вопросов 2' }))
+      await openFilter(user, 'Размеры')
+      expect(filterItems()).toEqual(['☑ «36--41» 1', '☑ (пусто) 1'])
+      await user.click(valueBox('«36--41»'))
+      await user.click(showButton())
 
+      expect(filterChip()).toBe('Размеры: в файле (пусто) · вопросы')
+      expect(selected()).toEqual(['Размеры, строка 3'])
+      noDialog()
+      expect(fillBar()).toBeNull()
+      await user.keyboard('{Enter}')
       expectOpen('Размеры', 4)
       const popup = dialog('Размеры')
-      expect(selected()).toEqual(['Размеры, строка 3'])
-      expect(fillBar()).toBeNull()
       await user.type(within(popup).getByRole('textbox'), '41{Enter}')
-      // Ниже в «Размерах» вопросов нет — по кругу верх строки 2, решение из двух ячеек: открыто оно (под своим фильтром).
+      // Видимых вопросов под ручным фильтром не осталось — как без фильтра: ниже в «Размерах» вопросов нет, по кругу
+      // верх строки 2, решение из двух ячеек — открыто оно (под своим фильтром, ручной заменён).
       expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
+      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
       expectOpen('Материал верха', 2)
       await backToTable(user)
       expect([2, 3, 4, 5].map((row) => tableCell(row, 'Размеры'))).toEqual(['36-40', '36--41', '41', '38'])
@@ -4924,6 +4968,431 @@ describe('MarkingPage', () => {
     })
   })
 
+  describe('фильтр столбца: окошко в заголовке, чип, переход к скрытой ячейке', () => {
+    // Верх строки 4 — «замша» (вопрос): в столбце два текста — «иск. кожа» (строки 2, 3 — вопросы, 5 — решена) и «замша».
+    function suede() {
+      const data = sample()
+      data.rows[2].cells.upper = cell('замша', '', 'ask')
+      return data
+    }
+
+    it('кнопка «Фильтр: {полное название}» в заголовке каждого столбца; щелчок — окошко-диалог (aria-expanded), повторный — закрывает', async () => {
+      const { user } = await openFile(counts())
+      const buttons = within(screen.getByRole('grid')).getAllByRole('button', { name: /^Фильтр: / })
+      expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
+        'Фильтр: Артикул', 'Фильтр: Продукция для детей/подростков', 'Фильтр: Количество коробок', 'Фильтр: Количество пар в одной коробке', 'Фильтр: Итого пар',
+      ])
+      expect(buttons.map((button) => [button.hasAttribute('aria-pressed'), button.getAttribute('aria-expanded')])).toEqual(Array(5).fill([false, 'false']))
+
+      await user.click(filterButton('Продукция для детей/подростков'))
+      expect(screen.getByRole('dialog', { name: 'Фильтр: Продукция для детей/подростков' })).toBeTruthy()
+      expect(filterButton('Продукция для детей/подростков').getAttribute('aria-expanded')).toBe('true')
+
+      await user.click(filterButton('Продукция для детей/подростков'))
+      noDialog()
+      expect(filterButton('Продукция для детей/подростков').getAttribute('aria-expanded')).toBe('false')
+
+      // Фильтр поставлен — к подписи добавляется « (включён)», aria-pressed по-прежнему нет.
+      await user.click(filterButton('Продукция для детей/подростков'))
+      await user.click(showButton())
+      expect(filterButton('Продукция для детей/подростков').getAttribute('aria-label')).toBe('Фильтр: Продукция для детей/подростков (включён)')
+      expect(filterButton('Продукция для детей/подростков').hasAttribute('aria-pressed')).toBe(false)
+      expect(filterButton('Артикул').getAttribute('aria-label')).toBe('Фильтр: Артикул')
+    })
+
+    it('счётчик вопросов в заголовке подписан «N вопрос/вопроса/вопросов»', async () => {
+      const data = sample()
+      for (const row of data.rows) row.cells.sizes = cell('', '', 'ask')
+      data.rows.push({ sourceRow: 6, cells: { ...data.rows[3].cells, sizes: cell('', '', 'ask') } })
+      await openFile(data)
+      const label = (title: string) => (filterButton(title).closest('th') as HTMLElement).querySelector('.mk-col-ask')?.getAttribute('aria-label')
+      // Верх — вопросы в строках 2, 3; размеры — во всех пяти.
+      expect(label('Материал верха')).toBe('2 вопроса')
+      expect(label('Размеры')).toBe('5 вопросов')
+      cleanup()
+
+      await openFile()
+      expect((filterButton('Размеры').closest('th') as HTMLElement).querySelector('.mk-col-ask')?.getAttribute('aria-label')).toBe('1 вопрос')
+    })
+
+    it('окошко: «Текст в файле / Значение в таблице», «Содержит…», «Только вопросы · N» включена; при ней — значения с вопросами и «ещё N решено», без неё — все и число ячеек', async () => {
+      const { user } = await openFile(suede())
+      await openFilter(user, 'Материал верха')
+
+      const by = within(filterDialog()).getByRole('radiogroup', { name: 'Фильтровать по' })
+      expect(within(by).getAllByRole('radio').map((radio) => [radio.textContent, radio.getAttribute('aria-checked')]))
+        .toEqual([['Текст в файле', 'true'], ['Значение в таблице', 'false']])
+      expect(within(filterDialog()).getByRole('searchbox', { name: 'Содержит' })).toBeTruthy()
+      expect(onlyAsksBox().checked).toBe(true)
+      expect(onlyAsksBox().disabled).toBe(false)
+      expect(onlyAsksBox().parentElement?.textContent).toBe('Только вопросы · 3')
+      expect(filterItems()).toEqual(['☑ «иск. кожа» (ещё 1 решено) 2', '☑ «замша» 1'])
+      expect(selectAllBox().checked).toBe(true)
+      expect(selectAllBox().indeterminate).toBe(false)
+      expect(within(filterDialog()).getByRole('button', { name: 'Отмена' })).toBeTruthy()
+      expect(showButton().textContent).toBe('Показать 3 и выделить')
+
+      await user.click(onlyAsksBox())
+
+      expect(filterItems()).toEqual(['☑ «иск. кожа» (1 решено) 3', '☑ «замша» 1'])
+      expect(showButton().textContent).toBe('Показать 4 и выделить')
+    })
+
+    it('«(Выделить все)» — три состояния; ничего не отмечено — «Показать 0 и выделить» недоступна', async () => {
+      const { user } = await openFile(suede())
+      await openFilter(user, 'Материал верха')
+
+      await user.click(valueBox('«замша»'))
+      expect(selectAllBox().checked).toBe(false)
+      expect(selectAllBox().indeterminate).toBe(true)
+      expect(showButton().textContent).toBe('Показать 2 и выделить')
+
+      // Отмечена часть — «(Выделить все)» отмечает все.
+      await user.click(selectAllBox())
+      expect(filterItems()).toEqual(['☑ «иск. кожа» (ещё 1 решено) 2', '☑ «замша» 1'])
+      expect(selectAllBox().indeterminate).toBe(false)
+
+      await user.click(selectAllBox())
+      expect(filterItems()).toEqual(['☐ «иск. кожа» (ещё 1 решено) 2', '☐ «замша» 1'])
+      expect(selectAllBox().checked).toBe(false)
+      expect(selectAllBox().indeterminate).toBe(false)
+      expect(showButton().textContent).toBe('Показать 0 и выделить')
+      expect(showButton().disabled).toBe(true)
+    })
+
+    it('«Показать N и выделить»: фильтр столбца и чип, выделены подходящие вопросы, активная — первая, окошко ячейки не открыто; повторно окошко — с этим состоянием; «Отмена» — ничего не меняет, фокус на кнопке фильтра', async () => {
+      const { user } = await openFile(suede())
+      await openFilter(user, 'Материал верха')
+      await user.click(valueBox('«замша»'))
+
+      await user.click(showButton())
+
+      noDialog()
+      expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
+      expect(filterOn('Материал верха')).toBe(true)
+      expect(filterOn('Пол')).toBe(false)
+      expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле', 'Строка 3 в файле'])
+      expect(shownStatus()).toBe('Показано 2 из 4 строк')
+      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
+      expect(activeCell()).toBe('Материал верха, строка 1')
+
+      await openFilter(user, 'Материал верха')
+      expect(onlyAsksBox().checked).toBe(true)
+      expect(filterItems()).toEqual(['☑ «иск. кожа» (ещё 1 решено) 2', '☐ «замша» 1'])
+      await user.click(valueBox('«замша»'))
+      await user.click(within(filterDialog()).getByRole('button', { name: 'Отмена' }))
+
+      noDialog()
+      expect(document.activeElement).toBe(filterButton('Материал верха'))
+      expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
+      expect(shownStatus()).toBe('Показано 2 из 4 строк')
+    })
+
+    it('«Значение в таблице» — список значений, отметки сбрасываются (и при возврате к «Текст в файле»); фильтр по значению без вопросов — выделены все подходящие', async () => {
+      const { user } = await openFile(suede())
+      await openFilter(user, 'Материал верха')
+      await user.click(valueBox('«замша»'))
+
+      await user.click(within(filterDialog()).getByRole('radio', { name: 'Значение в таблице' }))
+      expect(filterItems()).toEqual(['☑ (пусто) 3'])
+      await user.click(onlyAsksBox())
+      expect(filterItems()).toEqual(['☑ (пусто) 3', '☑ «иск. кожа» (решено) 1'])
+
+      await user.click(within(filterDialog()).getByRole('radio', { name: 'Текст в файле' }))
+      expect(filterItems()).toEqual(['☑ «иск. кожа» (1 решено) 3', '☑ «замша» 1'])
+
+      await user.click(within(filterDialog()).getByRole('radio', { name: 'Значение в таблице' }))
+      await user.click(valueBox('(пусто)'))
+      await user.click(showButton())
+
+      expect(filterChip()).toBe('Материал верха: значение “иск. кожа”')
+      expect(selected()).toEqual(['Материал верха, строка 4'])
+      expect(activeCell()).toBe('Материал верха, строка 4')
+      noDialog()
+    })
+
+    it('«Содержит…» сужает список и само условие (чип «содержит “…”»); ничего не нашлось — «Показать 0» недоступна', async () => {
+      const { user } = await openFile(suede())
+      await openFilter(user, 'Материал верха')
+      const search = within(filterDialog()).getByRole('searchbox', { name: 'Содержит' })
+
+      await user.type(search, 'xyz')
+      expect(filterItems()).toEqual([])
+      expect(showButton().textContent).toBe('Показать 0 и выделить')
+      expect(showButton().disabled).toBe(true)
+
+      await user.clear(search)
+      await user.type(search, 'ЗАМ')
+      expect(filterItems()).toEqual(['☑ «замша» 1'])
+      await user.click(showButton())
+
+      expect(filterChip()).toBe('Материал верха: в файле содержит “ЗАМ” · вопросы')
+      expect(selected()).toEqual(['Материал верха, строка 3'])
+      expect(shownStatus()).toBe('Показано 1 из 4 строк')
+    })
+
+    it('в столбце нет вопросов — «Только вопросы · 0» выключена и недоступна, все значения с числом ячеек и подписью «решено»; выделены все подходящие', async () => {
+      const { user } = await openFile()
+      await openFilter(user, 'Торговая марка')
+
+      expect(onlyAsksBox().checked).toBe(false)
+      expect(onlyAsksBox().disabled).toBe(true)
+      expect(onlyAsksBox().parentElement?.textContent).toBe('Только вопросы · 0')
+      expect(filterItems()).toEqual(['☑ «Nike» (решено) 3', '☑ «Adidas» (решено) 1'])
+      await user.click(valueBox('«Nike»'))
+      await user.click(showButton())
+
+      expect(filterChip()).toBe('Торговая марка: в файле “Adidas”')
+      expect(selected()).toEqual(['Торговая марка, строка 4'])
+      expect(activeCell()).toBe('Торговая марка, строка 4')
+      noDialog()
+    })
+
+    it('чип: больше трёх значений — «N значений», 2–3 — через запятую в кавычках; среди подходящих есть вопрос — выделен только он', async () => {
+      const data = sample()
+      data.rows.push({ sourceRow: 6, cells: { ...data.rows[3].cells, sizes: cell('42', '42', 'ok') } })
+      const { user } = await openFile(data)
+      await openFilter(user, 'Размеры')
+      await user.click(onlyAsksBox())
+      expect(filterItems()).toEqual(['☑ «36-40» (решено) 1', '☑ «36--41» 1', '☑ «40» (решено) 1', '☑ «38» (решено) 1', '☑ «42» (решено) 1'])
+      await user.click(valueBox('«42»'))
+      await user.click(showButton())
+
+      expect(filterChip()).toBe('Размеры: в файле 4 значения')
+      expect(shownStatus()).toBe('Показано 4 из 5 строк')
+      expect(selected()).toEqual(['Размеры, строка 2'])
+
+      await openFilter(user, 'Размеры')
+      await user.click(valueBox('«40»'))
+      await user.click(showButton())
+      expect(filterChip()).toBe('Размеры: в файле “36-40”, “36--41”, “38”')
+
+      await openFilter(user, 'Размеры')
+      await user.click(valueBox('«36-40»'))
+      await user.click(showButton())
+      expect(filterChip()).toBe('Размеры: в файле “36--41”, “38”')
+      expect(shownStatus()).toBe('Показано 2 из 5 строк')
+    })
+
+    it('фильтр строк работает вместе: список, числа и «Показать N» — только по видимым строкам; фильтр столбца заменяет прежний на другом столбце', async () => {
+      const { user } = await openFile()
+      await openDecision(user, /^Материал верха:/)
+      await user.keyboard('{Escape}')
+      expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
+      await pickFilter(user, 'Вопросы')
+
+      await openFilter(user, 'Торговая марка')
+      // Под «Вопросы» видны строки 2, 3, 4 — все Nike; Adidas (строка 5) скрыта и в списке не показан.
+      expect(filterItems()).toEqual(['☑ «Nike» (решено) 3'])
+      expect(showButton().textContent).toBe('Показать 3 и выделить')
+      await user.type(within(filterDialog()).getByRole('searchbox', { name: 'Содержит' }), 'nik')
+      await user.click(showButton())
+
+      expect(filterChip()).toBe('Торговая марка: в файле содержит “nik”')
+      expect(filterOn('Материал верха')).toBe(false)
+      expect(filterOn('Торговая марка')).toBe(true)
+      expect(filterRadio('Вопросы').getAttribute('aria-checked')).toBe('true')
+      expect(shownStatus()).toBe('Показано 3 из 4 строк')
+      expect(selected()).toEqual(['Торговая марка, строка 1', 'Торговая марка, строка 2', 'Торговая марка, строка 3'])
+
+      await user.click(screen.getByRole('button', { name: 'Снять фильтр' }))
+      expect(filterChip()).toBeNull()
+      expect(filterOn('Торговая марка')).toBe(false)
+    })
+
+    it('числа «Только вопросы · N» и у значений — по строкам фильтра строк', async () => {
+      const { user } = await openFile()
+      await openFilter(user, 'Материал верха')
+      expect(onlyAsksBox().parentElement?.textContent).toBe('Только вопросы · 2')
+      expect(filterItems()).toEqual(['☑ «иск. кожа» (ещё 2 решено) 2'])
+      await user.keyboard('{Escape}')
+
+      // «ИИ» — видна только строка 2: один вопрос верха, решённых с этим текстом среди видимых нет.
+      await pickFilter(user, 'ИИ')
+      await openFilter(user, 'Материал верха')
+      expect(onlyAsksBox().parentElement?.textContent).toBe('Только вопросы · 1')
+      expect(filterItems()).toEqual(['☑ «иск. кожа» 1'])
+      expect(showButton().textContent).toBe('Показать 1 и выделить')
+    })
+
+    it('фильтр без условий (все значения, без «Только вопросы» и поиска) не ставится, прежний снимается; выделены все ячейки столбца', async () => {
+      const { user } = await openFile()
+      await openDecision(user, /^Материал верха:/)
+      await user.keyboard('{Escape}')
+      expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
+
+      await openFilter(user, 'Торговая марка')
+      expect(showButton().textContent).toBe('Показать 4 и выделить')
+      await user.click(showButton())
+
+      expect(filterChip()).toBeNull()
+      expect(filterOn('Торговая марка')).toBe(false)
+      expect(filterOn('Материал верха')).toBe(false)
+      expect(shownStatus()).toBe('Показано 4 из 4 строк')
+      expect(selected()).toEqual(['Торговая марка, строка 1', 'Торговая марка, строка 2', 'Торговая марка, строка 3', 'Торговая марка, строка 4'])
+      noDialog()
+
+      // Столбец с вопросами: «Только вопросы» снята, все значения — тоже без фильтра; выделены вопросы.
+      await openFilter(user, 'Материал верха')
+      await user.click(onlyAsksBox())
+      await user.click(showButton())
+      expect(filterChip()).toBeNull()
+      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
+    })
+
+    it('ручной фильтр остаётся после ответа; следующий вопрос — среди видимых строк (скрытый пропускается)', async () => {
+      // Верх: строки 2 и 4 — «иск. кожа», 3 — «замша» (все вопросы).
+      const data = sample()
+      data.rows[1].cells.upper = cell('замша', '', 'ask')
+      data.rows[2].cells.upper = cell('иск. кожа', '', 'ask')
+      const { user } = await openFile(data)
+      await openFilter(user, 'Материал верха')
+      await user.click(valueBox('«замша»'))
+      await user.click(showButton())
+      expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
+      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 3'])
+
+      // Одна ячейка: щелчок по другой видимой (выделение сбрасывается на неё), затем окошко строки 2.
+      await user.click(cellButton('Материал верха', 4))
+      const popup = await openCell(user, 'Материал верха', 2)
+      expect(selected()).toEqual(['Материал верха, строка 1'])
+      await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
+
+      // Без фильтра следующим был бы верх строки 3 («замша», скрыта) — ручной фильтр её пропускает.
+      expect(tableCell(4, 'Материал верха')).toBe('выберите')
+      expectOpen('Материал верха', 4)
+      expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
+      expect(visibleRows().map(([title]) => title)).toEqual(['Строка 4 в файле'])
+    })
+
+    it('ручной фильтр: следующий видимый вопрос в решении из нескольких ячеек — решение не открывается, фильтр тот же, окошко одной ячейки', async () => {
+      // Верх: строка 2 — «кожзам», строки 3 и 4 — «иск. кожа» (решение из двух ячеек); все вопросы.
+      const data = sample()
+      data.rows[0].cells.upper = cell('кожзам', '', 'ask')
+      data.rows[2].cells.upper = cell('иск. кожа', '', 'ask')
+      const { user } = await openFile(data)
+      await openFilter(user, 'Торговая марка')
+      await user.type(within(filterDialog()).getByRole('searchbox', { name: 'Содержит' }), 'nik')
+      await user.click(showButton())
+
+      const popup = await openCell(user, 'Материал верха', 2)
+      await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
+
+      expect(filterChip()).toBe('Торговая марка: в файле содержит “nik”')
+      expectOpen('Материал верха', 3)
+      expect(selected()).toEqual(['Материал верха, строка 2'])
+      expect(fillBar()).toBeNull()
+    })
+
+    it('ручной фильтр не снимается после последнего вопроса: окошко закрыто, строки фильтра видны', async () => {
+      // Единственный вопрос — размеры строки 3 («36--41»).
+      const data = answered()
+      data.rows[1].cells.sizes.status = 'ask'
+      const { user } = await openFile(data)
+      await openFilter(user, 'Размеры')
+      await user.click(onlyAsksBox())
+      await user.type(within(filterDialog()).getByRole('searchbox', { name: 'Содержит' }), '--')
+      await user.click(showButton())
+      expect(filterChip()).toBe('Размеры: в файле содержит “--”')
+
+      await user.keyboard('{Enter}')
+      const input = within(dialog('Размеры')).getByRole('textbox')
+      await user.clear(input)
+      await user.type(input, '36-41{Enter}')
+
+      noDialog()
+      expect(tableCell(3, 'Размеры')).toBe('36-41')
+      expect(within(statusBar()).getByText('Вопросов нет')).toBeTruthy()
+      expect(filterChip()).toBe('Размеры: в файле содержит “--”')
+      expect(shownStatus()).toBe('Показано 1 из 4 строк')
+    })
+
+    it('F8 к ячейке, скрытой фильтром столбца по значению, — фильтр снят, окошко открыто', async () => {
+      const { user } = await openFile()
+      await openFilter(user, 'Торговая марка')
+      await user.click(within(filterDialog()).getByRole('radio', { name: 'Значение в таблице' }))
+      await user.click(valueBox('«Nike»'))
+      await user.click(showButton())
+      expect(filterChip()).toBe('Торговая марка: значение “Adidas”')
+
+      await user.keyboard('{F8}')
+
+      expect(filterChip()).toBeNull()
+      expect(shownStatus()).toBe('Показано 4 из 4 строк')
+      expectOpen('Материал верха', 2)
+    })
+
+    it('F8 к ячейке, скрытой фильтром столбца «содержит», — фильтр снят', async () => {
+      const { user } = await openFile()
+      await openFilter(user, 'Торговая марка')
+      await user.type(within(filterDialog()).getByRole('searchbox', { name: 'Содержит' }), 'adi')
+      await user.click(showButton())
+      expect(filterChip()).toBe('Торговая марка: в файле содержит “adi”')
+
+      await user.keyboard('{F8}')
+
+      expect(filterChip()).toBeNull()
+      expectOpen('Материал верха', 2)
+    })
+
+    it('«Показать строку» из замечания к строке, скрытой фильтром столбца, — фильтр снят, строка видна', async () => {
+      const { user } = await openFile(answered({ check: { remarks: [{ rows: [5], field: 'upper', text: 'Проверьте материал' }], checked: 3, ai: { used: [], error: '' } } }))
+      await openFilter(user, 'Торговая марка')
+      await user.type(within(filterDialog()).getByRole('searchbox', { name: 'Содержит' }), 'nik')
+      await user.click(showButton())
+      expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле', 'Строка 3 в файле', 'Строка 4 в файле'])
+
+      await user.click(within(remarksRegion()).getByRole('button', { name: 'Показать строку 4' }))
+
+      expect(filterChip()).toBeNull()
+      expect(visibleRows().map(([title]) => title)).toContain('Строка 5 в файле')
+    })
+
+    it('полоса заполнения: при «Запомнить» — предупреждение, какие значения человек уже поставил ячейкам с этим текстом; выбранное значение не упоминается; не блокирует', async () => {
+      // Верх «иск. кожа»: строки 2, 3 — вопросы; 4 и 6 человек решил «Текстиль», 5 — «Шёлк».
+      const data = sample()
+      data.rows[2].cells.upper = cell('иск. кожа', 'Текстиль', 'ok', { by: 'человек' })
+      data.rows[3].cells.upper = cell('Иск. кожа', 'Шёлк', 'ok', { by: 'человек' })
+      data.rows.push({ sourceRow: 6, cells: { ...data.rows[0].cells, upper: cell('иск.  кожа', 'Текстиль', 'ok', { by: 'человек' }) } })
+      const { user } = await openFile(data)
+      const popup = await openDecision(user, /^Материал верха:/)
+
+      expect(rememberBox()?.checked).toBe(true)
+      expect(fillNote()).toBe('в 2 ячейках с этим текстом уже стоит “Текстиль”; в 1 ячейке с этим текстом уже стоит “Шёлк”')
+
+      await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
+      expect(fillNote()).toBe('в 2 ячейках с этим текстом уже стоит “Текстиль”')
+      expect(fillButton().disabled).toBe(false)
+
+      await user.click(within(popup).getByRole('option', { name: 'Натуральная кожа' }))
+      expect(fillNote()).toBe('в 2 ячейках с этим текстом уже стоит “Текстиль”; в 1 ячейке с этим текстом уже стоит “Шёлк”')
+
+      // Галочка снята — ответ не запомнится, предупреждения нет; включена снова — есть (щелчок по галочке закрывает окошко).
+      await user.click(rememberBox() as HTMLElement)
+      expect(rememberBox()?.checked).toBe(false)
+      expect(fillNote()).toBeNull()
+      await user.click(rememberBox() as HTMLElement)
+      expect(fillNote()).toBe('в 2 ячейках с этим текстом уже стоит “Текстиль”; в 1 ячейке с этим текстом уже стоит “Шёлк”')
+      await user.click(fillButton())
+
+      expect(saveDecision).toHaveBeenCalledTimes(1)
+      await backToTable(user)
+      expect([2, 3, 4, 5, 6].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Натуральная кожа', 'Натуральная кожа', 'Текстиль', 'Шёлк', 'Текстиль'])
+    })
+
+    it('полоса заполнения: человек ставил то же значение, ИИ/словарь — другое — предупреждения нет', async () => {
+      const data = sample()
+      data.rows[2].cells.upper = cell('иск. кожа', 'Текстиль', 'ok', { by: 'человек' })
+      const { user } = await openFile(data)
+      const popup = await openDecision(user, /^Материал верха:/)
+      await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
+
+      // Строка 5 — «иск. кожа» как есть (не человек): не в счёт.
+      expect(rememberBox()?.checked).toBe(true)
+      expect(fillNote()).toBeNull()
+    })
+  })
+
   describe('«Скопировать для сайта»', () => {
     function stubClipboard(writeText: (text: string) => Promise<void>) {
       // userEvent.setup ставит свою заглушку буфера — подменяем после него.
@@ -5084,6 +5553,50 @@ describe('MarkingPage', () => {
 
       await user.click(screen.getByRole('button', { name: 'Закрыть инструкцию для робота' }))
       expect(screen.queryByText(/Скопировано для робота/)).toBeNull()
+    })
+
+    // Тест-замок (инвариант плана): фильтр столбца, фильтр строк и выделение не влияют на копирование, робота и выгрузку.
+    it('замок: при фильтре столбца, фильтре строк и выделении части ячеек — в буфер вся таблица, робот и «Скачать Excel» — по файлу целиком', async () => {
+      robotData.mockResolvedValue({ etlMarkRobot: 1 })
+      const { user } = await openFile(answered())
+      // Правка до фильтров: копирование её видит, досылка (flush) уходит всеми строками в порядке файла.
+      await choose(user, 'Пол', 3, 'Женский')
+      await openFilter(user, 'Торговая марка')
+      await user.click(valueBox('«Adidas»'))
+      await user.click(showButton())
+      await pickFilter(user, 'ИИ')
+      expect(filterChip()).toBe('Торговая марка: в файле “Nike”')
+      expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле'])
+      expect(selected()).toEqual(['Торговая марка, строка 1'])
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      stubClipboard(writeText)
+
+      await user.click(copyButton())
+
+      expect(writeText).toHaveBeenCalledTimes(1)
+      expect(writeText).toHaveBeenCalledWith(
+        'Торговая марка\tМатериал верха\tПол\tРазмеры\r\n' +
+        'Nike\t\tМужской\t36-40\r\n' +
+        'Nike\t\tЖенский\t36--41\r\n' +
+        'Nike\tИскусственная кожа\t\t40\r\n' +
+        'Adidas\tиск. кожа\tЖенский\t38\r\n')
+      expect(await screen.findByText('Скопировано строк: 4. Как вставить на m-ark.asia:')).toBeTruthy()
+
+      await user.click(robotButton())
+      await screen.findByText('Скопировано для робота. Как заполнить на m-ark.asia:')
+      // Досылка перед роботом — все строки в порядке файла, а не видимые.
+      expect(saveFile).toHaveBeenCalledTimes(1)
+      expect(saveFile.mock.calls[0][2].map((row) => row.sourceRow)).toEqual([2, 3, 4, 5])
+      expect(saveFile.mock.calls[0][2][1].cells.gender.value).toBe('Женский')
+      expect(robotData).toHaveBeenCalledTimes(1)
+      expect(robotData).toHaveBeenCalledWith(12)
+
+      await user.click(downloadButton())
+      expect(exportFile).toHaveBeenCalledTimes(1)
+      expect(exportFile).toHaveBeenCalledWith(12)
+      // Фильтры и выделение после этого на месте.
+      expect(filterChip()).toBe('Торговая марка: в файле “Nike”')
+      expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле'])
     })
 
     it('«Скопировать для робота»: ошибка запроса — сообщение, буфер не трогается, инструкции нет', async () => {

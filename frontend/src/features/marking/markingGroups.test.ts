@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingCell, MarkingResult, MarkingRow } from './markingApi'
-import { applyDecision, applyEdit, applyToRows, askByField, AskGroup, askGroups, BY_CALC, canRemember, clearToAsk, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, RowFilter, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, nextAsk, recountRow, rememberFits, remarkCells, remarkRowSet, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, stepAsk, toClipboardText } from './markingGroups'
+import { applyDecision, applyEdit, applyToRows, askByField, AskGroup, askGroups, BY_CALC, canRemember, clearToAsk, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, RowFilter, BY_HUMAN, countStatuses, groupRemarks, humanValues, isGreenFix, mergeRuleCells, nextAsk, recountRow, rememberFits, remarkCells, remarkRowSet, rowMatches, sameCells, scopeRows, selectOptions, sourceCells, stepAsk, toClipboardText } from './markingGroups'
 
 const fields = [
   { key: 'brand', title: 'Торговая марка', options: ['24PFM', 'Nike'] },
@@ -1295,6 +1295,50 @@ describe('canRemember', () => {
     const rule = { ...result([{ document: cell('Д-1', '', 'ask') }]),
       fields: [...fields, { key: 'document', title: 'Документ соответствия', options: ['Д-1'], rule: true }] }
     expect(canRemember(rule, 'document', [0])).toEqual(no('поле правила'))
+  })
+})
+
+describe('humanValues', () => {
+  const human = { by: BY_HUMAN }
+  // Строки 2–10, верх: «кожа» (0 — вопрос, выделяемый), человек поставил «Текстиль» (1, 8) и «Шёлк» (2, 3 — fixed тоже
+  // в счёт); 4 — словарь, 5 — вопрос с правкой человека, 6 — пусто, 7 — другой текст.
+  const table = () => result([
+    { upper: cell('кожа', '', 'ask') },
+    { upper: cell('Кожа', 'Текстиль', 'ok', human) },
+    { upper: cell('кожа ', 'Шёлк', 'ok', human) },
+    { upper: cell('КОЖА', ' Шёлк ', 'fixed', human) },
+    { upper: cell('кожа', 'Натуральная кожа', 'ok', { by: 'словарь' }) },
+    { upper: cell('кожа', 'Натуральная кожа', 'ask', human) },
+    { upper: cell('кожа', '  ', 'ok', human) },
+    { upper: cell('замша', 'Текстиль', 'ok', human) },
+    { upper: cell('кожа', 'Текстиль', 'ok', human) },
+  ])
+
+  it('значения человека у ячеек с тем же текстом: по убыванию числа; вопросы, не-человек, пустые и другой текст не в счёт', () => {
+    expect(humanValues(table(), 'upper', [0], '')).toEqual([{ value: 'Текстиль', count: 2 }, { value: 'Шёлк', count: 2 }])
+    expect(humanValues(table(), 'upper', [0], '  ')).toEqual([{ value: 'Текстиль', count: 2 }, { value: 'Шёлк', count: 2 }])
+  })
+
+  it('выделенные строки не в счёт; при равном числе — порядок появления', () => {
+    expect(humanValues(table(), 'upper', [0, 8], '')).toEqual([{ value: 'Шёлк', count: 2 }, { value: 'Текстиль', count: 1 }])
+    expect(humanValues(table(), 'upper', [0, 3], '')).toEqual([{ value: 'Текстиль', count: 2 }, { value: 'Шёлк', count: 1 }])
+    expect(humanValues(table(), 'upper', [0, 2, 8], '')).toEqual([{ value: 'Текстиль', count: 1 }, { value: 'Шёлк', count: 1 }])
+  })
+
+  it('совпадающее с выбранным значением (с пробелами по краям) не считается', () => {
+    expect(humanValues(table(), 'upper', [0], 'Шёлк')).toEqual([{ value: 'Текстиль', count: 2 }])
+    expect(humanValues(table(), 'upper', [0], ' Текстиль ')).toEqual([{ value: 'Шёлк', count: 2 }])
+  })
+
+  it('у выделенных разные или пустые тексты, нет ячеек — пусто', () => {
+    expect(humanValues(table(), 'upper', [0, 7], '')).toEqual([])
+    expect(humanValues(result([{ upper: cell('', '', 'ask') }, { upper: cell(' ', 'Текстиль', 'ok', human) }]), 'upper', [0], '')).toEqual([])
+    expect(humanValues(table(), 'upper', [], '')).toEqual([])
+    expect(humanValues(table(), 'lining', [0], '')).toEqual([])
+  })
+
+  it('никто из людей другого не ставил — пусто', () => {
+    expect(humanValues(result([{ upper: cell('кожа', '', 'ask') }, { upper: cell('кожа', 'Текстиль', 'ok') }]), 'upper', [0], '')).toEqual([])
   })
 })
 
