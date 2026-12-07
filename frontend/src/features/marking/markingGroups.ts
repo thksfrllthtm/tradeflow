@@ -4,8 +4,13 @@ import { MarkingCell, MarkingRemark, MarkingResult, MarkingRow } from './marking
 // Текст из файла без учёта регистра, ё и лишних пробелов — так же, как сервер сравнивает запомненные решения (marking.NormKey).
 export const sourceKey = (source: string) => source.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim()
 
-// Кто решил ячейку: сервер так помечает ответы человека (в этом файле и запомненные из прошлых).
+// Кто решил ячейку (cell.by): правка человека в этой таблице — ставит frontend (applyEdit), сервер хранит как есть.
 export const BY_HUMAN = 'человек'
+// Ответ, запомненный из прошлых файлов: ставит сервер при разборе (status fixed, note «по прошлому решению»).
+// Это не правка человека: не зелёный (isGreenFix), в фильтр «Правки человека» не входит.
+export const BY_MEMORY = 'решение'
+// Значение посчитано правилом маркировок (сервер; у таких ячеек ещё from «по правилу»).
+export const isByRule = (cell: MarkingCell) => cell.by === 'правило' || Boolean(cell.from?.startsWith('по правилу'))
 // Значение посчитано из соседних количеств после правки человека.
 export const BY_CALC = 'расчёт'
 
@@ -214,7 +219,7 @@ export function mergeRuleCells<T extends MarkingResult>(result: T, rows: Marking
 }
 
 // Зелёный — правка человека или расчёт; исправления словарём (by пустой) — без фона. Ответы, запомненные из прошлых
-// файлов, сервер тоже помечает by «человек» (marking.go fromLearned) — их пока не отличить.
+// файлов, сервер помечает by «решение» (BY_MEMORY, marking.go fromLearned) — у них свой вид, не зелёный.
 export const isGreenFix = (cell: MarkingCell) => cell.status === 'fixed' && (cell.by === BY_HUMAN || cell.by === BY_CALC)
 
 // Новый результат: значение человека в поле field только у строк файла sourceRows (правка по замечанию проверки).

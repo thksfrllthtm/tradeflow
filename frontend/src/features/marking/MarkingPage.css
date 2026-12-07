@@ -1,6 +1,6 @@
 /* Маркировки: каркас — .directory-page и .dir-head (list-page.css); список файлов — классы списка партий NTIN (nct.css).
    Страница файла — на высоту экрана: шапка, сообщения, панель инструментов, строка fx, ряд «таблица | боковая панель»
-   (у каждой своя прокрутка; шапка и столбцы «Строка» и «Артикул» таблицы закреплены), строка состояния. */
+   (у каждой своя прокрутка; шапка и столбцы «№», «Фото» и «Артикул» таблицы закреплены), строка состояния. */
 
 /* Список: загрузка файла — зона на всю оставшуюся высоту. Подписи хода работы длиннее, чем у партий NTIN, — столбец шире. */
 .mk-page > .drop-zone { flex: 1 1 auto; }
@@ -45,7 +45,9 @@
 .mk-swatch { display: grid; flex: none; place-items: center; width: 24px; height: 16px; border: 1px solid var(--tf-border-inner); border-radius: var(--tf-radius-sm); background: var(--tf-card); }
 .mk-swatch.mk-ask { background: var(--tf-warn-bg); box-shadow: inset 3px 0 0 var(--tf-warn-text); }
 .mk-swatch.mk-fixed { background: var(--tf-ok-bg); }
+.mk-swatch.mk-memo { color: var(--tf-ok); font-size: var(--fs-xs); font-weight: 600; }
 .mk-swatch.mk-ai { background: var(--tf-info-bg); }
+.mk-swatch.mk-by-rule { background: var(--tf-chip); }
 .mk-swatch-remark { color: var(--tf-warn-text); }
 
 /* Строка fx: поле и строка, метка fx, значение, откуда оно — в одну строку; не помещается — обрезается многоточием. */
@@ -139,7 +141,7 @@
 /* Таблица результата — лист (table.sheet, sheet.css: сетка, серая шапка) в карточке .dir-table-wrap на всю высоту ряда;
    шапка 36, строка 36 (с нижней границей), ячейка 0 10px. Фон ячейки — кто менял значение (ok — без фона). */
 .dir-table-wrap.mk-table-wrap { min-height: 0; }
-.mk-table { --mk-no-w: 48px; width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-md); }
+.mk-table { --mk-no-w: 48px; --mk-photo-w: 0px; width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-md); }
 .mk-table tbody tr { cursor: default; }
 /* Заголовки закреплены сверху; короткие, длинные — не больше двух строк (без max-width в прокручиваемой обёртке не переносятся). */
 .mk-table th { position: sticky; top: 0; z-index: var(--z-raised); height: var(--row-head); padding: 0 10px; font-size: var(--fs-sm); text-align: left; white-space: normal; }
@@ -152,15 +154,24 @@
 .mk-table .mk-col-filter { flex: none; margin: 0 -6px 0 auto; }
 .mk-table .mk-col-filter.active, .mk-table .mk-col-filter.active:hover:not(:disabled) { background: var(--tf-green-soft); color: var(--tf-green); }
 .mk-table .mk-row-no { color: var(--tf-muted); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-/* Столбцы «Строка» (ширина --mk-no-w — от неё отступ артикула) и «Артикул» закреплены слева; разделитель — справа
-   от последнего закреплённого. Угловые ячейки шапки — поверх и строк, и столбцов. Фон закреплённых непрозрачный. */
+/* Столбцы «№» (ширина --mk-no-w), «Фото» (--mk-photo-w: превью 48 + отступы 8 + граница; без фото — 0) и «Артикул»
+   закреплены слева, отступы — суммой ширин; разделитель — справа от последнего закреплённого. Угловые ячейки шапки —
+   поверх и строк, и столбцов. Фон закреплённых непрозрачный. */
+.mk-table.mk-has-photo { --mk-photo-w: 65px; }
 .mk-table th:first-child, .mk-table td.mk-row-no { position: sticky; left: 0; box-sizing: border-box; width: var(--mk-no-w); min-width: var(--mk-no-w); max-width: var(--mk-no-w); white-space: nowrap; box-shadow: inset -1px 0 0 var(--tf-border-inner); }
-.mk-table.mk-pin-article th:first-child, .mk-table.mk-pin-article td.mk-row-no { box-shadow: none; }
-.mk-table .mk-article { position: sticky; left: var(--mk-no-w); box-shadow: inset -1px 0 0 var(--tf-border-inner); }
-.mk-table td.mk-row-no, .mk-table td.mk-article { z-index: var(--z-raised); background: var(--tf-card); }
-.mk-table th:first-child, .mk-table th.mk-article { z-index: calc(var(--z-raised) + 1); }
+.mk-table .mk-photo { position: sticky; left: var(--mk-no-w); box-sizing: border-box; width: var(--mk-photo-w); min-width: var(--mk-photo-w); max-width: var(--mk-photo-w); box-shadow: inset -1px 0 0 var(--tf-border-inner); }
+.mk-table:is(.mk-pin-article, .mk-has-photo) th:first-child, .mk-table:is(.mk-pin-article, .mk-has-photo) td.mk-row-no, .mk-table.mk-pin-article .mk-photo { box-shadow: none; }
+.mk-table .mk-article { position: sticky; left: calc(var(--mk-no-w) + var(--mk-photo-w)); box-shadow: inset -1px 0 0 var(--tf-border-inner); }
+.mk-table td.mk-row-no, .mk-table td.mk-photo, .mk-table td.mk-article { z-index: var(--z-raised); background: var(--tf-card); }
+.mk-table th:first-child, .mk-table th.mk-photo, .mk-table th.mk-article { z-index: calc(var(--z-raised) + 1); }
+/* Между видимыми столбцами скрыты другие («С вопросами») — двойная линия слева, как у скрытых столбцов в Excel. */
+table.sheet.mk-table .mk-gap-before { border-left: 3px double var(--tf-border-strong); }
 table.sheet.mk-table tbody td.mk-fixed { background: var(--tf-ok-bg); }
 table.sheet.mk-table tbody td.mk-ai { background: var(--tf-info-bg); }
+/* Из памяти решений — зелёный «готового» слабее правки человека, текст зелёным; по правилу — нейтральный серый. */
+/* Из памяти решений — фон как у файла, текст зелёный (решал человек, но в прошлых файлах). */
+table.sheet.mk-table tbody td.mk-memo { color: var(--tf-ok); }
+table.sheet.mk-table tbody td.mk-by-rule { background: var(--tf-chip); }
 /* Ждёт ответа — ещё и полоска слева, чтобы видеть без различения цвета; у артикула — вместе с разделителем. */
 table.sheet.mk-table tbody td.mk-ask { background: var(--tf-warn-bg); box-shadow: inset 3px 0 0 var(--tf-warn-text); }
 table.sheet.mk-table tbody td.mk-ask.mk-article { box-shadow: inset 3px 0 0 var(--tf-warn-text), inset -1px 0 0 var(--tf-border-inner); }

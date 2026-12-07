@@ -219,6 +219,15 @@ async function openFile(result = sample()) {
   return { user }
 }
 
+// Переключатель столбцов «С вопросами · N / Все столбцы · M» (radiogroup «Столбцы»); при N = M его нет — null.
+const colsSwitch = () => screen.queryByRole('radiogroup', { name: 'Столбцы' })
+const colsRadio = (name: 'С вопросами' | 'Все столбцы') => within(colsSwitch() as HTMLElement).getByRole('radio', { name: new RegExp(`^${name}\\s*\\d+$`) })
+// Переключатель одной строкой: «С вопросами 4 · Все столбцы 6», выбранный — со звёздочкой.
+const colsText = () => within(colsSwitch() as HTMLElement).getAllByRole('radio')
+  .map((radio) => `${radio.getAttribute('aria-checked') === 'true' ? '*' : ''}${radio.firstChild?.textContent} ${radio.querySelector('.count')?.textContent}`).join(' · ')
+// Показать все столбцы: по умолчанию («С вопросами») столбцы без вопросов не рисуются. Щелчок без указателя.
+const allColumns = () => fireEvent.click(colsRadio('Все столбцы'))
+
 // Названия столбцов шапки: текст span.mk-th (без бейджа с числом вопросов); у «Строка» — весь текст.
 const headerTitles = () => within(screen.getByRole('grid')).getAllByRole('columnheader')
   .map((header) => header.querySelector('span.mk-th')?.textContent ?? header.textContent)
@@ -892,6 +901,9 @@ describe('MarkingPage', () => {
 
     it('короткие заголовки: полное название — в подсказке шапки, в подписях ячеек и в окошке', async () => {
       const { user } = await openFile(counts())
+      // По умолчанию — «С вопросами»: артикул и столбцы с вопросами.
+      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Пар в коробке'])
+      allColumns()
 
       const headers = within(screen.getByRole('grid')).getAllByRole('columnheader')
       expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
@@ -1591,6 +1603,7 @@ describe('MarkingPage', () => {
       data.rows[0].cells.totalPairs = cell('120', '120', 'ok')
       data.rows[1].cells.sizes = cell('36-40', '36-40', 'ok')
       const { user } = await openFile(data)
+allColumns()
 
       const popup = await openCell(user, 'Размерный ряд', 2)
       expect(fxSource()).toBe('G «Размерный ряд»: 36 37 38 39 40\nH (без заголовка): 1 2 3 2 2')
@@ -1627,6 +1640,7 @@ describe('MarkingPage', () => {
         data.rows[0].cells.document = cell('', 'ДС', 'ok')
         data.rows[1].cells.document = cell('', 'ДС', 'ok', { from: 'по правилу' })
         const { user } = await openFile(data)
+allColumns()
 
         for (const row of [2, 3]) {
           await user.click(cellButton('Документ', row))
@@ -1739,6 +1753,7 @@ describe('MarkingPage', () => {
 
     it('пары в коробке → итого пересчитывается в этой строке', async () => {
       const { user } = await openFile(counts())
+allColumns()
       const input = within(await openCell(user, 'Количество пар в одной коробке', 2)).getByRole('textbox')
 
       await user.type(input, '12')
@@ -1753,6 +1768,7 @@ describe('MarkingPage', () => {
     it('итого не делится на коробки — итого под вопросом с введённым значением, пустые пары в коробке как были', async () => {
       // В counts() пустые пары строки 2 уже ждут ответа (ask), детская строки 3 — тоже.
       const { user } = await openFile(counts())
+allColumns()
       expect(tabs()).toBe('Все 2 · Вопросы 2 · Правки человека 0 · ИИ 0 · ИИ заменил 0 · Замечания 0')
       expect(askCells()).toBe('Остались ячейки без ответа: 2')
       const input = within(await openCell(user, 'Итого пар', 2)).getByRole('textbox')
@@ -1801,6 +1817,7 @@ describe('MarkingPage', () => {
 
     it('коробки очищены после пар, посчитанных из итого, — пары в коробке очищаются, итого остаётся', async () => {
       const { user } = await openFile(counts())
+allColumns()
       await user.type(within(await openCell(user, 'Итого пар', 2)).getByRole('textbox'), '120{Enter}')
       expect(tableCell(2, 'Пар в коробке')).toBe('12')
 
@@ -1815,6 +1832,7 @@ describe('MarkingPage', () => {
 
     it('коробки очищены после посчитанного итого — итого очищается', async () => {
       const { user } = await openFile(counts())
+allColumns()
       await user.type(within(await openCell(user, 'Количество пар в одной коробке', 2)).getByRole('textbox'), '12{Enter}')
       expect(tableCell(2, 'Итого пар')).toBe('120')
 
@@ -2028,6 +2046,7 @@ describe('MarkingPage', () => {
       const data = sample()
       data.rows = data.rows.slice(0, 1)
       const { user } = await openFile(data)
+allColumns()
 
       // Размеры: текстовое поле (нет «Такой же текст»), пустых нет, строка одна.
       const popup = await openCell(user, 'Размеры', 2)
@@ -2051,6 +2070,7 @@ describe('MarkingPage', () => {
         boxes: cell('3', '3', 'ok'), pairsPerBox: cell('2', '2', 'ok'), totalPairs: cell('6', '6', 'ok'),
       } })
       const { user } = await openFile(data)
+allColumns()
       const popup = await openDecision(user, 'Количество коробок: (пусто), 2 ячейки')
       expect(selected()).toEqual(['Количество коробок, строка 1', 'Количество коробок, строка 2'])
 
@@ -2215,6 +2235,7 @@ describe('MarkingPage', () => {
       data.rows[1].cells.kind = cell('туфли', 'Ботинки', 'ai', { by: 'Claude Sonnet 5.5 · фото', was: 'Туфли' })
       data.rows[3].cells.kind = cell('туфли', 'Кроссовки', 'ai', { by: 'Claude Sonnet 5.5 · фото', was: 'Туфли' })
       const { user } = await openFile(data)
+allColumns()
 
       expect(tabs()).toBe('Все 4 · Вопросы 3 · Правки человека 0 · ИИ 3 · ИИ заменил 2 · Замечания 0')
       await pickFilter(user, 'ИИ заменил')
@@ -2709,6 +2730,7 @@ describe('MarkingPage', () => {
 
     it('Delete по пустой ячейке ничего не делает: ни вопрос, ни пустая без вопроса не меняются, истории нет', async () => {
       const { user } = await openFile(counts())
+allColumns()
       const undo = () => screen.getByRole('button', { name: 'Отменить правку' }) as HTMLButtonElement
       const total = () => cellButton('Итого пар', 2).closest('td') as HTMLElement
 
@@ -2900,6 +2922,7 @@ describe('MarkingPage', () => {
 
     it('ответ поверх ответа человека, запомненного до открытия страницы: отмена отзывает решение (прежнее не возвращает), повтор запоминает новый', async () => {
       const { user } = await openFile(answeredByHuman())
+allColumns()
       // Выделены обе ячейки «кожзам» — ответ запомнится.
       await selectCells(user, 'Материал верха', [2, 3])
       await fillSelected(user, 'Натуральная кожа')
@@ -2930,6 +2953,7 @@ describe('MarkingPage', () => {
       ['значение не из списка', { value: 'Кожзаменитель' }],
     ] as [string, Partial<MarkingCell>][])('прежнее значение — не ответ человека (%s): отмена тоже отзывает решение', async (_, prev) => {
       const { user } = await openFile(answeredByHuman(prev))
+allColumns()
       await selectCells(user, 'Материал верха', [2, 3])
       await fillSelected(user, 'Натуральная кожа')
       await backToTable(user)
@@ -3190,6 +3214,7 @@ describe('MarkingPage', () => {
         boxes: cell('3', '3', 'ok'), pairsPerBox: cell('2', '2', 'ok'), totalPairs: cell('6', '6', 'ok'),
       } })
       const { user } = await openFile(data)
+allColumns()
       await selectCells(user, 'Количество коробок', [2, 3])
       await fillSelectedText(user, '10')
       await backToTable(user)
@@ -4126,6 +4151,7 @@ describe('MarkingPage', () => {
       data.rows[0].cells.boxes = cell('10', '10', 'ok', { from: 'F «Коробок»' })
       data.rows[1].cells.child = cell('', 'Да', 'ai', { by: 'Claude · фото', was: 'Нет' })
       const { user } = await openFile(data)
+allColumns()
 
       await openCell(user, 'Количество коробок', 2)
       expect(fxCell()).toBe('Коробок · строка 1')
@@ -4271,6 +4297,294 @@ describe('MarkingPage', () => {
     })
   })
 
+  describe('столбцы: «С вопросами» / «Все столбцы»', () => {
+    const askColumns = () => fireEvent.click(colsRadio('С вопросами'))
+    // «Скрыто K …» в строке состояния; нет — null.
+    const hiddenText = () => within(statusBar()).queryByText(/^Скрыто/)?.textContent ?? null
+    // sample() и k текстовых полей без вопросов в конце.
+    function extraCols(k: number) {
+      const data = sample()
+      for (let i = 1; i <= k; i++) {
+        data.fields.push({ key: `extra${i}`, title: `Доп ${i}` })
+        for (const row of data.rows) row.cells[`extra${i}`] = cell('x', 'x', 'ok')
+      }
+      return data
+    }
+    // Вопрос — только коробки строки 2 («С вопросами» — артикул и коробки); пары и итого скрыты. Коробки строки 2 = 10
+    // делают итого (125) вопросом, коробки строки 3 = 7 — тоже (30 не делится на 7).
+    function hiddenAsk(): MarkingFile {
+      return sample({
+        fields: [
+          { key: 'article', title: 'Артикул' },
+          { key: 'boxes', title: 'Количество коробок' },
+          { key: 'pairsPerBox', title: 'Количество пар в одной коробке' },
+          { key: 'totalPairs', title: 'Итого пар' },
+        ],
+        rows: [
+          { sourceRow: 2, cells: { article: cell('A-1', 'A-1', 'ok'), boxes: cell('', '', 'ask'), pairsPerBox: cell('', '', 'ok'), totalPairs: cell('125', '125', 'ok') } },
+          { sourceRow: 3, cells: { article: cell('A-2', 'A-2', 'ok'), boxes: cell('5', '5', 'ok'), pairsPerBox: cell('', '', 'ok'), totalPairs: cell('30', '30', 'ok') } },
+        ],
+      })
+    }
+    // Коробки строки 3 → 7 (не вопрос): итого строки 3 в скрытом столбце становится вопросом; активная — коробки строки 3.
+    async function boxesTo7(user: Ev) {
+      const input = within(await openCell(user, 'Количество коробок', 3)).getByRole('textbox')
+      await user.clear(input)
+      await user.type(input, '7{Enter}')
+    }
+
+    it('по умолчанию «С вопросами»: артикул, марка (без вопросов) и поля с вопросами; числа — сколько в наборе и всего', async () => {
+      await openFile(counts())
+      expect(colsText()).toBe('*С вопросами 3 · Все столбцы 5')
+      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Пар в коробке'])
+      cleanup()
+
+      await openFile(extraCols(1))
+      expect(colsText()).toBe('*С вопросами 4 · Все столбцы 5')
+      expect(headerTitles()).toEqual(['№', 'Торговая марка', 'Материал верха', 'Пол', 'Размеры'])
+    })
+
+    it('«Все столбцы» показывает все столбцы файла по порядку; обратно — снова набор', async () => {
+      await openFile(counts())
+
+      allColumns()
+      expect(colsText()).toBe('С вопросами 3 · *Все столбцы 5')
+      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
+      expect(tableCell(3, 'Итого пар')).toBe('30')
+
+      askColumns()
+      expect(colsText()).toBe('*С вопросами 3 · Все столбцы 5')
+      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Пар в коробке'])
+    })
+
+    it('ответы на все вопросы столбца (и всего файла) его не скрывают: набор прежний, переключатель на месте', async () => {
+      const { user } = await openFile(counts())
+
+      await choose(user, 'Продукция для детей/подростков', 3, 'Нет')
+      if (screen.queryByRole('dialog')) await user.keyboard('{Escape}')
+      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Пар в коробке'])
+      await user.type(within(await openCell(user, 'Количество пар в одной коробке', 2)).getByRole('textbox'), '12{Enter}')
+
+      expect(answerButton()).toBeNull()
+      expect(colsText()).toBe('*С вопросами 3 · Все столбцы 5')
+      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Пар в коробке'])
+      expect(tableCell(2, 'Детская')).toBe('Нет')
+      expect(tableCell(2, 'Пар в коробке')).toBe('12')
+    })
+
+    it('файл без вопросов — все столбцы, переключателя нет, «Скрыто» нет', async () => {
+      const data = counts()
+      data.rows[0].cells.pairsPerBox = cell('12', '12', 'ok')
+      data.rows[1].cells.child = cell('нет', 'Нет', 'ok')
+      await openFile(data)
+
+      expect(colsSwitch()).toBeNull()
+      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
+      expect(hiddenText()).toBeNull()
+    })
+
+    it('набор «С вопросами» — все столбцы файла — переключателя нет, «Скрыто» нет', async () => {
+      await openFile(sample())
+
+      expect(colsSwitch()).toBeNull()
+      expect(headerTitles()).toEqual(['№', 'Торговая марка', 'Материал верха', 'Пол', 'Размеры'])
+      expect(hiddenText()).toBeNull()
+    })
+
+    it('mk-gap-before — на заголовке и ячейках столбца, перед которым скрыты другие; в конце и в «Все столбцы» — нет', async () => {
+      await openFile(counts())
+      const headers = within(grid()).getAllByRole('columnheader')
+
+      // Между «Детская» и «Пар в коробке» скрыт «Коробок»; скрытый последним «Итого пар» линии не даёт.
+      expect(headers.filter((th) => th.classList.contains('mk-gap-before')).map((th) => th.querySelector('span.mk-th')?.textContent)).toEqual(['Пар в коробке'])
+      for (const row of [2, 3]) {
+        expect([...tableRow(row).cells].filter((td) => td.classList.contains('mk-gap-before'))).toEqual([tableTd(row, 'Пар в коробке')])
+      }
+
+      allColumns()
+      expect(document.querySelectorAll('.mk-gap-before')).toHaveLength(0)
+    })
+
+    it('строка состояния: «Скрыто K столбец / столбца / столбцов»; в «Все столбцы» — нет', async () => {
+      for (const [k, text] of [[1, 'Скрыто 1 столбец'], [3, 'Скрыто 3 столбца'], [5, 'Скрыто 5 столбцов']] as [number, string][]) {
+        await openFile(extraCols(k))
+        expect(hiddenText()).toBe(text)
+        allColumns()
+        expect(hiddenText()).toBeNull()
+        cleanup()
+      }
+    })
+
+    it('вопрос появился в скрытом столбце (правка коробок) — «· в них N вопрос»', async () => {
+      const { user } = await openFile(hiddenAsk())
+      expect(hiddenText()).toBe('Скрыто 2 столбца')
+
+      await boxesTo7(user)
+
+      expect(hiddenText()).toBe('Скрыто 2 столбца · в них 1 вопрос')
+      expect(headerTitles()).toEqual(['№', 'Артикул', 'Коробок'])
+    })
+
+    it('→ перепрыгивает скрытый столбец; после последнего видимого — ни с места; в «Все столбцы» — соседний', async () => {
+      const { user } = await openFile(counts())
+      await user.click(cellButton('Продукция для детей/подростков', 2))
+
+      await user.keyboard('{ArrowRight}')
+      expect(activeCell()).toBe('Количество пар в одной коробке, строка 1')
+      await user.keyboard('{ArrowRight}')
+      expect(activeCell()).toBe('Количество пар в одной коробке, строка 1')
+      await user.keyboard('{ArrowLeft}')
+      expect(activeCell()).toBe('Продукция для детей/подростков, строка 1')
+
+      allColumns()
+      await user.keyboard('{ArrowRight}')
+      expect(activeCell()).toBe('Количество коробок, строка 1')
+    })
+
+    it('F8 к вопросу в скрытом столбце — «Все столбцы», ячейка активная, окошко открыто', async () => {
+      const { user } = await openFile(hiddenAsk())
+      await boxesTo7(user)
+      noDialog()
+      expect(activeCell()).toBe('Количество коробок, строка 2')
+
+      await user.keyboard('{F8}')
+
+      expect(colsRadio('Все столбцы').getAttribute('aria-checked')).toBe('true')
+      expect(activeCell()).toBe('Итого пар, строка 2')
+      expectOpen('Итого пар', 3)
+      expect(hiddenText()).toBeNull()
+    })
+
+    it('ответ на вопрос делает вопросом ячейку скрытого столбца — переход к ней включает «Все столбцы»', async () => {
+      const { user } = await openFile(hiddenAsk())
+
+      await user.type(within(await openCell(user, 'Количество коробок', 2)).getByRole('textbox'), '10{Enter}')
+
+      expect(colsRadio('Все столбцы').getAttribute('aria-checked')).toBe('true')
+      expect(activeCell()).toBe('Итого пар, строка 1')
+      expectOpen('Итого пар', 2)
+    })
+
+    it('решение во вкладке «Вопросы» в скрытом столбце — «Все столбцы», окошко его ячейки', async () => {
+      const { user } = await openFile(hiddenAsk())
+      await boxesTo7(user)
+
+      await user.click(within(sidePanel('Вопросы')).getByRole('button', { name: /^Итого пар/ }))
+
+      expect(colsRadio('Все столбцы').getAttribute('aria-checked')).toBe('true')
+      expectOpen('Итого пар', 3)
+    })
+
+    it('«Показать строку» из замечания к скрытому столбцу — «Все столбцы», ячейка подсвечена', async () => {
+      const data = counts()
+      data.check = { remarks: [{ rows: [2], field: 'boxes', text: 'Коробок не может быть 10' }], checked: 2, ai: { used: [], error: '' } }
+      await openFile(data)
+      expect(headerTitles()).not.toContain('Коробок')
+
+      fireEvent.click(within(remarksRegion()).getByRole('button', { name: 'Показать строку 1' }))
+
+      expect(colsRadio('Все столбцы').getAttribute('aria-checked')).toBe('true')
+      expect(tableTd(2, 'Коробок').classList.contains('mk-flash')).toBe(true)
+    })
+
+    it('«С вопросами»: активная ячейка и окошко в скрытом столбце снимаются', async () => {
+      const { user } = await openFile(hiddenAsk())
+      await boxesTo7(user)
+      await user.keyboard('{F8}')
+      expectOpen('Итого пар', 3)
+
+      askColumns()
+
+      expect(headerTitles()).toEqual(['№', 'Артикул', 'Коробок'])
+      expect(activeCell()).toBeNull()
+      expect(selected()).toEqual([])
+      noDialog()
+      expect(hiddenText()).toBe('Скрыто 2 столбца · в них 1 вопрос')
+    })
+
+    it('«С вопросами»: выделение в скрытом столбце снимается, окошко фильтра скрытого столбца закрывается; активная в видимом — остаётся', async () => {
+      const { user } = await openFile(counts())
+      allColumns()
+      await selectCells(user, 'Количество коробок', [2, 3])
+      await openFilter(user, 'Количество коробок')
+
+      askColumns()
+
+      expect(screen.queryByRole('dialog', { name: /^Фильтр: / })).toBeNull()
+      expect(selected()).toEqual([])
+      expect(activeCell()).toBeNull()
+
+      allColumns()
+      await user.click(cellButton('Продукция для детей/подростков', 3))
+      askColumns()
+      expect(activeCell()).toBe('Продукция для детей/подростков, строка 2')
+      expect(selected()).toEqual(['Продукция для детей/подростков, строка 2'])
+    })
+
+    it('смена листа — набор и режим заново: «С вопросами» по новому листу', async () => {
+      const { user } = await openFile({ ...counts(), sheets: ['Лист1', 'Лист2'] })
+      allColumns()
+      changeSheet.mockResolvedValue({ ...hiddenAsk(), sheets: ['Лист1', 'Лист2'], sheet: 'Лист2' })
+
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Лист' }), 'Лист2')
+
+      await waitFor(() => expect(sheetSelectValue()).toBe('Лист2'))
+      await screen.findByRole('grid')
+      expect(colsText()).toBe('*С вопросами 2 · Все столбцы 4')
+      expect(headerTitles()).toEqual(['№', 'Артикул', 'Коробок'])
+    })
+
+    describe('«Оценить по фото» — набор заново, выбор человека остаётся', () => {
+      const estimate = (user: Ev) => user.click(screen.getByRole('button', { name: 'Оценить по фото' }))
+      // После оценки: вопросы в детской — нет, в коробках, парах и итого — есть.
+      function estimated() {
+        const data = counts()
+        data.rows[1].cells.child = cell('нет', 'Нет', 'ok')
+        data.rows[0].cells.boxes = cell('', '', 'ask')
+        data.rows[1].cells.totalPairs = cell('31', '31', 'ask')
+        return data
+      }
+
+      it('было «Все столбцы» — остаётся; «С вопросами» — уже новый набор', async () => {
+        const { user } = await openFile(counts())
+        allColumns()
+        photoKinds.mockResolvedValue(estimated())
+
+        await estimate(user)
+
+        await waitFor(() => expect(colsText()).toBe('С вопросами 4 · *Все столбцы 5'))
+        expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
+        askColumns()
+        expect(headerTitles()).toEqual(['№', 'Артикул', 'Коробок', 'Пар в коробке', 'Итого пар'])
+      })
+
+      it('было «С вопросами» — остаётся, с новым набором', async () => {
+        const { user } = await openFile(counts())
+        photoKinds.mockResolvedValue(estimated())
+
+        await estimate(user)
+
+        await waitFor(() => expect(colsText()).toBe('*С вопросами 4 · Все столбцы 5'))
+        expect(headerTitles()).toEqual(['№', 'Артикул', 'Коробок', 'Пар в коробке', 'Итого пар'])
+      })
+
+      it('вопросов не осталось — все столбцы, переключателя нет', async () => {
+        const { user } = await openFile(counts())
+        const data = counts()
+        data.rows[0].cells.pairsPerBox = cell('12', '12', 'ok')
+        data.rows[1].cells.child = cell('нет', 'Нет', 'ok')
+        photoKinds.mockResolvedValue(data)
+
+        await estimate(user)
+
+        await waitFor(() => expect(colsSwitch()).toBeNull())
+        await screen.findByRole('grid')
+        expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
+        expect(hiddenText()).toBeNull()
+      })
+    })
+  })
+
   describe('цвет ячеек и полоса заполнения у одной ячейки', () => {
     it('fixed без автора (словарь) — без mk-fixed, с пояснением в title; человек и расчёт — mk-fixed', async () => {
       const data = sample()
@@ -4298,16 +4612,47 @@ describe('MarkingPage', () => {
       expect(tableTd(5, 'Торговая марка').title).toBe('')
     })
 
-    it('ответ из прошлых файлов (by «решение») — без mk-fixed, title из note или «Исправлено автоматически»', async () => {
+    it('ответ из прошлых файлов (by «решение») — mk-memo (не mk-fixed), title из note или «Исправлено автоматически»', async () => {
       const data = sample()
       data.rows[0].cells.brand = cell('Nike', 'Adidas', 'fixed', { by: 'решение', note: 'по прошлому решению' })
       data.rows[3].cells.sizes = cell('38', '39', 'fixed', { by: 'решение' })
       await openFile(data)
 
-      expect(statusClass(tableTd(2, 'Торговая марка'))).toBe('')
+      expect(statusClass(tableTd(2, 'Торговая марка'))).toBe('mk-memo')
       expect(tableTd(2, 'Торговая марка').title).toBe('по прошлому решению')
-      expect(statusClass(tableTd(5, 'Размеры'))).toBe('')
+      expect(statusClass(tableTd(5, 'Размеры'))).toBe('mk-memo')
       expect(tableTd(5, 'Размеры').title).toBe('Исправлено автоматически')
+    })
+
+    it('тон — кто решил: человек и расчёт — mk-fixed, из памяти — mk-memo, по правилу — mk-by-rule, ИИ — mk-ai, словарь и файл — без тона', async () => {
+      const data = sample()
+      data.rows[0].cells.brand = cell('Nike', 'Nike', 'fixed', { by: 'человек' })
+      data.rows[1].cells.brand = cell('Nike', 'Adidas', 'fixed', { by: 'решение' })
+      data.rows[2].cells.brand = cell('', 'Nike', 'ok', { by: 'правило' })
+      data.rows[3].cells.brand = cell('Adidas', 'Adidas', 'fixed', { by: 'словарь' })
+      data.rows[2].cells.sizes = cell('', '40', 'fixed', { by: 'расчёт' })
+      await openFile(data)
+
+      expect([2, 3, 4, 5].map((row) => statusClass(tableTd(row, 'Торговая марка')))).toEqual(['mk-fixed', 'mk-memo', 'mk-by-rule', ''])
+      expect(statusClass(tableTd(4, 'Размеры'))).toBe('mk-fixed')
+      expect(statusClass(tableTd(2, 'Пол'))).toBe('mk-ai')
+      expect(statusClass(tableTd(2, 'Размеры'))).toBe('')
+    })
+
+    it('легенда цветов: вопрос, человек или расчёт, из памяти, ИИ, по правилу, из файла или словарь, замечание — с образцами тех же тонов', async () => {
+      const { user } = await openFile()
+
+      await user.click(screen.getByRole('button', { name: 'Легенда цветов' }))
+
+      const items = within(screen.getByRole('dialog', { name: 'Легенда цветов' })).getAllByRole('listitem')
+      // Подпись — без образца (он aria-hidden, у «Из памяти» в нём буквы цвета текста).
+      const label = (li: HTMLElement) => Array.from(li.childNodes).filter((node) => !(node instanceof Element && node.classList.contains('mk-swatch'))).map((node) => node.textContent).join('')
+      expect(items.map(label)).toEqual([
+        'Вопрос: нужен ответ', 'Человек или расчёт', 'Из памяти решений', 'ИИ', 'По правилу', 'Из файла или словарь', 'Замечание проверки',
+      ])
+      expect(items.map((li) => li.querySelector('.mk-swatch')?.className)).toEqual([
+        'mk-swatch mk-ask', 'mk-swatch mk-fixed', 'mk-swatch mk-memo', 'mk-swatch mk-ai', 'mk-swatch mk-by-rule', 'mk-swatch', 'mk-swatch mk-swatch-remark',
+      ])
     })
 
     it('ответ человека в ячейке — зелёная (mk-fixed), без title', async () => {
@@ -4978,6 +5323,10 @@ describe('MarkingPage', () => {
 
     it('кнопка «Фильтр: {полное название}» в заголовке каждого столбца; щелчок — окошко-диалог (aria-expanded), повторный — закрывает', async () => {
       const { user } = await openFile(counts())
+      const filterLabels = () => within(screen.getByRole('grid')).getAllByRole('button', { name: /^Фильтр: / }).map((button) => button.getAttribute('aria-label'))
+      // «С вопросами»: кнопки только у видимых столбцов.
+      expect(filterLabels()).toEqual(['Фильтр: Артикул', 'Фильтр: Продукция для детей/подростков', 'Фильтр: Количество пар в одной коробке'])
+      allColumns()
       const buttons = within(screen.getByRole('grid')).getAllByRole('button', { name: /^Фильтр: / })
       expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
         'Фильтр: Артикул', 'Фильтр: Продукция для детей/подростков', 'Фильтр: Количество коробок', 'Фильтр: Количество пар в одной коробке', 'Фильтр: Итого пар',
@@ -5534,6 +5883,7 @@ describe('MarkingPage', () => {
         'Nike\tИскусственная кожа\t\t40\r\n' +
         'Adidas\tиск. кожа\tЖенский\t38\r\n'
       const NOT_MARKED = 'Не сохранено: сеть недоступна. Скопированное не отмечено «выгружено».'
+      const STALE = 'Не сохранено: сеть недоступна. Таблицу изменили после копирования — скопируйте заново.'
       const saveAlert = () => alertStarting('Не сохранено')
 
       // Несохранённая правка (пол строки 3), копирование сразу — досылка падает: буфер записан, отметки нет.
@@ -5607,12 +5957,13 @@ describe('MarkingPage', () => {
 
       it('правка после неудачного копирования снимает ожидание: «Повторить» досылает, но не отмечает «выгружено»', async () => {
         const { user } = await failedCopy()
-        // Правка ставит «Сохраняем…» (плашка ошибки уходит); её автосохранение тоже падает — плашка снова, уже без приписки.
+        // Правка ставит «Сохраняем…» (плашка ошибки уходит); её автосохранение тоже падает — плашка снова, вместо «не
+        // отмечено» — «изменили после копирования».
         saveFile.mockRejectedValueOnce(new Error('сеть недоступна'))
         await choose(user, 'Пол', 4, 'Мужской')
         await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2), { timeout: 2000 })
         await waitFor(() => expect(saveAlert()).toBeTruthy())
-        expect(saveAlert()?.textContent).toContain('Не сохранено: сеть недоступна')
+        expect(saveAlert()?.textContent).toContain(STALE)
         expect(screen.queryByText(/Скопированное не отмечено/)).toBeNull()
 
         await user.click(within(saveAlert() as HTMLElement).getByRole('button', { name: 'Повторить' }))
@@ -5636,6 +5987,96 @@ describe('MarkingPage', () => {
         await act(async () => undefined)
         expect(markExported).not.toHaveBeenCalled()
         expect(saveAlert()).toBeNull()
+      })
+
+      // После неудачного копирования правка, автосохранение которой тоже упало: на плашке «изменили после копирования».
+      async function staleCopy() {
+        const { user, writeText } = await failedCopy()
+        saveFile.mockRejectedValueOnce(new Error('сеть недоступна'))
+        await choose(user, 'Пол', 4, 'Мужской')
+        await waitFor(() => expect(saveAlert()?.textContent).toContain(STALE), { timeout: 2000 })
+        return { user, writeText }
+      }
+
+      it('«изменили после копирования» снимает новое копирование: его досылка упала — на плашке снова «не отмечено»', async () => {
+        const { user, writeText } = await staleCopy()
+        saveFile.mockRejectedValueOnce(new Error('сеть недоступна'))
+
+        await user.click(copyButton())
+
+        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(3))
+        await waitFor(() => expect(saveAlert()?.textContent).toContain(NOT_MARKED))
+        expect(screen.queryByText(/Таблицу изменили/)).toBeNull()
+        expect(writeText).toHaveBeenCalledTimes(2)
+        expect(writeText.mock.calls[1][0]).toContain('Nike\tИскусственная кожа\tМужской\t40\r\n')
+        expect(markExported).not.toHaveBeenCalled()
+      })
+
+      it('«изменили после копирования» снимает новое копирование: досылка прошла — отметка «выгружено», плашки нет', async () => {
+        const { user } = await staleCopy()
+
+        await user.click(copyButton())
+
+        await waitFor(() => expect(markExported).toHaveBeenCalledTimes(1))
+        expect(saveAlert()).toBeNull()
+        expect(screen.queryByText(/Таблицу изменили/)).toBeNull()
+      })
+
+      it('после успешной досылки («Повторить») «изменили после копирования» к следующей ошибке сохранения не приписывается', async () => {
+        const { user } = await staleCopy()
+        await user.click(within(saveAlert() as HTMLElement).getByRole('button', { name: 'Повторить' }))
+        await waitFor(() => expect(saveAlert()).toBeNull())
+        expect(markExported).not.toHaveBeenCalled()
+
+        saveFile.mockRejectedValueOnce(new Error('сеть недоступна'))
+        await choose(user, 'Пол', 5, 'Мужской')
+
+        await waitFor(() => expect(saveAlert()).toBeTruthy(), { timeout: 2000 })
+        expect(saveAlert()?.textContent).toContain('Не сохранено: сеть недоступна')
+        expect(screen.queryByText(/Таблицу изменили/)).toBeNull()
+        expect(screen.queryByText(/Скопированное не отмечено/)).toBeNull()
+      })
+
+      // Правка, пока копирование досылает прежние правки: в буфере уже устаревшее — «выгружено» не отмечается.
+      async function editDuringFlush(second: () => Promise<undefined>) {
+        const { user } = await openFile(answered())
+        const writeText = vi.fn().mockResolvedValue(undefined)
+        stubClipboard(writeText)
+        await choose(user, 'Пол', 3, 'Женский')
+        const first = deferred()
+        saveFile.mockImplementationOnce(async () => { await first.promise; return undefined }).mockImplementationOnce(second)
+        await user.click(copyButton())
+        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(1))
+        expect(writeText).toHaveBeenCalledTimes(1)
+
+        await choose(user, 'Пол', 4, 'Мужской')
+        await act(async () => first.resolve())
+        // Правку досылает та же досылка, следом.
+        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2))
+        expect(saveFile.mock.calls[1][2][2].cells.gender.value).toBe('Мужской')
+        return { user }
+      }
+
+      it('правка во время досылки при копировании, досылка прошла — «выгружено» не отмечено, сообщение «скопируйте заново»', async () => {
+        await editDuringFlush(async () => undefined)
+
+        expect(await screen.findByText('Таблицу изменили во время копирования — скопируйте заново.')).toBeTruthy()
+        await act(async () => undefined)
+        expect(markExported).not.toHaveBeenCalled()
+        expect(saveAlert()).toBeNull()
+      })
+
+      it('правка во время досылки при копировании, досылка упала — на плашке «изменили после копирования»; «Повторить» не отмечает «выгружено»', async () => {
+        const { user } = await editDuringFlush(async () => { throw new Error('сеть недоступна') })
+
+        await waitFor(() => expect(saveAlert()?.textContent).toContain(STALE))
+        expect(screen.queryByText(/Скопированное не отмечено/)).toBeNull()
+
+        await user.click(within(saveAlert() as HTMLElement).getByRole('button', { name: 'Повторить' }))
+        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(3))
+        await waitFor(() => expect(saveAlert()).toBeNull())
+        await act(async () => undefined)
+        expect(markExported).not.toHaveBeenCalled()
       })
     })
 
@@ -5712,6 +6153,48 @@ describe('MarkingPage', () => {
       expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле'])
     })
 
+    // Тест-замок: скрытые столбцы («С вопросами») не влияют на копирование, робота и выгрузку.
+    it('замок: «С вопросами» со скрытыми столбцами — в буфер все столбцы сайта, досылка — все ячейки, робот и «Скачать Excel» — по файлу целиком', async () => {
+      robotData.mockResolvedValue({ etlMarkRobot: 1 })
+      // Поля сайта отвечены (кнопка копирования есть), вопрос — только в поле правила: «С вопросами» — марка и документ.
+      const data = answered()
+      data.fields.push({ key: 'document', title: 'Документ соответствия', rule: true })
+      data.rows.forEach((row, i) => { row.cells.document = i === 0 ? cell('', '', 'ask') : cell('', 'ДС', 'ok', { by: 'правило' }) })
+      const { user } = await openFile(data)
+      expect(colsRadio('С вопросами').getAttribute('aria-checked')).toBe('true')
+      expect(headerTitles()).toEqual(['№', 'Торговая марка', 'Документ'])
+      // Правка в видимом столбце до копирования.
+      await choose(user, 'Торговая марка', 3, 'Adidas')
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      stubClipboard(writeText)
+
+      await user.click(copyButton())
+
+      expect(writeText).toHaveBeenCalledTimes(1)
+      expect(writeText).toHaveBeenCalledWith(
+        'Торговая марка\tМатериал верха\tПол\tРазмеры\r\n' +
+        'Nike\t\tМужской\t36-40\r\n' +
+        'Adidas\t\t\t36--41\r\n' +
+        'Nike\tИскусственная кожа\t\t40\r\n' +
+        'Adidas\tиск. кожа\tЖенский\t38\r\n')
+      await waitFor(() => expect(markExported).toHaveBeenCalledWith(12))
+      // Досылка перед отметкой — все строки и все ячейки, скрытые столбцы тоже.
+      expect(saveFile).toHaveBeenCalledTimes(1)
+      expect(saveFile.mock.calls[0][2].map((row) => row.sourceRow)).toEqual([2, 3, 4, 5])
+      expect(saveFile.mock.calls[0][2].map((row) => Object.keys(row.cells).sort()))
+        .toEqual(Array(4).fill(['brand', 'document', 'gender', 'sizes', 'upper']))
+      expect(saveFile.mock.calls[0][2][1].cells.brand.value).toBe('Adidas')
+      expect(saveFile.mock.calls[0][2][3].cells.sizes.value).toBe('38')
+
+      await user.click(robotButton())
+      await screen.findByText('Скопировано для робота. Как заполнить на m-ark.asia:')
+      expect(robotData).toHaveBeenCalledWith(12)
+      await user.click(downloadButton())
+      expect(exportFile).toHaveBeenCalledWith(12)
+      // Режим столбцов после этого прежний.
+      expect(headerTitles()).toEqual(['№', 'Торговая марка', 'Документ'])
+    })
+
     it('«Скопировать для робота»: ошибка запроса — сообщение, буфер не трогается, инструкции нет', async () => {
       robotData.mockRejectedValue(new Error('сервер недоступен'))
       const { user } = await openFile()
@@ -5766,6 +6249,7 @@ describe('MarkingPage', () => {
 
     it('ответ сохранения приносит поля правила — они в таблице; это не правка: без записи истории и нового сохранения', async () => {
       await openFake(withRule())
+allColumns()
       saveFile.mockImplementation(async (_id, _sheet, rows) => ruleReply(rows))
 
       typeSizes(2, '37')
@@ -5784,6 +6268,7 @@ describe('MarkingPage', () => {
 
     it('правка во время запроса — его ответ не вливается (не затирает правку), поля правила приходят со следующим', async () => {
       await openFake(withRule())
+allColumns()
       const first = deferred(), second = deferred()
       saveFile.mockImplementation(async (_id, _sheet, rows) => {
         await (saveFile.mock.calls.length === 1 ? first : second).promise
@@ -6089,6 +6574,7 @@ describe('MarkingPage', () => {
       data.rows[0].cells.boxes = cell('', '', 'ask')
       data.rows[1].cells.boxes = cell('', '', 'ask')
       await openFake(data)
+allColumns()
       const before = tabs()
 
       fillManySync('Количество коробок', [2, 3], '', 'button')
@@ -6352,6 +6838,26 @@ describe('MarkingPage: фото строк', () => {
     expect(cellButton('Торговая марка', 3).getAttribute('data-cell')).toBe('1|brand')
   })
 
+  it('«Фото» закреплён: у таблицы mk-has-photo, у шапки и ячеек «Фото» (и пустых) — mk-photo; без фото — ни того ни другого', async () => {
+    photos.mockResolvedValue({ 3: thumb })
+    await openFile()
+    await screen.findByRole('button', { name: 'Фото строки 2' })
+
+    expect(screen.getByRole('grid').classList.contains('mk-has-photo')).toBe(true)
+    const photoHead = within(screen.getByRole('grid')).getAllByRole('columnheader')[1]
+    expect(photoHead.textContent).toBe('Фото')
+    expect(photoHead.classList.contains('mk-photo')).toBe(true)
+    for (const row of [2, 3, 4, 5]) expect(tableRow(row).cells[1].classList.contains('mk-photo')).toBe(true)
+    expect(document.querySelectorAll('.mk-photo')).toHaveLength(5)
+    cleanup()
+
+    photos.mockResolvedValue({})
+    await openFile()
+    await waitFor(() => expect(photos).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('grid').classList.contains('mk-has-photo')).toBe(false)
+    expect(document.querySelector('.mk-photo')).toBeNull()
+  })
+
   it('нет фото или сервер не знает адреса — столбца нет, ошибки нет', async () => {
     await openFile()
     await waitFor(() => expect(photos).toHaveBeenCalled())
@@ -6458,6 +6964,23 @@ describe('MarkingPage: поля правила маркировок', () => {
     expect(answerButton()?.textContent).toBe('Отвечать на вопросы · 4')
     expect(screen.queryByRole('button', { name: 'Проверить' })).toBeNull()
     expect(tabCount('Вопросы')).toBe(4)
+  })
+
+  it('тон ячеек правила: посчитано правилом (by «правило» или from «по правилу») — mk-by-rule; исправленное человеком — mk-fixed', async () => {
+    const { user } = await openFile(withDocument([rule('ЕАЭС RU Д-1'), cell('', 'ДС', 'ok', { from: 'по правилу' }), cell('', '', 'ask'), rule('Д-1')]))
+
+    expect(statusClass(tableTd(2, 'Документ'))).toBe('mk-by-rule mk-rule')
+    expect(statusClass(tableTd(3, 'Документ'))).toBe('mk-by-rule mk-rule')
+    expect(statusClass(tableTd(4, 'Документ'))).toBe('mk-ask mk-rule')
+    expect(statusClass(tableTd(5, 'Документ'))).toBe('mk-by-rule mk-rule')
+
+    const input = within(await openCell(user, 'Документ соответствия', 2)).getByRole('textbox')
+    await user.clear(input)
+    await user.type(input, 'ЕАЭС RU Д-9{Enter}')
+
+    expect(tableCell(2, 'Документ')).toBe('ЕАЭС RU Д-9')
+    expect(statusClass(tableTd(2, 'Документ'))).toBe('mk-fixed mk-rule')
+    expect(statusClass(tableTd(3, 'Документ'))).toBe('mk-by-rule mk-rule')
   })
 
   it('Delete в поле правила — пустая правка человека, не вопрос', async () => {
