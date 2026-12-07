@@ -5,7 +5,7 @@ import { BackLink } from '@/shared/components/BackLink/BackLink'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, DownloadIcon, FilterIcon, InfoIcon, RedoIcon, SearchIcon, UndoIcon } from '@/shared/components/icons'
+import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, DownloadIcon, FilterIcon, InfoIcon, RedoIcon, SearchIcon, UndoIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Menu, MenuItem, Popover, usePopover } from '@/shared/components/Popover/Popover'
@@ -1145,7 +1145,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             <CellSource className="mk-fx-source" field={activeField} cell={activeCell} sourceRow={activeRow.sourceRow} linked={linkedSources(result, activeRow, activeField.key)} />
           </> : <span className="dir-none">Выберите ячейку</span>}
         </div>
-        {/* Таблица (своя прокрутка) и боковая панель 320px (своя; скрывается в полосу). */}
+        {/* Таблица (своя прокрутка) и боковая панель 300px (своя; скрывается в полосу с вкладками). */}
         <div className={sideHidden ? 'mk-work mk-side-off' : 'mk-work'}>
         <div ref={wrapRef} className="dir-table-wrap mk-table-wrap" onKeyDown={tableKey} onScroll={(event) => {
           // Окно строк — по прокрутке, не чаще раза в кадр.
@@ -1210,16 +1210,23 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           </table>
         </div>
         <aside className="mk-side" aria-label="Боковая панель">
-          {/* Свёрнута — только кнопка «Показать панель», вкладки не рисуются. */}
-          {sideHidden ? <IconButton size="sm" tone="ghost" label="Показать панель" title="Показать панель" onClick={() => setSideHidden(false)}><ChevronLeftIcon size={16} /></IconButton> : <>
-          <div className="mk-side-head">
-            <Segmented role="tablist" label="Боковая панель" value={panel} onChange={setPanel} options={[
-              { value: 'ask', label: 'Вопросы' },
-              { value: 'row', label: 'Строка' },
-              { value: 'remarks', label: 'Замечания', count: groups.length || undefined, countTone: 'warn' },
-            ]} />
-            <IconButton size="sm" tone="ghost" label="Скрыть панель" title="Скрыть панель" onClick={() => setSideHidden(true)}><ChevronRightIcon size={16} /></IconButton>
-          </div>
+          {/* Свёрнута — полоса с вертикальными вкладками: щелчок открывает панель на этой вкладке. */}
+          {sideHidden ? <div className="dir-seg mk-side-rail">
+            {([
+              { value: 'ask', label: 'Вопросы', count: decisionsLeft, tone: '', unit: plural(decisionsLeft, 'решение', 'решения', 'решений') },
+              { value: 'row', label: 'Строка', count: 0, tone: '', unit: '' },
+              { value: 'remarks', label: 'Замечания', count: groups.length, tone: ' warn', unit: plural(groups.length, 'замечание', 'замечания', 'замечаний') },
+            ] as const).map((tab) => <button key={tab.value} type="button" className={tab.value === panel ? 'active' : undefined}
+              aria-label={`Показать панель: ${tab.label}${tab.count > 0 ? `, ${tab.count} ${tab.unit}` : ''}`}
+              onClick={() => { setPanel(tab.value); setSideHidden(false) }}>
+              {tab.label}{tab.count > 0 && <span className={`count${tab.tone}`}>{tab.count}</span>}
+            </button>)}
+          </div> : <>
+          <Segmented role="tablist" label="Боковая панель" value={panel} onChange={setPanel} options={[
+            { value: 'ask', label: 'Вопросы' },
+            { value: 'row', label: 'Строка' },
+            { value: 'remarks', label: 'Замечания', count: groups.length || undefined, countTone: 'warn' },
+          ]} />
           {/* Решения карточками (panelItems): поле или «Нет в правиле»; щелчок по пункту — его ячейки выделены, окошко первой
               открыто (пункт правила — в первом поле правила). Открытое сейчас решение — то, где активная ячейка. */}
           {panel === 'ask' && <div className="mk-side-body" role="tabpanel" aria-label="Вопросы">
@@ -1309,6 +1316,10 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               {siteAskCount > 0 && <small id={recheckReason} className="mk-check-reason">Сначала ответьте на вопросы</small>}
             </> : <p className="mk-side-empty">Проверки ещё не было</p>}
           </div>}
+          {/* Внизу панели, вне прокрутки тела. */}
+          <div className="mk-side-foot">
+            <Button variant="link" className="with-icon" onClick={() => setSideHidden(true)}>Скрыть панель<ChevronRightIcon size={14} /></Button>
+          </div>
           </>}
         </aside>
         </div>

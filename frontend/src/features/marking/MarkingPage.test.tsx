@@ -3629,33 +3629,53 @@ describe('MarkingPage', () => {
     const side = () => screen.getByRole('complementary', { name: 'Боковая панель' })
     const work = () => document.querySelector('.mk-work') as HTMLElement
     const hideButton = () => within(side()).getByRole('button', { name: 'Скрыть панель' })
-    const showButton = () => within(side()).getByRole('button', { name: 'Показать панель' })
-    // Скрыта: в панели только «Показать панель», вкладок и их тел нет, таблица во всю ширину.
-    function expectHidden() {
-      expect(within(side()).getAllByRole('button')).toEqual([showButton()])
+    // Скрыта — полоса из трёх вкладок «Показать панель: …», щелчок открывает панель на этой вкладке.
+    const railTab = (name: SideTab) => within(side()).getByRole('button', { name: new RegExp(`^Показать панель: ${name}`) })
+    const label = (button: HTMLElement) => button.getAttribute('aria-label')
+    const activeRail = () => within(side()).getAllByRole('button').filter((button) => button.classList.contains('active')).map(label)
+    const RAIL_NO_COUNTS = ['Показать панель: Вопросы', 'Показать панель: Строка', 'Показать панель: Замечания']
+    // sample(): 3 решения, замечаний нет.
+    const RAIL_SAMPLE = ['Показать панель: Вопросы, 3 решения', 'Показать панель: Строка', 'Показать панель: Замечания']
+    // Скрыта: в панели только вкладки полосы (подписи по порядку), вкладок Segmented и их тел нет, таблица во всю ширину.
+    function expectHidden(labels: string[]) {
+      expect(within(side()).getAllByRole('button').map(label)).toEqual(labels)
       expect(screen.queryByRole('tablist', { name: 'Боковая панель' })).toBeNull()
       expect(screen.queryByRole('tabpanel')).toBeNull()
       expect(work().classList.contains('mk-side-off')).toBe(true)
+    }
+    // Открыта на вкладке tab: полосы нет, внизу «Скрыть панель».
+    function expectShown(tab: SideTab) {
+      expect(work().classList.contains('mk-side-off')).toBe(false)
+      expect(screen.getByRole('tablist', { name: 'Боковая панель' })).toBeTruthy()
+      expect(screen.getByRole('tabpanel', { name: tab })).toBeTruthy()
+      expect(hideButton()).toBeTruthy()
+      expect(within(side()).queryByRole('button', { name: /^Показать панель/ })).toBeNull()
     }
 
     beforeEach(() => localStorage.removeItem('marking.sideHidden'))
     afterEach(() => localStorage.removeItem('marking.sideHidden'))
 
-    it('«Скрыть панель» убирает вкладки, «Показать панель» возвращает их на прежней вкладке', async () => {
+    it('«Скрыть панель» сворачивает в полосу, активна вкладка, открытая до скрытия; щелчок по вкладке полосы открывает панель на ней', async () => {
       const { user } = await openFile()
       expect(work().classList.contains('mk-side-off')).toBe(false)
-      expect(within(side()).queryByRole('button', { name: 'Показать панель' })).toBeNull()
+      expect(within(side()).queryByRole('button', { name: /^Показать панель/ })).toBeNull()
       sidePanel('Строка')
 
       await user.click(hideButton())
-      expectHidden()
+      expectHidden(RAIL_SAMPLE)
+      expect(activeRail()).toEqual(['Показать панель: Строка'])
 
-      await user.click(showButton())
-      expect(work().classList.contains('mk-side-off')).toBe(false)
-      expect(screen.getByRole('tablist', { name: 'Боковая панель' })).toBeTruthy()
-      expect(screen.getByRole('tabpanel', { name: 'Строка' })).toBeTruthy()
-      expect(hideButton()).toBeTruthy()
-      expect(within(side()).queryByRole('button', { name: 'Показать панель' })).toBeNull()
+      await user.click(railTab('Строка'))
+      expectShown('Строка')
+
+      await user.click(hideButton())
+      await user.click(railTab('Замечания'))
+      expectShown('Замечания')
+
+      await user.click(hideButton())
+      expect(activeRail()).toEqual(['Показать панель: Замечания'])
+      await user.click(railTab('Вопросы'))
+      expectShown('Вопросы')
     })
 
     it('скрытая панель запоминается в localStorage и остаётся скрытой при новом открытии страницы', async () => {
@@ -3667,9 +3687,9 @@ describe('MarkingPage', () => {
       cleanup()
 
       const second = await openFile()
-      expectHidden()
+      expectHidden(RAIL_SAMPLE)
 
-      await second.user.click(showButton())
+      await second.user.click(railTab('Вопросы'))
       expect(localStorage.getItem('marking.sideHidden')).toBe('0')
       cleanup()
 
@@ -3678,19 +3698,23 @@ describe('MarkingPage', () => {
       expect(work().classList.contains('mk-side-off')).toBe(false)
     })
 
-    it('«Проверить» при скрытой панели открывает её на вкладке «Замечания»', async () => {
+    it('«Проверить» при скрытой панели открывает её на вкладке «Замечания»; число замечаний — в подписи вкладки полосы', async () => {
       localStorage.setItem('marking.sideHidden', '1')
       checkFile.mockResolvedValue({ remarks: [{ rows: [5], field: 'upper', text: 'В файле «иск. кожа», значение не из списка' }], checked: 3, ai: { used: ['first'], error: '' } })
       const { user } = await openFile(answered())
-      expectHidden()
+      // Решений и замечаний нет — подписи без чисел.
+      expectHidden(RAIL_NO_COUNTS)
 
       await user.click(within(headActions()).getByRole('button', { name: 'Проверить' }))
 
       const block = await findRemarks()
       expect(captions(block)).toEqual(['Строка 4 · Материал верха'])
-      expect(work().classList.contains('mk-side-off')).toBe(false)
-      expect(hideButton()).toBeTruthy()
+      expectShown('Замечания')
       expect(localStorage.getItem('marking.sideHidden')).toBe('0')
+
+      await user.click(hideButton())
+      expectHidden(['Показать панель: Вопросы', 'Показать панель: Строка', 'Показать панель: Замечания, 1 замечание'])
+      expect(activeRail()).toEqual(['Показать панель: Замечания, 1 замечание'])
     })
   })
 
