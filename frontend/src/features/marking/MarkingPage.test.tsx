@@ -5526,6 +5526,119 @@ describe('MarkingPage', () => {
       expect(screen.queryByText(/Скопировано строк/)).toBeNull()
     })
 
+    describe('досылка правок перед отметкой «выгружено»', () => {
+      const TEXT_WITH_EDIT =
+        'Торговая марка\tМатериал верха\tПол\tРазмеры\r\n' +
+        'Nike\t\tМужской\t36-40\r\n' +
+        'Nike\t\tЖенский\t36--41\r\n' +
+        'Nike\tИскусственная кожа\t\t40\r\n' +
+        'Adidas\tиск. кожа\tЖенский\t38\r\n'
+      const NOT_MARKED = 'Не сохранено: сеть недоступна. Скопированное не отмечено «выгружено».'
+      const saveAlert = () => alertStarting('Не сохранено')
+
+      // Несохранённая правка (пол строки 3), копирование сразу — досылка падает: буфер записан, отметки нет.
+      async function failedCopy() {
+        const { user } = await openFile(answered())
+        const writeText = vi.fn().mockResolvedValue(undefined)
+        stubClipboard(writeText)
+        await choose(user, 'Пол', 3, 'Женский')
+        saveFile.mockRejectedValueOnce(new Error('сеть недоступна'))
+        await user.click(copyButton())
+        await waitFor(() => expect(saveAlert()).toBeTruthy())
+        return { user, writeText }
+      }
+
+      it('правок нет — досылки нет, выгрузка отмечается сразу', async () => {
+        const { user } = await openFile(answered())
+        const writeText = vi.fn().mockResolvedValue(undefined)
+        stubClipboard(writeText)
+
+        await user.click(copyButton())
+
+        await waitFor(() => expect(markExported).toHaveBeenCalledTimes(1))
+        expect(markExported).toHaveBeenCalledWith(12)
+        expect(saveFile).not.toHaveBeenCalled()
+        expect(writeText).toHaveBeenCalledTimes(1)
+        expect(saveAlert()).toBeNull()
+      })
+
+      it('несохранённая правка: буфер, затем досылка, затем отметка «выгружено»', async () => {
+        const { user } = await openFile(answered())
+        const writeText = vi.fn().mockResolvedValue(undefined)
+        stubClipboard(writeText)
+        await choose(user, 'Пол', 3, 'Женский')
+
+        await user.click(copyButton())
+
+        await waitFor(() => expect(markExported).toHaveBeenCalledTimes(1))
+        expect(markExported).toHaveBeenCalledWith(12)
+        expect(writeText).toHaveBeenCalledWith(TEXT_WITH_EDIT)
+        expect(saveFile).toHaveBeenCalledTimes(1)
+        expect(saveFile.mock.calls[0][2][1].cells.gender.value).toBe('Женский')
+        expect(writeText.mock.invocationCallOrder[0]).toBeLessThan(saveFile.mock.invocationCallOrder[0])
+        expect(saveFile.mock.invocationCallOrder[0]).toBeLessThan(markExported.mock.invocationCallOrder[0])
+        expect(saveAlert()).toBeNull()
+      })
+
+      it('досылка упала — буфер записан, отметки нет, плашка «…Скопированное не отмечено…» с «Повторить»', async () => {
+        const { writeText } = await failedCopy()
+
+        expect(writeText).toHaveBeenCalledTimes(1)
+        expect(writeText).toHaveBeenCalledWith(TEXT_WITH_EDIT)
+        expect(saveFile).toHaveBeenCalledTimes(1)
+        expect(markExported).not.toHaveBeenCalled()
+        expect(saveAlert()?.textContent).toContain(NOT_MARKED)
+        expect(within(saveAlert() as HTMLElement).getByRole('button', { name: 'Повторить' })).toBeTruthy()
+      })
+
+      it('«Повторить» после падения: досылка прошла — отметка «выгружено» ровно один раз, плашка ушла', async () => {
+        const { user } = await failedCopy()
+
+        await user.click(within(saveAlert() as HTMLElement).getByRole('button', { name: 'Повторить' }))
+
+        await waitFor(() => expect(markExported).toHaveBeenCalledTimes(1))
+        expect(markExported).toHaveBeenCalledWith(12)
+        expect(saveFile).toHaveBeenCalledTimes(2)
+        expect(saveFile.mock.calls[1][2][1].cells.gender.value).toBe('Женский')
+        expect(saveFile.mock.invocationCallOrder[1]).toBeLessThan(markExported.mock.invocationCallOrder[0])
+        expect(saveAlert()).toBeNull()
+        expect(screen.queryByText(/Скопированное не отмечено/)).toBeNull()
+      })
+
+      it('правка после неудачного копирования снимает ожидание: «Повторить» досылает, но не отмечает «выгружено»', async () => {
+        const { user } = await failedCopy()
+        // Правка ставит «Сохраняем…» (плашка ошибки уходит); её автосохранение тоже падает — плашка снова, уже без приписки.
+        saveFile.mockRejectedValueOnce(new Error('сеть недоступна'))
+        await choose(user, 'Пол', 4, 'Мужской')
+        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2), { timeout: 2000 })
+        await waitFor(() => expect(saveAlert()).toBeTruthy())
+        expect(saveAlert()?.textContent).toContain('Не сохранено: сеть недоступна')
+        expect(screen.queryByText(/Скопированное не отмечено/)).toBeNull()
+
+        await user.click(within(saveAlert() as HTMLElement).getByRole('button', { name: 'Повторить' }))
+
+        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(3))
+        expect(saveFile.mock.calls[2][2][1].cells.gender.value).toBe('Женский')
+        expect(saveFile.mock.calls[2][2][2].cells.gender.value).toBe('Мужской')
+        await waitFor(() => expect(saveAlert()).toBeNull())
+        await act(async () => undefined)
+        expect(markExported).not.toHaveBeenCalled()
+      })
+
+      it('после неудачного копирования автосохранение новой правки «выгружено» не отмечает', async () => {
+        const { user } = await failedCopy()
+
+        await choose(user, 'Пол', 4, 'Мужской')
+
+        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2), { timeout: 2000 })
+        expect(saveFile.mock.calls[1][2][1].cells.gender.value).toBe('Женский')
+        expect(saveFile.mock.calls[1][2][2].cells.gender.value).toBe('Мужской')
+        await act(async () => undefined)
+        expect(markExported).not.toHaveBeenCalled()
+        expect(saveAlert()).toBeNull()
+      })
+    })
+
     const robotButton = () => screen.getByRole('button', { name: 'Скопировать для робота' }) as HTMLButtonElement
 
     it('«Скопировать для робота» (и при вопросах): сначала досылает правку, потом данные робота — JSON в буфер, инструкция и закладка', async () => {

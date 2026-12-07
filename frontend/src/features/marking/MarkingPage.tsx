@@ -90,6 +90,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const checkRun = useRef(0)
   // Сколько строк скопировано для сайта — показываем инструкцию вставки; сбрасывается при правке таблицы.
   const [copied, setCopied] = useState<number | null>(null)
+  // Скопировано, но правки не досланы — «выгружено» не отмечено; ставится по «Повторить» или повторному копированию.
+  const [markPending, setMarkPending] = useState(false)
   // Скопировано для «робота m-ark» — показываем инструкцию и закладку.
   const [robotCopied, setRobotCopied] = useState(false)
   // Открытое окошко ячейки (одно на страницу) и кнопка ячейки, к которой оно привязано.
@@ -242,7 +244,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       history.current.future = []
     }
     // Тост «Заполнено…» — только о последней правке: его «Отменить» сняло бы уже не её.
-    latest.current = next; setResult(next); setCopied(null); setToast(null)
+    latest.current = next; setResult(next); setCopied(null); setToast(null); setMarkPending(false)
     // Знаменатель «X из Y решений» только растёт: новые вопросы (пересчёт количеств) добавляют решений, ответы — нет.
     setAskTotal((total) => Math.max(total, askGroups(next).length))
     pending.current = { sheet: next.sheet, rows: next.rows, remarks: remarks ?? pending.current?.remarks }
@@ -295,7 +297,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Другой лист — разбор заново на сервере. Сначала дослать правки прежнего листа: не сохранились — лист не меняем
   // (видна обычная ошибка сохранения). Пока идёт смена, таблицы нет — новых правок прежнего листа не появится.
   async function changeSheet(sheet: string) {
-    setParsing(true); setError(''); setEditing(null); setCopied(null)
+    setParsing(true); setError(''); setEditing(null); setCopied(null); setMarkPending(false)
     try {
       if (!(await flush())) return
       const next = await markingApi.changeSheet(fileId, sheet)
@@ -313,7 +315,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // «Оценить по фото» — сервер смотрит фото строк (до ~4 минут) и сохраняет таблицу; как смена листа: сначала дослать
   // правки, пока идёт — таблицы нет (parsing), ответ — файл целиком с итогом ИИ.
   async function estimatePhotos() {
-    setParsing(true); setEstimating(true); setError(''); setEditing(null); setCopied(null)
+    setParsing(true); setEstimating(true); setError(''); setEditing(null); setCopied(null); setMarkPending(false)
     try {
       if (!(await flush())) return
       const next = await markingApi.photoKinds(fileId)
@@ -541,8 +543,18 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       setCopied(result.rows.length)
     } catch (reason) { setError(`Не удалось скопировать: ${errorMessage(reason)}`); return }
     // Досылка — после записи в буфер (буфер требует свежего жеста пользователя), но до отметки «выгружено».
-    if (!(await flush())) return
+    if (!(await flush())) { setMarkPending(true); return }
+    markExported()
+  }
+
+  function markExported() {
+    setMarkPending(false)
     markingApi.markExported(fileId).catch((reason) => setError(`Не удалось отметить выгрузку: ${errorMessage(reason)}`))
+  }
+
+  // «Повторить» на плашке ошибки сохранения: дослать правки, а если копирование ждало досылки — отметить «выгружено».
+  async function retrySave() {
+    if ((await flush()) && markPending) markExported()
   }
 
   // Данные «робота m-ark» сервер собирает из сохранённой таблицы — сначала дослать правки. Не заполненное робот покажет сам.
@@ -923,7 +935,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             </Popover>
           </span>
         </div>
-        {save.state === 'error' && <Alert action={<button type="button" className="button-link" onClick={() => void flush()}>Повторить</button>}>Не сохранено: {save.message}</Alert>}
+        {save.state === 'error' && <Alert action={<button type="button" className="button-link" onClick={() => void retrySave()}>Повторить</button>}>Не сохранено: {save.message}{markPending && '. Скопированное не отмечено «выгружено».'}</Alert>}
         {/* Строка fx — активная ячейка: поле и строка, значение, откуда оно (как «что в файле» в окошке). */}
         <div className="mk-fx" aria-label="Активная ячейка" role="group">
           {current && activeRow && activeField && activeCell ? <>
