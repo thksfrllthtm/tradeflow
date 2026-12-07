@@ -62,10 +62,15 @@
 .mk-fx-source small::first-letter { text-transform: uppercase; }
 
 /* Ряд «таблица | боковая панель» — вся оставшаяся высота; прокручиваются таблица и тело панели. */
-.mk-work { display: grid; flex: 1 1 auto; grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1fr); gap: 12px; min-height: 0; }
+.mk-work { display: grid; flex: 1 1 auto; grid-template-columns: minmax(0, 1fr) 320px; grid-template-rows: minmax(0, 1fr); gap: 12px; min-height: 0; }
 .mk-side { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 8px 0 0; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); }
-.mk-side > .dir-seg { margin: 0 8px; }
-.mk-side > .dir-seg button { flex: 1 1 0; padding: 0 8px; }
+/* Шапка панели: вкладки тянутся, справа — «Скрыть панель». */
+.mk-side-head { display: flex; align-items: center; gap: 2px; margin: 0 4px 0 8px; }
+.mk-side-head > .dir-seg { flex: 1 1 auto; }
+.mk-side-head > .dir-seg button { flex: 1 1 0; padding: 0 6px; }
+/* Панель свёрнута: узкая полоса с кнопкой «Показать панель», таблица забирает ширину. */
+.mk-work.mk-side-off { grid-template-columns: minmax(0, 1fr) auto; }
+.mk-side-off > .mk-side { align-items: center; padding: 4px; }
 .mk-side-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 12px; min-height: 0; padding: 4px 12px 12px; overflow-y: auto; scrollbar-width: thin; }
 .mk-side-body > * { flex: none; }
 .mk-side-empty { margin: 0; color: var(--tf-muted); font-size: var(--fs-md); }

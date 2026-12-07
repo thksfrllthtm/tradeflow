@@ -3625,6 +3625,75 @@ describe('MarkingPage', () => {
     })
   })
 
+  describe('скрытие боковой панели', () => {
+    const side = () => screen.getByRole('complementary', { name: 'Боковая панель' })
+    const work = () => document.querySelector('.mk-work') as HTMLElement
+    const hideButton = () => within(side()).getByRole('button', { name: 'Скрыть панель' })
+    const showButton = () => within(side()).getByRole('button', { name: 'Показать панель' })
+    // Скрыта: в панели только «Показать панель», вкладок и их тел нет, таблица во всю ширину.
+    function expectHidden() {
+      expect(within(side()).getAllByRole('button')).toEqual([showButton()])
+      expect(screen.queryByRole('tablist', { name: 'Боковая панель' })).toBeNull()
+      expect(screen.queryByRole('tabpanel')).toBeNull()
+      expect(work().classList.contains('mk-side-off')).toBe(true)
+    }
+
+    beforeEach(() => localStorage.removeItem('marking.sideHidden'))
+    afterEach(() => localStorage.removeItem('marking.sideHidden'))
+
+    it('«Скрыть панель» убирает вкладки, «Показать панель» возвращает их на прежней вкладке', async () => {
+      const { user } = await openFile()
+      expect(work().classList.contains('mk-side-off')).toBe(false)
+      expect(within(side()).queryByRole('button', { name: 'Показать панель' })).toBeNull()
+      sidePanel('Строка')
+
+      await user.click(hideButton())
+      expectHidden()
+
+      await user.click(showButton())
+      expect(work().classList.contains('mk-side-off')).toBe(false)
+      expect(screen.getByRole('tablist', { name: 'Боковая панель' })).toBeTruthy()
+      expect(screen.getByRole('tabpanel', { name: 'Строка' })).toBeTruthy()
+      expect(hideButton()).toBeTruthy()
+      expect(within(side()).queryByRole('button', { name: 'Показать панель' })).toBeNull()
+    })
+
+    it('скрытая панель запоминается в localStorage и остаётся скрытой при новом открытии страницы', async () => {
+      const { user } = await openFile()
+      expect(localStorage.getItem('marking.sideHidden')).toBe('0')
+
+      await user.click(hideButton())
+      expect(localStorage.getItem('marking.sideHidden')).toBe('1')
+      cleanup()
+
+      const second = await openFile()
+      expectHidden()
+
+      await second.user.click(showButton())
+      expect(localStorage.getItem('marking.sideHidden')).toBe('0')
+      cleanup()
+
+      await openFile()
+      expect(screen.getByRole('tablist', { name: 'Боковая панель' })).toBeTruthy()
+      expect(work().classList.contains('mk-side-off')).toBe(false)
+    })
+
+    it('«Проверить» при скрытой панели открывает её на вкладке «Замечания»', async () => {
+      localStorage.setItem('marking.sideHidden', '1')
+      checkFile.mockResolvedValue({ remarks: [{ rows: [5], field: 'upper', text: 'В файле «иск. кожа», значение не из списка' }], checked: 3, ai: { used: ['first'], error: '' } })
+      const { user } = await openFile(answered())
+      expectHidden()
+
+      await user.click(within(headActions()).getByRole('button', { name: 'Проверить' }))
+
+      const block = await findRemarks()
+      expect(captions(block)).toEqual(['Строка 4 · Материал верха'])
+      expect(work().classList.contains('mk-side-off')).toBe(false)
+      expect(hideButton()).toBeTruthy()
+      expect(localStorage.getItem('marking.sideHidden')).toBe('0')
+    })
+  })
+
   describe('замечания проверки: группы, переход, свёртывание', () => {
     const undoButton = () => screen.getByRole('button', { name: 'Отменить правку' }) as HTMLButtonElement
     const genders = () => [2, 3, 4, 5].map((row) => tableCell(row, 'Пол'))

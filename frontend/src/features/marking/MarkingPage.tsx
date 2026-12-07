@@ -5,7 +5,7 @@ import { BackLink } from '@/shared/components/BackLink/BackLink'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, DownloadIcon, FilterIcon, InfoIcon, RedoIcon, SearchIcon, UndoIcon } from '@/shared/components/icons'
+import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, DownloadIcon, FilterIcon, InfoIcon, RedoIcon, SearchIcon, UndoIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Menu, MenuItem, Popover, usePopover } from '@/shared/components/Popover/Popover'
@@ -75,6 +75,8 @@ const NO_REMARKS: MarkingRemark[] = []
 // Окно строк таблицы: рисуются строки в обёртке и OVERSCAN сверху и снизу; до первого замера — первые FIRST_ROWS.
 const OVERSCAN = 20
 const FIRST_ROWS = 60
+// Боковая панель свёрнута — запоминается между открытиями страницы.
+const SIDE_HIDDEN_KEY = 'marking.sideHidden'
 // Окно строк: height — высота обёртки, rowH — высота строки (первой отрисованной), first — позиция среди видимых строк
 // верхней строки под шапкой (по прокрутке обёртки). height или rowH 0 (jsdom, скрытая обёртка) — рисуются все строки.
 type RowView = { height: number; rowH: number; first: number }
@@ -157,6 +159,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Решений (пунктов вкладки «Вопросы») при открытии файла или смене листа — знаменатель «Решено X из Y».
   const [askTotal, setAskTotal] = useState(0)
   const [panel, setPanel] = useState<Panel>('ask')
+  // Панель свёрнута в полосу с кнопкой — таблица во всю ширину.
+  const [sideHidden, setSideHidden] = useState(() => { try { return localStorage.getItem(SIDE_HIDDEN_KEY) === '1' } catch { return false } })
+  useEffect(() => { try { localStorage.setItem(SIDE_HIDDEN_KEY, sideHidden ? '1' : '0') } catch { /* без сохранения */ } }, [sideHidden])
   // Развёрнутые карточки вкладки «Вопросы» (ключи карточек); сбрасываются при смене листа.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const morePop = usePopover()
@@ -608,7 +613,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       if (run !== checkRun.current) return
       setCheck(next)
       // Итог проверки — во вкладке «Замечания» (замечания или «Замечаний нет»).
-      setPanel('remarks')
+      setPanel('remarks'); setSideHidden(false)
       // Новая проверка — свежий список замечаний: отмена прежних правок возвращает только таблицу, не старые замечания.
       for (const entry of [...history.current.past, ...history.current.future]) entry.remarks = undefined
     } catch (reason) { if (run === checkRun.current) setError(errorMessage(reason)) } finally { if (run === checkRun.current) setChecking(false) }
@@ -1140,8 +1145,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             <CellSource className="mk-fx-source" field={activeField} cell={activeCell} sourceRow={activeRow.sourceRow} linked={linkedSources(result, activeRow, activeField.key)} />
           </> : <span className="dir-none">Выберите ячейку</span>}
         </div>
-        {/* Таблица (своя прокрутка) и боковая панель 300px (своя). */}
-        <div className="mk-work">
+        {/* Таблица (своя прокрутка) и боковая панель 320px (своя; скрывается в полосу). */}
+        <div className={sideHidden ? 'mk-work mk-side-off' : 'mk-work'}>
         <div ref={wrapRef} className="dir-table-wrap mk-table-wrap" onKeyDown={tableKey} onScroll={(event) => {
           // Окно строк — по прокрутке, не чаще раза в кадр.
           if (!viewFrame.current) viewFrame.current = requestAnimationFrame(() => { viewFrame.current = 0; measureView() })
@@ -1205,11 +1210,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           </table>
         </div>
         <aside className="mk-side" aria-label="Боковая панель">
-          <Segmented role="tablist" label="Боковая панель" value={panel} onChange={setPanel} options={[
-            { value: 'ask', label: 'Вопросы' },
-            { value: 'row', label: 'Строка' },
-            { value: 'remarks', label: 'Замечания', count: groups.length || undefined, countTone: 'warn' },
-          ]} />
+          {/* Свёрнута — только кнопка «Показать панель», вкладки не рисуются. */}
+          {sideHidden ? <IconButton size="sm" tone="ghost" label="Показать панель" title="Показать панель" onClick={() => setSideHidden(false)}><ChevronLeftIcon size={16} /></IconButton> : <>
+          <div className="mk-side-head">
+            <Segmented role="tablist" label="Боковая панель" value={panel} onChange={setPanel} options={[
+              { value: 'ask', label: 'Вопросы' },
+              { value: 'row', label: 'Строка' },
+              { value: 'remarks', label: 'Замечания', count: groups.length || undefined, countTone: 'warn' },
+            ]} />
+            <IconButton size="sm" tone="ghost" label="Скрыть панель" title="Скрыть панель" onClick={() => setSideHidden(true)}><ChevronRightIcon size={16} /></IconButton>
+          </div>
           {/* Решения карточками (panelItems): поле или «Нет в правиле»; щелчок по пункту — его ячейки выделены, окошко первой
               открыто (пункт правила — в первом поле правила). Открытое сейчас решение — то, где активная ячейка. */}
           {panel === 'ask' && <div className="mk-side-body" role="tabpanel" aria-label="Вопросы">
@@ -1299,6 +1309,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               {siteAskCount > 0 && <small id={recheckReason} className="mk-check-reason">Сначала ответьте на вопросы</small>}
             </> : <p className="mk-side-empty">Проверки ещё не было</p>}
           </div>}
+          </>}
         </aside>
         </div>
         {/* Нижняя полоса: что заполнится (текст из файла → значение · сколько ячеек), запомнить ли, «Заполнить». */}
