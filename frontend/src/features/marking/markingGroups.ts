@@ -16,7 +16,7 @@ export const BY_CALC = 'расчёт'
 
 // Число из ячейки количества — как parseCount на сервере: только цифры (пробелы внутри убираются), не больше миллиона;
 // пустое или не число — 0 (все проверки ниже требуют > 0).
-function count(cell: MarkingCell | undefined): number {
+export function count(cell: MarkingCell | undefined): number {
   const text = (cell?.value ?? '').trim().replace(/ /g, '')
   const n = /^\d+$/.test(text) ? Number(text) : 0
   return n <= 1_000_000 ? n : 0

@@ -1,12 +1,10 @@
 import { Fragment, KeyboardEvent, MouseEvent, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
-import { BackLink } from '@/shared/components/BackLink/BackLink'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, DownloadIcon, FilterIcon, InfoIcon, RedoIcon, SearchIcon, UndoIcon } from '@/shared/components/icons'
-import { PageHead } from '@/shared/components/PageHead/PageHead'
+import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, DownloadIcon, FilterIcon, InfoIcon, MoreIcon, RedoIcon, SearchIcon, UndoIcon } from '@/shared/components/icons'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Menu, MenuItem, Popover, usePopover } from '@/shared/components/Popover/Popover'
 import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
@@ -19,7 +17,8 @@ import { Link } from '@/shared/router/Link'
 import { paths } from '@/shared/router/router'
 import { User, isAdmin } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
-import { AskGroup, BY_CALC, BY_HUMAN, BY_MEMORY, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, canRemember, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, humanValues, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, selectOptions, sourceKey, stepAsk, toClipboardText } from './markingGroups'
+import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, BY_MEMORY, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, canRemember, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, humanValues, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, selectOptions, sourceKey, stepAsk, toClipboardText } from './markingGroups'
+import { MarkingPath, PathItem } from './MarkingPath'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
 
@@ -31,7 +30,7 @@ const SHORT_TITLES: Record<string, string> = {
   child: 'Детская', gender: 'Пол', usage: 'Назначение', boxes: 'Коробок', pairsPerBox: 'Пар в коробке',
   document: 'Документ', producer: 'Производитель', kpved: 'КП ВЭД', tnved: 'ТН ВЭД',
 }
-// Связанные поля количеств: окошко одного показывает, что в файле у остальных.
+// Связанные поля количеств: строка fx одного показывает, что в файле у остальных.
 const QTY_KEYS = ['sizes', 'boxes', 'pairsPerBox', 'totalPairs']
 
 // Закладка «Робот m-ark»: на m-ark.asia подгружает скрипт робота с нашего сайта (v — мимо кеша браузера).
@@ -57,9 +56,11 @@ type ColFilter = ColumnFilter & { texts?: string[]; manual?: boolean }
 const single = (cell: { index: number; key: string }): Selection => ({ key: cell.key, indexes: [cell.index], anchor: cell.index })
 // Вкладка боковой панели.
 type Panel = 'ask' | 'row' | 'remarks'
-// Фильтры строк в меню «Ещё» (остальные — в переключателе панели инструментов).
-const MORE_FILTERS: { value: RowFilter; label: string }[] = [
-  { value: 'fixed', label: 'Правки человека' }, { value: 'ai', label: 'ИИ' }, { value: 'replaced', label: 'ИИ заменил' },
+// Фишки фильтра строк в нижней строке; swatch — образец цвета ячеек этого вида (как в легенде), '' — пустой квадрат.
+const ROW_CHIPS: { value: RowFilter; label: string; swatch: string }[] = [
+  { value: 'all', label: 'Все', swatch: '' }, { value: 'ask', label: 'С вопросами', swatch: 'mk-ask' },
+  { value: 'remark', label: 'С замечаниями', swatch: 'mk-swatch-remark' }, { value: 'fixed', label: 'Правки человека', swatch: 'mk-fixed' },
+  { value: 'ai', label: 'ИИ', swatch: 'mk-ai' }, { value: 'replaced', label: 'ИИ заменил', swatch: 'mk-ai' },
 ]
 // Сколько держится подсветка ячейки после перехода из замечания.
 const FLASH_MS = 2000
@@ -164,8 +165,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   useEffect(() => { try { localStorage.setItem(SIDE_HIDDEN_KEY, sideHidden ? '1' : '0') } catch { /* без сохранения */ } }, [sideHidden])
   // Развёрнутые карточки вкладки «Вопросы» (ключи карточек); сбрасываются при смене листа.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
-  const morePop = usePopover()
   const legendPop = usePopover()
+  // Меню «⋯» в шапке файла.
+  const morePop = usePopover()
+  // Строка fx развёрнута: по строке на поле, с полными названиями столбцов файла. Не запоминается.
+  const [fxOpen, setFxOpen] = useState(false)
   const confirm = useConfirm()
   // Подсвеченная ячейка (`${index}|${key}`) после перехода из замечания; снимается через FLASH_MS.
   const [flash, setFlash] = useState('')
@@ -719,13 +723,24 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const checkedClean = Boolean(check && check.checked > 0) && remarks.length === 0
   const checkPrimary = siteAskCount === 0 && remarks.length === 0 && (!check || check.checked === 0)
   const copyPrimary = siteAskCount === 0 && checkedClean
+  // Решение (пункт вкладки «Вопросы») открыто сейчас — в нём активная ячейка: подсветка во вкладке и в пути шапки.
+  const on = (item: PanelItem) => Boolean(active && item.groups.some((group) => group.field === active.key && group.indexes.includes(active.index)))
+  // Решения в пути шапки: поля сайта — «site», «Нет в правиле» — «rule».
+  const pathItems: PathItem[] = cards.flatMap((card) => card.items.map((item): PathItem => ({
+    key: item.key, kind: card.kind === 'rule' ? 'rule' : 'site', current: on(item),
+    tip: card.kind === 'rule' ? `Нет в правиле · ${item.label} · ${item.count} ${plural(item.count, 'строка', 'строки', 'строк')}`
+      : `${card.title} · ${item.label} · ${item.count} ${plural(item.count, 'ячейка', 'ячейки', 'ячеек')}`,
+  })))
+  const siteN = pathItems.filter((item) => item.kind === 'site').length
+  const ruleN = pathItems.length - siteN
+  // Почему пункт меню «⋯» недоступен: идёт оценка по фото или разбор листа (таблицы нет).
+  const busyReason = estimating ? 'идёт оценка по фото' : parsing ? 'идёт разбор листа' : ''
+  const askFirst = 'сначала ответьте на вопросы сайта'
   const groups = useMemo(() => result ? groupRemarks(result, remarks) : [], [result, remarks])
   const hinted = acceptable(groups)
   // Число строк вкладки фильтра.
   const rowsIn = (by: RowFilter) => stats?.rows[by] ?? 0
   const remarkRowCount = rowsIn('remark')
-  // Выбран фильтр из меню «Ещё» — его название на кнопке меню.
-  const moreFilter = MORE_FILTERS.find((item) => item.value === filter)
 
   const editRow = result && editing ? result.rows[editing.index] : undefined
   const editField = result && editing ? result.fields.find((field) => field.key === editing.key) : undefined
@@ -773,7 +788,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const allFields = result?.fields
   const fields = useMemo(() => allFields ? allFields.filter((field) => cols === 'all' || askFields.includes(field.key)) : [], [allFields, cols, askFields])
   const fieldKeys = useMemo(() => new Set(fields.map((field) => field.key)), [fields])
-  const hiddenCols = result ? result.fields.length - fields.length : 0
   // Вопросы в скрытых столбцах: набор askFields от ответов не меняется, а пересчёт (правило, количества) может дать новые.
   const hiddenAsks = [...askIn].reduce((sum, [key, count]) => fieldKeys.has(key) ? sum : sum + count, 0)
   const gaps = useMemo(() => new Set(allFields ? fields.filter((field, i) => i > 0 && allFields.indexOf(field) > allFields.indexOf(fields[i - 1]) + 1).map((field) => field.key) : []), [allFields, fields])
@@ -819,6 +833,29 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     clearColFilter()
     const row = active && result ? result.rows[active.index] : undefined
     if (active && row && rowMatches(row, filter, remarkRows)) setTarget({ ...active, move: true })
+  }
+
+  // «Снять фильтр» в нижней строке: фильтр столбца и фильтр строк. Снят фильтр строк — выделение сжимается до активной
+  // ячейки (без фильтров она видна, даже если выпала из прежних после ответа) и фокус переходит на неё.
+  function dropFilters() {
+    if (filter === 'all') { dropColFilter(); return }
+    setColFilter(null); setFilter('all')
+    const on = active && result?.rows[active.index] ? active : null
+    setSelection(on ? single(on) : null)
+    if (on) setTarget({ ...on, move: true })
+  }
+
+  // Фишки фильтра строк — как Segmented: одна остановка Tab (выбранная), стрелки, Home и End выбирают и переводят фокус.
+  function chipKey(event: KeyboardEvent<HTMLButtonElement>) {
+    const index = ROW_CHIPS.findIndex((chip) => chip.value === filter)
+    const n = ROW_CHIPS.length
+    const next = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? ROW_CHIPS[(index + 1) % n]
+      : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? ROW_CHIPS[(index - 1 + n) % n]
+      : event.key === 'Home' ? ROW_CHIPS[0] : event.key === 'End' ? ROW_CHIPS[n - 1] : undefined
+    if (!next) return
+    event.preventDefault()
+    pickFilter(next.value)
+    event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`[data-value="${next.value}"]`)?.focus()
   }
 
   // Подпись чипа фильтра столбца (и подсказка с полным текстом).
@@ -1030,29 +1067,60 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   return <main className="app-shell directory-shell">
     <AppHeader user={user} section="marking" onLogout={onLogout} />
     <section className="directory-page mk-page mk-file-page">
-      <PageHead title={result?.fileName ?? 'Маркировки'} back={<BackLink href={paths.marking()}>Все файлы</BackLink>} actions={result && <>
-        {/* Лист — только если есть из чего выбрать и исходный Excel хранится (без него сервер заново не разберёт). */}
-        {result.sheets.length > 1 && result.hasSource && <label className="mk-sheet">Лист
-          <select aria-label="Лист" value={result.sheet} disabled={parsing || checking} onChange={(event) => void pickSheet(event.target.value)}>
+      {/* Шапка файла одной строкой: «Все файлы», название и лист; в центре путь файла; справа отмена и возврат, меню «⋯»
+          и главная кнопка этапа. Узко — путь переносится второй строкой. */}
+      <header className="mk-head">
+        <div className="mk-head-file">
+          <Link href={paths.marking()} className="icon-button sm" aria-label="Все файлы" data-tip="Все файлы"><ArrowLeftIcon size={16} /></Link>
+          <h1 data-tip={result?.fileName}>{result?.fileName ?? 'Маркировки'}</h1>
+          {/* Лист — только если есть из чего выбрать и исходный Excel хранится (без него сервер заново не разберёт). */}
+          {result && result.sheets.length > 1 && result.hasSource && <select className="sm" aria-label="Лист" value={result.sheet} disabled={parsing || checking}
+            onChange={(event) => void pickSheet(event.target.value)}>
             {result.sheets.map((sheet) => <option key={sheet} value={sheet}>{sheet}</option>)}
-          </select>
-        </label>}
-        {/* Фото — из исходного Excel: без него оценивать нечего; администратор может выключить оценку. */}
-        {result.hasSource && result.photoKinds && <Button variant="secondary" onClick={() => void estimatePhotos()}
-          loading={estimating} loadingText="Смотрим фото…" disabled={parsing || checking}>Оценить по фото</Button>}
-        {/* По ходу работы (здесь и главная). Пока есть вопросы полей сайта, проверять и копировать рано — вместо них «Отвечать». */}
-        {siteAskCount > 0 && askList.length > 0 ? <Button variant={bar ? 'secondary' : 'primary'} onClick={() => openGroup(cards[0]?.items[0]?.groups[0] ?? askList[0], result)} disabled={parsing}
-          aria-keyshortcuts="F8" data-tip="Следующий вопрос — F8, предыдущий — Shift+F8">Отвечать на вопросы · {decisionsLeft}</Button> : <>
-          {!checkedClean && <Button variant={checkPrimary ? 'primary' : 'secondary'}
-            onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing}>Проверить</Button>}
-          <Button variant={copyPrimary ? 'primary' : 'secondary'} onClick={() => void copy()} disabled={parsing}>Скопировать для сайта</Button>
+          </select>}
+        </div>
+        {result && <>
+          <MarkingPath asks={siteAskCount > 0 ? 'current' : 'done'} check={siteAskCount > 0 ? 'ahead' : checkedClean ? 'done' : 'current'} site={copyPrimary ? 'current' : 'ahead'}
+            checkNote={check && check.checked > 0 ? (remarks.length === 0 ? 'замечаний нет' : `${remarks.length} ${plural(remarks.length, 'замечание', 'замечания', 'замечаний')}`) : ''}
+            solved={askAll - decisionsLeft} items={pathItems}
+            note={siteN > 0 ? `${siteN} мешают проверке${ruleN > 0 ? ` · ${ruleN} по правилу, можно позже` : ''}` : ruleN > 0 ? `${ruleN} по правилу — нужны роботу и Excel` : ''}
+            disabled={parsing} onAsks={() => pickFilter('ask')} onCheck={() => { setPanel('remarks'); setSideHidden(false) }}
+            onItem={(key) => { const item = cards.flatMap((card) => card.items).find((at) => at.key === key); if (item) openGroup(item.groups[0], result) }} />
+          <div className="mk-head-actions">
+            {/* Отмена и возврат. Стеки — в ref: каждая правка, отмена и возврат перерисовывают страницу (setResult), состояние кнопок свежее. */}
+            <span className="mk-history">
+              <IconButton size="sm" label="Отменить правку" tooltip="Отменить (Ctrl+Z)" aria-keyshortcuts="Control+Z"
+                disabled={parsing || history.current.past.length === 0} onClick={undo}><UndoIcon size={14} /></IconButton>
+              <IconButton size="sm" label="Вернуть правку" tooltip="Вернуть (Ctrl+Shift+Z)" aria-keyshortcuts="Control+Shift+Z"
+                disabled={parsing || history.current.future.length === 0} onClick={redo}><RedoIcon size={14} /></IconButton>
+            </span>
+            {/* Занятость действий меню «⋯» (меню закрывается — там её не видно); «Проверить» главной кнопкой показывает её сама. */}
+            {(exporting || (checking && !checkPrimary)) && <span className="mk-head-busy" role="status">{exporting ? 'Готовим Excel…' : 'Проверяем…'}</span>}
+            <IconButton ref={morePop.anchor} size="sm" label="Ещё действия" aria-haspopup="menu" aria-expanded={morePop.open} onClick={morePop.toggle}><MoreIcon size={16} /></IconButton>
+            {/* Остальные действия; главная кнопка этапа здесь не повторяется. Недоступный пункт — с причиной под названием. */}
+            <Menu anchor={morePop.anchor} open={morePop.open} onClose={morePop.close} align="end" width={280} label="Ещё действия" className="mk-more-menu">
+              {/* Фото — из исходного Excel: без него оценивать нечего; администратор может выключить оценку. */}
+              {result.hasSource && result.photoKinds && <MenuItem onClick={() => void estimatePhotos()} disabled={parsing || checking}>
+                {estimating ? 'Смотрим фото…' : moreText('Оценить по фото', parsing ? busyReason : checking ? 'идёт проверка' : '')}</MenuItem>}
+              <MenuItem icon={<DownloadIcon size={16} />} onClick={() => void download()} disabled={parsing || exporting}>
+                {exporting ? 'Готовим…' : moreText('Скачать Excel', parsing ? busyReason : askCount > 0 ? `Остались ячейки без ответа: ${askCount}` : '')}</MenuItem>
+              <MenuItem onClick={() => void copyRobot()} disabled={parsing}>{moreText('Скопировать для робота', parsing ? busyReason : '')}</MenuItem>
+              {/* «Проверить» не главная: есть неразобранные замечания (перепроверки во вкладке «Замечания» тогда нет) или
+                  вопросы сайта. Проверено и чисто — «Проверить заново» во вкладке. */}
+              {!checkPrimary && !checkedClean && <MenuItem onClick={() => void runCheck()} disabled={parsing || checking || siteAskCount > 0}>
+                {checking ? 'Проверяем…' : moreText('Проверить', parsing ? busyReason : siteAskCount > 0 ? askFirst : '')}</MenuItem>}
+              {!copyPrimary && <MenuItem onClick={() => void copy()} disabled={parsing || siteAskCount > 0}>
+                {moreText('Скопировать для сайта', parsing ? busyReason : siteAskCount > 0 ? askFirst : '')}</MenuItem>}
+            </Menu>
+            {/* Главная кнопка этапа: вопросы сайта — «Ответить»; проверки не было — «Проверить»; проверено и чисто —
+                «Скопировать для сайта»; неразобранные замечания — никакой. */}
+            {siteAskCount > 0 && askList.length > 0 ? <Button variant={bar ? 'secondary' : 'primary'} className="with-icon" onClick={() => openGroup(cards[0]?.items[0]?.groups[0] ?? askList[0], result)} disabled={parsing}
+              aria-keyshortcuts="F8" data-tip="Следующий вопрос — F8, предыдущий — Shift+F8">Ответить на {siteN}<ArrowRightIcon size={16} /></Button>
+              : checkPrimary ? <Button onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing}>Проверить</Button>
+              : copyPrimary && <Button onClick={() => void copy()} disabled={parsing}>Скопировать для сайта</Button>}
+          </div>
         </>}
-        {/* Редкие — отдельной группой, прижаты вправо. */}
-        <Button variant="secondary" className="mk-head-rare" icon={<DownloadIcon size={16} />}
-          title={askCount > 0 ? `Остались ячейки без ответа: ${askCount}` : undefined}
-          onClick={() => void download()} loading={exporting} loadingText="Готовим…" disabled={parsing}>Скачать Excel</Button>
-        <Button variant="secondary" onClick={() => void copyRobot()} disabled={parsing}>Скопировать для робота</Button>
-      </>} />
+      </header>
 
       {status && <p className="mk-status-line" role="status">{status}</p>}
       {copied !== null && <div className="mk-copy-help" role="status">
@@ -1087,76 +1155,19 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
       {/* Пока идёт разбор другого листа — таблицы нет: ответы в прежнюю пропали бы. */}
       {result && counts && !parsing && <>
-        {/* Отмена и возврат, фильтр строк (с числом строк), редкие фильтры — в меню «Ещё»; справа — сохранена ли таблица
-            и легенда цветов ячеек. */}
-        <div className="mk-toolbar">
-          {/* Стеки — в ref: каждая правка, отмена и возврат перерисовывают страницу (setResult), состояние кнопок свежее. */}
-          <span className="mk-history">
-            <IconButton size="sm" label="Отменить правку" tooltip="Отменить (Ctrl+Z)" aria-keyshortcuts="Control+Z"
-              disabled={parsing || history.current.past.length === 0} onClick={undo}><UndoIcon size={14} /></IconButton>
-            <IconButton size="sm" label="Вернуть правку" tooltip="Вернуть (Ctrl+Shift+Z)" aria-keyshortcuts="Control+Shift+Z"
-              disabled={parsing || history.current.future.length === 0} onClick={redo}><RedoIcon size={14} /></IconButton>
-          </span>
-          {/* Выбран фильтр из «Ещё» — в переключателе ничего не выбрано, кнопка меню выделена и называет фильтр. */}
-          {/* Подпись группы видна глазами; скринридер читает aria-label переключателя. */}
-          <span className="mk-group"><span className="mk-group-label" aria-hidden="true">Строки</span>
-            <Segmented role="radiogroup" label="Строки" value={filter} onChange={pickFilter} options={[
-              { value: 'all', label: 'Все', count: rowsIn('all') },
-              { value: 'ask', label: 'С вопросами', count: rowsIn('ask'), countTone: 'warn' },
-              { value: 'remark', label: 'С замечаниями', count: remarkRowCount },
-            ]} /></span>
-          <Button ref={morePop.anchor} variant="secondary" size="sm" className={moreFilter ? 'active' : undefined} aria-haspopup="menu" aria-expanded={morePop.open}
-            onClick={morePop.toggle}>{moreFilter?.label ?? 'Ещё'}<ChevronDownIcon size={14} /></Button>
-          <Menu anchor={morePop.anchor} open={morePop.open} onClose={morePop.close} label="Другие фильтры строк" className="mk-more-menu">
-            {MORE_FILTERS.map((item) => <MenuItem key={item.value} className={item.value === filter ? 'active' : undefined}
-              aria-current={item.value === filter || undefined} onClick={() => pickFilter(item.value)}>{item.label}<span className="count">{rowsIn(item.value)}</span></MenuItem>)}
-          </Menu>
-          {/* Столбцы: вопросов не было или набор «С вопросами» — все столбцы файла — переключать нечего. */}
-          {hadAsks && askFields.length < result.fields.length && <span className="mk-group"><span className="mk-group-label" aria-hidden="true">Столбцы</span>
-            <Segmented role="radiogroup" label="Столбцы" value={cols} onChange={pickCols} options={[
-              { value: 'ask', label: 'С вопросами', count: askFields.length },
-              { value: 'all', label: 'Все столбцы', count: result.fields.length },
-            ]} /></span>}
-          {/* Фильтр столбца (решение): поле, текст из файла, только вопросы; крестик — снять. */}
-          {colFilter && <span className="chip mk-filter-chip">
-            <span className="mk-filter-chip-text" data-tip={chipText}>{chipText}</span>
-            <IconButton size="xs" tone="ghost" label="Снять фильтр" onClick={dropColFilter}><CloseIcon size={14} /></IconButton>
-          </span>}
-          <span className="mk-toolbar-end">
-            {(save.state === 'saving' || save.state === 'saved') && <span className="mk-save" aria-live="polite">{save.state === 'saving' ? 'Сохраняем…' : 'Сохранено'}</span>}
-            <Button ref={legendPop.anchor} variant="secondary" size="sm" aria-haspopup="dialog" aria-expanded={legendPop.open}
-              onClick={legendPop.toggle}>Легенда цветов<ChevronDownIcon size={14} /></Button>
-            <Popover anchor={legendPop.anchor} open={legendPop.open} onClose={legendPop.close} align="end" role="dialog" label="Легенда цветов" className="mk-legend">
-              <ul>
-                <li><span className="mk-swatch mk-ask" aria-hidden="true" />Вопрос: нужен ответ</li>
-                <li><span className="mk-swatch mk-fixed" aria-hidden="true" />Человек или расчёт</li>
-                <li><span className="mk-swatch mk-memo" aria-hidden="true">Аа</span>Из памяти решений</li>
-                <li><span className="mk-swatch mk-ai" aria-hidden="true" />ИИ</li>
-                <li><span className="mk-swatch mk-by-rule" aria-hidden="true" />По правилу</li>
-                <li><span className="mk-swatch" aria-hidden="true" />Из файла или словарь</li>
-                <li><span className="mk-swatch mk-swatch-remark" aria-hidden="true"><InfoIcon size={12} /></span>Замечание проверки</li>
-              </ul>
-            </Popover>
-          </span>
-        </div>
         {save.state === 'error' && <Alert action={<button type="button" className="button-link" onClick={() => void retrySave()}>Повторить</button>}>Не сохранено: {save.message}{copyStale ? '. Таблицу изменили после копирования — скопируйте заново.' : markPending && '. Скопированное не отмечено «выгружено».'}</Alert>}
-        {/* Над таблицей: строка fx и справа строка состояния — таблица тянется до низа страницы. */}
-        <div className="mk-fx-row">
-        {/* Строка fx — активная ячейка: поле и строка, значение, откуда оно (как «что в файле» в окошке). */}
-        <div className="mk-fx" aria-label="Активная ячейка" role="group">
+        {/* Строка fx над таблицей, во всю ширину — активная ячейка: поле и строка, значение, откуда оно. Свёрнута — одна
+            строка с многоточием в конце; развёрнута — по строке на поле. */}
+        <div className={fxOpen ? 'mk-fx open' : 'mk-fx'} aria-label="Активная ячейка" role="group">
           {current && activeRow && activeField && activeCell ? <>
             <span className="mk-fx-cell"><b>{SHORT_TITLES[activeField.key] ?? activeField.title}</b> · строка {current.index + 1}</span>
             <span className="mk-fx-label" aria-hidden="true">fx</span>
-            <span className="mk-fx-value">{activeCell.value || <span className="dir-none">{activeCell.status === 'ask' ? (activeField.options ? 'выберите' : 'укажите') : '—'}</span>}</span>
-            <CellSource className="mk-fx-source" field={activeField} cell={activeCell} sourceRow={activeRow.sourceRow} linked={linkedSources(result, activeRow, activeField.key)} />
+            <b className="mk-fx-value">{activeCell.value || <span className="dir-none">{activeCell.status === 'ask' ? (activeField.options ? 'выберите' : 'укажите') : '—'}</span>}</b>
+            <FxSource field={activeField} cell={activeCell} sourceRow={activeRow.sourceRow} linked={linkedSources(result, activeRow, activeField.key)}
+              qty={QTY_KEYS.includes(activeField.key) ? qtyCheck(activeRow) : null} open={fxOpen} />
+            <IconButton size="sm" tone="ghost" className="mk-fx-toggle" label={fxOpen ? 'Свернуть' : 'Развернуть'} aria-expanded={fxOpen}
+              onClick={() => setFxOpen(!fxOpen)}>{fxOpen ? <ChevronUpIcon size={14} /> : <ChevronDownIcon size={14} />}</IconButton>
           </> : <span className="dir-none">Выберите ячейку</span>}
-        </div>
-        <div className="mk-statusbar">
-          <span>Показано {shown.length} из {result.rows.length} {plural(result.rows.length, 'строки', 'строк', 'строк')}</span>
-          <span>{decisionsLeft > 0 ? `Осталось ${decisionsLeft} ${plural(decisionsLeft, 'решение', 'решения', 'решений')}` : 'Вопросов нет'}</span>
-          {counts.auto > 0 && <span>Исправлено автоматически: {counts.auto}</span>}
-          {hiddenCols > 0 && <span>Скрыто {hiddenCols} {plural(hiddenCols, 'столбец', 'столбца', 'столбцов')}{hiddenAsks > 0 && ` · в них ${hiddenAsks} ${plural(hiddenAsks, 'вопрос', 'вопроса', 'вопросов')}`}</span>}
-        </div>
         </div>
         {/* Таблица (своя прокрутка) и боковая панель 300px (своя; скрывается в полосу с вкладками). */}
         <div className={sideHidden ? 'mk-work mk-side-off' : 'mk-work'}>
@@ -1249,7 +1260,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             </div>}
             {cards.length === 0 ? <p className="mk-side-empty">Вопросов нет</p> : <>
               {cards.map((card) => {
-                const on = (item: PanelItem) => Boolean(active && item.groups.some((group) => group.field === active.key && group.indexes.includes(active.index)))
                 // Открытое решение в свёрнутой части — карточка раскрыта (кнопки «Свернуть» тогда нет).
                 const at = card.items.findIndex(on)
                 const open = expanded.has(card.key) || at >= ASK_FOLD
@@ -1354,6 +1364,49 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           <Button size="sm" onClick={fillSelection} disabled={!pickValue.trim() || fillCount === 0}
             aria-keyshortcuts="Control+Enter">Заполнить {fillCount} · Ctrl+Enter</Button>
         </div>}
+        {/* Нижняя строка (под полосой заполнения): фильтр строк фишками с образцом цвета и числом строк, легенда цветов;
+            справа — столбцы, фильтр столбца, сколько показано и «Снять фильтр», исправленное автоматически, сохранение. */}
+        <div className="mk-bottombar">
+          <span className="mk-bottombar-label" aria-hidden="true">Показать строки:</span>
+          <span className="mk-row-chips" role="radiogroup" aria-label="Строки">
+            {ROW_CHIPS.map((chip) => <button key={chip.value} type="button" role="radio" aria-checked={filter === chip.value} data-value={chip.value}
+              tabIndex={chip.value === filter ? 0 : -1} className={filter === chip.value ? 'chip-button active' : 'chip-button'}
+              onClick={() => pickFilter(chip.value)} onKeyDown={chipKey}>
+              <span className={chip.swatch ? `mk-swatch ${chip.swatch}` : 'mk-swatch'} aria-hidden="true">{chip.value === 'remark' && <InfoIcon size={12} />}</span>
+              {chip.label}<span className="count">{rowsIn(chip.value)}</span>
+            </button>)}
+          </span>
+          <IconButton ref={legendPop.anchor} size="sm" tone="ghost" label="Легенда цветов" aria-haspopup="dialog" aria-expanded={legendPop.open}
+            onClick={legendPop.toggle}><InfoIcon size={16} /></IconButton>
+          <Popover anchor={legendPop.anchor} open={legendPop.open} onClose={legendPop.close} role="dialog" label="Легенда цветов" className="mk-legend">
+            <ul>
+              <li><span className="mk-swatch mk-ask" aria-hidden="true" />Вопрос: нужен ответ</li>
+              <li><span className="mk-swatch mk-fixed" aria-hidden="true" />Человек или расчёт</li>
+              <li><span className="mk-swatch mk-memo" aria-hidden="true">Аа</span>Из памяти решений</li>
+              <li><span className="mk-swatch mk-ai" aria-hidden="true" />ИИ</li>
+              <li><span className="mk-swatch mk-by-rule" aria-hidden="true" />По правилу</li>
+              <li><span className="mk-swatch" aria-hidden="true" />Из файла или словарь</li>
+              <li><span className="mk-swatch mk-swatch-remark" aria-hidden="true"><InfoIcon size={12} /></span>Замечание проверки</li>
+            </ul>
+          </Popover>
+          <span className="mk-bottombar-end">
+            {/* Столбцы: вопросов не было или набор «С вопросами» — все столбцы файла — переключать нечего. */}
+            {hadAsks && askFields.length < result.fields.length && <Button variant="link" size="sm" onClick={() => pickCols(cols === 'ask' ? 'all' : 'ask')}
+              data-tip={cols === 'ask' && hiddenAsks > 0 ? `в скрытых столбцах ${hiddenAsks} ${plural(hiddenAsks, 'вопрос', 'вопроса', 'вопросов')}` : undefined}>
+              {cols === 'ask' ? `Столбцы: ${askFields.length} с вопросами из ${result.fields.length}` : `Столбцы: все ${result.fields.length}`}</Button>}
+            {/* Фильтр столбца (решение): поле, текст из файла, только вопросы; крестик — снять. */}
+            {colFilter && <span className="chip mk-filter-chip">
+              <span className="mk-filter-chip-text" data-tip={chipText}>{chipText}</span>
+              <IconButton size="xs" tone="ghost" label="Снять фильтр столбца" onClick={dropColFilter}><CloseIcon size={14} /></IconButton>
+            </span>}
+            {(filter !== 'all' || colFilter) && <span className="mk-bottombar-shown">
+              Показано {shown.length} из {result.rows.length} {plural(result.rows.length, 'строки', 'строк', 'строк')}
+              <Button variant="link" onClick={dropFilters}>Снять фильтр</Button>
+            </span>}
+            {counts.auto > 0 && <span>Исправлено автоматически: {counts.auto}</span>}
+            {(save.state === 'saving' || save.state === 'saved') && <span className="mk-save" aria-live="polite">{save.state === 'saving' ? 'Сохраняем…' : 'Сохранено'}</span>}
+          </span>
+        </div>
         {toast && <Toast key={toast.id} tone="ok" action={{ label: 'Отменить', onClick: undoFill }} onClose={() => setToast(null)}>
           {`${plural(toast.filled, 'Заполнена', 'Заполнены', 'Заполнено')} ${toast.filled} ${plural(toast.filled, 'ячейка', 'ячейки', 'ячеек')}`}
         </Toast>}
@@ -1554,19 +1607,49 @@ function cellOrigin(cell: MarkingCell) {
   return cell.status === 'fixed' ? 'словарь' : 'из файла'
 }
 
-// Что в файле и почему: подпись from и текст source (sourceRow — с номером строки файла), связанные количества,
-// пояснение, кто из ИИ решил, что было до замены по фото. В окошке ячейки и в строке fx.
-function CellSource({ field, cell, linked, sourceRow, className }: { field: MarkingField; cell: MarkingCell; linked?: { title: string; source: string; from?: string }[]; sourceRow?: number; className: string }) {
-  // Откуда значение (from — от сервера, у старых файлов нет): столбец файла, «по правилу» или «по полу, C «Наименование»».
+// Столбец файла из cell.from (сервер: «L «CTN 箱», клиент LS7721», «C (без заголовка)»): буква и остальное подписи.
+// «по правилу», «по полу, …» и пусто (старые файлы) — null. Переносы строк и лишние пробелы заголовка Excel схлопываются.
+function fileColumn(from?: string) {
+  const match = from?.replace(/\s+/g, ' ').trim().match(/^([A-Z]{1,3})(?: (.+))?$/)
+  return match ? { letter: match[1], title: match[2] ?? '' } : null
+}
+
+type QtyCheck = { ok: boolean; text: string }
+// Сверка количеств строки для строки fx: коробок × пар в коробке и итого пар («1 × 8 = 8» / «1 × 8 ≠ 9»).
+// Какого-то числа нет — null.
+function qtyCheck(row: MarkingRow): QtyCheck | null {
+  const boxes = cellCount(row.cells.boxes), perBox = cellCount(row.cells.pairsPerBox), total = cellCount(row.cells.totalPairs)
+  if (!boxes || !perBox || !total) return null
+  const ok = boxes * perBox === total
+  return { ok, text: `${boxes} × ${perBox} ${ok ? '=' : '≠'} ${total}` }
+}
+
+// Подпись пункта меню «⋯» и тихая строка под ней: почему недоступен или пояснение.
+const moreText = (label: string, note: string) => <span className="mk-more-text">{label}{note && <small>{note}</small>}</span>
+
+// Что в файле и почему — в строке fx: метка «в файле · J1» (буква столбца из from и строка файла; название столбца —
+// в подсказке), текст из файла, связанные количества «K1 Коробок 1», пояснение, кто из ИИ решил, что было до замены
+// по фото. Свёрнуто — в строку; open — по строке на поле, с полными названиями столбцов файла.
+function FxSource({ field, cell, linked, qty, sourceRow, open }: { field: MarkingField; cell: MarkingCell; linked?: { title: string; source: string; from?: string }[]; qty?: QtyCheck | null; sourceRow: number; open: boolean }) {
   const from = cell.from?.trim()
   const byRule = field.rule || from?.startsWith('по правилу')
   const byGender = from?.startsWith('по полу')
-  const file = `В файле${sourceRow !== undefined ? ` · строка ${sourceRow}` : ''}`
-  const label = byRule ? (cell.by === BY_HUMAN ? 'Исправлено вручную' : 'По правилу') : byGender ? `Определено ${from}` : from ? `${file} · ${from}` : file
-  return <div className={className}>
-    {cell.source.trim() ? <><small>{label}</small><span className="mk-pop-source-text">{cell.source}</span></>
-      : byRule || byGender ? <small>{label}</small> : from ? <small>{cell.note ? label : `${label}: не указано`}</small> : !cell.note && <small>{sourceRow !== undefined ? `${file}: не указано` : 'В файле не указано'}</small>}
-    {linked?.map(({ title, source, from }) => <small key={title}>{title}{from && ` (${from})`}: {source.trim() || 'не указано'}</small>)}
+  const col = fileColumn(from)
+  const where = col ? `${col.letter}${sourceRow}${open && col.title ? ` ${col.title}` : ''}` : `строка ${sourceRow}${from ? ` · ${from}` : ''}`
+  const label = byRule ? (cell.by === BY_HUMAN ? 'Исправлено вручную' : 'По правилу') : byGender ? `Определено ${from}` : `в файле · ${where}`
+  return <div className="mk-fx-source">
+    <small className="mk-fx-from" data-tip={!open && !byRule && !byGender && col?.title ? col.title : undefined}>{label}</small>
+    {cell.source.trim() ? <span className="mk-pop-source-text">{cell.source}</span> : !byRule && !byGender && !cell.note && <small>не указано</small>}
+    {linked?.map((item) => {
+      const column = fileColumn(item.from)
+      const text = item.source.trim() || 'не указано'
+      const at = column ? `${column.letter}${sourceRow}` : ''
+      return <small key={item.title} data-tip={!open && column?.title ? column.title : undefined}>
+        {open ? `${item.title}${at ? ` · в файле ${at}${column?.title ? ` ${column.title}` : ''}` : ''}: ${text}` : `${at ? `${at} ` : ''}${item.title} ${text}`}
+      </small>
+    })}
+    {/* Итог сверки количеств: сходится — галочка и «=», нет — «≠» тоном предупреждения. */}
+    {qty && <small className={qty.ok ? 'mk-fx-qty' : 'mk-fx-qty warn'}>{qty.ok && <CheckIcon size={14} />}{qty.text}</small>}
     {cell.note && <small>{cell.note}</small>}
     {cell.status === 'ai' && cell.by && <small>Решил ИИ: {cell.by}</small>}
     {cell.was && <small>ИИ заменил по фото, было: {cell.was}</small>}

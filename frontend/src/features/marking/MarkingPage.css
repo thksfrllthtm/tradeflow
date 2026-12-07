@@ -1,24 +1,30 @@
 /* Маркировки: каркас — .directory-page и .dir-head (list-page.css); список файлов — классы списка партий NTIN (nct.css).
-   Страница файла — на высоту экрана: шапка, сообщения, панель инструментов, строка fx со строкой состояния справа,
-   ряд «таблица | боковая панель» (у каждой своя прокрутка; шапка и столбцы «№», «Фото» и «Артикул» таблицы закреплены). */
+   Страница файла — на высоту экрана: шапка, сообщения, строка fx, ряд «таблица | боковая панель» (у каждой своя
+   прокрутка; шапка и столбцы «№», «Фото» и «Артикул» таблицы закреплены), полоса заполнения, нижняя строка. */
 
 /* Список: загрузка файла — зона на всю оставшуюся высоту. Подписи хода работы длиннее, чем у партий NTIN, — столбец шире. */
 .mk-page > .drop-zone { flex: 1 1 auto; }
 .mk-page .nct-batches .nct-progress-col { width: 500px; }
 .mk-page .nct-progress li > span { overflow: hidden; text-overflow: ellipsis; }
 
-/* Шапка файла: «‹ Все файлы» и название — одной строкой (длинное название — переносится ниже), под ними строка
-   «Лист + кнопки» слева направо; редкие кнопки («Скачать Excel», «Скопировать для робота») прижаты вправо. */
-.mk-file-page .dir-head { flex-direction: row; flex-wrap: wrap; row-gap: 12px; }
-.mk-file-page .dir-head-text { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
-.mk-file-page .dir-head-back { flex: none; margin-bottom: 0; }
-.mk-file-page .dir-head h1 { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.mk-file-page .dir-head-actions { flex: 1 1 100%; min-width: 0; justify-content: flex-start; }
-.mk-file-page .mk-sheet { margin-right: 8px; }
-.mk-file-page .mk-head-rare { margin-left: auto; }
-/* Выбор листа — в шапке рядом с кнопками. */
-.mk-sheet { display: flex; align-items: center; gap: 8px; }
-.mk-sheet select { width: auto; max-width: 240px; margin: 0; }
+/* Шапка файла одной строкой: «Все файлы», название (длинное — многоточие) и лист; путь файла по центру; действия справа.
+   Уже 1100px — путь своей строкой под ними. */
+.mk-head { display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: 8px 16px; min-height: var(--h-md); }
+.mk-head-file { display: flex; flex: 0 1 auto; align-items: center; gap: 8px; min-width: 0; }
+.mk-head h1 { min-width: 0; margin: 0; overflow: hidden; color: var(--tf-text); font-size: var(--fs-xl); font-weight: 600; line-height: var(--lh-tight); text-overflow: ellipsis; white-space: nowrap; }
+.mk-head select { flex: none; width: auto; max-width: 200px; margin: 0; }
+/* Путь — всё место между файлом и действиями; ширина не от содержимого (container-type), не уже остановок (~360px):
+   при длинном названии сжимается файл (многоточие), а не путь. */
+.mk-head .mk-path { flex: 1 1 0; min-width: 360px; justify-content: center; }
+.mk-head-actions { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
+/* Занятость действия из меню «⋯» — тихий текст перед кнопкой. */
+.mk-head-busy { color: var(--tf-text-2); font-size: var(--fs-sm); white-space: nowrap; }
+@media (max-width: 1099px) {
+  .mk-head { flex-wrap: wrap; }
+  .mk-head .mk-path { order: 1; flex-basis: 100%; min-width: 0; justify-content: flex-start; }
+}
+/* Меню «⋯»: название и тихая строка под ним (причина недоступности, пояснение). */
+.mk-more-menu .mk-more-text { display: flex; flex-direction: column; gap: 2px; padding-block: 6px; }
 
 .mk-status-line { margin: 0; padding: 12px 16px; border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text-2); font-size: var(--fs-base); }
 /* Как вставить скопированное на сайт: шаги списком, крестик справа вверху. */
@@ -28,22 +34,11 @@
 .mk-copy-help small { color: var(--tf-muted); font-size: var(--fs-sm); }
 .mk-copy-help-close { position: absolute; top: 6px; right: 6px; }
 
-/* Панель инструментов над таблицей: отмена и возврат, фильтр строк, меню «Ещё»; справа — сохранена ли таблица
-   и легенда цветов. Не помещается — переносится. */
-.mk-toolbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; }
-.mk-toolbar-end { display: inline-flex; align-items: center; gap: 8px 16px; margin-left: auto; }
-/* Кнопки-меню («Ещё», «Легенда цветов»): стрелка справа от подписи. */
-.mk-toolbar .secondary[aria-haspopup] { display: inline-flex; align-items: center; gap: 4px; }
-/* Отменить и вернуть — парой, без общего зазора строки между ними. */
+/* Отменить и вернуть (в шапке) — парой, без общего зазора строки между ними. */
 .mk-history { display: inline-flex; gap: 2px; }
 /* Неактивные «отменить» и «вернуть» — явно серые (значок --tf-faint на сером фоне), а не только полупрозрачные. */
 .mk-history .icon-button:disabled { border-color: var(--tf-border); background: var(--tf-chip); color: var(--tf-faint); }
-/* Подпись и переключатель («Строки», «Столбцы») — одна группа: при переносе не разрываются. */
-.mk-group { display: inline-flex; align-items: center; gap: 8px; }
-.mk-group-label { color: var(--tf-muted); font-size: var(--fs-sm); white-space: nowrap; }
 .mk-save { color: var(--tf-muted); font-size: var(--fs-sm); }
-/* Меню «Ещё»: число строк фильтра — справа. */
-.mk-more-menu .count { margin-left: auto; }
 /* Легенда цветов: образец — как фон ячейки таблицы (вопрос — ещё и полоска слева), подпись. */
 .popover.mk-legend { padding: 8px 12px; }
 .mk-legend ul { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
@@ -56,18 +51,27 @@
 .mk-swatch.mk-by-rule { background: var(--tf-chip); }
 .mk-swatch-remark { color: var(--tf-warn-text); }
 
-/* Ряд над таблицей: строка fx тянется и сжимается, строка состояния — справа. */
-.mk-fx-row { display: flex; flex: none; align-items: center; gap: 8px 16px; }
-/* Строка fx: поле и строка, метка fx, значение, откуда оно — в одну строку; не помещается — обрезается многоточием. */
-.mk-fx { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: 12px; min-height: var(--h-md); padding: 0 12px; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); font-size: var(--fs-md); line-height: var(--lh-text); white-space: nowrap; }
+/* Строка fx над таблицей, во всю ширину: поле и строка, метка fx, значение жирным, откуда оно — в одну строку
+   (не помещается — многоточие только в конце), справа «Развернуть». Развёрнута — по строке на поле. */
+.mk-fx { display: flex; flex: none; align-items: center; gap: 12px; min-height: var(--h-md); padding: 0 4px 0 12px; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); font-size: var(--fs-md); line-height: var(--lh-text); white-space: nowrap; }
 .mk-fx-cell { flex: none; color: var(--tf-text-2); }
 .mk-fx-cell b { color: var(--tf-text); font-weight: 600; }
 .mk-fx-label { flex: none; padding-left: 12px; border-left: 1px solid var(--tf-border-inner); color: var(--tf-muted); font-family: var(--tf-mono); font-size: var(--fs-sm); font-style: italic; }
 .mk-fx-value { flex: none; max-width: 30%; overflow: hidden; color: var(--tf-text); font-weight: 600; text-overflow: ellipsis; }
-.mk-fx-source { display: flex; flex: 1 1 auto; align-items: baseline; gap: 12px; min-width: 0; overflow: hidden; }
-.mk-fx-source > * { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Части — строчные подряд в одном блоке: многоточие ставится одно, в конце. */
+.mk-fx-source { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mk-fx-source > * { margin-right: 12px; }
 .mk-fx-source small { color: var(--tf-muted); font-size: var(--fs-sm); }
-.mk-fx-source small::first-letter { text-transform: uppercase; }
+/* Итог сверки количеств: галочка зелёная, расхождение — тоном предупреждения. */
+.mk-fx-qty { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; }
+.mk-fx-qty svg { color: var(--tf-ok); }
+.mk-fx-source .mk-fx-qty.warn { color: var(--tf-warn-text); }
+.mk-fx-toggle { flex: none; margin-left: auto; }
+.mk-fx.open { align-items: flex-start; padding-top: 4px; padding-bottom: 4px; white-space: normal; }
+.mk-fx.open > :not(.mk-fx-toggle) { padding-top: 4px; }
+.mk-fx.open .mk-fx-value { max-width: none; overflow-wrap: anywhere; }
+.mk-fx.open .mk-fx-source { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.mk-fx.open .mk-fx-source > * { margin-right: 0; }
 
 /* Ряд «таблица | боковая панель» — вся оставшаяся высота; прокручиваются таблица и тело панели. */
 .mk-work { display: grid; flex: 1 1 auto; grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1fr); gap: 12px; min-height: 0; }
@@ -127,7 +131,7 @@
 .mk-row-fields dd.active { font-weight: 600; }
 .mk-row-fields dd small { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 400; }
 
-/* Чип фильтра столбца в панели инструментов: подпись и крестик «Снять фильтр» вплотную к правому краю. */
+/* Чип фильтра столбца в нижней строке: подпись и крестик «Снять фильтр столбца» вплотную к правому краю. */
 .mk-filter-chip { gap: 2px; min-width: 0; padding-right: 2px; }
 /* Длинный текст из файла — обрезается многоточием, целиком — в подсказке. */
 .mk-filter-chip-text { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -142,8 +146,20 @@
 .mk-fillbar-remember input { margin: 0; }
 .mk-fillbar-note { color: var(--tf-muted); font-size: var(--fs-sm); }
 
-/* Строка состояния — справа от строки fx. */
-.mk-statusbar { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 4px 24px; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+/* Нижняя строка (под таблицей и полосой заполнения): «Показать строки:» и фишки фильтра строк (образец цвета, подпись,
+   число), легенда; справа — столбцы, фильтр столбца, «Показано X из Y», исправленное автоматически, сохранение.
+   Не помещается — переносится. */
+.mk-bottombar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.mk-bottombar-label { white-space: nowrap; }
+.mk-row-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+/* Фишки компактные: без рамки, малые отступы; выбранная — рамка и фон общего .chip-button.active. */
+.mk-row-chips .chip-button { gap: 4px; min-height: 0; padding: 2px 8px; }
+.mk-row-chips .chip-button:not(.active), .mk-row-chips .chip-button:not(.active):hover:not(:disabled) { border-color: transparent; background: transparent; }
+.mk-row-chips .chip-button:not(.active):hover:not(:disabled) { background: var(--tf-chip); }
+.mk-row-chips .mk-swatch { width: 12px; height: 12px; }
+.mk-row-chips .count { min-width: 0; padding: 0; background: none; color: var(--tf-muted); font-weight: 400; }
+.mk-bottombar-end { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-width: 0; margin-left: auto; }
+.mk-bottombar-shown { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 
 /* Замечания проверки — вкладка боковой панели. Шапка: сколько групп и строк, «Принять все подсказки». Группа замечаний:
    строки-ссылки и поле мелко, тексты; под ними — «текущее → предложение», принять, другое значение (окошко), оставить. */
@@ -256,7 +272,7 @@ table.sheet.mk-table tbody td[aria-selected="true"] { background-image: linear-g
 .mk-pop-head span { flex: none; color: var(--tf-muted); font-size: var(--fs-sm); white-space: nowrap; }
 /* Кнопки очистки в этом поиске нет — место под неё (SearchField.css) не резервируем. */
 .mk-pop .dir-search input:not(:placeholder-shown) { padding-right: 12px; }
-/* Текст из файла в строке fx (CellSource). */
+/* Текст из файла в строке fx (FxSource). */
 .mk-pop-source-text { color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; }
 /* Список: 6 пунктов по 36px, при нехватке места — не меньше 4 (короткий список — по содержимому); предложенные —
    группой сверху. Значок — у текущего значения. */
@@ -302,11 +318,9 @@ table.sheet.mk-table tbody td[aria-selected="true"] { background-image: linear-g
   /* Свёрнутая панель — строка под таблицей, вкладки горизонтально. */
   .mk-side > .mk-side-rail { flex-direction: row; }
   .mk-side > .mk-side-rail button { flex: 1 1 0; width: auto; height: 30px; padding: 0 6px; writing-mode: horizontal-tb; }
-  /* Строка состояния — под строкой fx. */
-  .mk-fx-row { flex-wrap: wrap; }
-  .mk-fx-row > .mk-fx, .mk-fx-row > .mk-statusbar { flex: 1 1 100%; }
 }
-/* Телефон: переключатель на всю ширину (list-page.css), подпись группы — над ним. */
+/* Телефон: в нижней строке подпись — над фишками, правая часть — своей строкой слева. */
 @media (max-width: 560px) {
-  .mk-group { flex: 1 1 100%; flex-wrap: wrap; gap: 4px; }
+  .mk-bottombar-label { flex: 1 1 100%; }
+  .mk-bottombar-end { flex: 1 1 100%; margin-left: 0; }
 }

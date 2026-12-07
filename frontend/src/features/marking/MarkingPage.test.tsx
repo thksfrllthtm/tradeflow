@@ -128,7 +128,33 @@ let confirmSpy: MockInstance<(message?: string) => boolean>
 
 type Ev = ReturnType<typeof userEvent.setup>
 
-const downloadButton = () => screen.getByRole('button', { name: 'Скачать Excel' })
+// Меню «⋯» в шапке файла (кнопка «Ещё действия»): «Оценить по фото», «Скачать Excel», «Скопировать для робота», «Проверить»,
+// «Скопировать для сайта» — кроме пункта главной кнопки. Под названием пункта может быть причина (тихий текст, <small>).
+const moreButton = () => screen.getByRole('button', { name: 'Ещё действия' })
+const moreMenu = () => screen.queryByRole('menu', { name: 'Ещё действия' })
+// Открыть меню щелчком без указателя (уже открыто — ничего).
+function openMore() {
+  if (!moreMenu()) fireEvent.click(moreButton())
+  return moreMenu() as HTMLElement
+}
+const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+// Пункт меню по началу подписи (за названием — причина); меню открывается, если закрыто. queryMoreItem: нет пункта — null.
+const queryMoreItem = (name: string) => within(openMore()).queryByRole('menuitem', { name: new RegExp(`^${escapeRe(name)}`) }) as HTMLButtonElement | null
+const moreItem = (name: string) => within(openMore()).getByRole('menuitem', { name: new RegExp(`^${escapeRe(name)}`) }) as HTMLButtonElement
+// Прочитать меню и закрыть его, если было закрыто (щелчок без указателя по «⋯»).
+function peekMore<T>(read: () => T): T {
+  const closed = !moreMenu()
+  try { return read() } finally { if (closed && moreMenu()) fireEvent.click(moreButton()) }
+}
+// Названия пунктов меню по порядку (без причины).
+const moreLabels = () => peekMore(() => within(openMore()).getAllByRole('menuitem')
+  .map((item) => item.querySelector('.mk-more-text')?.firstChild?.textContent ?? item.textContent))
+// Причина под названием пункта; нет — null.
+const moreNote = (name: string) => peekMore(() => moreItem(name).querySelector('small')?.textContent ?? null)
+// Действие из меню «⋯»: открыть меню и нажать пункт.
+const moreAction = (user: Ev, name: string) => user.click(moreItem(name))
+// «Скачать Excel» — пункт меню «⋯» (меню открывается).
+const downloadButton = () => moreItem('Скачать Excel')
 
 // Строка таблицы по номеру строки файла (подсказка у ячейки номера — «Строка N в файле»).
 const tableRow = (sourceRow: number) => within(screen.getByRole('grid')).getAllByRole('row')
@@ -180,8 +206,36 @@ const findRemarks = () => screen.findByRole('tabpanel', { name: 'Замечан�
 // Строка «✓ Замечаний нет» во вкладке «Замечания» (role status, когда проверено и замечаний нет); нет — undefined.
 const checkOk = () => within(remarksRegion()).queryAllByRole('status').find((el) => el.classList.contains('mk-check-ok'))
 const recheckInRow = () => within(checkOk() as HTMLElement).getByRole('button', { name: 'Проверить заново' })
-// Кнопки шапки страницы (PageHead actions).
-const headActions = () => document.querySelector('.dir-head-actions') as HTMLElement
+// Правая часть шапки файла: «Отменить»/«Вернуть», «⋯» и главная кнопка этапа.
+const headActions = () => document.querySelector('.mk-head-actions') as HTMLElement
+// Главная кнопка этапа (не IconButton): «Ответить на N» / «Проверить» / «Скопировать для сайта»; нет — null.
+const mainButton = () => within(headActions()).queryAllByRole('button').find((button) => !button.classList.contains('icon-button')) ?? null
+// Путь файла в шапке: остановки «Вопросы», «Проверка» (кнопки, aria-label «… — текущий шаг / пройдено / впереди»), «На сайт»
+// (не кнопка: подпись и скрытый текст .sr-only « — впереди»), прямоугольники решений (нерешённые — кнопки mk-path-site /
+// mk-path-rule, решённые — span mk-path-solved), подписи.
+type Stop = 'Вопросы' | 'Проверка' | 'На сайт'
+const path = () => screen.getByRole('navigation', { name: 'Путь файла' })
+const pathStop = (name: Stop) => [...path().querySelectorAll<HTMLElement>('.mk-path-stop')]
+  .find((stop) => stop.querySelector('.mk-path-label')?.textContent === name) as HTMLElement
+const pathState = (name: Stop) => {
+  const stop = pathStop(name)
+  return (stop.getAttribute('aria-label') ?? `${name}${stop.querySelector('.sr-only')?.textContent}`).replace(/^.* — /, '')
+}
+// Состояния трёх остановок одной строкой: «Вопросы: текущий шаг · Проверка: впереди · На сайт: впереди».
+const pathStates = () => (['Вопросы', 'Проверка', 'На сайт'] as const).map((name) => `${name}: ${pathState(name)}`).join(' · ')
+// Группа решений «Решения: X из Y решено»; решений нет — null.
+const pathGroup = () => within(path()).queryByRole('group')
+const pathSolved = () => pathGroup()?.getAttribute('aria-label') ?? null
+// Нерешённые решения пути — кнопки-прямоугольники; их число — аналог прежнего «Осталось N решений».
+const pathBoxes = () => Array.from(path().querySelectorAll<HTMLButtonElement>('button.mk-path-box'))
+const pathLeft = () => pathBoxes().length
+// Вид прямоугольников по порядку: solved / site / rule.
+const pathKinds = () => Array.from(path().querySelectorAll('.mk-path-box'), (box) => box.classList.contains('mk-path-solved') ? 'solved' : box.classList.contains('mk-path-site') ? 'site' : 'rule')
+// Подпись под решениями («N мешают проверке · …») и под «Проверкой» («замечаний нет»); нет — null.
+const pathNote = () => path().querySelector('.mk-path-note:not(.mk-path-checknote)')?.textContent ?? null
+const pathCheckNote = () => path().querySelector('.mk-path-checknote')?.textContent ?? null
+// Действие этапа: главная кнопка шапки с этим названием, иначе пункт меню «⋯» (меню открывается).
+const stageAction = (name: string) => (within(headActions()).queryByRole('button', { name }) as HTMLButtonElement | null) ?? moreItem(name)
 // Проверено, замечаний нет: строка с одной кнопкой «Проверить заново» (вторичной), карточки нет, в шапке кнопки проверки нет.
 function expectCheckOk() {
   const row = checkOk()
@@ -219,14 +273,17 @@ async function openFile(result = sample()) {
   return { user }
 }
 
-// Переключатель столбцов «С вопросами · N / Все столбцы · M» (radiogroup «Столбцы»); при N = M его нет — null.
-const colsSwitch = () => screen.queryByRole('radiogroup', { name: 'Столбцы' })
-const colsRadio = (name: 'С вопросами' | 'Все столбцы') => within(colsSwitch() as HTMLElement).getByRole('radio', { name: new RegExp(`^${name}\\s*\\d+$`) })
-// Переключатель одной строкой: «С вопросами 4 · Все столбцы 6», выбранный — со звёздочкой.
-const colsText = () => within(colsSwitch() as HTMLElement).getAllByRole('radio')
-  .map((radio) => `${radio.getAttribute('aria-checked') === 'true' ? '*' : ''}${radio.firstChild?.textContent} ${radio.querySelector('.count')?.textContent}`).join(' · ')
-// Показать все столбцы: по умолчанию («С вопросами») столбцы без вопросов не рисуются. Щелчок без указателя.
-const allColumns = () => fireEvent.click(colsRadio('Все столбцы'))
+// Кнопка столбцов в нижней строке: «Столбцы: N с вопросами из M» (набор) / «Столбцы: все M»; щелчок переключает.
+// При N = M (или вопросов не было) её нет — null.
+const colsSwitch = () => screen.queryByRole('button', { name: /^Столбцы: / })
+const colsText = () => colsSwitch()?.textContent ?? null
+const allColsOn = () => Boolean(colsText()?.startsWith('Столбцы: все'))
+// Вопросы в скрытых столбцах — подсказка кнопки столбцов («в скрытых столбцах 1 вопрос»); нет — null.
+const hiddenAsksTip = () => colsSwitch()?.getAttribute('data-tip') ?? null
+// Показать все столбцы: по умолчанию («С вопросами») столбцы без вопросов не рисуются. Щелчок без указателя; уже все — ничего.
+const allColumns = () => { if (!allColsOn()) fireEvent.click(colsSwitch() as HTMLElement) }
+// Обратно к набору «С вопросами»; уже набор — ничего.
+const askColumns = () => { if (allColsOn()) fireEvent.click(colsSwitch() as HTMLElement) }
 
 // Названия столбцов шапки: текст span.mk-th (без бейджа с числом вопросов); у «Строка» — весь текст.
 const headerTitles = () => within(screen.getByRole('grid')).getAllByRole('columnheader')
@@ -268,7 +325,7 @@ async function fillDecision(user: Ev, name: string | RegExp, option: string) {
 // После заполнения открыто окошко следующего решения под его фильтром столбца — закрыть окошко и снять фильтр.
 async function backToTable(user: Ev) {
   if (screen.queryByRole('dialog')) await user.keyboard('{Escape}')
-  const clear = screen.queryByRole('button', { name: 'Снять фильтр' })
+  const clear = screen.queryByRole('button', { name: 'Снять фильтр столбца' })
   if (clear) await user.click(clear)
 }
 // Выделить ячейки столбца title в строках файла rows: щелчок по первой, Ctrl+щелчок по остальным (активная — последняя).
@@ -312,7 +369,7 @@ const rememberBox = () => {
 }
 const fillNote = () => fillBar()?.querySelector('.mk-fillbar-note')?.textContent ?? null
 const fillButton = () => within(fillBar() as HTMLElement).getByRole('button', { name: /^Заполнить/ }) as HTMLButtonElement
-// Чип фильтра столбца в панели инструментов (текст без крестика); нет — null.
+// Чип фильтра столбца в нижней строке (текст без крестика); нет — null.
 const filterChip = () => document.querySelector('.mk-filter-chip')?.textContent ?? null
 // Окошко фильтра столбца: кнопка «Фильтр: {полное название}» в заголовке, диалог «Фильтр: …» (портал в <body>).
 // Кнопка столбца с фильтром подписана «Фильтр: … (включён)» — находим обе; filterOn — включён ли.
@@ -336,46 +393,31 @@ const filterItems = () => valueLabels().map((label) => {
 })
 const valueBox = (text: string) => valueLabels().find((label) => label.querySelector('.mk-filter-text')?.textContent === text)?.querySelector('input') as HTMLInputElement
 const showButton = () => within(filterDialog()).getByRole('button', { name: /^Показать \d+ и выделить$/ }) as HTMLButtonElement
-const shownStatus = () => within(statusBar()).getByText(/^Показано/).textContent
+// «Показано X из Y строк» в нижней строке (без кнопки «Снять фильтр»); без фильтра его нет — null.
+const shownStatus = () => {
+  const el = statusBar().querySelector('.mk-bottombar-shown')
+  return el ? Array.from(el.childNodes).filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join('').trim() : null
+}
+// «Снять фильтр» рядом с «Показано…»; без фильтра — null.
+const clearFilterButton = () => within(statusBar()).queryByRole('button', { name: 'Снять фильтр' })
 
-// Фильтр строк: «Все», «С вопросами», «С замечаниями» — переключатель (radiogroup «Строки»); «Правки человека», «ИИ», «ИИ заменил» —
-// пункты меню «Ещё» (выбран пункт меню — кнопка называется им). У каждого — число СТРОК (.count).
-const MORE = ['Правки человека', 'ИИ', 'ИИ заменил']
-const TABS = ['Все', 'С вопросами', ...MORE, 'С замечаниями']
+// Фильтр строк — шесть фишек в нижней строке (radiogroup «Строки», role radio): «Все», «С вопросами», «С замечаниями»,
+// «Правки человека», «ИИ», «ИИ заменил». У каждой — число СТРОК (.count). Порядок в строке tabs() — прежний.
+const TABS = ['Все', 'С вопросами', 'Правки человека', 'ИИ', 'ИИ заменил', 'С замечаниями']
 const rowFilter = () => screen.getByRole('radiogroup', { name: 'Строки' })
 const filterRadio = (name: string) => within(rowFilter()).getByRole('radio', { name: new RegExp(`^${name}\\s*\\d+$`) })
-const moreButton = () => document.querySelector<HTMLButtonElement>('.mk-toolbar [aria-haspopup="menu"]') as HTMLButtonElement
-const moreMenu = () => screen.queryByRole('menu', { name: 'Другие фильтры строк' })
-const moreItem = (name: string) => within(moreMenu() as HTMLElement).getByRole('menuitem', { name: new RegExp(`^${name}\\s*\\d+$`) })
-// Число строк у фильтра по названию («Все 4» → 4); пункт меню «Ещё» — меню открывается и закрывается щелчком без указателя.
-function tabCount(name: string) {
-  let item: HTMLElement
-  if (MORE.includes(name)) {
-    const closed = !moreMenu()
-    if (closed) fireEvent.click(moreButton())
-    item = moreItem(name)
-    const count = item.querySelector('.count')?.textContent
-    if (closed) fireEvent.click(moreButton())
-    if (count == null) throw new Error(`нет числа у фильтра «${name}»`)
-    return Number(count)
-  }
-  item = filterRadio(name)
-  return Number(item.querySelector('.count')?.textContent)
-}
+// Число строк у фильтра по названию («Все 4» → 4).
+const tabCount = (name: string) => Number(filterRadio(name).querySelector('.count')?.textContent)
 // Все шесть фильтров одной строкой.
 const tabs = () => TABS.map((name) => `${name} ${tabCount(name)}`).join(' · ')
-// Выбрать фильтр строк: переключатель или пункт меню «Ещё».
-async function pickFilter(user: Ev, name: string) {
-  if (!MORE.includes(name)) { await user.click(filterRadio(name)); return }
-  await user.click(moreButton())
-  await user.click(moreItem(name))
-}
+// Выбрать фильтр строк — фишка.
+const pickFilter = (user: Ev, name: string) => user.click(filterRadio(name))
 // Без правок, вопросов, проверки: sample() — вопросы в строках 2, 3, 4, ИИ — строка 2.
 const SAMPLE_TABS = 'Все 4 · С вопросами 3 · Правки человека 0 · ИИ 1 · ИИ заменил 0 · С замечаниями 0'
-// Строка состояния внизу страницы.
-const statusBar = () => document.querySelector('.mk-statusbar') as HTMLElement
-// Главная кнопка «Отвечать на вопросы · N» в шапке; нет — null.
-const answerButton = () => within(headActions()).queryByRole('button', { name: /^Отвечать на вопросы · \d+$/ })
+// Нижняя строка страницы (фишки строк, столбцы, «Показано…», «Исправлено автоматически», сохранение).
+const statusBar = () => document.querySelector('.mk-bottombar') as HTMLElement
+// Главная кнопка «Ответить на N» в шапке (N — решения полей сайта); нет — null.
+const answerButton = () => within(headActions()).queryByRole('button', { name: /^Ответить на \d+$/ })
 // Строка fx (активная ячейка).
 const fxBar = () => screen.getByRole('group', { name: 'Активная ячейка' })
 // Строка fx: поле и строка, значение, подписи «что в файле» (откуда, связанные количества, пояснение, ИИ) и текст из файла.
@@ -383,8 +425,10 @@ const fxCell = () => fxBar().querySelector('.mk-fx-cell')?.textContent
 const fxValue = () => fxBar().querySelector('.mk-fx-value')?.textContent
 const fxNotes = () => Array.from(fxBar().querySelectorAll('.mk-fx-source small'), (el) => el.textContent)
 const fxSource = () => fxBar().querySelector('.mk-fx-source .mk-pop-source-text')?.textContent
-// Ячеек без ответа — подсказка у «Скачать Excel»; вопросов нет — подсказки нет.
-const askCells = () => downloadButton().getAttribute('title')
+// Подсказка у метки «в файле · J1» — название столбца файла; нет — null.
+const fxFromTip = () => fxBar().querySelector('.mk-fx-from')?.getAttribute('data-tip') ?? null
+// Ячеек без ответа — причина под пунктом «Скачать Excel» меню «⋯»; вопросов нет — null.
+const askCells = () => moreNote('Скачать Excel')
 // Сообщение об ошибке (role alert), текст которого начинается с prefix; нет — null.
 // Выбранный лист в шапке (подзаголовка с листом нет — смену листа видно по выбору).
 const sheetSelectValue = () => (screen.getByRole('combobox', { name: 'Лист' }) as HTMLSelectElement).value
@@ -432,34 +476,35 @@ describe('MarkingPage', () => {
       expect(autoLine()).toBe('Исправлено автоматически: 3')
     })
 
-    it('«Исправлено автоматически» — в строке состояния над таблицей (ряд fx, не внутри «Активная ячейка»), а не в панели инструментов', async () => {
+    // Было: в строке состояния над таблицей (ряд fx). Теперь строки состояния нет — подпись в нижней строке под таблицей.
+    it('«Исправлено автоматически» — в нижней строке под таблицей, не в строке fx («Активная ячейка») и не в шапке', async () => {
       await openFile()
 
       const auto = screen.getByText(/^Исправлено автоматически:/)
-      expect(auto.closest('.mk-statusbar')).toBe(statusBar())
-      expect(auto.closest('.mk-toolbar')).toBeNull()
-      expect(statusBar().parentElement).toBe(screen.getByRole('group', { name: 'Активная ячейка' }).parentElement)
+      expect(auto.closest('.mk-bottombar')).toBe(statusBar())
+      expect(auto.closest('.mk-head')).toBeNull()
       expect(auto.closest('[role="group"]')).toBeNull()
-      expect(screen.getByRole('grid').compareDocumentPosition(auto) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+      expect(within(fxBar()).queryByText(/Исправлено автоматически/)).toBeNull()
+      expect(screen.getByRole('grid').compareDocumentPosition(auto) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       // Одна такая строка.
       expect(screen.getAllByText(/^Исправлено автоматически:/)).toHaveLength(1)
     })
 
-    it('фильтр строк: переключатель «Все · С вопросами · С замечаниями» без декоративных точек, у «С вопросами» число в тоне warn; редкие фильтры — в меню «Ещё»', async () => {
+    // Было: переключатель из трёх и меню «Ещё» с редкими фильтрами (у «С вопросами» число в тоне warn). Теперь все шесть —
+    // фишки в нижней строке с образцом цвета ячеек; меню фильтров нет, тона у числа нет.
+    it('фильтр строк: шесть фишек в нижней строке «Все · С вопросами · С замечаниями · Правки человека · ИИ · ИИ заменил» с образцом цвета и числом строк; меню фильтров «Ещё» нет', async () => {
       await openFile()
       const filter = rowFilter()
 
-      expect(within(filter).getAllByRole('radio').map((radio) => radio.textContent?.replace(/\s*\d+$/, ''))).toEqual(['Все', 'С вопросами', 'С замечаниями'])
-      for (const radio of within(filter).getAllByRole('radio')) expect(radio.querySelector('[aria-hidden="true"]'), radio.textContent ?? '').toBeNull()
-      expect(filterRadio('С вопросами').querySelector('.count')?.classList.contains('warn')).toBe(true)
-      expect(filterRadio('Все').getAttribute('aria-checked')).toBe('true')
-      // Меню «Ещё» закрыто, пока по нему не щёлкнули; в нём — три фильтра с числом строк.
-      expect(moreButton().textContent).toBe('Ещё')
-      expect(moreButton().getAttribute('aria-expanded')).toBe('false')
-      expect(moreMenu()).toBeNull()
-      fireEvent.click(moreButton())
-      expect(within(moreMenu() as HTMLElement).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Правки человека0', 'ИИ1', 'ИИ заменил0'])
-      fireEvent.click(moreButton())
+      expect(filter.closest('.mk-bottombar')).toBe(statusBar())
+      expect(within(filter).getAllByRole('radio').map((radio) => radio.textContent?.replace(/\s*\d+$/, ''))).toEqual(['Все', 'С вопросами', 'С замечаниями', 'Правки человека', 'ИИ', 'ИИ заменил'])
+      // Образец цвета — скрыт от скринридера; у «Все» — пустой квадрат.
+      expect(within(filter).getAllByRole('radio').map((radio) => radio.querySelector('.mk-swatch[aria-hidden="true"]')?.className)).toEqual([
+        'mk-swatch', 'mk-swatch mk-ask', 'mk-swatch mk-swatch-remark', 'mk-swatch mk-fixed', 'mk-swatch mk-ai', 'mk-swatch mk-ai',
+      ])
+      expect(within(filter).getAllByRole('radio').map((radio) => radio.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', 'false', 'false', 'false'])
+      expect(screen.queryByRole('menu', { name: 'Другие фильтры строк' })).toBeNull()
+      expect(screen.queryByRole('button', { name: /^Ещё$/ })).toBeNull()
       expect(tabs()).toBe(SAMPLE_TABS)
     })
 
@@ -559,20 +604,20 @@ describe('MarkingPage', () => {
       expect(screen.queryByRole('grid')).toBeNull()
     })
 
-    it('без вопросов подсказки у «Скачать Excel» нет', async () => {
+    it('без вопросов причины под «Скачать Excel» в меню «⋯» нет', async () => {
       await openFile(answered())
 
-      expect(downloadButton().getAttribute('title')).toBeNull()
+      expect(askCells()).toBeNull()
     })
 
-    it('у «Скачать Excel» — подсказка, сколько ячеек без ответа; уменьшается после ответа', async () => {
+    it('под «Скачать Excel» в меню «⋯» — сколько ячеек без ответа; уменьшается после ответа', async () => {
       const { user } = await openFile()
-      expect(downloadButton().getAttribute('title')).toBe('Остались ячейки без ответа: 5')
+      expect(askCells()).toBe('Остались ячейки без ответа: 5')
 
       // Решение «иск. кожа» в верхе — обе ячейки (строки 2, 3).
       await fillDecision(user, /^Материал верха:/, 'Текстиль')
 
-      expect(downloadButton().getAttribute('title')).toBe('Остались ячейки без ответа: 3')
+      expect(askCells()).toBe('Остались ячейки без ответа: 3')
 
       // Дальше — окошки следующих решений открываются сами: пустой пол (строки 3, 4 выделены), затем размеры строки 3.
       await user.click(within(dialog('Пол')).getByRole('option', { name: 'Женский' }))
@@ -581,7 +626,7 @@ describe('MarkingPage', () => {
       await user.type(sizes, '{Enter}')
 
       expect(tabs()).toBe('Все 4 · С вопросами 0 · Правки человека 3 · ИИ 1 · ИИ заменил 0 · С замечаниями 0')
-      expect(downloadButton().getAttribute('title')).toBeNull()
+      expect(askCells()).toBeNull()
     })
 
     it('пока идёт разбор другого листа, таблица недоступна', async () => {
@@ -631,7 +676,9 @@ describe('MarkingPage', () => {
       changeSheet.mockResolvedValue(sample({ sheets: ['Лист1', 'Лист2'], sheet: 'Лист2' }))
 
       const sheet = screen.getByRole('combobox', { name: 'Лист' })
-      expect((sheet.closest('label') as HTMLElement).firstChild?.textContent).toBe('Лист')
+      // Лист — в шапке файла рядом с названием, без видимой подписи (только aria-label).
+      expect(sheet.closest('label')).toBeNull()
+      expect(sheet.closest('.mk-head-file')).not.toBeNull()
       await user.selectOptions(sheet, 'Лист2')
 
       // Сначала — подтверждение: файл разберётся заново.
@@ -653,8 +700,9 @@ describe('MarkingPage', () => {
       expect(screen.queryByRole('combobox', { name: 'Лист' })).toBeNull()
     })
 
-    const photoButton = () => screen.queryByRole('button', { name: 'Оценить по фото' })
+    const photoButton = () => queryMoreItem('Оценить по фото')
 
+    // «Оценить по фото» — пункт меню «⋯».
     it('«Оценить по фото» — только когда исходный Excel хранится', async () => {
       await openFile()
       expect(photoButton()).toBeTruthy()
@@ -681,7 +729,9 @@ describe('MarkingPage', () => {
       expect(photoKinds).toHaveBeenCalledWith(12)
       expect(saveFile).not.toHaveBeenCalled()
       expect(screen.queryByRole('grid')).toBeNull()
-      expect((screen.getByRole('button', { name: 'Смотрим фото…' }) as HTMLButtonElement).disabled).toBe(true)
+      expect(moreItem('Смотрим фото…').disabled).toBe(true)
+      // Остальные пункты меню — с причиной.
+      expect(moreNote('Скопировать для робота')).toBe('идёт оценка по фото')
       await act(async () => finish(next))
       expect(tableCell(5, 'Торговая марка')).toBe('Nike')
       expect(screen.getByText('ИИ не ответил: таймаут Claude, нерешённое оставлено человеку')).toBeTruthy()
@@ -991,7 +1041,7 @@ describe('MarkingPage', () => {
 
       const popup = await openCell(user, 'Пол', 2)
 
-      expect(fxNotes()).toEqual(['В файле · строка 2', 'Решил ИИ: DeepSeek'])
+      expect(fxNotes()).toEqual(['в файле · строка 2', 'Решил ИИ: DeepSeek'])
       expect(fxSource()).toBe('муж')
       expect(within(popup).queryByText('муж')).toBeNull()
       expect(within(popup).queryByText('Решил ИИ: DeepSeek')).toBeNull()
@@ -1000,12 +1050,12 @@ describe('MarkingPage', () => {
       expect(fillBar()).toBeNull()
     })
 
-    it('пустой текст в файле — в строке fx «В файле · строка N: не указано»; решение «(пусто)» не запомнится', async () => {
+    it('пустой текст в файле — в строке fx «в файле · строка N» и «не указано»; решение «(пусто)» не запомнится', async () => {
       const { user } = await openFile()
 
       const popup = await openCell(user, 'Пол', 3)
 
-      expect(fxNotes()).toEqual(['В файле · строка 3: не указано'])
+      expect(fxNotes()).toEqual(['в файле · строка 3', 'не указано'])
       expect(within(popup).queryByText(/не указано/)).toBeNull()
       await user.keyboard('{Escape}')
 
@@ -1574,9 +1624,9 @@ describe('MarkingPage', () => {
       const input = within(popup).getByRole('textbox', { name: 'Размеры, строка 2' }) as HTMLInputElement
       expect(input.value).toBe('36--41')
       expect(document.activeElement).toBe(input)
-      expect(fxNotes()).toEqual(['В файле · строка 3', 'проверьте размеры'])
+      expect(fxNotes()).toEqual(['в файле · строка 3', 'проверьте размеры'])
       expect(fxSource()).toBe('36--41')
-      expect(within(popup).queryByText(/В файле/)).toBeNull()
+      expect(within(popup).queryByText(/в файле/i)).toBeNull()
       expect(within(popup).queryByText('проверьте размеры')).toBeNull()
       expect(within(popup).queryByRole('checkbox')).toBeNull()
       expect(within(popup).queryByRole('combobox')).toBeNull()
@@ -1610,17 +1660,17 @@ describe('MarkingPage', () => {
 
       await openCell(user, 'Размерный ряд', 2)
       expect(fxSource()).toBe('G «Размерный ряд»: 36 37 38 39 40\nH (без заголовка): 1 2 3 2 2')
-      // Названия — как в шапке таблицы; пустой текст в файле — «не указано».
-      expect(fxNotes()).toEqual(['В файле · строка 2', 'Коробок: 10', 'Пар в коробке: не указано', 'Итого пар: 120'])
+      // Названия — как в шапке таблицы; пустой текст в файле — «не указано». Пар в коробке нет — сверки количеств нет.
+      expect(fxNotes()).toEqual(['в файле · строка 2', 'Коробок 10', 'Пар в коробке не указано', 'Итого пар 120'])
       await user.keyboard('{Escape}')
 
       // У поля не из количеств связанных строк нет.
       await user.click(cellButton('Артикул', 2))
-      expect(fxNotes()).toEqual(['В файле · строка 2'])
+      expect(fxNotes()).toEqual(['в файле · строка 2'])
     })
 
     describe('откуда значение (from) — в строке fx', () => {
-      it('столбец файла — «В файле · строка N · C «Наименование»» и текст из файла', async () => {
+      it('столбец файла — «в файле · C2» (буква и строка файла; название столбца — в подсказке) и текст из файла', async () => {
         const data = counts()
         data.fields.push({ key: 'kind', title: 'Вид обуви', options: ['Кроссовки'] })
         data.rows[0].cells.kind = cell('Кроссовки мужские', 'Кроссовки', 'ok', { from: 'C «Наименование»' })
@@ -1628,12 +1678,27 @@ describe('MarkingPage', () => {
         const { user } = await openFile(data)
 
         await user.click(cellButton('Вид обуви', 2))
-        expect(fxNotes()).toEqual(['В файле · строка 2 · C «Наименование»'])
+        expect(fxNotes()).toEqual(['в файле · C2'])
+        expect(fxFromTip()).toBe('«Наименование»')
         expect(fxSource()).toBe('Кроссовки мужские')
 
-        // Пусто в столбце — столбец и «не указано» одной строкой.
+        // Пусто в столбце — столбец и «не указано».
         await user.click(cellButton('Вид обуви', 3))
-        expect(fxNotes()).toEqual(['В файле · строка 3 · G (без заголовка): не указано'])
+        expect(fxNotes()).toEqual(['в файле · G3', 'не указано'])
+        expect(fxFromTip()).toBe('(без заголовка)')
+      })
+
+      it('заголовок столбца Excel с переносом строки и лишними пробелами — всё равно «в файле · M2»', async () => {
+        const data = counts()
+        data.fields.push({ key: 'kind', title: 'Вид обуви', options: ['Кроссовки'] })
+        data.rows[0].cells.kind = cell('16', '16', 'ok', { from: 'M «Общее\nкол-во    пар»' })
+        // Вопрос в столбце — иначе «С вопросами» его скрывает.
+        data.rows[1].cells.kind = cell('', '', 'ask')
+        const { user } = await openFile(data)
+
+        await user.click(cellButton('Вид обуви', 2))
+        expect(fxNotes()).toEqual(['в файле · M2'])
+        expect(fxFromTip()).toBe('«Общее кол-во пар»')
       })
 
       it('поле правила без текста в файле — «По правилу», без «В файле … не указано»', async () => {
@@ -1647,7 +1712,7 @@ describe('MarkingPage', () => {
         for (const row of [2, 3]) {
           await user.click(cellButton('Документ', row))
           expect(fxNotes()).toEqual(['По правилу'])
-          expect(within(fxBar()).queryByText(/В файле/)).toBeNull()
+          expect(within(fxBar()).queryByText(/в файле/i)).toBeNull()
         }
       })
 
@@ -1661,14 +1726,15 @@ describe('MarkingPage', () => {
         expect(fxSource()).toBe('муж')
       })
 
-      it('связанные количества — со столбцом файла в скобках', async () => {
+      it('связанные количества — с буквой столбца и строкой файла («F2 Коробок 10»), название столбца — в подсказке', async () => {
         const data = counts()
         data.rows[0].cells.boxes = cell('10', '10', 'ok', { from: 'F «Коробок», клиент L999' })
         data.rows[0].cells.totalPairs = cell('', '', 'ok', { from: 'H (без заголовка)' })
         const { user } = await openFile(data)
 
         await user.click(cellButton('Количество пар в одной коробке', 2))
-        expect(fxNotes()).toEqual(['В файле · строка 2: не указано', 'Коробок (F «Коробок», клиент L999): 10', 'Итого пар (H (без заголовка)): не указано'])
+        expect(fxNotes()).toEqual(['в файле · строка 2', 'не указано', 'F2 Коробок 10', 'H2 Итого пар не указано'])
+        expect(Array.from(fxBar().querySelectorAll('.mk-fx-source small'), (el) => el.getAttribute('data-tip'))).toEqual([null, null, '«Коробок», клиент L999', '(без заголовка)'])
       })
     })
 
@@ -1786,7 +1852,7 @@ describe('MarkingPage', () => {
       expect(askCells()).toBe('Остались ячейки без ответа: 3')
     })
 
-    it('итого не делится на коробки — итого становится вопросом с причиной, пары в коробке не меняются, вместо «Проверить» — «Отвечать на вопросы · 1»', async () => {
+    it('итого не делится на коробки — итого становится вопросом с причиной, пары в коробке не меняются, вместо «Проверить» — «Ответить на 1»', async () => {
       // Вопросов нет: 10 коробок × 12 пар = 120, детская строки 3 указана.
       const data = counts()
       data.rows[0].cells.pairsPerBox = cell('12', '12', 'ok')
@@ -1808,10 +1874,11 @@ describe('MarkingPage', () => {
       expect(tableCell(2, 'Пар в коробке')).toBe('12')
       expect(statusClass(tableTd(2, 'Пар в коробке'))).toBe('')
       expect(tabs()).toBe('Все 2 · С вопросами 1 · Правки человека 0 · ИИ 0 · ИИ заменил 0 · С замечаниями 0')
-      // Проверять рано: «Проверить» и «Скопировать для сайта» скрыты, главная — «Отвечать на вопросы · 1».
+      // Проверять рано: «Проверить» и «Скопировать для сайта» не в шапке (в меню «⋯» недоступны), главная — «Ответить на 1».
       expect(checkButton()).toBeNull()
       expect(within(headActions()).queryByRole('button', { name: 'Скопировать для сайта' })).toBeNull()
-      expect(answerButton()?.textContent).toBe('Отвечать на вопросы · 1')
+      expect(peekMore(() => [moreItem('Проверить').disabled, moreItem('Скопировать для сайта').disabled])).toEqual([true, true])
+      expect(answerButton()?.textContent).toBe('Ответить на 1')
       // Причина — в строке fx активной ячейки.
       await user.click(cellButton('Итого пар', 2))
       expect(within(fxBar()).getByText('итого 125 не делится на 10 коробок')).toBeTruthy()
@@ -2198,7 +2265,7 @@ describe('MarkingPage', () => {
   })
 
   describe('фильтр строк', () => {
-    it('«Вопросы», «Правки человека», «ИИ» показывают свои строки с исходными номерами; выбранный фильтр меню — на кнопке «Ещё»', async () => {
+    it('«Вопросы», «Правки человека», «ИИ» показывают свои строки с исходными номерами; выбранная фишка отмечена', async () => {
       // Правка человека — марка строки 3; верх строки 4 исправил словарь, марку строки 5 — ответ из прошлых файлов:
       // это не правки человека.
       const data = sample()
@@ -2206,7 +2273,7 @@ describe('MarkingPage', () => {
       data.rows[3].cells.brand = cell('adidas', 'Adidas', 'fixed', { by: 'решение', note: 'по прошлому решению' })
       const { user } = await openFile(data)
 
-      // Фильтры по порядку (переключатель и меню «Ещё»), у каждого — число строк.
+      // Фильтры по порядку, у каждого — число строк.
       expect(tabs()).toBe('Все 4 · С вопросами 3 · Правки человека 1 · ИИ 1 · ИИ заменил 0 · С замечаниями 0')
       expect(filterRadio('Все').getAttribute('aria-checked')).toBe('true')
 
@@ -2217,19 +2284,17 @@ describe('MarkingPage', () => {
       await pickFilter(user, 'Правки человека')
       expect(visibleRows()).toEqual([['Строка 3 в файле', '2']])
       expect(tableCell(3, 'Торговая марка')).toBe('Adidas')
-      // Выбран фильтр меню: в переключателе ничего не выбрано, кнопка меню называет фильтр и выделена; меню закрылось.
-      expect(within(rowFilter()).getAllByRole('radio').map((radio) => radio.getAttribute('aria-checked'))).toEqual(['false', 'false', 'false'])
-      expect(moreButton().textContent).toBe('Правки человека')
-      expect(moreButton().classList.contains('active')).toBe(true)
-      expect(moreMenu()).toBeNull()
+      // Выбрана одна фишка — «Правки человека» (отмечена и выделена).
+      expect(within(rowFilter()).getAllByRole('radio').map((radio) => radio.getAttribute('aria-checked'))).toEqual(['false', 'false', 'false', 'true', 'false', 'false'])
+      expect(filterRadio('Правки человека').classList.contains('active')).toBe(true)
 
       await pickFilter(user, 'ИИ')
       expect(visibleRows()).toEqual([['Строка 2 в файле', '1']])
-      expect(moreButton().textContent).toBe('ИИ')
+      expect(filterRadio('ИИ').getAttribute('aria-checked')).toBe('true')
 
       await pickFilter(user, 'Все')
       expect(visibleRows().map(([, no]) => no)).toEqual(['1', '2', '3', '4'])
-      expect(moreButton().textContent).toBe('Ещё')
+      expect(filterRadio('Все').getAttribute('aria-checked')).toBe('true')
     })
 
     it('«ИИ заменил» — строки, где ИИ по фото заменил вид (was); строка fx — «было: …»; выбор человека убирает замену, отмена возвращает', async () => {
@@ -2660,7 +2725,7 @@ describe('MarkingPage', () => {
         await user.keyboard('{ArrowRight}')
         expect(activeCell()).toBe('Материал верха, строка 1')
         expect(document.activeElement).toBe(cellButton('Материал верха', 2))
-        expect(moreButton().textContent).toBe('ИИ')
+        expect(filterRadio('ИИ').getAttribute('aria-checked')).toBe('true')
         expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле'])
       })
     })
@@ -2707,21 +2772,21 @@ describe('MarkingPage', () => {
 
     it('Delete в поле сайта — пустая ячейка становится вопросом, решений больше; один Ctrl+Z возвращает значение и статус', async () => {
       const { user } = await openFile()
-      expect(answerButton()?.textContent).toBe('Отвечать на вопросы · 3')
-      expect(within(statusBar()).getByText('Осталось 3 решения')).toBeTruthy()
+      expect(answerButton()?.textContent).toBe('Ответить на 3')
+      expect(pathLeft()).toBe(3)
 
       await user.click(cellButton('Пол', 5))
       await user.keyboard('{Delete}')
 
       expect(tableCell(5, 'Пол')).toBe('выберите')
       expect(statusClass(tableTd(5, 'Пол'))).toBe('mk-ask')
-      expect(answerButton()?.textContent).toBe('Отвечать на вопросы · 4')
-      expect(within(statusBar()).getByText('Осталось 4 решения')).toBeTruthy()
+      expect(answerButton()?.textContent).toBe('Ответить на 4')
+      expect(pathLeft()).toBe(4)
 
       await user.keyboard('{Control>}z{/Control}')
       expect(tableCell(5, 'Пол')).toBe('Женский')
       expect(statusClass(tableTd(5, 'Пол'))).toBe('')
-      expect(answerButton()?.textContent).toBe('Отвечать на вопросы · 3')
+      expect(answerButton()?.textContent).toBe('Ответить на 3')
       expect((screen.getByRole('button', { name: 'Отменить правку' }) as HTMLButtonElement).disabled).toBe(true)
 
       // Текстовое поле — «укажите».
@@ -2780,10 +2845,10 @@ describe('MarkingPage', () => {
     describe('F8 при фокусе в другом поповере — ничего', () => {
       const remark: MarkingRemark = { rows: [5], field: 'upper', text: 'В файле «иск. кожа», значение не из списка' }
 
-      it('меню «Ещё»: окошко ячейки не открывается, меню открыто', async () => {
+      it('меню «⋯» (Ещё действия): окошко ячейки не открывается, меню открыто', async () => {
         const { user } = await openFile()
         await user.click(moreButton())
-        moreItem('ИИ').focus()
+        moreItem('Скачать Excel').focus()
 
         await user.keyboard('{F8}')
 
@@ -2829,7 +2894,7 @@ describe('MarkingPage', () => {
     const ctrlZ = (target: Element = document.body, extra: Partial<KeyboardEventInit> = {}) =>
       fireEvent.keyDown(target, { key: 'z', code: 'KeyZ', ctrlKey: true, ...extra })
 
-    it('кнопки «отменить» и «вернуть» — значки в панели инструментов слева от фильтра строк, с подсказками клавиш; при открытии файла обе недоступны', async () => {
+    it('кнопки «отменить» и «вернуть» — значки в шапке файла слева от «⋯», с подсказками клавиш; при открытии файла обе недоступны', async () => {
       await openFile()
 
       // Значок (svg) вместо символов ↶ ↷, подпись — aria-label, подсказка — data-tip.
@@ -2841,11 +2906,10 @@ describe('MarkingPage', () => {
       expect(undoButton().getAttribute('aria-keyshortcuts')).toBe('Control+Z')
       expect(redoButton().textContent?.trim()).toBe('')
       expect(redoButton().getAttribute('aria-keyshortcuts')).toBe('Control+Shift+Z')
-      const tabsRow = screen.getByRole('radiogroup', { name: 'Строки' })
-      expect(tabsRow.closest('.mk-toolbar')?.contains(undoButton())).toBe(true)
-      expect(tabsRow.closest('.mk-toolbar')?.contains(redoButton())).toBe(true)
-      expect(tabsRow.compareDocumentPosition(undoButton()) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
-      expect(tabsRow.compareDocumentPosition(redoButton()) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+      expect(headActions().contains(undoButton())).toBe(true)
+      expect(headActions().contains(redoButton())).toBe(true)
+      expect(undoButton().compareDocumentPosition(redoButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(redoButton().compareDocumentPosition(moreButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       expect(enabled()).toEqual([false, false])
     })
 
@@ -3336,19 +3400,22 @@ describe('MarkingPage', () => {
   })
 
   describe('проверка таблицы', () => {
-    const checkButton = () => screen.getByRole('button', { name: 'Проверить' }) as HTMLButtonElement
+    const checkButton = () => stageAction('Проверить') as HTMLButtonElement
     const remarks: MarkingRemark[] = [
       { rows: [3], field: 'gender', text: 'Размеры детские, а пол не указан', suggestion: 'Женский', byPhoto: true },
       { rows: [5], field: 'upper', text: 'В файле «иск. кожа», значение не из списка' },
     ]
 
-    it('с вопросами «Проверить» нет — вместо неё главная «Отвечать на вопросы · N», подсказки «ответьте на N вопросов» нет; без вопросов — «Проверить» доступна и главная', async () => {
+    // Было: «Скачать Excel» — вторичная кнопка шапки. Теперь она — пункт меню «⋯», главная в шапке одна.
+    it('с вопросами «Проверить» в шапке нет — вместо неё главная «Ответить на N», в меню «⋯» «Проверить» недоступна с причиной; без вопросов — «Проверить» доступна и главная', async () => {
       await openFile()
       expect(within(headActions()).queryByRole('button', { name: 'Проверить' })).toBeNull()
-      expect(answerButton()?.textContent).toBe('Отвечать на вопросы · 3')
+      expect(answerButton()?.textContent).toBe('Ответить на 3')
       expect(answerButton()?.classList.contains('secondary')).toBe(false)
+      expect(mainButton()).toBe(answerButton())
       expect(screen.queryByText(/ответьте на/)).toBeNull()
-      expect(downloadButton().classList.contains('secondary')).toBe(true)
+      expect(peekMore(() => moreItem('Проверить').disabled)).toBe(true)
+      expect(moreNote('Проверить')).toBe('сначала ответьте на вопросы сайта')
       cleanup()
 
       await openFile(answered())
@@ -3356,15 +3423,16 @@ describe('MarkingPage', () => {
       expect(checkButton().disabled).toBe(false)
       expect(checkButton().getAttribute('title')).toBeNull()
       expect(checkButton().getAttribute('aria-describedby')).toBeNull()
-      // Без вопросов «Проверить» — главная (primary: без класса secondary), «Скачать Excel» — по-прежнему вторичная.
+      // Без вопросов «Проверить» — главная (primary: без класса secondary) и в меню не повторяется.
       expect(checkButton().classList.contains('secondary')).toBe(false)
-      expect(downloadButton().classList.contains('secondary')).toBe(true)
+      expect(mainButton()).toBe(checkButton())
+      expect(moreLabels()).not.toContain('Проверить')
     })
 
-    it('«Отвечать на вопросы · N» — N решений, уменьшается после ответа; щелчок — первое решение: фильтр, выделены все его ячейки, окошко первой', async () => {
+    it('«Ответить на N» — N решений, уменьшается после ответа; щелчок — первое решение: фильтр, выделены все его ячейки, окошко первой', async () => {
       const { user } = await openFile()
       // Решения sample(): «иск. кожа» в верхе (строки 2, 3), пустой пол (строки 3, 4), размеры строки 3.
-      expect(answerButton()?.textContent).toBe('Отвечать на вопросы · 3')
+      expect(answerButton()?.textContent).toBe('Ответить на 3')
 
       await user.click(answerButton() as HTMLElement)
       expectOpen('Материал верха', 2)
@@ -3375,14 +3443,16 @@ describe('MarkingPage', () => {
       await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Текстиль' }))
       await ctrlEnter(user)
 
-      expect(answerButton()?.textContent).toBe('Отвечать на вопросы · 2')
+      expect(answerButton()?.textContent).toBe('Ответить на 2')
       expect(tabCount('С вопросами')).toBe(2)
       await user.keyboard('{Escape}')
       await user.click(answerButton() as HTMLElement)
       expectOpen('Пол', 3)
     })
 
-    it('склонение «решение / решения / решений» и «строки / строк» в строке состояния и во вкладке «Вопросы»', async () => {
+    // Было: «Осталось N решение/решения/решений» и «Показано N из N строк» в строке состояния. Строки состояния нет:
+    // склонение решений — в подписи вкладки «Вопросы» скрытой панели, «Показано…» — при фильтре, число решений — в пути.
+    it('склонение «решение / решения / решений» (полоса скрытой панели) и «строки / строк» («Показано…» при фильтре); путь и вкладка «Вопросы»', async () => {
       // n строк, в каждой — вопрос размеров со своим текстом: n решений.
       const withAsks = (n: number) => {
         const data = answered()
@@ -3395,29 +3465,39 @@ describe('MarkingPage', () => {
       }
       const cases: [number, string, string, string][] = [
         // Во вкладке «Вопросы» — «Решено X из N» без склоняемого слова.
-        [1, 'Осталось 1 решение', 'Показано 1 из 1 строки', 'Решено 0 из 1'],
-        [2, 'Осталось 2 решения', 'Показано 2 из 2 строк', 'Решено 0 из 2'],
-        [5, 'Осталось 5 решений', 'Показано 5 из 5 строк', 'Решено 0 из 5'],
-        [11, 'Осталось 11 решений', 'Показано 11 из 11 строк', 'Решено 0 из 11'],
-        [21, 'Осталось 21 решение', 'Показано 21 из 21 строки', 'Решено 0 из 21'],
-        [22, 'Осталось 22 решения', 'Показано 22 из 22 строк', 'Решено 0 из 22'],
+        [1, 'Показать панель: Вопросы, 1 решение', 'Показано 1 из 1 строки', 'Решено 0 из 1'],
+        [2, 'Показать панель: Вопросы, 2 решения', 'Показано 2 из 2 строк', 'Решено 0 из 2'],
+        [5, 'Показать панель: Вопросы, 5 решений', 'Показано 5 из 5 строк', 'Решено 0 из 5'],
+        [11, 'Показать панель: Вопросы, 11 решений', 'Показано 11 из 11 строк', 'Решено 0 из 11'],
+        [21, 'Показать панель: Вопросы, 21 решение', 'Показано 21 из 21 строки', 'Решено 0 из 21'],
+        [22, 'Показать панель: Вопросы, 22 решения', 'Показано 22 из 22 строк', 'Решено 0 из 22'],
       ]
-      for (const [n, left, rows, progress] of cases) {
-        await openFile(withAsks(n))
-        expect(within(statusBar()).getByText(left), String(n)).toBeTruthy()
-        expect(within(statusBar()).getByText(rows), String(n)).toBeTruthy()
-        expect(sidePanel('Вопросы').querySelector('.mk-side-progress p')?.textContent, String(n)).toBe(progress)
-        expect(answerButton()?.textContent).toBe(`Отвечать на вопросы · ${n}`)
-        cleanup()
-      }
+      try {
+        for (const [n, left, rows, progress] of cases) {
+          const { user } = await openFile(withAsks(n))
+          expect(pathLeft(), String(n)).toBe(n)
+          expect(pathSolved(), String(n)).toBe(`Решения: 0 из ${n} решено`)
+          expect(sidePanel('Вопросы').querySelector('.mk-side-progress p')?.textContent, String(n)).toBe(progress)
+          expect(answerButton()?.textContent).toBe(`Ответить на ${n}`)
+          // Все строки с вопросами: под «С вопросами» показаны все n.
+          await pickFilter(user, 'С вопросами')
+          expect(shownStatus(), String(n)).toBe(rows)
+          await user.click(screen.getByRole('button', { name: 'Скрыть панель' }))
+          expect(screen.getByRole('button', { name: left }), String(n)).toBeTruthy()
+          cleanup()
+          localStorage.removeItem('marking.sideHidden')
+        }
+      } finally { localStorage.removeItem('marking.sideHidden') }
 
-      // Вопросов нет — «Вопросов нет» вместо «Осталось…».
+      // Вопросов нет — решений в пути нет, «Вопросы» пройдены; счётчика «Осталось…» нигде нет.
       const none = answered()
       none.rows = none.rows.slice(0, 2)
       await openFile(none)
-      expect(within(statusBar()).getByText('Вопросов нет')).toBeTruthy()
-      expect(within(statusBar()).queryByText(/^Осталось/)).toBeNull()
-      expect(within(statusBar()).getByText('Показано 2 из 2 строк')).toBeTruthy()
+      expect(pathLeft()).toBe(0)
+      expect(pathGroup()).toBeNull()
+      expect(pathState('Вопросы')).toBe('пройдено')
+      expect(screen.queryByText(/^Осталось/)).toBeNull()
+      expect(shownStatus()).toBeNull()
     })
 
     it('сначала досылает текущие строки, потом проверяет сохранённое; показывает замечания', async () => {
@@ -4199,12 +4279,11 @@ describe('MarkingPage', () => {
 
       const acceptAll = within(remarksRegion()).getByRole('button', { name: 'Принять все подсказки (2)' })
       expect(isPrimary(acceptAll)).toBe(true)
-      // Шапка страницы: «Проверить», «Скопировать для сайта», «Скопировать для робота», «Оценить по фото», «Скачать Excel» — все вторичные.
-      const head = document.querySelector('.dir-head') as HTMLElement
-      const headButtons = within(head).getAllByRole('button')
-      expect(headButtons).toHaveLength(5)
-      expect(within(head).getByRole('button', { name: 'Проверить' })).toBeTruthy()
-      expect(headButtons.filter(isPrimary)).toEqual([])
+      // Шапка файла: главной кнопки нет; «Проверить», «Скопировать для сайта», «Скопировать для робота», «Оценить по фото»,
+      // «Скачать Excel» — пункты меню «⋯».
+      expect(mainButton()).toBeNull()
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Скачать Excel', 'Скопировать для робота', 'Проверить', 'Скопировать для сайта'])
+      expect(peekMore(() => moreItem('Проверить').disabled)).toBe(false)
 
       await user.click(acceptAll)
 
@@ -4213,10 +4292,10 @@ describe('MarkingPage', () => {
     })
   })
 
-  describe('каркас экрана: строка fx, боковая панель, строка состояния, шапка', () => {
+  describe('каркас экрана: строка fx, боковая панель, нижняя строка, шапка', () => {
     const thumb = 'data:image/jpeg;base64,AAAA'
 
-    it('строка fx: до щелчка — «Выберите ячейку»; после — поле и «строка N», значение, «В файле · строка {в файле}», текст из файла, пояснение; остаётся после закрытия окошка', async () => {
+    it('строка fx: до щелчка — «Выберите ячейку»; после — поле и «строка N», значение, «в файле · строка {в файле}», текст из файла, пояснение; остаётся после закрытия окошка', async () => {
       const { user } = await openFile()
       expect(within(fxBar()).getByText('Выберите ячейку')).toBeTruthy()
       expect(fxBar().querySelector('.mk-fx-cell')).toBeNull()
@@ -4225,7 +4304,7 @@ describe('MarkingPage', () => {
 
       expect(fxCell()).toBe('Материал верха · строка 1')
       expect(fxValue()).toBe('выберите')
-      expect(fxNotes()).toEqual(['В файле · строка 2', 'не узнали материал'])
+      expect(fxNotes()).toEqual(['в файле · строка 2', 'не узнали материал'])
       expect(fxSource()).toBe('иск. кожа')
       expect(within(fxBar()).queryByText('Выберите ячейку')).toBeNull()
       // В окошке «что в файле» нет — только в строке fx.
@@ -4239,7 +4318,7 @@ describe('MarkingPage', () => {
       await openCell(user, 'Торговая марка', 5)
       expect(fxCell()).toBe('Торговая марка · строка 4')
       expect(fxValue()).toBe('Adidas')
-      expect(fxNotes()).toEqual(['В файле · строка 5'])
+      expect(fxNotes()).toEqual(['в файле · строка 5'])
       expect(fxSource()).toBe('Adidas')
     })
 
@@ -4253,8 +4332,9 @@ describe('MarkingPage', () => {
       await openCell(user, 'Количество коробок', 2)
       expect(fxCell()).toBe('Коробок · строка 1')
       expect(fxValue()).toBe('10')
-      // Связанные количества строки.
-      expect(fxNotes()).toEqual(['В файле · строка 2 · F «Коробок»', 'Пар в коробке: не указано', 'Итого пар: не указано'])
+      // Буква столбца и строка файла; связанные количества строки.
+      expect(fxNotes()).toEqual(['в файле · F2', 'Пар в коробке не указано', 'Итого пар не указано'])
+      expect(fxFromTip()).toBe('«Коробок»')
       await user.keyboard('{Escape}')
 
       await openCell(user, 'Продукция для детей/подростков', 3)
@@ -4283,17 +4363,17 @@ describe('MarkingPage', () => {
       expect(Array.from(panel.querySelectorAll('.mk-ask-item-note'), (el) => el.textContent)).toEqual(['не узнали материал', 'проверьте размеры'])
     })
 
-    it('вкладка «Вопросы»: после заполнения решения решений меньше, X растёт; строка состояния — тоже', async () => {
+    it('вкладка «Вопросы»: после заполнения решения решений меньше, X растёт; в пути файла — тоже', async () => {
       const { user } = await openFile()
       const progress = () => sidePanel('Вопросы').querySelector('.mk-side-progress p')?.textContent
       expect(progress()).toBe('Решено 0 из 3')
-      expect(within(statusBar()).getByText('Осталось 3 решения')).toBeTruthy()
+      expect(pathLeft()).toBe(3)
 
       await fillDecision(user, /^Материал верха:/, 'Текстиль')
 
       expect(progress()).toBe('Решено 1 из 3')
       expect(within(sidePanel('Вопросы')).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Пол: (пусто), 2 ячейки', 'Размеры: «36--41», проверьте размеры, 1 ячейка'])
-      expect(within(statusBar()).getByText('Осталось 2 решения')).toBeTruthy()
+      expect(pathLeft()).toBe(2)
       expect(within(sidePanel('Вопросы')).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('1')
     })
 
@@ -4338,57 +4418,60 @@ describe('MarkingPage', () => {
       expect(origins).toEqual(['из файла', 'вопрос', 'ИИ', 'человек'])
     })
 
-    it('строка состояния: «Показано X из Y строк» меняется с фильтром «С вопросами»; «Осталось N решений»; «Исправлено автоматически: N»', async () => {
+    // Было: строка состояния «Показано X из Y строк» (всегда), «Осталось N решений», «Исправлено автоматически». Теперь
+    // «Показано…» — в нижней строке только при фильтре, счётчика решений там нет (решения — в пути файла).
+    it('нижняя строка: «Показано X из Y строк» — только при фильтре и меняется с ним; «Исправлено автоматически: N»; счётчика решений нет', async () => {
       const { user } = await openFile()
-      expect(within(statusBar()).getByText('Показано 4 из 4 строк')).toBeTruthy()
-      expect(within(statusBar()).getByText('Осталось 3 решения')).toBeTruthy()
+      expect(shownStatus()).toBeNull()
+      expect(pathLeft()).toBe(3)
+      expect(within(statusBar()).queryByText(/решени/)).toBeNull()
       expect(within(statusBar()).getByText('Исправлено автоматически: 1')).toBeTruthy()
 
       await pickFilter(user, 'С вопросами')
-      expect(within(statusBar()).getByText('Показано 3 из 4 строк')).toBeTruthy()
+      expect(shownStatus()).toBe('Показано 3 из 4 строк')
 
       await pickFilter(user, 'ИИ')
-      expect(within(statusBar()).getByText('Показано 1 из 4 строк')).toBeTruthy()
+      expect(shownStatus()).toBe('Показано 1 из 4 строк')
     })
 
-    it('шапка: при вопросах полей сайта — одна главная кнопка «Отвечать на вопросы · N», остальные вторичные; без вопросов — прежняя логика', async () => {
+    it('шапка: при вопросах полей сайта — одна главная кнопка «Ответить на N» со стрелкой, остальное — в меню «⋯»; без вопросов — «Проверить», после чистой проверки — «Скопировать для сайта»', async () => {
       await openFile()
-      // Главные (primary: без класса secondary) — элементами: у кнопок с loadingText в textContent есть и скрытый текст загрузки.
-      const primaries = () => within(headActions()).getAllByRole('button').filter((button) => !button.classList.contains('secondary'))
+      // Главные (primary: без класса secondary, не значки) — элементами: у кнопок с loadingText в textContent есть и скрытый текст загрузки.
+      const primaries = () => within(headActions()).getAllByRole('button').filter((button) => !button.classList.contains('secondary') && !button.classList.contains('icon-button'))
       const head = (name: string) => within(headActions()).getByRole('button', { name })
       expect(primaries()).toEqual([answerButton()])
-      expect(answerButton()?.textContent).toBe('Отвечать на вопросы · 3')
+      expect(answerButton()?.textContent).toBe('Ответить на 3')
+      expect(answerButton()?.querySelector('svg')).not.toBeNull()
       expect(within(headActions()).queryByRole('button', { name: 'Проверить' })).toBeNull()
       expect(within(headActions()).queryByRole('button', { name: 'Скопировать для сайта' })).toBeNull()
-      // Подпись «Скопировать для робота» видна целиком, без отдельного aria-label.
-      const robot = within(headActions()).getByRole('button', { name: 'Скопировать для робота' })
+      // Подпись пункта «Скопировать для робота» видна целиком, без отдельного aria-label.
+      const robot = moreItem('Скопировать для робота')
       expect(robot.textContent).toBe('Скопировать для робота')
       expect(robot.getAttribute('aria-label')).toBeNull()
       cleanup()
 
       await openFile(answered())
       expect(primaries()).toEqual([head('Проверить')])
-      expect(head('Скопировать для сайта')).toBeTruthy()
+      expect(peekMore(() => moreItem('Скопировать для сайта').disabled)).toBe(false)
       cleanup()
 
       await openFile(answered({ check: { remarks: [], checked: 3, ai: { used: [], error: '' } } }))
       expect(primaries()).toEqual([head('Скопировать для сайта')])
     })
 
-    it('шапка: порядок кнопок — «Оценить по фото», главные по ходу работы, в конце «Скачать Excel» и «Скопировать для робота»', async () => {
+    // Было: порядок кнопок шапки. Теперь в шапке — «Отменить», «Вернуть», «⋯» и главная; остальное — пунктами меню по порядку.
+    it('шапка: порядок — «Отменить», «Вернуть», «⋯», главная кнопка; в меню — «Оценить по фото», «Скачать Excel», «Скопировать для робота», потом «Проверить» и «Скопировать для сайта» (кроме главной)', async () => {
       // По доступным именам: у кнопок с loadingText в textContent есть скрытый текст загрузки.
-      const expectOrder = (names: string[]) => {
-        const all = within(headActions()).getAllByRole('button')
-        const wanted = names.map((name) => within(headActions()).getByRole('button', { name }))
-        expect(all.filter((button) => wanted.includes(button))).toEqual(wanted)
-        expect(all.slice(-2)).toEqual(wanted.slice(-2))
-      }
+      const expectHead = (main: string | RegExp) => expect(within(headActions()).getAllByRole('button')).toEqual(
+        ['Отменить правку', 'Вернуть правку', 'Ещё действия', main].map((name) => within(headActions()).getByRole('button', { name })))
       await openFile()
-      expectOrder(['Оценить по фото', 'Отвечать на вопросы · 3', 'Скачать Excel', 'Скопировать для робота'])
+      expectHead(/^Ответить на 3$/)
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Скачать Excel', 'Скопировать для робота', 'Проверить', 'Скопировать для сайта'])
       cleanup()
 
       await openFile(answered())
-      expectOrder(['Оценить по фото', 'Проверить', 'Скопировать для сайта', 'Скачать Excel', 'Скопировать для робота'])
+      expectHead('Проверить')
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Скачать Excel', 'Скопировать для робота', 'Скопировать для сайта'])
     })
 
     it('боковая панель: файл с замечаниями открывается на вкладке «Вопросы», у «Замечания» — число групп; после «Проверить» панель сама переходит на «Замечания»', async () => {
@@ -4415,10 +4498,437 @@ describe('MarkingPage', () => {
     })
   })
 
+  describe('путь файла, меню «⋯», строка fx и нижняя строка', () => {
+    const checked = (remarks: MarkingRemark[] = []) => ({ remarks, checked: 3, ai: { used: [], error: '' } })
+    const remarks: MarkingRemark[] = [
+      { rows: [3], field: 'gender', text: 'Пол не указан' },
+      { rows: [5], field: 'upper', text: 'Не из списка' },
+    ]
+
+    it('три состояния пути: вопросы сайта есть — «Вопросы» текущий, «Проверка» впереди, главная «Ответить на N»', async () => {
+      await openFile()
+
+      expect(pathStates()).toBe('Вопросы: текущий шаг · Проверка: впереди · На сайт: впереди')
+      expect(pathCheckNote()).toBeNull()
+      expect(mainButton()).toBe(answerButton())
+      expect(answerButton()?.textContent).toBe('Ответить на 3')
+      // «Вопросы» и «Проверка» — кнопки, «На сайт» — нет.
+      expect([pathStop('Вопросы').tagName, pathStop('Проверка').tagName, pathStop('На сайт').tagName]).toEqual(['BUTTON', 'BUTTON', 'SPAN'])
+    })
+
+    it('три состояния пути: вопросов нет, проверки не было — «Вопросы» пройден, «Проверка» текущая, главная «Проверить»', async () => {
+      await openFile(answered())
+
+      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · На сайт: впереди')
+      expect(pathCheckNote()).toBeNull()
+      expect(pathGroup()).toBeNull()
+      expect(answerButton()).toBeNull()
+      expect(mainButton()).toBe(within(headActions()).getByRole('button', { name: 'Проверить' }))
+    })
+
+    it('три состояния пути: проверено чисто — обе пройдены, «На сайт» текущий, «замечаний нет», главная «Скопировать для сайта»', async () => {
+      await openFile(answered({ check: checked() }))
+
+      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: пройдено · На сайт: текущий шаг')
+      expect(pathCheckNote()).toBe('замечаний нет')
+      expect(mainButton()).toBe(within(headActions()).getByRole('button', { name: 'Скопировать для сайта' }))
+    })
+
+    it('проверено с замечаниями — «Проверка» текущая с числом замечаний, главной кнопки нет', async () => {
+      await openFile(answered({ check: checked(remarks) }))
+
+      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · На сайт: впереди')
+      expect(pathCheckNote()).toBe('2 замечания')
+      expect(mainButton()).toBeNull()
+    })
+
+    it('во время разбора листа путь недоступен: остановки и прямоугольники disabled; после разбора — снова доступны', async () => {
+      const { user } = await openFile(sample({ sheets: ['Лист1', 'Лист2'] }))
+      let finish: (value: MarkingFile) => void = () => undefined
+      changeSheet.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+      const pathButtons = () => within(path()).getAllByRole('button') as HTMLButtonElement[]
+      expect(pathButtons()).toHaveLength(5)
+      expect(pathButtons().some((button) => button.disabled)).toBe(false)
+
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Лист' }), 'Лист2')
+
+      expect(pathButtons()).toHaveLength(5)
+      expect(pathButtons().every((button) => button.disabled)).toBe(true)
+      await act(async () => finish(sample({ sheets: ['Лист1', 'Лист2'], sheet: 'Лист2' })))
+      expect(pathButtons().some((button) => button.disabled)).toBe(false)
+    })
+
+    // Занятость действий меню «⋯» — рядом с «⋯» (меню закрывается, в нём её не видно).
+    const headBusy = () => headActions().querySelector('.mk-head-busy') as HTMLElement | null
+
+    it('«Скачать Excel» из меню — пока выгрузка идёт, рядом с «⋯» «Готовим Excel…» (role status); после — пропадает', async () => {
+      const pending = deferred()
+      exportFile.mockReturnValue(pending.promise)
+      const { user } = await openFile(answered())
+      expect(headBusy()).toBeNull()
+
+      await moreAction(user, 'Скачать Excel')
+
+      await waitFor(() => expect(exportFile).toHaveBeenCalledTimes(1))
+      expect(headBusy()?.textContent).toBe('Готовим Excel…')
+      expect(headBusy()?.getAttribute('role')).toBe('status')
+      expect(headBusy()?.nextElementSibling).toBe(moreButton())
+      await act(async () => pending.resolve())
+      expect(headBusy()).toBeNull()
+    })
+
+    it('«Проверить» из меню (есть замечания) — рядом с «⋯» «Проверяем…»; главная «Проверить» занятость показывает сама, рядом с «⋯» — ничего', async () => {
+      let finish: (value: MarkingCheck) => void = () => undefined
+      checkFile.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+      const { user } = await openFile(answered({ check: checked(remarks) }))
+      expect(mainButton()).toBeNull()
+
+      await moreAction(user, 'Проверить')
+
+      await waitFor(() => expect(headBusy()?.textContent).toBe('Проверяем…'))
+      expect(headBusy()?.getAttribute('role')).toBe('status')
+      expect(headBusy()?.nextElementSibling).toBe(moreButton())
+      await act(async () => finish(checked(remarks)))
+      expect(headBusy()).toBeNull()
+      cleanup()
+
+      checkFile.mockReturnValue(new Promise(() => undefined))
+      const second = await openFile(answered())
+      await second.user.click(within(headActions()).getByRole('button', { name: 'Проверить' }))
+      expect(within(headActions()).getByRole('button', { name: 'Проверяем…' })).toBeTruthy()
+      expect(headBusy()).toBeNull()
+    })
+
+    it('прямоугольники решений: по одному на нерешённое решение сайта, подпись «Поле · текст · N ячеек»; решённые — зелёные слева; подпись «N мешают проверке»', async () => {
+      const { user } = await openFile()
+
+      expect(pathKinds()).toEqual(['site', 'site', 'site'])
+      expect(pathBoxes().map((box) => box.getAttribute('aria-label'))).toEqual([
+        'Материал верха · «иск. кожа» · 2 ячейки', 'Пол · (пусто) · 2 ячейки', 'Размеры · «36--41» · 1 ячейка',
+      ])
+      expect(pathSolved()).toBe('Решения: 0 из 3 решено')
+      expect(pathNote()).toBe('3 мешают проверке')
+
+      await fillDecision(user, /^Материал верха:/, 'Текстиль')
+
+      expect(pathKinds()).toEqual(['solved', 'site', 'site'])
+      expect(pathSolved()).toBe('Решения: 1 из 3 решено')
+      expect(pathNote()).toBe('2 мешают проверке')
+    })
+
+    it('прямоугольники правила — после решений сайта, подпись «Нет в правиле · … · N строк»; подписи «… по правилу, можно позже» и «… по правилу — нужны роботу и Excel»', async () => {
+      const withRule = (base: MarkingFile) => {
+        base.fields.push({ key: 'document', title: 'Документ соответствия', rule: true })
+        base.rows.forEach((row, i) => { row.cells.document = i < 2 ? cell('', '', 'ask', { note: 'нет правила' }) : cell('', 'ДС', 'ok', { by: 'правило' }) })
+        return base
+      }
+      await openFile(withRule(sample()))
+      expect(pathKinds()).toEqual(['site', 'site', 'site', 'rule'])
+      expect(pathBoxes()[3].getAttribute('aria-label')).toBe('Нет в правиле · нет правила · 2 строки')
+      expect(pathNote()).toBe('3 мешают проверке · 1 по правилу, можно позже')
+      cleanup()
+
+      await openFile(withRule(answered()))
+      expect(pathKinds()).toEqual(['rule'])
+      expect(pathNote()).toBe('1 по правилу — нужны роботу и Excel')
+    })
+
+    it('больше 30 решений — вместо прямоугольников полоса «Решено»', async () => {
+      const data = answered()
+      const template = data.rows[3]
+      data.rows = Array.from({ length: 31 }, (_, i) => ({ sourceRow: i + 2, cells: { ...template.cells, sizes: cell(`${30 + i}`, `${30 + i}`, 'ask') } }))
+      await openFile(data)
+
+      expect(pathBoxes()).toHaveLength(0)
+      const bar = within(path()).getByRole('progressbar', { name: 'Решено' })
+      expect([bar.getAttribute('aria-valuenow'), bar.getAttribute('aria-valuemax')]).toEqual(['0', '31'])
+      expect(pathSolved()).toBe('Решения: 0 из 31 решено')
+    })
+
+    it('щелчок по прямоугольнику ведёт к решению, как щелчок в панели: фильтр столбца, выделены его ячейки, окошко первой; прямоугольник отмечен текущим', async () => {
+      const { user } = await openFile()
+
+      await user.click(pathBoxes()[0])
+
+      expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
+      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
+      expectOpen('Материал верха', 2)
+      expect(pathBoxes().map((box) => box.getAttribute('aria-current'))).toEqual(['true', null, null])
+
+      await user.keyboard('{Escape}')
+      await user.click(pathBoxes()[1])
+
+      expect(selected()).toEqual(['Пол, строка 2', 'Пол, строка 3'])
+      expectOpen('Пол', 3)
+      expect(pathBoxes().map((box) => box.getAttribute('aria-current'))).toEqual([null, 'true', null])
+    })
+
+    it('щелчок «Вопросы» включает фильтр «С вопросами»; «Проверка» открывает вкладку «Замечания» (и скрытую панель)', async () => {
+      localStorage.removeItem('marking.sideHidden')
+      try {
+        const { user } = await openFile(sample({ check: checked(remarks) }))
+
+        await user.click(pathStop('Вопросы'))
+        expect(filterRadio('С вопросами').getAttribute('aria-checked')).toBe('true')
+        expect(shownStatus()).toBe('Показано 3 из 4 строк')
+
+        await user.click(pathStop('Проверка'))
+        expect(sideTab('Замечания').getAttribute('aria-selected')).toBe('true')
+        expect(screen.getByRole('tabpanel', { name: 'Замечания' })).toBeTruthy()
+
+        // Скрытая панель открывается сразу на «Замечаниях».
+        fireEvent.click(sideTab('Вопросы'))
+        await user.click(screen.getByRole('button', { name: 'Скрыть панель' }))
+        expect(screen.queryByRole('tablist', { name: 'Боковая панель' })).toBeNull()
+        await user.click(pathStop('Проверка'))
+        expect(sideTab('Замечания').getAttribute('aria-selected')).toBe('true')
+      } finally { localStorage.removeItem('marking.sideHidden') }
+    })
+
+    it('меню «⋯»: закрыто до щелчка; пункт главной кнопки не дублируется; закрывается после выбора пункта', async () => {
+      const { user } = await openFile(answered())
+      expect(moreButton().getAttribute('aria-expanded')).toBe('false')
+      expect(moreMenu()).toBeNull()
+
+      await user.click(moreButton())
+      expect(moreButton().getAttribute('aria-expanded')).toBe('true')
+      // Главная — «Проверить»: в меню её нет.
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Скачать Excel', 'Скопировать для робота', 'Скопировать для сайта'])
+
+      await user.click(moreItem('Скачать Excel'))
+      expect(exportFile).toHaveBeenCalledWith(12)
+      expect(moreMenu()).toBeNull()
+      cleanup()
+
+      // Проверено чисто — главная «Скопировать для сайта»: в меню ни её, ни «Проверить» (перепроверка — во вкладке).
+      await openFile(answered({ check: checked() }))
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Скачать Excel', 'Скопировать для робота'])
+    })
+
+    it('меню «⋯»: недоступный пункт — с причиной под названием («Скопировать для сайта» — «сначала ответьте на вопросы сайта»)', async () => {
+      await openFile()
+
+      expect(peekMore(() => [moreItem('Проверить').disabled, moreItem('Скопировать для сайта').disabled])).toEqual([true, true])
+      expect(moreNote('Скопировать для сайта')).toBe('сначала ответьте на вопросы сайта')
+      expect(moreNote('Проверить')).toBe('сначала ответьте на вопросы сайта')
+      // Доступные — без причины; у «Скачать Excel» — пояснение, сколько ячеек без ответа.
+      expect(peekMore(() => [moreItem('Скачать Excel').disabled, moreItem('Скопировать для робота').disabled])).toEqual([false, false])
+      expect(moreNote('Скопировать для робота')).toBeNull()
+      expect(moreNote('Скачать Excel')).toBe('Остались ячейки без ответа: 5')
+    })
+
+    it('меню «⋯»: «Проверить» при неразобранных замечаниях — доступный пункт, запускает проверку', async () => {
+      checkFile.mockResolvedValue(checked([remarks[0]]))
+      const { user } = await openFile(answered({ check: checked(remarks) }))
+      expect(mainButton()).toBeNull()
+      expect(peekMore(() => moreItem('Проверить').disabled)).toBe(false)
+
+      await moreAction(user, 'Проверить')
+
+      await waitFor(() => expect(checkFile).toHaveBeenCalledWith(12))
+      await waitFor(() => expect(pathCheckNote()).toBe('1 замечание'))
+    })
+
+    it('строка fx: счётчиков нет («Показано», «Осталось», «Исправлено автоматически»); значение жирным и «в файле · <буква><строка>»', async () => {
+      const data = counts()
+      data.rows[1].cells.article = cell('A 2', 'A-2', 'fixed', { from: 'J «Артикул»', by: 'человек' })
+      const { user } = await openFile(data)
+
+      await user.click(cellButton('Артикул', 3))
+
+      expect(fxValue()).toBe('A-2')
+      expect(fxBar().querySelector('.mk-fx-value')?.tagName).toBe('B')
+      expect(fxNotes()).toEqual(['в файле · J3'])
+      expect(fxFromTip()).toBe('«Артикул»')
+      expect(fxSource()).toBe('A 2')
+      expect(within(fxBar()).queryByText(/Показано|Осталось|Исправлено автоматически|решени/)).toBeNull()
+      // С фильтром — тоже без счётчиков: «Показано…» — только в нижней строке.
+      await pickFilter(user, 'Правки человека')
+      expect(within(fxBar()).queryByText(/Показано/)).toBeNull()
+      expect(shownStatus()).toBe('Показано 1 из 2 строк')
+    })
+
+    it('строка fx у количеств: итог сверки «коробок × пар = итого» с галочкой; не сходится — «≠» без галочки', async () => {
+      const data = counts()
+      data.rows[0].cells.pairsPerBox = cell('12', '12', 'ok')
+      data.rows[0].cells.totalPairs = cell('121', '121', 'ok')
+      const { user } = await openFile(data)
+      allColumns()
+      const qty = () => fxBar().querySelector('.mk-fx-qty') as HTMLElement | null
+
+      // Строка 3: 5 × 6 = 30.
+      await user.click(cellButton('Количество коробок', 3))
+      expect(qty()?.textContent).toBe('5 × 6 = 30')
+      expect(qty()?.classList.contains('warn')).toBe(false)
+      expect(qty()?.querySelector('svg')).not.toBeNull()
+
+      // Строка 2: 10 × 12 ≠ 121.
+      await user.click(cellButton('Итого пар', 2))
+      expect(qty()?.textContent).toBe('10 × 12 ≠ 121')
+      expect(qty()?.classList.contains('warn')).toBe(true)
+      expect(qty()?.querySelector('svg')).toBeNull()
+
+      // Не количество — сверки нет.
+      await user.click(cellButton('Артикул', 2))
+      expect(qty()).toBeNull()
+    })
+
+    it('«Развернуть» строку fx — полные названия столбцов файла в тексте; «Свернуть» — обратно', async () => {
+      const data = counts()
+      data.rows[1].cells.boxes = cell('5', '5', 'ok', { from: 'F «Коробок»' })
+      data.rows[1].cells.pairsPerBox = cell('6', '6', 'ok', { from: 'G «Пар»' })
+      const { user } = await openFile(data)
+      allColumns()
+      await user.click(cellButton('Количество пар в одной коробке', 3))
+      const toggle = () => within(fxBar()).getByRole('button', { name: /^(Развернуть|Свернуть)$/ })
+      expect(toggle().getAttribute('aria-label')).toBe('Развернуть')
+      expect(toggle().getAttribute('aria-expanded')).toBe('false')
+      expect(fxNotes().slice(0, 2)).toEqual(['в файле · G3', 'F3 Коробок 5'])
+
+      await user.click(toggle())
+
+      expect(toggle().getAttribute('aria-label')).toBe('Свернуть')
+      expect(toggle().getAttribute('aria-expanded')).toBe('true')
+      expect(fxBar().classList.contains('open')).toBe(true)
+      expect(fxNotes().slice(0, 2)).toEqual(['в файле · G3 «Пар»', 'Коробок · в файле F3 «Коробок»: 5'])
+      // Развёрнуто — название в тексте, подсказки не нужны.
+      expect(fxFromTip()).toBeNull()
+
+      await user.click(toggle())
+      expect(toggle().getAttribute('aria-label')).toBe('Развернуть')
+      expect(fxNotes()[0]).toBe('в файле · G3')
+      expect(fxFromTip()).toBe('«Пар»')
+    })
+
+    it('фишки внизу фильтруют как прежние вкладки: все шесть, числа строк; «Показано X из Y» и «Снять фильтр» — только при фильтре', async () => {
+      // Строка 3 — правка человека; строка 5 — ИИ заменил по фото пол и замечание к верху; ИИ — строки 2 и 5.
+      const data = sample({ check: checked([remarks[1]]) })
+      data.rows[1].cells.brand = cell('Nike', 'Adidas', 'fixed', { by: 'человек' })
+      data.rows[3].cells.gender = cell('жен', 'Мужской', 'ai', { by: 'Claude · фото', was: 'Женский' })
+      const { user } = await openFile(data)
+      expect(tabs()).toBe('Все 4 · С вопросами 3 · Правки человека 1 · ИИ 2 · ИИ заменил 1 · С замечаниями 1')
+      expect(shownStatus()).toBeNull()
+      expect(clearFilterButton()).toBeNull()
+
+      const cases: [string, string[]][] = [
+        ['С вопросами', ['Строка 2 в файле', 'Строка 3 в файле', 'Строка 4 в файле']],
+        ['С замечаниями', ['Строка 5 в файле']],
+        ['Правки человека', ['Строка 3 в файле']],
+        ['ИИ', ['Строка 2 в файле', 'Строка 5 в файле']],
+        ['ИИ заменил', ['Строка 5 в файле']],
+      ]
+      for (const [name, rows] of cases) {
+        await pickFilter(user, name)
+        expect(filterRadio(name).getAttribute('aria-checked'), name).toBe('true')
+        expect(visibleRows().map(([title]) => title), name).toEqual(rows)
+        expect(shownStatus(), name).toBe(`Показано ${rows.length} из 4 строк`)
+        expect(clearFilterButton(), name).not.toBeNull()
+      }
+
+      await pickFilter(user, 'Все')
+      expect(visibleRows()).toHaveLength(4)
+      expect(shownStatus()).toBeNull()
+      expect(clearFilterButton()).toBeNull()
+    })
+
+    it('«Снять фильтр» снимает и фильтр строк, и фильтр столбца — видны все строки', async () => {
+      const { user } = await openFile()
+      await pickFilter(user, 'С вопросами')
+      await openDecision(user, /^Материал верха:/)
+      await user.keyboard('{Escape}')
+      expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
+      expect(shownStatus()).toBe('Показано 2 из 4 строк')
+
+      await user.click(clearFilterButton() as HTMLElement)
+
+      expect(filterChip()).toBeNull()
+      expect(filterRadio('Все').getAttribute('aria-checked')).toBe('true')
+      expect(visibleRows()).toHaveLength(4)
+      expect(shownStatus()).toBeNull()
+      expect(clearFilterButton()).toBeNull()
+    })
+
+    it('«Снять фильтр» после ответа, из-за которого строка выпала из фильтров: активная ячейка остаётся выделенной и получает фокус', async () => {
+      // Единственный вопрос файла — верх строки 2: после ответа перейти некуда, активная остаётся на отвеченной ячейке;
+      // ручной фильтр столбца (окошко фильтра) после последнего вопроса не снимается.
+      const data = answered()
+      data.rows[0].cells.upper.status = 'ask'
+      const { user } = await openFile(data)
+      await pickFilter(user, 'С вопросами')
+      await openFilter(user, 'Материал верха')
+      await user.click(showButton())
+      expect(filterChip()).not.toBeNull()
+      const popup = await openCell(user, 'Материал верха', 2)
+      expect(selected()).toEqual(['Материал верха, строка 1'])
+      await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
+      if (screen.queryByRole('dialog')) await user.keyboard('{Escape}')
+      // Строка выпала из обоих фильтров — на экране строк нет, фильтр столбца на месте.
+      expect(visibleRows()).toEqual([])
+      expect(filterChip()).not.toBeNull()
+      expect(clearFilterButton()).not.toBeNull()
+
+      await user.click(clearFilterButton() as HTMLElement)
+
+      expect(filterChip()).toBeNull()
+      expect(filterRadio('Все').getAttribute('aria-checked')).toBe('true')
+      expect(visibleRows()).toHaveLength(4)
+      expect(activeCell()).toBe('Материал верха, строка 1')
+      expect(selected()).toEqual(['Материал верха, строка 1'])
+      await waitFor(() => expect(document.activeElement).toBe(cellButton('Материал верха', 2)))
+    })
+
+    it('фишки строк — одна остановка Tab (tabIndex 0 у выбранной); стрелки по кругу, Home и End выбирают фишку и переводят фокус', async () => {
+      const { user } = await openFile()
+      const order = ['Все', 'С вопросами', 'С замечаниями', 'Правки человека', 'ИИ', 'ИИ заменил']
+      const zero = () => within(rowFilter()).getAllByRole('radio').filter((radio) => radio.tabIndex === 0)
+      const expectOn = (name: string) => {
+        expect(filterRadio(name).getAttribute('aria-checked'), name).toBe('true')
+        expect(zero(), name).toEqual([filterRadio(name)])
+        expect(document.activeElement, name).toBe(filterRadio(name))
+      }
+      expect(within(rowFilter()).getAllByRole('radio').map((radio) => radio.textContent?.replace(/\d+$/, ''))).toEqual(order)
+      expect(zero()).toEqual([filterRadio('Все')])
+      expect(within(rowFilter()).getAllByRole('radio').filter((radio) => radio.tabIndex !== 0).every((radio) => radio.tabIndex === -1)).toBe(true)
+
+      filterRadio('Все').focus()
+      await user.keyboard('{ArrowRight}')
+      expectOn('С вопросами')
+      expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле', 'Строка 3 в файле', 'Строка 4 в файле'])
+      await user.keyboard('{ArrowDown}')
+      expectOn('С замечаниями')
+      await user.keyboard('{ArrowUp}')
+      expectOn('С вопросами')
+      await user.keyboard('{ArrowLeft}')
+      expectOn('Все')
+      // По кругу: влево с первой — последняя, вправо с последней — первая.
+      await user.keyboard('{ArrowLeft}')
+      expectOn('ИИ заменил')
+      await user.keyboard('{ArrowRight}')
+      expectOn('Все')
+      await user.keyboard('{End}')
+      expectOn('ИИ заменил')
+      await user.keyboard('{Home}')
+      expectOn('Все')
+      expect(visibleRows()).toHaveLength(4)
+    })
+
+    it('кнопка «Столбцы: …» переключает набор столбцов щелчком', async () => {
+      const { user } = await openFile(counts())
+      expect(colsText()).toBe('Столбцы: 3 с вопросами из 5')
+
+      await user.click(colsSwitch() as HTMLElement)
+      expect(colsText()).toBe('Столбцы: все 5')
+      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
+
+      await user.click(colsSwitch() as HTMLElement)
+      expect(colsText()).toBe('Столбцы: 3 с вопросами из 5')
+      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Пар в коробке'])
+    })
+  })
+
   describe('столбцы: «С вопросами» / «Все столбцы»', () => {
-    const askColumns = () => fireEvent.click(colsRadio('С вопросами'))
-    // «Скрыто K …» в строке состояния; нет — null.
-    const hiddenText = () => within(statusBar()).queryByText(/^Скрыто/)?.textContent ?? null
+    // Вопросы в скрытых столбцах — подсказка кнопки «Столбцы: …» (вместо строки «Скрыто K … · в них N вопрос»); нет — null.
+    const hiddenText = hiddenAsksTip
     // sample() и k текстовых полей без вопросов в конце.
     function extraCols(k: number) {
       const data = sample()
@@ -4453,12 +4963,12 @@ describe('MarkingPage', () => {
 
     it('по умолчанию «С вопросами»: артикул, марка (без вопросов) и поля с вопросами; числа — сколько в наборе и всего', async () => {
       await openFile(counts())
-      expect(colsText()).toBe('*С вопросами 3 · Все столбцы 5')
+      expect(colsText()).toBe('Столбцы: 3 с вопросами из 5')
       expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Пар в коробке'])
       cleanup()
 
       await openFile(extraCols(1))
-      expect(colsText()).toBe('*С вопросами 4 · Все столбцы 5')
+      expect(colsText()).toBe('Столбцы: 4 с вопросами из 5')
       expect(headerTitles()).toEqual(['№', 'Торговая марка', 'Материал верха', 'Пол', 'Размеры'])
     })
 
@@ -4466,12 +4976,12 @@ describe('MarkingPage', () => {
       await openFile(counts())
 
       allColumns()
-      expect(colsText()).toBe('С вопросами 3 · *Все столбцы 5')
+      expect(colsText()).toBe('Столбцы: все 5')
       expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
       expect(tableCell(3, 'Итого пар')).toBe('30')
 
       askColumns()
-      expect(colsText()).toBe('*С вопросами 3 · Все столбцы 5')
+      expect(colsText()).toBe('Столбцы: 3 с вопросами из 5')
       expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Пар в коробке'])
     })
 
@@ -4484,13 +4994,13 @@ describe('MarkingPage', () => {
       await user.type(within(await openCell(user, 'Количество пар в одной коробке', 2)).getByRole('textbox'), '12{Enter}')
 
       expect(answerButton()).toBeNull()
-      expect(colsText()).toBe('*С вопросами 3 · Все столбцы 5')
+      expect(colsText()).toBe('Столбцы: 3 с вопросами из 5')
       expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Пар в коробке'])
       expect(tableCell(2, 'Детская')).toBe('Нет')
       expect(tableCell(2, 'Пар в коробке')).toBe('12')
     })
 
-    it('файл без вопросов — все столбцы, переключателя нет, «Скрыто» нет', async () => {
+    it('файл без вопросов — все столбцы, кнопки столбцов нет, подсказки о скрытых вопросах нет', async () => {
       const data = counts()
       data.rows[0].cells.pairsPerBox = cell('12', '12', 'ok')
       data.rows[1].cells.child = cell('нет', 'Нет', 'ok')
@@ -4501,7 +5011,7 @@ describe('MarkingPage', () => {
       expect(hiddenText()).toBeNull()
     })
 
-    it('набор «С вопросами» — все столбцы файла — переключателя нет, «Скрыто» нет', async () => {
+    it('набор «С вопросами» — все столбцы файла — кнопки столбцов нет, подсказки о скрытых вопросах нет', async () => {
       await openFile(sample())
 
       expect(colsSwitch()).toBeNull()
@@ -4523,23 +5033,29 @@ describe('MarkingPage', () => {
       expect(document.querySelectorAll('.mk-gap-before')).toHaveLength(0)
     })
 
-    it('строка состояния: «Скрыто K столбец / столбца / столбцов»; в «Все столбцы» — нет', async () => {
-      for (const [k, text] of [[1, 'Скрыто 1 столбец'], [3, 'Скрыто 3 столбца'], [5, 'Скрыто 5 столбцов']] as [number, string][]) {
+    // Было: «Скрыто K столбец / столбца / столбцов» в строке состояния. Теперь сколько скрыто — на кнопке столбцов
+    // («N с вопросами из M», склоняемого слова нет); в «Все столбцы» — «все M».
+    it('кнопка столбцов: «Столбцы: N с вопросами из M» при скрытых столбцах; в «Все столбцы» — «Столбцы: все M»', async () => {
+      for (const k of [1, 3, 5]) {
         await openFile(extraCols(k))
-        expect(hiddenText()).toBe(text)
+        expect(colsText()).toBe(`Столбцы: 4 с вопросами из ${4 + k}`)
+        expect(hiddenText()).toBeNull()
         allColumns()
+        expect(colsText()).toBe(`Столбцы: все ${4 + k}`)
         expect(hiddenText()).toBeNull()
         cleanup()
       }
     })
 
-    it('вопрос появился в скрытом столбце (правка коробок) — «· в них N вопрос»', async () => {
+    it('вопрос появился в скрытом столбце (правка коробок) — подсказка кнопки столбцов «в скрытых столбцах N вопрос»', async () => {
       const { user } = await openFile(hiddenAsk())
-      expect(hiddenText()).toBe('Скрыто 2 столбца')
+      expect(colsText()).toBe('Столбцы: 2 с вопросами из 4')
+      expect(hiddenText()).toBeNull()
 
       await boxesTo7(user)
 
-      expect(hiddenText()).toBe('Скрыто 2 столбца · в них 1 вопрос')
+      expect(colsText()).toBe('Столбцы: 2 с вопросами из 4')
+      expect(hiddenText()).toBe('в скрытых столбцах 1 вопрос')
       expect(headerTitles()).toEqual(['№', 'Артикул', 'Коробок'])
     })
 
@@ -4567,7 +5083,7 @@ describe('MarkingPage', () => {
 
       await user.keyboard('{F8}')
 
-      expect(colsRadio('Все столбцы').getAttribute('aria-checked')).toBe('true')
+      expect(colsText()).toBe('Столбцы: все 4')
       expect(activeCell()).toBe('Итого пар, строка 2')
       expectOpen('Итого пар', 3)
       expect(hiddenText()).toBeNull()
@@ -4578,7 +5094,7 @@ describe('MarkingPage', () => {
 
       await user.type(within(await openCell(user, 'Количество коробок', 2)).getByRole('textbox'), '10{Enter}')
 
-      expect(colsRadio('Все столбцы').getAttribute('aria-checked')).toBe('true')
+      expect(colsText()).toBe('Столбцы: все 4')
       expect(activeCell()).toBe('Итого пар, строка 1')
       expectOpen('Итого пар', 2)
     })
@@ -4589,7 +5105,7 @@ describe('MarkingPage', () => {
 
       await user.click(within(sidePanel('Вопросы')).getByRole('button', { name: /^Итого пар/ }))
 
-      expect(colsRadio('Все столбцы').getAttribute('aria-checked')).toBe('true')
+      expect(colsText()).toBe('Столбцы: все 4')
       expectOpen('Итого пар', 3)
     })
 
@@ -4601,7 +5117,7 @@ describe('MarkingPage', () => {
 
       fireEvent.click(within(remarksRegion()).getByRole('button', { name: 'Показать строку 1' }))
 
-      expect(colsRadio('Все столбцы').getAttribute('aria-checked')).toBe('true')
+      expect(colsText()).toBe('Столбцы: все 5')
       expect(tableTd(2, 'Коробок').classList.contains('mk-flash')).toBe(true)
     })
 
@@ -4617,7 +5133,8 @@ describe('MarkingPage', () => {
       expect(activeCell()).toBeNull()
       expect(selected()).toEqual([])
       noDialog()
-      expect(hiddenText()).toBe('Скрыто 2 столбца · в них 1 вопрос')
+      expect(colsText()).toBe('Столбцы: 2 с вопросами из 4')
+      expect(hiddenText()).toBe('в скрытых столбцах 1 вопрос')
     })
 
     it('«С вопросами»: выделение в скрытом столбце снимается, окошко фильтра скрытого столбца закрывается; активная в видимом — остаётся', async () => {
@@ -4648,12 +5165,12 @@ describe('MarkingPage', () => {
 
       await waitFor(() => expect(sheetSelectValue()).toBe('Лист2'))
       await screen.findByRole('grid')
-      expect(colsText()).toBe('*С вопросами 2 · Все столбцы 4')
+      expect(colsText()).toBe('Столбцы: 2 с вопросами из 4')
       expect(headerTitles()).toEqual(['№', 'Артикул', 'Коробок'])
     })
 
     describe('«Оценить по фото» — набор заново, выбор человека остаётся', () => {
-      const estimate = (user: Ev) => user.click(screen.getByRole('button', { name: 'Оценить по фото' }))
+      const estimate = (user: Ev) => moreAction(user, 'Оценить по фото')
       // После оценки: вопросы в детской — нет, в коробках, парах и итого — есть.
       function estimated() {
         const data = counts()
@@ -4670,7 +5187,7 @@ describe('MarkingPage', () => {
 
         await estimate(user)
 
-        await waitFor(() => expect(colsText()).toBe('С вопросами 4 · *Все столбцы 5'))
+        await waitFor(() => expect(colsText()).toBe('Столбцы: все 5'))
         expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
         askColumns()
         expect(headerTitles()).toEqual(['№', 'Артикул', 'Коробок', 'Пар в коробке', 'Итого пар'])
@@ -4682,7 +5199,7 @@ describe('MarkingPage', () => {
 
         await estimate(user)
 
-        await waitFor(() => expect(colsText()).toBe('*С вопросами 4 · Все столбцы 5'))
+        await waitFor(() => expect(colsText()).toBe('Столбцы: 4 с вопросами из 5'))
         expect(headerTitles()).toEqual(['№', 'Артикул', 'Коробок', 'Пар в коробке', 'Итого пар'])
       })
 
@@ -4813,7 +5330,7 @@ describe('MarkingPage', () => {
   })
 
   describe('заполнение выделенного: полоса, Ctrl+Enter, переход к следующему решению', () => {
-    const shownLine = () => within(statusBar()).getByText(/^Показано/).textContent
+    const shownLine = shownStatus
     // n одинаковых строк без вопросов: марка «Adidas» как есть.
     function sameRows(n: number) {
       const data = answered()
@@ -4956,12 +5473,12 @@ describe('MarkingPage', () => {
 
       expect(filterChip()).toBeNull()
       noDialog()
-      expect(shownLine()).toBe('Показано 4 из 4 строк')
-      expect(within(statusBar()).getByText('Вопросов нет')).toBeTruthy()
+      expect([shownLine(), visibleRows().length]).toEqual([null, 4])
+      expect(pathLeft()).toBe(0)
       expect([3, 4].map((row) => tableCell(row, 'Пол'))).toEqual(['Женский', 'Женский'])
     })
 
-    it('«Отвечать на вопросы» до последнего решения из одной ячейки, ответ одиночный (Enter) — окошко закрыто, фильтр столбца снят, видны все строки', async () => {
+    it('«Ответить на N» до последнего решения из одной ячейки, ответ одиночный (Enter) — окошко закрыто, фильтр столбца снят, видны все строки', async () => {
       const { user } = await openFile()
       await user.click(answerButton() as HTMLElement)
       await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Текстиль' }))
@@ -4979,12 +5496,12 @@ describe('MarkingPage', () => {
 
       noDialog()
       expect(filterChip()).toBeNull()
-      expect(shownLine()).toBe('Показано 4 из 4 строк')
-      expect(within(statusBar()).getByText('Вопросов нет')).toBeTruthy()
+      expect([shownLine(), visibleRows().length]).toEqual([null, 4])
+      expect(pathLeft()).toBe(0)
       expect(tableCell(3, 'Размеры')).toBe('36-41')
     })
 
-    it('чип фильтра: решение ставит его, «Показано X из Y» его учитывает; крестик снимает фильтр, выделенными остаются только ранее видимые строки', async () => {
+    it('чип фильтра: решение ставит его, «Показано X из Y» его учитывает; крестик «Снять фильтр столбца» снимает фильтр, выделенными остаются только ранее видимые строки', async () => {
       const { user } = await openFile()
       const popup = await openDecision(user, /^Материал верха:/)
       expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
@@ -4997,10 +5514,10 @@ describe('MarkingPage', () => {
       await user.keyboard('{Enter}')
       expect(shownLine()).toBe('Показано 1 из 4 строк')
 
-      await user.click(screen.getByRole('button', { name: 'Снять фильтр' }))
+      await user.click(screen.getByRole('button', { name: 'Снять фильтр столбца' }))
 
       expect(filterChip()).toBeNull()
-      expect(shownLine()).toBe('Показано 4 из 4 строк')
+      expect([shownLine(), visibleRows().length]).toEqual([null, 4])
       expect(screen.getByRole('grid').classList.contains('mk-filtered')).toBe(false)
       expect(selected()).toEqual(['Материал верха, строка 2'])
       expect(tableTd(2, 'Материал верха').getAttribute('aria-selected')).toBe('false')
@@ -5017,7 +5534,7 @@ describe('MarkingPage', () => {
       await openDecision(user, 'Итого пар: Строка 1, итого 125 не делится на 10 коробок, 1 ячейка')
 
       expect(filterChip()).toBeNull()
-      expect(shownLine()).toBe('Показано 2 из 2 строк')
+      expect([shownLine(), visibleRows().length]).toEqual([null, 2])
       expect(selected()).toEqual(['Итого пар, строка 1'])
       expectOpen('Итого пар', 2)
     })
@@ -5133,7 +5650,7 @@ describe('MarkingPage', () => {
       expectOpen('Материал верха', 3)
       expect(filterChip()).toBeNull()
       expect(selected()).toEqual(['Материал верха, строка 2'])
-      expect(shownLine()).toBe('Показано 4 из 4 строк')
+      expect([shownLine(), visibleRows().length]).toEqual([null, 4])
     })
 
     it('галочка «Запомнить» снята, крестик чипа — галочка всё ещё снята, Ctrl+Enter не запоминает; на следующем решении галочка снова включена', async () => {
@@ -5147,7 +5664,7 @@ describe('MarkingPage', () => {
       await user.click(rememberBox() as HTMLElement)
       expect(rememberBox()?.checked).toBe(false)
 
-      await user.click(screen.getByRole('button', { name: 'Снять фильтр' }))
+      await user.click(screen.getByRole('button', { name: 'Снять фильтр столбца' }))
 
       expect(filterChip()).toBeNull()
       expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
@@ -5174,7 +5691,7 @@ describe('MarkingPage', () => {
 
       expect(filterChip()).toBeNull()
       noDialog()
-      expect(shownLine()).toBe('Показано 4 из 4 строк')
+      expect([shownLine(), visibleRows().length]).toEqual([null, 4])
       expect([2, 3].map((row) => tableCell(row, 'Материал верха'))).toEqual(['выберите', 'выберите'])
       expect([2, 3].map((row) => statusClass(tableTd(row, 'Материал верха')))).toEqual(['mk-ask', 'mk-ask'])
     })
@@ -5216,7 +5733,7 @@ describe('MarkingPage', () => {
       const { user } = await openFile()
       await openDecision(user, /^Материал верха:/)
 
-      await user.click(screen.getByRole('button', { name: 'Снять фильтр' }))
+      await user.click(screen.getByRole('button', { name: 'Снять фильтр столбца' }))
 
       expect(filterChip()).toBeNull()
       expect(activeCell()).toBe('Материал верха, строка 1')
@@ -5290,25 +5807,29 @@ describe('MarkingPage', () => {
   })
 
   describe('главная кнопка по этапу', () => {
-    // Кнопки шапки страницы (какие показаны) и главные среди них (primary: без класса secondary).
-    // «Отвечать на вопросы» — с числом решений в подписи («Отвечать на вопросы · 3»).
-    const MAIN = ['Отвечать на вопросы', 'Проверить', 'Проверить заново', 'Скопировать для сайта', 'Скачать Excel']
-    const headButton = (name: string) => within(headActions()).queryByRole('button', { name: name === 'Отвечать на вопросы' ? /^Отвечать на вопросы · \d+$/ : name })
-    const shown = () => MAIN.filter((name) => headButton(name))
+    // Кнопки шапки (главная, если есть) и пункты меню «⋯» — одним списком: главная в меню не повторяется.
+    // Главные среди кнопок шапки — primary: без класса secondary. «Ответить» — с числом решений в подписи («Ответить на 3»).
+    // Было: в шапке видимые кнопки «Ответить на N», «Проверить», «Скопировать для сайта», «Скачать Excel».
+    const MAIN = ['Ответить', 'Проверить', 'Проверить заново', 'Скопировать для сайта']
+    const headButton = (name: string) => within(headActions()).queryByRole('button', { name: name === 'Ответить' ? /^Ответить на \d+$/ : name })
+    const shown = () => [...MAIN.filter((name) => headButton(name)), ...moreLabels()]
     const primary = () => MAIN.filter((name) => { const button = headButton(name); return button !== null && !button.classList.contains('secondary') })
     const check = (remarks: MarkingRemark[], checked = 3) => ({ remarks, checked, ai: { used: [], error: '' } })
+    const MENU = ['Оценить по фото', 'Скачать Excel', 'Скопировать для робота']
 
-    it('есть вопросы — одна главная «Отвечать на вопросы · N», «Проверить» и «Скопировать для сайта» не показываются', async () => {
+    it('есть вопросы — одна главная «Ответить на N», «Проверить» и «Скопировать для сайта» — в меню «⋯», недоступны с причиной', async () => {
       await openFile()
-      expect(shown()).toEqual(['Отвечать на вопросы', 'Скачать Excel'])
-      expect(primary()).toEqual(['Отвечать на вопросы'])
-      expect(answerButton()?.textContent).toBe('Отвечать на вопросы · 3')
+      expect(shown()).toEqual(['Ответить', ...MENU, 'Проверить', 'Скопировать для сайта'])
+      expect(primary()).toEqual(['Ответить'])
+      expect(answerButton()?.textContent).toBe('Ответить на 3')
+      expect(peekMore(() => [moreItem('Проверить').disabled, moreItem('Скопировать для сайта').disabled])).toEqual([true, true])
+      expect(moreNote('Скопировать для сайта')).toBe('сначала ответьте на вопросы сайта')
     })
 
-    it('видна полоса заполнения — «Отвечать на вопросы» вторичная, главная — «Заполнить»; полосы нет — снова главная; главная на экране одна', async () => {
-      // Главные (без класса secondary) кнопки шапки и полосы заполнения.
+    it('видна полоса заполнения — «Ответить» вторичная, главная — «Заполнить»; полосы нет — снова главная; главная на экране одна', async () => {
+      // Главные (без класса secondary, не значки) кнопки шапки и полосы заполнения.
       const primaries = () => [...within(headActions()).getAllByRole('button'), ...(fillBar() ? within(fillBar() as HTMLElement).getAllByRole('button') : [])]
-        .filter((button) => !button.classList.contains('secondary'))
+        .filter((button) => !button.classList.contains('secondary') && !button.classList.contains('icon-button'))
       const { user } = await openFile()
       expect(primaries()).toEqual([answerButton()])
 
@@ -5325,32 +5846,35 @@ describe('MarkingPage', () => {
       expect(primaries()).toEqual([answerButton()])
     })
 
-    it('вопросы есть и замечания есть — главная по-прежнему «Отвечать на вопросы»', async () => {
+    it('вопросы есть и замечания есть — главная по-прежнему «Ответить»', async () => {
       await openFile(sample({ check: check([{ rows: [5], field: 'upper', text: 'Не из списка' }]) }))
-      expect(shown()).toEqual(['Отвечать на вопросы', 'Скачать Excel'])
-      expect(primary()).toEqual(['Отвечать на вопросы'])
+      expect(shown()).toEqual(['Ответить', ...MENU, 'Проверить', 'Скопировать для сайта'])
+      expect(primary()).toEqual(['Ответить'])
     })
 
     it('вопросов нет, проверки не было (или ничего не проверено) — «Проверить»', async () => {
       await openFile(answered())
-      expect(shown()).toEqual(['Проверить', 'Скопировать для сайта', 'Скачать Excel'])
+      expect(shown()).toEqual(['Проверить', ...MENU, 'Скопировать для сайта'])
       expect(primary()).toEqual(['Проверить'])
       cleanup()
 
       await openFile(answered({ check: check([], 0) }))
-      expect(shown()).toEqual(['Проверить', 'Скопировать для сайта', 'Скачать Excel'])
+      expect(shown()).toEqual(['Проверить', ...MENU, 'Скопировать для сайта'])
       expect(primary()).toEqual(['Проверить'])
     })
 
-    it('после проверки остались неразобранные замечания — главной нет, «Проверить» вторичная', async () => {
+    it('после проверки остались неразобранные замечания — главной нет, «Проверить» — доступный пункт меню «⋯»', async () => {
       await openFile(answered({ check: check([{ rows: [3], field: 'gender', text: 'Пол не указан' }]) }))
-      expect(shown()).toEqual(['Проверить', 'Скопировать для сайта', 'Скачать Excel'])
+      expect(shown()).toEqual([...MENU, 'Проверить', 'Скопировать для сайта'])
       expect(primary()).toEqual([])
+      expect(mainButton()).toBeNull()
+      expect(peekMore(() => moreItem('Проверить').disabled)).toBe(false)
+      expect(moreNote('Проверить')).toBeNull()
     })
 
-    it('после проверки замечаний нет — в шапке «Скопировать для сайта» (главная) и «Скачать Excel», «Проверить заново» — в строке', async () => {
+    it('после проверки замечаний нет — в шапке «Скопировать для сайта» (главная), «Скачать Excel» — в меню, «Проверить заново» — в строке', async () => {
       await openFile(answered({ check: check([]) }))
-      expect(shown()).toEqual(['Скопировать для сайта', 'Скачать Excel'])
+      expect(shown()).toEqual(['Скопировать для сайта', ...MENU])
       expect(primary()).toEqual(['Скопировать для сайта'])
       expectCheckOk()
     })
@@ -5362,7 +5886,7 @@ describe('MarkingPage', () => {
       await user.click(within(remarksRegion()).getByRole('button', { name: 'Принять все подсказки (1)' }))
 
       expectCheckOk()
-      expect(shown()).toEqual(['Скопировать для сайта', 'Скачать Excel'])
+      expect(shown()).toEqual(['Скопировать для сайта', ...MENU])
       expect(primary()).toEqual(['Скопировать для сайта'])
     })
 
@@ -5372,7 +5896,7 @@ describe('MarkingPage', () => {
       await user.click(within(remarksRegion()).getByRole('button', { name: 'Оставить' }))
 
       expectCheckOk()
-      expect(shown()).toEqual(['Скопировать для сайта', 'Скачать Excel'])
+      expect(shown()).toEqual(['Скопировать для сайта', ...MENU])
       expect(primary()).toEqual(['Скопировать для сайта'])
 
       await user.click(screen.getByRole('button', { name: 'Отменить правку' }))
@@ -5380,7 +5904,7 @@ describe('MarkingPage', () => {
       expect(checkOk()).toBeUndefined()
       expect(captions(remarksRegion())).toEqual(['Строка 4 · Материал верха'])
       expect(screen.queryByRole('button', { name: 'Проверить заново' })).toBeNull()
-      expect(shown()).toEqual(['Проверить', 'Скопировать для сайта', 'Скачать Excel'])
+      expect(shown()).toEqual([...MENU, 'Проверить', 'Скопировать для сайта'])
       expect(primary()).toEqual([])
     })
 
@@ -5388,11 +5912,11 @@ describe('MarkingPage', () => {
       checkFile.mockResolvedValue(check([]))
       const { user } = await openFile(answered())
 
-      await user.click(screen.getByRole('button', { name: 'Проверить' }))
+      await user.click(stageAction('Проверить'))
 
       await waitFor(() => expect(checkOk()).toBeTruthy())
       expectCheckOk()
-      expect(shown()).toEqual(['Скопировать для сайта', 'Скачать Excel'])
+      expect(shown()).toEqual(['Скопировать для сайта', ...MENU])
       expect(primary()).toEqual(['Скопировать для сайта'])
 
       checkFile.mockResolvedValue(check([{ rows: [5], field: 'upper', text: 'Не из списка' }]))
@@ -5404,7 +5928,7 @@ describe('MarkingPage', () => {
       expect(captions(remarksRegion())).toEqual(['Строка 4 · Материал верха'])
       expect(checkOk()).toBeUndefined()
       expect(screen.queryByRole('button', { name: 'Проверить заново' })).toBeNull()
-      expect(shown()).toEqual(['Проверить', 'Скопировать для сайта', 'Скачать Excel'])
+      expect(shown()).toEqual([...MENU, 'Проверить', 'Скопировать для сайта'])
       expect(primary()).toEqual([])
     })
 
@@ -5417,14 +5941,14 @@ describe('MarkingPage', () => {
       await waitFor(() => expect(checkFile).toHaveBeenCalledTimes(1))
       await waitFor(() => expect(checkOk()).toBeTruthy())
       expectCheckOk()
-      expect(shown()).toEqual(['Скопировать для сайта', 'Скачать Excel'])
+      expect(shown()).toEqual(['Скопировать для сайта', ...MENU])
     })
 
-    it('ответ на последний вопрос — вместо «Отвечать на вопросы» главной становится «Проверить»', async () => {
+    it('ответ на последний вопрос — вместо «Ответить на N» главной становится «Проверить»', async () => {
       const data = answered()
       data.rows[1].cells.sizes.status = 'ask'
       const { user } = await openFile(data)
-      expect(primary()).toEqual(['Отвечать на вопросы'])
+      expect(primary()).toEqual(['Ответить'])
 
       await user.type(within(await openCell(user, 'Размеры', 3)).getByRole('textbox'), '{Enter}')
 
@@ -5664,7 +6188,7 @@ describe('MarkingPage', () => {
       expect(shownStatus()).toBe('Показано 3 из 4 строк')
       expect(selected()).toEqual(['Торговая марка, строка 1', 'Торговая марка, строка 2', 'Торговая марка, строка 3'])
 
-      await user.click(screen.getByRole('button', { name: 'Снять фильтр' }))
+      await user.click(screen.getByRole('button', { name: 'Снять фильтр столбца' }))
       expect(filterChip()).toBeNull()
       expect(filterOn('Торговая марка')).toBe(false)
     })
@@ -5697,7 +6221,7 @@ describe('MarkingPage', () => {
       expect(filterChip()).toBeNull()
       expect(filterOn('Торговая марка')).toBe(false)
       expect(filterOn('Материал верха')).toBe(false)
-      expect(shownStatus()).toBe('Показано 4 из 4 строк')
+      expect([shownStatus(), visibleRows().length]).toEqual([null, 4])
       expect(selected()).toEqual(['Торговая марка, строка 1', 'Торговая марка, строка 2', 'Торговая марка, строка 3', 'Торговая марка, строка 4'])
       noDialog()
 
@@ -5771,7 +6295,7 @@ describe('MarkingPage', () => {
 
       noDialog()
       expect(tableCell(3, 'Размеры')).toBe('36-41')
-      expect(within(statusBar()).getByText('Вопросов нет')).toBeTruthy()
+      expect(pathLeft()).toBe(0)
       expect(filterChip()).toBe('Размеры: в файле содержит “--”')
       expect(shownStatus()).toBe('Показано 1 из 4 строк')
     })
@@ -5787,7 +6311,7 @@ describe('MarkingPage', () => {
       await user.keyboard('{F8}')
 
       expect(filterChip()).toBeNull()
-      expect(shownStatus()).toBe('Показано 4 из 4 строк')
+      expect([shownStatus(), visibleRows().length]).toEqual([null, 4])
       expectOpen('Материал верха', 2)
     })
 
@@ -5873,7 +6397,7 @@ describe('MarkingPage', () => {
       const writeText = vi.fn().mockResolvedValue(undefined)
       stubClipboard(writeText)
 
-      await user.click(screen.getByRole('button', { name: 'Скопировать для сайта' }))
+      await user.click(stageAction('Скопировать для сайта'))
 
       expect(writeText).toHaveBeenCalledTimes(1)
       expect(writeText).toHaveBeenCalledWith(
@@ -5930,22 +6454,26 @@ describe('MarkingPage', () => {
       const { user } = await openFile(answered())
       stubClipboard(vi.fn().mockRejectedValue(new Error('нет доступа')))
 
-      await user.click(screen.getByRole('button', { name: 'Скопировать для сайта' }))
+      await user.click(stageAction('Скопировать для сайта'))
 
       expect((await screen.findByRole('alert')).textContent).toBe('Не удалось скопировать: нет доступа')
       expect(screen.queryByText(/Скопировано строк/)).toBeNull()
       expect(markExported).not.toHaveBeenCalled()
     })
 
-    const copyButton = () => screen.getByRole('button', { name: 'Скопировать для сайта' }) as HTMLButtonElement
+    const copyButton = () => stageAction('Скопировать для сайта') as HTMLButtonElement
 
-    it('с вопросами кнопки нет (вместо неё «Отвечать на вопросы · N»), буфер не трогается; без вопросов — доступна', async () => {
-      await openFile()
+    // Было: с вопросами кнопки нет совсем. Теперь — недоступный пункт меню «⋯» с причиной; щелчок ничего не делает.
+    it('с вопросами в шапке кнопки нет (вместо неё «Ответить на N»), в меню «⋯» — недоступна с причиной, буфер не трогается; без вопросов — доступна', async () => {
+      const { user } = await openFile()
       const writeText = vi.fn().mockResolvedValue(undefined)
       stubClipboard(writeText)
 
-      expect(screen.queryByRole('button', { name: 'Скопировать для сайта' })).toBeNull()
+      expect(within(headActions()).queryByRole('button', { name: 'Скопировать для сайта' })).toBeNull()
       expect(answerButton()).toBeTruthy()
+      expect(peekMore(() => moreItem('Скопировать для сайта').disabled)).toBe(true)
+      expect(moreNote('Скопировать для сайта')).toBe('сначала ответьте на вопросы сайта')
+      await moreAction(user, 'Скопировать для сайта')
       await act(async () => undefined)
       expect(writeText).not.toHaveBeenCalled()
       expect(screen.queryByText(/Скопировано строк/)).toBeNull()
@@ -5984,7 +6512,7 @@ describe('MarkingPage', () => {
       checkFile.mockResolvedValue({ remarks: [{ rows: [3], field: 'gender', text: 'Пол не указан', suggestion: 'Женский' }], checked: 3, ai: { used: ['first'], error: '' } })
       const { user } = await openFile(answered())
       stubClipboard(vi.fn().mockResolvedValue(undefined))
-      await user.click(screen.getByRole('button', { name: 'Проверить' }))
+      await user.click(stageAction('Проверить'))
       const block = await findRemarks()
       await user.click(copyButton())
       expect(await screen.findByText(/^Скопировано строк: 4/)).toBeTruthy()
@@ -6200,7 +6728,7 @@ describe('MarkingPage', () => {
       })
     })
 
-    const robotButton = () => screen.getByRole('button', { name: 'Скопировать для робота' }) as HTMLButtonElement
+    const robotButton = () => moreItem('Скопировать для робота') as HTMLButtonElement
 
     it('«Скопировать для робота» (и при вопросах): сначала досылает правку, потом данные робота — JSON в буфер, инструкция и закладка', async () => {
       const data = { etlMarkRobot: 1, file: 'заказ.xlsx', rows: [{ row: 2 }] }
@@ -6281,7 +6809,7 @@ describe('MarkingPage', () => {
       data.fields.push({ key: 'document', title: 'Документ соответствия', rule: true })
       data.rows.forEach((row, i) => { row.cells.document = i === 0 ? cell('', '', 'ask') : cell('', 'ДС', 'ok', { by: 'правило' }) })
       const { user } = await openFile(data)
-      expect(colsRadio('С вопросами').getAttribute('aria-checked')).toBe('true')
+      expect(colsText()).toBe('Столбцы: 2 с вопросами из 5')
       expect(headerTitles()).toEqual(['№', 'Торговая марка', 'Документ'])
       // Правка в видимом столбце до копирования.
       await choose(user, 'Торговая марка', 3, 'Adidas')
@@ -6556,7 +7084,7 @@ describe('MarkingPage', () => {
       checkFile.mockResolvedValue({ remarks: [], checked: 3, ai: { used: [], error: '' } })
 
       typeSizes(2, '37')
-      fireEvent.click(screen.getByRole('button', { name: 'Проверить' }))
+      fireEvent.click(stageAction('Проверить'))
       await settle()
 
       expect(saveFile).toHaveBeenCalledTimes(1)
@@ -6577,13 +7105,13 @@ describe('MarkingPage', () => {
       saveFile.mockRejectedValueOnce(new Error('сеть недоступна'))
 
       typeSizes(2, '37')
-      fireEvent.click(screen.getByRole('button', { name: 'Проверить' }))
+      fireEvent.click(stageAction('Проверить'))
       await settle()
 
       expect(saveFile).toHaveBeenCalledTimes(1)
       expect(checkFile).not.toHaveBeenCalled()
       expect(screen.getByText('Не сохранено: сеть недоступна')).toBeTruthy()
-      expect((screen.getByRole('button', { name: 'Проверить' }) as HTMLButtonElement).disabled).toBe(false)
+      expect((stageAction('Проверить') as HTMLButtonElement).disabled).toBe(false)
     })
 
     it('«Скачать Excel» с несохранённой правкой: сначала сохранение, скачивание — только после его ответа', async () => {
@@ -6613,7 +7141,7 @@ describe('MarkingPage', () => {
 
       expect(exportFile).not.toHaveBeenCalled()
       expect(screen.getByText('Не сохранено: сеть недоступна')).toBeTruthy()
-      expect(screen.getByRole('button', { name: 'Скачать Excel' })).toBeTruthy()
+      expect(moreItem('Скачать Excel')).toBeTruthy()
     })
 
     it('уход со страницы с несохранённой правкой — отправляется сразу, без задержки', async () => {
@@ -6811,7 +7339,7 @@ describe('MarkingPage', () => {
       photoKinds.mockResolvedValue(sample())
 
       typeSizes(2, '37')
-      fireEvent.click(screen.getByRole('button', { name: 'Оценить по фото' }))
+      fireEvent.click(moreItem('Оценить по фото'))
       await settle()
 
       expect(sentSizes(0)).toEqual(['37', '36--41', '40', '38'])
@@ -6823,7 +7351,7 @@ describe('MarkingPage', () => {
       photoKinds.mockClear()
       saveFile.mockRejectedValue(new Error('сеть недоступна'))
       typeSizes(2, '37')
-      fireEvent.click(screen.getByRole('button', { name: 'Оценить по фото' }))
+      fireEvent.click(moreItem('Оценить по фото'))
       await settle()
 
       expect(photoKinds).not.toHaveBeenCalled()
@@ -6888,7 +7416,7 @@ describe('MarkingPage', () => {
       const fresh: MarkingRemark = { rows: [4], field: 'sizes', text: 'Размер 40 без пары' }
       checkFile.mockResolvedValue({ remarks: [fresh], checked: 3, ai: { used: [], error: '' } })
 
-      fireEvent.click(screen.getByRole('button', { name: 'Проверить' }))
+      fireEvent.click(stageAction('Проверить'))
       await settle()
       expect(saveFile).toHaveBeenCalledTimes(1)
       expect(saveFile.mock.calls[0][3]).toEqual([remarks[1]])
@@ -7059,31 +7587,40 @@ describe('MarkingPage: поля правила маркировок', () => {
     await openDecision(user, 'Нет в правиле: нет правила, 2 строки')
 
     expect(document.querySelector('.mk-filter-chip')).toBeNull()
-    expect(within(statusBar()).getByText('Показано 4 из 4 строк')).toBeTruthy()
+    expect([shownStatus(), visibleRows().length]).toEqual([null, 4])
     expect(selected()).toEqual(['Документ соответствия, строка 1', 'Документ соответствия, строка 3'])
     expect(dialog('Документ соответствия')).toBeTruthy()
     expect(cellButton('Документ соответствия', 2).getAttribute('aria-expanded')).toBe('true')
   })
 
-  it('вопросы правила не держат «Проверить» и «Скопировать для сайта» («Отвечать на вопросы» нет); вкладка «Вопросы», фильтр и F8 их считают', async () => {
+  it('вопросы правила не держат «Проверить» и «Скопировать для сайта» («Ответить на N» нет); вкладка «Вопросы», фильтр и F8 их считают', async () => {
     await openFile(withDocument([rule('Д-1'), rule('Д-1'), rule('Д-1'), cell('', '', 'ask')], answered()))
 
     expect(answerButton()).toBeNull()
-    expect((screen.getByRole('button', { name: 'Проверить' }) as HTMLButtonElement).disabled).toBe(false)
-    expect((screen.getByRole('button', { name: 'Скопировать для сайта' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((stageAction('Проверить') as HTMLButtonElement).disabled).toBe(false)
+    expect((stageAction('Скопировать для сайта') as HTMLButtonElement).disabled).toBe(false)
     expect(within(sidePanel('Вопросы')).getByRole('button', { name: 'Нет в правиле: нет значения по правилу, 1 строка' })).toBeTruthy()
-    expect(within(statusBar()).getByText('Осталось 1 решение')).toBeTruthy()
+    expect(pathLeft()).toBe(1)
+    // В пути: «Вопросы» пройдены (вопросов сайта нет), решение правила — прямоугольник «rule», подпись — для робота и Excel.
+    expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · На сайт: впереди')
+    expect(pathKinds()).toEqual(['rule'])
+    expect(pathNote()).toBe('1 по правилу — нужны роботу и Excel')
     expect(tabCount('С вопросами')).toBe(1)
     fireEvent.keyDown(document.body, { key: 'F8', code: 'F8' })
     expect(dialog('Документ соответствия')).toBeTruthy()
   })
 
-  it('«Отвечать на вопросы» появляется только из-за вопросов полей сайта; N в подписи — все решения, включая правило', async () => {
+  // Было: «Отвечать на вопросы · N», N — все решения, включая правило. Теперь N — только решения полей сайта; решение
+  // правила видно в пути файла отдельным прямоугольником.
+  it('«Ответить на N» появляется только из-за вопросов полей сайта; N в подписи — решения полей сайта, правило — в пути', async () => {
     // sample(): 3 решения полей сайта в строках 2–4; вопрос правила (без пояснения) — в строке 5, ещё одно решение.
     await openFile(withDocument([rule('Д-1'), rule('Д-1'), rule('Д-1'), cell('', '', 'ask')]))
 
-    expect(answerButton()?.textContent).toBe('Отвечать на вопросы · 4')
-    expect(screen.queryByRole('button', { name: 'Проверить' })).toBeNull()
+    expect(answerButton()?.textContent).toBe('Ответить на 3')
+    expect(within(headActions()).queryByRole('button', { name: 'Проверить' })).toBeNull()
+    expect(peekMore(() => moreItem('Проверить').disabled)).toBe(true)
+    expect(pathKinds()).toEqual(['site', 'site', 'site', 'rule'])
+    expect(pathSolved()).toBe('Решения: 0 из 4 решено')
     expect(tabCount('С вопросами')).toBe(4)
   })
 
@@ -7106,14 +7643,14 @@ describe('MarkingPage: поля правила маркировок', () => {
 
   it('Delete в поле правила — пустая правка человека, не вопрос', async () => {
     const { user } = await openFile(withDocument([rule('Д-1'), rule('Д-1'), rule('Д-1'), rule('Д-1')], answered()))
-    expect(within(statusBar()).getByText('Вопросов нет')).toBeTruthy()
+    expect(pathLeft()).toBe(0)
 
     await user.click(cellButton('Документ соответствия', 2))
     await user.keyboard('{Delete}')
 
     expect(tableCell(2, 'Документ')).toBe('—')
     expect(statusClass(tableTd(2, 'Документ'))).toBe('mk-fixed mk-rule')
-    expect(within(statusBar()).getByText('Вопросов нет')).toBeTruthy()
+    expect(pathLeft()).toBe(0)
     expect(tabCount('С вопросами')).toBe(0)
   })
 
@@ -7147,13 +7684,14 @@ describe('MarkingPage: поля правила маркировок', () => {
   }
   const askCards = () => Array.from(sidePanel('Вопросы').querySelectorAll('.mk-ask-card')) as HTMLElement[]
 
-  it('одно пояснение в трёх полях правила — одно решение: «Отвечать на вопросы · 4», «Решено 0 из 4»; карточка «Нет в правиле» последней, метки полей, один пункт', async () => {
+  it('одно пояснение в трёх полях правила — одно решение: «Ответить на 3», «Решено 0 из 4»; карточка «Нет в правиле» последней, метки полей, один пункт', async () => {
     await openFile(threeRuleFields())
 
-    // 3 решения полей сайта + 1 пункт правила (а групп правила — 3).
-    expect(answerButton()?.textContent).toBe('Отвечать на вопросы · 4')
+    // 3 решения полей сайта + 1 пункт правила (а групп правила — 3); на кнопке — только решения полей сайта.
+    expect(answerButton()?.textContent).toBe('Ответить на 3')
+    expect(pathKinds()).toEqual(['site', 'site', 'site', 'rule'])
     expect(sidePanel('Вопросы').querySelector('.mk-side-progress p')?.textContent).toBe('Решено 0 из 4')
-    expect(within(statusBar()).getByText('Осталось 4 решения')).toBeTruthy()
+    expect(pathLeft()).toBe(4)
     expect(within(sidePanel('Вопросы')).getAllByRole('heading', { level: 3 }).map((h) => h.textContent))
       .toEqual(['Материал верха2 строки', 'Пол2 строки', 'Размеры1 строка', 'Нет в правиле3 строки'])
     const ruleCard = askCards()[3]
@@ -7177,7 +7715,7 @@ describe('MarkingPage: поля правила маркировок', () => {
     // Пункт правила — одно решение на все поля: пока остались производитель и КП ВЭД, решённым не считается.
     expect(within(sidePanel('Вопросы')).getByRole('button', { name: 'Нет в правиле: нет правила, 2 строки' })).toBeTruthy()
     expect(sidePanel('Вопросы').querySelector('.mk-side-progress p')?.textContent).toBe('Решено 0 из 4')
-    expect(within(statusBar()).getByText('Осталось 4 решения')).toBeTruthy()
+    expect(pathLeft()).toBe(4)
     expect(Array.from(askCards()[3].querySelectorAll('.tag'), (tag) => tag.textContent)).toEqual(['Производитель', 'КП ВЭД'])
   })
 
@@ -7241,8 +7779,10 @@ describe('MarkingPage: поля правила маркировок', () => {
     expect(ruleCard.querySelector('.mk-ask-item-note')).toBeNull()
     expect(within(ruleCard).getByText('Сочетаний верха и вида обуви нет в правиле — впишите значения вручную')).toBeTruthy()
     expect(Array.from(ruleCard.querySelectorAll('.tag'), (tag) => tag.textContent)).toEqual(['Документ', 'КП ВЭД', 'GPC'])
-    // 3 решения полей сайта + 2 сочетания (групп правила — 6).
-    expect(answerButton()?.textContent).toBe('Отвечать на вопросы · 5')
+    // 3 решения полей сайта + 2 сочетания (групп правила — 6); на кнопке — только решения полей сайта.
+    expect(answerButton()?.textContent).toBe('Ответить на 3')
+    expect(pathKinds()).toEqual(['site', 'site', 'site', 'rule', 'rule'])
+    expect(pathNote()).toBe('3 мешают проверке · 2 по правилу, можно позже')
   })
 
   it('после Ctrl+Enter — то же сочетание в следующем поле правила; заполнено во всех полях — второе сочетание в первом поле с ним', async () => {
@@ -7266,7 +7806,9 @@ describe('MarkingPage: поля правила маркировок', () => {
     expect(selected()).toEqual(['Документ соответствия, строка 3', 'Документ соответствия, строка 4'])
     expectOpen('Документ соответствия', 4)
     expect(rulePoints()).toEqual(['Нет в правиле: Текстиль + Кеды, 2 строки'])
-    expect(answerButton()?.textContent).toBe('Отвечать на вопросы · 4')
+    // Решено одно сочетание: на кнопке по-прежнему 3 решения полей сайта, в пути — один решённый прямоугольник.
+    expect(answerButton()?.textContent).toBe('Ответить на 3')
+    expect(pathKinds()).toEqual(['solved', 'site', 'site', 'site', 'rule'])
     expect([2, 3].map((row) => [tableCell(row, 'Документ'), tableCell(row, 'КП ВЭД'), tableCell(row, 'GPC')])).toEqual([['ДС-1', '15.21', '101'], ['ДС-1', '15.21', '101']])
   })
 
@@ -7303,7 +7845,7 @@ describe('MarkingPage: карточки вкладки «Вопросы»', () =
     .filter((button) => button.getAttribute('aria-current') === 'true').map((button) => button.getAttribute('aria-label'))
   const itemLabels = () => Array.from(askPanel().querySelectorAll('.mk-ask-item'), (button) => button.getAttribute('aria-label'))
 
-  it('«Отвечать на вопросы» открывает первый пункт панели (карточка с большим числом строк), а не первое по порядку поле', async () => {
+  it('«Ответить на N» открывает первый пункт панели (карточка с большим числом строк), а не первое по порядку поле', async () => {
     // Пустой пол — в строках 3, 4, 5 (3 строки) — больше, чем у «Материала верха» (2).
     const data = sample()
     data.rows[3].cells.gender = cell('', '', 'ask')
@@ -7579,7 +8121,7 @@ describe('MarkingPage: окно строк', () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
 
-    await user.click(screen.getByRole('button', { name: 'Скопировать для сайта' }))
+    await user.click(stageAction('Скопировать для сайта'))
 
     expect(writeText).toHaveBeenCalledTimes(1)
     const lines = (writeText.mock.calls[0][0] as string).split('\r\n')
