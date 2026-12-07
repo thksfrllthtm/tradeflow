@@ -1,6 +1,6 @@
 /* Маркировки: каркас — .directory-page и .dir-head (list-page.css); список файлов — классы списка партий NTIN (nct.css).
-   Страница файла — на высоту экрана: шапка, сообщения, панель инструментов, строка fx, ряд «таблица | боковая панель»
-   (у каждой своя прокрутка; шапка и столбцы «№», «Фото» и «Артикул» таблицы закреплены), строка состояния. */
+   Страница файла — на высоту экрана: шапка, сообщения, панель инструментов, строка fx со строкой состояния справа,
+   ряд «таблица | боковая панель» (у каждой своя прокрутка; шапка и столбцы «№», «Фото» и «Артикул» таблицы закреплены). */
 
 /* Список: загрузка файла — зона на всю оставшуюся высоту. Подписи хода работы длиннее, чем у партий NTIN, — столбец шире. */
 .mk-page > .drop-zone { flex: 1 1 auto; }
@@ -56,8 +56,10 @@
 .mk-swatch.mk-by-rule { background: var(--tf-chip); }
 .mk-swatch-remark { color: var(--tf-warn-text); }
 
+/* Ряд над таблицей: строка fx тянется и сжимается, строка состояния — справа. */
+.mk-fx-row { display: flex; flex: none; align-items: center; gap: 8px 16px; }
 /* Строка fx: поле и строка, метка fx, значение, откуда оно — в одну строку; не помещается — обрезается многоточием. */
-.mk-fx { display: flex; flex: none; align-items: center; gap: 12px; min-height: var(--h-md); padding: 0 12px; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); font-size: var(--fs-md); line-height: var(--lh-text); white-space: nowrap; }
+.mk-fx { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: 12px; min-height: var(--h-md); padding: 0 12px; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); font-size: var(--fs-md); line-height: var(--lh-text); white-space: nowrap; }
 .mk-fx-cell { flex: none; color: var(--tf-text-2); }
 .mk-fx-cell b { color: var(--tf-text); font-weight: 600; }
 .mk-fx-label { flex: none; padding-left: 12px; border-left: 1px solid var(--tf-border-inner); color: var(--tf-muted); font-family: var(--tf-mono); font-size: var(--fs-sm); font-style: italic; }
@@ -140,7 +142,7 @@
 .mk-fillbar-remember input { margin: 0; }
 .mk-fillbar-note { color: var(--tf-muted); font-size: var(--fs-sm); }
 
-/* Строка состояния под таблицей и панелью. */
+/* Строка состояния — справа от строки fx. */
 .mk-statusbar { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 4px 24px; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 
 /* Замечания проверки — вкладка боковой панели. Шапка: сколько групп и строк, «Принять все подсказки». Группа замечаний:
@@ -300,6 +302,9 @@ table.sheet.mk-table tbody td[aria-selected="true"] { background-image: linear-g
   /* Свёрнутая панель — строка под таблицей, вкладки горизонтально. */
   .mk-side > .mk-side-rail { flex-direction: row; }
   .mk-side > .mk-side-rail button { flex: 1 1 0; width: auto; height: 30px; padding: 0 6px; writing-mode: horizontal-tb; }
+  /* Строка состояния — под строкой fx. */
+  .mk-fx-row { flex-wrap: wrap; }
+  .mk-fx-row > .mk-fx, .mk-fx-row > .mk-statusbar { flex: 1 1 100%; }
 }
 /* Телефон: переключатель на всю ширину (list-page.css), подпись группы — над ним. */
 @media (max-width: 560px) {

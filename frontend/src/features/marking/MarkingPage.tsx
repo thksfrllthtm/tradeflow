@@ -1140,6 +1140,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           </span>
         </div>
         {save.state === 'error' && <Alert action={<button type="button" className="button-link" onClick={() => void retrySave()}>Повторить</button>}>Не сохранено: {save.message}{copyStale ? '. Таблицу изменили после копирования — скопируйте заново.' : markPending && '. Скопированное не отмечено «выгружено».'}</Alert>}
+        {/* Над таблицей: строка fx и справа строка состояния — таблица тянется до низа страницы. */}
+        <div className="mk-fx-row">
         {/* Строка fx — активная ячейка: поле и строка, значение, откуда оно (как «что в файле» в окошке). */}
         <div className="mk-fx" aria-label="Активная ячейка" role="group">
           {current && activeRow && activeField && activeCell ? <>
@@ -1148,6 +1150,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             <span className="mk-fx-value">{activeCell.value || <span className="dir-none">{activeCell.status === 'ask' ? (activeField.options ? 'выберите' : 'укажите') : '—'}</span>}</span>
             <CellSource className="mk-fx-source" field={activeField} cell={activeCell} sourceRow={activeRow.sourceRow} linked={linkedSources(result, activeRow, activeField.key)} />
           </> : <span className="dir-none">Выберите ячейку</span>}
+        </div>
+        <div className="mk-statusbar">
+          <span>Показано {shown.length} из {result.rows.length} {plural(result.rows.length, 'строки', 'строк', 'строк')}</span>
+          <span>{decisionsLeft > 0 ? `Осталось ${decisionsLeft} ${plural(decisionsLeft, 'решение', 'решения', 'решений')}` : 'Вопросов нет'}</span>
+          {counts.auto > 0 && <span>Исправлено автоматически: {counts.auto}</span>}
+          {hiddenCols > 0 && <span>Скрыто {hiddenCols} {plural(hiddenCols, 'столбец', 'столбца', 'столбцов')}{hiddenAsks > 0 && ` · в них ${hiddenAsks} ${plural(hiddenAsks, 'вопрос', 'вопроса', 'вопросов')}`}</span>}
+        </div>
         </div>
         {/* Таблица (своя прокрутка) и боковая панель 300px (своя; скрывается в полосу с вкладками). */}
         <div className={sideHidden ? 'mk-work mk-side-off' : 'mk-work'}>
@@ -1348,12 +1357,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         {toast && <Toast key={toast.id} tone="ok" action={{ label: 'Отменить', onClick: undoFill }} onClose={() => setToast(null)}>
           {`${plural(toast.filled, 'Заполнена', 'Заполнены', 'Заполнено')} ${toast.filled} ${plural(toast.filled, 'ячейка', 'ячейки', 'ячеек')}`}
         </Toast>}
-        <div className="mk-statusbar">
-          <span>Показано {shown.length} из {result.rows.length} {plural(result.rows.length, 'строки', 'строк', 'строк')}</span>
-          <span>{decisionsLeft > 0 ? `Осталось ${decisionsLeft} ${plural(decisionsLeft, 'решение', 'решения', 'решений')}` : 'Вопросов нет'}</span>
-          {counts.auto > 0 && <span>Исправлено автоматически: {counts.auto}</span>}
-          {hiddenCols > 0 && <span>Скрыто {hiddenCols} {plural(hiddenCols, 'столбец', 'столбца', 'столбцов')}{hiddenAsks > 0 && ` · в них ${hiddenAsks} ${plural(hiddenAsks, 'вопрос', 'вопроса', 'вопросов')}`}</span>}
-        </div>
       </>}
 
       {/* Ширина — в CSS (.mk-pop-cell): с ней окошко меряется уже при первом размещении. Какие ячейки заполнятся —

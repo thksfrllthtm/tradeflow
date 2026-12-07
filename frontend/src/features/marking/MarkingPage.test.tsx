@@ -432,13 +432,15 @@ describe('MarkingPage', () => {
       expect(autoLine()).toBe('Исправлено автоматически: 3')
     })
 
-    it('«Исправлено автоматически» — в строке состояния под таблицей, а не в панели инструментов', async () => {
+    it('«Исправлено автоматически» — в строке состояния над таблицей (ряд fx, не внутри «Активная ячейка»), а не в панели инструментов', async () => {
       await openFile()
 
       const auto = screen.getByText(/^Исправлено автоматически:/)
       expect(auto.closest('.mk-statusbar')).toBe(statusBar())
       expect(auto.closest('.mk-toolbar')).toBeNull()
-      expect(screen.getByRole('grid').compareDocumentPosition(auto) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(statusBar().parentElement).toBe(screen.getByRole('group', { name: 'Активная ячейка' }).parentElement)
+      expect(auto.closest('[role="group"]')).toBeNull()
+      expect(screen.getByRole('grid').compareDocumentPosition(auto) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
       // Одна такая строка.
       expect(screen.getAllByText(/^Исправлено автоматически:/)).toHaveLength(1)
     })
