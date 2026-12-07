@@ -13,6 +13,7 @@ import { estimateName, estimateSubtitle } from '@/shared/lib/estimateTitle'
 import { GoodsEstimateSummary } from '@/shared/types/goods'
 import { greeting, longDate, updatedText } from './homeText'
 import { ReferenceChat } from './ReferenceChat/ReferenceChat'
+import { SnowDecor } from '@/shared/xmas/SnowDecor'
 import '@/shared/styles/list-page.css'
 import './HomePage.css'
 
@@ -75,12 +76,15 @@ export function HomePage({ user, onLogout }: { user: User; onLogout: () => void 
             <div className="home-actions">
               {estimator && <Link className="card home-action primary" href={paths.goods()} onClick={createEstimate} title="Загрузите инвойс Excel и получите расчёт растаможки">
                 <ActionBody icon={<PlusIcon />} title="Новая смета" text="Загрузите инвойс Excel и получите расчёт растаможки" />
+                <SnowDecor caps={[{ left: 32, width: 184, seed: 3 }]} figures={[{ src: 'gift-cream.svg', width: 26, cx: 65 }, { src: 'snowman.svg', height: 35, cx: 140 }, { src: 'tree.svg', height: 23, cx: 191 }]} />
               </Link>}
               <Link className="card home-action" href={paths.nomenclature} title="Полная номенклатура ТН ВЭД ЕАЭС: поиск кода, ставки пошлины и НДС">
                 <ActionBody icon={<BookIcon />} title="Номенклатура ТН ВЭД" text="Поиск кода, ставки пошлины и НДС" />
+                <SnowDecor caps={[{ left: 200, width: 112, seed: 7 }]} />
               </Link>
               {canUtilFee(user) && <Link className="card home-action" href={paths.utilFee} title="Расчёт утильсбора за товар или упаковку">
                 <ActionBody icon={<CalculatorIcon />} title="Утильсбор" text="Расчёт утильсбора за товар или упаковку" />
+                <SnowDecor caps={[{ left: 24, width: 96, seed: 11 }]} />
               </Link>}
               {canExportCheck(user) && <Link className="card home-action" href={paths.exportCheck} title="Сравнить инвойс с экспортной декларацией из Китая: итоги, реквизиты и каждая строка">
                 <ActionBody icon={<CheckIcon />} title="Сверка экспортной" text="Инвойс против экспортной декларации КНР" />
@@ -115,7 +119,13 @@ export function HomePage({ user, onLogout }: { user: User; onLogout: () => void 
                 </div>}
             </section>}
           </aside>
-          <div className="home-chat"><ReferenceChat /></div>
+          <div className="home-chat">
+            <ReferenceChat />
+            <SnowDecor caps={[{ left: 424, width: 240, seed: 1 }, { left: 872, width: 160, seed: 5 }]} figures={[
+              { src: 'gift-red.svg', width: 23, cx: 454 }, { src: 'tree.svg', height: 35, cx: 564 }, { src: 'tree.svg', height: 22, cx: 621 }, { src: 'gift-blue.svg', width: 16, cx: 653 },
+              { src: 'tree.svg', height: 26, cx: 906 }, { src: 'gift-green.svg', width: 26, cx: 949 }, { src: 'tree.svg', height: 30, cx: 998 },
+            ]} />
+          </div>
         </div>
       </div>
     </main>

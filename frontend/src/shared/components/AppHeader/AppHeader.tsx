@@ -7,6 +7,8 @@ import { RatesConverter } from './RatesConverter'
 import { HintsPanel } from './HintsPanel'
 import { BookIcon, ChevronDownIcon } from '../icons'
 import { Menu, usePopover } from '../Popover/Popover'
+import { Garland } from '@/shared/xmas/Garland'
+import { xmasOn } from '@/shared/xmas/season'
 import './AppHeader.css'
 
 // home — главная, на неё ведут логотип и пункт «Главная».
@@ -80,7 +82,8 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
       // Свёрнут — добавляем, на сколько пункт станет шире со страницей (текст и промежуток перед ним).
       const extra = !page && active && fullWidth.current ? fullWidth.current - width(active) : 0
       const style = getComputedStyle(header)
-      const items = [...header.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el.offsetParent !== null)
+      // Гирлянда лежит поверх шапки (position: absolute) и места в строке не занимает.
+      const items = [...header.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el.offsetParent !== null && !el.classList.contains('xmas-garland'))
       let need = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + (parseFloat(style.columnGap) || 0) * Math.max(0, items.length - 1)
       for (const el of items) {
         if (!el.classList.contains('app-header-nav')) { need += width(el); continue }
@@ -105,7 +108,7 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
 
   return <header className="app-header" ref={headerRef}>
     <Link className="app-header-brand" href={paths.home} aria-label="TradeFlow — на главную">
-      <img className="app-header-logo" src="/tradeflow-c.svg" alt="" width="32" height="32" />
+      <img className="app-header-logo" src={xmasOn ? '/xmas/tradeflow-ny-hat.svg' : '/tradeflow-c.svg'} alt="" width="32" height="32" />
       <span className="app-header-name">TradeFlow</span>
     </Link>
     <nav className="app-header-nav" aria-label="Разделы">
@@ -135,6 +138,7 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
         <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); onLogout() }}>Выйти</button>
       </>}
     </HeaderMenu>
+    <Garland />
   </header>
 }
 
