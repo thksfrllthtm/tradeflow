@@ -143,6 +143,12 @@
 .dir-table-wrap.mk-table-wrap { min-height: 0; }
 .mk-table { --mk-no-w: 48px; --mk-photo-w: 0px; width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-md); }
 .mk-table tbody tr { cursor: default; }
+/* Распорка вместо строк за окном прокрутки (высота — style): без границ и отступов, иначе высота разойдётся со строками. */
+table.sheet.mk-table tbody tr.mk-spacer > td { padding: 0; border: 0; background: none; }
+/* Невидимая полоса в заголовке — ширина столбца по самому длинному тексту ячейки (style width в ch), шрифтом ячеек;
+   поля правила — не шире их обрезанной ячейки (280 минус отступы кнопки). */
+.mk-col-size { display: block; height: 0; font-size: var(--fs-md); }
+.mk-col-size-rule { max-width: 260px; }
 /* Заголовки закреплены сверху; короткие, длинные — не больше двух строк (без max-width в прокручиваемой обёртке не переносятся). */
 .mk-table th { position: sticky; top: 0; z-index: var(--z-raised); height: var(--row-head); padding: 0 10px; font-size: var(--fs-sm); text-align: left; white-space: normal; }
 .mk-table td { height: var(--row-sheet); padding: 0 10px; color: var(--tf-text); vertical-align: middle; white-space: nowrap; }

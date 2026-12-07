@@ -7008,3 +7008,182 @@ describe('MarkingPage: поля правила маркировок', () => {
     expect(within(fxBar()).getByText('нет кода для 40–45')).toBeTruthy()
   })
 })
+
+describe('MarkingPage: окно строк', () => {
+  // В jsdom раскладки нет: подменяем ровно то, что меряет страница, — высоту обёртки таблицы (clientHeight у .mk-table-wrap)
+  // и высоту строки tbody (getBoundingClientRect). Обёртка 400 px, строка 30 px: в обёртку входит ceil(400 / 30) + 1 = 15
+  // строк, окно — они и по 20 строк запаса сверху и снизу. Прокрутка обёртки — scrollTop (в jsdom простое свойство) и
+  // событие scroll; замер — в requestAnimationFrame (в jsdom vitest он есть: pretendToBeVisual, настоящий таймер ~16 мс).
+  const ROW_H = 30
+  let wrapH = 400
+  const rect = (height: number) => ({ top: 0, bottom: height, left: 0, right: 800, width: 800, height, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
+  beforeEach(() => {
+    wrapH = 400
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true, get(this: HTMLElement) { return this.classList.contains('mk-table-wrap') ? wrapH : 0 },
+    })
+    Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+      configurable: true, value(this: HTMLElement) { return rect(this instanceof HTMLTableRowElement && this.parentElement?.tagName === 'TBODY' ? ROW_H : 0) },
+    })
+  })
+  afterEach(() => {
+    cleanup()
+    Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight')
+    Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
+  })
+
+  // 200 строк файла (2–201): марка решена, размеры — номер строки файла (строки различимы), пол — вопрос в каждой строке
+  // (текст «муж»), материал — вопрос только в строке файла 152 (№ 151). ok — все вопросы отвечены (пол «Мужской»).
+  function big(ok = false): MarkingFile {
+    return sample({ rows: Array.from({ length: 200 }, (_, i) => ({ sourceRow: i + 2, cells: {
+      brand: cell('Nike', 'Nike', 'ok'),
+      upper: i === 150 && !ok ? cell('кожзам', '', 'ask') : cell('текстиль', 'Текстиль', 'ok'),
+      gender: ok ? cell('муж', 'Мужской', 'ok') : cell('муж', '', 'ask'),
+      sizes: cell(`${i + 2}`, `${i + 2}`, 'ok'),
+    } })) })
+  }
+  // № строк (столбец «№»), нарисованных в tbody, и высоты распорок по порядку.
+  const drawnNumbers = () => Array.from(grid().querySelectorAll<HTMLTableRowElement>('tbody > tr[aria-rowindex]'), (tr) => Number(tr.cells[0].textContent))
+  const spacers = () => Array.from(grid().querySelectorAll<HTMLTableCellElement>('tbody > tr.mk-spacer > td'), (td) => td.style.height)
+  // № from…to включительно.
+  const numbers = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
+  const wrapEl = () => grid().parentElement as HTMLElement
+  // Прокрутить обёртку и дождаться кадра, в котором страница меряет окно (наш кадр — после её кадра).
+  async function scrollWrap(top: number) {
+    wrapEl().scrollTop = top
+    fireEvent.scroll(wrapEl())
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+  }
+  // Строка (позиция pos, высота 30) целиком в видимой части обёртки.
+  const inView = (pos: number) => {
+    const top = wrapEl().scrollTop
+    expect(pos * ROW_H).toBeGreaterThanOrEqual(top)
+    expect((pos + 1) * ROW_H).toBeLessThanOrEqual(top + wrapH)
+  }
+
+  it('обёртка с высотой: в DOM окно (15 + 20 запаса = 35 строк), внизу распорка на остальные 165 строк; aria-rowcount — строки + шапка', async () => {
+    await openFile(big())
+
+    expect(drawnNumbers()).toEqual(numbers(1, 35))
+    expect(spacers()).toEqual([`${165 * 30}px`])
+    expect(grid().getAttribute('aria-rowcount')).toBe('201')
+    const rows = grid().querySelectorAll('tbody > tr[aria-rowindex]')
+    expect(rows[0].getAttribute('aria-rowindex')).toBe('2')
+    expect(rows[rows.length - 1].getAttribute('aria-rowindex')).toBe('36')
+    // Распорка — на всю ширину таблицы: № + «Торговая марка» (видна всегда), «Материал верха» и «Пол» (с вопросами).
+    expect(headerTitles()).toEqual(['№', 'Торговая марка', 'Материал верха', 'Пол'])
+    expect((grid().querySelector('tr.mk-spacer > td') as HTMLTableCellElement).colSpan).toBe(4)
+    expect(grid().querySelector('tr.mk-spacer')?.getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('прокрутка на 3000 px (строка 100 вверху) — окно № 81–135, строка с tabIndex 0 (№ 1) остаётся; распорки пересчитаны', async () => {
+    await openFile(big())
+
+    await scrollWrap(3000)
+
+    expect(drawnNumbers()).toEqual([1, ...numbers(81, 135)])
+    // Между № 1 и № 81 — 79 строк, после № 135 — 65.
+    expect(spacers()).toEqual([`${79 * 30}px`, `${65 * 30}px`])
+    expect(cellButton('Торговая марка', 2).tabIndex).toBe(0)
+    expect(grid().getAttribute('aria-rowcount')).toBe('201')
+
+    // Обратно наверх — снова первое окно.
+    await scrollWrap(0)
+    expect(drawnNumbers()).toEqual(numbers(1, 35))
+    expect(spacers()).toEqual([`${165 * 30}px`])
+  })
+
+  it('F8 к вопросу далеко за окном (строка файла 152): обёртка прокручена к нему, ячейка нарисована, активна, окошко открыто', async () => {
+    const { user } = await openFile(big())
+    expect(tableRow(152)).toBeUndefined()
+    expect(wrapEl().scrollTop).toBe(0)
+
+    await user.keyboard('{F8}')
+
+    expect(await screen.findByRole('dialog', { name: 'Материал верха' })).toBeTruthy()
+    expectOpen('Материал верха', 152)
+    expect(activeCell()).toBe('Материал верха, строка 151')
+    expect(selected()).toEqual(['Материал верха, строка 151'])
+    // Позиция 150 — в видимой части обёртки, а не только в запасе.
+    inView(150)
+    expect(drawnNumbers()).toContain(151)
+  })
+
+  it('стрелка ↓ с последней нарисованной строки (№ 35): следующая (№ 36) нарисована, активна, в фокусе и видна', async () => {
+    const { user } = await openFile(big())
+    expect(drawnNumbers().at(-1)).toBe(35)
+    await user.click(cellButton('Пол', 36))
+    expect(activeCell()).toBe('Пол, строка 35')
+
+    await user.keyboard('{ArrowDown}')
+
+    expect(activeCell()).toBe('Пол, строка 36')
+    expect(document.activeElement).toBe(cellButton('Пол', 37))
+    expect(selected()).toEqual(['Пол, строка 36'])
+    inView(35)
+    noDialog()
+  })
+
+  it('активная строка (№ 6) остаётся в DOM после прокрутки далеко от неё, распорки — до, между и после', async () => {
+    const { user } = await openFile(big())
+    await user.click(cellButton('Пол', 7))
+
+    await scrollWrap(3000)
+
+    expect(drawnNumbers()).toEqual([6, ...numbers(81, 135)])
+    expect(spacers()).toEqual([`${5 * 30}px`, `${74 * 30}px`, `${65 * 30}px`])
+    expect(activeCell()).toBe('Пол, строка 6')
+    expect(tableRow(7).getAttribute('aria-rowindex')).toBe('7')
+    expect(cellButton('Пол', 7).tabIndex).toBe(0)
+  })
+
+  it('Ctrl+Пробел при окне — выделен весь столбец (200 ячеек, а не 35 нарисованных); Ctrl+Enter заполняет все 200, и неотрисованные', async () => {
+    const { user } = await openFile(big())
+    expect(drawnNumbers()).toHaveLength(35)
+
+    await selectColumn(user, 'Пол', 2)
+
+    expect(fillBarText()).toBe('“муж” → выберите значение · 200 ячеек')
+    // В DOM выделены только нарисованные — их 35.
+    expect(selected()).toHaveLength(35)
+
+    await fillSelected(user, 'Мужской')
+
+    await waitFor(() => expect(saveFile).toHaveBeenCalled(), { timeout: 2000 })
+    const rows = saveFile.mock.calls.at(-1)?.[2] as MarkingRow[]
+    expect(rows.map((row) => row.sourceRow)).toEqual(numbers(2, 201))
+    expect(rows.map((row) => row.cells.gender.value)).toEqual(Array(200).fill('Мужской'))
+
+    // И в таблице: последняя строка после прокрутки к ней — «Мужской».
+    await backToTable(user)
+    await scrollWrap(199 * ROW_H)
+    expect(tableCell(201, 'Пол')).toBe('Мужской')
+  })
+
+  it('«Скопировать для сайта» при окне — в буфере все 200 строк, а не нарисованные', async () => {
+    const { user } = await openFile(big(true))
+    expect(drawnNumbers()).toHaveLength(35)
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+
+    await user.click(screen.getByRole('button', { name: 'Скопировать для сайта' }))
+
+    expect(writeText).toHaveBeenCalledTimes(1)
+    const lines = (writeText.mock.calls[0][0] as string).split('\r\n')
+    expect(lines).toHaveLength(202)
+    expect(lines[0]).toBe('Торговая марка\tМатериал верха\tПол\tРазмеры')
+    expect(lines.slice(1, 201).map((line) => line.split('\t')[3])).toEqual(numbers(2, 201).map(String))
+    expect(lines[200]).toBe('Nike\tТекстиль\tМужской\t201')
+    expect(lines[201]).toBe('')
+    expect(await screen.findByText('Скопировано строк: 200. Как вставить на m-ark.asia:')).toBeTruthy()
+  })
+
+  it('высота обёртки 0 (скрыта, jsdom) — рисуются все 200 строк, распорок нет', async () => {
+    wrapH = 0
+    await openFile(big())
+
+    expect(drawnNumbers()).toEqual(numbers(1, 200))
+    expect(spacers()).toEqual([])
+    expect(grid().getAttribute('aria-rowcount')).toBe('201')
+  })
+})
