@@ -908,7 +908,8 @@ describe('MarkingPage', () => {
       const headers = within(screen.getByRole('grid')).getAllByRole('columnheader')
       expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
       // Бейдж с числом вопросов — только у столбцов с вопросами (детская строки 3, пары в коробке строки 2).
-      expect(headers.map((header) => header.querySelector('.mk-col-ask')?.textContent ?? null)).toEqual([null, null, '1', null, '1', null])
+      // Видимое число — первый узел бейджа (за ним — скрытый текст для скринридера).
+      expect(headers.map((header) => header.querySelector('.mk-col-ask')?.firstChild?.textContent ?? null)).toEqual([null, null, '1', null, '1', null])
       // Полное название — подсказкой на тексте заголовка (span.mk-th), не на th: над бейджем — только его подсказка.
       expect(headers.map((header) => header.getAttribute('title'))).toEqual(['Номер строки', null, null, null, null, null])
       expect(headers.slice(1).map((header) => header.querySelector('span.mk-th')?.getAttribute('title') ?? null))
@@ -1603,13 +1604,12 @@ describe('MarkingPage', () => {
       data.rows[0].cells.totalPairs = cell('120', '120', 'ok')
       data.rows[1].cells.sizes = cell('36-40', '36-40', 'ok')
       const { user } = await openFile(data)
-allColumns()
+      allColumns()
 
-      const popup = await openCell(user, 'Размерный ряд', 2)
+      await openCell(user, 'Размерный ряд', 2)
       expect(fxSource()).toBe('G «Размерный ряд»: 36 37 38 39 40\nH (без заголовка): 1 2 3 2 2')
       // Названия — как в шапке таблицы; пустой текст в файле — «не указано».
       expect(fxNotes()).toEqual(['В файле · строка 2', 'Коробок: 10', 'Пар в коробке: не указано', 'Итого пар: 120'])
-      expect(popup.querySelector('.mk-pop-source')).toBeNull()
       await user.keyboard('{Escape}')
 
       // У поля не из количеств связанных строк нет.
@@ -1640,7 +1640,7 @@ allColumns()
         data.rows[0].cells.document = cell('', 'ДС', 'ok')
         data.rows[1].cells.document = cell('', 'ДС', 'ok', { from: 'по правилу' })
         const { user } = await openFile(data)
-allColumns()
+        allColumns()
 
         for (const row of [2, 3]) {
           await user.click(cellButton('Документ', row))
@@ -1753,7 +1753,7 @@ allColumns()
 
     it('пары в коробке → итого пересчитывается в этой строке', async () => {
       const { user } = await openFile(counts())
-allColumns()
+      allColumns()
       const input = within(await openCell(user, 'Количество пар в одной коробке', 2)).getByRole('textbox')
 
       await user.type(input, '12')
@@ -1768,7 +1768,7 @@ allColumns()
     it('итого не делится на коробки — итого под вопросом с введённым значением, пустые пары в коробке как были', async () => {
       // В counts() пустые пары строки 2 уже ждут ответа (ask), детская строки 3 — тоже.
       const { user } = await openFile(counts())
-allColumns()
+      allColumns()
       expect(tabs()).toBe('Все 2 · Вопросы 2 · Правки человека 0 · ИИ 0 · ИИ заменил 0 · Замечания 0')
       expect(askCells()).toBe('Остались ячейки без ответа: 2')
       const input = within(await openCell(user, 'Итого пар', 2)).getByRole('textbox')
@@ -1817,7 +1817,7 @@ allColumns()
 
     it('коробки очищены после пар, посчитанных из итого, — пары в коробке очищаются, итого остаётся', async () => {
       const { user } = await openFile(counts())
-allColumns()
+      allColumns()
       await user.type(within(await openCell(user, 'Итого пар', 2)).getByRole('textbox'), '120{Enter}')
       expect(tableCell(2, 'Пар в коробке')).toBe('12')
 
@@ -1832,7 +1832,7 @@ allColumns()
 
     it('коробки очищены после посчитанного итого — итого очищается', async () => {
       const { user } = await openFile(counts())
-allColumns()
+      allColumns()
       await user.type(within(await openCell(user, 'Количество пар в одной коробке', 2)).getByRole('textbox'), '12{Enter}')
       expect(tableCell(2, 'Итого пар')).toBe('120')
 
@@ -1882,7 +1882,7 @@ allColumns()
       const { user } = await openFile()
       const header = filterButton('Материал верха').closest('th') as HTMLElement
       const count = header.querySelector('.mk-col-ask') as HTMLElement
-      expect(count.textContent).toBe('2')
+      expect(count.firstChild?.textContent).toBe('2')
       expect(count.tagName).toBe('SPAN')
       expect(screen.queryByRole('button', { name: /^Заполнить столбец/ })).toBeNull()
 
@@ -2046,7 +2046,7 @@ allColumns()
       const data = sample()
       data.rows = data.rows.slice(0, 1)
       const { user } = await openFile(data)
-allColumns()
+      allColumns()
 
       // Размеры: текстовое поле (нет «Такой же текст»), пустых нет, строка одна.
       const popup = await openCell(user, 'Размеры', 2)
@@ -2070,7 +2070,7 @@ allColumns()
         boxes: cell('3', '3', 'ok'), pairsPerBox: cell('2', '2', 'ok'), totalPairs: cell('6', '6', 'ok'),
       } })
       const { user } = await openFile(data)
-allColumns()
+      allColumns()
       const popup = await openDecision(user, 'Количество коробок: (пусто), 2 ячейки')
       expect(selected()).toEqual(['Количество коробок, строка 1', 'Количество коробок, строка 2'])
 
@@ -2235,7 +2235,7 @@ allColumns()
       data.rows[1].cells.kind = cell('туфли', 'Ботинки', 'ai', { by: 'Claude Sonnet 5.5 · фото', was: 'Туфли' })
       data.rows[3].cells.kind = cell('туфли', 'Кроссовки', 'ai', { by: 'Claude Sonnet 5.5 · фото', was: 'Туфли' })
       const { user } = await openFile(data)
-allColumns()
+      allColumns()
 
       expect(tabs()).toBe('Все 4 · Вопросы 3 · Правки человека 0 · ИИ 3 · ИИ заменил 2 · Замечания 0')
       await pickFilter(user, 'ИИ заменил')
@@ -2730,7 +2730,7 @@ allColumns()
 
     it('Delete по пустой ячейке ничего не делает: ни вопрос, ни пустая без вопроса не меняются, истории нет', async () => {
       const { user } = await openFile(counts())
-allColumns()
+      allColumns()
       const undo = () => screen.getByRole('button', { name: 'Отменить правку' }) as HTMLButtonElement
       const total = () => cellButton('Итого пар', 2).closest('td') as HTMLElement
 
@@ -2922,7 +2922,7 @@ allColumns()
 
     it('ответ поверх ответа человека, запомненного до открытия страницы: отмена отзывает решение (прежнее не возвращает), повтор запоминает новый', async () => {
       const { user } = await openFile(answeredByHuman())
-allColumns()
+      allColumns()
       // Выделены обе ячейки «кожзам» — ответ запомнится.
       await selectCells(user, 'Материал верха', [2, 3])
       await fillSelected(user, 'Натуральная кожа')
@@ -2953,7 +2953,7 @@ allColumns()
       ['значение не из списка', { value: 'Кожзаменитель' }],
     ] as [string, Partial<MarkingCell>][])('прежнее значение — не ответ человека (%s): отмена тоже отзывает решение', async (_, prev) => {
       const { user } = await openFile(answeredByHuman(prev))
-allColumns()
+      allColumns()
       await selectCells(user, 'Материал верха', [2, 3])
       await fillSelected(user, 'Натуральная кожа')
       await backToTable(user)
@@ -3214,7 +3214,7 @@ allColumns()
         boxes: cell('3', '3', 'ok'), pairsPerBox: cell('2', '2', 'ok'), totalPairs: cell('6', '6', 'ok'),
       } })
       const { user } = await openFile(data)
-allColumns()
+      allColumns()
       await selectCells(user, 'Количество коробок', [2, 3])
       await fillSelectedText(user, '10')
       await backToTable(user)
@@ -4151,7 +4151,7 @@ allColumns()
       data.rows[0].cells.boxes = cell('10', '10', 'ok', { from: 'F «Коробок»' })
       data.rows[1].cells.child = cell('', 'Да', 'ai', { by: 'Claude · фото', was: 'Нет' })
       const { user } = await openFile(data)
-allColumns()
+      allColumns()
 
       await openCell(user, 'Количество коробок', 2)
       expect(fxCell()).toBe('Коробок · строка 1')
@@ -5349,19 +5349,20 @@ allColumns()
       expect(filterButton('Артикул').getAttribute('aria-label')).toBe('Фильтр: Артикул')
     })
 
-    it('счётчик вопросов в заголовке подписан «N вопрос/вопроса/вопросов»', async () => {
+    it('счётчик вопросов в заголовке читается «N вопрос/вопроса/вопросов» (слово — скрытым текстом .sr-only)', async () => {
       const data = sample()
       for (const row of data.rows) row.cells.sizes = cell('', '', 'ask')
       data.rows.push({ sourceRow: 6, cells: { ...data.rows[3].cells, sizes: cell('', '', 'ask') } })
       await openFile(data)
-      const label = (title: string) => (filterButton(title).closest('th') as HTMLElement).querySelector('.mk-col-ask')?.getAttribute('aria-label')
+      const badge = (title: string) => (filterButton(title).closest('th') as HTMLElement).querySelector('.mk-col-ask')
       // Верх — вопросы в строках 2, 3; размеры — во всех пяти.
-      expect(label('Материал верха')).toBe('2 вопроса')
-      expect(label('Размеры')).toBe('5 вопросов')
+      expect(badge('Материал верха')?.textContent).toBe('2 вопроса')
+      expect(badge('Материал верха')?.querySelector('.sr-only')?.textContent).toBe(' вопроса')
+      expect(badge('Размеры')?.textContent).toBe('5 вопросов')
       cleanup()
 
       await openFile()
-      expect((filterButton('Размеры').closest('th') as HTMLElement).querySelector('.mk-col-ask')?.getAttribute('aria-label')).toBe('1 вопрос')
+      expect(badge('Размеры')?.textContent).toBe('1 вопрос')
     })
 
     it('окошко: «Текст в файле / Значение в таблице», «Содержит…», «Только вопросы · N» включена; при ней — значения с вопросами и «ещё N решено», без неё — все и число ячеек', async () => {
@@ -6249,7 +6250,7 @@ allColumns()
 
     it('ответ сохранения приносит поля правила — они в таблице; это не правка: без записи истории и нового сохранения', async () => {
       await openFake(withRule())
-allColumns()
+      allColumns()
       saveFile.mockImplementation(async (_id, _sheet, rows) => ruleReply(rows))
 
       typeSizes(2, '37')
@@ -6268,7 +6269,7 @@ allColumns()
 
     it('правка во время запроса — его ответ не вливается (не затирает правку), поля правила приходят со следующим', async () => {
       await openFake(withRule())
-allColumns()
+      allColumns()
       const first = deferred(), second = deferred()
       saveFile.mockImplementation(async (_id, _sheet, rows) => {
         await (saveFile.mock.calls.length === 1 ? first : second).promise
@@ -6574,7 +6575,7 @@ allColumns()
       data.rows[0].cells.boxes = cell('', '', 'ask')
       data.rows[1].cells.boxes = cell('', '', 'ask')
       await openFake(data)
-allColumns()
+      allColumns()
       const before = tabs()
 
       fillManySync('Количество коробок', [2, 3], '', 'button')

@@ -124,16 +124,6 @@ export function sourceCells(result: MarkingResult, field: string, source: string
 export const rememberFits = (result: MarkingResult, field: string, source: string, value: string): boolean =>
   sameCells(result, field, source, value) > 1 || sourceCells(result, field, source) === 1
 
-// Новый результат: ответ человека во все ячейки поля с той же ошибкой (тот же текст из файла и то же значение from).
-// Варианты и пояснение остаются — понадобятся, если человек передумает.
-export function applyDecision<T extends MarkingResult>(result: T, field: string, source: string, from: string, value: string): T {
-  const key = sourceKey(source)
-  return {
-    ...result,
-    rows: result.rows.map((row) => sameAs(row.cells[field], key, from) ? applyEdit(row, field, value) : row),
-  }
-}
-
 // Сколько ячеек: human — зелёные правки (человек или расчёт, isGreenFix), auto — прочие исправления (словарь),
 // ai — решено ИИ, ask — ждёт ответа.
 export function countStatuses(result: MarkingResult) {
@@ -231,40 +221,11 @@ export function applyToRows<T extends MarkingResult>(result: T, field: string, s
   }
 }
 
-export type MarkingScope = 'cell' | 'same' | 'empty' | 'all'
-// Строки файла (sourceRow) поля field, куда уйдёт ответ при области scope; index — индекс открытой ячейки в result.rows.
-// cell — только она; same — та же ошибка (как applyDecision); empty — пустые ячейки поля плюс сама открытая;
-// all — все строки с ячейкой поля. Порядок — как в таблице, без повторов; строк без ячейки поля нет.
-// Поле правила маркировок (rule): пустые — только вопросы (пустая ok-ячейка ждёт данных строки, правка человека
-// навсегда закрыла бы её от пересчёта сервером).
-export function scopeRows(result: MarkingResult, field: string, index: number, scope: MarkingScope): number[] {
-  const open = result.rows[index]?.cells[field]
-  const key = open ? sourceKey(open.source) : ''
-  const rule = result.fields.some((item) => item.key === field && item.rule)
-  const fits = (cell: MarkingCell, i: number) =>
-    scope === 'all' || i === index || (scope === 'same' && open !== undefined && sameAs(cell, key, open.value)) ||
-    (scope === 'empty' && cell.value.trim() === '' && (!rule || cell.status === 'ask'))
-  const rows = result.rows.filter((row, i) => { const cell = row.cells[field]; return cell !== undefined && fits(cell, i) })
-  return [...new Set(rows.map((row) => row.sourceRow))]
-}
-
 // Вопросы по полям в порядке result.fields: только поля, где они есть.
 export function askByField(result: MarkingResult): { key: string; count: number }[] {
   return result.fields
     .map((field) => ({ key: field.key, count: result.rows.filter((row) => row.cells[field.key]?.status === 'ask').length }))
     .filter((item) => item.count > 0)
-}
-
-// Следующий вопрос после from в порядке чтения (строки сверху вниз, в строке — по порядку result.fields), по кругу;
-// from null — с начала таблицы; field — только в этом поле. Единственный вопрос — сама from — вернётся она. Вопросов нет — null.
-export function nextAsk(result: MarkingResult, from: { index: number; key: string } | null, field?: string): { index: number; key: string } | null {
-  const keys = result.fields.map((f) => f.key).filter((key) => field === undefined || key === field)
-  const asks = result.rows.flatMap((row, index) => keys.filter((key) => row.cells[key]?.status === 'ask').map((key) => ({ index, key })))
-  if (asks.length === 0) return null
-  if (!from) return asks[0]
-  const order = (key: string) => result.fields.findIndex((f) => f.key === key)
-  const fromOrder = order(from.key)
-  return asks.find((a) => a.index > from.index || (a.index === from.index && order(a.key) > fromOrder)) ?? asks[0]
 }
 
 // F8 (dir 1) — следующий вопрос по столбцам: ниже from.index в столбце from.key; в столбце больше нет — первый вопрос
@@ -359,7 +320,7 @@ export function filterOptions(result: MarkingResult, field: string, by: 'source'
 
 // Одно значение в строки indexes (индексы в result.rows, повторы считаются один раз) через applyToRows. Пустое значение
 // в несколько строк не ставим — всё пропущено. Подходят строки с ячейкой поля, в поле правила — только вопросы
-// (как scopeRows 'empty'); остальные — skipped. Ничего не подошло — тот же объект.
+// (пустая ok-ячейка ждёт данных строки, правка человека навсегда закрыла бы её от пересчёта сервером); остальные — skipped. Ничего не подошло — тот же объект.
 export function fillRows<T extends MarkingResult>(result: T, field: string, indexes: number[], value: string): { result: T; filled: number; skipped: number } {
   const unique = [...new Set(indexes)]
   const text = value.trim()

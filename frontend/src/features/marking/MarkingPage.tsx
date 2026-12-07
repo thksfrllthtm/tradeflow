@@ -1152,7 +1152,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                 {chars > 0 && <span className={field.rule ? 'mk-col-size mk-col-size-rule' : 'mk-col-size'} aria-hidden="true" style={{ width: `${chars + 2}ch` }} />}
                 <div className="mk-th-box">
                   <span className="mk-th" title={short ? field.title : undefined}>{short ?? field.title}</span>
-                  {count ? <span className="count warn mk-col-ask" aria-label={`${count} ${plural(count, 'вопрос', 'вопроса', 'вопросов')}`}>{count}</span> : null}
+                  {count ? <span className="count warn mk-col-ask">{count}<span className="sr-only"> {plural(count, 'вопрос', 'вопроса', 'вопросов')}</span></span> : null}
                   <IconButton size="xs" tone="ghost" className={filtered ? 'mk-col-filter active' : 'mk-col-filter'} label={`Фильтр: ${field.title}${filtered ? ' (включён)' : ''}`}
                     aria-haspopup="dialog" aria-expanded={filterField === field.key}
                     onClick={(event) => { filterAnchor.current = event.currentTarget; setFilterField((open) => open === field.key ? null : field.key) }}><FilterIcon size={14} /></IconButton>

@@ -19,6 +19,7 @@
 | Значение-«таблетка», фильтр | `.chip`, нажимаемый — `.chip-button` (`.active`, `.warn`, `.error`) | `base.css` |
 | Мелкая метка («ИИ», код валюты) | `.tag` | `base.css` |
 | Счётчик | `.count` (`.warn`, `.error`) | `base.css` |
+| Текст только для скринридера | `.sr-only` | `base.css` |
 | Код ТН ВЭД | `formatCode` (4-2-3-1), с копированием — `CopyCode` | `shared/tnved/codes.ts`, `CopyCode/` |
 | Выпадающее меню | `Menu` + `MenuItem` + `usePopover` | `Popover/Popover.tsx` |
 | Поповер, список у поля | `Popover` (`width="anchor"`, `role="listbox"` для списка поля) | `Popover/Popover.tsx` |

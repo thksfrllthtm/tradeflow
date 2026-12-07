@@ -174,8 +174,7 @@ table.sheet.mk-table tbody tr.mk-spacer > td { padding: 0; border: 0; background
 table.sheet.mk-table .mk-gap-before { border-left: 3px double var(--tf-border-strong); }
 table.sheet.mk-table tbody td.mk-fixed { background: var(--tf-ok-bg); }
 table.sheet.mk-table tbody td.mk-ai { background: var(--tf-info-bg); }
-/* Из памяти решений — зелёный «готового» слабее правки человека, текст зелёным; по правилу — нейтральный серый. */
-/* Из памяти решений — фон как у файла, текст зелёный (решал человек, но в прошлых файлах). */
+/* Из памяти решений — фон как у файла, текст зелёный (решал человек, но в прошлых файлах); по правилу — нейтральный серый. */
 table.sheet.mk-table tbody td.mk-memo { color: var(--tf-ok); }
 table.sheet.mk-table tbody td.mk-by-rule { background: var(--tf-chip); }
 /* Ждёт ответа — ещё и полоска слева, чтобы видеть без различения цвета; у артикула — вместе с разделителем. */
@@ -206,13 +205,13 @@ table.sheet.mk-table tbody td[aria-selected="true"] { background-image: linear-g
 .mk-thumb, .mk-thumb:hover:not(:disabled) { display: block; padding: 0; border: 0; border-radius: var(--tf-radius); background: none; cursor: zoom-in; }
 .mk-thumb img { display: block; width: 48px; height: 32px; object-fit: contain; }
 
-/* Окошко ячейки (Popover): шапка, «что в файле», поиск и список (или поле текста), подвал с галочкой.
-   Две вертикали: плашка, поле и подсветка пунктов — от края окошка (8px); тексты — на 20px (8 + 12).
+/* Окошко ячейки (Popover): шапка, поиск и список (или поле текста).
+   Две вертикали: поле и подсветка пунктов — от края окошка (8px); тексты — на 20px (8 + 12).
    Само окошко не прокручивается: не помещается по высоте — сжимается только список (до 4 пунктов), остальное на месте.
    Ширина и высота без потолка до первого размещения: Popover меряет полное окошко (список в 6 пунктов) и по нему
    решает, открываться вниз или вверх; потом потолок — место до края экрана (--popover-max). */
 .popover.mk-pop { width: 360px; max-height: var(--popover-max, none); gap: 8px; padding: 8px; overflow: hidden; }
-/* Окошко ячейки шире — «Куда» в одну строку. */
+/* Окошко ячейки шире общего. */
 .popover.mk-pop-cell { width: 440px; }
 .popover.mk-pop > * { flex: none; }
 .mk-pop input { margin: 0; }
@@ -220,13 +219,9 @@ table.sheet.mk-table tbody td[aria-selected="true"] { background-image: linear-g
 .mk-pop-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; padding: 0 12px; font-size: var(--fs-md); line-height: var(--lh-text); }
 .mk-pop-head b { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .mk-pop-head span { flex: none; color: var(--tf-muted); font-size: var(--fs-sm); white-space: nowrap; }
-/* Что в файле: подпись, сам текст, пояснение и кто решил. --tf-muted на --tf-chip — темнее --tf-faint (4.76:1). */
 /* Кнопки очистки в этом поиске нет — место под неё (SearchField.css) не резервируем. */
 .mk-pop .dir-search input:not(:placeholder-shown) { padding-right: 12px; }
-.mk-pop-source { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: var(--tf-radius); background: var(--tf-chip); line-height: var(--lh-text); overflow-wrap: anywhere; white-space: pre-line; }
-.mk-pop-source small { color: var(--tf-muted); font-size: var(--fs-sm); }
-/* Пояснения сервера начинаются со строчной («в файле не указана марка») — здесь это отдельные строки. */
-.mk-pop-source small::first-letter { text-transform: uppercase; }
+/* Текст из файла в строке fx (CellSource). */
 .mk-pop-source-text { color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; }
 /* Список: 6 пунктов по 36px, при нехватке места — не меньше 4 (короткий список — по содержимому); предложенные —
    группой сверху. Значок — у текущего значения. */
@@ -242,15 +237,6 @@ table.sheet.mk-table tbody td[aria-selected="true"] { background-image: linear-g
 .mk-pop-list .menu-item.active, .mk-pop-list .menu-item.active:hover { background: var(--tf-green-soft); }
 .mk-pop-list.keys .menu-item[aria-selected="true"] { box-shadow: inset 0 0 0 2px var(--tf-green); }
 .mk-pop-empty { margin: 0; padding: 8px 12px; color: var(--tf-muted); font-size: var(--fs-sm); }
-/* Подвал: под чертой; до черты 4px (gap 8 минус 4). */
-.mk-pop-foot { display: flex; align-items: center; gap: 8px; margin: -4px 0 0; padding: 8px 12px 0; border-top: 1px solid var(--tf-border-inner); color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 400; line-height: var(--lh-text); cursor: pointer; }
-/* Область ответа «Куда»: сегменты в одну строку (компактнее общих), под ними — мелко про запоминание.
-   Отступ подвала — как у поля и плашки (8px от края), а не текста. Не влезло (большие счётчики) — перенос, не обрезка. */
-.mk-pop-scope { flex-direction: column; align-items: stretch; gap: 4px; padding: 8px 0 0; cursor: default; }
-.mk-pop-scope .dir-seg { flex-wrap: wrap; }
-.mk-pop-scope .dir-seg button { flex: 1 1 auto; gap: 4px; padding: 0 6px; font-size: var(--fs-sm); }
-.mk-pop-scope .dir-seg .count { min-width: 18px; padding: 0 5px; }
-.mk-pop-scope small { padding: 0 12px; color: var(--tf-muted); font-size: var(--fs-xs); white-space: nowrap; }
 /* Окошко фильтра столбца: переключатель, поиск, «Только вопросы», список значений (прокручивается только он),
    внизу «Отмена» и «Показать N». Строка значения: галочка, текст, мелко — сколько решено, число справа. */
 .popover.mk-filter-pop { width: 360px; max-height: var(--popover-max, none); gap: 8px; padding: 8px; overflow: hidden; }
