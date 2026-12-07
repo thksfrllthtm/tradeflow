@@ -20,7 +20,7 @@ describe('AppHeader: администрирование', () => {
     expect(screen.getByRole('menuitem', { name: 'Обновление данных' })).toBeTruthy()
   })
 
-  it.each(['invoicer', 'marker', 'translator', 'accountant', 'broker'] as const)('%s не видит админских разделов', (role) => {
+  it.each(['invoicer', 'marker', 'moderator', 'translator', 'accountant', 'broker'] as const)('%s не видит админских разделов', (role) => {
     render(<AppHeader user={user(role)} section="home" onLogout={() => {}} />)
 
     expect(screen.queryByRole('button', { name: /Администрирование/ })).toBeNull()

@@ -358,31 +358,33 @@ func TestMarkingRoutesRequireAdmin(t *testing.T) {
 			t.Errorf("администратор GET %s: %d %s", target, response.Code, response.Body.String())
 		}
 	}
-	// Маркировщик проходит в файлы, но не в настройки ИИ.
-	marker, _ := markingServer(repository.RoleMarker)
-	if response := markingGet(marker, "/api/marking/files"); response.Code != http.StatusOK {
-		t.Errorf("маркировщик GET /api/marking/files: %d %s", response.Code, response.Body.String())
-	}
-	if response := markingGet(marker, "/api/marking/ai"); response.Code != http.StatusForbidden {
-		t.Errorf("маркировщик GET /api/marking/ai: %d", response.Code)
-	}
-	// Правило маркировок — только администратору.
-	marker, repo := markingServer(repository.RoleMarker)
-	if response := markingGet(marker, "/api/marking/rules"); response.Code != http.StatusForbidden {
-		t.Errorf("маркировщик GET /api/marking/rules: %d", response.Code)
-	}
-	if response := markingSend(marker, http.MethodPut, "/api/marking/rules", `{"groups":[]}`); response.Code != http.StatusForbidden || len(repo.settings) != 0 {
-		t.Errorf("маркировщик PUT /api/marking/rules: %d, настройки %v", response.Code, repo.settings)
-	}
-	// Страница решений и их правка — только администратору; маркировщик ничего не меняет.
-	marker, repo = markingServer(repository.RoleMarker)
-	repo.saved = []string{"lining|экокожа|Экокожа|Искусственная кожа"}
-	if response := markingGet(marker, "/api/marking/decisions"); response.Code != http.StatusForbidden {
-		t.Errorf("маркировщик GET /api/marking/decisions: %d", response.Code)
-	}
-	put := markingSend(marker, http.MethodPut, "/api/marking/decisions", `{"field":"lining","oldSource":"Экокожа","source":"Экокожа","value":"Текстиль"}`)
-	if put.Code != http.StatusForbidden || repo.saved[0] != "lining|экокожа|Экокожа|Искусственная кожа" {
-		t.Errorf("маркировщик PUT /api/marking/decisions: %d, записи %v", put.Code, repo.saved)
+	// Маркировщик и модератор проходят в файлы, но не в настройки ИИ, правило и решения.
+	for _, role := range []string{repository.RoleMarker, repository.RoleModerator} {
+		marker, _ := markingServer(role)
+		if response := markingGet(marker, "/api/marking/files"); response.Code != http.StatusOK {
+			t.Errorf("%s GET /api/marking/files: %d %s", role, response.Code, response.Body.String())
+		}
+		if response := markingGet(marker, "/api/marking/ai"); response.Code != http.StatusForbidden {
+			t.Errorf("%s GET /api/marking/ai: %d", role, response.Code)
+		}
+		// Правило маркировок — только администратору.
+		marker, repo := markingServer(role)
+		if response := markingGet(marker, "/api/marking/rules"); response.Code != http.StatusForbidden {
+			t.Errorf("%s GET /api/marking/rules: %d", role, response.Code)
+		}
+		if response := markingSend(marker, http.MethodPut, "/api/marking/rules", `{"groups":[]}`); response.Code != http.StatusForbidden || len(repo.settings) != 0 {
+			t.Errorf("%s PUT /api/marking/rules: %d, настройки %v", role, response.Code, repo.settings)
+		}
+		// Страница решений и их правка — только администратору; маркировщик и модератор ничего не меняют.
+		marker, repo = markingServer(role)
+		repo.saved = []string{"lining|экокожа|Экокожа|Искусственная кожа"}
+		if response := markingGet(marker, "/api/marking/decisions"); response.Code != http.StatusForbidden {
+			t.Errorf("%s GET /api/marking/decisions: %d", role, response.Code)
+		}
+		put := markingSend(marker, http.MethodPut, "/api/marking/decisions", `{"field":"lining","oldSource":"Экокожа","source":"Экокожа","value":"Текстиль"}`)
+		if put.Code != http.StatusForbidden || repo.saved[0] != "lining|экокожа|Экокожа|Искусственная кожа" {
+			t.Errorf("%s PUT /api/marking/decisions: %d, записи %v", role, put.Code, repo.saved)
+		}
 	}
 }
 
@@ -989,6 +991,7 @@ func TestMarkingFilesOwnOnly(t *testing.T) {
 	_, repo := markingServer(repository.RoleMarker)
 	id := addFile(t, repo, "заказ.xlsx", checkRowsJSON, "") // загрузил сотрудник 1
 	expectHidden(t, "другой маркировщик", as(repo, 2, repository.RoleMarker), repo, id)
+	expectHidden(t, "модератор", as(repo, 3, repository.RoleModerator), repo, id)
 	expectVisible := func(t *testing.T, who string, server *Server) {
 		t.Helper()
 		if opened := decodeFile(t, markingGet(server, "/api/marking/files/"+strconv.FormatInt(id, 10)), http.StatusOK); opened.ID != id || opened.FileName != "заказ.xlsx" {

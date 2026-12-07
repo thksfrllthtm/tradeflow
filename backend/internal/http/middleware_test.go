@@ -37,6 +37,7 @@ func TestRequireAdminAllowsOnlyAdministrators(t *testing.T) {
 		repository.RoleBroker:     http.StatusForbidden,
 		repository.RoleAccountant: http.StatusForbidden,
 		repository.RoleMarker:     http.StatusForbidden,
+		repository.RoleModerator:  http.StatusForbidden,
 		"":                        http.StatusForbidden,
 	} {
 		response := httptest.NewRecorder()
@@ -55,6 +56,7 @@ func TestRequireTranslatorAllowsTranslatorsAndAdministrators(t *testing.T) {
 		repository.RoleInvoicer:   http.StatusForbidden,
 		repository.RoleAccountant: http.StatusForbidden,
 		repository.RoleMarker:     http.StatusForbidden,
+		repository.RoleModerator:  http.StatusForbidden,
 		"":                        http.StatusForbidden,
 	} {
 		response := httptest.NewRecorder()
@@ -73,6 +75,7 @@ func TestRequireNCTAllowsAccountantsAndAdministrators(t *testing.T) {
 		repository.RoleTranslator: http.StatusForbidden,
 		repository.RoleBroker:     http.StatusForbidden,
 		repository.RoleMarker:     http.StatusForbidden,
+		repository.RoleModerator:  http.StatusForbidden,
 		"":                        http.StatusForbidden,
 	} {
 		response := httptest.NewRecorder()
@@ -87,6 +90,7 @@ func TestRequireMarkingAllowsMarkersAndAdministrators(t *testing.T) {
 	for role, want := range map[string]int{
 		repository.RoleAdmin:      http.StatusNoContent,
 		repository.RoleMarker:     http.StatusNoContent,
+		repository.RoleModerator:  http.StatusNoContent,
 		repository.RoleInvoicer:   http.StatusForbidden,
 		repository.RoleTranslator: http.StatusForbidden,
 		repository.RoleBroker:     http.StatusForbidden,
@@ -176,6 +180,7 @@ func TestRequireEstimatesBlocksTranslatorsAccountantsAndMarkers(t *testing.T) {
 		repository.RoleTranslator: http.StatusForbidden,
 		repository.RoleAccountant: http.StatusForbidden,
 		repository.RoleMarker:     http.StatusForbidden,
+		repository.RoleModerator:  http.StatusNoContent,
 	} {
 		response := httptest.NewRecorder()
 		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/estimates", nil))
@@ -193,6 +198,7 @@ func TestRequireCeramicsBlocksTranslatorsAccountantsBrokersAndMarkers(t *testing
 		repository.RoleTranslator: http.StatusForbidden,
 		repository.RoleAccountant: http.StatusForbidden,
 		repository.RoleMarker:     http.StatusForbidden,
+		repository.RoleModerator:  http.StatusNoContent,
 	} {
 		response := httptest.NewRecorder()
 		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/ceramics", nil))
@@ -210,6 +216,7 @@ func TestRequireExportCheckBlocksAccountantsBrokersAndMarkers(t *testing.T) {
 		repository.RoleTranslator: http.StatusNoContent,
 		repository.RoleAccountant: http.StatusForbidden,
 		repository.RoleMarker:     http.StatusForbidden,
+		repository.RoleModerator:  http.StatusNoContent,
 	} {
 		response := httptest.NewRecorder()
 		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/export-check", nil))
@@ -227,7 +234,8 @@ func TestRequireNotTranslatorBlocksOnlyTranslators(t *testing.T) {
 		repository.RoleAccountant: http.StatusNoContent,
 		repository.RoleTranslator: http.StatusForbidden,
 		// Маркировщику справочник товаров и база решений открыты, как бухгалтеру.
-		repository.RoleMarker: http.StatusNoContent,
+		repository.RoleMarker:    http.StatusNoContent,
+		repository.RoleModerator: http.StatusNoContent,
 	} {
 		response := httptest.NewRecorder()
 		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/not-translator", nil))
@@ -244,6 +252,7 @@ func TestEstimateScopeLetsOnlyAdministratorsSeeEveryone(t *testing.T) {
 		repository.RoleBroker:     `{"scope":7}`,
 		repository.RoleAccountant: `{"scope":7}`,
 		repository.RoleMarker:     `{"scope":7}`,
+		repository.RoleModerator:  `{"scope":7}`,
 	} {
 		response := httptest.NewRecorder()
 		routerAs(role).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/scope", nil))

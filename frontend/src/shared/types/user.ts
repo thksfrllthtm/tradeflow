@@ -1,4 +1,4 @@
-export type Role = 'admin' | 'invoicer' | 'translator' | 'broker' | 'accountant' | 'marker'
+export type Role = 'admin' | 'invoicer' | 'translator' | 'broker' | 'accountant' | 'marker' | 'moderator'
 
 export type User = { id: number; name: string; email: string; role: Role }
 
@@ -9,6 +9,7 @@ export const roleLabels: Record<Role, string> = {
   broker: 'Брокер',
   accountant: 'Бухгалтер',
   marker: 'Маркировщик',
+  moderator: 'Модератор',
 }
 
 // Администратор управляет сотрудниками и справочниками и видит сметы всех сотрудников.
@@ -23,9 +24,9 @@ export const canTranslate = (user: User) => user.role === 'admin' || user.role =
 // меняет только администратор.
 export const canUseNCT = (user: User) => user.role === 'admin' || user.role === 'accountant'
 
-// «Маркировки» — маркировщикам и администратору (на сервере — requireMarking). Маркировщику, кроме
-// маркировок, доступны только главная (чат справки) и «Коды ТН ВЭД».
-export const canMark = (user: User) => user.role === 'admin' || user.role === 'marker'
+// «Маркировки» — маркировщикам, модераторам и администратору (на сервере — requireMarking). Маркировщику, кроме
+// маркировок, доступны только главная (чат справки) и «Коды ТН ВЭД»; модератору — всё, что инвойсеру.
+export const canMark = (user: User) => user.role === 'admin' || user.role === 'marker' || user.role === 'moderator'
 
 // Сметы — всем, кроме переводчика, бухгалтера и маркировщика (на сервере — requireEstimates).
 export const canEstimate = (user: User) => user.role !== 'translator' && user.role !== 'accountant' && user.role !== 'marker'

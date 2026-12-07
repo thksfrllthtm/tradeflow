@@ -70,10 +70,10 @@ func (s *Server) requireTranslator(c *gin.Context) {
 	c.Next()
 }
 
-// requireMarking follows requireUser on «Маркировки»: markers and administrators only.
+// requireMarking follows requireUser on «Маркировки»: markers, moderators and administrators only.
 func (s *Server) requireMarking(c *gin.Context) {
-	if role := currentUser(c).Role; role != repository.RoleAdmin && role != repository.RoleMarker {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел «Маркировки» доступен маркировщикам и администратору", "code": "forbidden"}})
+	if role := currentUser(c).Role; role != repository.RoleAdmin && role != repository.RoleMarker && role != repository.RoleModerator {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел «Маркировки» доступен маркировщикам, модераторам и администратору", "code": "forbidden"}})
 		return
 	}
 	c.Next()
