@@ -712,7 +712,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const selected = new Set(sel?.indexes)
   const multi = (sel?.indexes.length ?? 0) > 1
 
-  // Нижняя полоса: выделено несколько ячеек. В поле правила заполнятся только вопросы (fillCount — сколько ячеек
+  // Полоса заполнения внизу окошка ячейки: выделено несколько ячеек. В поле правила заполнятся только вопросы (fillCount — сколько ячеек
   // реально заполнится); значение — подсвеченное в окошке столбца.
   const selField = result && sel ? result.fields.find((field) => field.key === sel.key) : undefined
   const selCells = result && sel ? sel.indexes.flatMap((index) => result.rows[index].cells[sel.key] ?? []) : []
@@ -1052,7 +1052,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             </Menu>
             {/* Главная кнопка этапа: вопросы сайта — «Ответить»; проверки не было — «Проверить»; проверено и чисто —
                 «Скопировать для сайта»; неразобранные замечания — никакой. */}
-            {siteAskCount > 0 && askList.length > 0 ? <Button variant={bar ? 'secondary' : 'primary'} className="with-icon" onClick={() => openGroup(cards[0]?.items[0]?.groups[0] ?? askList[0], result)} disabled={parsing}
+            {siteAskCount > 0 && askList.length > 0 ? <Button variant={bar && editing?.key === sel?.key ? 'secondary' : 'primary'} className="with-icon" onClick={() => openGroup(cards[0]?.items[0]?.groups[0] ?? askList[0], result)} disabled={parsing}
               aria-keyshortcuts="F8" data-tip="Следующий вопрос — F8, предыдущий — Shift+F8">Ответить на {siteN}<ArrowRightIcon size={16} /></Button>
               : checkPrimary ? <Button onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing}>Проверить</Button>
               : copyPrimary && <Button onClick={() => void copy()} disabled={parsing}>Скопировать для сайта</Button>}
@@ -1282,20 +1282,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           </>}
         </aside>
         </div>
-        {/* Нижняя полоса: что заполнится (текст из файла → значение · сколько ячеек), «Заполнить». */}
-        {bar && sel && selField && <div className="mk-fillbar" role="group" aria-label="Заполнение выделенного">
-          <span className="mk-fillbar-what">
-            {selSource !== null && <span>{selSource ? `“${selSource}”` : '(пусто)'}</span>}
-            <ArrowRightIcon size={14} />
-            {pickValue.trim() ? <b>{pickValue.trim()}</b> : <span className="dir-none">выберите значение</span>}
-            <span>· {selField.rule
-              ? `${plural(fillCount, 'заполнится', 'заполнятся', 'заполнятся')} ${fillCount} ${plural(fillCount, 'вопрос', 'вопроса', 'вопросов')} из ${sel.indexes.length} ${plural(sel.indexes.length, 'выделенной', 'выделенных', 'выделенных')}`
-              : `${fillCount} ${plural(fillCount, 'ячейка', 'ячейки', 'ячеек')}`}</span>
-          </span>
-          <Button size="sm" onClick={fillSelection} disabled={!pickValue.trim() || fillCount === 0}
-            aria-keyshortcuts="Control+Enter">Заполнить {fillCount} · Ctrl+Enter</Button>
-        </div>}
-        {/* Нижняя строка (под полосой заполнения): фильтр строк фишками с образцом цвета и числом строк, легенда цветов;
+        {/* Нижняя строка (под таблицей): фильтр строк фишками с образцом цвета и числом строк, легенда цветов;
             справа — столбцы, фильтр столбца, сколько показано и «Снять фильтр», исправленное автоматически, сохранение. */}
         <div className="mk-bottombar">
           <span className="mk-bottombar-label" aria-hidden="true">Показать строки:</span>
@@ -1343,7 +1330,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       </>}
 
       {/* Ширина — в CSS (.mk-pop-cell): с ней окошко меряется уже при первом размещении. Какие ячейки заполнятся —
-          задаёт выделение: в окошке только выбор значения. */}
+          задаёт выделение: в окошке выбор значения и внизу полоса заполнения. */}
       {!parsing && editing && editRow && editField && editCellValue && <Popover key={`${editing.index}|${editing.key}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} className="mk-pop mk-pop-cell">
         <CellEditor field={editField} rows={`строка ${editing.index + 1}`} cell={editCellValue} initialQuery={editing.query} multi={multi}
           onHighlight={(value) => setPick(value === null ? null : { key: editing.key, value })} onFill={bar ? fillSelection : undefined}
@@ -1351,6 +1338,20 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           onPick={(value) => answer(value, value !== editCellValue.value)}
           // Текст: без правки ячейку не трогаем; исключение — непустой ответ на вопрос (ask): подтверждение снимает вопрос.
           onSave={(value) => answer(value, value.trim() !== editCellValue.value.trim() || (editCellValue.status === 'ask' && Boolean(value.trim())))} />
+        {/* Полоса заполнения внизу окошка (выделено несколько ячеек этого столбца): что заполнится (текст из файла →
+            значение · сколько ячеек), «Заполнить». Щелчок по ней не забирает фокус у поиска или поля окошка. */}
+        {bar && sel && selField && editing.key === sel.key && <div className="mk-fillbar" role="group" aria-label="Заполнение выделенного" onMouseDown={(event) => event.preventDefault()}>
+          <span className="mk-fillbar-what">
+            {selSource !== null && <span>{selSource ? `“${selSource}”` : '(пусто)'}</span>}
+            <ArrowRightIcon size={14} />
+            {pickValue.trim() ? <b>{pickValue.trim()}</b> : <span className="dir-none">выберите значение</span>}
+            <span>· {selField.rule
+              ? `${plural(fillCount, 'заполнится', 'заполнятся', 'заполнятся')} ${fillCount} ${plural(fillCount, 'вопрос', 'вопроса', 'вопросов')} из ${sel.indexes.length} ${plural(sel.indexes.length, 'выделенной', 'выделенных', 'выделенных')}`
+              : `${fillCount} ${plural(fillCount, 'ячейка', 'ячейки', 'ячеек')}`}</span>
+          </span>
+          <Button size="sm" onClick={fillSelection} disabled={!pickValue.trim() || fillCount === 0}
+            aria-keyshortcuts="Control+Enter">Заполнить {fillCount} · Ctrl+Enter</Button>
+        </div>}
       </Popover>}
       {/* Окошко фильтра столбца — у кнопки в заголовке; «Показать N» считает строки вместе с фильтром строк. */}
       {!parsing && result && filterInfo && <Popover key={filterInfo.key} anchor={filterAnchor} open onClose={() => setFilterField(null)} role="dialog" label={`Фильтр: ${filterInfo.title}`} className="mk-filter-pop">

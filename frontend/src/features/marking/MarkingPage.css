@@ -151,14 +151,7 @@
 /* Длинный текст из файла — обрезается многоточием, целиком — в подсказке. */
 .mk-filter-chip-text { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* Нижняя полоса заполнения (под таблицей и панелью): что заполнится, «Заполнить» справа.
-   Не помещается — переносится. */
-.mk-fillbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: var(--h-md); padding: 4px 4px 4px 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); font-size: var(--fs-md); line-height: var(--lh-text); }
-.mk-fillbar-what { display: inline-flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; color: var(--tf-text-2); overflow-wrap: anywhere; }
-.mk-fillbar-what b { color: var(--tf-text); font-weight: 600; }
-.mk-fillbar-what svg { flex: none; color: var(--tf-muted); }
-
-/* Нижняя строка (под таблицей и полосой заполнения): «Показать строки:» и фишки фильтра строк (образец цвета, подпись,
+/* Нижняя строка (под таблицей): «Показать строки:» и фишки фильтра строк (образец цвета, подпись,
    число), легенда; справа — столбцы, фильтр столбца, «Показано X из Y», исправленное автоматически, сохранение.
    Не помещается — переносится. */
 .mk-bottombar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
@@ -299,6 +292,13 @@ table.sheet.mk-table tbody td[aria-selected="true"] { background-image: linear-g
 .mk-pop-list .menu-item.active, .mk-pop-list .menu-item.active:hover { background: var(--tf-green-soft); }
 .mk-pop-list.keys .menu-item[aria-selected="true"] { box-shadow: inset 0 0 0 2px var(--tf-green); }
 .mk-pop-empty { margin: 0; padding: 8px 12px; color: var(--tf-muted); font-size: var(--fs-sm); }
+/* Полоса заполнения внизу окошка ячейки (выделено несколько): под списком, не прокручивается (сжимается только список),
+   сверху тонкая линия; что заполнится — слева от 20px, «Заполнить» справа. Не помещается — кнопка под текстом справа. */
+.mk-fillbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 0 0 12px; border-top: 1px solid var(--tf-border-inner); font-size: var(--fs-md); line-height: var(--lh-text); }
+.mk-fillbar-what { display: inline-flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; color: var(--tf-text-2); overflow-wrap: anywhere; }
+.mk-fillbar-what b { color: var(--tf-text); font-weight: 600; }
+.mk-fillbar-what svg { flex: none; color: var(--tf-muted); }
+.mk-fillbar > button { margin-left: auto; }
 /* Окошко фильтра столбца: переключатель, поиск, «Только вопросы», список значений (прокручивается только он),
    внизу «Отмена» и «Показать N». Строка значения: галочка, текст, мелко — сколько решено, число справа. */
 .popover.mk-filter-pop { width: 360px; max-height: var(--popover-max, none); gap: 8px; padding: 8px; overflow: hidden; }
