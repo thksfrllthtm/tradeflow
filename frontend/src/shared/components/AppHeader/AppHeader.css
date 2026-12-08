@@ -71,6 +71,10 @@
 /* «Справочник» — кнопка перед аватаром; без курса НБРК сама прижимается вправо. */
 .app-header .app-header-hints { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; margin-left: auto; }
 .app-header .app-header-rates ~ .app-header-hints { margin-left: 0; }
+/* Снег вкл/выкл (только в сезон) — перед «Справочником»; без курса НБРК прижимается вправо сама, а «Справочник» — за ней. */
+.app-header .app-header-snow { flex: 0 0 auto; margin-left: auto; }
+.app-header .app-header-rates ~ .app-header-snow, .app-header .app-header-snow ~ .app-header-hints { margin-left: 0; }
+.app-header .app-header-snow[aria-pressed="false"] { opacity: .4; }
 @media (max-width: 560px) { .app-header .app-header-hints { padding-inline: 8px; } }
 
 /* Панель «Справочник»: категории раскрываются по нажатию; в редакторе — название и текст каждой категории. */

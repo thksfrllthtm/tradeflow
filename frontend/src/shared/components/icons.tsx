@@ -60,6 +60,7 @@ export const iconPaths = {
   Undo: 'M6 3.5L3 6.5l3 3M3 6.5h6.5a3.5 3.5 0 0 1 0 7H7', // Отменить правку
   Redo: 'M10 3.5l3 3-3 3M13 6.5H6.5a3.5 3.5 0 0 0 0 7H9', // Вернуть правку
   Filter: 'M2.5 3.5h11L9.5 8.5v4l-3 1.5V8.5z', // Фильтр столбца
+  Snowflake: 'M8 2.5V13.5M12.76 5.25L3.24 10.75M12.76 10.75L3.24 5.25M6.6 2.9L8 4.2L9.4 2.9M11.72 4.24L11.29 6.1L13.12 6.66M13.12 9.34L11.29 9.9L11.72 11.76M9.4 13.1L8 11.8L6.6 13.1M4.28 11.76L4.71 9.9L2.88 9.34M2.88 6.66L4.71 6.1L4.28 4.24', // Снег: включить/выключить
 } as const
 
 export type IconName = keyof typeof iconPaths
@@ -127,6 +128,7 @@ export const SaveIcon = make('Save')
 export const UndoIcon = make('Undo')
 export const RedoIcon = make('Redo')
 export const FilterIcon = make('Filter')
+export const SnowflakeIcon = make('Snowflake')
 
 // Значки для разметки, собранной строкой (листы jspreadsheet): тот же рисунок и та же толщина.
 export function iconMarkup(name: IconName, size = 16) {

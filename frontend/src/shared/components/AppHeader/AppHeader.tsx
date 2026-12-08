@@ -8,6 +8,7 @@ import { HintsPanel } from './HintsPanel'
 import { BookIcon, ChevronDownIcon } from '../icons'
 import { Menu, usePopover } from '../Popover/Popover'
 import { Garland } from '@/shared/xmas/Garland'
+import { SnowToggle } from '@/shared/xmas/SnowToggle'
 import { xmasOn } from '@/shared/xmas/season'
 import './AppHeader.css'
 
@@ -126,6 +127,7 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
       })}
     </nav>
     {rates && rates.length > 0 && <RatesConverter rates={rates} />}
+    <SnowToggle />
     <button type="button" className="secondary app-header-hints" onClick={() => setHintsOpen(true)} aria-haspopup="dialog" title="Подсказки для сотрудников"><BookIcon />Справочник</button>
     {hintsOpen && <HintsPanel canEdit={isAdmin(user)} onClose={() => setHintsOpen(false)} />}
     <HeaderMenu className="app-header-avatar" align="end" title={user.name || user.email} label={`Профиль: ${user.name || user.email}`} button={initials(user)}>

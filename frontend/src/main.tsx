@@ -14,6 +14,10 @@ import { xmasOn } from '@/shared/xmas/season'
 // Новогодний значок вкладки: /tradeflow-c*.svg|png из index.html → /xmas/tradeflow-ny-hat*.
 if (xmasOn) document.querySelectorAll<HTMLLinkElement>('link[rel="icon"], link[rel="apple-touch-icon"]')
   .forEach((link) => { link.href = link.getAttribute('href')!.replace('/tradeflow-c', '/xmas/tradeflow-ny-hat') })
+// Снег выключен кнопкой в шапке (SnowToggle) — прячем до первого рендера.
+try {
+  if (localStorage.getItem('xmas.snow') === '0') document.documentElement.classList.add('xmas-no-snow')
+} catch { /* без localStorage — снег идёт */ }
 
 // После деплоя старые файлы сборки пропадают: открытая вкладка не может догрузить таблицу или pdf.js — обновляем страницу.
 // Не чаще раза в 10 секунд, чтобы не уйти в бесконечную перезагрузку, если файла нет и в новой сборке.
