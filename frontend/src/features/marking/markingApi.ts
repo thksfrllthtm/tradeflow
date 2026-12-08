@@ -52,9 +52,6 @@ export type MarkingFileSummary = {
 // available: false — выбранная модель не настроена; старый сервер photo не присылает.
 export type MarkingModel = { name: string; enabled: boolean; available: boolean; models?: string[] }
 export type MarkingAISettings = { first: MarkingModel; second: MarkingModel; photo?: MarkingModel }
-// Запомненное решение: текст из файла (source) в поле field → значение из списка сайта. createdBy — кто запомнил.
-export type MarkingDecision = { field: string; source: string; value: string; createdBy: string | null; createdAt: string; updatedAt: string }
-export type MarkingDecisions = { fields: MarkingField[]; decisions: MarkingDecision[] }
 
 // Vercel выкатывается раньше Render, а превью ветки ходит в прод: поля, которых нет у старого сервера, — запасными значениями.
 const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFileSummary => ({
@@ -124,18 +121,6 @@ export const markingApi = {
   photos: (id: number) => request<{ photos?: Record<string, string> }>(`${filePath(id)}/photos`).then((body) => body.photos ?? {}),
   // Фото строки в полном размере — адрес для <img src> (cookie того же домена).
   photoUrl: (id: number, sourceRow: number) => `${filePath(id)}/photos/${sourceRow}`,
-  // Запомнить решение человека: этот текст из файла в этом поле больше не спрашивается.
-  saveDecision: (field: string, source: string, value: string) =>
-    request<void>('/api/marking/decisions', { method: 'POST', body: JSON.stringify({ field, source, value }) }),
-  // Забыть решение по паре «поле + текст» (отмена ответа «С таким же текстом», прежнего решения не было).
-  deleteDecision: (field: string, source: string) =>
-    request<void>('/api/marking/decisions', { method: 'DELETE', body: JSON.stringify({ field, source }) }),
-  // Все решения (только администратор), новые сверху; fields — поля-списки с вариантами.
-  decisions: () => request<Partial<MarkingDecisions>>('/api/marking/decisions')
-    .then((body): MarkingDecisions => ({ fields: body.fields ?? [], decisions: body.decisions ?? [] })),
-  // Изменить текст и/или значение решения: 404 — его уже удалили, 409 — для нового текста решение уже есть.
-  updateDecision: (field: string, oldSource: string, source: string, value: string) =>
-    request<void>('/api/marking/decisions', { method: 'PUT', body: JSON.stringify({ field, oldSource, source, value }) }),
   aiSettings: () => request<MarkingAISettings>('/api/marking/ai'),
   // models — выбор модели слота и настройки оценки по фото; не заданное не меняется.
   changeAiSettings: (firstEnabled: boolean, secondEnabled: boolean,

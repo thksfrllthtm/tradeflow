@@ -8,8 +8,8 @@ import { MarkingPage } from './MarkingPage'
 
 // Сеть подменена; шапка с курсами валют не нужна — заглушка.
 vi.mock('./markingApi', () => ({ markingApi: {
-  file: vi.fn(), takeCreated: vi.fn(), saveFile: vi.fn(), changeSheet: vi.fn(), checkFile: vi.fn(), exportFile: vi.fn(), markExported: vi.fn(), saveDecision: vi.fn(),
-  deleteDecision: vi.fn(), photos: vi.fn(), photoUrl: vi.fn(), robotData: vi.fn(), photoKinds: vi.fn(),
+  file: vi.fn(), takeCreated: vi.fn(), saveFile: vi.fn(), changeSheet: vi.fn(), checkFile: vi.fn(), exportFile: vi.fn(), markExported: vi.fn(),
+  photos: vi.fn(), photoUrl: vi.fn(), robotData: vi.fn(), photoKinds: vi.fn(),
 } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
@@ -102,8 +102,6 @@ const photoKinds = vi.mocked(markingApi.photoKinds)
 const checkFile = vi.mocked(markingApi.checkFile)
 const exportFile = vi.mocked(markingApi.exportFile)
 const markExported = vi.mocked(markingApi.markExported)
-const saveDecision = vi.mocked(markingApi.saveDecision)
-const deleteDecision = vi.mocked(markingApi.deleteDecision)
 const photos = vi.mocked(markingApi.photos)
 const photoUrl = vi.mocked(markingApi.photoUrl)
 const robotData = vi.mocked(markingApi.robotData)
@@ -111,8 +109,6 @@ const robotData = vi.mocked(markingApi.robotData)
 beforeEach(() => {
   vi.resetAllMocks()
   saveFile.mockResolvedValue(undefined)
-  saveDecision.mockResolvedValue(undefined)
-  deleteDecision.mockResolvedValue(undefined)
   exportFile.mockResolvedValue(undefined)
   markExported.mockResolvedValue(undefined)
   photos.mockResolvedValue({})
@@ -363,11 +359,6 @@ const fillBarText = () => {
   const what = fillBar()?.querySelector('.mk-fillbar-what')
   return what ? Array.from(what.children, (el) => el.tagName.toLowerCase() === 'svg' ? '→' : el.textContent).join(' ') : null
 }
-const rememberBox = () => {
-  const bar = fillBar()
-  return bar ? within(bar).queryByRole('checkbox', { name: 'Запомнить для следующих файлов' }) as HTMLInputElement | null : null
-}
-const fillNote = () => fillBar()?.querySelector('.mk-fillbar-note')?.textContent ?? null
 const fillButton = () => within(fillBar() as HTMLElement).getByRole('button', { name: /^Заполнить/ }) as HTMLButtonElement
 // Чип фильтра столбца в нижней строке (текст без крестика); нет — null.
 const filterChip = () => document.querySelector('.mk-filter-chip')?.textContent ?? null
@@ -463,15 +454,15 @@ describe('MarkingPage', () => {
     // Подпись «Исправлено автоматически: M» в строке состояния; нет — null.
     const autoLine = () => screen.queryByText(/^Исправлено автоматически:/)?.textContent ?? null
 
-    it('итог — числа строк во вкладках фильтра; словарь и прошлые решения — строкой «исправлено автоматически» (ячейки)', async () => {
+    it('итог — числа строк во вкладках фильтра; словарь — строкой «исправлено автоматически» (ячейки)', async () => {
       const data = sample()
       data.rows[0].cells.sizes = cell('36-40', '36-41', 'fixed', { by: 'человек' })
       data.rows[2].cells.sizes = cell('', '40', 'fixed', { by: 'расчёт' })
-      data.rows[3].cells.brand = cell('adidas', 'Adidas', 'fixed', { by: 'решение', note: 'по прошлому решению' })
+      data.rows[3].cells.brand = cell('adidas', 'Adidas', 'fixed')
       data.rows[3].cells.sizes = cell('38 р', '38', 'fixed', { by: '' })
       await openFile(data)
 
-      // Человек (строка 2) и расчёт (строка 4) — 2 строки; словарь строки 4, «решение» и пустой by в строке 5 — 3 ячейки автоматически.
+      // Человек (строка 2) и расчёт (строка 4) — 2 строки; словарь строки 4, без by и пустой by в строке 5 — 3 ячейки автоматически.
       expect(tabs()).toBe('Все 4 · С вопросами 3 · Правки человека 2 · ИИ 1 · ИИ заменил 0 · С замечаниями 0')
       expect(autoLine()).toBe('Исправлено автоматически: 3')
     })
@@ -1043,11 +1034,11 @@ describe('MarkingPage', () => {
       expect(within(popup).queryByText('муж')).toBeNull()
       expect(within(popup).queryByText('Решил ИИ: DeepSeek')).toBeNull()
       expect(within(popup).queryByRole('checkbox')).toBeNull()
-      // Одна выделенная ячейка не вопрос: ответ — только в неё, запоминать нечего — полосы нет.
+      // Одна выделенная ячейка: ответ — только в неё, полосы нет.
       expect(fillBar()).toBeNull()
     })
 
-    it('пустой текст в файле — в строке fx «в файле · строка N» и «не указано»; решение «(пусто)» не запомнится', async () => {
+    it('пустой текст в файле — в строке fx «в файле · строка N» и «не указано»; решение «(пусто)» — полоса', async () => {
       const { user } = await openFile()
 
       const popup = await openCell(user, 'Пол', 3)
@@ -1056,36 +1047,32 @@ describe('MarkingPage', () => {
       expect(within(popup).queryByText(/не указано/)).toBeNull()
       await user.keyboard('{Escape}')
 
-      // Решение «(пусто)» — строки 3 и 4: полоса есть, галочки нет, причина — словами.
+      // Решение «(пусто)» — строки 3 и 4: полоса есть.
       await openDecision(user, /^Пол:/)
       expect(selected()).toEqual(['Пол, строка 2', 'Пол, строка 3'])
       expect(fillBarText()).toBe('(пусто) → выберите значение · 2 ячейки')
-      expect(rememberBox()).toBeNull()
-      expect(fillNote()).toBe('не запомнится: в файле пусто')
     })
 
-    it('одна выделенная ячейка — ответ только в неё, на сервер не уходит; дальше — окошко следующего вопроса того же столбца', async () => {
+    it('одна выделенная ячейка — ответ только в неё; дальше — окошко следующего вопроса того же столбца', async () => {
       const { user } = await openFile()
       const popup = await openCell(user, 'Материал верха', 2)
-      // Тот же текст ещё в вопросе строки 3 — из одной ячейки ответ не запомнится: полосы нет.
+      // Одна выделенная ячейка — полосы нет.
       expect(fillBar()).toBeNull()
 
       await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
 
       expect(tableCell(2, 'Материал верха')).toBe('Текстиль')
       expect(tableCell(3, 'Материал верха')).toBe('выберите')
-      expect(saveDecision).not.toHaveBeenCalled()
       // В строке 2 вопросов не осталось.
       expect(tabs()).toBe('Все 4 · С вопросами 2 · Правки человека 1 · ИИ 1 · ИИ заменил 0 · С замечаниями 0')
       expect(askCells()).toBe('Остались ячейки без ответа: 4')
-      // Следующий вопрос — того же столбца (строка 3); она одна с этим текстом среди вопросов, но текст есть и в строках
-      // 4, 5 с другими значениями — ответ не запомнится, полосы нет.
+      // Следующий вопрос — того же столбца (строка 3); одна выделенная — полосы нет.
       expectOpen('Материал верха', 3)
       expect(selected()).toEqual(['Материал верха, строка 2'])
       expect(fillBar()).toBeNull()
     })
 
-    it('решение целиком (Ctrl+Enter) — во все ячейки с той же ошибкой, запоминается один раз; открывается следующее решение', async () => {
+    it('решение целиком (Ctrl+Enter) — во все ячейки с той же ошибкой; открывается следующее решение', async () => {
       const { user } = await openFile()
 
       await fillDecision(user, /^Материал верха:/, 'Текстиль')
@@ -1094,8 +1081,6 @@ describe('MarkingPage', () => {
       expectOpen('Пол', 3)
       expect(selected()).toEqual(['Пол, строка 2', 'Пол, строка 3'])
       expect(cellButton('Пол', 3).getAttribute('aria-expanded')).toBe('true')
-      expect(saveDecision).toHaveBeenCalledTimes(1)
-      expect(saveDecision).toHaveBeenCalledWith('upper', 'иск. кожа', 'Текстиль')
       expect(tabs()).toBe('Все 4 · С вопросами 2 · Правки человека 2 · ИИ 1 · ИИ заменил 0 · С замечаниями 0')
       expect(askCells()).toBe('Остались ячейки без ответа: 3')
       await backToTable(user)
@@ -1234,14 +1219,13 @@ describe('MarkingPage', () => {
       expectOpen('Пол', 3)
       expect(filterChip()).toBe('Пол: в файле (пусто) · вопросы')
       expect(selected()).toEqual(['Пол, строка 2', 'Пол, строка 3'])
-      // Выделена была одна ячейка — ответ только в неё (верх строки 2 — по-прежнему вопрос), не запоминается.
+      // Выделена была одна ячейка — ответ только в неё (верх строки 2 — по-прежнему вопрос).
       await backToTable(user)
       expect(tableCell(3, 'Материал верха')).toBe('Искусственная кожа')
       expect(tableCell(2, 'Материал верха')).toBe('выберите')
-      expect(saveDecision).not.toHaveBeenCalled()
     })
 
-    it('пустой текст из файла: ответ применяется, но на сервер не уходит', async () => {
+    it('пустой текст из файла: ответ применяется во все ячейки решения', async () => {
       const { user } = await openFile()
 
       await fillDecision(user, /^Пол:/, 'Женский')
@@ -1249,10 +1233,9 @@ describe('MarkingPage', () => {
 
       expect(tableCell(3, 'Пол')).toBe('Женский')
       expect(tableCell(4, 'Пол')).toBe('Женский')
-      expect(saveDecision).not.toHaveBeenCalled()
     })
 
-    it('текст из файла из одних пробелов: ответ применяется, но на сервер не уходит', async () => {
+    it('текст из файла из одних пробелов — решение «(пусто)», ответ применяется', async () => {
       const data = sample()
       data.rows[1].cells.gender.source = '   '
       data.rows[2].cells.gender.source = '   '
@@ -1263,7 +1246,6 @@ describe('MarkingPage', () => {
 
       expect(tableCell(3, 'Пол')).toBe('Женский')
       expect(tableCell(4, 'Пол')).toBe('Женский')
-      expect(saveDecision).not.toHaveBeenCalled()
     })
 
     it('поиск — по всем словам, без учёта регистра и ё/е; ничего не нашлось — «Ничего не найдено»', async () => {
@@ -1293,7 +1275,6 @@ describe('MarkingPage', () => {
       // Enter при пустом списке ничего не выбирает.
       await user.keyboard('{Enter}')
       expect(dialog('Материал верха')).toBeTruthy()
-      expect(saveDecision).not.toHaveBeenCalled()
     })
 
     it('при вводе активен первый найденный, Enter выбирает его', async () => {
@@ -1306,7 +1287,6 @@ describe('MarkingPage', () => {
 
       expect(tableCell(2, 'Материал верха')).toBe('Текстиль')
       expect(tableCell(3, 'Материал верха')).toBe('выберите')
-      expect(saveDecision).not.toHaveBeenCalled()
       expectOpen('Материал верха', 3)
     })
 
@@ -1349,10 +1329,9 @@ describe('MarkingPage', () => {
       expect(activeOption(popup)).toBe('Nike')
       await user.keyboard('{ArrowDown}')
       expect(activeOption(popup)).toBe('Adidas')
-      // Enter на текущем значении — окошко закрывается, ничего не меняется и не запоминается.
+      // Enter на текущем значении — окошко закрывается, ничего не меняется.
       await user.keyboard('{Enter}')
       noDialog()
-      expect(saveDecision).not.toHaveBeenCalled()
       expect(tabs()).toBe(SAMPLE_TABS)
     })
 
@@ -1411,7 +1390,6 @@ describe('MarkingPage', () => {
       // Enter на текущем значении — окошко закрывается, ничего не меняется.
       noDialog()
       expect(tableCell(5, 'Торговая марка')).toBe('Adidas')
-      expect(saveDecision).not.toHaveBeenCalled()
       expect(tabs()).toBe(SAMPLE_TABS)
     })
 
@@ -1449,7 +1427,6 @@ describe('MarkingPage', () => {
       await user.keyboard('{Enter}')
 
       expect(dialog('Материал верха')).toBeTruthy()
-      expect(saveDecision).not.toHaveBeenCalled()
       expect(tableCell(2, 'Материал верха')).toBe('выберите')
     })
 
@@ -1463,24 +1440,21 @@ describe('MarkingPage', () => {
       noDialog()
       expect(document.activeElement).toBe(cellButton('Материал верха', 2))
       expect(tableCell(2, 'Материал верха')).toBe('выберите')
-      expect(saveDecision).not.toHaveBeenCalled()
       expect(tabs()).toBe(SAMPLE_TABS)
     })
 
-    it('исправление ячеек «как есть» и решённых ИИ (выделены все с этим текстом) — запоминается, счётчики итога меняются', async () => {
+    it('исправление ячеек «как есть» и решённых ИИ (выделены все с этим текстом) — счётчики итога меняются', async () => {
       // Пол строк 2 и 5 решил ИИ по «муж».
       const data = sample()
       data.rows[3].cells.gender = cell('муж', 'Мужской', 'ai', { by: 'DeepSeek' })
       const { user } = await openFile(data)
       expect(tabs()).toBe('Все 4 · С вопросами 3 · Правки человека 0 · ИИ 2 · ИИ заменил 0 · С замечаниями 0')
 
-      // «Nike» как есть — строки 2–4, все выделены: галочка «Запомнить» видна и включена.
+      // «Nike» как есть — строки 2–4, все выделены.
       await selectCells(user, 'Торговая марка', [2, 3, 4])
       await user.keyboard('{Enter}')
       await user.click(within(dialog('Торговая марка')).getByRole('option', { name: 'Adidas' }))
-      expect(rememberBox()?.checked).toBe(true)
       await ctrlEnter(user)
-      expect(saveDecision).toHaveBeenLastCalledWith('brand', 'Nike', 'Adidas')
       // ok → правки человека (строки 2–4).
       expect(tabs()).toBe('Все 4 · С вопросами 3 · Правки человека 3 · ИИ 2 · ИИ заменил 0 · С замечаниями 0')
       await backToTable(user)
@@ -1488,14 +1462,13 @@ describe('MarkingPage', () => {
 
       await selectCells(user, 'Пол', [2, 5])
       await fillSelected(user, 'Женский')
-      expect(saveDecision).toHaveBeenLastCalledWith('gender', 'муж', 'Женский')
       // Строки 2 и 5 — из «ИИ» в «Правки человека».
       expect(tabs()).toBe('Все 4 · С вопросами 3 · Правки человека 4 · ИИ 0 · ИИ заменил 0 · С замечаниями 0')
       await backToTable(user)
       expect([tableCell(2, 'Пол'), tableCell(5, 'Пол')]).toEqual(['Женский', 'Женский'])
     })
 
-    it('повторное исправление ответа человека — снова во все строки с этой ошибкой и снова запоминается', async () => {
+    it('повторное исправление ответа человека — снова во все выделенные строки с этой ошибкой', async () => {
       const { user } = await openFile()
       await fillDecision(user, /^Материал верха:/, 'Текстиль')
       await backToTable(user)
@@ -1505,52 +1478,27 @@ describe('MarkingPage', () => {
       await fillSelected(user, 'Натуральная кожа')
       await backToTable(user)
 
-      expect(saveDecision).toHaveBeenCalledTimes(2)
-      expect(saveDecision).toHaveBeenLastCalledWith('upper', 'иск. кожа', 'Натуральная кожа')
       expect(tableCell(2, 'Материал верха')).toBe('Натуральная кожа')
       expect(tableCell(3, 'Материал верха')).toBe('Натуральная кожа')
       expect(tableCell(4, 'Материал верха')).toBe('Искусственная кожа')
     })
 
-    it('вопрос с текстом, который встречается в поле один раз: полоса с галочкой «Запомнить», ответ щелчком запоминается', async () => {
-      // «муж» в поле «Пол» — только в строке 2, и это вопрос.
-      const data = sample()
-      data.rows[0].cells.gender = cell('муж', '', 'ask', { options: ['Мужской'] })
-      const { user } = await openFile(data)
-
-      const popup = await openCell(user, 'Пол', 2)
-      expect(fillBarText()).toBe('“муж” → выберите значение · 1 ячейка')
-      expect(rememberBox()?.checked).toBe(true)
-      await user.click(within(popup).getByRole('option', { name: 'Женский' }))
-
-      expect(saveDecision).toHaveBeenCalledTimes(1)
-      expect(saveDecision).toHaveBeenCalledWith('gender', 'муж', 'Женский')
-      // Следующий вопрос столбца (пол строки 3) — в решении «(пусто)» из двух ячеек: открыто оно, строку 2 скрыл фильтр.
-      expect(filterChip()).toBe('Пол: в файле (пусто) · вопросы')
-      expectOpen('Пол', 3)
-      await backToTable(user)
-      expect(tableCell(2, 'Пол')).toBe('Женский')
-    })
-
-    it('одна ячейка, у которой есть ячейки с тем же текстом и другим значением, — только в таблице, не запоминается', async () => {
+    it('одна ячейка, у которой есть ячейки с тем же текстом и другим значением, — меняется только она', async () => {
       const { user } = await openFile()
 
       // Строка 4: «иск. кожа» → «Искусственная кожа» (словарь); тот же текст ещё в строках 2, 3, 5 с другими значениями.
       await choose(user, 'Материал верха', 4, 'Текстиль')
 
-      expect(saveDecision).not.toHaveBeenCalled()
       expect(tableCell(4, 'Материал верха')).toBe('Текстиль')
       expect(tableCell(2, 'Материал верха')).toBe('выберите')
       expect(tableCell(5, 'Материал верха')).toBe('иск. кожа')
     })
 
-    it('решение целиком → одна ячейка → она же ещё раз: меняется только она, новых запоминаний нет', async () => {
+    it('решение целиком → одна ячейка → она же ещё раз: меняется только она', async () => {
       const { user } = await openFile()
 
       await fillDecision(user, /^Материал верха:/, 'Текстиль')
       await backToTable(user)
-      expect(saveDecision).toHaveBeenCalledTimes(1)
-      expect(saveDecision).toHaveBeenLastCalledWith('upper', 'иск. кожа', 'Текстиль')
 
       const popup = await openCell(user, 'Материал верха', 2)
       // Ячейка уже не вопрос, выделена одна — полосы нет, ответ только в неё.
@@ -1567,7 +1515,6 @@ describe('MarkingPage', () => {
       expect(tableCell(3, 'Материал верха')).toBe('Текстиль')
       expect(tableCell(4, 'Материал верха')).toBe('Искусственная кожа')
       expect(tableCell(5, 'Материал верха')).toBe('иск. кожа')
-      expect(saveDecision).toHaveBeenCalledTimes(1)
     })
 
     it('после ответа выбранный вариант отмечен как текущий при повторном открытии', async () => {
@@ -1582,39 +1529,19 @@ describe('MarkingPage', () => {
       expect(within(popup).getByRole('option', { name: 'Искусственная кожа' }).classList.contains('active')).toBe(false)
     })
 
-    it('выбор уже стоящего значения ничего не меняет и не запоминает', async () => {
+    it('выбор уже стоящего значения ничего не меняет', async () => {
       const { user } = await openFile()
 
       await choose(user, 'Торговая марка', 5, 'Adidas')
 
       noDialog()
-      expect(saveDecision).not.toHaveBeenCalled()
       expect(tableCell(5, 'Торговая марка')).toBe('Adidas')
       expect(tabs()).toBe(SAMPLE_TABS)
-    })
-
-    it('ошибка запоминания — предупреждение, ответ в таблице остаётся; «Повторить» запоминает ещё раз', async () => {
-      saveDecision.mockRejectedValueOnce(new Error('сеть недоступна'))
-      const { user } = await openFile()
-
-      await fillDecision(user, /^Материал верха:/, 'Текстиль')
-      await backToTable(user)
-
-      await waitFor(() => expect(alertStarting('Ответ не запомнен на будущее')).not.toBeNull())
-      expect(alertStarting('Ответ не запомнен на будущее')?.textContent).toContain('сеть недоступна')
-      expect(tableCell(2, 'Материал верха')).toBe('Текстиль')
-      expect(tableCell(3, 'Материал верха')).toBe('Текстиль')
-
-      await user.click(within(alertStarting('Ответ не запомнен на будущее') as HTMLElement).getByRole('button', { name: 'Повторить' }))
-
-      await waitFor(() => expect(alertStarting('Ответ не запомнен на будущее')).toBeNull())
-      expect(saveDecision).toHaveBeenCalledTimes(2)
-      expect(saveDecision).toHaveBeenLastCalledWith('upper', 'иск. кожа', 'Текстиль')
     })
   })
 
   describe('текстовая ячейка', () => {
-    it('окошко: поле с текущим значением, сведения — в строке fx; «Сохранить» меняет ячейку, на сервер не уходит', async () => {
+    it('окошко: поле с текущим значением, сведения — в строке fx; «Сохранить» меняет ячейку', async () => {
       const { user } = await openFile()
 
       const popup = await openCell(user, 'Размеры', 3)
@@ -1637,7 +1564,6 @@ describe('MarkingPage', () => {
 
       expect(tableCell(3, 'Размеры')).toBe('36-41')
       expect(tableCell(2, 'Размеры')).toBe('36-40')
-      expect(saveDecision).not.toHaveBeenCalled()
       // В строке 3 ещё вопросы (верх, пол) — она остаётся в «С вопросами».
       expect(tabs()).toBe('Все 4 · С вопросами 3 · Правки человека 1 · ИИ 1 · ИИ заменил 0 · С замечаниями 0')
       expect(askCells()).toBe('Остались ячейки без ответа: 4')
@@ -2021,7 +1947,7 @@ describe('MarkingPage', () => {
       return data
     }
 
-    it('пустые вопросы столбца (под «Вопросы» Ctrl+Пробел) — заполняются, заполненные не трогаются; тексты разные — не запомнится', async () => {
+    it('пустые вопросы столбца (под «Вопросы» Ctrl+Пробел) — заполняются, заполненные не трогаются; тексты разные — без кавычек', async () => {
       const { user } = await openFile(suede())
       // Под «Вопросы» строка 5 (верх «как есть») скрыта: Ctrl+Пробел выделяет вопросы верха строк 2–4.
       await pickFilter(user, 'С вопросами')
@@ -2029,51 +1955,42 @@ describe('MarkingPage', () => {
       expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2', 'Материал верха, строка 3'])
       await user.keyboard('{Enter}')
       await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Шёлк' }))
-      // Текст в файле у выделенных разный — без кавычек, галочки нет, причина — словами.
+      // Текст в файле у выделенных разный — без кавычек.
       expect(fillBarText()).toBe('→ Шёлк · 3 ячейки')
-      expect(rememberBox()).toBeNull()
-      expect(fillNote()).toBe('не запомнится: разные тексты в файле')
       await ctrlEnter(user)
       await backToTable(user)
       await pickFilter(user, 'Все')
 
       expect([2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Шёлк', 'Шёлк', 'Шёлк', 'иск. кожа'])
-      expect(saveDecision).not.toHaveBeenCalled()
       // Строка 2 без вопросов; в строках 3, 4 остались вопросы пола (и размеров).
       expect(tabs()).toBe('Все 4 · С вопросами 2 · Правки человека 3 · ИИ 1 · ИИ заменил 0 · С замечаниями 0')
     })
 
-    it('весь столбец (Ctrl+Пробел) — меняет и заполненные ячейки; галочка снята — на сервер не уходит', async () => {
+    it('весь столбец (Ctrl+Пробел) — меняет и заполненные ячейки', async () => {
       const { user } = await openFile()
       await selectColumn(user, 'Материал верха', 2)
       await user.keyboard('{Enter}')
       await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Шёлк' }))
-      // У всех ячеек столбца один текст «иск. кожа» — запомнить можно, галочка по умолчанию включена; снимаем.
+      // У всех ячеек столбца один текст «иск. кожа».
       expect(fillBarText()).toBe('“иск. кожа” → Шёлк · 4 ячейки')
-      expect(rememberBox()?.checked).toBe(true)
-      await user.click(rememberBox() as HTMLElement)
-      expect(rememberBox()?.checked).toBe(false)
       await user.click(fillButton())
       await backToTable(user)
 
       expect([2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Шёлк', 'Шёлк', 'Шёлк', 'Шёлк'])
       await act(async () => undefined)
-      expect(saveDecision).not.toHaveBeenCalled()
       expect(tabs()).toBe('Все 4 · С вопросами 2 · Правки человека 4 · ИИ 1 · ИИ заменил 0 · С замечаниями 0')
     })
 
-    it('решение «иск. кожа» — только та же ошибка (не «замша»), ответ запоминается', async () => {
+    it('решение «иск. кожа» — только та же ошибка (не «замша»)', async () => {
       const { user } = await openFile(suede())
 
       await fillDecision(user, /^Материал верха: «иск\. кожа»/, 'Шёлк')
       await backToTable(user)
 
       expect([2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Шёлк', 'Шёлк', 'выберите', 'иск. кожа'])
-      expect(saveDecision).toHaveBeenCalledTimes(1)
-      expect(saveDecision).toHaveBeenCalledWith('upper', 'иск. кожа', 'Шёлк')
     })
 
-    it('одна ячейка без такой же ошибки, ответ не запомнится (текст в поле не один) — полосы нет; выбор — только в неё', async () => {
+    it('одна ячейка без такой же ошибки — полосы нет; выбор — только в неё', async () => {
       const { user } = await openFile()
       // Строка 5: «иск. кожа» как есть — тот же текст ещё в строках 2–4 с другими значениями.
       const popup = await openCell(user, 'Материал верха', 5)
@@ -2082,7 +1999,6 @@ describe('MarkingPage', () => {
       await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
 
       expect([2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))).toEqual(['выберите', 'выберите', 'Искусственная кожа', 'Шёлк'])
-      expect(saveDecision).not.toHaveBeenCalled()
     })
 
     it('заполненная ячейка и пустая (Ctrl+щелчок) — текст из поля окошка в обе', async () => {
@@ -2095,18 +2011,6 @@ describe('MarkingPage', () => {
       await backToTable(user)
 
       expect([2, 3, 4, 5].map((row) => tableCell(row, 'Размеры'))).toEqual(['41', '36--41', '41', '38'])
-    })
-
-    it('одна строка: вопрос с единственным в поле текстом — полоса «… · 1 ячейка» с галочкой «Запомнить»', async () => {
-      const data = sample()
-      data.rows = data.rows.slice(0, 1)
-      const { user } = await openFile(data)
-
-      // Верх строки 2: «иск. кожа» в поле один — ответ запомнится.
-      await openCell(user, 'Материал верха', 2)
-      expect(fillBarText()).toBe('“иск. кожа” → выберите значение · 1 ячейка')
-      expect(rememberBox()?.checked).toBe(true)
-      expect(fillButton().textContent).toBe('Заполнить 1 · Ctrl+Enter')
     })
 
     it('кроме «Ячейки» вариантов нет — переключателя «Куда» нет; ответ — в ячейку', async () => {
@@ -2149,7 +2053,6 @@ describe('MarkingPage', () => {
       expect([2, 3, 4].map((row) => tableCell(row, 'Итого пар'))).toEqual(['120', '60', '6'])
       expect(statusClass(tableTd(2, 'Итого пар'))).toBe('mk-fixed')
       expect(statusClass(tableTd(4, 'Итого пар'))).toBe('')
-      expect(saveDecision).not.toHaveBeenCalled()
     })
 
     it('ответ на вопрос открывает следующий; после последнего окошко закрыто, фокус на ячейке', async () => {
@@ -2263,11 +2166,10 @@ describe('MarkingPage', () => {
 
   describe('фильтр строк', () => {
     it('«Вопросы», «Правки человека», «ИИ» показывают свои строки с исходными номерами; выбранная фишка отмечена', async () => {
-      // Правка человека — марка строки 3; верх строки 4 исправил словарь, марку строки 5 — ответ из прошлых файлов:
-      // это не правки человека.
+      // Правка человека — марка строки 3; верх строки 4 и марку строки 5 исправил словарь: это не правки человека.
       const data = sample()
       data.rows[1].cells.brand = cell('Nike', 'Adidas', 'fixed', { by: 'человек' })
-      data.rows[3].cells.brand = cell('adidas', 'Adidas', 'fixed', { by: 'решение', note: 'по прошлому решению' })
+      data.rows[3].cells.brand = cell('adidas', 'Adidas', 'fixed')
       const { user } = await openFile(data)
 
       // Фильтры по порядку, у каждого — число строк.
@@ -2355,10 +2257,10 @@ describe('MarkingPage', () => {
       expect(tabs()).toBe('Все 4 · С вопросами 2 · Правки человека 2 · ИИ 1 · ИИ заменил 0 · С замечаниями 0')
     })
 
-    it('«Правки человека»: строка с пересчитанным количеством (расчёт) — да, только словарь или прошлое решение — нет', async () => {
+    it('«Правки человека»: строка с пересчитанным количеством (расчёт) — да, только словарь — нет', async () => {
       const data = counts()
       data.rows[0].cells.totalPairs = cell('', '120', 'fixed', { by: 'расчёт', note: 'посчитано: коробок × пар в коробке' })
-      data.rows[1].cells.boxes = cell('5', '5', 'fixed', { by: 'решение' })
+      data.rows[1].cells.boxes = cell('5', '5', 'fixed', { by: '' })
       const { user } = await openFile(data)
 
       await pickFilter(user, 'Правки человека')
@@ -2951,177 +2853,24 @@ describe('MarkingPage', () => {
       expect(sizes()).toEqual(['37', '36--41', '40', '38'])
     })
 
-    it('заполнение решения отменяется одним шагом; отмена отзывает запомненное (прежнего ответа не было), повтор запоминает снова', async () => {
+    it('заполнение решения отменяется одним шагом, повтор возвращает его', async () => {
       const { user } = await openFile()
       await fillDecision(user, /^Материал верха:/, 'Текстиль')
       // После заполнения открылось следующее решение под своим фильтром — закрываем и снимаем фильтр.
       await backToTable(user)
       expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
-      expect(saveDecision).toHaveBeenCalledTimes(1)
-      expect(saveDecision).toHaveBeenCalledWith('upper', 'иск. кожа', 'Текстиль')
 
       await user.click(undoButton())
 
       expect(uppers()).toEqual(['выберите', 'выберите', 'Искусственная кожа', 'иск. кожа'])
       expect(tabs()).toBe(initialSummary)
-      await waitFor(() => expect(deleteDecision).toHaveBeenCalledTimes(1))
-      expect(deleteDecision).toHaveBeenCalledWith('upper', 'иск. кожа')
-      expect(saveDecision).toHaveBeenCalledTimes(1)
 
       await user.click(redoButton())
 
       expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
-      await waitFor(() => expect(saveDecision).toHaveBeenCalledTimes(2))
-      expect(saveDecision).toHaveBeenLastCalledWith('upper', 'иск. кожа', 'Текстиль')
-      expect(deleteDecision).toHaveBeenCalledTimes(1)
     })
 
-    // Ячейки «кожзам» (строки 2, 3) уже исправлены человеком на «Текстиль» — такой ответ сервер и помнит.
-    function answeredByHuman(prev: Partial<MarkingCell> = {}) {
-      const data = sample()
-      data.rows[0].cells.upper = cell('кожзам', 'Текстиль', 'fixed', { by: 'человек', ...prev })
-      data.rows[1].cells.upper = cell('кожзам', 'Текстиль', 'fixed', { by: 'человек', ...prev })
-      return data
-    }
-
-    it('ответ поверх ответа человека, запомненного до открытия страницы: отмена отзывает решение (прежнее не возвращает), повтор запоминает новый', async () => {
-      const { user } = await openFile(answeredByHuman())
-      allColumns()
-      // Выделены обе ячейки «кожзам» — ответ запомнится.
-      await selectCells(user, 'Материал верха', [2, 3])
-      await fillSelected(user, 'Натуральная кожа')
-      await backToTable(user)
-      expect(uppers()).toEqual(['Натуральная кожа', 'Натуральная кожа', 'Искусственная кожа', 'иск. кожа'])
-      expect(saveDecision).toHaveBeenCalledTimes(1)
-      expect(saveDecision).toHaveBeenCalledWith('upper', 'кожзам', 'Натуральная кожа')
-
-      await user.click(undoButton())
-
-      // Таблица вернулась к прежнему ответу, а решение на сервере отозвано: эта сессия его не запоминала.
-      expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
-      await waitFor(() => expect(deleteDecision).toHaveBeenCalledTimes(1))
-      expect(deleteDecision).toHaveBeenCalledWith('upper', 'кожзам')
-      expect(saveDecision).toHaveBeenCalledTimes(1)
-
-      await user.click(redoButton())
-
-      expect(uppers()).toEqual(['Натуральная кожа', 'Натуральная кожа', 'Искусственная кожа', 'иск. кожа'])
-      await waitFor(() => expect(saveDecision).toHaveBeenCalledTimes(2))
-      expect(saveDecision).toHaveBeenLastCalledWith('upper', 'кожзам', 'Натуральная кожа')
-      expect(deleteDecision).toHaveBeenCalledTimes(1)
-    })
-
-    it.each([
-      ['решил ИИ', { status: 'ai', by: 'DeepSeek' }],
-      ['исправил словарь', { by: 'словарь' }],
-      ['значение не из списка', { value: 'Кожзаменитель' }],
-    ] as [string, Partial<MarkingCell>][])('прежнее значение — не ответ человека (%s): отмена тоже отзывает решение', async (_, prev) => {
-      const { user } = await openFile(answeredByHuman(prev))
-      allColumns()
-      await selectCells(user, 'Материал верха', [2, 3])
-      await fillSelected(user, 'Натуральная кожа')
-      await backToTable(user)
-      expect(saveDecision).toHaveBeenCalledWith('upper', 'кожзам', 'Натуральная кожа')
-
-      await user.click(undoButton())
-
-      await waitFor(() => expect(deleteDecision).toHaveBeenCalledTimes(1))
-      expect(deleteDecision).toHaveBeenCalledWith('upper', 'кожзам')
-      expect(saveDecision).toHaveBeenCalledTimes(1)
-    })
-
-    it('решение без запоминания (галочка снята), затем с запоминанием на той же паре: отмена отзывает решение, а не запоминает первый ответ', async () => {
-      const { user } = await openFile()
-      const popup = await openDecision(user, /^Материал верха:/)
-      await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
-      await user.click(rememberBox() as HTMLElement)
-      await user.click(fillButton())
-      await backToTable(user)
-      // Ячейки стали ответом человека из списка, но в решения не ушли.
-      expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
-      expect(statusClass(tableTd(2, 'Материал верха'))).toBe('mk-fixed')
-      expect(saveDecision).not.toHaveBeenCalled()
-
-      await selectCells(user, 'Материал верха', [2, 3])
-      expect(rememberBox()?.checked).toBe(true)
-      await fillSelected(user, 'Натуральная кожа')
-      await backToTable(user)
-      expect(saveDecision).toHaveBeenCalledTimes(1)
-      expect(saveDecision).toHaveBeenCalledWith('upper', 'иск. кожа', 'Натуральная кожа')
-
-      await user.click(undoButton())
-
-      expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
-      await waitFor(() => expect(deleteDecision).toHaveBeenCalledTimes(1))
-      expect(deleteDecision).toHaveBeenCalledWith('upper', 'иск. кожа')
-      await act(async () => undefined)
-      expect(saveDecision).toHaveBeenCalledTimes(1)
-    })
-
-    it('два запоминания одной пары за сессию (текст отличается регистром): отмена второго запоминает первый ответ, отмена первого отзывает; повтор — по порядку', async () => {
-      const log: string[] = []
-      saveDecision.mockImplementation(async (field, source, value) => { log.push(`save ${field} ${source} ${value}`) })
-      deleteDecision.mockImplementation(async (field, source) => { log.push(`delete ${field} ${source}`) })
-      // Верх строки 2 — «Иск. Кожа», уже «Текстиль» (правка человека); строки 3, 4 — вопросы «иск. кожа»: одна пара для
-      // запоминания. Строка 5 — как в sample() (тот же текст, другое значение).
-      const data = sample()
-      data.rows[0].cells.upper = cell('Иск. Кожа', 'Текстиль', 'fixed', { by: 'человек' })
-      data.rows[1].cells.upper = cell('иск. кожа', '', 'ask')
-      data.rows[2].cells.upper = cell('иск. кожа', '', 'ask')
-      const { user } = await openFile(data)
-      await fillDecision(user, /^Материал верха:/, 'Текстиль')
-      await backToTable(user)
-      // Все «Текстиль» с этим текстом — строки 2–4; первая выделенная — «Иск. Кожа».
-      await selectCells(user, 'Материал верха', [2, 3, 4])
-      await fillSelected(user, 'Шёлк')
-      await backToTable(user)
-      expect(uppers()).toEqual(['Шёлк', 'Шёлк', 'Шёлк', 'иск. кожа'])
-      await waitFor(() => expect(log).toEqual(['save upper иск. кожа Текстиль', 'save upper Иск. Кожа Шёлк']))
-
-      await user.click(undoButton())
-      expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Текстиль', 'иск. кожа'])
-      await waitFor(() => expect(log).toHaveLength(3))
-      expect(log[2]).toBe('save upper Иск. Кожа Текстиль')
-
-      await user.click(undoButton())
-      expect(uppers()).toEqual(['Текстиль', 'выберите', 'выберите', 'иск. кожа'])
-      await waitFor(() => expect(log).toHaveLength(4))
-      expect(log[3]).toBe('delete upper иск. кожа')
-
-      await user.click(redoButton())
-      expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Текстиль', 'иск. кожа'])
-      await waitFor(() => expect(log).toHaveLength(5))
-      expect(log[4]).toBe('save upper иск. кожа Текстиль')
-
-      await user.click(redoButton())
-      expect(uppers()).toEqual(['Шёлк', 'Шёлк', 'Шёлк', 'иск. кожа'])
-      await waitFor(() => expect(log).toHaveLength(6))
-      expect(log[5]).toBe('save upper Иск. Кожа Шёлк')
-    })
-
-    it('после отмены с отзывом новое запоминание той же пары при отмене снова отзывается', async () => {
-      const { user } = await openFile()
-      await fillDecision(user, /^Материал верха:/, 'Текстиль')
-      await backToTable(user)
-      await user.click(undoButton())
-      await waitFor(() => expect(deleteDecision).toHaveBeenCalledTimes(1))
-
-      await fillDecision(user, /^Материал верха:/, 'Шёлк')
-      await backToTable(user)
-      expect(uppers()).toEqual(['Шёлк', 'Шёлк', 'Искусственная кожа', 'иск. кожа'])
-      expect(saveDecision).toHaveBeenCalledTimes(2)
-      expect(saveDecision).toHaveBeenLastCalledWith('upper', 'иск. кожа', 'Шёлк')
-
-      await user.click(undoButton())
-
-      expect(uppers()).toEqual(['выберите', 'выберите', 'Искусственная кожа', 'иск. кожа'])
-      await waitFor(() => expect(deleteDecision).toHaveBeenCalledTimes(2))
-      expect(deleteDecision).toHaveBeenLastCalledWith('upper', 'иск. кожа')
-      await act(async () => undefined)
-      expect(saveDecision).toHaveBeenCalledTimes(2)
-    })
-
-    it('Ctrl+Z отзывает запомненное, Ctrl+Shift+Z запоминает снова', async () => {
+    it('Ctrl+Z отменяет заполнение решения, Ctrl+Shift+Z возвращает', async () => {
       const { user } = await openFile()
       await fillDecision(user, /^Материал верха:/, 'Текстиль')
       await backToTable(user)
@@ -3129,20 +2878,15 @@ describe('MarkingPage', () => {
       ctrlZ()
 
       expect(uppers()).toEqual(['выберите', 'выберите', 'Искусственная кожа', 'иск. кожа'])
-      await waitFor(() => expect(deleteDecision).toHaveBeenCalledTimes(1))
-      // Текст решения — первой выделенной ячейки (строка 2).
-      expect(deleteDecision).toHaveBeenCalledWith('upper', 'иск. кожа')
 
       ctrlZ(document.body, { key: 'Z', shiftKey: true })
 
       expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
-      await waitFor(() => expect(saveDecision).toHaveBeenCalledTimes(2))
-      expect(saveDecision).toHaveBeenLastCalledWith('upper', 'иск. кожа', 'Текстиль')
     })
 
-    it('правки без запоминания при отмене и повторе решений не трогают', async () => {
+    it('правки ячейкой, решением и столбцом отменяются и возвращаются по шагу', async () => {
       const { user } = await openFile()
-      // Одна ячейка-вопрос (тот же текст ещё в вопросе строки 3 — полосы нет); дальше открылся вопрос строки 3 — закрываем.
+      // Одна ячейка-вопрос (полосы нет); дальше открылся вопрос строки 3 — закрываем.
       let popup = await openCell(user, 'Материал верха', 2)
       await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
       await user.keyboard('{Escape}')
@@ -3150,106 +2894,18 @@ describe('MarkingPage', () => {
       popup = await openCell(user, 'Материал верха', 4)
       expect(fillBar()).toBeNull()
       await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
-      // Решение «(пусто)» в поле: не запомнится.
+      // Решение «(пусто)» в поле.
       await fillDecision(user, /^Пол:/, 'Женский')
       await backToTable(user)
-      // Весь столбец марки: тексты разные — не запомнится.
+      // Весь столбец марки.
       await selectColumn(user, 'Торговая марка', 5)
       await fillSelected(user, 'Nike')
       await backToTable(user)
-      expect(saveDecision).not.toHaveBeenCalled()
 
       for (let step = 0; step < 4; step++) await user.click(undoButton())
       expect(tabs()).toBe(initialSummary)
       for (let step = 0; step < 4; step++) await user.click(redoButton())
       expect(uppers()).toEqual(['Текстиль', 'выберите', 'Шёлк', 'иск. кожа'])
-      await act(async () => undefined)
-
-      expect(saveDecision).not.toHaveBeenCalled()
-      expect(deleteDecision).not.toHaveBeenCalled()
-    })
-
-    it('запросы к решениям по очереди: отзыв — после ответа на запоминание, повтор — после ответа на отзыв', async () => {
-      const remembered = deferred()
-      const revoked = deferred()
-      saveDecision.mockReturnValueOnce(remembered.promise)
-      deleteDecision.mockReturnValueOnce(revoked.promise)
-      const { user } = await openFile()
-      await fillDecision(user, /^Материал верха:/, 'Текстиль')
-      await backToTable(user)
-      expect(saveDecision).toHaveBeenCalledTimes(1)
-
-      await user.click(undoButton())
-      // Таблица откатилась сразу, отзыв ждёт ответа на запоминание.
-      expect(uppers()).toEqual(['выберите', 'выберите', 'Искусственная кожа', 'иск. кожа'])
-      expect(deleteDecision).not.toHaveBeenCalled()
-
-      await act(async () => remembered.resolve())
-      await waitFor(() => expect(deleteDecision).toHaveBeenCalledTimes(1))
-      expect(deleteDecision).toHaveBeenCalledWith('upper', 'иск. кожа')
-
-      await user.click(redoButton())
-      expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
-      expect(saveDecision).toHaveBeenCalledTimes(1)
-
-      await act(async () => revoked.resolve())
-      await waitFor(() => expect(saveDecision).toHaveBeenCalledTimes(2))
-      expect(saveDecision).toHaveBeenLastCalledWith('upper', 'иск. кожа', 'Текстиль')
-    })
-
-    it('ошибка отзыва: таблица откатилась, «Не удалось отозвать запомненный ответ…»; «Повторить» отзывает ещё раз и убирает сообщение', async () => {
-      deleteDecision.mockRejectedValueOnce(new Error('сеть недоступна'))
-      const { user } = await openFile()
-      await fillDecision(user, /^Материал верха:/, 'Текстиль')
-      await backToTable(user)
-
-      await user.click(undoButton())
-
-      expect(uppers()).toEqual(['выберите', 'выберите', 'Искусственная кожа', 'иск. кожа'])
-      await waitFor(() => expect(alertStarting('Не удалось отозвать запомненный ответ')).not.toBeNull())
-      expect(deleteDecision).toHaveBeenCalledTimes(1)
-
-      await user.click(within(alertStarting('Не удалось отозвать запомненный ответ') as HTMLElement).getByRole('button', { name: 'Повторить' }))
-
-      await waitFor(() => expect(alertStarting('Не удалось отозвать запомненный ответ')).toBeNull())
-      expect(deleteDecision).toHaveBeenCalledTimes(2)
-      expect(deleteDecision).toHaveBeenLastCalledWith('upper', 'иск. кожа')
-      expect(uppers()).toEqual(['выберите', 'выберите', 'Искусственная кожа', 'иск. кожа'])
-    })
-
-    it('ошибка повторного запоминания: «Ответ не запомнен на будущее…»; «Повторить» запоминает ещё раз', async () => {
-      saveDecision.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('сеть недоступна'))
-      const { user } = await openFile()
-      await fillDecision(user, /^Материал верха:/, 'Текстиль')
-      await backToTable(user)
-      await user.click(undoButton())
-      await waitFor(() => expect(deleteDecision).toHaveBeenCalledTimes(1))
-
-      await user.click(redoButton())
-
-      expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
-      await waitFor(() => expect(alertStarting('Ответ не запомнен на будущее')).not.toBeNull())
-      expect(saveDecision).toHaveBeenCalledTimes(2)
-
-      await user.click(within(alertStarting('Ответ не запомнен на будущее') as HTMLElement).getByRole('button', { name: 'Повторить' }))
-
-      await waitFor(() => expect(alertStarting('Ответ не запомнен на будущее')).toBeNull())
-      expect(saveDecision).toHaveBeenCalledTimes(3)
-      expect(saveDecision).toHaveBeenLastCalledWith('upper', 'иск. кожа', 'Текстиль')
-    })
-
-    it('сообщение об ошибке отзыва закрывается крестиком, запрос не повторяется', async () => {
-      deleteDecision.mockRejectedValueOnce(new Error('сеть недоступна'))
-      const { user } = await openFile()
-      await fillDecision(user, /^Материал верха:/, 'Текстиль')
-      await backToTable(user)
-      await user.click(undoButton())
-      await waitFor(() => expect(alertStarting('Не удалось отозвать запомненный ответ')).not.toBeNull())
-
-      await user.click(within(alertStarting('Не удалось отозвать запомненный ответ') as HTMLElement).getByRole('button', { name: 'Закрыть' }))
-
-      expect(alertStarting('Не удалось отозвать запомненный ответ')).toBeNull()
-      expect(deleteDecision).toHaveBeenCalledTimes(1)
     })
 
     it('заполнение всего столбца (Ctrl+Пробел, Ctrl+Enter) отменяется одним шагом', async () => {
@@ -3318,10 +2974,6 @@ describe('MarkingPage', () => {
 
       expect(tableCell(3, 'Пол')).toBe('Мужской')
       expect(within(remarksRegion()).getAllByRole('listitem')).toHaveLength(1)
-      // Выбор в замечании не запоминается — и отмена с повтором решений не трогают.
-      await act(async () => undefined)
-      expect(saveDecision).not.toHaveBeenCalled()
-      expect(deleteDecision).not.toHaveBeenCalled()
     })
 
     it('Ctrl+Z — отмена, Ctrl+Shift+Z — повтор, по физической клавише (русская раскладка «я»); Cmd тоже; с Alt — нет', async () => {
@@ -3548,7 +3200,7 @@ describe('MarkingPage', () => {
       expect(within(block).getAllByRole('button', { name: /^Показать строку/ }).map((button) => button.textContent)).toEqual(['1', '2', '3', '4'])
     })
 
-    it('выбор в замечании меняет только строки замечания, убирает замечание и не запоминается', async () => {
+    it('выбор в замечании меняет только строки замечания, убирает замечание', async () => {
       checkFile.mockResolvedValue({ remarks, checked: 3, ai: { used: ['first'], error: '' } })
       const { user } = await openFile(answered())
       await user.click(checkButton())
@@ -3565,7 +3217,6 @@ describe('MarkingPage', () => {
       expect(within(block).getAllByRole('listitem')).toHaveLength(1)
       expect(captions(block)).toEqual(['Строка 4 · Материал верха'])
       noDialog()
-      expect(saveDecision).not.toHaveBeenCalled()
     })
 
     it('до проверки нет ни карточки замечаний, ни строки «Замечаний нет» (и при проверке из файла, где ничего не проверено)', async () => {
@@ -3927,7 +3578,6 @@ describe('MarkingPage', () => {
       noDialog()
       expect(genders()).toEqual(['Мужской', 'Мужской', 'Мужской', 'Женский'])
       expect(captions(remarksRegion())).toEqual(['Строка 4 · Материал верха'])
-      expect(saveDecision).not.toHaveBeenCalled()
     })
 
     it('«Изменить ▾» (без подсказки) — окошко группы; выбор меняет строку группы', async () => {
@@ -3954,8 +3604,6 @@ describe('MarkingPage', () => {
       expect(rows.map((row) => row.cells.gender.value)).toEqual(['Мужской', 'Женский', 'Женский', 'Женский'])
       expect(rows[1].cells.gender).toMatchObject({ status: 'fixed', by: 'человек' })
       expect(sent).toEqual([grouped[3]])
-      // Правка по замечанию не запоминается.
-      expect(saveDecision).not.toHaveBeenCalled()
 
       await user.click(undoButton())
 
@@ -3988,7 +3636,7 @@ describe('MarkingPage', () => {
       expect(tabCount('С замечаниями')).toBe(3)
     })
 
-    it('выбор значения в окошке группы (без области ответа) — во все строки группы, группа уходит, не запоминается', async () => {
+    it('выбор значения в окошке группы (без области ответа) — во все строки группы, группа уходит', async () => {
       const { user } = await openFile(withCheck(grouped))
 
       await user.click(otherButton(group('Строки 2, 3 · Пол · по фото')))
@@ -4003,7 +3651,6 @@ describe('MarkingPage', () => {
       noDialog()
       expect(genders()).toEqual(['Мужской', 'Мужской', 'Мужской', 'Женский'])
       expect(captions(remarksRegion())).toEqual(['Строка 4 · Материал верха'])
-      expect(saveDecision).not.toHaveBeenCalled()
     })
 
     it('«Принять все подсказки (N)» — все группы с подсказкой одним шагом отмены; группа без подсказки остаётся', async () => {
@@ -5257,46 +4904,34 @@ describe('MarkingPage', () => {
       expect(tableTd(5, 'Торговая марка').title).toBe('')
     })
 
-    it('ответ из прошлых файлов (by «решение») — mk-memo (не mk-fixed), title из note или «Исправлено автоматически»', async () => {
-      const data = sample()
-      data.rows[0].cells.brand = cell('Nike', 'Adidas', 'fixed', { by: 'решение', note: 'по прошлому решению' })
-      data.rows[3].cells.sizes = cell('38', '39', 'fixed', { by: 'решение' })
-      await openFile(data)
-
-      expect(statusClass(tableTd(2, 'Торговая марка'))).toBe('mk-memo')
-      expect(tableTd(2, 'Торговая марка').title).toBe('по прошлому решению')
-      expect(statusClass(tableTd(5, 'Размеры'))).toBe('mk-memo')
-      expect(tableTd(5, 'Размеры').title).toBe('Исправлено автоматически')
-    })
-
-    it('тон — кто решил: человек и расчёт — mk-fixed, из памяти — mk-memo, по правилу — mk-by-rule, ИИ — mk-ai, словарь и файл — без тона', async () => {
+    it('тон — кто решил: человек и расчёт — mk-fixed, по правилу — mk-by-rule, ИИ — mk-ai, словарь и файл — без тона', async () => {
       const data = sample()
       data.rows[0].cells.brand = cell('Nike', 'Nike', 'fixed', { by: 'человек' })
-      data.rows[1].cells.brand = cell('Nike', 'Adidas', 'fixed', { by: 'решение' })
+      data.rows[1].cells.brand = cell('Nike', 'Adidas', 'fixed', { by: '' })
       data.rows[2].cells.brand = cell('', 'Nike', 'ok', { by: 'правило' })
       data.rows[3].cells.brand = cell('Adidas', 'Adidas', 'fixed', { by: 'словарь' })
       data.rows[2].cells.sizes = cell('', '40', 'fixed', { by: 'расчёт' })
       await openFile(data)
 
-      expect([2, 3, 4, 5].map((row) => statusClass(tableTd(row, 'Торговая марка')))).toEqual(['mk-fixed', 'mk-memo', 'mk-by-rule', ''])
+      expect([2, 3, 4, 5].map((row) => statusClass(tableTd(row, 'Торговая марка')))).toEqual(['mk-fixed', '', 'mk-by-rule', ''])
       expect(statusClass(tableTd(4, 'Размеры'))).toBe('mk-fixed')
       expect(statusClass(tableTd(2, 'Пол'))).toBe('mk-ai')
       expect(statusClass(tableTd(2, 'Размеры'))).toBe('')
     })
 
-    it('легенда цветов: вопрос, человек или расчёт, из памяти, ИИ, по правилу, из файла или словарь, замечание — с образцами тех же тонов', async () => {
+    it('легенда цветов: вопрос, человек или расчёт, ИИ, по правилу, из файла или словарь, замечание — с образцами тех же тонов', async () => {
       const { user } = await openFile()
 
       await user.click(screen.getByRole('button', { name: 'Легенда цветов' }))
 
       const items = within(screen.getByRole('dialog', { name: 'Легенда цветов' })).getAllByRole('listitem')
-      // Подпись — без образца (он aria-hidden, у «Из памяти» в нём буквы цвета текста).
+      // Подпись — без образца (он aria-hidden).
       const label = (li: HTMLElement) => Array.from(li.childNodes).filter((node) => !(node instanceof Element && node.classList.contains('mk-swatch'))).map((node) => node.textContent).join('')
       expect(items.map(label)).toEqual([
-        'Вопрос: нужен ответ', 'Человек или расчёт', 'Из памяти решений', 'ИИ', 'По правилу', 'Из файла или словарь', 'Замечание проверки',
+        'Вопрос: нужен ответ', 'Человек или расчёт', 'ИИ', 'По правилу', 'Из файла или словарь', 'Замечание проверки',
       ])
       expect(items.map((li) => li.querySelector('.mk-swatch')?.className)).toEqual([
-        'mk-swatch mk-ask', 'mk-swatch mk-fixed', 'mk-swatch mk-memo', 'mk-swatch mk-ai', 'mk-swatch mk-by-rule', 'mk-swatch', 'mk-swatch mk-swatch-remark',
+        'mk-swatch mk-ask', 'mk-swatch mk-fixed', 'mk-swatch mk-ai', 'mk-swatch mk-by-rule', 'mk-swatch', 'mk-swatch mk-swatch-remark',
       ])
     })
 
@@ -5309,10 +4944,10 @@ describe('MarkingPage', () => {
       expect(tableTd(4, 'Материал верха').title).toBe('')
     })
 
-    it('одна выделенная ячейка: не вопрос (ok, ИИ, исправлено), текстовое поле, вопрос, ответ на который не запомнится, — полосы нет', async () => {
+    it('одна выделенная ячейка: не вопрос (ok, ИИ, исправлено), текстовое поле, вопрос — полосы нет', async () => {
       const { user } = await openFile()
 
-      // Последние два — вопросы: такая же ошибка ещё в строке 3 (выбраны не все); в файле пусто.
+      // Последние два — вопросы: такая же ошибка ещё в строке 3; в файле пусто.
       for (const [title, row] of [['Торговая марка', 5], ['Пол', 2], ['Материал верха', 4], ['Материал верха', 5], ['Размеры', 3], ['Размеры', 2], ['Материал верха', 2], ['Пол', 3]] as [string, number][]) {
         await openCell(user, title, row)
         expect(fillBar(), `${title}, строка файла ${row}`).toBeNull()
@@ -5335,7 +4970,6 @@ describe('MarkingPage', () => {
       expect(filterChip()).toBe('Пол: в файле (пусто) · вопросы')
       await backToTable(user)
       expect([2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Текстиль', 'Шёлк', 'Искусственная кожа', 'иск. кожа'])
-      expect(saveDecision).not.toHaveBeenCalled()
     })
   })
 
@@ -5349,7 +4983,7 @@ describe('MarkingPage', () => {
       return data
     }
 
-    it('полоса решения: «“иск. кожа” → выберите значение · 2 ячейки», «Заполнить» недоступна; после выбора пункта — значение, кнопка доступна, галочка включена', async () => {
+    it('полоса решения: «“иск. кожа” → выберите значение · 2 ячейки», «Заполнить» недоступна; после выбора пункта — значение, кнопка доступна', async () => {
       const { user } = await openFile()
 
       await openDecision(user, /^Материал верха:/)
@@ -5358,8 +4992,6 @@ describe('MarkingPage', () => {
       expect(fillButton().disabled).toBe(true)
       expect(fillButton().textContent).toBe('Заполнить 2 · Ctrl+Enter')
       expect(fillButton().getAttribute('aria-keyshortcuts')).toBe('Control+Enter')
-      expect(rememberBox()?.checked).toBe(true)
-      expect(fillNote()).toBeNull()
 
       await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Текстиль' }))
 
@@ -5385,14 +5017,13 @@ describe('MarkingPage', () => {
       }
     })
 
-    it('из решения исключена строка (Ctrl+щелчок) — галочки нет: «не запомнится: выбраны не все строки с этим текстом»; заполнение не запоминается', async () => {
+    it('из решения исключена строка (Ctrl+щелчок) — полоса и заполнение только по оставшимся', async () => {
       // «иск. кожа» — вопросы в строках 2, 3, 4.
       const data = sample()
       data.rows[2].cells.upper = cell('иск. кожа', '', 'ask')
       const { user } = await openFile(data)
       const popup = await openDecision(user, /^Материал верха:/)
       await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
-      expect(rememberBox()?.checked).toBe(true)
 
       await user.keyboard('{Control>}')
       await user.click(cellButton('Материал верха', 4))
@@ -5400,14 +5031,11 @@ describe('MarkingPage', () => {
 
       expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
       expect(fillBarText()).toBe('“иск. кожа” → Шёлк · 2 ячейки')
-      expect(rememberBox()).toBeNull()
-      expect(fillNote()).toBe('не запомнится: выбраны не все строки с этим текстом')
 
       await user.click(fillButton())
       await backToTable(user)
       expect([2, 3, 4].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Шёлк', 'Шёлк', 'выберите'])
       await act(async () => undefined)
-      expect(saveDecision).not.toHaveBeenCalled()
     })
 
     it('при нескольких выделенных щелчок по пункту только подсвечивает (ничего не заполнено); Enter — значение только в активную, окошко закрыто, выделение осталось', async () => {
@@ -5429,7 +5057,6 @@ describe('MarkingPage', () => {
       await backToTable(user)
       expect([2, 3].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Текстиль', 'выберите'])
       await act(async () => undefined)
-      expect(saveDecision).not.toHaveBeenCalled()
     })
 
     it('Ctrl+Enter на ячейке таблицы — заполняет выделенное значением, подсвеченным в окошке (окошко уже закрыто)', async () => {
@@ -5446,10 +5073,9 @@ describe('MarkingPage', () => {
       await backToTable(user)
 
       expect([2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Шёлк', 'Шёлк', 'Искусственная кожа', 'иск. кожа'])
-      expect(saveDecision).toHaveBeenCalledWith('upper', 'иск. кожа', 'Шёлк')
     })
 
-    it('тост «Заполнены 2 ячейки» с «Отменить»: отмена откатывает таблицу одним шагом и отзывает решение', async () => {
+    it('тост «Заполнены 2 ячейки» с «Отменить»: отмена откатывает таблицу одним шагом', async () => {
       const { user } = await openFile()
       await fillDecision(user, /^Материал верха:/, 'Текстиль')
       const toast = screen.getByText('Заполнены 2 ячейки').closest('.toast') as HTMLElement
@@ -5461,7 +5087,6 @@ describe('MarkingPage', () => {
       await backToTable(user)
       expect([2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))).toEqual(['выберите', 'выберите', 'Искусственная кожа', 'иск. кожа'])
       expect(tabs()).toBe(SAMPLE_TABS)
-      await waitFor(() => expect(deleteDecision).toHaveBeenCalledWith('upper', 'иск. кожа'))
       expect((screen.getByRole('button', { name: 'Отменить правку' }) as HTMLButtonElement).disabled).toBe(true)
     })
 
@@ -5644,7 +5269,6 @@ describe('MarkingPage', () => {
       expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
       expect(shownLine()).toBe('Показано 2 из 4 строк')
       expect(fillBarText()).toBe('“иск. кожа” → выберите значение · 2 ячейки')
-      expect(rememberBox()?.checked).toBe(true)
     })
 
     it('одиночный ответ, следующий вопрос — в решении из одной ячейки: окошко одной ячейки, фильтра столбца нет', async () => {
@@ -5663,34 +5287,6 @@ describe('MarkingPage', () => {
       expect([shownLine(), visibleRows().length]).toEqual([null, 4])
     })
 
-    it('галочка «Запомнить» снята, крестик чипа — галочка всё ещё снята, Ctrl+Enter не запоминает; на следующем решении галочка снова включена', async () => {
-      // Пол строк 3, 4 — «ж» (больше в поле нет): у следующего решения ответ тоже можно запомнить.
-      const data = sample()
-      data.rows[1].cells.gender = cell('ж', '', 'ask')
-      data.rows[2].cells.gender = cell('ж', '', 'ask')
-      const { user } = await openFile(data)
-      const popup = await openDecision(user, /^Материал верха:/)
-      await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
-      await user.click(rememberBox() as HTMLElement)
-      expect(rememberBox()?.checked).toBe(false)
-
-      await user.click(screen.getByRole('button', { name: 'Снять фильтр столбца' }))
-
-      expect(filterChip()).toBeNull()
-      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
-      expect(rememberBox()?.checked).toBe(false)
-      await ctrlEnter(user)
-
-      await act(async () => undefined)
-      expect(saveDecision).not.toHaveBeenCalled()
-      // Следующее решение — пол «ж»: галочка снова включена.
-      expect(filterChip()).toBe('Пол: в файле “ж” · вопросы')
-      expect(fillBarText()).toBe('“ж” → выберите значение · 2 ячейки')
-      expect(rememberBox()?.checked).toBe(true)
-      await backToTable(user)
-      expect([2, 3].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Текстиль', 'Текстиль'])
-    })
-
     it('«Отменить» в тосте: фильтр столбца снят, окошко закрыто, откатанные ячейки видны и снова вопросы', async () => {
       const { user } = await openFile()
       await fillDecision(user, /^Материал верха:/, 'Текстиль')
@@ -5706,7 +5302,7 @@ describe('MarkingPage', () => {
       expect([2, 3].map((row) => statusClass(tableTd(row, 'Материал верха')))).toEqual(['mk-ask', 'mk-ask'])
     })
 
-    it('Ctrl+Enter в окошке одной выделенной ячейки без полосы — как Enter: не вопрос, вопрос без запоминания, текстовое поле', async () => {
+    it('Ctrl+Enter в окошке одной выделенной ячейки без полосы — как Enter: не вопрос, вопрос, текстовое поле', async () => {
       const { user } = await openFile()
 
       // Пол строки 2 (ИИ, «Мужской»): стрелка вниз — «Женский», Ctrl+Enter — в ячейку, окошко закрыто.
@@ -5717,7 +5313,7 @@ describe('MarkingPage', () => {
       expect(tableCell(2, 'Пол')).toBe('Женский')
       noDialog()
 
-      // Верх строки 2 — вопрос, тот же текст ещё в строке 3 (не запомнится): только в ячейку, дальше — верх строки 3.
+      // Верх строки 2 — вопрос, тот же текст ещё в строке 3: только в ячейку, дальше — верх строки 3.
       await openCell(user, 'Материал верха', 2)
       expect(fillBar()).toBeNull()
       await user.keyboard('Шёлк')
@@ -5736,7 +5332,6 @@ describe('MarkingPage', () => {
       expect(tableCell(2, 'Размеры')).toBe('37')
       noDialog()
       await act(async () => undefined)
-      expect(saveDecision).not.toHaveBeenCalled()
     })
 
     it('крестик чипа фильтра — фокус на кнопке активной ячейки', async () => {
@@ -6350,50 +5945,6 @@ describe('MarkingPage', () => {
 
       expect(filterChip()).toBeNull()
       expect(visibleRows().map(([title]) => title)).toContain('Строка 5 в файле')
-    })
-
-    it('полоса заполнения: при «Запомнить» — предупреждение, какие значения человек уже поставил ячейкам с этим текстом; выбранное значение не упоминается; не блокирует', async () => {
-      // Верх «иск. кожа»: строки 2, 3 — вопросы; 4 и 6 человек решил «Текстиль», 5 — «Шёлк».
-      const data = sample()
-      data.rows[2].cells.upper = cell('иск. кожа', 'Текстиль', 'ok', { by: 'человек' })
-      data.rows[3].cells.upper = cell('Иск. кожа', 'Шёлк', 'ok', { by: 'человек' })
-      data.rows.push({ sourceRow: 6, cells: { ...data.rows[0].cells, upper: cell('иск.  кожа', 'Текстиль', 'ok', { by: 'человек' }) } })
-      const { user } = await openFile(data)
-      const popup = await openDecision(user, /^Материал верха:/)
-
-      expect(rememberBox()?.checked).toBe(true)
-      expect(fillNote()).toBe('в 2 ячейках с этим текстом уже стоит “Текстиль”; в 1 ячейке с этим текстом уже стоит “Шёлк”')
-
-      await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
-      expect(fillNote()).toBe('в 2 ячейках с этим текстом уже стоит “Текстиль”')
-      expect(fillButton().disabled).toBe(false)
-
-      await user.click(within(popup).getByRole('option', { name: 'Натуральная кожа' }))
-      expect(fillNote()).toBe('в 2 ячейках с этим текстом уже стоит “Текстиль”; в 1 ячейке с этим текстом уже стоит “Шёлк”')
-
-      // Галочка снята — ответ не запомнится, предупреждения нет; включена снова — есть (щелчок по галочке закрывает окошко).
-      await user.click(rememberBox() as HTMLElement)
-      expect(rememberBox()?.checked).toBe(false)
-      expect(fillNote()).toBeNull()
-      await user.click(rememberBox() as HTMLElement)
-      expect(fillNote()).toBe('в 2 ячейках с этим текстом уже стоит “Текстиль”; в 1 ячейке с этим текстом уже стоит “Шёлк”')
-      await user.click(fillButton())
-
-      expect(saveDecision).toHaveBeenCalledTimes(1)
-      await backToTable(user)
-      expect([2, 3, 4, 5, 6].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Натуральная кожа', 'Натуральная кожа', 'Текстиль', 'Шёлк', 'Текстиль'])
-    })
-
-    it('полоса заполнения: человек ставил то же значение, ИИ/словарь — другое — предупреждения нет', async () => {
-      const data = sample()
-      data.rows[2].cells.upper = cell('иск. кожа', 'Текстиль', 'ok', { by: 'человек' })
-      const { user } = await openFile(data)
-      const popup = await openDecision(user, /^Материал верха:/)
-      await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
-
-      // Строка 5 — «иск. кожа» как есть (не человек): не в счёт.
-      expect(rememberBox()?.checked).toBe(true)
-      expect(fillNote()).toBeNull()
     })
   })
 
@@ -7567,7 +7118,7 @@ describe('MarkingPage: поля правила маркировок', () => {
   }
   const rule = (value: string) => cell('', value, 'ok', { by: 'правило' })
 
-  it('весь столбец правила (Ctrl+Пробел, Ctrl+Enter) — только вопросы: пустая ok-ячейка (строка ещё ждёт данных) и посчитанная не затираются; не запоминается', async () => {
+  it('весь столбец правила (Ctrl+Пробел, Ctrl+Enter) — только вопросы: пустая ok-ячейка (строка ещё ждёт данных) и посчитанная не затираются', async () => {
     // Строки 2 и 4 — вопросы правила; в строке 3 документ ещё не посчитан (например, не выбрано «Детская»).
     const { user } = await openFile(withDocument([cell('', '', 'ask', { note: 'нет правила' }), cell('', '', 'ok'), cell('', '', 'ask'), rule('ЕАЭС RU Д-1')]))
 
@@ -7576,13 +7127,10 @@ describe('MarkingPage: поля правила маркировок', () => {
     const input = within(dialog('Документ соответствия')).getByRole('textbox')
     await user.type(input, 'ЕАЭС RU Д-2')
     expect(fillBarText()).toBe('(пусто) → ЕАЭС RU Д-2 · заполнятся 2 вопроса из 4 выделенных')
-    // Поле правила не запоминается — галочки нет.
-    expect(rememberBox()).toBeNull()
     expect(fillButton().textContent).toBe('Заполнить 2 · Ctrl+Enter')
     await ctrlEnter(user)
     await backToTable(user)
 
-    expect(saveDecision).not.toHaveBeenCalled()
     expect(tableCell(2, 'Документ')).toBe('ЕАЭС RU Д-2')
     expect(tableCell(3, 'Документ')).toBe('—')
     expect(tableCell(4, 'Документ')).toBe('ЕАЭС RU Д-2')

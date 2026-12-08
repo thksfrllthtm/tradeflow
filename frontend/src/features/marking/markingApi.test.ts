@@ -126,17 +126,6 @@ describe('markingApi.createFile', () => {
   })
 })
 
-describe('markingApi.deleteDecision', () => {
-  it('DELETE решения по полю и тексту из файла', async () => {
-    await markingApi.deleteDecision('upper', 'иск. кожа')
-
-    const request = sent()
-    expect(request.url).toBe('/api/marking/decisions')
-    expect(request.method).toBe('DELETE')
-    expect(JSON.parse(request.body as string)).toEqual({ field: 'upper', source: 'иск. кожа' })
-  })
-})
-
 describe('markingApi.changeAiSettings', () => {
   // Тело последнего запроса PUT /api/marking/ai.
   function sentBody() {

@@ -1,8 +1,0 @@
-/* Страница «Решения маркировок»: таблица в стиле справочников, правка в строке (как «Сотрудники»). */
-.mkd-search { flex: 1 1 320px; max-width: 420px; }
-.mkd-filter { width: auto; min-width: 170px; max-width: 260px; margin: 0; }
-.mkd-table { min-width: 900px; }
-.mkd-table tbody tr { cursor: default; }
-.mkd-table :is(input, select) { width: 100%; margin: 0; }
-/* Действия в одну строку: на узком экране таблица прокручивается вбок. */
-.mkd-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; }

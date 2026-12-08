@@ -1,14 +1,11 @@
 import { plural } from '@/shared/lib/plural'
 import { MarkingCell, MarkingRemark, MarkingResult, MarkingRow } from './markingApi'
 
-// Текст из файла без учёта регистра, ё и лишних пробелов — так же, как сервер сравнивает запомненные решения (marking.NormKey).
+// Текст из файла без учёта регистра, ё и лишних пробелов (как marking.NormKey на сервере).
 export const sourceKey = (source: string) => source.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim()
 
 // Кто решил ячейку (cell.by): правка человека в этой таблице — ставит frontend (applyEdit), сервер хранит как есть.
 export const BY_HUMAN = 'человек'
-// Ответ, запомненный из прошлых файлов: ставит сервер при разборе (status fixed, note «по прошлому решению»).
-// Это не правка человека: не зелёный (isGreenFix), в фильтр «Правки человека» не входит.
-export const BY_MEMORY = 'решение'
 // Значение посчитано правилом маркировок (сервер; у таких ячеек ещё from «по правилу»).
 export const isByRule = (cell: MarkingCell) => cell.by === 'правило' || Boolean(cell.from?.startsWith('по правилу'))
 // Значение посчитано из соседних количеств после правки человека.
@@ -103,27 +100,6 @@ export function clearToAsk(row: MarkingRow, key: string): MarkingRow {
   return { ...next, cells: { ...next.cells, [key]: { ...rest, status: 'ask' } } }
 }
 
-// Та же ошибка: в файле тот же текст (по sourceKey) и сейчас то же значение. Статус не важен.
-const sameAs = (cell: MarkingCell | undefined, key: string, from: string): cell is MarkingCell =>
-  cell !== undefined && sourceKey(cell.source) === key && cell.value === from
-
-// Сколько ячеек поля получат ответ: текст из файла — source, текущее значение — from.
-export function sameCells(result: MarkingResult, field: string, source: string, from: string): number {
-  const key = sourceKey(source)
-  return result.rows.filter((row) => sameAs(row.cells[field], key, from)).length
-}
-
-// Сколько ячеек поля с этим текстом из файла (любое значение) — так сервер группирует запомненные ответы.
-export function sourceCells(result: MarkingResult, field: string, source: string): number {
-  const key = sourceKey(source)
-  return result.rows.filter((row) => { const cell = row.cells[field]; return cell !== undefined && sourceKey(cell.source) === key }).length
-}
-
-// Сервер запоминает по паре «поле + текст» без значения — ответ годится для запоминания, только когда он подходит
-// всем ячейкам с этим текстом: та же ошибка ещё где-то или текст в поле единственный.
-export const rememberFits = (result: MarkingResult, field: string, source: string, value: string): boolean =>
-  sameCells(result, field, source, value) > 1 || sourceCells(result, field, source) === 1
-
 // Сколько ячеек: human — зелёные правки (человек или расчёт, isGreenFix), auto — прочие исправления (словарь),
 // ai — решено ИИ, ask — ждёт ответа.
 export function countStatuses(result: MarkingResult) {
@@ -208,8 +184,7 @@ export function mergeRuleCells<T extends MarkingResult>(result: T, rows: Marking
   return changed ? { ...result, rows: next } : result
 }
 
-// Зелёный — правка человека или расчёт; исправления словарём (by пустой) — без фона. Ответы, запомненные из прошлых
-// файлов, сервер помечает by «решение» (BY_MEMORY, marking.go fromLearned) — у них свой вид, не зелёный.
+// Зелёный — правка человека или расчёт; исправления словарём (by пустой) — без фона.
 export const isGreenFix = (cell: MarkingCell) => cell.status === 'fixed' && (cell.by === BY_HUMAN || cell.by === BY_CALC)
 
 // Новый результат: значение человека в поле field только у строк файла sourceRows (правка по замечанию проверки).
@@ -268,7 +243,7 @@ export function toClipboardText(result: MarkingResult): string {
 
 export type AskGroup = { key: string; field: string; text: string; note: string; value: string; indexes: number[] }
 // Вопросы, на которые отвечают разом: вопрос количеств (reason boxes/sizes) — каждый сам по себе; поле правила — по
-// пояснению; пустой текст в файле — один на поле; иначе тот же текст (sourceKey) и то же значение, как sameAs.
+// пояснению; пустой текст в файле — один на поле; иначе тот же текст (sourceKey) и то же значение.
 // text, note, value — первой ячейки; indexes — индексы в result.rows по возрастанию. Порядок — по result.fields,
 // в поле — сначала большие группы, при равенстве — по первому появлению.
 export function askGroups(result: MarkingResult): AskGroup[] {
@@ -335,50 +310,6 @@ export function fillRows<T extends MarkingResult>(result: T, field: string, inde
     filled: rows.length,
     skipped: unique.length - rows.length,
   }
-}
-
-export type RememberCheck = { ok: true } | { ok: false; reason: string }
-// Можно ли запомнить ответ для строк indexes на следующие файлы: поле-список не правила, у всех выбранных ячеек один
-// непустой текст в файле, выбраны все вопросы с этим текстом и ответ годится для всех ячеек с ним (rememberFits).
-export function canRemember(result: MarkingResult, field: string, indexes: number[]): RememberCheck {
-  const info = result.fields.find((item) => item.key === field)
-  if (info?.rule) return { ok: false, reason: 'поле правила' }
-  if (!info?.options) return { ok: false, reason: 'не поле-список' }
-  const cells = indexes.map((i) => result.rows[i]?.cells[field]).filter((cell): cell is MarkingCell => cell !== undefined)
-  if (indexes.length === 0 || cells.length < indexes.length) return { ok: false, reason: 'нет ячеек' }
-  const keys = new Set(cells.map((cell) => sourceKey(cell.source)))
-  if (keys.size > 1) return { ok: false, reason: 'разные тексты в файле' }
-  const [key] = keys
-  if (key === '') return { ok: false, reason: 'в файле пусто' }
-  const chosen = new Set(indexes)
-  const missed = result.rows.some((row, i) => {
-    const cell = row.cells[field]
-    return !chosen.has(i) && cell?.status === 'ask' && sourceKey(cell.source) === key
-  })
-  if (missed) return { ok: false, reason: 'выбраны не все строки с этим текстом' }
-  if (!rememberFits(result, field, cells[0].source, cells[0].value)) return { ok: false, reason: 'этот текст в файле с разными значениями' }
-  return { ok: true }
-}
-
-// Значения, которые человек (by BY_HUMAN) уже поставил ячейкам поля field с тем же текстом из файла (sourceKey), что у
-// строк indexes, — не считая самих indexes и вопросов; совпадающие с value (выбранное значение) не считаются, пустое
-// value — считаются все. Для предупреждения у галочки «Запомнить»: запомненный ответ разойдётся с этими правками.
-// У indexes разный или пустой текст — пусто. Порядок — по убыванию числа ячеек, при равенстве — по первому появлению.
-export function humanValues(result: MarkingResult, field: string, indexes: number[], value: string): { value: string; count: number }[] {
-  const keys = new Set(indexes.map((i) => sourceKey(result.rows[i]?.cells[field]?.source ?? '')))
-  const [key] = keys
-  if (keys.size !== 1 || !key) return []
-  const chosen = new Set(indexes)
-  const picked = value.trim()
-  const counts = new Map<string, number>()
-  result.rows.forEach((row, i) => {
-    const cell = row.cells[field]
-    const text = cell?.value.trim() ?? ''
-    if (!cell || chosen.has(i) || cell.status === 'ask' || cell.by !== BY_HUMAN || !text || text === picked || sourceKey(cell.source) !== key) return
-    counts.set(text, (counts.get(text) ?? 0) + 1)
-  })
-  // sort устойчивая: при равенстве остаётся порядок появления.
-  return [...counts].map(([text, count]) => ({ value: text, count })).sort((a, b) => b.count - a.count)
 }
 
 // Следующая группа вопросов (groups — из askGroups, только нерешённые; fields — ключи полей по result.fields):

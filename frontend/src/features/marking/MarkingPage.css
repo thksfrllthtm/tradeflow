@@ -55,7 +55,6 @@
 .mk-swatch { display: grid; flex: none; place-items: center; width: 24px; height: 16px; border: 1px solid var(--tf-border-inner); border-radius: var(--tf-radius-sm); background: var(--tf-card); }
 .mk-swatch.mk-ask { background: var(--tf-warn-bg); box-shadow: inset 3px 0 0 var(--tf-warn-text); }
 .mk-swatch.mk-fixed { background: var(--tf-ok-bg); }
-.mk-swatch.mk-memo { color: var(--tf-ok); font-size: var(--fs-xs); font-weight: 600; }
 .mk-swatch.mk-ai { background: var(--tf-info-bg); }
 .mk-swatch.mk-by-rule { background: var(--tf-chip); }
 .mk-swatch-remark { color: var(--tf-warn-text); }
@@ -145,15 +144,12 @@
 /* Длинный текст из файла — обрезается многоточием, целиком — в подсказке. */
 .mk-filter-chip-text { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* Нижняя полоса заполнения (под таблицей и панелью): что заполнится, галочка «Запомнить» или почему не запомнится,
-   «Заполнить» справа. Не помещается — переносится. */
+/* Нижняя полоса заполнения (под таблицей и панелью): что заполнится, «Заполнить» справа.
+   Не помещается — переносится. */
 .mk-fillbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: var(--h-md); padding: 4px 4px 4px 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); font-size: var(--fs-md); line-height: var(--lh-text); }
 .mk-fillbar-what { display: inline-flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; color: var(--tf-text-2); overflow-wrap: anywhere; }
 .mk-fillbar-what b { color: var(--tf-text); font-weight: 600; }
 .mk-fillbar-what svg { flex: none; color: var(--tf-muted); }
-.mk-fillbar-remember { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
-.mk-fillbar-remember input { margin: 0; }
-.mk-fillbar-note { color: var(--tf-muted); font-size: var(--fs-sm); }
 
 /* Нижняя строка (под таблицей и полосой заполнения): «Показать строки:» и фишки фильтра строк (образец цвета, подпись,
    число), легенда; справа — столбцы, фильтр столбца, «Показано X из Y», исправленное автоматически, сохранение.
@@ -234,8 +230,7 @@ table.sheet.mk-table tbody tr.mk-spacer > td { padding: 0; border: 0; background
 table.sheet.mk-table .mk-gap-before { border-left: 3px double var(--tf-border-strong); }
 table.sheet.mk-table tbody td.mk-fixed { background: var(--tf-ok-bg); }
 table.sheet.mk-table tbody td.mk-ai { background: var(--tf-info-bg); }
-/* Из памяти решений — фон как у файла, текст зелёный (решал человек, но в прошлых файлах); по правилу — нейтральный серый. */
-table.sheet.mk-table tbody td.mk-memo { color: var(--tf-ok); }
+/* По правилу — нейтральный серый. */
 table.sheet.mk-table tbody td.mk-by-rule { background: var(--tf-chip); }
 /* Ждёт ответа — ещё и полоска слева, чтобы видеть без различения цвета; у артикула — вместе с разделителем. */
 table.sheet.mk-table tbody td.mk-ask { background: var(--tf-warn-bg); box-shadow: inset 3px 0 0 var(--tf-warn-text); }

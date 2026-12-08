@@ -17,7 +17,7 @@ import { Link } from '@/shared/router/Link'
 import { paths } from '@/shared/router/router'
 import { User, isAdmin } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
-import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, BY_MEMORY, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, canRemember, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, humanValues, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, selectOptions, sourceKey, stepAsk, toClipboardText } from './markingGroups'
+import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, selectOptions, sourceKey, stepAsk, toClipboardText } from './markingGroups'
 import { MarkingPath, PathItem } from './MarkingPath'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
@@ -64,13 +64,7 @@ const ROW_CHIPS: { value: RowFilter; label: string; swatch: string }[] = [
 ]
 // Сколько держится подсветка ячейки после перехода из замечания.
 const FLASH_MS = 2000
-// Запомненное этой правкой решение («С таким же текстом»); prevRemembered — что запомнили для пары раньше на этой
-// странице (null — ничего). При сомнении отзываем, а не записываем: решение, запомненное до открытия страницы,
-// отмена удаляет, а не восстанавливает.
-type Decision = { field: string; source: string; value: string; prevRemembered: string | null }
-type HistoryEntry = { file: MarkingFile; remarks?: MarkingRemark[]; decision?: Decision }
-// Ключ запомненного решения — как на сервере: поле + нормализованный текст.
-const rememberKey = (field: string, source: string) => `${field}\u0000${sourceKey(source)}`
+type HistoryEntry = { file: MarkingFile; remarks?: MarkingRemark[] }
 // Пустой список замечаний — один на страницу: от него зависят useMemo (новый [] на каждую перерисовку пересчитывал бы их).
 const NO_REMARKS: MarkingRemark[] = []
 // Окно строк таблицы: рисуются строки в обёртке и OVERSCAN сверху и снизу; до первого замера — первые FIRST_ROWS.
@@ -124,7 +118,7 @@ function tableStats(result: MarkingResult, remarkRows: ReadonlySet<number>) {
 
 // Файл маркировок: таблица в порядке столбцов m-ark.asia со значениями из списков сайта, хранится на сервере.
 // Очевидное решили словарь и ИИ; остальное — решениями: выделение ячеек столбца, значение из окошка ячейки, Ctrl+Enter
-// заполняет выделенное (ответ можно запомнить на сервере). Каждая правка таблицы сохраняется (с паузой SAVE_DELAY).
+// заполняет выделенное (ответ действует только в этом файле). Каждая правка таблицы сохраняется (с паузой SAVE_DELAY).
 export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: number; onLogout: () => void }) {
   const [result, setResult] = useState<MarkingFile | null>(null)
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'notFound' | 'error'>('loading')
@@ -133,8 +127,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const [estimating, setEstimating] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [error, setError] = useState('')
-  // Ошибка запоминания или отзыва решения; retry — тот же запрос заново (через очередь decisions).
-  const [decisionError, setDecisionError] = useState<{ message: string; retry: () => void } | null>(null)
   // Замечания проверки — до смены листа; номер запуска отсекает ответ, пришедший после неё.
   const [checking, setChecking] = useState(false)
   // resolved — человек разобрал хотя бы одно замечание (пустой список — «разобраны», а не «нет»).
@@ -194,8 +186,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Подсвеченный пункт списка (или набранный текст) в окошке столбца key — значение для нижней полосы и Ctrl+Enter.
   // Действует, пока выделение в том же столбце; закрытие окошка его не сбрасывает, заполнение — сбрасывает.
   const [pick, setPick] = useState<{ key: string; value: string } | null>(null)
-  // Галочка «Запомнить» снята для этого выделения (`столбец|индексы` — по содержимому); другое выделение — снова включена.
-  const [rememberOff, setRememberOff] = useState<string | null>(null)
   // Тост «Заполнено N ячеек» с «Отменить»; id — новый тост заново запускает таймер.
   const [toast, setToast] = useState<{ id: number; filled: number } | null>(null)
   // Столбцы таблицы: «С вопросами» — набор askFields (initialFields при открытии файла, смене листа и оценке по фото;
@@ -215,10 +205,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const timer = useRef(0)
   const queue = useRef<Promise<boolean>>(Promise.resolve(true))
   const [save, setSave] = useState<SaveState>({ state: 'idle' })
-  // Запросы к запомненным решениям — тоже по очереди: «отменить → вернуть» не придут на сервер в обратном порядке.
-  const decisions = useRef<Promise<void>>(Promise.resolve())
-  // Запомненное на этой странице: rememberKey → значение. Смена листа не сбрасывает, другой файл — новая страница.
-  const remembered = useRef(new Map<string, string>())
 
   // Отмена и возврат правок: снимки таблицы до правки; remarks — список замечаний до правки, только если правка его меняла.
   // ponytail: 100 снимков таблицы в past — строки делят неизменённые объекты, память умеренная; больше — хранить разницу.
@@ -338,45 +324,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   }
 
   // Отмена (undo) и возврат (redo): запись из одного стека, текущее состояние — в другой; сохраняется как обычная правка.
-  // Запомненное правкой решение («С таким же текстом») едет вместе с записью: отмена возвращает запомненное раньше на
-  // этой странице (не было — забывает), возврат запоминает снова. Таблица и remembered меняются сразу, от ответа сервера не зависят.
-  function travel(from: HistoryEntry[], to: HistoryEntry[], back: boolean) {
+  function travel(from: HistoryEntry[], to: HistoryEntry[]) {
     if (!latest.current) return
     const entry = from.pop()
     if (!entry) return
-    to.push({ file: latest.current, remarks: entry.remarks !== undefined ? (check?.remarks ?? []) : undefined, decision: entry.decision })
+    to.push({ file: latest.current, remarks: entry.remarks !== undefined ? (check?.remarks ?? []) : undefined })
     if (entry.remarks !== undefined && check) setCheck({ ...check, remarks: entry.remarks })
     change(entry.file, entry.remarks, false)
-    if (!entry.decision) return
-    const { field, source, value, prevRemembered } = entry.decision
-    const key = rememberKey(field, source)
-    if (!back) {
-      remembered.current.set(key, value)
-      sendDecision(() => markingApi.saveDecision(field, source, value), 'Ответ не запомнен на будущее')
-    } else if (prevRemembered !== null) {
-      remembered.current.set(key, prevRemembered)
-      sendDecision(() => markingApi.saveDecision(field, source, prevRemembered), 'Не удалось отозвать запомненный ответ')
-    } else {
-      remembered.current.delete(key)
-      sendDecision(() => markingApi.deleteDecision(field, source), 'Не удалось отозвать запомненный ответ')
-    }
   }
-  const undo = () => travel(history.current.past, history.current.future, true)
-  const redo = () => travel(history.current.future, history.current.past, false)
-
-  // Запрос к решениям — в очередь decisions. Ошибка — предупреждение с «Повторить» (тот же запрос в ту же очередь),
-  // новая ошибка заменяет прежнюю; успех запроса убирает его же предупреждение.
-  function sendDecision(send: () => Promise<void>, message: string) {
-    const run = () => {
-      decisions.current = decisions.current.then(send).then(
-        () => setDecisionError((current) => (current?.retry === run ? null : current)),
-        (reason) => {
-          const detail = errorMessage(reason)
-          setDecisionError({ message: detail ? `${message}: ${detail}` : message, retry: run })
-        })
-    }
-    run()
-  }
+  const undo = () => travel(history.current.past, history.current.future)
+  const redo = () => travel(history.current.future, history.current.past)
 
   // Другой лист — разбор заново на сервере. Сначала дослать правки прежнего листа: не сохранились — лист не меняем
   // (видна обычная ошибка сохранения). Пока идёт смена, таблицы нет — новых правок прежнего листа не появится.
@@ -407,20 +364,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     } catch (reason) { setError(errorMessage(reason)) } finally { setParsing(false); setEstimating(false) }
   }
 
-  // Запомнить ответ value для пары «поле + текст из файла» на следующие файлы — сразу после правки (change), которая
-  // его поставила: решение едет в её записи истории, отмена его отзывает. Годится ли ответ — решает canRemember.
-  function remember(field: string, source: string, value: string) {
-    if (!source.trim()) return
-    const key = rememberKey(field, source)
-    const prevRemembered = remembered.current.get(key) ?? null
-    remembered.current.set(key, value)
-    const { past } = history.current
-    const last = past[past.length - 1]
-    if (last) last.decision = { field, source, value, prevRemembered }
-    sendDecision(() => markingApi.saveDecision(field, source, value), 'Ответ не запомнен на будущее')
-  }
-
-  // Правка одной ячейки человеком (текст или исключение по списку) — только в этой таблице, в решения не уходит.
+  // Правка одной ячейки человеком (текст или исключение по списку) — только в этой таблице.
   // Правка коробок, пар в коробке или итого пересчитывает соседнее количество (applyEdit → recountRow).
   function editCell(index: number, key: string, value: string) {
     const current = latest.current
@@ -624,7 +568,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   }
 
   // Замечания indexes (индексы в check.remarks) разобраны, next — таблица после этого (та же — «оставить как есть»).
-  // Выбор по замечанию — только в его строках и только в этой таблице: в решения не уходит (не правило на будущее).
+  // Выбор по замечанию — только в его строках и только в этой таблице.
   // Одно действие — один change: вместе с таблицей сохраняется новый список неразобранных, отмена вернёт оба.
   // focus — куда перевести фокус после перерисовки (индекс разобранной группы или заголовок карточки).
   function resolveRemarks(indexes: number[], next: MarkingFile, focus: number | 'head') {
@@ -766,23 +710,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const selected = new Set(sel?.indexes)
   const multi = (sel?.indexes.length ?? 0) > 1
 
-  // Нижняя полоса: выделено несколько ячеек или одна ячейка-вопрос, ответ на которую можно запомнить. В поле правила
-  // заполнятся только вопросы (fillCount — сколько ячеек реально заполнится); значение — подсвеченное в окошке столбца.
+  // Нижняя полоса: выделено несколько ячеек. В поле правила заполнятся только вопросы (fillCount — сколько ячеек
+  // реально заполнится); значение — подсвеченное в окошке столбца.
   const selField = result && sel ? result.fields.find((field) => field.key === sel.key) : undefined
   const selCells = result && sel ? sel.indexes.flatMap((index) => result.rows[index].cells[sel.key] ?? []) : []
   const selAsks = selCells.filter((cell) => cell.status === 'ask').length
   const fillCount = selField?.rule ? selAsks : selCells.length
-  const memo = result && sel && selField?.options && !selField.rule ? canRemember(result, sel.key, sel.indexes) : null
-  const bar = Boolean(sel && selField && (multi || (selAsks === 1 && memo?.ok)))
+  const bar = Boolean(sel && selField && multi)
   const pickValue = pick && sel && pick.key === sel.key ? pick.value : ''
-  const selSig = sel ? `${sel.key}|${[...sel.indexes].sort((a, b) => a - b).join(',')}` : ''
-  const rememberOn = rememberOff !== selSig
-  // Запомнится ли ответ: галочка видна и включена.
-  const willRemember = bar && memo?.ok === true && rememberOn
   // Текст из файла у всех выделенных один — его показываем в полосе.
   const selSource = selCells.length > 0 && new Set(selCells.map((cell) => sourceKey(cell.source))).size === 1 ? selCells[0].source.trim() : null
-  // У галочки «Запомнить» — не блокируя: в других ячейках с этим текстом человек уже поставил другое значение.
-  const humans = willRemember && result && sel ? humanValues(result, sel.key, sel.indexes, pickValue) : []
   // Видимые столбцы (поля): «С вопросами» — только набор askFields. gaps — перед столбцом скрыты другие (двойная линия).
   // Массивы — useMemo: строки таблицы (memo) получают их как пропсы, правка ячейки их не меняет (result.fields тот же).
   const allFields = result?.fields
@@ -984,8 +921,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     setTarget({ index: first, key: group.field, select: { key: group.field, indexes: group.indexes, anchor: first } })
   }
 
-  // Заполнить видимые выделенные ячейки подсвеченным значением (Ctrl+Enter, кнопка полосы) — одна запись истории; при
-  // включённой галочке ответ запоминается (текст из файла — первой выделенной ячейки). Потом — следующее решение
+  // Заполнить видимые выделенные ячейки подсвеченным значением (Ctrl+Enter, кнопка полосы) — одна запись истории.
+  // Потом — следующее решение
   // (по порядку вкладки «Вопросы», nextPanelGroup; заполняли не решение — nextGroup от поля активной ячейки), решений
   // нет — фильтр столбца снимается, окошко закрывается.
   function fillSelection() {
@@ -993,14 +930,10 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     if (!current || !bar || !sel || !pickValue.trim()) return
     const { result: next, filled } = fillRows(current, sel.key, sel.indexes, pickValue)
     if (filled === 0) return
-    const source = current.rows[sel.indexes[0]].cells[sel.key]?.source ?? ''
     const from = editing ?? active
     const asked = askGroups(current)
     const was = from ? asked.find((group) => group.field === from.key && group.indexes.includes(from.index)) : undefined
     change(next)
-    if (willRemember) remember(sel.key, source, pickValue.trim())
-    // Снятая галочка — только на это заполнение: те же ячейки, выделенные снова, — галочка включена.
-    setRememberOff(null)
     setPick(null)
     setToast({ id: Date.now(), filled })
     // Окошко закрыть сейчас: следующее решение откроет новое (с подсветкой с чистого листа).
@@ -1020,9 +953,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     undo()
   }
 
-  // Ответ из окошка (щелчок по пункту, Enter, цифра, «Сохранить»): только в активную ячейку. Одна выделенная — при
-  // включённой галочке полосы ответ ещё и запоминается, после вопроса — следующий вопрос столбца; несколько выделенных —
-  // окошко закрывается, выделение остаётся. changed — ячейку править (без правки — не трогаем).
+  // Ответ из окошка (щелчок по пункту, Enter, цифра, «Сохранить»): только в активную ячейку. Одна выделенная — после
+  // вопроса следующий вопрос столбца; несколько выделенных — окошко закрывается, выделение остаётся. changed — ячейку править (без правки — не трогаем).
   // Вопрос в поле правила без ручного фильтра — дальше следующее решение по вкладке «Вопросы» (как fillSelection: то же
   // сочетание в следующем поле правила), а не следующий вопрос столбца.
   function answer(value: string, changed: boolean) {
@@ -1030,7 +962,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     const before = latest.current
     if (changed) editCell(editing.index, editField.key, value)
     if (multi) { closeEditor(); return }
-    if (changed && willRemember && sel?.indexes[0] === editing.index && sel.key === editing.key) remember(editField.key, editCellValue.source, value.trim())
     const after = latest.current
     if (changed && editField.rule && editCellValue.status === 'ask' && !colFilter?.manual && before && after) {
       const asked = askGroups(before)
@@ -1152,8 +1083,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       {loadState === 'notFound' && <Alert>Файл не найден: его удалили или ссылка неверная. Вернитесь к списку файлов.</Alert>}
       {error && <Alert onClose={loadState === 'error' ? undefined : () => setError('')}>{error}</Alert>}
       {result?.ai?.error && <Alert tone="warn">ИИ не ответил: {result.ai.error}, нерешённое оставлено человеку</Alert>}
-      {decisionError && <Alert onClose={() => setDecisionError(null)}
-        action={<button type="button" className="button-link" onClick={decisionError.retry}>Повторить</button>}>{decisionError.message}</Alert>}
       {check?.ai?.error && <Alert tone="warn">Проверка неполная: {check.ai.error}</Alert>}
 
       {/* Пока идёт разбор другого листа — таблицы нет: ответы в прежнюю пропали бы. */}
@@ -1349,7 +1278,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           </>}
         </aside>
         </div>
-        {/* Нижняя полоса: что заполнится (текст из файла → значение · сколько ячеек), запомнить ли, «Заполнить». */}
+        {/* Нижняя полоса: что заполнится (текст из файла → значение · сколько ячеек), «Заполнить». */}
         {bar && sel && selField && <div className="mk-fillbar" role="group" aria-label="Заполнение выделенного">
           <span className="mk-fillbar-what">
             {selSource !== null && <span>{selSource ? `“${selSource}”` : '(пусто)'}</span>}
@@ -1359,11 +1288,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               ? `${plural(fillCount, 'заполнится', 'заполнятся', 'заполнятся')} ${fillCount} ${plural(fillCount, 'вопрос', 'вопроса', 'вопросов')} из ${sel.indexes.length} ${plural(sel.indexes.length, 'выделенной', 'выделенных', 'выделенных')}`
               : `${fillCount} ${plural(fillCount, 'ячейка', 'ячейки', 'ячеек')}`}</span>
           </span>
-          {memo?.ok && <label className="mk-fillbar-remember"><input type="checkbox" checked={rememberOn}
-            onChange={(event) => setRememberOff(event.target.checked ? null : selSig)} />Запомнить для следующих файлов</label>}
-          {humans.length > 0 && <small className="mk-fillbar-note">{humans.map(({ value, count }) =>
-            `в ${count} ${plural(count, 'ячейке', 'ячейках', 'ячейках')} с этим текстом уже стоит “${value}”`).join('; ')}</small>}
-          {memo && !memo.ok && <small className="mk-fillbar-note">не запомнится: {memo.reason}</small>}
           <Button size="sm" onClick={fillSelection} disabled={!pickValue.trim() || fillCount === 0}
             aria-keyshortcuts="Control+Enter">Заполнить {fillCount} · Ctrl+Enter</Button>
         </div>}
@@ -1385,7 +1309,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             <ul>
               <li><span className="mk-swatch mk-ask" aria-hidden="true" />Вопрос: нужен ответ</li>
               <li><span className="mk-swatch mk-fixed" aria-hidden="true" />Человек или расчёт</li>
-              <li><span className="mk-swatch mk-memo" aria-hidden="true">Аа</span>Из памяти решений</li>
               <li><span className="mk-swatch mk-ai" aria-hidden="true" />ИИ</li>
               <li><span className="mk-swatch mk-by-rule" aria-hidden="true" />По правилу</li>
               <li><span className="mk-swatch" aria-hidden="true" />Из файла или словарь</li>
@@ -1470,9 +1393,9 @@ const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhot
       if (!cell) return <td key={field.key} className={pin || undefined} />
       const notes = remarks.get(`${row.sourceRow}|${field.key}`)
       // Тон — кто решил: вопрос и ИИ — по статусу; зелёный — только правка человека или расчёт (поле правила,
-      // исправленное человеком, тоже); из памяти решений и по правилу — свои; словарь и файл — без фона.
+      // исправленное человеком, тоже); по правилу — свой; словарь и файл — без фона.
       const tone = cell.status === 'ask' || cell.status === 'ai' ? `mk-${cell.status}` : isGreenFix(cell) ? 'mk-fixed'
-        : cell.by === BY_MEMORY ? 'mk-memo' : isByRule(cell) ? 'mk-by-rule' : ''
+        : isByRule(cell) ? 'mk-by-rule' : ''
       // mk-rule — поля правила маркировок: длинные (ТН ВЭД по размерам, документ) обрезаются, целиком — в подсказке.
       return <td key={field.key} className={[tone, pin, field.rule && 'mk-rule', notes && 'mk-has-remark', flash === `${index}|${field.key}` && 'mk-flash', activeKey === field.key && 'mk-active'].filter(Boolean).join(' ') || undefined}
         aria-selected={selKey === field.key}
@@ -1604,7 +1527,6 @@ function cellOrigin(cell: MarkingCell) {
   if (cell.status === 'ask') return 'вопрос'
   if (cell.status === 'ai') return 'ИИ'
   if (cell.by === BY_HUMAN) return 'человек'
-  if (cell.by === BY_MEMORY) return 'из памяти'
   if (isByRule(cell)) return 'по правилу'
   if (cell.by === BY_CALC) return 'расчёт'
   return cell.status === 'fixed' ? 'словарь' : 'из файла'

@@ -109,17 +109,16 @@ func kindRow(sourceRow int, kind Cell) Row {
 }
 
 // Вид обуви по фото: вопрос и пустое значение получают уверенный ответ из списка, решённая ячейка с другим значением
-// заменяется (прежнее — в was, заметка убрана); не из списка, не уверена, правка человека, память решений и прошлый
-// ответ по фото — как были, последние три в запрос не идут. Картинки с вопросами — первыми. Одинаковое фото — одна
+// заменяется (прежнее — в was, заметка убрана); не из списка, не уверена, правка человека и прошлый
+// ответ по фото — как были, последние два в запрос не идут. Картинки с вопросами — первыми. Одинаковое фото — одна
 // картинка в запросе, ответ во все её строки. Sonnet ищется и во втором слоте. Повторная оценка не шлёт ответы по
 // фото и заменённую ячейку не трогает.
 func TestPhotoKinds(t *testing.T) {
 	pic := func(height int) []byte { return tinyPNG(t, red, 3, height) }
-	book := kindPhotos(t, map[int][]byte{2: pic(2), 3: pic(3), 4: pic(4), 5: pic(5), 6: pic(6), 7: pic(2), 8: pic(8), 10: pic(10),
+	book := kindPhotos(t, map[int][]byte{2: pic(2), 3: pic(3), 4: pic(4), 5: pic(5), 6: pic(6), 7: pic(2), 10: pic(10),
 		11: pic(11), 12: pic(12)})
 	unsure := Cell{Source: "Обувь К", Value: "Кроссовки", Status: StatusOK}
 	human := Cell{Source: "Обувь Е", Value: "Туфли", Status: StatusFixed, By: ByHuman}
-	learned := Cell{Source: "Обувь Ж", Value: "Туфли", Status: StatusFixed, By: ByLearned}
 	earlier := Cell{Source: "Обувь И", Value: "Кеды", Status: StatusAI, By: "deepseek · фото"}
 	rows := []Row{
 		kindRow(2, kindAskCell("Обувь А")),
@@ -128,14 +127,13 @@ func TestPhotoKinds(t *testing.T) {
 		kindRow(5, human),
 		kindRow(6, kindAskCell("Обувь Г")),
 		kindRow(7, kindAskCell("Обувь Д")), // фото как у строки 2
-		kindRow(8, learned),
 		kindRow(9, kindAskCell("Обувь З")), // без фото
 		kindRow(10, earlier),
 		kindRow(11, unsure),
 		kindRow(12, Cell{Source: "Обувь Л", Status: StatusOK}),
 	}
 	model := sonnet(map[string]string{"Обувь А": "кеды|true", "Обувь Б": "Скороходы|true", "Обувь В": "Сапоги|true",
-		"Обувь Г": "Кеды|false", "Обувь Е": "Кеды|true", "Обувь Ж": "Кеды|true", "Обувь И": "Сапоги|true",
+		"Обувь Г": "Кеды|false", "Обувь Е": "Кеды|true", "Обувь И": "Сапоги|true",
 		"Обувь К": "Сапоги|false", "Обувь Л": "Кеды|true"})
 	svc, files := kindService(t, rows, book, &fakeModel{name: "deepseek", configured: true}, model)
 
@@ -155,7 +153,6 @@ func TestPhotoKinds(t *testing.T) {
 			5:  human,
 			6:  kindAskCell("Обувь Г"),
 			7:  {Source: "Обувь Д", Value: "Кеды", Status: StatusAI, By: by},
-			8:  learned,
 			9:  kindAskCell("Обувь З"),
 			10: earlier,
 			11: unsure,
@@ -205,7 +202,6 @@ func TestPhotoKindsColor(t *testing.T) {
 	humanColor := Cell{Source: "black", Value: "Черный", Status: StatusFixed, By: ByHuman}
 	humanKind := Cell{Source: "Обувь Е", Value: "Туфли", Status: StatusFixed, By: ByHuman}
 	colorAsk := askCell("пёстрый", "ИИ не уверен", "Разноцветный", "Черный")
-	learnedColor := Cell{Source: "black", Value: "Черный", Status: StatusFixed, By: ByLearned}
 	rows := []Row{
 		shoeRow(2, map[string]Cell{"kind": kindAskCell("Обувь А"), "color": black}),
 		shoeRow(3, map[string]Cell{"kind": {Source: "Обувь Б", Value: "Кроссовки", Status: StatusOK}, "color": black}),
@@ -213,7 +209,7 @@ func TestPhotoKindsColor(t *testing.T) {
 		shoeRow(5, map[string]Cell{"kind": earlier, "color": black}),
 		shoeRow(6, map[string]Cell{"kind": kindAskCell("Обувь Д"), "color": humanColor}),
 		shoeRow(7, map[string]Cell{"kind": humanKind, "color": colorAsk}),
-		shoeRow(8, map[string]Cell{"kind": {Source: "Обувь Ж", Value: "Туфли", Status: StatusFixed, By: ByHuman}, "color": learnedColor}),
+		shoeRow(8, map[string]Cell{"kind": {Source: "Обувь Ж", Value: "Туфли", Status: StatusFixed, By: ByHuman}, "color": humanColor}),
 	}
 	model := sonnet(map[string]string{"Обувь А": "Кеды|true|белый|true", "Обувь Б": "Сапоги|true|Белый|false",
 		"Обувь В": "Сапоги|false|Белый|true", "Обувь Г": "Сапоги|true|Белый|true", "Обувь Д": "Кеды|true|Белый|true",
@@ -232,7 +228,7 @@ func TestPhotoKindsColor(t *testing.T) {
 		5: {"kind": earlier, "color": white},
 		6: {"kind": {Source: "Обувь Д", Value: "Кеды", Status: StatusAI, By: by}, "color": humanColor},
 		7: {"kind": humanKind, "color": {Source: "пёстрый", Value: "Разноцветный", Status: StatusAI, By: by}},
-		8: {"kind": {Source: "Обувь Ж", Value: "Туфли", Status: StatusFixed, By: ByHuman}, "color": learnedColor},
+		8: {"kind": {Source: "Обувь Ж", Value: "Туфли", Status: StatusFixed, By: ByHuman}, "color": humanColor},
 	}
 	for _, row := range view.Rows {
 		for _, field := range []string{"kind", "color"} {
@@ -374,7 +370,7 @@ func TestWithPhotoNote(t *testing.T) {
 }
 
 // applyPhotoKinds на решённых ячейках: другое значение заменяется (was — прежнее), то же — без изменений, правка
-// человека и память решений (могли появиться за время оценки) не трогаются, неуверенный ответ — мимо.
+// человека (могла появиться за время оценки) не трогается, неуверенный ответ — мимо.
 func TestApplyPhotoKindsReplaces(t *testing.T) {
 	by := "sonnet · фото"
 	for _, tc := range []struct {
@@ -390,7 +386,6 @@ func TestApplyPhotoKindsReplaces(t *testing.T) {
 		{"пустое", Cell{Status: StatusOK}, true, Cell{Value: "Сапоги", Status: StatusAI, By: by}, true},
 		{"не уверена", Cell{Value: "Кроссовки", Status: StatusOK}, false, Cell{Value: "Кроссовки", Status: StatusOK}, false},
 		{"правка человека", Cell{Value: "Туфли", Status: StatusFixed, By: ByHuman}, true, Cell{Value: "Туфли", Status: StatusFixed, By: ByHuman}, false},
-		{"память решений", Cell{Value: "Туфли", Status: StatusFixed, By: ByLearned}, true, Cell{Value: "Туфли", Status: StatusFixed, By: ByLearned}, false},
 		{"прошлая оценка по фото", Cell{Value: "Кеды", Status: StatusAI, By: "deepseek · фото"}, true, Cell{Value: "Кеды", Status: StatusAI, By: "deepseek · фото"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

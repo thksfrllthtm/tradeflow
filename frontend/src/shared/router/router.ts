@@ -13,7 +13,6 @@ import { useEffect, useState } from 'react'
 //   /user-actions            — журнал действий сотрудников: изменения, вход и выход (только администратор)
 //   /documents-base         — база документов: ответы «Документы для ввоза» по кодам, справки и акты (только администратор)
 //   /data-updates            — обновление данных: номенклатура, перечень РК, антидемпинг, СУР, ТРОИС (только администратор)
-//   /marking-decisions       — решения маркировок: запомненные ответы «текст из файла → значение m-ark.asia» (только администратор)
 //   /marking[/id]            — маркировки: Excel поставщика → таблица для m-ark.asia: файлы или файл (маркировщику свои, администратору все)
 //   /ceramics[/base]         — подбор наименования и цены керамики (отдельно от смет)
 //   /util-fee                — калькулятор утильсбора
@@ -33,7 +32,6 @@ type Route =
   | { page: 'userActions' }
   | { page: 'documentsBase' }
   | { page: 'dataUpdates' }
-  | { page: 'markingDecisions' }
   | { page: 'markingRules' }
   | { page: 'marking'; fileId: number | null }
   | { page: 'ceramics'; tab: 'match' | 'base' }
@@ -56,7 +54,6 @@ export const paths = {
   userActions: '/user-actions',
   documentsBase: '/documents-base',
   dataUpdates: '/data-updates',
-  markingDecisions: '/marking-decisions',
   markingRules: '/marking-rules',
   marking: (id?: number | null) => id ? `/marking/${id}` : '/marking',
   ceramics: '/ceramics',
@@ -84,7 +81,6 @@ export function parseRoute(pathname: string): Route | null {
   if (path === paths.userActions) return { page: 'userActions' }
   if (path === paths.documentsBase) return { page: 'documentsBase' }
   if (path === paths.dataUpdates) return { page: 'dataUpdates' }
-  if (path === paths.markingDecisions) return { page: 'markingDecisions' }
   if (path === paths.markingRules) return { page: 'markingRules' }
   const markingFile = /^\/marking(?:\/(\d+))?$/.exec(path)
   if (markingFile) return { page: 'marking', fileId: markingFile[1] ? Number(markingFile[1]) : null }

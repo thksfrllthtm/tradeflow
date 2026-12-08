@@ -164,12 +164,11 @@ describe('MarkingListPage', () => {
       expect(window.location.pathname).toBe('/marking-rules')
     })
 
-    it('маркировщику кнопок «Правила маркировок» и «Решения маркировок» нет', async () => {
+    it('маркировщику кнопки «Правила маркировок» нет', async () => {
       render(<MarkingListPage user={{ ...admin, role: 'marker' }} onLogout={() => undefined} />)
       await screen.findByRole('link', { name: 'заказ.xlsx' })
 
       expect(screen.queryByRole('button', { name: 'Правила маркировок' })).toBeNull()
-      expect(screen.queryByRole('button', { name: 'Решения маркировок' })).toBeNull()
     })
   })
 

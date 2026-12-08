@@ -1,7 +1,8 @@
 package marking
 
-// Сервис раздела: разбор файла с памятью решений человека и ИИ, запись решений, переключатели моделей; загруженные
-// файлы — files.go.
+// Сервис раздела: разбор файла словарём и ИИ, переключатели моделей; загруженные файлы — files.go. Ответы человека
+// на будущее не запоминаются, действуют только в своём файле: один и тот же текст из файла («кожа») бывает разным по
+// смыслу (натуральная или искусственная), и запомненный ответ молча подставлял бы неверное значение.
 
 import (
 	"context"
@@ -9,21 +10,13 @@ import (
 	"io"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
-	"unicode/utf8"
 
-	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 )
 
-// Repository — память решений человека и настройки приложения (app_settings).
+// Repository — настройки приложения (app_settings).
 type Repository interface {
-	MarkingDecisions(ctx context.Context) (map[string]string, error)
-	SaveMarkingDecision(ctx context.Context, field, sourceKey, source, value string, userID int64) error
-	DeleteMarkingDecision(ctx context.Context, field, sourceKey string) error
-	ListMarkingDecisions(ctx context.Context) ([]repository.MarkingDecision, error)
-	UpdateMarkingDecision(ctx context.Context, field, oldKey, sourceKey, source, value string) error
 	Setting(ctx context.Context, key string) (string, error)
 	SaveSetting(ctx context.Context, key, value string, userID int64) error
 }
@@ -74,16 +67,11 @@ type ParseResponse struct {
 	AI AIStatus `json:"ai"`
 }
 
-// Process — разбор Excel: прошлые решения человека, словарь, затем включённые и настроенные модели и, в спорных
-// случаях, фото (ResolvePhotos).
+// Process — разбор Excel: словарь, затем включённые и настроенные модели и, в спорных случаях, фото (ResolvePhotos).
 func (s *Service) Process(ctx context.Context, file io.ReaderAt, size int64, fileName, sheet string) (*ParseResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	learned, err := s.repository.MarkingDecisions(ctx)
-	if err != nil {
-		return nil, err
-	}
-	result, err := Parse(file, size, fileName, sheet, learned)
+	result, err := Parse(file, size, fileName, sheet)
 	if err != nil {
 		return nil, err
 	}
@@ -136,76 +124,6 @@ func (a *AIStatus) addDeadline(ctx context.Context) {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		a.add(nil, "общий срок 2 мин истёк — часть ответов ИИ не получена")
 	}
-}
-
-// Decisions — страница решений администратора: поля-списки (в порядке Fields) и все решения, в том числе по полям,
-// которых среди списков больше нет.
-type Decisions struct {
-	Fields    []Field                      `json:"fields"`
-	Decisions []repository.MarkingDecision `json:"decisions"`
-}
-
-func (s *Service) ListDecisions(ctx context.Context) (Decisions, error) {
-	decisions, err := s.repository.ListMarkingDecisions(ctx)
-	if err != nil {
-		return Decisions{}, err
-	}
-	fields := slices.DeleteFunc(Fields(), func(f Field) bool { return f.Options == nil })
-	return Decisions{Fields: fields, Decisions: decisions}, nil
-}
-
-// SaveDecision — запомнить решение человека: этот текст из файла в этом поле больше не спрашивается.
-func (s *Service) SaveDecision(ctx context.Context, field, source, value string, userID int64) error {
-	if err := validateDecision(field, source, value); err != nil {
-		return err
-	}
-	return s.repository.SaveMarkingDecision(ctx, field, NormKey(source), source, value, userID)
-}
-
-// UpdateDecision — изменить текст и/или значение решения (field, oldSource); автор прежний. Нет решения —
-// repository.ErrNotFound; новый текст уже занят другим решением этого поля — ConflictError.
-func (s *Service) UpdateDecision(ctx context.Context, field, oldSource, source, value string) error {
-	if err := validateDecision(field, source, value); err != nil {
-		return err
-	}
-	if strings.TrimSpace(oldSource) == "" {
-		return &service.ValidationError{Field: "oldSource", Message: "Не указан прежний текст из файла"}
-	}
-	err := s.repository.UpdateMarkingDecision(ctx, field, NormKey(oldSource), NormKey(source), source, value)
-	if errors.Is(err, repository.ErrMarkingDecisionExists) {
-		return &ConflictError{Message: "Для этого текста в этом поле решение уже есть"}
-	}
-	return err
-}
-
-// validateDecision — поле — список сайта, значение из него, текст из файла не пустой и не длиннее 500 символов.
-func validateDecision(field, source, value string) error {
-	options := Options(field)
-	switch {
-	case options == nil:
-		return &service.ValidationError{Field: "field", Message: "Это поле не выбирается из списка"}
-	case !slices.Contains(options, value):
-		return &service.ValidationError{Field: "value", Message: "Значения «" + value + "» нет в списке сайта"}
-	case strings.TrimSpace(source) == "":
-		return &service.ValidationError{Field: "source", Message: "Не указан текст из файла"}
-	case utf8.RuneCountInString(source) > 500: // для вида обуви и сезона источник — всё наименование
-		return &service.ValidationError{Field: "source", Message: "Текст из файла длиннее 500 символов"}
-	}
-	return nil
-}
-
-// DeleteDecision — забыть решение человека: этот текст из файла в этом поле снова спрашивается (прежнее не
-// восстанавливается). Поле не обязано быть списком: страница показывает и решения по полям, которых в списках уже нет.
-func (s *Service) DeleteDecision(ctx context.Context, field, source string) error {
-	switch {
-	case strings.TrimSpace(field) == "":
-		return &service.ValidationError{Field: "field", Message: "Не указано поле"}
-	case strings.TrimSpace(source) == "":
-		return &service.ValidationError{Field: "source", Message: "Не указан текст из файла"}
-	case utf8.RuneCountInString(source) > 500:
-		return &service.ValidationError{Field: "source", Message: "Текст из файла длиннее 500 символов"}
-	}
-	return s.repository.DeleteMarkingDecision(ctx, field, NormKey(source))
 }
 
 // AIModel — модель слота для маркировок: Name — которой пользуемся сейчас, Enabled — переключатель, Available — у

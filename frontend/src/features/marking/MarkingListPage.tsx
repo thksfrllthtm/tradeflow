@@ -91,7 +91,6 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
     <section className="directory-page nct-page mk-page">
       <PageHead title="Маркировки" subtitle={subtitle}
         actions={(isAdmin(user) || !empty) && <>
-          {isAdmin(user) && <Button variant="secondary" onClick={() => navigate(paths.markingDecisions)}>Решения маркировок</Button>}
           {isAdmin(user) && <Button variant="secondary" onClick={() => navigate(paths.markingRules)}>Правила маркировок</Button>}
           {!empty && <Button className="with-icon" icon={<UploadIcon />} onClick={pick} loading={parsing !== ''} loadingText="Разбираем файл…">Загрузить файл</Button>}
         </>} />
