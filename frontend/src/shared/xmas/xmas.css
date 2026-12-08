@@ -1,18 +1,6 @@
 /* TradeFlow — новогоднее оформление. Подключено один раз глобально в main.tsx.
    SVG лежат в /public/xmas/. Анимируются только transform и opacity (идёт на видеокарте). */
 
-@keyframes xmas-blink { 0%, 100% { opacity: 1 } 50% { opacity: .5 } }
-.xmas-b1 { animation: xmas-blink 2.2s ease-in-out infinite }
-.xmas-b2 { animation: xmas-blink 2.8s ease-in-out -.9s infinite }
-.xmas-b3 { animation: xmas-blink 3.3s ease-in-out -1.7s infinite }
-
-/* --- гирлянда: класть внутрь шапки (шапка должна быть position: relative/sticky/fixed) --- */
-/* Рисунок 1500×130 уменьшен до 40% (600×52); висит под нижней линией шапки: хвоя начинается с y=3 (≈1px), линия видна. */
-.xmas-garland { position: absolute; left: 0; right: 0; top: 100%; height: 52px; pointer-events: none; z-index: 31; overflow: hidden }
-.xmas-garland i { position: absolute; inset: 0; background-repeat: repeat-x; background-size: 600px 52px; background-position: left top }
-/* шары/шишки не заходят на приветствие слева: первые 450px скрыты */
-.xmas-orn { -webkit-mask-image: linear-gradient(90deg, transparent 0 450px, #000 450px); mask-image: linear-gradient(90deg, transparent 0 450px, #000 450px) }
-
 /* --- снег на весь экран --- */
 .xmas-snow { position: fixed; inset: 0; pointer-events: none; overflow: hidden; contain: layout paint; z-index: 30 }
 /* выключен кнопкой в шапке (SnowToggle) */
@@ -28,7 +16,6 @@ html.xmas-no-snow .xmas-snow { display: none }
 /* --- уважаем системную настройку «уменьшить анимацию» --- */
 @media (prefers-reduced-motion: reduce) {
   .xmas-snow { display: none }
-  .xmas-b1, .xmas-b2, .xmas-b3 { animation: none }
 }
 
 /* --- снежные шапки на карточках и фигурки на них (SnowDecor): в потоке ничего не занимают --- */
