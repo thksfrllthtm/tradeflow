@@ -4112,7 +4112,7 @@ describe('MarkingPage', () => {
       expect(Array.from(panel.querySelectorAll('.mk-ask-item-note'), (el) => el.textContent)).toEqual(['не узнали материал', 'проверьте размеры'])
     })
 
-    it('вкладка «Вопросы»: после заполнения решения решений меньше, X растёт; в пути файла — тоже', async () => {
+    it('вкладка «Вопросы»: после заполнения решения решений меньше, X растёт', async () => {
       const { user } = await openFile()
       const progress = () => sidePanel('Вопросы').querySelector('.mk-side-progress p')?.textContent
       expect(progress()).toBe('Решено 0 из 3')
