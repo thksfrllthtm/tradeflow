@@ -151,20 +151,21 @@
 /* Длинный текст из файла — обрезается многоточием, целиком — в подсказке. */
 .mk-filter-chip-text { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* Нижняя строка (под таблицей): «Показать строки:» и фишки фильтра строк (образец цвета, подпись,
-   число), легенда; справа — столбцы, фильтр столбца, «Показано X из Y», исправленное автоматически, сохранение.
-   Не помещается — переносится. */
-.mk-bottombar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
-.mk-bottombar-label { white-space: nowrap; }
-.mk-row-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
-/* Фишки компактные: без рамки, малые отступы; выбранная — рамка и фон общего .chip-button.active. */
-.mk-row-chips .chip-button { gap: 4px; min-height: 0; padding: 2px 8px; }
-.mk-row-chips .chip-button:not(.active), .mk-row-chips .chip-button:not(.active):hover:not(:disabled) { border-color: transparent; background: transparent; }
-.mk-row-chips .chip-button:not(.active):hover:not(:disabled) { background: var(--tf-chip); }
-.mk-row-chips .mk-swatch { width: 12px; height: 12px; }
-.mk-row-chips .count { min-width: 0; padding: 0; background: none; color: var(--tf-muted); font-weight: 400; }
-.mk-bottombar-end { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-width: 0; margin-left: auto; }
-.mk-bottombar-shown { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+/* Нижняя строка (под таблицей), всегда одна: кнопка фильтра строк со списком, легенда; справа — столбцы, фильтр
+   столбца, «Показано X из Y», исправленное автоматически, сохранение. Строка не переносится: не помещается — сначала
+   сжимается чип фильтра столбца (до 72px), потом «Исправлено автоматически» (многоточие), дальше — обрезка справа. */
+.mk-bottombar { display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: 12px; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.mk-bottombar > * { flex: none; }
+/* Кнопка фильтра строк — компактная фишка: образец цвета, «Строки: …», число, стрелка. */
+.mk-rows-button { gap: 4px; min-height: 0; padding: 2px 8px; }
+.mk-rows-button .mk-swatch, .mk-rows-menu .mk-swatch { width: 12px; height: 12px; }
+.mk-rows-button .count, .mk-rows-menu .count { min-width: 0; padding: 0; background: none; color: var(--tf-muted); font-weight: 400; }
+.mk-rows-menu .count { margin-left: auto; padding-left: 12px; }
+.mk-bottombar > .mk-bottombar-end { display: flex; flex: 1 1 auto; flex-wrap: nowrap; align-items: center; justify-content: safe flex-end; gap: 16px; min-width: 0; overflow: clip; overflow-clip-margin: 4px; }
+.mk-bottombar-end > * { flex: none; white-space: nowrap; }
+.mk-bottombar-end > .mk-filter-chip { flex: 0 100 auto; min-width: 72px; }
+.mk-bottombar-end > .mk-bottombar-auto { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mk-bottombar-shown { display: inline-flex; align-items: center; gap: 8px; }
 
 /* Замечания проверки — вкладка боковой панели. Шапка: сколько групп и строк, «Принять все подсказки». Группа замечаний:
    строки-ссылки и поле мелко, тексты; под ними — «текущее → предложение», принять, другое значение (окошко), оставить. */
@@ -292,9 +293,11 @@ table.sheet.mk-table tbody td[aria-selected="true"] { background-image: linear-g
 .mk-pop-list .menu-item.active, .mk-pop-list .menu-item.active:hover { background: var(--tf-green-soft); }
 .mk-pop-list.keys .menu-item[aria-selected="true"] { box-shadow: inset 0 0 0 2px var(--tf-green); }
 .mk-pop-empty { margin: 0; padding: 8px 12px; color: var(--tf-muted); font-size: var(--fs-sm); }
-/* Низ окошка ячейки: под списком, не прокручивается (сжимается только список), сверху тонкая линия; галочка
-   «Все с текстом…» — как строка окошка фильтра, под ней мелко — сколько заполнит выбор. */
+/* Низ окошка ячейки: под списком, не прокручивается (сжимается только список), сверху тонкая линия; переключатель
+   «С таким текстом | Эта ячейка | Весь столбец» на всю ширину, под ним мелко — сколько заполнит своё выделение. */
 .mk-pop-foot { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--tf-border-inner); }
+.mk-pop-foot .dir-seg { flex-wrap: wrap; }
+.mk-pop-foot .dir-seg button { flex: 1 1 auto; }
 .mk-pop-note { margin: 0; padding: 0 8px; color: var(--tf-muted); font-size: var(--fs-sm); }
 /* Окошко фильтра столбца: переключатель, поиск, «Только вопросы», список значений (прокручивается только он),
    внизу «Отмена» и «Показать N». Строка значения: галочка, текст, мелко — сколько решено, число справа. */
@@ -326,9 +329,4 @@ table.sheet.mk-table tbody td[aria-selected="true"] { background-image: linear-g
   /* Свёрнутая панель — строка под таблицей, вкладки горизонтально. */
   .mk-side > .mk-side-rail { flex-direction: row; }
   .mk-side > .mk-side-rail button { flex: 1 1 0; width: auto; height: 30px; padding: 0 6px; writing-mode: horizontal-tb; }
-}
-/* Телефон: в нижней строке подпись — над фишками, правая часть — своей строкой слева. */
-@media (max-width: 560px) {
-  .mk-bottombar-label { flex: 1 1 100%; }
-  .mk-bottombar-end { flex: 1 1 100%; margin-left: 0; }
 }

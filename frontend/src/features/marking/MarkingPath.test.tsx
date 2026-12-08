@@ -2,12 +2,9 @@
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MarkingPath, PathItem, PathStop } from './MarkingPath'
+import { MarkingPath, PathStop } from './MarkingPath'
 
 afterEach(cleanup)
-
-const site = (key: string, tip = `сайт ${key}`, current = false): PathItem => ({ key, kind: 'site', tip, current })
-const rule = (key: string, tip = `правило ${key}`, current = false): PathItem => ({ key, kind: 'rule', tip, current })
 
 // Остановка по подписи (у «На сайт» нет aria-label: подпись + скрытое состояние .sr-only).
 const stopOf = (root: ParentNode, label: string) =>
@@ -16,8 +13,8 @@ const stopOf = (root: ParentNode, label: string) =>
 function setup(extra: Partial<Parameters<typeof MarkingPath>[0]> = {}) {
   const props = {
     asks: 'done' as PathStop, check: 'current' as PathStop, site: 'ahead' as PathStop,
-    checkNote: '', solved: 0, items: [] as PathItem[], note: '',
-    onAsks: vi.fn(), onCheck: vi.fn(), onItem: vi.fn(), ...extra,
+    checkNote: '',
+    onAsks: vi.fn(), onCheck: vi.fn(), ...extra,
   }
   const view = render(<MarkingPath {...props} />)
   return { ...props, ...view }
@@ -80,98 +77,34 @@ describe('MarkingPath: остановки', () => {
 })
 
 describe('MarkingPath: недоступен', () => {
-  it('disabled — остановки и прямоугольники не нажимаются', async () => {
-    const { onAsks, onCheck, onItem } = setup({ disabled: true, solved: 1, items: [site('s1'), rule('r1')] })
+  it('disabled — остановки не нажимаются', async () => {
+    const { onAsks, onCheck } = setup({ disabled: true })
     const nav = screen.getByRole('navigation', { name: 'Путь файла' })
     const buttons = within(nav).getAllByRole('button') as HTMLButtonElement[]
-    expect(buttons).toHaveLength(4)
+    expect(buttons).toHaveLength(2)
     expect(buttons.every((b) => b.disabled)).toBe(true)
     for (const b of buttons) await userEvent.click(b)
     expect(onAsks).not.toHaveBeenCalled()
     expect(onCheck).not.toHaveBeenCalled()
-    expect(onItem).not.toHaveBeenCalled()
   })
 
   it('без disabled — кнопки доступны', () => {
-    setup({ items: [site('s1')] })
+    setup()
     const buttons = within(screen.getByRole('navigation', { name: 'Путь файла' })).getAllByRole('button') as HTMLButtonElement[]
-    expect(buttons).toHaveLength(3)
+    expect(buttons).toHaveLength(2)
     expect(buttons.some((b) => b.disabled)).toBe(false)
   })
 })
 
-describe('MarkingPath: решения', () => {
-  it('нерешённые — кнопки в порядке «сайт» → «правило», решённые не нажимаются', async () => {
-    // Вперемешку на входе: на выходе сначала все site, потом rule.
-    const items = [rule('r1', 'Материал: «иск. кожа»'), site('s1', 'Пол: пусто', true), rule('r2'), site('s2')]
-    const { onItem } = setup({ solved: 3, items })
-    const group = screen.getByRole('group', { name: 'Решения: 3 из 7 решено' })
-    const buttons = within(group).getAllByRole('button')
-    expect(buttons.map(b => b.getAttribute('aria-label'))).toEqual(['Пол: пусто', 'сайт s2', 'Материал: «иск. кожа»', 'правило r2'])
-    expect(buttons.map(b => b.getAttribute('data-tip'))).toEqual(['Пол: пусто', 'сайт s2', 'Материал: «иск. кожа»', 'правило r2'])
-    expect(group.querySelectorAll('.mk-path-box')).toHaveLength(7)
-    expect(group.querySelectorAll('.mk-path-solved')).toHaveLength(3)
-    expect(group.querySelectorAll('button.mk-path-solved')).toHaveLength(0)
-
-    // Классы вида различаются.
-    expect(buttons[0].classList.contains('mk-path-site')).toBe(true)
-    expect(buttons[0].classList.contains('mk-path-rule')).toBe(false)
-    expect(buttons[2].classList.contains('mk-path-rule')).toBe(true)
-    expect(buttons[2].classList.contains('mk-path-site')).toBe(false)
-
-    // Текущее — aria-current="true", остальные без него.
-    expect(buttons[0].getAttribute('aria-current')).toBe('true')
-    expect(buttons.slice(1).every(b => !b.hasAttribute('aria-current'))).toBe(true)
-
-    await userEvent.click(buttons[2])
-    expect(onItem).toHaveBeenCalledWith('r1')
-    await userEvent.click(buttons[1])
-    expect(onItem).toHaveBeenLastCalledWith('s2')
-    expect(onItem).toHaveBeenCalledTimes(2)
-  })
-
-  it('больше 30 — полоса прогресса вместо прямоугольников', () => {
-    const items = Array.from({ length: 11 }, (_, i) => site(`s${i}`))
-    setup({ solved: 20, items })
-    const group = screen.getByRole('group', { name: 'Решения: 20 из 31 решено' })
-    const bar = within(group).getByRole('progressbar', { name: 'Решено' })
-    expect(bar.getAttribute('aria-valuenow')).toBe('20')
-    expect(bar.getAttribute('aria-valuemax')).toBe('31')
-    expect(within(group).queryAllByRole('button')).toHaveLength(0)
-    expect(group.querySelectorAll('.mk-path-box')).toHaveLength(0)
-  })
-
-  it('ровно 30 — ещё прямоугольники', () => {
-    const items = Array.from({ length: 10 }, (_, i) => rule(`r${i}`))
-    setup({ solved: 20, items })
-    const group = screen.getByRole('group', { name: 'Решения: 20 из 30 решено' })
-    expect(within(group).queryByRole('progressbar')).toBeNull()
-    expect(within(group).getAllByRole('button')).toHaveLength(10)
-    expect(group.querySelectorAll('.mk-path-box')).toHaveLength(30)
-  })
-
-  it('всё решено — группа есть, кнопок решений нет', () => {
-    setup({ solved: 2, items: [] })
-    const group = screen.getByRole('group', { name: 'Решения: 2 из 2 решено' })
-    expect(within(group).queryAllByRole('button')).toHaveLength(0)
-    expect(group.querySelectorAll('.mk-path-solved')).toHaveLength(2)
-  })
-
-  it('решений нет вовсе — группы нет', () => {
-    setup({ solved: 0, items: [] })
-    expect(screen.queryByRole('group')).toBeNull()
-  })
-})
-
-describe('MarkingPath: подписи', () => {
-  it('note и checkNote выводятся', () => {
-    setup({ note: 'осталось 2 вопроса', checkNote: '3 замечания' })
-    expect(screen.getByText('осталось 2 вопроса')).toBeTruthy()
+describe('MarkingPath: подпись', () => {
+  it('checkNote выводится', () => {
+    setup({ checkNote: '3 замечания' })
     expect(screen.getByText('3 замечания')).toBeTruthy()
   })
 
-  it('пустые note и checkNote не выводятся', () => {
-    const { container } = setup({ note: '', checkNote: '' })
+  it('пустой checkNote не выводится; решений в пути нет', () => {
+    const { container } = setup({ checkNote: '' })
+    expect(screen.queryByRole('group')).toBeNull()
     expect(container.querySelector('.mk-path-note')).toBeNull()
   })
 })

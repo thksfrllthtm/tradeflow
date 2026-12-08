@@ -1,4 +1,4 @@
-/* Путь файла в шапке: остановки, линии между ними, решения прямоугольниками. */
+/* Путь файла в шапке: остановки и линии между ними. */
 .mk-path { display: flex; align-items: center; gap: 8px; min-width: 0; container-type: inline-size; }
 
 /* Остановка: кружок 20px с номером и подпись. Кнопка — без зелёного фона общей кнопки. */
@@ -13,25 +13,9 @@ button.mk-path-stop:hover:not(:disabled) { background: var(--tf-chip); }
 .mk-path-line { flex: none; width: 24px; height: 2px; border-radius: 999px; background: var(--tf-border); }
 .mk-path-line.done { background: var(--tf-green); }
 
-/* Решения: решённые — зелёные, «на сайт» — тоном вопроса (как ячейка .mk-ask), «правило» — пунктир. */
-.mk-path-dec { display: flex; flex: none; align-items: center; gap: 2px; }
-.mk-path-dec .progress { width: 120px; }
-.mk-path-box, button.mk-path-box:hover:not(:disabled) { flex: none; width: 14px; height: 18px; padding: 0; border: 1px solid transparent; border-radius: var(--tf-radius-sm); background: transparent; }
-.mk-path-solved { border-color: var(--tf-ok-border); background: var(--tf-ok-border); }
-.mk-path-site, button.mk-path-site:hover:not(:disabled) { border-color: var(--tf-warn-border); background: var(--tf-warn-bg); box-shadow: inset 3px 0 0 var(--tf-warn-text); }
-.mk-path-rule, button.mk-path-rule:hover:not(:disabled) { border: 1px dashed var(--tf-border-strong); }
-button.mk-path-box:hover:not(:disabled) { border-color: var(--tf-text-2); }
-.mk-path-site + .mk-path-rule { margin-left: 6px; }
-.mk-path-box:focus-visible { outline-offset: 1px; }
-/* Текущее решение — крупнее и с кольцом. */
-.mk-path-box[aria-current="true"], button.mk-path-box[aria-current="true"]:hover:not(:disabled) { width: 16px; height: 22px; box-shadow: var(--tf-shadow-ring); }
-.mk-path-site[aria-current="true"], button.mk-path-site[aria-current="true"]:hover:not(:disabled) { box-shadow: inset 3px 0 0 var(--tf-warn-text), var(--tf-shadow-ring); }
-
 .mk-path-note { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
 
-/* Мало места в самом пути (не в окне): подписи сначала обрезаются многоточием (выше), уже 600px — прячутся;
-   уже 500px (остановки ~360 + 8 прямоугольников ~140) — прячутся прямоугольники; остановки остаются. */
+/* Мало места в самом пути (не в окне): подпись сначала обрезается многоточием (выше), уже 600px — прячется; остановки остаются. */
 @container (max-width: 599px) { .mk-path-note { display: none; } }
-@container (max-width: 499px) { .mk-path-dec { display: none; } }
 /* Телефон (путь уже 380px): короче линии и отступы остановок — три остановки помещаются в 360px. */
 @container (max-width: 379px) { .mk-path-line { width: 8px; } .mk-path-stop { gap: 4px; padding: 2px 1px; } }

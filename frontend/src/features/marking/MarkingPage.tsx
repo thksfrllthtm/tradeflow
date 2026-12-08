@@ -18,7 +18,7 @@ import { paths } from '@/shared/router/router'
 import { User, isAdmin } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
 import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, selectOptions, sourceKey, stepAsk, toClipboardText } from './markingGroups'
-import { MarkingPath, PathItem } from './MarkingPath'
+import { MarkingPath } from './MarkingPath'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
 
@@ -55,14 +55,26 @@ type Target = CellRef & { flash?: boolean; move?: boolean; select?: Selection }
 // (не фильтр решения из openGroup).
 type ColFilter = ColumnFilter & { texts?: string[]; manual?: boolean }
 const single = (cell: { index: number; key: string }): Selection => ({ key: cell.key, indexes: [cell.index], anchor: cell.index })
+// Ячейки столбца с тем же текстом из файла (и скрытые фильтром).
+const sameIndexes = (table: MarkingResult, cell: { index: number; key: string }) => {
+  const text = sourceKey(table.rows[cell.index]?.cells[cell.key]?.source ?? '')
+  return table.rows.flatMap((row, index) => row.cells[cell.key] && sourceKey(row.cells[cell.key].source) === text ? [index] : [])
+}
+// Выделение при открытии окошка одной ячейки: по умолчанию «С таким текстом».
+const sameSelection = (table: MarkingResult, cell: { index: number; key: string }): Selection => {
+  const indexes = sameIndexes(table, cell)
+  return indexes.length > 1 ? { key: cell.key, indexes, anchor: cell.index, withHidden: true } : single(cell)
+}
 // Вкладка боковой панели.
 type Panel = 'ask' | 'row' | 'remarks'
-// Фишки фильтра строк в нижней строке; swatch — образец цвета ячеек этого вида (как в легенде), '' — пустой квадрат.
+// Фильтры строк (кнопка со списком в нижней строке); swatch — образец цвета ячеек этого вида (как в легенде), '' — пустой квадрат.
 const ROW_CHIPS: { value: RowFilter; label: string; swatch: string }[] = [
   { value: 'all', label: 'Все', swatch: '' }, { value: 'ask', label: 'С вопросами', swatch: 'mk-ask' },
   { value: 'remark', label: 'С замечаниями', swatch: 'mk-swatch-remark' }, { value: 'fixed', label: 'Правки человека', swatch: 'mk-fixed' },
   { value: 'ai', label: 'ИИ', swatch: 'mk-ai' }, { value: 'replaced', label: 'ИИ заменил', swatch: 'mk-ai' },
 ]
+const rowSwatch = (chip: (typeof ROW_CHIPS)[number]) =>
+  <span className={chip.swatch ? `mk-swatch ${chip.swatch}` : 'mk-swatch'} aria-hidden="true">{chip.value === 'remark' && <InfoIcon size={12} />}</span>
 // Сколько держится подсветка ячейки после перехода из замечания.
 const FLASH_MS = 2000
 type HistoryEntry = { file: MarkingFile; remarks?: MarkingRemark[] }
@@ -161,6 +173,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const legendPop = usePopover()
   // Меню «⋯» в шапке файла.
   const morePop = usePopover()
+  // Список фильтров строк в нижней строке.
+  const rowsPop = usePopover()
   // Строка fx развёрнута: по строке на поле, с полными названиями столбцов файла. Не запоминается.
   const [fxOpen, setFxOpen] = useState(false)
   const confirm = useConfirm()
@@ -458,7 +472,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     anchor.current = button
     setActive(at)
     if (target.move) { if (target.select) setSelection(target.select); button.focus({ preventScroll: true }); return }
-    setSelection(target.select ?? single(at))
+    setSelection(target.select ?? sameSelection(result, at))
     setEditing({ index: target.index, key: target.key, query: target.query })
   }, [target, result, filter, colFilter, check, cols, askFields, view])
 
@@ -662,16 +676,10 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const copyPrimary = siteAskCount === 0 && checkedClean
   // Пункты первой группы меню «⋯» (без них черта перед «Скачать Excel» не нужна).
   const morePhoto = Boolean(result?.hasSource && result.photoKinds), moreCheck = !checkPrimary && !checkedClean, moreSite = !copyPrimary
-  // Решение (пункт вкладки «Вопросы») открыто сейчас — в нём активная ячейка: подсветка во вкладке и в пути шапки.
+  // Решение (пункт вкладки «Вопросы») открыто сейчас — в нём активная ячейка: подсветка во вкладке.
   const on = (item: PanelItem) => Boolean(active && item.groups.some((group) => group.field === active.key && group.indexes.includes(active.index)))
-  // Решения в пути шапки: поля сайта — «site», «Нет в правиле» — «rule».
-  const pathItems: PathItem[] = cards.flatMap((card) => card.items.map((item): PathItem => ({
-    key: item.key, kind: card.kind === 'rule' ? 'rule' : 'site', current: on(item),
-    tip: card.kind === 'rule' ? `Нет в правиле · ${item.label} · ${item.count} ${plural(item.count, 'строка', 'строки', 'строк')}`
-      : `${card.title} · ${item.label} · ${item.count} ${plural(item.count, 'ячейка', 'ячейки', 'ячеек')}`,
-  })))
-  const siteN = pathItems.filter((item) => item.kind === 'site').length
-  const ruleN = pathItems.length - siteN
+  // Решений полей сайта (без «Нет в правиле») — для «Ответить на N».
+  const siteN = cards.reduce((n, card) => card.kind === 'rule' ? n : n + card.items.length, 0)
   // Почему пункт меню «⋯» недоступен: идёт оценка по фото или разбор листа (таблицы нет).
   const busyReason = estimating ? 'идёт оценка по фото' : parsing ? 'идёт разбор листа' : ''
   const askFirst = 'сначала ответьте на вопросы сайта'
@@ -679,6 +687,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const hinted = acceptable(groups)
   // Число строк вкладки фильтра.
   const rowsIn = (by: RowFilter) => stats?.rows[by] ?? 0
+  const rowChip = ROW_CHIPS.find((chip) => chip.value === filter) ?? ROW_CHIPS[0]
   const remarkRowCount = rowsIn('remark')
 
   const editRow = result && editing ? result.rows[editing.index] : undefined
@@ -713,14 +722,19 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const selAsks = selCells.filter((cell) => cell.status === 'ask').length
   const fillCount = selField?.rule ? selAsks : selCells.length
   const fillMany = multi && Boolean(sel && editing && sel.key === editing.key)
-  // Галочка внизу окошка ячейки: строки таблицы (и скрытые фильтром) с тем же текстом из файла в этом поле. Включена —
-  // выделение в столбце окошка точно совпадает с этим набором.
-  const editSource = editCellValue ? sourceKey(editCellValue.source) : ''
-  const whereSame = result && editing ? result.rows.flatMap((row, index) => row.cells[editing.key] && sourceKey(row.cells[editing.key].source) === editSource ? [index] : []) : []
-  const sameOn = fillMany && whereSame.length === sel?.indexes.length && whereSame.every((index) => selected.has(index))
-  function toggleSame() {
-    if (!editing) return
-    setSelection(sameOn ? single(editing) : { key: editing.key, indexes: whereSame, anchor: editing.index, withHidden: true })
+  // Переключатель внизу окошка: с таким текстом (по умолчанию), эта ячейка, весь столбец; повторы не показываем.
+  // Выбранный — тот, чей набор строк точно совпадает с выделением в столбце окошка.
+  const whereSame = result && editing ? sameIndexes(result, editing) : []
+  const whereAll = result && editing ? result.rows.flatMap((row, index) => row.cells[editing.key] ? [index] : []) : []
+  const where = editing ? [
+    ...whereSame.length > 1 ? [{ value: 'same', label: `С таким текстом · ${whereSame.length}`, indexes: whereSame }] : [],
+    { value: 'one', label: 'Эта ячейка', indexes: [editing.index] },
+    ...whereAll.length > Math.max(whereSame.length, 1) ? [{ value: 'all', label: `Весь столбец · ${whereAll.length}`, indexes: whereAll }] : [],
+  ] : []
+  const whereOn = where.find((item) => sel?.key === editing?.key && item.indexes.length === sel?.indexes.length && item.indexes.every((index) => selected.has(index)))?.value ?? ''
+  function pickWhere(value: string) {
+    const to = where.find((item) => item.value === value)
+    if (to && editing) setSelection({ key: editing.key, indexes: to.indexes, anchor: editing.index, withHidden: true })
   }
   // Видимые столбцы (поля): «С вопросами» — только набор askFields. gaps — перед столбцом скрыты другие (двойная линия).
   // Массивы — useMemo: строки таблицы (memo) получают их как пропсы, правка ячейки их не меняет (result.fields тот же).
@@ -784,19 +798,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     if (on) setTarget({ ...on, move: true })
   }
 
-  // Фишки фильтра строк — как Segmented: одна остановка Tab (выбранная), стрелки, Home и End выбирают и переводят фокус.
-  function chipKey(event: KeyboardEvent<HTMLButtonElement>) {
-    const index = ROW_CHIPS.findIndex((chip) => chip.value === filter)
-    const n = ROW_CHIPS.length
-    const next = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? ROW_CHIPS[(index + 1) % n]
-      : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? ROW_CHIPS[(index - 1 + n) % n]
-      : event.key === 'Home' ? ROW_CHIPS[0] : event.key === 'End' ? ROW_CHIPS[n - 1] : undefined
-    if (!next) return
-    event.preventDefault()
-    pickFilter(next.value)
-    event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`[data-value="${next.value}"]`)?.focus()
-  }
-
   // Подпись чипа фильтра столбца (и подсказка с полным текстом).
   const chipText = result && colFilter ? filterLabel(SHORT_TITLES[colFilter.field] ?? result.fields.find((field) => field.key === colFilter.field)?.title ?? colFilter.field, colFilter) : ''
 
@@ -837,7 +838,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       return
     }
     if (active?.index === at.index && active.key === at.key) {
-      setEditing(editing?.index === at.index && editing.key === at.key ? null : at)
+      const open = editing?.index === at.index && editing.key === at.key
+      if (!open && result && !multi) setSelection(sameSelection(result, at))
+      setEditing(open ? null : at)
       return
     }
     setActive(at); setSelection(single(at))
@@ -849,7 +852,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     if (!button) return
     anchor.current = button
     setActive(at)
-    if (!sel) setSelection(single(at))
+    if (result && !multi) setSelection(sameSelection(result, at))
     setEditing({ ...at, query })
   }
 
@@ -936,6 +939,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     setToast({ id: Date.now(), filled })
     // Окошко закрыть сейчас: следующее решение откроет новое (с подсветкой с чистого листа).
     setEditing(null)
+    // Ручной фильтр столбца не трогаем: решение заменило бы его своим.
+    if (colFilter?.manual) { closeEditor(); return }
     // Решение — следующее по порядку вкладки (nextPanelGroup); заполняли не решение — nextGroup, как раньше.
     const left = askGroups(next)
     const group = (was && nextPanelGroup(panelItems(current, asked), panelItems(next, left), was)) ??
@@ -1014,10 +1019,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         {result && <>
           <MarkingPath asks={siteAskCount > 0 ? 'current' : 'done'} check={siteAskCount > 0 ? 'ahead' : checkedClean ? 'done' : 'current'} site={copyPrimary ? 'current' : 'ahead'}
             checkNote={check && check.checked > 0 ? (remarks.length === 0 ? 'замечаний нет' : `${remarks.length} ${plural(remarks.length, 'замечание', 'замечания', 'замечаний')}`) : ''}
-            solved={askAll - decisionsLeft} items={pathItems}
-            note={siteN > 0 ? `${siteN} мешают проверке${ruleN > 0 ? ` · ${ruleN} по правилу, можно позже` : ''}` : ruleN > 0 ? `${ruleN} по правилу — нужны роботу и Excel` : ''}
-            disabled={parsing} onAsks={() => pickFilter('ask')} onCheck={() => { setPanel('remarks'); setSideHidden(false) }}
-            onItem={(key) => { const item = cards.flatMap((card) => card.items).find((at) => at.key === key); if (item) openGroup(item.groups[0], result) }} />
+            disabled={parsing} onAsks={() => pickFilter('ask')} onCheck={() => { setPanel('remarks'); setSideHidden(false) }} />
           <div className="mk-head-actions">
             {/* Отмена и возврат. Стеки — в ref: каждая правка, отмена и возврат перерисовывают страницу (setResult), состояние кнопок свежее. */}
             <span className="mk-history">
@@ -1278,18 +1280,21 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           </>}
         </aside>
         </div>
-        {/* Нижняя строка (под таблицей): фильтр строк фишками с образцом цвета и числом строк, легенда цветов;
-            справа — столбцы, фильтр столбца, сколько показано и «Снять фильтр», исправленное автоматически, сохранение. */}
+        {/* Нижняя строка (под таблицей), всегда одна: фильтр строк — кнопка со списком (образец цвета, подпись, число
+            строк), легенда цветов; справа — столбцы, фильтр столбца (сжимается с многоточием), сколько показано и
+            «Снять фильтр», исправленное автоматически, сохранение. */}
         <div className="mk-bottombar">
-          <span className="mk-bottombar-label" aria-hidden="true">Показать строки:</span>
-          <span className="mk-row-chips" role="radiogroup" aria-label="Строки">
-            {ROW_CHIPS.map((chip) => <button key={chip.value} type="button" role="radio" aria-checked={filter === chip.value} data-value={chip.value}
-              tabIndex={chip.value === filter ? 0 : -1} className={filter === chip.value ? 'chip-button active' : 'chip-button'}
-              onClick={() => pickFilter(chip.value)} onKeyDown={chipKey}>
-              <span className={chip.swatch ? `mk-swatch ${chip.swatch}` : 'mk-swatch'} aria-hidden="true">{chip.value === 'remark' && <InfoIcon size={12} />}</span>
-              {chip.label}<span className="count">{rowsIn(chip.value)}</span>
-            </button>)}
-          </span>
+          <button ref={rowsPop.anchor} type="button" className="chip-button active mk-rows-button" aria-haspopup="menu" aria-expanded={rowsPop.open}
+            onClick={rowsPop.toggle}>
+            {rowSwatch(rowChip)}Строки: {rowChip.label} <span className="count">{rowsIn(filter)}</span><ChevronDownIcon size={14} />
+          </button>
+          {/* Фокус при открытии — на выбранном пункте (autoFocus), дальше Tab; Esc закрывает и возвращает фокус на кнопку. */}
+          <Menu anchor={rowsPop.anchor} open={rowsPop.open} onClose={rowsPop.close} label="Строки" className="mk-rows-menu">
+            {ROW_CHIPS.map((chip) => <MenuItem key={chip.value} role="menuitemradio" aria-checked={filter === chip.value} autoFocus={filter === chip.value}
+              onClick={() => { pickFilter(chip.value); rowsPop.anchor.current?.focus({ preventScroll: true }) }}>
+              {rowSwatch(chip)}{chip.label} <span className="count">{rowsIn(chip.value)}</span>
+            </MenuItem>)}
+          </Menu>
           <IconButton ref={legendPop.anchor} size="sm" tone="ghost" label="Легенда цветов" aria-haspopup="dialog" aria-expanded={legendPop.open}
             onClick={legendPop.toggle}><InfoIcon size={16} /></IconButton>
           <Popover anchor={legendPop.anchor} open={legendPop.open} onClose={legendPop.close} role="dialog" label="Легенда цветов" className="mk-legend">
@@ -1316,7 +1321,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               Показано {shown.length} из {result.rows.length} {plural(result.rows.length, 'строки', 'строк', 'строк')}
               <Button variant="link" onClick={dropFilters}>Снять фильтр</Button>
             </span>}
-            {counts.auto > 0 && <span>Исправлено автоматически: {counts.auto}</span>}
+            {counts.auto > 0 && <span className="mk-bottombar-auto">Исправлено автоматически: {counts.auto}</span>}
             {(save.state === 'saving' || save.state === 'saved') && <span className="mk-save" aria-live="polite">{save.state === 'saving' ? 'Сохраняем…' : 'Сохранено'}</span>}
           </span>
         </div>
@@ -1333,17 +1338,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           onPick={(value) => fillMany ? fillSelection(value) : answer(value, value !== editCellValue.value)}
           // Текст: без правки ячейку не трогаем; исключение — непустой ответ на вопрос (ask): подтверждение снимает вопрос.
           onSave={(value) => fillMany ? fillSelection(value) : answer(value, value.trim() !== editCellValue.value.trim() || (editCellValue.status === 'ask' && Boolean(value.trim())))} />
-        {/* Низ окошка: галочка «Все с текстом…» меняет выделение (окошко на месте; щелчок не забирает фокус у поиска или
-            поля, с клавиатуры — Tab и Пробел); строка-итог — сколько заполнит выбор, если галочка выделение не описывает. */}
-        {(whereSame.length > 1 || (fillMany && (!sameOn || selField?.rule))) && <div className="mk-pop-foot">
-          {whereSame.length > 1 && <label className="mk-filter-check mk-same" onMouseDown={(event) => event.preventDefault()}>
-            <input type="checkbox" checked={sameOn} onChange={toggleSame} />
-            <span className="mk-filter-text">{editCellValue.source.trim() ? `Все с текстом «${editCellValue.source.trim()}»` : 'Все пустые в столбце'}</span>
-            <span className="mk-filter-n">{whereSame.length}</span>
-          </label>}
-          {fillMany && sel && (!sameOn || selField?.rule) && <p className="mk-pop-note">{selField?.rule
-            ? `Выбор заполнит ${fillCount} ${plural(fillCount, 'вопрос', 'вопроса', 'вопросов')} из ${sel.indexes.length} ${plural(sel.indexes.length, 'выделенной', 'выделенных', 'выделенных')}`
-            : `Выбор заполнит ${fillCount} ${plural(fillCount, 'ячейку', 'ячейки', 'ячеек')}`}</p>}
+        {/* Низ окошка: переключатель меняет выделение (окошко на месте; щелчок не забирает фокус у поиска или поля);
+            своё выделение (Shift, Ctrl+Пробел) — ни один вариант не выбран, строка — сколько заполнит выбор. */}
+        {(where.length > 1 || (fillMany && !whereOn)) && <div className="mk-pop-foot" onMouseDown={(event) => event.preventDefault()}>
+          {where.length > 1 && <Segmented role="radiogroup" label="Куда заполнить" value={whereOn} onChange={pickWhere} options={where} />}
+          {fillMany && !whereOn && <p className="mk-pop-note">{`Выбор заполнит ${fillCount} ${plural(fillCount, 'ячейку', 'ячейки', 'ячеек')}`}</p>}
         </div>}
       </Popover>}
       {/* Окошко фильтра столбца — у кнопки в заголовке; «Показать N» считает строки вместе с фильтром строк. */}

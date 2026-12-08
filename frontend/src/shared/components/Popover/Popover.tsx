@@ -145,7 +145,7 @@ type MenuItemProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 // Пункт меню: 36px, 0 12px, скругление 8px, --fs-md / 500. После нажатия меню закрывается.
 export function MenuItem({ icon, danger, keepOpen, className, onClick, children, type = 'button', ...rest }: MenuItemProps) {
   const close = useContext(CloseContext)
-  return <button {...rest} type={type} role="menuitem" className={['menu-item', danger && 'danger', className].filter(Boolean).join(' ')}
+  return <button role="menuitem" {...rest} type={type} className={['menu-item', danger && 'danger', className].filter(Boolean).join(' ')}
     onClick={(event) => { onClick?.(event); if (!keepOpen && !event.defaultPrevented) close?.() }}>
     {icon}{children}
   </button>
