@@ -124,8 +124,8 @@ let confirmSpy: MockInstance<(message?: string) => boolean>
 
 type Ev = ReturnType<typeof userEvent.setup>
 
-// Меню «⋯» в шапке файла (кнопка «Ещё действия»): «Оценить по фото», «Скачать Excel», «Скопировать для робота», «Проверить»,
-// «Скопировать для сайта» — кроме пункта главной кнопки. Под названием пункта может быть причина (тихий текст, <small>).
+// Меню «⋯» в шапке файла (кнопка «Ещё действия»): «Оценить по фото», «Проверить», «Скопировать для сайта», черта,
+// «Скачать Excel», «Скопировать для робота» — кроме пункта главной кнопки. Под названием пункта может быть причина (тихий текст, <small>).
 const moreButton = () => screen.getByRole('button', { name: 'Ещё действия' })
 const moreMenu = () => screen.queryByRole('menu', { name: 'Ещё действия' })
 // Открыть меню щелчком без указателя (уже открыто — ничего).
@@ -3946,10 +3946,10 @@ describe('MarkingPage', () => {
 
       const acceptAll = within(remarksRegion()).getByRole('button', { name: 'Принять все подсказки (2)' })
       expect(isPrimary(acceptAll)).toBe(true)
-      // Шапка файла: главной кнопки нет; «Проверить», «Скопировать для сайта», «Скопировать для робота», «Оценить по фото»,
-      // «Скачать Excel» — пункты меню «⋯».
+      // Шапка файла: главной кнопки нет; «Оценить по фото», «Проверить», «Скопировать для сайта», «Скачать Excel»,
+      // «Скопировать для робота» — пункты меню «⋯».
       expect(mainButton()).toBeNull()
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Скачать Excel', 'Скопировать для робота', 'Проверить', 'Скопировать для сайта'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Скопировать для сайта', 'Скачать Excel', 'Скопировать для робота'])
       expect(peekMore(() => moreItem('Проверить').disabled)).toBe(false)
 
       await user.click(acceptAll)
@@ -4127,18 +4127,18 @@ describe('MarkingPage', () => {
     })
 
     // Было: порядок кнопок шапки. Теперь в шапке — «Отменить», «Вернуть», «⋯» и главная; остальное — пунктами меню по порядку.
-    it('шапка: порядок — «Отменить», «Вернуть», «⋯», главная кнопка; в меню — «Оценить по фото», «Скачать Excel», «Скопировать для робота», потом «Проверить» и «Скопировать для сайта» (кроме главной)', async () => {
+    it('шапка: порядок — «Отменить», «Вернуть», «⋯», главная кнопка; в меню — «Оценить по фото», «Проверить», «Скопировать для сайта» (кроме главной), потом «Скачать Excel» и «Скопировать для робота»', async () => {
       // По доступным именам: у кнопок с loadingText в textContent есть скрытый текст загрузки.
       const expectHead = (main: string | RegExp) => expect(within(headActions()).getAllByRole('button')).toEqual(
         ['Отменить правку', 'Вернуть правку', 'Ещё действия', main].map((name) => within(headActions()).getByRole('button', { name })))
       await openFile()
       expectHead(/^Ответить на 3$/)
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Скачать Excel', 'Скопировать для робота', 'Проверить', 'Скопировать для сайта'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Скопировать для сайта', 'Скачать Excel', 'Скопировать для робота'])
       cleanup()
 
       await openFile(answered())
       expectHead('Проверить')
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Скачать Excel', 'Скопировать для робота', 'Скопировать для сайта'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Скопировать для сайта', 'Скачать Excel', 'Скопировать для робота'])
     })
 
     it('боковая панель: файл с замечаниями открывается на вкладке «Вопросы», у «Замечания» — число групп; после «Проверить» панель сама переходит на «Замечания»', async () => {
@@ -4360,7 +4360,7 @@ describe('MarkingPage', () => {
       await user.click(moreButton())
       expect(moreButton().getAttribute('aria-expanded')).toBe('true')
       // Главная — «Проверить»: в меню её нет.
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Скачать Excel', 'Скопировать для робота', 'Скопировать для сайта'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Скопировать для сайта', 'Скачать Excel', 'Скопировать для робота'])
 
       await user.click(moreItem('Скачать Excel'))
       expect(exportFile).toHaveBeenCalledWith(12)
@@ -4370,6 +4370,22 @@ describe('MarkingPage', () => {
       // Проверено чисто — главная «Скопировать для сайта»: в меню ни её, ни «Проверить» (перепроверка — во вкладке).
       await openFile(answered({ check: checked() }))
       expect(moreLabels()).toEqual(['Оценить по фото', 'Скачать Excel', 'Скопировать для робота'])
+    })
+
+    it('меню «⋯»: пункты по ходу работы — фото, проверка, сайт, черта, Excel, робот; у каждого иконка; без пунктов до черты черты нет', async () => {
+      await openFile()
+      const menu = openMore()
+      const items = within(menu).getAllByRole('menuitem')
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Скопировать для сайта', 'Скачать Excel', 'Скопировать для робота'])
+      expect(items.every((item) => item.querySelector('svg'))).toBe(true)
+      // Черта — между «Скопировать для сайта» и «Скачать Excel».
+      expect(menu.querySelector('hr')?.previousElementSibling).toBe(items[2])
+      cleanup()
+
+      // Без фото и проверено чисто: до черты пунктов нет — и черты нет.
+      await openFile(answered({ photoKinds: false, check: checked() }))
+      expect(moreLabels()).toEqual(['Скачать Excel', 'Скопировать для робота'])
+      expect(openMore().querySelector('hr')).toBeNull()
     })
 
     it('меню «⋯»: недоступный пункт — с причиной под названием («Скопировать для сайта» — «сначала ответьте на вопросы сайта»)', async () => {
@@ -5443,11 +5459,12 @@ describe('MarkingPage', () => {
     const shown = () => [...MAIN.filter((name) => headButton(name)), ...moreLabels()]
     const primary = () => MAIN.filter((name) => { const button = headButton(name); return button !== null && !button.classList.contains('secondary') })
     const check = (remarks: MarkingRemark[], checked = 3) => ({ remarks, checked, ai: { used: [], error: '' } })
-    const MENU = ['Оценить по фото', 'Скачать Excel', 'Скопировать для робота']
+    // Пункты меню «⋯»: фото, затем пункты этапа (middle), за чертой — Excel и робот.
+    const menu = (...middle: string[]) => ['Оценить по фото', ...middle, 'Скачать Excel', 'Скопировать для робота']
 
     it('есть вопросы — одна главная «Ответить на N», «Проверить» и «Скопировать для сайта» — в меню «⋯», недоступны с причиной', async () => {
       await openFile()
-      expect(shown()).toEqual(['Ответить', ...MENU, 'Проверить', 'Скопировать для сайта'])
+      expect(shown()).toEqual(['Ответить', ...menu('Проверить', 'Скопировать для сайта')])
       expect(primary()).toEqual(['Ответить'])
       expect(answerButton()?.textContent).toBe('Ответить на 3')
       expect(peekMore(() => [moreItem('Проверить').disabled, moreItem('Скопировать для сайта').disabled])).toEqual([true, true])
@@ -5476,24 +5493,24 @@ describe('MarkingPage', () => {
 
     it('вопросы есть и замечания есть — главная по-прежнему «Ответить»', async () => {
       await openFile(sample({ check: check([{ rows: [5], field: 'upper', text: 'Не из списка' }]) }))
-      expect(shown()).toEqual(['Ответить', ...MENU, 'Проверить', 'Скопировать для сайта'])
+      expect(shown()).toEqual(['Ответить', ...menu('Проверить', 'Скопировать для сайта')])
       expect(primary()).toEqual(['Ответить'])
     })
 
     it('вопросов нет, проверки не было (или ничего не проверено) — «Проверить»', async () => {
       await openFile(answered())
-      expect(shown()).toEqual(['Проверить', ...MENU, 'Скопировать для сайта'])
+      expect(shown()).toEqual(['Проверить', ...menu('Скопировать для сайта')])
       expect(primary()).toEqual(['Проверить'])
       cleanup()
 
       await openFile(answered({ check: check([], 0) }))
-      expect(shown()).toEqual(['Проверить', ...MENU, 'Скопировать для сайта'])
+      expect(shown()).toEqual(['Проверить', ...menu('Скопировать для сайта')])
       expect(primary()).toEqual(['Проверить'])
     })
 
     it('после проверки остались неразобранные замечания — главной нет, «Проверить» — доступный пункт меню «⋯»', async () => {
       await openFile(answered({ check: check([{ rows: [3], field: 'gender', text: 'Пол не указан' }]) }))
-      expect(shown()).toEqual([...MENU, 'Проверить', 'Скопировать для сайта'])
+      expect(shown()).toEqual(menu('Проверить', 'Скопировать для сайта'))
       expect(primary()).toEqual([])
       expect(mainButton()).toBeNull()
       expect(peekMore(() => moreItem('Проверить').disabled)).toBe(false)
@@ -5502,7 +5519,7 @@ describe('MarkingPage', () => {
 
     it('после проверки замечаний нет — в шапке «Скопировать для сайта» (главная), «Скачать Excel» — в меню, «Проверить заново» — в строке', async () => {
       await openFile(answered({ check: check([]) }))
-      expect(shown()).toEqual(['Скопировать для сайта', ...MENU])
+      expect(shown()).toEqual(['Скопировать для сайта', ...menu()])
       expect(primary()).toEqual(['Скопировать для сайта'])
       expectCheckOk()
     })
@@ -5514,7 +5531,7 @@ describe('MarkingPage', () => {
       await user.click(within(remarksRegion()).getByRole('button', { name: 'Принять все подсказки (1)' }))
 
       expectCheckOk()
-      expect(shown()).toEqual(['Скопировать для сайта', ...MENU])
+      expect(shown()).toEqual(['Скопировать для сайта', ...menu()])
       expect(primary()).toEqual(['Скопировать для сайта'])
     })
 
@@ -5524,7 +5541,7 @@ describe('MarkingPage', () => {
       await user.click(within(remarksRegion()).getByRole('button', { name: 'Оставить' }))
 
       expectCheckOk()
-      expect(shown()).toEqual(['Скопировать для сайта', ...MENU])
+      expect(shown()).toEqual(['Скопировать для сайта', ...menu()])
       expect(primary()).toEqual(['Скопировать для сайта'])
 
       await user.click(screen.getByRole('button', { name: 'Отменить правку' }))
@@ -5532,7 +5549,7 @@ describe('MarkingPage', () => {
       expect(checkOk()).toBeUndefined()
       expect(captions(remarksRegion())).toEqual(['Строка 4 · Материал верха'])
       expect(screen.queryByRole('button', { name: 'Проверить заново' })).toBeNull()
-      expect(shown()).toEqual([...MENU, 'Проверить', 'Скопировать для сайта'])
+      expect(shown()).toEqual(menu('Проверить', 'Скопировать для сайта'))
       expect(primary()).toEqual([])
     })
 
@@ -5544,7 +5561,7 @@ describe('MarkingPage', () => {
 
       await waitFor(() => expect(checkOk()).toBeTruthy())
       expectCheckOk()
-      expect(shown()).toEqual(['Скопировать для сайта', ...MENU])
+      expect(shown()).toEqual(['Скопировать для сайта', ...menu()])
       expect(primary()).toEqual(['Скопировать для сайта'])
 
       checkFile.mockResolvedValue(check([{ rows: [5], field: 'upper', text: 'Не из списка' }]))
@@ -5556,7 +5573,7 @@ describe('MarkingPage', () => {
       expect(captions(remarksRegion())).toEqual(['Строка 4 · Материал верха'])
       expect(checkOk()).toBeUndefined()
       expect(screen.queryByRole('button', { name: 'Проверить заново' })).toBeNull()
-      expect(shown()).toEqual([...MENU, 'Проверить', 'Скопировать для сайта'])
+      expect(shown()).toEqual(menu('Проверить', 'Скопировать для сайта'))
       expect(primary()).toEqual([])
     })
 
@@ -5569,7 +5586,7 @@ describe('MarkingPage', () => {
       await waitFor(() => expect(checkFile).toHaveBeenCalledTimes(1))
       await waitFor(() => expect(checkOk()).toBeTruthy())
       expectCheckOk()
-      expect(shown()).toEqual(['Скопировать для сайта', ...MENU])
+      expect(shown()).toEqual(['Скопировать для сайта', ...menu()])
     })
 
     it('ответ на последний вопрос — вместо «Ответить на N» главной становится «Проверить»', async () => {

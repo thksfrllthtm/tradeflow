@@ -32,8 +32,15 @@
   .mk-head { flex-wrap: wrap; }
   .mk-head .mk-path { order: 1; flex-basis: 100%; min-width: 0; justify-content: flex-start; }
 }
-/* Меню «⋯»: название и тихая строка под ним (причина недоступности, пояснение). */
-.mk-more-menu .mk-more-text { display: flex; flex-direction: column; gap: 2px; padding-block: 6px; }
+/* Меню «⋯»: пункты видны кнопками (рамка и фон как у .secondary), иконка — по первой строке названия; под названием —
+   тихая строка (причина недоступности, пояснение). Недоступный — пунктирная рамка без фона. */
+.mk-more-menu { gap: 4px; }
+.mk-more-menu .menu-item { align-items: flex-start; padding-block: 8px; border: 1px solid var(--tf-border); }
+.mk-more-menu .menu-item:not(:disabled) { background: var(--tf-card); }
+.mk-more-menu .menu-item:hover:not(:disabled), .mk-more-menu .menu-item:focus-visible { border-color: var(--tf-muted); background: var(--tf-chip); }
+.mk-more-menu .menu-item:disabled { border-style: dashed; }
+.mk-more-menu .menu-item > svg { margin-top: 1px; }
+.mk-more-menu .mk-more-text { display: flex; flex-direction: column; gap: 2px; }
 
 .mk-status-line { margin: 0; padding: 12px 16px; border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text-2); font-size: var(--fs-base); }
 /* Как вставить скопированное на сайт: шаги списком, крестик справа вверху. */

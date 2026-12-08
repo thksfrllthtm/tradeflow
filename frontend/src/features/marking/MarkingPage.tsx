@@ -4,7 +4,7 @@ import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, DownloadIcon, FilterIcon, InfoIcon, MoreIcon, RedoIcon, SearchIcon, UndoIcon } from '@/shared/components/icons'
+import { ArrowLeftIcon, ArrowRightIcon, CameraIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, CopyIcon, DownloadIcon, ExternalIcon, FilterIcon, InfoIcon, MoreIcon, RedoIcon, SearchIcon, ShieldIcon, UndoIcon } from '@/shared/components/icons'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Menu, MenuItem, Popover, usePopover } from '@/shared/components/Popover/Popover'
 import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
@@ -667,6 +667,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const checkedClean = Boolean(check && check.checked > 0) && remarks.length === 0
   const checkPrimary = siteAskCount === 0 && remarks.length === 0 && (!check || check.checked === 0)
   const copyPrimary = siteAskCount === 0 && checkedClean
+  // Пункты первой группы меню «⋯» (без них черта перед «Скачать Excel» не нужна).
+  const morePhoto = Boolean(result?.hasSource && result.photoKinds), moreCheck = !checkPrimary && !checkedClean, moreSite = !copyPrimary
   // Решение (пункт вкладки «Вопросы») открыто сейчас — в нём активная ячейка: подсветка во вкладке и в пути шапки.
   const on = (item: PanelItem) => Boolean(active && item.groups.some((group) => group.field === active.key && group.indexes.includes(active.index)))
   // Решения в пути шапки: поля сайта — «site», «Нет в правиле» — «rule».
@@ -1031,20 +1033,22 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             {/* Занятость действий меню «⋯» (меню закрывается — там её не видно); «Проверить» главной кнопкой показывает её сама. */}
             {(exporting || (checking && !checkPrimary)) && <span className="mk-head-busy" role="status">{exporting ? 'Готовим Excel…' : 'Проверяем…'}</span>}
             <IconButton ref={morePop.anchor} size="sm" label="Ещё действия" aria-haspopup="menu" aria-expanded={morePop.open} onClick={morePop.toggle}><MoreIcon size={16} /></IconButton>
-            {/* Остальные действия; главная кнопка этапа здесь не повторяется. Недоступный пункт — с причиной под названием. */}
-            <Menu anchor={morePop.anchor} open={morePop.open} onClose={morePop.close} align="end" width={280} label="Ещё действия" className="mk-more-menu">
+            {/* Остальные действия по ходу работы с файлом: фото, проверка, сайт; за чертой — Excel и робот. Главная кнопка
+                этапа здесь не повторяется. Недоступный пункт — с причиной под названием. */}
+            <Menu anchor={morePop.anchor} open={morePop.open} onClose={morePop.close} align="end" width={300} label="Ещё действия" className="mk-more-menu">
               {/* Фото — из исходного Excel: без него оценивать нечего; администратор может выключить оценку. */}
-              {result.hasSource && result.photoKinds && <MenuItem onClick={() => void estimatePhotos()} disabled={parsing || checking}>
+              {morePhoto && <MenuItem icon={<CameraIcon size={16} />} onClick={() => void estimatePhotos()} disabled={parsing || checking}>
                 {estimating ? 'Смотрим фото…' : moreText('Оценить по фото', parsing ? busyReason : checking ? 'идёт проверка' : '')}</MenuItem>}
-              <MenuItem icon={<DownloadIcon size={16} />} onClick={() => void download()} disabled={parsing || exporting}>
-                {exporting ? 'Готовим…' : moreText('Скачать Excel', parsing ? busyReason : askCount > 0 ? `Остались ячейки без ответа: ${askCount}` : '')}</MenuItem>
-              <MenuItem onClick={() => void copyRobot()} disabled={parsing}>{moreText('Скопировать для робота', parsing ? busyReason : '')}</MenuItem>
               {/* «Проверить» не главная: есть неразобранные замечания (перепроверки во вкладке «Замечания» тогда нет) или
                   вопросы сайта. Проверено и чисто — «Проверить заново» во вкладке. */}
-              {!checkPrimary && !checkedClean && <MenuItem onClick={() => void runCheck()} disabled={parsing || checking || siteAskCount > 0}>
+              {moreCheck && <MenuItem icon={<ShieldIcon size={16} />} onClick={() => void runCheck()} disabled={parsing || checking || siteAskCount > 0}>
                 {checking ? 'Проверяем…' : moreText('Проверить', parsing ? busyReason : siteAskCount > 0 ? askFirst : '')}</MenuItem>}
-              {!copyPrimary && <MenuItem onClick={() => void copy()} disabled={parsing || siteAskCount > 0}>
+              {moreSite && <MenuItem icon={<ExternalIcon size={16} />} onClick={() => void copy()} disabled={parsing || siteAskCount > 0}>
                 {moreText('Скопировать для сайта', parsing ? busyReason : siteAskCount > 0 ? askFirst : '')}</MenuItem>}
+              {(morePhoto || moreCheck || moreSite) && <hr />}
+              <MenuItem icon={<DownloadIcon size={16} />} onClick={() => void download()} disabled={parsing || exporting}>
+                {exporting ? 'Готовим…' : moreText('Скачать Excel', parsing ? busyReason : askCount > 0 ? `Остались ячейки без ответа: ${askCount}` : '')}</MenuItem>
+              <MenuItem icon={<CopyIcon size={16} />} onClick={() => void copyRobot()} disabled={parsing}>{moreText('Скопировать для робота', parsing ? busyReason : '')}</MenuItem>
             </Menu>
             {/* Главная кнопка этапа: вопросы сайта — «Ответить»; проверки не было — «Проверить»; проверено и чисто —
                 «Скопировать для сайта»; неразобранные замечания — никакой. */}
