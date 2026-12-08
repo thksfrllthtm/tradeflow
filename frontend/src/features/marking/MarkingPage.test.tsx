@@ -280,7 +280,7 @@ const colsText = () => colsSwitch()?.textContent ?? null
 const allColsOn = () => Boolean(colsText()?.startsWith('Столбцы: все'))
 // Вопросы в скрытых столбцах — подсказка кнопки столбцов («в скрытых столбцах 1 вопрос»); нет — null.
 const hiddenAsksTip = () => colsSwitch()?.getAttribute('data-tip') ?? null
-// Показать все столбцы: по умолчанию («С вопросами») столбцы без вопросов не рисуются. Щелчок без указателя; уже все — ничего.
+// Показать все столбцы (по умолчанию уже все). Щелчок без указателя; уже все — ничего.
 const allColumns = () => { if (!allColsOn()) fireEvent.click(colsSwitch() as HTMLElement) }
 // Обратно к набору «С вопросами»; уже набор — ничего.
 const askColumns = () => { if (allColsOn()) fireEvent.click(colsSwitch() as HTMLElement) }
@@ -953,9 +953,6 @@ describe('MarkingPage', () => {
 
     it('короткие заголовки: полное название — в подсказке шапки, в подписях ячеек и в окошке', async () => {
       const { user } = await openFile(counts())
-      // По умолчанию — «С вопросами»: артикул и столбцы с вопросами.
-      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Пар в коробке'])
-      allColumns()
 
       const headers = within(screen.getByRole('grid')).getAllByRole('columnheader')
       expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
@@ -4914,15 +4911,15 @@ describe('MarkingPage', () => {
 
     it('кнопка «Столбцы: …» переключает набор столбцов щелчком', async () => {
       const { user } = await openFile(counts())
-      expect(colsText()).toBe('Столбцы: 3 с вопросами из 5')
-
-      await user.click(colsSwitch() as HTMLElement)
       expect(colsText()).toBe('Столбцы: все 5')
-      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
 
       await user.click(colsSwitch() as HTMLElement)
       expect(colsText()).toBe('Столбцы: 3 с вопросами из 5')
       expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Пар в коробке'])
+
+      await user.click(colsSwitch() as HTMLElement)
+      expect(colsText()).toBe('Столбцы: все 5')
+      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
     })
   })
 
@@ -4961,13 +4958,17 @@ describe('MarkingPage', () => {
       await user.type(input, '7{Enter}')
     }
 
-    it('по умолчанию «С вопросами»: артикул, марка (без вопросов) и поля с вопросами; числа — сколько в наборе и всего', async () => {
+    it('по умолчанию все столбцы; набор «С вопросами»: артикул, марка (без вопросов) и поля с вопросами; числа — сколько в наборе и всего', async () => {
       await openFile(counts())
+      expect(colsText()).toBe('Столбцы: все 5')
+      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
+      askColumns()
       expect(colsText()).toBe('Столбцы: 3 с вопросами из 5')
       expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Пар в коробке'])
       cleanup()
 
       await openFile(extraCols(1))
+      askColumns()
       expect(colsText()).toBe('Столбцы: 4 с вопросами из 5')
       expect(headerTitles()).toEqual(['№', 'Торговая марка', 'Материал верха', 'Пол', 'Размеры'])
     })
@@ -4987,6 +4988,7 @@ describe('MarkingPage', () => {
 
     it('ответы на все вопросы столбца (и всего файла) его не скрывают: набор прежний, переключатель на месте', async () => {
       const { user } = await openFile(counts())
+      askColumns()
 
       await choose(user, 'Продукция для детей/подростков', 3, 'Нет')
       if (screen.queryByRole('dialog')) await user.keyboard('{Escape}')
@@ -5021,6 +5023,7 @@ describe('MarkingPage', () => {
 
     it('mk-gap-before — на заголовке и ячейках столбца, перед которым скрыты другие; в конце и в «Все столбцы» — нет', async () => {
       await openFile(counts())
+      askColumns()
       const headers = within(grid()).getAllByRole('columnheader')
 
       // Между «Детская» и «Пар в коробке» скрыт «Коробок»; скрытый последним «Итого пар» линии не даёт.
@@ -5038,6 +5041,7 @@ describe('MarkingPage', () => {
     it('кнопка столбцов: «Столбцы: N с вопросами из M» при скрытых столбцах; в «Все столбцы» — «Столбцы: все M»', async () => {
       for (const k of [1, 3, 5]) {
         await openFile(extraCols(k))
+        askColumns()
         expect(colsText()).toBe(`Столбцы: 4 с вопросами из ${4 + k}`)
         expect(hiddenText()).toBeNull()
         allColumns()
@@ -5049,6 +5053,7 @@ describe('MarkingPage', () => {
 
     it('вопрос появился в скрытом столбце (правка коробок) — подсказка кнопки столбцов «в скрытых столбцах N вопрос»', async () => {
       const { user } = await openFile(hiddenAsk())
+      askColumns()
       expect(colsText()).toBe('Столбцы: 2 с вопросами из 4')
       expect(hiddenText()).toBeNull()
 
@@ -5061,6 +5066,7 @@ describe('MarkingPage', () => {
 
     it('→ перепрыгивает скрытый столбец; после последнего видимого — ни с места; в «Все столбцы» — соседний', async () => {
       const { user } = await openFile(counts())
+      askColumns()
       await user.click(cellButton('Продукция для детей/подростков', 2))
 
       await user.keyboard('{ArrowRight}')
@@ -5113,6 +5119,7 @@ describe('MarkingPage', () => {
       const data = counts()
       data.check = { remarks: [{ rows: [2], field: 'boxes', text: 'Коробок не может быть 10' }], checked: 2, ai: { used: [], error: '' } }
       await openFile(data)
+      askColumns()
       expect(headerTitles()).not.toContain('Коробок')
 
       fireEvent.click(within(remarksRegion()).getByRole('button', { name: 'Показать строку 1' }))
@@ -5156,15 +5163,17 @@ describe('MarkingPage', () => {
       expect(selected()).toEqual(['Продукция для детей/подростков, строка 2'])
     })
 
-    it('смена листа — набор и режим заново: «С вопросами» по новому листу', async () => {
+    it('смена листа — набор и режим заново: все столбцы, «С вопросами» — по новому листу', async () => {
       const { user } = await openFile({ ...counts(), sheets: ['Лист1', 'Лист2'] })
-      allColumns()
+      askColumns()
       changeSheet.mockResolvedValue({ ...hiddenAsk(), sheets: ['Лист1', 'Лист2'], sheet: 'Лист2' })
 
       await user.selectOptions(screen.getByRole('combobox', { name: 'Лист' }), 'Лист2')
 
       await waitFor(() => expect(sheetSelectValue()).toBe('Лист2'))
       await screen.findByRole('grid')
+      expect(colsText()).toBe('Столбцы: все 4')
+      askColumns()
       expect(colsText()).toBe('Столбцы: 2 с вопросами из 4')
       expect(headerTitles()).toEqual(['№', 'Артикул', 'Коробок'])
     })
@@ -5195,6 +5204,7 @@ describe('MarkingPage', () => {
 
       it('было «С вопросами» — остаётся, с новым набором', async () => {
         const { user } = await openFile(counts())
+        askColumns()
         photoKinds.mockResolvedValue(estimated())
 
         await estimate(user)
@@ -5966,7 +5976,8 @@ describe('MarkingPage', () => {
 
     it('кнопка «Фильтр: {полное название}» в заголовке каждого столбца; щелчок — окошко-диалог (aria-expanded), повторный — закрывает', async () => {
       const { user } = await openFile(counts())
-      const filterLabels = () => within(screen.getByRole('grid')).getAllByRole('button', { name: /^Фильтр: / }).map((button) => button.getAttribute('aria-label'))
+      askColumns()
+      const filterLabels =() => within(screen.getByRole('grid')).getAllByRole('button', { name: /^Фильтр: / }).map((button) => button.getAttribute('aria-label'))
       // «С вопросами»: кнопки только у видимых столбцов.
       expect(filterLabels()).toEqual(['Фильтр: Артикул', 'Фильтр: Продукция для детей/подростков', 'Фильтр: Количество пар в одной коробке'])
       allColumns()
@@ -6809,6 +6820,7 @@ describe('MarkingPage', () => {
       data.fields.push({ key: 'document', title: 'Документ соответствия', rule: true })
       data.rows.forEach((row, i) => { row.cells.document = i === 0 ? cell('', '', 'ask') : cell('', 'ДС', 'ok', { by: 'правило' }) })
       const { user } = await openFile(data)
+      askColumns()
       expect(colsText()).toBe('Столбцы: 2 с вопросами из 5')
       expect(headerTitles()).toEqual(['№', 'Торговая марка', 'Документ'])
       // Правка в видимом столбце до копирования.
@@ -8018,6 +8030,7 @@ describe('MarkingPage: окно строк', () => {
 
   it('обёртка с высотой: в DOM окно (15 + 20 запаса = 35 строк), внизу распорка на остальные 165 строк; aria-rowcount — строки + шапка', async () => {
     await openFile(big())
+    askColumns()
 
     expect(drawnNumbers()).toEqual(numbers(1, 35))
     expect(spacers()).toEqual([`${165 * 30}px`])

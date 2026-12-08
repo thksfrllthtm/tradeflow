@@ -231,11 +231,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     setActive(null); setSelection(null); setColFilter(null); setFilterField(null); setPick(null); setToast(null); setAskTotal(decisionsIn(next)); setExpanded(new Set())
     history.current = { past: [], future: [] }
     window.clearTimeout(flashTimer.current); setFlash('')
-    // Вопросов нет — сразу все столбцы: файл без вопросов не открывается урезанным.
+    // Файл открывается со всеми столбцами; «только с вопросами» — по кнопке в нижней строке.
     const nextFields = initialFields(next)
     const asked = askByField(next).length > 0
     setAskFields(nextFields); setHadAsks(asked)
-    if (!keepCols) setCols(asked ? 'ask' : 'all')
+    if (!keepCols) setCols('all')
     else if (!asked || nextFields.length >= next.fields.length) setCols('all')
   }
 
