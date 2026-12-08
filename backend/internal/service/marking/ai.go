@@ -1,8 +1,8 @@
 package marking
 
 // ИИ поверх словаря: что словарь не решил (pending), независимо решают одна или две модели. Ответ принимается,
-// если ответили все модели, уверены и согласны; иначе вопрос уходит человеку с их вариантами. Ключей и HTTP-клиентов здесь
-// нет: модели приходят снаружи.
+// если ответили все модели, уверены и согласны; иначе вопрос уходит человеку с их вариантами. Цвет вопросом не бывает, если
+// есть хоть один вариант: ставится первый как «похожий цвет». Ключей и HTTP-клиентов здесь нет: модели приходят снаружи.
 
 import (
 	"context"
@@ -106,7 +106,7 @@ func Resolve(ctx context.Context, result *Result, models []Model) (used []string
 				names, got = append(names, model.Name()), append(got, a)
 			}
 		}
-		if cell, ok := combine(names, got, len(models)); ok {
+		if cell, ok := combine(p.Field, names, got, len(models)); ok {
 			result.Apply(p.Field, p.Source, cell)
 		}
 	}
@@ -125,8 +125,9 @@ func Resolve(ctx context.Context, result *Result, models []Model) (used []string
 }
 
 // combine — итог по одному значению из ответов моделей (names[k] ответила got[k]; всего спрошено asked моделей);
-// false — ответов нет. Принимается, только если ответили все спрошенные модели.
-func combine(names []string, got []*answer, asked int) (Cell, bool) {
+// false — ответов нет. Принимается, только если ответили все спрошенные модели; цвет без согласия — первый вариант
+// с пометкой «похожий цвет» вместо вопроса.
+func combine(field string, names []string, got []*answer, asked int) (Cell, bool) {
 	if len(got) == 0 {
 		return Cell{}, false
 	}
@@ -161,6 +162,9 @@ func combine(names []string, got []*answer, asked int) (Cell, bool) {
 			parts[k] = names[k] + " — " + a.value
 		}
 		note = "модели ответили по-разному: " + strings.Join(parts, ", ")
+	}
+	if field == "color" && len(options) > 0 {
+		return Cell{Value: options[0], Status: StatusAI, By: strings.Join(names, ", "), Note: "похожий цвет; " + note}, true
 	}
 	return Cell{Status: StatusAsk, Options: options, Note: note}, true
 }

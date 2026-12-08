@@ -1696,6 +1696,29 @@ describe('MarkingPage', () => {
       expect(askCells()).toBe('Остались ячейки без ответа: 4')
     })
 
+    it('вопрос в артикуле (лишнее слово): щелчок по предложенному — ответ вариантом, вопрос снят', async () => {
+      const data = sample()
+      data.fields.unshift({ key: 'article', title: 'Артикул' })
+      const articles = ['17-BME27-50-108', '17-BMY6-57-308', '17-BMO9-11-200', '17-BMO7-12-701 Lukme']
+      data.rows.forEach((row, i) => { row.cells.article = cell(articles[i], articles[i], 'ok') })
+      data.rows[3].cells.article = cell(articles[3], articles[3], 'ask', { options: ['17-BMO7-12-701'], note: 'в артикуле лишнее: «Lukme»?' })
+      const { user } = await openFile(data)
+      expect(askCells()).toBe('Остались ячейки без ответа: 6')
+
+      const popup = await openCell(user, 'Артикул', 5)
+      // Прежний текст — в поле: оставить как есть — «Сохранить» без правки.
+      expect((within(popup).getByRole('textbox', { name: 'Артикул, строка 4' }) as HTMLInputElement).value).toBe('17-BMO7-12-701 Lukme')
+      await user.click(within(popup).getByRole('button', { name: '17-BMO7-12-701' }))
+      // Был вопрос — открыт следующий (его фильтр скрыл бы строку 5).
+      expectOpen('Материал верха', 2)
+      await backToTable(user)
+
+      expect(tableCell(5, 'Артикул')).toBe('17-BMO7-12-701')
+      expect(askCells()).toBe('Остались ячейки без ответа: 5')
+      // Строка 5 ушла из «С вопросами» (было 4).
+      expect(tabs()).toBe('Все 4 · С вопросами 3 · Правки человека 1 · ИИ 1 · ИИ заменил 0 · С замечаниями 0')
+    })
+
     it('вопрос (ask) с пустым значением: «Сохранить» без правки вопрос не снимает, окошко переходит к следующему', async () => {
       const data = sample()
       data.rows[2].cells.sizes = cell('', '', 'ask')

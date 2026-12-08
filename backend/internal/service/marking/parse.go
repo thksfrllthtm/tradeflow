@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/goods"
@@ -500,7 +501,51 @@ func Parse(file io.ReaderAt, size int64, fileName, sheet string) (*Result, error
 		result.Rows = append(result.Rows, Row{SourceRow: i + 1, Cells: row})
 		result.raw = append(result.raw, raw)
 	}
+	askArticles(result.Rows)
 	return result, nil
+}
+
+// askArticles — артикул, выбивающийся из файла, — вопрос человеку; сам артикул не правим, вариант — без лишних слов.
+// Лишнее: марка строки (значение или текст из файла, от 2 символов) отдельным словом без учёта регистра — всегда;
+// после неё — слова после первого, если у большинства (больше половины) непустых артикулов файла одно слово.
+// ponytail: марка из нескольких слов отдельным словом не найдётся — сверять подряд идущие слова, если такие марки будут.
+func askArticles(rows []Row) {
+	filled, single := 0, 0
+	for _, row := range rows {
+		if words := strings.Fields(row.Cells["article"].Value); len(words) > 0 {
+			filled++
+			if len(words) == 1 {
+				single++
+			}
+		}
+	}
+	oneWord := single*2 > filled
+	for _, row := range rows {
+		cell := row.Cells["article"]
+		var brands []string
+		for _, text := range []string{row.Cells["brand"].Value, row.Cells["brand"].Source} {
+			if text = strings.TrimSpace(text); utf8.RuneCountInString(text) >= 2 {
+				brands = append(brands, text)
+			}
+		}
+		var kept, extra []string
+		for _, word := range strings.Fields(cell.Value) {
+			if slices.ContainsFunc(brands, func(b string) bool { return strings.EqualFold(b, word) }) {
+				extra = append(extra, word)
+			} else {
+				kept = append(kept, word)
+			}
+		}
+		if oneWord && len(kept) > 1 {
+			extra, kept = append(extra, kept[1:]...), kept[:1]
+		}
+		if len(extra) == 0 || len(kept) == 0 {
+			continue
+		}
+		cell.Status, cell.Note = StatusAsk, "в артикуле лишнее: «"+strings.Join(extra, " ")+"»?"
+		cell.Options = []string{strings.Join(kept, " ")}
+		row.Cells["article"] = cell
+	}
 }
 
 // openXLSX — книга .xlsx без содержимого картинок: excelize держит в памяти весь файл и все его части, а фото

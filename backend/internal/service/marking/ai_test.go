@@ -292,12 +292,61 @@ func TestCombineAsked(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := combine(tc.names, tc.got, tc.asked)
+			got, ok := combine("lining", tc.names, tc.got, tc.asked)
 			if ok != tc.ok || got.Value != tc.want.Value || got.Status != tc.want.Status || got.By != tc.want.By ||
 				got.Note != tc.want.Note || !slices.Equal(got.Options, tc.want.Options) {
 				t.Errorf("%+v %v, ожидалось %+v %v", got, ok, tc.want, tc.ok)
 			}
 		})
+	}
+}
+
+// Цвет без согласия моделей — не вопрос, а первый вариант с пометкой «похожий цвет»; другие поля — вопрос.
+func TestCombineColor(t *testing.T) {
+	gray := &answer{value: "Серый", alternatives: []string{"Темно-серый"}}
+	dark := &answer{value: "Темно-серый", sure: true}
+	sureGray := &answer{value: "Серый", sure: true}
+	none := &answer{}
+	cases := []struct {
+		name  string
+		field string
+		names []string
+		got   []*answer
+		want  Cell
+	}{
+		{"не уверены", "color", []string{"a", "b"}, []*answer{gray, gray},
+			Cell{Value: "Серый", Status: StatusAI, By: "a, b", Note: "похожий цвет; ИИ не уверен"}},
+		{"ответили по-разному", "color", []string{"a", "b"}, []*answer{dark, sureGray},
+			Cell{Value: "Темно-серый", Status: StatusAI, By: "a, b",
+				Note: "похожий цвет; модели ответили по-разному: a — Темно-серый, b — Серый"}},
+		{"ответила одна из двух", "color", []string{"b"}, []*answer{sureGray},
+			Cell{Value: "Серый", Status: StatusAI, By: "b", Note: "похожий цвет; ответила только b: второго мнения нет"}},
+		{"нет вариантов из списка", "color", []string{"a", "b"}, []*answer{none, none},
+			Cell{Status: StatusAsk, Note: "ИИ не уверен"}},
+		{"другое поле — вопрос", "upper", []string{"a", "b"}, []*answer{gray, gray},
+			Cell{Status: StatusAsk, Options: []string{"Серый", "Темно-серый"}, Note: "ИИ не уверен"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := combine(tc.field, tc.names, tc.got, 2)
+			if !ok || got.Value != tc.want.Value || got.Status != tc.want.Status || got.By != tc.want.By ||
+				got.Note != tc.want.Note || !slices.Equal(got.Options, tc.want.Options) {
+				t.Errorf("%+v %v, ожидалось %+v", got, ok, tc.want)
+			}
+		})
+	}
+}
+
+// Цвет через Resolve: модели не уверены — ставится значение первой модели, вопроса нет.
+func TestResolveColorSimilar(t *testing.T) {
+	result := pendingResult("color", "графит")
+	first := &scriptedModel{name: "first", answer: always(reply{Value: "Темно-серый", Alternatives: []string{"Серый"}})}
+	second := &scriptedModel{name: "second", answer: always(reply{Value: "Серый"})}
+	Resolve(context.Background(), result, []Model{first, second})
+	cell := result.Rows[0].Cells["color"]
+	if cell.Value != "Темно-серый" || cell.Status != StatusAI || cell.By != "first, second" || len(cell.Options) != 0 ||
+		!strings.HasPrefix(cell.Note, "похожий цвет; ") {
+		t.Errorf("ячейка %+v", cell)
 	}
 }
 

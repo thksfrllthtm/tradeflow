@@ -1813,7 +1813,7 @@ function CellEditor({ field, rows, cell, initialQuery, multi, onHighlight, onFil
           </div>
         </Fragment>)}
       </div>
-    </> : <div className="mk-pop-text">
+    </> : <><div className="mk-pop-text">
       <input ref={text} autoFocus aria-label={`${field.title}, ${rows.toLowerCase()}`} defaultValue={initialQuery ?? cell.value}
         // Поле правила с частичным значением («…; 40–45: ?») дописывают, а набранный на ячейке символ продолжают — курсор
         // в конец, а не выделение всего текста.
@@ -1823,6 +1823,12 @@ function CellEditor({ field, rows, cell, initialQuery, multi, onHighlight, onFil
           if (fillKey(event)) { event.preventDefault(); onFill?.() } else if (event.key === 'Enter') { event.preventDefault(); onSave(event.currentTarget.value) }
         }} />
       <Button onClick={() => onSave(text.current?.value ?? '')}>Сохранить</Button>
-    </div>}
+    </div>
+    {/* Вопрос в тексте (лишнее в артикуле) с вариантом сервера: щелчок — ответ вариантом; оставить как есть — «Сохранить». */}
+    {cell.status === 'ask' && cell.options?.length ? <>
+      <p className="menu-label">Предложенные</p>
+      {cell.options.map((option) => <button key={option} type="button" className="menu-item" onClick={() => onSave(option)}>{option}</button>)}
+    </> : null}
+    </>}
   </>
 }

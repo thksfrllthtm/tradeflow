@@ -1089,3 +1089,99 @@ func TestApplyKeepsFrom(t *testing.T) {
 		t.Errorf("после Apply: %+v", got)
 	}
 }
+
+// articleRows — строки только с артикулом и маркой (марка — текст из файла, значение пусто).
+func articleRows(brand string, articles ...string) []Row {
+	var rows []Row
+	for i, article := range articles {
+		rows = append(rows, Row{SourceRow: i + 2, Cells: map[string]Cell{
+			"article": {Source: article, Value: article, Status: StatusOK, From: "A «Артикул»"},
+			"brand":   {Source: brand, Status: StatusAsk},
+		}})
+	}
+	return rows
+}
+
+func TestAskArticles(t *testing.T) {
+	// Реальный пример: в столбце артикула поставщика у одного артикула приписана марка.
+	t.Run("лишнее слово при большинстве без пробела", func(t *testing.T) {
+		rows := articleRows("", "17-BME27-50-108", "17-BMO7-12-701 Lukme", "17-BMY6-57-308", "")
+		askArticles(rows)
+		for i, row := range rows {
+			if cell := row.Cells["article"]; i != 1 && cell.Status != StatusOK {
+				t.Errorf("строка %d: %+v, вопроса быть не должно", i, cell)
+			}
+		}
+		cell := rows[1].Cells["article"]
+		if cell.Status != StatusAsk || cell.Value != "17-BMO7-12-701 Lukme" || cell.Source != "17-BMO7-12-701 Lukme" ||
+			cell.From != "A «Артикул»" || !slices.Equal(cell.Options, []string{"17-BMO7-12-701"}) || cell.Note != "в артикуле лишнее: «Lukme»?" {
+			t.Fatalf("вопрос по артикулу: %+v", cell)
+		}
+	})
+	t.Run("у всех артикулов пробел", func(t *testing.T) {
+		rows := articleRows("", "A 1", "B 2", "C 3", "")
+		askArticles(rows)
+		for _, row := range rows {
+			if cell := row.Cells["article"]; cell.Status != StatusOK {
+				t.Errorf("вопроса быть не должно: %+v", cell)
+			}
+		}
+	})
+	t.Run("пустые не считаются", func(t *testing.T) {
+		// Непустых 3: два с одним словом — большинство, хотя пустых больше.
+		rows := articleRows("", "A1", "A2", "B 3", "", " ", "")
+		askArticles(rows)
+		if cell := rows[2].Cells["article"]; cell.Status != StatusAsk || !slices.Equal(cell.Options, []string{"B"}) {
+			t.Fatalf("вопрос по артикулу: %+v", cell)
+		}
+	})
+	t.Run("марка отдельным словом при большинстве с пробелами", func(t *testing.T) {
+		rows := articleRows("Lukme", "17 BME27", "LUKME 17 BMO7", "17 BMY6")
+		askArticles(rows)
+		cell := rows[1].Cells["article"]
+		if cell.Status != StatusAsk || !slices.Equal(cell.Options, []string{"17 BMO7"}) || cell.Note != "в артикуле лишнее: «LUKME»?" {
+			t.Fatalf("вопрос по артикулу: %+v", cell)
+		}
+		for _, i := range []int{0, 2} {
+			if cell := rows[i].Cells["article"]; cell.Status != StatusOK {
+				t.Errorf("строка %d: %+v, вопроса быть не должно", i, cell)
+			}
+		}
+	})
+	t.Run("марка по значению", func(t *testing.T) {
+		rows := articleRows("lukme shoes", "A1", "A2 Lukme")
+		rows[1].Cells["brand"] = Cell{Source: "lukme shoes", Value: "Lukme", Status: StatusFixed}
+		askArticles(rows)
+		if cell := rows[1].Cells["article"]; cell.Status != StatusAsk || !slices.Equal(cell.Options, []string{"A2"}) {
+			t.Fatalf("вопрос по артикулу: %+v", cell)
+		}
+	})
+	t.Run("марка внутри слова и короткая марка", func(t *testing.T) {
+		for brand, articles := range map[string][]string{"BM": {"17-BMO7", "17-BME2", "17-BMY6"}, "B": {"17 BMO7", "B 17", "17 X"}} {
+			rows := articleRows(brand, articles...)
+			askArticles(rows)
+			for _, row := range rows {
+				if cell := row.Cells["article"]; cell.Status != StatusOK {
+					t.Errorf("марка %q: %+v, вопроса быть не должно", brand, cell)
+				}
+			}
+		}
+	})
+}
+
+// Разбор файла: вопрос по артикулу ставит сам Parse.
+func TestParseAsksArticle(t *testing.T) {
+	result := parseRows(t, [][]any{
+		{"Артикул", "Марка"},
+		{"17-BME27-50-108", "Lukme"},
+		{"17-BMO7-12-701 Lukme", "Lukme"},
+		{"17-BMY6-57-308", "Lukme"},
+	})
+	cell := findRow(t, result, "17-BMO7-12-701 Lukme").Cells["article"]
+	if cell.Status != StatusAsk || !slices.Equal(cell.Options, []string{"17-BMO7-12-701"}) {
+		t.Fatalf("вопрос по артикулу: %+v", cell)
+	}
+	if cell := findRow(t, result, "17-BME27-50-108").Cells["article"]; cell.Status != StatusOK {
+		t.Fatalf("вопроса быть не должно: %+v", cell)
+	}
+}

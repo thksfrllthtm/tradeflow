@@ -355,7 +355,7 @@ func ResolvePhotos(ctx context.Context, result *Result, photos map[int][]byte, m
 				names, got = append(names, model.Name()), append(got, a)
 			}
 		}
-		cell, ok := combine(names, got, len(models))
+		cell, ok := combine(q.field, names, got, len(models))
 		switch {
 		case !ok || cell.Status != StatusAI:
 		case slices.Contains(q.hints, cell.Value):
