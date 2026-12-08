@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingFileSummary } from './markingApi'
-import { currentStage, orderAttention, orderCounts, orderMatches, orderStages, orderStatus, stageText } from './markingList'
+import { currentStage, orderAttention, orderCounts, orderMatches, orderStages, orderStatus } from './markingList'
 
 const item = (extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
-  id: 1, name: 'заказ.xlsx', client: 'ТОО Ромашка', sheet: 'Лист_1', rows: 10, ready: 10, ask: 0, checked: false, remarks: 0,
+  id: 1, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 10, ready: 10, ask: 0, checked: false, remarks: 0,
   checkedRows: 0, sent: 0, processing: 0, received: 0, exportedAt: null, hasSource: true, createdByName: 'Alina',
   createdAt: '2026-11-28T10:00:00Z', ...extra,
 })
@@ -59,17 +59,6 @@ describe('orderStatus', () => {
   })
 })
 
-describe('stageText', () => {
-  it('«Этап K из 5: что» для текущего; всё пройдено — «Все 5 этапов пройдены»', () => {
-    expect(stageText(item({ ready: 3 }))).toBe('Этап 1 из 5: заполнение')
-    expect(stageText(item())).toBe('Этап 2 из 5: проверка программой')
-    expect(stageText(item({ checkedRows: 10 }))).toBe('Этап 3 из 5: отправка на модерацию')
-    expect(stageText(item({ checkedRows: 10, sent: 10 }))).toBe('Этап 4 из 5: обработка системой')
-    expect(stageText(item({ checkedRows: 10, sent: 10, processing: 10 }))).toBe('Этап 5 из 5: получение маркировок')
-    expect(stageText(finished())).toBe('Все 5 этапов пройдены')
-  })
-})
-
 describe('orderAttention', () => {
   it('«Ждут ответа» — строк (rows − ready), в подсказке — ячеек; «Замечаний»', () => {
     expect(orderAttention(item({ rows: 443, ready: 410, ask: 61, remarks: 2 }))).toEqual([
@@ -85,8 +74,8 @@ describe('orderAttention', () => {
 })
 
 describe('orderMatches', () => {
-  it('по клиенту и по имени файла без учёта регистра и ё/е, с пробелами по краям', () => {
-    const order = item({ name: 'Заказ Ёлка.XLSX', client: 'ИП Сёмин' })
+  it('по клиенту (создателю) и по имени файла без учёта регистра и ё/е, с пробелами по краям', () => {
+    const order = item({ name: 'Заказ Ёлка.XLSX', createdByName: 'Сёмин' })
     expect(orderMatches(order, 'ЗАКАЗ')).toBe(true)
     expect(orderMatches(order, 'елка')).toBe(true)
     expect(orderMatches(order, 'семин')).toBe(true)

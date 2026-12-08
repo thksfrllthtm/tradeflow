@@ -451,7 +451,6 @@ func (s *Server) Router() *gin.Engine {
 	markingFileRoutes.GET("", s.markingFile)
 	markingFileRoutes.PUT("", s.saveMarkingFile)
 	markingFileRoutes.DELETE("", s.deleteMarkingFile)
-	markingFileRoutes.PUT("/client", s.changeMarkingClient)
 	markingFileRoutes.POST("/sheet", s.changeMarkingSheet)
 	markingFileRoutes.POST("/check", s.checkMarkingFile)
 	markingFileRoutes.POST("/photo-kinds", s.markingPhotoKinds)

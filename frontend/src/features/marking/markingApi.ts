@@ -31,13 +31,12 @@ export type MarkingFile = MarkingResult & {
   createdByName: string
   createdAt: string
 }
-// Строка списка файлов (заказ): client — клиент ('' — не указан), rows — строк, ready — строк без вопросов, ask — ячеек
+// Строка списка файлов (заказ): rows — строк, ready — строк без вопросов, ask — ячеек
 // с вопросом, checked — проверку запускали, checkedRows — строк проверено программой, remarks — неразобранных замечаний;
 // sent, processing, received — строк отправлено на модерацию, на обработке системой, с полученными маркировками.
 export type MarkingFileSummary = {
   id: number
   name: string
-  client: string
   sheet: string
   rows: number
   ready: number
@@ -61,7 +60,7 @@ export type MarkingAISettings = { first: MarkingModel; second: MarkingModel; pho
 
 // Vercel выкатывается раньше Render, а превью ветки ходит в прод: поля, которых нет у старого сервера, — запасными значениями.
 const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFileSummary => ({
-  id: item.id, name: item.name ?? '', client: item.client ?? '', sheet: item.sheet ?? '', rows: item.rows ?? 0, ready: item.ready ?? 0,
+  id: item.id, name: item.name ?? '', sheet: item.sheet ?? '', rows: item.rows ?? 0, ready: item.ready ?? 0,
   ask: item.ask ?? 0, checked: item.checked ?? false, remarks: item.remarks ?? 0, checkedRows: item.checkedRows ?? 0, sent: item.sent ?? 0,
   processing: item.processing ?? 0, received: item.received ?? 0, exportedAt: item.exportedAt ?? null, hasSource: item.hasSource ?? false,
   createdByName: item.createdByName ?? '', createdAt: item.createdAt ?? '',
@@ -81,11 +80,10 @@ let created: MarkingFile | null = null
 // Маркировки (только администратор): Excel поставщика → строки в порядке столбцов m-ark.asia; каждый файл хранится на сервере.
 export const markingApi = {
   files: () => request<MarkingFileSummary[]>('/api/marking/files').then((list) => (Array.isArray(list) ? list : []).map(summary)),
-  // Новый заказ: клиент обязателен. Разбор (словарь, ИИ, фото) идёт до двух минут; ответ — уже сохранённый файл.
-  createFile: async (upload: File, client: string, sheet?: string): Promise<MarkingFile> => {
+  // Новый заказ (клиент — создавший аккаунт). Разбор (словарь, ИИ, фото) идёт до двух минут; ответ — уже сохранённый файл.
+  createFile: async (upload: File, sheet?: string): Promise<MarkingFile> => {
     const form = new FormData()
     form.append('file', upload)
-    form.append('client', client)
     if (sheet) form.append('sheet', sheet)
     const response = await fetch('/api/marking/files', { method: 'POST', credentials: 'include', body: form })
     const body = await response.json().catch(() => ({})) as MarkingFile & { error?: { message?: string } }
@@ -125,8 +123,6 @@ export const markingApi = {
   // Отметка о выгрузке после «Скопировать для сайта».
   markExported: (id: number) => request<void>(`${filePath(id)}/exported`, { method: 'POST' }),
   deleteFile: (id: number) => request<void>(filePath(id), { method: 'DELETE' }),
-  // Клиент заказа (ответ 204).
-  setClient: (id: number, client: string) => request<void>(`${filePath(id)}/client`, { method: 'PUT', body: JSON.stringify({ client }) }),
   // Превью фото строк: sourceRow (строкой) → data: URL ~96 px; нет фото — пустой объект.
   photos: (id: number) => request<{ photos?: Record<string, string> }>(`${filePath(id)}/photos`).then((body) => body.photos ?? {}),
   // Фото строки в полном размере — адрес для <img src> (cookie того же домена).

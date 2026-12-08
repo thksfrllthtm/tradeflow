@@ -88,7 +88,7 @@ func (r *markingRepository) MarkingFiles(_ context.Context, userID int64) ([]rep
 		if userID != repository.AllUsers && (f.CreatedBy == nil || *f.CreatedBy != userID) {
 			continue
 		}
-		items = append(items, repository.MarkingFileSummary{ID: f.ID, Name: f.Name, Client: f.Client, Sheet: f.Sheet, Rows: f.RowCount,
+		items = append(items, repository.MarkingFileSummary{ID: f.ID, Name: f.Name, Sheet: f.Sheet, Rows: f.RowCount,
 			Ready: f.ReadyCount, Ask: f.AskCount, Checked: f.CheckedAt != nil, Remarks: f.RemarkCount, CheckedRows: f.CheckedCount,
 			Sent: f.SentCount, Processing: f.ProcessingCount, Received: f.ReceivedCount, ExportedAt: f.ExportedAt,
 			HasSource: f.SourceKey != "", CreatedByName: "Alina", CreatedAt: f.CreatedAt})
@@ -124,14 +124,6 @@ func (r *markingRepository) MarkingFileCheckState(_ context.Context, id int64) (
 		return repository.MarkingFile{}, err
 	}
 	return repository.MarkingFile{CheckedAt: file.CheckedAt, CheckedRows: file.CheckedRows, Remarks: file.Remarks}, nil
-}
-
-func (r *markingRepository) SetMarkingFileClient(_ context.Context, id int64, client string) error {
-	file, err := r.file(id)
-	if err == nil {
-		file.Client = client
-	}
-	return err
 }
 
 // SaveMarkingTable — как условный UPDATE репозитория: только на том же листе, пустая таблица — только поверх пустой.
@@ -287,7 +279,6 @@ var markingRoutes = []struct{ method, path, body string }{
 	{http.MethodGet, "/api/marking/files/1", ""},
 	{http.MethodPut, "/api/marking/files/1", `{"sheet":"Sheet1","rows":[]}`},
 	{http.MethodDelete, "/api/marking/files/1", ""},
-	{http.MethodPut, "/api/marking/files/1/client", `{"client":"ООО Ромашка"}`},
 	{http.MethodPost, "/api/marking/files/1/sheet", `{"sheet":"Лист1"}`},
 	{http.MethodPost, "/api/marking/files/1/check", ""},
 	{http.MethodPost, "/api/marking/files/1/photo-kinds", ""},
@@ -374,14 +365,7 @@ func addFile(t *testing.T, repo *markingRepository, name, rows, sourceKey string
 	return file.ID
 }
 
-// multipartRequest — загрузка файла с клиентом «ООО Ромашка».
 func multipartRequest(t *testing.T, fileName string, content []byte, sheet string) *http.Request {
-	t.Helper()
-	return clientRequest(t, fileName, content, sheet, "ООО Ромашка")
-}
-
-// clientRequest — загрузка файла с клиентом client ("" — без поля client).
-func clientRequest(t *testing.T, fileName string, content []byte, sheet, client string) *http.Request {
 	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
@@ -395,9 +379,6 @@ func clientRequest(t *testing.T, fileName string, content []byte, sheet, client 
 	if sheet != "" {
 		writer.WriteField("sheet", sheet)
 	}
-	if client != "" {
-		writer.WriteField("client", client)
-	}
 	writer.Close()
 	request := httptest.NewRequest(http.MethodPost, "/api/marking/files", &body)
 	request.Header.Set("Content-Type", writer.FormDataContentType())
@@ -407,7 +388,7 @@ func clientRequest(t *testing.T, fileName string, content []byte, sheet, client 
 // fileKeys, listKeys — ключи ответов «файл» и строки списка из задания: frontend читает ровно их.
 var (
 	fileKeys = []string{"ai", "check", "createdAt", "createdByName", "exportedAt", "fields", "fileName", "hasSource", "id", "photoKinds", "rows", "sheet", "sheets"}
-	listKeys = []string{"ask", "checked", "checkedRows", "client", "createdAt", "createdByName", "exportedAt", "hasSource", "id", "name",
+	listKeys = []string{"ask", "checked", "checkedRows", "createdAt", "createdByName", "exportedAt", "hasSource", "id", "name",
 		"processing", "ready", "received", "remarks", "rows", "sent", "sheet"}
 )
 
@@ -579,7 +560,7 @@ func TestCreateMarkingFile(t *testing.T) {
 		t.Error("check и exportedAt — null")
 	}
 	items := markingList(t, server)
-	want := repository.MarkingFileSummary{ID: 1, Name: "volkova.xlsx", Client: "ООО Ромашка", Sheet: "Обработка", Rows: len(created.Rows), Ready: ready, Ask: ask,
+	want := repository.MarkingFileSummary{ID: 1, Name: "volkova.xlsx", Sheet: "Обработка", Rows: len(created.Rows), Ready: ready, Ask: ask,
 		HasSource: true, CreatedByName: "Alina"}
 	if len(items) != 1 || items[0].CreatedAt.IsZero() {
 		t.Fatalf("список %+v", items)
@@ -1510,41 +1491,6 @@ func TestCreateMarkingFileTooWide(t *testing.T) {
 	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"file"`) ||
 		!strings.Contains(response.Body.String(), "200 столбцов") {
 		t.Errorf("%d %s", response.Code, response.Body.String())
-	}
-}
-
-// Клиент заказа: при загрузке обязателен (проверяется до разбора Excel — битый файл без клиента — ошибка клиента),
-// обрезается, не длиннее 200 символов; PUT …/client меняет его (204), пустой или длинный — 400 и ничего не записано.
-func TestMarkingFileClient(t *testing.T) {
-	long := strings.Repeat("я", 201)
-	for name, client := range map[string]string{"без клиента": "", "пробелы": "   ", "длиннее 200": long} {
-		server, repo := markingServer(repository.RoleAdmin)
-		response := serveMarking(server, true, clientRequest(t, "заказ.xlsx", []byte("не excel"), "", client))
-		if response.Code != http.StatusBadRequest || errorField(response) != "client" || len(repo.files) != 0 {
-			t.Errorf("%s: %d %s, файлов %d", name, response.Code, response.Body.String(), len(repo.files))
-		}
-	}
-	server, repo := markingServer(repository.RoleAdmin)
-	if response := serveMarking(server, true, clientRequest(t, "заказ.xlsx", []byte("не excel"), "", "   ")); !strings.Contains(response.Body.String(), "Укажите клиента") {
-		t.Errorf("сообщение: %s", response.Body.String())
-	}
-	decodeFile(t, serveMarking(server, true, clientRequest(t, "заказ.xlsx", twoSheetBook(t), "", "  ООО Ромашка ")), http.StatusCreated)
-	if items := markingList(t, server); items[0].Client != "ООО Ромашка" || repo.files[1].Client != "ООО Ромашка" {
-		t.Errorf("клиент при загрузке: %+v", items[0])
-	}
-
-	if response := serveHandler(http.MethodPut, "/files/:id/client", "/files/1/client", `{"client":" ИП Иванов "}`, server.changeMarkingClient); response.Code != http.StatusNoContent || repo.files[1].Client != "ИП Иванов" {
-		t.Errorf("смена клиента: %d %s, клиент %q", response.Code, response.Body.String(), repo.files[1].Client)
-	}
-	if response := serveHandler(http.MethodPut, "/files/:id/client", "/files/1/client", `{"client":"`+strings.Repeat("я", 200)+`"}`, server.changeMarkingClient); response.Code != http.StatusNoContent {
-		t.Errorf("200 символов: %d %s", response.Code, response.Body.String())
-	}
-	repo.files[1].Client = "ИП Иванов"
-	for name, body := range map[string]string{"пусто": `{"client":"  "}`, "без поля": `{}`, "длиннее 200": `{"client":"` + long + `"}`, "не JSON": `клиент`} {
-		response := markingSend(server, http.MethodPut, "/api/marking/files/1/client", body)
-		if response.Code != http.StatusBadRequest || errorField(response) != "client" || repo.files[1].Client != "ИП Иванов" {
-			t.Errorf("%s: %d %s, клиент %q", name, response.Code, response.Body.String(), repo.files[1].Client)
-		}
 	}
 }
 

@@ -55,7 +55,7 @@ describe('markingApi.takeCreated', () => {
   it('ответ создания (с итогом ИИ) забирается один раз и только по своему id', async () => {
     fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', fields: [], rows: [],
       ai: { used: [], error: 'таймаут DeepSeek' } }, 201))
-    await markingApi.createFile(new File(['xlsx'], 'заказ.xlsx'), 'ТОО Ромашка')
+    await markingApi.createFile(new File(['xlsx'], 'заказ.xlsx'))
 
     expect(markingApi.takeCreated(13)).toBeUndefined()
     expect(markingApi.takeCreated(12)).toMatchObject({ id: 12, ai: { used: [], error: 'таймаут DeepSeek' } })
@@ -99,17 +99,17 @@ describe('markingApi.files', () => {
   it('нет полей в строке списка — нули, false и пустые строки', async () => {
     fetchMock.mockResolvedValue(json([{ id: 3, name: 'заказ.xlsx' }]))
 
-    expect(await markingApi.files()).toEqual([{ id: 3, name: 'заказ.xlsx', client: '', sheet: '', rows: 0, ready: 0, ask: 0, checked: false, remarks: 0,
+    expect(await markingApi.files()).toEqual([{ id: 3, name: 'заказ.xlsx', sheet: '', rows: 0, ready: 0, ask: 0, checked: false, remarks: 0,
       checkedRows: 0, sent: 0, processing: 0, received: 0,
       exportedAt: null, hasSource: false, createdByName: '', createdAt: '' }])
   })
 })
 
 describe('markingApi.createFile', () => {
-  it('multipart: file, клиент и лист', async () => {
+  it('multipart: file и лист, без клиента', async () => {
     fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', fields: [], rows: [] }, 201))
 
-    const created = await markingApi.createFile(new File(['xlsx'], 'заказ.xlsx'), 'ТОО Ромашка', 'Лист1')
+    const created = await markingApi.createFile(new File(['xlsx'], 'заказ.xlsx'), 'Лист1')
 
     expect(created.id).toBe(12)
     const request = sent()
@@ -117,25 +117,14 @@ describe('markingApi.createFile', () => {
     expect(request.method).toBe('POST')
     const form = request.body as FormData
     expect((form.get('file') as File).name).toBe('заказ.xlsx')
-    expect(form.get('client')).toBe('ТОО Ромашка')
+    expect(form.has('client')).toBe(false)
     expect(form.get('sheet')).toBe('Лист1')
   })
 
   it('ошибка сервера без тела — общий текст', async () => {
     fetchMock.mockResolvedValue(new Response('Bad Gateway', { status: 502 }))
 
-    await expect(markingApi.createFile(new File(['xlsx'], 'заказ.xlsx'), 'ТОО Ромашка')).rejects.toThrow('Не удалось разобрать файл')
-  })
-})
-
-describe('markingApi.setClient', () => {
-  it('PUT клиента заказа; ответ 204 — undefined', async () => {
-    expect(await markingApi.setClient(12, 'ТОО Ромашка')).toBeUndefined()
-
-    const request = sent()
-    expect(request.url).toBe('/api/marking/files/12/client')
-    expect(request.method).toBe('PUT')
-    expect(JSON.parse(request.body as string)).toEqual({ client: 'ТОО Ромашка' })
+    await expect(markingApi.createFile(new File(['xlsx'], 'заказ.xlsx'))).rejects.toThrow('Не удалось разобрать файл')
   })
 })
 

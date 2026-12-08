@@ -4,9 +4,8 @@ import { MarkingFileSummary } from './markingApi'
 
 type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'checkedRows' | 'sent' | 'processing' | 'received'>
 
-// Подписи этапов в шапке столбца «Ход работы» и что делается на этапе — для строки под статусом.
+// Подписи этапов в шапке столбца «Ход работы».
 export const STAGE_TITLES = ['1. Заполнено', '2. Проверено программой', '3. Отправлено на модерацию', '4. На обработке системой', '5. Маркировки получены']
-const STAGE_WORK = ['заполнение', 'проверка программой', 'отправка на модерацию', 'обработка системой', 'получение маркировок']
 
 export type OrderStage = { done: number; total: number }
 export type OrderStatus = 'action' | 'done' | 'moderation' | 'work'
@@ -42,12 +41,6 @@ export const STATUSES: Record<OrderStatus, { tone: string; label: string }> = {
   work: { tone: 'info', label: 'В работе' },
 }
 
-// Строка под статусом: «Этап 2 из 5: проверка программой» или «Все 5 этапов пройдены».
-export function stageText(item: Order): string {
-  const current = currentStage(orderStages(item))
-  return current === 5 ? 'Все 5 этапов пройдены' : `Этап ${current + 1} из 5: ${STAGE_WORK[current]}`
-}
-
 // Плашки «Внимание» (tip — подсказка при наведении); пустой список — всё в порядке.
 export function orderAttention(item: Pick<MarkingFileSummary, 'rows' | 'ready' | 'ask' | 'remarks'>): { label: string; tip?: string }[] {
   const result: { label: string; tip?: string }[] = []
@@ -57,11 +50,11 @@ export function orderAttention(item: Pick<MarkingFileSummary, 'rows' | 'ready' |
   return result
 }
 
-// Поиск по клиенту и имени файла без учёта регистра и ё/е; пустой запрос — все.
-export function orderMatches(item: Pick<MarkingFileSummary, 'name' | 'client'>, query: string): boolean {
+// Поиск по клиенту (создавший заказ аккаунт) и имени файла без учёта регистра и ё/е; пустой запрос — все.
+export function orderMatches(item: Pick<MarkingFileSummary, 'name' | 'createdByName'>, query: string): boolean {
   const norm = (text: string) => text.toLowerCase().replace(/ё/g, 'е')
   const needle = norm(query.trim())
-  return !needle || norm(item.client).includes(needle) || norm(item.name).includes(needle)
+  return !needle || norm(item.createdByName).includes(needle) || norm(item.name).includes(needle)
 }
 
 // Сводные цифры по всем заказам: число заказов по статусам и сколько строк всего ждут ответа.

@@ -33,7 +33,6 @@ type FileRepository interface {
 	MarkingFileOwner(ctx context.Context, id int64) (int64, error)
 	MarkingFile(ctx context.Context, id int64) (repository.MarkingFile, error)
 	MarkingFileCheckState(ctx context.Context, id int64) (repository.MarkingFile, error)
-	SetMarkingFileClient(ctx context.Context, id int64, client string) error
 	SaveMarkingTable(ctx context.Context, file *repository.MarkingFile, withRemarks bool) error
 	ReplaceMarkingSheet(ctx context.Context, file *repository.MarkingFile) error
 	SaveMarkingCheck(ctx context.Context, file *repository.MarkingFile) error
@@ -73,18 +72,14 @@ var errNoSource = &service.ValidationError{Field: "sheet", Message: "Исход�
 
 // CreateFile — разбор Excel (как Process) прямо из source (size байт), запись файла в БД, исходник — в хранилище
 // потоком из того же source. Исходник не записался — файл всё равно создан, без исходника (причина — в журнал).
-// Клиент обязателен и проверяется до разбора (разбор долгий и тратит ИИ).
-func (s *Service) CreateFile(ctx context.Context, source io.ReaderAt, size int64, fileName, sheet, client string, userID int64) (*FileView, error) {
-	client, err := normalizeClient(client)
-	if err != nil {
-		return nil, err
-	}
-	name := cleanText(fileName)
+func (s *Service) CreateFile(ctx context.Context, source io.ReaderAt, size int64, fileName, sheet string, userID int64) (*FileView, error) {
+	// Имя приходит от клиента: не в UTF-8 (curl в Windows шлёт cp1251) и с нулевым байтом PostgreSQL не примет.
+	name := strings.TrimSpace(strings.ToValidUTF8(strings.ReplaceAll(fileName, "\x00", ""), ""))
 	parsed, err := s.Process(ctx, source, size, name, sheet)
 	if err != nil {
 		return nil, err
 	}
-	file := repository.MarkingFile{Name: name, Client: client, CreatedBy: &userID, Remarks: repository.JSON("[]"), CheckAI: repository.JSON("{}")}
+	file := repository.MarkingFile{Name: name, CreatedBy: &userID, Remarks: repository.JSON("[]"), CheckAI: repository.JSON("{}")}
 	if err := s.applyRules(ctx, parsed.Rows); err != nil {
 		return nil, err
 	}
@@ -125,33 +120,6 @@ func (s *Service) deleteSource(ctx context.Context, id int64, key string) {
 	if err := s.sources.DeleteMarkingSource(ctx, key); err != nil && !errors.Is(err, photostore.ErrNotFound) {
 		log.Printf("marking file %d: delete source %s: %v", id, key, err)
 	}
-}
-
-// cleanText — текст от клиента без пробелов по краям: не в UTF-8 (curl в Windows шлёт cp1251) и с нулевым байтом
-// PostgreSQL не примет.
-func cleanText(text string) string {
-	return strings.TrimSpace(strings.ToValidUTF8(strings.ReplaceAll(text, "\x00", ""), ""))
-}
-
-// normalizeClient — клиент заказа: непустой, не длиннее 200 символов.
-func normalizeClient(client string) (string, error) {
-	client = cleanText(client)
-	if client == "" {
-		return "", &service.ValidationError{Field: "client", Message: "Укажите клиента"}
-	}
-	if len([]rune(client)) > 200 {
-		return "", &service.ValidationError{Field: "client", Message: "Клиент не должен быть длиннее 200 символов"}
-	}
-	return client, nil
-}
-
-// SetClient — сменить клиента заказа; нет файла — repository.ErrNotFound.
-func (s *Service) SetClient(ctx context.Context, id int64, client string) error {
-	client, err := normalizeClient(client)
-	if err != nil {
-		return err
-	}
-	return s.files.SetMarkingFileClient(ctx, id, client)
 }
 
 // rowPrint — отпечаток строки: поля по порядку и их значения; статусы, подсказки и прочее в ячейке не входят. Пустая

@@ -20,30 +20,30 @@
 .mkl-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 12px; border-bottom: 1px solid var(--tf-border-inner); }
 .mkl-search { flex: 0 1 320px; }
 
-/* Ширины столбцов заданы, «Файл» — остаток (не уже 240px при min-width). */
-.mkl-table { min-width: 1406px; table-layout: fixed; }
-.mkl-table .mkl-num-col { width: 48px; color: var(--tf-muted); font-family: var(--tf-num); text-align: right; }
+/* Ширины столбцов заданы, «Ход работы» — остаток (не уже 524px при min-width). */
+.mkl-table { min-width: 1450px; table-layout: fixed; }
+.mkl-table .mkl-num-col { width: 48px; padding-inline: 4px; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; text-align: center; }
 .mkl-table .mkl-client-col { width: 150px; }
-.mkl-table .mkl-stages-col { width: 560px; }
-.mkl-table .mkl-attention-col { width: 180px; }
-.mkl-table .mkl-state-col { width: 180px; }
+.mkl-table .mkl-file-col { width: 336px; }
+.mkl-table .mkl-attention-col { width: 160px; }
+.mkl-table .mkl-state-col { width: 184px; }
 .mkl-table .mkl-menu-col { width: 48px; padding-inline: 8px; text-align: center; cursor: default; }
 .mkl-table th.mkl-stages-col { height: auto; padding-block: 6px; }
 .mkl-table td { vertical-align: top; padding-block: 8px; }
-.mkl-table td.mkl-num-col, .mkl-table td.mkl-menu-col { padding-top: 10px; }
+/* Номер и корзина — по середине строки. */
+.mkl-table td.mkl-num-col, .mkl-table td.mkl-menu-col { vertical-align: middle; }
 
-/* Имя файла и серые строки переносятся целиком (дата и сотрудник видны); слово без пробелов не распирает столбец. */
+/* Имя файла и серые строки переносятся целиком (дата видна); слово без пробелов не распирает столбец. */
 .mkl-sub { display: block; color: var(--tf-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); overflow-wrap: anywhere; }
 .mkl-client { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mkl-name { display: block; color: var(--tf-text); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
 .mkl-name:hover { color: var(--tf-green); }
-.mkl-client-col .button-link { font-size: var(--fs-sm); }
 .mkl-attention { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
-.mkl-state-col .badge { margin-bottom: 2px; }
+/* «Внимание» и «Статус» — одна плашка (.badge 24px); «Всё в порядке» — той же высоты, чтобы строки стояли ровно. */
+.mkl-attention-col .dir-none { display: inline-block; font-size: var(--fs-sm); line-height: 24px; }
 
 /* Этапы: пять равных колонок — одна сетка у подписей в шапке и у строк, поэтому они стоят друг под другом. */
 .mkl-stages { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
-.mkl-stages-caption { display: block; margin-bottom: 4px; color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 500; line-height: var(--lh-xs); }
 th .mkl-stages li { color: var(--tf-text-2); font-size: var(--fs-xs); line-height: var(--lh-xs); white-space: normal; }
 td .mkl-stages li { display: grid; gap: 4px; min-width: 0; }
 .mkl-stage-line { display: flex; align-items: center; gap: 6px; }
@@ -67,15 +67,6 @@ td .mkl-stages li { display: grid; gap: 4px; min-width: 0; }
 .mkl-legend .mkl-dot { width: 16px; height: 16px; }
 .mkl-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-left: auto; }
 .mkl-pager .secondary.sm { min-width: var(--h-sm); padding-inline: 8px; font-family: var(--tf-num); }
-
-/* Окна «Создать заказ» и «Указать клиента». Во время разбора крестик скрыт — окно не закрыть. */
-.mkl-form { display: grid; gap: 12px; }
-.mkl-field { display: grid; gap: 6px; margin: 0; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
-.mkl-field input { margin: 0; }
-.mkl-file { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.mkl-file-name { overflow: hidden; color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
-.mkl-note { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); line-height: var(--lh-text); }
-.mkl-modal.mkl-busy .modal-head > .icon-button { visibility: hidden; }
 
 /* Узкий или низкий экран: страница прокручивается целиком, зона и карточка не сжимаются. */
 @media (max-width: 760px), (max-height: 560px) {

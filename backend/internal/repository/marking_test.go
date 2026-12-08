@@ -33,10 +33,9 @@ func TestMarkingFileQueries(t *testing.T) {
 	file := &MarkingFile{ID: 7, TableRows: JSON("[]"), Remarks: JSON("[]"), CheckAI: JSON("{}"), Sheets: JSON(`["Лист1"]`), Sheet: "Лист1", RowCount: 2, ReadyCount: 1, AskCount: 3, RemarkCount: 4,
 		CheckedCount: 5, CheckedRows: JSON(`{"2":"ab"}`)}
 	created := run(func() {
-		_ = repo.CreateMarkingFile(ctx, &MarkingFile{Name: "заказ.xlsx", Client: "ООО Ромашка"})
+		_ = repo.CreateMarkingFile(ctx, &MarkingFile{Name: "заказ.xlsx"})
 	})
 	state := run(func() { _, _ = repo.MarkingFileCheckState(ctx, 7) })
-	client := run(func() { _ = repo.SetMarkingFileClient(ctx, 7, "ООО Ромашка") })
 	var tableErr error
 	table := run(func() { tableErr = repo.SaveMarkingTable(ctx, file, false) })
 	tableRemarks := run(func() { _ = repo.SaveMarkingTable(ctx, file, true) })
@@ -56,7 +55,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	}
 
 	for name, got := range map[string][]string{"список": list, "файл": one, "смена листа": sheet, "выгрузка": exported, "удаление": deleted, "ключи": sources,
-		"создание": created, "состояние проверки": state, "клиент": client} {
+		"создание": created, "состояние проверки": state} {
 		if len(got) != 1 {
 			t.Fatalf("%s: запросов %d: %v", name, len(got), got)
 		}
@@ -71,7 +70,7 @@ func TestMarkingFileQueries(t *testing.T) {
 		t.Errorf("файла нет: %v", tableErr)
 	}
 	for _, part := range []string{"LEFT JOIN users u ON u.id = f.created_by", "WHERE f.created_by = 3", "f.row_count AS rows", "f.checked_at IS NOT NULL AS checked",
-		"f.source_key <> '' AS has_source", "ORDER BY f.created_at DESC, f.id DESC", "LIMIT 1000", "f.client",
+		"f.source_key <> '' AS has_source", "ORDER BY f.created_at DESC, f.id DESC", "LIMIT 1000",
 		"f.checked_count AS checked_rows", "f.sent_count AS sent", "f.processing_count AS processing", "f.received_count AS received"} {
 		if !strings.Contains(list[0], part) {
 			t.Errorf("в списке нет %q:\n%s", part, list[0])
@@ -108,16 +107,13 @@ func TestMarkingFileQueries(t *testing.T) {
 	if !strings.Contains(deleted[0], "DELETE FROM marking_files WHERE id = 7") {
 		t.Errorf("удаление:\n%s", deleted[0])
 	}
-	// Новые колонки: клиент при создании (checked_rows — NULL по умолчанию), счётчик проверенных строк — с таблицей и
-	// с итогом проверки, смена листа сбрасывает его, отпечатки и счётчики этапов.
-	if !strings.Contains(created[0], `"client"`) || strings.Contains(created[0], "checked_rows") {
+	// Новые колонки: при создании нет client (не используется, в базе DEFAULT '') и checked_rows (NULL по умолчанию),
+	// счётчик проверенных строк — с таблицей и с итогом проверки, смена листа сбрасывает его, отпечатки и счётчики этапов.
+	if strings.Contains(created[0], "client") || strings.Contains(created[0], "checked_rows") {
 		t.Errorf("создание:\n%s", created[0])
 	}
 	if state[0] != `SELECT checked_at, checked_rows, remarks FROM "marking_files" WHERE id = 7 LIMIT 1` {
 		t.Errorf("состояние проверки:\n%s", state[0])
-	}
-	if !strings.Contains(client[0], `"client"='ООО Ромашка'`) || !strings.HasSuffix(client[0], `WHERE id = 7`) {
-		t.Errorf("клиент:\n%s", client[0])
 	}
 	if !strings.Contains(table[0], `"checked_count"=5`) || strings.Contains(table[0], "checked_rows") {
 		t.Errorf("таблица без счётчика проверенных:\n%s", table[0])

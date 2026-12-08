@@ -14,7 +14,6 @@ import (
 type MarkingFile struct {
 	ID          int64 `gorm:"primaryKey"`
 	Name        string
-	Client      string
 	Sheets      JSON `gorm:"type:jsonb"`
 	Sheet       string
 	TableRows   JSON `gorm:"type:jsonb"`
@@ -48,7 +47,6 @@ func (MarkingFile) TableName() string { return "marking_files" }
 type MarkingFileSummary struct {
 	ID            int64      `json:"id"`
 	Name          string     `json:"name"`
-	Client        string     `json:"client"`
 	Sheet         string     `json:"sheet"`
 	Rows          int        `json:"rows"`
 	Ready         int        `json:"ready"`
@@ -80,7 +78,7 @@ func (r *Repository) MarkingFiles(ctx context.Context, userID int64) ([]MarkingF
 		query = query.Where("f.created_by = ?", userID)
 	}
 	err := query.
-		Select(`f.id, f.name, f.client, f.sheet, f.row_count AS rows, f.ready_count AS ready, f.ask_count AS ask,
+		Select(`f.id, f.name, f.sheet, f.row_count AS rows, f.ready_count AS ready, f.ask_count AS ask,
 			f.checked_at IS NOT NULL AS checked, f.remark_count AS remarks, f.checked_count AS checked_rows,
 			f.sent_count AS sent, f.processing_count AS processing, f.received_count AS received,
 			f.exported_at, f.source_key <> '' AS has_source,
@@ -129,10 +127,6 @@ func (r *Repository) MarkingFileCheckState(ctx context.Context, id int64) (Marki
 		return file, ErrNotFound
 	}
 	return file, err
-}
-
-func (r *Repository) SetMarkingFileClient(ctx context.Context, id int64, client string) error {
-	return r.updateMarkingFile(ctx, id, map[string]any{"client": client})
 }
 
 func (r *Repository) SetMarkingFileSource(ctx context.Context, id int64, key string) error {

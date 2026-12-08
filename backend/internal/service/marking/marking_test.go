@@ -1,14 +1,11 @@
 package marking
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 )
 
 func parseFile(t *testing.T, name, sheet string) *Result {
@@ -332,32 +329,5 @@ func TestCheckedCountBounds(t *testing.T) {
 	}
 	if got := checkedCount(nil, true, nil, nil); got != 0 {
 		t.Errorf("пустая таблица: %d", got)
-	}
-}
-
-// Клиент заказа: обрезается; 200 букв (русских — считаются руны, не байты) — можно, 201 — нет; пусто и одни
-// пробелы — «Укажите клиента».
-func TestNormalizeClient(t *testing.T) {
-	long := strings.Repeat("я", 200)
-	for _, tc := range []struct{ name, in, want, message string }{
-		{"обрезка", "  ООО Ромашка\t", "ООО Ромашка", ""},
-		{"200 русских букв", long, long, ""},
-		{"200 букв и пробелы по краям", "  " + long + "  ", long, ""},
-		{"201 буква", long + "я", "", "Клиент не должен быть длиннее 200 символов"},
-		{"пусто", "", "", "Укажите клиента"},
-		{"одни пробелы", " \t\n ", "", "Укажите клиента"},
-		{"нулевой байт", "\x00", "", "Укажите клиента"},
-	} {
-		got, err := normalizeClient(tc.in)
-		if tc.message == "" {
-			if err != nil || got != tc.want {
-				t.Errorf("%s: %q, %v", tc.name, got, err)
-			}
-			continue
-		}
-		var validation *service.ValidationError
-		if !errors.As(err, &validation) || validation.Field != "client" || validation.Message != tc.message {
-			t.Errorf("%s: %q, %v, ожидалось %q", tc.name, got, err, tc.message)
-		}
 	}
 }
