@@ -88,8 +88,9 @@ func (r *markingRepository) MarkingFiles(_ context.Context, userID int64) ([]rep
 		if userID != repository.AllUsers && (f.CreatedBy == nil || *f.CreatedBy != userID) {
 			continue
 		}
-		items = append(items, repository.MarkingFileSummary{ID: f.ID, Name: f.Name, Sheet: f.Sheet, Rows: f.RowCount,
-			Ready: f.ReadyCount, Ask: f.AskCount, Checked: f.CheckedAt != nil, Remarks: f.RemarkCount, ExportedAt: f.ExportedAt,
+		items = append(items, repository.MarkingFileSummary{ID: f.ID, Name: f.Name, Client: f.Client, Sheet: f.Sheet, Rows: f.RowCount,
+			Ready: f.ReadyCount, Ask: f.AskCount, Checked: f.CheckedAt != nil, Remarks: f.RemarkCount, CheckedRows: f.CheckedCount,
+			Sent: f.SentCount, Processing: f.ProcessingCount, Received: f.ReceivedCount, ExportedAt: f.ExportedAt,
 			HasSource: f.SourceKey != "", CreatedByName: "Alina", CreatedAt: f.CreatedAt})
 	}
 	return items, nil
@@ -116,6 +117,23 @@ func (r *markingRepository) MarkingFile(_ context.Context, id int64) (repository
 	return out, nil
 }
 
+// MarkingFileCheckState — как SELECT репозитория: только checked_at, checked_rows, remarks.
+func (r *markingRepository) MarkingFileCheckState(_ context.Context, id int64) (repository.MarkingFile, error) {
+	file, err := r.file(id)
+	if err != nil {
+		return repository.MarkingFile{}, err
+	}
+	return repository.MarkingFile{CheckedAt: file.CheckedAt, CheckedRows: file.CheckedRows, Remarks: file.Remarks}, nil
+}
+
+func (r *markingRepository) SetMarkingFileClient(_ context.Context, id int64, client string) error {
+	file, err := r.file(id)
+	if err == nil {
+		file.Client = client
+	}
+	return err
+}
+
 // SaveMarkingTable — как условный UPDATE репозитория: только на том же листе, пустая таблица — только поверх пустой.
 func (r *markingRepository) SaveMarkingTable(_ context.Context, in *repository.MarkingFile, withRemarks bool) error {
 	file, err := r.file(in.ID)
@@ -129,6 +147,7 @@ func (r *markingRepository) SaveMarkingTable(_ context.Context, in *repository.M
 		return repository.ErrMarkingTableNotEmpty
 	}
 	file.TableRows, file.RowCount, file.ReadyCount, file.AskCount = in.TableRows, in.RowCount, in.ReadyCount, in.AskCount
+	file.CheckedCount = in.CheckedCount
 	if withRemarks {
 		file.Remarks, file.RemarkCount = in.Remarks, in.RemarkCount
 	}
@@ -143,7 +162,8 @@ func (r *markingRepository) ReplaceMarkingSheet(_ context.Context, in *repositor
 	file.Sheets, file.Sheet, file.TableRows = in.Sheets, in.Sheet, in.TableRows
 	file.RowCount, file.ReadyCount, file.AskCount = in.RowCount, in.ReadyCount, in.AskCount
 	file.Remarks, file.RemarkCount, file.CheckCount, file.CheckAI = repository.JSON("[]"), 0, 0, repository.JSON("{}")
-	file.CheckedAt, file.ExportedAt = nil, nil
+	file.CheckedAt, file.ExportedAt, file.CheckedCount, file.CheckedRows = nil, nil, 0, nil
+	file.SentCount, file.ProcessingCount, file.ReceivedCount = 0, 0, 0
 	return nil
 }
 
@@ -158,6 +178,7 @@ func (r *markingRepository) SaveMarkingCheck(_ context.Context, in *repository.M
 	}
 	now := time.Now()
 	file.Remarks, file.RemarkCount, file.CheckCount, file.CheckAI, file.CheckedAt = in.Remarks, in.RemarkCount, in.CheckCount, in.CheckAI, &now
+	file.CheckedRows, file.CheckedCount = in.CheckedRows, in.CheckedCount
 	return nil
 }
 
@@ -266,6 +287,7 @@ var markingRoutes = []struct{ method, path, body string }{
 	{http.MethodGet, "/api/marking/files/1", ""},
 	{http.MethodPut, "/api/marking/files/1", `{"sheet":"Sheet1","rows":[]}`},
 	{http.MethodDelete, "/api/marking/files/1", ""},
+	{http.MethodPut, "/api/marking/files/1/client", `{"client":"ООО Ромашка"}`},
 	{http.MethodPost, "/api/marking/files/1/sheet", `{"sheet":"Лист1"}`},
 	{http.MethodPost, "/api/marking/files/1/check", ""},
 	{http.MethodPost, "/api/marking/files/1/photo-kinds", ""},
@@ -352,7 +374,14 @@ func addFile(t *testing.T, repo *markingRepository, name, rows, sourceKey string
 	return file.ID
 }
 
+// multipartRequest — загрузка файла с клиентом «ООО Ромашка».
 func multipartRequest(t *testing.T, fileName string, content []byte, sheet string) *http.Request {
+	t.Helper()
+	return clientRequest(t, fileName, content, sheet, "ООО Ромашка")
+}
+
+// clientRequest — загрузка файла с клиентом client ("" — без поля client).
+func clientRequest(t *testing.T, fileName string, content []byte, sheet, client string) *http.Request {
 	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
@@ -366,6 +395,9 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 	if sheet != "" {
 		writer.WriteField("sheet", sheet)
 	}
+	if client != "" {
+		writer.WriteField("client", client)
+	}
 	writer.Close()
 	request := httptest.NewRequest(http.MethodPost, "/api/marking/files", &body)
 	request.Header.Set("Content-Type", writer.FormDataContentType())
@@ -375,7 +407,8 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 // fileKeys, listKeys — ключи ответов «файл» и строки списка из задания: frontend читает ровно их.
 var (
 	fileKeys = []string{"ai", "check", "createdAt", "createdByName", "exportedAt", "fields", "fileName", "hasSource", "id", "photoKinds", "rows", "sheet", "sheets"}
-	listKeys = []string{"ask", "checked", "createdAt", "createdByName", "exportedAt", "hasSource", "id", "name", "ready", "remarks", "rows", "sheet"}
+	listKeys = []string{"ask", "checked", "checkedRows", "client", "createdAt", "createdByName", "exportedAt", "hasSource", "id", "name",
+		"processing", "ready", "received", "remarks", "rows", "sent", "sheet"}
 )
 
 func jsonKeys(t *testing.T, raw []byte) []string {
@@ -546,7 +579,7 @@ func TestCreateMarkingFile(t *testing.T) {
 		t.Error("check и exportedAt — null")
 	}
 	items := markingList(t, server)
-	want := repository.MarkingFileSummary{ID: 1, Name: "volkova.xlsx", Sheet: "Обработка", Rows: len(created.Rows), Ready: ready, Ask: ask,
+	want := repository.MarkingFileSummary{ID: 1, Name: "volkova.xlsx", Client: "ООО Ромашка", Sheet: "Обработка", Rows: len(created.Rows), Ready: ready, Ask: ask,
 		HasSource: true, CreatedByName: "Alina"}
 	if len(items) != 1 || items[0].CreatedAt.IsZero() {
 		t.Fatalf("список %+v", items)
@@ -1477,5 +1510,177 @@ func TestCreateMarkingFileTooWide(t *testing.T) {
 	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"file"`) ||
 		!strings.Contains(response.Body.String(), "200 столбцов") {
 		t.Errorf("%d %s", response.Code, response.Body.String())
+	}
+}
+
+// Клиент заказа: при загрузке обязателен (проверяется до разбора Excel — битый файл без клиента — ошибка клиента),
+// обрезается, не длиннее 200 символов; PUT …/client меняет его (204), пустой или длинный — 400 и ничего не записано.
+func TestMarkingFileClient(t *testing.T) {
+	long := strings.Repeat("я", 201)
+	for name, client := range map[string]string{"без клиента": "", "пробелы": "   ", "длиннее 200": long} {
+		server, repo := markingServer(repository.RoleAdmin)
+		response := serveMarking(server, true, clientRequest(t, "заказ.xlsx", []byte("не excel"), "", client))
+		if response.Code != http.StatusBadRequest || errorField(response) != "client" || len(repo.files) != 0 {
+			t.Errorf("%s: %d %s, файлов %d", name, response.Code, response.Body.String(), len(repo.files))
+		}
+	}
+	server, repo := markingServer(repository.RoleAdmin)
+	if response := serveMarking(server, true, clientRequest(t, "заказ.xlsx", []byte("не excel"), "", "   ")); !strings.Contains(response.Body.String(), "Укажите клиента") {
+		t.Errorf("сообщение: %s", response.Body.String())
+	}
+	decodeFile(t, serveMarking(server, true, clientRequest(t, "заказ.xlsx", twoSheetBook(t), "", "  ООО Ромашка ")), http.StatusCreated)
+	if items := markingList(t, server); items[0].Client != "ООО Ромашка" || repo.files[1].Client != "ООО Ромашка" {
+		t.Errorf("клиент при загрузке: %+v", items[0])
+	}
+
+	if response := serveHandler(http.MethodPut, "/files/:id/client", "/files/1/client", `{"client":" ИП Иванов "}`, server.changeMarkingClient); response.Code != http.StatusNoContent || repo.files[1].Client != "ИП Иванов" {
+		t.Errorf("смена клиента: %d %s, клиент %q", response.Code, response.Body.String(), repo.files[1].Client)
+	}
+	if response := serveHandler(http.MethodPut, "/files/:id/client", "/files/1/client", `{"client":"`+strings.Repeat("я", 200)+`"}`, server.changeMarkingClient); response.Code != http.StatusNoContent {
+		t.Errorf("200 символов: %d %s", response.Code, response.Body.String())
+	}
+	repo.files[1].Client = "ИП Иванов"
+	for name, body := range map[string]string{"пусто": `{"client":"  "}`, "без поля": `{}`, "длиннее 200": `{"client":"` + long + `"}`, "не JSON": `клиент`} {
+		response := markingSend(server, http.MethodPut, "/api/marking/files/1/client", body)
+		if response.Code != http.StatusBadRequest || errorField(response) != "client" || repo.files[1].Client != "ИП Иванов" {
+			t.Errorf("%s: %d %s, клиент %q", name, response.Code, response.Body.String(), repo.files[1].Client)
+		}
+	}
+}
+
+// Проверено программой по строкам: после проверки — строки без вопросов и замечаний; сохранение той же таблицы
+// счётчик не меняет, правка значения строки сбрасывает её, возврат значения — возвращает; замечание к строке — минус
+// строка. Смена листа сбрасывает счётчик.
+func TestMarkingCheckedRows(t *testing.T) {
+	server, repo, _ := checkServer(`{"items":[]}`)
+	id := addFile(t, repo, "заказ.xlsx", checkRowsJSON, "")
+	path := "/api/marking/files/" + strconv.FormatInt(id, 10)
+	checkedRows := func() int {
+		t.Helper()
+		return markingList(t, server)[0].CheckedRows
+	}
+	if checkedRows() != 0 {
+		t.Fatal("до проверки — 0")
+	}
+	if response := markingSend(server, http.MethodPost, path+"/check", ""); response.Code != http.StatusOK {
+		t.Fatalf("проверка: %d %s", response.Code, response.Body.String())
+	}
+	if got := checkedRows(); got != 2 {
+		t.Fatalf("после проверки: %d", got)
+	}
+	// Таблица — как её отдаёт страница файла (с ячейками правила).
+	opened := decodeFile(t, markingGet(server, path), http.StatusOK)
+	encoded, _ := json.Marshal(opened.Rows)
+	table := fullRows(t, string(encoded))
+	save := func(rows string, remarks string) {
+		t.Helper()
+		body := `{"sheet":"Sheet1","rows":` + rows + remarks + `}`
+		if response := markingSend(server, http.MethodPut, path, body); response.Code != http.StatusOK {
+			t.Fatalf("сохранение: %d %s", response.Code, response.Body.String())
+		}
+	}
+	save(table, "")
+	if got := checkedRows(); got != 2 {
+		t.Errorf("та же таблица: %d", got)
+	}
+	edited := strings.Replace(table, `"37-1, 36-3"`, `"37-2, 36-3"`, 1)
+	if edited == table {
+		t.Fatal("значение для правки не найдено")
+	}
+	save(edited, "")
+	if got := checkedRows(); got != 1 {
+		t.Errorf("правка строки: %d", got)
+	}
+	save(table, "")
+	if got := checkedRows(); got != 2 {
+		t.Errorf("возврат значения: %d", got)
+	}
+	save(table, `,"remarks":[{"rows":[5],"field":"usage","text":"?","byPhoto":false}]`)
+	if got := checkedRows(); got != 1 {
+		t.Errorf("замечание к строке 5: %d", got)
+	}
+	// Без поля remarks замечания берутся из сохранённых в БД: строка 5 по-прежнему не проверена.
+	save(table, "")
+	if got := checkedRows(); got != 1 {
+		t.Errorf("сохранение без remarks: %d", got)
+	}
+
+	file := repo.files[id]
+	file.SentCount, file.ProcessingCount, file.ReceivedCount = 1, 1, 1
+	changed := repository.MarkingFile{ID: id, Sheets: repository.JSON(`["Sheet1","Второй"]`), Sheet: "Второй", TableRows: repository.JSON("[]")}
+	if err := repo.ReplaceMarkingSheet(context.Background(), &changed); err != nil {
+		t.Fatal(err)
+	}
+	if item := markingList(t, server)[0]; item.CheckedRows != 0 || item.Sent != 0 || item.Processing != 0 || item.Received != 0 || file.CheckedRows != nil {
+		t.Errorf("смена листа: %+v, отпечатки %s", item, file.CheckedRows)
+	}
+}
+
+// Администратор поменял правило маркировок после проверки: ячейки правила получили другие значения, но сохранение
+// той же таблицы строку не сбрасывает; ручная правка ячейки правила — сбрасывает.
+func TestMarkingCheckedRowsRuleChange(t *testing.T) {
+	server, repo, _ := checkServer(`{"items":[]}`)
+	id := addFile(t, repo, "заказ.xlsx", leatherBootsRow(t, "Женский", "36-1, 38-1", ""), "")
+	path := "/api/marking/files/" + strconv.FormatInt(id, 10)
+	checkedRows := func() int {
+		t.Helper()
+		return markingList(t, server)[0].CheckedRows
+	}
+	if response := markingSend(server, http.MethodPost, path+"/check", ""); response.Code != http.StatusOK {
+		t.Fatalf("проверка: %d %s", response.Code, response.Body.String())
+	}
+	if got := checkedRows(); got != 1 {
+		t.Fatalf("после проверки: %d", got)
+	}
+	opened := decodeFile(t, markingGet(server, path), http.StatusOK)
+	encoded, _ := json.Marshal(opened.Rows)
+	table := string(encoded)
+
+	var rules marking.Rules
+	if err := json.Unmarshal(markingGet(server, "/api/marking/rules").Body.Bytes(), &rules); err != nil {
+		t.Fatal(err)
+	}
+	rules.Groups[0].Small, rules.Groups[0].Women = "6403911900", "6403919900"
+	rules.Adult.Document.Number = "ЕАЭС № НОВЫЙ-1"
+	body, _ := json.Marshal(rules)
+	if response := markingSend(server, http.MethodPut, "/api/marking/rules", string(body)); response.Code != http.StatusOK {
+		t.Fatalf("правило: %d %s", response.Code, response.Body.String())
+	}
+
+	save := func(rows string) []marking.Row {
+		t.Helper()
+		response := markingSend(server, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+rows+`}`)
+		var saved struct {
+			Rows []marking.Row `json:"rows"`
+		}
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &saved) != nil || len(saved.Rows) != 1 {
+			t.Fatalf("сохранение: %d %s", response.Code, response.Body.String())
+		}
+		return saved.Rows
+	}
+	// Таблица со старыми значениями правила — сервер пересчитал их по новому правилу.
+	saved := save(table)
+	if tnved := saved[0].Cells["tnved"]; tnved.Value != "36: 6403911900; 38: 6403919900" || tnved.By != marking.ByRule {
+		t.Fatalf("правило не пересчитано: %+v", tnved)
+	}
+	if document := saved[0].Cells["document"]; !strings.Contains(document.Value, "НОВЫЙ-1") {
+		t.Fatalf("документ не пересчитан: %+v", document)
+	}
+	if got := checkedRows(); got != 1 {
+		t.Errorf("смена правила: %d, ожидалась 1", got)
+	}
+	// Таблица, открытая после смены правила, — тоже.
+	encoded, _ = json.Marshal(decodeFile(t, markingGet(server, path), http.StatusOK).Rows)
+	save(string(encoded))
+	if got := checkedRows(); got != 1 {
+		t.Errorf("таблица после смены правила: %d, ожидалась 1", got)
+	}
+
+	human := saved[0]
+	human.Cells["tnved"] = marking.Cell{Value: "6403999999", Status: marking.StatusOK, By: marking.ByHuman}
+	encoded, _ = json.Marshal([]marking.Row{human})
+	save(string(encoded))
+	if got := checkedRows(); got != 0 {
+		t.Errorf("ручная правка ТН ВЭД: %d, ожидался 0", got)
 	}
 }

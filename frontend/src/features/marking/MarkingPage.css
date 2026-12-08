@@ -1,11 +1,6 @@
-/* Маркировки: каркас — .directory-page и .dir-head (list-page.css); список файлов — классы списка партий NTIN (nct.css).
+/* Маркировки, страница файла: каркас — .directory-page и .dir-head (list-page.css); список заказов — MarkingListPage.css.
    Страница файла — на высоту экрана: шапка, сообщения, строка fx, ряд «таблица | боковая панель» (у каждой своя
    прокрутка; шапка и столбцы «№», «Фото» и «Артикул» таблицы закреплены), полоса заполнения, нижняя строка. */
-
-/* Список: загрузка файла — зона на всю оставшуюся высоту. Подписи хода работы длиннее, чем у партий NTIN, — столбец шире. */
-.mk-page > .drop-zone { flex: 1 1 auto; }
-.mk-page .nct-batches .nct-progress-col { width: 500px; }
-.mk-page .nct-progress li > span { overflow: hidden; text-overflow: ellipsis; }
 
 /* Шапка файла одной строкой: «Все файлы», название (длинное — многоточие) и лист; путь файла по центру; действия справа.
    Уже 1100px — путь своей строкой под ними. */
@@ -322,7 +317,6 @@ table.sheet.mk-table tbody td[aria-selected="true"] { background-image: linear-g
    у таблицы и панели свой потолок — шапка таблицы остаётся закреплённой внутри обёртки. */
 @media (max-width: 760px), (max-height: 560px) {
   .mk-page { overflow-y: auto; }
-  .mk-page > .drop-zone { flex: none; }
   .mk-work { display: flex; flex: none; flex-direction: column; }
   .dir-table-wrap.mk-table-wrap { flex: none; max-height: 80vh; }
   .mk-side { max-height: 80vh; }

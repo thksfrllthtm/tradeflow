@@ -1,92 +1,113 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingFileSummary } from './markingApi'
-import { fileAttention, fileMatches, fileProgress, fileState, fileTab } from './markingList'
+import { currentStage, orderAttention, orderCounts, orderMatches, orderStages, orderStatus, stageText } from './markingList'
 
 const item = (extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
-  id: 1, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 10, ready: 10, ask: 0, checked: false, remarks: 0,
-  exportedAt: null, hasSource: true, createdByName: 'Alina', createdAt: '2026-11-28T10:00:00Z', ...extra,
+  id: 1, name: 'заказ.xlsx', client: 'ТОО Ромашка', sheet: 'Лист_1', rows: 10, ready: 10, ask: 0, checked: false, remarks: 0,
+  checkedRows: 0, sent: 0, processing: 0, received: 0, exportedAt: null, hasSource: true, createdByName: 'Alina',
+  createdAt: '2026-11-28T10:00:00Z', ...extra,
 })
+// Все пять этапов пройдены.
+const finished = (rows = 10) => item({ rows, ready: rows, checkedRows: rows, sent: rows, processing: rows, received: rows })
 
-describe('fileProgress', () => {
-  it('заполнено — доля строк без вопросов', () => {
-    expect(fileProgress(item({ rows: 443, ready: 410 }))[0]).toEqual({ label: 'Заполнено 410/443', value: 410, max: 443 })
-  })
-
-  it('проверка: не проверено / замечаний K / проверено — коротко, без многоточия в узком столбце', () => {
-    expect(fileProgress(item({ checked: false }))[1]).toEqual({ label: 'Не проверено', value: 0, max: 1 })
-    expect(fileProgress(item({ checked: true, remarks: 2 }))[1]).toEqual({ label: 'Замечаний: 2', value: 1, max: 1, tone: 'warn' })
-    expect(fileProgress(item({ checked: true, remarks: 0 }))[1]).toEqual({ label: 'Проверено', value: 1, max: 1 })
-  })
-
-  it('выгрузка: не выгружено / выгружено', () => {
-    expect(fileProgress(item())[2]).toEqual({ label: 'Не выгружено', value: 0, max: 1 })
-    expect(fileProgress(item({ exportedAt: '2026-11-28T12:00:00Z' }))[2]).toEqual({ label: 'Выгружено', value: 1, max: 1 })
-  })
-
-  it('файл без строк — 0/0, без деления и NaN', () => {
-    const [filled] = fileProgress(item({ rows: 0, ready: 0 }))
-    expect(filled).toEqual({ label: 'Заполнено 0/0', value: 0, max: 0 })
-  })
-
-  it('ready больше rows (рассинхрон) — полоска не переполняется', () => {
-    expect(fileProgress(item({ rows: 5, ready: 7 }))[0]).toMatchObject({ value: 5, max: 5 })
-  })
-})
-
-describe('fileTab и fileState', () => {
-  it('есть вопросы — «Нужно действие»', () => {
-    expect(fileTab(item({ ask: 3 }))).toBe('action')
-    expect(fileState(item({ ask: 3 }))).toEqual({ tone: 'warn', label: 'Нужно действие' })
-  })
-
-  it('вопросов нет, есть замечания — «Нужно действие»', () => {
-    expect(fileTab(item({ remarks: 1 }))).toBe('action')
-    expect(fileState(item({ remarks: 1 })).label).toBe('Нужно действие')
-  })
-
-  it('ни вопросов, ни замечаний, не выгружен — «Готово к вставке»', () => {
-    expect(fileTab(item())).toBe('ready')
-    expect(fileState(item())).toEqual({ tone: 'info', label: 'Готово к вставке' })
-  })
-
-  it('выгружен — «Выгружено»', () => {
-    expect(fileTab(item({ exportedAt: '2026-11-28T12:00:00Z' }))).toBe('exported')
-    expect(fileState(item({ exportedAt: '2026-11-28T12:00:00Z' }))).toEqual({ tone: 'ok', label: 'Выгружено' })
-  })
-
-  it('выгружен, но остались вопросы или замечания — «Нужно действие»', () => {
-    expect(fileTab(item({ exportedAt: '2026-11-28T12:00:00Z', ask: 2 }))).toBe('action')
-    expect(fileTab(item({ exportedAt: '2026-11-28T12:00:00Z', remarks: 1 }))).toBe('action')
-  })
-})
-
-describe('fileAttention', () => {
-  it('чипы «Ждут ответа» и «Замечаний»', () => {
-    expect(fileAttention(item({ ask: 61, remarks: 2 }))).toEqual([
-      { tone: 'warn', label: 'Ждут ответа: 61' },
-      { tone: 'warn', label: 'Замечаний: 2' },
+describe('orderStages и currentStage', () => {
+  it('пять этапов «сделано/всего»: заполнено, проверено, отправлено, на обработке, получено', () => {
+    expect(orderStages(item({ rows: 316, ready: 279, checkedRows: 6, sent: 0 }))).toEqual([
+      { done: 279, total: 316 }, { done: 6, total: 316 }, { done: 0, total: 316 }, { done: 0, total: 316 }, { done: 0, total: 316 },
     ])
-    expect(fileAttention(item({ ask: 4 }))).toEqual([{ tone: 'warn', label: 'Ждут ответа: 4' }])
-    expect(fileAttention(item({ remarks: 1 }))).toEqual([{ tone: 'warn', label: 'Замечаний: 1' }])
+  })
+
+  it('текущий — первый незавершённый; все пройдены — 5', () => {
+    expect(currentStage(orderStages(item({ ready: 7 })))).toBe(0)
+    expect(currentStage(orderStages(item({ checkedRows: 3 })))).toBe(1)
+    expect(currentStage(orderStages(item({ checkedRows: 10, sent: 10 })))).toBe(3)
+    expect(currentStage(orderStages(finished()))).toBe(5)
+  })
+
+  it('сделано больше строк (рассинхрон) — ограничено числом строк', () => {
+    expect(orderStages(item({ rows: 5, ready: 7, checkedRows: 9 })).slice(0, 2)).toEqual([{ done: 5, total: 5 }, { done: 5, total: 5 }])
+  })
+
+  it('заказ без строк — ни один этап не пройден, текущий первый', () => {
+    expect(currentStage(orderStages(item({ rows: 0, ready: 0 })))).toBe(0)
+  })
+})
+
+describe('orderStatus', () => {
+  it('есть строки с вопросами или замечания — «Нужно действие», даже если всё отправлено', () => {
+    expect(orderStatus(item({ ready: 7 }))).toBe('action')
+    expect(orderStatus(item({ remarks: 1, checkedRows: 10 }))).toBe('action')
+    expect(orderStatus({ ...finished(), remarks: 2 })).toBe('action')
+  })
+
+  it('все пять этапов пройдены — «Маркировки получены»', () => {
+    expect(orderStatus(finished())).toBe('done')
+  })
+
+  it('received без остальных этапов — не «получены», а «На модерации» (раз что-то отправлено)', () => {
+    expect(orderStatus(item({ checkedRows: 10, sent: 4, received: 10 }))).toBe('moderation')
+  })
+
+  it('что-то отправлено — «На модерации»; иначе — «В работе»', () => {
+    expect(orderStatus(item({ checkedRows: 10, sent: 1 }))).toBe('moderation')
+    expect(orderStatus(item({ checkedRows: 10 }))).toBe('work')
+    expect(orderStatus(item())).toBe('work')
+  })
+
+  it('пустой заказ (0 строк) — «В работе»', () => {
+    expect(orderStatus(item({ rows: 0, ready: 0 }))).toBe('work')
+  })
+})
+
+describe('stageText', () => {
+  it('«Этап K из 5: что» для текущего; всё пройдено — «Все 5 этапов пройдены»', () => {
+    expect(stageText(item({ ready: 3 }))).toBe('Этап 1 из 5: заполнение')
+    expect(stageText(item())).toBe('Этап 2 из 5: проверка программой')
+    expect(stageText(item({ checkedRows: 10 }))).toBe('Этап 3 из 5: отправка на модерацию')
+    expect(stageText(item({ checkedRows: 10, sent: 10 }))).toBe('Этап 4 из 5: обработка системой')
+    expect(stageText(item({ checkedRows: 10, sent: 10, processing: 10 }))).toBe('Этап 5 из 5: получение маркировок')
+    expect(stageText(finished())).toBe('Все 5 этапов пройдены')
+  })
+})
+
+describe('orderAttention', () => {
+  it('«Ждут ответа» — строк (rows − ready), в подсказке — ячеек; «Замечаний»', () => {
+    expect(orderAttention(item({ rows: 443, ready: 410, ask: 61, remarks: 2 }))).toEqual([
+      { label: 'Ждут ответа: 33', tip: 'Ячеек без ответа: 61' },
+      { label: 'Замечаний: 2' },
+    ])
+    expect(orderAttention(item({ remarks: 1 }))).toEqual([{ label: 'Замечаний: 1' }])
   })
 
   it('всё в порядке — пустой список', () => {
-    expect(fileAttention(item())).toEqual([])
+    expect(orderAttention(item())).toEqual([])
   })
 })
 
-describe('fileMatches', () => {
-  it('по имени без учёта регистра и ё/е, с пробелами по краям', () => {
-    const named = item({ name: 'Заказ Ёлка.XLSX' })
-    expect(fileMatches(named, 'ЗАКАЗ')).toBe(true)
-    expect(fileMatches(named, 'елка')).toBe(true)
-    expect(fileMatches(item({ name: 'елка.xlsx' }), 'Ёлка')).toBe(true)
-    expect(fileMatches(named, '  xlsx  ')).toBe(true)
-    expect(fileMatches(named, 'сапоги')).toBe(false)
+describe('orderMatches', () => {
+  it('по клиенту и по имени файла без учёта регистра и ё/е, с пробелами по краям', () => {
+    const order = item({ name: 'Заказ Ёлка.XLSX', client: 'ИП Сёмин' })
+    expect(orderMatches(order, 'ЗАКАЗ')).toBe(true)
+    expect(orderMatches(order, 'елка')).toBe(true)
+    expect(orderMatches(order, 'семин')).toBe(true)
+    expect(orderMatches(item({ name: 'елка.xlsx' }), 'Ёлка')).toBe(true)
+    expect(orderMatches(order, '  xlsx  ')).toBe(true)
+    expect(orderMatches(order, 'сапоги')).toBe(false)
   })
 
   it('пустой запрос находит всё', () => {
-    expect(fileMatches(item(), '')).toBe(true)
-    expect(fileMatches(item(), '   ')).toBe(true)
+    expect(orderMatches(item(), '')).toBe(true)
+    expect(orderMatches(item(), '   ')).toBe(true)
+  })
+})
+
+describe('orderCounts', () => {
+  it('заказы по статусам и сумма строк, ждущих ответа', () => {
+    expect(orderCounts([item({ rows: 316, ready: 279 }), item({ ready: 4 }), item({ remarks: 1 }), finished(), item({ sent: 2 }), item()]))
+      .toEqual({ all: 6, action: 3, done: 1, moderation: 1, work: 1, waiting: 37 + 6 })
+  })
+
+  it('пустой список — нули', () => {
+    expect(orderCounts([])).toEqual({ all: 0, action: 0, done: 0, moderation: 0, work: 0, waiting: 0 })
   })
 })

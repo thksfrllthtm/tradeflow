@@ -9,9 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"image"
 	"io"
 	"log"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,6 +32,8 @@ type FileRepository interface {
 	MarkingFiles(ctx context.Context, userID int64) ([]repository.MarkingFileSummary, error)
 	MarkingFileOwner(ctx context.Context, id int64) (int64, error)
 	MarkingFile(ctx context.Context, id int64) (repository.MarkingFile, error)
+	MarkingFileCheckState(ctx context.Context, id int64) (repository.MarkingFile, error)
+	SetMarkingFileClient(ctx context.Context, id int64, client string) error
 	SaveMarkingTable(ctx context.Context, file *repository.MarkingFile, withRemarks bool) error
 	ReplaceMarkingSheet(ctx context.Context, file *repository.MarkingFile) error
 	SaveMarkingCheck(ctx context.Context, file *repository.MarkingFile) error
@@ -69,14 +73,18 @@ var errNoSource = &service.ValidationError{Field: "sheet", Message: "Исход�
 
 // CreateFile — разбор Excel (как Process) прямо из source (size байт), запись файла в БД, исходник — в хранилище
 // потоком из того же source. Исходник не записался — файл всё равно создан, без исходника (причина — в журнал).
-func (s *Service) CreateFile(ctx context.Context, source io.ReaderAt, size int64, fileName, sheet string, userID int64) (*FileView, error) {
-	// Имя приходит от клиента: не в UTF-8 (curl в Windows шлёт cp1251) и с нулевым байтом PostgreSQL не примет.
-	name := strings.TrimSpace(strings.ToValidUTF8(strings.ReplaceAll(fileName, "\x00", ""), ""))
+// Клиент обязателен и проверяется до разбора (разбор долгий и тратит ИИ).
+func (s *Service) CreateFile(ctx context.Context, source io.ReaderAt, size int64, fileName, sheet, client string, userID int64) (*FileView, error) {
+	client, err := normalizeClient(client)
+	if err != nil {
+		return nil, err
+	}
+	name := cleanText(fileName)
 	parsed, err := s.Process(ctx, source, size, name, sheet)
 	if err != nil {
 		return nil, err
 	}
-	file := repository.MarkingFile{Name: name, CreatedBy: &userID, Remarks: repository.JSON("[]"), CheckAI: repository.JSON("{}")}
+	file := repository.MarkingFile{Name: name, Client: client, CreatedBy: &userID, Remarks: repository.JSON("[]"), CheckAI: repository.JSON("{}")}
 	if err := s.applyRules(ctx, parsed.Rows); err != nil {
 		return nil, err
 	}
@@ -117,6 +125,94 @@ func (s *Service) deleteSource(ctx context.Context, id int64, key string) {
 	if err := s.sources.DeleteMarkingSource(ctx, key); err != nil && !errors.Is(err, photostore.ErrNotFound) {
 		log.Printf("marking file %d: delete source %s: %v", id, key, err)
 	}
+}
+
+// cleanText — текст от клиента без пробелов по краям: не в UTF-8 (curl в Windows шлёт cp1251) и с нулевым байтом
+// PostgreSQL не примет.
+func cleanText(text string) string {
+	return strings.TrimSpace(strings.ToValidUTF8(strings.ReplaceAll(text, "\x00", ""), ""))
+}
+
+// normalizeClient — клиент заказа: непустой, не длиннее 200 символов.
+func normalizeClient(client string) (string, error) {
+	client = cleanText(client)
+	if client == "" {
+		return "", &service.ValidationError{Field: "client", Message: "Укажите клиента"}
+	}
+	if len([]rune(client)) > 200 {
+		return "", &service.ValidationError{Field: "client", Message: "Клиент не должен быть длиннее 200 символов"}
+	}
+	return client, nil
+}
+
+// SetClient — сменить клиента заказа; нет файла — repository.ErrNotFound.
+func (s *Service) SetClient(ctx context.Context, id int64, client string) error {
+	client, err := normalizeClient(client)
+	if err != nil {
+		return err
+	}
+	return s.files.SetMarkingFileClient(ctx, id, client)
+}
+
+// rowPrint — отпечаток строки: поля по порядку и их значения; статусы, подсказки и прочее в ячейке не входят. Пустая
+// ячейка и ячейки нет — одно и то же. Ячейки, посчитанные правилом маркировок (ByRule), не входят: смена правила
+// администратором строку не меняет; ручная правка такой ячейки (ByHuman) — входит.
+func rowPrint(row Row) string {
+	hash := fnv.New64a()
+	for _, key := range slices.Sorted(maps.Keys(row.Cells)) {
+		if cell := row.Cells[key]; cell.Value != "" && cell.By != ByRule {
+			value := cell.Value
+			hash.Write([]byte(key + "\x00" + value + "\x01"))
+		}
+	}
+	return strconv.FormatUint(hash.Sum64(), 16)
+}
+
+// rowPrints — отпечатки строк по номеру строки файла (sourceRow строкой), для checked_rows.
+func rowPrints(rows []Row) map[string]string {
+	prints := make(map[string]string, len(rows))
+	for _, row := range rows {
+		prints[strconv.Itoa(row.SourceRow)] = rowPrint(row)
+	}
+	return prints
+}
+
+// checkPrints — отпечатки строк из checked_rows; NULL — nil (проверка до отпечатков или её не было).
+func checkPrints(raw repository.JSON) (map[string]string, error) {
+	var prints map[string]string
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	return prints, json.Unmarshal(raw, &prints)
+}
+
+// checkedCount — строк, проверенных программой: проверку запускали (checked), в строке нет вопросов, её нет в
+// неразобранных замечаниях и она не изменилась после проверки (отпечаток как в prints; prints nil — проверка была до
+// отпечатков, это условие пропускается). rows — с ячейками правила (applyRules), как при сохранении.
+func checkedCount(rows []Row, checked bool, prints map[string]string, remarks []Remark) int {
+	if !checked {
+		return 0
+	}
+	remarked := map[int]bool{}
+	for _, remark := range remarks {
+		for _, row := range remark.Rows {
+			remarked[row] = true
+		}
+	}
+	count := 0
+next:
+	for _, row := range rows {
+		for _, cell := range row.Cells {
+			if cell.Status == StatusAsk {
+				continue next
+			}
+		}
+		if remarked[row.SourceRow] || prints != nil && prints[strconv.Itoa(row.SourceRow)] != rowPrint(row) {
+			continue
+		}
+		count++
+	}
+	return count
 }
 
 // setTable — листы, лист, строки и счётчики разобранной таблицы.
@@ -226,8 +322,9 @@ func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []R
 	if err := setRows(&file, rows); err != nil {
 		return nil, err
 	}
+	var list []Remark
 	if remarks != nil {
-		list := *remarks
+		list = *remarks
 		if list == nil {
 			list = []Remark{}
 		}
@@ -242,7 +339,23 @@ func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []R
 		}
 		file.Remarks, file.RemarkCount = encoded, len(list)
 	}
-	err := s.files.SaveMarkingTable(ctx, &file, remarks != nil)
+	// Проверено программой — по сохраняемым строкам: правка строки после проверки сбрасывает её, возврат значения —
+	// возвращает.
+	state, err := s.files.MarkingFileCheckState(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if remarks == nil {
+		if err := json.Unmarshal(state.Remarks, &list); err != nil {
+			return nil, err
+		}
+	}
+	prints, err := checkPrints(state.CheckedRows)
+	if err != nil {
+		return nil, err
+	}
+	file.CheckedCount = checkedCount(rows, state.CheckedAt != nil, prints, list)
+	err = s.files.SaveMarkingTable(ctx, &file, remarks != nil)
 	switch {
 	case errors.Is(err, repository.ErrMarkingSheetChanged):
 		return nil, &ConflictError{Message: "Таблица относится к другому листу: обновите страницу"}
@@ -368,6 +481,22 @@ func (s *Service) CheckFile(ctx context.Context, id int64) (*CheckResponse, erro
 		return nil, err
 	}
 	file.RemarkCount, file.CheckCount = len(response.Remarks), response.Checked
+	// Отпечатки — по строкам с ячейками правила, как их хеширует SaveFile; ApplyRules меняет строки на месте, поэтому —
+	// по отдельной копии таблицы, проверка шла по сохранённым строкам.
+	// ponytail: таблицу сохранили, пока шла проверка, — checked_count посчитан по строкам до проверки; выправится при
+	// следующем сохранении.
+	ruled, err := fileRows(file)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.applyRules(ctx, ruled); err != nil {
+		return nil, err
+	}
+	prints := rowPrints(ruled)
+	if file.CheckedRows, err = json.Marshal(prints); err != nil {
+		return nil, err
+	}
+	file.CheckedCount = checkedCount(ruled, true, prints, response.Remarks)
 	err = s.files.SaveMarkingCheck(ctx, &file)
 	if errors.Is(err, repository.ErrMarkingSheetChanged) {
 		return nil, &ConflictError{Message: "Лист сменили, пока шла проверка: запустите проверку ещё раз"}

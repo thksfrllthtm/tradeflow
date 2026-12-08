@@ -45,7 +45,7 @@ func (s *Server) listMarkingFiles(c *gin.Context) {
 	c.JSON(http.StatusOK, items)
 }
 
-// createMarkingFile — multipart: file (.xlsx/.xls до markingMaxFileBytes), необязательный sheet.
+// createMarkingFile — multipart: file (.xlsx/.xls до markingMaxFileBytes), client (обязателен), необязательный sheet.
 func (s *Server) createMarkingFile(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, markingMaxFileBytes+(1<<20))
 	file, header, err := c.Request.FormFile("file")
@@ -63,7 +63,7 @@ func (s *Server) createMarkingFile(c *gin.Context) {
 		return
 	}
 	// multipart.File — io.ReaderAt: разбор читает его напрямую, в R2 он же пишется потоком, без копии в памяти.
-	view, err := s.marking.CreateFile(c.Request.Context(), file, header.Size, header.Filename, c.PostForm("sheet"), currentUser(c).ID)
+	view, err := s.marking.CreateFile(c.Request.Context(), file, header.Size, header.Filename, c.PostForm("sheet"), c.PostForm("client"), currentUser(c).ID)
 	if err != nil {
 		markingError(c, err)
 		return
@@ -115,6 +115,27 @@ func (s *Server) saveMarkingFile(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"rows": rows})
+}
+
+// changeMarkingClient — JSON {"client":"…"}: клиент заказа (непустой, до 200 символов).
+func (s *Server) changeMarkingClient(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	var input struct {
+		Client string `json:"client"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		badRequest(c, "Не удалось прочитать клиента", "client")
+		return
+	}
+	if err := s.marking.SetClient(c.Request.Context(), id, input.Client); err != nil {
+		markingError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 func (s *Server) deleteMarkingFile(c *gin.Context) {

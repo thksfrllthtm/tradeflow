@@ -1,11 +1,14 @@
 package marking
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 )
 
 func parseFile(t *testing.T, name, sheet string) *Result {
@@ -200,5 +203,161 @@ func TestPendingApplyAsk(t *testing.T) {
 	}
 	if _, err := Export(result.Rows); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Проверено программой: только после проверки; строка с вопросом или в замечании — нет; строка изменилась после
+// проверки (или её нет в отпечатках) — нет; отпечатков нет (проверка до них) — по вопросам и замечаниям. В отпечаток
+// входят только значения: статус, подсказка, пустая ячейка вместо отсутствующей его не меняют.
+func TestCheckedCount(t *testing.T) {
+	row := func(sourceRow int, color, status string) Row {
+		return Row{SourceRow: sourceRow, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK}, "color": {Value: color, Status: status}}}
+	}
+	rows := []Row{row(2, "Чёрный", StatusOK), row(3, "Белый", StatusOK), row(4, "", StatusAsk), row(5, "Синий", StatusOK)}
+	prints := rowPrints(rows)
+	remarks := []Remark{{Rows: []int{3}, Field: "color"}}
+	if got := checkedCount(rows, false, prints, nil); got != 0 {
+		t.Errorf("без проверки: %d", got)
+	}
+	if got := checkedCount(rows, true, prints, remarks); got != 2 {
+		t.Errorf("после проверки: %d", got)
+	}
+	edited := []Row{row(2, "Красный", StatusOK), row(3, "Белый", StatusOK), row(4, "", StatusAsk), row(5, "Синий", StatusFixed), row(6, "Синий", StatusOK)}
+	edited[3].Cells["color"] = Cell{Value: "Синий", Status: StatusFixed, Note: "подсказка", By: ByHuman}
+	edited[3].Cells["heel"] = Cell{Status: StatusOK}
+	if got := checkedCount(edited, true, prints, remarks); got != 1 {
+		t.Errorf("строка 2 изменена, строки 6 нет в отпечатках: %d", got)
+	}
+	if got := checkedCount(edited, true, nil, remarks); got != 3 {
+		t.Errorf("проверка до отпечатков: %d", got)
+	}
+	if rowPrint(row(2, "Чёрный", StatusOK)) == rowPrint(row(2, "Чёрны", StatusOK)) {
+		t.Error("разные значения — один отпечаток")
+	}
+}
+
+// Отпечаток строки: ячейки правила (ByRule) не входят, ручная правка такой ячейки — входит; пустая ячейка = нет
+// ячейки; статус, подсказка, варианты не входят. Проверенная строка остаётся проверенной, если отпечаток тот же.
+func TestRowPrintRuleCells(t *testing.T) {
+	base := func() Row {
+		return Row{SourceRow: 2, Cells: map[string]Cell{
+			"brand":    {Value: "BONAVI", Status: StatusOK},
+			"tnved":    {Value: "36: 6403911100", Status: StatusOK, By: ByRule},
+			"document": {Value: "Декларация № 1", Status: StatusOK, By: ByRule},
+		}}
+	}
+	checked := base()
+	prints := rowPrints([]Row{checked})
+	for _, tc := range []struct {
+		name string
+		edit func(cells map[string]Cell)
+		same bool
+	}{
+		{"правило дало другой ТН ВЭД", func(c map[string]Cell) { c["tnved"] = Cell{Value: "36: 6403911800", Status: StatusOK, By: ByRule} }, true},
+		{"правило дало другой документ", func(c map[string]Cell) {
+			c["document"] = Cell{Value: "Сертификат № 2", Status: StatusOK, By: ByRule}
+		}, true},
+		{"ячейка правила опустела", func(c map[string]Cell) { c["tnved"] = Cell{Status: StatusOK} }, true},
+		{"человек вписал свой ТН ВЭД", func(c map[string]Cell) { c["tnved"] = Cell{Value: "36: 6403911800", Status: StatusOK, By: ByHuman} }, false},
+		{"человек вписал то же значение", func(c map[string]Cell) { c["tnved"] = Cell{Value: "36: 6403911100", Status: StatusOK, By: ByHuman} }, false},
+		{"пустая ячейка вместо отсутствующей", func(c map[string]Cell) { c["color"] = Cell{Status: StatusOK} }, true},
+		{"статус, подсказка, варианты", func(c map[string]Cell) {
+			c["brand"] = Cell{Value: "BONAVI", Status: StatusFixed, Note: "подсказка", Source: "bonavi", Options: []string{"BONAVI", "Bonavi"}}
+		}, true},
+		{"значение поля сайта", func(c map[string]Cell) { c["brand"] = Cell{Value: "BONAV", Status: StatusOK} }, false},
+	} {
+		row := base()
+		tc.edit(row.Cells)
+		if got := rowPrint(row) == rowPrint(checked); got != tc.same {
+			t.Errorf("%s: отпечаток тот же — %v, ожидалось %v", tc.name, got, tc.same)
+		}
+		want := 0
+		if tc.same {
+			want = 1
+		}
+		if got := checkedCount([]Row{row}, true, prints, nil); got != want {
+			t.Errorf("%s: проверено %d, ожидалось %d", tc.name, got, want)
+		}
+	}
+	// Порядок ключей map: те же ячейки, вставленные в другом порядке, — один отпечаток (много раз — map обходится
+	// случайно).
+	keys := []string{"brand", "color", "sizes", "article", "upper", "kind"}
+	want := ""
+	for i := range 20 {
+		row := Row{SourceRow: 2, Cells: map[string]Cell{}}
+		for j := range keys {
+			key := keys[(i+j)%len(keys)]
+			row.Cells[key] = Cell{Value: key + "-значение", Status: StatusOK}
+		}
+		if got := rowPrint(row); want == "" {
+			want = got
+		} else if got != want {
+			t.Fatalf("порядок %d: %s, ожидалось %s", i, got, want)
+		}
+	}
+	// Поле и значение разделены: «ab»+«c» и «a»+«bc» — разные отпечатки.
+	if rowPrint(Row{Cells: map[string]Cell{"ab": {Value: "c"}}}) == rowPrint(Row{Cells: map[string]Cell{"a": {Value: "bc"}}}) {
+		t.Error("склейка поля и значения")
+	}
+}
+
+// Границы счётчика проверенных строк.
+func TestCheckedCountBounds(t *testing.T) {
+	row := func(sourceRow int, status string) Row {
+		return Row{SourceRow: sourceRow, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK}, "color": {Value: "Чёрный", Status: status}}}
+	}
+	rows := []Row{row(2, StatusOK), row(3, StatusAsk), row(4, StatusFixed), row(5, StatusAI), row(6, StatusOK)}
+	all := rowPrints(rows)
+	partial := rowPrints(rows[:2])
+	for _, tc := range []struct {
+		name    string
+		checked bool
+		prints  map[string]string
+		remarks []Remark
+		want    int
+	}{
+		{"не проверяли", false, all, nil, 0},
+		{"не проверяли, старый заказ", false, nil, nil, 0},
+		{"старый заказ без отпечатков: без вопросов и замечаний", true, nil, []Remark{{Rows: []int{4}}}, 3},
+		{"пустые отпечатки — ни одна строка не проверена", true, map[string]string{}, nil, 0},
+		{"строк нет в отпечатках", true, partial, nil, 1},
+		{"замечание к нескольким строкам", true, all, []Remark{{Rows: []int{2, 5, 6}}}, 1},
+		{"замечание к строке с вопросом и к несуществующей", true, all, []Remark{{Rows: []int{3, 99}}}, 4},
+		{"несколько замечаний", true, all, []Remark{{Rows: []int{2}}, {Rows: []int{4}}, {Rows: []int{2}}}, 2},
+		{"замечание без строк", true, all, []Remark{{Field: "color"}}, 4},
+	} {
+		if got := checkedCount(rows, tc.checked, tc.prints, tc.remarks); got != tc.want {
+			t.Errorf("%s: %d, ожидалось %d", tc.name, got, tc.want)
+		}
+	}
+	if got := checkedCount(nil, true, nil, nil); got != 0 {
+		t.Errorf("пустая таблица: %d", got)
+	}
+}
+
+// Клиент заказа: обрезается; 200 букв (русских — считаются руны, не байты) — можно, 201 — нет; пусто и одни
+// пробелы — «Укажите клиента».
+func TestNormalizeClient(t *testing.T) {
+	long := strings.Repeat("я", 200)
+	for _, tc := range []struct{ name, in, want, message string }{
+		{"обрезка", "  ООО Ромашка\t", "ООО Ромашка", ""},
+		{"200 русских букв", long, long, ""},
+		{"200 букв и пробелы по краям", "  " + long + "  ", long, ""},
+		{"201 буква", long + "я", "", "Клиент не должен быть длиннее 200 символов"},
+		{"пусто", "", "", "Укажите клиента"},
+		{"одни пробелы", " \t\n ", "", "Укажите клиента"},
+		{"нулевой байт", "\x00", "", "Укажите клиента"},
+	} {
+		got, err := normalizeClient(tc.in)
+		if tc.message == "" {
+			if err != nil || got != tc.want {
+				t.Errorf("%s: %q, %v", tc.name, got, err)
+			}
+			continue
+		}
+		var validation *service.ValidationError
+		if !errors.As(err, &validation) || validation.Field != "client" || validation.Message != tc.message {
+			t.Errorf("%s: %q, %v, ожидалось %q", tc.name, got, err, tc.message)
+		}
 	}
 }

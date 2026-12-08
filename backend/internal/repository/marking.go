@@ -14,6 +14,7 @@ import (
 type MarkingFile struct {
 	ID          int64 `gorm:"primaryKey"`
 	Name        string
+	Client      string
 	Sheets      JSON `gorm:"type:jsonb"`
 	Sheet       string
 	TableRows   JSON `gorm:"type:jsonb"`
@@ -27,9 +28,16 @@ type MarkingFile struct {
 	CheckedAt   *time.Time
 	ExportedAt  *time.Time
 	SourceKey   string
-	CreatedBy   *int64
-	CreatedAt   time.Time `gorm:"default:now()"`
-	UpdatedAt   time.Time `gorm:"default:now()"`
+	// Строк проверено программой и отпечатки строк на момент проверки (NULL — проверка до отпечатков или её не было).
+	CheckedCount int
+	CheckedRows  JSON `gorm:"type:jsonb"`
+	// Строк отправлено на модерацию, на обработке, маркировки получены; пока никто не пишет (миграция 000080).
+	SentCount       int
+	ProcessingCount int
+	ReceivedCount   int
+	CreatedBy       *int64
+	CreatedAt       time.Time `gorm:"default:now()"`
+	UpdatedAt       time.Time `gorm:"default:now()"`
 	// CreatedByName — имя (или email) загрузившего; только чтение (MarkingFile), в таблице колонки нет.
 	CreatedByName string `gorm:"->;-:migration"`
 }
@@ -40,12 +48,17 @@ func (MarkingFile) TableName() string { return "marking_files" }
 type MarkingFileSummary struct {
 	ID            int64      `json:"id"`
 	Name          string     `json:"name"`
+	Client        string     `json:"client"`
 	Sheet         string     `json:"sheet"`
 	Rows          int        `json:"rows"`
 	Ready         int        `json:"ready"`
 	Ask           int        `json:"ask"`
 	Checked       bool       `json:"checked"`
 	Remarks       int        `json:"remarks"`
+	CheckedRows   int        `json:"checkedRows"`
+	Sent          int        `json:"sent"`
+	Processing    int        `json:"processing"`
+	Received      int        `json:"received"`
 	ExportedAt    *time.Time `json:"exportedAt"`
 	HasSource     bool       `json:"hasSource"`
 	CreatedByName string     `json:"createdByName"`
@@ -53,11 +66,13 @@ type MarkingFileSummary struct {
 }
 
 func (r *Repository) CreateMarkingFile(ctx context.Context, file *MarkingFile) error {
-	return r.db.WithContext(ctx).Create(file).Error
+	// checked_rows — NULL (не jsonb null): проверки ещё не было.
+	return r.db.WithContext(ctx).Omit("checked_rows").Create(file).Error
 }
 
 // MarkingFiles — файлы сотрудника userID; AllUsers (администратор) — файлы всех.
-// ponytail: без постраничной выдачи — последние 200 файлов; добавить offset, когда их станет больше.
+// ponytail: без постраничной выдачи — последние 1000 файлов, страница листает их сама по 25; серверная постраничная
+// выдача — когда заказов станет больше 1000.
 func (r *Repository) MarkingFiles(ctx context.Context, userID int64) ([]MarkingFileSummary, error) {
 	items := []MarkingFileSummary{}
 	query := r.db.WithContext(ctx).Table("marking_files AS f").Joins("LEFT JOIN users u ON u.id = f.created_by")
@@ -65,10 +80,12 @@ func (r *Repository) MarkingFiles(ctx context.Context, userID int64) ([]MarkingF
 		query = query.Where("f.created_by = ?", userID)
 	}
 	err := query.
-		Select(`f.id, f.name, f.sheet, f.row_count AS rows, f.ready_count AS ready, f.ask_count AS ask,
-			f.checked_at IS NOT NULL AS checked, f.remark_count AS remarks, f.exported_at, f.source_key <> '' AS has_source,
+		Select(`f.id, f.name, f.client, f.sheet, f.row_count AS rows, f.ready_count AS ready, f.ask_count AS ask,
+			f.checked_at IS NOT NULL AS checked, f.remark_count AS remarks, f.checked_count AS checked_rows,
+			f.sent_count AS sent, f.processing_count AS processing, f.received_count AS received,
+			f.exported_at, f.source_key <> '' AS has_source,
 			COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name, f.created_at`).
-		Order("f.created_at DESC, f.id DESC").Limit(200).Scan(&items).Error
+		Order("f.created_at DESC, f.id DESC").Limit(1000).Scan(&items).Error
 	return items, err
 }
 
@@ -102,6 +119,20 @@ func (r *Repository) updateMarkingFile(ctx context.Context, id int64, values map
 		return ErrNotFound
 	}
 	return result.Error
+}
+
+// MarkingFileCheckState — состояние проверки файла без таблицы: checked_at, checked_rows, remarks; нет — ErrNotFound.
+func (r *Repository) MarkingFileCheckState(ctx context.Context, id int64) (MarkingFile, error) {
+	var file MarkingFile
+	err := r.db.WithContext(ctx).Model(&MarkingFile{}).Select("checked_at, checked_rows, remarks").Where("id = ?", id).Take(&file).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return file, ErrNotFound
+	}
+	return file, err
+}
+
+func (r *Repository) SetMarkingFileClient(ctx context.Context, id int64, client string) error {
+	return r.updateMarkingFile(ctx, id, map[string]any{"client": client})
 }
 
 func (r *Repository) SetMarkingFileSource(ctx context.Context, id int64, key string) error {
@@ -144,7 +175,8 @@ func (r *Repository) updateMarkingFileOnSheet(ctx context.Context, id int64, she
 // SaveMarkingTable — таблица и её счётчики, только если лист записи — file.Sheet; пустая таблица (RowCount 0) —
 // только поверх пустой (иначе ErrMarkingTableNotEmpty). withRemarks — ещё и неразобранные замечания с их числом.
 func (r *Repository) SaveMarkingTable(ctx context.Context, file *MarkingFile, withRemarks bool) error {
-	values := map[string]any{"table_rows": file.TableRows, "row_count": file.RowCount, "ready_count": file.ReadyCount, "ask_count": file.AskCount}
+	values := map[string]any{"table_rows": file.TableRows, "row_count": file.RowCount, "ready_count": file.ReadyCount, "ask_count": file.AskCount,
+		"checked_count": file.CheckedCount}
 	if withRemarks {
 		values["remarks"], values["remark_count"] = file.Remarks, file.RemarkCount
 	}
@@ -154,22 +186,25 @@ func (r *Repository) SaveMarkingTable(ctx context.Context, file *MarkingFile, wi
 	return r.updateMarkingFileOnSheet(ctx, file.ID, file.Sheet, "", values, ErrMarkingSheetChanged)
 }
 
-// ReplaceMarkingSheet — таблица, разобранная заново по другому листу: проверка и отметка о выгрузке сбрасываются.
+// ReplaceMarkingSheet — таблица, разобранная заново по другому листу: проверка, счётчики этапов и отметка о выгрузке
+// сбрасываются.
 func (r *Repository) ReplaceMarkingSheet(ctx context.Context, file *MarkingFile) error {
 	return r.updateMarkingFile(ctx, file.ID, map[string]any{
 		"sheets": file.Sheets, "sheet": file.Sheet, "table_rows": file.TableRows,
 		"row_count": file.RowCount, "ready_count": file.ReadyCount, "ask_count": file.AskCount,
 		"remarks": JSON("[]"), "remark_count": 0, "check_count": 0, "check_ai": JSON("{}"),
-		"checked_at": nil, "exported_at": nil,
+		"checked_at": nil, "exported_at": nil, "checked_count": 0, "checked_rows": nil,
+		"sent_count": 0, "processing_count": 0, "received_count": 0,
 	})
 }
 
-// SaveMarkingCheck — итог проверки: замечания, их число, сколько сочетаний проверено, итог ИИ; время — сейчас.
+// SaveMarkingCheck — итог проверки: замечания, их число, сколько сочетаний проверено, итог ИИ, отпечатки строк и
+// сколько строк проверено; время — сейчас.
 // Только если лист записи — file.Sheet (проверяли его строки), иначе ErrMarkingSheetChanged.
 func (r *Repository) SaveMarkingCheck(ctx context.Context, file *MarkingFile) error {
 	return r.updateMarkingFileOnSheet(ctx, file.ID, file.Sheet, "", map[string]any{
 		"remarks": file.Remarks, "remark_count": file.RemarkCount, "check_count": file.CheckCount, "check_ai": file.CheckAI,
-		"checked_at": time.Now(),
+		"checked_rows": file.CheckedRows, "checked_count": file.CheckedCount, "checked_at": time.Now(),
 	}, ErrMarkingSheetChanged)
 }
 
