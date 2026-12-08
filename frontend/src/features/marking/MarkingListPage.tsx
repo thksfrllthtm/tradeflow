@@ -189,7 +189,7 @@ function createdText(iso: string, now: Date) {
   return `${day}, ${formatRuTime(date)}`
 }
 
-// Пять этапов в ряд: пройденные — зелёные с галочкой, текущий (первый незавершённый) — с остатком, дальше — серые.
+// Пять этапов в ряд: пройденные — зелёные с галочкой, текущий (первый незавершённый) — с жирным счётчиком, дальше — серые.
 function Stages({ item }: { item: MarkingFileSummary }) {
   const stages = orderStages(item)
   const now = currentStage(stages)
@@ -202,9 +202,9 @@ function Stages({ item }: { item: MarkingFileSummary }) {
           <span className={`mkl-dot ${state}`}>{done ? <CheckIcon size={12} /> : index + 1}</span>
           <ProgressBar value={stage.done} max={stage.total} tone={done ? 'ok' : undefined} label={`${STAGE_TITLES[index]}: ${stage.done}/${stage.total}`} />
         </span>
-        {/* Остаток — с переносом на свою строку, если не помещается рядом со счётчиком: на соседний этап не наезжает. */}
+        {/* «не начато» — с переносом на свою строку, если не помещается рядом со счётчиком: на соседний этап не наезжает. */}
         <span className="mkl-stage-count"><span>{stage.done}/{stage.total}</span>
-          {state === 'current' && (stage.done === 0 ? <em className="mkl-idle">не начато</em> : <em>осталось {stage.total - stage.done}</em>)}</span>
+          {state === 'current' && stage.done === 0 && <em>не начато</em>}</span>
       </li>
     })}
   </ol>

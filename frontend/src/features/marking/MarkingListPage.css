@@ -48,10 +48,9 @@ th .mkl-stages li { color: var(--tf-text-2); font-size: var(--fs-xs); line-heigh
 td .mkl-stages li { display: grid; gap: 4px; min-width: 0; }
 .mkl-stage-line { display: flex; align-items: center; gap: 6px; }
 .mkl-stage-line .progress { flex: 1 1 auto; }
-/* Счётчик и остаток: не помещаются рядом — остаток уходит на свою строку. */
+/* Счётчик и «не начато»: не помещаются рядом — подпись уходит на свою строку. */
 .mkl-stage-count { display: flex; flex-wrap: wrap; gap: 0 6px; color: var(--tf-faint); font-family: var(--tf-mono); font-size: var(--fs-xs); line-height: var(--lh-xs); }
-.mkl-stage-count em { color: var(--tf-warn-text); font-family: var(--tf-font); font-style: normal; font-weight: 500; white-space: nowrap; }
-.mkl-stage-count em.mkl-idle { color: var(--tf-muted); font-weight: 400; }
+.mkl-stage-count em { color: var(--tf-muted); font-family: var(--tf-font); font-style: normal; font-weight: 400; white-space: nowrap; }
 .mkl-stages .done .mkl-stage-count { color: var(--tf-ok); }
 .mkl-stages .current .mkl-stage-count { color: var(--tf-text); font-weight: 600; }
 

@@ -193,17 +193,17 @@ describe('MarkingListPage', () => {
       expect(screen.queryByText(/Борис/)).toBeNull()
     })
 
-    it('ход работы: пройденные, текущий с остатком или «не начато», ещё не дошли', async () => {
+    it('ход работы: пройденные, текущий (не начатый — с «не начато»), ещё не дошли', async () => {
       await openList()
 
       expect(stageStates('заказ.xlsx')).toEqual(['current', 'todo', 'todo', 'todo', 'todo'])
-      expect(stageCounts('заказ.xlsx')).toEqual(['410/443осталось 33', '0/443', '0/443', '0/443', '0/443'])
+      expect(stageCounts('заказ.xlsx')).toEqual(['410/443', '0/443', '0/443', '0/443', '0/443'])
 
       expect(stageStates('Ёлки.xlsx')).toEqual(['done', 'current', 'todo', 'todo', 'todo'])
       expect(stageCounts('Ёлки.xlsx')).toEqual(['316/316', '0/316не начато', '0/316', '0/316', '0/316'])
 
       expect(stageStates('обувь.xlsx')).toEqual(['done', 'done', 'current', 'todo', 'todo'])
-      expect(stageCounts('обувь.xlsx')[2]).toBe('6/316осталось 310')
+      expect(stageCounts('обувь.xlsx')[2]).toBe('6/316')
       // Полоски — с подписью этапа и счётчиком.
       expect(within(row('обувь.xlsx')).getAllByRole('progressbar').map((bar) => bar.getAttribute('aria-label'))).toEqual([
         '1. Заполнено: 316/316', '2. Проверено программой: 316/316', '3. Отправлено на модерацию: 6/316',
