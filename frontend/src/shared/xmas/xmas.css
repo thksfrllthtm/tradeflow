@@ -44,6 +44,6 @@
 .rc-thread:has(> .xmas-scene) { position: relative; container-type: inline-size }
 .xmas-scene { position: absolute; inset: 0; pointer-events: none } /* вне потока: иначе gap ленты сдвигает текст */
 .xmas-scene img { position: absolute; bottom: 11px }
-.xmas-scene .left { left: 0 }
-.xmas-scene .right { right: 0 }
+.xmas-scene .left { left: 20px }
+.xmas-scene .right { right: 20px }
 @container (max-width: 779px) { .xmas-scene { display: none } }
