@@ -304,7 +304,7 @@ const selected = () => Array.from(grid().querySelectorAll('td[aria-selected="tru
 const activeCell = () => { const td = grid().querySelector('td.mk-active'); return td ? nameOf(td) : null }
 // Окошко, открытое сейчас (одно на страницу).
 const openDialog = () => screen.getByRole('dialog')
-// Ctrl+Enter — заполнить выделенное (из поиска или поля окошка либо с ячейки таблицы).
+// Ctrl+Enter — в окошке то же, что Enter (в таблице ничего не делает).
 const ctrlEnter = (user: Ev) => user.keyboard('{Control>}{Enter}{/Control}')
 // Решение во вкладке «Вопросы» по подписи кнопки («Материал верха: «иск. кожа», 2 ячейки»): фильтр столбца на его
 // текст, выделены все его ячейки, окошко первой открыто — его и возвращает.
@@ -312,11 +312,10 @@ async function openDecision(user: Ev, name: string | RegExp) {
   await user.click(within(sidePanel('Вопросы')).getByRole('button', { name }))
   return openDialog()
 }
-// Решение целиком: открыть, подсветить пункт (при нескольких выделенных щелчок только подсвечивает), Ctrl+Enter.
+// Решение целиком: открыть и выбрать пункт — заполняются все выделенные ячейки решения.
 async function fillDecision(user: Ev, name: string | RegExp, option: string) {
   const popup = await openDecision(user, name)
   await user.click(within(popup).getByRole('option', { name: option }))
-  await ctrlEnter(user)
 }
 // После заполнения открыто окошко следующего решения под его фильтром столбца — закрыть окошко и снять фильтр.
 async function backToTable(user: Ev) {
@@ -338,28 +337,28 @@ async function selectColumn(user: Ev, title: string, sourceRow: number) {
   await user.click(cellButton(title, sourceRow))
   fireEvent.keyDown(cellButton(title, sourceRow), { key: ' ', code: 'Space', ctrlKey: true })
 }
-// Заполнить выделенное: окошко активной (Enter), пункт списка — подсветить, Ctrl+Enter.
+// Заполнить выделенное: окошко активной (Enter) и щелчок по пункту списка.
 async function fillSelected(user: Ev, option: string) {
   await user.keyboard('{Enter}')
   await user.click(within(openDialog()).getByRole('option', { name: option }))
-  await ctrlEnter(user)
 }
-// То же для текстового поля: окошко активной, текст в поле, Ctrl+Enter.
+// То же для текстового поля: окошко активной, текст в поле, Enter.
 async function fillSelectedText(user: Ev, value: string) {
   await user.keyboard('{Enter}')
   const input = within(openDialog()).getByRole('textbox')
   await user.clear(input)
-  await user.type(input, value)
-  await ctrlEnter(user)
+  await user.type(input, `${value}{Enter}`)
 }
-// Полоса заполнения (внизу окошка ячейки); нет — null. Что заполнится — текстом частей через пробел, стрелка — «→»:
-// «“иск. кожа” → Текстиль · 2 ячейки».
-const fillBar = () => screen.queryByRole('group', { name: 'Заполнение выделенного' })
-const fillBarText = () => {
-  const what = fillBar()?.querySelector('.mk-fillbar-what')
-  return what ? Array.from(what.children, (el) => el.tagName.toLowerCase() === 'svg' ? '→' : el.textContent).join(' ') : null
+// Низ окошка ячейки: галочка «Все с текстом «…»» (нет — null); её подпись с числом — «Все с текстом «иск. кожа» · 3»;
+// строка «Выбор заполнит N ячеек» (нет — null).
+const sameBox = () => document.querySelector<HTMLInputElement>('.mk-pop-cell .mk-same input')
+const sameText = () => {
+  const label = document.querySelector('.mk-pop-cell .mk-same')
+  return label ? `${label.querySelector('.mk-filter-text')?.textContent} · ${label.querySelector('.mk-filter-n')?.textContent}` : null
 }
-const fillButton = () => within(fillBar() as HTMLElement).getByRole('button', { name: /^Заполнить/ }) as HTMLButtonElement
+const popNote = () => document.querySelector('.mk-pop-cell .mk-pop-note')?.textContent ?? null
+// Кнопок «Заполнить…» в окошке нет.
+const noFillButton = () => expect(screen.queryByRole('button', { name: /^Заполнить/ })).toBeNull()
 // Чип фильтра столбца в нижней строке (текст без крестика); нет — null.
 const filterChip = () => document.querySelector('.mk-filter-chip')?.textContent ?? null
 // Окошко фильтра столбца: кнопка «Фильтр: {полное название}» в заголовке, диалог «Фильтр: …» (портал в <body>).
@@ -612,7 +611,6 @@ describe('MarkingPage', () => {
 
       // Дальше — окошки следующих решений открываются сами: пустой пол (строки 3, 4 выделены), затем размеры строки 3.
       await user.click(within(dialog('Пол')).getByRole('option', { name: 'Женский' }))
-      await ctrlEnter(user)
       const sizes = within(dialog('Размеры')).getByRole('textbox', { name: 'Размеры, строка 2' })
       await user.type(sizes, '{Enter}')
 
@@ -996,7 +994,7 @@ describe('MarkingPage', () => {
       expect(numbers.map((td) => td.title)).toEqual(['Строка 3 в файле', 'Строка 4 в файле', 'Строка 5 в файле'])
     })
 
-    it('щелчок открывает окошко с поиском и списком — без сведений о файле (они в строке fx) и без переключателя «Куда»; повторный щелчок закрывает', async () => {
+    it('щелчок открывает окошко с поиском и списком — без сведений о файле (они в строке fx); внизу галочка «Все с текстом»; повторный щелчок закрывает', async () => {
       const { user } = await openFile()
 
       const popup = await openCell(user, 'Материал верха', 2)
@@ -1014,9 +1012,11 @@ describe('MarkingPage', () => {
       expect(document.activeElement).toBe(within(popup).getByRole('combobox', { name: 'Поиск по списку' }))
       const list = within(popup).getByRole('listbox', { name: 'Материал верха' })
       expect(optionNames(list)).toEqual(['Искусственная кожа', 'Натуральная кожа', 'Текстиль', 'Шёлк'])
-      // Куда заполнять — задаёт выделение: переключателя «Куда» нет.
+      // Внизу — галочка по тексту из файла (у всех 4 ячеек столбца «иск. кожа»), не отмечена; переключателя «Куда» нет.
+      expect(sameText()).toBe('Все с текстом «иск. кожа» · 4')
+      expect(sameBox()?.checked).toBe(false)
       expect(within(popup).queryByRole('radiogroup')).toBeNull()
-      expect(within(popup).queryByRole('radio')).toBeNull()
+      expect(popNote()).toBeNull()
 
       await user.click(cellButton('Материал верха', 2))
 
@@ -1024,7 +1024,7 @@ describe('MarkingPage', () => {
       expect(cellButton('Материал верха', 2).getAttribute('aria-expanded')).toBe('false')
     })
 
-    it('решение ИИ: «Решил ИИ: …» и текст из файла — в строке fx, не в окошке; одна ячейка не вопрос — полосы заполнения нет', async () => {
+    it('решение ИИ: «Решил ИИ: …» и текст из файла — в строке fx, не в окошке; одна ячейка, текст уникален — низа окошка нет', async () => {
       const { user } = await openFile()
 
       const popup = await openCell(user, 'Пол', 2)
@@ -1034,11 +1034,11 @@ describe('MarkingPage', () => {
       expect(within(popup).queryByText('муж')).toBeNull()
       expect(within(popup).queryByText('Решил ИИ: DeepSeek')).toBeNull()
       expect(within(popup).queryByRole('checkbox')).toBeNull()
-      // Одна выделенная ячейка: ответ — только в неё, полосы нет.
-      expect(fillBar()).toBeNull()
+      // Одна выделенная ячейка, «муж» только в ней: ни галочки, ни строки «Выбор заполнит…».
+      expect(popup.querySelector('.mk-pop-foot')).toBeNull()
     })
 
-    it('пустой текст в файле — в строке fx «в файле · строка N» и «не указано»; решение «(пусто)» — полоса', async () => {
+    it('пустой текст в файле — в строке fx «в файле · строка N» и «не указано»; решение «(пусто)» — галочка «Все пустые в столбце»', async () => {
       const { user } = await openFile()
 
       const popup = await openCell(user, 'Пол', 3)
@@ -1047,17 +1047,19 @@ describe('MarkingPage', () => {
       expect(within(popup).queryByText(/не указано/)).toBeNull()
       await user.keyboard('{Escape}')
 
-      // Решение «(пусто)» — строки 3 и 4: полоса есть.
+      // Решение «(пусто)» — строки 3 и 4: галочка описывает выделение (отмечена), строки «Выбор заполнит…» нет.
       await openDecision(user, /^Пол:/)
       expect(selected()).toEqual(['Пол, строка 2', 'Пол, строка 3'])
-      expect(fillBarText()).toBe('(пусто) → выберите значение · 2 ячейки')
+      expect(sameText()).toBe('Все пустые в столбце · 2')
+      expect(sameBox()?.checked).toBe(true)
+      expect(popNote()).toBeNull()
     })
 
     it('одна выделенная ячейка — ответ только в неё; дальше — окошко следующего вопроса того же столбца', async () => {
       const { user } = await openFile()
       const popup = await openCell(user, 'Материал верха', 2)
-      // Одна выделенная ячейка — полосы нет.
-      expect(fillBar()).toBeNull()
+      // Одна выделенная ячейка — строки «Выбор заполнит…» нет.
+      expect(popNote()).toBeNull()
 
       await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
 
@@ -1066,13 +1068,13 @@ describe('MarkingPage', () => {
       // В строке 2 вопросов не осталось.
       expect(tabs()).toBe('Все 4 · С вопросами 2 · Правки человека 1 · ИИ 1 · ИИ заменил 0 · С замечаниями 0')
       expect(askCells()).toBe('Остались ячейки без ответа: 4')
-      // Следующий вопрос — того же столбца (строка 3); одна выделенная — полосы нет.
+      // Следующий вопрос — того же столбца (строка 3); одна выделенная — строки «Выбор заполнит…» нет.
       expectOpen('Материал верха', 3)
       expect(selected()).toEqual(['Материал верха, строка 2'])
-      expect(fillBar()).toBeNull()
+      expect(popNote()).toBeNull()
     })
 
-    it('решение целиком (Ctrl+Enter) — во все ячейки с той же ошибкой; открывается следующее решение', async () => {
+    it('решение целиком (выбор пункта) — во все ячейки с той же ошибкой; открывается следующее решение', async () => {
       const { user } = await openFile()
 
       await fillDecision(user, /^Материал верха:/, 'Текстиль')
@@ -1454,7 +1456,6 @@ describe('MarkingPage', () => {
       await selectCells(user, 'Торговая марка', [2, 3, 4])
       await user.keyboard('{Enter}')
       await user.click(within(dialog('Торговая марка')).getByRole('option', { name: 'Adidas' }))
-      await ctrlEnter(user)
       // ok → правки человека (строки 2–4).
       expect(tabs()).toBe('Все 4 · С вопросами 3 · Правки человека 3 · ИИ 2 · ИИ заменил 0 · С замечаниями 0')
       await backToTable(user)
@@ -1501,8 +1502,8 @@ describe('MarkingPage', () => {
       await backToTable(user)
 
       const popup = await openCell(user, 'Материал верха', 2)
-      // Ячейка уже не вопрос, выделена одна — полосы нет, ответ только в неё.
-      expect(fillBar()).toBeNull()
+      // Ячейка уже не вопрос, выделена одна — строки «Выбор заполнит…» нет, ответ только в неё.
+      expect(popNote()).toBeNull()
       await user.click(within(popup).getByRole('option', { name: 'Натуральная кожа' }))
       // Ячейка не была вопросом — окошко закрывается.
       noDialog()
@@ -1555,8 +1556,8 @@ describe('MarkingPage', () => {
       expect(within(popup).queryByRole('checkbox')).toBeNull()
       expect(within(popup).queryByRole('combobox')).toBeNull()
       expect(within(popup).queryByRole('radiogroup')).toBeNull()
-      // Текстовое поле, одна ячейка — полосы нет.
-      expect(fillBar()).toBeNull()
+      // Текст «36--41» только в этой строке, выделена одна — низа окошка (галочки, «Выбор заполнит…») нет.
+      expect(popup.querySelector('.mk-pop-foot')).toBeNull()
 
       await user.clear(input)
       await user.type(input, ' 36-41 ')
@@ -1949,7 +1950,6 @@ describe('MarkingPage', () => {
       expect(filterChip()).toBe('Размеры: в файле (пусто) · вопросы')
       expect(selected()).toEqual(['Размеры, строка 3'])
       noDialog()
-      expect(fillBar()).toBeNull()
       await user.keyboard('{Enter}')
       expectOpen('Размеры', 4)
       const popup = dialog('Размеры')
@@ -1970,17 +1970,18 @@ describe('MarkingPage', () => {
       return data
     }
 
-    it('пустые вопросы столбца (под «Вопросы» Ctrl+Пробел) — заполняются, заполненные не трогаются; тексты разные — без кавычек', async () => {
+    it('пустые вопросы столбца (под «Вопросы» Ctrl+Пробел) — заполняются, заполненные не трогаются; тексты разные — галочка не отмечена', async () => {
       const { user } = await openFile(suede())
       // Под «Вопросы» строка 5 (верх «как есть») скрыта: Ctrl+Пробел выделяет вопросы верха строк 2–4.
       await pickFilter(user, 'С вопросами')
       await selectColumn(user, 'Материал верха', 2)
       expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2', 'Материал верха, строка 3'])
       await user.keyboard('{Enter}')
+      // Текст в файле у выделенных разный — галочка (по «иск. кожа» строк 2, 3, 5) выделение не описывает.
+      expect(sameText()).toBe('Все с текстом «иск. кожа» · 3')
+      expect(sameBox()?.checked).toBe(false)
+      expect(popNote()).toBe('Выбор заполнит 3 ячейки')
       await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Шёлк' }))
-      // Текст в файле у выделенных разный — без кавычек.
-      expect(fillBarText()).toBe('→ Шёлк · 3 ячейки')
-      await ctrlEnter(user)
       await backToTable(user)
       await pickFilter(user, 'Все')
 
@@ -1993,10 +1994,11 @@ describe('MarkingPage', () => {
       const { user } = await openFile()
       await selectColumn(user, 'Материал верха', 2)
       await user.keyboard('{Enter}')
+      // У всех ячеек столбца один текст «иск. кожа» — весь столбец и есть «Все с текстом»: галочка отмечена.
+      expect(sameText()).toBe('Все с текстом «иск. кожа» · 4')
+      expect(sameBox()?.checked).toBe(true)
+      expect(popNote()).toBeNull()
       await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Шёлк' }))
-      // У всех ячеек столбца один текст «иск. кожа».
-      expect(fillBarText()).toBe('“иск. кожа” → Шёлк · 4 ячейки')
-      await user.click(fillButton())
       await backToTable(user)
 
       expect([2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Шёлк', 'Шёлк', 'Шёлк', 'Шёлк'])
@@ -2013,11 +2015,12 @@ describe('MarkingPage', () => {
       expect([2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Шёлк', 'Шёлк', 'выберите', 'иск. кожа'])
     })
 
-    it('одна ячейка без такой же ошибки — полосы нет; выбор — только в неё', async () => {
+    it('одна ячейка без такой же ошибки — галочка не отмечена; выбор — только в неё', async () => {
       const { user } = await openFile()
       // Строка 5: «иск. кожа» как есть — тот же текст ещё в строках 2–4 с другими значениями.
       const popup = await openCell(user, 'Материал верха', 5)
-      expect(fillBar()).toBeNull()
+      expect(sameBox()?.checked).toBe(false)
+      expect(popNote()).toBeNull()
 
       await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
 
@@ -2046,7 +2049,7 @@ describe('MarkingPage', () => {
       const popup = await openCell(user, 'Размеры', 2)
       expect(within(popup).queryByRole('radiogroup')).toBeNull()
       expect(within(popup).queryByRole('radio')).toBeNull()
-      expect(within(popup).queryByText('Куда')).toBeNull()
+      expect(within(popup).queryByText(/^Куда/)).toBeNull()
       await user.clear(within(popup).getByRole('textbox'))
       await user.type(within(popup).getByRole('textbox'), '37{Enter}')
       expect(tableCell(2, 'Размеры')).toBe('37')
@@ -2652,27 +2655,29 @@ describe('MarkingPage', () => {
       })
     })
 
-    it('выделение — только по видимым строкам: строка ушла из «Вопросы» после ответа — её ячейка не выделена и не считается в полосе', async () => {
+    it('выделение — только по видимым строкам: строка ушла из «Вопросы» (отмена) — её ячейка не выделена, не считается и не заполняется', async () => {
       const { user } = await openFile()
+      // Марка строки 5 очищена — вопрос, строка 5 видна под «Вопросы».
+      await user.click(cellButton('Торговая марка', 5))
+      await user.keyboard('{Delete}')
       await pickFilter(user, 'С вопросами')
-      await user.click(cellButton('Пол', 4))
-      fireEvent.keyDown(cellButton('Пол', 4), { key: ' ', code: 'Space', ctrlKey: true })
+      await user.click(cellButton('Пол', 2))
+      fireEvent.keyDown(cellButton('Пол', 2), { key: ' ', code: 'Space', ctrlKey: true })
+      expect(selected()).toEqual(['Пол, строка 1', 'Пол, строка 2', 'Пол, строка 3', 'Пол, строка 4'])
+
+      // Отмена очистки: строка 5 снова без вопросов и уходит из фильтра — выделены три видимые.
+      await user.keyboard('{Control>}z{/Control}')
+      expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле', 'Строка 3 в файле', 'Строка 4 в файле'])
       expect(selected()).toEqual(['Пол, строка 1', 'Пол, строка 2', 'Пол, строка 3'])
 
-      // Enter не сбрасывает выделение; щелчок по пункту при нескольких выделенных только подсвечивает, Enter — ответ в
-      // активную (строка 4): у неё вопросов больше нет.
       await user.keyboard('{Enter}')
-      const popup = dialog('Пол')
-      await user.click(within(popup).getByRole('option', { name: 'Женский' }))
-      expect(fillBarText()).toBe('→ Женский · 3 ячейки')
-      await user.keyboard('{Enter}')
+      expect(popNote()).toBe('Выбор заполнит 3 ячейки')
+      await user.click(within(dialog('Пол')).getByRole('option', { name: 'Мужской' }))
+      await backToTable(user)
+      await pickFilter(user, 'Все')
 
-      expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле', 'Строка 3 в файле'])
-      expect(selected()).toEqual(['Пол, строка 1', 'Пол, строка 2'])
-      // Окошко закрыто — полосы нет; открыто снова (подсвечено значение ячейки) — в полосе только видимые выделенные.
-      expect(fillBar()).toBeNull()
-      fireEvent.keyDown(cellButton('Пол', 2), { key: 'Enter' })
-      expect(fillBarText()).toBe('→ Мужской · 2 ячейки')
+      // Строка 5 (скрытая на момент выбора) не тронута.
+      expect([2, 3, 4, 5].map((row) => tableCell(row, 'Пол'))).toEqual(['Мужской', 'Мужской', 'Мужской', 'Женский'])
     })
 
     it('выделены две, одна строка ушла из фильтра (отмена) — Delete на оставшейся видимой выделенной срабатывает', async () => {
@@ -2912,13 +2917,12 @@ describe('MarkingPage', () => {
 
     it('правки ячейкой, решением и столбцом отменяются и возвращаются по шагу', async () => {
       const { user } = await openFile()
-      // Одна ячейка-вопрос (полосы нет); дальше открылся вопрос строки 3 — закрываем.
+      // Одна ячейка-вопрос; дальше открылся вопрос строки 3 — закрываем.
       let popup = await openCell(user, 'Материал верха', 2)
       await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
       await user.keyboard('{Escape}')
-      // Одна ячейка не вопрос — полосы нет, ответ только в неё.
+      // Одна ячейка не вопрос — ответ только в неё.
       popup = await openCell(user, 'Материал верха', 4)
-      expect(fillBar()).toBeNull()
       await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
       // Решение «(пусто)» в поле.
       await fillDecision(user, /^Пол:/, 'Женский')
@@ -2934,7 +2938,7 @@ describe('MarkingPage', () => {
       expect(uppers()).toEqual(['Текстиль', 'выберите', 'Шёлк', 'иск. кожа'])
     })
 
-    it('заполнение всего столбца (Ctrl+Пробел, Ctrl+Enter) отменяется одним шагом', async () => {
+    it('заполнение всего столбца (Ctrl+Пробел, выбор пункта) отменяется одним шагом', async () => {
       const { user } = await openFile()
       await selectColumn(user, 'Материал верха', 2)
       await fillSelected(user, 'Шёлк')
@@ -3114,9 +3118,8 @@ describe('MarkingPage', () => {
       expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
       expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
 
-      // Решение целиком (Ctrl+Enter): верх строк 2 и 3 — осталось два решения.
+      // Решение целиком (выбор пункта): верх строк 2 и 3 — осталось два решения.
       await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Текстиль' }))
-      await ctrlEnter(user)
 
       expect(answerButton()?.textContent).toBe('Ответить на 2')
       expect(tabCount('С вопросами')).toBe(2)
@@ -4919,7 +4922,7 @@ describe('MarkingPage', () => {
     })
   })
 
-  describe('цвет ячеек и полоса заполнения у одной ячейки', () => {
+  describe('цвет ячеек и низ окошка у одной ячейки', () => {
     it('fixed без автора (словарь) — без mk-fixed, с пояснением в title; человек и расчёт — mk-fixed', async () => {
       const data = sample()
       data.rows[0].cells.sizes = cell('36-40', '36-41', 'fixed', { by: 'человек' })
@@ -4986,26 +4989,28 @@ describe('MarkingPage', () => {
       expect(tableTd(4, 'Материал верха').title).toBe('')
     })
 
-    it('одна выделенная ячейка: не вопрос (ok, ИИ, исправлено), текстовое поле, вопрос — полосы нет', async () => {
+    it('одна выделенная ячейка: не вопрос (ok, ИИ, исправлено), текстовое поле, вопрос — строки «Выбор заполнит…» нет', async () => {
       const { user } = await openFile()
 
       // Последние два — вопросы: такая же ошибка ещё в строке 3; в файле пусто.
       for (const [title, row] of [['Торговая марка', 5], ['Пол', 2], ['Материал верха', 4], ['Материал верха', 5], ['Размеры', 3], ['Размеры', 2], ['Материал верха', 2], ['Пол', 3]] as [string, number][]) {
         await openCell(user, title, row)
-        expect(fillBar(), `${title}, строка файла ${row}`).toBeNull()
+        expect(popNote(), `${title}, строка файла ${row}`).toBeNull()
         await user.keyboard('{Escape}')
         noDialog()
       }
     })
 
-    it('вопрос с единственным среди вопросов текстом, который есть и в других строках с другим значением, — полосы нет, ответ только в ячейку', async () => {
+    it('вопрос с единственным среди вопросов текстом, который есть и в других строках с другим значением, — галочка не отмечена, ответ только в ячейку', async () => {
       const data = sample()
       // Строка 3: «Иск. Кожа» — тот же нормализованный текст, что у строк 4, 5 (другие значения); строка 2 — другой текст.
       data.rows[0].cells.upper = cell('кожзам', 'Текстиль', 'ok')
       const { user } = await openFile(data)
 
       const popup = await openCell(user, 'Материал верха', 3)
-      expect(fillBar()).toBeNull()
+      expect(sameText()).toBe('Все с текстом «Иск. Кожа» · 3')
+      expect(sameBox()?.checked).toBe(false)
+      expect(popNote()).toBeNull()
       await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
 
       // Следующий вопрос — пол строки 3, решение «(пусто)» из двух ячеек: открыто оно; снимаем его фильтр.
@@ -5015,138 +5020,128 @@ describe('MarkingPage', () => {
     })
   })
 
-  describe('заполнение выделенного: полоса, Ctrl+Enter, переход к следующему решению', () => {
+  describe('заполнение выделенного: выбор в окошке, переход к следующему решению', () => {
     const shownLine = shownStatus
-    // n одинаковых строк без вопросов: марка «Adidas» как есть.
+    // n строк без вопросов: марка «Adidas» как есть; у последней текст в файле другой — «Все с текстом» выделение
+    // столбца не описывает, строка «Выбор заполнит N…» видна.
     function sameRows(n: number) {
       const data = answered()
       const template = data.rows[3]
       data.rows = Array.from({ length: n }, (_, i) => ({ sourceRow: i + 2, cells: { ...template.cells } }))
+      data.rows[n - 1].cells = { ...template.cells, brand: cell('adidas originals', 'Adidas', 'ok') }
       return data
     }
 
-    it('полоса решения: «“иск. кожа” → выберите значение · 2 ячейки», «Заполнить» недоступна; после выбора пункта — значение, кнопка доступна', async () => {
+    it('решение: внизу окошка «Выбор заполнит 2 ячейки», кнопки «Заполнить» нет; щелчок по пункту заполняет обе', async () => {
       const { user } = await openFile()
 
-      await openDecision(user, /^Материал верха:/)
+      const popup = await openDecision(user, /^Материал верха:/)
 
-      expect(fillBarText()).toBe('“иск. кожа” → выберите значение · 2 ячейки')
-      expect(fillButton().disabled).toBe(true)
-      expect(fillButton().textContent).toBe('Заполнить 2 · Ctrl+Enter')
-      expect(fillButton().getAttribute('aria-keyshortcuts')).toBe('Control+Enter')
+      expect(popNote()).toBe('Выбор заполнит 2 ячейки')
+      noFillButton()
+      expect(within(popup).queryAllByRole('button')).toEqual([])
+      expect([2, 3].map((row) => tableCell(row, 'Материал верха'))).toEqual(['выберите', 'выберите'])
 
-      await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Текстиль' }))
+      await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
 
-      expect(fillBarText()).toBe('“иск. кожа” → Текстиль · 2 ячейки')
-      expect(fillButton().disabled).toBe(false)
+      expect(screen.getByText('Заполнены 2 ячейки')).toBeTruthy()
+      await backToTable(user)
+      expect([2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
     })
 
-    it('полоса — внизу окошка ячейки (после списка), вне окошка её нет; окошко закрыто — полосы нет', async () => {
+    it('низ окошка (галочка, «Выбор заполнит…») — после списка, последним; окошко закрыто — его нет', async () => {
       const { user } = await openFile()
       await selectCells(user, 'Материал верха', [2, 3])
-      expect(fillBar()).toBeNull()
+      expect(document.querySelector('.mk-pop-foot')).toBeNull()
 
       await user.keyboard('{Enter}')
       const popup = dialog('Материал верха')
-      const bars = screen.getAllByRole('group', { name: 'Заполнение выделенного' })
-      expect(bars).toHaveLength(1)
-      expect(popup.contains(bars[0])).toBe(true)
-      expect(popup.lastElementChild).toBe(bars[0])
-      expect(within(popup).getByRole('listbox').compareDocumentPosition(bars[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      const foot = popup.querySelector('.mk-pop-foot') as HTMLElement
+      expect(popup.lastElementChild).toBe(foot)
+      expect(within(popup).getByRole('listbox').compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      // Окошко активной (строка 3, «Иск. Кожа»): тот же текст во всех 4 строках.
+      expect(sameText()).toBe('Все с текстом «Иск. Кожа» · 4')
+      expect(popNote()).toBe('Выбор заполнит 2 ячейки')
 
-      // «Заполнить» щелчком: окошко не закрылось до заполнения, ячейки заполнены.
+      // Выбор щелчком заполняет обе выделенные.
       await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
-      expect(dialog('Материал верха')).toBe(popup)
-      await user.click(fillButton())
       await backToTable(user)
       expect([2, 3].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Текстиль', 'Текстиль'])
 
       await selectCells(user, 'Материал верха', [2, 3])
       await user.keyboard('{Enter}')
-      expect(fillBar()).not.toBeNull()
+      expect(popNote()).toBe('Выбор заполнит 2 ячейки')
       await user.keyboard('{Escape}')
       noDialog()
-      expect(fillBar()).toBeNull()
+      expect(document.querySelector('.mk-pop-foot')).toBeNull()
     })
 
-    it('склонения в полосе и тосте: 2 ячейки, 5 ячеек, 21 ячейка — «Заполнены 2 ячейки», «Заполнено 5 ячеек», «Заполнена 21 ячейка»', async () => {
+    it('склонения в строке «Выбор заполнит…» и тосте: 2 ячейки, 5 ячеек, 21 ячейку — «Заполнены 2 ячейки», «Заполнено 5 ячеек», «Заполнена 21 ячейка»', async () => {
       const cases: [number, string, string][] = [
-        [2, '“Adidas” → Nike · 2 ячейки', 'Заполнены 2 ячейки'],
-        [5, '“Adidas” → Nike · 5 ячеек', 'Заполнено 5 ячеек'],
-        [21, '“Adidas” → Nike · 21 ячейка', 'Заполнена 21 ячейка'],
+        [2, 'Выбор заполнит 2 ячейки', 'Заполнены 2 ячейки'],
+        [5, 'Выбор заполнит 5 ячеек', 'Заполнено 5 ячеек'],
+        [21, 'Выбор заполнит 21 ячейку', 'Заполнена 21 ячейка'],
       ]
-      for (const [n, bar, toast] of cases) {
+      for (const [n, note, toast] of cases) {
         const { user } = await openFile(sameRows(n))
         await selectColumn(user, 'Торговая марка', 2)
         await user.keyboard('{Enter}')
+        expect(popNote(), String(n)).toBe(note)
         await user.click(within(dialog('Торговая марка')).getByRole('option', { name: 'Nike' }))
-        expect(fillBarText(), String(n)).toBe(bar)
-        await ctrlEnter(user)
         expect(screen.getByText(toast), String(n)).toBeTruthy()
         cleanup()
       }
     })
 
-    it('из решения исключена строка (Ctrl+щелчок) — полоса и заполнение только по оставшимся', async () => {
+    it('из решения исключена строка (Ctrl+щелчок) — «Выбор заполнит…» и заполнение только по оставшимся', async () => {
       // «иск. кожа» — вопросы в строках 2, 3, 4.
       const data = sample()
       data.rows[2].cells.upper = cell('иск. кожа', '', 'ask')
       const { user } = await openFile(data)
-      const popup = await openDecision(user, /^Материал верха:/)
-      await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
+      await openDecision(user, /^Материал верха:/)
+      expect(popNote()).toBe('Выбор заполнит 3 ячейки')
 
       await user.keyboard('{Control>}')
       await user.click(cellButton('Материал верха', 4))
       await user.keyboard('{/Control}')
 
       expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
-      // Ctrl+щелчок закрыл окошко — полосы нет; открыть снова, подсветить, «Заполнить» в окошке.
-      expect(fillBar()).toBeNull()
+      // Ctrl+щелчок закрыл окошко; открыть снова — выбор заполнит две оставшиеся.
+      noDialog()
       await user.keyboard('{Enter}')
+      expect(popNote()).toBe('Выбор заполнит 2 ячейки')
       await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Шёлк' }))
-      expect(fillBarText()).toBe('“иск. кожа” → Шёлк · 2 ячейки')
 
-      await user.click(fillButton())
       await backToTable(user)
       expect([2, 3, 4].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Шёлк', 'Шёлк', 'выберите'])
       await act(async () => undefined)
     })
 
-    it('при нескольких выделенных щелчок по пункту только подсвечивает (ничего не заполнено); Enter — значение только в активную, окошко закрыто, выделение осталось', async () => {
+    it('при нескольких выделенных Enter на найденном пункте заполняет все выделенные', async () => {
       const { user } = await openFile()
       const popup = await openDecision(user, /^Материал верха:/)
 
-      await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
-
+      await user.type(within(popup).getByRole('combobox', { name: 'Поиск по списку' }), 'текс')
       expect(activeOption(popup)).toBe('Текстиль')
-      expect(tableCell(2, 'Материал верха')).toBe('выберите')
-      expect(tableCell(3, 'Материал верха')).toBe('выберите')
-      expect(dialog('Материал верха')).toBe(popup)
-
       await user.keyboard('{Enter}')
 
-      noDialog()
-      // Строка 2 больше не вопрос — фильтр «вопросы» её скрыл; выделенной осталась видимая строка 3.
-      expect(selected()).toEqual(['Материал верха, строка 2'])
+      expect(screen.getByText('Заполнены 2 ячейки')).toBeTruthy()
       await backToTable(user)
-      expect([2, 3].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Текстиль', 'выберите'])
+      expect([2, 3].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Текстиль', 'Текстиль'])
       await act(async () => undefined)
     })
 
-    it('Ctrl+Enter на ячейке таблицы — заполняет выделенное значением, подсвеченным в окошке (окошко уже закрыто)', async () => {
+    it('Ctrl+Enter на ячейке таблицы (окошко закрыто) ничего не заполняет и окошко не открывает', async () => {
       const { user } = await openFile()
       await selectCells(user, 'Материал верха', [2, 3])
-      await user.keyboard('{Enter}')
-      await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Шёлк' }))
-      await user.keyboard('{Escape}')
-      noDialog()
       expect(document.activeElement).toBe(cellButton('Материал верха', 3))
-      expect([2, 3].map((row) => tableCell(row, 'Материал верха'))).toEqual(['выберите', 'выберите'])
 
       await ctrlEnter(user)
-      await backToTable(user)
 
-      expect([2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Шёлк', 'Шёлк', 'Искусственная кожа', 'иск. кожа'])
+      noDialog()
+      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
+      expect([2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))).toEqual(['выберите', 'выберите', 'Искусственная кожа', 'иск. кожа'])
+      expect(tabs()).toBe(SAMPLE_TABS)
     })
 
     it('тост «Заполнены 2 ячейки» с «Отменить»: отмена откатывает таблицу одним шагом', async () => {
@@ -5178,7 +5173,6 @@ describe('MarkingPage', () => {
       expect(shownLine()).toBe('Показано 2 из 4 строк')
 
       await user.click(within(dialog('Пол')).getByRole('option', { name: 'Женский' }))
-      await ctrlEnter(user)
 
       expect(filterChip()).toBeNull()
       noDialog()
@@ -5191,9 +5185,7 @@ describe('MarkingPage', () => {
       const { user } = await openFile()
       await user.click(answerButton() as HTMLElement)
       await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Текстиль' }))
-      await ctrlEnter(user)
       await user.click(within(dialog('Пол')).getByRole('option', { name: 'Женский' }))
-      await ctrlEnter(user)
 
       // Последнее решение — размеры строки 3, одна ячейка, под своим фильтром столбца.
       expectOpen('Размеры', 3)
@@ -5212,24 +5204,28 @@ describe('MarkingPage', () => {
 
     it('чип фильтра: решение ставит его, «Показано X из Y» его учитывает; крестик «Снять фильтр столбца» снимает фильтр, выделенными остаются только ранее видимые строки', async () => {
       const { user } = await openFile()
-      const popup = await openDecision(user, /^Материал верха:/)
+      // Верх строки 5 очищен — тоже вопрос «иск. кожа»: решение из строк 2, 3, 5.
+      await user.click(cellButton('Материал верха', 5))
+      await user.keyboard('{Delete}')
+      await openDecision(user, /^Материал верха:/)
       expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
-      expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле', 'Строка 3 в файле'])
-      expect(shownLine()).toBe('Показано 2 из 4 строк')
+      expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле', 'Строка 3 в файле', 'Строка 5 в файле'])
+      expect(shownLine()).toBe('Показано 3 из 4 строк')
       expect(screen.getByRole('grid').classList.contains('mk-filtered')).toBe(true)
 
-      // Ответ только в активную (строка 2): она больше не вопрос и скрыта фильтром.
-      await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
-      await user.keyboard('{Enter}')
-      expect(shownLine()).toBe('Показано 1 из 4 строк')
+      // Отмена очистки: строка 5 больше не вопрос и скрыта фильтром.
+      await user.keyboard('{Escape}')
+      await user.keyboard('{Control>}z{/Control}')
+      expect(shownLine()).toBe('Показано 2 из 4 строк')
+      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
 
       await user.click(screen.getByRole('button', { name: 'Снять фильтр столбца' }))
 
       expect(filterChip()).toBeNull()
       expect([shownLine(), visibleRows().length]).toEqual([null, 4])
       expect(screen.getByRole('grid').classList.contains('mk-filtered')).toBe(false)
-      expect(selected()).toEqual(['Материал верха, строка 2'])
-      expect(tableTd(2, 'Материал верха').getAttribute('aria-selected')).toBe('false')
+      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
+      expect(tableTd(5, 'Материал верха').getAttribute('aria-selected')).toBe('false')
     })
 
     it('решение вопроса количеств — фильтр по тексту не ставится, прежний снят; его ячейка выделена, окошко открыто', async () => {
@@ -5264,32 +5260,36 @@ describe('MarkingPage', () => {
       expectOpen('Материал верха', 3)
     })
 
-    it('цифра при нескольких выделенных — только подсветка предложенного (значение полосы), ничего не заполнено', async () => {
+    it('цифра при нескольких выделенных — N-й предложенный заполняет все выделенные', async () => {
       const { user } = await openFile()
-      const popup = await openDecision(user, /^Материал верха:/)
+      await openDecision(user, /^Материал верха:/)
 
       await user.keyboard('1')
 
-      expect(activeOption(popup)).toBe('Искусственная кожа')
-      expect(fillBarText()).toBe('“иск. кожа” → Искусственная кожа · 2 ячейки')
-      expect([2, 3].map((row) => tableCell(row, 'Материал верха'))).toEqual(['выберите', 'выберите'])
-      expect(dialog('Материал верха')).toBe(popup)
+      expect(screen.getByText('Заполнены 2 ячейки')).toBeTruthy()
+      await backToTable(user)
+      expect([2, 3].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Искусственная кожа', 'Искусственная кожа'])
     })
 
-    it('подсветка при открытии — текущее значение активной ячейки (оно же значение полосы); пустая — ничего', async () => {
+    it('подсветка при открытии — текущее значение активной ячейки, Enter заполняет им выделенное; пустая — ничего, Enter ничего не заполняет', async () => {
       const { user } = await openFile()
       const popup = await openDecision(user, /^Материал верха:/)
       expect(activeOption(popup)).toBeUndefined()
-      expect(fillBarText()).toBe('“иск. кожа” → выберите значение · 2 ячейки')
+      await user.keyboard('{Enter}')
+      expect(dialog('Материал верха')).toBe(popup)
+      expect([2, 3].map((row) => tableCell(row, 'Материал верха'))).toEqual(['выберите', 'выберите'])
       await backToTable(user)
 
-      // Столбец марки, активная — строка 5 («Adidas»): подсвечено «Adidas», полоса заполнит им.
+      // Столбец марки, активная — строка 5 («Adidas»): подсвечено «Adidas», Enter заполняет им весь столбец.
       await selectColumn(user, 'Торговая марка', 5)
       await user.keyboard('{Enter}')
 
       expect(activeOption(dialog('Торговая марка'))).toBe('Adidas')
-      expect(fillBarText()).toBe('→ Adidas · 4 ячейки')
-      expect(fillButton().disabled).toBe(false)
+      expect(popNote()).toBe('Выбор заполнит 4 ячейки')
+      await user.keyboard('{Enter}')
+      expect(screen.getByText('Заполнены 4 ячейки')).toBeTruthy()
+      await backToTable(user)
+      expect([2, 3, 4, 5].map((row) => tableCell(row, 'Торговая марка'))).toEqual(['Adidas', 'Adidas', 'Adidas', 'Adidas'])
     })
 
     it('ответ на одиночный вопрос — окошко следующего вопроса того же столбца, а не следующего по строке', async () => {
@@ -5330,7 +5330,7 @@ describe('MarkingPage', () => {
       expect((recheckInRow() as HTMLButtonElement).disabled).toBe(false)
     })
 
-    it('одиночный ответ, следующий вопрос — в решении из нескольких ячеек: открыто решение целиком (чип, выделены все, полоса)', async () => {
+    it('одиночный ответ, следующий вопрос — в решении из нескольких ячеек: открыто решение целиком (чип, выделены все, «Выбор заполнит…»)', async () => {
       const { user } = await openFile()
       // Размеры строки 3 — единственный вопрос столбца; «Сохранить» без правки подтверждает его.
       const input = within(await openCell(user, 'Размеры', 3)).getByRole('textbox')
@@ -5342,7 +5342,7 @@ describe('MarkingPage', () => {
       expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
       expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
       expect(shownLine()).toBe('Показано 2 из 4 строк')
-      expect(fillBarText()).toBe('“иск. кожа” → выберите значение · 2 ячейки')
+      expect(popNote()).toBe('Выбор заполнит 2 ячейки')
     })
 
     it('одиночный ответ, следующий вопрос — в решении из одной ячейки: окошко одной ячейки, фильтра столбца нет', async () => {
@@ -5376,12 +5376,11 @@ describe('MarkingPage', () => {
       expect([2, 3].map((row) => statusClass(tableTd(row, 'Материал верха')))).toEqual(['mk-ask', 'mk-ask'])
     })
 
-    it('Ctrl+Enter в окошке одной выделенной ячейки без полосы — как Enter: не вопрос, вопрос, текстовое поле', async () => {
+    it('Ctrl+Enter в окошке одной выделенной ячейки — как Enter: не вопрос, вопрос, текстовое поле', async () => {
       const { user } = await openFile()
 
       // Пол строки 2 (ИИ, «Мужской»): стрелка вниз — «Женский», Ctrl+Enter — в ячейку, окошко закрыто.
       await openCell(user, 'Пол', 2)
-      expect(fillBar()).toBeNull()
       await user.keyboard('{ArrowDown}')
       await ctrlEnter(user)
       expect(tableCell(2, 'Пол')).toBe('Женский')
@@ -5389,7 +5388,6 @@ describe('MarkingPage', () => {
 
       // Верх строки 2 — вопрос, тот же текст ещё в строке 3: только в ячейку, дальше — верх строки 3.
       await openCell(user, 'Материал верха', 2)
-      expect(fillBar()).toBeNull()
       await user.keyboard('Шёлк')
       await ctrlEnter(user)
       expect(tableCell(2, 'Материал верха')).toBe('Шёлк')
@@ -5399,7 +5397,6 @@ describe('MarkingPage', () => {
 
       // Размеры строки 2 — текст: Ctrl+Enter сохраняет набранное.
       const input = within(await openCell(user, 'Размеры', 2)).getByRole('textbox')
-      expect(fillBar()).toBeNull()
       await user.clear(input)
       await user.type(input, '37')
       await ctrlEnter(user)
@@ -5460,34 +5457,143 @@ describe('MarkingPage', () => {
       expect(selected()).toEqual(['Пол, строка 2', 'Пол, строка 3'])
       expectOpen('Пол', 3)
     })
+  })
 
-    it('подсветка из другого столбца в Ctrl+Enter не попадает: Esc, выделение в другом столбце — «выберите значение», «Заполнить» недоступна', async () => {
-      const { user } = await openFile()
-      await selectCells(user, 'Материал верха', [2, 3])
+  describe('Галочка «Все с текстом» в окошке ячейки', () => {
+    // Материал верха: «иск. кожа» в строках 2, 3 («Иск. Кожа»), 5; в строке 4 — «кожа». Строка 5 без вопросов —
+    // фильтр «С вопросами» её скрывает.
+    function mixed() {
+      const data = sample()
+      data.rows[2].cells.upper = cell('кожа', 'Натуральная кожа', 'fixed')
+      return data
+    }
+    const upperCells = () => [2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))
+
+    it('одна ячейка, у текста три одинаковых: галочка «… · 3» не отмечена; отметить — выделены три (и скрытая фильтром), выбор заполняет ровно их', async () => {
+      const { user } = await openFile(mixed())
+      await pickFilter(user, 'С вопросами')
+      expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле', 'Строка 3 в файле', 'Строка 4 в файле'])
+
+      const popup = await openCell(user, 'Материал верха', 2)
+      expect(sameText()).toBe('Все с текстом «иск. кожа» · 3')
+      expect(sameBox()?.checked).toBe(false)
+      expect(popNote()).toBeNull()
+
+      await user.click(sameBox() as HTMLInputElement)
+
+      // Окошко то же, фокус в поиске; выделены видимые 2 и 3 (строка 5 скрыта фильтром, но в выделении).
+      expect(dialog('Материал верха')).toBe(popup)
+      expect(document.activeElement).toBe(within(popup).getByRole('combobox', { name: 'Поиск по списку' }))
+      expect(sameBox()?.checked).toBe(true)
+      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
+      // Галочка описывает выделение — строки «Выбор заполнит…» нет.
+      expect(popNote()).toBeNull()
+
+      await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
+
+      expect(screen.getByText('Заполнены 3 ячейки')).toBeTruthy()
+      await backToTable(user)
+      await pickFilter(user, 'Все')
+      expect(upperCells()).toEqual(['Текстиль', 'Текстиль', 'Натуральная кожа', 'Текстиль'])
+    })
+
+    it('снять галочку — выделена одна ячейка окошка, выбор отвечает только ей', async () => {
+      const { user } = await openFile(mixed())
+      const popup = await openCell(user, 'Материал верха', 2)
+      await user.click(sameBox() as HTMLInputElement)
+      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2', 'Материал верха, строка 4'])
+
+      await user.click(sameBox() as HTMLInputElement)
+
+      expect(sameBox()?.checked).toBe(false)
+      expect(selected()).toEqual(['Материал верха, строка 1'])
+      expect(popNote()).toBeNull()
+      await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
+
+      expect(screen.queryByText(/^Заполнен/)).toBeNull()
+      expect(upperCells()).toEqual(['Текстиль', 'выберите', 'Натуральная кожа', 'иск. кожа'])
+    })
+
+    it('текст уникален в столбце — галочки нет', async () => {
+      const { user } = await openFile(mixed())
+
+      // «кожа» — только в строке 4.
+      await openCell(user, 'Материал верха', 4)
+      expect(sameBox()).toBeNull()
+      await user.keyboard('{Escape}')
+      // «Adidas» — только в строке 5: низа окошка нет вовсе.
+      await openCell(user, 'Торговая марка', 5)
+      expect(sameBox()).toBeNull()
+      expect(document.querySelector('.mk-pop-foot')).toBeNull()
+    })
+
+    it('своё выделение (Shift) из двух — галочка не отмечена, «Выбор заполнит 2 ячейки», выбор заполняет обе', async () => {
+      const { user } = await openFile(mixed())
+      await user.click(cellButton('Материал верха', 2))
+      await user.keyboard('{Shift>}{ArrowDown}{/Shift}')
+      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
+
       await user.keyboard('{Enter}')
+
+      expectOpen('Материал верха', 3)
+      expect(sameText()).toBe('Все с текстом «Иск. Кожа» · 3')
+      expect(sameBox()?.checked).toBe(false)
+      expect(popNote()).toBe('Выбор заполнит 2 ячейки')
       await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Шёлк' }))
-      expect(fillBarText()).toBe('“иск. кожа” → Шёлк · 2 ячейки')
-      await user.keyboard('{Escape}')
-      noDialog()
 
-      await selectCells(user, 'Пол', [3, 4])
+      expect(screen.getByText('Заполнены 2 ячейки')).toBeTruthy()
+      await backToTable(user)
+      expect(upperCells()).toEqual(['Шёлк', 'Шёлк', 'Натуральная кожа', 'иск. кожа'])
+    })
 
-      // Ctrl+Enter из таблицы (окошко закрыто) подсветку верха в столбец «Пол» не льёт.
-      await ctrlEnter(user)
-      expect([3, 4].map((row) => tableCell(row, 'Пол'))).toEqual(['выберите', 'выберите'])
-      expect([2, 3].map((row) => tableCell(row, 'Материал верха'))).toEqual(['выберите', 'выберите'])
+    it('весь столбец (Ctrl+Пробел) из четырёх — галочка «· 3» не отмечена, «Выбор заполнит 4 ячейки», выбор заполняет все четыре', async () => {
+      const { user } = await openFile(mixed())
+      await selectColumn(user, 'Материал верха', 2)
       await user.keyboard('{Enter}')
-      expect(fillBarText()).toBe('(пусто) → выберите значение · 2 ячейки')
-      expect(fillButton().disabled).toBe(true)
-      await ctrlEnter(user)
-      expect([3, 4].map((row) => tableCell(row, 'Пол'))).toEqual(['выберите', 'выберите'])
+
+      expect(sameText()).toBe('Все с текстом «иск. кожа» · 3')
+      expect(sameBox()?.checked).toBe(false)
+      expect(popNote()).toBe('Выбор заполнит 4 ячейки')
+      await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Шёлк' }))
+
+      expect(screen.getByText('Заполнены 4 ячейки')).toBeTruthy()
+      await backToTable(user)
+      expect(upperCells()).toEqual(['Шёлк', 'Шёлк', 'Шёлк', 'Шёлк'])
+    })
+
+    it('текстовое поле: при нескольких выделенных «Сохранить» заполняет все', async () => {
+      const { user } = await openFile()
+      await selectCells(user, 'Размеры', [2, 3])
+      await user.keyboard('{Enter}')
+      const popup = dialog('Размеры')
+      expect(popNote()).toBe('Выбор заполнит 2 ячейки')
+      const input = within(popup).getByRole('textbox')
+      await user.clear(input)
+      await user.type(input, '37')
+
+      await user.click(within(popup).getByRole('button', { name: 'Сохранить' }))
+
+      expect(screen.getByText('Заполнены 2 ячейки')).toBeTruthy()
+      await backToTable(user)
+      expect([2, 3, 4, 5].map((row) => tableCell(row, 'Размеры'))).toEqual(['37', '37', '40', '38'])
+    })
+
+    it('кнопки «Заполнить» в окошке нет: одна ячейка, галочка отмечена, своё выделение', async () => {
+      const { user } = await openFile(mixed())
+      const popup = await openCell(user, 'Материал верха', 2)
+      noFillButton()
+      expect(within(popup).queryAllByRole('button')).toEqual([])
+
+      await user.click(sameBox() as HTMLInputElement)
+      noFillButton()
+      expect(within(popup).queryAllByRole('button')).toEqual([])
       await user.keyboard('{Escape}')
 
-      // Назад в столбец верха — прежняя подсветка не вернулась.
-      await selectCells(user, 'Материал верха', [2, 3])
+      await selectColumn(user, 'Материал верха', 3)
       await user.keyboard('{Enter}')
-      expect(fillBarText()).toBe('“иск. кожа” → выберите значение · 2 ячейки')
-      expect(fillButton().disabled).toBe(true)
+      expect(popNote()).toBe('Выбор заполнит 4 ячейки')
+      noFillButton()
+      expect(within(dialog('Материал верха')).queryAllByRole('button')).toEqual([])
     })
   })
 
@@ -5512,22 +5618,17 @@ describe('MarkingPage', () => {
       expect(moreNote('Скопировать для сайта')).toBe('сначала ответьте на вопросы сайта')
     })
 
-    it('видна полоса заполнения — «Ответить» вторичная, главная — «Заполнить»; полосы нет — снова главная; главная на экране одна', async () => {
-      // Главные (без класса secondary, не значки) кнопки шапки и полосы заполнения.
-      const primaries = () => [...within(headActions()).getAllByRole('button'), ...(fillBar() ? within(fillBar() as HTMLElement).getAllByRole('button') : [])]
+    it('«Ответить на N» главная и при открытом решении из нескольких ячеек (кнопки «Заполнить» нет); главная на экране одна', async () => {
+      // Главные (без класса secondary, не значки) кнопки шапки.
+      const primaries = () => within(headActions()).getAllByRole('button')
         .filter((button) => !button.classList.contains('secondary') && !button.classList.contains('icon-button'))
       const { user } = await openFile()
       expect(primaries()).toEqual([answerButton()])
 
       await user.click(answerButton() as HTMLElement)
 
-      expect(fillBar()).not.toBeNull()
-      expect(answerButton()?.classList.contains('secondary')).toBe(true)
-      expect(primaries()).toEqual([fillButton()])
-
-      await backToTable(user)
-      await user.keyboard('{Escape}')
-      expect(fillBar()).toBeNull()
+      expect(popNote()).toBe('Выбор заполнит 2 ячейки')
+      noFillButton()
       expect(answerButton()?.classList.contains('secondary')).toBe(false)
       expect(primaries()).toEqual([answerButton()])
     })
@@ -5961,7 +6062,7 @@ describe('MarkingPage', () => {
       expect(filterChip()).toBe('Торговая марка: в файле содержит “nik”')
       expectOpen('Материал верха', 3)
       expect(selected()).toEqual(['Материал верха, строка 2'])
-      expect(fillBar()).toBeNull()
+      expect(popNote()).toBeNull()
     })
 
     it('ручной фильтр не снимается после последнего вопроса: окошко закрыто, строки фильтра видны', async () => {
@@ -6811,26 +6912,26 @@ describe('MarkingPage', () => {
     })
 
     // Несколько ячеек текстового поля: щелчок по первой строке, Ctrl+щелчок по остальным (активная — последняя), окошко
-    // активной (Enter), новое значение в поле; затем Ctrl+Enter (заполнить выделенное) или кнопка полосы.
-    function fillManySync(title: string, rows: number[], value: string, how: 'ctrl' | 'button') {
+    // активной (Enter), новое значение в поле; затем Enter, Ctrl+Enter или «Сохранить» (заполнить выделенное).
+    function fillManySync(title: string, rows: number[], value: string, how: 'enter' | 'ctrl' | 'save') {
       fireEvent.click(cellButton(title, rows[0]))
       for (const row of rows.slice(1)) fireEvent.click(cellButton(title, row), { ctrlKey: true })
       const last = rows[rows.length - 1]
       fireEvent.keyDown(cellButton(title, last), { key: 'Enter' })
       const input = within(dialog(title)).getByRole('textbox')
       fireEvent.change(input, { target: { value } })
-      if (how === 'button') fireEvent.click(fillButton())
-      else fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true })
+      if (how === 'save') fireEvent.click(within(dialog(title)).getByRole('button', { name: 'Сохранить' }))
+      else fireEvent.keyDown(input, { key: 'Enter', ctrlKey: how === 'ctrl' })
     }
 
-    it('весь столбец с пустым значением — «Заполнить» недоступна, Ctrl+Enter ничего не меняет и не сохраняет', async () => {
+    it('весь столбец с пустым значением — Enter ничего не меняет и не сохраняет, окошко остаётся', async () => {
       await openFake()
       const before = tabs()
 
-      fillManySync('Размеры', [2, 3, 4, 5], '', 'ctrl')
+      fillManySync('Размеры', [2, 3, 4, 5], '', 'enter')
 
-      expect(fillBarText()).toBe('→ выберите значение · 4 ячейки')
-      expect(fillButton().disabled).toBe(true)
+      expect(popNote()).toBe('Выбор заполнит 4 ячейки')
+      expect(dialog('Размеры')).toBeTruthy()
       expect([2, 3, 4, 5].map((row) => tableCell(row, 'Размеры'))).toEqual(['36-40', '36--41', '40', '38'])
       expect(tabs()).toBe(before)
       expect(saveMark()).toBeNull()
@@ -6849,10 +6950,10 @@ describe('MarkingPage', () => {
 
       fillManySync('Размеры', [4, 5], '   ', 'ctrl')
       expect(dialog('Размеры')).toBeTruthy()
-      // Enter — пустой ответ в активную: вопрос без правки не снимается, окошко закрывается.
+      // Enter — то же, что Ctrl+Enter: пустое значение выделенное не заполняет, окошко остаётся.
       fireEvent.keyDown(within(dialog('Размеры')).getByRole('textbox'), { key: 'Enter' })
 
-      noDialog()
+      expect(dialog('Размеры')).toBeTruthy()
       expect([4, 5].map((row) => tableCell(row, 'Размеры'))).toEqual(['укажите', 'укажите'])
       expect([4, 5].map((row) => statusClass(tableTd(row, 'Размеры')))).toEqual(['mk-ask', 'mk-ask'])
       expect(tabs()).toBe('Все 4 · С вопросами 4 · Правки человека 0 · ИИ 1 · ИИ заменил 0 · С замечаниями 0')
@@ -6869,9 +6970,9 @@ describe('MarkingPage', () => {
       allColumns()
       const before = tabs()
 
-      fillManySync('Количество коробок', [2, 3], '', 'button')
+      fillManySync('Количество коробок', [2, 3], '', 'save')
 
-      expect(fillButton().disabled).toBe(true)
+      expect(dialog('Количество коробок')).toBeTruthy()
       expect([2, 3].map((row) => [tableCell(row, 'Коробок'), tableCell(row, 'Итого пар')])).toEqual([['укажите', '—'], ['укажите', '30']])
       expect(tabs()).toBe(before)
       await tick(2000)
@@ -7199,23 +7300,40 @@ describe('MarkingPage: поля правила маркировок', () => {
   }
   const rule = (value: string) => cell('', value, 'ok', { by: 'правило' })
 
-  it('весь столбец правила (Ctrl+Пробел, Ctrl+Enter) — только вопросы: пустая ok-ячейка (строка ещё ждёт данных) и посчитанная не затираются', async () => {
+  it('весь столбец правила (Ctrl+Пробел, Enter) — только вопросы: пустая ok-ячейка (строка ещё ждёт данных) и посчитанная не затираются', async () => {
     // Строки 2 и 4 — вопросы правила; в строке 3 документ ещё не посчитан (например, не выбрано «Детская»).
     const { user } = await openFile(withDocument([cell('', '', 'ask', { note: 'нет правила' }), cell('', '', 'ok'), cell('', '', 'ask'), rule('ЕАЭС RU Д-1')]))
 
     await selectColumn(user, 'Документ соответствия', 2)
     await user.keyboard('{Enter}')
     const input = within(dialog('Документ соответствия')).getByRole('textbox')
-    await user.type(input, 'ЕАЭС RU Д-2')
-    expect(fillBarText()).toBe('(пусто) → ЕАЭС RU Д-2 · заполнятся 2 вопроса из 4 выделенных')
-    expect(fillButton().textContent).toBe('Заполнить 2 · Ctrl+Enter')
-    await ctrlEnter(user)
+    // Поле правила: строка «Выбор заполнит…» — и при отмеченной галочке (все четыре пустые в файле).
+    expect(sameBox()?.checked).toBe(true)
+    expect(popNote()).toBe('Выбор заполнит 2 вопроса из 4 выделенных')
+    noFillButton()
+    await user.type(input, 'ЕАЭС RU Д-2{Enter}')
+    expect(screen.getByText('Заполнены 2 ячейки')).toBeTruthy()
     await backToTable(user)
 
     expect(tableCell(2, 'Документ')).toBe('ЕАЭС RU Д-2')
     expect(tableCell(3, 'Документ')).toBe('—')
     expect(tableCell(4, 'Документ')).toBe('ЕАЭС RU Д-2')
     expect(tableCell(5, 'Документ')).toBe('ЕАЭС RU Д-1')
+  })
+
+  it('весь столбец правила без вопросов — «Выбор заполнит 0 вопросов из 4 выделенных»; Enter ничего не меняет, окошко закрывается', async () => {
+    const { user } = await openFile(withDocument([rule('Д-1'), cell('', '', 'ok'), rule('Д-1'), rule('Д-1')]))
+    const before = tabs()
+
+    await selectColumn(user, 'Документ соответствия', 2)
+    await user.keyboard('{Enter}')
+    expect(popNote()).toBe('Выбор заполнит 0 вопросов из 4 выделенных')
+    await user.type(within(dialog('Документ соответствия')).getByRole('textbox'), 'Д-2{Enter}')
+
+    noDialog()
+    expect(screen.queryByText(/^Заполнен/)).toBeNull()
+    expect([2, 3, 4, 5].map((row) => tableCell(row, 'Документ'))).toEqual(['Д-1', '—', 'Д-1', 'Д-1'])
+    expect(tabs()).toBe(before)
   })
 
   it('решение поля правила — фильтр по тексту не ставится, прежний снят; все его ячейки выделены, окошко первой открыто', async () => {
@@ -7384,7 +7502,7 @@ describe('MarkingPage: поля правила маркировок', () => {
 
   // Два сочетания верха и вида в трёх полях правила (Документ, КП ВЭД, GPC), строки 2–5 файла.
   // dense — в каждом поле A «Натуральная кожа + Туфли» в строках 2, 3 и B «Текстиль + Кеды» в строках 4, 5 (группы по 2
-  // ячейки — заполнение через полосу). sparse — A: документ 2, 3; КП ВЭД 3; GPC 2. B: документ 4; КП ВЭД 5; GPC 4.
+  // ячейки — заполнение выбором в окошке). sparse — A: документ 2, 3; КП ВЭД 3; GPC 2. B: документ 4; КП ВЭД 5; GPC 4.
   const COMBO_A = 'В правиле нет сочетания «Натуральная кожа» + «Туфли»: укажите вручную'
   const COMBO_B = 'В правиле нет сочетания «Текстиль» + «Кеды»: укажите вручную'
   function twoCombos(layout: 'dense' | 'sparse' = 'sparse', base = sample()): MarkingFile {
@@ -7511,7 +7629,6 @@ describe('MarkingPage: карточки вкладки «Вопросы»', () =
     expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
 
     await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Текстиль' }))
-    await ctrlEnter(user)
     expectOpen('Размеры', 3)
   })
 
@@ -7520,15 +7637,13 @@ describe('MarkingPage: карточки вкладки «Вопросы»', () =
     const data = sample()
     data.rows[2].cells.upper = cell('иск. кожа', '', 'ask')
     const { user } = await openFile(data)
-    const popup = await openDecision(user, /^Материал верха:/)
-    await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
+    await openDecision(user, /^Материал верха:/)
     await user.keyboard('{Control>}')
     await user.click(cellButton('Материал верха', 4))
     await user.keyboard('{/Control}')
     await user.keyboard('{Enter}')
-    await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Шёлк' }))
 
-    await user.click(fillButton())
+    await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Шёлк' }))
 
     expectOpen('Пол', 3)
     expect(within(askPanel()).getByRole('button', { name: /^Материал верха: «иск\. кожа».*, 1 ячейка$/ })).toBeTruthy()
@@ -7537,7 +7652,7 @@ describe('MarkingPage: карточки вкладки «Вопросы»', () =
   it('aria-current — у пункта, в группах которого активная ячейка; активная вне вопросов — ни у одного; подсказка под карточками', async () => {
     const { user } = await openFile()
     expect(current()).toEqual([])
-    expect(within(askPanel()).getByText('Щелчок по пункту выделяет его ячейки. Дальше — выбрать значение и Ctrl+Enter.')).toBeTruthy()
+    expect(within(askPanel()).getByText('Щелчок по пункту выделяет его ячейки. Выбранное в окошке значение заполнит их все.')).toBeTruthy()
 
     await openDecision(user, /^Пол:/)
     expect(current()).toEqual(['Пол: (пусто), 2 ячейки'])
@@ -7736,19 +7851,20 @@ describe('MarkingPage: окно строк', () => {
     expect(cellButton('Пол', 7).tabIndex).toBe(0)
   })
 
-  it('Ctrl+Пробел при окне — выделен весь столбец (200 ячеек, а не 35 нарисованных); Ctrl+Enter заполняет все 200, и неотрисованные', async () => {
+  it('Ctrl+Пробел при окне — выделен весь столбец (200 ячеек, а не 35 нарисованных); выбор пункта заполняет все 200, и неотрисованные', async () => {
     const { user } = await openFile(big())
     expect(drawnNumbers()).toHaveLength(35)
 
     await selectColumn(user, 'Пол', 2)
     await user.keyboard('{Enter}')
 
-    expect(fillBarText()).toBe('“муж” → выберите значение · 200 ячеек')
+    // У всех 200 текст «муж» — галочка отмечена и считает все 200.
+    expect(sameText()).toBe('Все с текстом «муж» · 200')
+    expect(sameBox()?.checked).toBe(true)
     // В DOM выделены только нарисованные — их 35.
     expect(selected()).toHaveLength(35)
 
     await user.click(within(openDialog()).getByRole('option', { name: 'Мужской' }))
-    await ctrlEnter(user)
 
     await waitFor(() => expect(saveFile).toHaveBeenCalled(), { timeout: 2000 })
     const rows = saveFile.mock.calls.at(-1)?.[2] as MarkingRow[]
