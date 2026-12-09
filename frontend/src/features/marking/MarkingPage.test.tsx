@@ -4536,31 +4536,65 @@ describe('MarkingPage', () => {
       expect(qty()).toBeNull()
     })
 
-    it('«Развернуть» строку fx — полные названия столбцов файла в тексте; «Свернуть» — обратно', async () => {
-      const data = counts()
-      data.rows[1].cells.boxes = cell('5', '5', 'ok', { from: 'F «Коробок»' })
-      data.rows[1].cells.pairsPerBox = cell('6', '6', 'ok', { from: 'G «Пар»' })
-      const { user } = await openFile(data)
-      allColumns()
-      await user.click(cellButton('Количество пар в одной коробке', 3))
+    describe('«Развернуть» строки fx', () => {
+      // В jsdom scrollWidth и clientWidth — 0: текст «помещается». Подменой scrollWidth делаем его длинным.
+      let scrollWidth: MockInstance<() => number>
+      beforeEach(() => { scrollWidth = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(0) })
+      afterEach(() => scrollWidth.mockRestore())
       const toggle = () => within(fxBar()).getByRole('button', { name: /^(Развернуть|Свернуть)$/ })
-      expect(toggle().getAttribute('aria-label')).toBe('Развернуть')
-      expect(toggle().getAttribute('aria-expanded')).toBe('false')
-      expect(fxNotes().slice(0, 2)).toEqual(['в файле · G3', 'F3 Коробок 5'])
+      const noToggle = () => within(fxBar()).queryByRole('button', { name: /^(Развернуть|Свернуть)$/ })
 
-      await user.click(toggle())
+      it('текст не помещается: «Развернуть» — полные названия столбцов файла в тексте; «Свернуть» — обратно', async () => {
+        scrollWidth.mockReturnValue(500)
+        const data = counts()
+        data.rows[1].cells.boxes = cell('5', '5', 'ok', { from: 'F «Коробок»' })
+        data.rows[1].cells.pairsPerBox = cell('6', '6', 'ok', { from: 'G «Пар»' })
+        const { user } = await openFile(data)
+        allColumns()
+        await user.click(cellButton('Количество пар в одной коробке', 3))
+        expect(toggle().getAttribute('aria-label')).toBe('Развернуть')
+        expect(toggle().getAttribute('aria-expanded')).toBe('false')
+        expect(fxNotes().slice(0, 2)).toEqual(['в файле · G3', 'F3 Коробок 5'])
 
-      expect(toggle().getAttribute('aria-label')).toBe('Свернуть')
-      expect(toggle().getAttribute('aria-expanded')).toBe('true')
-      expect(fxBar().classList.contains('open')).toBe(true)
-      expect(fxNotes().slice(0, 2)).toEqual(['в файле · G3 «Пар»', 'Коробок · в файле F3 «Коробок»: 5'])
-      // Развёрнуто — название в тексте, подсказки не нужны.
-      expect(fxFromTip()).toBeNull()
+        await user.click(toggle())
 
-      await user.click(toggle())
-      expect(toggle().getAttribute('aria-label')).toBe('Развернуть')
-      expect(fxNotes()[0]).toBe('в файле · G3')
-      expect(fxFromTip()).toBe('«Пар»')
+        expect(toggle().getAttribute('aria-label')).toBe('Свернуть')
+        expect(toggle().getAttribute('aria-expanded')).toBe('true')
+        expect(fxBar().classList.contains('open')).toBe(true)
+        expect(fxNotes().slice(0, 2)).toEqual(['в файле · G3 «Пар»', 'Коробок · в файле F3 «Коробок»: 5'])
+        // Развёрнуто — название в тексте, подсказки не нужны.
+        expect(fxFromTip()).toBeNull()
+
+        await user.click(toggle())
+        expect(toggle().getAttribute('aria-label')).toBe('Развернуть')
+        expect(fxNotes()[0]).toBe('в файле · G3')
+        expect(fxFromTip()).toBe('«Пар»')
+      })
+
+      it('текст помещается — кнопки нет и строка в одну линию', async () => {
+        const { user } = await openFile(counts())
+        await user.click(cellButton('Артикул', 3))
+        expect(noToggle()).toBeNull()
+        expect(fxBar().classList.contains('open')).toBe(false)
+      })
+
+      it('развёрнута, затем ячейка с коротким текстом — кнопки нет, одна линия; снова длинный — опять развёрнута', async () => {
+        scrollWidth.mockReturnValue(500)
+        const { user } = await openFile(counts())
+        await user.click(cellButton('Артикул', 3))
+        await user.click(toggle())
+        expect(fxBar().classList.contains('open')).toBe(true)
+
+        scrollWidth.mockReturnValue(0)
+        await user.click(cellButton('Артикул', 2))
+        expect(noToggle()).toBeNull()
+        expect(fxBar().classList.contains('open')).toBe(false)
+
+        scrollWidth.mockReturnValue(500)
+        await user.click(cellButton('Артикул', 3))
+        expect(toggle().getAttribute('aria-label')).toBe('Свернуть')
+        expect(fxBar().classList.contains('open')).toBe(true)
+      })
     })
 
     it('фильтр строк внизу фильтрует как прежние вкладки: все шесть, числа строк; «Показано X из Y» и «Снять фильтр» — только при фильтре', async () => {

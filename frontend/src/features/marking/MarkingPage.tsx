@@ -708,6 +708,29 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const activeCell = activeRow && current ? activeRow.cells[current.key] : undefined
   // Что осталось сделать в строке активной ячейки (вкладка «Строка»).
   const todos = result && current ? rowTodos(result, current.index, remarks, (field) => SHORT_TITLES[field.key] ?? field.title) : []
+  // Текст строки fx не помещается в одну строку (мерим в свёрнутом виде) — только тогда есть «Развернуть»; помещается —
+  // строка всегда в одну линию, а предпочтение fxOpen остаётся для следующей длинной ячейки. Мерим при смене активной
+  // ячейки и её содержимого, а не на каждый рендер (прокрутка таблицы); ширину ловит ResizeObserver.
+  const fxRef = useRef<HTMLDivElement>(null)
+  const [fxLong, setFxLong] = useState(false)
+  const fxShown = Boolean(result && counts && !parsing)
+  useLayoutEffect(() => {
+    const el = fxRef.current
+    if (!el) return
+    const measure = () => {
+      const open = el.classList.contains('open')
+      el.classList.remove('open')
+      const long = [...el.querySelectorAll('.mk-fx-value, .mk-fx-source')].some((part) => part.scrollWidth > part.clientWidth)
+      el.classList.toggle('open', open)
+      setFxLong(long)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [fxShown, activeRow, activeField, activeCell, fxOpen])
+  const fxWide = fxOpen && fxLong
 
   // Вопросы по столбцам (бейджи в заголовках).
   const askIn = stats?.askIn ?? new Map<string, number>()
@@ -1090,16 +1113,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       {result && counts && !parsing && <>
         {save.state === 'error' && <Alert action={<button type="button" className="button-link" onClick={() => void flush()}>Повторить</button>}>Не сохранено: {save.message}</Alert>}
         {/* Строка fx над таблицей, во всю ширину — активная ячейка: поле и строка, значение, откуда оно. Свёрнута — одна
-            строка с многоточием в конце; развёрнута — по строке на поле. */}
-        <div className={fxOpen ? 'mk-fx open' : 'mk-fx'} aria-label="Активная ячейка" role="group">
+            строка с многоточием в конце; развёрнута — по строке на поле. «Развернуть» — только когда текст не помещается. */}
+        <div ref={fxRef} className={fxWide ? 'mk-fx open' : 'mk-fx'} aria-label="Активная ячейка" role="group">
           {current && activeRow && activeField && activeCell ? <>
             <span className="mk-fx-cell"><b>{SHORT_TITLES[activeField.key] ?? activeField.title}</b> · строка {current.index + 1}</span>
             <span className="mk-fx-label" aria-hidden="true">fx</span>
             <b className="mk-fx-value">{activeCell.value || <span className="dir-none">{activeCell.status === 'ask' ? (activeField.options ? 'выберите' : 'укажите') : '—'}</span>}</b>
             <FxSource field={activeField} cell={activeCell} sourceRow={activeRow.sourceRow} linked={linkedSources(result, activeRow, activeField.key)}
-              qty={QTY_KEYS.includes(activeField.key) ? qtyCheck(activeRow) : null} open={fxOpen} />
-            <IconButton size="sm" tone="ghost" className="mk-fx-toggle" label={fxOpen ? 'Свернуть' : 'Развернуть'} aria-expanded={fxOpen}
-              onClick={() => setFxOpen(!fxOpen)}>{fxOpen ? <ChevronUpIcon size={14} /> : <ChevronDownIcon size={14} />}</IconButton>
+              qty={QTY_KEYS.includes(activeField.key) ? qtyCheck(activeRow) : null} open={fxWide} />
+            {fxLong && <IconButton size="sm" tone="ghost" className="mk-fx-toggle" label={fxWide ? 'Свернуть' : 'Развернуть'} aria-expanded={fxWide}
+              onClick={() => setFxOpen(!fxWide)}>{fxWide ? <ChevronUpIcon size={14} /> : <ChevronDownIcon size={14} />}</IconButton>}
           </> : <span className="dir-none">Выберите ячейку</span>}
         </div>
         {/* Таблица (своя прокрутка) и боковая панель 300px (своя; скрывается в полосу с вкладками). */}

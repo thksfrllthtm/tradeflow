@@ -56,7 +56,7 @@
 .mk-swatch-remark { color: var(--tf-warn-text); }
 
 /* Строка fx над таблицей, во всю ширину: поле и строка, метка fx, значение жирным, откуда оно — в одну строку
-   (не помещается — многоточие только в конце), справа «Развернуть». Развёрнута — по строке на поле. */
+   (не помещается — многоточие только в конце и справа «Развернуть»; помещается — кнопки нет). Развёрнута — по строке на поле. */
 .mk-fx { display: flex; flex: none; align-items: center; gap: 12px; min-height: var(--h-md); padding: 0 4px 0 12px; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); font-size: var(--fs-md); line-height: var(--lh-text); white-space: nowrap; }
 .mk-fx-cell { flex: none; color: var(--tf-text-2); }
 .mk-fx-cell b { color: var(--tf-text); font-weight: 600; }
