@@ -207,8 +207,12 @@ const checkOk = () => within(remarksRegion()).queryAllByRole('status').find((el)
 const recheckInRow = () => within(checkOk() as HTMLElement).getByRole('button', { name: 'Проверить заново' })
 // Правая часть шапки файла: «Отменить»/«Вернуть», «⋯» и главная кнопка этапа.
 const headActions = () => document.querySelector('.mk-head-actions') as HTMLElement
-// Главная кнопка этапа (не IconButton): «Ответить на N» / «Проверить» / «Отправить на модерацию» (клиенту); нет — null.
+// Главная кнопка этапа (не IconButton): «Ответить на N» / «Проверить» / после чистой проверки — «Отправить на модерацию»
+// (клиенту) или SEND (остальным); нет — null.
 const mainButton = () => within(headActions()).queryAllByRole('button').find((button) => !button.classList.contains('icon-button')) ?? null
+// Главная не клиенту после чистой проверки — пока заглушка без действия.
+const SEND = 'Отправить на получение маркировки'
+const sendButton = () => within(headActions()).queryByRole('button', { name: SEND }) as HTMLButtonElement | null
 // Путь файла в шапке: остановки «Вопросы», «Проверка» (кнопки, aria-label «… — текущий шаг / пройдено / впереди»), «На модерацию»
 // (не кнопка: подпись и скрытый текст .sr-only « — впереди»), подпись под «Проверкой».
 type Stop = 'Вопросы' | 'Проверка' | 'На модерацию'
@@ -4179,7 +4183,7 @@ describe('MarkingPage', () => {
       expect(shownStatus()).toBe('Показано 1 из 4 строк')
     })
 
-    it('шапка: при вопросах полей сайта — одна главная кнопка «Ответить на N» со стрелкой, остальное — в меню «⋯»; без вопросов — «Проверить», после чистой проверки — главной нет, «Отправить на модерацию» в меню', async () => {
+    it('шапка: при вопросах полей сайта — одна главная кнопка «Ответить на N» со стрелкой, остальное — в меню «⋯»; без вопросов — «Проверить», после чистой проверки — главная «Отправить на получение маркировки», «Отправить на модерацию» в меню', async () => {
       await openFile()
       // Главные (primary: без класса secondary, не значки) — элементами: у кнопок с loadingText в textContent есть и скрытый текст загрузки.
       const primaries = () => within(headActions()).getAllByRole('button').filter((button) => !button.classList.contains('secondary') && !button.classList.contains('icon-button'))
@@ -4200,7 +4204,8 @@ describe('MarkingPage', () => {
       cleanup()
 
       await openFile(answered({ check: { remarks: [], checked: 3, ai: { used: [], error: '' } } }))
-      expect(primaries()).toEqual([])
+      expect(primaries()).toEqual([head(SEND)])
+      expect(sendButton()?.disabled).toBe(false)
       expect(peekMore(() => moreItem('Отправить на модерацию').disabled)).toBe(false)
     })
 
@@ -4270,12 +4275,13 @@ describe('MarkingPage', () => {
       expect(mainButton()).toBe(within(headActions()).getByRole('button', { name: 'Проверить' }))
     })
 
-    it('три состояния пути: проверено чисто — обе пройдены, «На модерацию» текущий, «замечаний нет», главной кнопки нет', async () => {
+    it('три состояния пути: проверено чисто — обе пройдены, «На модерацию» текущий, «замечаний нет», главная «Отправить на получение маркировки»', async () => {
       await openFile(answered({ check: checked() }))
 
       expect(pathStates()).toBe('Вопросы: пройдено · Проверка: пройдено · На модерацию: текущий шаг')
       expect(pathCheckNote()).toBe('замечаний нет')
-      expect(mainButton()).toBeNull()
+      expect(mainButton()).toBe(sendButton())
+      expect(sendButton()?.disabled).toBe(false)
     })
 
     it('проверено с замечаниями — «Проверка» текущая с числом замечаний, главной кнопки нет', async () => {
@@ -4365,7 +4371,7 @@ describe('MarkingPage', () => {
       expect(moreMenu()).toBeNull()
       cleanup()
 
-      // Проверено чисто — главной нет: в меню нет «Проверить» (перепроверка — во вкладке), «Отправить на модерацию» есть.
+      // Проверено чисто — главная «Отправить на получение маркировки»: в меню нет «Проверить» (перепроверка — во вкладке), «Отправить на модерацию» есть.
       await openFile(answered({ check: checked() }))
       expect(moreLabels()).toEqual(['Оценить по фото', 'Отправить на модерацию'])
     })
@@ -5657,7 +5663,7 @@ describe('MarkingPage', () => {
   describe('главная кнопка по этапу', () => {
     // Кнопки шапки (главная, если есть) и пункты меню «⋯» — одним списком: главная в меню не повторяется.
     // Главные среди кнопок шапки — primary: без класса secondary. «Ответить» — с числом решений в подписи («Ответить на 3»).
-    const MAIN = ['Ответить', 'Проверить', 'Проверить заново']
+    const MAIN = ['Ответить', 'Проверить', 'Проверить заново', SEND]
     const headButton = (name: string) => within(headActions()).queryByRole('button', { name: name === 'Ответить' ? /^Ответить на \d+$/ : name })
     const shown = () => [...MAIN.filter((name) => headButton(name)), ...moreLabels()]
     const primary = () => MAIN.filter((name) => { const button = headButton(name); return button !== null && !button.classList.contains('secondary') })
@@ -5715,24 +5721,41 @@ describe('MarkingPage', () => {
       expect(moreNote('Проверить')).toBeNull()
     })
 
-    it('после проверки замечаний нет — главной нет, «Отправить на модерацию» в меню «⋯» доступна, «Проверить заново» — в строке', async () => {
-      await openFile(answered({ check: check([]) }))
-      expect(shown()).toEqual(menu())
-      expect(primary()).toEqual([])
-      expect(mainButton()).toBeNull()
+    it('после проверки замечаний нет — главная «Отправить на получение маркировки» (доступна, по щелчку ничего не делает), «Отправить на модерацию» в меню «⋯» доступна, «Проверить заново» — в строке', async () => {
+      const { user } = await openFile(answered({ check: check([]) }))
+      expect(shown()).toEqual([SEND, ...menu()])
+      expect(primary()).toEqual([SEND])
+      expect(mainButton()).toBe(sendButton())
+      expect(sendButton()?.disabled).toBe(false)
       expect(peekMore(() => moreItem('Отправить на модерацию').disabled)).toBe(false)
       expectCheckOk()
+
+      // Заглушка: щелчок не вызывает ни одного метода API, кнопка на месте и доступна, меню и диалог не открылись.
+      const calls = () => Object.values(markingApi).map((fn) => vi.mocked(fn).mock.calls.length)
+      const before = calls()
+      const path = pathStates()
+      await user.click(sendButton() as HTMLButtonElement)
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+
+      expect(calls()).toEqual(before)
+      expect([submitFile, saveFile, checkFile].map((fn) => fn.mock.calls.length)).toEqual([0, 0, 0])
+      expect(mainButton()).toBe(sendButton())
+      expect(sendButton()?.disabled).toBe(false)
+      expect(moreMenu()).toBeNull()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(pathStates()).toBe(path)
+      expect(shown()).toEqual([SEND, ...menu()])
     })
 
-    it('после «Принять все подсказки» замечаний не осталось — строка «Замечаний нет», главной нет, «Проверить» ушла из меню', async () => {
+    it('после «Принять все подсказки» замечаний не осталось — строка «Замечаний нет», главная «Отправить на получение маркировки», «Проверить» ушла из меню', async () => {
       const { user } = await openFile(answered({ check: check([{ rows: [3], field: 'gender', text: 'Пол не указан', suggestion: 'Женский' }]) }))
       expect(primary()).toEqual([])
 
       await user.click(within(remarksRegion()).getByRole('button', { name: 'Принять все подсказки (1)' }))
 
       expectCheckOk()
-      expect(shown()).toEqual(menu())
-      expect(primary()).toEqual([])
+      expect(shown()).toEqual([SEND, ...menu()])
+      expect(primary()).toEqual([SEND])
     })
 
     it('«Оставить» последнего замечания — строка «Замечаний нет»; отмена возвращает карточку и «Проверить» в шапке', async () => {
@@ -5741,8 +5764,8 @@ describe('MarkingPage', () => {
       await user.click(within(remarksRegion()).getByRole('button', { name: 'Оставить' }))
 
       expectCheckOk()
-      expect(shown()).toEqual(menu())
-      expect(primary()).toEqual([])
+      expect(shown()).toEqual([SEND, ...menu()])
+      expect(primary()).toEqual([SEND])
 
       await user.click(screen.getByRole('button', { name: 'Отменить правку' }))
 
@@ -5761,8 +5784,8 @@ describe('MarkingPage', () => {
 
       await waitFor(() => expect(checkOk()).toBeTruthy())
       expectCheckOk()
-      expect(shown()).toEqual(menu())
-      expect(primary()).toEqual([])
+      expect(shown()).toEqual([SEND, ...menu()])
+      expect(primary()).toEqual([SEND])
 
       checkFile.mockResolvedValue(check([{ rows: [5], field: 'upper', text: 'Не из списка' }]))
       await user.click(recheckInRow())
@@ -5786,7 +5809,7 @@ describe('MarkingPage', () => {
       await waitFor(() => expect(checkFile).toHaveBeenCalledTimes(1))
       await waitFor(() => expect(checkOk()).toBeTruthy())
       expectCheckOk()
-      expect(shown()).toEqual(menu())
+      expect(shown()).toEqual([SEND, ...menu()])
     })
 
     it('ответ на последний вопрос — вместо «Ответить на N» главной становится «Проверить»', async () => {
@@ -7462,6 +7485,7 @@ describe('MarkingPage: заказ клиента и модерация', () => {
     const { user } = await openFile(answered({ check: clean }), client)
     expect(submitButton()).toBeTruthy()
     expect(mainButton()).toBe(submitButton())
+    expect(sendButton()).toBeNull()
     expect(pathStop('На модерацию')).toBeTruthy()
 
     await user.click(submitButton())
@@ -7556,8 +7580,9 @@ describe('MarkingPage: заказ клиента и модерация', () => {
 
   it('импортер-владелец: «Отправить на модерацию» в меню — досылка правки, submitFile; страница редактируемая, появляется «Вернуть клиенту на доработку»', async () => {
     const { user } = await openFile(answered({ check: clean, createdBy: importer.id }), importer)
-    // Копирования для сайта больше нет: после чистой проверки главной кнопки нет, в меню такого пункта нет.
-    expect(mainButton()).toBeNull()
+    // Копирования для сайта больше нет: после чистой проверки главная — «Отправить на получение маркировки», в меню такого пункта нет.
+    expect(mainButton()).toBe(sendButton())
+    expect(sendButton()?.disabled).toBe(false)
     expect(within(headActions()).queryByRole('button', { name: 'Скопировать для сайта' })).toBeNull()
     expect(peekMore(() => queryMoreItem('Скопировать для сайта'))).toBeNull()
     await chooseOne(user, 'Пол', 3, 'Женский')

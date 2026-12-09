@@ -636,7 +636,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
   // Главная кнопка — по этапу: есть вопросы полей сайта — «Отвечать на вопросы» (вместо «Проверить»); неразобранные
   // замечания — никакой; проверки не было — «Проверить»; проверено и замечаний нет — клиенту «Отправить на модерацию»,
-  // остальным никакой (а «Проверить заново» — во вкладке «Замечания», не в шапке).
+  // остальным «Отправить на получение маркировки» — пока без действия (а «Проверить заново» — во вкладке «Замечания», не в шапке).
   const checkedClean = Boolean(check && check.checked > 0) && remarks.length === 0
   const checkPrimary = siteAskCount === 0 && remarks.length === 0 && (!check || check.checked === 0)
   // Заказ готов к отправке на модерацию: вопросов сайта нет, проверено и чисто.
@@ -1024,11 +1024,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               </>}
             </Menu>}
             {/* Главная кнопка этапа: вопросы сайта — «Ответить»; проверки не было — «Проверить»; проверено и чисто —
-                клиенту «Отправить на модерацию», остальным никакой; неразобранные замечания — никакой. */}
+                клиенту «Отправить на модерацию», остальным «Отправить на получение маркировки» (пока без действия);
+                неразобранные замечания — никакой. */}
             {siteAskCount > 0 && askList.length > 0 ? <Button className="with-icon" onClick={() => openGroup(cards[0]?.items[0]?.groups[0] ?? askList[0], result)} disabled={parsing}
               aria-keyshortcuts="F8" data-tip="Следующий вопрос — F8, предыдущий — Shift+F8">Ответить на {siteN}<ArrowRightIcon size={16} /></Button>
               : checkPrimary ? <Button onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing}>Проверить</Button>
-              : submitReady && client && <Button onClick={() => void submit()} loading={submitting} loadingText="Отправляем…" disabled={parsing}>Отправить на модерацию</Button>}
+              : submitReady && (client
+                ? <Button onClick={() => void submit()} loading={submitting} loadingText="Отправляем…" disabled={parsing}>Отправить на модерацию</Button>
+                // ponytail: заглушка по решению заказчика — кнопка активна, но ничего не делает; действие и переход — когда появится этап получения маркировки.
+                : <Button disabled={parsing}>Отправить на получение маркировки</Button>)}
           </div>}
         </>}
       </header>
