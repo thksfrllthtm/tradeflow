@@ -4,7 +4,7 @@
 
 .mkl-page > * { flex-shrink: 0; }
 .mkl-page > .drop-zone { flex: 1 1 auto; }
-.mkl-page > .mkl-card { display: flex; flex: 0 1 auto; flex-direction: column; min-width: 0; min-height: 240px; overflow: hidden; }
+.mkl-page > .mkl-card { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 240px; overflow: hidden; }
 .mkl-card .dir-table-wrap { flex: 1 1 auto; min-height: 0; border: 0; border-radius: 0; }
 
 /* Полоса цифр по всем заказам: крупная цифра и подпись серым, четыре ячейки в ряд. */
