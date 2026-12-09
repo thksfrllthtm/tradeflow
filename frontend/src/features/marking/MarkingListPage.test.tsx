@@ -22,8 +22,9 @@ const deleteFile = vi.mocked(markingApi.deleteFile)
 const NOW = new Date(2026, 10, 28, 15, 0)
 const local = (...parts: [number, number, number, number, number]) => new Date(...parts).toISOString()
 
+// waiting по умолчанию — rows − ready (как у неотправленного заказа); задан явно — берётся он.
 const summary = (extra: Partial<MarkingFileSummary> & { id: number; name: string }): MarkingFileSummary => ({
-  sheet: '', rows: 1, ready: 1, ask: 0, checked: false, remarks: 0, checkedRows: 0, sent: 0, processing: 0, received: 0,
+  sheet: '', rows: 1, ready: 1, waiting: Math.max(0, (extra.rows ?? 1) - (extra.ready ?? 1)), ask: 0, checked: false, remarks: 0, checkedRows: 0, sent: 0, processing: 0, received: 0,
   hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina', createdAt: local(2026, 10, 28, 10, 0), ...extra,
 })
 
@@ -263,6 +264,17 @@ describe('MarkingListPage', () => {
       expect(totals()[1]).toEqual(['2 нужно действие', 'warn'])
       await user.click(screen.getByRole('radio', { name: /^Нужно действие/ }))
       expect(bodyRows()).toEqual(['заказ.xlsx', 'возвращён.xlsx'])
+    })
+
+    it('отправленный заказ с вопросами глазами импортера: этапы 1–3 пройдены, четвёртый жёлтый «ждут ответа»', async () => {
+      files.mockResolvedValue([summary({ id: 30, name: 'клиент.xlsx', rows: 5, ready: 5, checkedRows: 5, sent: 5, waiting: 5, ask: 25 })])
+      await openList(importer, 'клиент.xlsx')
+
+      expect(stageStates('клиент.xlsx')).toEqual(['done', 'done', 'done', 'warn', 'todo'])
+      // Подпись вместо «не начато».
+      expect(stageCounts('клиент.xlsx')[3]).toBe('0/5ждут ответа: 5')
+      expect(within(row('клиент.xlsx')).getByText('Ждут ответа: 5')).toBeTruthy()
+      expect(row('клиент.xlsx').querySelector('td.mkl-state-col .badge')?.textContent).toBe('Нужно действие')
     })
 
     it('щелчок по строке открывает файл', async () => {

@@ -2,7 +2,7 @@ import { MarkingFileSummary } from './markingApi'
 
 // Список заказов маркировок: пять этапов, статус и вкладка, внимание, поиск и сводные цифры — без React.
 
-type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'checkedRows' | 'sent' | 'processing' | 'received' | 'returnedAt'>
+type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'checkedRows' | 'sent' | 'processing' | 'received' | 'returnedAt'>
 
 // Подписи этапов в шапке столбца «Ход работы».
 export const STAGE_TITLES = ['1. Заполнено', '2. Проверено программой', '3. Отправлено на модерацию', '4. На обработке системой', '5. Маркировки получены']
@@ -25,16 +25,20 @@ export function currentStage(stages: OrderStage[]): number {
 }
 
 // Строк с вопросами (не ячеек).
-export const waitingRows = (item: Pick<MarkingFileSummary, 'rows' | 'ready'>) => Math.max(0, item.rows - item.ready)
+export const waitingRows = (item: Pick<MarkingFileSummary, 'waiting'>) => item.waiting
 
 // Возвращён с модерации на доработку и ещё не отправлен снова.
 export const orderReturned = (item: Pick<MarkingFileSummary, 'returnedAt' | 'sent'>) => item.returnedAt !== null && item.sent === 0
 
 // Что в этапе ждёт действия человека — этап жёлтый с этой подписью ('' — ничего): строки с вопросами, неразобранные
-// замечания проверки, возврат с модерации. У этапов 4–5 таких случаев пока нет.
+// замечания проверки, возврат с модерации. У отправленного заказа вопросы и замечания ждут импортера — этап 4, одной
+// строкой через « · »; у неотправленного вопросы — этап 1, замечания — этап 2, возврат — этап 3. У этапа 5 случаев нет.
 export function stageAlerts(item: Order & Pick<MarkingFileSummary, 'remarks'>): string[] {
   const waiting = waitingRows(item)
-  return [waiting > 0 ? `ждут ответа: ${waiting}` : '', item.remarks > 0 ? `замечаний: ${item.remarks}` : '', orderReturned(item) ? 'возвращён' : '', '', '']
+  const questions = waiting > 0 ? `ждут ответа: ${waiting}` : ''
+  const remarks = item.remarks > 0 ? `замечаний: ${item.remarks}` : ''
+  if (item.sent > 0) return ['', '', '', [questions, remarks].filter(Boolean).join(' · '), '']
+  return [questions, remarks, orderReturned(item) ? 'возвращён' : '', '', '']
 }
 
 // Статус (он же вкладка), по приоритету: ждут ответа, есть замечания или возвращён на доработку (ждёт действий
@@ -60,7 +64,7 @@ export function orderBadge(item: Order & Pick<MarkingFileSummary, 'remarks'>): {
 }
 
 // Плашки «Внимание» (tip — подсказка при наведении); пустой список — всё в порядке.
-export function orderAttention(item: Pick<MarkingFileSummary, 'rows' | 'ready' | 'ask' | 'remarks'>): { label: string; tip?: string }[] {
+export function orderAttention(item: Pick<MarkingFileSummary, 'waiting' | 'ask' | 'remarks'>): { label: string; tip?: string }[] {
   const result: { label: string; tip?: string }[] = []
   const waiting = waitingRows(item)
   if (waiting > 0) result.push({ label: `Ждут ответа: ${waiting}`, tip: `Ячеек без ответа: ${item.ask}` })

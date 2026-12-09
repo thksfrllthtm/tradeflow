@@ -418,7 +418,7 @@ var (
 	fileKeys = []string{"ai", "check", "createdAt", "createdBy", "createdByName", "fields", "fileName", "hasSource", "id", "photoKinds", "returnedAt",
 		"rows", "sent", "sheet", "sheets"}
 	listKeys = []string{"ask", "checked", "checkedRows", "createdAt", "createdBy", "createdByName", "hasSource", "id", "name",
-		"processing", "ready", "received", "remarks", "returnedAt", "rows", "sent", "sheet"}
+		"processing", "ready", "received", "remarks", "returnedAt", "rows", "sent", "sheet", "waiting"}
 )
 
 func jsonKeys(t *testing.T, raw []byte) []string {
@@ -592,7 +592,7 @@ func TestCreateMarkingFile(t *testing.T) {
 	}
 	items := markingList(t, server)
 	want := repository.MarkingFileSummary{ID: 1, Name: "volkova.xlsx", Sheet: "Обработка", Rows: len(created.Rows), Ready: ready, Ask: ask,
-		HasSource: true, CreatedByName: "Alina"}
+		Waiting: len(created.Rows) - ready, HasSource: true, CreatedByName: "Alina"}
 	if len(items) != 1 || items[0].CreatedAt.IsZero() || items[0].CreatedBy == nil || *items[0].CreatedBy != 1 {
 		t.Fatalf("список %+v", items)
 	}
@@ -1888,7 +1888,8 @@ func TestMarkingReturnOrder(t *testing.T) {
 }
 
 // Счётчики списка клиента — без столбцов правила: заказ, где вопросы только в правиле, у клиента готов и проверен
-// целиком, у администратора — с вопросами.
+// целиком, у администратора — с вопросами. Отправленный заказ у всех ролей заполнен и проверен целиком, «с вопросами»
+// (waiting) — настоящее число для зрителя.
 func TestMarkingClientListCounts(t *testing.T) {
 	_, repo := markingServer(repository.RoleClient)
 	id := addFile(t, repo, "заказ.xlsx", "[]", "")
@@ -1903,11 +1904,39 @@ func TestMarkingClientListCounts(t *testing.T) {
 	}
 	repo.files[id].Remarks = repository.JSON(`[{"rows":[2],"field":"kpved","text":"код?","byPhoto":false}]`)
 	repo.files[id].RemarkCount = 1
-	if item := markingList(t, client)[0]; item.Rows != 1 || item.Ready != 1 || item.Ask != 0 || item.CheckedRows != 1 || item.Remarks != 0 || !item.Checked {
+	if item := markingList(t, client)[0]; item.Rows != 1 || item.Ready != 1 || item.Ask != 0 || item.CheckedRows != 1 || item.Remarks != 0 || !item.Checked || item.Waiting != 0 {
 		t.Errorf("клиент: %+v", item)
 	}
-	if item := markingList(t, as(repo, 2, repository.RoleAdmin))[0]; item.Ready != 0 || item.Ask != 3 || item.CheckedRows != 0 || item.Remarks != 1 {
+	if item := markingList(t, as(repo, 2, repository.RoleAdmin))[0]; item.Ready != 0 || item.Ask != 3 || item.CheckedRows != 0 || item.Remarks != 1 || item.Waiting != 1 {
 		t.Errorf("администратор: %+v", item)
+	}
+
+	// Отправлен: этапы «заполнено» и «проверено» пройдены у всех, waiting — по настоящим счётчикам зрителя; в базе
+	// счётчики прежние.
+	repo.files[id].SentCount = 1
+	if item := markingList(t, client)[0]; item.Rows != 1 || item.Ready != 1 || item.CheckedRows != 1 || item.Waiting != 0 || item.Sent != 1 || item.Ask != 0 || item.Remarks != 0 {
+		t.Errorf("клиент, отправлен: %+v", item)
+	}
+	for _, role := range []string{repository.RoleAdmin, repository.RoleImporter} {
+		if item := markingList(t, as(repo, 2, role))[0]; item.Rows != 1 || item.Ready != 1 || item.CheckedRows != 1 || item.Waiting != 1 || item.Sent != 1 || item.Ask != 3 || item.Remarks != 1 {
+			t.Errorf("%s, отправлен: %+v", role, item)
+		}
+	}
+	if file := repo.files[id]; file.ReadyCount != 0 || file.CheckedCount != 0 {
+		t.Errorf("счётчики в базе: ready %d, checked %d", file.ReadyCount, file.CheckedCount)
+	}
+
+	// Вторая строка с вопросом не из правила: у клиента по его счёту готова 1 из 2, waiting 1, но заказ отправлен —
+	// ready и checkedRows 2.
+	var rows []json.RawMessage
+	if err := json.Unmarshal([]byte(ruleAskRow(t)), &rows); err != nil || len(rows) != 1 {
+		t.Fatalf("строка правила: %v", err)
+	}
+	asked := fullRows(t, `[{"sourceRow":3,"cells":{"sizes":{"value":"","status":"ask"}}}]`)
+	repo.files[id].TableRows = repository.JSON(`[` + string(rows[0]) + `,` + asked[1:])
+	repo.files[id].RowCount = 2
+	if item := markingList(t, client)[0]; item.Rows != 2 || item.Ready != 2 || item.CheckedRows != 2 || item.Waiting != 1 || item.Sent != 1 {
+		t.Errorf("клиент, вопрос не из правила, отправлен: %+v", item)
 	}
 }
 

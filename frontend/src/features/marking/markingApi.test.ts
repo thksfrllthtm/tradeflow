@@ -99,9 +99,16 @@ describe('markingApi.files', () => {
   it('нет полей в строке списка — нули, false и пустые строки', async () => {
     fetchMock.mockResolvedValue(json([{ id: 3, name: 'заказ.xlsx' }]))
 
-    expect(await markingApi.files()).toEqual([{ id: 3, name: 'заказ.xlsx', sheet: '', rows: 0, ready: 0, ask: 0, checked: false, remarks: 0,
+    expect(await markingApi.files()).toEqual([{ id: 3, name: 'заказ.xlsx', sheet: '', rows: 0, ready: 0, waiting: 0, ask: 0, checked: false, remarks: 0,
       checkedRows: 0, sent: 0, processing: 0, received: 0,
       hasSource: false, createdBy: null, returnedAt: null, createdByName: '', createdAt: '' }])
+  })
+
+  it('waiting — из ответа; старый сервер без поля — rows − ready', async () => {
+    fetchMock.mockResolvedValue(json([{ id: 3, name: 'а.xlsx', rows: 5, ready: 5, sent: 5, waiting: 4 }, { id: 4, name: 'б.xlsx', rows: 7, ready: 3 },
+      { id: 5, name: 'в.xlsx', rows: 2 }]))
+
+    expect((await markingApi.files()).map((item) => item.waiting)).toEqual([4, 4, 2])
   })
 })
 

@@ -278,34 +278,56 @@ func setRows(file *repository.MarkingFile, rows []Row) error {
 }
 
 // Files — список файлов сотрудника userID (repository.AllUsers — всех), новые сверху; импортеру — и чужие заказы на
-// модерации; клиенту — счётчики без полей правила (clientCounts).
+// модерации; клиенту — счётчики без полей правила (clientCounts). Ход работы — summaryProgress.
 func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repository.MarkingFileSummary, error) {
 	items, err := s.files.MarkingFiles(ctx, userID, role == repository.RoleImporter)
-	if err != nil || role != repository.RoleClient || len(items) == 0 {
-		return items, err
+	if err != nil {
+		return nil, err
 	}
+	if role == repository.RoleClient && len(items) > 0 {
+		if err := s.clientSummaries(ctx, items); err != nil {
+			return nil, err
+		}
+	}
+	for i := range items {
+		summaryProgress(&items[i])
+	}
+	return items, nil
+}
+
+// clientSummaries — счётчики строк списка клиента без полей правила (clientCounts), на месте.
+func (s *Service) clientSummaries(ctx context.Context, items []repository.MarkingFileSummary) error {
 	// ponytail: таблица каждого заказа клиента читается и разбирается из JSON на каждое открытие списка; при росте
 	// числа или размера заказов — хранить клиентские счётчики в колонках marking_files.
 	rules, err := s.Rules(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for i := range items {
 		file, err := s.files.MarkingFile(ctx, items[i].ID)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		rows, err := fileRows(file)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		ApplyRules(rows, rules)
 		item := &items[i]
 		if item.Ready, item.Ask, item.CheckedRows, item.Remarks, err = clientCounts(file, rows); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return items, nil
+	return nil
+}
+
+// summaryProgress — ход работы строки списка для любой роли: waiting — строк с вопросами (по настоящему ready);
+// отправленный на модерацию заказ заполнен и проверен целиком — этапы 1–2 пройдены у всех, счётчики в БД не меняются.
+func summaryProgress(item *repository.MarkingFileSummary) {
+	item.Waiting = max(0, item.Rows-item.Ready)
+	if item.Sent > 0 {
+		item.Ready, item.CheckedRows = item.Rows, item.Rows
+	}
 }
 
 // FileAccess — кто загрузил файл и отправлен ли он на модерацию; файла нет или загрузивший неизвестен —

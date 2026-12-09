@@ -64,6 +64,8 @@ type MarkingFileSummary struct {
 	CreatedBy     *int64     `json:"createdBy"`
 	CreatedByName string     `json:"createdByName"`
 	CreatedAt     time.Time  `json:"createdAt"`
+	// Waiting — строк с вопросами для зрителя; колонки нет, заполняет сервис (marking.Service.Files).
+	Waiting int `json:"waiting" gorm:"-"`
 }
 
 func (r *Repository) CreateMarkingFile(ctx context.Context, file *MarkingFile) error {

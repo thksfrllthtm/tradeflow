@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingFileSummary } from './markingApi'
-import { currentStage, orderAttention, orderBadge, orderCounts, orderMatches, orderStages, orderStatus } from './markingList'
+import { currentStage, orderAttention, orderBadge, orderCounts, orderMatches, orderStages, orderStatus, stageAlerts, waitingRows } from './markingList'
 
+// waiting по умолчанию — rows − ready (как у неотправленного заказа); задан явно — берётся он.
 const item = (extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
-  id: 1, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 10, ready: 10, ask: 0, checked: false, remarks: 0,
+  id: 1, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 10, ready: 10, waiting: Math.max(0, (extra.rows ?? 10) - (extra.ready ?? 10)), ask: 0, checked: false, remarks: 0,
   checkedRows: 0, sent: 0, processing: 0, received: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina',
   createdAt: '2026-11-28T10:00:00Z', ...extra,
 })
@@ -79,8 +80,39 @@ describe('orderBadge', () => {
   })
 })
 
+describe('waitingRows', () => {
+  it('строк с вопросами — из waiting, а не rows − ready (у отправленного ready = rows)', () => {
+    expect(waitingRows(item({ rows: 5, ready: 5, sent: 5, waiting: 3 }))).toBe(3)
+    expect(waitingRows(item({ rows: 5, ready: 2, waiting: 0 }))).toBe(0)
+  })
+})
+
+describe('stageAlerts', () => {
+  it('неотправленный: вопросы — этап 1, замечания — этап 2', () => {
+    expect(stageAlerts(item({ rows: 10, ready: 7, remarks: 2 }))).toEqual(['ждут ответа: 3', 'замечаний: 2', '', '', ''])
+  })
+
+  it('возвращённый и не отправленный снова — этап 3', () => {
+    expect(stageAlerts(item({ checkedRows: 10, returnedAt: '2026-12-08T10:00:00Z' }))).toEqual(['', '', 'возвращён', '', ''])
+  })
+
+  it('отправленный с вопросами — только этап 4', () => {
+    expect(stageAlerts(item({ rows: 5, ready: 5, checkedRows: 5, sent: 5, waiting: 5, ask: 25 }))).toEqual(['', '', '', 'ждут ответа: 5', ''])
+  })
+
+  it('отправленный с вопросами и замечаниями — одна строка через « · » на этапе 4', () => {
+    expect(stageAlerts(item({ rows: 5, ready: 5, checkedRows: 5, sent: 5, waiting: 5, remarks: 2 })))
+      .toEqual(['', '', '', 'ждут ответа: 5 · замечаний: 2', ''])
+  })
+
+  it('отправленный без вопросов и замечаний — ничего', () => {
+    expect(stageAlerts(item({ rows: 5, ready: 5, checkedRows: 5, sent: 5, waiting: 0, returnedAt: '2026-12-08T10:00:00Z' })))
+      .toEqual(['', '', '', '', ''])
+  })
+})
+
 describe('orderAttention', () => {
-  it('«Ждут ответа» — строк (rows − ready), в подсказке — ячеек; «Замечаний»', () => {
+  it('«Ждут ответа» — строк (waiting), в подсказке — ячеек; «Замечаний»', () => {
     expect(orderAttention(item({ rows: 443, ready: 410, ask: 61, remarks: 2 }))).toEqual([
       { label: 'Ждут ответа: 33', tip: 'Ячеек без ответа: 61' },
       { label: 'Замечаний: 2' },

@@ -37,13 +37,15 @@ export type MarkingFile = MarkingResult & {
 // Строка списка файлов (заказ): rows — строк, ready — строк без вопросов, ask — ячеек
 // с вопросом, checked — проверку запускали, checkedRows — строк проверено программой, remarks — неразобранных замечаний;
 // sent, processing, received — строк отправлено на модерацию, на обработке системой, с полученными маркировками;
-// createdBy — id владельца (null — нет); returnedAt — когда вернули на доработку (null — не возвращали или отправлен снова).
+// createdBy — id владельца (null — нет); returnedAt — когда вернули на доработку (null — не возвращали или отправлен снова);
+// waiting — строк с вопросами; у отправленного заказа ready и checkedRows равны rows — этапы 1–2 пройдены, вопросы только в waiting.
 export type MarkingFileSummary = {
   id: number
   name: string
   sheet: string
   rows: number
   ready: number
+  waiting: number
   ask: number
   checked: boolean
   remarks: number
@@ -66,6 +68,7 @@ export type MarkingAISettings = { first: MarkingModel; second: MarkingModel; pho
 // Vercel выкатывается раньше Render, а превью ветки ходит в прод: поля, которых нет у старого сервера, — запасными значениями.
 const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFileSummary => ({
   id: item.id, name: item.name ?? '', sheet: item.sheet ?? '', rows: item.rows ?? 0, ready: item.ready ?? 0,
+  waiting: item.waiting ?? Math.max(0, (item.rows ?? 0) - (item.ready ?? 0)),
   ask: item.ask ?? 0, checked: item.checked ?? false, remarks: item.remarks ?? 0, checkedRows: item.checkedRows ?? 0, sent: item.sent ?? 0,
   processing: item.processing ?? 0, received: item.received ?? 0, hasSource: item.hasSource ?? false,
   createdBy: item.createdBy ?? null, returnedAt: item.returnedAt ?? null, createdByName: item.createdByName ?? '', createdAt: item.createdAt ?? '',
