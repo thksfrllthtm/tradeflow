@@ -458,7 +458,9 @@ func (s *Server) Router() *gin.Engine {
 	markingFileRoutes.DELETE("", s.deleteMarkingFile)
 	markingFileRoutes.POST("/sheet", s.changeMarkingSheet)
 	markingFileRoutes.POST("/check", s.checkMarkingFile)
-	markingFileRoutes.POST("/photo-kinds", s.markingPhotoKinds)
+	// Оценка по фото — не клиенту (после доступа к файлу: его заказ на модерации отвечает 409, как на любую правку).
+	markingFileRoutes.POST("/photo-kinds", requireRoles("Оценка по фото клиенту недоступна", repository.RoleAdmin, repository.RoleImporter, repository.RoleModerator),
+		s.markingPhotoKinds)
 	markingFileRoutes.POST("/submit", s.submitMarkingFile)
 	markingFileRoutes.GET("/photos", s.markingFilePhotos)
 	markingFileRoutes.GET("/photos/:row", s.markingFilePhoto)

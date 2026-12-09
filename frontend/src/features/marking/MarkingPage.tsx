@@ -644,7 +644,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Пункты меню «⋯» (нет ни одного — меню нет). «Отправить на модерацию» — не клиенту (у клиента это главная кнопка):
   // владельцу заказа и администратору на неотправленном; «Вернуть клиенту на доработку» — импортеру и администратору
   // на отправленном.
-  const morePhoto = Boolean(result?.hasSource && result.photoKinds), moreCheck = !checkPrimary && !checkedClean
+  const morePhoto = !client && Boolean(result?.hasSource && result.photoKinds), moreCheck = !checkPrimary && !checkedClean
   const moreSubmit = !client && Boolean(result && !result.sent && (result.createdBy === user.id || isAdmin(user)))
   const moreReturn = Boolean(result?.sent) && (user.role === 'importer' || isAdmin(user))
   const moreAny = !readOnly && (morePhoto || moreCheck || moreSubmit || moreReturn)

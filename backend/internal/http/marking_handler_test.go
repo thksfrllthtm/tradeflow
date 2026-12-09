@@ -1959,8 +1959,8 @@ func TestMarkingClientSaveAfterSubmit(t *testing.T) {
 	}
 }
 
-// «Оценить по фото» клиентом: ответ — без полей и ячеек правила.
-func TestMarkingClientPhotoKindsHidesRuleFields(t *testing.T) {
+// «Оценить по фото» клиенту закрыта: 403, запросов к модели нет, заказ не тронут.
+func TestMarkingClientPhotoKindsForbidden(t *testing.T) {
 	noTempLeft(t)
 	_, repo := markingServer(repository.RoleClient)
 	data := onePhotoBook(t)
@@ -1970,9 +1970,8 @@ func TestMarkingClientPhotoKindsHidesRuleFields(t *testing.T) {
 	slot := &visionSlot{checkSlot: checkSlot{markingSlot: markingSlot{name: "claude-sonnet-5-5", models: []string{"claude-sonnet-5-5"}}}}
 	useSlots(client, repo, slot, &markingSlot{name: "second"})
 	response := markingSend(client, http.MethodPost, "/api/marking/files/"+strconv.FormatInt(id, 10)+"/photo-kinds", "")
-	opened := decodeFile(t, response, http.StatusOK)
-	if found := ruleKeysIn(response.Body.String()); found != nil || slot.photos != 1 || len(opened.Rows) != 1 || len(opened.Fields) != 18 {
-		t.Errorf("поля правила %v, запросов по фото %d: %s", found, slot.photos, response.Body.String())
+	if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), `"code":"forbidden"`) || slot.photos != 0 {
+		t.Errorf("клиент: %d %s, запросов по фото %d", response.Code, response.Body.String(), slot.photos)
 	}
 }
 

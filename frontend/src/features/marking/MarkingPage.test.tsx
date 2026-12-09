@@ -7495,6 +7495,15 @@ describe('MarkingPage: заказ клиента и модерация', () => {
     expect(document.querySelector('.mk-head-actions')).toBeNull()
   })
 
+  it('клиент: пункта «Оценить по фото» нет, импортеру он виден', async () => {
+    await openFile(undefined, client)
+    expect(queryMoreItem('Оценить по фото')).toBeNull()
+    cleanup()
+
+    await openFile(undefined, importer)
+    expect(queryMoreItem('Оценить по фото')).toBeTruthy()
+  })
+
   it('клиент: ошибка отправки — сообщение сервера, заказ остаётся редактируемым', async () => {
     submitFile.mockRejectedValue(new Error('Остались вопросы'))
     const { user } = await openFile(answered({ check: clean }), client)
