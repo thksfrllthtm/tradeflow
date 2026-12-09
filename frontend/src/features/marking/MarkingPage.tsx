@@ -17,7 +17,7 @@ import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { User, isAdmin } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
-import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, selectOptions, sourceKey, stepAsk } from './markingGroups'
+import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowTodos, selectOptions, sourceKey, stepAsk } from './markingGroups'
 import { MarkingPath } from './MarkingPath'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
@@ -100,6 +100,8 @@ function useEvent<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) =
 const decisionsIn = (table: MarkingResult) => countDecisions(panelItems(table, askGroups(table)))
 // Свёрнутая карточка вкладки «Вопросы» показывает столько пунктов.
 const ASK_FOLD = 4
+// Первая буква строчной для середины фразы; аббревиатуры («ПУ — это…») не трогаем.
+const lowerFirst = (text: string) => /^\p{Lu}(?!\p{Lu})/u.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text
 
 // Счётчики таблицы — на правку (result) и список замечаний, а не на каждую перерисовку: группы вопросов (askGroups),
 // карточки вкладки «Вопросы» и число решений в них (cards, decisions), вопросы по
@@ -163,7 +165,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const [target, setTarget] = useState<Target | null>(null)
   const [active, setActive] = useState<CellRef | null>(null)
   const [selection, setSelection] = useState<Selection | null>(null)
-  // Решений (пунктов вкладки «Вопросы») при открытии файла или смене листа — знаменатель «Решено X из Y».
+  // Решений (пунктов вкладки «Вопросы») при открытии файла или смене листа — знаменатель «Сделано X из Y».
   const [askTotal, setAskTotal] = useState(0)
   const [panel, setPanel] = useState<Panel>('ask')
   // Панель свёрнута в полосу с кнопкой — таблица во всю ширину.
@@ -704,6 +706,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const activeRow = result && current ? result.rows[current.index] : undefined
   const activeField = result && current ? result.fields.find((field) => field.key === current.key) : undefined
   const activeCell = activeRow && current ? activeRow.cells[current.key] : undefined
+  // Что осталось сделать в строке активной ячейки (вкладка «Строка»).
+  const todos = result && current ? rowTodos(result, current.index, remarks, (field) => SHORT_TITLES[field.key] ?? field.title) : []
 
   // Вопросы по столбцам (бейджи в заголовках).
   const askIn = stats?.askIn ?? new Map<string, number>()
@@ -1176,12 +1180,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             { value: 'row', label: 'Строка' },
             { value: 'remarks', label: 'Замечания', count: groups.length || undefined, countTone: 'warn' },
           ]} />
-          {/* Решения карточками (panelItems): поле или «Нет в правиле»; щелчок по пункту — его ячейки выделены, окошко первой
+          {/* Решения карточками (panelItems): задание по полю или «Впишите значения по правилу»; щелчок по пункту — его ячейки выделены, окошко первой
               открыто (пункт правила — в первом поле правила). Открытое сейчас решение — то, где активная ячейка. */}
           {panel === 'ask' && <div className="mk-side-body" role="tabpanel" aria-label="Вопросы">
             {askAll > 0 && <div className="mk-side-progress">
-              <p>Решено <b>{askAll - decisionsLeft} из {askAll}</b></p>
-              <ProgressBar value={askAll - decisionsLeft} max={askAll} label="Решено" />
+              <p>Сделано <b>{askAll - decisionsLeft} из {askAll}</b> · осталось {decisionsLeft}</p>
+              <ProgressBar value={askAll - decisionsLeft} max={askAll} label="Сделано" />
             </div>}
             {cards.length === 0 ? <p className="mk-side-empty">Вопросов нет</p> : <>
               {cards.map((card) => {
@@ -1194,22 +1198,23 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                   return next
                 })
                 return <section key={card.key} className="card mk-ask-card">
-                  <h3><span className="status-dot warn" aria-hidden="true" /><span className="mk-ask-title">{card.title}</span>
-                    <small>{card.rows} {plural(card.rows, 'строка', 'строки', 'строк')}</small></h3>
+                  <h3><span className="status-dot warn" aria-hidden="true" /><span className="mk-ask-title">{card.title}</span></h3>
+                  <p className="mk-ask-sub">{card.items.every((item) => item.qty) ? 'не сходится' : 'не заполнено'} в {card.rows} {plural(card.rows, 'строке', 'строках', 'строках')}</p>
                   {card.kind === 'rule' && <>
                     <p className="mk-ask-tags">{card.fields.map((key) => <span key={key} className="tag">{SHORT_TITLES[key] ?? result.fields.find((field) => field.key === key)?.title ?? key}</span>)}</p>
                     {card.items.some((item) => item.combo) && <p className="mk-ask-hint">Сочетаний верха и вида обуви нет в правиле — впишите значения вручную</p>}
                   </>}
                   <ul>{(open ? card.items : card.items.slice(0, ASK_FOLD)).map((item) => {
                     const n = item.count
-                    const text = [item.label, item.note].filter(Boolean).join(', ')
-                    const label = card.kind === 'rule' ? `Нет в правиле: ${text}, ${n} ${plural(n, 'строка', 'строки', 'строк')}`
-                      : `${card.title}: ${text}, ${n} ${plural(n, 'ячейка', 'ячейки', 'ячеек')}`
+                    // Одной фразой: «Выберите материал верха: в 2 строках в файле «кожа», не указано, какая кожа — выберите вариант»;
+                    // у правила метка — значения и тексты сервера как есть, плюс число строк.
+                    const text = [item.label, item.note].filter(Boolean)
+                    const label = card.kind === 'rule' ? `${card.title}: ${text.join(', ')}, ${n} ${plural(n, 'строка', 'строки', 'строк')}` : `${card.title}: ${text.map(lowerFirst).join(', ')}`
                     return <li key={item.key}><button type="button" className="mk-ask-item" aria-label={label} aria-current={on(item) || undefined}
                       onClick={() => openGroup(item.groups[0], result)}>
                       <span className="mk-ask-item-top">
                         <span className="mk-ask-item-label">{item.label}</span>
-                        {!item.qty && <span className="mk-ask-n">{n}</span>}
+                        {card.kind === 'rule' && <span className="mk-ask-n">{n}</span>}
                         <ChevronRightIcon size={14} />
                       </span>
                       {item.note && <span className="mk-ask-item-note">{item.note}</span>}
@@ -1232,6 +1237,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               {photos[activeRow.sourceRow] && <button type="button" className="mk-side-photo" aria-label={`Открыть фото строки ${current.index + 1}`}
                 onClick={() => setPhoto(markingApi.photoUrl(fileId, activeRow.sourceRow))}><img src={photos[activeRow.sourceRow]} alt="" /></button>}
               {(activeRow.cells.kind?.source.trim() || activeRow.cells.usage?.source.trim()) && <p className="mk-side-name">{activeRow.cells.kind?.source.trim() || activeRow.cells.usage?.source}</p>}
+              {/* Что не сделано в строке: щелчок открывает окошко ячейки (как F8); только чтение — просто текст. */}
+              {todos.length === 0 ? <div className="mk-check-ok"><span><CheckIcon size={16} />В этой строке всё заполнено</span></div> : <div className="mk-row-todo">
+                <p>В этой строке осталось сделать: <b>{todos.length}</b></p>
+                <ul>{todos.map((todo, at) => <li key={at}>{readOnly ? todo.text
+                  : <Button variant="link" onClick={() => setTarget({ index: current.index, key: todo.field })}>{todo.text}</Button>}</li>)}</ul>
+              </div>}
               <dl className="mk-row-fields">{result.fields.map((field) => {
                 const cell = activeRow.cells[field.key]
                 if (!cell) return null

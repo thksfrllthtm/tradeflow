@@ -1,5 +1,5 @@
 import { plural } from '@/shared/lib/plural'
-import { MarkingCell, MarkingRemark, MarkingResult, MarkingRow } from './markingApi'
+import { MarkingCell, MarkingField, MarkingRemark, MarkingResult, MarkingRow } from './markingApi'
 
 // Текст из файла без учёта регистра, ё и лишних пробелов (как marking.NormKey на сервере).
 export const sourceKey = (source: string) => source.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim()
@@ -318,7 +318,7 @@ export function nextGroup(groups: AskGroup[], current: { key: string; field: str
 
 // Пункт вкладки «Вопросы» — одно решение: у обычного поля — одна группа askGroups; у «Нет в правиле» — все группы полей
 // правила с одним пояснением (note без пробелов по краям), groups — по result.fields. label — первая строка, note — причина
-// второй строкой, count — ячеек (поле) или разных строк (правило), qty — вопрос количеств, combo — пункт правила про
+// и что сделать второй строкой, count — ячеек (поле) или разных строк (правило), qty — вопрос количеств, combo — пункт правила про
 // сочетание верха и вида обуви, которого нет в правиле.
 export type PanelItem = { key: string; label: string; note: string; count: number; qty: boolean; combo: boolean; groups: AskGroup[] }
 // Карточка вкладки: поле или одна «Нет в правиле» на все поля правила (fields — затронутые, по result.fields);
@@ -326,20 +326,52 @@ export type PanelItem = { key: string; label: string; note: string; count: numbe
 export type PanelCard = { kind: 'field'; key: string; title: string; rows: number; items: PanelItem[] }
   | { kind: 'rule'; key: string; fields: string[]; title: string; rows: number; items: PanelItem[] }
 
-// Пояснения сервера к полям правила (marking/rules.go): сочетание верха и вида — метка «X + Y» без второй строки; иначе
-// метка — текст до первого «: » или «; » (что раньше), note — после него («впишите вместо «?»» и т. п.); разделителя
-// нет — весь текст в метке. Пустое пояснение — «нет значения по правилу».
+// Что сделать с полем: глагол и объект в винительном падеже (по названиям столбцов). Из них — задание карточки вкладки
+// «Вопросы» («Выберите материал верха») и пункт вкладки «Строка» («Выбрать материал верха»).
+const VERBS = { pick: ['Выберите', 'Выбрать'], enter: ['Укажите', 'Указать'], check: ['Проверьте', 'Проверить'] } as const
+const TASKS: Record<string, [keyof typeof VERBS, string]> = {
+  brand: ['pick', 'торговую марку'], article: ['enter', 'артикул'], name: ['enter', 'наименование'], color: ['pick', 'цвет'],
+  kind: ['pick', 'вид обуви'], child: ['enter', ', детская ли обувь'], gender: ['pick', 'пол'], usage: ['pick', 'назначение обуви'],
+  upper: ['pick', 'материал верха'], lining: ['pick', 'материал подкладки'], sole: ['pick', 'материал подошвы'], heel: ['enter', 'высоту каблука'],
+  sizes: ['check', 'размерный ряд'], boxes: ['check', 'количество коробок'], pairsPerBox: ['check', 'количество пар в коробке'], totalPairs: ['check', 'итого пар'],
+}
+// Задание по полю: do — «Выберите материал верха», todo — «Выбрать материал верха»; поля нет в словаре — «Заполните: {title}».
+export function fieldTask(field: Pick<MarkingField, 'key' | 'title'>, form: 'do' | 'todo'): string {
+  const task = TASKS[field.key]
+  const at = form === 'do' ? 0 : 1
+  return task ? `${VERBS[task[0]][at]}${task[1].startsWith(',') ? '' : ' '}${task[1]}` : `${['Заполните', 'Заполнить'][at]}: ${field.title}`
+}
+
+const upperFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+// Вторая строка пункта поля: причина (note) с заглавной, без начального «в файле » (оно уже в первой строке), и через
+// тире — что сделать (action); причины нет — только действие. В причине уже сказано, что делать («выберите лист с
+// нужным клиентом», «— проверьте», «заведите её на сайте»), — без действия: второе указание увело бы от верного. В
+// причине уже есть тире (ответы моделей «deepseek — Кожа, gemini — Замша») — действие отдельным предложением.
+const TOLD = /выберите|укажите|впишите|проверьте|исправьте|заведите|заполните/i
+export function askNote(note: string, action: string): string {
+  const reason = upperFirst(note.trim().replace(/^в файле\s+/i, ''))
+  if (!reason) return upperFirst(action)
+  if (TOLD.test(reason)) return reason
+  return reason.includes(' — ') ? `${reason}. ${upperFirst(action)}` : `${reason} — ${action}`
+}
+
+// Пояснения сервера к полям правила (marking/rules.go): сочетание верха и вида — метка «X + Y» без второй строки (что
+// делать — в подсказке карточки); иначе метка — текст до первого «: » или «; » (что раньше), note — после него
+// («впишите вместо «?»» и т. п.); разделителя нет — весь текст в метке. Пустое пояснение — «нет значения по правилу».
+// Действия («укажите», «впишите» …) в тексте нет — к note добавляется «впишите вручную».
 const RULE_COMBO = /^В правиле нет сочетания «(.+)» \+ «(.+)»: укажите вручную$/
 function ruleText(note: string): Pick<PanelItem, 'label' | 'note' | 'combo'> {
   const combo = RULE_COMBO.exec(note)
   if (combo) return { label: `${combo[1]} + ${combo[2]}`, note: '', combo: true }
-  if (note === '') return { label: 'нет значения по правилу', note: '', combo: false }
   const at = /: |; /.exec(note)
-  return at ? { label: note.slice(0, at.index), note: note.slice(at.index + 2), combo: false } : { label: note, note: '', combo: false }
+  const [label, rest] = note === '' ? ['нет значения по правилу', ''] : at ? [note.slice(0, at.index), note.slice(at.index + 2)] : [note, '']
+  const act = TOLD.test(note) ? rest : rest ? `${rest} — впишите вручную` : 'впишите вручную'
+  return { label, note: act, combo: false }
 }
 
-// Карточки вкладки «Вопросы» из групп askGroups (groups — по этой таблице). Обычное поле — своя карточка, пункт — группа
-// («текст» из файла, «(пусто)», у вопроса количеств — «Строка N»); поля правила — одна карточка, пункт — одно пояснение
+// Карточки вкладки «Вопросы» из групп askGroups (groups — по этой таблице). Обычное поле — своя карточка с заданием
+// (fieldTask), пункт — группа («В N строках в файле «текст»» или «… пусто», у вопроса количеств — «Строка N»; вторая строка —
+// askNote); поля правила — одна карточка, пункт — одно пояснение
 // во всех полях правила (одни и те же сочетания не повторяются в каждом столбце). Карточки полей — по убыванию строк,
 // «Нет в правиле» — последней (сначала то, без чего не отправить на модерацию); пункты — по убыванию count; при равенстве у
 // поля — порядок групп (как askGroups), у правила — по наименьшей строке среди всех его групп (не зависит от того,
@@ -352,7 +384,7 @@ export function panelItems(result: MarkingResult, groups: AskGroup[]): PanelCard
     const own = groups.filter((group) => group.field === field.key)
     if (own.length === 0) continue
     if (field.rule) {
-      if (!rule) cards.push(rule = { kind: 'rule', key: 'rule', fields: [], title: 'Нет в правиле', rows: 0, items: [] })
+      if (!rule) cards.push(rule = { kind: 'rule', key: 'rule', fields: [], title: 'Впишите значения по правилу', rows: 0, items: [] })
       rule.fields.push(field.key)
       for (const group of own) {
         const note = group.note.trim()
@@ -369,13 +401,16 @@ export function panelItems(result: MarkingResult, groups: AskGroup[]): PanelCard
       const reason = result.rows[group.indexes[0]]?.cells[field.key]?.reason
       const qty = reason === 'boxes' || reason === 'sizes'
       const text = group.text.trim()
+      const n = group.indexes.length
+      const where = `В ${n} ${plural(n, 'строке', 'строках', 'строках')} в файле`
+      const options = Boolean(field.options?.length) || group.indexes.some((index) => Boolean(result.rows[index]?.cells[field.key]?.options?.length))
       return {
-        key: group.key, label: qty ? `Строка ${group.indexes[0] + 1}` : text ? `«${text}»` : '(пусто)',
-        note: qty ? group.note.trim() || 'количества не сходятся' : group.note.trim(),
-        count: group.indexes.length, qty, combo: false, groups: [group],
+        key: group.key, label: qty ? `Строка ${group.indexes[0] + 1}` : text ? `${where} «${text}»` : `${where} пусто`,
+        note: qty ? askNote(group.note.trim() || 'количества не сходятся', 'исправьте числа') : askNote(group.note, options ? 'выберите вариант' : 'впишите значение'),
+        count: n, qty, combo: false, groups: [group],
       }
     })
-    cards.push({ kind: 'field', key: field.key, title: field.title, rows: items.reduce((sum, item) => sum + item.count, 0), items })
+    cards.push({ kind: 'field', key: field.key, title: fieldTask(field, 'do'), rows: items.reduce((sum, item) => sum + item.count, 0), items })
   }
   const rowsOf = (items: PanelItem[]) => new Set(items.flatMap((item) => item.groups.flatMap((group) => group.indexes))).size
   if (rule) {
@@ -386,6 +421,21 @@ export function panelItems(result: MarkingResult, groups: AskGroup[]): PanelCard
   const firstRow = (item: PanelItem) => Math.min(...item.groups.flatMap((group) => group.indexes))
   for (const card of cards) card.items.sort((a, b) => b.count - a.count || (card.kind === 'rule' ? firstRow(a) - firstRow(b) : 0))
   return cards.sort((a, b) => Number(a.kind === 'rule') - Number(b.kind === 'rule') || b.rows - a.rows)
+}
+
+export type RowTodo = { field: string; text: string; kind: 'ask' | 'rule' | 'remark' }
+// Что осталось сделать в строке index (вкладка «Строка»): вопросы по порядку полей — задание fieldTask (у поля правила —
+// «Вписать по правилу: {short}»), за ними неразобранные замечания проверки этой строки по порядку remarks.
+export function rowTodos(result: MarkingResult, index: number, remarks: MarkingRemark[], short: (field: MarkingField) => string = (field) => field.title): RowTodo[] {
+  const row = result.rows[index]
+  if (!row) return []
+  const asks = result.fields.flatMap((field): RowTodo[] => row.cells[field.key]?.status !== 'ask' ? []
+    : [field.rule ? { field: field.key, text: `Вписать по правилу: ${short(field)}`, kind: 'rule' } : { field: field.key, text: fieldTask(field, 'todo'), kind: 'ask' }])
+  const own = remarks.filter((remark) => remark.rows.includes(row.sourceRow)).map((remark): RowTodo => ({
+    field: remark.field, kind: 'remark',
+    text: `Разобрать замечание: ${result.fields.find((field) => field.key === remark.field)?.title ?? remark.field} — «${remark.text}»`,
+  }))
+  return [...asks, ...own]
 }
 
 // Решений во вкладке «Вопросы» — пунктов всех карточек (пункт правила — одно решение на все его поля).

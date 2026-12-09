@@ -231,10 +231,11 @@ const pathState = (name: Stop) => {
 }
 // Состояния трёх остановок одной строкой: «Вопросы: текущий шаг · Проверка: впереди · На модерацию: впереди».
 const pathStates = () => (['Вопросы', 'Проверка', 'На модерацию'] as const).map((name) => `${name}: ${pathState(name)}`).join(' · ')
-// Нерешённых решений по «Решено X из Y» во вкладке «Вопросы»; вкладки или вопросов нет — 0.
+// Нерешённых решений по «Сделано X из Y · осталось N» во вкладке «Вопросы» (N = Y − X); вкладки или вопросов нет — 0.
 const asksLeft = () => {
-  const m = document.querySelector('.mk-side-progress p')?.textContent?.match(/^Решено (\d+) из (\d+)$/)
-  return m ? Number(m[2]) - Number(m[1]) : 0
+  const m = document.querySelector('.mk-side-progress p')?.textContent?.match(/^Сделано (\d+) из (\d+) · осталось (\d+)$/)
+  if (m) expect(Number(m[3])).toBe(Number(m[2]) - Number(m[1]))
+  return m ? Number(m[3]) : 0
 }
 // Подпись под «Проверкой» («замечаний нет»); нет — null.
 const pathCheckNote = () => path().querySelector('.mk-path-checknote')?.textContent ?? null
@@ -665,7 +666,7 @@ describe('MarkingPage', () => {
       expect(askCells()).toBe('Остались ячейки без ответа: 5')
 
       // Решение «иск. кожа» в верхе — обе ячейки (строки 2, 3).
-      await fillDecision(user, /^Материал верха:/, 'Текстиль')
+      await fillDecision(user, /^Выберите материал верха:/, 'Текстиль')
 
       expect(askCells()).toBe('Остались ячейки без ответа: 3')
 
@@ -1112,7 +1113,7 @@ describe('MarkingPage', () => {
       await user.keyboard('{Escape}')
 
       // Решение «(пусто)» — строки 3 и 4: выделение совпадает с «С таким текстом» (пустые), строки «Выбор заполнит…» нет.
-      await openDecision(user, /^Пол:/)
+      await openDecision(user, /^Выберите пол:/)
       expect(selected()).toEqual(['Пол, строка 2', 'Пол, строка 3'])
       expect(whereOptions()).toEqual(['С таким текстом · 2', 'Эта ячейка', 'Весь столбец · 4'])
       expect(whereOn()).toBe('С таким текстом · 2')
@@ -1145,7 +1146,7 @@ describe('MarkingPage', () => {
     it('решение целиком (выбор пункта) — во все ячейки с той же ошибкой; открывается следующее решение', async () => {
       const { user } = await openFile()
 
-      await fillDecision(user, /^Материал верха:/, 'Текстиль')
+      await fillDecision(user, /^Выберите материал верха:/, 'Текстиль')
 
       // Следующее решение — пустой пол строк 3, 4: обе выделены, окошко первой открыто.
       expectOpen('Пол', 3)
@@ -1161,7 +1162,7 @@ describe('MarkingPage', () => {
     it('ответ не трогает ячейки с тем же текстом, но другим значением (словарь, «как есть»)', async () => {
       const { user } = await openFile()
 
-      await fillDecision(user, /^Материал верха:/, 'Текстиль')
+      await fillDecision(user, /^Выберите материал верха:/, 'Текстиль')
       await backToTable(user)
 
       expect(tableCell(4, 'Материал верха')).toBe('Искусственная кожа')
@@ -1299,7 +1300,7 @@ describe('MarkingPage', () => {
     it('пустой текст из файла: ответ применяется во все ячейки решения', async () => {
       const { user } = await openFile()
 
-      await fillDecision(user, /^Пол:/, 'Женский')
+      await fillDecision(user, /^Выберите пол:/, 'Женский')
       await backToTable(user)
 
       expect(tableCell(3, 'Пол')).toBe('Женский')
@@ -1312,7 +1313,7 @@ describe('MarkingPage', () => {
       data.rows[2].cells.gender.source = '   '
       const { user } = await openFile(data)
 
-      await fillDecision(user, /^Пол: \(пусто\)/, 'Женский')
+      await fillDecision(user, /^Выберите пол: в \d+ строк\S* в файле пусто/, 'Женский')
       await backToTable(user)
 
       expect(tableCell(3, 'Пол')).toBe('Женский')
@@ -1543,7 +1544,7 @@ describe('MarkingPage', () => {
 
     it('повторное исправление ответа человека — снова во все выделенные строки с этой ошибкой', async () => {
       const { user } = await openFile()
-      await fillDecision(user, /^Материал верха:/, 'Текстиль')
+      await fillDecision(user, /^Выберите материал верха:/, 'Текстиль')
       await backToTable(user)
 
       // Строки 2, 3 уже не вопросы — решения нет, выделяем их сами.
@@ -1570,7 +1571,7 @@ describe('MarkingPage', () => {
     it('решение целиком → одна ячейка → она же ещё раз: меняется только она', async () => {
       const { user } = await openFile()
 
-      await fillDecision(user, /^Материал верха:/, 'Текстиль')
+      await fillDecision(user, /^Выберите материал верха:/, 'Текстиль')
       await backToTable(user)
 
       const popup = await openCell(user, 'Материал верха', 2)
@@ -1955,7 +1956,7 @@ describe('MarkingPage', () => {
   })
 
   describe('вопросы: чипы, бейджи столбцов, область ответа, переход', () => {
-    // Вкладка «Вопросы» боковой панели: кнопки решений — «{поле}: «текст» (или (пусто)), N ячеек».
+    // Вкладка «Вопросы» боковой панели: кнопки решений — «{задание}: в N строках в файле «текст» (или пусто), {причина — что сделать}».
     const askPanel = () => sidePanel('Вопросы')
     const groupLabels = () => within(askPanel()).queryAllByRole('button').map((button) => button.getAttribute('aria-label'))
 
@@ -1963,21 +1964,29 @@ describe('MarkingPage', () => {
       const { user } = await openFile()
 
       expect(sideTab('Вопросы').getAttribute('aria-selected')).toBe('true')
-      // Причина (note первой ячейки решения) — после метки.
-      expect(groupLabels()).toEqual(['Материал верха: «иск. кожа», не узнали материал, 2 ячейки', 'Пол: (пусто), 2 ячейки', 'Размеры: «36--41», проверьте размеры, 1 ячейка'])
-      // Заголовок карточки — полное название и число строк с вопросами.
-      expect(within(askPanel()).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Материал верха2 строки', 'Пол2 строки', 'Размеры1 строка'])
+      // Причина (note первой ячейки решения) и что сделать — после первой строки.
+      expect(groupLabels()).toEqual([
+        'Выберите материал верха: в 2 строках в файле «иск. кожа», не узнали материал — выберите вариант',
+        'Выберите пол: в 2 строках в файле пусто, выберите вариант',
+        'Проверьте размерный ряд: в 1 строке в файле «36--41», проверьте размеры',
+      ])
+      // Заголовок карточки — задание, под ним — в скольких строках не заполнено (у количеств — не сходится).
+      expect(within(askPanel()).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Выберите материал верха', 'Выберите пол', 'Проверьте размерный ряд'])
+      expect(Array.from(askPanel().querySelectorAll('.mk-ask-sub'), (el) => el.textContent)).toEqual(['не заполнено в 2 строках', 'не заполнено в 2 строках', 'не заполнено в 1 строке'])
 
-      await user.click(within(askPanel()).getByRole('button', { name: /^Пол:/ }))
+      await user.click(within(askPanel()).getByRole('button', { name: /^Выберите пол:/ }))
       expectOpen('Пол', 3)
 
-      await user.click(within(askPanel()).getByRole('button', { name: /^Размеры:/ }))
+      await user.click(within(askPanel()).getByRole('button', { name: /^Проверьте размерный ряд:/ }))
       expectOpen('Размеры', 3)
     })
 
-    it('вкладка «Вопросы»: столбец — полным названием; вопросов нет — «Вопросов нет», ни решений, ни бейджей в шапке таблицы', async () => {
+    it('вкладка «Вопросы»: задание по полю; вопросов нет — «Вопросов нет», ни решений, ни бейджей в шапке таблицы', async () => {
       await openFile(counts())
-      expect(groupLabels()).toEqual(['Продукция для детей/подростков: (пусто), 1 ячейка', 'Количество пар в одной коробке: (пусто), 1 ячейка'])
+      expect(groupLabels()).toEqual([
+        'Укажите, детская ли обувь: в 1 строке в файле пусто, выберите вариант',
+        'Проверьте количество пар в коробке: в 1 строке в файле пусто, впишите значение',
+      ])
       cleanup()
 
       await openFile(answered())
@@ -2101,7 +2110,7 @@ describe('MarkingPage', () => {
     it('решение «иск. кожа» — только та же ошибка (не «замша»)', async () => {
       const { user } = await openFile(suede())
 
-      await fillDecision(user, /^Материал верха: «иск\. кожа»/, 'Шёлк')
+      await fillDecision(user, /^Выберите материал верха: в \d+ строк\S* в файле «иск\. кожа»/, 'Шёлк')
       await backToTable(user)
 
       expect([2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Шёлк', 'Шёлк', 'выберите', 'иск. кожа'])
@@ -2163,7 +2172,7 @@ describe('MarkingPage', () => {
       } })
       const { user } = await openFile(data)
       allColumns()
-      const popup = await openDecision(user, 'Количество коробок: (пусто), 2 ячейки')
+      const popup = await openDecision(user, 'Проверьте количество коробок: в 2 строках в файле пусто, впишите значение')
       expect(selected()).toEqual(['Количество коробок, строка 1', 'Количество коробок, строка 2'])
 
       await user.type(within(popup).getByRole('textbox', { name: 'Количество коробок, строка 1' }), '10')
@@ -2988,7 +2997,7 @@ describe('MarkingPage', () => {
 
     it('заполнение решения отменяется одним шагом, повтор возвращает его', async () => {
       const { user } = await openFile()
-      await fillDecision(user, /^Материал верха:/, 'Текстиль')
+      await fillDecision(user, /^Выберите материал верха:/, 'Текстиль')
       // После заполнения открылось следующее решение под своим фильтром — закрываем и снимаем фильтр.
       await backToTable(user)
       expect(uppers()).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
@@ -3005,7 +3014,7 @@ describe('MarkingPage', () => {
 
     it('Ctrl+Z отменяет заполнение решения, Ctrl+Shift+Z возвращает', async () => {
       const { user } = await openFile()
-      await fillDecision(user, /^Материал верха:/, 'Текстиль')
+      await fillDecision(user, /^Выберите материал верха:/, 'Текстиль')
       await backToTable(user)
 
       ctrlZ()
@@ -3029,7 +3038,7 @@ describe('MarkingPage', () => {
       await thisCell(user)
       await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
       // Решение «(пусто)» в поле.
-      await fillDecision(user, /^Пол:/, 'Женский')
+      await fillDecision(user, /^Выберите пол:/, 'Женский')
       await backToTable(user)
       // Весь столбец марки.
       await selectColumn(user, 'Торговая марка', 5)
@@ -3226,20 +3235,21 @@ describe('MarkingPage', () => {
         }))
         return data
       }
-      const cases: [number, string, string, string][] = [
-        // Во вкладке «Вопросы» — «Решено X из N» без склоняемого слова.
-        [1, 'Показать панель: Вопросы, 1 решение', 'Показано 1 из 1 строки', 'Решено 0 из 1'],
-        [2, 'Показать панель: Вопросы, 2 решения', 'Показано 2 из 2 строк', 'Решено 0 из 2'],
-        [5, 'Показать панель: Вопросы, 5 решений', 'Показано 5 из 5 строк', 'Решено 0 из 5'],
-        [11, 'Показать панель: Вопросы, 11 решений', 'Показано 11 из 11 строк', 'Решено 0 из 11'],
-        [21, 'Показать панель: Вопросы, 21 решение', 'Показано 21 из 21 строки', 'Решено 0 из 21'],
-        [22, 'Показать панель: Вопросы, 22 решения', 'Показано 22 из 22 строк', 'Решено 0 из 22'],
+      const cases: [number, string, string, string, string][] = [
+        // Во вкладке «Вопросы» — «Сделано X из N · осталось N» без склоняемого слова; под заданием карточки — «в N строке / строках».
+        [1, 'Показать панель: Вопросы, 1 решение', 'Показано 1 из 1 строки', 'Сделано 0 из 1 · осталось 1', 'не заполнено в 1 строке'],
+        [2, 'Показать панель: Вопросы, 2 решения', 'Показано 2 из 2 строк', 'Сделано 0 из 2 · осталось 2', 'не заполнено в 2 строках'],
+        [5, 'Показать панель: Вопросы, 5 решений', 'Показано 5 из 5 строк', 'Сделано 0 из 5 · осталось 5', 'не заполнено в 5 строках'],
+        [11, 'Показать панель: Вопросы, 11 решений', 'Показано 11 из 11 строк', 'Сделано 0 из 11 · осталось 11', 'не заполнено в 11 строках'],
+        [21, 'Показать панель: Вопросы, 21 решение', 'Показано 21 из 21 строки', 'Сделано 0 из 21 · осталось 21', 'не заполнено в 21 строке'],
+        [22, 'Показать панель: Вопросы, 22 решения', 'Показано 22 из 22 строк', 'Сделано 0 из 22 · осталось 22', 'не заполнено в 22 строках'],
       ]
       try {
-        for (const [n, left, rows, progress] of cases) {
+        for (const [n, left, rows, progress, sub] of cases) {
           const { user } = await openFile(withAsks(n))
           expect(asksLeft(), String(n)).toBe(n)
           expect(sidePanel('Вопросы').querySelector('.mk-side-progress p')?.textContent, String(n)).toBe(progress)
+          expect(sidePanel('Вопросы').querySelector('.mk-ask-sub')?.textContent, String(n)).toBe(sub)
           expect(answerButton()?.textContent).toBe(`Ответить на ${n}`)
           // Все строки с вопросами: под «С вопросами» показаны все n.
           await pickFilter(user, 'С вопросами')
@@ -4101,33 +4111,56 @@ describe('MarkingPage', () => {
       expect(screen.getAllByText('ИИ заменил по фото, было: Нет')).toHaveLength(1)
     })
 
-    it('вкладка «Вопросы»: «X из Y решений» и полоса; одинаковый текст с разными значениями — две строки; пустой текст — «(пусто)»', async () => {
+    it('вкладка «Вопросы»: «Сделано X из Y · осталось N» и полоса; одинаковый текст с разными значениями — два пункта; пустой текст — «в файле пусто»', async () => {
       const data = sample()
       // Верх строки 3 — тот же текст («Иск. Кожа»), но уже со значением: другое решение.
       data.rows[1].cells.upper = cell('Иск. Кожа', 'Текстиль', 'ask')
       await openFile(data)
       const panel = sidePanel('Вопросы')
 
-      expect(panel.querySelector('.mk-side-progress p')?.textContent).toBe('Решено 0 из 4')
-      const bar = within(panel).getByRole('progressbar', { name: 'Решено' })
+      expect(panel.querySelector('.mk-side-progress p')?.textContent).toBe('Сделано 0 из 4 · осталось 4')
+      const bar = within(panel).getByRole('progressbar', { name: 'Сделано' })
       expect([bar.getAttribute('aria-valuenow'), bar.getAttribute('aria-valuemax')]).toEqual(['0', '4'])
-      // Карточка поля — число строк с вопросами (два текста в разных строках — 2 строки).
-      expect(within(panel).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Материал верха2 строки', 'Пол2 строки', 'Размеры1 строка'])
-      // Пункт: метка и число ячеек, причина — второй строкой (.mk-ask-item-note).
-      expect(within(panel).getAllByRole('button').map((button) => button.textContent)).toEqual(['«иск. кожа»1не узнали материал', '«Иск. Кожа»1', '(пусто)2', '«36--41»1проверьте размеры'])
-      expect(Array.from(panel.querySelectorAll('.mk-ask-item-note'), (el) => el.textContent)).toEqual(['не узнали материал', 'проверьте размеры'])
+      // Карточка поля — задание; под ним число строк с вопросами (два текста в разных строках — 2 строки).
+      expect(within(panel).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Выберите материал верха', 'Выберите пол', 'Проверьте размерный ряд'])
+      expect(Array.from(panel.querySelectorAll('.mk-ask-sub'), (el) => el.textContent)).toEqual(['не заполнено в 2 строках', 'не заполнено в 2 строках', 'не заполнено в 1 строке'])
+      // Пункт: «В N строках в файле …» без отдельного числа; причина и что сделать — второй строкой (.mk-ask-item-note):
+      // есть варианты (у ячейки или поля) — «выберите вариант», нет — «впишите значение»; причины нет — только действие.
+      expect(within(panel).getAllByRole('button').map((button) => button.textContent)).toEqual([
+        'В 1 строке в файле «иск. кожа»Не узнали материал — выберите вариант', 'В 1 строке в файле «Иск. Кожа»Выберите вариант',
+        'В 2 строках в файле пустоВыберите вариант', 'В 1 строке в файле «36--41»Проверьте размеры',
+      ])
+      expect(panel.querySelector('.mk-ask-n')).toBeNull()
+      expect(Array.from(panel.querySelectorAll('.mk-ask-item-note'), (el) => el.textContent))
+        .toEqual(['Не узнали материал — выберите вариант', 'Выберите вариант', 'Выберите вариант', 'Проверьте размеры'])
+    })
+
+    it('вкладка «Вопросы»: причина из сервера обрамляется — без «в файле », с заглавной; «… — проверьте» без действия; вопрос количеств — «исправьте числа»', async () => {
+      const data = counts()
+      data.rows[0].cells.pairsPerBox = cell('', '', 'ask', { note: 'в файле нет количества по размерам' })
+      data.rows[1].cells.child = cell('', '', 'ask', { note: 'размеров меньше трёх: посчитано как на одну коробку — проверьте' })
+      data.rows[1].cells.totalPairs = cell('31', '31', 'ask', { reason: 'boxes', note: 'коробок 5 × пар в коробке 6 = 30, а итого 31' })
+      await openFile(data)
+      expect(within(sidePanel('Вопросы')).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
+        'Укажите, детская ли обувь: в 1 строке в файле пусто, размеров меньше трёх: посчитано как на одну коробку — проверьте',
+        'Проверьте количество пар в коробке: в 1 строке в файле пусто, нет количества по размерам — впишите значение',
+        'Проверьте итого пар: строка 2, коробок 5 × пар в коробке 6 = 30, а итого 31 — исправьте числа',
+      ])
+      expect(Array.from(sidePanel('Вопросы').querySelectorAll('.mk-ask-item-label'), (el) => el.textContent)).toEqual(['В 1 строке в файле пусто', 'В 1 строке в файле пусто', 'Строка 2'])
     })
 
     it('вкладка «Вопросы»: после заполнения решения решений меньше, X растёт', async () => {
       const { user } = await openFile()
       const progress = () => sidePanel('Вопросы').querySelector('.mk-side-progress p')?.textContent
-      expect(progress()).toBe('Решено 0 из 3')
+      expect(progress()).toBe('Сделано 0 из 3 · осталось 3')
       expect(asksLeft()).toBe(3)
 
-      await fillDecision(user, /^Материал верха:/, 'Текстиль')
+      await fillDecision(user, /^Выберите материал верха:/, 'Текстиль')
 
-      expect(progress()).toBe('Решено 1 из 3')
-      expect(within(sidePanel('Вопросы')).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Пол: (пусто), 2 ячейки', 'Размеры: «36--41», проверьте размеры, 1 ячейка'])
+      expect(progress()).toBe('Сделано 1 из 3 · осталось 2')
+      expect(within(sidePanel('Вопросы')).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
+        'Выберите пол: в 2 строках в файле пусто, выберите вариант', 'Проверьте размерный ряд: в 1 строке в файле «36--41», проверьте размеры',
+      ])
       expect(asksLeft()).toBe(2)
       expect(within(sidePanel('Вопросы')).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('1')
     })
@@ -4171,6 +4204,45 @@ describe('MarkingPage', () => {
 
       const origins = Array.from(sidePanel('Строка').querySelectorAll('dd small'), (el) => el.textContent)
       expect(origins).toEqual(['из файла', 'вопрос', 'ИИ', 'человек'])
+    })
+
+    // Блок «В этой строке осталось сделать: N» над полями строки: пункты и кнопки-ссылки в них.
+    const todoBlock = () => sidePanel('Строка').querySelector<HTMLElement>('.mk-row-todo')
+    const todoItems = () => Array.from(todoBlock()?.querySelectorAll('li') ?? [], (li) => li.textContent)
+
+    it('вкладка «Строка»: что осталось сделать — вопросы по порядку полей, затем замечания этой строки; щелчок открывает окошко ячейки', async () => {
+      const remarks: MarkingRemark[] = [{ rows: [3], field: 'brand', text: 'марка не та' }, { rows: [5], field: 'upper', text: 'чужая строка' }]
+      const { user } = await openFile(sample({ check: { remarks, checked: 3, ai: { used: [], error: '' } } }))
+      await user.click(cellButton('Торговая марка', 3))
+
+      expect(todoBlock()?.querySelector('p')?.textContent).toBe('В этой строке осталось сделать: 4')
+      expect(todoItems()).toEqual(['Выбрать материал верха', 'Выбрать пол', 'Проверить размерный ряд', 'Разобрать замечание: Торговая марка — «марка не та»'])
+      expect(within(todoBlock() as HTMLElement).getAllByRole('button').map((button) => button.className)).toEqual(Array(4).fill('button-link'))
+      expect(within(sidePanel('Строка')).queryByText('В этой строке всё заполнено')).toBeNull()
+
+      await user.click(within(todoBlock() as HTMLElement).getByRole('button', { name: 'Выбрать пол' }))
+      expectOpen('Пол', 3)
+
+      await user.keyboard('{Escape}')
+      await user.click(within(todoBlock() as HTMLElement).getByRole('button', { name: 'Разобрать замечание: Торговая марка — «марка не та»' }))
+      expectOpen('Торговая марка', 3)
+    })
+
+    it('вкладка «Строка»: ничего не осталось — «В этой строке всё заполнено», списка нет', async () => {
+      const { user } = await openFile()
+      await user.click(cellButton('Размеры', 5))
+
+      expect(within(sidePanel('Строка')).getByText('В этой строке всё заполнено')).toBeTruthy()
+      expect(todoBlock()).toBeNull()
+    })
+
+    it('вкладка «Строка», только чтение: блок есть, пункты — текст, не кнопки', async () => {
+      const { user } = await openFile(sample({ sent: true }), { ...admin, id: 9, role: 'client' })
+      await user.click(cellButton('Пол', 4))
+
+      expect(todoBlock()?.querySelector('p')?.textContent).toBe('В этой строке осталось сделать: 1')
+      expect(todoItems()).toEqual(['Выбрать пол'])
+      expect(within(todoBlock() as HTMLElement).queryAllByRole('button')).toEqual([])
     })
 
     // Было: строка состояния «Показано X из Y строк» (всегда), «Осталось N решений», «Исправлено автоматически». Теперь
@@ -4525,7 +4597,7 @@ describe('MarkingPage', () => {
     it('«Снять фильтр» снимает и фильтр строк, и фильтр столбца — видны все строки', async () => {
       const { user } = await openFile()
       await pickFilter(user, 'С вопросами')
-      await openDecision(user, /^Материал верха:/)
+      await openDecision(user, /^Выберите материал верха:/)
       await user.keyboard('{Escape}')
       expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
       expect(shownStatus()).toBe('Показано 2 из 4 строк')
@@ -4798,7 +4870,7 @@ describe('MarkingPage', () => {
       const { user } = await openFile(hiddenAsk())
       await boxesTo7(user)
 
-      await user.click(within(sidePanel('Вопросы')).getByRole('button', { name: /^Итого пар/ }))
+      await user.click(within(sidePanel('Вопросы')).getByRole('button', { name: /^Проверьте итого пар/ }))
 
       expect(colsText()).toBe('Столбцы: все 4')
       expectOpen('Итого пар', 3)
@@ -5036,7 +5108,7 @@ describe('MarkingPage', () => {
     it('решение: внизу окошка «Выбор заполнит 2 ячейки», кнопки «Заполнить» нет; щелчок по пункту заполняет обе', async () => {
       const { user } = await openFile()
 
-      const popup = await openDecision(user, /^Материал верха:/)
+      const popup = await openDecision(user, /^Выберите материал верха:/)
 
       expect(popNote()).toBe('Выбор заполнит 2 ячейки')
       noFillButton()
@@ -5106,7 +5178,7 @@ describe('MarkingPage', () => {
       const data = sample()
       data.rows[2].cells.upper = cell('иск. кожа', '', 'ask')
       const { user } = await openFile(data)
-      await openDecision(user, /^Материал верха:/)
+      await openDecision(user, /^Выберите материал верха:/)
       expect(popNote()).toBe('Выбор заполнит 3 ячейки')
 
       await user.keyboard('{Control>}')
@@ -5127,7 +5199,7 @@ describe('MarkingPage', () => {
 
     it('при нескольких выделенных Enter на найденном пункте заполняет все выделенные', async () => {
       const { user } = await openFile()
-      const popup = await openDecision(user, /^Материал верха:/)
+      const popup = await openDecision(user, /^Выберите материал верха:/)
 
       await user.type(within(popup).getByRole('combobox', { name: 'Поиск по списку' }), 'текс')
       expect(activeOption(popup)).toBe('Текстиль')
@@ -5154,7 +5226,7 @@ describe('MarkingPage', () => {
 
     it('тост «Заполнены 2 ячейки» с «Отменить»: отмена откатывает таблицу одним шагом', async () => {
       const { user } = await openFile()
-      await fillDecision(user, /^Материал верха:/, 'Текстиль')
+      await fillDecision(user, /^Выберите материал верха:/, 'Текстиль')
       const toast = screen.getByText('Заполнены 2 ячейки').closest('.toast') as HTMLElement
       expect(toast.getAttribute('role')).toBe('status')
 
@@ -5173,7 +5245,7 @@ describe('MarkingPage', () => {
       data.rows[1].cells.sizes.status = 'ok'
       const { user } = await openFile(data)
 
-      await fillDecision(user, /^Материал верха:/, 'Текстиль')
+      await fillDecision(user, /^Выберите материал верха:/, 'Текстиль')
 
       expect(filterChip()).toBe('Пол: в файле (пусто) · вопросы')
       expect(selected()).toEqual(['Пол, строка 2', 'Пол, строка 3'])
@@ -5215,7 +5287,7 @@ describe('MarkingPage', () => {
       // Верх строки 5 очищен — тоже вопрос «иск. кожа»: решение из строк 2, 3, 5.
       await user.click(cellButton('Материал верха', 5))
       await user.keyboard('{Delete}')
-      await openDecision(user, /^Материал верха:/)
+      await openDecision(user, /^Выберите материал верха:/)
       expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
       expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле', 'Строка 3 в файле', 'Строка 5 в файле'])
       expect(shownLine()).toBe('Показано 3 из 4 строк')
@@ -5240,11 +5312,11 @@ describe('MarkingPage', () => {
       const data = counts()
       data.rows[0].cells.totalPairs = cell('125', '125', 'ask', { reason: 'boxes', note: 'итого 125 не делится на 10 коробок' })
       const { user } = await openFile(data)
-      await openDecision(user, /^Продукция для детей\/подростков:/)
+      await openDecision(user, /^Укажите, детская ли обувь:/)
       expect(filterChip()).toBe('Детская: в файле (пусто) · вопросы')
 
       // Вопрос количеств: метка «Строка N», причина — после неё.
-      await openDecision(user, 'Итого пар: Строка 1, итого 125 не делится на 10 коробок, 1 ячейка')
+      await openDecision(user, 'Проверьте итого пар: строка 1, итого 125 не делится на 10 коробок — исправьте числа')
 
       expect(filterChip()).toBeNull()
       expect([shownLine(), visibleRows().length]).toEqual([null, 2])
@@ -5271,7 +5343,7 @@ describe('MarkingPage', () => {
 
     it('цифра при нескольких выделенных — N-й предложенный заполняет все выделенные', async () => {
       const { user } = await openFile()
-      await openDecision(user, /^Материал верха:/)
+      await openDecision(user, /^Выберите материал верха:/)
 
       await user.keyboard('1')
 
@@ -5282,7 +5354,7 @@ describe('MarkingPage', () => {
 
     it('подсветка при открытии — текущее значение активной ячейки, Enter заполняет им выделенное; пустая — ничего, Enter ничего не заполняет', async () => {
       const { user } = await openFile()
-      const popup = await openDecision(user, /^Материал верха:/)
+      const popup = await openDecision(user, /^Выберите материал верха:/)
       expect(activeOption(popup)).toBeUndefined()
       await user.keyboard('{Enter}')
       expect(dialog('Материал верха')).toBe(popup)
@@ -5378,7 +5450,7 @@ describe('MarkingPage', () => {
 
     it('«Отменить» в тосте: фильтр столбца снят, окошко закрыто, откатанные ячейки видны и снова вопросы', async () => {
       const { user } = await openFile()
-      await fillDecision(user, /^Материал верха:/, 'Текстиль')
+      await fillDecision(user, /^Выберите материал верха:/, 'Текстиль')
       // Открыто следующее решение (пол) под своим фильтром — строка 2 скрыта.
       expect(filterChip()).toBe('Пол: в файле (пусто) · вопросы')
 
@@ -5423,7 +5495,7 @@ describe('MarkingPage', () => {
 
     it('крестик чипа фильтра — фокус на кнопке активной ячейки', async () => {
       const { user } = await openFile()
-      await openDecision(user, /^Материал верха:/)
+      await openDecision(user, /^Выберите материал верха:/)
 
       await user.click(screen.getByRole('button', { name: 'Снять фильтр столбца' }))
 
@@ -5439,7 +5511,7 @@ describe('MarkingPage', () => {
       data.rows[1].cells.upper.source = long
       const { user } = await openFile(data)
 
-      await openDecision(user, /^Материал верха:/)
+      await openDecision(user, /^Выберите материал верха:/)
 
       const text = document.querySelector('.mk-filter-chip-text') as HTMLElement
       expect(text.textContent).toBe(`Материал верха: в файле “${long}” · вопросы`)
@@ -5452,7 +5524,7 @@ describe('MarkingPage', () => {
       await pickFilter(user, 'ИИ')
       expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле'])
 
-      await openDecision(user, /^Материал верха:/)
+      await openDecision(user, /^Выберите материал верха:/)
 
       expect(currentFilter()).toBe('Все')
       expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
@@ -5466,7 +5538,7 @@ describe('MarkingPage', () => {
       await pickFilter(user, 'С замечаниями')
       expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле', 'Строка 3 в файле'])
 
-      await fillDecision(user, /^Материал верха:/, 'Текстиль')
+      await fillDecision(user, /^Выберите материал верха:/, 'Текстиль')
 
       expect(currentFilter()).toBe('Все')
       expect(filterChip()).toBe('Пол: в файле (пусто) · вопросы')
@@ -6044,7 +6116,7 @@ describe('MarkingPage', () => {
 
     it('фильтр строк работает вместе: список, числа и «Показать N» — только по видимым строкам; фильтр столбца заменяет прежний на другом столбце', async () => {
       const { user } = await openFile()
-      await openDecision(user, /^Материал верха:/)
+      await openDecision(user, /^Выберите материал верха:/)
       await user.keyboard('{Escape}')
       expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
       await pickFilter(user, 'С вопросами')
@@ -6085,7 +6157,7 @@ describe('MarkingPage', () => {
 
     it('фильтр без условий (все значения, без «Только вопросы» и поиска) не ставится, прежний снимается; выделены все ячейки столбца', async () => {
       const { user } = await openFile()
-      await openDecision(user, /^Материал верха:/)
+      await openDecision(user, /^Выберите материал верха:/)
       await user.keyboard('{Escape}')
       expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
 
@@ -6934,11 +7006,11 @@ describe('MarkingPage: поля правила маркировок', () => {
   it('решение поля правила — фильтр по тексту не ставится, прежний снят; все его ячейки выделены, окошко первой открыто', async () => {
     const note = { note: 'нет правила' }
     const { user } = await openFile(withDocument([cell('', '', 'ask', note), rule('Д-1'), cell('', '', 'ask', note), rule('Д-1')]))
-    await openDecision(user, /^Материал верха:/)
+    await openDecision(user, /^Выберите материал верха:/)
     expect(document.querySelector('.mk-filter-chip')).not.toBeNull()
 
     // Поле правила — в карточке «Нет в правиле»: пункт — пояснение, число — строк.
-    await openDecision(user, 'Нет в правиле: нет правила, 2 строки')
+    await openDecision(user, 'Впишите значения по правилу: нет правила, впишите вручную, 2 строки')
 
     expect(document.querySelector('.mk-filter-chip')).toBeNull()
     expect([shownStatus(), visibleRows().length]).toEqual([null, 4])
@@ -6954,7 +7026,7 @@ describe('MarkingPage: поля правила маркировок', () => {
     expect((stageAction('Проверить') as HTMLButtonElement).disabled).toBe(false)
     // «Отправить на модерацию» ждёт только проверки, а не ответа на вопрос правила.
     expect(moreNote('Отправить на модерацию')).toBe('сначала проверьте таблицу')
-    expect(within(sidePanel('Вопросы')).getByRole('button', { name: 'Нет в правиле: нет значения по правилу, 1 строка' })).toBeTruthy()
+    expect(within(sidePanel('Вопросы')).getByRole('button', { name: 'Впишите значения по правилу: нет значения по правилу, впишите вручную, 1 строка' })).toBeTruthy()
     expect(asksLeft()).toBe(1)
     // В пути «Вопросы» пройдены: вопросов сайта нет.
     expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · На модерацию: впереди')
@@ -7038,26 +7110,29 @@ describe('MarkingPage: поля правила маркировок', () => {
   }
   const askCards = () => Array.from(sidePanel('Вопросы').querySelectorAll('.mk-ask-card')) as HTMLElement[]
 
-  it('одно пояснение в трёх полях правила — одно решение: «Ответить на 3», «Решено 0 из 4»; карточка «Нет в правиле» последней, метки полей, один пункт', async () => {
+  it('одно пояснение в трёх полях правила — одно решение: «Ответить на 3», «Сделано 0 из 4»; карточка «Впишите значения по правилу» последней, метки полей, один пункт', async () => {
     await openFile(threeRuleFields())
 
     // 3 решения полей сайта + 1 пункт правила (а групп правила — 3); на кнопке — только решения полей сайта.
     expect(answerButton()?.textContent).toBe('Ответить на 3')
-    expect(sidePanel('Вопросы').querySelector('.mk-side-progress p')?.textContent).toBe('Решено 0 из 4')
+    expect(sidePanel('Вопросы').querySelector('.mk-side-progress p')?.textContent).toBe('Сделано 0 из 4 · осталось 4')
     expect(asksLeft()).toBe(4)
     expect(within(sidePanel('Вопросы')).getAllByRole('heading', { level: 3 }).map((h) => h.textContent))
-      .toEqual(['Материал верха2 строки', 'Пол2 строки', 'Размеры1 строка', 'Нет в правиле3 строки'])
+      .toEqual(['Выберите материал верха', 'Выберите пол', 'Проверьте размерный ряд', 'Впишите значения по правилу'])
     const ruleCard = askCards()[3]
+    expect(ruleCard.querySelector('.mk-ask-sub')?.textContent).toBe('не заполнено в 3 строках')
+    // У пункта правила число строк остаётся справа.
+    expect(ruleCard.querySelector('.mk-ask-n')?.textContent).toBe('3')
     // Метки — короткие названия затронутых полей в порядке полей.
     expect(Array.from(ruleCard.querySelectorAll('.tag'), (tag) => tag.textContent)).toEqual(['Документ', 'Производитель', 'КП ВЭД'])
-    expect(within(ruleCard).getAllByRole('button', { name: /^Нет в правиле:/ }).map((button) => button.getAttribute('aria-label')))
-      .toEqual(['Нет в правиле: нет правила, 3 строки'])
+    expect(within(ruleCard).getAllByRole('button', { name: /^Впишите значения по правилу:/ }).map((button) => button.getAttribute('aria-label')))
+      .toEqual(['Впишите значения по правилу: нет правила, впишите вручную, 3 строки'])
   })
 
   it('щелчок по пункту правила — первое поле правила: его ячейки выделены, окошко первой открыто; после заполнения пункт остаётся, пока есть другие поля', async () => {
     const { user } = await openFile(threeRuleFields())
 
-    const popup = await openDecision(user, 'Нет в правиле: нет правила, 3 строки')
+    const popup = await openDecision(user, 'Впишите значения по правилу: нет правила, впишите вручную, 3 строки')
 
     expect(selected()).toEqual(['Документ соответствия, строка 1', 'Документ соответствия, строка 2'])
     expect(cellButton('Документ соответствия', 2).getAttribute('aria-expanded')).toBe('true')
@@ -7066,8 +7141,8 @@ describe('MarkingPage: поля правила маркировок', () => {
 
     expect([2, 3].map((row) => tableCell(row, 'Документ'))).toEqual(['ЕАЭС RU Д-2', 'ЕАЭС RU Д-2'])
     // Пункт правила — одно решение на все поля: пока остались производитель и КП ВЭД, решённым не считается.
-    expect(within(sidePanel('Вопросы')).getByRole('button', { name: 'Нет в правиле: нет правила, 2 строки' })).toBeTruthy()
-    expect(sidePanel('Вопросы').querySelector('.mk-side-progress p')?.textContent).toBe('Решено 0 из 4')
+    expect(within(sidePanel('Вопросы')).getByRole('button', { name: 'Впишите значения по правилу: нет правила, впишите вручную, 2 строки' })).toBeTruthy()
+    expect(sidePanel('Вопросы').querySelector('.mk-side-progress p')?.textContent).toBe('Сделано 0 из 4 · осталось 4')
     expect(asksLeft()).toBe(4)
     expect(Array.from(askCards()[3].querySelectorAll('.tag'), (tag) => tag.textContent)).toEqual(['Производитель', 'КП ВЭД'])
   })
@@ -7123,12 +7198,12 @@ describe('MarkingPage: поля правила маркировок', () => {
     await user.type(input, value)
     await ctrlEnter(user)
   }
-  const rulePoints = () => within(sidePanel('Вопросы')).getAllByRole('button', { name: /^Нет в правиле:/ }).map((button) => button.getAttribute('aria-label'))
+  const rulePoints = () => within(sidePanel('Вопросы')).getAllByRole('button', { name: /^Впишите значения по правилу:/ }).map((button) => button.getAttribute('aria-label'))
 
   it('сочетания: пункты «X + Y» без причины, пояснение про сочетания; каждое сочетание — одно решение', async () => {
     await openFile(twoCombos())
     const ruleCard = askCards()[3]
-    expect(rulePoints()).toEqual(['Нет в правиле: Натуральная кожа + Туфли, 2 строки', 'Нет в правиле: Текстиль + Кеды, 2 строки'])
+    expect(rulePoints()).toEqual(['Впишите значения по правилу: Натуральная кожа + Туфли, 2 строки', 'Впишите значения по правилу: Текстиль + Кеды, 2 строки'])
     expect(ruleCard.querySelector('.mk-ask-item-note')).toBeNull()
     expect(within(ruleCard).getByText('Сочетаний верха и вида обуви нет в правиле — впишите значения вручную')).toBeTruthy()
     expect(Array.from(ruleCard.querySelectorAll('.tag'), (tag) => tag.textContent)).toEqual(['Документ', 'КП ВЭД', 'GPC'])
@@ -7140,7 +7215,7 @@ describe('MarkingPage: поля правила маркировок', () => {
   it('после Ctrl+Enter — то же сочетание в следующем поле правила; заполнено во всех полях — второе сочетание в первом поле с ним', async () => {
     const { user } = await openFile(twoCombos('dense'))
 
-    await openDecision(user, 'Нет в правиле: Натуральная кожа + Туфли, 2 строки')
+    await openDecision(user, 'Впишите значения по правилу: Натуральная кожа + Туфли, 2 строки')
     expect(selected()).toEqual(['Документ соответствия, строка 1', 'Документ соответствия, строка 2'])
     await typeAndFill(user, 'ДС-1')
 
@@ -7157,7 +7232,7 @@ describe('MarkingPage: поля правила маркировок', () => {
     // Сочетание A заполнено везде — следующий пункт панели, «Текстиль + Кеды», в первом поле с ним (документ).
     expect(selected()).toEqual(['Документ соответствия, строка 3', 'Документ соответствия, строка 4'])
     expectOpen('Документ соответствия', 4)
-    expect(rulePoints()).toEqual(['Нет в правиле: Текстиль + Кеды, 2 строки'])
+    expect(rulePoints()).toEqual(['Впишите значения по правилу: Текстиль + Кеды, 2 строки'])
     // Решено одно сочетание: на кнопке по-прежнему 3 решения полей сайта, осталось 4 решения.
     expect(answerButton()?.textContent).toBe('Ответить на 3')
     expect(asksLeft()).toBe(4)
@@ -7167,7 +7242,7 @@ describe('MarkingPage: поля правила маркировок', () => {
   it('сочетание в поле правила из одной ячейки: после ответа — то же сочетание в следующем поле правила, а не следующий вопрос столбца', async () => {
     const { user } = await openFile(twoCombos('sparse'))
 
-    await openDecision(user, 'Нет в правиле: Натуральная кожа + Туфли, 2 строки')
+    await openDecision(user, 'Впишите значения по правилу: Натуральная кожа + Туфли, 2 строки')
     await typeAndFill(user, 'ДС-1')
     // В КП ВЭД сочетание A — одна ячейка (строка 3 файла).
     expect(selected()).toEqual(['Код КП ВЭД, строка 2'])
@@ -7184,7 +7259,7 @@ describe('MarkingPage: поля правила маркировок', () => {
     const note = { note: 'Для размеров 36, 37 кода в правиле нет; впишите вместо «?»' }
     await openFile(withDocument([cell('', '36: ?', 'ask', note), rule('Д-1'), rule('Д-1'), rule('Д-1')]))
     const ruleCard = askCards()[3]
-    expect(within(ruleCard).getByRole('button', { name: 'Нет в правиле: Для размеров 36, 37 кода в правиле нет, впишите вместо «?», 1 строка' })).toBeTruthy()
+    expect(within(ruleCard).getByRole('button', { name: 'Впишите значения по правилу: Для размеров 36, 37 кода в правиле нет, впишите вместо «?», 1 строка' })).toBeTruthy()
     expect(ruleCard.querySelector('.mk-ask-item-label')?.textContent).toBe('Для размеров 36, 37 кода в правиле нет')
     expect(ruleCard.querySelector('.mk-ask-item-note')?.textContent).toBe('впишите вместо «?»')
     expect(within(ruleCard).queryByText(/^Сочетаний верха и вида обуви/)).toBeNull()
@@ -7202,7 +7277,7 @@ describe('MarkingPage: карточки вкладки «Вопросы»', () =
     const data = sample()
     data.rows[3].cells.gender = cell('', '', 'ask')
     const { user } = await openFile(data)
-    expect(within(askPanel()).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Пол3 строки', 'Материал верха2 строки', 'Размеры1 строка'])
+    expect(within(askPanel()).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Выберите пол', 'Выберите материал верха', 'Проверьте размерный ряд'])
 
     await user.click(answerButton() as HTMLElement)
 
@@ -7216,7 +7291,7 @@ describe('MarkingPage: карточки вкладки «Вопросы»', () =
     data.rows[3].cells.gender = cell('', '', 'ask')
     const { user } = await openFile(data)
 
-    await fillDecision(user, /^Пол:/, 'Женский')
+    await fillDecision(user, /^Выберите пол:/, 'Женский')
 
     expectOpen('Материал верха', 2)
     expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
@@ -7230,7 +7305,7 @@ describe('MarkingPage: карточки вкладки «Вопросы»', () =
     const data = sample()
     data.rows[2].cells.upper = cell('иск. кожа', '', 'ask')
     const { user } = await openFile(data)
-    await openDecision(user, /^Материал верха:/)
+    await openDecision(user, /^Выберите материал верха:/)
     await user.keyboard('{Control>}')
     await user.click(cellButton('Материал верха', 4))
     await user.keyboard('{/Control}')
@@ -7239,7 +7314,7 @@ describe('MarkingPage: карточки вкладки «Вопросы»', () =
     await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Шёлк' }))
 
     expectOpen('Пол', 3)
-    expect(within(askPanel()).getByRole('button', { name: /^Материал верха: «иск\. кожа».*, 1 ячейка$/ })).toBeTruthy()
+    expect(within(askPanel()).getByRole('button', { name: /^Выберите материал верха: в 1 строке в файле «иск\. кожа»/ })).toBeTruthy()
   })
 
   it('aria-current — у пункта, в группах которого активная ячейка; активная вне вопросов — ни у одного; подсказка под карточками', async () => {
@@ -7247,12 +7322,12 @@ describe('MarkingPage: карточки вкладки «Вопросы»', () =
     expect(current()).toEqual([])
     expect(within(askPanel()).getByText('Щелчок по пункту выделяет его ячейки. Выбранное в окошке значение заполнит их все.')).toBeTruthy()
 
-    await openDecision(user, /^Пол:/)
-    expect(current()).toEqual(['Пол: (пусто), 2 ячейки'])
+    await openDecision(user, /^Выберите пол:/)
+    expect(current()).toEqual(['Выберите пол: в 2 строках в файле пусто, выберите вариант'])
 
     await user.keyboard('{Escape}')
-    await user.click(within(askPanel()).getByRole('button', { name: /^Материал верха:/ }))
-    expect(current()).toEqual(['Материал верха: «иск. кожа», не узнали материал, 2 ячейки'])
+    await user.click(within(askPanel()).getByRole('button', { name: /^Выберите материал верха:/ }))
+    expect(current()).toEqual(['Выберите материал верха: в 2 строках в файле «иск. кожа», не узнали материал — выберите вариант'])
 
     await backToTable(user)
     await user.click(cellButton('Торговая марка', 5))
@@ -7274,7 +7349,7 @@ describe('MarkingPage: карточки вкладки «Вопросы»', () =
       data.rows = Array.from({ length: 6 }, (_, i) => ({ sourceRow: i + 2, cells: { ...template.cells, upper: cell(`т${i + 1}`, '', 'ask') } }))
       return data
     }
-    const labels = (n: number) => Array.from({ length: n }, (_, i) => `Материал верха: «т${i + 1}», 1 ячейка`)
+    const labels = (n: number) => Array.from({ length: n }, (_, i) => `Выберите материал верха: в 1 строке в файле «т${i + 1}», выберите вариант`)
     const toggle = () => within(askPanel()).queryByRole('button', { name: /^(Ещё \d+|Свернуть)$/ })
 
     it('видно 4 пункта и «Ещё 2» (aria-expanded false); «Ещё» — все 6 и «Свернуть» (true); «Свернуть» — снова 4', async () => {
@@ -7283,7 +7358,8 @@ describe('MarkingPage: карточки вкладки «Вопросы»', () =
       expect(toggle()?.textContent).toBe('Ещё 2')
       expect(toggle()?.getAttribute('aria-expanded')).toBe('false')
       // Заголовок карточки — все 6 строк, не только видимые.
-      expect(within(askPanel()).getByRole('heading', { level: 3 }).textContent).toBe('Материал верха6 строк')
+      expect(within(askPanel()).getByRole('heading', { level: 3 }).textContent).toBe('Выберите материал верха')
+      expect(askPanel().querySelector('.mk-ask-sub')?.textContent).toBe('не заполнено в 6 строках')
 
       await user.click(toggle() as HTMLElement)
       expect(itemLabels()).toEqual(labels(6))
@@ -7309,7 +7385,7 @@ describe('MarkingPage: карточки вкладки «Вопросы»', () =
       await openCell(user, 'Материал верха', 7)
 
       expect(itemLabels()).toEqual(labels(6))
-      expect(current()).toEqual(['Материал верха: «т6», 1 ячейка'])
+      expect(current()).toEqual(['Выберите материал верха: в 1 строке в файле «т6», выберите вариант'])
       expect(toggle()).toBeNull()
     })
   })

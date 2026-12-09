@@ -98,15 +98,16 @@
 .mk-side-progress { display: flex; flex-direction: column; gap: 6px; }
 .mk-side-progress p { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); }
 .mk-side-progress b { color: var(--tf-text); font-weight: 600; }
-/* Вопросы: карточка (.card) на поле или «Нет в правиле». Шапка — точка, название, сколько строк справа; у правила —
-   метки полей и пояснение (если есть сочетания); под чертой — пункты-кнопки во всю ширину: метка до 2 строк, число и шеврон,
-   причина мелко до 2 строк. Открытое сейчас решение — зелёный «выбранного» с полосой слева. Внизу — «Ещё N» / «Свернуть»,
-   у правила администратору — ссылка на правило. Тексты карточки — на одной вертикали с текстом пунктов (8px). */
+/* Вопросы: карточка (.card) на поле или «Впишите значения по правилу». Шапка — точка и задание, под ним мелко — в скольких
+   строках (под текстом задания, 24px); у правила — метки полей и пояснение (если есть сочетания); под чертой — пункты-кнопки
+   во всю ширину: первая строка (у правила — с числом) и шеврон, причина и что сделать мелко; длинное переносится. Открытое
+   сейчас решение — зелёный «выбранного» с полосой слева. Внизу — «Ещё N» / «Свернуть», у правила администратору — ссылка
+   на правило. Тексты карточки — на одной вертикали с текстом пунктов (8px). */
 .mk-ask-card { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 8px; }
 .mk-ask-card h3 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0 8px; color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; line-height: var(--lh-text); }
 .mk-ask-card h3 .status-dot { flex: none; }
 .mk-ask-title { min-width: 0; overflow-wrap: anywhere; }
-.mk-ask-card h3 small { flex: none; margin-left: auto; color: var(--tf-muted); font-size: var(--fs-sm); font-weight: 400; font-variant-numeric: tabular-nums; }
+.mk-ask-sub { margin: 0; padding: 0 8px 0 24px; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-text); }
 .mk-ask-tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0 8px; }
 .mk-ask-hint { margin: 0; padding: 0 8px; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-text); }
 .mk-ask-card ul { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 0; padding: 4px 0 0; border-top: 1px solid var(--tf-border-inner); list-style: none; }
@@ -116,10 +117,10 @@
 /* Фокус — внутри кнопки: снаружи его срезала бы прокрутка панели. */
 .mk-ask-item:focus-visible { outline-offset: -2px; }
 .mk-ask-item-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.mk-ask-item-label { display: -webkit-box; flex: 1 1 auto; min-width: 0; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.mk-ask-item-label { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .mk-ask-item-top svg { flex: none; color: var(--tf-muted); }
 .mk-ask-n { flex: none; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
-.mk-ask-item-note { display: -webkit-box; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-text); overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.mk-ask-item-note { color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-text); overflow-wrap: anywhere; }
 .mk-ask-more, .mk-ask-rules { align-self: flex-start; margin: 0 8px; font-size: var(--fs-sm); }
 .mk-ask-more { display: inline-flex; align-items: center; gap: 4px; }
 .mk-ask-help { margin: 0; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-text); }
@@ -129,6 +130,13 @@
 .mk-side-photo, .mk-side-photo:hover:not(:disabled) { display: block; width: 100%; padding: 0; border: 1px solid var(--tf-border-inner); border-radius: var(--tf-radius); background: var(--tf-bg); cursor: zoom-in; }
 .mk-side-photo img { display: block; width: 100%; height: 180px; object-fit: contain; }
 .mk-side-name { margin: 0; color: var(--tf-text); font-size: var(--fs-md); line-height: var(--lh-text); overflow-wrap: anywhere; }
+/* Что осталось сделать в строке: счётчик и пункты списком (ссылки переносятся, как текст). */
+.mk-row-todo { display: flex; flex-direction: column; gap: 4px; }
+.mk-row-todo p { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); }
+.mk-row-todo b { color: var(--tf-text); font-weight: 600; }
+.mk-row-todo ul { display: flex; flex-direction: column; gap: 4px; margin: 0; padding-left: 16px; color: var(--tf-text); font-size: var(--fs-sm); line-height: var(--lh-text); }
+.mk-row-todo li { overflow-wrap: anywhere; }
+.mk-row-todo .button-link { text-align: left; white-space: normal; }
 .mk-row-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; font-size: var(--fs-sm); line-height: var(--lh-text); }
 .mk-row-fields dt { color: var(--tf-muted); }
 .mk-row-fields dd { display: flex; flex-direction: column; margin: 0; color: var(--tf-text); overflow-wrap: anywhere; }
