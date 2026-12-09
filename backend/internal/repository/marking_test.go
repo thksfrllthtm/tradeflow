@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -59,10 +60,18 @@ func TestMarkingFileQueries(t *testing.T) {
 	if len(listSent) != 1 || !strings.Contains(listSent[0], "WHERE f.created_by = 3 OR f.sent_count > 0") || strings.Contains(list[0], "sent_count > 0") {
 		t.Errorf("импортеру — свои и отправленные на модерацию: %v", listSent)
 	}
-	sent := run(func() { _ = repo.SetMarkingSent(ctx, 7, true) })
-	returned := run(func() { _ = repo.SetMarkingSent(ctx, 7, false) })
-	if len(sent) != 1 || !strings.Contains(sent[0], `"sent_count"=row_count`) || len(returned) != 1 || !strings.Contains(returned[0], `"sent_count"=0`) {
-		t.Errorf("отправка и возврат: %v %v", sent, returned)
+	// Отправка — только если заказ не менялся с чтения (updated_at — как прочитали); в DryRun строк нет — ErrMarkingChanged.
+	var sentErr error
+	at := time.Date(2026, 12, 9, 10, 11, 12, 345678000, time.UTC)
+	sent := run(func() { sentErr = repo.MarkMarkingSent(ctx, 7, at) })
+	returned := run(func() { _ = repo.MarkMarkingReturned(ctx, 7) })
+	if len(sent) != 1 || !strings.Contains(sent[0], `"sent_count"=row_count`) || !strings.Contains(sent[0], `"returned_at"=NULL`) ||
+		!strings.Contains(sent[0], `WHERE id = 7 AND updated_at = '2026-12-09 10:11:12.345`) || !errors.Is(sentErr, ErrMarkingChanged) {
+		t.Errorf("отправка: %v, %v", sent, sentErr)
+	}
+	if len(returned) != 1 || !strings.Contains(returned[0], `"sent_count"=0`) || !strings.Contains(returned[0], `"returned_at"=`) ||
+		strings.Contains(returned[0], `"returned_at"=NULL`) || !strings.HasSuffix(returned[0], "WHERE id = 7") {
+		t.Errorf("возврат: %v", returned)
 	}
 
 	for name, got := range map[string][]string{"список": list, "файл": one, "смена листа": sheet, "выгрузка": exported, "удаление": deleted, "ключи": sources,
@@ -93,7 +102,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	}
 	for _, part := range []string{"LEFT JOIN users u ON u.id = f.created_by", "WHERE f.created_by = 3", "f.row_count AS rows", "f.checked_at IS NOT NULL AS checked",
 		"f.source_key <> '' AS has_source", "ORDER BY f.created_at DESC, f.id DESC", "LIMIT 1000",
-		"f.checked_count AS checked_rows", "f.sent_count AS sent", "f.created_by,", "f.processing_count AS processing", "f.received_count AS received"} {
+		"f.checked_count AS checked_rows", "f.sent_count AS sent", "f.created_by,", "f.returned_at", "f.processing_count AS processing", "f.received_count AS received"} {
 		if !strings.Contains(list[0], part) {
 			t.Errorf("в списке нет %q:\n%s", part, list[0])
 		}

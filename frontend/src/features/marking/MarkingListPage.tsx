@@ -18,7 +18,7 @@ import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { User, isAdmin } from '@/shared/types/user'
 import { MarkingFileSummary, markingApi } from './markingApi'
-import { OrderStatus, STAGE_TITLES, STATUSES, currentStage, orderAttention, orderCounts, orderMatches, orderStages, orderStatus, stageDone } from './markingList'
+import { OrderStatus, STAGE_TITLES, currentStage, orderAttention, orderBadge, orderCounts, orderMatches, orderStages, orderStatus, stageDone } from './markingList'
 import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
 
@@ -149,7 +149,7 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
                 <tbody>
                   {shown.length === 0 ? <EmptyRow colSpan={7}>{loading ? 'Загружаем…' : undefined}</EmptyRow>
                     : shown.map((item, index) => {
-                      const state = STATUSES[orderStatus(item)]
+                      const state = orderBadge(item)
                       const attention = orderAttention(item)
                       const sub = [item.sheet && `лист «${item.sheet}»`, `${item.rows} ${plural(item.rows, 'строка', 'строки', 'строк')}`,
                         createdText(item.createdAt, now)].filter(Boolean).join(' · ')

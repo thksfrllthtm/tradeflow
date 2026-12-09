@@ -24,7 +24,7 @@ const cell = (source: string, value: string, status: MarkingCell['status'], extr
 // Пол строки 2 решил ИИ.
 function sample(extra: Partial<MarkingFile> = {}): MarkingFile {
   return {
-    id: 12, check: null, exportedAt: null, hasSource: true, photoKinds: true, sent: false, createdByName: 'Alina', createdAt: '2026-11-28T10:00:00Z',
+    id: 12, check: null, exportedAt: null, hasSource: true, photoKinds: true, sent: false, createdBy: 7, returnedAt: null, createdByName: 'Alina', createdAt: '2026-11-28T10:00:00Z',
     fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1',
     fields: [
       { key: 'brand', title: 'Торговая марка', options: ['Nike', 'Adidas'] },
@@ -4012,7 +4012,7 @@ describe('MarkingPage', () => {
       expect(isPrimary(acceptAll)).toBe(true)
       // Шапка файла: главной кнопки нет; «Оценить по фото», «Проверить», «Скопировать для сайта» — пункты меню «⋯».
       expect(mainButton()).toBeNull()
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Скопировать для сайта'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Скопировать для сайта', 'Отправить на модерацию'])
       expect(peekMore(() => moreItem('Проверить').disabled)).toBe(false)
 
       await user.click(acceptAll)
@@ -4196,12 +4196,12 @@ describe('MarkingPage', () => {
         ['Отменить правку', 'Вернуть правку', 'Ещё действия', main].map((name) => within(headActions()).getByRole('button', { name })))
       await openFile()
       expectHead(/^Ответить на 3$/)
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Скопировать для сайта'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Скопировать для сайта', 'Отправить на модерацию'])
       cleanup()
 
       await openFile(answered())
       expectHead('Проверить')
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Скопировать для сайта'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Скопировать для сайта', 'Отправить на модерацию'])
     })
 
     it('боковая панель: файл с замечаниями открывается на вкладке «Вопросы», у «Замечания» — число групп; после «Проверить» панель сама переходит на «Замечания»', async () => {
@@ -4342,7 +4342,7 @@ describe('MarkingPage', () => {
       await user.click(moreButton())
       expect(moreButton().getAttribute('aria-expanded')).toBe('true')
       // Главная — «Проверить»: в меню её нет.
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Скопировать для сайта'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Скопировать для сайта', 'Отправить на модерацию'])
 
       // userEvent.setup ставит свою заглушку буфера — подменяем после него.
       Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn().mockResolvedValue(undefined) }, configurable: true })
@@ -4352,20 +4352,21 @@ describe('MarkingPage', () => {
 
       // Проверено чисто — главная «Скопировать для сайта»: в меню ни её, ни «Проверить» (перепроверка — во вкладке).
       await openFile(answered({ check: checked() }))
-      expect(moreLabels()).toEqual(['Оценить по фото'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Отправить на модерацию'])
     })
 
-    it('меню «⋯»: пункты по ходу работы — фото, проверка, сайт; у каждого иконка; черты нет; пунктов нет — нет и меню', async () => {
+    it('меню «⋯»: пункты по ходу работы — фото, проверка, сайт, модерация; у каждого иконка; черты нет; пунктов нет — нет и меню', async () => {
       await openFile()
       const menu = openMore()
       const items = within(menu).getAllByRole('menuitem')
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Скопировать для сайта'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Скопировать для сайта', 'Отправить на модерацию'])
       expect(items.every((item) => item.querySelector('svg'))).toBe(true)
       expect(menu.querySelector('hr')).toBeNull()
       cleanup()
 
-      // Без фото и проверено чисто: пунктов нет — кнопки «⋯» нет.
-      await openFile(answered({ photoKinds: false, check: checked() }))
+      // Без фото и проверено чисто, заказ чужой (импортер не владелец — «Отправить на модерацию» нет): пунктов нет —
+      // кнопки «⋯» нет.
+      await openFile(answered({ photoKinds: false, check: checked() }), { ...admin, id: 8, role: 'importer' })
       expect(screen.queryByRole('button', { name: 'Ещё действия' })).toBeNull()
     })
 
@@ -5647,7 +5648,7 @@ describe('MarkingPage', () => {
     const primary = () => MAIN.filter((name) => { const button = headButton(name); return button !== null && !button.classList.contains('secondary') })
     const check = (remarks: MarkingRemark[], checked = 3) => ({ remarks, checked, ai: { used: [], error: '' } })
     // Пункты меню «⋯»: фото, затем пункты этапа (middle).
-    const menu = (...middle: string[]) => ['Оценить по фото', ...middle]
+    const menu = (...middle: string[]) => ['Оценить по фото', ...middle, 'Отправить на модерацию']
 
     it('есть вопросы — одна главная «Ответить на N», «Проверить» и «Скопировать для сайта» — в меню «⋯», недоступны с причиной', async () => {
       await openFile()
@@ -7969,6 +7970,62 @@ describe('MarkingPage: заказ клиента и модерация', () => {
 
     await openFile(data())
     expect(screen.getByRole('combobox', { name: 'Лист' })).toBeTruthy()
+  })
+
+  it('импортер-владелец: «Отправить на модерацию» в меню — досылка правки, submitFile; страница редактируемая, появляется «Вернуть клиенту на доработку»', async () => {
+    const { user } = await openFile(answered({ check: clean, createdBy: importer.id }), importer)
+    expect(within(headActions()).queryByRole('button', { name: 'Скопировать для сайта' })).toBeTruthy()
+    await chooseOne(user, 'Пол', 3, 'Женский')
+    expect(moreItem('Отправить на модерацию').disabled).toBe(false)
+    expect(moreNote('Отправить на модерацию')).toBeNull()
+
+    await moreAction(user, 'Отправить на модерацию')
+
+    await waitFor(() => expect(submitFile).toHaveBeenCalledWith(12))
+    expect(saveFile).toHaveBeenCalledTimes(1)
+    expect(saveFile.mock.invocationCallOrder[0]).toBeLessThan(submitFile.mock.invocationCallOrder[0])
+    await waitFor(() => expect(queryMoreItem('Вернуть клиенту на доработку')).not.toBeNull())
+    expect(queryMoreItem('Отправить на модерацию')).toBeNull()
+    expect(screen.queryByText(notice)).toBeNull()
+    await chooseOne(user, 'Пол', 4, 'Женский')
+    expect(tableCell(4, 'Пол')).toBe('Женский')
+  })
+
+  it('импортер-владелец: заказ не готов — «Отправить на модерацию» недоступна с причиной', async () => {
+    await openFile(sample({ createdBy: importer.id }), importer)
+    expect(moreItem('Отправить на модерацию').disabled).toBe(true)
+    expect(moreNote('Отправить на модерацию')).toBe('сначала ответьте на вопросы сайта')
+    cleanup()
+
+    await openFile(answered({ createdBy: importer.id }), importer)
+    expect(moreNote('Отправить на модерацию')).toBe('сначала проверьте таблицу')
+    cleanup()
+
+    await openFile(answered({ createdBy: importer.id, check: { ...clean, remarks: [{ rows: [3], field: 'gender', text: 'Пол не указан' }] } }), importer)
+    expect(moreNote('Отправить на модерацию')).toBe('сначала разберите замечания')
+  })
+
+  it('«Отправить на модерацию» в меню: у импортера на чужом заказе нет, у администратора на чужом есть', async () => {
+    await openFile(answered({ check: clean, createdBy: 99 }), importer)
+    expect(queryMoreItem('Отправить на модерацию')).toBeNull()
+    cleanup()
+
+    await openFile(answered({ check: clean, createdBy: 99 }))
+    expect(moreItem('Отправить на модерацию').disabled).toBe(false)
+  })
+
+  it('возвращённый на доработку заказ — уведомление «Заказ возвращён на доработку»; отправленный снова — без него', async () => {
+    await openFile(answered({ returnedAt: '2026-12-08T10:00:00Z' }), client)
+    expect(screen.getByText('Заказ возвращён на доработку')).toBeTruthy()
+    cleanup()
+
+    await openFile(answered({ returnedAt: '2026-12-08T10:00:00Z' }), importer)
+    expect(screen.getByText('Заказ возвращён на доработку')).toBeTruthy()
+    cleanup()
+
+    await openFile(answered({ returnedAt: '2026-12-08T10:00:00Z', sent: true }), client)
+    expect(screen.queryByText('Заказ возвращён на доработку')).toBeNull()
+    expect(screen.getByText(notice)).toBeTruthy()
   })
 
   it('на неотправленном заказе «Вернуть клиенту на доработку» нет', async () => {

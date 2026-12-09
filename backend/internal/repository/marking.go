@@ -27,11 +27,12 @@ type MarkingFile struct {
 	CheckAI     JSON `gorm:"column:check_ai;type:jsonb"`
 	CheckedAt   *time.Time
 	ExportedAt  *time.Time
+	ReturnedAt  *time.Time // вернули с модерации на доработку; NULL — не возвращали или отправлен снова (миграция 000082)
 	SourceKey   string
 	// Строк проверено программой и отпечатки строк на момент проверки (NULL — проверка до отпечатков или её не было).
 	CheckedCount int
 	CheckedRows  JSON `gorm:"type:jsonb"`
-	// Строк отправлено на модерацию (sent_count > 0 — заказ клиента на модерации, SetMarkingSent), на обработке,
+	// Строк отправлено на модерацию (sent_count > 0 — заказ на модерации, MarkMarkingSent), на обработке,
 	// маркировки получены; последние два пока никто не пишет (миграция 000080).
 	SentCount       int
 	ProcessingCount int
@@ -60,6 +61,7 @@ type MarkingFileSummary struct {
 	Processing    int        `json:"processing"`
 	Received      int        `json:"received"`
 	ExportedAt    *time.Time `json:"exportedAt"`
+	ReturnedAt    *time.Time `json:"returnedAt"`
 	HasSource     bool       `json:"hasSource"`
 	CreatedBy     *int64     `json:"createdBy"`
 	CreatedByName string     `json:"createdByName"`
@@ -89,7 +91,7 @@ func (r *Repository) MarkingFiles(ctx context.Context, userID int64, withSent bo
 		Select(`f.id, f.name, f.sheet, f.row_count AS rows, f.ready_count AS ready, f.ask_count AS ask,
 			f.checked_at IS NOT NULL AS checked, f.remark_count AS remarks, f.checked_count AS checked_rows,
 			f.sent_count AS sent, f.processing_count AS processing, f.received_count AS received,
-			f.exported_at, f.source_key <> '' AS has_source, f.created_by,
+			f.exported_at, f.returned_at, f.source_key <> '' AS has_source, f.created_by,
 			COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name, f.created_at`).
 		Order("f.created_at DESC, f.id DESC").Limit(1000).Scan(&items).Error
 	return items, err
@@ -147,6 +149,8 @@ var (
 	ErrMarkingSheetChanged = errors.New("marking file sheet changed")
 	// ErrMarkingTableNotEmpty — пустая таблица поверх непустой: ничего не записано.
 	ErrMarkingTableNotEmpty = errors.New("marking file table is not empty")
+	// ErrMarkingChanged — заказ изменился после чтения (updated_at другой): отметка об отправке не записана.
+	ErrMarkingChanged = errors.New("marking file changed")
 	// ErrMarkingSent — заказ отправлен на модерацию, а сохраняет клиент: ничего не записано.
 	ErrMarkingSent = errors.New("marking file sent for moderation")
 )
@@ -234,13 +238,22 @@ func (r *Repository) MarkingSourceKeys(ctx context.Context) (map[string]bool, er
 	return keys, nil
 }
 
-// SetMarkingSent — заказ отправлен на модерацию (sent_count = row_count) или возвращён (0); файла нет — ErrNotFound.
-func (r *Repository) SetMarkingSent(ctx context.Context, id int64, sent bool) error {
-	count := any(0)
-	if sent {
-		count = gorm.Expr("row_count")
+// MarkMarkingSent — заказ отправлен на модерацию (sent_count = row_count, пометки о возврате нет), только если он не
+// менялся с чтения: updated_at — прочитанное из БД значение (условие в самом UPDATE; каждая запись таблицы, замечаний
+// и проверки ставит updated_at). Не записано — ErrMarkingChanged (в том числе если файла уже нет).
+func (r *Repository) MarkMarkingSent(ctx context.Context, id int64, updatedAt time.Time) error {
+	result := r.db.WithContext(ctx).Model(&MarkingFile{}).Where("id = ? AND updated_at = ?", id, updatedAt).
+		Updates(map[string]any{"sent_count": gorm.Expr("row_count"), "returned_at": nil, "updated_at": time.Now()})
+	if result.Error == nil && result.RowsAffected == 0 {
+		return ErrMarkingChanged
 	}
-	return r.updateMarkingFile(ctx, id, map[string]any{"sent_count": count})
+	return result.Error
+}
+
+// MarkMarkingReturned — заказ возвращён с модерации на доработку (sent_count = 0, returned_at — сейчас); файла нет —
+// ErrNotFound.
+func (r *Repository) MarkMarkingReturned(ctx context.Context, id int64) error {
+	return r.updateMarkingFile(ctx, id, map[string]any{"sent_count": 0, "returned_at": time.Now()})
 }
 
 func (r *Repository) MarkMarkingExported(ctx context.Context, id int64) error {

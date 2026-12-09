@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingFileSummary } from './markingApi'
-import { currentStage, orderAttention, orderCounts, orderMatches, orderStages, orderStatus } from './markingList'
+import { currentStage, orderAttention, orderBadge, orderCounts, orderMatches, orderStages, orderStatus } from './markingList'
 
 const item = (extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
   id: 1, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 10, ready: 10, ask: 0, checked: false, remarks: 0,
-  checkedRows: 0, sent: 0, processing: 0, received: 0, exportedAt: null, hasSource: true, createdBy: 7, createdByName: 'Alina',
+  checkedRows: 0, sent: 0, processing: 0, received: 0, exportedAt: null, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina',
   createdAt: '2026-11-28T10:00:00Z', ...extra,
 })
 // Все пять этапов пройдены.
@@ -57,6 +57,26 @@ describe('orderStatus', () => {
   it('пустой заказ (0 строк) — «В работе»', () => {
     expect(orderStatus(item({ rows: 0, ready: 0 }))).toBe('work')
   })
+
+  it('возвращён на доработку и не отправлен снова — вкладка «Нужно действие»; отправлен снова — как обычно', () => {
+    const returnedAt = '2026-12-08T10:00:00Z'
+    expect(orderStatus(item({ checkedRows: 10, returnedAt }))).toBe('action')
+    expect(orderStatus(item({ checkedRows: 10, sent: 10, returnedAt }))).toBe('moderation')
+  })
+})
+
+describe('orderBadge', () => {
+  const returnedAt = '2026-12-08T10:00:00Z'
+  it('возвращённый — «Возвращён на доработку» (тон как у «Нужно действие») вместо «Нужно действие» и «В работе»', () => {
+    expect(orderBadge(item({ checkedRows: 10, returnedAt }))).toEqual({ tone: 'warn', label: 'Возвращён на доработку' })
+    expect(orderBadge(item({ ready: 7, returnedAt }))).toEqual({ tone: 'warn', label: 'Возвращён на доработку' })
+  })
+  it('остальные — плашка статуса как раньше; отправленный снова возвращённым не считается', () => {
+    expect(orderBadge(item({ ready: 7 }))).toEqual({ tone: 'warn', label: 'Нужно действие' })
+    expect(orderBadge(item())).toEqual({ tone: 'info', label: 'В работе' })
+    expect(orderBadge(item({ checkedRows: 10, sent: 10, returnedAt }))).toEqual({ tone: 'info', label: 'На модерации' })
+    expect(orderBadge(finished())).toEqual({ tone: 'ok', label: 'Маркировки получены' })
+  })
 })
 
 describe('orderAttention', () => {
@@ -94,6 +114,11 @@ describe('orderCounts', () => {
   it('заказы по статусам и сумма строк, ждущих ответа', () => {
     expect(orderCounts([item({ rows: 316, ready: 279 }), item({ ready: 4 }), item({ remarks: 1 }), finished(), item({ sent: 2 }), item()]))
       .toEqual({ all: 6, action: 3, done: 1, moderation: 1, work: 1, waiting: 37 + 6 })
+  })
+
+  it('возвращённый на доработку — в «нужно действие»', () => {
+    expect(orderCounts([item({ checkedRows: 10, returnedAt: '2026-12-08T10:00:00Z' }), item()]))
+      .toEqual({ all: 2, action: 1, done: 0, moderation: 0, work: 1, waiting: 0 })
   })
 
   it('пустой список — нули', () => {

@@ -24,7 +24,7 @@ const local = (...parts: [number, number, number, number, number]) => new Date(.
 
 const summary = (extra: Partial<MarkingFileSummary> & { id: number; name: string }): MarkingFileSummary => ({
   sheet: '', rows: 1, ready: 1, ask: 0, checked: false, remarks: 0, checkedRows: 0, sent: 0, processing: 0, received: 0,
-  exportedAt: null, hasSource: true, createdBy: 7, createdByName: 'Alina', createdAt: local(2026, 10, 28, 10, 0), ...extra,
+  exportedAt: null, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina', createdAt: local(2026, 10, 28, 10, 0), ...extra,
 })
 
 // Новые сверху: нужно действие; в работе; на модерации; маркировки получены (прошлый год, создатель неизвестен).
@@ -248,6 +248,17 @@ describe('MarkingListPage', () => {
       expect(status('Ёлки.xlsx')).toEqual(['badge info', 'В работе', 'В работе'])
       expect(status('обувь.xlsx')).toEqual(['badge info', 'На модерации', 'На модерации'])
       expect(status('старый.xls')).toEqual(['badge ok', 'Маркировки получены', 'Маркировки получены'])
+    })
+
+    it('возвращённый на доработку: плашка «Возвращён на доработку», заказ во вкладке и сводке «Нужно действие»', async () => {
+      files.mockResolvedValue([...list().slice(0, 2), summary({ id: 20, name: 'возвращён.xlsx', rows: 5, ready: 5, checkedRows: 5, returnedAt: local(2026, 10, 28, 12, 0) })])
+      const { user } = await openList()
+
+      const badge = row('возвращён.xlsx').querySelector('td.mkl-state-col .badge') as HTMLElement
+      expect([badge.className, badge.textContent]).toEqual(['badge warn', 'Возвращён на доработку'])
+      expect(totals()[1]).toEqual(['2 нужно действие', 'warn'])
+      await user.click(screen.getByRole('radio', { name: /^Нужно действие/ }))
+      expect(bodyRows()).toEqual(['заказ.xlsx', 'возвращён.xlsx'])
     })
 
     it('щелчок по строке открывает файл', async () => {

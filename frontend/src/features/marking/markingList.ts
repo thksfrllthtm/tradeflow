@@ -2,7 +2,7 @@ import { MarkingFileSummary } from './markingApi'
 
 // Список заказов маркировок: пять этапов, статус и вкладка, внимание, поиск и сводные цифры — без React.
 
-type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'checkedRows' | 'sent' | 'processing' | 'received'>
+type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'checkedRows' | 'sent' | 'processing' | 'received' | 'returnedAt'>
 
 // Подписи этапов в шапке столбца «Ход работы».
 export const STAGE_TITLES = ['1. Заполнено', '2. Проверено программой', '3. Отправлено на модерацию', '4. На обработке системой', '5. Маркировки получены']
@@ -27,9 +27,14 @@ export function currentStage(stages: OrderStage[]): number {
 // Строк с вопросами (не ячеек).
 export const waitingRows = (item: Pick<MarkingFileSummary, 'rows' | 'ready'>) => Math.max(0, item.rows - item.ready)
 
-// Статус (он же вкладка), по приоритету: ждут ответа или есть замечания → все этапы пройдены → отправлено → в работе.
+// Возвращён с модерации на доработку и ещё не отправлен снова.
+export const orderReturned = (item: Pick<MarkingFileSummary, 'returnedAt' | 'sent'>) => item.returnedAt !== null && item.sent === 0
+
+// Статус (он же вкладка), по приоритету: ждут ответа, есть замечания или возвращён на доработку (ждёт действий
+// владельца) → все этапы пройдены → отправлено → в работе. Возвращённый не отправлен (sent = 0) — все этапы у него
+// пройденными быть не могут, «Маркировки получены» он не перебивает.
 export function orderStatus(item: Order & Pick<MarkingFileSummary, 'remarks'>): OrderStatus {
-  if (waitingRows(item) > 0 || item.remarks > 0) return 'action'
+  if (orderReturned(item) || waitingRows(item) > 0 || item.remarks > 0) return 'action'
   if (currentStage(orderStages(item)) === 5) return 'done'
   return item.sent > 0 ? 'moderation' : 'work'
 }
@@ -39,6 +44,12 @@ export const STATUSES: Record<OrderStatus, { tone: string; label: string }> = {
   done: { tone: 'ok', label: 'Маркировки получены' },
   moderation: { tone: 'info', label: 'На модерации' },
   work: { tone: 'info', label: 'В работе' },
+}
+
+// Плашка статуса: у возвращённого на доработку — «Возвращён на доработку» вместо «Нужно действие» (тон тот же).
+export function orderBadge(item: Order & Pick<MarkingFileSummary, 'remarks'>): { tone: string; label: string } {
+  const status = orderStatus(item)
+  return status === 'action' && orderReturned(item) ? { tone: 'warn', label: 'Возвращён на доработку' } : STATUSES[status]
 }
 
 // Плашки «Внимание» (tip — подсказка при наведении); пустой список — всё в порядке.

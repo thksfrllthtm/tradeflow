@@ -2,7 +2,7 @@ package marking
 
 // Загруженные файлы: таблица файла в БД (marking_files) одним jsonb, исходный Excel — в хранилище (R2, marking/…).
 // Разбор и проверка — те же Process и Check, но по сохранённой таблице и сохранённому исходнику. Клиент (роль client)
-// видит заказ без столбцов правила (ClientView) и отправляет готовый на модерацию (Submit).
+// видит заказ без столбцов правила (ClientView); готовый заказ отправляет на модерацию владелец (Submit).
 
 import (
 	"bytes"
@@ -37,7 +37,8 @@ type FileRepository interface {
 	SaveMarkingTable(ctx context.Context, file *repository.MarkingFile, withRemarks, unsent bool) error
 	ReplaceMarkingSheet(ctx context.Context, file *repository.MarkingFile) error
 	SaveMarkingCheck(ctx context.Context, file *repository.MarkingFile) error
-	SetMarkingSent(ctx context.Context, id int64, sent bool) error
+	MarkMarkingSent(ctx context.Context, id int64, updatedAt time.Time) error
+	MarkMarkingReturned(ctx context.Context, id int64) error
 	MarkMarkingExported(ctx context.Context, id int64) error
 	DeleteMarkingFile(ctx context.Context, id int64) error
 }
@@ -52,16 +53,19 @@ type SourceStore interface {
 
 // FileView — файл для страницы: поля Result на верхнем уровне JSON; AI — итог ИИ разбора (при повторном открытии —
 // пустой); Check — последняя проверка (nil — не проверяли), в ней только неразобранные замечания; PhotoKinds —
-// «Оценить по фото» включена и её модель настроена; Sent — заказ отправлен на модерацию.
+// «Оценить по фото» включена и её модель настроена; Sent — заказ отправлен на модерацию; ReturnedAt — когда его вернули
+// на доработку (nil — не возвращали или отправлен снова); CreatedBy — id владельца.
 type FileView struct {
 	ID int64 `json:"id"`
 	*Result
 	AI            AIStatus       `json:"ai"`
 	Check         *CheckResponse `json:"check"`
 	Sent          bool           `json:"sent"`
+	ReturnedAt    *time.Time     `json:"returnedAt"`
 	ExportedAt    *time.Time     `json:"exportedAt"`
 	HasSource     bool           `json:"hasSource"`
 	PhotoKinds    bool           `json:"photoKinds"`
+	CreatedBy     *int64         `json:"createdBy"`
 	CreatedByName string         `json:"createdByName"`
 	CreatedAt     time.Time      `json:"createdAt"`
 }
@@ -320,7 +324,8 @@ func (s *Service) File(ctx context.Context, id int64) (*FileView, error) {
 	}
 	view := &FileView{
 		ID: file.ID, Result: &Result{FileName: file.Name, Sheet: file.Sheet, Fields: Fields()}, AI: AIStatus{Used: []string{}},
-		Sent: file.SentCount > 0, ExportedAt: file.ExportedAt, HasSource: file.SourceKey != "", CreatedByName: file.CreatedByName, CreatedAt: file.CreatedAt,
+		Sent: file.SentCount > 0, ReturnedAt: file.ReturnedAt, ExportedAt: file.ExportedAt, HasSource: file.SourceKey != "",
+		CreatedBy: file.CreatedBy, CreatedByName: file.CreatedByName, CreatedAt: file.CreatedAt,
 	}
 	if err := json.Unmarshal(file.Sheets, &view.Sheets); err != nil {
 		return nil, err
@@ -595,13 +600,18 @@ func (s *Service) MarkExported(ctx context.Context, id int64) error {
 	return s.files.MarkMarkingExported(ctx, id)
 }
 
-// Submit — клиент отправляет заказ на модерацию (sent_count = row_count): только готовый — строки есть, проверку
-// запускали, нет вопросов и неразобранных замечаний в полях не из правила (clientCounts), иначе ошибка проверки.
-// Отпечатки строк не нужны: принятые после проверки подсказки меняют строки, но заказ от этого не становится хуже.
+// Submit — отправить заказ на модерацию (sent_count = row_count, пометка о возврате снимается); кто может — решает
+// requireMarkingFile (владелец или администратор). Уже отправлен — ConflictError. Только готовый — строки есть, проверку
+// запускали, нет вопросов и неразобранных замечаний в полях не из правила (clientCounts) — для всех ролей одинаково,
+// иначе ошибка проверки. Отпечатки строк не нужны: принятые после проверки подсказки меняют строки, но заказ от этого
+// не становится хуже. Заказ изменился между чтением и отметкой (сохранили таблицу) — ConflictError, не отправлен.
 func (s *Service) Submit(ctx context.Context, id int64) error {
 	file, err := s.files.MarkingFile(ctx, id)
 	if err != nil {
 		return err
+	}
+	if file.SentCount > 0 {
+		return &ConflictError{Message: "Заказ уже на модерации"}
 	}
 	rows, err := fileRows(file)
 	if err != nil {
@@ -617,10 +627,15 @@ func (s *Service) Submit(ctx context.Context, id int64) error {
 	if len(rows) == 0 || file.CheckedAt == nil || asks > 0 || remarks > 0 {
 		return &service.ValidationError{Field: "rows", Message: "Отправить можно, когда все строки заполнены и проверка прошла без замечаний"}
 	}
-	return s.files.SetMarkingSent(ctx, id, true)
+	err = s.files.MarkMarkingSent(ctx, id, file.UpdatedAt)
+	if errors.Is(err, repository.ErrMarkingChanged) {
+		return &ConflictError{Message: "Заказ изменился во время отправки: отправьте ещё раз"}
+	}
+	return err
 }
 
-// Return — вернуть заказ с модерации клиенту (sent_count = 0); заказ не на модерации — ConflictError.
+// Return — вернуть заказ с модерации на доработку (sent_count = 0, returned_at — сейчас); заказ не на модерации —
+// ConflictError.
 func (s *Service) Return(ctx context.Context, id int64) error {
 	_, sent, err := s.files.MarkingFileAccess(ctx, id)
 	if err != nil {
@@ -629,7 +644,7 @@ func (s *Service) Return(ctx context.Context, id int64) error {
 	if !sent {
 		return &ConflictError{Message: "Заказ не на модерации"}
 	}
-	return s.files.SetMarkingSent(ctx, id, false)
+	return s.files.MarkMarkingReturned(ctx, id)
 }
 
 // DeleteFile — удалить файл и его исходник; сбой удаления исходника — только в журнал.

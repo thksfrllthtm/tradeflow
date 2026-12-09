@@ -443,15 +443,13 @@ func (s *Server) Router() *gin.Engine {
 
 	// Маркировки обуви для m-ark.asia — администратор, импортер, модератор и клиент. Файлы — свои (чужой — 404),
 	// администратору — все; импортеру — и заказы клиентов на модерации; клиент свой заказ на модерации только смотрит
-	// (requireMarkingFile). Отправить на модерацию — клиент, вернуть — импортер или администратор. Настройки ИИ
+	// (requireMarkingFile). Отправить на модерацию — владелец, вернуть — импортер или администратор. Настройки ИИ
 	// (страница «Обновление данных») и правило маркировок — только администратор.
 	markingRoutes := router.Group("/api/marking")
 	markingRoutes.Use(s.requireUser, s.requireMarking)
 	markingRoutes.GET("/files", s.listMarkingFiles)
 	markingRoutes.POST("/files", s.createMarkingFile)
-	// Роль — до доступа к файлу: чужой роли 403, а не 404 или 409.
-	markingRoutes.POST("/files/:id/submit", requireRoles("Отправить на модерацию может только клиент", repository.RoleClient),
-		s.requireMarkingFile, s.submitMarkingFile)
+	// Возврат: роль — до доступа к файлу, чужой роли 403, а не 404 или 409.
 	markingRoutes.POST("/files/:id/return", requireRoles("Вернуть заказ с модерации может импортер или администратор", repository.RoleImporter, repository.RoleAdmin),
 		s.requireMarkingFile, s.returnMarkingFile)
 	markingFileRoutes := markingRoutes.Group("/files/:id", s.requireMarkingFile)
@@ -462,6 +460,7 @@ func (s *Server) Router() *gin.Engine {
 	markingFileRoutes.POST("/check", s.checkMarkingFile)
 	markingFileRoutes.POST("/photo-kinds", s.markingPhotoKinds)
 	markingFileRoutes.POST("/exported", s.markMarkingExported)
+	markingFileRoutes.POST("/submit", s.submitMarkingFile)
 	markingFileRoutes.GET("/photos", s.markingFilePhotos)
 	markingFileRoutes.GET("/photos/:row", s.markingFilePhoto)
 	markingRoutes.GET("/ai", s.requireAdmin, s.markingAI)

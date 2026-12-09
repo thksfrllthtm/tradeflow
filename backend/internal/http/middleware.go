@@ -85,9 +85,10 @@ func (s *Server) requireMarking(c *gin.Context) {
 }
 
 // requireMarkingFile follows requireMarking on /api/marking/files/:id. An administrator works with every file, the
-// uploader with own files — except a client's order sent for moderation: the client only reads it (GET), any change
-// answers 409. An importer also works with other users' orders sent for moderation, but neither deletes them nor
-// changes their sheet (403). Any other file (or one without an uploader) answers 404 like a missing one.
+// uploader (any role) with own files, sent for moderation or not — except a client: on an own order sent for moderation
+// the client only reads (GET), any change answers 409. An importer also works with other users' orders sent for
+// moderation, but neither deletes them nor changes their sheet (403). Any other file (or one without an uploader)
+// answers 404 like a missing one.
 func (s *Server) requireMarkingFile(c *gin.Context) {
 	user := currentUser(c)
 	if user.IsAdmin() {

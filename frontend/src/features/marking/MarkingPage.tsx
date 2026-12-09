@@ -682,10 +682,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const checkPrimary = siteAskCount === 0 && remarks.length === 0 && (!check || check.checked === 0)
   const copyPrimary = siteAskCount === 0 && checkedClean
   // Пункты меню «⋯» (нет ни одного — меню нет). Клиенту «Скопировать для сайта» нет — он отправляет на модерацию;
-  // «Вернуть клиенту на доработку» — импортеру и администратору на отправленном заказе.
+  // «Отправить на модерацию» — не клиенту (у клиента это главная кнопка): владельцу заказа и администратору на
+  // неотправленном; «Вернуть клиенту на доработку» — импортеру и администратору на отправленном.
   const morePhoto = Boolean(result?.hasSource && result.photoKinds), moreCheck = !checkPrimary && !checkedClean, moreSite = !copyPrimary && !client
+  const moreSubmit = !client && Boolean(result && !result.sent && (result.createdBy === user.id || isAdmin(user)))
   const moreReturn = Boolean(result?.sent) && (user.role === 'importer' || isAdmin(user))
-  const moreAny = !readOnly && (morePhoto || moreCheck || moreSite || moreReturn)
+  const moreAny = !readOnly && (morePhoto || moreCheck || moreSite || moreSubmit || moreReturn)
   // Решение (пункт вкладки «Вопросы») открыто сейчас — в нём активная ячейка: подсветка во вкладке.
   const on = (item: PanelItem) => Boolean(active && item.groups.some((group) => group.field === active.key && group.indexes.includes(active.index)))
   // Решений полей сайта (без «Нет в правиле») — для «Ответить на N».
@@ -693,6 +695,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Почему пункт меню «⋯» недоступен: идёт оценка по фото или разбор листа (таблицы нет).
   const busyReason = estimating ? 'идёт оценка по фото' : parsing ? 'идёт разбор листа' : ''
   const askFirst = 'сначала ответьте на вопросы сайта'
+  // Почему «Отправить на модерацию» в меню недоступна: условие готовности то же, что у главной кнопки клиента (copyPrimary).
+  const submitReason = parsing ? busyReason : siteAskCount > 0 ? askFirst : remarks.length > 0 ? 'сначала разберите замечания' : !checkedClean ? 'сначала проверьте таблицу' : ''
   const groups = useMemo(() => result ? groupRemarks(result, remarks) : [], [result, remarks])
   const hinted = acceptable(groups)
   // Число строк вкладки фильтра.
@@ -1055,6 +1059,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                 {checking ? 'Проверяем…' : moreText('Проверить', parsing ? busyReason : siteAskCount > 0 ? askFirst : '')}</MenuItem>}
               {moreSite && <MenuItem icon={<ExternalIcon size={16} />} onClick={() => void copy()} disabled={parsing || siteAskCount > 0}>
                 {moreText('Скопировать для сайта', parsing ? busyReason : siteAskCount > 0 ? askFirst : '')}</MenuItem>}
+              {moreSubmit && <MenuItem icon={<ArrowRightIcon size={16} />} onClick={() => void submit()} disabled={parsing || submitting || !copyPrimary}>
+                {submitting ? 'Отправляем…' : moreText('Отправить на модерацию', submitReason)}</MenuItem>}
               {moreReturn && <>
                 {(morePhoto || moreCheck || moreSite) && <hr />}
                 <MenuItem icon={<ArrowLeftIcon size={16} />} onClick={() => void returnToClient()} disabled={parsing}>{moreText('Вернуть клиенту на доработку', parsing ? busyReason : '')}</MenuItem>
@@ -1085,6 +1091,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         <button type="button" className="icon-button ghost mk-copy-help-close" aria-label="Закрыть инструкцию" title="Закрыть" onClick={() => setCopied(null)}><CloseIcon /></button>
       </div>}
       {readOnly && <Alert tone="info">Заказ на модерации у импортера: изменения недоступны</Alert>}
+      {result && result.returnedAt !== null && !result.sent && <Alert tone="warn">Заказ возвращён на доработку</Alert>}
       {loadState === 'notFound' && <Alert>Файл не найден: его удалили или ссылка неверная. Вернитесь к списку файлов.</Alert>}
       {error && <Alert onClose={loadState === 'error' ? undefined : () => setError('')}>{error}</Alert>}
       {result?.ai?.error && <Alert tone="warn">ИИ не ответил: {result.ai.error}, нерешённое оставлено человеку</Alert>}

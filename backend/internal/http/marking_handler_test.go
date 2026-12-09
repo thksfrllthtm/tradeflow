@@ -46,6 +46,8 @@ type markingRepository struct {
 	files    map[int64]*repository.MarkingFile
 	nextID   int64
 	store    *photostore.Store
+	// beforeSent — вызывается в MarkMarkingSent перед сравнением updated_at (гонка в тестах); nil — нет.
+	beforeSent func()
 }
 
 func (r *markingRepository) Setting(_ context.Context, key string) (string, error) {
@@ -59,7 +61,7 @@ func (r *markingRepository) SaveSetting(_ context.Context, key, value string, _ 
 
 func (r *markingRepository) CreateMarkingFile(_ context.Context, file *repository.MarkingFile) error {
 	r.nextID++
-	file.ID, file.CreatedAt = r.nextID, time.Now()
+	file.ID, file.CreatedAt, file.UpdatedAt = r.nextID, time.Now(), time.Now()
 	stored := *file
 	r.files[file.ID] = &stored
 	return nil
@@ -93,7 +95,7 @@ func (r *markingRepository) MarkingFiles(_ context.Context, userID int64, withSe
 		items = append(items, repository.MarkingFileSummary{ID: f.ID, Name: f.Name, Sheet: f.Sheet, Rows: f.RowCount,
 			Ready: f.ReadyCount, Ask: f.AskCount, Checked: f.CheckedAt != nil, Remarks: f.RemarkCount, CheckedRows: f.CheckedCount,
 			Sent: f.SentCount, Processing: f.ProcessingCount, Received: f.ReceivedCount, ExportedAt: f.ExportedAt,
-			HasSource: f.SourceKey != "", CreatedBy: f.CreatedBy, CreatedByName: "Alina", CreatedAt: f.CreatedAt})
+			ReturnedAt: f.ReturnedAt, HasSource: f.SourceKey != "", CreatedBy: f.CreatedBy, CreatedByName: "Alina", CreatedAt: f.CreatedAt})
 	}
 	return items, nil
 }
@@ -109,13 +111,25 @@ func (r *markingRepository) MarkingFileAccess(_ context.Context, id int64) (int6
 	return *file.CreatedBy, file.SentCount > 0, nil
 }
 
-func (r *markingRepository) SetMarkingSent(_ context.Context, id int64, sent bool) error {
+// MarkMarkingSent — как условный UPDATE репозитория: только если updated_at файла — updatedAt (прочитанное при
+// отправке). beforeSent (если задан) выполняется перед сравнением — «пока шла отправка».
+func (r *markingRepository) MarkMarkingSent(_ context.Context, id int64, updatedAt time.Time) error {
+	if r.beforeSent != nil {
+		r.beforeSent()
+	}
+	file, ok := r.files[id]
+	if !ok || !file.UpdatedAt.Equal(updatedAt) {
+		return repository.ErrMarkingChanged
+	}
+	file.SentCount, file.ReturnedAt = file.RowCount, nil
+	return nil
+}
+
+func (r *markingRepository) MarkMarkingReturned(_ context.Context, id int64) error {
 	file, err := r.file(id)
 	if err == nil {
-		file.SentCount = 0
-		if sent {
-			file.SentCount = file.RowCount
-		}
+		now := time.Now()
+		file.SentCount, file.ReturnedAt = 0, &now
 	}
 	return err
 }
@@ -308,6 +322,7 @@ var markingRoutes = []struct{ method, path, body string }{
 	{http.MethodPost, "/api/marking/files/1/check", ""},
 	{http.MethodPost, "/api/marking/files/1/photo-kinds", ""},
 	{http.MethodPost, "/api/marking/files/1/exported", ""},
+	{http.MethodPost, "/api/marking/files/1/submit", ""},
 	{http.MethodGet, "/api/marking/files/1/photos", ""},
 	{http.MethodGet, "/api/marking/files/1/photos/2", ""},
 	{http.MethodGet, "/api/marking/ai", ""},
@@ -410,9 +425,10 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 
 // fileKeys, listKeys — ключи ответов «файл» и строки списка из задания: frontend читает ровно их.
 var (
-	fileKeys = []string{"ai", "check", "createdAt", "createdByName", "exportedAt", "fields", "fileName", "hasSource", "id", "photoKinds", "rows", "sent", "sheet", "sheets"}
+	fileKeys = []string{"ai", "check", "createdAt", "createdBy", "createdByName", "exportedAt", "fields", "fileName", "hasSource", "id", "photoKinds", "returnedAt",
+		"rows", "sent", "sheet", "sheets"}
 	listKeys = []string{"ask", "checked", "checkedRows", "createdAt", "createdBy", "createdByName", "exportedAt", "hasSource", "id", "name",
-		"processing", "ready", "received", "remarks", "rows", "sent", "sheet"}
+		"processing", "ready", "received", "remarks", "returnedAt", "rows", "sent", "sheet"}
 )
 
 func jsonKeys(t *testing.T, raw []byte) []string {
@@ -466,6 +482,9 @@ type fileResponse struct {
 	ExportedAt *time.Time             `json:"exportedAt"`
 	HasSource  bool                   `json:"hasSource"`
 	CreatedBy  string                 `json:"createdByName"`
+	Owner      *int64                 `json:"createdBy"`
+	ReturnedAt *time.Time             `json:"returnedAt"`
+	Sent       bool                   `json:"sent"`
 	CreatedAt  time.Time              `json:"createdAt"`
 }
 
@@ -579,8 +598,8 @@ func TestCreateMarkingFile(t *testing.T) {
 		opened.AI == nil || len(opened.AI.Used) != 0 || opened.AI.Used == nil || *opened.AI.Error != "" {
 		t.Errorf("открыт: %+v", opened)
 	}
-	if !strings.Contains(markingGet(server, "/api/marking/files/1").Body.String(), `"check":null,"sent":false,"exportedAt":null`) {
-		t.Error("check и exportedAt — null, sent — false")
+	if !strings.Contains(markingGet(server, "/api/marking/files/1").Body.String(), `"check":null,"sent":false,"returnedAt":null,"exportedAt":null`) {
+		t.Error("check, returnedAt и exportedAt — null, sent — false")
 	}
 	items := markingList(t, server)
 	want := repository.MarkingFileSummary{ID: 1, Name: "volkova.xlsx", Sheet: "Обработка", Rows: len(created.Rows), Ready: ready, Ask: ask,
@@ -1723,7 +1742,7 @@ func TestMarkingClientSaveKeepsRuleCells(t *testing.T) {
 	stored("без ячеек правила")
 }
 
-// Отправка на модерацию: только клиент-владелец; до проверки, с вопросом в поле сайта — 400; вопросы только в столбцах
+// Отправка на модерацию клиентом-владельцем: до проверки, с вопросом в поле сайта — 400; вопросы только в столбцах
 // правила отправке не мешают; успех — 204 и sent_count = row_count.
 func TestMarkingClientSubmit(t *testing.T) {
 	const notReady = "Отправить можно, когда все строки заполнены и проверка прошла без замечаний"
@@ -1745,17 +1764,6 @@ func TestMarkingClientSubmit(t *testing.T) {
 	}
 	if response := submit(client, asks); response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), notReady) || repo.files[asks].SentCount != 0 {
 		t.Errorf("с вопросами: %d %s", response.Code, response.Body.String())
-	}
-	for _, role := range []string{repository.RoleAdmin, repository.RoleImporter, repository.RoleModerator} {
-		for _, user := range []int64{1, 2} {
-			response := submit(as(repo, user, role), ready)
-			if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), "Отправить на модерацию может только клиент") {
-				t.Errorf("%s %d: %d %s", role, user, response.Code, response.Body.String())
-			}
-		}
-	}
-	if repo.files[ready].SentCount != 0 {
-		t.Fatal("отправлено не клиентом")
 	}
 	if response := submit(client, ready); !markingDone(response) || repo.files[ready].SentCount != 1 {
 		t.Errorf("готовый: %d %s, sent %d", response.Code, response.Body.String(), repo.files[ready].SentCount)
@@ -1870,8 +1878,24 @@ func TestMarkingReturnOrder(t *testing.T) {
 		!strings.Contains(response.Body.String(), "Заказ не на модерации") {
 		t.Errorf("возврат неотправленного: %d %s", response.Code, response.Body.String())
 	}
+	if opened := decodeFile(t, markingGet(client, path), http.StatusOK); opened.ReturnedAt == nil || opened.Sent {
+		t.Errorf("файл после возврата: returnedAt %v, sent %v", opened.ReturnedAt, opened.Sent)
+	}
+	if item := markingList(t, client)[0]; item.ReturnedAt == nil || item.Sent != 0 {
+		t.Errorf("список после возврата: %+v", item)
+	}
 	if response := markingSend(client, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+ruleAskRow(t)+`}`); response.Code != http.StatusOK {
 		t.Errorf("PUT клиента после возврата: %d %s", response.Code, response.Body.String())
+	}
+	// Отправлен снова — пометки о возврате нет.
+	if response := markingSend(client, http.MethodPost, path+"/submit", ""); !markingDone(response) || repo.files[id].SentCount != 1 {
+		t.Fatalf("повторная отправка: %d %s", response.Code, response.Body.String())
+	}
+	if opened := decodeFile(t, markingGet(client, path), http.StatusOK); opened.ReturnedAt != nil || !opened.Sent {
+		t.Errorf("файл после повторной отправки: returnedAt %v, sent %v", opened.ReturnedAt, opened.Sent)
+	}
+	if item := markingList(t, client)[0]; item.ReturnedAt != nil {
+		t.Errorf("список после повторной отправки: %+v", item)
 	}
 
 	// Код ответа — 204.
@@ -1977,5 +2001,92 @@ func TestMarkingClientPhotoKindsHidesRuleFields(t *testing.T) {
 	opened := decodeFile(t, response, http.StatusOK)
 	if found := ruleKeysIn(response.Body.String()); found != nil || slot.photos != 1 || len(opened.Rows) != 1 || len(opened.Fields) != 17 {
 		t.Errorf("поля правила %v, запросов по фото %d: %s", found, slot.photos, response.Body.String())
+	}
+}
+
+// Отправить на модерацию может владелец заказа любой роли; после отправки владелец не-клиент правит заказ как обычно,
+// импортер-владелец удаляет свой отправленный заказ и меняет лист; повторная отправка — 409. В ответе файла —
+// createdBy (id владельца).
+func TestMarkingSubmitByOwner(t *testing.T) {
+	for _, role := range []string{repository.RoleImporter, repository.RoleModerator, repository.RoleAdmin} {
+		_, repo := markingServer(role)
+		id := addFile(t, repo, "заказ.xlsx", ruleAskRow(t), "")
+		path := "/api/marking/files/" + strconv.FormatInt(id, 10)
+		owner := withChecker(as(repo, 1, role), repo)
+		if response := markingSend(owner, http.MethodPost, path+"/check", ""); response.Code != http.StatusOK {
+			t.Fatalf("%s, проверка: %d %s", role, response.Code, response.Body.String())
+		}
+		if response := markingSend(owner, http.MethodPost, path+"/submit", ""); !markingDone(response) || repo.files[id].SentCount != 1 {
+			t.Errorf("%s, отправка: %d %s, sent %d", role, response.Code, response.Body.String(), repo.files[id].SentCount)
+		}
+		if response := markingSend(owner, http.MethodPost, path+"/submit", ""); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "Заказ уже на модерации") {
+			t.Errorf("%s, повторная отправка: %d %s", role, response.Code, response.Body.String())
+		}
+		if opened := decodeFile(t, markingGet(owner, path), http.StatusOK); !opened.Sent || opened.Owner == nil || *opened.Owner != 1 {
+			t.Errorf("%s, файл: sent %v, createdBy %v", role, opened.Sent, opened.Owner)
+		}
+		if response := markingSend(owner, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+ruleAskRow(t)+`}`); response.Code != http.StatusOK {
+			t.Errorf("%s, PUT после отправки: %d %s", role, response.Code, response.Body.String())
+		}
+		if role != repository.RoleImporter {
+			continue
+		}
+		// Лист меняет сам владелец: исходника нет — 400 от смены листа, а не 403.
+		if response := markingSend(owner, http.MethodPost, path+"/sheet", `{"sheet":"Второй"}`); response.Code != http.StatusBadRequest ||
+			!strings.Contains(response.Body.String(), "Исходный файл не сохранён") {
+			t.Errorf("импортер-владелец, смена листа: %d %s", response.Code, response.Body.String())
+		}
+		if response := markingSend(owner, http.MethodDelete, path, ""); !markingDone(response) || len(repo.files) != 0 {
+			t.Errorf("импортер-владелец, удаление: %d %s, файлов %d", response.Code, response.Body.String(), len(repo.files))
+		}
+	}
+}
+
+// Чужой заказ: администратор отправляет любой; импортер на чужом неотправленном — 404, на чужом отправленном — 409;
+// модератор и другой клиент — 404.
+func TestMarkingSubmitOthersOrder(t *testing.T) {
+	_, repo := markingServer(repository.RoleClient)
+	id := addFile(t, repo, "заказ.xlsx", ruleAskRow(t), "") // клиента 1
+	path := "/api/marking/files/" + strconv.FormatInt(id, 10)
+	admin := withChecker(as(repo, 2, repository.RoleAdmin), repo)
+	if response := markingSend(admin, http.MethodPost, path+"/check", ""); response.Code != http.StatusOK {
+		t.Fatalf("проверка: %d %s", response.Code, response.Body.String())
+	}
+	for _, server := range []*Server{as(repo, 3, repository.RoleImporter), as(repo, 4, repository.RoleModerator), as(repo, 5, repository.RoleClient)} {
+		if response := markingSend(server, http.MethodPost, path+"/submit", ""); response.Code != http.StatusNotFound || repo.files[id].SentCount != 0 {
+			t.Errorf("чужой неотправленный: %d %s", response.Code, response.Body.String())
+		}
+	}
+	if response := markingSend(admin, http.MethodPost, path+"/submit", ""); !markingDone(response) || repo.files[id].SentCount != 1 {
+		t.Fatalf("администратор: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingSend(as(repo, 3, repository.RoleImporter), http.MethodPost, path+"/submit", ""); response.Code != http.StatusConflict ||
+		!strings.Contains(response.Body.String(), "Заказ уже на модерации") {
+		t.Errorf("импортер, чужой отправленный: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingSend(as(repo, 1, repository.RoleClient), http.MethodPost, path+"/submit", ""); response.Code != http.StatusConflict ||
+		!strings.Contains(response.Body.String(), "Заказ на модерации: изменения недоступны") {
+		t.Errorf("клиент-владелец, отправленный: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// Гонка «отправка ↔ сохранение»: заказ изменился между чтением при отправке и отметкой — 409, заказ не отправлен.
+func TestMarkingSubmitRace(t *testing.T) {
+	_, repo := markingServer(repository.RoleClient)
+	id := addFile(t, repo, "заказ.xlsx", ruleAskRow(t), "")
+	path := "/api/marking/files/" + strconv.FormatInt(id, 10)
+	client := withChecker(as(repo, 1, repository.RoleClient), repo)
+	if response := markingSend(client, http.MethodPost, path+"/check", ""); response.Code != http.StatusOK {
+		t.Fatalf("проверка: %d %s", response.Code, response.Body.String())
+	}
+	repo.beforeSent = func() { repo.files[id].UpdatedAt = repo.files[id].UpdatedAt.Add(time.Microsecond) }
+	response := markingSend(client, http.MethodPost, path+"/submit", "")
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "Заказ изменился во время отправки: отправьте ещё раз") ||
+		repo.files[id].SentCount != 0 {
+		t.Errorf("%d %s, sent %d", response.Code, response.Body.String(), repo.files[id].SentCount)
+	}
+	repo.beforeSent = nil
+	if response := markingSend(client, http.MethodPost, path+"/submit", ""); !markingDone(response) || repo.files[id].SentCount != 1 {
+		t.Errorf("ещё раз: %d %s", response.Code, response.Body.String())
 	}
 }

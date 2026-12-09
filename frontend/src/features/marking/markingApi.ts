@@ -20,7 +20,8 @@ export type MarkingRemark = { rows: number[]; field: string; text: string; sugge
 export type MarkingCheck = { remarks: MarkingRemark[]; checked: number; ai: MarkingAI }
 // Файл на сервере: таблица (ai — итог ИИ при разборе, при повторном открытии пустой), последняя проверка (null — не
 // проверяли; remarks — только неразобранные), когда выгрузили, хранится ли исходный Excel (без него лист не сменить),
-// sent — клиент отправил заказ на модерацию (клиенту — только чтение, пока импортер не вернёт).
+// sent — заказ отправлен на модерацию (клиенту-владельцу — только чтение, пока импортер не вернёт); createdBy — id
+// владельца (null — нет); returnedAt — когда вернули на доработку (null — не возвращали или отправлен снова).
 export type MarkingFile = MarkingResult & {
   id: number
   check: MarkingCheck | null
@@ -29,13 +30,15 @@ export type MarkingFile = MarkingResult & {
   // Кнопка «Оценить по фото»: оценка включена и модель настроена (старый сервер не присылает — true).
   photoKinds: boolean
   sent: boolean
+  createdBy: number | null
+  returnedAt: string | null
   createdByName: string
   createdAt: string
 }
 // Строка списка файлов (заказ): rows — строк, ready — строк без вопросов, ask — ячеек
 // с вопросом, checked — проверку запускали, checkedRows — строк проверено программой, remarks — неразобранных замечаний;
 // sent, processing, received — строк отправлено на модерацию, на обработке системой, с полученными маркировками;
-// createdBy — id владельца (null — нет).
+// createdBy — id владельца (null — нет); returnedAt — когда вернули на доработку (null — не возвращали или отправлен снова).
 export type MarkingFileSummary = {
   id: number
   name: string
@@ -52,6 +55,7 @@ export type MarkingFileSummary = {
   exportedAt: string | null
   hasSource: boolean
   createdBy: number | null
+  returnedAt: string | null
   createdByName: string
   createdAt: string
 }
@@ -66,13 +70,13 @@ const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFil
   id: item.id, name: item.name ?? '', sheet: item.sheet ?? '', rows: item.rows ?? 0, ready: item.ready ?? 0,
   ask: item.ask ?? 0, checked: item.checked ?? false, remarks: item.remarks ?? 0, checkedRows: item.checkedRows ?? 0, sent: item.sent ?? 0,
   processing: item.processing ?? 0, received: item.received ?? 0, exportedAt: item.exportedAt ?? null, hasSource: item.hasSource ?? false,
-  createdBy: item.createdBy ?? null, createdByName: item.createdByName ?? '', createdAt: item.createdAt ?? '',
+  createdBy: item.createdBy ?? null, returnedAt: item.returnedAt ?? null, createdByName: item.createdByName ?? '', createdAt: item.createdAt ?? '',
 })
 
 const file = (body: MarkingFile): MarkingFile => ({
   ...body, sheets: body.sheets ?? [], fields: body.fields ?? [], rows: body.rows ?? [], ai: body.ai ?? { used: [], error: '' },
   check: body.check ?? null, exportedAt: body.exportedAt ?? null, hasSource: body.hasSource ?? false,
-  photoKinds: body.photoKinds ?? true, sent: body.sent ?? false, createdByName: body.createdByName ?? '', createdAt: body.createdAt ?? '',
+  photoKinds: body.photoKinds ?? true, sent: body.sent ?? false, createdBy: body.createdBy ?? null, returnedAt: body.returnedAt ?? null, createdByName: body.createdByName ?? '', createdAt: body.createdAt ?? '',
 })
 
 const filePath = (id: number) => `/api/marking/files/${id}`

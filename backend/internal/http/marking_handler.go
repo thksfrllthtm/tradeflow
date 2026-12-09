@@ -251,7 +251,8 @@ func (s *Server) markMarkingExported(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// submitMarkingFile — клиент отправляет готовый заказ на модерацию: 204; не готов — 400.
+// submitMarkingFile — владелец (или администратор) отправляет готовый заказ на модерацию: 204; не готов — 400; уже
+// отправлен или изменился во время отправки — 409.
 func (s *Server) submitMarkingFile(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
@@ -264,7 +265,8 @@ func (s *Server) submitMarkingFile(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// returnMarkingFile — импортер или администратор возвращает заказ с модерации клиенту: 204; заказ не на модерации — 409.
+// returnMarkingFile — импортер или администратор возвращает заказ с модерации на доработку: 204; заказ не на
+// модерации — 409.
 func (s *Server) returnMarkingFile(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
