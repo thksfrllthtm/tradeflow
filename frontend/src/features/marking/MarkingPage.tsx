@@ -1343,6 +1343,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         {/* Низ окошка: переключатель меняет выделение (окошко на месте; щелчок не забирает фокус у поиска или поля);
             своё выделение (Shift, Ctrl+Пробел) — ни один вариант не выбран, строка — сколько заполнит выбор. */}
         {(where.length > 1 || (fillMany && !whereOn)) && <div className="mk-pop-foot" onMouseDown={(event) => event.preventDefault()}>
+          {where.length > 1 && <p className="mk-pop-where">Куда поставить ответ</p>}
           {where.length > 1 && <Segmented role="radiogroup" label="Куда заполнить" value={whereOn} onChange={pickWhere} options={where} />}
           {fillMany && !whereOn && <p className="mk-pop-note">{`Выбор заполнит ${fillCount} ${plural(fillCount, 'ячейку', 'ячейки', 'ячеек')}`}</p>}
         </div>}

@@ -293,8 +293,13 @@ table.sheet.mk-table tbody td[aria-selected="true"] { background-image: linear-g
 /* Низ окошка ячейки: под списком, не прокручивается (сжимается только список), сверху тонкая линия; переключатель
    «С таким текстом | Эта ячейка | Весь столбец» на всю ширину, под ним мелко — сколько заполнит своё выделение. */
 .mk-pop-foot { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--tf-border-inner); }
-.mk-pop-foot .dir-seg { flex-wrap: wrap; }
-.mk-pop-foot .dir-seg button { flex: 1 1 auto; }
+/* «Куда поставить ответ»: подпись и варианты отдельными кнопками с рамкой (без серой подложки сегментов — на ней
+   невыбранные читались как текст); выбранный — зелёный «выбранного», как .chip-button.active. Не помещаются — перенос. */
+.mk-pop-where { margin: 0; padding: 0 2px; color: var(--tf-muted); font-size: var(--fs-sm); }
+.mk-pop-foot .dir-seg { flex-wrap: wrap; gap: 6px; padding: 0; border: 0; background: none; }
+.mk-pop-foot .dir-seg button { flex: 1 1 auto; height: var(--h-sm); padding: 0 10px; border: 1px solid var(--tf-border); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-sm); }
+.mk-pop-foot .dir-seg button:hover:not(:disabled) { border-color: var(--tf-muted); background: var(--tf-chip); }
+.mk-pop-foot .dir-seg button.active, .mk-pop-foot .dir-seg button.active:hover:not(:disabled) { border-color: var(--tf-green); background: var(--tf-green-soft); box-shadow: none; }
 .mk-pop-note { margin: 0; padding: 0 8px; color: var(--tf-muted); font-size: var(--fs-sm); }
 /* Окошко фильтра столбца: переключатель, поиск, «Только вопросы», список значений (прокручивается только он),
    внизу «Отмена» и «Показать N». Строка значения: галочка, текст, мелко — сколько решено, число справа. */
