@@ -23,15 +23,16 @@
 .mkl-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 12px; border-bottom: 1px solid var(--tf-border-inner); }
 .mkl-search { flex: 0 1 320px; }
 
-/* Ширины столбцов заданы, «Ход работы» — остаток (не уже 524px при min-width). */
-.mkl-table { min-width: 1600px; table-layout: fixed; }
-.mkl-table .mkl-num-col { width: 48px; padding-inline: 4px; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; text-align: center; }
-.mkl-table .mkl-client-col { width: 150px; }
-.mkl-table .mkl-importer-col { width: 150px; }
-.mkl-table .mkl-file-col { width: 336px; }
-.mkl-table .mkl-attention-col { width: 160px; }
-.mkl-table .mkl-state-col { width: 184px; }
-.mkl-table .mkl-menu-col { width: 48px; padding-inline: 8px; text-align: center; cursor: default; }
+/* Ширины столбцов заданы, «Ход работы» — остаток. Таблица помещается без горизонтальной прокрутки на экране ноутбука
+   (от 1366px): «Клиент», «Файл» и «Статус» сужаются вместе с окном (clamp по vw), уже min-width — прокрутка. */
+.mkl-table { min-width: 1290px; table-layout: fixed; }
+.mkl-table .mkl-num-col { width: 40px; padding-inline: 4px; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; text-align: center; }
+.mkl-table .mkl-client-col { width: clamp(116px, 9vw, 150px); }
+.mkl-table .mkl-importer-col { width: 140px; }
+.mkl-table .mkl-file-col { width: clamp(210px, 16vw, 336px); }
+.mkl-table .mkl-attention-col { width: 148px; }
+.mkl-table .mkl-state-col { width: clamp(140px, 10.5vw, 192px); }
+.mkl-table .mkl-menu-col { width: 44px; padding-inline: 6px; text-align: center; cursor: default; }
 .mkl-table th.mkl-stages-col { height: auto; padding-block: 6px; }
 .mkl-table td { vertical-align: top; padding-block: 8px; }
 /* Номер и корзина — по середине строки. */
@@ -50,16 +51,18 @@
 .mkl-attention { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 /* «Внимание» и «Статус» — одна плашка (.badge 24px); «Всё в порядке» — той же высоты, чтобы строки стояли ровно. */
 .mkl-attention-col .dir-none { display: inline-block; font-size: var(--fs-sm); line-height: 24px; }
+/* Длинная плашка («Возвращён на доработку») в узком столбце переносится, а не вылезает в соседний. */
+.mkl-attention-col .badge, .mkl-state-col .badge { border-radius: 12px; white-space: normal; }
 
 /* Этапы: пять равных колонок — одна сетка у подписей в шапке и у строк, поэтому они стоят друг под другом. */
-.mkl-stages { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.mkl-stages { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
 th .mkl-stages li { color: var(--tf-text-2); font-size: var(--fs-xs); line-height: var(--lh-xs); white-space: normal; }
 td .mkl-stages li { display: grid; gap: 4px; min-width: 0; }
 .mkl-stage-line { display: flex; align-items: center; gap: 6px; }
 .mkl-stage-line .progress { flex: 1 1 auto; }
-/* Счётчик и «не начато»: не помещаются рядом — подпись уходит на свою строку. */
+/* Счётчик и «не начато»: не помещаются рядом — подпись уходит на свою строку, а шире этапа — переносится по словам. */
 .mkl-stage-count { display: flex; flex-wrap: wrap; gap: 0 6px; color: var(--tf-faint); font-family: var(--tf-mono); font-size: var(--fs-xs); line-height: var(--lh-xs); }
-.mkl-stage-count em { color: var(--tf-muted); font-family: var(--tf-font); font-style: normal; font-weight: 400; white-space: nowrap; }
+.mkl-stage-count em { color: var(--tf-muted); font-family: var(--tf-font); font-style: normal; font-weight: 400; }
 .mkl-stages .done .mkl-stage-count { color: var(--tf-ok); }
 .mkl-stages .current .mkl-stage-count { color: var(--tf-text); font-weight: 600; }
 .mkl-stages .warn .mkl-stage-count, .mkl-stages .warn .mkl-stage-count em { color: var(--tf-warn-text); font-weight: 600; }
