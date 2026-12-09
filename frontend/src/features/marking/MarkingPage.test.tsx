@@ -7035,6 +7035,20 @@ describe('MarkingPage: поля правила маркировок', () => {
     expect(dialog('Документ соответствия')).toBeTruthy()
   })
 
+  it('проверено чисто, остался вопрос правила: главная — «Ответить на 1», а не «Отправить на получение маркировки»; ответили — она появляется', async () => {
+    const clean = { remarks: [], checked: 3, ai: { used: [], error: '' } }
+    const { user } = await openFile(withDocument([rule('Д-1'), rule('Д-1'), rule('Д-1'), cell('', '', 'ask')], answered({ check: clean })))
+
+    expect(answerButton()?.textContent).toBe('Ответить на 1')
+    expect(sendButton()).toBeNull()
+
+    await user.click(answerButton() as HTMLElement)
+    await user.type(within(dialog('Документ соответствия')).getByRole('textbox'), 'Д-2{Enter}')
+
+    await waitFor(() => expect(sendButton()).not.toBeNull())
+    expect(answerButton()).toBeNull()
+  })
+
   // Было: «Отвечать на вопросы · N», N — все решения, включая правило. Теперь N — только решения полей сайта; решение
   // правила считается во вкладке «Вопросы».
   it('«Ответить на N» появляется только из-за вопросов полей сайта; N в подписи — решения полей сайта, правило — во вкладке', async () => {

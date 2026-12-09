@@ -1063,10 +1063,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               </>}
             </Menu>}
             {/* Главная кнопка этапа: вопросы сайта — «Ответить»; проверки не было — «Проверить»; проверено и чисто —
-                клиенту «Отправить на модерацию», остальным «Отправить на получение маркировки» (пока без действия);
+                клиенту «Отправить на модерацию», остальным «Отправить на получение маркировки» (пока без действия), а пока
+                остались вопросы правила — «Ответить на N» (без значений правила маркировку не получить);
                 неразобранные замечания — никакой. */}
-            {siteAskCount > 0 && askList.length > 0 ? <Button className="with-icon" onClick={() => openGroup(cards[0]?.items[0]?.groups[0] ?? askList[0], result)} disabled={parsing}
-              aria-keyshortcuts="F8" data-tip="Следующий вопрос — F8, предыдущий — Shift+F8">Ответить на {siteN}<ArrowRightIcon size={16} /></Button>
+            {askList.length > 0 && (siteAskCount > 0 || submitReady && !client) ? <Button className="with-icon" onClick={() => openGroup(cards[0]?.items[0]?.groups[0] ?? askList[0], result)} disabled={parsing}
+              aria-keyshortcuts="F8" data-tip="Следующий вопрос — F8, предыдущий — Shift+F8">Ответить на {siteAskCount > 0 ? siteN : decisionsLeft}<ArrowRightIcon size={16} /></Button>
               : checkPrimary ? <Button onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing}>Проверить</Button>
               : submitReady && (client
                 ? <Button onClick={() => void submit()} loading={submitting} loadingText="Отправляем…" disabled={parsing}>Отправить на модерацию</Button>
