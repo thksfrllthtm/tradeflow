@@ -1927,6 +1927,25 @@ describe('MarkingPage', () => {
       expect(statusClass(tableTd(2, 'Итого пар'))).toBe('')
       expect(tableCell(2, 'Пар в коробке')).toBe('12')
     })
+
+    it('«Наименование» пустое без вопроса: текст вписывается руками, Delete снова делает пустым, но не вопросом', async () => {
+      const data = counts()
+      data.fields.splice(1, 0, { key: 'name', title: 'Наименование' })
+      for (const row of data.rows) row.cells.name = cell('', '', 'ok')
+      const { user } = await openFile(data)
+      allColumns()
+      expect(tableCell(2, 'Наименование')).toBe('—')
+
+      await user.type(within(await openCell(user, 'Наименование', 2)).getByRole('textbox'), 'Кроссовки женские{Enter}')
+      expect(tableCell(2, 'Наименование')).toBe('Кроссовки женские')
+      // Вписанное — только в свою строку: «с таким текстом» у «Наименования» нет (текст из файла пуст у всех).
+      expect(tableCell(3, 'Наименование')).toBe('—')
+
+      // Окошко закрылось, фокус снова на ячейке (щелчок по активной открыл бы окошко заново).
+      await user.keyboard('{Delete}')
+      expect(tableCell(2, 'Наименование')).toBe('—')
+      expect(statusClass(tableTd(2, 'Наименование'))).toBe('')
+    })
   })
 
   describe('вопросы: чипы, бейджи столбцов, область ответа, переход', () => {

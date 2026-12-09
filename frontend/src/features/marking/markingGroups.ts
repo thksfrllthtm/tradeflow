@@ -92,7 +92,9 @@ export function applyEdit(row: MarkingRow, key: string, value: string, by: strin
 
 // Очистка ячейки поля сайта (Delete): как applyEdit с пустым значением (пересчёт количеств тот же), но ячейка — снова
 // вопрос, а не правка человека (by нет): иначе пустое поле выпало бы из вопросов и ушло на сайт пустым.
+// «Наименование» (name) пока всегда может быть пустым: очистка — просто пустая ячейка, не вопрос.
 export function clearToAsk(row: MarkingRow, key: string): MarkingRow {
+  if (key === 'name') return clearCell(row, key)
   const next = applyEdit(row, key, '')
   const cell = next.cells[key]
   if (!cell) return row

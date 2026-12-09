@@ -200,13 +200,13 @@ func TestFields(t *testing.T) {
 			t.Errorf("%s: варианты %d", field.Key, len(field.Options))
 		}
 	}
-	want := []string{"brand", "article", "color", "kind", "child", "gender", "usage", "upper", "lining", "sole", "heel",
+	want := []string{"brand", "article", "name", "color", "kind", "child", "gender", "usage", "upper", "lining", "sole", "heel",
 		"sizes", "boxes", "pairsPerBox", "totalPairs", "circulationMark", "conformityMark", "document", "producer", "kpved", "tnved", "gpc"}
 	if !slices.Equal(keys, want) {
 		t.Errorf("поля %v", keys)
 	}
 	for i, field := range fields {
-		if field.Rule != (i >= 17) {
+		if field.Rule != (i >= 18) {
 			t.Errorf("%s: rule %v", field.Key, field.Rule)
 		}
 	}

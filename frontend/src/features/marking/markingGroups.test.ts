@@ -750,6 +750,15 @@ describe('clearToAsk', () => {
     const before: MarkingRow = { sourceRow: 2, cells: { brand: cell('nike', 'Nike', 'ok') } }
     expect(clearToAsk(before, 'upper')).toBe(before)
   })
+
+  it('наименование (name) — просто пустая ok-ячейка без «кто решил», не вопрос; артикул — по-прежнему вопрос', () => {
+    const before: MarkingRow = { sourceRow: 2, cells: {
+      name: cell('', 'Кроссовки женские', 'fixed', { by: BY_HUMAN }),
+      article: cell('A-1', 'A-1', 'fixed', { by: BY_HUMAN }),
+    } }
+    expect(clearToAsk(before, 'name').cells.name).toEqual({ source: '', value: '', status: 'ok' })
+    expect(clearToAsk(before, 'article').cells.article).toEqual({ source: 'A-1', value: '', status: 'ask' })
+  })
 })
 
 describe('пересчёт количеств при ответе', () => {

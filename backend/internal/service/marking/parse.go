@@ -624,7 +624,7 @@ func readSheet(book *excelize.File, name string) ([][]string, error) {
 	return rows, nil
 }
 
-// row — 15 ячеек одной строки данных и её сырые значения.
+// row — 16 ячеек одной строки данных и её сырые значения.
 func (l *layout) row(row []string) (map[string]Cell, map[string]string) {
 	raw := map[string]string{}
 	for key, col := range l.columns {
@@ -634,6 +634,7 @@ func (l *layout) row(row []string) (map[string]Cell, map[string]string) {
 	text := func(value string) Cell { return Cell{Source: value, Value: value, Status: StatusOK} }
 	cells["brand"] = brand(raw["brand"])
 	cells["article"] = text(raw["article"])
+	cells[nameField] = Cell{Status: StatusOK}
 	cells["color"] = color(raw["color"])
 	// label — подпись столбца поля для Cell.From; "" — столбца нет. Столбец из подзаголовка (над ним группа
 	// «Quantity 订单 L999» или «Количество») — заголовок из подзаголовка.

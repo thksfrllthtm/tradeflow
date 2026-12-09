@@ -51,8 +51,10 @@ type Target = CellRef & { flash?: boolean; move?: boolean; select?: Selection }
 // (не фильтр решения из openGroup).
 type ColFilter = ColumnFilter & { texts?: string[]; manual?: boolean }
 const single = (cell: { index: number; key: string }): Selection => ({ key: cell.key, indexes: [cell.index], anchor: cell.index })
-// Ячейки столбца с тем же текстом из файла (и скрытые фильтром).
+// Ячейки столбца с тем же текстом из файла (и скрытые фильтром). У «Наименования» (name) текста из файла нет ни в одной
+// строке — только сама ячейка: иначе вписанное в одну строку разошлось бы по всему столбцу.
 const sameIndexes = (table: MarkingResult, cell: { index: number; key: string }) => {
+  if (cell.key === 'name') return [cell.index]
   const text = sourceKey(table.rows[cell.index]?.cells[cell.key]?.source ?? '')
   return table.rows.flatMap((row, index) => row.cells[cell.key] && sourceKey(row.cells[cell.key].source) === text ? [index] : [])
 }

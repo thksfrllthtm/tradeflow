@@ -95,15 +95,20 @@ var lists = func() map[string]Field {
 	return parsed
 }()
 
+// nameField — «Наименование» сайта: пока всегда пустое (разбор его не заполняет), пишет только человек.
+// ponytail: логики заполнения нет; появится — заполнять в layout.row.
+const nameField = "name"
+
 // fieldOrder — порядок столбцов сайта; заголовки списков берутся из options.json.
 var fieldOrder = []Field{
-	{Key: "brand"}, {Key: "article", Title: "Артикул"}, {Key: "color"}, {Key: "kind"}, {Key: "child"}, {Key: "gender"},
+	{Key: "brand"}, {Key: "article", Title: "Артикул"}, {Key: nameField, Title: "Наименование"},
+	{Key: "color"}, {Key: "kind"}, {Key: "child"}, {Key: "gender"},
 	{Key: "usage"}, {Key: "upper"}, {Key: "lining"}, {Key: "sole"}, {Key: "heel", Title: "Высота каблука"},
 	{Key: "sizes", Title: "Размерный ряд"}, {Key: "boxes", Title: "Количество коробок"},
 	{Key: "pairsPerBox", Title: "Количество пар в одной коробке"}, {Key: "totalPairs", Title: "Итого пар"},
 }
 
-// Fields — 15 полей в порядке сайта, у списков — варианты, за ними 2 поля сайта со значением «Нет» (markFields)
+// Fields — 16 полей в порядке сайта, у списков — варианты, за ними 2 поля сайта со значением «Нет» (markFields)
 // и 5 полей правила маркировок (ruleFields).
 func Fields() []Field {
 	fields := slices.Concat(fieldOrder, markFields, ruleFields)

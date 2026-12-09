@@ -1,11 +1,14 @@
 package marking
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 )
 
 func parseFile(t *testing.T, name, sheet string) *Result {
@@ -364,4 +367,41 @@ func TestClientView(t *testing.T) {
 		t.Errorf("замечания %+v", view.Check.Remarks)
 	}
 	ClientView(&FileView{Result: &Result{}}) // без проверки — не падает
+}
+
+// Строки, сохранённые до появления «Наименования»: при открытии получают пустую ok-ячейку, при сохранении без неё
+// проходят проверку; остальные поля сайта по-прежнему обязательны.
+func TestNameFieldOldRows(t *testing.T) {
+	table, err := json.Marshal([]Row{shoeRow(2, nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := fileRows(repository.MarkingFile{TableRows: table})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("fileRows: %v %+v", err, rows)
+	}
+	if name, ok := rows[0].Cells["name"]; !ok || name.Value != "" || name.Source != "" || name.Status != StatusOK {
+		t.Errorf("наименование %+v (есть %v), ожидалась пустая ok-ячейка", name, ok)
+	}
+	if rows[0].Cells["article"].Value != "S1" {
+		t.Errorf("артикул %+v", rows[0].Cells["article"])
+	}
+
+	withoutArticle := shoeRow(2, nil)
+	delete(withoutArticle.Cells, "article")
+	cases := []struct {
+		name string
+		row  Row
+		want string // подстрока ошибки, "" — без ошибки
+	}{
+		{"без наименования", shoeRow(2, nil), ""},
+		{"наименование вписано", shoeRow(2, map[string]Cell{"name": {Value: "Кроссовки женские", Status: StatusFixed}}), ""},
+		{"без артикула", withoutArticle, "нет поля «Артикул»"},
+	}
+	for _, tc := range cases {
+		err := validateRows([]Row{tc.row})
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: %v, ожидалось %q", tc.name, err, tc.want)
+		}
+	}
 }

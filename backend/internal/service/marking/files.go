@@ -356,9 +356,19 @@ func (s *Service) File(ctx context.Context, id int64) (*FileView, error) {
 	return view, nil
 }
 
+// fileRows — строки сохранённой таблицы; файлам, сохранённым до появления «Наименования», пустая ячейка добавляется
+// на лету.
 func fileRows(file repository.MarkingFile) ([]Row, error) {
 	rows := []Row{}
-	return rows, json.Unmarshal(file.TableRows, &rows)
+	if err := json.Unmarshal(file.TableRows, &rows); err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if _, ok := row.Cells[nameField]; !ok && row.Cells != nil {
+			row.Cells[nameField] = Cell{Status: StatusOK}
+		}
+	}
+	return rows, nil
 }
 
 // SaveFile — сохранить таблицу целиком (счётчики считает сервер), только если лист файла — sheet (иначе
@@ -455,8 +465,8 @@ func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []R
 	return rows, nil
 }
 
-// validateRows — не больше MaxRows строк; у каждой строки номер больше нуля и без повторов, все 15 полей сайта
-// (ячейки markFields и полей правила — по желанию), у ячеек только известные поля и статусы ok, fixed, ai, ask.
+// validateRows — не больше MaxRows строк; у каждой строки номер больше нуля и без повторов, все поля сайта
+// (ячейки «Наименования», markFields и полей правила — по желанию), у ячеек только известные поля и статусы ok, fixed, ai, ask.
 func validateRows(rows []Row) error {
 	if len(rows) > MaxRows {
 		return &service.ValidationError{Field: "rows", Message: "Слишком много строк: больше 5000"}
@@ -471,7 +481,8 @@ func validateRows(rows []Row) error {
 		}
 		seen[row.SourceRow] = true
 		for _, field := range fields {
-			if _, ok := row.Cells[field.Key]; !ok {
+			// «Наименования» может не быть: вкладка, открытая до его появления, сохраняет строки без него.
+			if _, ok := row.Cells[field.Key]; !ok && field.Key != nameField {
 				return &service.ValidationError{Field: "rows", Message: fmt.Sprintf("Строка %d: нет поля «%s»", row.SourceRow, field.Title)}
 			}
 		}

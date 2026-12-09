@@ -503,6 +503,10 @@ func TestParseBuiltBook(t *testing.T) {
 		for field, w := range fields {
 			checkCell(t, article+"/"+field, row.Cells[field], w)
 		}
+		// «Наименование» в файле есть, но разбор его не заполняет: ячейка пустая и не вопрос.
+		if name, ok := row.Cells["name"]; !ok || name.Value != "" || name.Source != "" || name.Status != StatusOK {
+			t.Errorf("%s: наименование %+v (есть %v), ожидалась пустая ok-ячейка", article, name, ok)
+		}
 	}
 	if row := findRow(t, result, "A3"); !slices.Equal(row.Cells["sole"].Options, []string{"Комбинированный", "Полимер", "Термопластичный эластомер"}) {
 		t.Errorf("варианты подошвы %v", row.Cells["sole"].Options)

@@ -545,7 +545,7 @@ func TestCreateMarkingFile(t *testing.T) {
 	server, repo := markingServer(repository.RoleAdmin)
 	created := decodeFile(t, serveMarking(server, true, multipartRequest(t, "volkova.xlsx", data, "")), http.StatusCreated)
 	if created.ID != 1 || created.FileName != "volkova.xlsx" || created.Sheet != "Обработка" || len(created.Sheets) != 3 ||
-		len(created.Fields) != 22 || len(created.Rows) == 0 {
+		len(created.Fields) != 23 || len(created.Rows) == 0 {
 		t.Fatalf("ответ: id %d, файл %q, лист %q, листы %v, полей %d, строк %d", created.ID, created.FileName, created.Sheet,
 			created.Sheets, len(created.Fields), len(created.Rows))
 	}
@@ -560,7 +560,7 @@ func TestCreateMarkingFile(t *testing.T) {
 	}
 	ask, ready := 0, 0
 	for _, row := range created.Rows {
-		if len(row.Cells) != 22 || row.SourceRow < 2 {
+		if len(row.Cells) != 23 || row.SourceRow < 2 {
 			t.Fatalf("строка %d: %d ячеек", row.SourceRow, len(row.Cells))
 		}
 		asks := 0
@@ -1663,7 +1663,7 @@ func TestMarkingClientHidesRuleFields(t *testing.T) {
 		t.Errorf("GET клиента: поля правила %v", found)
 	}
 	if len(opened.Rows) != 1 || opened.Rows[0].Cells["circulationMark"].Value != "Нет" || opened.Check == nil ||
-		len(opened.Check.Remarks) != 1 || opened.Check.Remarks[0].Field != "usage" || len(opened.Fields) != 17 {
+		len(opened.Check.Remarks) != 1 || opened.Check.Remarks[0].Field != "usage" || len(opened.Fields) != 18 {
 		t.Errorf("GET клиента: %+v", opened)
 	}
 	for _, role := range []string{repository.RoleAdmin, repository.RoleImporter} {
@@ -1999,7 +1999,7 @@ func TestMarkingClientPhotoKindsHidesRuleFields(t *testing.T) {
 	useSlots(client, repo, slot, &markingSlot{name: "second"})
 	response := markingSend(client, http.MethodPost, "/api/marking/files/"+strconv.FormatInt(id, 10)+"/photo-kinds", "")
 	opened := decodeFile(t, response, http.StatusOK)
-	if found := ruleKeysIn(response.Body.String()); found != nil || slot.photos != 1 || len(opened.Rows) != 1 || len(opened.Fields) != 17 {
+	if found := ruleKeysIn(response.Body.String()); found != nil || slot.photos != 1 || len(opened.Rows) != 1 || len(opened.Fields) != 18 {
 		t.Errorf("поля правила %v, запросов по фото %d: %s", found, slot.photos, response.Body.String())
 	}
 }
