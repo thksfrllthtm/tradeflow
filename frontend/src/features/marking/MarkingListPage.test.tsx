@@ -656,7 +656,7 @@ describe('MarkingListPage: закрепление заказов за импор
       expect(numbers()[0]).toBe('1')
     })
 
-    it('столбец «Импортер» после «Клиент»: имя (своё — с «(вы)»), «Свободен» с «Взять», иначе «—»', async () => {
+    it('столбец «Импортер» после «Клиент»: имя (своё — с «(вы)»), «Свободен» со ссылкой «Взять в работу», иначе «—»', async () => {
       const { user } = await openList(petr, 'свой.xlsx')
       await user.click(scope('Все'))
 
@@ -666,9 +666,9 @@ describe('MarkingListPage: закрепление заказов за импор
       expect(importerCell('свой.xlsx').querySelector('.dir-none')?.textContent).toBe(' (вы)')
       expect(importerCell('чужой.xlsx').textContent).toBe('Иван')
       expect(within(importerCell('чужой.xlsx')).queryByRole('button')).toBeNull()
-      expect(importerCell('свободен.xlsx').querySelector('.dir-none')?.textContent).toBe('Свободен')
-      const take = within(importerCell('свободен.xlsx')).getByRole('button', { name: 'Взять' })
-      expect(take.className).toBe('secondary sm')
+      expect(importerCell('свободен.xlsx').querySelector('.status-dot')?.textContent).toBe('Свободен')
+      const take = within(importerCell('свободен.xlsx')).getByRole('button', { name: 'Взять в работу' })
+      expect(take.className).toBe('button-link mkl-take')
       expect(importerCell('черновик.xlsx').querySelector('.dir-none')?.textContent).toBe('—')
       expect(screen.queryByRole('combobox')).toBeNull()
       expect(employees).not.toHaveBeenCalled()
@@ -681,11 +681,11 @@ describe('MarkingListPage: закрепление заказов за импор
       await user.click(scope('Свободные'))
       files.mockResolvedValue(team().map((item) => item.id === 3 ? { ...item, free: false, importerId: 8, importerName: 'Пётр' } : item))
 
-      await user.click(within(importerCell('свободен.xlsx')).getByRole('button', { name: 'Взять' }))
+      await user.click(within(importerCell('свободен.xlsx')).getByRole('button', { name: 'Взять в работу' }))
 
       expect(takeFile).toHaveBeenCalledWith(3)
       expect(window.location.pathname).toBe('/marking')
-      expect(within(importerCell('свободен.xlsx')).getByRole('button', { name: 'Взять' }).getAttribute('aria-busy')).toBe('true')
+      expect(within(importerCell('свободен.xlsx')).getByRole('button', { name: 'Взять в работу' }).getAttribute('aria-busy')).toBe('true')
 
       await act(async () => finish())
 
@@ -700,11 +700,11 @@ describe('MarkingListPage: закрепление заказов за импор
       const { user } = await openList(petr, 'свой.xlsx')
       await user.click(scope('Свободные'))
 
-      await user.click(within(importerCell('свободен.xlsx')).getByRole('button', { name: 'Взять' }))
+      await user.click(within(importerCell('свободен.xlsx')).getByRole('button', { name: 'Взять в работу' }))
 
       expect(await screen.findByText('Заказ уже взял другой импортер')).toBeTruthy()
       expect(document.getElementById('toast-region')?.textContent).toContain('Заказ уже взял другой импортер')
-      expect(within(importerCell('свободен.xlsx')).getByRole('button', { name: 'Взять' })).toBeTruthy()
+      expect(within(importerCell('свободен.xlsx')).getByRole('button', { name: 'Взять в работу' })).toBeTruthy()
     })
   })
 
@@ -778,8 +778,8 @@ describe('MarkingListPage: закрепление заказов за импор
 
       expect(screen.queryByRole('combobox')).toBeNull()
       expect(importerCell('чужой.xlsx').textContent).toBe('Иван')
-      expect(importerCell('свободен.xlsx').querySelector('.dir-none')?.textContent).toBe('Свободен')
-      expect(within(importerCell('свободен.xlsx')).queryByRole('button', { name: 'Взять' })).toBeNull()
+      expect(importerCell('свободен.xlsx').querySelector('.status-dot')?.textContent).toBe('Свободен')
+      expect(within(importerCell('свободен.xlsx')).queryByRole('button', { name: 'Взять в работу' })).toBeNull()
     })
   })
 })
