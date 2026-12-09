@@ -19,10 +19,11 @@ function Stop({ n, label, state, disabled, onClick }: { n: number; label: string
 // Линия после остановки: зелёная, если остановка пройдена.
 const Line = ({ done }: { done: boolean }) => <span className={done ? 'mk-path-line done' : 'mk-path-line'} aria-hidden="true" />
 
-// Путь файла в шапке: «Вопросы» → «Проверка» → «На сайт».
+// Путь файла в шапке: «Вопросы» → «Проверка» → «На сайт» (siteLabel — другая подпись третьей остановки: у клиента «На модерацию»).
 // disabled — идёт разбор листа или оценка по фото (таблицы нет): остановки не нажимаются.
-export function MarkingPath({ asks, check, site, checkNote, disabled, onAsks, onCheck }: {
+export function MarkingPath({ asks, check, site, siteLabel = 'На сайт', checkNote, disabled, onAsks, onCheck }: {
   asks: PathStop; check: PathStop; site: PathStop
+  siteLabel?: string
   checkNote: string
   disabled?: boolean
   onAsks: () => void
@@ -34,6 +35,6 @@ export function MarkingPath({ asks, check, site, checkNote, disabled, onAsks, on
     <Stop n={2} label="Проверка" state={check} disabled={disabled} onClick={onCheck} />
     {checkNote && <span className="mk-path-note mk-path-checknote" data-tip={checkNote}>{checkNote}</span>}
     <Line done={check === 'done'} />
-    <Stop n={3} label="На сайт" state={site} />
+    <Stop n={3} label={siteLabel} state={site} />
   </nav>
 }

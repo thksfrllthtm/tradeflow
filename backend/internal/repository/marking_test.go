@@ -9,7 +9,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Список файлов — только свои, не читает jsonb таблицы: только счётчики, имя загрузившего — через LEFT JOIN users,
+// Список файлов — только свои (импортеру — и отправленные на модерацию), не читает jsonb таблицы: только счётчики, имя загрузившего — через LEFT JOIN users,
 // новые сверху, 200.
 // Записи меняют только свои колонки: сохранение без замечаний их не трогает, смена листа сбрасывает проверку и выгрузку.
 // Сохранение таблицы и итога проверки — только на том же листе (условие в самом UPDATE), пустая таблица — только
@@ -25,8 +25,8 @@ func TestMarkingFileQueries(t *testing.T) {
 		f()
 		return recorder.sql[from:]
 	}
-	list := run(func() { _, _ = repo.MarkingFiles(ctx, 3) })
-	if all := run(func() { _, _ = repo.MarkingFiles(ctx, AllUsers) }); len(all) != 1 || strings.Contains(all[0], "WHERE") {
+	list := run(func() { _, _ = repo.MarkingFiles(ctx, 3, false) })
+	if all := run(func() { _, _ = repo.MarkingFiles(ctx, AllUsers, true) }); len(all) != 1 || strings.Contains(all[0], "WHERE") {
 		t.Errorf("администратору — файлы всех, без фильтра: %v", all)
 	}
 	one := run(func() { _, _ = repo.MarkingFile(ctx, 7) })
@@ -37,21 +37,32 @@ func TestMarkingFileQueries(t *testing.T) {
 	})
 	state := run(func() { _, _ = repo.MarkingFileCheckState(ctx, 7) })
 	var tableErr error
-	table := run(func() { tableErr = repo.SaveMarkingTable(ctx, file, false) })
-	tableRemarks := run(func() { _ = repo.SaveMarkingTable(ctx, file, true) })
+	table := run(func() { tableErr = repo.SaveMarkingTable(ctx, file, false, false) })
+	tableRemarks := run(func() { _ = repo.SaveMarkingTable(ctx, file, true, false) })
+	var clientErr error
+	clientTable := run(func() { clientErr = repo.SaveMarkingTable(ctx, file, false, true) })
 	sheet := run(func() { _ = repo.ReplaceMarkingSheet(ctx, file) })
 	check := run(func() { _ = repo.SaveMarkingCheck(ctx, file) })
 	exported := run(func() { _ = repo.MarkMarkingExported(ctx, 7) })
 	deleted := run(func() { _ = repo.DeleteMarkingFile(ctx, 7) })
 	empty := *file
 	empty.RowCount = 0
-	emptyTable := run(func() { _ = repo.SaveMarkingTable(ctx, &empty, false) })
+	emptyTable := run(func() { _ = repo.SaveMarkingTable(ctx, &empty, false, false) })
 	sources := run(func() { _, _ = repo.MarkingSourceKeys(ctx) })
-	var ownerErr error
-	owner := run(func() { _, ownerErr = repo.MarkingFileOwner(ctx, 7) })
+	var accessErr error
+	access := run(func() { _, _, accessErr = repo.MarkingFileAccess(ctx, 7) })
 	// В DryRun строк нет — как файла нет: ErrNotFound.
-	if len(owner) != 1 || owner[0] != `SELECT "created_by" FROM "marking_files" WHERE id = 7` || !errors.Is(ownerErr, ErrNotFound) {
-		t.Errorf("владелец файла: %v, %v", owner, ownerErr)
+	if len(access) != 1 || access[0] != `SELECT created_by, sent_count FROM "marking_files" WHERE id = 7` || !errors.Is(accessErr, ErrNotFound) {
+		t.Errorf("владелец файла: %v, %v", access, accessErr)
+	}
+	listSent := run(func() { _, _ = repo.MarkingFiles(ctx, 3, true) })
+	if len(listSent) != 1 || !strings.Contains(listSent[0], "WHERE f.created_by = 3 OR f.sent_count > 0") || strings.Contains(list[0], "sent_count > 0") {
+		t.Errorf("импортеру — свои и отправленные на модерацию: %v", listSent)
+	}
+	sent := run(func() { _ = repo.SetMarkingSent(ctx, 7, true) })
+	returned := run(func() { _ = repo.SetMarkingSent(ctx, 7, false) })
+	if len(sent) != 1 || !strings.Contains(sent[0], `"sent_count"=row_count`) || len(returned) != 1 || !strings.Contains(returned[0], `"sent_count"=0`) {
+		t.Errorf("отправка и возврат: %v %v", sent, returned)
 	}
 
 	for name, got := range map[string][]string{"список": list, "файл": one, "смена листа": sheet, "выгрузка": exported, "удаление": deleted, "ключи": sources,
@@ -69,9 +80,20 @@ func TestMarkingFileQueries(t *testing.T) {
 	if !errors.Is(tableErr, ErrNotFound) {
 		t.Errorf("файла нет: %v", tableErr)
 	}
+	// Сохранение клиентом — только неотправленного на модерацию заказа (условие в самом UPDATE); остальным — без условия.
+	if len(clientTable) != 2 || !strings.HasSuffix(clientTable[0], `WHERE (id = 7 AND sheet = 'Лист1') AND sent_count = 0`) ||
+		!errors.Is(clientErr, ErrNotFound) || strings.Contains(table[0], "sent_count") || strings.Contains(emptyTable[0], "sent_count") {
+		t.Errorf("сохранение клиентом: %v, %v", clientTable, clientErr)
+	}
+	emptyClient := run(func() {
+		_ = repo.SaveMarkingTable(ctx, &MarkingFile{ID: 7, Sheet: "Лист1", TableRows: JSON("[]")}, false, true)
+	})
+	if !strings.HasSuffix(emptyClient[0], `WHERE (id = 7 AND sheet = 'Лист1') AND (row_count = 0 AND sent_count = 0)`) {
+		t.Errorf("пустая таблица клиентом:\n%s", emptyClient[0])
+	}
 	for _, part := range []string{"LEFT JOIN users u ON u.id = f.created_by", "WHERE f.created_by = 3", "f.row_count AS rows", "f.checked_at IS NOT NULL AS checked",
 		"f.source_key <> '' AS has_source", "ORDER BY f.created_at DESC, f.id DESC", "LIMIT 1000",
-		"f.checked_count AS checked_rows", "f.sent_count AS sent", "f.processing_count AS processing", "f.received_count AS received"} {
+		"f.checked_count AS checked_rows", "f.sent_count AS sent", "f.created_by,", "f.processing_count AS processing", "f.received_count AS received"} {
 		if !strings.Contains(list[0], part) {
 			t.Errorf("в списке нет %q:\n%s", part, list[0])
 		}

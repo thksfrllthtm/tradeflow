@@ -1,7 +1,8 @@
 package marking
 
 // Загруженные файлы: таблица файла в БД (marking_files) одним jsonb, исходный Excel — в хранилище (R2, marking/…).
-// Разбор, проверка и выгрузка — те же Process, Check и Export, но по сохранённой таблице и сохранённому исходнику.
+// Разбор и проверка — те же Process и Check, но по сохранённой таблице и сохранённому исходнику. Клиент (роль client)
+// видит заказ без столбцов правила (ClientView) и отправляет готовый на модерацию (Submit).
 
 import (
 	"bytes"
@@ -29,13 +30,14 @@ import (
 type FileRepository interface {
 	CreateMarkingFile(ctx context.Context, file *repository.MarkingFile) error
 	SetMarkingFileSource(ctx context.Context, id int64, key string) error
-	MarkingFiles(ctx context.Context, userID int64) ([]repository.MarkingFileSummary, error)
-	MarkingFileOwner(ctx context.Context, id int64) (int64, error)
+	MarkingFiles(ctx context.Context, userID int64, withSent bool) ([]repository.MarkingFileSummary, error)
+	MarkingFileAccess(ctx context.Context, id int64) (owner int64, sent bool, err error)
 	MarkingFile(ctx context.Context, id int64) (repository.MarkingFile, error)
 	MarkingFileCheckState(ctx context.Context, id int64) (repository.MarkingFile, error)
-	SaveMarkingTable(ctx context.Context, file *repository.MarkingFile, withRemarks bool) error
+	SaveMarkingTable(ctx context.Context, file *repository.MarkingFile, withRemarks, unsent bool) error
 	ReplaceMarkingSheet(ctx context.Context, file *repository.MarkingFile) error
 	SaveMarkingCheck(ctx context.Context, file *repository.MarkingFile) error
+	SetMarkingSent(ctx context.Context, id int64, sent bool) error
 	MarkMarkingExported(ctx context.Context, id int64) error
 	DeleteMarkingFile(ctx context.Context, id int64) error
 }
@@ -50,12 +52,13 @@ type SourceStore interface {
 
 // FileView — файл для страницы: поля Result на верхнем уровне JSON; AI — итог ИИ разбора (при повторном открытии —
 // пустой); Check — последняя проверка (nil — не проверяли), в ней только неразобранные замечания; PhotoKinds —
-// «Оценить по фото» включена и её модель настроена.
+// «Оценить по фото» включена и её модель настроена; Sent — заказ отправлен на модерацию.
 type FileView struct {
 	ID int64 `json:"id"`
 	*Result
 	AI            AIStatus       `json:"ai"`
 	Check         *CheckResponse `json:"check"`
+	Sent          bool           `json:"sent"`
 	ExportedAt    *time.Time     `json:"exportedAt"`
 	HasSource     bool           `json:"hasSource"`
 	PhotoKinds    bool           `json:"photoKinds"`
@@ -156,31 +159,90 @@ func checkPrints(raw repository.JSON) (map[string]string, error) {
 
 // checkedCount — строк, проверенных программой: проверку запускали (checked), в строке нет вопросов, её нет в
 // неразобранных замечаниях и она не изменилась после проверки (отпечаток как в prints; prints nil — проверка была до
-// отпечатков, это условие пропускается). rows — с ячейками правила (applyRules), как при сохранении.
-func checkedCount(rows []Row, checked bool, prints map[string]string, remarks []Remark) int {
+// отпечатков, это условие пропускается). rows — с ячейками правила (applyRules), как при сохранении. noRule — для
+// клиента: вопросы и замечания в полях правила не считаются (клиент их не видит и ответить не может).
+func checkedCount(rows []Row, checked bool, prints map[string]string, remarks []Remark, noRule bool) int {
 	if !checked {
 		return 0
 	}
 	remarked := map[int]bool{}
 	for _, remark := range remarks {
+		if noRule && ruleField(remark.Field) {
+			continue
+		}
 		for _, row := range remark.Rows {
 			remarked[row] = true
 		}
 	}
 	count := 0
-next:
 	for _, row := range rows {
-		for _, cell := range row.Cells {
-			if cell.Status == StatusAsk {
-				continue next
-			}
-		}
-		if remarked[row.SourceRow] || prints != nil && prints[strconv.Itoa(row.SourceRow)] != rowPrint(row) {
+		if rowAsks(row, noRule) > 0 || remarked[row.SourceRow] || prints != nil && prints[strconv.Itoa(row.SourceRow)] != rowPrint(row) {
 			continue
 		}
 		count++
 	}
 	return count
+}
+
+// rowAsks — ячеек-вопросов в строке; noRule — без полей правила.
+func rowAsks(row Row, noRule bool) int {
+	asks := 0
+	for key, cell := range row.Cells {
+		if cell.Status == StatusAsk && !(noRule && ruleField(key)) {
+			asks++
+		}
+	}
+	return asks
+}
+
+// ruleField — поле правила маркировок (ruleFields): клиент его не видит.
+func ruleField(key string) bool {
+	return slices.ContainsFunc(ruleFields, func(f Field) bool { return f.Key == key })
+}
+
+// clientCounts — счётчики заказа для клиента, без полей правила: строк без вопросов, ячеек-вопросов, проверенных строк
+// (как checkedCount) и неразобранных замечаний. rows — с ячейками правила (applyRules).
+func clientCounts(file repository.MarkingFile, rows []Row) (ready, asks, checked, remarks int, err error) {
+	var list []Remark
+	if err := json.Unmarshal(file.Remarks, &list); err != nil {
+		return 0, 0, 0, 0, err
+	}
+	prints, err := checkPrints(file.CheckedRows)
+	if err != nil {
+		return 0, 0, 0, 0, err
+	}
+	for _, row := range rows {
+		n := rowAsks(row, true)
+		asks += n
+		if n == 0 {
+			ready++
+		}
+	}
+	return ready, asks, checkedCount(rows, file.CheckedAt != nil, prints, list, true), len(ClientRemarks(list)), nil
+}
+
+// ClientView — файл для клиента: без полей правила в списке полей, в ячейках строк и в замечаниях проверки.
+func ClientView(view *FileView) {
+	view.Fields = slices.DeleteFunc(view.Fields, func(f Field) bool { return f.Rule })
+	ClientRows(view.Rows)
+	if view.Check != nil {
+		view.Check.Remarks = ClientRemarks(view.Check.Remarks)
+	}
+}
+
+// ClientRows — строки без ячеек полей правила (на месте).
+func ClientRows(rows []Row) []Row {
+	for _, row := range rows {
+		for _, field := range ruleFields {
+			delete(row.Cells, field.Key)
+		}
+	}
+	return rows
+}
+
+// ClientRemarks — замечания без полей правила (новый срез, не nil).
+func ClientRemarks(remarks []Remark) []Remark {
+	return slices.DeleteFunc(append([]Remark{}, remarks...), func(r Remark) bool { return ruleField(r.Field) })
 }
 
 // setTable — листы, лист, строки и счётчики разобранной таблицы.
@@ -204,12 +266,7 @@ func setRows(file *repository.MarkingFile, rows []Row) error {
 	}
 	file.TableRows, file.RowCount, file.ReadyCount, file.AskCount = table, len(rows), 0, 0
 	for _, row := range rows {
-		asks := 0
-		for _, cell := range row.Cells {
-			if cell.Status == StatusAsk {
-				asks++
-			}
-		}
+		asks := rowAsks(row, false)
 		file.AskCount += asks
 		if asks == 0 {
 			file.ReadyCount++
@@ -218,14 +275,41 @@ func setRows(file *repository.MarkingFile, rows []Row) error {
 	return nil
 }
 
-// Files — список файлов сотрудника userID, новые сверху.
-func (s *Service) Files(ctx context.Context, userID int64) ([]repository.MarkingFileSummary, error) {
-	return s.files.MarkingFiles(ctx, userID)
+// Files — список файлов сотрудника userID (repository.AllUsers — всех), новые сверху; импортеру — и чужие заказы на
+// модерации; клиенту — счётчики без полей правила (clientCounts).
+func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repository.MarkingFileSummary, error) {
+	items, err := s.files.MarkingFiles(ctx, userID, role == repository.RoleImporter)
+	if err != nil || role != repository.RoleClient || len(items) == 0 {
+		return items, err
+	}
+	// ponytail: таблица каждого заказа клиента читается и разбирается из JSON на каждое открытие списка; при росте
+	// числа или размера заказов — хранить клиентские счётчики в колонках marking_files.
+	rules, err := s.Rules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		file, err := s.files.MarkingFile(ctx, items[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := fileRows(file)
+		if err != nil {
+			return nil, err
+		}
+		ApplyRules(rows, rules)
+		item := &items[i]
+		if item.Ready, item.Ask, item.CheckedRows, item.Remarks, err = clientCounts(file, rows); err != nil {
+			return nil, err
+		}
+	}
+	return items, nil
 }
 
-// FileOwner — кто загрузил файл; файла нет или загрузивший неизвестен — repository.ErrNotFound.
-func (s *Service) FileOwner(ctx context.Context, id int64) (int64, error) {
-	return s.files.MarkingFileOwner(ctx, id)
+// FileAccess — кто загрузил файл и отправлен ли он на модерацию; файла нет или загрузивший неизвестен —
+// repository.ErrNotFound.
+func (s *Service) FileAccess(ctx context.Context, id int64) (owner int64, sent bool, err error) {
+	return s.files.MarkingFileAccess(ctx, id)
 }
 
 // File — сохранённый файл; нет такого — repository.ErrNotFound.
@@ -236,7 +320,7 @@ func (s *Service) File(ctx context.Context, id int64) (*FileView, error) {
 	}
 	view := &FileView{
 		ID: file.ID, Result: &Result{FileName: file.Name, Sheet: file.Sheet, Fields: Fields()}, AI: AIStatus{Used: []string{}},
-		ExportedAt: file.ExportedAt, HasSource: file.SourceKey != "", CreatedByName: file.CreatedByName, CreatedAt: file.CreatedAt,
+		Sent: file.SentCount > 0, ExportedAt: file.ExportedAt, HasSource: file.SourceKey != "", CreatedByName: file.CreatedByName, CreatedAt: file.CreatedAt,
 	}
 	if err := json.Unmarshal(file.Sheets, &view.Sheets); err != nil {
 		return nil, err
@@ -275,13 +359,39 @@ func fileRows(file repository.MarkingFile) ([]Row, error) {
 // SaveFile — сохранить таблицу целиком (счётчики считает сервер), только если лист файла — sheet (иначе
 // ConflictError); пустая таблица — только поверх пустой. remarks nil — замечания не трогать, иначе — заменить список
 // неразобранных. Значения ячеек по спискам не проверяются: человек мог ввести своё. Ячейки правила маркировок
-// пересчитываются; возвращает сохранённые строки.
-func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []Row, remarks *[]Remark) ([]Row, error) {
+// пересчитываются; возвращает сохранённые строки. client — сохраняет клиент: его ячейки и замечания по полям правила
+// не принимаются, вместо них остаются сохранённые (ручные правки импортера в столбцах правила не теряются).
+func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []Row, remarks *[]Remark, client bool) ([]Row, error) {
 	if err := validateRows(rows); err != nil {
 		return nil, err
 	}
 	if rows == nil {
 		rows = []Row{}
+	}
+	var stored []Remark
+	if client {
+		file, err := s.files.MarkingFile(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		saved, err := fileRows(file)
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(file.Remarks, &stored); err != nil {
+			return nil, err
+		}
+		cells := make(map[int]map[string]Cell, len(saved))
+		for _, row := range saved {
+			cells[row.SourceRow] = row.Cells
+		}
+		for _, row := range ClientRows(rows) {
+			for _, field := range ruleFields {
+				if cell, ok := cells[row.SourceRow][field.Key]; ok {
+					row.Cells[field.Key] = cell
+				}
+			}
+		}
 	}
 	if err := s.applyRules(ctx, rows); err != nil {
 		return nil, err
@@ -300,6 +410,9 @@ func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []R
 			if !knownField(remark.Field) {
 				return nil, &service.ValidationError{Field: "remarks", Message: "Неизвестное поле замечания «" + remark.Field + "»"}
 			}
+		}
+		if client {
+			list = append(ClientRemarks(list), slices.DeleteFunc(stored, func(r Remark) bool { return !ruleField(r.Field) })...)
 		}
 		encoded, err := json.Marshal(list)
 		if err != nil {
@@ -322,11 +435,13 @@ func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []R
 	if err != nil {
 		return nil, err
 	}
-	file.CheckedCount = checkedCount(rows, state.CheckedAt != nil, prints, list)
-	err = s.files.SaveMarkingTable(ctx, &file, remarks != nil)
+	file.CheckedCount = checkedCount(rows, state.CheckedAt != nil, prints, list, false)
+	err = s.files.SaveMarkingTable(ctx, &file, remarks != nil, client)
 	switch {
 	case errors.Is(err, repository.ErrMarkingSheetChanged):
 		return nil, &ConflictError{Message: "Таблица относится к другому листу: обновите страницу"}
+	case errors.Is(err, repository.ErrMarkingSent):
+		return nil, &ConflictError{Message: "Заказ на модерации: изменения недоступны"}
 	case errors.Is(err, repository.ErrMarkingTableNotEmpty):
 		return nil, &service.ValidationError{Field: "rows", Message: "Пустая таблица не сохраняется: в файле есть строки"}
 	case err != nil:
@@ -464,7 +579,7 @@ func (s *Service) CheckFile(ctx context.Context, id int64) (*CheckResponse, erro
 	if file.CheckedRows, err = json.Marshal(prints); err != nil {
 		return nil, err
 	}
-	file.CheckedCount = checkedCount(ruled, true, prints, response.Remarks)
+	file.CheckedCount = checkedCount(ruled, true, prints, response.Remarks, false)
 	err = s.files.SaveMarkingCheck(ctx, &file)
 	if errors.Is(err, repository.ErrMarkingSheetChanged) {
 		return nil, &ConflictError{Message: "Лист сменили, пока шла проверка: запустите проверку ещё раз"}
@@ -475,32 +590,46 @@ func (s *Service) CheckFile(ctx context.Context, id int64) (*CheckResponse, erro
 	return response, nil
 }
 
-// ExportFile — xlsx сохранённой таблицы (Export) и имя загруженного файла; ставит отметку о выгрузке.
-func (s *Service) ExportFile(ctx context.Context, id int64) (string, *bytes.Buffer, error) {
-	file, err := s.files.MarkingFile(ctx, id)
-	if err != nil {
-		return "", nil, err
-	}
-	rows, err := fileRows(file)
-	if err != nil {
-		return "", nil, err
-	}
-	if err := s.applyRules(ctx, rows); err != nil {
-		return "", nil, err
-	}
-	buffer, err := Export(rows)
-	if err != nil {
-		return "", nil, err
-	}
-	if err := s.files.MarkMarkingExported(ctx, id); err != nil {
-		return "", nil, err
-	}
-	return file.Name, buffer, nil
-}
-
 // MarkExported — отметка о выгрузке (скопировали для сайта).
 func (s *Service) MarkExported(ctx context.Context, id int64) error {
 	return s.files.MarkMarkingExported(ctx, id)
+}
+
+// Submit — клиент отправляет заказ на модерацию (sent_count = row_count): только готовый — строки есть, проверку
+// запускали, нет вопросов и неразобранных замечаний в полях не из правила (clientCounts), иначе ошибка проверки.
+// Отпечатки строк не нужны: принятые после проверки подсказки меняют строки, но заказ от этого не становится хуже.
+func (s *Service) Submit(ctx context.Context, id int64) error {
+	file, err := s.files.MarkingFile(ctx, id)
+	if err != nil {
+		return err
+	}
+	rows, err := fileRows(file)
+	if err != nil {
+		return err
+	}
+	if err := s.applyRules(ctx, rows); err != nil {
+		return err
+	}
+	_, asks, _, remarks, err := clientCounts(file, rows)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 || file.CheckedAt == nil || asks > 0 || remarks > 0 {
+		return &service.ValidationError{Field: "rows", Message: "Отправить можно, когда все строки заполнены и проверка прошла без замечаний"}
+	}
+	return s.files.SetMarkingSent(ctx, id, true)
+}
+
+// Return — вернуть заказ с модерации клиенту (sent_count = 0); заказ не на модерации — ConflictError.
+func (s *Service) Return(ctx context.Context, id int64) error {
+	_, sent, err := s.files.MarkingFileAccess(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !sent {
+		return &ConflictError{Message: "Заказ не на модерации"}
+	}
+	return s.files.SetMarkingSent(ctx, id, false)
 }
 
 // DeleteFile — удалить файл и его исходник; сбой удаления исходника — только в журнал.

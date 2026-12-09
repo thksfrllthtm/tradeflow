@@ -36,7 +36,8 @@ func TestRequireAdminAllowsOnlyAdministrators(t *testing.T) {
 		repository.RoleTranslator: http.StatusForbidden,
 		repository.RoleBroker:     http.StatusForbidden,
 		repository.RoleAccountant: http.StatusForbidden,
-		repository.RoleMarker:     http.StatusForbidden,
+		repository.RoleImporter:   http.StatusForbidden,
+		repository.RoleClient:     http.StatusForbidden,
 		repository.RoleModerator:  http.StatusForbidden,
 		"":                        http.StatusForbidden,
 	} {
@@ -55,7 +56,8 @@ func TestRequireTranslatorAllowsTranslatorsAndAdministrators(t *testing.T) {
 		repository.RoleBroker:     http.StatusForbidden,
 		repository.RoleInvoicer:   http.StatusForbidden,
 		repository.RoleAccountant: http.StatusForbidden,
-		repository.RoleMarker:     http.StatusForbidden,
+		repository.RoleImporter:   http.StatusForbidden,
+		repository.RoleClient:     http.StatusForbidden,
 		repository.RoleModerator:  http.StatusForbidden,
 		"":                        http.StatusForbidden,
 	} {
@@ -74,7 +76,8 @@ func TestRequireNCTAllowsAccountantsAndAdministrators(t *testing.T) {
 		repository.RoleInvoicer:   http.StatusForbidden,
 		repository.RoleTranslator: http.StatusForbidden,
 		repository.RoleBroker:     http.StatusForbidden,
-		repository.RoleMarker:     http.StatusForbidden,
+		repository.RoleImporter:   http.StatusForbidden,
+		repository.RoleClient:     http.StatusForbidden,
 		repository.RoleModerator:  http.StatusForbidden,
 		"":                        http.StatusForbidden,
 	} {
@@ -86,10 +89,11 @@ func TestRequireNCTAllowsAccountantsAndAdministrators(t *testing.T) {
 	}
 }
 
-func TestRequireMarkingAllowsMarkersAndAdministrators(t *testing.T) {
+func TestRequireMarkingAllowsImportersClientsAndAdministrators(t *testing.T) {
 	for role, want := range map[string]int{
 		repository.RoleAdmin:      http.StatusNoContent,
-		repository.RoleMarker:     http.StatusNoContent,
+		repository.RoleImporter:   http.StatusNoContent,
+		repository.RoleClient:     http.StatusNoContent,
 		repository.RoleModerator:  http.StatusNoContent,
 		repository.RoleInvoicer:   http.StatusForbidden,
 		repository.RoleTranslator: http.StatusForbidden,
@@ -105,10 +109,10 @@ func TestRequireMarkingAllowsMarkersAndAdministrators(t *testing.T) {
 	}
 }
 
-// Маркировщику — вход, «Маркировки», чат справки на главной, группа «Коды ТН ВЭД» и GET /api/hints (белый список
-// requireUser на настоящем Router). Остальное — 403 forbidden; для администратора те же маршруты не 403, то есть
-// закрывают белый список и проверки ролей, а не сам маршрут.
-func TestRequireUserLimitsMarkerToMarkingAndCodes(t *testing.T) {
+// Импортеру — вход, «Маркировки», чат справки на главной, группа «Коды ТН ВЭД» и GET /api/hints; клиенту — только вход
+// и «Маркировки» (белые списки requireUser на настоящем Router). Остальное — 403 forbidden; для администратора те же
+// маршруты не 403, то есть закрывают белый список и проверки ролей, а не сам маршрут.
+func TestRequireUserLimitsImporterAndClient(t *testing.T) {
 	for _, route := range []struct{ method, path string }{
 		{http.MethodGet, "/api/util-fee"},
 		{http.MethodPost, "/api/util-fee"},
@@ -119,67 +123,87 @@ func TestRequireUserLimitsMarkerToMarkingAndCodes(t *testing.T) {
 		{http.MethodGet, "/api/ceramics/status"},
 		{http.MethodGet, "/api/translator/documents"},
 		{http.MethodGet, "/api/nct/status"},
-		// Подбор кода по сметам закрывает requireEstimates, хотя /api/tnved-agent/ в белом списке.
+		// Подбор кода по сметам закрывает requireEstimates, хотя /api/tnved-agent/ в белом списке импортера.
 		{http.MethodGet, "/api/tnved-agent/sessions"},
 		{http.MethodPost, "/api/tnved-agent/sessions"},
 	} {
-		marker, _ := markingServer(repository.RoleMarker)
-		response := serveMarking(marker, true, httptest.NewRequest(route.method, route.path, nil))
-		if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), `"code":"forbidden"`) {
-			t.Errorf("маркировщик %s %s: %d %s", route.method, route.path, response.Code, response.Body.String())
+		for _, role := range []string{repository.RoleImporter, repository.RoleClient} {
+			limited, _ := markingServer(role)
+			response := serveMarking(limited, true, httptest.NewRequest(route.method, route.path, nil))
+			if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), `"code":"forbidden"`) {
+				t.Errorf("%s %s %s: %d %s", role, route.method, route.path, response.Code, response.Body.String())
+			}
 		}
 		admin, _ := markingServer(repository.RoleAdmin)
 		if response := serveMarking(admin, true, httptest.NewRequest(route.method, route.path, nil)); response.Code == http.StatusForbidden {
-			t.Errorf("администратор %s %s: 403 — проверка не отличает маркировщика", route.method, route.path)
+			t.Errorf("администратор %s %s: 403 — проверка не отличает импортера", route.method, route.path)
 		}
 	}
-	// PUT /api/hints и импорт справочников правит только администратор: маркировщику 403, хотя чтение открыто.
+	// PUT /api/hints и импорт справочников правит только администратор: импортеру 403, хотя чтение открыто. Клиенту
+	// открыты только вход и «Маркировки».
 	for _, route := range []struct {
-		method, path string
-		forbidden    bool
+		method, path     string
+		importer, client bool // запрещено
 	}{
-		{http.MethodPut, "/api/hints", true},
-		{http.MethodPost, "/api/tnved-nomenclature/import", true},
-		{http.MethodPost, "/api/code-decisions/import", true},
-		{http.MethodGet, "/api/hints", false},
-		{http.MethodGet, "/api/auth/me", false},
-		{http.MethodGet, "/api/marking/files", false},
-		{http.MethodGet, "/api/tnved-nomenclature", false},
-		{http.MethodPost, "/api/tnved-nomenclature/lookup", false},
-		{http.MethodGet, "/api/tnved-antidumping", false},
-		{http.MethodGet, "/api/risk-indicators", false},
-		{http.MethodGet, "/api/trademarks", false},
-		{http.MethodGet, "/api/product-directory", false},
-		{http.MethodGet, "/api/code-decisions", false},
-		{http.MethodGet, "/api/tnved-agent/reference", false},
-		{http.MethodGet, "/api/photos/x", false},
+		{http.MethodPut, "/api/hints", true, true},
+		{http.MethodPost, "/api/tnved-nomenclature/import", true, true},
+		{http.MethodPost, "/api/code-decisions/import", true, true},
+		{http.MethodGet, "/api/hints", false, true},
+		{http.MethodGet, "/api/auth/me", false, false},
+		{http.MethodGet, "/api/marking/files", false, false},
+		{http.MethodGet, "/api/tnved-nomenclature", false, true},
+		{http.MethodPost, "/api/tnved-nomenclature/lookup", false, true},
+		{http.MethodGet, "/api/tnved-antidumping", false, true},
+		{http.MethodGet, "/api/risk-indicators", false, true},
+		{http.MethodGet, "/api/trademarks", false, true},
+		{http.MethodGet, "/api/product-directory", false, true},
+		{http.MethodGet, "/api/code-decisions", false, true},
+		{http.MethodGet, "/api/tnved-agent/reference", false, true},
+		{http.MethodGet, "/api/photos/x", false, true},
 	} {
-		marker, _ := markingServer(repository.RoleMarker)
-		response := serveMarking(marker, true, httptest.NewRequest(route.method, route.path, strings.NewReader("{}")))
-		if (response.Code == http.StatusForbidden) != route.forbidden || response.Code == http.StatusUnauthorized {
-			t.Errorf("маркировщик %s %s: %d %s", route.method, route.path, response.Code, response.Body.String())
+		for role, forbidden := range map[string]bool{repository.RoleImporter: route.importer, repository.RoleClient: route.client} {
+			limited, _ := markingServer(role)
+			response := serveMarking(limited, true, httptest.NewRequest(route.method, route.path, strings.NewReader("{}")))
+			if (response.Code == http.StatusForbidden) != forbidden || response.Code == http.StatusUnauthorized {
+				t.Errorf("%s %s %s: %d %s", role, route.method, route.path, response.Code, response.Body.String())
+			}
 		}
 	}
-	marker, _ := markingServer(repository.RoleMarker)
-	if response := markingGet(marker, "/api/auth/me"); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"role":"marker"`) {
-		t.Errorf("маркировщик GET /api/auth/me: %d %s", response.Code, response.Body.String())
+	for _, role := range []string{repository.RoleImporter, repository.RoleClient} {
+		limited, _ := markingServer(role)
+		if response := markingGet(limited, "/api/auth/me"); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"role":"`+role+`"`) {
+			t.Errorf("%s GET /api/auth/me: %d %s", role, response.Code, response.Body.String())
+		}
 	}
 	// Префикс — целый сегмент пути: /api/trademarksX под /api/trademarks не попадает.
 	for path, want := range map[string]bool{"/api/trademarks": true, "/api/trademarks/logo": true, "/api/trademarksX": false, "/api/authX": false} {
-		if got := markerAllowed(http.MethodGet, path); got != want {
-			t.Errorf("markerAllowed(%s) = %v, ожидалось %v", path, got, want)
+		if got := sectionAllowed(repository.RoleImporter, http.MethodGet, path); got != want {
+			t.Errorf("sectionAllowed(%s) = %v, ожидалось %v", path, got, want)
+		}
+	}
+	// Остальные роли белым списком не ограничены.
+	if !sectionAllowed(repository.RoleInvoicer, http.MethodGet, "/api/util-fee") {
+		t.Error("инвойсер ограничен белым списком")
+	}
+}
+
+// Импортер и клиент — допустимые роли, прежнего «маркировщика» больше нет.
+func TestValidRoleImporterAndClient(t *testing.T) {
+	for role, want := range map[string]bool{"importer": true, "client": true, "marker": false, "moderator": true} {
+		if got := repository.ValidRole(role); got != want {
+			t.Errorf("ValidRole(%q) = %v, ожидалось %v", role, got, want)
 		}
 	}
 }
 
-func TestRequireEstimatesBlocksTranslatorsAccountantsAndMarkers(t *testing.T) {
+func TestRequireEstimatesBlocksTranslatorsAccountantsAndImporters(t *testing.T) {
 	for role, want := range map[string]int{
 		repository.RoleAdmin:      http.StatusNoContent,
 		repository.RoleInvoicer:   http.StatusNoContent,
 		repository.RoleBroker:     http.StatusNoContent,
 		repository.RoleTranslator: http.StatusForbidden,
 		repository.RoleAccountant: http.StatusForbidden,
-		repository.RoleMarker:     http.StatusForbidden,
+		repository.RoleImporter:   http.StatusForbidden,
 		repository.RoleModerator:  http.StatusNoContent,
 	} {
 		response := httptest.NewRecorder()
@@ -190,14 +214,14 @@ func TestRequireEstimatesBlocksTranslatorsAccountantsAndMarkers(t *testing.T) {
 	}
 }
 
-func TestRequireCeramicsBlocksTranslatorsAccountantsBrokersAndMarkers(t *testing.T) {
+func TestRequireCeramicsBlocksTranslatorsAccountantsBrokersAndImporters(t *testing.T) {
 	for role, want := range map[string]int{
 		repository.RoleAdmin:      http.StatusNoContent,
 		repository.RoleInvoicer:   http.StatusNoContent,
 		repository.RoleBroker:     http.StatusForbidden,
 		repository.RoleTranslator: http.StatusForbidden,
 		repository.RoleAccountant: http.StatusForbidden,
-		repository.RoleMarker:     http.StatusForbidden,
+		repository.RoleImporter:   http.StatusForbidden,
 		repository.RoleModerator:  http.StatusNoContent,
 	} {
 		response := httptest.NewRecorder()
@@ -208,14 +232,14 @@ func TestRequireCeramicsBlocksTranslatorsAccountantsBrokersAndMarkers(t *testing
 	}
 }
 
-func TestRequireExportCheckBlocksAccountantsBrokersAndMarkers(t *testing.T) {
+func TestRequireExportCheckBlocksAccountantsBrokersAndImporters(t *testing.T) {
 	for role, want := range map[string]int{
 		repository.RoleAdmin:      http.StatusNoContent,
 		repository.RoleInvoicer:   http.StatusNoContent,
 		repository.RoleBroker:     http.StatusForbidden,
 		repository.RoleTranslator: http.StatusNoContent,
 		repository.RoleAccountant: http.StatusForbidden,
-		repository.RoleMarker:     http.StatusForbidden,
+		repository.RoleImporter:   http.StatusForbidden,
 		repository.RoleModerator:  http.StatusNoContent,
 	} {
 		response := httptest.NewRecorder()
@@ -233,8 +257,8 @@ func TestRequireNotTranslatorBlocksOnlyTranslators(t *testing.T) {
 		repository.RoleBroker:     http.StatusNoContent,
 		repository.RoleAccountant: http.StatusNoContent,
 		repository.RoleTranslator: http.StatusForbidden,
-		// Маркировщику справочник товаров и база решений открыты, как бухгалтеру.
-		repository.RoleMarker:    http.StatusNoContent,
+		// Импортеру справочник товаров и база решений открыты, как бухгалтеру.
+		repository.RoleImporter:  http.StatusNoContent,
 		repository.RoleModerator: http.StatusNoContent,
 	} {
 		response := httptest.NewRecorder()
@@ -251,7 +275,8 @@ func TestEstimateScopeLetsOnlyAdministratorsSeeEveryone(t *testing.T) {
 		repository.RoleInvoicer:   `{"scope":7}`,
 		repository.RoleBroker:     `{"scope":7}`,
 		repository.RoleAccountant: `{"scope":7}`,
-		repository.RoleMarker:     `{"scope":7}`,
+		repository.RoleImporter:   `{"scope":7}`,
+		repository.RoleClient:     `{"scope":7}`,
 		repository.RoleModerator:  `{"scope":7}`,
 	} {
 		response := httptest.NewRecorder()

@@ -1,5 +1,4 @@
 import { request } from '@/shared/api/client'
-import { downloadFile } from '@/shared/api/download'
 
 // Ячейка результата: source — что было в файле; status: ok — подошло как есть, fixed — исправил словарь,
 // прошлое решение человека или пересчёт, ai — решил ИИ (by — модели), ask — нужен человек (options — варианты,
@@ -20,7 +19,8 @@ export type MarkingResult = { fileName: string; sheets: string[]; sheet: string;
 export type MarkingRemark = { rows: number[]; field: string; text: string; suggestion?: string; byPhoto?: boolean }
 export type MarkingCheck = { remarks: MarkingRemark[]; checked: number; ai: MarkingAI }
 // Файл на сервере: таблица (ai — итог ИИ при разборе, при повторном открытии пустой), последняя проверка (null — не
-// проверяли; remarks — только неразобранные), когда выгрузили, хранится ли исходный Excel (без него лист не сменить).
+// проверяли; remarks — только неразобранные), когда выгрузили, хранится ли исходный Excel (без него лист не сменить),
+// sent — клиент отправил заказ на модерацию (клиенту — только чтение, пока импортер не вернёт).
 export type MarkingFile = MarkingResult & {
   id: number
   check: MarkingCheck | null
@@ -28,12 +28,14 @@ export type MarkingFile = MarkingResult & {
   hasSource: boolean
   // Кнопка «Оценить по фото»: оценка включена и модель настроена (старый сервер не присылает — true).
   photoKinds: boolean
+  sent: boolean
   createdByName: string
   createdAt: string
 }
 // Строка списка файлов (заказ): rows — строк, ready — строк без вопросов, ask — ячеек
 // с вопросом, checked — проверку запускали, checkedRows — строк проверено программой, remarks — неразобранных замечаний;
-// sent, processing, received — строк отправлено на модерацию, на обработке системой, с полученными маркировками.
+// sent, processing, received — строк отправлено на модерацию, на обработке системой, с полученными маркировками;
+// createdBy — id владельца (null — нет).
 export type MarkingFileSummary = {
   id: number
   name: string
@@ -49,6 +51,7 @@ export type MarkingFileSummary = {
   received: number
   exportedAt: string | null
   hasSource: boolean
+  createdBy: number | null
   createdByName: string
   createdAt: string
 }
@@ -63,13 +66,13 @@ const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFil
   id: item.id, name: item.name ?? '', sheet: item.sheet ?? '', rows: item.rows ?? 0, ready: item.ready ?? 0,
   ask: item.ask ?? 0, checked: item.checked ?? false, remarks: item.remarks ?? 0, checkedRows: item.checkedRows ?? 0, sent: item.sent ?? 0,
   processing: item.processing ?? 0, received: item.received ?? 0, exportedAt: item.exportedAt ?? null, hasSource: item.hasSource ?? false,
-  createdByName: item.createdByName ?? '', createdAt: item.createdAt ?? '',
+  createdBy: item.createdBy ?? null, createdByName: item.createdByName ?? '', createdAt: item.createdAt ?? '',
 })
 
 const file = (body: MarkingFile): MarkingFile => ({
   ...body, sheets: body.sheets ?? [], fields: body.fields ?? [], rows: body.rows ?? [], ai: body.ai ?? { used: [], error: '' },
   check: body.check ?? null, exportedAt: body.exportedAt ?? null, hasSource: body.hasSource ?? false,
-  photoKinds: body.photoKinds ?? true, createdByName: body.createdByName ?? '', createdAt: body.createdAt ?? '',
+  photoKinds: body.photoKinds ?? true, sent: body.sent ?? false, createdByName: body.createdByName ?? '', createdAt: body.createdAt ?? '',
 })
 
 const filePath = (id: number) => `/api/marking/files/${id}`
@@ -116,12 +119,12 @@ export const markingApi = {
   photoKinds: (id: number) => request<MarkingFile>(`${filePath(id)}/photo-kinds`, { method: 'POST' }).then(file),
   // ИИ проверяет СОХРАНЁННУЮ таблицу (ничего не меняет — только замечания, они сохраняются на сервере).
   checkFile: (id: number) => request<MarkingCheck>(`${filePath(id)}/check`, { method: 'POST' }),
-  // Скачать таблицу Excel сохранённого состояния; сервер ставит отметку о выгрузке.
-  exportFile: (id: number) => downloadFile(`${filePath(id)}/export`, 'маркировки.xlsx', 'Не удалось скачать Excel'),
-  // Данные для «робота m-ark» (заполняет колонки m-ark.asia, куда Ctrl+V не вставляет) из сохранённой таблицы — как есть.
-  robotData: (id: number) => request<unknown>(`${filePath(id)}/robot`),
   // Отметка о выгрузке после «Скопировать для сайта».
   markExported: (id: number) => request<void>(`${filePath(id)}/exported`, { method: 'POST' }),
+  // Клиент отправляет заказ на модерацию импортеру (не готов — 400 с причиной, уже отправлен — 409).
+  submitFile: (id: number) => request<void>(`${filePath(id)}/submit`, { method: 'POST' }),
+  // Импортер или администратор возвращает отправленный заказ клиенту на доработку.
+  returnFile: (id: number) => request<void>(`${filePath(id)}/return`, { method: 'POST' }),
   deleteFile: (id: number) => request<void>(filePath(id), { method: 'DELETE' }),
   // Превью фото строк: sourceRow (строкой) → data: URL ~96 px; нет фото — пустой объект.
   photos: (id: number) => request<{ photos?: Record<string, string> }>(`${filePath(id)}/photos`).then((body) => body.photos ?? {}),

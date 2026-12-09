@@ -441,24 +441,29 @@ func (s *Server) Router() *gin.Engine {
 	nctRoutes.DELETE("/rows/:id/request", s.deleteNCTRequest)
 	nctRoutes.POST("/rows/:id/cancel", s.cancelNCTRequest)
 
-	// Маркировки обуви для m-ark.asia — администратор и маркировщик. Маркировщику — только свои файлы (чужой — 404),
-	// администратору — все. Настройки ИИ (страница «Обновление данных») и правило маркировок — только администратор.
+	// Маркировки обуви для m-ark.asia — администратор, импортер, модератор и клиент. Файлы — свои (чужой — 404),
+	// администратору — все; импортеру — и заказы клиентов на модерации; клиент свой заказ на модерации только смотрит
+	// (requireMarkingFile). Отправить на модерацию — клиент, вернуть — импортер или администратор. Настройки ИИ
+	// (страница «Обновление данных») и правило маркировок — только администратор.
 	markingRoutes := router.Group("/api/marking")
 	markingRoutes.Use(s.requireUser, s.requireMarking)
 	markingRoutes.GET("/files", s.listMarkingFiles)
 	markingRoutes.POST("/files", s.createMarkingFile)
-	markingFileRoutes := markingRoutes.Group("/files/:id", s.requireOwnMarkingFile)
+	// Роль — до доступа к файлу: чужой роли 403, а не 404 или 409.
+	markingRoutes.POST("/files/:id/submit", requireRoles("Отправить на модерацию может только клиент", repository.RoleClient),
+		s.requireMarkingFile, s.submitMarkingFile)
+	markingRoutes.POST("/files/:id/return", requireRoles("Вернуть заказ с модерации может импортер или администратор", repository.RoleImporter, repository.RoleAdmin),
+		s.requireMarkingFile, s.returnMarkingFile)
+	markingFileRoutes := markingRoutes.Group("/files/:id", s.requireMarkingFile)
 	markingFileRoutes.GET("", s.markingFile)
 	markingFileRoutes.PUT("", s.saveMarkingFile)
 	markingFileRoutes.DELETE("", s.deleteMarkingFile)
 	markingFileRoutes.POST("/sheet", s.changeMarkingSheet)
 	markingFileRoutes.POST("/check", s.checkMarkingFile)
 	markingFileRoutes.POST("/photo-kinds", s.markingPhotoKinds)
-	markingFileRoutes.GET("/export", s.exportMarkingFile)
 	markingFileRoutes.POST("/exported", s.markMarkingExported)
 	markingFileRoutes.GET("/photos", s.markingFilePhotos)
 	markingFileRoutes.GET("/photos/:row", s.markingFilePhoto)
-	markingFileRoutes.GET("/robot", s.markingFileRobot)
 	markingRoutes.GET("/ai", s.requireAdmin, s.markingAI)
 	markingRoutes.PUT("/ai", s.requireAdmin, s.changeMarkingAI)
 	markingRoutes.GET("/rules", s.requireAdmin, s.markingRules)

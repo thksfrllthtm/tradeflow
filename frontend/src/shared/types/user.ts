@@ -1,4 +1,4 @@
-export type Role = 'admin' | 'invoicer' | 'translator' | 'broker' | 'accountant' | 'marker' | 'moderator'
+export type Role = 'admin' | 'invoicer' | 'translator' | 'broker' | 'accountant' | 'importer' | 'moderator' | 'client'
 
 export type User = { id: number; name: string; email: string; role: Role }
 
@@ -8,14 +8,17 @@ export const roleLabels: Record<Role, string> = {
   translator: 'Переводчик',
   broker: 'Брокер',
   accountant: 'Бухгалтер',
-  marker: 'Маркировщик',
+  importer: 'Импортер',
   moderator: 'Модератор',
+  client: 'Клиент',
 }
 
 // Администратор управляет сотрудниками и справочниками и видит сметы всех сотрудников.
 // Остальные работают в калькуляторах, а справочники только просматривают.
 export const isAdmin = (user: User) => user.role === 'admin'
 
+// Клиенту открыт только раздел «Маркировки»: свои заказы, отправка на модерацию импортеру.
+export const onlyMarking = (user: User) => user.role === 'client'
 
 // Раздел «Переводчик» — переводчикам и администратору (на сервере — requireTranslator).
 export const canTranslate = (user: User) => user.role === 'admin' || user.role === 'translator'
@@ -24,21 +27,21 @@ export const canTranslate = (user: User) => user.role === 'admin' || user.role =
 // меняет только администратор.
 export const canUseNCT = (user: User) => user.role === 'admin' || user.role === 'accountant'
 
-// «Маркировки» — маркировщикам, модераторам и администратору (на сервере — requireMarking). Маркировщику, кроме
-// маркировок, доступны только главная (чат справки) и «Коды ТН ВЭД»; модератору — всё, что инвойсеру.
-export const canMark = (user: User) => user.role === 'admin' || user.role === 'marker' || user.role === 'moderator'
+// «Маркировки» — импортерам, модераторам, клиентам и администратору (на сервере — requireMarking). Импортеру, кроме
+// маркировок, доступны только главная (чат справки) и «Коды ТН ВЭД»; модератору — всё, что инвойсеру; клиенту — только маркировки.
+export const canMark = (user: User) => user.role === 'admin' || user.role === 'importer' || user.role === 'moderator' || user.role === 'client'
 
-// Сметы — всем, кроме переводчика, бухгалтера и маркировщика (на сервере — requireEstimates).
-export const canEstimate = (user: User) => user.role !== 'translator' && user.role !== 'accountant' && user.role !== 'marker'
+// Сметы — всем, кроме переводчика, бухгалтера, импортера и клиента (на сервере — requireEstimates).
+export const canEstimate = (user: User) => user.role !== 'translator' && user.role !== 'accountant' && user.role !== 'importer' && user.role !== 'client'
 
 // Керамика — как сметы, но без брокера (на сервере — requireCeramics).
 export const canCeramics = (user: User) => canEstimate(user) && user.role !== 'broker'
 
-// Справочник товаров и база решений — всем, кроме переводчика (на сервере — requireNotTranslator).
-export const canSeeCodeBase = (user: User) => user.role !== 'translator'
+// Справочник товаров и база решений — всем, кроме переводчика и клиента (на сервере — requireNotTranslator).
+export const canSeeCodeBase = (user: User) => user.role !== 'translator' && user.role !== 'client'
 
-// Утильсбор — всем, кроме маркировщика (на сервере — белый список requireUser).
-export const canUtilFee = (user: User) => user.role !== 'marker'
+// Утильсбор — всем, кроме импортера и клиента (на сервере — белый список requireUser).
+export const canUtilFee = (user: User) => user.role !== 'importer' && user.role !== 'client'
 
-// Сверка с экспортной декларацией — всем, кроме бухгалтера, брокера и маркировщика (на сервере — requireExportCheck).
-export const canExportCheck = (user: User) => user.role !== 'accountant' && user.role !== 'broker' && user.role !== 'marker'
+// Сверка с экспортной декларацией — всем, кроме бухгалтера, брокера, импортера и клиента (на сервере — requireExportCheck).
+export const canExportCheck = (user: User) => user.role !== 'accountant' && user.role !== 'broker' && user.role !== 'importer' && user.role !== 'client'

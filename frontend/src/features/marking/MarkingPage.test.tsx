@@ -8,8 +8,8 @@ import { MarkingPage } from './MarkingPage'
 
 // Сеть подменена; шапка с курсами валют не нужна — заглушка.
 vi.mock('./markingApi', () => ({ markingApi: {
-  file: vi.fn(), takeCreated: vi.fn(), saveFile: vi.fn(), changeSheet: vi.fn(), checkFile: vi.fn(), exportFile: vi.fn(), markExported: vi.fn(),
-  photos: vi.fn(), photoUrl: vi.fn(), robotData: vi.fn(), photoKinds: vi.fn(),
+  file: vi.fn(), takeCreated: vi.fn(), saveFile: vi.fn(), changeSheet: vi.fn(), checkFile: vi.fn(), markExported: vi.fn(),
+  photos: vi.fn(), photoUrl: vi.fn(), photoKinds: vi.fn(), submitFile: vi.fn(), returnFile: vi.fn(),
 } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
@@ -24,7 +24,7 @@ const cell = (source: string, value: string, status: MarkingCell['status'], extr
 // Пол строки 2 решил ИИ.
 function sample(extra: Partial<MarkingFile> = {}): MarkingFile {
   return {
-    id: 12, check: null, exportedAt: null, hasSource: true, photoKinds: true, createdByName: 'Alina', createdAt: '2026-11-28T10:00:00Z',
+    id: 12, check: null, exportedAt: null, hasSource: true, photoKinds: true, sent: false, createdByName: 'Alina', createdAt: '2026-11-28T10:00:00Z',
     fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1',
     fields: [
       { key: 'brand', title: 'Торговая марка', options: ['Nike', 'Adidas'] },
@@ -100,16 +100,17 @@ const saveFile = vi.mocked(markingApi.saveFile)
 const changeSheet = vi.mocked(markingApi.changeSheet)
 const photoKinds = vi.mocked(markingApi.photoKinds)
 const checkFile = vi.mocked(markingApi.checkFile)
-const exportFile = vi.mocked(markingApi.exportFile)
 const markExported = vi.mocked(markingApi.markExported)
 const photos = vi.mocked(markingApi.photos)
 const photoUrl = vi.mocked(markingApi.photoUrl)
-const robotData = vi.mocked(markingApi.robotData)
+const submitFile = vi.mocked(markingApi.submitFile)
+const returnFile = vi.mocked(markingApi.returnFile)
 
 beforeEach(() => {
   vi.resetAllMocks()
   saveFile.mockResolvedValue(undefined)
-  exportFile.mockResolvedValue(undefined)
+  submitFile.mockResolvedValue(undefined)
+  returnFile.mockResolvedValue(undefined)
   markExported.mockResolvedValue(undefined)
   photos.mockResolvedValue({})
   photoUrl.mockImplementation((id, row) => `/api/marking/files/${id}/photos/${row}`)
@@ -125,7 +126,7 @@ let confirmSpy: MockInstance<(message?: string) => boolean>
 type Ev = ReturnType<typeof userEvent.setup>
 
 // Меню «⋯» в шапке файла (кнопка «Ещё действия»): «Оценить по фото», «Проверить», «Скопировать для сайта», черта,
-// «Скачать Excel», «Скопировать для робота» — кроме пункта главной кнопки. Под названием пункта может быть причина (тихий текст, <small>).
+// «Вернуть клиенту на доработку» (отправленный заказ) — кроме пункта главной кнопки; пунктов нет — нет и меню. Под названием пункта может быть причина (тихий текст, <small>).
 const moreButton = () => screen.getByRole('button', { name: 'Ещё действия' })
 const moreMenu = () => screen.queryByRole('menu', { name: 'Ещё действия' })
 // Открыть меню щелчком без указателя (уже открыто — ничего).
@@ -149,8 +150,6 @@ const moreLabels = () => peekMore(() => within(openMore()).getAllByRole('menuite
 const moreNote = (name: string) => peekMore(() => moreItem(name).querySelector('small')?.textContent ?? null)
 // Действие из меню «⋯»: открыть меню и нажать пункт.
 const moreAction = (user: Ev, name: string) => user.click(moreItem(name))
-// «Скачать Excel» — пункт меню «⋯» (меню открывается).
-const downloadButton = () => moreItem('Скачать Excel')
 
 // Строка таблицы по номеру строки файла (подсказка у ячейки номера — «Строка N в файле»).
 const tableRow = (sourceRow: number) => within(screen.getByRole('grid')).getAllByRole('row')
@@ -214,7 +213,7 @@ const headActions = () => document.querySelector('.mk-head-actions') as HTMLElem
 const mainButton = () => within(headActions()).queryAllByRole('button').find((button) => !button.classList.contains('icon-button')) ?? null
 // Путь файла в шапке: остановки «Вопросы», «Проверка» (кнопки, aria-label «… — текущий шаг / пройдено / впереди»), «На сайт»
 // (не кнопка: подпись и скрытый текст .sr-only « — впереди»), подпись под «Проверкой».
-type Stop = 'Вопросы' | 'Проверка' | 'На сайт'
+type Stop = 'Вопросы' | 'Проверка' | 'На сайт' | 'На модерацию'
 const path = () => screen.getByRole('navigation', { name: 'Путь файла' })
 const pathStop = (name: Stop) => [...path().querySelectorAll<HTMLElement>('.mk-path-stop')]
   .find((stop) => stop.querySelector('.mk-path-label')?.textContent === name) as HTMLElement
@@ -261,11 +260,11 @@ function pickRemarkSync(caption: string, title: string, option: string) {
   fireEvent.click(within(dialog(title)).getByRole('option', { name: option }))
 }
 
-// Страница файла 12: сервер отдаёт result, таблица показана.
-async function openFile(result = sample()) {
+// Страница файла 12: сервер отдаёт result, таблица показана; actor — кто открыл (по умолчанию администратор).
+async function openFile(result = sample(), actor: User = admin) {
   file.mockResolvedValue(result)
   const user = userEvent.setup()
-  render(<MarkingPage user={admin} fileId={12} onLogout={() => undefined} />)
+  render(<MarkingPage user={actor} fileId={12} onLogout={() => undefined} />)
   await screen.findByRole('grid')
   return { user }
 }
@@ -446,8 +445,11 @@ const fxNotes = () => Array.from(fxBar().querySelectorAll('.mk-fx-source small')
 const fxSource = () => fxBar().querySelector('.mk-fx-source .mk-pop-source-text')?.textContent
 // Подсказка у метки «в файле · J1» — название столбца файла; нет — null.
 const fxFromTip = () => fxBar().querySelector('.mk-fx-from')?.getAttribute('data-tip') ?? null
-// Ячеек без ответа — причина под пунктом «Скачать Excel» меню «⋯»; вопросов нет — null.
-const askCells = () => moreNote('Скачать Excel')
+// Ячеек без ответа — сумма бейджей вопросов в заголовках видимых столбцов; вопросов нет — null.
+const askCells = () => {
+  const n = Array.from(document.querySelectorAll('.mk-col-ask'), (el) => Number(el.firstChild?.textContent ?? 0)).reduce((sum, v) => sum + v, 0)
+  return n > 0 ? `Остались ячейки без ответа: ${n}` : null
+}
 // Сообщение об ошибке (role alert), текст которого начинается с prefix; нет — null.
 // Выбранный лист в шапке (подзаголовка с листом нет — смену листа видно по выбору).
 const sheetSelectValue = () => (screen.getByRole('combobox', { name: 'Лист' }) as HTMLSelectElement).value
@@ -645,13 +647,13 @@ describe('MarkingPage', () => {
       expect(screen.queryByRole('grid')).toBeNull()
     })
 
-    it('без вопросов причины под «Скачать Excel» в меню «⋯» нет', async () => {
+    it('без вопросов ячеек без ответа нет', async () => {
       await openFile(answered())
 
       expect(askCells()).toBeNull()
     })
 
-    it('под «Скачать Excel» в меню «⋯» — сколько ячеек без ответа; уменьшается после ответа', async () => {
+    it('сколько ячеек без ответа; уменьшается после ответа', async () => {
       const { user } = await openFile()
       expect(askCells()).toBe('Остались ячейки без ответа: 5')
 
@@ -771,7 +773,7 @@ describe('MarkingPage', () => {
       expect(screen.queryByRole('grid')).toBeNull()
       expect(moreItem('Смотрим фото…').disabled).toBe(true)
       // Остальные пункты меню — с причиной.
-      expect(moreNote('Скопировать для робота')).toBe('идёт оценка по фото')
+      expect(moreNote('Скопировать для сайта')).toBe('идёт оценка по фото')
       await act(async () => finish(next))
       expect(tableCell(5, 'Торговая марка')).toBe('Nike')
       expect(screen.getByText('ИИ не ответил: таймаут Claude, нерешённое оставлено человеку')).toBeTruthy()
@@ -1812,9 +1814,8 @@ describe('MarkingPage', () => {
       await saveUnchanged(user, 'Размеры', 5, 'enter')
 
       expect(tabs()).toBe(SAMPLE_TABS)
-      // Таблица не менялась — перед скачиванием сохранять нечего.
-      await user.click(downloadButton())
-      expect(exportFile).toHaveBeenCalledWith(12)
+      // Таблица не менялась — правки нет: отменять и сохранять нечего.
+      expect((screen.getByRole('button', { name: 'Отменить правку' }) as HTMLButtonElement).disabled).toBe(true)
       expect(saveFile).not.toHaveBeenCalled()
     })
 
@@ -2854,7 +2855,7 @@ describe('MarkingPage', () => {
       it('меню «⋯» (Ещё действия): окошко ячейки не открывается, меню открыто', async () => {
         const { user } = await openFile()
         await user.click(moreButton())
-        moreItem('Скачать Excel').focus()
+        moreItem('Оценить по фото').focus()
 
         await user.keyboard('{F8}')
 
@@ -3138,24 +3139,6 @@ describe('MarkingPage', () => {
     })
   })
 
-  it('«Скачать Excel» сначала досылает текущие строки — уже с ответом, потом скачивает файл', async () => {
-    const { user } = await openFile()
-    await fillDecision(user, /^Материал верха:/, 'Текстиль')
-
-    await user.click(downloadButton())
-
-    expect(exportFile).toHaveBeenCalledTimes(1)
-    expect(exportFile).toHaveBeenCalledWith(12)
-    expect(saveFile).toHaveBeenCalledTimes(1)
-    const [id, sheet, rows] = saveFile.mock.calls[0]
-    expect(id).toBe(12)
-    expect(sheet).toBe('Лист1')
-    expect(rows.map((row) => row.cells.upper.value)).toEqual(['Текстиль', 'Текстиль', 'Искусственная кожа', 'иск. кожа'])
-    expect(rows[0].cells.upper.status).toBe('fixed')
-    expect(rows[0].cells.brand.value).toBe('Nike')
-    expect(saveFile.mock.invocationCallOrder[0]).toBeLessThan(exportFile.mock.invocationCallOrder[0])
-  })
-
   describe('проверка таблицы', () => {
     const checkButton = () => stageAction('Проверить') as HTMLButtonElement
     const remarks: MarkingRemark[] = [
@@ -3163,7 +3146,6 @@ describe('MarkingPage', () => {
       { rows: [5], field: 'upper', text: 'В файле «иск. кожа», значение не из списка' },
     ]
 
-    // Было: «Скачать Excel» — вторичная кнопка шапки. Теперь она — пункт меню «⋯», главная в шапке одна.
     it('с вопросами «Проверить» в шапке нет — вместо неё главная «Ответить на N», в меню «⋯» «Проверить» недоступна с причиной; без вопросов — «Проверить» доступна и главная', async () => {
       await openFile()
       expect(within(headActions()).queryByRole('button', { name: 'Проверить' })).toBeNull()
@@ -4028,10 +4010,9 @@ describe('MarkingPage', () => {
 
       const acceptAll = within(remarksRegion()).getByRole('button', { name: 'Принять все подсказки (2)' })
       expect(isPrimary(acceptAll)).toBe(true)
-      // Шапка файла: главной кнопки нет; «Оценить по фото», «Проверить», «Скопировать для сайта», «Скачать Excel»,
-      // «Скопировать для робота» — пункты меню «⋯».
+      // Шапка файла: главной кнопки нет; «Оценить по фото», «Проверить», «Скопировать для сайта» — пункты меню «⋯».
       expect(mainButton()).toBeNull()
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Скопировать для сайта', 'Скачать Excel', 'Скопировать для робота'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Скопировать для сайта'])
       expect(peekMore(() => moreItem('Проверить').disabled)).toBe(false)
 
       await user.click(acceptAll)
@@ -4193,10 +4174,10 @@ describe('MarkingPage', () => {
       expect(answerButton()?.querySelector('svg')).not.toBeNull()
       expect(within(headActions()).queryByRole('button', { name: 'Проверить' })).toBeNull()
       expect(within(headActions()).queryByRole('button', { name: 'Скопировать для сайта' })).toBeNull()
-      // Подпись пункта «Скопировать для робота» видна целиком, без отдельного aria-label.
-      const robot = moreItem('Скопировать для робота')
-      expect(robot.textContent).toBe('Скопировать для робота')
-      expect(robot.getAttribute('aria-label')).toBeNull()
+      // Подпись пункта «Оценить по фото» видна целиком, без отдельного aria-label.
+      const photo = moreItem('Оценить по фото')
+      expect(photo.textContent).toBe('Оценить по фото')
+      expect(photo.getAttribute('aria-label')).toBeNull()
       cleanup()
 
       await openFile(answered())
@@ -4209,18 +4190,18 @@ describe('MarkingPage', () => {
     })
 
     // Было: порядок кнопок шапки. Теперь в шапке — «Отменить», «Вернуть», «⋯» и главная; остальное — пунктами меню по порядку.
-    it('шапка: порядок — «Отменить», «Вернуть», «⋯», главная кнопка; в меню — «Оценить по фото», «Проверить», «Скопировать для сайта» (кроме главной), потом «Скачать Excel» и «Скопировать для робота»', async () => {
+    it('шапка: порядок — «Отменить», «Вернуть», «⋯», главная кнопка; в меню — «Оценить по фото», «Проверить», «Скопировать для сайта» (кроме главной)', async () => {
       // По доступным именам: у кнопок с loadingText в textContent есть скрытый текст загрузки.
       const expectHead = (main: string | RegExp) => expect(within(headActions()).getAllByRole('button')).toEqual(
         ['Отменить правку', 'Вернуть правку', 'Ещё действия', main].map((name) => within(headActions()).getByRole('button', { name })))
       await openFile()
       expectHead(/^Ответить на 3$/)
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Скопировать для сайта', 'Скачать Excel', 'Скопировать для робота'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Скопировать для сайта'])
       cleanup()
 
       await openFile(answered())
       expectHead('Проверить')
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Скопировать для сайта', 'Скачать Excel', 'Скопировать для робота'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Скопировать для сайта'])
     })
 
     it('боковая панель: файл с замечаниями открывается на вкладке «Вопросы», у «Замечания» — число групп; после «Проверить» панель сама переходит на «Замечания»', async () => {
@@ -4309,22 +4290,6 @@ describe('MarkingPage', () => {
     // Занятость действий меню «⋯» — рядом с «⋯» (меню закрывается, в нём её не видно).
     const headBusy = () => headActions().querySelector('.mk-head-busy') as HTMLElement | null
 
-    it('«Скачать Excel» из меню — пока выгрузка идёт, рядом с «⋯» «Готовим Excel…» (role status); после — пропадает', async () => {
-      const pending = deferred()
-      exportFile.mockReturnValue(pending.promise)
-      const { user } = await openFile(answered())
-      expect(headBusy()).toBeNull()
-
-      await moreAction(user, 'Скачать Excel')
-
-      await waitFor(() => expect(exportFile).toHaveBeenCalledTimes(1))
-      expect(headBusy()?.textContent).toBe('Готовим Excel…')
-      expect(headBusy()?.getAttribute('role')).toBe('status')
-      expect(headBusy()?.nextElementSibling).toBe(moreButton())
-      await act(async () => pending.resolve())
-      expect(headBusy()).toBeNull()
-    })
-
     it('«Проверить» из меню (есть замечания) — рядом с «⋯» «Проверяем…»; главная «Проверить» занятость показывает сама, рядом с «⋯» — ничего', async () => {
       let finish: (value: MarkingCheck) => void = () => undefined
       checkFile.mockReturnValue(new Promise((resolve) => { finish = resolve }))
@@ -4377,32 +4342,31 @@ describe('MarkingPage', () => {
       await user.click(moreButton())
       expect(moreButton().getAttribute('aria-expanded')).toBe('true')
       // Главная — «Проверить»: в меню её нет.
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Скопировать для сайта', 'Скачать Excel', 'Скопировать для робота'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Скопировать для сайта'])
 
-      await user.click(moreItem('Скачать Excel'))
-      expect(exportFile).toHaveBeenCalledWith(12)
+      // userEvent.setup ставит свою заглушку буфера — подменяем после него.
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn().mockResolvedValue(undefined) }, configurable: true })
+      await user.click(moreItem('Скопировать для сайта'))
       expect(moreMenu()).toBeNull()
       cleanup()
 
       // Проверено чисто — главная «Скопировать для сайта»: в меню ни её, ни «Проверить» (перепроверка — во вкладке).
       await openFile(answered({ check: checked() }))
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Скачать Excel', 'Скопировать для робота'])
+      expect(moreLabels()).toEqual(['Оценить по фото'])
     })
 
-    it('меню «⋯»: пункты по ходу работы — фото, проверка, сайт, черта, Excel, робот; у каждого иконка; без пунктов до черты черты нет', async () => {
+    it('меню «⋯»: пункты по ходу работы — фото, проверка, сайт; у каждого иконка; черты нет; пунктов нет — нет и меню', async () => {
       await openFile()
       const menu = openMore()
       const items = within(menu).getAllByRole('menuitem')
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Скопировать для сайта', 'Скачать Excel', 'Скопировать для робота'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Скопировать для сайта'])
       expect(items.every((item) => item.querySelector('svg'))).toBe(true)
-      // Черта — между «Скопировать для сайта» и «Скачать Excel».
-      expect(menu.querySelector('hr')?.previousElementSibling).toBe(items[2])
+      expect(menu.querySelector('hr')).toBeNull()
       cleanup()
 
-      // Без фото и проверено чисто: до черты пунктов нет — и черты нет.
+      // Без фото и проверено чисто: пунктов нет — кнопки «⋯» нет.
       await openFile(answered({ photoKinds: false, check: checked() }))
-      expect(moreLabels()).toEqual(['Скачать Excel', 'Скопировать для робота'])
-      expect(openMore().querySelector('hr')).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Ещё действия' })).toBeNull()
     })
 
     it('меню «⋯»: недоступный пункт — с причиной под названием («Скопировать для сайта» — «сначала ответьте на вопросы сайта»)', async () => {
@@ -4411,10 +4375,9 @@ describe('MarkingPage', () => {
       expect(peekMore(() => [moreItem('Проверить').disabled, moreItem('Скопировать для сайта').disabled])).toEqual([true, true])
       expect(moreNote('Скопировать для сайта')).toBe('сначала ответьте на вопросы сайта')
       expect(moreNote('Проверить')).toBe('сначала ответьте на вопросы сайта')
-      // Доступные — без причины; у «Скачать Excel» — пояснение, сколько ячеек без ответа.
-      expect(peekMore(() => [moreItem('Скачать Excel').disabled, moreItem('Скопировать для робота').disabled])).toEqual([false, false])
-      expect(moreNote('Скопировать для робота')).toBeNull()
-      expect(moreNote('Скачать Excel')).toBe('Остались ячейки без ответа: 5')
+      // Доступный — без причины.
+      expect(peekMore(() => moreItem('Оценить по фото').disabled)).toBe(false)
+      expect(moreNote('Оценить по фото')).toBeNull()
     })
 
     it('меню «⋯»: «Проверить» при неразобранных замечаниях — доступный пункт, запускает проверку', async () => {
@@ -5678,14 +5641,13 @@ describe('MarkingPage', () => {
   describe('главная кнопка по этапу', () => {
     // Кнопки шапки (главная, если есть) и пункты меню «⋯» — одним списком: главная в меню не повторяется.
     // Главные среди кнопок шапки — primary: без класса secondary. «Ответить» — с числом решений в подписи («Ответить на 3»).
-    // Было: в шапке видимые кнопки «Ответить на N», «Проверить», «Скопировать для сайта», «Скачать Excel».
     const MAIN = ['Ответить', 'Проверить', 'Проверить заново', 'Скопировать для сайта']
     const headButton = (name: string) => within(headActions()).queryByRole('button', { name: name === 'Ответить' ? /^Ответить на \d+$/ : name })
     const shown = () => [...MAIN.filter((name) => headButton(name)), ...moreLabels()]
     const primary = () => MAIN.filter((name) => { const button = headButton(name); return button !== null && !button.classList.contains('secondary') })
     const check = (remarks: MarkingRemark[], checked = 3) => ({ remarks, checked, ai: { used: [], error: '' } })
-    // Пункты меню «⋯»: фото, затем пункты этапа (middle), за чертой — Excel и робот.
-    const menu = (...middle: string[]) => ['Оценить по фото', ...middle, 'Скачать Excel', 'Скопировать для робота']
+    // Пункты меню «⋯»: фото, затем пункты этапа (middle).
+    const menu = (...middle: string[]) => ['Оценить по фото', ...middle]
 
     it('есть вопросы — одна главная «Ответить на N», «Проверить» и «Скопировать для сайта» — в меню «⋯», недоступны с причиной', async () => {
       await openFile()
@@ -5737,7 +5699,7 @@ describe('MarkingPage', () => {
       expect(moreNote('Проверить')).toBeNull()
     })
 
-    it('после проверки замечаний нет — в шапке «Скопировать для сайта» (главная), «Скачать Excel» — в меню, «Проверить заново» — в строке', async () => {
+    it('после проверки замечаний нет — в шапке «Скопировать для сайта» (главная), «Проверить заново» — в строке', async () => {
       await openFile(answered({ check: check([]) }))
       expect(shown()).toEqual(['Скопировать для сайта', ...menu()])
       expect(primary()).toEqual(['Скопировать для сайта'])
@@ -6553,38 +6515,8 @@ describe('MarkingPage', () => {
       })
     })
 
-    const robotButton = () => moreItem('Скопировать для робота') as HTMLButtonElement
-
-    it('«Скопировать для робота» (и при вопросах): сначала досылает правку, потом данные робота — JSON в буфер, инструкция и закладка', async () => {
-      const data = { etlMarkRobot: 1, file: 'заказ.xlsx', rows: [{ row: 2 }] }
-      robotData.mockResolvedValue(data)
-      const { user } = await openFile()
-      const writeText = vi.fn().mockResolvedValue(undefined)
-      stubClipboard(writeText)
-      const popup = await openCell(user, 'Размеры', 2)
-      fireEvent.change(within(popup).getByRole('textbox'), { target: { value: '37' } })
-      fireEvent.keyDown(within(popup).getByRole('textbox'), { key: 'Enter' })
-
-      expect(robotButton().disabled).toBe(false)
-      await user.click(robotButton())
-
-      await screen.findByText('Скопировано для робота. Как заполнить на m-ark.asia:')
-      expect(saveFile).toHaveBeenCalledTimes(1)
-      expect(saveFile.mock.invocationCallOrder[0]).toBeLessThan(robotData.mock.invocationCallOrder[0])
-      expect(robotData).toHaveBeenCalledWith(12)
-      expect(writeText).toHaveBeenCalledWith(JSON.stringify(data))
-      const link = screen.getByRole('link', { name: 'Робот m-ark' })
-      expect(link.getAttribute('href')).toMatch(/^javascript:/)
-      expect(link.getAttribute('href')).toContain(`${window.location.origin}/m-ark-robot.js`)
-      expect(link.title).toBe('Перетащите на панель закладок')
-
-      await user.click(screen.getByRole('button', { name: 'Закрыть инструкцию для робота' }))
-      expect(screen.queryByText(/Скопировано для робота/)).toBeNull()
-    })
-
-    // Тест-замок (инвариант плана): фильтр столбца, фильтр строк и выделение не влияют на копирование, робота и выгрузку.
-    it('замок: при фильтре столбца, фильтре строк и выделении части ячеек — в буфер вся таблица, робот и «Скачать Excel» — по файлу целиком', async () => {
-      robotData.mockResolvedValue({ etlMarkRobot: 1 })
+    // Тест-замок (инвариант плана): фильтр столбца, фильтр строк и выделение не влияют на копирование и досылку.
+    it('замок: при фильтре столбца, фильтре строк и выделении части ячеек — в буфер вся таблица, досылка — по файлу целиком', async () => {
       const { user } = await openFile(answered())
       // Правка до фильтров: копирование её видит, досылка (flush) уходит всеми строками в порядке файла.
       await chooseOne(user, 'Пол', 3, 'Женский')
@@ -6609,26 +6541,18 @@ describe('MarkingPage', () => {
         'Adidas\tиск. кожа\tЖенский\t38\r\n')
       expect(await screen.findByText('Скопировано строк: 4. Как вставить на m-ark.asia:')).toBeTruthy()
 
-      await user.click(robotButton())
-      await screen.findByText('Скопировано для робота. Как заполнить на m-ark.asia:')
-      // Досылка перед роботом — все строки в порядке файла, а не видимые.
+      await waitFor(() => expect(markExported).toHaveBeenCalledWith(12))
+      // Досылка перед отметкой — все строки в порядке файла, а не видимые.
       expect(saveFile).toHaveBeenCalledTimes(1)
       expect(saveFile.mock.calls[0][2].map((row) => row.sourceRow)).toEqual([2, 3, 4, 5])
       expect(saveFile.mock.calls[0][2][1].cells.gender.value).toBe('Женский')
-      expect(robotData).toHaveBeenCalledTimes(1)
-      expect(robotData).toHaveBeenCalledWith(12)
-
-      await user.click(downloadButton())
-      expect(exportFile).toHaveBeenCalledTimes(1)
-      expect(exportFile).toHaveBeenCalledWith(12)
       // Фильтры и выделение после этого на месте.
       expect(filterChip()).toBe('Торговая марка: в файле “Nike”')
       expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле'])
     })
 
-    // Тест-замок: скрытые столбцы («С вопросами») не влияют на копирование, робота и выгрузку.
-    it('замок: «С вопросами» со скрытыми столбцами — в буфер все столбцы сайта, досылка — все ячейки, робот и «Скачать Excel» — по файлу целиком', async () => {
-      robotData.mockResolvedValue({ etlMarkRobot: 1 })
+    // Тест-замок: скрытые столбцы («С вопросами») не влияют на копирование и досылку.
+    it('замок: «С вопросами» со скрытыми столбцами — в буфер все столбцы сайта, досылка — все ячейки', async () => {
       // Поля сайта отвечены (кнопка копирования есть), вопрос — только в поле правила: «С вопросами» — марка и документ.
       const data = answered()
       data.fields.push({ key: 'document', title: 'Документ соответствия', rule: true })
@@ -6660,27 +6584,10 @@ describe('MarkingPage', () => {
       expect(saveFile.mock.calls[0][2][1].cells.brand.value).toBe('Adidas')
       expect(saveFile.mock.calls[0][2][3].cells.sizes.value).toBe('38')
 
-      await user.click(robotButton())
-      await screen.findByText('Скопировано для робота. Как заполнить на m-ark.asia:')
-      expect(robotData).toHaveBeenCalledWith(12)
-      await user.click(downloadButton())
-      expect(exportFile).toHaveBeenCalledWith(12)
       // Режим столбцов после этого прежний.
       expect(headerTitles()).toEqual(['№', 'Торговая марка', 'Документ'])
     })
 
-    it('«Скопировать для робота»: ошибка запроса — сообщение, буфер не трогается, инструкции нет', async () => {
-      robotData.mockRejectedValue(new Error('сервер недоступен'))
-      const { user } = await openFile()
-      const writeText = vi.fn().mockResolvedValue(undefined)
-      stubClipboard(writeText)
-
-      await user.click(robotButton())
-
-      expect(await screen.findByText('Не удалось скопировать: сервер недоступен')).toBeTruthy()
-      expect(writeText).not.toHaveBeenCalled()
-      expect(screen.queryByText(/Скопировано для робота/)).toBeNull()
-    })
   })
 
   describe('сохранение на сервер', () => {
@@ -6940,36 +6847,6 @@ describe('MarkingPage', () => {
       expect(checkFile).not.toHaveBeenCalled()
       expect(screen.getByText('Не сохранено: сеть недоступна')).toBeTruthy()
       expect((stageAction('Проверить') as HTMLButtonElement).disabled).toBe(false)
-    })
-
-    it('«Скачать Excel» с несохранённой правкой: сначала сохранение, скачивание — только после его ответа', async () => {
-      await openFake()
-      const save = deferred()
-      saveFile.mockReturnValueOnce(save.promise.then(() => undefined))
-
-      typeSizes(2, '37')
-      fireEvent.click(downloadButton())
-      await settle()
-
-      expect(saveFile).toHaveBeenCalledTimes(1)
-      expect(exportFile).not.toHaveBeenCalled()
-
-      await act(async () => save.resolve())
-
-      expect(exportFile).toHaveBeenCalledWith(12)
-    })
-
-    it('«Скачать Excel»: сохранение не удалось — не скачивается, «Не сохранено: …»', async () => {
-      await openFake()
-      saveFile.mockRejectedValueOnce(new Error('сеть недоступна'))
-
-      typeSizes(2, '37')
-      fireEvent.click(downloadButton())
-      await settle()
-
-      expect(exportFile).not.toHaveBeenCalled()
-      expect(screen.getByText('Не сохранено: сеть недоступна')).toBeTruthy()
-      expect(moreItem('Скачать Excel')).toBeTruthy()
     })
 
     it('уход со страницы с несохранённой правкой — отправляется сразу, без задержки', async () => {
@@ -7564,7 +7441,7 @@ describe('MarkingPage: поля правила маркировок', () => {
     expect(Array.from(askCards()[3].querySelectorAll('.tag'), (tag) => tag.textContent)).toEqual(['Производитель', 'КП ВЭД'])
   })
 
-  it('«Открыть правило маркировок» — у администратора в карточке «Нет в правиле»; у маркировщика нет; без вопросов правила нет и у администратора', async () => {
+  it('«Открыть правило маркировок» — у администратора в карточке «Нет в правиле»; у импортера нет; без вопросов правила нет и у администратора', async () => {
     await openFile(threeRuleFields())
     // Ссылка (<a>) на страницу правила, а не кнопка.
     const link = within(askCards()[3]).getByRole('link', { name: 'Открыть правило маркировок' })
@@ -7576,7 +7453,7 @@ describe('MarkingPage: поля правила маркировок', () => {
     cleanup()
 
     file.mockResolvedValue(threeRuleFields())
-    render(<MarkingPage user={{ ...admin, role: 'marker' }} fileId={12} onLogout={() => undefined} />)
+    render(<MarkingPage user={{ ...admin, role: 'importer' }} fileId={12} onLogout={() => undefined} />)
     await screen.findByRole('grid')
     expect(askCards()).toHaveLength(4)
     expect(screen.queryByText('Открыть правило маркировок')).toBeNull()
@@ -7987,5 +7864,115 @@ describe('MarkingPage: окно строк', () => {
     expect(drawnNumbers()).toEqual(numbers(1, 200))
     expect(spacers()).toEqual([])
     expect(grid().getAttribute('aria-rowcount')).toBe('201')
+  })
+})
+
+describe('MarkingPage: заказ клиента и модерация', () => {
+  const client: User = { ...admin, id: 9, role: 'client' }
+  const importer: User = { ...admin, id: 8, role: 'importer' }
+  const clean = { remarks: [], checked: 3, ai: { used: [], error: '' } }
+  const notice = 'Заказ на модерации у импортера: изменения недоступны'
+  const submitButton = () => within(headActions()).getByRole('button', { name: 'Отправить на модерацию' })
+
+  it('клиент: после чистой проверки главная — «Отправить на модерацию» (путь — «На модерацию», «Скопировать для сайта» нет); отправлено — только чтение', async () => {
+    const { user } = await openFile(answered({ check: clean }), client)
+    expect(submitButton()).toBeTruthy()
+    expect(pathStop('На модерацию')).toBeTruthy()
+    expect(within(headActions()).queryByRole('button', { name: 'Скопировать для сайта' })).toBeNull()
+    expect(queryMoreItem('Скопировать для сайта')).toBeNull()
+
+    await user.click(submitButton())
+
+    expect(submitFile).toHaveBeenCalledWith(12)
+    expect(await screen.findByText(notice)).toBeTruthy()
+    expect(document.querySelector('.mk-head-actions')).toBeNull()
+  })
+
+  it('клиент: ошибка отправки — сообщение сервера, заказ остаётся редактируемым', async () => {
+    submitFile.mockRejectedValue(new Error('Остались вопросы'))
+    const { user } = await openFile(answered({ check: clean }), client)
+
+    await user.click(submitButton())
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Остались вопросы')
+    expect(screen.queryByText(notice)).toBeNull()
+    expect(submitButton()).toBeTruthy()
+  })
+
+  it('клиент, заказ отправлен: уведомление; окошко ячейки не открывается, Delete и замечания ничего не меняют, шапка без действий, сохранений нет', async () => {
+    const remark: MarkingRemark = { rows: [5], field: 'upper', text: 'Не из списка', suggestion: 'Текстиль' }
+    const { user } = await openFile(answered({ sent: true, check: { ...clean, remarks: [remark] } }), client)
+    expect(screen.getByText(notice)).toBeTruthy()
+    expect(document.querySelector('.mk-head-actions')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Ещё действия' })).toBeNull()
+
+    await user.click(cellButton('Размеры', 2))
+    await user.click(cellButton('Размеры', 2))
+    noDialog()
+    await user.keyboard('{Enter}')
+    await user.keyboard('x')
+    noDialog()
+    await user.keyboard('{Delete}')
+    expect(tableCell(2, 'Размеры')).toBe('36-40')
+    fireEvent.click(sideTab('Замечания'))
+    expect(within(remarksRegion()).queryByRole('button', { name: /Принять|Оставить|Изменить|Другое/ })).toBeNull()
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 900)) })
+    expect(saveFile).not.toHaveBeenCalled()
+  })
+
+  it('импортер, заказ отправлен: «Вернуть клиенту на доработку» — подтверждение, возврат и переход в список заказов', async () => {
+    window.history.replaceState(null, '', '/marking/12')
+    const { user } = await openFile(answered({ sent: true }), importer)
+    expect(screen.queryByText(notice)).toBeNull()
+
+    await moreAction(user, 'Вернуть клиенту на доработку')
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(returnFile).toHaveBeenCalledWith(12))
+    await waitFor(() => expect(window.location.pathname).toBe('/marking'))
+  })
+
+  it('клиент: пока идёт отправка на модерацию, правка ячейки не меняет таблицу и не сохраняется', async () => {
+    submitFile.mockReturnValue(new Promise(() => undefined))
+    const { user } = await openFile(answered({ check: clean }), client)
+
+    await user.click(submitButton())
+    expect(submitFile).toHaveBeenCalledWith(12)
+    await chooseOne(user, 'Пол', 3, 'Женский')
+
+    expect(tableCell(3, 'Пол')).not.toBe('Женский')
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 900)) })
+    expect(saveFile).not.toHaveBeenCalled()
+  })
+
+  it('клиент: замечание → «Принять все подсказки» → «Отправить на модерацию» активна; нажатие — сначала досылка правки, потом submitFile', async () => {
+    const remark: MarkingRemark = { rows: [3], field: 'gender', text: 'Пол не указан', suggestion: 'Женский' }
+    const { user } = await openFile(answered({ check: { ...clean, remarks: [remark] } }), client)
+    expect(within(headActions()).queryByRole('button', { name: 'Отправить на модерацию' })).toBeNull()
+
+    await user.click(within(remarksRegion()).getByRole('button', { name: 'Принять все подсказки (1)' }))
+    expect((submitButton() as HTMLButtonElement).disabled).toBe(false)
+    await user.click(submitButton())
+
+    await waitFor(() => expect(submitFile).toHaveBeenCalledWith(12))
+    expect(saveFile).toHaveBeenCalledTimes(1)
+    expect(saveFile.mock.calls[0][2][1].cells.gender.value).toBe('Женский')
+    expect(saveFile.mock.invocationCallOrder[0]).toBeLessThan(submitFile.mock.invocationCallOrder[0])
+    expect(await screen.findByText(notice)).toBeTruthy()
+  })
+
+  it('отправленный заказ: выбора листа у импортера нет, у администратора есть', async () => {
+    const data = () => answered({ sent: true, sheets: ['Лист1', 'Лист2'] })
+    await openFile(data(), importer)
+    expect(screen.queryByRole('combobox', { name: 'Лист' })).toBeNull()
+    cleanup()
+
+    await openFile(data())
+    expect(screen.getByRole('combobox', { name: 'Лист' })).toBeTruthy()
+  })
+
+  it('на неотправленном заказе «Вернуть клиенту на доработку» нет', async () => {
+    await openFile(answered(), importer)
+    expect(queryMoreItem('Вернуть клиенту на доработку')).toBeNull()
   })
 })

@@ -1,18 +1,18 @@
 package httpapi
 
-// Маркировки (администратор и маркировщик, requireMarking на маршрутах; файлы — маркировщику только свои, администратору все, requireOwnMarkingFile;
-// настройки ИИ и правило маркировок — только администратор): загруженные файлы (Excel поставщика → строки в
-// порядке столбцов m-ark.asia), проверка, выгрузка Excel, переключатели и выбор моделей ИИ, правило маркировок.
+// Маркировки (администратор, импортер, модератор и клиент — requireMarking на маршрутах; доступ к файлу —
+// requireMarkingFile; клиенту — без полей правила; настройки ИИ и правило маркировок — только администратор):
+// загруженные файлы (Excel поставщика → строки в порядке столбцов m-ark.asia), проверка, отправка на модерацию и
+// возврат, переключатели и выбор моделей ИИ, правило маркировок.
 
 import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
-	"path"
 	"strconv"
 	"strings"
 
+	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/marking"
 	"github.com/gin-gonic/gin"
@@ -36,8 +36,19 @@ func markingError(c *gin.Context, err error) {
 	}
 }
 
+// markingClient — запрос клиента: ему не отдаются поля правила маркировок.
+func markingClient(c *gin.Context) bool { return currentUser(c).Role == repository.RoleClient }
+
+// markingView — ответ «файл» (marking.FileView); клиенту — без полей правила.
+func markingView(c *gin.Context, code int, view *marking.FileView) {
+	if markingClient(c) {
+		marking.ClientView(view)
+	}
+	c.JSON(code, view)
+}
+
 func (s *Server) listMarkingFiles(c *gin.Context) {
-	items, err := s.marking.Files(c.Request.Context(), estimateScope(c))
+	items, err := s.marking.Files(c.Request.Context(), estimateScope(c), currentUser(c).Role)
 	if err != nil {
 		markingError(c, err)
 		return
@@ -68,7 +79,7 @@ func (s *Server) createMarkingFile(c *gin.Context) {
 		markingError(c, err)
 		return
 	}
-	c.JSON(http.StatusCreated, view)
+	markingView(c, http.StatusCreated, view)
 }
 
 func (s *Server) markingFile(c *gin.Context) {
@@ -81,11 +92,12 @@ func (s *Server) markingFile(c *gin.Context) {
 		markingError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, view)
+	markingView(c, http.StatusOK, view)
 }
 
 // saveMarkingFile — JSON {"sheet":"…","rows":[…],"remarks":[…]}: таблица целиком листа sheet (лист файла другой —
-// 409); sheet и rows обязательны; remarks нет — замечания не трогаются. Ответ — {"rows":[…]} с ячейками правила.
+// 409); sheet и rows обязательны; remarks нет — замечания не трогаются. Ответ — {"rows":[…]} с ячейками правила
+// (клиенту — без них: его ячейки и замечания по полям правила не принимаются).
 func (s *Server) saveMarkingFile(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
@@ -109,10 +121,14 @@ func (s *Server) saveMarkingFile(c *gin.Context) {
 		badRequest(c, "Нет строк таблицы", "rows")
 		return
 	}
-	rows, err := s.marking.SaveFile(c.Request.Context(), id, *input.Sheet, *input.Rows, input.Remarks)
+	client := markingClient(c)
+	rows, err := s.marking.SaveFile(c.Request.Context(), id, *input.Sheet, *input.Rows, input.Remarks, client)
 	if err != nil {
 		markingError(c, err)
 		return
+	}
+	if client {
+		rows = marking.ClientRows(rows)
 	}
 	c.JSON(http.StatusOK, gin.H{"rows": rows})
 }
@@ -147,7 +163,7 @@ func (s *Server) changeMarkingSheet(c *gin.Context) {
 		markingError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, view)
+	markingView(c, http.StatusOK, view)
 }
 
 func (s *Server) checkMarkingFile(c *gin.Context) {
@@ -159,6 +175,9 @@ func (s *Server) checkMarkingFile(c *gin.Context) {
 	if err != nil {
 		markingError(c, err)
 		return
+	}
+	if markingClient(c) {
+		result.Remarks = marking.ClientRemarks(result.Remarks)
 	}
 	c.JSON(http.StatusOK, result)
 }
@@ -174,25 +193,7 @@ func (s *Server) markingPhotoKinds(c *gin.Context) {
 		markingError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, view)
-}
-
-func (s *Server) exportMarkingFile(c *gin.Context) {
-	id, ok := nctID(c)
-	if !ok {
-		return
-	}
-	fileName, buffer, err := s.marking.ExportFile(c.Request.Context(), id)
-	if err != nil {
-		markingError(c, err)
-		return
-	}
-	name := "маркировки.xlsx"
-	if base := strings.TrimSpace(strings.TrimSuffix(fileName, path.Ext(fileName))); base != "" {
-		name = base + " — маркировки.xlsx"
-	}
-	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="marking.xlsx"; filename*=UTF-8''%s`, url.PathEscape(name)))
-	c.Data(http.StatusOK, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer.Bytes())
+	markingView(c, http.StatusOK, view)
 }
 
 // markingFilePhotos — превью фото строк: {"photos": {"6": "data:image/jpeg;base64,…"}}, ключ — sourceRow; нет фото — {}.
@@ -233,12 +234,43 @@ func (s *Server) markingFilePhoto(c *gin.Context) {
 	c.Data(http.StatusOK, http.DetectContentType(photo), photo)
 }
 
+// markMarkingExported — отметка «Скопировать для сайта»; клиенту закрыто.
 func (s *Server) markMarkingExported(c *gin.Context) {
+	if markingClient(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Отметка о копировании для сайта клиенту недоступна", "code": "forbidden"}})
+		return
+	}
 	id, ok := nctID(c)
 	if !ok {
 		return
 	}
 	if err := s.marking.MarkExported(c.Request.Context(), id); err != nil {
+		markingError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// submitMarkingFile — клиент отправляет готовый заказ на модерацию: 204; не готов — 400.
+func (s *Server) submitMarkingFile(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	if err := s.marking.Submit(c.Request.Context(), id); err != nil {
+		markingError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// returnMarkingFile — импортер или администратор возвращает заказ с модерации клиенту: 204; заказ не на модерации — 409.
+func (s *Server) returnMarkingFile(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	if err := s.marking.Return(c.Request.Context(), id); err != nil {
 		markingError(c, err)
 		return
 	}
@@ -300,18 +332,4 @@ func (s *Server) changeMarkingRules(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, rules)
-}
-
-// markingFileRobot — данные для «робота m-ark» (marking.RobotPayload) по сохранённой таблице файла.
-func (s *Server) markingFileRobot(c *gin.Context) {
-	id, ok := nctID(c)
-	if !ok {
-		return
-	}
-	payload, err := s.marking.RobotFile(c.Request.Context(), id)
-	if err != nil {
-		markingError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, payload)
 }

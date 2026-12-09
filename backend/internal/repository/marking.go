@@ -5,6 +5,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -30,7 +31,8 @@ type MarkingFile struct {
 	// Строк проверено программой и отпечатки строк на момент проверки (NULL — проверка до отпечатков или её не было).
 	CheckedCount int
 	CheckedRows  JSON `gorm:"type:jsonb"`
-	// Строк отправлено на модерацию, на обработке, маркировки получены; пока никто не пишет (миграция 000080).
+	// Строк отправлено на модерацию (sent_count > 0 — заказ клиента на модерации, SetMarkingSent), на обработке,
+	// маркировки получены; последние два пока никто не пишет (миграция 000080).
 	SentCount       int
 	ProcessingCount int
 	ReceivedCount   int
@@ -59,6 +61,7 @@ type MarkingFileSummary struct {
 	Received      int        `json:"received"`
 	ExportedAt    *time.Time `json:"exportedAt"`
 	HasSource     bool       `json:"hasSource"`
+	CreatedBy     *int64     `json:"createdBy"`
 	CreatedByName string     `json:"createdByName"`
 	CreatedAt     time.Time  `json:"createdAt"`
 }
@@ -68,35 +71,41 @@ func (r *Repository) CreateMarkingFile(ctx context.Context, file *MarkingFile) e
 	return r.db.WithContext(ctx).Omit("checked_rows").Create(file).Error
 }
 
-// MarkingFiles — файлы сотрудника userID; AllUsers (администратор) — файлы всех.
+// MarkingFiles — файлы сотрудника userID (withSent — и чужие, отправленные на модерацию: sent_count > 0); AllUsers
+// (администратор) — файлы всех.
 // ponytail: без постраничной выдачи — последние 1000 файлов, страница листает их сама по 25; серверная постраничная
 // выдача — когда заказов станет больше 1000.
-func (r *Repository) MarkingFiles(ctx context.Context, userID int64) ([]MarkingFileSummary, error) {
+func (r *Repository) MarkingFiles(ctx context.Context, userID int64, withSent bool) ([]MarkingFileSummary, error) {
 	items := []MarkingFileSummary{}
 	query := r.db.WithContext(ctx).Table("marking_files AS f").Joins("LEFT JOIN users u ON u.id = f.created_by")
-	if userID != AllUsers {
+	switch {
+	case userID == AllUsers:
+	case withSent:
+		query = query.Where("f.created_by = ? OR f.sent_count > 0", userID)
+	default:
 		query = query.Where("f.created_by = ?", userID)
 	}
 	err := query.
 		Select(`f.id, f.name, f.sheet, f.row_count AS rows, f.ready_count AS ready, f.ask_count AS ask,
 			f.checked_at IS NOT NULL AS checked, f.remark_count AS remarks, f.checked_count AS checked_rows,
 			f.sent_count AS sent, f.processing_count AS processing, f.received_count AS received,
-			f.exported_at, f.source_key <> '' AS has_source,
+			f.exported_at, f.source_key <> '' AS has_source, f.created_by,
 			COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name, f.created_at`).
 		Order("f.created_at DESC, f.id DESC").Limit(1000).Scan(&items).Error
 	return items, err
 }
 
-// MarkingFileOwner — кто загрузил файл; файла нет или загрузивший неизвестен (created_by NULL) — ErrNotFound.
-func (r *Repository) MarkingFileOwner(ctx context.Context, id int64) (int64, error) {
-	var owners []*int64
-	if err := r.db.WithContext(ctx).Model(&MarkingFile{}).Where("id = ?", id).Pluck("created_by", &owners).Error; err != nil {
-		return 0, err
+// MarkingFileAccess — кто загрузил файл и отправлен ли он на модерацию (sent_count > 0); файла нет или загрузивший
+// неизвестен (created_by NULL) — ErrNotFound.
+func (r *Repository) MarkingFileAccess(ctx context.Context, id int64) (int64, bool, error) {
+	var files []MarkingFile
+	if err := r.db.WithContext(ctx).Model(&MarkingFile{}).Select("created_by, sent_count").Where("id = ?", id).Find(&files).Error; err != nil {
+		return 0, false, err
 	}
-	if len(owners) == 0 || owners[0] == nil {
-		return 0, ErrNotFound
+	if len(files) == 0 || files[0].CreatedBy == nil {
+		return 0, false, ErrNotFound
 	}
-	return *owners[0], nil
+	return *files[0].CreatedBy, files[0].SentCount > 0, nil
 }
 
 func (r *Repository) MarkingFile(ctx context.Context, id int64) (MarkingFile, error) {
@@ -138,6 +147,8 @@ var (
 	ErrMarkingSheetChanged = errors.New("marking file sheet changed")
 	// ErrMarkingTableNotEmpty — пустая таблица поверх непустой: ничего не записано.
 	ErrMarkingTableNotEmpty = errors.New("marking file table is not empty")
+	// ErrMarkingSent — заказ отправлен на модерацию, а сохраняет клиент: ничего не записано.
+	ErrMarkingSent = errors.New("marking file sent for moderation")
 )
 
 // updateMarkingFileOnSheet — изменить колонки файла, только если его лист всё ещё sheet (условие в самом UPDATE) и
@@ -167,17 +178,25 @@ func (r *Repository) updateMarkingFileOnSheet(ctx context.Context, id int64, she
 }
 
 // SaveMarkingTable — таблица и её счётчики, только если лист записи — file.Sheet; пустая таблица (RowCount 0) —
-// только поверх пустой (иначе ErrMarkingTableNotEmpty). withRemarks — ещё и неразобранные замечания с их числом.
-func (r *Repository) SaveMarkingTable(ctx context.Context, file *MarkingFile, withRemarks bool) error {
+// только поверх пустой (иначе ErrMarkingTableNotEmpty); unsent (сохраняет клиент) — только если заказ не отправлен на
+// модерацию (иначе ErrMarkingSent). Условия — в самом UPDATE. withRemarks — ещё и неразобранные замечания с их числом.
+func (r *Repository) SaveMarkingTable(ctx context.Context, file *MarkingFile, withRemarks, unsent bool) error {
 	values := map[string]any{"table_rows": file.TableRows, "row_count": file.RowCount, "ready_count": file.ReadyCount, "ask_count": file.AskCount,
 		"checked_count": file.CheckedCount}
 	if withRemarks {
 		values["remarks"], values["remark_count"] = file.Remarks, file.RemarkCount
 	}
-	if file.RowCount == 0 {
-		return r.updateMarkingFileOnSheet(ctx, file.ID, file.Sheet, "row_count = 0", values, ErrMarkingTableNotEmpty)
+	var where []string
+	otherwise := ErrMarkingSheetChanged
+	if unsent {
+		where, otherwise = append(where, "sent_count = 0"), ErrMarkingSent
 	}
-	return r.updateMarkingFileOnSheet(ctx, file.ID, file.Sheet, "", values, ErrMarkingSheetChanged)
+	// Пустая таблица — причиной первой: отправленный заказ всегда непустой (Submit требует строк), так что незаписанная
+	// пустая таблица — всегда «поверх непустой».
+	if file.RowCount == 0 {
+		where, otherwise = append([]string{"row_count = 0"}, where...), ErrMarkingTableNotEmpty
+	}
+	return r.updateMarkingFileOnSheet(ctx, file.ID, file.Sheet, strings.Join(where, " AND "), values, otherwise)
 }
 
 // ReplaceMarkingSheet — таблица, разобранная заново по другому листу: проверка, счётчики этапов и отметка о выгрузке
@@ -213,6 +232,15 @@ func (r *Repository) MarkingSourceKeys(ctx context.Context) (map[string]bool, er
 		keys[key] = true
 	}
 	return keys, nil
+}
+
+// SetMarkingSent — заказ отправлен на модерацию (sent_count = row_count) или возвращён (0); файла нет — ErrNotFound.
+func (r *Repository) SetMarkingSent(ctx context.Context, id int64, sent bool) error {
+	count := any(0)
+	if sent {
+		count = gorm.Expr("row_count")
+	}
+	return r.updateMarkingFile(ctx, id, map[string]any{"sent_count": count})
 }
 
 func (r *Repository) MarkMarkingExported(ctx context.Context, id int64) error {

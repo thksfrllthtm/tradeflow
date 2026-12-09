@@ -1,37 +1,39 @@
 import { describe, expect, it } from 'vitest'
-import { canCeramics, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, Role, roleLabels, User } from './user'
+import { canCeramics, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, onlyMarking, Role, roleLabels, User } from './user'
 
 const as = (role: Role): User => ({ id: 1, name: 'Сотрудник', email: 'user@example.com', role })
 
 describe('canMark', () => {
-  it('«Маркировки» — администратору, маркировщику и модератору', () => {
+  it('«Маркировки» — администратору, импортеру, модератору и клиенту', () => {
     expect(canMark(as('admin'))).toBe(true)
-    expect(canMark(as('marker'))).toBe(true)
+    expect(canMark(as('importer'))).toBe(true)
     expect(canMark(as('moderator'))).toBe(true)
+    expect(canMark(as('client'))).toBe(true)
     for (const role of ['invoicer', 'translator', 'broker', 'accountant'] as const) expect(canMark(as(role))).toBe(false)
   })
 })
 
 describe('canUtilFee', () => {
-  it('утильсбор — всем, кроме маркировщика', () => {
-    expect(canUtilFee(as('marker'))).toBe(false)
+  it('утильсбор — всем, кроме импортера и клиента', () => {
+    expect(canUtilFee(as('importer'))).toBe(false)
+    expect(canUtilFee(as('client'))).toBe(false)
     for (const role of ['admin', 'invoicer', 'translator', 'broker', 'accountant'] as const) expect(canUtilFee(as(role))).toBe(true)
   })
 })
 
-describe('маркировщик', () => {
+describe('импортер', () => {
   it('видит базу решений и справочник товаров', () => {
-    expect(canSeeCodeBase(as('marker'))).toBe(true)
+    expect(canSeeCodeBase(as('importer'))).toBe(true)
   })
   it('не видит смет, сверки, керамики, утильсбора, переводчика и NTIN', () => {
-    const marker = as('marker')
-    expect(canEstimate(marker)).toBe(false)
-    expect(canExportCheck(marker)).toBe(false)
-    expect(canCeramics(marker)).toBe(false)
-    expect(canUtilFee(marker)).toBe(false)
-    expect(canTranslate(marker)).toBe(false)
-    expect(canUseNCT(marker)).toBe(false)
-    expect(roleLabels.marker).toBe('Маркировщик')
+    const importer = as('importer')
+    expect(canEstimate(importer)).toBe(false)
+    expect(canExportCheck(importer)).toBe(false)
+    expect(canCeramics(importer)).toBe(false)
+    expect(canUtilFee(importer)).toBe(false)
+    expect(canTranslate(importer)).toBe(false)
+    expect(canUseNCT(importer)).toBe(false)
+    expect(roleLabels.importer).toBe('Импортер')
   })
   it('у администратора и инвойсера эти разделы остаются', () => {
     for (const role of ['admin', 'invoicer'] as const) {
@@ -48,5 +50,18 @@ describe('модератор', () => {
     expect(canTranslate(moderator)).toBe(false)
     expect(canUseNCT(moderator)).toBe(false)
     expect(roleLabels.moderator).toBe('Модератор')
+  })
+})
+
+describe('клиент', () => {
+  it('видит только «Маркировки»', () => {
+    const client = as('client')
+    expect(canMark(client)).toBe(true)
+    expect([canEstimate(client), canCeramics(client), canSeeCodeBase(client), canUtilFee(client), canExportCheck(client), canTranslate(client), canUseNCT(client)]).toEqual([false, false, false, false, false, false, false])
+    expect(onlyMarking(client)).toBe(true)
+    expect(roleLabels.client).toBe('Клиент')
+  })
+  it('у остальных ролей onlyMarking нет', () => {
+    for (const role of ['admin', 'invoicer', 'translator', 'broker', 'accountant', 'importer', 'moderator'] as const) expect(onlyMarking(as(role))).toBe(false)
   })
 })

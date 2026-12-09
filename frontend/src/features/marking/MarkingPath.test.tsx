@@ -108,3 +108,11 @@ describe('MarkingPath: подпись', () => {
     expect(container.querySelector('.mk-path-note')).toBeNull()
   })
 })
+
+describe('MarkingPath: подпись третьей остановки', () => {
+  it('siteLabel заменяет «На сайт» (у клиента — «На модерацию»)', () => {
+    const { container } = setup({ siteLabel: 'На модерацию' })
+    expect(stopOf(container, 'На модерацию').textContent).toBe('3На модерацию — впереди')
+    expect(stopOf(container, 'На сайт')).toBeUndefined()
+  })
+})

@@ -1,5 +1,5 @@
 import { ReactNode, useLayoutEffect, useRef, useState } from 'react'
-import { canCeramics, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, isAdmin, roleLabels, User } from '@/shared/types/user'
+import { canCeramics, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, isAdmin, onlyMarking, roleLabels, User } from '@/shared/types/user'
 import { Link } from '@/shared/router/Link'
 import { paths } from '@/shared/router/router'
 import { useTodayRates } from '@/shared/api/todayRates'
@@ -59,10 +59,12 @@ function initials(user: User) {
 export function AppHeader({ user, section, onLogout }: { user: User; section: AppSection; onLogout: () => void }) {
   // Переводчику «Переводчик» — основная работа: ссылка в верхней строке, а не внутри «Инструментов».
   const translatorOnTop = user.role === 'translator'
-  // Маркировщику «Маркировки» — основная работа: тоже ссылка в верхней строке; кроме неё — «Главная» и «Коды ТН ВЭД».
-  const markingOnTop = user.role === 'marker'
+  // Импортеру «Маркировки» — основная работа: тоже ссылка в верхней строке; кроме неё — «Главная» и «Коды ТН ВЭД».
+  // Клиенту — только «Маркировки»: без «Главной», групп разделов и «Справочника».
+  const markingOnTop = user.role === 'importer' || onlyMarking(user)
+  const client = onlyMarking(user)
   const allowed = (item: Item) => (item.value !== 'marking' || (canMark(user) && !markingOnTop)) && (item.value !== 'utilFee' || canUtilFee(user)) && (canEstimate(user) || !estimateSections.includes(item.value)) && (canSeeCodeBase(user) || !codeBaseSections.includes(item.value)) && (item.value !== 'exportCheck' || canExportCheck(user)) && (item.value !== 'ceramics' || canCeramics(user)) && (item.value !== 'translator' || (canTranslate(user) && !translatorOnTop)) && (item.value !== 'nct' || canUseNCT(user)) && (!adminSections.includes(item.value) || isAdmin(user))
-  const menus = groups.map((group) => ({ ...group, items: group.items.filter(allowed) })).filter((group) => group.items.length > 0)
+  const menus = client ? [] : groups.map((group) => ({ ...group, items: group.items.filter(allowed) })).filter((group) => group.items.length > 0)
   const headerRef = useRef<HTMLElement>(null)
   const [hintsOpen, setHintsOpen] = useState(false)
   const rates = useTodayRates()
@@ -111,7 +113,7 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
       <span className="app-header-name">TradeFlow</span>
     </Link>
     <nav className="app-header-nav" aria-label="Разделы">
-      {link({ value: 'home', label: 'Главная', href: paths.home })}
+      {!client && link({ value: 'home', label: 'Главная', href: paths.home })}
       {canEstimate(user) && link({ value: 'estimates', label: 'Сметы', href: paths.goods() })}
       {translatorOnTop && link({ value: 'translator', label: 'Переводчик', href: paths.translator() })}
       {markingOnTop && link({ value: 'marking', label: 'Маркировки', href: paths.marking() })}
@@ -126,7 +128,7 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
     </nav>
     {rates && rates.length > 0 && <RatesConverter rates={rates} />}
     <SnowToggle />
-    <button type="button" className="secondary app-header-hints" onClick={() => setHintsOpen(true)} aria-haspopup="dialog" title="Подсказки для сотрудников"><BookIcon />Справочник</button>
+    {!client && <button type="button" className="secondary app-header-hints" onClick={() => setHintsOpen(true)} aria-haspopup="dialog" title="Подсказки для сотрудников"><BookIcon />Справочник</button>}
     {hintsOpen && <HintsPanel canEdit={isAdmin(user)} onClose={() => setHintsOpen(false)} />}
     <HeaderMenu className="app-header-avatar" align="end" title={user.name || user.email} label={`Профиль: ${user.name || user.email}`} button={initials(user)}>
       {(close) => <>

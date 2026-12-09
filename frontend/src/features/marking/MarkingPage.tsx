@@ -4,7 +4,7 @@ import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { ArrowLeftIcon, ArrowRightIcon, CameraIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, CopyIcon, DownloadIcon, ExternalIcon, FilterIcon, InfoIcon, MoreIcon, RedoIcon, SearchIcon, ShieldIcon, UndoIcon } from '@/shared/components/icons'
+import { ArrowLeftIcon, ArrowRightIcon, CameraIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, ExternalIcon, FilterIcon, InfoIcon, MoreIcon, RedoIcon, SearchIcon, ShieldIcon, UndoIcon } from '@/shared/components/icons'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Menu, MenuItem, Popover, usePopover } from '@/shared/components/Popover/Popover'
 import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
@@ -14,7 +14,7 @@ import { Toast } from '@/shared/components/Toast/Toast'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
-import { paths } from '@/shared/router/router'
+import { navigate, paths } from '@/shared/router/router'
 import { User, isAdmin } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
 import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, selectOptions, sourceKey, stepAsk, toClipboardText } from './markingGroups'
@@ -32,10 +32,6 @@ const SHORT_TITLES: Record<string, string> = {
 }
 // Связанные поля количеств: строка fx одного показывает, что в файле у остальных.
 const QTY_KEYS = ['sizes', 'boxes', 'pairsPerBox', 'totalPairs']
-
-// Закладка «Робот m-ark»: на m-ark.asia подгружает скрипт робота с нашего сайта (v — мимо кеша браузера).
-const robotBookmark = () =>
-  `javascript:(()=>{const s=document.createElement('script');s.src='${window.location.origin}/m-ark-robot.js?v='+Date.now();document.body.appendChild(s)})()`
 
 // sheet — лист таблицы в момент правки: опоздавшее сохранение прежнего листа сервер отклонит (409), а не затрёт новый разбор.
 type Pending = { sheet: string; rows: MarkingRow[]; remarks?: MarkingRemark[] }
@@ -134,11 +130,16 @@ function tableStats(result: MarkingResult, remarkRows: ReadonlySet<number>) {
 // заполняет выделенное (ответ действует только в этом файле). Каждая правка таблицы сохраняется (с паузой SAVE_DELAY).
 export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: number; onLogout: () => void }) {
   const [result, setResult] = useState<MarkingFile | null>(null)
+  // Клиент отправляет заказ на модерацию вместо копирования для сайта; отправленный заказ ему — только для чтения
+  // (сервер на правки отвечает 409): правки (change), окошко ячейки, действия с замечаниями и шапки недоступны.
+  const client = user.role === 'client'
+  const readOnly = client && Boolean(result?.sent)
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'notFound' | 'error'>('loading')
   const [parsing, setParsing] = useState(false)
   // Идёт «Оценить по фото» (вместе с parsing — таблица и правки недоступны).
   const [estimating, setEstimating] = useState(false)
-  const [exporting, setExporting] = useState(false)
+  // Идёт «Отправить на модерацию» (клиент).
+  const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   // Замечания проверки — до смены листа; номер запуска отсекает ответ, пришедший после неё.
   const [checking, setChecking] = useState(false)
@@ -151,8 +152,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const [markPending, setMarkPending] = useState(false)
   // Таблицу изменили, пока скопированное ждало отметки «выгружено»: в буфере устаревшее — скопировать заново.
   const [copyStale, setCopyStale] = useState(false)
-  // Скопировано для «робота m-ark» — показываем инструкцию и закладку.
-  const [robotCopied, setRobotCopied] = useState(false)
   // Открытое окошко ячейки (одно на страницу) и кнопка ячейки, к которой оно привязано.
   const [editing, setEditing] = useState<CellRef | null>(null)
   const anchor = useRef<HTMLElement | null>(null)
@@ -201,7 +200,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Тост «Заполнено N ячеек» с «Отменить»; id — новый тост заново запускает таймер.
   const [toast, setToast] = useState<{ id: number; filled: number } | null>(null)
   // Столбцы таблицы: «С вопросами» — набор askFields (initialFields при открытии файла, смене листа и оценке по фото;
-  // ответы его не меняют), «Все столбцы». Копирование, робот и Excel берут все столбцы. hadAsks — в тот момент были
+  // ответы его не меняют), «Все столбцы». Копирование берёт все столбцы. hadAsks — в тот момент были
   // вопросы (без них переключатель не показываем: «С вопросами» оставил бы только «Марку» и «Артикул»).
   const [cols, setCols] = useState<'ask' | 'all'>('all')
   const [askFields, setAskFields] = useState<string[]>([])
@@ -317,6 +316,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Правка таблицы: показать и отправить после паузы; remarks — новый список неразобранных замечаний (правка по замечанию).
   // Одно действие человека — один вызов change и одна запись истории; record = false — отмена или возврат.
   function change(next: MarkingFile, remarks?: MarkingRemark[], record = true) {
+    // Идёт отправка на модерацию — правка ушла бы после неё (сервер ответит 409).
+    if (readOnly || submitting) return
     if (record && latest.current) {
       const { past } = history.current
       past.push({ file: latest.current, remarks: remarks !== undefined ? (check?.remarks ?? []) : undefined })
@@ -337,7 +338,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
   // Отмена (undo) и возврат (redo): запись из одного стека, текущее состояние — в другой; сохраняется как обычная правка.
   function travel(from: HistoryEntry[], to: HistoryEntry[]) {
-    if (!latest.current) return
+    if (readOnly || submitting || !latest.current) return
     const entry = from.pop()
     if (!entry) return
     to.push({ file: latest.current, remarks: entry.remarks !== undefined ? (check?.remarks ?? []) : undefined })
@@ -549,13 +550,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     return () => document.removeEventListener('keydown', pageKey)
   }, [pageKey])
 
-  // Excel собирает сервер из сохранённой таблицы — сначала дослать правки.
-  async function download() {
-    if (!result) return
-    setExporting(true); setError('')
-    try { if (await flush()) await markingApi.exportFile(fileId) } catch (reason) { setError(errorMessage(reason)) } finally { setExporting(false) }
-  }
-
   // Сервер проверяет сохранённую таблицу — сначала дослать правки и дождаться ответа.
   async function runCheck() {
     if (!result) return
@@ -579,7 +573,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Одно действие — один change: вместе с таблицей сохраняется новый список неразобранных, отмена вернёт оба.
   // focus — куда перевести фокус после перерисовки (индекс разобранной группы или заголовок карточки).
   function resolveRemarks(indexes: number[], next: MarkingFile, focus: number | 'head') {
-    if (!check) return
+    if (!check || readOnly || submitting) return
     const drop = new Set(indexes)
     const remarks = check.remarks.filter((_, at) => !drop.has(at))
     setCheck({ ...check, remarks, resolved: true })
@@ -639,14 +633,28 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     if ((await flush()) && markPending) markExported()
   }
 
-  // Данные «робота m-ark» сервер собирает из сохранённой таблицы — сначала дослать правки. Не заполненное робот покажет сам.
-  async function copyRobot() {
-    setRobotCopied(false); setError('')
+  // «Отправить на модерацию» (клиент): сервер проверяет сохранённую таблицу — сначала дослать правки. Отправлено —
+  // заказ на странице только для чтения.
+  async function submit() {
+    setSubmitting(true); setError('')
     try {
       if (!(await flush())) return
-      await navigator.clipboard.writeText(JSON.stringify(await markingApi.robotData(fileId)))
-      setRobotCopied(true)
-    } catch (reason) { setError(`Не удалось скопировать: ${errorMessage(reason)}`) }
+      await markingApi.submitFile(fileId)
+      const current = latest.current
+      if (current) { const next = { ...current, sent: true }; latest.current = next; setResult(next) }
+      setEditing(null)
+    } catch (reason) { setError(errorMessage(reason)) } finally { setSubmitting(false) }
+  }
+
+  // «Вернуть клиенту на доработку» (импортер, администратор): дослать правки, вернуть — и в список заказов.
+  async function returnToClient() {
+    if (!(await confirm({ title: 'Вернуть заказ клиенту на доработку?', text: isAdmin(user) ? undefined : 'Заказ пропадёт из вашего списка, пока клиент не отправит его снова.', action: 'Вернуть' }))) return
+    setError('')
+    try {
+      if (!(await flush())) return
+      await markingApi.returnFile(fileId)
+      navigate(paths.marking())
+    } catch (reason) { setError(errorMessage(reason)) }
   }
 
   const status = loadState === 'loading' ? 'Загружаем…' : estimating ? 'Смотрим фото…' : parsing ? 'Разбираем файл…' : ''
@@ -656,7 +664,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Счётчики — один раз на правку (tableStats), а не на каждый щелчок и прокрутку.
   const stats = useMemo(() => result ? tableStats(result, remarkRows) : null, [result, remarkRows])
   const counts = stats?.counts ?? null
-  const askCount = counts?.ask ?? 0
   // «Проверить» и «Скопировать для сайта» держат только вопросы полей сайта: поля правила маркировок (rule) на сайт не
   // идут (а, например, документа для детской обуви в правиле нет). Решения, вкладка и F8 — по всем вопросам.
   const siteAskCount = stats?.siteAskCount ?? 0
@@ -674,8 +681,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const checkedClean = Boolean(check && check.checked > 0) && remarks.length === 0
   const checkPrimary = siteAskCount === 0 && remarks.length === 0 && (!check || check.checked === 0)
   const copyPrimary = siteAskCount === 0 && checkedClean
-  // Пункты первой группы меню «⋯» (без них черта перед «Скачать Excel» не нужна).
-  const morePhoto = Boolean(result?.hasSource && result.photoKinds), moreCheck = !checkPrimary && !checkedClean, moreSite = !copyPrimary
+  // Пункты меню «⋯» (нет ни одного — меню нет). Клиенту «Скопировать для сайта» нет — он отправляет на модерацию;
+  // «Вернуть клиенту на доработку» — импортеру и администратору на отправленном заказе.
+  const morePhoto = Boolean(result?.hasSource && result.photoKinds), moreCheck = !checkPrimary && !checkedClean, moreSite = !copyPrimary && !client
+  const moreReturn = Boolean(result?.sent) && (user.role === 'importer' || isAdmin(user))
+  const moreAny = !readOnly && (morePhoto || moreCheck || moreSite || moreReturn)
   // Решение (пункт вкладки «Вопросы») открыто сейчас — в нём активная ячейка: подсветка во вкладке.
   const on = (item: PanelItem) => Boolean(active && item.groups.some((group) => group.field === active.key && group.indexes.includes(active.index)))
   // Решений полей сайта (без «Нет в правиле») — для «Ответить на N».
@@ -1007,8 +1017,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         <div className="mk-head-file">
           <Link href={paths.marking()} className="icon-button sm" aria-label="Все файлы" data-tip="Все файлы"><ArrowLeftIcon size={16} /></Link>
           <h1 data-tip={result?.fileName}>{result?.fileName ?? 'Маркировки'}</h1>
-          {/* Лист — только если есть из чего выбрать и исходный Excel хранится (без него сервер заново не разберёт). */}
-          {result && result.sheets.length > 1 && result.hasSource && <span className="mk-sheet-pick">
+          {/* Лист — только если есть из чего выбрать и исходный Excel хранится (без него сервер заново не разберёт); отправленный
+              заказ клиента лист меняет только администратор. */}
+          {result && result.sheets.length > 1 && result.hasSource && (!result.sent || isAdmin(user)) && <span className="mk-sheet-pick">
             <select aria-label="Лист" value={result.sheet} disabled={parsing || checking}
               onChange={(event) => void pickSheet(event.target.value)}>
               {result.sheets.map((sheet) => <option key={sheet} value={sheet}>{sheet}</option>)}
@@ -1018,9 +1029,10 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         </div>
         {result && <>
           <MarkingPath asks={siteAskCount > 0 ? 'current' : 'done'} check={siteAskCount > 0 ? 'ahead' : checkedClean ? 'done' : 'current'} site={copyPrimary ? 'current' : 'ahead'}
+            siteLabel={client ? 'На модерацию' : undefined}
             checkNote={check && check.checked > 0 ? (remarks.length === 0 ? 'замечаний нет' : `${remarks.length} ${plural(remarks.length, 'замечание', 'замечания', 'замечаний')}`) : ''}
             disabled={parsing} onAsks={() => pickFilter('ask')} onCheck={() => { setPanel('remarks'); setSideHidden(false) }} />
-          <div className="mk-head-actions">
+          {!readOnly && <div className="mk-head-actions">
             {/* Отмена и возврат. Стеки — в ref: каждая правка, отмена и возврат перерисовывают страницу (setResult), состояние кнопок свежее. */}
             <span className="mk-history">
               <IconButton size="sm" label="Отменить правку" tooltip="Отменить (Ctrl+Z)" aria-keyshortcuts="Control+Z"
@@ -1029,11 +1041,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                 disabled={parsing || history.current.future.length === 0} onClick={redo}><RedoIcon size={14} /></IconButton>
             </span>
             {/* Занятость действий меню «⋯» (меню закрывается — там её не видно); «Проверить» главной кнопкой показывает её сама. */}
-            {(exporting || (checking && !checkPrimary)) && <span className="mk-head-busy" role="status">{exporting ? 'Готовим Excel…' : 'Проверяем…'}</span>}
-            <IconButton ref={morePop.anchor} size="sm" label="Ещё действия" aria-haspopup="menu" aria-expanded={morePop.open} onClick={morePop.toggle}><MoreIcon size={16} /></IconButton>
-            {/* Остальные действия по ходу работы с файлом: фото, проверка, сайт; за чертой — Excel и робот. Главная кнопка
+            {checking && !checkPrimary && <span className="mk-head-busy" role="status">Проверяем…</span>}
+            {moreAny && <IconButton ref={morePop.anchor} size="sm" label="Ещё действия" aria-haspopup="menu" aria-expanded={morePop.open} onClick={morePop.toggle}><MoreIcon size={16} /></IconButton>}
+            {/* Остальные действия по ходу работы с файлом: фото, проверка, сайт; за чертой — возврат клиенту. Главная кнопка
                 этапа здесь не повторяется. Недоступный пункт — с причиной под названием. */}
-            <Menu anchor={morePop.anchor} open={morePop.open} onClose={morePop.close} align="end" width={300} label="Ещё действия" className="mk-more-menu">
+            {moreAny && <Menu anchor={morePop.anchor} open={morePop.open} onClose={morePop.close} align="end" width={300} label="Ещё действия" className="mk-more-menu">
               {/* Фото — из исходного Excel: без него оценивать нечего; администратор может выключить оценку. */}
               {morePhoto && <MenuItem icon={<CameraIcon size={16} />} onClick={() => void estimatePhotos()} disabled={parsing || checking}>
                 {estimating ? 'Смотрим фото…' : moreText('Оценить по фото', parsing ? busyReason : checking ? 'идёт проверка' : '')}</MenuItem>}
@@ -1043,18 +1055,20 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                 {checking ? 'Проверяем…' : moreText('Проверить', parsing ? busyReason : siteAskCount > 0 ? askFirst : '')}</MenuItem>}
               {moreSite && <MenuItem icon={<ExternalIcon size={16} />} onClick={() => void copy()} disabled={parsing || siteAskCount > 0}>
                 {moreText('Скопировать для сайта', parsing ? busyReason : siteAskCount > 0 ? askFirst : '')}</MenuItem>}
-              {(morePhoto || moreCheck || moreSite) && <hr />}
-              <MenuItem icon={<DownloadIcon size={16} />} onClick={() => void download()} disabled={parsing || exporting}>
-                {exporting ? 'Готовим…' : moreText('Скачать Excel', parsing ? busyReason : askCount > 0 ? `Остались ячейки без ответа: ${askCount}` : '')}</MenuItem>
-              <MenuItem icon={<CopyIcon size={16} />} onClick={() => void copyRobot()} disabled={parsing}>{moreText('Скопировать для робота', parsing ? busyReason : '')}</MenuItem>
-            </Menu>
+              {moreReturn && <>
+                {(morePhoto || moreCheck || moreSite) && <hr />}
+                <MenuItem icon={<ArrowLeftIcon size={16} />} onClick={() => void returnToClient()} disabled={parsing}>{moreText('Вернуть клиенту на доработку', parsing ? busyReason : '')}</MenuItem>
+              </>}
+            </Menu>}
             {/* Главная кнопка этапа: вопросы сайта — «Ответить»; проверки не было — «Проверить»; проверено и чисто —
-                «Скопировать для сайта»; неразобранные замечания — никакой. */}
+                «Скопировать для сайта» (клиенту — «Отправить на модерацию»); неразобранные замечания — никакой. */}
             {siteAskCount > 0 && askList.length > 0 ? <Button className="with-icon" onClick={() => openGroup(cards[0]?.items[0]?.groups[0] ?? askList[0], result)} disabled={parsing}
               aria-keyshortcuts="F8" data-tip="Следующий вопрос — F8, предыдущий — Shift+F8">Ответить на {siteN}<ArrowRightIcon size={16} /></Button>
               : checkPrimary ? <Button onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing}>Проверить</Button>
-              : copyPrimary && <Button onClick={() => void copy()} disabled={parsing}>Скопировать для сайта</Button>}
-          </div>
+              : copyPrimary && (client
+                ? <Button onClick={() => void submit()} loading={submitting} loadingText="Отправляем…" disabled={parsing}>Отправить на модерацию</Button>
+                : <Button onClick={() => void copy()} disabled={parsing}>Скопировать для сайта</Button>)}
+          </div>}
         </>}
       </header>
 
@@ -1070,18 +1084,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         <small>Вставка идёт сверху вниз: уже имеющиеся черновики перезаписываются, недостающие сайт создаёт сам.</small>
         <button type="button" className="icon-button ghost mk-copy-help-close" aria-label="Закрыть инструкцию" title="Закрыть" onClick={() => setCopied(null)}><CloseIcon /></button>
       </div>}
-      {robotCopied && <div className="mk-copy-help" role="status">
-        <p className="mk-copy-help-title">Скопировано для робота. Как заполнить на m-ark.asia:</p>
-        <ol>
-          <li>Сначала вставьте строки на m-ark.asia, как обычно («Скопировать для сайта» и Ctrl+V).</li>
-          <li>На странице черновиков m-ark.asia нажмите закладку «Робот m-ark».</li>
-          <li>В окне робота нажмите Ctrl+V, затем «Заполнить».</li>
-        </ol>
-        {/* React 19 не рендерит javascript: в href — ставим через ref; щелчок здесь ничего не запускает, ссылку перетаскивают в закладки. */}
-        <small>Закладки ещё нет? Перетащите эту ссылку на панель закладок браузера: <a ref={(link) => link?.setAttribute('href', robotBookmark())}
-          title="Перетащите на панель закладок" onClick={(event) => event.preventDefault()}>Робот m-ark</a></small>
-        <button type="button" className="icon-button ghost mk-copy-help-close" aria-label="Закрыть инструкцию для робота" title="Закрыть" onClick={() => setRobotCopied(false)}><CloseIcon /></button>
-      </div>}
+      {readOnly && <Alert tone="info">Заказ на модерации у импортера: изменения недоступны</Alert>}
       {loadState === 'notFound' && <Alert>Файл не найден: его удалили или ссылка неверная. Вернитесь к списку файлов.</Alert>}
       {error && <Alert onClose={loadState === 'error' ? undefined : () => setError('')}>{error}</Alert>}
       {result?.ai?.error && <Alert tone="warn">ИИ не ответил: {result.ai.error}, нерешённое оставлено человеку</Alert>}
@@ -1256,9 +1259,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             {remarks.length > 0 ? <>
               <div className="mk-check-head">
                 <h2>{groups.length} {plural(groups.length, 'группа', 'группы', 'групп')} · {remarkRowCount} {plural(remarkRowCount, 'строка', 'строки', 'строк')}</h2>
-                {hinted.length > 0 && <Button size="sm" onClick={() => acceptRemarks(hinted, 'head')}>Принять все подсказки ({hinted.length})</Button>}
+                {hinted.length > 0 && !readOnly && <Button size="sm" onClick={() => acceptRemarks(hinted, 'head')}>Принять все подсказки ({hinted.length})</Button>}
               </div>
-              <ul>{groups.map((group, at) => <RemarkGroupItem key={group.key} result={result} group={group}
+              <ul>{groups.map((group, at) => <RemarkGroupItem key={group.key} result={result} group={group} readOnly={readOnly}
                 onJump={(index) => setTarget({ index, key: group.field, flash: true })}
                 onAccept={() => acceptRemarks([group], at)}
                 onKeep={() => keepRemark(group, at)}
@@ -1266,11 +1269,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             </> : checkedClean ? <>
               <div className="mk-check-ok" role="status">
                 <span><CheckIcon size={16} />Замечаний нет</span>
-                <Button variant="secondary" size="sm" onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing || siteAskCount > 0}
-                  aria-describedby={siteAskCount > 0 ? recheckReason : undefined}>Проверить заново</Button>
+                {!readOnly && <Button variant="secondary" size="sm" onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing || siteAskCount > 0}
+                  aria-describedby={siteAskCount > 0 ? recheckReason : undefined}>Проверить заново</Button>}
               </div>
               {/* Почему «Проверить заново» недоступна — словами, а не только серой кнопкой; вне role="status". */}
-              {siteAskCount > 0 && <small id={recheckReason} className="mk-check-reason">Сначала ответьте на вопросы</small>}
+              {siteAskCount > 0 && !readOnly && <small id={recheckReason} className="mk-check-reason">Сначала ответьте на вопросы</small>}
             </> : <p className="mk-side-empty">Проверки ещё не было</p>}
           </div>}
           {/* Внизу панели, вне прокрутки тела. */}
@@ -1332,7 +1335,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
       {/* Ширина — в CSS (.mk-pop-cell): с ней окошко меряется уже при первом размещении. Какие ячейки заполнятся —
           задаёт выделение: выбор значения в окошке сразу заполняет все выделенные этого столбца. */}
-      {!parsing && editing && editRow && editField && editCellValue && <Popover key={`${editing.index}|${editing.key}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} className="mk-pop mk-pop-cell">
+      {!parsing && !readOnly && editing && editRow && editField && editCellValue && <Popover key={`${editing.index}|${editing.key}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} className="mk-pop mk-pop-cell">
         <CellEditor field={editField} rows={`строка ${editing.index + 1}`} cell={editCellValue} initialQuery={editing.query}
           // Список: без правки ячейку не трогаем.
           onPick={(value) => fillMany ? fillSelection(value) : answer(value, value !== editCellValue.value)}
@@ -1618,12 +1621,14 @@ type GroupProps = {
   onAccept: () => void
   onKeep: () => void
   onPick: (value: string) => void
+  // Заказ только для чтения (клиент, отправлен на модерацию) — без действий.
+  readOnly?: boolean
 }
 
 // Группа замечаний (одно поле, одно текущее значение, одно предложение): строки — ссылками, поле, первое пояснение
 // (остальные — под «ещё N пояснений»); справа — «текущее → предложение» и принять, выбрать другое значение для всех
 // строк группы (окошко) или оставить как есть.
-function RemarkGroupItem({ result, group, onJump, onAccept, onKeep, onPick }: GroupProps) {
+function RemarkGroupItem({ result, group, onJump, onAccept, onKeep, onPick, readOnly }: GroupProps) {
   const pop = usePopover()
   const [expanded, setExpanded] = useState(false)
   const field = result.fields.find((item) => item.key === group.field) ?? { key: group.field, title: group.field }
@@ -1647,14 +1652,14 @@ function RemarkGroupItem({ result, group, onJump, onAccept, onKeep, onPick }: Gr
       </button>}
     </div>
     {/* Блок действий фиксированной ширины: кнопки на одном месте во всех группах, длинное «текущее → предложение» — с многоточием. */}
-    <div className="mk-check-side">
+    {!readOnly && <div className="mk-check-side">
       {hint && <span className="mk-check-change" title={swap}>{swap}</span>}
       <div className="mk-check-actions">
         {hint && <Button size="sm" onClick={onAccept}>Принять</Button>}
         <Button ref={pop.anchor} variant="secondary" size="sm" aria-haspopup="dialog" aria-expanded={pop.open} onClick={pop.toggle}>{hint ? 'Другое ▾' : 'Изменить ▾'}</Button>
         <Button variant="secondary" size="sm" onClick={onKeep}>Оставить</Button>
       </div>
-    </div>
+    </div>}
     <Popover anchor={pop.anchor} open={pop.open} onClose={pop.close} role="dialog" label={field.title} width={360} className="mk-pop">
       <CellEditor field={field} rows={label} cell={cell}
         onPick={(value) => { pop.close(); onPick(value) }}

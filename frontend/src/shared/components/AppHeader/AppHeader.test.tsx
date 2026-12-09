@@ -20,10 +20,22 @@ describe('AppHeader: администрирование', () => {
     expect(screen.getByRole('menuitem', { name: 'Обновление данных' })).toBeTruthy()
   })
 
-  it.each(['invoicer', 'marker', 'moderator', 'translator', 'accountant', 'broker'] as const)('%s не видит админских разделов', (role) => {
+  it.each(['invoicer', 'importer', 'moderator', 'translator', 'accountant', 'broker', 'client'] as const)('%s не видит админских разделов', (role) => {
     render(<AppHeader user={user(role)} section="home" onLogout={() => {}} />)
 
     expect(screen.queryByRole('button', { name: /Администрирование/ })).toBeNull()
     expect(screen.queryByText('Решения маркировок')).toBeNull()
+  })
+})
+
+describe('AppHeader: клиент', () => {
+  it('в шапке только «Маркировки» и профиль: без «Главной», групп разделов и «Справочника»', () => {
+    render(<AppHeader user={user('client')} section="marking" onLogout={() => {}} />)
+
+    expect(screen.getByRole('link', { name: 'Маркировки' })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Главная' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Коды ТН ВЭД|Инструменты/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Справочник/ })).toBeNull()
+    expect(screen.getByRole('button', { name: /Профиль/ })).toBeTruthy()
   })
 })

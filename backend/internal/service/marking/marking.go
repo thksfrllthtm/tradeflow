@@ -1,19 +1,15 @@
 // Package marking готовит заказ на маркировку обуви для сайта m-ark.asia: читает Excel поставщика (parse.go),
-// приводит значения к выпадающим спискам сайта словарём (здесь) и выгружает таблицу в Excel (Export).
+// приводит значения к выпадающим спискам сайта словарём (здесь); таблицу на сайт копирует страница («Скопировать для сайта»).
 // Что словарь не решил, остаётся в статусе pending — его решает ИИ или человек поверх пакета.
 package marking
 
 import (
-	"bytes"
 	_ "embed"
 	"encoding/json"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
-	"github.com/xuri/excelize/v2"
 )
 
 // MaxRows — больше строк в одном заказе не бывает.
@@ -176,36 +172,6 @@ func (r *Result) AskPending(note string) {
 			}
 		}
 	}
-}
-
-// Export — xlsx: заголовки сайта и правила маркировок и строки; ячейки, где нужен человек, залиты жёлтым.
-func Export(rows []Row) (*bytes.Buffer, error) {
-	if len(rows) > MaxRows {
-		return nil, &service.ValidationError{Field: "rows", Message: "Слишком много строк: больше 5000"}
-	}
-	book := excelize.NewFile()
-	defer book.Close()
-	sheet := book.GetSheetName(0)
-	bold, _ := book.NewStyle(&excelize.Style{Font: &excelize.Font{Bold: true}})
-	yellow, _ := book.NewStyle(&excelize.Style{Fill: excelize.Fill{Type: "pattern", Pattern: 1, Color: []string{"FFFF00"}}})
-	for c, field := range Fields() {
-		cell, _ := excelize.CoordinatesToCellName(c+1, 1)
-		if err := book.SetCellStr(sheet, cell, field.Title); err != nil {
-			return nil, err
-		}
-		_ = book.SetCellStyle(sheet, cell, cell, bold)
-		for r, row := range rows {
-			value := row.Cells[field.Key]
-			cell, _ := excelize.CoordinatesToCellName(c+1, r+2)
-			if err := book.SetCellStr(sheet, cell, value.Value); err != nil {
-				return nil, err
-			}
-			if value.Status == StatusAsk {
-				_ = book.SetCellStyle(sheet, cell, cell, yellow)
-			}
-		}
-	}
-	return book.WriteToBuffer()
 }
 
 // --- словарь ---

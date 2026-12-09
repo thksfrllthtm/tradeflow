@@ -198,9 +198,6 @@ func TestPendingApplyAsk(t *testing.T) {
 	if len(result.Pending()) != 0 {
 		t.Errorf("остались pending: %+v", result.Pending())
 	}
-	if _, err := Export(result.Rows); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // Проверено программой: только после проверки; строка с вопросом или в замечании — нет; строка изменилась после
@@ -213,19 +210,19 @@ func TestCheckedCount(t *testing.T) {
 	rows := []Row{row(2, "Чёрный", StatusOK), row(3, "Белый", StatusOK), row(4, "", StatusAsk), row(5, "Синий", StatusOK)}
 	prints := rowPrints(rows)
 	remarks := []Remark{{Rows: []int{3}, Field: "color"}}
-	if got := checkedCount(rows, false, prints, nil); got != 0 {
+	if got := checkedCount(rows, false, prints, nil, false); got != 0 {
 		t.Errorf("без проверки: %d", got)
 	}
-	if got := checkedCount(rows, true, prints, remarks); got != 2 {
+	if got := checkedCount(rows, true, prints, remarks, false); got != 2 {
 		t.Errorf("после проверки: %d", got)
 	}
 	edited := []Row{row(2, "Красный", StatusOK), row(3, "Белый", StatusOK), row(4, "", StatusAsk), row(5, "Синий", StatusFixed), row(6, "Синий", StatusOK)}
 	edited[3].Cells["color"] = Cell{Value: "Синий", Status: StatusFixed, Note: "подсказка", By: ByHuman}
 	edited[3].Cells["heel"] = Cell{Status: StatusOK}
-	if got := checkedCount(edited, true, prints, remarks); got != 1 {
+	if got := checkedCount(edited, true, prints, remarks, false); got != 1 {
 		t.Errorf("строка 2 изменена, строки 6 нет в отпечатках: %d", got)
 	}
-	if got := checkedCount(edited, true, nil, remarks); got != 3 {
+	if got := checkedCount(edited, true, nil, remarks, false); got != 3 {
 		t.Errorf("проверка до отпечатков: %d", got)
 	}
 	if rowPrint(row(2, "Чёрный", StatusOK)) == rowPrint(row(2, "Чёрны", StatusOK)) {
@@ -272,7 +269,7 @@ func TestRowPrintRuleCells(t *testing.T) {
 		if tc.same {
 			want = 1
 		}
-		if got := checkedCount([]Row{row}, true, prints, nil); got != want {
+		if got := checkedCount([]Row{row}, true, prints, nil, false); got != want {
 			t.Errorf("%s: проверено %d, ожидалось %d", tc.name, got, want)
 		}
 	}
@@ -323,11 +320,48 @@ func TestCheckedCountBounds(t *testing.T) {
 		{"несколько замечаний", true, all, []Remark{{Rows: []int{2}}, {Rows: []int{4}}, {Rows: []int{2}}}, 2},
 		{"замечание без строк", true, all, []Remark{{Field: "color"}}, 4},
 	} {
-		if got := checkedCount(rows, tc.checked, tc.prints, tc.remarks); got != tc.want {
+		if got := checkedCount(rows, tc.checked, tc.prints, tc.remarks, false); got != tc.want {
 			t.Errorf("%s: %d, ожидалось %d", tc.name, got, tc.want)
 		}
 	}
-	if got := checkedCount(nil, true, nil, nil); got != 0 {
+	if got := checkedCount(nil, true, nil, nil, false); got != 0 {
 		t.Errorf("пустая таблица: %d", got)
 	}
+}
+
+// Для клиента (без полей правила): вопрос и замечание в столбце правила строку не держат, в поле сайта — держат.
+func TestCheckedCountWithoutRuleFields(t *testing.T) {
+	rows := []Row{
+		{SourceRow: 2, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK}, "tnved": {Status: StatusAsk}}},
+		{SourceRow: 3, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK}, "color": {Status: StatusAsk}}},
+		{SourceRow: 4, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK}}},
+		{SourceRow: 5, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK}}},
+	}
+	prints := rowPrints(rows)
+	remarks := []Remark{{Rows: []int{4}, Field: "kpved"}, {Rows: []int{5}, Field: "color"}}
+	if got := checkedCount(rows, true, prints, remarks, false); got != 0 {
+		t.Errorf("со столбцами правила: %d", got)
+	}
+	if got := checkedCount(rows, true, prints, remarks, true); got != 2 {
+		t.Errorf("без столбцов правила: %d", got)
+	}
+}
+
+// ClientView: без полей правила в списке полей, в ячейках строк и в замечаниях проверки; знаки «Нет» и поля сайта
+// остаются.
+func TestClientView(t *testing.T) {
+	view := &FileView{Result: &Result{Fields: Fields(), Rows: []Row{{SourceRow: 2, Cells: map[string]Cell{
+		"brand": {Value: "BONAVI"}, "gpc": {Value: "10001076"}, "document": {Value: "Декларация"}, "conformityMark": {Value: "Нет"}}}}},
+		Check: &CheckResponse{Remarks: []Remark{{Rows: []int{2}, Field: "tnved"}, {Rows: []int{2}, Field: "color"}}}}
+	ClientView(view)
+	if len(view.Fields) != len(fieldOrder)+len(markFields) || slices.ContainsFunc(view.Fields, func(f Field) bool { return f.Rule }) {
+		t.Errorf("поля %+v", view.Fields)
+	}
+	if cells := view.Rows[0].Cells; len(cells) != 2 || cells["brand"].Value != "BONAVI" || cells["conformityMark"].Value != "Нет" {
+		t.Errorf("ячейки %+v", cells)
+	}
+	if len(view.Check.Remarks) != 1 || view.Check.Remarks[0].Field != "color" {
+		t.Errorf("замечания %+v", view.Check.Remarks)
+	}
+	ClientView(&FileView{Result: &Result{}}) // без проверки — не падает
 }

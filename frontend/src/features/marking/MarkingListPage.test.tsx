@@ -12,7 +12,7 @@ vi.mock('./markingApi', () => ({ markingApi: { files: vi.fn(), createFile: vi.fn
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
 const admin: User = { id: 7, name: 'Админ', email: 'admin@example.com', role: 'admin' }
-const marker: User = { ...admin, role: 'marker' }
+const importer: User = { ...admin, role: 'importer' }
 
 const files = vi.mocked(markingApi.files)
 const createFile = vi.mocked(markingApi.createFile)
@@ -24,7 +24,7 @@ const local = (...parts: [number, number, number, number, number]) => new Date(.
 
 const summary = (extra: Partial<MarkingFileSummary> & { id: number; name: string }): MarkingFileSummary => ({
   sheet: '', rows: 1, ready: 1, ask: 0, checked: false, remarks: 0, checkedRows: 0, sent: 0, processing: 0, received: 0,
-  exportedAt: null, hasSource: true, createdByName: 'Alina', createdAt: local(2026, 10, 28, 10, 0), ...extra,
+  exportedAt: null, hasSource: true, createdBy: 7, createdByName: 'Alina', createdAt: local(2026, 10, 28, 10, 0), ...extra,
 })
 
 // Новые сверху: нужно действие; в работе; на модерации; маркировки получены (прошлый год, создатель неизвестен).
@@ -198,8 +198,8 @@ describe('MarkingListPage', () => {
       expect(within(row('старый.xls')).getByText('5 строк · 30.12.2025, 11:00')).toBeTruthy()
     })
 
-    it('имени сотрудника под файлом нет ни у администратора, ни у маркировщика — оно в колонке «Клиент»', async () => {
-      for (const actor of [admin, marker]) {
+    it('имени сотрудника под файлом нет ни у администратора, ни у импортера — оно в колонке «Клиент»', async () => {
+      for (const actor of [admin, importer]) {
         await openList(actor)
         const file = row('Ёлки.xlsx').querySelector('td.mkl-file-col') as HTMLElement
         expect(file.querySelector('.mkl-sub')?.textContent).toBe('316 строк · 27.11, 18:30')
@@ -276,8 +276,8 @@ describe('MarkingListPage', () => {
       expect(window.location.pathname).toBe('/marking-rules')
     })
 
-    it('маркировщику кнопки «Правила маркировок» нет', async () => {
-      await openList(marker)
+    it('импортеру кнопки «Правила маркировок» нет', async () => {
+      await openList(importer)
 
       expect(screen.queryByRole('button', { name: 'Правила маркировок' })).toBeNull()
     })
@@ -517,6 +517,23 @@ describe('MarkingListPage', () => {
 
       expect(await screen.findByText('нет доступа')).toBeTruthy()
       expect(screen.getByRole('link', { name: 'заказ.xlsx' })).toBeTruthy()
+    })
+
+    it('корзина: администратору — у всех; остальным — только у своих; клиенту — только у своих неотправленных', async () => {
+      const own = (id: number, name: string, createdBy: number | null, sent = 0) => summary({ id, name, createdBy, sent, rows: 5, ready: 5 })
+      files.mockResolvedValue([own(3, 'заказ.xlsx', 9), own(2, 'отправлен.xlsx', 9, 5), own(1, 'чужой.xlsx', 8)])
+      const trash = (name: string) => within(row(name)).queryByRole('button', { name: 'Удалить заказ' }) !== null
+
+      await openList()
+      expect([trash('заказ.xlsx'), trash('отправлен.xlsx'), trash('чужой.xlsx')]).toEqual([true, true, true])
+      cleanup()
+
+      await openList({ ...admin, id: 9, role: 'client' })
+      expect([trash('заказ.xlsx'), trash('отправлен.xlsx'), trash('чужой.xlsx')]).toEqual([true, false, false])
+      cleanup()
+
+      await openList({ ...admin, id: 9, role: 'importer' })
+      expect([trash('заказ.xlsx'), trash('отправлен.xlsx'), trash('чужой.xlsx')]).toEqual([true, true, false])
     })
   })
 })

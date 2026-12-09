@@ -167,10 +167,11 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
                             : <div className="mkl-attention">{attention.map((chip) => <span key={chip.label} className="badge warn" data-tip={chip.tip}>{chip.label}</span>)}</div>}
                         </td>
                         <td className="mkl-state-col"><span className={`badge ${state.tone}`}>{state.label}</span></td>
-                        {/* Щелчок рядом с кнопкой не открывает файл. */}
+                        {/* Щелчок рядом с кнопкой не открывает файл. Удалить — администратору любой заказ, остальным свой;
+                            клиенту — только пока не отправлен на модерацию (проверяет и сервер). */}
                         <td className="mkl-menu-col" onClick={(event) => event.stopPropagation()}>
-                          <IconButton size="sm" tone="danger" className="ghost" label="Удалить заказ" disabled={removing !== 0} loading={removing === item.id}
-                            onClick={() => void remove(item)}><TrashIcon /></IconButton>
+                          {(admin || item.createdBy === user.id && (user.role !== 'client' || item.sent === 0)) && <IconButton size="sm" tone="danger" className="ghost" label="Удалить заказ" disabled={removing !== 0} loading={removing === item.id}
+                            onClick={() => void remove(item)}><TrashIcon /></IconButton>}
                         </td>
                       </tr>
                     })}

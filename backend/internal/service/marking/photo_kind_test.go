@@ -36,7 +36,7 @@ func (r *kindFiles) MarkingFileCheckState(ctx context.Context, id int64) (reposi
 }
 
 // SaveMarkingTable — как условный UPDATE репозитория: только на том же листе.
-func (r *kindFiles) SaveMarkingTable(_ context.Context, in *repository.MarkingFile, _ bool) error {
+func (r *kindFiles) SaveMarkingTable(_ context.Context, in *repository.MarkingFile, _, _ bool) error {
 	if in.Sheet != r.file.Sheet {
 		return repository.ErrMarkingSheetChanged
 	}

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/marking"
 	"github.com/gin-gonic/gin"
 )
 
@@ -22,31 +23,35 @@ func (s *Server) requireUser(c *gin.Context) {
 		unauthorized(c)
 		return
 	}
-	if user.Role == repository.RoleMarker && !markerAllowed(c.Request.Method, c.FullPath()) {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел недоступен маркировщику", "code": "forbidden"}})
+	if !sectionAllowed(user.Role, c.Request.Method, c.FullPath()) {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел недоступен", "code": "forbidden"}})
 		return
 	}
 	c.Set(userContextKey, user)
 	c.Next()
 }
 
-// markerPrefixes — белый список маркировщика: вход, «Маркировки», чат справки на главной (фото его вопросов — тоже)
-// и группа «Коды ТН ВЭД» (номенклатура с антидемпингом и СУР, база решений, справочник товаров, ТРОИС). Любой
-// другой (и новый) раздел закрыт. Права внутри — как у бухгалтера: админские действия закрывает requireAdmin,
-// подбор по сметам — requireEstimates.
-var markerPrefixes = []string{
-	"/api/auth", "/api/marking", "/api/tnved-agent", "/api/photos",
-	"/api/tnved-nomenclature", "/api/tnved-antidumping", "/api/risk-indicators", "/api/code-decisions",
-	"/api/product-directory", "/api/trademarks",
+// sectionPrefixes — белые списки ролей с ограниченным доступом; любой другой (и новый) раздел им закрыт.
+// Импортер: вход, «Маркировки», чат справки на главной (фото его вопросов — тоже) и группа «Коды ТН ВЭД» (номенклатура
+// с антидемпингом и СУР, база решений, справочник товаров, ТРОИС); права внутри — как у бухгалтера: админские
+// действия закрывает requireAdmin, подбор по сметам — requireEstimates. Клиент: только вход и «Маркировки».
+var sectionPrefixes = map[string][]string{
+	repository.RoleImporter: {
+		"/api/auth", "/api/marking", "/api/tnved-agent", "/api/photos",
+		"/api/tnved-nomenclature", "/api/tnved-antidumping", "/api/risk-indicators", "/api/code-decisions",
+		"/api/product-directory", "/api/trademarks",
+	},
+	repository.RoleClient: {"/api/auth", "/api/marking"},
 }
 
-// markerAllowed — открыт ли маршрут (c.FullPath()) маркировщику: префикс целиком или с «/» после него
-// (/api/trademarks — да, /api/trademarksX — нет), плюс чтение «Справочника» в шапке (GET /api/hints).
-func markerAllowed(method, path string) bool {
-	if method == http.MethodGet && path == "/api/hints" {
+// sectionAllowed — открыт ли маршрут (c.FullPath()) роли: роль без белого списка — да; иначе префикс целиком или с «/»
+// после него (/api/trademarks — да, /api/trademarksX — нет), импортеру ещё чтение «Справочника» в шапке (GET /api/hints).
+func sectionAllowed(role, method, path string) bool {
+	prefixes, limited := sectionPrefixes[role]
+	if !limited || role == repository.RoleImporter && method == http.MethodGet && path == "/api/hints" {
 		return true
 	}
-	return slices.ContainsFunc(markerPrefixes, func(prefix string) bool {
+	return slices.ContainsFunc(prefixes, func(prefix string) bool {
 		return path == prefix || strings.HasPrefix(path, prefix+"/")
 	})
 }
@@ -70,19 +75,22 @@ func (s *Server) requireTranslator(c *gin.Context) {
 	c.Next()
 }
 
-// requireMarking follows requireUser on «Маркировки»: markers, moderators and administrators only.
+// requireMarking follows requireUser on «Маркировки»: importers, clients, moderators and administrators only.
 func (s *Server) requireMarking(c *gin.Context) {
-	if role := currentUser(c).Role; role != repository.RoleAdmin && role != repository.RoleMarker && role != repository.RoleModerator {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел «Маркировки» доступен маркировщикам, модераторам и администратору", "code": "forbidden"}})
+	if role := currentUser(c).Role; role != repository.RoleAdmin && role != repository.RoleImporter && role != repository.RoleModerator && role != repository.RoleClient {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел «Маркировки» доступен импортерам, клиентам, модераторам и администратору", "code": "forbidden"}})
 		return
 	}
 	c.Next()
 }
 
-// requireOwnMarkingFile follows requireMarking on /api/marking/files/:id: a marker works only with own files,
-// someone else's file (or one without an uploader) answers 404 like a missing one; an administrator works with all.
-func (s *Server) requireOwnMarkingFile(c *gin.Context) {
-	if currentUser(c).IsAdmin() {
+// requireMarkingFile follows requireMarking on /api/marking/files/:id. An administrator works with every file, the
+// uploader with own files — except a client's order sent for moderation: the client only reads it (GET), any change
+// answers 409. An importer also works with other users' orders sent for moderation, but neither deletes them nor
+// changes their sheet (403). Any other file (or one without an uploader) answers 404 like a missing one.
+func (s *Server) requireMarkingFile(c *gin.Context) {
+	user := currentUser(c)
+	if user.IsAdmin() {
 		c.Next()
 		return
 	}
@@ -91,8 +99,19 @@ func (s *Server) requireOwnMarkingFile(c *gin.Context) {
 		c.Abort()
 		return
 	}
-	owner, err := s.marking.FileOwner(c.Request.Context(), id)
-	if err == nil && owner != currentUser(c).ID {
+	owner, sent, err := s.marking.FileAccess(c.Request.Context(), id)
+	switch {
+	case err != nil:
+	case owner == user.ID:
+		if user.Role == repository.RoleClient && sent && c.Request.Method != http.MethodGet {
+			err = &marking.ConflictError{Message: "Заказ на модерации: изменения недоступны"}
+		}
+	case user.Role == repository.RoleImporter && sent:
+		if path := c.FullPath(); c.Request.Method == http.MethodDelete && path == "/api/marking/files/:id" || path == "/api/marking/files/:id/sheet" {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Удалить заказ или сменить его лист может только владелец", "code": "forbidden"}})
+			return
+		}
+	default:
 		err = repository.ErrNotFound
 	}
 	if err != nil {
@@ -101,6 +120,17 @@ func (s *Server) requireOwnMarkingFile(c *gin.Context) {
 		return
 	}
 	c.Next()
+}
+
+// requireRoles follows requireMarking on a route open only to these roles; anyone else gets 403 with message.
+func requireRoles(message string, roles ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !slices.Contains(roles, currentUser(c).Role) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": message, "code": "forbidden"}})
+			return
+		}
+		c.Next()
+	}
 }
 
 // requireNCT follows requireUser on «Получение NTIN»: accountants and administrators only.
@@ -113,28 +143,28 @@ func (s *Server) requireNCT(c *gin.Context) {
 }
 
 // requireEstimates follows requireUser on estimates, price matching and agent runs for estimate rows:
-// closed to translators, accountants and markers.
+// closed to translators, accountants and importers.
 func (s *Server) requireEstimates(c *gin.Context) {
-	if role := currentUser(c).Role; role == repository.RoleTranslator || role == repository.RoleAccountant || role == repository.RoleMarker {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел недоступен переводчику, бухгалтеру и маркировщику", "code": "forbidden"}})
+	if role := currentUser(c).Role; role == repository.RoleTranslator || role == repository.RoleAccountant || role == repository.RoleImporter {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел недоступен переводчику, бухгалтеру и импортеру", "code": "forbidden"}})
 		return
 	}
 	c.Next()
 }
 
-// requireCeramics follows requireUser on «Керамика»: closed to translators, accountants, brokers and markers.
+// requireCeramics follows requireUser on «Керамика»: closed to translators, accountants, brokers and importers.
 func (s *Server) requireCeramics(c *gin.Context) {
-	if role := currentUser(c).Role; role == repository.RoleTranslator || role == repository.RoleAccountant || role == repository.RoleBroker || role == repository.RoleMarker {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел «Керамика» недоступен переводчику, бухгалтеру, брокеру и маркировщику", "code": "forbidden"}})
+	if role := currentUser(c).Role; role == repository.RoleTranslator || role == repository.RoleAccountant || role == repository.RoleBroker || role == repository.RoleImporter {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел «Керамика» недоступен переводчику, бухгалтеру, брокеру и импортеру", "code": "forbidden"}})
 		return
 	}
 	c.Next()
 }
 
-// requireExportCheck follows requireUser on the export declaration check: closed to accountants, brokers and markers.
+// requireExportCheck follows requireUser on the export declaration check: closed to accountants, brokers and importers.
 func (s *Server) requireExportCheck(c *gin.Context) {
-	if role := currentUser(c).Role; role == repository.RoleAccountant || role == repository.RoleBroker || role == repository.RoleMarker {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Сверка с экспортной декларацией недоступна бухгалтеру, брокеру и маркировщику", "code": "forbidden"}})
+	if role := currentUser(c).Role; role == repository.RoleAccountant || role == repository.RoleBroker || role == repository.RoleImporter {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Сверка с экспортной декларацией недоступна бухгалтеру, брокеру и импортеру", "code": "forbidden"}})
 		return
 	}
 	c.Next()

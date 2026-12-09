@@ -62,13 +62,14 @@ const (
 	RoleTranslator = "translator" // только раздел «Переводчик» и общие справочники
 	RoleBroker     = "broker"     // права инвойсера, кроме сверки, керамики и «Переводчика»
 	RoleAccountant = "accountant" // «Получение NTIN» (без настроек НКТ) и справочники; без смет, керамики и сверки экспортной
-	RoleMarker     = "marker"     // только «Маркировки», свои файлы
+	RoleImporter   = "importer"   // «Импортер»: только «Маркировки» (свои заказы и отправленные клиентами на модерацию) и «Коды ТН ВЭД»
+	RoleClient     = "client"     // «Клиент»: только «Маркировки», свои заказы, без столбцов правила
 	RoleModerator  = "moderator"  // права инвойсера плюс «Маркировки» (свои файлы, без решений и настроек)
 )
 
 func ValidRole(role string) bool {
 	switch role {
-	case RoleAdmin, RoleInvoicer, RoleTranslator, RoleBroker, RoleAccountant, RoleMarker, RoleModerator:
+	case RoleAdmin, RoleInvoicer, RoleTranslator, RoleBroker, RoleAccountant, RoleImporter, RoleModerator, RoleClient:
 		return true
 	}
 	return false

@@ -4,7 +4,7 @@ import { currentStage, orderAttention, orderCounts, orderMatches, orderStages, o
 
 const item = (extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
   id: 1, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 10, ready: 10, ask: 0, checked: false, remarks: 0,
-  checkedRows: 0, sent: 0, processing: 0, received: 0, exportedAt: null, hasSource: true, createdByName: 'Alina',
+  checkedRows: 0, sent: 0, processing: 0, received: 0, exportedAt: null, hasSource: true, createdBy: 7, createdByName: 'Alina',
   createdAt: '2026-11-28T10:00:00Z', ...extra,
 })
 // Все пять этапов пройдены.

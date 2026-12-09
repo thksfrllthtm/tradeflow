@@ -73,7 +73,7 @@ describe('markingApi.file', () => {
   it('старый сервер без новых полей — запасные значения', async () => {
     fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', fields: [], rows: [] }))
 
-    expect(await markingApi.file(12)).toMatchObject({ ai: { used: [], error: '' }, check: null, exportedAt: null, hasSource: false, photoKinds: true })
+    expect(await markingApi.file(12)).toMatchObject({ ai: { used: [], error: '' }, check: null, exportedAt: null, hasSource: false, photoKinds: true, sent: false })
   })
 
   it('photoKinds: false от сервера сохраняется', async () => {
@@ -101,7 +101,7 @@ describe('markingApi.files', () => {
 
     expect(await markingApi.files()).toEqual([{ id: 3, name: 'заказ.xlsx', sheet: '', rows: 0, ready: 0, ask: 0, checked: false, remarks: 0,
       checkedRows: 0, sent: 0, processing: 0, received: 0,
-      exportedAt: null, hasSource: false, createdByName: '', createdAt: '' }])
+      exportedAt: null, hasSource: false, createdBy: null, createdByName: '', createdAt: '' }])
   })
 })
 
@@ -169,12 +169,11 @@ describe('markingApi.photos', () => {
   })
 })
 
-describe('markingApi.robotData', () => {
-  it('GET данных робота m-ark — тело как есть', async () => {
-    const body = { etlMarkRobot: 1, file: 'заказ.xlsx', rows: [{ row: 2 }] }
-    fetchMock.mockResolvedValue(json(body))
-
-    expect(await markingApi.robotData(12)).toEqual(body)
-    expect(sent()).toMatchObject({ url: '/api/marking/files/12/robot', method: 'GET' })
+describe('markingApi.submitFile и returnFile', () => {
+  it('POST без тела на submit и return', async () => {
+    await markingApi.submitFile(12)
+    expect(sent()).toMatchObject({ url: '/api/marking/files/12/submit', method: 'POST', body: undefined })
+    await markingApi.returnFile(12)
+    expect(sent()).toMatchObject({ url: '/api/marking/files/12/return', method: 'POST', body: undefined })
   })
 })
