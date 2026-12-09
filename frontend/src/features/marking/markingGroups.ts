@@ -233,16 +233,6 @@ export function rowMatches(row: MarkingRow, filter: RowFilter, remarkRows?: Read
   return filter === 'all' || Object.values(row.cells).some((cell) => cell.status === filter)
 }
 
-// Таблица для вставки на m-ark.asia по Ctrl+V — как диапазон из Excel: заголовки сайта первой строкой, ячейки через
-// табуляцию, строки через \r\n (и в конце). Табуляция или перевод строки внутри значения сломали бы сетку — пробел.
-// Поля правила маркировок (rule) сайт не принимает — только прежние столбцы.
-const clip = (text: string) => text.replace(/\r\n|[\t\r\n]/g, ' ')
-export function toClipboardText(result: MarkingResult): string {
-  const fields = result.fields.filter((field) => !field.rule)
-  const lines = [fields.map((field) => clip(field.title)), ...result.rows.map((row) => fields.map((field) => clip(row.cells[field.key]?.value ?? '')))]
-  return lines.map((line) => `${line.join('\t')}\r\n`).join('')
-}
-
 export type AskGroup = { key: string; field: string; text: string; note: string; value: string; indexes: number[] }
 // Вопросы, на которые отвечают разом: вопрос количеств (reason boxes/sizes) — каждый сам по себе; поле правила — по
 // пояснению; пустой текст в файле — один на поле; иначе тот же текст (sourceKey) и то же значение.
@@ -351,7 +341,7 @@ function ruleText(note: string): Pick<PanelItem, 'label' | 'note' | 'combo'> {
 // Карточки вкладки «Вопросы» из групп askGroups (groups — по этой таблице). Обычное поле — своя карточка, пункт — группа
 // («текст» из файла, «(пусто)», у вопроса количеств — «Строка N»); поля правила — одна карточка, пункт — одно пояснение
 // во всех полях правила (одни и те же сочетания не повторяются в каждом столбце). Карточки полей — по убыванию строк,
-// «Нет в правиле» — последней (сначала то, без чего не скопировать на сайт); пункты — по убыванию count; при равенстве у
+// «Нет в правиле» — последней (сначала то, без чего не отправить на модерацию); пункты — по убыванию count; при равенстве у
 // поля — порядок групп (как askGroups), у правила — по наименьшей строке среди всех его групп (не зависит от того,
 // какое поле правила сейчас первое с вопросами).
 export function panelItems(result: MarkingResult, groups: AskGroup[]): PanelCard[] {

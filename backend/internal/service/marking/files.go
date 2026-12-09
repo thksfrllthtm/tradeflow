@@ -39,7 +39,6 @@ type FileRepository interface {
 	SaveMarkingCheck(ctx context.Context, file *repository.MarkingFile) error
 	MarkMarkingSent(ctx context.Context, id int64, updatedAt time.Time) error
 	MarkMarkingReturned(ctx context.Context, id int64) error
-	MarkMarkingExported(ctx context.Context, id int64) error
 	DeleteMarkingFile(ctx context.Context, id int64) error
 }
 
@@ -62,7 +61,6 @@ type FileView struct {
 	Check         *CheckResponse `json:"check"`
 	Sent          bool           `json:"sent"`
 	ReturnedAt    *time.Time     `json:"returnedAt"`
-	ExportedAt    *time.Time     `json:"exportedAt"`
 	HasSource     bool           `json:"hasSource"`
 	PhotoKinds    bool           `json:"photoKinds"`
 	CreatedBy     *int64         `json:"createdBy"`
@@ -324,7 +322,7 @@ func (s *Service) File(ctx context.Context, id int64) (*FileView, error) {
 	}
 	view := &FileView{
 		ID: file.ID, Result: &Result{FileName: file.Name, Sheet: file.Sheet, Fields: Fields()}, AI: AIStatus{Used: []string{}},
-		Sent: file.SentCount > 0, ReturnedAt: file.ReturnedAt, ExportedAt: file.ExportedAt, HasSource: file.SourceKey != "",
+		Sent: file.SentCount > 0, ReturnedAt: file.ReturnedAt, HasSource: file.SourceKey != "",
 		CreatedBy: file.CreatedBy, CreatedByName: file.CreatedByName, CreatedAt: file.CreatedAt,
 	}
 	if err := json.Unmarshal(file.Sheets, &view.Sheets); err != nil {
@@ -503,8 +501,8 @@ func knownField(key string) bool {
 	return slices.ContainsFunc(fieldOrder, isKey) || slices.ContainsFunc(markFields, isKey) || slices.ContainsFunc(ruleFields, isKey)
 }
 
-// ChangeSheet — разобрать сохранённый исходник заново по другому листу (с ИИ, как при загрузке); проверка и
-// отметка о выгрузке сбрасываются. Исходник не хранится — ошибка проверки.
+// ChangeSheet — разобрать сохранённый исходник заново по другому листу (с ИИ, как при загрузке); проверка
+// сбрасывается. Исходник не хранится — ошибка проверки.
 func (s *Service) ChangeSheet(ctx context.Context, id int64, sheet string) (*FileView, error) {
 	if strings.TrimSpace(sheet) == "" {
 		return nil, &service.ValidationError{Field: "sheet", Message: "Выберите лист"}
@@ -604,11 +602,6 @@ func (s *Service) CheckFile(ctx context.Context, id int64) (*CheckResponse, erro
 		return nil, err
 	}
 	return response, nil
-}
-
-// MarkExported — отметка о выгрузке (скопировали для сайта).
-func (s *Service) MarkExported(ctx context.Context, id int64) error {
-	return s.files.MarkMarkingExported(ctx, id)
 }
 
 // Submit — отправить заказ на модерацию (sent_count = row_count, пометка о возврате снимается); кто может — решает

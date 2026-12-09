@@ -113,7 +113,7 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
       {empty ? <DropZone accept=".xlsx,.xls" disabled={parsing !== ''} label="Excel поставщика" onFile={(upload) => void create(upload)}
           title={parsing ? 'Разбираем файл…' : 'Перетащите Excel поставщика сюда'}
           hint="или нажмите, чтобы выбрать файл .xlsx или .xls"
-          steps={['Словарь и ИИ подставят значения из списков m-ark.asia', 'Ответьте на вопросы, ИИ проверит таблицу', 'Готовую таблицу скопируйте для загрузки на сайт']} />
+          steps={['Словарь и ИИ подставят значения из списков m-ark.asia', 'Ответьте на вопросы, ИИ проверит таблицу', 'Готовую таблицу отправьте на модерацию']} />
         // Первая загрузка — только «Загружаем…»: таблица с поиском не мелькает перед зоной загрузки.
         : loading && items.length === 0 ? <p className="loading-text">Загружаем…</p>
         : <>

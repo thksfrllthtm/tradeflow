@@ -94,7 +94,7 @@ func (r *markingRepository) MarkingFiles(_ context.Context, userID int64, withSe
 		}
 		items = append(items, repository.MarkingFileSummary{ID: f.ID, Name: f.Name, Sheet: f.Sheet, Rows: f.RowCount,
 			Ready: f.ReadyCount, Ask: f.AskCount, Checked: f.CheckedAt != nil, Remarks: f.RemarkCount, CheckedRows: f.CheckedCount,
-			Sent: f.SentCount, Processing: f.ProcessingCount, Received: f.ReceivedCount, ExportedAt: f.ExportedAt,
+			Sent: f.SentCount, Processing: f.ProcessingCount, Received: f.ReceivedCount,
 			ReturnedAt: f.ReturnedAt, HasSource: f.SourceKey != "", CreatedBy: f.CreatedBy, CreatedByName: "Alina", CreatedAt: f.CreatedAt})
 	}
 	return items, nil
@@ -185,7 +185,7 @@ func (r *markingRepository) ReplaceMarkingSheet(_ context.Context, in *repositor
 	file.Sheets, file.Sheet, file.TableRows = in.Sheets, in.Sheet, in.TableRows
 	file.RowCount, file.ReadyCount, file.AskCount = in.RowCount, in.ReadyCount, in.AskCount
 	file.Remarks, file.RemarkCount, file.CheckCount, file.CheckAI = repository.JSON("[]"), 0, 0, repository.JSON("{}")
-	file.CheckedAt, file.ExportedAt, file.CheckedCount, file.CheckedRows = nil, nil, 0, nil
+	file.CheckedAt, file.CheckedCount, file.CheckedRows = nil, 0, nil
 	file.SentCount, file.ProcessingCount, file.ReceivedCount = 0, 0, 0
 	return nil
 }
@@ -203,15 +203,6 @@ func (r *markingRepository) SaveMarkingCheck(_ context.Context, in *repository.M
 	file.Remarks, file.RemarkCount, file.CheckCount, file.CheckAI, file.CheckedAt = in.Remarks, in.RemarkCount, in.CheckCount, in.CheckAI, &now
 	file.CheckedRows, file.CheckedCount = in.CheckedRows, in.CheckedCount
 	return nil
-}
-
-func (r *markingRepository) MarkMarkingExported(_ context.Context, id int64) error {
-	file, err := r.file(id)
-	if err == nil {
-		now := time.Now()
-		file.ExportedAt = &now
-	}
-	return err
 }
 
 func (r *markingRepository) DeleteMarkingFile(_ context.Context, id int64) error {
@@ -321,7 +312,6 @@ var markingRoutes = []struct{ method, path, body string }{
 	{http.MethodPost, "/api/marking/files/1/sheet", `{"sheet":"Лист1"}`},
 	{http.MethodPost, "/api/marking/files/1/check", ""},
 	{http.MethodPost, "/api/marking/files/1/photo-kinds", ""},
-	{http.MethodPost, "/api/marking/files/1/exported", ""},
 	{http.MethodPost, "/api/marking/files/1/submit", ""},
 	{http.MethodGet, "/api/marking/files/1/photos", ""},
 	{http.MethodGet, "/api/marking/files/1/photos/2", ""},
@@ -425,9 +415,9 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 
 // fileKeys, listKeys — ключи ответов «файл» и строки списка из задания: frontend читает ровно их.
 var (
-	fileKeys = []string{"ai", "check", "createdAt", "createdBy", "createdByName", "exportedAt", "fields", "fileName", "hasSource", "id", "photoKinds", "returnedAt",
+	fileKeys = []string{"ai", "check", "createdAt", "createdBy", "createdByName", "fields", "fileName", "hasSource", "id", "photoKinds", "returnedAt",
 		"rows", "sent", "sheet", "sheets"}
-	listKeys = []string{"ask", "checked", "checkedRows", "createdAt", "createdBy", "createdByName", "exportedAt", "hasSource", "id", "name",
+	listKeys = []string{"ask", "checked", "checkedRows", "createdAt", "createdBy", "createdByName", "hasSource", "id", "name",
 		"processing", "ready", "received", "remarks", "returnedAt", "rows", "sent", "sheet"}
 )
 
@@ -479,7 +469,6 @@ type fileResponse struct {
 		Error *string  `json:"error"`
 	} `json:"ai"`
 	Check      *marking.CheckResponse `json:"check"`
-	ExportedAt *time.Time             `json:"exportedAt"`
 	HasSource  bool                   `json:"hasSource"`
 	CreatedBy  string                 `json:"createdByName"`
 	Owner      *int64                 `json:"createdBy"`
@@ -555,8 +544,8 @@ func TestCreateMarkingFile(t *testing.T) {
 	if created.AI == nil || created.AI.Used == nil || len(created.AI.Used) != 0 || created.AI.Error == nil || *created.AI.Error != "" {
 		t.Errorf("ai: %+v", created.AI)
 	}
-	if created.Check != nil || created.ExportedAt != nil || !created.HasSource || created.CreatedBy != "Alina" || created.CreatedAt.IsZero() {
-		t.Errorf("check %v, exportedAt %v, hasSource %v, загрузил %q %v", created.Check, created.ExportedAt, created.HasSource, created.CreatedBy, created.CreatedAt)
+	if created.Check != nil || !created.HasSource || created.CreatedBy != "Alina" || created.CreatedAt.IsZero() {
+		t.Errorf("check %v, hasSource %v, загрузил %q %v", created.Check, created.HasSource, created.CreatedBy, created.CreatedAt)
 	}
 	ask, ready := 0, 0
 	for _, row := range created.Rows {
@@ -598,8 +587,8 @@ func TestCreateMarkingFile(t *testing.T) {
 		opened.AI == nil || len(opened.AI.Used) != 0 || opened.AI.Used == nil || *opened.AI.Error != "" {
 		t.Errorf("открыт: %+v", opened)
 	}
-	if !strings.Contains(markingGet(server, "/api/marking/files/1").Body.String(), `"check":null,"sent":false,"returnedAt":null,"exportedAt":null`) {
-		t.Error("check, returnedAt и exportedAt — null, sent — false")
+	if !strings.Contains(markingGet(server, "/api/marking/files/1").Body.String(), `"check":null,"sent":false,"returnedAt":null`) {
+		t.Error("check и returnedAt — null, sent — false")
 	}
 	items := markingList(t, server)
 	want := repository.MarkingFileSummary{ID: 1, Name: "volkova.xlsx", Sheet: "Обработка", Rows: len(created.Rows), Ready: ready, Ask: ask,
@@ -996,7 +985,7 @@ func twoSheetBook(t *testing.T) []byte {
 	return buffer.Bytes()
 }
 
-// Смена листа: исходник из R2 разбирается заново по другому листу; проверка и отметка о выгрузке сбрасываются.
+// Смена листа: исходник из R2 разбирается заново по другому листу; проверка сбрасывается.
 // noTempLeft — os.TempDir теста — пустая папка; в конце теста в ней не должно остаться временных файлов (исходник,
 // скачанный для разбора или проверки, удаляется и при ошибке разбора).
 func noTempLeft(t *testing.T) {
@@ -1021,7 +1010,7 @@ func TestChangeMarkingSheet(t *testing.T) {
 	}
 	now := time.Now()
 	file := repo.files[created.ID]
-	file.CheckedAt, file.ExportedAt, file.RemarkCount, file.Remarks = &now, &now, 1, repository.JSON(`[{"rows":[2],"field":"usage","text":"?","byPhoto":false}]`)
+	file.CheckedAt, file.RemarkCount, file.Remarks = &now, 1, repository.JSON(`[{"rows":[2],"field":"usage","text":"?","byPhoto":false}]`)
 
 	path := "/api/marking/files/" + strconv.FormatInt(created.ID, 10) + "/sheet"
 	for body, field := range map[string]string{`{"sheet":""}`: "sheet", `{"sheet":"Нет такого"}`: "sheet", `лист`: "sheet"} {
@@ -1031,11 +1020,11 @@ func TestChangeMarkingSheet(t *testing.T) {
 	}
 	changed := decodeFile(t, markingSend(server, http.MethodPost, path, `{"sheet":"Второй"}`), http.StatusOK)
 	if changed.Sheet != "Второй" || len(changed.Rows) != 2 || changed.Rows[1].Cells["article"].Value != "S3" || changed.Check != nil ||
-		changed.ExportedAt != nil || !changed.HasSource || changed.AI == nil || changed.AI.Used == nil {
-		t.Errorf("после смены: лист %q, строк %d, check %v, exportedAt %v", changed.Sheet, len(changed.Rows), changed.Check, changed.ExportedAt)
+		!changed.HasSource || changed.AI == nil || changed.AI.Used == nil {
+		t.Errorf("после смены: лист %q, строк %d, check %v", changed.Sheet, len(changed.Rows), changed.Check)
 	}
 	items := markingList(t, server)
-	if items[0].Sheet != "Второй" || items[0].Rows != 2 || items[0].Checked || items[0].Remarks != 0 || items[0].ExportedAt != nil {
+	if items[0].Sheet != "Второй" || items[0].Rows != 2 || items[0].Checked || items[0].Remarks != 0 {
 		t.Errorf("список после смены %+v", items[0])
 	}
 }
@@ -1258,23 +1247,17 @@ func TestMarkingFilePhotos(t *testing.T) {
 	}
 }
 
-// «Скопировать для сайта» — 204 и отметка о выгрузке в файле и списке; выгрузки в Excel и робота m-ark больше нет.
-func TestMarkMarkingExported(t *testing.T) {
+// Выгрузки в Excel, робота m-ark и отметки «Скопировать для сайта» больше нет: их маршруты — 404.
+func TestRemovedMarkingRoutes(t *testing.T) {
 	server, repo := markingServer(repository.RoleAdmin)
 	addFile(t, repo, "заказ.xlsx", "[]", "")
-	if response := serveHandler(http.MethodPost, "/files/:id/exported", "/files/1/exported", "", server.markMarkingExported); response.Code != http.StatusNoContent || repo.files[1].ExportedAt == nil {
-		t.Errorf("exported: %d %s", response.Code, response.Body.String())
-	}
-	if items := markingList(t, server); items[0].ExportedAt == nil {
-		t.Error("выгрузка не отмечена в списке")
-	}
-	if opened := decodeFile(t, markingGet(server, "/api/marking/files/1"), http.StatusOK); opened.ExportedAt == nil {
-		t.Error("exportedAt в файле")
-	}
 	for _, target := range []string{"/api/marking/files/1/export", "/api/marking/files/1/robot"} {
 		if response := markingGet(server, target); response.Code != http.StatusNotFound {
 			t.Errorf("%s: %d", target, response.Code)
 		}
+	}
+	if response := markingSend(server, http.MethodPost, "/api/marking/files/1/exported", ""); response.Code != http.StatusNotFound {
+		t.Errorf("exported: %d", response.Code)
 	}
 }
 
@@ -1812,7 +1795,6 @@ func TestMarkingSentOrder(t *testing.T) {
 		{http.MethodPost, path + "/check", ""},
 		{http.MethodPost, path + "/sheet", `{"sheet":"Второй"}`},
 		{http.MethodPost, path + "/photo-kinds", ""},
-		{http.MethodPost, path + "/exported", ""},
 		{http.MethodPost, path + "/submit", ""},
 	} {
 		response := markingSend(client, route.method, route.target, route.body)
@@ -1902,16 +1884,6 @@ func TestMarkingReturnOrder(t *testing.T) {
 	repo.files[id].SentCount = 1
 	if response := serveHandler(http.MethodPost, "/files/:id/return", path[len("/api/marking"):]+"/return", "", importer.returnMarkingFile); response.Code != http.StatusNoContent || repo.files[id].SentCount != 0 {
 		t.Errorf("код: %d %s", response.Code, response.Body.String())
-	}
-}
-
-// «Скопировать для сайта» клиенту закрыто.
-func TestMarkingClientCannotMarkExported(t *testing.T) {
-	_, repo := markingServer(repository.RoleClient)
-	id := addFile(t, repo, "заказ.xlsx", ruleAskRow(t), "")
-	response := markingSend(as(repo, 1, repository.RoleClient), http.MethodPost, "/api/marking/files/"+strconv.FormatInt(id, 10)+"/exported", "")
-	if response.Code != http.StatusForbidden || repo.files[id].ExportedAt != nil {
-		t.Errorf("%d %s", response.Code, response.Body.String())
 	}
 }
 

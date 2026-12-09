@@ -234,23 +234,6 @@ func (s *Server) markingFilePhoto(c *gin.Context) {
 	c.Data(http.StatusOK, http.DetectContentType(photo), photo)
 }
 
-// markMarkingExported — отметка «Скопировать для сайта»; клиенту закрыто.
-func (s *Server) markMarkingExported(c *gin.Context) {
-	if markingClient(c) {
-		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Отметка о копировании для сайта клиенту недоступна", "code": "forbidden"}})
-		return
-	}
-	id, ok := nctID(c)
-	if !ok {
-		return
-	}
-	if err := s.marking.MarkExported(c.Request.Context(), id); err != nil {
-		markingError(c, err)
-		return
-	}
-	c.Status(http.StatusNoContent)
-}
-
 // submitMarkingFile — владелец (или администратор) отправляет готовый заказ на модерацию: 204; не готов — 400; уже
 // отправлен или изменился во время отправки — 409.
 func (s *Server) submitMarkingFile(c *gin.Context) {

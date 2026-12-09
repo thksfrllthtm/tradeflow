@@ -459,7 +459,6 @@ func (s *Server) Router() *gin.Engine {
 	markingFileRoutes.POST("/sheet", s.changeMarkingSheet)
 	markingFileRoutes.POST("/check", s.checkMarkingFile)
 	markingFileRoutes.POST("/photo-kinds", s.markingPhotoKinds)
-	markingFileRoutes.POST("/exported", s.markMarkingExported)
 	markingFileRoutes.POST("/submit", s.submitMarkingFile)
 	markingFileRoutes.GET("/photos", s.markingFilePhotos)
 	markingFileRoutes.GET("/photos/:row", s.markingFilePhoto)

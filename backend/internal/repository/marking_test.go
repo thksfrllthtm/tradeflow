@@ -12,7 +12,7 @@ import (
 
 // Список файлов — только свои (импортеру — и отправленные на модерацию), не читает jsonb таблицы: только счётчики, имя загрузившего — через LEFT JOIN users,
 // новые сверху, 200.
-// Записи меняют только свои колонки: сохранение без замечаний их не трогает, смена листа сбрасывает проверку и выгрузку.
+// Записи меняют только свои колонки: сохранение без замечаний их не трогает, смена листа сбрасывает проверку.
 // Сохранение таблицы и итога проверки — только на том же листе (условие в самом UPDATE), пустая таблица — только
 // поверх пустой; не изменено — причина читается вторым запросом.
 func TestMarkingFileQueries(t *testing.T) {
@@ -44,7 +44,6 @@ func TestMarkingFileQueries(t *testing.T) {
 	clientTable := run(func() { clientErr = repo.SaveMarkingTable(ctx, file, false, true) })
 	sheet := run(func() { _ = repo.ReplaceMarkingSheet(ctx, file) })
 	check := run(func() { _ = repo.SaveMarkingCheck(ctx, file) })
-	exported := run(func() { _ = repo.MarkMarkingExported(ctx, 7) })
 	deleted := run(func() { _ = repo.DeleteMarkingFile(ctx, 7) })
 	empty := *file
 	empty.RowCount = 0
@@ -74,7 +73,7 @@ func TestMarkingFileQueries(t *testing.T) {
 		t.Errorf("возврат: %v", returned)
 	}
 
-	for name, got := range map[string][]string{"список": list, "файл": one, "смена листа": sheet, "выгрузка": exported, "удаление": deleted, "ключи": sources,
+	for name, got := range map[string][]string{"список": list, "файл": one, "смена листа": sheet, "удаление": deleted, "ключи": sources,
 		"создание": created, "состояние проверки": state} {
 		if len(got) != 1 {
 			t.Fatalf("%s: запросов %d: %v", name, len(got), got)
@@ -123,7 +122,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	if !strings.HasSuffix(emptyTable[0], `WHERE (id = 7 AND sheet = 'Лист1') AND row_count = 0`) {
 		t.Errorf("пустая таблица:\n%s", emptyTable[0])
 	}
-	for _, part := range []string{`"checked_at"=NULL`, `"exported_at"=NULL`, `"remark_count"=0`, `"sheet"='Лист1'`} {
+	for _, part := range []string{`"checked_at"=NULL`, `"remark_count"=0`, `"sheet"='Лист1'`} {
 		if !strings.Contains(sheet[0], part) {
 			t.Errorf("смена листа без %q:\n%s", part, sheet[0])
 		}
@@ -131,9 +130,6 @@ func TestMarkingFileQueries(t *testing.T) {
 	if !strings.Contains(check[0], `"checked_at"=`) || strings.Contains(check[0], `"checked_at"=NULL`) || strings.Contains(check[0], "table_rows") ||
 		!strings.HasSuffix(check[0], `WHERE id = 7 AND sheet = 'Лист1'`) {
 		t.Errorf("проверка:\n%s", check[0])
-	}
-	if !strings.Contains(exported[0], `"exported_at"=`) || strings.Contains(exported[0], `"exported_at"=NULL`) {
-		t.Errorf("выгрузка:\n%s", exported[0])
 	}
 	if !strings.Contains(deleted[0], "DELETE FROM marking_files WHERE id = 7") {
 		t.Errorf("удаление:\n%s", deleted[0])

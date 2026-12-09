@@ -8,7 +8,7 @@ import { MarkingPage } from './MarkingPage'
 
 // Сеть подменена; шапка с курсами валют не нужна — заглушка.
 vi.mock('./markingApi', () => ({ markingApi: {
-  file: vi.fn(), takeCreated: vi.fn(), saveFile: vi.fn(), changeSheet: vi.fn(), checkFile: vi.fn(), markExported: vi.fn(),
+  file: vi.fn(), takeCreated: vi.fn(), saveFile: vi.fn(), changeSheet: vi.fn(), checkFile: vi.fn(),
   photos: vi.fn(), photoUrl: vi.fn(), photoKinds: vi.fn(), submitFile: vi.fn(), returnFile: vi.fn(),
 } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
@@ -24,7 +24,7 @@ const cell = (source: string, value: string, status: MarkingCell['status'], extr
 // Пол строки 2 решил ИИ.
 function sample(extra: Partial<MarkingFile> = {}): MarkingFile {
   return {
-    id: 12, check: null, exportedAt: null, hasSource: true, photoKinds: true, sent: false, createdBy: 7, returnedAt: null, createdByName: 'Alina', createdAt: '2026-11-28T10:00:00Z',
+    id: 12, check: null, hasSource: true, photoKinds: true, sent: false, createdBy: 7, returnedAt: null, createdByName: 'Alina', createdAt: '2026-11-28T10:00:00Z',
     fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1',
     fields: [
       { key: 'brand', title: 'Торговая марка', options: ['Nike', 'Adidas'] },
@@ -100,7 +100,6 @@ const saveFile = vi.mocked(markingApi.saveFile)
 const changeSheet = vi.mocked(markingApi.changeSheet)
 const photoKinds = vi.mocked(markingApi.photoKinds)
 const checkFile = vi.mocked(markingApi.checkFile)
-const markExported = vi.mocked(markingApi.markExported)
 const photos = vi.mocked(markingApi.photos)
 const photoUrl = vi.mocked(markingApi.photoUrl)
 const submitFile = vi.mocked(markingApi.submitFile)
@@ -111,7 +110,6 @@ beforeEach(() => {
   saveFile.mockResolvedValue(undefined)
   submitFile.mockResolvedValue(undefined)
   returnFile.mockResolvedValue(undefined)
-  markExported.mockResolvedValue(undefined)
   photos.mockResolvedValue({})
   photoUrl.mockImplementation((id, row) => `/api/marking/files/${id}/photos/${row}`)
   // Смена листа спрашивает подтверждение (useConfirm без ConfirmProvider — window.confirm): по умолчанию «да».
@@ -125,7 +123,7 @@ let confirmSpy: MockInstance<(message?: string) => boolean>
 
 type Ev = ReturnType<typeof userEvent.setup>
 
-// Меню «⋯» в шапке файла (кнопка «Ещё действия»): «Оценить по фото», «Проверить», «Скопировать для сайта», черта,
+// Меню «⋯» в шапке файла (кнопка «Ещё действия»): «Оценить по фото», «Проверить», «Отправить на модерацию», черта,
 // «Вернуть клиенту на доработку» (отправленный заказ) — кроме пункта главной кнопки; пунктов нет — нет и меню. Под названием пункта может быть причина (тихий текст, <small>).
 const moreButton = () => screen.getByRole('button', { name: 'Ещё действия' })
 const moreMenu = () => screen.queryByRole('menu', { name: 'Ещё действия' })
@@ -209,11 +207,11 @@ const checkOk = () => within(remarksRegion()).queryAllByRole('status').find((el)
 const recheckInRow = () => within(checkOk() as HTMLElement).getByRole('button', { name: 'Проверить заново' })
 // Правая часть шапки файла: «Отменить»/«Вернуть», «⋯» и главная кнопка этапа.
 const headActions = () => document.querySelector('.mk-head-actions') as HTMLElement
-// Главная кнопка этапа (не IconButton): «Ответить на N» / «Проверить» / «Скопировать для сайта»; нет — null.
+// Главная кнопка этапа (не IconButton): «Ответить на N» / «Проверить» / «Отправить на модерацию» (клиенту); нет — null.
 const mainButton = () => within(headActions()).queryAllByRole('button').find((button) => !button.classList.contains('icon-button')) ?? null
-// Путь файла в шапке: остановки «Вопросы», «Проверка» (кнопки, aria-label «… — текущий шаг / пройдено / впереди»), «На сайт»
+// Путь файла в шапке: остановки «Вопросы», «Проверка» (кнопки, aria-label «… — текущий шаг / пройдено / впереди»), «На модерацию»
 // (не кнопка: подпись и скрытый текст .sr-only « — впереди»), подпись под «Проверкой».
-type Stop = 'Вопросы' | 'Проверка' | 'На сайт' | 'На модерацию'
+type Stop = 'Вопросы' | 'Проверка' | 'На модерацию'
 const path = () => screen.getByRole('navigation', { name: 'Путь файла' })
 const pathStop = (name: Stop) => [...path().querySelectorAll<HTMLElement>('.mk-path-stop')]
   .find((stop) => stop.querySelector('.mk-path-label')?.textContent === name) as HTMLElement
@@ -221,8 +219,8 @@ const pathState = (name: Stop) => {
   const stop = pathStop(name)
   return (stop.getAttribute('aria-label') ?? `${name}${stop.querySelector('.sr-only')?.textContent}`).replace(/^.* — /, '')
 }
-// Состояния трёх остановок одной строкой: «Вопросы: текущий шаг · Проверка: впереди · На сайт: впереди».
-const pathStates = () => (['Вопросы', 'Проверка', 'На сайт'] as const).map((name) => `${name}: ${pathState(name)}`).join(' · ')
+// Состояния трёх остановок одной строкой: «Вопросы: текущий шаг · Проверка: впереди · На модерацию: впереди».
+const pathStates = () => (['Вопросы', 'Проверка', 'На модерацию'] as const).map((name) => `${name}: ${pathState(name)}`).join(' · ')
 // Нерешённых решений по «Решено X из Y» во вкладке «Вопросы»; вкладки или вопросов нет — 0.
 const asksLeft = () => {
   const m = document.querySelector('.mk-side-progress p')?.textContent?.match(/^Решено (\d+) из (\d+)$/)
@@ -455,7 +453,6 @@ const askCells = () => {
 const sheetSelectValue = () => (screen.getByRole('combobox', { name: 'Лист' }) as HTMLSelectElement).value
 // Заголовок списка замечаний во вкладке «Замечания» — текстом.
 const remarksTitle = () => within(remarksRegion()).getByRole('heading').textContent?.trim()
-const alertStarting = (prefix: string) => screen.queryAllByRole('alert').find((alert) => alert.textContent?.startsWith(prefix)) ?? null
 // Обещание, которое тест завершает сам: запрос «висит», пока не вызван resolve или reject.
 const deferred = () => {
   let resolve: () => void = () => undefined
@@ -773,7 +770,7 @@ describe('MarkingPage', () => {
       expect(screen.queryByRole('grid')).toBeNull()
       expect(moreItem('Смотрим фото…').disabled).toBe(true)
       // Остальные пункты меню — с причиной.
-      expect(moreNote('Скопировать для сайта')).toBe('идёт оценка по фото')
+      expect(moreNote('Отправить на модерацию')).toBe('идёт оценка по фото')
       await act(async () => finish(next))
       expect(tableCell(5, 'Торговая марка')).toBe('Nike')
       expect(screen.getByText('ИИ не ответил: таймаут Claude, нерешённое оставлено человеку')).toBeTruthy()
@@ -1888,10 +1885,9 @@ describe('MarkingPage', () => {
       expect(tableCell(2, 'Пар в коробке')).toBe('12')
       expect(statusClass(tableTd(2, 'Пар в коробке'))).toBe('')
       expect(tabs()).toBe('Все 2 · С вопросами 1 · Правки человека 0 · ИИ 0 · ИИ заменил 0 · С замечаниями 0')
-      // Проверять рано: «Проверить» и «Скопировать для сайта» не в шапке (в меню «⋯» недоступны), главная — «Ответить на 1».
+      // Проверять рано: «Проверить» и «Отправить на модерацию» не в шапке (в меню «⋯» недоступны), главная — «Ответить на 1».
       expect(checkButton()).toBeNull()
-      expect(within(headActions()).queryByRole('button', { name: 'Скопировать для сайта' })).toBeNull()
-      expect(peekMore(() => [moreItem('Проверить').disabled, moreItem('Скопировать для сайта').disabled])).toEqual([true, true])
+      expect(peekMore(() => [moreItem('Проверить').disabled, moreItem('Отправить на модерацию').disabled])).toEqual([true, true])
       expect(answerButton()?.textContent).toBe('Ответить на 1')
       // Причина — в строке fx активной ячейки.
       await user.click(cellButton('Итого пар', 2))
@@ -4029,9 +4025,9 @@ describe('MarkingPage', () => {
 
       const acceptAll = within(remarksRegion()).getByRole('button', { name: 'Принять все подсказки (2)' })
       expect(isPrimary(acceptAll)).toBe(true)
-      // Шапка файла: главной кнопки нет; «Оценить по фото», «Проверить», «Скопировать для сайта» — пункты меню «⋯».
+      // Шапка файла: главной кнопки нет; «Оценить по фото», «Проверить», «Отправить на модерацию» — пункты меню «⋯».
       expect(mainButton()).toBeNull()
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Скопировать для сайта', 'Отправить на модерацию'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Отправить на модерацию'])
       expect(peekMore(() => moreItem('Проверить').disabled)).toBe(false)
 
       await user.click(acceptAll)
@@ -4183,7 +4179,7 @@ describe('MarkingPage', () => {
       expect(shownStatus()).toBe('Показано 1 из 4 строк')
     })
 
-    it('шапка: при вопросах полей сайта — одна главная кнопка «Ответить на N» со стрелкой, остальное — в меню «⋯»; без вопросов — «Проверить», после чистой проверки — «Скопировать для сайта»', async () => {
+    it('шапка: при вопросах полей сайта — одна главная кнопка «Ответить на N» со стрелкой, остальное — в меню «⋯»; без вопросов — «Проверить», после чистой проверки — главной нет, «Отправить на модерацию» в меню', async () => {
       await openFile()
       // Главные (primary: без класса secondary, не значки) — элементами: у кнопок с loadingText в textContent есть и скрытый текст загрузки.
       const primaries = () => within(headActions()).getAllByRole('button').filter((button) => !button.classList.contains('secondary') && !button.classList.contains('icon-button'))
@@ -4192,7 +4188,6 @@ describe('MarkingPage', () => {
       expect(answerButton()?.textContent).toBe('Ответить на 3')
       expect(answerButton()?.querySelector('svg')).not.toBeNull()
       expect(within(headActions()).queryByRole('button', { name: 'Проверить' })).toBeNull()
-      expect(within(headActions()).queryByRole('button', { name: 'Скопировать для сайта' })).toBeNull()
       // Подпись пункта «Оценить по фото» видна целиком, без отдельного aria-label.
       const photo = moreItem('Оценить по фото')
       expect(photo.textContent).toBe('Оценить по фото')
@@ -4201,26 +4196,27 @@ describe('MarkingPage', () => {
 
       await openFile(answered())
       expect(primaries()).toEqual([head('Проверить')])
-      expect(peekMore(() => moreItem('Скопировать для сайта').disabled)).toBe(false)
+      expect(moreNote('Отправить на модерацию')).toBe('сначала проверьте таблицу')
       cleanup()
 
       await openFile(answered({ check: { remarks: [], checked: 3, ai: { used: [], error: '' } } }))
-      expect(primaries()).toEqual([head('Скопировать для сайта')])
+      expect(primaries()).toEqual([])
+      expect(peekMore(() => moreItem('Отправить на модерацию').disabled)).toBe(false)
     })
 
     // Было: порядок кнопок шапки. Теперь в шапке — «Отменить», «Вернуть», «⋯» и главная; остальное — пунктами меню по порядку.
-    it('шапка: порядок — «Отменить», «Вернуть», «⋯», главная кнопка; в меню — «Оценить по фото», «Проверить», «Скопировать для сайта» (кроме главной)', async () => {
+    it('шапка: порядок — «Отменить», «Вернуть», «⋯», главная кнопка; в меню — «Оценить по фото», «Проверить», «Отправить на модерацию» (кроме главной)', async () => {
       // По доступным именам: у кнопок с loadingText в textContent есть скрытый текст загрузки.
       const expectHead = (main: string | RegExp) => expect(within(headActions()).getAllByRole('button')).toEqual(
         ['Отменить правку', 'Вернуть правку', 'Ещё действия', main].map((name) => within(headActions()).getByRole('button', { name })))
       await openFile()
       expectHead(/^Ответить на 3$/)
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Скопировать для сайта', 'Отправить на модерацию'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Отправить на модерацию'])
       cleanup()
 
       await openFile(answered())
       expectHead('Проверить')
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Скопировать для сайта', 'Отправить на модерацию'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Отправить на модерацию'])
     })
 
     it('боковая панель: файл с замечаниями открывается на вкладке «Вопросы», у «Замечания» — число групп; после «Проверить» панель сама переходит на «Замечания»', async () => {
@@ -4257,35 +4253,35 @@ describe('MarkingPage', () => {
     it('три состояния пути: вопросы сайта есть — «Вопросы» текущий, «Проверка» впереди, главная «Ответить на N»', async () => {
       await openFile()
 
-      expect(pathStates()).toBe('Вопросы: текущий шаг · Проверка: впереди · На сайт: впереди')
+      expect(pathStates()).toBe('Вопросы: текущий шаг · Проверка: впереди · На модерацию: впереди')
       expect(pathCheckNote()).toBeNull()
       expect(mainButton()).toBe(answerButton())
       expect(answerButton()?.textContent).toBe('Ответить на 3')
-      // «Вопросы» и «Проверка» — кнопки, «На сайт» — нет.
-      expect([pathStop('Вопросы').tagName, pathStop('Проверка').tagName, pathStop('На сайт').tagName]).toEqual(['BUTTON', 'BUTTON', 'SPAN'])
+      // «Вопросы» и «Проверка» — кнопки, «На модерацию» — нет.
+      expect([pathStop('Вопросы').tagName, pathStop('Проверка').tagName, pathStop('На модерацию').tagName]).toEqual(['BUTTON', 'BUTTON', 'SPAN'])
     })
 
     it('три состояния пути: вопросов нет, проверки не было — «Вопросы» пройден, «Проверка» текущая, главная «Проверить»', async () => {
       await openFile(answered())
 
-      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · На сайт: впереди')
+      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · На модерацию: впереди')
       expect(pathCheckNote()).toBeNull()
       expect(answerButton()).toBeNull()
       expect(mainButton()).toBe(within(headActions()).getByRole('button', { name: 'Проверить' }))
     })
 
-    it('три состояния пути: проверено чисто — обе пройдены, «На сайт» текущий, «замечаний нет», главная «Скопировать для сайта»', async () => {
+    it('три состояния пути: проверено чисто — обе пройдены, «На модерацию» текущий, «замечаний нет», главной кнопки нет', async () => {
       await openFile(answered({ check: checked() }))
 
-      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: пройдено · На сайт: текущий шаг')
+      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: пройдено · На модерацию: текущий шаг')
       expect(pathCheckNote()).toBe('замечаний нет')
-      expect(mainButton()).toBe(within(headActions()).getByRole('button', { name: 'Скопировать для сайта' }))
+      expect(mainButton()).toBeNull()
     })
 
     it('проверено с замечаниями — «Проверка» текущая с числом замечаний, главной кнопки нет', async () => {
       await openFile(answered({ check: checked(remarks) }))
 
-      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · На сайт: впереди')
+      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · На модерацию: впереди')
       expect(pathCheckNote()).toBe('2 замечания')
       expect(mainButton()).toBeNull()
     })
@@ -4361,24 +4357,24 @@ describe('MarkingPage', () => {
       await user.click(moreButton())
       expect(moreButton().getAttribute('aria-expanded')).toBe('true')
       // Главная — «Проверить»: в меню её нет.
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Скопировать для сайта', 'Отправить на модерацию'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Отправить на модерацию'])
 
-      // userEvent.setup ставит свою заглушку буфера — подменяем после него.
-      Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn().mockResolvedValue(undefined) }, configurable: true })
-      await user.click(moreItem('Скопировать для сайта'))
+      // Оценка по фото не завершается — меню закрылось по щелчку, а не из-за перерисовки после ответа.
+      photoKinds.mockReturnValue(new Promise(() => undefined))
+      await user.click(moreItem('Оценить по фото'))
       expect(moreMenu()).toBeNull()
       cleanup()
 
-      // Проверено чисто — главная «Скопировать для сайта»: в меню ни её, ни «Проверить» (перепроверка — во вкладке).
+      // Проверено чисто — главной нет: в меню нет «Проверить» (перепроверка — во вкладке), «Отправить на модерацию» есть.
       await openFile(answered({ check: checked() }))
       expect(moreLabels()).toEqual(['Оценить по фото', 'Отправить на модерацию'])
     })
 
-    it('меню «⋯»: пункты по ходу работы — фото, проверка, сайт, модерация; у каждого иконка; черты нет; пунктов нет — нет и меню', async () => {
+    it('меню «⋯»: пункты по ходу работы — фото, проверка, модерация; у каждого иконка; черты нет; пунктов нет — нет и меню', async () => {
       await openFile()
       const menu = openMore()
       const items = within(menu).getAllByRole('menuitem')
-      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Скопировать для сайта', 'Отправить на модерацию'])
+      expect(moreLabels()).toEqual(['Оценить по фото', 'Проверить', 'Отправить на модерацию'])
       expect(items.every((item) => item.querySelector('svg'))).toBe(true)
       expect(menu.querySelector('hr')).toBeNull()
       cleanup()
@@ -4389,11 +4385,11 @@ describe('MarkingPage', () => {
       expect(screen.queryByRole('button', { name: 'Ещё действия' })).toBeNull()
     })
 
-    it('меню «⋯»: недоступный пункт — с причиной под названием («Скопировать для сайта» — «сначала ответьте на вопросы сайта»)', async () => {
+    it('меню «⋯»: недоступный пункт — с причиной под названием («Отправить на модерацию» — «сначала ответьте на вопросы сайта»)', async () => {
       await openFile()
 
-      expect(peekMore(() => [moreItem('Проверить').disabled, moreItem('Скопировать для сайта').disabled])).toEqual([true, true])
-      expect(moreNote('Скопировать для сайта')).toBe('сначала ответьте на вопросы сайта')
+      expect(peekMore(() => [moreItem('Проверить').disabled, moreItem('Отправить на модерацию').disabled])).toEqual([true, true])
+      expect(moreNote('Отправить на модерацию')).toBe('сначала ответьте на вопросы сайта')
       expect(moreNote('Проверить')).toBe('сначала ответьте на вопросы сайта')
       // Доступный — без причины.
       expect(peekMore(() => moreItem('Оценить по фото').disabled)).toBe(false)
@@ -5661,7 +5657,7 @@ describe('MarkingPage', () => {
   describe('главная кнопка по этапу', () => {
     // Кнопки шапки (главная, если есть) и пункты меню «⋯» — одним списком: главная в меню не повторяется.
     // Главные среди кнопок шапки — primary: без класса secondary. «Ответить» — с числом решений в подписи («Ответить на 3»).
-    const MAIN = ['Ответить', 'Проверить', 'Проверить заново', 'Скопировать для сайта']
+    const MAIN = ['Ответить', 'Проверить', 'Проверить заново']
     const headButton = (name: string) => within(headActions()).queryByRole('button', { name: name === 'Ответить' ? /^Ответить на \d+$/ : name })
     const shown = () => [...MAIN.filter((name) => headButton(name)), ...moreLabels()]
     const primary = () => MAIN.filter((name) => { const button = headButton(name); return button !== null && !button.classList.contains('secondary') })
@@ -5669,13 +5665,13 @@ describe('MarkingPage', () => {
     // Пункты меню «⋯»: фото, затем пункты этапа (middle).
     const menu = (...middle: string[]) => ['Оценить по фото', ...middle, 'Отправить на модерацию']
 
-    it('есть вопросы — одна главная «Ответить на N», «Проверить» и «Скопировать для сайта» — в меню «⋯», недоступны с причиной', async () => {
+    it('есть вопросы — одна главная «Ответить на N», «Проверить» и «Отправить на модерацию» — в меню «⋯», недоступны с причиной', async () => {
       await openFile()
-      expect(shown()).toEqual(['Ответить', ...menu('Проверить', 'Скопировать для сайта')])
+      expect(shown()).toEqual(['Ответить', ...menu('Проверить')])
       expect(primary()).toEqual(['Ответить'])
       expect(answerButton()?.textContent).toBe('Ответить на 3')
-      expect(peekMore(() => [moreItem('Проверить').disabled, moreItem('Скопировать для сайта').disabled])).toEqual([true, true])
-      expect(moreNote('Скопировать для сайта')).toBe('сначала ответьте на вопросы сайта')
+      expect(peekMore(() => [moreItem('Проверить').disabled, moreItem('Отправить на модерацию').disabled])).toEqual([true, true])
+      expect(moreNote('Отправить на модерацию')).toBe('сначала ответьте на вопросы сайта')
     })
 
     it('«Ответить на N» главная и при открытом решении из нескольких ячеек (кнопки «Заполнить» нет); главная на экране одна', async () => {
@@ -5695,46 +5691,48 @@ describe('MarkingPage', () => {
 
     it('вопросы есть и замечания есть — главная по-прежнему «Ответить»', async () => {
       await openFile(sample({ check: check([{ rows: [5], field: 'upper', text: 'Не из списка' }]) }))
-      expect(shown()).toEqual(['Ответить', ...menu('Проверить', 'Скопировать для сайта')])
+      expect(shown()).toEqual(['Ответить', ...menu('Проверить')])
       expect(primary()).toEqual(['Ответить'])
     })
 
     it('вопросов нет, проверки не было (или ничего не проверено) — «Проверить»', async () => {
       await openFile(answered())
-      expect(shown()).toEqual(['Проверить', ...menu('Скопировать для сайта')])
+      expect(shown()).toEqual(['Проверить', ...menu()])
       expect(primary()).toEqual(['Проверить'])
       cleanup()
 
       await openFile(answered({ check: check([], 0) }))
-      expect(shown()).toEqual(['Проверить', ...menu('Скопировать для сайта')])
+      expect(shown()).toEqual(['Проверить', ...menu()])
       expect(primary()).toEqual(['Проверить'])
     })
 
     it('после проверки остались неразобранные замечания — главной нет, «Проверить» — доступный пункт меню «⋯»', async () => {
       await openFile(answered({ check: check([{ rows: [3], field: 'gender', text: 'Пол не указан' }]) }))
-      expect(shown()).toEqual(menu('Проверить', 'Скопировать для сайта'))
+      expect(shown()).toEqual(menu('Проверить'))
       expect(primary()).toEqual([])
       expect(mainButton()).toBeNull()
       expect(peekMore(() => moreItem('Проверить').disabled)).toBe(false)
       expect(moreNote('Проверить')).toBeNull()
     })
 
-    it('после проверки замечаний нет — в шапке «Скопировать для сайта» (главная), «Проверить заново» — в строке', async () => {
+    it('после проверки замечаний нет — главной нет, «Отправить на модерацию» в меню «⋯» доступна, «Проверить заново» — в строке', async () => {
       await openFile(answered({ check: check([]) }))
-      expect(shown()).toEqual(['Скопировать для сайта', ...menu()])
-      expect(primary()).toEqual(['Скопировать для сайта'])
+      expect(shown()).toEqual(menu())
+      expect(primary()).toEqual([])
+      expect(mainButton()).toBeNull()
+      expect(peekMore(() => moreItem('Отправить на модерацию').disabled)).toBe(false)
       expectCheckOk()
     })
 
-    it('после «Принять все подсказки» замечаний не осталось — строка «Замечаний нет», в шапке «Скопировать для сайта» главная', async () => {
+    it('после «Принять все подсказки» замечаний не осталось — строка «Замечаний нет», главной нет, «Проверить» ушла из меню', async () => {
       const { user } = await openFile(answered({ check: check([{ rows: [3], field: 'gender', text: 'Пол не указан', suggestion: 'Женский' }]) }))
       expect(primary()).toEqual([])
 
       await user.click(within(remarksRegion()).getByRole('button', { name: 'Принять все подсказки (1)' }))
 
       expectCheckOk()
-      expect(shown()).toEqual(['Скопировать для сайта', ...menu()])
-      expect(primary()).toEqual(['Скопировать для сайта'])
+      expect(shown()).toEqual(menu())
+      expect(primary()).toEqual([])
     })
 
     it('«Оставить» последнего замечания — строка «Замечаний нет»; отмена возвращает карточку и «Проверить» в шапке', async () => {
@@ -5743,15 +5741,15 @@ describe('MarkingPage', () => {
       await user.click(within(remarksRegion()).getByRole('button', { name: 'Оставить' }))
 
       expectCheckOk()
-      expect(shown()).toEqual(['Скопировать для сайта', ...menu()])
-      expect(primary()).toEqual(['Скопировать для сайта'])
+      expect(shown()).toEqual(menu())
+      expect(primary()).toEqual([])
 
       await user.click(screen.getByRole('button', { name: 'Отменить правку' }))
 
       expect(checkOk()).toBeUndefined()
       expect(captions(remarksRegion())).toEqual(['Строка 4 · Материал верха'])
       expect(screen.queryByRole('button', { name: 'Проверить заново' })).toBeNull()
-      expect(shown()).toEqual(menu('Проверить', 'Скопировать для сайта'))
+      expect(shown()).toEqual(menu('Проверить'))
       expect(primary()).toEqual([])
     })
 
@@ -5763,8 +5761,8 @@ describe('MarkingPage', () => {
 
       await waitFor(() => expect(checkOk()).toBeTruthy())
       expectCheckOk()
-      expect(shown()).toEqual(['Скопировать для сайта', ...menu()])
-      expect(primary()).toEqual(['Скопировать для сайта'])
+      expect(shown()).toEqual(menu())
+      expect(primary()).toEqual([])
 
       checkFile.mockResolvedValue(check([{ rows: [5], field: 'upper', text: 'Не из списка' }]))
       await user.click(recheckInRow())
@@ -5775,7 +5773,7 @@ describe('MarkingPage', () => {
       expect(captions(remarksRegion())).toEqual(['Строка 4 · Материал верха'])
       expect(checkOk()).toBeUndefined()
       expect(screen.queryByRole('button', { name: 'Проверить заново' })).toBeNull()
-      expect(shown()).toEqual(menu('Проверить', 'Скопировать для сайта'))
+      expect(shown()).toEqual(menu('Проверить'))
       expect(primary()).toEqual([])
     })
 
@@ -5788,7 +5786,7 @@ describe('MarkingPage', () => {
       await waitFor(() => expect(checkFile).toHaveBeenCalledTimes(1))
       await waitFor(() => expect(checkOk()).toBeTruthy())
       expectCheckOk()
-      expect(shown()).toEqual(['Скопировать для сайта', ...menu()])
+      expect(shown()).toEqual(menu())
     })
 
     it('ответ на последний вопрос — вместо «Ответить на N» главной становится «Проверить»', async () => {
@@ -6191,423 +6189,6 @@ describe('MarkingPage', () => {
       expect(filterChip()).toBeNull()
       expect(visibleRows().map(([title]) => title)).toContain('Строка 5 в файле')
     })
-  })
-
-  describe('«Скопировать для сайта»', () => {
-    function stubClipboard(writeText: (text: string) => Promise<void>) {
-      // userEvent.setup ставит свою заглушку буфера — подменяем после него.
-      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    }
-
-    it('кладёт таблицу в буфер как диапазон Excel и пишет, сколько строк', async () => {
-      const { user } = await openFile(answered())
-      const writeText = vi.fn().mockResolvedValue(undefined)
-      stubClipboard(writeText)
-
-      await user.click(stageAction('Скопировать для сайта'))
-
-      expect(writeText).toHaveBeenCalledTimes(1)
-      expect(writeText).toHaveBeenCalledWith(
-        'Торговая марка\tМатериал верха\tПол\tРазмеры\r\n' +
-        'Nike\t\tМужской\t36-40\r\n' +
-        'Nike\t\t\t36--41\r\n' +
-        'Nike\tИскусственная кожа\t\t40\r\n' +
-        'Adidas\tиск. кожа\tЖенский\t38\r\n')
-      expect(await screen.findByText('Скопировано строк: 4. Как вставить на m-ark.asia:')).toBeTruthy()
-      expect(markExported).toHaveBeenCalledWith(12)
-    })
-
-    // Блок инструкции (role status) по заголовку «Скопировано строк: …»; нет — null.
-    const copyHelp = () => screen.queryByText(/^Скопировано строк/)?.closest<HTMLElement>('[role="status"]') ?? null
-
-    it('инструкция: заголовок, 4 нумерованных шага, приписка о порядке вставки', async () => {
-      const { user } = await openFile(answered())
-      stubClipboard(vi.fn().mockResolvedValue(undefined))
-
-      await user.click(copyButton())
-
-      await screen.findByText(/^Скопировано строк/)
-      const help = copyHelp() as HTMLElement
-      expect(help).toBeTruthy()
-      expect(within(help).getByText('Скопировано строк: 4. Как вставить на m-ark.asia:')).toBeTruthy()
-      const list = within(help).getByRole('list')
-      expect(list.tagName).toBe('OL')
-      expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-        'Обновите страницу (F5) и не щёлкайте по ячейкам.',
-        'Нажмите «Черновик» над таблицей.',
-        'Нажмите Tab 6 раз, пока вокруг таблицы не появится голубая рамка.',
-        'Нажмите Ctrl+V.',
-      ])
-      expect(within(help).getByText(/^Вставка идёт сверху вниз:/)).toBeTruthy()
-    })
-
-    it('× «Закрыть инструкцию» закрывает её; повторное копирование показывает снова', async () => {
-      const { user } = await openFile(answered())
-      stubClipboard(vi.fn().mockResolvedValue(undefined))
-      await user.click(copyButton())
-      await screen.findByText(/^Скопировано строк: 4/)
-
-      await user.click(within(copyHelp() as HTMLElement).getByRole('button', { name: 'Закрыть инструкцию' }))
-
-      expect(copyHelp()).toBeNull()
-      expect(screen.queryByRole('button', { name: 'Закрыть инструкцию' })).toBeNull()
-
-      await user.click(copyButton())
-      expect(await screen.findByText('Скопировано строк: 4. Как вставить на m-ark.asia:')).toBeTruthy()
-      expect(within(copyHelp() as HTMLElement).getAllByRole('listitem')).toHaveLength(4)
-    })
-
-    it('буфер недоступен — ошибка', async () => {
-      const { user } = await openFile(answered())
-      stubClipboard(vi.fn().mockRejectedValue(new Error('нет доступа')))
-
-      await user.click(stageAction('Скопировать для сайта'))
-
-      expect((await screen.findByRole('alert')).textContent).toBe('Не удалось скопировать: нет доступа')
-      expect(screen.queryByText(/Скопировано строк/)).toBeNull()
-      expect(markExported).not.toHaveBeenCalled()
-    })
-
-    const copyButton = () => stageAction('Скопировать для сайта') as HTMLButtonElement
-
-    // Было: с вопросами кнопки нет совсем. Теперь — недоступный пункт меню «⋯» с причиной; щелчок ничего не делает.
-    it('с вопросами в шапке кнопки нет (вместо неё «Ответить на N»), в меню «⋯» — недоступна с причиной, буфер не трогается; без вопросов — доступна', async () => {
-      const { user } = await openFile()
-      const writeText = vi.fn().mockResolvedValue(undefined)
-      stubClipboard(writeText)
-
-      expect(within(headActions()).queryByRole('button', { name: 'Скопировать для сайта' })).toBeNull()
-      expect(answerButton()).toBeTruthy()
-      expect(peekMore(() => moreItem('Скопировать для сайта').disabled)).toBe(true)
-      expect(moreNote('Скопировать для сайта')).toBe('сначала ответьте на вопросы сайта')
-      await moreAction(user, 'Скопировать для сайта')
-      await act(async () => undefined)
-      expect(writeText).not.toHaveBeenCalled()
-      expect(screen.queryByText(/Скопировано строк/)).toBeNull()
-      cleanup()
-
-      await openFile(answered())
-      expect(copyButton().disabled).toBe(false)
-      expect(copyButton().getAttribute('title')).toBeNull()
-    })
-
-    it('сообщение «Скопировано…» исчезает после ответа в ячейке', async () => {
-      const { user } = await openFile(answered())
-      stubClipboard(vi.fn().mockResolvedValue(undefined))
-      await user.click(copyButton())
-      expect(await screen.findByText(/^Скопировано строк: 4/)).toBeTruthy()
-
-      await choose(user, 'Материал верха', 2, 'Текстиль')
-
-      expect(screen.queryByText(/Скопировано строк/)).toBeNull()
-    })
-
-    it('сообщение «Скопировано…» исчезает после правки текстовой ячейки', async () => {
-      const { user } = await openFile(answered())
-      stubClipboard(vi.fn().mockResolvedValue(undefined))
-      await user.click(copyButton())
-      expect(await screen.findByText(/^Скопировано строк: 4/)).toBeTruthy()
-
-      const input = within(await openCell(user, 'Размеры', 3)).getByRole('textbox', { name: 'Размеры, строка 2' })
-      await user.clear(input)
-      await user.type(input, '36-41{Enter}')
-
-      expect(screen.queryByText(/Скопировано строк/)).toBeNull()
-    })
-
-    it('сообщение «Скопировано…» исчезает после правки по замечанию', async () => {
-      checkFile.mockResolvedValue({ remarks: [{ rows: [3], field: 'gender', text: 'Пол не указан', suggestion: 'Женский' }], checked: 3, ai: { used: ['first'], error: '' } })
-      const { user } = await openFile(answered())
-      stubClipboard(vi.fn().mockResolvedValue(undefined))
-      await user.click(stageAction('Проверить'))
-      const block = await findRemarks()
-      await user.click(copyButton())
-      expect(await screen.findByText(/^Скопировано строк: 4/)).toBeTruthy()
-
-      await user.click(within(block).getByRole('button', { name: 'Принять' }))
-
-      expect(tableCell(3, 'Пол')).toBe('Женский')
-      expect(screen.queryByText(/Скопировано строк/)).toBeNull()
-    })
-
-    describe('досылка правок перед отметкой «выгружено»', () => {
-      const TEXT_WITH_EDIT =
-        'Торговая марка\tМатериал верха\tПол\tРазмеры\r\n' +
-        'Nike\t\tМужской\t36-40\r\n' +
-        'Nike\t\tЖенский\t36--41\r\n' +
-        'Nike\tИскусственная кожа\t\t40\r\n' +
-        'Adidas\tиск. кожа\tЖенский\t38\r\n'
-      const NOT_MARKED = 'Не сохранено: сеть недоступна. Скопированное не отмечено «выгружено».'
-      const STALE = 'Не сохранено: сеть недоступна. Таблицу изменили после копирования — скопируйте заново.'
-      const saveAlert = () => alertStarting('Не сохранено')
-
-      // Несохранённая правка (пол строки 3), копирование сразу — досылка падает: буфер записан, отметки нет.
-      async function failedCopy() {
-        const { user } = await openFile(answered())
-        const writeText = vi.fn().mockResolvedValue(undefined)
-        stubClipboard(writeText)
-        await chooseOne(user, 'Пол', 3, 'Женский')
-        saveFile.mockRejectedValueOnce(new Error('сеть недоступна'))
-        await user.click(copyButton())
-        await waitFor(() => expect(saveAlert()).toBeTruthy())
-        return { user, writeText }
-      }
-
-      it('правок нет — досылки нет, выгрузка отмечается сразу', async () => {
-        const { user } = await openFile(answered())
-        const writeText = vi.fn().mockResolvedValue(undefined)
-        stubClipboard(writeText)
-
-        await user.click(copyButton())
-
-        await waitFor(() => expect(markExported).toHaveBeenCalledTimes(1))
-        expect(markExported).toHaveBeenCalledWith(12)
-        expect(saveFile).not.toHaveBeenCalled()
-        expect(writeText).toHaveBeenCalledTimes(1)
-        expect(saveAlert()).toBeNull()
-      })
-
-      it('несохранённая правка: буфер, затем досылка, затем отметка «выгружено»', async () => {
-        const { user } = await openFile(answered())
-        const writeText = vi.fn().mockResolvedValue(undefined)
-        stubClipboard(writeText)
-        await chooseOne(user, 'Пол', 3, 'Женский')
-
-        await user.click(copyButton())
-
-        await waitFor(() => expect(markExported).toHaveBeenCalledTimes(1))
-        expect(markExported).toHaveBeenCalledWith(12)
-        expect(writeText).toHaveBeenCalledWith(TEXT_WITH_EDIT)
-        expect(saveFile).toHaveBeenCalledTimes(1)
-        expect(saveFile.mock.calls[0][2][1].cells.gender.value).toBe('Женский')
-        expect(writeText.mock.invocationCallOrder[0]).toBeLessThan(saveFile.mock.invocationCallOrder[0])
-        expect(saveFile.mock.invocationCallOrder[0]).toBeLessThan(markExported.mock.invocationCallOrder[0])
-        expect(saveAlert()).toBeNull()
-      })
-
-      it('досылка упала — буфер записан, отметки нет, плашка «…Скопированное не отмечено…» с «Повторить»', async () => {
-        const { writeText } = await failedCopy()
-
-        expect(writeText).toHaveBeenCalledTimes(1)
-        expect(writeText).toHaveBeenCalledWith(TEXT_WITH_EDIT)
-        expect(saveFile).toHaveBeenCalledTimes(1)
-        expect(markExported).not.toHaveBeenCalled()
-        expect(saveAlert()?.textContent).toContain(NOT_MARKED)
-        expect(within(saveAlert() as HTMLElement).getByRole('button', { name: 'Повторить' })).toBeTruthy()
-      })
-
-      it('«Повторить» после падения: досылка прошла — отметка «выгружено» ровно один раз, плашка ушла', async () => {
-        const { user } = await failedCopy()
-
-        await user.click(within(saveAlert() as HTMLElement).getByRole('button', { name: 'Повторить' }))
-
-        await waitFor(() => expect(markExported).toHaveBeenCalledTimes(1))
-        expect(markExported).toHaveBeenCalledWith(12)
-        expect(saveFile).toHaveBeenCalledTimes(2)
-        expect(saveFile.mock.calls[1][2][1].cells.gender.value).toBe('Женский')
-        expect(saveFile.mock.invocationCallOrder[1]).toBeLessThan(markExported.mock.invocationCallOrder[0])
-        expect(saveAlert()).toBeNull()
-        expect(screen.queryByText(/Скопированное не отмечено/)).toBeNull()
-      })
-
-      it('правка после неудачного копирования снимает ожидание: «Повторить» досылает, но не отмечает «выгружено»', async () => {
-        const { user } = await failedCopy()
-        // Правка ставит «Сохраняем…» (плашка ошибки уходит); её автосохранение тоже падает — плашка снова, вместо «не
-        // отмечено» — «изменили после копирования».
-        saveFile.mockRejectedValueOnce(new Error('сеть недоступна'))
-        await chooseOne(user, 'Пол', 4, 'Мужской')
-        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2), { timeout: 2000 })
-        await waitFor(() => expect(saveAlert()).toBeTruthy())
-        expect(saveAlert()?.textContent).toContain(STALE)
-        expect(screen.queryByText(/Скопированное не отмечено/)).toBeNull()
-
-        await user.click(within(saveAlert() as HTMLElement).getByRole('button', { name: 'Повторить' }))
-
-        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(3))
-        expect(saveFile.mock.calls[2][2][1].cells.gender.value).toBe('Женский')
-        expect(saveFile.mock.calls[2][2][2].cells.gender.value).toBe('Мужской')
-        await waitFor(() => expect(saveAlert()).toBeNull())
-        await act(async () => undefined)
-        expect(markExported).not.toHaveBeenCalled()
-      })
-
-      it('после неудачного копирования автосохранение новой правки «выгружено» не отмечает', async () => {
-        const { user } = await failedCopy()
-
-        await chooseOne(user, 'Пол', 4, 'Мужской')
-
-        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2), { timeout: 2000 })
-        expect(saveFile.mock.calls[1][2][1].cells.gender.value).toBe('Женский')
-        expect(saveFile.mock.calls[1][2][2].cells.gender.value).toBe('Мужской')
-        await act(async () => undefined)
-        expect(markExported).not.toHaveBeenCalled()
-        expect(saveAlert()).toBeNull()
-      })
-
-      // После неудачного копирования правка, автосохранение которой тоже упало: на плашке «изменили после копирования».
-      async function staleCopy() {
-        const { user, writeText } = await failedCopy()
-        saveFile.mockRejectedValueOnce(new Error('сеть недоступна'))
-        await chooseOne(user, 'Пол', 4, 'Мужской')
-        await waitFor(() => expect(saveAlert()?.textContent).toContain(STALE), { timeout: 2000 })
-        return { user, writeText }
-      }
-
-      it('«изменили после копирования» снимает новое копирование: его досылка упала — на плашке снова «не отмечено»', async () => {
-        const { user, writeText } = await staleCopy()
-        saveFile.mockRejectedValueOnce(new Error('сеть недоступна'))
-
-        await user.click(copyButton())
-
-        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(3))
-        await waitFor(() => expect(saveAlert()?.textContent).toContain(NOT_MARKED))
-        expect(screen.queryByText(/Таблицу изменили/)).toBeNull()
-        expect(writeText).toHaveBeenCalledTimes(2)
-        expect(writeText.mock.calls[1][0]).toContain('Nike\tИскусственная кожа\tМужской\t40\r\n')
-        expect(markExported).not.toHaveBeenCalled()
-      })
-
-      it('«изменили после копирования» снимает новое копирование: досылка прошла — отметка «выгружено», плашки нет', async () => {
-        const { user } = await staleCopy()
-
-        await user.click(copyButton())
-
-        await waitFor(() => expect(markExported).toHaveBeenCalledTimes(1))
-        expect(saveAlert()).toBeNull()
-        expect(screen.queryByText(/Таблицу изменили/)).toBeNull()
-      })
-
-      it('после успешной досылки («Повторить») «изменили после копирования» к следующей ошибке сохранения не приписывается', async () => {
-        const { user } = await staleCopy()
-        await user.click(within(saveAlert() as HTMLElement).getByRole('button', { name: 'Повторить' }))
-        await waitFor(() => expect(saveAlert()).toBeNull())
-        expect(markExported).not.toHaveBeenCalled()
-
-        saveFile.mockRejectedValueOnce(new Error('сеть недоступна'))
-        await choose(user, 'Пол', 5, 'Мужской')
-
-        await waitFor(() => expect(saveAlert()).toBeTruthy(), { timeout: 2000 })
-        expect(saveAlert()?.textContent).toContain('Не сохранено: сеть недоступна')
-        expect(screen.queryByText(/Таблицу изменили/)).toBeNull()
-        expect(screen.queryByText(/Скопированное не отмечено/)).toBeNull()
-      })
-
-      // Правка, пока копирование досылает прежние правки: в буфере уже устаревшее — «выгружено» не отмечается.
-      async function editDuringFlush(second: () => Promise<undefined>) {
-        const { user } = await openFile(answered())
-        const writeText = vi.fn().mockResolvedValue(undefined)
-        stubClipboard(writeText)
-        await chooseOne(user, 'Пол', 3, 'Женский')
-        const first = deferred()
-        saveFile.mockImplementationOnce(async () => { await first.promise; return undefined }).mockImplementationOnce(second)
-        await user.click(copyButton())
-        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(1))
-        expect(writeText).toHaveBeenCalledTimes(1)
-
-        await chooseOne(user, 'Пол', 4, 'Мужской')
-        await act(async () => first.resolve())
-        // Правку досылает та же досылка, следом.
-        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2))
-        expect(saveFile.mock.calls[1][2][2].cells.gender.value).toBe('Мужской')
-        return { user }
-      }
-
-      it('правка во время досылки при копировании, досылка прошла — «выгружено» не отмечено, сообщение «скопируйте заново»', async () => {
-        await editDuringFlush(async () => undefined)
-
-        expect(await screen.findByText('Таблицу изменили во время копирования — скопируйте заново.')).toBeTruthy()
-        await act(async () => undefined)
-        expect(markExported).not.toHaveBeenCalled()
-        expect(saveAlert()).toBeNull()
-      })
-
-      it('правка во время досылки при копировании, досылка упала — на плашке «изменили после копирования»; «Повторить» не отмечает «выгружено»', async () => {
-        const { user } = await editDuringFlush(async () => { throw new Error('сеть недоступна') })
-
-        await waitFor(() => expect(saveAlert()?.textContent).toContain(STALE))
-        expect(screen.queryByText(/Скопированное не отмечено/)).toBeNull()
-
-        await user.click(within(saveAlert() as HTMLElement).getByRole('button', { name: 'Повторить' }))
-        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(3))
-        await waitFor(() => expect(saveAlert()).toBeNull())
-        await act(async () => undefined)
-        expect(markExported).not.toHaveBeenCalled()
-      })
-    })
-
-    // Тест-замок (инвариант плана): фильтр столбца, фильтр строк и выделение не влияют на копирование и досылку.
-    it('замок: при фильтре столбца, фильтре строк и выделении части ячеек — в буфер вся таблица, досылка — по файлу целиком', async () => {
-      const { user } = await openFile(answered())
-      // Правка до фильтров: копирование её видит, досылка (flush) уходит всеми строками в порядке файла.
-      await chooseOne(user, 'Пол', 3, 'Женский')
-      await openFilter(user, 'Торговая марка')
-      await user.click(valueBox('«Adidas»'))
-      await user.click(showButton())
-      await pickFilter(user, 'ИИ')
-      expect(filterChip()).toBe('Торговая марка: в файле “Nike”')
-      expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле'])
-      expect(selected()).toEqual(['Торговая марка, строка 1'])
-      const writeText = vi.fn().mockResolvedValue(undefined)
-      stubClipboard(writeText)
-
-      await user.click(copyButton())
-
-      expect(writeText).toHaveBeenCalledTimes(1)
-      expect(writeText).toHaveBeenCalledWith(
-        'Торговая марка\tМатериал верха\tПол\tРазмеры\r\n' +
-        'Nike\t\tМужской\t36-40\r\n' +
-        'Nike\t\tЖенский\t36--41\r\n' +
-        'Nike\tИскусственная кожа\t\t40\r\n' +
-        'Adidas\tиск. кожа\tЖенский\t38\r\n')
-      expect(await screen.findByText('Скопировано строк: 4. Как вставить на m-ark.asia:')).toBeTruthy()
-
-      await waitFor(() => expect(markExported).toHaveBeenCalledWith(12))
-      // Досылка перед отметкой — все строки в порядке файла, а не видимые.
-      expect(saveFile).toHaveBeenCalledTimes(1)
-      expect(saveFile.mock.calls[0][2].map((row) => row.sourceRow)).toEqual([2, 3, 4, 5])
-      expect(saveFile.mock.calls[0][2][1].cells.gender.value).toBe('Женский')
-      // Фильтры и выделение после этого на месте.
-      expect(filterChip()).toBe('Торговая марка: в файле “Nike”')
-      expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле'])
-    })
-
-    // Тест-замок: скрытые столбцы («С вопросами») не влияют на копирование и досылку.
-    it('замок: «С вопросами» со скрытыми столбцами — в буфер все столбцы сайта, досылка — все ячейки', async () => {
-      // Поля сайта отвечены (кнопка копирования есть), вопрос — только в поле правила: «С вопросами» — марка и документ.
-      const data = answered()
-      data.fields.push({ key: 'document', title: 'Документ соответствия', rule: true })
-      data.rows.forEach((row, i) => { row.cells.document = i === 0 ? cell('', '', 'ask') : cell('', 'ДС', 'ok', { by: 'правило' }) })
-      const { user } = await openFile(data)
-      askColumns()
-      expect(colsText()).toBe('Столбцы: 2 с вопросами из 5')
-      expect(headerTitles()).toEqual(['№', 'Торговая марка', 'Документ'])
-      // Правка в видимом столбце до копирования.
-      await chooseOne(user, 'Торговая марка', 3, 'Adidas')
-      const writeText = vi.fn().mockResolvedValue(undefined)
-      stubClipboard(writeText)
-
-      await user.click(copyButton())
-
-      expect(writeText).toHaveBeenCalledTimes(1)
-      expect(writeText).toHaveBeenCalledWith(
-        'Торговая марка\tМатериал верха\tПол\tРазмеры\r\n' +
-        'Nike\t\tМужской\t36-40\r\n' +
-        'Adidas\t\t\t36--41\r\n' +
-        'Nike\tИскусственная кожа\t\t40\r\n' +
-        'Adidas\tиск. кожа\tЖенский\t38\r\n')
-      await waitFor(() => expect(markExported).toHaveBeenCalledWith(12))
-      // Досылка перед отметкой — все строки и все ячейки, скрытые столбцы тоже.
-      expect(saveFile).toHaveBeenCalledTimes(1)
-      expect(saveFile.mock.calls[0][2].map((row) => row.sourceRow)).toEqual([2, 3, 4, 5])
-      expect(saveFile.mock.calls[0][2].map((row) => Object.keys(row.cells).sort()))
-        .toEqual(Array(4).fill(['brand', 'document', 'gender', 'sizes', 'upper']))
-      expect(saveFile.mock.calls[0][2][1].cells.brand.value).toBe('Adidas')
-      expect(saveFile.mock.calls[0][2][3].cells.sizes.value).toBe('38')
-
-      // Режим столбцов после этого прежний.
-      expect(headerTitles()).toEqual(['№', 'Торговая марка', 'Документ'])
-    })
-
   })
 
   describe('сохранение на сервер', () => {
@@ -7337,16 +6918,17 @@ describe('MarkingPage: поля правила маркировок', () => {
     expect(cellButton('Документ соответствия', 2).getAttribute('aria-expanded')).toBe('true')
   })
 
-  it('вопросы правила не держат «Проверить» и «Скопировать для сайта» («Ответить на N» нет); вкладка «Вопросы», фильтр и F8 их считают', async () => {
+  it('вопросы правила не держат «Проверить» и «Отправить на модерацию» («Ответить на N» нет); вкладка «Вопросы», фильтр и F8 их считают', async () => {
     await openFile(withDocument([rule('Д-1'), rule('Д-1'), rule('Д-1'), cell('', '', 'ask')], answered()))
 
     expect(answerButton()).toBeNull()
     expect((stageAction('Проверить') as HTMLButtonElement).disabled).toBe(false)
-    expect((stageAction('Скопировать для сайта') as HTMLButtonElement).disabled).toBe(false)
+    // «Отправить на модерацию» ждёт только проверки, а не ответа на вопрос правила.
+    expect(moreNote('Отправить на модерацию')).toBe('сначала проверьте таблицу')
     expect(within(sidePanel('Вопросы')).getByRole('button', { name: 'Нет в правиле: нет значения по правилу, 1 строка' })).toBeTruthy()
     expect(asksLeft()).toBe(1)
     // В пути «Вопросы» пройдены: вопросов сайта нет.
-    expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · На сайт: впереди')
+    expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · На модерацию: впереди')
     expect(tabCount('С вопросами')).toBe(1)
     fireEvent.keyDown(document.body, { key: 'F8', code: 'F8' })
     expect(dialog('Документ соответствия')).toBeTruthy()
@@ -7859,24 +7441,6 @@ describe('MarkingPage: окно строк', () => {
     expect(tableCell(201, 'Пол')).toBe('Мужской')
   })
 
-  it('«Скопировать для сайта» при окне — в буфере все 200 строк, а не нарисованные', async () => {
-    const { user } = await openFile(big(true))
-    expect(drawnNumbers()).toHaveLength(35)
-    const writeText = vi.fn().mockResolvedValue(undefined)
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-
-    await user.click(stageAction('Скопировать для сайта'))
-
-    expect(writeText).toHaveBeenCalledTimes(1)
-    const lines = (writeText.mock.calls[0][0] as string).split('\r\n')
-    expect(lines).toHaveLength(202)
-    expect(lines[0]).toBe('Торговая марка\tМатериал верха\tПол\tРазмеры')
-    expect(lines.slice(1, 201).map((line) => line.split('\t')[3])).toEqual(numbers(2, 201).map(String))
-    expect(lines[200]).toBe('Nike\tТекстиль\tМужской\t201')
-    expect(lines[201]).toBe('')
-    expect(await screen.findByText('Скопировано строк: 200. Как вставить на m-ark.asia:')).toBeTruthy()
-  })
-
   it('высота обёртки 0 (скрыта, jsdom) — рисуются все 200 строк, распорок нет', async () => {
     wrapH = 0
     await openFile(big())
@@ -7894,12 +7458,11 @@ describe('MarkingPage: заказ клиента и модерация', () => {
   const notice = 'Заказ на модерации у импортера: изменения недоступны'
   const submitButton = () => within(headActions()).getByRole('button', { name: 'Отправить на модерацию' })
 
-  it('клиент: после чистой проверки главная — «Отправить на модерацию» (путь — «На модерацию», «Скопировать для сайта» нет); отправлено — только чтение', async () => {
+  it('клиент: после чистой проверки главная — «Отправить на модерацию» (путь — «На модерацию»); отправлено — только чтение', async () => {
     const { user } = await openFile(answered({ check: clean }), client)
     expect(submitButton()).toBeTruthy()
+    expect(mainButton()).toBe(submitButton())
     expect(pathStop('На модерацию')).toBeTruthy()
-    expect(within(headActions()).queryByRole('button', { name: 'Скопировать для сайта' })).toBeNull()
-    expect(queryMoreItem('Скопировать для сайта')).toBeNull()
 
     await user.click(submitButton())
 
@@ -7993,7 +7556,10 @@ describe('MarkingPage: заказ клиента и модерация', () => {
 
   it('импортер-владелец: «Отправить на модерацию» в меню — досылка правки, submitFile; страница редактируемая, появляется «Вернуть клиенту на доработку»', async () => {
     const { user } = await openFile(answered({ check: clean, createdBy: importer.id }), importer)
-    expect(within(headActions()).queryByRole('button', { name: 'Скопировать для сайта' })).toBeTruthy()
+    // Копирования для сайта больше нет: после чистой проверки главной кнопки нет, в меню такого пункта нет.
+    expect(mainButton()).toBeNull()
+    expect(within(headActions()).queryByRole('button', { name: 'Скопировать для сайта' })).toBeNull()
+    expect(peekMore(() => queryMoreItem('Скопировать для сайта'))).toBeNull()
     await chooseOne(user, 'Пол', 3, 'Женский')
     expect(moreItem('Отправить на модерацию').disabled).toBe(false)
     expect(moreNote('Отправить на модерацию')).toBeNull()

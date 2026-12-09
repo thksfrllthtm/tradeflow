@@ -6,7 +6,7 @@ import { MarkingPath, PathStop } from './MarkingPath'
 
 afterEach(cleanup)
 
-// Остановка по подписи (у «На сайт» нет aria-label: подпись + скрытое состояние .sr-only).
+// Остановка по подписи (у «На модерацию» нет aria-label: подпись + скрытое состояние .sr-only).
 const stopOf = (root: ParentNode, label: string) =>
   [...root.querySelectorAll<HTMLElement>('.mk-path-stop')].find((el) => el.querySelector('.mk-path-label')?.textContent === label)!
 
@@ -21,18 +21,18 @@ function setup(extra: Partial<Parameters<typeof MarkingPath>[0]> = {}) {
 }
 
 describe('MarkingPath: остановки', () => {
-  it('три остановки с состоянием; «Вопросы» и «Проверка» — кнопки с aria-label, «На сайт» — не кнопка, состояние скрытым текстом', async () => {
+  it('три остановки с состоянием; «Вопросы» и «Проверка» — кнопки с aria-label, «На модерацию» — не кнопка, состояние скрытым текстом', async () => {
     const { onAsks, onCheck } = setup()
     const nav = screen.getByRole('navigation', { name: 'Путь файла' })
     expect(within(nav).getByRole('button', { name: 'Вопросы — пройдено' })).toBeTruthy()
     expect(within(nav).getByRole('button', { name: 'Проверка — текущий шаг' })).toBeTruthy()
-    expect(within(nav).queryByRole('button', { name: /На сайт/ })).toBeNull()
-    const siteStop = stopOf(nav, 'На сайт')
+    expect(within(nav).queryByRole('button', { name: /На модерацию/ })).toBeNull()
+    const siteStop = stopOf(nav, 'На модерацию')
     expect(siteStop.tagName).toBe('SPAN')
     expect(siteStop.hasAttribute('aria-label')).toBe(false)
     expect(siteStop.classList.contains('ahead')).toBe(true)
     expect(siteStop.querySelector('.sr-only')!.textContent).toBe(' — впереди')
-    expect(siteStop.textContent).toBe('3На сайт — впереди')
+    expect(siteStop.textContent).toBe('3На модерацию — впереди')
     expect(within(nav).getAllByRole('button')).toHaveLength(2)
 
     await userEvent.click(screen.getByRole('button', { name: 'Вопросы — пройдено' }))
@@ -49,7 +49,7 @@ describe('MarkingPath: остановки', () => {
     expect(dot('Вопросы').textContent).toBe('')
     expect(dot('Проверка').querySelector('svg')).toBeNull()
     expect(dot('Проверка').textContent).toBe('2')
-    expect(dot('На сайт').textContent).toBe('3')
+    expect(dot('На модерацию').textContent).toBe('3')
 
     const lines = container.querySelectorAll('.mk-path-line')
     expect(lines).toHaveLength(2)
@@ -57,10 +57,10 @@ describe('MarkingPath: остановки', () => {
     expect(lines[1].classList.contains('done')).toBe(false)
   })
 
-  it('всё пройдено — обе линии пройдены, у «На сайт» галочка', () => {
+  it('всё пройдено — обе линии пройдены, у «На модерацию» галочка', () => {
     const { container } = setup({ asks: 'done', check: 'done', site: 'done' })
     expect(screen.getByRole('button', { name: 'Проверка — пройдено' })).toBeTruthy()
-    const siteStop = stopOf(container, 'На сайт')
+    const siteStop = stopOf(container, 'На модерацию')
     expect(siteStop.querySelector('.sr-only')!.textContent).toBe(' — пройдено')
     expect(siteStop.classList.contains('done')).toBe(true)
     expect(siteStop.querySelector('.mk-path-dot svg')).toBeTruthy()
@@ -110,8 +110,8 @@ describe('MarkingPath: подпись', () => {
 })
 
 describe('MarkingPath: подпись третьей остановки', () => {
-  it('siteLabel заменяет «На сайт» (у клиента — «На модерацию»)', () => {
-    const { container } = setup({ siteLabel: 'На модерацию' })
+  it('у всех «На модерацию», остановки «На сайт» нет', () => {
+    const { container } = setup()
     expect(stopOf(container, 'На модерацию').textContent).toBe('3На модерацию — впереди')
     expect(stopOf(container, 'На сайт')).toBeUndefined()
   })

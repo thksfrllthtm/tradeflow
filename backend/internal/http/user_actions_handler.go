@@ -138,10 +138,9 @@ var notRecorded = map[string]bool{
 	"POST /api/ceramics/analyze":           true,
 	"POST /api/ceramics/price":             true,
 	"POST /api/nct/refresh":                true,
-	// Маркировки: сохранение таблицы после каждого ответа человека, проверка и отметка о выгрузке — слишком часто.
-	"PUT /api/marking/files/:id":           true,
-	"POST /api/marking/files/:id/check":    true,
-	"POST /api/marking/files/:id/exported": true,
+	// Маркировки: сохранение таблицы после каждого ответа человека и проверка — слишком часто.
+	"PUT /api/marking/files/:id":        true,
+	"POST /api/marking/files/:id/check": true,
 }
 
 // recordAction — после обработчика: изменение от вошедшего сотрудника (его кладёт requireUser) пишется

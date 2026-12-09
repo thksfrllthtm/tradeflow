@@ -35,7 +35,7 @@ const (
 	maxRuleGroups = 100
 )
 
-// markFields — поля сайта, где у нас всегда «Нет» (markNo): заполняет ApplyRules, на сайт копируются; идут за 16
+// markFields — поля сайта, где у нас всегда «Нет» (markNo): заполняет ApplyRules, клиенту видны; идут за 16
 // полями сайта, перед полями правила.
 var markFields = []Field{
 	{Key: "circulationMark", Title: "Знак обращения на рынке"},
@@ -44,7 +44,7 @@ var markFields = []Field{
 
 const markNo = "Нет"
 
-// ruleFields — поля правила: идут после полей сайта, на сайт не копируются (Rule).
+// ruleFields — поля правила: идут после полей сайта, клиенту не показываются (Rule).
 var ruleFields = []Field{
 	{Key: "document", Title: "Документ соответствия", Rule: true},
 	{Key: "producer", Title: "Компания-производитель", Rule: true},

@@ -1,5 +1,5 @@
 // Package marking готовит заказ на маркировку обуви для сайта m-ark.asia: читает Excel поставщика (parse.go),
-// приводит значения к выпадающим спискам сайта словарём (здесь); таблицу на сайт копирует страница («Скопировать для сайта»).
+// приводит значения к выпадающим спискам сайта словарём (здесь).
 // Что словарь не решил, остаётся в статусе pending — его решает ИИ или человек поверх пакета.
 package marking
 
@@ -64,7 +64,7 @@ type Field struct {
 	Key     string   `json:"key"`
 	Title   string   `json:"title"`
 	Options []string `json:"options,omitempty"`
-	Rule    bool     `json:"rule,omitempty"` // поле правила маркировок (rules.go): на сайт не копируется
+	Rule    bool     `json:"rule,omitempty"` // поле правила маркировок (rules.go): клиенту не показывается
 }
 
 type Result struct {

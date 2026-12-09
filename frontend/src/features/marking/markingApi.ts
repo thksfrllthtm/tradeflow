@@ -10,7 +10,7 @@ export type MarkingStatus = 'ok' | 'fixed' | 'ai' | 'ask'
 export type MarkingCell = { source: string; value: string; status: MarkingStatus; by?: string; options?: string[]; note?: string; reason?: string; was?: string; from?: string }
 export type MarkingRow = { sourceRow: number; cells: Record<string, MarkingCell> }
 // options — только у полей-списков (значения выпадающего списка m-ark.asia); rule — поле правила маркировок (документ,
-// производитель, КП ВЭД, ТН ВЭД, GPC): считает сервер, на сайт не копируется.
+// производитель, КП ВЭД, ТН ВЭД, GPC): считает сервер, вопросы в нём не держат проверку и отправку на модерацию.
 export type MarkingField = { key: string; title: string; options?: string[]; rule?: boolean }
 export type MarkingAI = { used: string[]; error: string }
 export type MarkingResult = { fileName: string; sheets: string[]; sheet: string; fields: MarkingField[]; rows: MarkingRow[]; ai: MarkingAI }
@@ -19,13 +19,12 @@ export type MarkingResult = { fileName: string; sheets: string[]; sheet: string;
 export type MarkingRemark = { rows: number[]; field: string; text: string; suggestion?: string; byPhoto?: boolean }
 export type MarkingCheck = { remarks: MarkingRemark[]; checked: number; ai: MarkingAI }
 // Файл на сервере: таблица (ai — итог ИИ при разборе, при повторном открытии пустой), последняя проверка (null — не
-// проверяли; remarks — только неразобранные), когда выгрузили, хранится ли исходный Excel (без него лист не сменить),
+// проверяли; remarks — только неразобранные), хранится ли исходный Excel (без него лист не сменить),
 // sent — заказ отправлен на модерацию (клиенту-владельцу — только чтение, пока импортер не вернёт); createdBy — id
 // владельца (null — нет); returnedAt — когда вернули на доработку (null — не возвращали или отправлен снова).
 export type MarkingFile = MarkingResult & {
   id: number
   check: MarkingCheck | null
-  exportedAt: string | null
   hasSource: boolean
   // Кнопка «Оценить по фото»: оценка включена и модель настроена (старый сервер не присылает — true).
   photoKinds: boolean
@@ -52,7 +51,6 @@ export type MarkingFileSummary = {
   sent: number
   processing: number
   received: number
-  exportedAt: string | null
   hasSource: boolean
   createdBy: number | null
   returnedAt: string | null
@@ -69,13 +67,13 @@ export type MarkingAISettings = { first: MarkingModel; second: MarkingModel; pho
 const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFileSummary => ({
   id: item.id, name: item.name ?? '', sheet: item.sheet ?? '', rows: item.rows ?? 0, ready: item.ready ?? 0,
   ask: item.ask ?? 0, checked: item.checked ?? false, remarks: item.remarks ?? 0, checkedRows: item.checkedRows ?? 0, sent: item.sent ?? 0,
-  processing: item.processing ?? 0, received: item.received ?? 0, exportedAt: item.exportedAt ?? null, hasSource: item.hasSource ?? false,
+  processing: item.processing ?? 0, received: item.received ?? 0, hasSource: item.hasSource ?? false,
   createdBy: item.createdBy ?? null, returnedAt: item.returnedAt ?? null, createdByName: item.createdByName ?? '', createdAt: item.createdAt ?? '',
 })
 
 const file = (body: MarkingFile): MarkingFile => ({
   ...body, sheets: body.sheets ?? [], fields: body.fields ?? [], rows: body.rows ?? [], ai: body.ai ?? { used: [], error: '' },
-  check: body.check ?? null, exportedAt: body.exportedAt ?? null, hasSource: body.hasSource ?? false,
+  check: body.check ?? null, hasSource: body.hasSource ?? false,
   photoKinds: body.photoKinds ?? true, sent: body.sent ?? false, createdBy: body.createdBy ?? null, returnedAt: body.returnedAt ?? null, createdByName: body.createdByName ?? '', createdAt: body.createdAt ?? '',
 })
 
@@ -116,15 +114,13 @@ export const markingApi = {
   saveFile: (id: number, sheet: string, rows: MarkingRow[], remarks?: MarkingRemark[]): Promise<MarkingRow[] | undefined> =>
     request<{ rows?: MarkingRow[] } | undefined>(filePath(id), { method: 'PUT', body: JSON.stringify(remarks ? { sheet, rows, remarks } : { sheet, rows }) })
       .then((body) => body?.rows),
-  // Разобрать заново по другому листу (нужен сохранённый исходник); проверка и отметка о выгрузке сбрасываются.
+  // Разобрать заново по другому листу (нужен сохранённый исходник); проверка сбрасывается.
   changeSheet: (id: number, sheet: string) =>
     request<MarkingFile>(`${filePath(id)}/sheet`, { method: 'POST', body: JSON.stringify({ sheet }) }).then(file),
   // Вид обуви и цвет по фото каждой строки (ИИ на сервере, до ~4 минут); ответ — файл после сохранения таблицы.
   photoKinds: (id: number) => request<MarkingFile>(`${filePath(id)}/photo-kinds`, { method: 'POST' }).then(file),
   // ИИ проверяет СОХРАНЁННУЮ таблицу (ничего не меняет — только замечания, они сохраняются на сервере).
   checkFile: (id: number) => request<MarkingCheck>(`${filePath(id)}/check`, { method: 'POST' }),
-  // Отметка о выгрузке после «Скопировать для сайта».
-  markExported: (id: number) => request<void>(`${filePath(id)}/exported`, { method: 'POST' }),
   // Клиент отправляет заказ на модерацию импортеру (не готов — 400 с причиной, уже отправлен — 409).
   submitFile: (id: number) => request<void>(`${filePath(id)}/submit`, { method: 'POST' }),
   // Импортер или администратор возвращает отправленный заказ клиенту на доработку.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingCell, MarkingResult, MarkingRow } from './markingApi'
-import { applyEdit, applyToRows, askByField, AskGroup, askGroups, BY_CALC, clearToAsk, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, recountRow, remarkCells, remarkRowSet, rowMatches, selectOptions, stepAsk, toClipboardText } from './markingGroups'
+import { applyEdit, applyToRows, askByField, AskGroup, askGroups, BY_CALC, clearToAsk, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, recountRow, remarkCells, remarkRowSet, rowMatches, selectOptions, stepAsk } from './markingGroups'
 
 const fields = [
   { key: 'brand', title: 'Торговая марка', options: ['24PFM', 'Nike'] },
@@ -311,30 +311,6 @@ describe('isGreenFix', () => {
     expect(isGreenFix(cell('a', 'b', 'fixed', { by: 'DeepSeek' }))).toBe(false)
     expect(isGreenFix(cell('a', 'b', 'ok', { by: BY_HUMAN }))).toBe(false)
     expect(isGreenFix(cell('a', 'b', 'ai', { by: BY_CALC }))).toBe(false)
-  })
-})
-
-describe('toClipboardText', () => {
-  it('заголовки первой строкой, значения в порядке полей, ячейки через табуляцию, строки через \r\n и в конце', () => {
-    const table = result([
-      { lining: cell('', 'Текстиль', 'ok'), brand: cell('Nike', 'Nike', 'ok'), article: cell('A-1', 'A-1', 'ok'), upper: cell('кожа', 'Натуральная кожа', 'fixed') },
-      // Табуляция и переводы строки внутри значения — пробел; нет ячейки или пустое значение — пустая ячейка.
-      { brand: cell('', '', 'ask'), article: cell('', 'A\t2\nB\r\nC\rD', 'fixed'), lining: cell('', '', 'ask') },
-    ])
-    expect(toClipboardText(table)).toBe(
-      'Торговая марка\tАртикул\tМатериал верха\tМатериал подкладки\r\n' +
-      'Nike\tA-1\tНатуральная кожа\tТекстиль\r\n' +
-      '\tA 2 B C D\t\t\r\n')
-  })
-
-  it('без строк — только заголовки', () => {
-    expect(toClipboardText(result([]))).toBe('Торговая марка\tАртикул\tМатериал верха\tМатериал подкладки\r\n')
-  })
-
-  it('поля правила маркировок (rule) на сайт не копируются', () => {
-    const table = { ...result([{ brand: cell('Nike', 'Nike', 'ok'), tnved: cell('', '36–37: 6403911100', 'ok', { by: 'правило' }) }]),
-      fields: [fields[0], { key: 'tnved', title: 'ТН ВЭД по размерам', rule: true }, fields[1]] }
-    expect(toClipboardText(table)).toBe('Торговая марка\tАртикул\r\nNike\t\r\n')
   })
 })
 

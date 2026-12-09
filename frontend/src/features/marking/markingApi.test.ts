@@ -73,7 +73,7 @@ describe('markingApi.file', () => {
   it('старый сервер без новых полей — запасные значения', async () => {
     fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', fields: [], rows: [] }))
 
-    expect(await markingApi.file(12)).toMatchObject({ ai: { used: [], error: '' }, check: null, exportedAt: null, hasSource: false, photoKinds: true, sent: false, createdBy: null, returnedAt: null })
+    expect(await markingApi.file(12)).toMatchObject({ ai: { used: [], error: '' }, check: null, hasSource: false, photoKinds: true, sent: false, createdBy: null, returnedAt: null })
   })
 
   it('photoKinds: false от сервера сохраняется', async () => {
@@ -101,7 +101,7 @@ describe('markingApi.files', () => {
 
     expect(await markingApi.files()).toEqual([{ id: 3, name: 'заказ.xlsx', sheet: '', rows: 0, ready: 0, ask: 0, checked: false, remarks: 0,
       checkedRows: 0, sent: 0, processing: 0, received: 0,
-      exportedAt: null, hasSource: false, createdBy: null, returnedAt: null, createdByName: '', createdAt: '' }])
+      hasSource: false, createdBy: null, returnedAt: null, createdByName: '', createdAt: '' }])
   })
 })
 

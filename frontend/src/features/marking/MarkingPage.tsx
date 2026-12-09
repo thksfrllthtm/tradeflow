@@ -4,7 +4,7 @@ import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { ArrowLeftIcon, ArrowRightIcon, CameraIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, ExternalIcon, FilterIcon, InfoIcon, MoreIcon, RedoIcon, SearchIcon, ShieldIcon, UndoIcon } from '@/shared/components/icons'
+import { ArrowLeftIcon, ArrowRightIcon, CameraIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, FilterIcon, InfoIcon, MoreIcon, RedoIcon, SearchIcon, ShieldIcon, UndoIcon } from '@/shared/components/icons'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Menu, MenuItem, Popover, usePopover } from '@/shared/components/Popover/Popover'
 import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
@@ -17,7 +17,7 @@ import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { User, isAdmin } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
-import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, selectOptions, sourceKey, stepAsk, toClipboardText } from './markingGroups'
+import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, selectOptions, sourceKey, stepAsk } from './markingGroups'
 import { MarkingPath } from './MarkingPath'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
@@ -132,7 +132,7 @@ function tableStats(result: MarkingResult, remarkRows: ReadonlySet<number>) {
 // заполняет выделенное (ответ действует только в этом файле). Каждая правка таблицы сохраняется (с паузой SAVE_DELAY).
 export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: number; onLogout: () => void }) {
   const [result, setResult] = useState<MarkingFile | null>(null)
-  // Клиент отправляет заказ на модерацию вместо копирования для сайта; отправленный заказ ему — только для чтения
+  // Клиент отправляет заказ на модерацию главной кнопкой; отправленный заказ ему — только для чтения
   // (сервер на правки отвечает 409): правки (change), окошко ячейки, действия с замечаниями и шапки недоступны.
   const client = user.role === 'client'
   const readOnly = client && Boolean(result?.sent)
@@ -148,12 +148,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // resolved — человек разобрал хотя бы одно замечание (пустой список — «разобраны», а не «нет»).
   const [check, setCheck] = useState<(MarkingCheck & { resolved?: boolean }) | null>(null)
   const checkRun = useRef(0)
-  // Сколько строк скопировано для сайта — показываем инструкцию вставки; сбрасывается при правке таблицы.
-  const [copied, setCopied] = useState<number | null>(null)
-  // Скопировано, но правки не досланы — «выгружено» не отмечено; ставится по «Повторить» или повторному копированию.
-  const [markPending, setMarkPending] = useState(false)
-  // Таблицу изменили, пока скопированное ждало отметки «выгружено»: в буфере устаревшее — скопировать заново.
-  const [copyStale, setCopyStale] = useState(false)
   // Открытое окошко ячейки (одно на страницу) и кнопка ячейки, к которой оно привязано.
   const [editing, setEditing] = useState<CellRef | null>(null)
   const anchor = useRef<HTMLElement | null>(null)
@@ -202,14 +196,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Тост «Заполнено N ячеек» с «Отменить»; id — новый тост заново запускает таймер.
   const [toast, setToast] = useState<{ id: number; filled: number } | null>(null)
   // Столбцы таблицы: «С вопросами» — набор askFields (initialFields при открытии файла, смене листа и оценке по фото;
-  // ответы его не меняют), «Все столбцы». Копирование берёт все столбцы. hadAsks — в тот момент были
+  // ответы его не меняют), «Все столбцы». hadAsks — в тот момент были
   // вопросы (без них переключатель не показываем: «С вопросами» оставил бы только «Марку» и «Артикул»).
   const [cols, setCols] = useState<'ask' | 'all'>('all')
   const [askFields, setAskFields] = useState<string[]>([])
   const [hadAsks, setHadAsks] = useState(false)
-  // Правки человека (change) по счёту: копирование сверяет, не правили ли таблицу, пока шла досылка. Влитые сервером
-  // поля правила (mergeRuleCells) — не правка.
-  const edits = useRef(0)
 
   // Сохранение: latest — таблица после последней правки (правки подряд не ждут перерисовки), pending — ещё не
   // отправленное, queue — запросы по очереди (следующий — после ответа на предыдущий, иначе старый мог бы затереть новый).
@@ -296,8 +287,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           return false
         }
       }
-      // Всё дослано — прежнее «изменили после копирования» к следующим ошибкам сохранения не относится.
-      if (sent) { setSave({ state: 'saved' }); setCopyStale(false) }
+      if (sent) setSave({ state: 'saved' })
       return true
     })
     return queue.current
@@ -327,9 +317,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       history.current.future = []
     }
     // Тост «Заполнено…» — только о последней правке: его «Отменить» сняло бы уже не её.
-    latest.current = next; setResult(next); setCopied(null); setToast(null); setMarkPending(false)
-    edits.current++
-    if (markPending) setCopyStale(true)
+    latest.current = next; setResult(next); setToast(null)
     // Знаменатель «X из Y решений» только растёт: новые вопросы (пересчёт количеств) добавляют решений, ответы — нет.
     setAskTotal((total) => Math.max(total, decisionsIn(next)))
     pending.current = { sheet: next.sheet, rows: next.rows, remarks: remarks ?? pending.current?.remarks }
@@ -353,7 +341,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Другой лист — разбор заново на сервере. Сначала дослать правки прежнего листа: не сохранились — лист не меняем
   // (видна обычная ошибка сохранения). Пока идёт смена, таблицы нет — новых правок прежнего листа не появится.
   async function changeSheet(sheet: string) {
-    setParsing(true); setError(''); setEditing(null); setCopied(null); setMarkPending(false); setCopyStale(false)
+    setParsing(true); setError(''); setEditing(null)
     try {
       if (!(await flush())) return
       const next = await markingApi.changeSheet(fileId, sheet)
@@ -371,7 +359,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // «Оценить по фото» — сервер смотрит фото строк (до ~4 минут) и сохраняет таблицу; как смена листа: сначала дослать
   // правки, пока идёт — таблицы нет (parsing), ответ — файл целиком с итогом ИИ.
   async function estimatePhotos() {
-    setParsing(true); setEstimating(true); setError(''); setEditing(null); setCopied(null); setMarkPending(false); setCopyStale(false)
+    setParsing(true); setEstimating(true); setError(''); setEditing(null)
     try {
       if (!(await flush())) return
       const next = await markingApi.photoKinds(fileId)
@@ -604,37 +592,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     resolveRemarks(group.indexes, applyToRows(latest.current, group.field, group.rows, picked), at)
   }
 
-  async function copy() {
-    if (!result) return
-    setCopied(null); setError(''); setCopyStale(false)
-    const before = edits.current
-    try {
-      await navigator.clipboard.writeText(toClipboardText(result))
-      setCopied(result.rows.length)
-    } catch (reason) { setError(`Не удалось скопировать: ${errorMessage(reason)}`); return }
-    // Досылка — после записи в буфер (буфер требует свежего жеста пользователя), но до отметки «выгружено».
-    const sent = await flush()
-    // Пока копировали и досылали, таблицу поправили — в буфере устаревшее, не отмечаем. Досылка упала — фраза на её
-    // плашке (copyStale); прошла — плашки нет, говорим отдельным сообщением.
-    if (edits.current !== before) {
-      if (sent) setError('Таблицу изменили во время копирования — скопируйте заново.')
-      else setCopyStale(true)
-      return
-    }
-    if (!sent) { setMarkPending(true); return }
-    markExported()
-  }
-
-  function markExported() {
-    setMarkPending(false)
-    markingApi.markExported(fileId).catch((reason) => setError(`Не удалось отметить выгрузку: ${errorMessage(reason)}`))
-  }
-
-  // «Повторить» на плашке ошибки сохранения: дослать правки, а если копирование ждало досылки — отметить «выгружено».
-  async function retrySave() {
-    if ((await flush()) && markPending) markExported()
-  }
-
   // «Отправить на модерацию» (клиент): сервер проверяет сохранённую таблицу — сначала дослать правки. Отправлено —
   // заказ на странице только для чтения.
   async function submit() {
@@ -666,7 +623,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Счётчики — один раз на правку (tableStats), а не на каждый щелчок и прокрутку.
   const stats = useMemo(() => result ? tableStats(result, remarkRows) : null, [result, remarkRows])
   const counts = stats?.counts ?? null
-  // «Проверить» и «Скопировать для сайта» держат только вопросы полей сайта: поля правила маркировок (rule) на сайт не
+  // «Проверить» и «Отправить на модерацию» держат только вопросы полей сайта: поля правила маркировок (rule) на сайт не
   // идут (а, например, документа для детской обуви в правиле нет). Решения, вкладка и F8 — по всем вопросам.
   const siteAskCount = stats?.siteAskCount ?? 0
   // Группы вопросов (поле + текст из файла) — для «Отвечать на вопросы», F8 и следующего решения; решения — пункты
@@ -677,19 +634,20 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const decisionsLeft = stats?.decisions ?? 0
   const askAll = Math.max(askTotal, decisionsLeft)
 
-  // Главная кнопка — по этапу: есть вопросы полей сайта — «Отвечать на вопросы» (вместо «Проверить» и «Скопировать»);
-  // неразобранные замечания — никакой; проверки не было — «Проверить»; проверено и замечаний нет — «Скопировать для
-  // сайта» (а «Проверить заново» — во вкладке «Замечания», не в шапке).
+  // Главная кнопка — по этапу: есть вопросы полей сайта — «Отвечать на вопросы» (вместо «Проверить»); неразобранные
+  // замечания — никакой; проверки не было — «Проверить»; проверено и замечаний нет — клиенту «Отправить на модерацию»,
+  // остальным никакой (а «Проверить заново» — во вкладке «Замечания», не в шапке).
   const checkedClean = Boolean(check && check.checked > 0) && remarks.length === 0
   const checkPrimary = siteAskCount === 0 && remarks.length === 0 && (!check || check.checked === 0)
-  const copyPrimary = siteAskCount === 0 && checkedClean
-  // Пункты меню «⋯» (нет ни одного — меню нет). Клиенту «Скопировать для сайта» нет — он отправляет на модерацию;
-  // «Отправить на модерацию» — не клиенту (у клиента это главная кнопка): владельцу заказа и администратору на
-  // неотправленном; «Вернуть клиенту на доработку» — импортеру и администратору на отправленном.
-  const morePhoto = Boolean(result?.hasSource && result.photoKinds), moreCheck = !checkPrimary && !checkedClean, moreSite = !copyPrimary && !client
+  // Заказ готов к отправке на модерацию: вопросов сайта нет, проверено и чисто.
+  const submitReady = siteAskCount === 0 && checkedClean
+  // Пункты меню «⋯» (нет ни одного — меню нет). «Отправить на модерацию» — не клиенту (у клиента это главная кнопка):
+  // владельцу заказа и администратору на неотправленном; «Вернуть клиенту на доработку» — импортеру и администратору
+  // на отправленном.
+  const morePhoto = Boolean(result?.hasSource && result.photoKinds), moreCheck = !checkPrimary && !checkedClean
   const moreSubmit = !client && Boolean(result && !result.sent && (result.createdBy === user.id || isAdmin(user)))
   const moreReturn = Boolean(result?.sent) && (user.role === 'importer' || isAdmin(user))
-  const moreAny = !readOnly && (morePhoto || moreCheck || moreSite || moreSubmit || moreReturn)
+  const moreAny = !readOnly && (morePhoto || moreCheck || moreSubmit || moreReturn)
   // Решение (пункт вкладки «Вопросы») открыто сейчас — в нём активная ячейка: подсветка во вкладке.
   const on = (item: PanelItem) => Boolean(active && item.groups.some((group) => group.field === active.key && group.indexes.includes(active.index)))
   // Решений полей сайта (без «Нет в правиле») — для «Ответить на N».
@@ -697,7 +655,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Почему пункт меню «⋯» недоступен: идёт оценка по фото или разбор листа (таблицы нет).
   const busyReason = estimating ? 'идёт оценка по фото' : parsing ? 'идёт разбор листа' : ''
   const askFirst = 'сначала ответьте на вопросы сайта'
-  // Почему «Отправить на модерацию» в меню недоступна: условие готовности то же, что у главной кнопки клиента (copyPrimary).
+  // Почему «Отправить на модерацию» в меню недоступна: условие готовности то же, что у главной кнопки клиента (submitReady).
   const submitReason = parsing ? busyReason : siteAskCount > 0 ? askFirst : remarks.length > 0 ? 'сначала разберите замечания' : !checkedClean ? 'сначала проверьте таблицу' : ''
   const groups = useMemo(() => result ? groupRemarks(result, remarks) : [], [result, remarks])
   const hinted = acceptable(groups)
@@ -1034,8 +992,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           </span>}
         </div>
         {result && <>
-          <MarkingPath asks={siteAskCount > 0 ? 'current' : 'done'} check={siteAskCount > 0 ? 'ahead' : checkedClean ? 'done' : 'current'} site={copyPrimary ? 'current' : 'ahead'}
-            siteLabel={client ? 'На модерацию' : undefined}
+          <MarkingPath asks={siteAskCount > 0 ? 'current' : 'done'} check={siteAskCount > 0 ? 'ahead' : checkedClean ? 'done' : 'current'} site={submitReady ? 'current' : 'ahead'}
             checkNote={check && check.checked > 0 ? (remarks.length === 0 ? 'замечаний нет' : `${remarks.length} ${plural(remarks.length, 'замечание', 'замечания', 'замечаний')}`) : ''}
             disabled={parsing} onAsks={() => pickFilter('ask')} onCheck={() => { setPanel('remarks'); setSideHidden(false) }} />
           {!readOnly && <div className="mk-head-actions">
@@ -1049,7 +1006,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             {/* Занятость действий меню «⋯» (меню закрывается — там её не видно); «Проверить» главной кнопкой показывает её сама. */}
             {checking && !checkPrimary && <span className="mk-head-busy" role="status">Проверяем…</span>}
             {moreAny && <IconButton ref={morePop.anchor} size="sm" label="Ещё действия" aria-haspopup="menu" aria-expanded={morePop.open} onClick={morePop.toggle}><MoreIcon size={16} /></IconButton>}
-            {/* Остальные действия по ходу работы с файлом: фото, проверка, сайт; за чертой — возврат клиенту. Главная кнопка
+            {/* Остальные действия по ходу работы с файлом: фото, проверка, отправка на модерацию; за чертой — возврат клиенту. Главная кнопка
                 этапа здесь не повторяется. Недоступный пункт — с причиной под названием. */}
             {moreAny && <Menu anchor={morePop.anchor} open={morePop.open} onClose={morePop.close} align="end" width={300} label="Ещё действия" className="mk-more-menu">
               {/* Фото — из исходного Excel: без него оценивать нечего; администратор может выключить оценку. */}
@@ -1059,39 +1016,24 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                   вопросы сайта. Проверено и чисто — «Проверить заново» во вкладке. */}
               {moreCheck && <MenuItem icon={<ShieldIcon size={16} />} onClick={() => void runCheck()} disabled={parsing || checking || siteAskCount > 0}>
                 {checking ? 'Проверяем…' : moreText('Проверить', parsing ? busyReason : siteAskCount > 0 ? askFirst : '')}</MenuItem>}
-              {moreSite && <MenuItem icon={<ExternalIcon size={16} />} onClick={() => void copy()} disabled={parsing || siteAskCount > 0}>
-                {moreText('Скопировать для сайта', parsing ? busyReason : siteAskCount > 0 ? askFirst : '')}</MenuItem>}
-              {moreSubmit && <MenuItem icon={<ArrowRightIcon size={16} />} onClick={() => void submit()} disabled={parsing || submitting || !copyPrimary}>
+              {moreSubmit && <MenuItem icon={<ArrowRightIcon size={16} />} onClick={() => void submit()} disabled={parsing || submitting || !submitReady}>
                 {submitting ? 'Отправляем…' : moreText('Отправить на модерацию', submitReason)}</MenuItem>}
               {moreReturn && <>
-                {(morePhoto || moreCheck || moreSite) && <hr />}
+                {(morePhoto || moreCheck) && <hr />}
                 <MenuItem icon={<ArrowLeftIcon size={16} />} onClick={() => void returnToClient()} disabled={parsing}>{moreText('Вернуть клиенту на доработку', parsing ? busyReason : '')}</MenuItem>
               </>}
             </Menu>}
             {/* Главная кнопка этапа: вопросы сайта — «Ответить»; проверки не было — «Проверить»; проверено и чисто —
-                «Скопировать для сайта» (клиенту — «Отправить на модерацию»); неразобранные замечания — никакой. */}
+                клиенту «Отправить на модерацию», остальным никакой; неразобранные замечания — никакой. */}
             {siteAskCount > 0 && askList.length > 0 ? <Button className="with-icon" onClick={() => openGroup(cards[0]?.items[0]?.groups[0] ?? askList[0], result)} disabled={parsing}
               aria-keyshortcuts="F8" data-tip="Следующий вопрос — F8, предыдущий — Shift+F8">Ответить на {siteN}<ArrowRightIcon size={16} /></Button>
               : checkPrimary ? <Button onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing}>Проверить</Button>
-              : copyPrimary && (client
-                ? <Button onClick={() => void submit()} loading={submitting} loadingText="Отправляем…" disabled={parsing}>Отправить на модерацию</Button>
-                : <Button onClick={() => void copy()} disabled={parsing}>Скопировать для сайта</Button>)}
+              : submitReady && client && <Button onClick={() => void submit()} loading={submitting} loadingText="Отправляем…" disabled={parsing}>Отправить на модерацию</Button>}
           </div>}
         </>}
       </header>
 
       {status && <p className="mk-status-line" role="status">{status}</p>}
-      {copied !== null && <div className="mk-copy-help" role="status">
-        <p className="mk-copy-help-title">Скопировано строк: {copied}. Как вставить на m-ark.asia:</p>
-        <ol>
-          <li>Обновите страницу (F5) и не щёлкайте по ячейкам.</li>
-          <li>Нажмите «Черновик» над таблицей.</li>
-          <li>Нажмите Tab 6 раз, пока вокруг таблицы не появится голубая рамка.</li>
-          <li>Нажмите Ctrl+V.</li>
-        </ol>
-        <small>Вставка идёт сверху вниз: уже имеющиеся черновики перезаписываются, недостающие сайт создаёт сам.</small>
-        <button type="button" className="icon-button ghost mk-copy-help-close" aria-label="Закрыть инструкцию" title="Закрыть" onClick={() => setCopied(null)}><CloseIcon /></button>
-      </div>}
       {readOnly && <Alert tone="info">Заказ на модерации у импортера: изменения недоступны</Alert>}
       {result && result.returnedAt !== null && !result.sent && <Alert tone="warn">Заказ возвращён на доработку</Alert>}
       {loadState === 'notFound' && <Alert>Файл не найден: его удалили или ссылка неверная. Вернитесь к списку файлов.</Alert>}
@@ -1101,7 +1043,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
       {/* Пока идёт разбор другого листа — таблицы нет: ответы в прежнюю пропали бы. */}
       {result && counts && !parsing && <>
-        {save.state === 'error' && <Alert action={<button type="button" className="button-link" onClick={() => void retrySave()}>Повторить</button>}>Не сохранено: {save.message}{copyStale ? '. Таблицу изменили после копирования — скопируйте заново.' : markPending && '. Скопированное не отмечено «выгружено».'}</Alert>}
+        {save.state === 'error' && <Alert action={<button type="button" className="button-link" onClick={() => void flush()}>Повторить</button>}>Не сохранено: {save.message}</Alert>}
         {/* Строка fx над таблицей, во всю ширину — активная ячейка: поле и строка, значение, откуда оно. Свёрнута — одна
             строка с многоточием в конце; развёрнута — по строке на поле. */}
         <div className={fxOpen ? 'mk-fx open' : 'mk-fx'} aria-label="Активная ячейка" role="group">

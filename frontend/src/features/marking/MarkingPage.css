@@ -38,12 +38,6 @@
 .mk-more-menu .mk-more-text { display: flex; flex-direction: column; gap: 2px; }
 
 .mk-status-line { margin: 0; padding: 12px 16px; border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text-2); font-size: var(--fs-base); }
-/* Как вставить скопированное на сайт: шаги списком, крестик справа вверху. */
-.mk-copy-help { position: relative; flex: none; padding: 12px 48px 12px 16px; border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text-2); font-size: var(--fs-base); line-height: var(--lh-text); }
-.mk-copy-help-title { margin: 0; color: var(--tf-text); font-weight: 600; }
-.mk-copy-help ol { margin: 4px 0; padding-left: 24px; }
-.mk-copy-help small { color: var(--tf-muted); font-size: var(--fs-sm); }
-.mk-copy-help-close { position: absolute; top: 6px; right: 6px; }
 
 /* Отменить и вернуть (в шапке) — парой, без общего зазора строки между ними. */
 .mk-history { display: inline-flex; gap: 2px; }
