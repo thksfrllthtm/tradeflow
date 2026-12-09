@@ -1027,7 +1027,10 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           </span>}
         </div>
         {result && <>
-          <MarkingPath asks={siteAskCount > 0 ? 'current' : 'done'} check={siteAskCount > 0 ? 'ahead' : checkedClean ? 'done' : 'current'} site={submitReady ? 'current' : 'ahead'}
+          {/* «Вопросы» пройдены, когда вопросов нет совсем (и по столбцам правила: они во вкладке «Вопросы»); «Проверку» держат
+              только вопросы сайта. Отправленный заказ у сотрудника — «На модерацию» пройдено: он его и модерирует. */}
+          <MarkingPath asks={askList.length > 0 ? 'current' : 'done'} check={siteAskCount > 0 ? 'ahead' : checkedClean ? 'done' : 'current'}
+            site={result.sent && !client ? 'done' : submitReady ? 'current' : 'ahead'}
             checkNote={check && check.checked > 0 ? (remarks.length === 0 ? 'замечаний нет' : `${remarks.length} ${plural(remarks.length, 'замечание', 'замечания', 'замечаний')}`) : ''}
             disabled={parsing} onAsks={() => pickFilter('ask')} onCheck={() => { setPanel('remarks'); setSideHidden(false) }} />
           {!readOnly && <div className="mk-head-actions">

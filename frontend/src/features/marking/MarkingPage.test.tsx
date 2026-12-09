@@ -7028,8 +7028,8 @@ describe('MarkingPage: поля правила маркировок', () => {
     expect(moreNote('Отправить на модерацию')).toBe('сначала проверьте таблицу')
     expect(within(sidePanel('Вопросы')).getByRole('button', { name: 'Впишите значения по правилу: нет значения по правилу, впишите вручную, 1 строка' })).toBeTruthy()
     expect(asksLeft()).toBe(1)
-    // В пути «Вопросы» пройдены: вопросов сайта нет.
-    expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · На модерацию: впереди')
+    // В пути «Вопросы» не пройдены, пока есть вопрос правила; «Проверку» он не держит.
+    expect(pathStates()).toBe('Вопросы: текущий шаг · Проверка: текущий шаг · На модерацию: впереди')
     expect(tabCount('С вопросами')).toBe(1)
     fireEvent.keyDown(document.body, { key: 'F8', code: 'F8' })
     expect(dialog('Документ соответствия')).toBeTruthy()
@@ -7575,6 +7575,8 @@ describe('MarkingPage: заказ клиента и модерация', () => {
     expect(submitFile).toHaveBeenCalledWith(12)
     expect(await screen.findByText(notice)).toBeTruthy()
     expect(document.querySelector('.mk-head-actions')).toBeNull()
+    // У клиента отправленный заказ стоит на «На модерацию»: он там и ждёт.
+    expect(pathState('На модерацию')).toBe('текущий шаг')
   })
 
   it('клиент: пункта «Оценить по фото» нет, импортеру он виден', async () => {
@@ -7688,6 +7690,8 @@ describe('MarkingPage: заказ клиента и модерация', () => {
     await waitFor(() => expect(queryMoreItem('Вернуть клиенту на доработку')).not.toBeNull())
     expect(queryMoreItem('Отправить на модерацию')).toBeNull()
     expect(screen.queryByText(notice)).toBeNull()
+    // Отправленный заказ у сотрудника — «На модерацию» пройдено.
+    expect(pathState('На модерацию')).toBe('пройдено')
     await chooseOne(user, 'Пол', 4, 'Женский')
     expect(tableCell(4, 'Пол')).toBe('Женский')
   })
@@ -7765,6 +7769,8 @@ describe('MarkingPage: заказ за импортером', () => {
     expect(note.className).toBe('alert warn')
     expect(within(note).getByRole('button', { name: 'Взять в работу' }).className).toBe('secondary sm')
     expect(screen.queryByText('Заказ на модерации у импортера: изменения недоступны')).toBeNull()
+    // Заказ клиента уже отправлен: у импортера «На модерацию» пройдено.
+    expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · На модерацию: пройдено')
     await expectReadOnly(user)
   })
 
