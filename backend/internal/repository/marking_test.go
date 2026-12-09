@@ -50,14 +50,53 @@ func TestMarkingFileQueries(t *testing.T) {
 	emptyTable := run(func() { _ = repo.SaveMarkingTable(ctx, &empty, false, false) })
 	sources := run(func() { _, _ = repo.MarkingSourceKeys(ctx) })
 	var accessErr error
-	access := run(func() { _, _, accessErr = repo.MarkingFileAccess(ctx, 7) })
-	// В DryRun строк нет — как файла нет: ErrNotFound.
-	if len(access) != 1 || access[0] != `SELECT created_by, sent_count FROM "marking_files" WHERE id = 7` || !errors.Is(accessErr, ErrNotFound) {
+	access := run(func() { _, accessErr = repo.MarkingFileAccess(ctx, 7) })
+	// В DryRun строк нет — как файла нет: ErrNotFound. Доступу нужны ещё роль владельца и за кем закреплён заказ.
+	if len(access) != 1 || access[0] != `SELECT f.created_by, COALESCE(u.role, '') AS owner_role, f.sent_count, f.assignee_id FROM marking_files AS f `+
+		`LEFT JOIN users u ON u.id = f.created_by WHERE f.id = 7` || !errors.Is(accessErr, ErrNotFound) {
 		t.Errorf("владелец файла: %v, %v", access, accessErr)
 	}
+	// Импортеру — свои, закреплённые за ним, все отправленные и все заказы импортеров.
 	listSent := run(func() { _, _ = repo.MarkingFiles(ctx, 3, true) })
-	if len(listSent) != 1 || !strings.Contains(listSent[0], "WHERE f.created_by = 3 OR f.sent_count > 0") || strings.Contains(list[0], "sent_count > 0") {
-		t.Errorf("импортеру — свои и отправленные на модерацию: %v", listSent)
+	if len(listSent) != 1 || !strings.Contains(listSent[0], "WHERE f.created_by = 3 OR f.assignee_id = 3 OR f.sent_count > 0 OR u.role = 'importer'") ||
+		strings.Contains(list[0], "sent_count > 0") || strings.Contains(list[0], "assignee_id = 3") {
+		t.Errorf("импортеру — свои, закреплённые, отправленные и заказы импортеров: %v", listSent)
+	}
+	// Импортер заказа считает сервис: список и файл отдают роль владельца, закрепление и имя принявшего.
+	for name, got := range map[string]string{"список": list[0], "файл": one[0]} {
+		for _, part := range []string{"LEFT JOIN users a ON a.id = f.assignee_id", "COALESCE(u.role, '') AS created_by_role",
+			"COALESCE(NULLIF(a.name, ''), a.email, '') AS assignee_name"} {
+			if !strings.Contains(got, part) {
+				t.Errorf("%s без %q:\n%s", name, part, got)
+			}
+		}
+	}
+	if !strings.Contains(list[0], "f.assignee_id") {
+		t.Errorf("список без закрепления:\n%s", list[0])
+	}
+	// Взять — одним условным UPDATE (из двух одновременных пройдёт один), снять и закрепить — тоже; updated_at не меняется
+	// (отправка сравнивает его, чтобы не отправить изменённую таблицу). Не изменено — второй запрос: есть ли файл.
+	var takeErr, releaseErr, adminReleaseErr, assignErr error
+	take := run(func() { takeErr = repo.TakeMarkingFile(ctx, 7, 3) })
+	release := run(func() { releaseErr = repo.ReleaseMarkingFile(ctx, 7, 3) })
+	adminRelease := run(func() { adminReleaseErr = repo.ReleaseMarkingFile(ctx, 7, AllUsers) })
+	assign := run(func() { assignErr = repo.AssignMarkingFile(ctx, 7, 3) })
+	for name, tc := range map[string]struct {
+		got  []string
+		err  error
+		want string
+	}{
+		"взять": {take, takeErr, `UPDATE "marking_files" SET "assignee_id"=3 WHERE id = 7 AND (sent_count > 0 AND assignee_id IS NULL AND ` +
+			`EXISTS (SELECT 1 FROM users u WHERE u.id = marking_files.created_by AND u.role <> 'importer'))`},
+		"снять": {release, releaseErr, `UPDATE "marking_files" SET "assignee_id"=NULL WHERE id = 7 AND assignee_id = 3`},
+		"снять администратором": {adminRelease, adminReleaseErr, `UPDATE "marking_files" SET "assignee_id"=NULL WHERE id = 7`},
+		"закрепить": {assign, assignErr, `UPDATE "marking_files" SET "assignee_id"=3 WHERE id = 7 AND ` +
+			`(created_by IS NOT NULL AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = marking_files.created_by AND u.role = 'importer'))`},
+	} {
+		if len(tc.got) != 2 || tc.got[0] != tc.want || tc.got[1] != `SELECT "id" FROM "marking_files" WHERE id = 7` ||
+			strings.Contains(tc.got[0], "updated_at") || !errors.Is(tc.err, ErrNotFound) {
+			t.Errorf("%s: %v, %v", name, tc.got, tc.err)
+		}
 	}
 	// Отправка — только если заказ не менялся с чтения (updated_at — как прочитали); в DryRun строк нет — ErrMarkingChanged.
 	var sentErr error

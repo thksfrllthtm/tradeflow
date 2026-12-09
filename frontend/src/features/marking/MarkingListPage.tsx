@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Employee, employeesApi } from '@/features/employees/employeesApi'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button, IconButton } from '@/shared/components/Button/Button'
@@ -18,7 +19,7 @@ import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { User, isAdmin } from '@/shared/types/user'
 import { MarkingFileSummary, markingApi } from './markingApi'
-import { OrderStatus, STAGE_TITLES, currentStage, orderAttention, orderBadge, orderCounts, orderMatches, orderStages, orderStatus, stageAlerts, stageDone } from './markingList'
+import { OrderScope, OrderStatus, STAGE_TITLES, currentStage, orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderStages, orderStatus, scopeCounts, stageAlerts, stageDone } from './markingList'
 import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
 
@@ -28,8 +29,16 @@ const subtitle = 'Excel поставщика → таблица для загр�
 const PAGE_SIZE = 25
 
 // Маркировки: заказы (сотрудник видит свои, администратор — все) с ходом работы по пяти этапам и создание нового.
+// Импортеру и администратору — списки «Мои / Свободные / Все» и столбец «Импортер» (кто ведёт заказ).
 export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () => void }) {
+  const admin = isAdmin(user)
+  const staff = admin || user.role === 'importer'
   const [items, setItems] = useState<MarkingFileSummary[]>([])
+  const [scope, setScope] = useState<OrderScope>(admin ? 'all' : 'mine')
+  // Импортеры для выбора у администратора; null — ещё не пришли или запрос упал (тогда просто имя).
+  const [importers, setImporters] = useState<Employee[] | null>(null)
+  // Заказ, который сейчас берут, закрепляют или освобождают (0 — нет).
+  const [pinning, setPinning] = useState(0)
   const [loading, setLoading] = useState(true)
   // Не пришёл список и ошибка разбора — сообщения под шапкой; ошибка удаления — тостом.
   const [loadError, setLoadError] = useState('')
@@ -49,6 +58,9 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
     .catch((reason) => setLoadError(errorMessage(reason)))
 
   useEffect(() => { void load().finally(() => setLoading(false)) }, [])
+  useEffect(() => {
+    if (admin) employeesApi.list().then((list) => setImporters(list.filter((item) => item.role === 'importer' && !item.disabled)), () => {})
+  }, [admin])
 
   // Новый заказ: клиент — создавший его аккаунт, вводить нечего; после разбора — страница файла.
   async function create(upload: File) {
@@ -77,9 +89,24 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
     }
   }
 
-  // Цифры полосы и вкладок — по всем заказам; таблица — по вкладке и поиску, по 25 строк.
-  const counts = orderCounts(items)
-  const visible = items.filter((item) => (tab === 'all' || orderStatus(item) === tab) && orderMatches(item, query))
+  // Взять, закрепить или освободить заказ — и перечитать список; ошибка — тостом (сообщение сервера).
+  async function pin(item: MarkingFileSummary, action: () => Promise<void>) {
+    setPinning(item.id); setError('')
+    try {
+      await action()
+      await load()
+    } catch (reason) {
+      setError(errorMessage(reason))
+    } finally {
+      setPinning(0)
+    }
+  }
+
+  // Цифры полосы и вкладок — по заказам выбранного списка; таблица — по вкладке и поиску, по 25 строк.
+  const scopes = scopeCounts(items, user.id)
+  const scoped = staff ? items.filter((item) => orderInScope(item, scope, user.id)) : items
+  const counts = orderCounts(scoped)
+  const visible = scoped.filter((item) => (tab === 'all' || orderStatus(item) === tab) && orderMatches(item, query))
   const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE))
   // После удаления последней строки страницы номер страницы мог выйти за край — показываем последнюю.
   const current = Math.min(page, pages)
@@ -88,9 +115,30 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
   // Пустой список — зона загрузки вместо таблицы (кнопки в шапке нет).
   const empty = !loading && !loadError && items.length === 0
   const now = new Date()
-  const admin = isAdmin(user)
   // Кнопка «Создать заказ на маркировку» сразу открывает окно выбора файла.
   const pick = () => fileInput.current?.click()
+
+  // Кто ведёт заказ. Администратору у свободных и принятых импортером заказов — выбор импортера («Свободен» — освободить);
+  // импортеру у свободного — «Взять».
+  function importerCell(item: MarkingFileSummary) {
+    if (importers && (item.free || item.importerId !== null && item.importerId !== item.createdBy)) {
+      // Текущий импортер выключен — всё равно виден в списке.
+      const options = importers.some((option) => option.id === item.importerId) || item.importerId === null ? importers
+        : [...importers, { id: item.importerId, name: item.importerName }]
+      return <select className="sm" aria-label={`Импортер заказа «${item.name}»`} value={item.importerId ?? ''} disabled={pinning !== 0} onChange={(event) => {
+          const id = Number(event.target.value)
+          void pin(item, () => id ? markingApi.assignFile(item.id, id) : markingApi.releaseFile(item.id))
+        }}>
+        <option value="">Свободен</option>
+        {options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+      </select>
+    }
+    if (item.free) return <span className="mkl-free"><span className="dir-none">Свободен</span>
+      {user.role === 'importer' && <Button variant="secondary" size="sm" loading={pinning === item.id} disabled={pinning !== 0}
+        onClick={() => void pin(item, () => markingApi.takeFile(item.id))}>Взять</Button>}</span>
+    if (item.importerName) return <span className="mkl-client">{item.importerName}{item.importerId === user.id && <span className="dir-none"> (вы)</span>}</span>
+    return <span className="dir-none">—</span>
+  }
 
   return <main className="app-shell directory-shell">
     <AppHeader user={user} section="marking" onLogout={onLogout} />
@@ -117,6 +165,11 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
         // Первая загрузка — только «Загружаем…»: таблица с поиском не мелькает перед зоной загрузки.
         : loading && items.length === 0 ? <p className="loading-text">Загружаем…</p>
         : <>
+          {staff && <Segmented role="radiogroup" label="Списки заказов" className="mkl-scope" value={scope} onChange={(value) => { setScope(value); setPage(1) }} options={[
+            { value: 'mine', label: 'Мои', count: scopes.mine },
+            { value: 'free', label: 'Свободные', count: scopes.free, countTone: scopes.free > 0 ? 'warn' : undefined },
+            { value: 'all', label: 'Все', count: scopes.all },
+          ]} />}
           <div className="card mkl-totals">
             <p><b>{counts.all}</b> всего заказов</p>
             <p><b className={counts.action > 0 ? 'warn' : undefined}>{counts.action}</b> нужно действие</p>
@@ -138,6 +191,7 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
                 <thead><tr>
                   <th className="mkl-num-col">№</th>
                   <th className="mkl-client-col">Клиент</th>
+                  {staff && <th className="mkl-importer-col">Импортер</th>}
                   <th className="mkl-file-col">Файл</th>
                   <th className="mkl-stages-col">
                     <ol className="mkl-stages">{STAGE_TITLES.map((title) => <li key={title}>{title}</li>)}</ol>
@@ -147,7 +201,7 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
                   <th className="mkl-menu-col" aria-label="Удаление" />
                 </tr></thead>
                 <tbody>
-                  {shown.length === 0 ? <EmptyRow colSpan={7}>{loading ? 'Загружаем…' : undefined}</EmptyRow>
+                  {shown.length === 0 ? <EmptyRow colSpan={staff ? 8 : 7}>{loading ? 'Загружаем…' : undefined}</EmptyRow>
                     : shown.map((item, index) => {
                       const state = orderBadge(item)
                       const attention = orderAttention(item)
@@ -157,6 +211,8 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
                         <td className="mkl-num-col">{offset + index + 1}</td>
                         {/* Клиент — аккаунт, создавший заказ; неизвестен — «—». */}
                         <td className="mkl-client-col">{item.createdByName ? <span className="mkl-client">{item.createdByName}</span> : <span className="dir-none">—</span>}</td>
+                        {/* Щелчок по «Взять» и выбору импортера не открывает заказ (и когда они уже недоступны — идёт запрос). */}
+                        {staff && <td className="mkl-importer-col" onClick={(event) => { if ((event.target as Element).closest('button, select')) event.stopPropagation() }}>{importerCell(item)}</td>}
                         <td className="mkl-file-col">
                           <Link className="mkl-name" href={paths.marking(item.id)} onClick={(event) => event.stopPropagation()}>{item.name}</Link>
                           <span className="mkl-sub">{sub}</span>

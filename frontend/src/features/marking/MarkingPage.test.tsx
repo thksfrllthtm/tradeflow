@@ -10,6 +10,7 @@ import { MarkingPage } from './MarkingPage'
 vi.mock('./markingApi', () => ({ markingApi: {
   file: vi.fn(), takeCreated: vi.fn(), saveFile: vi.fn(), changeSheet: vi.fn(), checkFile: vi.fn(),
   photos: vi.fn(), photoUrl: vi.fn(), photoKinds: vi.fn(), submitFile: vi.fn(), returnFile: vi.fn(),
+  takeFile: vi.fn(), releaseFile: vi.fn(),
 } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
@@ -25,6 +26,7 @@ const cell = (source: string, value: string, status: MarkingCell['status'], extr
 function sample(extra: Partial<MarkingFile> = {}): MarkingFile {
   return {
     id: 12, check: null, hasSource: true, photoKinds: true, sent: false, createdBy: 7, returnedAt: null, createdByName: 'Alina', createdAt: '2026-11-28T10:00:00Z',
+    importerId: null, importerName: '', free: false,
     fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1',
     fields: [
       { key: 'brand', title: 'Торговая марка', options: ['Nike', 'Adidas'] },
@@ -104,12 +106,16 @@ const photos = vi.mocked(markingApi.photos)
 const photoUrl = vi.mocked(markingApi.photoUrl)
 const submitFile = vi.mocked(markingApi.submitFile)
 const returnFile = vi.mocked(markingApi.returnFile)
+const takeFile = vi.mocked(markingApi.takeFile)
+const releaseFile = vi.mocked(markingApi.releaseFile)
 
 beforeEach(() => {
   vi.resetAllMocks()
   saveFile.mockResolvedValue(undefined)
   submitFile.mockResolvedValue(undefined)
   returnFile.mockResolvedValue(undefined)
+  takeFile.mockResolvedValue(undefined)
+  releaseFile.mockResolvedValue(undefined)
   photos.mockResolvedValue({})
   photoUrl.mockImplementation((id, row) => `/api/marking/files/${id}/photos/${row}`)
   // Смена листа спрашивает подтверждение (useConfirm без ConfirmProvider — window.confirm): по умолчанию «да».
@@ -7500,7 +7506,7 @@ describe('MarkingPage: заказ клиента и модерация', () => {
     expect(queryMoreItem('Оценить по фото')).toBeNull()
     cleanup()
 
-    await openFile(undefined, importer)
+    await openFile(sample({ createdBy: importer.id }), importer)
     expect(queryMoreItem('Оценить по фото')).toBeTruthy()
   })
 
@@ -7538,7 +7544,7 @@ describe('MarkingPage: заказ клиента и модерация', () => {
 
   it('импортер, заказ отправлен: «Вернуть клиенту на доработку» — подтверждение, возврат и переход в список заказов', async () => {
     window.history.replaceState(null, '', '/marking/12')
-    const { user } = await openFile(answered({ sent: true }), importer)
+    const { user } = await openFile(answered({ sent: true, importerId: importer.id, importerName: 'Пётр' }), importer)
     expect(screen.queryByText(notice)).toBeNull()
 
     await moreAction(user, 'Вернуть клиенту на доработку')
@@ -7625,7 +7631,8 @@ describe('MarkingPage: заказ клиента и модерация', () => {
   })
 
   it('«Отправить на модерацию» в меню: у импортера на чужом заказе нет, у администратора на чужом есть', async () => {
-    await openFile(answered({ check: clean, createdBy: 99 }), importer)
+    // Чужой заказ импортер правит, только когда ведёт отправленный.
+    await openFile(answered({ check: clean, createdBy: 99, sent: true, importerId: importer.id }), importer)
     expect(queryMoreItem('Отправить на модерацию')).toBeNull()
     cleanup()
 
@@ -7648,7 +7655,138 @@ describe('MarkingPage: заказ клиента и модерация', () => {
   })
 
   it('на неотправленном заказе «Вернуть клиенту на доработку» нет', async () => {
-    await openFile(answered(), importer)
+    await openFile(answered({ createdBy: importer.id }), importer)
     expect(queryMoreItem('Вернуть клиенту на доработку')).toBeNull()
+  })
+})
+
+describe('MarkingPage: заказ за импортером', () => {
+  const importer: User = { ...admin, id: 8, name: 'Пётр', role: 'importer' }
+  // Отправленный заказ клиента 3.
+  const order = (extra: Partial<MarkingFile> = {}) => answered({ sent: true, createdBy: 3, createdByName: 'Клиент', ...extra })
+  const freeNote = 'Заказ свободен. Возьмите его в работу, чтобы править'
+  // Только чтение: шапки с действиями нет, окошко ячейки не открывается, сохранений нет.
+  async function expectReadOnly(user: Ev) {
+    expect(document.querySelector('.mk-head-actions')).toBeNull()
+    await user.click(cellButton('Размеры', 2))
+    await user.click(cellButton('Размеры', 2))
+    noDialog()
+    await user.keyboard('{Delete}')
+    expect(tableCell(2, 'Размеры')).toBe('36-40')
+    expect(saveFile).not.toHaveBeenCalled()
+  }
+  // Правка доступна: выбор в окошке меняет таблицу.
+  async function expectEditable(user: Ev) {
+    expect(document.querySelector('.mk-head-actions')).toBeTruthy()
+    await chooseOne(user, 'Пол', 3, 'Женский')
+    expect(tableCell(3, 'Пол')).toBe('Женский')
+  }
+
+  it('свободный заказ: уведомление с «Взять в работу», только чтение; уведомления клиента нет', async () => {
+    const { user } = await openFile(order({ free: true }), importer)
+
+    const note = screen.getByText(freeNote).closest('.alert') as HTMLElement
+    expect(note.className).toBe('alert warn')
+    expect(within(note).getByRole('button', { name: 'Взять в работу' }).className).toBe('secondary sm')
+    expect(screen.queryByText('Заказ на модерации у импортера: изменения недоступны')).toBeNull()
+    await expectReadOnly(user)
+  })
+
+  it('«Взять в работу»: takeFile, файл перечитан — уведомление пропало, правка доступна', async () => {
+    const { user } = await openFile(order({ free: true }), importer)
+    file.mockResolvedValue(order({ importerId: 8, importerName: 'Пётр' }))
+
+    await user.click(screen.getByRole('button', { name: 'Взять в работу' }))
+
+    expect(takeFile).toHaveBeenCalledWith(12)
+    await waitFor(() => expect(screen.queryByText(freeNote)).toBeNull())
+    expect(file).toHaveBeenCalledTimes(2)
+    await expectEditable(user)
+  })
+
+  it('ошибка «Взять в работу» — сообщение сервера, заказ по-прежнему только для чтения', async () => {
+    takeFile.mockRejectedValue(new Error('Заказ уже взял другой импортер'))
+    const { user } = await openFile(order({ free: true }), importer)
+
+    await user.click(screen.getByRole('button', { name: 'Взять в работу' }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Заказ уже взял другой импортер')
+    expect(screen.getByText(freeNote)).toBeTruthy()
+    await expectReadOnly(user)
+  })
+
+  it('заказ ведёт другой импортер: «Заказ ведёт Иван: только просмотр»', async () => {
+    const { user } = await openFile(order({ importerId: 9, importerName: 'Иван' }), importer)
+
+    expect((screen.getByText('Заказ ведёт Иван: только просмотр').closest('.alert') as HTMLElement).className).toBe('alert info')
+    expect(screen.queryByRole('button', { name: 'Взять в работу' })).toBeNull()
+    await expectReadOnly(user)
+  })
+
+  it('свой заказ другого импортера (не отправлен) — тоже только просмотр', async () => {
+    const { user } = await openFile(answered({ createdBy: 9, importerId: 9, importerName: 'Иван' }), importer)
+
+    expect(screen.getByText('Заказ ведёт Иван: только просмотр')).toBeTruthy()
+    await expectReadOnly(user)
+  })
+
+  it('закреплён за мной, но у клиента на доработке: «Заказ на доработке у клиента: только просмотр» вместо «Заказ возвращён на доработку»', async () => {
+    const { user } = await openFile(order({ sent: false, returnedAt: '2026-12-08T10:00:00Z', importerId: 8, importerName: 'Пётр', sheets: ['Лист1', 'Лист2'] }), importer)
+
+    expect((screen.getByText('Заказ на доработке у клиента: только просмотр').closest('.alert') as HTMLElement).className).toBe('alert info')
+    expect(screen.queryByText('Заказ возвращён на доработку')).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Лист' })).toBeNull()
+    await expectReadOnly(user)
+  })
+
+  it('принявший заказ: правка доступна, в меню «Вернуть клиенту на доработку» и «Отказаться от заказа»', async () => {
+    const { user } = await openFile(order({ importerId: 8, importerName: 'Пётр' }), importer)
+
+    expect(document.querySelector('.alert')).toBeNull()
+    expect(peekMore(() => [queryMoreItem('Вернуть клиенту на доработку') !== null, queryMoreItem('Отказаться от заказа') !== null])).toEqual([true, true])
+    await expectEditable(user)
+  })
+
+  it('«Отказаться от заказа»: досылка правки, releaseFile и переход в список заказов', async () => {
+    window.history.replaceState(null, '', '/marking/12')
+    const { user } = await openFile(order({ importerId: 8, importerName: 'Пётр' }), importer)
+    await chooseOne(user, 'Пол', 3, 'Женский')
+
+    await moreAction(user, 'Отказаться от заказа')
+
+    await waitFor(() => expect(releaseFile).toHaveBeenCalledWith(12))
+    expect(saveFile).toHaveBeenCalledTimes(1)
+    expect(saveFile.mock.invocationCallOrder[0]).toBeLessThan(releaseFile.mock.invocationCallOrder[0])
+    await waitFor(() => expect(window.location.pathname).toBe('/marking'))
+  })
+
+  it('ошибка «Отказаться от заказа» — сообщение сервера, остаёмся на заказе', async () => {
+    window.history.replaceState(null, '', '/marking/12')
+    releaseFile.mockRejectedValue(new Error('Заказ ведёт другой импортер'))
+    const { user } = await openFile(order({ importerId: 8, importerName: 'Пётр' }), importer)
+
+    await moreAction(user, 'Отказаться от заказа')
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Заказ ведёт другой импортер')
+    expect(window.location.pathname).toBe('/marking/12')
+  })
+
+  it('владелец-импортер: правка доступна, «Отказаться от заказа» нет ни до, ни после отправки', async () => {
+    const { user } = await openFile(answered({ createdBy: 8, importerId: 8, importerName: 'Пётр' }), importer)
+    expect(document.querySelector('.alert')).toBeNull()
+    expect(queryMoreItem('Отказаться от заказа')).toBeNull()
+    await expectEditable(user)
+    cleanup()
+
+    await openFile(answered({ sent: true, createdBy: 8, importerId: 8, importerName: 'Пётр' }), importer)
+    expect(peekMore(() => [queryMoreItem('Вернуть клиенту на доработку') !== null, queryMoreItem('Отказаться от заказа')])).toEqual([true, null])
+  })
+
+  it('администратор: на заказе, который ведёт другой, — правка и «Вернуть клиенту на доработку», без уведомлений и «Отказаться от заказа»', async () => {
+    const { user } = await openFile(order({ importerId: 9, importerName: 'Иван' }))
+
+    expect(document.querySelector('.alert')).toBeNull()
+    expect(peekMore(() => [queryMoreItem('Вернуть клиенту на доработку') !== null, queryMoreItem('Отказаться от заказа')])).toEqual([true, null])
+    await expectEditable(user)
   })
 })

@@ -442,9 +442,10 @@ func (s *Server) Router() *gin.Engine {
 	nctRoutes.POST("/rows/:id/cancel", s.cancelNCTRequest)
 
 	// Маркировки обуви для m-ark.asia — администратор, импортер, модератор и клиент. Файлы — свои (чужой — 404),
-	// администратору — все; импортеру — и заказы клиентов на модерации; клиент свой заказ на модерации только смотрит
-	// (requireMarkingFile). Отправить на модерацию — владелец, вернуть — импортер или администратор. Настройки ИИ
-	// (страница «Обновление данных») и правило маркировок — только администратор.
+	// администратору — все; импортеру — и заказы на модерации и заказы других импортеров (правит — только закреплённые
+	// за ним); клиент свой заказ на модерации только смотрит (requireMarkingFile). Отправить на модерацию — владелец,
+	// вернуть — импортер, который ведёт заказ, или администратор. Настройки ИИ (страница «Обновление данных») и правило
+	// маркировок — только администратор.
 	markingRoutes := router.Group("/api/marking")
 	markingRoutes.Use(s.requireUser, s.requireMarking)
 	markingRoutes.GET("/files", s.listMarkingFiles)
@@ -452,6 +453,13 @@ func (s *Server) Router() *gin.Engine {
 	// Возврат: роль — до доступа к файлу, чужой роли 403, а не 404 или 409.
 	markingRoutes.POST("/files/:id/return", requireRoles("Вернуть заказ с модерации может импортер или администратор", repository.RoleImporter, repository.RoleAdmin),
 		s.requireMarkingFile, s.returnMarkingFile)
+	// Закрепление за импортером — без requireMarkingFile (взять свободный заказ — изменение, которое тот запретил бы):
+	// кто и что может, проверяет сам условный UPDATE. Взять — импортер, снять — импортер, за которым закреплён, или
+	// администратор, закрепить за импортером — администратор.
+	markingRoutes.POST("/files/:id/take", requireRoles("Взять заказ в работу может только импортер", repository.RoleImporter), s.takeMarkingFile)
+	markingRoutes.POST("/files/:id/release", requireRoles("Снять заказ с импортера может импортер или администратор", repository.RoleImporter, repository.RoleAdmin),
+		s.releaseMarkingFile)
+	markingRoutes.PUT("/files/:id/assignee", s.requireAdmin, s.assignMarkingFile)
 	markingFileRoutes := markingRoutes.Group("/files/:id", s.requireMarkingFile)
 	markingFileRoutes.GET("", s.markingFile)
 	markingFileRoutes.PUT("", s.saveMarkingFile)

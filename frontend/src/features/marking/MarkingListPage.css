@@ -16,14 +16,18 @@
 .mkl-totals b.error { color: var(--tf-error); }
 .mkl-totals b.ok { color: var(--tf-ok); }
 
+/* Переключатель списков «Мои / Свободные / Все» — по ширине содержимого, не во всю строку. */
+.mkl-page > .mkl-scope { align-self: flex-start; }
+
 /* Шапка карточки: вкладки слева, поиск справа. */
 .mkl-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 12px; border-bottom: 1px solid var(--tf-border-inner); }
 .mkl-search { flex: 0 1 320px; }
 
 /* Ширины столбцов заданы, «Ход работы» — остаток (не уже 524px при min-width). */
-.mkl-table { min-width: 1450px; table-layout: fixed; }
+.mkl-table { min-width: 1620px; table-layout: fixed; }
 .mkl-table .mkl-num-col { width: 48px; padding-inline: 4px; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; text-align: center; }
 .mkl-table .mkl-client-col { width: 150px; }
+.mkl-table .mkl-importer-col { width: 170px; }
 .mkl-table .mkl-file-col { width: 336px; }
 .mkl-table .mkl-attention-col { width: 160px; }
 .mkl-table .mkl-state-col { width: 184px; }
@@ -36,6 +40,9 @@
 /* Имя файла и серые строки переносятся целиком (дата видна); слово без пробелов не распирает столбец. */
 .mkl-sub { display: block; color: var(--tf-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); overflow-wrap: anywhere; }
 .mkl-client { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* «Свободен» и «Взять» в ряд; выбор импортера у администратора — без отступа поля сверху. */
+.mkl-free { display: flex; align-items: center; gap: 8px; }
+.mkl-importer-col select { margin: 0; }
 .mkl-name { display: block; color: var(--tf-text); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
 .mkl-name:hover { color: var(--tf-green); }
 .mkl-attention { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }

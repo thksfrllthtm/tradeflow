@@ -86,9 +86,11 @@ func (s *Server) requireMarking(c *gin.Context) {
 
 // requireMarkingFile follows requireMarking on /api/marking/files/:id. An administrator works with every file, the
 // uploader (any role) with own files, sent for moderation or not — except a client: on an own order sent for moderation
-// the client only reads (GET), any change answers 409. An importer also works with other users' orders sent for
-// moderation, but neither deletes them nor changes their sheet (403). Any other file (or one without an uploader)
-// answers 404 like a missing one.
+// the client only reads (GET), any change answers 409. An importer works with another user's order only while it is
+// assigned to him and sent for moderation, but neither deletes it nor changes its sheet (403); assigned but returned
+// to the client — reads only (changes 409). Another importer's own order and any order sent for moderation the importer
+// only reads: changes answer 403 (taken by another importer, or free — take it first). Any other file (or one without
+// an uploader) answers 404 like a missing one.
 func (s *Server) requireMarkingFile(c *gin.Context) {
 	user := currentUser(c)
 	if user.IsAdmin() {
@@ -100,16 +102,30 @@ func (s *Server) requireMarkingFile(c *gin.Context) {
 		c.Abort()
 		return
 	}
-	owner, sent, err := s.marking.FileAccess(c.Request.Context(), id)
+	access, err := s.marking.FileAccess(c.Request.Context(), id)
+	read := c.Request.Method == http.MethodGet
 	switch {
 	case err != nil:
-	case owner == user.ID:
-		if user.Role == repository.RoleClient && sent && c.Request.Method != http.MethodGet {
+	case access.Owner == user.ID:
+		if user.Role == repository.RoleClient && access.Sent && !read {
 			err = &marking.ConflictError{Message: "Заказ на модерации: изменения недоступны"}
 		}
-	case user.Role == repository.RoleImporter && sent:
-		if path := c.FullPath(); c.Request.Method == http.MethodDelete && path == "/api/marking/files/:id" || path == "/api/marking/files/:id/sheet" {
+	case user.Role != repository.RoleImporter:
+		err = repository.ErrNotFound
+	case access.Assignee != nil && *access.Assignee == user.ID:
+		if !access.Sent && !read {
+			err = &marking.ConflictError{Message: "Заказ на доработке у клиента"}
+		} else if path := c.FullPath(); c.Request.Method == http.MethodDelete && path == "/api/marking/files/:id" || path == "/api/marking/files/:id/sheet" {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Удалить заказ или сменить его лист может только владелец", "code": "forbidden"}})
+			return
+		}
+	case access.OwnerRole == repository.RoleImporter || access.Sent:
+		if !read {
+			message := "Заказ ведёт другой импортер: только просмотр"
+			if access.OwnerRole != repository.RoleImporter && access.Assignee == nil {
+				message = "Сначала возьмите заказ в работу"
+			}
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": message, "code": "forbidden"}})
 			return
 		}
 	default:

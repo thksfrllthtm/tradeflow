@@ -262,6 +262,59 @@ func (s *Server) returnMarkingFile(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// takeMarkingFile — импортер берёт свободный заказ в работу: 204; заказ уже взят или не на модерации — 409.
+func (s *Server) takeMarkingFile(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	if err := s.marking.Take(c.Request.Context(), id, currentUser(c).ID); err != nil {
+		markingError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// releaseMarkingFile — снять закрепление: импортер — своё (чужое — 403), администратор — любое: 204.
+func (s *Server) releaseMarkingFile(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	err := s.marking.Release(c.Request.Context(), id, estimateScope(c))
+	if errors.Is(err, repository.ErrMarkingNotAssignee) {
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Заказ закреплён не за вами", "code": "forbidden"}})
+		return
+	}
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// assignMarkingFile — JSON {"userId": 12}: администратор закрепляет заказ за импортером: 204; не импортер, нет такого
+// сотрудника или заказ импортера — 400.
+func (s *Server) assignMarkingFile(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	var input struct {
+		UserID *int64 `json:"userId"`
+	}
+	if c.ShouldBindJSON(&input) != nil || input.UserID == nil {
+		badRequest(c, "Укажите импортера", "userId")
+		return
+	}
+	if err := s.marking.Assign(c.Request.Context(), id, *input.UserID); err != nil {
+		markingError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 func (s *Server) markingAI(c *gin.Context) {
 	settings, err := s.marking.AISettings(c.Request.Context())
 	if err != nil {

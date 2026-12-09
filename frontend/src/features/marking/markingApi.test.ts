@@ -73,7 +73,14 @@ describe('markingApi.file', () => {
   it('старый сервер без новых полей — запасные значения', async () => {
     fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', fields: [], rows: [] }))
 
-    expect(await markingApi.file(12)).toMatchObject({ ai: { used: [], error: '' }, check: null, hasSource: false, photoKinds: true, sent: false, createdBy: null, returnedAt: null })
+    expect(await markingApi.file(12)).toMatchObject({ ai: { used: [], error: '' }, check: null, hasSource: false, photoKinds: true, sent: false, createdBy: null, returnedAt: null,
+      importerId: null, importerName: '', free: false })
+  })
+
+  it('кто ведёт заказ и свободен ли он — из ответа', async () => {
+    fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', fields: [], rows: [], importerId: 8, importerName: 'Импортер', free: true }))
+
+    expect(await markingApi.file(12)).toMatchObject({ importerId: 8, importerName: 'Импортер', free: true })
   })
 
   it('photoKinds: false от сервера сохраняется', async () => {
@@ -101,7 +108,14 @@ describe('markingApi.files', () => {
 
     expect(await markingApi.files()).toEqual([{ id: 3, name: 'заказ.xlsx', sheet: '', rows: 0, ready: 0, waiting: 0, ask: 0, checked: false, remarks: 0,
       checkedRows: 0, sent: 0, processing: 0, received: 0,
-      hasSource: false, createdBy: null, returnedAt: null, createdByName: '', createdAt: '' }])
+      hasSource: false, createdBy: null, returnedAt: null, createdByName: '', createdAt: '', importerId: null, importerName: '', free: false }])
+  })
+
+  it('кто ведёт заказ и свободен ли он — из ответа', async () => {
+    fetchMock.mockResolvedValue(json([{ id: 3, name: 'а.xlsx', importerId: 8, importerName: 'Импортер', free: false }, { id: 4, name: 'б.xlsx', free: true }]))
+
+    expect((await markingApi.files()).map(({ importerId, importerName, free }) => ({ importerId, importerName, free })))
+      .toEqual([{ importerId: 8, importerName: 'Импортер', free: false }, { importerId: null, importerName: '', free: true }])
   })
 
   it('waiting — из ответа; старый сервер без поля — rows − ready', async () => {
@@ -182,5 +196,23 @@ describe('markingApi.submitFile и returnFile', () => {
     expect(sent()).toMatchObject({ url: '/api/marking/files/12/submit', method: 'POST', body: undefined })
     await markingApi.returnFile(12)
     expect(sent()).toMatchObject({ url: '/api/marking/files/12/return', method: 'POST', body: undefined })
+  })
+})
+
+describe('markingApi: закрепление заказа за импортером', () => {
+  it('takeFile и releaseFile — POST без тела; assignFile — PUT assignee с userId', async () => {
+    await markingApi.takeFile(12)
+    expect(sent()).toMatchObject({ url: '/api/marking/files/12/take', method: 'POST', body: undefined })
+    await markingApi.releaseFile(12)
+    expect(sent()).toMatchObject({ url: '/api/marking/files/12/release', method: 'POST', body: undefined })
+    await markingApi.assignFile(12, 8)
+    expect(sent()).toMatchObject({ url: '/api/marking/files/12/assignee', method: 'PUT' })
+    expect(JSON.parse(sent().body as string)).toEqual({ userId: 8 })
+  })
+
+  it('409 — сообщение сервера как есть', async () => {
+    fetchMock.mockResolvedValue(json({ error: { message: 'Заказ уже взял другой импортер' } }, 409))
+
+    await expect(markingApi.takeFile(12)).rejects.toThrow('Заказ уже взял другой импортер')
   })
 })

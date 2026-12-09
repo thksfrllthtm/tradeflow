@@ -30,8 +30,8 @@ import (
 type FileRepository interface {
 	CreateMarkingFile(ctx context.Context, file *repository.MarkingFile) error
 	SetMarkingFileSource(ctx context.Context, id int64, key string) error
-	MarkingFiles(ctx context.Context, userID int64, withSent bool) ([]repository.MarkingFileSummary, error)
-	MarkingFileAccess(ctx context.Context, id int64) (owner int64, sent bool, err error)
+	MarkingFiles(ctx context.Context, userID int64, importer bool) ([]repository.MarkingFileSummary, error)
+	MarkingFileAccess(ctx context.Context, id int64) (repository.MarkingAccess, error)
 	MarkingFile(ctx context.Context, id int64) (repository.MarkingFile, error)
 	MarkingFileCheckState(ctx context.Context, id int64) (repository.MarkingFile, error)
 	SaveMarkingTable(ctx context.Context, file *repository.MarkingFile, withRemarks, unsent bool) error
@@ -40,6 +40,10 @@ type FileRepository interface {
 	MarkMarkingSent(ctx context.Context, id int64, updatedAt time.Time) error
 	MarkMarkingReturned(ctx context.Context, id int64) error
 	DeleteMarkingFile(ctx context.Context, id int64) error
+	TakeMarkingFile(ctx context.Context, id, userID int64) error
+	ReleaseMarkingFile(ctx context.Context, id, userID int64) error
+	AssignMarkingFile(ctx context.Context, id, userID int64) error
+	UserByID(ctx context.Context, id int64) (repository.User, error)
 }
 
 // SourceStore — исходные Excel (photostore.Store): выключенное хранилище пишет "" без ошибки, читает и удаляет
@@ -53,7 +57,8 @@ type SourceStore interface {
 // FileView — файл для страницы: поля Result на верхнем уровне JSON; AI — итог ИИ разбора (при повторном открытии —
 // пустой); Check — последняя проверка (nil — не проверяли), в ней только неразобранные замечания; PhotoKinds —
 // «Оценить по фото» включена и её модель настроена; Sent — заказ отправлен на модерацию; ReturnedAt — когда его вернули
-// на доработку (nil — не возвращали или отправлен снова); CreatedBy — id владельца.
+// на доработку (nil — не возвращали или отправлен снова); CreatedBy — id владельца; ImporterID, ImporterName, Free —
+// импортер заказа и «свободен» (importerOf; клиенту — пусто, ClientView).
 type FileView struct {
 	ID int64 `json:"id"`
 	*Result
@@ -66,6 +71,21 @@ type FileView struct {
 	CreatedBy     *int64         `json:"createdBy"`
 	CreatedByName string         `json:"createdByName"`
 	CreatedAt     time.Time      `json:"createdAt"`
+	ImporterID    *int64         `json:"importerId"`
+	ImporterName  string         `json:"importerName"`
+	Free          bool           `json:"free"`
+}
+
+// importerOf — импортер заказа (кто ведёт): принявший заказ (assignee), а если его нет и владелец сам импортер — владелец;
+// free — заказ свободен: отправлен на модерацию, владелец известен и не импортер, никем не принят.
+func importerOf(owner *int64, ownerRole, ownerName string, assignee *int64, assigneeName string, sent bool) (id *int64, name string, free bool) {
+	switch {
+	case assignee != nil:
+		return assignee, assigneeName, false
+	case owner != nil && ownerRole == repository.RoleImporter:
+		return owner, ownerName, false
+	}
+	return nil, "", sent && owner != nil
 }
 
 // ConflictError — лист файла сменили, пока шла работа с прежним: ничего не записано (ответ 409 с Message).
@@ -223,8 +243,10 @@ func clientCounts(file repository.MarkingFile, rows []Row) (ready, asks, checked
 	return ready, asks, checkedCount(rows, file.CheckedAt != nil, prints, list, true), len(ClientRemarks(list)), nil
 }
 
-// ClientView — файл для клиента: без полей правила в списке полей, в ячейках строк и в замечаниях проверки.
+// ClientView — файл для клиента: без полей правила в списке полей, в ячейках строк и в замечаниях проверки; кто ведёт
+// заказ, клиенту не показывается.
 func ClientView(view *FileView) {
+	view.ImporterID, view.ImporterName, view.Free = nil, "", false
 	view.Fields = slices.DeleteFunc(view.Fields, func(f Field) bool { return f.Rule })
 	ClientRows(view.Rows)
 	if view.Check != nil {
@@ -277,20 +299,27 @@ func setRows(file *repository.MarkingFile, rows []Row) error {
 	return nil
 }
 
-// Files — список файлов сотрудника userID (repository.AllUsers — всех), новые сверху; импортеру — и чужие заказы на
-// модерации; клиенту — счётчики без полей правила (clientCounts). Ход работы — summaryProgress.
+// Files — список файлов сотрудника userID (repository.AllUsers — всех), новые сверху; импортеру — и закреплённые за ним,
+// отправленные на модерацию и заказы других импортеров; клиенту — счётчики без полей правила (clientCounts) и без
+// импортера заказа. Ход работы — summaryProgress, импортер заказа — importerOf.
 func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repository.MarkingFileSummary, error) {
 	items, err := s.files.MarkingFiles(ctx, userID, role == repository.RoleImporter)
 	if err != nil {
 		return nil, err
 	}
-	if role == repository.RoleClient && len(items) > 0 {
+	client := role == repository.RoleClient
+	if client && len(items) > 0 {
 		if err := s.clientSummaries(ctx, items); err != nil {
 			return nil, err
 		}
 	}
 	for i := range items {
-		summaryProgress(&items[i])
+		item := &items[i]
+		if !client {
+			item.ImporterID, item.ImporterName, item.Free = importerOf(item.CreatedBy, item.CreatedByRole, item.CreatedByName, item.AssigneeID,
+				item.AssigneeName, item.Sent > 0)
+		}
+		summaryProgress(item)
 	}
 	return items, nil
 }
@@ -330,9 +359,9 @@ func summaryProgress(item *repository.MarkingFileSummary) {
 	}
 }
 
-// FileAccess — кто загрузил файл и отправлен ли он на модерацию; файла нет или загрузивший неизвестен —
-// repository.ErrNotFound.
-func (s *Service) FileAccess(ctx context.Context, id int64) (owner int64, sent bool, err error) {
+// FileAccess — кто загрузил файл и его роль, отправлен ли он на модерацию, за кем закреплён; файла нет или загрузивший
+// неизвестен — repository.ErrNotFound.
+func (s *Service) FileAccess(ctx context.Context, id int64) (repository.MarkingAccess, error) {
 	return s.files.MarkingFileAccess(ctx, id)
 }
 
@@ -347,6 +376,8 @@ func (s *Service) File(ctx context.Context, id int64) (*FileView, error) {
 		Sent: file.SentCount > 0, ReturnedAt: file.ReturnedAt, HasSource: file.SourceKey != "",
 		CreatedBy: file.CreatedBy, CreatedByName: file.CreatedByName, CreatedAt: file.CreatedAt,
 	}
+	view.ImporterID, view.ImporterName, view.Free = importerOf(file.CreatedBy, file.CreatedByRole, file.CreatedByName, file.AssigneeID,
+		file.AssigneeName, file.SentCount > 0)
 	if err := json.Unmarshal(file.Sheets, &view.Sheets); err != nil {
 		return nil, err
 	}
@@ -661,16 +692,56 @@ func (s *Service) Submit(ctx context.Context, id int64) error {
 }
 
 // Return — вернуть заказ с модерации на доработку (sent_count = 0, returned_at — сейчас); заказ не на модерации —
-// ConflictError.
+// ConflictError. Закрепление за импортером остаётся: после повторной отправки заказ снова у него.
 func (s *Service) Return(ctx context.Context, id int64) error {
-	_, sent, err := s.files.MarkingFileAccess(ctx, id)
+	access, err := s.files.MarkingFileAccess(ctx, id)
 	if err != nil {
 		return err
 	}
-	if !sent {
+	if !access.Sent {
 		return &ConflictError{Message: "Заказ не на модерации"}
 	}
 	return s.files.MarkMarkingReturned(ctx, id)
+}
+
+// Take — импортер userID берёт свободный заказ в работу (одним условным UPDATE: из двух одновременных — один); заказ не
+// свободен — ConflictError, нет — repository.ErrNotFound.
+func (s *Service) Take(ctx context.Context, id, userID int64) error {
+	err := s.files.TakeMarkingFile(ctx, id, userID)
+	if errors.Is(err, repository.ErrMarkingNotFree) {
+		return &ConflictError{Message: "Заказ уже взят или не на модерации"}
+	}
+	return err
+}
+
+// Release — снять закрепление заказа: импортеру userID — только своё (иначе repository.ErrMarkingNotAssignee),
+// repository.AllUsers (администратор) — любое; нет заказа — repository.ErrNotFound.
+func (s *Service) Release(ctx context.Context, id, userID int64) error {
+	return s.files.ReleaseMarkingFile(ctx, id, userID)
+}
+
+// Assign — администратор закрепляет заказ за импортером userID в любом состоянии заказа. Сотрудника нет, он не импортер
+// или заказ загрузил импортер — ошибка проверки (userId); нет заказа — repository.ErrNotFound.
+func (s *Service) Assign(ctx context.Context, id, userID int64) error {
+	user, err := s.files.UserByID(ctx, userID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return &service.ValidationError{Field: "userId", Message: "Сотрудник не найден"}
+	}
+	if err != nil {
+		return err
+	}
+	if user.Role != repository.RoleImporter {
+		return &service.ValidationError{Field: "userId", Message: "Закрепить заказ можно только за импортером"}
+	}
+	// Отключённый не войдёт и заказ не освободит: он завис бы «взятым».
+	if user.DisabledAt != nil {
+		return &service.ValidationError{Field: "userId", Message: "Сотрудник отключён"}
+	}
+	err = s.files.AssignMarkingFile(ctx, id, userID)
+	if errors.Is(err, repository.ErrMarkingOwnerImporter) {
+		return &service.ValidationError{Field: "userId", Message: "Свой заказ импортер ведёт сам"}
+	}
+	return err
 }
 
 // DeleteFile — удалить файл и его исходник; сбой удаления исходника — только в журнал.

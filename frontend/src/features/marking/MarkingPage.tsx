@@ -134,14 +134,20 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const [result, setResult] = useState<MarkingFile | null>(null)
   // Клиент отправляет заказ на модерацию главной кнопкой; отправленный заказ ему — только для чтения
   // (сервер на правки отвечает 409): правки (change), окошко ячейки, действия с замечаниями и шапки недоступны.
+  // Импортер правит свой заказ и отправленный, который ведёт; остальное только смотрит (сервер отвечает 403/409).
   const client = user.role === 'client'
-  const readOnly = client && Boolean(result?.sent)
+  const importer = user.role === 'importer'
+  const leads = result !== null && (result.importerId === user.id || result.createdBy === user.id)
+  const locked = importer && result !== null && result.createdBy !== user.id && !(result.importerId === user.id && result.sent)
+  const readOnly = client && Boolean(result?.sent) || locked
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'notFound' | 'error'>('loading')
   const [parsing, setParsing] = useState(false)
   // Идёт «Оценить по фото» (вместе с parsing — таблица и правки недоступны).
   const [estimating, setEstimating] = useState(false)
   // Идёт «Отправить на модерацию» (клиент).
   const [submitting, setSubmitting] = useState(false)
+  // Идёт «Взять в работу» (импортер, свободный заказ).
+  const [taking, setTaking] = useState(false)
   const [error, setError] = useState('')
   // Замечания проверки — до смены листа; номер запуска отсекает ответ, пришедший после неё.
   const [checking, setChecking] = useState(false)
@@ -607,7 +613,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
   // «Вернуть клиенту на доработку» (импортер, администратор): дослать правки, вернуть — и в список заказов.
   async function returnToClient() {
-    if (!(await confirm({ title: 'Вернуть заказ клиенту на доработку?', text: isAdmin(user) ? undefined : 'Заказ пропадёт из вашего списка, пока клиент не отправит его снова.', action: 'Вернуть' }))) return
+    if (!(await confirm({ title: 'Вернуть заказ клиенту на доработку?', text: isAdmin(user) ? undefined : 'Заказ останется за вами, но пока клиент не отправит его снова, вы сможете его только смотреть.', action: 'Вернуть' }))) return
     setError('')
     try {
       if (!(await flush())) return
@@ -615,6 +621,30 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       navigate(paths.marking())
     } catch (reason) { setError(errorMessage(reason)) }
   }
+
+  // «Взять в работу» (импортер, свободный заказ): после — файл заново, режим правки включается.
+  async function take() {
+    setTaking(true); setError('')
+    try {
+      await markingApi.takeFile(fileId)
+      show(await markingApi.file(fileId))
+    } catch (reason) { setError(errorMessage(reason)) } finally { setTaking(false) }
+  }
+
+  // «Отказаться от заказа» (импортер, принявший заказ): дослать правки, освободить — и в список заказов.
+  async function release() {
+    setError('')
+    try {
+      if (!(await flush())) return
+      await markingApi.releaseFile(fileId)
+      navigate(paths.marking())
+    } catch (reason) { setError(errorMessage(reason)) }
+  }
+
+  // Почему импортеру только просмотр ('' — не заблокирован или причины не знаем).
+  const lockNote = !locked || !result ? '' : result.free ? 'Заказ свободен. Возьмите его в работу, чтобы править'
+    : result.importerId === user.id ? 'Заказ на доработке у клиента: только просмотр'
+    : result.importerId !== null ? `Заказ ведёт ${result.importerName}: только просмотр` : ''
 
   const status = loadState === 'loading' ? 'Загружаем…' : estimating ? 'Смотрим фото…' : parsing ? 'Разбираем файл…' : ''
   const remarks = check?.remarks ?? NO_REMARKS
@@ -642,12 +672,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Заказ готов к отправке на модерацию: вопросов сайта нет, проверено и чисто.
   const submitReady = siteAskCount === 0 && checkedClean
   // Пункты меню «⋯» (нет ни одного — меню нет). «Отправить на модерацию» — не клиенту (у клиента это главная кнопка):
-  // владельцу заказа и администратору на неотправленном; «Вернуть клиенту на доработку» — импортеру и администратору
-  // на отправленном.
+  // владельцу заказа и администратору на неотправленном; «Вернуть клиенту на доработку» — администратору и импортеру,
+  // который ведёт отправленный заказ; «Отказаться от заказа» — импортеру, принявшему чужой заказ.
   const morePhoto = !client && Boolean(result?.hasSource && result.photoKinds), moreCheck = !checkPrimary && !checkedClean
   const moreSubmit = !client && Boolean(result && !result.sent && (result.createdBy === user.id || isAdmin(user)))
-  const moreReturn = Boolean(result?.sent) && (user.role === 'importer' || isAdmin(user))
-  const moreAny = !readOnly && (morePhoto || moreCheck || moreSubmit || moreReturn)
+  const moreReturn = Boolean(result?.sent) && (importer && leads || isAdmin(user))
+  const moreRelease = importer && result !== null && result.importerId === user.id && result.createdBy !== user.id
+  const moreAny = !readOnly && (morePhoto || moreCheck || moreSubmit || moreReturn || moreRelease)
   // Решение (пункт вкладки «Вопросы») открыто сейчас — в нём активная ячейка: подсветка во вкладке.
   const on = (item: PanelItem) => Boolean(active && item.groups.some((group) => group.field === active.key && group.indexes.includes(active.index)))
   // Решений полей сайта (без «Нет в правиле») — для «Ответить на N».
@@ -982,8 +1013,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           <Link href={paths.marking()} className="icon-button sm" aria-label="Все файлы" data-tip="Все файлы"><ArrowLeftIcon size={16} /></Link>
           <h1 data-tip={result?.fileName}>{result?.fileName ?? 'Маркировки'}</h1>
           {/* Лист — только если есть из чего выбрать и исходный Excel хранится (без него сервер заново не разберёт); отправленный
-              заказ клиента лист меняет только администратор. */}
-          {result && result.sheets.length > 1 && result.hasSource && (!result.sent || isAdmin(user)) && <span className="mk-sheet-pick">
+              заказ клиента лист меняет только администратор; в режиме «только чтение» выбора нет. */}
+          {result && result.sheets.length > 1 && result.hasSource && (!result.sent || isAdmin(user)) && !readOnly && <span className="mk-sheet-pick">
             <select aria-label="Лист" value={result.sheet} disabled={parsing || checking}
               onChange={(event) => void pickSheet(event.target.value)}>
               {result.sheets.map((sheet) => <option key={sheet} value={sheet}>{sheet}</option>)}
@@ -1018,9 +1049,10 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                 {checking ? 'Проверяем…' : moreText('Проверить', parsing ? busyReason : siteAskCount > 0 ? askFirst : '')}</MenuItem>}
               {moreSubmit && <MenuItem icon={<ArrowRightIcon size={16} />} onClick={() => void submit()} disabled={parsing || submitting || !submitReady}>
                 {submitting ? 'Отправляем…' : moreText('Отправить на модерацию', submitReason)}</MenuItem>}
-              {moreReturn && <>
+              {(moreReturn || moreRelease) && <>
                 {(morePhoto || moreCheck) && <hr />}
-                <MenuItem icon={<ArrowLeftIcon size={16} />} onClick={() => void returnToClient()} disabled={parsing}>{moreText('Вернуть клиенту на доработку', parsing ? busyReason : '')}</MenuItem>
+                {moreReturn && <MenuItem icon={<ArrowLeftIcon size={16} />} onClick={() => void returnToClient()} disabled={parsing}>{moreText('Вернуть клиенту на доработку', parsing ? busyReason : '')}</MenuItem>}
+                {moreRelease && <MenuItem icon={<CloseIcon size={16} />} onClick={() => void release()} disabled={parsing}>{moreText('Отказаться от заказа', parsing ? busyReason : '')}</MenuItem>}
               </>}
             </Menu>}
             {/* Главная кнопка этапа: вопросы сайта — «Ответить»; проверки не было — «Проверить»; проверено и чисто —
@@ -1038,8 +1070,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       </header>
 
       {status && <p className="mk-status-line" role="status">{status}</p>}
-      {readOnly && <Alert tone="info">Заказ на модерации у импортера: изменения недоступны</Alert>}
-      {result && result.returnedAt !== null && !result.sent && <Alert tone="warn">Заказ возвращён на доработку</Alert>}
+      {client && readOnly && <Alert tone="info">Заказ на модерации у импортера: изменения недоступны</Alert>}
+      {lockNote && <Alert tone={result?.free ? 'warn' : 'info'} action={result?.free && <Button variant="secondary" size="sm" loading={taking} onClick={() => void take()}>Взять в работу</Button>}>{lockNote}</Alert>}
+      {result && result.returnedAt !== null && !result.sent && !lockNote && <Alert tone="warn">Заказ возвращён на доработку</Alert>}
       {loadState === 'notFound' && <Alert>Файл не найден: его удалили или ссылка неверная. Вернитесь к списку файлов.</Alert>}
       {error && <Alert onClose={loadState === 'error' ? undefined : () => setError('')}>{error}</Alert>}
       {result?.ai?.error && <Alert tone="warn">ИИ не ответил: {result.ai.error}, нерешённое оставлено человеку</Alert>}

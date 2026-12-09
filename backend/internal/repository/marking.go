@@ -37,10 +37,14 @@ type MarkingFile struct {
 	ProcessingCount int
 	ReceivedCount   int
 	CreatedBy       *int64
+	AssigneeID      *int64    // импортер, взявший заказ в работу; NULL — никто (миграция 000083)
 	CreatedAt       time.Time `gorm:"default:now()"`
 	UpdatedAt       time.Time `gorm:"default:now()"`
-	// CreatedByName — имя (или email) загрузившего; только чтение (MarkingFile), в таблице колонки нет.
+	// CreatedByName, CreatedByRole — имя (или email) и роль загрузившего, AssigneeName — имя (или email) взявшего; только
+	// чтение (MarkingFile), в таблице колонок нет.
 	CreatedByName string `gorm:"->;-:migration"`
+	CreatedByRole string `gorm:"->;-:migration"`
+	AssigneeName  string `gorm:"->;-:migration"`
 }
 
 func (MarkingFile) TableName() string { return "marking_files" }
@@ -66,24 +70,35 @@ type MarkingFileSummary struct {
 	CreatedAt     time.Time  `json:"createdAt"`
 	// Waiting — строк с вопросами для зрителя; колонки нет, заполняет сервис (marking.Service.Files).
 	Waiting int `json:"waiting" gorm:"-"`
+	// Импортер заказа (кто ведёт) и «свободен» — считает сервис (marking.Service.Files) по роли загрузившего и закреплению.
+	ImporterID    *int64 `json:"importerId" gorm:"-"`
+	ImporterName  string `json:"importerName" gorm:"-"`
+	Free          bool   `json:"free" gorm:"-"`
+	CreatedByRole string `json:"-"`
+	AssigneeID    *int64 `json:"-"`
+	AssigneeName  string `json:"-"`
 }
+
+// markingPeople — роль загрузившего и имя взявшего заказ (к LEFT JOIN users u и users a) для списка и файла.
+const markingPeople = `COALESCE(u.role, '') AS created_by_role, COALESCE(NULLIF(a.name, ''), a.email, '') AS assignee_name`
 
 func (r *Repository) CreateMarkingFile(ctx context.Context, file *MarkingFile) error {
 	// checked_rows — NULL (не jsonb null): проверки ещё не было.
 	return r.db.WithContext(ctx).Omit("checked_rows").Create(file).Error
 }
 
-// MarkingFiles — файлы сотрудника userID (withSent — и чужие, отправленные на модерацию: sent_count > 0); AllUsers
-// (администратор) — файлы всех.
+// MarkingFiles — файлы сотрудника userID (importer — ещё закреплённые за ним, все отправленные на модерацию и все заказы
+// импортеров: их он только смотрит); AllUsers (администратор) — файлы всех.
 // ponytail: без постраничной выдачи — последние 1000 файлов, страница листает их сама по 25; серверная постраничная
 // выдача — когда заказов станет больше 1000.
-func (r *Repository) MarkingFiles(ctx context.Context, userID int64, withSent bool) ([]MarkingFileSummary, error) {
+func (r *Repository) MarkingFiles(ctx context.Context, userID int64, importer bool) ([]MarkingFileSummary, error) {
 	items := []MarkingFileSummary{}
-	query := r.db.WithContext(ctx).Table("marking_files AS f").Joins("LEFT JOIN users u ON u.id = f.created_by")
+	query := r.db.WithContext(ctx).Table("marking_files AS f").Joins("LEFT JOIN users u ON u.id = f.created_by").
+		Joins("LEFT JOIN users a ON a.id = f.assignee_id")
 	switch {
 	case userID == AllUsers:
-	case withSent:
-		query = query.Where("f.created_by = ? OR f.sent_count > 0", userID)
+	case importer:
+		query = query.Where("f.created_by = ? OR f.assignee_id = ? OR f.sent_count > 0 OR u.role = ?", userID, userID, RoleImporter)
 	default:
 		query = query.Where("f.created_by = ?", userID)
 	}
@@ -92,28 +107,44 @@ func (r *Repository) MarkingFiles(ctx context.Context, userID int64, withSent bo
 			f.checked_at IS NOT NULL AS checked, f.remark_count AS remarks, f.checked_count AS checked_rows,
 			f.sent_count AS sent, f.processing_count AS processing, f.received_count AS received,
 			f.returned_at, f.source_key <> '' AS has_source, f.created_by,
-			COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name, f.created_at`).
+			COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name, f.created_at, f.assignee_id, ` + markingPeople).
 		Order("f.created_at DESC, f.id DESC").Limit(1000).Scan(&items).Error
 	return items, err
 }
 
-// MarkingFileAccess — кто загрузил файл и отправлен ли он на модерацию (sent_count > 0); файла нет или загрузивший
-// неизвестен (created_by NULL) — ErrNotFound.
-func (r *Repository) MarkingFileAccess(ctx context.Context, id int64) (int64, bool, error) {
-	var files []MarkingFile
-	if err := r.db.WithContext(ctx).Model(&MarkingFile{}).Select("created_by, sent_count").Where("id = ?", id).Find(&files).Error; err != nil {
-		return 0, false, err
+// MarkingAccess — для проверки доступа к файлу: загрузивший и его роль, отправлен ли заказ на модерацию, за кем закреплён.
+type MarkingAccess struct {
+	Owner     int64
+	OwnerRole string
+	Sent      bool
+	Assignee  *int64
+}
+
+// MarkingFileAccess — доступ к файлу (MarkingAccess); файла нет или загрузивший неизвестен (created_by NULL) —
+// ErrNotFound.
+func (r *Repository) MarkingFileAccess(ctx context.Context, id int64) (MarkingAccess, error) {
+	var rows []struct {
+		CreatedBy  *int64
+		OwnerRole  string
+		SentCount  int
+		AssigneeID *int64
 	}
-	if len(files) == 0 || files[0].CreatedBy == nil {
-		return 0, false, ErrNotFound
+	err := r.db.WithContext(ctx).Table("marking_files AS f").Joins("LEFT JOIN users u ON u.id = f.created_by").
+		Select("f.created_by, COALESCE(u.role, '') AS owner_role, f.sent_count, f.assignee_id").Where("f.id = ?", id).Find(&rows).Error
+	if err != nil {
+		return MarkingAccess{}, err
 	}
-	return *files[0].CreatedBy, files[0].SentCount > 0, nil
+	if len(rows) == 0 || rows[0].CreatedBy == nil {
+		return MarkingAccess{}, ErrNotFound
+	}
+	return MarkingAccess{Owner: *rows[0].CreatedBy, OwnerRole: rows[0].OwnerRole, Sent: rows[0].SentCount > 0, Assignee: rows[0].AssigneeID}, nil
 }
 
 func (r *Repository) MarkingFile(ctx context.Context, id int64) (MarkingFile, error) {
 	var file MarkingFile
 	err := r.db.WithContext(ctx).Table("marking_files AS f").Joins("LEFT JOIN users u ON u.id = f.created_by").
-		Select("f.*, COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name").Where("f.id = ?", id).Take(&file).Error
+		Joins("LEFT JOIN users a ON a.id = f.assignee_id").
+		Select("f.*, COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name, "+markingPeople).Where("f.id = ?", id).Take(&file).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return file, ErrNotFound
 	}
@@ -253,6 +284,62 @@ func (r *Repository) MarkMarkingSent(ctx context.Context, id int64, updatedAt ti
 // ErrNotFound.
 func (r *Repository) MarkMarkingReturned(ctx context.Context, id int64) error {
 	return r.updateMarkingFile(ctx, id, map[string]any{"sent_count": 0, "returned_at": time.Now()})
+}
+
+var (
+	// ErrMarkingNotFree — заказ уже взят, не на модерации или его загрузил импортер: не взят.
+	ErrMarkingNotFree = errors.New("marking file is not free")
+	// ErrMarkingNotAssignee — заказ закреплён не за этим импортером: закрепление не снято.
+	ErrMarkingNotAssignee = errors.New("marking file is not assigned to the user")
+	// ErrMarkingOwnerImporter — заказ загрузил импортер (свой заказ он ведёт сам): не закреплён.
+	ErrMarkingOwnerImporter = errors.New("marking file owner is an importer")
+)
+
+// setMarkingAssignee — assignee_id файла (nil — никто), только если выполнено условие where (в самом UPDATE; "" — без
+// него). updated_at не меняется: закрепление — не правка заказа, а отправка (MarkMarkingSent) по updated_at ловит только
+// правки таблицы во время отправки. Не изменено: файла нет — ErrNotFound, иначе — otherwise.
+func (r *Repository) setMarkingAssignee(ctx context.Context, id int64, assignee any, where string, args []any, otherwise error) error {
+	query := r.db.WithContext(ctx).Model(&MarkingFile{}).Where("id = ?", id)
+	if where != "" {
+		query = query.Where(where, args...)
+	}
+	// UpdateColumn — без автоматического updated_at GORM.
+	result := query.UpdateColumn("assignee_id", assignee)
+	if result.Error != nil || result.RowsAffected > 0 {
+		return result.Error
+	}
+	var found []int64
+	if err := r.db.WithContext(ctx).Model(&MarkingFile{}).Where("id = ?", id).Pluck("id", &found).Error; err != nil {
+		return err
+	}
+	if len(found) == 0 {
+		return ErrNotFound
+	}
+	return otherwise
+}
+
+// TakeMarkingFile — импортер userID берёт свободный заказ: отправлен на модерацию, никем не взят, загрузивший известен
+// и не импортер. Из двух одновременных берёт один (условие в UPDATE); не свободен — ErrMarkingNotFree.
+func (r *Repository) TakeMarkingFile(ctx context.Context, id, userID int64) error {
+	return r.setMarkingAssignee(ctx, id, userID,
+		"sent_count > 0 AND assignee_id IS NULL AND EXISTS (SELECT 1 FROM users u WHERE u.id = marking_files.created_by AND u.role <> ?)",
+		[]any{RoleImporter}, ErrMarkingNotFree)
+}
+
+// ReleaseMarkingFile — снять закрепление в любом состоянии заказа: импортеру userID — только своё (иначе
+// ErrMarkingNotAssignee), AllUsers (администратор) — любое, без закрепления — тоже без ошибки.
+func (r *Repository) ReleaseMarkingFile(ctx context.Context, id, userID int64) error {
+	if userID == AllUsers {
+		return r.setMarkingAssignee(ctx, id, nil, "", nil, nil)
+	}
+	return r.setMarkingAssignee(ctx, id, nil, "assignee_id = ?", []any{userID}, ErrMarkingNotAssignee)
+}
+
+// AssignMarkingFile — закрепить заказ за импортером userID (роль проверяет сервис) в любом состоянии заказа; заказ
+// импортера или без владельца (импортер такой не откроет — 404) — ErrMarkingOwnerImporter.
+func (r *Repository) AssignMarkingFile(ctx context.Context, id, userID int64) error {
+	return r.setMarkingAssignee(ctx, id, userID, "created_by IS NOT NULL AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = marking_files.created_by AND u.role = ?)",
+		[]any{RoleImporter}, ErrMarkingOwnerImporter)
 }
 
 func (r *Repository) DeleteMarkingFile(ctx context.Context, id int64) error {

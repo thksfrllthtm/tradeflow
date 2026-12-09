@@ -48,6 +48,79 @@ type markingRepository struct {
 	store    *photostore.Store
 	// beforeSent — вызывается в MarkMarkingSent перед сравнением updated_at (гонка в тестах); nil — нет.
 	beforeSent func()
+	// users — сотрудники (роль владельца, имя импортера заказа, UserByID); кого нет — роль "" (не импортер).
+	users map[int64]repository.User
+}
+
+// role — роль сотрудника id (nil или неизвестный — "").
+func (r *markingRepository) role(id *int64) string {
+	if id == nil {
+		return ""
+	}
+	return r.users[*id].Role
+}
+
+// userName — имя (или email) сотрудника id, как в запросах репозитория (пустое имя — email); nil — "", кого нет
+// в users — «Alina».
+func (r *markingRepository) userName(id *int64) string {
+	if id == nil {
+		return ""
+	}
+	user, ok := r.users[*id]
+	switch {
+	case !ok:
+		return "Alina"
+	case user.Name != "":
+		return user.Name
+	}
+	return user.Email
+}
+
+func (r *markingRepository) UserByID(_ context.Context, id int64) (repository.User, error) {
+	if user, ok := r.users[id]; ok {
+		return user, nil
+	}
+	return repository.User{}, repository.ErrNotFound
+}
+
+// TakeMarkingFile — как условный UPDATE репозитория: только отправленный, никем не взятый заказ известного владельца
+// не импортера.
+func (r *markingRepository) TakeMarkingFile(_ context.Context, id, userID int64) error {
+	file, err := r.file(id)
+	if err != nil {
+		return err
+	}
+	if file.SentCount == 0 || file.AssigneeID != nil || file.CreatedBy == nil || r.role(file.CreatedBy) == repository.RoleImporter {
+		return repository.ErrMarkingNotFree
+	}
+	file.AssigneeID = &userID
+	return nil
+}
+
+// ReleaseMarkingFile — как UPDATE репозитория: импортеру — только закреплённый за ним, AllUsers — любой.
+func (r *markingRepository) ReleaseMarkingFile(_ context.Context, id, userID int64) error {
+	file, err := r.file(id)
+	if err != nil {
+		return err
+	}
+	if userID != repository.AllUsers && (file.AssigneeID == nil || *file.AssigneeID != userID) {
+		return repository.ErrMarkingNotAssignee
+	}
+	file.AssigneeID = nil
+	return nil
+}
+
+// AssignMarkingFile — как условный UPDATE репозитория: владелец заказа не импортер.
+func (r *markingRepository) AssignMarkingFile(_ context.Context, id, userID int64) error {
+	file, err := r.file(id)
+	if err != nil {
+		return err
+	}
+	if r.role(file.CreatedBy) == repository.RoleImporter {
+		return repository.ErrMarkingOwnerImporter
+	}
+	file.AssigneeID = &userID
+	return nil
 }
 
 func (r *markingRepository) Setting(_ context.Context, key string) (string, error) {
@@ -82,33 +155,35 @@ func (r *markingRepository) SetMarkingFileSource(_ context.Context, id int64, ke
 	return err
 }
 
-// MarkingFiles — как SQL репозитория: только файлы userID (withSent — и отправленные на модерацию), новые сверху, имя
-// загрузившего — «Alina» (сотрудник 1).
-func (r *markingRepository) MarkingFiles(_ context.Context, userID int64, withSent bool) ([]repository.MarkingFileSummary, error) {
+// MarkingFiles — как SQL репозитория: только файлы userID (importer — и закреплённые за ним, отправленные на модерацию и
+// заказы импортеров), новые сверху, имена — userName.
+func (r *markingRepository) MarkingFiles(_ context.Context, userID int64, importer bool) ([]repository.MarkingFileSummary, error) {
 	items := []repository.MarkingFileSummary{}
 	for _, id := range slices.Backward(slices.Sorted(maps.Keys(r.files))) {
 		f := r.files[id]
 		own := f.CreatedBy != nil && *f.CreatedBy == userID
-		if userID != repository.AllUsers && !own && !(withSent && f.SentCount > 0) {
+		assigned := f.AssigneeID != nil && *f.AssigneeID == userID
+		if userID != repository.AllUsers && !own && !(importer && (assigned || f.SentCount > 0 || r.role(f.CreatedBy) == repository.RoleImporter)) {
 			continue
 		}
 		items = append(items, repository.MarkingFileSummary{ID: f.ID, Name: f.Name, Sheet: f.Sheet, Rows: f.RowCount,
 			Ready: f.ReadyCount, Ask: f.AskCount, Checked: f.CheckedAt != nil, Remarks: f.RemarkCount, CheckedRows: f.CheckedCount,
 			Sent: f.SentCount, Processing: f.ProcessingCount, Received: f.ReceivedCount,
-			ReturnedAt: f.ReturnedAt, HasSource: f.SourceKey != "", CreatedBy: f.CreatedBy, CreatedByName: "Alina", CreatedAt: f.CreatedAt})
+			ReturnedAt: f.ReturnedAt, HasSource: f.SourceKey != "", CreatedBy: f.CreatedBy, CreatedByName: r.userName(f.CreatedBy), CreatedAt: f.CreatedAt,
+			CreatedByRole: r.role(f.CreatedBy), AssigneeID: f.AssigneeID, AssigneeName: r.userName(f.AssigneeID)})
 	}
 	return items, nil
 }
 
-func (r *markingRepository) MarkingFileAccess(_ context.Context, id int64) (int64, bool, error) {
+func (r *markingRepository) MarkingFileAccess(_ context.Context, id int64) (repository.MarkingAccess, error) {
 	file, err := r.file(id)
 	if err != nil {
-		return 0, false, err
+		return repository.MarkingAccess{}, err
 	}
 	if file.CreatedBy == nil {
-		return 0, false, repository.ErrNotFound
+		return repository.MarkingAccess{}, repository.ErrNotFound
 	}
-	return *file.CreatedBy, file.SentCount > 0, nil
+	return repository.MarkingAccess{Owner: *file.CreatedBy, OwnerRole: r.role(file.CreatedBy), Sent: file.SentCount > 0, Assignee: file.AssigneeID}, nil
 }
 
 // MarkMarkingSent — как условный UPDATE репозитория: только если updated_at файла — updatedAt (прочитанное при
@@ -140,7 +215,7 @@ func (r *markingRepository) MarkingFile(_ context.Context, id int64) (repository
 		return repository.MarkingFile{}, err
 	}
 	out := *file
-	out.CreatedByName = "Alina"
+	out.CreatedByName, out.CreatedByRole, out.AssigneeName = r.userName(file.CreatedBy), r.role(file.CreatedBy), r.userName(file.AssigneeID)
 	return out, nil
 }
 
@@ -237,7 +312,8 @@ func (m *markingSlot) AskJSON(context.Context, string, string) (string, error) {
 func markingServer(role string) (*Server, *markingRepository) {
 	server := NewServer(nil, config.Config{SessionCookieName: "test_session", SessionTTL: time.Hour})
 	server.auth = auth.NewAuthService(sessionUser{user: repository.User{ID: 1, Email: "a@test", Role: role}}, time.Hour)
-	repo := &markingRepository{settings: map[string]string{}, files: map[int64]*repository.MarkingFile{}, store: photostore.NewMemory()}
+	repo := &markingRepository{settings: map[string]string{}, files: map[int64]*repository.MarkingFile{}, store: photostore.NewMemory(),
+		users: map[int64]repository.User{}}
 	useSlots(server, repo, &markingSlot{name: "first"}, &markingSlot{name: "second"})
 	return server, repo
 }
@@ -415,10 +491,10 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 
 // fileKeys, listKeys — ключи ответов «файл» и строки списка из задания: frontend читает ровно их.
 var (
-	fileKeys = []string{"ai", "check", "createdAt", "createdBy", "createdByName", "fields", "fileName", "hasSource", "id", "photoKinds", "returnedAt",
-		"rows", "sent", "sheet", "sheets"}
-	listKeys = []string{"ask", "checked", "checkedRows", "createdAt", "createdBy", "createdByName", "hasSource", "id", "name",
-		"processing", "ready", "received", "remarks", "returnedAt", "rows", "sent", "sheet", "waiting"}
+	fileKeys = []string{"ai", "check", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id", "importerId",
+		"importerName", "photoKinds", "returnedAt", "rows", "sent", "sheet", "sheets"}
+	listKeys = []string{"ask", "checked", "checkedRows", "createdAt", "createdBy", "createdByName", "free", "hasSource", "id", "importerId",
+		"importerName", "name", "processing", "ready", "received", "remarks", "returnedAt", "rows", "sent", "sheet", "waiting"}
 )
 
 func jsonKeys(t *testing.T, raw []byte) []string {
@@ -475,6 +551,10 @@ type fileResponse struct {
 	ReturnedAt *time.Time             `json:"returnedAt"`
 	Sent       bool                   `json:"sent"`
 	CreatedAt  time.Time              `json:"createdAt"`
+	// Импортер заказа и «свободен» (клиенту — всегда пусто).
+	ImporterID   *int64 `json:"importerId"`
+	ImporterName string `json:"importerName"`
+	Free         bool   `json:"free"`
 }
 
 // decodeFile — ответ «файл»: ключи — fileKeys.
@@ -930,13 +1010,14 @@ func expectHidden(t *testing.T, who string, server *Server, repo *markingReposit
 	}
 }
 
-// Файлы у каждого импортера свои: неотправленный файл импортера 1 не виден в списке другого импортера, модератора
-// и клиента, а маршруты с его id отвечают 404 «Файл не найден» как несуществующему, данные не меняются. Владелец и
-// администратор работают с файлом. Файл без загрузившего (created_by NULL) — импортеру 404, администратору виден.
+// Неотправленный незакреплённый файл модератора 1 не виден в списке импортера, другого модератора и клиента, а
+// маршруты с его id отвечают 404 «Файл не найден» как несуществующему, данные не меняются. Владелец и администратор
+// работают с файлом. Файл без загрузившего (created_by NULL) — импортеру 404, администратору виден.
 func TestMarkingFilesOwnOnly(t *testing.T) {
-	_, repo := markingServer(repository.RoleImporter)
+	_, repo := markingServer(repository.RoleModerator)
 	id := addFile(t, repo, "заказ.xlsx", checkRowsJSON, "") // загрузил сотрудник 1
-	expectHidden(t, "другой импортер", as(repo, 2, repository.RoleImporter), repo, id)
+	repo.users[1] = repository.User{ID: 1, Role: repository.RoleModerator}
+	expectHidden(t, "импортер", as(repo, 2, repository.RoleImporter), repo, id)
 	expectHidden(t, "модератор", as(repo, 3, repository.RoleModerator), repo, id)
 	expectHidden(t, "клиент", as(repo, 4, repository.RoleClient), repo, id)
 	expectVisible := func(t *testing.T, who string, server *Server) {
@@ -948,7 +1029,7 @@ func TestMarkingFilesOwnOnly(t *testing.T) {
 			t.Errorf("%s, список %+v", who, items)
 		}
 	}
-	expectVisible(t, "владелец", as(repo, 1, repository.RoleImporter))
+	expectVisible(t, "владелец", as(repo, 1, repository.RoleModerator))
 	expectVisible(t, "администратор", as(repo, 2, repository.RoleAdmin))
 
 	repo.files[id].CreatedBy = nil
@@ -1764,6 +1845,7 @@ func sentOrder(t *testing.T) (*markingRepository, int64) {
 	t.Helper()
 	_, repo := markingServer(repository.RoleClient)
 	id := addFile(t, repo, "заказ.xlsx", ruleAskRow(t), "")
+	repo.users[1] = repository.User{ID: 1, Name: "Клиент", Role: repository.RoleClient}
 	client := withChecker(as(repo, 1, repository.RoleClient), repo)
 	if response := markingSend(client, http.MethodPost, "/api/marking/files/"+strconv.FormatInt(id, 10)+"/check", ""); response.Code != http.StatusOK {
 		t.Fatalf("проверка: %d %s", response.Code, response.Body.String())
@@ -1774,9 +1856,9 @@ func sentOrder(t *testing.T) (*markingRepository, int64) {
 	return repo, id
 }
 
-// Заказ на модерации: клиент только смотрит (изменения — 409); импортер (не владелец) видит его в списке и работает
-// с ним со столбцами правила, но не удаляет и не меняет лист (403); другой клиент — 404, как чужой. Неотправленный заказ
-// клиента импортеру не виден.
+// Заказ на модерации: клиент только смотрит (изменения — 409); импортер (не владелец) видит его в списке, свободный
+// только смотрит (правка — 403), взяв в работу — работает с ним со столбцами правила, но не удаляет и не меняет лист
+// (403); другой клиент — 404, как чужой. Неотправленный заказ клиента импортеру не виден.
 func TestMarkingSentOrder(t *testing.T) {
 	repo, id := sentOrder(t)
 	path := "/api/marking/files/" + strconv.FormatInt(id, 10)
@@ -1814,6 +1896,13 @@ func TestMarkingSentOrder(t *testing.T) {
 	if decodeFile(t, response, http.StatusOK); len(ruleKeysIn(response.Body.String())) != len(ruleKeys) {
 		t.Errorf("GET импортера без полей правила: %s", response.Body.String())
 	}
+	if response := markingSend(importer, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+ruleAskRow(t)+`}`); response.Code != http.StatusForbidden ||
+		!strings.Contains(response.Body.String(), "Сначала возьмите заказ в работу") || !reflectEqualFile(before, *repo.files[id]) {
+		t.Errorf("PUT импортера до взятия: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingSend(importer, http.MethodPost, path+"/take", ""); !markingDone(response) {
+		t.Fatalf("взять: %d %s", response.Code, response.Body.String())
+	}
 	if response := markingSend(importer, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+ruleAskRow(t)+`}`); response.Code != http.StatusOK {
 		t.Errorf("PUT импортера: %d %s", response.Code, response.Body.String())
 	}
@@ -1834,8 +1923,8 @@ func TestMarkingSentOrder(t *testing.T) {
 	expectHidden(t, "импортер, неотправленный заказ", as(unsent, 2, repository.RoleImporter), unsent, other)
 }
 
-// Возврат с модерации: импортер или администратор; заказ не на модерации — 409; после возврата импортер (не владелец)
-// заказ не видит, клиент снова правит.
+// Возврат с модерации: импортер, который ведёт заказ, или администратор; заказ не на модерации — 409; после возврата
+// заказ остаётся за импортером (виден, только чтение), клиент снова правит.
 func TestMarkingReturnOrder(t *testing.T) {
 	repo, id := sentOrder(t)
 	path := "/api/marking/files/" + strconv.FormatInt(id, 10)
@@ -1847,13 +1936,17 @@ func TestMarkingReturnOrder(t *testing.T) {
 			t.Errorf("возврат %s: %d %s", role, response.Code, response.Body.String())
 		}
 	}
+	if response := markingSend(importer, http.MethodPost, path+"/take", ""); !markingDone(response) {
+		t.Fatalf("взять: %d %s", response.Code, response.Body.String())
+	}
 	if response := markingSend(importer, http.MethodPost, path+"/return", ""); !markingDone(response) || repo.files[id].SentCount != 0 {
 		t.Fatalf("возврат импортером: %d %s, sent %d", response.Code, response.Body.String(), repo.files[id].SentCount)
 	}
-	if response := markingGet(importer, path); response.Code != http.StatusNotFound {
+	if response := markingGet(importer, path); response.Code != http.StatusOK {
 		t.Errorf("импортер после возврата: %d", response.Code)
 	}
-	if response := markingSend(importer, http.MethodPost, path+"/return", ""); response.Code != http.StatusNotFound {
+	if response := markingSend(importer, http.MethodPost, path+"/return", ""); response.Code != http.StatusConflict ||
+		!strings.Contains(response.Body.String(), "Заказ на доработке у клиента") {
 		t.Errorf("повторный возврат импортером: %d %s", response.Code, response.Body.String())
 	}
 	if response := markingSend(as(repo, 2, repository.RoleAdmin), http.MethodPost, path+"/return", ""); response.Code != http.StatusConflict ||
@@ -2042,8 +2135,8 @@ func TestMarkingSubmitByOwner(t *testing.T) {
 	}
 }
 
-// Чужой заказ: администратор отправляет любой; импортер на чужом неотправленном — 404, на чужом отправленном — 409;
-// модератор и другой клиент — 404.
+// Чужой заказ: администратор отправляет любой; импортер на чужом неотправленном — 404, на чужом отправленном свободном —
+// 403, на взятом им — 409; модератор и другой клиент — 404.
 func TestMarkingSubmitOthersOrder(t *testing.T) {
 	_, repo := markingServer(repository.RoleClient)
 	id := addFile(t, repo, "заказ.xlsx", ruleAskRow(t), "") // клиента 1
@@ -2060,9 +2153,14 @@ func TestMarkingSubmitOthersOrder(t *testing.T) {
 	if response := markingSend(admin, http.MethodPost, path+"/submit", ""); !markingDone(response) || repo.files[id].SentCount != 1 {
 		t.Fatalf("администратор: %d %s", response.Code, response.Body.String())
 	}
+	if response := markingSend(as(repo, 3, repository.RoleImporter), http.MethodPost, path+"/submit", ""); response.Code != http.StatusForbidden ||
+		!strings.Contains(response.Body.String(), "Сначала возьмите заказ в работу") {
+		t.Errorf("импортер, чужой отправленный свободный: %d %s", response.Code, response.Body.String())
+	}
+	repo.files[id].AssigneeID = new(int64(3))
 	if response := markingSend(as(repo, 3, repository.RoleImporter), http.MethodPost, path+"/submit", ""); response.Code != http.StatusConflict ||
 		!strings.Contains(response.Body.String(), "Заказ уже на модерации") {
-		t.Errorf("импортер, чужой отправленный: %d %s", response.Code, response.Body.String())
+		t.Errorf("импортер, взятый им отправленный: %d %s", response.Code, response.Body.String())
 	}
 	if response := markingSend(as(repo, 1, repository.RoleClient), http.MethodPost, path+"/submit", ""); response.Code != http.StatusConflict ||
 		!strings.Contains(response.Body.String(), "Заказ на модерации: изменения недоступны") {
@@ -2088,5 +2186,330 @@ func TestMarkingSubmitRace(t *testing.T) {
 	repo.beforeSent = nil
 	if response := markingSend(client, http.MethodPost, path+"/submit", ""); !markingDone(response) || repo.files[id].SentCount != 1 {
 		t.Errorf("ещё раз: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// assigneeOrders — заказы для закрепления за импортером (assigneeSetup). Клиента 1: draft — не отправлен, не закреплён;
+// free — отправлен, свободен; taken — отправлен, взят импортером 3; returned — возвращён на доработку, закреплён за
+// импортером 2; mine — отправлен, взят импортером 2. Собственные неотправленные: other — импортера 3, own — импортера 2,
+// moder — модератора 4.
+type assigneeOrders struct{ draft, free, taken, returned, mine, other, own, moder int64 }
+
+// assigneeSetup — сотрудники (клиент 1, импортеры 2 «Иван» и 3 с одним email, модератор 4) и заказы assigneeOrders.
+func assigneeSetup(t *testing.T) (*markingRepository, assigneeOrders) {
+	t.Helper()
+	_, repo := markingServer(repository.RoleImporter)
+	for id, user := range map[int64]repository.User{1: {Name: "Клиент", Role: repository.RoleClient}, 2: {Name: "Иван", Role: repository.RoleImporter},
+		3: {Email: "petr@test", Role: repository.RoleImporter}, 4: {Name: "Модератор", Role: repository.RoleModerator}} {
+		user.ID = id
+		repo.users[id] = user
+	}
+	add := func(owner int64, sent bool, assignee *int64) int64 {
+		id := addFile(t, repo, "заказ.xlsx", ruleAskRow(t), "")
+		file := repo.files[id]
+		file.CreatedBy, file.AssigneeID = &owner, assignee
+		if sent {
+			file.SentCount = file.RowCount
+		}
+		return id
+	}
+	var o assigneeOrders
+	o.draft, o.free, o.taken = add(1, false, nil), add(1, true, nil), add(1, true, new(int64(3)))
+	o.returned, o.mine = add(1, false, new(int64(2))), add(1, true, new(int64(2)))
+	o.other, o.own, o.moder = add(3, false, nil), add(2, false, nil), add(4, false, nil)
+	return repo, o
+}
+
+func markingPath(id int64) string { return "/api/marking/files/" + strconv.FormatInt(id, 10) }
+
+func sameID(a, b *int64) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }
+
+// importerWant — импортер заказа и «свободен» в ответе.
+type importerWant struct {
+	id   *int64
+	name string
+	free bool
+}
+
+// Список: импортер видит свои, закреплённые за ним (и возвращённые), все отправленные (свободные и взятые другими) и
+// собственные заказы других импортеров; неотправленный незакреплённый заказ клиента и модератора — нет. Импортер заказа:
+// принявший, иначе владелец-импортер; свободен — отправлен, владелец не импортер, никем не взят. Клиенту поля пустые
+// (список и файл); модератор и клиент видят только свои, администратор — все.
+func TestMarkingAssigneeList(t *testing.T) {
+	repo, o := assigneeSetup(t)
+	ivan, petr := new(int64(2)), new(int64(3))
+	want := map[int64]importerWant{o.free: {nil, "", true}, o.taken: {petr, "petr@test", false}, o.returned: {ivan, "Иван", false},
+		o.mine: {ivan, "Иван", false}, o.other: {petr, "petr@test", false}, o.own: {ivan, "Иван", false}}
+	all := []int64{o.draft, o.free, o.taken, o.returned, o.mine, o.other, o.own, o.moder}
+	for _, tc := range []struct {
+		who    string
+		server *Server
+		ids    []int64
+		blank  bool
+	}{
+		{"импортер", as(repo, 2, repository.RoleImporter), []int64{o.free, o.taken, o.returned, o.mine, o.other, o.own}, false},
+		{"другой импортер", as(repo, 3, repository.RoleImporter), []int64{o.free, o.taken, o.mine, o.other, o.own}, false},
+		{"администратор", as(repo, 5, repository.RoleAdmin), all, false},
+		{"клиент", as(repo, 1, repository.RoleClient), []int64{o.draft, o.free, o.taken, o.returned, o.mine}, true},
+		{"модератор", as(repo, 4, repository.RoleModerator), []int64{o.moder}, false},
+	} {
+		items := markingList(t, tc.server)
+		got := []int64{}
+		for _, item := range items {
+			got = append(got, item.ID)
+			w := want[item.ID]
+			if tc.blank {
+				w = importerWant{}
+			}
+			if !sameID(item.ImporterID, w.id) || item.ImporterName != w.name || item.Free != w.free {
+				t.Errorf("%s, заказ %d: importerId %v, importerName %q, free %v; ждали %+v", tc.who, item.ID, item.ImporterID, item.ImporterName, item.Free, w)
+			}
+		}
+		if slices.Sort(got); !slices.Equal(got, tc.ids) {
+			t.Errorf("%s: заказы %v, ждали %v", tc.who, got, tc.ids)
+		}
+	}
+	// Файл: те же поля; клиенту — null, "", false.
+	importer := as(repo, 2, repository.RoleImporter)
+	for _, id := range []int64{o.free, o.taken, o.returned, o.other} {
+		w := want[id]
+		if opened := decodeFile(t, markingGet(importer, markingPath(id)), http.StatusOK); !sameID(opened.ImporterID, w.id) || opened.ImporterName != w.name || opened.Free != w.free {
+			t.Errorf("файл %d импортеру: %v %q %v; ждали %+v", id, opened.ImporterID, opened.ImporterName, opened.Free, w)
+		}
+	}
+	client := as(repo, 1, repository.RoleClient)
+	for _, id := range []int64{o.free, o.taken, o.returned} {
+		response := markingGet(client, markingPath(id))
+		if opened := decodeFile(t, response, http.StatusOK); opened.ImporterID != nil || opened.ImporterName != "" || opened.Free ||
+			!strings.Contains(response.Body.String(), `"importerId":null`) {
+			t.Errorf("файл %d клиенту: %s", id, response.Body.String())
+		}
+	}
+}
+
+// Права импортера на чужом заказе: заказ другого импортера и взятый другим — только чтение (403), свободный — только
+// чтение (403 «возьмите»), закреплённый за ним, но возвращённый клиенту — только чтение (409), закреплённый за ним
+// отправленный — правит, но не удаляет и не меняет лист (403); неотправленный незакреплённый чужой — 404.
+func TestMarkingAssigneeAccess(t *testing.T) {
+	repo, o := assigneeSetup(t)
+	importer := as(repo, 2, repository.RoleImporter)
+	const other = "Заказ ведёт другой импортер: только просмотр"
+	for _, tc := range []struct {
+		name    string
+		id      int64
+		code    int
+		message string
+	}{
+		{"заказ другого импортера", o.other, http.StatusForbidden, other},
+		{"взят другим импортером", o.taken, http.StatusForbidden, other},
+		{"свободный", o.free, http.StatusForbidden, "Сначала возьмите заказ в работу"},
+		{"закреплён, на доработке у клиента", o.returned, http.StatusConflict, "Заказ на доработке у клиента"},
+		{"черновик клиента", o.draft, http.StatusNotFound, "Файл не найден"},
+		{"черновик модератора", o.moder, http.StatusNotFound, "Файл не найден"},
+	} {
+		path := markingPath(tc.id)
+		before := *repo.files[tc.id]
+		read := http.StatusOK
+		if tc.code == http.StatusNotFound {
+			read = http.StatusNotFound
+		}
+		for _, target := range []string{path, path + "/photos"} {
+			if response := markingGet(importer, target); response.Code != read {
+				t.Errorf("%s, GET %s: %d %s", tc.name, target, response.Code, response.Body.String())
+			}
+		}
+		for _, route := range []struct{ method, target, body string }{
+			{http.MethodPut, path, `{"sheet":"Sheet1","rows":` + ruleAskRow(t) + `}`},
+			{http.MethodDelete, path, ""},
+			{http.MethodPost, path + "/sheet", `{"sheet":"Второй"}`},
+			{http.MethodPost, path + "/check", ""},
+			{http.MethodPost, path + "/photo-kinds", ""},
+			{http.MethodPost, path + "/submit", ""},
+			{http.MethodPost, path + "/return", ""},
+		} {
+			if response := markingSend(importer, route.method, route.target, route.body); response.Code != tc.code || !strings.Contains(response.Body.String(), tc.message) {
+				t.Errorf("%s, %s %s: %d %s", tc.name, route.method, route.target, response.Code, response.Body.String())
+			}
+		}
+		if !reflectEqualFile(before, *repo.files[tc.id]) {
+			t.Errorf("%s: заказ изменён", tc.name)
+		}
+	}
+	path := markingPath(o.mine)
+	if response := markingSend(importer, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+ruleAskRow(t)+`}`); response.Code != http.StatusOK {
+		t.Errorf("закреплён, PUT: %d %s", response.Code, response.Body.String())
+	}
+	for _, route := range []struct{ method, target, body string }{{http.MethodDelete, path, ""}, {http.MethodPost, path + "/sheet", `{"sheet":"Второй"}`}} {
+		if response := markingSend(importer, route.method, route.target, route.body); response.Code != http.StatusForbidden ||
+			!strings.Contains(response.Body.String(), "Удалить заказ или сменить его лист может только владелец") || len(repo.files) != 8 {
+			t.Errorf("закреплён, %s %s: %d %s", route.method, route.target, response.Code, response.Body.String())
+		}
+	}
+}
+
+// Взять в работу: только импортер и только свободный заказ; второй — 409; неотправленный, заказ импортера, уже
+// закреплённый — 409; нет заказа — 404. Взявший правит заказ.
+func TestMarkingTake(t *testing.T) {
+	repo, o := assigneeSetup(t)
+	ivan, petr := as(repo, 2, repository.RoleImporter), as(repo, 3, repository.RoleImporter)
+	take := func(server *Server, id int64) *httptest.ResponseRecorder {
+		return markingSend(server, http.MethodPost, markingPath(id)+"/take", "")
+	}
+	if response := take(ivan, o.free); !markingDone(response) || !sameID(repo.files[o.free].AssigneeID, new(int64(2))) {
+		t.Fatalf("взять: %d %s", response.Code, response.Body.String())
+	}
+	for name, id := range map[string]int64{"уже взят": o.free, "не отправлен": o.draft, "заказ другого импортера": o.own,
+		"возвращён, закреплён за другим": o.returned, "взят другим": o.mine} {
+		before := *repo.files[id]
+		if response := take(petr, id); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "Заказ уже взят или не на модерации") ||
+			!reflectEqualFile(before, *repo.files[id]) {
+			t.Errorf("%s: %d %s", name, response.Code, response.Body.String())
+		}
+	}
+	if response := take(petr, 99); response.Code != http.StatusNotFound {
+		t.Errorf("нет заказа: %d %s", response.Code, response.Body.String())
+	}
+	repo.files[o.taken].AssigneeID = nil
+	for _, role := range []string{repository.RoleClient, repository.RoleModerator, repository.RoleAdmin} {
+		if response := take(as(repo, 1, role), o.taken); response.Code != http.StatusForbidden || repo.files[o.taken].AssigneeID != nil {
+			t.Errorf("%s: %d %s", role, response.Code, response.Body.String())
+		}
+	}
+	if response := markingSend(ivan, http.MethodPut, markingPath(o.free), `{"sheet":"Sheet1","rows":`+ruleAskRow(t)+`}`); response.Code != http.StatusOK {
+		t.Errorf("PUT взявшего: %d %s", response.Code, response.Body.String())
+	}
+	// Код ответа — 204.
+	if response := serveHandler(http.MethodPost, "/files/:id/take", markingPath(o.taken)[len("/api/marking"):]+"/take", "", ivan.takeMarkingFile); response.Code != http.StatusNoContent {
+		t.Errorf("код: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// Снять закрепление: импортер, за которым закреплён (в любом состоянии заказа), — 204 и заказ снова свободен; чужой
+// импортер — 403; администратор — любой, без закрепления — тоже 204; нет заказа — 404; клиенту и модератору — 403.
+func TestMarkingRelease(t *testing.T) {
+	repo, o := assigneeSetup(t)
+	ivan, petr, admin := as(repo, 2, repository.RoleImporter), as(repo, 3, repository.RoleImporter), as(repo, 5, repository.RoleAdmin)
+	release := func(server *Server, id int64) *httptest.ResponseRecorder {
+		return markingSend(server, http.MethodPost, markingPath(id)+"/release", "")
+	}
+	for name, id := range map[string]int64{"закреплён за другим": o.taken, "свободный": o.free} {
+		before := *repo.files[id]
+		if response := release(ivan, id); response.Code != http.StatusForbidden || !reflectEqualFile(before, *repo.files[id]) {
+			t.Errorf("%s: %d %s", name, response.Code, response.Body.String())
+		}
+	}
+	if response := release(petr, o.taken); !markingDone(response) || repo.files[o.taken].AssigneeID != nil {
+		t.Fatalf("снять своё: %d %s", response.Code, response.Body.String())
+	}
+	if i := slices.IndexFunc(markingList(t, ivan), func(item repository.MarkingFileSummary) bool { return item.ID == o.taken }); i < 0 ||
+		!markingList(t, ivan)[i].Free {
+		t.Errorf("снятый заказ не свободен")
+	}
+	if response := release(ivan, o.returned); !markingDone(response) || repo.files[o.returned].AssigneeID != nil {
+		t.Errorf("снять возвращённый: %d %s", response.Code, response.Body.String())
+	}
+	for name, id := range map[string]int64{"закреплён": o.mine, "без закрепления": o.free} {
+		if response := release(admin, id); !markingDone(response) || repo.files[id].AssigneeID != nil {
+			t.Errorf("администратор, %s: %d %s", name, response.Code, response.Body.String())
+		}
+	}
+	for _, server := range []*Server{admin, ivan} {
+		if response := release(server, 99); response.Code != http.StatusNotFound {
+			t.Errorf("нет заказа: %d %s", response.Code, response.Body.String())
+		}
+	}
+	repo.files[o.free].AssigneeID = new(int64(1))
+	for _, role := range []string{repository.RoleClient, repository.RoleModerator} {
+		if response := release(as(repo, 1, role), o.free); response.Code != http.StatusForbidden || repo.files[o.free].AssigneeID == nil {
+			t.Errorf("%s: %d %s", role, response.Code, response.Body.String())
+		}
+	}
+}
+
+// Закрепить за импортером — только администратор, в любом состоянии заказа; не импортер и несуществующий сотрудник —
+// 400 (userId); заказ импортера — 400; нет заказа — 404.
+func TestMarkingAssign(t *testing.T) {
+	repo, o := assigneeSetup(t)
+	admin := as(repo, 5, repository.RoleAdmin)
+	assign := func(server *Server, id int64, body string) *httptest.ResponseRecorder {
+		return markingSend(server, http.MethodPut, markingPath(id)+"/assignee", body)
+	}
+	if response := assign(admin, o.free, `{"userId":3}`); !markingDone(response) || !sameID(repo.files[o.free].AssigneeID, new(int64(3))) {
+		t.Fatalf("закрепить: %d %s", response.Code, response.Body.String())
+	}
+	for name, id := range map[string]int64{"взят другим": o.taken, "не отправлен": o.draft} {
+		if response := assign(admin, id, `{"userId":2}`); !markingDone(response) || !sameID(repo.files[id].AssigneeID, new(int64(2))) {
+			t.Errorf("%s: %d %s", name, response.Code, response.Body.String())
+		}
+	}
+	disabled := time.Now()
+	repo.users[6] = repository.User{ID: 6, Role: repository.RoleImporter, DisabledAt: &disabled}
+	for _, tc := range []struct{ name, body, message string }{
+		{"отключённый импортер", `{"userId":6}`, "Сотрудник отключён"},
+		{"модератор", `{"userId":4}`, "Закрепить заказ можно только за импортером"},
+		{"клиент", `{"userId":1}`, "Закрепить заказ можно только за импортером"},
+		{"нет сотрудника", `{"userId":99}`, "Сотрудник не найден"},
+		{"без userId", `{}`, "Укажите импортера"},
+		{"не JSON", `x`, "Укажите импортера"},
+	} {
+		before := *repo.files[o.free]
+		if response := assign(admin, o.free, tc.body); response.Code != http.StatusBadRequest || errorField(response) != "userId" ||
+			!strings.Contains(response.Body.String(), tc.message) || !reflectEqualFile(before, *repo.files[o.free]) {
+			t.Errorf("%s: %d %s", tc.name, response.Code, response.Body.String())
+		}
+	}
+	if response := assign(admin, o.other, `{"userId":2}`); response.Code != http.StatusBadRequest || errorField(response) != "userId" ||
+		!strings.Contains(response.Body.String(), "Свой заказ импортер ведёт сам") || repo.files[o.other].AssigneeID != nil {
+		t.Errorf("заказ импортера: %d %s", response.Code, response.Body.String())
+	}
+	if response := assign(admin, 99, `{"userId":2}`); response.Code != http.StatusNotFound {
+		t.Errorf("нет заказа: %d %s", response.Code, response.Body.String())
+	}
+	for _, server := range []*Server{as(repo, 2, repository.RoleImporter), as(repo, 1, repository.RoleClient), as(repo, 4, repository.RoleModerator)} {
+		if response := assign(server, o.mine, `{"userId":3}`); response.Code != http.StatusForbidden || !sameID(repo.files[o.mine].AssigneeID, new(int64(2))) {
+			t.Errorf("не администратор: %d %s", response.Code, response.Body.String())
+		}
+	}
+}
+
+// Возврат закреплённого заказа: вернуть может только импортер, который его ведёт (свободный — 403 «возьмите», взятый
+// другим — 403), и администратор; закрепление при возврате и повторной отправке сохраняется.
+func TestMarkingReturnAssigned(t *testing.T) {
+	repo, id := sentOrder(t)
+	repo.users[2] = repository.User{ID: 2, Name: "Иван", Role: repository.RoleImporter}
+	repo.users[3] = repository.User{ID: 3, Name: "Пётр", Role: repository.RoleImporter}
+	path := markingPath(id)
+	ivan, petr := as(repo, 2, repository.RoleImporter), as(repo, 3, repository.RoleImporter)
+	if response := markingSend(ivan, http.MethodPost, path+"/return", ""); response.Code != http.StatusForbidden ||
+		!strings.Contains(response.Body.String(), "Сначала возьмите заказ в работу") || repo.files[id].SentCount != 1 {
+		t.Errorf("свободный: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingSend(petr, http.MethodPost, path+"/take", ""); !markingDone(response) {
+		t.Fatalf("взять: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingSend(ivan, http.MethodPost, path+"/return", ""); response.Code != http.StatusForbidden ||
+		!strings.Contains(response.Body.String(), "Заказ ведёт другой импортер") || repo.files[id].SentCount != 1 {
+		t.Errorf("взят другим: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingSend(petr, http.MethodPost, path+"/return", ""); !markingDone(response) || repo.files[id].SentCount != 0 ||
+		!sameID(repo.files[id].AssigneeID, new(int64(3))) {
+		t.Fatalf("возврат: %d %s, assignee %v", response.Code, response.Body.String(), repo.files[id].AssigneeID)
+	}
+	if items := markingList(t, ivan); len(items) != 0 {
+		t.Errorf("другому импортеру возвращённый не виден: %+v", items)
+	}
+	if items := markingList(t, petr); len(items) != 1 || !sameID(items[0].ImporterID, new(int64(3))) || items[0].ImporterName != "Пётр" {
+		t.Errorf("взявшему возвращённый виден: %+v", items)
+	}
+	if response := markingSend(as(repo, 1, repository.RoleClient), http.MethodPost, path+"/submit", ""); !markingDone(response) ||
+		repo.files[id].SentCount != 1 || !sameID(repo.files[id].AssigneeID, new(int64(3))) {
+		t.Fatalf("повторная отправка: %d %s, assignee %v", response.Code, response.Body.String(), repo.files[id].AssigneeID)
+	}
+	if response := markingSend(petr, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+ruleAskRow(t)+`}`); response.Code != http.StatusOK {
+		t.Errorf("PUT после повторной отправки: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingSend(as(repo, 5, repository.RoleAdmin), http.MethodPost, path+"/return", ""); !markingDone(response) ||
+		repo.files[id].SentCount != 0 || !sameID(repo.files[id].AssigneeID, new(int64(3))) {
+		t.Errorf("администратор: %d %s", response.Code, response.Body.String())
 	}
 }

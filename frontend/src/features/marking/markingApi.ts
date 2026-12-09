@@ -18,6 +18,9 @@ export type MarkingResult = { fileName: string; sheets: string[]; sheet: string;
 // (если ИИ уверен), byPhoto — предложено по фото. checked — сколько разных сочетаний проверено.
 export type MarkingRemark = { rows: number[]; field: string; text: string; suggestion?: string; byPhoto?: boolean }
 export type MarkingCheck = { remarks: MarkingRemark[]; checked: number; ai: MarkingAI }
+// Кто ведёт заказ: importerId, importerName — принявший его импортер или сам владелец-импортер (нет — null и '');
+// free — отправлен на модерацию, владелец не импортер и никто не взял. Клиенту сервер отдаёт null, '' и false.
+export type MarkingAssignee = { importerId: number | null; importerName: string; free: boolean }
 // Файл на сервере: таблица (ai — итог ИИ при разборе, при повторном открытии пустой), последняя проверка (null — не
 // проверяли; remarks — только неразобранные), хранится ли исходный Excel (без него лист не сменить),
 // sent — заказ отправлен на модерацию (клиенту-владельцу — только чтение, пока импортер не вернёт); createdBy — id
@@ -33,7 +36,7 @@ export type MarkingFile = MarkingResult & {
   returnedAt: string | null
   createdByName: string
   createdAt: string
-}
+} & MarkingAssignee
 // Строка списка файлов (заказ): rows — строк, ready — строк без вопросов, ask — ячеек
 // с вопросом, checked — проверку запускали, checkedRows — строк проверено программой, remarks — неразобранных замечаний;
 // sent, processing, received — строк отправлено на модерацию, на обработке системой, с полученными маркировками;
@@ -58,7 +61,7 @@ export type MarkingFileSummary = {
   returnedAt: string | null
   createdByName: string
   createdAt: string
-}
+} & MarkingAssignee
 // Переключатели моделей ИИ маркировок; available: false — у сервера нет ключа. models — из чего можно выбрать
 // модель слота (старый сервер не присылает — выбора нет). photo — вид обуви по фото («Оценить по фото»); у photo
 // available: false — выбранная модель не настроена; старый сервер photo не присылает.
@@ -72,12 +75,14 @@ const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFil
   ask: item.ask ?? 0, checked: item.checked ?? false, remarks: item.remarks ?? 0, checkedRows: item.checkedRows ?? 0, sent: item.sent ?? 0,
   processing: item.processing ?? 0, received: item.received ?? 0, hasSource: item.hasSource ?? false,
   createdBy: item.createdBy ?? null, returnedAt: item.returnedAt ?? null, createdByName: item.createdByName ?? '', createdAt: item.createdAt ?? '',
+  importerId: item.importerId ?? null, importerName: item.importerName ?? '', free: item.free ?? false,
 })
 
 const file = (body: MarkingFile): MarkingFile => ({
   ...body, sheets: body.sheets ?? [], fields: body.fields ?? [], rows: body.rows ?? [], ai: body.ai ?? { used: [], error: '' },
   check: body.check ?? null, hasSource: body.hasSource ?? false,
   photoKinds: body.photoKinds ?? true, sent: body.sent ?? false, createdBy: body.createdBy ?? null, returnedAt: body.returnedAt ?? null, createdByName: body.createdByName ?? '', createdAt: body.createdAt ?? '',
+  importerId: body.importerId ?? null, importerName: body.importerName ?? '', free: body.free ?? false,
 })
 
 const filePath = (id: number) => `/api/marking/files/${id}`
@@ -126,8 +131,13 @@ export const markingApi = {
   checkFile: (id: number) => request<MarkingCheck>(`${filePath(id)}/check`, { method: 'POST' }),
   // Клиент отправляет заказ на модерацию импортеру (не готов — 400 с причиной, уже отправлен — 409).
   submitFile: (id: number) => request<void>(`${filePath(id)}/submit`, { method: 'POST' }),
-  // Импортер или администратор возвращает отправленный заказ клиенту на доработку.
+  // Импортер (только на заказе, который ведёт) или администратор возвращает отправленный заказ клиенту на доработку.
   returnFile: (id: number) => request<void>(`${filePath(id)}/return`, { method: 'POST' }),
+  // Импортер берёт свободный заказ (уже взят или не на модерации — 409) и отказывается от взятого; администратор
+  // освобождает заказ (releaseFile) или закрепляет его за импортером (assignFile).
+  takeFile: (id: number) => request<void>(`${filePath(id)}/take`, { method: 'POST' }),
+  releaseFile: (id: number) => request<void>(`${filePath(id)}/release`, { method: 'POST' }),
+  assignFile: (id: number, userId: number) => request<void>(`${filePath(id)}/assignee`, { method: 'PUT', body: JSON.stringify({ userId }) }),
   deleteFile: (id: number) => request<void>(filePath(id), { method: 'DELETE' }),
   // Превью фото строк: sourceRow (строкой) → data: URL ~96 px; нет фото — пустой объект.
   photos: (id: number) => request<{ photos?: Record<string, string> }>(`${filePath(id)}/photos`).then((body) => body.photos ?? {}),

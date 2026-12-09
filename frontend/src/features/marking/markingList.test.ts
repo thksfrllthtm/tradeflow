@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingFileSummary } from './markingApi'
-import { currentStage, orderAttention, orderBadge, orderCounts, orderMatches, orderStages, orderStatus, stageAlerts, waitingRows } from './markingList'
+import { currentStage, orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderStages, orderStatus, scopeCounts, stageAlerts, waitingRows } from './markingList'
 
 // waiting по умолчанию — rows − ready (как у неотправленного заказа); задан явно — берётся он.
 const item = (extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
   id: 1, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 10, ready: 10, waiting: Math.max(0, (extra.rows ?? 10) - (extra.ready ?? 10)), ask: 0, checked: false, remarks: 0,
   checkedRows: 0, sent: 0, processing: 0, received: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina',
-  createdAt: '2026-11-28T10:00:00Z', ...extra,
+  createdAt: '2026-11-28T10:00:00Z', importerId: null, importerName: '', free: false, ...extra,
 })
 // Все пять этапов пройдены.
 const finished = (rows = 10) => item({ rows, ready: rows, checkedRows: rows, sent: rows, processing: rows, received: rows })
@@ -155,5 +155,30 @@ describe('orderCounts', () => {
 
   it('пустой список — нули', () => {
     expect(orderCounts([])).toEqual({ all: 0, action: 0, done: 0, moderation: 0, work: 0, waiting: 0 })
+  })
+})
+
+describe('orderInScope и scopeCounts', () => {
+  // Импортер 8: свой заказ, принятый им заказ клиента, свободный, взятый другим импортером, свой заказ другого импортера.
+  const orders = [
+    item({ id: 1, createdBy: 8, importerId: 8 }),
+    item({ id: 2, createdBy: 3, importerId: 8 }),
+    item({ id: 3, createdBy: 3, free: true }),
+    item({ id: 4, createdBy: 3, importerId: 9 }),
+    item({ id: 5, createdBy: 9, importerId: 9 }),
+  ]
+  const ids = (scope: 'mine' | 'free' | 'all') => orders.filter((order) => orderInScope(order, scope, 8)).map((order) => order.id)
+
+  it('«Мои» — создал или ведёт; «Свободные» — free; «Все» — всё', () => {
+    expect(ids('mine')).toEqual([1, 2])
+    expect(ids('free')).toEqual([3])
+    expect(ids('all')).toEqual([1, 2, 3, 4, 5])
+    // Создал сам, хотя importerId не пришёл (старый сервер), — тоже «Мои».
+    expect(orderInScope(item({ createdBy: 8 }), 'mine', 8)).toBe(true)
+  })
+
+  it('счётчики списков', () => {
+    expect(scopeCounts(orders, 8)).toEqual({ mine: 2, free: 1, all: 5 })
+    expect(scopeCounts([], 8)).toEqual({ mine: 0, free: 0, all: 0 })
   })
 })
