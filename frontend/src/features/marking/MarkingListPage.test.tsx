@@ -256,6 +256,9 @@ describe('MarkingListPage', () => {
 
       const badge = row('возвращён.xlsx').querySelector('td.mkl-state-col .badge') as HTMLElement
       expect([badge.className, badge.textContent]).toEqual(['badge warn', 'Возвращён на доработку'])
+      // Третий этап — жёлтый «возвращён», а не «не начато».
+      expect(stageStates('возвращён.xlsx')).toEqual(['done', 'done', 'returned', 'todo', 'todo'])
+      expect(stageCounts('возвращён.xlsx')[2]).toBe('0/5возвращён')
       expect(totals()[1]).toEqual(['2 нужно действие', 'warn'])
       await user.click(screen.getByRole('radio', { name: /^Нужно действие/ }))
       expect(bodyRows()).toEqual(['заказ.xlsx', 'возвращён.xlsx'])

@@ -53,11 +53,13 @@ td .mkl-stages li { display: grid; gap: 4px; min-width: 0; }
 .mkl-stage-count em { color: var(--tf-muted); font-family: var(--tf-font); font-style: normal; font-weight: 400; white-space: nowrap; }
 .mkl-stages .done .mkl-stage-count { color: var(--tf-ok); }
 .mkl-stages .current .mkl-stage-count { color: var(--tf-text); font-weight: 600; }
+.mkl-stages .returned .mkl-stage-count, .mkl-stages .returned .mkl-stage-count em { color: var(--tf-warn-text); font-weight: 600; }
 
 /* Кружок этапа: пройден — залит зелёным с галочкой, идёт — зелёная обводка с номером, не начат — серый. */
 .mkl-dot { display: inline-grid; flex: none; place-items: center; box-sizing: border-box; width: 20px; height: 20px; border: 1px solid var(--tf-border); border-radius: 999px; background: var(--tf-chip); color: var(--tf-faint); font-family: var(--tf-num); font-size: var(--fs-xs); font-weight: 600; line-height: var(--lh-none); }
 .mkl-dot.done { border-color: var(--tf-ok); background: var(--tf-ok); color: var(--tf-on-green); }
 .mkl-dot.current { border: 2px solid var(--tf-green); background: var(--tf-card); color: var(--tf-green); }
+.mkl-dot.returned { border: 2px solid var(--tf-warn-dot); background: var(--tf-warn-bg); color: var(--tf-warn-text); }
 
 /* Подвал: «Показано X из Y», легенда кружков, страницы справа. */
 .mkl-foot { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 8px 12px; border-top: 1px solid var(--tf-border-inner); color: var(--tf-muted); font-size: var(--fs-sm); }
