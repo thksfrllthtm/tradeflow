@@ -30,6 +30,13 @@ export const waitingRows = (item: Pick<MarkingFileSummary, 'rows' | 'ready'>) =>
 // Возвращён с модерации на доработку и ещё не отправлен снова.
 export const orderReturned = (item: Pick<MarkingFileSummary, 'returnedAt' | 'sent'>) => item.returnedAt !== null && item.sent === 0
 
+// Что в этапе ждёт действия человека — этап жёлтый с этой подписью ('' — ничего): строки с вопросами, неразобранные
+// замечания проверки, возврат с модерации. У этапов 4–5 таких случаев пока нет.
+export function stageAlerts(item: Order & Pick<MarkingFileSummary, 'remarks'>): string[] {
+  const waiting = waitingRows(item)
+  return [waiting > 0 ? `ждут ответа: ${waiting}` : '', item.remarks > 0 ? `замечаний: ${item.remarks}` : '', orderReturned(item) ? 'возвращён' : '', '', '']
+}
+
 // Статус (он же вкладка), по приоритету: ждут ответа, есть замечания или возвращён на доработку (ждёт действий
 // владельца) → все этапы пройдены → отправлено → в работе. Возвращённый не отправлен (sent = 0) — все этапы у него
 // пройденными быть не могут, «Маркировки получены» он не перебивает.

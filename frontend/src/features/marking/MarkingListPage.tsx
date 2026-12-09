@@ -18,7 +18,7 @@ import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { User, isAdmin } from '@/shared/types/user'
 import { MarkingFileSummary, markingApi } from './markingApi'
-import { OrderStatus, STAGE_TITLES, currentStage, orderAttention, orderBadge, orderCounts, orderMatches, orderReturned, orderStages, orderStatus, stageDone } from './markingList'
+import { OrderStatus, STAGE_TITLES, currentStage, orderAttention, orderBadge, orderCounts, orderMatches, orderStages, orderStatus, stageAlerts, stageDone } from './markingList'
 import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
 
@@ -202,16 +202,17 @@ function createdText(iso: string, now: Date) {
   return `${day}, ${formatRuTime(date)}`
 }
 
-// Пять этапов в ряд: пройденные — зелёные с галочкой, текущий (первый незавершённый) — с жирным счётчиком, дальше — серые.
+// Пять этапов в ряд: пройденные — зелёные с галочкой, текущий (первый незавершённый) — с жирным счётчиком, дальше — серые;
+// ждущий действия человека — жёлтый с подписью (stageAlerts).
 function Stages({ item }: { item: MarkingFileSummary }) {
   const stages = orderStages(item)
   const now = currentStage(stages)
-  const returned = orderReturned(item)
+  const alerts = stageAlerts(item)
   return <ol className="mkl-stages">
     {stages.map((stage, index) => {
       const done = stageDone(stage)
-      // Возвращённый с модерации: третий этап — жёлтый с подписью «возвращён», даже если текущий этап раньше.
-      const state = done ? 'done' : returned && index === 2 ? 'returned' : index === now ? 'current' : 'todo'
+      // Этап ждёт действия человека (вопросы, замечания, возврат) — жёлтый с подписью, даже если он не текущий.
+      const state = alerts[index] ? 'warn' : done ? 'done' : index === now ? 'current' : 'todo'
       return <li key={index} className={state}>
         <span className="mkl-stage-line">
           <span className={`mkl-dot ${state}`}>{done ? <CheckIcon size={12} /> : index + 1}</span>
@@ -219,7 +220,7 @@ function Stages({ item }: { item: MarkingFileSummary }) {
         </span>
         {/* «не начато» — с переносом на свою строку, если не помещается рядом со счётчиком: на соседний этап не наезжает. */}
         <span className="mkl-stage-count"><span>{stage.done}/{stage.total}</span>
-          {state === 'returned' ? <em>возвращён</em> : state === 'current' && stage.done === 0 && <em>не начато</em>}</span>
+          {alerts[index] ? <em>{alerts[index]}</em> : state === 'current' && stage.done === 0 && <em>не начато</em>}</span>
       </li>
     })}
   </ol>

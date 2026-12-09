@@ -211,8 +211,9 @@ describe('MarkingListPage', () => {
     it('ход работы: пройденные, текущий (не начатый — с «не начато»), ещё не дошли', async () => {
       await openList()
 
-      expect(stageStates('заказ.xlsx')).toEqual(['current', 'todo', 'todo', 'todo', 'todo'])
-      expect(stageCounts('заказ.xlsx')).toEqual(['410/443', '0/443', '0/443', '0/443', '0/443'])
+      // Строки с вопросами и замечания проверки — этапы жёлтые с подписью.
+      expect(stageStates('заказ.xlsx')).toEqual(['warn', 'warn', 'todo', 'todo', 'todo'])
+      expect(stageCounts('заказ.xlsx')).toEqual(['410/443ждут ответа: 33', '0/443замечаний: 2', '0/443', '0/443', '0/443'])
 
       expect(stageStates('Ёлки.xlsx')).toEqual(['done', 'current', 'todo', 'todo', 'todo'])
       expect(stageCounts('Ёлки.xlsx')).toEqual(['316/316', '0/316не начато', '0/316', '0/316', '0/316'])
@@ -257,7 +258,7 @@ describe('MarkingListPage', () => {
       const badge = row('возвращён.xlsx').querySelector('td.mkl-state-col .badge') as HTMLElement
       expect([badge.className, badge.textContent]).toEqual(['badge warn', 'Возвращён на доработку'])
       // Третий этап — жёлтый «возвращён», а не «не начато».
-      expect(stageStates('возвращён.xlsx')).toEqual(['done', 'done', 'returned', 'todo', 'todo'])
+      expect(stageStates('возвращён.xlsx')).toEqual(['done', 'done', 'warn', 'todo', 'todo'])
       expect(stageCounts('возвращён.xlsx')[2]).toBe('0/5возвращён')
       expect(totals()[1]).toEqual(['2 нужно действие', 'warn'])
       await user.click(screen.getByRole('radio', { name: /^Нужно действие/ }))
