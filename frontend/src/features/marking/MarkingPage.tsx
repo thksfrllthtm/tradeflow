@@ -1168,10 +1168,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           </span>}
         </div>
         {result && <>
-          {/* «Вопросы» пройдены, когда вопросов нет совсем (и по столбцам правила: они во вкладке «Вопросы»); «Проверку» держат
-              только вопросы сайта. Клиенту дальше «На модерацию»; сотруднику — «Наименование» (все вписаны и правило применено)
-              и «По правилу» (применено, наименования есть, вопросов правила нет). */}
-          <MarkingPath asks={askList.length > 0 ? 'current' : 'done'} check={siteAskCount > 0 ? 'ahead' : checkedClean ? 'done' : 'current'}
+          {/* «Вопросы» у клиента пройдены, когда вопросов нет совсем; у сотрудника — когда нет вопросов сайта: вопросы столбцов
+              правила держат его остановку «По правилу». «Проверку» держат только вопросы сайта. Клиенту дальше «На модерацию»;
+              сотруднику — «Наименование» (все вписаны и правило применено) и «По правилу» (применено, наименования есть, вопросов
+              правила нет). */}
+          <MarkingPath asks={(client ? askList.length : siteAskCount) > 0 ? 'current' : 'done'} check={siteAskCount > 0 ? 'ahead' : checkedClean ? 'done' : 'current'}
             stops={client ? [{ title: 'На модерацию', stop: submitReady ? 'current' : 'ahead' }] : [
               { title: 'Наименование', stop: namesDone ? 'done' : submitReady ? 'current' : 'ahead' },
               { title: 'По правилу', stop: !namesDone ? 'ahead' : ruleAsks === 0 ? 'done' : submitReady ? 'current' : 'ahead' },
