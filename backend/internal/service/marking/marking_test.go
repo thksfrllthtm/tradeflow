@@ -332,33 +332,93 @@ func TestCheckedCountBounds(t *testing.T) {
 	}
 }
 
-// Для клиента (без полей правила): вопрос и замечание в столбце правила строку не держат, в поле сайта — держат.
+// Для клиента (без полей правила и «Наименования»): вопрос и замечание в столбце правила или в «Наименовании» строку
+// не держат, в поле сайта — держат.
 func TestCheckedCountWithoutRuleFields(t *testing.T) {
 	rows := []Row{
 		{SourceRow: 2, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK}, "tnved": {Status: StatusAsk}}},
 		{SourceRow: 3, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK}, "color": {Status: StatusAsk}}},
 		{SourceRow: 4, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK}}},
 		{SourceRow: 5, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK}}},
+		{SourceRow: 6, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK}, "name": {Status: StatusAsk}}},
+		{SourceRow: 7, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK}}},
 	}
 	prints := rowPrints(rows, nil)
-	remarks := []Remark{{Rows: []int{4}, Field: "kpved"}, {Rows: []int{5}, Field: "color"}}
+	remarks := []Remark{{Rows: []int{4}, Field: "kpved"}, {Rows: []int{5}, Field: "color"}, {Rows: []int{7}, Field: "name"}}
 	if got := checkedCount(rows, true, prints, remarks, false); got != 0 {
 		t.Errorf("со столбцами правила: %d", got)
 	}
-	if got := checkedCount(rows, true, prints, remarks, true); got != 2 {
+	if got := checkedCount(rows, true, prints, remarks, true); got != 4 {
 		t.Errorf("без столбцов правила: %d", got)
+	}
+	if rowAsks(rows[4], false) != 1 || rowAsks(rows[4], true) != 0 {
+		t.Errorf("вопрос в «Наименовании»: %d / %d", rowAsks(rows[4], false), rowAsks(rows[4], true))
 	}
 }
 
-// ClientView: без полей правила в списке полей, в ячейках строк и в замечаниях проверки; знаки «Нет» и поля сайта
-// остаются.
+// «Наименование» не входит ни в rowPrint, ни в sitePrint: вписанное (или изменённое) импортером не делает проверку
+// устаревшей и не снимает «проверено» со строки; правка другого поля сайта — снимает.
+func TestPrintsIgnoreName(t *testing.T) {
+	rows := func() []Row {
+		return []Row{{SourceRow: 2, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK},
+			"color": {Value: "Черный", Status: StatusOK}, "name": {Status: StatusOK}}}}
+	}
+	checked := rows()
+	prints := rowPrints(checked, nil)
+	for _, tc := range []struct {
+		name string
+		edit func(cells map[string]Cell)
+		same bool
+	}{
+		{"импортер вписал наименование", func(c map[string]Cell) {
+			c["name"] = Cell{Value: "Ботинки женские", Status: StatusFixed, By: ByHuman}
+		}, true},
+		{"наименование вписано без автора", func(c map[string]Cell) { c["name"] = Cell{Value: "Ботинки", Status: StatusOK} }, true},
+		{"контроль: цвет", func(c map[string]Cell) { c["color"] = Cell{Value: "Красный", Status: StatusOK} }, false},
+	} {
+		edited := rows()
+		tc.edit(edited[0].Cells)
+		if got := rowPrint(edited[0]) == rowPrint(checked[0]); got != tc.same {
+			t.Errorf("%s: rowPrint тот же — %v, ожидалось %v", tc.name, got, tc.same)
+		}
+		if got := sitePrint(edited[0]) == sitePrint(checked[0]); got != tc.same {
+			t.Errorf("%s: sitePrint тот же — %v, ожидалось %v", tc.name, got, tc.same)
+		}
+		if got := stale(edited, prints); got == tc.same {
+			t.Errorf("%s: устарела %v, ожидалось %v", tc.name, got, !tc.same)
+		}
+		want := 0
+		if tc.same {
+			want = 1
+		}
+		if got := checkedCount(edited, true, prints, nil, false); got != want {
+			t.Errorf("%s: проверено %d, ожидалось %d", tc.name, got, want)
+		}
+	}
+	// Наименование поменяли с одного на другое — отпечаток тот же.
+	a, b := rows(), rows()
+	a[0].Cells["name"] = Cell{Value: "Ботинки женские", Status: StatusOK}
+	b[0].Cells["name"] = Cell{Value: "Сапоги", Status: StatusOK}
+	if rowPrint(a[0]) != rowPrint(b[0]) || sitePrint(a[0]) != sitePrint(b[0]) {
+		t.Error("разные наименования — разные отпечатки")
+	}
+}
+
+// ClientView: без полей правила и «Наименования» в списке полей, в ячейках строк и в замечаниях проверки; знаки «Нет»
+// и остальные поля сайта остаются.
 func TestClientView(t *testing.T) {
 	view := &FileView{Result: &Result{Fields: Fields(), Rows: []Row{{SourceRow: 2, Cells: map[string]Cell{
-		"brand": {Value: "BONAVI"}, "gpc": {Value: "10001076"}, "document": {Value: "Декларация"}, "conformityMark": {Value: "Нет"}}}}},
-		Check: &CheckResponse{Remarks: []Remark{{Rows: []int{2}, Field: "tnved"}, {Rows: []int{2}, Field: "color"}}}}
+		"brand": {Value: "BONAVI"}, "gpc": {Value: "10001076"}, "document": {Value: "Декларация"}, "conformityMark": {Value: "Нет"},
+		"name": {Value: "Ботинки женские", Status: StatusFixed, By: ByHuman}}}}},
+		Check: &CheckResponse{Remarks: []Remark{{Rows: []int{2}, Field: "tnved"}, {Rows: []int{2}, Field: "color"}, {Rows: []int{2}, Field: "name"}}}}
 	ClientView(view)
-	if len(view.Fields) != len(fieldOrder)+len(markFields) || slices.ContainsFunc(view.Fields, func(f Field) bool { return f.Rule }) {
+	if len(view.Fields) != len(fieldOrder)+len(markFields)-1 || slices.ContainsFunc(view.Fields, func(f Field) bool { return f.Rule || f.Key == "name" }) {
 		t.Errorf("поля %+v", view.Fields)
+	}
+	for _, key := range []string{"brand", "article", "color", "sizes", "conformityMark"} {
+		if !slices.ContainsFunc(view.Fields, func(f Field) bool { return f.Key == key }) {
+			t.Errorf("нет поля сайта %q", key)
+		}
 	}
 	if cells := view.Rows[0].Cells; len(cells) != 2 || cells["brand"].Value != "BONAVI" || cells["conformityMark"].Value != "Нет" {
 		t.Errorf("ячейки %+v", cells)

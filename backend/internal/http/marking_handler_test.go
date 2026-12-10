@@ -1775,7 +1775,7 @@ func TestMarkingClientHidesRuleFields(t *testing.T) {
 		t.Errorf("GET клиента: поля правила %v", found)
 	}
 	if len(opened.Rows) != 1 || opened.Rows[0].Cells["circulationMark"].Value != "Нет" || opened.Check == nil ||
-		len(opened.Check.Remarks) != 1 || opened.Check.Remarks[0].Field != "usage" || len(opened.Fields) != 18 {
+		len(opened.Check.Remarks) != 1 || opened.Check.Remarks[0].Field != "usage" || len(opened.Fields) != 17 {
 		t.Errorf("GET клиента: %+v", opened)
 	}
 	for _, role := range []string{repository.RoleAdmin, repository.RoleImporter} {
@@ -1852,6 +1852,90 @@ func TestMarkingClientSaveKeepsRuleCells(t *testing.T) {
 		t.Fatalf("PUT без ячеек правила: %d %s", response.Code, response.Body.String())
 	}
 	stored("без ячеек правила")
+}
+
+// «Наименование» клиенту не показывается и от него не принимается: импортер вписал его в проверенный заказ — проверка
+// не устарела; клиент открывает заказ — ни поля, ни ячейки, ни замечания по нему; администратор и импортер их видят.
+// Клиент сохраняет таблицу без ячейки и со своей ячейкой — в базе остаётся значение импортера, в ответе ячейки нет.
+func TestMarkingClientHidesName(t *testing.T) {
+	const importerName = "Ботинки женские кожаные"
+	_, repo := markingServer(repository.RoleClient)
+	id := addFile(t, repo, "заказ.xlsx", leatherBootsRow(t, "Женский", "36-1, 38-1", ""), "")
+	path := markingPath(id)
+	client := withChecker(as(repo, 1, repository.RoleClient), repo)
+	importer := as(repo, 1, repository.RoleImporter)
+	if response := markingSend(client, http.MethodPost, path+"/check", ""); response.Code != http.StatusOK {
+		t.Fatalf("проверка: %d %s", response.Code, response.Body.String())
+	}
+	if repo.files[id].CheckedCount != 1 {
+		t.Fatalf("проверено строк %d, ожидалась 1", repo.files[id].CheckedCount)
+	}
+
+	// Импортер вписывает наименование — проверка не устарела, строка остаётся проверенной.
+	named := leatherBootsRow(t, "Женский", "36-1, 38-1", `,"name":{"value":"`+importerName+`","status":"fixed","by":"человек"}`)
+	response := markingSend(importer, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+named+`}`)
+	var saved struct {
+		Stale bool `json:"stale"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &saved); err != nil || response.Code != http.StatusOK || saved.Stale || repo.files[id].CheckedCount != 1 {
+		t.Fatalf("PUT импортера: %d %s, проверено %d", response.Code, response.Body.String(), repo.files[id].CheckedCount)
+	}
+	repo.files[id].Remarks = repository.JSON(`[{"rows":[2],"field":"name","text":"уточнить","byPhoto":false},{"rows":[2],"field":"usage","text":"сезон?","byPhoto":false}]`)
+
+	opened := decodeFile(t, markingGet(client, path), http.StatusOK)
+	for _, field := range opened.Fields {
+		if field.Key == "name" {
+			t.Error("GET клиента: поле «Наименование»")
+		}
+	}
+	if cell, ok := opened.Rows[0].Cells["name"]; ok || opened.Rows[0].Cells["brand"].Value != "BONAVI" {
+		t.Errorf("GET клиента: ячейка наименования %+v (есть %v), ячейки %+v", cell, ok, opened.Rows[0].Cells)
+	}
+	if opened.Check == nil || len(opened.Check.Remarks) != 1 || opened.Check.Remarks[0].Field != "usage" {
+		t.Errorf("GET клиента: замечания %+v", opened.Check)
+	}
+	for _, role := range []string{repository.RoleAdmin, repository.RoleImporter} {
+		file := decodeFile(t, markingGet(as(repo, 1, role), path), http.StatusOK)
+		hasField := false
+		for _, field := range file.Fields {
+			hasField = hasField || field.Key == "name"
+		}
+		if !hasField || file.Rows[0].Cells["name"].Value != importerName {
+			t.Errorf("GET %s: поле %v, ячейка %+v", role, hasField, file.Rows[0].Cells["name"])
+		}
+	}
+
+	// Клиент сохраняет таблицу, как её видит (без ячейки), и со своей ячейкой.
+	without, err := json.Marshal(opened.Rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withOwn := leatherBootsRow(t, "Женский", "36-1, 38-1", `,"name":{"value":"от клиента","status":"fixed","by":"человек"}`)
+	// Клиент присылает и своё замечание по «Наименованию» — оно отбрасывается, сохранённое остаётся.
+	sentRemarks := `[{"rows":[2],"field":"usage","text":"сезон?","byPhoto":false},{"rows":[2],"field":"name","text":"от клиента","byPhoto":false}]`
+	for where, rows := range map[string]string{"без ячейки": string(without), "своя ячейка": withOwn} {
+		response := markingSend(client, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+rows+`,"remarks":`+sentRemarks+`}`)
+		var body struct {
+			Rows []marking.Row `json:"rows"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || response.Code != http.StatusOK || len(body.Rows) != 1 {
+			t.Fatalf("%s: PUT клиента %d %s", where, response.Code, response.Body.String())
+		}
+		if cell, ok := body.Rows[0].Cells["name"]; ok {
+			t.Errorf("%s: в ответе клиенту ячейка наименования %+v", where, cell)
+		}
+		var stored []marking.Row
+		if err := json.Unmarshal(repo.files[id].TableRows, &stored); err != nil || len(stored) != 1 {
+			t.Fatalf("%s: %v %s", where, err, repo.files[id].TableRows)
+		}
+		ruleCellsMatch(t, where, stored[0].Cells, map[string]marking.Cell{"name": {Value: importerName, Status: marking.StatusFixed, By: marking.ByHuman}})
+		var remarks []marking.Remark
+		if err := json.Unmarshal(repo.files[id].Remarks, &remarks); err != nil || len(remarks) != 2 ||
+			!slices.ContainsFunc(remarks, func(r marking.Remark) bool { return r.Field == "name" && r.Text == "уточнить" }) ||
+			!slices.ContainsFunc(remarks, func(r marking.Remark) bool { return r.Field == "usage" }) {
+			t.Errorf("%s: замечания %s", where, repo.files[id].Remarks)
+		}
+	}
 }
 
 // Отправка на модерацию клиентом-владельцем: до проверки, с вопросом в поле сайта — 400; вопросы только в столбцах

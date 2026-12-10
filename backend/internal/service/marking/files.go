@@ -2,7 +2,7 @@ package marking
 
 // Загруженные файлы: таблица файла в БД (marking_files) одним jsonb, исходный Excel — в хранилище (R2, marking/…).
 // Разбор и проверка — те же Process и Check, но по сохранённой таблице и сохранённому исходнику. Клиент (роль client)
-// видит заказ без столбцов правила (ClientView); готовый заказ отправляет на модерацию владелец (Submit).
+// видит заказ без столбцов правила и «Наименования» (ClientView); готовый заказ отправляет на модерацию владелец (Submit).
 
 import (
 	"bytes"
@@ -151,7 +151,8 @@ func (s *Service) deleteSource(ctx context.Context, id int64, key string) {
 
 // rowPrint — отпечаток строки: поля по порядку и их значения; статусы, подсказки и прочее в ячейке не входят. Пустая
 // ячейка и ячейки нет — одно и то же. Ячейки, посчитанные правилом маркировок (ByRule), не входят: смена правила
-// администратором строку не меняет; ручная правка такой ячейки (ByHuman) — входит.
+// администратором строку не меняет; ручная правка такой ячейки (ByHuman) — входит. «Наименование» не входит никогда:
+// проверка его не смотрит, а вписанное импортером иначе делало бы проверку клиента устаревшей.
 func rowPrint(row Row) string { return cellsPrint(row, true) }
 
 // sitePrint — отпечаток строки только по полям сайта: как rowPrint, но ячейки полей правила не входят совсем.
@@ -160,7 +161,7 @@ func sitePrint(row Row) string { return cellsPrint(row, false) }
 func cellsPrint(row Row, rule bool) string {
 	hash := fnv.New64a()
 	for _, key := range slices.Sorted(maps.Keys(row.Cells)) {
-		if cell := row.Cells[key]; cell.Value != "" && cell.By != ByRule && (rule || !ruleField(key)) {
+		if cell := row.Cells[key]; cell.Value != "" && cell.By != ByRule && key != nameField && (rule || !ruleField(key)) {
 			hash.Write([]byte(key + "\x00" + cell.Value + "\x01"))
 		}
 	}
@@ -216,14 +217,14 @@ func checkPrints(raw repository.JSON) (map[string]string, error) {
 // checkedCount — строк, проверенных программой: проверку запускали (checked), в строке нет вопросов, её нет в
 // неразобранных замечаниях и она не изменилась после проверки (отпечаток как в prints; prints nil — проверка была до
 // отпечатков, это условие пропускается). rows — с ячейками правила (applyRules), как при сохранении. noRule — для
-// клиента: вопросы и замечания в полях правила не считаются (клиент их не видит и ответить не может).
+// клиента: вопросы и замечания в скрытых от него полях (clientHidden) не считаются (клиент их не видит и ответить не может).
 func checkedCount(rows []Row, checked bool, prints map[string]string, remarks []Remark, noRule bool) int {
 	if !checked {
 		return 0
 	}
 	remarked := map[int]bool{}
 	for _, remark := range remarks {
-		if noRule && ruleField(remark.Field) {
+		if noRule && clientHidden(remark.Field) {
 			continue
 		}
 		for _, row := range remark.Rows {
@@ -240,11 +241,11 @@ func checkedCount(rows []Row, checked bool, prints map[string]string, remarks []
 	return count
 }
 
-// rowAsks — ячеек-вопросов в строке; noRule — без полей правила.
+// rowAsks — ячеек-вопросов в строке; noRule — без скрытых от клиента полей (clientHidden).
 func rowAsks(row Row, noRule bool) int {
 	asks := 0
 	for key, cell := range row.Cells {
-		if cell.Status == StatusAsk && !(noRule && ruleField(key)) {
+		if cell.Status == StatusAsk && !(noRule && clientHidden(key)) {
 			asks++
 		}
 	}
@@ -256,7 +257,10 @@ func ruleField(key string) bool {
 	return slices.ContainsFunc(ruleFields, func(f Field) bool { return f.Key == key })
 }
 
-// clientCounts — счётчики заказа для клиента, без полей правила: строк без вопросов, ячеек-вопросов, проверенных строк
+// clientHidden — поле, которого клиент не видит и не присылает: поля правила и «Наименование» (его вписывает импортер).
+func clientHidden(key string) bool { return key == nameField || ruleField(key) }
+
+// clientCounts — счётчики заказа для клиента, без скрытых от него полей (clientHidden): строк без вопросов, ячеек-вопросов, проверенных строк
 // (как checkedCount) и неразобранных замечаний. rows — с ячейками правила (applyRules).
 func clientCounts(file repository.MarkingFile, rows []Row) (ready, asks, checked, remarks int, err error) {
 	var list []Remark
@@ -277,30 +281,32 @@ func clientCounts(file repository.MarkingFile, rows []Row) (ready, asks, checked
 	return ready, asks, checkedCount(rows, file.CheckedAt != nil, prints, list, true), len(ClientRemarks(list)), nil
 }
 
-// ClientView — файл для клиента: без полей правила в списке полей, в ячейках строк и в замечаниях проверки; кто ведёт
-// заказ, клиенту не показывается. Free остаётся: отправлен и никем не взят — клиент может отозвать заказ (Withdraw).
+// ClientView — файл для клиента: без полей правила и «Наименования» (clientHidden) в списке полей, в ячейках строк и
+// в замечаниях проверки; кто ведёт заказ, клиенту не показывается. Free остаётся: отправлен и никем не взят — клиент
+// может отозвать заказ (Withdraw).
 func ClientView(view *FileView) {
 	view.ImporterID, view.ImporterName = nil, ""
-	view.Fields = slices.DeleteFunc(view.Fields, func(f Field) bool { return f.Rule })
+	view.Fields = slices.DeleteFunc(view.Fields, func(f Field) bool { return clientHidden(f.Key) })
 	ClientRows(view.Rows)
 	if view.Check != nil {
 		view.Check.Remarks = ClientRemarks(view.Check.Remarks)
 	}
 }
 
-// ClientRows — строки без ячеек полей правила (на месте).
+// ClientRows — строки без ячеек полей правила и «Наименования» (на месте).
 func ClientRows(rows []Row) []Row {
 	for _, row := range rows {
 		for _, field := range ruleFields {
 			delete(row.Cells, field.Key)
 		}
+		delete(row.Cells, nameField)
 	}
 	return rows
 }
 
-// ClientRemarks — замечания без полей правила (новый срез, не nil).
+// ClientRemarks — замечания без скрытых от клиента полей (clientHidden; новый срез, не nil).
 func ClientRemarks(remarks []Remark) []Remark {
-	return slices.DeleteFunc(append([]Remark{}, remarks...), func(r Remark) bool { return ruleField(r.Field) })
+	return slices.DeleteFunc(append([]Remark{}, remarks...), func(r Remark) bool { return clientHidden(r.Field) })
 }
 
 // setTable — листы, лист, строки и счётчики разобранной таблицы.
@@ -334,7 +340,7 @@ func setRows(file *repository.MarkingFile, rows []Row) error {
 }
 
 // Files — список файлов сотрудника userID (repository.AllUsers — всех), новые сверху; импортеру — и закреплённые за ним,
-// отправленные на модерацию и заказы других импортеров; клиенту — счётчики без полей правила (clientCounts) и без
+// отправленные на модерацию и заказы других импортеров; клиенту — счётчики без скрытых от него полей (clientCounts) и без
 // импортера заказа. Ход работы — summaryProgress, импортер заказа — importerOf.
 func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repository.MarkingFileSummary, error) {
 	items, err := s.files.MarkingFiles(ctx, userID, role == repository.RoleImporter)
@@ -360,7 +366,7 @@ func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repos
 	return items, nil
 }
 
-// clientSummaries — счётчики строк списка клиента без полей правила (clientCounts), на месте.
+// clientSummaries — счётчики строк списка клиента без скрытых от него полей (clientCounts), на месте.
 func (s *Service) clientSummaries(ctx context.Context, items []repository.MarkingFileSummary) error {
 	// ponytail: таблица каждого заказа клиента читается и разбирается из JSON на каждое открытие списка; при росте
 	// числа или размера заказов — хранить клиентские счётчики в колонках marking_files.
@@ -467,8 +473,8 @@ func fileRows(file repository.MarkingFile) ([]Row, error) {
 // ConflictError); пустая таблица — только поверх пустой. remarks nil — замечания не трогать, иначе — заменить список
 // неразобранных. Значения ячеек по спискам не проверяются: человек мог ввести своё. Ячейки правила маркировок
 // пересчитываются; возвращает сохранённые строки и изменили ли их после проверки (stale). client — сохраняет клиент:
-// его ячейки и замечания по полям правила не принимаются, вместо них остаются сохранённые (ручные правки импортера в
-// столбцах правила не теряются).
+// его ячейки и замечания по полям правила и «Наименованию» не принимаются, вместо них остаются сохранённые (ручные
+// правки импортера в этих столбцах не теряются).
 func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []Row, remarks *[]Remark, client bool) ([]Row, bool, error) {
 	if err := validateRows(rows); err != nil {
 		return nil, false, err
@@ -494,9 +500,9 @@ func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []R
 			cells[row.SourceRow] = row.Cells
 		}
 		for _, row := range ClientRows(rows) {
-			for _, field := range ruleFields {
-				if cell, ok := cells[row.SourceRow][field.Key]; ok {
-					row.Cells[field.Key] = cell
+			for key, cell := range cells[row.SourceRow] {
+				if clientHidden(key) {
+					row.Cells[key] = cell
 				}
 			}
 		}
@@ -520,7 +526,7 @@ func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []R
 			}
 		}
 		if client {
-			list = append(ClientRemarks(list), slices.DeleteFunc(stored, func(r Remark) bool { return !ruleField(r.Field) })...)
+			list = append(ClientRemarks(list), slices.DeleteFunc(stored, func(r Remark) bool { return !clientHidden(r.Field) })...)
 		}
 		encoded, err := json.Marshal(list)
 		if err != nil {
@@ -701,7 +707,7 @@ func (s *Service) CheckFile(ctx context.Context, id int64) (*CheckResponse, erro
 
 // Submit — отправить заказ на модерацию (sent_count = row_count, пометка о возврате снимается); кто может — решает
 // requireMarkingFile (владелец или администратор). Уже отправлен — ConflictError. Только готовый — строки есть, нет
-// вопросов и неразобранных замечаний в полях не из правила (clientCounts), проверка состоялась (программой или ИИ) и
+// вопросов и неразобранных замечаний в полях, видных клиенту (clientCounts), проверка состоялась (программой или ИИ) и
 // поля сайта строк вне замечаний после неё не меняли (stale; принятые подсказки в строках из замечаний — не изменение) —
 // для всех ролей одинаково, иначе ошибка проверки. Заказ изменился между чтением и отметкой (сохранили таблицу) —
 // ConflictError, не отправлен.

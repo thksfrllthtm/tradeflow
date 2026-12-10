@@ -1,7 +1,7 @@
 package httpapi
 
 // Маркировки (администратор, импортер, модератор и клиент — requireMarking на маршрутах; доступ к файлу —
-// requireMarkingFile; клиенту — без полей правила; настройки ИИ и правило маркировок — только администратор):
+// requireMarkingFile; клиенту — без полей правила и «Наименования»; настройки ИИ и правило маркировок — только администратор):
 // загруженные файлы (Excel поставщика → строки в порядке столбцов m-ark.asia), проверка, отправка на модерацию и
 // возврат, переключатели и выбор моделей ИИ, правило маркировок.
 
@@ -47,10 +47,10 @@ func markingError(c *gin.Context, err error) {
 	}
 }
 
-// markingClient — запрос клиента: ему не отдаются поля правила маркировок.
+// markingClient — запрос клиента: ему не отдаются поля правила маркировок и «Наименование».
 func markingClient(c *gin.Context) bool { return currentUser(c).Role == repository.RoleClient }
 
-// markingView — ответ «файл» (marking.FileView); клиенту — без полей правила.
+// markingView — ответ «файл» (marking.FileView); клиенту — без полей правила и «Наименования».
 func markingView(c *gin.Context, code int, view *marking.FileView) {
 	if markingClient(c) {
 		marking.ClientView(view)
