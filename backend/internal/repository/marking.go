@@ -68,6 +68,8 @@ type MarkingFileSummary struct {
 	CreatedBy     *int64     `json:"createdBy"`
 	CreatedByName string     `json:"createdByName"`
 	CreatedAt     time.Time  `json:"createdAt"`
+	// AISkipped — последнюю проверку ИИ сделал не целиком (check_ai.skipped > 0); клиенту сервис ставит false.
+	AISkipped bool `json:"aiSkipped" gorm:"column:ai_skipped"`
 	// Waiting — строк с вопросами для зрителя; колонки нет, заполняет сервис (marking.Service.Files).
 	Waiting int `json:"waiting" gorm:"-"`
 	// Импортер заказа (кто ведёт) и «свободен» — считает сервис (marking.Service.Files) по роли загрузившего и закреплению.
@@ -107,7 +109,8 @@ func (r *Repository) MarkingFiles(ctx context.Context, userID int64, importer bo
 			f.checked_at IS NOT NULL AS checked, f.remark_count AS remarks, f.checked_count AS checked_rows,
 			f.sent_count AS sent, f.processing_count AS processing, f.received_count AS received,
 			f.returned_at, f.source_key <> '' AS has_source, f.created_by,
-			COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name, f.created_at, f.assignee_id, ` + markingPeople).
+			COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name, f.created_at, f.assignee_id,
+			COALESCE((f.check_ai->>'skipped')::int, 0) > 0 AS ai_skipped, ` + markingPeople).
 		Order("f.created_at DESC, f.id DESC").Limit(1000).Scan(&items).Error
 	return items, err
 }
@@ -287,7 +290,7 @@ func (r *Repository) MarkMarkingReturned(ctx context.Context, id int64) error {
 }
 
 var (
-	// ErrMarkingNotFree — заказ уже взят, не на модерации или его загрузил импортер: не взят.
+	// ErrMarkingNotFree — заказ уже взят, не на модерации или его загрузил импортер: не взят (и не отозван).
 	ErrMarkingNotFree = errors.New("marking file is not free")
 	// ErrMarkingNotAssignee — заказ закреплён не за этим импортером: закрепление не снято.
 	ErrMarkingNotAssignee = errors.New("marking file is not assigned to the user")
@@ -324,6 +327,26 @@ func (r *Repository) TakeMarkingFile(ctx context.Context, id, userID int64) erro
 	return r.setMarkingAssignee(ctx, id, userID,
 		"sent_count > 0 AND assignee_id IS NULL AND EXISTS (SELECT 1 FROM users u WHERE u.id = marking_files.created_by AND u.role <> ?)",
 		[]any{RoleImporter}, ErrMarkingNotFree)
+}
+
+// WithdrawMarkingFile — владелец userID отзывает свой заказ с модерации на правку (sent_count = 0; returned_at не
+// трогается — это не возврат на доработку), только пока его никто не взял: из одновременных «взять» и «отозвать»
+// побеждает один (условие в UPDATE). Не изменено: файла нет или владелец другой — ErrNotFound, иначе — ErrMarkingNotFree.
+func (r *Repository) WithdrawMarkingFile(ctx context.Context, id, userID int64) error {
+	result := r.db.WithContext(ctx).Model(&MarkingFile{}).
+		Where("id = ? AND created_by = ? AND sent_count > 0 AND assignee_id IS NULL", id, userID).
+		Updates(map[string]any{"sent_count": 0, "updated_at": time.Now()})
+	if result.Error != nil || result.RowsAffected > 0 {
+		return result.Error
+	}
+	var found []int64
+	if err := r.db.WithContext(ctx).Model(&MarkingFile{}).Where("id = ? AND created_by = ?", id, userID).Pluck("id", &found).Error; err != nil {
+		return err
+	}
+	if len(found) == 0 {
+		return ErrNotFound
+	}
+	return ErrMarkingNotFree
 }
 
 // ReleaseMarkingFile — снять закрепление в любом состоянии заказа: импортеру userID — только своё (иначе

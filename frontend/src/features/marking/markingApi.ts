@@ -12,14 +12,17 @@ export type MarkingRow = { sourceRow: number; cells: Record<string, MarkingCell>
 // options — только у полей-списков (значения выпадающего списка m-ark.asia); rule — поле правила маркировок (документ,
 // производитель, КП ВЭД, ТН ВЭД, GPC): считает сервер, вопросы в нём не держат проверку и отправку на модерацию.
 export type MarkingField = { key: string; title: string; options?: string[]; rule?: boolean }
-export type MarkingAI = { used: string[]; error: string }
+// skipped — сколько сочетаний проверки ИИ не проверил (проверила только программа); нет — 0.
+export type MarkingAI = { used: string[]; error: string; skipped?: number }
 export type MarkingResult = { fileName: string; sheets: string[]; sheet: string; fields: MarkingField[]; rows: MarkingRow[]; ai: MarkingAI }
 // Замечание проверки: rows — номера строк файла (sourceRow), field — ключ поля, suggestion — значение из списка сайта
-// (если ИИ уверен), byPhoto — предложено по фото. checked — сколько разных сочетаний проверено.
+// (если ИИ уверен), byPhoto — предложено по фото. Замечания дают и программа, и ИИ; checked — сколько разных
+// сочетаний проверил ИИ; stale — после проверки таблицу изменили, нужно проверить заново (нет — false).
 export type MarkingRemark = { rows: number[]; field: string; text: string; suggestion?: string; byPhoto?: boolean }
-export type MarkingCheck = { remarks: MarkingRemark[]; checked: number; ai: MarkingAI }
+export type MarkingCheck = { remarks: MarkingRemark[]; checked: number; ai: MarkingAI; stale?: boolean }
 // Кто ведёт заказ: importerId, importerName — принявший его импортер или сам владелец-импортер (нет — null и '');
-// free — отправлен на модерацию, владелец не импортер и никто не взял. Клиенту сервер отдаёт null, '' и false.
+// free — отправлен на модерацию, владелец не импортер и никто не взял. Клиенту сервер отдаёт null и '', а free —
+// настоящий (в файле: можно вернуть на правку).
 export type MarkingAssignee = { importerId: number | null; importerName: string; free: boolean }
 // Файл на сервере: таблица (ai — итог ИИ при разборе, при повторном открытии пустой), последняя проверка (null — не
 // проверяли; remarks — только неразобранные), хранится ли исходный Excel (без него лист не сменить),
@@ -41,7 +44,8 @@ export type MarkingFile = MarkingResult & {
 // с вопросом, checked — проверку запускали, checkedRows — строк проверено программой, remarks — неразобранных замечаний;
 // sent, processing, received — строк отправлено на модерацию, на обработке системой, с полученными маркировками;
 // createdBy — id владельца (null — нет); returnedAt — когда вернули на доработку (null — не возвращали или отправлен снова);
-// waiting — строк с вопросами; у отправленного заказа ready и checkedRows равны rows — этапы 1–2 пройдены, вопросы только в waiting.
+// waiting — строк с вопросами; у отправленного заказа ready и checkedRows равны rows — этапы 1–2 пройдены, вопросы только в waiting;
+// aiSkipped — ИИ проверил не всё, остальное только программа (клиенту сервер отдаёт false).
 export type MarkingFileSummary = {
   id: number
   name: string
@@ -61,6 +65,7 @@ export type MarkingFileSummary = {
   returnedAt: string | null
   createdByName: string
   createdAt: string
+  aiSkipped: boolean
 } & MarkingAssignee
 // Переключатели моделей ИИ маркировок; available: false — у сервера нет ключа. models — из чего можно выбрать
 // модель слота (старый сервер не присылает — выбора нет). photo — вид обуви по фото («Оценить по фото»); у photo
@@ -74,7 +79,7 @@ const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFil
   waiting: item.waiting ?? Math.max(0, (item.rows ?? 0) - (item.ready ?? 0)),
   ask: item.ask ?? 0, checked: item.checked ?? false, remarks: item.remarks ?? 0, checkedRows: item.checkedRows ?? 0, sent: item.sent ?? 0,
   processing: item.processing ?? 0, received: item.received ?? 0, hasSource: item.hasSource ?? false,
-  createdBy: item.createdBy ?? null, returnedAt: item.returnedAt ?? null, createdByName: item.createdByName ?? '', createdAt: item.createdAt ?? '',
+  createdBy: item.createdBy ?? null, returnedAt: item.returnedAt ?? null, createdByName: item.createdByName ?? '', createdAt: item.createdAt ?? '', aiSkipped: item.aiSkipped ?? false,
   importerId: item.importerId ?? null, importerName: item.importerName ?? '', free: item.free ?? false,
 })
 
@@ -118,10 +123,9 @@ export const markingApi = {
   }),
   // Сохранить таблицу целиком; sheet — лист, к которому относятся строки (на сервере уже другой — 409); remarks —
   // только когда список неразобранных замечаний изменился (нет — не трогать). Ответ — строки после пересчёта полей
-  // правила маркировок; старый сервер отвечает 204 без тела — undefined.
-  saveFile: (id: number, sheet: string, rows: MarkingRow[], remarks?: MarkingRemark[]): Promise<MarkingRow[] | undefined> =>
-    request<{ rows?: MarkingRow[] } | undefined>(filePath(id), { method: 'PUT', body: JSON.stringify(remarks ? { sheet, rows, remarks } : { sheet, rows }) })
-      .then((body) => body?.rows),
+  // правила маркировок и stale — устарела ли проверка (старый сервер их не шлёт); 204 без тела — undefined.
+  saveFile: (id: number, sheet: string, rows: MarkingRow[], remarks?: MarkingRemark[]): Promise<{ rows?: MarkingRow[]; stale?: boolean } | undefined> =>
+    request<{ rows?: MarkingRow[]; stale?: boolean } | undefined>(filePath(id), { method: 'PUT', body: JSON.stringify(remarks ? { sheet, rows, remarks } : { sheet, rows }) }),
   // Разобрать заново по другому листу (нужен сохранённый исходник); проверка сбрасывается.
   changeSheet: (id: number, sheet: string) =>
     request<MarkingFile>(`${filePath(id)}/sheet`, { method: 'POST', body: JSON.stringify({ sheet }) }).then(file),
@@ -133,6 +137,8 @@ export const markingApi = {
   submitFile: (id: number) => request<void>(`${filePath(id)}/submit`, { method: 'POST' }),
   // Импортер (только на заказе, который ведёт) или администратор возвращает отправленный заказ клиенту на доработку.
   returnFile: (id: number) => request<void>(`${filePath(id)}/return`, { method: 'POST' }),
+  // Клиент забирает отправленный заказ на правку, пока его никто не взял (уже взят или не на модерации — 409).
+  withdrawFile: (id: number) => request<void>(`${filePath(id)}/withdraw`, { method: 'POST' }),
   // Импортер берёт свободный заказ (уже взят или не на модерации — 409) и отказывается от взятого; администратор
   // освобождает заказ (releaseFile) или закрепляет его за импортером (assignFile).
   takeFile: (id: number) => request<void>(`${filePath(id)}/take`, { method: 'POST' }),

@@ -39,12 +39,12 @@ describe('markingApi.saveFile', () => {
     expect(JSON.parse(sent().body as string)).toEqual({ sheet: 'Лист1', rows, remarks: [] })
   })
 
-  it('ответ 200 — строки после пересчёта правила; старый сервер (204 без тела) или ответ без rows — undefined', async () => {
-    fetchMock.mockResolvedValue(json({ rows }))
-    expect(await markingApi.saveFile(12, 'Лист1', rows)).toEqual(rows)
+  it('ответ 200 — строки после пересчёта правила и stale; старый сервер (204 без тела) — undefined', async () => {
+    fetchMock.mockResolvedValue(json({ rows, stale: true }))
+    expect(await markingApi.saveFile(12, 'Лист1', rows)).toEqual({ rows, stale: true })
 
     fetchMock.mockResolvedValue(json({}))
-    expect(await markingApi.saveFile(12, 'Лист1', rows)).toBeUndefined()
+    expect((await markingApi.saveFile(12, 'Лист1', rows))?.rows).toBeUndefined()
 
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
     expect(await markingApi.saveFile(12, 'Лист1', rows)).toBeUndefined()
@@ -108,7 +108,7 @@ describe('markingApi.files', () => {
 
     expect(await markingApi.files()).toEqual([{ id: 3, name: 'заказ.xlsx', sheet: '', rows: 0, ready: 0, waiting: 0, ask: 0, checked: false, remarks: 0,
       checkedRows: 0, sent: 0, processing: 0, received: 0,
-      hasSource: false, createdBy: null, returnedAt: null, createdByName: '', createdAt: '', importerId: null, importerName: '', free: false }])
+      hasSource: false, createdBy: null, returnedAt: null, createdByName: '', createdAt: '', aiSkipped: false, importerId: null, importerName: '', free: false }])
   })
 
   it('кто ведёт заказ и свободен ли он — из ответа', async () => {
@@ -123,6 +123,12 @@ describe('markingApi.files', () => {
       { id: 5, name: 'в.xlsx', rows: 2 }]))
 
     expect((await markingApi.files()).map((item) => item.waiting)).toEqual([4, 4, 2])
+  })
+
+  it('aiSkipped — из ответа; нет поля — false', async () => {
+    fetchMock.mockResolvedValue(json([{ id: 3, name: 'а.xlsx', aiSkipped: true }, { id: 4, name: 'б.xlsx', aiSkipped: false }, { id: 5, name: 'в.xlsx' }]))
+
+    expect((await markingApi.files()).map((item) => item.aiSkipped)).toEqual([true, false, false])
   })
 })
 
@@ -196,6 +202,19 @@ describe('markingApi.submitFile и returnFile', () => {
     expect(sent()).toMatchObject({ url: '/api/marking/files/12/submit', method: 'POST', body: undefined })
     await markingApi.returnFile(12)
     expect(sent()).toMatchObject({ url: '/api/marking/files/12/return', method: 'POST', body: undefined })
+  })
+})
+
+describe('markingApi.withdrawFile', () => {
+  it('POST без тела на withdraw', async () => {
+    await markingApi.withdrawFile(12)
+    expect(sent()).toMatchObject({ url: '/api/marking/files/12/withdraw', method: 'POST', body: undefined })
+  })
+
+  it('409 — сообщение сервера как есть', async () => {
+    fetchMock.mockResolvedValue(json({ error: { message: 'Заказ уже взят в работу или не на модерации' } }, 409))
+
+    await expect(markingApi.withdrawFile(12)).rejects.toThrow('Заказ уже взят в работу или не на модерации')
   })
 })
 

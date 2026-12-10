@@ -55,10 +55,12 @@ func NewService(repository Repository, files FileRepository, sources SourceStore
 	return &Service{repository: repository, files: files, sources: sources, slot: slot}
 }
 
-// AIStatus — какие модели ответили и что сломалось.
+// AIStatus — какие модели ответили и что сломалось; Skipped — у проверки: сколько разных сочетаний ИИ не проверил
+// (их проверила только программа).
 type AIStatus struct {
-	Used  []string `json:"used"`
-	Error string   `json:"error"`
+	Used    []string `json:"used"`
+	Error   string   `json:"error"`
+	Skipped int      `json:"skipped,omitempty"`
 }
 
 // ParseResponse — результат разбора (поля Result — на верхнем уровне JSON) и итог ИИ.

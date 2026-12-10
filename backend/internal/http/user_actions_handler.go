@@ -115,6 +115,7 @@ var actionLabels = map[string]string{
 	"POST /api/marking/files/:id/submit":      "Отправка заказа маркировок на модерацию",
 	"POST /api/marking/files/:id/return":      "Возврат заказа маркировок с модерации",
 	"POST /api/marking/files/:id/take":        "Заказ маркировок взят в работу",
+	"POST /api/marking/files/:id/withdraw":    "Заказ маркировок отозван с модерации на правку",
 	"POST /api/marking/files/:id/release":     "Снятие заказа маркировок с импортера",
 	"PUT /api/marking/files/:id/assignee":     "Закрепление заказа маркировок за импортером",
 	"PUT /api/marking/ai":                     "Модели ИИ маркировок",

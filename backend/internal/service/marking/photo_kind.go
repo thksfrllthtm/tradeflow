@@ -254,7 +254,7 @@ func (s *Service) PhotoKinds(ctx context.Context, id int64) (*FileView, error) {
 		return nil, err
 	}
 	if applyPhotoKinds(rows, groups, answers, model.Name()+" · фото") {
-		if _, err := s.SaveFile(ctx, id, fresh.Sheet, rows, nil, false); err != nil {
+		if _, _, err := s.SaveFile(ctx, id, fresh.Sheet, rows, nil, false); err != nil {
 			return nil, err
 		}
 	}

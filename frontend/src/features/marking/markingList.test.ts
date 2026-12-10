@@ -6,7 +6,7 @@ import { currentStage, orderAttention, orderBadge, orderCounts, orderInScope, or
 const item = (extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
   id: 1, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 10, ready: 10, waiting: Math.max(0, (extra.rows ?? 10) - (extra.ready ?? 10)), ask: 0, checked: false, remarks: 0,
   checkedRows: 0, sent: 0, processing: 0, received: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina',
-  createdAt: '2026-11-28T10:00:00Z', importerId: null, importerName: '', free: false, ...extra,
+  createdAt: '2026-11-28T10:00:00Z', aiSkipped: false, importerId: null, importerName: '', free: false, ...extra,
 })
 // Все пять этапов пройдены.
 const finished = (rows = 10) => item({ rows, ready: rows, checkedRows: rows, sent: rows, processing: rows, received: rows })
@@ -122,6 +122,17 @@ describe('orderAttention', () => {
 
   it('всё в порядке — пустой список', () => {
     expect(orderAttention(item())).toEqual([])
+  })
+
+  it('«ИИ не проверял» при aiSkipped — с подсказкой, после «Ждут ответа» и «Замечаний»; без aiSkipped — нет', () => {
+    const skipped = { label: 'ИИ не проверял', tip: 'ИИ был недоступен: заказ проверила только программа' }
+    expect(orderAttention(item({ aiSkipped: true }))).toEqual([skipped])
+    expect(orderAttention(item({ rows: 443, ready: 410, ask: 61, remarks: 2, aiSkipped: true }))).toEqual([
+      { label: 'Ждут ответа: 33', tip: 'Ячеек без ответа: 61' },
+      { label: 'Замечаний: 2' },
+      skipped,
+    ])
+    expect(orderAttention(item({ remarks: 1, aiSkipped: false }))).toEqual([{ label: 'Замечаний: 1' }])
   })
 })
 

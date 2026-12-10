@@ -64,11 +64,12 @@ export function orderBadge(item: Order & Pick<MarkingFileSummary, 'remarks'>): {
 }
 
 // Плашки «Внимание» (tip — подсказка при наведении); пустой список — всё в порядке.
-export function orderAttention(item: Pick<MarkingFileSummary, 'waiting' | 'ask' | 'remarks'>): { label: string; tip?: string }[] {
+export function orderAttention(item: Pick<MarkingFileSummary, 'waiting' | 'ask' | 'remarks' | 'aiSkipped'>): { label: string; tip?: string }[] {
   const result: { label: string; tip?: string }[] = []
   const waiting = waitingRows(item)
   if (waiting > 0) result.push({ label: `Ждут ответа: ${waiting}`, tip: `Ячеек без ответа: ${item.ask}` })
   if (item.remarks > 0) result.push({ label: `Замечаний: ${item.remarks}` })
+  if (item.aiSkipped) result.push({ label: 'ИИ не проверял', tip: 'ИИ был недоступен: заказ проверила только программа' })
   return result
 }
 

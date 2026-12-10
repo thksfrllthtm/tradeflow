@@ -150,6 +150,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const [submitting, setSubmitting] = useState(false)
   // Идёт «Взять в работу» (импортер, свободный заказ).
   const [taking, setTaking] = useState(false)
+  // Идёт «Вернуть на правку» (клиент, заказ ещё никто не взял).
+  const [withdrawing, setWithdrawing] = useState(false)
   const [error, setError] = useState('')
   // Замечания проверки — до смены листа; номер запуска отсекает ответ, пришедший после неё.
   const [checking, setChecking] = useState(false)
@@ -281,12 +283,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           const saved = await markingApi.saveFile(fileId, body.sheet, body.rows, body.remarks)
           sent = true
           // Сервер пересчитал поля правила маркировок — влить их (не правка: без истории и нового сохранения). Пока шёл
-          // запрос, таблицу правили — пропускаем: свежее принесёт ответ на следующее сохранение.
+          // запрос, таблицу правили — пропускаем: свежее принесёт ответ на следующее сохранение. Так же stale — устарела
+          // ли проверка после правки (старый сервер не шлёт — не трогаем).
           const current = latest.current
-          if (saved && current && pending.current === null && current.sheet === body.sheet) {
-            const merged = mergeRuleCells(current, saved)
+          if (saved?.rows && current && pending.current === null && current.sheet === body.sheet) {
+            const merged = mergeRuleCells(current, saved.rows)
             if (merged !== current) { latest.current = merged; setResult(merged); setAskTotal((total) => Math.max(total, decisionsIn(merged))) }
           }
+          const stale = saved?.stale
+          if (stale !== undefined && pending.current === null) setCheck((prev) => (prev && Boolean(prev.stale) !== stale ? { ...prev, stale } : prev))
         } catch (reason) {
           // Не ушло — вернуть в очередь; более новая правка (если успела) важнее по строкам, замечания — какие есть.
           const newer = pending.current as Pending | null
@@ -556,9 +561,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     try {
       // Прежний результат остаётся до ответа: строка «Замечаний нет» и кнопка с фокусом не исчезают на время проверки.
       if (!(await flush()) || run !== checkRun.current) return
+      const checked = latest.current
       const next = await markingApi.checkFile(fileId)
       if (run !== checkRun.current) return
-      setCheck(next)
+      // Таблицу правили, пока шла проверка, — сервер проверил прежние строки: итог сразу устарел.
+      setCheck(latest.current === checked ? next : { ...next, stale: true })
       // Итог проверки — во вкладке «Замечания» (замечания или «Замечаний нет»).
       setPanel('remarks'); setSideHidden(false)
       // Новая проверка — свежий список замечаний: отмена прежних правок возвращает только таблицу, не старые замечания.
@@ -633,6 +640,19 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     } catch (reason) { setError(errorMessage(reason)) } finally { setTaking(false) }
   }
 
+  // «Вернуть на правку» (клиент, заказ на модерации, но никто не взял): после — файл заново, режим правки включается.
+  // При отказе (импортер успел взять) файл тоже заново: плашка сменится на обычную.
+  async function withdraw() {
+    setWithdrawing(true); setError('')
+    try {
+      await markingApi.withdrawFile(fileId)
+      show(await markingApi.file(fileId))
+    } catch (reason) {
+      setError(errorMessage(reason))
+      await markingApi.file(fileId).then(next => show(next), () => {})
+    } finally { setWithdrawing(false) }
+  }
+
   // «Отказаться от заказа» (импортер, принявший заказ): дослать правки, освободить — и в список заказов.
   async function release() {
     setError('')
@@ -667,12 +687,26 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const askAll = Math.max(askTotal, decisionsLeft)
 
   // Главная кнопка — по этапу: есть вопросы полей сайта — «Отвечать на вопросы» (вместо «Проверить»); неразобранные
-  // замечания — никакой; проверки не было — «Проверить»; проверено и замечаний нет — клиенту «Отправить на модерацию»,
+  // замечания — никакой; проверки не было или она устарела — «Проверить»; проверено и замечаний нет — клиенту «Отправить на модерацию»,
   // остальным «Отправить на получение маркировки» — пока без действия (а «Проверить заново» — во вкладке «Замечания», не в шапке).
-  const checkedClean = Boolean(check && check.checked > 0) && remarks.length === 0
-  const checkPrimary = siteAskCount === 0 && remarks.length === 0 && (!check || check.checked === 0)
+  // Проверка состоялась, если её провёл ИИ или (ИИ недоступен) только программа; после правки строк (stale) — не в счёт.
+  const skipped = check?.ai?.skipped ?? 0, aiError = check?.ai?.error ?? ''
+  const checkRan = Boolean(check && (check.checked > 0 || skipped > 0))
+  const checkDone = checkRan && !check?.stale
+  const checkedClean = checkDone && remarks.length === 0
+  const checkPrimary = siteAskCount === 0 && remarks.length === 0 && !checkDone
   // Заказ готов к отправке на модерацию: вопросов сайта нет, проверено и чисто.
   const submitReady = siteAskCount === 0 && checkedClean
+  // ИИ проверил не всё (skipped) — остальное только программа: клиенту без технической ошибки; «можно отправить» —
+  // только когда и правда можно (submitReady).
+  const canSend = (note: string) => submitReady ? ` Заказ можно отправить: ${note}` : ''
+  const checkWarn = !check ? '' : skipped > 0 && check.checked === 0
+    ? (client ? `ИИ сейчас недоступен — таблицу проверила только программа.${canSend('модератор увидит, что ИИ его не проверял.')}`
+      : `ИИ не проверял таблицу — проверила только программа${aiError ? `: ${aiError}` : ''}`)
+    : skipped > 0
+      ? (client ? `ИИ проверил не всю таблицу — остальное проверила только программа.${canSend('модератор увидит пометку.')}`
+        : `ИИ проверил не всю таблицу, остальное — только программа${aiError ? `: ${aiError}` : ''}`)
+      : aiError ? (client ? 'Проверка неполная: ИИ ответил не на всё' : `Проверка неполная: ${aiError}`) : ''
   // Пункты меню «⋯» (нет ни одного — меню нет). «Отправить на модерацию» — не клиенту (у клиента это главная кнопка):
   // владельцу заказа и администратору на неотправленном; «Вернуть клиенту на доработку» — администратору и импортеру,
   // который ведёт отправленный заказ; «Отказаться от заказа» — импортеру, принявшему чужой заказ.
@@ -1054,7 +1088,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               только вопросы сайта. Отправленный заказ у сотрудника — «На модерацию» пройдено: он его и модерирует. */}
           <MarkingPath asks={askList.length > 0 ? 'current' : 'done'} check={siteAskCount > 0 ? 'ahead' : checkedClean ? 'done' : 'current'}
             site={result.sent && !client ? 'done' : submitReady ? 'current' : 'ahead'}
-            checkNote={check && check.checked > 0 ? (remarks.length === 0 ? 'замечаний нет' : `${remarks.length} ${plural(remarks.length, 'замечание', 'замечания', 'замечаний')}`) : ''}
+            checkNote={checkDone ? (remarks.length === 0 ? 'замечаний нет' : `${remarks.length} ${plural(remarks.length, 'замечание', 'замечания', 'замечаний')}`) : ''}
             disabled={parsing} onAsks={() => pickFilter('ask')} onCheck={() => { setPanel('remarks'); setSideHidden(false) }} />
           {!readOnly && <div className="mk-head-actions">
             {/* Отмена и возврат. Стеки — в ref: каждая правка, отмена и возврат перерисовывают страницу (setResult), состояние кнопок свежее. */}
@@ -1101,13 +1135,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       </header>
 
       {status && <p className="mk-status-line" role="status">{status}</p>}
-      {client && readOnly && <Alert tone="info">Заказ на модерации у импортера: изменения недоступны</Alert>}
+      {client && readOnly && (result?.free
+        ? <Alert tone="info" action={<Button variant="secondary" size="sm" loading={withdrawing} onClick={() => void withdraw()}>Вернуть на правку</Button>}>Заказ отправлен на модерацию. Пока импортер не взял его в работу, можно вернуть на правку</Alert>
+        : <Alert tone="info">Заказ на модерации у импортера: изменения недоступны</Alert>)}
       {lockNote && <Alert tone={result?.free ? 'warn' : 'info'} action={result?.free && <Button variant="secondary" size="sm" loading={taking} onClick={() => void take()}>Взять в работу</Button>}>{lockNote}</Alert>}
       {result && result.returnedAt !== null && !result.sent && !lockNote && <Alert tone="warn">Заказ возвращён на доработку</Alert>}
       {loadState === 'notFound' && <Alert>Файл не найден: его удалили или ссылка неверная. Вернитесь к списку файлов.</Alert>}
       {error && <Alert onClose={loadState === 'error' ? undefined : () => setError('')}>{error}</Alert>}
       {result?.ai?.error && <Alert tone="warn">ИИ не ответил: {result.ai.error}, нерешённое оставлено человеку</Alert>}
-      {check?.ai?.error && <Alert tone="warn">Проверка неполная: {check.ai.error}</Alert>}
+      {checkWarn && <Alert tone="warn">{checkWarn}</Alert>}
 
       {/* Пока идёт разбор другого листа — таблицы нет: ответы в прежнюю пропали бы. */}
       {result && counts && !parsing && <>
@@ -1280,7 +1316,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               })}</dl>
             </>}
           </div>}
-          {/* Замечания проверки: группы с «Принять», «Другое», «Оставить»; проверено и чисто — «Проверить заново». */}
+          {/* Замечания проверки: группы с «Принять», «Другое», «Оставить»; проверено и чисто или устарело — «Проверить заново». */}
           {panel === 'remarks' && <div ref={remarksRef} className="mk-side-body mk-check" role="tabpanel" aria-label="Замечания">
             {remarks.length > 0 ? <>
               <div className="mk-check-head">
@@ -1292,9 +1328,10 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                 onAccept={() => acceptRemarks([group], at)}
                 onKeep={() => keepRemark(group, at)}
                 onPick={(value) => pickRemark(group, at, value)} />)}</ul>
-            </> : checkedClean ? <>
+            </> : checkRan ? <>
+              {/* Проверка была, но после неё таблицу изменили (stale) — та же строка с «Проверить заново». */}
               <div className="mk-check-ok" role="status">
-                <span><CheckIcon size={16} />Замечаний нет</span>
+                {checkDone ? <span><CheckIcon size={16} />Замечаний нет</span> : <span>После проверки таблицу изменили — проверьте её ещё раз</span>}
                 {!readOnly && <Button variant="secondary" size="sm" onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing || siteAskCount > 0}
                   aria-describedby={siteAskCount > 0 ? recheckReason : undefined}>Проверить заново</Button>}
               </div>

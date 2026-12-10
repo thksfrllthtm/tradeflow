@@ -347,7 +347,7 @@ func TestMergeRemarks(t *testing.T) {
 		t.Errorf("пустой вход: %#v", empty)
 	}
 	data, _ := json.Marshal(CheckResponse{Remarks: empty, AI: AIStatus{Used: []string{}}})
-	if string(data) != `{"remarks":[],"checked":0,"ai":{"used":[],"error":""}}` {
+	if string(data) != `{"remarks":[],"checked":0,"ai":{"used":[],"error":""},"stale":false}` {
 		t.Errorf("JSON %s", data)
 	}
 }
@@ -409,9 +409,9 @@ func TestServiceCheckSlots(t *testing.T) {
 				t.Errorf("запросы %d/%d, ожидалось %v", first.checkCalls, second.checkCalls, tc.wantCalls)
 			}
 			if tc.wantUsed == "" {
-				var validation *service.ValidationError
-				if !errors.As(err, &validation) || validation.Field != "ai" || validation.Message != "ИИ выключен: проверка недоступна" {
-					t.Errorf("ожидалась ошибка «ИИ выключен», получено %v, %+v", err, response)
+				// ИИ выключен — проверка только программой: не ошибка, сочетание не проверено ИИ.
+				if err != nil || response.Checked != 0 || len(response.AI.Used) != 0 || response.AI.Error != "ИИ выключен" || response.AI.Skipped != 1 {
+					t.Errorf("ожидалась проверка без ИИ, получено %v, %+v", err, response)
 				}
 				return
 			}
@@ -573,7 +573,7 @@ func TestServiceCheckBatches(t *testing.T) {
 			t.Fatal(err)
 		}
 		data, _ := json.Marshal(response)
-		if model.checkCalls != 0 || string(data) != `{"remarks":[],"checked":0,"ai":{"used":[],"error":""}}` {
+		if model.checkCalls != 0 || string(data) != `{"remarks":[],"checked":0,"ai":{"used":[],"error":""},"stale":false}` {
 			t.Errorf("запросов %d, ответ %s", model.checkCalls, data)
 		}
 	})

@@ -97,6 +97,24 @@ func (r *markingRepository) TakeMarkingFile(_ context.Context, id, userID int64)
 	return nil
 }
 
+// WithdrawMarkingFile — как условный UPDATE репозитория: только свой отправленный, никем не взятый заказ; нет или
+// чужой — ErrNotFound.
+func (r *markingRepository) WithdrawMarkingFile(_ context.Context, id, userID int64) error {
+	file, err := r.file(id)
+	if err != nil {
+		return err
+	}
+	if file.CreatedBy == nil || *file.CreatedBy != userID {
+		return repository.ErrNotFound
+	}
+	if file.SentCount == 0 || file.AssigneeID != nil {
+		return repository.ErrMarkingNotFree
+	}
+	file.SentCount = 0
+	file.UpdatedAt = time.Now()
+	return nil
+}
+
 // ReleaseMarkingFile — как UPDATE репозитория: импортеру — только закреплённый за ним, AllUsers — любой.
 func (r *markingRepository) ReleaseMarkingFile(_ context.Context, id, userID int64) error {
 	file, err := r.file(id)
@@ -166,7 +184,9 @@ func (r *markingRepository) MarkingFiles(_ context.Context, userID int64, import
 		if userID != repository.AllUsers && !own && !(importer && (assigned || f.SentCount > 0 || r.role(f.CreatedBy) == repository.RoleImporter)) {
 			continue
 		}
-		items = append(items, repository.MarkingFileSummary{ID: f.ID, Name: f.Name, Sheet: f.Sheet, Rows: f.RowCount,
+		var ai struct{ Skipped int }
+		json.Unmarshal(f.CheckAI, &ai) // как COALESCE((check_ai->>'skipped')::int, 0)
+		items = append(items, repository.MarkingFileSummary{ID: f.ID, Name: f.Name, Sheet: f.Sheet, Rows: f.RowCount, AISkipped: ai.Skipped > 0,
 			Ready: f.ReadyCount, Ask: f.AskCount, Checked: f.CheckedAt != nil, Remarks: f.RemarkCount, CheckedRows: f.CheckedCount,
 			Sent: f.SentCount, Processing: f.ProcessingCount, Received: f.ReceivedCount,
 			ReturnedAt: f.ReturnedAt, HasSource: f.SourceKey != "", CreatedBy: f.CreatedBy, CreatedByName: r.userName(f.CreatedBy), CreatedAt: f.CreatedAt,
@@ -389,6 +409,7 @@ var markingRoutes = []struct{ method, path, body string }{
 	{http.MethodPost, "/api/marking/files/1/check", ""},
 	{http.MethodPost, "/api/marking/files/1/photo-kinds", ""},
 	{http.MethodPost, "/api/marking/files/1/submit", ""},
+	{http.MethodPost, "/api/marking/files/1/withdraw", ""},
 	{http.MethodGet, "/api/marking/files/1/photos", ""},
 	{http.MethodGet, "/api/marking/files/1/photos/2", ""},
 	{http.MethodGet, "/api/marking/ai", ""},
@@ -493,7 +514,7 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 var (
 	fileKeys = []string{"ai", "check", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id", "importerId",
 		"importerName", "photoKinds", "returnedAt", "rows", "sent", "sheet", "sheets"}
-	listKeys = []string{"ask", "checked", "checkedRows", "createdAt", "createdBy", "createdByName", "free", "hasSource", "id", "importerId",
+	listKeys = []string{"aiSkipped", "ask", "checked", "checkedRows", "createdAt", "createdBy", "createdByName", "free", "hasSource", "id", "importerId",
 		"importerName", "name", "processing", "ready", "received", "remarks", "returnedAt", "rows", "sent", "sheet", "waiting"}
 )
 
@@ -835,7 +856,7 @@ func TestSaveMarkingFile(t *testing.T) {
 
 	// Пустая таблица поверх пустой — можно.
 	empty := addFile(t, repo, "пустой.xlsx", "[]", "")
-	if response := markingSend(server, http.MethodPut, "/api/marking/files/"+strconv.FormatInt(empty, 10), `{"sheet":"Sheet1","rows":[]}`); response.Code != http.StatusOK || response.Body.String() != `{"rows":[]}` {
+	if response := markingSend(server, http.MethodPut, "/api/marking/files/"+strconv.FormatInt(empty, 10), `{"sheet":"Sheet1","rows":[]}`); response.Code != http.StatusOK || response.Body.String() != `{"rows":[],"stale":false}` {
 		t.Errorf("пустая поверх пустой: %d %s", response.Code, response.Body.String())
 	}
 }
@@ -874,9 +895,15 @@ func ruleCellsMatch(t *testing.T, where string, cells map[string]marking.Cell, w
 // leatherBootsRow — строка с полями сайта для правила маркировок: кожаные ботинки, sizes, gender; extra — свои ячейки.
 func leatherBootsRow(t *testing.T, gender, sizes, extra string) string {
 	t.Helper()
+	// Итого — 2 пары: так у всех размерных рядов, с которыми её вызывают.
 	return fullRows(t, `[{"sourceRow":2,"cells":{"upper":{"value":"Кожа","status":"ok"},"kind":{"value":"Ботинки","status":"ok"},`+
-		`"gender":{"value":"`+gender+`","status":"ok"},"child":{"value":"Нет","status":"ok"},"sizes":{"value":"`+sizes+`","status":"ok"}`+extra+`}}]`)
+		`"gender":{"value":"`+gender+`","status":"ok"},"child":{"value":"Нет","status":"ok"},"sizes":{"value":"`+sizes+`","status":"ok"},`+
+		`"usage":{"value":"Повседневная обувь","status":"ok"},"totalPairs":{"value":"2","status":"ok"},`+siteCellsJSON+extra+`}}]`)
 }
+
+// siteCellsJSON — заполненные поля сайта для строк тестов: проверка программой по ним замечаний не даёт.
+const siteCellsJSON = `"brand":{"value":"BONAVI","status":"ok"},"article":{"value":"A1","status":"ok"},"color":{"value":"Черный","status":"ok"},` +
+	`"lining":{"value":"Текстиль","status":"ok"},"sole":{"value":"Резина","status":"ok"}`
 
 // PUT файла пересчитывает ячейки правила и возвращает строки; непустая правка человека остаётся. Старый файл без
 // ячеек правила получает их при открытии без записи в БД.
@@ -1111,12 +1138,18 @@ func TestChangeMarkingSheet(t *testing.T) {
 }
 
 // Две строки с одинаковым сочетанием (босоножки, зимняя обувь) — одно сочетание, замечание к обеим строкам.
+// checkRowsJSON — две строки с одним сочетанием; поля сайта заполнены так, что проверка программой замечаний не даёт
+// (замечания в тестах — от сценарной модели).
 const checkRowsJSON = `[{"sourceRow":5,"cells":{"brand":{"source":"BONAVI","value":"BONAVI","status":"ok"},
-"kind":{"source":"Босоножки женские","value":"Босоножки","status":"fixed"},"usage":{"source":"Босоножки женские","value":"Зимняя обувь","status":"fixed"},
-"sizes":{"source":"","value":"36-2, 37-4","status":"ok"}}},
+"kind":{"source":"Босоножки женские","value":"Босоножки","status":"fixed"},"usage":{"source":"Босоножки женские","value":"Повседневная обувь","status":"fixed"},
+"sizes":{"source":"","value":"36-2, 37-4","status":"ok"},"totalPairs":{"value":"6","status":"ok"},` + checkSiteJSON + `}},
 {"sourceRow":6,"cells":{"brand":{"source":"BONAVI","value":"BONAVI","status":"ok"},
-"kind":{"source":"Босоножки женские","value":"Босоножки","status":"fixed"},"usage":{"source":"Босоножки женские","value":"Зимняя обувь","status":"fixed"},
-"sizes":{"source":"","value":"37-1, 36-3","status":"ok"}}}]`
+"kind":{"source":"Босоножки женские","value":"Босоножки","status":"fixed"},"usage":{"source":"Босоножки женские","value":"Повседневная обувь","status":"fixed"},
+"sizes":{"source":"","value":"37-1, 36-3","status":"ok"},"totalPairs":{"value":"4","status":"ok"},` + checkSiteJSON + `}}]`
+
+const checkSiteJSON = `"article":{"value":"A1","status":"ok"},"color":{"value":"Черный","status":"ok"},"child":{"value":"Нет","status":"ok"},` +
+	`"gender":{"value":"Женский","status":"ok"},"upper":{"value":"Текстиль","status":"ok"},"lining":{"value":"Текстиль","status":"ok"},` +
+	`"sole":{"value":"Резина","status":"ok"}`
 
 // checkSlot — настроенная сценарная модель проверки: на любой запрос отвечает reply (настоящий ИИ не вызывается);
 // beforeReply (если задан) выполняется перед ответом — «пока ИИ думал».
@@ -1150,7 +1183,7 @@ func TestCheckMarkingFile(t *testing.T) {
 	noTempLeft(t)
 	const reply = `{"items":[{"id":1,"field":"usage","text":"Босоножки, а сезон — зимняя обувь","suggestion":"летняя обувь"}]}`
 	const want = `{"remarks":[{"rows":[5,6],"field":"usage","text":"Босоножки, а сезон — зимняя обувь","suggestion":"Летняя обувь","byPhoto":false}],` +
-		`"checked":1,"ai":{"used":["checker"],"error":""}}`
+		`"checked":1,"ai":{"used":["checker"],"error":""},"stale":false}`
 	server, repo, slot := checkServer(reply)
 	id := addFile(t, repo, "заказ.xlsx", checkRowsJSON, "")
 	response := markingSend(server, http.MethodPost, "/api/marking/files/1/check", "")
@@ -1181,20 +1214,23 @@ func TestCheckMarkingFile(t *testing.T) {
 	key, _ := repo.store.PutMarkingSource(context.Background(), 1, "заказ.xlsx", strings.NewReader("не excel"), int64(len("не excel")))
 	addFile(t, repo, "заказ.xlsx", checkRowsJSON, key)
 	response = markingSend(server, http.MethodPost, "/api/marking/files/1/check", "")
-	if want := `{"remarks":[],"checked":1,"ai":{"used":["checker"],"error":""}}`; response.Code != http.StatusOK || response.Body.String() != want || slot.calls != 1 {
+	if want := `{"remarks":[],"checked":1,"ai":{"used":["checker"],"error":""},"stale":false}`; response.Code != http.StatusOK || response.Body.String() != want || slot.calls != 1 {
 		t.Errorf("без замечаний: %d %s", response.Code, response.Body.String())
 	}
 	if items := markingList(t, server); !items[0].Checked || items[0].Remarks != 0 {
 		t.Errorf("список %+v", items[0])
 	}
 
-	// Модели не настроены — 400 «ИИ выключен», итог не записан.
+	// Модели не настроены — проверка только программой, итог записан; в списке сотрудника — «ИИ не проверял».
 	plain, repo := markingServer(repository.RoleAdmin)
 	addFile(t, repo, "заказ.xlsx", checkRowsJSON, "")
 	response = markingSend(plain, http.MethodPost, "/api/marking/files/1/check", "")
-	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "ИИ выключен: проверка недоступна") ||
-		errorField(response) != "ai" || repo.files[1].CheckedAt != nil {
+	if want := `{"remarks":[],"checked":0,"ai":{"used":[],"error":"ИИ выключен","skipped":1},"stale":false}`; response.Code != http.StatusOK ||
+		response.Body.String() != want || repo.files[1].CheckedAt == nil {
 		t.Errorf("без ИИ: %d %s", response.Code, response.Body.String())
+	}
+	if items := markingList(t, plain); !items[0].Checked || !items[0].AISkipped {
+		t.Errorf("список без ИИ: %+v", items[0])
 	}
 }
 
@@ -1690,12 +1726,13 @@ func ruleKeysIn(body string) []string {
 	return found
 }
 
-// ruleAskRow — строка, где вопросы только в столбцах правила: сочетания «Кожа» + «Нечто» в правиле нет (КП ВЭД, ТН ВЭД
-// и GPC — вопросы), остальное заполнено.
+// ruleAskRow — строка, где вопросы только в столбцах правила: сочетания «Кожа» + «Валенки» в правиле нет (КП ВЭД, ТН ВЭД
+// и GPC — вопросы), остальное заполнено и проверка программой замечаний не даёт.
 func ruleAskRow(t *testing.T) string {
 	t.Helper()
-	return fullRows(t, `[{"sourceRow":2,"cells":{"upper":{"value":"Кожа","status":"ok"},"kind":{"value":"Нечто","status":"ok"},`+
-		`"child":{"value":"Нет","status":"ok"},"sizes":{"value":"36-1","status":"ok"}}}]`)
+	return fullRows(t, `[{"sourceRow":2,"cells":{"upper":{"value":"Кожа","status":"ok"},"kind":{"value":"Валенки","status":"ok"},`+
+		`"child":{"value":"Нет","status":"ok"},"gender":{"value":"Женский","status":"ok"},"usage":{"value":"Зимняя обувь","status":"ok"},`+
+		`"sizes":{"value":"36-1","status":"ok"},"totalPairs":{"value":"1","status":"ok"},`+siteCellsJSON+`}}]`)
 }
 
 // withChecker — server, у которого первый слот маркировок — сценарная проверка без замечаний (ИИ не вызывается).
@@ -1818,8 +1855,8 @@ func TestMarkingClientSubmit(t *testing.T) {
 		return markingSend(server, http.MethodPost, "/api/marking/files/"+strconv.FormatInt(id, 10)+"/submit", "")
 	}
 
-	for _, id := range []int64{asks, ready} {
-		if response := submit(client, id); response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), notReady) {
+	for id, want := range map[int64]string{asks: notReady, ready: "Сначала проверьте таблицу: нажмите «Проверить»"} {
+		if response := submit(client, id); response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), want) {
 			t.Errorf("до проверки %d: %d %s", id, response.Code, response.Body.String())
 		}
 		if response := markingSend(client, http.MethodPost, "/api/marking/files/"+strconv.FormatInt(id, 10)+"/check", ""); response.Code != http.StatusOK {
@@ -2034,7 +2071,8 @@ func TestMarkingClientListCounts(t *testing.T) {
 }
 
 // Отправка после разбора замечаний: проверка дала замечание — отправить нельзя (400); клиент принял подсказку (строки
-// изменились после проверки, отпечатки другие) и разобрал замечание — отправка проходит: для неё отпечатки не нужны.
+// изменились после проверки, отпечатки другие) и разобрал замечание — отправка проходит: строки из замечаний повторной
+// проверки не требуют.
 func TestMarkingClientSubmitAfterRemarks(t *testing.T) {
 	const notReady = "Отправить можно, когда все строки заполнены и проверка прошла без замечаний"
 	_, repo := markingServer(repository.RoleClient)
@@ -2049,7 +2087,7 @@ func TestMarkingClientSubmitAfterRemarks(t *testing.T) {
 	if response := markingSend(client, http.MethodPost, path+"/submit", ""); response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), notReady) {
 		t.Errorf("с неразобранным замечанием: %d %s", response.Code, response.Body.String())
 	}
-	accepted := strings.ReplaceAll(fullRows(t, checkRowsJSON), `"value":"Зимняя обувь"`, `"value":"Летняя обувь"`)
+	accepted := strings.ReplaceAll(fullRows(t, checkRowsJSON), `"value":"Повседневная обувь"`, `"value":"Летняя обувь"`)
 	if response := markingSend(client, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+accepted+`,"remarks":[]}`); response.Code != http.StatusOK {
 		t.Fatalf("PUT: %d %s", response.Code, response.Body.String())
 	}
@@ -2071,12 +2109,12 @@ func TestMarkingClientSaveAfterSubmit(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.Replace(ruleAskRow(t), `"value":"36-1"`, `"value":"36-2"`, 1)), &rows); err != nil {
 		t.Fatal(err)
 	}
-	_, err := server.marking.SaveFile(context.Background(), id, "Sheet1", rows, nil, true)
+	_, _, err := server.marking.SaveFile(context.Background(), id, "Sheet1", rows, nil, true)
 	var conflict *marking.ConflictError
 	if !errors.As(err, &conflict) || conflict.Message != "Заказ на модерации: изменения недоступны" || !reflectEqualFile(before, *repo.files[id]) {
 		t.Errorf("клиент: %v", err)
 	}
-	if _, err := server.marking.SaveFile(context.Background(), id, "Sheet1", rows, nil, false); err != nil || reflectEqualFile(before, *repo.files[id]) {
+	if _, _, err := server.marking.SaveFile(context.Background(), id, "Sheet1", rows, nil, false); err != nil || reflectEqualFile(before, *repo.files[id]) {
 		t.Errorf("импортер: %v", err)
 	}
 }
@@ -2234,7 +2272,7 @@ type importerWant struct {
 // Список: импортер видит свои, закреплённые за ним (и возвращённые), все отправленные (свободные и взятые другими) и
 // собственные заказы других импортеров; неотправленный незакреплённый заказ клиента и модератора — нет. Импортер заказа:
 // принявший, иначе владелец-импортер; свободен — отправлен, владелец не импортер, никем не взят. Клиенту поля пустые
-// (список и файл); модератор и клиент видят только свои, администратор — все.
+// (в файле free остаётся); модератор и клиент видят только свои, администратор — все.
 func TestMarkingAssigneeList(t *testing.T) {
 	repo, o := assigneeSetup(t)
 	ivan, petr := new(int64(2)), new(int64(3))
@@ -2269,7 +2307,7 @@ func TestMarkingAssigneeList(t *testing.T) {
 			t.Errorf("%s: заказы %v, ждали %v", tc.who, got, tc.ids)
 		}
 	}
-	// Файл: те же поля; клиенту — null, "", false.
+	// Файл: те же поля; клиенту импортер — null и "", а free — как у сотрудников (по нему «Вернуть на правку»).
 	importer := as(repo, 2, repository.RoleImporter)
 	for _, id := range []int64{o.free, o.taken, o.returned, o.other} {
 		w := want[id]
@@ -2280,7 +2318,7 @@ func TestMarkingAssigneeList(t *testing.T) {
 	client := as(repo, 1, repository.RoleClient)
 	for _, id := range []int64{o.free, o.taken, o.returned} {
 		response := markingGet(client, markingPath(id))
-		if opened := decodeFile(t, response, http.StatusOK); opened.ImporterID != nil || opened.ImporterName != "" || opened.Free ||
+		if opened := decodeFile(t, response, http.StatusOK); opened.ImporterID != nil || opened.ImporterName != "" || opened.Free != want[id].free ||
 			!strings.Contains(response.Body.String(), `"importerId":null`) {
 			t.Errorf("файл %d клиенту: %s", id, response.Body.String())
 		}
@@ -2381,6 +2419,104 @@ func TestMarkingTake(t *testing.T) {
 	// Код ответа — 204.
 	if response := serveHandler(http.MethodPost, "/files/:id/take", markingPath(o.taken)[len("/api/marking"):]+"/take", "", ivan.takeMarkingFile); response.Code != http.StatusNoContent {
 		t.Errorf("код: %d %s", response.Code, response.Body.String())
+	}
+}
+
+const withdrawConflict = "Заказ уже взят в работу или не на модерации"
+
+// Отозвать с модерации: клиент-владелец, пока заказ никто не взял, — 204, sent_count = 0, пометки о возврате нет,
+// заказ ни за кем не закреплён; в файле клиенту free было true, стало false. После отзыва импортер заказ не берёт (409),
+// повторный отзыв — 409, клиент снова правит и отправляет.
+func TestMarkingWithdraw(t *testing.T) {
+	repo, id := sentOrder(t)
+	repo.users[2] = repository.User{ID: 2, Name: "Иван", Role: repository.RoleImporter}
+	path := markingPath(id)
+	client, importer := as(repo, 1, repository.RoleClient), as(repo, 2, repository.RoleImporter)
+	if opened := decodeFile(t, markingGet(client, path), http.StatusOK); !opened.Free || !opened.Sent || opened.ImporterID != nil {
+		t.Errorf("файл до отзыва: free %v, sent %v, importerId %v", opened.Free, opened.Sent, opened.ImporterID)
+	}
+	if response := markingSend(client, http.MethodPost, path+"/withdraw", ""); !markingDone(response) || repo.files[id].SentCount != 0 ||
+		repo.files[id].ReturnedAt != nil || repo.files[id].AssigneeID != nil {
+		t.Fatalf("отзыв: %d %s, sent %d, returnedAt %v, assignee %v", response.Code, response.Body.String(), repo.files[id].SentCount,
+			repo.files[id].ReturnedAt, repo.files[id].AssigneeID)
+	}
+	if opened := decodeFile(t, markingGet(client, path), http.StatusOK); opened.Free || opened.Sent || opened.ReturnedAt != nil {
+		t.Errorf("файл после отзыва: free %v, sent %v, returnedAt %v", opened.Free, opened.Sent, opened.ReturnedAt)
+	}
+	if item := markingList(t, client)[0]; item.Sent != 0 || item.ReturnedAt != nil || item.Free {
+		t.Errorf("список после отзыва: %+v", item)
+	}
+	before := *repo.files[id]
+	if response := markingSend(importer, http.MethodPost, path+"/take", ""); response.Code != http.StatusConflict ||
+		!strings.Contains(response.Body.String(), "Заказ уже взят или не на модерации") || !reflectEqualFile(before, *repo.files[id]) {
+		t.Errorf("взять отозванный: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingSend(client, http.MethodPost, path+"/withdraw", ""); response.Code != http.StatusConflict ||
+		!strings.Contains(response.Body.String(), withdrawConflict) || !reflectEqualFile(before, *repo.files[id]) {
+		t.Errorf("повторный отзыв: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingSend(client, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+ruleAskRow(t)+`}`); response.Code != http.StatusOK {
+		t.Errorf("PUT клиента после отзыва: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingSend(client, http.MethodPost, path+"/submit", ""); !markingDone(response) || repo.files[id].SentCount != 1 {
+		t.Fatalf("повторная отправка: %d %s, sent %d", response.Code, response.Body.String(), repo.files[id].SentCount)
+	}
+	if opened := decodeFile(t, markingGet(client, path), http.StatusOK); !opened.Free || !opened.Sent {
+		t.Errorf("файл после повторной отправки: free %v, sent %v", opened.Free, opened.Sent)
+	}
+
+	// Код ответа — 204 (serveHandler входит сотрудником 1 — владельцем заказа).
+	if response := serveHandler(http.MethodPost, "/files/:id/withdraw", path[len("/api/marking"):]+"/withdraw", "", client.withdrawMarkingFile); response.Code != http.StatusNoContent ||
+		repo.files[id].SentCount != 0 {
+		t.Errorf("код: %d %s, sent %d", response.Code, response.Body.String(), repo.files[id].SentCount)
+	}
+}
+
+// Отозвать нельзя: заказ взят импортером или не отправлен — 409; чужой (другой клиент, импортер, в том числе взявший
+// его, администратор) и несуществующий — 404. Заказ не меняется.
+func TestMarkingWithdrawRefused(t *testing.T) {
+	repo, id := sentOrder(t)
+	repo.users[2] = repository.User{ID: 2, Name: "Иван", Role: repository.RoleImporter}
+	path := markingPath(id)
+	client, importer := as(repo, 1, repository.RoleClient), as(repo, 2, repository.RoleImporter)
+	withdraw := func(server *Server, target string) *httptest.ResponseRecorder {
+		return markingSend(server, http.MethodPost, target+"/withdraw", "")
+	}
+
+	before := *repo.files[id]
+	for name, server := range map[string]*Server{"другой клиент": as(repo, 4, repository.RoleClient), "импортер": importer,
+		"администратор": as(repo, 5, repository.RoleAdmin), "модератор": as(repo, 3, repository.RoleModerator)} {
+		if response := withdraw(server, path); response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), "Файл не найден") ||
+			!reflectEqualFile(before, *repo.files[id]) {
+			t.Errorf("%s, свободный: %d %s", name, response.Code, response.Body.String())
+		}
+	}
+	if response := withdraw(client, markingPath(99)); response.Code != http.StatusNotFound {
+		t.Errorf("нет заказа: %d %s", response.Code, response.Body.String())
+	}
+
+	if response := markingSend(importer, http.MethodPost, path+"/take", ""); !markingDone(response) {
+		t.Fatalf("взять: %d %s", response.Code, response.Body.String())
+	}
+	before = *repo.files[id]
+	if response := withdraw(client, path); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), withdrawConflict) ||
+		!reflectEqualFile(before, *repo.files[id]) || repo.files[id].SentCount != 1 {
+		t.Errorf("взят импортером: %d %s, sent %d", response.Code, response.Body.String(), repo.files[id].SentCount)
+	}
+	if opened := decodeFile(t, markingGet(client, path), http.StatusOK); opened.Free {
+		t.Error("взятый заказ клиенту free")
+	}
+	for name, server := range map[string]*Server{"взявший импортер": importer, "администратор": as(repo, 5, repository.RoleAdmin)} {
+		if response := withdraw(server, path); response.Code != http.StatusNotFound || !reflectEqualFile(before, *repo.files[id]) {
+			t.Errorf("%s, взятый: %d %s", name, response.Code, response.Body.String())
+		}
+	}
+
+	draft := addFile(t, repo, "черновик.xlsx", ruleAskRow(t), "") // клиента 1, не отправлен
+	before = *repo.files[draft]
+	if response := withdraw(client, markingPath(draft)); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), withdrawConflict) ||
+		!reflectEqualFile(before, *repo.files[draft]) {
+		t.Errorf("не отправлен: %d %s", response.Code, response.Body.String())
 	}
 }
 
@@ -2511,5 +2647,155 @@ func TestMarkingReturnAssigned(t *testing.T) {
 	if response := markingSend(as(repo, 5, repository.RoleAdmin), http.MethodPost, path+"/return", ""); !markingDone(response) ||
 		repo.files[id].SentCount != 0 || !sameID(repo.files[id].AssigneeID, new(int64(3))) {
 		t.Errorf("администратор: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// Отправка после проверки только программой (ИИ выключен): правка проверенной строки — PUT отвечает stale: true,
+// «файл» — check.stale, отправка — 400 «изменили»; значение вернули — stale: false, отправка проходит.
+func TestMarkingSubmitStale(t *testing.T) {
+	const changed = "После проверки таблицу изменили: проверьте её ещё раз"
+	server, repo := markingServer(repository.RoleAdmin)
+	id := addFile(t, repo, "заказ.xlsx", fullRows(t, checkRowsJSON), "")
+	path := "/api/marking/files/" + strconv.FormatInt(id, 10)
+	if response := markingSend(server, http.MethodPost, path+"/check", ""); response.Code != http.StatusOK ||
+		response.Body.String() != `{"remarks":[],"checked":0,"ai":{"used":[],"error":"ИИ выключен","skipped":1},"stale":false}` {
+		t.Fatalf("проверка: %d %s", response.Code, response.Body.String())
+	}
+	encoded, _ := json.Marshal(decodeFile(t, markingGet(server, path), http.StatusOK).Rows)
+	table := fullRows(t, string(encoded))
+	save := func(rows string) string {
+		t.Helper()
+		response := markingSend(server, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+rows+`}`)
+		if response.Code != http.StatusOK {
+			t.Fatalf("сохранение: %d %s", response.Code, response.Body.String())
+		}
+		return response.Body.String()
+	}
+	stale := func() bool {
+		t.Helper()
+		opened := decodeFile(t, markingGet(server, path), http.StatusOK)
+		if opened.Check == nil {
+			t.Fatal("проверки в файле нет")
+		}
+		return opened.Check.Stale
+	}
+	submit := func() *httptest.ResponseRecorder { return markingSend(server, http.MethodPost, path+"/submit", "") }
+
+	edited := strings.Replace(table, `"37-1, 36-3"`, `"37-2, 36-3"`, 1)
+	if edited == table {
+		t.Fatal("значение для правки не найдено")
+	}
+	if body := save(edited); !strings.HasSuffix(body, `,"stale":true}`) {
+		t.Errorf("PUT после правки: %s", body)
+	}
+	if !stale() {
+		t.Error("файл после правки: stale false")
+	}
+	if response := submit(); response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), changed) ||
+		errorField(response) != "rows" || repo.files[id].SentCount != 0 {
+		t.Errorf("отправка после правки: %d %s", response.Code, response.Body.String())
+	}
+
+	if body := save(table); !strings.HasSuffix(body, `,"stale":false}`) {
+		t.Errorf("PUT после возврата: %s", body)
+	}
+	if stale() {
+		t.Error("файл после возврата: stale true")
+	}
+	if response := submit(); !markingDone(response) || repo.files[id].SentCount != 2 {
+		t.Errorf("отправка: %d %s, sent %d", response.Code, response.Body.String(), repo.files[id].SentCount)
+	}
+}
+
+// ИИ включён, но не ответил: проверка засчитана по программе (checked 0, skipped 1) — отправка проходит.
+func TestMarkingSubmitAfterAIFailure(t *testing.T) {
+	server, repo, slot := checkServer("не знаю")
+	id := addFile(t, repo, "заказ.xlsx", fullRows(t, checkRowsJSON), "")
+	path := "/api/marking/files/" + strconv.FormatInt(id, 10)
+	want := `{"remarks":[],"checked":0,"ai":{"used":[],"error":"checker: ИИ-провайдер вернул ответ, который не прошёл проверку","skipped":1},"stale":false}`
+	if response := markingSend(server, http.MethodPost, path+"/check", ""); response.Code != http.StatusOK || response.Body.String() != want || slot.calls != 1 {
+		t.Fatalf("проверка: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingSend(server, http.MethodPost, path+"/submit", ""); !markingDone(response) || repo.files[id].SentCount != 2 {
+		t.Errorf("отправка: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// Проверки, записанные до проверки программой: ИИ упал целиком (check_count 0, skipped нет) — «Сначала проверьте»;
+// ИИ проверял (check_count > 0), отпечатков «s…» нет — отправка проходит.
+func TestMarkingSubmitOldCheck(t *testing.T) {
+	const first = "Сначала проверьте таблицу: нажмите «Проверить»"
+	server, repo := markingServer(repository.RoleAdmin)
+	now := time.Now()
+	submit := func(id int64) *httptest.ResponseRecorder {
+		return markingSend(server, http.MethodPost, "/api/marking/files/"+strconv.FormatInt(id, 10)+"/submit", "")
+	}
+	for _, checkAI := range []string{`{}`, `{"used":[],"error":"first: тайм-аут"}`} {
+		id := addFile(t, repo, "заказ.xlsx", fullRows(t, checkRowsJSON), "")
+		repo.files[id].CheckedAt, repo.files[id].CheckAI = &now, repository.JSON(checkAI)
+		if response := submit(id); response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), first) || repo.files[id].SentCount != 0 {
+			t.Errorf("ИИ упал, %s: %d %s", checkAI, response.Code, response.Body.String())
+		}
+	}
+	id := addFile(t, repo, "заказ.xlsx", fullRows(t, checkRowsJSON), "")
+	file := repo.files[id]
+	file.CheckedAt, file.CheckCount, file.CheckAI = &now, 1, repository.JSON(`{"used":["first"],"error":""}`)
+	file.CheckedRows = repository.JSON(`{"5":"старый","6":"старый"}`)
+	if response := submit(id); !markingDone(response) || file.SentCount != 2 {
+		t.Errorf("старая проверка ИИ: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// Замечание программы без ИИ: клиент принял подсказку (строка была в замечаниях) и разобрал замечание — PUT отвечает
+// stale: false, отправка проходит без повторной проверки.
+func TestMarkingClientSubmitAfterProgramRemark(t *testing.T) {
+	const notReady = "Отправить можно, когда все строки заполнены и проверка прошла без замечаний"
+	_, repo := markingServer(repository.RoleClient)
+	kids := strings.ReplaceAll(checkRowsJSON, `"gender":{"value":"Женский","status":"ok"}`, `"gender":{"value":"Детский","status":"ok"}`)
+	id := addFile(t, repo, "заказ.xlsx", fullRows(t, kids), "")
+	path := "/api/marking/files/" + strconv.FormatInt(id, 10)
+	client := as(repo, 1, repository.RoleClient)
+	const remark = `{"remarks":[{"rows":[5,6],"field":"child","text":"Назначение — «Детский», а в поле «Продукция для детей/подростков» стоит «Нет»",` +
+		`"suggestion":"Да","byPhoto":false}],"checked":0,"ai":{"used":[],"error":"ИИ выключен","skipped":1},"stale":false}`
+	if response := markingSend(client, http.MethodPost, path+"/check", ""); response.Code != http.StatusOK || response.Body.String() != remark {
+		t.Fatalf("проверка: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingSend(client, http.MethodPost, path+"/submit", ""); response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), notReady) {
+		t.Errorf("с замечанием: %d %s", response.Code, response.Body.String())
+	}
+	accepted := fullRows(t, strings.ReplaceAll(kids, `"child":{"value":"Нет","status":"ok"}`, `"child":{"value":"Да","status":"ok"}`))
+	if response := markingSend(client, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+accepted+`,"remarks":[]}`); response.Code != http.StatusOK ||
+		!strings.HasSuffix(response.Body.String(), `,"stale":false}`) {
+		t.Fatalf("PUT: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingSend(client, http.MethodPost, path+"/submit", ""); !markingDone(response) || repo.files[id].SentCount != 2 {
+		t.Errorf("после разбора: %d %s, sent %d", response.Code, response.Body.String(), repo.files[id].SentCount)
+	}
+}
+
+// «ИИ не проверял» в списке: после проверки без ИИ — у сотрудника true, у клиента для того же заказа — false; после
+// проверки с ИИ — false у всех.
+func TestMarkingListAISkipped(t *testing.T) {
+	_, repo := markingServer(repository.RoleClient)
+	id := addFile(t, repo, "заказ.xlsx", ruleAskRow(t), "")
+	path := "/api/marking/files/" + strconv.FormatInt(id, 10) + "/check"
+	client, admin := as(repo, 1, repository.RoleClient), as(repo, 2, repository.RoleAdmin)
+	if items := markingList(t, admin); items[0].AISkipped {
+		t.Errorf("до проверки: %+v", items[0])
+	}
+	if response := markingSend(client, http.MethodPost, path, ""); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"skipped":1`) {
+		t.Fatalf("проверка без ИИ: %d %s", response.Code, response.Body.String())
+	}
+	if items := markingList(t, client); !items[0].Checked || items[0].AISkipped {
+		t.Errorf("клиент: %+v", items[0])
+	}
+	if items := markingList(t, admin); !items[0].Checked || !items[0].AISkipped {
+		t.Errorf("администратор: %+v", items[0])
+	}
+	if response := markingSend(withChecker(client, repo), http.MethodPost, path, ""); response.Code != http.StatusOK {
+		t.Fatalf("проверка с ИИ: %d %s", response.Code, response.Body.String())
+	}
+	if items := markingList(t, admin); items[0].AISkipped {
+		t.Errorf("администратор после проверки с ИИ: %+v", items[0])
 	}
 }

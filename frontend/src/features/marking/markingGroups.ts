@@ -133,7 +133,10 @@ export function groupRemarks(result: MarkingResult, remarks: MarkingRemark[]): R
   remarks.forEach((remark, index) => {
     const at = order.get(remark.rows[0])
     const value = (at === undefined ? undefined : result.rows[at].cells[remark.field]?.value) ?? ''
-    const key = `${remark.field}\u0000${value}\u0000${remark.suggestion ?? ''}`
+    // Текстовое поле (артикул, размерный ряд, итого) у каждой строки своё — такие замечания в группу не складываем:
+    // «Изменить» записало бы одно значение во все строки.
+    const own = result.fields.find((field) => field.key === remark.field)?.options ? '' : `\u0000${remark.rows.join(',')}`
+    const key = `${remark.field}\u0000${value}\u0000${remark.suggestion ?? ''}${own}`
     let group = groups.get(key)
     if (!group) {
       group = { key, field: remark.field, value, suggestion: remark.suggestion, rows: [], texts: [], byPhoto: false, indexes: [] }

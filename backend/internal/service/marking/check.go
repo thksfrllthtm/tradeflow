@@ -1,7 +1,8 @@
 package marking
 
 // Проверка готовой таблицы: одна модель смотрит на каждое разное сочетание данных строки целиком и пишет замечания —
-// несоответствие тексту файла или противоречие между полями. Ничего не меняет: решает человек.
+// несоответствие тексту файла или противоречие между полями; вместе с ней — проверка программой (check_program.go),
+// которая работает и без ИИ. Ничего не меняет: решает человек.
 
 import (
 	"cmp"
@@ -52,11 +53,13 @@ type Remark struct {
 	current    string
 }
 
-// CheckResponse — замечания (пусто — []), сколько разных сочетаний проверено, итог ИИ.
+// CheckResponse — замечания ИИ и программы (пусто — []), сколько разных сочетаний проверил ИИ, итог ИИ; Stale — после
+// проверки строки изменили (в ответе самой проверки — false).
 type CheckResponse struct {
 	Remarks []Remark `json:"remarks"`
 	Checked int      `json:"checked"`
 	AI      AIStatus `json:"ai"`
+	Stale   bool     `json:"stale"`
 }
 
 type sourceValue struct {
@@ -219,6 +222,11 @@ func mergeRemarks(remarks []Remark) []Remark {
 			continue
 		}
 		key := remark.Field + "\x00" + remark.Text + "\x00" + remark.Suggestion + "\x00" + remark.current
+		// Текстовое поле (артикул, размерный ряд, итого) у каждой строки своё: общим замечанием его заполнили бы одним
+		// значением во всех строках.
+		if Options(remark.Field) == nil {
+			key += "\x00" + fmt.Sprint(remark.Rows)
+		}
 		if i, ok := index[key]; ok {
 			out[i].Rows = append(out[i].Rows, remark.Rows...)
 			continue
@@ -241,8 +249,10 @@ func mergeRemarks(remarks []Remark) []Remark {
 }
 
 // checkRows — проверка строк одной моделью: пачки параллельно, сбой пачки не роняет проверку (причина — в AI.Error).
+// Не проверенные моделью сочетания (сбой пачки, сверх checkLimit) — в AI.Skipped.
 func checkRows(ctx context.Context, rows []Row, model Model) *CheckResponse {
 	combos := combinations(rows)
+	total := len(combos)
 	var problems []string
 	if len(combos) > checkLimit {
 		problems = append(problems, fmt.Sprintf("разных сочетаний %d — проверены первые %d", len(combos), checkLimit))
@@ -285,7 +295,8 @@ func checkRows(ctx context.Context, rows []Row, model Model) *CheckResponse {
 	if failure != nil {
 		problems = append(problems, model.Name()+": "+failureText(failure))
 	}
-	return &CheckResponse{Remarks: mergeRemarks(all), Checked: checked, AI: AIStatus{Used: used, Error: strings.Join(problems, "; ")}}
+	return &CheckResponse{Remarks: mergeRemarks(all), Checked: checked,
+		AI: AIStatus{Used: used, Error: strings.Join(problems, "; "), Skipped: total - checked}}
 }
 
 // askCheck — один запрос модели по пачке сочетаний.
@@ -301,8 +312,9 @@ func askCheck(ctx context.Context, model Model, batch []combo) ([]Remark, error)
 	return parseCheckReply(reply, batch)
 }
 
-// Check — проверка готовой таблицы первой включённой и настроенной моделью (иначе второй). file (исходный Excel
-// .xlsx, лист sheet; nil — нет) — для сверки по фото замечаний по цвету, виду и сезону первым из этих слотов с
+// Check — проверка готовой таблицы программой (programRemarks) и первой включённой и настроенной моделью (иначе
+// второй); ИИ выключен или не ответил — только программой, не проверенное ИИ — в AI.Skipped. file (исходный Excel
+// .xlsx, лист sheet; nil — нет) — для сверки по фото замечаний ИИ по цвету, виду и сезону первым из этих слотов с
 // зрением. Всё вместе — в общий срок requestTimeout.
 func (s *Service) Check(ctx context.Context, rows []Row, file io.ReaderAt, size int64, fileName, sheet string) (*CheckResponse, error) {
 	if len(rows) > MaxRows {
@@ -315,7 +327,8 @@ func (s *Service) Check(ctx context.Context, rows []Row, file io.ReaderAt, size 
 		return nil, err
 	}
 	if len(slots) == 0 {
-		return nil, &service.ValidationError{Field: "ai", Message: "ИИ выключен: проверка недоступна"}
+		return &CheckResponse{Remarks: mergeRemarks(programRemarks(rows)),
+			AI: AIStatus{Used: []string{}, Error: "ИИ выключен", Skipped: len(combinations(rows))}}, nil
 	}
 	response := checkRows(ctx, rows, slots[0])
 	byPhoto := slices.ContainsFunc(response.Remarks, func(r Remark) bool { return slices.Contains(photoCheckFields, r.Field) })
@@ -327,5 +340,7 @@ func (s *Service) Check(ctx context.Context, rows []Row, file io.ReaderAt, size 
 		}
 	}
 	response.AI.addDeadline(ctx)
+	// Замечания программы на фото не сверяются: они о полях и количествах, а не о том, что видно на фото.
+	response.Remarks = withProgram(response.Remarks, programRemarks(rows))
 	return response, nil
 }

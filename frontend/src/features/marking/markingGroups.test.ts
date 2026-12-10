@@ -272,6 +272,15 @@ describe('groupRemarks', () => {
   it('замечаний нет — групп нет', () => {
     expect(groupRemarks(data(), [])).toEqual([])
   })
+
+  it('текстовое поле (артикул) — замечания разных строк в группу не складываются: у каждой строки своё значение', () => {
+    const groups = groupRemarks(data(), [
+      { rows: [2], field: 'article', text: 'Поле не заполнено — впишите значение' },
+      { rows: [3], field: 'article', text: 'Поле не заполнено — впишите значение' },
+    ])
+    expect(groups.map((group) => group.rows)).toEqual([[2], [3]])
+    expect(new Set(groups.map((group) => group.key)).size).toBe(2)
+  })
 })
 
 describe('remarkRowSet и remarkCells', () => {

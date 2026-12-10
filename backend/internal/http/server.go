@@ -443,8 +443,8 @@ func (s *Server) Router() *gin.Engine {
 
 	// Маркировки обуви для m-ark.asia — администратор, импортер, модератор и клиент. Файлы — свои (чужой — 404),
 	// администратору — все; импортеру — и заказы на модерации и заказы других импортеров (правит — только закреплённые
-	// за ним); клиент свой заказ на модерации только смотрит (requireMarkingFile). Отправить на модерацию — владелец,
-	// вернуть — импортер, который ведёт заказ, или администратор. Настройки ИИ (страница «Обновление данных») и правило
+	// за ним); клиент свой заказ на модерации только смотрит (requireMarkingFile). Отправить на модерацию и отозвать (пока никто
+	// не взял) — владелец, вернуть — импортер, который ведёт заказ, или администратор. Настройки ИИ (страница «Обновление данных») и правило
 	// маркировок — только администратор.
 	markingRoutes := router.Group("/api/marking")
 	markingRoutes.Use(s.requireUser, s.requireMarking)
@@ -457,6 +457,9 @@ func (s *Server) Router() *gin.Engine {
 	// кто и что может, проверяет сам условный UPDATE. Взять — импортер, снять — импортер, за которым закреплён, или
 	// администратор, закрепить за импортером — администратор.
 	markingRoutes.POST("/files/:id/take", requireRoles("Взять заказ в работу может только импортер", repository.RoleImporter), s.takeMarkingFile)
+	// Отозвать заказ на правку — тоже без requireMarkingFile (клиенту на отправленный заказ он отвечает 409): право
+	// проверяет сам условный UPDATE — только владелец, чужой заказ — 404, в том числе администратору (у него «вернуть»).
+	markingRoutes.POST("/files/:id/withdraw", s.withdrawMarkingFile)
 	markingRoutes.POST("/files/:id/release", requireRoles("Снять заказ с импортера может импортер или администратор", repository.RoleImporter, repository.RoleAdmin),
 		s.releaseMarkingFile)
 	markingRoutes.PUT("/files/:id/assignee", s.requireAdmin, s.assignMarkingFile)

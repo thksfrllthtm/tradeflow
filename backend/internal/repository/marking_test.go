@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -194,5 +195,96 @@ func TestMarkingFileQueries(t *testing.T) {
 	}
 	if sources[0] != `SELECT "source_key" FROM "marking_files" WHERE source_key <> ''` {
 		t.Errorf("ключи исходников:\n%s", sources[0])
+	}
+}
+
+// Отозвать с модерации — одним условным UPDATE (владелец, отправлен, никем не взят): sent_count = 0 и updated_at,
+// returned_at и assignee_id не трогает. Не изменено — второй запрос: есть ли файл этого владельца (в DryRun нет —
+// ErrNotFound).
+func TestWithdrawMarkingFileQuery(t *testing.T) {
+	repo, recorder := dryRunRepository(t)
+	repo.db = repo.db.Session(&gorm.Session{SkipDefaultTransaction: true})
+	err := repo.WithdrawMarkingFile(context.Background(), 7, 3)
+	got := recorder.sql
+	if len(got) != 2 || !strings.HasPrefix(got[0], `UPDATE "marking_files" SET "sent_count"=0,"updated_at"=`) ||
+		!strings.HasSuffix(got[0], `WHERE id = 7 AND created_by = 3 AND sent_count > 0 AND assignee_id IS NULL`) ||
+		strings.Contains(got[0], "returned_at") || strings.Contains(got[0], `"assignee_id"=`) ||
+		got[1] != `SELECT "id" FROM "marking_files" WHERE id = 7 AND created_by = 3` || !errors.Is(err, ErrNotFound) {
+		t.Errorf("отозвать: %v, %v", got, err)
+	}
+}
+
+// Отозвать с модерации на настоящей базе (TEST_DATABASE_URL, иначе тест пропускается; всё — в транзакции, которая
+// откатывается): свой отправленный свободный — sent_count = 0, updated_at новый, returned_at и закрепление не тронуты;
+// чужой и несуществующий — ErrNotFound; взятый импортером и неотправленный — ErrMarkingNotFree, не изменены.
+func TestWithdrawMarkingFile(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL не задан")
+	}
+	base, err := Open(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := base.db.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	defer tx.Rollback()
+	repo := &Repository{db: tx}
+	ctx := context.Background()
+	suffix := time.Now().Format("20060102150405.000000000")
+	user := func(name, role string) int64 {
+		created, err := repo.CreateUserWithRole(ctx, "withdraw-"+name+"-"+suffix+"@test.kz", "hash", "", role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created.ID
+	}
+	client, other, importer := user("client", RoleClient), user("other", RoleClient), user("importer", RoleImporter)
+	old := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	returned := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	add := func(sent int, assignee *int64) int64 {
+		file := MarkingFile{Name: "заказ.xlsx", Sheets: JSON(`["Sheet1"]`), Sheet: "Sheet1", TableRows: JSON("[]"), Remarks: JSON("[]"),
+			CheckAI: JSON("{}"), RowCount: 1, SentCount: sent, CreatedBy: &client, AssigneeID: assignee, ReturnedAt: &returned, UpdatedAt: old}
+		if err := repo.CreateMarkingFile(ctx, &file); err != nil {
+			t.Fatal(err)
+		}
+		return file.ID
+	}
+	free, taken, draft := add(1, nil), add(1, &importer), add(0, nil)
+	read := func(id int64) MarkingFile {
+		t.Helper()
+		file, err := repo.MarkingFile(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+
+	if err := repo.WithdrawMarkingFile(ctx, free, other); !errors.Is(err, ErrNotFound) || read(free).SentCount != 1 {
+		t.Errorf("чужой: %v, sent %d", err, read(free).SentCount)
+	}
+	if err := repo.WithdrawMarkingFile(ctx, -1, client); !errors.Is(err, ErrNotFound) {
+		t.Errorf("нет заказа: %v", err)
+	}
+	for name, id := range map[string]int64{"взят импортером": taken, "не отправлен": draft} {
+		before := read(id)
+		if err := repo.WithdrawMarkingFile(ctx, id, client); !errors.Is(err, ErrMarkingNotFree) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if after := read(id); after.SentCount != before.SentCount || !after.UpdatedAt.Equal(before.UpdatedAt) {
+			t.Errorf("%s: изменён: sent %d → %d, updated_at %v → %v", name, before.SentCount, after.SentCount, before.UpdatedAt, after.UpdatedAt)
+		}
+	}
+	if err := repo.WithdrawMarkingFile(ctx, free, client); err != nil {
+		t.Fatalf("свой свободный: %v", err)
+	}
+	if after := read(free); after.SentCount != 0 || !after.UpdatedAt.After(old) || after.ReturnedAt == nil || !after.ReturnedAt.Equal(returned) ||
+		after.AssigneeID != nil {
+		t.Errorf("после отзыва: sent %d, updated_at %v, returned_at %v, assignee %v", after.SentCount, after.UpdatedAt, after.ReturnedAt, after.AssigneeID)
+	}
+	if err := repo.WithdrawMarkingFile(ctx, free, client); !errors.Is(err, ErrMarkingNotFree) {
+		t.Errorf("повторный отзыв: %v", err)
 	}
 }

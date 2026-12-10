@@ -96,8 +96,9 @@ func (s *Server) markingFile(c *gin.Context) {
 }
 
 // saveMarkingFile — JSON {"sheet":"…","rows":[…],"remarks":[…]}: таблица целиком листа sheet (лист файла другой —
-// 409); sheet и rows обязательны; remarks нет — замечания не трогаются. Ответ — {"rows":[…]} с ячейками правила
-// (клиенту — без них: его ячейки и замечания по полям правила не принимаются).
+// 409); sheet и rows обязательны; remarks нет — замечания не трогаются. Ответ — {"rows":[…],"stale":false} с ячейками
+// правила (клиенту — без них: его ячейки и замечания по полям правила не принимаются); stale — строки изменили после
+// проверки, перед отправкой нужна новая.
 func (s *Server) saveMarkingFile(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
@@ -122,7 +123,7 @@ func (s *Server) saveMarkingFile(c *gin.Context) {
 		return
 	}
 	client := markingClient(c)
-	rows, err := s.marking.SaveFile(c.Request.Context(), id, *input.Sheet, *input.Rows, input.Remarks, client)
+	rows, stale, err := s.marking.SaveFile(c.Request.Context(), id, *input.Sheet, *input.Rows, input.Remarks, client)
 	if err != nil {
 		markingError(c, err)
 		return
@@ -130,7 +131,7 @@ func (s *Server) saveMarkingFile(c *gin.Context) {
 	if client {
 		rows = marking.ClientRows(rows)
 	}
-	c.JSON(http.StatusOK, gin.H{"rows": rows})
+	c.JSON(http.StatusOK, gin.H{"rows": rows, "stale": stale})
 }
 
 func (s *Server) deleteMarkingFile(c *gin.Context) {
@@ -269,6 +270,20 @@ func (s *Server) takeMarkingFile(c *gin.Context) {
 		return
 	}
 	if err := s.marking.Take(c.Request.Context(), id, currentUser(c).ID); err != nil {
+		markingError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// withdrawMarkingFile — владелец возвращает свой отправленный заказ себе на правку, пока его никто не взял: 204; заказ
+// уже взят или не на модерации — 409; нет или чужой — 404.
+func (s *Server) withdrawMarkingFile(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	if err := s.marking.Withdraw(c.Request.Context(), id, currentUser(c).ID); err != nil {
 		markingError(c, err)
 		return
 	}

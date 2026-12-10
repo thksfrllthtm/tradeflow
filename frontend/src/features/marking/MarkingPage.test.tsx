@@ -10,7 +10,7 @@ import { MarkingPage } from './MarkingPage'
 vi.mock('./markingApi', () => ({ markingApi: {
   file: vi.fn(), takeCreated: vi.fn(), saveFile: vi.fn(), changeSheet: vi.fn(), checkFile: vi.fn(),
   photos: vi.fn(), photoUrl: vi.fn(), photoKinds: vi.fn(), submitFile: vi.fn(), returnFile: vi.fn(),
-  takeFile: vi.fn(), releaseFile: vi.fn(),
+  takeFile: vi.fn(), releaseFile: vi.fn(), withdrawFile: vi.fn(),
 } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
@@ -6329,9 +6329,9 @@ describe('MarkingPage', () => {
   describe('сохранение на сервер', () => {
     // Файл открывается на настоящих таймерах (findBy), дальше — фальшивые setTimeout и только синхронные события:
     // userEvent и findBy ждут через setTimeout и с фальшивыми таймерами зависли бы.
-    async function openFake(result = sample()) {
+    async function openFake(result = sample(), actor: User = admin) {
       file.mockResolvedValue(result)
-      const view = render(<MarkingPage user={admin} fileId={12} onLogout={() => undefined} />)
+      const view = render(<MarkingPage user={actor} fileId={12} onLogout={() => undefined} />)
       await screen.findByRole('grid')
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       return view
@@ -6361,8 +6361,8 @@ describe('MarkingPage', () => {
       return data
     }
     // Ответ сервера на сохранение: ТН ВЭД посчитан во всех строках, кроме правки человека.
-    const ruleReply = (rows: MarkingRow[]) => rows.map((row) => row.cells.tnved.by === 'человек' ? row
-      : { ...row, cells: { ...row.cells, tnved: cell('', '36–37: 6403911100', 'ok', { by: 'правило' }) } })
+    const ruleReply = (rows: MarkingRow[]) => ({ rows: rows.map((row) => row.cells.tnved.by === 'человек' ? row
+      : { ...row, cells: { ...row.cells, tnved: cell('', '36–37: 6403911100', 'ok', { by: 'правило' }) } }) })
 
     it('ответ сохранения приносит поля правила — они в таблице; это не правка: без записи истории и нового сохранения', async () => {
       await openFake(withRule())
@@ -6908,6 +6908,93 @@ describe('MarkingPage', () => {
 
       expect(screen.getByText('Не сохранено: сеть недоступна')).toBeTruthy()
       expect(closeTab()).toBe(true)
+    })
+
+    describe('stale из ответа сохранения — устарела ли проверка', () => {
+      const client: User = { ...admin, id: 9, role: 'client' }
+      const cleanCheck = { remarks: [], checked: 3, ai: { used: ['first'], error: '' } }
+      // Видимая подпись главной кнопки (подпись загрузки у Button лежит рядом скрытой — без неё).
+      const mainName = () => { const button = mainButton(); return button ? (button.querySelector('.btn-swap > span:not([aria-hidden="true"])') ?? button).textContent : null }
+
+      it('клиент: stale: true — «Отправить на модерацию» сменяется на «Проверить»; вернули значение, stale: false — снова «Отправить на модерацию»', async () => {
+        await openFake(answered({ check: cleanCheck }), client)
+        expect(mainName()).toBe('Отправить на модерацию')
+        expect(pathCheckNote()).toBe('замечаний нет')
+
+        saveFile.mockResolvedValueOnce({ rows: [], stale: true })
+        typeSizes(2, '37')
+        await tick(800)
+
+        expect(saveFile).toHaveBeenCalledTimes(1)
+        expect(mainName()).toBe('Проверить')
+        expect(within(headActions()).queryByRole('button', { name: 'Отправить на модерацию' })).toBeNull()
+        expect(pathCheckNote()).toBeNull()
+        expect(within(remarksRegion()).getByText('После проверки таблицу изменили — проверьте её ещё раз')).toBeTruthy()
+
+        saveFile.mockResolvedValueOnce({ rows: [], stale: false })
+        typeSizes(2, '36-40')
+        await tick(800)
+
+        expect(saveFile).toHaveBeenCalledTimes(2)
+        expect(mainName()).toBe('Отправить на модерацию')
+        expect(pathCheckNote()).toBe('замечаний нет')
+        expect(within(checkOk() as HTMLElement).getByText('Замечаний нет')).toBeTruthy()
+      })
+
+      it('ответ без stale (старый сервер: без тела или без поля) — состояние проверки не меняется', async () => {
+        await openFake(answered({ check: cleanCheck }), client)
+
+        saveFile.mockResolvedValueOnce(undefined)
+        typeSizes(2, '37')
+        await tick(800)
+        expect(mainName()).toBe('Отправить на модерацию')
+
+        saveFile.mockResolvedValueOnce({ stale: true })
+        typeSizes(2, '38')
+        await tick(800)
+        expect(mainName()).toBe('Проверить')
+
+        saveFile.mockResolvedValueOnce({ rows: [] })
+        typeSizes(2, '39')
+        await tick(800)
+        expect(saveFile).toHaveBeenCalledTimes(3)
+        expect(mainName()).toBe('Проверить')
+      })
+
+      it('правка во время запроса — stale его ответа не применяется, применяется ответ на следующее сохранение', async () => {
+        await openFake(answered({ check: cleanCheck }), client)
+        const first = deferred(), second = deferred()
+        saveFile.mockImplementation(async () => {
+          await (saveFile.mock.calls.length === 1 ? first : second).promise
+          return { stale: true }
+        })
+
+        typeSizes(2, '37')
+        await tick(800)
+        typeSizes(3, '41')
+        await act(async () => first.resolve())
+
+        expect(saveFile).toHaveBeenCalledTimes(2)
+        expect(mainName()).toBe('Отправить на модерацию')
+
+        await act(async () => second.resolve())
+
+        expect(mainName()).toBe('Проверить')
+      })
+
+      it('сотрудник: stale: true — «Отправить на модерацию» в меню недоступна («сначала проверьте таблицу»), главная — «Проверить»', async () => {
+        await openFake(answered({ check: cleanCheck }))
+        expect(mainButton()).toBe(sendButton())
+
+        saveFile.mockResolvedValueOnce({ rows: [], stale: true })
+        typeSizes(2, '37')
+        await tick(800)
+
+        expect(mainName()).toBe('Проверить')
+        expect(sendButton()).toBeNull()
+        expect(peekMore(() => moreItem('Отправить на модерацию').disabled)).toBe(true)
+        expect(moreNote('Отправить на модерацию')).toBe('сначала проверьте таблицу')
+      })
     })
   })
 })
@@ -7668,6 +7755,86 @@ describe('MarkingPage: заказ клиента и модерация', () => {
     expect(saveFile).not.toHaveBeenCalled()
   })
 
+  describe('клиент возвращает отправленный заказ на правку', () => {
+    const withdrawFile = vi.mocked(markingApi.withdrawFile)
+    const freeNotice = 'Заказ отправлен на модерацию. Пока импортер не взял его в работу, можно вернуть на правку'
+    const withdrawButton = () => screen.queryByRole('button', { name: 'Вернуть на правку' })
+    beforeEach(() => { withdrawFile.mockResolvedValue(undefined) })
+
+    it('отправлен, никто не взял: плашка «можно вернуть на правку» с кнопкой, прежней плашки нет, только чтение', async () => {
+      await openFile(answered({ sent: true, free: true, check: clean }), client)
+
+      const note = screen.getByText(freeNotice).closest('.alert') as HTMLElement
+      expect(note.className).toBe('alert info')
+      expect(within(note).getByRole('button', { name: 'Вернуть на правку' }).className).toBe('secondary sm')
+      expect(screen.queryByText(notice)).toBeNull()
+      expect(document.querySelector('.mk-head-actions')).toBeNull()
+    })
+
+    it('импортер взял (free: false): прежняя плашка, кнопки «Вернуть на правку» нет', async () => {
+      await openFile(answered({ sent: true, free: false, importerId: importer.id, importerName: 'Пётр', check: clean }), client)
+
+      expect(screen.getByText(notice)).toBeTruthy()
+      expect(screen.queryByText(freeNotice)).toBeNull()
+      expect(withdrawButton()).toBeNull()
+    })
+
+    it('«Вернуть на правку»: withdrawFile, файл перечитан — плашки нет, главная «Отправить на модерацию»', async () => {
+      const { user } = await openFile(answered({ sent: true, free: true, check: clean }), client)
+      file.mockResolvedValue(answered({ sent: false, free: false, check: clean }))
+
+      await user.click(withdrawButton() as HTMLElement)
+
+      expect(withdrawFile).toHaveBeenCalledWith(12)
+      await waitFor(() => expect(screen.queryByText(freeNotice)).toBeNull())
+      expect(file).toHaveBeenCalledTimes(2)
+      expect(screen.queryByText(notice)).toBeNull()
+      expect(withdrawButton()).toBeNull()
+      expect(mainButton()).toBe(submitButton())
+    })
+
+    it('отказ сервера (импортер успел взять): сообщение сервера, файл перечитан — прежняя плашка, кнопки нет', async () => {
+      withdrawFile.mockRejectedValue(new Error('Заказ уже взят в работу или не на модерации'))
+      const { user } = await openFile(answered({ sent: true, free: true, check: clean }), client)
+      file.mockResolvedValue(answered({ sent: true, free: false, importerId: importer.id, importerName: 'Пётр', check: clean }))
+
+      await user.click(withdrawButton() as HTMLElement)
+
+      expect((await screen.findByRole('alert')).textContent).toContain('Заказ уже взят в работу или не на модерации')
+      expect(await screen.findByText(notice)).toBeTruthy()
+      expect(file).toHaveBeenCalledTimes(2)
+      expect(screen.queryByText(freeNotice)).toBeNull()
+      expect(withdrawButton()).toBeNull()
+      expect(document.querySelector('.mk-head-actions')).toBeNull()
+    })
+
+    it('отказ сервера и ошибка перечитывания: сообщение сервера остаётся, заказ по-прежнему только для чтения', async () => {
+      withdrawFile.mockRejectedValue(new Error('Заказ уже взят в работу или не на модерации'))
+      const { user } = await openFile(answered({ sent: true, free: true, check: clean }), client)
+      file.mockRejectedValue(new Error('Сеть недоступна'))
+
+      await user.click(withdrawButton() as HTMLElement)
+
+      expect((await screen.findByRole('alert')).textContent).toContain('Заказ уже взят в работу или не на модерации')
+      await waitFor(() => expect(file).toHaveBeenCalledTimes(2))
+      expect(screen.queryByText('Сеть недоступна')).toBeNull()
+      expect(document.querySelector('.mk-head-actions')).toBeNull()
+    })
+
+    it('не клиент на отправленном свободном заказе кнопки «Вернуть на правку» не видит', async () => {
+      const order = answered({ sent: true, free: true, createdBy: 3, createdByName: 'Клиент', check: clean })
+      await openFile(order, admin)
+      expect(withdrawButton()).toBeNull()
+      expect(screen.queryByText(freeNotice)).toBeNull()
+      cleanup()
+
+      await openFile(order, importer)
+      expect(screen.getByRole('button', { name: 'Взять в работу' })).toBeTruthy()
+      expect(withdrawButton()).toBeNull()
+      expect(screen.queryByText(freeNotice)).toBeNull()
+    })
+  })
+
   it('импортер, заказ отправлен: «Вернуть клиенту на доработку» — подтверждение, возврат и переход в список заказов', async () => {
     window.history.replaceState(null, '', '/marking/12')
     const { user } = await openFile(answered({ sent: true, importerId: importer.id, importerName: 'Пётр' }), importer)
@@ -7785,6 +7952,169 @@ describe('MarkingPage: заказ клиента и модерация', () => {
   it('на неотправленном заказе «Вернуть клиенту на доработку» нет', async () => {
     await openFile(answered({ createdBy: importer.id }), importer)
     expect(queryMoreItem('Вернуть клиенту на доработку')).toBeNull()
+  })
+})
+
+describe('MarkingPage: проверка программой (ИИ недоступен) и устаревшая проверка', () => {
+  const client: User = { ...admin, id: 9, role: 'client' }
+  const ONLY_PROGRAM_CLIENT = 'ИИ сейчас недоступен — таблицу проверила только программа. Заказ можно отправить: модератор увидит, что ИИ его не проверял.'
+  const PARTIAL_CLIENT = 'ИИ проверил не всю таблицу — остальное проверила только программа. Заказ можно отправить: модератор увидит пометку.'
+  const STALE = 'После проверки таблицу изменили — проверьте её ещё раз'
+  const onlyProgram: MarkingCheck = { remarks: [], checked: 0, ai: { used: [], error: 'ИИ выключен', skipped: 3 } }
+  const partial: MarkingCheck = { remarks: [], checked: 2, ai: { used: ['first'], error: 'first: тайм-аут', skipped: 1 } }
+  const submitButton = () => within(headActions()).queryByRole('button', { name: 'Отправить на модерацию' }) as HTMLButtonElement | null
+  // Видимая подпись главной кнопки (подпись загрузки у Button лежит рядом скрытой — без неё).
+  const mainName = () => { const button = mainButton(); return button ? (button.querySelector('.btn-swap > span:not([aria-hidden="true"])') ?? button).textContent : null }
+
+  it('клиент, проверила только программа: сообщение без текста ошибки и имени модели; главная «Отправить на модерацию» работает; «Замечаний нет»', async () => {
+    const { user } = await openFile(answered({ check: onlyProgram }), client)
+
+    expect(screen.getByText(ONLY_PROGRAM_CLIENT)).toBeTruthy()
+    expect(screen.queryByText(/ИИ выключен/)).toBeNull()
+    expect(screen.queryByText(/Проверка неполная/)).toBeNull()
+    expect(screen.queryByText(/DeepSeek/)).toBeNull()
+    expect(mainButton()).toBe(submitButton())
+    expect(submitButton()?.disabled).toBe(false)
+    expect(pathCheckNote()).toBe('замечаний нет')
+    expect(within(checkOk() as HTMLElement).getByText('Замечаний нет')).toBeTruthy()
+    expect(within(remarksRegion()).queryByText(STALE)).toBeNull()
+
+    await user.click(submitButton() as HTMLButtonElement)
+
+    expect(submitFile).toHaveBeenCalledWith(12)
+  })
+
+  it('сотрудник, проверила только программа: «ИИ не проверял таблицу — проверила только программа: {ошибка}»; заказ можно отправить', async () => {
+    await openFile(answered({ check: onlyProgram }))
+
+    expect(screen.getByText('ИИ не проверял таблицу — проверила только программа: ИИ выключен')).toBeTruthy()
+    expect(screen.queryByText(ONLY_PROGRAM_CLIENT)).toBeNull()
+    expect(screen.queryByText(/Проверка неполная/)).toBeNull()
+    expect(mainButton()).toBe(sendButton())
+    expect(peekMore(() => moreItem('Отправить на модерацию').disabled)).toBe(false)
+    cleanup()
+
+    // Ошибки нет — без двоеточия.
+    await openFile(answered({ check: { ...onlyProgram, ai: { used: [], error: '', skipped: 3 } } }))
+    expect(screen.getByText('ИИ не проверял таблицу — проверила только программа')).toBeTruthy()
+  })
+
+  it('ИИ проверил часть сочетаний: клиенту — без ошибки, сотруднику — с ошибкой; заказ можно отправить', async () => {
+    await openFile(answered({ check: partial }), client)
+    expect(screen.getByText(PARTIAL_CLIENT)).toBeTruthy()
+    expect(screen.queryByText(/тайм-аут/)).toBeNull()
+    expect(mainButton()).toBe(submitButton())
+    cleanup()
+
+    await openFile(answered({ check: partial }))
+    expect(screen.getByText('ИИ проверил не всю таблицу, остальное — только программа: first: тайм-аут')).toBeTruthy()
+    expect(screen.queryByText(PARTIAL_CLIENT)).toBeNull()
+    expect(screen.queryByText(/Проверка неполная/)).toBeNull()
+    expect(mainButton()).toBe(sendButton())
+  })
+
+  it('без skipped, но с ошибкой — «Проверка неполная»: сотруднику с причиной, клиенту без технического текста', async () => {
+    const check: MarkingCheck = { remarks: [], checked: 2, ai: { used: ['first'], error: 'first: тайм-аут' } }
+    await openFile(answered({ check }), client)
+    expect(screen.getByText('Проверка неполная: ИИ ответил не на всё')).toBeTruthy()
+    expect(screen.queryByText(/тайм-аут/)).toBeNull()
+    expect(screen.queryByText(/только программа/)).toBeNull()
+    expect(mainButton()).toBe(submitButton())
+    cleanup()
+
+    await openFile(answered({ check }))
+    expect(screen.getByText('Проверка неполная: first: тайм-аут')).toBeTruthy()
+  })
+
+  it('старая проверка, где ИИ упал целиком (checked: 0, skipped нет): главная «Проверить», отправить на модерацию нельзя', async () => {
+    const failed: MarkingCheck = { remarks: [], checked: 0, ai: { used: [], error: 'first: тайм-аут' } }
+    await openFile(answered({ check: failed }), client)
+    expect(screen.getByText('Проверка неполная: ИИ ответил не на всё')).toBeTruthy()
+    expect(mainName()).toBe('Проверить')
+    expect(submitButton()).toBeNull()
+    expect(pathCheckNote()).toBeNull()
+    expect(checkOk()).toBeUndefined()
+    expect(within(remarksRegion()).getByText('Проверки ещё не было')).toBeTruthy()
+    cleanup()
+
+    await openFile(answered({ check: failed }))
+    expect(mainName()).toBe('Проверить')
+    expect(peekMore(() => moreItem('Отправить на модерацию').disabled)).toBe(true)
+    expect(moreNote('Отправить на модерацию')).toBe('сначала проверьте таблицу')
+  })
+
+  it('stale при открытии (проверка была чистой): главная «Проверить», отправки нет; во вкладке «Замечания» — «изменили» и «Проверить заново»; подписи пути нет', async () => {
+    await openFile(answered({ check: { remarks: [], checked: 3, ai: { used: ['first'], error: '' }, stale: true } }), client)
+
+    expect(mainName()).toBe('Проверить')
+    expect(submitButton()).toBeNull()
+    expect(pathCheckNote()).toBeNull()
+    expect(pathState('Проверка')).toBe('текущий шаг')
+    const row = checkOk() as HTMLElement
+    expect(within(row).getByText(STALE)).toBeTruthy()
+    expect(within(row).queryByText('Замечаний нет')).toBeNull()
+    expect(within(row).getByRole('button', { name: 'Проверить заново' })).toBeTruthy()
+    cleanup()
+
+    // Только программой и устарела — то же; предупреждение о том, что ИИ не проверял, остаётся.
+    await openFile(answered({ check: { ...onlyProgram, stale: true } }))
+    expect(mainName()).toBe('Проверить')
+    expect(peekMore(() => moreItem('Отправить на модерацию').disabled)).toBe(true)
+    expect(within(checkOk() as HTMLElement).getByText(STALE)).toBeTruthy()
+    expect(screen.getByText('ИИ не проверял таблицу — проверила только программа: ИИ выключен')).toBeTruthy()
+    cleanup()
+
+    // Клиенту при устаревшей проверке «Заказ можно отправить» не обещаем: сначала проверить заново.
+    await openFile(answered({ check: { ...onlyProgram, stale: true } }), client)
+    expect(screen.getByText('ИИ сейчас недоступен — таблицу проверила только программа.')).toBeTruthy()
+    expect(screen.queryByText(/Заказ можно отправить/)).toBeNull()
+  })
+
+  it('stale: «Проверить» с ответом stale: false без замечаний — снова чисто: «Замечаний нет», «Отправить на модерацию»', async () => {
+    checkFile.mockResolvedValue({ remarks: [], checked: 3, ai: { used: ['first'], error: '' }, stale: false })
+    const { user } = await openFile(answered({ check: { remarks: [], checked: 3, ai: { used: ['first'], error: '' }, stale: true } }), client)
+
+    await user.click(mainButton() as HTMLButtonElement)
+
+    expect(checkFile).toHaveBeenCalledWith(12)
+    await waitFor(() => expect(mainButton()).toBe(submitButton()))
+    expect(within(checkOk() as HTMLElement).getByText('Замечаний нет')).toBeTruthy()
+    expect(within(remarksRegion()).queryByText(STALE)).toBeNull()
+    expect(pathCheckNote()).toBe('замечаний нет')
+  })
+
+  it('stale: «Проверить заново» во вкладке «Замечания» проверяет снова', async () => {
+    checkFile.mockResolvedValue({ remarks: [], checked: 0, ai: { used: [], error: 'ИИ выключен', skipped: 3 }, stale: false })
+    const { user } = await openFile(answered({ check: { remarks: [], checked: 3, ai: { used: ['first'], error: '' }, stale: true } }))
+
+    await user.click(within(checkOk() as HTMLElement).getByRole('button', { name: 'Проверить заново' }))
+
+    expect(checkFile).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(mainButton()).toBe(sendButton()))
+    expect(within(checkOk() as HTMLElement).getByText('Замечаний нет')).toBeTruthy()
+    expect(screen.getByText('ИИ не проверял таблицу — проверила только программа: ИИ выключен')).toBeTruthy()
+  })
+
+  it('замечание программы по текстовому полю без подсказки — текст, «Изменить ▾» и «Оставить», без «Принять»', async () => {
+    const data = counts()
+    for (const row of data.rows) for (const value of Object.values(row.cells)) if (value.status === 'ask') value.status = 'ok'
+    data.check = { remarks: [
+      { rows: [2], field: 'article', text: 'Артикул повторяется с другим составом' },
+      { rows: [3], field: 'totalPairs', text: 'Итого пар не равно коробки × пар в коробке' },
+    ], checked: 0, ai: { used: [], error: 'ИИ выключен', skipped: 2 } }
+    await openFile(data)
+
+    const block = remarksRegion()
+    expect(captions(block)).toEqual(['Строка 1 · Артикул', 'Строка 2 · Итого пар'])
+    for (const [caption, text] of [['Строка 1 · Артикул', 'Артикул повторяется с другим составом'], ['Строка 2 · Итого пар', 'Итого пар не равно коробки × пар в коробке']]) {
+      const item = remarkGroup(caption)
+      expect(within(item).getByText(text)).toBeTruthy()
+      expect([...item.querySelectorAll('.mk-check-actions button')].map((button) => button.textContent)).toEqual(['Изменить ▾', 'Оставить'])
+      expect(within(item).queryByRole('button', { name: /^Принять/ })).toBeNull()
+    }
+    // Замечания не разобраны — главной кнопки нет, отправить нельзя.
+    expect(mainButton()).toBeNull()
+    expect(peekMore(() => moreItem('Отправить на модерацию').disabled)).toBe(true)
   })
 })
 

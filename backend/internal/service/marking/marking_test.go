@@ -211,7 +211,7 @@ func TestCheckedCount(t *testing.T) {
 		return Row{SourceRow: sourceRow, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK}, "color": {Value: color, Status: status}}}
 	}
 	rows := []Row{row(2, "Чёрный", StatusOK), row(3, "Белый", StatusOK), row(4, "", StatusAsk), row(5, "Синий", StatusOK)}
-	prints := rowPrints(rows)
+	prints := rowPrints(rows, nil)
 	remarks := []Remark{{Rows: []int{3}, Field: "color"}}
 	if got := checkedCount(rows, false, prints, nil, false); got != 0 {
 		t.Errorf("без проверки: %d", got)
@@ -244,7 +244,7 @@ func TestRowPrintRuleCells(t *testing.T) {
 		}}
 	}
 	checked := base()
-	prints := rowPrints([]Row{checked})
+	prints := rowPrints([]Row{checked}, nil)
 	for _, tc := range []struct {
 		name string
 		edit func(cells map[string]Cell)
@@ -304,8 +304,8 @@ func TestCheckedCountBounds(t *testing.T) {
 		return Row{SourceRow: sourceRow, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK}, "color": {Value: "Чёрный", Status: status}}}
 	}
 	rows := []Row{row(2, StatusOK), row(3, StatusAsk), row(4, StatusFixed), row(5, StatusAI), row(6, StatusOK)}
-	all := rowPrints(rows)
-	partial := rowPrints(rows[:2])
+	all := rowPrints(rows, nil)
+	partial := rowPrints(rows[:2], nil)
 	for _, tc := range []struct {
 		name    string
 		checked bool
@@ -340,7 +340,7 @@ func TestCheckedCountWithoutRuleFields(t *testing.T) {
 		{SourceRow: 4, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK}}},
 		{SourceRow: 5, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK}}},
 	}
-	prints := rowPrints(rows)
+	prints := rowPrints(rows, nil)
 	remarks := []Remark{{Rows: []int{4}, Field: "kpved"}, {Rows: []int{5}, Field: "color"}}
 	if got := checkedCount(rows, true, prints, remarks, false); got != 0 {
 		t.Errorf("со столбцами правила: %d", got)
@@ -403,5 +403,106 @@ func TestNameFieldOldRows(t *testing.T) {
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("%s: %v, ожидалось %q", tc.name, err, tc.want)
 		}
+	}
+}
+
+// Старость проверки (stale): правка поля сайта в строке без замечаний — проверка устарела; значение вернули — нет;
+// в строке из замечаний («*») правки разрешены; ячейки правила, в том числе ручная правка, — не поля сайта (а rowPrint,
+// по которому считается checked_rows, ручную правку по-прежнему видит). Проверка до отпечатков «s…» — не старая.
+func TestStale(t *testing.T) {
+	rows := func() []Row {
+		return []Row{
+			{SourceRow: 2, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK}, "color": {Value: "Черный", Status: StatusOK},
+				"tnved": {Value: "36: 6403911100", Status: StatusOK, By: ByRule}}},
+			{SourceRow: 3, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK}, "color": {Value: "Белый", Status: StatusOK}}},
+		}
+	}
+	checked := rows()
+	remarks := []Remark{{Rows: []int{3}, Field: "color", Text: "цвет?"}}
+	prints := rowPrints(checked, remarks)
+	if len(prints) != 4 || prints["2"] != rowPrint(checked[0]) || prints["s2"] != sitePrint(checked[0]) || prints["3"] != rowPrint(checked[1]) ||
+		prints["s3"] != "*" {
+		t.Fatalf("отпечатки %v", prints)
+	}
+	if stale(checked, prints) {
+		t.Error("без правок — устарела")
+	}
+	for _, tc := range []struct {
+		name      string
+		edit      func(rows []Row) []Row
+		stale     bool
+		samePrint bool // rowPrint строки 2 тот же
+	}{
+		{"цвет строки без замечаний", func(r []Row) []Row { r[0].Cells["color"] = Cell{Value: "Красный", Status: StatusOK}; return r }, true, false},
+		{"новое поле сайта в строке без замечаний", func(r []Row) []Row { r[0].Cells["heel"] = Cell{Value: "5 см", Status: StatusOK}; return r }, true, false},
+		{"значение вернули (вручную, тем же текстом)", func(r []Row) []Row {
+			r[0].Cells["color"] = Cell{Value: "Черный", Status: StatusFixed, By: ByHuman}
+			return r
+		}, false, true},
+		{"статус и подсказка", func(r []Row) []Row {
+			r[0].Cells["brand"] = Cell{Value: "BONAVI", Status: StatusFixed, Note: "?"}
+			return r
+		}, false, true},
+		{"пустая ячейка вместо отсутствующей", func(r []Row) []Row { r[0].Cells["heel"] = Cell{Status: StatusOK}; return r }, false, true},
+		{"строка из замечаний", func(r []Row) []Row { r[1].Cells["color"] = Cell{Value: "Синий", Status: StatusOK}; return r }, false, true},
+		{"правило дало другой ТН ВЭД", func(r []Row) []Row {
+			r[0].Cells["tnved"] = Cell{Value: "36: 6403911800", Status: StatusOK, By: ByRule}
+			return r
+		}, false, true},
+		{"человек вписал ТН ВЭД", func(r []Row) []Row {
+			r[0].Cells["tnved"] = Cell{Value: "36: 6403999999", Status: StatusOK, By: ByHuman}
+			return r
+		}, false, false},
+		{"человек вписал КП ВЭД", func(r []Row) []Row {
+			r[0].Cells["kpved"] = Cell{Value: "15.20", Status: StatusOK, By: ByHuman}
+			return r
+		}, false, false},
+		// Новый номер строки не обходит проверку: строки не было при проверке — устарела.
+		{"строки нет в отпечатках", func(r []Row) []Row {
+			return append(r, Row{SourceRow: 4, Cells: map[string]Cell{"brand": {Value: "Другая", Status: StatusOK}}})
+		}, true, true},
+		{"строке сменили номер", func(r []Row) []Row { r[1].SourceRow = 1004; return r }, true, true},
+	} {
+		edited := tc.edit(rows())
+		if got := stale(edited, prints); got != tc.stale {
+			t.Errorf("%s: устарела %v, ожидалось %v", tc.name, got, tc.stale)
+		}
+		if got := rowPrint(edited[0]) == prints["2"]; got != tc.samePrint {
+			t.Errorf("%s: rowPrint тот же — %v, ожидалось %v", tc.name, got, tc.samePrint)
+		}
+	}
+
+	// Старая проверка: только ключи строк (без «s…») или отпечатков нет — правка поля сайта проверку не старит.
+	edited := rows()
+	edited[0].Cells["color"] = Cell{Value: "Красный", Status: StatusOK}
+	old := map[string]string{"2": prints["2"], "3": prints["3"]}
+	if stale(edited, old) || stale(edited, nil) || stale(edited, map[string]string{}) {
+		t.Error("проверка до отпечатков «s…» — устарела")
+	}
+	// Отпечаток сайта без «*»: та же строка — не старая.
+	if all := rowPrints(checked, nil); all["s3"] != sitePrint(checked[1]) || stale(checked, all) || !stale(edited, all) {
+		t.Errorf("отпечатки без замечаний %v", all)
+	}
+}
+
+// Ключи «s…» в checked_rows счётчик проверенных строк не сбивают: считаются строки таблицы, а не ключи.
+func TestCheckedCountWithSitePrints(t *testing.T) {
+	row := func(sourceRow int, color string) Row {
+		return Row{SourceRow: sourceRow, Cells: map[string]Cell{"brand": {Value: "BONAVI", Status: StatusOK}, "color": {Value: color, Status: StatusOK}}}
+	}
+	rows := []Row{row(2, "Черный"), row(3, "Белый"), row(4, "Синий")}
+	remarks := []Remark{{Rows: []int{3}, Field: "color"}}
+	prints := rowPrints(rows, remarks)
+	if got := checkedCount(rows, true, prints, remarks, false); got != 2 {
+		t.Errorf("с замечанием к строке 3: %d, ожидалось 2", got)
+	}
+	// Замечание разобрали, строку 3 не меняли — проверена (отпечаток строки, а не «*»).
+	if got := checkedCount(rows, true, prints, nil, false); got != 3 {
+		t.Errorf("замечание разобрано: %d, ожидалось 3", got)
+	}
+	// Строку 3 поправили по замечанию — уже не проверена, хотя проверка не устарела.
+	fixed := []Row{rows[0], row(3, "Синий"), rows[2]}
+	if got := checkedCount(fixed, true, prints, nil, false); got != 2 || stale(fixed, prints) {
+		t.Errorf("строка 3 поправлена: проверено %d, устарела %v", got, stale(fixed, prints))
 	}
 }
