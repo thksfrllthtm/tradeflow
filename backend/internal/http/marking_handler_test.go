@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -250,13 +251,13 @@ func (r *markingRepository) MarkingFile(_ context.Context, id int64) (repository
 	return out, nil
 }
 
-// MarkingFileCheckState — как SELECT репозитория: только checked_at, checked_rows, remarks.
+// MarkingFileCheckState — как SELECT репозитория: только checked_at, checked_rows, remarks, rules_applied_at.
 func (r *markingRepository) MarkingFileCheckState(_ context.Context, id int64) (repository.MarkingFile, error) {
 	file, err := r.file(id)
 	if err != nil {
 		return repository.MarkingFile{}, err
 	}
-	return repository.MarkingFile{CheckedAt: file.CheckedAt, CheckedRows: file.CheckedRows, Remarks: file.Remarks}, nil
+	return repository.MarkingFile{CheckedAt: file.CheckedAt, CheckedRows: file.CheckedRows, Remarks: file.Remarks, RulesAppliedAt: file.RulesAppliedAt}, nil
 }
 
 // SaveMarkingTable — как условный UPDATE репозитория: только на том же листе, пустая таблица — только поверх пустой,
@@ -292,7 +293,7 @@ func (r *markingRepository) ReplaceMarkingSheet(_ context.Context, in *repositor
 	file.RowCount, file.ReadyCount, file.AskCount = in.RowCount, in.ReadyCount, in.AskCount
 	file.Remarks, file.RemarkCount, file.CheckCount, file.CheckAI = repository.JSON("[]"), 0, 0, repository.JSON("{}")
 	file.CheckedAt, file.CheckedCount, file.CheckedRows = nil, 0, nil
-	file.SentCount, file.ProcessingCount, file.ReceivedCount = 0, 0, 0
+	file.SentCount, file.ProcessingCount, file.ReceivedCount, file.RulesAppliedAt = 0, 0, 0, nil
 	return nil
 }
 
@@ -308,6 +309,20 @@ func (r *markingRepository) SaveMarkingCheck(_ context.Context, in *repository.M
 	now := time.Now()
 	file.Remarks, file.RemarkCount, file.CheckCount, file.CheckAI, file.CheckedAt = in.Remarks, in.RemarkCount, in.CheckCount, in.CheckAI, &now
 	file.CheckedRows, file.CheckedCount = in.CheckedRows, in.CheckedCount
+	return nil
+}
+
+// MarkMarkingRulesApplied — как условный UPDATE репозитория: только на том же листе.
+func (r *markingRepository) MarkMarkingRulesApplied(_ context.Context, id int64, sheet string) error {
+	file, err := r.file(id)
+	if err != nil {
+		return err
+	}
+	if file.Sheet != sheet {
+		return repository.ErrMarkingSheetChanged
+	}
+	now := time.Now()
+	file.RulesAppliedAt = &now
 	return nil
 }
 
@@ -419,6 +434,8 @@ var markingRoutes = []struct{ method, path, body string }{
 	{http.MethodPost, "/api/marking/files/1/sheet", `{"sheet":"Лист1"}`},
 	{http.MethodPost, "/api/marking/files/1/check", ""},
 	{http.MethodPost, "/api/marking/files/1/photo-kinds", ""},
+	{http.MethodPost, "/api/marking/files/1/photo-names", ""},
+	{http.MethodPost, "/api/marking/files/1/rules", ""},
 	{http.MethodPost, "/api/marking/files/1/submit", ""},
 	{http.MethodPost, "/api/marking/files/1/withdraw", ""},
 	{http.MethodGet, "/api/marking/files/1/photos", ""},
@@ -501,6 +518,14 @@ func addFile(t *testing.T, repo *markingRepository, name, rows, sourceKey string
 	return file.ID
 }
 
+// rulesApplied — у файлов отметка «Заполнить по правилу»: столбцы правила считаются (как у файлов до миграции 000084).
+func rulesApplied(repo *markingRepository, ids ...int64) {
+	now := time.Now()
+	for _, id := range ids {
+		repo.files[id].RulesAppliedAt = &now
+	}
+}
+
 func multipartRequest(t *testing.T, fileName string, content []byte, sheet string) *http.Request {
 	t.Helper()
 	var body bytes.Buffer
@@ -524,7 +549,7 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 // fileKeys, listKeys — ключи ответов «файл» и строки списка из задания: frontend читает ровно их.
 var (
 	fileKeys = []string{"ai", "check", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id", "importerId",
-		"importerName", "photoKinds", "returnedAt", "rows", "sent", "sheet", "sheets"}
+		"importerName", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets"}
 	listKeys = []string{"aiSkipped", "ask", "checked", "checkedRows", "createdAt", "createdBy", "createdByName", "free", "hasSource", "id", "importerId",
 		"importerName", "name", "processing", "ready", "received", "remarks", "returnedAt", "rows", "sent", "sheet", "waiting"}
 )
@@ -587,6 +612,8 @@ type fileResponse struct {
 	ImporterID   *int64 `json:"importerId"`
 	ImporterName string `json:"importerName"`
 	Free         bool   `json:"free"`
+	// RulesApplied — нажали «Заполнить по правилу».
+	RulesApplied bool `json:"rulesApplied"`
 }
 
 // decodeFile — ответ «файл»: ключи — fileKeys.
@@ -921,6 +948,7 @@ const siteCellsJSON = `"brand":{"value":"BONAVI","status":"ok"},"article":{"valu
 func TestSaveMarkingFileAppliesRules(t *testing.T) {
 	server, repo := markingServer(repository.RoleAdmin)
 	id := addFile(t, repo, "заказ.xlsx", "[]", "")
+	rulesApplied(repo, id)
 	path := "/api/marking/files/" + strconv.FormatInt(id, 10)
 	rows := leatherBootsRow(t, "Женский", "36-1, 38-1",
 		`,"kpved":{"value":"мой код","status":"ok","by":"человек"},"tnved":{"value":"старое","status":"ok","by":"правило"}`)
@@ -973,6 +1001,7 @@ func TestMarkingRules(t *testing.T) {
 	}
 
 	id := addFile(t, repo, "заказ.xlsx", leatherBootsRow(t, "Мужской", "40-1, 41-1", ""), "")
+	rulesApplied(repo, id)
 	rules.Groups[0].Men = " 6403911700 "
 	body, _ := json.Marshal(rules)
 	response = markingSend(server, http.MethodPut, "/api/marking/rules", string(body))
@@ -1659,6 +1688,7 @@ func TestMarkingCheckedRows(t *testing.T) {
 func TestMarkingCheckedRowsRuleChange(t *testing.T) {
 	server, repo, _ := checkServer(`{"items":[]}`)
 	id := addFile(t, repo, "заказ.xlsx", leatherBootsRow(t, "Женский", "36-1, 38-1", ""), "")
+	rulesApplied(repo, id)
 	path := "/api/marking/files/" + strconv.FormatInt(id, 10)
 	checkedRows := func() int {
 		t.Helper()
@@ -1815,6 +1845,7 @@ func TestMarkingClientSaveKeepsRuleCells(t *testing.T) {
 	_, repo := markingServer(repository.RoleClient)
 	id := addFile(t, repo, "заказ.xlsx", leatherBootsRow(t, "Женский", "36-1, 38-1", `,"kpved":{"value":"мой код","status":"ok","by":"человек"}`), "")
 	repo.files[id].Remarks = repository.JSON(`[{"rows":[2],"field":"tnved","text":"сверить","byPhoto":false}]`)
+	rulesApplied(repo, id)
 	path := "/api/marking/files/" + strconv.FormatInt(id, 10)
 	client := as(repo, 1, repository.RoleClient)
 	stored := func(where string) {
@@ -2009,6 +2040,8 @@ func TestMarkingSentOrder(t *testing.T) {
 		{http.MethodPost, path + "/check", ""},
 		{http.MethodPost, path + "/sheet", `{"sheet":"Второй"}`},
 		{http.MethodPost, path + "/photo-kinds", ""},
+		{http.MethodPost, path + "/photo-names", ""},
+		{http.MethodPost, path + "/rules", ""},
 		{http.MethodPost, path + "/submit", ""},
 	} {
 		response := markingSend(client, route.method, route.target, route.body)
@@ -2132,6 +2165,7 @@ func TestMarkingReturnRace(t *testing.T) {
 func TestMarkingClientListCounts(t *testing.T) {
 	_, repo := markingServer(repository.RoleClient)
 	id := addFile(t, repo, "заказ.xlsx", "[]", "")
+	rulesApplied(repo, id)
 	path := "/api/marking/files/" + strconv.FormatInt(id, 10)
 	repo.files[id].Remarks = repository.JSON(`[{"rows":[2],"field":"kpved","text":"код?","byPhoto":false}]`)
 	client := withChecker(as(repo, 1, repository.RoleClient), repo)
@@ -2471,6 +2505,8 @@ func TestMarkingAssigneeAccess(t *testing.T) {
 			{http.MethodPost, path + "/sheet", `{"sheet":"Второй"}`},
 			{http.MethodPost, path + "/check", ""},
 			{http.MethodPost, path + "/photo-kinds", ""},
+			{http.MethodPost, path + "/photo-names", ""},
+			{http.MethodPost, path + "/rules", ""},
 			{http.MethodPost, path + "/submit", ""},
 			{http.MethodPost, path + "/return", ""},
 		} {
@@ -2906,5 +2942,185 @@ func TestMarkingListAISkipped(t *testing.T) {
 	}
 	if items := markingList(t, admin); items[0].AISkipped {
 		t.Errorf("администратор после проверки с ИИ: %+v", items[0])
+	}
+}
+
+// photoNamesSetup — файл клиента 1 с исходником (фото у строки 2) и строкой кожаных ботинок без наименования; slot —
+// Sonnet со зрением, отвечает «Ботинки» на фото 1.
+func photoNamesSetup(t *testing.T) (*markingRepository, int64, *visionSlot) {
+	t.Helper()
+	_, repo := markingServer(repository.RoleClient)
+	data := onePhotoBook(t)
+	key, err := repo.store.PutMarkingSource(context.Background(), 1, "заказ.xlsx", bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := addFile(t, repo, "заказ.xlsx", leatherBootsRow(t, "Женский", "36-1, 38-1", ""), key)
+	slot := &visionSlot{checkSlot: checkSlot{markingSlot: markingSlot{name: "claude-sonnet-5-5", models: []string{"claude-sonnet-5-5"}}},
+		photoReply: `{"items":[{"photo":1,"name":"Ботинки","sure":true}]}`}
+	return repo, id, slot
+}
+
+// «Наименования по фото» и «Заполнить по правилу» клиенту закрыты: 403 со своим текстом, модель не спрашивается, заказ
+// не тронут. Администратор, импортер и модератор (владельцы) проходят: наименование по фото ставится, правило
+// по кнопке отвечает своей ошибкой проверки.
+func TestMarkingClientPhotoNamesRulesForbidden(t *testing.T) {
+	noTempLeft(t)
+	repo, id, slot := photoNamesSetup(t)
+	path := markingPath(id)
+	client := as(repo, 1, repository.RoleClient)
+	useSlots(client, repo, slot, &markingSlot{name: "second"})
+	before := *repo.files[id]
+	for route, message := range map[string]string{"/photo-names": "Наименования клиенту недоступны", "/rules": "Правило клиенту недоступно"} {
+		response := markingSend(client, http.MethodPost, path+route, "")
+		if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), `"code":"forbidden"`) ||
+			!strings.Contains(response.Body.String(), message) {
+			t.Errorf("клиент %s: %d %s", route, response.Code, response.Body.String())
+		}
+	}
+	if slot.photos != 0 || !reflectEqualFile(before, *repo.files[id]) {
+		t.Errorf("запросов по фото %d, заказ изменён %v", slot.photos, !reflectEqualFile(before, *repo.files[id]))
+	}
+
+	for _, role := range []string{repository.RoleAdmin, repository.RoleImporter, repository.RoleModerator} {
+		repo, id, slot := photoNamesSetup(t)
+		path := markingPath(id)
+		owner := as(repo, 1, role)
+		useSlots(owner, repo, slot, &markingSlot{name: "second"})
+		response := markingSend(owner, http.MethodPost, path+"/rules", "")
+		if response.Code != http.StatusBadRequest || errorField(response) != "name" || !strings.Contains(response.Body.String(), "Впишите наименование: пустых строк — 1") {
+			t.Errorf("%s, правило без наименований: %d %s", role, response.Code, response.Body.String())
+		}
+		named := decodeFile(t, markingSend(owner, http.MethodPost, path+"/photo-names", ""), http.StatusOK)
+		if got := named.Rows[0].Cells["name"]; got.Value != "Ботинки" || got.Status != marking.StatusAI || got.By != "claude-sonnet-5-5 · фото" || slot.photos != 1 {
+			t.Errorf("%s, наименование по фото: %+v, запросов %d", role, got, slot.photos)
+		}
+		if named.AI == nil || len(named.AI.Used) != 1 || named.AI.Used[0] != "claude-sonnet-5-5" {
+			t.Errorf("%s, ai: %+v", role, named.AI)
+		}
+	}
+}
+
+// valenkiRow — строка, в которой правило даёт вопросы (сочетания «Кожа» + kind в правиле нет — КП ВЭД, ТН ВЭД, GPC),
+// остальное заполнено; extra — свои ячейки (наименование, ручные правки).
+func valenkiRow(t *testing.T, kind, extra string) string {
+	t.Helper()
+	return fullRows(t, `[{"sourceRow":2,"cells":{"upper":{"value":"Кожа","status":"ok"},"kind":{"value":"`+kind+`","status":"ok"},`+
+		`"child":{"value":"Нет","status":"ok"},"gender":{"value":"Женский","status":"ok"},"usage":{"value":"Зимняя обувь","status":"ok"},`+
+		`"sizes":{"value":"36-1","status":"ok"},"totalPairs":{"value":"1","status":"ok"},`+siteCellsJSON+extra+`}}]`)
+}
+
+// «Заполнить по правилу» через HTTP. Новый файл — без отметки: rulesApplied false, столбцы правила пустые без подписи и
+// вопросов, знаки «Нет». До отметки PUT не считает правило: вопросов правила нет в счётчике ask, ручная правка в
+// столбце правила остаётся. POST …/rules с пустым наименованием — 400 поля name, отметки нет, файл не тронут;
+// с заполненным — 200, rulesApplied true (клиенту — false), правило посчитано и сохранено со счётчиками; повтор — 200. После отметки PUT
+// пересчитывает правило. Смена листа снимает отметку.
+func TestMarkingApplyRulesButton(t *testing.T) {
+	noTempLeft(t)
+	server, repo := markingServer(repository.RoleAdmin)
+	ruleFields := []string{"document", "producer", "kpved", "tnved", "gpc"}
+
+	created := decodeFile(t, serveMarking(server, true, multipartRequest(t, "заказ.xlsx", twoSheetBook(t), "Sheet1")), http.StatusCreated)
+	if created.RulesApplied || repo.files[created.ID].RulesAppliedAt != nil || len(created.Rows) != 1 {
+		t.Fatalf("новый файл: rulesApplied %v, отметка %v, строк %d", created.RulesApplied, repo.files[created.ID].RulesAppliedAt, len(created.Rows))
+	}
+	for _, key := range ruleFields {
+		if got := created.Rows[0].Cells[key]; !reflect.DeepEqual(got, marking.Cell{Status: marking.StatusOK}) {
+			t.Errorf("новый файл, %s: %+v, ожидалась пустая ok-ячейка", key, got)
+		}
+	}
+	for _, key := range []string{"circulationMark", "conformityMark"} {
+		if got := created.Rows[0].Cells[key]; got.Value != "Нет" || got.By != marking.ByRule {
+			t.Errorf("новый файл, %s: %+v", key, got)
+		}
+	}
+	path := markingPath(created.ID)
+	before := *repo.files[created.ID]
+	response := markingSend(server, http.MethodPost, path+"/rules", "")
+	if response.Code != http.StatusBadRequest || errorField(response) != "name" || !strings.Contains(response.Body.String(), "Впишите наименование: пустых строк — 1") ||
+		!reflectEqualFile(before, *repo.files[created.ID]) {
+		t.Errorf("правило без наименования: %d %s", response.Code, response.Body.String())
+	}
+	// Смена листа снимает отметку.
+	rulesApplied(repo, created.ID)
+	if opened := decodeFile(t, markingGet(server, path), http.StatusOK); !opened.RulesApplied {
+		t.Error("отметка не видна в ответе файла")
+	}
+	changed := decodeFile(t, markingSend(server, http.MethodPost, path+"/sheet", `{"sheet":"Второй"}`), http.StatusOK)
+	if changed.RulesApplied || repo.files[created.ID].RulesAppliedAt != nil || len(changed.Rows) != 2 {
+		t.Errorf("после смены листа: rulesApplied %v, отметка %v, строк %d", changed.RulesApplied, repo.files[created.ID].RulesAppliedAt, len(changed.Rows))
+	}
+	for _, row := range changed.Rows {
+		for _, key := range ruleFields {
+			if got := row.Cells[key]; !reflect.DeepEqual(got, marking.Cell{Status: marking.StatusOK}) {
+				t.Errorf("после смены листа, строка %d, %s: %+v", row.SourceRow, key, got)
+			}
+		}
+	}
+
+	// Файл с вопросами правила и ручным КП ВЭД.
+	id := addFile(t, repo, "валенки.xlsx", "[]", "")
+	path = markingPath(id)
+	kpved := `,"kpved":{"value":"мой код","status":"ok","by":"человек"}`
+	human := marking.Cell{Value: "мой код", Status: marking.StatusOK, By: marking.ByHuman}
+	if response := markingSend(server, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+valenkiRow(t, "Валенки", kpved)+`}`); response.Code != http.StatusOK {
+		t.Fatalf("PUT до отметки: %d %s", response.Code, response.Body.String())
+	}
+	if file := repo.files[id]; file.AskCount != 0 || file.ReadyCount != 1 {
+		t.Errorf("до отметки: ask %d, ready %d", file.AskCount, file.ReadyCount)
+	}
+	opened := decodeFile(t, markingGet(server, path), http.StatusOK)
+	ruleCellsMatch(t, "до отметки", opened.Rows[0].Cells, map[string]marking.Cell{"kpved": human, "tnved": {Status: marking.StatusOK},
+		"gpc": {Status: marking.StatusOK}, "document": {Status: marking.StatusOK}})
+	if opened.RulesApplied || opened.Rows[0].Cells["tnved"].Note != "" {
+		t.Errorf("до отметки: rulesApplied %v, ТН ВЭД %+v", opened.RulesApplied, opened.Rows[0].Cells["tnved"])
+	}
+	before = *repo.files[id]
+	if response := markingSend(server, http.MethodPost, path+"/rules", ""); response.Code != http.StatusBadRequest || errorField(response) != "name" ||
+		repo.files[id].RulesAppliedAt != nil || !reflectEqualFile(before, *repo.files[id]) {
+		t.Errorf("правило без наименования: %d %s", response.Code, response.Body.String())
+	}
+
+	named := kpved + `,"name":{"value":"Валенки","status":"fixed","by":"человек"}`
+	if response := markingSend(server, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+valenkiRow(t, "Валенки", named)+`}`); response.Code != http.StatusOK {
+		t.Fatalf("PUT с наименованием: %d %s", response.Code, response.Body.String())
+	}
+	applied := decodeFile(t, markingSend(server, http.MethodPost, path+"/rules", ""), http.StatusOK)
+	if !applied.RulesApplied || repo.files[id].RulesAppliedAt == nil {
+		t.Fatalf("после правила: rulesApplied %v, отметка %v", applied.RulesApplied, repo.files[id].RulesAppliedAt)
+	}
+	if client := decodeFile(t, markingGet(as(repo, 1, repository.RoleClient), path), http.StatusOK); client.RulesApplied {
+		t.Error("клиенту пришла отметка правила")
+	}
+	ask := marking.Cell{Status: marking.StatusAsk}
+	ruleCellsMatch(t, "после правила", applied.Rows[0].Cells, map[string]marking.Cell{"kpved": human, "tnved": ask, "gpc": ask,
+		"document": {Value: "Декларация ЕАЭС № BY/112 11.01. ТР017 122.01 32853, 10.07.2026 – 13.07.2028", Status: marking.StatusOK, By: marking.ByRule}})
+	if note := applied.Rows[0].Cells["tnved"].Note; note != "В правиле нет сочетания «Кожа» + «Валенки»: укажите вручную" {
+		t.Errorf("заметка ТН ВЭД %q", note)
+	}
+	if file := repo.files[id]; file.AskCount != 2 || file.ReadyCount != 0 {
+		t.Errorf("после правила: ask %d, ready %d", file.AskCount, file.ReadyCount)
+	}
+	var stored []marking.Row
+	if err := json.Unmarshal(repo.files[id].TableRows, &stored); err != nil || len(stored) != 1 {
+		t.Fatalf("в БД: %v %s", err, repo.files[id].TableRows)
+	}
+	ruleCellsMatch(t, "в БД", stored[0].Cells, map[string]marking.Cell{"kpved": human, "tnved": ask, "gpc": ask})
+	if again := decodeFile(t, markingSend(server, http.MethodPost, path+"/rules", ""), http.StatusOK); !again.RulesApplied {
+		t.Error("повтор: rulesApplied false")
+	}
+
+	// После отметки PUT пересчитывает правило: ботинки вместо валенок — коды по правилу, ручной КП ВЭД остаётся.
+	response = markingSend(server, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+valenkiRow(t, "Ботинки", named)+`}`)
+	var saved struct {
+		Rows []marking.Row `json:"rows"`
+	}
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &saved) != nil || len(saved.Rows) != 1 {
+		t.Fatalf("PUT после отметки: %d %s", response.Code, response.Body.String())
+	}
+	ruleCellsMatch(t, "PUT после отметки", saved.Rows[0].Cells, map[string]marking.Cell{"kpved": human,
+		"tnved": {Value: "36: 6403911100", Status: marking.StatusOK, By: marking.ByRule}, "gpc": {Value: "10001076", Status: marking.StatusOK, By: marking.ByRule}})
+	if repo.files[id].AskCount != 0 {
+		t.Errorf("после PUT: ask %d", repo.files[id].AskCount)
 	}
 }

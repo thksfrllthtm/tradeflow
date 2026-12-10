@@ -27,7 +27,9 @@ type MarkingFile struct {
 	CheckAI     JSON `gorm:"column:check_ai;type:jsonb"`
 	CheckedAt   *time.Time
 	ReturnedAt  *time.Time // вернули с модерации на доработку; NULL — не возвращали или отправлен снова (миграция 000082)
-	SourceKey   string
+	// RulesAppliedAt — нажали «Заполнить по правилу»: столбцы правила считаются; NULL — ещё нет (миграция 000084).
+	RulesAppliedAt *time.Time
+	SourceKey      string
 	// Строк проверено программой и отпечатки строк на момент проверки (NULL — проверка до отпечатков или её не было).
 	CheckedCount int
 	CheckedRows  JSON `gorm:"type:jsonb"`
@@ -164,10 +166,11 @@ func (r *Repository) updateMarkingFile(ctx context.Context, id int64, values map
 	return result.Error
 }
 
-// MarkingFileCheckState — состояние проверки файла без таблицы: checked_at, checked_rows, remarks; нет — ErrNotFound.
+// MarkingFileCheckState — состояние проверки файла без таблицы: checked_at, checked_rows, remarks и отметка правила
+// rules_applied_at; нет — ErrNotFound.
 func (r *Repository) MarkingFileCheckState(ctx context.Context, id int64) (MarkingFile, error) {
 	var file MarkingFile
-	err := r.db.WithContext(ctx).Model(&MarkingFile{}).Select("checked_at, checked_rows, remarks").Where("id = ?", id).Take(&file).Error
+	err := r.db.WithContext(ctx).Model(&MarkingFile{}).Select("checked_at, checked_rows, remarks, rules_applied_at").Where("id = ?", id).Take(&file).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return file, ErrNotFound
 	}
@@ -237,15 +240,22 @@ func (r *Repository) SaveMarkingTable(ctx context.Context, file *MarkingFile, wi
 	return r.updateMarkingFileOnSheet(ctx, file.ID, file.Sheet, strings.Join(where, " AND "), values, otherwise)
 }
 
-// ReplaceMarkingSheet — таблица, разобранная заново по другому листу: проверка и счётчики этапов сбрасываются.
+// ReplaceMarkingSheet — таблица, разобранная заново по другому листу: проверка, счётчики этапов и отметка правила
+// сбрасываются.
 func (r *Repository) ReplaceMarkingSheet(ctx context.Context, file *MarkingFile) error {
 	return r.updateMarkingFile(ctx, file.ID, map[string]any{
 		"sheets": file.Sheets, "sheet": file.Sheet, "table_rows": file.TableRows,
 		"row_count": file.RowCount, "ready_count": file.ReadyCount, "ask_count": file.AskCount,
 		"remarks": JSON("[]"), "remark_count": 0, "check_count": 0, "check_ai": JSON("{}"),
 		"checked_at": nil, "checked_count": 0, "checked_rows": nil,
-		"sent_count": 0, "processing_count": 0, "received_count": 0,
+		"sent_count": 0, "processing_count": 0, "received_count": 0, "rules_applied_at": nil,
 	})
+}
+
+// MarkMarkingRulesApplied — отметка «Заполнить по правилу» (rules_applied_at — сейчас), только если лист записи — sheet
+// (иначе ErrMarkingSheetChanged: смена листа отметку снимает, а наименования нового листа ещё пустые).
+func (r *Repository) MarkMarkingRulesApplied(ctx context.Context, id int64, sheet string) error {
+	return r.updateMarkingFileOnSheet(ctx, id, sheet, "", map[string]any{"rules_applied_at": time.Now()}, ErrMarkingSheetChanged)
 }
 
 // SaveMarkingCheck — итог проверки: замечания, их число, сколько сочетаний проверено, итог ИИ, отпечатки строк и

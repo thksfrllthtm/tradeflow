@@ -458,6 +458,44 @@ func TestProgramRemarksAddedOption(t *testing.T) {
 	}
 }
 
+// «Наименование» — список сайта из 27 значений (options.json) в Fields(); поле не из fixedFields: своё значение
+// добавляется. Проверка программой: пустое наименование — без замечания (поле необязательное), не из списка — «нет в
+// списке» (в другом регистре — с предложением), добавленное значение принимается.
+func TestNameOptions(t *testing.T) {
+	ctx := context.Background()
+	s, _ := optionsService(t, nil)
+	want := []string{"Сапоги", "Полусапоги", "Ботинки", "Полуботинки", "Туфли", "Туфли-лодочки", "Мокасины", "Сандалии", "Сандалеты",
+		"Кроссовки", "Полуботинки (Лоферы)", "Полуботинки(Слипоны)", "Полуботинки(Кроссовки)", "Полуботинки(Кеды)", "Туфли (Балетки)",
+		"Туфли (Танкетки)", "Туфли (Мокасы)", "Туфли домашние (тапочки)", "Туфли летние открытые (Сабо)", "Туфли летние открытые (Мюли)",
+		"Туфли летние открытые (Босоножки)", "Пантолеты (Сланцы)", "Пантолеты (шлепанцы)", "Полусапоги(Дутыши)", "Полусапоги(Угги)",
+		"Полусапоги(Ботильоны)", "Полусапоги(Дутики)"}
+	field := fieldByKey(t, "name")
+	if field.Title != "Наименование" || !slices.Equal(field.Options, want) || !slices.Equal(Options("name"), want) {
+		t.Errorf("поле %q: %d значений %v", field.Title, len(field.Options), field.Options)
+	}
+
+	remarks := func(name string) string {
+		return remarkText(programRemarks([]Row{shoeRow(2, map[string]Cell{"name": okCell("", name)})}))
+	}
+	for _, tc := range []struct{ name, want string }{
+		{"", ""},
+		{"   ", ""},
+		{"Полуботинки(Кеды)", ""},
+		{"Мюли", "[2]|name|Значения «Мюли» нет в списке сайта — выберите значение из списка||false"},
+		{"ботинки", "[2]|name|Значения «ботинки» нет в списке сайта — выберите значение из списка|Ботинки|false"},
+	} {
+		if got := remarks(tc.name); got != tc.want {
+			t.Errorf("наименование %q: %q, ожидалось %q", tc.name, got, tc.want)
+		}
+	}
+	if _, _, err := s.AddOption(ctx, "name", "Мюли", 1); err != nil {
+		t.Fatalf("добавить наименование: %v", err)
+	}
+	if got := remarks("Мюли"); got != "" {
+		t.Errorf("добавленное наименование: %s", got)
+	}
+}
+
 // Встроенные списки не портятся: ни добавлением, ни правкой среза, полученного из Options и setOptions.
 func TestBuiltinOptionsIntact(t *testing.T) {
 	ctx := context.Background()

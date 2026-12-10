@@ -9,7 +9,7 @@ import { MarkingPage } from './MarkingPage'
 // Сеть подменена; шапка с курсами валют не нужна — заглушка.
 vi.mock('./markingApi', () => ({ markingApi: {
   file: vi.fn(), takeCreated: vi.fn(), saveFile: vi.fn(), changeSheet: vi.fn(), checkFile: vi.fn(),
-  photos: vi.fn(), photoUrl: vi.fn(), photoKinds: vi.fn(), submitFile: vi.fn(), returnFile: vi.fn(),
+  photos: vi.fn(), photoUrl: vi.fn(), photoKinds: vi.fn(), photoNames: vi.fn(), applyRules: vi.fn(), submitFile: vi.fn(), returnFile: vi.fn(),
   takeFile: vi.fn(), releaseFile: vi.fn(), withdrawFile: vi.fn(),
   addOption: vi.fn(), renameOption: vi.fn(), deleteOption: vi.fn(),
 } }))
@@ -26,7 +26,7 @@ const cell = (source: string, value: string, status: MarkingCell['status'], extr
 // Пол строки 2 решил ИИ.
 function sample(extra: Partial<MarkingFile> = {}): MarkingFile {
   return {
-    id: 12, check: null, hasSource: true, photoKinds: true, sent: false, createdBy: 7, returnedAt: null, createdByName: 'Alina', createdAt: '2026-11-28T10:00:00Z',
+    id: 12, check: null, hasSource: true, photoKinds: true, rulesApplied: true, sent: false, createdBy: 7, returnedAt: null, createdByName: 'Alina', createdAt: '2026-11-28T10:00:00Z',
     importerId: null, importerName: '', free: false,
     fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1',
     fields: [
@@ -220,9 +220,10 @@ const mainButton = () => within(headActions()).queryAllByRole('button').find((bu
 // Главная не клиенту после чистой проверки — пока заглушка без действия.
 const SEND = 'Отправить на получение маркировки'
 const sendButton = () => within(headActions()).queryByRole('button', { name: SEND }) as HTMLButtonElement | null
-// Путь файла в шапке: остановки «Вопросы», «Проверка» (кнопки, aria-label «… — текущий шаг / пройдено / впереди»), «На модерацию»
-// (не кнопка: подпись и скрытый текст .sr-only « — впереди»), подпись под «Проверкой».
-type Stop = 'Вопросы' | 'Проверка' | 'На модерацию'
+// Путь файла в шапке: остановки «Вопросы», «Проверка» (кнопки, aria-label «… — текущий шаг / пройдено / впереди»), дальше
+// клиенту «На модерацию», сотруднику «Наименование» и «По правилу» (не кнопки: подпись и скрытый текст .sr-only « — впереди»),
+// подпись под «Проверкой».
+type Stop = 'Вопросы' | 'Проверка' | 'На модерацию' | 'Наименование' | 'По правилу'
 const path = () => screen.getByRole('navigation', { name: 'Путь файла' })
 const pathStop = (name: Stop) => [...path().querySelectorAll<HTMLElement>('.mk-path-stop')]
   .find((stop) => stop.querySelector('.mk-path-label')?.textContent === name) as HTMLElement
@@ -230,8 +231,9 @@ const pathState = (name: Stop) => {
   const stop = pathStop(name)
   return (stop.getAttribute('aria-label') ?? `${name}${stop.querySelector('.sr-only')?.textContent}`).replace(/^.* — /, '')
 }
-// Состояния трёх остановок одной строкой: «Вопросы: текущий шаг · Проверка: впереди · На модерацию: впереди».
-const pathStates = () => (['Вопросы', 'Проверка', 'На модерацию'] as const).map((name) => `${name}: ${pathState(name)}`).join(' · ')
+// Состояния всех остановок одной строкой: «Вопросы: текущий шаг · Проверка: впереди · На модерацию: впереди».
+const pathStates = () => [...path().querySelectorAll('.mk-path-stop .mk-path-label')]
+  .map((label) => label.textContent as Stop).map((name) => `${name}: ${pathState(name)}`).join(' · ')
 // Нерешённых решений по «Сделано X из Y · осталось N» во вкладке «Вопросы» (N = Y − X); вкладки или вопросов нет — 0.
 const asksLeft = () => {
   const m = document.querySelector('.mk-side-progress p')?.textContent?.match(/^Сделано (\d+) из (\d+) · осталось (\d+)$/)
@@ -4334,30 +4336,32 @@ describe('MarkingPage', () => {
       { rows: [5], field: 'upper', text: 'Не из списка' },
     ]
 
-    it('три состояния пути: вопросы сайта есть — «Вопросы» текущий, «Проверка» впереди, главная «Ответить на N»', async () => {
+    // Сотрудник: четыре остановки. Старый сервер (rulesApplied по умолчанию true) без столбца «Наименование» — обе последние пройдены.
+    it('состояния пути: вопросы сайта есть — «Вопросы» текущий, «Проверка» впереди, главная «Ответить на N»', async () => {
       await openFile()
 
-      expect(pathStates()).toBe('Вопросы: текущий шаг · Проверка: впереди · На модерацию: впереди')
+      expect(pathStates()).toBe('Вопросы: текущий шаг · Проверка: впереди · Наименование: пройдено · По правилу: пройдено')
       expect(pathCheckNote()).toBeNull()
       expect(mainButton()).toBe(answerButton())
       expect(answerButton()?.textContent).toBe('Ответить на 3')
-      // «Вопросы» и «Проверка» — кнопки, «На модерацию» — нет.
-      expect([pathStop('Вопросы').tagName, pathStop('Проверка').tagName, pathStop('На модерацию').tagName]).toEqual(['BUTTON', 'BUTTON', 'SPAN'])
+      // «Вопросы» и «Проверка» — кнопки, «Наименование» и «По правилу» — нет; номера по порядку.
+      expect([pathStop('Вопросы').tagName, pathStop('Проверка').tagName, pathStop('Наименование').tagName, pathStop('По правилу').tagName]).toEqual(['BUTTON', 'BUTTON', 'SPAN', 'SPAN'])
+      expect(pathStop('Вопросы').querySelector('.mk-path-dot')?.textContent).toBe('1')
     })
 
-    it('три состояния пути: вопросов нет, проверки не было — «Вопросы» пройден, «Проверка» текущая, главная «Проверить»', async () => {
+    it('состояния пути: вопросов нет, проверки не было — «Вопросы» пройден, «Проверка» текущая, главная «Проверить»', async () => {
       await openFile(answered())
 
-      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · На модерацию: впереди')
+      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · Наименование: пройдено · По правилу: пройдено')
       expect(pathCheckNote()).toBeNull()
       expect(answerButton()).toBeNull()
       expect(mainButton()).toBe(within(headActions()).getByRole('button', { name: 'Проверить' }))
     })
 
-    it('три состояния пути: проверено чисто — обе пройдены, «На модерацию» текущий, «замечаний нет», главная «Отправить на получение маркировки»', async () => {
+    it('состояния пути: проверено чисто — обе пройдены, «замечаний нет», главная «Отправить на получение маркировки»', async () => {
       await openFile(answered({ check: checked() }))
 
-      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: пройдено · На модерацию: текущий шаг')
+      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: пройдено · Наименование: пройдено · По правилу: пройдено')
       expect(pathCheckNote()).toBe('замечаний нет')
       expect(mainButton()).toBe(sendButton())
       expect(sendButton()?.disabled).toBe(false)
@@ -4366,7 +4370,7 @@ describe('MarkingPage', () => {
     it('проверено с замечаниями — «Проверка» текущая с числом замечаний, главной кнопки нет', async () => {
       await openFile(answered({ check: checked(remarks) }))
 
-      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · На модерацию: впереди')
+      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · Наименование: пройдено · По правилу: пройдено')
       expect(pathCheckNote()).toBe('2 замечания')
       expect(mainButton()).toBeNull()
     })
@@ -7150,8 +7154,8 @@ describe('MarkingPage: поля правила маркировок', () => {
     expect(moreNote('Отправить на модерацию')).toBe('сначала проверьте таблицу')
     expect(within(sidePanel('Вопросы')).getByRole('button', { name: 'Впишите значения по правилу: нет значения по правилу, впишите вручную, 1 строка' })).toBeTruthy()
     expect(asksLeft()).toBe(1)
-    // В пути «Вопросы» не пройдены, пока есть вопрос правила; «Проверку» он не держит.
-    expect(pathStates()).toBe('Вопросы: текущий шаг · Проверка: текущий шаг · На модерацию: впереди')
+    // В пути «Вопросы» не пройдены, пока есть вопрос правила; «Проверку» он не держит. «По правилу» до чистой проверки — впереди.
+    expect(pathStates()).toBe('Вопросы: текущий шаг · Проверка: текущий шаг · Наименование: пройдено · По правилу: впереди')
     expect(tabCount('С вопросами')).toBe(1)
     fireEvent.keyDown(document.body, { key: 'F8', code: 'F8' })
     expect(dialog('Документ соответствия')).toBeTruthy()
@@ -7919,8 +7923,8 @@ describe('MarkingPage: заказ клиента и модерация', () => {
     await waitFor(() => expect(queryMoreItem('Вернуть клиенту на доработку')).not.toBeNull())
     expect(queryMoreItem('Отправить на модерацию')).toBeNull()
     expect(screen.queryByText(notice)).toBeNull()
-    // Отправленный заказ у сотрудника — «На модерацию» пройдено.
-    expect(pathState('На модерацию')).toBe('пройдено')
+    // У сотрудника остановки «На модерацию» нет (дальше — «Наименование» и «По правилу»).
+    expect(pathStop('На модерацию')).toBeUndefined()
     await chooseOne(user, 'Пол', 4, 'Женский')
     expect(tableCell(4, 'Пол')).toBe('Женский')
   })
@@ -8161,8 +8165,8 @@ describe('MarkingPage: заказ за импортером', () => {
     expect(note.className).toBe('alert warn')
     expect(within(note).getByRole('button', { name: 'Взять в работу' }).className).toBe('secondary sm')
     expect(screen.queryByText('Заказ на модерации у импортера: изменения недоступны')).toBeNull()
-    // Заказ клиента уже отправлен: у импортера «На модерацию» пройдено.
-    expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · На модерацию: пройдено')
+    // У импортера после «Проверки» — «Наименование» и «По правилу» (старый сервер без столбца — пройдены).
+    expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · Наименование: пройдено · По правилу: пройдено')
     await expectReadOnly(user)
   })
 
@@ -8541,5 +8545,284 @@ describe('MarkingPage: значения списка из окошка ячей�
       expect(within(popup).queryAllByRole('button', { name: /^(Переименовать|Удалить) «/ })).toEqual([])
       cleanup()
     }
+  })
+})
+
+describe('MarkingPage: «Наименование» и «Заполнить по правилу» (сотрудник)', () => {
+  const client: User = { ...admin, id: 9, role: 'client' }
+  const clean: MarkingCheck = { remarks: [], checked: 3, ai: { used: [], error: '' } }
+  const thumb = 'data:image/jpeg;base64,AAAA'
+  // Столбец «Наименование» первым; names — наименования строк 2–5 по порядку ('' — пустое). По умолчанию вопросов нет,
+  // проверено чисто.
+  function named(names: string[], extra: Partial<MarkingFile> = {}, base = answered({ check: clean, ...extra })): MarkingFile {
+    base.fields = [{ key: 'name', title: 'Наименование' }, ...base.fields]
+    base.rows.forEach((row, i) => { row.cells.name = cell('', names[i], 'ok') })
+    return base
+  }
+  // Поле правила «Документ соответствия» последним; cells — ячейки строк 2–5.
+  function withDocument(data: MarkingFile, cells: MarkingCell[]): MarkingFile {
+    data.fields = [...data.fields, { key: 'document', title: 'Документ соответствия', rule: true }]
+    data.rows.forEach((row, i) => { row.cells.document = cells[i] })
+    return data
+  }
+  const rule = (value: string) => cell('', value, 'ok', { by: 'правило' })
+  const FULL = ['Ботинки', 'Сапоги', 'Кроссовки', 'Кеды']
+  // Подпись главной кнопки в покое (у кнопки с загрузкой вторая подпись лежит рядом); нет — null.
+  const mainLabel = () => {
+    const button = mainButton()
+    return button ? (button.querySelector('.btn-swap > span:first-child') ?? button).textContent : null
+  }
+  const NEW_BUTTONS = /^(Поставить наименования|Вписать наименование|Заполнить по правилу)/
+  const noNewButtons = () => expect(screen.queryAllByRole('button', { name: NEW_BUTTONS })).toEqual([])
+  // Превью пришли: столбец «Фото» с кнопкой хотя бы у одной строки.
+  const photosShown = () => screen.findAllByRole('button', { name: /^Фото строки/ })
+
+  it('пустые наименования и фото у пустой строки — «Поставить наименования»: photoNames, наименования из ответа, затем «Заполнить по правилу»', async () => {
+    photos.mockResolvedValue({ 3: thumb })
+    const { user } = await openFile(named(['', '', 'Кроссовки', 'Кеды'], { rulesApplied: false }))
+    await photosShown()
+    expect(mainLabel()).toBe('Поставить наименования')
+    let finish: (value: MarkingFile) => void = () => undefined
+    vi.mocked(markingApi.photoNames).mockReturnValue(new Promise((resolve) => { finish = resolve }))
+
+    await user.click(mainButton() as HTMLElement)
+
+    expect(markingApi.photoNames).toHaveBeenCalledWith(12)
+    expect(photoKinds).not.toHaveBeenCalled()
+    expect(saveFile).not.toHaveBeenCalled()
+    // Пока идёт — таблицы нет, статус «Ставим наименования…».
+    expect(screen.queryByRole('grid')).toBeNull()
+    expect(document.querySelector('.mk-status-line')?.textContent).toBe('Ставим наименования…')
+    await act(async () => finish(named(FULL, { rulesApplied: false })))
+
+    expect([2, 3, 4, 5].map((row) => tableCell(row, 'Наименование'))).toEqual(FULL)
+    expect(document.querySelector('.mk-status-line')).toBeNull()
+    expect(mainLabel()).toBe('Заполнить по правилу')
+    expect(markingApi.applyRules).not.toHaveBeenCalled()
+  })
+
+  it('«Поставить наименования»: сбой ИИ в ответе — предупреждение, как после «Оценить по фото»; ошибка запроса — ошибка страницы', async () => {
+    photos.mockResolvedValue({ 2: thumb })
+    vi.mocked(markingApi.photoNames).mockResolvedValue(named(['', 'Сапоги', 'Кроссовки', 'Кеды'], { ai: { used: [], error: 'таймаут Gemini' } }))
+    const { user } = await openFile(named(['', '', 'Кроссовки', 'Кеды']))
+    await photosShown()
+
+    await user.click(within(headActions()).getByRole('button', { name: 'Поставить наименования' }))
+
+    expect(await screen.findByText('ИИ не ответил: таймаут Gemini, нерешённое оставлено человеку')).toBeTruthy()
+    expect(tableCell(3, 'Наименование')).toBe('Сапоги')
+    cleanup()
+
+    photos.mockResolvedValue({ 2: thumb })
+    vi.mocked(markingApi.photoNames).mockRejectedValue(new Error('Модель для фото не настроена'))
+    const second = await openFile(named(['', '', 'Кроссовки', 'Кеды']))
+    await photosShown()
+
+    await second.user.click(within(headActions()).getByRole('button', { name: 'Поставить наименования' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe('Модель для фото не настроена')
+    expect(screen.getByRole('grid')).toBeTruthy()
+    expect(mainLabel()).toBe('Поставить наименования')
+  })
+
+  it('«Поставить наименования» без сбоя ИИ, строка с фото осталась пустой — «Вписать наименование · 1», повтора нет', async () => {
+    photos.mockResolvedValue({ 2: thumb })
+    vi.mocked(markingApi.photoNames).mockResolvedValue(named(['', 'Сапоги', 'Кроссовки', 'Кеды']))
+    const { user } = await openFile(named(['', '', 'Кроссовки', 'Кеды']))
+    await photosShown()
+
+    await user.click(within(headActions()).getByRole('button', { name: 'Поставить наименования' }))
+
+    await waitFor(() => expect(mainLabel()).toBe('Вписать наименование · 1'))
+    await user.click(mainButton() as HTMLElement)
+    expect(markingApi.photoNames).toHaveBeenCalledTimes(1)
+    expect(activeCell()).toBe('Наименование, строка 1')
+  })
+
+  it('«Поставить наименования» со сбоем ИИ: пустых стало меньше — можно повторить; столько же — «Вписать наименование · N»', async () => {
+    photos.mockResolvedValue({ 2: thumb, 3: thumb })
+    vi.mocked(markingApi.photoNames).mockResolvedValue(named(['', 'Сапоги', '', 'Кеды'], { ai: { used: [], error: 'не успели за 4 мин' } }))
+    const { user } = await openFile(named(['', '', '', 'Кеды']))
+    await photosShown()
+
+    await user.click(within(headActions()).getByRole('button', { name: 'Поставить наименования' }))
+
+    await screen.findByText('ИИ не ответил: не успели за 4 мин, нерешённое оставлено человеку')
+    expect(mainLabel()).toBe('Поставить наименования')
+    cleanup()
+
+    photos.mockResolvedValue({ 2: thumb, 3: thumb })
+    vi.mocked(markingApi.photoNames).mockResolvedValue(named(['', '', '', 'Кеды'], { ai: { used: [], error: 'таймаут Gemini' } }))
+    const second = await openFile(named(['', '', '', 'Кеды']))
+    await photosShown()
+
+    await second.user.click(within(headActions()).getByRole('button', { name: 'Поставить наименования' }))
+
+    await waitFor(() => expect(mainLabel()).toBe('Вписать наименование · 3'))
+  })
+
+  it('наименование из одних пробелов — пустое: «Вписать наименование · 1», а не «Заполнить по правилу»', async () => {
+    await openFile(named(['  ', 'Сапоги', 'Кроссовки', 'Кеды'], { rulesApplied: false }))
+
+    await waitFor(() => expect(mainLabel()).toBe('Вписать наименование · 1'))
+  })
+
+  it('пока превью грузятся — считается, что фото есть: «Поставить наименования»', async () => {
+    photos.mockReturnValue(new Promise(() => undefined))
+    await openFile(named(['', '', 'Кроссовки', 'Кеды']))
+
+    expect(mainLabel()).toBe('Поставить наименования')
+  })
+
+  it('фото только у строк с наименованием — «Вписать наименование · N»: активной становится ячейка первой пустой строки, окошка нет', async () => {
+    // Фото у строки 2, а пустые наименования — у строк 3 и 4.
+    photos.mockResolvedValue({ 2: thumb })
+    const { user } = await openFile(named(['Ботинки', '', '', 'Кеды']))
+    await photosShown()
+    expect(mainLabel()).toBe('Вписать наименование · 2')
+
+    await user.click(mainButton() as HTMLElement)
+
+    expect(activeCell()).toBe('Наименование, строка 2')
+    noDialog()
+    expect(markingApi.photoNames).not.toHaveBeenCalled()
+  })
+
+  it('превью нет совсем — «Вписать наименование · N»', async () => {
+    await openFile(named(['', 'Сапоги', '', '']))
+
+    await waitFor(() => expect(mainLabel()).toBe('Вписать наименование · 3'))
+  })
+
+  it('фото есть, но оценка по фото выключена или исходник не хранится — «Вписать наименование · N», а не «Поставить наименования»', async () => {
+    for (const extra of [{ photoKinds: false }, { hasSource: false }]) {
+      photos.mockResolvedValue({ 2: thumb, 3: thumb })
+      await openFile(named(['', '', 'Кроссовки', 'Кеды'], extra))
+      await photosShown()
+      expect(mainLabel()).toBe('Вписать наименование · 2')
+      expect(within(headActions()).queryByRole('button', { name: 'Поставить наименования' })).toBeNull()
+      cleanup()
+    }
+  })
+
+  it('наименования стоят, правило не применено — «Заполнить по правилу»: applyRules; ответ с вопросом правила — «Ответить на 1», ответили — SEND', async () => {
+    vi.mocked(markingApi.applyRules).mockResolvedValue(withDocument(named(FULL), [rule('Д-1'), rule('Д-1'), rule('Д-1'), cell('', '', 'ask')]))
+    const { user } = await openFile(named(FULL, { rulesApplied: false }))
+    expect(mainLabel()).toBe('Заполнить по правилу')
+
+    await user.click(mainButton() as HTMLElement)
+
+    expect(markingApi.applyRules).toHaveBeenCalledWith(12)
+    await waitFor(() => expect(mainLabel()).toBe('Ответить на 1'))
+    expect(tableCell(2, 'Документ')).toBe('Д-1')
+    expect(sendButton()).toBeNull()
+  })
+
+  it('«Заполнить по правилу»: ответ без вопросов правила — «Отправить на получение маркировки»', async () => {
+    vi.mocked(markingApi.applyRules).mockResolvedValue(withDocument(named(FULL), [rule('Д-1'), rule('Д-1'), rule('Д-2'), rule('Д-2')]))
+    const { user } = await openFile(named(FULL, { rulesApplied: false }))
+
+    await user.click(within(headActions()).getByRole('button', { name: 'Заполнить по правилу' }))
+
+    await waitFor(() => expect(mainButton()).toBe(sendButton()))
+    expect(pathStates()).toBe('Вопросы: пройдено · Проверка: пройдено · Наименование: пройдено · По правилу: пройдено')
+  })
+
+  it('пока идёт «Заполнить по правилу» — правки таблицы не принимаются', async () => {
+    let finish: (value: MarkingFile) => void = () => undefined
+    vi.mocked(markingApi.applyRules).mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    const { user } = await openFile(named(FULL, { rulesApplied: false }))
+
+    await user.click(mainButton() as HTMLElement)
+    expect(within(headActions()).getByRole('button', { name: 'Заполняем…' })).toBeTruthy()
+    await user.click(cellButton('Размеры', 2))
+    await user.keyboard('{Delete}')
+
+    expect(tableCell(2, 'Размеры')).toBe('36-40')
+    expect(saveFile).not.toHaveBeenCalled()
+    await act(async () => finish(named(FULL)))
+    expect(mainButton()).toBe(sendButton())
+  })
+
+  it('ошибка «Заполнить по правилу» — сообщение сервера на странице, главная остаётся «Заполнить по правилу»', async () => {
+    vi.mocked(markingApi.applyRules).mockRejectedValue(new Error('Впишите наименование: пустых строк — 2'))
+    const { user } = await openFile(named(FULL, { rulesApplied: false }))
+
+    await user.click(mainButton() as HTMLElement)
+
+    expect((await screen.findByRole('alert')).textContent).toBe('Впишите наименование: пустых строк — 2')
+    expect(mainLabel()).toBe('Заполнить по правилу')
+    expect((mainButton() as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  describe('состояния пути сотрудника', () => {
+    it('проверка не пройдена — «Наименование» и «По правилу» впереди, главная «Проверить»', async () => {
+      await openFile(named(['', '', 'Кроссовки', 'Кеды'], { check: null, rulesApplied: false }))
+
+      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · Наименование: впереди · По правилу: впереди')
+      expect(mainLabel()).toBe('Проверить')
+    })
+
+    it('пустые наименования (правило применено) — «Наименование» текущий, «По правилу» впереди', async () => {
+      await openFile(named(['', 'Сапоги', 'Кроссовки', 'Кеды']))
+
+      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: пройдено · Наименование: текущий шаг · По правилу: впереди')
+    })
+
+    it('наименования стоят, правило не применено — «Наименование» текущий, «По правилу» впереди', async () => {
+      await openFile(named(FULL, { rulesApplied: false }))
+
+      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: пройдено · Наименование: текущий шаг · По правилу: впереди')
+    })
+
+    it('правило применено, остался вопрос правила — «Наименование» пройдено, «По правилу» текущий', async () => {
+      await openFile(withDocument(named(FULL), [rule('Д-1'), rule('Д-1'), rule('Д-1'), cell('', '', 'ask')]))
+
+      expect(pathStates()).toBe('Вопросы: текущий шаг · Проверка: пройдено · Наименование: пройдено · По правилу: текущий шаг')
+      expect(mainLabel()).toBe('Ответить на 1')
+    })
+
+    it('всё готово — все остановки пройдены, главная «Отправить на получение маркировки»', async () => {
+      await openFile(withDocument(named(FULL), [rule('Д-1'), rule('Д-1'), rule('Д-1'), rule('Д-1')]))
+
+      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: пройдено · Наименование: пройдено · По правилу: пройдено')
+      expect(mainButton()).toBe(sendButton())
+    })
+  })
+
+  it('клиент: путь из трёх остановок, новых кнопок нет, photoNames и applyRules не вызываются', async () => {
+    photos.mockResolvedValue({ 2: thumb, 3: thumb })
+    const { user } = await openFile(named(['', '', 'Кроссовки', 'Кеды'], { rulesApplied: false }), client)
+    await photosShown()
+
+    expect(pathStates()).toBe('Вопросы: пройдено · Проверка: пройдено · На модерацию: текущий шаг')
+    expect(mainLabel()).toBe('Отправить на модерацию')
+    noNewButtons()
+    await user.click(mainButton() as HTMLElement)
+    expect(submitFile).toHaveBeenCalledWith(12)
+    expect(markingApi.photoNames).not.toHaveBeenCalled()
+    expect(markingApi.applyRules).not.toHaveBeenCalled()
+  })
+
+  it('проверка не чистая — новых кнопок нет: вопросы сайта — «Ответить на N», замечания — главной нет, проверки не было — «Проверить»', async () => {
+    photos.mockResolvedValue({ 2: thumb })
+    await openFile(named(['', '', '', ''], { rulesApplied: false, check: clean }, sample({ check: clean, rulesApplied: false })))
+    await photosShown()
+    expect(mainLabel()).toBe('Ответить на 3')
+    noNewButtons()
+    cleanup()
+
+    photos.mockResolvedValue({ 2: thumb })
+    await openFile(named(['', '', '', ''], { rulesApplied: false, check: { ...clean, remarks: [{ rows: [5], field: 'upper', text: 'Не из списка' }] } }))
+    await photosShown()
+    expect(mainButton()).toBeNull()
+    noNewButtons()
+    cleanup()
+
+    photos.mockResolvedValue({ 2: thumb })
+    await openFile(named(['', '', '', ''], { rulesApplied: false, check: { ...clean, stale: true } }))
+    await photosShown()
+    expect(mainLabel()).toBe('Проверить')
+    noNewButtons()
   })
 })

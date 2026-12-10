@@ -1,12 +1,16 @@
 package marking
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 )
 
@@ -294,4 +298,203 @@ func TestRulesValidate(t *testing.T) {
 	if err := rules.validate(); err != nil || rules.Groups[0].KPVED != "15.20.13" || rules.Groups[0].Upper[0] != "Кожа" {
 		t.Errorf("пробелы не обрезаны: %v %+v", err, rules.Groups[0])
 	}
+}
+
+// MarkMarkingRulesApplied — как условный UPDATE репозитория: отметка правила только на том же листе.
+func (r *kindFiles) MarkMarkingRulesApplied(_ context.Context, id int64, sheet string) error {
+	if id != r.file.ID {
+		return repository.ErrNotFound
+	}
+	if sheet != r.file.Sheet {
+		return repository.ErrMarkingSheetChanged
+	}
+	now := time.Now()
+	r.file.RulesAppliedAt = &now
+	return nil
+}
+
+// sheetRaceFiles — лист файла меняют между чтением файла и отметкой правила.
+type sheetRaceFiles struct{ *kindFiles }
+
+func (r sheetRaceFiles) MarkMarkingRulesApplied(ctx context.Context, id int64, sheet string) error {
+	r.file.Sheet = "Второй"
+	return r.kindFiles.MarkMarkingRulesApplied(ctx, id, sheet)
+}
+
+// afterMarkFiles — после отметки правила, до записи таблицы сервисом, файл меняют (change): правка из другой вкладки.
+type afterMarkFiles struct {
+	*kindFiles
+	change func(*repository.MarkingFile)
+}
+
+func (r afterMarkFiles) MarkMarkingRulesApplied(ctx context.Context, id int64, sheet string) error {
+	if err := r.kindFiles.MarkMarkingRulesApplied(ctx, id, sheet); err != nil {
+		return err
+	}
+	r.change(&r.file)
+	return nil
+}
+
+// buttonRows — две строки заказа с наименованиями names: кожаные женские ботинки 36-1, 38-1 с ручным КП ВЭД (правило
+// считает их без вопросов) и кожаные валенки (сочетания в правиле нет — три вопроса правила).
+func buttonRows(names ...string) []Row {
+	kpved := Cell{Value: "мой код", Status: StatusOK, By: ByHuman}
+	boots := shoeRow(2, map[string]Cell{"upper": okCell("Кожа", "Кожа"), "kind": okCell("Ботинки", "Ботинки"),
+		"sizes": okCell("", "36-1, 38-1"), "totalPairs": okCell("2", "2"), "kpved": kpved, "name": {Value: names[0], Status: StatusOK}})
+	valenki := shoeRow(3, map[string]Cell{"upper": okCell("Кожа", "Кожа"), "kind": okCell("Валенки", "Валенки"),
+		"usage": okCell("", "Зимняя обувь"), "name": {Value: names[1], Status: StatusOK}})
+	return []Row{boots, valenki}
+}
+
+// «Заполнить по правилу» на уровне сервиса. До отметки: столбцы правила пустые ok без подписи и вопросов, ручная правка
+// человека остаётся, знаки — «Нет», вопросов правила нет в счётчике ask. Пустое наименование хоть в одной строке —
+// ошибка поля name с числом пустых строк (пробелы — пусто), отметки нет и ничего не записано. Наименования заполнены —
+// отметка, правило посчитано и сохранено со счётчиками; повтор — не ошибка и без записи; после отметки сохранение
+// пересчитывает правило.
+func TestApplyFileRules(t *testing.T) {
+	ctx := context.Background()
+	svc, files := kindService(t, buttonRows("", ""), nil, sonnet(nil), &fakeModel{name: "second"})
+	human := Cell{Value: "мой код", Status: StatusOK, By: ByHuman}
+	empty := Cell{Status: StatusOK}
+	no := Cell{Value: "Нет", Status: StatusOK, By: ByRule}
+
+	view, err := svc.File(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.RulesApplied || len(view.Rows) != 2 {
+		t.Fatalf("rulesApplied %v, строк %d", view.RulesApplied, len(view.Rows))
+	}
+	before := map[int]map[string]Cell{
+		2: {"document": empty, "producer": empty, "kpved": human, "tnved": empty, "gpc": empty, "circulationMark": no, "conformityMark": no},
+		3: {"document": empty, "producer": empty, "kpved": empty, "tnved": empty, "gpc": empty, "circulationMark": no, "conformityMark": no},
+	}
+	for _, row := range view.Rows {
+		for key, want := range before[row.SourceRow] {
+			if got := row.Cells[key]; got.Value != want.Value || got.Status != want.Status || got.By != want.By || got.Note != "" || got.Options != nil {
+				t.Errorf("до отметки, строка %d, %s: %+v, ожидалось %+v", row.SourceRow, key, got, want)
+			}
+		}
+	}
+	if _, _, err := svc.SaveFile(ctx, 1, "Sheet1", buttonRows("", ""), nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if files.file.AskCount != 0 || files.file.ReadyCount != 2 || files.file.RulesAppliedAt != nil {
+		t.Errorf("до отметки: ask %d, ready %d, отметка %v", files.file.AskCount, files.file.ReadyCount, files.file.RulesAppliedAt)
+	}
+
+	saves := files.saves
+	for _, tc := range []struct {
+		names []string
+		want  string
+	}{
+		{[]string{"", ""}, "Впишите наименование: пустых строк — 2"},
+		{[]string{"Ботинки", "  "}, "Впишите наименование: пустых строк — 1"},
+	} {
+		if _, _, err := svc.SaveFile(ctx, 1, "Sheet1", buttonRows(tc.names...), nil, false); err != nil {
+			t.Fatal(err)
+		}
+		saves++
+		_, err := svc.ApplyFileRules(ctx, 1)
+		var validation *service.ValidationError
+		if !errors.As(err, &validation) || validation.Field != "name" || validation.Message != tc.want {
+			t.Errorf("наименования %q: ошибка %v, ожидалось %q", tc.names, err, tc.want)
+		}
+		if files.file.RulesAppliedAt != nil || files.saves != saves {
+			t.Errorf("наименования %q: отметка %v, сохранений %d", tc.names, files.file.RulesAppliedAt, files.saves)
+		}
+	}
+
+	if _, _, err := svc.SaveFile(ctx, 1, "Sheet1", buttonRows("Ботинки", "Валенки"), nil, false); err != nil {
+		t.Fatal(err)
+	}
+	saves++
+	view, err = svc.ApplyFileRules(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !view.RulesApplied || files.file.RulesAppliedAt == nil || files.saves != saves+1 {
+		t.Fatalf("после отметки: rulesApplied %v, отметка %v, сохранений %d", view.RulesApplied, files.file.RulesAppliedAt, files.saves)
+	}
+	// Валенки: КП ВЭД, ТН ВЭД и GPC — вопросы правила, теперь в счётчике.
+	if files.file.AskCount != 3 || files.file.ReadyCount != 1 {
+		t.Errorf("после отметки: ask %d, ready %d", files.file.AskCount, files.file.ReadyCount)
+	}
+	stored, err := fileRows(files.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := "В правиле нет сочетания «Кожа» + «Валенки»: укажите вручную"
+	for where, rows := range map[string][]Row{"ответ": view.Rows, "в базе": stored} {
+		checkRuleCells(t, rows[0], map[string]Cell{"kpved": human, "tnved": byRule("36: 6403911100; 38: 6403911800"), "gpc": byRule("10001076")})
+		checkRuleCells(t, rows[1], map[string]Cell{"kpved": askRule("", note), "tnved": askRule("", note), "gpc": askRule("", note)})
+		if rows[0].Cells["document"].By != ByRule || rows[0].Cells["document"].Value == "" {
+			t.Errorf("%s: документ %+v", where, rows[0].Cells["document"])
+		}
+	}
+
+	saves = files.saves
+	if view, err := svc.ApplyFileRules(ctx, 1); err != nil || !view.RulesApplied || files.saves != saves {
+		t.Errorf("повтор: %v, сохранений %d", err, files.saves-saves)
+	}
+
+	// После отметки сохранение пересчитывает правило: другой размерный ряд — другой ТН ВЭД.
+	rows := buttonRows("Ботинки", "Валенки")
+	rows[0].Cells["sizes"] = okCell("", "36-2")
+	saved, _, err := svc.SaveFile(ctx, 1, "Sheet1", rows, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkRuleCells(t, saved[0], map[string]Cell{"tnved": byRule("36: 6403911100"), "kpved": human})
+}
+
+// Лист сменили между чтением файла и отметкой — ConflictError, отметки нет, таблица не записана.
+func TestApplyFileRulesSheetChanged(t *testing.T) {
+	_, files := kindService(t, buttonRows("Ботинки", "Валенки"), nil, sonnet(nil), &fakeModel{name: "second"})
+	svc := NewService(&memoryRepository{}, sheetRaceFiles{files}, nil, slotSource(sonnet(nil), &fakeModel{name: "second"}, nil))
+	_, err := svc.ApplyFileRules(context.Background(), 1)
+	var conflict *ConflictError
+	if !errors.As(err, &conflict) || files.file.RulesAppliedAt != nil || files.saves != 0 {
+		t.Errorf("ошибка %v, отметка %v, сохранений %d", err, files.file.RulesAppliedAt, files.saves)
+	}
+}
+
+// Правка, сохранённая между чтением файла и записью таблицы, не теряется: сохраняется перечитанная таблица с правилом.
+// Лист сменили после отметки — ConflictError, таблица не записана.
+func TestApplyFileRulesKeepsEdits(t *testing.T) {
+	t.Run("правка", func(t *testing.T) {
+		_, files := kindService(t, buttonRows("Ботинки", "Валенки"), nil, sonnet(nil), &fakeModel{name: "second"})
+		edited := buttonRows("Ботинки", "Сапоги")
+		edited[0].Cells["sizes"] = okCell("", "36-2")
+		race := afterMarkFiles{files, func(file *repository.MarkingFile) { file.TableRows, _ = json.Marshal(edited) }}
+		svc := NewService(&memoryRepository{}, race, nil, slotSource(sonnet(nil), &fakeModel{name: "second"}, nil))
+		view, err := svc.ApplyFileRules(context.Background(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored, err := fileRows(files.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for where, rows := range map[string][]Row{"ответ": view.Rows, "в базе": stored} {
+			if got := rows[1].Cells["name"].Value; got != "Сапоги" {
+				t.Errorf("%s: наименование %q, правка затёрта", where, got)
+			}
+			checkRuleCells(t, rows[0], map[string]Cell{"tnved": byRule("36: 6403911100")})
+		}
+		if files.saves != 1 || files.file.RulesAppliedAt == nil {
+			t.Errorf("сохранений %d, отметка %v", files.saves, files.file.RulesAppliedAt)
+		}
+	})
+
+	t.Run("сменили лист", func(t *testing.T) {
+		_, files := kindService(t, buttonRows("Ботинки", "Валенки"), nil, sonnet(nil), &fakeModel{name: "second"})
+		race := afterMarkFiles{files, func(file *repository.MarkingFile) { file.Sheet = "Второй" }}
+		svc := NewService(&memoryRepository{}, race, nil, slotSource(sonnet(nil), &fakeModel{name: "second"}, nil))
+		_, err := svc.ApplyFileRules(context.Background(), 1)
+		var conflict *ConflictError
+		if !errors.As(err, &conflict) || files.saves != 0 {
+			t.Errorf("ошибка %v, сохранений %d", err, files.saves)
+		}
+	})
 }

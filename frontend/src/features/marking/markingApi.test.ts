@@ -88,6 +88,32 @@ describe('markingApi.file', () => {
 
     expect((await markingApi.file(12)).photoKinds).toBe(false)
   })
+
+  it('rulesApplied: старый сервер без поля — true, false от сервера сохраняется', async () => {
+    fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', fields: [], rows: [] }))
+    expect((await markingApi.file(12)).rulesApplied).toBe(true)
+
+    fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', fields: [], rows: [], rulesApplied: false }))
+    expect((await markingApi.file(12)).rulesApplied).toBe(false)
+  })
+})
+
+describe('markingApi.photoNames и applyRules', () => {
+  it('POST без тела на photo-names и rules; ответ нормализуется как файл', async () => {
+    fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', rows, rulesApplied: false }))
+    expect(await markingApi.photoNames(12)).toMatchObject({ id: 12, rows, fields: [], ai: { used: [], error: '' }, check: null, rulesApplied: false })
+    expect(sent()).toMatchObject({ url: '/api/marking/files/12/photo-names', method: 'POST', body: undefined })
+
+    fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', rows, rulesApplied: true }))
+    expect(await markingApi.applyRules(12)).toMatchObject({ id: 12, rows, fields: [], rulesApplied: true })
+    expect(sent()).toMatchObject({ url: '/api/marking/files/12/rules', method: 'POST', body: undefined })
+  })
+
+  it('400 у applyRules — сообщение сервера как есть', async () => {
+    fetchMock.mockResolvedValue(json({ error: { message: 'Впишите наименование: пустых строк — 2' } }, 400))
+
+    await expect(markingApi.applyRules(12)).rejects.toThrow('Впишите наименование: пустых строк — 2')
+  })
 })
 
 describe('markingApi.photoKinds', () => {

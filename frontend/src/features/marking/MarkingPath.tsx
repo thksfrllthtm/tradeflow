@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import { CheckIcon } from '@/shared/components/icons'
 import './MarkingPath.css'
 
@@ -19,10 +20,12 @@ function Stop({ n, label, state, disabled, onClick }: { n: number; label: string
 // Линия после остановки: зелёная, если остановка пройдена.
 const Line = ({ done }: { done: boolean }) => <span className={done ? 'mk-path-line done' : 'mk-path-line'} aria-hidden="true" />
 
-// Путь файла в шапке: «Вопросы» → «Проверка» → «На модерацию».
+// Путь файла в шапке: «Вопросы» → «Проверка» → остановки stops (не кнопки; клиенту — «На модерацию», сотруднику —
+// «Наименование» → «По правилу»).
 // disabled — идёт разбор листа или оценка по фото (таблицы нет): остановки не нажимаются.
-export function MarkingPath({ asks, check, site, checkNote, disabled, onAsks, onCheck }: {
-  asks: PathStop; check: PathStop; site: PathStop
+export function MarkingPath({ asks, check, stops, checkNote, disabled, onAsks, onCheck }: {
+  asks: PathStop; check: PathStop
+  stops: { title: string; stop: PathStop }[]
   checkNote: string
   disabled?: boolean
   onAsks: () => void
@@ -33,7 +36,9 @@ export function MarkingPath({ asks, check, site, checkNote, disabled, onAsks, on
     <Line done={asks === 'done'} />
     <Stop n={2} label="Проверка" state={check} disabled={disabled} onClick={onCheck} />
     {checkNote && <span className="mk-path-note mk-path-checknote" data-tip={checkNote}>{checkNote}</span>}
-    <Line done={check === 'done'} />
-    <Stop n={3} label="На модерацию" state={site} />
+    {stops.map((item, i) => <Fragment key={item.title}>
+      <Line done={(i === 0 ? check : stops[i - 1].stop) === 'done'} />
+      <Stop n={3 + i} label={item.title} state={item.stop} />
+    </Fragment>)}
   </nav>
 }

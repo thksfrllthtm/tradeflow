@@ -30,6 +30,8 @@ type photoAsk struct {
 		Source map[string]string `json:"source"`
 	} `json:"items"`
 	Images []string `json:"-"`
+	// User — текст запроса как есть (запрос «Наименования по фото» читает его сам: names, данные строки).
+	User string `json:"-"`
 }
 
 // fakeModel — сценарная модель слота для проверки и фото: check отвечает на пачку сочетаний (nil — замечаний нет),
@@ -71,10 +73,12 @@ func (m *fakeModel) AskJSON(_ context.Context, _, user string) (string, error) {
 
 func (m *fakeModel) AskJSONImages(_ context.Context, _, user string, images []string) (string, error) {
 	var request photoAsk
-	if err := json.Unmarshal([]byte(user), &request); err != nil {
+	// В запросе «Наименования по фото» source — строка, не объект: его тесты читают User сами.
+	var typeErr *json.UnmarshalTypeError
+	if err := json.Unmarshal([]byte(user), &request); err != nil && !errors.As(err, &typeErr) {
 		return "", err
 	}
-	request.Images = images
+	request.Images, request.User = images, user
 	m.mu.Lock()
 	m.photoCalls = append(m.photoCalls, request)
 	m.mu.Unlock()

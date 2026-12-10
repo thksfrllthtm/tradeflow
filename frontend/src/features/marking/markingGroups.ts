@@ -333,7 +333,7 @@ export type PanelCard = { kind: 'field'; key: string; title: string; rows: numbe
 // «Вопросы» («Выберите материал верха») и пункт вкладки «Строка» («Выбрать материал верха»).
 const VERBS = { pick: ['Выберите', 'Выбрать'], enter: ['Укажите', 'Указать'], check: ['Проверьте', 'Проверить'] } as const
 const TASKS: Record<string, [keyof typeof VERBS, string]> = {
-  brand: ['pick', 'торговую марку'], article: ['enter', 'артикул'], name: ['enter', 'наименование'], color: ['pick', 'цвет'],
+  brand: ['pick', 'торговую марку'], article: ['enter', 'артикул'], name: ['pick', 'наименование'], color: ['pick', 'цвет'],
   kind: ['pick', 'вид обуви'], child: ['enter', ', детская ли обувь'], gender: ['pick', 'пол'], usage: ['pick', 'назначение обуви'],
   upper: ['pick', 'материал верха'], lining: ['pick', 'материал подкладки'], sole: ['pick', 'материал подошвы'], heel: ['enter', 'высоту каблука'],
   sizes: ['check', 'размерный ряд'], boxes: ['check', 'количество коробок'], pairsPerBox: ['check', 'количество пар в коробке'], totalPairs: ['check', 'итого пар'],

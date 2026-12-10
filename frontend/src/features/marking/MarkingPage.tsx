@@ -148,6 +148,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const [parsing, setParsing] = useState(false)
   // Идёт «Оценить по фото» (вместе с parsing — таблица и правки недоступны).
   const [estimating, setEstimating] = useState(false)
+  // Идёт «Поставить наименования» (так же, как оценка по фото) и «Заполнить по правилу» (правки таблицы недоступны).
+  const [naming, setNaming] = useState(false)
+  // Повтор «Поставить наименования» ничего не даст (ИИ отработал без сбоя или не продвинулся) — вместо неё «Вписать
+  // наименование · N»; до смены листа.
+  const [namesTried, setNamesTried] = useState(false)
+  const [applying, setApplying] = useState(false)
   // Идёт «Отправить на модерацию» (клиент).
   const [submitting, setSubmitting] = useState(false)
   // Идёт «Взять в работу» (импортер, свободный заказ).
@@ -260,14 +266,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
   // Превью фото строк (sourceRow → data: URL) — отдельным запросом, таблица его не ждёт; заново — при смене листа.
   // Ошибка (старый сервер без адреса — 404) — просто без фото. photo — адрес полного фото в открытом окне.
+  // photosLoading — ответ ещё не пришёл (ни фото, ни ошибки).
   const [photos, setPhotos] = useState<Record<string, string>>({})
+  const [photosLoading, setPhotosLoading] = useState(true)
   const [photo, setPhoto] = useState('')
   const sheet = result ? result.sheet : null
   useEffect(() => {
-    setPhotos({})
+    setPhotos({}); setPhotosLoading(true)
     if (sheet === null) return
     let current = true
-    markingApi.photos(fileId).then((next) => { if (current) setPhotos(next) }, () => {})
+    markingApi.photos(fileId).then((next) => { if (current) setPhotos(next) }, () => {}).finally(() => { if (current) setPhotosLoading(false) })
     return () => { current = false }
   }, [fileId, sheet])
   const hasPhotos = Object.keys(photos).length > 0
@@ -324,7 +332,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Одно действие человека — один вызов change и одна запись истории; record = false — отмена или возврат.
   function change(next: MarkingFile, remarks?: MarkingRemark[], record = true) {
     // Идёт отправка на модерацию — правка ушла бы после неё (сервер ответит 409).
-    if (readOnly || submitting) return
+    if (readOnly || submitting || applying) return
     if (record && latest.current) {
       const { past } = history.current
       past.push({ file: latest.current, remarks: remarks !== undefined ? (check?.remarks ?? []) : undefined })
@@ -343,7 +351,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
   // Отмена (undo) и возврат (redo): запись из одного стека, текущее состояние — в другой; сохраняется как обычная правка.
   function travel(from: HistoryEntry[], to: HistoryEntry[]) {
-    if (readOnly || submitting || !latest.current) return
+    if (readOnly || submitting || applying || !latest.current) return
     const entry = from.pop()
     if (!entry) return
     to.push({ file: latest.current, remarks: entry.remarks !== undefined ? (check?.remarks ?? []) : undefined })
@@ -362,7 +370,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       if (!(await flush())) return
       const next = await markingApi.changeSheet(fileId, sheet)
       checkRun.current++; setChecking(false)
-      show(next); setSave({ state: 'idle' })
+      show(next); setSave({ state: 'idle' }); setNamesTried(false)
     } catch (reason) { setError(errorMessage(reason)) } finally { setParsing(false) }
   }
 
@@ -373,14 +381,28 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   }
 
   // «Оценить по фото» — сервер смотрит фото строк (до ~4 минут) и сохраняет таблицу; как смена листа: сначала дослать
-  // правки, пока идёт — таблицы нет (parsing), ответ — файл целиком с итогом ИИ.
-  async function estimatePhotos() {
-    setParsing(true); setEstimating(true); setError(''); setEditing(null)
+  // правки, пока идёт — таблицы нет (parsing), ответ — файл целиком с итогом ИИ. names — «Поставить наименования»:
+  // так же, но ИИ по фото вписывает «Наименование» в пустые ячейки; сбой ИИ с продвижением — можно повторить.
+  async function estimatePhotos(names = false) {
+    const setBusy = names ? setNaming : setEstimating
+    setParsing(true); setBusy(true); setError(''); setEditing(null)
     try {
       if (!(await flush())) return
-      const next = await markingApi.photoKinds(fileId)
+      const before = latest.current?.rows.filter(blankName).length ?? 0
+      const next = await (names ? markingApi.photoNames : markingApi.photoKinds)(fileId)
       show(next, true); setSave({ state: 'idle' })
-    } catch (reason) { setError(errorMessage(reason)) } finally { setParsing(false); setEstimating(false) }
+      if (names && (!next.ai.error || next.rows.filter(blankName).length >= before)) setNamesTried(true)
+    } catch (reason) { setError(errorMessage(reason)) } finally { setParsing(false); setBusy(false) }
+  }
+
+  // «Заполнить по правилу» (сотрудник): дослать правки, сервер считает столбцы правила; ответ — файл целиком.
+  async function applyRules() {
+    setApplying(true); setError(''); setEditing(null)
+    try {
+      if (!(await flush())) return
+      const next = await markingApi.applyRules(fileId)
+      show(next, true); setSave({ state: 'idle' })
+    } catch (reason) { setError(errorMessage(reason)) } finally { setApplying(false) }
   }
 
   // Правка одной ячейки человеком (текст или исключение по списку) — только в этой таблице.
@@ -720,7 +742,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     : result.importerId === user.id ? 'Заказ на доработке у клиента: только просмотр'
     : result.importerId !== null ? `Заказ ведёт ${result.importerName}: только просмотр` : ''
 
-  const status = loadState === 'loading' ? 'Загружаем…' : estimating ? 'Смотрим фото…' : parsing ? 'Разбираем файл…' : ''
+  const status = loadState === 'loading' ? 'Загружаем…' : estimating ? 'Смотрим фото…' : naming ? 'Ставим наименования…' : parsing ? 'Разбираем файл…' : ''
   const remarks = check?.remarks ?? NO_REMARKS
   const remarkRows = useMemo(() => remarkRowSet(remarks), [remarks])
   const cellRemarks = useMemo(() => remarkCells(remarks), [remarks])
@@ -749,6 +771,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const checkPrimary = siteAskCount === 0 && remarks.length === 0 && !checkDone
   // Заказ готов к отправке на модерацию: вопросов сайта нет, проверено и чисто.
   const submitReady = siteAskCount === 0 && checkedClean
+  // Сотрудник после проверки: «Наименование» (строки с пустым; столбца нет — старый сервер — не в счёт), затем «Заполнить по
+  // правилу» (rulesApplied) и вопросы столбцов правила (ruleAsks). Фото пустых строк: пока превью грузятся — считаем, что
+  // фото есть (кнопка не мигает «Вписать» → «Поставить»); доступность — как у «Оценить по фото».
+  const rulesApplied = result?.rulesApplied ?? true
+  const ruleAsks = askList.reduce((n, group) => n + group.indexes.length, 0) - siteAskCount
+  const emptyNames = useMemo(() => !client && result?.fields.some((field) => field.key === 'name')
+    ? result.rows.flatMap((row, index) => blankName(row) ? [index] : []) : [], [result, client])
+  const namesDone = rulesApplied && emptyNames.length === 0
+  const namePhotos = !namesTried && Boolean(result?.hasSource && result.photoKinds) && emptyNames.some((index) => photosLoading || Boolean(photos[result?.rows[index].sourceRow ?? '']))
+  const staffStep = client || !submitReady ? '' : emptyNames.length > 0 ? (namePhotos ? 'photos' : 'names') : !rulesApplied ? 'rules' : ''
   // ИИ проверил не всё (skipped) — остальное только программа: клиенту без технической ошибки; «можно отправить» —
   // только когда и правда можно (submitReady).
   const canSend = (note: string) => submitReady ? ` Заказ можно отправить: ${note}` : ''
@@ -772,7 +804,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Решений полей сайта (без «Нет в правиле») — для «Ответить на N».
   const siteN = cards.reduce((n, card) => card.kind === 'rule' ? n : n + card.items.length, 0)
   // Почему пункт меню «⋯» недоступен: идёт оценка по фото или разбор листа (таблицы нет).
-  const busyReason = estimating ? 'идёт оценка по фото' : parsing ? 'идёт разбор листа' : ''
+  const busyReason = estimating ? 'идёт оценка по фото' : naming ? 'ставим наименования' : parsing ? 'идёт разбор листа' : ''
   const askFirst = 'сначала ответьте на вопросы сайта'
   // Почему «Отправить на модерацию» в меню недоступна: условие готовности то же, что у главной кнопки клиента (submitReady).
   const submitReason = parsing ? busyReason : siteAskCount > 0 ? askFirst : remarks.length > 0 ? 'сначала разберите замечания' : !checkedClean ? 'сначала проверьте таблицу' : ''
@@ -1137,9 +1169,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         </div>
         {result && <>
           {/* «Вопросы» пройдены, когда вопросов нет совсем (и по столбцам правила: они во вкладке «Вопросы»); «Проверку» держат
-              только вопросы сайта. Отправленный заказ у сотрудника — «На модерацию» пройдено: он его и модерирует. */}
+              только вопросы сайта. Клиенту дальше «На модерацию»; сотруднику — «Наименование» (все вписаны и правило применено)
+              и «По правилу» (применено, наименования есть, вопросов правила нет). */}
           <MarkingPath asks={askList.length > 0 ? 'current' : 'done'} check={siteAskCount > 0 ? 'ahead' : checkedClean ? 'done' : 'current'}
-            site={result.sent && !client ? 'done' : submitReady ? 'current' : 'ahead'}
+            stops={client ? [{ title: 'На модерацию', stop: submitReady ? 'current' : 'ahead' }] : [
+              { title: 'Наименование', stop: namesDone ? 'done' : submitReady ? 'current' : 'ahead' },
+              { title: 'По правилу', stop: !namesDone ? 'ahead' : ruleAsks === 0 ? 'done' : submitReady ? 'current' : 'ahead' },
+            ]}
             checkNote={checkDone ? (remarks.length === 0 ? 'замечаний нет' : `${remarks.length} ${plural(remarks.length, 'замечание', 'замечания', 'замечаний')}`) : ''}
             disabled={parsing} onAsks={() => pickFilter('ask')} onCheck={() => { setPanel('remarks'); setSideHidden(false) }} />
           {!readOnly && <div className="mk-head-actions">
@@ -1173,9 +1209,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             </Menu>}
             {/* Главная кнопка этапа: вопросы сайта — «Ответить»; проверки не было — «Проверить»; проверено и чисто —
                 клиенту «Отправить на модерацию», остальным «Отправить на получение маркировки» (пока без действия), а пока
-                остались вопросы правила — «Ответить на N» (без значений правила маркировку не получить);
-                неразобранные замечания — никакой. */}
-            {askList.length > 0 && (siteAskCount > 0 || submitReady && !client) ? <Button className="with-icon" onClick={() => openGroup(cards[0]?.items[0]?.groups[0] ?? askList[0], result)} disabled={parsing}
+                остались вопросы правила — «Ответить на N» (без значений правила маркировку не получить). Сотруднику перед
+                этим: пустые наименования — «Поставить наименования» (ИИ по фото) или «Вписать наименование» (к первой
+                пустой ячейке), затем «Заполнить по правилу». Неразобранные замечания — никакой. */}
+            {staffStep === 'photos' ? <Button onClick={() => void estimatePhotos(true)} loading={naming} loadingText="Ставим наименования…" disabled={parsing}>Поставить наименования</Button>
+              : staffStep === 'names' ? <Button onClick={() => setTarget({ index: emptyNames[0], key: 'name', move: true })} disabled={parsing}>Вписать наименование · {emptyNames.length}</Button>
+              : staffStep === 'rules' ? <Button onClick={() => void applyRules()} loading={applying} loadingText="Заполняем…" disabled={parsing}>Заполнить по правилу</Button>
+              : askList.length > 0 && (siteAskCount > 0 || submitReady && !client) ? <Button className="with-icon" onClick={() => openGroup(cards[0]?.items[0]?.groups[0] ?? askList[0], result)} disabled={parsing}
               aria-keyshortcuts="F8" data-tip="Следующий вопрос — F8, предыдущий — Shift+F8">Ответить на {siteAskCount > 0 ? siteN : decisionsLeft}<ArrowRightIcon size={16} /></Button>
               : checkPrimary ? <Button onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing}>Проверить</Button>
               : submitReady && (client
@@ -1533,6 +1573,9 @@ const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhot
     })}
   </tr>
 })
+
+// Пустое «Наименование» — как на сервере: после обрезки пробелов.
+const blankName = (row: MarkingRow) => !row.cells.name?.value?.trim()
 
 // Количества связаны: у одного — что в файле у остальных той же строки (названия — как в шапке таблицы); не количество — нет.
 function linkedSources(result: MarkingResult, row: MarkingRow, key: string) {

@@ -181,7 +181,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	if strings.Contains(created[0], "client") || strings.Contains(created[0], "checked_rows") {
 		t.Errorf("создание:\n%s", created[0])
 	}
-	if state[0] != `SELECT checked_at, checked_rows, remarks FROM "marking_files" WHERE id = 7 LIMIT 1` {
+	if state[0] != `SELECT checked_at, checked_rows, remarks, rules_applied_at FROM "marking_files" WHERE id = 7 LIMIT 1` {
 		t.Errorf("состояние проверки:\n%s", state[0])
 	}
 	if !strings.Contains(table[0], `"checked_count"=5`) || strings.Contains(table[0], "checked_rows") {
@@ -190,7 +190,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	if !strings.Contains(check[0], `"checked_count"=5`) || !strings.Contains(check[0], `"checked_rows"='{"2":"ab"}'`) {
 		t.Errorf("проверка без отпечатков:\n%s", check[0])
 	}
-	for _, part := range []string{`"checked_count"=0`, `"checked_rows"=NULL`, `"sent_count"=0`, `"processing_count"=0`, `"received_count"=0`} {
+	for _, part := range []string{`"checked_count"=0`, `"checked_rows"=NULL`, `"sent_count"=0`, `"processing_count"=0`, `"received_count"=0`, `"rules_applied_at"=NULL`} {
 		if !strings.Contains(sheet[0], part) {
 			t.Errorf("смена листа без %q:\n%s", part, sheet[0])
 		}
@@ -304,5 +304,20 @@ func TestWithdrawMarkingFile(t *testing.T) {
 	}
 	if after := read(taken); after.SentCount != 0 || after.ReturnedAt == nil || !after.ReturnedAt.After(returned) || !after.UpdatedAt.After(old) {
 		t.Errorf("отправленный после возврата: sent %d, updated_at %v, returned_at %v", after.SentCount, after.UpdatedAt, after.ReturnedAt)
+	}
+}
+
+// Отметка «Заполнить по правилу» — одним условным UPDATE только rules_applied_at (время, не NULL) и только на том же
+// листе; не изменено — второй запрос читает лист файла, чтобы назвать причину (в DryRun строк нет — ErrNotFound).
+func TestMarkMarkingRulesAppliedQuery(t *testing.T) {
+	ctx := context.Background()
+	repo, recorder := dryRunRepository(t)
+	repo.db = repo.db.Session(&gorm.Session{SkipDefaultTransaction: true})
+	err := repo.MarkMarkingRulesApplied(ctx, 7, "Лист1")
+	got := recorder.sql
+	if len(got) != 2 || !strings.HasPrefix(got[0], `UPDATE "marking_files" SET "rules_applied_at"='`) ||
+		!strings.HasSuffix(got[0], `WHERE id = 7 AND sheet = 'Лист1'`) || strings.Contains(got[0], "table_rows") ||
+		!strings.Contains(got[1], `SELECT "sheet" FROM "marking_files" WHERE id = 7`) || !errors.Is(err, ErrNotFound) {
+		t.Errorf("отметка правила: %v, %v", got, err)
 	}
 }

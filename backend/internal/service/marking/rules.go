@@ -2,7 +2,8 @@ package marking
 
 // Правило маркировок: по материалу верха, виду обуви, полу, «детская/взрослая» и размерам строка получает документ
 // соответствия, производителя, КП ВЭД, ТН ВЭД по размерам и GPC. Правило — в app_settings (marking.rules, JSON),
-// не задано — встроенное rules.json; меняет администратор. Считается на сервере при открытии, сохранении и проверке.
+// не задано — встроенное rules.json; меняет администратор. Считается на сервере при открытии, сохранении и проверке —
+// после того, как сотрудник нажал «Заполнить по правилу» (ApplyFileRules); до этого столбцы правила пустые.
 
 import (
 	"context"
@@ -137,8 +138,13 @@ func (s *Service) SaveRules(ctx context.Context, rules Rules, userID int64) (Rul
 	return rules, nil
 }
 
-// applyRules — ApplyRules с текущим правилом.
-func (s *Service) applyRules(ctx context.Context, rows []Row) error {
+// applyRules — ApplyRules с текущим правилом; applied — у файла стоит отметка «Заполнить по правилу»
+// (rules_applied_at), без неё — applyRuleCells без правила.
+func (s *Service) applyRules(ctx context.Context, rows []Row, applied bool) error {
+	if !applied {
+		applyRuleCells(rows, Rules{}, false)
+		return nil
+	}
 	rules, err := s.Rules(ctx)
 	if err != nil {
 		return err
@@ -149,7 +155,11 @@ func (s *Service) applyRules(ctx context.Context, rows []Row) error {
 
 // ApplyRules пересчитывает ячейки правила строк на месте. Непустая правка человека (ByHuman) не трогается; пустая —
 // пересчитывается: так человек возвращает расчёт. Нет входных данных — пустая ячейка ok без вопроса.
-func ApplyRules(rows []Row, rules Rules) {
+func ApplyRules(rows []Row, rules Rules) { applyRuleCells(rows, rules, true) }
+
+// applyRuleCells — ApplyRules; applied false — «Заполнить по правилу» ещё не нажимали: ячейки ruleFields пустые ok без
+// подписи, вопросов и заметок (непустая правка человека — как есть), markFields — «Нет», как всегда.
+func applyRuleCells(rows []Row, rules Rules, applied bool) {
 	for i := range rows {
 		row := &rows[i]
 		if row.Cells == nil {
@@ -160,6 +170,9 @@ func ApplyRules(rows []Row, rules Rules) {
 		for key, cell := range computed {
 			if current := row.Cells[key]; current.By == ByHuman && strings.TrimSpace(current.Value) != "" {
 				continue
+			}
+			if !applied && ruleField(key) {
+				cell = Cell{Status: StatusOK}
 			}
 			row.Cells[key] = cell
 		}

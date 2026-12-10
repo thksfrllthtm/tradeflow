@@ -12,7 +12,7 @@ const stopOf = (root: ParentNode, label: string) =>
 
 function setup(extra: Partial<Parameters<typeof MarkingPath>[0]> = {}) {
   const props = {
-    asks: 'done' as PathStop, check: 'current' as PathStop, site: 'ahead' as PathStop,
+    asks: 'done' as PathStop, check: 'current' as PathStop, stops: [{ title: 'На модерацию', stop: 'ahead' as PathStop }],
     checkNote: '',
     onAsks: vi.fn(), onCheck: vi.fn(), ...extra,
   }
@@ -58,7 +58,7 @@ describe('MarkingPath: остановки', () => {
   })
 
   it('всё пройдено — обе линии пройдены, у «На модерацию» галочка', () => {
-    const { container } = setup({ asks: 'done', check: 'done', site: 'done' })
+    const { container } = setup({ asks: 'done', check: 'done', stops: [{ title: 'На модерацию', stop: 'done' }] })
     expect(screen.getByRole('button', { name: 'Проверка — пройдено' })).toBeTruthy()
     const siteStop = stopOf(container, 'На модерацию')
     expect(siteStop.querySelector('.sr-only')!.textContent).toBe(' — пройдено')
@@ -69,7 +69,7 @@ describe('MarkingPath: остановки', () => {
   })
 
   it('«Вопросы» — текущий шаг: номер 1, линия не пройдена', () => {
-    const { container } = setup({ asks: 'current', check: 'ahead', site: 'ahead' })
+    const { container } = setup({ asks: 'current', check: 'ahead', stops: [{ title: 'На модерацию', stop: 'ahead' }] })
     expect(screen.getByRole('button', { name: 'Вопросы — текущий шаг' }).querySelector('.mk-path-dot')!.textContent).toBe('1')
     expect(screen.getByRole('button', { name: 'Проверка — впереди' })).toBeTruthy()
     expect(container.querySelectorAll('.mk-path-line.done')).toHaveLength(0)
@@ -106,6 +106,42 @@ describe('MarkingPath: подпись', () => {
     const { container } = setup({ checkNote: '' })
     expect(screen.queryByRole('group')).toBeNull()
     expect(container.querySelector('.mk-path-note')).toBeNull()
+  })
+})
+
+describe('MarkingPath: остановки сотрудника', () => {
+  const staff = (name: PathStop, rule: PathStop, check: PathStop = 'done') =>
+    setup({ check, stops: [{ title: 'Наименование', stop: name }, { title: 'По правилу', stop: rule }] })
+
+  it('«Наименование» и «По правилу» — номера 3 и 4, не кнопки, состояние скрытым текстом', () => {
+    const { container } = staff('current', 'ahead')
+    const nav = screen.getByRole('navigation', { name: 'Путь файла' })
+    expect(within(nav).getAllByRole('button')).toHaveLength(2)
+    expect(stopOf(container, 'На модерацию')).toBeUndefined()
+    const name = stopOf(container, 'Наименование')
+    const rule = stopOf(container, 'По правилу')
+    expect([name.tagName, rule.tagName]).toEqual(['SPAN', 'SPAN'])
+    expect(name.textContent).toBe('3Наименование — текущий шаг')
+    expect(rule.textContent).toBe('4По правилу — впереди')
+    expect(name.classList.contains('current')).toBe(true)
+    expect(rule.classList.contains('ahead')).toBe(true)
+    // Порядок: Вопросы, Проверка, Наименование, По правилу.
+    expect([...container.querySelectorAll('.mk-path-label')].map((el) => el.textContent)).toEqual(['Вопросы', 'Проверка', 'Наименование', 'По правилу'])
+  })
+
+  it('линия перед остановкой зелёная, когда предыдущая пройдена', () => {
+    const lines = (c: HTMLElement) => [...c.querySelectorAll('.mk-path-line')].map((l) => l.classList.contains('done'))
+    // Вопросы ✓, Проверка ✓, Наименование — текущий: линия к «По правилу» не пройдена.
+    expect(lines(staff('current', 'ahead').container)).toEqual([true, true, false])
+    cleanup()
+    // Наименование ✓: линия к «По правилу» пройдена; у «Наименования» галочка вместо номера.
+    const { container } = staff('done', 'current')
+    expect(lines(container)).toEqual([true, true, true])
+    expect(stopOf(container, 'Наименование').querySelector('.mk-path-dot svg')).toBeTruthy()
+    expect(stopOf(container, 'По правилу').querySelector('.mk-path-dot')!.textContent).toBe('4')
+    cleanup()
+    // Проверка не пройдена — линия к «Наименованию» серая.
+    expect(lines(staff('ahead', 'ahead', 'current').container)).toEqual([true, false, false])
   })
 })
 

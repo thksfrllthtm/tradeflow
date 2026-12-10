@@ -38,6 +38,8 @@ export type MarkingFile = MarkingResult & {
   hasSource: boolean
   // Кнопка «Оценить по фото»: оценка включена и модель настроена (старый сервер не присылает — true).
   photoKinds: boolean
+  // «Заполнить по правилу» уже нажимали: до этого столбцы правила пустые и вопросов по ним нет (старый сервер — true).
+  rulesApplied: boolean
   sent: boolean
   createdBy: number | null
   returnedAt: string | null
@@ -90,7 +92,7 @@ const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFil
 const file = (body: MarkingFile): MarkingFile => ({
   ...body, sheets: body.sheets ?? [], fields: body.fields ?? [], rows: body.rows ?? [], ai: body.ai ?? { used: [], error: '' },
   check: body.check ?? null, hasSource: body.hasSource ?? false,
-  photoKinds: body.photoKinds ?? true, sent: body.sent ?? false, createdBy: body.createdBy ?? null, returnedAt: body.returnedAt ?? null, createdByName: body.createdByName ?? '', createdAt: body.createdAt ?? '',
+  photoKinds: body.photoKinds ?? true, rulesApplied: body.rulesApplied ?? true, sent: body.sent ?? false, createdBy: body.createdBy ?? null, returnedAt: body.returnedAt ?? null, createdByName: body.createdByName ?? '', createdAt: body.createdAt ?? '',
   importerId: body.importerId ?? null, importerName: body.importerName ?? '', free: body.free ?? false,
 })
 
@@ -135,6 +137,10 @@ export const markingApi = {
     request<MarkingFile>(`${filePath(id)}/sheet`, { method: 'POST', body: JSON.stringify({ sheet }) }).then(file),
   // Вид обуви и цвет по фото каждой строки (ИИ на сервере, до ~4 минут); ответ — файл после сохранения таблицы.
   photoKinds: (id: number) => request<MarkingFile>(`${filePath(id)}/photo-kinds`, { method: 'POST' }).then(file),
+  // «Наименование» по фото в пустые ячейки (ИИ на сервере, до ~4 минут); ответ — файл после сохранения таблицы.
+  photoNames: (id: number) => request<MarkingFile>(`${filePath(id)}/photo-names`, { method: 'POST' }).then(file),
+  // «Заполнить по правилу»: сервер ставит отметку и считает столбцы правила (пустое наименование — 400); ответ — файл.
+  applyRules: (id: number) => request<MarkingFile>(`${filePath(id)}/rules`, { method: 'POST' }).then(file),
   // ИИ проверяет СОХРАНЁННУЮ таблицу (ничего не меняет — только замечания, они сохраняются на сервере).
   checkFile: (id: number) => request<MarkingCheck>(`${filePath(id)}/check`, { method: 'POST' }),
   // Клиент отправляет заказ на модерацию импортеру (не готов — 400 с причиной, уже отправлен — 409).

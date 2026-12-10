@@ -208,6 +208,34 @@ func (s *Server) markingPhotoKinds(c *gin.Context) {
 	markingView(c, http.StatusOK, view)
 }
 
+// markingPhotoNames — «Наименования по фото»: наименование по фото строк файла с пустым наименованием.
+func (s *Server) markingPhotoNames(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	view, err := s.marking.PhotoNames(c.Request.Context(), id)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	markingView(c, http.StatusOK, view)
+}
+
+// applyMarkingRules — «Заполнить по правилу»: столбцы правила файла; пустые наименования — 400.
+func (s *Server) applyMarkingRules(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	view, err := s.marking.ApplyFileRules(c.Request.Context(), id)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	markingView(c, http.StatusOK, view)
+}
+
 // markingFilePhotos — превью фото строк: {"photos": {"6": "data:image/jpeg;base64,…"}}, ключ — sourceRow; нет фото — {}.
 func (s *Server) markingFilePhotos(c *gin.Context) {
 	id, ok := nctID(c)
