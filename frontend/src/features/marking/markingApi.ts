@@ -11,7 +11,10 @@ export type MarkingCell = { source: string; value: string; status: MarkingStatus
 export type MarkingRow = { sourceRow: number; cells: Record<string, MarkingCell> }
 // options — только у полей-списков (значения выпадающего списка m-ark.asia); rule — поле правила маркировок (документ,
 // производитель, КП ВЭД, ТН ВЭД, GPC): считает сервер, вопросы в нём не держат проверку и отправку на модерацию.
-export type MarkingField = { key: string; title: string; options?: string[]; rule?: boolean }
+// added — значения, добавленные в список импортером или администратором (часть options; их можно переименовать и удалить).
+export type MarkingField = { key: string; title: string; options?: string[]; added?: string[]; rule?: boolean }
+// Список поля после правки: value — значение, как оно записано в списке (при добавлении уже бывшего — прежнее написание).
+export type MarkingOptions = { field: string; options: string[]; added: string[]; value?: string }
 // skipped — сколько сочетаний проверки ИИ не проверил (проверила только программа); нет — 0.
 export type MarkingAI = { used: string[]; error: string; skipped?: number }
 export type MarkingResult = { fileName: string; sheets: string[]; sheet: string; fields: MarkingField[]; rows: MarkingRow[]; ai: MarkingAI }
@@ -149,6 +152,14 @@ export const markingApi = {
   photos: (id: number) => request<{ photos?: Record<string, string> }>(`${filePath(id)}/photos`).then((body) => body.photos ?? {}),
   // Фото строки в полном размере — адрес для <img src> (cookie того же домена).
   photoUrl: (id: number, sourceRow: number) => `${filePath(id)}/photos/${sourceRow}`,
+  // Значения списков полей (импортер, администратор): добавить, переименовать и удалить добавленное (встроенное,
+  // дубль или значение из правила маркировок — 409 с причиной).
+  addOption: (field: string, value: string) =>
+    request<MarkingOptions>('/api/marking/options', { method: 'POST', body: JSON.stringify({ field, value }) }),
+  renameOption: (field: string, value: string, to: string) =>
+    request<MarkingOptions>('/api/marking/options', { method: 'PUT', body: JSON.stringify({ field, value, to }) }),
+  deleteOption: (field: string, value: string) =>
+    request<MarkingOptions>(`/api/marking/options?${new URLSearchParams({ field, value })}`, { method: 'DELETE' }),
   aiSettings: () => request<MarkingAISettings>('/api/marking/ai'),
   // models — выбор модели слота и настройки оценки по фото; не заданное не меняется.
   changeAiSettings: (firstEnabled: boolean, secondEnabled: boolean,

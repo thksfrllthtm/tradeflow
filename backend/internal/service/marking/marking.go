@@ -64,7 +64,8 @@ type Field struct {
 	Key     string   `json:"key"`
 	Title   string   `json:"title"`
 	Options []string `json:"options,omitempty"`
-	Rule    bool     `json:"rule,omitempty"` // поле правила маркировок (rules.go): клиенту не показывается
+	Added   []string `json:"added,omitempty"` // значения, добавленные к списку сайта (options.go), — они же в конце Options
+	Rule    bool     `json:"rule,omitempty"`  // поле правила маркировок (rules.go): клиенту не показывается
 }
 
 type Result struct {
@@ -109,20 +110,22 @@ var fieldOrder = []Field{
 }
 
 // Fields — 16 полей в порядке сайта, у списков — варианты, за ними 2 поля сайта со значением «Нет» (markFields)
-// и 5 полей правила маркировок (ruleFields).
+// и 5 полей правила маркировок (ruleFields). Options — действующий список (встроенные + добавленные), Added —
+// добавленные.
 func Fields() []Field {
 	fields := slices.Concat(fieldOrder, markFields, ruleFields)
 	for i, field := range fields {
-		if list, ok := lists[field.Key]; ok {
-			field.Title, field.Options = list.Title, slices.Clone(list.Options)
+		if _, ok := lists[field.Key]; ok {
+			list := optionField(field.Key)
+			field.Title, field.Options, field.Added = list.Title, list.Options, list.Added
 		}
 		fields[i] = field
 	}
 	return fields
 }
 
-// Options — список сайта для поля; nil — поле не список.
-func Options(field string) []string { return lists[field].Options }
+// Options — действующий список поля: встроенный и добавленные значения (options.go); nil — поле не список.
+func Options(field string) []string { return current.Load().all[field] }
 
 // NormKey — ключ сравнения: нижний регистр, ё→е, без лишних пробелов.
 func NormKey(s string) string {

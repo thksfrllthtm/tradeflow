@@ -118,6 +118,9 @@ func (s *Service) Rules(ctx context.Context) (Rules, error) {
 
 // SaveRules — проверить (validate) и сохранить правило; вернуть сохранённое.
 func (s *Service) SaveRules(ctx context.Context, rules Rules, userID int64) (Rules, error) {
+	// Под мьютексом списков: удаление значения (DeleteOption) не разминётся с правилом, где оно появилось.
+	s.optionsMu.Lock()
+	defer s.optionsMu.Unlock()
 	if err := rules.validate(); err != nil {
 		return Rules{}, err
 	}

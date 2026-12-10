@@ -46,6 +46,8 @@ type Service struct {
 
 	photoMu sync.Mutex
 	photos  []*filePhotos // последние открытые фото файлов (files.go), новые в конце
+
+	optionsMu sync.Mutex // добавленные значения списков (options.go) и сохранение правила
 }
 
 // NewService — files — загруженные файлы в БД, sources — их исходные Excel (R2); slot отдаёт модель слота: first —

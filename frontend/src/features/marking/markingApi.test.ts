@@ -235,3 +235,29 @@ describe('markingApi: закрепление заказа за импортер�
     await expect(markingApi.takeFile(12)).rejects.toThrow('Заказ уже взял другой импортер')
   })
 })
+
+describe('markingApi: значения списков полей', () => {
+  it('addOption — POST {field, value}; renameOption — PUT {field, value, to}; ответ — список поля', async () => {
+    const list = { field: 'brand', options: ['Nike', 'Puma'], added: ['Puma'], value: 'Puma' }
+    fetchMock.mockResolvedValue(json(list))
+    expect(await markingApi.addOption('brand', 'Puma')).toEqual(list)
+    expect(sent()).toMatchObject({ url: '/api/marking/options', method: 'POST' })
+    expect(JSON.parse(sent().body as string)).toEqual({ field: 'brand', value: 'Puma' })
+
+    fetchMock.mockResolvedValue(json(list))
+    await markingApi.renameOption('brand', 'Puma', 'Puma Sport')
+    expect(sent()).toMatchObject({ url: '/api/marking/options', method: 'PUT' })
+    expect(JSON.parse(sent().body as string)).toEqual({ field: 'brand', value: 'Puma', to: 'Puma Sport' })
+  })
+
+  it('deleteOption — DELETE без тела, поле и значение в query закодированы', async () => {
+    fetchMock.mockResolvedValue(json({ field: 'upper', options: [], added: [] }))
+    await markingApi.deleteOption('upper', 'Иск. кожа & co')
+
+    const request = sent()
+    expect(request.method).toBe('DELETE')
+    expect(request.body).toBeUndefined()
+    expect(request.url).toBe('/api/marking/options?field=upper&value=%D0%98%D1%81%D0%BA.+%D0%BA%D0%BE%D0%B6%D0%B0+%26+co')
+    expect(new URL(request.url, 'http://x').searchParams.get('value')).toBe('Иск. кожа & co')
+  })
+})

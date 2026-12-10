@@ -4,7 +4,7 @@ import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { ArrowLeftIcon, ArrowRightIcon, CameraIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, FilterIcon, InfoIcon, MoreIcon, RedoIcon, SearchIcon, ShieldIcon, UndoIcon } from '@/shared/components/icons'
+import { ArrowLeftIcon, ArrowRightIcon, CameraIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, EditIcon, FilterIcon, InfoIcon, MoreIcon, RedoIcon, SearchIcon, ShieldIcon, TrashIcon, UndoIcon } from '@/shared/components/icons'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Menu, MenuItem, Popover, usePopover } from '@/shared/components/Popover/Popover'
 import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
@@ -16,7 +16,7 @@ import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { User, isAdmin } from '@/shared/types/user'
-import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
+import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingOptions, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
 import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowTodos, selectOptions, sourceKey, stepAsk } from './markingGroups'
 import { MarkingPath } from './MarkingPath'
 import '@/shared/styles/list-page.css'
@@ -142,6 +142,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const leads = result !== null && (result.importerId === user.id || result.createdBy === user.id)
   const locked = importer && result !== null && result.createdBy !== user.id && !(result.importerId === user.id && result.sent)
   const readOnly = client && Boolean(result?.sent) || locked
+  // Значения списков полей добавляют, переименовывают и удаляют в окошке ячейки импортер и администратор.
+  const manageLists = importer || isAdmin(user)
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'notFound' | 'error'>('loading')
   const [parsing, setParsing] = useState(false)
   // Идёт «Оценить по фото» (вместе с parsing — таблица и правки недоступны).
@@ -346,7 +348,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     if (!entry) return
     to.push({ file: latest.current, remarks: entry.remarks !== undefined ? (check?.remarks ?? []) : undefined })
     if (entry.remarks !== undefined && check) setCheck({ ...check, remarks: entry.remarks })
-    change(entry.file, entry.remarks, false)
+    // Списки полей хранит сервер — снимок их не откатывает.
+    change({ ...entry.file, fields: latest.current.fields }, entry.remarks, false)
   }
   const undo = () => travel(history.current.past, history.current.future)
   const redo = () => travel(history.current.future, history.current.past)
@@ -393,6 +396,48 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     const current = latest.current
     if (!current) return
     change({ ...current, rows: current.rows.map((row, rowIndex) => rowIndex !== index ? row : clearToAsk(row, key)) })
+  }
+
+  // Список поля после правки на сервере — в таблицу без истории и сохранения таблицы (списки хранит сервер).
+  function setOptions(list: MarkingOptions) {
+    const current = latest.current
+    if (!current) return
+    const next = { ...current, fields: current.fields.map((field) => field.key === list.field ? { ...field, options: list.options, added: list.added } : field) }
+    latest.current = next; setResult(next)
+  }
+
+  // Значения списков из окошка ячейки (импортер, администратор; права проверяет сервер). Ошибка — в общей плашке.
+  async function addOption(field: string, value: string): Promise<string | null> {
+    setError('')
+    try {
+      const list = await markingApi.addOption(field, value)
+      setOptions(list)
+      return list.value ?? value
+    } catch (reason) { setError(errorMessage(reason)); return null }
+  }
+
+  // Переименование: ячейки столбца со старым значением получают новое — обычной правкой (история, сохранение);
+  // заказ только для чтения — change ничего не правит.
+  async function renameOption(field: string, from: string, to: string): Promise<boolean> {
+    setError('')
+    try {
+      const list = await markingApi.renameOption(field, from, to)
+      setOptions(list)
+      const current = latest.current
+      const rows = current ? current.rows.filter((row) => row.cells[field]?.value === from).map((row) => row.sourceRow) : []
+      if (current && rows.length > 0) change(applyToRows(current, field, rows, list.value ?? to))
+      return true
+    } catch (reason) { setError(errorMessage(reason)); return false }
+  }
+
+  // Удаление — с подтверждением; ячейки заказа не трогаем.
+  async function removeOption(field: string, value: string): Promise<boolean> {
+    if (!(await confirm({ title: `Удалить «${value}» из списка?`, action: 'Удалить', danger: true }))) return false
+    setError('')
+    try {
+      setOptions(await markingApi.deleteOption(field, value))
+      return true
+    } catch (reason) { setError(errorMessage(reason)); return false }
   }
 
   // Окошко закрыто ответом — фокус обратно на ячейку; строка пропала из фильтра (узел отсоединён) — фокус не ставим.
@@ -1407,6 +1452,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           задаёт выделение: выбор значения в окошке сразу заполняет все выделенные этого столбца. */}
       {!parsing && !readOnly && editing && editRow && editField && editCellValue && <Popover key={`${editing.index}|${editing.key}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} className="mk-pop mk-pop-cell">
         <CellEditor field={editField} rows={`строка ${editing.index + 1}`} cell={editCellValue} initialQuery={editing.query}
+          list={manageLists && editField.options ? {
+            add: (value) => addOption(editField.key, value),
+            rename: (from, to) => renameOption(editField.key, from, to),
+            remove: (value) => removeOption(editField.key, value),
+          } : undefined}
           // Список: без правки ячейку не трогаем.
           onPick={(value) => fillMany ? fillSelection(value) : answer(value, value !== editCellValue.value)}
           // Текст: без правки ячейку не трогаем; исключение — непустой ответ на вопрос (ask): подтверждение снимает вопрос.
@@ -1775,6 +1825,13 @@ type EditorProps = {
   // решает родитель.
   onPick: (value: string) => void
   onSave: (value: string) => void
+  // Управление списком поля (импортер, администратор): добавить значение (ответ — как оно записано в списке, null — не
+  // вышло), переименовать и удалить добавленное (false — не вышло или передумали). Нет — только выбор из списка.
+  list?: {
+    add: (value: string) => Promise<string | null>
+    rename: (from: string, to: string) => Promise<boolean>
+    remove: (value: string) => Promise<boolean>
+  }
 }
 
 // Пункты списка поля по запросу: все слова запроса входят в пункт (без учёта регистра и ё/е). Не список — пусто.
@@ -1785,9 +1842,16 @@ function listOptions(field: MarkingField, cell: MarkingCell, query: string) {
 
 // Окошко ячейки: выбор из списка сайта (с поиском) или правка текста. Список: стрелки — по пунктам, Enter — выбрать;
 // при вводе подсвечен первый найденный; цифры 1–9 при пустом поиске — N-й предложенный вариант.
-function CellEditor({ field, rows, cell, initialQuery, onPick, onSave }: EditorProps) {
+function CellEditor({ field, rows, cell, initialQuery, onPick, onSave, list: manage }: EditorProps) {
   const id = useId()
   const text = useRef<HTMLInputElement>(null)
+  const search = useRef<HTMLInputElement>(null)
+  const renameText = useRef<HTMLInputElement>(null)
+  // Ответ сервера приходит после перерисовок — выбор добавленного значения идёт через свежий onPick.
+  const pick = useEvent(onPick)
+  // Идёт запрос к списку (кнопки недоступны); renaming — добавленное значение, вместо которого строка с полем ввода.
+  const [busy, setBusy] = useState(false)
+  const [renaming, setRenaming] = useState<string | null>(null)
   const [query, setQuery] = useState(initialQuery ?? '')
   // Подсвеченный пункт списка. При открытии — текущее значение ячейки, если оно есть в списке (список прокручен к нему,
   // стрелки идут от него); иначе ничего — не первый пункт: Enter залил бы им всё выделенное. Открыто с текстом
@@ -1827,6 +1891,40 @@ function CellEditor({ field, rows, cell, initialQuery, onPick, onSave }: EditorP
   const suggested = words.length ? 0 : new Set(cell.options ?? []).size
   const grouped = suggested > 0
 
+  // Добавить набранное в список — если такого пункта ещё нет.
+  const typed = query.trim()
+  const canAdd = Boolean(manage) && typed !== '' && !options.some((option) => norm(option) === norm(typed))
+  const added = new Set(manage ? field.added ?? [] : [])
+
+  // Запрос к списку — кнопки недоступны; потом фокус в поиск (стрелки и Enter снова работают), неудачное
+  // переименование — обратно в его поле.
+  // Окошко закрыли (Esc, другая ячейка), пока ждали ответ, — значение остаётся в списке, но в ячейку не ставится
+  // и фокус не трогаем: pick записал бы его в прежнее выделение и закрыл бы новое окошко.
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  async function run<T>(job: () => Promise<T>): Promise<T> {
+    setBusy(true)
+    try { return await job() } finally { setBusy(false) }
+  }
+  async function add() {
+    if (!manage || busy) return
+    const value = await run(() => manage.add(typed))
+    if (!mounted.current) return
+    search.current?.focus()
+    if (value !== null) pick(value)
+  }
+  async function rename(from: string, to: string) {
+    if (!manage || busy) return
+    if (to.trim() !== from && !(await run(() => manage.rename(from, to.trim())))) { if (mounted.current) renameText.current?.focus(); return }
+    if (!mounted.current) return
+    setRenaming(null); search.current?.focus()
+  }
+  async function remove(value: string) {
+    if (!manage || busy) return
+    await run(() => manage.remove(value))
+    if (mounted.current) search.current?.focus()
+  }
+
   function keys(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
@@ -1837,6 +1935,7 @@ function CellEditor({ field, rows, cell, initialQuery, onPick, onSave }: EditorP
     } else if (event.key === 'Enter') {
       event.preventDefault()
       if (options[active]) onPick(options[active])
+      else if (options.length === 0 && canAdd) void add()
     } else if (/^[1-9]$/.test(event.key) && query === '' && !event.ctrlKey && !event.metaKey && !event.altKey && Number(event.key) <= suggested) {
       // Пока поиск пуст — цифра выбирает предложенный вариант; после первого символа цифры идут в текст поиска.
       event.preventDefault()
@@ -1850,7 +1949,7 @@ function CellEditor({ field, rows, cell, initialQuery, onPick, onSave }: EditorP
       {/* Вид — как у SearchField (.dir-search), но без него: тот гасит Esc (preventDefault), и окошко бы не закрывалось. */}
       <label className="dir-search">
         <SearchIcon />
-        <input role="combobox" aria-expanded="true" aria-controls={`${id}-list`} aria-autocomplete="list"
+        <input ref={search} role="combobox" aria-expanded="true" aria-controls={`${id}-list`} aria-autocomplete="list"
           aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined} aria-label="Поиск по списку" placeholder="Поиск по списку"
           autoFocus autoComplete="off" value={query} onFocus={(event) => { const end = event.target.value.length; event.target.setSelectionRange(end, end) }}
           onChange={(event) => { const next = event.target.value; setQuery(next); setHl(next.trim() ? listOptions(field, cell, next)[0] ?? null : null); setKeyNav(false) }} onKeyDown={keys} />
@@ -1861,11 +1960,33 @@ function CellEditor({ field, rows, cell, initialQuery, onPick, onSave }: EditorP
         {grouped && <p className="menu-label" aria-hidden="true">Предложенные</p>}
         {options.map((option, index) => <Fragment key={option}>
           {grouped && index === suggested && <><hr aria-hidden="true" /><p className="menu-label" aria-hidden="true">Весь список</p></>}
-          <div id={`${id}-${index}`} role="option" aria-selected={index === active}
-            className={option === cell.value ? 'menu-item active' : 'menu-item'} onClick={() => onPick(option)}>
-            {option}{option === cell.value && <CheckIcon size={16} />}
-          </div>
+          {renaming === option
+            // Переименование: своё поле ввода — щелчок по нему ставит курсор (у списка mousedown погашен).
+            ? <div className="mk-pop-text mk-pop-rename" onMouseDown={(event) => event.stopPropagation()}>
+              <input ref={renameText} autoFocus aria-label={`Новое название «${option}»`} defaultValue={option}
+                onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void rename(option, event.currentTarget.value) } }} />
+              <Button size="sm" loading={busy} onClick={() => void rename(option, renameText.current?.value ?? '')}>Сохранить</Button>
+            </div>
+            : added.has(option)
+              // Добавленное значение: кнопки рядом с пунктом, а не внутри (содержимое option экранный чтец не объявляет);
+              // строка-обёртка выглядит как пункт.
+              ? <div role="none" className={option === cell.value ? 'menu-item mk-pop-row active' : 'menu-item mk-pop-row'}>
+                <div id={`${id}-${index}`} role="option" aria-selected={index === active} onClick={() => onPick(option)}>
+                  {option}{option === cell.value && <CheckIcon size={16} />}
+                </div>
+                <span className="mk-pop-acts">
+                  <IconButton size="xs" tone="ghost" label={`Переименовать «${option}»`} disabled={busy}
+                    onClick={() => setRenaming(option)}><EditIcon size={14} /></IconButton>
+                  <IconButton size="xs" tone="danger" label={`Удалить «${option}»`} disabled={busy}
+                    onClick={() => void remove(option)}><TrashIcon size={14} /></IconButton>
+                </span>
+              </div>
+              : <div id={`${id}-${index}`} role="option" aria-selected={index === active}
+                className={option === cell.value ? 'menu-item active' : 'menu-item'} onClick={() => onPick(option)}>
+                {option}{option === cell.value && <CheckIcon size={16} />}
+              </div>}
         </Fragment>)}
+        {canAdd && <button type="button" className="menu-item" disabled={busy} onClick={() => void add()}>{`Добавить «${typed}» в список`}</button>}
       </div>
     </> : <><div className="mk-pop-text">
       <input ref={text} autoFocus aria-label={`${field.title}, ${rows.toLowerCase()}`} defaultValue={initialQuery ?? cell.value}

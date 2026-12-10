@@ -11,6 +11,7 @@ vi.mock('./markingApi', () => ({ markingApi: {
   file: vi.fn(), takeCreated: vi.fn(), saveFile: vi.fn(), changeSheet: vi.fn(), checkFile: vi.fn(),
   photos: vi.fn(), photoUrl: vi.fn(), photoKinds: vi.fn(), submitFile: vi.fn(), returnFile: vi.fn(),
   takeFile: vi.fn(), releaseFile: vi.fn(), withdrawFile: vi.fn(),
+  addOption: vi.fn(), renameOption: vi.fn(), deleteOption: vi.fn(),
 } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
@@ -8308,5 +8309,198 @@ describe('MarkingPage: заказ за импортером', () => {
     expect(document.querySelector('.alert')).toBeNull()
     expect(peekMore(() => [queryMoreItem('Вернуть клиенту на доработку') !== null, queryMoreItem('Отказаться от заказа')])).toEqual([true, null])
     await expectEditable(user)
+  })
+})
+
+describe('MarkingPage: значения списка из окошка ячейки', () => {
+  const addOption = vi.mocked(markingApi.addOption)
+  const renameOption = vi.mocked(markingApi.renameOption)
+  const deleteOption = vi.mocked(markingApi.deleteOption)
+  const importer: User = { ...admin, role: 'importer' }
+  const BRANDS = ['Nike', 'Adidas', 'Puma']
+  // Торговая марка: «Puma» добавлена импортером (added), она в строках 3 и 4; строка 2 — Nike, строка 5 — Adidas.
+  function lists(): MarkingFile {
+    const data = sample()
+    data.fields[0] = { key: 'brand', title: 'Торговая марка', options: BRANDS, added: ['Puma'] }
+    data.rows[1].cells.brand = cell('Puma', 'Puma', 'ok')
+    data.rows[2].cells.brand = cell('Puma', 'Puma', 'ok')
+    return data
+  }
+  const reply = (options: string[], added: string[], value?: string) => ({ field: 'brand', options, added, value })
+  const brands = () => [2, 3, 4, 5].map((row) => tableCell(row, 'Торговая марка'))
+  const addButton = (popup: HTMLElement) => within(popup).queryByRole('button', { name: /^Добавить «/ })
+  // Окошко марки строки 5 (Adidas) только для этой ячейки; поиск окошка.
+  async function openBrand(actor: User = importer, data = lists()) {
+    const { user } = await openFile(data, actor)
+    const popup = await openCell(user, 'Торговая марка', 5)
+    await thisCell(user)
+    return { user, popup, search: within(popup).getByRole('combobox', { name: 'Поиск по списку' }) }
+  }
+
+  it('импортер: «Добавить «текст» в список» добавляет значение, ставит его в ячейку; в списке оно с кнопками правки', async () => {
+    addOption.mockResolvedValue(reply([...BRANDS, 'Reebok'], ['Puma', 'Reebok'], 'Reebok'))
+    const { user, popup, search } = await openBrand()
+
+    await user.type(search, 'Reebok')
+    expect(addButton(popup)?.textContent).toBe('Добавить «Reebok» в список')
+    await user.click(addButton(popup) as HTMLElement)
+
+    expect(addOption).toHaveBeenCalledWith('brand', 'Reebok')
+    await waitFor(() => expect(tableCell(5, 'Торговая марка')).toBe('Reebok'))
+    if (screen.queryByRole('dialog')) await user.keyboard('{Escape}')
+    const again = await openCell(user, 'Торговая марка', 2)
+    expect(optionNames(again)).toContain('Reebok')
+    expect(within(again).getByRole('button', { name: 'Переименовать «Reebok»' })).toBeTruthy()
+    expect(within(again).getByRole('button', { name: 'Удалить «Reebok»' })).toBeTruthy()
+  })
+
+  it('администратор тоже видит «Добавить «текст» в список»', async () => {
+    const { user, popup, search } = await openBrand(admin)
+    await user.type(search, 'Reebok')
+    expect(addButton(popup)).toBeTruthy()
+  })
+
+  it('клиент и модератор: строки «Добавить…» и кнопок у добавленных нет; Enter при пустой выдаче ничего не вызывает', async () => {
+    for (const role of ['client', 'moderator'] as const) {
+      const { user, popup, search } = await openBrand({ ...admin, role })
+      expect(optionNames(popup)).toContain('Puma')
+      expect(within(popup).queryByRole('button', { name: /^(Переименовать|Удалить) «/ })).toBeNull()
+
+      await user.type(search, 'Reebok{Enter}')
+
+      expect(addButton(popup)).toBeNull()
+      expect(addOption).not.toHaveBeenCalled()
+      expect(tableCell(5, 'Торговая марка')).toBe('Adidas')
+      cleanup()
+    }
+  })
+
+  it('текст совпадает с пунктом списка в другом регистре — строки «Добавить…» нет', async () => {
+    const { user, popup, search } = await openBrand()
+    await user.type(search, 'PUMA')
+    expect(optionNames(popup)).toEqual(['Puma'])
+    expect(addButton(popup)).toBeNull()
+  })
+
+  it('Enter: есть найденные — выбирает подсвеченный без добавления; ничего не найдено — добавляет набранное', async () => {
+    addOption.mockResolvedValue(reply([...BRANDS, 'Ree'], ['Puma', 'Ree'], 'Ree'))
+    const { user, search } = await openBrand()
+
+    await user.type(search, 'ni{Enter}')
+    expect(addOption).not.toHaveBeenCalled()
+    expect(tableCell(5, 'Торговая марка')).toBe('Nike')
+
+    if (screen.queryByRole('dialog')) await user.keyboard('{Escape}')
+    const popup = await openCell(user, 'Торговая марка', 5)
+    await thisCell(user)
+    await user.type(within(popup).getByRole('combobox', { name: 'Поиск по списку' }), 'Ree{Enter}')
+
+    expect(addOption).toHaveBeenCalledTimes(1)
+    expect(addOption).toHaveBeenCalledWith('brand', 'Ree')
+    await waitFor(() => expect(tableCell(5, 'Торговая марка')).toBe('Ree'))
+  })
+
+  it('сервер вернул другое написание (дубль) — в ячейке значение сервера', async () => {
+    addOption.mockResolvedValue(reply([...BRANDS, 'Reebok'], ['Puma', 'Reebok'], 'Reebok'))
+    const { user, popup, search } = await openBrand()
+
+    await user.type(search, 'reebok ')
+    await user.click(addButton(popup) as HTMLElement)
+
+    expect(addOption).toHaveBeenCalledWith('brand', 'reebok')
+    await waitFor(() => expect(tableCell(5, 'Торговая марка')).toBe('Reebok'))
+  })
+
+  it('переименование: щелчок по кнопке пункт не выбирает; Enter — renameOption, ячейки столбца со старым значением получают новое и сохраняются; без изменения — запроса нет', async () => {
+    renameOption.mockResolvedValue(reply(['Nike', 'Adidas', 'Puma Sport'], ['Puma Sport']))
+    const { user, popup } = await openBrand()
+
+    await user.click(within(popup).getByRole('button', { name: 'Переименовать «Puma»' }))
+    expect(dialog('Торговая марка')).toBe(popup)
+    expect(tableCell(5, 'Торговая марка')).toBe('Adidas')
+    // Название не изменено — запроса нет, строка закрывается.
+    await user.type(within(popup).getByRole('textbox', { name: 'Новое название «Puma»' }), '{Enter}')
+    expect(renameOption).not.toHaveBeenCalled()
+    expect(within(popup).queryByRole('textbox', { name: 'Новое название «Puma»' })).toBeNull()
+
+    await user.click(within(popup).getByRole('button', { name: 'Переименовать «Puma»' }))
+    const input = within(popup).getByRole('textbox', { name: 'Новое название «Puma»' })
+    await user.clear(input)
+    await user.type(input, 'Puma Sport{Enter}')
+
+    expect(renameOption).toHaveBeenCalledWith('brand', 'Puma', 'Puma Sport')
+    await waitFor(() => expect(brands()).toEqual(['Nike', 'Puma Sport', 'Puma Sport', 'Adidas']))
+    expect(optionNames(popup)).toContain('Puma Sport')
+    await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(1), { timeout: 2000 })
+    const [, , rows] = saveFile.mock.calls[0]
+    expect(rows.map((row) => row.cells.brand.value)).toEqual(['Nike', 'Puma Sport', 'Puma Sport', 'Adidas'])
+  })
+
+  it('удаление: подтверждение; отказ — запроса нет; «Удалить» — deleteOption, пункта нет в списке, ячейки не тронуты', async () => {
+    deleteOption.mockResolvedValue(reply(['Nike', 'Adidas'], []))
+    const { user, popup } = await openBrand()
+
+    confirmSpy.mockReturnValueOnce(false)
+    await user.click(within(popup).getByRole('button', { name: 'Удалить «Puma»' }))
+    expect(confirmSpy).toHaveBeenLastCalledWith('Удалить «Puma» из списка?')
+    expect(deleteOption).not.toHaveBeenCalled()
+    expect(optionNames(popup)).toContain('Puma')
+
+    await user.click(within(popup).getByRole('button', { name: 'Удалить «Puma»' }))
+
+    expect(deleteOption).toHaveBeenCalledWith('brand', 'Puma')
+    await waitFor(() => expect(optionNames(popup)).not.toContain('Puma'))
+    expect(dialog('Торговая марка')).toBe(popup)
+    expect(brands()).toEqual(['Nike', 'Puma', 'Puma', 'Adidas'])
+  })
+
+  it('ошибка сервера при добавлении — текст в плашке, ячейка прежняя, окошко открыто', async () => {
+    addOption.mockRejectedValue(new Error('Такое значение уже есть в списке'))
+    const { user, popup, search } = await openBrand()
+
+    await user.type(search, 'Reebok')
+    await user.click(addButton(popup) as HTMLElement)
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Такое значение уже есть в списке')
+    expect(tableCell(5, 'Торговая марка')).toBe('Adidas')
+    expect(dialog('Торговая марка')).toBe(popup)
+    expect(addButton(popup)).toBeTruthy()
+  })
+
+  it('окошко закрыли, не дождавшись ответа на «Добавить», — ячейка прежняя, окошко не открывается; значение в списке', async () => {
+    let answer: (list: Awaited<ReturnType<typeof markingApi.addOption>>) => void = () => {}
+    addOption.mockReturnValue(new Promise((done) => { answer = done }))
+    const { user, popup, search } = await openBrand()
+    await user.type(search, 'Reebok')
+    await user.click(addButton(popup) as HTMLElement)
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    await act(async () => answer(reply([...BRANDS, 'Reebok'], ['Puma', 'Reebok'], 'Reebok')))
+
+    expect(tableCell(5, 'Торговая марка')).toBe('Adidas')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(optionNames(await openCell(user, 'Торговая марка', 2))).toContain('Reebok')
+  })
+
+  it('пункт с кнопками: кнопки — рядом с пунктом списка, а не внутри него', async () => {
+    const { popup } = await openBrand()
+    const puma = within(popup).getByRole('option', { name: 'Puma' })
+    expect(within(puma).queryByRole('button')).toBeNull()
+    expect(within(popup).getByRole('button', { name: 'Удалить «Puma»' })).toBeTruthy()
+  })
+
+  it('отмена после добавления: значение уходит из ячейки, в списке остаётся', async () => {
+    addOption.mockResolvedValue(reply([...BRANDS, 'Reebok'], ['Puma', 'Reebok'], 'Reebok'))
+    const { user, popup, search } = await openBrand()
+    await user.type(search, 'Reebok')
+    await user.click(addButton(popup) as HTMLElement)
+    await waitFor(() => expect(tableCell(5, 'Торговая марка')).toBe('Reebok'))
+    if (screen.queryByRole('dialog')) await user.keyboard('{Escape}')
+
+    await user.click(screen.getByRole('button', { name: 'Отменить правку' }))
+
+    expect(tableCell(5, 'Торговая марка')).toBe('Adidas')
+    expect(optionNames(await openCell(user, 'Торговая марка', 2))).toContain('Reebok')
   })
 })

@@ -288,7 +288,13 @@ table.sheet.mk-table tbody td[aria-selected="true"] { background-image: linear-g
 .mk-pop-list .menu-item[aria-selected="true"] { background: transparent; }
 .mk-pop-list .menu-item:hover:not(:disabled) { background: var(--tf-bg); }
 .mk-pop-list .menu-item.active, .mk-pop-list .menu-item.active:hover { background: var(--tf-green-soft); }
-.mk-pop-list.keys .menu-item[aria-selected="true"] { box-shadow: inset 0 0 0 2px var(--tf-green); }
+.mk-pop-list.keys .menu-item[aria-selected="true"], .mk-pop-list.keys .mk-pop-row:has(> [aria-selected="true"]) { box-shadow: inset 0 0 0 2px var(--tf-green); }
+/* Добавленное значение списка (импортер, администратор): строка как пункт, в ней пункт (текст и галочка) на всю
+   ширину и справа «Переименовать» и «Удалить»; за галочкой — вплотную. */
+.mk-pop-row { padding-left: 0; }
+.mk-pop-row > [role="option"] { display: flex; flex: 1 1 auto; align-items: center; align-self: stretch; gap: 8px; min-width: 0; padding-left: 12px; }
+.mk-pop-row > [role="option"] > svg { flex: none; margin-left: auto; color: var(--tf-green); }
+.mk-pop-acts { display: flex; gap: 2px; margin-left: auto; }
 .mk-pop-empty { margin: 0; padding: 8px 12px; color: var(--tf-muted); font-size: var(--fs-sm); }
 /* Низ окошка ячейки: под списком, не прокручивается (сжимается только список), сверху тонкая линия; переключатель
    «С таким текстом | Эта ячейка | Весь столбец» на всю ширину, под ним мелко — сколько заполнит своё выделение. */

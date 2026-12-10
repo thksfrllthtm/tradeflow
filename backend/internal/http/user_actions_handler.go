@@ -120,6 +120,9 @@ var actionLabels = map[string]string{
 	"PUT /api/marking/files/:id/assignee":     "Закрепление заказа маркировок за импортером",
 	"PUT /api/marking/ai":                     "Модели ИИ маркировок",
 	"PUT /api/marking/rules":                  "Правило маркировок",
+	"POST /api/marking/options":               "Добавление значения в список маркировок",
+	"PUT /api/marking/options":                "Переименование значения списка маркировок",
+	"DELETE /api/marking/options":             "Удаление значения из списка маркировок",
 }
 
 // notRecorded — POST без изменений данных (расчёты, проверки, поиск, выгрузки) и регистрация (на проде закрыта).

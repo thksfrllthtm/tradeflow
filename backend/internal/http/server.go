@@ -110,6 +110,12 @@ func NewServer(database *repository.Repository, cfg config.Config) *Server {
 	server.marking = marking.NewService(database, database, photos, func(first bool, model string) marking.SlotModel {
 		return server.agent.SlotModel(first, model)
 	})
+	// Свои значения списков маркировок действуют сразу после запуска, до первого запроса.
+	if database != nil {
+		loadCtx, cancelLoad := context.WithTimeout(context.Background(), 10*time.Second)
+		server.marking.LoadOptions(loadCtx)
+		cancelLoad()
+	}
 	return server
 }
 
@@ -479,6 +485,11 @@ func (s *Server) Router() *gin.Engine {
 	markingRoutes.PUT("/ai", s.requireAdmin, s.changeMarkingAI)
 	markingRoutes.GET("/rules", s.requireAdmin, s.markingRules)
 	markingRoutes.PUT("/rules", s.requireAdmin, s.changeMarkingRules)
+	// Свои значения списков сайта (встроенные не меняются) — импортер и администратор.
+	optionRoles := requireRoles("Менять списки значений может импортер или администратор", repository.RoleImporter, repository.RoleAdmin)
+	markingRoutes.POST("/options", optionRoles, s.addMarkingOption)
+	markingRoutes.PUT("/options", optionRoles, s.renameMarkingOption)
+	markingRoutes.DELETE("/options", optionRoles, s.deleteMarkingOption)
 
 	// Неизвестный адрес. С STATIC_DIR (Railway) сервер отдаёт и сайт: GET/HEAD не к /api — файл из папки сайта
 	// или index.html (маршруты SPA). Без STATIC_DIR (локально сайт отдаёт Vite), для /api и других методов — JSON 404.

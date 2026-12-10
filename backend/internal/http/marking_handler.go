@@ -20,7 +20,9 @@ import (
 
 const markingMaxFileBytes = 200 << 20
 
-// markingError — ошибка пользователя 400, нет файла 404, лист сменили — 409, остальное — 500.
+// markingError — ошибка пользователя 400, нет файла 404, лист сменили — 409, остальное — 500. Списки значений:
+// поле не список и неверное значение — 400, нет среди добавленных — 404, встроенное, дубль, значение в правиле,
+// потолок добавленных — 409.
 func markingError(c *gin.Context, err error) {
 	var validation *service.ValidationError
 	var conflict *marking.ConflictError
@@ -29,6 +31,15 @@ func markingError(c *gin.Context, err error) {
 		badRequest(c, validation.Message, validation.Field)
 	case errors.As(err, &conflict):
 		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"message": conflict.Message}})
+	case errors.Is(err, marking.ErrOptionField):
+		badRequest(c, err.Error(), "field")
+	case errors.Is(err, marking.ErrOptionValue):
+		badRequest(c, err.Error(), "value")
+	case errors.Is(err, marking.ErrOptionNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": err.Error()}})
+	case errors.Is(err, marking.ErrOptionBuiltin), errors.Is(err, marking.ErrOptionExists), errors.Is(err, marking.ErrOptionInRule),
+		errors.Is(err, marking.ErrOptionLimit):
+		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"message": err.Error()}})
 	case service.IsNotFound(err):
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": "Файл не найден"}})
 	default:
@@ -385,4 +396,74 @@ func (s *Server) changeMarkingRules(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, rules)
+}
+
+// markingOptionInput — тело POST/PUT /api/marking/options.
+type markingOptionInput struct {
+	Field string `json:"field"`
+	Value string `json:"value"`
+	To    string `json:"to"`
+}
+
+// markingOptionBody — тело запроса со списком значений; не читается — 400 и false.
+func markingOptionBody(c *gin.Context) (markingOptionInput, bool) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	var input markingOptionInput
+	if c.ShouldBindJSON(&input) != nil {
+		badRequest(c, "Не удалось прочитать значение", "value")
+		return input, false
+	}
+	return input, true
+}
+
+// markingOptions — ответ {"field","options","added"} (added — всегда массив) и, если value не пусто, "value".
+func markingOptions(c *gin.Context, field marking.Field, value string) {
+	added := field.Added
+	if added == nil {
+		added = []string{}
+	}
+	body := gin.H{"field": field.Key, "options": field.Options, "added": added}
+	if value != "" {
+		body["value"] = value
+	}
+	c.JSON(http.StatusOK, body)
+}
+
+// addMarkingOption — {"field","value"}: дописать значение в список поля; value в ответе — написание в списке
+// (существующее, если такое уже было).
+func (s *Server) addMarkingOption(c *gin.Context) {
+	input, ok := markingOptionBody(c)
+	if !ok {
+		return
+	}
+	field, value, err := s.marking.AddOption(c.Request.Context(), input.Field, input.Value, currentUser(c).ID)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	markingOptions(c, field, value)
+}
+
+// renameMarkingOption — {"field","value","to"}: переименовать добавленное значение.
+func (s *Server) renameMarkingOption(c *gin.Context) {
+	input, ok := markingOptionBody(c)
+	if !ok {
+		return
+	}
+	field, err := s.marking.RenameOption(c.Request.Context(), input.Field, input.Value, input.To, currentUser(c).ID)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	markingOptions(c, field, strings.TrimSpace(input.To))
+}
+
+// deleteMarkingOption — ?field=…&value=…: удалить добавленное значение.
+func (s *Server) deleteMarkingOption(c *gin.Context) {
+	field, err := s.marking.DeleteOption(c.Request.Context(), c.Query("field"), c.Query("value"), currentUser(c).ID)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	markingOptions(c, field, "")
 }
