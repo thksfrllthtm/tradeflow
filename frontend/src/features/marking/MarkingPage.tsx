@@ -17,7 +17,7 @@ import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { User, isAdmin } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingOptions, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
-import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowTodos, selectOptions, sourceKey, stepAsk } from './markingGroups'
+import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowTodos, selectOptions, sourceKey, stepAsk, toClipboardText } from './markingGroups'
 import { MarkingPath } from './MarkingPath'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
@@ -161,6 +161,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Идёт «Вернуть на правку» (клиент, заказ ещё никто не взял).
   const [withdrawing, setWithdrawing] = useState(false)
   const [error, setError] = useState('')
+  // «Скопировать для сайта»: сколько строк скопировано — плашка-инструкция под шапкой (null — нет); правка таблицы снимает.
+  const [copied, setCopied] = useState<number | null>(null)
   // Замечания проверки — до смены листа; номер запуска отсекает ответ, пришедший после неё.
   const [checking, setChecking] = useState(false)
   // resolved — человек разобрал хотя бы одно замечание (пустой список — «разобраны», а не «нет»).
@@ -235,7 +237,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Открытие файла и смена листа — история с чистого листа: снимки прежнего листа к новому не относятся.
   // keepCols — оценка по фото: выбор столбцов человека остаётся (переключатель пропал — все столбцы).
   function show(next: MarkingFile, keepCols = false) {
-    latest.current = next; setResult(next); setCheck(next.check)
+    latest.current = next; setResult(next); setCheck(next.check); setCopied(null)
     setActive(null); setSelection(null); setColFilter(null); setFilterField(null); setToast(null); setAskTotal(decisionsIn(next)); setExpanded(new Set())
     history.current = { past: [], future: [] }
     window.clearTimeout(flashTimer.current); setFlash('')
@@ -340,7 +342,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       history.current.future = []
     }
     // Тост «Заполнено…» — только о последней правке: его «Отменить» сняло бы уже не её.
-    latest.current = next; setResult(next); setToast(null)
+    latest.current = next; setResult(next); setToast(null); setCopied(null)
     // Знаменатель «X из Y решений» только растёт: новые вопросы (пересчёт количеств) добавляют решений, ответы — нет.
     setAskTotal((total) => Math.max(total, decisionsIn(next)))
     pending.current = { sheet: next.sheet, rows: next.rows, remarks: remarks ?? pending.current?.remarks }
@@ -687,6 +689,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     } catch (reason) { setError(errorMessage(reason)) } finally { setSubmitting(false) }
   }
 
+  // «Скопировать для сайта» (сотрудник): вся таблица в буфер для вставки на m-ark.asia; на сервер ничего не уходит.
+  async function copy() {
+    if (!result) return
+    setCopied(null); setError('')
+    try {
+      await navigator.clipboard.writeText(toClipboardText(result))
+      setCopied(result.rows.length)
+    } catch (reason) { setError(`Не удалось скопировать: ${errorMessage(reason)}`) }
+  }
+
   // «Вернуть клиенту на доработку» (импортер, администратор): дослать правки, вернуть — и в список заказов.
   async function returnToClient() {
     if (!(await confirm({ title: 'Вернуть заказ клиенту на доработку?', text: isAdmin(user) ? undefined : 'Заказ останется за вами, но пока клиент не отправит его снова, вы сможете его только смотреть.', action: 'Вернуть' }))) return
@@ -781,6 +793,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const namesDone = rulesApplied && emptyNames.length === 0
   const namePhotos = !namesTried && Boolean(result?.hasSource && result.photoKinds) && emptyNames.some((index) => photosLoading || Boolean(photos[result?.rows[index].sourceRow ?? '']))
   const staffStep = client || !submitReady ? '' : emptyNames.length > 0 ? (namePhotos ? 'photos' : 'names') : !rulesApplied ? 'rules' : ''
+  // Сотрудник прошёл все этапы «Вопросы → Проверка → Наименование → По правилу» — есть «Скопировать для сайта».
+  const staffDone = !client && submitReady && namesDone && ruleAsks === 0
   // ИИ проверил не всё (skipped) — остальное только программа: клиенту без технической ошибки; «можно отправить» —
   // только когда и правда можно (submitReady).
   const canSend = (note: string) => submitReady ? ` Заказ можно отправить: ${note}` : ''
@@ -1212,7 +1226,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                 клиенту «Отправить на модерацию», остальным «Отправить на получение маркировки» (пока без действия), а пока
                 остались вопросы правила — «Ответить на N» (без значений правила маркировку не получить). Сотруднику перед
                 этим: пустые наименования — «Поставить наименования» (ИИ по фото) или «Вписать наименование» (к первой
-                пустой ячейке), затем «Заполнить по правилу». Неразобранные замечания — никакой. */}
+                пустой ячейке), затем «Заполнить по правилу». Неразобранные замечания — никакой. Все этапы пройдены (staffDone) —
+                перед заглушкой ещё «Скопировать для сайта» (таблица в буфер для вставки на m-ark.asia); пока правки не
+                сохранены (unsaved) — недоступна: столбцы правила пересчитывает сервер, до его ответа в буфер ушли бы устаревшие. */}
+            {staffDone && <Button variant="secondary" onClick={() => void copy()} disabled={parsing || unsaved}
+              data-tip={unsaved ? 'Дождитесь сохранения правок' : undefined}>Скопировать для сайта</Button>}
             {staffStep === 'photos' ? <Button onClick={() => void estimatePhotos(true)} loading={naming} loadingText="Ставим наименования…" disabled={parsing}>Поставить наименования</Button>
               : staffStep === 'names' ? <Button onClick={() => setTarget({ index: emptyNames[0], key: 'name', move: true })} disabled={parsing}>Вписать наименование · {emptyNames.length}</Button>
               : staffStep === 'rules' ? <Button onClick={() => void applyRules()} loading={applying} loadingText="Заполняем…" disabled={parsing}>Заполнить по правилу</Button>
@@ -1228,6 +1246,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       </header>
 
       {status && <p className="mk-status-line" role="status">{status}</p>}
+      {copied !== null && <div className="mk-copy-help" role="status">
+        <p className="mk-copy-help-title">Скопировано строк: {copied}. Как вставить на m-ark.asia:</p>
+        <ol>
+          <li>Откройте «Маркировки» → «Заказы на маркировку», вкладка «Черновик».</li>
+          <li>Щёлкните по строке, с которой начать. Ничего не выбрано — вставка начнётся с первого черновика.</li>
+          <li>Нажмите Ctrl+V.</li>
+        </ol>
+        <small>Столбцы сайт находит по заголовкам. Строки ложатся сверху вниз: черновики ниже выбранной строки перезаписываются, недостающие сайт создаёт сам. Клиента и фото укажите на сайте.</small>
+        <button type="button" className="icon-button ghost mk-copy-help-close" aria-label="Закрыть инструкцию" title="Закрыть" onClick={() => setCopied(null)}><CloseIcon /></button>
+      </div>}
       {client && readOnly && (result?.free
         ? <Alert tone="info" action={<Button variant="secondary" size="sm" loading={withdrawing} onClick={() => void withdraw()}>Вернуть на правку</Button>}>Заказ отправлен на модерацию. Пока импортер не взял его в работу, можно вернуть на правку</Alert>
         : <Alert tone="info">Заказ на модерации у импортера: изменения недоступны</Alert>)}

@@ -616,18 +616,23 @@ type fileResponse struct {
 	RulesApplied bool `json:"rulesApplied"`
 }
 
-// decodeFile — ответ «файл»: ключи — fileKeys.
+// decodeFile — ответ «файл»: ключи — fileKeys; после «Заполнить по правилу» может быть ещё producers (клиенту
+// rulesApplied всегда false — у него producers не допускается).
 func decodeFile(t *testing.T, response *httptest.ResponseRecorder, code int) fileResponse {
 	t.Helper()
 	if response.Code != code {
 		t.Fatalf("%d %s", response.Code, response.Body.String())
 	}
-	if keys := jsonKeys(t, response.Body.Bytes()); !slices.Equal(keys, fileKeys) {
-		t.Errorf("ключи файла %v", keys)
-	}
 	var file fileResponse
 	if err := json.Unmarshal(response.Body.Bytes(), &file); err != nil {
 		t.Fatal(err)
+	}
+	keys := jsonKeys(t, response.Body.Bytes())
+	if file.RulesApplied {
+		keys = slices.DeleteFunc(keys, func(key string) bool { return key == "producers" })
+	}
+	if !slices.Equal(keys, fileKeys) {
+		t.Errorf("ключи файла %v", keys)
 	}
 	return file
 }
@@ -3122,5 +3127,80 @@ func TestMarkingApplyRulesButton(t *testing.T) {
 		"tnved": {Value: "36: 6403911100", Status: marking.StatusOK, By: marking.ByRule}, "gpc": {Value: "10001076", Status: marking.StatusOK, By: marking.ByRule}})
 	if repo.files[id].AskCount != 0 {
 		t.Errorf("после PUT: ask %d", repo.files[id].AskCount)
+	}
+}
+
+// «Скопировать для сайта»: сотруднику в ответе «файл» — реквизиты производителей действующего правила (взрослый и
+// детский профиль; одинаковое название — одна запись, пустое — не попадает), только после «Заполнить по правилу».
+// Клиент producers не получает ни до, ни после.
+func TestMarkingFileProducers(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	var rules marking.Rules
+	if response := markingGet(server, "/api/marking/rules"); response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &rules) != nil {
+		t.Fatalf("GET правила: %d %s", response.Code, response.Body.String())
+	}
+	saveProducers := func(adult, child marking.RuleProducer) {
+		t.Helper()
+		rules.Adult.Producer, rules.Child.Producer = adult, child
+		body, _ := json.Marshal(rules)
+		if response := markingSend(server, http.MethodPut, "/api/marking/rules", string(body)); response.Code != http.StatusOK {
+			t.Fatalf("PUT правила: %d %s", response.Code, response.Body.String())
+		}
+	}
+	// producersIn — producers ответа «файл» и есть ли ключ вообще.
+	producersIn := func(response *httptest.ResponseRecorder) ([]marking.RuleProducer, bool) {
+		t.Helper()
+		decodeFile(t, response, http.StatusOK)
+		var body struct {
+			Producers []marking.RuleProducer `json:"producers"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		return body.Producers, slices.Contains(jsonKeys(t, response.Body.Bytes()), "producers")
+	}
+	adult := marking.RuleProducer{Name: "Wenzhou Shoes Co., Ltd", Address: "Китай, Вэньчжоу, ул. Обувная, 1", TaxID: "923303027519"}
+	child := marking.RuleProducer{Name: "Taizhou Kids Shoes Co., Ltd", Address: "Китай, Тайчжоу", TaxID: "91331081224"}
+	saveProducers(adult, child)
+
+	id := addFile(t, repo, "заказ.xlsx", leatherBootsRow(t, "Женский", "36-1, 38-1", `,"name":{"value":"Ботинки","status":"fixed","by":"человек"}`), "")
+	path := markingPath(id)
+	client := as(repo, 1, repository.RoleClient)
+	staff := []string{repository.RoleAdmin, repository.RoleImporter, repository.RoleModerator}
+	for _, role := range append(staff, repository.RoleClient) {
+		if got, ok := producersIn(markingGet(as(repo, 1, role), path)); ok {
+			t.Errorf("до правила, %s: producers %+v", role, got)
+		}
+	}
+
+	if got, _ := producersIn(markingSend(server, http.MethodPost, path+"/rules", "")); !reflect.DeepEqual(got, []marking.RuleProducer{adult, child}) {
+		t.Errorf("ответ «Заполнить по правилу»: producers %+v", got)
+	}
+	for _, role := range staff {
+		if got, _ := producersIn(markingGet(as(repo, 1, role), path)); !reflect.DeepEqual(got, []marking.RuleProducer{adult, child}) {
+			t.Errorf("после правила, %s: producers %+v", role, got)
+		}
+	}
+	if got, ok := producersIn(markingGet(client, path)); ok {
+		t.Errorf("после правила, клиент: producers %+v", got)
+	}
+
+	// Одинаковое название у детского профиля — одна запись (взрослого).
+	saveProducers(adult, marking.RuleProducer{Name: adult.Name, Address: "другой адрес", TaxID: "000"})
+	if got, _ := producersIn(markingGet(server, path)); !reflect.DeepEqual(got, []marking.RuleProducer{adult}) {
+		t.Errorf("одинаковые названия: producers %+v", got)
+	}
+	// Пустое название (адрес и номер есть) — профиль не попадает.
+	saveProducers(marking.RuleProducer{Address: "без названия", TaxID: "111"}, child)
+	if got, _ := producersIn(markingGet(server, path)); !reflect.DeepEqual(got, []marking.RuleProducer{child}) {
+		t.Errorf("пустое название взрослого: producers %+v", got)
+	}
+	// Оба пустые — ключа нет.
+	saveProducers(marking.RuleProducer{}, marking.RuleProducer{TaxID: "222"})
+	if got, ok := producersIn(markingGet(server, path)); ok {
+		t.Errorf("оба без названия: producers %+v", got)
+	}
+	if got, ok := producersIn(markingGet(client, path)); ok {
+		t.Errorf("клиент: producers %+v", got)
 	}
 }

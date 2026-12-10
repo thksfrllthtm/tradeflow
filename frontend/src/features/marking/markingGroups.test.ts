@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingCell, MarkingResult, MarkingRow } from './markingApi'
-import { applyEdit, applyToRows, askByField, AskGroup, askGroups, askNote, fieldTask, rowTodos, BY_CALC, clearToAsk, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, recountRow, remarkCells, remarkRowSet, rowMatches, selectOptions, stepAsk } from './markingGroups'
+import { applyEdit, applyToRows, askByField, AskGroup, askGroups, askNote, fieldTask, rowTodos, BY_CALC, clearToAsk, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, recountRow, remarkCells, remarkRowSet, rowMatches, selectOptions, stepAsk, toClipboardText } from './markingGroups'
 
 const fields = [
   { key: 'brand', title: 'Торговая марка', options: ['24PFM', 'Nike'] },
@@ -320,6 +320,136 @@ describe('isGreenFix', () => {
     expect(isGreenFix(cell('a', 'b', 'fixed', { by: 'DeepSeek' }))).toBe(false)
     expect(isGreenFix(cell('a', 'b', 'ok', { by: BY_HUMAN }))).toBe(false)
     expect(isGreenFix(cell('a', 'b', 'ai', { by: BY_CALC }))).toBe(false)
+  })
+})
+
+describe('toClipboardText', () => {
+  const ruled = (rows: Record<string, MarkingCell>[], extra: MarkingResult['fields']) => ({ ...result(rows), fields: [...fields, ...extra] })
+
+  it('заголовки первой строкой в порядке полей (и поля правила), ячейки через табуляцию, строки через \r\n и в конце', () => {
+    const table = ruled([
+      { lining: cell('', 'Текстиль', 'ok'), brand: cell('Nike', 'Nike', 'ok'), article: cell('A-1', 'A-1', 'ok'), upper: cell('кожа', 'Натуральная кожа', 'fixed'), gpc: cell('', '10001234', 'ok', { by: 'правило' }) },
+      // Нет ячейки или пустое значение — пустая ячейка.
+      { brand: cell('', '', 'ask'), lining: cell('', '', 'ask') },
+    ], [{ key: 'gpc', title: 'GPC', rule: true }])
+    expect(toClipboardText(table)).toBe(
+      'Торговая марка\tАртикул\tМатериал верха\tМатериал подкладки\tGPC\r\n' +
+      'Nike\tA-1\tНатуральная кожа\tТекстиль\t10001234\r\n' +
+      '\t\t\t\t\r\n')
+  })
+
+  it('без строк — только заголовки', () => {
+    expect(toClipboardText(result([]))).toBe('Торговая марка\tАртикул\tМатериал верха\tМатериал подкладки\r\n')
+  })
+
+  describe('реквизиты производителя', () => {
+    const producers = [
+      { name: 'Wenzhou Shoes Co., Ltd', taxId: '91330300MA2', address: 'Китай, Вэньчжоу, ул. Обувная, 1' },
+      { name: 'Kids Shoes Ltd', taxId: '91330300KID', address: 'Китай, Цюаньчжоу' },
+    ]
+    const table = (extra: { producers?: typeof producers } = {}) => ({ ...ruled([
+      { brand: cell('Nike', 'Nike', 'ok'), producer: cell('', 'Wenzhou Shoes Co., Ltd', 'ok', { by: 'правило' }), gpc: cell('', '1', 'ok') },
+      // Название с пробелами по краям — находится.
+      { brand: cell('Nike', 'Nike', 'ok'), producer: cell('', '  Kids Shoes Ltd ', 'fixed', { by: BY_HUMAN }), gpc: cell('', '2', 'ok') },
+      // Название не из правила и пустое — пустые реквизиты.
+      { brand: cell('Nike', 'Nike', 'ok'), producer: cell('', 'Другой завод', 'fixed', { by: BY_HUMAN }), gpc: cell('', '3', 'ok') },
+      { brand: cell('Nike', 'Nike', 'ok') },
+    ], [{ key: 'producer', title: 'Производитель', rule: true }, { key: 'gpc', title: 'GPC', rule: true }]), ...extra })
+    const head = 'Торговая марка\tАртикул\tМатериал верха\tМатериал подкладки\tПроизводитель\tНалоговый номер производителя\tЮридический адрес производителя\tGPC\r\n'
+
+    it('сразу после «Производителя» — налоговый номер и адрес по названию', () => {
+      expect(toClipboardText(table({ producers }))).toBe(head +
+        'Nike\t\t\t\tWenzhou Shoes Co., Ltd\t91330300MA2\tКитай, Вэньчжоу, ул. Обувная, 1\t1\r\n' +
+        'Nike\t\t\t\t  Kids Shoes Ltd \t91330300KID\tКитай, Цюаньчжоу\t2\r\n' +
+        'Nike\t\t\t\tДругой завод\t\t\t3\r\n' +
+        'Nike\t\t\t\t\t\t\t\r\n')
+    })
+
+    it('producers нет — столбцы реквизитов есть, ячейки пустые', () => {
+      expect(toClipboardText(table())).toBe(head +
+        'Nike\t\t\t\tWenzhou Shoes Co., Ltd\t\t\t1\r\n' +
+        'Nike\t\t\t\t  Kids Shoes Ltd \t\t\t2\r\n' +
+        'Nike\t\t\t\tДругой завод\t\t\t3\r\n' +
+        'Nike\t\t\t\t\t\t\t\r\n')
+    })
+
+    it('поля «Производитель» нет — нет и столбцов реквизитов', () => {
+      const noProducer = { ...result([{ brand: cell('Nike', 'Nike', 'ok'), producer: cell('', 'Wenzhou Shoes Co., Ltd', 'ok') }]), producers }
+      expect(toClipboardText(noProducer)).toBe('Торговая марка\tАртикул\tМатериал верха\tМатериал подкладки\r\nNike\t\t\t\r\n')
+    })
+  })
+
+  // Один столбец key: значения по строкам (без заголовка и \r\n).
+  const column = (key: string, values: string[]) => toClipboardText({ fields: [{ key, title: 'X' }], rows: values.map((value, index) => ({ sourceRow: index + 2, cells: { [key]: cell('', value, 'ok') } })) })
+    .split('\r\n').slice(1, -1)
+
+  it('документ: вид («Декларация»/«Сертификат») в начале убирается, остальное как есть', () => {
+    expect(column('document', [
+      'Декларация ЕАЭС N RU Д-CN.РА01.В.12345/24, 11.01.2025 – 10.01.2028',
+      'Сертификат ЕАЭС RU С-CN.АЯ46.В.00123/24, 01.02.2024 – 31.01.2029',
+      'ЕАЭС N RU Д-CN.РА01.В.12345/24, 11.01.2025 – 10.01.2028',
+      'Декларация',
+      'Декларациях ЕАЭС 1',
+      'ЕАЭС 1 Декларация',
+    ])).toEqual([
+      'ЕАЭС N RU Д-CN.РА01.В.12345/24, 11.01.2025 – 10.01.2028',
+      'ЕАЭС RU С-CN.АЯ46.В.00123/24, 01.02.2024 – 31.01.2029',
+      'ЕАЭС N RU Д-CN.РА01.В.12345/24, 11.01.2025 – 10.01.2028',
+      '',
+      'Декларациях ЕАЭС 1',
+      'ЕАЭС 1 Декларация',
+    ])
+    // Вид убирается только у документа.
+    expect(column('article', ['Декларация 1'])).toEqual(['Декларация 1'])
+  })
+
+  it('документ: вид убирается без учёта регистра, но только отдельным словом', () => {
+    expect(column('document', [
+      'декларация ЕАЭС N 1',
+      'СЕРТИФИКАТ RU С-1',
+      'сЕрТиФиКаТ RU С-2',
+      'декларациях ЕАЭС 1',
+      'СЕРТИФИКАТЫ RU С-1',
+    ])).toEqual([
+      'ЕАЭС N 1',
+      'RU С-1',
+      'RU С-2',
+      'декларациях ЕАЭС 1',
+      'СЕРТИФИКАТЫ RU С-1',
+    ])
+  })
+
+  it('ТН ВЭД по размерам: «первый-последний: код», сдвоенный размер — диапазон; код без размеров и «?» — как есть', () => {
+    expect(column('tnved', [
+      '36–37: 6403919100; 38–40/41: 6403999100',
+      '40/41: 6403919100',
+      '39: 6403919100',
+      '6403919100',
+      '36–39: 6403919100; 40–45: ?',
+      ' 36 – 37 :6403919100 ;; ',
+      'все: 6403919100',
+    ])).toEqual([
+      '36-37: 6403919100; 38-41: 6403999100',
+      '40-41: 6403919100',
+      '39: 6403919100',
+      '6403919100',
+      '36-39: 6403919100; 40-45: ?',
+      '36-37: 6403919100',
+      'все: 6403919100',
+    ])
+    // Только у tnved: в другом столбце тире остаётся.
+    expect(column('article', ['36–37: 1'])).toEqual(['36–37: 1'])
+  })
+
+  it('табуляция и переводы строки в значении и заголовке — пробел; значение с кавычки в начале — в кавычках с удвоением', () => {
+    const table = { fields: [{ key: 'brand', title: 'Торговая\tмарка\r\nсайта' }, { key: 'article', title: 'Артикул' }], rows: [
+      { sourceRow: 2, cells: { brand: cell('', 'A\t2\nB\r\nC\rD', 'ok'), article: cell('', '"Ромашка" ООО', 'ok') } },
+      { sourceRow: 3, cells: { brand: cell('', 'ООО "Ромашка"', 'ok'), article: cell('', '"x\ty"', 'ok') } },
+    ] }
+    expect(toClipboardText(table)).toBe(
+      'Торговая марка сайта\tАртикул\r\n' +
+      'A 2 B C D\t"""Ромашка"" ООО"\r\n' +
+      'ООО "Ромашка"\t"""x y"""\r\n')
   })
 })
 

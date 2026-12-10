@@ -79,6 +79,9 @@ type FileView struct {
 	ImporterID    *int64         `json:"importerId"`
 	ImporterName  string         `json:"importerName"`
 	Free          bool           `json:"free"`
+	// Producers — производители действующего правила (без повторов названий, только при RulesApplied): налоговый номер
+	// и адрес для вставки на m-ark.asia; клиенту не отдаются (ClientView).
+	Producers []RuleProducer `json:"producers,omitempty"`
 }
 
 // importerOf — импортер заказа (кто ведёт): принявший заказ (assignee), а если его нет и владелец сам импортер — владелец;
@@ -289,7 +292,7 @@ func clientCounts(file repository.MarkingFile, rows []Row) (ready, asks, checked
 // в замечаниях проверки; кто ведёт заказ, клиенту не показывается. Free остаётся: отправлен и никем не взят — клиент
 // может отозвать заказ (Withdraw). RulesApplied — состояние скрытых от клиента столбцов: клиенту всегда false.
 func ClientView(view *FileView) {
-	view.ImporterID, view.ImporterName, view.RulesApplied = nil, "", false
+	view.ImporterID, view.ImporterName, view.RulesApplied, view.Producers = nil, "", false, nil
 	view.Fields = slices.DeleteFunc(view.Fields, func(f Field) bool { return clientHidden(f.Key) })
 	ClientRows(view.Rows)
 	if view.Check != nil {
@@ -432,8 +435,19 @@ func (s *Service) File(ctx context.Context, id int64) (*FileView, error) {
 	}
 	// Правило — на лету: старые файлы получают его ячейки, изменённое правило действует без записи в БД.
 	view.RulesApplied = file.RulesAppliedAt != nil
-	if err := s.applyRules(ctx, view.Rows, view.RulesApplied); err != nil {
-		return nil, err
+	if view.RulesApplied {
+		rules, err := s.Rules(ctx)
+		if err != nil {
+			return nil, err
+		}
+		ApplyRules(view.Rows, rules)
+		for _, producer := range []RuleProducer{rules.Adult.Producer, rules.Child.Producer} {
+			if producer.Name != "" && !slices.ContainsFunc(view.Producers, func(p RuleProducer) bool { return p.Name == producer.Name }) {
+				view.Producers = append(view.Producers, producer)
+			}
+		}
+	} else {
+		applyRuleCells(view.Rows, Rules{}, false)
 	}
 	if view.PhotoKinds, err = s.photoKindsReady(ctx); err != nil {
 		return nil, err

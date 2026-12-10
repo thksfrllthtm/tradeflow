@@ -40,6 +40,8 @@ export type MarkingFile = MarkingResult & {
   photoKinds: boolean
   // «Заполнить по правилу» уже нажимали: до этого столбцы правила пустые и вопросов по ним нет (старый сервер — true).
   rulesApplied: boolean
+  // Реквизиты производителей из правила — для «Скопировать для сайта» (только сотруднику; старый сервер и клиент — нет).
+  producers?: { name: string; taxId: string; address: string }[]
   sent: boolean
   createdBy: number | null
   returnedAt: string | null

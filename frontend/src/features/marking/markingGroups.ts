@@ -1,5 +1,5 @@
 import { plural } from '@/shared/lib/plural'
-import { MarkingCell, MarkingField, MarkingRemark, MarkingResult, MarkingRow } from './markingApi'
+import { MarkingCell, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow } from './markingApi'
 
 // Текст из файла без учёта регистра, ё и лишних пробелов (как marking.NormKey на сервере).
 export const sourceKey = (source: string) => source.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim()
@@ -234,6 +234,38 @@ export function rowMatches(row: MarkingRow, filter: RowFilter, remarkRows?: Read
   if (filter === 'fixed') return Object.values(row.cells).some(isGreenFix)
   if (filter === 'replaced') return Object.values(row.cells).some((cell) => !!cell.was)
   return filter === 'all' || Object.values(row.cells).some((cell) => cell.status === filter)
+}
+
+// Таблица для вставки по Ctrl+V в новый интерфейс m-ark.asia — как диапазон из Excel: заголовки первой строкой (сайт
+// сопоставляет столбцы по тексту заголовка, порядок не важен), ячейки через табуляцию, строки через \r\n (и в конце).
+// Все столбцы, включая правило; после «Производителя» — его налоговый номер и адрес (producers). Сайт разбирает
+// документ как «номер + даты» — вид документа убираем; ТН ВЭД по размерам — «36-37: код», сдвоенный размер (40/41)
+// не поймёт — диапазон через дефис. Табуляция и перевод строки сломали бы сетку — пробел; значение с кавычки в начале
+// сайт читает как ячейку в кавычках (как Excel) — оборачиваем и удваиваем кавычки.
+const clip = (text: string) => {
+  const flat = text.replace(/\r\n|[\t\r\n]/g, ' ')
+  return flat.startsWith('"') ? `"${flat.replace(/"/g, '""')}"` : flat
+}
+const tnvedPart = (part: string) => {
+  const colon = part.indexOf(':')
+  const sizes = colon < 0 ? null : part.slice(0, colon).match(/\d+(?:[.,]\d+)?/g)
+  if (!sizes) return part
+  return `${sizes.length > 1 ? `${sizes[0]}-${sizes[sizes.length - 1]}` : sizes[0]}: ${part.slice(colon + 1).trim()}`
+}
+const siteValue = (key: string, value: string) =>
+  key === 'document' ? value.replace(/^(?:Декларация|Сертификат)(?:\s+|$)/i, '')
+    : key === 'tnved' ? value.split(';').map((part) => part.trim()).filter(Boolean).map(tnvedPart).join('; ')
+      : value
+export function toClipboardText(result: Pick<MarkingFile, 'fields' | 'rows' | 'producers'>): string {
+  const producer = (row: MarkingRow) => result.producers?.find((item) => item.name === (row.cells.producer?.value ?? '').trim())
+  const columns = result.fields.flatMap((field) => {
+    const column = { title: field.title, value: (row: MarkingRow) => siteValue(field.key, row.cells[field.key]?.value ?? '') }
+    return field.key !== 'producer' ? [column] : [column,
+      { title: 'Налоговый номер производителя', value: (row: MarkingRow) => producer(row)?.taxId ?? '' },
+      { title: 'Юридический адрес производителя', value: (row: MarkingRow) => producer(row)?.address ?? '' }]
+  })
+  const lines = [columns.map((column) => clip(column.title)), ...result.rows.map((row) => columns.map((column) => clip(column.value(row))))]
+  return lines.map((line) => `${line.join('\t')}\r\n`).join('')
 }
 
 export type AskGroup = { key: string; field: string; text: string; note: string; value: string; indexes: number[] }

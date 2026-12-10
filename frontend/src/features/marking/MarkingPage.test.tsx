@@ -215,8 +215,8 @@ const recheckInRow = () => within(checkOk() as HTMLElement).getByRole('button', 
 // Правая часть шапки файла: «Отменить»/«Вернуть», «⋯» и главная кнопка этапа.
 const headActions = () => document.querySelector('.mk-head-actions') as HTMLElement
 // Главная кнопка этапа (не IconButton): «Ответить на N» / «Проверить» / после чистой проверки — «Отправить на модерацию»
-// (клиенту) или SEND (остальным); нет — null.
-const mainButton = () => within(headActions()).queryAllByRole('button').find((button) => !button.classList.contains('icon-button')) ?? null
+// (клиенту) или SEND (остальным); нет — null. «Скопировать для сайта» рядом с SEND — не главная.
+const mainButton = () => within(headActions()).queryAllByRole('button').find((button) => !button.classList.contains('icon-button') && button.textContent !== 'Скопировать для сайта') ?? null
 // Главная не клиенту после чистой проверки — пока заглушка без действия.
 const SEND = 'Отправить на получение маркировки'
 const sendButton = () => within(headActions()).queryByRole('button', { name: SEND }) as HTMLButtonElement | null
@@ -7906,10 +7906,10 @@ describe('MarkingPage: заказ клиента и модерация', () => {
 
   it('импортер-владелец: «Отправить на модерацию» в меню — досылка правки, submitFile; страница редактируемая, появляется «Вернуть клиенту на доработку»', async () => {
     const { user } = await openFile(answered({ check: clean, createdBy: importer.id }), importer)
-    // Копирования для сайта больше нет: после чистой проверки главная — «Отправить на получение маркировки», в меню такого пункта нет.
+    // Все этапы пройдены: главная — «Отправить на получение маркировки», рядом «Скопировать для сайта»; в меню такого пункта нет.
     expect(mainButton()).toBe(sendButton())
     expect(sendButton()?.disabled).toBe(false)
-    expect(within(headActions()).queryByRole('button', { name: 'Скопировать для сайта' })).toBeNull()
+    expect(within(headActions()).queryByRole('button', { name: 'Скопировать для сайта' })).toBeTruthy()
     expect(peekMore(() => queryMoreItem('Скопировать для сайта'))).toBeNull()
     await chooseOne(user, 'Пол', 3, 'Женский')
     expect(moreItem('Отправить на модерацию').disabled).toBe(false)
@@ -8824,5 +8824,234 @@ describe('MarkingPage: «Наименование» и «Заполнить по
     await photosShown()
     expect(mainLabel()).toBe('Проверить')
     noNewButtons()
+  })
+
+  describe('«Скопировать для сайта»', () => {
+    const COPY = 'Скопировать для сайта'
+    const copyButton = () => within(headActions()).queryByRole('button', { name: COPY }) as HTMLButtonElement | null
+    // Все этапы пройдены: наименования стоят, правило применено, «Документ» и «Производитель» из правила, вопросов нет.
+    function done(extra: Partial<MarkingFile> = {}): MarkingFile {
+      const data = withDocument(named(FULL, extra), Array.from({ length: 4 }, () => rule('Декларация ЕАЭС N RU Д-CN.РА01.В.12345/24, 11.01.2025 – 10.01.2028')))
+      data.fields = [...data.fields, { key: 'producer', title: 'Производитель', rule: true }]
+      data.rows.forEach((row) => { row.cells.producer = rule('Wenzhou Shoes Co., Ltd') })
+      data.producers = [{ name: 'Wenzhou Shoes Co., Ltd', taxId: '91330300MA2', address: 'Китай, Вэньчжоу' }]
+      return data
+    }
+    const DOC = 'ЕАЭС N RU Д-CN.РА01.В.12345/24, 11.01.2025 – 10.01.2028'
+    const TAIL = `${DOC}\tWenzhou Shoes Co., Ltd\t91330300MA2\tКитай, Вэньчжоу\r\n`
+    // Вся таблица done(): заголовки, строки 2–5 (верх строк 2–3 и пол строк 3–4 пустые).
+    const COPIED =
+      'Наименование\tТорговая марка\tМатериал верха\tПол\tРазмеры\tДокумент соответствия\tПроизводитель\tНалоговый номер производителя\tЮридический адрес производителя\r\n' +
+      `Ботинки\tNike\t\tМужской\t36-40\t${TAIL}` +
+      `Сапоги\tNike\t\t\t36--41\t${TAIL}` +
+      `Кроссовки\tNike\tИскусственная кожа\t\t40\t${TAIL}` +
+      `Кеды\tAdidas\tиск. кожа\tЖенский\t38\t${TAIL}`
+    function stubClipboard(writeText: (text: string) => Promise<void>) {
+      // userEvent.setup ставит свою заглушку буфера — подменяем после него.
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    }
+    // Плашка-инструкция (role status) по заголовку «Скопировано строк: …»; нет — null.
+    const copyHelp = () => screen.queryByText(/^Скопировано строк/)?.closest<HTMLElement>('[role="status"]') ?? null
+    // Сколько раз вызван каждый метод API — копирование на сервер ничего не шлёт.
+    const apiCalls = () => Object.values(markingApi).map((fn) => vi.mocked(fn).mock.calls.length)
+
+    it('все этапы пройдены — кнопка перед «Отправить на получение маркировки»; щелчок кладёт в буфер всю таблицу, плашка с инструкцией, запросов нет', async () => {
+      const { user } = await openFile(done())
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      stubClipboard(writeText)
+
+      const buttons = within(headActions()).getAllByRole('button').filter((button) => !button.classList.contains('icon-button'))
+      expect(buttons.map((button) => button.textContent)).toEqual([COPY, SEND])
+      expect(mainButton()).toBe(sendButton())
+      expect(copyButton()?.disabled).toBe(false)
+      expect(peekMore(() => queryMoreItem(COPY))).toBeNull()
+      const before = apiCalls()
+
+      await user.click(copyButton() as HTMLElement)
+
+      expect(writeText).toHaveBeenCalledTimes(1)
+      expect(writeText).toHaveBeenCalledWith(COPIED)
+      expect(await screen.findByText('Скопировано строк: 4. Как вставить на m-ark.asia:')).toBeTruthy()
+      const help = copyHelp() as HTMLElement
+      const list = within(help).getByRole('list')
+      expect(list.tagName).toBe('OL')
+      expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+        'Откройте «Маркировки» → «Заказы на маркировку», вкладка «Черновик».',
+        'Щёлкните по строке, с которой начать. Ничего не выбрано — вставка начнётся с первого черновика.',
+        'Нажмите Ctrl+V.',
+      ])
+      expect(within(help).getByText(/^Столбцы сайт находит по заголовкам\./).textContent).toContain('Клиента и фото укажите на сайте.')
+      expect(screen.queryByRole('alert')).toBeNull()
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 900)) })
+      expect(apiCalls()).toEqual(before)
+    })
+
+    it('импортер-владелец и модератор — кнопка есть', async () => {
+      const importer: User = { ...admin, id: 8, role: 'importer' }
+      const moderator: User = { ...admin, id: 10, role: 'moderator' }
+      await openFile(done({ createdBy: importer.id }), importer)
+      expect(copyButton()).toBeTruthy()
+      cleanup()
+
+      await openFile(done(), moderator)
+      expect(copyButton()).toBeTruthy()
+    })
+
+    it('кнопки нет: у клиента, при вопросах сайта, без проверки, при замечаниях, устаревшей проверке, пустых наименованиях, до «Заполнить по правилу», при вопросах правила', async () => {
+      const remark: MarkingRemark = { rows: [5], field: 'upper', text: 'Не из списка' }
+      const siteAsks = done()
+      siteAsks.rows[1].cells.gender = cell('', '', 'ask')
+      const emptyName = done()
+      emptyName.rows[1].cells.name = cell('', '', 'ok')
+      const ruleAsk = done()
+      ruleAsk.rows[3].cells.document = cell('', '', 'ask')
+      const cases: [string, MarkingFile, User][] = [
+        ['клиент', done(), client],
+        ['вопросы сайта', siteAsks, admin],
+        ['проверки не было', done({ check: null }), admin],
+        ['замечания', done({ check: { ...clean, remarks: [remark] } }), admin],
+        ['проверка устарела', done({ check: { ...clean, stale: true } }), admin],
+        ['пустое наименование', emptyName, admin],
+        ['правило не применено', done({ rulesApplied: false }), admin],
+        ['вопрос правила', ruleAsk, admin],
+      ]
+      for (const [name, data, actor] of cases) {
+        await openFile(data, actor)
+        expect([name, copyButton()]).toEqual([name, null])
+        expect([name, peekMore(() => screen.queryByRole('menuitem', { name: new RegExp(COPY) }))]).toEqual([name, null])
+        cleanup()
+      }
+    })
+
+    it('«Закрыть инструкцию» закрывает плашку; повторное копирование показывает снова; правка ячейки и новая таблица от сервера снимают', async () => {
+      const { user } = await openFile(done({ sheets: ['Лист1', 'Лист2'] }))
+      stubClipboard(vi.fn().mockResolvedValue(undefined))
+      await user.click(copyButton() as HTMLElement)
+      await screen.findByText(/^Скопировано строк: 4/)
+
+      await user.click(within(copyHelp() as HTMLElement).getByRole('button', { name: 'Закрыть инструкцию' }))
+
+      expect(copyHelp()).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Закрыть инструкцию' })).toBeNull()
+
+      await user.click(copyButton() as HTMLElement)
+      expect(await screen.findByText('Скопировано строк: 4. Как вставить на m-ark.asia:')).toBeTruthy()
+
+      await chooseOne(user, 'Пол', 3, 'Женский')
+      expect(tableCell(3, 'Пол')).toBe('Женский')
+      expect(copyHelp()).toBeNull()
+      cleanup()
+
+      const second = await openFile(done({ sheets: ['Лист1', 'Лист2'] }))
+      stubClipboard(vi.fn().mockResolvedValue(undefined))
+      await second.user.click(copyButton() as HTMLElement)
+      await screen.findByText(/^Скопировано строк: 4/)
+      changeSheet.mockResolvedValue(done({ sheets: ['Лист1', 'Лист2'], sheet: 'Лист2' }))
+
+      await second.user.selectOptions(screen.getByRole('combobox', { name: 'Лист' }), 'Лист2')
+
+      await waitFor(() => expect(sheetSelectValue()).toBe('Лист2'))
+      expect(copyHelp()).toBeNull()
+    })
+
+    it('буфер недоступен — «Не удалось скопировать: …», плашки нет', async () => {
+      const { user } = await openFile(done())
+      stubClipboard(vi.fn().mockRejectedValue(new Error('нет доступа')))
+
+      await user.click(copyButton() as HTMLElement)
+
+      expect((await screen.findByRole('alert')).textContent).toBe('Не удалось скопировать: нет доступа')
+      expect(copyHelp()).toBeNull()
+      expect(screen.queryByText(/Скопировано строк/)).toBeNull()
+    })
+
+    it('фильтр строк и фильтр столбца не сужают копию: в буфер уходит вся таблица', async () => {
+      const { user } = await openFile(done())
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      stubClipboard(writeText)
+
+      await pickFilter(user, 'ИИ')
+      expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле'])
+      await user.click(copyButton() as HTMLElement)
+      expect(writeText).toHaveBeenLastCalledWith(COPIED)
+      expect(await screen.findByText('Скопировано строк: 4. Как вставить на m-ark.asia:')).toBeTruthy()
+
+      await pickFilter(user, 'Все')
+      await openFilter(user, 'Торговая марка')
+      await user.click(valueBox('«Nike»'))
+      await user.click(showButton())
+      expect(visibleRows().map(([title]) => title)).toEqual(['Строка 5 в файле'])
+      await user.click(copyButton() as HTMLElement)
+      expect(writeText).toHaveBeenCalledTimes(2)
+      expect(writeText).toHaveBeenLastCalledWith(COPIED)
+    })
+
+    // Подсказка недоступной кнопки; нет — null.
+    const copyTip = () => copyButton()?.getAttribute('data-tip') ?? null
+    const WAIT_TIP = 'Дождитесь сохранения правок'
+
+    it('правка ячейки — до ответа сохранения кнопка недоступна («Дождитесь сохранения правок»), щелчок буфер не трогает; после ответа в буфер уходит пересчитанное сервером', async () => {
+      const { user } = await openFile(done())
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      stubClipboard(writeText)
+      // Сервер пересчитал «Производителя» (другой завод, реквизитов в правиле нет); проверка не устарела.
+      const reply = deferred()
+      saveFile.mockImplementation(async (_id, _sheet, rows) => {
+        await reply.promise
+        return { rows: rows.map((row) => ({ ...row, cells: { ...row.cells, producer: rule('Ningbo Shoes Co.') } })), stale: false }
+      })
+
+      await chooseOne(user, 'Пол', 3, 'Женский')
+
+      expect(copyButton()?.disabled).toBe(true)
+      expect(copyTip()).toBe(WAIT_TIP)
+      await user.click(copyButton() as HTMLElement)
+      expect(writeText).not.toHaveBeenCalled()
+      // Запрос ушёл, ответа нет — всё ещё недоступна.
+      await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(1), { timeout: 2000 })
+      expect(copyButton()?.disabled).toBe(true)
+      expect(copyTip()).toBe(WAIT_TIP)
+
+      await act(async () => reply.resolve())
+
+      expect(copyButton()?.disabled).toBe(false)
+      expect(copyTip()).toBeNull()
+      await user.click(copyButton() as HTMLElement)
+      const tail = `${DOC}\tNingbo Shoes Co.\t\t\r\n`
+      expect(writeText).toHaveBeenCalledTimes(1)
+      expect(writeText).toHaveBeenCalledWith(
+        'Наименование\tТорговая марка\tМатериал верха\tПол\tРазмеры\tДокумент соответствия\tПроизводитель\tНалоговый номер производителя\tЮридический адрес производителя\r\n' +
+        `Ботинки\tNike\t\tМужской\t36-40\t${tail}` +
+        `Сапоги\tNike\t\tЖенский\t36--41\t${tail}` +
+        `Кроссовки\tNike\tИскусственная кожа\t\t40\t${tail}` +
+        `Кеды\tAdidas\tиск. кожа\tЖенский\t38\t${tail}`)
+      expect(await screen.findByText('Скопировано строк: 4. Как вставить на m-ark.asia:')).toBeTruthy()
+    })
+
+    it('сохранение не удалось — кнопка недоступна и после ошибки; «Повторить» сохранил — снова доступна', async () => {
+      const { user } = await openFile(done())
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      stubClipboard(writeText)
+      saveFile.mockRejectedValueOnce(new Error('сеть недоступна'))
+
+      await chooseOne(user, 'Пол', 3, 'Женский')
+
+      expect(await screen.findByText('Не сохранено: сеть недоступна', undefined, { timeout: 2000 })).toBeTruthy()
+      expect(copyButton()?.disabled).toBe(true)
+      expect(copyTip()).toBe(WAIT_TIP)
+      await user.click(copyButton() as HTMLElement)
+      expect(writeText).not.toHaveBeenCalled()
+      expect(copyHelp()).toBeNull()
+
+      await user.click(screen.getByRole('button', { name: 'Повторить' }))
+
+      await waitFor(() => expect(copyButton()?.disabled).toBe(false))
+      expect(saveFile).toHaveBeenCalledTimes(2)
+      expect(screen.queryByText(/Не сохранено/)).toBeNull()
+      expect(copyTip()).toBeNull()
+      await user.click(copyButton() as HTMLElement)
+      expect(writeText).toHaveBeenCalledTimes(1)
+      expect(writeText.mock.calls[0][0]).toContain('Сапоги\tNike\t\tЖенский\t36--41\t')
+    })
   })
 })
