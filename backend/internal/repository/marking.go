@@ -290,7 +290,8 @@ func (r *Repository) MarkMarkingReturned(ctx context.Context, id int64) error {
 }
 
 var (
-	// ErrMarkingNotFree — заказ уже взят, не на модерации или его загрузил импортер: не взят (и не отозван).
+	// ErrMarkingNotFree — «взять»: заказ уже взят, не на модерации или его загрузил импортер; «отозвать»: уже взят или
+	// не на модерации.
 	ErrMarkingNotFree = errors.New("marking file is not free")
 	// ErrMarkingNotAssignee — заказ закреплён не за этим импортером: закрепление не снято.
 	ErrMarkingNotAssignee = errors.New("marking file is not assigned to the user")

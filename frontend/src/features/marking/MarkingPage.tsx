@@ -641,16 +641,17 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   }
 
   // «Вернуть на правку» (клиент, заказ на модерации, но никто не взял): после — файл заново, режим правки включается.
-  // При отказе (импортер успел взять) файл тоже заново: плашка сменится на обычную.
+  // При отказе (импортер успел взять) файл тоже заново: плашка сменится на обычную. Отказ показывается, только если
+  // заказ и правда остался на модерации: отозванный в другой вкладке уже у клиента — ошибки нет.
   async function withdraw() {
     setWithdrawing(true); setError('')
+    let refused = ''
+    try { await markingApi.withdrawFile(fileId) } catch (reason) { refused = errorMessage(reason) }
     try {
-      await markingApi.withdrawFile(fileId)
-      show(await markingApi.file(fileId))
-    } catch (reason) {
-      setError(errorMessage(reason))
-      await markingApi.file(fileId).then(next => show(next), () => {})
-    } finally { setWithdrawing(false) }
+      const next = await markingApi.file(fileId)
+      show(next)
+      if (next.sent) setError(refused)
+    } catch (reason) { setError(refused || errorMessage(reason)) } finally { setWithdrawing(false) }
   }
 
   // «Отказаться от заказа» (импортер, принявший заказ): дослать правки, освободить — и в список заказов.

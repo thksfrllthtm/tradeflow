@@ -7808,6 +7808,19 @@ describe('MarkingPage: заказ клиента и модерация', () => {
       expect(document.querySelector('.mk-head-actions')).toBeNull()
     })
 
+    it('отказ сервера, а заказ уже не на модерации (отозван в другой вкладке): ошибки нет, заказ редактируемый', async () => {
+      withdrawFile.mockRejectedValue(new Error('Заказ уже взят в работу или не на модерации'))
+      const { user } = await openFile(answered({ sent: true, free: true, check: clean }), client)
+      file.mockResolvedValue(answered({ sent: false, free: false, check: clean }))
+
+      await user.click(withdrawButton() as HTMLElement)
+
+      await waitFor(() => expect(withdrawButton()).toBeNull())
+      expect(screen.queryByText('Заказ уже взят в работу или не на модерации')).toBeNull()
+      expect(screen.queryByText(notice)).toBeNull()
+      expect(document.querySelector('.mk-head-actions')).toBeTruthy()
+    })
+
     it('отказ сервера и ошибка перечитывания: сообщение сервера остаётся, заказ по-прежнему только для чтения', async () => {
       withdrawFile.mockRejectedValue(new Error('Заказ уже взят в работу или не на модерации'))
       const { user } = await openFile(answered({ sent: true, free: true, check: clean }), client)
