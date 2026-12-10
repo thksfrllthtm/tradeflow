@@ -48,6 +48,8 @@ type markingRepository struct {
 	store    *photostore.Store
 	// beforeSent — вызывается в MarkMarkingSent перед сравнением updated_at (гонка в тестах); nil — нет.
 	beforeSent func()
+	// beforeReturned — вызывается в MarkMarkingReturned перед проверкой sent_count (гонка в тестах); nil — нет.
+	beforeReturned func()
 	// users — сотрудники (роль владельца, имя импортера заказа, UserByID); кого нет — роль "" (не импортер).
 	users map[int64]repository.User
 }
@@ -220,13 +222,22 @@ func (r *markingRepository) MarkMarkingSent(_ context.Context, id int64, updated
 	return nil
 }
 
+// MarkMarkingReturned — как условный UPDATE репозитория: только если заказ на модерации, иначе ErrMarkingNotSent.
+// beforeReturned (если задан) выполняется перед проверкой — «пока шёл возврат».
 func (r *markingRepository) MarkMarkingReturned(_ context.Context, id int64) error {
-	file, err := r.file(id)
-	if err == nil {
-		now := time.Now()
-		file.SentCount, file.ReturnedAt = 0, &now
+	if r.beforeReturned != nil {
+		r.beforeReturned()
 	}
-	return err
+	file, err := r.file(id)
+	if err != nil {
+		return err
+	}
+	if file.SentCount == 0 {
+		return repository.ErrMarkingNotSent
+	}
+	now := time.Now()
+	file.SentCount, file.ReturnedAt = 0, &now
+	return nil
 }
 
 func (r *markingRepository) MarkingFile(_ context.Context, id int64) (repository.MarkingFile, error) {
@@ -2014,6 +2025,20 @@ func TestMarkingReturnOrder(t *testing.T) {
 	repo.files[id].SentCount = 1
 	if response := serveHandler(http.MethodPost, "/files/:id/return", path[len("/api/marking"):]+"/return", "", importer.returnMarkingFile); response.Code != http.StatusNoContent || repo.files[id].SentCount != 0 {
 		t.Errorf("код: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// Гонка «возврат ↔ отзыв клиентом»: заказ снят с модерации между проверкой и отметкой возврата — 409, пометки о
+// возврате нет.
+func TestMarkingReturnRace(t *testing.T) {
+	repo, id := sentOrder(t)
+	repo.beforeReturned = func() { repo.files[id].SentCount = 0 } // как WithdrawMarkingFile: returned_at не трогает
+	response := markingSend(as(repo, 5, repository.RoleAdmin), http.MethodPost, markingPath(id)+"/return", "")
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "Заказ не на модерации") {
+		t.Errorf("%d %s", response.Code, response.Body.String())
+	}
+	if file := repo.files[id]; file.ReturnedAt != nil || file.SentCount != 0 {
+		t.Errorf("после гонки: returnedAt %v, sent %d", file.ReturnedAt, file.SentCount)
 	}
 }
 

@@ -100,17 +100,19 @@ func TestMarkingFileQueries(t *testing.T) {
 		}
 	}
 	// Отправка — только если заказ не менялся с чтения (updated_at — как прочитали); в DryRun строк нет — ErrMarkingChanged.
-	var sentErr error
+	// Возврат — только если заказ на модерации; в DryRun строк нет — ErrMarkingNotSent.
+	var sentErr, returnedErr error
 	at := time.Date(2026, 12, 9, 10, 11, 12, 345678000, time.UTC)
 	sent := run(func() { sentErr = repo.MarkMarkingSent(ctx, 7, at) })
-	returned := run(func() { _ = repo.MarkMarkingReturned(ctx, 7) })
+	returned := run(func() { returnedErr = repo.MarkMarkingReturned(ctx, 7) })
 	if len(sent) != 1 || !strings.Contains(sent[0], `"sent_count"=row_count`) || !strings.Contains(sent[0], `"returned_at"=NULL`) ||
 		!strings.Contains(sent[0], `WHERE id = 7 AND updated_at = '2026-12-09 10:11:12.345`) || !errors.Is(sentErr, ErrMarkingChanged) {
 		t.Errorf("отправка: %v, %v", sent, sentErr)
 	}
 	if len(returned) != 1 || !strings.Contains(returned[0], `"sent_count"=0`) || !strings.Contains(returned[0], `"returned_at"=`) ||
-		strings.Contains(returned[0], `"returned_at"=NULL`) || !strings.HasSuffix(returned[0], "WHERE id = 7") {
-		t.Errorf("возврат: %v", returned)
+		strings.Contains(returned[0], `"returned_at"=NULL`) || !strings.HasSuffix(returned[0], "WHERE id = 7 AND sent_count > 0") ||
+		!errors.Is(returnedErr, ErrMarkingNotSent) {
+		t.Errorf("возврат: %v, %v", returned, returnedErr)
 	}
 
 	for name, got := range map[string][]string{"список": list, "файл": one, "смена листа": sheet, "удаление": deleted, "ключи": sources,
@@ -216,7 +218,8 @@ func TestWithdrawMarkingFileQuery(t *testing.T) {
 
 // Отозвать с модерации на настоящей базе (TEST_DATABASE_URL, иначе тест пропускается; всё — в транзакции, которая
 // откатывается): свой отправленный свободный — sent_count = 0, updated_at новый, returned_at и закрепление не тронуты;
-// чужой и несуществующий — ErrNotFound; взятый импортером и неотправленный — ErrMarkingNotFree, не изменены.
+// чужой и несуществующий — ErrNotFound; взятый импортером и неотправленный — ErrMarkingNotFree, не изменены. Возврат
+// (MarkMarkingReturned) отозванного — ErrMarkingNotSent, не изменён; отправленного — sent_count = 0, returned_at новый.
 func TestWithdrawMarkingFile(t *testing.T) {
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
@@ -286,5 +289,20 @@ func TestWithdrawMarkingFile(t *testing.T) {
 	}
 	if err := repo.WithdrawMarkingFile(ctx, free, client); !errors.Is(err, ErrMarkingNotFree) {
 		t.Errorf("повторный отзыв: %v", err)
+	}
+
+	// Возврат после отзыва (гонка «вернуть ↔ отозвать») — ErrMarkingNotSent, заказ не тронут; отправленный — возвращён.
+	before := read(free)
+	if err := repo.MarkMarkingReturned(ctx, free); !errors.Is(err, ErrMarkingNotSent) {
+		t.Errorf("возврат отозванного: %v", err)
+	}
+	if after := read(free); after.ReturnedAt == nil || !after.ReturnedAt.Equal(returned) || !after.UpdatedAt.Equal(before.UpdatedAt) || after.SentCount != 0 {
+		t.Errorf("отозванный после возврата: sent %d, updated_at %v → %v, returned_at %v", after.SentCount, before.UpdatedAt, after.UpdatedAt, after.ReturnedAt)
+	}
+	if err := repo.MarkMarkingReturned(ctx, taken); err != nil {
+		t.Fatalf("возврат отправленного: %v", err)
+	}
+	if after := read(taken); after.SentCount != 0 || after.ReturnedAt == nil || !after.ReturnedAt.After(returned) || !after.UpdatedAt.After(old) {
+		t.Errorf("отправленный после возврата: sent %d, updated_at %v, returned_at %v", after.SentCount, after.UpdatedAt, after.ReturnedAt)
 	}
 }

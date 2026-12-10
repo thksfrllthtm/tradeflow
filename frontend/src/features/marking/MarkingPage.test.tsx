@@ -8188,6 +8188,53 @@ describe('MarkingPage: заказ за импортером', () => {
     await expectReadOnly(user)
   })
 
+  it('отказ «Взять в работу», заказ уже взял другой импортер — файл перечитан: «Заказ ведёт Иван», кнопки нет', async () => {
+    takeFile.mockRejectedValue(new Error('Заказ уже взят или не на модерации'))
+    const { user } = await openFile(order({ free: true }), importer)
+    file.mockResolvedValue(order({ importerId: 9, importerName: 'Иван' }))
+
+    await user.click(screen.getByRole('button', { name: 'Взять в работу' }))
+
+    expect(await screen.findByText('Заказ ведёт Иван: только просмотр')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('Заказ уже взят или не на модерации')
+    expect(screen.queryByRole('button', { name: 'Взять в работу' })).toBeNull()
+    expect(screen.queryByText(freeNote)).toBeNull()
+    expect(file).toHaveBeenCalledTimes(2)
+    await expectReadOnly(user)
+  })
+
+  it('отказ «Взять в работу», клиент отозвал заказ (перечитывание — 404): «Файл не найден» и сообщение отказа, таблицы нет', async () => {
+    takeFile.mockRejectedValue(new Error('Заказ уже взят или не на модерации'))
+    const { user } = await openFile(order({ free: true }), importer)
+    file.mockRejectedValue(Object.assign(new Error('Файл не найден: его удалили или ссылка неверная'), { status: 404 }))
+
+    await user.click(screen.getByRole('button', { name: 'Взять в работу' }))
+
+    await waitFor(() => expect(screen.queryByRole('grid')).toBeNull())
+    expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([
+      'Файл не найден: его удалили или ссылка неверная. Вернитесь к списку файлов.',
+      expect.stringContaining('Заказ уже взят или не на модерации'),
+    ])
+    expect(screen.queryByRole('button', { name: 'Взять в работу' })).toBeNull()
+    expect(screen.queryByText(freeNote)).toBeNull()
+    expect(file).toHaveBeenCalledTimes(2)
+  })
+
+  it('отказ «Взять в работу», перечитывание упало по сети — сообщение отказа, заказ по-прежнему свободен', async () => {
+    takeFile.mockRejectedValue(new Error('Заказ уже взят или не на модерации'))
+    const { user } = await openFile(order({ free: true }), importer)
+    file.mockRejectedValue(new Error('Сеть недоступна'))
+
+    await user.click(screen.getByRole('button', { name: 'Взять в работу' }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Заказ уже взят или не на модерации')
+    expect(screen.queryByText('Сеть недоступна')).toBeNull()
+    expect(file).toHaveBeenCalledTimes(2)
+    expect(screen.getByText(freeNote)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Взять в работу' })).toBeTruthy()
+    expect(screen.getByRole('grid')).toBeTruthy()
+  })
+
   it('заказ ведёт другой импортер: «Заказ ведёт Иван: только просмотр»', async () => {
     const { user } = await openFile(order({ importerId: 9, importerName: 'Иван' }), importer)
 

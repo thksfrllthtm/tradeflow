@@ -283,16 +283,25 @@ func (r *Repository) MarkMarkingSent(ctx context.Context, id int64, updatedAt ti
 	return result.Error
 }
 
-// MarkMarkingReturned — заказ возвращён с модерации на доработку (sent_count = 0, returned_at — сейчас); файла нет —
-// ErrNotFound.
+// MarkMarkingReturned — заказ возвращён с модерации на доработку (sent_count = 0, returned_at — сейчас), только если он
+// ещё на модерации (условие в самом UPDATE). Не изменено — ErrMarkingNotSent: существование файла вызывающий уже
+// проверил, так что заказ сняли с модерации (или удалили) между чтением и записью.
 func (r *Repository) MarkMarkingReturned(ctx context.Context, id int64) error {
-	return r.updateMarkingFile(ctx, id, map[string]any{"sent_count": 0, "returned_at": time.Now()})
+	now := time.Now()
+	result := r.db.WithContext(ctx).Model(&MarkingFile{}).Where("id = ? AND sent_count > 0", id).
+		Updates(map[string]any{"sent_count": 0, "returned_at": now, "updated_at": now})
+	if result.Error == nil && result.RowsAffected == 0 {
+		return ErrMarkingNotSent
+	}
+	return result.Error
 }
 
 var (
 	// ErrMarkingNotFree — «взять»: заказ уже взят, не на модерации или его загрузил импортер; «отозвать»: уже взят или
 	// не на модерации.
 	ErrMarkingNotFree = errors.New("marking file is not free")
+	// ErrMarkingNotSent — заказ не на модерации: не возвращён.
+	ErrMarkingNotSent = errors.New("marking file is not sent for moderation")
 	// ErrMarkingNotAssignee — заказ закреплён не за этим импортером: закрепление не снято.
 	ErrMarkingNotAssignee = errors.New("marking file is not assigned to the user")
 	// ErrMarkingOwnerImporter — заказ загрузил импортер (свой заказ он ведёт сам): не закреплён.

@@ -631,13 +631,19 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     } catch (reason) { setError(errorMessage(reason)) }
   }
 
-  // «Взять в работу» (импортер, свободный заказ): после — файл заново, режим правки включается.
+  // «Взять в работу» (импортер, свободный заказ): после — файл заново, режим правки включается. При отказе файл тоже
+  // заново: взятый другим — плашка сменится; отозванный клиентом (404) — «Файл не найден», как после обновления страницы.
   async function take() {
     setTaking(true); setError('')
+    let refused = ''
+    try { await markingApi.takeFile(fileId) } catch (reason) { refused = errorMessage(reason) }
     try {
-      await markingApi.takeFile(fileId)
       show(await markingApi.file(fileId))
-    } catch (reason) { setError(errorMessage(reason)) } finally { setTaking(false) }
+      setError(refused)
+    } catch (reason) {
+      if ((reason as { status?: number }).status === 404) { latest.current = null; setResult(null); setLoadState('notFound'); setError(refused) }
+      else setError(refused || errorMessage(reason))
+    } finally { setTaking(false) }
   }
 
   // «Вернуть на правку» (клиент, заказ на модерации, но никто не взял): после — файл заново, режим правки включается.

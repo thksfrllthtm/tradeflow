@@ -752,7 +752,8 @@ func (s *Service) Submit(ctx context.Context, id int64) error {
 }
 
 // Return — вернуть заказ с модерации на доработку (sent_count = 0, returned_at — сейчас); заказ не на модерации —
-// ConflictError. Закрепление за импортером остаётся: после повторной отправки заказ снова у него.
+// ConflictError. Закрепление за импортером остаётся: после повторной отправки заказ снова у него. Условие «на модерации»
+// есть и в самом UPDATE: заказ, отозванный клиентом между проверкой и записью, возвращённым не помечается.
 func (s *Service) Return(ctx context.Context, id int64) error {
 	access, err := s.files.MarkingFileAccess(ctx, id)
 	if err != nil {
@@ -761,7 +762,11 @@ func (s *Service) Return(ctx context.Context, id int64) error {
 	if !access.Sent {
 		return &ConflictError{Message: "Заказ не на модерации"}
 	}
-	return s.files.MarkMarkingReturned(ctx, id)
+	err = s.files.MarkMarkingReturned(ctx, id)
+	if errors.Is(err, repository.ErrMarkingNotSent) {
+		return &ConflictError{Message: "Заказ не на модерации"}
+	}
+	return err
 }
 
 // Take — импортер userID берёт свободный заказ в работу (одним условным UPDATE: из двух одновременных — один); заказ не
