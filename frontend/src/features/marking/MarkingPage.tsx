@@ -1894,7 +1894,9 @@ function CellEditor({ field, rows, cell, initialQuery, onPick, onSave, list: man
   // Добавить набранное в список — если такого пункта ещё нет.
   const typed = query.trim()
   const canAdd = Boolean(manage) && typed !== '' && !options.some((option) => norm(option) === norm(typed))
+  // Переименовать — только добавленные; удалить — любое значение, у закрытого поля (fixed) — только добавленные.
   const added = new Set(manage ? field.added ?? [] : [])
+  const removable = (option: string) => Boolean(manage) && (!field.fixed || added.has(option))
 
   // Запрос к списку — кнопки недоступны; потом фокус в поиск (стрелки и Enter снова работают), неудачное
   // переименование — обратно в его поле.
@@ -1967,16 +1969,16 @@ function CellEditor({ field, rows, cell, initialQuery, onPick, onSave, list: man
                 onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void rename(option, event.currentTarget.value) } }} />
               <Button size="sm" loading={busy} onClick={() => void rename(option, renameText.current?.value ?? '')}>Сохранить</Button>
             </div>
-            : added.has(option)
-              // Добавленное значение: кнопки рядом с пунктом, а не внутри (содержимое option экранный чтец не объявляет);
+            : removable(option)
+              // Пункт с кнопками: кнопки рядом с пунктом, а не внутри (содержимое option экранный чтец не объявляет);
               // строка-обёртка выглядит как пункт.
               ? <div role="none" className={option === cell.value ? 'menu-item mk-pop-row active' : 'menu-item mk-pop-row'}>
                 <div id={`${id}-${index}`} role="option" aria-selected={index === active} onClick={() => onPick(option)}>
                   {option}{option === cell.value && <CheckIcon size={16} />}
                 </div>
                 <span className="mk-pop-acts">
-                  <IconButton size="xs" tone="ghost" label={`Переименовать «${option}»`} disabled={busy}
-                    onClick={() => setRenaming(option)}><EditIcon size={14} /></IconButton>
+                  {added.has(option) && <IconButton size="xs" tone="ghost" label={`Переименовать «${option}»`} disabled={busy}
+                    onClick={() => setRenaming(option)}><EditIcon size={14} /></IconButton>}
                   <IconButton size="xs" tone="danger" label={`Удалить «${option}»`} disabled={busy}
                     onClick={() => void remove(option)}><TrashIcon size={14} /></IconButton>
                 </span>

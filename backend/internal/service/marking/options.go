@@ -1,8 +1,10 @@
 package marking
 
 // Свои значения списков сайта: импортер и администратор дописывают значения в списки полей (марка, цвет, вид обуви…),
-// добавленные — переименовывают и удаляют. Встроенные (options.json) не меняются: на них завязаны правило и проверки.
-// Добавленные — в app_settings (marking.options, JSON {"brand":["…"]}), действующие списки — в памяти.
+// добавленные — переименовывают и удаляют. Встроенные (options.json) не переименовываются, а удаляются скрытием:
+// options.json не меняется, значение пропадает из действующего списка, добавили то же название — вернулось.
+// Добавленные — в app_settings marking.options, скрытые встроенные — в marking.options.removed (обе JSON
+// {"brand":["…"]}), действующие списки — в памяти.
 
 import (
 	"context"
@@ -19,6 +21,7 @@ import (
 
 const (
 	optionsSetting  = "marking.options"
+	removedSetting  = "marking.options.removed"
 	maxOptionRunes  = 100
 	maxAddedOptions = 500
 )
@@ -26,14 +29,19 @@ const (
 var (
 	ErrOptionField    = errors.New("У этого поля нет списка значений")
 	ErrOptionValue    = errors.New("Значение — от 1 до 100 символов")
-	ErrOptionNotFound = errors.New("Значение не найдено среди добавленных")
+	ErrOptionNotFound = errors.New("Значение не найдено в списке")
 	ErrOptionBuiltin  = errors.New("Это значение из списка сайта — его нельзя изменить")
 	ErrOptionExists   = errors.New("Такое значение уже есть в списке")
 	ErrOptionInRule   = errors.New("Значение используется в правиле маркировок — сначала уберите его из правила")
 	ErrOptionLimit    = errors.New("В списке уже 500 добавленных значений — удалите ненужные")
+	ErrOptionLast     = errors.New("В списке должно остаться хотя бы одно значение")
 )
 
-// optionLists — действующие списки (all: встроенные + добавленные) и добавленные по полям.
+// fixedFields — поля, у которых встроенные значения не удаляются: на «Да/Нет» детской продукции, пол и «Нет» знака
+// обращения завязаны разбор (marking.go), проверка программой (check_program.go) и правило маркировок (rules.go).
+var fixedFields = []string{"child", "gender", "circulationMark"}
+
+// optionLists — действующие списки (all: встроенные без скрытых + добавленные) и добавленные по полям.
 type optionLists struct {
 	all, added map[string][]string
 }
@@ -41,25 +49,34 @@ type optionLists struct {
 // ponytail: списки в памяти одного экземпляра backend; несколько экземпляров — перечитывать настройку (по времени или по уведомлению)
 var current atomic.Pointer[optionLists]
 
-func init() { setAdded(nil) }
+func init() { setOptions(nil, nil) }
 
-// setAdded заменяет действующие списки целиком: встроенные и за ними добавленные. Добавленное, совпавшее по NormKey со
-// встроенным (options.json обновили) или с более ранним добавленным, в списки не попадает; настройка не меняется.
-func setAdded(added map[string][]string) {
-	next := &optionLists{all: map[string][]string{}, added: map[string][]string{}}
-	for key, list := range lists {
-		seen := map[string]bool{}
-		for _, option := range list.Options {
+// optionList — действующий список поля: встроенные без скрытых (removed, точное написание), за ними добавленные (kept) —
+// кроме совпавших по NormKey с уже включённым значением. Всегда новый массив, не nil.
+func optionList(key string, added, removed []string) (all, kept []string) {
+	all = make([]string, 0, len(lists[key].Options)+len(added))
+	seen := map[string]bool{}
+	for _, option := range lists[key].Options {
+		if !slices.Contains(removed, option) {
 			seen[NormKey(option)] = true
+			all = append(all, option)
 		}
-		var kept []string
-		for _, option := range added[key] {
-			if norm := NormKey(option); !seen[norm] {
-				seen[norm] = true
-				kept = append(kept, option)
-			}
+	}
+	for _, option := range added {
+		if norm := NormKey(option); !seen[norm] {
+			seen[norm] = true
+			kept = append(kept, option)
 		}
-		next.all[key] = slices.Clip(slices.Concat(list.Options, kept))
+	}
+	return slices.Clip(append(all, kept...)), kept
+}
+
+// setOptions заменяет действующие списки целиком (optionList по каждому полю); настройки не меняются.
+func setOptions(added, removed map[string][]string) {
+	next := &optionLists{all: map[string][]string{}, added: map[string][]string{}}
+	for key := range lists {
+		all, kept := optionList(key, added[key], removed[key])
+		next.all[key] = all
 		if len(kept) > 0 {
 			next.added[key] = kept
 		}
@@ -67,55 +84,67 @@ func setAdded(added map[string][]string) {
 	current.Store(next)
 }
 
-// LoadOptions — добавленные значения из app_settings в память; не читаются или не разбираются — в журнал, работают
-// встроенные списки (как Rules).
+// LoadOptions — добавленные и скрытые значения из app_settings в память; любая не читается или не разбирается — в
+// журнал, работают встроенные списки целиком (как Rules).
 func (s *Service) LoadOptions(ctx context.Context) {
-	added, err := s.storedOptions(ctx)
+	added, removed, err := s.storedLists(ctx)
 	if err != nil {
 		log.Printf("marking: %v, built-in options used", err)
-		added = nil
+		added, removed = nil, nil
 	}
-	setAdded(added)
+	setOptions(added, removed)
 }
 
-// storedOptions — добавленные значения из app_settings; не задано — пусто.
-func (s *Service) storedOptions(ctx context.Context) (map[string][]string, error) {
-	stored, err := s.repository.Setting(ctx, optionsSetting)
+// storedLists — добавленные (marking.options) и скрытые встроенные (marking.options.removed) значения из app_settings.
+func (s *Service) storedLists(ctx context.Context) (added, removed map[string][]string, err error) {
+	if added, err = s.storedOptions(ctx, optionsSetting); err != nil {
+		return nil, nil, err
+	}
+	if removed, err = s.storedOptions(ctx, removedSetting); err != nil {
+		return nil, nil, err
+	}
+	return added, removed, nil
+}
+
+// storedOptions — значения по полям из настройки key; не задано — пусто.
+func (s *Service) storedOptions(ctx context.Context, key string) (map[string][]string, error) {
+	stored, err := s.repository.Setting(ctx, key)
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", optionsSetting, err)
+		return nil, fmt.Errorf("read %s: %w", key, err)
 	}
-	added := map[string][]string{}
+	values := map[string][]string{}
 	if stored == "" {
-		return added, nil
+		return values, nil
 	}
-	if err := json.Unmarshal([]byte(stored), &added); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", optionsSetting, err)
+	if err := json.Unmarshal([]byte(stored), &values); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", key, err)
 	}
-	return added, nil
+	return values, nil
 }
 
-// saveOptions — записать добавленные значения и заменить списки в памяти.
-func (s *Service) saveOptions(ctx context.Context, added map[string][]string, userID int64) error {
-	for key, list := range added {
+// saveOptions — записать значения по полям в настройку key (пустые поля убираются). Списки в памяти после записи
+// заменяет вызывающий (setOptions).
+func (s *Service) saveOptions(ctx context.Context, key string, values map[string][]string, userID int64) error {
+	for field, list := range values {
 		if len(list) == 0 {
-			delete(added, key)
+			delete(values, field)
 		}
 	}
-	encoded, err := json.Marshal(added)
+	encoded, err := json.Marshal(values)
 	if err != nil {
-		return fmt.Errorf("encode %s: %w", optionsSetting, err)
+		return fmt.Errorf("encode %s: %w", key, err)
 	}
-	if err := s.repository.SaveSetting(ctx, optionsSetting, string(encoded), userID); err != nil {
-		return fmt.Errorf("save %s: %w", optionsSetting, err)
+	if err := s.repository.SaveSetting(ctx, key, string(encoded), userID); err != nil {
+		return fmt.Errorf("save %s: %w", key, err)
 	}
-	setAdded(added)
 	return nil
 }
 
-// optionField — поле-список с действующими и добавленными значениями.
+// optionField — поле-список с действующими и добавленными значениями; Fixed — встроенные не удаляются (fixedFields).
 func optionField(key string) Field {
 	state := current.Load()
-	return Field{Key: key, Title: lists[key].Title, Options: slices.Clone(state.all[key]), Added: slices.Clone(state.added[key])}
+	return Field{Key: key, Title: lists[key].Title, Options: slices.Clone(state.all[key]), Added: slices.Clone(state.added[key]),
+		Fixed: slices.Contains(fixedFields, key)}
 }
 
 // checkOption — поле со встроенным списком и значение 1..maxOptionRunes символов: пробелы, табы и переводы строк
@@ -132,8 +161,8 @@ func checkOption(field, value string) (string, error) {
 	return value, nil
 }
 
-// AddOption дописывает значение в список поля; то же по NormKey уже есть — ничего не меняет. Возвращает поле и
-// написание значения в списке.
+// AddOption дописывает значение в список поля; то же по NormKey уже есть — ничего не меняет, совпало со скрытым
+// встроенным — встроенное возвращается в список. Возвращает поле и написание значения в списке.
 func (s *Service) AddOption(ctx context.Context, field, value string, userID int64) (Field, string, error) {
 	value, err := checkOption(field, value)
 	if err != nil {
@@ -141,23 +170,36 @@ func (s *Service) AddOption(ctx context.Context, field, value string, userID int
 	}
 	s.optionsMu.Lock()
 	defer s.optionsMu.Unlock()
-	added, err := s.storedOptions(ctx)
+	added, removed, err := s.storedLists(ctx)
 	if err != nil {
 		return Field{}, "", err
 	}
 	key := NormKey(value)
-	for _, option := range slices.Concat(lists[field].Options, added[field]) {
+	all, _ := optionList(field, added[field], removed[field])
+	for _, option := range all {
 		if NormKey(option) == key {
 			return optionField(field), option, nil
 		}
+	}
+	if i := slices.IndexFunc(removed[field], func(option string) bool {
+		return NormKey(option) == key && slices.Contains(lists[field].Options, option)
+	}); i >= 0 {
+		restored := removed[field][i]
+		removed[field] = slices.DeleteFunc(removed[field], func(option string) bool { return NormKey(option) == key })
+		if err := s.saveOptions(ctx, removedSetting, removed, userID); err != nil {
+			return Field{}, "", err
+		}
+		setOptions(added, removed)
+		return optionField(field), restored, nil
 	}
 	if len(added[field]) >= maxAddedOptions {
 		return Field{}, "", ErrOptionLimit
 	}
 	added[field] = append(added[field], value)
-	if err := s.saveOptions(ctx, added, userID); err != nil {
+	if err := s.saveOptions(ctx, optionsSetting, added, userID); err != nil {
 		return Field{}, "", err
 	}
+	setOptions(added, removed)
 	return optionField(field), value, nil
 }
 
@@ -172,7 +214,7 @@ func (s *Service) RenameOption(ctx context.Context, field, value, to string, use
 	}
 	s.optionsMu.Lock()
 	defer s.optionsMu.Unlock()
-	added, err := s.storedOptions(ctx)
+	added, removed, err := s.storedLists(ctx)
 	if err != nil {
 		return Field{}, err
 	}
@@ -184,7 +226,8 @@ func (s *Service) RenameOption(ctx context.Context, field, value, to string, use
 		return Field{}, ErrOptionNotFound
 	}
 	key := NormKey(to)
-	for _, option := range slices.Concat(lists[field].Options, added[field]) {
+	all, _ := optionList(field, added[field], removed[field])
+	for _, option := range all {
 		if option != value && NormKey(option) == key {
 			return Field{}, ErrOptionExists
 		}
@@ -193,9 +236,10 @@ func (s *Service) RenameOption(ctx context.Context, field, value, to string, use
 		return optionField(field), nil
 	}
 	added[field][i] = to
-	if err := s.saveOptions(ctx, added, userID); err != nil {
+	if err := s.saveOptions(ctx, optionsSetting, added, userID); err != nil {
 		return Field{}, err
 	}
+	setOptions(added, removed)
 	if field == "upper" || field == "kind" {
 		// ponytail: списки и правило пишутся двумя записями; сбой второй — правило со старым значением (его покажет
 		// проверка правила), одна транзакция — если это станет мешать.
@@ -242,7 +286,8 @@ func ruleList(group *RuleGroup, field string) *[]string {
 	return &group.Kinds
 }
 
-// DeleteOption удаляет добавленное значение; у «Материал верха» и «Вид обуви» — только если его нет в правиле.
+// DeleteOption удаляет добавленное значение или скрывает встроенное (кроме полей fixedFields); последнее значение
+// списка не удаляется; у «Материал верха» и «Вид обуви» — только если значения нет в правиле.
 func (s *Service) DeleteOption(ctx context.Context, field, value string, userID int64) (Field, error) {
 	value, err := checkOption(field, value)
 	if err != nil {
@@ -250,16 +295,25 @@ func (s *Service) DeleteOption(ctx context.Context, field, value string, userID 
 	}
 	s.optionsMu.Lock()
 	defer s.optionsMu.Unlock()
-	added, err := s.storedOptions(ctx)
+	added, removed, err := s.storedLists(ctx)
 	if err != nil {
 		return Field{}, err
 	}
-	i := slices.Index(added[field], value)
-	if i < 0 {
-		if slices.Contains(lists[field].Options, value) {
+	setting, values := optionsSetting, added
+	if i := slices.Index(added[field], value); i >= 0 {
+		added[field] = slices.Delete(added[field], i, i+1)
+	} else {
+		if !slices.Contains(lists[field].Options, value) || slices.Contains(removed[field], value) {
+			return Field{}, ErrOptionNotFound
+		}
+		if slices.Contains(fixedFields, field) {
 			return Field{}, ErrOptionBuiltin
 		}
-		return Field{}, ErrOptionNotFound
+		removed[field] = append(removed[field], value)
+		setting, values = removedSetting, removed
+	}
+	if all, _ := optionList(field, added[field], removed[field]); len(all) == 0 {
+		return Field{}, ErrOptionLast
 	}
 	if field == "upper" || field == "kind" {
 		rules, err := s.Rules(ctx)
@@ -272,9 +326,9 @@ func (s *Service) DeleteOption(ctx context.Context, field, value string, userID 
 			}
 		}
 	}
-	added[field] = slices.Delete(added[field], i, i+1)
-	if err := s.saveOptions(ctx, added, userID); err != nil {
+	if err := s.saveOptions(ctx, setting, values, userID); err != nil {
 		return Field{}, err
 	}
+	setOptions(added, removed)
 	return optionField(field), nil
 }

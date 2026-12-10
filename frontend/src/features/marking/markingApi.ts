@@ -12,7 +12,8 @@ export type MarkingRow = { sourceRow: number; cells: Record<string, MarkingCell>
 // options — только у полей-списков (значения выпадающего списка m-ark.asia); rule — поле правила маркировок (документ,
 // производитель, КП ВЭД, ТН ВЭД, GPC): считает сервер, вопросы в нём не держат проверку и отправку на модерацию.
 // added — значения, добавленные в список импортером или администратором (часть options; их можно переименовать и удалить).
-export type MarkingField = { key: string; title: string; options?: string[]; added?: string[]; rule?: boolean }
+// Встроенные значения списка можно только удалить (скрыть), кроме закрытых полей — fixed.
+export type MarkingField = { key: string; title: string; options?: string[]; added?: string[]; rule?: boolean; fixed?: boolean }
 // Список поля после правки: value — значение, как оно записано в списке (при добавлении уже бывшего — прежнее написание).
 export type MarkingOptions = { field: string; options: string[]; added: string[]; value?: string }
 // skipped — сколько сочетаний проверки ИИ не проверил (проверила только программа); нет — 0.

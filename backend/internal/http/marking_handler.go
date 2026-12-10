@@ -38,7 +38,7 @@ func markingError(c *gin.Context, err error) {
 	case errors.Is(err, marking.ErrOptionNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": err.Error()}})
 	case errors.Is(err, marking.ErrOptionBuiltin), errors.Is(err, marking.ErrOptionExists), errors.Is(err, marking.ErrOptionInRule),
-		errors.Is(err, marking.ErrOptionLimit):
+		errors.Is(err, marking.ErrOptionLast), errors.Is(err, marking.ErrOptionLimit):
 		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"message": err.Error()}})
 	case service.IsNotFound(err):
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": "Файл не найден"}})
@@ -458,7 +458,7 @@ func (s *Server) renameMarkingOption(c *gin.Context) {
 	markingOptions(c, field, strings.TrimSpace(input.To))
 }
 
-// deleteMarkingOption — ?field=…&value=…: удалить добавленное значение.
+// deleteMarkingOption — ?field=…&value=…: удалить добавленное значение или скрыть встроенное.
 func (s *Server) deleteMarkingOption(c *gin.Context) {
 	field, err := s.marking.DeleteOption(c.Request.Context(), c.Query("field"), c.Query("value"), currentUser(c).ID)
 	if err != nil {

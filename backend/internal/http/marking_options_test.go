@@ -179,7 +179,8 @@ func TestMarkingOptionsContract(t *testing.T) {
 		{"DELETE неизвестного", http.MethodDelete, optionsQuery("upper", "Картон"), "", http.StatusNotFound, "", marking.ErrOptionNotFound.Error()},
 		{"PUT встроенного", http.MethodPut, "/api/marking/options", `{"field":"upper","value":"Кожа","to":"Шкура"}`,
 			http.StatusConflict, "", marking.ErrOptionBuiltin.Error()},
-		{"DELETE встроенного", http.MethodDelete, optionsQuery("upper", "Кожа"), "", http.StatusConflict, "", marking.ErrOptionBuiltin.Error()},
+		{"DELETE встроенного закрытого поля", http.MethodDelete, optionsQuery("gender", "Мужской"), "", http.StatusConflict, "",
+			marking.ErrOptionBuiltin.Error()},
 		{"PUT в существующее", http.MethodPut, "/api/marking/options", `{"field":"upper","value":"Страусиная кожа","to":"замша"}`,
 			http.StatusConflict, "", marking.ErrOptionExists.Error()},
 		{"DELETE из правила", http.MethodDelete, optionsQuery("upper", "Страусиная кожа"), "", http.StatusConflict, "",
@@ -190,8 +191,9 @@ func TestMarkingOptionsContract(t *testing.T) {
 			t.Errorf("%s: %d %s", tc.name, response.Code, response.Body.String())
 		}
 	}
-	if repo.settings["marking.options"] != stored || !slices.Contains(marking.Options("upper"), "Страусиная кожа") {
-		t.Errorf("ошибки изменили списки: %s", repo.settings["marking.options"])
+	if repo.settings["marking.options"] != stored || !slices.Contains(marking.Options("upper"), "Страусиная кожа") ||
+		repo.settings["marking.options.removed"] != "" {
+		t.Errorf("ошибки изменили списки: %s / %s", repo.settings["marking.options"], repo.settings["marking.options.removed"])
 	}
 
 	// Убрали из правила — последнее добавленное удаляется, "added":[] (не null), value нет.
@@ -203,6 +205,41 @@ func TestMarkingOptionsContract(t *testing.T) {
 	if !strings.Contains(response.Body.String(), `"added":[]`) || deleted.Field != "upper" || len(deleted.Options) != builtin ||
 		slices.Contains(deleted.Options, "Страусиная кожа") {
 		t.Errorf("DELETE: %s", response.Body.String())
+	}
+}
+
+// Встроенное значение открытого поля импортер скрывает DELETE (клиенту и модератору 403), POST того же названия
+// возвращает встроенное написание.
+func TestMarkingOptionsHideBuiltin(t *testing.T) {
+	resetMarkingOptions(t)
+	target := optionsQuery("brand", "Uilliarry")
+	for _, role := range []string{repository.RoleClient, repository.RoleModerator} {
+		server, repo := markingServer(role)
+		if response := markingSend(server, http.MethodDelete, target, ""); response.Code != http.StatusForbidden || len(repo.settings) != 0 {
+			t.Errorf("%s: %d, настройки %v", role, response.Code, repo.settings)
+		}
+	}
+	if !slices.Contains(marking.Options("brand"), "Uilliarry") {
+		t.Fatal("марки Uilliarry нет в списке")
+	}
+
+	server, repo := markingServer(repository.RoleImporter)
+	response := markingSend(server, http.MethodDelete, target, "")
+	deleted := decodeOptions(t, response, "added", "field", "options")
+	if deleted.Field != "brand" || slices.Contains(deleted.Options, "Uilliarry") || !strings.Contains(response.Body.String(), `"added":[]`) {
+		t.Errorf("DELETE: %s", response.Body.String())
+	}
+	if repo.settings["marking.options.removed"] != `{"brand":["Uilliarry"]}` || slices.Contains(marking.Options("brand"), "Uilliarry") {
+		t.Errorf("скрытые %s", repo.settings["marking.options.removed"])
+	}
+
+	restored := decodeOptions(t, markingSend(server, http.MethodPost, "/api/marking/options", `{"field":"brand","value":"uilliarry"}`),
+		"added", "field", "options", "value")
+	if restored.Value != "Uilliarry" || !slices.Contains(restored.Options, "Uilliarry") || len(restored.Added) != 0 {
+		t.Errorf("POST: %+v", restored.Value)
+	}
+	if repo.settings["marking.options.removed"] != `{}` || repo.settings["marking.options"] != "" {
+		t.Errorf("настройки после возврата %v", repo.settings)
 	}
 }
 
@@ -223,6 +260,7 @@ func TestMarkingOptionsInFile(t *testing.T) {
 			Key     string   `json:"key"`
 			Options []string `json:"options"`
 			Added   []string `json:"added"`
+			Fixed   bool     `json:"fixed"`
 		} `json:"fields"`
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &file); err != nil {
@@ -230,6 +268,9 @@ func TestMarkingOptionsInFile(t *testing.T) {
 	}
 	found := false
 	for _, field := range file.Fields {
+		if want := field.Key == "child" || field.Key == "gender" || field.Key == "circulationMark"; field.Fixed != want {
+			t.Errorf("%s: fixed %v", field.Key, field.Fixed)
+		}
 		switch field.Key {
 		case "brand":
 			found = true

@@ -1070,7 +1070,7 @@ describe('MarkingPage', () => {
       expect(fxSource()).toBe('иск. кожа')
       expect(fxNotes()).toContain('не узнали материал')
       // Чипов нет: предложенные — первыми пунктами списка.
-      expect(within(popup).queryAllByRole('button')).toEqual([])
+      expect(within(popup).queryAllByRole('button', { name: (name) => !name.startsWith('Удалить «') })).toEqual([])
       expect(document.activeElement).toBe(within(popup).getByRole('combobox', { name: 'Поиск по списку' }))
       const list = within(popup).getByRole('listbox', { name: 'Материал верха' })
       expect(optionNames(list)).toEqual(['Искусственная кожа', 'Натуральная кожа', 'Текстиль', 'Шёлк'])
@@ -1217,9 +1217,9 @@ describe('MarkingPage', () => {
 
       const current = within(popup).getByRole('option', { name: 'Adidas' })
       const other = within(popup).getByRole('option', { name: 'Nike' })
-      expect(current.classList.contains('active')).toBe(true)
+      expect(current.closest('.menu-item')?.classList.contains('active')).toBe(true)
       expect(current.querySelector('svg')).not.toBeNull()
-      expect(other.classList.contains('active')).toBe(false)
+      expect(other.closest('.menu-item')?.classList.contains('active')).toBe(false)
       expect(other.querySelector('svg')).toBeNull()
     })
 
@@ -1596,14 +1596,14 @@ describe('MarkingPage', () => {
     it('после ответа выбранный вариант отмечен как текущий при повторном открытии', async () => {
       const { user } = await openFile()
       let popup = await openCell(user, 'Материал верха', 2)
-      expect(within(popup).getByRole('option', { name: 'Текстиль' }).classList.contains('active')).toBe(false)
+      expect(within(popup).getByRole('option', { name: 'Текстиль' }).closest('.menu-item')?.classList.contains('active')).toBe(false)
       await thisCell(user)
       await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
 
       popup = await openCell(user, 'Материал верха', 2)
 
-      expect(within(popup).getByRole('option', { name: 'Текстиль' }).classList.contains('active')).toBe(true)
-      expect(within(popup).getByRole('option', { name: 'Искусственная кожа' }).classList.contains('active')).toBe(false)
+      expect(within(popup).getByRole('option', { name: 'Текстиль' }).closest('.menu-item')?.classList.contains('active')).toBe(true)
+      expect(within(popup).getByRole('option', { name: 'Искусственная кожа' }).closest('.menu-item')?.classList.contains('active')).toBe(false)
     })
 
     it('выбор уже стоящего значения ничего не меняет', async () => {
@@ -5147,7 +5147,7 @@ describe('MarkingPage', () => {
 
       expect(popNote()).toBe('Выбор заполнит 2 ячейки')
       noFillButton()
-      expect(within(popup).queryAllByRole('button')).toEqual([])
+      expect(within(popup).queryAllByRole('button', { name: (name) => !name.startsWith('Удалить «') })).toEqual([])
       expect([2, 3].map((row) => tableCell(row, 'Материал верха'))).toEqual(['выберите', 'выберите'])
 
       await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
@@ -5758,18 +5758,18 @@ describe('MarkingPage', () => {
       const popup = await openCell(user, 'Материал верха', 2)
       expect(whereOn()).toBe('С таким текстом · 3')
       noFillButton()
-      expect(within(popup).queryAllByRole('button')).toEqual([])
+      expect(within(popup).queryAllByRole('button', { name: (name) => !name.startsWith('Удалить «') })).toEqual([])
 
       await pickWhere(user, 'Эта ячейка')
       noFillButton()
-      expect(within(popup).queryAllByRole('button')).toEqual([])
+      expect(within(popup).queryAllByRole('button', { name: (name) => !name.startsWith('Удалить «') })).toEqual([])
       await user.keyboard('{Escape}')
 
       await user.keyboard('{Shift>}{ArrowDown}{/Shift}')
       await user.keyboard('{Enter}')
       expect(popNote()).toBe('Выбор заполнит 2 ячейки')
       noFillButton()
-      expect(within(dialog('Материал верха')).queryAllByRole('button')).toEqual([])
+      expect(within(dialog('Материал верха')).queryAllByRole('button', { name: (name) => !name.startsWith('Удалить «') })).toEqual([])
     })
   })
 
@@ -8502,5 +8502,44 @@ describe('MarkingPage: значения списка из окошка ячей�
 
     expect(tableCell(5, 'Торговая марка')).toBe('Adidas')
     expect(optionNames(await openCell(user, 'Торговая марка', 2))).toContain('Reebok')
+  })
+
+  it('импортер: у встроенного значения есть «Удалить», нет «Переименовать»', async () => {
+    const { popup } = await openBrand()
+    for (const name of ['Nike', 'Adidas']) {
+      expect(within(popup).getByRole('button', { name: `Удалить «${name}»` })).toBeTruthy()
+      expect(within(popup).queryByRole('button', { name: `Переименовать «${name}»` })).toBeNull()
+      expect(within(within(popup).getByRole('option', { name })).queryByRole('button')).toBeNull()
+    }
+  })
+
+  it('удаление встроенного: подтверждение — deleteOption, пункта нет в списке', async () => {
+    deleteOption.mockResolvedValue(reply(['Adidas', 'Puma'], ['Puma']))
+    const { user, popup } = await openBrand()
+
+    await user.click(within(popup).getByRole('button', { name: 'Удалить «Nike»' }))
+
+    expect(confirmSpy).toHaveBeenLastCalledWith('Удалить «Nike» из списка?')
+    expect(deleteOption).toHaveBeenCalledWith('brand', 'Nike')
+    await waitFor(() => expect(optionNames(popup)).not.toContain('Nike'))
+    expect(dialog('Торговая марка')).toBe(popup)
+  })
+
+  it('закрытое поле (fixed): у встроенных кнопок нет, у добавленного — обе', async () => {
+    const data = lists()
+    data.fields[0] = { ...data.fields[0], fixed: true }
+    const { popup } = await openBrand(importer, data)
+    for (const name of ['Nike', 'Adidas']) expect(within(popup).queryByRole('button', { name: new RegExp(`«${name}»`) })).toBeNull()
+    expect(within(popup).getByRole('button', { name: 'Переименовать «Puma»' })).toBeTruthy()
+    expect(within(popup).getByRole('button', { name: 'Удалить «Puma»' })).toBeTruthy()
+  })
+
+  it('клиент и модератор: кнопок нет ни у встроенных, ни у добавленных', async () => {
+    for (const role of ['client', 'moderator'] as const) {
+      const { popup } = await openBrand({ ...admin, role })
+      expect(optionNames(popup)).toEqual(expect.arrayContaining(BRANDS))
+      expect(within(popup).queryAllByRole('button', { name: /^(Переименовать|Удалить) «/ })).toEqual([])
+      cleanup()
+    }
   })
 })

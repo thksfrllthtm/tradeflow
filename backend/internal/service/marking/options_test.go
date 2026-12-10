@@ -15,7 +15,7 @@ import (
 // optionsService — сервис поверх настроек в памяти; списки после теста — встроенные.
 func optionsService(t *testing.T, settings map[string]string) (*Service, *memoryRepository) {
 	t.Helper()
-	t.Cleanup(func() { setAdded(nil) })
+	t.Cleanup(func() { setOptions(nil, nil) })
 	if settings == nil {
 		settings = map[string]string{}
 	}
@@ -188,8 +188,8 @@ func TestAddOptionLimit(t *testing.T) {
 // Добавленное, совпавшее со встроенным (options.json обновили) или с более ранним добавленным, в списках один раз и
 // не в Added.
 func TestSetAddedSkipsDuplicates(t *testing.T) {
-	t.Cleanup(func() { setAdded(nil) })
-	setAdded(map[string][]string{"brand": {"bonavi", "Опал", "ОПАЛ"}})
+	t.Cleanup(func() { setOptions(nil, nil) })
+	setOptions(map[string][]string{"brand": {"bonavi", "Опал", "ОПАЛ"}}, nil)
 	count := 0
 	for _, option := range Options("brand") {
 		if NormKey(option) == "bonavi" {
@@ -321,8 +321,8 @@ func TestDeleteOption(t *testing.T) {
 		name, value string
 		want        error
 	}{
-		{"встроенное", "Белый", ErrOptionBuiltin},
 		{"неизвестное", "Нет такого", ErrOptionNotFound},
+		{"встроенное в другом регистре — не найдено", "белый", ErrOptionNotFound},
 	} {
 		if _, err := s.DeleteOption(ctx, "color", tc.value, 1); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v, ожидалось %v", tc.name, err, tc.want)
@@ -330,6 +330,9 @@ func TestDeleteOption(t *testing.T) {
 	}
 	if !slices.Contains(Options("color"), "Белый") {
 		t.Error("встроенное удалено")
+	}
+	if _, ok := repo.settings["marking.options.removed"]; ok {
+		t.Errorf("скрытые записаны отказом: %s", repo.settings["marking.options.removed"])
 	}
 
 	field, err := s.DeleteOption(ctx, "color", " Лунный камень ", 1)
@@ -393,9 +396,9 @@ func TestLoadOptions(t *testing.T) {
 	if _, _, err := s.AddOption(ctx, "upper", "Кожа страуса", 1); err != nil {
 		t.Fatal(err)
 	}
-	setAdded(nil)
+	setOptions(nil, nil)
 	if slices.Contains(Options("brand"), "Лунный камень") {
-		t.Fatal("setAdded(nil) не сбросил списки")
+		t.Fatal("setOptions(nil, nil) не сбросил списки")
 	}
 	s.LoadOptions(ctx)
 	if !slices.Contains(Options("brand"), "Лунный камень") || !slices.Equal(fieldByKey(t, "upper").Added, []string{"Кожа страуса"}) {
@@ -410,6 +413,9 @@ func TestLoadOptions(t *testing.T) {
 		"не задано":   {settings: map[string]string{}},
 		"чужое поле":  {settings: map[string]string{"marking.options": `{"article":["А1"]}`}},
 		"пустой JSON": {settings: map[string]string{"marking.options": `{}`}},
+		"битые скрытые": {settings: map[string]string{"marking.options": `{"brand":["Лунный камень"]}`,
+			"marking.options.removed": `{"brand":`}},
+		"скрытые не того типа": {settings: map[string]string{"marking.options.removed": `{"brand":"Uilliarry"}`}},
 	}
 	for name, broken := range brokenRepos {
 		repo.settings = map[string]string{"marking.options": `{"brand":["Лунный камень"]}`}
@@ -452,7 +458,7 @@ func TestProgramRemarksAddedOption(t *testing.T) {
 	}
 }
 
-// Встроенные списки не портятся: ни добавлением, ни правкой среза, полученного из Options и setAdded.
+// Встроенные списки не портятся: ни добавлением, ни правкой среза, полученного из Options и setOptions.
 func TestBuiltinOptionsIntact(t *testing.T) {
 	ctx := context.Background()
 	s, _ := optionsService(t, nil)
@@ -460,7 +466,7 @@ func TestBuiltinOptionsIntact(t *testing.T) {
 	if _, _, err := s.AddOption(ctx, "brand", "Лунный камень", 1); err != nil {
 		t.Fatal(err)
 	}
-	setAdded(nil)
+	setOptions(nil, nil)
 	if !slices.Equal(Options("brand"), before) || !slices.Equal(lists["brand"].Options, before) {
 		t.Fatalf("встроенный список изменён: %d из %d", len(Options("brand")), len(before))
 	}
@@ -469,16 +475,16 @@ func TestBuiltinOptionsIntact(t *testing.T) {
 	if lists["brand"].Options[0] != before[0] {
 		t.Fatalf("действующий список делит массив со встроенным")
 	}
-	setAdded(nil)
+	setOptions(nil, nil)
 	// append к действующему списку не пишет в массив следующего.
 	_ = append(Options("brand"), "Протечка")
-	setAdded(map[string][]string{"brand": {"Опал"}})
+	setOptions(map[string][]string{"brand": {"Опал"}}, nil)
 	if got := Options("brand"); got[len(got)-1] != "Опал" || len(got) != len(before)+1 {
 		t.Errorf("после append: последнее %q", got[len(got)-1])
 	}
-	// Карта, переданная в setAdded, потом меняется — списки нет.
+	// Карта, переданная в setOptions, потом меняется — списки нет.
 	added := map[string][]string{"brand": {"Опал"}}
-	setAdded(added)
+	setOptions(added, nil)
 	added["brand"][0] = "Подмена"
 	if got := Options("brand"); got[len(got)-1] != "Опал" || !slices.Equal(fieldByKey(t, "brand").Added, []string{"Опал"}) {
 		t.Errorf("подмена через карту: %q", got[len(got)-1])
@@ -488,8 +494,188 @@ func TestBuiltinOptionsIntact(t *testing.T) {
 	if Options("brand")[0] != before[0] {
 		t.Errorf("Fields() отдаёт общий срез")
 	}
-	setAdded(nil)
+	setOptions(nil, nil)
 	if !slices.Equal(Options("brand"), before) {
 		t.Errorf("после сброса: %d из %d", len(Options("brand")), len(before))
+	}
+}
+
+// Встроенное значение открытого поля удаляется скрытием: пропадает из Options, Fields и проверки программой,
+// options.json не меняется; добавили то же название — вернулось встроенным.
+func TestDeleteBuiltinOption(t *testing.T) {
+	ctx := context.Background()
+	s, repo := optionsService(t, nil)
+	before := slices.Clone(lists["brand"].Options)
+	if !slices.Contains(before, "Uilliarry") {
+		t.Fatal("в options.json нет марки Uilliarry")
+	}
+	rows := []Row{shoeRow(2, map[string]Cell{"brand": okCell("", "Uilliarry")})}
+	const notListed = "[2]|brand|Марки «Uilliarry» нет в списке сайта — выберите марку из списка или сначала заведите её на сайте||false"
+	if got := remarkText(programRemarks(rows)); got != "" {
+		t.Fatalf("до удаления: %s", got)
+	}
+
+	field, err := s.DeleteOption(ctx, "brand", " Uilliarry ", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if field.Added != nil || field.Fixed || len(field.Options) != len(before)-1 || slices.Contains(field.Options, "Uilliarry") {
+		t.Errorf("поле после удаления: %d значений, added %v", len(field.Options), field.Added)
+	}
+	if slices.Contains(Options("brand"), "Uilliarry") || slices.Contains(fieldByKey(t, "brand").Options, "Uilliarry") {
+		t.Error("марка осталась в действующем списке")
+	}
+	if got := repo.settings["marking.options.removed"]; got != `{"brand":["Uilliarry"]}` {
+		t.Errorf("скрытые %s", got)
+	}
+	if _, ok := repo.settings["marking.options"]; ok {
+		t.Errorf("добавленные записаны: %s", repo.settings["marking.options"])
+	}
+	if got := remarkText(programRemarks(rows)); got != notListed {
+		t.Errorf("проверка после удаления: %s", got)
+	}
+	if !slices.Equal(lists["brand"].Options, before) {
+		t.Error("встроенный список изменён удалением")
+	}
+
+	// Уже скрытое — не найдено; переименовать встроенное по-прежнему нельзя.
+	if _, err := s.DeleteOption(ctx, "brand", "Uilliarry", 3); !errors.Is(err, ErrOptionNotFound) {
+		t.Errorf("повторное удаление: %v", err)
+	}
+	if _, err := s.RenameOption(ctx, "brand", "BONAVI", "Бонави", 3); !errors.Is(err, ErrOptionBuiltin) {
+		t.Errorf("переименование встроенного: %v", err)
+	}
+
+	// Сброс памяти и LoadOptions — скрытое снова скрыто.
+	setOptions(nil, nil)
+	if !slices.Equal(Options("brand"), before) || !slices.Equal(lists["brand"].Options, before) {
+		t.Fatal("сброс не вернул встроенный список")
+	}
+	s.LoadOptions(ctx)
+	if slices.Contains(Options("brand"), "Uilliarry") || len(Options("brand")) != len(before)-1 {
+		t.Errorf("после LoadOptions: %d значений", len(Options("brand")))
+	}
+
+	// Добавили то же название в другом регистре — вернулось встроенное написание на своё место, в Added его нет.
+	field, value, err := s.AddOption(ctx, "brand", "uilliARRY", 3)
+	if err != nil || value != "Uilliarry" {
+		t.Fatalf("возврат: %q %v", value, err)
+	}
+	if field.Added != nil || !slices.Equal(field.Options, before) || !slices.Equal(Options("brand"), before) {
+		t.Errorf("после возврата: added %v, %d значений", field.Added, len(field.Options))
+	}
+	if got := repo.settings["marking.options.removed"]; got != `{}` {
+		t.Errorf("скрытые после возврата %s", got)
+	}
+	if _, ok := repo.settings["marking.options"]; ok {
+		t.Errorf("возврат записан в добавленные: %s", repo.settings["marking.options"])
+	}
+	if got := remarkText(programRemarks(rows)); got != "" {
+		t.Errorf("проверка после возврата: %s", got)
+	}
+}
+
+// Закрытые поля: встроенные значения не удаляются, добавленные — удаляются; Fixed в Fields() только у них.
+func TestDeleteBuiltinFixedFields(t *testing.T) {
+	ctx := context.Background()
+	s, repo := optionsService(t, nil)
+	for _, key := range []string{"child", "gender", "circulationMark"} {
+		for _, value := range lists[key].Options {
+			if _, err := s.DeleteOption(ctx, key, value, 1); !errors.Is(err, ErrOptionBuiltin) {
+				t.Errorf("%s %q: %v", key, value, err)
+			}
+		}
+		if _, _, err := s.AddOption(ctx, key, "Может быть", 1); err != nil {
+			t.Fatal(err)
+		}
+		field, err := s.DeleteOption(ctx, key, "Может быть", 1)
+		if err != nil || field.Added != nil || !field.Fixed || !slices.Equal(field.Options, lists[key].Options) {
+			t.Errorf("%s: добавленное не удалено: %v %+v", key, err, field)
+		}
+	}
+	if _, ok := repo.settings["marking.options.removed"]; ok {
+		t.Errorf("скрытые записаны: %s", repo.settings["marking.options.removed"])
+	}
+	for _, field := range Fields() {
+		if want := field.Key == "child" || field.Key == "gender" || field.Key == "circulationMark"; field.Fixed != want {
+			t.Errorf("%s: Fixed %v", field.Key, field.Fixed)
+		}
+	}
+}
+
+// Встроенные материал верха и вид обуви из правила по умолчанию (несохранённого) не скрываются.
+func TestDeleteBuiltinInRules(t *testing.T) {
+	ctx := context.Background()
+	s, repo := optionsService(t, nil)
+	rules := defaultRules()
+	for field, value := range map[string]string{"upper": rules.Groups[0].Upper[0], "kind": rules.Groups[0].Kinds[0]} {
+		if !slices.Contains(lists[field].Options, value) {
+			t.Fatalf("%s %q не из options.json", field, value)
+		}
+		if _, err := s.DeleteOption(ctx, field, value, 1); !errors.Is(err, ErrOptionInRule) {
+			t.Errorf("%s %q: %v", field, value, err)
+		}
+		if !slices.Contains(Options(field), value) {
+			t.Errorf("%s %q скрыто", field, value)
+		}
+	}
+	if len(repo.settings) != 0 {
+		t.Errorf("настройки изменены: %v", repo.settings)
+	}
+}
+
+// Последнее значение списка не удаляется — ни скрытием встроенного, ни удалением добавленного.
+func TestDeleteLastOption(t *testing.T) {
+	ctx := context.Background()
+	colors := lists["color"].Options
+	encoded, err := json.Marshal(map[string][]string{"color": colors[1:]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, repo := optionsService(t, map[string]string{"marking.options.removed": string(encoded)})
+	s.LoadOptions(ctx)
+	if got := Options("color"); !slices.Equal(got, colors[:1]) {
+		t.Fatalf("цвета после скрытия: %v", got)
+	}
+	if _, err := s.DeleteOption(ctx, "color", colors[0], 1); !errors.Is(err, ErrOptionLast) {
+		t.Errorf("последнее встроенное: %v", err)
+	}
+	if repo.settings["marking.options.removed"] != string(encoded) {
+		t.Error("скрытые изменены отказом")
+	}
+	// Добавили своё — встроенное скрывается, а своё последнее — нет.
+	if _, _, err := s.AddOption(ctx, "color", "Лунный камень", 1); err != nil {
+		t.Fatal(err)
+	}
+	if field, err := s.DeleteOption(ctx, "color", colors[0], 1); err != nil || !slices.Equal(field.Options, []string{"Лунный камень"}) {
+		t.Fatalf("скрытие при добавленном: %v %v", err, field.Options)
+	}
+	if _, err := s.DeleteOption(ctx, "color", "Лунный камень", 1); !errors.Is(err, ErrOptionLast) {
+		t.Errorf("последнее добавленное: %v", err)
+	}
+	if repo.settings["marking.options"] != `{"color":["Лунный камень"]}` || !slices.Equal(Options("color"), []string{"Лунный камень"}) {
+		t.Errorf("добавленное удалено отказом: %s", repo.settings["marking.options"])
+	}
+}
+
+// Добавленное можно переименовать в название скрытого встроенного: оно в списке как добавленное.
+func TestRenameOptionIntoHiddenBuiltin(t *testing.T) {
+	ctx := context.Background()
+	s, repo := optionsService(t, nil)
+	if _, err := s.DeleteOption(ctx, "brand", "Uilliarry", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AddOption(ctx, "brand", "Лунный камень", 1); err != nil {
+		t.Fatal(err)
+	}
+	field, err := s.RenameOption(ctx, "brand", "Лунный камень", "uilliarry", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(field.Added, []string{"uilliarry"}) || !slices.Contains(Options("brand"), "uilliarry") || slices.Contains(Options("brand"), "Uilliarry") {
+		t.Errorf("после переименования: %v", field.Added)
+	}
+	if repo.settings["marking.options"] != `{"brand":["uilliarry"]}` || repo.settings["marking.options.removed"] != `{"brand":["Uilliarry"]}` {
+		t.Errorf("настройки %v", repo.settings)
 	}
 }
