@@ -201,6 +201,8 @@ test('математический подбор под кассу (без ИИ):
 })
 
 test('подбор «По товарам» (ИИ, подставной ответ): цены с пояснением и точкой «Цена оценена ИИ»', async ({ page, apiAs }) => {
+  let checks = 0
+  page.on('request', (request) => { if (request.url().includes('/price-check')) checks++ })
   const asked: unknown[] = []
   await page.route(/\/api\/estimates\/price-weights/, async (route) => {
     const body = route.request().postDataJSON() as { groups: Array<{ code: string; products: Array<{ id: string }> }> }
@@ -218,7 +220,9 @@ test('подбор «По товарам» (ИИ, подставной отве�
   expect(rest).toBeGreaterThanOrEqual(GAP_MIN)
   expect(rest).toBeLessThanOrEqual(GAP_MAX)
   await expect(page.getByRole('img', { name: 'Цена оценена ИИ' })).toHaveCount(2)
-  await expect(page.getByRole('tab', { name: /Цена оценена\s*2/ })).toBeVisible()
+  // Фильтр строк — радиогруппа «Какие строки показать» (раньше были вкладки).
+  await expect(page.getByRole('radio', { name: /Цена оценена\s*2/ })).toBeVisible()
+  expect(checks, 'два товара — проверки цен ИИ нет').toBe(0)
 })
 
 test('подбор «По товарам» при недоступном ИИ: сообщение и цены подобраны обычным способом', async ({ page, apiAs }) => {
@@ -229,6 +233,175 @@ test('подбор «По товарам» при недоступном ИИ: �
   const rest = await restUsd(page)
   expect(rest).toBeGreaterThanOrEqual(GAP_MIN)
   expect(rest).toBeLessThanOrEqual(GAP_MAX)
+})
+
+// ── Проверка цен ИИ после подбора «По товарам» (от трёх товаров) ──
+
+type CheckBody = { currency: string; groups: Array<{ code: string; unit: string; products: Array<{ id: string; name: string; unitPrice: number }> }> }
+
+// Четыре товара без цены (два кода по два товара), касса 1000 USD, подставная оценка цен.
+async function fourWithoutPrices(page: Page, api: APIRequestContext) {
+  await page.route(/\/api\/estimates\/price-weights/, async (route) => {
+    const body = route.request().postDataJSON() as CheckBody
+    const prices = body.groups.flatMap((group) => group.products.map((product) => ({ id: product.id, code: group.code, unitPrice: group.code === CODE_TOYS ? 20 : 2, reason: `${E2E} оценка цены` })))
+    await route.fulfill({ json: { prices } })
+  })
+  const id = await openSeeded(page, api, [
+    item(0, { code: CODE_PLASTIC, pairs: '100', grossKg: '55', netKg: '50', pricePerPair: '', sourcePricePerPair: '' }),
+    item(1, { code: CODE_PLASTIC, pairs: '50', grossKg: '30', netKg: '25', pricePerPair: '', sourcePricePerPair: '' }),
+    item(2, { code: CODE_TOYS, pairs: '20', grossKg: '44', netKg: '40', pricePerPair: '', sourcePricePerPair: '' }),
+    item(3, { code: CODE_TOYS, pairs: '30', grossKg: '33', netKg: '30', pricePerPair: '', sourcePricePerPair: '' }),
+  ])
+  await page.getByRole('button', { name: /^Рассчитать/ }).click()
+  await expect(page.getByRole('region', { name: 'Итоги расчёта' })).toBeVisible()
+  await page.getByLabel('Касса растаможки, USD').fill('1000')
+  return id
+}
+
+const FIXED_NAME = `${E2E} товар 3`
+const FIX_REASON = `${E2E} игрушки такого веса стоят дешевле`
+// Поле цены строки результата (index с нуля).
+const priceField = (page: Page, index: number) => page.getByLabel(new RegExp(`^Цена за единицу, USD, строка ${index + 1}:`))
+
+// Подставная проверка: товар FIXED_NAME дешевле подобранной цены в 3,5 раза. Цена ИИ с третьим знаком
+// «…4» — на экране она должна стать округлённой вниз до двух знаков (shown).
+async function mockCheckOneOutlier(page: Page) {
+  const asked: CheckBody[] = []
+  const fix = { shown: '' }
+  await page.route(/\/api\/estimates\/price-check/, async (route) => {
+    const body = route.request().postDataJSON() as CheckBody
+    asked.push(body)
+    const prices = body.groups.flatMap((group) => group.products.filter((product) => product.name === FIXED_NAME).map((product) => {
+      const cents = Math.floor(product.unitPrice / 3.5 * 100)
+      // Как в поле цены: без лишних нулей («20», «7,1»).
+      fix.shown = String(cents / 100).replace('.', ',')
+      return { id: product.id, code: group.code, unitPrice: cents / 100 + 0.004, reason: FIX_REASON }
+    }))
+    await route.fulfill({ json: { prices } })
+  })
+  return { asked, fix }
+}
+
+async function expectRestInGap(page: Page) {
+  const rest = await restUsd(page)
+  expect(rest).toBeGreaterThanOrEqual(GAP_MIN)
+  expect(rest).toBeLessThanOrEqual(GAP_MAX)
+}
+
+test('проверка цен ИИ: выброс исправлен — цена ИИ в строке, точка «Проверка ИИ: …», остальные подобраны под кассу', async ({ page, apiAs }) => {
+  const { asked, fix } = await mockCheckOneOutlier(page)
+  const api = await apiAs('invoicer')
+  await fourWithoutPrices(page, api)
+
+  await page.getByRole('button', { name: 'Подобрать цены ИИ' }).click()
+  await expect(page.locator('.budget-notice')).toHaveText('Проверка ИИ исправила цены: 1', { timeout: 30_000 })
+  expect(asked).toHaveLength(1)
+  expect(asked[0].currency).toBe('USD')
+  const products = asked[0].groups.flatMap((group) => group.products)
+  expect(products.map((product) => product.name).sort()).toEqual([1, 2, 3, 4].map((n) => `${E2E} товар ${n}`))
+  for (const product of products) expect(product.unitPrice, product.name).toBeGreaterThan(0)
+
+  expect(fix.shown).toMatch(/^\d+(,\d{1,2})?$/)
+  await expect(priceField(page, 2)).toHaveValue(fix.shown)
+  await expect(page.getByRole('img', { name: 'Цена оценена ИИ' })).toHaveCount(4)
+  await expect(page.getByRole('row').filter({ hasText: FIXED_NAME }).getByRole('img', { name: 'Цена оценена ИИ' }))
+    .toHaveAttribute('title', `Цена оценена ИИ: Проверка ИИ: ${FIX_REASON}`)
+  // У остальных — пояснение первого ответа ИИ.
+  await expect(page.getByRole('row').filter({ hasText: `${E2E} товар 1` }).getByRole('img', { name: 'Цена оценена ИИ' }))
+    .toHaveAttribute('title', `Цена оценена ИИ: ${E2E} оценка цены`)
+  await expectRestInGap(page)
+})
+
+test('проверка цен ИИ хранится в смете: повторный подбор с другой кассой и после перезагрузки — без запроса, правка в той же пропорции', async ({ page, apiAs }) => {
+  const { asked, fix } = await mockCheckOneOutlier(page)
+  const api = await apiAs('invoicer')
+  const id = await fourWithoutPrices(page, api)
+  const priceOf = async (index: number) => Number((await priceField(page, index).inputValue()).replace(/\s/g, '').replace(',', '.'))
+
+  await page.getByRole('button', { name: 'Подобрать цены ИИ' }).click()
+  await expect(page.locator('.budget-notice')).toHaveText('Проверка ИИ исправила цены: 1', { timeout: 30_000 })
+  expect(asked).toHaveLength(1)
+  await expect(priceField(page, 2)).toHaveValue(fix.shown)
+  // Исправленный товар к другому товару того же кода (подобран заново вторым подбором).
+  const ratio1000 = await priceOf(2) / await priceOf(3)
+
+  // Подбор поверх цен: подтверждение «Заменить», цены возвращаются к файлу, подбор заново — другая касса.
+  // Сначала фокус: при фокусе поле меняет «1 000» на «1000», выделение fill сбрасывается, и без клика
+  // ввод дописывался бы в конец («10 001 200»).
+  const cash = page.getByLabel('Касса растаможки, USD')
+  await cash.click()
+  await cash.fill('1200')
+  await expect(cash).toHaveValue('1200')
+  await page.getByRole('button', { name: 'Подобрать цены ИИ' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Заменить' }).click()
+  await expect(page.locator('.budget-rest')).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator('.budget-notice')).toHaveText('Проверка ИИ исправила цены: 1')
+  await expectRestInGap(page)
+  expect(asked, 'тот же состав товаров — проверка не повторяется').toHaveLength(1)
+  // Правка относительная: цена исправленного товара растёт вместе с уровнем цен, а не остаётся прежней.
+  // Сверка — отношением к другому товару того же запуска: при оплате, линейной по стоимости, оно не
+  // зависит от кассы. Допуск 1% — разница с кассой гуляет в окне 35–45 USD, цены округлены до центов
+  // (на прогоне отличие ~0,0005%); с прежней «той же» ценой отношение сдвинулось бы на ~20%.
+  // Ниже — та же касса 1200 после перезагрузки: цена совпадает с этой.
+  const shown = await priceField(page, 2).inputValue()
+  expect(await priceOf(2)).toBeGreaterThan(Number(fix.shown.replace(',', '.')))
+  expect(Math.abs(await priceOf(2) / await priceOf(3) / ratio1000 - 1)).toBeLessThan(0.01)
+
+  // Ответ проверки — в смете на сервере; после перезагрузки повторный подбор тоже без запроса.
+  await expect.poll(async () => JSON.stringify(await (await api.get(`/api/goods-estimates/${id}`)).json()), { timeout: 20_000 }).toContain(FIX_REASON)
+  await expect(page.locator('.rs-save-state')).toContainText('Сохранено', { timeout: 20_000 })
+  await page.reload()
+  await expect(page.getByRole('region', { name: 'Итоги расчёта' })).toBeVisible()
+  await expect(priceField(page, 2)).toHaveValue(shown)
+  await page.getByRole('button', { name: 'Подобрать цены ИИ' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Заменить' }).click()
+  await expect(page.locator('.budget-rest')).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator('.budget-notice')).toHaveText('Проверка ИИ исправила цены: 1')
+  await expect(priceField(page, 2)).toHaveValue(shown)
+  await expectRestInGap(page)
+  expect(asked, 'после перезагрузки ответ проверки взят из сметы').toHaveLength(1)
+})
+
+test('проверка цен ИИ недоступна: сообщение, цены первого подбора остаются', async ({ page, apiAs }) => {
+  let checks = 0
+  await page.route(/\/api\/estimates\/price-check/, async (route) => {
+    checks++
+    await route.fulfill({ status: 503, json: { error: { message: 'ИИ недоступен', code: 'ai_unavailable' } } })
+  })
+  const api = await apiAs('invoicer')
+  await fourWithoutPrices(page, api)
+
+  await page.getByRole('button', { name: 'Подобрать цены ИИ' }).click()
+  await expect(page.locator('.budget-notice')).toHaveText('Проверка цен ИИ не выполнена (ИИ недоступен), цены оставлены как подобраны', { timeout: 30_000 })
+  expect(checks).toBe(1)
+  await expectRestInGap(page)
+  for (const index of [0, 1, 2, 3]) await expect(priceField(page, index)).toHaveValue(/^\d+(,\d{1,2})?$/)
+  await expect(page.getByRole('img', { name: 'Цена оценена ИИ' })).toHaveCount(4)
+  await expect(page.locator('.ai-dot[title*="Проверка ИИ"]')).toHaveCount(0)
+
+  // Ответ не сохранён — следующий подбор спрашивает проверку снова.
+  await page.getByRole('button', { name: 'Подобрать цены ИИ' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Заменить' }).click()
+  await expect.poll(() => checks, { timeout: 30_000 }).toBe(2)
+})
+
+test('проверка цен ИИ: спорных цен больше половины — ни одна не применена', async ({ page, apiAs }) => {
+  const asked: CheckBody[] = []
+  await page.route(/\/api\/estimates\/price-check/, async (route) => {
+    const body = route.request().postDataJSON() as CheckBody
+    asked.push(body)
+    // Три товара из четырёх «в 3 раза дороже».
+    const prices = body.groups.flatMap((group) => group.products.map((product) => ({ id: product.id, code: group.code, unitPrice: product.unitPrice * 3, reason: `${E2E} дороже` }))).slice(0, 3)
+    await route.fulfill({ json: { prices } })
+  })
+  const api = await apiAs('invoicer')
+  await fourWithoutPrices(page, api)
+
+  await page.getByRole('button', { name: 'Подобрать цены ИИ' }).click()
+  await expect(page.locator('.budget-notice')).toHaveText('Проверка ИИ: спорных цен больше половины — похоже, дело в размере кассы; цены оставлены как подобраны', { timeout: 30_000 })
+  expect(asked).toHaveLength(1)
+  await expectRestInGap(page)
+  await expect(page.locator('.ai-dot[title*="Проверка ИИ"]')).toHaveCount(0)
 })
 
 test('подбор без кассы: курсор уходит в поле «Касса», запросов нет', async ({ page, apiAs }) => {

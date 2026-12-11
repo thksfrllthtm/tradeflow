@@ -228,6 +228,7 @@ func (s *Server) Router() *gin.Engine {
 	pricing := router.Group("/api/estimates")
 	pricing.Use(s.requireUser, s.requireEstimates)
 	pricing.POST("/price-weights", s.suggestPriceWeights)
+	pricing.POST("/price-check", s.checkPrices)
 	pricing.POST("/price-history", s.priceHistory)
 	router.GET("/api/pricing-ai", s.requireUser, s.requireAdmin, s.priceAI)
 	router.PUT("/api/pricing-ai", s.requireUser, s.requireAdmin, s.changePriceAI)

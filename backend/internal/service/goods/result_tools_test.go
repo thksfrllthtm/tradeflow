@@ -2,6 +2,7 @@ package goods
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
@@ -47,5 +48,53 @@ func TestDraftPatchKeepsInvoicePrices(t *testing.T) {
 	}
 	if err := prepareInputPatch(map[string]json.RawMessage{"resultTools": json.RawMessage(`{"invoicePrices":{"row-1":{"price":7.5}}}`)}, &change); err == nil {
 		t.Fatal("цена не строкой должна отклоняться")
+	}
+}
+
+// Ответ проверки цен ИИ хранится в бюджете сметы, чтобы при открытии не спрашивать ИИ повторно; пустой список — выбросов нет.
+func TestDraftPatchKeepsPriceCheck(t *testing.T) {
+	for name, testCase := range map[string]struct {
+		tools string
+		want  []GoodsBudgetCheckPrice
+	}{
+		"outliers": {`{"budget":{"amount":"1000","check":{"signature":"row-1:2.15|row-2:0.42","prices":[{"key":"row-2","price":"0.2","base":"0.42","reason":"дорого: трикотаж"}]}}}`,
+			[]GoodsBudgetCheckPrice{{Key: "row-2", Price: "0.2", Base: "0.42", Reason: "дорого: трикотаж"}}},
+		"no outliers": {`{"budget":{"amount":"1000","check":{"signature":"row-1:2.15","prices":[]}}}`, []GoodsBudgetCheckPrice{}},
+	} {
+		var change repository.GoodsDraftPatch
+		if err := prepareInputPatch(map[string]json.RawMessage{"resultTools": json.RawMessage(testCase.tools)}, &change); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		record, err := decodeGoodsEstimate(repository.GoodsEstimate{InputSnapshot: repository.JSON(change.Input)})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		budget := record.Input.ResultTools.Budget
+		if budget == nil || budget.Check == nil || budget.Check.Signature == "" || len(budget.Check.Prices) != len(testCase.want) {
+			t.Fatalf("%s: check = %+v (input %s)", name, budget, change.Input)
+		}
+		for index, price := range budget.Check.Prices {
+			if price != testCase.want[index] {
+				t.Fatalf("%s: prices = %+v", name, budget.Check.Prices)
+			}
+		}
+	}
+	// Без проверки поле не появляется в сохранённой смете.
+	var change repository.GoodsDraftPatch
+	if err := prepareInputPatch(map[string]json.RawMessage{"resultTools": json.RawMessage(`{"budget":{"amount":"1000"}}`)}, &change); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(change.Input), `"check"`) {
+		t.Fatalf("empty check must be omitted: %s", change.Input)
+	}
+	for name, tools := range map[string]string{
+		"check строкой":   `{"budget":{"check":"нет выбросов"}}`,
+		"цена не строкой": `{"budget":{"check":{"signature":"s","prices":[{"key":"row-1","price":0.2}]}}}`,
+		"base не строкой": `{"budget":{"check":{"signature":"s","prices":[{"key":"row-1","price":"0.2","base":0.42}]}}}`,
+		"prices объектом": `{"budget":{"check":{"signature":"s","prices":{"row-1":"0.2"}}}}`,
+	} {
+		if err := prepareInputPatch(map[string]json.RawMessage{"resultTools": json.RawMessage(tools)}, &change); err == nil {
+			t.Fatalf("%s: испорченное состояние должно отклоняться", name)
+		}
 	}
 }

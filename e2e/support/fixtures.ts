@@ -5,7 +5,7 @@ import { authFile, MAX_WORKERS, workerInvoicer, type UserKey } from './users'
 // Запросы, которые идут в платные модели (DeepSeek, Gemini). В браузерных тестах они по
 // умолчанию отвечают 503 «ИИ отключён»; тест, которому нужен ответ ИИ, подставляет свой
 // page.route — он регистрируется позже и поэтому главнее.
-export const paidAI = /\/api\/(tnved-agent\/(sessions|reference)|ceramics\/(analyze|price)|estimates\/price-weights|translator\/(documents\/\d+\/translate|segments\/\d+\/retranslate))/
+export const paidAI = /\/api\/(tnved-agent\/(sessions|reference)|ceramics\/(analyze|price)|estimates\/price-(weights|check)|translator\/(documents\/\d+\/translate|segments\/\d+\/retranslate))/
 
 export async function blockPaidAI(page: Page) {
   const blocked: string[] = []

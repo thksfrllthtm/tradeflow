@@ -1,9 +1,11 @@
 import { useRef, useState } from 'react'
 import { errorMessage } from '@/shared/lib/errorMessage'
-import { BudgetExplanation, BudgetSaved, BudgetSummary, GoodsCalculationResult, GoodsItemInput } from '@/shared/types/goods'
+import { decimalText, roundHalfUp } from '@/shared/lib/rounding'
+import { BudgetExplanation, BudgetPriceCheck, BudgetSaved, BudgetSummary, GoodsCalculationResult, GoodsItemInput } from '@/shared/types/goods'
 import { pricingApi, PriceGroupInput, SuggestedPrice } from '../pricingApi'
 import { BUDGET_MAX_GAP, BUDGET_MIN_GAP, BudgetGroup, budgetGroups, BudgetRowAccess, distributeBudget } from '../lib/distributeBudget'
 import { GroupFacts, limitProductSpread, resolveWeights } from '../lib/budgetWeights'
+import { CheckedPrice, checkSignature, lockedAccess, pickPriceCorrections, PRICE_CHECK_MIN_PRODUCTS } from '../lib/priceCheck'
 import { useSavedSnapshot } from './useSavedSnapshot'
 
 type BudgetMode = 'math' | 'ai'
@@ -38,7 +40,8 @@ export function parseGap(min: string, max: string): { min: number; max: number }
   const high = Number(max.replace(',', '.'))
   return low <= high ? { min: low, max: high } : null
 }
-type Row = { result: ResultItem; item: GoodsItemInput }
+// lock — ключ товара, цену которого исправила проверка ИИ (строка зафиксирована отдельно от кода).
+type Row = { result: ResultItem; item: GoodsItemInput; lock?: string }
 
 const numberOf = (value: unknown) => {
   const text = String(value ?? '').replace(/\s/g, '').replace(',', '.')
@@ -228,6 +231,8 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
   const [notes, setNotes] = useState<Record<number, string>>(() => saved?.notes ?? {})
   const [explanations, setExplanations] = useState<AiExplanation[]>(() => saved?.explanations ?? [])
   const [evaluations, setEvaluations] = useState(0)
+  // Ответ проверки цен ИИ для состава товаров: reset не очищает, при том же составе запроса нет.
+  const [check, setCheck] = useState<BudgetPriceCheck | undefined>(() => saved?.check)
   // Ответы ИИ по набору товаров: бюджет в ИИ не отправляется, поэтому при другом бюджете
   // и тех же товарах ответ берётся из памяти мгновенно.
   const aiAnswers = useRef(new Map<string, SuggestedPrice[]>())
@@ -238,8 +243,8 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
 
   // В смете — только когда есть что показать: пустой бюджет без подбора не сохраняется.
   const hasNotes = Object.keys(notes).length > 0
-  const current: BudgetSaved | undefined = budget.trim() || summary || warning || notice || hasNotes || explanations.length > 0 || priceDecimals !== 2
-    ? { amount: budget, gapMin, gapMax, gapMode, priceDecimals: priceDecimals !== 2 ? priceDecimals : undefined, summary: summary ?? undefined, warning: warning || undefined, notice: notice || undefined, notes: hasNotes ? notes : undefined, explanations: explanations.length > 0 ? explanations : undefined }
+  const current: BudgetSaved | undefined = budget.trim() || summary || warning || notice || hasNotes || explanations.length > 0 || priceDecimals !== 2 || check
+    ? { amount: budget, gapMin, gapMax, gapMode, priceDecimals: priceDecimals !== 2 ? priceDecimals : undefined, summary: summary ?? undefined, warning: warning || undefined, notice: notice || undefined, notes: hasNotes ? notes : undefined, explanations: explanations.length > 0 ? explanations : undefined, check }
     : undefined
   useSavedSnapshot(saved, current, onSave, (value) => {
     const gapDefaults = storedGap()
@@ -247,7 +252,7 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
     setGapMinState(value?.gapMin ?? gapDefaults.min); setGapMaxState(value?.gapMax ?? gapDefaults.max); setGapModeState(value?.gapMode ?? gapDefaults.mode)
     setPriceDecimals(savedDecimals(value?.priceDecimals))
     setSummary(value?.summary ?? null); setWarning(value?.warning ?? ''); setNotice(value?.notice ?? '')
-    setNotes(value?.notes ?? {}); setExplanations(value?.explanations ?? [])
+    setNotes(value?.notes ?? {}); setExplanations(value?.explanations ?? []); setCheck(value?.check)
   })
 
   // Режим последнего подбора: для повтора с 4 знаками из предупреждения (после входа — ИИ).
@@ -267,11 +272,6 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
       })
       const groups = budgetGroups(rows, access)
       const free = groups.filter((group) => group.fixedPrice === null)
-      const facts = new Map<string, GroupFacts>(free.map((group) => {
-        const quantity = group.quantity
-        const net = sumOver(rows, group.indexes, (row) => numberOf(row.result.netKg))
-        return [group.key, { key: group.key, netPerUnit: net > 0 && quantity > 0 ? net / quantity : null }]
-      }))
 
       const keys = productKeys(rows)
       // История цен из прошлых смет (для групп с кодом) и ответ ИИ запрашиваются одновременно.
@@ -289,14 +289,10 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
       }
       const aiAnswer = request.length === 0 ? null
         : (cached ? Promise.resolve(cached) : pricingApi.suggestPrices(request)).then((prices) => ({ prices }), (error: unknown) => ({ error }))
+      let history = new Map<string, number>()
       if (historyCodes.length > 0) {
         try {
-          const history = new Map((await pricingApi.priceHistory(estimateId, historyCodes)).map((price) => [price.code, price.unitPrice]))
-          free.forEach((group) => {
-            const known = history.get(group.code)
-            const fact = facts.get(group.key)
-            if (fact && !fact.price && known) fact.price = known
-          })
+          history = new Map((await pricingApi.priceHistory(estimateId, historyCodes)).map((price) => [price.code, price.unitPrice]))
         } catch { /* без истории — вес нетто или поровну */ }
       }
 
@@ -304,6 +300,7 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
       // (по количеству), внутри кода цена делится между товарами в пропорции ИИ.
       const productPrices: Record<string, number> = {}
       const answered: { product: AiProduct; reason: string }[] = []
+      let noticeText = ''
       if (aiAnswer) {
         try {
           const answer = await aiAnswer
@@ -329,44 +326,137 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
             const limited = limitProductSpread(productKeysOfGroup.map((key) => ({ price: productPrices[key], netPerUnit: netPerUnit(key) })))
             productKeysOfGroup.forEach((key, index) => { productPrices[key] = limited[index] })
           })
-          free.forEach((group) => {
-            const fact = facts.get(group.key)
-            let quantity = 0
-            let value = 0
-            group.indexes.forEach((index) => {
-              const price = productPrices[keys[index]]
-              const rowQuantity = access.getQuantity(rows[index]) ?? 0
-              if (!price) return
-              quantity += rowQuantity
-              value += price * rowQuantity
-            })
-            if (fact && quantity > 0) fact.price = value / quantity
-          })
         } catch (reason) {
-          setNotice(`Подбор по товарам недоступен (${errorMessage(reason)}), цены подобраны обычным способом`)
+          setNotice(noticeText = `Подбор по товарам недоступен (${errorMessage(reason)}), цены подобраны обычным способом`)
         }
       }
       // Без ответа ИИ товары с разной маркой или моделью делят цену кода по весу единицы.
       const shares = answered.length > 0 ? productPrices : weightPrices(rows, keys)
       const byProduct = Object.keys(shares).length > 0
 
-      let problem = ''
-      const outcome = await distributeBudget(rows, amount, access, {
-        weights: resolveWeights([...facts.values()]),
-        productOf: byProduct ? (_row: Row, index: number) => keys[index] : undefined,
-        productPrices: byProduct ? shares : undefined,
-        evaluate: async (candidate) => {
-          const calculated = await preview(candidate.map((row) => row.item))
-          const total = customsPaymentUsd(calculated)
-          if (total === null) problem = calculationProblem(calculated)
-          return total
-        },
-        minGap: gap.min,
-        maxGap: gap.max,
-        over: gapMode === 'over',
-        decimals,
-        onProgress: setEvaluations,
-      })
+      // Подбор строк с доступом: веса — по свободным группам этого доступа (цена из истории, затем
+      // средняя цена товаров ИИ по количеству). Пробные расчёты обоих подборов считаются вместе.
+      let spent = 0
+      const pick = async (pickRows: Row[], pickAccess: BudgetRowAccess<Row>) => {
+        const facts: GroupFacts[] = budgetGroups(pickRows, pickAccess).filter((group) => group.fixedPrice === null).map((group) => {
+          const net = sumOver(pickRows, group.indexes, (row) => numberOf(row.result.netKg))
+          const fact: GroupFacts = { key: group.key, netPerUnit: net > 0 && group.quantity > 0 ? net / group.quantity : null }
+          const known = history.get(group.code)
+          if (known) fact.price = known
+          let quantity = 0
+          let value = 0
+          group.indexes.forEach((index) => {
+            const price = productPrices[keys[index]]
+            const rowQuantity = pickAccess.getQuantity(pickRows[index]) ?? 0
+            if (!price) return
+            quantity += rowQuantity
+            value += price * rowQuantity
+          })
+          if (quantity > 0) fact.price = value / quantity
+          return fact
+        })
+        let problem = ''
+        const outcome = await distributeBudget(pickRows, amount, pickAccess, {
+          weights: resolveWeights(facts),
+          productOf: byProduct ? (_row: Row, index: number) => keys[index] : undefined,
+          productPrices: byProduct ? shares : undefined,
+          evaluate: async (candidate) => {
+            const calculated = await preview(candidate.map((row) => row.item))
+            const total = customsPaymentUsd(calculated)
+            if (total === null) problem = calculationProblem(calculated)
+            return total
+          },
+          minGap: gap.min,
+          maxGap: gap.max,
+          over: gapMode === 'over',
+          decimals,
+          onProgress: (count) => setEvaluations(spent + count),
+        })
+        spent += outcome.evaluations
+        return { outcome, problem }
+      }
+
+      // Строки, цену которых ставит подбор: товары со своей ценой хоть в одной строке проверка не трогает.
+      const priced = new Set(groups.flatMap((group) => group.pricedIndexes))
+      const pickedIndexes = (product: AiProduct) => product.indexes.some((index) => priced.has(index)) ? [] : product.indexes
+      // Цена с шагом подбора, не меньше одного шага.
+      const stepPrice = (price: number) => Math.max(roundHalfUp(price, decimals), 10 ** -decimals)
+      // Исправленные товары фиксируются ценой ИИ (с шагом подбора), как введённые вручную,
+      // и становятся своей группой: остальные товары их кода подбираются заново.
+      const productByKey = new Map(products.map((product) => [product.key, product]))
+      const lockedRows = (fixes: { key: string; price: number }[]) => {
+        const next = [...rows]
+        fixes.forEach(({ key, price }) => {
+          const product = productByKey.get(key)
+          if (!product || !(price > 0)) return
+          const text = decimalText(stepPrice(price), decimals)
+          pickedIndexes(product).forEach((index) => {
+            next[index] = { result: { ...rows[index].result, pricePerPair: text }, item: { ...rows[index].item, pricePerPair: text }, lock: key }
+          })
+        })
+        return next
+      }
+      const locked = lockedAccess(access, (row) => row.lock)
+      // Ответ проверки хранится в смете по подписи состава товаров (первый запрос ИИ).
+      const composition = mode === 'ai' && request.length > 0 ? checkSignature(signature) : ''
+      const savedCheck = composition && check?.signature === composition ? check : null
+      // Принятые правки проверки по ключу товара: причина для пояснений.
+      let corrections = new Map<string, string>()
+
+      let { outcome, problem } = await pick(rows, access)
+      // Без ответа ИИ по оценке цен проверки нет: подбор шёл не по ценам ИИ, сохранённая пропорция к нему не относится.
+      if (composition && answered.length > 0 && outcome.status !== 'nothing') {
+        // Проверка цен: подобранная цена товара по id.
+        const current: Record<string, number> = {}
+        products.forEach((product) => {
+          const indexes = pickedIndexes(product)
+          const price = indexes.length > 0 ? numberOf(outcome.items[indexes[0]]?.item.pricePerPair) : null
+          if (price !== null && price > 0) current[product.id] = price
+        })
+        const idOf = new Map(products.map((product) => [product.key, product.id]))
+        const keyOf = new Map(products.map((product) => [product.id, product.key]))
+        // Цены-кандидаты ИИ. Сохранённый ответ — без запроса: правка относительная (цена ИИ к подобранной
+        // на момент проверки) и применяется в той же пропорции к новой подобранной цене.
+        let suggested: CheckedPrice[] | null = null
+        if (savedCheck) {
+          suggested = savedCheck.prices.flatMap((item) => {
+            const id = idOf.get(item.key)
+            const base = Number(item.base)
+            const price = Number(item.price)
+            return id && current[id] && base > 0 && price > 0 ? [{ id, unitPrice: current[id] * price / base, reason: item.reason }] : []
+          })
+        } else if (Object.keys(current).length >= PRICE_CHECK_MIN_PRODUCTS) {
+          const checkRequest = request
+            .map((group) => ({ ...group, products: group.products.filter((product) => current[product.id]).map((product) => ({ ...product, unitPrice: current[product.id] })) }))
+            .filter((group) => group.products.length > 0)
+          try {
+            suggested = await pricingApi.checkPrices(checkRequest)
+          } catch (reason) {
+            setNotice(noticeText = `Проверка цен ИИ не выполнена (${errorMessage(reason)}), цены оставлены как подобраны`)
+          }
+        }
+        if (suggested) {
+          // Порог ×2 — по цене, округлённой до знаков подбора: такой она встанет в смету.
+          const { accepted, tooMany } = pickPriceCorrections(current, suggested.map((item) => ({ ...item, unitPrice: item.unitPrice > 0 ? stepPrice(item.unitPrice) : item.unitPrice })))
+          if (tooMany) setNotice(noticeText = 'Проверка ИИ: спорных цен больше половины — похоже, дело в размере кассы; цены оставлены как подобраны')
+          if (!savedCheck) {
+            // Новый ответ сохраняется сразу (и когда с правками в кассу не попасть): цена ИИ без округления
+            // и подобранная цена на момент проверки. Повтор id в ответе — первая запись, как в отборе.
+            const raw = new Map<string, number>()
+            suggested.forEach((item) => { if (!raw.has(item.id)) raw.set(item.id, item.unitPrice) })
+            setCheck({ signature: composition, prices: accepted.map((item) => ({ key: keyOf.get(item.id) ?? '', price: String(raw.get(item.id)), base: String(current[item.id]), reason: item.reason })) })
+          }
+          const fixes = accepted.map((item) => ({ key: keyOf.get(item.id) ?? '', price: item.unitPrice, reason: item.reason }))
+          if (fixes.length > 0) {
+            const second = await pick(lockedRows(fixes), locked)
+            if (second.outcome.status === 'nothing') setNotice(noticeText = 'Проверка ИИ: правки не применены — с ними в кассу не попасть')
+            else {
+              ({ outcome, problem } = second)
+              corrections = new Map(fixes.map((item) => [item.key, item.reason]))
+            }
+          }
+        }
+      }
       if (outcome.status === 'nothing') {
         setWarning(outcome.notCalculated && problem
           ? `Итог «Растаможка к оплате» не посчитан — исправьте строки и повторите: ${problem}`
@@ -374,10 +464,13 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
         return
       }
       // Пояснения — только к строкам, цену которых поставил подбор (строки со своей ценой не менялись).
-      const priced = new Set(groups.flatMap((group) => group.pricedIndexes))
+      // У исправленных товаров — причина проверки и зафиксированная цена.
+      const reasons = new Map(answered.map(({ product, reason }) => [product.key, reason]))
+      corrections.forEach((reason, key) => reasons.set(key, `Проверка ИИ: ${reason}`))
       const nextNotes: Record<number, string> = {}
       const nextExplanations: AiExplanation[] = []
-      answered.forEach(({ product, reason }) => {
+      products.forEach((product) => {
+        const reason = reasons.get(product.key)
         const changed = product.indexes.filter((index) => !priced.has(index))
         if (changed.length === 0 || !reason) return
         changed.forEach((index) => { nextNotes[index] = reason })
@@ -389,9 +482,10 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
           rows: changed.map((index) => index + 1),
         })
       })
+      if (corrections.size > 0 && !noticeText) setNotice(`Проверка ИИ исправила цены: ${corrections.size}`)
       setNotes(nextNotes)
       setExplanations(nextExplanations)
-      setSummary({ status: outcome.status, budget: amount, total: outcome.total, gap: outcome.gap, fixedRows: outcome.fixedRows, evaluations: outcome.evaluations })
+      setSummary({ status: outcome.status, budget: amount, total: outcome.total, gap: outcome.gap, fixedRows: outcome.fixedRows, evaluations: spent })
       if (outcome.status === 'closest') setWarning(outcome.message ?? '')
       apply(outcome.items.map((row) => row.item))
     } catch (reason) {

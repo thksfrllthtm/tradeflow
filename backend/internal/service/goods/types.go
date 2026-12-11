@@ -74,6 +74,23 @@ type GoodsBudgetState struct {
 	Explanations []GoodsBudgetExplanation `json:"explanations,omitempty"`
 	// PriceDecimals — знаков в подобранной цене у этой сметы (2, 3 или 4); 0 — по умолчанию 2.
 	PriceDecimals int `json:"priceDecimals,omitempty"`
+	// Check — ответ проверки цен ИИ для состава товаров Signature, чтобы не спрашивать ИИ повторно.
+	Check *GoodsBudgetCheck `json:"check,omitempty"`
+}
+
+// GoodsBudgetCheck — выбросы, найденные проверкой цен ИИ (пустой Prices — выбросов нет).
+type GoodsBudgetCheck struct {
+	Signature string                  `json:"signature"`
+	Prices    []GoodsBudgetCheckPrice `json:"prices"`
+}
+
+// GoodsBudgetCheckPrice — цена ИИ и причина для товара Key. Base — подобранная цена на момент проверки:
+// при другой кассе правка применяется в той же пропорции (Price / Base) к новой подобранной цене.
+type GoodsBudgetCheckPrice struct {
+	Key    string `json:"key"`
+	Price  string `json:"price"`
+	Base   string `json:"base"`
+	Reason string `json:"reason"`
 }
 
 type GoodsBudgetSummary struct {

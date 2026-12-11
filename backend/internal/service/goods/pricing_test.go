@@ -22,3 +22,20 @@ func TestSetPriceAIRejectsUnknownProviderAndModel(t *testing.T) {
 		}
 	}
 }
+
+// Проверка цен идёт к ИИ из настроек (без базы — DeepSeek) и ходом проверки: без цены программы — ошибка проверки.
+// Контекст отменён заранее, поэтому даже при ошибке в коде запрос в сеть не уйдёт.
+func TestCheckPricesUsesChosenAIAndCheckValidation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	request := ai.PriceWeightsRequest{Groups: []ai.PriceGroup{{Code: "8201100000", Products: []ai.PriceProduct{{ID: "p1", Name: "Лопата", Quantity: 10}}}}}
+	noDeepSeek := NewPricingService(nil, ai.NewDeepSeekClient("", "deepseek-flash"), ai.NewClaudePriceClient("claude-key", "claude-opus-5-5"))
+	if _, err := noDeepSeek.CheckPrices(ctx, 1, request); !errors.Is(err, ai.ErrAINotConfigured) {
+		t.Fatalf("default provider is DeepSeek: expected %v, got %v", ai.ErrAINotConfigured, err)
+	}
+	pricing := NewPricingService(nil, ai.NewDeepSeekClient("test-key", "deepseek-flash"), ai.NewClaudePriceClient("", "claude-opus-5-5"))
+	var validation *service.ValidationError
+	if _, err := pricing.CheckPrices(ctx, 1, request); !errors.As(err, &validation) || validation.Field != "groups" {
+		t.Fatalf("check without program price: expected validation error on groups, got %v", err)
+	}
+}

@@ -107,10 +107,11 @@ func (s *PricingService) SetPriceAI(ctx context.Context, provider, model string,
 	return s.PriceAI(ctx)
 }
 
-func (s *PricingService) SuggestPrices(ctx context.Context, userID int64, request ai.PriceWeightsRequest) ([]ai.SuggestedPrice, error) {
+// chosenPriceAI — клиент и модель ИИ цен, выбранные администратором.
+func (s *PricingService) chosenPriceAI(ctx context.Context) (*ai.DeepSeekClient, string, error) {
 	settings, err := s.PriceAI(ctx)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	model := ""
 	for _, option := range settings.Options {
@@ -118,7 +119,24 @@ func (s *PricingService) SuggestPrices(ctx context.Context, userID int64, reques
 			model = option.Model
 		}
 	}
-	return s.priceAIClient(settings.Provider).SuggestUnitPricesModel(ctx, userID, model, request)
+	return s.priceAIClient(settings.Provider), model, nil
+}
+
+func (s *PricingService) SuggestPrices(ctx context.Context, userID int64, request ai.PriceWeightsRequest) ([]ai.SuggestedPrice, error) {
+	client, model, err := s.chosenPriceAI(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.SuggestUnitPricesModel(ctx, userID, model, request)
+}
+
+// CheckPrices — проверка цен ИИ после подбора под кассу: только явные выбросы (пустой срез — нет выбросов).
+func (s *PricingService) CheckPrices(ctx context.Context, userID int64, request ai.PriceWeightsRequest) ([]ai.SuggestedPrice, error) {
+	client, model, err := s.chosenPriceAI(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.CheckUnitPricesModel(ctx, userID, model, request)
 }
 
 type UnitPrice struct {

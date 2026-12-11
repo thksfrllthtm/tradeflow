@@ -26,6 +26,24 @@ func (s *Server) suggestPriceWeights(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"prices": prices})
 }
 
+// checkPrices — проверка цен ИИ после подбора под кассу: {"prices": [...]} — только выбросы, [] — их нет.
+func (s *Server) checkPrices(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	var request ai.PriceWeightsRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		badRequest(c, "Некорректные группы товаров", "groups")
+		return
+	}
+	prices, err := s.pricing.CheckPrices(c.Request.Context(), currentUser(c).ID, request)
+	if !s.handleAIError(c, err) {
+		return
+	}
+	if prices == nil {
+		prices = []ai.SuggestedPrice{}
+	}
+	c.JSON(http.StatusOK, gin.H{"prices": prices})
+}
+
 // priceAI — какой ИИ даёт цены «По товарам» (только администратор, requireAdmin на маршруте).
 func (s *Server) priceAI(c *gin.Context) {
 	settings, err := s.pricing.PriceAI(c.Request.Context())

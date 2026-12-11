@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/config"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
+	"github.com/gin-gonic/gin"
 )
 
 func TestGoodsCalculationRequiresSession(t *testing.T) {
@@ -33,6 +35,7 @@ func TestEstimateRoutesRequireSession(t *testing.T) {
 		{http.MethodGet, "/api/goods-estimates"},
 		{http.MethodGet, "/api/rates/nbk"},
 		{http.MethodPost, "/api/estimates/price-weights"},
+		{http.MethodPost, "/api/estimates/price-check"},
 		{http.MethodPost, "/api/estimates/price-history"},
 	} {
 		request := httptest.NewRequest(route.method, route.path, bytes.NewBufferString(`{}`))
@@ -203,5 +206,27 @@ func TestRegistrationCanBeDisabled(t *testing.T) {
 	server.Router().ServeHTTP(response, request)
 	if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), "registration_disabled") {
 		t.Fatalf("expected 403 registration_disabled, got %d %q", response.Code, response.Body.String())
+	}
+}
+
+// Проверка цен ИИ: неверное тело и товар без цены программы — 400 до обращения к ИИ (ключ задан, сети нет).
+func TestPriceCheckRejectsInvalidRequest(t *testing.T) {
+	server := NewServer(nil, config.Config{SessionCookieName: "test_session", SessionTTL: time.Hour, DeepSeekAPIKey: "test-key", DeepSeekModel: "deepseek-flash"})
+	router := gin.New()
+	router.POST("/price-check", func(c *gin.Context) { c.Set(userContextKey, repository.User{ID: 7, Role: repository.RoleInvoicer}) }, server.checkPrices)
+	for name, body := range map[string]string{
+		"не JSON":       `товары`,
+		"без цены":      `{"currency":"USD","groups":[{"code":"8201100000","unit":"шт","products":[{"id":"p1","name":"Лопата","quantity":10}]}]}`,
+		"нулевая цена":  `{"currency":"USD","groups":[{"code":"8201100000","unit":"шт","products":[{"id":"p1","name":"Лопата","quantity":10,"unitPrice":0}]}]}`,
+		"отрицательная": `{"currency":"USD","groups":[{"code":"8201100000","unit":"шт","products":[{"id":"p1","name":"Лопата","quantity":10,"unitPrice":-1}]}]}`,
+		"без групп":     `{"currency":"USD","groups":[]}`,
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/price-check", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"groups"`) {
+			t.Fatalf("%s: %d %s", name, response.Code, response.Body.String())
+		}
 	}
 }

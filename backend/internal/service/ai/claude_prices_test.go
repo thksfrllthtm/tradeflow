@@ -87,3 +87,24 @@ func TestClaudeRefusalAndErrors(t *testing.T) {
 		t.Fatalf("no key: got %v", err)
 	}
 }
+
+// Проверка цен через Claude уходит со своей системной подсказкой; пустой список — выбросов нет.
+func TestClaudeCheckUsesCheckPrompt(t *testing.T) {
+	client := claudeServer(t, http.StatusOK, "end_turn", `{"prices":[]}`, func(body map[string]any, _ *http.Request) {
+		if body["model"] != "claude-sonnet-5-5" {
+			t.Errorf("unexpected model %v", body["model"])
+		}
+		system, _ := json.Marshal(body["system"])
+		if !strings.Contains(string(system), "очевидные выбросы") || strings.Contains(string(system), "Одна марка, разные модели") {
+			t.Errorf("system prompt must be the price check prompt, got %s", system)
+		}
+		messages, _ := json.Marshal(body["messages"])
+		if !strings.Contains(string(messages), `\"unitPrice\":2.15`) {
+			t.Errorf("program prices expected, got %s", messages)
+		}
+	})
+	prices, err := client.CheckUnitPricesModel(context.Background(), 1, "claude-sonnet-5-5", testCheckRequest())
+	if err != nil || prices == nil || len(prices) != 0 {
+		t.Fatalf("expected empty non-nil prices, got %+v, %v", prices, err)
+	}
+}

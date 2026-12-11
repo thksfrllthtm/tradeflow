@@ -133,6 +133,7 @@ var notRecorded = map[string]bool{
 	// Проверка по расписанию — без сессии (токен), сотрудника в журнале нет.
 	"POST /api/legal-acts/check/scheduled": true,
 	"POST /api/estimates/price-weights":    true,
+	"POST /api/estimates/price-check":      true,
 	"POST /api/estimates/price-history":    true,
 	"POST /api/tnved-nomenclature/lookup":  true,
 	"POST /api/trademarks/check":           true,

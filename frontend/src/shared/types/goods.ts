@@ -62,7 +62,11 @@ export type GoodsCalculationInput = { assessmentDate: string; origin: string; us
 // итог, сообщения, пояснения к ценам «По товарам» по номеру строки). Расчёт их не читает.
 export type BudgetSummary = { status: 'ok' | 'closest'; budget: number; total: number; gap: number; fixedRows: number; evaluations: number }
 export type BudgetExplanation = { code: string; names: string; price: string; reason: string; rows: number[] }
-export type BudgetSaved = { amount: string; gapMin: string; gapMax: string; gapMode: 'under' | 'over'; priceDecimals?: 2 | 3 | 4; summary?: BudgetSummary; warning?: string; notice?: string; notes?: Record<string, string>; explanations?: BudgetExplanation[] }
+export type BudgetSaved = { amount: string; gapMin: string; gapMax: string; gapMode: 'under' | 'over'; priceDecimals?: 2 | 3 | 4; summary?: BudgetSummary; warning?: string; notice?: string; notes?: Record<string, string>; explanations?: BudgetExplanation[]; check?: BudgetPriceCheck }
+// Ответ проверки цен ИИ для состава товаров (signature — подпись запроса): принятые правки по ключу
+// товара, цена ИИ строкой без округления и подобранная цена на момент проверки (base): при другой кассе
+// правка применяется в той же пропорции к новой подобранной цене. Пустой список — правок нет, повторно не спрашивать.
+export type BudgetPriceCheck = { signature: string; prices: { key: string; price: string; base: string; reason: string }[] }
 // Цены по инвойсу, запомненные на время «По ИТП» и «По ИТС» (там цена в результате очищается), по id строки:
 // цена и цена строки сметы (base) в момент перехода.
 export type InvoicePrices = Record<string, { price: string; base: string }>

@@ -22,7 +22,7 @@ const (
 	claudePriceTimeout = 3 * time.Minute
 )
 
-func (c *DeepSeekClient) claudeContent(ctx context.Context, model, prompt string) (string, error) {
+func (c *DeepSeekClient) claudeContent(ctx context.Context, model, system, prompt string) (string, error) {
 	options := []option.RequestOption{option.WithAPIKey(c.apiKey), option.WithRequestTimeout(claudePriceTimeout), option.WithMaxRetries(2)}
 	if c.endpoint != "" {
 		options = append(options, option.WithBaseURL(c.endpoint))
@@ -31,7 +31,7 @@ func (c *DeepSeekClient) claudeContent(ctx context.Context, model, prompt string
 	response, err := client.Beta.Messages.New(ctx, anthropic.BetaMessageNewParams{
 		Model:        anthropic.Model(model),
 		MaxTokens:    claudePriceMaxTokens,
-		System:       []anthropic.BetaTextBlockParam{{Text: priceWeightsSystemPrompt}},
+		System:       []anthropic.BetaTextBlockParam{{Text: system}},
 		Messages:     []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(prompt))},
 		OutputConfig: anthropic.BetaOutputConfigParam{Effort: anthropic.BetaOutputConfigEffortHigh},
 		Betas:        []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01},
