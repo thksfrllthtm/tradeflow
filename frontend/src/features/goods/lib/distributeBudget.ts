@@ -14,10 +14,11 @@ import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 // 2. Свободные строки группируются по коду: одинаковый код → одинаковая цена.
 // 3. Цена группы = round(вес × масштаб). Масштаб ищется методом секущих с удержанием интервала
 //    (итог растёт вместе с ценами) до попадания в окно minGap…maxGap под бюджетом.
-// 4. Остаток от округления добирается ценой 1–3 товаров с нормальной ценой: шаг 10^−decimals не больше
-//    3% цены, шаг меняет итог не больше ширины окна, правка цены ≤ 10% (секущие по общей правке).
-//    Такие не нашлись — ценой группы с наименьшим количеством (секущие по её шагам, тоже не дальше ±10%).
-//    Перерасход штрафуется сильно. Не попали в окно — 'closest' и предупреждение.
+// 4. Остаток от округления добирается от замера, ближайшего к цели, ценами товаров (правка ≤ 10%):
+//    сначала товары с шагом 10^−decimals не больше 3% цены, самые дорогие по стоимости, потом — с шагом
+//    не больше 10% цены; дешевле — не меняются. Число товаров не ограничено. Не попали — сужение
+//    интервала масштаба, пока есть замеры. Перерасход штрафуется сильно. Не попали в окно — 'closest'
+//    и предупреждение.
 // 5. Товары внутри кода (productOf + productPrices, режим ИИ): цена кода делится между товарами
 //    в пропорции их цен, сумма кода (цена × количество) не меняется. Одинаковый товар — одна цена.
 //    Без этих опций у всех строк кода одна цена.
@@ -26,12 +27,11 @@ export const BUDGET_MIN_GAP = 35
 export const BUDGET_MAX_GAP = 45
 const BUDGET_PRICE_DECIMALS = 4
 const BUDGET_MAX_EVALUATIONS = 14
-// Замеры, оставляемые на добор округления (минимум): пробный шаг и уточнения секущими.
+// Замеры, оставляемые на добор округления (минимум): правка цен и уточнения по факту.
 const ADJUST_EVALUATIONS = 3
-// Добор товарами: шаг цены не больше 3% цены, правка цены не больше 10%, не больше 3 товаров.
+// Добор товарами: сначала товары с шагом цены не больше 3% цены; правка цены не больше 10%.
 const ADJUST_MAX_STEP_SHARE = 0.03
 const ADJUST_MAX_CHANGE = 0.1
-const ADJUST_MAX_UNITS = 3
 
 export type BudgetRowAccess<T> = {
   getCode: (row: T) => string
@@ -134,25 +134,6 @@ function productShares<T>(rows: T[], groups: BudgetGroup[], access: BudgetRowAcc
   return shares
 }
 
-// Единица добора — товар (или вся группа без товаров): одна цена на все её строки.
-export type AdjustUnit = { key: string; quantity: number; price: number }
-
-// Какими товарами добрать остаток shift (USD к оплате): годны товары, у которых шаг цены ≤ 3% цены
-// (0,02 уменьшать некуда) и шаг сдвигает оплату не больше ширины окна (ratio — оплата на 1 USD
-// стоимости). Берутся самые дорогие по стоимости, 1–3 штуки, чтобы хватило правки ≤ 10%. Нет — [].
-export function pickAdjustUnits(units: AdjustUnit[], shift: number, ratio: number, decimals: number, windowWidth: number): string[] {
-  const step = 10 ** -decimals
-  const fit = units
-    .filter((unit) => unit.price > 0 && unit.quantity > 0 && step / unit.price <= ADJUST_MAX_STEP_SHARE + 1e-9 && (windowWidth <= 0 || ratio * unit.quantity * step <= windowWidth))
-    .sort((a, b) => b.price * b.quantity - a.price * a.quantity || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
-  let value = 0
-  for (let n = 0; n < Math.min(ADJUST_MAX_UNITS, fit.length); n += 1) {
-    value += fit[n].price * fit[n].quantity
-    if (Math.abs(shift) <= ratio * value * ADJUST_MAX_CHANGE) return fit.slice(0, n + 1).map((unit) => unit.key)
-  }
-  return []
-}
-
 const money = (value: number) => roundHalfUp(value, 2)
 // Суммы в сообщениях — как в таблице: «1 750,00».
 const format = (value: number) => formatRuNumber(moneyText(value))
@@ -239,6 +220,7 @@ export async function distributeBudget<T>(rows: T[], budget: number, access: Bud
 
   type Trial = { factor: number; steps: Map<string, number>; overrides?: Map<string, number>; total: number }
   let best: Trial | null = null
+  let nearest: Trial | null = null
   const consider = (trial: Trial) => {
     if (!best || penalty(budget - trial.total) < penalty(budget - best.total)) best = trial
   }
@@ -248,6 +230,7 @@ export async function distributeBudget<T>(rows: T[], budget: number, access: Bud
     if (total === null) return null
     const trial = { factor, steps, total }
     consider(trial)
+    if (!nearest || Math.abs(total - target) < Math.abs(nearest.total - target)) nearest = trial
     return trial
   }
   // Даже при минимальных ценах итог выше кассы. С 2 знаками — совет перейти на 4: шаг цены 0,0001.
@@ -290,91 +273,101 @@ export async function distributeBudget<T>(rows: T[], budget: number, access: Bud
     if (upper && upper.factor <= minFactor) break
   }
 
-  // Добор округления: ценой 1–3 товаров с нормальной ценой, иначе ценой группы с наименьшим количеством.
+  // Добор округления: ценами товаров от ближайшего к цели замера, затем сужение масштаба.
   let chosen = best as Trial | null ?? first
   // Цикл мог остановиться на повторе цен, не дойдя до проверки выше: все цены уже минимальные.
   if ([...chosen.steps.values()].every((steps) => steps === 1) && chosen.total > budget - windowLow) return atMinimum(chosen.total)
-  if (penalty(budget - chosen.total) > 0 && evaluations + 2 <= maxEvaluations) {
-    const middle = budget - target
-    // Единицы добора — товары свободных групп с ценой при выбранном масштабе.
-    const prices = pricesFor(chosen.steps)
-    const units = new Map<string, AdjustUnit>()
+  // Добор от замера base: правим цены товаров на целые шаги, сверяясь с сервером.
+  const adjustFrom = async (base: Trial) => {
+    const prices = pricesFor(base.steps)
+    type Unit = { key: string; quantity: number; steps: number }
+    const units = new Map<string, Unit>()
     free.forEach((group) => group.indexes.forEach((index) => {
       const key = unitOf(group, index)
       const quantity = access.getQuantity(rows[index]) ?? 0
       const unit = units.get(key)
       if (unit) unit.quantity += quantity
-      else units.set(key, { key, quantity, price: Number(prices.get(index)) })
+      else units.set(key, { key, quantity, steps: Math.round(Number(prices.get(index)) * scale) })
     }))
-    // Оплата на 1 USD стоимости — грубо, для выбора товаров.
+    // Оплата на 1 USD стоимости — грубо; уточняется по замерам (calibration).
     const value = groups.reduce((sum, group) => sum + group.indexes.reduce((groupSum, index) => {
       const price = prices.has(index) ? Number(prices.get(index)) : access.getPrice(rows[index]) ?? 0
       return groupSum + price * (access.getQuantity(rows[index]) ?? 0)
     }, 0), 0)
-    const ratio = chosen.total / value
-    const picked = ratio > 0 && Number.isFinite(ratio) ? pickAdjustUnits([...units.values()], budget - chosen.total - middle, ratio, decimals, maxGap - minGap) : []
-    if (picked.length > 0) {
-      // Одна правка k для выбранных товаров: цена × (1 + k) в шагах, не дальше ±10% от исходной.
-      const pickedSteps = picked.map((key) => [key, Math.round((units.get(key)?.price ?? 0) * scale)] as const)
-      const overridesAt = (k: number) => new Map(pickedSteps.map(([key, steps]) => [key, Math.max(1, Math.min(Math.floor(steps * (1 + ADJUST_MAX_CHANGE)), Math.max(Math.ceil(steps * (1 - ADJUST_MAX_CHANGE)), Math.round(steps * (1 + k)))))]))
-      const overridesKey = (overrides: Map<string, number>) => [...overrides.values()].join(',')
-      const clampK = (k: number) => Math.min(ADJUST_MAX_CHANGE, Math.max(-ADJUST_MAX_CHANGE, k))
-      const pickedValue = picked.reduce((sum, key) => sum + (units.get(key)?.price ?? 0) * (units.get(key)?.quantity ?? 0), 0)
-      const maxSteps = Math.max(...pickedSteps.map(([, steps]) => steps))
-      const tried = new Set([overridesKey(overridesAt(0))])
-      let point = { k: 0, total: chosen.total }
-      let k = clampK((budget - chosen.total - middle) / (ratio * pickedValue))
-      let nudged = false
-      // Секущие по k; набор цен уже мерили или наклон не посчитан — один раз шаг у самого дорогого товара.
-      while (evaluations < maxEvaluations) {
-        let overrides = overridesAt(k)
-        if (tried.has(overridesKey(overrides))) {
-          if (nudged) break
-          nudged = true
-          k = clampK(point.k + Math.sign(budget - point.total - middle) / maxSteps)
-          overrides = overridesAt(k)
-          if (tried.has(overridesKey(overrides))) break
-        }
-        tried.add(overridesKey(overrides))
-        const total = await measure(chosen.steps, overrides)
-        if (total === null) break
-        consider({ factor: chosen.factor, steps: chosen.steps, overrides, total })
-        if (penalty(budget - (best as Trial | null ?? chosen).total) === 0) break
-        const slope = (total - point.total) / (k - point.k)
-        point = { k, total }
-        k = Number.isFinite(slope) && slope > 0 ? clampK(k + (budget - total - middle) / slope) : k
+    const ratio = base.total / value
+    if (!(ratio > 0) || !Number.isFinite(ratio)) return
+    // Сдвиг оплаты от одного шага цены товара.
+    const perStep = (unit: Unit) => ratio * unit.quantity / scale
+    const byValue = (a: Unit, b: Unit) => b.steps * b.quantity - a.steps * a.quantity || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
+    const low = (unit: Unit) => Math.max(1, Math.ceil(unit.steps * (1 - ADJUST_MAX_CHANGE) - 1e-9))
+    const high = (unit: Unit) => Math.floor(unit.steps * (1 + ADJUST_MAX_CHANGE) + 1e-9)
+    // Сначала товары с нормальной ценой (шаг ≤ 3% цены), потом остальные, у кого шаг ≤ 10% цены;
+    // внутри — от самого дорогого по стоимости: его правка меньше всего заметна в цене.
+    const all = [...units.values()].filter((unit) => unit.quantity > 0 && high(unit) > unit.steps)
+    const normal = all.filter((unit) => 1 / unit.steps <= ADJUST_MAX_STEP_SHARE + 1e-9).sort(byValue)
+    const others = all.filter((unit) => !normal.includes(unit)).sort(byValue)
+    const tolerance = (maxGap - minGap) * 0.15
+    const current = new Map<string, number>()
+    let calibration = 1
+    // Жадно, от самого дорогого по стоимости. Сначала без перелёта (все правки в одну сторону),
+    // потом с округлением — добрать остаток.
+    const pass = (list: Unit[], shift: number) => {
+      let rest = shift
+      for (const whole of [Math.trunc, Math.round]) for (const unit of list) {
+        if (Math.abs(rest) <= tolerance) break
+        const now = current.get(unit.key) ?? unit.steps
+        const wanted = Math.min(high(unit), Math.max(low(unit), now + whole(rest / (perStep(unit) * calibration))))
+        if (wanted === now) continue
+        current.set(unit.key, wanted)
+        rest -= (wanted - now) * perStep(unit) * calibration
       }
-    } else {
-      const adjust = free.reduce((smallest, group) => group.quantity < smallest.quantity ? group : smallest)
-      const base = chosen.steps.get(adjust.key) ?? 0
-      const probeSize = Math.max(1, Math.round(base * 0.01))
-      // Шаги группы не дальше ±10% от исходных, как и при доборе товарами.
-      const low = Math.max(1, Math.ceil(base * (1 - ADJUST_MAX_CHANGE)))
-      const high = Math.floor(base * (1 + ADJUST_MAX_CHANGE))
-      const clampSteps = (steps: number) => Math.min(high, Math.max(low, steps))
-      // Секущие по шагу группы: округление цен внутри группы искажает «итог за шаг», и один прыжок
-      // может перелететь окно — уточняем по двум последним замерам, пока есть замеры.
-      let previousPoint = { steps: base, total: chosen.total }
-      let candidate = clampSteps(base + probeSize)
-      const tried = new Set([base])
-      while (evaluations < maxEvaluations && !tried.has(candidate)) {
-        tried.add(candidate)
-        const shifted = new Map(chosen.steps)
-        shifted.set(adjust.key, candidate)
-        const total = await measure(shifted)
-        if (total === null) break
-        consider({ factor: chosen.factor, steps: shifted, total })
-        if (penalty(budget - (best as Trial | null ?? chosen).total) === 0) break
-        const perStep = (total - previousPoint.total) / (candidate - previousPoint.steps)
-        if (!Number.isFinite(perStep) || !(perStep > 0)) break
-        previousPoint = { steps: candidate, total }
-        candidate = clampSteps(Math.round(candidate + (budget - total - middle) / perStep))
-        // Шаг уже мерили — пробуем соседний в сторону окна.
-        if (tried.has(candidate)) candidate = clampSteps(previousPoint.steps + Math.sign(budget - total - middle))
-      }
+      return rest
     }
-    chosen = best as Trial | null ?? chosen
+    // Остальные товары — только когда нормальными остаток не убрать (остаётся больше 30% ширины окна).
+    const solve = (shift: number) => {
+      let rest = pass(normal, shift)
+      if (Math.abs(rest) > tolerance * 2) rest = pass(others, rest)
+      return shift - rest
+    }
+    const overridesKey = () => [...current.entries()].filter(([key, steps]) => steps !== units.get(key)?.steps).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).join(';')
+    const tried = new Set([''])
+    let pointTotal = base.total
+    while (evaluations < maxEvaluations) {
+      const predicted = solve(target - pointTotal)
+      const key = overridesKey()
+      if (predicted === 0 || tried.has(key)) break
+      tried.add(key)
+      const overrides = new Map(current)
+      const total = await measure(base.steps, overrides)
+      if (total === null) break
+      consider({ factor: base.factor, steps: base.steps, overrides, total })
+      if (penalty(budget - (best as Trial | null ?? base).total) === 0) break
+      const actual = total - pointTotal
+      if (actual / predicted > 0) calibration = Math.min(4, Math.max(0.25, calibration * actual / predicted))
+      pointTotal = total
+    }
   }
+  const missed = () => penalty(budget - (best as Trial | null ?? first).total) > 0
+  // Добор: от замера, ближайшего к цели (не от «лучшего по штрафу»: тот бывает далеко), потом — от
+  // ближайшего с другой стороны цели.
+  const near = nearest as Trial | null ?? chosen
+  for (const base of [near, near.total > target ? lower : upper]) {
+    if (base && missed() && evaluations < maxEvaluations) await adjustFrom(base)
+  }
+  // Не попали: сужаем интервал масштаба пополам, пока есть замеры, — чтобы «ближайший» вариант
+  // был рядом с кассой, а не первым пробным расчётом.
+  for (let round = 0; round < 60 && missed() && lower && upper && evaluations < maxEvaluations; round += 1) {
+    const factor = (lower.factor + upper.factor) / 2
+    const key = stepsKey(stepsFor(factor))
+    if (key === stepsKey(lower.steps)) { lower = { ...lower, factor }; continue }
+    if (key === stepsKey(upper.steps)) { upper = { ...upper, factor }; continue }
+    if (seen.has(key)) break
+    seen.add(key)
+    const trial = await tryFactor(factor)
+    if (!trial) break
+    if (trial.total > target) upper = trial; else lower = trial
+  }
+  chosen = best as Trial | null ?? chosen
 
   const gap = money(budget - chosen.total)
   const inWindow = penalty(gap) === 0

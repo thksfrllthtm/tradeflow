@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { budgetGroupKey, BudgetRowAccess, distributeBudget, pickAdjustUnits } from './distributeBudget'
+import { budgetGroupKey, BudgetRowAccess, distributeBudget } from './distributeBudget'
 
 type Row = { code: string; quantity: number; price?: string; excluded?: boolean; name?: string }
 
@@ -226,13 +226,22 @@ describe('products inside a code (AI prices)', () => {
       '7323930000': 0.265, '7323990000': 0.277, '3926909709': 0.24, '3924900009': 0.236, '7323910000': 0.334, '8215201000': 0.3, '8215991000': 0.336,
     }
     const evaluate = async (items: Row[]) => items.reduce((sum, row) => sum + Number(row.price) * row.quantity * rate[row.code], 57)
-    return { rows, productPrices, evaluate }
+    // Вес кода — средняя цена ИИ по коду, взвешенная по количеству.
+    const totals: Record<string, { value: number; quantity: number }> = {}
+    rows.forEach((row) => {
+      const total = totals[row.code] ??= { value: 0, quantity: 0 }
+      total.value += productPrices[row.name as keyof typeof productPrices] * row.quantity
+      total.quantity += row.quantity
+    })
+    const weights = Object.fromEntries(Object.entries(totals).map(([code, total]) => [budgetGroupKey(code, 0), total.value / total.quantity]))
+    return { rows, productPrices, evaluate, weights }
   }
 
-  it('запасной добор группой не уходит дальше ±10%: не хватает — «closest» и предупреждение', async () => {
-    // Реальная смета без весов: товаров с нормальной ценой для добора нет, остаётся запасной добор группой.
-    // Раньше он без ограничения поднимал цену группы 7323910000 (чайник 0,15 → 0,83, в 5 раз) и попадал в кассу.
-    // Теперь правка не больше 10% от цены группы на последнем замере, а касса не достигнута — честное «closest».
+  it('добор не уходит дальше ±10%, копеечные цены не трогает: не хватает — «closest» и предупреждение', async () => {
+    // Реальная смета без весов. Раньше запасной добор группой без ограничения поднимал цену группы
+    // 7323910000 (чайник 0,15 → 0,83, в 5 раз) и попадал в кассу. Теперь правка цены товара не больше 10%
+    // от цены на опорном замере, цены дешевле 0,10 добором не меняются, касса не достигнута — честное
+    // «closest» (на прототипе: недостача 268,87).
     const { rows, productPrices, evaluate } = kitchenware()
     const tried: string[][] = []
     const result = await distributeBudget(rows, 13500, access, {
@@ -246,30 +255,20 @@ describe('products inside a code (AI prices)', () => {
     expect(result.evaluations).toBeLessThanOrEqual(14)
 
     const final = result.items.map((row) => row.price ?? '')
-    const changedCodes = (prices: string[]) => new Set(rows.filter((_, index) => prices[index] !== final[index]).map((row) => row.code))
-    // Последний замер, от которого итог отличается ценами не больше чем одного кода.
-    const before = [...tried].reverse().find((prices) => changedCodes(prices).size <= 1)
-    expect(before).toBeDefined()
-    rows.forEach((_, index) => {
-      if (before![index] === final[index]) return
-      const [oldPrice, newPrice] = [Number(before![index]), Number(final[index])]
-      // Правка ≤ 10% плюс округление до цента.
-      expect(Math.abs(newPrice / oldPrice - 1)).toBeLessThanOrEqual(0.1 + 0.01 / oldPrice)
+    // Опорный замер добора: каждая цена итога отличается от него не больше чем на 10% (плюс округление
+    // до цента), а цены дешевле 0,10 в нём совпадают с итоговыми.
+    const isBase = (prices: string[]) => prices.some((price, index) => price !== final[index]) && rows.every((_, index) => {
+      const [oldPrice, newPrice] = [Number(prices[index]), Number(final[index])]
+      if (oldPrice < 0.1) return prices[index] === final[index]
+      return Math.abs(newPrice / oldPrice - 1) <= 0.1 + 0.01 / oldPrice
     })
+    expect(tried.some(isBase)).toBe(true)
     const teapot = rows.findIndex((row) => row.name === 'teapot')
     expect(Number(final[teapot])).toBeLessThan(0.3)
   })
 
   it('добор идёт ценой товара с нормальной ценой, копеечные не меняются', async () => {
-    const { rows, productPrices, evaluate } = kitchenware()
-    // Вес кода — средняя цена ИИ по коду, взвешенная по количеству.
-    const totals: Record<string, { value: number; quantity: number }> = {}
-    rows.forEach((row) => {
-      const total = totals[row.code] ??= { value: 0, quantity: 0 }
-      total.value += productPrices[row.name as keyof typeof productPrices] * row.quantity
-      total.quantity += row.quantity
-    })
-    const weights = Object.fromEntries(Object.entries(totals).map(([code, total]) => [budgetGroupKey(code, 0), total.value / total.quantity]))
+    const { rows, productPrices, evaluate, weights } = kitchenware()
     const tried: string[][] = []
     const result = await distributeBudget(rows, 14100, access, {
       evaluate: async (items) => { tried.push(items.map((row) => row.price ?? '')); return evaluate(items) },
@@ -302,87 +301,84 @@ describe('products inside a code (AI prices)', () => {
     // Доборает набор кастрюль (сейчас 5,71 → 5,94).
     expect(changed).toEqual(['potset'])
   })
+
+  // Кассы, где старый добор (1–3 товара, от «лучшего по штрафу» замера) промахивался:
+  // недостача 12 382,39; 2 248,48; 2 306,10 и 914,34 USD.
+  it.each([
+    [17350, 38.07],
+    [12650, 39.11],
+    [8000, 38.63],
+    [11900, 43.72],
+  ])('смета посуды с 2 знаками: касса %d — недостача %s', async (budget, gap) => {
+    const { rows, productPrices, evaluate, weights } = kitchenware()
+    const result = await distributeBudget(rows, budget, access, { evaluate, productOf: (row) => row.name ?? '', productPrices, weights, decimals: 2 })
+    expect(result.status).toBe('ok')
+    expect(result.gap).toBeCloseTo(gap, 2)
+    expect(result.evaluations).toBeLessThanOrEqual(14)
+  })
+
+  it('смета посуды с 2 знаками: кассы 8 000…22 000 с шагом 50 почти все попадают в окно', async () => {
+    // На прототипе: 280 из 281 в окне, худший промах — недостача 60,15; старый код — 189 из 281.
+    const { rows, productPrices, evaluate, weights } = kitchenware()
+    let ok = 0
+    for (let budget = 8000; budget <= 22000; budget += 50) {
+      const result = await distributeBudget(rows, budget, access, { evaluate, productOf: (row) => row.name ?? '', productPrices, weights, decimals: 2 })
+      expect(result.evaluations, `касса ${budget}`).toBeLessThanOrEqual(14)
+      if (result.status === 'ok') { ok += 1; continue }
+      // Промах только в бóльшую недостачу и не дальше 100 USD.
+      expect(result.gap, `касса ${budget}`).toBeGreaterThan(45)
+      expect(result.gap, `касса ${budget}`).toBeLessThanOrEqual(100)
+    }
+    expect(ok).toBeGreaterThanOrEqual(275)
+  })
 })
 
-describe('pickAdjustUnits: какими товарами делать добор', () => {
-  // ratio 0.3: 1 USD стоимости даёт 0.3 USD к оплате; ширина окна 45 − 35 = 10.
-  it('копеечный товар не берётся: шаг 0,01 больше 3% его цены', () => {
-    expect(pickAdjustUnits([
-      { key: 'cheap', quantity: 1000, price: 0.02 },
-      { key: 'pot', quantity: 1000, price: 1 },
-    ], 20, 0.3, 2, 10)).toEqual(['pot'])
-    // Копеечный дороже по стоимости (1200 > 1000) и окно не проверяется — всё равно не годится.
-    expect(pickAdjustUnits([
-      { key: 'cheap', quantity: 60000, price: 0.02 },
-      { key: 'pot', quantity: 1000, price: 1 },
-    ], 20, 0.3, 2, 0)).toEqual(['pot'])
+describe('добор округления', () => {
+  // К оплате: сбор 57 USD плюс 30% стоимости.
+  const payment = async (rows: Row[]) => rows.reduce((sum, row) => sum + Number(row.price) * row.quantity * 0.3, 57)
+
+  it('перерасход с 2 знаками: итог больше кассы на 35–45, цена из файла не меняется', async () => {
+    const rows: Row[] = [{ code: 'A', quantity: 800 }, { code: 'B', quantity: 1200 }, { code: 'C', quantity: 3000 }, { code: 'D', quantity: 75, price: '12' }]
+    const weights = { [budgetGroupKey('A', 0)]: 7.5, [budgetGroupKey('B', 1)]: 0.4, [budgetGroupKey('C', 2)]: 1.3 }
+    for (let budget = 1000; budget <= 20000; budget += 190) {
+      const result = await distributeBudget(rows, budget, access, { evaluate: payment, weights, decimals: 2, over: true })
+      expect([budget, result.status]).toEqual([budget, 'ok'])
+      expect(result.gap).toBeGreaterThanOrEqual(-45)
+      expect(result.gap).toBeLessThanOrEqual(-35)
+      expect(result.items[3].price).toBe('12')
+    }
   })
 
-  it('граница 3% при 2 знаках: 0,33 не годится, 0,34 годится', () => {
-    // 0,33: 10% правки дают 0.3 × 330 × 0.1 = 9.9 ≥ 5, шаг меняет оплату на 3 ≤ 10 — мешает только правило 3%.
-    expect(pickAdjustUnits([{ key: 'x', quantity: 1000, price: 0.33 }], 5, 0.3, 2, 10)).toEqual([])
-    expect(pickAdjustUnits([{ key: 'x', quantity: 1000, price: 0.34 }], 5, 0.3, 2, 10)).toEqual(['x'])
+  it('нормальных цен нет — добирает товар за 0,10–0,33 на один шаг, копеечные не трогает', async () => {
+    // Масштаб даёт 0,06 / 0,09 / 0,17: к оплате 687, недостача 34 — мало. Цены C и A дешевле 0,10
+    // не меняются, B (шаг 0,01 — 6% цены) — на один шаг: 0,17 → 0,16, к оплате 682,5, недостача 38,5.
+    // Старый код: «closest», недостача 136.
+    const rows: Row[] = [{ code: 'C', quantity: 30000 }, { code: 'A', quantity: 500 }, { code: 'B', quantity: 1500 }]
+    const tried: string[][] = []
+    const result = await distributeBudget(rows, 721, access, {
+      evaluate: async (items) => { tried.push(items.map((row) => row.price ?? '')); return payment(items) },
+      weights: { [budgetGroupKey('C', 0)]: 0.04, [budgetGroupKey('A', 1)]: 0.06, [budgetGroupKey('B', 2)]: 0.12 },
+      decimals: 2,
+    })
+    expect(result.status).toBe('ok')
+    expect(result.gap).toBeCloseTo(38.5, 2)
+    expect(result.items.map((row) => row.price)).toEqual(['0.06', '0.09', '0.16'])
+    expect(tried).toContainEqual(['0.06', '0.09', '0.17'])
   })
 
-  it('при 4 знаках цена 0,02 годится', () => {
-    // Шаг 0.0001 = 0.5% цены; 10% правки: 0.3 × 20 × 0.1 = 0.6 ≥ 0.5.
-    expect(pickAdjustUnits([{ key: 'tiny', quantity: 1000, price: 0.02 }], 0.5, 0.3, 4, 10)).toEqual(['tiny'])
-  })
-
-  it('товар с нулевой ценой или количеством не берётся', () => {
-    expect(pickAdjustUnits([
-      { key: 'noQuantity', quantity: 0, price: 5 },
-      { key: 'noPrice', quantity: 1000, price: 0 },
-    ], 1, 0.3, 2, 10)).toEqual([])
-  })
-
-  it('шаг цены сдвигает оплату больше ширины окна — товар не годится', () => {
-    // 0.3 × 5000 × 0.01 = 15 > 10.
-    expect(pickAdjustUnits([{ key: 'big', quantity: 5000, price: 1 }], 20, 0.3, 2, 10)).toEqual([])
-    // Ширина окна 0 — условие не проверяется.
-    expect(pickAdjustUnits([{ key: 'big', quantity: 5000, price: 1 }], 20, 0.3, 2, 0)).toEqual(['big'])
-  })
-
-  it('когда хватает одного, берётся самый дорогой по стоимости', () => {
-    // B: 500 × 3 = 1500 > A: 1000; 0.3 × 1500 × 0.1 = 45 ≥ 20.
-    expect(pickAdjustUnits([
-      { key: 'A', quantity: 1000, price: 1 },
-      { key: 'B', quantity: 500, price: 3 },
-    ], 20, 0.3, 2, 10)).toEqual(['B'])
-  })
-
-  it('при равной стоимости берётся меньший key', () => {
-    expect(pickAdjustUnits([
-      { key: 'b', quantity: 1000, price: 1 },
-      { key: 'a', quantity: 500, price: 2 },
-    ], 20, 0.3, 2, 10)).toEqual(['a'])
-  })
-
-  it('одному не хватает 10% — берутся двое', () => {
-    // A: 0.3 × 1000 × 0.1 = 30 < 50; A + B: 0.3 × 1800 × 0.1 = 54 ≥ 50.
-    expect(pickAdjustUnits([
-      { key: 'B', quantity: 800, price: 1 },
-      { key: 'A', quantity: 1000, price: 1 },
-    ], 50, 0.3, 2, 10)).toEqual(['A', 'B'])
-  })
-
-  it('не хватает и трёх — пусто, даже если хватило бы четырёх', () => {
-    // Трое: 0.3 × 2300 × 0.1 = 69 < 80; четверо дали бы 81, но больше трёх не берём.
-    expect(pickAdjustUnits([
-      { key: 'A', quantity: 1000, price: 1 },
-      { key: 'B', quantity: 800, price: 1 },
-      { key: 'C', quantity: 500, price: 1 },
-      { key: 'D', quantity: 400, price: 1 },
-    ], 80, 0.3, 2, 10)).toEqual([])
-  })
-
-  it('отрицательный сдвиг считается по модулю', () => {
-    const units = [
-      { key: 'A', quantity: 1000, price: 1 },
-      { key: 'B', quantity: 800, price: 1 },
-    ]
-    expect(pickAdjustUnits(units, -20, 0.3, 2, 10)).toEqual(['A'])
-    expect(pickAdjustUnits(units, -50, 0.3, 2, 10)).toEqual(['A', 'B'])
-    expect(pickAdjustUnits(units, -60, 0.3, 2, 10)).toEqual([])
+  it('все цены дешевле 0,10 — добора нет, «closest» с ближайшей бóльшей недостачей', async () => {
+    // Шаг цены A сдвигает оплату на 300 USD, B — на 150: в окно 35–45 не попасть. Лучший вариант с
+    // недостачей больше 45 — 0,04 / 0,08: к оплате 2 457, недостача 153 (0,04 / 0,09 дали бы недостачу 3).
+    // Старый код возвращался к первому пробному расчёту: 0,01 / 0,03, недостача 1 803.
+    const result = await distributeBudget([{ code: 'A', quantity: 100000 }, { code: 'B', quantity: 50000 }], 2610, access, {
+      evaluate: payment,
+      weights: { [budgetGroupKey('A', 0)]: 0.03, [budgetGroupKey('B', 1)]: 0.07 },
+      decimals: 2,
+    })
+    expect(result.status).toBe('closest')
+    expect(result.message).toMatch(/Не удалось точно попасть в кассу/)
+    expect(result.gap).toBeCloseTo(153, 2)
+    expect(result.items.map((row) => row.price)).toEqual(['0.04', '0.08'])
+    expect(result.evaluations).toBeLessThanOrEqual(14)
   })
 })
