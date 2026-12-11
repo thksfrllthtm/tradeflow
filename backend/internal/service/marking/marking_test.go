@@ -1,9 +1,11 @@
 package marking
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -427,6 +429,80 @@ func TestClientView(t *testing.T) {
 		t.Errorf("замечания %+v", view.Check.Remarks)
 	}
 	ClientView(&FileView{Result: &Result{}}) // без проверки — не падает
+}
+
+// remarkFiles — файл в памяти, запись которого сохраняет и замечания (withRemarks) и запоминает, были ли они в записи.
+type remarkFiles struct {
+	*kindFiles
+	withRemarks bool
+}
+
+func (r *remarkFiles) SaveMarkingTable(ctx context.Context, in *repository.MarkingFile, withRemarks, unsent bool) error {
+	if err := r.kindFiles.SaveMarkingTable(ctx, in, withRemarks, unsent); err != nil {
+		return err
+	}
+	r.withRemarks = withRemarks
+	if withRemarks {
+		r.file.Remarks, r.file.RemarkCount = in.Remarks, in.RemarkCount
+	}
+	return nil
+}
+
+// Удалённые строки при сохранении уходят из замечаний: номер строки убирается, замечание без оставшихся строк —
+// целиком (и из remark_count), без remarks список записывается, только если что-то убрано; замечание без строк
+// остаётся. Клиент: сохранённое замечание по скрытому от него полю на удалённой строке тоже исчезает.
+func TestSaveFileDeletedRowsRemarks(t *testing.T) {
+	color := Remark{Rows: []int{1, 2}, Field: "color", Text: "цвет"}
+	kind := Remark{Rows: []int{3}, Field: "kind", Text: "вид"}
+	tnved := Remark{Rows: []int{3}, Field: "tnved", Text: "код"}
+	name := Remark{Rows: []int{1}, Field: "name", Text: "наименование"}
+	brand := Remark{Rows: []int{}, Field: "brand", Text: "бренд"}
+	cases := []struct {
+		name    string
+		stored  []Remark
+		keep    []int // строки сохраняемой таблицы
+		remarks *[]Remark
+		client  bool
+		want    []Remark // nil — замечания не записываются
+	}{
+		{"удалена строка 3", []Remark{color, kind}, []int{1, 2}, nil, false, []Remark{color}},
+		{"удалена строка 2", []Remark{color, kind}, []int{1, 3}, nil, false, []Remark{{Rows: []int{1}, Field: "color", Text: "цвет"}, kind}},
+		{"ничего не удалено", []Remark{color, kind}, []int{1, 2, 3}, nil, false, nil},
+		{"клиент, скрытое поле на удалённой строке", []Remark{color, tnved, name}, []int{1, 2}, &[]Remark{color}, true, []Remark{color, name}},
+		{"замечание без строк остаётся", []Remark{kind, brand}, []int{1, 2}, nil, false, []Remark{brand}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, kinds := kindService(t, []Row{shoeRow(1, nil), shoeRow(2, nil), shoeRow(3, nil)}, nil, sonnet(nil), &fakeModel{name: "second"})
+			encoded, err := json.Marshal(tc.stored)
+			if err != nil {
+				t.Fatal(err)
+			}
+			kinds.file.Remarks, kinds.file.RemarkCount = encoded, len(tc.stored)
+			files := &remarkFiles{kindFiles: kinds}
+			svc := NewService(&memoryRepository{}, files, nil, slotSource(sonnet(nil), &fakeModel{name: "second"}, nil))
+			rows := []Row{}
+			for _, n := range tc.keep {
+				rows = append(rows, shoeRow(n, nil))
+			}
+			if _, _, err := svc.SaveFile(context.Background(), 1, "Sheet1", rows, tc.remarks, tc.client); err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == nil {
+				if files.withRemarks || string(files.file.Remarks) != string(encoded) || files.file.RemarkCount != len(tc.stored) {
+					t.Errorf("замечания перезаписаны: %v, %s, %d", files.withRemarks, files.file.Remarks, files.file.RemarkCount)
+				}
+				return
+			}
+			var got []Remark
+			if err := json.Unmarshal(files.file.Remarks, &got); err != nil {
+				t.Fatal(err)
+			}
+			if !files.withRemarks || !reflect.DeepEqual(got, tc.want) || files.file.RemarkCount != len(tc.want) {
+				t.Errorf("замечания %+v (%d, записаны %v), ожидалось %+v", got, files.file.RemarkCount, files.withRemarks, tc.want)
+			}
+		})
+	}
 }
 
 // Строки, сохранённые до появления «Наименования»: при открытии получают пустую ok-ячейку, при сохранении без неё

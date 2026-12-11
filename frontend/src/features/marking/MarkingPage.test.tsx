@@ -9055,3 +9055,243 @@ describe('MarkingPage: «Наименование» и «Заполнить по
     })
   })
 })
+
+describe('MarkingPage: выбор и удаление строк', () => {
+  // Файл открывается на настоящих таймерах, дальше — фальшивые setTimeout и только синхронные события (как в «сохранение на сервер»).
+  function fakeTimers() { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }) }
+  afterEach(() => vi.useRealTimers())
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  const settle = () => act(async () => undefined)
+
+  const rowBox = (n: number) => screen.getByRole('checkbox', { name: `Выбрать строку ${n}` }) as HTMLInputElement
+  const headBox = () => screen.getByRole('checkbox', { name: 'Выбрать все показанные строки' }) as HTMLInputElement
+  const pickBar = () => screen.queryByRole('group', { name: 'Выбранные строки' })
+  const pickText = () => pickBar()?.querySelector('span')?.textContent ?? null
+  const deleteButton = () => within(pickBar() as HTMLElement).getByRole('button', { name: 'Удалить' }) as HTMLButtonElement
+  const sentRows = (call: number) => saveFile.mock.calls[call][2].map((row) => row.sourceRow)
+  const shownSourceRows = () => visibleRows().map(([title]) => title)
+  const ctrlZ = () => fireEvent.keyDown(document.body, { key: 'z', code: 'KeyZ', ctrlKey: true })
+  const clean = { checked: 3, ai: { used: [], error: '' } }
+
+  it('галочки — у каждой строки и в шапке; клиенту с отправленным заказом (только чтение) их нет', async () => {
+    await openFile()
+    expect([1, 2, 3, 4].map((n) => rowBox(n).checked)).toEqual([false, false, false, false])
+    expect(headBox().checked).toBe(false)
+    expect(pickBar()).toBeNull()
+    // Номер строки остаётся текстом ячейки «№».
+    expect(visibleRows().map(([, no]) => no)).toEqual(['1', '2', '3', '4'])
+    cleanup()
+
+    const client: User = { ...admin, id: 9, role: 'client' }
+    await openFile(answered({ sent: true, check: { ...clean, remarks: [] } }), client)
+    expect(within(grid()).queryAllByRole('checkbox')).toEqual([])
+    expect(pickBar()).toBeNull()
+  })
+
+  it('отмеченная строка — панель «Выбрано 1», галочка шапки частичная; «Снять выбор» убирает панель и отметку', async () => {
+    await openFile()
+
+    fireEvent.click(rowBox(2))
+
+    expect(rowBox(2).checked).toBe(true)
+    expect(tableRow(3).classList.contains('mk-picked')).toBe(true)
+    expect(tableRow(2).classList.contains('mk-picked')).toBe(false)
+    expect(pickText()).toBe('Выбрано 1')
+    expect(deleteButton().disabled).toBe(false)
+    expect(headBox().checked).toBe(false)
+    expect(headBox().indeterminate).toBe(true)
+
+    fireEvent.click(within(pickBar() as HTMLElement).getByRole('button', { name: 'Снять выбор' }))
+
+    expect(pickBar()).toBeNull()
+    expect(rowBox(2).checked).toBe(false)
+    expect(tableRow(3).classList.contains('mk-picked')).toBe(false)
+    expect(headBox().indeterminate).toBe(false)
+    expect(headBox().checked).toBe(false)
+  })
+
+  it('повторный щелчок по галочке строки снимает отметку', async () => {
+    await openFile()
+    fireEvent.click(rowBox(1))
+    fireEvent.click(rowBox(1))
+    expect(rowBox(1).checked).toBe(false)
+    expect(pickBar()).toBeNull()
+  })
+
+  it('галочка шапки отмечает все строки — «Удалить» недоступна с подсказкой; повторный щелчок снимает все', async () => {
+    await openFile()
+
+    fireEvent.click(headBox())
+
+    expect([1, 2, 3, 4].map((n) => rowBox(n).checked)).toEqual([true, true, true, true])
+    expect(headBox().checked).toBe(true)
+    expect(headBox().indeterminate).toBe(false)
+    expect(pickText()).toBe('Выбрано 4')
+    expect(deleteButton().disabled).toBe(true)
+    expect(deleteButton().getAttribute('data-tip')).toBe('В заказе должна остаться хотя бы одна строка')
+
+    fireEvent.click(headBox())
+
+    expect([1, 2, 3, 4].map((n) => rowBox(n).checked)).toEqual([false, false, false, false])
+    expect(pickBar()).toBeNull()
+  })
+
+  it('«Удалить» → подтверждение «Удалить строк: 2?» → строк нет в таблице, одно сохранение без них, выбор снят', async () => {
+    await openFile()
+    fakeTimers()
+    fireEvent.click(rowBox(1))
+    fireEvent.click(rowBox(3))
+    expect(deleteButton().getAttribute('data-tip')).toBeNull()
+
+    fireEvent.click(deleteButton())
+    await settle()
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(confirmSpy).toHaveBeenCalledWith('Удалить строк: 2?')
+    // Строки 2 и 4 файла ушли, оставшиеся пронумерованы заново.
+    expect(visibleRows()).toEqual([['Строка 3 в файле', '1'], ['Строка 5 в файле', '2']])
+    expect(pickBar()).toBeNull()
+    expect([1, 2].map((n) => rowBox(n).checked)).toEqual([false, false])
+    expect(headBox().indeterminate).toBe(false)
+    expect(saveFile).not.toHaveBeenCalled()
+
+    await tick(800)
+
+    expect(saveFile).toHaveBeenCalledTimes(1)
+    expect(saveFile.mock.calls[0][0]).toBe(12)
+    expect(saveFile.mock.calls[0][1]).toBe('Лист1')
+    expect(sentRows(0)).toEqual([3, 5])
+    // Проверки нет — замечаний не шлём.
+    expect(saveFile.mock.calls[0][3]).toBeUndefined()
+  })
+
+  it('отказ в подтверждении — строки на месте, выбор остаётся, сохранения нет', async () => {
+    await openFile()
+    fakeTimers()
+    confirmSpy.mockReturnValue(false)
+    fireEvent.click(rowBox(1))
+    fireEvent.click(rowBox(3))
+
+    fireEvent.click(deleteButton())
+    await settle()
+    await tick(900)
+
+    expect(confirmSpy).toHaveBeenCalledWith('Удалить строк: 2?')
+    expect(shownSourceRows()).toEqual(['Строка 2 в файле', 'Строка 3 в файле', 'Строка 4 в файле', 'Строка 5 в файле'])
+    expect(pickText()).toBe('Выбрано 2')
+    expect(saveFile).not.toHaveBeenCalled()
+  })
+
+  it('замечания проверки: замечание удалённой строки уходит, у замечания по двум строкам остаётся одна; список — в том же сохранении', async () => {
+    const remarks: MarkingRemark[] = [
+      { rows: [3], field: 'gender', text: 'Пол не указан' },
+      { rows: [3, 5], field: 'upper', text: 'Не из списка' },
+      { rows: [4], field: 'sizes', text: 'Проверьте размеры' },
+    ]
+    await openFile(answered({ check: { ...clean, remarks } }))
+    fakeTimers()
+    fireEvent.click(rowBox(2))
+
+    fireEvent.click(deleteButton())
+    await settle()
+    await tick(800)
+
+    expect(confirmSpy).toHaveBeenCalledWith('Удалить строк: 1?')
+    expect(saveFile).toHaveBeenCalledTimes(1)
+    expect(sentRows(0)).toEqual([2, 4, 5])
+    expect(saveFile.mock.calls[0][3]).toEqual([
+      { rows: [5], field: 'upper', text: 'Не из списка' },
+      { rows: [4], field: 'sizes', text: 'Проверьте размеры' },
+    ])
+  })
+
+  it('Ctrl+Z после удаления возвращает строки и замечания; следующее сохранение — полный состав', async () => {
+    const remarks: MarkingRemark[] = [{ rows: [3, 5], field: 'upper', text: 'Не из списка' }]
+    await openFile(answered({ check: { ...clean, remarks } }))
+    fakeTimers()
+    fireEvent.click(rowBox(2))
+    fireEvent.click(rowBox(4))
+    fireEvent.click(deleteButton())
+    await settle()
+    await tick(800)
+    expect(sentRows(0)).toEqual([2, 4])
+    expect(saveFile.mock.calls[0][3]).toEqual([])
+
+    ctrlZ()
+    await tick(800)
+
+    expect(visibleRows()).toEqual([['Строка 2 в файле', '1'], ['Строка 3 в файле', '2'], ['Строка 4 в файле', '3'], ['Строка 5 в файле', '4']])
+    expect(tableCell(3, 'Размеры')).toBe('36--41')
+    expect(saveFile).toHaveBeenCalledTimes(2)
+    expect(sentRows(1)).toEqual([2, 3, 4, 5])
+    expect(saveFile.mock.calls[1][3]).toEqual(remarks)
+    // Вернувшиеся строки не отмечены.
+    expect([1, 2, 3, 4].map((n) => rowBox(n).checked)).toEqual([false, false, false, false])
+  })
+
+  it('«Отменить правку» после удаления возвращает строки', async () => {
+    await openFile()
+    fakeTimers()
+    fireEvent.click(rowBox(4))
+    fireEvent.click(deleteButton())
+    await settle()
+    expect(shownSourceRows()).toEqual(['Строка 2 в файле', 'Строка 3 в файле', 'Строка 4 в файле'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Отменить правку' }))
+    await tick(800)
+
+    expect(shownSourceRows()).toEqual(['Строка 2 в файле', 'Строка 3 в файле', 'Строка 4 в файле', 'Строка 5 в файле'])
+    expect(saveFile).toHaveBeenCalledTimes(1)
+    expect(sentRows(0)).toEqual([2, 3, 4, 5])
+  })
+
+  it('фильтр «С вопросами»: спрятанная отмеченная строка не считается; галочка шапки отмечает только показанные; удаляются только они', async () => {
+    const { user } = await openFile()
+    fireEvent.click(rowBox(4))
+    expect(pickText()).toBe('Выбрано 1')
+
+    await pickFilter(user, 'С вопросами')
+
+    // Строка 5 файла (без вопросов) спрятана — панели нет, шапка не частичная.
+    expect(shownSourceRows()).toEqual(['Строка 2 в файле', 'Строка 3 в файле', 'Строка 4 в файле'])
+    expect(pickBar()).toBeNull()
+    expect(headBox().indeterminate).toBe(false)
+
+    fakeTimers()
+    fireEvent.click(headBox())
+
+    expect(headBox().checked).toBe(true)
+    expect(pickText()).toBe('Выбрано 3')
+    // Показаны не все строки заказа — удалять можно.
+    expect(deleteButton().disabled).toBe(false)
+
+    fireEvent.click(deleteButton())
+    await settle()
+    await tick(800)
+
+    expect(confirmSpy).toHaveBeenCalledWith('Удалить строк: 3?')
+    expect(saveFile).toHaveBeenCalledTimes(1)
+    expect(sentRows(0)).toEqual([5])
+  })
+
+  it('удалённые строки с вопросами — не ответы: «Сделано» не растёт; Ctrl+Z возвращает прежний счёт', async () => {
+    await openFile()
+    const progress = () => document.querySelector('.mk-side-progress p')?.textContent ?? ''
+    const before = progress()
+    expect(before).toMatch(/^Сделано 0 из [1-9]/)
+
+    // Строки 2–4 файла — все с вопросами; остаётся строка 5 без вопросов.
+    fakeTimers()
+    for (const n of [1, 2, 3]) fireEvent.click(rowBox(n))
+    fireEvent.click(deleteButton())
+    await settle()
+
+    expect(shownSourceRows()).toEqual(['Строка 5 в файле'])
+    expect(progress()).not.toMatch(/^Сделано [1-9]/)
+
+    ctrlZ()
+    await settle()
+
+    expect(progress()).toBe(before)
+  })
+})

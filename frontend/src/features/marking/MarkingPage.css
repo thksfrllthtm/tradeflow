@@ -77,8 +77,12 @@
 .mk-fx-qty svg { color: var(--tf-ok); }
 .mk-fx-source .mk-fx-qty.warn { color: var(--tf-warn-text); }
 .mk-fx-toggle { flex: none; margin-left: auto; }
+/* Отмеченные галочками строки: «Выбрано N», «Удалить», «Снять выбор» — у правого края, за чертой. */
+.mk-fx-pick { display: flex; flex: none; align-items: center; gap: 12px; margin-left: auto; padding: 0 8px 0 12px; border-left: 1px solid var(--tf-border-inner); color: var(--tf-text-2); white-space: nowrap; }
+.mk-fx-pick b { color: var(--tf-text); font-family: var(--tf-num); }
+.mk-fx-pick button.secondary { display: inline-flex; align-items: center; gap: 6px; }
 .mk-fx.open { align-items: flex-start; padding-top: 4px; padding-bottom: 4px; white-space: normal; }
-.mk-fx.open > :not(.mk-fx-toggle) { padding-top: 4px; }
+.mk-fx.open > :not(.mk-fx-toggle, .mk-fx-pick) { padding-top: 4px; }
 .mk-fx.open .mk-fx-value { max-width: none; overflow-wrap: anywhere; }
 .mk-fx.open .mk-fx-source { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
 .mk-fx.open .mk-fx-source > * { margin-right: 0; }
@@ -224,6 +228,10 @@ table.sheet.mk-table tbody tr.mk-spacer > td { padding: 0; border: 0; background
    закреплены слева, отступы — суммой ширин; разделитель — справа от последнего закреплённого. Угловые ячейки шапки —
    поверх и строк, и столбцов. Фон закреплённых непрозрачный. */
 .mk-table.mk-has-photo { --mk-photo-w: 65px; }
+/* Галочки выбора строк (не только чтение) — «№» шире: галочка 16 + отступ 8 слева от номера. */
+.mk-table.mk-pick { --mk-no-w: 72px; }
+.mk-table .mk-pick-box { width: 16px; height: 16px; margin: 0 8px 0 0; vertical-align: middle; cursor: pointer; }
+.mk-table .mk-pick-box:focus-visible { outline: 2px solid var(--tf-green); outline-offset: 1px; }
 .mk-table th:first-child, .mk-table td.mk-row-no { position: sticky; left: 0; box-sizing: border-box; width: var(--mk-no-w); min-width: var(--mk-no-w); max-width: var(--mk-no-w); white-space: nowrap; box-shadow: inset -1px 0 0 var(--tf-border-inner); }
 .mk-table .mk-photo { position: sticky; left: var(--mk-no-w); box-sizing: border-box; width: var(--mk-photo-w); min-width: var(--mk-photo-w); max-width: var(--mk-photo-w); box-shadow: inset -1px 0 0 var(--tf-border-inner); }
 .mk-table:is(.mk-pin-article, .mk-has-photo) th:first-child, .mk-table:is(.mk-pin-article, .mk-has-photo) td.mk-row-no, .mk-table.mk-pin-article .mk-photo { box-shadow: none; }
@@ -255,6 +263,9 @@ table.sheet.mk-table tbody td.mk-flash, table.sheet.mk-table tbody td.mk-flash.m
    вопроса — тоже) и тонкая зелёная рамка внутри. После правил фона статусов: те задают background целиком. */
 table.sheet.mk-table tbody td[aria-selected="true"] { background-image: linear-gradient(color-mix(in srgb, var(--tf-green-border) 45%, transparent), color-mix(in srgb, var(--tf-green-border) 45%, transparent)); }
 .mk-table td[aria-selected="true"] .mk-cell:not(:disabled) { box-shadow: inset 0 0 0 1px var(--tf-green-border); }
+/* Строка, отмеченная галочкой, — мягкий зелёный слоем поверх фона (статусы видны, закреплённые остаются непрозрачными);
+   выделенная ячейка в ней — со своим слоем. */
+table.sheet.mk-table tbody tr.mk-picked > td:not([aria-selected="true"]) { background-image: linear-gradient(color-mix(in srgb, var(--tf-green-border) 30%, transparent), color-mix(in srgb, var(--tf-green-border) 30%, transparent)); }
 /* Активная ячейка — рамка 2px, как у фокуса (и когда фокус ушёл в боковую панель). */
 .mk-table td.mk-active .mk-cell:not(:disabled) { box-shadow: inset 0 0 0 2px var(--tf-green); }
 /* Строки отфильтрованы — номера строк синим, как в Excel: видно, что показаны не все. */

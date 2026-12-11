@@ -171,12 +171,6 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
             { value: 'free', label: 'Свободные', count: scopes.free, countTone: scopes.free > 0 ? 'warn' : undefined },
             { value: 'all', label: 'Все', count: scopes.all },
           ]} />}
-          <div className="card mkl-totals">
-            <p><b>{counts.all}</b> всего заказов</p>
-            <p><b className={counts.action > 0 ? 'warn' : undefined}>{counts.action}</b> нужно действие</p>
-            <p><b className={counts.waiting > 0 ? 'error' : undefined}>{counts.waiting}</b> {plural(counts.waiting, 'строка ждёт', 'строки ждут', 'строк ждут')} ответа</p>
-            <p><b className="ok">{counts.done}</b> маркировки получены</p>
-          </div>
           <section className="card mkl-card" aria-label="Заказы">
             <div className="mkl-card-head">
               <Segmented role="radiogroup" label="Заказы" value={tab} onChange={(value) => { setTab(value); setPage(1) }} options={[
@@ -185,6 +179,8 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
                 { value: 'moderation', label: 'На модерации', count: counts.moderation },
                 { value: 'done', label: 'Маркировки получены', count: counts.done },
               ]} />
+              {/* Единственная цифра, которой нет на вкладках: строки с вопросами по всем заказам списка. */}
+              <p className="mkl-waiting"><b className={counts.waiting > 0 ? 'error' : undefined}>{counts.waiting}</b> {plural(counts.waiting, 'строка ждёт', 'строки ждут', 'строк ждут')} ответа</p>
               <SearchField className="mkl-search" value={query} onChange={(value) => { setQuery(value); setPage(1) }} label="Поиск заказов" placeholder="Клиент или имя файла" />
             </div>
             <div className={loading ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>

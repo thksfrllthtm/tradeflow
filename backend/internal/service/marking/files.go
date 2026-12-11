@@ -490,7 +490,7 @@ func fileRows(file repository.MarkingFile) ([]Row, error) {
 
 // SaveFile — сохранить таблицу целиком (счётчики считает сервер), только если лист файла — sheet (иначе
 // ConflictError); пустая таблица — только поверх пустой. remarks nil — замечания не трогать, иначе — заменить список
-// неразобранных. Значения ячеек по спискам не проверяются: человек мог ввести своё. Ячейки правила маркировок
+// неразобранных; в обоих случаях из замечаний убираются строки, которых в таблице нет (remarksOnRows). Значения ячеек по спискам не проверяются: человек мог ввести своё. Ячейки правила маркировок
 // пересчитываются (applyRules по отметке правила файла); возвращает сохранённые строки и изменили ли их после проверки (stale). client — сохраняет клиент:
 // его ячейки и замечания по полям правила и «Наименованию» не принимаются, вместо них остаются сохранённые (ручные
 // правки импортера в этих столбцах не теряются).
@@ -552,6 +552,14 @@ func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []R
 		if client {
 			list = append(ClientRemarks(list), slices.DeleteFunc(stored, func(r Remark) bool { return !clientHidden(r.Field) })...)
 		}
+	} else if err := json.Unmarshal(state.Remarks, &list); err != nil {
+		return nil, false, err
+	}
+	// Замечания по удалённым строкам не остаются: иначе они в счётчике, а показать их не к чему. Без remarks список
+	// записывается, только если чистка что-то убрала.
+	list, pruned := remarksOnRows(rows, list)
+	withRemarks := remarks != nil || pruned
+	if withRemarks {
 		encoded, err := json.Marshal(list)
 		if err != nil {
 			return nil, false, err
@@ -560,17 +568,12 @@ func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []R
 	}
 	// Проверено программой — по сохраняемым строкам: правка строки после проверки сбрасывает её, возврат значения —
 	// возвращает.
-	if remarks == nil {
-		if err := json.Unmarshal(state.Remarks, &list); err != nil {
-			return nil, false, err
-		}
-	}
 	prints, err := checkPrints(state.CheckedRows)
 	if err != nil {
 		return nil, false, err
 	}
 	file.CheckedCount = checkedCount(rows, state.CheckedAt != nil, prints, list, false)
-	err = s.files.SaveMarkingTable(ctx, &file, remarks != nil, client)
+	err = s.files.SaveMarkingTable(ctx, &file, withRemarks, client)
 	switch {
 	case errors.Is(err, repository.ErrMarkingSheetChanged):
 		return nil, false, &ConflictError{Message: "Таблица относится к другому листу: обновите страницу"}
@@ -582,6 +585,28 @@ func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []R
 		return nil, false, err
 	}
 	return rows, stale(rows, prints), nil
+}
+
+// remarksOnRows — замечания только по строкам rows (новый список, не nil): номера удалённых строк убираются, замечание
+// без оставшихся строк — целиком; замечание без строк изначально остаётся. pruned — что-то убрано.
+func remarksOnRows(rows []Row, list []Remark) (out []Remark, pruned bool) {
+	present := make(map[int]bool, len(rows))
+	for _, row := range rows {
+		present[row.SourceRow] = true
+	}
+	out = []Remark{}
+	for _, remark := range list {
+		kept := slices.DeleteFunc(slices.Clone(remark.Rows), func(n int) bool { return !present[n] })
+		if len(kept) != len(remark.Rows) {
+			pruned = true
+			if len(kept) == 0 {
+				continue
+			}
+			remark.Rows = kept
+		}
+		out = append(out, remark)
+	}
+	return out, pruned
 }
 
 // validateRows — не больше MaxRows строк; у каждой строки номер больше нуля и без повторов, все поля сайта

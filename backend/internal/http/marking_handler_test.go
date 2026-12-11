@@ -881,13 +881,13 @@ func TestSaveMarkingFile(t *testing.T) {
 		t.Fatal("чужой лист: записано")
 	}
 
-	// Замечания: есть — заменяются (и их число), нет — остаются.
+	// Замечания: есть — заменяются (и их число), нет — остаются (строка 2 из замечаний в таблице осталась).
 	remark := `{"rows":[2],"field":"upper","text":"Верх под вопросом","suggestion":"Кожа","byPhoto":false}`
 	markingSend(server, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+two+`,"remarks":[`+remark+`,`+remark+`]}`)
 	if items := markingList(t, server); items[0].Remarks != 2 {
 		t.Errorf("замечаний %d", items[0].Remarks)
 	}
-	one := fullRows(t, `[{"sourceRow":3,"cells":{"brand":{"source":"X","value":"X","status":"ok"}}}]`)
+	one := fullRows(t, `[{"sourceRow":2,"cells":{"brand":{"source":"X","value":"X","status":"ok"}}}]`)
 	markingSend(server, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+one+`}`)
 	if items := markingList(t, server); items[0].Remarks != 2 || items[0].Rows != 1 || items[0].Ready != 1 || items[0].Ask != 0 {
 		t.Errorf("без remarks: %+v", items[0])

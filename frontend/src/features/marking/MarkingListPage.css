@@ -7,20 +7,14 @@
 .mkl-page > .mkl-card { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 240px; overflow: hidden; }
 .mkl-card .dir-table-wrap { flex: 1 1 auto; min-height: 0; border: 0; border-radius: 0; }
 
-/* Полоса цифр по всем заказам: крупная цифра и подпись серым, четыре ячейки в ряд. */
-.mkl-totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.mkl-totals p { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0; padding: 8px 16px; color: var(--tf-muted); font-size: var(--fs-sm); white-space: nowrap; }
-.mkl-totals p + p { border-left: 1px solid var(--tf-border-inner); }
-.mkl-totals b { color: var(--tf-text); font-family: var(--tf-num); font-size: var(--fs-xl); font-weight: 600; line-height: var(--lh-tight); }
-.mkl-totals b.warn { color: var(--tf-warn-text); }
-.mkl-totals b.error { color: var(--tf-error); }
-.mkl-totals b.ok { color: var(--tf-ok); }
-
 /* Переключатель списков «Мои / Свободные / Все» — по ширине содержимого, не во всю строку. */
 .mkl-page > .mkl-scope { align-self: flex-start; }
 
-/* Шапка карточки: вкладки слева, поиск справа. */
+/* Шапка карточки: вкладки слева, справа — «строк ждут ответа» и поиск. */
 .mkl-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 12px; border-bottom: 1px solid var(--tf-border-inner); }
+.mkl-waiting { margin: 0 0 0 auto; color: var(--tf-muted); font-size: var(--fs-sm); white-space: nowrap; }
+.mkl-waiting b { color: var(--tf-text); font-family: var(--tf-num); font-weight: 600; }
+.mkl-waiting b.error { color: var(--tf-error); }
 .mkl-search { flex: 0 1 320px; }
 
 /* Ширины столбцов заданы, «Ход работы» — остаток. Таблица помещается без горизонтальной прокрутки на экране ноутбука
@@ -87,7 +81,4 @@ td .mkl-stages li { display: grid; gap: 4px; min-width: 0; }
 @media (max-width: 760px), (max-height: 560px) {
   .mkl-page { overflow-y: auto; }
   .mkl-page > .drop-zone, .mkl-page > .mkl-card { flex: none; }
-  .mkl-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .mkl-totals p:nth-child(3) { border-left: 0; }
-  .mkl-totals p:nth-child(n + 3) { border-top: 1px solid var(--tf-border-inner); }
 }
