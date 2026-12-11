@@ -1,24 +1,24 @@
 import { MarkingFileSummary } from './markingApi'
 
-// Список заказов маркировок: пять этапов, статус и вкладка, внимание, поиск и сводные цифры — без React.
+// Список заказов маркировок: три этапа, статус и вкладка, внимание, поиск и сводные цифры — без React.
 
-type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'checkedRows' | 'sent' | 'processing' | 'received' | 'returnedAt'>
+type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'sent' | 'received' | 'returnedAt'>
 
 // Подписи этапов в шапке столбца «Ход работы».
-export const STAGE_TITLES = ['1. Заполнено', '2. Проверено программой', '3. Отправлено на модерацию', '4. На обработке системой', '5. Маркировки получены']
+export const STAGE_TITLES = ['1. Заполнено', '2. Отправлено на модерацию', '3. Маркировки получены']
 
 export type OrderStage = { done: number; total: number }
 export type OrderStatus = 'action' | 'done' | 'moderation' | 'work'
 
 export const stageDone = (stage: OrderStage) => stage.total > 0 && stage.done >= stage.total
 
-// Пять этапов «сделано/всего строк»; сделанное ограничено сверху числом строк (рассинхрон не переполняет полоску).
+// Три этапа «сделано/всего строк»; сделанное ограничено сверху числом строк (рассинхрон не переполняет полоску).
 export function orderStages(item: Order): OrderStage[] {
-  return [item.ready, item.checkedRows, item.sent, item.processing, item.received]
+  return [item.ready, item.sent, item.received]
     .map((done) => ({ done: Math.max(0, Math.min(done, item.rows)), total: item.rows }))
 }
 
-// Текущий этап — первый незавершённый (индекс 0–4); все пройдены — 5.
+// Текущий этап — первый незавершённый (индекс 0–2); все пройдены — число этапов (3).
 export function currentStage(stages: OrderStage[]): number {
   const index = stages.findIndex((stage) => !stageDone(stage))
   return index === -1 ? stages.length : index
@@ -31,14 +31,15 @@ export const waitingRows = (item: Pick<MarkingFileSummary, 'waiting'>) => item.w
 export const orderReturned = (item: Pick<MarkingFileSummary, 'returnedAt' | 'sent'>) => item.returnedAt !== null && item.sent === 0
 
 // Что в этапе ждёт действия человека — этап жёлтый с этой подписью ('' — ничего): строки с вопросами, неразобранные
-// замечания проверки, возврат с модерации. У отправленного заказа вопросы и замечания ждут импортера — этап 4, одной
-// строкой через « · »; у неотправленного вопросы — этап 1, замечания — этап 2, возврат — этап 3. У этапа 5 случаев нет.
+// замечания проверки, возврат с модерации. Вопросы и замечания — одной строкой через « · »: у отправленного заказа
+// они ждут импортера — этап 3, у неотправленного — этап 1; возврат — этап 2.
 export function stageAlerts(item: Order & Pick<MarkingFileSummary, 'remarks'>): string[] {
   const waiting = waitingRows(item)
   const questions = waiting > 0 ? `ждут ответа: ${waiting}` : ''
   const remarks = item.remarks > 0 ? `замечаний: ${item.remarks}` : ''
-  if (item.sent > 0) return ['', '', '', [questions, remarks].filter(Boolean).join(' · '), '']
-  return [questions, remarks, orderReturned(item) ? 'возвращён' : '', '', '']
+  const issues = [questions, remarks].filter(Boolean).join(' · ')
+  if (item.sent > 0) return ['', '', issues]
+  return [issues, orderReturned(item) ? 'возвращён' : '', '']
 }
 
 // Статус (он же вкладка), по приоритету: ждут ответа, есть замечания или возвращён на доработку (ждёт действий
@@ -46,7 +47,8 @@ export function stageAlerts(item: Order & Pick<MarkingFileSummary, 'remarks'>): 
 // пройденными быть не могут, «Маркировки получены» он не перебивает.
 export function orderStatus(item: Order & Pick<MarkingFileSummary, 'remarks'>): OrderStatus {
   if (orderReturned(item) || waitingRows(item) > 0 || item.remarks > 0) return 'action'
-  if (currentStage(orderStages(item)) === 5) return 'done'
+  const stages = orderStages(item)
+  if (currentStage(stages) === stages.length) return 'done'
   return item.sent > 0 ? 'moderation' : 'work'
 }
 

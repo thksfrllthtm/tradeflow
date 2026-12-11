@@ -54,8 +54,8 @@
 /* Длинная плашка («Возвращён на доработку») в узком столбце переносится, а не вылезает в соседний. */
 .mkl-attention-col .badge, .mkl-state-col .badge { border-radius: 12px; white-space: normal; }
 
-/* Этапы: пять равных колонок — одна сетка у подписей в шапке и у строк, поэтому они стоят друг под другом. */
-.mkl-stages { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+/* Этапы: равные колонки по числу этапов — одна сетка у подписей в шапке и у строк, поэтому они стоят друг под другом. */
+.mkl-stages { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; margin: 0; padding: 0; list-style: none; }
 th .mkl-stages li { color: var(--tf-text-2); font-size: var(--fs-xs); line-height: var(--lh-xs); white-space: normal; }
 td .mkl-stages li { display: grid; gap: 4px; min-width: 0; }
 .mkl-stage-line { display: flex; align-items: center; gap: 6px; }

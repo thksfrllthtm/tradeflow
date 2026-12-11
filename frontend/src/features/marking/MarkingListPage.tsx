@@ -259,7 +259,7 @@ function createdText(iso: string, now: Date) {
   return `${day}, ${formatRuTime(date)}`
 }
 
-// Пять этапов в ряд: пройденные — зелёные с галочкой, текущий (первый незавершённый) — с жирным счётчиком, дальше — серые;
+// Этапы в ряд: пройденные — зелёные с галочкой, текущий (первый незавершённый) — с жирным счётчиком, дальше — серые;
 // ждущий действия человека — жёлтый с подписью (stageAlerts).
 function Stages({ item }: { item: MarkingFileSummary }) {
   const stages = orderStages(item)

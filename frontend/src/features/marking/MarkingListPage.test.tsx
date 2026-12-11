@@ -191,13 +191,13 @@ describe('MarkingListPage', () => {
   })
 
   describe('строки', () => {
-    it('столбцы: №, Клиент, Импортер, Файл, Ход работы с подписями пяти этапов, Внимание, Статус, удаление', async () => {
+    it('столбцы: №, Клиент, Импортер, Файл, Ход работы с подписями трёх этапов, Внимание, Статус, удаление', async () => {
       await openList()
 
       const heads = screen.getAllByRole('columnheader')
-      expect(heads.map((head) => head.firstChild?.textContent ?? '')).toEqual(['№', 'Клиент', 'Импортер', 'Файл', '1. Заполнено2. Проверено программой3. Отправлено на модерацию4. На обработке системой5. Маркировки получены', 'Внимание', 'Статус', ''])
+      expect(heads.map((head) => head.firstChild?.textContent ?? '')).toEqual(['№', 'Клиент', 'Импортер', 'Файл', '1. Заполнено2. Отправлено на модерацию3. Маркировки получены', 'Внимание', 'Статус', ''])
       expect([...heads[4].querySelectorAll('li')].map((label) => label.textContent))
-        .toEqual(['1. Заполнено', '2. Проверено программой', '3. Отправлено на модерацию', '4. На обработке системой', '5. Маркировки получены'])
+        .toEqual(['1. Заполнено', '2. Отправлено на модерацию', '3. Маркировки получены'])
       expect(heads[7].getAttribute('aria-label')).toBe('Удаление')
     })
 
@@ -231,22 +231,21 @@ describe('MarkingListPage', () => {
     it('ход работы: пройденные, текущий (не начатый — с «не начато»), ещё не дошли', async () => {
       await openList()
 
-      // Строки с вопросами и замечания проверки — этапы жёлтые с подписью.
-      expect(stageStates('заказ.xlsx')).toEqual(['warn', 'warn', 'todo', 'todo', 'todo'])
-      expect(stageCounts('заказ.xlsx')).toEqual(['410/443ждут ответа: 33', '0/443замечаний: 2', '0/443', '0/443', '0/443'])
+      // Строки с вопросами и замечания проверки — первый этап жёлтый с подписью через « · ».
+      expect(stageStates('заказ.xlsx')).toEqual(['warn', 'todo', 'todo'])
+      expect(stageCounts('заказ.xlsx')).toEqual(['410/443ждут ответа: 33 · замечаний: 2', '0/443', '0/443'])
 
-      expect(stageStates('Ёлки.xlsx')).toEqual(['done', 'current', 'todo', 'todo', 'todo'])
-      expect(stageCounts('Ёлки.xlsx')).toEqual(['316/316', '0/316не начато', '0/316', '0/316', '0/316'])
+      expect(stageStates('Ёлки.xlsx')).toEqual(['done', 'current', 'todo'])
+      expect(stageCounts('Ёлки.xlsx')).toEqual(['316/316', '0/316не начато', '0/316'])
 
-      expect(stageStates('обувь.xlsx')).toEqual(['done', 'done', 'current', 'todo', 'todo'])
-      expect(stageCounts('обувь.xlsx')[2]).toBe('6/316')
+      expect(stageStates('обувь.xlsx')).toEqual(['done', 'current', 'todo'])
+      expect(stageCounts('обувь.xlsx')[1]).toBe('6/316')
       // Полоски — с подписью этапа и счётчиком.
       expect(within(row('обувь.xlsx')).getAllByRole('progressbar').map((bar) => bar.getAttribute('aria-label'))).toEqual([
-        '1. Заполнено: 316/316', '2. Проверено программой: 316/316', '3. Отправлено на модерацию: 6/316',
-        '4. На обработке системой: 0/316', '5. Маркировки получены: 0/316',
+        '1. Заполнено: 316/316', '2. Отправлено на модерацию: 6/316', '3. Маркировки получены: 0/316',
       ])
 
-      expect(stageStates('старый.xls')).toEqual(['done', 'done', 'done', 'done', 'done'])
+      expect(stageStates('старый.xls')).toEqual(['done', 'done', 'done'])
     })
 
     it('внимание: «Ждут ответа» — строк, подсказка — ячеек; «Замечаний»; иначе «Всё в порядке»', async () => {
@@ -277,21 +276,21 @@ describe('MarkingListPage', () => {
 
       const badge = row('возвращён.xlsx').querySelector('td.mkl-state-col .badge') as HTMLElement
       expect([badge.className, badge.textContent]).toEqual(['badge warn', 'Возвращён на доработку'])
-      // Третий этап — жёлтый «возвращён», а не «не начато».
-      expect(stageStates('возвращён.xlsx')).toEqual(['done', 'done', 'warn', 'todo', 'todo'])
-      expect(stageCounts('возвращён.xlsx')[2]).toBe('0/5возвращён')
+      // Второй этап — жёлтый «возвращён», а не «не начато».
+      expect(stageStates('возвращён.xlsx')).toEqual(['done', 'warn', 'todo'])
+      expect(stageCounts('возвращён.xlsx')[1]).toBe('0/5возвращён')
       expect(totals()[1]).toEqual(['2 нужно действие', 'warn'])
       await user.click(screen.getByRole('radio', { name: /^Нужно действие/ }))
       expect(bodyRows()).toEqual(['заказ.xlsx', 'возвращён.xlsx'])
     })
 
-    it('отправленный заказ с вопросами глазами импортера: этапы 1–3 пройдены, четвёртый жёлтый «ждут ответа»', async () => {
+    it('отправленный заказ с вопросами глазами импортера: этапы 1–2 пройдены, третий жёлтый «ждут ответа»', async () => {
       files.mockResolvedValue([summary({ id: 30, name: 'клиент.xlsx', rows: 5, ready: 5, checkedRows: 5, sent: 5, waiting: 5, ask: 25 })])
       await openList(importer, 'клиент.xlsx')
 
-      expect(stageStates('клиент.xlsx')).toEqual(['done', 'done', 'done', 'warn', 'todo'])
+      expect(stageStates('клиент.xlsx')).toEqual(['done', 'done', 'warn'])
       // Подпись вместо «не начато».
-      expect(stageCounts('клиент.xlsx')[3]).toBe('0/5ждут ответа: 5')
+      expect(stageCounts('клиент.xlsx')[2]).toBe('0/5ждут ответа: 5')
       expect(within(row('клиент.xlsx')).getByText('Ждут ответа: 5')).toBeTruthy()
       expect(row('клиент.xlsx').querySelector('td.mkl-state-col .badge')?.textContent).toBe('Нужно действие')
     })

@@ -8,25 +8,25 @@ const item = (extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
   checkedRows: 0, sent: 0, processing: 0, received: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina',
   createdAt: '2026-11-28T10:00:00Z', aiSkipped: false, importerId: null, importerName: '', free: false, ...extra,
 })
-// Все пять этапов пройдены.
+// Все три этапа пройдены.
 const finished = (rows = 10) => item({ rows, ready: rows, checkedRows: rows, sent: rows, processing: rows, received: rows })
 
 describe('orderStages и currentStage', () => {
-  it('пять этапов «сделано/всего»: заполнено, проверено, отправлено, на обработке, получено', () => {
-    expect(orderStages(item({ rows: 316, ready: 279, checkedRows: 6, sent: 0 }))).toEqual([
-      { done: 279, total: 316 }, { done: 6, total: 316 }, { done: 0, total: 316 }, { done: 0, total: 316 }, { done: 0, total: 316 },
+  it('три этапа «сделано/всего»: заполнено, отправлено, получено; «проверено» и «на обработке» не показываются', () => {
+    expect(orderStages(item({ rows: 316, ready: 279, checkedRows: 6, sent: 4, processing: 3, received: 2 }))).toEqual([
+      { done: 279, total: 316 }, { done: 4, total: 316 }, { done: 2, total: 316 },
     ])
   })
 
-  it('текущий — первый незавершённый; все пройдены — 5', () => {
+  it('текущий — первый незавершённый; все пройдены — 3', () => {
     expect(currentStage(orderStages(item({ ready: 7 })))).toBe(0)
     expect(currentStage(orderStages(item({ checkedRows: 3 })))).toBe(1)
-    expect(currentStage(orderStages(item({ checkedRows: 10, sent: 10 })))).toBe(3)
-    expect(currentStage(orderStages(finished()))).toBe(5)
+    expect(currentStage(orderStages(item({ sent: 10, processing: 10 })))).toBe(2)
+    expect(currentStage(orderStages(finished()))).toBe(3)
   })
 
   it('сделано больше строк (рассинхрон) — ограничено числом строк', () => {
-    expect(orderStages(item({ rows: 5, ready: 7, checkedRows: 9 })).slice(0, 2)).toEqual([{ done: 5, total: 5 }, { done: 5, total: 5 }])
+    expect(orderStages(item({ rows: 5, ready: 7, sent: 9 })).slice(0, 2)).toEqual([{ done: 5, total: 5 }, { done: 5, total: 5 }])
   })
 
   it('заказ без строк — ни один этап не пройден, текущий первый', () => {
@@ -41,8 +41,9 @@ describe('orderStatus', () => {
     expect(orderStatus({ ...finished(), remarks: 2 })).toBe('action')
   })
 
-  it('все пять этапов пройдены — «Маркировки получены»', () => {
+  it('все три этапа пройдены — «Маркировки получены»; «проверено» и «на обработке» на это не влияют', () => {
     expect(orderStatus(finished())).toBe('done')
+    expect(orderStatus(item({ sent: 10, received: 10 }))).toBe('done')
   })
 
   it('received без остальных этапов — не «получены», а «На модерации» (раз что-то отправлено)', () => {
@@ -88,26 +89,31 @@ describe('waitingRows', () => {
 })
 
 describe('stageAlerts', () => {
-  it('неотправленный: вопросы — этап 1, замечания — этап 2', () => {
-    expect(stageAlerts(item({ rows: 10, ready: 7, remarks: 2 }))).toEqual(['ждут ответа: 3', 'замечаний: 2', '', '', ''])
+  it('неотправленный с вопросами и замечаниями — одна строка через « · » на этапе 1', () => {
+    expect(stageAlerts(item({ rows: 10, ready: 7, remarks: 2 }))).toEqual(['ждут ответа: 3 · замечаний: 2', '', ''])
   })
 
-  it('возвращённый и не отправленный снова — этап 3', () => {
-    expect(stageAlerts(item({ checkedRows: 10, returnedAt: '2026-12-08T10:00:00Z' }))).toEqual(['', '', 'возвращён', '', ''])
+  it('неотправленный: только вопросы или только замечания — этап 1', () => {
+    expect(stageAlerts(item({ rows: 10, ready: 7 }))).toEqual(['ждут ответа: 3', '', ''])
+    expect(stageAlerts(item({ checkedRows: 10, remarks: 2 }))).toEqual(['замечаний: 2', '', ''])
   })
 
-  it('отправленный с вопросами — только этап 4', () => {
-    expect(stageAlerts(item({ rows: 5, ready: 5, checkedRows: 5, sent: 5, waiting: 5, ask: 25 }))).toEqual(['', '', '', 'ждут ответа: 5', ''])
+  it('возвращённый и не отправленный снова — этап 2', () => {
+    expect(stageAlerts(item({ checkedRows: 10, returnedAt: '2026-12-08T10:00:00Z' }))).toEqual(['', 'возвращён', ''])
   })
 
-  it('отправленный с вопросами и замечаниями — одна строка через « · » на этапе 4', () => {
+  it('отправленный с вопросами — только этап 3', () => {
+    expect(stageAlerts(item({ rows: 5, ready: 5, checkedRows: 5, sent: 5, waiting: 5, ask: 25 }))).toEqual(['', '', 'ждут ответа: 5'])
+  })
+
+  it('отправленный с вопросами и замечаниями — одна строка через « · » на этапе 3', () => {
     expect(stageAlerts(item({ rows: 5, ready: 5, checkedRows: 5, sent: 5, waiting: 5, remarks: 2 })))
-      .toEqual(['', '', '', 'ждут ответа: 5 · замечаний: 2', ''])
+      .toEqual(['', '', 'ждут ответа: 5 · замечаний: 2'])
   })
 
   it('отправленный без вопросов и замечаний — ничего', () => {
     expect(stageAlerts(item({ rows: 5, ready: 5, checkedRows: 5, sent: 5, waiting: 0, returnedAt: '2026-12-08T10:00:00Z' })))
-      .toEqual(['', '', '', '', ''])
+      .toEqual(['', '', ''])
   })
 })
 
