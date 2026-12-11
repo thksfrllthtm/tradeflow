@@ -23,27 +23,51 @@ const customs = async (rows: Row[]) => 60 + included(rows).reduce((sum, row) => 
 describe('pickPriceCorrections', () => {
   const four = { a: 1, b: 2, c: 3, d: 4 }
 
-  it('константы: порог ×2, не больше половины товаров, от трёх товаров', () => {
-    expect(PRICE_CHECK_MIN_RATIO).toBe(2)
+  it('константы: порог ×3, не больше половины товаров, от трёх товаров', () => {
+    expect(PRICE_CHECK_MIN_RATIO).toBe(3)
     expect(PRICE_CHECK_MAX_SHARE).toBe(0.5)
     expect(PRICE_CHECK_MIN_PRODUCTS).toBe(3)
   })
 
-  it('принимает правку ровно в 2 раза дешевле или дороже, меньшие — отбрасывает', () => {
-    const current = { a: 1, b: 1, c: 1, d: 1, e: 1 }
+  it('принимает снижение ровно в 3 раза и больше, меньшие снижения — отбрасывает', () => {
+    const current = { a: 3, b: 0.36, c: 0.3, d: 5, e: 2.9, f: 2, g: 1, h: 1, i: 1, j: 1 }
     const result = pickPriceCorrections(current, [
-      { id: 'a', unitPrice: 0.5, reason: 'дешевле в 2 раза' },
-      { id: 'b', unitPrice: 0.51, reason: 'чуть меньше чем в 2 раза' },
-      { id: 'c', unitPrice: 2, reason: 'дороже в 2 раза' },
-      { id: 'd', unitPrice: 1.99, reason: 'чуть меньше чем в 2 раза' },
+      { id: 'a', unitPrice: 1, reason: 'дешевле ровно в 3 раза' },
+      { id: 'b', unitPrice: 0.12, reason: 'дешевле ровно в 3 раза, дробные' },
+      // 0.3 / 0.1 в плавающей точке = 2.9999999999999996 — всё равно ×3.
+      { id: 'c', unitPrice: 0.1, reason: 'дешевле в 3 раза, погрешность float' },
+      { id: 'd', unitPrice: 1, reason: 'дешевле в 5 раз' },
+      { id: 'e', unitPrice: 1, reason: 'дешевле в 2,9 раза' },
+      { id: 'f', unitPrice: 1, reason: 'дешевле в 2 раза' },
     ])
     expect(result).toEqual({
       accepted: [
-        { id: 'a', unitPrice: 0.5, reason: 'дешевле в 2 раза' },
-        { id: 'c', unitPrice: 2, reason: 'дороже в 2 раза' },
+        { id: 'a', unitPrice: 1, reason: 'дешевле ровно в 3 раза' },
+        { id: 'b', unitPrice: 0.12, reason: 'дешевле ровно в 3 раза, дробные' },
+        { id: 'c', unitPrice: 0.1, reason: 'дешевле в 3 раза, погрешность float' },
+        { id: 'd', unitPrice: 1, reason: 'дешевле в 5 раз' },
       ],
       tooMany: false,
     })
+  })
+
+  it('снижение в 2 раза больше не принимается (раньше порог был ×2)', () => {
+    expect(pickPriceCorrections({ a: 2, b: 1, c: 1 }, [{ id: 'a', unitPrice: 1, reason: '' }])).toEqual({ accepted: [], tooMany: false })
+  })
+
+  it('подъём цены не принимается никогда: случай пользователя 0,3628 → 0,9604 (×2,65)', () => {
+    expect(pickPriceCorrections({ a: 0.3628, b: 1, c: 1 }, [{ id: 'a', unitPrice: 0.9604, reason: 'слишком дёшево' }]))
+      .toEqual({ accepted: [], tooMany: false })
+  })
+
+  it('подъём цены не принимается при любой разнице: ×3, ×10, ×1000', () => {
+    const current = { a: 1, b: 0.1, c: 0.001, d: 1, e: 1, f: 1, g: 1 }
+    const result = pickPriceCorrections(current, [
+      { id: 'a', unitPrice: 3, reason: 'дороже в 3 раза' },
+      { id: 'b', unitPrice: 1, reason: 'дороже в 10 раз' },
+      { id: 'c', unitPrice: 1, reason: 'дороже в 1000 раз' },
+    ])
+    expect(result).toEqual({ accepted: [], tooMany: false })
   })
 
   it('отбрасывает незнакомый id, цену ≤ 0, NaN, Infinity и товар без цены подбора', () => {
@@ -62,21 +86,29 @@ describe('pickPriceCorrections', () => {
 
   it('повтор id — берётся первая правка', () => {
     const result = pickPriceCorrections(four, [
-      { id: 'b', unitPrice: 10, reason: 'первая' },
-      { id: 'b', unitPrice: 0.5, reason: 'вторая' },
+      { id: 'b', unitPrice: 0.5, reason: 'первая' },
+      { id: 'b', unitPrice: 0.1, reason: 'вторая' },
     ])
-    expect(result).toEqual({ accepted: [{ id: 'b', unitPrice: 10, reason: 'первая' }], tooMany: false })
+    expect(result).toEqual({ accepted: [{ id: 'b', unitPrice: 0.5, reason: 'первая' }], tooMany: false })
+  })
+
+  it('повтор id — первая запись решает, даже если она подъём и отброшена', () => {
+    const result = pickPriceCorrections(four, [
+      { id: 'b', unitPrice: 10, reason: 'подъём' },
+      { id: 'b', unitPrice: 0.5, reason: 'снижение' },
+    ])
+    expect(result).toEqual({ accepted: [], tooMany: false })
   })
 
   it('возвращает цену и причину без изменений, в порядке ответа ИИ', () => {
     const result = pickPriceCorrections(four, [
       { id: 'd', unitPrice: 0.37, reason: 'Совок пластиковый, не стальной' },
-      { id: 'a', unitPrice: 12.345, reason: 'Набор из 6 штук' },
+      { id: 'a', unitPrice: 0.2345, reason: 'Цена за штуку, не за набор' },
     ])
     expect(result).toEqual({
       accepted: [
         { id: 'd', unitPrice: 0.37, reason: 'Совок пластиковый, не стальной' },
-        { id: 'a', unitPrice: 12.345, reason: 'Набор из 6 штук' },
+        { id: 'a', unitPrice: 0.2345, reason: 'Цена за штуку, не за набор' },
       ],
       tooMany: false,
     })
@@ -84,7 +116,7 @@ describe('pickPriceCorrections', () => {
 
   it('ровно половина товаров — правки применяются', () => {
     const result = pickPriceCorrections(four, [
-      { id: 'a', unitPrice: 5, reason: '' },
+      { id: 'a', unitPrice: 0.2, reason: '' },
       { id: 'b', unitPrice: 0.5, reason: '' },
     ])
     expect(result.tooMany).toBe(false)
@@ -92,23 +124,34 @@ describe('pickPriceCorrections', () => {
   })
 
   it('больше половины товаров — дело в кассе: ни одной правки', () => {
+    // Из 4 товаров 3 снижения от ×3: 1 → 0.2, 2 → 0.5, 3 → 1.
     const result = pickPriceCorrections(four, [
-      { id: 'a', unitPrice: 5, reason: '' },
+      { id: 'a', unitPrice: 0.2, reason: '' },
       { id: 'b', unitPrice: 0.5, reason: '' },
-      { id: 'c', unitPrice: 30, reason: '' },
+      { id: 'c', unitPrice: 1, reason: '' },
     ])
     expect(result).toEqual({ accepted: [], tooMany: true })
   })
 
   it('предел считается по принятым правкам: мелкая правка не в счёт', () => {
-    // 3 предложены, c: 3 → 4 (меньше чем ×2) отброшена — принято 2 из 4.
+    // 3 предложены, c: 3 → 2 (меньше чем ×3) отброшена — принято 2 из 4.
     const result = pickPriceCorrections(four, [
-      { id: 'a', unitPrice: 5, reason: '' },
+      { id: 'a', unitPrice: 0.2, reason: '' },
       { id: 'b', unitPrice: 0.5, reason: '' },
-      { id: 'c', unitPrice: 4, reason: '' },
+      { id: 'c', unitPrice: 2, reason: '' },
     ])
     expect(result.tooMany).toBe(false)
     expect(result.accepted.map((item) => item.id)).toEqual(['a', 'b'])
+  })
+
+  it('предел считается по принятым правкам: подъёмы не в счёт', () => {
+    // Из 4 товаров: c 3 → 1 (снижение ×3) и два подъёма ×5 — принято одно снижение.
+    const result = pickPriceCorrections(four, [
+      { id: 'a', unitPrice: 5, reason: 'подъём' },
+      { id: 'c', unitPrice: 1, reason: 'снижение' },
+      { id: 'b', unitPrice: 10, reason: 'подъём' },
+    ])
+    expect(result).toEqual({ accepted: [{ id: 'c', unitPrice: 1, reason: 'снижение' }], tooMany: false })
   })
 
   it('пустой ответ ИИ — правок нет', () => {

@@ -255,6 +255,22 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
     setNotes(value?.notes ?? {}); setExplanations(value?.explanations ?? []); setCheck(value?.check)
   })
 
+  // Строки, которых не коснётся распределение, сохраняют цену из текущего результата.
+  const rowsOf = (calculated: GoodsCalculationResult): Row[] => calculated.items.map((resultItem, index) => {
+    const item = items[index] ?? ({} as GoodsItemInput)
+    return { result: resultItem, item: { ...item, pricePerPair: resultItem.pricePerPair || item.pricePerPair || '' } }
+  })
+
+  // «Вернуть прежнюю цену»: товар строки больше не исправляется проверкой ИИ. Подбор заново запускает вызывающий.
+  function rejectCheck(index: number) {
+    if (!result || !check) return
+    // ponytail: у строки без названия ключ — номер строки (row:N); после вставки или удаления строк выше отмена
+    // съедет на соседнюю строку. Нужен устойчивый ключ — если такие строки начнут исправляться проверкой.
+    const key = productKeys(rowsOf(result))[index]
+    if (!key || check.rejected?.includes(key)) return
+    setCheck({ ...check, rejected: [...(check.rejected ?? []), key] })
+  }
+
   // Режим последнего подбора: для повтора с 4 знаками из предупреждения (после входа — ИИ).
   const lastMode = useRef<BudgetMode>('ai')
   async function run(mode: BudgetMode, decimals: PriceDecimals = priceDecimals) {
@@ -265,11 +281,7 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
     setRunning(mode)
     lastMode.current = mode
     try {
-      // Строки, которых не коснётся распределение, сохраняют цену из текущего результата.
-      const rows: Row[] = result.items.map((resultItem, index) => {
-        const item = items[index] ?? ({} as GoodsItemInput)
-        return { result: resultItem, item: { ...item, pricePerPair: resultItem.pricePerPair || item.pricePerPair || '' } }
-      })
+      const rows = rowsOf(result)
       const groups = budgetGroups(rows, access)
       const free = groups.filter((group) => group.fixedPrice === null)
 
@@ -404,6 +416,8 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
       let corrections = new Map<string, { was: number; now: number; reason: string }>()
       // Проверка выполнена (новый или сохранённый ответ) — после подбора пишется строка итога.
       let checked = false
+      // Сколько предложений ИИ отброшено, потому что человек вернул товару прежнюю цену.
+      let declined = 0
 
       let { outcome, problem } = await pick(rows, access)
       // Без ответа ИИ по оценке цен проверки нет: подбор шёл не по ценам ИИ, сохранённая пропорция к нему не относится.
@@ -419,6 +433,7 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
         const keyOf = new Map(products.map((product) => [product.id, product.key]))
         // Цены-кандидаты ИИ. Сохранённый ответ — без запроса: правка относительная (цена ИИ к подобранной
         // на момент проверки) и применяется в той же пропорции к новой подобранной цене.
+        // Старые сохранённые подъёмы (price > base) дают кандидата выше новой цены — их отсеивает отбор (только снижение).
         let suggested: CheckedPrice[] | null = null
         if (savedCheck) {
           suggested = savedCheck.prices.flatMap((item) => {
@@ -439,15 +454,20 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
         }
         if (suggested) {
           checked = true
-          // Порог ×2 — по цене, округлённой до знаков подбора: такой она встанет в смету.
-          const { accepted, tooMany } = pickPriceCorrections(current, suggested.map((item) => ({ ...item, unitPrice: item.unitPrice > 0 ? stepPrice(item.unitPrice) : item.unitPrice })))
+          // Товары, где человек вернул прежнюю цену, не исправляются и не идут в подсчёт «больше половины».
+          const rejected = new Set(check?.rejected)
+          const open = suggested.filter((item) => !rejected.has(keyOf.get(item.id) ?? ''))
+          declined = suggested.length - open.length
+          // Порог ×3, только снижение — по цене, округлённой до знаков подбора: такой она встанет в смету.
+          const { accepted, tooMany } = pickPriceCorrections(current, open.map((item) => ({ ...item, unitPrice: item.unitPrice > 0 ? stepPrice(item.unitPrice) : item.unitPrice })))
           if (tooMany) setNotice(noticeText = 'Проверка ИИ: спорных цен больше половины — похоже, дело в размере кассы; цены оставлены как подобраны')
           if (!savedCheck) {
             // Новый ответ сохраняется сразу (и когда с правками в кассу не попасть): цена ИИ без округления
             // и подобранная цена на момент проверки. Повтор id в ответе — первая запись, как в отборе.
             const raw = new Map<string, number>()
             suggested.forEach((item) => { if (!raw.has(item.id)) raw.set(item.id, item.unitPrice) })
-            setCheck({ signature: composition, prices: accepted.map((item) => ({ key: keyOf.get(item.id) ?? '', price: String(raw.get(item.id)), base: String(current[item.id]), reason: item.reason })) })
+            // Список отменённых человеком переживает смену состава товаров.
+            setCheck({ signature: composition, prices: accepted.map((item) => ({ key: keyOf.get(item.id) ?? '', price: String(raw.get(item.id)), base: String(current[item.id]), reason: item.reason })), ...(check?.rejected?.length ? { rejected: check.rejected } : {}) })
           }
           const fixes = accepted.map((item) => ({ key: keyOf.get(item.id) ?? '', price: item.unitPrice, reason: item.reason }))
           if (fixes.length > 0) {
@@ -489,7 +509,7 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
         // Товар без названия — по коду, как в пояснениях.
         const product = productByKey.get(key)
         return { name: product?.name || (product && !product.code.startsWith('row:') ? product.code : '—'), was, now }
-      })))
+      }), declined))
       setNotes(nextNotes)
       setExplanations(nextExplanations)
       setSummary({ status: outcome.status, budget: amount, total: outcome.total, gap: outcome.gap, fixedRows: outcome.fixedRows, evaluations: spent })
@@ -502,7 +522,7 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
     }
   }
 
-  return { budget, setBudget, gapMin, gapMax, gapMode, setGapMin, setGapMax, setGapMode, priceDecimals, setPriceDecimals, resetGap, gap, running, evaluations, summary, warning, notice, notes, explanations, run, reset, lastMode: lastMode.current }
+  return { budget, setBudget, gapMin, gapMax, gapMode, setGapMin, setGapMax, setGapMode, priceDecimals, setPriceDecimals, resetGap, gap, running, evaluations, summary, warning, notice, notes, explanations, run, reset, rejectCheck, lastMode: lastMode.current }
 }
 
 export type BudgetDistributionState = ReturnType<typeof useBudgetDistribution>

@@ -373,6 +373,56 @@ test('проверка цен ИИ хранится в смете: повтор�
   expect(asked, 'после перезагрузки ответ проверки взят из сметы').toHaveLength(1)
 })
 
+test('проверка цен ИИ: «Вернуть прежнюю цену» — без подтверждения, цена первого подбора, правка больше не применяется', async ({ page, apiAs }) => {
+  const { asked, fix } = await mockCheckOneOutlier(page)
+  const api = await apiAs('invoicer')
+  const id = await fourWithoutPrices(page, api)
+  const priceOf = async (index: number) => Number((await priceField(page, index).inputValue()).replace(/\s/g, '').replace(',', '.'))
+  const fixedRow = page.getByRole('row').filter({ hasText: FIXED_NAME })
+  const checkedDots = page.locator('.ai-dot--checked')
+
+  await page.getByRole('button', { name: 'Подобрать цены ИИ' }).click()
+  await expect(page.locator('.budget-notice')).toContainText('Проверка ИИ исправила цены (1):', { timeout: 30_000 })
+  const was = checkedPrice(asked[0])
+  await expect(page.locator('.budget-notice')).toHaveText(`Проверка ИИ исправила цены (1): ${FIXED_NAME} ${was} → ${fix.shown}`)
+  await expect(priceField(page, 2)).toHaveValue(fix.shown)
+  await expect(fixedRow.locator('.ai-dot--checked')).toHaveCount(1)
+
+  // Карточка строки — щелчок по номеру строки; под заметкой проверки — «Вернуть прежнюю цену».
+  await fixedRow.locator('td.rs-num').click()
+  const card = page.locator('aside.rp')
+  await expect(card).toContainText(`Проверка ИИ: было ${was}, ИИ поставил ${fix.shown} — ${FIX_REASON}`)
+  await card.getByRole('button', { name: 'Вернуть прежнюю цену' }).click()
+
+  // Окна подтверждения нет: подбор идёт сразу, у строки — цена первого подбора («было»), точка обычная.
+  await expect(page.getByRole('button', { name: 'Заменить' })).toHaveCount(0)
+  await expect(page.locator('.budget-notice')).toHaveText('Проверка ИИ: правок нет, отменено вами: 1', { timeout: 30_000 })
+  await expect(priceField(page, 2)).toHaveValue(was)
+  await expect(checkedDots).toHaveCount(0)
+  await expect(fixedRow.getByRole('img', { name: 'Цена оценена ИИ', exact: true })).toHaveCount(1)
+  await expectRestInGap(page)
+  expect(asked, 'сохранённый ответ проверки не запрашивается повторно').toHaveLength(1)
+
+  // Отмена — в смете на сервере: после перезагрузки и подбора с другой кассой правка тоже не применяется.
+  await expect.poll(async () => JSON.stringify(await (await api.get(`/api/goods-estimates/${id}`)).json()), { timeout: 20_000 }).toContain('"rejected":[')
+  await expect(page.locator('.rs-save-state')).toContainText('Сохранено', { timeout: 20_000 })
+  await page.reload()
+  await expect(page.getByRole('region', { name: 'Итоги расчёта' })).toBeVisible()
+  const cash = page.getByLabel('Касса растаможки, USD')
+  await cash.click()
+  await cash.fill('1200')
+  await expect(cash).toHaveValue('1200')
+  await page.getByRole('button', { name: 'Подобрать цены ИИ' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Заменить' }).click()
+  // Цены ставятся в строки только в конце подбора: цена выше «было» — подбор с кассой 1200 закончен
+  // (с правкой ИИ она была бы примерно в 3,5 раза ниже).
+  await expect.poll(() => priceOf(2), { timeout: 30_000 }).toBeGreaterThan(Number(was.replace(',', '.')))
+  await expect(page.locator('.budget-notice')).toHaveText('Проверка ИИ: правок нет, отменено вами: 1')
+  await expect(checkedDots).toHaveCount(0)
+  await expectRestInGap(page)
+  expect(asked, 'тот же состав товаров — проверка не повторяется').toHaveLength(1)
+})
+
 test('проверка цен ИИ недоступна: сообщение, цены первого подбора остаются', async ({ page, apiAs }) => {
   let checks = 0
   await page.route(/\/api\/estimates\/price-check/, async (route) => {
@@ -401,8 +451,8 @@ test('проверка цен ИИ: спорных цен больше поло�
   await page.route(/\/api\/estimates\/price-check/, async (route) => {
     const body = route.request().postDataJSON() as CheckBody
     asked.push(body)
-    // Три товара из четырёх «в 3 раза дороже».
-    const prices = body.groups.flatMap((group) => group.products.map((product) => ({ id: product.id, code: group.code, unitPrice: product.unitPrice * 3, reason: `${E2E} дороже` }))).slice(0, 3)
+    // Три товара из четырёх «в 4 раза дешевле» (проверка только снижает, от ×3).
+    const prices = body.groups.flatMap((group) => group.products.map((product) => ({ id: product.id, code: group.code, unitPrice: product.unitPrice / 4, reason: `${E2E} дешевле` }))).slice(0, 3)
     await route.fulfill({ json: { prices } })
   })
   const api = await apiAs('invoicer')

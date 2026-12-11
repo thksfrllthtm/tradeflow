@@ -340,6 +340,14 @@ export function ResultStep({
     void budget.run(mode, decimals)
   }
 
+  // «Вернуть прежнюю цену» в карточке строки: без подтверждения (человек сам нажал), цены прошлого подбора
+  // сбрасываются, после пересчёта — подбор заново; проверка ИИ этот товар больше не исправляет.
+  function rejectCheck(index: number) {
+    budget.rejectCheck(index)
+    setPendingRun('ai')
+    onRestoreInitial()
+  }
+
   useEffect(() => {
     if (!pendingRun || loading) return
     setPendingRun(null)
@@ -439,6 +447,7 @@ export function ResultStep({
             onClose={() => setPanelOpen(false)}
             priceField={<label className="rp-price-field">{priceInput(selectedRow.index, false, itsMode ? 'ИТС, USD за 1 кг' : 'Цена за штуку, USD', selectedRow.problems.some((problem) => problem.kind === 'price'))}<i>{itsMode ? 'USD/кг' : 'USD'}</i></label>}
             aiNote={selectedRow.aiNote}
+            onRejectCheck={!fixedValue && !wtoActive(sir) && budgetAmount(budget) !== null && budget.gap !== null && budget.running === null && pendingRun === null && changedFromRows(items, result).includes(selectedRow.index) ?() => rejectCheck(selectedRow.index) : undefined}
             edited={!itsMode && !selectedRow.item.excluded && !selectedRow.aiNote && priceDiffers(items[selectedRow.index]?.sourcePricePerPair, priceOf(selectedRow.index))}
             sirMode={sirMode}
             itsMode={itsMode}

@@ -9,6 +9,7 @@ import { nameParts } from '@/shared/tnved/codes'
 import { GoodsCalculationResult, GoodsItemInput } from '@/shared/types/goods'
 import { AntiDumpingChooser, AntiDumpingInfo } from './AntiDumpingChooser'
 import { RowProblem } from '../../lib/errorGroups'
+import { PRICE_CHECK_NOTE } from '../../lib/priceCheck'
 import { displayNumber, dutyRateText, fixedNumber, itemNames, rowPaymentKzt, sirTitle, vatRateText } from '../../lib/resultValues'
 
 // Вес — один знак после запятой: «20 230,0 кг».
@@ -30,6 +31,8 @@ type Props = {
   // Поле цены — то же, что в таблице (общая логика правки).
   priceField: ReactNode
   aiNote?: string
+  // «Вернуть прежнюю цену» у товара, исправленного проверкой ИИ (нет — подбор сейчас невозможен, кнопки нет).
+  onRejectCheck?: () => void
   edited: boolean
   sirMode: boolean
   // По ИТС в блоке цены — поле ИТС строки, USD за 1 кг.
@@ -44,7 +47,7 @@ type Props = {
 
 // Панель выбранной строки справа (на узком экране — выезжающая): код и ставки, цена с пояснением ИИ,
 // количество и вес, расчёт по строке, включение строки в расчёт.
-export function RowPanel({ item, source, index, problems, antiDumpingInfo, position, count, onPrev, onNext, onClose, priceField, aiNote, edited, sirMode, itsMode, loading, onChangeCode, onAgent, onToggleIncluded, onAntiDumpingChoice }: Props) {
+export function RowPanel({ item, source, index, problems, antiDumpingInfo, position, count, onPrev, onNext, onClose, priceField, aiNote, onRejectCheck, edited, sirMode, itsMode, loading, onChangeCode, onAgent, onToggleIncluded, onAntiDumpingChoice }: Props) {
   const names = itemNames(item, source)
   const code = item.code || source?.code || ''
   const snapshot = item.directorySnapshot
@@ -118,6 +121,7 @@ export function RowPanel({ item, source, index, problems, antiDumpingInfo, posit
       {priceField}
       {priceProblem && <p className="rp-field-todo">Укажите цену</p>}
       {aiNote && <p className="rp-muted">{aiNote}</p>}
+      {onRejectCheck && aiNote?.startsWith(PRICE_CHECK_NOTE) && <button type="button" className="button-link" onClick={onRejectCheck} disabled={loading} title="Отменить правку ИИ для этого товара: цены подберутся заново, проверка ИИ этот товар больше не исправляет">Вернуть прежнюю цену</button>}
       {edited && <p className="rp-muted">В Excel: {formatMoney(source?.sourcePricePerPair, 'USD')}</p>}
       {sirMode && <p className="rp-muted">{item.sir ? `ТС по СУР: ${fixedNumber(item.sir.pricePerKgUsd, 2)} USD/кг × ${fixedNumber(item.sir.weightKg, 1)} кг. Цена инвойса на ТС не влияет` : item.sirIndicator ? `Индикатор СУР ${fixedNumber(item.sirIndicator.pricePerKgUsd, 2)} USD/кг есть, но ТС по нему не посчитана (нет веса или ТС задана вручную)` : 'Для кода нет индикатора СУР — строка считается по инвойсу'}</p>}
     </section>

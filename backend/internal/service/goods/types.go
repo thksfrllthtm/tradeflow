@@ -79,9 +79,11 @@ type GoodsBudgetState struct {
 }
 
 // GoodsBudgetCheck — выбросы, найденные проверкой цен ИИ (пустой Prices — выбросов нет).
+// Rejected — ключи товаров, для которых человек отменил правку ИИ и вернул прежнюю цену.
 type GoodsBudgetCheck struct {
 	Signature string                  `json:"signature"`
 	Prices    []GoodsBudgetCheckPrice `json:"prices"`
+	Rejected  []string                `json:"rejected,omitempty"`
 }
 
 // GoodsBudgetCheckPrice — цена ИИ и причина для товара Key. Base — подобранная цена на момент проверки:

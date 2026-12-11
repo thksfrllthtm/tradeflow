@@ -180,7 +180,7 @@ func TestDeepSeekCheckSendsProgramPricesWithCheckPrompt(t *testing.T) {
 			t.Fatalf("expected system and user messages, got %v", body["messages"])
 		}
 		system, _ := messages[0].(map[string]any)["content"].(string)
-		if !strings.Contains(system, "очевидные выбросы") || strings.Contains(system, "Одна марка, разные модели") {
+		if !strings.Contains(system, "только слишком дорогие товары") || !strings.Contains(system, "цены не повышай") || strings.Contains(system, "Одна марка, разные модели") {
 			t.Errorf("system prompt must be the price check prompt, got %s", system)
 		}
 		user, _ := json.Marshal(messages[1])

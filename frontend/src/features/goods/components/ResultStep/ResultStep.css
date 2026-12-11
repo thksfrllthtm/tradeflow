@@ -152,6 +152,8 @@
 .rp-block-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .rs-step .rp button.rp-code, .rp .rp-code { justify-self: start; margin: 0 0 0 -4px; color: var(--tf-text); font-family: var(--tf-mono); font-size: var(--fs-lg); font-weight: 500; letter-spacing: 0; }
 .rp-muted { margin: 0; color: var(--tf-muted); font-size: var(--fs-md); line-height: var(--lh-text); overflow-wrap: anywhere; }
+/* «Вернуть прежнюю цену» под заметкой проверки ИИ — по левому краю, не на всю ширину. */
+.rp-block > .button-link { justify-self: start; }
 .rp-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
 /* Пошлина и НДС — общие .chip (base.css); цифры — шрифтом чисел. */
 .rp-chips .chip { font-family: var(--tf-num); }

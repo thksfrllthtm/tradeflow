@@ -66,7 +66,8 @@ export type BudgetSaved = { amount: string; gapMin: string; gapMax: string; gapM
 // Ответ проверки цен ИИ для состава товаров (signature — подпись запроса): принятые правки по ключу
 // товара, цена ИИ строкой без округления и подобранная цена на момент проверки (base): при другой кассе
 // правка применяется в той же пропорции к новой подобранной цене. Пустой список — правок нет, повторно не спрашивать.
-export type BudgetPriceCheck = { signature: string; prices: { key: string; price: string; base: string; reason: string }[] }
+// rejected — ключи товаров, где человек вернул прежнюю цену: проверка их больше не исправляет.
+export type BudgetPriceCheck = { signature: string; prices: { key: string; price: string; base: string; reason: string }[]; rejected?: string[] }
 // Цены по инвойсу, запомненные на время «По ИТП» и «По ИТС» (там цена в результате очищается), по id строки:
 // цена и цена строки сметы (base) в момент перехода.
 export type InvoicePrices = Record<string, { price: string; base: string }>

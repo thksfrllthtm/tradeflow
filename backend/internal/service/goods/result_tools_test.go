@@ -87,11 +87,32 @@ func TestDraftPatchKeepsPriceCheck(t *testing.T) {
 	if strings.Contains(string(change.Input), `"check"`) {
 		t.Fatalf("empty check must be omitted: %s", change.Input)
 	}
+	// Отменённые человеком правки ИИ хранятся в проверке и читаются обратно; без отмен поле не пишется.
+	tools := `{"budget":{"check":{"signature":"row-2:0.42","prices":[{"key":"row-2","price":"0.1","base":"0.42","reason":"дорого"}],"rejected":["row-2"]}}}`
+	if err := prepareInputPatch(map[string]json.RawMessage{"resultTools": json.RawMessage(tools)}, &change); err != nil {
+		t.Fatal(err)
+	}
+	record, err := decodeGoodsEstimate(repository.GoodsEstimate{InputSnapshot: repository.JSON(change.Input)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if check := record.Input.ResultTools.Budget.Check; len(check.Rejected) != 1 || check.Rejected[0] != "row-2" {
+		t.Fatalf("rejected = %+v (input %s)", check.Rejected, change.Input)
+	}
+	encoded, err := json.Marshal(GoodsBudgetCheck{Signature: "s", Prices: []GoodsBudgetCheckPrice{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), `"rejected"`) {
+		t.Fatalf("empty rejected must be omitted: %s", encoded)
+	}
 	for name, tools := range map[string]string{
-		"check строкой":   `{"budget":{"check":"нет выбросов"}}`,
-		"цена не строкой": `{"budget":{"check":{"signature":"s","prices":[{"key":"row-1","price":0.2}]}}}`,
-		"base не строкой": `{"budget":{"check":{"signature":"s","prices":[{"key":"row-1","price":"0.2","base":0.42}]}}}`,
-		"prices объектом": `{"budget":{"check":{"signature":"s","prices":{"row-1":"0.2"}}}}`,
+		"check строкой":    `{"budget":{"check":"нет выбросов"}}`,
+		"rejected строкой": `{"budget":{"check":{"signature":"s","prices":[],"rejected":"row-1"}}}`,
+		"rejected числами": `{"budget":{"check":{"signature":"s","prices":[],"rejected":[1]}}}`,
+		"цена не строкой":  `{"budget":{"check":{"signature":"s","prices":[{"key":"row-1","price":0.2}]}}}`,
+		"base не строкой":  `{"budget":{"check":{"signature":"s","prices":[{"key":"row-1","price":"0.2","base":0.42}]}}}`,
+		"prices объектом":  `{"budget":{"check":{"signature":"s","prices":{"row-1":"0.2"}}}}`,
 	} {
 		if err := prepareInputPatch(map[string]json.RawMessage{"resultTools": json.RawMessage(tools)}, &change); err == nil {
 			t.Fatalf("%s: испорченное состояние должно отклоняться", name)

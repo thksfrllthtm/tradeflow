@@ -95,7 +95,7 @@ func TestClaudeCheckUsesCheckPrompt(t *testing.T) {
 			t.Errorf("unexpected model %v", body["model"])
 		}
 		system, _ := json.Marshal(body["system"])
-		if !strings.Contains(string(system), "очевидные выбросы") || strings.Contains(string(system), "Одна марка, разные модели") {
+		if !strings.Contains(string(system), "только слишком дорогие товары") || strings.Contains(string(system), "Одна марка, разные модели") {
 			t.Errorf("system prompt must be the price check prompt, got %s", system)
 		}
 		messages, _ := json.Marshal(body["messages"])
