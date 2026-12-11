@@ -3,7 +3,7 @@ import { GoodsCalculationResult, GoodsItemInput, SirParams } from '@/shared/type
 import { Button } from '@/shared/components/Button/Button'
 import { DownloadIcon, SaveIcon } from '@/shared/components/icons'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { BudgetMeter, BudgetRunButton, BudgetStatus, budgetAmount, RunMode } from '../BudgetTool/BudgetTool'
+import { BudgetMeter, BudgetNotice, BudgetRunButton, BudgetStatus, budgetAmount, RunMode } from '../BudgetTool/BudgetTool'
 import { BudgetDistributionState } from '../../hooks/useBudgetDistribution'
 import { changedFromExcel, changedFromRows, priceDiffers, shownPrice } from '../../lib/priceChanges'
 import { PriceField } from '../../lib/resultPriceActions'
@@ -395,6 +395,8 @@ export function ResultStep({
         {/* Бюджет и подбор цен — в нижней строке справа; по ИТП и по СУР цены не подбираются. */}
         {!fixedValue && <>
           {!wtoActive(sir) && <BudgetMeter budget={budget} totalUsd={notCalculated ? null : customsPaymentsUsd(result)} />}
+          {/* key: новое сообщение — окошко закрыто, даже если прошлое оставили открытым. */}
+          {!blocking && <BudgetNotice key={budget.notice} text={budget.notice} />}
           <BudgetRunButton budget={budget} disabled={loading || pendingRun !== null} primary={noPrices && !hasCodeProblems} blockedReason={codeFirst ?? nothingToPrice} wto={wtoActive(sir)} onRun={startRun} onUndo={onUndoPrices} canUndo={canUndoPrices} onRestore={restoreInitial} canRestore={replaceable > 0} />
         </>}
       </SirControls>} />

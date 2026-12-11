@@ -423,13 +423,26 @@ test('проверка цен ИИ: выбросов нет — подсказк
   })
   const api = await apiAs('invoicer')
   await fourWithoutPrices(page, api)
+  // Сообщение подбора — значок в строке кассы, а не строка над таблицей: таблица не сдвигается.
+  const table = page.getByRole('region', { name: 'Строки расчёта' })
+  const tableTop = (await table.boundingBox())?.y
 
   await page.getByRole('button', { name: 'Подобрать цены ИИ' }).click()
   await expect(page.locator('.budget-notice')).toHaveText('Проверка ИИ: выбросов нет', { timeout: 30_000 })
   expect(checks).toBe(1)
+  expect((await table.boundingBox())?.y, 'сообщение подбора не сдвигает таблицу').toBe(tableTop)
   await expectRestInGap(page)
   await expect(page.getByRole('img', { name: 'Цена исправлена проверкой ИИ' })).toHaveCount(0)
   await expect(page.getByRole('img', { name: 'Цена оценена ИИ', exact: true })).toHaveCount(4)
+
+  // Текст сообщения — в окошке по нажатию на значок; Esc закрывает.
+  const notice = page.getByRole('dialog', { name: 'Сообщение подбора цен' })
+  await expect(notice).toHaveCount(0)
+  await page.locator('.budget-notice').click()
+  await expect(notice).toBeVisible()
+  await expect(notice).toHaveText('Проверка ИИ: выбросов нет')
+  await page.keyboard.press('Escape')
+  await expect(notice).toHaveCount(0)
 })
 
 test('подбор без кассы: курсор уходит в поле «Касса», запросов нет', async ({ page, apiAs }) => {

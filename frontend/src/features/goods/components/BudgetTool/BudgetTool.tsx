@@ -4,8 +4,8 @@ import { decimalText, moneyText } from '@/shared/lib/rounding'
 import { BudgetDistributionState } from '../../hooks/useBudgetDistribution'
 import { NumberField } from '@/shared/components/NumberField/NumberField'
 import { Button } from '@/shared/components/Button/Button'
-import { ChevronDownIcon, SparkleIcon } from '@/shared/components/icons'
-import { Popover } from '@/shared/components/Popover/Popover'
+import { ChevronDownIcon, InfoIcon, SparkleIcon } from '@/shared/components/icons'
+import { Popover, usePopover } from '@/shared/components/Popover/Popover'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { BUDGET_MAX_GAP, BUDGET_MIN_GAP } from '../../lib/distributeBudget'
@@ -141,15 +141,29 @@ export function BudgetRunButton({ budget, disabled: busyOuter, primary, blockedR
   </div>
 }
 
-// Сообщение и предупреждение подбора. Итог — в подсказке полосы бюджета, пояснения цен — в панели строки.
+// Сообщение подбора — значок у кассы: по нажатию окошко с текстом. Строкой над таблицей не выводим — она сдвигала таблицу.
+export function BudgetNotice({ text }: { text: string }) {
+  const { anchor, open, toggle, close } = usePopover()
+  if (!text) return null
+  return <>
+    <button type="button" ref={anchor} className="icon-button sm ghost budget-notice" onClick={toggle} aria-expanded={open} aria-haspopup="dialog" data-tip={text}>
+      <InfoIcon />
+      <span className="sr-only">{text}</span>
+    </button>
+    <Popover anchor={anchor} open={open} onClose={close} align="end" width={320} role="dialog" label="Сообщение подбора цен">
+      <p className="budget-notice-text">{text}</p>
+    </Popover>
+  </>
+}
+
+// Предупреждение подбора. Сообщение — значок BudgetNotice в строке кассы, итог — в подсказке полосы бюджета, пояснения цен — в панели строки.
 export function BudgetStatus({ budget, onFourDecimals }: { budget: BudgetDistributionState; onFourDecimals: () => void }) {
   // «У всех строк цена уже задана…» не показываем: замену цен спрашивает подтверждение у кнопки подбора.
   const warning = budget.warning.startsWith('У всех строк цена уже задана') ? '' : budget.warning
-  if (!budget.notice && !warning) return null
+  if (!warning) return null
   // Цены упёрлись в 0,01 — предложить подбор заново с 4 знаками.
   const fourDecimals = budget.priceDecimals < 4 && warning.startsWith('Даже при минимальных ценах')
   return <div className="budget-status">
-    {budget.notice && <p className="budget-notice">{budget.notice}</p>}
     {warning && <Alert tone="warn" className={fourDecimals ? 'budget-alert-action' : undefined} action={fourDecimals ? <Button variant="secondary" size="sm" onClick={onFourDecimals} disabled={budget.running !== null}>Подобрать с 4 знаками</Button> : undefined}>{warning}</Alert>}
   </div>
 }

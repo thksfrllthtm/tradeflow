@@ -41,7 +41,9 @@
 /* Предупреждение с кнопкой: текст и кнопка по центру строки, кнопка не сжимается. */
 .alert.budget-alert-action { align-items: center; }
 .alert.budget-alert-action > button { flex: none; }
-.budget-notice { margin: 0; color: var(--tf-warn-text); font-size: var(--fs-md); }
+/* Сообщение подбора — значок у кассы, текст — в поповере по нажатию. */
+.icon-button.budget-notice { flex: none; color: var(--tf-warn-text); }
+.budget-notice-text { margin: 0; padding: 12px; color: var(--tf-text); font-size: var(--fs-md); line-height: var(--lh-text); overflow-wrap: break-word; }
 
 /* Маркер «цена оценена ИИ». */
 .ai-dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--tf-ai); vertical-align: middle; cursor: help; }
