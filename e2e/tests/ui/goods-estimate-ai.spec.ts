@@ -223,6 +223,7 @@ test('подбор «По товарам» (ИИ, подставной отве�
   // Фильтр строк — радиогруппа «Какие строки показать» (раньше были вкладки).
   await expect(page.getByRole('radio', { name: /Цена оценена\s*2/ })).toBeVisible()
   expect(checks, 'два товара — проверки цен ИИ нет').toBe(0)
+  await expect(page.getByText('Проверка ИИ: выбросов нет')).toHaveCount(0)
 })
 
 test('подбор «По товарам» при недоступном ИИ: сообщение и цены подобраны обычным способом', async ({ page, apiAs }) => {
@@ -282,6 +283,10 @@ async function mockCheckOneOutlier(page: Page) {
   return { asked, fix }
 }
 
+// Подобранная цена FIXED_NAME из тела запроса проверки — как в подсказке: запятая, без хвостовых нулей.
+const checkedPrice = (body: CheckBody) =>
+  String(body.groups.flatMap((group) => group.products).find((product) => product.name === FIXED_NAME)?.unitPrice).replace('.', ',')
+
 async function expectRestInGap(page: Page) {
   const rest = await restUsd(page)
   expect(rest).toBeGreaterThanOrEqual(GAP_MIN)
@@ -294,7 +299,7 @@ test('проверка цен ИИ: выброс исправлен — цена
   await fourWithoutPrices(page, api)
 
   await page.getByRole('button', { name: 'Подобрать цены ИИ' }).click()
-  await expect(page.locator('.budget-notice')).toHaveText('Проверка ИИ исправила цены: 1', { timeout: 30_000 })
+  await expect(page.locator('.budget-notice')).toContainText('Проверка ИИ исправила цены (1):', { timeout: 30_000 })
   expect(asked).toHaveLength(1)
   expect(asked[0].currency).toBe('USD')
   const products = asked[0].groups.flatMap((group) => group.products)
@@ -302,11 +307,16 @@ test('проверка цен ИИ: выброс исправлен — цена
   for (const product of products) expect(product.unitPrice, product.name).toBeGreaterThan(0)
 
   expect(fix.shown).toMatch(/^\d+(,\d{1,2})?$/)
+  // «Было» — подобранная цена товара, отправленная на проверку; «стало» — цена в строке.
+  const was = checkedPrice(asked[0])
+  await expect(page.locator('.budget-notice')).toHaveText(`Проверка ИИ исправила цены (1): ${FIXED_NAME} ${was} → ${fix.shown}`)
   await expect(priceField(page, 2)).toHaveValue(fix.shown)
-  await expect(page.getByRole('img', { name: 'Цена оценена ИИ' })).toHaveCount(4)
-  await expect(page.getByRole('row').filter({ hasText: FIXED_NAME }).getByRole('img', { name: 'Цена оценена ИИ' }))
-    .toHaveAttribute('title', `Цена оценена ИИ: Проверка ИИ: ${FIX_REASON}`)
-  // У остальных — пояснение первого ответа ИИ.
+  await expect(page.getByRole('img', { name: 'Цена оценена ИИ', exact: true })).toHaveCount(3)
+  const fixedRow = page.getByRole('row').filter({ hasText: FIXED_NAME })
+  await expect(fixedRow.getByRole('img', { name: 'Цена оценена ИИ', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('img', { name: 'Цена исправлена проверкой ИИ' })).toHaveCount(1)
+  await expect(fixedRow.getByRole('img', { name: 'Цена исправлена проверкой ИИ' }))
+    .toHaveAttribute('title', `Проверка ИИ: было ${was}, ИИ поставил ${fix.shown} — ${FIX_REASON}`)  // У остальных — пояснение первого ответа ИИ.
   await expect(page.getByRole('row').filter({ hasText: `${E2E} товар 1` }).getByRole('img', { name: 'Цена оценена ИИ' }))
     .toHaveAttribute('title', `Цена оценена ИИ: ${E2E} оценка цены`)
   await expectRestInGap(page)
@@ -319,8 +329,9 @@ test('проверка цен ИИ хранится в смете: повтор�
   const priceOf = async (index: number) => Number((await priceField(page, index).inputValue()).replace(/\s/g, '').replace(',', '.'))
 
   await page.getByRole('button', { name: 'Подобрать цены ИИ' }).click()
-  await expect(page.locator('.budget-notice')).toHaveText('Проверка ИИ исправила цены: 1', { timeout: 30_000 })
+  await expect(page.locator('.budget-notice')).toContainText('Проверка ИИ исправила цены (1):', { timeout: 30_000 })
   expect(asked).toHaveLength(1)
+  await expect(page.locator('.budget-notice')).toHaveText(`Проверка ИИ исправила цены (1): ${FIXED_NAME} ${checkedPrice(asked[0])} → ${fix.shown}`)
   await expect(priceField(page, 2)).toHaveValue(fix.shown)
   // Исправленный товар к другому товару того же кода (подобран заново вторым подбором).
   const ratio1000 = await priceOf(2) / await priceOf(3)
@@ -335,7 +346,7 @@ test('проверка цен ИИ хранится в смете: повтор�
   await page.getByRole('button', { name: 'Подобрать цены ИИ' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Заменить' }).click()
   await expect(page.locator('.budget-rest')).toBeVisible({ timeout: 30_000 })
-  await expect(page.locator('.budget-notice')).toHaveText('Проверка ИИ исправила цены: 1')
+  await expect(page.locator('.budget-notice')).toContainText('Проверка ИИ исправила цены (1):')
   await expectRestInGap(page)
   expect(asked, 'тот же состав товаров — проверка не повторяется').toHaveLength(1)
   // Правка относительная: цена исправленного товара растёт вместе с уровнем цен, а не остаётся прежней.
@@ -356,7 +367,7 @@ test('проверка цен ИИ хранится в смете: повтор�
   await page.getByRole('button', { name: 'Подобрать цены ИИ' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Заменить' }).click()
   await expect(page.locator('.budget-rest')).toBeVisible({ timeout: 30_000 })
-  await expect(page.locator('.budget-notice')).toHaveText('Проверка ИИ исправила цены: 1')
+  await expect(page.locator('.budget-notice')).toContainText('Проверка ИИ исправила цены (1):')
   await expect(priceField(page, 2)).toHaveValue(shown)
   await expectRestInGap(page)
   expect(asked, 'после перезагрузки ответ проверки взят из сметы').toHaveLength(1)
@@ -402,6 +413,23 @@ test('проверка цен ИИ: спорных цен больше поло�
   expect(asked).toHaveLength(1)
   await expectRestInGap(page)
   await expect(page.locator('.ai-dot[title*="Проверка ИИ"]')).toHaveCount(0)
+})
+
+test('проверка цен ИИ: выбросов нет — подсказка, точки проверки нет, цены первого подбора', async ({ page, apiAs }) => {
+  let checks = 0
+  await page.route(/\/api\/estimates\/price-check/, async (route) => {
+    checks++
+    await route.fulfill({ json: { prices: [] } })
+  })
+  const api = await apiAs('invoicer')
+  await fourWithoutPrices(page, api)
+
+  await page.getByRole('button', { name: 'Подобрать цены ИИ' }).click()
+  await expect(page.locator('.budget-notice')).toHaveText('Проверка ИИ: выбросов нет', { timeout: 30_000 })
+  expect(checks).toBe(1)
+  await expectRestInGap(page)
+  await expect(page.getByRole('img', { name: 'Цена исправлена проверкой ИИ' })).toHaveCount(0)
+  await expect(page.getByRole('img', { name: 'Цена оценена ИИ', exact: true })).toHaveCount(4)
 })
 
 test('подбор без кассы: курсор уходит в поле «Касса», запросов нет', async ({ page, apiAs }) => {

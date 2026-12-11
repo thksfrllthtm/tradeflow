@@ -9,6 +9,7 @@ import { Popover } from '@/shared/components/Popover/Popover'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { BUDGET_MAX_GAP, BUDGET_MIN_GAP } from '../../lib/distributeBudget'
+import { PRICE_CHECK_NOTE } from '../../lib/priceCheck'
 import './BudgetTool.css'
 
 const money = (value: number) => formatRuNumber(moneyText(value))
@@ -154,6 +155,10 @@ export function BudgetStatus({ budget, onFourDecimals }: { budget: BudgetDistrib
 }
 
 // Точка у цены, оценённой ИИ («По товарам»); пояснение — при наведении и в панели строки.
+// Цена, исправленная проверкой ИИ, — точка другого цвета, в подсказке прежняя цена и причина.
 export function AiDot({ note }: { note?: string }) {
-  return note ? <span className="ai-dot" title={`Цена оценена ИИ: ${note}`} role="img" aria-label="Цена оценена ИИ" /> : null
+  if (!note) return null
+  return note.startsWith(PRICE_CHECK_NOTE)
+    ? <span className="ai-dot ai-dot--checked" title={note} role="img" aria-label="Цена исправлена проверкой ИИ" />
+    : <span className="ai-dot" title={`Цена оценена ИИ: ${note}`} role="img" aria-label="Цена оценена ИИ" />
 }

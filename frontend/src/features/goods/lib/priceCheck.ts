@@ -1,3 +1,5 @@
+import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
+import { decimalText } from '@/shared/lib/rounding'
 import { BudgetRowAccess } from './distributeBudget'
 
 // Проверка цен ИИ после подбора «По товарам»: ИИ видит готовые цены и называет явные выбросы.
@@ -23,6 +25,31 @@ export function pickPriceCorrections(current: Record<string, number>, suggested:
   })
   if (accepted.length > Object.keys(current).length * PRICE_CHECK_MAX_SHARE) return { accepted: [], tooMany: true }
   return { accepted, tooMany: false }
+}
+
+// Начало заметки строки, цену которой исправила проверка: по нему точка у цены другого цвета.
+export const PRICE_CHECK_NOTE = 'Проверка ИИ: '
+
+// Цена как в таблице: до 4 знаков без хвостовых нулей, запятая («0,12»).
+const priceText = (value: number) => formatRuNumber(decimalText(value, 4))
+
+// Заметка исправленной строки: «Проверка ИИ: было 0,33, ИИ поставил 0,12 — причина».
+export function checkNote(was: number, now: number, reason: string): string {
+  return `${PRICE_CHECK_NOTE}было ${priceText(was)}, ИИ поставил ${priceText(now)} — ${reason}`
+}
+
+// Название не длиннее 40 символов; режем по символам, а не по половинкам эмодзи и редких иероглифов.
+const shortName = (name: string) => {
+  const chars = [...name]
+  return chars.length > 40 ? `${chars.slice(0, 40).join('')}…` : name
+}
+
+// Строка итога проверки:«выбросов нет» или первые 5 правок «Название было → стало» и «и ещё K».
+export function checkSummary(fixes: { name: string; was: number; now: number }[]): string {
+  if (fixes.length === 0) return 'Проверка ИИ: выбросов нет'
+  const shown = fixes.slice(0, 5).map(({ name, was, now }) => `${shortName(name)} ${priceText(was)} → ${priceText(now)}`)
+  if (fixes.length > shown.length) shown.push(`и ещё ${fixes.length - shown.length}`)
+  return `Проверка ИИ исправила цены (${fixes.length}): ${shown.join('; ')}`
 }
 
 // Доступ, где строки с пометкой (исправленный товар) — своя группа: фиксируется только этот товар,

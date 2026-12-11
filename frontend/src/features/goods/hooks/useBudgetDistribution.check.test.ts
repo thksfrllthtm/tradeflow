@@ -59,6 +59,10 @@ function oneOutlier() {
 const sentPrice = (call: number, name: string) =>
   checkPrices.mock.calls[call][0].flatMap((group) => group.products).find((product) => product.name === name)?.unitPrice ?? NaN
 
+// Цена в подсказке: русский формат с запятой (цены подбора — до 2 знаков, у числа нет хвостовых нулей).
+const ru = (value: number | string) => String(Number(value)).replace('.', ',')
+const NO_OUTLIERS = 'Проверка ИИ: выбросов нет'
+
 // Как калькулятор: то, что хук отдал в onSave, возвращается ему в saved (смета).
 // ownPrices — своя цена строки в результате (по номеру строки), как введённая вручную.
 function setup(rows = goods, initial?: BudgetSaved, ownPrices: Record<number, string> = {}) {
@@ -106,10 +110,15 @@ describe('useBudgetDistribution: проверка цен ИИ', () => {
     expect(gap).toBeGreaterThanOrEqual(35)
     expect(gap).toBeLessThanOrEqual(45)
 
-    expect(hook.result.current.notice).toBe('Проверка ИИ исправила цены: 1')
-    expect(hook.result.current.notes[2]).toBe(`Проверка ИИ: ${REASON}`)
+    // «Было» — подобранная цена «Товар 3», отправленная на проверку; «стало» — цена в строке.
+    const was = ru(sentPrice(0, 'Товар 3'))
+    expect(was).toBe('70')
+    expect(hook.result.current.notice).toBe(`Проверка ИИ исправила цены (1): Товар 3 ${was} → ${ru(fix.shown)}`)
+    expect(hook.result.current.notice).toBe('Проверка ИИ исправила цены (1): Товар 3 70 → 20')
+    const note = `Проверка ИИ: было ${was}, ИИ поставил ${ru(fix.shown)} — ${REASON}`
+    expect(hook.result.current.notes[2]).toBe(note)
     expect(hook.result.current.notes[0]).toBe('оценка ИИ')
-    expect(hook.result.current.explanations.find((item) => item.rows.includes(3))).toMatchObject({ price: fix.shown, reason: `Проверка ИИ: ${REASON}` })
+    expect(hook.result.current.explanations.find((item) => item.rows.includes(3))).toMatchObject({ price: fix.shown, reason: note })
 
     const check = savedChecks().at(-1)
     expect(check?.signature).toMatch(/^[0-9a-z]+-[0-9a-z]+$/)
@@ -127,7 +136,8 @@ describe('useBudgetDistribution: проверка цен ИИ', () => {
     expect(apply).toHaveBeenCalledTimes(2)
     expect(apply.mock.calls[1][0][2].pricePerPair).toBe(fix.shown)
     expect(apply.mock.calls[1][0].map((item) => item.pricePerPair)).toEqual(apply.mock.calls[0][0].map((item) => item.pricePerPair))
-    expect(hook.result.current.notice).toBe('Проверка ИИ исправила цены: 1')
+    expect(hook.result.current.notice).toBe(`Проверка ИИ исправила цены (1): Товар 3 ${ru(sentPrice(0, 'Товар 3'))} → ${ru(fix.shown)}`)
+    expect(hook.result.current.notice).toBe('Проверка ИИ исправила цены (1): Товар 3 70 → 20')
   })
 
   it('тот же состав товаров при другой кассе — проверка не повторяется, правка в той же пропорции к новому уровню цен', async () => {
@@ -144,8 +154,7 @@ describe('useBudgetDistribution: проверка цен ИИ', () => {
     const gap = 1200 - totalUsd(items)
     expect(gap).toBeGreaterThanOrEqual(35)
     expect(gap).toBeLessThanOrEqual(45)
-    expect(hook.result.current.notice).toBe('Проверка ИИ исправила цены: 1')
-    expect(hook.result.current.notes[2]).toBe(`Проверка ИИ: ${REASON}`)
+    const { notice, notes } = hook.result.current
     cleanup()
 
     // Подобранная цена «Товар 3» первого подбора при кассе 1200 — из отдельного запуска с той же кассой,
@@ -162,6 +171,10 @@ describe('useBudgetDistribution: проверка цен ИИ', () => {
     const expected = Math.round(level * fix.raw / base * 100) / 100
     expect(Number(items[2].pricePerPair)).toBeCloseTo(expected, 9)
     expect(items[2].pricePerPair).not.toBe(fix.shown)
+
+    // В подсказке и заметке — подобранная цена первого подбора при кассе 1200 и цена в строке.
+    expect(notice).toBe(`Проверка ИИ исправила цены (1): Товар 3 ${ru(level)} → ${ru(items[2].pricePerPair)}`)
+    expect(notes[2]).toBe(`Проверка ИИ: было ${ru(level)}, ИИ поставил ${ru(items[2].pricePerPair)} — ${REASON}`)
   })
 
   it.each([
@@ -185,7 +198,7 @@ describe('useBudgetDistribution: проверка цен ИИ', () => {
     expect(picked / aiPrice).toBeGreaterThanOrEqual(2)
     expect(apply).toHaveBeenCalledTimes(1)
     expect(Number(apply.mock.calls[0][0][2].pricePerPair)).toBe(picked)
-    expect(hook.result.current.notice).toBe('')
+    expect(hook.result.current.notice).toBe(NO_OUTLIERS)
     expect(Object.values(hook.result.current.notes).some((note) => note.startsWith('Проверка ИИ'))).toBe(false)
     expect(savedChecks().at(-1)?.prices).toEqual([])
   })
@@ -227,7 +240,7 @@ describe('useBudgetDistribution: проверка цен ИИ', () => {
     expect(apply).toHaveBeenCalledTimes(1)
     expect(apply.mock.calls[0][0][2].pricePerPair).not.toBe(fix.shown)
     expect(Number(apply.mock.calls[0][0][2].pricePerPair)).toBe(firstPick)
-    expect(hook.result.current.notice).toBe('')
+    expect(hook.result.current.notice).toBe(NO_OUTLIERS)
     expect(Object.values(hook.result.current.notes).some((note) => note.startsWith('Проверка ИИ'))).toBe(false)
   })
 
@@ -247,7 +260,7 @@ describe('useBudgetDistribution: проверка цен ИИ', () => {
     expect(checkPrices).toHaveBeenCalledTimes(1)
     expect(apply).toHaveBeenCalledTimes(1)
     expect(apply.mock.calls[0][0][2].pricePerPair).toBe('15')
-    expect(hook.result.current.notice).toBe('')
+    expect(hook.result.current.notice).toBe(NO_OUTLIERS)
     expect(Object.values(hook.result.current.notes).some((note) => note.startsWith('Проверка ИИ'))).toBe(false)
     expect(hook.result.current.explanations.some((item) => item.reason.startsWith('Проверка ИИ'))).toBe(false)
   })
@@ -284,7 +297,8 @@ describe('useBudgetDistribution: проверка цен ИИ', () => {
     expect(suggestPrices).toHaveBeenCalledTimes(2)
     expect(checkPrices).toHaveBeenCalledTimes(1)
     expect(apply.mock.calls[0][0][2].pricePerPair).toBe(fix.shown)
-    expect(hook.result.current.notice).toBe('Проверка ИИ исправила цены: 1')
+    expect(hook.result.current.notice).toBe('Проверка ИИ исправила цены (1): Товар 3 70 → 20')
+    expect(hook.result.current.notes[2]).toBe(`Проверка ИИ: было 70, ИИ поставил 20 — ${REASON}`)
   })
 
   it('ошибка проверки: подсказка, цены первого подбора, ответ не сохранён — следующий подбор спрашивает снова', async () => {
@@ -321,18 +335,37 @@ describe('useBudgetDistribution: проверка цен ИИ', () => {
     expect(checkPrices).toHaveBeenCalledTimes(1)
   })
 
+  it('новый ответ ИИ без правок — «выбросов нет», цены первого подбора, пометок проверки нет', async () => {
+    checkPrices.mockResolvedValue([])
+    const { hook, apply, run, savedChecks } = setup()
+    await run()
+
+    expect(checkPrices).toHaveBeenCalledTimes(1)
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.notice).toBe(NO_OUTLIERS)
+    expect(hook.result.current.notes).toEqual({ 0: 'оценка ИИ', 1: 'оценка ИИ', 2: 'оценка ИИ', 3: 'оценка ИИ' })
+    expect(savedChecks().at(-1)?.prices).toEqual([])
+
+    // Повтор по сохранённому пустому ответу — без запроса, тоже «выбросов нет».
+    await run()
+    expect(checkPrices).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.notice).toBe(NO_OUTLIERS)
+  })
+
   it('два товара — проверки нет', async () => {
-    const { apply, run } = setup(goods.slice(1, 3))
+    const { hook, apply, run } = setup(goods.slice(1, 3))
     await run()
     expect(apply).toHaveBeenCalledTimes(1)
     expect(checkPrices).not.toHaveBeenCalled()
+    expect(hook.result.current.notice).toBe('')
   })
 
   it('математический подбор — ни оценки, ни проверки ИИ', async () => {
-    const { apply, run } = setup()
+    const { hook, apply, run } = setup()
     await run('math')
     expect(apply).toHaveBeenCalledTimes(1)
     expect(suggestPrices).not.toHaveBeenCalled()
     expect(checkPrices).not.toHaveBeenCalled()
+    expect(hook.result.current.notice).toBe('')
   })
 })

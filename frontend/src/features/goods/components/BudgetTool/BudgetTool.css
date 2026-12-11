@@ -45,6 +45,7 @@
 
 /* Маркер «цена оценена ИИ». */
 .ai-dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--tf-ai); vertical-align: middle; cursor: help; }
+.ai-dot--checked { background: var(--tf-info); } /* цена исправлена проверкой ИИ */
 .budget-settings-note { margin: -8px 0 0; color: var(--tf-muted); font-size: var(--fs-sm); }
 .budget-settings hr { width: 100%; margin: 0; border: 0; border-top: 1px solid var(--tf-border-inner); }
 .budget-settings .budget-settings-item { margin-top: -6px; }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BudgetRowAccess, distributeBudget } from './distributeBudget'
-import { lockedAccess, pickPriceCorrections, PRICE_CHECK_MAX_SHARE, PRICE_CHECK_MIN_PRODUCTS, PRICE_CHECK_MIN_RATIO } from './priceCheck'
+import { checkNote, checkSummary, lockedAccess, pickPriceCorrections, PRICE_CHECK_MAX_SHARE, PRICE_CHECK_MIN_PRODUCTS, PRICE_CHECK_MIN_RATIO, PRICE_CHECK_NOTE } from './priceCheck'
 
 type Row = { code: string; quantity: number; price?: string; excluded?: boolean; name?: string; lock?: string }
 
@@ -113,6 +113,50 @@ describe('pickPriceCorrections', () => {
 
   it('пустой ответ ИИ — правок нет', () => {
     expect(pickPriceCorrections(four, [])).toEqual({ accepted: [], tooMany: false })
+  })
+})
+
+describe('checkSummary', () => {
+  it('правок нет — «выбросов нет»', () => {
+    expect(checkSummary([])).toBe('Проверка ИИ: выбросов нет')
+  })
+
+  it('одна правка: название, было → стало', () => {
+    expect(checkSummary([{ name: 'Товар 3', was: 70, now: 20 }])).toBe('Проверка ИИ исправила цены (1): Товар 3 70 → 20')
+  })
+
+  it('дробные цены — с запятой, до 4 знаков, без хвостовых нулей', () => {
+    expect(checkSummary([
+      { name: 'Ложка', was: 0.33, now: 0.12 },
+      { name: 'Вилка', was: 85.39, now: 24.4 },
+      { name: 'Нож', was: 1.2345, now: 0.5 },
+    ])).toBe('Проверка ИИ исправила цены (3): Ложка 0,33 → 0,12; Вилка 85,39 → 24,4; Нож 1,2345 → 0,5')
+  })
+
+  it('больше 5 правок — первые 5 и «и ещё K», в скобках — все', () => {
+    const fixes = Array.from({ length: 7 }, (_, index) => ({ name: `Т${index + 1}`, was: index + 1, now: (index + 1) * 2 }))
+    expect(checkSummary(fixes)).toBe('Проверка ИИ исправила цены (7): Т1 1 → 2; Т2 2 → 4; Т3 3 → 6; Т4 4 → 8; Т5 5 → 10; и ещё 2')
+  })
+
+  it('ровно 5 правок — без «и ещё»', () => {
+    const fixes = Array.from({ length: 5 }, (_, index) => ({ name: `Т${index + 1}`, was: 1, now: 3 }))
+    expect(checkSummary(fixes)).not.toContain('и ещё')
+  })
+
+  it('название длиннее 40 символов обрезается до 40 и «…», ровно 40 — нет', () => {
+    const forty = 'А'.repeat(40)
+    expect(checkSummary([{ name: forty, was: 1, now: 3 }])).toBe(`Проверка ИИ исправила цены (1): ${forty} 1 → 3`)
+    expect(checkSummary([{ name: `${forty}Б`, was: 1, now: 3 }])).toBe(`Проверка ИИ исправила цены (1): ${forty}… 1 → 3`)
+  })
+})
+
+describe('checkNote', () => {
+  it('«Проверка ИИ: было X, ИИ поставил Y — причина»', () => {
+    const note = checkNote(0.33, 0.12, 'пластиковый, не стальной')
+    expect(note).toBe('Проверка ИИ: было 0,33, ИИ поставил 0,12 — пластиковый, не стальной')
+    expect(PRICE_CHECK_NOTE).toBe('Проверка ИИ: ')
+    expect(note.startsWith(PRICE_CHECK_NOTE)).toBe(true)
+    expect(checkNote(70, 20, 'дешевле')).toBe('Проверка ИИ: было 70, ИИ поставил 20 — дешевле')
   })
 })
 

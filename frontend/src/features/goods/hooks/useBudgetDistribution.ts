@@ -5,7 +5,7 @@ import { BudgetExplanation, BudgetPriceCheck, BudgetSaved, BudgetSummary, GoodsC
 import { pricingApi, PriceGroupInput, SuggestedPrice } from '../pricingApi'
 import { BUDGET_MAX_GAP, BUDGET_MIN_GAP, BudgetGroup, budgetGroups, BudgetRowAccess, distributeBudget } from '../lib/distributeBudget'
 import { GroupFacts, limitProductSpread, resolveWeights } from '../lib/budgetWeights'
-import { CheckedPrice, checkSignature, lockedAccess, pickPriceCorrections, PRICE_CHECK_MIN_PRODUCTS } from '../lib/priceCheck'
+import { CheckedPrice, checkNote, checkSignature, checkSummary, lockedAccess, pickPriceCorrections, PRICE_CHECK_MIN_PRODUCTS } from '../lib/priceCheck'
 import { useSavedSnapshot } from './useSavedSnapshot'
 
 type BudgetMode = 'math' | 'ai'
@@ -400,8 +400,10 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
       // Ответ проверки хранится в смете по подписи состава товаров (первый запрос ИИ).
       const composition = mode === 'ai' && request.length > 0 ? checkSignature(signature) : ''
       const savedCheck = composition && check?.signature === composition ? check : null
-      // Принятые правки проверки по ключу товара: причина для пояснений.
-      let corrections = new Map<string, string>()
+      // Принятые правки проверки по ключу товара: прежняя и зафиксированная цена, причина — для пояснений.
+      let corrections = new Map<string, { was: number; now: number; reason: string }>()
+      // Проверка выполнена (новый или сохранённый ответ) — после подбора пишется строка итога.
+      let checked = false
 
       let { outcome, problem } = await pick(rows, access)
       // Без ответа ИИ по оценке цен проверки нет: подбор шёл не по ценам ИИ, сохранённая пропорция к нему не относится.
@@ -436,6 +438,7 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
           }
         }
         if (suggested) {
+          checked = true
           // Порог ×2 — по цене, округлённой до знаков подбора: такой она встанет в смету.
           const { accepted, tooMany } = pickPriceCorrections(current, suggested.map((item) => ({ ...item, unitPrice: item.unitPrice > 0 ? stepPrice(item.unitPrice) : item.unitPrice })))
           if (tooMany) setNotice(noticeText = 'Проверка ИИ: спорных цен больше половины — похоже, дело в размере кассы; цены оставлены как подобраны')
@@ -452,7 +455,7 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
             if (second.outcome.status === 'nothing') setNotice(noticeText = 'Проверка ИИ: правки не применены — с ними в кассу не попасть')
             else {
               ({ outcome, problem } = second)
-              corrections = new Map(fixes.map((item) => [item.key, item.reason]))
+              corrections = new Map(fixes.map((item) => [item.key, { was: current[idOf.get(item.key) ?? ''] ?? 0, now: stepPrice(item.price), reason: item.reason }]))
             }
           }
         }
@@ -466,7 +469,7 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
       // Пояснения — только к строкам, цену которых поставил подбор (строки со своей ценой не менялись).
       // У исправленных товаров — причина проверки и зафиксированная цена.
       const reasons = new Map(answered.map(({ product, reason }) => [product.key, reason]))
-      corrections.forEach((reason, key) => reasons.set(key, `Проверка ИИ: ${reason}`))
+      corrections.forEach(({ was, now, reason }, key) => reasons.set(key, checkNote(was, now, reason)))
       const nextNotes: Record<number, string> = {}
       const nextExplanations: AiExplanation[] = []
       products.forEach((product) => {
@@ -482,7 +485,11 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
           rows: changed.map((index) => index + 1),
         })
       })
-      if (corrections.size > 0 && !noticeText) setNotice(`Проверка ИИ исправила цены: ${corrections.size}`)
+      if (checked && !noticeText) setNotice(checkSummary([...corrections].map(([key, { was, now }]) => {
+        // Товар без названия — по коду, как в пояснениях.
+        const product = productByKey.get(key)
+        return { name: product?.name || (product && !product.code.startsWith('row:') ? product.code : '—'), was, now }
+      })))
       setNotes(nextNotes)
       setExplanations(nextExplanations)
       setSummary({ status: outcome.status, budget: amount, total: outcome.total, gap: outcome.gap, fixedRows: outcome.fixedRows, evaluations: spent })
