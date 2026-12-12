@@ -3,7 +3,7 @@
    прокрутка; шапка и столбцы «№», «Фото» и «Артикул» таблицы закреплены), полоса заполнения, нижняя строка. */
 
 /* Шапка файла одной строкой: «Все файлы», название (длинное — многоточие) и лист; путь файла по центру; действия справа.
-   Уже 1100px — путь своей строкой под ними. */
+   Уже 1100px (с четырьмя остановками — уже 1300px) — путь своей строкой под ними. */
 .mk-head { display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: 8px 16px; min-height: var(--h-md); }
 .mk-head-file { display: flex; flex: 0 1 auto; align-items: center; gap: 8px; min-width: 0; }
 .mk-head h1 { min-width: 0; margin: 0; overflow: hidden; color: var(--tf-text); font-size: var(--fs-xl); font-weight: 600; line-height: var(--lh-tight); text-overflow: ellipsis; white-space: nowrap; }
@@ -17,15 +17,26 @@
 .mk-sheet-pick select:disabled { background: transparent; color: var(--tf-faint); cursor: not-allowed; }
 .mk-sheet-pick .icon { position: absolute; top: 50%; right: 6px; color: var(--tf-text-2); transform: translateY(-50%); pointer-events: none; }
 .mk-sheet-pick:has(select:disabled) .icon { color: var(--tf-faint); }
-/* Путь — всё место между файлом и действиями; ширина не от содержимого (container-type), не уже остановок (~360px):
-   при длинном названии сжимается файл (многоточие), а не путь. */
-.mk-head .mk-path { flex: 1 1 0; min-width: 360px; justify-content: center; }
+/* Путь — всё место между файлом и действиями; ширина не от содержимого (container-type), поэтому «не уже остановок»
+   задано числом: три остановки (клиент) — 420px, четыре (сотрудник) — 580px. При длинном названии сжимается файл
+   (многоточие), а не путь. Новая остановка или длиннее подпись — пересчитать оба числа и пороги ниже. */
+.mk-head .mk-path { flex: 1 1 0; min-width: 420px; justify-content: center; }
+.mk-head .mk-path:has(.mk-path-stop ~ .mk-path-stop ~ .mk-path-stop ~ .mk-path-stop) { min-width: 580px; }
 .mk-head-actions { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
 /* Занятость действия из меню «⋯» — тихий текст перед кнопкой. */
 .mk-head-busy { color: var(--tf-text-2); font-size: var(--fs-sm); white-space: nowrap; }
+/* Путь своей строкой: файл и действия остаются в одной строке, пока названию есть 240px (длинное — многоточие);
+   уже — действия уходят под название. */
 @media (max-width: 1099px) {
   .mk-head { flex-wrap: wrap; }
-  .mk-head .mk-path { order: 1; flex-basis: 100%; min-width: 0; justify-content: flex-start; }
+  .mk-head-file { flex: 1 1 240px; }
+  .mk-head .mk-path { order: 1; flex-basis: 100%; flex-wrap: wrap; min-width: 0; justify-content: flex-start; }
+}
+/* Четыре остановки шире: путь уходит своей строкой раньше, иначе названию файла не остаётся места. */
+@media (max-width: 1299px) {
+  .mk-head:has(.mk-path-stop ~ .mk-path-stop ~ .mk-path-stop ~ .mk-path-stop) { flex-wrap: wrap; }
+  .mk-head:has(.mk-path-stop ~ .mk-path-stop ~ .mk-path-stop ~ .mk-path-stop) .mk-head-file { flex: 1 1 240px; }
+  .mk-head .mk-path:has(.mk-path-stop ~ .mk-path-stop ~ .mk-path-stop ~ .mk-path-stop) { order: 1; flex-basis: 100%; flex-wrap: wrap; min-width: 0; justify-content: flex-start; }
 }
 /* Меню «⋯»: пункты видны кнопками (рамка и фон как у .secondary), иконка — по первой строке названия; под названием —
    тихая строка (причина недоступности, пояснение). Недоступный — пунктирная рамка без фона. */
