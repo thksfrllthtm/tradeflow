@@ -146,6 +146,13 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
     <section className="directory-page mkl-page">
       <PageHead title="Маркировки" subtitle={subtitle}
         actions={(admin || !empty) && <>
+          {/* Списки «Мои / Свободные / Все» — в шапке, слева от кнопок: чьи заказы; вкладки карточки ниже — в каком они
+              состоянии. Пустой экран и первая загрузка — без них (списка ещё нет). */}
+          {staff && !empty && !(loading && items.length === 0) && <Segmented role="radiogroup" label="Списки заказов" className="mkl-scope" value={scope} onChange={(value) => { setScope(value); setPage(1) }} options={[
+            { value: 'mine', label: 'Мои', count: scopes.mine },
+            { value: 'free', label: 'Свободные', count: scopes.free, countTone: scopes.free > 0 ? 'warn' : undefined },
+            { value: 'all', label: 'Все', count: scopes.all },
+          ]} />}
           {admin && <Button variant="secondary" onClick={() => navigate(paths.markingRules)}>Правила маркировок</Button>}
           {!empty && <Button className="with-icon" icon={<PlusIcon />} onClick={pick} loading={parsing !== ''} loadingText="Разбираем файл…">Создать заказ на маркировку</Button>}
         </>} />
@@ -166,11 +173,6 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
         // Первая загрузка — только «Загружаем…»: таблица с поиском не мелькает перед зоной загрузки.
         : loading && items.length === 0 ? <p className="loading-text">Загружаем…</p>
         : <>
-          {staff && <Segmented role="radiogroup" label="Списки заказов" className="mkl-scope" value={scope} onChange={(value) => { setScope(value); setPage(1) }} options={[
-            { value: 'mine', label: 'Мои', count: scopes.mine },
-            { value: 'free', label: 'Свободные', count: scopes.free, countTone: scopes.free > 0 ? 'warn' : undefined },
-            { value: 'all', label: 'Все', count: scopes.all },
-          ]} />}
           <section className="card mkl-card" aria-label="Заказы">
             <div className="mkl-card-head">
               <Segmented role="radiogroup" label="Заказы" value={tab} onChange={(value) => { setTab(value); setPage(1) }} options={[

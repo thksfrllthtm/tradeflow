@@ -7,8 +7,8 @@
 .mkl-page > .mkl-card { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 240px; overflow: hidden; }
 .mkl-card .dir-table-wrap { flex: 1 1 auto; min-height: 0; border: 0; border-radius: 0; }
 
-/* Переключатель списков «Мои / Свободные / Все» — по ширине содержимого, не во всю строку. */
-.mkl-page > .mkl-scope { align-self: flex-start; }
+/* Переключатель списков «Мои / Свободные / Все» — в шапке страницы, чуть отделён от кнопок справа. */
+.mkl-scope { margin-right: 8px; }
 
 /* Шапка карточки: вкладки слева, справа — «строк ждут ответа» и поиск. */
 .mkl-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 12px; border-bottom: 1px solid var(--tf-border-inner); }

@@ -604,6 +604,10 @@ describe('MarkingListPage: закрепление заказов за импор
       const { user } = await openList(petr, 'свой.xlsx')
 
       expect(scopes()).toEqual(['Мои2', 'Свободные1', 'Все5'])
+      // Переключатель списков — в шапке страницы, слева от «Создать заказ на маркировку»; вкладки статусов — в карточке.
+      expect(scopeGroup()?.closest('.dir-head-actions')).toBe(screen.getByRole('button', { name: 'Создать заказ на маркировку' }).closest('.dir-head-actions'))
+      expect(scopeGroup()?.closest('.dir-head-actions')).not.toBeNull()
+      expect(statusTabs().closest('.mkl-card')).not.toBeNull()
       expect(scope('Мои').getAttribute('aria-checked')).toBe('true')
       expect(scope('Свободные').querySelector('.count')?.className).toBe('count warn')
       expect(scope('Мои').querySelector('.count')?.className).toBe('count')
