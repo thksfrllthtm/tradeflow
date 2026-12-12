@@ -8277,12 +8277,26 @@ describe('MarkingPage: заказ за импортером', () => {
     const { user } = await openFile(order({ importerId: 8, importerName: 'Пётр' }), importer)
     await chooseOne(user, 'Пол', 3, 'Женский')
 
+    expect(peekMore(() => queryMoreItem('Отказаться от заказа')?.classList.contains('danger'))).toBe(true)
     await moreAction(user, 'Отказаться от заказа')
 
+    expect(confirmSpy).toHaveBeenCalledWith('Отказаться от заказа?')
     await waitFor(() => expect(releaseFile).toHaveBeenCalledWith(12))
     expect(saveFile).toHaveBeenCalledTimes(1)
     expect(saveFile.mock.invocationCallOrder[0]).toBeLessThan(releaseFile.mock.invocationCallOrder[0])
     await waitFor(() => expect(window.location.pathname).toBe('/marking'))
+  })
+
+  it('«Отказаться от заказа»: в подтверждении отказались — ни досылки, ни releaseFile, остаёмся на заказе', async () => {
+    window.history.replaceState(null, '', '/marking/12')
+    confirmSpy.mockReturnValue(false)
+    const { user } = await openFile(order({ importerId: 8, importerName: 'Пётр' }), importer)
+
+    await moreAction(user, 'Отказаться от заказа')
+
+    expect(confirmSpy).toHaveBeenCalledWith('Отказаться от заказа?')
+    expect(releaseFile).not.toHaveBeenCalled()
+    expect(window.location.pathname).toBe('/marking/12')
   })
 
   it('ошибка «Отказаться от заказа» — сообщение сервера, остаёмся на заказе', async () => {

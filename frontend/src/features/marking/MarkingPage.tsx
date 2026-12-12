@@ -753,8 +753,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     } catch (reason) { setError(refused || errorMessage(reason)) } finally { setWithdrawing(false) }
   }
 
-  // «Отказаться от заказа» (импортер, принявший заказ): дослать правки, освободить — и в список заказов.
+  // «Отказаться от заказа» (импортер, принявший заказ): после подтверждения дослать правки, освободить — и в список заказов.
   async function release() {
+    if (!(await confirm({ title: 'Отказаться от заказа?', text: 'Заказ станет свободным: его сможет взять другой сотрудник. Ваши правки сохранятся.', action: 'Отказаться', danger: true }))) return
     setError('')
     try {
       if (!(await flush())) return
@@ -1276,7 +1277,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               {(moreReturn || moreRelease) && <>
                 {(morePhoto || moreCheck) && <hr />}
                 {moreReturn && <MenuItem icon={<ArrowLeftIcon size={16} />} onClick={() => void returnToClient()} disabled={parsing}>{moreText('Вернуть клиенту на доработку', parsing ? busyReason : '')}</MenuItem>}
-                {moreRelease && <MenuItem icon={<CloseIcon size={16} />} onClick={() => void release()} disabled={parsing}>{moreText('Отказаться от заказа', parsing ? busyReason : '')}</MenuItem>}
+                {moreRelease && <MenuItem danger icon={<CloseIcon size={16} />} onClick={() => void release()} disabled={parsing}>{moreText('Отказаться от заказа', parsing ? busyReason : '')}</MenuItem>}
               </>}
             </Menu>}
             {/* Главная кнопка этапа: вопросы сайта — «Ответить»; проверки не было — «Проверить»; проверено и чисто —

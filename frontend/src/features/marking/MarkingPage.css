@@ -44,6 +44,7 @@
 .mk-more-menu .menu-item { align-items: flex-start; padding-block: 8px; border: 1px solid var(--tf-border); }
 .mk-more-menu .menu-item:not(:disabled) { background: var(--tf-card); }
 .mk-more-menu .menu-item:hover:not(:disabled), .mk-more-menu .menu-item:focus-visible { border-color: var(--tf-muted); background: var(--tf-chip); }
+.mk-more-menu .menu-item.danger:hover:not(:disabled), .mk-more-menu .menu-item.danger:focus-visible { border-color: var(--tf-error-border); background: var(--tf-error-bg); }
 .mk-more-menu .menu-item:disabled { border-style: dashed; }
 .mk-more-menu .menu-item > svg { margin-top: 1px; }
 .mk-more-menu .mk-more-text { display: flex; flex-direction: column; gap: 2px; }
