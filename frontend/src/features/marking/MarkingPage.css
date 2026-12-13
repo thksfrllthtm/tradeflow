@@ -173,7 +173,9 @@
 /* Нижняя строка (под таблицей), всегда одна: кнопка фильтра строк со списком, легенда; справа — столбцы, фильтр
    столбца, «Показано X из Y», исправленное автоматически, сохранение. Строка не переносится: не помещается — сначала
    сжимается чип фильтра столбца (до 72px), потом «Исправлено автоматически» (многоточие), дальше — обрезка справа. */
-.mk-bottombar { display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: 12px; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+/* Строка низкая: поля сверху и снизу по 6px вместо общих 12px (gap страницы) и 16px (нижний отступ страницы). */
+.directory-page.mk-file-page { padding-bottom: 6px; }
+.mk-bottombar { display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: 12px; margin-top: -6px; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .mk-bottombar > * { flex: none; }
 /* Кнопка фильтра строк — компактная фишка: образец цвета, «Строки: …», число, стрелка. */
 .mk-rows-button { gap: 4px; min-height: 0; padding: 2px 8px; }

@@ -1609,7 +1609,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               {rowSwatch(chip)}{chip.label} <span className="count">{rowsIn(chip.value)}</span>
             </MenuItem>)}
           </Menu>
-          <IconButton ref={legendPop.anchor} size="sm" tone="ghost" label="Легенда цветов" aria-haspopup="dialog" aria-expanded={legendPop.open}
+          <IconButton ref={legendPop.anchor} size="xs" tone="ghost" label="Легенда цветов" aria-haspopup="dialog" aria-expanded={legendPop.open}
             onClick={legendPop.toggle}><InfoIcon size={16} /></IconButton>
           <Popover anchor={legendPop.anchor} open={legendPop.open} onClose={legendPop.close} role="dialog" label="Легенда цветов" className="mk-legend">
             <ul>
