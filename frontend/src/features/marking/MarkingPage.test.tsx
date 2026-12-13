@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MockInstance, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ConfirmProvider } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { User } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingFile, MarkingRemark, MarkingRow, markingApi } from './markingApi'
 import { MarkingPage } from './MarkingPage'
@@ -10,7 +11,7 @@ import { MarkingPage } from './MarkingPage'
 vi.mock('./markingApi', () => ({ markingApi: {
   file: vi.fn(), takeCreated: vi.fn(), saveFile: vi.fn(), changeSheet: vi.fn(), checkFile: vi.fn(),
   photos: vi.fn(), photoUrl: vi.fn(), photoKinds: vi.fn(), photoNames: vi.fn(), applyRules: vi.fn(), submitFile: vi.fn(), returnFile: vi.fn(),
-  takeFile: vi.fn(), releaseFile: vi.fn(), withdrawFile: vi.fn(),
+  takeFile: vi.fn(), releaseFile: vi.fn(), withdrawFile: vi.fn(), setStages: vi.fn(), marks: vi.fn(),
   addOption: vi.fn(), renameOption: vi.fn(), deleteOption: vi.fn(),
 } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
@@ -109,6 +110,8 @@ const submitFile = vi.mocked(markingApi.submitFile)
 const returnFile = vi.mocked(markingApi.returnFile)
 const takeFile = vi.mocked(markingApi.takeFile)
 const releaseFile = vi.mocked(markingApi.releaseFile)
+const setStages = vi.mocked(markingApi.setStages)
+const marks = vi.mocked(markingApi.marks)
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -487,7 +490,7 @@ describe('MarkingPage', () => {
       expect(document.querySelector('.dir-head-text p')).toBeNull()
       expect(screen.getByRole('link', { name: 'Все файлы' }).getAttribute('href')).toBe('/marking')
       expect(tabs()).toBe(SAMPLE_TABS)
-      expect(headerTitles()).toEqual(['№', 'Торговая марка', 'Материал верха', 'Пол', 'Размеры'])
+      expect(headerTitles()).toEqual(['№', 'Статус', 'Торговая марка', 'Материал верха', 'Пол', 'Размеры'])
       expect(tableCell(5, 'Торговая марка')).toBe('Adidas')
       expect(screen.queryByLabelText('Excel поставщика')).toBeNull()
     })
@@ -524,18 +527,18 @@ describe('MarkingPage', () => {
 
     // Было: переключатель из трёх и меню «Ещё», потом шесть фишек. Теперь одна кнопка «Строки: …» в нижней строке и
     // список из шести пунктов с образцом цвета ячеек; меню «Ещё» нет, тона у числа нет.
-    it('фильтр строк: кнопка в нижней строке, в списке шесть пунктов «Все · С вопросами · С замечаниями · Правки человека · ИИ · ИИ заменил» с образцом цвета и числом строк; меню фильтров «Ещё» нет', async () => {
+    it('фильтр строк: кнопка в нижней строке, в списке семь пунктов «Все · С вопросами · С замечаниями · Правки человека · ИИ · ИИ заменил · Отклонённые» с образцом цвета и числом строк; меню фильтров «Ещё» нет', async () => {
       const { user } = await openFile()
 
       expect(rowsButton().closest('.mk-bottombar')).toBe(statusBar())
       expect(rowsButton().getAttribute('aria-haspopup')).toBe('menu')
       await user.click(rowsButton())
-      expect(rowsItems().map((item) => item.textContent?.replace(/\s*\d+$/, ''))).toEqual(['Все', 'С вопросами', 'С замечаниями', 'Правки человека', 'ИИ', 'ИИ заменил'])
-      // Образец цвета — скрыт от скринридера; у «Все» — пустой квадрат.
+      expect(rowsItems().map((item) => item.textContent?.replace(/\s*\d+$/, ''))).toEqual(['Все', 'С вопросами', 'С замечаниями', 'Правки человека', 'ИИ', 'ИИ заменил', 'Отклонённые'])
+      // Образец цвета — скрыт от скринридера; у «Все» и «Отклонённых» — пустой квадрат.
       expect(rowsItems().map((item) => item.querySelector('.mk-swatch[aria-hidden="true"]')?.className)).toEqual([
-        'mk-swatch', 'mk-swatch mk-ask', 'mk-swatch mk-swatch-remark', 'mk-swatch mk-fixed', 'mk-swatch mk-ai', 'mk-swatch mk-ai',
+        'mk-swatch', 'mk-swatch mk-ask', 'mk-swatch mk-swatch-remark', 'mk-swatch mk-fixed', 'mk-swatch mk-ai', 'mk-swatch mk-ai', 'mk-swatch',
       ])
-      expect(rowsItems().map((item) => item.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', 'false', 'false', 'false'])
+      expect(rowsItems().map((item) => item.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', 'false', 'false', 'false', 'false'])
       expect(screen.queryByRole('menu', { name: 'Другие фильтры строк' })).toBeNull()
       expect(screen.queryByRole('button', { name: /^Ещё$/ })).toBeNull()
       expect(tabs()).toBe(SAMPLE_TABS)
@@ -852,14 +855,15 @@ describe('MarkingPage', () => {
       ({ top, bottom, left, right, width: right - left, height: bottom - top, x: left, y: top, toJSON: () => ({}) }) as DOMRect
     const place = (element: Element, rect: DOMRect) => { element.getBoundingClientRect = () => rect }
 
-    // Обёртка 100–500 × 0–800; угловая th «Строка» (закреплена и сверху, и слева) — 100–140 × 0–60:
-    // по ней низ шапки (140) и правый край закреплённого столбца (60). Ячейка поля title (по умолчанию «Материал верха»), строка 2 — в заданном месте.
+    // Обёртка 100–500 × 0–800; угловые th «№» и «Статус» (закреплены и сверху, и слева) — 100–140 × 0–30 и 30–60:
+    // по ним низ шапки (140) и правый край закреплённых столбцов (60). Ячейка поля title (по умолчанию «Материал верха»), строка 2 — в заданном месте.
     // Возвращает обёртку для прокрутки.
     function layout(cell: DOMRect, title = 'Материал верха') {
       const table = screen.getByRole('grid')
       const wrap = table.parentElement as HTMLElement
       place(wrap, box(100, 500, 0, 800))
-      place(within(table).getAllByRole('columnheader')[0], box(100, 140, 0, 60))
+      place(within(table).getAllByRole('columnheader')[0], box(100, 140, 0, 30))
+      place(within(table).getByRole('columnheader', { name: 'Статус' }), box(100, 140, 30, 60))
       place(cellButton(title, 2), cell)
       return wrap
     }
@@ -1008,15 +1012,15 @@ describe('MarkingPage', () => {
       const { user } = await openFile(counts())
 
       const headers = within(screen.getByRole('grid')).getAllByRole('columnheader')
-      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
+      expect(headerTitles()).toEqual(['№', 'Статус', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
       // Бейдж с числом вопросов — только у столбцов с вопросами (детская строки 3, пары в коробке строки 2).
       // Видимое число — первый узел бейджа (за ним — скрытый текст для скринридера).
-      expect(headers.map((header) => header.querySelector('.mk-col-ask')?.firstChild?.textContent ?? null)).toEqual([null, null, '1', null, '1', null])
+      expect(headers.map((header) => header.querySelector('.mk-col-ask')?.firstChild?.textContent ?? null)).toEqual([null, null, null, '1', null, '1', null])
       // Полное название — подсказкой на тексте заголовка (span.mk-th), не на th: над бейджем — только его подсказка.
-      expect(headers.map((header) => header.getAttribute('title'))).toEqual(['Номер строки', null, null, null, null, null])
-      expect(headers.slice(1).map((header) => header.querySelector('span.mk-th')?.getAttribute('title') ?? null))
+      expect(headers.map((header) => header.getAttribute('title'))).toEqual(['Номер строки', null, null, null, null, null, null])
+      expect(headers.slice(2).map((header) => header.querySelector('span.mk-th')?.getAttribute('title') ?? null))
         .toEqual([null, 'Продукция для детей/подростков', 'Количество коробок', 'Количество пар в одной коробке', null])
-      expect(headers.slice(1).map((header) => header.querySelector('span.mk-th')?.textContent))
+      expect(headers.slice(2).map((header) => header.querySelector('span.mk-th')?.textContent))
         .toEqual(['Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
       expect(cellButton('Количество коробок', 2).getAttribute('aria-label')).toBe('Количество коробок, строка 1: 10')
       expect(cellButton('Количество пар в одной коробке', 2).textContent).toBe('укажите')
@@ -1031,13 +1035,14 @@ describe('MarkingPage', () => {
       expect(screen.getByRole('grid').classList.contains('mk-pin-article')).toBe(true)
       const article = within(screen.getByRole('grid')).getByRole('columnheader', { name: 'Артикул' })
       expect(article.className).toBe('mk-article')
-      expect(statusClass(tableRow(2).cells[1])).toBe('mk-article')
+      // Ячейки: «№», «Статус», «Артикул», …
+      expect(statusClass(tableRow(2).cells[2])).toBe('mk-article')
       // Артикул строки 3 исправлен автоматически (by пустой) — без зелёного фона, только закрепление.
-      expect([...tableRow(3).cells[1].classList].sort()).toEqual(['mk-article'])
-      expect(tableRow(3).cells[1].title).toBe('Исправлено автоматически')
-      expect([...tableRow(2).cells[1].classList].sort()).toEqual(['mk-article'])
+      expect([...tableRow(3).cells[2].classList].sort()).toEqual(['mk-article'])
+      expect(tableRow(3).cells[2].title).toBe('Исправлено автоматически')
+      expect([...tableRow(2).cells[2].classList].sort()).toEqual(['mk-article'])
       // Другие столбцы не закреплены.
-      expect(statusClass(tableRow(3).cells[2])).toBe('mk-ask')
+      expect(statusClass(tableRow(3).cells[3])).toBe('mk-ask')
       expect(document.querySelectorAll('.mk-article')).toHaveLength(3)
     })
 
@@ -2319,7 +2324,7 @@ describe('MarkingPage', () => {
       // Выбран один пункт — «Правки человека» (отмечен в списке, подпись на кнопке).
       expect(currentFilter()).toBe('Правки человека')
       await user.click(rowsButton())
-      expect(rowsItems().map((item) => item.getAttribute('aria-checked'))).toEqual(['false', 'false', 'false', 'true', 'false', 'false'])
+      expect(rowsItems().map((item) => item.getAttribute('aria-checked'))).toEqual(['false', 'false', 'false', 'true', 'false', 'false', 'false'])
       await user.keyboard('{Escape}')
 
       await pickFilter(user, 'ИИ')
@@ -4715,11 +4720,11 @@ describe('MarkingPage', () => {
 
       await user.click(colsSwitch() as HTMLElement)
       expect(colsText()).toBe('Столбцы: 3 с вопросами из 5')
-      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Пар в коробке'])
+      expect(headerTitles()).toEqual(['№', 'Статус', 'Артикул', 'Детская', 'Пар в коробке'])
 
       await user.click(colsSwitch() as HTMLElement)
       expect(colsText()).toBe('Столбцы: все 5')
-      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
+      expect(headerTitles()).toEqual(['№', 'Статус', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
     })
   })
 
@@ -4761,16 +4766,16 @@ describe('MarkingPage', () => {
     it('по умолчанию все столбцы; набор «С вопросами»: артикул, марка (без вопросов) и поля с вопросами; числа — сколько в наборе и всего', async () => {
       await openFile(counts())
       expect(colsText()).toBe('Столбцы: все 5')
-      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
+      expect(headerTitles()).toEqual(['№', 'Статус', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
       askColumns()
       expect(colsText()).toBe('Столбцы: 3 с вопросами из 5')
-      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Пар в коробке'])
+      expect(headerTitles()).toEqual(['№', 'Статус', 'Артикул', 'Детская', 'Пар в коробке'])
       cleanup()
 
       await openFile(extraCols(1))
       askColumns()
       expect(colsText()).toBe('Столбцы: 4 с вопросами из 5')
-      expect(headerTitles()).toEqual(['№', 'Торговая марка', 'Материал верха', 'Пол', 'Размеры'])
+      expect(headerTitles()).toEqual(['№', 'Статус', 'Торговая марка', 'Материал верха', 'Пол', 'Размеры'])
     })
 
     it('«Все столбцы» показывает все столбцы файла по порядку; обратно — снова набор', async () => {
@@ -4778,12 +4783,12 @@ describe('MarkingPage', () => {
 
       allColumns()
       expect(colsText()).toBe('Столбцы: все 5')
-      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
+      expect(headerTitles()).toEqual(['№', 'Статус', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
       expect(tableCell(3, 'Итого пар')).toBe('30')
 
       askColumns()
       expect(colsText()).toBe('Столбцы: 3 с вопросами из 5')
-      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Пар в коробке'])
+      expect(headerTitles()).toEqual(['№', 'Статус', 'Артикул', 'Детская', 'Пар в коробке'])
     })
 
     it('ответы на все вопросы столбца (и всего файла) его не скрывают: набор прежний, переключатель на месте', async () => {
@@ -4792,12 +4797,12 @@ describe('MarkingPage', () => {
 
       await choose(user, 'Продукция для детей/подростков', 3, 'Нет')
       if (screen.queryByRole('dialog')) await user.keyboard('{Escape}')
-      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Пар в коробке'])
+      expect(headerTitles()).toEqual(['№', 'Статус', 'Артикул', 'Детская', 'Пар в коробке'])
       await user.type(within(await openCell(user, 'Количество пар в одной коробке', 2)).getByRole('textbox'), '12{Enter}')
 
       expect(answerButton()).toBeNull()
       expect(colsText()).toBe('Столбцы: 3 с вопросами из 5')
-      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Пар в коробке'])
+      expect(headerTitles()).toEqual(['№', 'Статус', 'Артикул', 'Детская', 'Пар в коробке'])
       expect(tableCell(2, 'Детская')).toBe('Нет')
       expect(tableCell(2, 'Пар в коробке')).toBe('12')
     })
@@ -4809,7 +4814,7 @@ describe('MarkingPage', () => {
       await openFile(data)
 
       expect(colsSwitch()).toBeNull()
-      expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
+      expect(headerTitles()).toEqual(['№', 'Статус', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
       expect(hiddenText()).toBeNull()
     })
 
@@ -4817,7 +4822,7 @@ describe('MarkingPage', () => {
       await openFile(sample())
 
       expect(colsSwitch()).toBeNull()
-      expect(headerTitles()).toEqual(['№', 'Торговая марка', 'Материал верха', 'Пол', 'Размеры'])
+      expect(headerTitles()).toEqual(['№', 'Статус', 'Торговая марка', 'Материал верха', 'Пол', 'Размеры'])
       expect(hiddenText()).toBeNull()
     })
 
@@ -4861,7 +4866,7 @@ describe('MarkingPage', () => {
 
       expect(colsText()).toBe('Столбцы: 2 с вопросами из 4')
       expect(hiddenText()).toBe('в скрытых столбцах 1 вопрос')
-      expect(headerTitles()).toEqual(['№', 'Артикул', 'Коробок'])
+      expect(headerTitles()).toEqual(['№', 'Статус', 'Артикул', 'Коробок'])
     })
 
     it('→ перепрыгивает скрытый столбец; после последнего видимого — ни с места; в «Все столбцы» — соседний', async () => {
@@ -4936,7 +4941,7 @@ describe('MarkingPage', () => {
 
       askColumns()
 
-      expect(headerTitles()).toEqual(['№', 'Артикул', 'Коробок'])
+      expect(headerTitles()).toEqual(['№', 'Статус', 'Артикул', 'Коробок'])
       expect(activeCell()).toBeNull()
       expect(selected()).toEqual([])
       noDialog()
@@ -4975,7 +4980,7 @@ describe('MarkingPage', () => {
       expect(colsText()).toBe('Столбцы: все 4')
       askColumns()
       expect(colsText()).toBe('Столбцы: 2 с вопросами из 4')
-      expect(headerTitles()).toEqual(['№', 'Артикул', 'Коробок'])
+      expect(headerTitles()).toEqual(['№', 'Статус', 'Артикул', 'Коробок'])
     })
 
     describe('«Оценить по фото» — набор заново, выбор человека остаётся', () => {
@@ -4997,9 +5002,9 @@ describe('MarkingPage', () => {
         await estimate(user)
 
         await waitFor(() => expect(colsText()).toBe('Столбцы: все 5'))
-        expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
+        expect(headerTitles()).toEqual(['№', 'Статус', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
         askColumns()
-        expect(headerTitles()).toEqual(['№', 'Артикул', 'Коробок', 'Пар в коробке', 'Итого пар'])
+        expect(headerTitles()).toEqual(['№', 'Статус', 'Артикул', 'Коробок', 'Пар в коробке', 'Итого пар'])
       })
 
       it('было «С вопросами» — остаётся, с новым набором', async () => {
@@ -5010,7 +5015,7 @@ describe('MarkingPage', () => {
         await estimate(user)
 
         await waitFor(() => expect(colsText()).toBe('Столбцы: 4 с вопросами из 5'))
-        expect(headerTitles()).toEqual(['№', 'Артикул', 'Коробок', 'Пар в коробке', 'Итого пар'])
+        expect(headerTitles()).toEqual(['№', 'Статус', 'Артикул', 'Коробок', 'Пар в коробке', 'Итого пар'])
       })
 
       it('вопросов не осталось — все столбцы, переключателя нет', async () => {
@@ -5024,7 +5029,7 @@ describe('MarkingPage', () => {
 
         await waitFor(() => expect(colsSwitch()).toBeNull())
         await screen.findByRole('grid')
-        expect(headerTitles()).toEqual(['№', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
+        expect(headerTitles()).toEqual(['№', 'Статус', 'Артикул', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
         expect(hiddenText()).toBeNull()
       })
     })
@@ -5632,7 +5637,7 @@ describe('MarkingPage', () => {
       expect(popNote()).toBeNull()
       await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
 
-      expect(screen.queryByText(/^Заполнен/)).toBeNull()
+      expect(screen.queryByText(/^Заполнен. \d/)).toBeNull()
       expect(upperCells()).toEqual(['Текстиль', 'выберите', 'Натуральная кожа', 'иск. кожа'])
     })
 
@@ -5838,8 +5843,9 @@ describe('MarkingPage', () => {
       expect(moreNote('Проверить')).toBeNull()
     })
 
-    it('после проверки замечаний нет — главная «Отправить на получение маркировки» (доступна, по щелчку ничего не делает), «Отправить на модерацию» в меню «⋯» доступна, «Проверить заново» — в строке', async () => {
-      const { user } = await openFile(answered({ check: check([]) }))
+    it('после проверки замечаний нет — главная «Отправить на получение маркировки» (доступна), «Отправить на модерацию» в меню «⋯» доступна, «Проверить заново» — в строке; щелчок — коды всем строкам, кнопка уходит', async () => {
+      const done = answered({ check: check([]) })
+      const { user } = await openFile(done)
       expect(shown()).toEqual([SEND, ...menu()])
       expect(primary()).toEqual([SEND])
       expect(mainButton()).toBe(sendButton())
@@ -5847,21 +5853,16 @@ describe('MarkingPage', () => {
       expect(peekMore(() => moreItem('Отправить на модерацию').disabled)).toBe(false)
       expectCheckOk()
 
-      // Заглушка: щелчок не вызывает ни одного метода API, кнопка на месте и доступна, меню и диалог не открылись.
-      const calls = () => Object.values(markingApi).map((fn) => vi.mocked(fn).mock.calls.length)
-      const before = calls()
-      const path = pathStates()
+      // Один запрос статуса на все строки; ответ — файл, где всем строкам выданы коды: кнопки больше нет.
+      setStages.mockResolvedValue({ ...done, rows: done.rows.map((row) => ({ ...row, stage: 'received' as const, marks: 2 })) })
       await user.click(sendButton() as HTMLButtonElement)
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
 
-      expect(calls()).toEqual(before)
+      await waitFor(() => expect(sendButton()).toBeNull())
+      expect(setStages.mock.calls).toEqual([[12, { all: true, stage: 'received' }]])
       expect([submitFile, saveFile, checkFile].map((fn) => fn.mock.calls.length)).toEqual([0, 0, 0])
-      expect(mainButton()).toBe(sendButton())
-      expect(sendButton()?.disabled).toBe(false)
       expect(moreMenu()).toBeNull()
       expect(screen.queryByRole('dialog')).toBeNull()
-      expect(pathStates()).toBe(path)
-      expect(shown()).toEqual([SEND, ...menu()])
+      expect(shown()).toEqual(menu())
     })
 
     it('после «Принять все подсказки» замечаний не осталось — строка «Замечаний нет», главная «Отправить на получение маркировки», «Проверить» ушла из меню', async () => {
@@ -7007,15 +7008,15 @@ describe('MarkingPage', () => {
 describe('MarkingPage: фото строк', () => {
   const thumb = 'data:image/jpeg;base64,AAAA'
 
-  it('есть фото — столбец «Фото» после «Строка», превью в строке с фото, у строки без фото ячейка пустая', async () => {
+  it('есть фото — столбец «Фото» после «№» и «Статус», превью в строке с фото, у строки без фото ячейка пустая', async () => {
     photos.mockResolvedValue({ 3: thumb })
     await openFile()
 
     await screen.findByRole('button', { name: 'Фото строки 2' })
     expect(photos).toHaveBeenCalledWith(12)
-    expect(headerTitles().slice(0, 3)).toEqual(['№', 'Фото', 'Торговая марка'])
-    expect(tableRow(3).cells[1].querySelector('img')?.getAttribute('src')).toBe(thumb)
-    expect(tableRow(2).cells[1].innerHTML).toBe('')
+    expect(headerTitles().slice(0, 4)).toEqual(['№', 'Статус', 'Фото', 'Торговая марка'])
+    expect(tableRow(3).cells[2].querySelector('img')?.getAttribute('src')).toBe(thumb)
+    expect(tableRow(2).cells[2].innerHTML).toBe('')
     // Индексы ячеек полей не сдвинулись.
     expect(cellButton('Торговая марка', 3).getAttribute('data-cell')).toBe('1|brand')
   })
@@ -7026,10 +7027,10 @@ describe('MarkingPage: фото строк', () => {
     await screen.findByRole('button', { name: 'Фото строки 2' })
 
     expect(screen.getByRole('grid').classList.contains('mk-has-photo')).toBe(true)
-    const photoHead = within(screen.getByRole('grid')).getAllByRole('columnheader')[1]
+    const photoHead = within(screen.getByRole('grid')).getAllByRole('columnheader')[2]
     expect(photoHead.textContent).toBe('Фото')
     expect(photoHead.classList.contains('mk-photo')).toBe(true)
-    for (const row of [2, 3, 4, 5]) expect(tableRow(row).cells[1].classList.contains('mk-photo')).toBe(true)
+    for (const row of [2, 3, 4, 5]) expect(tableRow(row).cells[2].classList.contains('mk-photo')).toBe(true)
     expect(document.querySelectorAll('.mk-photo')).toHaveLength(5)
     cleanup()
 
@@ -7124,7 +7125,7 @@ describe('MarkingPage: поля правила маркировок', () => {
     await user.type(within(dialog('Документ соответствия')).getByRole('textbox'), 'Д-2{Enter}')
 
     noDialog()
-    expect(screen.queryByText(/^Заполнен/)).toBeNull()
+    expect(screen.queryByText(/^Заполнен. \d/)).toBeNull()
     expect([2, 3, 4, 5].map((row) => tableCell(row, 'Документ'))).toEqual(['Д-1', '—', 'Д-1', 'Д-1'])
     expect(tabs()).toBe(before)
   })
@@ -7593,9 +7594,9 @@ describe('MarkingPage: окно строк', () => {
     const rows = grid().querySelectorAll('tbody > tr[aria-rowindex]')
     expect(rows[0].getAttribute('aria-rowindex')).toBe('2')
     expect(rows[rows.length - 1].getAttribute('aria-rowindex')).toBe('36')
-    // Распорка — на всю ширину таблицы: № + «Торговая марка» (видна всегда), «Материал верха» и «Пол» (с вопросами).
-    expect(headerTitles()).toEqual(['№', 'Торговая марка', 'Материал верха', 'Пол'])
-    expect((grid().querySelector('tr.mk-spacer > td') as HTMLTableCellElement).colSpan).toBe(4)
+    // Распорка — на всю ширину таблицы: №, «Статус» + «Торговая марка» (видна всегда), «Материал верха» и «Пол» (с вопросами).
+    expect(headerTitles()).toEqual(['№', 'Статус', 'Торговая марка', 'Материал верха', 'Пол'])
+    expect((grid().querySelector('tr.mk-spacer > td') as HTMLTableCellElement).colSpan).toBe(5)
     expect(grid().querySelector('tr.mk-spacer')?.getAttribute('aria-hidden')).toBe('true')
   })
 
@@ -8875,7 +8876,8 @@ describe('MarkingPage: «Наименование» и «Заполнить по
       stubClipboard(writeText)
 
       const buttons = within(headActions()).getAllByRole('button').filter((button) => !button.classList.contains('icon-button'))
-      expect(buttons.map((button) => button.textContent)).toEqual([COPY, SEND])
+      expect(buttons).toEqual([copyButton(), sendButton()])
+      expect(copyButton()?.textContent).toBe(COPY)
       expect(mainButton()).toBe(sendButton())
       expect(copyButton()?.disabled).toBe(false)
       expect(peekMore(() => queryMoreItem(COPY))).toBeNull()
@@ -9307,5 +9309,381 @@ describe('MarkingPage: выбор и удаление строк', () => {
     await settle()
 
     expect(progress()).toBe(before)
+  })
+})
+
+describe('MarkingPage: статусы строк и коды маркировки', () => {
+  const importer: User = { ...admin, id: 8, role: 'importer' }
+  const client: User = { ...admin, id: 9, role: 'client' }
+  const moderator: User = { ...admin, id: 10, role: 'moderator' }
+  const clean = { checked: 3, ai: { used: [], error: '' } }
+  // Отправленный заказ клиента 9, который ведёт импортер 8; проверено, замечаний нет.
+  const led = (extra: Partial<MarkingFile> = {}) => answered({ sent: true, createdBy: 9, importerId: 8, importerName: 'Импортер', check: { ...clean, remarks: [] }, ...extra })
+  // Файл с отметками строк: sourceRow → поля статуса.
+  function staged(file: MarkingFile, stages: Record<number, Partial<MarkingRow>>): MarkingFile {
+    return { ...file, rows: file.rows.map((row) => ({ ...row, ...stages[row.sourceRow] })) }
+  }
+
+  const stageTd = (sourceRow: number) => tableRow(sourceRow).querySelector('td.mk-stage') as HTMLTableCellElement
+  const stageTexts = () => [2, 3, 4, 5].map((row) => stageTd(row).textContent)
+  const stageBadge = (sourceRow: number) => stageTd(sourceRow).querySelector('.badge') as HTMLElement
+  const rowBox = (n: number) => screen.getByRole('checkbox', { name: `Выбрать строку ${n}` }) as HTMLInputElement
+  const pickBar = () => screen.queryByRole('group', { name: 'Выбранные строки' })
+  const stageButton = () => within(pickBar() as HTMLElement).queryByRole('button', { name: 'Статус' }) as HTMLButtonElement | null
+  const stageMenu = () => screen.queryByRole('menu', { name: 'Статус строк' })
+  const marksTd = (sourceRow: number) => tableRow(sourceRow).querySelector('td.mk-marks') as HTMLTableCellElement | null
+
+  describe('столбец «Статус»', () => {
+    it('второй, сразу после «№», не ячейка сетки; до отправки — по строке: ждёт ответа, замечание, заполнена', async () => {
+      await openFile(sample({ check: { ...clean, remarks: [{ rows: [5], field: 'upper', text: 'Не из списка' }] } }))
+
+      expect(headerTitles().slice(0, 3)).toEqual(['№', 'Статус', 'Торговая марка'])
+      // Строки 2–4 — с вопросами (вопрос важнее замечания), строка 5 — с замечанием.
+      expect(stageTexts()).toEqual(['Ждёт ответа', 'Ждёт ответа', 'Ждёт ответа', 'Замечание'])
+      expect(stageBadge(2).className).toBe('badge warn')
+      // В ячейке статуса нет кнопки ячейки: выделение и окошко сюда не ходят.
+      expect(stageTd(2).querySelector('button')).toBeNull()
+      cleanup()
+
+      await openFile(answered())
+      expect(stageTexts()).toEqual(['Заполнена', 'Заполнена', 'Заполнена', 'Заполнена'])
+      expect(stageBadge(2).className).toBe('badge')
+    })
+
+    it('отправленный заказ — «На модерации»; статусы сотрудника — «Получена», «На обработке», «Отклонена» с причиной в подсказке', async () => {
+      await openFile(answered({ sent: true }))
+      expect(stageTexts()).toEqual(['На модерации', 'На модерации', 'На модерации', 'На модерации'])
+      cleanup()
+
+      await openFile(staged(answered({ sent: true }), { 2: { stage: 'received', marks: 3 }, 3: { stage: 'processing' }, 4: { stage: 'rejected', stageNote: 'нет сертификата' } }))
+      expect(stageTexts()).toEqual(['Получена', 'На обработке', 'Отклонена', 'На модерации'])
+      expect([2, 3, 4].map((row) => stageBadge(row).className)).toEqual(['badge ok', 'badge info', 'badge error'])
+      expect(stageBadge(4).getAttribute('data-tip')).toBe('Причина: нет сертификата')
+      expect(stageBadge(3).getAttribute('data-tip')).toBeNull()
+    })
+
+    it('клиент на отправленном заказе видит столбец, но ни галочек, ни кнопки «Статус»', async () => {
+      await openFile(staged(answered({ sent: true, createdBy: 9 }), { 3: { stage: 'rejected', stageNote: 'нет сертификата' } }), client)
+
+      expect(headerTitles().slice(0, 2)).toEqual(['№', 'Статус'])
+      expect(stageTexts()).toEqual(['На модерации', 'Отклонена', 'На модерации', 'На модерации'])
+      expect(within(grid()).queryAllByRole('checkbox')).toEqual([])
+      expect(pickBar()).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Статус' })).toBeNull()
+      expect(screen.queryByRole('button', { name: SEND })).toBeNull()
+    })
+
+    it('вкладка «Строка» у отклонённой строки — «Отклонена: причина»; у остальных — нет', async () => {
+      const { user } = await openFile(staged(answered({ sent: true }), { 3: { stage: 'rejected', stageNote: 'нет сертификата' } }))
+
+      await user.click(cellButton('Торговая марка', 3))
+      expect(within(sidePanel('Строка')).getByText('Отклонена: нет сертификата')).toBeTruthy()
+
+      await user.click(cellButton('Торговая марка', 4))
+      expect(within(sidePanel('Строка')).queryByText(/^Отклонена/)).toBeNull()
+    })
+  })
+
+  describe('панель «Выбрано N»: кнопка «Статус»', () => {
+    it('модератор кнопки не видит (удалить может); импортер, который не ведёт заказ, — только просмотр', async () => {
+      await openFile(led(), moderator)
+      fireEvent.click(rowBox(1))
+      expect(within(pickBar() as HTMLElement).getByRole('button', { name: 'Удалить' })).toBeTruthy()
+      expect(stageButton()).toBeNull()
+      expect(sendButton()).toBeNull()
+      cleanup()
+
+      await openFile(led({ importerId: 11, importerName: 'Другой' }), importer)
+      expect(within(grid()).queryAllByRole('checkbox')).toEqual([])
+      expect(screen.queryByRole('button', { name: SEND })).toBeNull()
+    })
+
+    it('импортер, ведущий отправленный заказ: меню «На обработке · Получена · Отклонена… · Снять статус»; каждый пункт — свой статус выбранным показанным строкам', async () => {
+      const { user } = await openFile(led(), importer)
+      const cases = [['На обработке', 'processing'], ['Получена', 'received'], ['Снять статус', '']] as const
+      for (const [item, stage] of cases) {
+        setStages.mockClear()
+        // Ответ — файл, где у строк 2 и 4 новый статус.
+        setStages.mockResolvedValueOnce(staged(led(), stage ? { 2: { stage }, 4: { stage } } : {}))
+        fireEvent.click(rowBox(1))
+        fireEvent.click(rowBox(3))
+        await user.click(stageButton() as HTMLButtonElement)
+        expect(within(stageMenu() as HTMLElement).getAllByRole('menuitem').map((button) => button.textContent))
+          .toEqual(['На обработке', 'Получена', 'Отклонена…', 'Снять статус'])
+        await user.click(within(stageMenu() as HTMLElement).getByRole('menuitem', { name: item }))
+
+        await waitFor(() => expect(setStages).toHaveBeenCalledTimes(1))
+        expect(setStages).toHaveBeenCalledWith(12, { rows: [2, 4], stage })
+        // Таблица — из ответа, выбор строк снят.
+        const label = stage === 'processing' ? 'На обработке' : stage === 'received' ? 'Получена' : 'На модерации'
+        await waitFor(() => expect(stageTexts()).toEqual([label, 'На модерации', label, 'На модерации']))
+        expect(pickBar()).toBeNull()
+      }
+      expect(saveFile).not.toHaveBeenCalled()
+    })
+
+    it('несохранённая правка уходит до запроса статуса; пока идёт запрос — кнопки панели недоступны; Ctrl+Z после ответа нечего отменять', async () => {
+      const { user } = await openFile(led(), importer)
+      let answer: (file: MarkingFile) => void = () => undefined
+      setStages.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+      await chooseOne(user, 'Торговая марка', 2, 'Adidas')
+      expect(saveFile).not.toHaveBeenCalled()
+
+      fireEvent.click(rowBox(2))
+      await user.click(stageButton() as HTMLButtonElement)
+      await user.click(within(stageMenu() as HTMLElement).getByRole('menuitem', { name: 'На обработке' }))
+
+      await waitFor(() => expect(setStages).toHaveBeenCalledTimes(1))
+      expect(saveFile).toHaveBeenCalledTimes(1)
+      expect(saveFile.mock.invocationCallOrder[0]).toBeLessThan(setStages.mock.invocationCallOrder[0])
+      expect(setStages).toHaveBeenCalledWith(12, { rows: [3], stage: 'processing' })
+      expect(stageButton()?.disabled).toBe(true)
+      expect(within(pickBar() as HTMLElement).getByRole('button', { name: 'Удалить' }).hasAttribute('disabled')).toBe(true)
+
+      const next = staged(led(), { 3: { stage: 'processing' } })
+      next.rows[0].cells.brand = cell('Nike', 'Adidas', 'fixed', { by: 'человек' })
+      await act(async () => answer(next))
+
+      expect(stageTexts()).toEqual(['На модерации', 'На обработке', 'На модерации', 'На модерации'])
+      expect(tableCell(2, 'Торговая марка')).toBe('Adidas')
+      expect((screen.getByRole('button', { name: 'Отменить правку' }) as HTMLButtonElement).disabled).toBe(true)
+    })
+
+    it('«Отклонена…» — окошко с причиной: пустая не отправляется, с причиной — note в теле', async () => {
+      const { user } = await openFile(led(), importer)
+      setStages.mockResolvedValue(staged(led(), { 3: { stage: 'rejected', stageNote: 'нет сертификата' } }))
+      fireEvent.click(rowBox(2))
+      await user.click(stageButton() as HTMLButtonElement)
+      await user.click(within(stageMenu() as HTMLElement).getByRole('menuitem', { name: 'Отклонена…' }))
+
+      const reject = screen.getByRole('dialog', { name: 'Отклонить строк: 1' })
+      const submit = within(reject).getByRole('button', { name: 'Отклонить' }) as HTMLButtonElement
+      const note = within(reject).getByRole('textbox', { name: 'Причина' }) as HTMLTextAreaElement
+      expect(submit.disabled).toBe(true)
+      expect(note.maxLength).toBe(500)
+      await user.type(note, '   ')
+      expect(submit.disabled).toBe(true)
+      await user.click(submit)
+      expect(setStages).not.toHaveBeenCalled()
+
+      await user.clear(note)
+      await user.type(note, ' нет сертификата ')
+      await user.click(submit)
+
+      await waitFor(() => expect(setStages).toHaveBeenCalledTimes(1))
+      expect(setStages).toHaveBeenCalledWith(12, { rows: [3], stage: 'rejected', note: 'нет сертификата' })
+      expect(screen.queryByRole('dialog', { name: 'Отклонить строк: 1' })).toBeNull()
+      await waitFor(() => expect(stageTd(3).textContent).toBe('Отклонена'))
+    })
+
+    it('«Отмена» в окошке причины — запроса нет, выбор строк остаётся', async () => {
+      const { user } = await openFile(led(), importer)
+      fireEvent.click(rowBox(2))
+      await user.click(stageButton() as HTMLButtonElement)
+      await user.click(within(stageMenu() as HTMLElement).getByRole('menuitem', { name: 'Отклонена…' }))
+      await user.click(within(screen.getByRole('dialog', { name: 'Отклонить строк: 1' })).getByRole('button', { name: 'Отмена' }))
+
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(setStages).not.toHaveBeenCalled()
+      expect(rowBox(2).checked).toBe(true)
+    })
+
+    it('ошибка сервера — сообщение, таблица и выбор прежние', async () => {
+      const { user } = await openFile(led(), importer)
+      setStages.mockRejectedValue(new Error('Таблицу изменили — обновите страницу'))
+      fireEvent.click(rowBox(1))
+      await user.click(stageButton() as HTMLButtonElement)
+      await user.click(within(stageMenu() as HTMLElement).getByRole('menuitem', { name: 'Получена' }))
+
+      expect(await screen.findByText('Таблицу изменили — обновите страницу')).toBeTruthy()
+      expect(stageTexts()).toEqual(['На модерации', 'На модерации', 'На модерации', 'На модерации'])
+      expect(rowBox(1).checked).toBe(true)
+      expect(stageButton()?.disabled).toBe(false)
+    })
+
+    it('администратор на своём неотправленном заказе — кнопка есть', async () => {
+      await openFile(answered())
+      fireEvent.click(rowBox(1))
+      expect(stageButton()).toBeTruthy()
+    })
+  })
+
+  describe('«Отправить на получение маркировки»', () => {
+    it('импортер, ведущий заказ: одно тело { all: true, stage: received }; пока идёт — «Получаем маркировки…»', async () => {
+      const { user } = await openFile(led(), importer)
+      let answer: (file: MarkingFile) => void = () => undefined
+      setStages.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+
+      await user.click(sendButton() as HTMLButtonElement)
+
+      expect(setStages.mock.calls).toEqual([[12, { all: true, stage: 'received' }]])
+      const busy = within(headActions()).getByRole('button', { name: 'Получаем маркировки…' }) as HTMLButtonElement
+      expect(busy.disabled).toBe(true)
+      // Отклонённая строка кодов не получает; кнопка остаётся, пока есть строки без статуса или «на обработке».
+      await act(async () => answer(staged(led(), { 2: { stage: 'received', marks: 2 }, 3: { stage: 'rejected', stageNote: 'нет' }, 4: { stage: 'received', marks: 1 }, 5: { stage: 'processing' } })))
+      expect(stageTexts()).toEqual(['Получена', 'Отклонена', 'Получена', 'На обработке'])
+      expect(sendButton()?.disabled).toBe(false)
+    })
+
+    it('всем строкам выдано или отказано — кнопки нет; модератору и клиенту — нет', async () => {
+      await openFile(staged(led(), { 2: { stage: 'received', marks: 1 }, 3: { stage: 'rejected' }, 4: { stage: 'received', marks: 1 }, 5: { stage: 'received', marks: 1 } }), importer)
+      expect(sendButton()).toBeNull()
+      expect(mainButton()).toBeNull()
+      cleanup()
+
+      await openFile(led(), moderator)
+      expect(sendButton()).toBeNull()
+      cleanup()
+
+      await openFile(answered({ createdBy: 9, check: { ...clean, remarks: [] } }), client)
+      expect(sendButton()).toBeNull()
+      expect(mainButton()?.textContent).toContain('Отправить на модерацию')
+    })
+  })
+
+  describe('столбец «Маркировка»', () => {
+    it('кодов нет — столбца нет; есть — первым незакреплённым: «N кодов» со склонением, у строки без кодов — «—»', async () => {
+      await openFile(led())
+      expect(headerTitles()).not.toContain('Маркировка')
+      expect(document.querySelector('.mk-marks')).toBeNull()
+      cleanup()
+
+      await openFile(staged(led(), { 2: { stage: 'received', marks: 1 }, 3: { stage: 'received', marks: 2 }, 4: { stage: 'received', marks: 5 } }))
+      // Артикула нет — сразу за «Статусом».
+      expect(headerTitles().slice(0, 4)).toEqual(['№', 'Статус', 'Маркировка', 'Торговая марка'])
+      expect([2, 3, 4, 5].map((row) => marksTd(row)?.textContent)).toEqual(['1 код', '2 кода', '5 кодов', '—'])
+      expect(within(marksTd(3) as HTMLElement).getByRole('button').getAttribute('aria-label')).toBe('Коды маркировки строки 2: 2 кода')
+      // Индексы ячеек полей не сдвинулись, кнопка кодов — не ячейка сетки.
+      expect(cellButton('Торговая марка', 3).getAttribute('data-cell')).toBe('1|brand')
+      expect(marksTd(3)?.querySelector('.mk-cell')).toBeNull()
+      cleanup()
+
+      // С артикулом (закреплён) — сразу за ним.
+      const withArticle = counts()
+      withArticle.rows[0] = { ...withArticle.rows[0], stage: 'received', marks: 21 }
+      await openFile(withArticle)
+      expect(headerTitles()).toEqual(['№', 'Статус', 'Артикул', 'Маркировка', 'Детская', 'Коробок', 'Пар в коробке', 'Итого пар'])
+      expect([2, 3].map((row) => marksTd(row)?.textContent)).toEqual(['21 код', '—'])
+    })
+
+    it('«N кодов» — окошко «Коды маркировки · строка N»: «Загружаем…», затем коды списком; и у клиента', async () => {
+      for (const actor of [admin, client]) {
+        let answer: (codes: string[]) => void = () => undefined
+        marks.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+        const { user } = await openFile(staged(answered({ sent: true, createdBy: 9 }), { 3: { stage: 'received', marks: 2 } }), actor)
+
+        await user.click(within(marksTd(3) as HTMLElement).getByRole('button', { name: /^Коды маркировки строки 2/ }))
+
+        const box = screen.getByRole('dialog', { name: 'Коды маркировки · строка 2' })
+        expect(marks).toHaveBeenLastCalledWith(12, 3)
+        expect(within(box).getByText('Загружаем…')).toBeTruthy()
+        await act(async () => answer(['0104600000000017215ABC', '0104600000000017215DEF']))
+        expect(within(within(box).getByRole('list', { name: 'Коды маркировки' })).getAllByRole('listitem').map((li) => li.textContent))
+          .toEqual(['0104600000000017215ABC', '0104600000000017215DEF'])
+        // Ни «скопировать», ни «скачать» — только закрыть.
+        expect(within(box).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Закрыть'])
+
+        await user.click(within(box).getByRole('button', { name: 'Закрыть' }))
+        expect(screen.queryByRole('dialog')).toBeNull()
+        cleanup()
+      }
+    })
+
+    it('ошибка загрузки кодов — текстом в окошке', async () => {
+      marks.mockRejectedValue(new Error('Нет доступа'))
+      const { user } = await openFile(staged(led(), { 2: { stage: 'received', marks: 1 } }))
+      await user.click(within(marksTd(2) as HTMLElement).getByRole('button'))
+      expect(await within(screen.getByRole('dialog', { name: 'Коды маркировки · строка 1' })).findByText('Нет доступа')).toBeTruthy()
+    })
+  })
+
+  it('фильтр «Отклонённые» — число и только отклонённые строки', async () => {
+    const { user } = await openFile(staged(led(), { 3: { stage: 'rejected', stageNote: 'нет' }, 5: { stage: 'rejected', stageNote: 'нет' }, 4: { stage: 'received', marks: 1 } }), importer)
+
+    expect(tabCount('Отклонённые')).toBe(2)
+    await pickFilter(user, 'Отклонённые')
+
+    expect(currentFilter()).toBe('Отклонённые')
+    expect(visibleRows()).toEqual([['Строка 3 в файле', '2'], ['Строка 5 в файле', '4']])
+  })
+})
+
+describe('MarkingPage: удаление строк со статусом и кодами', () => {
+  const importer: User = { ...admin, id: 8, role: 'importer' }
+  // Отправленный заказ, который ведёт импортер 8: строке 2 файла выдан 1 код, строке 3 — 2 кода.
+  function led(): MarkingFile {
+    const data = answered({ sent: true, createdBy: 9, importerId: 8, importerName: 'Импортер', check: { checked: 3, ai: { used: [], error: '' }, remarks: [] } })
+    data.rows[0] = { ...data.rows[0], stage: 'received', marks: 1 }
+    data.rows[1] = { ...data.rows[1], stage: 'received', marks: 2 }
+    return data
+  }
+  // С настоящим окном подтверждения (ConfirmProvider): виден текст под вопросом.
+  async function openWithConfirm(result: MarkingFile) {
+    file.mockResolvedValue(result)
+    const user = userEvent.setup()
+    render(<ConfirmProvider><MarkingPage user={importer} fileId={12} onLogout={() => undefined} /></ConfirmProvider>)
+    await screen.findByRole('grid')
+    return { user }
+  }
+  const rowBox = (n: number) => screen.getByRole('checkbox', { name: `Выбрать строку ${n}` }) as HTMLInputElement
+  const deleteButton = () => within(screen.getByRole('group', { name: 'Выбранные строки' })).getByRole('button', { name: 'Удалить' })
+  const stageText = (sourceRow: number) => tableRow(sourceRow).querySelector('td.mk-stage')?.textContent
+  const marksText = (sourceRow: number) => tableRow(sourceRow).querySelector('td.mk-marks')?.textContent
+  const OLD_TEXT = 'Строки уйдут из этого заказа. В исходном Excel и на m-ark.asia ничего не изменится. Вернуть их можно кнопкой «Отменить правку» (Ctrl+Z).'
+
+  it('строка с кодами: подтверждение предупреждает, что Ctrl+Z вернёт её без статуса и кодов; после отмены статус и коды — из ответа сервера', async () => {
+    const { user } = await openWithConfirm(led())
+    expect([stageText(3), marksText(3)]).toEqual(['Получена', '2 кода'])
+
+    fireEvent.click(rowBox(2))
+    await user.click(deleteButton())
+    const ask = screen.getByRole('dialog', { name: 'Удалить строк: 1?' })
+    expect(within(ask).getByText(/^Строки уйдут/).textContent).toBe('Строки уйдут из этого заказа вместе со статусами и кодами маркировки. «Отменить правку» (Ctrl+Z) вернёт сами строки, но без статуса и кодов. В исходном Excel и на m-ark.asia ничего не изменится.')
+    await user.click(within(ask).getByRole('button', { name: 'Удалить' }))
+    await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(1), { timeout: 2000 })
+    expect(saveFile.mock.calls[0][2].map((row) => row.sourceRow)).toEqual([2, 4, 5])
+
+    // Сервер удалил коды строки 3: вернувшаяся отменой строка для него новая — ответ без статуса и кодов.
+    const saved = led().rows.map((row) => row.sourceRow === 3 ? { sourceRow: row.sourceRow, cells: row.cells } : row)
+    saveFile.mockResolvedValueOnce({ rows: saved })
+    fireEvent.keyDown(document.body, { key: 'z', code: 'KeyZ', ctrlKey: true })
+    // До ответа — снимок до удаления.
+    expect(stageText(3)).toBe('Получена')
+    await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2), { timeout: 2000 })
+
+    await waitFor(() => expect(stageText(3)).toBe('На модерации'))
+    expect(marksText(3)).toBe('—')
+    expect([stageText(2), marksText(2)]).toEqual(['Получена', '1 код'])
+    // Вливание ответа — не правка: истории отмен не прибавилось, нового сохранения нет.
+    expect((screen.getByRole('button', { name: 'Отменить правку' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Вернуть правку' }) as HTMLButtonElement).disabled).toBe(false)
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 900)) })
+    expect(saveFile).toHaveBeenCalledTimes(2)
+  })
+
+  it('строки без статуса и кодов — текст подтверждения прежний', async () => {
+    const { user } = await openWithConfirm(led())
+    fireEvent.click(rowBox(3))
+    fireEvent.click(rowBox(4))
+    await user.click(deleteButton())
+
+    const ask = screen.getByRole('dialog', { name: 'Удалить строк: 2?' })
+    expect(within(ask).getByText(/^Строки уйдут/).textContent).toBe(OLD_TEXT)
+    await user.click(within(ask).getByRole('button', { name: 'Отмена' }))
+    expect(saveFile).not.toHaveBeenCalled()
+  })
+
+  it('сервер не прислал строки (старый сервер, 204) — статусы и коды не трогаются', async () => {
+    const { user } = await openWithConfirm(led())
+    fireEvent.click(rowBox(2))
+    await user.click(deleteButton())
+    await user.click(within(screen.getByRole('dialog', { name: 'Удалить строк: 1?' })).getByRole('button', { name: 'Удалить' }))
+    await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(1), { timeout: 2000 })
+
+    fireEvent.keyDown(document.body, { key: 'z', code: 'KeyZ', ctrlKey: true })
+    await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2), { timeout: 2000 })
+    await act(async () => undefined)
+
+    expect([stageText(3), marksText(3)]).toEqual(['Получена', '2 кода'])
   })
 })

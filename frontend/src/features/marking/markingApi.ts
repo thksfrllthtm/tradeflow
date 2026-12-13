@@ -8,7 +8,11 @@ export type MarkingStatus = 'ok' | 'fixed' | 'ai' | 'ask'
 // 'sizes' — размеры не сходятся с итого; нет — не размечена. was — значение до замены ИИ по фото («Оценить по фото»);
 // пусто или нет — ИИ не заменял; правка человека его убирает (applyEdit).
 export type MarkingCell = { source: string; value: string; status: MarkingStatus; by?: string; options?: string[]; note?: string; reason?: string; was?: string; from?: string }
-export type MarkingRow = { sourceRow: number; cells: Record<string, MarkingCell> }
+// Статус строки на третьем этапе — ставит сотрудник (клиент только видит): processing — на обработке, received —
+// маркировка получена (marks — сколько кодов выдано, сами коды — markingApi.marks), rejected — отклонена (stageNote —
+// причина). Нет stage — статуса нет. Сохранение таблицы (saveFile) эти три поля не меняет: сервер берёт сохранённые.
+export type MarkingStage = 'processing' | 'received' | 'rejected'
+export type MarkingRow = { sourceRow: number; cells: Record<string, MarkingCell>; stage?: MarkingStage; stageNote?: string; marks?: number }
 // options — только у полей-списков (значения выпадающего списка m-ark.asia); rule — поле правила маркировок (документ,
 // производитель, КП ВЭД, ТН ВЭД, GPC): считает сервер, вопросы в нём не держат проверку и отправку на модерацию.
 // added — значения, добавленные в список импортером или администратором (часть options; их можно переименовать и удалить).
@@ -50,7 +54,7 @@ export type MarkingFile = MarkingResult & {
 } & MarkingAssignee
 // Строка списка файлов (заказ): rows — строк, ready — строк без вопросов, ask — ячеек
 // с вопросом, checked — проверку запускали, checkedRows — строк проверено программой, remarks — неразобранных замечаний;
-// sent, processing, received — строк отправлено на модерацию, на обработке системой, с полученными маркировками;
+// sent, processing, received, rejected — строк отправлено на модерацию, на обработке, с полученными маркировками, отклонено;
 // createdBy — id владельца (null — нет); returnedAt — когда вернули на доработку (null — не возвращали или отправлен снова);
 // waiting — строк с вопросами; у отправленного заказа ready и checkedRows равны rows — этапы 1–2 пройдены, вопросы только в waiting;
 // aiSkipped — ИИ проверил не всё, остальное только программа (клиенту сервер отдаёт false).
@@ -68,6 +72,7 @@ export type MarkingFileSummary = {
   sent: number
   processing: number
   received: number
+  rejected: number
   hasSource: boolean
   createdBy: number | null
   returnedAt: string | null
@@ -86,7 +91,7 @@ const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFil
   id: item.id, name: item.name ?? '', sheet: item.sheet ?? '', rows: item.rows ?? 0, ready: item.ready ?? 0,
   waiting: item.waiting ?? Math.max(0, (item.rows ?? 0) - (item.ready ?? 0)),
   ask: item.ask ?? 0, checked: item.checked ?? false, remarks: item.remarks ?? 0, checkedRows: item.checkedRows ?? 0, sent: item.sent ?? 0,
-  processing: item.processing ?? 0, received: item.received ?? 0, hasSource: item.hasSource ?? false,
+  processing: item.processing ?? 0, received: item.received ?? 0, rejected: item.rejected ?? 0, hasSource: item.hasSource ?? false,
   createdBy: item.createdBy ?? null, returnedAt: item.returnedAt ?? null, createdByName: item.createdByName ?? '', createdAt: item.createdAt ?? '', aiSkipped: item.aiSkipped ?? false,
   importerId: item.importerId ?? null, importerName: item.importerName ?? '', free: item.free ?? false,
 })
@@ -143,6 +148,14 @@ export const markingApi = {
   photoNames: (id: number) => request<MarkingFile>(`${filePath(id)}/photo-names`, { method: 'POST' }).then(file),
   // «Заполнить по правилу»: сервер ставит отметку и считает столбцы правила (пустое наименование — 400); ответ — файл.
   applyRules: (id: number) => request<MarkingFile>(`${filePath(id)}/rules`, { method: 'POST' }).then(file),
+  // Статус строк (администратор и импортер, который ведёт заказ; остальным 403): rows — номера строк файла (sourceRow)
+  // или all: true — все строки (только со stage 'received': «Отправить на получение маркировки» — коды всем строкам,
+  // кроме отклонённых и уже получивших). stage '' — снять статус; 'rejected' — с причиной note; 'received' — сервер
+  // выдаёт строке коды по «Итого пар». Таблицу изменили во время запроса — 409. Ответ — файл целиком.
+  setStages: (id: number, body: { rows?: number[]; all?: boolean; stage: MarkingStage | ''; note?: string }) =>
+    request<MarkingFile>(`${filePath(id)}/stages`, { method: 'PUT', body: JSON.stringify(body) }).then(file),
+  // Коды маркировки строки (sourceRow), по порядку выдачи; нет кодов — пустой список. Читает и клиент-владелец.
+  marks: (id: number, sourceRow: number) => request<{ codes?: string[] }>(`${filePath(id)}/marks/${sourceRow}`).then((body) => body.codes ?? []),
   // ИИ проверяет СОХРАНЁННУЮ таблицу (ничего не меняет — только замечания, они сохраняются на сервере).
   checkFile: (id: number) => request<MarkingCheck>(`${filePath(id)}/check`, { method: 'POST' }),
   // Клиент отправляет заказ на модерацию импортеру (не готов — 400 с причиной, уже отправлен — 409).

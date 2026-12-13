@@ -189,6 +189,24 @@ export function mergeRuleCells<T extends MarkingResult>(result: T, rows: Marking
   return changed ? { ...result, rows: next } : result
 }
 
+// Статус строк из ответа сохранения (stage, stageNote, marks) — по sourceRow: его знает только сервер (строку, удалённую
+// и возвращённую отменой, он хранит как новую — без статуса и кодов). Полей у строки в ответе нет — у неё их тоже нет;
+// строки нет в ответе — остаётся своя. Ничего не изменилось — тот же объект.
+const sameStage = (a: MarkingRow, b: MarkingRow) =>
+  (a.stage ?? '') === (b.stage ?? '') && (a.stageNote ?? '') === (b.stageNote ?? '') && (a.marks ?? 0) === (b.marks ?? 0)
+export function mergeStages<T extends MarkingResult>(result: T, rows: MarkingRow[]): T {
+  const saved = new Map(rows.map((row) => [row.sourceRow, row]))
+  let changed = false
+  const next = result.rows.map((row) => {
+    const from = saved.get(row.sourceRow)
+    if (!from || sameStage(row, from)) return row
+    changed = true
+    const { stage: _stage, stageNote: _note, marks: _marks, ...rest } = row
+    return { ...rest, ...(from.stage && { stage: from.stage }), ...(from.stageNote && { stageNote: from.stageNote }), ...(from.marks && { marks: from.marks }) }
+  })
+  return changed ? { ...result, rows: next } : result
+}
+
 // Зелёный — правка человека или расчёт; исправления словарём (by пустой) — без фона.
 export const isGreenFix = (cell: MarkingCell) => cell.status === 'fixed' && (cell.by === BY_HUMAN || cell.by === BY_CALC)
 
@@ -224,16 +242,31 @@ export function stepAsk(result: MarkingResult, from: { index: number; key: strin
   return pick([...asks].reverse().find((ask) => ask.col < at || (ask.col === at && ask.index < from.index)) ?? asks[asks.length - 1])
 }
 
-export type RowFilter = 'all' | 'ask' | 'fixed' | 'ai' | 'replaced' | 'remark'
+export type RowFilter = 'all' | 'ask' | 'fixed' | 'ai' | 'replaced' | 'remark' | 'rejected'
 // Строка подходит под фильтр: all — любая; remark — по строке есть замечание проверки (remarkRows);
 // fixed — есть правка человека (зелёная ячейка, isGreenFix), исправления словарём не в счёт;
-// replaced — ИИ по фото заменил значение из файла (непустой was);
+// replaced — ИИ по фото заменил значение из файла (непустой was); rejected — сотрудник отклонил строку (stage);
 // иначе есть хотя бы одна ячейка с таким статусом.
 export function rowMatches(row: MarkingRow, filter: RowFilter, remarkRows?: ReadonlySet<number>): boolean {
   if (filter === 'remark') return remarkRows?.has(row.sourceRow) ?? false
+  if (filter === 'rejected') return row.stage === 'rejected'
   if (filter === 'fixed') return Object.values(row.cells).some(isGreenFix)
   if (filter === 'replaced') return Object.values(row.cells).some((cell) => !!cell.was)
   return filter === 'all' || Object.values(row.cells).some((cell) => cell.status === filter)
+}
+
+// Столбец «Статус»: label — текст плашки, tone — тон .badge ('' — нейтральный), tip — подсказка (причина отказа).
+export type RowStage = { label: string; tone: '' | 'ok' | 'warn' | 'error' | 'info'; tip?: string }
+// Статус строки: отметка сотрудника (stage) важнее всего; без неё у отправленного заказа — «На модерации»; до отправки —
+// по строке: есть вопрос — «Ждёт ответа», замечание проверки (remarkRows) — «Замечание», иначе «Заполнена».
+export function rowStage(row: MarkingRow, sent: boolean, remarkRows?: ReadonlySet<number>): RowStage {
+  if (row.stage === 'received') return { label: 'Получена', tone: 'ok' }
+  if (row.stage === 'processing') return { label: 'На обработке', tone: 'info' }
+  if (row.stage === 'rejected') return { label: 'Отклонена', tone: 'error', tip: row.stageNote ? `Причина: ${row.stageNote}` : undefined }
+  if (sent) return { label: 'На модерации', tone: '' }
+  if (rowMatches(row, 'ask')) return { label: 'Ждёт ответа', tone: 'warn' }
+  if (rowMatches(row, 'remark', remarkRows)) return { label: 'Замечание', tone: 'warn' }
+  return { label: 'Заполнена', tone: '' }
 }
 
 // Таблица для вставки по Ctrl+V в новый интерфейс m-ark.asia — как диапазон из Excel: заголовки первой строкой (сайт

@@ -133,7 +133,7 @@ describe('markingApi.files', () => {
     fetchMock.mockResolvedValue(json([{ id: 3, name: 'заказ.xlsx' }]))
 
     expect(await markingApi.files()).toEqual([{ id: 3, name: 'заказ.xlsx', sheet: '', rows: 0, ready: 0, waiting: 0, ask: 0, checked: false, remarks: 0,
-      checkedRows: 0, sent: 0, processing: 0, received: 0,
+      checkedRows: 0, sent: 0, processing: 0, received: 0, rejected: 0,
       hasSource: false, createdBy: null, returnedAt: null, createdByName: '', createdAt: '', aiSkipped: false, importerId: null, importerName: '', free: false }])
   })
 

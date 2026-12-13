@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingCell, MarkingResult, MarkingRow } from './markingApi'
-import { applyEdit, applyToRows, askByField, AskGroup, askGroups, askNote, fieldTask, rowTodos, BY_CALC, clearToAsk, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, recountRow, remarkCells, remarkRowSet, rowMatches, selectOptions, stepAsk, toClipboardText } from './markingGroups'
+import { applyEdit, applyToRows, askByField, AskGroup, askGroups, askNote, fieldTask, rowTodos, BY_CALC, clearToAsk, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, mergeStages, recountRow, remarkCells, remarkRowSet, rowMatches, rowStage, selectOptions, stepAsk, toClipboardText } from './markingGroups'
 
 const fields = [
   { key: 'brand', title: 'Торговая марка', options: ['24PFM', 'Nike'] },
@@ -218,6 +218,46 @@ describe('rowMatches', () => {
     expect(rowMatches(asked, 'ask', new Set())).toBe(true)
     expect(rowMatches(row({ brand: cell('a', 'a', 'ok') }), 'fixed', new Set([2]))).toBe(false)
   })
+
+  it('rejected — только строки, отклонённые сотрудником; остальные статусы и ячейки не в счёт', () => {
+    const asked = row({ brand: cell('a', '', 'ask') })
+    expect(rowMatches({ ...asked, stage: 'rejected', stageNote: 'нет документа' }, 'rejected')).toBe(true)
+    expect(rowMatches({ ...asked, stage: 'rejected' }, 'rejected')).toBe(true)
+    expect(rowMatches({ ...asked, stage: 'received' }, 'rejected')).toBe(false)
+    expect(rowMatches({ ...asked, stage: 'processing' }, 'rejected')).toBe(false)
+    expect(rowMatches(asked, 'rejected', new Set([2]))).toBe(false)
+    // Отклонённая строка остаётся в остальных фильтрах по своим ячейкам.
+    expect(rowMatches({ ...asked, stage: 'rejected' }, 'ask')).toBe(true)
+  })
+})
+
+describe('rowStage', () => {
+  const row = (cells: Record<string, MarkingCell>, extra: Partial<MarkingRow> = {}): MarkingRow => ({ sourceRow: 2, cells, ...extra })
+  const asked = row({ brand: cell('a', '', 'ask') })
+  const filled = row({ brand: cell('a', 'a', 'ok'), upper: cell('b', 'Текстиль', 'fixed', { by: BY_HUMAN }) })
+
+  it('до отправки — по строке: вопрос важнее замечания, без них — «Заполнена»', () => {
+    expect(rowStage(asked, false)).toEqual({ label: 'Ждёт ответа', tone: 'warn' })
+    expect(rowStage(asked, false, new Set([2]))).toEqual({ label: 'Ждёт ответа', tone: 'warn' })
+    expect(rowStage(filled, false, new Set([2]))).toEqual({ label: 'Замечание', tone: 'warn' })
+    expect(rowStage(filled, false, new Set([3]))).toEqual({ label: 'Заполнена', tone: '' })
+    expect(rowStage(filled, false)).toEqual({ label: 'Заполнена', tone: '' })
+  })
+
+  it('отправленный заказ без статуса строки — «На модерации», даже с вопросом и замечанием', () => {
+    expect(rowStage(asked, true, new Set([2]))).toEqual({ label: 'На модерации', tone: '' })
+    expect(rowStage(filled, true)).toEqual({ label: 'На модерации', tone: '' })
+  })
+
+  it('статус сотрудника важнее всего; у отклонённой причина — в подсказке', () => {
+    for (const sent of [false, true]) {
+      expect(rowStage({ ...asked, stage: 'received', marks: 3 }, sent, new Set([2]))).toEqual({ label: 'Получена', tone: 'ok' })
+      expect(rowStage({ ...asked, stage: 'processing' }, sent)).toEqual({ label: 'На обработке', tone: 'info' })
+      expect(rowStage({ ...filled, stage: 'rejected', stageNote: 'нет сертификата' }, sent)).toEqual({ label: 'Отклонена', tone: 'error', tip: 'Причина: нет сертификата' })
+    }
+    // Причины нет — без подсказки.
+    expect(rowStage({ ...filled, stage: 'rejected' }, true)).toEqual({ label: 'Отклонена', tone: 'error', tip: undefined })
+  })
 })
 
 describe('groupRemarks', () => {
@@ -340,6 +380,13 @@ describe('toClipboardText', () => {
 
   it('без строк — только заголовки', () => {
     expect(toClipboardText(result([]))).toBe('Торговая марка\tАртикул\tМатериал верха\tМатериал подкладки\r\n')
+  })
+
+  it('статус строки, причина отказа и число кодов в буфер не идут — только поля', () => {
+    const table = result([{ brand: cell('Nike', 'Nike', 'ok') }, { brand: cell('Nike', 'Nike', 'ok') }])
+    table.rows[0] = { ...table.rows[0], stage: 'received', marks: 5 }
+    table.rows[1] = { ...table.rows[1], stage: 'rejected', stageNote: 'нет документа' }
+    expect(toClipboardText(table)).toBe('Торговая марка\tАртикул\tМатериал верха\tМатериал подкладки\r\nNike\t\t\t\r\nNike\t\t\t\r\n')
   })
 
   describe('реквизиты производителя', () => {
@@ -479,6 +526,41 @@ describe('mergeRuleCells', () => {
     const before = table()
     expect(mergeRuleCells(before, before.rows.map((row) => ({ ...row, cells: { ...row.cells, tnved: { ...row.cells.tnved, options: ['лишнее'] } } })))).toBe(before)
     expect(mergeRuleCells(before, [])).toBe(before)
+  })
+})
+
+describe('mergeStages', () => {
+  const table = (): MarkingResult => {
+    const base = result([{ brand: cell('Nike', 'Nike', 'ok') }, { brand: cell('Nike', 'Nike', 'ok') }, { brand: cell('Adidas', 'Adidas', 'ok') }])
+    base.rows[0] = { ...base.rows[0], stage: 'received', marks: 4 }
+    base.rows[1] = { ...base.rows[1], stage: 'rejected', stageNote: 'нет документа' }
+    return base
+  }
+
+  it('статус, причина и число кодов — из ответа по sourceRow; полей в ответе нет — у строки их нет; ячейки свои', () => {
+    const before = table()
+    const next = mergeStages(before, [
+      // Строка 2 возвращена отменой удаления — сервер хранит её без статуса и кодов.
+      { sourceRow: 2, cells: { brand: cell('x', 'чужое', 'ok') } },
+      { sourceRow: 3, cells: {}, stage: 'processing' },
+      { sourceRow: 4, cells: {}, stage: 'received', marks: 2 },
+      { sourceRow: 99, cells: {}, stage: 'received', marks: 1 },
+    ])
+
+    expect(next).not.toBe(before)
+    expect(next.rows).toEqual([
+      { sourceRow: 2, cells: before.rows[0].cells },
+      { sourceRow: 3, cells: before.rows[1].cells, stage: 'processing' },
+      { sourceRow: 4, cells: before.rows[2].cells, stage: 'received', marks: 2 },
+    ])
+    expect(Object.keys(next.rows[0])).toEqual(['sourceRow', 'cells'])
+    expect(next.rows[0].cells).toBe(before.rows[0].cells)
+  })
+
+  it('ничего не изменилось (пустые причина и 0 кодов — как их отсутствие) или строки нет в ответе — тот же объект', () => {
+    const before = table()
+    expect(mergeStages(before, before.rows.map((row) => ({ ...row, cells: {}, stageNote: row.stageNote ?? '', marks: row.marks ?? 0 })))).toBe(before)
+    expect(mergeStages(before, [])).toBe(before)
   })
 })
 

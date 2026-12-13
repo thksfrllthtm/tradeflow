@@ -5,6 +5,7 @@ import { Button, IconButton } from '@/shared/components/Button/Button'
 import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { ArrowLeftIcon, ArrowRightIcon, CameraIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, EditIcon, FilterIcon, InfoIcon, MoreIcon, RedoIcon, SearchIcon, ShieldIcon, TrashIcon, UndoIcon } from '@/shared/components/icons'
+import { Modal } from '@/shared/components/Modal/Modal'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Menu, MenuItem, Popover, usePopover } from '@/shared/components/Popover/Popover'
 import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
@@ -16,8 +17,8 @@ import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { User, isAdmin } from '@/shared/types/user'
-import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingOptions, MarkingRemark, MarkingResult, MarkingRow, markingApi } from './markingApi'
-import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowTodos, selectOptions, sourceKey, stepAsk, toClipboardText } from './markingGroups'
+import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingOptions, MarkingRemark, MarkingResult, MarkingRow, MarkingStage, markingApi } from './markingApi'
+import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, mergeStages, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, selectOptions, sourceKey, stepAsk, toClipboardText } from './markingGroups'
 import { MarkingPath } from './MarkingPath'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
@@ -70,6 +71,7 @@ const ROW_CHIPS: { value: RowFilter; label: string; swatch: string }[] = [
   { value: 'all', label: 'Все', swatch: '' }, { value: 'ask', label: 'С вопросами', swatch: 'mk-ask' },
   { value: 'remark', label: 'С замечаниями', swatch: 'mk-swatch-remark' }, { value: 'fixed', label: 'Правки человека', swatch: 'mk-fixed' },
   { value: 'ai', label: 'ИИ', swatch: 'mk-ai' }, { value: 'replaced', label: 'ИИ заменил', swatch: 'mk-ai' },
+  { value: 'rejected', label: 'Отклонённые', swatch: '' },
 ]
 const rowSwatch = (chip: (typeof ROW_CHIPS)[number]) =>
   <span className={chip.swatch ? `mk-swatch ${chip.swatch}` : 'mk-swatch'} aria-hidden="true">{chip.value === 'remark' && <InfoIcon size={12} />}</span>
@@ -86,7 +88,7 @@ const SIDE_HIDDEN_KEY = 'marking.sideHidden'
 // Окно строк: height — высота обёртки, rowH — высота строки (первой отрисованной), first — позиция среди видимых строк
 // верхней строки под шапкой (по прокрутке обёртки). height или rowH 0 (jsdom, скрытая обёртка) — рисуются все строки.
 type RowView = { height: number; rowH: number; first: number }
-const ROW_FILTERS: RowFilter[] = ['all', 'ask', 'fixed', 'ai', 'replaced', 'remark']
+const ROW_FILTERS: RowFilter[] = ['all', 'ask', 'fixed', 'ai', 'replaced', 'remark', 'rejected']
 
 // Стабильная ссылка на функцию, которая пересоздаётся на каждую перерисовку: вызывается всегда свежая версия, а строки
 // в memo не перерисовываются и слушатели не переподписываются.
@@ -154,6 +156,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // наименование · N»; до смены листа.
   const [namesTried, setNamesTried] = useState(false)
   const [applying, setApplying] = useState(false)
+  // Идёт запрос статуса строк: rows — из панели «Выбрано N», all — «Отправить на получение маркировки» (правки недоступны).
+  const [staging, setStaging] = useState<'rows' | 'all' | null>(null)
+  // Окошко причины для «Отклонена…» и окошко кодов строки (index — номер в result.rows).
+  const [rejecting, setRejecting] = useState(false)
+  const [marksOf, setMarksOf] = useState<{ index: number; sourceRow: number } | null>(null)
   // Идёт «Отправить на модерацию» (клиент).
   const [submitting, setSubmitting] = useState(false)
   // Идёт «Взять в работу» (импортер, свободный заказ).
@@ -193,6 +200,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const morePop = usePopover()
   // Список фильтров строк в нижней строке.
   const rowsPop = usePopover()
+  // Меню «Статус» у выбранных строк.
+  const stagePop = usePopover()
   // Строка fx развёрнута: по строке на поле, с полными названиями столбцов файла. Не запоминается.
   const [fxOpen, setFxOpen] = useState(false)
   const confirm = useConfirm()
@@ -297,12 +306,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         try {
           const saved = await markingApi.saveFile(fileId, body.sheet, body.rows, body.remarks)
           sent = true
-          // Сервер пересчитал поля правила маркировок — влить их (не правка: без истории и нового сохранения). Пока шёл
+          // Сервер пересчитал поля правила маркировок — влить их, и статусы строк с числом кодов — его (строка, возвращённая
+          // отменой удаления, для него новая: без статуса и кодов). Не правка: без истории и нового сохранения. Пока шёл
           // запрос, таблицу правили — пропускаем: свежее принесёт ответ на следующее сохранение. Так же stale — устарела
           // ли проверка после правки (старый сервер не шлёт — не трогаем).
           const current = latest.current
           if (saved?.rows && current && pending.current === null && current.sheet === body.sheet) {
-            const merged = mergeRuleCells(current, saved.rows)
+            const merged = mergeStages(mergeRuleCells(current, saved.rows), saved.rows)
             if (merged !== current) { latest.current = merged; setResult(merged); setAskTotal((total) => Math.max(total, decisionsIn(merged))) }
           }
           const stale = saved?.stale
@@ -337,7 +347,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Одно действие человека — один вызов change и одна запись истории; record = false — отмена или возврат.
   function change(next: MarkingFile, remarks?: MarkingRemark[], record = true) {
     // Идёт отправка на модерацию — правка ушла бы после неё (сервер ответит 409).
-    if (readOnly || submitting || applying) return
+    if (readOnly || submitting || applying || staging) return
     if (record && latest.current) {
       const { past } = history.current
       past.push({ file: latest.current, remarks: remarks !== undefined ? (check?.remarks ?? []) : undefined })
@@ -359,7 +369,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
   // Отмена (undo) и возврат (redo): запись из одного стека, текущее состояние — в другой; сохраняется как обычная правка.
   function travel(from: HistoryEntry[], to: HistoryEntry[]) {
-    if (readOnly || submitting || applying || !latest.current) return
+    if (readOnly || submitting || applying || staging || !latest.current) return
     const entry = from.pop()
     if (!entry) return
     to.push({ file: latest.current, remarks: entry.remarks !== undefined ? (check?.remarks ?? []) : undefined })
@@ -419,6 +429,17 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       const next = await markingApi.applyRules(fileId)
       show(next, true); setSave({ state: 'idle' })
     } catch (reason) { setError(errorMessage(reason)) } finally { setApplying(false) }
+  }
+
+  // Статус строк (сотрудник): rows — выбранные галочками (sourceRow) или all — «Отправить на получение маркировки». Как
+  // «Заполнить по правилу»: дослать правки, ответ — файл целиком (выбор строк и история отмен сбрасываются).
+  async function setStage(body: { rows?: number[]; all?: boolean; stage: MarkingStage | ''; note?: string }) {
+    setStaging(body.all ? 'all' : 'rows'); setError(''); setEditing(null)
+    try {
+      if (!(await flush())) return
+      const next = await markingApi.setStages(fileId, body)
+      show(next, true); setSave({ state: 'idle' })
+    } catch (reason) { setError(errorMessage(reason)) } finally { setStaging(null) }
   }
 
   // Правка одной ячейки человеком (текст или исключение по списку) — только в этой таблице.
@@ -541,13 +562,14 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     setTarget(null)
     if (!wrap || !button) return
     const head = wrap.querySelector<HTMLElement>('th')
+    const stageHead = wrap.querySelector<HTMLElement>('th.mk-stage')
     const photoHead = wrap.querySelector<HTMLElement>('th.mk-photo')
     const article = wrap.querySelector<HTMLElement>('th.mk-article')
     wrap.style.scrollPaddingTop = `${head?.offsetHeight ?? 0}px`
-    // Закреплённая область — «№», «Фото» (если есть) и прилипший «Артикул»; сама ячейка артикула закреплена — только
-    // «№» и «Фото», ячейка номера строки — ничего (она и есть закреплённая область).
+    // Закреплённая область — «№», «Статус», «Фото» (если есть) и прилипший «Артикул»; сама ячейка артикула закреплена —
+    // только «№», «Статус» и «Фото», ячейка номера строки — ничего (она и есть закреплённая область).
     const pinned = button.closest('td.mk-article') !== null
-    wrap.style.scrollPaddingLeft = cell ? `${(head?.offsetWidth ?? 0) + (photoHead?.offsetWidth ?? 0) + (article && !pinned ? article.offsetWidth : 0)}px` : '0px'
+    wrap.style.scrollPaddingLeft = cell ? `${(head?.offsetWidth ?? 0) + (stageHead?.offsetWidth ?? 0) + (photoHead?.offsetWidth ?? 0) + (article && !pinned ? article.offsetWidth : 0)}px` : '0px'
     button.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
     if (target.flash) {
       setFlash(cell ? `${target.index}|${target.key}` : `${target.index}`)
@@ -789,7 +811,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
   // Главная кнопка — по этапу: есть вопросы полей сайта — «Отвечать на вопросы» (вместо «Проверить»); неразобранные
   // замечания — никакой; проверки не было или она устарела — «Проверить»; проверено и замечаний нет — клиенту «Отправить на модерацию»,
-  // остальным «Отправить на получение маркировки» — пока без действия (а «Проверить заново» — во вкладке «Замечания», не в шапке).
+  // сотруднику, который ставит статусы строк, «Отправить на получение маркировки» (а «Проверить заново» — во вкладке «Замечания», не в шапке).
   // Проверка состоялась, если её провёл ИИ или (ИИ недоступен) только программа; после правки строк (stale) — не в счёт.
   const skipped = check?.ai?.skipped ?? 0, aiError = check?.ai?.error ?? ''
   const checkRan = Boolean(check && (check.checked > 0 || skipped > 0))
@@ -828,6 +850,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const moreReturn = Boolean(result?.sent) && (importer && leads || isAdmin(user))
   const moreRelease = importer && result !== null && result.importerId === user.id && result.createdBy !== user.id
   const moreAny = !readOnly && (morePhoto || moreCheck || moreSubmit || moreReturn || moreRelease)
+  // Статусы строк ставят администратор и импортер, который ведёт заказ (свой — и до отправки); права проверяет сервер,
+  // здесь — только показ. «Отправить на получение маркировки» — пока есть строка без кодов и не отклонённая.
+  const stageable = !client && !readOnly && user.role !== 'moderator' && Boolean(result && (result.sent || result.createdBy === user.id))
+  const sendable = stageable && Boolean(result?.rows.some((row) => row.stage !== 'received' && row.stage !== 'rejected'))
+  // Столбец «Маркировка» — когда хоть одной строке выданы коды.
+  const hasMarks = Boolean(result?.rows.some((row) => (row.marks ?? 0) > 0))
   // Решение (пункт вкладки «Вопросы») открыто сейчас — в нём активная ячейка: подсветка во вкладке.
   const on = (item: PanelItem) => Boolean(active && item.groups.some((group) => group.field === active.key && group.indexes.includes(active.index)))
   // Решений полей сайта (без «Нет в правиле») — для «Ответить на N».
@@ -861,6 +889,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const shownPos = useMemo(() => new Map(shown.map((index, pos) => [index, pos])), [shown])
   // Отмеченные галочками видимые строки (индексы в result.rows): спрятанные фильтром не считаются и не удаляются.
   const pickedIndexes = result ? shown.filter((index) => picked.has(result.rows[index].sourceRow)) : []
+  // Они же номерами строк файла — для статуса строк.
+  const pickedRows = () => result ? pickedIndexes.map((index) => result.rows[index].sourceRow) : []
   const allPicked = shown.length > 0 && pickedIndexes.length === shown.length
   // Текст строки fx не помещается в одну строку (мерим в свёрнутом виде) — только тогда есть «Развернуть»; помещается —
   // строка всегда в одну линию, а предпочтение fxOpen остаётся для следующей длинной ячейки. Мерим при смене активной
@@ -1162,6 +1192,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Обработчики строк — стабильные ссылки: строки (memo) не перерисовываются от каждой перерисовки страницы.
   const onCellClick = useEvent(clickCell)
   const onRowPhoto = useCallback((sourceRow: number) => setPhoto(markingApi.photoUrl(fileId, sourceRow)), [fileId])
+  const onRowMarks = useCallback((index: number, sourceRow: number) => setMarksOf({ index, sourceRow }), [])
   const onRowPick = useCallback((sourceRow: number) => setPicked((prev) => {
     const next = new Set(prev)
     if (!next.delete(sourceRow)) next.add(sourceRow)
@@ -1181,10 +1212,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
   // «Удалить» отмеченные видимые строки — после подтверждения, одной правкой (отмена вернёт и строки, и замечания).
   // Из замечаний проверки уходят удалённые строки; замечание без оставшихся строк уходит целиком, без строк — остаётся.
+  // Статус и коды строки сервер удаляет с ней при сохранении: отмена вернёт строку уже без них — об этом в подтверждении.
   async function deletePicked() {
     if (!result || pickedIndexes.length === 0) return
     const drop = new Set(pickedIndexes.map((index) => result.rows[index].sourceRow))
-    if (!(await confirm({ title: `Удалить строк: ${drop.size}?`, text: 'Строки уйдут из этого заказа. В исходном Excel и на m-ark.asia ничего не изменится. Вернуть их можно кнопкой «Отменить правку» (Ctrl+Z).', action: 'Удалить', danger: true }))) return
+    const staged = pickedIndexes.some((index) => Boolean(result.rows[index].stage) || (result.rows[index].marks ?? 0) > 0)
+    const text = staged
+      ? 'Строки уйдут из этого заказа вместе со статусами и кодами маркировки. «Отменить правку» (Ctrl+Z) вернёт сами строки, но без статуса и кодов. В исходном Excel и на m-ark.asia ничего не изменится.'
+      : 'Строки уйдут из этого заказа. В исходном Excel и на m-ark.asia ничего не изменится. Вернуть их можно кнопкой «Отменить правку» (Ctrl+Z).'
+    if (!(await confirm({ title: `Удалить строк: ${drop.size}?`, text, action: 'Удалить', danger: true }))) return
     const current = latest.current
     if (!current || readOnly || submitting || applying) return
     const rows = current.rows.filter((row) => !drop.has(row.sourceRow))
@@ -1217,7 +1253,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const keep = [active ? shownPos.get(active.index) : undefined, tabAt ? shownPos.get(Number(tabAt[0])) : undefined]
     .filter((pos): pos is number => pos !== undefined && (pos < from || pos >= to))
   const drawn = [...new Set([...keep, ...Array.from({ length: to - from }, (_, i) => from + i)])].sort((a, b) => a - b)
-  const colCount = 1 + (hasPhotos ? 1 : 0) + fields.length
+  // Столбец «Маркировка» — первым незакреплённым: сразу за «Артикулом», если он виден, иначе перед полями ('');
+  // кодов нет — столбца нет (null).
+  const marksAt = !hasMarks ? null : fieldKeys.has('article') ? 'article' : ''
+  const marksHead = <th className="mk-marks">Маркировка</th>
+  const colCount = 2 + (hasPhotos ? 1 : 0) + (marksAt === null ? 0 : 1) + fields.length
   const spacer = (rows: number) => rows > 0 && rowH > 0 && <tr className="mk-spacer" aria-hidden="true"><td colSpan={colCount} style={{ height: rows * rowH }} /></tr>
 
   return <main className="app-shell directory-shell">
@@ -1281,11 +1321,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               </>}
             </Menu>}
             {/* Главная кнопка этапа: вопросы сайта — «Ответить»; проверки не было — «Проверить»; проверено и чисто —
-                клиенту «Отправить на модерацию», остальным «Отправить на получение маркировки» (пока без действия), а пока
+                клиенту «Отправить на модерацию», тому, кто ставит статусы строк (stageable), — «Отправить на получение
+                маркировки» (коды всем строкам, кроме получивших и отклонённых; таких не осталось — кнопки нет), а пока
                 остались вопросы правила — «Ответить на N» (без значений правила маркировку не получить). Сотруднику перед
                 этим: пустые наименования — «Поставить наименования» (ИИ по фото) или «Вписать наименование» (к первой
                 пустой ячейке), затем «Заполнить по правилу». Неразобранные замечания — никакой. Все этапы пройдены (staffDone) —
-                перед заглушкой ещё «Скопировать для сайта» (таблица в буфер для вставки на m-ark.asia); пока правки не
+                перед ней ещё «Скопировать для сайта» (таблица в буфер для вставки на m-ark.asia); пока правки не
                 сохранены (unsaved) — недоступна: столбцы правила пересчитывает сервер, до его ответа в буфер ушли бы устаревшие. */}
             {staffDone && <Button variant="secondary" onClick={() => void copy()} disabled={parsing || unsaved}
               data-tip={unsaved ? 'Дождитесь сохранения правок' : undefined}>Скопировать для сайта</Button>}
@@ -1297,8 +1338,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               : checkPrimary ? <Button onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing}>Проверить</Button>
               : submitReady && (client
                 ? <Button onClick={() => void submit()} loading={submitting} loadingText="Отправляем…" disabled={parsing}>Отправить на модерацию</Button>
-                // ponytail: заглушка по решению заказчика — кнопка активна, но ничего не делает; действие и переход — когда появится этап получения маркировки.
-                : <Button disabled={parsing}>Отправить на получение маркировки</Button>)}
+                : sendable && <Button onClick={() => void setStage({ all: true, stage: 'received' })} loading={staging === 'all'} loadingText="Получаем маркировки…"
+                  disabled={parsing || staging !== null}>Отправить на получение маркировки</Button>)}
           </div>}
         </>}
       </header>
@@ -1340,12 +1381,23 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               onClick={() => setFxOpen(!fxWide)}>{fxWide ? <ChevronUpIcon size={14} /> : <ChevronDownIcon size={14} />}</IconButton>}
           </> : <span className="dir-none">Выберите ячейку</span>}
           {/* Отмеченные галочками строки — справа в строке fx (таблица не сдвигается). Все строки заказа удалить нельзя:
-              весь заказ удаляют в списке заказов. */}
+              весь заказ удаляют в списке заказов. «Статус» — тому, кто ставит статусы строк (stageable). */}
           {!readOnly && pickedIndexes.length > 0 && <div className="mk-fx-pick" role="group" aria-label="Выбранные строки">
             <span>Выбрано <b>{pickedIndexes.length}</b></span>
             <Button variant="secondary" size="sm" icon={<TrashIcon size={14} />} onClick={() => void deletePicked()}
-              disabled={submitting || applying || parsing || checking || pickedIndexes.length === result.rows.length}
+              disabled={submitting || applying || parsing || checking || staging !== null || pickedIndexes.length === result.rows.length}
               data-tip={pickedIndexes.length === result.rows.length ? 'В заказе должна остаться хотя бы одна строка' : undefined}>Удалить</Button>
+            {stageable && <>
+              <Button ref={stagePop.anchor} variant="secondary" size="sm" aria-haspopup="menu" aria-expanded={stagePop.open} onClick={stagePop.toggle}
+                loading={staging === 'rows'} disabled={submitting || applying || parsing || checking || staging !== null}>Статус</Button>
+              <Menu anchor={stagePop.anchor} open={stagePop.open} onClose={stagePop.close} align="end" label="Статус строк">
+                <MenuItem onClick={() => void setStage({ rows: pickedRows(), stage: 'processing' })}>На обработке</MenuItem>
+                <MenuItem onClick={() => void setStage({ rows: pickedRows(), stage: 'received' })}>Получена</MenuItem>
+                <MenuItem onClick={() => setRejecting(true)}>Отклонена…</MenuItem>
+                <hr />
+                <MenuItem onClick={() => void setStage({ rows: pickedRows(), stage: '' })}>Снять статус</MenuItem>
+              </Menu>
+            </>}
             <button type="button" className="button-link" onClick={() => setPicked(new Set())}>Снять выбор</button>
           </div>}
         </div>
@@ -1354,17 +1406,18 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         <div ref={wrapRef} className="dir-table-wrap mk-table-wrap" onKeyDown={tableKey} onScroll={(event) => {
           // Окно строк — по прокрутке, не чаще раза в кадр.
           if (!viewFrame.current) viewFrame.current = requestAnimationFrame(() => { viewFrame.current = 0; measureView() })
-          // Ячейка окошка целиком ушла под закреплённые шапку или столбцы «№», «Фото» и «Артикул» либо за край обёртки — закрываем,
+          // Ячейка окошка целиком ушла под закреплённые шапку или столбцы «№», «Статус», «Фото» и «Артикул» либо за край обёртки — закрываем,
           // иначе окошко поедет за невидимой ячейкой (под шапку сайта). Пока видна хоть частично — едет за ней.
           if (!editing || !anchor.current) return
           const wrap = event.currentTarget.getBoundingClientRect()
           const cell = anchor.current.getBoundingClientRect()
-          // Закреплены ячейки шапки (th), а не thead — он уезжает со строками; угловые th («№» и «Фото») стоят на месте.
+          // Закреплены ячейки шапки (th), а не thead — он уезжает со строками; угловые th («№», «Статус» и «Фото») стоят на месте.
           const corner = event.currentTarget.querySelector('th')?.getBoundingClientRect()
+          const stageHead = event.currentTarget.querySelector('th.mk-stage')?.getBoundingClientRect()
           const photoHead = event.currentTarget.querySelector('th.mk-photo')?.getBoundingClientRect()
           const headBottom = corner?.bottom ?? wrap.top
-          const cornerRight = photoHead?.right ?? corner?.right ?? wrap.left
-          // Артикул уже прилип к «№» и «Фото» — закреплённая область до его правого края; до того он едет со всеми.
+          const cornerRight = photoHead?.right ?? stageHead?.right ?? corner?.right ?? wrap.left
+          // Артикул уже прилип к «№», «Статусу» и «Фото» — закреплённая область до его правого края; до того он едет со всеми.
           const article = event.currentTarget.querySelector('th.mk-article')?.getBoundingClientRect()
           const stickyRight = article && article.left <= cornerRight + 1 ? article.right : cornerRight
           // Ячейка самого артикула закреплена — по горизонтали не уезжает.
@@ -1374,11 +1427,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           {/* mk-pin-article — столбец «Артикул» закреплён рядом с «№» и «Фото» (разделитель — справа от него); mk-has-photo —
               есть столбец «Фото» (закреплён, ширина --mk-photo-w); mk-filtered — строки отфильтрованы (номера строк другим цветом). Сетка: выделенные ячейки — aria-selected. */}
           <table role="grid" aria-label="Строки файла" aria-multiselectable="true" aria-rowcount={shown.length + 1} className={['sheet mk-table', fieldKeys.has('article') && 'mk-pin-article', hasPhotos && 'mk-has-photo', (filter !== 'all' || colFilter) && 'mk-filtered', !readOnly && 'mk-pick'].filter(Boolean).join(' ')}>
-            {/* «№», «Фото» (если у файла есть фото) и «Артикул» закреплены; скрытые столбцы («С вопросами») не рисуются,
+            {/* «№», «Статус», «Фото» (если у файла есть фото) и «Артикул» закреплены; за ними — «Маркировка» (если выданы
+                коды, не закреплена; marksAt); скрытые столбцы («С вопросами») не рисуются,
                 перед столбцом, у которого слева скрыты другие, — двойная линия (mk-gap-before). Строки в DOM — только окно:
                 число строк и номер строки — aria-rowcount и aria-rowindex (шапка — 1). */}
             <thead><tr aria-rowindex={1}><th title="Номер строки">{!readOnly && <input type="checkbox" className="mk-pick-box" aria-label="Выбрать все показанные строки"
-              checked={allPicked} ref={(element) => { if (element) element.indeterminate = pickedIndexes.length > 0 && !allPicked }} onChange={pickAllShown} />}№</th>{hasPhotos && <th className="mk-photo">Фото</th>}{fields.map((field) => {
+              checked={allPicked} ref={(element) => { if (element) element.indeterminate = pickedIndexes.length > 0 && !allPicked }} onChange={pickAllShown} />}№</th>
+              <th className="mk-stage">Статус</th>{hasPhotos && <th className="mk-photo">Фото</th>}{marksAt === '' && marksHead}{fields.map((field) => {
               const short = SHORT_TITLES[field.key]
               // Полное название — подсказкой на тексте заголовка, а не на th: над кнопкой фильтра — только её подсказка.
               const count = askIn.get(field.key)
@@ -1387,7 +1442,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               // Ширина столбца — не меньше самого длинного текста ячейки во всей таблице (mk-col-size, в символах): окно строк
               // меняет набор строк в DOM, а столбцы при прокрутке не прыгают.
               const chars = stats?.widths.get(field.key) ?? 0
-              return <th key={field.key} className={[field.key === 'article' && 'mk-article', gaps.has(field.key) && 'mk-gap-before'].filter(Boolean).join(' ') || undefined}>
+              return <Fragment key={field.key}><th className={[field.key === 'article' && 'mk-article', gaps.has(field.key) && 'mk-gap-before'].filter(Boolean).join(' ') || undefined}>
                 {chars > 0 && <span className={field.rule ? 'mk-col-size mk-col-size-rule' : 'mk-col-size'} aria-hidden="true" style={{ width: `${chars + 2}ch` }} />}
                 <div className="mk-th-box">
                   <span className="mk-th" title={short ? field.title : undefined}>{short ?? field.title}</span>
@@ -1396,7 +1451,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                     aria-haspopup="dialog" aria-expanded={filterField === field.key}
                     onClick={(event) => { filterAnchor.current = event.currentTarget; setFilterField((open) => open === field.key ? null : field.key) }}><FilterIcon size={14} /></IconButton>
                 </div>
-              </th>
+              </th>{field.key === marksAt && marksHead}</Fragment>
             })}</tr></thead>
             {/* Фильтр прячет строки, но индекс — исходный в result.rows (номер «Строка», окошко, data-cell). Рисуются только
                 строки окна (drawn), между ними и по краям — распорки; строка — SheetRow в memo со своим срезом состояния. */}
@@ -1410,7 +1465,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                   flash={flash === `${index}` || flash.startsWith(`${index}|`) ? flash : ''}
                   activeKey={own(active)} openKey={own(editing)} selKey={sel && selected.has(index) ? sel.key : null}
                   tabKey={tabAt && Number(tabAt[0]) === index ? tabAt[1] : null} onCell={onCellClick} onPhoto={onRowPhoto}
-                  picked={!readOnly && picked.has(result.rows[index].sourceRow)} onPick={readOnly ? undefined : onRowPick} />
+                  picked={!readOnly && picked.has(result.rows[index].sourceRow)} onPick={readOnly ? undefined : onRowPick}
+                  sent={result.sent} remarkRows={remarkRows} marksAt={marksAt} onMarks={onRowMarks} />
               </Fragment>
             })}{spacer(shown.length - (drawn.length > 0 ? drawn[drawn.length - 1] + 1 : 0))}</tbody>
           </table>
@@ -1490,6 +1546,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               {photos[activeRow.sourceRow] && <button type="button" className="mk-side-photo" aria-label={`Открыть фото строки ${current.index + 1}`}
                 onClick={() => setPhoto(markingApi.photoUrl(fileId, activeRow.sourceRow))}><img src={photos[activeRow.sourceRow]} alt="" /></button>}
               {(activeRow.cells.kind?.source.trim() || activeRow.cells.usage?.source.trim()) && <p className="mk-side-name">{activeRow.cells.kind?.source.trim() || activeRow.cells.usage?.source}</p>}
+              {/* Строку отклонил сотрудник — причина текстом (в таблице — подсказкой статуса). */}
+              {activeRow.stage === 'rejected' && <p className="mk-side-name">Отклонена: {activeRow.stageNote || 'причина не указана'}</p>}
               {/* Что не сделано в строке: щелчок открывает окошко ячейки (как F8); только чтение — просто текст. */}
               {todos.length === 0 ? <div className="mk-check-ok"><span><CheckIcon size={16} />В этой строке всё заполнено</span></div> : <div className="mk-row-todo">
                 <p>В этой строке осталось сделать: <b>{todos.length}</b></p>
@@ -1613,6 +1671,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           rows={result.rows.flatMap((row, index) => rowMatches(row, filter, remarkRows) ? [index] : [])} onApply={applyColFilter} onCancel={cancelColFilter} />
       </Popover>}
       {photo && <PhotoLightbox photos={[photo]} startIndex={0} onClose={() => setPhoto('')} />}
+      {marksOf && <MarksDialog fileId={fileId} index={marksOf.index} sourceRow={marksOf.sourceRow} onClose={() => setMarksOf(null)} />}
+      {rejecting && <RejectDialog count={pickedIndexes.length} onCancel={() => setRejecting(false)}
+        onReject={(note) => { setRejecting(false); void setStage({ rows: pickedRows(), stage: 'rejected', note }) }} />}
     </section>
   </main>
 }
@@ -1641,26 +1702,42 @@ type SheetRowProps = {
   // Строка отмечена галочкой; onPick — галочка в «№» (нет — только чтение, галочки нет).
   picked: boolean
   onPick?: (sourceRow: number) => void
+  // Для столбца «Статус» (rowStage): заказ отправлен, строки с замечаниями проверки (тот же набор, пока замечания те же).
+  sent: boolean
+  remarkRows: ReadonlySet<number>
+  // Столбец «Маркировка»: после какого поля ('' — перед полями, null — столбца нет); onMarks — окошко кодов строки.
+  marksAt: string | null
+  onMarks: (index: number, sourceRow: number) => void
 }
 
 // Строка таблицы: перерисовывается, только когда меняется её строка или её срез активной ячейки, выделения и подсветки.
-const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhotos, photo, remarks, flash, activeKey, openKey, selKey, tabKey, onCell, onPhoto, picked, onPick }: SheetRowProps) {
+const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhotos, photo, remarks, flash, activeKey, openKey, selKey, tabKey, onCell, onPhoto, picked, onPick, sent, remarkRows, marksAt, onMarks }: SheetRowProps) {
+  const stage = rowStage(row, sent, remarkRows)
+  const marks = row.marks ?? 0
+  // Коды строки — кнопкой-ссылкой (окошко со списком); без кодов — прочерк. Не ячейка сетки: выделение сюда не ходит.
+  const marksCell = marksAt !== null && <td className="mk-marks">{marks > 0
+    ? <button type="button" className="button-link" aria-label={`Коды маркировки строки ${index + 1}: ${marks} ${plural(marks, 'код', 'кода', 'кодов')}`}
+      onClick={() => onMarks(index, row.sourceRow)}>{marks} {plural(marks, 'код', 'кода', 'кодов')}</button>
+    : <span className="dir-none" aria-hidden="true">—</span>}</td>
   return <tr aria-rowindex={pos + 2} className={picked ? 'mk-picked' : undefined}>
     <td className={flash === `${index}` ? 'mk-row-no mk-flash' : 'mk-row-no'} data-row={index} title={`Строка ${row.sourceRow} в файле`}>
       {onPick && <input type="checkbox" className="mk-pick-box" tabIndex={-1} aria-label={`Выбрать строку ${index + 1}`} checked={picked} onChange={() => onPick(row.sourceRow)} />}{index + 1}</td>
+    <td className="mk-stage"><span className={stage.tone ? `badge ${stage.tone}` : 'badge'} data-tip={stage.tip}>{stage.label}</span></td>
     {hasPhotos && <td className="mk-photo">{photo && <button type="button" className="mk-thumb" tabIndex={-1} aria-label={`Фото строки ${index + 1}`}
       onClick={() => onPhoto(row.sourceRow)}><img src={photo} alt="" /></button>}</td>}
+    {marksAt === '' && marksCell}
     {fields.map((field) => {
       const cell = row.cells[field.key]
       const pin = [field.key === 'article' && 'mk-article', gaps.has(field.key) && 'mk-gap-before'].filter(Boolean).join(' ')
-      if (!cell) return <td key={field.key} className={pin || undefined} />
+      const after = field.key === marksAt && marksCell
+      if (!cell) return <Fragment key={field.key}><td className={pin || undefined} />{after}</Fragment>
       const notes = remarks.get(`${row.sourceRow}|${field.key}`)
       // Тон — кто решил: вопрос и ИИ — по статусу; зелёный — только правка человека или расчёт (поле правила,
       // исправленное человеком, тоже); по правилу — свой; словарь и файл — без фона.
       const tone = cell.status === 'ask' || cell.status === 'ai' ? `mk-${cell.status}` : isGreenFix(cell) ? 'mk-fixed'
         : isByRule(cell) ? 'mk-by-rule' : ''
       // mk-rule — поля правила маркировок: длинные (ТН ВЭД по размерам, документ) обрезаются, целиком — в подсказке.
-      return <td key={field.key} className={[tone, pin, field.rule && 'mk-rule', notes && 'mk-has-remark', flash === `${index}|${field.key}` && 'mk-flash', activeKey === field.key && 'mk-active'].filter(Boolean).join(' ') || undefined}
+      return <Fragment key={field.key}><td className={[tone, pin, field.rule && 'mk-rule', notes && 'mk-has-remark', flash === `${index}|${field.key}` && 'mk-flash', activeKey === field.key && 'mk-active'].filter(Boolean).join(' ') || undefined}
         aria-selected={selKey === field.key}
         title={cell.status === 'fixed' && !isGreenFix(cell) ? cell.note || 'Исправлено автоматически' : undefined}>
         <button type="button" className="mk-cell" aria-haspopup="dialog" aria-expanded={openKey === field.key} data-cell={`${index}|${field.key}`} title={field.rule && cell.value ? cell.value : undefined}
@@ -1671,10 +1748,43 @@ const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhot
             : <span className="dir-none" aria-hidden="true">—</span>)}
         </button>
         {notes && <RemarkBadge texts={notes} label={`Замечание проверки: ${field.title}, строка ${index + 1}`} />}
-      </td>
+      </td>{after}</Fragment>
     })}
   </tr>
 })
+
+// Окошко кодов маркировки строки (index — номер в таблице): коды грузятся при открытии, списком по порядку выдачи.
+function MarksDialog({ fileId, index, sourceRow, onClose }: { fileId: number; index: number; sourceRow: number; onClose: () => void }) {
+  const [codes, setCodes] = useState<string[] | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let current = true
+    markingApi.marks(fileId, sourceRow).then((next) => { if (current) setCodes(next) }, (reason) => { if (current) setError(errorMessage(reason)) })
+    return () => { current = false }
+  }, [fileId, sourceRow])
+  return <Modal title={`Коды маркировки · строка ${index + 1}`} width={440} onClose={onClose}>
+    {error ? <p className="mk-marks-note">{error}</p> : !codes ? <p className="mk-marks-note" role="status">Загружаем…</p>
+      : codes.length === 0 ? <p className="mk-marks-note">Кодов нет</p>
+      : <ol className="mk-marks-list" aria-label="Коды маркировки">{codes.map((code, at) => <li key={at}>{code}</li>)}</ol>}
+  </Modal>
+}
+
+// Окошко причины отказа для выбранных строк (count): причина обязательна, до 500 знаков.
+function RejectDialog({ count, onCancel, onReject }: { count: number; onCancel: () => void; onReject: (note: string) => void }) {
+  const [note, setNote] = useState('')
+  const ready = note.trim() !== ''
+  return <Modal title={`Отклонить строк: ${count}`} width={440} onClose={onCancel}
+    footer={<>
+      <Button variant="secondary" onClick={onCancel}>Отмена</Button>
+      <Button type="submit" form="mk-reject-form" disabled={!ready}>Отклонить</Button>
+    </>}>
+    <form id="mk-reject-form" onSubmit={(event) => { event.preventDefault(); if (ready) onReject(note.trim()) }}>
+      <label>Причина
+        <textarea value={note} maxLength={500} rows={3} required autoFocus onChange={(event) => setNote(event.target.value)} />
+      </label>
+    </form>
+  </Modal>
+}
 
 // Пустое «Наименование» — как на сервере: после обрезки пробелов.
 const blankName = (row: MarkingRow) => !row.cells.name?.value?.trim()
