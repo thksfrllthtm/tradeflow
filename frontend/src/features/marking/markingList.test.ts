@@ -13,9 +13,14 @@ const finished = (rows = 10) => item({ rows, ready: rows, checkedRows: rows, sen
 
 describe('orderStages и currentStage', () => {
   it('три этапа «сделано/всего»: заполнено, отправлено, получено; «проверено» и «на обработке» не показываются', () => {
-    expect(orderStages(item({ rows: 316, ready: 279, checkedRows: 6, sent: 4, processing: 3, received: 2 }))).toEqual([
-      { done: 279, total: 316 }, { done: 4, total: 316 }, { done: 2, total: 316 },
+    expect(orderStages(item({ rows: 316, ready: 279, checkedRows: 6, sent: 6, processing: 3, received: 2 }))).toEqual([
+      { done: 279, total: 316 }, { done: 6, total: 316 }, { done: 2, total: 316 },
     ])
+  })
+
+  it('заказ сотрудника (не отправлялся): строки со статусом третьего этапа считаются прошедшими этап 2', () => {
+    expect(orderStages(item({ processing: 3, received: 5, rejected: 1 }))[1]).toEqual({ done: 9, total: 10 })
+    expect(orderStatus(item({ received: 10 }))).toBe('done')
   })
 
   it('текущий — первый незавершённый; все пройдены — 3', () => {
@@ -61,8 +66,9 @@ describe('orderStatus', () => {
     expect(orderCounts([item({ ...sent, rejected: 2 })])).toMatchObject({ action: 1, done: 0, moderation: 0 })
   })
 
-  it('received без остальных этапов — не «получены», а «На модерации» (раз что-то отправлено)', () => {
-    expect(orderStatus(item({ checkedRows: 10, sent: 4, received: 10 }))).toBe('moderation')
+  it('received без заполненного этапа 1 — не «получены»; этап 2 полученные строки прошли сами', () => {
+    expect(orderStatus(item({ ready: 4, waiting: 0, sent: 4, received: 10 }))).toBe('moderation')
+    expect(orderStatus(item({ checkedRows: 10, sent: 4, received: 10 }))).toBe('done')
   })
 
   it('что-то отправлено — «На модерации»; иначе — «В работе»', () => {

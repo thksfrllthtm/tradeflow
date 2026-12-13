@@ -2,7 +2,7 @@ import { MarkingFileSummary } from './markingApi'
 
 // Список заказов маркировок: три этапа, статус и вкладка, внимание, поиск и сводные цифры — без React.
 
-type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'sent' | 'received' | 'rejected' | 'returnedAt'>
+type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'sent' | 'processing' | 'received' | 'rejected' | 'returnedAt'>
 
 // Названия этапов — для подписи под полосой «Ход работы» и подсказок у отрезков.
 export const STAGE_TITLES = ['1. Заполнено', '2. Отправлено на модерацию', '3. Маркировки получены']
@@ -13,8 +13,9 @@ export type OrderStatus = 'action' | 'done' | 'moderation' | 'work'
 export const stageDone = (stage: OrderStage) => stage.total > 0 && stage.done >= stage.total
 
 // Три этапа «сделано/всего строк»; сделанное ограничено сверху числом строк (рассинхрон не переполняет полоску).
+// Строка со статусом третьего этапа этап 2 прошла: заказ сотрудника на модерацию не отправляется (sent = 0).
 export function orderStages(item: Order): OrderStage[] {
-  return [item.ready, item.sent, item.received]
+  return [item.ready, Math.max(item.sent, item.processing + item.received + item.rejected), item.received]
     .map((done) => ({ done: Math.max(0, Math.min(done, item.rows)), total: item.rows }))
 }
 
