@@ -269,6 +269,17 @@ export function rowStage(row: MarkingRow, sent: boolean, remarkRows?: ReadonlySe
   return { label: 'Заполнена', tone: '' }
 }
 
+// Плашка клиента над отправленным заказом, который импортер взял в работу: отметок сотрудника нет — «на модерации»;
+// маркировки у всех строк — «получены» (ok); иначе — сколько строк получили, и отклонённые с причиной в «Статусе» (warn).
+export function clientStageNote(rows: MarkingRow[]): { tone: 'ok' | 'warn' | 'info'; text: string } {
+  const received = rows.filter((row) => row.stage === 'received').length
+  const rejected = rows.filter((row) => row.stage === 'rejected').length
+  if (received === 0 && rejected === 0) return { tone: 'info', text: 'Заказ на модерации у импортера: изменения недоступны' }
+  if (received === rows.length) return { tone: 'ok', text: 'Маркировки получены: коды — в столбце «Маркировка»' }
+  const text = `Заказ у импортера: маркировки получены по ${received} из ${rows.length} строк`
+  return rejected > 0 ? { tone: 'warn', text: `${text} · отклонено: ${rejected} — причина в столбце «Статус»` } : { tone: 'info', text }
+}
+
 // Таблица для вставки по Ctrl+V в новый интерфейс m-ark.asia — как диапазон из Excel: заголовки первой строкой (сайт
 // сопоставляет столбцы по тексту заголовка, порядок не важен), ячейки через табуляцию, строки через \r\n (и в конце).
 // Все столбцы, включая правило; после «Производителя» — его налоговый номер и адрес (producers). Сайт разбирает

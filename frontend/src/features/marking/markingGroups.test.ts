@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingCell, MarkingResult, MarkingRow } from './markingApi'
-import { applyEdit, applyToRows, askByField, AskGroup, askGroups, askNote, fieldTask, rowTodos, BY_CALC, clearToAsk, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, mergeStages, recountRow, remarkCells, remarkRowSet, rowMatches, rowStage, selectOptions, stepAsk, toClipboardText } from './markingGroups'
+import { applyEdit, applyToRows, askByField, AskGroup, askGroups, askNote, fieldTask, rowTodos, BY_CALC, clearToAsk, clientStageNote, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, mergeStages, recountRow, remarkCells, remarkRowSet, rowMatches, rowStage, selectOptions, stepAsk, toClipboardText } from './markingGroups'
 
 const fields = [
   { key: 'brand', title: 'Торговая марка', options: ['24PFM', 'Nike'] },
@@ -257,6 +257,32 @@ describe('rowStage', () => {
     }
     // Причины нет — без подсказки.
     expect(rowStage({ ...filled, stage: 'rejected' }, true)).toEqual({ label: 'Отклонена', tone: 'error', tip: undefined })
+  })
+})
+
+describe('clientStageNote', () => {
+  const rows = (...stages: MarkingRow['stage'][]): MarkingRow[] => stages.map((stage, i) => ({ sourceRow: i + 2, cells: {}, stage }))
+
+  it('отметок нет (и строк нет) — «на модерации», info; «На обработке» не в счёт', () => {
+    const waiting = { tone: 'info', text: 'Заказ на модерации у импортера: изменения недоступны' }
+    expect(clientStageNote(rows(undefined, undefined))).toEqual(waiting)
+    expect(clientStageNote(rows('processing', undefined))).toEqual(waiting)
+    expect(clientStageNote([])).toEqual(waiting)
+  })
+
+  it('маркировки у всех строк — ok', () => {
+    expect(clientStageNote(rows('received', 'received'))).toEqual({ tone: 'ok', text: 'Маркировки получены: коды — в столбце «Маркировка»' })
+  })
+
+  it('получена часть — info с числами', () => {
+    expect(clientStageNote(rows('received', 'processing', undefined))).toEqual({ tone: 'info', text: 'Заказ у импортера: маркировки получены по 1 из 3 строк' })
+  })
+
+  it('есть отклонённые — warn, причина в «Статусе»; и без полученных', () => {
+    expect(clientStageNote(rows('received', 'rejected', 'rejected', undefined)))
+      .toEqual({ tone: 'warn', text: 'Заказ у импортера: маркировки получены по 1 из 4 строк · отклонено: 2 — причина в столбце «Статус»' })
+    expect(clientStageNote(rows('rejected', 'rejected')))
+      .toEqual({ tone: 'warn', text: 'Заказ у импортера: маркировки получены по 0 из 2 строк · отклонено: 2 — причина в столбце «Статус»' })
   })
 })
 

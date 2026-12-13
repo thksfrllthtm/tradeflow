@@ -18,7 +18,7 @@ import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { User, isAdmin } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingOptions, MarkingRemark, MarkingResult, MarkingRow, MarkingStage, markingApi } from './markingApi'
-import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, mergeStages, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, selectOptions, sourceKey, stepAsk, toClipboardText } from './markingGroups'
+import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, clientStageNote, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, mergeStages, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, selectOptions, sourceKey, stepAsk, toClipboardText } from './markingGroups'
 import { MarkingPath } from './MarkingPath'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
@@ -820,6 +820,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const checkPrimary = siteAskCount === 0 && remarks.length === 0 && !checkDone
   // Заказ готов к отправке на модерацию: вопросов сайта нет, проверено и чисто.
   const submitReady = siteAskCount === 0 && checkedClean
+  // Плашка клиента над взятым в работу заказом; тон ok — маркировки получили все строки (шаг «На модерацию» пройден).
+  const stageNote = clientStageNote(result?.rows ?? [])
+  const marked = Boolean(result?.sent) && stageNote.tone === 'ok'
   // Сотрудник после проверки: «Наименование» (строки с пустым; столбца нет — старый сервер — не в счёт), затем «Заполнить по
   // правилу» (rulesApplied) и вопросы столбцов правила (ruleAsks). Фото пустых строк: пока превью грузятся — считаем, что
   // фото есть (кнопка не мигает «Вписать» → «Поставить»); доступность — как у «Оценить по фото».
@@ -1281,11 +1284,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         </div>
         {result && <>
           {/* «Вопросы» у клиента пройдены, когда вопросов нет совсем; у сотрудника — когда нет вопросов сайта: вопросы столбцов
-              правила держат его остановку «По правилу». «Проверку» держат только вопросы сайта. Клиенту дальше «На модерацию»;
+              правила держат его остановку «По правилу». «Проверку» держат только вопросы сайта. Клиенту дальше «На модерацию»
+              (пройдена, когда заказ отправлен и маркировки получили все строки);
               сотруднику — «Наименование» (все вписаны и правило применено) и «По правилу» (применено, наименования есть, вопросов
               правила нет). */}
           <MarkingPath asks={(client ? askList.length : siteAskCount) > 0 ? 'current' : 'done'} check={siteAskCount > 0 ? 'ahead' : checkedClean ? 'done' : 'current'}
-            stops={client ? [{ title: 'На модерацию', stop: submitReady ? 'current' : 'ahead' }] : [
+            stops={client ? [{ title: 'На модерацию', stop: marked ? 'done' : submitReady ? 'current' : 'ahead' }] : [
               { title: 'Наименование', stop: namesDone ? 'done' : submitReady ? 'current' : 'ahead' },
               { title: 'По правилу', stop: !namesDone ? 'ahead' : ruleAsks === 0 ? 'done' : submitReady ? 'current' : 'ahead' },
             ]}
@@ -1357,7 +1361,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       </div>}
       {client && readOnly && (result?.free
         ? <Alert tone="info" action={<Button variant="secondary" size="sm" loading={withdrawing} onClick={() => void withdraw()}>Вернуть на правку</Button>}>Заказ отправлен на модерацию. Пока импортер не взял его в работу, можно вернуть на правку</Alert>
-        : <Alert tone="info">Заказ на модерации у импортера: изменения недоступны</Alert>)}
+        : <Alert tone={stageNote.tone}>{stageNote.text}</Alert>)}
       {lockNote && <Alert tone={result?.free ? 'warn' : 'info'} action={result?.free && <Button variant="secondary" size="sm" loading={taking} onClick={() => void take()}>Взять в работу</Button>}>{lockNote}</Alert>}
       {result && result.returnedAt !== null && !result.sent && !lockNote && <Alert tone="warn">Заказ возвращён на доработку</Alert>}
       {loadState === 'notFound' && <Alert>Файл не найден: его удалили или ссылка неверная. Вернитесь к списку файлов.</Alert>}

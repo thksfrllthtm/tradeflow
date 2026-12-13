@@ -7761,6 +7761,28 @@ describe('MarkingPage: заказ клиента и модерация', () => {
     expect(saveFile).not.toHaveBeenCalled()
   })
 
+  it('клиент, маркировки получили все строки: зелёная плашка вместо «на модерации», шаг «На модерацию» пройден', async () => {
+    const data = answered({ sent: true, check: clean })
+    await openFile({ ...data, rows: data.rows.map((row) => ({ ...row, stage: 'received' as const, marks: 2 })) }, client)
+
+    const note = screen.getByText('Маркировки получены: коды — в столбце «Маркировка»').closest('.alert') as HTMLElement
+    expect(note.className).toBe('alert ok')
+    expect(screen.queryByText(notice)).toBeNull()
+    expect(pathStates()).toBe('Вопросы: пройдено · Проверка: пройдено · На модерацию: пройдено')
+    expect(document.querySelector('.mk-head-actions')).toBeNull()
+  })
+
+  it('клиент, маркировки получены частично и есть отклонённая: плашка warn с числами, шаг «На модерацию» текущий', async () => {
+    const data = answered({ sent: true, check: clean })
+    const stages: Record<number, Partial<MarkingRow>> = { 2: { stage: 'received', marks: 2 }, 3: { stage: 'rejected', stageNote: 'нет сертификата' } }
+    await openFile({ ...data, rows: data.rows.map((row) => ({ ...row, ...stages[row.sourceRow] })) }, client)
+
+    const note = screen.getByText('Заказ у импортера: маркировки получены по 1 из 4 строк · отклонено: 1 — причина в столбце «Статус»').closest('.alert') as HTMLElement
+    expect(note.className).toBe('alert warn')
+    expect(screen.queryByText(notice)).toBeNull()
+    expect(pathState('На модерацию')).toBe('текущий шаг')
+  })
+
   describe('клиент возвращает отправленный заказ на правку', () => {
     const withdrawFile = vi.mocked(markingApi.withdrawFile)
     const freeNotice = 'Заказ отправлен на модерацию. Пока импортер не взял его в работу, можно вернуть на правку'
