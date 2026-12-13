@@ -33,7 +33,7 @@ const local = (...parts: [number, number, number, number, number]) => new Date(.
 // waiting по умолчанию — rows − ready (как у неотправленного заказа); задан явно — берётся он.
 const summary = (extra: Partial<MarkingFileSummary> & { id: number; name: string }): MarkingFileSummary => ({
   sheet: '', rows: 1, ready: 1, waiting: Math.max(0, (extra.rows ?? 1) - (extra.ready ?? 1)), ask: 0, checked: false, remarks: 0, checkedRows: 0, sent: 0, processing: 0, received: 0,
-  hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina', createdAt: local(2026, 10, 28, 10, 0), aiSkipped: false,
+  rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina', createdAt: local(2026, 10, 28, 10, 0), aiSkipped: false,
   importerId: null, importerName: '', free: false, ...extra,
 })
 
@@ -42,7 +42,7 @@ const list = (): MarkingFileSummary[] => [
   summary({ id: 12, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 443, ready: 410, ask: 61, checked: true, remarks: 2 }),
   summary({ id: 11, name: 'Ёлки.xlsx', rows: 316, ready: 316, createdByName: 'Борис', createdAt: local(2026, 10, 27, 18, 30) }),
   summary({ id: 9, name: 'обувь.xlsx', createdByName: 'ИП Сёмин', rows: 316, ready: 316, checkedRows: 316, sent: 6, createdAt: local(2026, 10, 1, 9, 5) }),
-  summary({ id: 3, name: 'старый.xls', rows: 5, ready: 5, checkedRows: 5, sent: 5, processing: 5, received: 5, createdByName: '',
+  summary({ id: 3, name: 'старый.xls', rows: 5, ready: 5, checkedRows: 5, sent: 5, received: 5, createdByName: '',
     createdAt: local(2025, 11, 30, 11, 0) }),
 ]
 // Много заказов — для страниц: «Заказ N.xlsx», новые сверху.
@@ -85,8 +85,10 @@ const scopes = () => within(scopeGroup() as HTMLElement).getAllByRole('radio').m
 const scope = (name: string) => within(scopeGroup() as HTMLElement).getByRole('radio', { name: new RegExp(`^${name}`) })
 const importerCell = (name: string) => row(name).querySelector('td.mkl-importer-col') as HTMLElement
 const waiting = () => { const cell = document.querySelector('.mkl-waiting'); return [cell?.textContent, cell?.querySelector('b')?.className ?? ''] }
-const stageStates = (name: string) => [...row(name).querySelectorAll('td.mkl-stages-col li')].map((stage) => stage.className)
-const stageCounts = (name: string) => [...row(name).querySelectorAll('.mkl-stage-count')].map((count) => count.textContent)
+// Ход работы: состояние трёх отрезков (последнее слово className; classList схлопнул бы «warn mkl-seg warn»), подпись этапа и заметка — [текст, класс]; заметки нет — null.
+const stageStates = (name: string) => [...row(name).querySelectorAll('td.mkl-stages-col .mkl-segs > .progress.mkl-seg')].map((seg) => seg.className.split(' ').pop())
+const stageCaption = (name: string) => { const caption = row(name).querySelector('td.mkl-stages-col .mkl-stage-now'); return [caption?.textContent, caption?.className] }
+const stageNote = (name: string) => { const note = row(name).querySelector('td.mkl-stages-col .mkl-stage-note'); return note && [note.textContent, note.className] }
 const fileInput = () => document.querySelector('input[type=file]') as HTMLInputElement
 const excel = () => new File(['x'], 'новый.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
 
@@ -191,14 +193,25 @@ describe('MarkingListPage', () => {
   })
 
   describe('строки', () => {
-    it('столбцы: №, Клиент, Импортер, Файл, Ход работы с подписями трёх этапов, Внимание, Статус, удаление', async () => {
+    it('столбцы: №, Клиент, Импортер, Файл, Ход работы (без списка этапов в шапке), Внимание, Статус, удаление', async () => {
       await openList()
 
       const heads = screen.getAllByRole('columnheader')
-      expect(heads.map((head) => head.firstChild?.textContent ?? '')).toEqual(['№', 'Клиент', 'Импортер', 'Файл', '1. Заполнено2. Отправлено на модерацию3. Маркировки получены', 'Внимание', 'Статус', ''])
-      expect([...heads[4].querySelectorAll('li')].map((label) => label.textContent))
-        .toEqual(['1. Заполнено', '2. Отправлено на модерацию', '3. Маркировки получены'])
+      expect(heads.map((head) => head.firstChild?.textContent ?? '')).toEqual(['№', 'Клиент', 'Импортер', 'Файл', 'Ход работы', 'Внимание', 'Статус', ''])
+      expect(heads[4].textContent).toBe('Ход работы')
+      expect(heads[4].querySelectorAll('li')).toHaveLength(0)
       expect(heads[7].getAttribute('aria-label')).toBe('Удаление')
+    })
+
+    it('легенда в подвале: этап пройден, идёт сейчас, ещё не начат — с отрезками полосы', async () => {
+      await openList()
+
+      const items = [...document.querySelectorAll('ul.mkl-legend li')]
+      expect(items.map((item) => [item.querySelector('span')?.className, item.textContent])).toEqual([
+        ['progress mkl-seg done', 'этап пройден'],
+        ['progress mkl-seg current', 'идёт сейчас'],
+        ['progress mkl-seg', 'ещё не начат'],
+      ])
     })
 
     it('№ по порядку, клиент — создавший заказ аккаунт (неизвестен — серым «—»), файл со строкой «лист · строки · дата»', async () => {
@@ -228,24 +241,39 @@ describe('MarkingListPage', () => {
       }
     })
 
-    it('ход работы: пройденные, текущий (не начатый — с «не начато»), ещё не дошли', async () => {
+    it('ход работы: пройденные, текущий (в т. ч. 0 из N — без «не начато»), ещё не дошли; подпись этапа и заметка', async () => {
       await openList()
 
-      // Строки с вопросами и замечания проверки — первый этап жёлтый с подписью через « · ».
+      // Строки с вопросами и замечания проверки — первый этап жёлтый, подпись — он, заметка жёлтая через « · ».
       expect(stageStates('заказ.xlsx')).toEqual(['warn', 'todo', 'todo'])
-      expect(stageCounts('заказ.xlsx')).toEqual(['410/443ждут ответа: 33 · замечаний: 2', '0/443', '0/443'])
+      expect(stageCaption('заказ.xlsx')).toEqual(['1. Заполнено · 410 из 443', 'mkl-stage-now warn'])
+      expect(row('заказ.xlsx').querySelector('.mkl-stage-now .mkl-stage-title')?.textContent).toBe('1. Заполнено')
+      expect(row('заказ.xlsx').querySelector('.mkl-stage-now .mkl-stage-count')?.textContent).toBe('410 из 443')
+      expect(stageNote('заказ.xlsx')).toEqual(['ждут ответа: 33 · замечаний: 2', 'mkl-stage-note warn'])
 
+      // Текущий этап 0 из 316 — подпись «0 из 316», а не «не начато»; подписей нет — заметки нет.
       expect(stageStates('Ёлки.xlsx')).toEqual(['done', 'current', 'todo'])
-      expect(stageCounts('Ёлки.xlsx')).toEqual(['316/316', '0/316не начато', '0/316'])
+      expect(stageCaption('Ёлки.xlsx')).toEqual(['2. Отправлено на модерацию · 0 из 316', 'mkl-stage-now current'])
+      expect(stageNote('Ёлки.xlsx')).toBeNull()
+      expect(screen.queryByText(/не начато/)).toBeNull()
 
       expect(stageStates('обувь.xlsx')).toEqual(['done', 'current', 'todo'])
-      expect(stageCounts('обувь.xlsx')[1]).toBe('6/316')
-      // Полоски — с подписью этапа и счётчиком.
-      expect(within(row('обувь.xlsx')).getAllByRole('progressbar').map((bar) => bar.getAttribute('aria-label'))).toEqual([
+      expect(stageCaption('обувь.xlsx')).toEqual(['2. Отправлено на модерацию · 6 из 316', 'mkl-stage-now current'])
+      // Полоски — с подписью этапа и счётчиком; подсказка при наведении — тот же текст.
+      const bars = within(row('обувь.xlsx')).getAllByRole('progressbar')
+      expect(bars.map((bar) => bar.getAttribute('aria-label'))).toEqual([
         '1. Заполнено: 316/316', '2. Отправлено на модерацию: 6/316', '3. Маркировки получены: 0/316',
       ])
+      expect(bars.map((bar) => bar.getAttribute('data-tip'))).toEqual([
+        '1. Заполнено: 316/316', '2. Отправлено на модерацию: 6/316', '3. Маркировки получены: 0/316',
+      ])
+      expect(bars.map((bar) => bar.className)).toEqual(['progress ok mkl-seg done', 'progress mkl-seg current', 'progress mkl-seg todo'])
+      expect(within(row('заказ.xlsx')).getAllByRole('progressbar')[0].className).toBe('progress warn mkl-seg warn')
 
+      // Все этапы пройдены — подпись последнего, зелёная; заметки нет.
       expect(stageStates('старый.xls')).toEqual(['done', 'done', 'done'])
+      expect(stageCaption('старый.xls')).toEqual(['3. Маркировки получены · 5 из 5', 'mkl-stage-now done'])
+      expect(stageNote('старый.xls')).toBeNull()
     })
 
     it('внимание: «Ждут ответа» — строк, подсказка — ячеек; «Замечаний»; иначе «Всё в порядке»', async () => {
@@ -276,9 +304,10 @@ describe('MarkingListPage', () => {
 
       const badge = row('возвращён.xlsx').querySelector('td.mkl-state-col .badge') as HTMLElement
       expect([badge.className, badge.textContent]).toEqual(['badge warn', 'Возвращён на доработку'])
-      // Второй этап — жёлтый «возвращён», а не «не начато».
+      // Второй этап — жёлтый: подпись — он, заметка «возвращён».
       expect(stageStates('возвращён.xlsx')).toEqual(['done', 'warn', 'todo'])
-      expect(stageCounts('возвращён.xlsx')[1]).toBe('0/5возвращён')
+      expect(stageCaption('возвращён.xlsx')).toEqual(['2. Отправлено на модерацию · 0 из 5', 'mkl-stage-now warn'])
+      expect(stageNote('возвращён.xlsx')).toEqual(['возвращён', 'mkl-stage-note warn'])
       expect(tabs()[1]).toBe('Нужно действие2')
       await user.click(screen.getByRole('radio', { name: /^Нужно действие/ }))
       expect(bodyRows()).toEqual(['заказ.xlsx', 'возвращён.xlsx'])
@@ -289,10 +318,42 @@ describe('MarkingListPage', () => {
       await openList(importer, 'клиент.xlsx')
 
       expect(stageStates('клиент.xlsx')).toEqual(['done', 'done', 'warn'])
-      // Подпись вместо «не начато».
-      expect(stageCounts('клиент.xlsx')[2]).toBe('0/5ждут ответа: 5')
+      // Подпись — третий этап, жёлтая; заметка «ждут ответа: 5».
+      expect(stageCaption('клиент.xlsx')).toEqual(['3. Маркировки получены · 0 из 5', 'mkl-stage-now warn'])
+      expect(stageNote('клиент.xlsx')).toEqual(['ждут ответа: 5', 'mkl-stage-note warn'])
       expect(within(row('клиент.xlsx')).getByText('Ждут ответа: 5')).toBeTruthy()
       expect(row('клиент.xlsx').querySelector('td.mkl-state-col .badge')?.textContent).toBe('Нужно действие')
+    })
+
+    it('этап 3 из received, подпись «на обработке: N», плашка «Отклонено: N» и вкладка «Нужно действие»', async () => {
+      const sent = { rows: 10, ready: 10, checkedRows: 10, sent: 10 }
+      files.mockResolvedValue([...list().slice(0, 2),
+        summary({ id: 40, name: 'коды.xlsx', ...sent, received: 6, processing: 2, rejected: 2 }),
+        summary({ id: 41, name: 'в обработке.xlsx', ...sent, received: 3, processing: 7 })])
+      const { user } = await openList()
+
+      expect(within(row('коды.xlsx')).getAllByRole('progressbar')[2].getAttribute('aria-label')).toBe('3. Маркировки получены: 6/10')
+      expect(stageCaption('коды.xlsx')).toEqual(['3. Маркировки получены · 6 из 10', 'mkl-stage-now current'])
+      expect(stageNote('коды.xlsx')).toEqual(['на обработке: 2', 'mkl-stage-note'])
+      // «на обработке» этап не красит — он текущий, а не жёлтый; заметка серая.
+      expect(stageStates('в обработке.xlsx')).toEqual(['done', 'done', 'current'])
+      expect(stageCaption('в обработке.xlsx')).toEqual(['3. Маркировки получены · 3 из 10', 'mkl-stage-now current'])
+      expect(stageNote('в обработке.xlsx')).toEqual(['на обработке: 7', 'mkl-stage-note'])
+      const rejected = within(row('коды.xlsx')).getByText('Отклонено: 2')
+      expect([rejected.className, rejected.getAttribute('data-tip')]).toEqual(['badge warn', 'Строк отклонено: 2'])
+      expect(row('коды.xlsx').querySelector('td.mkl-state-col .badge')?.textContent).toBe('Нужно действие')
+      expect(row('в обработке.xlsx').querySelector('td.mkl-state-col .badge')?.textContent).toBe('На модерации')
+      expect(tabs()[1]).toBe('Нужно действие2')
+      await user.click(screen.getByRole('radio', { name: /^Нужно действие/ }))
+      expect(bodyRows()).toEqual(['заказ.xlsx', 'коды.xlsx'])
+    })
+
+    it('отправленный с вопросами и строками на обработке — заметка этапа 3 через « · », жёлтая', async () => {
+      files.mockResolvedValue([summary({ id: 42, name: 'вопросы.xlsx', rows: 5, ready: 5, checkedRows: 5, sent: 5, waiting: 1, processing: 3 })])
+      await openList(importer, 'вопросы.xlsx')
+
+      expect(stageCaption('вопросы.xlsx')).toEqual(['3. Маркировки получены · 0 из 5', 'mkl-stage-now warn'])
+      expect(stageNote('вопросы.xlsx')).toEqual(['ждут ответа: 1 · на обработке: 3', 'mkl-stage-note warn'])
     })
 
     it('щелчок по строке открывает файл', async () => {

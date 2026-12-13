@@ -6,7 +6,7 @@ import { Button, IconButton } from '@/shared/components/Button/Button'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { DropZone } from '@/shared/components/DropZone/DropZone'
 import { EmptyRow } from '@/shared/components/EmptyState/EmptyState'
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, PlusIcon, TrashIcon } from '@/shared/components/icons'
+import { ChevronLeftIcon, ChevronRightIcon, PlusIcon, TrashIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
@@ -19,7 +19,7 @@ import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { User, isAdmin } from '@/shared/types/user'
 import { MarkingFileSummary, markingApi } from './markingApi'
-import { OrderScope, OrderStatus, STAGE_TITLES, currentStage, orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderStages, orderStatus, scopeCounts, stageAlerts, stageDone } from './markingList'
+import { OrderScope, OrderStatus, STAGE_TITLES, captionStage, currentStage, orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderStages, orderStatus, processingNote, scopeCounts, stageAlerts, stageDone } from './markingList'
 import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
 
@@ -28,7 +28,7 @@ type Tab = 'all' | Exclude<OrderStatus, 'work'>
 const subtitle = 'Excel поставщика → таблица для загрузки на m-ark.asia'
 const PAGE_SIZE = 25
 
-// Маркировки: заказы (сотрудник видит свои, администратор — все) с ходом работы по пяти этапам и создание нового.
+// Маркировки: заказы (сотрудник видит свои, администратор — все) с ходом работы по трём этапам и создание нового.
 // Импортеру и администратору — списки «Мои / Свободные / Все» и столбец «Импортер» (кто ведёт заказ).
 export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const admin = isAdmin(user)
@@ -192,9 +192,7 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
                   <th className="mkl-client-col">Клиент</th>
                   {staff && <th className="mkl-importer-col">Импортер</th>}
                   <th className="mkl-file-col">Файл</th>
-                  <th className="mkl-stages-col">
-                    <ol className="mkl-stages">{STAGE_TITLES.map((title) => <li key={title}>{title}</li>)}</ol>
-                  </th>
+                  <th className="mkl-stages-col">Ход работы</th>
                   <th className="mkl-attention-col">Внимание</th>
                   <th className="mkl-state-col">Статус</th>
                   <th className="mkl-menu-col" aria-label="Удаление" />
@@ -236,9 +234,9 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
             <div className="mkl-foot">
               <span className="mkl-shown">Показано <b>{shown.length}</b> из {visible.length}</span>
               <ul className="mkl-legend">
-                <li><span className="mkl-dot done"><CheckIcon size={12} /></span>этап пройден</li>
-                <li><span className="mkl-dot current" />идёт сейчас</li>
-                <li><span className="mkl-dot" />ещё не начат</li>
+                <li><span className="progress mkl-seg done" />этап пройден</li>
+                <li><span className="progress mkl-seg current" />идёт сейчас</li>
+                <li><span className="progress mkl-seg" />ещё не начат</li>
               </ul>
               <Pager page={current} pages={pages} onPage={setPage} />
             </div>
@@ -257,28 +255,29 @@ function createdText(iso: string, now: Date) {
   return `${day}, ${formatRuTime(date)}`
 }
 
-// Этапы в ряд: пройденные — зелёные с галочкой, текущий (первый незавершённый) — с жирным счётчиком, дальше — серые;
-// ждущий действия человека — жёлтый с подписью (stageAlerts).
+// Ход работы: полоса из трёх отрезков (пройден — зелёный, текущий — с зелёной обводкой, ждёт действия человека — жёлтый,
+// дальше — серые), под ней подпись одного этапа (captionStage) и заметка; остальные этапы — в подсказке у отрезка.
 function Stages({ item }: { item: MarkingFileSummary }) {
   const stages = orderStages(item)
   const now = currentStage(stages)
   const alerts = stageAlerts(item)
-  return <ol className="mkl-stages">
-    {stages.map((stage, index) => {
-      const done = stageDone(stage)
-      // Этап ждёт действия человека (вопросы, замечания, возврат) — жёлтый с подписью, даже если он не текущий.
-      const state = alerts[index] ? 'warn' : done ? 'done' : index === now ? 'current' : 'todo'
-      return <li key={index} className={state}>
-        <span className="mkl-stage-line">
-          <span className={`mkl-dot ${state}`}>{done ? <CheckIcon size={12} /> : index + 1}</span>
-          <ProgressBar value={stage.done} max={stage.total} tone={done ? 'ok' : undefined} label={`${STAGE_TITLES[index]}: ${stage.done}/${stage.total}`} />
-        </span>
-        {/* «не начато» — с переносом на свою строку, если не помещается рядом со счётчиком: на соседний этап не наезжает. */}
-        <span className="mkl-stage-count"><span>{stage.done}/{stage.total}</span>
-          {alerts[index] ? <em>{alerts[index]}</em> : state === 'current' && stage.done === 0 && <em>не начато</em>}</span>
-      </li>
-    })}
-  </ol>
+  const states = stages.map((stage, index) => alerts[index] ? 'warn' : stageDone(stage) ? 'done' : index === now ? 'current' : 'todo')
+  const caption = captionStage(stages, alerts)
+  // Заметка: что ждёт действия по этапам и «на обработке: N»; жёлтая, если ждёт действия, иначе серая.
+  const note = [...alerts, processingNote(item)].filter(Boolean).join(' · ')
+  return <div className="mkl-progress">
+    <div className="mkl-segs">
+      {stages.map((stage, index) => {
+        const text = `${STAGE_TITLES[index]}: ${stage.done}/${stage.total}`
+        return <ProgressBar key={index} className={`mkl-seg ${states[index]}`} value={stage.done} max={stage.total} label={text} tip={text}
+          tone={states[index] === 'done' ? 'ok' : states[index] === 'warn' ? 'warn' : undefined} />
+      })}
+    </div>
+    <p className={`mkl-stage-now ${states[caption]}`}>
+      <span className="mkl-stage-title">{STAGE_TITLES[caption]}</span> · <span className="mkl-stage-count">{stages[caption].done} из {stages[caption].total}</span>
+    </p>
+    {note && <p className={alerts.some(Boolean) ? 'mkl-stage-note warn' : 'mkl-stage-note'}>{note}</p>}
+  </div>
 }
 
 // ponytail: все номера страниц подряд; при сотнях страниц понадобится окно «1 … 4 5 6 … 40».

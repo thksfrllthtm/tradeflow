@@ -2,9 +2,9 @@ import { MarkingFileSummary } from './markingApi'
 
 // Список заказов маркировок: три этапа, статус и вкладка, внимание, поиск и сводные цифры — без React.
 
-type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'sent' | 'received' | 'returnedAt'>
+type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'sent' | 'received' | 'rejected' | 'returnedAt'>
 
-// Подписи этапов в шапке столбца «Ход работы».
+// Названия этапов — для подписи под полосой «Ход работы» и подсказок у отрезков.
 export const STAGE_TITLES = ['1. Заполнено', '2. Отправлено на модерацию', '3. Маркировки получены']
 
 export type OrderStage = { done: number; total: number }
@@ -22,6 +22,13 @@ export function orderStages(item: Order): OrderStage[] {
 export function currentStage(stages: OrderStage[]): number {
   const index = stages.findIndex((stage) => !stageDone(stage))
   return index === -1 ? stages.length : index
+}
+
+// Этап для подписи под полосой: первый, что ждёт действия человека (непустая подпись в alerts), иначе текущий;
+// все пройдены — последний.
+export function captionStage(stages: OrderStage[], alerts: string[]): number {
+  const alert = alerts.findIndex(Boolean)
+  return alert !== -1 ? alert : Math.min(currentStage(stages), stages.length - 1)
 }
 
 // Строк с вопросами (не ячеек).
@@ -42,11 +49,15 @@ export function stageAlerts(item: Order & Pick<MarkingFileSummary, 'remarks'>): 
   return [issues, orderReturned(item) ? 'возвращён' : '', '']
 }
 
-// Статус (он же вкладка), по приоритету: ждут ответа, есть замечания или возвращён на доработку (ждёт действий
-// владельца) → все этапы пройдены → отправлено → в работе. Возвращённый не отправлен (sent = 0) — все этапы у него
-// пройденными быть не могут, «Маркировки получены» он не перебивает.
+// Подпись этапа 3 «на обработке: N» — строк, которые сотрудник взял в обработку; этап она не красит (ждёт сотрудника).
+export const processingNote = (item: Pick<MarkingFileSummary, 'processing'>) => item.processing > 0 ? `на обработке: ${item.processing}` : ''
+
+// Статус (он же вкладка), по приоритету: ждут ответа, есть замечания, отклонённые строки или возвращён на доработку
+// (ждёт действий владельца) → все этапы пройдены → отправлено → в работе. Возвращённый не отправлен (sent = 0) — все
+// этапы у него пройденными быть не могут, «Маркировки получены» он не перебивает; с отклонёнными строками заказ
+// «Маркировки получены» не бывает.
 export function orderStatus(item: Order & Pick<MarkingFileSummary, 'remarks'>): OrderStatus {
-  if (orderReturned(item) || waitingRows(item) > 0 || item.remarks > 0) return 'action'
+  if (orderReturned(item) || waitingRows(item) > 0 || item.remarks > 0 || item.rejected > 0) return 'action'
   const stages = orderStages(item)
   if (currentStage(stages) === stages.length) return 'done'
   return item.sent > 0 ? 'moderation' : 'work'
@@ -66,11 +77,12 @@ export function orderBadge(item: Order & Pick<MarkingFileSummary, 'remarks'>): {
 }
 
 // Плашки «Внимание» (tip — подсказка при наведении); пустой список — всё в порядке.
-export function orderAttention(item: Pick<MarkingFileSummary, 'waiting' | 'ask' | 'remarks' | 'aiSkipped'>): { label: string; tip?: string }[] {
+export function orderAttention(item: Pick<MarkingFileSummary, 'waiting' | 'ask' | 'remarks' | 'rejected' | 'aiSkipped'>): { label: string; tip?: string }[] {
   const result: { label: string; tip?: string }[] = []
   const waiting = waitingRows(item)
   if (waiting > 0) result.push({ label: `Ждут ответа: ${waiting}`, tip: `Ячеек без ответа: ${item.ask}` })
   if (item.remarks > 0) result.push({ label: `Замечаний: ${item.remarks}` })
+  if (item.rejected > 0) result.push({ label: `Отклонено: ${item.rejected}`, tip: `Строк отклонено: ${item.rejected}` })
   if (item.aiSkipped) result.push({ label: 'ИИ не проверял', tip: 'ИИ был недоступен: заказ проверила только программа' })
   return result
 }

@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingFileSummary } from './markingApi'
-import { currentStage, orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderStages, orderStatus, scopeCounts, stageAlerts, waitingRows } from './markingList'
+import { captionStage, currentStage, orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderStages, orderStatus, processingNote, scopeCounts, stageAlerts, waitingRows } from './markingList'
 
 // waiting по умолчанию — rows − ready (как у неотправленного заказа); задан явно — берётся он.
 const item = (extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
   id: 1, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 10, ready: 10, waiting: Math.max(0, (extra.rows ?? 10) - (extra.ready ?? 10)), ask: 0, checked: false, remarks: 0,
-  checkedRows: 0, sent: 0, processing: 0, received: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina',
+  checkedRows: 0, sent: 0, processing: 0, received: 0, rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina',
   createdAt: '2026-11-28T10:00:00Z', aiSkipped: false, importerId: null, importerName: '', free: false, ...extra,
 })
 // Все три этапа пройдены.
@@ -44,6 +44,21 @@ describe('orderStatus', () => {
   it('все три этапа пройдены — «Маркировки получены»; «проверено» и «на обработке» на это не влияют', () => {
     expect(orderStatus(finished())).toBe('done')
     expect(orderStatus(item({ sent: 10, received: 10 }))).toBe('done')
+  })
+
+  it('этап 3 — из received: все строки получили коды — «Маркировки получены», часть — «На модерации»', () => {
+    const sent = { rows: 10, ready: 10, checkedRows: 10, sent: 10 }
+    expect(orderStages(item({ ...sent, received: 4 }))[2]).toEqual({ done: 4, total: 10 })
+    expect(orderStatus(item({ ...sent, received: 4, processing: 6 }))).toBe('moderation')
+    expect(orderStatus(item({ ...sent, received: 10 }))).toBe('done')
+  })
+
+  it('есть отклонённые строки — «Нужно действие», «Маркировки получены» не бывает, даже если остальные получили коды', () => {
+    const sent = { rows: 10, ready: 10, checkedRows: 10, sent: 10 }
+    expect(orderStatus(item({ ...sent, received: 9, rejected: 1 }))).toBe('action')
+    expect(orderStatus(item({ ...sent, received: 10, rejected: 1 }))).toBe('action')
+    expect(orderBadge(item({ ...sent, received: 9, rejected: 1 }))).toEqual({ tone: 'warn', label: 'Нужно действие' })
+    expect(orderCounts([item({ ...sent, rejected: 2 })])).toMatchObject({ action: 1, done: 0, moderation: 0 })
   })
 
   it('received без остальных этапов — не «получены», а «На модерации» (раз что-то отправлено)', () => {
@@ -117,7 +132,47 @@ describe('stageAlerts', () => {
   })
 })
 
+describe('captionStage', () => {
+  const stages = (...done: number[]) => done.map((value) => ({ done: value, total: 10 }))
+
+  it('у этапа есть подпись — он, а не текущий', () => {
+    expect(captionStage(stages(10, 0, 0), ['', 'возвращён', ''])).toBe(1)
+    expect(captionStage(stages(10, 10, 0), ['', '', 'ждут ответа: 5'])).toBe(2)
+    expect(captionStage(stages(7, 0, 0), ['ждут ответа: 3', '', ''])).toBe(0)
+  })
+
+  it('подписей нет — текущий этап', () => {
+    expect(captionStage(stages(7, 0, 0), ['', '', ''])).toBe(0)
+    expect(captionStage(stages(10, 0, 0), ['', '', ''])).toBe(1)
+    expect(captionStage(stages(10, 10, 3), ['', '', ''])).toBe(2)
+  })
+
+  it('подписи у двух этапов — первый из них', () => {
+    expect(captionStage(stages(10, 0, 0), ['', 'возвращён', 'ждут ответа: 1'])).toBe(1)
+    expect(captionStage(stages(7, 0, 0), ['замечаний: 2', 'возвращён', ''])).toBe(0)
+  })
+
+  it('все этапы пройдены — последний (2), а не 3', () => {
+    expect(captionStage(stages(10, 10, 10), ['', '', ''])).toBe(2)
+  })
+})
+
+describe('processingNote', () => {
+  it('«на обработке: N» при processing > 0; иначе пусто', () => {
+    expect(processingNote(item({ sent: 10, processing: 3 }))).toBe('на обработке: 3')
+    expect(processingNote(item({ sent: 10 }))).toBe('')
+  })
+})
+
 describe('orderAttention', () => {
+  it('«Отклонено: N» при rejected > 0 — с подсказкой, после «Замечаний»', () => {
+    expect(orderAttention(item({ sent: 10, rejected: 2, remarks: 1 }))).toEqual([
+      { label: 'Замечаний: 1' },
+      { label: 'Отклонено: 2', tip: 'Строк отклонено: 2' },
+    ])
+    expect(orderAttention(item({ sent: 10, rejected: 0 }))).toEqual([])
+  })
+
   it('«Ждут ответа» — строк (waiting), в подсказке — ячеек; «Замечаний»', () => {
     expect(orderAttention(item({ rows: 443, ready: 410, ask: 61, remarks: 2 }))).toEqual([
       { label: 'Ждут ответа: 33', tip: 'Ячеек без ответа: 61' },
