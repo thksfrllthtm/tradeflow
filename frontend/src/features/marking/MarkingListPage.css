@@ -28,6 +28,12 @@
 .mkl-table .mkl-attention-col { width: 148px; }
 .mkl-table .mkl-state-col { width: clamp(140px, 10.5vw, 192px); }
 .mkl-table .mkl-menu-col { width: 44px; padding-inline: 6px; text-align: center; cursor: default; }
+/* Широкий экран: с 1452px «Ход работы» дорос до полосы (420px + поля ячейки) и дальше не растёт — остаток
+   уходит «Файлу», длинные имена не переносятся, справа от полосы не пусто. */
+@media (min-width: 1452px) {
+  .mkl-table .mkl-file-col { width: auto; }
+  .mkl-table .mkl-stages-col { width: 444px; }
+}
 .mkl-table td { vertical-align: top; padding-block: 8px; }
 /* Номер и корзина — по середине строки. */
 .mkl-table td.mkl-num-col, .mkl-table td.mkl-menu-col { vertical-align: middle; }
@@ -52,7 +58,7 @@
    пройденных и не начатых. Пройден — залит --tf-ok (tone ok),
    текущий — зелёная обводка (с нулём не путается с неначатым), ждёт действия человека — жёлтый и при нуле, дальше — серые.
    Обводка — внутренняя тень: заполнение ложится поверх. */
-/* Столбец забирает остаток ширины, но полоса длиннее 420px не растёт — на широком экране отрезки не растягиваются. */
+/* Полоса длиннее 420px не растёт: на широком экране столбец держит её ширину (см. правило от 1452px выше). */
 .mkl-progress { display: grid; gap: 4px; min-width: 0; max-width: 420px; }
 .mkl-segs { display: flex; gap: 4px; }
 .mkl-segs .mkl-seg { flex: 1 1 0; min-width: 0; }
