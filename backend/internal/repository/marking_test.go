@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +44,9 @@ func TestMarkingFileQueries(t *testing.T) {
 	tableRemarks := run(func() { _ = repo.SaveMarkingTable(ctx, file, true, false) })
 	var clientErr error
 	clientTable := run(func() { clientErr = repo.SaveMarkingTable(ctx, file, false, true) })
-	sheet := run(func() { _ = repo.ReplaceMarkingSheet(ctx, file) })
+	// Смена листа — транзакция (в DryRun не открывается): её записи — без неё; файла нет — до удаления кодов не доходит
+	// (удаление кодов — TestSaveMarkingStages).
+	sheet := run(func() { _ = repo.replaceMarkingSheet(ctx, file) })
 	check := run(func() { _ = repo.SaveMarkingCheck(ctx, file) })
 	deleted := run(func() { _ = repo.DeleteMarkingFile(ctx, 7) })
 	empty := *file
@@ -103,7 +106,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	// Возврат — только если заказ на модерации; в DryRun строк нет — ErrMarkingNotSent.
 	var sentErr, returnedErr error
 	at := time.Date(2026, 12, 9, 10, 11, 12, 345678000, time.UTC)
-	sent := run(func() { sentErr = repo.MarkMarkingSent(ctx, 7, at) })
+	sent := run(func() { sentErr = repo.MarkMarkingSent(ctx, 7, at, nil) })
 	returned := run(func() { returnedErr = repo.MarkMarkingReturned(ctx, 7) })
 	if len(sent) != 1 || !strings.Contains(sent[0], `"sent_count"=row_count`) || !strings.Contains(sent[0], `"returned_at"=NULL`) ||
 		!strings.Contains(sent[0], `WHERE id = 7 AND updated_at = '2026-12-09 10:11:12.345`) || !errors.Is(sentErr, ErrMarkingChanged) {
@@ -197,6 +200,115 @@ func TestMarkingFileQueries(t *testing.T) {
 	}
 	if sources[0] != `SELECT "source_key" FROM "marking_files" WHERE source_key <> ''` {
 		t.Errorf("ключи исходников:\n%s", sources[0])
+	}
+	// Счётчики статусов строк пишутся с таблицей и сбрасываются сменой листа; в списке — отклонённые.
+	if !strings.Contains(list[0], "f.rejected_count AS rejected") {
+		t.Errorf("в списке нет отклонённых:\n%s", list[0])
+	}
+	for _, part := range []string{`"processing_count"=0`, `"received_count"=0`, `"rejected_count"=0`} {
+		if !strings.Contains(table[0], part) || !strings.Contains(sheet[0], part) {
+			t.Errorf("таблица или смена листа без %q:\n%s\n%s", part, table[0], sheet[0])
+		}
+	}
+	// Отправка с таблицей (снято отклонение строк) — та же условная запись ставит таблицу и rejected_count = 0.
+	withRows := run(func() { _ = repo.MarkMarkingSent(ctx, 7, at, JSON(`[{"sourceRow":2}]`)) })
+	if len(withRows) != 1 || !strings.Contains(withRows[0], `"table_rows"='[{"sourceRow":2}]'`) || !strings.Contains(withRows[0], `"rejected_count"=0`) ||
+		!strings.Contains(withRows[0], "WHERE id = 7 AND updated_at = ") || strings.Contains(sent[0], "table_rows") || strings.Contains(sent[0], "rejected_count") {
+		t.Errorf("отправка с таблицей: %v; без таблицы: %v", withRows, sent)
+	}
+	codes := run(func() { _, _ = repo.MarkingCodes(ctx, 7, 5) })
+	deleteRows := run(func() { _ = repo.DeleteMarkingCodes(ctx, 7, []int{5, 6}) })
+	deleteNone := run(func() { _ = repo.DeleteMarkingCodes(ctx, 7, nil) })
+	if len(codes) != 1 || codes[0] != `SELECT "code" FROM "marking_codes" WHERE file_id = 7 AND source_row = 5 ORDER BY id` {
+		t.Errorf("коды строки: %v", codes)
+	}
+	if len(deleteRows) != 1 || deleteRows[0] != `DELETE FROM "marking_codes" WHERE file_id = 7 AND source_row IN (5,6)` || len(deleteNone) != 0 {
+		t.Errorf("удаление кодов: %v %v", deleteRows, deleteNone)
+	}
+}
+
+// Статусы строк на настоящей базе (TEST_DATABASE_URL, иначе тест пропускается; всё — в транзакции, которая
+// откатывается): updated_at не как прочитали — ErrMarkingChanged, ничего не записано; как прочитали — таблица, счётчики
+// и updated_at новые, коды строк removed удалены, новые вставлены (по порядку id); повтор кода — ошибка, ничего не
+// записано.
+func TestSaveMarkingStages(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL не задан")
+	}
+	base, err := Open(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := base.db.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	defer tx.Rollback()
+	repo := &Repository{db: tx}
+	ctx := context.Background()
+	old := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	file := MarkingFile{Name: "заказ.xlsx", Sheets: JSON(`["Sheet1"]`), Sheet: "Sheet1", TableRows: JSON("[]"), Remarks: JSON("[]"), CheckAI: JSON("{}"), UpdatedAt: old}
+	if err := repo.CreateMarkingFile(ctx, &file); err != nil {
+		t.Fatal(err)
+	}
+	suffix := time.Now().Format("20060102150405.000000000")
+	code := func(row int, name string) MarkingCode {
+		return MarkingCode{FileID: file.ID, SourceRow: row, Code: name + "-" + suffix}
+	}
+	if err := repo.SaveMarkingStages(ctx, &file, old, nil, []MarkingCode{code(5, "a"), code(5, "b"), code(6, "c")}); err != nil {
+		t.Fatalf("выдача: %v", err)
+	}
+	read, err := repo.MarkingFile(ctx, file.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !read.UpdatedAt.After(old) {
+		t.Errorf("updated_at не изменился: %v", read.UpdatedAt)
+	}
+	if codes, err := repo.MarkingCodes(ctx, file.ID, 5); err != nil || !slices.Equal(codes, []string{"a-" + suffix, "b-" + suffix}) {
+		t.Errorf("коды строки 5: %v, %v", codes, err)
+	}
+	stale := file
+	stale.TableRows, stale.ReceivedCount = JSON(`[{"sourceRow":5}]`), 2
+	if err := repo.SaveMarkingStages(ctx, &stale, old, []int{5}, nil); !errors.Is(err, ErrMarkingChanged) {
+		t.Errorf("устаревшее чтение: %v", err)
+	}
+	if codes, _ := repo.MarkingCodes(ctx, file.ID, 5); len(codes) != 2 {
+		t.Errorf("устаревшее чтение удалило коды: %v", codes)
+	}
+	if err := repo.SaveMarkingStages(ctx, &stale, read.UpdatedAt, []int{6}, []MarkingCode{code(7, "a")}); err == nil {
+		t.Error("повтор кода без ошибки")
+	}
+	if err := repo.SaveMarkingStages(ctx, &stale, read.UpdatedAt, []int{5}, []MarkingCode{code(7, "d")}); err != nil {
+		t.Fatalf("снятие: %v", err)
+	}
+	after, err := repo.MarkingFile(ctx, file.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	five, _ := repo.MarkingCodes(ctx, file.ID, 5)
+	six, _ := repo.MarkingCodes(ctx, file.ID, 6)
+	seven, _ := repo.MarkingCodes(ctx, file.ID, 7)
+	if after.ReceivedCount != 2 || string(after.TableRows) != `[{"sourceRow": 5}]` || len(five) != 0 || len(six) != 1 || len(seven) != 1 {
+		t.Errorf("после снятия: received %d, таблица %s, коды %v %v %v", after.ReceivedCount, after.TableRows, five, six, seven)
+	}
+	// Смена листа той же транзакцией удаляет все коды файла и обнуляет счётчики; файла нет — ErrNotFound.
+	sheet := MarkingFile{ID: file.ID, Sheets: JSON(`["Sheet1","Второй"]`), Sheet: "Второй", TableRows: JSON("[]")}
+	if err := repo.ReplaceMarkingSheet(ctx, &sheet); err != nil {
+		t.Fatalf("смена листа: %v", err)
+	}
+	changed, err := repo.MarkingFile(ctx, file.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	six, _ = repo.MarkingCodes(ctx, file.ID, 6)
+	seven, _ = repo.MarkingCodes(ctx, file.ID, 7)
+	if changed.Sheet != "Второй" || changed.ReceivedCount != 0 || changed.RejectedCount != 0 || len(six) != 0 || len(seven) != 0 {
+		t.Errorf("после смены листа: лист %q, received %d, коды %v %v", changed.Sheet, changed.ReceivedCount, six, seven)
+	}
+	if err := repo.ReplaceMarkingSheet(ctx, &MarkingFile{ID: -1, Sheets: JSON("[]"), TableRows: JSON("[]")}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("смена листа без файла: %v", err)
 	}
 }
 

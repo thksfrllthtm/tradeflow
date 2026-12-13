@@ -1,0 +1,499 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/marking"
+)
+
+// stagesRowsJSON — строки 5 (6 пар) и 6 (4 пары) из checkRowsJSON и строка 7 без «Итого пар».
+func stagesRowsJSON(t *testing.T) string {
+	t.Helper()
+	return fullRows(t, strings.TrimSuffix(checkRowsJSON, "]")+`,{"sourceRow":7,"cells":{"brand":{"value":"BONAVI","status":"ok"}}}]`)
+}
+
+// stagesPairs — stagesRowsJSON, где «Итого пар» строк — pairs (номер строки → значение ячейки).
+func stagesPairs(t *testing.T, pairs map[int]string) string {
+	t.Helper()
+	var rows []marking.Row
+	if err := json.Unmarshal([]byte(stagesRowsJSON(t)), &rows); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if value, ok := pairs[row.SourceRow]; ok {
+			row.Cells["totalPairs"] = marking.Cell{Value: value, Status: marking.StatusOK}
+		}
+	}
+	encoded, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
+}
+
+func stagesPut(server *Server, id int64, body string) *httptest.ResponseRecorder {
+	return markingSend(server, http.MethodPut, markingPath(id)+"/stages", body)
+}
+
+// storedRows — сохранённые строки заказа по номеру строки файла.
+func storedRows(t *testing.T, repo *markingRepository, id int64) map[int]marking.Row {
+	t.Helper()
+	var rows []marking.Row
+	if err := json.Unmarshal(repo.files[id].TableRows, &rows); err != nil {
+		t.Fatal(err)
+	}
+	out := map[int]marking.Row{}
+	for _, row := range rows {
+		out[row.SourceRow] = row
+	}
+	return out
+}
+
+// rowCodes — коды строки через GET /marks/:row (200 и всегда массив).
+func rowCodes(t *testing.T, server *Server, id int64, row int) []string {
+	t.Helper()
+	response := markingGet(server, markingPath(id)+"/marks/"+strconv.Itoa(row))
+	var body struct {
+		Codes []string `json:"codes"`
+	}
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &body) != nil || body.Codes == nil {
+		t.Fatalf("коды строки %d: %d %s", row, response.Code, response.Body.String())
+	}
+	return body.Codes
+}
+
+// stageCounts — счётчики этапов заказа в списке: на обработке, получено, отклонено.
+func stageCounts(t *testing.T, server *Server, id int64) [3]int {
+	t.Helper()
+	for _, item := range markingList(t, server) {
+		if item.ID == id {
+			return [3]int{item.Processing, item.Received, item.Rejected}
+		}
+	}
+	t.Fatalf("заказа %d нет в списке", id)
+	return [3]int{}
+}
+
+// Права на статусы строк (роль — после доступа к файлу, как у правки заказа): клиент на своём черновике и модератор на
+// своём — 403, клиент на своём отправленном — 409, модератор на чужом — 404; импортер на чужом свободном — 403, на
+// закреплённом, но возвращённом клиенту — 409, на заказе другого импортера (отправленном или нет) и на заказе клиента,
+// закреплённом за другим импортером, — 403, на закреплённом отправленном и своём неотправленном — 200;
+// администратор — любой отправленный, неотправленный заказ клиента — 409.
+func TestMarkingStagesAccess(t *testing.T) {
+	repo, o := assigneeSetup(t)
+	body := `{"rows":[2],"stage":"processing"}`
+	const other = "Заказ ведёт другой импортер: только просмотр"
+	// Собственный отправленный заказ импортера 3.
+	otherSent := addFile(t, repo, "заказ.xlsx", ruleAskRow(t), "")
+	repo.files[otherSent].CreatedBy, repo.files[otherSent].SentCount = new(int64(3)), 1
+	for _, tc := range []struct {
+		name    string
+		server  *Server
+		id      int64
+		code    int
+		message string
+	}{
+		{"клиент, черновик", as(repo, 1, repository.RoleClient), o.draft, http.StatusForbidden, "Статусы строк ставит импортер или администратор"},
+		{"клиент, отправленный", as(repo, 1, repository.RoleClient), o.free, http.StatusConflict, "Заказ на модерации: изменения недоступны"},
+		{"модератор, свой", as(repo, 4, repository.RoleModerator), o.moder, http.StatusForbidden, "Статусы строк ставит импортер или администратор"},
+		{"модератор, чужой", as(repo, 4, repository.RoleModerator), o.free, http.StatusNotFound, "Файл не найден"},
+		{"импортер, чужой свободный", as(repo, 2, repository.RoleImporter), o.free, http.StatusForbidden, "Сначала возьмите заказ в работу"},
+		{"импортер, возвращён клиенту", as(repo, 2, repository.RoleImporter), o.returned, http.StatusConflict, "Заказ на доработке у клиента"},
+		{"администратор, черновик клиента", as(repo, 5, repository.RoleAdmin), o.draft, http.StatusConflict, "Заказ не отправлен на модерацию"},
+		{"импортер, неотправленный заказ другого импортера", as(repo, 2, repository.RoleImporter), o.other, http.StatusForbidden, other},
+		{"импортер, отправленный заказ другого импортера", as(repo, 2, repository.RoleImporter), otherSent, http.StatusForbidden, other},
+		{"импортер, заказ клиента закреплён за другим", as(repo, 3, repository.RoleImporter), o.mine, http.StatusForbidden, other},
+	} {
+		before := *repo.files[tc.id]
+		if response := stagesPut(tc.server, tc.id, body); response.Code != tc.code || !strings.Contains(response.Body.String(), tc.message) {
+			t.Errorf("%s: %d %s", tc.name, response.Code, response.Body.String())
+		}
+		if !reflectEqualFile(before, *repo.files[tc.id]) {
+			t.Errorf("%s: заказ изменён", tc.name)
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		server *Server
+		id     int64
+	}{
+		{"импортер, закреплён и отправлен", as(repo, 2, repository.RoleImporter), o.mine},
+		{"импортер, свой неотправленный", as(repo, 2, repository.RoleImporter), o.own},
+		{"администратор, отправленный", as(repo, 5, repository.RoleAdmin), o.free},
+	} {
+		response := stagesPut(tc.server, tc.id, body)
+		if decodeFile(t, response, http.StatusOK); storedRows(t, repo, tc.id)[2].Stage != marking.StageProcessing || repo.files[tc.id].ProcessingCount != 1 {
+			t.Errorf("%s: %s", tc.name, response.Body.String())
+		}
+	}
+	// Коды строки неотправленного заказа клиента импортер не видит, как и сам заказ.
+	if response := markingGet(as(repo, 2, repository.RoleImporter), markingPath(o.draft)+"/marks/2"); response.Code != http.StatusNotFound {
+		t.Errorf("импортер, коды черновика клиента: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// Выдача кодов и статусы: проверки входа — 400 без записи; received по all пропускает отклонённые, уже получившие и
+// строки без «Итого пар», по rows такая строка — 400, по all без единого кода — 400; кодов — «Итого пар», все разные,
+// повторная выдача их не меняет;
+// снятие статуса, processing и rejected у получившей коды строки удаляют её коды; счётчики в списке — по статусам.
+// Проверка после статусов не устаревает, checked_count не меняется.
+func TestMarkingStages(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	server = withChecker(server, repo)
+	id := addFile(t, repo, "заказ.xlsx", stagesRowsJSON(t), "")
+	if response := markingSend(server, http.MethodPost, markingPath(id)+"/check", ""); response.Code != http.StatusOK {
+		t.Fatalf("проверка: %d %s", response.Code, response.Body.String())
+	}
+	checked, prints := repo.files[id].CheckedCount, string(repo.files[id].CheckedRows)
+
+	long := strings.Repeat("я", 501)
+	for body, want := range map[string]string{
+		`{"rows":[5],"stage":"done"}`:                           "Неизвестный статус строки",
+		`{"all":true,"stage":"processing"}`:                     "Всем строкам сразу можно только выдать коды",
+		`{"rows":[],"stage":"processing"}`:                      "Выберите строки",
+		`{"rows":[99],"stage":"processing"}`:                    "Строки 99 нет в таблице",
+		`{"rows":[5],"stage":"rejected"}`:                       "Укажите причину отклонения",
+		`{"rows":[5],"stage":"rejected","note":" "}`:            "Укажите причину отклонения",
+		`{"rows":[5],"stage":"rejected","note":"` + long + `"}`: "Причина длиннее 500 знаков",
+		`{"rows":[5,7],"stage":"received"}`:                     "В строке 7 не указано «Итого пар»",
+		`не JSON`:                                               "Не удалось прочитать статусы строк",
+	} {
+		before := *repo.files[id]
+		if response := stagesPut(server, id, body); response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), want) {
+			t.Errorf("%.40s: %d %s", body, response.Code, response.Body.String())
+		}
+		if !reflectEqualFile(before, *repo.files[id]) || len(repo.codes) != 0 {
+			t.Errorf("%.40s: записано", body)
+		}
+	}
+	// Причина ровно 500 знаков — можно (знаки, а не байты).
+	if response := stagesPut(server, id, `{"rows":[6],"stage":"rejected","note":"`+strings.Repeat("я", 500)+`"}`); response.Code != http.StatusOK {
+		t.Fatalf("500 знаков: %d %s", response.Code, response.Body.String())
+	}
+	response := stagesPut(server, id, `{"rows":[6,6],"stage":"rejected","note":"  нет фото  "}`)
+	decodeFile(t, response, http.StatusOK)
+	if row := storedRows(t, repo, id)[6]; row.Stage != marking.StageRejected || row.StageNote != "нет фото" || !strings.Contains(response.Body.String(), `"stageNote":"нет фото"`) {
+		t.Errorf("отклонение: %+v", row)
+	}
+
+	// Все: строка 5 получает 6 кодов, отклонённая 6 и строка 7 без «Итого пар» — без изменений.
+	response = stagesPut(server, id, `{"all":true,"stage":"received","note":"не нужна"}`)
+	decodeFile(t, response, http.StatusOK)
+	rows := storedRows(t, repo, id)
+	if rows[5].Stage != marking.StageReceived || rows[5].Marks != 6 || rows[5].StageNote != "" || rows[6].Stage != marking.StageRejected || rows[7].Stage != "" ||
+		!strings.Contains(response.Body.String(), `"marks":6`) {
+		t.Errorf("все: %+v %+v %+v", rows[5], rows[6], rows[7])
+	}
+	first := rowCodes(t, server, id, 5)
+	if len(first) != 6 || len(rowCodes(t, server, id, 6)) != 0 || len(rowCodes(t, server, id, 7)) != 0 {
+		t.Fatalf("коды: %v", first)
+	}
+	gtin := first[0][2:16]
+	for _, code := range first {
+		if len(code) != 31 || !strings.HasPrefix(code, "01"+gtin+"21") {
+			t.Errorf("код %q", code)
+		}
+	}
+	if counts := stageCounts(t, server, id); counts != [3]int{0, 1, 1} {
+		t.Errorf("счётчики после выдачи: %v", counts)
+	}
+	// Повторно всем: выдавать некому (5 получила, 6 отклонена, у 7 нет «Итого пар») — 400, коды те же, ничего не записано.
+	before := *repo.files[id]
+	if response := stagesPut(server, id, `{"all":true,"stage":"received"}`); response.Code != http.StatusBadRequest ||
+		!strings.Contains(response.Body.String(), "Нет строк для выдачи кодов") || !slices.Equal(rowCodes(t, server, id, 5), first) ||
+		!reflectEqualFile(before, *repo.files[id]) {
+		t.Errorf("повторная выдача: %d %s", response.Code, response.Body.String())
+	}
+	// По rows отклонённая строка получает коды, полученная 5 — снова без изменений.
+	if response := stagesPut(server, id, `{"rows":[5,6,5],"stage":"received"}`); response.Code != http.StatusOK {
+		t.Fatalf("выдача по строкам: %d %s", response.Code, response.Body.String())
+	}
+	second := rowCodes(t, server, id, 6)
+	all := append(slices.Clone(first), second...)
+	slices.Sort(all)
+	if len(second) != 4 || !slices.Equal(rowCodes(t, server, id, 5), first) || len(slices.Compact(all)) != 10 || second[0][2:16] == gtin {
+		t.Errorf("строка 6: %v", second)
+	}
+	if counts := stageCounts(t, server, id); counts != [3]int{0, 2, 0} {
+		t.Errorf("счётчики: %v", counts)
+	}
+	// processing, rejected и снятие статуса у получивших коды удаляют их коды.
+	for _, tc := range []struct {
+		body   string
+		row    int
+		stage  string
+		counts [3]int
+	}{
+		{`{"rows":[6],"stage":"processing","note":"лишнее"}`, 6, marking.StageProcessing, [3]int{1, 1, 0}},
+		{`{"rows":[5],"stage":""}`, 5, "", [3]int{1, 0, 0}},
+		{`{"rows":[5],"stage":"received"}`, 5, marking.StageReceived, [3]int{1, 1, 0}},
+		{`{"rows":[5],"stage":"rejected","note":"брак"}`, 5, marking.StageRejected, [3]int{1, 0, 1}},
+	} {
+		if response := stagesPut(server, id, tc.body); response.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", tc.body, response.Code, response.Body.String())
+		}
+		row := storedRows(t, repo, id)[tc.row]
+		marks := len(rowCodes(t, server, id, tc.row))
+		if row.Stage != tc.stage || tc.stage == marking.StageReceived && (marks != 6 || row.Marks != 6) || tc.stage != marking.StageReceived && (marks != 0 || row.Marks != 0) ||
+			tc.stage != marking.StageRejected && row.StageNote != "" {
+			t.Errorf("%s: %+v, кодов %d", tc.body, row, marks)
+		}
+		if counts := stageCounts(t, server, id); counts != tc.counts {
+			t.Errorf("%s: счётчики %v", tc.body, counts)
+		}
+	}
+	if len(repo.codes) != 0 {
+		t.Errorf("остались коды: %d", len(repo.codes))
+	}
+	// Статусы — не правка строк: проверка не устарела, проверенных строк столько же, отпечатки те же.
+	opened := decodeFile(t, markingGet(server, markingPath(id)), http.StatusOK)
+	if opened.Check == nil || opened.Check.Stale || repo.files[id].CheckedCount != checked || string(repo.files[id].CheckedRows) != prints {
+		t.Errorf("проверка после статусов: %+v, проверено %d → %d", opened.Check, checked, repo.files[id].CheckedCount)
+	}
+}
+
+// Сохранение таблицы статусы не меняет: клиент со stage и marks в теле их не записывает; сотрудник со старой копией
+// таблицы (без статусов) их не стирает; строка с кодами, удалённая из таблицы, — без кодов, счётчики пересчитаны.
+func TestMarkingStagesNotSavedWithTable(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	repo.users[1] = repository.User{ID: 1, Name: "Клиент", Role: repository.RoleClient}
+	table := stagesRowsJSON(t)
+	id := addFile(t, repo, "заказ.xlsx", table, "")
+	var forged []marking.Row
+	if err := json.Unmarshal([]byte(table), &forged); err != nil {
+		t.Fatal(err)
+	}
+	forged[0].Stage, forged[0].Marks, forged[1].Stage, forged[1].StageNote = marking.StageReceived, 6, marking.StageRejected, "сам"
+	encoded, _ := json.Marshal(forged)
+	client := as(repo, 1, repository.RoleClient)
+	if response := markingSend(client, http.MethodPut, markingPath(id), `{"sheet":"Sheet1","rows":`+string(encoded)+`}`); response.Code != http.StatusOK ||
+		strings.Contains(response.Body.String(), `"stage"`) {
+		t.Fatalf("клиент: %d %s", response.Code, response.Body.String())
+	}
+	for _, row := range storedRows(t, repo, id) {
+		if row.Stage != "" || row.StageNote != "" || row.Marks != 0 {
+			t.Errorf("клиент записал статус: %+v", row)
+		}
+	}
+	if counts := stageCounts(t, server, id); counts != [3]int{0, 0, 0} {
+		t.Errorf("счётчики после клиента: %v", counts)
+	}
+
+	repo.files[id].SentCount = 3
+	for _, body := range []string{`{"rows":[5,6],"stage":"received"}`, `{"rows":[7],"stage":"rejected","note":"нет пар"}`} {
+		if response := stagesPut(server, id, body); response.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", body, response.Code, response.Body.String())
+		}
+	}
+	if response := markingSend(server, http.MethodPut, markingPath(id), `{"sheet":"Sheet1","rows":`+table+`}`); response.Code != http.StatusOK ||
+		!strings.Contains(response.Body.String(), `"marks":6`) {
+		t.Fatalf("старая копия: %d %s", response.Code, response.Body.String())
+	}
+	rows := storedRows(t, repo, id)
+	if rows[5].Marks != 6 || rows[6].Marks != 4 || rows[7].Stage != marking.StageRejected || rows[7].StageNote != "нет пар" || len(repo.codes) != 10 {
+		t.Errorf("старая копия стёрла статусы: %+v %+v %+v", rows[5], rows[6], rows[7])
+	}
+	if counts := stageCounts(t, server, id); counts != [3]int{0, 2, 1} {
+		t.Errorf("счётчики после старой копии: %v", counts)
+	}
+
+	// Строка 5 удалена из таблицы: её коды удалены, у строки 6 остались.
+	var kept []marking.Row
+	json.Unmarshal([]byte(table), &kept)
+	encoded, _ = json.Marshal(kept[1:])
+	if response := markingSend(server, http.MethodPut, markingPath(id), `{"sheet":"Sheet1","rows":`+string(encoded)+`}`); response.Code != http.StatusOK {
+		t.Fatalf("удаление строки: %d %s", response.Code, response.Body.String())
+	}
+	if len(rowCodes(t, server, id, 5)) != 0 || len(rowCodes(t, server, id, 6)) != 4 || len(repo.codes) != 4 {
+		t.Errorf("коды после удаления строки: %d", len(repo.codes))
+	}
+	if counts := stageCounts(t, server, id); counts != [3]int{0, 1, 1} {
+		t.Errorf("счётчики после удаления строки: %v", counts)
+	}
+}
+
+// Повторная отправка снимает отклонение строк (статус, причину, счётчик), полученные остаются; возврат и отзыв статусы не
+// трогают.
+func TestMarkingStagesSubmit(t *testing.T) {
+	repo, id := sentOrder(t)
+	admin := as(repo, 5, repository.RoleAdmin)
+	client := withChecker(as(repo, 1, repository.RoleClient), repo)
+	path := markingPath(id)
+	stage := func(body string) {
+		t.Helper()
+		if response := stagesPut(admin, id, body); response.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", body, response.Code, response.Body.String())
+		}
+	}
+	send := func(server *Server, target string) {
+		t.Helper()
+		if response := markingSend(server, http.MethodPost, target, ""); !markingDone(response) {
+			t.Fatalf("%s: %d %s", target, response.Code, response.Body.String())
+		}
+	}
+
+	stage(`{"rows":[2],"stage":"received"}`)
+	codes := rowCodes(t, admin, id, 2)
+	send(admin, path+"/return")
+	if row := storedRows(t, repo, id)[2]; row.Stage != marking.StageReceived || repo.files[id].ReceivedCount != 1 {
+		t.Errorf("возврат стёр статус: %+v", row)
+	}
+	send(client, path+"/submit")
+	if row := storedRows(t, repo, id)[2]; row.Stage != marking.StageReceived || !slices.Equal(rowCodes(t, admin, id, 2), codes) || repo.files[id].ReceivedCount != 1 {
+		t.Errorf("отправка сняла полученные коды: %+v", row)
+	}
+
+	stage(`{"rows":[2],"stage":"rejected","note":"брак"}`)
+	send(admin, path+"/return")
+	if row := storedRows(t, repo, id)[2]; row.Stage != marking.StageRejected || repo.files[id].RejectedCount != 1 {
+		t.Errorf("возврат снял отклонение: %+v", row)
+	}
+	send(client, path+"/submit")
+	if row := storedRows(t, repo, id)[2]; row.Stage != "" || row.StageNote != "" || repo.files[id].RejectedCount != 0 || repo.files[id].SentCount != 1 {
+		t.Errorf("повторная отправка не сняла отклонение: %+v, rejected %d", row, repo.files[id].RejectedCount)
+	}
+
+	stage(`{"rows":[2],"stage":"processing"}`)
+	send(client, path+"/withdraw")
+	if row := storedRows(t, repo, id)[2]; row.Stage != marking.StageProcessing || repo.files[id].ProcessingCount != 1 || repo.files[id].SentCount != 0 {
+		t.Errorf("отзыв стёр статус: %+v", row)
+	}
+	send(client, path+"/submit")
+	if row := storedRows(t, repo, id)[2]; row.Stage != marking.StageProcessing || repo.files[id].ProcessingCount != 1 {
+		t.Errorf("отправка сняла «на обработке»: %+v", row)
+	}
+}
+
+// Смена листа: коды прежнего листа удалены, счётчики этапов — 0.
+func TestMarkingStagesSheetChange(t *testing.T) {
+	noTempLeft(t)
+	server, repo := markingServer(repository.RoleAdmin)
+	created := decodeFile(t, serveMarking(server, true, multipartRequest(t, "заказ.xlsx", twoSheetBook(t), "Sheet1")), http.StatusCreated)
+	if response := stagesPut(server, created.ID, `{"all":true,"stage":"received"}`); response.Code != http.StatusOK || len(repo.codes) != 8 {
+		t.Fatalf("выдача: %d %s, кодов %d", response.Code, response.Body.String(), len(repo.codes))
+	}
+	if response := markingSend(server, http.MethodPost, markingPath(created.ID)+"/sheet", `{"sheet":"Второй"}`); response.Code != http.StatusOK {
+		t.Fatalf("смена листа: %d %s", response.Code, response.Body.String())
+	}
+	if len(repo.codes) != 0 || len(rowCodes(t, server, created.ID, 2)) != 0 {
+		t.Errorf("коды после смены листа: %d", len(repo.codes))
+	}
+	if counts := stageCounts(t, server, created.ID); counts != [3]int{0, 0, 0} {
+		t.Errorf("счётчики после смены листа: %v", counts)
+	}
+}
+
+// Коды строки: клиент-владелец читает (и заказ на модерации), посторонний — 404, строка без кодов — пустой массив, номер
+// не число — 400.
+func TestMarkingRowCodes(t *testing.T) {
+	repo, id := sentOrder(t)
+	admin := as(repo, 5, repository.RoleAdmin)
+	if response := stagesPut(admin, id, `{"rows":[2],"stage":"received"}`); response.Code != http.StatusOK {
+		t.Fatalf("выдача: %d %s", response.Code, response.Body.String())
+	}
+	client := as(repo, 1, repository.RoleClient)
+	if codes := rowCodes(t, client, id, 2); len(codes) != 1 || len(codes[0]) != 31 {
+		t.Errorf("клиент: %v", codes)
+	}
+	if response := markingGet(client, markingPath(id)+"/marks/3"); response.Code != http.StatusOK || response.Body.String() != `{"codes":[]}` {
+		t.Errorf("без кодов: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingGet(client, markingPath(id)+"/marks/x"); response.Code != http.StatusBadRequest {
+		t.Errorf("не число: %d %s", response.Code, response.Body.String())
+	}
+	for _, server := range []*Server{as(repo, 9, repository.RoleClient), as(repo, 4, repository.RoleModerator)} {
+		if response := markingGet(server, markingPath(id)+"/marks/2"); response.Code != http.StatusNotFound {
+			t.Errorf("посторонний: %d %s", response.Code, response.Body.String())
+		}
+	}
+}
+
+// Таблицу изменили между чтением и записью статусов — 409, ничего не записано; повторный запрос проходит.
+func TestMarkingStagesRace(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	id := addFile(t, repo, "заказ.xlsx", stagesRowsJSON(t), "")
+	repo.beforeStages = func() { repo.files[id].UpdatedAt = repo.files[id].UpdatedAt.Add(time.Microsecond) }
+	response := stagesPut(server, id, `{"rows":[5],"stage":"received"}`)
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "Таблица изменилась, повторите") || len(repo.codes) != 0 ||
+		storedRows(t, repo, id)[5].Stage != "" {
+		t.Errorf("%d %s", response.Code, response.Body.String())
+	}
+	repo.beforeStages = nil
+	if response := stagesPut(server, id, `{"rows":[5],"stage":"received"}`); response.Code != http.StatusOK || len(repo.codes) != 6 {
+		t.Errorf("ещё раз: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// «Итого пар» читается как проверкой программой: «1 200» — 1200 кодов, «12,00» — 12.
+func TestMarkingStagesPairsLikeCheck(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	id := addFile(t, repo, "заказ.xlsx", stagesPairs(t, map[int]string{5: "1 200", 6: "12,00"}), "")
+	if response := stagesPut(server, id, `{"rows":[5,6],"stage":"received"}`); response.Code != http.StatusOK {
+		t.Fatalf("%d %s", response.Code, response.Body.String())
+	}
+	stored := storedRows(t, repo, id)
+	if len(rowCodes(t, server, id, 5)) != 1200 || len(rowCodes(t, server, id, 6)) != 12 || stored[5].Marks != 1200 || stored[6].Marks != 12 {
+		t.Errorf("кодов: %d и %d", stored[5].Marks, stored[6].Marks)
+	}
+}
+
+// Всем, а выдать некому — 400, ничего не записано (updated_at тот же): у оставшейся строки «Итого пар» не читается
+// («12 пар»), или все строки уже получили коды или отклонены.
+func TestMarkingStagesAllNothing(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	id := addFile(t, repo, "заказ.xlsx", stagesPairs(t, map[int]string{7: "12 пар"}), "")
+	for _, body := range []string{`{"rows":[5],"stage":"received"}`, `{"rows":[6],"stage":"rejected","note":"брак"}`} {
+		if response := stagesPut(server, id, body); response.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", body, response.Code, response.Body.String())
+		}
+	}
+	check := func(name string) {
+		t.Helper()
+		before, codes := *repo.files[id], len(repo.codes)
+		response := stagesPut(server, id, `{"all":true,"stage":"received"}`)
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "Нет строк для выдачи кодов: проверьте «Итого пар»") {
+			t.Errorf("%s: %d %s", name, response.Code, response.Body.String())
+		}
+		if !reflectEqualFile(before, *repo.files[id]) || !repo.files[id].UpdatedAt.Equal(before.UpdatedAt) || len(repo.codes) != codes {
+			t.Errorf("%s: записано", name)
+		}
+	}
+	check("«12 пар»")
+	if response := stagesPut(server, id, `{"rows":[7],"stage":"rejected","note":"нет пар"}`); response.Code != http.StatusOK {
+		t.Fatalf("отклонение 7: %d %s", response.Code, response.Body.String())
+	}
+	check("все получены или отклонены")
+}
+
+// Клиент до отправки добавил новую строку с подделанными stage, stageNote и marks — у сохранённой строки они пустые,
+// счётчики 0.
+func TestMarkingStagesClientNewRow(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	repo.users[1] = repository.User{ID: 1, Name: "Клиент", Role: repository.RoleClient}
+	table := stagesRowsJSON(t)
+	id := addFile(t, repo, "заказ.xlsx", table, "")
+	var rows []marking.Row
+	if err := json.Unmarshal([]byte(table), &rows); err != nil {
+		t.Fatal(err)
+	}
+	added := marking.Row{SourceRow: 8, Cells: rows[0].Cells, Stage: marking.StageReceived, StageNote: "сам", Marks: 6}
+	encoded, _ := json.Marshal(append(rows, added))
+	response := markingSend(as(repo, 1, repository.RoleClient), http.MethodPut, markingPath(id), `{"sheet":"Sheet1","rows":`+string(encoded)+`}`)
+	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), `"stage"`) || strings.Contains(response.Body.String(), `"marks"`) {
+		t.Fatalf("%d %s", response.Code, response.Body.String())
+	}
+	if row, ok := storedRows(t, repo, id)[8]; !ok || row.Stage != "" || row.StageNote != "" || row.Marks != 0 {
+		t.Errorf("новая строка: %v %+v", ok, row)
+	}
+	if counts := stageCounts(t, server, id); counts != [3]int{0, 0, 0} || len(repo.codes) != 0 {
+		t.Errorf("счётчики %v, кодов %d", counts, len(repo.codes))
+	}
+}

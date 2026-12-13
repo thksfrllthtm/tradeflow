@@ -51,6 +51,10 @@ type markingRepository struct {
 	beforeSent func()
 	// beforeReturned — вызывается в MarkMarkingReturned перед проверкой sent_count (гонка в тестах); nil — нет.
 	beforeReturned func()
+	// beforeStages — вызывается в SaveMarkingStages перед сравнением updated_at (гонка в тестах); nil — нет.
+	beforeStages func()
+	// codes — коды маркировки (marking_codes) по порядку id.
+	codes []repository.MarkingCode
 	// users — сотрудники (роль владельца, имя импортера заказа, UserByID); кого нет — роль "" (не импортер).
 	users map[int64]repository.User
 }
@@ -191,7 +195,7 @@ func (r *markingRepository) MarkingFiles(_ context.Context, userID int64, import
 		json.Unmarshal(f.CheckAI, &ai) // как COALESCE((check_ai->>'skipped')::int, 0)
 		items = append(items, repository.MarkingFileSummary{ID: f.ID, Name: f.Name, Sheet: f.Sheet, Rows: f.RowCount, AISkipped: ai.Skipped > 0,
 			Ready: f.ReadyCount, Ask: f.AskCount, Checked: f.CheckedAt != nil, Remarks: f.RemarkCount, CheckedRows: f.CheckedCount,
-			Sent: f.SentCount, Processing: f.ProcessingCount, Received: f.ReceivedCount,
+			Sent: f.SentCount, Processing: f.ProcessingCount, Received: f.ReceivedCount, Rejected: f.RejectedCount,
 			ReturnedAt: f.ReturnedAt, HasSource: f.SourceKey != "", CreatedBy: f.CreatedBy, CreatedByName: r.userName(f.CreatedBy), CreatedAt: f.CreatedAt,
 			CreatedByRole: r.role(f.CreatedBy), AssigneeID: f.AssigneeID, AssigneeName: r.userName(f.AssigneeID)})
 	}
@@ -211,7 +215,7 @@ func (r *markingRepository) MarkingFileAccess(_ context.Context, id int64) (repo
 
 // MarkMarkingSent — как условный UPDATE репозитория: только если updated_at файла — updatedAt (прочитанное при
 // отправке). beforeSent (если задан) выполняется перед сравнением — «пока шла отправка».
-func (r *markingRepository) MarkMarkingSent(_ context.Context, id int64, updatedAt time.Time) error {
+func (r *markingRepository) MarkMarkingSent(_ context.Context, id int64, updatedAt time.Time, rows repository.JSON) error {
 	if r.beforeSent != nil {
 		r.beforeSent()
 	}
@@ -220,6 +224,52 @@ func (r *markingRepository) MarkMarkingSent(_ context.Context, id int64, updated
 		return repository.ErrMarkingChanged
 	}
 	file.SentCount, file.ReturnedAt = file.RowCount, nil
+	if rows != nil {
+		file.TableRows, file.RejectedCount = rows, 0
+	}
+	return nil
+}
+
+// SaveMarkingStages — как транзакция репозитория: только если updated_at файла — updatedAt; код уже есть — ошибка,
+// ничего не записано. beforeStages (если задан) выполняется перед сравнением.
+func (r *markingRepository) SaveMarkingStages(_ context.Context, in *repository.MarkingFile, updatedAt time.Time, removed []int, codes []repository.MarkingCode) error {
+	if r.beforeStages != nil {
+		r.beforeStages()
+	}
+	file, ok := r.files[in.ID]
+	if !ok || !file.UpdatedAt.Equal(updatedAt) {
+		return repository.ErrMarkingChanged
+	}
+	kept := slices.DeleteFunc(slices.Clone(r.codes), func(c repository.MarkingCode) bool { return c.FileID == in.ID && slices.Contains(removed, c.SourceRow) })
+	unique := map[string]bool{}
+	for _, code := range kept {
+		unique[code.Code] = true
+	}
+	for _, code := range codes {
+		if unique[code.Code] {
+			return errors.New("duplicate marking code")
+		}
+		unique[code.Code] = true
+		kept = append(kept, code)
+	}
+	r.codes = kept
+	file.TableRows, file.ProcessingCount, file.ReceivedCount, file.RejectedCount = in.TableRows, in.ProcessingCount, in.ReceivedCount, in.RejectedCount
+	file.UpdatedAt = time.Now()
+	return nil
+}
+
+func (r *markingRepository) MarkingCodes(_ context.Context, fileID int64, sourceRow int) ([]string, error) {
+	codes := []string{}
+	for _, code := range r.codes {
+		if code.FileID == fileID && code.SourceRow == sourceRow {
+			codes = append(codes, code.Code)
+		}
+	}
+	return codes, nil
+}
+
+func (r *markingRepository) DeleteMarkingCodes(_ context.Context, fileID int64, rows []int) error {
+	r.codes = slices.DeleteFunc(r.codes, func(c repository.MarkingCode) bool { return c.FileID == fileID && slices.Contains(rows, c.SourceRow) })
 	return nil
 }
 
@@ -278,6 +328,7 @@ func (r *markingRepository) SaveMarkingTable(_ context.Context, in *repository.M
 	}
 	file.TableRows, file.RowCount, file.ReadyCount, file.AskCount = in.TableRows, in.RowCount, in.ReadyCount, in.AskCount
 	file.CheckedCount = in.CheckedCount
+	file.ProcessingCount, file.ReceivedCount, file.RejectedCount = in.ProcessingCount, in.ReceivedCount, in.RejectedCount
 	if withRemarks {
 		file.Remarks, file.RemarkCount = in.Remarks, in.RemarkCount
 	}
@@ -293,7 +344,9 @@ func (r *markingRepository) ReplaceMarkingSheet(_ context.Context, in *repositor
 	file.RowCount, file.ReadyCount, file.AskCount = in.RowCount, in.ReadyCount, in.AskCount
 	file.Remarks, file.RemarkCount, file.CheckCount, file.CheckAI = repository.JSON("[]"), 0, 0, repository.JSON("{}")
 	file.CheckedAt, file.CheckedCount, file.CheckedRows = nil, 0, nil
-	file.SentCount, file.ProcessingCount, file.ReceivedCount, file.RulesAppliedAt = 0, 0, 0, nil
+	file.SentCount, file.ProcessingCount, file.ReceivedCount, file.RejectedCount, file.RulesAppliedAt = 0, 0, 0, 0, nil
+	// Как транзакция репозитория: коды прежнего листа удаляются той же записью.
+	r.codes = slices.DeleteFunc(r.codes, func(c repository.MarkingCode) bool { return c.FileID == in.ID })
 	return nil
 }
 
@@ -440,6 +493,8 @@ var markingRoutes = []struct{ method, path, body string }{
 	{http.MethodPost, "/api/marking/files/1/withdraw", ""},
 	{http.MethodGet, "/api/marking/files/1/photos", ""},
 	{http.MethodGet, "/api/marking/files/1/photos/2", ""},
+	{http.MethodPut, "/api/marking/files/1/stages", `{"rows":[5],"stage":"processing"}`},
+	{http.MethodGet, "/api/marking/files/1/marks/5", ""},
 	{http.MethodGet, "/api/marking/ai", ""},
 	{http.MethodPut, "/api/marking/ai", `{"firstEnabled":true,"secondEnabled":true}`},
 	{http.MethodGet, "/api/marking/rules", ""},
@@ -551,7 +606,7 @@ var (
 	fileKeys = []string{"ai", "check", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id", "importerId",
 		"importerName", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets"}
 	listKeys = []string{"aiSkipped", "ask", "checked", "checkedRows", "createdAt", "createdBy", "createdByName", "free", "hasSource", "id", "importerId",
-		"importerName", "name", "processing", "ready", "received", "remarks", "returnedAt", "rows", "sent", "sheet", "waiting"}
+		"importerName", "name", "processing", "ready", "received", "rejected", "remarks", "returnedAt", "rows", "sent", "sheet", "waiting"}
 )
 
 func jsonKeys(t *testing.T, raw []byte) []string {

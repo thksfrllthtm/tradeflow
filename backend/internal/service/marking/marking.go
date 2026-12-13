@@ -55,10 +55,23 @@ type Cell struct {
 	From string `json:"from,omitempty"`
 }
 
+// Row — строка заказа. Stage, StageNote, Marks — этап 3 (выдача кодов, stages.go): статус строки (Stage…), причина
+// отклонения и число выданных кодов; ставит только SetStages, сохранение таблицы их не меняет (SaveFile). В Cells их нет:
+// отпечатки проверки (rowPrint) от статусов не зависят.
 type Row struct {
 	SourceRow int             `json:"sourceRow"`
 	Cells     map[string]Cell `json:"cells"`
+	Stage     string          `json:"stage,omitempty"`
+	StageNote string          `json:"stageNote,omitempty"`
+	Marks     int             `json:"marks,omitempty"`
 }
+
+// Значения Row.Stage; "" — статуса нет.
+const (
+	StageProcessing = "processing"
+	StageReceived   = "received"
+	StageRejected   = "rejected"
+)
 
 type Field struct {
 	Key     string   `json:"key"`

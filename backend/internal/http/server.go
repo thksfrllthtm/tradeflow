@@ -487,6 +487,12 @@ func (s *Server) Router() *gin.Engine {
 	markingFileRoutes.POST("/submit", s.submitMarkingFile)
 	markingFileRoutes.GET("/photos", s.markingFilePhotos)
 	markingFileRoutes.GET("/photos/:row", s.markingFilePhoto)
+	// Статусы строк и выдача кодов (этап 3) — импортер или администратор (после доступа к файлу, как правка заказа: чужой
+	// заказ — 404, свой отправленный клиенту — 409, свой клиенту или модератору — 403). Коды строки читают все, кто читает
+	// заказ.
+	markingFileRoutes.PUT("/stages", requireRoles("Статусы строк ставит импортер или администратор", repository.RoleImporter, repository.RoleAdmin),
+		s.setMarkingStages)
+	markingFileRoutes.GET("/marks/:row", s.markingRowCodes)
 	markingRoutes.GET("/ai", s.requireAdmin, s.markingAI)
 	markingRoutes.PUT("/ai", s.requireAdmin, s.changeMarkingAI)
 	markingRoutes.GET("/rules", s.requireAdmin, s.markingRules)

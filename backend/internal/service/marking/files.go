@@ -38,7 +38,10 @@ type FileRepository interface {
 	ReplaceMarkingSheet(ctx context.Context, file *repository.MarkingFile) error
 	SaveMarkingCheck(ctx context.Context, file *repository.MarkingFile) error
 	MarkMarkingRulesApplied(ctx context.Context, id int64, sheet string) error
-	MarkMarkingSent(ctx context.Context, id int64, updatedAt time.Time) error
+	MarkMarkingSent(ctx context.Context, id int64, updatedAt time.Time, rows repository.JSON) error
+	SaveMarkingStages(ctx context.Context, file *repository.MarkingFile, updatedAt time.Time, removed []int, codes []repository.MarkingCode) error
+	MarkingCodes(ctx context.Context, fileID int64, sourceRow int) ([]string, error)
+	DeleteMarkingCodes(ctx context.Context, fileID int64, rows []int) error
 	MarkMarkingReturned(ctx context.Context, id int64) error
 	DeleteMarkingFile(ctx context.Context, id int64) error
 	TakeMarkingFile(ctx context.Context, id, userID int64) error
@@ -326,7 +329,8 @@ func setTable(file *repository.MarkingFile, result *Result) error {
 	return setRows(file, result.Rows)
 }
 
-// setRows — строки таблицы и счётчики: строк, строк без вопросов, ячеек-вопросов.
+// setRows — строки таблицы и счётчики: строк, строк без вопросов, ячеек-вопросов, строк на обработке, получивших коды и
+// отклонённых.
 func setRows(file *repository.MarkingFile, rows []Row) error {
 	if rows == nil {
 		rows = []Row{}
@@ -336,11 +340,20 @@ func setRows(file *repository.MarkingFile, rows []Row) error {
 		return err
 	}
 	file.TableRows, file.RowCount, file.ReadyCount, file.AskCount = table, len(rows), 0, 0
+	file.ProcessingCount, file.ReceivedCount, file.RejectedCount = 0, 0, 0
 	for _, row := range rows {
 		asks := rowAsks(row, false)
 		file.AskCount += asks
 		if asks == 0 {
 			file.ReadyCount++
+		}
+		switch row.Stage {
+		case StageProcessing:
+			file.ProcessingCount++
+		case StageReceived:
+			file.ReceivedCount++
+		case StageRejected:
+			file.RejectedCount++
 		}
 	}
 	return nil
@@ -493,7 +506,8 @@ func fileRows(file repository.MarkingFile) ([]Row, error) {
 // неразобранных; в обоих случаях из замечаний убираются строки, которых в таблице нет (remarksOnRows). Значения ячеек по спискам не проверяются: человек мог ввести своё. Ячейки правила маркировок
 // пересчитываются (applyRules по отметке правила файла); возвращает сохранённые строки и изменили ли их после проверки (stale). client — сохраняет клиент:
 // его ячейки и замечания по полям правила и «Наименованию» не принимаются, вместо них остаются сохранённые (ручные
-// правки импортера в этих столбцах не теряются).
+// правки импортера в этих столбцах не теряются). Статусы строк (Stage, StageNote, Marks) не принимаются ни от кого: у
+// каждой строки остаются сохранённые (новой строке — пустые), у удалённых строк удаляются коды.
 func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []Row, remarks *[]Remark, client bool) ([]Row, bool, error) {
 	if err := validateRows(rows); err != nil {
 		return nil, false, err
@@ -501,25 +515,40 @@ func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []R
 	if rows == nil {
 		rows = []Row{}
 	}
+	saved, err := s.files.MarkingFile(ctx, id)
+	if err != nil {
+		return nil, false, err
+	}
+	savedRows, err := fileRows(saved)
+	if err != nil {
+		return nil, false, err
+	}
+	// ponytail: статусы читаются до записи таблицы без условия на updated_at — статус, поставленный между чтением и
+	// записью (SetStages), затирается прежним (его коды удалит или перевыпустит следующий SetStages строки); условная
+	// запись таблицы по updated_at, если такие гонки станут заметны.
+	stages := make(map[int]Row, len(savedRows))
+	for _, row := range savedRows {
+		stages[row.SourceRow] = row
+	}
+	present := make(map[int]bool, len(rows))
+	for i := range rows {
+		old := stages[rows[i].SourceRow]
+		rows[i].Stage, rows[i].StageNote, rows[i].Marks = old.Stage, old.StageNote, old.Marks
+		present[rows[i].SourceRow] = true
+	}
+	var removed []int
+	for _, row := range savedRows {
+		if row.Marks > 0 && !present[row.SourceRow] {
+			removed = append(removed, row.SourceRow)
+		}
+	}
 	var stored []Remark
 	if client {
-		file, err := s.files.MarkingFile(ctx, id)
-		if err != nil {
+		if err := json.Unmarshal(saved.Remarks, &stored); err != nil {
 			return nil, false, err
-		}
-		saved, err := fileRows(file)
-		if err != nil {
-			return nil, false, err
-		}
-		if err := json.Unmarshal(file.Remarks, &stored); err != nil {
-			return nil, false, err
-		}
-		cells := make(map[int]map[string]Cell, len(saved))
-		for _, row := range saved {
-			cells[row.SourceRow] = row.Cells
 		}
 		for _, row := range ClientRows(rows) {
-			for key, cell := range cells[row.SourceRow] {
+			for key, cell := range stages[row.SourceRow].Cells {
 				if clientHidden(key) {
 					row.Cells[key] = cell
 				}
@@ -583,6 +612,15 @@ func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []R
 		return nil, false, &service.ValidationError{Field: "rows", Message: "Пустая таблица не сохраняется: в файле есть строки"}
 	case err != nil:
 		return nil, false, err
+	}
+	// ponytail: коды удалённых строк удаляются после записи таблицы, без общей транзакции; сбой — только в журнал, коды
+	// остаются без строки (новую строку с тем же номером SetStages перед выдачей чистит). Одна транзакция с записью
+	// таблицы, если такие остатки начнут мешать.
+	if len(removed) == 0 {
+		return rows, stale(rows, prints), nil
+	}
+	if err := s.files.DeleteMarkingCodes(ctx, id, removed); err != nil {
+		log.Printf("marking file %d: delete codes of removed rows %v: %v", id, removed, err)
 	}
 	return rows, stale(rows, prints), nil
 }
@@ -844,7 +882,25 @@ func (s *Service) Submit(ctx context.Context, id int64) error {
 	if stale(rows, prints) {
 		return &service.ValidationError{Field: "rows", Message: "После проверки таблицу изменили: проверьте её ещё раз"}
 	}
-	err = s.files.MarkMarkingSent(ctx, id, file.UpdatedAt)
+	// Повторная отправка снимает отклонение строк (статус и причину) той же условной записью; полученные и на обработке
+	// остаются. Таблица — как сохранена, без пересчёта правила.
+	clean, err := fileRows(file)
+	if err != nil {
+		return err
+	}
+	var table repository.JSON
+	rejected := false
+	for i := range clean {
+		if clean[i].Stage == StageRejected {
+			clean[i].Stage, clean[i].StageNote, rejected = "", "", true
+		}
+	}
+	if rejected {
+		if table, err = json.Marshal(clean); err != nil {
+			return err
+		}
+	}
+	err = s.files.MarkMarkingSent(ctx, id, file.UpdatedAt, table)
 	if errors.Is(err, repository.ErrMarkingChanged) {
 		return &ConflictError{Message: "Заказ изменился во время отправки: отправьте ещё раз"}
 	}

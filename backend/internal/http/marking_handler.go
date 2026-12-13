@@ -274,6 +274,51 @@ func (s *Server) markingFilePhoto(c *gin.Context) {
 	c.Data(http.StatusOK, http.DetectContentType(photo), photo)
 }
 
+// setMarkingStages — JSON {"rows":[5,6],"all":false,"stage":"received","note":""}: статус строк заказа (этап 3, выдача
+// кодов); ответ — файл. Ошибка проверки — 400, заказ клиента не отправлен или изменился во время записи — 409.
+func (s *Server) setMarkingStages(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
+	var input struct {
+		Rows  []int  `json:"rows"`
+		All   bool   `json:"all"`
+		Stage string `json:"stage"`
+		Note  string `json:"note"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		badRequest(c, "Не удалось прочитать статусы строк", "rows")
+		return
+	}
+	view, err := s.marking.SetStages(c.Request.Context(), id, input.Rows, input.All, input.Stage, input.Note)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	markingView(c, http.StatusOK, view)
+}
+
+// markingRowCodes — коды маркировки строки :row: {"codes":["01…",…]}; нет кодов — пустой массив.
+func (s *Server) markingRowCodes(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	row, err := strconv.Atoi(c.Param("row"))
+	if err != nil || row <= 0 {
+		badRequest(c, "Неверный номер строки", "row")
+		return
+	}
+	codes, err := s.marking.MarkCodes(c.Request.Context(), id, row)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"codes": codes})
+}
+
 // submitMarkingFile — владелец (или администратор) отправляет готовый заказ на модерацию: 204; не готов — 400; уже
 // отправлен или изменился во время отправки — 409.
 func (s *Server) submitMarkingFile(c *gin.Context) {
