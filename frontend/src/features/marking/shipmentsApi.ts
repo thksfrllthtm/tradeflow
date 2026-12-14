@@ -26,6 +26,10 @@ export type Shipment = {
   cargoDeleted: boolean
 }
 export type ShipmentInput = { fileId: number; sourceRow: number; count: number }
+// Нехватка кодов при отправке (409): сколько кодов у строки сейчас на складе (0 — нет или строки нет).
+export type StockShort = { fileId: number; sourceRow: number; stock: number }
+// Ошибка отправки: status и message — от request(); short — список нехватки (сервер кладёт его в error.short тела).
+export type SendError = Error & { status?: number; short?: StockShort[] }
 
 const shipmentPath = (id: number) => `/api/marking/shipments/${id}`
 
@@ -34,9 +38,16 @@ const shipmentPath = (id: number) => `/api/marking/shipments/${id}`
 export const shipmentsApi = {
   stock: () => request<{ rows?: StockRow[] }>('/api/marking/stock').then((body) => body.rows ?? []),
   cargos: () => request<{ cargos?: Cargo[] }>('/api/marking/cargos').then((body) => body.cargos ?? []),
-  // Ошибка проверки — 400; на складе меньше кодов, чем просят, — 409 (склад нужно перечитать).
-  send: (cargoId: number, items: ShipmentInput[]) =>
-    request<Shipment>('/api/marking/shipments', { method: 'POST', body: JSON.stringify({ cargoId, items }) }),
+  // Ошибка проверки — 400; на складе меньше кодов, чем просят, — 409 (склад нужно перечитать; short ошибки —
+  // сколько кодов есть у строк, которым не хватило). requestKey — ключ повтора: тот же ключ и состав вернут уже
+  // созданную передачу (200), а не вторую.
+  send: (cargoId: number, items: ShipmentInput[], requestKey?: string) =>
+    request<Shipment>('/api/marking/shipments', { method: 'POST', body: JSON.stringify({ cargoId, items, requestKey }) })
+      .catch((reason: SendError & { error?: { short?: StockShort[] } }) => {
+        // request() кладёт в ошибку поля тела ответа: тело — {"error":{"message","short"}}, список — в reason.error.short.
+        if (Array.isArray(reason.error?.short)) reason.short = reason.error.short
+        throw reason
+      }),
   // Новые сверху.
   shipments: () => request<{ shipments?: Shipment[] }>('/api/marking/shipments').then((body) => (body.shipments ?? []).map((item) => ({ ...item, items: item.items ?? [], rejectedBySystem: item.rejectedBySystem ?? false, cargoDeleted: item.cargoDeleted ?? false }))),
   // Уже решена — 409.

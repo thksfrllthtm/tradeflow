@@ -84,10 +84,15 @@ describe('shipmentsApi.send', () => {
     expect(JSON.parse(request.body as string)).toEqual({ cargoId: 7, items: [{ fileId: 1, sourceRow: 5, count: 300 }, { fileId: 2, sourceRow: 3, count: 1 }] })
   })
 
-  it('409 — ошибка со status 409 и сообщением сервера', async () => {
+  it('409 — ошибка со status 409 и сообщением сервера; список нехватки из error.short тела — в short ошибки', async () => {
     fetchMock.mockResolvedValue(json({ error: { message: 'На складе меньше кодов, чем вы отправляете' } }, 409))
+    const plain = await shipmentsApi.send(7, [{ fileId: 1, sourceRow: 5, count: 900 }]).catch((reason) => reason)
+    expect(plain).toMatchObject({ status: 409, message: 'На складе меньше кодов, чем вы отправляете' })
+    expect(plain.short).toBeUndefined()
 
-    await expect(shipmentsApi.send(7, [{ fileId: 1, sourceRow: 5, count: 900 }])).rejects.toMatchObject({ status: 409, message: 'На складе меньше кодов, чем вы отправляете' })
+    fetchMock.mockResolvedValue(json({ error: { message: 'На складе меньше кодов, чем вы отправляете', short: [{ fileId: 1, sourceRow: 5, stock: 12 }] } }, 409))
+    await expect(shipmentsApi.send(7, [{ fileId: 1, sourceRow: 5, count: 900 }], 'k1')).rejects.toMatchObject({ status: 409, short: [{ fileId: 1, sourceRow: 5, stock: 12 }] })
+    expect(JSON.parse(sent().body as string).requestKey).toBe('k1')
   })
 })
 

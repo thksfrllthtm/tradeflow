@@ -10,10 +10,11 @@ import { paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { SHORT_TITLES } from '../MarkingPage'
 import { MarkingField, MarkingFile, MarkingRow, markingApi } from '../markingApi'
-import { StockRow, shipmentsApi } from '../shipmentsApi'
+import { Shipment, StockRow, shipmentsApi } from '../shipmentsApi'
 import { CodePath } from './CodePath'
+import { SendBar } from './SendBar'
 import { codesText, dateText, rowMatches, rowsText, stockKey } from './stockModel'
-import { acceptCount, countError, stockSelection, useStockSelection } from './stockSelection'
+import { acceptCount, countError, stockSelection, useStockReveal, useStockSelection } from './stockSelection'
 import '@/shared/styles/list-page.css'
 import './Stock.css'
 
@@ -33,20 +34,24 @@ const mixed = (on: boolean) => (element: HTMLInputElement | null) => { if (eleme
 
 // Файл склада: строки заказа, у которых есть коды, — в порядке заказа; закреплены слева галочка, № и «Товар», справа —
 // путь кодов строки и «Отправить» (сколько кодов). Выбор — общий со «Складом» (stockSelection), сверяется с остатками
-// всего склада после каждой загрузки. Отправка — на следующем этапе.
+// всего склада после каждой загрузки. Внизу — полоса отправки (SendBar), как на «Складе».
 export function StockFilePage({ user, fileId, onLogout }: { user: User; fileId: number; onLogout: () => void }) {
   const [data, setData] = useState<Data | null>(null)
   const [load, setLoad] = useState<Load>('loading')
   const [query, setQuery] = useState('')
+  // Итог последней отправки: виден, пока не начат новый выбор; пропадает вместе со страницей.
+  const [sent, setSent] = useState<Shipment | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const selection = useStockSelection()
+  const reveal = useStockReveal()
   // Номер последнего запроса: ответ устаревшего (начат новый или страница закрыта) не трогает ни выбор, ни страницу —
   // иначе старые остатки сверкой убрали бы строку, отмеченную уже по свежим данным.
   const request = useRef(0)
 
-  const fetchFile = useCallback(() => {
+  // silent — тихое обновление после отправки: без заготовки загрузки, ошибка его — не ошибка страницы.
+  const fetchFile = useCallback((silent = false) => {
     const id = ++request.current
-    setLoad('loading')
+    if (!silent) setLoad('loading')
     Promise.all([markingApi.file(fileId), shipmentsApi.stock()])
       .then(([file, rows]) => {
         if (id !== request.current) return
@@ -54,7 +59,7 @@ export function StockFilePage({ user, fileId, onLogout }: { user: User; fileId: 
         setData({ file, rows })
         setLoad('ready')
       })
-      .catch((reason: Error & { status?: number }) => { if (id === request.current) setLoad(reason.status === 404 ? 'missing' : 'error') })
+      .catch((reason: Error & { status?: number }) => { if (id === request.current && !silent) setLoad(reason.status === 404 ? 'missing' : 'error') })
   }, [fileId])
   useEffect(() => {
     fetchFile()
@@ -85,6 +90,30 @@ export function StockFilePage({ user, fileId, onLogout }: { user: User; fileId: 
     searchRef.current?.focus()
   }
 
+  useEffect(() => { if (Object.keys(selection).length > 0) setSent(null) }, [selection])
+
+  // «Показать ошибку»: строка этого файла — очистить поиск (она может быть скрыта), затем курсор в её поле
+  // (прокрутка к нему — сама при фокусе, отступ прокрутки не даёт спрятаться под шапкой таблицы).
+  useEffect(() => {
+    if (!reveal?.startsWith(`${fileId}:`) || load === 'loading') return
+    // Файл не загрузился или строки в нём нет — показывать нечего, флаг снят.
+    if (load !== 'ready' || !lines.some((line) => line.key === reveal)) { stockSelection.reveal(null); return }
+    if (query !== '') { setQuery(''); return }
+    stockSelection.reveal(null)
+    document.getElementById(countId(reveal))?.focus()
+  }, [reveal, load, lines, query, fileId])
+
+  // Ушли со страницы, не дойдя до строки, — флаг снят. Проверка — после размонтирования: повторное монтирование
+  // (StrictMode) флаг не снимает, а страница другого файла, ради которой он поставлен, его не трогает.
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      queueMicrotask(() => { if (!mounted.current && stockSelection.revealed()?.startsWith(`${fileId}:`)) stockSelection.reveal(null) })
+    }
+  }, [fileId])
+
   const file = data?.file
   const nothing = load === 'missing' ? 'Файл не найден: его удалили или ссылка неверная.' : load === 'ready' && lines.length === 0 ? 'В этом файле нет маркировок на складе.' : ''
   const example = lines[0]?.item.article
@@ -103,7 +132,7 @@ export function StockFilePage({ user, fileId, onLogout }: { user: User; fileId: 
         </div>}
       </header>
       {load === 'loading' ? <FileSkeleton />
-        : load === 'error' ? <Alert action={<Button variant="secondary" size="sm" onClick={fetchFile}>Повторить</Button>}>Не удалось загрузить файл</Alert>
+        : load === 'error' ? <Alert action={<Button variant="secondary" size="sm" onClick={() => fetchFile()}>Повторить</Button>}>Не удалось загрузить файл</Alert>
         : nothing ? <section className="card stk-empty">
           <p>{nothing} <Link className="stk-link" href={paths.markingStock}>Вернуться на склад</Link></p>
         </section>
@@ -140,8 +169,12 @@ export function StockFilePage({ user, fileId, onLogout }: { user: User; fileId: 
             </div>}
         </section>}
     </section>
+    {load === 'ready' && data && <SendBar rows={data.rows} fileId={fileId} result={sent} onSent={(shipment) => { setSent(shipment); fetchFile(true) }} onStale={() => fetchFile(true)} />}
   </main>
 }
+
+// id поля количества строки — по нему «Показать ошибку» ставит курсор.
+const countId = (key: string) => `stk-count-${key.replace(':', '-')}`
 
 // Строка таблицы. value — количество из выбора (нет — строка не выбрана): ввод в одной строке перерисовывает только её.
 const FileRow = memo(function FileRow({ line, fields, value }: { line: Line; fields: MarkingField[]; value: string | undefined }) {
@@ -166,7 +199,7 @@ const FileRow = memo(function FileRow({ line, fields, value }: { line: Line; fie
       {item.stock === 0 ? <span className="stk-none">нет на складе</span>
         : on && <div className="stk-send">
           <span className="stk-send-row">
-            <input type="text" inputMode="numeric" autoComplete="off" className="stk-count" value={value}
+            <input id={countId(key)} type="text" inputMode="numeric" autoComplete="off" className="stk-count" value={value}
               aria-label={`Сколько кодов отправить: ${label || `строка ${no}`}`} aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined}
               onChange={(event) => {
                 const next = acceptCount(event.target.value, value)

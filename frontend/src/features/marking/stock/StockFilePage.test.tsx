@@ -60,6 +60,8 @@ beforeEach(() => {
   stock.mockResolvedValue(rows())
   shipments.mockResolvedValue([])
   vi.mocked(markingApi.files).mockResolvedValue([])
+  // Полоса отправки загружает список карго.
+  vi.mocked(shipmentsApi.cargos).mockResolvedValue([{ id: 7, name: 'Урумчи Логистик' }, { id: 8, name: 'Хоргос Карго' }])
 })
 afterEach(cleanup)
 

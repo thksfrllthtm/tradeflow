@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
-import { ShipmentInput, StockRow } from '../shipmentsApi'
+import { Cargo, ShipmentInput, StockRow, StockShort } from '../shipmentsApi'
 import { StockFile, stockKey } from './stockModel'
 
 // Выбор кодов для передачи — один на «Склад» и страницу файла: ключ строки заказа («fileId:sourceRow») →
@@ -15,7 +15,7 @@ function parseCount(text: string) {
 }
 
 // Число кодов из поля; неверное количество — 0.
-const codesOf = (text: string) => parseCount(text) ?? 0
+export const codesOf = (text: string) => parseCount(text) ?? 0
 
 // Отметить или снять файлы целиком: каждая строка с остатком — на весь остаток (частичный выбор заменяется).
 export function pickFiles(selection: StockSelection, files: StockFile[], on: boolean): StockSelection {
@@ -115,14 +115,60 @@ export function selectionSummary(selection: StockSelection) {
   return { files: files.size, rows, codes }
 }
 
+// Выбранные строки склада, у которых количество неверно, — в порядке строк склада (как их отдал сервер).
+export const selectionErrors = (selection: StockSelection, rows: StockRow[]) =>
+  rows.filter((row) => { const value = selection[stockKey(row)]; return value !== undefined && countError(value, row.stock) !== '' })
+
+// Позиции передачи — выбранные строки с верным количеством, в порядке строк склада.
+export const sendItems = (selection: StockSelection, rows: StockRow[]): ShipmentInput[] => rows.flatMap((row) => {
+  const value = selection[stockKey(row)]
+  return value !== undefined && countError(value, row.stock) === '' ? [{ fileId: row.fileId, sourceRow: row.sourceRow, count: codesOf(value) }] : []
+})
+
+// Подпись запроса передачи: карго и позиции без учёта порядка. Та же подпись — тот же ключ запроса (повтор).
+export const requestSign = (cargoId: number, items: ShipmentInput[]) =>
+  `${cargoId}|${items.map((item) => `${stockKey(item)}:${item.count}`).sort().join(',')}`
+
+// Что изменилось в выборе: было выбрано chosen, на складе stock (0 — строка убрана из выбора).
+export type ShortChange = { key: string; chosen: number; stock: number }
+
+// Нехватка применяется к выбору: количество уменьшается до остатка, строка без остатка убирается. В изменениях —
+// только выбранные строки, где на складе меньше выбранного; пусто — нехватка не про этот выбор, выбор как был.
+export function applyShort(selection: StockSelection, short: StockShort[]) {
+  const next = { ...selection }
+  const changes: ShortChange[] = []
+  for (const item of short) {
+    const key = stockKey(item)
+    if (!(key in selection)) continue
+    const chosen = codesOf(selection[key])
+    const stock = Math.max(0, item.stock)
+    if (stock >= chosen) continue
+    if (stock > 0) next[key] = String(stock)
+    else delete next[key]
+    changes.push({ key, chosen, stock })
+  }
+  return { selection: changes.length > 0 ? next : selection, changes }
+}
+
+// Новый ключ запроса. randomUUID есть только на https и localhost — иначе те же 128 бит из getRandomValues.
+const newKey = () => typeof crypto.randomUUID === 'function' ? crypto.randomUUID()
+  : Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
+
 // Хранилище в памяти модуля: переживает переход между «Складом» и файлом, сбрасывается перезагрузкой вкладки.
+// Кроме выбора строк: выбранный карго (общий для обеих страниц), ключ запроса передачи с его подписью (живёт, пока
+// не пришёл успех и не изменились карго, состав или количество) и строка, которую надо показать («Показать ошибку»).
 let current: StockSelection = {}
+let cargo: Cargo | null = null
+let pending: { sign: string; key: string } | null = null
+let reveal: string | null = null
 const listeners = new Set<() => void>()
+
+const notify = () => { for (const listener of listeners) listener() }
 
 function commit(next: StockSelection) {
   if (next === current) return
   current = next
-  for (const listener of listeners) listener()
+  notify()
 }
 
 export const stockSelection = {
@@ -138,8 +184,44 @@ export const stockSelection = {
     if (key in current && current[key] !== text) commit({ ...current, [key]: text })
   },
   replace: (items: ShipmentInput[]) => commit(selectionOf(items)),
-  reset: () => commit(Object.keys(current).length === 0 ? current : {}),
+  // Снять все строки («Сбросить» в полосе отправки); карго остаётся.
+  clear: () => commit(Object.keys(current).length === 0 ? current : {}),
+  // Всё сразу — выбор, карго, ключ запроса: выход, конец сессии, успешная отправка.
+  reset: () => {
+    if (Object.keys(current).length === 0 && !cargo && !pending && !reveal) return
+    current = {}
+    cargo = null
+    pending = null
+    reveal = null
+    notify()
+  },
   reconcile: (rows: StockRow[]) => commit(reconcileSelection(current, rows)),
+  // Остатков не хватило (409): выбор уменьшен; возвращает, что изменилось.
+  applyShort: (short: StockShort[]) => {
+    const { selection, changes } = applyShort(current, short)
+    commit(selection)
+    return changes
+  },
+  cargo: () => cargo,
+  setCargo: (next: Cargo | null) => {
+    if (next?.id === cargo?.id && next?.name === cargo?.name) return
+    cargo = next
+    notify()
+  },
+  // Ключ запроса для этой подписи: та же подпись — прежний ключ (повтор после сбоя сети), другая — новый.
+  requestKey: (sign: string) => {
+    if (pending?.sign !== sign) pending = { sign, key: newKey() }
+    return pending.key
+  },
+  revealed: () => reveal,
+  // Строка, к которой привести клиента; null — уже показана.
+  reveal: (key: string | null) => {
+    if (key === reveal) return
+    reveal = key
+    notify()
+  },
 }
 
 export const useStockSelection = () => useSyncExternalStore(stockSelection.subscribe, stockSelection.get)
+export const useStockCargo = () => useSyncExternalStore(stockSelection.subscribe, stockSelection.cargo)
+export const useStockReveal = () => useSyncExternalStore(stockSelection.subscribe, stockSelection.revealed)

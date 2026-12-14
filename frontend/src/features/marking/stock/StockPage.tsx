@@ -12,6 +12,7 @@ import { User } from '@/shared/types/user'
 import { markingApi } from '../markingApi'
 import { Shipment, ShipmentStatus, StockRow, shipmentsApi } from '../shipmentsApi'
 import { CodePath, CodePathLegend } from './CodePath'
+import { SendBar } from './SendBar'
 import { RejectedNotice, StockFile, cargoLabel, codesText, dateText, fileMatches, filesText, rejectedState, returnedText, rowsText, shipmentFiles, stockFiles, stockGroups, stockTotals } from './stockModel'
 import { FilePick, filePick, stockSelection, useStockSelection } from './stockSelection'
 import '@/shared/styles/list-page.css'
@@ -30,10 +31,13 @@ const mixed = (on: boolean) => (element: HTMLInputElement | null) => { if (eleme
 
 // «Склад» клиента: итоги по кодам, файлы двумя группами («Можно отправить» с галочками и «Отправлено полностью»),
 // справа пять последних передач, сверху — баннер последнего отказа, коды которого ещё на складе.
-// Выбор (stockSelection) будет общим со страницей файла с этапа 3; сверяется с остатками после каждой загрузки.
+// Выбор (stockSelection) общий со страницей файла и сверяется с остатками после каждой загрузки; внизу — полоса
+// отправки (SendBar), пока есть что отправить или виден итог отправки.
 export function StockPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [data, setData] = useState<Data | null>(null)
   const [failed, setFailed] = useState(false)
+  // Итог последней отправки: виден, пока не начат новый выбор; пропадает вместе со страницей.
+  const [sent, setSent] = useState<Shipment | null>(null)
   const [query, setQuery] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
   const selection = useStockSelection()
@@ -41,11 +45,14 @@ export function StockPage({ user, onLogout }: { user: User; onLogout: () => void
   // иначе старые остатки сверкой убрали бы строку, отмеченную уже по свежим данным.
   const request = useRef(0)
 
-  // Склад пуст — заказы нужны, чтобы отличить «заказ в работе» от «заказов нет».
-  const load = useCallback(() => {
+  // Склад пуст — заказы нужны, чтобы отличить «заказ в работе» от «заказов нет». silent — тихое обновление после
+  // отправки: без заготовки загрузки, прежние данные на месте до ответа; ошибка его — не ошибка страницы.
+  const load = useCallback((silent = false) => {
     const id = ++request.current
-    setFailed(false)
-    setData(null)
+    if (!silent) {
+      setFailed(false)
+      setData(null)
+    }
     Promise.all([shipmentsApi.stock(), shipmentsApi.shipments()])
       .then(async ([rows, shipments]) => {
         const hasOrders = rows.length > 0 || (await markingApi.files()).length > 0
@@ -53,7 +60,7 @@ export function StockPage({ user, onLogout }: { user: User; onLogout: () => void
         stockSelection.reconcile(rows)
         setData({ rows, shipments, hasOrders })
       })
-      .catch(() => { if (id === request.current) setFailed(true) })
+      .catch(() => { if (id === request.current && !silent) setFailed(true) })
   }, [])
   useEffect(() => {
     load()
@@ -67,6 +74,8 @@ export function StockPage({ user, onLogout }: { user: User; onLogout: () => void
   const visible = files.filter((file) => fileMatches(file, query))
   const groups = stockGroups(visible)
 
+  useEffect(() => { if (Object.keys(selection).length > 0) setSent(null) }, [selection])
+
   function clearSearch() {
     setQuery('')
     searchRef.current?.focus()
@@ -76,7 +85,7 @@ export function StockPage({ user, onLogout }: { user: User; onLogout: () => void
     <AppHeader user={user} section="markingStock" onLogout={onLogout} />
     <section className="directory-page stk-page">
       <PageHead title="Склад" subtitle="Коды маркировки, которые готовы к передаче карго" />
-      {failed ? <Alert action={<Button variant="secondary" size="sm" onClick={load}>Повторить</Button>}>Не удалось загрузить склад</Alert>
+      {failed ? <Alert action={<Button variant="secondary" size="sm" onClick={() => load()}>Повторить</Button>}>Не удалось загрузить склад</Alert>
         : !data ? <StockSkeleton />
         : data.rows.length === 0 ? <StockEmpty hasOrders={data.hasOrders} />
         : <>
@@ -99,10 +108,11 @@ export function StockPage({ user, onLogout }: { user: User; onLogout: () => void
                   {groups.done.length > 0 && <FileGroup files={groups.done} picks={picks} returned={rejected.returned} />}
                 </>}
             </section>
-            <Transfers shipments={data.shipments} />
+            <Transfers shipments={data.shipments} fresh={sent?.id} />
           </div>
         </>}
     </section>
+    {!failed && data && <SendBar rows={data.rows} result={sent} onSent={(shipment) => { setSent(shipment); load(true) }} onStale={() => load(true)} />}
   </main>
 }
 
@@ -176,8 +186,9 @@ function RejectBanner({ notice, more }: { notice: RejectedNotice; more: number }
   </section>
 }
 
-// Пять последних передач (сервер отдаёт новые сверху); каждая открывает историю на себе.
-function Transfers({ shipments }: { shipments: Shipment[] }) {
+// Пять последних передач (сервер отдаёт новые сверху); каждая открывает историю на себе. fresh — только что
+// отправленная: подсвечена, пока виден итог отправки.
+function Transfers({ shipments, fresh }: { shipments: Shipment[]; fresh?: number }) {
   const latest = shipments.slice(0, 5)
   return <section className="card stk-transfers" aria-label="Передачи">
     <div className="stk-transfers-head">
@@ -192,7 +203,7 @@ function Transfers({ shipments }: { shipments: Shipment[] }) {
         {latest.map((shipment) => {
           const status = STATUS[shipment.status] ?? { label: shipment.status, tone: '', icon: ClockIcon }
           const files = shipmentFiles(shipment)
-          return <li key={shipment.id}>
+          return <li key={shipment.id} className={shipment.id === fresh ? 'stk-fresh' : undefined}>
             <Link className="stk-transfer" href={paths.markingStockTransfers({ id: shipment.id })}>
               <span className="stk-transfer-top">
                 <span className={`badge ${status.tone}`}><status.icon size={14} />{status.label}</span>

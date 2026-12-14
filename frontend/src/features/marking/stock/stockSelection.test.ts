@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { StockRow } from '../shipmentsApi'
 import { stockFiles } from './stockModel'
-import { acceptCount, countError, filePick, pickFiles, pickRows, reconcileSelection, selectionSummary, stockSelection } from './stockSelection'
+import { acceptCount, applyShort, countError, filePick, pickFiles, pickRows, reconcileSelection, requestSign, selectionErrors, selectionSummary, sendItems, stockSelection } from './stockSelection'
 
 const stockRow = (fileId: number, sourceRow: number, stock: number): StockRow =>
   ({ fileId, sourceRow, stock, fileName: `файл ${fileId}.xlsx`, fileCreatedAt: '', name: '', article: '', sizes: '', sent: 0, accepted: 0 })
@@ -137,5 +137,53 @@ describe('количество', () => {
     ['1234567', '123456', '123456'], ['32.5555', '32.555', '32.555'],
   ])('ввод «%s» поверх «%s» — в поле «%s»', (text, previous, shown) => {
     expect(acceptCount(text, previous)).toBe(shown)
+  })
+})
+
+describe('позиции передачи', () => {
+  it('ошибки и позиции — в порядке строк склада; позиции — только строки с верным количеством', () => {
+    const selection = { '2:3': '7', '1:5': '31', '1:6': '10' }
+    expect(selectionErrors(selection, rows()).map((row) => `${row.fileId}:${row.sourceRow}`)).toEqual(['1:5'])
+    expect(sendItems(selection, rows())).toEqual([{ fileId: 1, sourceRow: 6, count: 10 }, { fileId: 2, sourceRow: 3, count: 7 }])
+    expect(sendItems({ '1:5': ' 0012 ' }, rows())).toEqual([{ fileId: 1, sourceRow: 5, count: 12 }])
+  })
+
+  it('подпись: карго и позиции без учёта порядка; другое количество, состав или карго — другая подпись', () => {
+    const items = [{ fileId: 1, sourceRow: 5, count: 30 }, { fileId: 2, sourceRow: 3, count: 7 }]
+    expect(requestSign(7, items)).toBe(requestSign(7, [...items].reverse()))
+    expect(new Set([requestSign(7, items), requestSign(8, items), requestSign(7, items.slice(1)), requestSign(7, [{ ...items[0], count: 29 }, items[1]])]).size).toBe(4)
+  })
+
+  it('нехватка кодов (409): количество уменьшено до остатка, строка без остатка убрана, остальные как были', () => {
+    const { selection, changes } = applyShort({ '1:5': '30', '1:6': '10', '2:3': '7' }, [{ fileId: 1, sourceRow: 5, stock: 12 }, { fileId: 2, sourceRow: 3, stock: 0 }, { fileId: 9, sourceRow: 9, stock: 1 }])
+    expect(selection).toEqual({ '1:5': '12', '1:6': '10' })
+    expect(changes).toEqual([{ key: '1:5', chosen: 30, stock: 12 }, { key: '2:3', chosen: 7, stock: 0 }])
+  })
+
+  it('нехватка не про этот выбор (строки нет в выборе или на складе не меньше выбранного) — изменений нет, выбор тот же', () => {
+    const selection = { '1:5': '12', '1:6': '10' }
+    const result = applyShort(selection, [{ fileId: 1, sourceRow: 5, stock: 12 }, { fileId: 1, sourceRow: 6, stock: 40 }, { fileId: 2, sourceRow: 3, stock: 0 }])
+    expect(result.changes).toEqual([])
+    expect(result.selection).toBe(selection)
+  })
+})
+
+describe('карго и ключ запроса в хранилище', () => {
+  it('ключ: та же подпись — тот же ключ, другая — новый; сброс стирает ключ, карго и выбор; «Сбросить» снимает только строки', () => {
+    const first = stockSelection.requestKey('7|1:5:30')
+    expect(first).toMatch(/^[A-Za-z0-9_-]{1,64}$/)
+    expect(stockSelection.requestKey('7|1:5:30')).toBe(first)
+    const second = stockSelection.requestKey('7|1:5:29')
+    expect(second).not.toBe(first)
+
+    stockSelection.setCargo({ id: 7, name: 'Урумчи Логистик' })
+    stockSelection.pickRows([rows()[0]], true)
+    stockSelection.clear()
+    expect([stockSelection.get(), stockSelection.cargo()]).toEqual([{}, { id: 7, name: 'Урумчи Логистик' }])
+
+    stockSelection.pickRows([rows()[0]], true)
+    stockSelection.reset()
+    expect([stockSelection.get(), stockSelection.cargo()]).toEqual([{}, null])
+    expect(stockSelection.requestKey('7|1:5:29')).not.toBe(second)
   })
 })
