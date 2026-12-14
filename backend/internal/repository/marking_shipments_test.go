@@ -1156,3 +1156,44 @@ func TestDeleteUserConcurrentShipment(t *testing.T) {
 		}
 	}
 }
+
+// Ячейки склада: по строке таблицы — значения наименования (ключ — параметр), артикула и размерного ряда; нет ячейки,
+// значения или cells — ""; строка с одним sourceRow дважды — последняя; без sourceRow — нет; таблица не массив, заказа
+// нет — ничего; несколько заказов — каждый со своими строками; пустой список — пусто.
+func TestMarkingStockCells(t *testing.T) {
+	f := newShipmentsFixture(t)
+	owner := f.user("client", "", RoleClient).ID
+	file := func(table string) int64 {
+		t.Helper()
+		file := MarkingFile{Name: "заказ.xlsx", Sheets: JSON(`["Sheet1"]`), Sheet: "Sheet1", TableRows: JSON(table), Remarks: JSON("[]"), CheckAI: JSON("{}"), CreatedBy: &owner}
+		if err := f.repo.CreateMarkingFile(f.ctx, &file); err != nil {
+			t.Fatal(err)
+		}
+		return file.ID
+	}
+	a := file(`[{"sourceRow":5,"cells":{"name":{"value":"Сапоги","status":"ok"},"article":{"value":"A5"},"sizes":{"value":"36-2, 37-4"},"color":{"value":"x"}}},
+		{"sourceRow":6,"cells":{"article":{"value":"A6"}}},
+		{"sourceRow":7,"cells":null},
+		{"sourceRow":8,"cells":{"name":{"status":"ok"}}},
+		{"sourceRow":9,"cells":{"name":{"value":"старое"}}},
+		{"sourceRow":9,"cells":{"name":{"value":"новое"}}},
+		{"cells":{"name":{"value":"без строки"}}}]`)
+	b := file(`[{"sourceRow":5,"cells":{"title":{"value":"Туфли"}}}]`)
+	broken := file(`{"rows":[]}`)
+	got, err := f.repo.MarkingStockCells(f.ctx, []int64{b, a, broken, -1}, "title")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []MarkingStockCells{{a, 5, "", "A5", "36-2, 37-4"}, {a, 6, "", "A6", ""}, {a, 7, "", "", ""}, {a, 8, "", "", ""}, {a, 9, "", "", ""}, {b, 5, "Туфли", "", ""}}
+	if !slices.Equal(got, want) {
+		t.Errorf("ключ title:\n%+v\nждали\n%+v", got, want)
+	}
+	got, err = f.repo.MarkingStockCells(f.ctx, []int64{a}, "name")
+	want = []MarkingStockCells{{a, 5, "Сапоги", "A5", "36-2, 37-4"}, {a, 6, "", "A6", ""}, {a, 7, "", "", ""}, {a, 8, "", "", ""}, {a, 9, "новое", "", ""}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("ключ name: %+v, %v", got, err)
+	}
+	if got, err := f.repo.MarkingStockCells(f.ctx, nil, "name"); err != nil || got == nil || len(got) != 0 {
+		t.Errorf("пустой список: %+v, %v", got, err)
+	}
+}

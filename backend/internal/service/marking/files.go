@@ -52,7 +52,7 @@ type FileRepository interface {
 	UserByID(ctx context.Context, id int64) (repository.User, error)
 	// Склад клиента и передачи кодов карго (shipments.go).
 	MarkingStock(ctx context.Context, clientID int64) ([]repository.MarkingStockRow, error)
-	MarkingFileTables(ctx context.Context, ids []int64) (map[int64]repository.JSON, error)
+	MarkingStockCells(ctx context.Context, ids []int64, nameKey string) ([]repository.MarkingStockCells, error)
 	MarkingCargos(ctx context.Context) ([]repository.MarkingCargo, error)
 	CreateMarkingShipment(ctx context.Context, clientID, cargoID int64, requestKey string, items []repository.MarkingShipmentItem) (int64, error)
 	MarkingShipmentByKey(ctx context.Context, clientID int64, key string) (repository.MarkingShipment, error)

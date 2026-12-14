@@ -26,8 +26,8 @@ const maxShipmentItems = MaxRows
 const ShippedRowsMessage = "Часть кодов заказа передана карго: менять статус этих строк, удалять их, менять лист или удалять заказ нельзя"
 
 // Stock — склад клиента clientID (repository.MarkingStock: свободные коды открытых ему заказов и коды в передачах, в том
-// числе у заказов, уже закрытых) с наименованием, артикулом и размерным рядом строк из таблиц заказов; строки, которой
-// в таблице уже нет, — без них.
+// числе у заказов, уже закрытых) с наименованием, артикулом и размерным рядом строк из таблиц заказов
+// (repository.MarkingStockCells — только эти значения, не таблицы целиком); строки, которой в таблице уже нет, — без них.
 func (s *Service) Stock(ctx context.Context, clientID int64) ([]repository.MarkingStockRow, error) {
 	stock, err := s.files.MarkingStock(ctx, clientID)
 	if err != nil {
@@ -39,19 +39,17 @@ func (s *Service) Stock(ctx context.Context, clientID int64) ([]repository.Marki
 			ids = append(ids, row.FileID)
 		}
 	}
-	tables, err := s.files.MarkingFileTables(ctx, ids)
+	list, err := s.files.MarkingStockCells(ctx, ids, nameField)
 	if err != nil {
 		return nil, err
 	}
-	cells := make(map[int64]map[int]Row, len(tables))
-	for id, table := range tables {
-		if cells[id], err = rowsBySource(repository.MarkingFile{TableRows: table}); err != nil {
-			return nil, err
-		}
+	cells := make(map[shipmentItemKey]repository.MarkingStockCells, len(list))
+	for _, row := range list {
+		cells[shipmentItemKey{row.FileID, row.SourceRow}] = row
 	}
 	for i := range stock {
-		row := cells[stock[i].FileID][stock[i].SourceRow]
-		stock[i].Name, stock[i].Article, stock[i].Sizes = row.Cells[nameField].Value, row.Cells["article"].Value, row.Cells["sizes"].Value
+		row := cells[shipmentItemKey{stock[i].FileID, stock[i].SourceRow}]
+		stock[i].Name, stock[i].Article, stock[i].Sizes = row.Name, row.Article, row.Sizes
 	}
 	return stock, nil
 }

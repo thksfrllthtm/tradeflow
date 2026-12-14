@@ -482,14 +482,26 @@ func (r *markingRepository) MarkingStock(_ context.Context, clientID int64) ([]r
 	return rows, nil
 }
 
-func (r *markingRepository) MarkingFileTables(_ context.Context, ids []int64) (map[int64]repository.JSON, error) {
-	tables := map[int64]repository.JSON{}
+// MarkingStockCells — как SQL репозитория: по строке таблиц заказов ids — значения ячеек nameKey, article, sizes (строка
+// с одним sourceRow дважды — последняя).
+func (r *markingRepository) MarkingStockCells(_ context.Context, ids []int64, nameKey string) ([]repository.MarkingStockCells, error) {
+	cells := []repository.MarkingStockCells{}
 	for _, id := range ids {
-		if file, ok := r.files[id]; ok {
-			tables[id] = file.TableRows
+		file, ok := r.files[id]
+		if !ok {
+			continue
+		}
+		var rows []marking.Row
+		if err := json.Unmarshal(file.TableRows, &rows); err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			cells = slices.DeleteFunc(cells, func(c repository.MarkingStockCells) bool { return c.FileID == id && c.SourceRow == row.SourceRow })
+			cells = append(cells, repository.MarkingStockCells{FileID: id, SourceRow: row.SourceRow, Name: row.Cells[nameKey].Value,
+				Article: row.Cells["article"].Value, Sizes: row.Cells["sizes"].Value})
 		}
 	}
-	return tables, nil
+	return cells, nil
 }
 
 // MarkingCargos — как SQL репозитория: действующие карго из users по имени (или email).

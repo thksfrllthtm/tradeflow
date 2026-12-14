@@ -121,20 +121,33 @@ func (r *Repository) MarkingStock(ctx context.Context, clientID int64) ([]Markin
 	return rows, err
 }
 
-// MarkingFileTables — таблицы (table_rows) заказов ids по id; кого нет — нет и в ответе.
-func (r *Repository) MarkingFileTables(ctx context.Context, ids []int64) (map[int64]JSON, error) {
-	tables := make(map[int64]JSON, len(ids))
+// MarkingStockCells — ячейки строки заказа для склада: значения наименования, артикула и размерного ряда.
+type MarkingStockCells struct {
+	FileID    int64
+	SourceRow int
+	Name      string
+	Article   string
+	Sizes     string
+}
+
+// MarkingStockCells — по строке на каждую строку таблиц (table_rows) заказов ids: значения ячеек nameKey, article и
+// sizes (нет ячейки или значения — ""). Только эти значения, а не таблицы целиком: у большого склада таблицы — десятки
+// мегабайт. Строка таблицы с одним sourceRow дважды — последняя (как разбор таблицы в Go); заказа нет, таблица не массив
+// или элемент без sourceRow — ничего. ids пуст — пустой список без запроса.
+func (r *Repository) MarkingStockCells(ctx context.Context, ids []int64, nameKey string) ([]MarkingStockCells, error) {
+	cells := []MarkingStockCells{}
 	if len(ids) == 0 {
-		return tables, nil
+		return cells, nil
 	}
-	var files []MarkingFile
-	if err := r.db.WithContext(ctx).Model(&MarkingFile{}).Select("id, table_rows").Where("id IN ?", ids).Find(&files).Error; err != nil {
-		return nil, err
-	}
-	for _, file := range files {
-		tables[file.ID] = file.TableRows
-	}
-	return tables, nil
+	err := r.db.WithContext(ctx).Raw(`SELECT DISTINCT ON (f.id, (t.row->>'sourceRow')::int) f.id AS file_id, (t.row->>'sourceRow')::int AS source_row,
+			COALESCE(t.row->'cells'->?->>'value', '') AS name,
+			COALESCE(t.row->'cells'->'article'->>'value', '') AS article,
+			COALESCE(t.row->'cells'->'sizes'->>'value', '') AS sizes
+		FROM marking_files f
+		CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(f.table_rows) = 'array' THEN f.table_rows ELSE '[]' END) WITH ORDINALITY AS t(row, n)
+		WHERE f.id IN ? AND t.row->>'sourceRow' IS NOT NULL
+		ORDER BY f.id, (t.row->>'sourceRow')::int, t.n DESC`, nameKey, ids).Scan(&cells).Error
+	return cells, err
 }
 
 // MarkingCargo — карго в списке получателей передачи: имя (или email).
