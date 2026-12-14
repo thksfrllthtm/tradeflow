@@ -132,7 +132,8 @@ a.stk-transfer:hover { background: var(--tf-bg); }
 /* ── Загрузка: серые полосы на месте содержимого ── */
 .stk-skel { display: block; height: 12px; border-radius: var(--tf-radius-sm); background: var(--tf-chip); }
 .stk-skel.search { width: 320px; max-width: 100%; height: 36px; border-radius: var(--tf-radius); }
-.stk-skel-stop { display: grid; gap: 6px; }
+/* Строки заготовки итогов — высотой строк итогов (название, число 28px, пояснение): шапка файлов не прыгает после загрузки. */
+.stk-skel-stop { display: grid; grid-template-rows: var(--lh-sm) 28px var(--lh-xs); align-items: center; }
 .stk-skel.stop-title { width: 80px; }
 .stk-skel.stop-num { width: 56px; height: 18px; }
 .stk-skel.stop-caption { width: 112px; height: 10px; }
@@ -148,6 +149,8 @@ a.stk-transfer:hover { background: var(--tf-bg); }
 .stk-skel-head { display: grid; gap: 14px; padding: 16px; border-bottom: 1px solid var(--tf-border-inner); }
 .stk-skel-check-all { display: flex; align-items: center; gap: 10px; }
 .stk-skel-transfer { gap: 10px; }
+/* Полоса заголовка «Передач» — посередине строки h2 (15px × 1.5): шапка той же высоты, что после загрузки. */
+.stk-transfers-head > .stk-skel.title { margin-block: calc((var(--fs-base) * var(--lh-body) - 16px) / 2); }
 
 /* ── Файл склада (StockFilePage) ──
    Карточка сжимается до высоты окна, таблица прокручивается внутри неё по обеим осям (страница вбок — нет).
@@ -234,12 +237,12 @@ a.stk-transfer:hover { background: var(--tf-bg); }
 .stk-step-action { display: grid; flex: 1 1 auto; }
 .stk-reset { flex: none; margin-left: 8px; }
 
-/* Кружок шага 22px: текущий — зелёный, следующий — серый с рамкой, «Готово» — галочка, «Ошибка» — «!». */
+/* Кружок шага 22px: текущий — зелёный, следующий — серый с рамкой, «Готово» — галочка, «Ошибка» — значок кружка с «!» без заливки. */
 .stk-mark { box-sizing: border-box; display: flex; flex: none; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; font-family: var(--tf-num); font-size: var(--fs-sm); line-height: var(--lh-none); }
 .stk-mark.now { background: var(--tf-green); color: var(--tf-on-green); font-weight: 600; }
 .stk-mark.todo { border: 1px solid var(--tf-border); color: var(--tf-muted); font-weight: 500; }
 .stk-mark.done { background: var(--tf-ok-bg); color: var(--tf-ok); }
-.stk-mark.error { background: var(--tf-error-bg); color: var(--tf-error); }
+.stk-mark.error { color: var(--tf-error); }
 .stk-mark.sent { background: var(--tf-ok); color: var(--tf-on-green); }
 
 /* Итог отправки. */
@@ -289,6 +292,8 @@ a.stk-transfer:hover { background: var(--tf-bg); }
 .stk-dialog-sum { flex: none; margin: 16px 0 0; color: var(--tf-text); font-size: var(--fs-md); }
 .stk-dialog-error { flex: none; margin-top: 12px; }
 .stk-dialog-actions { display: flex; flex: none; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+/* «Отправляем…» — полноцветная, как на макете: у недоступной кнопки base.css меняет только opacity и cursor. */
+.stk-dialog button[aria-busy="true"]:disabled { opacity: 1; cursor: default; }
 
 /* ── Передачи (TransfersPage): фильтр, слева таблица передач, справа выбранная передача. Обе карточки — не выше
    окна: список и подробности прокручиваются каждый внутри своей карточки (шапка таблицы закреплена), страница вбок — нет.

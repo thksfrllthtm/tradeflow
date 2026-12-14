@@ -97,7 +97,7 @@ describe('shipmentsApi.send', () => {
 })
 
 describe('shipmentsApi.byKey', () => {
-  it('GET по ключу: 200 — передача (без признаков — false, без состава — пустой), 404 — null, прочие ошибки — бросает', async () => {
+  it('GET по ключу: 200 — передача (без признаков — false, без состава — пустой), 404 — null (с кодом not_found — бросает), прочие ошибки — бросает', async () => {
     const bare: Partial<Shipment> = { ...shipment }
     delete bare.rejectedBySystem
     fetchMock.mockResolvedValue(json({ ...bare, items: null }))
@@ -106,6 +106,9 @@ describe('shipmentsApi.byKey', () => {
 
     fetchMock.mockResolvedValue(json({ error: { message: 'Передача не найдена' } }, 404))
     expect(await shipmentsApi.byKey('k-1')).toBeNull()
+    // Старый сервер без этого адреса: 404 общего обработчика с кодом not_found — узнать не удалось.
+    fetchMock.mockResolvedValue(json({ error: { code: 'not_found', message: 'Не найдено' } }, 404))
+    await expect(shipmentsApi.byKey('k-1')).rejects.toMatchObject({ status: 404 })
 
     fetchMock.mockResolvedValue(json({ error: { message: 'Ошибка сервера' } }, 502))
     await expect(shipmentsApi.byKey('k-1')).rejects.toMatchObject({ status: 502 })

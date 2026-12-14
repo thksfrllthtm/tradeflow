@@ -1,6 +1,6 @@
 import { KeyboardEvent, MouseEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Button } from '@/shared/components/Button/Button'
-import { CheckIcon, ChevronDownIcon, StateErrorIcon } from '@/shared/components/icons'
+import { AlertCircleIcon, CheckIcon, ChevronDownIcon } from '@/shared/components/icons'
 import { useDismiss } from '@/shared/hooks/useDismiss'
 import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
@@ -219,7 +219,7 @@ export function SendBar({ rows, fileId, result, onSent, onStale }: Props) {
             <Mark state="now" n={1} />
             <div className="stk-step-text">
               <div className="stk-step-title">{fileId === undefined ? 'Отметьте файлы' : 'Отметьте строки'}</div>
-              <div className="stk-step-sub">{fileId === undefined ? 'или откройте файл и выберите отдельные строки' : 'или вернитесь на склад и отметьте файлы целиком'}</div>
+              <div className="stk-step-sub">{fileId === undefined ? 'или откройте файл и выберите отдельные строки' : 'и укажите, сколько кодов отправить'}</div>
             </div>
           </> : errors.length > 0 ? <>
             <Mark state="error" n={1} />
@@ -262,7 +262,7 @@ export function SendBar({ rows, fileId, result, onSent, onStale }: Props) {
 // Кружок шага: номер (текущий — зелёный, остальные — серые), галочка «Готово» или значок «Ошибка».
 function Mark({ state, n }: { state: 'todo' | 'now' | 'done' | 'error'; n: number }) {
   if (state === 'done') return <span className="stk-mark done"><CheckIcon size={14} /><span className="sr-only">Готово</span></span>
-  if (state === 'error') return <span className="stk-mark error"><StateErrorIcon size={14} /><span className="sr-only">Ошибка</span></span>
+  if (state === 'error') return <span className="stk-mark error"><AlertCircleIcon size={16} /><span className="sr-only">Ошибка</span></span>
   return <span className={`stk-mark ${state}`}>{n}</span>
 }
 

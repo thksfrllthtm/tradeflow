@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button } from '@/shared/components/Button/Button'
-import { AlertIcon } from '@/shared/components/icons'
+import { AlertCircleIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { plural } from '@/shared/lib/plural'
@@ -180,7 +180,7 @@ function RejectBanner({ notice, more }: { notice: RejectedNotice; more: number }
   const { shipment, codes, items } = notice
   // Отклонила система — причина («Карго удалён») в заголовке, без строки «Причина»; карго — его имя и причина в кавычках.
   return <section className="stk-banner" aria-label="Отклонённая передача">
-    <AlertIcon className="stk-banner-icon" />
+    <AlertCircleIcon className="stk-banner-icon" />
     <div className="stk-banner-text">
       <p className="stk-banner-title">{shipment.rejectedBySystem ? systemRejectedTitle(shipment, codes) : `${cargoLabel(shipment)} отклонил передачу, ${returnedText(codes)} на склад`}</p>
       {!shipment.rejectedBySystem && shipment.note && <p>Причина: «{shipment.note}»</p>}

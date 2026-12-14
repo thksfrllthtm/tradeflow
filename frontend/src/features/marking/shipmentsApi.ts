@@ -52,10 +52,11 @@ export const shipmentsApi = {
         throw reason
       }),
   // Передача по ключу запроса — создана ли она, если ответ на отправку потерялся: 404 — не создана (null; сервер
-  // дожидается конца ещё идущей отправки этого клиента). Прочие ошибки — узнать не удалось, бросает.
+  // дожидается конца ещё идущей отправки этого клиента). Прочие ошибки — узнать не удалось, бросает; 404 с кодом
+  // not_found — тоже: так отвечает старый сервер, у которого нет этого адреса (выкладка, откат).
   byKey: (requestKey: string) => request<Shipment>(`/api/marking/shipments/by-key/${encodeURIComponent(requestKey)}`)
-    .then(shipmentOf, (reason: Error & { status?: number }) => {
-      if (reason.status === 404) return null
+    .then(shipmentOf, (reason: Error & { status?: number; error?: { code?: string } }) => {
+      if (reason.status === 404 && reason.error?.code !== 'not_found') return null
       throw reason
     }),
   // Новые сверху.

@@ -14,8 +14,6 @@ vi.mock('@/features/auth/authApi', () => ({ authApi: { me: vi.fn(), logout: vi.f
 vi.mock('@/features/auth/LoginPage', () => ({ LoginPage: ({ onLogin }: { onLogin: (user: User) => void }) => <button onClick={() => onLogin(client)}>Войти</button> }))
 vi.mock('@/features/home/HomePage', () => ({ HomePage: () => <p>Главная</p> }))
 vi.mock('@/features/marking/MarkingListPage', () => ({ MarkingListPage: () => <p>Список маркировок</p> }))
-// Прежний «Склад» (MarkingStockPage) больше не открывается: /marking/stock/:id — StockFilePage, /marking/stock/transfers — TransfersPage.
-vi.mock('@/features/marking/MarkingStockPage', () => ({ MarkingStockPage: () => <p>Старый склад</p>, MarkingStockFilePage: () => <p>Старый файл склада</p> }))
 vi.mock('@/features/marking/stock/TransfersPage', () => ({ TransfersPage: () => <p>Передачи клиента</p> }))
 vi.mock('@/features/marking/stock/StockFilePage', () => ({ StockFilePage: ({ fileId }: { fileId: number }) => <p>Файл склада {fileId}</p> }))
 vi.mock('@/features/marking/stock/StockPage', () => ({ StockPage: ({ onLogout }: { onLogout: () => void }) => <><p>Склад клиента</p><button onClick={onLogout}>Выйти</button></> }))
@@ -60,14 +58,12 @@ describe('App: перенаправления клиента', () => {
   it('клиент на /marking/stock/12 — остаётся в файле склада', async () => {
     await open('/marking/stock/12', 'client')
     expect(await screen.findByText('Файл склада 12')).toBeTruthy()
-    expect(screen.queryByText('Старый файл склада')).toBeNull()
     expect(window.location.pathname).toBe('/marking/stock/12')
   })
 
   it.each(['/marking/stock/transfers', '/marking/stock/transfers?id=5', '/marking/stock/transfers?status=rejected', '/marking/stock/transfers?id=5&status=accepted'])('клиент на %s — на новой странице «Передачи»', async (path) => {
     await open(path, 'client')
     expect(await screen.findByText('Передачи клиента')).toBeTruthy()
-    expect(screen.queryByText('Старый склад')).toBeNull()
     expect(window.location.pathname + window.location.search).toBe(path)
   })
 
