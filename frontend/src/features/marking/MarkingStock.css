@@ -26,6 +26,8 @@ table.mks-files .mkl-file-col { width: auto; }
 table.mks-files .mks-check-col { width: 40px; padding-inline: 4px; text-align: center; }
 table.mks-files td.mks-check-col { vertical-align: middle; cursor: default; }
 table.mks-files .mks-check-col input { margin: 0; vertical-align: middle; }
+/* Отмеченный файл — зелёный оттенок, как отмеченная строка в таблице заказа (.mk-picked). */
+table.mks-files tbody tr.mks-on > td { background-image: linear-gradient(color-mix(in srgb, var(--tf-green-border) 30%, transparent), color-mix(in srgb, var(--tf-green-border) 30%, transparent)); }
 /* Где коды: склад — серая дорожка .progress, ждут приёмки — жёлтый, у карго — зелёный; те же цвета у слов подписи.
    Длина отрезка — инлайн flex-grow по числу кодов. */
 .mks-codes .mkl-seg.mks-sent { background: var(--tf-warn-dot); }
@@ -50,7 +52,8 @@ table.mks-file-table .mks-num { text-align: right; font-variant-numeric: tabular
 .mks-state-col .mks-sub { margin-top: 4px; }
 
 /* Состав передачи: позиция слева, количество справа. */
-.mks-items { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+/* Не шире 520px: на широком экране количество не уезжает от названия к правому краю столбца. */
+.mks-items { display: grid; gap: 2px; max-width: 520px; margin: 0; padding: 0; list-style: none; }
 .mks-items li { display: flex; justify-content: space-between; gap: 12px; }
 .mks-item-count { flex: none; font-family: var(--tf-num); font-weight: 600; }
 

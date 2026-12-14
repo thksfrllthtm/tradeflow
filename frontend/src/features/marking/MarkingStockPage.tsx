@@ -172,7 +172,7 @@ export function MarkingStockPage({ user, onLogout }: { user: User; onLogout: () 
                   : visible.map((file, index) => {
                     const sub = [`${formatRuNumber(file.rows.length)} ${plural(file.rows.length, 'строка', 'строки', 'строк')}`,
                       file.fileCreatedAt && new Date(file.fileCreatedAt).toLocaleDateString('ru-RU')].filter(Boolean).join(' · ')
-                    return <tr key={file.fileId} onClick={() => navigate(paths.markingStockFile(file.fileId))}>
+                    return <tr key={file.fileId} className={picked.has(file.fileId) ? 'mks-on' : undefined} onClick={() => navigate(paths.markingStockFile(file.fileId))}>
                       {/* Щелчок по галочке и рядом с ней не открывает файл. */}
                       <td className="mks-check-col" onClick={(event) => event.stopPropagation()}>
                         <input type="checkbox" checked={picked.has(file.fileId)} disabled={file.stock === 0 || sending} aria-label={`Выбрать «${file.fileName}»`}
