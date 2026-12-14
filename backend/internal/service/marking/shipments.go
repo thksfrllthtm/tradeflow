@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -73,41 +74,67 @@ func (s *Service) Cargos(ctx context.Context) ([]repository.MarkingCargo, error)
 	return s.files.MarkingCargos(ctx)
 }
 
+// shipmentRequestKey — ключ запроса передачи: 1–64 латинских букв, цифр, «_» и «-».
+var shipmentRequestKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// errShipmentKeyUsed — ключ запроса уже у передачи с другим содержимым.
+var errShipmentKeyUsed = &ConflictError{Message: "Этот запрос уже использован для другой передачи: обновите страницу"}
+
+// shipmentItemKey — позиция передачи: заказ и строка.
+type shipmentItemKey struct {
+	file int64
+	row  int
+}
+
 // CreateShipment — клиент clientID отправляет карго cargoID коды строк своих заказов: items — FileID, SourceRow, Count
-// (остальные поля заполняются из заказа, присланные не используются). Карго нет, не карго или заблокирован, позиций нет
-// или слишком много, count < 1, строка повторяется — ошибка проверки; заказа нет или он чужой — repository.ErrNotFound;
-// маркировки заказа клиенту не открыты или свободных кодов строки меньше count — ConflictError, ничего не записано.
-func (s *Service) CreateShipment(ctx context.Context, clientID, cargoID int64, items []repository.MarkingShipmentItem) (repository.MarkingShipment, error) {
+// (остальные поля заполняются из заказа, присланные не используются). requestKey — ключ запроса от страницы (nil — без
+// ключа; не по формату shipmentRequestKey — ошибка проверки): передача клиента с этим ключом уже есть — она и
+// возвращается (created false), до всех остальных проверок (повтор после обрыва связи или двойного нажатия, даже если
+// кодов уже нет, заказ закрыли или карго отключили), но только с тем же содержимым — иначе ConflictError. Карго нет, не
+// карго или заблокирован, позиций нет или слишком много, count < 1, строка повторяется — ошибка проверки; заказа нет
+// или он чужой — repository.ErrNotFound; маркировки заказа клиенту не открыты или свободных кодов строки меньше count —
+// ConflictError (при нехватке — Short по всем таким позициям), ничего не записано. created — передача создана сейчас.
+// Передача — в виде для клиента (clientShipment).
+func (s *Service) CreateShipment(ctx context.Context, clientID, cargoID int64, requestKey *string, items []repository.MarkingShipmentItem) (shipment repository.MarkingShipment, created bool, err error) {
+	// Все пути ответа (создание, повтор по ключу, одновременный повтор) — через clientShipment; проверки внутри видят
+	// настоящий cargo_id.
+	defer func() { shipment = clientShipment(shipment) }()
+	key := ""
+	if requestKey != nil {
+		if !shipmentRequestKey.MatchString(*requestKey) {
+			return repository.MarkingShipment{}, false, &service.ValidationError{Field: "requestKey", Message: "Неверный ключ запроса: обновите страницу"}
+		}
+		key = *requestKey
+		if shipment, found, err := s.repeatedShipment(ctx, clientID, cargoID, key, items); found || err != nil {
+			return shipment, false, err
+		}
+	}
 	cargo, err := s.files.UserByID(ctx, cargoID)
 	switch {
 	case errors.Is(err, repository.ErrNotFound) || err == nil && (cargo.Role != repository.RoleCargo || cargo.DisabledAt != nil):
-		return repository.MarkingShipment{}, &service.ValidationError{Field: "cargoId", Message: "Выберите карго"}
+		return repository.MarkingShipment{}, false, &service.ValidationError{Field: "cargoId", Message: "Выберите карго"}
 	case err != nil:
-		return repository.MarkingShipment{}, err
+		return repository.MarkingShipment{}, false, err
 	}
 	switch {
 	case len(items) == 0:
-		return repository.MarkingShipment{}, &service.ValidationError{Field: "items", Message: "Выберите строки для передачи"}
+		return repository.MarkingShipment{}, false, &service.ValidationError{Field: "items", Message: "Выберите строки для передачи"}
 	case len(items) > maxShipmentItems:
-		return repository.MarkingShipment{}, &service.ValidationError{Field: "items", Message: fmt.Sprintf("Слишком много строк за раз: больше %d", maxShipmentItems)}
+		return repository.MarkingShipment{}, false, &service.ValidationError{Field: "items", Message: fmt.Sprintf("Слишком много строк за раз: больше %d", maxShipmentItems)}
 	}
-	type key struct {
-		file int64
-		row  int
-	}
-	seen := make(map[key]bool, len(items))
+	seen := make(map[shipmentItemKey]bool, len(items))
 	total := 0
 	for _, item := range items {
 		switch {
 		case item.Count < 1:
-			return repository.MarkingShipment{}, &service.ValidationError{Field: "items", Message: fmt.Sprintf("Строка %d: укажите, сколько кодов отправить", item.SourceRow)}
-		case seen[key{item.FileID, item.SourceRow}]:
-			return repository.MarkingShipment{}, &service.ValidationError{Field: "items", Message: fmt.Sprintf("Строка %d повторяется", item.SourceRow)}
+			return repository.MarkingShipment{}, false, &service.ValidationError{Field: "items", Message: fmt.Sprintf("Строка %d: укажите, сколько кодов отправить", item.SourceRow)}
+		case seen[shipmentItemKey{item.FileID, item.SourceRow}]:
+			return repository.MarkingShipment{}, false, &service.ValidationError{Field: "items", Message: fmt.Sprintf("Строка %d повторяется", item.SourceRow)}
 		}
-		seen[key{item.FileID, item.SourceRow}] = true
+		seen[shipmentItemKey{item.FileID, item.SourceRow}] = true
 		// Сумма — по шагам: огромный count не переполнит её до проверки.
 		if total += min(item.Count, maxRequestMarks+1); total > maxRequestMarks {
-			return repository.MarkingShipment{}, &service.ValidationError{Field: "items", Message: fmt.Sprintf("Слишком много кодов за раз: больше %d", maxRequestMarks)}
+			return repository.MarkingShipment{}, false, &service.ValidationError{Field: "items", Message: fmt.Sprintf("Слишком много кодов за раз: больше %d", maxRequestMarks)}
 		}
 	}
 	type order struct {
@@ -121,17 +148,17 @@ func (s *Service) CreateShipment(ctx context.Context, clientID, cargoID int64, i
 		if !ok {
 			file, err := s.files.MarkingFile(ctx, item.FileID)
 			if err != nil {
-				return repository.MarkingShipment{}, err
+				return repository.MarkingShipment{}, false, err
 			}
 			if file.CreatedBy == nil || *file.CreatedBy != clientID {
-				return repository.MarkingShipment{}, repository.ErrNotFound
+				return repository.MarkingShipment{}, false, repository.ErrNotFound
 			}
 			if file.MarksOpenedAt == nil {
-				return repository.MarkingShipment{}, &ConflictError{Message: "Маркировки заказа «" + file.Name + "» ещё не открыты: обновите страницу"}
+				return repository.MarkingShipment{}, false, &ConflictError{Message: "Маркировки заказа «" + file.Name + "» ещё не открыты: обновите страницу"}
 			}
 			rows, err := rowsBySource(file)
 			if err != nil {
-				return repository.MarkingShipment{}, err
+				return repository.MarkingShipment{}, false, err
 			}
 			o = order{name: file.Name, rows: rows}
 			orders[item.FileID] = o
@@ -139,19 +166,81 @@ func (s *Service) CreateShipment(ctx context.Context, clientID, cargoID int64, i
 		row := o.rows[item.SourceRow]
 		item.FileName, item.Name, item.Article, item.Sizes = o.name, row.Cells[nameField].Value, row.Cells["article"].Value, row.Cells["sizes"].Value
 	}
-	id, err := s.files.CreateMarkingShipment(ctx, clientID, cargoID, items)
-	if errors.Is(err, repository.ErrMarkingStockShort) {
-		return repository.MarkingShipment{}, &ConflictError{Message: "На складе меньше кодов, чем вы отправляете: обновите страницу"}
+	id, err := s.files.CreateMarkingShipment(ctx, clientID, cargoID, key, items)
+	var short *repository.MarkingStockShortError
+	switch {
+	case errors.Is(err, repository.ErrMarkingCargoGone):
+		// Карго отключили, удалили или сменили ему роль после проверки выше.
+		return repository.MarkingShipment{}, false, &service.ValidationError{Field: "cargoId", Message: "Выберите карго"}
+	case errors.As(err, &short):
+		return repository.MarkingShipment{}, false, &ConflictError{Message: "На складе меньше кодов, чем вы отправляете", Short: short.Short}
+	case errors.Is(err, repository.ErrMarkingShipmentKeyTaken):
+		// Одновременный запрос с тем же ключом успел первым: его передача — ответ и на этот.
+		shipment, found, err := s.repeatedShipment(ctx, clientID, cargoID, key, items)
+		if err == nil && !found {
+			err = repository.ErrMarkingShipmentKeyTaken
+		}
+		return shipment, false, err
+	case err != nil:
+		return repository.MarkingShipment{}, false, err
 	}
-	if err != nil {
-		return repository.MarkingShipment{}, err
-	}
-	return s.files.MarkingShipment(ctx, id)
+	shipment, err = s.files.MarkingShipment(ctx, id)
+	return shipment, err == nil, err
 }
 
-// Shipments — передачи клиента userID, а при cargo — адресованные карго userID; новые сверху.
+// repeatedShipment — передача клиента clientID с ключом запроса key: нет — found false; есть, но содержимое другое
+// (карго, набор строк или количество; порядок позиций не важен) — ConflictError. Карго удалённого карго (cargo_id —
+// наследник) не сравнивается: прежний id не сохранился.
+func (s *Service) repeatedShipment(ctx context.Context, clientID, cargoID int64, key string, items []repository.MarkingShipmentItem) (repository.MarkingShipment, bool, error) {
+	shipment, err := s.files.MarkingShipmentByKey(ctx, clientID, key)
+	if errors.Is(err, repository.ErrNotFound) {
+		return repository.MarkingShipment{}, false, nil
+	}
+	if err != nil {
+		return repository.MarkingShipment{}, false, err
+	}
+	var stored []repository.MarkingShipmentItem
+	if err := json.Unmarshal(shipment.Items, &stored); err != nil {
+		return repository.MarkingShipment{}, false, err
+	}
+	counts := make(map[shipmentItemKey]int, len(stored))
+	for _, item := range stored {
+		counts[shipmentItemKey{item.FileID, item.SourceRow}] = item.Count
+	}
+	same := (shipment.CargoDeleted || shipment.CargoID == cargoID) && len(items) == len(stored)
+	for _, item := range items {
+		k := shipmentItemKey{item.FileID, item.SourceRow}
+		// Строка в запросе дважды — удаление из counts не даст ей совпасть во второй раз.
+		if count, ok := counts[k]; !ok || count != item.Count {
+			same = false
+		}
+		delete(counts, k)
+	}
+	if !same {
+		return repository.MarkingShipment{}, false, errShipmentKeyUsed
+	}
+	return shipment, true, nil
+}
+
+// Shipments — передачи клиента userID (в виде для клиента, clientShipment), а при cargo — адресованные карго userID;
+// новые сверху.
 func (s *Service) Shipments(ctx context.Context, userID int64, cargo bool) ([]repository.MarkingShipment, error) {
-	return s.files.MarkingShipments(ctx, userID, cargo)
+	shipments, err := s.files.MarkingShipments(ctx, userID, cargo)
+	if !cargo {
+		for i := range shipments {
+			shipments[i] = clientShipment(shipments[i])
+		}
+	}
+	return shipments, err
+}
+
+// clientShipment — передача для ответа клиенту: у удалённого карго (CargoDeleted) cargo_id — администратор-наследник,
+// его id клиенту не отдаётся (0; имя пусто уже в запросе). Только для ответа: проверки работают с настоящим cargo_id.
+func clientShipment(shipment repository.MarkingShipment) repository.MarkingShipment {
+	if shipment.CargoDeleted {
+		shipment.CargoID = 0
+	}
+	return shipment
 }
 
 // errShipmentDecided — передачу уже приняли или отклонили.

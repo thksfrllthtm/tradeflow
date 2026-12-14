@@ -217,12 +217,14 @@ func TestMarkingFileQueries(t *testing.T) {
 		t.Errorf("отправка с таблицей: %v; без таблицы: %v", withRows, sent)
 	}
 	codes := run(func() { _, _ = repo.MarkingCodes(ctx, 7, 5) })
-	deleteRows := run(func() { _ = repo.DeleteMarkingCodes(ctx, 7, []int{5, 6}) })
+	// Удаление кодов — транзакция (в DryRun не открывается): её записи — без неё; сначала блокируется заказ.
+	deleteRows := run(func() { _ = repo.deleteMarkingCodes(ctx, 7, []int{5, 6}) })
 	deleteNone := run(func() { _ = repo.DeleteMarkingCodes(ctx, 7, nil) })
 	if len(codes) != 1 || codes[0] != `SELECT "code" FROM "marking_codes" WHERE file_id = 7 AND source_row = 5 ORDER BY id` {
 		t.Errorf("коды строки: %v", codes)
 	}
-	if len(deleteRows) != 1 || deleteRows[0] != `DELETE FROM "marking_codes" WHERE file_id = 7 AND source_row IN (5,6)` || len(deleteNone) != 0 {
+	if len(deleteRows) != 2 || deleteRows[0] != `SELECT "id" FROM "marking_files" WHERE id = 7 FOR NO KEY UPDATE` ||
+		deleteRows[1] != `DELETE FROM "marking_codes" WHERE file_id = 7 AND source_row IN (5,6)` || len(deleteNone) != 0 {
 		t.Errorf("удаление кодов: %v %v", deleteRows, deleteNone)
 	}
 }

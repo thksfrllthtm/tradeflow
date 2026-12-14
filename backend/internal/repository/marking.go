@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // MarkingFile — загруженный файл: таблица (TableRows) одним jsonb, счётчики для списка, итог последней проверки.
@@ -347,12 +348,24 @@ func (r *Repository) MarkingCodes(ctx context.Context, fileID int64, sourceRow i
 }
 
 // DeleteMarkingCodes — удалить коды строк rows файла; rows пуст — ничего. Код в передаче карго —
-// ErrMarkingCodesShipped, ничего не удалено.
+// ErrMarkingCodesShipped, ничего не удалено. Сначала блокируется строка заказа (FOR NO KEY UPDATE), как в
+// CreateMarkingShipment: иначе удаление и передача брали бы коды одной строки в разном порядке и могли ждать друг
+// друга по кругу.
 func (r *Repository) DeleteMarkingCodes(ctx context.Context, fileID int64, rows []int) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	return markingCodesShipped(r.db.WithContext(ctx).Where("file_id = ? AND source_row IN ?", fileID, rows).Delete(&MarkingCode{}).Error)
+	return markingCodesShipped(r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return (&Repository{db: tx}).deleteMarkingCodes(ctx, fileID, rows) }))
+}
+
+// deleteMarkingCodes — записи DeleteMarkingCodes в r.db (внутри транзакции): блокировка заказа, затем удаление кодов.
+func (r *Repository) deleteMarkingCodes(ctx context.Context, fileID int64, rows []int) error {
+	var locked []int64
+	if err := r.db.WithContext(ctx).Model(&MarkingFile{}).Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Where("id = ?", fileID).
+		Pluck("id", &locked).Error; err != nil {
+		return fmt.Errorf("lock marking file: %w", err)
+	}
+	return r.db.WithContext(ctx).Where("file_id = ? AND source_row IN ?", fileID, rows).Delete(&MarkingCode{}).Error
 }
 
 // MarkMarkingRulesApplied — отметка «Заполнить по правилу» (rules_applied_at — сейчас), только если лист записи — sheet

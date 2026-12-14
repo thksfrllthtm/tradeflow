@@ -30,7 +30,8 @@ const (
 
 // shipmentKeys, shipmentItemKeys, stockKeys — ключи ответов по контракту: frontend читает ровно их.
 var (
-	shipmentKeys     = []string{"cargoId", "cargoName", "clientId", "clientName", "codeCount", "createdAt", "decidedAt", "id", "items", "note", "status"}
+	shipmentKeys = []string{"cargoDeleted", "cargoId", "cargoName", "clientId", "clientName", "codeCount", "createdAt", "decidedAt", "id", "items", "note",
+		"rejectedBySystem", "status"}
 	shipmentItemKeys = []string{"article", "count", "fileId", "fileName", "name", "sizes", "sourceRow"}
 	stockKeys        = []string{"accepted", "article", "fileCreatedAt", "fileId", "fileName", "name", "sent", "sizes", "sourceRow", "stock"}
 )
@@ -374,7 +375,7 @@ func TestCreateMarkingShipmentHTTP(t *testing.T) {
 		{"сумма больше 200000", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":5,"count":100000},{"fileId":{file},"sourceRow":6,"count":100001}]`), http.StatusBadRequest, "Слишком много кодов за раз: больше 200000"},
 		{"огромный count", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":5,"count":9223372036854775807},{"fileId":{file},"sourceRow":6,"count":9223372036854775807}]`), http.StatusBadRequest, "Слишком много кодов за раз: больше 200000"},
 		{"нет заказа", shipBody(shipCargo, id, `[{"fileId":999,"sourceRow":5,"count":1}]`), http.StatusNotFound, "Заказ не найден"},
-		{"кодов меньше", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":5,"count":7}]`), http.StatusConflict, "На складе меньше кодов, чем вы отправляете: обновите страницу"},
+		{"кодов меньше", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":5,"count":7}]`), http.StatusConflict, "На складе меньше кодов, чем вы отправляете"},
 		{"строки нет", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":99,"count":1}]`), http.StatusConflict, "На складе меньше кодов"},
 		{"строка без кодов", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":7,"count":1}]`), http.StatusConflict, "На складе меньше кодов"},
 		{"одной из позиций не хватает", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":6,"count":4},{"fileId":{file},"sourceRow":5,"count":7}]`), http.StatusConflict, "На складе меньше кодов"},
@@ -633,5 +634,185 @@ func TestMarkingShippedSheetConflict(t *testing.T) {
 	decodeFile(t, markingSend(admin, http.MethodPost, markingPath(id)+"/sheet", `{"sheet":"Второй"}`), http.StatusOK)
 	if repo.files[id].Sheet != "Второй" || len(rowCodes(t, admin, id, row)) != 0 {
 		t.Errorf("после отклонения: лист %q", repo.files[id].Sheet)
+	}
+}
+
+// keyBody — тело отправки карго cargo с ключом запроса key (JSON-строка как есть).
+func keyBody(cargo, file int64, key, items string) string {
+	body := shipBody(cargo, file, items)
+	return body[:len(body)-1] + `,"requestKey":` + key + `}`
+}
+
+// Ключ запроса: не по формату — 400 (поле requestKey), ничего не записано; повтор с тем же ключом и содержимым (порядок
+// позиций не важен) — 200 и та же передача, вторая не создаётся, даже если кодов уже нет, заказ закрыт или карго
+// отключён; тот же ключ с другим карго, составом или количеством — 409 без short; ключ другого клиента не находится;
+// одновременный запрос с тем же ключом успел первым — ответ его передачей (или 409, если содержимое другое).
+func TestMarkingShipmentRequestKeyHTTP(t *testing.T) {
+	repo, id := shipmentOrder(t)
+	client := as(repo, shipClient, repository.RoleClient)
+	items := `[{"fileId":{file},"sourceRow":5,"count":2},{"fileId":{file},"sourceRow":6,"count":1}]`
+	for name, key := range map[string]string{
+		"пустой": `""`, "65 знаков": `"` + strings.Repeat("a", 65) + `"`, "пробел": `"a b"`, "кириллица": `"ключ"`, "слеш": `"a/b"`, "точка": `"a.b"`,
+	} {
+		response := markingSend(client, http.MethodPost, "/api/marking/shipments", keyBody(shipCargo, id, key, items))
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"requestKey"`) || len(repo.shipments) != 0 {
+			t.Errorf("ключ %s: %d %s", name, response.Code, response.Body.String())
+		}
+	}
+	// Без ключа и с null — как раньше: каждая отправка — новая передача.
+	ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":1}]`)
+	decodeShipment(t, markingSend(client, http.MethodPost, "/api/marking/shipments", keyBody(shipCargo, id, "null", `[{"fileId":{file},"sourceRow":5,"count":1}]`)), http.StatusCreated)
+
+	key := `"` + strings.Repeat("Az09_-", 10) + `abcd"` // 64 знака
+	first := decodeShipment(t, markingSend(client, http.MethodPost, "/api/marking/shipments", keyBody(shipCargo, id, key, items)), http.StatusCreated)
+	state := shipState(repo)
+	repeat := func(name, body string) {
+		t.Helper()
+		again := decodeShipment(t, markingSend(client, http.MethodPost, "/api/marking/shipments", body), http.StatusOK)
+		if again.ID != first.ID || again.CodeCount != 3 || shipState(repo) != state {
+			t.Errorf("%s: %+v, ждали передачу %d", name, again, first.ID)
+		}
+	}
+	repeat("повтор", keyBody(shipCargo, id, key, items))
+	repeat("другой порядок", keyBody(shipCargo, id, key, `[{"fileId":{file},"sourceRow":6,"count":1},{"fileId":{file},"sourceRow":5,"count":2}]`))
+
+	for name, body := range map[string]string{
+		"другой карго":      keyBody(shipCargo2, id, key, items),
+		"другое количество": keyBody(shipCargo, id, key, `[{"fileId":{file},"sourceRow":5,"count":3},{"fileId":{file},"sourceRow":6,"count":1}]`),
+		"лишняя строка":     keyBody(shipCargo, id, key, items[:len(items)-1]+`,{"fileId":{file},"sourceRow":7,"count":1}]`),
+		"меньше строк":      keyBody(shipCargo, id, key, `[{"fileId":{file},"sourceRow":5,"count":2}]`),
+		"строка дважды":     keyBody(shipCargo, id, key, `[{"fileId":{file},"sourceRow":5,"count":2},{"fileId":{file},"sourceRow":5,"count":2}]`),
+	} {
+		response := markingSend(client, http.MethodPost, "/api/marking/shipments", body)
+		if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "Этот запрос уже использован для другой передачи: обновите страницу") ||
+			strings.Contains(response.Body.String(), "short") || shipState(repo) != state {
+			t.Errorf("%s: %d %s", name, response.Code, response.Body.String())
+		}
+	}
+
+	// Кодов на складе уже нет, заказ закрыт, карго отключён — повтор всё равно отдаёт созданную передачу.
+	ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":2},{"fileId":{file},"sourceRow":6,"count":3}]`)
+	state = shipState(repo)
+	repeat("кодов нет", keyBody(shipCargo, id, key, items))
+	opened := repo.files[id].MarksOpenedAt
+	repo.files[id].MarksOpenedAt = nil
+	cargo := repo.users[shipCargo]
+	now := time.Now()
+	cargo.DisabledAt = &now
+	repo.users[shipCargo] = cargo
+	repeat("заказ закрыт, карго отключён", keyBody(shipCargo, id, key, items))
+	repo.files[id].MarksOpenedAt = opened
+	cargo.DisabledAt = nil
+	repo.users[shipCargo] = cargo
+
+	// Тот же ключ у другого клиента — не находится: его запрос проверяется как обычный (чужой заказ — 404).
+	response := markingSend(as(repo, shipStranger, repository.RoleClient), http.MethodPost, "/api/marking/shipments", keyBody(shipCargo, id, key, items))
+	if response.Code != http.StatusNotFound || shipState(repo) != state {
+		t.Errorf("ключ другого клиента: %d %s", response.Code, response.Body.String())
+	}
+
+	// Одновременный запрос с тем же ключом успел первым: ответ — его передача, вторая не создаётся.
+	repo, id = shipmentOrder(t)
+	client = as(repo, shipClient, repository.RoleClient)
+	repo.beforeShipment = func() {
+		if _, err := repo.CreateMarkingShipment(t.Context(), shipClient, shipCargo, "race", []repository.MarkingShipmentItem{{FileID: id, SourceRow: 5, Count: 2}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	won := decodeShipment(t, markingSend(client, http.MethodPost, "/api/marking/shipments", keyBody(shipCargo, id, `"race"`, `[{"fileId":{file},"sourceRow":5,"count":2}]`)), http.StatusOK)
+	if won.ID != 1 || len(repo.shipments) != 1 || len(repo.shipped) != 2 {
+		t.Errorf("одновременный повтор: %+v, передач %d", won, len(repo.shipments))
+	}
+	// Успевший первым — с другим содержимым: 409, своя передача не создаётся.
+	repo.beforeShipment = func() {
+		if _, err := repo.CreateMarkingShipment(t.Context(), shipClient, shipCargo, "race2", []repository.MarkingShipmentItem{{FileID: id, SourceRow: 6, Count: 1}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	response = markingSend(client, http.MethodPost, "/api/marking/shipments", keyBody(shipCargo, id, `"race2"`, `[{"fileId":{file},"sourceRow":5,"count":1}]`))
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "Этот запрос уже использован") || len(repo.shipments) != 2 || len(repo.shipped) != 3 {
+		t.Errorf("одновременный запрос с другим содержимым: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// Карго отключили между проверкой и записью передачи — 400 «Выберите карго» (поле cargoId), ничего не записано.
+func TestMarkingShipmentCargoGoneHTTP(t *testing.T) {
+	repo, id := shipmentOrder(t)
+	repo.beforeShipment = func() {
+		cargo := repo.users[shipCargo]
+		now := time.Now()
+		cargo.DisabledAt = &now
+		repo.users[shipCargo] = cargo
+	}
+	response := markingSend(as(repo, shipClient, repository.RoleClient), http.MethodPost, "/api/marking/shipments", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":5,"count":1}]`))
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"cargoId"`) || !strings.Contains(response.Body.String(), "Выберите карго") ||
+		len(repo.shipments) != 0 || len(repo.shipped) != 0 {
+		t.Errorf("карго отключён во время отправки: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// Нехватка кодов — 409 с short: по каждой позиции, которой не хватило (по заказу и строке), сколько кодов есть (0 —
+// строки нет или нет кодов); позиции, которым хватило, — не в списке; ничего не записано. Заказ не открыт — 409 без short.
+func TestMarkingShipmentShortHTTP(t *testing.T) {
+	repo, id := shipmentOrder(t)
+	client := as(repo, shipClient, repository.RoleClient)
+	ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":1}]`)
+	state := shipState(repo)
+	response := markingSend(client, http.MethodPost, "/api/marking/shipments",
+		shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":99,"count":1},{"fileId":{file},"sourceRow":6,"count":4},{"fileId":{file},"sourceRow":5,"count":9},{"fileId":{file},"sourceRow":7,"count":2}]`))
+	var body struct {
+		Error struct {
+			Message string                         `json:"message"`
+			Short   []repository.MarkingStockShort `json:"short"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	want := []repository.MarkingStockShort{{FileID: id, SourceRow: 5, Stock: 5}, {FileID: id, SourceRow: 7, Stock: 0}, {FileID: id, SourceRow: 99, Stock: 0}}
+	if response.Code != http.StatusConflict || body.Error.Message != "На складе меньше кодов, чем вы отправляете" || !slices.Equal(body.Error.Short, want) ||
+		!strings.Contains(response.Body.String(), `"short":[{"fileId":`) || shipState(repo) != state {
+		t.Errorf("нехватка: %d %s", response.Code, response.Body.String())
+	}
+	repo.files[id].MarksOpenedAt = nil
+	response = markingSend(client, http.MethodPost, "/api/marking/shipments", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":5,"count":1}]`))
+	if response.Code != http.StatusConflict || strings.Contains(response.Body.String(), "short") {
+		t.Errorf("не открыт: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// Признаки «отклонено системой» и «карго удалён» — в ответах клиенту и карго; у удалённого карго имя пустое.
+func TestMarkingShipmentSystemFlagsHTTP(t *testing.T) {
+	repo, id := shipmentOrder(t)
+	ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":1}]`)
+	ship(t, repo, id, `[{"fileId":{file},"sourceRow":6,"count":1}]`)
+	list := shipmentList(t, as(repo, shipClient, repository.RoleClient))
+	if len(list) != 2 || list[0].RejectedBySystem || list[0].CargoDeleted || list[0].CargoName != "Карго Восток" {
+		t.Errorf("обычные передачи: %+v", list)
+	}
+	repo.shipments[0].Status, repo.shipments[0].RejectedBySystem, repo.shipments[0].CargoDeleted = repository.MarkingShipmentRejected, true, true
+	repo.shipments[1].RejectedBySystem = true
+	list = shipmentList(t, as(repo, shipClient, repository.RoleClient))
+	// Удалённый карго: клиенту — ни имени, ни id (cargo_id у такой передачи — администратор-наследник).
+	if len(list) != 2 || !list[1].RejectedBySystem || !list[1].CargoDeleted || list[1].CargoName != "" || list[1].CargoID != 0 ||
+		!list[0].RejectedBySystem || list[0].CargoDeleted || list[0].CargoName != "Карго Восток" || list[0].CargoID != shipCargo {
+		t.Errorf("признаки: %+v", list)
+	}
+	// Ответы карго — как в базе.
+	if cargo := shipmentList(t, as(repo, shipCargo, repository.RoleCargo)); len(cargo) != 2 || !cargo[0].RejectedBySystem || cargo[1].CargoID != shipCargo {
+		t.Errorf("карго: %+v", cargo)
+	}
+
+	// Ответ на отправку: и созданная, и повтор по ключу — тоже без id удалённого карго.
+	client := as(repo, shipClient, repository.RoleClient)
+	body := keyBody(shipCargo, id, `"k1"`, `[{"fileId":{file},"sourceRow":5,"count":1}]`)
+	created := decodeShipment(t, markingSend(client, http.MethodPost, "/api/marking/shipments", body), http.StatusCreated)
+	if created.CargoID != shipCargo || created.CargoDeleted {
+		t.Errorf("созданная: %+v", created)
+	}
+	repo.shipments[created.ID-1].CargoDeleted = true
+	again := decodeShipment(t, markingSend(client, http.MethodPost, "/api/marking/shipments", body), http.StatusOK)
+	if again.ID != created.ID || again.CargoID != 0 || again.CargoName != "" || !again.CargoDeleted || repo.shipments[created.ID-1].CargoID != shipCargo {
+		t.Errorf("повтор, карго удалён: %+v", again)
 	}
 }

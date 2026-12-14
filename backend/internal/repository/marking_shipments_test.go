@@ -8,6 +8,8 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -20,6 +22,70 @@ type shipmentsFixture struct {
 	ctx    context.Context
 	suffix string
 	points int
+	users  []int64
+}
+
+// newCommittedShipmentsFixture — как newShipmentsFixture, но без общей транзакции: каждый запрос — отдельно, как на
+// проде (одновременные запросы из горутин видят записи друг друга и ждут блокировок). Созданное — сотрудники, их
+// заказы с кодами и передачи — удаляется в конце теста. guarded не годится: точек сохранения вне транзакции нет.
+func newCommittedShipmentsFixture(t *testing.T) *shipmentsFixture {
+	t.Helper()
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL не задан")
+	}
+	base, err := Open(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &shipmentsFixture{t: t, repo: base, ctx: context.Background(), suffix: "c" + time.Now().Format("20060102150405.000000000")}
+	t.Cleanup(func() {
+		if len(f.users) > 0 {
+			db := base.db
+			for _, sql := range []string{
+				// Коды в передачах триггер не даст удалить: сначала — на склад.
+				`UPDATE marking_codes SET shipment_id = NULL WHERE shipment_id IN (SELECT id FROM marking_shipments WHERE client_id IN @ids OR cargo_id IN @ids)`,
+				`DELETE FROM marking_shipments WHERE client_id IN @ids OR cargo_id IN @ids`,
+				`DELETE FROM marking_files WHERE created_by IN @ids`,
+				`DELETE FROM users WHERE id IN @ids`,
+			} {
+				if err := db.Exec(sql, map[string]any{"ids": f.users}).Error; err != nil {
+					t.Errorf("уборка: %v", err)
+				}
+			}
+		}
+		if sqlDB, err := base.db.DB(); err == nil {
+			sqlDB.Close()
+		}
+	})
+	return f
+}
+
+// together — fns одновременно (общий старт), ошибки — по порядку fns. Не закончились за 20 с — взаимная блокировка,
+// сбой теста (найденную PostgreSQL взаимную блокировку он сам прерывает ошибкой — она тоже в ответе).
+func together(t *testing.T, fns ...func() error) []error {
+	t.Helper()
+	errs := make([]error, len(fns))
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i, fn := range fns {
+		wg.Go(func() {
+			<-start
+			errs[i] = fn()
+		})
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	close(start)
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("запросы не закончились за 20 с: взаимная блокировка")
+	}
+	return errs
 }
 
 func newShipmentsFixture(t *testing.T) *shipmentsFixture {
@@ -46,6 +112,7 @@ func (f *shipmentsFixture) user(label, name, role string) User {
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	f.users = append(f.users, user.ID)
 	return user
 }
 
@@ -111,7 +178,7 @@ func (f *shipmentsFixture) shipped(fileID int64, row int) []int64 {
 // ship — передача клиента client карго cargo; ошибка — сбой теста.
 func (f *shipmentsFixture) ship(client, cargo int64, items ...MarkingShipmentItem) int64 {
 	f.t.Helper()
-	id, err := f.repo.CreateMarkingShipment(f.ctx, client, cargo, items)
+	id, err := f.repo.CreateMarkingShipment(f.ctx, client, cargo, "", items)
 	if err != nil {
 		f.t.Fatalf("передача %+v: %v", items, err)
 	}
@@ -189,7 +256,7 @@ func TestCreateMarkingShipment(t *testing.T) {
 		"строки нет":                {item(a.ID, 7, 1)},
 		"первой позиции не хватает": {item(a.ID, 5, 3), item(a.ID, 6, 1)},
 	} {
-		err := f.guarded(func() error { _, err := repo.CreateMarkingShipment(ctx, client.ID, cargo.ID, items); return err })
+		err := f.guarded(func() error { _, err := repo.CreateMarkingShipment(ctx, client.ID, cargo.ID, "", items); return err })
 		if !errors.Is(err, ErrMarkingStockShort) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -206,7 +273,7 @@ func TestCreateMarkingShipment(t *testing.T) {
 		t.Errorf("вторая передача: %+v", got)
 	}
 	if err := f.guarded(func() error {
-		_, err := repo.CreateMarkingShipment(ctx, client.ID, cargo.ID, []MarkingShipmentItem{item(a.ID, 5, 1)})
+		_, err := repo.CreateMarkingShipment(ctx, client.ID, cargo.ID, "", []MarkingShipmentItem{item(a.ID, 5, 1)})
 		return err
 	}); !errors.Is(err, ErrMarkingStockShort) {
 		t.Errorf("строка 5 разобрана: %v", err)
@@ -217,7 +284,7 @@ func TestCreateMarkingShipment(t *testing.T) {
 	closed := f.order(client.ID, false, map[int]int{5: 2})
 	for name, file := range map[string]int64{"чужой": b.ID, "не открыт": closed.ID} {
 		if err := f.guarded(func() error {
-			_, err := repo.CreateMarkingShipment(ctx, client.ID, cargo.ID, []MarkingShipmentItem{item(file, 5, 1)})
+			_, err := repo.CreateMarkingShipment(ctx, client.ID, cargo.ID, "", []MarkingShipmentItem{item(file, 5, 1)})
 			return err
 		}); !errors.Is(err, ErrMarkingStockShort) {
 			t.Errorf("%s: %v", name, err)
@@ -336,7 +403,8 @@ func TestDecideMarkingShipment(t *testing.T) {
 	if err := repo.RejectMarkingShipment(ctx, s2, cargo.ID, "брак"); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.shipment(s2); got.Status != MarkingShipmentRejected || got.Note != "брак" || got.DecidedAt == nil || got.CodeCount != 2 {
+	if got := f.shipment(s2); got.Status != MarkingShipmentRejected || got.Note != "брак" || got.DecidedAt == nil || got.CodeCount != 2 ||
+		got.RejectedBySystem || got.CargoDeleted || got.CargoName != "Карго" {
 		t.Errorf("отклонена: %+v", got)
 	}
 	if got := f.shipped(a.ID, 5); !slices.Equal(got, []int64{s1, 0, 0}) {
@@ -505,6 +573,20 @@ func TestDeleteUserMarkingShipments(t *testing.T) {
 	if got := f.shipment(elsewhere); got.Status != MarkingShipmentSent || got.CargoID != cargo2.ID {
 		t.Errorf("передача другому карго: %+v", got)
 	}
+	// «Отклонено системой» — только у отклонённой удалением; «карго удалён» и пустое имя карго (не имя наследника) — у
+	// всех передач удалённого, в том числе принятой; у передачи другому карго — имя (email) и без признаков.
+	for id, system := range map[int64]bool{waiting: true, accepted: false, rejected: false} {
+		if got := f.shipment(id); got.RejectedBySystem != system || !got.CargoDeleted || got.CargoName != "" {
+			t.Errorf("передача %d удалённого карго: %+v", id, got)
+		}
+	}
+	if got := f.shipment(elsewhere); got.RejectedBySystem || got.CargoDeleted || got.CargoName != cargo2.Email {
+		t.Errorf("передача другому карго, признаки: %+v", got)
+	}
+	if list, err := repo.MarkingShipments(ctx, client.ID, false); err != nil || len(list) != 4 || list[0].ID != elsewhere || list[0].CargoName != cargo2.Email ||
+		list[1].CargoName != "" || list[1].ID != rejected {
+		t.Errorf("список клиента: %+v, %v", list, err)
+	}
 	rows, err := repo.MarkingStock(ctx, client.ID)
 	if err != nil || len(rows) != 2 || rows[0].SourceRow != 5 || rows[0].Stock != 2 || rows[0].Sent != 1 || rows[0].Accepted != 1 {
 		t.Errorf("склад: %+v, %v", rows, err)
@@ -520,6 +602,31 @@ func TestDeleteUserMarkingShipments(t *testing.T) {
 	}
 	if got := f.shipment(elsewhere); got.Status != MarkingShipmentSent {
 		t.Errorf("ждущая приёмки другим карго после удаления клиента: %+v", got)
+	}
+}
+
+// Два клиента с одинаковым ключом запроса, обоих удаляет один администратор: оба удаления проходят (ключи у наследника
+// не сталкиваются по уникальному индексу), передачи — у наследника, ключи — NULL.
+func TestDeleteUserMarkingShipmentKeys(t *testing.T) {
+	f := newShipmentsFixture(t)
+	heir, cargo := f.user("heir", "", RoleAdmin), f.user("cargo", "", RoleCargo)
+	var ids []int64
+	for _, label := range []string{"client1", "client2"} {
+		client := f.user(label, "", RoleClient)
+		o := f.order(client.ID, true, map[int]int{5: 1})
+		id, err := f.repo.CreateMarkingShipment(f.ctx, client.ID, cargo.ID, "1", []MarkingShipmentItem{item(o.ID, 5, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+		if err := f.guarded(func() error { _, err := f.repo.DeleteUser(f.ctx, client.ID, heir.ID); return err }); err != nil {
+			t.Fatalf("удаление %s: %v", label, err)
+		}
+	}
+	for _, id := range ids {
+		if got := f.shipment(id); got.ClientID != heir.ID || got.RequestKey != nil {
+			t.Errorf("передача %d: клиент %d, ключ %v", id, got.ClientID, got.RequestKey)
+		}
 	}
 }
 
@@ -567,10 +674,17 @@ func TestUpdateUserMarkingShipments(t *testing.T) {
 		t.Errorf("коды строки 5 после блокировки: %v", got)
 	}
 
-	// Разблокировка и смена имени заблокированного не трогают передачу, ждущую приёмки.
-	again := f.ship(client.ID, cargo.ID, item(a.ID, 5, 1))
+	// Заблокированному карго передача не создаётся; после разблокировки — создаётся, смена имени её не трогает.
+	if err := f.guarded(func() error {
+		_, err := repo.CreateMarkingShipment(ctx, client.ID, cargo.ID, "", []MarkingShipmentItem{item(a.ID, 5, 1)})
+		return err
+	}); !errors.Is(err, ErrMarkingCargoGone) {
+		t.Errorf("передача заблокированному карго: %v", err)
+	}
 	update(cargo.ID, map[string]any{"name": "Карго Запад"})
 	update(cargo.ID, map[string]any{"disabled_at": nil})
+	again := f.ship(client.ID, cargo.ID, item(a.ID, 5, 1))
+	update(cargo.ID, map[string]any{"name": "Карго Север"})
 	status(again, MarkingShipmentSent, "")
 
 	update(cargo2.ID, map[string]any{"role": RoleClient})
@@ -579,6 +693,12 @@ func TestUpdateUserMarkingShipments(t *testing.T) {
 	status(elsewhere, MarkingShipmentSent, "")
 	if got := f.shipped(a.ID, 6); !slices.Equal(got, []int64{0, 0}) {
 		t.Errorf("коды строки 6 после смены роли: %v", got)
+	}
+	// Отклонённые блокировкой и сменой роли — «отклонено системой», карго не удалён; остальные — без признаков.
+	for id, system := range map[int64]bool{waiting: true, waiting2: true, accepted: false, again: false, elsewhere: false} {
+		if got := f.shipment(id); got.RejectedBySystem != system || got.CargoDeleted || got.CargoName == "" {
+			t.Errorf("передача %d, признаки: %+v", id, got)
+		}
 	}
 
 	if _, err := repo.UpdateUser(ctx, -1, map[string]any{"name": "Нет"}); !errors.Is(err, ErrNotFound) {
@@ -612,6 +732,401 @@ func TestMarkingCargos(t *testing.T) {
 	for name, id := range map[string]int64{"заблокированный": disabled.ID, "клиент": client.ID, "администратор": admin.ID} {
 		if _, ok := got[id]; ok {
 			t.Errorf("%s в списке карго", name)
+		}
+	}
+}
+
+// Нехватка: в ошибке — все позиции, которым не хватило, по заказу и строке, с остатком (0 — строки нет, чужой заказ),
+// позиции, которым хватило, — нет; ничего не записано. Ошибка — *MarkingStockShortError и ErrMarkingStockShort.
+func TestCreateMarkingShipmentShort(t *testing.T) {
+	f := newShipmentsFixture(t)
+	client, other, cargo := f.user("client", "", RoleClient), f.user("other", "", RoleClient), f.user("cargo", "", RoleCargo)
+	a := f.order(client.ID, true, map[int]int{5: 4, 6: 2})
+	b := f.order(other.ID, true, map[int]int{5: 2})
+	first := f.ship(client.ID, cargo.ID, item(a.ID, 5, 1))
+	err := f.guarded(func() error {
+		_, err := f.repo.CreateMarkingShipment(f.ctx, client.ID, cargo.ID, "", []MarkingShipmentItem{
+			item(b.ID, 5, 1), item(a.ID, 7, 1), item(a.ID, 6, 2), item(a.ID, 5, 10)})
+		return err
+	})
+	var short *MarkingStockShortError
+	want := []MarkingStockShort{{a.ID, 5, 3}, {a.ID, 7, 0}, {b.ID, 5, 0}}
+	if !errors.As(err, &short) || !errors.Is(err, ErrMarkingStockShort) || !slices.Equal(short.Short, want) {
+		t.Errorf("нехватка: %v %+v, ждали %+v", err, short, want)
+	}
+	if five, six, foreign := f.shipped(a.ID, 5), f.shipped(a.ID, 6), f.shipped(b.ID, 5); !slices.Equal(five, []int64{first, 0, 0, 0}) ||
+		!slices.Equal(six, []int64{0, 0}) || !slices.Equal(foreign, []int64{0, 0}) {
+		t.Errorf("записано: %v %v %v", five, six, foreign)
+	}
+	if list, err := f.repo.MarkingShipments(f.ctx, client.ID, false); err != nil || len(list) != 1 {
+		t.Errorf("передачи: %+v, %v", list, err)
+	}
+}
+
+// Ключ запроса: повтор с тем же ключом — ErrMarkingShipmentKeyTaken, ничего не записано, MarkingShipmentByKey — первая;
+// ключ чужого клиента не находится, у другого клиента тот же ключ — своя передача; неудачная (нехватка) попытка ключ не
+// занимает; без ключа — сколько угодно передач.
+func TestCreateMarkingShipmentRequestKey(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	client, other, cargo := f.user("client", "", RoleClient), f.user("other", "", RoleClient), f.user("cargo", "Карго", RoleCargo)
+	a := f.order(client.ID, true, map[int]int{5: 4, 6: 2})
+	b := f.order(other.ID, true, map[int]int{5: 2})
+	create := func(client int64, key string, items ...MarkingShipmentItem) (int64, error) {
+		var id int64
+		err := f.guarded(func() (err error) {
+			id, err = repo.CreateMarkingShipment(ctx, client, cargo.ID, key, items)
+			return err
+		})
+		return id, err
+	}
+	first, err := create(client.ID, "key-1", item(a.ID, 5, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, items := range map[string][]MarkingShipmentItem{"то же": {item(a.ID, 5, 2)}, "другое": {item(a.ID, 6, 1)}} {
+		if _, err := create(client.ID, "key-1", items...); !errors.Is(err, ErrMarkingShipmentKeyTaken) {
+			t.Errorf("повтор, %s: %v", name, err)
+		}
+	}
+	if five, six := f.shipped(a.ID, 5), f.shipped(a.ID, 6); !slices.Equal(five, []int64{first, first, 0, 0}) || !slices.Equal(six, []int64{0, 0}) {
+		t.Errorf("повтор записал коды: %v %v", five, six)
+	}
+	if got, err := repo.MarkingShipmentByKey(ctx, client.ID, "key-1"); err != nil || got.ID != first || got.CargoName != "Карго" || got.RequestKey == nil || *got.RequestKey != "key-1" {
+		t.Errorf("по ключу: %+v, %v", got, err)
+	}
+	for name, tc := range map[string]struct {
+		client int64
+		key    string
+	}{"чужой клиент": {other.ID, "key-1"}, "нет ключа": {client.ID, "key-2"}, "регистр": {client.ID, "KEY-1"}} {
+		if _, err := repo.MarkingShipmentByKey(ctx, tc.client, tc.key); !errors.Is(err, ErrNotFound) {
+			t.Errorf("по ключу, %s: %v", name, err)
+		}
+	}
+	own, err := create(other.ID, "key-1", item(b.ID, 5, 1))
+	if err != nil || f.shipment(own).ClientID != other.ID || !slices.Equal(f.shipped(b.ID, 5), []int64{own, 0}) {
+		t.Errorf("тот же ключ у другого клиента: %v", err)
+	}
+	if got, err := repo.MarkingShipmentByKey(ctx, other.ID, "key-1"); err != nil || got.ID != own {
+		t.Errorf("по ключу другого клиента: %+v, %v", got, err)
+	}
+	if _, err := create(client.ID, "key-3", item(a.ID, 6, 3)); !errors.Is(err, ErrMarkingStockShort) {
+		t.Errorf("нехватка с ключом: %v", err)
+	}
+	if third, err := create(client.ID, "key-3", item(a.ID, 6, 2)); err != nil || !slices.Equal(f.shipped(a.ID, 6), []int64{third, third}) {
+		t.Errorf("ключ после неудачной попытки: %v", err)
+	}
+	for range 2 {
+		if _, err := create(client.ID, "", item(a.ID, 5, 1)); err != nil {
+			t.Errorf("без ключа: %v", err)
+		}
+	}
+}
+
+// Два одновременных запроса на одни коды (в строке 4, оба просят 3): ровно один проходит, второй — нехватка с остатком
+// 1, ничего не записав; в передаче ровно 3 кода. Без блокировки заказа второй мог бы взять оставшийся код или выйти с
+// «нехваткой» вслепую.
+func TestCreateMarkingShipmentConcurrentSameCodes(t *testing.T) {
+	f := newCommittedShipmentsFixture(t)
+	client, cargo := f.user("client", "", RoleClient), f.user("cargo", "", RoleCargo)
+	const rounds = 30
+	for range rounds {
+		o := f.order(client.ID, true, map[int]int{5: 4})
+		var ids [2]int64
+		send := func(i int) func() error {
+			return func() (err error) {
+				ids[i], err = f.repo.CreateMarkingShipment(f.ctx, client.ID, cargo.ID, "", []MarkingShipmentItem{item(o.ID, 5, 3)})
+				return err
+			}
+		}
+		errs := together(t, send(0), send(1))
+		won := slices.IndexFunc(errs, func(err error) bool { return err == nil })
+		if won < 0 || errs[1-won] == nil {
+			t.Fatalf("ровно один должен пройти: %v", errs)
+		}
+		var short *MarkingStockShortError
+		if !errors.As(errs[1-won], &short) || !slices.Equal(short.Short, []MarkingStockShort{{o.ID, 5, 1}}) {
+			t.Errorf("второй: %v %+v", errs[1-won], short)
+		}
+		if got := f.shipped(o.ID, 5); !slices.Equal(got, []int64{ids[won], ids[won], ids[won], 0}) {
+			t.Errorf("коды: %v, передача %d", got, ids[won])
+		}
+	}
+	if list, err := f.repo.MarkingShipments(f.ctx, client.ID, false); err != nil || len(list) != rounds {
+		t.Errorf("передач %d, ждали %d: %v", len(list), rounds, err)
+	}
+}
+
+// Два одновременных запроса на разные коды одной строки (2 и 2 из 4) — оба проходят: нет ложной нехватки.
+func TestCreateMarkingShipmentConcurrentDifferentCodes(t *testing.T) {
+	f := newCommittedShipmentsFixture(t)
+	client, cargo := f.user("client", "", RoleClient), f.user("cargo", "", RoleCargo)
+	for range 30 {
+		o := f.order(client.ID, true, map[int]int{5: 4})
+		var ids [2]int64
+		send := func(i int) func() error {
+			return func() (err error) {
+				ids[i], err = f.repo.CreateMarkingShipment(f.ctx, client.ID, cargo.ID, "", []MarkingShipmentItem{item(o.ID, 5, 2)})
+				return err
+			}
+		}
+		if errs := together(t, send(0), send(1)); errs[0] != nil || errs[1] != nil {
+			t.Fatalf("ложная нехватка: %v", errs)
+		}
+		got := f.shipped(o.ID, 5)
+		for _, id := range ids {
+			if n := len(slices.DeleteFunc(slices.Clone(got), func(s int64) bool { return s != id })); n != 2 {
+				t.Errorf("передача %d: кодов %d (%v)", id, n, got)
+			}
+		}
+	}
+}
+
+// Две одновременные передачи из двух заказов с позициями в разном порядке (A, B и B, A) — без взаимной блокировки, обе
+// проходят.
+func TestCreateMarkingShipmentConcurrentOrders(t *testing.T) {
+	f := newCommittedShipmentsFixture(t)
+	client, cargo := f.user("client", "", RoleClient), f.user("cargo", "", RoleCargo)
+	for range 30 {
+		a, b := f.order(client.ID, true, map[int]int{5: 4, 6: 4}), f.order(client.ID, true, map[int]int{5: 4})
+		send := func(items ...MarkingShipmentItem) func() error {
+			return func() error {
+				_, err := f.repo.CreateMarkingShipment(f.ctx, client.ID, cargo.ID, "", items)
+				return err
+			}
+		}
+		if errs := together(t, send(item(a.ID, 5, 2), item(a.ID, 6, 2), item(b.ID, 5, 2)), send(item(b.ID, 5, 2), item(a.ID, 6, 2), item(a.ID, 5, 2))); errs[0] != nil || errs[1] != nil {
+			t.Fatalf("передачи из двух заказов: %v", errs)
+		}
+		for _, codes := range [][]int64{f.shipped(a.ID, 5), f.shipped(a.ID, 6), f.shipped(b.ID, 5)} {
+			if slices.Contains(codes, 0) {
+				t.Errorf("остались свободные коды: %v", codes)
+			}
+		}
+	}
+}
+
+// Чужой заказ передача не блокирует и не трогает: строка чужого заказа заблокирована другим запросом — передача с ней не
+// ждёт, выходит нехваткой по ней (остаток 0), коды чужого заказа не тронуты.
+func TestCreateMarkingShipmentForeignNotLocked(t *testing.T) {
+	f := newCommittedShipmentsFixture(t)
+	client, other, cargo := f.user("client", "", RoleClient), f.user("other", "", RoleClient), f.user("cargo", "", RoleCargo)
+	a := f.order(client.ID, true, map[int]int{5: 2})
+	b := f.order(other.ID, true, map[int]int{5: 2})
+	holder := f.repo.db.Begin()
+	defer holder.Rollback()
+	var locked []int64
+	if err := holder.Raw(`SELECT id FROM marking_files WHERE id = ? FOR UPDATE`, b.ID).Scan(&locked).Error; err != nil || len(locked) != 1 {
+		t.Fatalf("блокировка чужого заказа: %v %v", locked, err)
+	}
+	errs := together(t, func() error {
+		_, err := f.repo.CreateMarkingShipment(f.ctx, client.ID, cargo.ID, "", []MarkingShipmentItem{item(a.ID, 5, 1), item(b.ID, 5, 1)})
+		return err
+	})
+	var short *MarkingStockShortError
+	if !errors.As(errs[0], &short) || !slices.Equal(short.Short, []MarkingStockShort{{b.ID, 5, 0}}) {
+		t.Errorf("чужой заказ: %v %+v", errs[0], short)
+	}
+	if mine, foreign := f.shipped(a.ID, 5), f.shipped(b.ID, 5); !slices.Equal(mine, []int64{0, 0}) || !slices.Equal(foreign, []int64{0, 0}) {
+		t.Errorf("записано: %v %v", mine, foreign)
+	}
+}
+
+// Одновременные запросы с одним ключом: создаёт один, второй — ErrMarkingShipmentKeyTaken (и с тем же, и с другим
+// содержимым), коды помечены один раз; по ключу — передача победителя.
+func TestCreateMarkingShipmentConcurrentKey(t *testing.T) {
+	f := newCommittedShipmentsFixture(t)
+	client, cargo := f.user("client", "", RoleClient), f.user("cargo", "", RoleCargo)
+	for i := range 20 {
+		o := f.order(client.ID, true, map[int]int{5: 4})
+		key := fmt.Sprintf("race-%s-%d", f.suffix[len(f.suffix)-9:], i)
+		counts := [2]int{2, 2}
+		if i%2 == 1 {
+			counts[1] = 1 // другое содержимое
+		}
+		var ids [2]int64
+		send := func(n int) func() error {
+			return func() (err error) {
+				ids[n], err = f.repo.CreateMarkingShipment(f.ctx, client.ID, cargo.ID, key, []MarkingShipmentItem{item(o.ID, 5, counts[n])})
+				return err
+			}
+		}
+		errs := together(t, send(0), send(1))
+		won := slices.IndexFunc(errs, func(err error) bool { return err == nil })
+		if won < 0 || !errors.Is(errs[1-won], ErrMarkingShipmentKeyTaken) {
+			t.Fatalf("ключ %s: %v", key, errs)
+		}
+		if got, err := f.repo.MarkingShipmentByKey(f.ctx, client.ID, key); err != nil || got.ID != ids[won] {
+			t.Errorf("по ключу: %+v, %v", got, err)
+		}
+		marked := len(slices.DeleteFunc(f.shipped(o.ID, 5), func(s int64) bool { return s == 0 }))
+		if marked != counts[won] {
+			t.Errorf("помечено %d, ждали %d", marked, counts[won])
+		}
+	}
+}
+
+// Передача одновременно с отказом карго по другой передаче того же заказа и с возвратом заказа на доработку (маркировки
+// закрываются) — без взаимной блокировки. Отказ возвращает свои коды; передача после возврата — нехватка с остатком 0,
+// до него — проходит.
+func TestCreateMarkingShipmentConcurrentDecisions(t *testing.T) {
+	f := newCommittedShipmentsFixture(t)
+	client, cargo := f.user("client", "", RoleClient), f.user("cargo", "", RoleCargo)
+	for range 20 {
+		o := f.order(client.ID, true, map[int]int{5: 4, 6: 2})
+		rejected := f.ship(client.ID, cargo.ID, item(o.ID, 6, 2), item(o.ID, 5, 1))
+		var created int64
+		errs := together(t,
+			func() error { return f.repo.RejectMarkingShipment(f.ctx, rejected, cargo.ID, "брак") },
+			func() (err error) {
+				created, err = f.repo.CreateMarkingShipment(f.ctx, client.ID, cargo.ID, "", []MarkingShipmentItem{item(o.ID, 5, 3)})
+				return err
+			})
+		if errs[0] != nil || errs[1] != nil {
+			t.Fatalf("отказ и передача: %v", errs)
+		}
+		if five, six := f.shipped(o.ID, 5), f.shipped(o.ID, 6); !slices.Equal(six, []int64{0, 0}) ||
+			len(slices.DeleteFunc(slices.Clone(five), func(s int64) bool { return s != created })) != 3 {
+			t.Errorf("коды после отказа и передачи: %v %v", five, six)
+		}
+
+		returned := f.order(client.ID, true, map[int]int{5: 2})
+		errs = together(t,
+			func() error { return f.repo.MarkMarkingReturned(f.ctx, returned.ID) },
+			func() error {
+				_, err := f.repo.CreateMarkingShipment(f.ctx, client.ID, cargo.ID, "", []MarkingShipmentItem{item(returned.ID, 5, 2)})
+				return err
+			})
+		var short *MarkingStockShortError
+		switch {
+		case errs[0] != nil:
+			t.Fatalf("возврат: %v", errs[0])
+		case errs[1] == nil:
+			if got := f.shipped(returned.ID, 5); slices.Contains(got, 0) {
+				t.Errorf("передача до возврата: %v", got)
+			}
+		case !errors.As(errs[1], &short) || !slices.Equal(short.Short, []MarkingStockShort{{returned.ID, 5, 0}}) ||
+			!slices.Equal(f.shipped(returned.ID, 5), []int64{0, 0}):
+			t.Errorf("передача после возврата: %v", errs[1])
+		}
+	}
+}
+
+// deadlocked — ошибка — взаимная блокировка, найденная PostgreSQL (SQLSTATE 40P01).
+func deadlocked(err error) bool { return err != nil && strings.Contains(err.Error(), "SQLSTATE 40P01") }
+
+// Передача карго одновременно с его отключением или сменой роли (UpdateUser): после обоих у карго нет передач, ждущих
+// приёмки, — передача либо не создана (ErrMarkingCargoGone, ничего не записано), либо создана и отклонена системой с
+// возвратом кодов. Передача уже отключённому карго — ErrMarkingCargoGone.
+func TestCreateMarkingShipmentConcurrentCargoLeft(t *testing.T) {
+	f := newCommittedShipmentsFixture(t)
+	client := f.user("client", "", RoleClient)
+	var cargo User
+	for i := range 30 {
+		cargo = f.user(fmt.Sprintf("cargo%d", i), "", RoleCargo)
+		o := f.order(client.ID, true, map[int]int{5: 2})
+		change := map[string]any{"disabled_at": time.Now()}
+		if i%2 == 1 {
+			change = map[string]any{"role": RoleClient}
+		}
+		var created int64
+		errs := together(t,
+			func() (err error) {
+				created, err = f.repo.CreateMarkingShipment(f.ctx, client.ID, cargo.ID, "", []MarkingShipmentItem{item(o.ID, 5, 2)})
+				return err
+			},
+			func() error { _, err := f.repo.UpdateUser(f.ctx, cargo.ID, change); return err })
+		if errs[1] != nil || errs[0] != nil && !errors.Is(errs[0], ErrMarkingCargoGone) {
+			t.Fatalf("передача и %v: %v", change, errs)
+		}
+		list, err := f.repo.MarkingShipments(f.ctx, cargo.ID, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case errs[0] != nil && len(list) != 0:
+			t.Errorf("не создана, а передачи есть: %+v", list)
+		case errs[0] == nil && (len(list) != 1 || list[0].ID != created || list[0].Status != MarkingShipmentRejected || !list[0].RejectedBySystem):
+			t.Errorf("создана и не отклонена: %+v", list)
+		}
+		if got := f.shipped(o.ID, 5); !slices.Equal(got, []int64{0, 0}) {
+			t.Errorf("коды не на складе: %v", got)
+		}
+	}
+	o := f.order(client.ID, true, map[int]int{5: 1})
+	for name, id := range map[string]int64{"бывший карго": cargo.ID, "клиент": client.ID, "нет": -1} {
+		if _, err := f.repo.CreateMarkingShipment(f.ctx, client.ID, id, "", []MarkingShipmentItem{item(o.ID, 5, 1)}); !errors.Is(err, ErrMarkingCargoGone) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if got := f.shipped(o.ID, 5); !slices.Equal(got, []int64{0}) {
+		t.Errorf("записано: %v", got)
+	}
+}
+
+// Удаление кодов строки (DeleteMarkingCodes) одновременно с передачей из неё — без взаимной блокировки: либо коды
+// удалены и передача — нехватка с остатком 0, либо передача прошла и удаление — ErrMarkingCodesShipped, коды на месте.
+func TestDeleteMarkingCodesConcurrentShipment(t *testing.T) {
+	f := newCommittedShipmentsFixture(t)
+	client, cargo := f.user("client", "", RoleClient), f.user("cargo", "", RoleCargo)
+	for range 30 {
+		o := f.order(client.ID, true, map[int]int{5: 4})
+		var created int64
+		errs := together(t,
+			func() error { return f.repo.DeleteMarkingCodes(f.ctx, o.ID, []int{5}) },
+			func() (err error) {
+				created, err = f.repo.CreateMarkingShipment(f.ctx, client.ID, cargo.ID, "", []MarkingShipmentItem{item(o.ID, 5, 2)})
+				return err
+			})
+		var short *MarkingStockShortError
+		got := f.shipped(o.ID, 5)
+		switch {
+		case errs[0] == nil:
+			if !errors.As(errs[1], &short) || !slices.Equal(short.Short, []MarkingStockShort{{o.ID, 5, 0}}) || len(got) != 0 {
+				t.Errorf("удаление первым: %v, коды %v", errs, got)
+			}
+		case errors.Is(errs[0], ErrMarkingCodesShipped):
+			if errs[1] != nil || !slices.Equal(got, []int64{created, created, 0, 0}) {
+				t.Errorf("передача первой: %v, коды %v", errs, got)
+			}
+		default:
+			t.Fatalf("удаление и передача: %v", errs)
+		}
+	}
+}
+
+// Удаление клиента одновременно с его передачей из двух заказов — без взаимной блокировки: удаление проходит, передача
+// либо успела (и перешла к наследнику), либо не создана; заказы — у наследника. Строка заказа a перезаписана после b —
+// UPDATE без блокировки по id обходил бы их в порядке b, a, а передача берёт a, b.
+func TestDeleteUserConcurrentShipment(t *testing.T) {
+	f := newCommittedShipmentsFixture(t)
+	heir, cargo := f.user("heir", "", RoleAdmin), f.user("cargo", "", RoleCargo)
+	for i := range 20 {
+		client := f.user(fmt.Sprintf("client%d", i), "", RoleClient)
+		a := f.order(client.ID, true, map[int]int{5: 2})
+		b := f.order(client.ID, true, map[int]int{5: 2})
+		f.setOpened(a.ID, true)
+		var created int64
+		errs := together(t,
+			func() error { _, err := f.repo.DeleteUser(f.ctx, client.ID, heir.ID); return err },
+			func() (err error) {
+				created, err = f.repo.CreateMarkingShipment(f.ctx, client.ID, cargo.ID, "", []MarkingShipmentItem{item(b.ID, 5, 1), item(a.ID, 5, 1)})
+				return err
+			})
+		if errs[0] != nil || deadlocked(errs[1]) {
+			t.Fatalf("удаление клиента и передача: %v", errs)
+		}
+		if errs[1] == nil {
+			if got := f.shipment(created); got.ClientID != heir.ID {
+				t.Errorf("передача удалённого клиента: %+v", got)
+			}
+		} else if a, b := f.shipped(a.ID, 5), f.shipped(b.ID, 5); !slices.Equal(a, []int64{0, 0}) || !slices.Equal(b, []int64{0, 0}) {
+			t.Errorf("передача не создана, а коды помечены: %v %v", a, b)
+		}
+		var owners []int64
+		if err := f.repo.db.Model(&MarkingFile{}).Where("id IN ?", []int64{a.ID, b.ID}).Pluck("created_by", &owners).Error; err != nil ||
+			!slices.Equal(owners, []int64{heir.ID, heir.ID}) {
+			t.Errorf("заказы после удаления: %v, %v", owners, err)
 		}
 	}
 }

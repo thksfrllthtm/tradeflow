@@ -31,7 +31,11 @@ func markingError(c *gin.Context, err error) {
 	case errors.As(err, &validation):
 		badRequest(c, validation.Message, validation.Field)
 	case errors.As(err, &conflict):
-		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"message": conflict.Message}})
+		body := gin.H{"message": conflict.Message}
+		if conflict.Short != nil {
+			body["short"] = conflict.Short
+		}
+		c.JSON(http.StatusConflict, gin.H{"error": body})
 	case errors.Is(err, repository.ErrMarkingCodesShipped):
 		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"message": marking.ShippedRowsMessage}})
 	case errors.Is(err, marking.ErrOptionField):

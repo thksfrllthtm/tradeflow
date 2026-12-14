@@ -5,10 +5,12 @@ package repository
 // accepted — у карго. Отклонение передачи возвращает её коды на склад.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,8 +29,14 @@ var (
 	// MK001): вся запись откатилась.
 	ErrMarkingCodesShipped = errors.New("marking codes are in a shipment")
 	// ErrMarkingStockShort — свободных кодов строки меньше, чем в передаче (или заказ уже не открыт клиенту): передача
-	// не создана.
+	// не создана. CreateMarkingShipment возвращает *MarkingStockShortError — errors.Is с ним верно.
 	ErrMarkingStockShort = errors.New("not enough marking codes in stock")
+	// ErrMarkingShipmentKeyTaken — у клиента уже есть передача с этим ключом запроса: вторая не создана, ничего не
+	// записано (найти первую — MarkingShipmentByKey).
+	ErrMarkingShipmentKeyTaken = errors.New("marking shipment request key is taken")
+	// ErrMarkingCargoGone — получателя передачи уже нет среди действующих карго (удалён, заблокирован, сменил роль):
+	// передача не создана.
+	ErrMarkingCargoGone = errors.New("marking cargo is not an active cargo")
 	// ErrMarkingShipmentDecided — передачу уже приняли или отклонили: не изменена.
 	ErrMarkingShipmentDecided = errors.New("marking shipment is already decided")
 )
@@ -42,20 +50,25 @@ func markingCodesShipped(err error) error {
 	return err
 }
 
-// MarkingShipment — передача кодов карго; ClientName, CargoName — имя (или email), только чтение. Items — снимок
-// состава ([]MarkingShipmentItem).
+// MarkingShipment — передача кодов карго; ClientName, CargoName — имя (или email), только чтение; у удалённого карго
+// (CargoDeleted: cargo_id — администратор-наследник) CargoName пуст. Items — снимок состава ([]MarkingShipmentItem).
+// RejectedBySystem — отклонила система (карго удалён, заблокирован, сменил роль), а не сам карго. RequestKey — ключ
+// запроса создания (миграция 000089; nil — без ключа), наружу не отдаётся.
 type MarkingShipment struct {
-	ID         int64      `json:"id" gorm:"primaryKey"`
-	Status     string     `json:"status"`
-	Note       string     `json:"note"`
-	ClientID   int64      `json:"clientId"`
-	ClientName string     `json:"clientName" gorm:"->;-:migration"`
-	CargoID    int64      `json:"cargoId"`
-	CargoName  string     `json:"cargoName" gorm:"->;-:migration"`
-	CodeCount  int        `json:"codeCount"`
-	CreatedAt  time.Time  `json:"createdAt" gorm:"default:now()"`
-	DecidedAt  *time.Time `json:"decidedAt"`
-	Items      JSON       `json:"items" gorm:"type:jsonb"`
+	ID               int64      `json:"id" gorm:"primaryKey"`
+	Status           string     `json:"status"`
+	Note             string     `json:"note"`
+	RejectedBySystem bool       `json:"rejectedBySystem"`
+	ClientID         int64      `json:"clientId"`
+	ClientName       string     `json:"clientName" gorm:"->;-:migration"`
+	CargoID          int64      `json:"cargoId"`
+	CargoName        string     `json:"cargoName" gorm:"->;-:migration"`
+	CargoDeleted     bool       `json:"cargoDeleted"`
+	CodeCount        int        `json:"codeCount"`
+	CreatedAt        time.Time  `json:"createdAt" gorm:"default:now()"`
+	DecidedAt        *time.Time `json:"decidedAt"`
+	Items            JSON       `json:"items" gorm:"type:jsonb"`
+	RequestKey       *string    `json:"-"`
 }
 
 func (MarkingShipment) TableName() string { return "marking_shipments" }
@@ -136,25 +149,80 @@ func (r *Repository) MarkingCargos(ctx context.Context) ([]MarkingCargo, error) 
 	return cargos, err
 }
 
+// MarkingStockShort — позиция передачи, которой не хватило кодов: stock — сколько свободных у строки sourceRow заказа
+// fileID (0 — нет совсем, в том числе у чужого или закрытого клиенту заказа).
+type MarkingStockShort struct {
+	FileID    int64 `json:"fileId"`
+	SourceRow int   `json:"sourceRow"`
+	Stock     int   `json:"stock"`
+}
+
+// MarkingStockShortError — передача не создана: позиции с нехваткой кодов по заказу и строке; errors.Is с
+// ErrMarkingStockShort — верно.
+type MarkingStockShortError struct{ Short []MarkingStockShort }
+
+func (e *MarkingStockShortError) Error() string        { return ErrMarkingStockShort.Error() }
+func (e *MarkingStockShortError) Is(target error) bool { return target == ErrMarkingStockShort }
+
 // CreateMarkingShipment — передача клиента clientID карго cargoID (статус sent, code_count — сумма count, items —
-// снимок) одной транзакцией: каждой позиции помечается ровно count свободных кодов её строки (самые ранние по id;
-// FOR UPDATE — один код не попадёт в две передачи), только у своего заказа клиента, открытого ему. Кодов меньше —
-// ErrMarkingStockShort, ничего не записано. Возвращает id передачи.
+// снимок, requestKey — ключ запроса, "" — без ключа) одной транзакцией: каждой позиции помечается ровно count
+// свободных кодов её строки (самые ранние по id), только у своего заказа клиента, открытого ему. Кодов меньше —
+// *MarkingStockShortError со всеми такими позициями, ничего не записано; ключ уже у другой передачи клиента —
+// ErrMarkingShipmentKeyTaken; карго уже не действующий карго — ErrMarkingCargoGone; в обоих случаях ничего не
+// записано. Возвращает id передачи.
+//
+// Блокировки — по порядку: строки своих заказов клиента из передачи (FOR NO KEY UPDATE по id: не мешает внешним
+// ключам на marking_files), карго в users (KEY SHARE), вставка передачи (её внешние ключи берут KEY SHARE и на
+// клиента), коды по (file_id, source_row). Передачи одного заказа так идут по очереди и вторая читает коды уже после записи первой — без
+// ложной нехватки; две передачи из нескольких заказов не ждут друг друга по кругу. Изменения заказа (статусы строк,
+// смена листа, удаление, возврат, закрытие маркировок) тоже начинают с его строки: ждут передачу или она их. Заказы —
+// раньше вставки: DeleteUser клиента берёт его заказы раньше его строки в users.
 // ponytail: по UPDATE на позицию; одним UPDATE с unnest позиций, если передачи в тысячи строк станут медленными.
-func (r *Repository) CreateMarkingShipment(ctx context.Context, clientID, cargoID int64, items []MarkingShipmentItem) (int64, error) {
+func (r *Repository) CreateMarkingShipment(ctx context.Context, clientID, cargoID int64, requestKey string, items []MarkingShipmentItem) (int64, error) {
 	encoded, err := json.Marshal(items)
 	if err != nil {
 		return 0, err
 	}
 	shipment := MarkingShipment{ClientID: clientID, CargoID: cargoID, Status: MarkingShipmentSent, Items: encoded}
-	for _, item := range items {
+	if requestKey != "" {
+		shipment.RequestKey = &requestKey
+	}
+	ordered := slices.Clone(items)
+	slices.SortFunc(ordered, func(a, b MarkingShipmentItem) int {
+		return cmp.Or(cmp.Compare(a.FileID, b.FileID), cmp.Compare(a.SourceRow, b.SourceRow))
+	})
+	var files []int64
+	for _, item := range ordered {
 		shipment.CodeCount += item.Count
+		if len(files) == 0 || files[len(files)-1] != item.FileID {
+			files = append(files, item.FileID)
+		}
 	}
 	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var locked []int64
+		if err := tx.Raw(`SELECT id FROM marking_files WHERE id IN ? AND created_by = ? ORDER BY id FOR NO KEY UPDATE`, files, clientID).
+			Scan(&locked).Error; err != nil {
+			return fmt.Errorf("lock marking files: %w", err)
+		}
+		// Карго — ещё действующий карго, KEY SHARE до конца транзакции: одновременное отключение или смена роли
+		// (UpdateUser, FOR UPDATE на сотрудника) либо закончилось раньше — карго здесь не найден, либо ждёт этой передачи
+		// и отклоняет её вместе с остальными ждущими приёмки.
+		var cargo []int64
+		if err := tx.Raw(`SELECT id FROM users WHERE id = ? AND role = ? AND disabled_at IS NULL FOR KEY SHARE`, cargoID, RoleCargo).
+			Scan(&cargo).Error; err != nil {
+			return fmt.Errorf("lock marking cargo: %w", err)
+		}
+		if len(cargo) == 0 {
+			return ErrMarkingCargoGone
+		}
 		if err := tx.Create(&shipment).Error; err != nil {
+			if requestKey != "" && isUniqueViolation(err) {
+				return ErrMarkingShipmentKeyTaken
+			}
 			return fmt.Errorf("create marking shipment: %w", err)
 		}
-		for _, item := range items {
+		var short []MarkingStockShort
+		for _, item := range ordered {
 			result := tx.Exec(`UPDATE marking_codes SET shipment_id = ? WHERE id IN (
 				SELECT c.id FROM marking_codes c JOIN marking_files f ON f.id = c.file_id
 				WHERE c.file_id = ? AND c.source_row = ? AND c.shipment_id IS NULL AND f.created_by = ? AND f.marks_opened_at IS NOT NULL
@@ -162,9 +230,13 @@ func (r *Repository) CreateMarkingShipment(ctx context.Context, clientID, cargoI
 			if result.Error != nil {
 				return fmt.Errorf("ship marking codes: %w", result.Error)
 			}
-			if result.RowsAffected != int64(item.Count) {
-				return ErrMarkingStockShort
+			// Заказ заблокирован: помечено меньше count — значит, свободных кодов у строки ровно столько.
+			if result.RowsAffected < int64(item.Count) {
+				short = append(short, MarkingStockShort{FileID: item.FileID, SourceRow: item.SourceRow, Stock: int(result.RowsAffected)})
 			}
+		}
+		if len(short) > 0 {
+			return &MarkingStockShortError{Short: short}
 		}
 		return nil
 	})
@@ -174,11 +246,23 @@ func (r *Repository) CreateMarkingShipment(ctx context.Context, clientID, cargoI
 	return shipment.ID, nil
 }
 
-// markingShipments — передачи с именами клиента и карго (имя или email).
+// MarkingShipmentByKey — передача клиента clientID с ключом запроса key; нет — ErrNotFound.
+func (r *Repository) MarkingShipmentByKey(ctx context.Context, clientID int64, key string) (MarkingShipment, error) {
+	var shipment MarkingShipment
+	err := r.markingShipments(ctx).Where("s.client_id = ? AND s.request_key = ?", clientID, key).Take(&shipment).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return shipment, ErrNotFound
+	}
+	return shipment, err
+}
+
+// markingShipments — передачи с именами клиента и карго (имя или email); удалённого карго — пусто: cargo_id у него —
+// администратор-наследник, чьё имя клиенту не показывается.
 func (r *Repository) markingShipments(ctx context.Context) *gorm.DB {
 	return r.db.WithContext(ctx).Table("marking_shipments AS s").
 		Joins("JOIN users c ON c.id = s.client_id").Joins("JOIN users g ON g.id = s.cargo_id").
-		Select("s.*, COALESCE(NULLIF(c.name, ''), c.email) AS client_name, COALESCE(NULLIF(g.name, ''), g.email) AS cargo_name")
+		Select("s.*, COALESCE(NULLIF(c.name, ''), c.email) AS client_name, " +
+			"CASE WHEN s.cargo_deleted THEN '' ELSE COALESCE(NULLIF(g.name, ''), g.email) END AS cargo_name")
 }
 
 // MarkingShipments — передачи клиента userID (cargo — адресованные карго userID), новые сверху.
@@ -241,12 +325,13 @@ func (r *Repository) RejectMarkingShipment(ctx context.Context, id, cargoID int6
 }
 
 // rejectCargoShipments — в транзакции tx отклоняет с причиной note все передачи карго cargoID, ещё ждущие приёмки
-// (удалён, заблокирован, сменил роль: принять или отклонить их больше некому), и возвращает их коды на склад. Сначала
+// (удалён, заблокирован, сменил роль: принять или отклонить их больше некому), с отметкой «отклонила система»
+// (rejected_by_system), и возвращает их коды на склад. Сначала
 // статус: UPDATE блокирует строки передач, одновременное «Принять» дождётся и не найдёт передачу в sent; коды
 // обнуляются только у отклонённых сейчас (RETURNING id).
 func rejectCargoShipments(tx *gorm.DB, cargoID int64, note string) error {
 	var ids []int64
-	if err := tx.Raw(`UPDATE marking_shipments SET status = ?, note = ?, decided_at = ? WHERE cargo_id = ? AND status = ? RETURNING id`,
+	if err := tx.Raw(`UPDATE marking_shipments SET status = ?, note = ?, decided_at = ?, rejected_by_system = true WHERE cargo_id = ? AND status = ? RETURNING id`,
 		MarkingShipmentRejected, note, time.Now(), cargoID, MarkingShipmentSent).Scan(&ids).Error; err != nil {
 		return fmt.Errorf("reject cargo shipments: %w", err)
 	}

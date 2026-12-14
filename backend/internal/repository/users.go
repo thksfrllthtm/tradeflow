@@ -92,6 +92,12 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 				}
 			}
 		}
+		// Заказы маркировок сотрудника — блокировкой по id, как CreateMarkingShipment: UPDATE ниже взял бы их в порядке
+		// обхода, и одновременная передача из нескольких его заказов могла бы ждать его по кругу.
+		var lockedFiles []int64
+		if err := tx.Raw(`SELECT id FROM marking_files WHERE created_by = ? ORDER BY id FOR NO KEY UPDATE`, id).Scan(&lockedFiles).Error; err != nil {
+			return err
+		}
 		// Файлы маркировок видит только загрузивший: без передачи они стали бы ничьими (created_by NULL) и недоступными.
 		for _, table := range []string{"translator_documents", "marking_files"} {
 			if err := tx.Table(table).Where("created_by = ?", id).Update("created_by", heirID).Error; err != nil {
@@ -103,11 +109,19 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 		if err := rejectCargoShipments(tx, id, "Карго удалён"); err != nil {
 			return err
 		}
+		// Все его передачи как карго (любой статус) помечаются «карго удалён»: после переназначения cargo_id указывает на
+		// наследника, чьё имя клиенту не показывается.
+		if err := tx.Table("marking_shipments").Where("cargo_id = ?", id).Update("cargo_deleted", true).Error; err != nil {
+			return err
+		}
 		// Остальные передачи кодов карго (клиент и карго — NOT NULL без ON DELETE) — тоже heirID: история передач не теряется.
-		for _, column := range []string{"client_id", "cargo_id"} {
-			if err := tx.Table("marking_shipments").Where(column+" = ?", id).Update(column, heirID).Error; err != nil {
-				return err
-			}
+		// Ключ запроса удалённого клиента больше не нужен, а у наследника столкнулся бы с таким же ключом передач другого
+		// удалённого клиента (уникален по client_id, request_key) — обнуляется.
+		if err := tx.Table("marking_shipments").Where("client_id = ?", id).Updates(map[string]any{"client_id": heirID, "request_key": nil}).Error; err != nil {
+			return err
+		}
+		if err := tx.Table("marking_shipments").Where("cargo_id = ?", id).Update("cargo_id", heirID).Error; err != nil {
+			return err
 		}
 		deleted := tx.Delete(&User{}, id)
 		if deleted.Error != nil {

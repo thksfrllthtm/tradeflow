@@ -54,7 +54,8 @@ type FileRepository interface {
 	MarkingStock(ctx context.Context, clientID int64) ([]repository.MarkingStockRow, error)
 	MarkingFileTables(ctx context.Context, ids []int64) (map[int64]repository.JSON, error)
 	MarkingCargos(ctx context.Context) ([]repository.MarkingCargo, error)
-	CreateMarkingShipment(ctx context.Context, clientID, cargoID int64, items []repository.MarkingShipmentItem) (int64, error)
+	CreateMarkingShipment(ctx context.Context, clientID, cargoID int64, requestKey string, items []repository.MarkingShipmentItem) (int64, error)
+	MarkingShipmentByKey(ctx context.Context, clientID int64, key string) (repository.MarkingShipment, error)
 	MarkingShipments(ctx context.Context, userID int64, cargo bool) ([]repository.MarkingShipment, error)
 	MarkingShipment(ctx context.Context, id int64) (repository.MarkingShipment, error)
 	AcceptMarkingShipment(ctx context.Context, id, cargoID int64) error
@@ -114,8 +115,12 @@ func importerOf(owner *int64, ownerRole, ownerName string, assignee *int64, assi
 	return nil, "", sent && owner != nil
 }
 
-// ConflictError — лист файла сменили, пока шла работа с прежним: ничего не записано (ответ 409 с Message).
-type ConflictError struct{ Message string }
+// ConflictError — лист файла сменили, пока шла работа с прежним: ничего не записано (ответ 409 с Message). Short — у
+// передачи карго позиции, которым не хватило кодов (ответ 409 ещё и с short); у остальных — nil.
+type ConflictError struct {
+	Message string
+	Short   []repository.MarkingStockShort
+}
 
 func (e *ConflictError) Error() string { return e.Message }
 

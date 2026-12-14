@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -63,6 +64,9 @@ type markingRepository struct {
 	// нет — код на складе).
 	shipments []repository.MarkingShipment
 	shipped   map[string]int64
+	// beforeShipment — вызывается в CreateMarkingShipment перед проверкой ключа запроса (одновременный запрос в тестах);
+	// nil — нет.
+	beforeShipment func()
 }
 
 // shippedIn — есть ли среди кодов файла fileID, для которых match — true, переданные карго (как триггер
@@ -500,13 +504,31 @@ func (r *markingRepository) MarkingCargos(context.Context) ([]repository.Marking
 	return cargos, nil
 }
 
-// CreateMarkingShipment — как транзакция репозитория: каждой позиции — count самых ранних свободных кодов строки
-// своего открытого заказа клиента; не хватает хоть одной — ErrMarkingStockShort, ничего не записано. id передачи —
-// её номер в shipments.
-func (r *markingRepository) CreateMarkingShipment(_ context.Context, clientID, cargoID int64, items []repository.MarkingShipmentItem) (int64, error) {
+// CreateMarkingShipment — как транзакция репозитория: карго уже не действующий карго — ErrMarkingCargoGone; ключ
+// requestKey уже у передачи клиента — ErrMarkingShipmentKeyTaken; каждой позиции — count самых ранних свободных кодов строки своего открытого заказа
+// клиента; не хватает — *MarkingStockShortError по всем таким позициям (по заказу и строке), ничего не записано. id
+// передачи — её номер в shipments.
+func (r *markingRepository) CreateMarkingShipment(_ context.Context, clientID, cargoID int64, requestKey string, items []repository.MarkingShipmentItem) (int64, error) {
+	if hook := r.beforeShipment; hook != nil {
+		r.beforeShipment = nil
+		hook()
+	}
+	if cargo, ok := r.users[cargoID]; !ok || cargo.Role != repository.RoleCargo || cargo.DisabledAt != nil {
+		return 0, repository.ErrMarkingCargoGone
+	}
+	if requestKey != "" {
+		if _, err := r.MarkingShipmentByKey(context.Background(), clientID, requestKey); err == nil {
+			return 0, repository.ErrMarkingShipmentKeyTaken
+		}
+	}
+	ordered := slices.Clone(items)
+	slices.SortFunc(ordered, func(a, b repository.MarkingShipmentItem) int {
+		return cmp.Or(cmp.Compare(a.FileID, b.FileID), cmp.Compare(a.SourceRow, b.SourceRow))
+	})
 	var picked [][]string
+	var short []repository.MarkingStockShort
 	total := 0
-	for _, item := range items {
+	for _, item := range ordered {
 		file, ok := r.files[item.FileID]
 		var free []string
 		for _, code := range r.codes {
@@ -516,10 +538,13 @@ func (r *markingRepository) CreateMarkingShipment(_ context.Context, clientID, c
 			}
 		}
 		if len(free) != item.Count {
-			return 0, repository.ErrMarkingStockShort
+			short = append(short, repository.MarkingStockShort{FileID: item.FileID, SourceRow: item.SourceRow, Stock: len(free)})
 		}
 		picked = append(picked, free)
 		total += item.Count
+	}
+	if short != nil {
+		return 0, &repository.MarkingStockShortError{Short: short}
 	}
 	encoded, err := json.Marshal(items)
 	if err != nil {
@@ -534,18 +559,36 @@ func (r *markingRepository) CreateMarkingShipment(_ context.Context, clientID, c
 			r.shipped[code] = id
 		}
 	}
-	r.shipments = append(r.shipments, repository.MarkingShipment{ID: id, Status: repository.MarkingShipmentSent, ClientID: clientID, CargoID: cargoID,
-		CodeCount: total, CreatedAt: time.Now(), Items: encoded})
+	shipment := repository.MarkingShipment{ID: id, Status: repository.MarkingShipmentSent, ClientID: clientID, CargoID: cargoID,
+		CodeCount: total, CreatedAt: time.Now(), Items: encoded}
+	if requestKey != "" {
+		shipment.RequestKey = &requestKey
+	}
+	r.shipments = append(r.shipments, shipment)
 	return id, nil
 }
 
-// shipment — передача id с именами клиента и карго, как в запросах репозитория.
+// MarkingShipmentByKey — как SQL репозитория: передача клиента с ключом запроса; нет — ErrNotFound.
+func (r *markingRepository) MarkingShipmentByKey(_ context.Context, clientID int64, key string) (repository.MarkingShipment, error) {
+	for i := range r.shipments {
+		if stored := r.shipments[i]; stored.ClientID == clientID && stored.RequestKey != nil && *stored.RequestKey == key {
+			shipment, _ := r.shipment(stored.ID)
+			return shipment, nil
+		}
+	}
+	return repository.MarkingShipment{}, repository.ErrNotFound
+}
+
+// shipment — передача id с именами клиента и карго, как в запросах репозитория (удалённого карго — без имени).
 func (r *markingRepository) shipment(id int64) (repository.MarkingShipment, bool) {
 	if id < 1 || id > int64(len(r.shipments)) {
 		return repository.MarkingShipment{}, false
 	}
 	out := r.shipments[id-1]
 	out.ClientName, out.CargoName = r.userName(&out.ClientID), r.userName(&out.CargoID)
+	if out.CargoDeleted {
+		out.CargoName = ""
+	}
 	return out, true
 }
 

@@ -41,25 +41,32 @@ func (s *Server) markingCargos(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"cargos": cargos})
 }
 
-// createMarkingShipment — JSON {"cargoId":7,"items":[{"fileId":1,"sourceRow":5,"count":300}]}: передача кодов карго,
-// ответ 201 — передача. Ошибка проверки или не тот карго — 400, заказа нет или чужой — 404, заказ не открыт клиенту
-// или кодов на складе меньше — 409.
+// createMarkingShipment — JSON {"cargoId":7,"items":[{"fileId":1,"sourceRow":5,"count":300}],"requestKey":"…"}:
+// передача кодов карго, ответ 201 — передача; повтор с тем же requestKey (необязателен) и тем же содержимым — 200 и
+// уже созданная передача. Ошибка проверки, неверный requestKey или не тот карго — 400, заказа нет или чужой — 404,
+// заказ не открыт клиенту, ключ уже у другой передачи или кодов на складе меньше — 409 (при нехватке — ещё и short:
+// [{"fileId","sourceRow","stock"}] по позициям, которым не хватило).
 func (s *Server) createMarkingShipment(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
 	var input struct {
-		CargoID int64                            `json:"cargoId"`
-		Items   []repository.MarkingShipmentItem `json:"items"`
+		CargoID    int64                            `json:"cargoId"`
+		Items      []repository.MarkingShipmentItem `json:"items"`
+		RequestKey *string                          `json:"requestKey"`
 	}
 	if c.ShouldBindJSON(&input) != nil {
 		badRequest(c, "Не удалось прочитать передачу", "items")
 		return
 	}
-	shipment, err := s.marking.CreateShipment(c.Request.Context(), currentUser(c).ID, input.CargoID, input.Items)
+	shipment, created, err := s.marking.CreateShipment(c.Request.Context(), currentUser(c).ID, input.CargoID, input.RequestKey, input.Items)
 	if err != nil {
 		shipmentError(c, err, "Заказ не найден")
 		return
 	}
-	c.JSON(http.StatusCreated, shipment)
+	code := http.StatusOK
+	if created {
+		code = http.StatusCreated
+	}
+	c.JSON(code, shipment)
 }
 
 // listMarkingShipments — {"shipments":[…]}: клиенту — его передачи, карго — адресованные ему; новые сверху.
