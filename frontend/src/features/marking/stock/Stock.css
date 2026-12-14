@@ -1,8 +1,10 @@
 /* «Склад» клиента (StockPage, StockFilePage, CodePath, SendBar, SendDialog): каркас — .directory-page (list-page.css), карточки — .card (base.css).
    Только токены --tf-* и --fs-*; своё — переменные --stk-* в .stk-page (--stk-line — цвет из макета). Страница прокручивается вниз целиком, вбок — нет. */
 
-/* --stk-line — линия пути кодов, цвет из макета (#dcd9cf): --tf-border светлее и пропадает на выбранной строке, токена нет. */
-.stk-page { --stk-line: #dcd9cf; --stk-path: 465px; --stk-action: 127px; --stk-check: 44px; gap: 16px; padding-block: 20px 24px; overflow-x: hidden; overflow-y: auto; }
+/* --stk-line — линия пути кодов, цвет из макета (#dcd9cf): --tf-border светлее и пропадает на выбранной строке, токена нет.
+   --stk-date — ширина даты файла «дд.мм.гггг» (.stk-file-line): 8 цифр TF Digits по 7,41px и две точки Golos — 67px, с запасом.
+   position: relative — абсолютные потомки (в том числе .sr-only) обрезаются прокруткой страницы, а не растягивают документ. */
+.stk-page { --stk-line: #dcd9cf; --stk-path: 465px; --stk-action: 127px; --stk-check: 44px; --stk-date: 69px; position: relative; gap: 16px; padding-block: 20px 24px; overflow-x: hidden; overflow-y: auto; }
 .stk-page > * { flex-shrink: 0; }
 .stk-page p { margin: 0; }
 .stk-page a { text-decoration: none; }
@@ -80,11 +82,12 @@
    прячется целиком: она в .stk-file-line вместе с первой подписью — строка высотой в одну строку, с переносом справа
    налево (row-reverse): первой раскладывается подпись (и пустой ::before, чтобы без подписи число строк тоже уходило
    целиком), последним — число строк; не поместилось — уходит на вторую, скрытую строку, подпись остаётся у даты.
-   Основа .stk-file-line — ширина подписи (min-content), растёт до своего полного текста: вторая подпись переносится
-   на свою строку, если рядом с датой и первой подписью ей места нет. margin-left: -12px — «, N строк» вплотную к дате
-   (gap контейнера между ними не нужен), отступ до подписи — её margin-left. Полный текст — в title. */
+   Ширина .stk-file-line — её полный текст, но не больше места справа от даты (100% − --stk-date) и не меньше подписи
+   (min-content): подпись рядом с датой не влезла — .stk-file-line уходит под дату шириной в подпись, и числу строк
+   места нет. Вторая подпись переносится на свою строку, если рядом с первой ей места нет. margin-left: -12px —
+   «, N строк» вплотную к дате (gap контейнера между ними не нужен), отступ до подписи — её margin-left. Полный текст — в title. */
 .stk-file-meta { flex: none; white-space: nowrap; }
-.stk-file-line { display: flex; flex: 1 1 0; flex-direction: row-reverse; flex-wrap: wrap; justify-content: flex-end; align-content: flex-start; min-width: min-content; max-width: max-content; height: var(--lh-sm); margin-left: -12px; overflow: hidden; }
+.stk-file-line { display: flex; flex: 0 1 auto; flex-direction: row-reverse; flex-wrap: wrap; justify-content: flex-end; align-content: flex-start; min-width: min-content; max-width: calc(100% - var(--stk-date)); height: var(--lh-sm); margin-left: -12px; overflow: hidden; }
 .stk-file-line::before { content: ""; }
 .stk-file-line > :is(.stk-picked, .stk-returned) { margin-left: 12px; }
 .stk-file-rows { white-space: nowrap; }
@@ -271,19 +274,25 @@ a.stk-transfer:hover { background: var(--tf-bg); }
 .stk-dialog-lead { flex: none; margin: -8px 0 16px; color: var(--tf-text-2); font-size: var(--fs-md); }
 .stk-dialog-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 .stk-dialog-changed { border-block: 1px solid var(--tf-border-inner); }
-.stk-dialog-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+/* Состав отправки — по содержимому: «Что отправляем» и «Кодов» по своему тексту, «Файл» — остальное. «Меньше кодов» — по colgroup. */
+.stk-dialog-table { width: 100%; border-collapse: separate; border-spacing: 0; }
+.stk-dialog-changed .stk-dialog-table { table-layout: fixed; }
 .stk-dialog-table :is(th, td) { box-sizing: border-box; height: 44px; padding: 0 12px 0 0; border-bottom: 1px solid var(--tf-border-inner); color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; text-align: left; vertical-align: middle; }
+/* Отступ сверху и снизу — перенесённый текст не касается линий; строка в одну строку остаётся прежней высоты. */
+.stk-dialog-table tbody :is(th, td) { padding-block: 10px; }
 .stk-dialog-table thead th { position: sticky; top: 0; height: 28px; border-bottom-color: var(--tf-border); background: var(--tf-card); color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 500; }
 .stk-dialog-table tbody tr:last-child > * { border-bottom: 0; }
 /* «Всего» заметнее строк: крупнее (шрифт чисел тот же) и линия над ней толще. Высота строки — прежняя. */
 .stk-dialog-table tfoot :is(th, td) { border-top: 2px solid var(--tf-border); border-bottom: 0; color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; }
-.stk-dialog-table .stk-dialog-what { width: 170px; color: var(--tf-text-2); }
+/* width: 1px — столбец не шире своего самого длинного текста (без переноса), остальное место — у «Файла». */
+.stk-dialog-table .stk-dialog-what { width: 1px; color: var(--tf-text-2); white-space: nowrap; }
 .stk-dialog-table .stk-dialog-codes { width: 70px; padding-right: 0; font-family: var(--tf-num); font-weight: 500; text-align: right; }
 .stk-dialog-table tfoot .stk-dialog-codes { font-weight: 600; }
-.stk-dialog-name { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Длинное имя файла переносится, в том числе без пробелов; в «Меньше кодов» — одной строкой (.stk-dialog-file). */
+.stk-dialog-name { display: block; overflow-wrap: anywhere; }
 .stk-dialog-changed .stk-dialog-table tbody :is(th, td) { height: 60px; }
 .stk-dialog-item { display: block; font-weight: 500; line-height: var(--lh-ui); }
-.stk-dialog-file { color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.stk-dialog-file { overflow: hidden; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
 .stk-dialog-table .stk-dialog-chosen { width: 110px; color: var(--tf-text-2); font-family: var(--tf-num); text-align: right; white-space: nowrap; }
 .stk-dialog-col-chosen { width: 110px; }
 .stk-dialog-col-left { width: 150px; }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { User } from '@/shared/types/user'
@@ -154,7 +154,8 @@ describe('TransfersPage: выбор передачи', () => {
 
     const selected = rowOf(dateTimeText('2026-12-05T08:00:00Z'))
     expect(current()).toEqual([selected])
-    expect(scrolled).toHaveBeenCalledWith({ block: 'nearest' })
+    // Прокрутка и правка адреса — в эффектах: под нагрузкой страница находится раньше, чем React их выполнит.
+    await waitFor(() => expect(scrolled).toHaveBeenCalledWith({ block: 'nearest' }))
     expect(scrolled.mock.contexts).toContain(selected)
     // «Откуда» нескольких файлов: «2 файла», имена через «; ».
     expect(within(selected).getByText('2 файла')).toBeTruthy()
@@ -214,7 +215,7 @@ describe('TransfersPage: выбор передачи', () => {
     expect(filterButton(/^Все/).getAttribute('aria-pressed')).toBe('true')
     expect(bodyRows()).toHaveLength(6)
     expect(current()).toEqual([rowOf(dateTimeText('2026-12-11T08:00:00Z'))])
-    expect(address()).toBe('/marking/stock/transfers?id=5')
+    await waitFor(() => expect(address()).toBe('/marking/stock/transfers?id=5'))
   })
 })
 

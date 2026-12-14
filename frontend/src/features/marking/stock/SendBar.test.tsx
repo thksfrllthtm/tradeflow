@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { User } from '@/shared/types/user'
@@ -281,7 +281,8 @@ describe('полоса отправки: ошибка количества', () 
     cleanup()
 
     await openFile(3)
-    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Сколько кодов отправить: Ботинки, чёрный 88A-517' }))
+    // Курсор ставит эффект: под нагрузкой таблица находится раньше, чем React его выполнит.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Сколько кодов отправить: Ботинки, чёрный 88A-517' })))
     expect(stockSelection.revealed()).toBeNull()
   })
 
