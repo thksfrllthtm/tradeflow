@@ -12,7 +12,7 @@ import { User } from '@/shared/types/user'
 import { markingApi } from '../markingApi'
 import { Shipment, ShipmentStatus, StockRow, shipmentsApi } from '../shipmentsApi'
 import { CodePath, CodePathLegend } from './CodePath'
-import { RejectedNotice, StockFile, cargoLabel, codesText, fileMatches, filesText, rejectedState, returnedText, rowsText, shipmentFiles, stockFiles, stockGroups, stockTotals } from './stockModel'
+import { RejectedNotice, StockFile, cargoLabel, codesText, dateText, fileMatches, filesText, rejectedState, returnedText, rowsText, shipmentFiles, stockFiles, stockGroups, stockTotals } from './stockModel'
 import { FilePick, filePick, stockSelection, useStockSelection } from './stockSelection'
 import '@/shared/styles/list-page.css'
 import './Stock.css'
@@ -24,9 +24,6 @@ const STATUS: Record<ShipmentStatus, { label: string; tone: string; icon: typeof
   accepted: { label: 'Принято', tone: 'ok', icon: CheckIcon },
   rejected: { label: 'Отклонено', tone: 'error', icon: CloseIcon },
 }
-
-// «10.12.2026» по местному времени; нет даты — пусто.
-const dateText = (iso: string) => iso ? new Date(iso).toLocaleDateString('ru-RU') : ''
 
 // Галочка «частично»: indeterminate задаётся только из кода.
 const mixed = (on: boolean) => (element: HTMLInputElement | null) => { if (element) element.indeterminate = on }
@@ -40,20 +37,28 @@ export function StockPage({ user, onLogout }: { user: User; onLogout: () => void
   const [query, setQuery] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
   const selection = useStockSelection()
+  // Номер последнего запроса: ответ устаревшего (начат новый или страница закрыта) не трогает ни выбор, ни страницу —
+  // иначе старые остатки сверкой убрали бы строку, отмеченную уже по свежим данным.
+  const request = useRef(0)
 
   // Склад пуст — заказы нужны, чтобы отличить «заказ в работе» от «заказов нет».
   const load = useCallback(() => {
+    const id = ++request.current
     setFailed(false)
     setData(null)
     Promise.all([shipmentsApi.stock(), shipmentsApi.shipments()])
       .then(async ([rows, shipments]) => {
         const hasOrders = rows.length > 0 || (await markingApi.files()).length > 0
+        if (id !== request.current) return
         stockSelection.reconcile(rows)
         setData({ rows, shipments, hasOrders })
       })
-      .catch(() => setFailed(true))
+      .catch(() => { if (id === request.current) setFailed(true) })
   }, [])
-  useEffect(load, [load])
+  useEffect(() => {
+    load()
+    return () => { request.current++ }
+  }, [load])
 
   const files = useMemo(() => stockFiles(data?.rows ?? []), [data])
   const totals = useMemo(() => stockTotals(files), [files])
@@ -82,7 +87,7 @@ export function StockPage({ user, onLogout }: { user: User; onLogout: () => void
                 <div className="stk-search-cell">
                   <SearchField className="stk-search" value={query} onChange={setQuery} inputRef={searchRef} label="Найти файл по названию" placeholder="Найти файл по названию" />
                 </div>
-                <CodePath counts={totals} total />
+                <CodePath counts={totals} variant="total" />
               </div>
               {visible.length === 0 ? <div className="stk-search-empty">
                   <p className="stk-search-empty-title">Файл «{query.trim()}» не найден</p>

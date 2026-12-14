@@ -136,3 +136,66 @@ a.stk-transfer:hover { background: var(--tf-bg); }
 .stk-skel-head { display: grid; gap: 14px; padding: 16px; border-bottom: 1px solid var(--tf-border-inner); }
 .stk-skel-check-all { display: flex; align-items: center; gap: 10px; }
 .stk-skel-transfer { gap: 10px; }
+
+/* ── Файл склада (StockFilePage) ──
+   Карточка сжимается до высоты окна, таблица прокручивается внутри неё по обеим осям (страница вбок — нет).
+   Закреплены: слева галочка, № и «Товар», справа путь кодов и «Отправить»; шапка таблицы — сверху. */
+.stk-file-page { --stk-pin-check: 44px; --stk-pin-no: 44px; --stk-pin-item: 230px; --stk-pin-path: 290px; --stk-pin-send: 170px; gap: 12px; padding-top: 16px; }
+.stk-file-page > .stk-file-card { flex: 0 1 auto; min-height: 240px; }
+
+.stk-back { display: inline-flex; align-items: center; gap: 6px; color: var(--tf-green); font-size: var(--fs-md); font-weight: 500; line-height: var(--lh-ui); }
+.stk-back:hover { color: var(--tf-green-hover); text-decoration: underline; }
+.stk-file-title { display: flex; align-items: center; gap: 32px; min-height: 32px; }
+.stk-file-title-text { display: flex; flex: 1 1 auto; align-items: baseline; gap: 12px; min-width: 0; }
+.stk-file-title h1 { min-width: 0; margin: 0; overflow: hidden; color: var(--tf-text); font-size: var(--fs-xl); font-weight: 600; line-height: 28px; text-overflow: ellipsis; white-space: nowrap; }
+.stk-file-title-meta { flex: none; color: var(--tf-text-2); font-family: var(--tf-num); font-size: var(--fs-md); white-space: nowrap; }
+.stk-file-title .stk-path.head { flex: none; width: 560px; }
+.stk-path.head .stk-stop-count b { font-size: var(--fs-xl); }
+.stk-path.cell .stk-stop-count b { font-size: var(--fs-md); }
+
+.stk-file-card { display: flex; flex-direction: column; overflow: hidden; }
+.stk-file-tools { display: flex; flex: none; align-items: center; gap: 24px; padding: 12px 16px; border-bottom: 1px solid var(--tf-border); }
+.stk-file-tools .stk-search { flex: none; }
+.stk-file-check-all { display: inline-flex; align-items: center; gap: 10px; color: var(--tf-text); font-family: var(--tf-num); font-size: var(--fs-md); font-weight: 400; white-space: nowrap; cursor: pointer; }
+
+/* Прокрутка — у этого блока; отступ прокрутки — только сверху, под шапку, чтобы фокус не прятался под ней. По бокам
+   его нет: галочки и поля стоят в самих закреплённых столбцах, и боковой отступ при фокусе уводил таблицу вправо.
+   isolation — закреплённые ячейки не поднимаются над шапкой сервиса и всплывающими окнами. */
+.stk-file-scroll { flex: 0 1 auto; min-height: 0; overflow: auto; isolation: isolate; scroll-padding-top: 44px; }
+.stk-file-scroll:focus-visible { outline: 2px solid var(--tf-green); outline-offset: -2px; }
+.stk-file-table { min-width: 100%; border-collapse: separate; border-spacing: 0; }
+.stk-file-table :is(th, td) { box-sizing: border-box; padding: 0 12px; border-bottom: 1px solid var(--tf-border-inner); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 400; line-height: var(--lh-sm); text-align: left; vertical-align: middle; white-space: nowrap; }
+.stk-file-table thead th { position: sticky; top: 0; z-index: 2; height: 44px; border-bottom-color: var(--tf-border); background: var(--tf-bg); color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 500; line-height: var(--lh-xs); white-space: normal; }
+.stk-file-table tbody :is(th, td) { height: 52px; }
+.stk-file-table tbody tr:last-child > * { border-bottom: 0; }
+.stk-file-table .stk-num { font-family: var(--tf-num); text-align: right; }
+/* Сплошной фон закреплённых ячеек во всех состояниях: наведение и отмеченная строка — у всей строки. */
+.stk-file-table tbody tr:hover > * { background: var(--xl-hover); }
+.stk-file-table tbody tr.stk-on > * { background: var(--tf-green-soft); }
+
+.stk-file-table .stk-pin { position: sticky; z-index: 1; }
+.stk-file-table thead .stk-pin { z-index: 3; }
+.stk-file-table .stk-pin-check { left: 0; width: var(--stk-pin-check); min-width: var(--stk-pin-check); max-width: var(--stk-pin-check); padding: 0 0 0 16px; }
+.stk-file-table .stk-pin-no { left: var(--stk-pin-check); width: var(--stk-pin-no); min-width: var(--stk-pin-no); max-width: var(--stk-pin-no); padding: 0 4px; color: var(--tf-muted); font-family: var(--tf-num); }
+.stk-file-table .stk-pin-item { left: calc(var(--stk-pin-check) + var(--stk-pin-no)); width: var(--stk-pin-item); min-width: var(--stk-pin-item); max-width: var(--stk-pin-item); padding: 0 12px 0 8px; border-right: 1px solid var(--tf-border); }
+.stk-file-table .stk-pin-path { right: var(--stk-pin-send); width: var(--stk-pin-path); min-width: var(--stk-pin-path); max-width: var(--stk-pin-path); border-left: 1px solid var(--tf-border); }
+.stk-file-table .stk-pin-send { right: 0; width: var(--stk-pin-send); min-width: var(--stk-pin-send); max-width: var(--stk-pin-send); }
+.stk-file-table thead .stk-pin-no { color: var(--tf-text-2); }
+.stk-path-heads { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); white-space: nowrap; }
+
+.stk-item-name, .stk-item-article { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stk-item-name { color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; line-height: var(--lh-ui); }
+.stk-item-article { color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+
+.stk-none { color: var(--tf-muted); }
+.stk-send { display: flex; flex-direction: column; gap: 2px; }
+.stk-send-row { display: flex; align-items: center; gap: 8px; }
+.stk-count { box-sizing: border-box; width: 64px; margin: 0; padding: 3px 8px; font-family: var(--tf-num); font-size: var(--fs-md); font-weight: 500; text-align: right; }
+.stk-count[aria-invalid="true"] { background: var(--tf-error-bg); }
+.stk-of { color: var(--tf-text-2); font-family: var(--tf-num); white-space: nowrap; }
+.stk-count-error { color: var(--tf-error); font-size: var(--fs-xs); line-height: var(--lh-xs); white-space: nowrap; }
+
+/* Загрузка файла. */
+.stk-file-skeleton { display: grid; gap: 12px; }
+.stk-file-skeleton .stk-file-title { gap: 16px; }
+.stk-skel-line { display: flex; align-items: center; gap: 24px; height: 52px; padding: 0 16px; border-bottom: 1px solid var(--tf-border-inner); }

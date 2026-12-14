@@ -11,7 +11,9 @@ vi.mock('@/features/auth/authApi', () => ({ authApi: { me: vi.fn(), logout: vi.f
 vi.mock('@/features/home/HomePage', () => ({ HomePage: () => <p>Главная</p> }))
 vi.mock('@/features/marking/MarkingListPage', () => ({ MarkingListPage: () => <p>Список маркировок</p> }))
 // Прежний «Склад» (MarkingStockPage) до этапа 5 стоит на месте истории передач клиента.
-vi.mock('@/features/marking/MarkingStockPage', () => ({ MarkingStockPage: () => <p>Передачи клиента</p>, MarkingStockFilePage: () => <p>Файл склада</p> }))
+// Старая страница файла (MarkingStockFilePage) больше не открывается: /marking/stock/:id — новая StockFilePage.
+vi.mock('@/features/marking/MarkingStockPage', () => ({ MarkingStockPage: () => <p>Передачи клиента</p>, MarkingStockFilePage: () => <p>Старый файл склада</p> }))
+vi.mock('@/features/marking/stock/StockFilePage', () => ({ StockFilePage: ({ fileId }: { fileId: number }) => <p>Файл склада {fileId}</p> }))
 vi.mock('@/features/marking/stock/StockPage', () => ({ StockPage: ({ onLogout }: { onLogout: () => void }) => <><p>Склад клиента</p><button onClick={onLogout}>Выйти</button></> }))
 vi.mock('@/features/marking/MarkingShipmentsPage', () => ({ MarkingShipmentsPage: () => <p>Передачи карго</p> }))
 
@@ -53,7 +55,8 @@ describe('App: перенаправления клиента', () => {
 
   it('клиент на /marking/stock/12 — остаётся в файле склада', async () => {
     await open('/marking/stock/12', 'client')
-    expect(await screen.findByText('Файл склада')).toBeTruthy()
+    expect(await screen.findByText('Файл склада 12')).toBeTruthy()
+    expect(screen.queryByText('Старый файл склада')).toBeNull()
     expect(window.location.pathname).toBe('/marking/stock/12')
   })
 
@@ -94,7 +97,7 @@ describe('App: склад и передачи — не для сотрудник
     expect(await screen.findByText('Главная')).toBeTruthy()
     expect(window.location.pathname).toBe('/')
     expect(screen.queryByText('Склад клиента')).toBeNull()
-    expect(screen.queryByText('Файл склада')).toBeNull()
+    expect(screen.queryByText(/Файл склада/)).toBeNull()
     expect(screen.queryByText('Передачи карго')).toBeNull()
     expect(screen.queryByText('Передачи клиента')).toBeNull()
   })

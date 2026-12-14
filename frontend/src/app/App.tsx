@@ -15,8 +15,9 @@ import { DataUpdatesPage } from '@/features/dataUpdates/DataUpdatesPage'
 import { MarkingRulesPage } from '@/features/markingRules/MarkingRulesPage'
 import { MarkingPage } from '@/features/marking/MarkingPage'
 import { MarkingListPage } from '@/features/marking/MarkingListPage'
-import { MarkingStockFilePage, MarkingStockPage } from '@/features/marking/MarkingStockPage'
+import { MarkingStockPage } from '@/features/marking/MarkingStockPage'
 import { MarkingShipmentsPage } from '@/features/marking/MarkingShipmentsPage'
+import { StockFilePage } from '@/features/marking/stock/StockFilePage'
 import { StockPage } from '@/features/marking/stock/StockPage'
 import { stockSelection } from '@/features/marking/stock/stockSelection'
 import { CeramicsPage } from '@/features/ceramics/CeramicsPage'
@@ -129,7 +130,7 @@ export function App() {
       ? <MarkingPage key={route.fileId} user={user} fileId={route.fileId} onLogout={() => void logout()} />
       : <MarkingListPage user={user} onLogout={() => void logout()} />
     case 'markingStock': return !onlyMarking(user) ? null : route.fileId
-      ? <MarkingStockFilePage key={route.fileId} user={user} fileId={route.fileId} onLogout={() => void logout()} />
+      ? <StockFilePage key={route.fileId} user={user} fileId={route.fileId} onLogout={() => void logout()} />
       : <StockPage user={user} onLogout={() => void logout()} />
     // Страница истории передач — этап 5; до неё — прежний «Склад», где под файлами полный список передач.
     case 'markingStockTransfers': return !onlyMarking(user) ? null : <MarkingStockPage user={user} onLogout={() => void logout()} />

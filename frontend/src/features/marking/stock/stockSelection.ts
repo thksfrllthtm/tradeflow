@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { ShipmentInput, StockRow } from '../shipmentsApi'
 import { StockFile, stockKey } from './stockModel'
 
@@ -6,8 +7,15 @@ import { StockFile, stockKey } from './stockModel'
 // количество текстом, как в поле ввода. Нет ключа — строка не выбрана.
 export type StockSelection = Record<string, string>
 
-// Число из поля: целое без знаков; иначе (пусто, «2.5», «-1») — 0.
-const codesOf = (text: string) => /^\d+$/.test(text.trim()) ? Number(text) : 0
+// Количество из поля — один разбор для подсчёта и проверки: пробельные символы убираются везде («1 2» — 12);
+// остались не только цифры (пусто, «2.5», «-1») — null.
+function parseCount(text: string) {
+  const clean = text.replace(/\s/g, '')
+  return /^\d+$/.test(clean) ? Number(clean) : null
+}
+
+// Число кодов из поля; неверное количество — 0.
+const codesOf = (text: string) => parseCount(text) ?? 0
 
 // Отметить или снять файлы целиком: каждая строка с остатком — на весь остаток (частичный выбор заменяется).
 export function pickFiles(selection: StockSelection, files: StockFile[], on: boolean): StockSelection {
@@ -20,6 +28,40 @@ export function pickFiles(selection: StockSelection, files: StockFile[], on: boo
     }
   }
   return next
+}
+
+// Отметить или снять строки (одну или показанные поиском): отмеченная получает весь остаток, уже выбранная сохраняет
+// введённое количество; строку без остатка не отметить. Снять — убрать из выбора.
+export function pickRows(selection: StockSelection, rows: StockRow[], on: boolean): StockSelection {
+  let next: StockSelection | null = null
+  for (const row of rows) {
+    const key = stockKey(row)
+    if (on ? row.stock <= 0 || key in selection : !(key in selection)) continue
+    next ??= { ...selection }
+    if (on) next[key] = String(row.stock)
+    else delete next[key]
+  }
+  return next ?? selection
+}
+
+// Самое длинное количество в поле, цифр.
+export const COUNT_DIGITS = 6
+
+// Ввод в поле количества (и вставка): пробелы убираются; остались не только цифры («2.5», «-3», «12шт») или длиннее
+// COUNT_DIGITS — правка не принимается, в поле прежнее значение. Пусто — принимается.
+export function acceptCount(text: string, previous: string) {
+  const clean = text.replace(/\s/g, '')
+  return /^\d*$/.test(clean) && clean.length <= COUNT_DIGITS ? clean : previous
+}
+
+// Ошибка количества строки, '' — годится. Количество — целое от 1 до остатка; ведущие нули не мешают («007» — 7).
+// Её же проверяет отправка.
+export function countError(text: string, stock: number) {
+  const count = parseCount(text)
+  if (count === null) return 'Укажите количество'
+  if (count < 1) return 'Минимум 1'
+  if (count > stock) return `На складе только ${formatRuNumber(stock)}`
+  return ''
 }
 
 // Набор позиций — вместо прежнего выбора («Отправить снова»).
@@ -89,6 +131,11 @@ export const stockSelection = {
     return () => { listeners.delete(listener) }
   },
   pickFiles: (files: StockFile[], on: boolean) => commit(pickFiles(current, files, on)),
+  pickRows: (rows: StockRow[], on: boolean) => commit(pickRows(current, rows, on)),
+  // Количество выбранной строки текстом, как в поле; невыбранную не трогает.
+  setCount: (key: string, text: string) => {
+    if (key in current && current[key] !== text) commit({ ...current, [key]: text })
+  },
   replace: (items: ShipmentInput[]) => commit(selectionOf(items)),
   reset: () => commit(Object.keys(current).length === 0 ? current : {}),
   reconcile: (rows: StockRow[]) => commit(reconcileSelection(current, rows)),

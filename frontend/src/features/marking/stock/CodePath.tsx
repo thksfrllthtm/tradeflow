@@ -16,14 +16,16 @@ function StopDot({ stop, empty }: { stop: Stop; empty?: boolean }) {
   return <span className={empty ? 'stk-dot empty' : `stk-dot ${stop}`} aria-hidden="true">{!empty && stop === 'accepted' && <CheckIcon size={10} />}</span>
 }
 
-// total — итоги над списком: название остановки сверху, крупное число, пояснение снизу; пустая — серый 0.
-// Иначе строка файла: «240 на складе», пустая остановка — полый кружок без числа (число — только для диктора).
-export function CodePath({ counts, total }: { counts: CodeCounts; total?: boolean }) {
-  return <div className={total ? 'stk-path total' : 'stk-path'}>
+// Варианты: total — итоги над списком файлов: название остановки сверху, крупное число, пояснение снизу, пустая — серый 0;
+// без варианта — строка файла на «Складе»: «240 на складе»; head — то же крупно, в шапке страницы файла; cell — ячейка
+// строки файла: только число (подпись — в шапке столбца и для диктора). Кроме total, пустая остановка — полый кружок
+// без числа (число — только для диктора).
+export function CodePath({ counts, variant }: { counts: CodeCounts; variant?: 'total' | 'head' | 'cell' }) {
+  return <div className={variant ? `stk-path ${variant}` : 'stk-path'}>
     {STOPS.map((stop, index) => {
       const count = counts[stop.key]
       const line = index < STOPS.length - 1 && <span className="stk-line" aria-hidden="true" />
-      if (total) return <div key={stop.key} className="stk-stop">
+      if (variant === 'total') return <div key={stop.key} className="stk-stop">
         <span className="stk-stop-title">{stop.title}</span>
         <span className="stk-stop-track">
           <StopDot stop={stop.key} empty={count === 0} />
@@ -35,6 +37,7 @@ export function CodePath({ counts, total }: { counts: CodeCounts; total?: boolea
       return <div key={stop.key} className="stk-stop stk-stop-track">
         <StopDot stop={stop.key} empty={count === 0} />
         {count === 0 ? <span className="sr-only">0 {stop.short}</span>
+          : variant === 'cell' ? <span className="stk-stop-count"><b>{formatRuNumber(count)}</b><span className="sr-only"> {stop.short}</span></span>
           : <span className="stk-stop-count"><b>{formatRuNumber(count)}</b> {stop.short}</span>}
         {line}
       </div>

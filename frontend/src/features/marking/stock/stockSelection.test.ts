@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { StockRow } from '../shipmentsApi'
 import { stockFiles } from './stockModel'
-import { filePick, pickFiles, reconcileSelection, selectionSummary, stockSelection } from './stockSelection'
+import { acceptCount, countError, filePick, pickFiles, pickRows, reconcileSelection, selectionSummary, stockSelection } from './stockSelection'
 
 const stockRow = (fileId: number, sourceRow: number, stock: number): StockRow =>
   ({ fileId, sourceRow, stock, fileName: `файл ${fileId}.xlsx`, fileCreatedAt: '', name: '', article: '', sizes: '', sent: 0, accepted: 0 })
@@ -45,6 +45,10 @@ describe('подсчёт выбора', () => {
     expect(selectionSummary({ '1:5': '12', '1:6': '10', '2:3': '25', '14:2': '1' })).toEqual({ files: 3, rows: 4, codes: 48 })
     expect(selectionSummary({})).toEqual({ files: 0, rows: 0, codes: 0 })
   })
+
+  it('количество разбирается так же, как при проверке поля: «1 2» — 12 кодов, «2.5» — 0', () => {
+    expect(selectionSummary({ '1:5': '1 2', '1:6': '2.5' })).toEqual({ files: 1, rows: 2, codes: 12 })
+  })
 })
 
 describe('сверка с остатками', () => {
@@ -84,5 +88,44 @@ describe('общее хранилище выбора', () => {
     unsubscribe()
     stockSelection.pickFiles([file2], true)
     expect(listener).toHaveBeenCalledTimes(calls + 1)
+  })
+})
+
+describe('выбор строк', () => {
+  it('отметить: весь остаток; уже выбранная сохраняет своё количество; без остатка не отметить; снять — убрать', () => {
+    const [a, b, empty] = rows()
+    expect(pickRows({}, [a], true)).toEqual({ '1:5': '30' })
+    expect(pickRows({ '1:5': '7', '2:3': '' }, [a, b, empty], true)).toEqual({ '1:5': '7', '1:6': '10', '2:3': '' })
+    expect(pickRows({ '1:5': '7', '1:6': '10', '2:3': '1' }, [a, b], false)).toEqual({ '2:3': '1' })
+  })
+
+  it('ничего не изменилось — тот же объект', () => {
+    const selection = { '1:5': '30' }
+    expect(pickRows(selection, [rows()[0]], true)).toBe(selection)
+    expect(pickRows(selection, [rows()[1]], false)).toBe(selection)
+  })
+
+  it('хранилище: количество задаётся только выбранной строке', () => {
+    stockSelection.pickRows([rows()[0]], true)
+    stockSelection.setCount('1:5', '')
+    stockSelection.setCount('1:6', '3')
+    expect(stockSelection.get()).toEqual({ '1:5': '' })
+  })
+})
+
+describe('количество', () => {
+  it.each([
+    ['', 25, 'Укажите количество'], ['   ', 25, 'Укажите количество'], ['0', 25, 'Минимум 1'], ['00', 25, 'Минимум 1'],
+    ['26', 25, 'На складе только 25'], ['1500', 1234, 'На складе только 1 234'], ['1', 25, ''], ['25', 25, ''], ['007', 25, ''], [' 12 ', 25, ''],
+    ['2.5', 25, 'Укажите количество'], ['-3', 25, 'Укажите количество'], ['1 2', 25, ''], ['1 2', 5, 'На складе только 5'],
+  ])('«%s» при остатке %i — «%s»', (text, stock, error) => {
+    expect(countError(text, stock)).toBe(error)
+  })
+
+  it.each([
+    ['12', '5', '12'], ['', '5', ''], [' 25 ', '5', '25'], ['1 000', '5', '1000'], ['007', '5', '007'],
+    ['12.5', '5', '5'], ['2,5', '5', '5'], ['-3', '5', '5'], ['12шт', '5', '5'], ['abc', '5', '5'], ['1234567', '123456', '123456'],
+  ])('ввод «%s» поверх «%s» — в поле «%s»', (text, previous, shown) => {
+    expect(acceptCount(text, previous)).toBe(shown)
   })
 })

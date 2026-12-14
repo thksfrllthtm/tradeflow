@@ -49,6 +49,15 @@ export function stockGroups(files: StockFile[]) {
   return { ready: files.filter((file) => file.stock > 0), done: files.filter((file) => file.stock === 0) }
 }
 
+// «10.12.2026» по местному времени; нет даты — пусто.
+export const dateText = (iso: string) => iso ? new Date(iso).toLocaleDateString('ru-RU') : ''
+
+// Поиск строки файла по наименованию и артикулу без учёта регистра.
+export function rowMatches(row: Pick<StockRow, 'name' | 'article'>, query: string) {
+  const needle = query.trim().toLowerCase()
+  return needle === '' || row.name.toLowerCase().includes(needle) || row.article.toLowerCase().includes(needle)
+}
+
 // Поиск файла по имени без учёта регистра.
 export function fileMatches(file: StockFile, query: string) {
   const needle = query.trim().toLowerCase()
