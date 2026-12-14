@@ -50,6 +50,17 @@ type FileRepository interface {
 	ReleaseMarkingFile(ctx context.Context, id, userID int64) error
 	AssignMarkingFile(ctx context.Context, id, userID int64) error
 	UserByID(ctx context.Context, id int64) (repository.User, error)
+	// Склад клиента и передачи кодов карго (shipments.go).
+	MarkingStock(ctx context.Context, clientID int64) ([]repository.MarkingStockRow, error)
+	MarkingFileTables(ctx context.Context, ids []int64) (map[int64]repository.JSON, error)
+	MarkingCargos(ctx context.Context) ([]repository.MarkingCargo, error)
+	CreateMarkingShipment(ctx context.Context, clientID, cargoID int64, items []repository.MarkingShipmentItem) (int64, error)
+	MarkingShipments(ctx context.Context, userID int64, cargo bool) ([]repository.MarkingShipment, error)
+	MarkingShipment(ctx context.Context, id int64) (repository.MarkingShipment, error)
+	AcceptMarkingShipment(ctx context.Context, id, cargoID int64) error
+	RejectMarkingShipment(ctx context.Context, id, cargoID int64, note string) error
+	MarkingShipmentCodes(ctx context.Context, id int64) ([]repository.MarkingCode, error)
+	MarkingRowsShipped(ctx context.Context, fileID int64, rows []int) (bool, error)
 }
 
 // SourceStore — исходные Excel (photostore.Store): выключенное хранилище пишет "" без ошибки, читает и удаляет
@@ -563,6 +574,19 @@ func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []R
 	for _, row := range savedRows {
 		if row.Marks > 0 && !present[row.SourceRow] {
 			removed = append(removed, row.SourceRow)
+		}
+	}
+	// Коды удалённых строк удаляются после записи таблицы: переданные карго не удалятся (триггер БД), так что проверка —
+	// до записи, иначе таблица сохранилась бы без строки, чьи коды остались у карго.
+	// ponytail: передача между проверкой и удалением кодов оставит такие коды без строки (удаление — только в журнал);
+	// общая транзакция таблицы и кодов, если это станет заметно.
+	if len(removed) > 0 {
+		shipped, err := s.files.MarkingRowsShipped(ctx, id, removed)
+		if err != nil {
+			return nil, false, err
+		}
+		if shipped {
+			return nil, false, &ConflictError{Message: ShippedRowsMessage}
 		}
 	}
 	var stored []Remark

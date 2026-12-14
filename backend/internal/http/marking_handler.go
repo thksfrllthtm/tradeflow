@@ -20,7 +20,8 @@ import (
 
 const markingMaxFileBytes = 200 << 20
 
-// markingError — ошибка пользователя 400, нет файла 404, лист сменили — 409, остальное — 500. Списки значений:
+// markingError — ошибка пользователя 400, нет файла 404, лист сменили или запись удалила бы коды, переданные карго
+// (смена статуса строки, удаление строки или заказа, смена листа), — 409, остальное — 500. Списки значений:
 // поле не список и неверное значение — 400, нет среди добавленных — 404, встроенное, дубль, значение в правиле,
 // потолок добавленных — 409.
 func markingError(c *gin.Context, err error) {
@@ -31,6 +32,8 @@ func markingError(c *gin.Context, err error) {
 		badRequest(c, validation.Message, validation.Field)
 	case errors.As(err, &conflict):
 		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"message": conflict.Message}})
+	case errors.Is(err, repository.ErrMarkingCodesShipped):
+		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"message": marking.ShippedRowsMessage}})
 	case errors.Is(err, marking.ErrOptionField):
 		badRequest(c, err.Error(), "field")
 	case errors.Is(err, marking.ErrOptionValue):

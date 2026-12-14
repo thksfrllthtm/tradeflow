@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { User } from '@/shared/types/user'
 import { AppHeader } from './AppHeader'
@@ -37,5 +37,37 @@ describe('AppHeader: клиент', () => {
     expect(screen.queryByRole('button', { name: /Коды ТН ВЭД|Инструменты/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /Справочник/ })).toBeNull()
     expect(screen.getByRole('button', { name: /Профиль/ })).toBeTruthy()
+  })
+
+  it('в разделах «Маркировки» и «Склад», «Передач» нет; открытый раздел отмечен', () => {
+    render(<AppHeader user={user('client')} section="markingStock" onLogout={() => {}} />)
+
+    const links = within(screen.getByRole('navigation', { name: 'Разделы' })).getAllByRole('link')
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['Маркировки', '/marking'], ['Склад', '/marking/stock']])
+    expect(screen.getByRole('link', { name: 'Склад' }).getAttribute('aria-current')).toBe('page')
+    expect(screen.queryByRole('link', { name: 'Передачи' })).toBeNull()
+  })
+})
+
+describe('AppHeader: карго', () => {
+  it('в шапке только «Передачи» и профиль: без «Главной», «Маркировок», «Склада», групп разделов и «Справочника»', () => {
+    render(<AppHeader user={user('cargo')} section="markingShipments" onLogout={() => {}} />)
+
+    const links = within(screen.getByRole('navigation', { name: 'Разделы' })).getAllByRole('link')
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['Передачи', '/marking/shipments']])
+    expect(screen.getByRole('link', { name: 'Передачи' }).getAttribute('aria-current')).toBe('page')
+    expect(screen.queryByRole('link', { name: 'Главная' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Маркировки' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Склад' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Коды ТН ВЭД|Инструменты|Администрирование/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Справочник/ })).toBeNull()
+    expect(screen.getByRole('button', { name: /Профиль/ })).toBeTruthy()
+  })
+
+  it.each(['admin', 'invoicer', 'importer', 'moderator'] as const)('%s не видит «Склад» и «Передачи»', (role) => {
+    render(<AppHeader user={user(role)} section="home" onLogout={() => {}} />)
+
+    expect(screen.queryByRole('link', { name: 'Склад' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Передачи' })).toBeNull()
   })
 })

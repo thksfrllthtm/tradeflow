@@ -1694,7 +1694,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       </Popover>}
       {photo && <PhotoLightbox photos={[photo]} startIndex={0} onClose={() => setPhoto('')} />}
       {marksOf && <MarksDialog fileId={fileId} index={marksOf.index} sourceRow={marksOf.sourceRow} onClose={() => setMarksOf(null)} />}
-      {rejecting && <RejectDialog count={pickedIndexes.length} onCancel={() => setRejecting(false)}
+      {rejecting && <RejectDialog title={`Отклонить строк: ${pickedIndexes.length}`} onCancel={() => setRejecting(false)}
         onReject={(note) => { setRejecting(false); void setStage({ rows: pickedRows(), stage: 'rejected', note }) }} />}
     </section>
   </main>
@@ -1791,11 +1791,11 @@ function MarksDialog({ fileId, index, sourceRow, onClose }: { fileId: number; in
   </Modal>
 }
 
-// Окошко причины отказа для выбранных строк (count): причина обязательна, до 500 знаков.
-function RejectDialog({ count, onCancel, onReject }: { count: number; onCancel: () => void; onReject: (note: string) => void }) {
+// Окошко причины отказа (выбранных строк, передачи кодов у карго): причина обязательна, до 500 знаков.
+export function RejectDialog({ title, onCancel, onReject }: { title: string; onCancel: () => void; onReject: (note: string) => void }) {
   const [note, setNote] = useState('')
   const ready = note.trim() !== ''
-  return <Modal title={`Отклонить строк: ${count}`} width={440} onClose={onCancel}
+  return <Modal title={title} width={440} onClose={onCancel}
     footer={<>
       <Button variant="secondary" onClick={onCancel}>Отмена</Button>
       <Button type="submit" form="mk-reject-form" disabled={!ready}>Отклонить</Button>

@@ -1,0 +1,105 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Shipment, StockRow, shipmentsApi } from './shipmentsApi'
+
+// Настоящий shipmentsApi: сеть подменена — fetch возвращает заготовленный ответ, запрос разбирается из вызова.
+const fetchMock = vi.fn()
+
+beforeEach(() => {
+  fetchMock.mockReset()
+  fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
+  vi.stubGlobal('fetch', fetchMock)
+})
+afterEach(() => { vi.unstubAllGlobals() })
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+
+// Адрес, метод и тело последнего запроса.
+function sent() {
+  const [url, init] = fetchMock.mock.calls[fetchMock.mock.calls.length - 1] as [string, RequestInit]
+  return { url, method: init.method ?? 'GET', body: init.body }
+}
+
+const stockRow: StockRow = { fileId: 1, fileName: 'заказ.xlsx', fileCreatedAt: '2026-12-10T08:00:00Z', sourceRow: 5, name: 'Кроссовки', article: 'NB-574', sizes: '36-41',
+  stock: 500, sent: 0, accepted: 0 }
+const shipment: Shipment = { id: 4, status: 'sent', note: '', clientId: 3, clientName: 'ИП Сёмин', cargoId: 7, cargoName: 'Карго Алматы', codeCount: 300,
+  createdAt: '2026-12-14T10:00:00Z', decidedAt: null, items: [{ fileId: 1, fileName: 'заказ.xlsx', sourceRow: 5, name: 'Кроссовки', article: 'NB-574', sizes: '36-41', count: 300 }] }
+
+describe('shipmentsApi.stock и cargos', () => {
+  it('GET склада — строки из rows; пустой ответ — пустой список', async () => {
+    fetchMock.mockResolvedValue(json({ rows: [stockRow] }))
+    expect(await shipmentsApi.stock()).toEqual([stockRow])
+    expect(sent()).toMatchObject({ url: '/api/marking/stock', method: 'GET', body: undefined })
+
+    fetchMock.mockResolvedValue(json({}))
+    expect(await shipmentsApi.stock()).toEqual([])
+  })
+
+  it('GET карго — из cargos; пустой ответ — пустой список', async () => {
+    fetchMock.mockResolvedValue(json({ cargos: [{ id: 7, name: 'Карго Алматы' }] }))
+    expect(await shipmentsApi.cargos()).toEqual([{ id: 7, name: 'Карго Алматы' }])
+    expect(sent()).toMatchObject({ url: '/api/marking/cargos', method: 'GET' })
+
+    fetchMock.mockResolvedValue(json({}))
+    expect(await shipmentsApi.cargos()).toEqual([])
+  })
+})
+
+describe('shipmentsApi.shipments', () => {
+  it('GET передач — из shipments; пустой ответ — пустой список', async () => {
+    fetchMock.mockResolvedValue(json({ shipments: [shipment] }))
+    expect(await shipmentsApi.shipments()).toEqual([shipment])
+    expect(sent()).toMatchObject({ url: '/api/marking/shipments', method: 'GET' })
+
+    fetchMock.mockResolvedValue(json({}))
+    expect(await shipmentsApi.shipments()).toEqual([])
+  })
+
+  it('передача без items (null или нет поля) — пустой состав', async () => {
+    const bare: Partial<Shipment> = { ...shipment }
+    delete bare.items
+    fetchMock.mockResolvedValue(json({ shipments: [{ ...bare, items: null }, { ...bare, id: 5 }] }))
+
+    expect((await shipmentsApi.shipments()).map((item) => [item.id, item.items])).toEqual([[4, []], [5, []]])
+  })
+})
+
+describe('shipmentsApi.send', () => {
+  it('POST cargoId и позиции; ответ — созданная передача', async () => {
+    fetchMock.mockResolvedValue(json(shipment, 201))
+
+    expect(await shipmentsApi.send(7, [{ fileId: 1, sourceRow: 5, count: 300 }, { fileId: 2, sourceRow: 3, count: 1 }])).toEqual(shipment)
+    const request = sent()
+    expect(request.url).toBe('/api/marking/shipments')
+    expect(request.method).toBe('POST')
+    expect(JSON.parse(request.body as string)).toEqual({ cargoId: 7, items: [{ fileId: 1, sourceRow: 5, count: 300 }, { fileId: 2, sourceRow: 3, count: 1 }] })
+  })
+
+  it('409 — ошибка со status 409 и сообщением сервера', async () => {
+    fetchMock.mockResolvedValue(json({ error: { message: 'На складе меньше кодов, чем вы отправляете' } }, 409))
+
+    await expect(shipmentsApi.send(7, [{ fileId: 1, sourceRow: 5, count: 900 }])).rejects.toMatchObject({ status: 409, message: 'На складе меньше кодов, чем вы отправляете' })
+  })
+})
+
+describe('shipmentsApi.accept, reject и codesUrl', () => {
+  it('accept — POST без тела; reject — POST с причиной; ответ — передача', async () => {
+    fetchMock.mockResolvedValue(json({ ...shipment, status: 'accepted' }))
+    expect((await shipmentsApi.accept(4)).status).toBe('accepted')
+    expect(sent()).toMatchObject({ url: '/api/marking/shipments/4/accept', method: 'POST', body: undefined })
+
+    fetchMock.mockResolvedValue(json({ ...shipment, status: 'rejected', note: 'Не тот товар' }))
+    expect(await shipmentsApi.reject(4, 'Не тот товар')).toMatchObject({ status: 'rejected', note: 'Не тот товар' })
+    expect(sent()).toMatchObject({ url: '/api/marking/shipments/4/reject', method: 'POST' })
+    expect(JSON.parse(sent().body as string)).toEqual({ note: 'Не тот товар' })
+  })
+
+  it('409 у accept — сообщение сервера как есть', async () => {
+    fetchMock.mockResolvedValue(json({ error: { message: 'Передача уже решена' } }, 409))
+
+    await expect(shipmentsApi.accept(4)).rejects.toThrow('Передача уже решена')
+  })
+
+  it('адрес кодов принятой передачи', () => {
+    expect(shipmentsApi.codesUrl(4)).toBe('/api/marking/shipments/4/codes')
+  })
+})

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canCeramics, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, onlyMarking, Role, roleLabels, User } from './user'
+import { canCeramics, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, onlyMarking, onlyShipments, Role, roleLabels, User } from './user'
 
 const as = (role: Role): User => ({ id: 1, name: 'Сотрудник', email: 'user@example.com', role })
 
@@ -62,6 +62,19 @@ describe('клиент', () => {
     expect(roleLabels.client).toBe('Клиент')
   })
   it('у остальных ролей onlyMarking нет', () => {
-    for (const role of ['admin', 'invoicer', 'translator', 'broker', 'accountant', 'importer', 'moderator'] as const) expect(onlyMarking(as(role))).toBe(false)
+    for (const role of ['admin', 'invoicer', 'translator', 'broker', 'accountant', 'importer', 'moderator', 'cargo'] as const) expect(onlyMarking(as(role))).toBe(false)
+  })
+})
+
+describe('карго', () => {
+  it('не видит ни одного раздела, кроме «Передач»', () => {
+    const cargo = as('cargo')
+    expect([canMark(cargo), canEstimate(cargo), canCeramics(cargo), canSeeCodeBase(cargo), canUtilFee(cargo), canExportCheck(cargo), canTranslate(cargo), canUseNCT(cargo), onlyMarking(cargo)])
+      .toEqual([false, false, false, false, false, false, false, false, false])
+    expect(onlyShipments(cargo)).toBe(true)
+    expect(roleLabels.cargo).toBe('Карго')
+  })
+  it('у остальных ролей onlyShipments нет', () => {
+    for (const role of ['admin', 'invoicer', 'translator', 'broker', 'accountant', 'importer', 'moderator', 'client'] as const) expect(onlyShipments(as(role))).toBe(false)
   })
 })

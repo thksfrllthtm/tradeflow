@@ -14,6 +14,8 @@ import { useEffect, useState } from 'react'
 //   /documents-base         — база документов: ответы «Документы для ввоза» по кодам, справки и акты (только администратор)
 //   /data-updates            — обновление данных: номенклатура, перечень РК, антидемпинг, СУР, ТРОИС (только администратор)
 //   /marking[/id]            — маркировки: Excel поставщика → таблица для m-ark.asia: файлы или файл (клиенту свои, администратору все)
+//   /marking/stock           — склад кодов клиента и отправка их карго (только клиент)
+//   /marking/shipments       — передачи кодов, адресованные карго: принять, отклонить, скачать (только карго)
 //   /ceramics[/base]         — подбор наименования и цены керамики (отдельно от смет)
 //   /util-fee                — калькулятор утильсбора
 //   /export-check            — сверка инвойса с экспортной декларацией КНР
@@ -34,6 +36,8 @@ type Route =
   | { page: 'dataUpdates' }
   | { page: 'markingRules' }
   | { page: 'marking'; fileId: number | null }
+  | { page: 'markingStock' }
+  | { page: 'markingShipments' }
   | { page: 'ceramics'; tab: 'match' | 'base' }
   | { page: 'utilFee' }
   | { page: 'exportCheck' }
@@ -56,6 +60,8 @@ export const paths = {
   dataUpdates: '/data-updates',
   markingRules: '/marking-rules',
   marking: (id?: number | null) => id ? `/marking/${id}` : '/marking',
+  markingStock: '/marking/stock',
+  markingShipments: '/marking/shipments',
   ceramics: '/ceramics',
   ceramicsBase: '/ceramics/base',
   utilFee: '/util-fee',
@@ -82,6 +88,8 @@ export function parseRoute(pathname: string): Route | null {
   if (path === paths.documentsBase) return { page: 'documentsBase' }
   if (path === paths.dataUpdates) return { page: 'dataUpdates' }
   if (path === paths.markingRules) return { page: 'markingRules' }
+  if (path === paths.markingStock) return { page: 'markingStock' }
+  if (path === paths.markingShipments) return { page: 'markingShipments' }
   const markingFile = /^\/marking(?:\/(\d+))?$/.exec(path)
   if (markingFile) return { page: 'marking', fileId: markingFile[1] ? Number(markingFile[1]) : null }
   if (path === paths.ceramics) return { page: 'ceramics', tab: 'match' }

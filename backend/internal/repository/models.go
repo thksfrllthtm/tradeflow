@@ -65,11 +65,12 @@ const (
 	RoleImporter   = "importer"   // «Импортер»: только «Маркировки» (свои заказы и отправленные клиентами на модерацию) и «Коды ТН ВЭД»
 	RoleClient     = "client"     // «Клиент»: только «Маркировки», свои заказы, без столбцов правила
 	RoleModerator  = "moderator"  // права инвойсера плюс «Маркировки» (свои файлы, без решений и настроек)
+	RoleCargo      = "cargo"      // «Карго»: только передачи кодов маркировки от клиентов (принять, отклонить, выгрузить коды)
 )
 
 func ValidRole(role string) bool {
 	switch role {
-	case RoleAdmin, RoleInvoicer, RoleTranslator, RoleBroker, RoleAccountant, RoleImporter, RoleModerator, RoleClient:
+	case RoleAdmin, RoleInvoicer, RoleTranslator, RoleBroker, RoleAccountant, RoleImporter, RoleModerator, RoleClient, RoleCargo:
 		return true
 	}
 	return false

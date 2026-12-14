@@ -255,9 +255,9 @@ func (r *Repository) SaveMarkingTable(ctx context.Context, file *MarkingFile, wi
 
 // ReplaceMarkingSheet — таблица, разобранная заново по другому листу: проверка, счётчики этапов, отметка правила и
 // доступ клиента к маркировкам сбрасываются; коды строк прежнего листа удаляются той же транзакцией (статусы, поставленные между записью и удалением,
-// иначе остались бы без кодов).
+// иначе остались бы без кодов). Коды в передаче карго — ErrMarkingCodesShipped, ничего не записано.
 func (r *Repository) ReplaceMarkingSheet(ctx context.Context, file *MarkingFile) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return (&Repository{db: tx}).replaceMarkingSheet(ctx, file) })
+	return markingCodesShipped(r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return (&Repository{db: tx}).replaceMarkingSheet(ctx, file) }))
 }
 
 // replaceMarkingSheet — записи ReplaceMarkingSheet в r.db (внутри транзакции); файла нет — ErrNotFound, коды не трогаются.
@@ -291,7 +291,8 @@ func (MarkingCode) TableName() string { return "marking_codes" }
 // SaveMarkingStages — статусы строк одной транзакцией: таблица и счётчики processing, received, rejected (file), только
 // если заказ не менялся с чтения (updated_at — прочитанное значение, условие в самом UPDATE; иначе ErrMarkingChanged,
 // ничего не записано); затем коды строк removed удаляются, codes вставляются. Статусы изменились (removed или codes не
-// пусты) — доступ клиента к маркировкам закрывается: их снова проверяют и открывают (OpenMarkingMarks).
+// пусты) — доступ клиента к маркировкам закрывается: их снова проверяют и открывают (OpenMarkingMarks). Код строки
+// removed в передаче карго — ErrMarkingCodesShipped, ничего не записано.
 // ponytail: нарушение уникальности кода — обычная ошибка (повтор 13 случайных знаков из 80 практически невозможен);
 // повторять выдачу с новыми кодами, если такое случится.
 func (r *Repository) SaveMarkingStages(ctx context.Context, file *MarkingFile, updatedAt time.Time, removed []int, codes []MarkingCode) error {
@@ -302,7 +303,7 @@ func (r *Repository) SaveMarkingStages(ctx context.Context, file *MarkingFile, u
 	if len(removed) > 0 || len(codes) > 0 {
 		values["marks_opened_at"] = nil
 	}
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Model(&MarkingFile{}).Where("id = ? AND updated_at = ?", file.ID, updatedAt).Updates(values)
 		if result.Error != nil {
 			return fmt.Errorf("save marking stages: %w", result.Error)
@@ -322,6 +323,7 @@ func (r *Repository) SaveMarkingStages(ctx context.Context, file *MarkingFile, u
 		}
 		return nil
 	})
+	return markingCodesShipped(err)
 }
 
 // OpenMarkingMarks — открыть маркировки заказа клиенту (marks_opened_at — сейчас), только если заказ на модерации и не
@@ -344,12 +346,13 @@ func (r *Repository) MarkingCodes(ctx context.Context, fileID int64, sourceRow i
 	return codes, err
 }
 
-// DeleteMarkingCodes — удалить коды строк rows файла; rows пуст — ничего.
+// DeleteMarkingCodes — удалить коды строк rows файла; rows пуст — ничего. Код в передаче карго —
+// ErrMarkingCodesShipped, ничего не удалено.
 func (r *Repository) DeleteMarkingCodes(ctx context.Context, fileID int64, rows []int) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).Where("file_id = ? AND source_row IN ?", fileID, rows).Delete(&MarkingCode{}).Error
+	return markingCodesShipped(r.db.WithContext(ctx).Where("file_id = ? AND source_row IN ?", fileID, rows).Delete(&MarkingCode{}).Error)
 }
 
 // MarkMarkingRulesApplied — отметка «Заполнить по правилу» (rules_applied_at — сейчас), только если лист записи — sheet
@@ -489,10 +492,12 @@ func (r *Repository) AssignMarkingFile(ctx context.Context, id, userID int64) er
 		[]any{RoleImporter}, ErrMarkingOwnerImporter)
 }
 
+// DeleteMarkingFile — удалить файл (коды — каскадом); нет — ErrNotFound, есть коды в передаче карго —
+// ErrMarkingCodesShipped, ничего не удалено.
 func (r *Repository) DeleteMarkingFile(ctx context.Context, id int64) error {
 	result := r.db.WithContext(ctx).Exec(`DELETE FROM marking_files WHERE id = ?`, id)
 	if result.Error == nil && result.RowsAffected == 0 {
 		return ErrNotFound
 	}
-	return result.Error
+	return markingCodesShipped(result.Error)
 }

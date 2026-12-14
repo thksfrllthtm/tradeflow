@@ -34,7 +34,8 @@ func (s *Server) requireUser(c *gin.Context) {
 // sectionPrefixes — белые списки ролей с ограниченным доступом; любой другой (и новый) раздел им закрыт.
 // Импортер: вход, «Маркировки», чат справки на главной (фото его вопросов — тоже) и группа «Коды ТН ВЭД» (номенклатура
 // с антидемпингом и СУР, база решений, справочник товаров, ТРОИС); права внутри — как у бухгалтера: админские
-// действия закрывает requireAdmin, подбор по сметам — requireEstimates. Клиент: только вход и «Маркировки».
+// действия закрывает requireAdmin, подбор по сметам — requireEstimates. Клиент: только вход и «Маркировки». Карго: только
+// вход и передачи кодов (ни файлов «Маркировок», ни склада клиента).
 var sectionPrefixes = map[string][]string{
 	repository.RoleImporter: {
 		"/api/auth", "/api/marking", "/api/tnved-agent", "/api/photos",
@@ -42,6 +43,7 @@ var sectionPrefixes = map[string][]string{
 		"/api/product-directory", "/api/trademarks",
 	},
 	repository.RoleClient: {"/api/auth", "/api/marking"},
+	repository.RoleCargo:  {"/api/auth", "/api/marking/shipments"},
 }
 
 // sectionAllowed — открыт ли маршрут (c.FullPath()) роли: роль без белого списка — да; иначе префикс целиком или с «/»
@@ -139,7 +141,7 @@ func (s *Server) requireMarkingFile(c *gin.Context) {
 	c.Next()
 }
 
-// requireRoles follows requireMarking on a route open only to these roles; anyone else gets 403 with message.
+// requireRoles follows requireMarking (or requireUser) on a route open only to these roles; anyone else gets 403 with message.
 func requireRoles(message string, roles ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !slices.Contains(roles, currentUser(c).Role) {

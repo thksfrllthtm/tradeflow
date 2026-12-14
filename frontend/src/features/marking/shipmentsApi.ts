@@ -1,0 +1,44 @@
+import { request } from '@/shared/api/client'
+
+// Строка склада клиента — одна строка заказа (fileId, sourceRow), чьи коды сотрудник открыл клиенту: stock — кодов на
+// складе, sent — отправлено карго и ждёт приёмки, accepted — принято карго. Порядок задаёт сервер.
+export type StockRow = { fileId: number; fileName: string; fileCreatedAt: string; sourceRow: number; name: string; article: string; sizes: string; stock: number; sent: number; accepted: number }
+export type Cargo = { id: number; name: string }
+// Позиция передачи: сколько кодов строки заказа (count) ушло карго.
+export type ShipmentItem = { fileId: number; fileName: string; sourceRow: number; name: string; article: string; sizes: string; count: number }
+// sent — ждёт приёмки, accepted — карго принял (коды можно скачать), rejected — отклонил (note — причина, коды вернулись на склад).
+export type ShipmentStatus = 'sent' | 'accepted' | 'rejected'
+export type Shipment = {
+  id: number
+  status: ShipmentStatus
+  note: string
+  clientId: number
+  clientName: string
+  cargoId: number
+  cargoName: string
+  codeCount: number
+  createdAt: string
+  decidedAt: string | null
+  items: ShipmentItem[]
+}
+export type ShipmentInput = { fileId: number; sourceRow: number; count: number }
+
+const shipmentPath = (id: number) => `/api/marking/shipments/${id}`
+
+// Склад кодов клиента и передачи их карго. Склад, список карго и отправка — только клиенту; приёмка, отказ и
+// скачивание — только карго; список передач — каждому свои (клиенту отправленные им, карго — адресованные ему).
+export const shipmentsApi = {
+  stock: () => request<{ rows?: StockRow[] }>('/api/marking/stock').then((body) => body.rows ?? []),
+  cargos: () => request<{ cargos?: Cargo[] }>('/api/marking/cargos').then((body) => body.cargos ?? []),
+  // Ошибка проверки — 400; на складе меньше кодов, чем просят, — 409 (склад нужно перечитать).
+  send: (cargoId: number, items: ShipmentInput[]) =>
+    request<Shipment>('/api/marking/shipments', { method: 'POST', body: JSON.stringify({ cargoId, items }) }),
+  // Новые сверху.
+  shipments: () => request<{ shipments?: Shipment[] }>('/api/marking/shipments').then((body) => (body.shipments ?? []).map((item) => ({ ...item, items: item.items ?? [] }))),
+  // Уже решена — 409.
+  accept: (id: number) => request<Shipment>(`${shipmentPath(id)}/accept`, { method: 'POST' }),
+  // Причина обязательна, до 500 знаков.
+  reject: (id: number, note: string) => request<Shipment>(`${shipmentPath(id)}/reject`, { method: 'POST', body: JSON.stringify({ note }) }),
+  // Коды принятой передачи файлом CSV — адрес для <a href download> (cookie того же домена).
+  codesUrl: (id: number) => `${shipmentPath(id)}/codes`,
+}

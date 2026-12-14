@@ -1,0 +1,127 @@
+package httpapi
+
+// Склад кодов клиента и передачи кодов карго (роли — requireRoles на маршрутах): склад, список карго и отправка —
+// клиенту, принять, отклонить и выгрузить коды — карго, список передач — обоим (каждому свои).
+
+import (
+	"fmt"
+	"net/http"
+
+	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
+	"github.com/gin-gonic/gin"
+)
+
+// shipmentError — как markingError, но нет записи — 404 с missing (заказ или передача).
+func shipmentError(c *gin.Context, err error, missing string) {
+	if service.IsNotFound(err) {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": missing}})
+		return
+	}
+	markingError(c, err)
+}
+
+// markingStock — склад клиента: {"rows":[…]} по строке на строку его открытых заказов с кодами.
+func (s *Server) markingStock(c *gin.Context) {
+	rows, err := s.marking.Stock(c.Request.Context(), currentUser(c).ID)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"rows": rows})
+}
+
+// markingCargos — {"cargos":[{"id","name"}]}: кому клиент может отправить коды.
+func (s *Server) markingCargos(c *gin.Context) {
+	cargos, err := s.marking.Cargos(c.Request.Context())
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"cargos": cargos})
+}
+
+// createMarkingShipment — JSON {"cargoId":7,"items":[{"fileId":1,"sourceRow":5,"count":300}]}: передача кодов карго,
+// ответ 201 — передача. Ошибка проверки или не тот карго — 400, заказа нет или чужой — 404, заказ не открыт клиенту
+// или кодов на складе меньше — 409.
+func (s *Server) createMarkingShipment(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
+	var input struct {
+		CargoID int64                            `json:"cargoId"`
+		Items   []repository.MarkingShipmentItem `json:"items"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		badRequest(c, "Не удалось прочитать передачу", "items")
+		return
+	}
+	shipment, err := s.marking.CreateShipment(c.Request.Context(), currentUser(c).ID, input.CargoID, input.Items)
+	if err != nil {
+		shipmentError(c, err, "Заказ не найден")
+		return
+	}
+	c.JSON(http.StatusCreated, shipment)
+}
+
+// listMarkingShipments — {"shipments":[…]}: клиенту — его передачи, карго — адресованные ему; новые сверху.
+func (s *Server) listMarkingShipments(c *gin.Context) {
+	user := currentUser(c)
+	shipments, err := s.marking.Shipments(c.Request.Context(), user.ID, user.Role == repository.RoleCargo)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"shipments": shipments})
+}
+
+// acceptMarkingShipment — карго принимает передачу: ответ — передача; нет или чужая — 404, уже решена — 409.
+func (s *Server) acceptMarkingShipment(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	shipment, err := s.marking.AcceptShipment(c.Request.Context(), id, currentUser(c).ID)
+	if err != nil {
+		shipmentError(c, err, "Передача не найдена")
+		return
+	}
+	c.JSON(http.StatusOK, shipment)
+}
+
+// rejectMarkingShipment — JSON {"note":"…"}: карго отклоняет передачу с причиной, коды возвращаются на склад клиента;
+// ответ — передача. Нет причины — 400, нет или чужая — 404, уже решена — 409.
+func (s *Server) rejectMarkingShipment(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	var input struct {
+		Note string `json:"note"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		badRequest(c, "Не удалось прочитать причину", "note")
+		return
+	}
+	shipment, err := s.marking.RejectShipment(c.Request.Context(), id, currentUser(c).ID, input.Note)
+	if err != nil {
+		shipmentError(c, err, "Передача не найдена")
+		return
+	}
+	c.JSON(http.StatusOK, shipment)
+}
+
+// markingShipmentCodes — коды принятой передачи файлом CSV (marking-codes-<id>.csv); нет или чужая — 404, не принята —
+// 409. Коды в журнал не пишутся.
+func (s *Server) markingShipmentCodes(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	body, err := s.marking.ShipmentCodesCSV(c.Request.Context(), id, currentUser(c).ID)
+	if err != nil {
+		shipmentError(c, err, "Передача не найдена")
+		return
+	}
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="marking-codes-%d.csv"`, id))
+	c.Data(http.StatusOK, "text/csv; charset=utf-8", body)
+}

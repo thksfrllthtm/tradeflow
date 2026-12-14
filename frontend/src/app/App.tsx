@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { authApi } from '@/features/auth/authApi'
-import { canCeramics, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, isAdmin, onlyMarking, User } from '@/shared/types/user'
+import { canCeramics, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, isAdmin, onlyMarking, onlyShipments, User } from '@/shared/types/user'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { RegisterPage } from '@/features/auth/RegisterPage'
 import { NomenclaturePage } from '@/features/directories/nomenclature/NomenclaturePage'
@@ -15,6 +15,8 @@ import { DataUpdatesPage } from '@/features/dataUpdates/DataUpdatesPage'
 import { MarkingRulesPage } from '@/features/markingRules/MarkingRulesPage'
 import { MarkingPage } from '@/features/marking/MarkingPage'
 import { MarkingListPage } from '@/features/marking/MarkingListPage'
+import { MarkingStockPage } from '@/features/marking/MarkingStockPage'
+import { MarkingShipmentsPage } from '@/features/marking/MarkingShipmentsPage'
 import { CeramicsPage } from '@/features/ceramics/CeramicsPage'
 import { DecisionsPage } from '@/features/decisions/DecisionsPage'
 import { HomePage } from '@/features/home/HomePage'
@@ -46,9 +48,10 @@ export function App() {
   const authPage = route?.page === 'login' || route?.page === 'register'
   // Сотрудники и журнал агента — только администратору, «Переводчик» — переводчику и администратору, сметы,
   // справочник товаров, база решений и керамика — не переводчику, «Маркировки» — импортеру, модератору, клиенту и администратору,
-  // утильсбор — не импортеру; остальных на главную. Клиенту — только «Маркировки», его стартовая страница — список заказов.
+  // утильсбор — не импортеру; остальных на главную. Клиенту — только «Маркировки» и «Склад», его стартовая страница — список
+  // заказов; карго — только «Передачи», они же его стартовая страница.
   const adminPages: string[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates', 'markingRules']
-  const knownRoute = route !== null && !(user !== null && (onlyMarking(user) && route.page !== 'marking' || adminPages.includes(route.page) && !isAdmin(user) || route.page === 'marking' && !canMark(user) || route.page === 'utilFee' && !canUtilFee(user) || route.page === 'translator' && !canTranslate(user) || route.page === 'nct' && !canUseNCT(user) || estimatePages.includes(route.page) && !canEstimate(user) || codeBasePages.includes(route.page) && !canSeeCodeBase(user) || route.page === 'exportCheck' && !canExportCheck(user) || route.page === 'ceramics' && !canCeramics(user)))
+  const knownRoute = route !== null && !(user !== null && (onlyMarking(user) && route.page !== 'marking' && route.page !== 'markingStock' || route.page === 'markingStock' && !onlyMarking(user) || onlyShipments(user) !== (route.page === 'markingShipments') || adminPages.includes(route.page) && !isAdmin(user) || route.page === 'marking' && !canMark(user) || route.page === 'utilFee' && !canUtilFee(user) || route.page === 'translator' && !canTranslate(user) || route.page === 'nct' && !canUseNCT(user) || estimatePages.includes(route.page) && !canEstimate(user) || codeBasePages.includes(route.page) && !canSeeCodeBase(user) || route.page === 'exportCheck' && !canExportCheck(user) || route.page === 'ceramics' && !canCeramics(user)))
 
   useEffect(() => {
     const onSessionExpired = () => {
@@ -69,9 +72,9 @@ export function App() {
     return () => window.removeEventListener('tradeflow-session-expired', onSessionExpired)
   }, [])
 
-  const startPage = user !== null && onlyMarking(user) ? paths.marking() : paths.home
+  const startPage = user === null ? paths.home : onlyMarking(user) ? paths.marking() : onlyShipments(user) ? paths.markingShipments : paths.home
 
-  // Перенаправления: неизвестный адрес → главная (клиенту — список маркировок); без входа → /login; после входа — обратно.
+  // Перенаправления: неизвестный адрес → главная (клиенту — список маркировок, карго — передачи); без входа → /login; после входа — обратно.
   useEffect(() => {
     if (checkingSession || devIcons || devUi) return
     if (!user && !authPage) {
@@ -118,6 +121,8 @@ export function App() {
     case 'marking': return !canMark(user) ? null : route.fileId
       ? <MarkingPage key={route.fileId} user={user} fileId={route.fileId} onLogout={() => void logout()} />
       : <MarkingListPage user={user} onLogout={() => void logout()} />
+    case 'markingStock': return !onlyMarking(user) ? null : <MarkingStockPage user={user} onLogout={() => void logout()} />
+    case 'markingShipments': return !onlyShipments(user) ? null : <MarkingShipmentsPage user={user} onLogout={() => void logout()} />
     case 'decisions': return <DecisionsPage user={user} onLogout={() => void logout()} />
     case 'ceramics': return !canCeramics(user) ? null : <CeramicsPage user={user} tab={route.tab} onLogout={() => void logout()} />
     case 'utilFee': return !canUtilFee(user) ? null : <UtilFeePage user={user} onLogout={() => void logout()} />

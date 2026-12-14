@@ -1,0 +1,637 @@
+package httpapi
+
+import (
+	"bytes"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/marking"
+)
+
+// Сотрудники склада и передач (поверх markedOrder: клиент 1, импортер 2, модератор 4, администратор 5): карго 6
+// «Карго Восток», карго 7 без имени (email), заблокированный карго 8, другой клиент 9, инвойсер 10.
+const (
+	shipClient   = int64(1)
+	shipCargo    = int64(6)
+	shipCargo2   = int64(7)
+	shipDisabled = int64(8)
+	shipStranger = int64(9)
+)
+
+// shipmentKeys, shipmentItemKeys, stockKeys — ключи ответов по контракту: frontend читает ровно их.
+var (
+	shipmentKeys     = []string{"cargoId", "cargoName", "clientId", "clientName", "codeCount", "createdAt", "decidedAt", "id", "items", "note", "status"}
+	shipmentItemKeys = []string{"article", "count", "fileId", "fileName", "name", "sizes", "sourceRow"}
+	stockKeys        = []string{"accepted", "article", "fileCreatedAt", "fileId", "fileName", "name", "sent", "sizes", "sourceRow", "stock"}
+)
+
+// setCells — ячейки field строк заказа id (номер строки → значение).
+func setCells(t *testing.T, repo *markingRepository, id int64, field string, values map[int]string) {
+	t.Helper()
+	var rows []marking.Row
+	if err := json.Unmarshal(repo.files[id].TableRows, &rows); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if value, ok := values[row.SourceRow]; ok {
+			row.Cells[field] = marking.Cell{Value: value, Status: marking.StatusOK}
+		}
+	}
+	encoded, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.files[id].TableRows = encoded
+}
+
+// shipmentOrder — markedOrder (строка 5 — 6 кодов, 6 — 4, 7 отклонена) с наименованием и артикулом строк 5 «Сапоги»
+// A5 и 6 «Ботинки» A6, открытый клиенту 1; сотрудники передач — как в константах выше.
+func shipmentOrder(t *testing.T) (*markingRepository, int64) {
+	t.Helper()
+	repo, id := markedOrder(t)
+	now := time.Now()
+	for user, u := range map[int64]repository.User{shipCargo: {Name: "Карго Восток", Role: repository.RoleCargo},
+		shipCargo2: {Email: "cargo2@test", Role: repository.RoleCargo}, shipDisabled: {Name: "Бывший карго", Role: repository.RoleCargo, DisabledAt: &now},
+		shipStranger: {Name: "Другой клиент", Role: repository.RoleClient}, 10: {Name: "Инвойсер", Role: repository.RoleInvoicer}} {
+		u.ID = user
+		repo.users[user] = u
+	}
+	setCells(t, repo, id, "name", map[int]string{5: "Сапоги", 6: "Ботинки"})
+	setCells(t, repo, id, "article", map[int]string{5: "A5", 6: "A6"})
+	decodeMarks(t, openMarks(as(repo, 5, repository.RoleAdmin), id))
+	return repo, id
+}
+
+// shipBody — тело отправки карго cargo: items — JSON-массив позиций, где {file} — id заказа.
+func shipBody(cargo, file int64, items string) string {
+	return fmt.Sprintf(`{"cargoId":%d,"items":%s}`, cargo, strings.ReplaceAll(items, "{file}", strconv.FormatInt(file, 10)))
+}
+
+// ship — клиент 1 отправляет карго 6 позиции items (как в shipBody); ответ — 201, id передачи.
+func ship(t *testing.T, repo *markingRepository, id int64, items string) int64 {
+	t.Helper()
+	response := markingSend(as(repo, shipClient, repository.RoleClient), http.MethodPost, "/api/marking/shipments", shipBody(shipCargo, id, items))
+	return decodeShipment(t, response, http.StatusCreated).ID
+}
+
+func shipmentPath(id int64, action string) string {
+	return "/api/marking/shipments/" + strconv.FormatInt(id, 10) + "/" + action
+}
+
+type shipmentResponse struct {
+	repository.MarkingShipment
+	ItemList []repository.MarkingShipmentItem `json:"items"`
+}
+
+// decodeShipment — ответ «передача» с кодом code: ключи — shipmentKeys, ключи позиций — shipmentItemKeys.
+func decodeShipment(t *testing.T, response *httptest.ResponseRecorder, code int) shipmentResponse {
+	t.Helper()
+	if response.Code != code {
+		t.Fatalf("%d %s", response.Code, response.Body.String())
+	}
+	return decodeShipmentJSON(t, response.Body.Bytes())
+}
+
+func decodeShipmentJSON(t *testing.T, raw []byte) shipmentResponse {
+	t.Helper()
+	if keys := jsonKeys(t, raw); !slices.Equal(keys, shipmentKeys) {
+		t.Errorf("ключи передачи %v", keys)
+	}
+	var items struct {
+		Items []json.RawMessage `json:"items"`
+	}
+	json.Unmarshal(raw, &items)
+	for _, item := range items.Items {
+		if keys := jsonKeys(t, item); !slices.Equal(keys, shipmentItemKeys) {
+			t.Errorf("ключи позиции %v", keys)
+		}
+	}
+	var out shipmentResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("%v: %s", err, raw)
+	}
+	return out
+}
+
+// shipmentList — GET /api/marking/shipments от server: 200, передачи по контракту.
+func shipmentList(t *testing.T, server *Server) []shipmentResponse {
+	t.Helper()
+	response := markingGet(server, "/api/marking/shipments")
+	var body struct {
+		Shipments []json.RawMessage `json:"shipments"`
+	}
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &body) != nil || body.Shipments == nil {
+		t.Fatalf("список передач: %d %s", response.Code, response.Body.String())
+	}
+	out := []shipmentResponse{}
+	for _, raw := range body.Shipments {
+		out = append(out, decodeShipmentJSON(t, raw))
+	}
+	return out
+}
+
+// stockRows — GET /api/marking/stock клиента 1: 200, строки по контракту.
+func stockRows(t *testing.T, repo *markingRepository, client int64) []repository.MarkingStockRow {
+	t.Helper()
+	response := markingGet(as(repo, client, repository.RoleClient), "/api/marking/stock")
+	var body struct {
+		Rows []json.RawMessage `json:"rows"`
+	}
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &body) != nil || body.Rows == nil {
+		t.Fatalf("склад: %d %s", response.Code, response.Body.String())
+	}
+	var rows []repository.MarkingStockRow
+	for _, raw := range body.Rows {
+		if keys := jsonKeys(t, raw); !slices.Equal(keys, stockKeys) {
+			t.Errorf("ключи строки склада %v", keys)
+		}
+		var row repository.MarkingStockRow
+		json.Unmarshal(raw, &row)
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// stockCounts — склад клиента 1 по строкам: [на складе, отправлены, у карго].
+func stockCounts(t *testing.T, repo *markingRepository) map[int][3]int {
+	t.Helper()
+	out := map[int][3]int{}
+	for _, row := range stockRows(t, repo, shipClient) {
+		out[row.SourceRow] = [3]int{row.Stock, row.Sent, row.Accepted}
+	}
+	return out
+}
+
+// shipState — снимок передач и пометок кодов: запрос без права ничего не меняет.
+func shipState(repo *markingRepository) string {
+	encoded, _ := json.Marshal(struct {
+		S []repository.MarkingShipment
+		C map[string]int64
+	}{repo.shipments, repo.shipped})
+	return string(encoded)
+}
+
+// Права на 7 маршрутов склада и передач: клиенту — склад, карго, отправка и список; карго — список, принять, отклонить,
+// выгрузить; импортеру, модератору, администратору, инвойсеру и чужой из двух ролей — 403, данные не меняются; без входа — 401.
+func TestMarkingShipmentRoutesAccess(t *testing.T) {
+	routes := []struct {
+		method, path, body string
+		allowed            []string
+		code               int
+		accepted           bool // передача 1 перед запросом принята
+	}{
+		{http.MethodGet, "/api/marking/stock", "", []string{repository.RoleClient}, http.StatusOK, false},
+		{http.MethodGet, "/api/marking/cargos", "", []string{repository.RoleClient}, http.StatusOK, false},
+		{http.MethodPost, "/api/marking/shipments", `[{"fileId":{file},"sourceRow":6,"count":1}]`, []string{repository.RoleClient}, http.StatusCreated, false},
+		{http.MethodGet, "/api/marking/shipments", "", []string{repository.RoleClient, repository.RoleCargo}, http.StatusOK, false},
+		{http.MethodPost, shipmentPath(1, "accept"), "", []string{repository.RoleCargo}, http.StatusOK, false},
+		{http.MethodPost, shipmentPath(1, "reject"), `{"note":"брак"}`, []string{repository.RoleCargo}, http.StatusOK, false},
+		{http.MethodGet, shipmentPath(1, "codes"), "", []string{repository.RoleCargo}, http.StatusOK, true},
+	}
+	users := map[string]int64{repository.RoleClient: shipClient, repository.RoleCargo: shipCargo, repository.RoleImporter: 2,
+		repository.RoleModerator: 4, repository.RoleAdmin: 5, repository.RoleInvoicer: 10}
+	for _, route := range routes {
+		for role, user := range users {
+			repo, id := shipmentOrder(t)
+			ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":2}]`)
+			if route.accepted {
+				decodeShipment(t, markingSend(as(repo, shipCargo, repository.RoleCargo), http.MethodPost, shipmentPath(1, "accept"), ""), http.StatusOK)
+			}
+			body := route.body
+			if route.method == http.MethodPost && route.path == "/api/marking/shipments" {
+				body = shipBody(shipCargo, id, route.body)
+			}
+			before := shipState(repo)
+			response := serveMarking(as(repo, user, role), true, httptest.NewRequest(route.method, route.path, strings.NewReader(body)))
+			if slices.Contains(route.allowed, role) {
+				if response.Code != route.code {
+					t.Errorf("%s %s %s: %d %s, ждали %d", role, route.method, route.path, response.Code, response.Body.String(), route.code)
+				}
+				continue
+			}
+			if response.Code != http.StatusForbidden {
+				t.Errorf("%s %s %s: %d %s, ждали 403", role, route.method, route.path, response.Code, response.Body.String())
+			}
+			if shipState(repo) != before {
+				t.Errorf("%s %s %s: изменены передачи", role, route.method, route.path)
+			}
+		}
+		repo, id := shipmentOrder(t)
+		ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":2}]`)
+		before := shipState(repo)
+		request := httptest.NewRequest(route.method, route.path, strings.NewReader(shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":6,"count":1}]`)))
+		if response := serveMarking(as(repo, shipCargo, repository.RoleCargo), false, request); response.Code != http.StatusUnauthorized || shipState(repo) != before {
+			t.Errorf("без входа %s %s: %d", route.method, route.path, response.Code)
+		}
+	}
+}
+
+// Карго открыты только вход и передачи кодов: «Маркировки» (файлы, склад, список карго, отправка, настройки) и любой
+// другой раздел — 403; белый список — по целому сегменту пути.
+func TestMarkingCargoSections(t *testing.T) {
+	repo, id := shipmentOrder(t)
+	cargo := as(repo, shipCargo, repository.RoleCargo)
+	file := markingPath(id)
+	for _, route := range []struct {
+		method, path, body string
+		section            bool // закрыт белым списком (code forbidden), а не ролью маршрута
+	}{
+		{http.MethodGet, "/api/marking/files", "", true},
+		{http.MethodPost, "/api/marking/files", "", true},
+		{http.MethodGet, file, "", true},
+		{http.MethodPut, file, `{"sheet":"Sheet1","rows":[]}`, true},
+		{http.MethodDelete, file, "", true},
+		{http.MethodGet, file + "/marks/5", "", true},
+		{http.MethodPut, file + "/stages", `{"rows":[5],"stage":""}`, true},
+		{http.MethodGet, "/api/marking/stock", "", true},
+		{http.MethodGet, "/api/marking/cargos", "", true},
+		{http.MethodGet, "/api/marking/ai", "", true},
+		{http.MethodGet, "/api/marking/rules", "", true},
+		{http.MethodPost, "/api/marking/options", `{}`, true},
+		{http.MethodPost, "/api/marking/shipments", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":5,"count":1}]`), false},
+		{http.MethodGet, "/api/goods-estimates", "", true},
+		{http.MethodGet, "/api/hints", "", true},
+		{http.MethodGet, "/api/tnved-nomenclature", "", true},
+		{http.MethodGet, "/api/code-decisions", "", true},
+		{http.MethodGet, "/api/util-fee", "", true},
+		{http.MethodGet, "/api/employees", "", true},
+		{http.MethodGet, "/api/translator/documents", "", true},
+	} {
+		before, codes := *repo.files[id], len(repo.codes)
+		response := serveMarking(cargo, true, httptest.NewRequest(route.method, route.path, strings.NewReader(route.body)))
+		if response.Code != http.StatusForbidden || route.section && !strings.Contains(response.Body.String(), `"code":"forbidden"`) {
+			t.Errorf("карго %s %s: %d %s", route.method, route.path, response.Code, response.Body.String())
+		}
+		if !reflectEqualFile(before, *repo.files[id]) || len(repo.codes) != codes || len(repo.shipments) != 0 {
+			t.Errorf("карго %s %s: изменены данные", route.method, route.path)
+		}
+	}
+	if response := markingGet(cargo, "/api/auth/me"); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"role":"cargo"`) {
+		t.Errorf("карго GET /api/auth/me: %d %s", response.Code, response.Body.String())
+	}
+	for path, want := range map[string]bool{"/api/marking/shipments": true, "/api/marking/shipments/:id/accept": true, "/api/marking/shipmentsX": false,
+		"/api/marking": false, "/api/marking/stock": false, "/api/marking/files/:id": false, "/api/auth/me": true} {
+		if got := sectionAllowed(repository.RoleCargo, http.MethodGet, path); got != want {
+			t.Errorf("sectionAllowed(cargo, %s) = %v, ожидалось %v", path, got, want)
+		}
+	}
+	if !repository.ValidRole(repository.RoleCargo) || repository.RoleCargo != "cargo" {
+		t.Error("роль cargo недопустима")
+	}
+}
+
+// Чужое: карго не принимает, не отклоняет и не выгружает передачу другого карго — 404, передача не тронута; в списке
+// каждому — только свои. Другой клиент не видит чужих передач и склада и не отправляет коды из чужого заказа — 404.
+func TestMarkingShipmentsForeign(t *testing.T) {
+	repo, id := shipmentOrder(t)
+	ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":2}]`)
+	other := as(repo, shipCargo2, repository.RoleCargo)
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPost, shipmentPath(1, "accept"), ""},
+		{http.MethodPost, shipmentPath(1, "reject"), `{"note":"не моё"}`},
+		{http.MethodGet, shipmentPath(1, "codes"), ""},
+		{http.MethodPost, shipmentPath(99, "accept"), ""},
+	} {
+		before := shipState(repo)
+		if response := markingSend(other, tc.method, tc.path, tc.body); response.Code != http.StatusNotFound ||
+			!strings.Contains(response.Body.String(), "Передача не найдена") || shipState(repo) != before {
+			t.Errorf("чужой карго %s %s: %d %s", tc.method, tc.path, response.Code, response.Body.String())
+		}
+	}
+	if response := markingSend(other, http.MethodPost, "/api/marking/shipments/x/accept", ""); response.Code != http.StatusBadRequest {
+		t.Errorf("id не число: %d %s", response.Code, response.Body.String())
+	}
+	// Принятую тоже: коды выгружает только её карго.
+	decodeShipment(t, markingSend(as(repo, shipCargo, repository.RoleCargo), http.MethodPost, shipmentPath(1, "accept"), ""), http.StatusOK)
+	if response := markingGet(other, shipmentPath(1, "codes")); response.Code != http.StatusNotFound || strings.Contains(response.Body.String(), "Заказ;") {
+		t.Errorf("чужой карго, коды принятой: %d %s", response.Code, response.Body.String())
+	}
+	if list := shipmentList(t, other); len(list) != 0 {
+		t.Errorf("чужой карго видит передачи: %+v", list)
+	}
+	if list := shipmentList(t, as(repo, shipCargo, repository.RoleCargo)); len(list) != 1 || list[0].ID != 1 {
+		t.Errorf("карго: %+v", list)
+	}
+	if list := shipmentList(t, as(repo, shipClient, repository.RoleClient)); len(list) != 1 || list[0].ID != 1 || list[0].ClientID != shipClient {
+		t.Errorf("клиент: %+v", list)
+	}
+
+	stranger := as(repo, shipStranger, repository.RoleClient)
+	if list := shipmentList(t, stranger); len(list) != 0 {
+		t.Errorf("другой клиент видит передачи: %+v", list)
+	}
+	if rows := stockRows(t, repo, shipStranger); len(rows) != 0 {
+		t.Errorf("другой клиент видит склад: %+v", rows)
+	}
+	before := shipState(repo)
+	response := markingSend(stranger, http.MethodPost, "/api/marking/shipments", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":6,"count":1}]`))
+	if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), "Заказ не найден") || shipState(repo) != before {
+		t.Errorf("другой клиент, чужой заказ: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// Отправка: ошибки входа — 400, нет заказа — 404, заказ не открыт или кодов меньше — 409, ничего не записано; удачная —
+// 201 и передача по контракту, наименование, артикул и размеры — из заказа (присланные клиентом не используются);
+// склад после неё — по строкам.
+func TestCreateMarkingShipmentHTTP(t *testing.T) {
+	repo, id := shipmentOrder(t)
+	client := as(repo, shipClient, repository.RoleClient)
+	many := make([]string, 5001)
+	for i := range many {
+		many[i] = fmt.Sprintf(`{"fileId":{file},"sourceRow":%d,"count":1}`, i+1)
+	}
+	row5 := `[{"fileId":{file},"sourceRow":5,"count":1}]`
+	for _, tc := range []struct {
+		name, body string
+		code       int
+		message    string
+	}{
+		{"не JSON", "не JSON", http.StatusBadRequest, "Не удалось прочитать передачу"},
+		{"без карго", strings.Replace(shipBody(0, id, row5), `"cargoId":0,`, "", 1), http.StatusBadRequest, "Выберите карго"},
+		{"карго 0", shipBody(0, id, row5), http.StatusBadRequest, "Выберите карго"},
+		{"не карго", shipBody(2, id, row5), http.StatusBadRequest, "Выберите карго"},
+		{"клиент вместо карго", shipBody(shipStranger, id, row5), http.StatusBadRequest, "Выберите карго"},
+		{"карго заблокирован", shipBody(shipDisabled, id, row5), http.StatusBadRequest, "Выберите карго"},
+		{"карго нет", shipBody(999, id, row5), http.StatusBadRequest, "Выберите карго"},
+		{"пустые позиции", shipBody(shipCargo, id, `[]`), http.StatusBadRequest, "Выберите строки для передачи"},
+		{"без позиций", fmt.Sprintf(`{"cargoId":%d}`, shipCargo), http.StatusBadRequest, "Выберите строки для передачи"},
+		{"count 0", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":5,"count":0}]`), http.StatusBadRequest, "Строка 5: укажите, сколько кодов отправить"},
+		{"count < 0", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":5,"count":-3}]`), http.StatusBadRequest, "Строка 5: укажите, сколько кодов отправить"},
+		{"без count", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":5}]`), http.StatusBadRequest, "Строка 5: укажите, сколько кодов отправить"},
+		{"повтор строки", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":5,"count":1},{"fileId":{file},"sourceRow":5,"count":2}]`), http.StatusBadRequest, "Строка 5 повторяется"},
+		{"5001 позиция", shipBody(shipCargo, id, "["+strings.Join(many, ",")+"]"), http.StatusBadRequest, "Слишком много строк за раз: больше 5000"},
+		{"200001 код", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":5,"count":200001}]`), http.StatusBadRequest, "Слишком много кодов за раз: больше 200000"},
+		{"сумма больше 200000", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":5,"count":100000},{"fileId":{file},"sourceRow":6,"count":100001}]`), http.StatusBadRequest, "Слишком много кодов за раз: больше 200000"},
+		{"огромный count", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":5,"count":9223372036854775807},{"fileId":{file},"sourceRow":6,"count":9223372036854775807}]`), http.StatusBadRequest, "Слишком много кодов за раз: больше 200000"},
+		{"нет заказа", shipBody(shipCargo, id, `[{"fileId":999,"sourceRow":5,"count":1}]`), http.StatusNotFound, "Заказ не найден"},
+		{"кодов меньше", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":5,"count":7}]`), http.StatusConflict, "На складе меньше кодов, чем вы отправляете: обновите страницу"},
+		{"строки нет", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":99,"count":1}]`), http.StatusConflict, "На складе меньше кодов"},
+		{"строка без кодов", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":7,"count":1}]`), http.StatusConflict, "На складе меньше кодов"},
+		{"одной из позиций не хватает", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":6,"count":4},{"fileId":{file},"sourceRow":5,"count":7}]`), http.StatusConflict, "На складе меньше кодов"},
+	} {
+		response := markingSend(client, http.MethodPost, "/api/marking/shipments", tc.body)
+		if response.Code != tc.code || !strings.Contains(response.Body.String(), tc.message) {
+			t.Errorf("%s: %d %.300s", tc.name, response.Code, response.Body.String())
+		}
+		if len(repo.shipments) != 0 || len(repo.shipped) != 0 {
+			t.Fatalf("%s: записано", tc.name)
+		}
+	}
+	// Заказ не открыт клиенту (вернули, отозвали) — 409.
+	opened := repo.files[id].MarksOpenedAt
+	repo.files[id].MarksOpenedAt = nil
+	if response := markingSend(client, http.MethodPost, "/api/marking/shipments", shipBody(shipCargo, id, row5)); response.Code != http.StatusConflict ||
+		!strings.Contains(response.Body.String(), "Маркировки заказа «заказ.xlsx» ещё не открыты") || len(repo.shipments) != 0 || len(repo.shipped) != 0 {
+		t.Errorf("не открыт: %d %s", response.Code, response.Body.String())
+	}
+	repo.files[id].MarksOpenedAt = opened
+
+	body := shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":6,"count":3,"fileName":"подделка","name":"x","article":"y","sizes":"z"},`+
+		`{"fileId":{file},"sourceRow":5,"count":2}]`)
+	response := markingSend(client, http.MethodPost, "/api/marking/shipments", body)
+	created := decodeShipment(t, response, http.StatusCreated)
+	want := []repository.MarkingShipmentItem{
+		{FileID: id, FileName: "заказ.xlsx", SourceRow: 6, Name: "Ботинки", Article: "A6", Sizes: "37-1, 36-3", Count: 3},
+		{FileID: id, FileName: "заказ.xlsx", SourceRow: 5, Name: "Сапоги", Article: "A5", Sizes: "36-2, 37-4", Count: 2},
+	}
+	if created.ID != 1 || created.Status != "sent" || created.Note != "" || created.ClientID != shipClient || created.ClientName != "Клиент" ||
+		created.CargoID != shipCargo || created.CargoName != "Карго Восток" || created.CodeCount != 5 || created.CreatedAt.IsZero() ||
+		created.DecidedAt != nil || !slices.Equal(created.ItemList, want) || !strings.Contains(response.Body.String(), `"decidedAt":null`) {
+		t.Errorf("передача: %s", response.Body.String())
+	}
+	rows := stockRows(t, repo, shipClient)
+	if len(rows) != 2 || rows[0].SourceRow != 5 || rows[0].Name != "Сапоги" || rows[0].Article != "A5" || rows[0].Sizes != "36-2, 37-4" ||
+		rows[0].FileName != "заказ.xlsx" || rows[0].FileID != id || rows[1].SourceRow != 6 || rows[1].Name != "Ботинки" {
+		t.Errorf("склад: %+v", rows)
+	}
+	if counts := stockCounts(t, repo); !maps.Equal(counts, map[int][3]int{5: {4, 2, 0}, 6: {1, 3, 0}}) {
+		t.Errorf("счётчики склада: %v", counts)
+	}
+	// Те же коды второй раз не уходят: в строке 6 остался один.
+	if response := markingSend(client, http.MethodPost, "/api/marking/shipments", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":6,"count":2}]`)); response.Code != http.StatusConflict ||
+		len(repo.shipments) != 1 {
+		t.Errorf("повторная передача: %d %s", response.Code, response.Body.String())
+	}
+	if second := ship(t, repo, id, `[{"fileId":{file},"sourceRow":6,"count":1}]`); second != 2 {
+		t.Errorf("вторая передача: %d", second)
+	}
+	if list := shipmentList(t, client); len(list) != 2 || list[0].ID != 2 || list[1].ID != 1 {
+		t.Errorf("список клиента — новые сверху: %+v", list)
+	}
+	// Список карго — только действующие карго, без заблокированного и не карго.
+	response = markingGet(client, "/api/marking/cargos")
+	var cargos struct {
+		Cargos []repository.MarkingCargo `json:"cargos"`
+	}
+	json.Unmarshal(response.Body.Bytes(), &cargos)
+	got := map[int64]string{}
+	for _, cargo := range cargos.Cargos {
+		got[cargo.ID] = cargo.Name
+	}
+	if response.Code != http.StatusOK || !maps.Equal(got, map[int64]string{shipCargo: "Карго Восток", shipCargo2: "cargo2@test"}) {
+		t.Errorf("карго: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// Принять и отклонить: удачно — 200 и передача; уже решённая — 409; отклонение без причины и с причиной длиннее 500
+// знаков — 400, ничего не записано; отклонённая возвращает коды на склад.
+func TestDecideMarkingShipmentHTTP(t *testing.T) {
+	repo, id := shipmentOrder(t)
+	ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":2}]`)
+	ship(t, repo, id, `[{"fileId":{file},"sourceRow":6,"count":1}]`)
+	cargo := as(repo, shipCargo, repository.RoleCargo)
+	for body, want := range map[string]string{
+		`{}`:             "Укажите причину отклонения",
+		`{"note":"   "}`: "Укажите причину отклонения",
+		`{"note":"` + strings.Repeat("я", 501) + `"}`: "Причина длиннее 500 знаков",
+		`не JSON`: "Не удалось прочитать причину",
+	} {
+		before := shipState(repo)
+		if response := markingSend(cargo, http.MethodPost, shipmentPath(1, "reject"), body); response.Code != http.StatusBadRequest ||
+			!strings.Contains(response.Body.String(), want) || shipState(repo) != before {
+			t.Errorf("%.30s: %d %s", body, response.Code, response.Body.String())
+		}
+	}
+
+	accepted := decodeShipment(t, markingSend(cargo, http.MethodPost, shipmentPath(1, "accept"), ""), http.StatusOK)
+	if accepted.ID != 1 || accepted.Status != "accepted" || accepted.DecidedAt == nil || accepted.Note != "" || accepted.CargoName != "Карго Восток" {
+		t.Errorf("принята: %+v", accepted)
+	}
+	for _, tc := range []struct{ action, body string }{{"accept", ""}, {"reject", `{"note":"брак"}`}} {
+		before := shipState(repo)
+		if response := markingSend(cargo, http.MethodPost, shipmentPath(1, tc.action), tc.body); response.Code != http.StatusConflict ||
+			!strings.Contains(response.Body.String(), "Передачу уже приняли или отклонили") || shipState(repo) != before {
+			t.Errorf("принятая, %s: %d %s", tc.action, response.Code, response.Body.String())
+		}
+	}
+
+	rejected := decodeShipment(t, markingSend(cargo, http.MethodPost, shipmentPath(2, "reject"), `{"note":"  нет коробки  "}`), http.StatusOK)
+	if rejected.Status != "rejected" || rejected.Note != "нет коробки" || rejected.DecidedAt == nil {
+		t.Errorf("отклонена: %+v", rejected)
+	}
+	if counts := stockCounts(t, repo); !maps.Equal(counts, map[int][3]int{5: {4, 0, 2}, 6: {4, 0, 0}}) {
+		t.Errorf("склад после решений: %v", counts)
+	}
+	for _, tc := range []struct{ action, body string }{{"accept", ""}, {"reject", `{"note":"ещё раз"}`}} {
+		if response := markingSend(cargo, http.MethodPost, shipmentPath(2, tc.action), tc.body); response.Code != http.StatusConflict {
+			t.Errorf("отклонённая, %s: %d %s", tc.action, response.Code, response.Body.String())
+		}
+	}
+	// Причина ровно 500 знаков — можно (знаки, а не байты).
+	ship(t, repo, id, `[{"fileId":{file},"sourceRow":6,"count":4}]`)
+	long := strings.Repeat("я", 500)
+	if third := decodeShipment(t, markingSend(cargo, http.MethodPost, shipmentPath(3, "reject"), `{"note":"`+long+`"}`), http.StatusOK); third.Note != long {
+		t.Errorf("500 знаков: %d знаков", len([]rune(third.Note)))
+	}
+}
+
+// Выгрузка кодов: только у принятой (ждущая и отклонённая — 409); CSV для Excel — BOM, «;», заголовок, по строке на код
+// по заказу, строке и порядку выдачи; текст клиента с «=» — с апострофом, код — как есть.
+func TestMarkingShipmentCodesCSVHTTP(t *testing.T) {
+	repo, id := shipmentOrder(t)
+	repo.files[id].Name = "=заказ.xlsx"
+	setCells(t, repo, id, "article", map[int]string{6: "=1+1"})
+	for i := range repo.codes {
+		if repo.codes[i].SourceRow == 5 {
+			repo.codes[i].Code = "=CODE-" + repo.codes[i].Code[6:]
+			break
+		}
+	}
+	admin := as(repo, 5, repository.RoleAdmin)
+	five, six := rowCodes(t, admin, id, 5), rowCodes(t, admin, id, 6)
+	if !strings.HasPrefix(five[0], "=CODE-") {
+		t.Fatalf("первый код строки 5: %q", five[0])
+	}
+	ship(t, repo, id, `[{"fileId":{file},"sourceRow":6,"count":2},{"fileId":{file},"sourceRow":5,"count":2}]`)
+	ship(t, repo, id, `[{"fileId":{file},"sourceRow":6,"count":1}]`)
+	cargo := as(repo, shipCargo, repository.RoleCargo)
+	decodeShipment(t, markingSend(cargo, http.MethodPost, shipmentPath(2, "reject"), `{"note":"брак"}`), http.StatusOK)
+	for _, shipment := range []int64{1, 2} {
+		if response := markingGet(cargo, shipmentPath(shipment, "codes")); response.Code != http.StatusConflict ||
+			!strings.Contains(response.Body.String(), "Коды можно выгрузить только у принятой передачи") {
+			t.Errorf("передача %d не принята: %d %s", shipment, response.Code, response.Body.String())
+		}
+	}
+	decodeShipment(t, markingSend(cargo, http.MethodPost, shipmentPath(1, "accept"), ""), http.StatusOK)
+	response := markingGet(cargo, shipmentPath(1, "codes"))
+	if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "text/csv; charset=utf-8" ||
+		response.Header().Get("Content-Disposition") != `attachment; filename="marking-codes-1.csv"` {
+		t.Fatalf("выгрузка: %d %v %s", response.Code, response.Header(), response.Body.String())
+	}
+	body := response.Body.Bytes()
+	if !bytes.HasPrefix(body, []byte("\xEF\xBB\xBFЗаказ;Артикул;Наименование;Код\n")) {
+		t.Fatalf("начало файла: %q", body[:min(len(body), 80)])
+	}
+	reader := csv.NewReader(bytes.NewReader(body[3:]))
+	reader.Comma = ';'
+	records, err := reader.ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{
+		{"Заказ", "Артикул", "Наименование", "Код"},
+		{"'=заказ.xlsx", "A5", "Сапоги", five[0]},
+		{"'=заказ.xlsx", "A5", "Сапоги", five[1]},
+		{"'=заказ.xlsx", "'=1+1", "Ботинки", six[0]},
+		{"'=заказ.xlsx", "'=1+1", "Ботинки", six[1]},
+	}
+	// Код — как выдан (в том числе начало с «=»); «;» и кавычки внутри кода csv берёт в кавычки, разбор возвращает его целиком.
+	if !slices.EqualFunc(records, want, slices.Equal) {
+		t.Errorf("CSV:\n%q\nждали\n%q", records, want)
+	}
+}
+
+// Изменение заказа, которое удалило бы коды в передаче карго, — 409 (не 500), ничего не записано: смена статуса строки,
+// удаление строки сохранением таблицы (проверка до записи), удаление заказа. Строки без переданных кодов меняются; после
+// отклонения передачи — и эти.
+func TestMarkingShippedRowsConflict(t *testing.T) {
+	repo, id := shipmentOrder(t)
+	ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":1}]`)
+	admin := as(repo, 5, repository.RoleAdmin)
+	conflict := func(name, method, path, body string) {
+		t.Helper()
+		before, codes := *repo.files[id], slices.Clone(repo.codes)
+		response := markingSend(admin, method, path, body)
+		if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), marking.ShippedRowsMessage) {
+			t.Errorf("%s: %d %s", name, response.Code, response.Body.String())
+		}
+		if file, ok := repo.files[id]; !ok || !reflectEqualFile(before, *file) || !slices.Equal(codes, repo.codes) {
+			t.Errorf("%s: записано", name)
+		}
+	}
+	for _, body := range []string{`{"rows":[5],"stage":""}`, `{"rows":[5],"stage":"processing"}`, `{"rows":[5,6],"stage":"rejected","note":"брак"}`} {
+		conflict("статус "+body, http.MethodPut, markingPath(id)+"/stages", body)
+	}
+	var rows []marking.Row
+	if err := json.Unmarshal(repo.files[id].TableRows, &rows); err != nil {
+		t.Fatal(err)
+	}
+	without := func(n int) string {
+		kept := slices.DeleteFunc(slices.Clone(rows), func(row marking.Row) bool { return row.SourceRow == n })
+		encoded, _ := json.Marshal(kept)
+		return `{"sheet":"Sheet1","rows":` + string(encoded) + `}`
+	}
+	conflict("удаление строки 5", http.MethodPut, markingPath(id), without(5))
+	conflict("удаление заказа", http.MethodDelete, markingPath(id), "")
+
+	// Строка 6 без переданных кодов: статус меняется, коды удаляются; повторная выдача строке 5 её коды не трогает.
+	decodeFile(t, stagesPut(admin, id, `{"rows":[6],"stage":""}`), http.StatusOK)
+	decodeFile(t, stagesPut(admin, id, `{"rows":[5],"stage":"received"}`), http.StatusOK)
+	if len(rowCodes(t, admin, id, 6)) != 0 || len(rowCodes(t, admin, id, 5)) != 6 {
+		t.Errorf("коды: строка 5 — %d, 6 — %d", len(rowCodes(t, admin, id, 5)), len(rowCodes(t, admin, id, 6)))
+	}
+
+	decodeShipment(t, markingSend(as(repo, shipCargo, repository.RoleCargo), http.MethodPost, shipmentPath(1, "reject"), `{"note":"брак"}`), http.StatusOK)
+	if response := markingSend(admin, http.MethodPut, markingPath(id), without(5)); response.Code != http.StatusOK {
+		t.Fatalf("удаление строки после отклонения: %d %s", response.Code, response.Body.String())
+	}
+	if _, ok := storedRows(t, repo, id)[5]; ok || len(rowCodes(t, admin, id, 5)) != 0 {
+		t.Errorf("строка 5 после отклонения не удалена")
+	}
+	if response := markingSend(admin, http.MethodDelete, markingPath(id), ""); !markingDone(response) || repo.files[id] != nil {
+		t.Errorf("удаление заказа после отклонения: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// Смена листа заказа с кодами в передаче карго — 409, лист и коды прежние; после отклонения передачи — проходит.
+func TestMarkingShippedSheetConflict(t *testing.T) {
+	noTempLeft(t)
+	repo, _ := shipmentOrder(t)
+	client, admin := as(repo, shipClient, repository.RoleClient), as(repo, 5, repository.RoleAdmin)
+	id := decodeFile(t, serveMarking(client, true, multipartRequest(t, "заказ.xlsx", twoSheetBook(t), "Sheet1")), http.StatusCreated).ID
+	repo.files[id].SentCount = repo.files[id].RowCount
+	decodeFile(t, stagesPut(admin, id, `{"all":true,"stage":"received"}`), http.StatusOK)
+	decodeMarks(t, openMarks(admin, id))
+	codes := len(repo.codes)
+	var row int
+	for _, code := range repo.codes {
+		if code.FileID == id {
+			row = code.SourceRow
+			break
+		}
+	}
+	ship(t, repo, id, fmt.Sprintf(`[{"fileId":{file},"sourceRow":%d,"count":1}]`, row))
+	before := *repo.files[id]
+	response := markingSend(admin, http.MethodPost, markingPath(id)+"/sheet", `{"sheet":"Второй"}`)
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), marking.ShippedRowsMessage) {
+		t.Errorf("смена листа: %d %s", response.Code, response.Body.String())
+	}
+	if !reflectEqualFile(before, *repo.files[id]) || len(repo.codes) != codes {
+		t.Errorf("смена листа записана: лист %q, кодов %d", repo.files[id].Sheet, len(repo.codes))
+	}
+	decodeShipment(t, markingSend(as(repo, shipCargo, repository.RoleCargo), http.MethodPost, shipmentPath(1, "reject"), `{"note":"брак"}`), http.StatusOK)
+	decodeFile(t, markingSend(admin, http.MethodPost, markingPath(id)+"/sheet", `{"sheet":"Второй"}`), http.StatusOK)
+	if repo.files[id].Sheet != "Второй" || len(rowCodes(t, admin, id, row)) != 0 {
+		t.Errorf("после отклонения: лист %q", repo.files[id].Sheet)
+	}
+}

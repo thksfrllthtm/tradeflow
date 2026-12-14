@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func (r *Repository) UserByEmail(ctx context.Context, email string) (User, error) {
@@ -69,10 +70,12 @@ func (r *Repository) EstimateCountsByUser(ctx context.Context) (map[int64]int64,
 	return counts, nil
 }
 
-// DeleteUser удаляет сотрудника в одной транзакции. Его сметы, документы переводчика, файлы маркировок и авторство
+// DeleteUser удаляет сотрудника в одной транзакции. Его сметы, документы переводчика, файлы маркировок, передачи кодов
+// карго и авторство
 // записей справочников переходят к heirID (администратору, который удаляет): иначе сметы удалились бы вместе с
-// сотрудником (ON DELETE CASCADE), а записи справочников не дали бы его удалить. Сессии
-// удаляются каскадом, в керамике и журналах загрузок ссылка обнуляется. Возвращает число
+// сотрудником (ON DELETE CASCADE), а записи справочников не дали бы его удалить. Передачи, адресованные ему как карго
+// и ещё ждущие приёмки (sent), сначала отклоняются с причиной «Карго удалён», их коды возвращаются на склад клиента.
+// Сессии удаляются каскадом, в керамике и журналах загрузок ссылка обнуляется. Возвращает число
 // переданных смет.
 func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, error) {
 	var moved int64
@@ -95,6 +98,17 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 				return err
 			}
 		}
+		// Передачи, ещё ждущие приёмки удаляемым карго, отклоняются: администратор их не примет и не отклонит, коды клиента
+		// зависли бы навсегда. До переназначения cargo_id наследнику.
+		if err := rejectCargoShipments(tx, id, "Карго удалён"); err != nil {
+			return err
+		}
+		// Остальные передачи кодов карго (клиент и карго — NOT NULL без ON DELETE) — тоже heirID: история передач не теряется.
+		for _, column := range []string{"client_id", "cargo_id"} {
+			if err := tx.Table("marking_shipments").Where(column+" = ?", id).Update(column, heirID).Error; err != nil {
+				return err
+			}
+		}
 		deleted := tx.Delete(&User{}, id)
 		if deleted.Error != nil {
 			return deleted.Error
@@ -107,20 +121,53 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 	return moved, err
 }
 
-// UpdateUser changes only the given columns (role, name, email, password_hash, disabled_at).
+// UpdateUser changes only the given columns (role, name, email, password_hash, disabled_at). Карго, которого этим
+// заблокировали или лишили роли cargo, той же транзакцией теряет ждущие приёмки передачи: они отклоняются, коды
+// возвращаются на склад клиента (rejectCargoShipments).
 func (r *Repository) UpdateUser(ctx context.Context, id int64, changes map[string]any) (User, error) {
 	if email, ok := changes["email"].(string); ok {
 		changes["email"] = normalizeEmail(email)
 	}
 	changes["updated_at"] = time.Now().UTC()
-	result := r.db.WithContext(ctx).Model(&User{}).Where("id = ?", id).Updates(changes)
-	if result.Error != nil {
-		return User{}, result.Error
+	var user User
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var before User
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&before, id).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&User{}).Where("id = ?", id).Updates(changes).Error; err != nil {
+			return err
+		}
+		if err := tx.First(&user, id).Error; err != nil {
+			return err
+		}
+		if note := cargoLeftNote(before, user); note != "" {
+			return rejectCargoShipments(tx, id, note)
+		}
+		return nil
+	})
+	if err != nil {
+		return User{}, err
 	}
-	if result.RowsAffected == 0 {
-		return User{}, ErrNotFound
+	return user, nil
+}
+
+// cargoLeftNote — причина отклонения ждущих передач карго, если изменение сотрудника (before → after) сняло его с
+// работы карго: был карго и его заблокировали или дали другую роль; иначе "" (имя, пароль, разблокировка — не трогают).
+func cargoLeftNote(before, after User) string {
+	switch {
+	case before.Role != RoleCargo:
+		return ""
+	case before.DisabledAt == nil && after.DisabledAt != nil:
+		return "Карго отключён"
+	case after.Role != RoleCargo:
+		return "Сотрудник больше не карго"
 	}
-	return r.UserByID(ctx, id)
+	return ""
 }
 
 func (r *Repository) CountActiveAdmins(ctx context.Context) (int64, error) {
