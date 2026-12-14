@@ -109,9 +109,11 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 		if err := rejectCargoShipments(tx, id, "Карго удалён"); err != nil {
 			return err
 		}
-		// Все его передачи как карго (любой статус) помечаются «карго удалён»: после переназначения cargo_id указывает на
-		// наследника, чьё имя клиенту не показывается.
-		if err := tx.Table("marking_shipments").Where("cargo_id = ?", id).Update("cargo_deleted", true).Error; err != nil {
+		// Во все его передачи как карго (любой статус) — его имя (или email): после переназначения cargo_id указывает на
+		// наследника, чьё имя клиенту не показывается, а клиент видит, у кого его коды. Уже сохранённое не перезаписывается:
+		// удаление самого наследника оставляет имя настоящего карго.
+		if err := tx.Exec(`UPDATE marking_shipments SET cargo_deleted_name = (SELECT COALESCE(NULLIF(name, ''), email) FROM users WHERE id = ?)
+			WHERE cargo_id = ? AND cargo_deleted_name IS NULL`, id, id).Error; err != nil {
 			return err
 		}
 		// Остальные передачи кодов карго (клиент и карго — NOT NULL без ON DELETE) — тоже heirID: история передач не теряется.

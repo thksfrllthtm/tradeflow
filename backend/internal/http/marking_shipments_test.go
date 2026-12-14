@@ -781,38 +781,49 @@ func TestMarkingShipmentShortHTTP(t *testing.T) {
 	}
 }
 
-// Признаки «отклонено системой» и «карго удалён» — в ответах клиенту и карго; у удалённого карго имя пустое.
+// Признаки «отклонено системой» и «карго удалён» — в ответах клиенту и карго. У передачи удалённого карго (cargo_id —
+// администратор-наследник 5) клиенту — сохранённое имя карго и cargoId 0: ни имени, ни id наследника.
 func TestMarkingShipmentSystemFlagsHTTP(t *testing.T) {
 	repo, id := shipmentOrder(t)
 	ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":1}]`)
 	ship(t, repo, id, `[{"fileId":{file},"sourceRow":6,"count":1}]`)
-	list := shipmentList(t, as(repo, shipClient, repository.RoleClient))
+	client := as(repo, shipClient, repository.RoleClient)
+	list := shipmentList(t, client)
 	if len(list) != 2 || list[0].RejectedBySystem || list[0].CargoDeleted || list[0].CargoName != "Карго Восток" {
 		t.Errorf("обычные передачи: %+v", list)
 	}
-	repo.shipments[0].Status, repo.shipments[0].RejectedBySystem, repo.shipments[0].CargoDeleted = repository.MarkingShipmentRejected, true, true
+	const heir = int64(5)
+	heirName := repo.userName(new(heir))
+	deleted := func(i int) {
+		name := "Урумчи Логистик"
+		repo.shipments[i].CargoID, repo.shipments[i].CargoDeletedName = heir, &name
+	}
+	repo.shipments[0].Status, repo.shipments[0].RejectedBySystem = repository.MarkingShipmentRejected, true
+	deleted(0)
 	repo.shipments[1].RejectedBySystem = true
-	list = shipmentList(t, as(repo, shipClient, repository.RoleClient))
-	// Удалённый карго: клиенту — ни имени, ни id (cargo_id у такой передачи — администратор-наследник).
-	if len(list) != 2 || !list[1].RejectedBySystem || !list[1].CargoDeleted || list[1].CargoName != "" || list[1].CargoID != 0 ||
-		!list[0].RejectedBySystem || list[0].CargoDeleted || list[0].CargoName != "Карго Восток" || list[0].CargoID != shipCargo {
-		t.Errorf("признаки: %+v", list)
+	response := markingGet(client, "/api/marking/shipments")
+	list = shipmentList(t, client)
+	if len(list) != 2 || !list[1].RejectedBySystem || !list[1].CargoDeleted || list[1].CargoName != "Урумчи Логистик" || list[1].CargoID != 0 ||
+		!list[0].RejectedBySystem || list[0].CargoDeleted || list[0].CargoName != "Карго Восток" || list[0].CargoID != shipCargo ||
+		strings.Contains(response.Body.String(), heirName) || strings.Contains(response.Body.String(), `"cargoId":5`) {
+		t.Errorf("признаки: %s", response.Body.String())
 	}
 	// Ответы карго — как в базе.
-	if cargo := shipmentList(t, as(repo, shipCargo, repository.RoleCargo)); len(cargo) != 2 || !cargo[0].RejectedBySystem || cargo[1].CargoID != shipCargo {
+	if cargo := shipmentList(t, as(repo, shipCargo, repository.RoleCargo)); len(cargo) != 1 || !cargo[0].RejectedBySystem || cargo[0].CargoID != shipCargo {
 		t.Errorf("карго: %+v", cargo)
 	}
 
-	// Ответ на отправку: и созданная, и повтор по ключу — тоже без id удалённого карго.
-	client := as(repo, shipClient, repository.RoleClient)
+	// Ответ на отправку: и созданная, и повтор по ключу — тоже без id наследника.
 	body := keyBody(shipCargo, id, `"k1"`, `[{"fileId":{file},"sourceRow":5,"count":1}]`)
 	created := decodeShipment(t, markingSend(client, http.MethodPost, "/api/marking/shipments", body), http.StatusCreated)
 	if created.CargoID != shipCargo || created.CargoDeleted {
 		t.Errorf("созданная: %+v", created)
 	}
-	repo.shipments[created.ID-1].CargoDeleted = true
-	again := decodeShipment(t, markingSend(client, http.MethodPost, "/api/marking/shipments", body), http.StatusOK)
-	if again.ID != created.ID || again.CargoID != 0 || again.CargoName != "" || !again.CargoDeleted || repo.shipments[created.ID-1].CargoID != shipCargo {
-		t.Errorf("повтор, карго удалён: %+v", again)
+	deleted(int(created.ID - 1))
+	response = markingSend(client, http.MethodPost, "/api/marking/shipments", body)
+	again := decodeShipment(t, response, http.StatusOK)
+	if again.ID != created.ID || again.CargoID != 0 || again.CargoName != "Урумчи Логистик" || !again.CargoDeleted ||
+		strings.Contains(response.Body.String(), heirName) || repo.shipments[created.ID-1].CargoID != heir {
+		t.Errorf("повтор, карго удалён: %s", response.Body.String())
 	}
 }

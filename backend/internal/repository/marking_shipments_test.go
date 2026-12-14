@@ -530,13 +530,15 @@ func TestMarkingCodesShippedTrigger(t *testing.T) {
 }
 
 // Удаление карго: его передачи, ждущие приёмки, отклонены с причиной «Карго удалён», коды вернулись на склад; принятые
-// и отклонённые — у наследника с прежним статусом и кодами. Удаление клиента: его передачи — у наследника.
+// и отклонённые — у наследника с прежним статусом и кодами. Во всех его передачах — его имя (без имени — email), а не
+// имя наследника; удаление самого наследника сохранённое имя не перезаписывает. Удаление клиента: его передачи — у
+// наследника.
 func TestDeleteUserMarkingShipments(t *testing.T) {
 	f := newShipmentsFixture(t)
 	repo, ctx := f.repo, f.ctx
-	heir := f.user("heir", "", RoleAdmin)
+	heir, heir2 := f.user("heir", "Наследник", RoleAdmin), f.user("heir2", "Второй наследник", RoleAdmin)
 	client := f.user("client", "", RoleClient)
-	cargo, cargo2 := f.user("cargo", "", RoleCargo), f.user("cargo2", "", RoleCargo)
+	cargo, cargo2 := f.user("cargo", "Урумчи Логистик", RoleCargo), f.user("cargo2", "", RoleCargo)
 	a := f.order(client.ID, true, map[int]int{5: 4, 6: 1})
 	accepted := f.ship(client.ID, cargo.ID, item(a.ID, 5, 1))
 	if err := repo.AcceptMarkingShipment(ctx, accepted, cargo.ID); err != nil {
@@ -573,18 +575,22 @@ func TestDeleteUserMarkingShipments(t *testing.T) {
 	if got := f.shipment(elsewhere); got.Status != MarkingShipmentSent || got.CargoID != cargo2.ID {
 		t.Errorf("передача другому карго: %+v", got)
 	}
-	// «Отклонено системой» — только у отклонённой удалением; «карго удалён» и пустое имя карго (не имя наследника) — у
-	// всех передач удалённого, в том числе принятой; у передачи другому карго — имя (email) и без признаков.
-	for id, system := range map[int64]bool{waiting: true, accepted: false, rejected: false} {
-		if got := f.shipment(id); got.RejectedBySystem != system || !got.CargoDeleted || got.CargoName != "" {
+	// «Отклонено системой» — только у отклонённой удалением; «карго удалён» и имя удалённого карго (не наследника) — у
+	// всех его передач, в том числе принятой; у передачи другому карго — его имя (email) и без признаков.
+	deletedCargo := func(id int64, system bool, name string) {
+		t.Helper()
+		if got := f.shipment(id); got.RejectedBySystem != system || !got.CargoDeleted || got.CargoName != name || got.CargoDeletedName == nil || *got.CargoDeletedName != name {
 			t.Errorf("передача %d удалённого карго: %+v", id, got)
 		}
 	}
-	if got := f.shipment(elsewhere); got.RejectedBySystem || got.CargoDeleted || got.CargoName != cargo2.Email {
+	for id, system := range map[int64]bool{waiting: true, accepted: false, rejected: false} {
+		deletedCargo(id, system, "Урумчи Логистик")
+	}
+	if got := f.shipment(elsewhere); got.RejectedBySystem || got.CargoDeleted || got.CargoDeletedName != nil || got.CargoName != cargo2.Email {
 		t.Errorf("передача другому карго, признаки: %+v", got)
 	}
 	if list, err := repo.MarkingShipments(ctx, client.ID, false); err != nil || len(list) != 4 || list[0].ID != elsewhere || list[0].CargoName != cargo2.Email ||
-		list[1].CargoName != "" || list[1].ID != rejected {
+		list[1].CargoName != "Урумчи Логистик" || list[1].ID != rejected {
 		t.Errorf("список клиента: %+v, %v", list, err)
 	}
 	rows, err := repo.MarkingStock(ctx, client.ID)
@@ -602,6 +608,26 @@ func TestDeleteUserMarkingShipments(t *testing.T) {
 	}
 	if got := f.shipment(elsewhere); got.Status != MarkingShipmentSent {
 		t.Errorf("ждущая приёмки другим карго после удаления клиента: %+v", got)
+	}
+
+	// Карго без имени — сохраняется email.
+	if _, err := repo.DeleteUser(ctx, cargo2.ID, heir.ID); err != nil {
+		t.Fatalf("удаление карго без имени: %v", err)
+	}
+	deletedCargo(elsewhere, true, cargo2.Email)
+	// Удаление наследника, на которого переписаны передачи (и как клиента, и как карго): они — у второго наследника,
+	// сохранённые имена карго — прежние, не имя первого наследника.
+	if _, err := repo.DeleteUser(ctx, heir.ID, heir2.ID); err != nil {
+		t.Fatalf("удаление наследника: %v", err)
+	}
+	for id, system := range map[int64]bool{waiting: true, accepted: false, rejected: false} {
+		deletedCargo(id, system, "Урумчи Логистик")
+	}
+	deletedCargo(elsewhere, true, cargo2.Email)
+	for _, id := range []int64{accepted, waiting, rejected, elsewhere} {
+		if got := f.shipment(id); got.ClientID != heir2.ID || got.CargoID != heir2.ID {
+			t.Errorf("передача %d после удаления наследника: %+v", id, got)
+		}
 	}
 }
 

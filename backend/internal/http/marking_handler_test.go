@@ -579,15 +579,15 @@ func (r *markingRepository) MarkingShipmentByKey(_ context.Context, clientID int
 	return repository.MarkingShipment{}, repository.ErrNotFound
 }
 
-// shipment — передача id с именами клиента и карго, как в запросах репозитория (удалённого карго — без имени).
+// shipment — передача id с именами клиента и карго, как в запросах репозитория (удалённого карго — сохранённое имя).
 func (r *markingRepository) shipment(id int64) (repository.MarkingShipment, bool) {
 	if id < 1 || id > int64(len(r.shipments)) {
 		return repository.MarkingShipment{}, false
 	}
 	out := r.shipments[id-1]
 	out.ClientName, out.CargoName = r.userName(&out.ClientID), r.userName(&out.CargoID)
-	if out.CargoDeleted {
-		out.CargoName = ""
+	if out.CargoDeleted = out.CargoDeletedName != nil; out.CargoDeleted {
+		out.CargoName = *out.CargoDeletedName
 	}
 	return out, true
 }

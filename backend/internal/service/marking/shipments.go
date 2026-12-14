@@ -235,7 +235,8 @@ func (s *Service) Shipments(ctx context.Context, userID int64, cargo bool) ([]re
 }
 
 // clientShipment — передача для ответа клиенту: у удалённого карго (CargoDeleted) cargo_id — администратор-наследник,
-// его id клиенту не отдаётся (0; имя пусто уже в запросе). Только для ответа: проверки работают с настоящим cargo_id.
+// его id клиенту не отдаётся (0; имя — сохранённое имя удалённого карго, уже в запросе). Только для ответа: проверки
+// работают с настоящим cargo_id.
 func clientShipment(shipment repository.MarkingShipment) repository.MarkingShipment {
 	if shipment.CargoDeleted {
 		shipment.CargoID = 0

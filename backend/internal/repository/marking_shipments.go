@@ -51,7 +51,8 @@ func markingCodesShipped(err error) error {
 }
 
 // MarkingShipment — передача кодов карго; ClientName, CargoName — имя (или email), только чтение; у удалённого карго
-// (CargoDeleted: cargo_id — администратор-наследник) CargoName пуст. Items — снимок состава ([]MarkingShipmentItem).
+// (CargoDeleted, только чтение: cargo_id — администратор-наследник) CargoName — сохранённое имя удалённого карго
+// (CargoDeletedName, наружу не отдаётся), не наследника. Items — снимок состава ([]MarkingShipmentItem).
 // RejectedBySystem — отклонила система (карго удалён, заблокирован, сменил роль), а не сам карго. RequestKey — ключ
 // запроса создания (миграция 000089; nil — без ключа), наружу не отдаётся.
 type MarkingShipment struct {
@@ -63,7 +64,8 @@ type MarkingShipment struct {
 	ClientName       string     `json:"clientName" gorm:"->;-:migration"`
 	CargoID          int64      `json:"cargoId"`
 	CargoName        string     `json:"cargoName" gorm:"->;-:migration"`
-	CargoDeleted     bool       `json:"cargoDeleted"`
+	CargoDeleted     bool       `json:"cargoDeleted" gorm:"->;-:migration"`
+	CargoDeletedName *string    `json:"-"`
 	CodeCount        int        `json:"codeCount"`
 	CreatedAt        time.Time  `json:"createdAt" gorm:"default:now()"`
 	DecidedAt        *time.Time `json:"decidedAt"`
@@ -256,13 +258,13 @@ func (r *Repository) MarkingShipmentByKey(ctx context.Context, clientID int64, k
 	return shipment, err
 }
 
-// markingShipments — передачи с именами клиента и карго (имя или email); удалённого карго — пусто: cargo_id у него —
-// администратор-наследник, чьё имя клиенту не показывается.
+// markingShipments — передачи с именами клиента и карго (имя или email); удалённого карго — имя, сохранённое при
+// удалении: cargo_id у него — администратор-наследник, чьё имя клиенту не показывается.
 func (r *Repository) markingShipments(ctx context.Context) *gorm.DB {
 	return r.db.WithContext(ctx).Table("marking_shipments AS s").
 		Joins("JOIN users c ON c.id = s.client_id").Joins("JOIN users g ON g.id = s.cargo_id").
 		Select("s.*, COALESCE(NULLIF(c.name, ''), c.email) AS client_name, " +
-			"CASE WHEN s.cargo_deleted THEN '' ELSE COALESCE(NULLIF(g.name, ''), g.email) END AS cargo_name")
+			"COALESCE(s.cargo_deleted_name, NULLIF(g.name, ''), g.email) AS cargo_name, s.cargo_deleted_name IS NOT NULL AS cargo_deleted")
 }
 
 // MarkingShipments — передачи клиента userID (cargo — адресованные карго userID), новые сверху.
