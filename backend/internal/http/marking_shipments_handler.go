@@ -69,6 +69,18 @@ func (s *Server) createMarkingShipment(c *gin.Context) {
 	c.JSON(code, shipment)
 }
 
+// markingShipmentByKey — передача клиента с ключом запроса :key, 200 и тот же JSON, что у отправки: так страница после
+// обрыва связи узнаёт, создана ли передача (ответ — после идущей отправки этого клиента). Ключ не по формату — 400,
+// у клиента такой передачи нет — 404.
+func (s *Server) markingShipmentByKey(c *gin.Context) {
+	shipment, err := s.marking.ShipmentByKey(c.Request.Context(), currentUser(c).ID, c.Param("key"))
+	if err != nil {
+		shipmentError(c, err, "Передача не найдена")
+		return
+	}
+	c.JSON(http.StatusOK, shipment)
+}
+
 // listMarkingShipments — {"shipments":[…]}: клиенту — его передачи, карго — адресованные ему; новые сверху.
 func (s *Server) listMarkingShipments(c *gin.Context) {
 	user := currentUser(c)

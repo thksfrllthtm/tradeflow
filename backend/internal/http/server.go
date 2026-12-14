@@ -507,7 +507,8 @@ func (s *Server) Router() *gin.Engine {
 	// Склад кодов клиента и передачи кодов карго — отдельной группой без requireMarking: карго в «Маркировки» (файлы) не
 	// входит, ему открыты только /api/marking/shipments (sectionPrefixes). Склад, список карго и отправка — клиент (коды
 	// своих заказов, открытых ему); принять, отклонить и выгрузить коды — карго (только адресованные ему передачи, чужая —
-	// 404); список передач — клиенту свои, карго адресованные. Чужой роли (и администратору) — 403.
+	// 404); список передач — клиенту свои, карго адресованные. Чужой роли (и администратору) — 403. Передача по ключу
+	// запроса (by-key) — клиенту своя: после обрыва связи страница узнаёт, создана ли отправка.
 	clientOnly := requireRoles("Склад кодов и отправка карго доступны только клиенту", repository.RoleClient)
 	cargoOnly := requireRoles("Принять, отклонить и выгрузить коды передачи может только карго", repository.RoleCargo)
 	shipmentRoutes := router.Group("/api/marking")
@@ -515,6 +516,7 @@ func (s *Server) Router() *gin.Engine {
 	shipmentRoutes.GET("/stock", clientOnly, s.markingStock)
 	shipmentRoutes.GET("/cargos", clientOnly, s.markingCargos)
 	shipmentRoutes.POST("/shipments", clientOnly, s.createMarkingShipment)
+	shipmentRoutes.GET("/shipments/by-key/:key", clientOnly, s.markingShipmentByKey)
 	shipmentRoutes.GET("/shipments", requireRoles("Передачи кодов доступны клиенту и карго", repository.RoleClient, repository.RoleCargo),
 		s.listMarkingShipments)
 	shipmentRoutes.POST("/shipments/:id/accept", cargoOnly, s.acceptMarkingShipment)

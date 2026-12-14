@@ -96,6 +96,24 @@ describe('shipmentsApi.send', () => {
   })
 })
 
+describe('shipmentsApi.byKey', () => {
+  it('GET по ключу: 200 — передача (без признаков — false, без состава — пустой), 404 — null, прочие ошибки — бросает', async () => {
+    const bare: Partial<Shipment> = { ...shipment }
+    delete bare.rejectedBySystem
+    fetchMock.mockResolvedValue(json({ ...bare, items: null }))
+    expect(await shipmentsApi.byKey('k-1')).toEqual({ ...shipment, items: [] })
+    expect(sent()).toMatchObject({ url: '/api/marking/shipments/by-key/k-1', method: 'GET' })
+
+    fetchMock.mockResolvedValue(json({ error: { message: 'Передача не найдена' } }, 404))
+    expect(await shipmentsApi.byKey('k-1')).toBeNull()
+
+    fetchMock.mockResolvedValue(json({ error: { message: 'Ошибка сервера' } }, 502))
+    await expect(shipmentsApi.byKey('k-1')).rejects.toMatchObject({ status: 502 })
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
+    await expect(shipmentsApi.byKey('k-1')).rejects.toThrow('Failed to fetch')
+  })
+})
+
 describe('shipmentsApi.accept, reject и codesUrl', () => {
   it('accept — POST без тела; reject — POST с причиной; ответ — передача', async () => {
     fetchMock.mockResolvedValue(json({ ...shipment, status: 'accepted' }))

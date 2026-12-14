@@ -71,13 +71,17 @@
 .stk-table tbody :is(td, th) { box-sizing: border-box; height: 60px; padding: 0; border-bottom: 1px solid var(--tf-border-inner); font-weight: 400; text-align: left; vertical-align: middle; }
 .stk-table tbody tr:last-child > * { border-bottom: 0; }
 .stk-table tbody .stk-check { padding-left: 16px; }
-.stk-table tbody .stk-file { padding-right: 16px; }
+.stk-table tbody .stk-file { padding-block: 6px; padding-right: 16px; }
 /* Отмеченный файл (целиком или частично). */
 .stk-table tbody tr.stk-on > * { background: var(--tf-green-soft); }
 .stk-file-name { display: block; overflow: hidden; color: var(--tf-text); font-size: var(--fs-base); font-weight: 500; line-height: 21px; text-overflow: ellipsis; white-space: nowrap; }
-.stk-file-sub { display: flex; gap: 12px; min-width: 0; color: var(--tf-muted); font-family: var(--tf-num); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-.stk-file-meta { flex: none; }
-.stk-picked, .stk-returned { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stk-file-sub { display: flex; flex-wrap: wrap; gap: 0 12px; min-width: 0; color: var(--tf-muted); font-family: var(--tf-num); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+/* Подписи выбора и отказа важнее даты и показаны целиком: в узкой ячейке (1366) сжимается дата с числом строк (её
+   основа — ноль, растёт она не шире своего текста), а подпись, которой не хватило места и без даты, переносится на
+   свою строку. Многоточие у подписи — только если она одна шире всей ячейки. Полный текст каждой — в title. */
+.stk-file-meta { flex: 1 1 0; max-width: max-content; }
+.stk-picked, .stk-returned { flex: none; max-width: 100%; }
+.stk-file-meta, .stk-picked, .stk-returned { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stk-picked { color: var(--tf-green); font-weight: 500; }
 .stk-returned { color: var(--tf-error); }
 
@@ -261,7 +265,8 @@ a.stk-transfer:hover { background: var(--tf-bg); }
 .stk-dialog-table :is(th, td) { box-sizing: border-box; height: 44px; padding: 0 12px 0 0; border-bottom: 1px solid var(--tf-border-inner); color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; text-align: left; vertical-align: middle; }
 .stk-dialog-table thead th { position: sticky; top: 0; height: 28px; border-bottom-color: var(--tf-border); background: var(--tf-card); color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 500; }
 .stk-dialog-table tbody tr:last-child > * { border-bottom: 0; }
-.stk-dialog-table tfoot :is(th, td) { border-top: 1px solid var(--tf-border); border-bottom: 0; font-weight: 600; }
+/* «Всего» заметнее строк: крупнее (шрифт чисел тот же) и линия над ней толще. Высота строки — прежняя. */
+.stk-dialog-table tfoot :is(th, td) { border-top: 2px solid var(--tf-border); border-bottom: 0; color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; }
 .stk-dialog-table .stk-dialog-what { width: 170px; color: var(--tf-text-2); }
 .stk-dialog-table .stk-dialog-codes { width: 70px; padding-right: 0; font-family: var(--tf-num); font-weight: 500; text-align: right; }
 .stk-dialog-table tfoot .stk-dialog-codes { font-weight: 600; }

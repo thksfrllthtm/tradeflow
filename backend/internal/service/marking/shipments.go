@@ -75,6 +75,9 @@ func (s *Service) Cargos(ctx context.Context) ([]repository.MarkingCargo, error)
 // shipmentRequestKey — ключ запроса передачи: 1–64 латинских букв, цифр, «_» и «-».
 var shipmentRequestKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
+// errShipmentRequestKey — ключ запроса не по формату shipmentRequestKey.
+var errShipmentRequestKey = &service.ValidationError{Field: "requestKey", Message: "Неверный ключ запроса: обновите страницу"}
+
 // errShipmentKeyUsed — ключ запроса уже у передачи с другим содержимым.
 var errShipmentKeyUsed = &ConflictError{Message: "Этот запрос уже использован для другой передачи: обновите страницу"}
 
@@ -92,15 +95,21 @@ type shipmentItemKey struct {
 // карго или заблокирован, позиций нет или слишком много, count < 1, строка повторяется — ошибка проверки; заказа нет
 // или он чужой — repository.ErrNotFound; маркировки заказа клиенту не открыты или свободных кодов строки меньше count —
 // ConflictError (при нехватке — Short по всем таким позициям), ничего не записано. created — передача создана сейчас.
-// Передача — в виде для клиента (clientShipment).
+// Передача — в виде для клиента (clientShipment). Отправки клиента идут по одной (lockClient) — с первой проверки до
+// ответа: ShipmentByKey дожидается идущей.
 func (s *Service) CreateShipment(ctx context.Context, clientID, cargoID int64, requestKey *string, items []repository.MarkingShipmentItem) (shipment repository.MarkingShipment, created bool, err error) {
 	// Все пути ответа (создание, повтор по ключу, одновременный повтор) — через clientShipment; проверки внутри видят
 	// настоящий cargo_id.
 	defer func() { shipment = clientShipment(shipment) }()
+	unlock, err := s.lockClient(ctx, clientID)
+	if err != nil {
+		return repository.MarkingShipment{}, false, err
+	}
+	defer unlock()
 	key := ""
 	if requestKey != nil {
 		if !shipmentRequestKey.MatchString(*requestKey) {
-			return repository.MarkingShipment{}, false, &service.ValidationError{Field: "requestKey", Message: "Неверный ключ запроса: обновите страницу"}
+			return repository.MarkingShipment{}, false, errShipmentRequestKey
 		}
 		key = *requestKey
 		if shipment, found, err := s.repeatedShipment(ctx, clientID, cargoID, key, items); found || err != nil {
@@ -184,6 +193,42 @@ func (s *Service) CreateShipment(ctx context.Context, clientID, cargoID int64, r
 	}
 	shipment, err = s.files.MarkingShipment(ctx, id)
 	return shipment, err == nil, err
+}
+
+// lockClient — замок отправки клиента clientID: ждёт, пока закончится идущая отправка этого клиента (другие клиенты не
+// ждут), отменённый ctx — ctx.Err(). unlock — снять замок (defer сразу после захвата). Внутри замка его не брать
+// (repeatedShipment не берёт) — иначе взаимная блокировка.
+// ponytail: замок в памяти одного экземпляра backend (как лимит входа); при нескольких экземплярах — advisory lock в
+// PostgreSQL (pg_advisory_xact_lock по clientID). Каналы клиентов не удаляются: по одному на клиента, их немного.
+func (s *Service) lockClient(ctx context.Context, clientID int64) (unlock func(), err error) {
+	lock, _ := s.shipmentLocks.LoadOrStore(clientID, make(chan struct{}, 1))
+	ch := lock.(chan struct{})
+	select {
+	case ch <- struct{}{}:
+		return func() { <-ch }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// ShipmentByKey — передача клиента clientID с ключом запроса key (в виде для клиента, clientShipment): так страница
+// после обрыва связи узнаёт, создана ли передача. Ключ не по формату — ошибка проверки; у клиента такой нет (в том
+// числе ключ чужой передачи) — repository.ErrNotFound. Сначала дожидается идущей отправки клиента (lockClient), поэтому
+// «нет» не значит «ещё создаётся».
+func (s *Service) ShipmentByKey(ctx context.Context, clientID int64, key string) (repository.MarkingShipment, error) {
+	if !shipmentRequestKey.MatchString(key) {
+		return repository.MarkingShipment{}, errShipmentRequestKey
+	}
+	unlock, err := s.lockClient(ctx, clientID)
+	if err != nil {
+		return repository.MarkingShipment{}, err
+	}
+	defer unlock()
+	shipment, err := s.files.MarkingShipmentByKey(ctx, clientID, key)
+	if err != nil {
+		return repository.MarkingShipment{}, err
+	}
+	return clientShipment(shipment), nil
 }
 
 // repeatedShipment — передача клиента clientID с ключом запроса key: нет — found false; есть, но содержимое другое

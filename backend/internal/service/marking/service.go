@@ -48,6 +48,8 @@ type Service struct {
 	photos  []*filePhotos // последние открытые фото файлов (files.go), новые в конце
 
 	optionsMu sync.Mutex // добавленные значения списков (options.go) и сохранение правила
+
+	shipmentLocks sync.Map // clientID → chan struct{} ёмкости 1: замок отправки клиента (lockClient, shipments.go)
 }
 
 // NewService — files — загруженные файлы в БД, sources — их исходные Excel (R2); slot отдаёт модель слота: first —

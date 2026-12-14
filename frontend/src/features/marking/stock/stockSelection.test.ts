@@ -186,4 +186,19 @@ describe('карго и ключ запроса в хранилище', () => {
     expect([stockSelection.get(), stockSelection.cargo()]).toEqual([{}, null])
     expect(stockSelection.requestKey('7|1:5:29')).not.toBe(second)
   })
+
+  it('потерянный ответ: признак ставится на текущий ключ, снимается ответом «нет» на этот ключ и сбросом', () => {
+    const key = stockSelection.requestKey('7|1:5:30')
+    expect(stockSelection.unconfirmedKey()).toBeNull()
+    stockSelection.lose()
+    expect(stockSelection.unconfirmedKey()).toBe(key)
+    stockSelection.confirm('другой')
+    expect(stockSelection.unconfirmedKey()).toBe(key)
+    stockSelection.confirm(key)
+    expect(stockSelection.unconfirmedKey()).toBeNull()
+
+    stockSelection.lose()
+    stockSelection.reset()
+    expect(stockSelection.unconfirmedKey()).toBeNull()
+  })
 })

@@ -145,6 +145,10 @@ function FileGroup({ files, picks, returned, selectable }: { files: StockFile[];
           const pick = picks.get(file.fileId) ?? { state: 'none', rows: 0, codes: 0 }
           const back = returned.get(file.fileId) ?? 0
           const href = paths.markingStockFile(file.fileId)
+          const meta = [dateText(file.fileCreatedAt), rowsText(file.rows.length)].filter(Boolean).join(', ')
+          const pickText = pick.state === 'whole' ? `Выбран целиком, ${codesText(pick.codes)}`
+            : pick.state === 'partial' ? `${plural(pick.rows, 'Выбрана', 'Выбраны', 'Выбрано')} ${rowsText(pick.rows)}, ${codesText(pick.codes)}` : ''
+          const backText = back > 0 ? `${returnedText(back)} после отказа` : ''
           return <tr key={file.fileId} className={pick.state === 'none' ? undefined : 'stk-on'}>
             <td className="stk-check">
               {selectable && <input type="checkbox" aria-label={`Отметить файл ${file.fileName}`} checked={pick.state === 'whole'} ref={mixed(pick.state === 'partial')}
@@ -153,10 +157,9 @@ function FileGroup({ files, picks, returned, selectable }: { files: StockFile[];
             <th scope="row" className="stk-file">
               <Link className="stk-file-name" href={href} title={file.fileName}>{file.fileName}</Link>
               <span className="stk-file-sub">
-                <span className="stk-file-meta">{[dateText(file.fileCreatedAt), rowsText(file.rows.length)].filter(Boolean).join(', ')}</span>
-                {pick.state === 'whole' && <span className="stk-picked">Выбран целиком, {codesText(pick.codes)}</span>}
-                {pick.state === 'partial' && <span className="stk-picked">{plural(pick.rows, 'Выбрана', 'Выбраны', 'Выбрано')} {rowsText(pick.rows)}, {codesText(pick.codes)}</span>}
-                {back > 0 && <span className="stk-returned">{returnedText(back)} после отказа</span>}
+                <span className="stk-file-meta" title={meta}>{meta}</span>
+                {pickText && <span className="stk-picked" title={pickText}>{pickText}</span>}
+                {backText && <span className="stk-returned" title={backText}>{backText}</span>}
               </span>
             </th>
             <td><CodePath counts={file} /></td>

@@ -33,6 +33,9 @@ export type SendError = Error & { status?: number; short?: StockShort[] }
 
 const shipmentPath = (id: number) => `/api/marking/shipments/${id}`
 
+// Передача из ответа сервера: нет состава (null) или признаков (старый сервер) — пустой состав и false.
+const shipmentOf = (item: Shipment): Shipment => ({ ...item, items: item.items ?? [], rejectedBySystem: item.rejectedBySystem ?? false, cargoDeleted: item.cargoDeleted ?? false })
+
 // Склад кодов клиента и передачи их карго. Склад, список карго и отправка — только клиенту; приёмка, отказ и
 // скачивание — только карго; список передач — каждому свои (клиенту отправленные им, карго — адресованные ему).
 export const shipmentsApi = {
@@ -43,13 +46,20 @@ export const shipmentsApi = {
   // созданную передачу (200), а не вторую.
   send: (cargoId: number, items: ShipmentInput[], requestKey?: string) =>
     request<Shipment>('/api/marking/shipments', { method: 'POST', body: JSON.stringify({ cargoId, items, requestKey }) })
-      .catch((reason: SendError & { error?: { short?: StockShort[] } }) => {
+      .then(shipmentOf, (reason: SendError & { error?: { short?: StockShort[] } }) => {
         // request() кладёт в ошибку поля тела ответа: тело — {"error":{"message","short"}}, список — в reason.error.short.
         if (Array.isArray(reason.error?.short)) reason.short = reason.error.short
         throw reason
       }),
+  // Передача по ключу запроса — создана ли она, если ответ на отправку потерялся: 404 — не создана (null; сервер
+  // дожидается конца ещё идущей отправки этого клиента). Прочие ошибки — узнать не удалось, бросает.
+  byKey: (requestKey: string) => request<Shipment>(`/api/marking/shipments/by-key/${encodeURIComponent(requestKey)}`)
+    .then(shipmentOf, (reason: Error & { status?: number }) => {
+      if (reason.status === 404) return null
+      throw reason
+    }),
   // Новые сверху.
-  shipments: () => request<{ shipments?: Shipment[] }>('/api/marking/shipments').then((body) => (body.shipments ?? []).map((item) => ({ ...item, items: item.items ?? [], rejectedBySystem: item.rejectedBySystem ?? false, cargoDeleted: item.cargoDeleted ?? false }))),
+  shipments: () => request<{ shipments?: Shipment[] }>('/api/marking/shipments').then((body) => (body.shipments ?? []).map(shipmentOf)),
   // Уже решена — 409.
   accept: (id: number) => request<Shipment>(`${shipmentPath(id)}/accept`, { method: 'POST' }),
   // Причина обязательна, до 500 знаков.

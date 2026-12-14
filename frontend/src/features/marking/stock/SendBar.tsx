@@ -11,6 +11,7 @@ import { filePick, requestSign, selectionErrors, selectionSummary, sendItems, st
 import { Changed, SendDialog } from './SendDialog'
 
 const NETWORK = 'Не удалось отправить. Проверьте список передач и попробуйте снова.'
+const UNCHECKED = 'Не удалось проверить, создана ли прошлая передача. Проверьте связь и попробуйте снова.'
 
 type Props = {
   // Весь склад клиента в порядке сервера: выбор может быть из разных файлов.
@@ -28,8 +29,10 @@ type Mode = '' | 'pick' | 'need'
 
 // Полоса отправки под страницей («Склад» и файл): три шага — что (выбор), кому (карго), отправить; после отправки —
 // её итог. Страница ставит её, когда склад загружен; видна полоса, пока есть что отправить или виден итог, а открытое
-// окно остаётся, даже если после перечитывания отправлять стало нечего. Выбор и карго — общие для обеих страниц (stockSelection). Отправка — одним запросом с ключом повтора:
-// пока не пришёл успех и не изменились карго, состав или количество, повтор уходит с тем же ключом.
+// окно остаётся, даже если после перечитывания отправлять стало нечего. Выбор и карго — общие для обеих страниц
+// (stockSelection). Отправка — одним запросом с ключом повтора: пока не пришёл успех и не изменились карго, состав или
+// количество, повтор уходит с тем же ключом. Ответ потерялся (сбой сети) — до новой отправки полоса узнаёт у сервера,
+// создана ли передача с прежним ключом: перед отправкой и тихо, когда полоса появилась или склад перечитан.
 export function SendBar({ rows, fileId, result, onSent, onStale }: Props) {
   const selection = useStockSelection()
   const cargo = useStockCargo()
@@ -47,6 +50,13 @@ export function SendBar({ rows, fileId, result, onSent, onStale }: Props) {
   // Окно было открыто — после закрытия фокус не должен остаться на <body>.
   const opened = useRef(false)
   const asked = useRef(false)
+  // Идущая проверка потерянного ответа — одна на кнопку и тихую проверку.
+  const checking = useRef<Promise<'found' | 'none'> | null>(null)
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
   const visible = result !== null || rows.some((row) => row.stock > 0)
 
   const loadCargos = useCallback(() => {
@@ -112,6 +122,35 @@ export function SendBar({ rows, fileId, result, onSent, onStale }: Props) {
     setError('')
   }
 
+  // Передача создана (ответ на отправку или найдена по ключу): выбор, карго и ключ сброшены, окно закрыто, итог — у
+  // страницы. Страницы уже нет — только сброс.
+  function finish(shipment: Shipment) {
+    stockSelection.reset()
+    if (!alive.current) return
+    close()
+    onSent(shipment)
+  }
+
+  // Создана ли передача с ключом, ответ на который потерян: найдена — итог; нет — признак снят. Ошибка — бросает,
+  // признак остаётся. Одновременно идёт одна проверка.
+  function recheck(key: string) {
+    checking.current ??= shipmentsApi.byKey(key).then((found) => {
+      if (found) { finish(found); return 'found' as const }
+      stockSelection.confirm(key)
+      return 'none' as const
+    }).finally(() => { checking.current = null })
+    return checking.current
+  }
+
+  // Тихая проверка: полоса появилась или склад перечитан. Ошибка — молча, проверка повторится перед отправкой.
+  useEffect(() => {
+    const lost = stockSelection.unconfirmedKey()
+    // Не зависит от того, видна ли полоса: потерянная передача могла забрать весь остаток.
+    if (lost) recheck(lost).catch(() => undefined)
+    // recheck меняется с каждой отрисовкой, проверка — только при новых данных.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows])
+
   async function send() {
     if (busy.current || !dialog) return
     // Отправка — только карго, названному в окне. Карго сбросили или сменили, пока окно было открыто (его отключили,
@@ -124,10 +163,16 @@ export function SendBar({ rows, fileId, result, onSent, onStale }: Props) {
     setSending(true)
     setError('')
     try {
+      // Сначала — создана ли прошлая передача, ответ на которую потерян; найдена — она и есть итог, второй не будет.
+      const lost = stockSelection.unconfirmedKey()
+      if (lost) {
+        const found = await recheck(lost).catch(() => null)
+        if (found === null) { setError(UNCHECKED); return }
+        if (found === 'found') return
+      }
+      // Подпись та же — тот же ключ (вдруг первый запрос ещё дойдёт), изменилась — новый.
       const shipment = await shipmentsApi.send(dialog.id, items, stockSelection.requestKey(requestSign(dialog.id, items)))
-      stockSelection.reset()
-      close()
-      onSent(shipment)
+      finish(shipment)
     } catch (reason) {
       const failure = reason as SendError
       const shortChanges = failure.status === 409 && failure.short ? stockSelection.applyShort(failure.short) : []
@@ -138,8 +183,10 @@ export function SendBar({ rows, fileId, result, onSent, onStale }: Props) {
           return { ...change, label: [row?.name, row?.article].filter(Boolean).join(', '), fileName: row?.fileName ?? '' }
         }))
         onStale()
-      } else if (!failure.status || failure.status >= 500) setError(NETWORK)
-      else {
+      } else if (!failure.status || failure.status >= 500) {
+        stockSelection.lose()
+        setError(NETWORK)
+      } else {
         setError(failure.message)
         loadCargos()
       }

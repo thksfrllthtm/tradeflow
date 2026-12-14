@@ -12,7 +12,7 @@ import { stockSelection } from './stockSelection'
 // Сеть подменена; шапка с курсами валют не нужна — заглушка.
 vi.mock('../shipmentsApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../shipmentsApi')>()
-  return { shipmentsApi: { ...actual.shipmentsApi, stock: vi.fn(), shipments: vi.fn(), cargos: vi.fn(), send: vi.fn() } }
+  return { shipmentsApi: { ...actual.shipmentsApi, stock: vi.fn(), shipments: vi.fn(), cargos: vi.fn(), send: vi.fn(), byKey: vi.fn() } }
 })
 vi.mock('../markingApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../markingApi')>()
@@ -35,6 +35,7 @@ const stock = vi.mocked(shipmentsApi.stock)
 const shipments = vi.mocked(shipmentsApi.shipments)
 const cargos = vi.mocked(shipmentsApi.cargos)
 const send = vi.mocked(shipmentsApi.send)
+const byKey = vi.mocked(shipmentsApi.byKey)
 
 const URUMQI: Cargo = { id: 7, name: 'Урумчи Логистик' }
 const KHORGOS: Cargo = { id: 8, name: 'Хоргос Карго' }
@@ -76,6 +77,7 @@ beforeEach(() => {
   stock.mockResolvedValue(rows())
   shipments.mockResolvedValue([])
   cargos.mockResolvedValue([URUMQI, KHORGOS])
+  byKey.mockResolvedValue(null)
   vi.mocked(markingApi.files).mockResolvedValue([])
   vi.mocked(markingApi.file).mockImplementation(async (id) => order(id))
 })
@@ -433,12 +435,16 @@ describe('отправка', () => {
     expect(stockSelection.cargo()).toEqual(URUMQI)
     expect(main().hasAttribute('disabled')).toBe(false)
 
+    // Повтор: сначала — создана ли прошлая (нет), затем отправка с тем же ключом.
     await actor.click(main())
+    expect(byKey).toHaveBeenLastCalledWith(sendKey(0))
+    expect(byKey.mock.invocationCallOrder[0]).toBeLessThan(send.mock.invocationCallOrder[1])
     await actor.click(within(dialog()).getByRole('button', { name: 'Вернуться' }))
     await actor.click(within(bar()).getByRole('button', { name: 'Отправить 65 кодов' }))
     expect(within(dialog()).queryByRole('alert')).toBeNull()
     await actor.click(main())
     expect([sendKey(1), sendKey(2)]).toEqual([sendKey(0), sendKey(0)])
+    expect(byKey).toHaveBeenCalledTimes(2)
 
     // Количество.
     await actor.click(within(dialog()).getByRole('button', { name: 'Вернуться' }))
@@ -457,6 +463,113 @@ describe('отправка', () => {
     await actor.click(main())
 
     expect(new Set([0, 3, 4, 5].map(sendKey)).size).toBe(4)
+  })
+
+  it('без сбоя сети передачу по ключу не ищут', async () => {
+    send.mockResolvedValueOnce(created())
+    const actor = await openDialog()
+    await actor.click(main())
+
+    pick65()
+    stockSelection.setCargo(URUMQI)
+    send.mockRejectedValueOnce(Object.assign(new Error('Выберите карго'), { status: 400 }))
+    await act(async () => { await Promise.resolve() })
+    await actor.click(within(bar()).getByRole('button', { name: 'Отправить 65 кодов' }))
+    await actor.click(main())
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(byKey).not.toHaveBeenCalled()
+  })
+
+  describe('ответ на отправку потерян', () => {
+    async function lose() {
+      send.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      const actor = await openDialog()
+      await actor.click(main())
+      expect(within(dialog()).getByRole('alert').textContent).toBe('Не удалось отправить. Проверьте список передач и попробуйте снова.')
+      return actor
+    }
+
+    it('клиент изменил выбор — «Отправить» сначала ищет передачу по прежнему ключу; найдена — это итог, второй передачи нет', async () => {
+      const actor = await lose()
+      const first = sendKey(0)
+      await actor.click(within(dialog()).getByRole('button', { name: 'Вернуться' }))
+      act(() => stockSelection.setCount('3:3', '19'))
+      act(() => stockSelection.pickRows([row(1, 2, 10)], true))
+      byKey.mockResolvedValue(created())
+
+      await actor.click(within(bar()).getByRole('button', { name: 'Отправить 74 кода' }))
+      await actor.click(main())
+      expect(byKey).toHaveBeenCalledWith(first)
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(within(bar()).getByRole('status').textContent).toContain('65 кодов отправлены карго Урумчи Логистик')
+      expect([stockSelection.get(), stockSelection.unconfirmedKey()]).toEqual([{}, null])
+    })
+
+    it('склад перечитан сам (остаток меньше, сверка уменьшила выбор) — тихая проверка нашла передачу: итог, выбор сброшен, второй передачи нет', async () => {
+      const actor = await lose()
+      const first = sendKey(0)
+      await actor.click(within(dialog()).getByRole('button', { name: 'Вернуться' }))
+      cleanup()
+      // Первая передача дошла: на складе меньше, сверка при загрузке уменьшит выбор.
+      stock.mockResolvedValue(rows().map((one) => one.fileId === 2 ? { ...one, stock: 0 } : one))
+      byKey.mockResolvedValue(created())
+
+      await openStock()
+      await screen.findByText('65 кодов отправлены карго Урумчи Логистик')
+      expect(byKey).toHaveBeenCalledTimes(1)
+      expect(byKey).toHaveBeenCalledWith(first)
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(stockSelection.get()).toEqual({})
+    })
+
+    it('передачи нет — повтор: подпись та же — тот же ключ, изменилась — новый', async () => {
+      const actor = await lose()
+      // Повтор снова без ответа: ключ остаётся неподтверждённым.
+      send.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      await actor.click(main())
+      expect(byKey).toHaveBeenCalledTimes(1)
+      expect(sendKey(1)).toBe(sendKey(0))
+      expect(stockSelection.unconfirmedKey()).toBe(sendKey(0))
+
+      await actor.click(within(dialog()).getByRole('button', { name: 'Вернуться' }))
+      act(() => stockSelection.setCount('3:3', '19'))
+      send.mockRejectedValueOnce(Object.assign(new Error('Выберите карго'), { status: 400 }))
+      await actor.click(within(bar()).getByRole('button', { name: 'Отправить 64 кода' }))
+      await actor.click(main())
+      expect(byKey).toHaveBeenCalledTimes(2)
+      expect(sendKey(2)).not.toBe(sendKey(0))
+      expect(stockSelection.unconfirmedKey()).toBeNull()
+    })
+
+    it('узнать не удалось — отправки нет, ошибка, выбор на месте; следующий «Отправить» снова начинает с проверки', async () => {
+      const actor = await lose()
+      byKey.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+
+      await actor.click(main())
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(within(dialog()).getByRole('alert').textContent).toBe('Не удалось проверить, создана ли прошлая передача. Проверьте связь и попробуйте снова.')
+      expect(Object.keys(stockSelection.get())).toHaveLength(3)
+      expect(main().hasAttribute('disabled')).toBe(false)
+
+      byKey.mockResolvedValueOnce(created())
+      await actor.click(main())
+      expect(byKey).toHaveBeenCalledTimes(2)
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(within(bar()).getByRole('status').textContent).toContain('отправлены')
+    })
+
+    it('во время проверки — «Отправляем…», кнопки недоступны, окно не закрыть', async () => {
+      const actor = await lose()
+      byKey.mockReturnValueOnce(new Promise(() => {}))
+
+      await actor.click(main())
+      expect(main().textContent).toContain('Отправляем…')
+      expect(within(dialog()).getByRole('button', { name: 'Вернуться' }).hasAttribute('disabled')).toBe(true)
+      await actor.keyboard('{Escape}')
+      expect(screen.getByRole('dialog')).toBeTruthy()
+      expect(send).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('ошибка сервера (400): текст сервера в окне, кнопки работают, список карго перечитан; выбранного карго больше нет — выбор карго сброшен', async () => {

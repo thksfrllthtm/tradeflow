@@ -157,9 +157,11 @@ const newKey = () => typeof crypto.randomUUID === 'function' ? crypto.randomUUID
 // Хранилище в памяти модуля: переживает переход между «Складом» и файлом, сбрасывается перезагрузкой вкладки.
 // Кроме выбора строк: выбранный карго (общий для обеих страниц), ключ запроса передачи с его подписью (живёт, пока
 // не пришёл успех и не изменились карго, состав или количество) и строка, которую надо показать («Показать ошибку»).
+// unconfirmed — ответ на отправку с этим ключом потерялся (сбой сети): создана ли передача, неизвестно — до новой
+// отправки это надо узнать у сервера (shipmentsApi.byKey).
 let current: StockSelection = {}
 let cargo: Cargo | null = null
-let pending: { sign: string; key: string } | null = null
+let pending: { sign: string; key: string; unconfirmed: boolean } | null = null
 let reveal: string | null = null
 const listeners = new Set<() => void>()
 
@@ -210,9 +212,15 @@ export const stockSelection = {
   },
   // Ключ запроса для этой подписи: та же подпись — прежний ключ (повтор после сбоя сети), другая — новый.
   requestKey: (sign: string) => {
-    if (pending?.sign !== sign) pending = { sign, key: newKey() }
+    if (pending?.sign !== sign) pending = { sign, key: newKey(), unconfirmed: false }
     return pending.key
   },
+  // Ответ на отправку с текущим ключом не получен (сбой сети).
+  lose: () => { if (pending) pending.unconfirmed = true },
+  // Ключ, ответ на который потерян; null — такого нет.
+  unconfirmedKey: () => pending?.unconfirmed ? pending.key : null,
+  // Сервер ответил, что передачи с этим ключом нет.
+  confirm: (key: string) => { if (pending?.key === key) pending.unconfirmed = false },
   revealed: () => reveal,
   // Строка, к которой привести клиента; null — уже показана.
   reveal: (key: string | null) => {

@@ -182,8 +182,8 @@ func shipState(repo *markingRepository) string {
 	return string(encoded)
 }
 
-// Права на 7 маршрутов склада и передач: клиенту — склад, карго, отправка и список; карго — список, принять, отклонить,
-// выгрузить; импортеру, модератору, администратору, инвойсеру и чужой из двух ролей — 403, данные не меняются; без входа — 401.
+// Права на 8 маршрутов склада и передач: клиенту — склад, карго, отправка, передача по ключу (здесь ключа нет — 404) и
+// список; карго — список, принять, отклонить, выгрузить; импортеру, модератору, администратору, инвойсеру и чужой из двух ролей — 403, данные не меняются; без входа — 401.
 func TestMarkingShipmentRoutesAccess(t *testing.T) {
 	routes := []struct {
 		method, path, body string
@@ -194,6 +194,7 @@ func TestMarkingShipmentRoutesAccess(t *testing.T) {
 		{http.MethodGet, "/api/marking/stock", "", []string{repository.RoleClient}, http.StatusOK, false},
 		{http.MethodGet, "/api/marking/cargos", "", []string{repository.RoleClient}, http.StatusOK, false},
 		{http.MethodPost, "/api/marking/shipments", `[{"fileId":{file},"sourceRow":6,"count":1}]`, []string{repository.RoleClient}, http.StatusCreated, false},
+		{http.MethodGet, "/api/marking/shipments/by-key/missing", "", []string{repository.RoleClient}, http.StatusNotFound, false},
 		{http.MethodGet, "/api/marking/shipments", "", []string{repository.RoleClient, repository.RoleCargo}, http.StatusOK, false},
 		{http.MethodPost, shipmentPath(1, "accept"), "", []string{repository.RoleCargo}, http.StatusOK, false},
 		{http.MethodPost, shipmentPath(1, "reject"), `{"note":"брак"}`, []string{repository.RoleCargo}, http.StatusOK, false},
@@ -732,6 +733,55 @@ func TestMarkingShipmentRequestKeyHTTP(t *testing.T) {
 	response = markingSend(client, http.MethodPost, "/api/marking/shipments", keyBody(shipCargo, id, `"race2"`, `[{"fileId":{file},"sourceRow":5,"count":1}]`))
 	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "Этот запрос уже использован") || len(repo.shipments) != 2 || len(repo.shipped) != 3 {
 		t.Errorf("одновременный запрос с другим содержимым: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// Передача по ключу запроса: своя — 200 и тот же JSON, что ответ на отправку; неизвестный и чужой ключ — 404, ключ не
+// по формату — 400 (поле requestKey); карго, администратору, импортеру — 403, без входа — 401. Маршруты передачи по id
+// рядом с by-key работают как раньше.
+func TestMarkingShipmentByKeyHTTP(t *testing.T) {
+	repo, id := shipmentOrder(t)
+	client := as(repo, shipClient, repository.RoleClient)
+	posted := markingSend(client, http.MethodPost, "/api/marking/shipments", keyBody(shipCargo, id, `"key-1"`, `[{"fileId":{file},"sourceRow":5,"count":2}]`))
+	created := decodeShipment(t, posted, http.StatusCreated)
+	path := "/api/marking/shipments/by-key/"
+	got := markingGet(client, path+"key-1")
+	if decodeShipment(t, got, http.StatusOK).ID != created.ID || got.Body.String() != posted.Body.String() {
+		t.Errorf("своя: %s, ждали %s", got.Body.String(), posted.Body.String())
+	}
+	state := shipState(repo)
+	for _, tc := range []struct {
+		name   string
+		server *Server
+		key    string
+		code   int
+		want   string
+	}{
+		{"неизвестный", client, "key-2", http.StatusNotFound, "Передача не найдена"},
+		{"чужой", as(repo, shipStranger, repository.RoleClient), "key-1", http.StatusNotFound, "Передача не найдена"},
+		{"пробел", client, "a%20b", http.StatusBadRequest, `"field":"requestKey"`},
+		{"кириллица", client, "%D0%BA%D0%BB%D1%8E%D1%87", http.StatusBadRequest, `"field":"requestKey"`},
+		{"65 знаков", client, strings.Repeat("a", 65), http.StatusBadRequest, "Неверный ключ запроса: обновите страницу"},
+		{"карго", as(repo, shipCargo, repository.RoleCargo), "key-1", http.StatusForbidden, "только клиенту"},
+		{"администратор", as(repo, 5, repository.RoleAdmin), "key-1", http.StatusForbidden, "только клиенту"},
+		{"импортер", as(repo, 2, repository.RoleImporter), "key-1", http.StatusForbidden, "только клиенту"},
+	} {
+		if response := markingGet(tc.server, path+tc.key); response.Code != tc.code || !strings.Contains(response.Body.String(), tc.want) {
+			t.Errorf("%s: %d %s", tc.name, response.Code, response.Body.String())
+		}
+	}
+	if response := serveMarking(client, false, httptest.NewRequest(http.MethodGet, path+"key-1", nil)); response.Code != http.StatusUnauthorized {
+		t.Errorf("без входа: %d %s", response.Code, response.Body.String())
+	}
+	if shipState(repo) != state {
+		t.Error("запрос по ключу изменил передачи")
+	}
+	accepted := decodeShipment(t, markingSend(as(repo, shipCargo, repository.RoleCargo), http.MethodPost, shipmentPath(created.ID, "accept"), ""), http.StatusOK)
+	if accepted.Status != repository.MarkingShipmentAccepted {
+		t.Errorf("принять рядом с by-key: %+v", accepted)
+	}
+	if response := markingGet(as(repo, shipCargo, repository.RoleCargo), shipmentPath(created.ID, "codes")); response.Code != http.StatusOK {
+		t.Errorf("коды рядом с by-key: %d %s", response.Code, response.Body.String())
 	}
 }
 
