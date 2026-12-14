@@ -15,7 +15,7 @@ import { DataUpdatesPage } from '@/features/dataUpdates/DataUpdatesPage'
 import { MarkingRulesPage } from '@/features/markingRules/MarkingRulesPage'
 import { MarkingPage } from '@/features/marking/MarkingPage'
 import { MarkingListPage } from '@/features/marking/MarkingListPage'
-import { MarkingStockPage } from '@/features/marking/MarkingStockPage'
+import { MarkingStockFilePage, MarkingStockPage } from '@/features/marking/MarkingStockPage'
 import { MarkingShipmentsPage } from '@/features/marking/MarkingShipmentsPage'
 import { CeramicsPage } from '@/features/ceramics/CeramicsPage'
 import { DecisionsPage } from '@/features/decisions/DecisionsPage'
@@ -121,7 +121,9 @@ export function App() {
     case 'marking': return !canMark(user) ? null : route.fileId
       ? <MarkingPage key={route.fileId} user={user} fileId={route.fileId} onLogout={() => void logout()} />
       : <MarkingListPage user={user} onLogout={() => void logout()} />
-    case 'markingStock': return !onlyMarking(user) ? null : <MarkingStockPage user={user} onLogout={() => void logout()} />
+    case 'markingStock': return !onlyMarking(user) ? null : route.fileId
+      ? <MarkingStockFilePage key={route.fileId} user={user} fileId={route.fileId} onLogout={() => void logout()} />
+      : <MarkingStockPage user={user} onLogout={() => void logout()} />
     case 'markingShipments': return !onlyShipments(user) ? null : <MarkingShipmentsPage user={user} onLogout={() => void logout()} />
     case 'decisions': return <DecisionsPage user={user} onLogout={() => void logout()} />
     case 'ceramics': return !canCeramics(user) ? null : <CeramicsPage user={user} tab={route.tab} onLogout={() => void logout()} />

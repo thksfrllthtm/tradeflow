@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { selectedShipment, stockKey, stockMatches, toggleStock, wholeStock } from './markingStock'
+import { pickAllStock, selectedShipment, stockFiles, stockKey, stockMatches, toggleStock, wholeStock } from './markingStock'
 import { StockRow } from './shipmentsApi'
 
 const row = (fileId: number, sourceRow: number, stock: number, name = 'Кроссовки', article = 'A-1'): StockRow =>
@@ -22,9 +22,28 @@ describe('склад: выбор строк', () => {
     expect(selectedShipment(rows, {}).ok).toBe(false)
   })
 
-  it('«Отправить всё» — все непустые строки целиком', () => {
+  it('отправка целиком — все непустые строки с остатком', () => {
     expect(wholeStock([row(1, 5, 500), row(1, 6, 0), row(2, 3, 300)])).toEqual({
       items: [{ fileId: 1, sourceRow: 5, count: 500 }, { fileId: 2, sourceRow: 3, count: 300 }], total: 800 })
+  })
+
+  it('«выбрать все»: непустые строки — весь остаток, выбранные сохраняют количество, пустые не выбираются; снять — только эти строки', () => {
+    const rows = [row(1, 5, 500), row(1, 6, 0), row(1, 7, 40)]
+    const picked = pickAllStock({ '1:5': '10', '2:3': '7' }, rows, true)
+    expect(picked).toEqual({ '1:5': '10', '1:7': '40', '2:3': '7' })
+    expect(pickAllStock(picked, rows, false)).toEqual({ '2:3': '7' })
+  })
+
+  it('файлы склада: по fileId в порядке прихода, суммы по строкам', () => {
+    const rows = [
+      { ...row(2, 3, 300), fileName: 'новый.xlsx', sent: 5, accepted: 1 },
+      { ...row(1, 5, 500), fileName: 'старый.xlsx' },
+      { ...row(2, 4, 0), fileName: 'новый.xlsx', sent: 50, accepted: 250 },
+    ]
+    const files = stockFiles(rows)
+    expect(files.map((file) => [file.fileId, file.fileName, file.stock, file.sent, file.accepted, file.rows.length])).toEqual([
+      [2, 'новый.xlsx', 300, 55, 251, 2], [1, 'старый.xlsx', 500, 0, 0, 1]])
+    expect(stockFiles([])).toEqual([])
   })
 
   it('поиск по наименованию и артикулу без учёта регистра', () => {

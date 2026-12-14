@@ -9,7 +9,7 @@ import { App } from './App'
 vi.mock('@/features/auth/authApi', () => ({ authApi: { me: vi.fn(), logout: vi.fn() } }))
 vi.mock('@/features/home/HomePage', () => ({ HomePage: () => <p>Главная</p> }))
 vi.mock('@/features/marking/MarkingListPage', () => ({ MarkingListPage: () => <p>Список маркировок</p> }))
-vi.mock('@/features/marking/MarkingStockPage', () => ({ MarkingStockPage: () => <p>Склад клиента</p> }))
+vi.mock('@/features/marking/MarkingStockPage', () => ({ MarkingStockPage: () => <p>Склад клиента</p>, MarkingStockFilePage: () => <p>Файл склада</p> }))
 vi.mock('@/features/marking/MarkingShipmentsPage', () => ({ MarkingShipmentsPage: () => <p>Передачи карго</p> }))
 
 const me = vi.mocked(authApi.me)
@@ -48,6 +48,12 @@ describe('App: перенаправления клиента', () => {
     expect(window.location.pathname).toBe('/marking/stock')
   })
 
+  it('клиент на /marking/stock/12 — остаётся в файле склада', async () => {
+    await open('/marking/stock/12', 'client')
+    expect(await screen.findByText('Файл склада')).toBeTruthy()
+    expect(window.location.pathname).toBe('/marking/stock/12')
+  })
+
   it('клиент на /marking/shipments — в списке маркировок', async () => {
     await open('/marking/shipments', 'client')
     expect(await screen.findByText('Список маркировок')).toBeTruthy()
@@ -56,7 +62,7 @@ describe('App: перенаправления клиента', () => {
 })
 
 describe('App: перенаправления карго', () => {
-  it.each(['/', '/marking', '/marking/12', '/marking/stock', '/estimates/goods', '/decisions', '/marking-rules', '/нет-такой'])('карго на %s — в передачах', async (path) => {
+  it.each(['/', '/marking', '/marking/12', '/marking/stock', '/marking/stock/12', '/estimates/goods', '/decisions', '/marking-rules', '/нет-такой'])('карго на %s — в передачах', async (path) => {
     await open(path, 'cargo')
     expect(await screen.findByText('Передачи карго')).toBeTruthy()
     expect(window.location.pathname).toBe('/marking/shipments')
@@ -71,14 +77,15 @@ describe('App: перенаправления карго', () => {
 
 describe('App: склад и передачи — не для сотрудников', () => {
   it.each([
-    ['invoicer', '/marking/stock'], ['invoicer', '/marking/shipments'],
-    ['importer', '/marking/stock'], ['importer', '/marking/shipments'],
-    ['admin', '/marking/stock'], ['admin', '/marking/shipments'],
+    ['invoicer', '/marking/stock'], ['invoicer', '/marking/stock/12'], ['invoicer', '/marking/shipments'],
+    ['importer', '/marking/stock'], ['importer', '/marking/stock/12'], ['importer', '/marking/shipments'],
+    ['admin', '/marking/stock'], ['admin', '/marking/stock/12'], ['admin', '/marking/shipments'],
   ] as [Role, string][])('%s на %s — на главной', async (role, path) => {
     await open(path, role)
     expect(await screen.findByText('Главная')).toBeTruthy()
     expect(window.location.pathname).toBe('/')
     expect(screen.queryByText('Склад клиента')).toBeNull()
+    expect(screen.queryByText('Файл склада')).toBeNull()
     expect(screen.queryByText('Передачи карго')).toBeNull()
   })
 })

@@ -27,7 +27,7 @@ import './MarkingPage.css'
 const SAVE_DELAY = 800
 
 // Короткие заголовки таблицы — столбцы уже; полное название — в подсказке заголовка, окошке и подписях ячеек.
-const SHORT_TITLES: Record<string, string> = {
+export const SHORT_TITLES: Record<string, string> = {
   child: 'Детская', gender: 'Пол', usage: 'Назначение', boxes: 'Коробок', pairsPerBox: 'Пар в коробке',
   document: 'Документ', producer: 'Производитель', kpved: 'КП ВЭД', tnved: 'ТН ВЭД',
 }

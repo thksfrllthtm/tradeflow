@@ -1,33 +1,41 @@
 /* Склад кодов клиента и передачи карго: каркас — .directory-page, строка поиска — .dir-toolbar, таблицы — .dir-table
-   (list-page.css); здесь — раскладка. Только токены --tf-* (base.css). Две таблицы друг под другом — страница
-   прокручивается целиком, таблицы по высоте не сжимаются. */
+   (list-page.css); список файлов — карточка списка заказов (MarkingListPage.css), файл склада — таблица заказа
+   (MarkingPage.css); здесь — раскладка и недостающее. Только токены --tf-* (base.css). На списке две таблицы друг под
+   другом — страница прокручивается целиком, таблицы по высоте не сжимаются. */
 
 .mks-page { overflow-y: auto; }
 .mks-page > * { flex-shrink: 0; }
 .mks-page .dir-table-wrap { flex: none; }
+.mks-page > .mkl-card { overflow: hidden; }
 
-/* Поиск слева, справа — карго и кнопки отправки. */
+/* Поиск слева, справа — карго и «Отправить выбранное». */
 .mks-toolbar { flex-wrap: wrap; }
 .mks-search { flex: 0 1 320px; }
-.mks-toolbar .mks-cargo { width: auto; min-width: 200px; margin: 0 0 0 auto; }
+.mks-send { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.mks-send .mks-cargo { width: auto; min-width: 200px; margin: 0; }
+
+/* Список файлов: галочка, №, файл (остаток ширины), три счётчика. */
+table.mks-files { min-width: 640px; }
+table.mks-files .mkl-file-col { width: auto; }
+table.mks-files .mks-check-col { width: 40px; padding-inline: 4px; text-align: center; }
+table.mks-files td.mks-check-col { vertical-align: middle; cursor: default; }
+table.mks-files .mks-check-col input { margin: 0; vertical-align: middle; }
+
+/* Файл склада: столбца «Статус» нет — «Артикул» закрепляется сразу за «№»; ячейки — текст, а не кнопки (отступы у ячейки). */
+table.mk-table.mks-file-table { --mk-stage-w: 0px; }
+table.mks-file-table td:not(.mk-row-no) { padding: 0 10px; }
+table.mks-file-table .mks-num { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--tf-num); }
+.mks-file-table .mks-count { width: 96px; margin: 0; font-family: var(--tf-num); }
 
 .mks-table tbody tr { cursor: default; }
 .mks-table td { vertical-align: top; padding-block: 8px; }
-.mks-table .mks-order-col { width: clamp(180px, 18vw, 280px); }
-.mks-table .mks-pick-col { width: 150px; }
 .mks-table .mks-date-col { width: 150px; white-space: nowrap; }
 .mks-table .mks-who-col { width: clamp(140px, 14vw, 220px); }
 .mks-table .mks-state-col { width: 200px; }
 .mks-table .mks-actions-col { width: 200px; }
 
-.mks-name { display: block; font-weight: 600; overflow-wrap: anywhere; }
-.mks-file { display: block; overflow-wrap: anywhere; }
 .mks-sub { display: block; color: var(--tf-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); overflow-wrap: anywhere; }
 .mks-state-col .mks-sub { margin-top: 4px; }
-
-/* Выбор строки: галочка и количество кодов. */
-.mks-pick { display: flex; align-items: center; gap: 8px; }
-.mks-pick .mks-count { width: 96px; margin: 0; font-family: var(--tf-num); }
 
 /* Состав передачи: позиция слева, количество справа. */
 .mks-items { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
