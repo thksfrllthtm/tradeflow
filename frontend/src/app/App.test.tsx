@@ -5,7 +5,7 @@ import { authApi } from '@/features/auth/authApi'
 import { Role, User } from '@/shared/types/user'
 import { stockSelection } from '@/features/marking/stock/stockSelection'
 import { navigate, paths } from '@/shared/router/router'
-import { App } from './App'
+import { App, internalPath } from './App'
 
 const client: User = { id: 1, name: 'Тест', email: 'test@example.com', role: 'client' }
 
@@ -84,6 +84,34 @@ describe('App: перенаправления клиента', () => {
     expect(window.location.pathname + window.location.search).toBe('/marking/stock/transfers?id=5&status=rejected')
   })
 
+  // Вход без сессии и возврат: что запомнено — туда и ведёт navigate после входа.
+  async function loginFrom(path: string) {
+    window.history.replaceState(null, '', path)
+    const origin = window.location.origin
+    me.mockRejectedValue(Object.assign(new Error('Нужен вход'), { status: 401 }))
+    render(<App />)
+    const login = await screen.findByRole('button', { name: 'Войти' })
+    expect(window.location.pathname).toBe('/login')
+    login.click()
+    return origin
+  }
+
+  it('?next=https://evil.example — просто строка запроса того же внутреннего пути, со страницы не уводит', async () => {
+    const origin = await loginFrom('/marking/stock/transfers?next=https://evil.example')
+
+    expect(await screen.findByText('Передачи клиента')).toBeTruthy()
+    expect(window.location.origin).toBe(origin)
+    expect(window.location.pathname + window.location.search).toBe('/marking/stock/transfers?next=https://evil.example')
+  })
+
+  it.each(['/нет-такой?next=/marking/stock', '/%2F%2Fevil.example'])('неизвестный адрес %s не запоминается — после входа стартовая страница', async (path) => {
+    const origin = await loginFrom(path)
+
+    expect(await screen.findByText('Список маркировок')).toBeTruthy()
+    expect(window.location.origin).toBe(origin)
+    expect(window.location.pathname + window.location.search).toBe('/marking')
+  })
+
   it('переход «Склад» → «Передачи» → «Склад» не сбрасывает выбор кодов', async () => {
     await open('/marking/stock', 'client')
     await screen.findByText('Склад клиента')
@@ -146,5 +174,15 @@ describe('App: выход сбрасывает выбор кодов на скл
 
     await waitFor(() => expect(screen.queryByText('Склад клиента')).toBeNull())
     expect(stockSelection.get()).toEqual({})
+  })
+})
+
+describe('App: адрес возврата — только внутренний путь', () => {
+  it.each(['/marking/stock', '/marking/stock/transfers?id=5&status=rejected', '/marking/stock/transfers?next=https://evil.example'])('%s — как есть', (path) => {
+    expect(internalPath(path)).toBe(path)
+  })
+
+  it.each(['//evil.example', '//evil.example/marking', '/\\evil.example', 'https://evil.example/marking', 'javascript:alert(1)', 'marking', ''])('%s — нет', (path) => {
+    expect(internalPath(path)).toBeNull()
   })
 })

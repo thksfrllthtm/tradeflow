@@ -10,7 +10,7 @@ import { navigate, paths, useSearch } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { Shipment, ShipmentItem, ShipmentStatus, StockRow, shipmentsApi } from '../shipmentsApi'
 import { ShipmentBadge } from './ShipmentBadge'
-import { RejectedNotice, cargoLabel, codesText, dateTimeText, filesText, rejectedState } from './stockModel'
+import { RejectedNotice, cargoLabel, codesText, dateTimeText, filesText, reasonText, rejectedState } from './stockModel'
 import { stockSelection } from './stockSelection'
 import '@/shared/styles/list-page.css'
 import './Stock.css'
@@ -140,7 +140,7 @@ function TransferTable({ list, selected, hrefOf }: { list: Shipment[]; selected:
         {list.map((shipment) => {
           const on = shipment === selected
           const names = [...new Map(shipment.items.map((item) => [item.fileId, item.fileName])).values()]
-          const note = shipment.status === 'rejected' && shipment.note.trim() ? `«${shipment.note}»` : ''
+          const note = shipment.status === 'rejected' ? reasonText(shipment) : ''
           const decided = dateTimeText(shipment.decidedAt)
           return <tr key={shipment.id} ref={on ? selectedRow : undefined} className={on ? 'stk-on' : undefined} aria-current={on ? 'true' : undefined}
             onClick={(event) => { if (!(event.target as Element).closest('a')) open(shipment) }}>
@@ -215,7 +215,7 @@ function TransferDetails({ shipment, notice }: { shipment: Shipment; notice: Rej
                 <span className="stk-item-name" title={item.name}>{item.name}</span>
                 {item.article && <span className="stk-item-article" title={item.article}>{item.article}</span>}
               </th>
-              <td><span className="stk-tr-cut" title={item.sizes}>{item.sizes}</span></td>
+              <td className="stk-tr-sizes">{item.sizes}</td>
               <td className="stk-num stk-tr-codes">{formatRuNumber(item.count)}</td>
             </tr>)}
           </tbody>

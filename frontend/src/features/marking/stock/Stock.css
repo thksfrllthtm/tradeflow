@@ -76,12 +76,19 @@
 .stk-table tbody tr.stk-on > * { background: var(--tf-green-soft); }
 .stk-file-name { display: block; overflow: hidden; color: var(--tf-text); font-size: var(--fs-base); font-weight: 500; line-height: 21px; text-overflow: ellipsis; white-space: nowrap; }
 .stk-file-sub { display: flex; flex-wrap: wrap; gap: 0 12px; min-width: 0; color: var(--tf-muted); font-family: var(--tf-num); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-/* Подписи выбора и отказа важнее даты и показаны целиком: в узкой ячейке (1366) сжимается дата с числом строк (её
-   основа — ноль, растёт она не шире своего текста), а подпись, которой не хватило места и без даты, переносится на
-   свою строку. Многоточие у подписи — только если она одна шире всей ячейки. Полный текст каждой — в title. */
-.stk-file-meta { flex: 1 1 0; max-width: max-content; }
-.stk-picked, .stk-returned { flex: none; max-width: 100%; }
-.stk-file-meta, .stk-picked, .stk-returned { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Подписи выбора и отказа важнее числа строк и показаны целиком; дата видна всегда. «, N строк» не обрезается, а
+   прячется целиком: она в .stk-file-line вместе с первой подписью — строка высотой в одну строку, с переносом справа
+   налево (row-reverse): первой раскладывается подпись (и пустой ::before, чтобы без подписи число строк тоже уходило
+   целиком), последним — число строк; не поместилось — уходит на вторую, скрытую строку, подпись остаётся у даты.
+   Основа .stk-file-line — ширина подписи (min-content), растёт до своего полного текста: вторая подпись переносится
+   на свою строку, если рядом с датой и первой подписью ей места нет. margin-left: -12px — «, N строк» вплотную к дате
+   (gap контейнера между ними не нужен), отступ до подписи — её margin-left. Полный текст — в title. */
+.stk-file-meta { flex: none; white-space: nowrap; }
+.stk-file-line { display: flex; flex: 1 1 0; flex-direction: row-reverse; flex-wrap: wrap; justify-content: flex-end; align-content: flex-start; min-width: min-content; max-width: max-content; height: var(--lh-sm); margin-left: -12px; overflow: hidden; }
+.stk-file-line::before { content: ""; }
+.stk-file-line > :is(.stk-picked, .stk-returned) { margin-left: 12px; }
+.stk-file-rows { white-space: nowrap; }
+.stk-picked, .stk-returned { flex: none; max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stk-picked { color: var(--tf-green); font-weight: 500; }
 .stk-returned { color: var(--tf-error); }
 
@@ -306,6 +313,8 @@ a.stk-transfer:hover { background: var(--tf-bg); }
 .stk-tr-scroll { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 .stk-tr-detail { overflow-y: auto; padding: 20px; color: var(--tf-text); font-size: var(--fs-md); }
 .stk-tr-detail:focus-visible { outline: 2px solid var(--tf-green); outline-offset: -2px; }
+/* Пустой фильтр: заголовок и «Показать все» — с отступом, как у «Очистить поиск» на «Складе» (16px). */
+.stk-tr-list p.stk-search-empty-title { margin-bottom: 16px; }
 
 .stk-tr-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
 .stk-tr-col-date { width: 152px; }
@@ -356,6 +365,8 @@ p.stk-tr-text:last-child { margin-bottom: 0; }
 .stk-tr-file + .stk-tr-file { margin-top: 16px; }
 p.stk-tr-file-name { margin: 2px 0 8px; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
 .stk-tr-col-sizes { width: 40%; }
+/* Размеры видны целиком: не помещаются — переносятся, строка растёт (height у ячейки — наименьшая высота). */
+.stk-tr-item-table .stk-tr-sizes { line-height: var(--lh-sm); overflow-wrap: anywhere; }
 .stk-tr-col-count { width: 60px; }
 .stk-tr-item-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
 .stk-tr-item-table :is(th, td) { box-sizing: border-box; height: 52px; padding: 4px 12px 4px 0; border-bottom: 1px solid var(--tf-border-inner); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 400; text-align: left; vertical-align: middle; }

@@ -40,6 +40,10 @@ const DevIconsPage = import.meta.env.DEV ? lazy(() => import('@/dev/IconsPage'))
 // Витрина общих компонентов (/dev/ui) — тоже только в разработке.
 const DevUiPage = import.meta.env.DEV ? lazy(() => import('@/dev/UiPage')) : null
 
+// Адрес возврата после входа — только путь внутри сервиса: с одного «/», не «//host» и не «/\host» (браузер читает их
+// как другой сайт); иначе null — после входа стартовая страница. Строка запроса остаётся строкой запроса этого пути.
+export const internalPath = (path: string) => /^\/(?![/\\])/.test(path) ? path : null
+
 export function App() {
   const [user, setUser] = useState<User | null>(null)
   const [checkingSession, setCheckingSession] = useState(true)
@@ -85,7 +89,7 @@ export function App() {
   useEffect(() => {
     if (checkingSession || devIcons || devUi) return
     if (!user && !authPage) {
-      if (knownRoute) returnTo.current = window.location.pathname + window.location.search
+      if (knownRoute) returnTo.current = internalPath(window.location.pathname + window.location.search)
       navigate(paths.login, { replace: true })
     } else if (user && (authPage || !knownRoute)) {
       navigate(returnTo.current ?? startPage, { replace: true })

@@ -1,7 +1,7 @@
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { plural } from '@/shared/lib/plural'
 import { Shipment, StockRow } from '../shipmentsApi'
-import { cargoLabel, codesText, returnedText, rowsText, stockFiles } from './stockModel'
+import { cargoLabel, codesText, returnedText, rowsText, stockFiles, systemRejectedTitle } from './stockModel'
 import { StockSelection, filePick } from './stockSelection'
 
 // Отправка кодов карго без React: состав по файлам для окна подтверждения, подписи с окончаниями, итог отправки.
@@ -9,13 +9,15 @@ import { StockSelection, filePick } from './stockSelection'
 // Файл в окне подтверждения: что из него уходит и сколько кодов.
 export type SendFile = { fileId: number; fileName: string; what: string; codes: number }
 
-// По строке на файл с выбором, в порядке «Склада»: «целиком, 8 строк» или «2 строки из 12» (12 — строк файла на
+// По строке на файл с выбором, в порядке «Склада»: «целиком, 8 строк» (из файла ничего не отправляли), «весь остаток,
+// 8 строк» (выбран весь остаток, но часть кодов файла уже отправлена) или «2 строки из 12» (12 — строк файла на
 // складе, как в подписи файла на «Складе»).
 export function sendFiles(selection: StockSelection, rows: StockRow[]): SendFile[] {
   return stockFiles(rows).flatMap((file) => {
     const pick = filePick(file, selection)
     if (pick.state === 'none') return []
-    const what = pick.state === 'whole' ? `целиком, ${rowsText(pick.rows)}` : `${rowsText(pick.rows)} из ${formatRuNumber(file.rows.length)}`
+    const what = pick.state !== 'whole' ? `${rowsText(pick.rows)} из ${formatRuNumber(file.rows.length)}`
+      : `${file.sent + file.accepted > 0 ? 'весь остаток' : 'целиком'}, ${rowsText(pick.rows)}`
     return [{ fileId: file.fileId, fileName: file.fileName, what, codes: pick.codes }]
   })
 }
@@ -35,9 +37,9 @@ export function sendResult(shipment: Shipment): { tone: 'ok' | 'error'; title: s
   const cargo = cargoLabel(shipment)
   const codes = shipment.codeCount
   if (shipment.status === 'accepted') return { tone: 'ok', title: `Карго ${cargo} уже принял эту передачу, ${codesText(codes)}`, note: 'Коды у карго.' }
-  if (shipment.status === 'rejected') {
-    const back = `${returnedText(codes)} на склад`
-    return { tone: 'error', title: shipment.rejectedBySystem ? `Передача отклонена, ${back}` : `Карго ${cargo} отклонил эту передачу, ${back}`, note: shipment.note ? `Причина: «${shipment.note}»` : '' }
-  }
+  // Отклонила система — причина в заголовке, без строки «Причина» (как в баннере «Склада»).
+  if (shipment.status === 'rejected') return shipment.rejectedBySystem
+    ? { tone: 'error', title: systemRejectedTitle(shipment, codes), note: '' }
+    : { tone: 'error', title: `Карго ${cargo} отклонил эту передачу, ${returnedText(codes)} на склад`, note: shipment.note ? `Причина: «${shipment.note}»` : '' }
   return { tone: 'ok', title: `${sentText(codes)} карго ${cargo}`, note: 'Карго примет или отклонит передачу. Ответ появится в списке передач.' }
 }

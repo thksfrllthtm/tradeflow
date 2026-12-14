@@ -16,6 +16,13 @@ describe('состав передачи по файлам', () => {
   })
 })
 
+describe('состав передачи: «целиком» или «весь остаток»', () => {
+  it('выбран весь остаток файла, часть кодов которого уже отправлена (sent или accepted), — «весь остаток, N строк»', () => {
+    const rows = [{ ...stockRow(1, 1, 30, '2026-12-01'), sent: 5 }, stockRow(1, 2, 10, '2026-12-01'), { ...stockRow(2, 1, 40, '2026-12-09'), accepted: 60 }, stockRow(3, 1, 7, '2026-12-05')]
+    expect(sendFiles({ '1:1': '30', '1:2': '10', '2:1': '40', '3:1': '7' }, rows).map((file) => file.what)).toEqual(['весь остаток, 1 строка', 'целиком, 1 строка', 'весь остаток, 2 строки'])
+  })
+})
+
 describe('подписи с окончаниями', () => {
   it.each([[1, '1 код отправлен'], [2, '2 кода отправлены'], [5, '5 кодов отправлены'], [21, '21 код отправлен'], [1500, '1 500 кодов отправлены']])('%i — «%s»', (count, text) => {
     expect(sentText(count)).toBe(text)
@@ -45,6 +52,8 @@ describe('итог отправки', () => {
     expect(sendResult(shipment({ status: 'accepted' }))).toEqual({ tone: 'ok', title: 'Карго Урумчи Логистик уже принял эту передачу, 65 кодов', note: 'Коды у карго.' })
     expect(sendResult(shipment({ status: 'rejected', note: 'Не тот рейс' }))).toEqual({ tone: 'error', title: 'Карго Урумчи Логистик отклонил эту передачу, 65 кодов вернулись на склад', note: 'Причина: «Не тот рейс»' })
     expect(sendResult(shipment({ status: 'rejected', rejectedBySystem: true, codeCount: 1 }))).toEqual({ tone: 'error', title: 'Передача отклонена, 1 код вернулся на склад', note: '' })
+    // Причину системы пишет сервер («Карго удалён», «Карго отключён») — в заголовке с маленькой буквы, без кавычек и строки «Причина».
+    expect(sendResult(shipment({ status: 'rejected', rejectedBySystem: true, note: 'Карго отключён' }))).toEqual({ tone: 'error', title: 'Передача отклонена: карго отключён, 65 кодов вернулись на склад', note: '' })
     expect(sendResult(shipment({ status: 'accepted', cargoDeleted: true })).title).toBe('Карго Урумчи Логистик (удалён) уже принял эту передачу, 65 кодов')
   })
 })

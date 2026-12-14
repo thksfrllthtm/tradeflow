@@ -77,6 +77,20 @@ export const returnedText = (count: number) => `${codesText(count)} ${plural(cou
 // Карго передачи; удалённый — «Имя (удалён)».
 export const cargoLabel = (shipment: Pick<Shipment, 'cargoName' | 'cargoDeleted'>) => shipment.cargoDeleted ? `${shipment.cargoName} (удалён)` : shipment.cargoName
 
+// Причина отказа в списках: слова карго — в кавычках («Не тот рейс»), причина системы («Карго удалён») — как есть.
+export function reasonText(shipment: Pick<Shipment, 'note' | 'rejectedBySystem'>) {
+  const note = shipment.note.trim()
+  return !note || shipment.rejectedBySystem ? note : `«${note}»`
+}
+
+// Заголовок отказа системы: «Передача отклонена: карго удалён, 180 кодов вернулись на склад»; причины нет —
+// «Передача отклонена, 180 кодов вернулись на склад». codes — сколько кодов вернулось.
+export function systemRejectedTitle(shipment: Pick<Shipment, 'note'>, codes: number) {
+  const note = shipment.note.trim()
+  const back = `${returnedText(codes)} на склад`
+  return note ? `Передача отклонена: ${note[0].toLowerCase()}${note.slice(1)}, ${back}` : `Передача отклонена, ${back}`
+}
+
 // Подпись состава передачи: все позиции из одного файла — его имя, из нескольких — «2 файла».
 export function shipmentFiles(shipment: Shipment) {
   const names = new Map(shipment.items.map((item) => [item.fileId, item.fileName]))

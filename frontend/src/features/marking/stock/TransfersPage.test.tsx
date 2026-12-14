@@ -172,6 +172,9 @@ describe('TransfersPage: выбор передачи', () => {
     const first = within(card).getByRole('table', { name: `Состав: ${NAMES[3]}` })
     const firstRows = within(first).getAllByRole('row').slice(1)
     expect(firstRows.map((one) => one.textContent)).toEqual(['БотинкиH-2206-136-1, 37-260', 'БотинкиH-2206-136-1, 37-25'])
+    // Размеры — прямо в ячейке, которая переносит текст (не обрезка с многоточием в одну строку).
+    const sizes = firstRows[0].querySelectorAll('td')[0]
+    expect([sizes.className, sizes.textContent, sizes.querySelector('.stk-tr-cut')]).toEqual(['stk-tr-sizes', '36-1, 37-2', null])
     const second = within(card).getByRole('table', { name: `Состав: ${LONG}` })
     expect(within(second).getAllByRole('row').slice(1).map((one) => one.textContent)).toEqual(['Товар 196'])
     // Файлы — в порядке позиций передачи.
@@ -283,6 +286,14 @@ describe('TransfersPage: «Отправить снова»', () => {
     expect(within(card).getByText('Коды вернулись на склад, их можно отправить другому карго.')).toBeTruthy()
     expect(within(card).getByRole('button', { name: 'Отправить снова' })).toBeTruthy()
     expect(within(rowOf(dateTimeText('2026-12-11T08:00:00Z'))).getByText(title.slice('64 кода, '.length))).toBeTruthy()
+  })
+
+  it('причина в списке: слова карго — в кавычках, причина системы («Карго удалён») — без кавычек', async () => {
+    shipments.mockResolvedValue(list().map((one) => one.id === 2 ? { ...one, rejectedBySystem: true, note: 'Карго удалён' } : one))
+    await openAt('/marking/stock/transfers?status=rejected')
+
+    expect(bodyRows().map((one) => one.querySelector('.stk-tr-note')?.textContent)).toEqual([`«${REASON}»`, 'Карго удалён'])
+    expect(bodyRows()[1].querySelector('.stk-tr-note')?.getAttribute('title')).toBe('Карго удалён')
   })
 })
 

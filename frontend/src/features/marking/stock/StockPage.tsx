@@ -14,7 +14,7 @@ import { Shipment, StockRow, shipmentsApi } from '../shipmentsApi'
 import { CodePath, CodePathLegend } from './CodePath'
 import { SendBar } from './SendBar'
 import { ShipmentBadge } from './ShipmentBadge'
-import { RejectedNotice, StockFile, cargoLabel, codesText, dateText, fileMatches, filesText, rejectedState, returnedText, rowsText, shipmentFiles, stockFiles, stockGroups, stockTotals } from './stockModel'
+import { RejectedNotice, StockFile, cargoLabel, codesText, dateText, fileMatches, filesText, reasonText, rejectedState, returnedText, rowsText, shipmentFiles, stockFiles, stockGroups, stockTotals, systemRejectedTitle } from './stockModel'
 import { FilePick, filePick, stockSelection, useStockSelection } from './stockSelection'
 import '@/shared/styles/list-page.css'
 import './Stock.css'
@@ -140,10 +140,15 @@ function FileGroup({ files, picks, returned, selectable }: { files: StockFile[];
           const pick = picks.get(file.fileId) ?? { state: 'none', rows: 0, codes: 0 }
           const back = returned.get(file.fileId) ?? 0
           const href = paths.markingStockFile(file.fileId)
-          const meta = [dateText(file.fileCreatedAt), rowsText(file.rows.length)].filter(Boolean).join(', ')
+          const date = dateText(file.fileCreatedAt)
+          const meta = [date, rowsText(file.rows.length)].filter(Boolean).join(', ')
+          const rowsPart = date ? `, ${rowsText(file.rows.length)}` : rowsText(file.rows.length)
           const pickText = pick.state === 'whole' ? `Выбран целиком, ${codesText(pick.codes)}`
             : pick.state === 'partial' ? `${plural(pick.rows, 'Выбрана', 'Выбраны', 'Выбрано')} ${rowsText(pick.rows)}, ${codesText(pick.codes)}` : ''
           const backText = back > 0 ? `${returnedText(back)} после отказа` : ''
+          // Первая подпись — рядом с числом строк (Stock.css, .stk-file-line), вторая — отдельно, переносится сама.
+          const first = pickText ? <span className="stk-picked" title={pickText}>{pickText}</span>
+            : backText && <span className="stk-returned" title={backText}>{backText}</span>
           return <tr key={file.fileId} className={pick.state === 'none' ? undefined : 'stk-on'}>
             <td className="stk-check">
               {selectable && <input type="checkbox" aria-label={`Отметить файл ${file.fileName}`} checked={pick.state === 'whole'} ref={mixed(pick.state === 'partial')}
@@ -152,9 +157,13 @@ function FileGroup({ files, picks, returned, selectable }: { files: StockFile[];
             <th scope="row" className="stk-file">
               <Link className="stk-file-name" href={href} title={file.fileName}>{file.fileName}</Link>
               <span className="stk-file-sub">
-                <span className="stk-file-meta" title={meta}>{meta}</span>
-                {pickText && <span className="stk-picked" title={pickText}>{pickText}</span>}
-                {backText && <span className="stk-returned" title={backText}>{backText}</span>}
+                {/* Число строк диктору — сразу за датой (sr-only); видимое — в .stk-file-line, прячется целиком. */}
+                <span className="stk-file-meta" title={meta}>{date}<span className="sr-only">{rowsPart}</span></span>
+                <span className="stk-file-line">
+                  {first}
+                  <span className="stk-file-rows" title={meta} aria-hidden="true">{rowsPart}</span>
+                </span>
+                {pickText && backText && <span className="stk-returned" title={backText}>{backText}</span>}
               </span>
             </th>
             <td><CodePath counts={file} /></td>
@@ -169,12 +178,12 @@ function FileGroup({ files, picks, returned, selectable }: { files: StockFile[];
 // Баннер отказа: самая свежая отклонённая передача, чьи коды ещё на складе; остальные — ссылкой на историю.
 function RejectBanner({ notice, more }: { notice: RejectedNotice; more: number }) {
   const { shipment, codes, items } = notice
-  const back = `${returnedText(codes)} на склад`
+  // Отклонила система — причина («Карго удалён») в заголовке, без строки «Причина»; карго — его имя и причина в кавычках.
   return <section className="stk-banner" aria-label="Отклонённая передача">
     <AlertIcon className="stk-banner-icon" />
     <div className="stk-banner-text">
-      <p className="stk-banner-title">{shipment.rejectedBySystem ? `Передача отклонена, ${back}` : `${cargoLabel(shipment)} отклонил передачу, ${back}`}</p>
-      {shipment.note && <p>Причина: «{shipment.note}»</p>}
+      <p className="stk-banner-title">{shipment.rejectedBySystem ? systemRejectedTitle(shipment, codes) : `${cargoLabel(shipment)} отклонил передачу, ${returnedText(codes)} на склад`}</p>
+      {!shipment.rejectedBySystem && shipment.note && <p>Причина: «{shipment.note}»</p>}
       {more > 0 && <p><Link className="stk-link" href={paths.markingStockTransfers({ status: 'rejected' })}>Ещё {more} {plural(more, 'отклонённая', 'отклонённые', 'отклонённых')}</Link></p>}
     </div>
     <div className="stk-banner-actions">
@@ -210,7 +219,7 @@ function Transfers({ shipments, fresh }: { shipments: Shipment[]; fresh?: number
                 <span className="stk-transfer-cargo" title={cargoLabel(shipment)}>{cargoLabel(shipment)}</span>
                 <span className="stk-transfer-codes">{codesText(shipment.codeCount)}</span>
               </span>
-              {shipment.status === 'rejected' && shipment.note ? <span className="stk-transfer-note">«{shipment.note}»</span>
+              {shipment.status === 'rejected' && reasonText(shipment) ? <span className="stk-transfer-note">{reasonText(shipment)}</span>
                 : files && <span className="stk-transfer-sub" title={files}>{files}</span>}
             </Link>
           </li>

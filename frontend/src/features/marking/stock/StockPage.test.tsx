@@ -86,7 +86,12 @@ const names = (table: HTMLElement) => within(table).getAllByRole('rowheader').ma
 const fileRow = (name: string) => screen.getByRole('link', { name }).closest('tr') as HTMLTableRowElement
 const fileBox = (name: string) => screen.getByRole('checkbox', { name: `Отметить файл ${name}` }) as HTMLInputElement
 const checkAll = () => screen.getByRole('checkbox', { name: /^Отметить все/ }) as HTMLInputElement
-const sub = (name: string) => fileRow(name).querySelector('.stk-file-sub')?.textContent
+// Подпись файла, как её читает диктор: видимое «, N строк» (aria-hidden) — повтор текста sr-only за датой.
+function sub(name: string) {
+  const copy = fileRow(name).querySelector('.stk-file-sub')?.cloneNode(true) as HTMLElement | undefined
+  copy?.querySelectorAll('[aria-hidden="true"]').forEach((node) => node.remove())
+  return copy?.textContent
+}
 const transfers = () => screen.getByRole('region', { name: 'Передачи' })
 const banner = () => screen.queryByRole('region', { name: 'Отклонённая передача' })
 
@@ -376,14 +381,42 @@ describe('StockPage: баннер отказа', () => {
     expect(sub(NAMES[1][0])).not.toContain('после отказа')
   })
 
-  it('отклонила система — «Передача отклонена…» без имени карго', async () => {
+  it('подпись файла: дата, число строк отдельным элементом рядом с первой подписью (прячется целиком), вторая подпись — отдельно', async () => {
+    const actor = await openStock()
+    await actor.click(fileBox(LONG))
+
+    const line = fileRow(LONG).querySelector('.stk-file-sub') as HTMLElement
+    // Дата и (для диктора) число строк — первым; видимое «, 1 строка» скрыто от диктора, чтобы не читалось дважды.
+    expect(line.querySelector('.stk-file-meta')?.textContent).toBe('01.12.2026, 1 строка')
+    expect(line.querySelector('.stk-file-meta .sr-only')?.textContent).toBe(', 1 строка')
+    const rowsPart = line.querySelector('.stk-file-line > .stk-file-rows') as HTMLElement
+    expect(rowsPart.textContent).toBe(', 1 строка')
+    expect(rowsPart.getAttribute('aria-hidden')).toBe('true')
+    expect(rowsPart.getAttribute('title')).toBe('01.12.2026, 1 строка')
+    // Первая подпись — в той же строке, что и число строк, вторая — отдельным элементом (переносится сама).
+    expect(line.querySelector('.stk-file-line > .stk-picked')?.textContent).toBe('Выбран целиком, 64 кода')
+    expect([...line.children].map((one) => one.className)).toEqual(['stk-file-meta', 'stk-file-line', 'stk-returned'])
+  })
+
+  it('отклонила система — причина в заголовке с маленькой буквы, без имени карго, без кавычек и строки «Причина»; в «Передачах» — без кавычек', async () => {
     shipments.mockResolvedValue(list().map((one) => one.id === 5 ? { ...one, rejectedBySystem: true, cargoDeleted: true, cargoId: 0, note: 'Карго удалён' } : one))
     await openStock()
 
     const box = banner() as HTMLElement
-    expect(box.querySelector('.stk-banner-title')?.textContent).toBe('Передача отклонена, 64 кода вернулись на склад')
+    expect(box.querySelector('.stk-banner-title')?.textContent).toBe('Передача отклонена: карго удалён, 64 кода вернулись на склад')
     expect(box.textContent).not.toContain('Урумчи')
-    expect(within(box).getByText('Причина: «Карго удалён»')).toBeTruthy()
+    expect(box.textContent).not.toContain('Причина')
+    expect(box.textContent).not.toContain('«')
+    expect(within(transfers()).getAllByRole('listitem')[2].querySelector('.stk-transfer-note')?.textContent).toBe('Карго удалён')
+  })
+
+  it('отклонила система без причины — «Передача отклонена, N кодов вернулись на склад»', async () => {
+    shipments.mockResolvedValue(list().map((one) => one.id === 5 ? { ...one, rejectedBySystem: true, note: '' } : one))
+    await openStock()
+
+    const box = banner() as HTMLElement
+    expect(box.querySelector('.stk-banner-title')?.textContent).toBe('Передача отклонена, 64 кода вернулись на склад')
+    expect(box.textContent).not.toContain('Причина')
   })
 
   it('коды отправили снова после отказа — баннера и пометки нет', async () => {
