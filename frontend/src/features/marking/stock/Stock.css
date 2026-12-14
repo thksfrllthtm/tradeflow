@@ -1,0 +1,134 @@
+/* «Склад» клиента (StockPage, CodePath): каркас — .directory-page (list-page.css), карточки — .card (base.css).
+   Только токены --tf-* и --fs-*. Страница прокручивается вниз целиком, вбок — нет. */
+
+.stk-page { --stk-path: 465px; --stk-action: 127px; --stk-check: 44px; gap: 16px; padding-block: 20px 24px; overflow-x: hidden; overflow-y: auto; }
+.stk-page > * { flex-shrink: 0; }
+.stk-page p { margin: 0; }
+.stk-page a { text-decoration: none; }
+
+/* Слева файлы, справа последние передачи. */
+.stk-layout { display: grid; grid-template-columns: minmax(0, 1fr) 344px; gap: 16px; align-items: start; }
+.stk-files, .stk-transfers { min-width: 0; overflow: hidden; }
+
+/* Ссылка-действие: зелёная, подчёркивание при наведении. */
+.stk-link, .stk-action { color: var(--tf-green); font-size: var(--fs-md); font-weight: 500; white-space: nowrap; }
+:is(.stk-link, .stk-action, .stk-file-name):hover { color: var(--tf-green-hover); text-decoration: underline; }
+/* Ссылка видом вторичной кнопки (36px). */
+.stk-button-link { display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
+
+/* ── Путь кодов: три остановки в одной сетке у итогов и у строк ── */
+.stk-path { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: center; }
+.stk-stop-track { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; padding-right: 8px; }
+.stk-stop:last-child .stk-stop-track, .stk-stop-track:last-child { padding-right: 0; }
+.stk-line { flex: 1 1 0; min-width: 0; height: 2px; background: var(--tf-border); }
+.stk-dot { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 50%; }
+.stk-dot::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--stk-dot); }
+.stk-dot.stock { --stk-dot: var(--tf-green); }
+.stk-dot.sent { --stk-dot: var(--tf-warn-dot); }
+.stk-dot.accepted { background: var(--tf-ok); color: var(--tf-on-green); }
+.stk-dot.accepted::before { content: none; }
+.stk-dot.empty::before { box-sizing: border-box; width: 8px; height: 8px; border: 1.5px solid var(--tf-border-strong); background: none; }
+.stk-stop-count { color: var(--tf-text-2); font-size: var(--fs-sm); white-space: nowrap; }
+.stk-stop-count b { color: var(--tf-text); font-family: var(--tf-num); font-size: var(--fs-base); font-weight: 600; }
+/* Итоги: название сверху, крупное число, пояснение снизу — с отступом под кружок. */
+.stk-path.total { align-items: start; }
+.stk-path.total .stk-stop { min-width: 0; }
+.stk-stop-title, .stk-stop-caption { display: block; padding-left: 22px; white-space: nowrap; }
+.stk-stop-title { color: var(--tf-text); font-size: var(--fs-sm); font-weight: 500; line-height: var(--lh-sm); }
+.stk-stop-caption { color: var(--tf-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); }
+.stk-total-num { color: var(--tf-text); font-family: var(--tf-num); font-size: var(--fs-xl); font-weight: 600; line-height: 28px; }
+.stk-total-num.zero { color: var(--tf-muted); }
+/* Пояснение остановок у пустого склада. */
+.stk-legend { align-items: start; margin: 24px 0; padding: 0; list-style: none; }
+.stk-legend-text { display: block; margin-top: 8px; padding: 0 24px 0 3px; color: var(--tf-text-2); font-size: var(--fs-md); line-height: var(--lh-ui); }
+.stk-legend-text b { color: var(--tf-text); font-weight: 500; }
+
+/* ── Файлы: шапка (поиск и итоги) в сетке тех же столбцов, что и таблицы групп ── */
+.stk-files-head { display: grid; grid-template-columns: minmax(0, 1fr) var(--stk-path) var(--stk-action); align-items: center; padding: 16px 0; border-bottom: 1px solid var(--tf-border); }
+.stk-search-cell { padding: 0 24px 0 16px; }
+.stk-search { display: block; width: 320px; max-width: 100%; }
+
+.stk-group + .stk-group { border-top: 1px solid var(--tf-border); }
+.stk-group-head { display: flex; align-items: baseline; gap: 10px; padding: 14px 16px 6px; }
+.stk-group + .stk-group .stk-group-head { padding-top: 20px; }
+.stk-group.done .stk-group-head { padding-bottom: 10px; border-bottom: 1px solid var(--tf-border-inner); }
+.stk-group-head h2 { margin: 0; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; }
+.stk-group-head span { color: var(--tf-muted); font-family: var(--tf-num); font-size: var(--fs-sm); }
+.stk-check-all { padding: 4px 16px 12px; border-bottom: 1px solid var(--tf-border-inner); }
+.stk-check-all label { display: inline-flex; align-items: center; gap: 10px; color: var(--tf-text); font-family: var(--tf-num); font-size: var(--fs-md); white-space: nowrap; cursor: pointer; }
+
+.stk-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+.stk-col-check { width: var(--stk-check); }
+.stk-col-path { width: var(--stk-path); }
+.stk-col-action { width: var(--stk-action); }
+/* Заголовки столбцов — только для диктора. */
+.stk-table thead th { height: 0; padding: 0; border: 0; }
+.stk-table tbody :is(td, th) { box-sizing: border-box; height: 60px; padding: 0; border-bottom: 1px solid var(--tf-border-inner); font-weight: 400; text-align: left; vertical-align: middle; }
+.stk-table tbody tr:last-child > * { border-bottom: 0; }
+.stk-table tbody .stk-check { padding-left: 16px; }
+.stk-table tbody .stk-file { padding-right: 16px; }
+/* Отмеченный файл (целиком или частично). */
+.stk-table tbody tr.stk-on > * { background: var(--tf-green-soft); }
+.stk-file-name { display: block; overflow: hidden; color: var(--tf-text); font-size: var(--fs-base); font-weight: 500; line-height: 21px; text-overflow: ellipsis; white-space: nowrap; }
+.stk-file-sub { display: flex; gap: 12px; min-width: 0; color: var(--tf-muted); font-family: var(--tf-num); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.stk-file-meta { flex: none; }
+.stk-picked, .stk-returned { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stk-picked { color: var(--tf-green); font-weight: 500; }
+.stk-returned { color: var(--tf-error); }
+
+/* Поиск ничего не нашёл. */
+.stk-search-empty { display: flex; flex-direction: column; align-items: flex-start; padding: 40px 16px 48px; color: var(--tf-text-2); font-size: var(--fs-md); }
+.stk-search-empty-title { color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; }
+.stk-search-empty-title + p { margin: 4px 0 16px; }
+
+/* ── Баннер отказа ── */
+.stk-banner { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border: 1px solid var(--tf-error-border); border-radius: var(--tf-radius); background: var(--tf-error-bg); color: var(--tf-text); font-size: var(--fs-md); }
+.stk-banner-icon { align-self: flex-start; margin-top: 3px; color: var(--tf-error); }
+.stk-banner-text { flex: 1 1 auto; min-width: 0; }
+.stk-banner-title { color: var(--tf-error); font-size: var(--fs-base); font-weight: 600; }
+.stk-banner-actions { display: flex; flex: none; gap: 8px; }
+
+/* ── Передачи ── */
+.stk-transfers-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 12px; border-bottom: 1px solid var(--tf-border); }
+.stk-transfers-head h2 { margin: 0; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; }
+.stk-transfer-list { margin: 0; padding: 0; list-style: none; }
+.stk-transfer-list > li + li { border-top: 1px solid var(--tf-border-inner); }
+.stk-transfer { display: flex; flex-direction: column; gap: 3px; padding: 12px 16px; color: var(--tf-text); }
+a.stk-transfer:hover { background: var(--tf-bg); }
+.stk-transfer-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; }
+.stk-transfer-date { color: var(--tf-muted); font-family: var(--tf-num); font-size: var(--fs-xs); }
+.stk-transfer-main { display: flex; justify-content: space-between; gap: 12px; font-size: var(--fs-md); }
+.stk-transfer-cargo { min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.stk-transfer-codes { font-family: var(--tf-num); white-space: nowrap; }
+.stk-transfer-sub, .stk-transfer-note { font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.stk-transfer-sub { min-width: 0; overflow: hidden; color: var(--tf-muted); text-overflow: ellipsis; white-space: nowrap; }
+.stk-transfer-note { color: var(--tf-error); overflow-wrap: anywhere; }
+.stk-transfers-empty { padding: 20px 16px 24px; color: var(--tf-text-2); font-size: var(--fs-md); }
+.stk-transfers-empty-title + p { margin-top: 4px; }
+.stk-transfers-empty-title { color: var(--tf-text); font-size: var(--fs-base); font-weight: 500; }
+
+/* ── Пустой склад ── */
+.stk-empty { box-sizing: border-box; max-width: 720px; padding: 32px; }
+.stk-empty h2 { margin: 0 0 6px; color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; }
+.stk-empty > p { color: var(--tf-text-2); font-size: var(--fs-base); }
+.stk-empty > p + .stk-button-link { margin-top: 24px; }
+
+/* ── Загрузка: серые полосы на месте содержимого ── */
+.stk-skel { display: block; height: 12px; border-radius: var(--tf-radius-sm); background: var(--tf-chip); }
+.stk-skel.search { width: 320px; max-width: 100%; height: 36px; border-radius: var(--tf-radius); }
+.stk-skel-stop { display: grid; gap: 6px; }
+.stk-skel.stop-title { width: 80px; }
+.stk-skel.stop-num { width: 56px; height: 18px; }
+.stk-skel.stop-caption { width: 112px; height: 10px; }
+.stk-skel.title { width: 190px; height: 16px; }
+.stk-skel.check { width: 18px; height: 18px; }
+.stk-skel.name { width: min(230px, 80%); height: 14px; }
+.stk-skel.sub { width: 132px; height: 10px; margin-top: 8px; }
+.stk-skel.cell { width: 104px; }
+.stk-skel.badge { width: 116px; height: 20px; }
+.stk-skel.date { width: 66px; }
+.stk-skel.cargo { width: 130px; height: 14px; }
+.stk-skel.file { width: 180px; }
+.stk-skel-head { display: grid; gap: 14px; padding: 16px; border-bottom: 1px solid var(--tf-border-inner); }
+.stk-skel-check-all { display: flex; align-items: center; gap: 10px; }
+.stk-skel-transfer { gap: 10px; }

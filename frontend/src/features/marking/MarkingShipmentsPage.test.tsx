@@ -20,7 +20,7 @@ const accept = vi.mocked(shipmentsApi.accept)
 const reject = vi.mocked(shipmentsApi.reject)
 
 const shipment = (id: number, status: Shipment['status'], clientName: string, note = ''): Shipment => ({
-  id, status, note, clientId: id + 100, clientName, cargoId: 7, cargoName: 'Карго Алматы', codeCount: 800, createdAt: '2026-12-14T10:00:00Z', decidedAt: null,
+  id, status, note, clientId: id + 100, clientName, cargoId: 7, cargoName: 'Карго Алматы', codeCount: 800, createdAt: '2026-12-14T10:00:00Z', decidedAt: null, rejectedBySystem: false, cargoDeleted: false,
   items: [
     { fileId: 1, fileName: 'заказ.xlsx', sourceRow: 5, name: 'Кроссовки', article: 'NB-574', sizes: '36-41', count: 500 },
     { fileId: 2, fileName: 'обувь.xlsx', sourceRow: 3, name: 'Сапоги', article: '', sizes: '', count: 300 },

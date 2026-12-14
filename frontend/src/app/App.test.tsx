@@ -3,13 +3,16 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authApi } from '@/features/auth/authApi'
 import { Role } from '@/shared/types/user'
+import { stockSelection } from '@/features/marking/stock/stockSelection'
 import { App } from './App'
 
 // Сеть подменена: сессия — из authApi.me; страницы, на которые попадаем, — заглушки (остальные не рисуются).
 vi.mock('@/features/auth/authApi', () => ({ authApi: { me: vi.fn(), logout: vi.fn() } }))
 vi.mock('@/features/home/HomePage', () => ({ HomePage: () => <p>Главная</p> }))
 vi.mock('@/features/marking/MarkingListPage', () => ({ MarkingListPage: () => <p>Список маркировок</p> }))
-vi.mock('@/features/marking/MarkingStockPage', () => ({ MarkingStockPage: () => <p>Склад клиента</p>, MarkingStockFilePage: () => <p>Файл склада</p> }))
+// Прежний «Склад» (MarkingStockPage) до этапа 5 стоит на месте истории передач клиента.
+vi.mock('@/features/marking/MarkingStockPage', () => ({ MarkingStockPage: () => <p>Передачи клиента</p>, MarkingStockFilePage: () => <p>Файл склада</p> }))
+vi.mock('@/features/marking/stock/StockPage', () => ({ StockPage: ({ onLogout }: { onLogout: () => void }) => <><p>Склад клиента</p><button onClick={onLogout}>Выйти</button></> }))
 vi.mock('@/features/marking/MarkingShipmentsPage', () => ({ MarkingShipmentsPage: () => <p>Передачи карго</p> }))
 
 const me = vi.mocked(authApi.me)
@@ -54,6 +57,12 @@ describe('App: перенаправления клиента', () => {
     expect(window.location.pathname).toBe('/marking/stock/12')
   })
 
+  it.each(['/marking/stock/transfers', '/marking/stock/transfers?id=5', '/marking/stock/transfers?status=rejected'])('клиент на %s — в истории передач', async (path) => {
+    await open(path, 'client')
+    expect(await screen.findByText('Передачи клиента')).toBeTruthy()
+    expect(window.location.pathname + window.location.search).toBe(path)
+  })
+
   it('клиент на /marking/shipments — в списке маркировок', async () => {
     await open('/marking/shipments', 'client')
     expect(await screen.findByText('Список маркировок')).toBeTruthy()
@@ -62,7 +71,7 @@ describe('App: перенаправления клиента', () => {
 })
 
 describe('App: перенаправления карго', () => {
-  it.each(['/', '/marking', '/marking/12', '/marking/stock', '/marking/stock/12', '/estimates/goods', '/decisions', '/marking-rules', '/нет-такой'])('карго на %s — в передачах', async (path) => {
+  it.each(['/', '/marking', '/marking/12', '/marking/stock', '/marking/stock/12', '/marking/stock/transfers', '/estimates/goods', '/decisions', '/marking-rules', '/нет-такой'])('карго на %s — в передачах', async (path) => {
     await open(path, 'cargo')
     expect(await screen.findByText('Передачи карго')).toBeTruthy()
     expect(window.location.pathname).toBe('/marking/shipments')
@@ -77,9 +86,9 @@ describe('App: перенаправления карго', () => {
 
 describe('App: склад и передачи — не для сотрудников', () => {
   it.each([
-    ['invoicer', '/marking/stock'], ['invoicer', '/marking/stock/12'], ['invoicer', '/marking/shipments'],
+    ['invoicer', '/marking/stock'], ['invoicer', '/marking/stock/12'], ['invoicer', '/marking/stock/transfers'], ['invoicer', '/marking/shipments'],
     ['importer', '/marking/stock'], ['importer', '/marking/stock/12'], ['importer', '/marking/shipments'],
-    ['admin', '/marking/stock'], ['admin', '/marking/stock/12'], ['admin', '/marking/shipments'],
+    ['admin', '/marking/stock'], ['admin', '/marking/stock/12'], ['admin', '/marking/stock/transfers'], ['admin', '/marking/shipments'],
   ] as [Role, string][])('%s на %s — на главной', async (role, path) => {
     await open(path, role)
     expect(await screen.findByText('Главная')).toBeTruthy()
@@ -87,5 +96,20 @@ describe('App: склад и передачи — не для сотрудник
     expect(screen.queryByText('Склад клиента')).toBeNull()
     expect(screen.queryByText('Файл склада')).toBeNull()
     expect(screen.queryByText('Передачи карго')).toBeNull()
+    expect(screen.queryByText('Передачи клиента')).toBeNull()
+  })
+})
+
+describe('App: выход сбрасывает выбор кодов на складе', () => {
+  it.each(['кнопка «Выйти»', 'сессия истекла'])('%s — выбор пуст', async (way) => {
+    await open('/marking/stock', 'client')
+    await screen.findByText('Склад клиента')
+    stockSelection.replace([{ fileId: 1, sourceRow: 5, count: 10 }])
+
+    if (way === 'сессия истекла') window.dispatchEvent(new Event('tradeflow-session-expired'))
+    else screen.getByRole('button', { name: 'Выйти' }).click()
+
+    await waitFor(() => expect(screen.queryByText('Склад клиента')).toBeNull())
+    expect(stockSelection.get()).toEqual({})
   })
 })

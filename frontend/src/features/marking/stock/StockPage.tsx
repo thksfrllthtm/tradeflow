@@ -1,0 +1,257 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Alert } from '@/shared/components/Alert/Alert'
+import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
+import { Button } from '@/shared/components/Button/Button'
+import { AlertIcon, CheckIcon, ClockIcon, CloseIcon } from '@/shared/components/icons'
+import { PageHead } from '@/shared/components/PageHead/PageHead'
+import { SearchField } from '@/shared/components/SearchField/SearchField'
+import { plural } from '@/shared/lib/plural'
+import { Link } from '@/shared/router/Link'
+import { paths } from '@/shared/router/router'
+import { User } from '@/shared/types/user'
+import { markingApi } from '../markingApi'
+import { Shipment, ShipmentStatus, StockRow, shipmentsApi } from '../shipmentsApi'
+import { CodePath, CodePathLegend } from './CodePath'
+import { RejectedNotice, StockFile, cargoLabel, codesText, fileMatches, filesText, rejectedState, returnedText, rowsText, shipmentFiles, stockFiles, stockGroups, stockTotals } from './stockModel'
+import { FilePick, filePick, stockSelection, useStockSelection } from './stockSelection'
+import '@/shared/styles/list-page.css'
+import './Stock.css'
+
+type Data = { rows: StockRow[]; shipments: Shipment[]; hasOrders: boolean }
+
+const STATUS: Record<ShipmentStatus, { label: string; tone: string; icon: typeof CheckIcon }> = {
+  sent: { label: 'Ждёт приёмки', tone: 'warn', icon: ClockIcon },
+  accepted: { label: 'Принято', tone: 'ok', icon: CheckIcon },
+  rejected: { label: 'Отклонено', tone: 'error', icon: CloseIcon },
+}
+
+// «10.12.2026» по местному времени; нет даты — пусто.
+const dateText = (iso: string) => iso ? new Date(iso).toLocaleDateString('ru-RU') : ''
+
+// Галочка «частично»: indeterminate задаётся только из кода.
+const mixed = (on: boolean) => (element: HTMLInputElement | null) => { if (element) element.indeterminate = on }
+
+// «Склад» клиента: итоги по кодам, файлы двумя группами («Можно отправить» с галочками и «Отправлено полностью»),
+// справа пять последних передач, сверху — баннер последнего отказа, коды которого ещё на складе.
+// Выбор (stockSelection) будет общим со страницей файла с этапа 3; сверяется с остатками после каждой загрузки.
+export function StockPage({ user, onLogout }: { user: User; onLogout: () => void }) {
+  const [data, setData] = useState<Data | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [query, setQuery] = useState('')
+  const searchRef = useRef<HTMLInputElement>(null)
+  const selection = useStockSelection()
+
+  // Склад пуст — заказы нужны, чтобы отличить «заказ в работе» от «заказов нет».
+  const load = useCallback(() => {
+    setFailed(false)
+    setData(null)
+    Promise.all([shipmentsApi.stock(), shipmentsApi.shipments()])
+      .then(async ([rows, shipments]) => {
+        const hasOrders = rows.length > 0 || (await markingApi.files()).length > 0
+        stockSelection.reconcile(rows)
+        setData({ rows, shipments, hasOrders })
+      })
+      .catch(() => setFailed(true))
+  }, [])
+  useEffect(load, [load])
+
+  const files = useMemo(() => stockFiles(data?.rows ?? []), [data])
+  const totals = useMemo(() => stockTotals(files), [files])
+  const rejected = useMemo(() => rejectedState(data?.shipments ?? [], data?.rows ?? []), [data])
+  const picks = useMemo(() => new Map(files.map((file) => [file.fileId, filePick(file, selection)])), [files, selection])
+  const visible = files.filter((file) => fileMatches(file, query))
+  const groups = stockGroups(visible)
+
+  function clearSearch() {
+    setQuery('')
+    searchRef.current?.focus()
+  }
+
+  return <main className="app-shell directory-shell">
+    <AppHeader user={user} section="markingStock" onLogout={onLogout} />
+    <section className="directory-page stk-page">
+      <PageHead title="Склад" subtitle="Коды маркировки, которые готовы к передаче карго" />
+      {failed ? <Alert action={<Button variant="secondary" size="sm" onClick={load}>Повторить</Button>}>Не удалось загрузить склад</Alert>
+        : !data ? <StockSkeleton />
+        : data.rows.length === 0 ? <StockEmpty hasOrders={data.hasOrders} />
+        : <>
+          {rejected.pending.length > 0 && <RejectBanner notice={rejected.pending[0]} more={rejected.pending.length - 1} />}
+          <div className="stk-layout">
+            <section className="card stk-files" aria-label="Файлы">
+              <div className="stk-files-head">
+                <div className="stk-search-cell">
+                  <SearchField className="stk-search" value={query} onChange={setQuery} inputRef={searchRef} label="Найти файл по названию" placeholder="Найти файл по названию" />
+                </div>
+                <CodePath counts={totals} total />
+              </div>
+              {visible.length === 0 ? <div className="stk-search-empty">
+                  <p className="stk-search-empty-title">Файл «{query.trim()}» не найден</p>
+                  <p>Проверьте название: оно совпадает с именем Excel-файла, который вы загрузили.</p>
+                  <Button variant="secondary" onClick={clearSearch}>Очистить поиск</Button>
+                </div>
+                : <>
+                  {groups.ready.length > 0 && <FileGroup files={groups.ready} picks={picks} returned={rejected.returned} selectable />}
+                  {groups.done.length > 0 && <FileGroup files={groups.done} picks={picks} returned={rejected.returned} />}
+                </>}
+            </section>
+            <Transfers shipments={data.shipments} />
+          </div>
+        </>}
+    </section>
+  </main>
+}
+
+// Ширины столбцов — общие у таблиц групп и заготовки загрузки (Stock.css), путь кодов — ровно под итогами.
+const Cols = () => <colgroup><col className="stk-col-check" /><col /><col className="stk-col-path" /><col className="stk-col-action" /></colgroup>
+
+// Группа файлов. selectable — «Можно отправить»: галочка у файла и «Отметить все» (действует на показанные файлы группы);
+// иначе «Отправлено полностью» — без галочек, действие «Открыть».
+function FileGroup({ files, picks, returned, selectable }: { files: StockFile[]; picks: Map<number, FilePick>; returned: Map<number, number>; selectable?: boolean }) {
+  const title = selectable ? 'Можно отправить' : 'Отправлено полностью'
+  const states = files.map((file) => picks.get(file.fileId)?.state ?? 'none')
+  const all = states.every((state) => state === 'whole')
+  const some = states.some((state) => state !== 'none')
+  const codes = files.reduce((sum, file) => sum + file.stock, 0)
+  return <div className={selectable ? 'stk-group' : 'stk-group done'}>
+    <div className="stk-group-head"><h2>{title}</h2><span>{filesText(files.length)}</span></div>
+    {selectable && <div className="stk-check-all">
+      <label><input type="checkbox" checked={all} ref={mixed(!all && some)} onChange={() => stockSelection.pickFiles(files, !all)} />Отметить все, {codesText(codes)}</label>
+    </div>}
+    <table className="stk-table" aria-label={selectable ? 'Файлы, которые можно отправить' : 'Файлы, отправленные полностью'}>
+      <Cols />
+      <thead><tr>
+        <th scope="col"><span className="sr-only">Выбор</span></th>
+        <th scope="col"><span className="sr-only">Файл</span></th>
+        <th scope="col"><span className="sr-only">Путь кодов</span></th>
+        <th scope="col"><span className="sr-only">Действие</span></th>
+      </tr></thead>
+      <tbody>
+        {files.map((file) => {
+          const pick = picks.get(file.fileId) ?? { state: 'none', rows: 0, codes: 0 }
+          const back = returned.get(file.fileId) ?? 0
+          const href = paths.markingStockFile(file.fileId)
+          return <tr key={file.fileId} className={pick.state === 'none' ? undefined : 'stk-on'}>
+            <td className="stk-check">
+              {selectable && <input type="checkbox" aria-label={`Отметить файл ${file.fileName}`} checked={pick.state === 'whole'} ref={mixed(pick.state === 'partial')}
+                onChange={() => stockSelection.pickFiles([file], pick.state !== 'whole')} />}
+            </td>
+            <th scope="row" className="stk-file">
+              <Link className="stk-file-name" href={href} title={file.fileName}>{file.fileName}</Link>
+              <span className="stk-file-sub">
+                <span className="stk-file-meta">{[dateText(file.fileCreatedAt), rowsText(file.rows.length)].filter(Boolean).join(', ')}</span>
+                {pick.state === 'whole' && <span className="stk-picked">Выбран целиком, {codesText(pick.codes)}</span>}
+                {pick.state === 'partial' && <span className="stk-picked">{plural(pick.rows, 'Выбрана', 'Выбраны', 'Выбрано')} {rowsText(pick.rows)}, {codesText(pick.codes)}</span>}
+                {back > 0 && <span className="stk-returned">{returnedText(back)} после отказа</span>}
+              </span>
+            </th>
+            <td><CodePath counts={file} /></td>
+            <td><Link className="stk-action" href={href}>{selectable ? 'Выбрать строки' : 'Открыть'}</Link></td>
+          </tr>
+        })}
+      </tbody>
+    </table>
+  </div>
+}
+
+// Баннер отказа: самая свежая отклонённая передача, чьи коды ещё на складе; остальные — ссылкой на историю.
+function RejectBanner({ notice, more }: { notice: RejectedNotice; more: number }) {
+  const { shipment, codes, items } = notice
+  const back = `${returnedText(codes)} на склад`
+  return <section className="stk-banner" aria-label="Отклонённая передача">
+    <AlertIcon className="stk-banner-icon" />
+    <div className="stk-banner-text">
+      <p className="stk-banner-title">{shipment.rejectedBySystem ? `Передача отклонена, ${back}` : `${cargoLabel(shipment)} отклонил передачу, ${back}`}</p>
+      {shipment.note && <p>Причина: «{shipment.note}»</p>}
+      {more > 0 && <p><Link className="stk-link" href={paths.markingStockTransfers({ status: 'rejected' })}>Ещё {more} {plural(more, 'отклонённая', 'отклонённые', 'отклонённых')}</Link></p>}
+    </div>
+    <div className="stk-banner-actions">
+      <Link className="secondary stk-button-link" href={paths.markingStockTransfers({ id: shipment.id })}>Открыть передачу</Link>
+      <Button onClick={() => stockSelection.replace(items)}>Отправить снова</Button>
+    </div>
+  </section>
+}
+
+// Пять последних передач (сервер отдаёт новые сверху); каждая открывает историю на себе.
+function Transfers({ shipments }: { shipments: Shipment[] }) {
+  const latest = shipments.slice(0, 5)
+  return <section className="card stk-transfers" aria-label="Передачи">
+    <div className="stk-transfers-head">
+      <h2>Передачи</h2>
+      {latest.length > 0 && <Link className="stk-link" href={paths.markingStockTransfers()}>Все передачи</Link>}
+    </div>
+    {latest.length === 0 ? <div className="stk-transfers-empty">
+        <p className="stk-transfers-empty-title">Передач ещё не было</p>
+        <p>Отправьте коды карго, и здесь появится ответ: принято или отклонено.</p>
+      </div>
+      : <ul className="stk-transfer-list">
+        {latest.map((shipment) => {
+          const status = STATUS[shipment.status] ?? { label: shipment.status, tone: '', icon: ClockIcon }
+          const files = shipmentFiles(shipment)
+          return <li key={shipment.id}>
+            <Link className="stk-transfer" href={paths.markingStockTransfers({ id: shipment.id })}>
+              <span className="stk-transfer-top">
+                <span className={`badge ${status.tone}`}><status.icon size={14} />{status.label}</span>
+                <span className="stk-transfer-date">{dateText(shipment.createdAt)}</span>
+              </span>
+              <span className="stk-transfer-main">
+                <span className="stk-transfer-cargo" title={cargoLabel(shipment)}>{cargoLabel(shipment)}</span>
+                <span className="stk-transfer-codes">{codesText(shipment.codeCount)}</span>
+              </span>
+              {shipment.status === 'rejected' && shipment.note ? <span className="stk-transfer-note">«{shipment.note}»</span>
+                : files && <span className="stk-transfer-sub" title={files}>{files}</span>}
+            </Link>
+          </li>
+        })}
+      </ul>}
+  </section>
+}
+
+// Склад пуст: есть заказ — «заказ в работе» и пояснение трёх остановок; заказов нет — куда загрузить.
+function StockEmpty({ hasOrders }: { hasOrders: boolean }) {
+  return <section className="card stk-empty">
+    <h2>{hasOrders ? 'Кодов пока нет, заказ в работе' : 'Кодов пока нет'}</h2>
+    <p>{hasOrders ? 'Сотрудник TradeFlow проверяет данные из вашего Excel-файла. Когда коды будут готовы, файл появится здесь.' : 'Загрузите заказ в разделе «Маркировки»'}</p>
+    {hasOrders && <CodePathLegend />}
+    <Link className="secondary stk-button-link" href={paths.marking()}>Открыть «Маркировки»</Link>
+  </section>
+}
+
+// Загрузка: заготовка той же раскладки серыми полосами; для диктора — «Загружаем склад…».
+function StockSkeleton() {
+  const rows = (count: number, check: boolean) => <table className="stk-table">
+    <Cols />
+    <tbody>{Array.from({ length: count }, (_, index) => <tr key={index}>
+      <td className="stk-check">{check && <span className="stk-skel check" />}</td>
+      <td className="stk-file"><span className="stk-skel name" /><span className="stk-skel sub" /></td>
+      <td><div className="stk-path">{[0, 1, 2].map((stop) => <span key={stop} className="stk-skel cell" />)}</div></td>
+      <td><span className="stk-skel cell" /></td>
+    </tr>)}</tbody>
+  </table>
+  return <div className="stk-layout" aria-busy="true">
+    <p className="sr-only" role="status">Загружаем склад…</p>
+    <div className="card stk-files" aria-hidden="true">
+      <div className="stk-files-head">
+        <div className="stk-search-cell"><span className="stk-skel search" /></div>
+        <div className="stk-path">{[0, 1, 2].map((stop) => <span key={stop} className="stk-skel-stop">
+          <span className="stk-skel stop-title" /><span className="stk-skel stop-num" /><span className="stk-skel stop-caption" />
+        </span>)}</div>
+      </div>
+      <div className="stk-group">
+        <div className="stk-skel-head"><span className="stk-skel title" /><span className="stk-skel-check-all"><span className="stk-skel check" /><span className="stk-skel name" /></span></div>
+        {rows(4, true)}
+      </div>
+      <div className="stk-group done">
+        <div className="stk-skel-head"><span className="stk-skel title" /></div>
+        {rows(2, false)}
+      </div>
+    </div>
+    <div className="card stk-transfers" aria-hidden="true">
+      <div className="stk-transfers-head"><span className="stk-skel title" /></div>
+      <ul className="stk-transfer-list">{Array.from({ length: 5 }, (_, index) => <li key={index} className="stk-transfer stk-skel-transfer">
+        <span className="stk-transfer-top"><span className="stk-skel badge" /><span className="stk-skel date" /></span>
+        <span className="stk-transfer-main"><span className="stk-skel cargo" /><span className="stk-skel date" /></span>
+        <span className="stk-skel file" />
+      </li>)}</ul>
+    </div>
+  </div>
+}

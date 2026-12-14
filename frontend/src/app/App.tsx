@@ -17,6 +17,8 @@ import { MarkingPage } from '@/features/marking/MarkingPage'
 import { MarkingListPage } from '@/features/marking/MarkingListPage'
 import { MarkingStockFilePage, MarkingStockPage } from '@/features/marking/MarkingStockPage'
 import { MarkingShipmentsPage } from '@/features/marking/MarkingShipmentsPage'
+import { StockPage } from '@/features/marking/stock/StockPage'
+import { stockSelection } from '@/features/marking/stock/stockSelection'
 import { CeramicsPage } from '@/features/ceramics/CeramicsPage'
 import { DecisionsPage } from '@/features/decisions/DecisionsPage'
 import { HomePage } from '@/features/home/HomePage'
@@ -30,6 +32,8 @@ import { navigate, parseRoute, paths, usePathname } from '@/shared/router/router
 
 const estimatePages: string[] = ['goods']
 const codeBasePages: string[] = ['products', 'decisions']
+// «Склад» клиента: склад, файл склада и история передач.
+const stockPages: string[] = ['markingStock', 'markingStockTransfers']
 // Витрина иконок — только в разработке: в рабочей сборке import.meta.env.DEV = false, модуль вырезается.
 const DevIconsPage = import.meta.env.DEV ? lazy(() => import('@/dev/IconsPage')) : null
 // Витрина общих компонентов (/dev/ui) — тоже только в разработке.
@@ -51,11 +55,13 @@ export function App() {
   // утильсбор — не импортеру; остальных на главную. Клиенту — только «Маркировки» и «Склад», его стартовая страница — список
   // заказов; карго — только «Передачи», они же его стартовая страница.
   const adminPages: string[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates', 'markingRules']
-  const knownRoute = route !== null && !(user !== null && (onlyMarking(user) && route.page !== 'marking' && route.page !== 'markingStock' || route.page === 'markingStock' && !onlyMarking(user) || onlyShipments(user) !== (route.page === 'markingShipments') || adminPages.includes(route.page) && !isAdmin(user) || route.page === 'marking' && !canMark(user) || route.page === 'utilFee' && !canUtilFee(user) || route.page === 'translator' && !canTranslate(user) || route.page === 'nct' && !canUseNCT(user) || estimatePages.includes(route.page) && !canEstimate(user) || codeBasePages.includes(route.page) && !canSeeCodeBase(user) || route.page === 'exportCheck' && !canExportCheck(user) || route.page === 'ceramics' && !canCeramics(user)))
+  const knownRoute = route !== null && !(user !== null && (onlyMarking(user) && route.page !== 'marking' && !stockPages.includes(route.page) || stockPages.includes(route.page) && !onlyMarking(user) || onlyShipments(user) !== (route.page === 'markingShipments') || adminPages.includes(route.page) && !isAdmin(user) || route.page === 'marking' && !canMark(user) || route.page === 'utilFee' && !canUtilFee(user) || route.page === 'translator' && !canTranslate(user) || route.page === 'nct' && !canUseNCT(user) || estimatePages.includes(route.page) && !canEstimate(user) || codeBasePages.includes(route.page) && !canSeeCodeBase(user) || route.page === 'exportCheck' && !canExportCheck(user) || route.page === 'ceramics' && !canCeramics(user)))
 
   useEffect(() => {
     const onSessionExpired = () => {
       sessionStorage.removeItem('tradeflow.authenticated')
+      // Выбор кодов на складе живёт в памяти вкладки — следующему, кто войдёт, он не достаётся.
+      stockSelection.reset()
       setUser(null)
       setSessionNotice('Сессия завершена. Войдите снова')
     }
@@ -95,6 +101,7 @@ export function App() {
   async function logout() {
     sessionStorage.removeItem('tradeflow.authenticated')
     try { await authApi.logout() } catch { /* сессия уже недействительна — всё равно выходим */ }
+    stockSelection.reset()
     setUser(null)
   }
 
@@ -123,7 +130,9 @@ export function App() {
       : <MarkingListPage user={user} onLogout={() => void logout()} />
     case 'markingStock': return !onlyMarking(user) ? null : route.fileId
       ? <MarkingStockFilePage key={route.fileId} user={user} fileId={route.fileId} onLogout={() => void logout()} />
-      : <MarkingStockPage user={user} onLogout={() => void logout()} />
+      : <StockPage user={user} onLogout={() => void logout()} />
+    // Страница истории передач — этап 5; до неё — прежний «Склад», где под файлами полный список передач.
+    case 'markingStockTransfers': return !onlyMarking(user) ? null : <MarkingStockPage user={user} onLogout={() => void logout()} />
     case 'markingShipments': return !onlyShipments(user) ? null : <MarkingShipmentsPage user={user} onLogout={() => void logout()} />
     case 'decisions': return <DecisionsPage user={user} onLogout={() => void logout()} />
     case 'ceramics': return !canCeramics(user) ? null : <CeramicsPage user={user} tab={route.tab} onLogout={() => void logout()} />

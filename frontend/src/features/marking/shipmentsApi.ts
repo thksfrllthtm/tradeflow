@@ -20,6 +20,10 @@ export type Shipment = {
   createdAt: string
   decidedAt: string | null
   items: ShipmentItem[]
+  // Отклонила система, а не карго: карго удалён, отключён или сменил роль.
+  rejectedBySystem: boolean
+  // Карго удалён: cargoName — сохранённое имя, cargoId = 0.
+  cargoDeleted: boolean
 }
 export type ShipmentInput = { fileId: number; sourceRow: number; count: number }
 
@@ -34,7 +38,7 @@ export const shipmentsApi = {
   send: (cargoId: number, items: ShipmentInput[]) =>
     request<Shipment>('/api/marking/shipments', { method: 'POST', body: JSON.stringify({ cargoId, items }) }),
   // Новые сверху.
-  shipments: () => request<{ shipments?: Shipment[] }>('/api/marking/shipments').then((body) => (body.shipments ?? []).map((item) => ({ ...item, items: item.items ?? [] }))),
+  shipments: () => request<{ shipments?: Shipment[] }>('/api/marking/shipments').then((body) => (body.shipments ?? []).map((item) => ({ ...item, items: item.items ?? [], rejectedBySystem: item.rejectedBySystem ?? false, cargoDeleted: item.cargoDeleted ?? false }))),
   // Уже решена — 409.
   accept: (id: number) => request<Shipment>(`${shipmentPath(id)}/accept`, { method: 'POST' }),
   // Причина обязательна, до 500 знаков.

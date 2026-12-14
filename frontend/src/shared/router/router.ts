@@ -15,6 +15,7 @@ import { useEffect, useState } from 'react'
 //   /data-updates            — обновление данных: номенклатура, перечень РК, антидемпинг, СУР, ТРОИС (только администратор)
 //   /marking[/id]            — маркировки: Excel поставщика → таблица для m-ark.asia: файлы или файл (клиенту свои, администратору все)
 //   /marking/stock[/id]      — склад кодов клиента и отправка их карго: файлы или файл (только клиент)
+//   /marking/stock/transfers — история передач клиента: ?id=<передача> — открыта эта, ?status=rejected — только отклонённые (только клиент)
 //   /marking/shipments       — передачи кодов, адресованные карго: принять, отклонить, скачать (только карго)
 //   /ceramics[/base]         — подбор наименования и цены керамики (отдельно от смет)
 //   /util-fee                — калькулятор утильсбора
@@ -37,6 +38,7 @@ type Route =
   | { page: 'markingRules' }
   | { page: 'marking'; fileId: number | null }
   | { page: 'markingStock'; fileId: number | null }
+  | { page: 'markingStockTransfers' }
   | { page: 'markingShipments' }
   | { page: 'ceramics'; tab: 'match' | 'base' }
   | { page: 'utilFee' }
@@ -62,6 +64,13 @@ export const paths = {
   marking: (id?: number | null) => id ? `/marking/${id}` : '/marking',
   markingStock: '/marking/stock',
   markingStockFile: (id: number) => `/marking/stock/${id}`,
+  markingStockTransfers: ({ id, status }: { id?: number; status?: 'rejected' } = {}) => {
+    const query = new URLSearchParams()
+    if (id) query.set('id', String(id))
+    if (status) query.set('status', status)
+    const text = query.toString()
+    return text ? `/marking/stock/transfers?${text}` : '/marking/stock/transfers'
+  },
   markingShipments: '/marking/shipments',
   ceramics: '/ceramics',
   ceramicsBase: '/ceramics/base',
@@ -89,6 +98,7 @@ export function parseRoute(pathname: string): Route | null {
   if (path === paths.documentsBase) return { page: 'documentsBase' }
   if (path === paths.dataUpdates) return { page: 'dataUpdates' }
   if (path === paths.markingRules) return { page: 'markingRules' }
+  if (path === paths.markingStockTransfers()) return { page: 'markingStockTransfers' }
   const stockFile = /^\/marking\/stock(?:\/(\d+))?$/.exec(path)
   if (stockFile) return { page: 'markingStock', fileId: stockFile[1] ? Number(stockFile[1]) : null }
   if (path === paths.markingShipments) return { page: 'markingShipments' }

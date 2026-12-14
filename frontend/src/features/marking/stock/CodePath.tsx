@@ -1,0 +1,57 @@
+import { CheckIcon } from '@/shared/components/icons'
+import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
+import { CodeCounts } from './stockModel'
+
+// Путь кодов из трёх остановок: на складе → ждут приёмки → у карго. Кружок — цвет остановки (у карго — с галочкой),
+// пустая — полый кружок; между остановками — линия. Сетка столбцов одна у итогов и у строк файлов (Stock.css).
+const STOPS = [
+  { key: 'stock', title: 'На складе', short: 'на складе', caption: 'можно отправить' },
+  { key: 'sent', title: 'Ждут приёмки', short: 'ждут', caption: 'карго ещё не ответил' },
+  { key: 'accepted', title: 'У карго', short: 'у карго', caption: 'приняты' },
+] as const
+
+type Stop = (typeof STOPS)[number]['key']
+
+function StopDot({ stop, empty }: { stop: Stop; empty?: boolean }) {
+  return <span className={empty ? 'stk-dot empty' : `stk-dot ${stop}`} aria-hidden="true">{!empty && stop === 'accepted' && <CheckIcon size={10} />}</span>
+}
+
+// total — итоги над списком: название остановки сверху, крупное число, пояснение снизу; пустая — серый 0.
+// Иначе строка файла: «240 на складе», пустая остановка — полый кружок без числа (число — только для диктора).
+export function CodePath({ counts, total }: { counts: CodeCounts; total?: boolean }) {
+  return <div className={total ? 'stk-path total' : 'stk-path'}>
+    {STOPS.map((stop, index) => {
+      const count = counts[stop.key]
+      const line = index < STOPS.length - 1 && <span className="stk-line" aria-hidden="true" />
+      if (total) return <div key={stop.key} className="stk-stop">
+        <span className="stk-stop-title">{stop.title}</span>
+        <span className="stk-stop-track">
+          <StopDot stop={stop.key} empty={count === 0} />
+          <b className={count === 0 ? 'stk-total-num zero' : 'stk-total-num'}>{formatRuNumber(count)}</b>
+          {line}
+        </span>
+        <span className="stk-stop-caption">{stop.caption}</span>
+      </div>
+      return <div key={stop.key} className="stk-stop stk-stop-track">
+        <StopDot stop={stop.key} empty={count === 0} />
+        {count === 0 ? <span className="sr-only">0 {stop.short}</span>
+          : <span className="stk-stop-count"><b>{formatRuNumber(count)}</b> {stop.short}</span>}
+        {line}
+      </div>
+    })}
+  </div>
+}
+
+// Пояснение трёх остановок для пустого склада: полые кружки и «На складе: коды готовы, можно отправить».
+export function CodePathLegend() {
+  const texts = ['коды готовы, можно отправить', 'карго ещё не ответил', 'коды приняты']
+  return <ol className="stk-path stk-legend">
+    {STOPS.map((stop, index) => <li key={stop.key} className="stk-stop">
+      <span className="stk-stop-track">
+        <StopDot stop={stop.key} empty />
+        {index < STOPS.length - 1 && <span className="stk-line" aria-hidden="true" />}
+      </span>
+      <span className="stk-legend-text"><b>{stop.title}:</b> {texts[index]}</span>
+    </li>)}
+  </ol>
+}

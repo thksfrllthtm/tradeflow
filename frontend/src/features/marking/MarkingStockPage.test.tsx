@@ -29,7 +29,7 @@ const orderFile = vi.mocked(markingApi.file)
 
 const stockRow = (extra: Partial<StockRow> & Pick<StockRow, 'fileId' | 'sourceRow' | 'name' | 'stock'>): StockRow =>
   ({ fileName: 'заказ.xlsx', fileCreatedAt: '', article: '', sizes: '', sent: 0, accepted: 0, ...extra })
-// Три файла в порядке сервера: «обувь.xlsx» (строка с кодами и пустая), «заказ.xlsx» (две строки с кодами),
+// Новый список файлов склада — stock/StockPage.test.tsx. Три файла в порядке сервера: «обувь.xlsx» (строка с кодами и пустая), «заказ.xlsx» (две строки с кодами),
 // «пустой.xlsx» (всё ушло карго).
 const rows = (): StockRow[] => [
   stockRow({ fileId: 2, sourceRow: 3, name: 'Сапоги', article: 'BT-1', fileName: 'обувь.xlsx', fileCreatedAt: '2026-12-12T10:00:00Z', stock: 300 }),
@@ -40,7 +40,7 @@ const rows = (): StockRow[] => [
   stockRow({ fileId: 9, sourceRow: 2, name: 'Валенки', fileName: 'пустой.xlsx', stock: 0, accepted: 20 }),
 ]
 const shipment = (id: number, status: Shipment['status'], cargoName: string, note = ''): Shipment => ({
-  id, status, note, clientId: 3, clientName: 'ИП Сёмин', cargoId: 7, cargoName, codeCount: 100, createdAt: '2026-12-14T10:00:00Z', decidedAt: null,
+  id, status, note, clientId: 3, clientName: 'ИП Сёмин', cargoId: 7, cargoName, codeCount: 100, createdAt: '2026-12-14T10:00:00Z', decidedAt: null, rejectedBySystem: false, cargoDeleted: false,
   items: [{ fileId: 1, fileName: 'заказ.xlsx', sourceRow: 5, name: `Позиция ${id}`, article: '', sizes: '', count: 100 }],
 })
 
@@ -79,7 +79,8 @@ const pickCargo = (actor: ReturnType<typeof userEvent.setup>, name: string) => a
 const confirm = async (actor: ReturnType<typeof userEvent.setup>, title: string) =>
   actor.click(within(screen.getByRole('dialog', { name: title })).getByRole('button', { name: 'Отправить' }))
 
-describe('MarkingStockPage: список файлов', () => {
+// Прежний «Склад» живёт по /marking/stock/transfers до этапа 5 — тесты удаляются вместе с ним.
+describe('MarkingStockPage: прежний склад (временно — история передач)', () => {
   async function openStock() {
     const actor = userEvent.setup()
     render(<ConfirmProvider><MarkingStockPage user={client} onLogout={() => undefined} /></ConfirmProvider>)
@@ -88,118 +89,11 @@ describe('MarkingStockPage: список файлов', () => {
   }
 
   const filesTable = () => document.querySelectorAll('table')[0] as HTMLTableElement
-  const fileNames = () => [...filesTable().querySelectorAll('tbody tr')].map((tr) => tr.querySelector('.mkl-name')?.textContent ?? tr.textContent)
   const fileRow = (name: string) => within(filesTable()).getByRole('link', { name }).closest('tr') as HTMLTableRowElement
-  // Подпись полосы «Коды» и её отрезки: класс (без класса — на складе) и длина (flex-grow).
+  // Подпись полосы «Коды».
   const codes = (name: string) => fileRow(name).querySelector('td.mkl-stages-col .mkl-stage-now')?.textContent
-  const segments = (name: string) => [...fileRow(name).querySelectorAll('.mkl-segs .mkl-seg')]
-    .map((seg) => [seg.className.replace('progress mkl-seg', '').trim(), (seg as HTMLElement).style.flexGrow])
   const pickAll = () => screen.getByRole('checkbox', { name: 'Выбрать все показанные файлы' }) as HTMLInputElement
   const hint = () => screen.getByRole('status')
-
-  describe('файлы', () => {
-    it('строка на файл в порядке сервера: №, имя ссылкой, «N строк · дата», «Коды» — где коды файла', async () => {
-      await openStock()
-
-      expect(within(filesTable()).getAllByRole('columnheader').map((head) => head.textContent)).toEqual(['', '№', 'Файл', 'Коды'])
-      expect(fileNames()).toEqual(['обувь.xlsx', 'заказ.xlsx', 'пустой.xlsx'])
-      expect([...filesTable().querySelectorAll('tbody td.mkl-num-col')].map((td) => td.textContent)).toEqual(['1', '2', '3'])
-      expect(fileRow('заказ.xlsx').querySelector('.mkl-sub')?.textContent).toBe('3 строки · 10.12.2026')
-      expect(fileRow('пустой.xlsx').querySelector('.mkl-sub')?.textContent).toBe('1 строка')
-      expect(codes('обувь.xlsx')).toBe('300 на складе · 50 ждут приёмки · 250 у карго')
-      expect(codes('заказ.xlsx')).toBe('540 на складе · 210 ждут приёмки · 100 у карго')
-      expect(codes('пустой.xlsx')).toBe('20 у карго')
-      expect(within(filesTable()).getByRole('link', { name: 'заказ.xlsx' }).getAttribute('href')).toBe('/marking/stock/1')
-      expect(screen.getByRole('combobox', { name: 'Карго' }).textContent).toBe('Выберите каргоКарго АлматыКарго Урумчи')
-      // Строк товаров на списке нет, «Отправить всё» — тоже.
-      expect(screen.queryByText('Кроссовки')).toBeNull()
-      expect(screen.queryByRole('button', { name: 'Отправить всё' })).toBeNull()
-    })
-
-    it('подпись «Коды»: только склад, все три части, нулевые пропущены, всё у карго; числа — отдельным шрифтом, цвет слов — как у отрезков', async () => {
-      stock.mockResolvedValue([
-        stockRow({ fileId: 1, sourceRow: 1, name: 'А', fileName: 'склад.xlsx', stock: 40 }),
-        stockRow({ fileId: 2, sourceRow: 1, name: 'Б', fileName: 'всё.xlsx', stock: 25, sent: 10, accepted: 5 }),
-        stockRow({ fileId: 3, sourceRow: 1, name: 'В', fileName: 'без-приёмки.xlsx', stock: 25, accepted: 5 }),
-        stockRow({ fileId: 4, sourceRow: 1, name: 'Г', fileName: 'заказ.xlsx', stock: 0, accepted: 40 }),
-      ])
-      await openStock()
-
-      expect(codes('склад.xlsx')).toBe('40 на складе')
-      expect(codes('всё.xlsx')).toBe('25 на складе · 10 ждут приёмки · 5 у карго')
-      expect(codes('без-приёмки.xlsx')).toBe('25 на складе · 5 у карго')
-      expect(codes('заказ.xlsx')).toBe('40 у карго')
-      const caption = fileRow('всё.xlsx').querySelector('.mkl-stage-now') as HTMLElement
-      expect([...caption.querySelectorAll('b.mkl-stage-count')].map((b) => b.textContent)).toEqual(['25', '10', '5'])
-      expect([...caption.querySelectorAll(':scope > span')].map((span) => span.className)).toEqual(['', 'mks-sent', 'mks-accepted'])
-    })
-
-    it('полоса «Коды»: отрезок на каждую ненулевую часть, длина — по числу кодов; для диктора скрыта', async () => {
-      stock.mockResolvedValue([
-        stockRow({ fileId: 1, sourceRow: 1, name: 'А', fileName: 'склад.xlsx', stock: 40 }),
-        stockRow({ fileId: 2, sourceRow: 1, name: 'Б', fileName: 'всё.xlsx', stock: 25, sent: 10, accepted: 5 }),
-        stockRow({ fileId: 3, sourceRow: 1, name: 'В', fileName: 'заказ.xlsx', stock: 25, accepted: 5 }),
-      ])
-      await openStock()
-
-      expect(segments('склад.xlsx')).toEqual([['', '40']])
-      expect(segments('всё.xlsx')).toEqual([['', '25'], ['mks-sent', '10'], ['mks-accepted', '5']])
-      expect(segments('заказ.xlsx')).toEqual([['', '25'], ['mks-accepted', '5']])
-      expect(fileRow('всё.xlsx').querySelector('.mkl-segs')?.getAttribute('aria-hidden')).toBe('true')
-    })
-
-    it('щелчок по строке или имени открывает файл склада; по галочке — нет', async () => {
-      const actor = await openStock()
-
-      await actor.click(checkbox('обувь.xlsx'))
-      expect(window.location.pathname).toBe('/marking/stock')
-
-      await actor.click(fileRow('обувь.xlsx').querySelector('td.mkl-stages-col') as HTMLElement)
-      expect(window.location.pathname).toBe('/marking/stock/2')
-
-      window.history.replaceState(null, '', '/marking/stock')
-      await actor.click(within(filesTable()).getByRole('link', { name: 'заказ.xlsx' }))
-      expect(window.location.pathname).toBe('/marking/stock/1')
-    })
-
-    it('подзаголовок страницы — как отправлять коды', async () => {
-      await openStock()
-
-      expect(screen.getByText('Полученные коды маркировки — отправляйте карго целыми файлами или откройте файл и выберите строки')).toBeTruthy()
-    })
-
-    it('пустой склад — «На складе пока пусто…», без подзаголовка, таблицы файлов и отправки; блок «Передачи» остаётся', async () => {
-      stock.mockResolvedValue([])
-      render(<ConfirmProvider><MarkingStockPage user={client} onLogout={() => undefined} /></ConfirmProvider>)
-
-      expect(await screen.findByText('На складе пока пусто. Коды появятся здесь, когда по вашему заказу будут получены маркировки.')).toBeTruthy()
-      expect(screen.queryByText(/Полученные коды маркировки/)).toBeNull()
-      expect(screen.queryByRole('button', { name: 'Отправить выбранное' })).toBeNull()
-      expect(screen.queryByRole('checkbox')).toBeNull()
-      expect(screen.getByRole('heading', { name: 'Передачи' })).toBeTruthy()
-      expect(screen.getByText(/^Передач пока нет\./)).toBeTruthy()
-    })
-
-    it('ошибка загрузки — сообщение под шапкой, а не «пустой склад»', async () => {
-      stock.mockRejectedValue(new Error('сеть недоступна'))
-      render(<ConfirmProvider><MarkingStockPage user={client} onLogout={() => undefined} /></ConfirmProvider>)
-
-      expect((await screen.findByRole('alert')).textContent).toBe('сеть недоступна')
-      expect(screen.queryByText(/На складе пока пусто/)).toBeNull()
-    })
-
-    it('поиск по имени файла без учёта регистра; ничего не нашлось — сообщение', async () => {
-      const actor = await openStock()
-      const search = screen.getByRole('searchbox', { name: 'Поиск по складу' })
-
-      await actor.type(search, 'ОБУВЬ')
-      expect(fileNames()).toEqual(['обувь.xlsx'])
-
-      await actor.clear(search)
-      await actor.type(search, 'кроссовки')
-      expect(fileNames()).toEqual(['Ничего не найдено. Измените поиск или фильтр.'])
-    })
-  })
 
   describe('выбор файлов', () => {
     it('без карго или без отмеченных файлов «Отправить выбранное» неактивна', async () => {
@@ -231,38 +125,6 @@ describe('MarkingStockPage: список файлов', () => {
       // Отмечены все файлы с кодами — «выбрать все» снимает.
       await actor.click(pickAll())
       expect(hint().textContent).toBe('Отметьте файлы для отправки')
-    })
-
-    it('файл без кодов на складе отметить нельзя', async () => {
-      const actor = await openStock()
-
-      expect(checkbox('пустой.xlsx').disabled).toBe(true)
-      await actor.click(checkbox('пустой.xlsx'))
-      expect(checkbox('пустой.xlsx').checked).toBe(false)
-    })
-
-    it('«выбрать все» отмечает показанные файлы с кодами, повторно — снимает; часть отмечена — промежуточное состояние', async () => {
-      const actor = await openStock()
-
-      await actor.click(checkbox('обувь.xlsx'))
-      expect([pickAll().checked, pickAll().indeterminate]).toEqual([false, true])
-
-      await actor.click(pickAll())
-      expect([checkbox('обувь.xlsx').checked, checkbox('заказ.xlsx').checked, checkbox('пустой.xlsx').checked]).toEqual([true, true, false])
-      expect([pickAll().checked, pickAll().indeterminate]).toEqual([true, false])
-
-      await actor.click(pickAll())
-      expect([checkbox('обувь.xlsx').checked, checkbox('заказ.xlsx').checked]).toEqual([false, false])
-    })
-
-    it('«выбрать все» при поиске — только найденные файлы', async () => {
-      const actor = await openStock()
-      await actor.type(screen.getByRole('searchbox', { name: 'Поиск по складу' }), 'заказ')
-
-      await actor.click(pickAll())
-      await actor.clear(screen.getByRole('searchbox', { name: 'Поиск по складу' }))
-
-      expect([checkbox('обувь.xlsx').checked, checkbox('заказ.xlsx').checked]).toEqual([false, true])
     })
   })
 
@@ -326,23 +188,6 @@ describe('MarkingStockPage: список файлов', () => {
       expect(screen.queryByRole('button', { name: 'Принять' })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Отклонить' })).toBeNull()
       expect(screen.queryByRole('link', { name: 'Скачать коды' })).toBeNull()
-    })
-
-    it('передач нет — строка-пояснение вместо таблицы передач', async () => {
-      await openStock()
-
-      expect(screen.getByText('Передач пока нет. Здесь будет видно, что вы отправили и что карго принял или отклонил.').className).toBe('loading-text')
-      expect(document.querySelectorAll('table')).toHaveLength(1)
-      expect(screen.queryByRole('columnheader', { name: 'Состав' })).toBeNull()
-    })
-
-    it('передачи есть — таблица передач, без строки-пояснения', async () => {
-      shipments.mockResolvedValue([shipment(1, 'sent', 'Карго Алматы')])
-      await openStock()
-
-      expect(await screen.findByRole('columnheader', { name: 'Состав' })).toBeTruthy()
-      expect(document.querySelectorAll('table')).toHaveLength(2)
-      expect(screen.queryByText(/Передач пока нет/)).toBeNull()
     })
   })
 })

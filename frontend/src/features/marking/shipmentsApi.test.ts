@@ -22,7 +22,8 @@ function sent() {
 const stockRow: StockRow = { fileId: 1, fileName: 'заказ.xlsx', fileCreatedAt: '2026-12-10T08:00:00Z', sourceRow: 5, name: 'Кроссовки', article: 'NB-574', sizes: '36-41',
   stock: 500, sent: 0, accepted: 0 }
 const shipment: Shipment = { id: 4, status: 'sent', note: '', clientId: 3, clientName: 'ИП Сёмин', cargoId: 7, cargoName: 'Карго Алматы', codeCount: 300,
-  createdAt: '2026-12-14T10:00:00Z', decidedAt: null, items: [{ fileId: 1, fileName: 'заказ.xlsx', sourceRow: 5, name: 'Кроссовки', article: 'NB-574', sizes: '36-41', count: 300 }] }
+  createdAt: '2026-12-14T10:00:00Z', decidedAt: null, items: [{ fileId: 1, fileName: 'заказ.xlsx', sourceRow: 5, name: 'Кроссовки', article: 'NB-574', sizes: '36-41', count: 300 }],
+  rejectedBySystem: false, cargoDeleted: false }
 
 describe('shipmentsApi.stock и cargos', () => {
   it('GET склада — строки из rows; пустой ответ — пустой список', async () => {
@@ -60,6 +61,15 @@ describe('shipmentsApi.shipments', () => {
     fetchMock.mockResolvedValue(json({ shipments: [{ ...bare, items: null }, { ...bare, id: 5 }] }))
 
     expect((await shipmentsApi.shipments()).map((item) => [item.id, item.items])).toEqual([[4, []], [5, []]])
+  })
+
+  it('признаки «отклонено системой» и «карго удалён» — как пришли; нет полей (старый сервер) — false', async () => {
+    const bare: Partial<Shipment> = { ...shipment }
+    delete bare.rejectedBySystem
+    delete bare.cargoDeleted
+    fetchMock.mockResolvedValue(json({ shipments: [{ ...shipment, status: 'rejected', rejectedBySystem: true, cargoDeleted: true, cargoId: 0 }, { ...bare, id: 5 }] }))
+
+    expect((await shipmentsApi.shipments()).map((item) => [item.id, item.rejectedBySystem, item.cargoDeleted])).toEqual([[4, true, true], [5, false, false]])
   })
 })
 
