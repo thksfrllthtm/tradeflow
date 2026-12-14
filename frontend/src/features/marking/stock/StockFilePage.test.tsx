@@ -213,7 +213,7 @@ describe('StockFilePage: выбор и количество', () => {
   })
 
   it('при поиске — «Отметить найденные», только найденные; выбор скрытых и введённое руками сохраняются', async () => {
-    stockSelection.replace([{ fileId: 3, sourceRow: 7, count: 3 }, { fileId: 3, sourceRow: 3, count: 7 }, { fileId: 1, sourceRow: 1, count: 40 }])
+    stockSelection.add([{ fileId: 3, sourceRow: 7, count: 3 }, { fileId: 3, sourceRow: 3, count: 7 }, { fileId: 1, sourceRow: 1, count: 40 }])
     const actor = await openFile()
     expect([checkAll().checked, checkAll().indeterminate]).toEqual([false, true])
 
@@ -229,7 +229,7 @@ describe('StockFilePage: выбор и количество', () => {
   })
 
   it('после загрузки выбор сверен со всем складом: больше остатка — остаток, остаток 0 — убрана, другой файл не тронут', async () => {
-    stockSelection.replace([{ fileId: 3, sourceRow: 3, count: 25 }, { fileId: 3, sourceRow: 4, count: 24 }, { fileId: 1, sourceRow: 1, count: 40 }])
+    stockSelection.add([{ fileId: 3, sourceRow: 3, count: 25 }, { fileId: 3, sourceRow: 4, count: 24 }, { fileId: 1, sourceRow: 1, count: 40 }])
     stock.mockResolvedValue(rows().map((one) => one.sourceRow === 3 ? { ...one, stock: 20 } : one.sourceRow === 4 ? { ...one, stock: 0 } : one))
     await openFile()
 
@@ -328,7 +328,7 @@ describe('устаревший ответ склада', () => {
     stock.mockReturnValue(new Promise((resolve) => { answer = resolve }))
     open().unmount()
     // Строку отметили уже по свежим данным на другой странице; старый ответ говорит, что её остаток 0.
-    stockSelection.replace([{ fileId: 3, sourceRow: 3, count: 25 }])
+    stockSelection.add([{ fileId: 3, sourceRow: 3, count: 25 }])
 
     answer([row(3, 3, { stock: 0 })])
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -368,18 +368,18 @@ describe('выбор общий для «Склада» и файла', () => {
     expect(fileBox().closest('tr')?.querySelector('.stk-picked')?.textContent).toBe('Выбраны 2 строки, 25 кодов')
   })
 
-  it('«Отправить снова» — строки отказа в том же количестве, но не больше остатка; в файле они отмечены', async () => {
+  it('«Отправить снова» — строки отказа добавлены к выбору в том же количестве, но не больше остатка; в файле они отмечены', async () => {
     const rejected: Shipment = {
       id: 5, status: 'rejected', note: 'Не тот рейс', clientId: 3, clientName: 'ИП Сёмин', cargoId: 7, cargoName: 'Урумчи Логистик', codeCount: 40,
       createdAt: '2026-12-10T08:00:00Z', decidedAt: '2026-12-11T08:00:00Z', rejectedBySystem: false, cargoDeleted: false,
       items: [{ fileId: 3, fileName: FILE, sourceRow: 3, name: '', article: '', sizes: '', count: 30 }, { fileId: 3, fileName: FILE, sourceRow: 4, name: '', article: '', sizes: '', count: 10 }],
     }
     shipments.mockResolvedValue([rejected])
-    stockSelection.replace([{ fileId: 1, sourceRow: 1, count: 40 }])
+    stockSelection.add([{ fileId: 1, sourceRow: 1, count: 40 }])
     const actor = await openStock()
 
     await actor.click(within(screen.getByRole('region', { name: 'Отклонённая передача' })).getByRole('button', { name: 'Отправить снова' }))
-    expect(stockSelection.get()).toEqual({ '3:3': '25', '3:4': '10' })
+    expect(stockSelection.get()).toEqual({ '1:1': '40', '3:3': '25', '3:4': '10' })
     cleanup()
 
     await openFile()

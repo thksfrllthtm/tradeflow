@@ -1,18 +1,22 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authApi } from '@/features/auth/authApi'
-import { Role } from '@/shared/types/user'
+import { Role, User } from '@/shared/types/user'
 import { stockSelection } from '@/features/marking/stock/stockSelection'
+import { navigate, paths } from '@/shared/router/router'
 import { App } from './App'
+
+const client: User = { id: 1, name: 'Тест', email: 'test@example.com', role: 'client' }
 
 // Сеть подменена: сессия — из authApi.me; страницы, на которые попадаем, — заглушки (остальные не рисуются).
 vi.mock('@/features/auth/authApi', () => ({ authApi: { me: vi.fn(), logout: vi.fn() } }))
+vi.mock('@/features/auth/LoginPage', () => ({ LoginPage: ({ onLogin }: { onLogin: (user: User) => void }) => <button onClick={() => onLogin(client)}>Войти</button> }))
 vi.mock('@/features/home/HomePage', () => ({ HomePage: () => <p>Главная</p> }))
 vi.mock('@/features/marking/MarkingListPage', () => ({ MarkingListPage: () => <p>Список маркировок</p> }))
-// Прежний «Склад» (MarkingStockPage) до этапа 5 стоит на месте истории передач клиента.
-// Старая страница файла (MarkingStockFilePage) больше не открывается: /marking/stock/:id — новая StockFilePage.
-vi.mock('@/features/marking/MarkingStockPage', () => ({ MarkingStockPage: () => <p>Передачи клиента</p>, MarkingStockFilePage: () => <p>Старый файл склада</p> }))
+// Прежний «Склад» (MarkingStockPage) больше не открывается: /marking/stock/:id — StockFilePage, /marking/stock/transfers — TransfersPage.
+vi.mock('@/features/marking/MarkingStockPage', () => ({ MarkingStockPage: () => <p>Старый склад</p>, MarkingStockFilePage: () => <p>Старый файл склада</p> }))
+vi.mock('@/features/marking/stock/TransfersPage', () => ({ TransfersPage: () => <p>Передачи клиента</p> }))
 vi.mock('@/features/marking/stock/StockFilePage', () => ({ StockFilePage: ({ fileId }: { fileId: number }) => <p>Файл склада {fileId}</p> }))
 vi.mock('@/features/marking/stock/StockPage', () => ({ StockPage: ({ onLogout }: { onLogout: () => void }) => <><p>Склад клиента</p><button onClick={onLogout}>Выйти</button></> }))
 vi.mock('@/features/marking/MarkingShipmentsPage', () => ({ MarkingShipmentsPage: () => <p>Передачи карго</p> }))
@@ -60,10 +64,38 @@ describe('App: перенаправления клиента', () => {
     expect(window.location.pathname).toBe('/marking/stock/12')
   })
 
-  it.each(['/marking/stock/transfers', '/marking/stock/transfers?id=5', '/marking/stock/transfers?status=rejected'])('клиент на %s — в истории передач', async (path) => {
+  it.each(['/marking/stock/transfers', '/marking/stock/transfers?id=5', '/marking/stock/transfers?status=rejected', '/marking/stock/transfers?id=5&status=accepted'])('клиент на %s — на новой странице «Передачи»', async (path) => {
     await open(path, 'client')
     expect(await screen.findByText('Передачи клиента')).toBeTruthy()
+    expect(screen.queryByText('Старый склад')).toBeNull()
     expect(window.location.pathname + window.location.search).toBe(path)
+  })
+
+  it('без сессии на «Передачах» с ?id= и ?status= — вход, после входа — обратно на тот же адрес со строкой запроса', async () => {
+    window.history.replaceState(null, '', '/marking/stock/transfers?id=5&status=rejected')
+    me.mockRejectedValue(Object.assign(new Error('Нужен вход'), { status: 401 }))
+    render(<App />)
+    const login = await screen.findByRole('button', { name: 'Войти' })
+    expect(window.location.pathname).toBe('/login')
+
+    login.click()
+
+    expect(await screen.findByText('Передачи клиента')).toBeTruthy()
+    expect(window.location.pathname + window.location.search).toBe('/marking/stock/transfers?id=5&status=rejected')
+  })
+
+  it('переход «Склад» → «Передачи» → «Склад» не сбрасывает выбор кодов', async () => {
+    await open('/marking/stock', 'client')
+    await screen.findByText('Склад клиента')
+    act(() => stockSelection.add([{ fileId: 1, sourceRow: 5, count: 10 }]))
+
+    act(() => navigate(paths.markingStockTransfers({ id: 5 })))
+    await screen.findByText('Передачи клиента')
+    act(() => navigate(paths.markingStock))
+    await screen.findByText('Склад клиента')
+
+    expect(stockSelection.get()).toEqual({ '1:5': '10' })
+    act(() => stockSelection.reset())
   })
 
   it('клиент на /marking/shipments — в списке маркировок', async () => {
@@ -107,7 +139,7 @@ describe('App: выход сбрасывает выбор кодов на скл
   it.each(['кнопка «Выйти»', 'сессия истекла'])('%s — выбор пуст', async (way) => {
     await open('/marking/stock', 'client')
     await screen.findByText('Склад клиента')
-    stockSelection.replace([{ fileId: 1, sourceRow: 5, count: 10 }])
+    stockSelection.add([{ fileId: 1, sourceRow: 5, count: 10 }])
 
     if (way === 'сессия истекла') window.dispatchEvent(new Event('tradeflow-session-expired'))
     else screen.getByRole('button', { name: 'Выйти' }).click()

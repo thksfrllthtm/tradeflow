@@ -15,10 +15,10 @@ import { DataUpdatesPage } from '@/features/dataUpdates/DataUpdatesPage'
 import { MarkingRulesPage } from '@/features/markingRules/MarkingRulesPage'
 import { MarkingPage } from '@/features/marking/MarkingPage'
 import { MarkingListPage } from '@/features/marking/MarkingListPage'
-import { MarkingStockPage } from '@/features/marking/MarkingStockPage'
 import { MarkingShipmentsPage } from '@/features/marking/MarkingShipmentsPage'
 import { StockFilePage } from '@/features/marking/stock/StockFilePage'
 import { StockPage } from '@/features/marking/stock/StockPage'
+import { TransfersPage } from '@/features/marking/stock/TransfersPage'
 import { stockSelection } from '@/features/marking/stock/stockSelection'
 import { CeramicsPage } from '@/features/ceramics/CeramicsPage'
 import { DecisionsPage } from '@/features/decisions/DecisionsPage'
@@ -85,7 +85,7 @@ export function App() {
   useEffect(() => {
     if (checkingSession || devIcons || devUi) return
     if (!user && !authPage) {
-      if (knownRoute) returnTo.current = pathname
+      if (knownRoute) returnTo.current = window.location.pathname + window.location.search
       navigate(paths.login, { replace: true })
     } else if (user && (authPage || !knownRoute)) {
       navigate(returnTo.current ?? startPage, { replace: true })
@@ -132,8 +132,7 @@ export function App() {
     case 'markingStock': return !onlyMarking(user) ? null : route.fileId
       ? <StockFilePage key={route.fileId} user={user} fileId={route.fileId} onLogout={() => void logout()} />
       : <StockPage user={user} onLogout={() => void logout()} />
-    // Страница истории передач — этап 5; до неё — прежний «Склад», где под файлами полный список передач.
-    case 'markingStockTransfers': return !onlyMarking(user) ? null : <MarkingStockPage user={user} onLogout={() => void logout()} />
+    case 'markingStockTransfers': return !onlyMarking(user) ? null : <TransfersPage user={user} onLogout={() => void logout()} />
     case 'markingShipments': return !onlyShipments(user) ? null : <MarkingShipmentsPage user={user} onLogout={() => void logout()} />
     case 'decisions': return <DecisionsPage user={user} onLogout={() => void logout()} />
     case 'ceramics': return !canCeramics(user) ? null : <CeramicsPage user={user} tab={route.tab} onLogout={() => void logout()} />

@@ -992,6 +992,59 @@ func TestCreateMarkingShipmentConcurrentKey(t *testing.T) {
 	}
 }
 
+// Чтение по ключу ждёт идущее создание передачи клиента (замок клиента в БД — как у другого экземпляра backend): пока
+// транзакция с CreateMarkingShipment не закоммичена, MarkingShipmentByKey этого клиента не возвращается, после коммита —
+// находит созданную передачу; другой клиент не ждёт.
+func TestMarkingShipmentByKeyWaitsForCreate(t *testing.T) {
+	f := newCommittedShipmentsFixture(t)
+	client, other, cargo := f.user("client", "", RoleClient), f.user("other", "", RoleClient), f.user("cargo", "", RoleCargo)
+	o := f.order(client.ID, true, map[int]int{5: 2})
+	key := "wait-" + f.suffix[len(f.suffix)-9:]
+	holder := f.repo.db.Begin()
+	defer holder.Rollback()
+	created, err := (&Repository{db: holder}).CreateMarkingShipment(f.ctx, client.ID, cargo.ID, key, []MarkingShipmentItem{item(o.ID, 5, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		shipment MarkingShipment
+		err      error
+	}
+	byKey := func(clientID int64) <-chan result {
+		out := make(chan result, 1)
+		go func() {
+			shipment, err := f.repo.MarkingShipmentByKey(f.ctx, clientID, key)
+			out <- result{shipment, err}
+		}()
+		return out
+	}
+	select {
+	case r := <-byKey(other.ID):
+		if !errors.Is(r.err, ErrNotFound) {
+			t.Errorf("другой клиент: %+v, %v", r.shipment, r.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("другой клиент ждёт замок чужого клиента")
+	}
+	waiting := byKey(client.ID)
+	select {
+	case r := <-waiting:
+		t.Fatalf("вернулся до коммита создания: %+v, %v", r.shipment, r.err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := holder.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-waiting:
+		if r.err != nil || r.shipment.ID != created {
+			t.Errorf("после коммита: %+v, %v, ждали %d", r.shipment, r.err, created)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("не вернулся после коммита")
+	}
+}
+
 // Передача одновременно с отказом карго по другой передаче того же заказа и с возвратом заказа на доработку (маркировки
 // закрываются) — без взаимной блокировки. Отказ возвращает свои коды; передача после возврата — нехватка с остатком 0,
 // до него — проходит.

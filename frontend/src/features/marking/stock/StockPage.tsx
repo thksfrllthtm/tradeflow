@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button } from '@/shared/components/Button/Button'
-import { AlertIcon, CheckIcon, ClockIcon, CloseIcon } from '@/shared/components/icons'
+import { AlertIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { plural } from '@/shared/lib/plural'
@@ -10,21 +10,16 @@ import { Link } from '@/shared/router/Link'
 import { paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { markingApi } from '../markingApi'
-import { Shipment, ShipmentStatus, StockRow, shipmentsApi } from '../shipmentsApi'
+import { Shipment, StockRow, shipmentsApi } from '../shipmentsApi'
 import { CodePath, CodePathLegend } from './CodePath'
 import { SendBar } from './SendBar'
+import { ShipmentBadge } from './ShipmentBadge'
 import { RejectedNotice, StockFile, cargoLabel, codesText, dateText, fileMatches, filesText, rejectedState, returnedText, rowsText, shipmentFiles, stockFiles, stockGroups, stockTotals } from './stockModel'
 import { FilePick, filePick, stockSelection, useStockSelection } from './stockSelection'
 import '@/shared/styles/list-page.css'
 import './Stock.css'
 
 type Data = { rows: StockRow[]; shipments: Shipment[]; hasOrders: boolean }
-
-const STATUS: Record<ShipmentStatus, { label: string; tone: string; icon: typeof CheckIcon }> = {
-  sent: { label: 'Ждёт приёмки', tone: 'warn', icon: ClockIcon },
-  accepted: { label: 'Принято', tone: 'ok', icon: CheckIcon },
-  rejected: { label: 'Отклонено', tone: 'error', icon: CloseIcon },
-}
 
 // Галочка «частично»: indeterminate задаётся только из кода.
 const mixed = (on: boolean) => (element: HTMLInputElement | null) => { if (element) element.indeterminate = on }
@@ -184,7 +179,7 @@ function RejectBanner({ notice, more }: { notice: RejectedNotice; more: number }
     </div>
     <div className="stk-banner-actions">
       <Link className="secondary stk-button-link" href={paths.markingStockTransfers({ id: shipment.id })}>Открыть передачу</Link>
-      <Button onClick={() => stockSelection.replace(items)}>Отправить снова</Button>
+      <Button onClick={() => stockSelection.add(items)}>Отправить снова</Button>
     </div>
   </section>
 }
@@ -204,12 +199,11 @@ function Transfers({ shipments, fresh }: { shipments: Shipment[]; fresh?: number
       </div>
       : <ul className="stk-transfer-list">
         {latest.map((shipment) => {
-          const status = STATUS[shipment.status] ?? { label: shipment.status, tone: '', icon: ClockIcon }
           const files = shipmentFiles(shipment)
           return <li key={shipment.id} className={shipment.id === fresh ? 'stk-fresh' : undefined}>
             <Link className="stk-transfer" href={paths.markingStockTransfers({ id: shipment.id })}>
               <span className="stk-transfer-top">
-                <span className={`badge ${status.tone}`}><status.icon size={14} />{status.label}</span>
+                <ShipmentBadge status={shipment.status} />
                 <span className="stk-transfer-date">{dateText(shipment.createdAt)}</span>
               </span>
               <span className="stk-transfer-main">

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { StockRow } from '../shipmentsApi'
 import { stockFiles } from './stockModel'
-import { acceptCount, applyShort, countError, filePick, pickFiles, pickRows, reconcileSelection, requestSign, selectionErrors, selectionSummary, sendItems, stockSelection } from './stockSelection'
+import { acceptCount, addItems, applyShort, countError, filePick, pickFiles, pickRows, reconcileSelection, requestSign, selectionErrors, selectionSummary, sendItems, stockSelection } from './stockSelection'
 
 const stockRow = (fileId: number, sourceRow: number, stock: number): StockRow =>
   ({ fileId, sourceRow, stock, fileName: `файл ${fileId}.xlsx`, fileCreatedAt: '', name: '', article: '', sizes: '', sent: 0, accepted: 0 })
@@ -70,16 +70,43 @@ describe('сверка с остатками', () => {
   })
 })
 
+describe('«Отправить снова»: строки передачи добавляются к выбору', () => {
+  const add = (chosen: string, count: number) => addItems({ '1:1': chosen, '9:9': '3' }, [{ fileId: 1, sourceRow: 1, count }])
+
+  it('уже выбранная строка — большее из выбранного и передачи, не сумма; остальные как были', () => {
+    expect(add('26', 4)).toEqual({ '1:1': '26', '9:9': '3' })
+    expect(add('2', 5)).toEqual({ '1:1': '5', '9:9': '3' })
+  })
+
+  it('выбранное пустое или неверное — количество передачи', () => {
+    expect(add('', 5)).toEqual({ '1:1': '5', '9:9': '3' })
+    expect(add('abc', 5)).toEqual({ '1:1': '5', '9:9': '3' })
+  })
+
+  it('повторный add ничего не меняет — тот же объект', () => {
+    const items = [{ fileId: 1, sourceRow: 1, count: 5 }, { fileId: 2, sourceRow: 1, count: 7 }]
+    const once = addItems({ '9:9': '3' }, items)
+    expect(once).toEqual({ '9:9': '3', '1:1': '5', '2:1': '7' })
+    expect(addItems(once, items)).toBe(once)
+  })
+})
+
 describe('общее хранилище выбора', () => {
-  it('отметка, «Отправить снова» заменяет прежний выбор, сверка и сброс; подписчик узнаёт об изменениях', () => {
+  it('отметка, «Отправить снова» добавляет строки к выбору, сверка и сброс; подписчик узнаёт об изменениях', () => {
     const listener = vi.fn()
     const unsubscribe = stockSelection.subscribe(listener)
 
     stockSelection.pickFiles([file1], true)
     expect(stockSelection.get()).toEqual({ '1:5': '30', '1:6': '10' })
 
-    stockSelection.replace([{ fileId: 2, sourceRow: 3, count: 7 }])
-    expect(stockSelection.get()).toEqual({ '2:3': '7' })
+    // Новая строка передачи добавлена; уже выбранная на 10 при передаче 4 — 10; остальные как были.
+    stockSelection.add([{ fileId: 2, sourceRow: 3, count: 7 }, { fileId: 1, sourceRow: 6, count: 4 }])
+    expect(stockSelection.get()).toEqual({ '1:5': '30', '1:6': '10', '2:3': '7' })
+    // Повторное «Отправить снова» и пустой набор ничего не меняют — подписчик не будится.
+    const before = listener.mock.calls.length
+    stockSelection.add([{ fileId: 2, sourceRow: 3, count: 7 }, { fileId: 1, sourceRow: 6, count: 4 }])
+    stockSelection.add([])
+    expect(listener).toHaveBeenCalledTimes(before)
 
     stockSelection.reconcile([stockRow(2, 3, 5)])
     expect(stockSelection.get()).toEqual({ '2:3': '5' })

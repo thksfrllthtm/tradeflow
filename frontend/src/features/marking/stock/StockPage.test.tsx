@@ -286,7 +286,7 @@ describe('StockPage: выбор', () => {
   })
 
   it('частично выбранный файл — чекбокс с чертой и «Выбраны 2 строки, 25 кодов»; щелчок — весь файл', async () => {
-    stockSelection.replace([{ fileId: 3, sourceRow: 1, count: 10 }, { fileId: 3, sourceRow: 2, count: 15 }, { fileId: 1, sourceRow: 2, count: 5 }])
+    stockSelection.add([{ fileId: 3, sourceRow: 1, count: 10 }, { fileId: 3, sourceRow: 2, count: 15 }, { fileId: 1, sourceRow: 2, count: 5 }])
     const actor = await openStock()
 
     expect([fileBox(NAMES[3][0]).checked, fileBox(NAMES[3][0]).indeterminate]).toEqual([false, true])
@@ -407,16 +407,27 @@ describe('StockPage: баннер отказа', () => {
     expect(within(box).getByRole('link', { name: 'Ещё 2 отклонённые' }).getAttribute('href')).toBe('/marking/stock/transfers?status=rejected')
   })
 
-  it('«Отправить снова» заменяет выбор позициями передачи (не больше остатка); карго не подставляется', async () => {
+  it('«Отправить снова» добавляет к выбору позиции передачи (не больше остатка); прежний выбор остаётся; карго не подставляется', async () => {
     shipments.mockResolvedValue(list().map((one) => one.id === 5 ? { ...one, items: [item(4, 1, 100), item(2, 1, 5)] } : one))
     const actor = await openStock()
     await actor.click(fileBox(NAMES[1][0]))
 
     await actor.click(within(banner() as HTMLElement).getByRole('button', { name: 'Отправить снова' }))
 
-    expect(stockSelection.get()).toEqual({ '4:1': '64', '2:1': '5' })
-    expect(fileBox(NAMES[1][0]).checked).toBe(false)
+    expect(stockSelection.get()).toEqual({ '1:1': '200', '1:2': '40', '4:1': '64', '2:1': '5' })
+    expect(fileBox(NAMES[1][0]).checked).toBe(true)
     expect(sub(LONG)).toContain('Выбран целиком, 64 кода')
     expect(sub(NAMES[2][0])).toContain('Выбрана 1 строка, 5 кодов')
+  })
+
+  it('«Отправить снова» и строки, уже выбранные клиентом: остаётся большее — выбранное или из передачи', async () => {
+    shipments.mockResolvedValue(list().map((one) => one.id === 5 ? { ...one, items: [item(4, 1, 64), item(2, 1, 5)] } : one))
+    stockSelection.add([{ fileId: 2, sourceRow: 1, count: 26 }, { fileId: 4, sourceRow: 1, count: 10 }])
+    const actor = await openStock()
+
+    await actor.click(within(banner() as HTMLElement).getByRole('button', { name: 'Отправить снова' }))
+
+    expect(stockSelection.get()).toEqual({ '2:1': '26', '4:1': '64' })
+    expect(sub(NAMES[2][0])).toContain('Выбрана 1 строка, 26 кодов')
   })
 })

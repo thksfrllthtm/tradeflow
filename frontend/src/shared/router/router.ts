@@ -15,7 +15,7 @@ import { useEffect, useState } from 'react'
 //   /data-updates            — обновление данных: номенклатура, перечень РК, антидемпинг, СУР, ТРОИС (только администратор)
 //   /marking[/id]            — маркировки: Excel поставщика → таблица для m-ark.asia: файлы или файл (клиенту свои, администратору все)
 //   /marking/stock[/id]      — склад кодов клиента и отправка их карго: файлы или файл (только клиент)
-//   /marking/stock/transfers — история передач клиента: ?id=<передача> — открыта эта, ?status=rejected — только отклонённые (только клиент)
+//   /marking/stock/transfers — история передач клиента: ?id=<передача> — открыта эта, ?status=sent|rejected|accepted — фильтр (только клиент)
 //   /marking/shipments       — передачи кодов, адресованные карго: принять, отклонить, скачать (только карго)
 //   /ceramics[/base]         — подбор наименования и цены керамики (отдельно от смет)
 //   /util-fee                — калькулятор утильсбора
@@ -64,7 +64,7 @@ export const paths = {
   marking: (id?: number | null) => id ? `/marking/${id}` : '/marking',
   markingStock: '/marking/stock',
   markingStockFile: (id: number) => `/marking/stock/${id}`,
-  markingStockTransfers: ({ id, status }: { id?: number; status?: 'rejected' } = {}) => {
+  markingStockTransfers: ({ id, status }: { id?: number; status?: 'sent' | 'rejected' | 'accepted' } = {}) => {
     const query = new URLSearchParams()
     if (id) query.set('id', String(id))
     if (status) query.set('status', status)
@@ -119,26 +119,38 @@ export function parseRoute(pathname: string): Route | null {
 
 const navigateEvent = 'tradeflow-navigate'
 
-export function navigate(path: string, options: { replace?: boolean } = {}) {
-  if (path === window.location.pathname) return
+// Тот же путь — ничего (страницы, которые читают строку запроса только при открытии, её не теряют). search — путь
+// сравнивается вместе со строкой запроса: смена одного ?id= или ?status= — тоже переход (страницы на useSearch).
+export function navigate(path: string, options: { replace?: boolean; search?: true } = {}) {
+  if (path === window.location.pathname + (options.search ? window.location.search : '')) return
   if (options.replace) window.history.replaceState(null, '', path)
   else window.history.pushState(null, '', path)
   window.dispatchEvent(new Event(navigateEvent))
 }
 
-const currentPath = () => window.location.pathname
-
-// Текущий путь; меняется при navigate() и кнопках «назад/вперёд» браузера.
-export function usePathname() {
-  const [pathname, setPathname] = useState(currentPath)
+function useLocationPart(read: () => string) {
+  const [value, setValue] = useState(read)
   useEffect(() => {
-    const sync = () => setPathname(currentPath())
+    const sync = () => setValue(read())
     window.addEventListener('popstate', sync)
     window.addEventListener(navigateEvent, sync)
     return () => {
       window.removeEventListener('popstate', sync)
       window.removeEventListener(navigateEvent, sync)
     }
-  }, [])
-  return pathname
+  }, [read])
+  return value
+}
+
+const currentPath = () => window.location.pathname
+const currentSearch = () => window.location.search
+
+// Текущий путь; меняется при navigate() и кнопках «назад/вперёд» браузера.
+export function usePathname() {
+  return useLocationPart(currentPath)
+}
+
+// Текущая строка запроса («?id=3&status=rejected» или «»); меняется по тем же событиям, что и путь.
+export function useSearch() {
+  return useLocationPart(currentSearch)
 }

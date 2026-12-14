@@ -1,3 +1,4 @@
+import { formatRuTime } from '@/shared/lib/dates'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { plural } from '@/shared/lib/plural'
 import { Shipment, ShipmentInput, StockRow } from '../shipmentsApi'
@@ -51,6 +52,8 @@ export function stockGroups(files: StockFile[]) {
 
 // «10.12.2026» по местному времени; нет даты — пусто.
 export const dateText = (iso: string) => iso ? new Date(iso).toLocaleDateString('ru-RU') : ''
+// «13.12.2026, 16:40» по местному времени.
+export const dateTimeText = (iso: string | null) => iso ? `${dateText(iso)}, ${formatRuTime(new Date(iso))}` : ''
 
 // Поиск строки файла по наименованию и артикулу без учёта регистра.
 export function rowMatches(row: Pick<StockRow, 'name' | 'article'>, query: string) {

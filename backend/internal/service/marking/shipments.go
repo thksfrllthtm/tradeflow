@@ -198,8 +198,10 @@ func (s *Service) CreateShipment(ctx context.Context, clientID, cargoID int64, r
 // lockClient — замок отправки клиента clientID: ждёт, пока закончится идущая отправка этого клиента (другие клиенты не
 // ждут), отменённый ctx — ctx.Err(). unlock — снять замок (defer сразу после захвата). Внутри замка его не брать
 // (repeatedShipment не берёт) — иначе взаимная блокировка.
-// ponytail: замок в памяти одного экземпляра backend (как лимит входа); при нескольких экземплярах — advisory lock в
-// PostgreSQL (pg_advisory_xact_lock по clientID). Каналы клиентов не удаляются: по одному на клиента, их немного.
+// ponytail: замок в памяти — только для окна от входа в CreateShipment до транзакции внутри одного экземпляра; между
+// экземплярами (деплой, когда старый и новый контейнер работают вместе) очередь держит advisory-замок клиента в БД
+// (repository.lockMarkingShipmentClient в CreateMarkingShipment и MarkingShipmentByKey). Каналы клиентов не удаляются:
+// по одному на клиента, их немного.
 func (s *Service) lockClient(ctx context.Context, clientID int64) (unlock func(), err error) {
 	lock, _ := s.shipmentLocks.LoadOrStore(clientID, make(chan struct{}, 1))
 	ch := lock.(chan struct{})

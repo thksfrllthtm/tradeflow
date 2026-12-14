@@ -186,7 +186,8 @@ func (e *MarkingStockShortError) Is(target error) bool { return target == ErrMar
 // ErrMarkingShipmentKeyTaken; карго уже не действующий карго — ErrMarkingCargoGone; в обоих случаях ничего не
 // записано. Возвращает id передачи.
 //
-// Блокировки — по порядку: строки своих заказов клиента из передачи (FOR NO KEY UPDATE по id: не мешает внешним
+// Блокировки — по порядку: замок передач клиента (lockMarkingShipmentClient: передачи клиента и чтение по ключу —
+// по очереди на всех экземплярах), строки своих заказов клиента из передачи (FOR NO KEY UPDATE по id: не мешает внешним
 // ключам на marking_files), карго в users (KEY SHARE), вставка передачи (её внешние ключи берут KEY SHARE и на
 // клиента), коды по (file_id, source_row). Передачи одного заказа так идут по очереди и вторая читает коды уже после записи первой — без
 // ложной нехватки; две передачи из нескольких заказов не ждут друг друга по кругу. Изменения заказа (статусы строк,
@@ -214,6 +215,9 @@ func (r *Repository) CreateMarkingShipment(ctx context.Context, clientID, cargoI
 		}
 	}
 	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockMarkingShipmentClient(tx, clientID); err != nil {
+			return err
+		}
 		var locked []int64
 		if err := tx.Raw(`SELECT id FROM marking_files WHERE id IN ? AND created_by = ? ORDER BY id FOR NO KEY UPDATE`, files, clientID).
 			Scan(&locked).Error; err != nil {
@@ -261,10 +265,27 @@ func (r *Repository) CreateMarkingShipment(ctx context.Context, clientID, cargoI
 	return shipment.ID, nil
 }
 
-// MarkingShipmentByKey — передача клиента clientID с ключом запроса key; нет — ErrNotFound.
+// lockMarkingShipmentClient — транзакционный advisory-замок передач клиента clientID (до конца транзакции tx): создание
+// передачи и чтение по ключу запроса этого клиента идут по очереди на всех экземплярах backend. Только _xact_: за
+// пулером Supabase в режиме транзакций сессионные замки не работают. Пространство имён — в тексте ключа хеша.
+func lockMarkingShipmentClient(tx *gorm.DB, clientID int64) error {
+	if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('marking_shipment_client:' || ?::bigint::text, 0))`, clientID).Error; err != nil {
+		return fmt.Errorf("lock marking shipment client: %w", err)
+	}
+	return nil
+}
+
+// MarkingShipmentByKey — передача клиента clientID с ключом запроса key; нет — ErrNotFound. Читает после замка
+// передач клиента (lockMarkingShipmentClient): идущее на любом экземпляре создание передачи клиента сначала
+// заканчивается, поэтому «нет» не значит «ещё создаётся».
 func (r *Repository) MarkingShipmentByKey(ctx context.Context, clientID int64, key string) (MarkingShipment, error) {
 	var shipment MarkingShipment
-	err := r.markingShipments(ctx).Where("s.client_id = ? AND s.request_key = ?", clientID, key).Take(&shipment).Error
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockMarkingShipmentClient(tx, clientID); err != nil {
+			return err
+		}
+		return (&Repository{db: tx}).markingShipments(ctx).Where("s.client_id = ? AND s.request_key = ?", clientID, key).Take(&shipment).Error
+	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return shipment, ErrNotFound
 	}

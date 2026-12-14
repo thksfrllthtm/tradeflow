@@ -65,8 +65,20 @@ export function countError(text: string, stock: number) {
   return ''
 }
 
-// Набор позиций — вместо прежнего выбора («Отправить снова»).
-export const selectionOf = (items: ShipmentInput[]): StockSelection => Object.fromEntries(items.map((item) => [stockKey(item), String(item.count)]))
+// «Отправить снова»: строки передачи добавляются к выбору. Уже выбранная строка получает большее из выбранного и
+// количества передачи (не сумму — повторное нажатие не удваивает); пустое или неверное выбранное — количество передачи.
+// Остальные строки как были; ничего не изменилось — тот же объект.
+export function addItems(selection: StockSelection, items: ShipmentInput[]): StockSelection {
+  let next: StockSelection | null = null
+  for (const item of items) {
+    const key = stockKey(item)
+    const chosen = key in selection ? parseCount(selection[key]) : null
+    if (chosen !== null && chosen >= item.count) continue
+    next ??= { ...selection }
+    next[key] = String(item.count)
+  }
+  return next ?? selection
+}
 
 // Сверка с остатками после загрузки: строки нет или на складе 0 — убрать, количество больше остатка — уменьшить
 // до остатка. Ничего не изменилось — тот же объект (подписчики не перерисовываются).
@@ -185,7 +197,7 @@ export const stockSelection = {
   setCount: (key: string, text: string) => {
     if (key in current && current[key] !== text) commit({ ...current, [key]: text })
   },
-  replace: (items: ShipmentInput[]) => commit(selectionOf(items)),
+  add: (items: ShipmentInput[]) => commit(addItems(current, items)),
   // Снять все строки («Сбросить» в полосе отправки); карго остаётся.
   clear: () => commit(Object.keys(current).length === 0 ? current : {}),
   // Всё сразу — выбор, карго, ключ запроса: выход, конец сессии, успешная отправка.

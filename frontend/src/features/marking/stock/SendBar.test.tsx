@@ -68,7 +68,7 @@ const created = (extra: Partial<Shipment> = {}): Shipment => ({
   decidedAt: null, items: [{ fileId: 2, fileName: FILES[2][0], sourceRow: 1, name: '', article: '', sizes: '', count: 40 }], rejectedBySystem: false, cargoDeleted: false, ...extra,
 })
 // Как на макете: файл 2 целиком (40) и две строки файла 3 (5 + 20) — 2 файла, 65 кодов.
-const pick65 = () => stockSelection.replace([{ fileId: 2, sourceRow: 1, count: 40 }, { fileId: 3, sourceRow: 2, count: 5 }, { fileId: 3, sourceRow: 3, count: 20 }])
+const pick65 = () => stockSelection.add([{ fileId: 2, sourceRow: 1, count: 40 }, { fileId: 3, sourceRow: 2, count: 5 }, { fileId: 3, sourceRow: 3, count: 20 }])
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -123,7 +123,7 @@ describe('полоса отправки: шаги', () => {
     expect(steps()[0].textContent).toBe('1Отметьте строкиили вернитесь на склад и отметьте файлы целиком')
     cleanup()
 
-    stockSelection.replace([{ fileId: 2, sourceRow: 1, count: 40 }])
+    stockSelection.add([{ fileId: 2, sourceRow: 1, count: 40 }])
     await openFile(3)
     expect(within(steps()[0]).getByText('1 файл, 40 кодов')).toBeTruthy()
     expect(within(steps()[0]).getByText('В этом файле ничего не выбрано')).toBeTruthy()
@@ -243,7 +243,7 @@ describe('полоса отправки: карго', () => {
 
 describe('полоса отправки: ошибка количества', () => {
   it('вместо «Отправить» — «Показать ошибку»; в шаге 1 — строки, файлы и сколько строк неверно', async () => {
-    stockSelection.replace([{ fileId: 3, sourceRow: 2, count: 5 }, { fileId: 3, sourceRow: 3, count: 1 }, { fileId: 1, sourceRow: 1, count: 1 }])
+    stockSelection.add([{ fileId: 3, sourceRow: 2, count: 5 }, { fileId: 3, sourceRow: 3, count: 1 }, { fileId: 1, sourceRow: 1, count: 1 }])
     wrong('3:3', '2.5')
     wrong('1:1', '')
     stockSelection.setCargo(URUMQI)
@@ -258,7 +258,7 @@ describe('полоса отправки: ошибка количества', () 
   })
 
   it('«Показать ошибку» в том же файле: строка скрыта поиском — поиск очищен, курсор в её поле', async () => {
-    stockSelection.replace([{ fileId: 3, sourceRow: 2, count: 5 }, { fileId: 3, sourceRow: 3, count: 1 }])
+    stockSelection.add([{ fileId: 3, sourceRow: 2, count: 5 }, { fileId: 3, sourceRow: 3, count: 1 }])
     wrong('3:3', '20шт')
     const actor = await openFile(3)
     await actor.type(screen.getByRole('searchbox', { name: 'Найти по наименованию или артикулу' }), 'серый')
@@ -271,7 +271,7 @@ describe('полоса отправки: ошибка количества', () 
 
   it('«Показать ошибку» с ошибкой в другом файле — переход на его страницу и курсор в поле первой ошибочной строки (по порядку склада)', async () => {
     // Ошибки в файлах 3 и 1; на складе строки файла 3 идут первыми.
-    stockSelection.replace([{ fileId: 1, sourceRow: 1, count: 1 }, { fileId: 3, sourceRow: 4, count: 1 }, { fileId: 2, sourceRow: 1, count: 40 }])
+    stockSelection.add([{ fileId: 1, sourceRow: 1, count: 1 }, { fileId: 3, sourceRow: 4, count: 1 }, { fileId: 2, sourceRow: 1, count: 40 }])
     wrong('1:1', '')
     wrong('3:4', '0')
     const actor = await openFile(2)
@@ -302,7 +302,7 @@ describe('полоса отправки: ошибка количества', () 
   })
 
   it('«Показать ошибку» на «Складе» — страница файла с ошибкой', async () => {
-    stockSelection.replace([{ fileId: 1, sourceRow: 2, count: 1 }])
+    stockSelection.add([{ fileId: 1, sourceRow: 2, count: 1 }])
     wrong('1:2', '-1')
     const actor = await openStock()
 
@@ -609,7 +609,7 @@ describe('отправка', () => {
 
   it('на складе меньше кодов (409): ничего не отправлено, выбор уменьшен, строка без остатка убрана, окно показывает, что изменилось; снова — только по нажатию и с новым ключом', async () => {
     // 40 + 20 + 5 + 5 = 70; не хватило: у «Туфли» осталось 15, у «Кеды» — 0. Останется 40 + 15 + 5 = 60.
-    stockSelection.replace([{ fileId: 2, sourceRow: 1, count: 40 }, { fileId: 3, sourceRow: 3, count: 20 }, { fileId: 3, sourceRow: 4, count: 5 }, { fileId: 1, sourceRow: 2, count: 5 }])
+    stockSelection.add([{ fileId: 2, sourceRow: 1, count: 40 }, { fileId: 3, sourceRow: 3, count: 20 }, { fileId: 3, sourceRow: 4, count: 5 }, { fileId: 1, sourceRow: 2, count: 5 }])
     stockSelection.setCargo(URUMQI)
     // Тело — как у сервера: список нехватки внутри error.
     server(answer(409, { error: { message: 'На складе меньше кодов, чем вы отправляете', short: [{ fileId: 3, sourceRow: 3, stock: 15 }, { fileId: 1, sourceRow: 2, stock: 0 }] } }), answer(201, created({ codeCount: 60 })))
@@ -652,7 +652,7 @@ describe('отправка', () => {
   })
 
   it('409, а отправлять больше нечего — «Этих кодов на складе больше нет, отправлять нечего.» и одна кнопка', async () => {
-    stockSelection.replace([{ fileId: 1, sourceRow: 2, count: 5 }])
+    stockSelection.add([{ fileId: 1, sourceRow: 2, count: 5 }])
     stockSelection.setCargo(URUMQI)
     server(answer(409, { error: { message: 'мало', short: [{ fileId: 1, sourceRow: 2, stock: 0 }] } }))
     const actor = await openStock()
@@ -668,7 +668,7 @@ describe('отправка', () => {
   })
 
   it('409, отправлять нечего — «Вернуться к выбору»: кнопки «Отправить» нет, фокус на полосе, а не на странице', async () => {
-    stockSelection.replace([{ fileId: 1, sourceRow: 2, count: 5 }])
+    stockSelection.add([{ fileId: 1, sourceRow: 2, count: 5 }])
     stockSelection.setCargo(URUMQI)
     server(answer(409, { error: { message: 'мало', short: [{ fileId: 1, sourceRow: 2, stock: 0 }] } }))
     const actor = await openStock()
