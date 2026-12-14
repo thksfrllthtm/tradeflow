@@ -44,21 +44,22 @@ export function pickRows(selection: StockSelection, rows: StockRow[], on: boolea
   return next ?? selection
 }
 
-// Самое длинное количество в поле, цифр.
-export const COUNT_DIGITS = 6
+// Самое длинное количество в поле, знаков без пробелов.
+export const COUNT_LENGTH = 6
 
-// Ввод в поле количества (и вставка): пробелы убираются; остались не только цифры («2.5», «-3», «12шт») или длиннее
-// COUNT_DIGITS — правка не принимается, в поле прежнее значение. Пусто — принимается.
+// Ввод в поле количества (и вставка): пробелы убираются («1 000» — «1000»), остальное остаётся как ввёл клиент
+// («32.5», «-3», «20шт») — ошибку покажет countError, молча выкинутая точка сделала бы из «32.5» 325.
+// Длиннее COUNT_LENGTH — правка не принимается, в поле прежнее значение.
 export function acceptCount(text: string, previous: string) {
   const clean = text.replace(/\s/g, '')
-  return /^\d*$/.test(clean) && clean.length <= COUNT_DIGITS ? clean : previous
+  return clean.length <= COUNT_LENGTH ? clean : previous
 }
 
 // Ошибка количества строки, '' — годится. Количество — целое от 1 до остатка; ведущие нули не мешают («007» — 7).
 // Её же проверяет отправка.
 export function countError(text: string, stock: number) {
   const count = parseCount(text)
-  if (count === null) return 'Укажите количество'
+  if (count === null) return /\S/.test(text) ? 'Только целое число' : 'Укажите количество'
   if (count < 1) return 'Минимум 1'
   if (count > stock) return `На складе только ${formatRuNumber(stock)}`
   return ''

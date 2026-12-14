@@ -171,18 +171,28 @@ describe('StockFilePage: выбор и количество', () => {
     expect(stockSelection.get()).toEqual({ '3:3': '12' })
   })
 
-  it('буквы и дробное не вводятся; вставка « 25 » — 25, «12.5» — не принимается; ведущие нули — число', async () => {
+  it('не целое остаётся в поле как ввёл клиент, с ошибкой «Только целое число»: «32.5» при остатке 500 — не 325', async () => {
+    stock.mockResolvedValue(rows().map((one) => one.fileId === 3 && one.sourceRow === 3 ? { ...one, stock: 500 } : one))
     const actor = await openFile()
     await actor.click(box(2, 3))
+    const error = () => rowOf(3).querySelector('.stk-count-error')?.textContent
+
     await actor.clear(field(3))
+    await actor.type(field(3), '32.5')
+    expect([field(3).value, error(), field(3).getAttribute('aria-invalid')]).toEqual(['32.5', 'Только целое число', 'true'])
+    expect(stockSelection.get()).toEqual({ '3:3': '32.5' })
 
-    await actor.type(field(3), '1а.')
-    expect(field(3).value).toBe('1')
+    await actor.clear(field(3))
+    await actor.paste('32.5')
+    expect([field(3).value, error()]).toEqual(['32.5', 'Только целое число'])
 
-    fireEvent.change(field(3), { target: { value: ' 25 ' } })
-    expect(field(3).value).toBe('25')
-    fireEvent.change(field(3), { target: { value: '12.5' } })
-    expect(field(3).value).toBe('25')
+    await actor.clear(field(3))
+    await actor.paste('20 шт')
+    expect([field(3).value, error(), field(3).getAttribute('aria-invalid')]).toEqual(['20шт', 'Только целое число', 'true'])
+
+    await actor.clear(field(3))
+    await actor.paste(' 12 ')
+    expect([field(3).value, error(), field(3).getAttribute('aria-invalid')]).toEqual(['12', undefined, null])
 
     fireEvent.change(field(3), { target: { value: '007' } })
     expect([field(3).value, field(3).getAttribute('aria-invalid')]).toEqual(['007', null])

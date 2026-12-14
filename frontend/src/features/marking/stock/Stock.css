@@ -1,7 +1,8 @@
 /* «Склад» клиента (StockPage, CodePath): каркас — .directory-page (list-page.css), карточки — .card (base.css).
-   Только токены --tf-* и --fs-*. Страница прокручивается вниз целиком, вбок — нет. */
+   Только токены --tf-* и --fs-*; своё — переменные --stk-* в .stk-page (--stk-line — цвет из макета). Страница прокручивается вниз целиком, вбок — нет. */
 
-.stk-page { --stk-path: 465px; --stk-action: 127px; --stk-check: 44px; gap: 16px; padding-block: 20px 24px; overflow-x: hidden; overflow-y: auto; }
+/* --stk-line — линия пути кодов, цвет из макета (#dcd9cf): --tf-border светлее и пропадает на выбранной строке, токена нет. */
+.stk-page { --stk-line: #dcd9cf; --stk-path: 465px; --stk-action: 127px; --stk-check: 44px; gap: 16px; padding-block: 20px 24px; overflow-x: hidden; overflow-y: auto; }
 .stk-page > * { flex-shrink: 0; }
 .stk-page p { margin: 0; }
 .stk-page a { text-decoration: none; }
@@ -20,7 +21,7 @@
 .stk-path { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: center; }
 .stk-stop-track { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; padding-right: 8px; }
 .stk-stop:last-child .stk-stop-track, .stk-stop-track:last-child { padding-right: 0; }
-.stk-line { flex: 1 1 0; min-width: 0; height: 2px; background: var(--tf-border); }
+.stk-line { flex: 1 1 0; min-width: 0; height: 2px; background: var(--stk-line); }
 .stk-dot { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 50%; }
 .stk-dot::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--stk-dot); }
 .stk-dot.stock { --stk-dot: var(--tf-green); }
@@ -158,14 +159,15 @@ a.stk-transfer:hover { background: var(--tf-bg); }
 .stk-file-tools .stk-search { flex: none; }
 .stk-file-check-all { display: inline-flex; align-items: center; gap: 10px; color: var(--tf-text); font-family: var(--tf-num); font-size: var(--fs-md); font-weight: 400; white-space: nowrap; cursor: pointer; }
 
-/* Прокрутка — у этого блока; отступ прокрутки — только сверху, под шапку, чтобы фокус не прятался под ней. По бокам
+/* Прокрутка — у этого блока; отступ прокрутки — только сверху, под шапку (64px — с запасом: длинный заголовок столбца
+   переносится в три строки, и шапка выше 44px), чтобы фокус не прятался под ней. По бокам
    его нет: галочки и поля стоят в самих закреплённых столбцах, и боковой отступ при фокусе уводил таблицу вправо.
    isolation — закреплённые ячейки не поднимаются над шапкой сервиса и всплывающими окнами. */
-.stk-file-scroll { flex: 0 1 auto; min-height: 0; overflow: auto; isolation: isolate; scroll-padding-top: 44px; }
+.stk-file-scroll { flex: 0 1 auto; min-height: 0; overflow: auto; isolation: isolate; scroll-padding-top: 64px; }
 .stk-file-scroll:focus-visible { outline: 2px solid var(--tf-green); outline-offset: -2px; }
 .stk-file-table { min-width: 100%; border-collapse: separate; border-spacing: 0; }
 .stk-file-table :is(th, td) { box-sizing: border-box; padding: 0 12px; border-bottom: 1px solid var(--tf-border-inner); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 400; line-height: var(--lh-sm); text-align: left; vertical-align: middle; white-space: nowrap; }
-.stk-file-table thead th { position: sticky; top: 0; z-index: 2; height: 44px; border-bottom-color: var(--tf-border); background: var(--tf-bg); color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 500; line-height: var(--lh-xs); white-space: normal; }
+.stk-file-table thead th { position: sticky; top: 0; z-index: 2; height: 44px; border-bottom-color: var(--tf-border); background: var(--tf-bg); color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 500; line-height: var(--lh-xs); white-space: normal; padding-block: 6px; }
 .stk-file-table tbody :is(th, td) { height: 52px; }
 .stk-file-table tbody tr:last-child > * { border-bottom: 0; }
 .stk-file-table .stk-num { font-family: var(--tf-num); text-align: right; }
@@ -175,9 +177,9 @@ a.stk-transfer:hover { background: var(--tf-bg); }
 
 .stk-file-table .stk-pin { position: sticky; z-index: 1; }
 .stk-file-table thead .stk-pin { z-index: 3; }
-.stk-file-table .stk-pin-check { left: 0; width: var(--stk-pin-check); min-width: var(--stk-pin-check); max-width: var(--stk-pin-check); padding: 0 0 0 16px; }
-.stk-file-table .stk-pin-no { left: var(--stk-pin-check); width: var(--stk-pin-no); min-width: var(--stk-pin-no); max-width: var(--stk-pin-no); padding: 0 4px; color: var(--tf-muted); font-family: var(--tf-num); }
-.stk-file-table .stk-pin-item { left: calc(var(--stk-pin-check) + var(--stk-pin-no)); width: var(--stk-pin-item); min-width: var(--stk-pin-item); max-width: var(--stk-pin-item); padding: 0 12px 0 8px; border-right: 1px solid var(--tf-border); }
+.stk-file-table .stk-pin-check { left: 0; width: var(--stk-pin-check); min-width: var(--stk-pin-check); max-width: var(--stk-pin-check); padding-inline: 16px 0; }
+.stk-file-table .stk-pin-no { left: var(--stk-pin-check); width: var(--stk-pin-no); min-width: var(--stk-pin-no); max-width: var(--stk-pin-no); padding-inline: 4px; color: var(--tf-muted); font-family: var(--tf-num); }
+.stk-file-table .stk-pin-item { left: calc(var(--stk-pin-check) + var(--stk-pin-no)); width: var(--stk-pin-item); min-width: var(--stk-pin-item); max-width: var(--stk-pin-item); padding-inline: 8px 12px; border-right: 1px solid var(--tf-border); }
 .stk-file-table .stk-pin-path { right: var(--stk-pin-send); width: var(--stk-pin-path); min-width: var(--stk-pin-path); max-width: var(--stk-pin-path); border-left: 1px solid var(--tf-border); }
 .stk-file-table .stk-pin-send { right: 0; width: var(--stk-pin-send); min-width: var(--stk-pin-send); max-width: var(--stk-pin-send); }
 .stk-file-table thead .stk-pin-no { color: var(--tf-text-2); }
