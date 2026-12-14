@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button } from '@/shared/components/Button/Button'
@@ -17,7 +17,7 @@ import { User } from '@/shared/types/user'
 import { SHORT_TITLES } from './MarkingPage'
 import { ShipmentsList } from './MarkingShipmentsPage'
 import { MarkingFile, markingApi } from './markingApi'
-import { StockSelection, pickAllStock, selectedShipment, stockFiles, stockKey, stockMatches, toggleStock, validCount, wholeStock } from './markingStock'
+import { StockFile, StockSelection, pickAllStock, selectedShipment, stockFiles, stockKey, stockMatches, toggleStock, validCount, wholeStock } from './markingStock'
 import { Cargo, Shipment, ShipmentInput, StockRow, shipmentsApi } from './shipmentsApi'
 import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
@@ -26,10 +26,17 @@ import './MarkingStock.css'
 
 type Picked = { items: ShipmentInput[]; total: number; ok: boolean }
 
+// Что отмечают на странице: слова подсказки у кнопки («Выбрано: 2 файла») и окна подтверждения («из 2 файлов»).
+const UNITS = {
+  files: { idle: 'Отметьте файлы для отправки', chosen: ['файл', 'файла', 'файлов'], from: ['файла', 'файлов', 'файлов'] },
+  rows: { idle: 'Отметьте строки для отправки', chosen: ['строка', 'строки', 'строк'], from: ['строки', 'строк', 'строк'] },
+} as const
+const counted = (count: number, [one, few, many]: readonly [string, string, string]) => `${formatRuNumber(count)} ${plural(count, one, few, many)}`
+
 // Отправка кодов карго — общая для списка файлов и файла склада: выбор карго, «Отправить выбранное», подтверждение,
 // отправка и перечитать склад (reload). Успех и «на складе меньше кодов» (409) сбрасывают выбор (reset) — остатки
 // изменились; ошибка проверки (400) оставляет выбор как был. Ошибки отправки и списка карго — тостом.
-function useStockSend(reload: () => Promise<unknown>, reset: () => void) {
+function useStockSend(unit: keyof typeof UNITS, reload: () => Promise<unknown>, reset: () => void) {
   const [cargos, setCargos] = useState<Cargo[]>([])
   const [cargoId, setCargoId] = useState(0)
   const [sending, setSending] = useState(false)
@@ -38,7 +45,7 @@ function useStockSend(reload: () => Promise<unknown>, reset: () => void) {
 
   useEffect(() => { shipmentsApi.cargos().then(setCargos, (reason) => setError(errorMessage(reason))) }, [])
 
-  // from — откуда коды, для окна подтверждения: «2 файлов», «1 строки» (выбор переживает поиск — часть может быть скрыта).
+  // from — откуда коды, для окна подтверждения: «2 файлов», «1 строки».
   async function send(picked: Picked, from: string) {
     const cargo = cargos.find((item) => item.id === cargoId)
     if (!cargo || !picked.ok) return
@@ -56,15 +63,48 @@ function useStockSend(reload: () => Promise<unknown>, reset: () => void) {
     setSending(false)
   }
 
-  const controls = (picked: Picked, from: string) => <div className="mks-send">
-    <select className="mks-cargo" aria-label="Карго" value={cargoId || ''} onChange={(event) => setCargoId(Number(event.target.value))}>
-      <option value="">Выберите карго</option>
-      {cargos.map((cargo) => <option key={cargo.id} value={cargo.id}>{cargo.name}</option>)}
-    </select>
-    <Button loading={sending} disabled={!cargoId || !picked.ok} onClick={() => void send(picked, from)}>Отправить выбранное</Button>
-  </div>
+  // count — сколько файлов или строк отмечено (выбор переживает поиск — часть может быть скрыта). Подсказка объясняет,
+  // почему кнопка неактивна: ничего не отмечено или неверное количество у строки.
+  const controls = (picked: Picked, count: number) => {
+    const words = UNITS[unit]
+    const from = counted(count, words.from)
+    const state = picked.items.length === 0 ? '' : picked.ok ? 'chosen' : 'error'
+    return <div className="mks-send">
+      {/* Один и тот же узел меняет текст — диктор озвучивает смену выбора. */}
+      <p className={['mks-picked', state].filter(Boolean).join(' ')} role="status">
+        {state === '' ? words.idle : state === 'error' ? 'Проверьте количество'
+          : <>Выбрано: <b>{formatRuNumber(count)}</b> {plural(count, words.chosen[0], words.chosen[1], words.chosen[2])}, <b>{formatRuNumber(picked.total)}</b> {plural(picked.total, 'код', 'кода', 'кодов')}</>}
+      </p>
+      <select className="mks-cargo" aria-label="Карго" value={cargoId || ''} onChange={(event) => setCargoId(Number(event.target.value))}>
+        <option value="">Выберите карго</option>
+        {cargos.map((cargo) => <option key={cargo.id} value={cargo.id}>{cargo.name}</option>)}
+      </select>
+      <Button loading={sending} disabled={!cargoId || !picked.ok} onClick={() => void send(picked, from)}>Отправить выбранное</Button>
+    </div>
+  }
   const toast = error && <Toast onClose={() => setError('')}>{error}</Toast>
   return { sending, controls, toast }
+}
+
+// Где коды файла, по пути кода: на складе → ждут приёмки → у карго. Отрезок — по числу кодов, пустые не выводятся;
+// цвет слов подписи — легенда полосы, поэтому полоса для диктора скрыта.
+function StockCodes({ file }: { file: StockFile }) {
+  const parts = [
+    { className: '', count: file.stock, text: 'на складе' },
+    { className: 'mks-sent', count: file.sent, text: 'ждут приёмки' },
+    { className: 'mks-accepted', count: file.accepted, text: 'у карго' },
+  ].filter((part) => part.count > 0)
+  return <div className="mkl-progress mks-codes">
+    <div className="mkl-segs" aria-hidden="true">
+      {parts.map((part) => <span key={part.text} className={['progress mkl-seg', part.className].filter(Boolean).join(' ')} style={{ flexGrow: part.count }} />)}
+    </div>
+    <p className="mkl-stage-now">
+      {parts.map((part, index) => <Fragment key={part.text}>
+        {index > 0 && ' · '}
+        <span className={part.className || undefined}><b className="mkl-stage-count">{formatRuNumber(part.count)}</b> {part.text}</span>
+      </Fragment>)}
+    </p>
+  </div>
 }
 
 // Галочка «выбрать все» в шапке: часть выбрана — промежуточное состояние.
@@ -85,7 +125,7 @@ export function MarkingStockPage({ user, onLogout }: { user: User; onLogout: () 
   const load = () => Promise.all([shipmentsApi.stock(), shipmentsApi.shipments()])
     .then(([stock, list]) => { setRows(stock); setShipments(list); setLoadError('') })
     .catch((reason) => setLoadError(errorMessage(reason)))
-  const { sending, controls, toast } = useStockSend(load, () => setPicked(new Set()))
+  const { sending, controls, toast } = useStockSend('files', load, () => setPicked(new Set()))
 
   useEffect(() => { void load().finally(() => setLoading(false)) }, [])
 
@@ -110,13 +150,13 @@ export function MarkingStockPage({ user, onLogout }: { user: User; onLogout: () 
   return <main className="app-shell directory-shell">
     <AppHeader user={user} section="markingStock" onLogout={onLogout} />
     <section className="directory-page mks-page">
-      <PageHead title="Склад" />
+      <PageHead title="Склад" subtitle={empty ? undefined : 'Полученные коды маркировки — отправляйте карго целыми файлами или откройте файл и выберите строки'} />
       {loadError && <Alert>{loadError}</Alert>}
-      {empty ? <p className="loading-text">На складе пока нет маркировок</p>
+      {empty ? <p className="loading-text">На складе пока пусто. Коды появятся здесь, когда по вашему заказу будут получены маркировки.</p>
         : <section className="card mkl-card" aria-label="Файлы склада">
           <div className="mkl-card-head">
             <SearchField className="mkl-search" value={query} onChange={setQuery} label="Поиск по складу" placeholder="Имя файла" />
-            {controls({ ...whole, ok: whole.total > 0 }, `${formatRuNumber(fileCount)} ${plural(fileCount, 'файла', 'файлов', 'файлов')}`)}
+            {controls({ ...whole, ok: whole.total > 0 }, fileCount)}
           </div>
           <div className={loading ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
             <table className="sheet dir-table tall mkl-table mks-files">
@@ -125,12 +165,10 @@ export function MarkingStockPage({ user, onLogout }: { user: User; onLogout: () 
                   ref={partly(!allPicked && free.some((file) => picked.has(file.fileId)))} onChange={() => pick(free.map((file) => file.fileId), !allPicked)} /></th>
                 <th className="mkl-num-col">№</th>
                 <th className="mkl-file-col">Файл</th>
-                <th className="c-num">На складе</th>
-                <th className="c-num">Отправлено</th>
-                <th className="c-num">У карго</th>
+                <th className="mkl-stages-col">Коды</th>
               </tr></thead>
               <tbody>
-                {visible.length === 0 ? <EmptyRow colSpan={6}>{loading ? 'Загружаем…' : undefined}</EmptyRow>
+                {visible.length === 0 ? <EmptyRow colSpan={4}>{loading ? 'Загружаем…' : undefined}</EmptyRow>
                   : visible.map((file, index) => {
                     const sub = [`${formatRuNumber(file.rows.length)} ${plural(file.rows.length, 'строка', 'строки', 'строк')}`,
                       file.fileCreatedAt && new Date(file.fileCreatedAt).toLocaleDateString('ru-RU')].filter(Boolean).join(' · ')
@@ -145,9 +183,7 @@ export function MarkingStockPage({ user, onLogout }: { user: User; onLogout: () 
                         <Link className="mkl-name" href={paths.markingStockFile(file.fileId)} onClick={(event) => event.stopPropagation()}>{file.fileName}</Link>
                         <span className="mkl-sub">{sub}</span>
                       </td>
-                      <td className="c-num">{formatRuNumber(file.stock)}</td>
-                      <td className="c-num">{formatRuNumber(file.sent)}</td>
-                      <td className="c-num">{formatRuNumber(file.accepted)}</td>
+                      <td className="mkl-stages-col"><StockCodes file={file} /></td>
                     </tr>
                   })}
               </tbody>
@@ -155,7 +191,8 @@ export function MarkingStockPage({ user, onLogout }: { user: User; onLogout: () 
           </div>
         </section>}
       <h2 className="mks-title">Передачи</h2>
-      <ShipmentsList shipments={shipments} loading={loading} counterpart="cargo" />
+      {!loading && shipments.length === 0 ? <p className="loading-text">Передач пока нет. Здесь будет видно, что вы отправили и что карго принял или отклонил.</p>
+        : <ShipmentsList shipments={shipments} loading={loading} counterpart="cargo" />}
     </section>
     {toast}
   </main>
@@ -175,7 +212,7 @@ export function MarkingStockFilePage({ user, fileId, onLogout }: { user: User; f
 
   const keep = (stock: StockRow[]) => setRows(stock.filter((row) => row.fileId === fileId))
   const reload = () => shipmentsApi.stock().then((stock) => { keep(stock); setLoadError('') }).catch((reason) => setLoadError(errorMessage(reason)))
-  const { sending, controls, toast } = useStockSend(reload, () => setSelection({}))
+  const { sending, controls, toast } = useStockSend('rows', reload, () => setSelection({}))
 
   useEffect(() => {
     Promise.all([markingApi.file(fileId), shipmentsApi.stock()])
@@ -212,7 +249,7 @@ export function MarkingStockFilePage({ user, fileId, onLogout }: { user: User; f
         : file && <>
           <div className="dir-toolbar mks-toolbar">
             <SearchField className="mks-search" value={query} onChange={setQuery} label="Поиск по файлу" placeholder="Наименование или артикул" />
-            {controls(picked, `${formatRuNumber(picked.items.length)} ${plural(picked.items.length, 'строки', 'строк', 'строк')}`)}
+            {controls(picked, picked.items.length)}
           </div>
           <div className="dir-table-wrap mk-table-wrap">
             <table aria-label="Строки файла" className={['sheet mk-table mk-pick mks-file-table', fields.some((field) => field.key === 'article') && 'mk-pin-article'].filter(Boolean).join(' ')}>

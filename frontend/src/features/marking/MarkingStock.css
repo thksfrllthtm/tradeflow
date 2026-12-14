@@ -8,18 +8,30 @@
 .mks-page .dir-table-wrap { flex: none; }
 .mks-page > .mkl-card { overflow: hidden; }
 
-/* Поиск слева, справа — карго и «Отправить выбранное». */
+/* Поиск слева, справа — что выбрано, карго и «Отправить выбранное»; на узком экране ряд переносится. */
 .mks-toolbar { flex-wrap: wrap; }
 .mks-search { flex: 0 1 320px; }
-.mks-send { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.mks-send { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 .mks-send .mks-cargo { width: auto; min-width: 200px; margin: 0; }
+/* Подсказка у кнопки: ничего не выбрано — серая, выбрано — обычный текст, неверное количество — ошибка. */
+.mks-picked { margin: 0; color: var(--tf-muted); font-size: var(--fs-sm); white-space: nowrap; }
+.mks-picked.chosen { color: var(--tf-text); }
+.mks-picked.error { color: var(--tf-error); }
+.mks-picked b { font-family: var(--tf-num); font-weight: 600; }
 
-/* Список файлов: галочка, №, файл (остаток ширины), три счётчика. */
+/* Список файлов: галочка, №, файл (остаток ширины), «Коды» — полоса, ширина как у «Хода работы» (MarkingListPage.css);
+   уже — делят остаток с «Файлом», уже min-width — прокрутка. */
 table.mks-files { min-width: 640px; }
 table.mks-files .mkl-file-col { width: auto; }
 table.mks-files .mks-check-col { width: 40px; padding-inline: 4px; text-align: center; }
 table.mks-files td.mks-check-col { vertical-align: middle; cursor: default; }
 table.mks-files .mks-check-col input { margin: 0; vertical-align: middle; }
+/* Где коды: склад — серая дорожка .progress, ждут приёмки — жёлтый, у карго — зелёный; те же цвета у слов подписи.
+   Длина отрезка — инлайн flex-grow по числу кодов. */
+.mks-codes .mkl-seg.mks-sent { background: var(--tf-warn-dot); }
+.mks-codes .mkl-seg.mks-accepted { background: var(--tf-ok); }
+.mks-codes .mkl-stage-now .mks-sent { color: var(--tf-warn-text); }
+.mks-codes .mkl-stage-now .mks-accepted { color: var(--tf-ok); }
 
 /* Файл склада: столбца «Статус» нет — «Артикул» закрепляется сразу за «№»; ячейки — текст, а не кнопки (отступы у ячейки). */
 table.mk-table.mks-file-table { --mk-stage-w: 0px; }
