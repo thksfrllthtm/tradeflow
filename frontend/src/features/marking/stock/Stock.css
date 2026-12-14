@@ -29,14 +29,16 @@
 .stk-dot.accepted::before { content: none; }
 .stk-dot.empty::before { box-sizing: border-box; width: 8px; height: 8px; border: 1.5px solid var(--tf-border-strong); background: none; }
 .stk-stop-count { color: var(--tf-text-2); font-size: var(--fs-sm); white-space: nowrap; }
-.stk-stop-count b { color: var(--tf-text); font-family: var(--tf-num); font-size: var(--fs-base); font-weight: 600; }
+/* Числа пути и итогов — Golos 600 с цифрами одной ширины, как на макете: у «TF Digits» (JetBrains Mono) начертание 600
+   есть, но штрих у него тоньше, чем у Golos 600, и цифры уменьшены (size-adjust 95%) — рядом с подписями они выглядят светлее. */
+.stk-stop-count b { color: var(--tf-text); font-family: var(--tf-font); font-size: var(--fs-base); font-variant-numeric: tabular-nums; font-weight: 600; }
 /* Итоги: название сверху, крупное число, пояснение снизу — с отступом под кружок. */
 .stk-path.total { align-items: start; }
 .stk-path.total .stk-stop { min-width: 0; }
 .stk-stop-title, .stk-stop-caption { display: block; padding-left: 22px; white-space: nowrap; }
 .stk-stop-title { color: var(--tf-text); font-size: var(--fs-sm); font-weight: 500; line-height: var(--lh-sm); }
 .stk-stop-caption { color: var(--tf-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); }
-.stk-total-num { color: var(--tf-text); font-family: var(--tf-num); font-size: var(--fs-xl); font-weight: 600; line-height: 28px; }
+.stk-total-num { color: var(--tf-text); font-family: var(--tf-font); font-size: var(--fs-xl); font-variant-numeric: tabular-nums; font-weight: 600; line-height: 28px; }
 .stk-total-num.zero { color: var(--tf-muted); }
 /* Пояснение остановок у пустого склада. */
 .stk-legend { align-items: start; margin: 24px 0; padding: 0; list-style: none; }
@@ -55,7 +57,9 @@
 .stk-group-head h2 { margin: 0; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; }
 .stk-group-head span { color: var(--tf-muted); font-family: var(--tf-num); font-size: var(--fs-sm); }
 .stk-check-all { padding: 4px 16px 12px; border-bottom: 1px solid var(--tf-border-inner); }
-.stk-check-all label { display: inline-flex; align-items: center; gap: 10px; color: var(--tf-text); font-family: var(--tf-num); font-size: var(--fs-md); white-space: nowrap; cursor: pointer; }
+/* Галочка — на вертикали галочек файлов (тот же отступ 16px), текст — на вертикали имён: первый столбец сетки
+   доходит до конца столбца галочек таблицы (--stk-check). */
+.stk-check-all label { display: inline-grid; grid-template-columns: calc(var(--stk-check) - 16px) auto; align-items: center; color: var(--tf-text); font-family: var(--tf-num); font-size: var(--fs-md); white-space: nowrap; cursor: pointer; }
 
 .stk-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
 .stk-col-check { width: var(--stk-check); }
