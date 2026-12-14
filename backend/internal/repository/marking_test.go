@@ -113,7 +113,7 @@ func TestMarkingFileQueries(t *testing.T) {
 		t.Errorf("отправка: %v, %v", sent, sentErr)
 	}
 	if len(returned) != 1 || !strings.Contains(returned[0], `"sent_count"=0`) || !strings.Contains(returned[0], `"returned_at"=`) ||
-		strings.Contains(returned[0], `"returned_at"=NULL`) || !strings.HasSuffix(returned[0], "WHERE id = 7 AND sent_count > 0") ||
+		!strings.Contains(returned[0], `"marks_opened_at"=NULL`) || strings.Contains(returned[0], `"returned_at"=NULL`) || !strings.HasSuffix(returned[0], "WHERE id = 7 AND sent_count > 0") ||
 		!errors.Is(returnedErr, ErrMarkingNotSent) {
 		t.Errorf("возврат: %v, %v", returned, returnedErr)
 	}
@@ -146,7 +146,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	}
 	for _, part := range []string{"LEFT JOIN users u ON u.id = f.created_by", "WHERE f.created_by = 3", "f.row_count AS rows", "f.checked_at IS NOT NULL AS checked",
 		"f.source_key <> '' AS has_source", "ORDER BY f.created_at DESC, f.id DESC", "LIMIT 1000",
-		"f.checked_count AS checked_rows", "f.sent_count AS sent", "f.created_by,", "f.returned_at", "f.processing_count AS processing", "f.received_count AS received"} {
+		"f.marks_opened_at", "f.checked_count AS checked_rows", "f.sent_count AS sent", "f.created_by,", "f.returned_at", "f.processing_count AS processing", "f.received_count AS received"} {
 		if !strings.Contains(list[0], part) {
 			t.Errorf("в списке нет %q:\n%s", part, list[0])
 		}
@@ -184,7 +184,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	if strings.Contains(created[0], "client") || strings.Contains(created[0], "checked_rows") {
 		t.Errorf("создание:\n%s", created[0])
 	}
-	if state[0] != `SELECT checked_at, checked_rows, remarks, rules_applied_at FROM "marking_files" WHERE id = 7 LIMIT 1` {
+	if state[0] != `SELECT checked_at, checked_rows, remarks, rules_applied_at, marks_opened_at FROM "marking_files" WHERE id = 7 LIMIT 1` {
 		t.Errorf("состояние проверки:\n%s", state[0])
 	}
 	if !strings.Contains(table[0], `"checked_count"=5`) || strings.Contains(table[0], "checked_rows") {
@@ -193,7 +193,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	if !strings.Contains(check[0], `"checked_count"=5`) || !strings.Contains(check[0], `"checked_rows"='{"2":"ab"}'`) {
 		t.Errorf("проверка без отпечатков:\n%s", check[0])
 	}
-	for _, part := range []string{`"checked_count"=0`, `"checked_rows"=NULL`, `"sent_count"=0`, `"processing_count"=0`, `"received_count"=0`, `"rules_applied_at"=NULL`} {
+	for _, part := range []string{`"checked_count"=0`, `"checked_rows"=NULL`, `"sent_count"=0`, `"processing_count"=0`, `"received_count"=0`, `"rules_applied_at"=NULL`, `"marks_opened_at"=NULL`} {
 		if !strings.Contains(sheet[0], part) {
 			t.Errorf("смена листа без %q:\n%s", part, sheet[0])
 		}
@@ -312,7 +312,124 @@ func TestSaveMarkingStages(t *testing.T) {
 	}
 }
 
-// Отозвать с модерации — одним условным UPDATE (владелец, отправлен, никем не взят): sent_count = 0 и updated_at,
+// Открыть маркировки клиенту — одним условным UPDATE только marks_opened_at (время, не NULL): заказ на модерации и не
+// менялся с чтения; updated_at не записывается. Не изменено (в DryRun строк нет) — ErrMarkingChanged.
+func TestOpenMarkingMarksQuery(t *testing.T) {
+	repo, recorder := dryRunRepository(t)
+	repo.db = repo.db.Session(&gorm.Session{SkipDefaultTransaction: true})
+	at := time.Date(2026, 12, 9, 10, 11, 12, 345678000, time.UTC)
+	err := repo.OpenMarkingMarks(context.Background(), 7, at)
+	got := recorder.sql
+	if len(got) != 1 || !strings.HasPrefix(got[0], `UPDATE "marking_files" SET "marks_opened_at"='`) || strings.Contains(got[0], `"updated_at"`) ||
+		!strings.Contains(got[0], `WHERE id = 7 AND updated_at = '2026-12-09 10:11:12.345`) || !strings.HasSuffix(got[0], ` AND sent_count > 0`) ||
+		!errors.Is(err, ErrMarkingChanged) {
+		t.Errorf("открыть маркировки: %v, %v", got, err)
+	}
+}
+
+// Доступ клиента к маркировкам на настоящей базе (TEST_DATABASE_URL, иначе тест пропускается; всё — в транзакции, которая
+// откатывается): открывается только отправленный заказ с прочитанным updated_at, updated_at тот же, отметка видна в
+// файле, состоянии и списке; запись статусов без изменений доступ оставляет, а смена статусов, выдача, возврат, отзыв и
+// смена листа — закрывают.
+func TestOpenMarkingMarks(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL не задан")
+	}
+	base, err := Open(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := base.db.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	defer tx.Rollback()
+	repo := &Repository{db: tx}
+	ctx := context.Background()
+	suffix := time.Now().Format("20060102150405.000000000")
+	client, err := repo.CreateUserWithRole(ctx, "open-marks-"+suffix+"@test.kz", "hash", "", RoleClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	add := func(sent int) MarkingFile {
+		t.Helper()
+		file := MarkingFile{Name: "заказ.xlsx", Sheets: JSON(`["Sheet1"]`), Sheet: "Sheet1", TableRows: JSON("[]"), Remarks: JSON("[]"),
+			CheckAI: JSON("{}"), RowCount: 1, SentCount: sent, CreatedBy: &client.ID, UpdatedAt: old}
+		if err := repo.CreateMarkingFile(ctx, &file); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	read := func(id int64) MarkingFile {
+		t.Helper()
+		file, err := repo.MarkingFile(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+
+	draft, file := add(0), add(1)
+	if err := repo.OpenMarkingMarks(ctx, draft.ID, old); !errors.Is(err, ErrMarkingChanged) || read(draft.ID).MarksOpenedAt != nil {
+		t.Errorf("не отправлен: %v", err)
+	}
+	if err := repo.OpenMarkingMarks(ctx, file.ID, old.Add(time.Second)); !errors.Is(err, ErrMarkingChanged) || read(file.ID).MarksOpenedAt != nil {
+		t.Errorf("устаревшее чтение: %v", err)
+	}
+	if err := repo.OpenMarkingMarks(ctx, file.ID, old); err != nil {
+		t.Fatalf("открыть: %v", err)
+	}
+	if after := read(file.ID); after.MarksOpenedAt == nil || !after.UpdatedAt.Equal(old) {
+		t.Errorf("после открытия: marks_opened_at %v, updated_at %v", after.MarksOpenedAt, after.UpdatedAt)
+	}
+	if state, err := repo.MarkingFileCheckState(ctx, file.ID); err != nil || state.MarksOpenedAt == nil {
+		t.Errorf("состояние: %v, %v", state.MarksOpenedAt, err)
+	}
+	items, err := repo.MarkingFiles(ctx, client.ID, false)
+	if err != nil || len(items) != 2 {
+		t.Fatalf("список: %d, %v", len(items), err)
+	}
+	for _, item := range items {
+		if (item.MarksOpenedAt != nil) != (item.ID == file.ID) {
+			t.Errorf("список, заказ %d: marks_opened_at %v", item.ID, item.MarksOpenedAt)
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		open bool
+		act  func(file *MarkingFile) error
+	}{
+		{"статусы без изменений", true, func(f *MarkingFile) error { return repo.SaveMarkingStages(ctx, f, old, nil, nil) }},
+		{"смена статуса", false, func(f *MarkingFile) error { return repo.SaveMarkingStages(ctx, f, old, []int{5}, nil) }},
+		{"выдача", false, func(f *MarkingFile) error {
+			return repo.SaveMarkingStages(ctx, f, old, nil, []MarkingCode{{FileID: f.ID, SourceRow: 5, Code: "open-" + suffix}})
+		}},
+		{"возврат", false, func(f *MarkingFile) error { return repo.MarkMarkingReturned(ctx, f.ID) }},
+		{"отзыв", false, func(f *MarkingFile) error { return repo.WithdrawMarkingFile(ctx, f.ID, client.ID) }},
+		{"смена листа", false, func(f *MarkingFile) error { return repo.ReplaceMarkingSheet(ctx, f) }},
+		{"таблица, строка без маркировки", false, func(f *MarkingFile) error { return repo.SaveMarkingTable(ctx, f, false, false) }},
+		{"таблица, все с маркировкой", true, func(f *MarkingFile) error {
+			f.ReceivedCount = f.RowCount
+			return repo.SaveMarkingTable(ctx, f, false, false)
+		}},
+	} {
+		file := add(1)
+		if err := repo.OpenMarkingMarks(ctx, file.ID, old); err != nil {
+			t.Fatalf("%s: открыть: %v", tc.name, err)
+		}
+		if err := tc.act(&file); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if after := read(file.ID); (after.MarksOpenedAt != nil) != tc.open {
+			t.Errorf("%s: marks_opened_at %v", tc.name, after.MarksOpenedAt)
+		}
+	}
+}
+
+// Отозвать с модерации — одним условным UPDATE (владелец, отправлен, никем не взят): sent_count = 0, marks_opened_at = NULL и updated_at,
 // returned_at и assignee_id не трогает. Не изменено — второй запрос: есть ли файл этого владельца (в DryRun нет —
 // ErrNotFound).
 func TestWithdrawMarkingFileQuery(t *testing.T) {
@@ -320,7 +437,7 @@ func TestWithdrawMarkingFileQuery(t *testing.T) {
 	repo.db = repo.db.Session(&gorm.Session{SkipDefaultTransaction: true})
 	err := repo.WithdrawMarkingFile(context.Background(), 7, 3)
 	got := recorder.sql
-	if len(got) != 2 || !strings.HasPrefix(got[0], `UPDATE "marking_files" SET "sent_count"=0,"updated_at"=`) ||
+	if len(got) != 2 || !strings.HasPrefix(got[0], `UPDATE "marking_files" SET "marks_opened_at"=NULL,"sent_count"=0,"updated_at"=`) ||
 		!strings.HasSuffix(got[0], `WHERE id = 7 AND created_by = 3 AND sent_count > 0 AND assignee_id IS NULL`) ||
 		strings.Contains(got[0], "returned_at") || strings.Contains(got[0], `"assignee_id"=`) ||
 		got[1] != `SELECT "id" FROM "marking_files" WHERE id = 7 AND created_by = 3` || !errors.Is(err, ErrNotFound) {

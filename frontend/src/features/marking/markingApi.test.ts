@@ -74,7 +74,7 @@ describe('markingApi.file', () => {
     fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', fields: [], rows: [] }))
 
     expect(await markingApi.file(12)).toMatchObject({ ai: { used: [], error: '' }, check: null, hasSource: false, photoKinds: true, sent: false, createdBy: null, returnedAt: null,
-      importerId: null, importerName: '', free: false })
+      clientOrder: false, marksOpenedAt: null, importerId: null, importerName: '', free: false })
   })
 
   it('кто ведёт заказ и свободен ли он — из ответа', async () => {
@@ -113,6 +113,21 @@ describe('markingApi.photoNames и applyRules', () => {
     fetchMock.mockResolvedValue(json({ error: { message: 'Впишите наименование: пустых строк — 2' } }, 400))
 
     await expect(markingApi.applyRules(12)).rejects.toThrow('Впишите наименование: пустых строк — 2')
+  })
+})
+
+describe('markingApi.openMarks', () => {
+  it('POST без тела на open-marks; clientOrder и marksOpenedAt — из ответа, остальное нормализуется как файл', async () => {
+    fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', rows, clientOrder: true, marksOpenedAt: '2026-12-14T10:00:00Z' }))
+
+    expect(await markingApi.openMarks(12)).toMatchObject({ id: 12, rows, fields: [], check: null, clientOrder: true, marksOpenedAt: '2026-12-14T10:00:00Z' })
+    expect(sent()).toMatchObject({ url: '/api/marking/files/12/open-marks', method: 'POST', body: undefined })
+  })
+
+  it('409 — сообщение сервера как есть', async () => {
+    fetchMock.mockResolvedValue(json({ error: { message: 'Маркировки получены не по всем строкам' } }, 409))
+
+    await expect(markingApi.openMarks(12)).rejects.toThrow('Маркировки получены не по всем строкам')
   })
 })
 

@@ -49,6 +49,10 @@ export type MarkingFile = MarkingResult & {
   sent: boolean
   createdBy: number | null
   returnedAt: string | null
+  // Заказ загрузил клиент (старый сервер не присылает — false).
+  clientOrder: boolean
+  // Когда маркировки открыли клиенту (null — закрыты: клиент видит строки «на обработке», без кодов).
+  marksOpenedAt: string | null
   createdByName: string
   createdAt: string
 } & MarkingAssignee
@@ -99,7 +103,8 @@ const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFil
 const file = (body: MarkingFile): MarkingFile => ({
   ...body, sheets: body.sheets ?? [], fields: body.fields ?? [], rows: body.rows ?? [], ai: body.ai ?? { used: [], error: '' },
   check: body.check ?? null, hasSource: body.hasSource ?? false,
-  photoKinds: body.photoKinds ?? true, rulesApplied: body.rulesApplied ?? true, sent: body.sent ?? false, createdBy: body.createdBy ?? null, returnedAt: body.returnedAt ?? null, createdByName: body.createdByName ?? '', createdAt: body.createdAt ?? '',
+  photoKinds: body.photoKinds ?? true, rulesApplied: body.rulesApplied ?? true, sent: body.sent ?? false, createdBy: body.createdBy ?? null, returnedAt: body.returnedAt ?? null,
+  clientOrder: body.clientOrder ?? false, marksOpenedAt: body.marksOpenedAt ?? null, createdByName: body.createdByName ?? '', createdAt: body.createdAt ?? '',
   importerId: body.importerId ?? null, importerName: body.importerName ?? '', free: body.free ?? false,
 })
 
@@ -154,6 +159,9 @@ export const markingApi = {
   // выдаёт строке коды по «Итого пар». Таблицу изменили во время запроса — 409. Ответ — файл целиком.
   setStages: (id: number, body: { rows?: number[]; all?: boolean; stage: MarkingStage | ''; note?: string }) =>
     request<MarkingFile>(`${filePath(id)}/stages`, { method: 'PUT', body: JSON.stringify(body) }).then(file),
+  // «Открыть клиенту» (те же, кто ставит статусы): клиент увидит статусы строк и коды. Новая выдача, снятие статуса и
+  // возврат клиенту снова закрывают доступ — это делает сервер. Ответ — файл целиком.
+  openMarks: (id: number) => request<MarkingFile>(`${filePath(id)}/open-marks`, { method: 'POST' }).then(file),
   // Коды маркировки строки (sourceRow), по порядку выдачи; нет кодов — пустой список. Читает и клиент-владелец.
   marks: (id: number, sourceRow: number) => request<{ codes?: string[] }>(`${filePath(id)}/marks/${sourceRow}`).then((body) => body.codes ?? []),
   // ИИ проверяет СОХРАНЁННУЮ таблицу (ничего не меняет — только замечания, они сохраняются на сервере).

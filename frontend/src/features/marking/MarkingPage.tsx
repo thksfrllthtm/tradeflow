@@ -156,8 +156,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // наименование · N»; до смены листа.
   const [namesTried, setNamesTried] = useState(false)
   const [applying, setApplying] = useState(false)
-  // Идёт запрос статуса строк: rows — из панели «Выбрано N», all — «Отправить на получение маркировки» (правки недоступны).
-  const [staging, setStaging] = useState<'rows' | 'all' | null>(null)
+  // Идёт запрос статуса строк: rows — из панели «Выбрано N», all — «Отправить на получение маркировки»; open — «Открыть
+  // клиенту» (правки недоступны).
+  const [staging, setStaging] = useState<'rows' | 'all' | 'open' | null>(null)
   // Окошко причины для «Отклонена…» и окошко кодов строки (index — номер в result.rows).
   const [rejecting, setRejecting] = useState(false)
   const [marksOf, setMarksOf] = useState<{ index: number; sourceRow: number } | null>(null)
@@ -438,6 +439,17 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     try {
       if (!(await flush())) return
       const next = await markingApi.setStages(fileId, body)
+      show(next, true); setSave({ state: 'idle' })
+    } catch (reason) { setError(errorMessage(reason)) } finally { setStaging(null) }
+  }
+
+  // «Открыть клиенту» (сотрудник): после подтверждения дослать правки; ответ — файл целиком, как у статуса строк.
+  async function openMarks() {
+    if (!(await confirm({ title: 'Открыть маркировки клиенту?', text: 'Клиент увидит статусы строк и коды маркировки. Если потом выдать коды заново или изменить статус строки, доступ закроется.', action: 'Открыть' }))) return
+    setStaging('open'); setError(''); setEditing(null)
+    try {
+      if (!(await flush())) return
+      const next = await markingApi.openMarks(fileId)
       show(next, true); setSave({ state: 'idle' })
     } catch (reason) { setError(errorMessage(reason)) } finally { setStaging(null) }
   }
@@ -811,7 +823,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
   // Главная кнопка — по этапу: есть вопросы полей сайта — «Отвечать на вопросы» (вместо «Проверить»); неразобранные
   // замечания — никакой; проверки не было или она устарела — «Проверить»; проверено и замечаний нет — клиенту «Отправить на модерацию»,
-  // сотруднику, который ставит статусы строк, «Отправить на получение маркировки» (а «Проверить заново» — во вкладке «Замечания», не в шапке).
+  // сотруднику, который ставит статусы строк, «Отправить на получение маркировки», затем «Открыть клиенту» (а «Проверить заново» — во вкладке «Замечания», не в шапке).
   // Проверка состоялась, если её провёл ИИ или (ИИ недоступен) только программа; после правки строк (stale) — не в счёт.
   const skipped = check?.ai?.skipped ?? 0, aiError = check?.ai?.error ?? ''
   const checkRan = Boolean(check && (check.checked > 0 || skipped > 0))
@@ -857,6 +869,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // здесь — только показ. «Отправить на получение маркировки» — пока есть строка без кодов и не отклонённая.
   const stageable = !client && !readOnly && user.role !== 'moderator' && Boolean(result && (result.sent || result.createdBy === user.id))
   const sendable = stageable && Boolean(result?.rows.some((row) => row.stage !== 'received' && row.stage !== 'rejected'))
+  // «Открыть клиенту» — отправленный заказ клиента, маркировки ещё закрыты: все строки получены или отклонены (не
+  // sendable), хоть одна получена.
+  const openable = stageable && !sendable && Boolean(result?.clientOrder && result.sent && result.marksOpenedAt === null && result.rows.some((row) => row.stage === 'received'))
   // Столбец «Маркировка» — когда хоть одной строке выданы коды.
   const hasMarks = Boolean(result?.rows.some((row) => (row.marks ?? 0) > 0))
   // Решение (пункт вкладки «Вопросы») открыто сейчас — в нём активная ячейка: подсветка во вкладке.
@@ -1326,7 +1341,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             </Menu>}
             {/* Главная кнопка этапа: вопросы сайта — «Ответить»; проверки не было — «Проверить»; проверено и чисто —
                 клиенту «Отправить на модерацию», тому, кто ставит статусы строк (stageable), — «Отправить на получение
-                маркировки» (коды всем строкам, кроме получивших и отклонённых; таких не осталось — кнопки нет), а пока
+                маркировки» (коды всем строкам, кроме получивших и отклонённых; таких не осталось — «Открыть
+                клиенту», если это заказ клиента и маркировки ещё закрыты, иначе кнопки нет), а пока
                 остались вопросы правила — «Ответить на N» (без значений правила маркировку не получить). Сотруднику перед
                 этим: пустые наименования — «Поставить наименования» (ИИ по фото) или «Вписать наименование» (к первой
                 пустой ячейке), затем «Заполнить по правилу». Неразобранные замечания — никакой. Все этапы пройдены (staffDone) —
@@ -1342,8 +1358,10 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               : checkPrimary ? <Button onClick={() => void runCheck()} loading={checking} loadingText="Проверяем…" disabled={parsing}>Проверить</Button>
               : submitReady && (client
                 ? <Button onClick={() => void submit()} loading={submitting} loadingText="Отправляем…" disabled={parsing}>Отправить на модерацию</Button>
-                : sendable && <Button onClick={() => void setStage({ all: true, stage: 'received' })} loading={staging === 'all'} loadingText="Получаем маркировки…"
-                  disabled={parsing || staging !== null}>Отправить на получение маркировки</Button>)}
+                : sendable ? <Button onClick={() => void setStage({ all: true, stage: 'received' })} loading={staging === 'all'} loadingText="Получаем маркировки…"
+                  disabled={parsing || staging !== null}>Отправить на получение маркировки</Button>
+                : openable && <Button onClick={() => void openMarks()} loading={staging === 'open'} loadingText="Открываем…"
+                  disabled={parsing || staging !== null}>Открыть клиенту</Button>)}
           </div>}
         </>}
       </header>

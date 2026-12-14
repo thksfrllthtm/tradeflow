@@ -50,7 +50,8 @@ func markingError(c *gin.Context, err error) {
 // markingClient — запрос клиента: ему не отдаются поля правила маркировок и «Наименование».
 func markingClient(c *gin.Context) bool { return currentUser(c).Role == repository.RoleClient }
 
-// markingView — ответ «файл» (marking.FileView); клиенту — без полей правила и «Наименования».
+// markingView — ответ «файл» (marking.FileView); клиенту — без полей правила и «Наименования», а маркировки — только
+// открытые ему (marking.ClientView).
 func markingView(c *gin.Context, code int, view *marking.FileView) {
 	if markingClient(c) {
 		marking.ClientView(view)
@@ -108,7 +109,8 @@ func (s *Server) markingFile(c *gin.Context) {
 
 // saveMarkingFile — JSON {"sheet":"…","rows":[…],"remarks":[…]}: таблица целиком листа sheet (лист файла другой —
 // 409); sheet и rows обязательны; remarks нет — замечания не трогаются. Ответ — {"rows":[…],"stale":false} с ячейками
-// правила (клиенту — без них: его ячейки и замечания по полям правила не принимаются); stale — строки изменили после
+// правила (клиенту — без них: его ячейки и замечания по полям правила не принимаются — и без полученных маркировок:
+// сохраняет он только неотправленный заказ, а у того они всегда закрыты); stale — строки изменили после
 // проверки, перед отправкой нужна новая.
 func (s *Server) saveMarkingFile(c *gin.Context) {
 	id, ok := nctID(c)
@@ -140,7 +142,7 @@ func (s *Server) saveMarkingFile(c *gin.Context) {
 		return
 	}
 	if client {
-		rows = marking.ClientRows(rows)
+		rows = marking.HideMarks(marking.ClientRows(rows))
 	}
 	c.JSON(http.StatusOK, gin.H{"rows": rows, "stale": stale})
 }
@@ -300,7 +302,23 @@ func (s *Server) setMarkingStages(c *gin.Context) {
 	markingView(c, http.StatusOK, view)
 }
 
-// markingRowCodes — коды маркировки строки :row: {"codes":["01…",…]}; нет кодов — пустой массив.
+// openMarkingMarks — открыть клиенту маркировки его заказа: ответ — файл; не у всех строк есть маркировка или отказ —
+// 400; заказ не клиента, не на модерации или изменился во время записи — 409.
+func (s *Server) openMarkingMarks(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	view, err := s.marking.OpenMarks(c.Request.Context(), id)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	markingView(c, http.StatusOK, view)
+}
+
+// markingRowCodes — коды маркировки строки :row: {"codes":["01…",…]}; нет кодов или клиенту они ещё не открыты — пустой
+// массив.
 func (s *Server) markingRowCodes(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
@@ -311,7 +329,7 @@ func (s *Server) markingRowCodes(c *gin.Context) {
 		badRequest(c, "Неверный номер строки", "row")
 		return
 	}
-	codes, err := s.marking.MarkCodes(c.Request.Context(), id, row)
+	codes, err := s.marking.MarkCodes(c.Request.Context(), id, row, markingClient(c))
 	if err != nil {
 		markingError(c, err)
 		return

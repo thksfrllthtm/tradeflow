@@ -29,7 +29,8 @@ const (
 // отклонённых и уже получивших коды (all — только для received). received — выдача кодов: у строки — «Итого пар» кодов (при all
 // строка без него пропускается, при rows — ошибка проверки), уже получившая коды пропускается; rejected — с причиной
 // note; любой другой статус у получившей коды строки удаляет её коды. Заказ клиента, ещё не отправленный на модерацию, —
-// ConflictError; изменился между чтением и записью — ConflictError. Замечания, проверку и отправку не трогает.
+// ConflictError; изменился между чтением и записью — ConflictError. Замечания, проверку и отправку не трогает; изменение
+// статусов закрывает клиенту маркировки (SaveMarkingStages), открывает их снова OpenMarks.
 func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool, stage, note string) (*FileView, error) {
 	if !slices.Contains([]string{"", StageProcessing, StageReceived, StageRejected}, stage) {
 		return nil, &service.ValidationError{Field: "stage", Message: "Неизвестный статус строки"}
@@ -147,13 +148,65 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 	return s.File(ctx, id)
 }
 
-// MarkCodes — коды строки sourceRow заказа по порядку выдачи; нет кодов — пустой список, нет заказа —
-// repository.ErrNotFound (администратору requireMarkingFile его не проверяет).
-func (s *Service) MarkCodes(ctx context.Context, id int64, sourceRow int) ([]string, error) {
-	if _, err := s.files.MarkingFileCheckState(ctx, id); err != nil {
+// OpenMarks — открыть клиенту маркировки его заказа: до этого полученные строки он видит «на обработке», без кодов. Заказ
+// загрузил не клиент, не на модерации или изменился между чтением и записью — ConflictError; не у каждой строки есть
+// маркировка или отказ или маркировок нет совсем — ошибка проверки; уже открыт — файл без записи.
+func (s *Service) OpenMarks(ctx context.Context, id int64) (*FileView, error) {
+	file, err := s.files.MarkingFile(ctx, id)
+	if err != nil {
 		return nil, err
 	}
-	return s.files.MarkingCodes(ctx, id, sourceRow)
+	switch {
+	case file.CreatedByRole != repository.RoleClient:
+		return nil, &ConflictError{Message: "Заказ загрузил не клиент: открывать некому"}
+	case file.SentCount == 0:
+		return nil, &ConflictError{Message: "Заказ не на модерации"}
+	case file.MarksOpenedAt != nil:
+		return s.File(ctx, id)
+	}
+	rows, err := fileRows(file)
+	if err != nil {
+		return nil, err
+	}
+	received := false
+	for _, row := range rows {
+		switch row.Stage {
+		case StageReceived:
+			received = true
+		case StageRejected:
+		default:
+			return nil, &service.ValidationError{Field: "rows", Message: "Открыть можно, когда у каждой строки есть маркировка или отказ"}
+		}
+	}
+	if !received {
+		return nil, &service.ValidationError{Field: "rows", Message: "Открывать нечего: ни у одной строки нет маркировки"}
+	}
+	err = s.files.OpenMarkingMarks(ctx, id, file.UpdatedAt)
+	if errors.Is(err, repository.ErrMarkingChanged) {
+		return nil, &ConflictError{Message: "Таблица изменилась, повторите"}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.File(ctx, id)
+}
+
+// MarkCodes — коды строки sourceRow заказа по порядку выдачи; нет кодов или клиенту (client) они не открыты (OpenMarks) —
+// пустой список, нет заказа — repository.ErrNotFound (администратору requireMarkingFile его не проверяет).
+func (s *Service) MarkCodes(ctx context.Context, id int64, sourceRow int, client bool) ([]string, error) {
+	// Коды — до доступа: выданные между двумя чтениями (выдача доступ закрывает) клиенту не попадут.
+	codes, err := s.files.MarkingCodes(ctx, id, sourceRow)
+	if err != nil {
+		return nil, err
+	}
+	state, err := s.files.MarkingFileCheckState(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if client && state.MarksOpenedAt == nil {
+		return []string{}, nil
+	}
+	return codes, nil
 }
 
 // markingGTIN — GTIN строки заказа: 13 случайных цифр и контрольная цифра GS1 (mod 10, веса 3 и 1 справа налево).

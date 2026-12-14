@@ -53,6 +53,8 @@ type markingRepository struct {
 	beforeReturned func()
 	// beforeStages — вызывается в SaveMarkingStages перед сравнением updated_at (гонка в тестах); nil — нет.
 	beforeStages func()
+	// beforeOpen — вызывается в OpenMarkingMarks перед сравнением updated_at (гонка в тестах); nil — нет.
+	beforeOpen func()
 	// codes — коды маркировки (marking_codes) по порядку id.
 	codes []repository.MarkingCode
 	// users — сотрудники (роль владельца, имя импортера заказа, UserByID); кого нет — роль "" (не импортер).
@@ -117,7 +119,7 @@ func (r *markingRepository) WithdrawMarkingFile(_ context.Context, id, userID in
 	if file.SentCount == 0 || file.AssigneeID != nil {
 		return repository.ErrMarkingNotFree
 	}
-	file.SentCount = 0
+	file.SentCount, file.MarksOpenedAt = 0, nil
 	file.UpdatedAt = time.Now()
 	return nil
 }
@@ -197,7 +199,7 @@ func (r *markingRepository) MarkingFiles(_ context.Context, userID int64, import
 			Ready: f.ReadyCount, Ask: f.AskCount, Checked: f.CheckedAt != nil, Remarks: f.RemarkCount, CheckedRows: f.CheckedCount,
 			Sent: f.SentCount, Processing: f.ProcessingCount, Received: f.ReceivedCount, Rejected: f.RejectedCount,
 			ReturnedAt: f.ReturnedAt, HasSource: f.SourceKey != "", CreatedBy: f.CreatedBy, CreatedByName: r.userName(f.CreatedBy), CreatedAt: f.CreatedAt,
-			CreatedByRole: r.role(f.CreatedBy), AssigneeID: f.AssigneeID, AssigneeName: r.userName(f.AssigneeID)})
+			CreatedByRole: r.role(f.CreatedBy), AssigneeID: f.AssigneeID, AssigneeName: r.userName(f.AssigneeID), MarksOpenedAt: f.MarksOpenedAt})
 	}
 	return items, nil
 }
@@ -254,7 +256,25 @@ func (r *markingRepository) SaveMarkingStages(_ context.Context, in *repository.
 	}
 	r.codes = kept
 	file.TableRows, file.ProcessingCount, file.ReceivedCount, file.RejectedCount = in.TableRows, in.ProcessingCount, in.ReceivedCount, in.RejectedCount
+	if len(removed) > 0 || len(codes) > 0 {
+		file.MarksOpenedAt = nil
+	}
 	file.UpdatedAt = time.Now()
+	return nil
+}
+
+// OpenMarkingMarks — как условный UPDATE репозитория: только отправленный заказ с updated_at — updatedAt; updated_at не
+// меняется. beforeOpen (если задан) выполняется перед сравнением.
+func (r *markingRepository) OpenMarkingMarks(_ context.Context, id int64, updatedAt time.Time) error {
+	if r.beforeOpen != nil {
+		r.beforeOpen()
+	}
+	file, ok := r.files[id]
+	if !ok || !file.UpdatedAt.Equal(updatedAt) || file.SentCount == 0 {
+		return repository.ErrMarkingChanged
+	}
+	now := time.Now()
+	file.MarksOpenedAt = &now
 	return nil
 }
 
@@ -287,7 +307,7 @@ func (r *markingRepository) MarkMarkingReturned(_ context.Context, id int64) err
 		return repository.ErrMarkingNotSent
 	}
 	now := time.Now()
-	file.SentCount, file.ReturnedAt = 0, &now
+	file.SentCount, file.ReturnedAt, file.MarksOpenedAt = 0, &now, nil
 	return nil
 }
 
@@ -301,13 +321,14 @@ func (r *markingRepository) MarkingFile(_ context.Context, id int64) (repository
 	return out, nil
 }
 
-// MarkingFileCheckState — как SELECT репозитория: только checked_at, checked_rows, remarks, rules_applied_at.
+// MarkingFileCheckState — как SELECT репозитория: только checked_at, checked_rows, remarks, rules_applied_at, marks_opened_at.
 func (r *markingRepository) MarkingFileCheckState(_ context.Context, id int64) (repository.MarkingFile, error) {
 	file, err := r.file(id)
 	if err != nil {
 		return repository.MarkingFile{}, err
 	}
-	return repository.MarkingFile{CheckedAt: file.CheckedAt, CheckedRows: file.CheckedRows, Remarks: file.Remarks, RulesAppliedAt: file.RulesAppliedAt}, nil
+	return repository.MarkingFile{CheckedAt: file.CheckedAt, CheckedRows: file.CheckedRows, Remarks: file.Remarks, RulesAppliedAt: file.RulesAppliedAt,
+		MarksOpenedAt: file.MarksOpenedAt}, nil
 }
 
 // SaveMarkingTable — как условный UPDATE репозитория: только на том же листе, пустая таблица — только поверх пустой,
@@ -329,6 +350,9 @@ func (r *markingRepository) SaveMarkingTable(_ context.Context, in *repository.M
 	file.TableRows, file.RowCount, file.ReadyCount, file.AskCount = in.TableRows, in.RowCount, in.ReadyCount, in.AskCount
 	file.CheckedCount = in.CheckedCount
 	file.ProcessingCount, file.ReceivedCount, file.RejectedCount = in.ProcessingCount, in.ReceivedCount, in.RejectedCount
+	if in.ReceivedCount+in.RejectedCount < in.RowCount {
+		file.MarksOpenedAt = nil
+	}
 	if withRemarks {
 		file.Remarks, file.RemarkCount = in.Remarks, in.RemarkCount
 	}
@@ -345,6 +369,7 @@ func (r *markingRepository) ReplaceMarkingSheet(_ context.Context, in *repositor
 	file.Remarks, file.RemarkCount, file.CheckCount, file.CheckAI = repository.JSON("[]"), 0, 0, repository.JSON("{}")
 	file.CheckedAt, file.CheckedCount, file.CheckedRows = nil, 0, nil
 	file.SentCount, file.ProcessingCount, file.ReceivedCount, file.RejectedCount, file.RulesAppliedAt = 0, 0, 0, 0, nil
+	file.MarksOpenedAt = nil
 	// Как транзакция репозитория: коды прежнего листа удаляются той же записью.
 	r.codes = slices.DeleteFunc(r.codes, func(c repository.MarkingCode) bool { return c.FileID == in.ID })
 	return nil
@@ -494,6 +519,7 @@ var markingRoutes = []struct{ method, path, body string }{
 	{http.MethodGet, "/api/marking/files/1/photos", ""},
 	{http.MethodGet, "/api/marking/files/1/photos/2", ""},
 	{http.MethodPut, "/api/marking/files/1/stages", `{"rows":[5],"stage":"processing"}`},
+	{http.MethodPost, "/api/marking/files/1/open-marks", ""},
 	{http.MethodGet, "/api/marking/files/1/marks/5", ""},
 	{http.MethodGet, "/api/marking/ai", ""},
 	{http.MethodPut, "/api/marking/ai", `{"firstEnabled":true,"secondEnabled":true}`},
@@ -603,8 +629,8 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 
 // fileKeys, listKeys — ключи ответов «файл» и строки списка из задания: frontend читает ровно их.
 var (
-	fileKeys = []string{"ai", "check", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id", "importerId",
-		"importerName", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets"}
+	fileKeys = []string{"ai", "check", "clientOrder", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id", "importerId",
+		"importerName", "marksOpenedAt", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets"}
 	listKeys = []string{"aiSkipped", "ask", "checked", "checkedRows", "createdAt", "createdBy", "createdByName", "free", "hasSource", "id", "importerId",
 		"importerName", "name", "processing", "ready", "received", "rejected", "remarks", "returnedAt", "rows", "sent", "sheet", "waiting"}
 )

@@ -40,6 +40,7 @@ type FileRepository interface {
 	MarkMarkingRulesApplied(ctx context.Context, id int64, sheet string) error
 	MarkMarkingSent(ctx context.Context, id int64, updatedAt time.Time, rows repository.JSON) error
 	SaveMarkingStages(ctx context.Context, file *repository.MarkingFile, updatedAt time.Time, removed []int, codes []repository.MarkingCode) error
+	OpenMarkingMarks(ctx context.Context, id int64, updatedAt time.Time) error
 	MarkingCodes(ctx context.Context, fileID int64, sourceRow int) ([]string, error)
 	DeleteMarkingCodes(ctx context.Context, fileID int64, rows []int) error
 	MarkMarkingReturned(ctx context.Context, id int64) error
@@ -65,7 +66,8 @@ type SourceStore interface {
 // правила пустые; клиенту — всегда false, ClientView); Sent — заказ отправлен на модерацию; ReturnedAt — когда его вернули
 // на доработку (nil — не возвращали или отправлен снова); CreatedBy — id владельца; ImporterID, ImporterName, Free —
 // импортер заказа и «свободен» (importerOf; клиенту импортер пуст, а Free остаётся — по нему сайт показывает «Вернуть
-// на правку», ClientView).
+// на правку», ClientView); ClientOrder — заказ загрузил клиент; MarksOpenedAt — когда маркировки открыли клиенту (nil —
+// закрыты: клиент их не видит, HideMarks).
 type FileView struct {
 	ID int64 `json:"id"`
 	*Result
@@ -82,6 +84,8 @@ type FileView struct {
 	ImporterID    *int64         `json:"importerId"`
 	ImporterName  string         `json:"importerName"`
 	Free          bool           `json:"free"`
+	ClientOrder   bool           `json:"clientOrder"`
+	MarksOpenedAt *time.Time     `json:"marksOpenedAt"`
 	// Producers — производители действующего правила (без повторов названий, только при RulesApplied): налоговый номер
 	// и адрес для вставки на m-ark.asia; клиенту не отдаются (ClientView).
 	Producers []RuleProducer `json:"producers,omitempty"`
@@ -293,11 +297,15 @@ func clientCounts(file repository.MarkingFile, rows []Row) (ready, asks, checked
 
 // ClientView — файл для клиента: без полей правила и «Наименования» (clientHidden) в списке полей, в ячейках строк и
 // в замечаниях проверки; кто ведёт заказ, клиенту не показывается. Free остаётся: отправлен и никем не взят — клиент
-// может отозвать заказ (Withdraw). RulesApplied — состояние скрытых от клиента столбцов: клиенту всегда false.
+// может отозвать заказ (Withdraw). RulesApplied — состояние скрытых от клиента столбцов: клиенту всегда false. Маркировки
+// клиенту не открыты — полученные строки показываются «на обработке» (HideMarks).
 func ClientView(view *FileView) {
 	view.ImporterID, view.ImporterName, view.RulesApplied, view.Producers = nil, "", false, nil
 	view.Fields = slices.DeleteFunc(view.Fields, func(f Field) bool { return clientHidden(f.Key) })
 	ClientRows(view.Rows)
+	if view.MarksOpenedAt == nil {
+		HideMarks(view.Rows)
+	}
 	if view.Check != nil {
 		view.Check.Remarks = ClientRemarks(view.Check.Remarks)
 	}
@@ -310,6 +318,17 @@ func ClientRows(rows []Row) []Row {
 			delete(row.Cells, field.Key)
 		}
 		delete(row.Cells, nameField)
+	}
+	return rows
+}
+
+// HideMarks — строки, пока маркировки не открыты клиенту (на месте): полученные — «на обработке», без числа кодов;
+// отклонённые — как есть. Только для ответа клиенту: в ClientRows нельзя — его строки SaveFile записывает в БД.
+func HideMarks(rows []Row) []Row {
+	for i := range rows {
+		if rows[i].Stage == StageReceived {
+			rows[i].Stage, rows[i].Marks = StageProcessing, 0
+		}
 	}
 	return rows
 }
@@ -360,8 +379,8 @@ func setRows(file *repository.MarkingFile, rows []Row) error {
 }
 
 // Files — список файлов сотрудника userID (repository.AllUsers — всех), новые сверху; импортеру — и закреплённые за ним,
-// отправленные на модерацию и заказы других импортеров; клиенту — счётчики без скрытых от него полей (clientCounts) и без
-// импортера заказа. Ход работы — summaryProgress, импортер заказа — importerOf.
+// отправленные на модерацию и заказы других импортеров; клиенту — счётчики без скрытых от него полей (clientCounts), без
+// импортера заказа, а полученные строки, пока маркировки ему не открыты, — «на обработке». Ход работы — summaryProgress, импортер заказа — importerOf.
 func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repository.MarkingFileSummary, error) {
 	items, err := s.files.MarkingFiles(ctx, userID, role == repository.RoleImporter)
 	if err != nil {
@@ -380,6 +399,9 @@ func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repos
 				item.AssigneeName, item.Sent > 0)
 		} else {
 			item.AISkipped = false // пометка «ИИ не проверял» — для сотрудников
+			if item.MarksOpenedAt == nil {
+				item.Processing, item.Received = item.Processing+item.Received, 0
+			}
 		}
 		summaryProgress(item)
 	}
@@ -437,6 +459,7 @@ func (s *Service) File(ctx context.Context, id int64) (*FileView, error) {
 		ID: file.ID, Result: &Result{FileName: file.Name, Sheet: file.Sheet, Fields: Fields()}, AI: AIStatus{Used: []string{}},
 		Sent: file.SentCount > 0, ReturnedAt: file.ReturnedAt, HasSource: file.SourceKey != "",
 		CreatedBy: file.CreatedBy, CreatedByName: file.CreatedByName, CreatedAt: file.CreatedAt,
+		ClientOrder: file.CreatedByRole == repository.RoleClient, MarksOpenedAt: file.MarksOpenedAt,
 	}
 	view.ImporterID, view.ImporterName, view.Free = importerOf(file.CreatedBy, file.CreatedByRole, file.CreatedByName, file.AssigneeID,
 		file.AssigneeName, file.SentCount > 0)

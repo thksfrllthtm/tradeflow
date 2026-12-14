@@ -11,7 +11,7 @@ import { MarkingPage } from './MarkingPage'
 vi.mock('./markingApi', () => ({ markingApi: {
   file: vi.fn(), takeCreated: vi.fn(), saveFile: vi.fn(), changeSheet: vi.fn(), checkFile: vi.fn(),
   photos: vi.fn(), photoUrl: vi.fn(), photoKinds: vi.fn(), photoNames: vi.fn(), applyRules: vi.fn(), submitFile: vi.fn(), returnFile: vi.fn(),
-  takeFile: vi.fn(), releaseFile: vi.fn(), withdrawFile: vi.fn(), setStages: vi.fn(), marks: vi.fn(),
+  takeFile: vi.fn(), releaseFile: vi.fn(), withdrawFile: vi.fn(), setStages: vi.fn(), openMarks: vi.fn(), marks: vi.fn(),
   addOption: vi.fn(), renameOption: vi.fn(), deleteOption: vi.fn(),
 } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
@@ -27,7 +27,7 @@ const cell = (source: string, value: string, status: MarkingCell['status'], extr
 // Пол строки 2 решил ИИ.
 function sample(extra: Partial<MarkingFile> = {}): MarkingFile {
   return {
-    id: 12, check: null, hasSource: true, photoKinds: true, rulesApplied: true, sent: false, createdBy: 7, returnedAt: null, createdByName: 'Alina', createdAt: '2026-11-28T10:00:00Z',
+    id: 12, check: null, hasSource: true, photoKinds: true, rulesApplied: true, sent: false, createdBy: 7, returnedAt: null, clientOrder: false, marksOpenedAt: null, createdByName: 'Alina', createdAt: '2026-11-28T10:00:00Z',
     importerId: null, importerName: '', free: false,
     fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1',
     fields: [
@@ -111,6 +111,7 @@ const returnFile = vi.mocked(markingApi.returnFile)
 const takeFile = vi.mocked(markingApi.takeFile)
 const releaseFile = vi.mocked(markingApi.releaseFile)
 const setStages = vi.mocked(markingApi.setStages)
+const openMarks = vi.mocked(markingApi.openMarks)
 const marks = vi.mocked(markingApi.marks)
 
 beforeEach(() => {
@@ -9560,6 +9561,86 @@ describe('MarkingPage: статусы строк и коды маркировк�
       await openFile(answered({ createdBy: 9, check: { ...clean, remarks: [] } }), client)
       expect(sendButton()).toBeNull()
       expect(mainButton()?.textContent).toContain('Отправить на модерацию')
+    })
+  })
+
+  describe('«Открыть клиенту»', () => {
+    const OPEN = 'Открыть клиенту'
+    const received = { stage: 'received', marks: 1 } as const
+    const rejected = { stage: 'rejected', stageNote: 'нет сертификата' } as const
+    const allReceived = { 2: received, 3: received, 4: received, 5: received }
+    // Отправленный заказ клиента, маркировки закрыты; ведёт импортер 8.
+    const closed = (stages: Record<number, Partial<MarkingRow>> = allReceived, extra: Partial<MarkingFile> = {}) => staged(led({ clientOrder: true, ...extra }), stages)
+    const openButton = () => within(headActions()).queryByRole('button', { name: OPEN }) as HTMLButtonElement | null
+
+    it.each([['администратор', admin], ['ведущий импортер', importer]])('%s: все строки получены или часть отклонена — главная кнопка', async (_, actor) => {
+      for (const stages of [allReceived, { ...allReceived, 3: rejected }]) {
+        await openFile(closed(stages), actor)
+        expect(openButton()?.disabled).toBe(false)
+        expect(mainButton()).toBe(openButton())
+        expect(sendButton()).toBeNull()
+        cleanup()
+      }
+    })
+
+    it.each<[string, MarkingFile, User]>([
+      ['заказ не клиента', closed(allReceived, { clientOrder: false }), admin],
+      ['маркировки уже открыты', closed(allReceived, { marksOpenedAt: '2026-12-14T10:00:00Z' }), admin],
+      ['все строки отклонены', closed({ 2: rejected, 3: rejected, 4: rejected, 5: rejected }), admin],
+      ['клиент', closed(), client],
+      ['модератор', closed(), moderator],
+      ['импортер, который заказ не ведёт', closed(allReceived, { importerId: 11, importerName: 'Другой' }), importer],
+    ])('кнопки нет: %s', async (_, result, actor) => {
+      await openFile(result, actor)
+      expect(screen.queryByRole('button', { name: OPEN })).toBeNull()
+      expect(screen.queryByRole('button', { name: SEND })).toBeNull()
+    })
+
+    it('есть строка без статуса или «на обработке» — вместо неё «Отправить на получение маркировки»', async () => {
+      for (const stage of [undefined, 'processing'] as const) {
+        await openFile(closed({ ...allReceived, 5: { stage } }), importer)
+        expect(openButton()).toBeNull()
+        expect(sendButton()?.disabled).toBe(false)
+        expect(mainButton()).toBe(sendButton())
+        cleanup()
+      }
+    })
+
+    it('отмена подтверждения — запроса нет, кнопка остаётся', async () => {
+      confirmSpy.mockReturnValue(false)
+      const { user } = await openFile(closed(), importer)
+
+      await user.click(openButton() as HTMLButtonElement)
+
+      expect(confirmSpy).toHaveBeenCalledWith('Открыть маркировки клиенту?')
+      expect(openMarks).not.toHaveBeenCalled()
+      expect(openButton()?.disabled).toBe(false)
+    })
+
+    it('подтверждение — один запрос с id; пока идёт — «Открываем…» недоступна; ответ с marksOpenedAt — кнопки нет', async () => {
+      const { user } = await openFile(closed(), importer)
+      let answer: (file: MarkingFile) => void = () => undefined
+      openMarks.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+
+      await user.click(openButton() as HTMLButtonElement)
+
+      expect(openMarks.mock.calls).toEqual([[12]])
+      const busy = within(headActions()).getByRole('button', { name: 'Открываем…' }) as HTMLButtonElement
+      expect(busy.disabled).toBe(true)
+
+      await act(async () => answer(closed(allReceived, { marksOpenedAt: '2026-12-14T10:00:00Z' })))
+      expect(mainButton()).toBeNull()
+      expect(stageTexts()).toEqual(['Получена', 'Получена', 'Получена', 'Получена'])
+    })
+
+    it('ошибка сервера — текст виден, кнопка остаётся доступной', async () => {
+      const { user } = await openFile(closed(), importer)
+      openMarks.mockRejectedValue(new Error('Таблицу изменили — обновите страницу'))
+
+      await user.click(openButton() as HTMLButtonElement)
+
+      expect(await screen.findByText('Таблицу изменили — обновите страницу')).toBeTruthy()
+      expect(openButton()?.disabled).toBe(false)
     })
   })
 
