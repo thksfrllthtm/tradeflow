@@ -7,7 +7,8 @@ import { Toast } from '@/shared/components/Toast/Toast'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
-import { canChangeAccess, Role, roleLabels, roleOpens, Section, SectionAccess, sectionLabels, sectionOpen, User } from '@/shared/types/user'
+import { canChangeAccess, Role, roleLabels, User } from '@/shared/types/user'
+import { EmployeeAccessPanel } from './EmployeeAccessPanel'
 import { EmployeeEstimatesPanel } from './EmployeeEstimatesPanel'
 import { Employee, employeesApi, EmployeeUpdate } from './employeesApi'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
@@ -18,15 +19,6 @@ import './employees.css'
 const roles = Object.keys(roleLabels) as Role[]
 const emptyForm = { name: '', email: '', password: '', role: 'invoicer' as Role }
 const estimatesWord = (count: number) => plural(count, 'смета', 'сметы', 'смет')
-const sections = Object.keys(sectionLabels) as Section[]
-
-// Запись нужна, только если раздел отличается от роли: совпадающая с ролью удаляется.
-function withSection(access: SectionAccess, role: Role, section: Section, open: boolean): SectionAccess {
-  const next = { ...access }
-  if (open === roleOpens(role, section)) delete next[section]
-  else next[section] = open
-  return next
-}
 
 // Сотрудники: роли, данные, пароль, блокировка, удаление и сметы каждого. Страница доступна
 // только администратору: сервер проверяет права сам, а приложение не показывает её остальным.
@@ -43,8 +35,9 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
   const [saving, setSaving] = useState(false)
   const [passwordFor, setPasswordFor] = useState<number | null>(null)
   const [newPassword, setNewPassword] = useState('')
-  const [editing, setEditing] = useState<{ id: number; name: string; email: string; access: SectionAccess } | null>(null)
+  const [editing, setEditing] = useState<{ id: number; name: string; email: string } | null>(null)
   const [estimatesOf, setEstimatesOf] = useState<Employee | null>(null)
+  const [accessOf, setAccessOf] = useState<Employee | null>(null)
 
   const load = () => employeesApi.list().then(setItems).catch((reason) => setListError(errorMessage(reason))).finally(() => setLoading(false))
   useEffect(() => { void load() }, [])
@@ -94,8 +87,7 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
   async function saveDetails(event: FormEvent, employee: Employee) {
     event.preventDefault()
     if (!editing) return
-    const access = canChangeAccess(employee.role) ? { access: editing.access } : {}
-    if (await update(employee, { name: editing.name.trim(), email: editing.email.trim(), ...access }, `Данные сотрудника ${editing.name.trim() || editing.email.trim()} сохранены.`)) setEditing(null)
+    if (await update(employee, { name: editing.name.trim(), email: editing.email.trim() },`Данные сотрудника ${editing.name.trim() || editing.email.trim()} сохранены.`)) setEditing(null)
   }
 
   async function toggleBlocked(employee: Employee) {
@@ -153,17 +145,6 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
                       ? <form id={`emp-edit-${employee.id}`} className="emp-edit" onSubmit={(event) => void saveDetails(event, employee)}>
                         <input className="sm" value={edit.name} onChange={(event) => setEditing({ ...edit, name: event.target.value })} required maxLength={120} autoFocus placeholder="Имя" aria-label="Имя" />
                         <input className="sm" type="email" value={edit.email} onChange={(event) => setEditing({ ...edit, email: event.target.value })} required placeholder="Email" aria-label="Email" autoComplete="off" />
-                        {canChangeAccess(employee.role) && <fieldset className="emp-access">
-                          <legend>Доступ к разделам</legend>
-                          {sections.map((section) => {
-                            const open = sectionOpen(employee.role, edit.access, section)
-                            return <label key={section}>
-                              <input type="checkbox" checked={open} onChange={(event) => setEditing({ ...edit, access: withSection(edit.access, employee.role, section, event.target.checked) })} />
-                              {sectionLabels[section]}
-                              {open !== roleOpens(employee.role, section) && <small>{open ? 'добавлено' : 'закрыто'}</small>}
-                            </label>
-                          })}
-                        </fieldset>}
                       </form>
                       : <><strong>{employee.name || '—'}{self && <span className="emp-self"> (вы)</span>}</strong><small title={employee.email}>{employee.email}</small></>}
                   </td>
@@ -192,7 +173,8 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
                         <button type="button" className="secondary sm" onClick={() => { setPasswordFor(null); setNewPassword('') }}>Отмена</button>
                       </form>
                       : <div className="emp-actions" key="idle">
-                        <button type="button" className="secondary sm" onClick={(event) => { event.preventDefault(); setEditing({ id: employee.id, name: employee.name, email: employee.email, access: employee.access ?? {} }); setPasswordFor(null) }}>Изменить</button>
+                        <button type="button" className="secondary sm" onClick={(event) => { event.preventDefault(); setEditing({ id: employee.id, name: employee.name, email: employee.email }); setPasswordFor(null) }}>Изменить</button>
+                        {canChangeAccess(employee.role) && <button type="button" className="secondary sm" onClick={() => setAccessOf(employee)}>Доступ</button>}
                         <button type="button" className="secondary sm" onClick={() => { setPasswordFor(employee.id); setNewPassword(''); setEditing(null) }}>Сменить пароль</button>
                         {!self && <button type="button" className="secondary sm" onClick={() => void toggleBlocked(employee)}>{employee.disabled ? 'Разблокировать' : 'Заблокировать'}</button>}
                         {!self && <button type="button" className="danger sm" onClick={() => void remove(employee)}>Удалить</button>}
@@ -206,5 +188,7 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
       <p className="dir-foot">Сотрудники входят по email и паролю, которые вы им задали. Смена пароля, блокировка и удаление сразу завершают их сеансы; сметы удалённого сотрудника переходят к вам.</p>
     </section>
     {estimatesOf && <EmployeeEstimatesPanel employee={estimatesOf} onClose={() => setEstimatesOf(null)} />}
+    {accessOf && <EmployeeAccessPanel employee={accessOf} onClose={() => setAccessOf(null)}
+      onSaved={(saved) => { replace(saved); setAccessOf(null); setError(''); setNotice(`Доступ сотрудника ${saved.name || saved.email} к разделам сохранён.`) }} />}
   </main>
 }
