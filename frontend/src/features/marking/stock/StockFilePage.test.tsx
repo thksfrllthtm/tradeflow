@@ -3,11 +3,13 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { User } from '@/shared/types/user'
+import { CargoStockRow, importerShipmentsApi } from '../importerShipmentsApi'
 import { MarkingField, MarkingFile, MarkingRow, markingApi } from '../markingApi'
 import { Shipment, StockRow, shipmentsApi } from '../shipmentsApi'
 import { StockFilePage } from './StockFilePage'
 import { StockPage } from './StockPage'
 import { stockSelection } from './stockSelection'
+import { cargoSide } from './stockSide'
 
 // Сеть подменена; шапка с курсами валют не нужна — заглушка.
 vi.mock('../shipmentsApi', async (importOriginal) => {
@@ -18,6 +20,7 @@ vi.mock('../markingApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../markingApi')>()
   return { markingApi: { ...actual.markingApi, file: vi.fn(), files: vi.fn() } }
 })
+vi.mock('../importerShipmentsApi', () => ({ importerShipmentsApi: { stock: vi.fn(), shipments: vi.fn(), importers: vi.fn(), send: vi.fn(), byKey: vi.fn() } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
 const client: User = { id: 3, name: 'ИП Сёмин', email: 'client@example.com', role: 'client' }
@@ -386,5 +389,35 @@ describe('выбор общий для «Склада» и файла', () => {
     expect([box(1, 2).checked, box(2, 3).checked, box(3, 4).checked, box(6, 7).checked]).toEqual([false, true, true, false])
     expect([field(3).value, field(4).value]).toEqual(['25', '10'])
     expect(field(4).getAttribute('aria-invalid')).toBeNull()
+  })
+})
+
+describe('StockFilePage: склад карго', () => {
+  const importer = vi.mocked(importerShipmentsApi)
+  const cargoRow = (fileId: number, sourceRow: number, counts: Partial<Pick<CargoStockRow, 'atCargo' | 'sent' | 'accepted'>>): CargoStockRow => ({
+    fileId, sourceRow, fileName: fileId === 3 ? FILE : 'другой.xlsx', fileCreatedAt: '2026-12-02T08:00:00Z', clientName: fileId === 3 ? 'ИП Сёмин' : 'ТОО Арман',
+    name: GOODS[sourceRow]?.[0] ?? 'Другое', article: GOODS[sourceRow]?.[1] ?? '', sizes: `36-${sourceRow}`, atCargo: 0, sent: 0, accepted: 0, ...counts,
+  })
+
+  beforeEach(() => {
+    importer.stock.mockResolvedValue([cargoRow(1, 1, { atCargo: 40 }), cargoRow(3, 2, { atCargo: 5, accepted: 3 }), cargoRow(3, 4, { atCargo: 20, sent: 4 })])
+    importer.shipments.mockResolvedValue([])
+    importer.importers.mockResolvedValue([{ id: 21, name: 'Ли Импорт' }])
+  })
+
+  it('строки — со склада карго (заказ не запрашивается); в шапке — клиент; путь «У карго → Ждут → У импортёра»; «← Склад» — на склад карго', async () => {
+    render(<StockFilePage side={cargoSide} user={{ ...client, role: 'cargo' }} fileId={3} onLogout={() => undefined} />)
+    await screen.findByRole('table', { name: 'Строки файла' })
+
+    expect(orderFile).not.toHaveBeenCalled()
+    expect(stock).not.toHaveBeenCalled()
+    expect(screen.getByRole('link', { name: 'Склад' }).getAttribute('href')).toBe('/marking/cargo-stock')
+    expect(screen.getByRole('heading', { level: 1, name: FILE })).toBeTruthy()
+    expect(document.querySelector('.stk-file-title-meta')?.textContent).toBe('ИП Сёмин, 02.12.2026, 2 строки')
+    expect([...document.querySelectorAll('.stk-path.head .stk-stop-count')].map((stop) => stop.textContent)).toEqual(['25 у карго', '4 ждут', '3 у импортёра'])
+    expect(within(table()).getAllByRole('columnheader').map((head) => head.textContent))
+      .toEqual(['Выбор', '№', 'Товар', 'Размерный ряд', 'У каргоЖдутУ импортёра', 'Отправить'])
+    expect(within(rowOf(4)).getByText('36-4')).toBeTruthy()
+    expect(box(2, 4)).toBeTruthy()
   })
 })

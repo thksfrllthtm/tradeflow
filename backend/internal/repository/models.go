@@ -4,6 +4,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -53,6 +54,8 @@ type User struct {
 	DisabledAt   *time.Time `gorm:"column:disabled_at"`
 	CreatedAt    time.Time  `gorm:"not null"`
 	UpdatedAt    time.Time  `gorm:"not null"`
+	// Access — разделы, которые администратор добавил или закрыл поверх роли (см. Can).
+	Access SectionAccess `gorm:"column:section_access;type:jsonb;not null"`
 }
 
 // Роли сотрудников (users.role).
@@ -77,6 +80,114 @@ func ValidRole(role string) bool {
 }
 
 func (u User) IsAdmin() bool { return u.Role == RoleAdmin }
+
+// Разделы, которые администратор открывает или закрывает сотруднику поверх роли (users.section_access).
+const (
+	SectionEstimates   = "estimates"    // «Сметы»: сметы товаров, расчёт и выгрузка, подбор цен и кода по сметам
+	SectionUtilFee     = "util_fee"     // «Утильсбор»
+	SectionCeramics    = "ceramics"     // «Керамика»
+	SectionExportCheck = "export_check" // «Сверка с экспортной декларацией»
+	SectionTranslator  = "translator"   // «Переводчик»
+	SectionNCT         = "nct"          // «Получение NTIN»
+)
+
+// Sections — все разделы по порядку.
+var Sections = []string{SectionEstimates, SectionUtilFee, SectionCeramics, SectionExportCheck, SectionTranslator, SectionNCT}
+
+// SectionAccess — записи сотрудника поверх роли: раздел → открыт ли; раздела нет — доступ по роли.
+type SectionAccess map[string]bool
+
+func (a *SectionAccess) Scan(value any) error {
+	var bytes []byte
+	switch v := value.(type) {
+	case nil:
+		*a = SectionAccess{}
+		return nil
+	case []byte:
+		bytes = v
+	case string:
+		bytes = []byte(v)
+	default:
+		return fmt.Errorf("cannot scan %T into SectionAccess", value)
+	}
+	access := SectionAccess{}
+	if err := json.Unmarshal(bytes, &access); err != nil {
+		return fmt.Errorf("scan section access: %w", err)
+	}
+	*a = access
+	return nil
+}
+
+// Value — nil пишется как {}, а не JSON null (столбец — только объект).
+func (a SectionAccess) Value() (driver.Value, error) {
+	return a.encode()
+}
+
+// MarshalJSON — nil отдаётся как {}: фронту не нужно отличать null.
+func (a SectionAccess) MarshalJSON() ([]byte, error) {
+	text, err := a.encode()
+	return []byte(text), err
+}
+
+func (a SectionAccess) encode() (string, error) {
+	if a == nil {
+		return "{}", nil
+	}
+	bytes, err := json.Marshal(map[string]bool(a))
+	return string(bytes), err
+}
+
+// RoleSection — открыт ли раздел роли без записей администратора (базовый доступ).
+func RoleSection(role, section string) bool {
+	switch section {
+	case SectionEstimates:
+		return !slices.Contains([]string{RoleTranslator, RoleAccountant, RoleImporter, RoleClient, RoleCargo}, role)
+	case SectionUtilFee:
+		return !slices.Contains([]string{RoleImporter, RoleClient, RoleCargo}, role)
+	case SectionCeramics:
+		return !slices.Contains([]string{RoleTranslator, RoleAccountant, RoleBroker, RoleImporter, RoleClient, RoleCargo}, role)
+	case SectionExportCheck:
+		return !slices.Contains([]string{RoleAccountant, RoleBroker, RoleImporter, RoleClient, RoleCargo}, role)
+	case SectionTranslator:
+		return role == RoleAdmin || role == RoleTranslator
+	case SectionNCT:
+		return role == RoleAdmin || role == RoleAccountant
+	}
+	return false
+}
+
+// accessByRoleOnly — роли, у которых записи администратора не действуют: администратору открыто всё, клиенту и
+// карго — только по роли.
+func accessByRoleOnly(role string) bool {
+	return role == RoleAdmin || role == RoleClient || role == RoleCargo
+}
+
+// Can — открыт ли раздел сотруднику: администратору — всегда, клиенту и карго — по роли, остальным — запись
+// администратора, если она есть, иначе роль.
+func (u User) Can(section string) bool {
+	if u.IsAdmin() {
+		return true
+	}
+	if open, ok := u.Access[section]; ok && !accessByRoleOnly(u.Role) && slices.Contains(Sections, section) {
+		return open
+	}
+	return RoleSection(u.Role, section)
+}
+
+// NormalizeAccess — записи для сохранения под роль role: неизвестный раздел — ошибка; записи, совпадающие с ролью,
+// убираются; у администратора, клиента и карго записей нет. Результат не nil.
+func NormalizeAccess(role string, access SectionAccess) (SectionAccess, error) {
+	result := SectionAccess{}
+	for section, open := range access {
+		if !slices.Contains(Sections, section) {
+			return nil, fmt.Errorf("unknown section %q", section)
+		}
+		if !accessByRoleOnly(role) && open != RoleSection(role, section) {
+			result[section] = open
+		}
+	}
+	return result, nil
+}
 
 func (User) TableName() string { return "users" }
 

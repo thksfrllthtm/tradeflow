@@ -9,6 +9,7 @@ import (
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/config"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/auth"
 	"github.com/gin-gonic/gin"
 )
 
@@ -177,12 +178,12 @@ func TestRequireUserLimitsImporterAndClient(t *testing.T) {
 	}
 	// Префикс — целый сегмент пути: /api/trademarksX под /api/trademarks не попадает.
 	for path, want := range map[string]bool{"/api/trademarks": true, "/api/trademarks/logo": true, "/api/trademarksX": false, "/api/authX": false} {
-		if got := sectionAllowed(repository.RoleImporter, http.MethodGet, path); got != want {
+		if got := sectionAllowed(repository.User{Role: repository.RoleImporter}, http.MethodGet, path); got != want {
 			t.Errorf("sectionAllowed(%s) = %v, ожидалось %v", path, got, want)
 		}
 	}
 	// Остальные роли белым списком не ограничены.
-	if !sectionAllowed(repository.RoleInvoicer, http.MethodGet, "/api/util-fee") {
+	if !sectionAllowed(repository.User{Role: repository.RoleInvoicer}, http.MethodGet, "/api/util-fee") {
 		t.Error("инвойсер ограничен белым списком")
 	}
 }
@@ -326,6 +327,52 @@ func TestEmployeesAndDirectoryChangesRequireSession(t *testing.T) {
 		server.Router().ServeHTTP(response, httptest.NewRequest(route.method, route.path, nil))
 		if response.Code != http.StatusUnauthorized {
 			t.Fatalf("%s %s: expected 401, got %d", route.method, route.path, response.Code)
+		}
+	}
+}
+
+// Разделы поверх роли (users.section_access) на настоящем Router: импортёру открытые разделы расширяют белый список,
+// инвойсеру закрытые — 403, администратору записи не мешают, клиенту не помогают, переводчику со сметами открыты база
+// решений и справочник товаров. Пройти — значит не 401 и не 403 (обработчики без БД могут ответить иначе).
+func TestSectionAccessOverRole(t *testing.T) {
+	for _, tc := range []struct {
+		role         string
+		access       repository.SectionAccess
+		method, path string
+		forbidden    bool
+	}{
+		{repository.RoleImporter, repository.SectionAccess{repository.SectionEstimates: true, repository.SectionUtilFee: true}, http.MethodGet, "/api/goods-estimates", false},
+		{repository.RoleImporter, repository.SectionAccess{repository.SectionEstimates: true, repository.SectionUtilFee: true}, http.MethodPost, "/api/goods/calculate", false},
+		{repository.RoleImporter, repository.SectionAccess{repository.SectionEstimates: true, repository.SectionUtilFee: true}, http.MethodGet, "/api/util-fee", false},
+		{repository.RoleImporter, repository.SectionAccess{repository.SectionEstimates: true, repository.SectionUtilFee: true}, http.MethodGet, "/api/rates/nbk", false},
+		{repository.RoleImporter, repository.SectionAccess{repository.SectionEstimates: true, repository.SectionUtilFee: true}, http.MethodGet, "/api/tnved-agent/sessions", false},
+		{repository.RoleImporter, repository.SectionAccess{repository.SectionEstimates: true, repository.SectionUtilFee: true}, http.MethodPost, "/api/export-check", true},
+		{repository.RoleImporter, repository.SectionAccess{repository.SectionEstimates: true, repository.SectionUtilFee: true}, http.MethodGet, "/api/ceramics/status", true},
+		{repository.RoleInvoicer, repository.SectionAccess{repository.SectionEstimates: false, repository.SectionUtilFee: false}, http.MethodGet, "/api/goods-estimates", true},
+		{repository.RoleInvoicer, repository.SectionAccess{repository.SectionEstimates: false, repository.SectionUtilFee: false}, http.MethodPost, "/api/goods/calculate", true},
+		{repository.RoleInvoicer, repository.SectionAccess{repository.SectionEstimates: false, repository.SectionUtilFee: false}, http.MethodGet, "/api/util-fee", true},
+		{repository.RoleInvoicer, repository.SectionAccess{repository.SectionEstimates: false, repository.SectionUtilFee: false}, http.MethodPost, "/api/util-fee", true},
+		{repository.RoleInvoicer, repository.SectionAccess{repository.SectionEstimates: false, repository.SectionUtilFee: false}, http.MethodPost, "/api/util-fee/rows", true},
+		{repository.RoleAdmin, repository.SectionAccess{repository.SectionEstimates: false}, http.MethodGet, "/api/goods-estimates", false},
+		{repository.RoleClient, repository.SectionAccess{repository.SectionEstimates: true}, http.MethodGet, "/api/goods-estimates", true},
+		{repository.RoleCargo, repository.SectionAccess{repository.SectionUtilFee: true}, http.MethodGet, "/api/util-fee", true},
+		{repository.RoleTranslator, repository.SectionAccess{repository.SectionEstimates: true}, http.MethodGet, "/api/code-decisions", false},
+		{repository.RoleTranslator, repository.SectionAccess{repository.SectionEstimates: true}, http.MethodGet, "/api/goods-estimates", false},
+		{repository.RoleTranslator, nil, http.MethodGet, "/api/code-decisions", true},
+	} {
+		server, _ := markingServer(tc.role)
+		server.auth = auth.NewAuthService(sessionUser{user: repository.User{ID: 1, Email: "a@test", Role: tc.role, Access: tc.access}}, time.Hour)
+		response := serveMarking(server, true, httptest.NewRequest(tc.method, tc.path, strings.NewReader("{}")))
+		if (response.Code == http.StatusForbidden) != tc.forbidden || response.Code == http.StatusUnauthorized {
+			t.Errorf("%s %v %s %s: %d %s", tc.role, tc.access, tc.method, tc.path, response.Code, response.Body.String())
+		}
+	}
+	// /api/auth/me отдаёт записи; без записей — {}, не null.
+	for access, want := range map[string]repository.SectionAccess{`"access":{}`: nil, `"access":{"estimates":true}`: {repository.SectionEstimates: true}} {
+		server, _ := markingServer(repository.RoleImporter)
+		server.auth = auth.NewAuthService(sessionUser{user: repository.User{ID: 1, Email: "a@test", Role: repository.RoleImporter, Access: want}}, time.Hour)
+		if response := markingGet(server, "/api/auth/me"); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), access) {
+			t.Errorf("GET /api/auth/me: %d %s, ожидалось %s", response.Code, response.Body.String(), access)
 		}
 	}
 }

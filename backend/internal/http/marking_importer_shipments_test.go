@@ -362,7 +362,7 @@ func TestMarkingImporterShipmentRoutesAccess(t *testing.T) {
 	}
 	for path, want := range map[string]bool{"/api/marking/cargo-stock": true, "/api/marking/importers": true, "/api/marking/importer-shipments": true,
 		"/api/marking/importer-shipments/:id/accept": true, "/api/marking/importersX": false, "/api/marking/importer": false} {
-		if got := sectionAllowed(repository.RoleCargo, http.MethodGet, path); got != want {
+		if got := sectionAllowed(repository.User{Role: repository.RoleCargo}, http.MethodGet, path); got != want {
 			t.Errorf("sectionAllowed(cargo, %s) = %v, ожидалось %v", path, got, want)
 		}
 	}

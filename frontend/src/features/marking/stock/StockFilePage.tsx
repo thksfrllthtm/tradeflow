@@ -6,22 +6,22 @@ import { ArrowLeftIcon } from '@/shared/components/icons'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { Link } from '@/shared/router/Link'
-import { paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { SHORT_TITLES } from '../MarkingPage'
-import { MarkingField, MarkingFile, MarkingRow, markingApi } from '../markingApi'
-import { Shipment, StockRow, shipmentsApi } from '../shipmentsApi'
-import { CodePath } from './CodePath'
+import { MarkingField, MarkingRow } from '../markingApi'
+import { Shipment, StockRow } from '../shipmentsApi'
+import { CodePath, Stops } from './CodePath'
 import { SendBar } from './SendBar'
 import { codesText, dateText, rowMatches, rowsText, stockKey } from './stockModel'
 import { acceptCount, countError, stockSelection, useStockReveal, useStockSelection } from './stockSelection'
+import { StockOrder, StockSide, clientSide } from './stockSide'
 import '@/shared/styles/list-page.css'
 import './Stock.css'
 
 // Строка файла на складе: строка заказа (столбцы), её номер в заказе и коды строки.
 type Line = { row: MarkingRow; no: number; item: StockRow; key: string }
 // rows — весь склад клиента: выбор сверяется со всеми строками, а не только с этим файлом.
-type Data = { file: MarkingFile; rows: StockRow[] }
+type Data = { file: StockOrder; rows: StockRow[] }
 type Load = 'loading' | 'error' | 'missing' | 'ready'
 
 // Наименование и артикул — в закреплённом «Товаре», не в столбцах заказа.
@@ -32,10 +32,10 @@ const NUMERIC_KEYS = new Set(['boxes', 'pairsPerBox', 'totalPairs'])
 // Галочка «частично»: indeterminate задаётся только из кода.
 const mixed = (on: boolean) => (element: HTMLInputElement | null) => { if (element) element.indeterminate = on }
 
-// Файл склада: строки заказа, у которых есть коды, — в порядке заказа; закреплены слева галочка, № и «Товар», справа —
+// Файл склада (клиента или карго — side): строки заказа, у которых есть коды, — в порядке заказа; закреплены слева галочка, № и «Товар», справа —
 // путь кодов строки и «Отправить» (сколько кодов). Выбор — общий со «Складом» (stockSelection), сверяется с остатками
 // всего склада после каждой загрузки. Внизу — полоса отправки (SendBar), как на «Складе».
-export function StockFilePage({ user, fileId, onLogout }: { user: User; fileId: number; onLogout: () => void }) {
+export function StockFilePage({ user, fileId, onLogout, side = clientSide }: { user: User; fileId: number; onLogout: () => void; side?: StockSide }) {
   const [data, setData] = useState<Data | null>(null)
   const [load, setLoad] = useState<Load>('loading')
   const [query, setQuery] = useState('')
@@ -52,15 +52,15 @@ export function StockFilePage({ user, fileId, onLogout }: { user: User; fileId: 
   const fetchFile = useCallback((silent = false) => {
     const id = ++request.current
     if (!silent) setLoad('loading')
-    Promise.all([markingApi.file(fileId), shipmentsApi.stock()])
-      .then(([file, rows]) => {
+    side.loadFile(fileId)
+      .then(({ file, rows }) => {
         if (id !== request.current) return
         stockSelection.reconcile(rows)
         setData({ file, rows })
         setLoad('ready')
       })
       .catch((reason: Error & { status?: number }) => { if (id === request.current && !silent) setLoad(reason.status === 404 ? 'missing' : 'error') })
-  }, [fileId])
+  }, [fileId, side])
   useEffect(() => {
     fetchFile()
     return () => { request.current++ }
@@ -119,22 +119,22 @@ export function StockFilePage({ user, fileId, onLogout }: { user: User; fileId: 
   const example = lines[0]?.item.article
 
   return <main className="app-shell directory-shell">
-    <AppHeader user={user} section="markingStock" onLogout={onLogout} />
+    <AppHeader user={user} section={side.section} onLogout={onLogout} />
     <section className="directory-page stk-page stk-file-page">
       <header className="stk-file-head">
-        <Link className="stk-back" href={paths.markingStock}><ArrowLeftIcon size={14} />Склад</Link>
+        <Link className="stk-back" href={side.home}><ArrowLeftIcon size={14} />Склад</Link>
         {load === 'ready' && file && lines.length > 0 && <div className="stk-file-title">
           <div className="stk-file-title-text">
             <h1 title={file.fileName}>{file.fileName}</h1>
-            <span className="stk-file-title-meta">{[dateText(file.createdAt), rowsText(lines.length)].filter(Boolean).join(', ')}</span>
+            <span className="stk-file-title-meta">{[file.clientName, dateText(file.createdAt), rowsText(lines.length)].filter(Boolean).join(', ')}</span>
           </div>
-          <CodePath counts={counts} variant="head" />
+          <CodePath counts={counts} variant="head" stops={side.stops} />
         </div>}
       </header>
       {load === 'loading' ? <FileSkeleton />
         : load === 'error' ? <Alert action={<Button variant="secondary" size="sm" onClick={() => fetchFile()}>Повторить</Button>}>Не удалось загрузить файл</Alert>
         : nothing ? <section className="card stk-empty">
-          <p>{nothing} <Link className="stk-link" href={paths.markingStock}>Вернуться на склад</Link></p>
+          <p>{nothing} <Link className="stk-link" href={side.home}>Вернуться на склад</Link></p>
         </section>
         : <section className="card stk-file-card">
           <div className="stk-file-tools">
@@ -159,17 +159,17 @@ export function StockFilePage({ user, fileId, onLogout }: { user: User; fileId: 
                     const short = SHORT_TITLES[field.key]
                     return <th key={field.key} scope="col" className={NUMERIC_KEYS.has(field.key) ? 'stk-num' : undefined} title={short ? field.title : undefined}>{short ?? field.title}</th>
                   })}
-                  <th scope="col" className="stk-pin stk-pin-path"><span className="stk-path-heads"><span>На складе</span><span>Ждут</span><span>У карго</span></span></th>
+                  <th scope="col" className="stk-pin stk-pin-path"><span className="stk-path-heads">{side.stops.map((stop) => <span key={stop.key}>{stop.head}</span>)}</span></th>
                   <th scope="col" className="stk-pin stk-pin-send">Отправить</th>
                 </tr></thead>
                 <tbody>
-                  {shown.map((line) => <FileRow key={line.key} line={line} fields={fields} value={selection[line.key]} />)}
+                  {shown.map((line) => <FileRow key={line.key} line={line} fields={fields} stops={side.stops} value={selection[line.key]} />)}
                 </tbody>
               </table>
             </div>}
         </section>}
     </section>
-    {load === 'ready' && data && <SendBar rows={data.rows} fileId={fileId} result={sent} onSent={(shipment) => { setSent(shipment); fetchFile(true) }} onStale={() => fetchFile(true)} />}
+    {load === 'ready' && data && <SendBar side={side} rows={data.rows} fileId={fileId} result={sent} onSent={(shipment) => { setSent(shipment); fetchFile(true) }} onStale={() => fetchFile(true)} />}
   </main>
 }
 
@@ -177,7 +177,7 @@ export function StockFilePage({ user, fileId, onLogout }: { user: User; fileId: 
 const countId = (key: string) => `stk-count-${key.replace(':', '-')}`
 
 // Строка таблицы. value — количество из выбора (нет — строка не выбрана): ввод в одной строке перерисовывает только её.
-const FileRow = memo(function FileRow({ line, fields, value }: { line: Line; fields: MarkingField[]; value: string | undefined }) {
+const FileRow = memo(function FileRow({ line, fields, stops, value }: { line: Line; fields: MarkingField[]; stops: Stops; value: string | undefined }) {
   const { row, no, item, key } = line
   const on = value !== undefined
   const label = [item.name, item.article].filter(Boolean).join(' ')
@@ -194,7 +194,7 @@ const FileRow = memo(function FileRow({ line, fields, value }: { line: Line; fie
       {item.article && <span className="stk-item-article" title={item.article}>{item.article}</span>}
     </th>
     {fields.map((field) => <td key={field.key} className={NUMERIC_KEYS.has(field.key) ? 'stk-num' : undefined}>{row.cells[field.key]?.value}</td>)}
-    <td className="stk-pin stk-pin-path"><CodePath counts={item} variant="cell" /></td>
+    <td className="stk-pin stk-pin-path"><CodePath counts={item} variant="cell" stops={stops} /></td>
     <td className="stk-pin stk-pin-send">
       {item.stock === 0 ? <span className="stk-none">нет на складе</span>
         : on && <div className="stk-send">

@@ -2,7 +2,9 @@ package employees
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -74,6 +76,8 @@ func (f *fakeEmployeeRepository) UpdateUser(_ context.Context, id int64, changes
 			user.Email = strings.ToLower(value.(string))
 		case "role":
 			user.Role = value.(string)
+		case "section_access":
+			user.Access = value.(repository.SectionAccess)
 		case "password_hash":
 			user.PasswordHash = value.(string)
 		case "disabled_at":
@@ -253,5 +257,45 @@ func TestUpdateEmployeeEmail(t *testing.T) {
 	}
 	if _, err := service.Update(context.Background(), testAdmin, testInvoicer.ID, EmployeeUpdate{Email: ptr("not-an-email")}); validationField(err) != "email" {
 		t.Fatalf("an invalid email must be refused, got %v", err)
+	}
+}
+
+// Разделы поверх роли: совпавшие с ролью записи не хранятся, неизвестный раздел — ошибка поля access, у клиента записей
+// нет, смена роли перенормализует записи, сессии при этом не сбрасываются; без записей в JSON — {}, не null.
+func TestUpdateEmployeeAccess(t *testing.T) {
+	repo := newFakeEmployees(testAdmin, testInvoicer)
+	service := &EmployeeService{repository: repo}
+	ctx := context.Background()
+
+	if list, _ := service.List(ctx); len(list) == 0 {
+		t.Fatal("пустой список")
+	} else if text, _ := json.Marshal(list[0]); !strings.Contains(string(text), `"access":{}`) {
+		t.Fatalf("без записей access — {}: %s", text)
+	}
+	updated, err := service.Update(ctx, testAdmin, testInvoicer.ID, EmployeeUpdate{Access: &repository.SectionAccess{
+		repository.SectionEstimates: false, repository.SectionUtilFee: true, repository.SectionNCT: true,
+	}})
+	want := repository.SectionAccess{repository.SectionEstimates: false, repository.SectionNCT: true}
+	if err != nil || !maps.Equal(updated.Access, want) || !maps.Equal(repo.users[testInvoicer.ID].Access, want) {
+		t.Fatalf("записи, совпавшие с ролью, убираются: %+v %v", updated.Access, err)
+	}
+	if _, err := service.Update(ctx, testAdmin, testInvoicer.ID, EmployeeUpdate{Access: &repository.SectionAccess{"marking": true}}); validationField(err) != "access" {
+		t.Fatalf("неизвестный раздел: %v", err)
+	}
+	// Бухгалтеру ролью NTIN открыт, а сметы закрыты: обе записи совпали с новой ролью и убираются.
+	updated, err = service.Update(ctx, testAdmin, testInvoicer.ID, EmployeeUpdate{Role: ptr(repository.RoleAccountant)})
+	if err != nil || !maps.Equal(updated.Access, repository.SectionAccess{}) {
+		t.Fatalf("смена роли перенормализует записи: %+v %v", updated.Access, err)
+	}
+	updated, err = service.Update(ctx, testAdmin, testInvoicer.ID, EmployeeUpdate{Access: &repository.SectionAccess{repository.SectionEstimates: true}})
+	if err != nil || !maps.Equal(updated.Access, repository.SectionAccess{repository.SectionEstimates: true}) {
+		t.Fatalf("бухгалтеру открываются сметы: %+v %v", updated.Access, err)
+	}
+	updated, err = service.Update(ctx, testAdmin, testInvoicer.ID, EmployeeUpdate{Role: ptr(repository.RoleClient), Access: &repository.SectionAccess{repository.SectionUtilFee: true}})
+	if err != nil || updated.Access == nil || len(updated.Access) != 0 {
+		t.Fatalf("у клиента записей нет: %+v %v", updated.Access, err)
+	}
+	if len(repo.loggedOutUsers) != 0 {
+		t.Fatalf("смена доступа не сбрасывает сессии: %v", repo.loggedOutUsers)
 	}
 }

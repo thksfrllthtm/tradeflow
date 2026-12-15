@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canCeramics, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, onlyMarking, onlyShipments, Role, roleLabels, User } from './user'
+import { canCeramics, canChangeAccess, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, onlyMarking, onlyShipments, Role, roleLabels, User } from './user'
 
 const as = (role: Role): User => ({ id: 1, name: 'Сотрудник', email: 'user@example.com', role })
 
@@ -63,6 +63,30 @@ describe('клиент', () => {
   })
   it('у остальных ролей onlyMarking нет', () => {
     for (const role of ['admin', 'invoicer', 'translator', 'broker', 'accountant', 'importer', 'moderator', 'cargo'] as const) expect(onlyMarking(as(role))).toBe(false)
+  })
+})
+
+describe('доступ поверх роли', () => {
+  const withAccess = (role: Role, access: User['access']): User => ({ ...as(role), access })
+
+  it('импортеру выданы сметы и утильсбор — керамика и сверка не открываются', () => {
+    const importer = withAccess('importer', { estimates: true, util_fee: true })
+    expect([canEstimate(importer), canUtilFee(importer), canCeramics(importer), canExportCheck(importer)]).toEqual([true, true, false, false])
+  })
+  it('инвойсеру закрыты сметы', () => {
+    expect(canEstimate(withAccess('invoicer', { estimates: false }))).toBe(false)
+  })
+  it('администратору закрыть нельзя, клиенту и карго — добавить', () => {
+    expect(canEstimate(withAccess('admin', { estimates: false }))).toBe(true)
+    expect(canEstimate(withAccess('client', { estimates: true }))).toBe(false)
+    expect(canTranslate(withAccess('cargo', { translator: true }))).toBe(false)
+  })
+  it('без записей — как у роли', () => {
+    expect([canEstimate(withAccess('broker', null)), canCeramics(withAccess('broker', {})), canTranslate(as('translator')), canUseNCT(as('accountant'))]).toEqual([true, false, true, true])
+  })
+  it('менять доступ можно всем, кроме администратора, клиента и карго', () => {
+    for (const role of ['admin', 'client', 'cargo'] as const) expect(canChangeAccess(role)).toBe(false)
+    for (const role of ['invoicer', 'translator', 'broker', 'accountant', 'importer', 'moderator'] as const) expect(canChangeAccess(role)).toBe(true)
   })
 })
 

@@ -31,15 +31,20 @@ export const inFilesText = (count: number) => `в ${formatRuNumber(count)} ${plu
 // «в 1 строке», «в 2 строках».
 export const inRowsText = (count: number) => `в ${formatRuNumber(count)} ${plural(count, 'строке', 'строках', 'строках')}`
 
+// Получатель передачи в подписях: «Карго» / «Импортёр» (кто), dat — кому, acc — кого (у кого), many — кого нет («Импортёров пока нет»).
+export type Recipient = { nom: string; dat: string; acc: string; many: string }
+export const TO_CARGO: Recipient = { nom: 'Карго', dat: 'карго', acc: 'карго', many: 'карго' }
+export const TO_IMPORTER: Recipient = { nom: 'Импортёр', dat: 'импортёру', acc: 'импортёра', many: 'импортёров' }
+
 // Итог отправки в полосе. Повтор запроса (тот же ключ) возвращает уже созданную передачу с настоящим статусом:
-// карго мог её уже принять или отклонить — тогда показан он, а не «отправлены».
-export function sendResult(shipment: Shipment): { tone: 'ok' | 'error'; title: string; note: string } {
+// получатель мог её уже принять или отклонить — тогда показан он, а не «отправлены». Получатель — в cargo* передачи.
+export function sendResult(shipment: Shipment, to: Recipient = TO_CARGO): { tone: 'ok' | 'error'; title: string; note: string } {
   const cargo = cargoLabel(shipment)
   const codes = shipment.codeCount
-  if (shipment.status === 'accepted') return { tone: 'ok', title: `Карго ${cargo} уже принял эту передачу, ${codesText(codes)}`, note: 'Коды у карго.' }
+  if (shipment.status === 'accepted') return { tone: 'ok', title: `${to.nom} ${cargo} уже принял эту передачу, ${codesText(codes)}`, note: `Коды у ${to.acc}.` }
   // Отклонила система — причина в заголовке, без строки «Причина» (как в баннере «Склада»).
   if (shipment.status === 'rejected') return shipment.rejectedBySystem
     ? { tone: 'error', title: systemRejectedTitle(shipment, codes), note: '' }
-    : { tone: 'error', title: `Карго ${cargo} отклонил эту передачу, ${returnedText(codes)} на склад`, note: shipment.note ? `Причина: «${shipment.note}»` : '' }
-  return { tone: 'ok', title: `${sentText(codes)} карго ${cargo}`, note: 'Карго примет или отклонит передачу. Ответ появится в списке передач.' }
+    : { tone: 'error', title: `${to.nom} ${cargo} отклонил эту передачу, ${returnedText(codes)} на склад`, note: shipment.note ? `Причина: «${shipment.note}»` : '' }
+  return { tone: 'ok', title: `${sentText(codes)} ${to.dat} ${cargo}`, note: `${to.nom} примет или отклонит передачу. Ответ появится в списке передач.` }
 }

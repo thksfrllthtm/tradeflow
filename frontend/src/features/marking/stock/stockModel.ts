@@ -11,19 +11,22 @@ export const stockKey = (row: Pick<StockRow, 'fileId' | 'sourceRow'>) => `${row.
 // Где коды: на складе → ждут приёмки → у карго.
 export type CodeCounts = { stock: number; sent: number; accepted: number }
 
-// Файл склада (заказ): его строки с кодами и суммы по ним.
-export type StockFile = CodeCounts & { fileId: number; fileName: string; fileCreatedAt: string; rows: StockRow[] }
+// Строка склада любой стороны: у карго — ещё клиент заказа (у клиента его нет).
+export type SideRow = StockRow & { clientName?: string }
+
+// Файл склада (заказ): его строки с кодами и суммы по ним; clientName — клиент заказа на складе карго.
+export type StockFile = CodeCounts & { fileId: number; fileName: string; fileCreatedAt: string; clientName?: string; rows: StockRow[] }
 
 const time = (iso: string | null | undefined) => (iso && Date.parse(iso)) || 0
 
 // Файлы из строк склада (сервер отдаёт по строке на строку заказа), новые сверху; без даты — внизу,
 // при равной дате — в порядке сервера.
-export function stockFiles(rows: StockRow[]): StockFile[] {
+export function stockFiles(rows: SideRow[]): StockFile[] {
   const files = new Map<number, StockFile>()
   for (const row of rows) {
     let file = files.get(row.fileId)
     if (!file) {
-      file = { fileId: row.fileId, fileName: row.fileName, fileCreatedAt: row.fileCreatedAt, rows: [], stock: 0, sent: 0, accepted: 0 }
+      file = { fileId: row.fileId, fileName: row.fileName, fileCreatedAt: row.fileCreatedAt, clientName: row.clientName, rows: [], stock: 0, sent: 0, accepted: 0 }
       files.set(row.fileId, file)
     }
     file.rows.push(row)
@@ -61,10 +64,10 @@ export function rowMatches(row: Pick<StockRow, 'name' | 'article'>, query: strin
   return needle === '' || row.name.toLowerCase().includes(needle) || row.article.toLowerCase().includes(needle)
 }
 
-// Поиск файла по имени без учёта регистра.
+// Поиск файла по имени (на складе карго — и по клиенту) без учёта регистра.
 export function fileMatches(file: StockFile, query: string) {
   const needle = query.trim().toLowerCase()
-  return needle === '' || file.fileName.toLowerCase().includes(needle)
+  return needle === '' || file.fileName.toLowerCase().includes(needle) || !!file.clientName?.toLowerCase().includes(needle)
 }
 
 // Подписи с числом: «1 код», «2 кода», «5 кодов».

@@ -166,6 +166,7 @@ func (s *Server) me(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"user": userResponse(currentUser(c))})
 }
 
+// userResponse — сотрудник для фронта; access — разделы поверх роли (пустые записи — {}, не null).
 func userResponse(user repository.User) gin.H {
-	return gin.H{"id": user.ID, "name": user.Name, "email": user.Email, "role": user.Role}
+	return gin.H{"id": user.ID, "name": user.Name, "email": user.Email, "role": user.Role, "access": user.Access}
 }

@@ -22,6 +22,25 @@ describe('router: склад клиента', () => {
   })
 })
 
+describe('router: склад карго и передачи импортёру', () => {
+  it('адреса: склад, файл, передачи импортёрам и от карго — со строкой запроса, как у клиента', () => {
+    expect(paths.cargoStock).toBe('/marking/cargo-stock')
+    expect(paths.cargoStockFile(7)).toBe('/marking/cargo-stock/7')
+    expect(paths.cargoTransfers()).toBe('/marking/cargo-stock/transfers')
+    expect(paths.cargoTransfers({ id: 3, status: 'rejected' })).toBe('/marking/cargo-stock/transfers?id=3&status=rejected')
+    expect(paths.importerShipments()).toBe('/marking/importer-shipments')
+    expect(paths.importerShipments({ status: 'sent' })).toBe('/marking/importer-shipments?status=sent')
+  })
+
+  it('разбор', () => {
+    expect(parseRoute('/marking/cargo-stock')).toEqual({ page: 'cargoStock', fileId: null })
+    expect(parseRoute('/marking/cargo-stock/7')).toEqual({ page: 'cargoStock', fileId: 7 })
+    expect(parseRoute('/marking/cargo-stock/transfers')).toEqual({ page: 'cargoTransfers' })
+    expect(parseRoute('/marking/importer-shipments')).toEqual({ page: 'importerShipments' })
+    expect(parseRoute('/marking/importer-shipments/3')).toBeNull()
+  })
+})
+
 describe('router: строка запроса', () => {
   it('без search — как раньше: тот же путь с другой строкой запроса — ничего (с /x?a=1 на /x адрес не меняется)', () => {
     window.history.replaceState(null, '', '/decisions?status=pending')

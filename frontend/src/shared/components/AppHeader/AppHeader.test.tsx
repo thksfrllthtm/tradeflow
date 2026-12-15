@@ -50,18 +50,27 @@ describe('AppHeader: клиент', () => {
 })
 
 describe('AppHeader: карго', () => {
-  it('в шапке только «Передачи» и профиль: без «Главной», «Маркировок», «Склада», групп разделов и «Справочника»', () => {
+  it('в шапке только «От клиентов», «Склад», «Импортёрам» и профиль: без «Главной», «Маркировок», групп разделов и «Справочника»', () => {
     render(<AppHeader user={user('cargo')} section="markingShipments" onLogout={() => {}} />)
 
     const links = within(screen.getByRole('navigation', { name: 'Разделы' })).getAllByRole('link')
-    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['Передачи', '/marking/shipments']])
-    expect(screen.getByRole('link', { name: 'Передачи' }).getAttribute('aria-current')).toBe('page')
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+      ['От клиентов', '/marking/shipments'], ['Склад', '/marking/cargo-stock'], ['Импортёрам', '/marking/cargo-stock/transfers'],
+    ])
+    expect(screen.getByRole('link', { name: 'От клиентов' }).getAttribute('aria-current')).toBe('page')
+    expect(screen.getByRole('link', { name: 'Склад' }).getAttribute('aria-current')).toBeNull()
     expect(screen.queryByRole('link', { name: 'Главная' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'Маркировки' })).toBeNull()
-    expect(screen.queryByRole('link', { name: 'Склад' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'От карго' })).toBeNull()
     expect(screen.queryByRole('button', { name: /Коды ТН ВЭД|Инструменты|Администрирование/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /Справочник/ })).toBeNull()
     expect(screen.getByRole('button', { name: /Профиль/ })).toBeTruthy()
+  })
+
+  it('открыт склад карго — отмечен «Склад»', () => {
+    render(<AppHeader user={user('cargo')} section="cargoStock" onLogout={() => {}} />)
+
+    expect(screen.getByRole('link', { name: 'Склад' }).getAttribute('aria-current')).toBe('page')
   })
 
   it.each(['admin', 'invoicer', 'importer', 'moderator'] as const)('%s не видит «Склад» и «Передачи»', (role) => {
@@ -69,5 +78,24 @@ describe('AppHeader: карго', () => {
 
     expect(screen.queryByRole('link', { name: 'Склад' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'Передачи' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'От клиентов' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Импортёрам' })).toBeNull()
+  })
+})
+
+describe('AppHeader: импортер', () => {
+  it('рядом с «Маркировками» — «От карго»', () => {
+    render(<AppHeader user={user('importer')} section="importerShipments" onLogout={() => {}} />)
+
+    const links = within(screen.getByRole('navigation', { name: 'Разделы' })).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])
+    const at = links.findIndex(([text]) => text === 'Маркировки')
+    expect(links[at + 1]).toEqual(['От карго', '/marking/importer-shipments'])
+    expect(screen.getByRole('link', { name: 'От карго' }).getAttribute('aria-current')).toBe('page')
+  })
+
+  it.each(['admin', 'invoicer', 'moderator', 'client', 'cargo'] as const)('%s не видит «От карго»', (role) => {
+    render(<AppHeader user={user(role)} section="home" onLogout={() => {}} />)
+
+    expect(screen.queryByRole('link', { name: 'От карго' })).toBeNull()
   })
 })

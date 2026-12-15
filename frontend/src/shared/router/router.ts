@@ -17,6 +17,9 @@ import { useEffect, useState } from 'react'
 //   /marking/stock[/id]      — склад кодов клиента и отправка их карго: файлы или файл (только клиент)
 //   /marking/stock/transfers — история передач клиента: ?id=<передача> — открыта эта, ?status=sent|rejected|accepted — фильтр (только клиент)
 //   /marking/shipments       — передачи кодов, адресованные карго: принять, отклонить, скачать (только карго)
+//   /marking/cargo-stock[/id] — склад карго (коды, принятые от клиентов) и отправка их импортёру: файлы или файл (только карго)
+//   /marking/cargo-stock/transfers — история передач карго импортёрам: ?id= и ?status= — как у клиента (только карго)
+//   /marking/importer-shipments — передачи кодов от карго, адресованные импортёру: принять, отклонить; ?id= и ?status= (только импортёр)
 //   /ceramics[/base]         — подбор наименования и цены керамики (отдельно от смет)
 //   /util-fee                — калькулятор утильсбора
 //   /export-check            — сверка инвойса с экспортной декларацией КНР
@@ -40,6 +43,9 @@ type Route =
   | { page: 'markingStock'; fileId: number | null }
   | { page: 'markingStockTransfers' }
   | { page: 'markingShipments' }
+  | { page: 'cargoStock'; fileId: number | null }
+  | { page: 'cargoTransfers' }
+  | { page: 'importerShipments' }
   | { page: 'ceramics'; tab: 'match' | 'base' }
   | { page: 'utilFee' }
   | { page: 'exportCheck' }
@@ -47,6 +53,17 @@ type Route =
   | { page: 'nct'; batchId: number | null }
   | { page: 'login' }
   | { page: 'register' }
+
+type TransfersQuery = { id?: number; status?: 'sent' | 'rejected' | 'accepted' }
+
+// Адрес списка передач со строкой запроса: ?id= — открыта эта, ?status= — фильтр.
+function transfersPath(path: string, { id, status }: TransfersQuery) {
+  const query = new URLSearchParams()
+  if (id) query.set('id', String(id))
+  if (status) query.set('status', status)
+  const text = query.toString()
+  return text ? `${path}?${text}` : path
+}
 
 export const paths = {
   home: '/',
@@ -64,14 +81,12 @@ export const paths = {
   marking: (id?: number | null) => id ? `/marking/${id}` : '/marking',
   markingStock: '/marking/stock',
   markingStockFile: (id: number) => `/marking/stock/${id}`,
-  markingStockTransfers: ({ id, status }: { id?: number; status?: 'sent' | 'rejected' | 'accepted' } = {}) => {
-    const query = new URLSearchParams()
-    if (id) query.set('id', String(id))
-    if (status) query.set('status', status)
-    const text = query.toString()
-    return text ? `/marking/stock/transfers?${text}` : '/marking/stock/transfers'
-  },
+  markingStockTransfers: (query: TransfersQuery = {}) => transfersPath('/marking/stock/transfers', query),
   markingShipments: '/marking/shipments',
+  cargoStock: '/marking/cargo-stock',
+  cargoStockFile: (id: number) => `/marking/cargo-stock/${id}`,
+  cargoTransfers: (query: TransfersQuery = {}) => transfersPath('/marking/cargo-stock/transfers', query),
+  importerShipments: (query: TransfersQuery = {}) => transfersPath('/marking/importer-shipments', query),
   ceramics: '/ceramics',
   ceramicsBase: '/ceramics/base',
   utilFee: '/util-fee',
@@ -102,6 +117,10 @@ export function parseRoute(pathname: string): Route | null {
   const stockFile = /^\/marking\/stock(?:\/(\d+))?$/.exec(path)
   if (stockFile) return { page: 'markingStock', fileId: stockFile[1] ? Number(stockFile[1]) : null }
   if (path === paths.markingShipments) return { page: 'markingShipments' }
+  if (path === paths.cargoTransfers()) return { page: 'cargoTransfers' }
+  const cargoFile = /^\/marking\/cargo-stock(?:\/(\d+))?$/.exec(path)
+  if (cargoFile) return { page: 'cargoStock', fileId: cargoFile[1] ? Number(cargoFile[1]) : null }
+  if (path === paths.importerShipments()) return { page: 'importerShipments' }
   const markingFile = /^\/marking(?:\/(\d+))?$/.exec(path)
   if (markingFile) return { page: 'marking', fileId: markingFile[1] ? Number(markingFile[1]) : null }
   if (path === paths.ceramics) return { page: 'ceramics', tab: 'match' }

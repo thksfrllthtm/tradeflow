@@ -1,6 +1,46 @@
 export type Role = 'admin' | 'invoicer' | 'translator' | 'broker' | 'accountant' | 'importer' | 'moderator' | 'client' | 'cargo'
 
-export type User = { id: number; name: string; email: string; role: Role }
+// Разделы, которые администратор может добавить или закрыть сотруднику поверх роли.
+export type Section = 'estimates' | 'util_fee' | 'ceramics' | 'export_check' | 'translator' | 'nct'
+
+// Отличия доступа от роли: true — раздел добавлен, false — закрыт; нет ключа — как у роли.
+export type SectionAccess = Partial<Record<Section, boolean>>
+
+export type User = { id: number; name: string; email: string; role: Role; access?: SectionAccess | null }
+
+export const sectionLabels: Record<Section, string> = {
+  estimates: 'Сметы',
+  util_fee: 'Утильсбор',
+  ceramics: 'Керамика',
+  export_check: 'Сверка с экспортной декларацией',
+  translator: 'Переводчик',
+  nct: 'Получение NTIN',
+}
+
+// Роли без доступа к разделу по умолчанию (сервер считает так же).
+const closedByRole: Record<Section, Role[]> = {
+  estimates: ['translator', 'accountant', 'importer', 'client', 'cargo'],
+  util_fee: ['importer', 'client', 'cargo'],
+  ceramics: ['translator', 'accountant', 'broker', 'importer', 'client', 'cargo'],
+  export_check: ['accountant', 'broker', 'importer', 'client', 'cargo'],
+  translator: ['invoicer', 'broker', 'accountant', 'importer', 'moderator', 'client', 'cargo'],
+  nct: ['invoicer', 'translator', 'broker', 'importer', 'moderator', 'client', 'cargo'],
+}
+
+// Базовый доступ роли к разделу — без записей администратора.
+export const roleOpens = (role: Role, section: Section) => !closedByRole[section].includes(role)
+
+// Администратору и клиенту с карго доступ поверх роли не меняется: администратору открыто всё, клиенту и карго — только по роли.
+export const canChangeAccess = (role: Role) => role !== 'admin' && role !== 'client' && role !== 'cargo'
+
+// Открыт ли раздел с учётом роли и записей администратора (на сервере — та же проверка).
+export const sectionOpen = (role: Role, access: SectionAccess | null | undefined, section: Section) => {
+  if (role === 'admin') return true
+  const own = canChangeAccess(role) ? access?.[section] : undefined
+  return own ?? roleOpens(role, section)
+}
+
+const opens = (section: Section) => (user: User) => sectionOpen(user.role, user.access, section)
 
 export const roleLabels: Record<Role, string> = {
   admin: 'Администратор',
@@ -24,28 +64,30 @@ export const onlyMarking = (user: User) => user.role === 'client'
 // Карго открыты только «Передачи»: коды, которые ему отправили клиенты со склада, — принять, отклонить, скачать принятые.
 export const onlyShipments = (user: User) => user.role === 'cargo'
 
-// Раздел «Переводчик» — переводчикам и администратору (на сервере — requireTranslator).
-export const canTranslate = (user: User) => user.role === 'admin' || user.role === 'translator'
+// Шесть разделов ниже открываются по роли, а администратор может добавить или закрыть их сотруднику (sectionOpen).
 
-// «Получение NTIN» — бухгалтерам и администратору (на сервере — requireNCT); настройки и справочники НКТ
+// Раздел «Переводчик» — по роли переводчикам и администратору (на сервере — requireTranslator).
+export const canTranslate = opens('translator')
+
+// «Получение NTIN» — по роли бухгалтерам и администратору (на сервере — requireNCT); настройки и справочники НКТ
 // меняет только администратор.
-export const canUseNCT = (user: User) => user.role === 'admin' || user.role === 'accountant'
+export const canUseNCT = opens('nct')
 
 // «Маркировки» — импортерам, модераторам, клиентам и администратору (на сервере — requireMarking). Импортеру, кроме
 // маркировок, доступны только главная (чат справки) и «Коды ТН ВЭД»; модератору — всё, что инвойсеру; клиенту — только маркировки.
 export const canMark = (user: User) => user.role === 'admin' || user.role === 'importer' || user.role === 'moderator' || user.role === 'client'
 
-// Сметы — всем, кроме переводчика, бухгалтера, импортера, клиента и карго (на сервере — requireEstimates).
-export const canEstimate = (user: User) => user.role !== 'translator' && user.role !== 'accountant' && user.role !== 'importer' && user.role !== 'client' && user.role !== 'cargo'
+// Сметы — по роли всем, кроме переводчика, бухгалтера, импортера, клиента и карго (на сервере — requireEstimates).
+export const canEstimate = opens('estimates')
 
-// Керамика — как сметы, но без брокера (на сервере — requireCeramics).
-export const canCeramics = (user: User) => canEstimate(user) && user.role !== 'broker'
+// Керамика — по роли как сметы, но без брокера (на сервере — requireCeramics); выданные сметы керамику не открывают.
+export const canCeramics = opens('ceramics')
 
 // Справочник товаров и база решений — всем, кроме переводчика, клиента и карго (на сервере — requireNotTranslator).
 export const canSeeCodeBase = (user: User) => user.role !== 'translator' && user.role !== 'client' && user.role !== 'cargo'
 
-// Утильсбор — всем, кроме импортера, клиента и карго (на сервере — белый список requireUser).
-export const canUtilFee = (user: User) => user.role !== 'importer' && user.role !== 'client' && user.role !== 'cargo'
+// Утильсбор — по роли всем, кроме импортера, клиента и карго (на сервере — белый список requireUser).
+export const canUtilFee = opens('util_fee')
 
-// Сверка с экспортной декларацией — всем, кроме бухгалтера, брокера, импортера, клиента и карго (на сервере — requireExportCheck).
-export const canExportCheck = (user: User) => user.role !== 'accountant' && user.role !== 'broker' && user.role !== 'importer' && user.role !== 'client' && user.role !== 'cargo'
+// Сверка с экспортной декларацией — по роли всем, кроме бухгалтера, брокера, импортера, клиента и карго (на сервере — requireExportCheck).
+export const canExportCheck = opens('export_check')

@@ -6,7 +6,7 @@ import { useDialogFocus } from '@/shared/hooks/useDialogFocus'
 import { useEscape } from '@/shared/hooks/useEscape'
 import { Cargo, StockRow } from '../shipmentsApi'
 import { codesText } from './stockModel'
-import { fromFilesText, sendFiles } from './stockSend'
+import { Recipient, TO_CARGO, fromFilesText, sendFiles } from './stockSend'
 import { ShortChange, useStockSelection } from './stockSelection'
 import '@/shared/styles/modal.css'
 
@@ -16,6 +16,8 @@ export type Changed = ShortChange & { label: string; fileName: string }
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 type Props = {
+  // Получатель в подписях; без него — карго.
+  to?: Recipient
   rows: StockRow[]
   cargo: Cargo
   sending: boolean
@@ -28,7 +30,7 @@ type Props = {
 
 // Окно отправки: подтверждение состава, отправка, «на складе меньше кодов». Состав и итог — из текущего выбора.
 // Фокус заперт в окне; Esc и щелчок по затемнению закрывают его, но не во время отправки.
-export function SendDialog({ rows, cargo, sending, error, changes, onSend, onClose }: Props) {
+export function SendDialog({ to = TO_CARGO, rows, cargo, sending, error, changes, onSend, onClose }: Props) {
   const selection = useStockSelection()
   const ref = useDialogFocus<HTMLDivElement>()
   const titleId = useId()
@@ -69,9 +71,9 @@ export function SendDialog({ rows, cargo, sending, error, changes, onSend, onClo
   }}>
     <div className="modal stk-dialog" ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId}>
       {changes === null ? <>
-        <h2 id={titleId} className="stk-dialog-title">Отправить {codesText(total)} {fromFilesText(files.length)} карго {cargo.name}?</h2>
+        <h2 id={titleId} className="stk-dialog-title">Отправить {codesText(total)} {fromFilesText(files.length)} {to.dat} {cargo.name}?</h2>
         <div className="stk-dialog-list">
-          <table className="stk-dialog-table" aria-label="Что уйдёт карго">
+          <table className="stk-dialog-table" aria-label={`Что уйдёт ${to.dat}`}>
             <thead><tr><th scope="col">Файл</th><th scope="col" className="stk-dialog-what">Что отправляем</th><th scope="col" className="stk-dialog-codes">Кодов</th></tr></thead>
             <tbody>{files.map((file) => <tr key={file.fileId}>
               <th scope="row"><span className="stk-dialog-name" title={file.fileName}>{file.fileName}</span></th>
@@ -81,7 +83,7 @@ export function SendDialog({ rows, cargo, sending, error, changes, onSend, onClo
             <tfoot><tr><th scope="row">Всего</th><td /><td className="stk-dialog-codes">{formatRuNumber(total)}</td></tr></tfoot>
           </table>
         </div>
-        <p className="stk-dialog-warn">Отменить передачу после отправки нельзя. Если карго отклонит её, коды вернутся на склад.</p>
+        <p className="stk-dialog-warn">Отменить передачу после отправки нельзя. Если {to.nom.toLowerCase()} отклонит её, коды вернутся на склад.</p>
       </> : <>
         <h2 id={titleId} className="stk-dialog-title">На складе меньше кодов, чем вы отправляете</h2>
         <p className="stk-dialog-lead">Пока вы выбирали, остаток изменился. Мы уменьшили количество, проверьте его.</p>

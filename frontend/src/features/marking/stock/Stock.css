@@ -77,6 +77,8 @@
 /* Отмеченный файл (целиком или частично). */
 .stk-table tbody tr.stk-on > * { background: var(--tf-green-soft); }
 .stk-file-name { display: block; overflow: hidden; color: var(--tf-text); font-size: var(--fs-base); font-weight: 500; line-height: 21px; text-overflow: ellipsis; white-space: nowrap; }
+/* Клиент заказа на складе карго — строкой между именем файла и подписью, обрезается многоточием. */
+.stk-file-client { display: block; overflow: hidden; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
 .stk-file-sub { display: flex; flex-wrap: wrap; gap: 0 12px; min-width: 0; color: var(--tf-muted); font-family: var(--tf-num); font-size: var(--fs-sm); line-height: var(--lh-sm); }
 /* Подписи выбора и отказа важнее числа строк и показаны целиком; дата видна всегда. «, N строк» не обрезается, а
    прячется целиком: она в .stk-file-line вместе с первой подписью — строка высотой в одну строку, с переносом справа

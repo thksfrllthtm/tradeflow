@@ -12,7 +12,7 @@ import { xmasOn } from '@/shared/xmas/season'
 import './AppHeader.css'
 
 // home — главная, на неё ведут логотип и пункт «Главная».
-type AppSection = 'home' | 'estimates' | 'products' | 'nomenclature' | 'trademarks' | 'decisions' | 'ceramics' | 'utilFee' | 'exportCheck' | 'employees' | 'agentLog' | 'userActions' | 'documentsBase' | 'dataUpdates' | 'translator' | 'nct' | 'marking' | 'markingStock' | 'markingShipments'
+type AppSection = 'home' | 'estimates' | 'products' | 'nomenclature' | 'trademarks' | 'decisions' | 'ceramics' | 'utilFee' | 'exportCheck' | 'employees' | 'agentLog' | 'userActions' | 'documentsBase' | 'dataUpdates' | 'translator' | 'nct' | 'marking' | 'markingStock' | 'markingShipments' | 'cargoStock' | 'cargoTransfers' | 'importerShipments'
 type Item = { value: AppSection; label: string; href: string; hint?: string }
 type Group = { label: string; items: Item[] }
 
@@ -58,9 +58,10 @@ function initials(user: User) {
 // курс НБРК с конвертером валют и меню профиля (кто вошёл, Выйти). На узком экране меню переносится на вторую строку.
 export function AppHeader({ user, section, onLogout }: { user: User; section: AppSection; onLogout: () => void }) {
   // Переводчику «Переводчик» — основная работа: ссылка в верхней строке, а не внутри «Инструментов».
-  const translatorOnTop = user.role === 'translator'
+  const translatorOnTop = user.role === 'translator' && canTranslate(user)
   // Импортеру «Маркировки» — основная работа: тоже ссылка в верхней строке; кроме неё — «Главная» и «Коды ТН ВЭД».
-  // Клиенту — только «Маркировки» и «Склад», карго — только «Передачи»: без «Главной», групп разделов и «Справочника».
+  // Импортеру рядом с «Маркировками» — «От карго» (передачи кодов от карго). Клиенту — только «Маркировки» и «Склад»,
+  // карго — «От клиентов», «Склад» и «Импортёрам»: без «Главной», групп разделов и «Справочника».
   const markingOnTop = user.role === 'importer' || onlyMarking(user)
   const client = onlyMarking(user) || onlyShipments(user)
   const allowed = (item: Item) => (item.value !== 'marking' || (canMark(user) && !markingOnTop)) && (item.value !== 'utilFee' || canUtilFee(user)) && (canEstimate(user) || !estimateSections.includes(item.value)) && (canSeeCodeBase(user) || !codeBaseSections.includes(item.value)) && (item.value !== 'exportCheck' || canExportCheck(user)) && (item.value !== 'ceramics' || canCeramics(user)) && (item.value !== 'translator' || (canTranslate(user) && !translatorOnTop)) && (item.value !== 'nct' || canUseNCT(user)) && (!adminSections.includes(item.value) || isAdmin(user))
@@ -118,7 +119,10 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
       {translatorOnTop && link({ value: 'translator', label: 'Переводчик', href: paths.translator() })}
       {markingOnTop && link({ value: 'marking', label: 'Маркировки', href: paths.marking() })}
       {onlyMarking(user) && link({ value: 'markingStock', label: 'Склад', href: paths.markingStock })}
-      {onlyShipments(user) && link({ value: 'markingShipments', label: 'Передачи', href: paths.markingShipments })}
+      {user.role === 'importer' && link({ value: 'importerShipments', label: 'От карго', href: paths.importerShipments() })}
+      {onlyShipments(user) && link({ value: 'markingShipments', label: 'От клиентов', href: paths.markingShipments })}
+      {onlyShipments(user) && link({ value: 'cargoStock', label: 'Склад', href: paths.cargoStock })}
+      {onlyShipments(user) && link({ value: 'cargoTransfers', label: 'Импортёрам', href: paths.cargoTransfers() })}
       {menus.map((menu) => {
         // Открыта страница из группы — группа подсвечена, а рядом с её названием видно, какая именно страница.
         const current = menu.items.find((item) => item.value === section)

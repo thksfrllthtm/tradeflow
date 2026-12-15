@@ -3,11 +3,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { User } from '@/shared/types/user'
+import { CargoStockRow, ImporterShipment, importerShipmentsApi } from '../importerShipmentsApi'
 import { MarkingFile, MarkingRow, markingApi } from '../markingApi'
 import { Cargo, Shipment, StockRow, shipmentsApi } from '../shipmentsApi'
 import { StockFilePage } from './StockFilePage'
 import { StockPage } from './StockPage'
 import { stockSelection } from './stockSelection'
+import { cargoSide } from './stockSide'
 
 // Сеть подменена; шапка с курсами валют не нужна — заглушка.
 vi.mock('../shipmentsApi', async (importOriginal) => {
@@ -18,6 +20,7 @@ vi.mock('../markingApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../markingApi')>()
   return { markingApi: { ...actual.markingApi, file: vi.fn(), files: vi.fn() } }
 })
+vi.mock('../importerShipmentsApi', () => ({ importerShipmentsApi: { stock: vi.fn(), shipments: vi.fn(), importers: vi.fn(), send: vi.fn(), byKey: vi.fn() } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
 // Настоящая отправка: ответы сервера идут через request() с подменённым fetch — тест увидит неверный формат тела.
@@ -680,5 +683,74 @@ describe('отправка', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(within(bar()).queryByRole('button', { name: /Отправить/ })).toBeNull()
     expect(document.activeElement).toBe(bar())
+  })
+})
+
+describe('склад карго: отправка импортёру', () => {
+  const LEE = { id: 21, name: 'Ли Импорт' }
+  const cargoRow = (fileId: number, sourceRow: number, atCargo: number): CargoStockRow => ({
+    fileId, sourceRow, fileName: FILES[fileId][0], fileCreatedAt: FILES[fileId][1], clientName: 'ИП Сёмин', name: GOODS[`${fileId}:${sourceRow}`][0],
+    article: GOODS[`${fileId}:${sourceRow}`][1], sizes: '', atCargo, sent: 0, accepted: 0,
+  })
+  const toImporter = (extra: Partial<ImporterShipment> = {}): ImporterShipment => ({
+    id: 12, status: 'sent', note: '', rejectedBySystem: false, cargoId: 5, cargoName: 'Урумчи Логистик', cargoDeleted: false, importerId: 21, importerName: 'Ли Импорт',
+    importerDeleted: false, codeCount: 40, createdAt: '2026-12-15T08:00:00Z', decidedAt: null, items: [{ fileId: 2, fileName: FILES[2][0], sourceRow: 1, name: '', article: '', sizes: '', count: 40 }], ...extra,
+  })
+  const importer = vi.mocked(importerShipmentsApi)
+  const cargoBar = () => screen.getByRole('region', { name: 'Отправка импортёру' })
+
+  beforeEach(() => {
+    importer.stock.mockResolvedValue([cargoRow(2, 1, 40), cargoRow(1, 1, 30)])
+    importer.shipments.mockResolvedValue([])
+    importer.importers.mockResolvedValue([LEE, { id: 22, name: 'Восток Импорт' }])
+    importer.byKey.mockResolvedValue(null)
+  })
+
+  async function openCargo() {
+    const actor = userEvent.setup()
+    render(<StockPage side={cargoSide} user={{ ...client, role: 'cargo' }} onLogout={() => undefined} />)
+    await screen.findByRole('region', { name: 'Файлы' })
+    return actor
+  }
+
+  it('импортёр выбирается в полосе, отправка — importerShipmentsApi.send с выбранным импортёром и ключом; итог — импортёру, ссылка на передачи импортёрам', async () => {
+    importer.send.mockResolvedValue(toImporter())
+    const actor = await openCargo()
+    expect(within(cargoBar()).getAllByRole('listitem')[1].textContent).toBe('2Выберите импортёра')
+
+    await actor.click(screen.getByRole('checkbox', { name: `Отметить файл ${FILES[2][0]}` }))
+    await actor.click(within(cargoBar()).getByRole('button', { name: 'Импортёр: не выбрано' }))
+    await actor.click(within(cargoBar()).getByRole('radio', { name: 'Ли Импорт' }))
+    await actor.click(within(cargoBar()).getByRole('button', { name: 'Отправить 40 кодов' }))
+    expect(within(dialog()).getByRole('heading', { name: 'Отправить 40 кодов из 1 файла импортёру Ли Импорт?' })).toBeTruthy()
+    expect(within(dialog()).getByText('Отменить передачу после отправки нельзя. Если импортёр отклонит её, коды вернутся на склад.')).toBeTruthy()
+
+    await actor.click(within(dialog()).getByRole('button', { name: 'Отправить 40 кодов' }))
+    expect(importer.send).toHaveBeenCalledTimes(1)
+    expect(importer.send.mock.calls[0].slice(0, 2)).toEqual([21, [{ fileId: 2, sourceRow: 1, count: 40 }]])
+    expect(importer.send.mock.calls[0][2]).toMatch(/^[A-Za-z0-9_-]{1,64}$/)
+    expect(send).not.toHaveBeenCalled()
+    const status = within(cargoBar()).getByRole('status')
+    expect(status.textContent).toContain('40 кодов отправлены импортёру Ли Импорт')
+    expect(status.textContent).toContain('Импортёр примет или отклонит передачу.')
+    expect(within(status).getByRole('link', { name: 'Открыть передачу' }).getAttribute('href')).toBe('/marking/cargo-stock/transfers?id=12')
+  })
+
+  it('ответ потерян — перед новой отправкой передача ищется importerShipmentsApi.byKey; найдена — это итог', async () => {
+    importer.send.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    stockSelection.add([{ fileId: 2, sourceRow: 1, count: 40 }])
+    stockSelection.setCargo(LEE)
+    const actor = await openCargo()
+    await actor.click(within(cargoBar()).getByRole('button', { name: 'Отправить 40 кодов' }))
+    await actor.click(within(dialog()).getByRole('button', { name: 'Отправить 40 кодов' }))
+    expect(within(dialog()).getByRole('alert').textContent).toBe('Не удалось отправить. Проверьте список передач и попробуйте снова.')
+    const key = importer.send.mock.calls[0][2]
+
+    importer.byKey.mockResolvedValue(toImporter({ status: 'accepted' }))
+    await actor.click(within(dialog()).getByRole('button', { name: 'Отправить 40 кодов' }))
+    expect(importer.byKey).toHaveBeenCalledWith(key)
+    expect(byKey).not.toHaveBeenCalled()
+    expect(importer.send).toHaveBeenCalledTimes(1)
+    expect(within(cargoBar()).getByRole('status').textContent).toContain('Импортёр Ли Импорт уже принял эту передачу, 40 кодов')
   })
 })

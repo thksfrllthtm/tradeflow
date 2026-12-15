@@ -14,9 +14,11 @@ vi.mock('@/features/auth/authApi', () => ({ authApi: { me: vi.fn(), logout: vi.f
 vi.mock('@/features/auth/LoginPage', () => ({ LoginPage: ({ onLogin }: { onLogin: (user: User) => void }) => <button onClick={() => onLogin(client)}>Войти</button> }))
 vi.mock('@/features/home/HomePage', () => ({ HomePage: () => <p>Главная</p> }))
 vi.mock('@/features/marking/MarkingListPage', () => ({ MarkingListPage: () => <p>Список маркировок</p> }))
-vi.mock('@/features/marking/stock/TransfersPage', () => ({ TransfersPage: () => <p>Передачи клиента</p> }))
-vi.mock('@/features/marking/stock/StockFilePage', () => ({ StockFilePage: ({ fileId }: { fileId: number }) => <p>Файл склада {fileId}</p> }))
-vi.mock('@/features/marking/stock/StockPage', () => ({ StockPage: ({ onLogout }: { onLogout: () => void }) => <><p>Склад клиента</p><button onClick={onLogout}>Выйти</button></> }))
+vi.mock('@/features/marking/stock/TransfersPage', () => ({
+  TransfersPage: () => <p>Передачи клиента</p>, CargoTransfersPage: () => <p>Передачи импортёрам</p>, ImporterShipmentsPage: () => <p>Передачи от карго</p>,
+}))
+vi.mock('@/features/marking/stock/StockFilePage', () => ({ StockFilePage: ({ fileId, side }: { fileId: number; side?: { section: string } }) => <p>{side?.section === 'cargoStock' ? 'Файл склада карго' : 'Файл склада'} {fileId}</p> }))
+vi.mock('@/features/marking/stock/StockPage', () => ({ StockPage: ({ onLogout, side }: { onLogout: () => void; side?: { section: string } }) => <><p>{side?.section === 'cargoStock' ? 'Склад карго' : 'Склад клиента'}</p><button onClick={onLogout}>Выйти</button></> }))
 vi.mock('@/features/marking/MarkingShipmentsPage', () => ({ MarkingShipmentsPage: () => <p>Передачи карго</p> }))
 
 const me = vi.mocked(authApi.me)
@@ -31,7 +33,7 @@ async function open(path: string, role: Role) {
 }
 
 describe('App: перенаправления клиента', () => {
-  it.each(['/', '/estimates/goods', '/decisions', '/marking-rules', '/нет-такой'])('клиент на %s — в списке маркировок', async (path) => {
+  it.each(['/', '/estimates/goods', '/decisions', '/marking-rules', '/marking/cargo-stock', '/marking/cargo-stock/transfers', '/нет-такой'])('клиент на %s — в списке маркировок', async (path) => {
     await open(path, 'client')
     expect(await screen.findByText('Список маркировок')).toBeTruthy()
     expect(window.location.pathname).toBe('/marking')
@@ -130,7 +132,7 @@ describe('App: перенаправления клиента', () => {
 })
 
 describe('App: перенаправления карго', () => {
-  it.each(['/', '/marking', '/marking/12', '/marking/stock', '/marking/stock/12', '/marking/stock/transfers', '/estimates/goods', '/decisions', '/marking-rules', '/нет-такой'])('карго на %s — в передачах', async (path) => {
+  it.each(['/', '/marking', '/marking/12', '/marking/stock', '/marking/stock/12', '/marking/stock/transfers', '/marking/importer-shipments', '/estimates/goods', '/decisions', '/marking-rules', '/нет-такой'])('карго на %s — в передачах', async (path) => {
     await open(path, 'cargo')
     expect(await screen.findByText('Передачи карго')).toBeTruthy()
     expect(window.location.pathname).toBe('/marking/shipments')
@@ -141,6 +143,38 @@ describe('App: перенаправления карго', () => {
     expect(await screen.findByText('Передачи карго')).toBeTruthy()
     expect(window.location.pathname).toBe('/marking/shipments')
   })
+
+  it('карго на /marking/cargo-stock — на своём складе', async () => {
+    await open('/marking/cargo-stock', 'cargo')
+    expect(await screen.findByText('Склад карго')).toBeTruthy()
+    expect(window.location.pathname).toBe('/marking/cargo-stock')
+  })
+
+  it('карго на /marking/cargo-stock/12 — в файле своего склада', async () => {
+    await open('/marking/cargo-stock/12', 'cargo')
+    expect(await screen.findByText('Файл склада карго 12')).toBeTruthy()
+    expect(window.location.pathname).toBe('/marking/cargo-stock/12')
+  })
+
+  it.each(['/marking/cargo-stock/transfers', '/marking/cargo-stock/transfers?id=5&status=rejected'])('карго на %s — в передачах импортёрам', async (path) => {
+    await open(path, 'cargo')
+    expect(await screen.findByText('Передачи импортёрам')).toBeTruthy()
+    expect(window.location.pathname + window.location.search).toBe(path)
+  })
+})
+
+describe('App: передачи от карго — только импортеру', () => {
+  it.each(['/marking/importer-shipments', '/marking/importer-shipments?id=5&status=sent'])('импортер на %s — остаётся', async (path) => {
+    await open(path, 'importer')
+    expect(await screen.findByText('Передачи от карго')).toBeTruthy()
+    expect(window.location.pathname + window.location.search).toBe(path)
+  })
+
+  it.each([['admin', '/'], ['invoicer', '/'], ['moderator', '/'], ['client', '/marking']] as [Role, string][])('%s на /marking/importer-shipments — на стартовой', async (role, start) => {
+    await open('/marking/importer-shipments', role)
+    await waitFor(() => expect(window.location.pathname).toBe(start))
+    expect(screen.queryByText('Передачи от карго')).toBeNull()
+  })
 })
 
 describe('App: склад и передачи — не для сотрудников', () => {
@@ -148,11 +182,14 @@ describe('App: склад и передачи — не для сотрудник
     ['invoicer', '/marking/stock'], ['invoicer', '/marking/stock/12'], ['invoicer', '/marking/stock/transfers'], ['invoicer', '/marking/shipments'],
     ['importer', '/marking/stock'], ['importer', '/marking/stock/12'], ['importer', '/marking/shipments'],
     ['admin', '/marking/stock'], ['admin', '/marking/stock/12'], ['admin', '/marking/stock/transfers'], ['admin', '/marking/shipments'],
+    ['invoicer', '/marking/cargo-stock'], ['importer', '/marking/cargo-stock/12'], ['admin', '/marking/cargo-stock'], ['admin', '/marking/cargo-stock/transfers'],
   ] as [Role, string][])('%s на %s — на главной', async (role, path) => {
     await open(path, role)
     expect(await screen.findByText('Главная')).toBeTruthy()
     expect(window.location.pathname).toBe('/')
     expect(screen.queryByText('Склад клиента')).toBeNull()
+    expect(screen.queryByText('Склад карго')).toBeNull()
+    expect(screen.queryByText('Передачи импортёрам')).toBeNull()
     expect(screen.queryByText(/Файл склада/)).toBeNull()
     expect(screen.queryByText('Передачи карго')).toBeNull()
     expect(screen.queryByText('Передачи клиента')).toBeNull()

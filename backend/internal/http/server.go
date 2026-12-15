@@ -264,9 +264,9 @@ func (s *Server) Router() *gin.Engine {
 	trademarkRoutes.GET("/source", s.requireAdmin, s.trademarkSource)
 
 	// Калькулятор утильсбора (перечень № 689, Методика № 448) — справочник в коде, без БД.
-	router.GET("/api/util-fee", s.requireUser, s.listUtilFee)
-	router.POST("/api/util-fee", s.requireUser, s.calculateUtilFee)
-	router.POST("/api/util-fee/rows", s.requireUser, s.calculateUtilFeeRows)
+	router.GET("/api/util-fee", s.requireUser, s.requireUtilFee, s.listUtilFee)
+	router.POST("/api/util-fee", s.requireUser, s.requireUtilFee, s.calculateUtilFee)
+	router.POST("/api/util-fee/rows", s.requireUser, s.requireUtilFee, s.calculateUtilFeeRows)
 	router.GET("/api/util-fee/sources", s.requireUser, s.requireAdmin, s.utilFeeSources)
 
 	kzRates := router.Group("/api/tnved-kz-rates")

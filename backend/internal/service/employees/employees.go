@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -22,6 +23,8 @@ type Employee struct {
 	Role      string `json:"role"`
 	Disabled  bool   `json:"disabled"`
 	CreatedAt string `json:"createdAt"`
+	// Разделы, открытые или закрытые поверх роли (без записей — {}, не null).
+	Access repository.SectionAccess `json:"access"`
 	// Сколько смет товаров у сотрудника.
 	EstimateCount int64 `json:"estimateCount"`
 }
@@ -40,6 +43,8 @@ type EmployeeUpdate struct {
 	Role     *string `json:"role"`
 	Disabled *bool   `json:"disabled"`
 	Password *string `json:"password"`
+	// Access заменяет записи разделов поверх роли целиком.
+	Access *repository.SectionAccess `json:"access"`
 }
 
 type employeeRepository interface {
@@ -181,6 +186,24 @@ func (s *EmployeeService) Update(ctx context.Context, actor repository.User, id 
 		changes["role"] = *update.Role
 		losesAdmin = target.IsAdmin()
 	}
+	// Записи разделов — под новую роль: пришли новые или сменилась роль (совпавшие с ролью убираются, у администратора,
+	// клиента и карго записей нет). Сессии не сбрасываются: сотрудник читается из БД на каждый запрос.
+	if role, roleChanged := changes["role"].(string); update.Access != nil || roleChanged {
+		if !roleChanged {
+			role = target.Role
+		}
+		source := target.Access
+		if update.Access != nil {
+			source = *update.Access
+		}
+		access, err := repository.NormalizeAccess(role, source)
+		if err != nil {
+			return Employee{}, &service.ValidationError{Field: "access", Message: "Неизвестный раздел"}
+		}
+		if !maps.Equal(access, target.Access) {
+			changes["section_access"] = access
+		}
+	}
 	if update.Disabled != nil && *update.Disabled != (target.DisabledAt != nil) {
 		if *update.Disabled {
 			if id == actor.ID {
@@ -235,7 +258,7 @@ func (s *EmployeeService) Update(ctx context.Context, actor repository.User, id 
 func employeeFromUser(user repository.User) Employee {
 	return Employee{
 		ID: user.ID, Name: user.Name, Email: user.Email, Role: user.Role,
-		Disabled: user.DisabledAt != nil, CreatedAt: user.CreatedAt.UTC().Format(time.RFC3339),
+		Disabled: user.DisabledAt != nil, CreatedAt: user.CreatedAt.UTC().Format(time.RFC3339), Access: user.Access,
 	}
 }
 

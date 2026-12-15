@@ -1,9 +1,10 @@
 import { request } from '@/shared/api/client'
-import { Role } from '@/shared/types/user'
+import { Role, SectionAccess } from '@/shared/types/user'
 
-export type Employee = { id: number; name: string; email: string; role: Role; disabled: boolean; createdAt: string; estimateCount: number }
+// access — отличия доступа к разделам от роли; PATCH заменяет их целиком.
+export type Employee = { id: number; name: string; email: string; role: Role; access?: SectionAccess | null; disabled: boolean; createdAt: string; estimateCount: number }
 type EmployeeInput = { name: string; email: string; password: string; role: Role }
-export type EmployeeUpdate = Partial<{ name: string; email: string; role: Role; disabled: boolean; password: string }>
+export type EmployeeUpdate = Partial<{ name: string; email: string; role: Role; disabled: boolean; password: string; access: SectionAccess }>
 
 // Управление сотрудниками — только для администратора (/api/employees).
 export const employeesApi = {

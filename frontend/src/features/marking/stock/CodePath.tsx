@@ -4,13 +4,22 @@ import { CodeCounts } from './stockModel'
 
 // Путь кодов из трёх остановок: на складе → ждут приёмки → у карго. Кружок — цвет остановки (у карго — с галочкой),
 // пустая — полый кружок; между остановками — линия. Сетка столбцов одна у итогов и у строк файлов (Stock.css).
-const STOPS = [
-  { key: 'stock', title: 'На складе', short: 'на складе', caption: 'можно отправить' },
-  { key: 'sent', title: 'Ждут приёмки', short: 'ждут', caption: 'карго ещё не ответил' },
-  { key: 'accepted', title: 'У карго', short: 'у карго', caption: 'приняты' },
-] as const
+// Ключи остановок (цвет и число) одни у обеих сторон склада, подписи — свои; head — шапка столбца пути в таблице файла.
+type Stop = keyof CodeCounts
+export type Stops = readonly { key: Stop; title: string; short: string; caption: string; head: string }[]
 
-type Stop = (typeof STOPS)[number]['key']
+export const CLIENT_STOPS: Stops = [
+  { key: 'stock', title: 'На складе', short: 'на складе', caption: 'можно отправить', head: 'На складе' },
+  { key: 'sent', title: 'Ждут приёмки', short: 'ждут', caption: 'карго ещё не ответил', head: 'Ждут' },
+  { key: 'accepted', title: 'У карго', short: 'у карго', caption: 'приняты', head: 'У карго' },
+]
+
+// Склад карго: у карго → ждут приёмки импортёром → у импортёра.
+export const CARGO_STOPS: Stops = [
+  { key: 'stock', title: 'У карго', short: 'у карго', caption: 'можно отправить', head: 'У карго' },
+  { key: 'sent', title: 'Ждут приёмки', short: 'ждут', caption: 'импортёр ещё не ответил', head: 'Ждут' },
+  { key: 'accepted', title: 'У импортёра', short: 'у импортёра', caption: 'приняты', head: 'У импортёра' },
+]
 
 function StopDot({ stop, empty }: { stop: Stop; empty?: boolean }) {
   return <span className={empty ? 'stk-dot empty' : `stk-dot ${stop}`} aria-hidden="true">{!empty && stop === 'accepted' && <CheckIcon size={10} />}</span>
@@ -19,12 +28,12 @@ function StopDot({ stop, empty }: { stop: Stop; empty?: boolean }) {
 // Варианты: total — итоги над списком файлов: название остановки сверху, крупное число, пояснение снизу, пустая — серый 0;
 // без варианта — строка файла на «Складе»: «240 на складе»; head — то же крупно, в шапке страницы файла; cell — ячейка
 // строки файла: только число (подпись — в шапке столбца и для диктора). Кроме total, пустая остановка — полый кружок
-// без числа (число — только для диктора).
-export function CodePath({ counts, variant }: { counts: CodeCounts; variant?: 'total' | 'head' | 'cell' }) {
+// без числа (число — только для диктора). stops — подписи стороны склада, без них — клиента.
+export function CodePath({ counts, variant, stops = CLIENT_STOPS }: { counts: CodeCounts; variant?: 'total' | 'head' | 'cell'; stops?: Stops }) {
   return <div className={variant ? `stk-path ${variant}` : 'stk-path'}>
-    {STOPS.map((stop, index) => {
+    {stops.map((stop, index) => {
       const count = counts[stop.key]
-      const line = index < STOPS.length - 1 && <span className="stk-line" aria-hidden="true" />
+      const line = index < stops.length - 1 && <span className="stk-line" aria-hidden="true" />
       if (variant === 'total') return <div key={stop.key} className="stk-stop">
         <span className="stk-stop-title">{stop.title}</span>
         <span className="stk-stop-track">
@@ -49,10 +58,10 @@ export function CodePath({ counts, variant }: { counts: CodeCounts; variant?: 't
 export function CodePathLegend() {
   const texts = ['коды готовы, можно отправить', 'карго ещё не ответил', 'коды приняты']
   return <ol className="stk-path stk-legend">
-    {STOPS.map((stop, index) => <li key={stop.key} className="stk-stop">
+    {CLIENT_STOPS.map((stop, index) => <li key={stop.key} className="stk-stop">
       <span className="stk-stop-track">
         <StopDot stop={stop.key} empty />
-        {index < STOPS.length - 1 && <span className="stk-line" aria-hidden="true" />}
+        {index < CLIENT_STOPS.length - 1 && <span className="stk-line" aria-hidden="true" />}
       </span>
       <span className="stk-legend-text"><b>{stop.title}:</b> {texts[index]}</span>
     </li>)}

@@ -3,17 +3,23 @@ import { Button } from '@/shared/components/Button/Button'
 import { AlertCircleIcon, CheckIcon, ChevronDownIcon } from '@/shared/components/icons'
 import { useDismiss } from '@/shared/hooks/useDismiss'
 import { Link } from '@/shared/router/Link'
-import { navigate, paths } from '@/shared/router/router'
-import { Cargo, SendError, Shipment, StockRow, shipmentsApi } from '../shipmentsApi'
+import { navigate } from '@/shared/router/router'
+import { Cargo, SendError, Shipment, StockRow } from '../shipmentsApi'
 import { codesText, filesText, rowsText, stockFiles, stockKey } from './stockModel'
-import { inFilesText, inRowsText, sendResult } from './stockSend'
+import { Recipient, inFilesText, inRowsText, sendResult } from './stockSend'
 import { filePick, requestSign, selectionErrors, selectionSummary, sendItems, stockSelection, useStockCargo, useStockSelection } from './stockSelection'
 import { Changed, SendDialog } from './SendDialog'
+import { StockSide, clientSide } from './stockSide'
 
 const NETWORK = 'Не удалось отправить. Проверьте список передач и попробуйте снова.'
 const UNCHECKED = 'Не удалось проверить, создана ли прошлая передача. Проверьте связь и попробуйте снова.'
 
+// «импортёров» → «Импортёров».
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+
 type Props = {
+  // Сторона склада: получатели, отправка, проверка по ключу, адреса и подписи; без неё — клиент.
+  side?: StockSide
   // Весь склад клиента в порядке сервера: выбор может быть из разных файлов.
   rows: StockRow[]
   // Страница файла — его id; на «Складе» нет.
@@ -33,7 +39,8 @@ type Mode = '' | 'pick' | 'need'
 // (stockSelection). Отправка — одним запросом с ключом повтора: пока не пришёл успех и не изменились карго, состав или
 // количество, повтор уходит с тем же ключом. Ответ потерялся (сбой сети) — до новой отправки полоса узнаёт у сервера,
 // создана ли передача с прежним ключом: перед отправкой и тихо, когда полоса появилась или склад перечитан.
-export function SendBar({ rows, fileId, result, onSent, onStale }: Props) {
+export function SendBar({ side = clientSide, rows, fileId, result, onSent, onStale }: Props) {
+  const to = side.to
   const selection = useStockSelection()
   const cargo = useStockCargo()
   const [cargos, setCargos] = useState<Cargo[] | null>(null)
@@ -61,8 +68,8 @@ export function SendBar({ rows, fileId, result, onSent, onStale }: Props) {
 
   const loadCargos = useCallback(() => {
     setCargosFailed(false)
-    shipmentsApi.cargos().then(setCargos, () => setCargosFailed(true))
-  }, [])
+    side.recipients().then(setCargos, () => setCargosFailed(true))
+  }, [side])
   // Список карго — один раз, когда полоса появилась.
   useEffect(() => {
     if (!visible || asked.current) return
@@ -106,7 +113,7 @@ export function SendBar({ rows, fileId, result, onSent, onStale }: Props) {
     const first = errors[0]
     if (!first) return
     stockSelection.reveal(stockKey(first))
-    if (first.fileId !== fileId) navigate(paths.markingStockFile(first.fileId))
+    if (first.fileId !== fileId) navigate(side.fileHref(first.fileId))
   }
 
   function start() {
@@ -134,7 +141,7 @@ export function SendBar({ rows, fileId, result, onSent, onStale }: Props) {
   // Создана ли передача с ключом, ответ на который потерян: найдена — итог; нет — признак снят. Ошибка — бросает,
   // признак остаётся. Одновременно идёт одна проверка.
   function recheck(key: string) {
-    checking.current ??= shipmentsApi.byKey(key).then((found) => {
+    checking.current ??= side.byKey(key).then((found) => {
       if (found) { finish(found); return 'found' as const }
       stockSelection.confirm(key)
       return 'none' as const
@@ -171,7 +178,7 @@ export function SendBar({ rows, fileId, result, onSent, onStale }: Props) {
         if (found === 'found') return
       }
       // Подпись та же — тот же ключ (вдруг первый запрос ещё дойдёт), изменилась — новый.
-      const shipment = await shipmentsApi.send(dialog.id, items, stockSelection.requestKey(requestSign(dialog.id, items)))
+      const shipment = await side.send(dialog.id, items, stockSelection.requestKey(requestSign(dialog.id, items)))
       finish(shipment)
     } catch (reason) {
       const failure = reason as SendError
@@ -198,10 +205,10 @@ export function SendBar({ rows, fileId, result, onSent, onStale }: Props) {
 
   const current = !picked ? 1 : !cargo ? 2 : errors.length > 0 ? 0 : 3
   const step = (n: number) => ({ className: 'stk-step', 'aria-current': current === n ? 'step' as const : undefined })
-  const outcome = result && sendResult(result)
+  const outcome = result && sendResult(result, to)
 
   return <>
-    {visible && <section ref={section} tabIndex={-1} className={['stk-bar', outcome?.tone].filter(Boolean).join(' ')} aria-label="Отправка карго">
+    {visible && <section ref={section} tabIndex={-1} className={['stk-bar', outcome?.tone].filter(Boolean).join(' ')} aria-label={`Отправка ${to.dat}`}>
       {/* Итог — в области, которая есть всё время: диктор озвучит его появление. */}
       <div className="stk-result" role="status">
         {result && outcome && <>
@@ -210,7 +217,7 @@ export function SendBar({ rows, fileId, result, onSent, onStale }: Props) {
             <div className="stk-step-title">{outcome.title}</div>
             {outcome.note && <div className="stk-step-sub">{outcome.note}</div>}
           </div>
-          <Link className="secondary stk-button-link" href={paths.markingStockTransfers({ id: result.id })}>Открыть передачу</Link>
+          <Link className="secondary stk-button-link" href={side.transfersHref({ id: result.id })}>Открыть передачу</Link>
         </>}
       </div>
       {!result && <ol className="stk-steps">
@@ -239,10 +246,10 @@ export function SendBar({ rows, fileId, result, onSent, onStale }: Props) {
         <li {...step(2)}>
           {!picked || noCargos ? <>
             <Mark state="todo" n={2} />
-            <span className="stk-step-hint">{picked ? 'Карго пока нет, обратитесь в TradeFlow' : 'Выберите карго'}</span>
+            <span className="stk-step-hint">{picked ? `${capital(to.many)} пока нет, обратитесь в TradeFlow` : `Выберите ${to.acc}`}</span>
           </> : <>
             <Mark state={cargo ? 'done' : 'now'} n={2} />
-            <CargoPicker cargos={cargos} failed={cargosFailed} cargo={cargo} mode={mode} onMode={setMode} onRetry={loadCargos} />
+            <CargoPicker to={to} cargos={cargos} failed={cargosFailed} cargo={cargo} mode={mode} onMode={setMode} onRetry={loadCargos} />
           </>}
         </li>
         <li {...step(3)}>
@@ -255,7 +262,7 @@ export function SendBar({ rows, fileId, result, onSent, onStale }: Props) {
         </li>
       </ol>}
     </section>}
-    {dialog && <SendDialog rows={rows} cargo={dialog} sending={sending} error={error} changes={changes} onSend={() => void send()} onClose={close} />}
+    {dialog && <SendDialog to={to} rows={rows} cargo={dialog} sending={sending} error={error} changes={changes} onSend={() => void send()} onClose={close} />}
   </>
 }
 
@@ -266,11 +273,11 @@ function Mark({ state, n }: { state: 'todo' | 'now' | 'done' | 'error'; n: numbe
   return <span className={`stk-mark ${state}`}>{n}</span>
 }
 
-type PickerProps = { cargos: Cargo[] | null; failed: boolean; cargo: Cargo | null; mode: Mode; onMode: (mode: Mode) => void; onRetry: () => void }
+type PickerProps = { to: Recipient; cargos: Cargo[] | null; failed: boolean; cargo: Cargo | null; mode: Mode; onMode: (mode: Mode) => void; onRetry: () => void }
 
 // Выбор карго: кнопка-список, список открывается вверх. Открыт кнопкой «Отправить» без карго (need) — с подсказкой
 // и жёлтой кнопкой. Выбор закрывает список и возвращает фокус на кнопку; Esc и щелчок мимо — закрывают.
-function CargoPicker({ cargos, failed, cargo, mode, onMode, onRetry }: PickerProps) {
+function CargoPicker({ to, cargos, failed, cargo, mode, onMode, onRetry }: PickerProps) {
   const wrap = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -306,19 +313,19 @@ function CargoPicker({ cargos, failed, cargo, mode, onMode, onRetry }: PickerPro
 
   return <div className="stk-cargo" ref={wrap}>
     <button ref={button} type="button" className={mode === 'need' ? 'secondary stk-cargo-button warn' : 'secondary stk-cargo-button'}
-      aria-label={`Карго: ${cargo ? cargo.name : 'не выбрано'}`} aria-expanded={mode !== ''} aria-controls={mode ? id : undefined} title={cargo?.name}
+      aria-label={`${to.nom}: ${cargo ? cargo.name : 'не выбрано'}`} aria-expanded={mode !== ''} aria-controls={mode ? id : undefined} title={cargo?.name}
       onClick={() => onMode(mode ? '' : 'pick')}>
-      <span className="stk-cargo-name">{cargo ? cargo.name : 'Выберите карго'}</span>
+      <span className="stk-cargo-name">{cargo ? cargo.name : `Выберите ${to.acc}`}</span>
       <ChevronDownIcon />
     </button>
     {/* Tab из списка — закрыть его, когда фокус уже ушёл дальше. */}
     {mode && <div className="stk-cargo-list" id={id} ref={list} onKeyDown={(event) => { if (event.key === 'Tab') setTimeout(() => onMode('')) }}>
-      {mode === 'need' && <div className="stk-cargo-hint">Сначала выберите карго. Одна передача идёт одному карго.</div>}
+      {mode === 'need' && <div className="stk-cargo-hint">Сначала выберите {to.acc}. Одна передача идёт одному {to.dat}.</div>}
       {failed ? <div className="stk-cargo-failed">
-          <span>Не удалось загрузить карго</span>
+          <span>Не удалось загрузить {to.many}</span>
           <Button variant="secondary" size="sm" onClick={onRetry}>Повторить</Button>
         </div>
-        : <div className="stk-cargo-options" role="radiogroup" aria-label="Карго">
+        : <div className="stk-cargo-options" role="radiogroup" aria-label={to.nom}>
           {(cargos ?? []).map((one) => <label key={one.id} className="stk-cargo-option" onClick={onClick(one)}>
             <input type="radio" name={id} checked={cargo?.id === one.id} onChange={() => stockSelection.setCargo(one)} onKeyDown={onKey(one)} />
             <span>{one.name}</span>

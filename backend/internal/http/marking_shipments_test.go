@@ -283,7 +283,7 @@ func TestMarkingCargoSections(t *testing.T) {
 	}
 	for path, want := range map[string]bool{"/api/marking/shipments": true, "/api/marking/shipments/:id/accept": true, "/api/marking/shipmentsX": false,
 		"/api/marking": false, "/api/marking/stock": false, "/api/marking/files/:id": false, "/api/auth/me": true} {
-		if got := sectionAllowed(repository.RoleCargo, http.MethodGet, path); got != want {
+		if got := sectionAllowed(repository.User{Role: repository.RoleCargo}, http.MethodGet, path); got != want {
 			t.Errorf("sectionAllowed(cargo, %s) = %v, ожидалось %v", path, got, want)
 		}
 	}
