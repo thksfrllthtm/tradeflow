@@ -73,6 +73,11 @@ type FileRepository interface {
 	MarkingImporterShipment(ctx context.Context, id int64) (repository.MarkingImporterShipment, error)
 	AcceptMarkingImporterShipment(ctx context.Context, id, importerID int64) error
 	RejectMarkingImporterShipment(ctx context.Context, id, importerID int64, note string) error
+	// Склад импортёра: ввод в оборот и передача клиенту (importer_operations.go).
+	MarkingImporterStock(ctx context.Context, importerID int64) ([]repository.MarkingImporterStockRow, error)
+	CreateMarkingImporterOperation(ctx context.Context, importerID int64, kind, requestKey string, items []repository.MarkingShipmentItem) (int64, error)
+	MarkingImporterOperationByKey(ctx context.Context, importerID int64, kind, key string) (repository.MarkingImporterOperation, error)
+	MarkingImporterOperation(ctx context.Context, id int64) (repository.MarkingImporterOperation, error)
 }
 
 // SourceStore — исходные Excel (photostore.Store): выключенное хранилище пишет "" без ошибки, читает и удаляет

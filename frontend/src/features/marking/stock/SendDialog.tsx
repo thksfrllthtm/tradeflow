@@ -6,7 +6,8 @@ import { useDialogFocus } from '@/shared/hooks/useDialogFocus'
 import { useEscape } from '@/shared/hooks/useEscape'
 import { Cargo, StockRow } from '../shipmentsApi'
 import { codesText } from './stockModel'
-import { Recipient, TO_CARGO, fromFilesText, sendFiles } from './stockSend'
+import { fromFilesText, sendFiles } from './stockSend'
+import { StockSide } from './stockSide'
 import { ShortChange, useStockSelection } from './stockSelection'
 import '@/shared/styles/modal.css'
 
@@ -16,8 +17,8 @@ export type Changed = ShortChange & { label: string; fileName: string }
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 type Props = {
-  // Получатель в подписях; без него — карго.
-  to?: Recipient
+  // Сторона склада: получатель и подписи действия.
+  side: StockSide
   rows: StockRow[]
   cargo: Cargo
   sending: boolean
@@ -28,15 +29,19 @@ type Props = {
   onClose: () => void
 }
 
-// Окно отправки: подтверждение состава, отправка, «на складе меньше кодов». Состав и итог — из текущего выбора.
+// Окно отправки (или другого действия стороны — side.act): подтверждение состава, отправка, «на складе меньше кодов».
+// Состав и итог — из текущего выбора.
 // Фокус заперт в окне; Esc и щелчок по затемнению закрывают его, но не во время отправки.
-export function SendDialog({ to = TO_CARGO, rows, cargo, sending, error, changes, onSend, onClose }: Props) {
+export function SendDialog({ side, rows, cargo, sending, error, changes, onSend, onClose }: Props) {
   const selection = useStockSelection()
   const ref = useDialogFocus<HTMLDivElement>()
   const titleId = useId()
   useEscape(onClose, !sending)
   const files = useMemo(() => sendFiles(selection, rows), [selection, rows])
   const total = files.reduce((sum, file) => sum + file.codes, 0)
+  const to = side.to
+  // Коды уходят клиентам заказов (side.toClients): каким — видно, если их несколько.
+  const clients = side.toClients ? [...new Set(files.flatMap((file) => file.clientName ? [file.clientName] : []))] : []
 
   // Tab и Shift+Tab ходят по кругу внутри окна — на уровне документа: фокус, оказавшийся вне окна, возвращается в него.
   useEffect(() => {
@@ -71,10 +76,11 @@ export function SendDialog({ to = TO_CARGO, rows, cargo, sending, error, changes
   }}>
     <div className="modal stk-dialog" ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId}>
       {changes === null ? <>
-        <h2 id={titleId} className="stk-dialog-title">Отправить {codesText(total)} {fromFilesText(files.length)} {to.dat} {cargo.name}?</h2>
+        <h2 id={titleId} className="stk-dialog-title">{side.act.verb} {codesText(total)} {fromFilesText(files.length)}{to && ` ${to.dat} ${cargo.name}`}?</h2>
+        {clients.length > 1 && <p className="stk-dialog-lead">Коды уйдут клиентам: {clients.join(', ')}</p>}
         <div className="stk-dialog-list">
-          <table className="stk-dialog-table" aria-label={`Что уйдёт ${to.dat}`}>
-            <thead><tr><th scope="col">Файл</th><th scope="col" className="stk-dialog-what">Что отправляем</th><th scope="col" className="stk-dialog-codes">Кодов</th></tr></thead>
+          <table className="stk-dialog-table" aria-label={to ? `Что уйдёт ${to.dat}` : 'Выбранные коды'}>
+            <thead><tr><th scope="col">Файл</th><th scope="col" className="stk-dialog-what">{to ? 'Что отправляем' : 'Что выбрано'}</th><th scope="col" className="stk-dialog-codes">Кодов</th></tr></thead>
             <tbody>{files.map((file) => <tr key={file.fileId}>
               <th scope="row"><span className="stk-dialog-name" title={file.fileName}>{file.fileName}</span></th>
               <td className="stk-dialog-what">{file.what}</td>
@@ -83,9 +89,9 @@ export function SendDialog({ to = TO_CARGO, rows, cargo, sending, error, changes
             <tfoot><tr><th scope="row">Всего</th><td /><td className="stk-dialog-codes">{formatRuNumber(total)}</td></tr></tfoot>
           </table>
         </div>
-        <p className="stk-dialog-warn">Отменить передачу после отправки нельзя. Если {to.nom.toLowerCase()} отклонит её, коды вернутся на склад.</p>
+        <p className="stk-dialog-warn">{side.act.warn}</p>
       </> : <>
-        <h2 id={titleId} className="stk-dialog-title">На складе меньше кодов, чем вы отправляете</h2>
+        <h2 id={titleId} className="stk-dialog-title">{side.act.short}</h2>
         <p className="stk-dialog-lead">Пока вы выбирали, остаток изменился. Мы уменьшили количество, проверьте его.</p>
         <div className="stk-dialog-list stk-dialog-changed">
           <table className="stk-dialog-table" aria-label="Где изменился остаток">
@@ -107,7 +113,7 @@ export function SendDialog({ to = TO_CARGO, rows, cargo, sending, error, changes
       {error && <Alert className="stk-dialog-error">{error}</Alert>}
       <div className="stk-dialog-actions">
         <Button variant="secondary" disabled={sending} onClick={onClose}>{changes === null ? 'Вернуться' : 'Вернуться к выбору'}</Button>
-        {!nothing && <Button loading={sending} loadingText="Отправляем…" onClick={send}>Отправить {codesText(total)}</Button>}
+        {!nothing && <Button loading={sending} loadingText={side.act.busy} onClick={send}>{side.act.verb} {codesText(total)}</Button>}
       </div>
     </div>
   </div>

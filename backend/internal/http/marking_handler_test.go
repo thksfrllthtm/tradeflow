@@ -71,6 +71,10 @@ type markingRepository struct {
 	// (importer_shipment_id; нет — код у карго или ещё не у него). Методы — marking_importer_shipments_test.go.
 	importerShipments []repository.MarkingImporterShipment
 	importerShipped   map[string]int64
+	// importerOperations — операции импортёров по порядку id; circulated, handed — код → id операции ввода в оборот
+	// (circulation_id) и передачи клиенту (handover_id). Методы — marking_importer_operations_test.go.
+	importerOperations []repository.MarkingImporterOperation
+	circulated, handed map[string]int64
 }
 
 // shippedIn — есть ли среди кодов файла fileID, для которых match — true, переданные карго (как триггер

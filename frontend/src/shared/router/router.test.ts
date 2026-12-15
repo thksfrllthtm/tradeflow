@@ -41,6 +41,24 @@ describe('router: склад карго и передачи импортёру',
   })
 })
 
+describe('router: ввод в оборот и передача клиенту', () => {
+  it('адреса страниц и файлов', () => {
+    expect(paths.importerStock).toBe('/marking/importer-stock')
+    expect(paths.importerStockFile(7)).toBe('/marking/importer-stock/7')
+    expect(paths.importerHandover).toBe('/marking/importer-handover')
+    expect(paths.importerHandoverFile(7)).toBe('/marking/importer-handover/7')
+  })
+
+  it('разбор', () => {
+    expect(parseRoute('/marking/importer-stock')).toEqual({ page: 'importerStock', fileId: null })
+    expect(parseRoute('/marking/importer-stock/7/')).toEqual({ page: 'importerStock', fileId: 7 })
+    expect(parseRoute('/marking/importer-handover')).toEqual({ page: 'importerHandover', fileId: null })
+    expect(parseRoute('/marking/importer-handover/7')).toEqual({ page: 'importerHandover', fileId: 7 })
+    expect(parseRoute('/marking/importer-stock/x')).toBeNull()
+    expect(parseRoute('/marking/importer-handover/7/transfers')).toBeNull()
+  })
+})
+
 describe('router: строка запроса', () => {
   it('без search — как раньше: тот же путь с другой строкой запроса — ничего (с /x?a=1 на /x адрес не меняется)', () => {
     window.history.replaceState(null, '', '/decisions?status=pending')

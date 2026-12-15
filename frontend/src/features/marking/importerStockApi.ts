@@ -1,0 +1,40 @@
+import { request } from '@/shared/api/client'
+import type { SendError, ShipmentInput, ShipmentItem, StockShort } from './shipmentsApi'
+
+// Строка склада импортёра — одна строка заказа (fileId, sourceRow) клиента clientName с кодами, которые импортёр
+// принял от карго: accepted — у импортёра, не в обороте; circulated — в обороте, клиенту ещё не передано; handed —
+// передано клиенту. Порядок задаёт сервер.
+export type ImporterStockRow = { fileId: number; fileName: string; fileCreatedAt: string; clientName: string; sourceRow: number; name: string; article: string; sizes: string; accepted: number; circulated: number; handed: number }
+// Операция импортёра над своими кодами: ввод в оборот или передача клиенту заказа.
+export type ImporterOperation = { id: number; kind: 'circulate' | 'handover'; codeCount: number; createdAt: string; items: ShipmentItem[] }
+
+// Операция из ответа сервера: нет состава (null) — пустой состав.
+const operationOf = (item: ImporterOperation): ImporterOperation => ({ ...item, items: item.items ?? [] })
+
+// Как shipmentsApi.send: ошибка проверки — 400; кодов для действия меньше — 409 (short — сколько кодов доступно,
+// поле stock); requestKey — ключ повтора.
+const run = (path: string) => (items: ShipmentInput[], requestKey?: string) =>
+  request<ImporterOperation>(path, { method: 'POST', body: JSON.stringify({ items, requestKey }) })
+    .then(operationOf, (reason: SendError & { error?: { short?: StockShort[] } }) => {
+      if (Array.isArray(reason.error?.short)) reason.short = reason.error.short
+      throw reason
+    })
+
+// Как shipmentsApi.byKey: 404 — не создана (null); 404 с кодом not_found (старый сервер) и прочие ошибки — бросает.
+const byKey = (path: string) => (requestKey: string) => request<ImporterOperation>(`${path}/by-key/${encodeURIComponent(requestKey)}`)
+  .then(operationOf, (reason: Error & { status?: number; error?: { code?: string } }) => {
+    if (reason.status === 404 && reason.error?.code !== 'not_found') return null
+    throw reason
+  })
+
+const CIRCULATE = '/api/marking/importer-stock/circulate'
+const HAND_OVER = '/api/marking/importer-stock/hand-over'
+
+// Склад импортёра (коды, принятые от карго), ввод их в оборот и передача введённых клиенту — только импортёру.
+export const importerStockApi = {
+  stock: () => request<{ rows?: ImporterStockRow[] }>('/api/marking/importer-stock').then((body) => body.rows ?? []),
+  circulate: run(CIRCULATE),
+  circulateByKey: byKey(CIRCULATE),
+  handOver: run(HAND_OVER),
+  handOverByKey: byKey(HAND_OVER),
+}

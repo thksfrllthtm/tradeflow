@@ -535,6 +535,14 @@ func (s *Server) Router() *gin.Engine {
 		s.listMarkingImporterShipments)
 	shipmentRoutes.POST("/importer-shipments/:id/accept", importerOnly, s.acceptMarkingImporterShipment)
 	shipmentRoutes.POST("/importer-shipments/:id/reject", importerOnly, s.rejectMarkingImporterShipment)
+	// Склад импортёра (миграция 000092): коды принятых им передач, ввод в оборот (имитация) и передача введённых
+	// клиенту, по ключу запроса — только импортёру, каждому свои. Остальным — 403 (карго закрыт и sectionPrefixes).
+	importerStock := requireRoles("Склад импортёра доступен только импортёру", repository.RoleImporter)
+	shipmentRoutes.GET("/importer-stock", importerStock, s.markingImporterStock)
+	shipmentRoutes.POST("/importer-stock/circulate", importerStock, s.createMarkingImporterOperation(repository.MarkingOperationCirculate))
+	shipmentRoutes.GET("/importer-stock/circulate/by-key/:key", importerStock, s.markingImporterOperationByKey(repository.MarkingOperationCirculate))
+	shipmentRoutes.POST("/importer-stock/hand-over", importerStock, s.createMarkingImporterOperation(repository.MarkingOperationHandover))
+	shipmentRoutes.GET("/importer-stock/hand-over/by-key/:key", importerStock, s.markingImporterOperationByKey(repository.MarkingOperationHandover))
 
 	// Неизвестный адрес. С STATIC_DIR (Railway) сервер отдаёт и сайт: GET/HEAD не к /api — файл из папки сайта
 	// или index.html (маршруты SPA). Без STATIC_DIR (локально сайт отдаёт Vite), для /api и других методов — JSON 404.

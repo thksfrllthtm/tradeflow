@@ -20,6 +20,8 @@ import { useEffect, useState } from 'react'
 //   /marking/cargo-stock[/id] — склад карго (коды, принятые от клиентов) и отправка их импортёру: файлы или файл (только карго)
 //   /marking/cargo-stock/transfers — история передач карго импортёрам: ?id= и ?status= — как у клиента (только карго)
 //   /marking/importer-shipments — передачи кодов от карго, адресованные импортёру: принять, отклонить; ?id= и ?status= (только импортёр)
+//   /marking/importer-stock[/id] — ввод в оборот кодов, принятых импортёром от карго: файлы или файл (только импортёр)
+//   /marking/importer-handover[/id] — передача введённых в оборот кодов клиенту заказа: файлы или файл (только импортёр)
 //   /ceramics[/base]         — подбор наименования и цены керамики (отдельно от смет)
 //   /util-fee                — калькулятор утильсбора
 //   /export-check            — сверка инвойса с экспортной декларацией КНР
@@ -46,6 +48,8 @@ type Route =
   | { page: 'cargoStock'; fileId: number | null }
   | { page: 'cargoTransfers' }
   | { page: 'importerShipments' }
+  | { page: 'importerStock'; fileId: number | null }
+  | { page: 'importerHandover'; fileId: number | null }
   | { page: 'ceramics'; tab: 'match' | 'base' }
   | { page: 'utilFee' }
   | { page: 'exportCheck' }
@@ -87,6 +91,10 @@ export const paths = {
   cargoStockFile: (id: number) => `/marking/cargo-stock/${id}`,
   cargoTransfers: (query: TransfersQuery = {}) => transfersPath('/marking/cargo-stock/transfers', query),
   importerShipments: (query: TransfersQuery = {}) => transfersPath('/marking/importer-shipments', query),
+  importerStock: '/marking/importer-stock',
+  importerStockFile: (id: number) => `/marking/importer-stock/${id}`,
+  importerHandover: '/marking/importer-handover',
+  importerHandoverFile: (id: number) => `/marking/importer-handover/${id}`,
   ceramics: '/ceramics',
   ceramicsBase: '/ceramics/base',
   utilFee: '/util-fee',
@@ -121,6 +129,8 @@ export function parseRoute(pathname: string): Route | null {
   const cargoFile = /^\/marking\/cargo-stock(?:\/(\d+))?$/.exec(path)
   if (cargoFile) return { page: 'cargoStock', fileId: cargoFile[1] ? Number(cargoFile[1]) : null }
   if (path === paths.importerShipments()) return { page: 'importerShipments' }
+  const importerFile = /^\/marking\/importer-(stock|handover)(?:\/(\d+))?$/.exec(path)
+  if (importerFile) return { page: importerFile[1] === 'stock' ? 'importerStock' : 'importerHandover', fileId: importerFile[2] ? Number(importerFile[2]) : null }
   const markingFile = /^\/marking(?:\/(\d+))?$/.exec(path)
   if (markingFile) return { page: 'marking', fileId: markingFile[1] ? Number(markingFile[1]) : null }
   if (path === paths.ceramics) return { page: 'ceramics', tab: 'match' }

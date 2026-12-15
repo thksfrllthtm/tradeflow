@@ -17,8 +17,10 @@ vi.mock('@/features/marking/MarkingListPage', () => ({ MarkingListPage: () => <p
 vi.mock('@/features/marking/stock/TransfersPage', () => ({
   TransfersPage: () => <p>Передачи клиента</p>, CargoTransfersPage: () => <p>Передачи импортёрам</p>, ImporterShipmentsPage: () => <p>Передачи от карго</p>,
 }))
-vi.mock('@/features/marking/stock/StockFilePage', () => ({ StockFilePage: ({ fileId, side }: { fileId: number; side?: { section: string } }) => <p>{side?.section === 'cargoStock' ? 'Файл склада карго' : 'Файл склада'} {fileId}</p> }))
-vi.mock('@/features/marking/stock/StockPage', () => ({ StockPage: ({ onLogout, side }: { onLogout: () => void; side?: { section: string } }) => <><p>{side?.section === 'cargoStock' ? 'Склад карго' : 'Склад клиента'}</p><button onClick={onLogout}>Выйти</button></> }))
+// Заглушки «Склада» называют сторону: карго, импортёр (ввод в оборот, передача клиенту) или клиент.
+const SIDES: Record<string, string> = { cargoStock: 'карго', importerStock: 'ввода в оборот', importerHandover: 'передачи клиенту' }
+vi.mock('@/features/marking/stock/StockFilePage', () => ({ StockFilePage: ({ fileId, side }: { fileId: number; side?: { section: string } }) => <p>{side && SIDES[side.section] ? `Файл склада ${SIDES[side.section]}` : 'Файл склада'} {fileId}</p> }))
+vi.mock('@/features/marking/stock/StockPage', () => ({ StockPage: ({ onLogout, side }: { onLogout: () => void; side?: { section: string } }) => <><p>{side && SIDES[side.section] ? `Склад ${SIDES[side.section]}` : 'Склад клиента'}</p><button onClick={onLogout}>Выйти</button></> }))
 vi.mock('@/features/marking/MarkingShipmentsPage', () => ({ MarkingShipmentsPage: () => <p>Передачи карго</p> }))
 
 const me = vi.mocked(authApi.me)
@@ -174,6 +176,26 @@ describe('App: передачи от карго — только импорте�
     await open('/marking/importer-shipments', role)
     await waitFor(() => expect(window.location.pathname).toBe(start))
     expect(screen.queryByText('Передачи от карго')).toBeNull()
+  })
+})
+
+describe('App: ввод в оборот и передача клиенту — только импортеру', () => {
+  it.each([
+    ['/marking/importer-stock', 'Склад ввода в оборот'], ['/marking/importer-stock/12', 'Файл склада ввода в оборот 12'],
+    ['/marking/importer-handover', 'Склад передачи клиенту'], ['/marking/importer-handover/12', 'Файл склада передачи клиенту 12'],
+  ])('импортер на %s — остаётся', async (path, text) => {
+    await open(path, 'importer')
+    expect(await screen.findByText(text)).toBeTruthy()
+    expect(window.location.pathname).toBe(path)
+  })
+
+  it.each([
+    ['admin', '/marking/importer-stock', '/'], ['invoicer', '/marking/importer-handover', '/'], ['moderator', '/marking/importer-stock/12', '/'],
+    ['client', '/marking/importer-handover/12', '/marking'], ['cargo', '/marking/importer-stock', '/marking/shipments'],
+  ] as [Role, string, string][])('%s на %s — на стартовой', async (role, path, start) => {
+    await open(path, role)
+    await waitFor(() => expect(window.location.pathname).toBe(start))
+    expect(screen.queryByText(/ввода в оборот|передачи клиенту/)).toBeNull()
   })
 })
 

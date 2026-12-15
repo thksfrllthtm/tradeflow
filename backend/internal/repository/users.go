@@ -76,7 +76,8 @@ func (r *Repository) EstimateCountsByUser(ctx context.Context) (map[int64]int64,
 // сотрудником (ON DELETE CASCADE), а записи справочников не дали бы его удалить. Передачи, адресованные ему как карго
 // и ещё ждущие приёмки (sent), сначала отклоняются с причиной «Карго удалён», их коды возвращаются на склад клиента.
 // Передачи карго импортёрам — так же; ждущие приёмки удаляемым импортёром отклоняются («Импортёр удалён»), коды
-// возвращаются к карго. Сессии удаляются каскадом, в керамике и журналах загрузок ссылка обнуляется. Возвращает число
+// возвращаются к карго. Операции импортёра (ввод в оборот, передача клиенту) — тоже наследнику, с именем удалённого.
+// Сессии удаляются каскадом, в керамике и журналах загрузок ссылка обнуляется. Возвращает число
 // переданных смет.
 func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, error) {
 	var moved int64
@@ -142,6 +143,15 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 			return err
 		}
 		if err := tx.Table("marking_importer_shipments").Where("importer_id = ?", id).Update("importer_id", heirID).Error; err != nil {
+			return err
+		}
+		// Операции импортёра — ввод в оборот и передача клиенту (миграция 000092) — так же: имя сохраняется один раз,
+		// importer_id — наследник, ключ запроса обнуляется (уникален по importer_id, kind, request_key).
+		if err := tx.Exec(`UPDATE marking_importer_operations SET importer_deleted_name = (SELECT COALESCE(NULLIF(name, ''), email) FROM users WHERE id = ?)
+			WHERE importer_id = ? AND importer_deleted_name IS NULL`, id, id).Error; err != nil {
+			return err
+		}
+		if err := tx.Table("marking_importer_operations").Where("importer_id = ?", id).Updates(map[string]any{"importer_id": heirID, "request_key": nil}).Error; err != nil {
 			return err
 		}
 		deleted := tx.Delete(&User{}, id)

@@ -11,8 +11,8 @@ import { filePick, requestSign, selectionErrors, selectionSummary, sendItems, st
 import { Changed, SendDialog } from './SendDialog'
 import { StockSide, clientSide } from './stockSide'
 
-const NETWORK = 'Не удалось отправить. Проверьте список передач и попробуйте снова.'
-const UNCHECKED = 'Не удалось проверить, создана ли прошлая передача. Проверьте связь и попробуйте снова.'
+// Получатель стороны, где его не выбирают.
+const NOBODY: Cargo = { id: 0, name: '' }
 
 // «импортёров» → «Импортёров».
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
@@ -33,7 +33,8 @@ type Props = {
 
 type Mode = '' | 'pick' | 'need'
 
-// Полоса отправки под страницей («Склад» и файл): три шага — что (выбор), кому (карго), отправить; после отправки —
+// Полоса отправки под страницей («Склад» и файл): три шага — что (выбор), кому (карго), отправить (получателя не
+// выбирают — два: что и действие стороны, например «Ввести в оборот»); после отправки —
 // её итог. Страница ставит её, когда склад загружен; видна полоса, пока есть что отправить или виден итог, а открытое
 // окно остаётся, даже если после перечитывания отправлять стало нечего. Выбор и карго — общие для обеих страниц
 // (stockSelection). Отправка — одним запросом с ключом повтора: пока не пришёл успех и не изменились карго, состав или
@@ -43,6 +44,8 @@ export function SendBar({ side = clientSide, rows, fileId, result, onSent, onSta
   const to = side.to
   const selection = useStockSelection()
   const cargo = useStockCargo()
+  // Получатель отправки: без выбора получателя (у стороны нет to) — «никто», id 0.
+  const target = to ? cargo : NOBODY
   const [cargos, setCargos] = useState<Cargo[] | null>(null)
   const [cargosFailed, setCargosFailed] = useState(false)
   const [mode, setMode] = useState<Mode>('')
@@ -68,11 +71,11 @@ export function SendBar({ side = clientSide, rows, fileId, result, onSent, onSta
 
   const loadCargos = useCallback(() => {
     setCargosFailed(false)
-    side.recipients().then(setCargos, () => setCargosFailed(true))
+    side.recipients?.().then(setCargos, () => setCargosFailed(true))
   }, [side])
-  // Список карго — один раз, когда полоса появилась.
+  // Список карго — один раз, когда полоса появилась (если получателя выбирают).
   useEffect(() => {
-    if (!visible || asked.current) return
+    if (!visible || asked.current || !side.recipients) return
     asked.current = true
     loadCargos()
   }, [visible, loadCargos])
@@ -117,10 +120,10 @@ export function SendBar({ side = clientSide, rows, fileId, result, onSent, onSta
   }
 
   function start() {
-    if (!cargo) { setMode('need'); return }
+    if (!target) { setMode('need'); return }
     setChanges(null)
     setError('')
-    setDialog(cargo)
+    setDialog(target)
   }
 
   function close() {
@@ -129,10 +132,10 @@ export function SendBar({ side = clientSide, rows, fileId, result, onSent, onSta
     setError('')
   }
 
-  // Передача создана (ответ на отправку или найдена по ключу): выбор, карго и ключ сброшены, окно закрыто, итог — у
-  // страницы. Страницы уже нет — только сброс.
+  // Передача создана (ответ на отправку или найдена по ключу): выбор, карго и ключ этой стороны сброшены, окно закрыто,
+  // итог — у страницы. Страницы уже нет — только сброс (у стороны запроса, а не у открытой сейчас страницы).
   function finish(shipment: Shipment) {
-    stockSelection.reset()
+    stockSelection.sent(side.section)
     if (!alive.current) return
     close()
     onSent(shipment)
@@ -143,7 +146,7 @@ export function SendBar({ side = clientSide, rows, fileId, result, onSent, onSta
   function recheck(key: string) {
     checking.current ??= side.byKey(key).then((found) => {
       if (found) { finish(found); return 'found' as const }
-      stockSelection.confirm(key)
+      stockSelection.confirm(key, side.section)
       return 'none' as const
     }).finally(() => { checking.current = null })
     return checking.current
@@ -162,7 +165,7 @@ export function SendBar({ side = clientSide, rows, fileId, result, onSent, onSta
     if (busy.current || !dialog) return
     // Отправка — только карго, названному в окне. Карго сбросили или сменили, пока окно было открыто (его отключили,
     // в новом списке остался другой) — ничего не отправляется: выбрать заново.
-    if (cargo?.id !== dialog.id) { close(); setMode('need'); return }
+    if (target?.id !== dialog.id) { close(); setMode('need'); return }
     const current = stockSelection.get()
     const items = sendItems(current, rows)
     if (items.length === 0 || selectionErrors(current, rows).length > 0) return
@@ -174,25 +177,27 @@ export function SendBar({ side = clientSide, rows, fileId, result, onSent, onSta
       const lost = stockSelection.unconfirmedKey()
       if (lost) {
         const found = await recheck(lost).catch(() => null)
-        if (found === null) { setError(UNCHECKED); return }
+        if (found === null) { setError(side.act.unchecked); return }
         if (found === 'found') return
       }
       // Подпись та же — тот же ключ (вдруг первый запрос ещё дойдёт), изменилась — новый.
-      const shipment = await side.send(dialog.id, items, stockSelection.requestKey(requestSign(dialog.id, items)))
+      const shipment = await side.send(dialog.id, items, stockSelection.requestKey(requestSign(dialog.id, items), side.section))
       finish(shipment)
     } catch (reason) {
       const failure = reason as SendError
-      const shortChanges = failure.status === 409 && failure.short ? stockSelection.applyShort(failure.short) : []
+      // Выбор, ключ и признак потерянного ответа — у стороны запроса: страницу могли сменить, не дождавшись ответа.
+      const shortChanges = failure.status === 409 && failure.short ? stockSelection.applyShort(failure.short, side.section) : []
       if (shortChanges.length > 0) {
         const byKey = new Map(rows.map((row) => [stockKey(row), row]))
         setChanges(shortChanges.map((change) => {
           const row = byKey.get(change.key)
           return { ...change, label: [row?.name, row?.article].filter(Boolean).join(', '), fileName: row?.fileName ?? '' }
         }))
-        onStale()
+        // Страницы уже нет — перечитывать нечего (сверка задела бы выбор открытой сейчас страницы).
+        if (alive.current) onStale()
       } else if (!failure.status || failure.status >= 500) {
-        stockSelection.lose()
-        setError(NETWORK)
+        stockSelection.lose(side.section)
+        setError(side.act.network)
       } else {
         setError(failure.message)
         loadCargos()
@@ -203,12 +208,12 @@ export function SendBar({ side = clientSide, rows, fileId, result, onSent, onSta
     }
   }
 
-  const current = !picked ? 1 : !cargo ? 2 : errors.length > 0 ? 0 : 3
+  const current = !picked ? 1 : !target ? 2 : errors.length > 0 ? 0 : 3
   const step = (n: number) => ({ className: 'stk-step', 'aria-current': current === n ? 'step' as const : undefined })
-  const outcome = result && sendResult(result, to)
+  const outcome = result && (to ? sendResult(result, to) : { tone: 'ok' as const, title: side.act.result?.(result, rows) ?? '', note: '' })
 
   return <>
-    {visible && <section ref={section} tabIndex={-1} className={['stk-bar', outcome?.tone].filter(Boolean).join(' ')} aria-label={`Отправка ${to.dat}`}>
+    {visible && <section ref={section} tabIndex={-1} className={['stk-bar', outcome?.tone].filter(Boolean).join(' ')} aria-label={to ? `Отправка ${to.dat}` : side.title}>
       {/* Итог — в области, которая есть всё время: диктор озвучит его появление. */}
       <div className="stk-result" role="status">
         {result && outcome && <>
@@ -217,16 +222,16 @@ export function SendBar({ side = clientSide, rows, fileId, result, onSent, onSta
             <div className="stk-step-title">{outcome.title}</div>
             {outcome.note && <div className="stk-step-sub">{outcome.note}</div>}
           </div>
-          <Link className="secondary stk-button-link" href={side.transfersHref({ id: result.id })}>Открыть передачу</Link>
+          {side.transfersHref && <Link className="secondary stk-button-link" href={side.transfersHref({ id: result.id })}>Открыть передачу</Link>}
         </>}
       </div>
-      {!result && <ol className="stk-steps">
+      {!result && <ol className={to ? 'stk-steps' : 'stk-steps short'}>
         <li {...step(1)}>
           {!picked ? <>
             <Mark state="now" n={1} />
             <div className="stk-step-text">
               <div className="stk-step-title">{fileId === undefined ? 'Отметьте файлы' : 'Отметьте строки'}</div>
-              <div className="stk-step-sub">{fileId === undefined ? 'или откройте файл и выберите отдельные строки' : 'и укажите, сколько кодов отправить'}</div>
+              <div className="stk-step-sub">{fileId === undefined ? 'или откройте файл и выберите отдельные строки' : `и укажите, сколько кодов ${side.act.verb.toLowerCase()}`}</div>
             </div>
           </> : errors.length > 0 ? <>
             <Mark state="error" n={1} />
@@ -243,7 +248,7 @@ export function SendBar({ side = clientSide, rows, fileId, result, onSent, onSta
             <Button variant="link" className="stk-reset" onClick={() => stockSelection.clear()}>Сбросить</Button>
           </>}
         </li>
-        <li {...step(2)}>
+        {to && <li {...step(2)}>
           {!picked || noCargos ? <>
             <Mark state="todo" n={2} />
             <span className="stk-step-hint">{picked ? `${capital(to.many)} пока нет, обратитесь в TradeFlow` : `Выберите ${to.acc}`}</span>
@@ -251,18 +256,18 @@ export function SendBar({ side = clientSide, rows, fileId, result, onSent, onSta
             <Mark state={cargo ? 'done' : 'now'} n={2} />
             <CargoPicker to={to} cargos={cargos} failed={cargosFailed} cargo={cargo} mode={mode} onMode={setMode} onRetry={loadCargos} />
           </>}
-        </li>
+        </li>}
         <li {...step(3)}>
-          <Mark state={current === 3 ? 'now' : 'todo'} n={3} />
-          {!picked || noCargos ? <span className="stk-step-hint">Отправьте</span>
+          <Mark state={current === 3 ? 'now' : 'todo'} n={to ? 3 : 2} />
+          {!picked || noCargos ? <span className="stk-step-hint">{side.act.ask}</span>
             : <div className="stk-step-action">
               {errors.length > 0 ? <Button variant="secondary" onClick={showError}>Показать ошибку</Button>
-                : <Button onClick={start}>Отправить {codesText(total)}</Button>}
+                : <Button onClick={start}>{side.act.verb} {codesText(total)}</Button>}
             </div>}
         </li>
       </ol>}
     </section>}
-    {dialog && <SendDialog to={to} rows={rows} cargo={dialog} sending={sending} error={error} changes={changes} onSend={() => void send()} onClose={close} />}
+    {dialog && <SendDialog side={side} rows={rows} cargo={dialog} sending={sending} error={error} changes={changes} onSend={() => void send()} onClose={close} />}
   </>
 }
 

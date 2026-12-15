@@ -56,12 +56,13 @@ export function acceptCount(text: string, previous: string) {
 }
 
 // Ошибка количества строки, '' — годится. Количество — целое от 1 до остатка; ведущие нули не мешают («007» — 7).
-// Её же проверяет отправка.
-export function countError(text: string, stock: number) {
+// Её же проверяет отправка. only — подпись «больше остатка» стороны склада (side.act.only), без неё — клиента и карго.
+export const ON_STOCK_ONLY = (left: string) => `На складе только ${left}`
+export function countError(text: string, stock: number, only = ON_STOCK_ONLY) {
   const count = parseCount(text)
   if (count === null) return /\S/.test(text) ? 'Только целое число' : 'Укажите количество'
   if (count < 1) return 'Минимум 1'
-  if (count > stock) return `На складе только ${formatRuNumber(stock)}`
+  if (count > stock) return only(formatRuNumber(stock))
   return ''
 }
 
@@ -167,17 +168,41 @@ const newKey = () => typeof crypto.randomUUID === 'function' ? crypto.randomUUID
   : Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
 
 // Хранилище в памяти модуля: переживает переход между «Складом» и файлом, сбрасывается перезагрузкой вкладки.
-// Кроме выбора строк: выбранный карго (общий для обеих страниц), ключ запроса передачи с его подписью (живёт, пока
-// не пришёл успех и не изменились карго, состав или количество) и строка, которую надо показать («Показать ошибку»).
+// Кроме выбора строк — у открытой стороны склада (use): выбранный карго (общий для обеих страниц), ключ запроса
+// передачи с его подписью (живёт, пока не пришёл успех и не изменились карго, состав или количество) и строка, которую
+// надо показать («Показать ошибку»).
 // unconfirmed — ответ на отправку с этим ключом потерялся (сбой сети): создана ли передача, неизвестно — до новой
 // отправки это надо узнать у сервера (shipmentsApi.byKey).
 let current: StockSelection = {}
 let cargo: Cargo | null = null
-let pending: { sign: string; key: string; unconfirmed: boolean } | null = null
+type Pending = { sign: string; key: string; unconfirmed: boolean }
+let pending: Pending | null = null
 let reveal: string | null = null
+// Сторона склада, чей выбор сейчас в хранилище, и отложенные выборы других сторон: у импортёра их две, и выбор или
+// ключ запроса одной страницы не должен попасть на другую. '' — сторона ещё не открыта: выбор («Отправить снова» из
+// «Передач») достаётся первой открытой.
+let side = ''
+type Slot = { current: StockSelection; cargo: Cargo | null; pending: Pending | null; reveal: string | null }
+const saved = new Map<string, Slot>()
 const listeners = new Set<() => void>()
 
 const notify = () => { for (const listener of listeners) listener() }
+
+// Запись отложенной стороны section — ответ на её запрос пришёл, когда открыта уже другая страница; null — сторона
+// открыта (её поля — в хранилище; ни одна сторона ещё не открыта — тоже). Записи нет (сторону не открывали) — пустая,
+// ни к чему не привязанная: менять нечего.
+const away = (section: string): Slot | null => !side || section === side ? null
+  : saved.get(section) ?? { current: {}, cargo: null, pending: null, reveal: null }
+
+// Выбор, карго, ключ запроса и строка для показа у открытой стороны — пустые.
+function clearOpen() {
+  if (Object.keys(current).length === 0 && !cargo && !pending && !reveal) return
+  current = {}
+  cargo = null
+  pending = null
+  reveal = null
+  notify()
+}
 
 function commit(next: StockSelection) {
   if (next === current) return
@@ -200,20 +225,37 @@ export const stockSelection = {
   add: (items: ShipmentInput[]) => commit(addItems(current, items)),
   // Снять все строки («Сбросить» в полосе отправки); карго остаётся.
   clear: () => commit(Object.keys(current).length === 0 ? current : {}),
-  // Всё сразу — выбор, карго, ключ запроса: выход, конец сессии, успешная отправка.
-  reset: () => {
-    if (Object.keys(current).length === 0 && !cargo && !pending && !reveal) return
-    current = {}
-    cargo = null
-    pending = null
-    reveal = null
+  // Открыта страница стороны: выбор прежней стороны откладывается, этой — возвращается (не было — пустой).
+  use: (next: string) => {
+    if (next === side) return
+    const before = side
+    side = next
+    if (!before) return
+    saved.set(before, { current, cargo, pending, reveal })
+    ;({ current, cargo, pending, reveal } = saved.get(next) ?? { current: {}, cargo: null, pending: null, reveal: null })
+    saved.delete(next)
     notify()
+  },
+  // Всё сразу у всех сторон — выбор, карго, ключ запроса: выход и конец сессии.
+  reset: () => {
+    side = ''
+    saved.clear()
+    clearOpen()
+  },
+  // Отправка стороны section прошла: всё сразу — у неё. Ответы на отправку (sent, applyShort, lose, requestKey, confirm)
+  // адресуются стороне, с которой ушёл запрос: её страницу могли сменить другой, не дождавшись ответа, — тогда меняется
+  // её отложенная запись, а выбор открытой страницы не тронут. Без section — открытая сторона.
+  sent: (section = side) => {
+    if (away(section)) saved.delete(section)
+    else clearOpen()
   },
   reconcile: (rows: StockRow[]) => commit(reconcileSelection(current, rows)),
   // Остатков не хватило (409): выбор уменьшен; возвращает, что изменилось.
-  applyShort: (short: StockShort[]) => {
-    const { selection, changes } = applyShort(current, short)
-    commit(selection)
+  applyShort: (short: StockShort[], section = side) => {
+    const slot = away(section)
+    const { selection, changes } = applyShort(slot ? slot.current : current, short)
+    if (slot) slot.current = selection
+    else commit(selection)
     return changes
   },
   cargo: () => cargo,
@@ -223,16 +265,29 @@ export const stockSelection = {
     notify()
   },
   // Ключ запроса для этой подписи: та же подпись — прежний ключ (повтор после сбоя сети), другая — новый.
-  requestKey: (sign: string) => {
-    if (pending?.sign !== sign) pending = { sign, key: newKey(), unconfirmed: false }
-    return pending.key
+  requestKey: (sign: string, section = side) => {
+    const slot = away(section)
+    const was = slot ? slot.pending : pending
+    if (was?.sign === sign) return was.key
+    const next = { sign, key: newKey(), unconfirmed: false }
+    if (slot) slot.pending = next
+    else pending = next
+    return next.key
   },
   // Ответ на отправку с текущим ключом не получен (сбой сети).
-  lose: () => { if (pending) pending.unconfirmed = true },
+  lose: (section = side) => {
+    const slot = away(section)
+    const was = slot ? slot.pending : pending
+    if (was) was.unconfirmed = true
+  },
   // Ключ, ответ на который потерян; null — такого нет.
   unconfirmedKey: () => pending?.unconfirmed ? pending.key : null,
   // Сервер ответил, что передачи с этим ключом нет.
-  confirm: (key: string) => { if (pending?.key === key) pending.unconfirmed = false },
+  confirm: (key: string, section = side) => {
+    const slot = away(section)
+    const was = slot ? slot.pending : pending
+    if (was?.key === key) was.unconfirmed = false
+  },
   revealed: () => reveal,
   // Строка, к которой привести клиента; null — уже показана.
   reveal: (key: string | null) => {

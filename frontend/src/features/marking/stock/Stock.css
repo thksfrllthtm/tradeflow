@@ -11,6 +11,8 @@
 
 /* Слева файлы, справа последние передачи. */
 .stk-layout { display: grid; grid-template-columns: minmax(0, 1fr) 344px; gap: 16px; align-items: start; }
+/* Без колонки «Передачи» (у импортёра) — файлы во всю ширину. */
+.stk-layout.solo { grid-template-columns: minmax(0, 1fr); }
 .stk-files, .stk-transfers { min-width: 0; overflow: hidden; }
 /* Узкий экран: «Передачи» — под файлами, а не сбоку. */
 @media (max-width: 1099px) { .stk-layout { grid-template-columns: minmax(0, 1fr); } }
@@ -233,6 +235,8 @@ a.stk-transfer:hover { background: var(--tf-bg); }
 .stk-bar.ok { background: var(--tf-ok-bg); }
 .stk-bar a { text-decoration: none; }
 .stk-steps { display: grid; grid-template-columns: 1.1fr 1.1fr auto; align-items: center; margin: 0; padding: 0; list-style: none; }
+/* Без шага «кому» (получателя не выбирают): что выбрано и действие. */
+.stk-steps.short { grid-template-columns: minmax(0, 1fr) auto; }
 .stk-step { position: relative; box-sizing: border-box; display: flex; align-items: center; gap: 12px; min-width: 0; height: 48px; padding: 0 24px; }
 .stk-step:first-child { padding-left: 0; }
 .stk-step:last-child { min-width: 240px; padding-right: 0; }

@@ -217,7 +217,8 @@ func checkShipmentItems(items []repository.MarkingShipmentItem) error {
 // lockClient — замок отправки клиента clientID: ждёт, пока закончится идущая отправка этого клиента (другие клиенты не
 // ждут), отменённый ctx — ctx.Err(). unlock — снять замок (defer сразу после захвата). Внутри замка его не брать
 // (repeatedShipment не берёт) — иначе взаимная блокировка. Отправки карго импортёру (CreateImporterShipment) берут его по
-// id карго: сотрудник в одной роли, клиентов и карго с одним id не бывает.
+// id карго, операции импортёра (CreateImporterOperation) — по id импортёра: сотрудник в одной роли, клиентов, карго и
+// импортёров с одним id не бывает.
 // ponytail: замок в памяти — только для окна от входа в CreateShipment до транзакции внутри одного экземпляра; между
 // экземплярами (деплой, когда старый и новый контейнер работают вместе) очередь держит advisory-замок клиента в БД
 // (repository.lockMarkingShipmentClient в CreateMarkingShipment и MarkingShipmentByKey). Каналы клиентов не удаляются:

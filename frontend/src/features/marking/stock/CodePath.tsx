@@ -21,6 +21,20 @@ export const CARGO_STOPS: Stops = [
   { key: 'accepted', title: 'У импортёра', short: 'у импортёра', caption: 'приняты', head: 'У импортёра' },
 ]
 
+// Импортёр: у импортёра → в обороте → передано клиенту. Цвет — у остановки, с которой работает страница (stock):
+// «Ввод в оборот» — коды у импортёра, «Передача клиенту» — коды в обороте (stockSide раскладывает строки так же).
+const HANDED = { key: 'accepted', title: 'Передано клиенту', short: 'передано', caption: 'у клиента', head: 'Передано' } as const
+export const CIRCULATE_STOPS: Stops = [
+  { key: 'stock', title: 'У импортёра', short: 'у импортёра', caption: 'можно ввести в оборот', head: 'У импортёра' },
+  { key: 'sent', title: 'В обороте', short: 'в обороте', caption: 'введены', head: 'В обороте' },
+  HANDED,
+]
+export const HANDOVER_STOPS: Stops = [
+  { key: 'sent', title: 'У импортёра', short: 'у импортёра', caption: 'не в обороте', head: 'У импортёра' },
+  { key: 'stock', title: 'В обороте', short: 'в обороте', caption: 'можно передать', head: 'В обороте' },
+  HANDED,
+]
+
 function StopDot({ stop, empty }: { stop: Stop; empty?: boolean }) {
   return <span className={empty ? 'stk-dot empty' : `stk-dot ${stop}`} aria-hidden="true">{!empty && stop === 'accepted' && <CheckIcon size={10} />}</span>
 }
