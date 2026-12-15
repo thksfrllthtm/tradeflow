@@ -155,10 +155,11 @@ func (r *Repository) CreateMarkingImporterShipment(ctx context.Context, cargoID,
 		}
 		var short []MarkingStockShort
 		for _, item := range ordered {
-			result := tx.Exec(`UPDATE marking_codes SET importer_shipment_id = ? WHERE id IN (
+			// ANY(ARRAY(…)) — подзапрос один раз, как в CreateMarkingShipment (с IN (…) мог пометить больше count).
+			result := tx.Exec(`UPDATE marking_codes SET importer_shipment_id = ? WHERE id = ANY(ARRAY(
 				SELECT c.id FROM marking_codes c JOIN marking_shipments s ON s.id = c.shipment_id
 				WHERE c.file_id = ? AND c.source_row = ? AND c.importer_shipment_id IS NULL AND s.cargo_id = ? AND s.status = ?
-				ORDER BY c.id LIMIT ? FOR UPDATE OF c)`, shipment.ID, item.FileID, item.SourceRow, cargoID, MarkingShipmentAccepted, item.Count)
+				ORDER BY c.id LIMIT ? FOR UPDATE OF c))`, shipment.ID, item.FileID, item.SourceRow, cargoID, MarkingShipmentAccepted, item.Count)
 			if result.Error != nil {
 				return fmt.Errorf("ship marking codes to importer: %w", result.Error)
 			}

@@ -242,10 +242,12 @@ func (r *Repository) CreateMarkingShipment(ctx context.Context, clientID, cargoI
 		}
 		var short []MarkingStockShort
 		for _, item := range ordered {
-			result := tx.Exec(`UPDATE marking_codes SET shipment_id = ? WHERE id IN (
+			// ANY(ARRAY(…)) — подзапрос выполняется один раз (InitPlan); с IN (…) планировщик может перезапускать его на
+			// каждую строку (semi join), и LIMIT с FOR UPDATE пометил бы все свободные коды строки, а не count.
+			result := tx.Exec(`UPDATE marking_codes SET shipment_id = ? WHERE id = ANY(ARRAY(
 				SELECT c.id FROM marking_codes c JOIN marking_files f ON f.id = c.file_id
 				WHERE c.file_id = ? AND c.source_row = ? AND c.shipment_id IS NULL AND f.created_by = ? AND f.marks_opened_at IS NOT NULL
-				ORDER BY c.id LIMIT ? FOR UPDATE OF c)`, shipment.ID, item.FileID, item.SourceRow, clientID, item.Count)
+				ORDER BY c.id LIMIT ? FOR UPDATE OF c))`, shipment.ID, item.FileID, item.SourceRow, clientID, item.Count)
 			if result.Error != nil {
 				return fmt.Errorf("ship marking codes: %w", result.Error)
 			}
