@@ -19,7 +19,7 @@ import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { User, isAdmin } from '@/shared/types/user'
 import { MarkingFileSummary, markingApi } from './markingApi'
-import { OrderScope, OrderStatus, STAGE_TITLES, captionStage, currentStage, orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderStages, orderStatus, processingNote, scopeCounts, stageAlerts, stageDone } from './markingList'
+import { OrderScope, OrderStatus, STAGE_TITLES, captionStage, currentStage, orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderStages, orderStatus, processingNote, scopeCounts, stageAlerts, stageDetails, stageDone } from './markingList'
 import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
 
@@ -255,23 +255,22 @@ function createdText(iso: string, now: Date) {
   return `${day}, ${formatRuTime(date)}`
 }
 
-// Ход работы: полоса из трёх отрезков (пройден — зелёный, текущий — с зелёной обводкой, ждёт действия человека — жёлтый,
-// дальше — серые), под ней подпись одного этапа (captionStage) и заметка; остальные этапы — в подсказке у отрезка.
+// Ход работы: полоса из шести отрезков (пройден — зелёный, текущий — с зелёной обводкой, ждёт действия человека — жёлтый,
+// дальше — серые), под ней подпись одного этапа (captionStage) и заметка; подробности каждого этапа (stageDetails) — в
+// подсказке и подписи отрезка.
 function Stages({ item }: { item: MarkingFileSummary }) {
   const stages = orderStages(item)
   const now = currentStage(stages)
   const alerts = stageAlerts(item)
+  const details = stageDetails(item)
   const states = stages.map((stage, index) => alerts[index] ? 'warn' : stageDone(stage) ? 'done' : index === now ? 'current' : 'todo')
   const caption = captionStage(stages, alerts)
   // Заметка: что ждёт действия по этапам и «на обработке: N»; жёлтая, если ждёт действия, иначе серая.
   const note = [...alerts, processingNote(item)].filter(Boolean).join(' · ')
   return <div className="mkl-progress">
     <div className="mkl-segs">
-      {stages.map((stage, index) => {
-        const text = `${STAGE_TITLES[index]}: ${stage.done}/${stage.total}`
-        return <ProgressBar key={index} className={`mkl-seg ${states[index]}`} value={stage.done} max={stage.total} label={text} tip={text}
-          tone={states[index] === 'done' ? 'ok' : states[index] === 'warn' ? 'warn' : undefined} />
-      })}
+      {stages.map((stage, index) => <ProgressBar key={index} className={`mkl-seg ${states[index]}`} value={stage.done} max={stage.total}
+        label={details[index]} tip={details[index]} tone={states[index] === 'done' ? 'ok' : states[index] === 'warn' ? 'warn' : undefined} />)}
     </div>
     <p className={`mkl-stage-now ${states[caption]}`}>
       <span className="mkl-stage-title">{STAGE_TITLES[caption]}</span> · <span className="mkl-stage-count">{stages[caption].done} из {stages[caption].total}</span>

@@ -34,7 +34,7 @@ const local = (...parts: [number, number, number, number, number]) => new Date(.
 const summary = (extra: Partial<MarkingFileSummary> & { id: number; name: string }): MarkingFileSummary => ({
   sheet: '', rows: 1, ready: 1, waiting: Math.max(0, (extra.rows ?? 1) - (extra.ready ?? 1)), ask: 0, checked: false, remarks: 0, checkedRows: 0, sent: 0, processing: 0, received: 0,
   rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina', createdAt: local(2026, 10, 28, 10, 0), aiSkipped: false,
-  importerId: null, importerName: '', free: false, ...extra,
+  shipped: 0, shippedPart: 0, importerId: null, importerName: '', free: false, ...extra,
 })
 
 // Новые сверху: нужно действие; в работе; на модерации; маркировки получены (прошлый год, создатель неизвестен).
@@ -85,7 +85,7 @@ const scopes = () => within(scopeGroup() as HTMLElement).getAllByRole('radio').m
 const scope = (name: string) => within(scopeGroup() as HTMLElement).getByRole('radio', { name: new RegExp(`^${name}`) })
 const importerCell = (name: string) => row(name).querySelector('td.mkl-importer-col') as HTMLElement
 const waiting = () => { const cell = document.querySelector('.mkl-waiting'); return [cell?.textContent, cell?.querySelector('b')?.className ?? ''] }
-// Ход работы: состояние трёх отрезков (последнее слово className; classList схлопнул бы «warn mkl-seg warn»), подпись этапа и заметка — [текст, класс]; заметки нет — null.
+// Ход работы: состояние шести отрезков (последнее слово className; classList схлопнул бы «warn mkl-seg warn»), подпись этапа и заметка — [текст, класс]; заметки нет — null.
 const stageStates = (name: string) => [...row(name).querySelectorAll('td.mkl-stages-col .mkl-segs > .progress.mkl-seg')].map((seg) => seg.className.split(' ').pop())
 const stageCaption = (name: string) => { const caption = row(name).querySelector('td.mkl-stages-col .mkl-stage-now'); return [caption?.textContent, caption?.className] }
 const stageNote = (name: string) => { const note = row(name).querySelector('td.mkl-stages-col .mkl-stage-note'); return note && [note.textContent, note.className] }
@@ -245,34 +245,37 @@ describe('MarkingListPage', () => {
       await openList()
 
       // Строки с вопросами и замечания проверки — первый этап жёлтый, подпись — он, заметка жёлтая через « · ».
-      expect(stageStates('заказ.xlsx')).toEqual(['warn', 'todo', 'todo'])
+      expect(stageStates('заказ.xlsx')).toEqual(['warn', 'todo', 'todo', 'todo', 'todo', 'todo'])
       expect(stageCaption('заказ.xlsx')).toEqual(['1. Заполнено · 410 из 443', 'mkl-stage-now warn'])
       expect(row('заказ.xlsx').querySelector('.mkl-stage-now .mkl-stage-title')?.textContent).toBe('1. Заполнено')
       expect(row('заказ.xlsx').querySelector('.mkl-stage-now .mkl-stage-count')?.textContent).toBe('410 из 443')
       expect(stageNote('заказ.xlsx')).toEqual(['ждут ответа: 33 · замечаний: 2', 'mkl-stage-note warn'])
 
       // Текущий этап 0 из 316 — подпись «0 из 316», а не «не начато»; подписей нет — заметки нет.
-      expect(stageStates('Ёлки.xlsx')).toEqual(['done', 'current', 'todo'])
-      expect(stageCaption('Ёлки.xlsx')).toEqual(['2. Отправлено на модерацию · 0 из 316', 'mkl-stage-now current'])
+      expect(stageStates('Ёлки.xlsx')).toEqual(['done', 'current', 'todo', 'todo', 'todo', 'todo'])
+      expect(stageCaption('Ёлки.xlsx')).toEqual(['2. На модерации · 0 из 316', 'mkl-stage-now current'])
       expect(stageNote('Ёлки.xlsx')).toBeNull()
       expect(screen.queryByText(/не начато/)).toBeNull()
 
-      expect(stageStates('обувь.xlsx')).toEqual(['done', 'current', 'todo'])
-      expect(stageCaption('обувь.xlsx')).toEqual(['2. Отправлено на модерацию · 6 из 316', 'mkl-stage-now current'])
-      // Полоски — с подписью этапа и счётчиком; подсказка при наведении — тот же текст.
+      expect(stageStates('обувь.xlsx')).toEqual(['done', 'current', 'todo', 'todo', 'todo', 'todo'])
+      expect(stageCaption('обувь.xlsx')).toEqual(['2. На модерации · 6 из 316', 'mkl-stage-now current'])
+      // Полоски — с подробной подписью этапа (stageDetails); подсказка при наведении — тот же текст.
       const bars = within(row('обувь.xlsx')).getAllByRole('progressbar')
       expect(bars.map((bar) => bar.getAttribute('aria-label'))).toEqual([
-        '1. Заполнено: 316/316', '2. Отправлено на модерацию: 6/316', '3. Маркировки получены: 0/316',
+        'Заполнено: 316 из 316 строк', 'На модерации: 6 из 316 строк', 'Маркировки получены: 0 из 316 строк',
+        'Отправлено карго: 0 из 316 строк', 'Получено импортёром: 0 из 316 строк', 'Передано клиенту: 0 из 316 строк',
       ])
       expect(bars.map((bar) => bar.getAttribute('data-tip'))).toEqual([
-        '1. Заполнено: 316/316', '2. Отправлено на модерацию: 6/316', '3. Маркировки получены: 0/316',
+        'Заполнено: 316 из 316 строк', 'На модерации: 6 из 316 строк', 'Маркировки получены: 0 из 316 строк',
+        'Отправлено карго: 0 из 316 строк', 'Получено импортёром: 0 из 316 строк', 'Передано клиенту: 0 из 316 строк',
       ])
-      expect(bars.map((bar) => bar.className)).toEqual(['progress ok mkl-seg done', 'progress mkl-seg current', 'progress mkl-seg todo'])
+      expect(bars.map((bar) => bar.className)).toEqual(['progress ok mkl-seg done', 'progress mkl-seg current', 'progress mkl-seg todo',
+        'progress mkl-seg todo', 'progress mkl-seg todo', 'progress mkl-seg todo'])
       expect(within(row('заказ.xlsx')).getAllByRole('progressbar')[0].className).toBe('progress warn mkl-seg warn')
 
-      // Все этапы пройдены — подпись последнего, зелёная; заметки нет.
-      expect(stageStates('старый.xls')).toEqual(['done', 'done', 'done'])
-      expect(stageCaption('старый.xls')).toEqual(['3. Маркировки получены · 5 из 5', 'mkl-stage-now done'])
+      // Маркировки получены (этапы 1–3 пройдены) — текущий этап 4 «Отправлено карго»; заметки нет.
+      expect(stageStates('старый.xls')).toEqual(['done', 'done', 'done', 'current', 'todo', 'todo'])
+      expect(stageCaption('старый.xls')).toEqual(['4. Отправлено карго · 0 из 5', 'mkl-stage-now current'])
       expect(stageNote('старый.xls')).toBeNull()
     })
 
@@ -305,8 +308,8 @@ describe('MarkingListPage', () => {
       const badge = row('возвращён.xlsx').querySelector('td.mkl-state-col .badge') as HTMLElement
       expect([badge.className, badge.textContent]).toEqual(['badge warn', 'Возвращён на доработку'])
       // Второй этап — жёлтый: подпись — он, заметка «возвращён».
-      expect(stageStates('возвращён.xlsx')).toEqual(['done', 'warn', 'todo'])
-      expect(stageCaption('возвращён.xlsx')).toEqual(['2. Отправлено на модерацию · 0 из 5', 'mkl-stage-now warn'])
+      expect(stageStates('возвращён.xlsx')).toEqual(['done', 'warn', 'todo', 'todo', 'todo', 'todo'])
+      expect(stageCaption('возвращён.xlsx')).toEqual(['2. На модерации · 0 из 5', 'mkl-stage-now warn'])
       expect(stageNote('возвращён.xlsx')).toEqual(['возвращён', 'mkl-stage-note warn'])
       expect(tabs()[1]).toBe('Нужно действие2')
       await user.click(screen.getByRole('radio', { name: /^Нужно действие/ }))
@@ -317,7 +320,7 @@ describe('MarkingListPage', () => {
       files.mockResolvedValue([summary({ id: 30, name: 'клиент.xlsx', rows: 5, ready: 5, checkedRows: 5, sent: 5, waiting: 5, ask: 25 })])
       await openList(importer, 'клиент.xlsx')
 
-      expect(stageStates('клиент.xlsx')).toEqual(['done', 'done', 'warn'])
+      expect(stageStates('клиент.xlsx')).toEqual(['done', 'done', 'warn', 'todo', 'todo', 'todo'])
       // Подпись — третий этап, жёлтая; заметка «ждут ответа: 5».
       expect(stageCaption('клиент.xlsx')).toEqual(['3. Маркировки получены · 0 из 5', 'mkl-stage-now warn'])
       expect(stageNote('клиент.xlsx')).toEqual(['ждут ответа: 5', 'mkl-stage-note warn'])
@@ -332,11 +335,11 @@ describe('MarkingListPage', () => {
         summary({ id: 41, name: 'в обработке.xlsx', ...sent, received: 3, processing: 7 })])
       const { user } = await openList()
 
-      expect(within(row('коды.xlsx')).getAllByRole('progressbar')[2].getAttribute('aria-label')).toBe('3. Маркировки получены: 6/10')
+      expect(within(row('коды.xlsx')).getAllByRole('progressbar')[2].getAttribute('aria-label')).toBe('Маркировки получены: 6 из 10 строк · на обработке: 2 · отклонено: 2')
       expect(stageCaption('коды.xlsx')).toEqual(['3. Маркировки получены · 6 из 10', 'mkl-stage-now current'])
       expect(stageNote('коды.xlsx')).toEqual(['на обработке: 2', 'mkl-stage-note'])
       // «на обработке» этап не красит — он текущий, а не жёлтый; заметка серая.
-      expect(stageStates('в обработке.xlsx')).toEqual(['done', 'done', 'current'])
+      expect(stageStates('в обработке.xlsx')).toEqual(['done', 'done', 'current', 'todo', 'todo', 'todo'])
       expect(stageCaption('в обработке.xlsx')).toEqual(['3. Маркировки получены · 3 из 10', 'mkl-stage-now current'])
       expect(stageNote('в обработке.xlsx')).toEqual(['на обработке: 7', 'mkl-stage-note'])
       const rejected = within(row('коды.xlsx')).getByText('Отклонено: 2')

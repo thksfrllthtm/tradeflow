@@ -1,25 +1,27 @@
+import { plural } from '@/shared/lib/plural'
 import { MarkingFileSummary } from './markingApi'
 
-// Список заказов маркировок: три этапа, статус и вкладка, внимание, поиск и сводные цифры — без React.
+// Список заказов маркировок: шесть этапов, статус и вкладка, внимание, поиск и сводные цифры — без React.
 
-type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'sent' | 'processing' | 'received' | 'rejected' | 'returnedAt'>
+type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'sent' | 'processing' | 'received' | 'rejected' | 'returnedAt' | 'shipped'>
 
 // Названия этапов — для подписи под полосой «Ход работы» и подсказок у отрезков.
-export const STAGE_TITLES = ['1. Заполнено', '2. Отправлено на модерацию', '3. Маркировки получены']
+export const STAGE_TITLES = ['1. Заполнено', '2. На модерации', '3. Маркировки получены', '4. Отправлено карго', '5. Получено импортёром', '6. Передано клиенту']
 
 export type OrderStage = { done: number; total: number }
 export type OrderStatus = 'action' | 'done' | 'moderation' | 'work'
 
 export const stageDone = (stage: OrderStage) => stage.total > 0 && stage.done >= stage.total
 
-// Три этапа «сделано/всего строк»; сделанное ограничено сверху числом строк (рассинхрон не переполняет полоску).
+// Шесть этапов «сделано/всего строк»; сделанное ограничено сверху числом строк (рассинхрон не переполняет полоску).
 // Строка со статусом третьего этапа этап 2 прошла: заказ сотрудника на модерацию не отправляется (sent = 0).
+// Этап 4 — строки, все коды которых в передачах карго; этапов 5–6 в сервисе ещё нет — сделано 0.
 export function orderStages(item: Order): OrderStage[] {
-  return [item.ready, Math.max(item.sent, item.processing + item.received + item.rejected), item.received]
+  return [item.ready, Math.max(item.sent, item.processing + item.received + item.rejected), item.received, item.shipped, 0, 0]
     .map((done) => ({ done: Math.max(0, Math.min(done, item.rows)), total: item.rows }))
 }
 
-// Текущий этап — первый незавершённый (индекс 0–2); все пройдены — число этапов (3).
+// Текущий этап — первый незавершённый (индекс 0–5); все пройдены — число этапов (6).
 export function currentStage(stages: OrderStage[]): number {
   const index = stages.findIndex((stage) => !stageDone(stage))
   return index === -1 ? stages.length : index
@@ -46,21 +48,38 @@ export function stageAlerts(item: Order & Pick<MarkingFileSummary, 'remarks'>): 
   const questions = waiting > 0 ? `ждут ответа: ${waiting}` : ''
   const remarks = item.remarks > 0 ? `замечаний: ${item.remarks}` : ''
   const issues = [questions, remarks].filter(Boolean).join(' · ')
-  if (item.sent > 0) return ['', '', issues]
-  return [issues, orderReturned(item) ? 'возвращён' : '', '']
+  if (item.sent > 0) return ['', '', issues, '', '', '']
+  return [issues, orderReturned(item) ? 'возвращён' : '', '', '', '', '']
 }
 
 // Подпись этапа 3 «на обработке: N» — строк, которые сотрудник взял в обработку; этап она не красит (ждёт сотрудника).
 export const processingNote = (item: Pick<MarkingFileSummary, 'processing'>) => item.processing > 0 ? `на обработке: ${item.processing}` : ''
 
+// Подробная подпись каждого этапа (подсказка и подпись отрезка): «Название: сделано из всего строк» и через « · »
+// ненулевые подробности — подпись внимания этапа (stageAlerts), на обработке и отклонено у этапа 3, частично
+// отправленные у этапа 4. Числа «сделано» — из orderStages.
+export function stageDetails(item: Order & Pick<MarkingFileSummary, 'remarks' | 'shippedPart'>): string[] {
+  const alerts = stageAlerts(item)
+  const extra = [
+    [alerts[0]],
+    [alerts[1] && 'возвращён на доработку'],
+    [processingNote(item), item.rejected > 0 ? `отклонено: ${item.rejected}` : '', alerts[2]],
+    [item.shippedPart > 0 ? `частично: ${item.shippedPart}` : ''],
+    [], [],
+  ]
+  return orderStages(item).map((stage, index) => [
+    `${STAGE_TITLES[index].replace(/^\d+\.\s*/, '')}: ${stage.done} из ${stage.total} ${plural(stage.total, 'строки', 'строк', 'строк')}`,
+    ...extra[index],
+  ].filter(Boolean).join(' · '))
+}
+
 // Статус (он же вкладка), по приоритету: ждут ответа, есть замечания, отклонённые строки или возвращён на доработку
-// (ждёт действий владельца) → все этапы пройдены → отправлено → в работе. Возвращённый не отправлен (sent = 0) — все
-// этапы у него пройденными быть не могут, «Маркировки получены» он не перебивает; с отклонёнными строками заказ
-// «Маркировки получены» не бывает.
+// (ждёт действий владельца) → пройдены первые три этапа (маркировки получены; этапы 4–6 статус не меняют) → отправлено
+// → в работе. Возвращённый не отправлен (sent = 0) — этапы 1–3 у него пройденными быть не могут, «Маркировки получены»
+// он не перебивает; с отклонёнными строками заказ «Маркировки получены» не бывает.
 export function orderStatus(item: Order & Pick<MarkingFileSummary, 'remarks'>): OrderStatus {
   if (orderReturned(item) || waitingRows(item) > 0 || item.remarks > 0 || item.rejected > 0) return 'action'
-  const stages = orderStages(item)
-  if (currentStage(stages) === stages.length) return 'done'
+  if (currentStage(orderStages(item).slice(0, 3)) === 3) return 'done'
   return item.sent > 0 ? 'moderation' : 'work'
 }
 

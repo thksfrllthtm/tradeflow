@@ -398,3 +398,54 @@ func (r *Repository) MarkingRowsShipped(ctx context.Context, fileID int64, rows 
 		Limit(1).Pluck("id", &found).Error
 	return len(found) > 0, err
 }
+
+// MarkingShippedCounts — по номеру строки заказа fileID число её кодов в передачах карго; строк без них в карте нет.
+func (r *Repository) MarkingShippedCounts(ctx context.Context, fileID int64) (map[int]int, error) {
+	var rows []struct {
+		SourceRow int
+		Count     int
+	}
+	err := r.db.WithContext(ctx).Model(&MarkingCode{}).Select("source_row, count(*) AS count").
+		Where("file_id = ? AND shipment_id IS NOT NULL", fileID).Group("source_row").Scan(&rows).Error
+	counts := make(map[int]int, len(rows))
+	for _, row := range rows {
+		counts[row.SourceRow] = row.Count
+	}
+	return counts, err
+}
+
+// MarkingShippedRows — «отправлено карго» в списке заказов: Shipped — строк, у которых все коды в передачах карго,
+// Part — строк, у которых в передачах часть кодов.
+type MarkingShippedRows struct {
+	Shipped int
+	Part    int
+}
+
+// MarkingShippedRows — по id заказа из fileIDs строки с кодами в передачах карго (отклонённая передача коды
+// обнуляет, RejectMarkingShipment); заказов без таких строк в карте нет; fileIDs пуст — пустая карта без запроса.
+// Сначала отправленные коды заказов (частичный индекс marking_codes_shipment_idx или (file_id, source_row)), затем
+// «всего» по индексу (file_id, source_row) только для строк, где они есть: коды строк без передач не читаются.
+// ponytail: считает коды показанных заказов при каждом открытии списка; при больших объёмах — счётчики строк в
+// marking_files, обновляемые при создании и отклонении передачи.
+func (r *Repository) MarkingShippedRows(ctx context.Context, fileIDs []int64) (map[int64]MarkingShippedRows, error) {
+	counts := map[int64]MarkingShippedRows{}
+	if len(fileIDs) == 0 {
+		return counts, nil
+	}
+	var rows []struct {
+		FileID  int64
+		Shipped int
+		Part    int
+	}
+	err := r.db.WithContext(ctx).Raw(`SELECT s.file_id, count(*) FILTER (WHERE s.shipped = t.total) AS shipped,
+		count(*) FILTER (WHERE s.shipped < t.total) AS part
+		FROM (SELECT file_id, source_row, count(*) AS shipped FROM marking_codes
+			WHERE shipment_id IS NOT NULL AND file_id IN ? GROUP BY file_id, source_row) s
+		CROSS JOIN LATERAL (SELECT count(*) AS total FROM marking_codes c
+			WHERE c.file_id = s.file_id AND c.source_row = s.source_row) t
+		GROUP BY s.file_id`, fileIDs).Scan(&rows).Error
+	for _, row := range rows {
+		counts[row.FileID] = MarkingShippedRows{Shipped: row.Shipped, Part: row.Part}
+	}
+	return counts, err
+}

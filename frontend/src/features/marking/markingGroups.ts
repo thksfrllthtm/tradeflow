@@ -258,8 +258,13 @@ export function rowMatches(row: MarkingRow, filter: RowFilter, remarkRows?: Read
 // Столбец «Статус»: label — текст плашки, tone — тон .badge ('' — нейтральный), tip — подсказка (причина отказа).
 export type RowStage = { label: string; tone: '' | 'ok' | 'warn' | 'error' | 'info'; tip?: string }
 // Статус строки: отметка сотрудника (stage) важнее всего; без неё у отправленного заказа — «На модерации»; до отправки —
-// по строке: есть вопрос — «Ждёт ответа», замечание проверки (remarkRows) — «Замечание», иначе «Заполнена».
-export function rowStage(row: MarkingRow, sent: boolean, remarkRows?: ReadonlySet<number>): RowStage {
+// по строке: есть вопрос — «Ждёт ответа», замечание проверки (remarkRows) — «Замечание», иначе «Заполнена». Полученная
+// строка, коды которой отправлены карго (shipped — сколько кодов в передачах), — «Отправлено карго», часть — с N/всего.
+export function rowStage(row: MarkingRow, sent: boolean, remarkRows?: ReadonlySet<number>, shipped = 0): RowStage {
+  if (row.stage === 'received' && shipped > 0) {
+    const marks = row.marks ?? 0
+    return shipped < marks ? { label: `Отправлено карго ${shipped}/${marks}`, tone: 'info' } : { label: 'Отправлено карго', tone: 'ok' }
+  }
   if (row.stage === 'received') return { label: 'Получена', tone: 'ok' }
   if (row.stage === 'processing') return { label: 'На обработке', tone: 'info' }
   if (row.stage === 'rejected') return { label: 'Отклонена', tone: 'error', tip: row.stageNote ? `Причина: ${row.stageNote}` : undefined }

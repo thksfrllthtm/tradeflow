@@ -877,3 +877,54 @@ func TestMarkingShipmentSystemFlagsHTTP(t *testing.T) {
 		t.Errorf("повтор, карго удалён: %s", response.Body.String())
 	}
 }
+
+// «Отправлено карго» в ответах заказа: строка 5 отправлена целиком (6 из 6 кодов), строка 6 — частью (1 из 4). Файл —
+// shipped по строкам, список — строк целиком (shipped) и частью (shippedPart); клиенту с закрытыми маркировками — пусто
+// и 0, сотрудникам — как было; после отклонения передачи — снова пусто.
+func TestMarkingShippedCountsHTTP(t *testing.T) {
+	repo, id := shipmentOrder(t)
+	shipment := ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":6},{"fileId":{file},"sourceRow":6,"count":1}]`)
+	client, admin := as(repo, shipClient, repository.RoleClient), as(repo, 5, repository.RoleAdmin)
+	shipped := func(server *Server) map[int]int {
+		t.Helper()
+		response := markingGet(server, markingPath(id))
+		decodeFile(t, response, http.StatusOK)
+		var body struct {
+			Shipped map[int]int `json:"shipped"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || body.Shipped == nil {
+			t.Fatalf("shipped: %v %s", err, response.Body.String())
+		}
+		return body.Shipped
+	}
+	listed := func(server *Server) [2]int {
+		t.Helper()
+		for _, item := range markingList(t, server) {
+			if item.ID == id {
+				return [2]int{item.Shipped, item.ShippedPart}
+			}
+		}
+		t.Fatalf("заказа %d нет в списке", id)
+		return [2]int{}
+	}
+	check := func(name string, server *Server, file map[int]int, list [2]int) {
+		t.Helper()
+		if got := shipped(server); !maps.Equal(got, file) {
+			t.Errorf("%s: файл shipped %v, ждали %v", name, got, file)
+		}
+		if got := listed(server); got != list {
+			t.Errorf("%s: список shipped/shippedPart %v, ждали %v", name, got, list)
+		}
+	}
+	check("клиент", client, map[int]int{5: 6, 6: 1}, [2]int{1, 1})
+	check("администратор", admin, map[int]int{5: 6, 6: 1}, [2]int{1, 1})
+
+	opened := repo.files[id].MarksOpenedAt
+	repo.files[id].MarksOpenedAt = nil
+	check("клиент, маркировки закрыты", client, map[int]int{}, [2]int{0, 0})
+	check("администратор, маркировки закрыты", admin, map[int]int{5: 6, 6: 1}, [2]int{1, 1})
+	repo.files[id].MarksOpenedAt = opened
+
+	decodeShipment(t, markingSend(as(repo, shipCargo, repository.RoleCargo), http.MethodPost, shipmentPath(shipment, "reject"), `{"note":"брак"}`), http.StatusOK)
+	check("после отклонения", admin, map[int]int{}, [2]int{0, 0})
+}

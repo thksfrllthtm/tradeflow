@@ -28,7 +28,7 @@ const cell = (source: string, value: string, status: MarkingCell['status'], extr
 function sample(extra: Partial<MarkingFile> = {}): MarkingFile {
   return {
     id: 12, check: null, hasSource: true, photoKinds: true, rulesApplied: true, sent: false, createdBy: 7, returnedAt: null, clientOrder: false, marksOpenedAt: null, createdByName: 'Alina', createdAt: '2026-11-28T10:00:00Z',
-    importerId: null, importerName: '', free: false,
+    importerId: null, importerName: '', free: false, shipped: {},
     fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1',
     fields: [
       { key: 'brand', title: 'Торговая марка', options: ['Nike', 'Adidas'] },

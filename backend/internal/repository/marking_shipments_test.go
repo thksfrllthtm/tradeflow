@@ -476,6 +476,43 @@ func TestDecideMarkingShipment(t *testing.T) {
 	}
 }
 
+// «Отправлено карго» на настоящей базе: MarkingShippedCounts — по строке число её кодов в передачах (отправленных и
+// принятых), строк без них нет; MarkingShippedRows — по заказу строк целиком (Shipped) и частью (Part), заказа без
+// таких строк в карте нет, пустой список id — пустая карта. Отклонение возвращает коды и меняет обе цифры; заказ без
+// кодов — пустая карта, а не ошибка.
+func TestMarkingShippedCounts(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	client, cargo := f.user("client", "", RoleClient), f.user("cargo", "Карго", RoleCargo)
+	a := f.order(client.ID, true, map[int]int{5: 3, 6: 2, 7: 1})
+	empty := f.order(client.ID, true, map[int]int{})
+	s1 := f.ship(client.ID, cargo.ID, item(a.ID, 5, 2), item(a.ID, 6, 1))
+	s2 := f.ship(client.ID, cargo.ID, item(a.ID, 5, 1))
+	if err := repo.AcceptMarkingShipment(ctx, s1, cargo.ID); err != nil {
+		t.Fatal(err)
+	}
+	check := func(name string, wantA map[int]int, wantRows map[int64]MarkingShippedRows) {
+		t.Helper()
+		for id, want := range map[int64]map[int]int{a.ID: wantA, empty.ID: {}, -1: {}} {
+			if got, err := repo.MarkingShippedCounts(ctx, id); err != nil || got == nil || !maps.Equal(got, want) {
+				t.Errorf("%s: MarkingShippedCounts(%d) %v, %v; ждали %v", name, id, got, err, want)
+			}
+		}
+		if got, err := repo.MarkingShippedRows(ctx, []int64{a.ID, empty.ID, -1}); err != nil || !maps.Equal(got, wantRows) {
+			t.Errorf("%s: MarkingShippedRows %v, %v; ждали %v", name, got, err, wantRows)
+		}
+	}
+	check("строка 5 целиком, 6 частью", map[int]int{5: 3, 6: 1}, map[int64]MarkingShippedRows{a.ID: {Shipped: 1, Part: 1}})
+
+	if err := repo.RejectMarkingShipment(ctx, s2, cargo.ID, "брак"); err != nil {
+		t.Fatal(err)
+	}
+	check("после отклонения второй", map[int]int{5: 2, 6: 1}, map[int64]MarkingShippedRows{a.ID: {Part: 2}})
+	if got, err := repo.MarkingShippedRows(ctx, nil); err != nil || got == nil || len(got) != 0 {
+		t.Errorf("пустой список id: %v, %v", got, err)
+	}
+}
+
 // Код в передаче не удаляется: удаление кодов строки, заказа (каскад), смена листа и снятие статуса строки —
 // ErrMarkingCodesShipped, ничего не записано (ни коды, ни заказ, ни updated_at); после отклонения передачи — проходят.
 func TestMarkingCodesShippedTrigger(t *testing.T) {

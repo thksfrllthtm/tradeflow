@@ -258,6 +258,13 @@ describe('rowStage', () => {
     // Причины нет — без подсказки.
     expect(rowStage({ ...filled, stage: 'rejected' }, true)).toEqual({ label: 'Отклонена', tone: 'error', tip: undefined })
   })
+
+  it('полученная строка с кодами у карго: часть — «Отправлено карго N/M» (info), все — «Отправлено карго» (ok); 0 — «Получена»', () => {
+    const received = { ...filled, stage: 'received' as const, marks: 6 }
+    expect(rowStage(received, true, undefined, 0)).toEqual({ label: 'Получена', tone: 'ok' })
+    expect(rowStage(received, true, undefined, 2)).toEqual({ label: 'Отправлено карго 2/6', tone: 'info' })
+    expect(rowStage(received, true, undefined, 6)).toEqual({ label: 'Отправлено карго', tone: 'ok' })
+  })
 })
 
 describe('clientStageNote', () => {

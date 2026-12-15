@@ -40,7 +40,7 @@ const orderRow = (sourceRow: number): MarkingRow => ({ sourceRow, cells: Object.
 const order = (): MarkingFile => ({
   id: 3, fileName: FILE, sheets: ['Лист1'], sheet: 'Лист1', fields, ai: { used: [], error: '' }, rows: [2, 3, 4, 5, 6, 7].map(orderRow),
   check: null, hasSource: true, photoKinds: false, rulesApplied: true, sent: true, createdBy: 3, returnedAt: null, clientOrder: true,
-  marksOpenedAt: '2026-12-13T10:00:00Z', createdByName: 'ИП Сёмин', createdAt: '2026-12-02T08:00:00Z', importerId: null, importerName: '', free: false,
+  marksOpenedAt: '2026-12-13T10:00:00Z', createdByName: 'ИП Сёмин', createdAt: '2026-12-02T08:00:00Z', importerId: null, importerName: '', free: false, shipped: {},
 })
 const row = (fileId: number, sourceRow: number, counts: Partial<Pick<StockRow, 'stock' | 'sent' | 'accepted'>>): StockRow => ({
   fileId, sourceRow, fileName: fileId === 3 ? FILE : 'другой.xlsx', fileCreatedAt: fileId === 3 ? '2026-12-02T08:00:00Z' : '2026-12-01T08:00:00Z',
