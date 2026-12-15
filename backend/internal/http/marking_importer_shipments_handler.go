@@ -1,0 +1,118 @@
+package httpapi
+
+// Склад карго и передачи кодов импортёру (роли — requireRoles на маршрутах): склад, список импортёров, отправка и
+// передача по ключу — карго, принять и отклонить — импортёру, список передач — обоим (каждому свои).
+
+import (
+	"net/http"
+
+	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
+	"github.com/gin-gonic/gin"
+)
+
+// markingCargoStock — склад карго: {"rows":[…]} по строке на строку заказов с кодами в принятых им передачах.
+func (s *Server) markingCargoStock(c *gin.Context) {
+	rows, err := s.marking.CargoStock(c.Request.Context(), currentUser(c).ID)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"rows": rows})
+}
+
+// markingImporters — {"importers":[{"id","name"}]}: кому карго может отправить коды.
+func (s *Server) markingImporters(c *gin.Context) {
+	importers, err := s.marking.Importers(c.Request.Context())
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"importers": importers})
+}
+
+// createMarkingImporterShipment — JSON {"importerId":2,"items":[{"fileId":1,"sourceRow":5,"count":300}],"requestKey":"…"}:
+// передача кодов импортёру, ответ 201 — передача; повтор с тем же requestKey и тем же содержимым — 200 и уже созданная.
+// Ошибка проверки, неверный requestKey или не тот импортёр — 400, ключ уже у другой передачи или кодов у карго
+// меньше — 409 (при нехватке — ещё и short, как у createMarkingShipment).
+func (s *Server) createMarkingImporterShipment(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
+	var input struct {
+		ImporterID int64                            `json:"importerId"`
+		Items      []repository.MarkingShipmentItem `json:"items"`
+		RequestKey *string                          `json:"requestKey"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		badRequest(c, "Не удалось прочитать передачу", "items")
+		return
+	}
+	shipment, created, err := s.marking.CreateImporterShipment(c.Request.Context(), currentUser(c).ID, input.ImporterID, input.RequestKey, input.Items)
+	if err != nil {
+		shipmentError(c, err, "Заказ не найден")
+		return
+	}
+	code := http.StatusOK
+	if created {
+		code = http.StatusCreated
+	}
+	c.JSON(code, shipment)
+}
+
+// markingImporterShipmentByKey — передача карго с ключом запроса :key, 200 и тот же JSON, что у отправки; ключ не по
+// формату — 400, у карго такой передачи нет — 404.
+func (s *Server) markingImporterShipmentByKey(c *gin.Context) {
+	shipment, err := s.marking.ImporterShipmentByKey(c.Request.Context(), currentUser(c).ID, c.Param("key"))
+	if err != nil {
+		shipmentError(c, err, "Передача не найдена")
+		return
+	}
+	c.JSON(http.StatusOK, shipment)
+}
+
+// listMarkingImporterShipments — {"shipments":[…]}: карго — отправленные им, импортёру — адресованные ему; новые
+// сверху.
+func (s *Server) listMarkingImporterShipments(c *gin.Context) {
+	user := currentUser(c)
+	shipments, err := s.marking.ImporterShipments(c.Request.Context(), user.ID, user.Role == repository.RoleImporter)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"shipments": shipments})
+}
+
+// acceptMarkingImporterShipment — импортёр принимает передачу: ответ — передача; нет или чужая — 404, уже решена — 409.
+func (s *Server) acceptMarkingImporterShipment(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	shipment, err := s.marking.AcceptImporterShipment(c.Request.Context(), id, currentUser(c).ID)
+	if err != nil {
+		shipmentError(c, err, "Передача не найдена")
+		return
+	}
+	c.JSON(http.StatusOK, shipment)
+}
+
+// rejectMarkingImporterShipment — JSON {"note":"…"}: импортёр отклоняет передачу с причиной, коды возвращаются карго;
+// ответ — передача. Нет причины — 400, нет или чужая — 404, уже решена — 409.
+func (s *Server) rejectMarkingImporterShipment(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	var input struct {
+		Note string `json:"note"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		badRequest(c, "Не удалось прочитать причину", "note")
+		return
+	}
+	shipment, err := s.marking.RejectImporterShipment(c.Request.Context(), id, currentUser(c).ID, input.Note)
+	if err != nil {
+		shipmentError(c, err, "Передача не найдена")
+		return
+	}
+	c.JSON(http.StatusOK, shipment)
+}

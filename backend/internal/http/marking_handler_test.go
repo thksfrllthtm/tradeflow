@@ -67,6 +67,10 @@ type markingRepository struct {
 	// beforeShipment — вызывается в CreateMarkingShipment перед проверкой ключа запроса (одновременный запрос в тестах);
 	// nil — нет.
 	beforeShipment func()
+	// importerShipments — передачи карго импортёрам по порядку id; importerShipped — код → id его передачи импортёру
+	// (importer_shipment_id; нет — код у карго или ещё не у него). Методы — marking_importer_shipments_test.go.
+	importerShipments []repository.MarkingImporterShipment
+	importerShipped   map[string]int64
 }
 
 // shippedIn — есть ли среди кодов файла fileID, для которых match — true, переданные карго (как триггер

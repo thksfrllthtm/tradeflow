@@ -75,7 +75,8 @@ func (r *Repository) EstimateCountsByUser(ctx context.Context) (map[int64]int64,
 // записей справочников переходят к heirID (администратору, который удаляет): иначе сметы удалились бы вместе с
 // сотрудником (ON DELETE CASCADE), а записи справочников не дали бы его удалить. Передачи, адресованные ему как карго
 // и ещё ждущие приёмки (sent), сначала отклоняются с причиной «Карго удалён», их коды возвращаются на склад клиента.
-// Сессии удаляются каскадом, в керамике и журналах загрузок ссылка обнуляется. Возвращает число
+// Передачи карго импортёрам — так же; ждущие приёмки удаляемым импортёром отклоняются («Импортёр удалён»), коды
+// возвращаются к карго. Сессии удаляются каскадом, в керамике и журналах загрузок ссылка обнуляется. Возвращает число
 // переданных смет.
 func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, error) {
 	var moved int64
@@ -125,6 +126,24 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 		if err := tx.Table("marking_shipments").Where("cargo_id = ?", id).Update("cargo_id", heirID).Error; err != nil {
 			return err
 		}
+		// Передачи карго импортёрам (миграция 000090) — так же. Ждущие приёмки удаляемым импортёром отклоняются системой,
+		// коды возвращаются к карго; ждущие от удаляемого карго — нет: их решит импортёр. Имена удалённых карго и
+		// импортёра сохраняются один раз; ключ запроса удалённого карго обнуляется (уникален по cargo_id, request_key).
+		if err := rejectImporterShipments(tx, id, "Импортёр удалён"); err != nil {
+			return err
+		}
+		for _, column := range []string{"cargo", "importer"} {
+			if err := tx.Exec(`UPDATE marking_importer_shipments SET `+column+`_deleted_name = (SELECT COALESCE(NULLIF(name, ''), email) FROM users WHERE id = ?)
+				WHERE `+column+`_id = ? AND `+column+`_deleted_name IS NULL`, id, id).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Table("marking_importer_shipments").Where("cargo_id = ?", id).Updates(map[string]any{"cargo_id": heirID, "request_key": nil}).Error; err != nil {
+			return err
+		}
+		if err := tx.Table("marking_importer_shipments").Where("importer_id = ?", id).Update("importer_id", heirID).Error; err != nil {
+			return err
+		}
 		deleted := tx.Delete(&User{}, id)
 		if deleted.Error != nil {
 			return deleted.Error
@@ -139,7 +158,8 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 
 // UpdateUser changes only the given columns (role, name, email, password_hash, disabled_at). Карго, которого этим
 // заблокировали или лишили роли cargo, той же транзакцией теряет ждущие приёмки передачи: они отклоняются, коды
-// возвращаются на склад клиента (rejectCargoShipments).
+// возвращаются на склад клиента (rejectCargoShipments); импортёр так же теряет ждущие приёмки передачи от карго — их
+// коды возвращаются к карго (rejectImporterShipments).
 func (r *Repository) UpdateUser(ctx context.Context, id int64, changes map[string]any) (User, error) {
 	if email, ok := changes["email"].(string); ok {
 		changes["email"] = normalizeEmail(email)
@@ -164,6 +184,9 @@ func (r *Repository) UpdateUser(ctx context.Context, id int64, changes map[strin
 		if note := cargoLeftNote(before, user); note != "" {
 			return rejectCargoShipments(tx, id, note)
 		}
+		if note := importerLeftNote(before, user); note != "" {
+			return rejectImporterShipments(tx, id, note)
+		}
 		return nil
 	})
 	if err != nil {
@@ -182,6 +205,20 @@ func cargoLeftNote(before, after User) string {
 		return "Карго отключён"
 	case after.Role != RoleCargo:
 		return "Сотрудник больше не карго"
+	}
+	return ""
+}
+
+// importerLeftNote — как cargoLeftNote, для импортёра: причина отклонения ждущих передач карго импортёру
+// (rejectImporterShipments), если его заблокировали или дали другую роль; иначе "".
+func importerLeftNote(before, after User) string {
+	switch {
+	case before.Role != RoleImporter:
+		return ""
+	case before.DisabledAt == nil && after.DisabledAt != nil:
+		return "Импортёр отключён"
+	case after.Role != RoleImporter:
+		return "Сотрудник больше не импортёр"
 	}
 	return ""
 }

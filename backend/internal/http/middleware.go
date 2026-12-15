@@ -35,7 +35,7 @@ func (s *Server) requireUser(c *gin.Context) {
 // Импортер: вход, «Маркировки», чат справки на главной (фото его вопросов — тоже) и группа «Коды ТН ВЭД» (номенклатура
 // с антидемпингом и СУР, база решений, справочник товаров, ТРОИС); права внутри — как у бухгалтера: админские
 // действия закрывает requireAdmin, подбор по сметам — requireEstimates. Клиент: только вход и «Маркировки». Карго: только
-// вход и передачи кодов (ни файлов «Маркировок», ни склада клиента).
+// вход, передачи кодов от клиентов, свой склад и передачи импортёру (ни файлов «Маркировок», ни склада клиента).
 var sectionPrefixes = map[string][]string{
 	repository.RoleImporter: {
 		"/api/auth", "/api/marking", "/api/tnved-agent", "/api/photos",
@@ -43,7 +43,8 @@ var sectionPrefixes = map[string][]string{
 		"/api/product-directory", "/api/trademarks",
 	},
 	repository.RoleClient: {"/api/auth", "/api/marking"},
-	repository.RoleCargo:  {"/api/auth", "/api/marking/shipments"},
+	repository.RoleCargo: {"/api/auth", "/api/marking/shipments", "/api/marking/cargo-stock", "/api/marking/importers",
+		"/api/marking/importer-shipments"},
 }
 
 // sectionAllowed — открыт ли маршрут (c.FullPath()) роли: роль без белого списка — да; иначе префикс целиком или с «/»

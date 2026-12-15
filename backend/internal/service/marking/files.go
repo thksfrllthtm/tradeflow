@@ -64,6 +64,15 @@ type FileRepository interface {
 	MarkingRowsShipped(ctx context.Context, fileID int64, rows []int) (bool, error)
 	MarkingShippedCounts(ctx context.Context, fileID int64) (map[int]int, error)
 	MarkingShippedRows(ctx context.Context, fileIDs []int64) (map[int64]repository.MarkingShippedRows, error)
+	// Склад карго и передачи кодов импортёру (importer_shipments.go).
+	MarkingCargoStock(ctx context.Context, cargoID int64) ([]repository.MarkingCargoStockRow, error)
+	MarkingImporters(ctx context.Context) ([]repository.MarkingImporter, error)
+	CreateMarkingImporterShipment(ctx context.Context, cargoID, importerID int64, requestKey string, items []repository.MarkingShipmentItem) (int64, error)
+	MarkingImporterShipmentByKey(ctx context.Context, cargoID int64, key string) (repository.MarkingImporterShipment, error)
+	MarkingImporterShipments(ctx context.Context, userID int64, importer bool) ([]repository.MarkingImporterShipment, error)
+	MarkingImporterShipment(ctx context.Context, id int64) (repository.MarkingImporterShipment, error)
+	AcceptMarkingImporterShipment(ctx context.Context, id, importerID int64) error
+	RejectMarkingImporterShipment(ctx context.Context, id, importerID int64, note string) error
 }
 
 // SourceStore — исходные Excel (photostore.Store): выключенное хранилище пишет "" без ошибки, читает и удаляет

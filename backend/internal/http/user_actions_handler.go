@@ -130,6 +130,10 @@ var actionLabels = map[string]string{
 	"POST /api/marking/shipments":             "Передача кодов маркировки карго",
 	"POST /api/marking/shipments/:id/accept":  "Приёмка передачи кодов маркировки",
 	"POST /api/marking/shipments/:id/reject":  "Отклонение передачи кодов маркировки",
+
+	"POST /api/marking/importer-shipments":            "Передача кодов маркировки импортёру",
+	"POST /api/marking/importer-shipments/:id/accept": "Приёмка передачи кодов маркировки от карго",
+	"POST /api/marking/importer-shipments/:id/reject": "Отклонение передачи кодов маркировки от карго",
 }
 
 // notRecorded — POST без изменений данных (расчёты, проверки, поиск, выгрузки) и регистрация (на проде закрыта).

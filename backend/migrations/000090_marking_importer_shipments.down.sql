@@ -1,0 +1,4 @@
+DROP INDEX marking_codes_importer_shipment_idx;
+ALTER TABLE marking_codes DROP CONSTRAINT marking_codes_importer_shipment_check;
+ALTER TABLE marking_codes DROP COLUMN importer_shipment_id;
+DROP TABLE marking_importer_shipments;

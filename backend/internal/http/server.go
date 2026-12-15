@@ -505,9 +505,9 @@ func (s *Server) Router() *gin.Engine {
 	markingRoutes.PUT("/options", optionRoles, s.renameMarkingOption)
 	markingRoutes.DELETE("/options", optionRoles, s.deleteMarkingOption)
 	// Склад кодов клиента и передачи кодов карго — отдельной группой без requireMarking: карго в «Маркировки» (файлы) не
-	// входит, ему открыты только /api/marking/shipments (sectionPrefixes). Склад, список карго и отправка — клиент (коды
-	// своих заказов, открытых ему); принять, отклонить и выгрузить коды — карго (только адресованные ему передачи, чужая —
-	// 404); список передач — клиенту свои, карго адресованные. Чужой роли (и администратору) — 403. Передача по ключу
+	// входит, ему открыты только /api/marking/shipments и маршруты склада карго ниже (sectionPrefixes). Склад, список
+	// карго и отправка — клиент (коды своих заказов, открытых ему); принять, отклонить и выгрузить коды — карго (только
+	// адресованные ему передачи, чужая — 404); список передач — клиенту свои, карго адресованные. Чужой роли (и администратору) — 403. Передача по ключу
 	// запроса (by-key) — клиенту своя: после обрыва связи страница узнаёт, создана ли отправка.
 	clientOnly := requireRoles("Склад кодов и отправка карго доступны только клиенту", repository.RoleClient)
 	cargoOnly := requireRoles("Принять, отклонить и выгрузить коды передачи может только карго", repository.RoleCargo)
@@ -522,6 +522,19 @@ func (s *Server) Router() *gin.Engine {
 	shipmentRoutes.POST("/shipments/:id/accept", cargoOnly, s.acceptMarkingShipment)
 	shipmentRoutes.POST("/shipments/:id/reject", cargoOnly, s.rejectMarkingShipment)
 	shipmentRoutes.GET("/shipments/:id/codes", cargoOnly, s.markingShipmentCodes)
+	// Склад карго и передачи кодов импортёру (миграция 000090): склад, список импортёров, отправка и передача по ключу —
+	// карго (коды принятых им передач клиентов); принять и отклонить — импортёр (только адресованные ему, чужая — 404);
+	// список — карго отправленные им, импортёру адресованные. Остальным (клиенту, модератору, администратору) — 403.
+	cargoSender := requireRoles("Склад карго и отправка импортёру доступны только карго", repository.RoleCargo)
+	importerOnly := requireRoles("Принять или отклонить передачу карго может только импортёр", repository.RoleImporter)
+	shipmentRoutes.GET("/cargo-stock", cargoSender, s.markingCargoStock)
+	shipmentRoutes.GET("/importers", cargoSender, s.markingImporters)
+	shipmentRoutes.POST("/importer-shipments", cargoSender, s.createMarkingImporterShipment)
+	shipmentRoutes.GET("/importer-shipments/by-key/:key", cargoSender, s.markingImporterShipmentByKey)
+	shipmentRoutes.GET("/importer-shipments", requireRoles("Передачи кодов импортёру доступны карго и импортёру", repository.RoleCargo, repository.RoleImporter),
+		s.listMarkingImporterShipments)
+	shipmentRoutes.POST("/importer-shipments/:id/accept", importerOnly, s.acceptMarkingImporterShipment)
+	shipmentRoutes.POST("/importer-shipments/:id/reject", importerOnly, s.rejectMarkingImporterShipment)
 
 	// Неизвестный адрес. С STATIC_DIR (Railway) сервер отдаёт и сайт: GET/HEAD не к /api — файл из папки сайта
 	// или index.html (маршруты SPA). Без STATIC_DIR (локально сайт отдаёт Vite), для /api и других методов — JSON 404.

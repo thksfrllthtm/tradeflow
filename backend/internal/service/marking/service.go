@@ -49,7 +49,7 @@ type Service struct {
 
 	optionsMu sync.Mutex // добавленные значения списков (options.go) и сохранение правила
 
-	shipmentLocks sync.Map // clientID → chan struct{} ёмкости 1: замок отправки клиента (lockClient, shipments.go)
+	shipmentLocks sync.Map // id отправителя (клиент или карго) → chan struct{} ёмкости 1: замок отправки (lockClient, shipments.go)
 }
 
 // NewService — files — загруженные файлы в БД, sources — их исходные Excel (R2); slot отдаёт модель слота: first —
