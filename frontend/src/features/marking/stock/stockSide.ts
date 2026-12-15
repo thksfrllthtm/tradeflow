@@ -52,10 +52,10 @@ export const clientSide: StockSide = {
   byKey: (requestKey) => shipmentsApi.byKey(requestKey),
 }
 
-// Строка склада карго в общем виде: «у карго» — в stock.
-const cargoRow = (row: CargoStockRow): SideRow => ({ ...row, stock: row.atCargo })
+// Строка склада карго в общем виде: «у карго» — в stock (и для «Передач» карго).
+export const cargoRow = (row: CargoStockRow): SideRow => ({ ...row, stock: row.atCargo })
 // Передача импортёру в общем виде: получатель (импортёр) — в cargo*, как у передачи клиента.
-const asShipment = (shipment: ImporterShipment): Shipment =>
+export const asShipment = (shipment: ImporterShipment): Shipment =>
   ({ ...shipment, clientId: 0, clientName: '', cargoId: shipment.importerId, cargoName: shipment.importerName, cargoDeleted: shipment.importerDeleted })
 const cargoStock = () => importerShipmentsApi.stock().then((rows) => rows.map(cargoRow))
 

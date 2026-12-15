@@ -1794,15 +1794,16 @@ function MarksDialog({ fileId, index, sourceRow, onClose }: { fileId: number; in
 }
 
 // Окошко причины отказа (выбранных строк, передачи кодов у карго): причина обязательна, до 500 знаков.
-export function RejectDialog({ title, onCancel, onReject }: { title: string; onCancel: () => void; onReject: (note: string) => void }) {
+// busy — запрос идёт, окно открыто до ответа: «Отклонить» с индикатором, отменить и отправить ещё раз нельзя.
+export function RejectDialog({ title, busy, onCancel, onReject }: { title: string; busy?: boolean; onCancel: () => void; onReject: (note: string) => void }) {
   const [note, setNote] = useState('')
   const ready = note.trim() !== ''
   return <Modal title={title} width={440} onClose={onCancel}
     footer={<>
-      <Button variant="secondary" onClick={onCancel}>Отмена</Button>
-      <Button type="submit" form="mk-reject-form" disabled={!ready}>Отклонить</Button>
+      <Button variant="secondary" disabled={busy} onClick={onCancel}>Отмена</Button>
+      <Button type="submit" form="mk-reject-form" disabled={!ready} loading={busy}>Отклонить</Button>
     </>}>
-    <form id="mk-reject-form" onSubmit={(event) => { event.preventDefault(); if (ready) onReject(note.trim()) }}>
+    <form id="mk-reject-form" onSubmit={(event) => { event.preventDefault(); if (ready && !busy) onReject(note.trim()) }}>
       <label>Причина
         <textarea value={note} maxLength={500} rows={3} required autoFocus onChange={(event) => setNote(event.target.value)} />
       </label>

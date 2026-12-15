@@ -12,6 +12,8 @@
 /* Слева файлы, справа последние передачи. */
 .stk-layout { display: grid; grid-template-columns: minmax(0, 1fr) 344px; gap: 16px; align-items: start; }
 .stk-files, .stk-transfers { min-width: 0; overflow: hidden; }
+/* Узкий экран: «Передачи» — под файлами, а не сбоку. */
+@media (max-width: 1099px) { .stk-layout { grid-template-columns: minmax(0, 1fr); } }
 
 /* Ссылка-действие: зелёная, подчёркивание при наведении. */
 .stk-link, .stk-action { color: var(--tf-green); font-size: var(--fs-md); font-weight: 500; white-space: nowrap; }
@@ -40,7 +42,8 @@
 .stk-path.total .stk-stop { min-width: 0; }
 .stk-stop-title, .stk-stop-caption { display: block; padding-left: 22px; white-space: nowrap; }
 .stk-stop-title { color: var(--tf-text); font-size: var(--fs-sm); font-weight: 500; line-height: var(--lh-sm); }
-.stk-stop-caption { color: var(--tf-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); }
+/* Пояснение переносится внутри своей колонки и не заходит на соседнюю («импортёр ещё не ответил» у карго). */
+.stk-stop-caption { color: var(--tf-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); white-space: normal; }
 .stk-total-num { color: var(--tf-text); font-family: var(--tf-font); font-size: var(--fs-xl); font-variant-numeric: tabular-nums; font-weight: 600; line-height: 28px; }
 .stk-total-num.zero { color: var(--tf-muted); }
 /* Пояснение остановок у пустого склада. */
@@ -241,6 +244,14 @@ a.stk-transfer:hover { background: var(--tf-bg); }
 .stk-step-hint { color: var(--tf-muted); font-size: var(--fs-md); }
 .stk-step-action { display: grid; flex: 1 1 auto; }
 .stk-reset { flex: none; margin-left: 8px; }
+/* Узкий экран: шаги сжимаются, подсказка шага переносится внутри него, а не заходит на соседний. */
+@media (max-width: 760px) {
+  .stk-bar { padding: 0 12px; }
+  .stk-steps { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .stk-step { gap: 8px; padding: 0 12px; }
+  .stk-step:last-child { min-width: 0; }
+  .stk-step-hint { min-width: 0; font-size: var(--fs-sm); line-height: var(--lh-sm); }
+}
 
 /* Кружок шага 22px: текущий — зелёный, следующий — серый с рамкой, «Готово» — галочка, «Ошибка» — значок кружка с «!» без заливки. */
 .stk-mark { box-sizing: border-box; display: flex; flex: none; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; font-family: var(--tf-num); font-size: var(--fs-sm); line-height: var(--lh-none); }

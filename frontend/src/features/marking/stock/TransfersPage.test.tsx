@@ -310,7 +310,7 @@ describe('TransfersPage: состояния', () => {
     window.history.replaceState(null, '', '/marking/stock/transfers')
     render(<TransfersPage user={client} onLogout={() => {}} />)
     expect(screen.getByRole('status').textContent).toBe('Загружаем передачи…')
-    expect(screen.getByRole('heading', { name: 'Передачи' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Передачи')
     expect(screen.getByRole('link', { name: 'Склад' }).getAttribute('href')).toBe('/marking/stock')
   })
 
@@ -374,6 +374,7 @@ describe('CargoTransfersPage', () => {
   it('передачи импортёрам: столбец «Импортёр», получатель в списке и подробностях, адрес — свой; данные клиента не читает', async () => {
     const actor = await openPage('cargo', '/marking/cargo-stock/transfers')
 
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Передачи импортёрам')
     expect(within(table()).getByRole('columnheader', { name: 'Импортёр' })).toBeTruthy()
     expect(filterButton(/^Все 4$/)).toBeTruthy()
     expect(within(details()).getByRole('heading', { name: '180 кодов, ТОО Импорт' })).toBeTruthy()
@@ -428,6 +429,7 @@ describe('ImporterShipmentsPage', () => {
   it('входящие от карго: столбец «Карго», отправитель; удалённый карго — «(удалён)»; у решённой кнопок нет', async () => {
     const actor = await openPage('importer', '/marking/importer-shipments')
 
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Передачи от карго')
     expect(within(table()).getByRole('columnheader', { name: 'Карго' })).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'Склад' })).toBeNull()
     const card = details()
@@ -455,6 +457,74 @@ describe('ImporterShipmentsPage', () => {
     expect(within(details()).getByRole('heading', { name: '180 кодов, Урумчи Логистик' })).toBeTruthy()
     expect(within(details()).queryByRole('button', { name: 'Принять' })).toBeNull()
     expect(filterButton(/^Принято 2$/)).toBeTruthy()
+    // Кнопки исчезли — фокус на карточке, а не на body; итог — диктору.
+    await waitFor(() => expect(document.activeElement).toBe(details()))
+    expect(within(details()).getByRole('status').textContent).toBe('Передача принята')
+  })
+
+  it('пока идёт «Принять»: индикатор только на ней, «Отклонить» недоступна', async () => {
+    accept.mockReturnValue(new Promise(() => {}))
+    const actor = await openPage('importer', '/marking/importer-shipments')
+
+    await actor.click(within(details()).getByRole('button', { name: 'Принять' }))
+
+    const [acceptButton, rejectButton] = ['Принять', 'Отклонить'].map((name) => within(details()).getByRole('button', { name }) as HTMLButtonElement)
+    expect(acceptButton.getAttribute('aria-busy')).toBe('true')
+    expect(rejectButton.getAttribute('aria-busy')).toBeNull()
+    expect([acceptButton.disabled, rejectButton.disabled]).toEqual([true, true])
+  })
+
+  it('ответ пришёл после ухода со страницы — адрес не меняется, список не перечитывается', async () => {
+    let answer = (_: ImporterShipment) => {}
+    accept.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    const actor = await openPage('importer', '/marking/importer-shipments?status=sent')
+    await actor.click(within(details()).getByRole('button', { name: 'Принять' }))
+    cleanup()
+
+    answer(toImporter(12, 'accepted', '2026-12-14T08:00:00Z'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(address()).toBe('/marking/importer-shipments?status=sent')
+    expect(importerShipments).toHaveBeenCalledTimes(1)
+  })
+
+  it('импортёр выбрал другую передачу, пока шёл ответ, — адрес остаётся, список тихо перечитан', async () => {
+    let answer = (_: ImporterShipment) => {}
+    accept.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    const actor = await openPage('importer', '/marking/importer-shipments')
+    await actor.click(within(details()).getByRole('button', { name: 'Принять' }))
+    await actor.click(within(bodyRows()[2]).getByRole('link'))
+    importerShipments.mockResolvedValue(importerList().map((one) => one.id === 12 ? { ...one, status: 'accepted', decidedAt: '2026-12-15T10:00:00Z' } : one))
+
+    answer(toImporter(12, 'accepted', '2026-12-14T08:00:00Z'))
+
+    await waitFor(() => expect(filterButton(/^Принято 2$/)).toBeTruthy())
+    expect(address()).toBe('/marking/importer-shipments?id=10')
+    expect(within(details()).getByText('Коды у вас.')).toBeTruthy()
+  })
+
+  it('ошибка отклонения — окно открыто, причина в нём, кнопки снова доступны', async () => {
+    let fail = (_: Error) => {}
+    reject.mockReturnValue(new Promise((_, rejectWith) => { fail = rejectWith }))
+    const actor = await openPage('importer', '/marking/importer-shipments')
+
+    await actor.click(within(details()).getByRole('button', { name: 'Отклонить' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Отклонить передачу' }))
+    await actor.type(dialog.getByRole('textbox', { name: 'Причина' }), 'Не тот рейс')
+    await actor.click(dialog.getByRole('button', { name: 'Отклонить' }))
+    // Пока идёт запрос: индикатор на «Отклонить» в окне, «Отмена» и Esc окно не закрывают.
+    expect(dialog.getByRole('button', { name: 'Отклонить' }).getAttribute('aria-busy')).toBe('true')
+    expect((dialog.getByRole('button', { name: 'Отмена' }) as HTMLButtonElement).disabled).toBe(true)
+    await actor.keyboard('{Escape}')
+    expect(screen.getByRole('dialog', { name: 'Отклонить передачу' })).toBeTruthy()
+
+    fail(new Error('Сеть недоступна'))
+
+    expect(await screen.findByText('Сеть недоступна')).toBeTruthy()
+    await waitFor(() => expect(importerShipments).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(dialog.getByRole('button', { name: 'Отклонить' }).getAttribute('aria-busy')).toBeNull())
+    expect((dialog.getByRole('textbox', { name: 'Причина' }) as HTMLTextAreaElement).value).toBe('Не тот рейс')
+    expect((dialog.getByRole('button', { name: 'Отклонить' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('«Отклонить» — без причины нельзя; с причиной — reject и список перечитан', async () => {
