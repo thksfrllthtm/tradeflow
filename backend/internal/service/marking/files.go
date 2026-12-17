@@ -432,8 +432,8 @@ func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repos
 	}
 	for i := range items {
 		p := progress[items[i].ID]
-		items[i].Shipped, items[i].ShippedPart, items[i].Importer, items[i].ImporterPart, items[i].Handed, items[i].HandedPart = p.Shipped, p.ShippedPart,
-			p.Importer, p.ImporterPart, p.Handed, p.HandedPart
+		items[i].Shipped, items[i].ShippedPart, items[i].Importer, items[i].ImporterPart = p.Shipped, p.ShippedPart, p.Importer, p.ImporterPart
+		items[i].Circulated, items[i].CirculatedPart, items[i].Handed, items[i].HandedPart = p.Circulated, p.CirculatedPart, p.Handed, p.HandedPart
 	}
 	client := role == repository.RoleClient
 	if client && len(items) > 0 {
@@ -450,7 +450,8 @@ func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repos
 			item.AISkipped = false // пометка «ИИ не проверял» — для сотрудников
 			if item.MarksOpenedAt == nil {
 				item.Processing, item.Received = item.Processing+item.Received, 0
-				item.Shipped, item.ShippedPart, item.Importer, item.ImporterPart, item.Handed, item.HandedPart = 0, 0, 0, 0, 0, 0
+				item.Shipped, item.ShippedPart, item.Importer, item.ImporterPart = 0, 0, 0, 0
+				item.Circulated, item.CirculatedPart, item.Handed, item.HandedPart = 0, 0, 0, 0
 			}
 		}
 		summaryProgress(item)

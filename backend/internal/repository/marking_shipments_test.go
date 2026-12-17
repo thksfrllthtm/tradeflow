@@ -535,11 +535,13 @@ func TestMarkingShippedCounts(t *testing.T) {
 	f.operate(importer.ID, MarkingOperationCirculate, item(a.ID, 5, 3), item(a.ID, 6, 1))
 	f.operate(importer.ID, MarkingOperationHandover, item(a.ID, 5, 1))
 	check("клиенту передана часть строки 5", map[int]path{5: {Shipped: 3, Importer: 3, Circulated: 3, Handed: 1}, 6: {Shipped: 1, Importer: 1, Circulated: 1}},
-		map[int64]MarkingRowsProgress{a.ID: {Shipped: 1, ShippedPart: 1, Importer: 1, ImporterPart: 1, HandedPart: 1}})
+		map[int64]MarkingRowsProgress{a.ID: {Shipped: 1, ShippedPart: 1, Importer: 1, ImporterPart: 1, Circulated: 1, CirculatedPart: 1,
+			HandedPart: 1}})
 	f.operate(importer.ID, MarkingOperationHandover, item(a.ID, 5, 2), item(a.ID, 6, 1))
 	check("строка 5 передана клиенту целиком, 6 частью", map[int]path{5: {Shipped: 3, Importer: 3, Circulated: 3, Handed: 3},
 		6: {Shipped: 1, Importer: 1, Circulated: 1, Handed: 1}},
-		map[int64]MarkingRowsProgress{a.ID: {Shipped: 1, ShippedPart: 1, Importer: 1, ImporterPart: 1, Handed: 1, HandedPart: 1}})
+		map[int64]MarkingRowsProgress{a.ID: {Shipped: 1, ShippedPart: 1, Importer: 1, ImporterPart: 1, Circulated: 1, CirculatedPart: 1,
+			Handed: 1, HandedPart: 1}})
 }
 
 // Код в передаче не удаляется: удаление кодов строки, заказа (каскад), смена листа и снятие статуса строки —

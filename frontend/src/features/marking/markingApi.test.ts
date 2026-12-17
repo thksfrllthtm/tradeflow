@@ -149,7 +149,7 @@ describe('markingApi.files', () => {
 
     expect(await markingApi.files()).toEqual([{ id: 3, name: 'заказ.xlsx', sheet: '', rows: 0, ready: 0, waiting: 0, ask: 0, checked: false, remarks: 0,
       checkedRows: 0, sent: 0, processing: 0, received: 0, rejected: 0,
-      hasSource: false, createdBy: null, returnedAt: null, createdByName: '', createdAt: '', aiSkipped: false, shipped: 0, shippedPart: 0, importer: 0, importerPart: 0, handed: 0, handedPart: 0, importerId: null, importerName: '', free: false }])
+      hasSource: false, createdBy: null, returnedAt: null, createdByName: '', createdAt: '', aiSkipped: false, shipped: 0, shippedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, importerId: null, importerName: '', free: false }])
   })
 
   it('кто ведёт заказ и свободен ли он — из ответа', async () => {

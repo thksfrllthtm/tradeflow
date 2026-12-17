@@ -704,7 +704,7 @@ func (r *markingRepository) MarkingCodePaths(_ context.Context, fileID int64) (m
 }
 
 // MarkingRowsProgress — как SQL репозитория: по заказу строк, у которых все коды и часть кодов в передачах карго, у
-// импортёра и переданы клиенту; заказов без строк в передачах карго нет.
+// импортёра, введены в оборот и переданы клиенту; заказов без строк в передачах карго нет.
 func (r *markingRepository) MarkingRowsProgress(ctx context.Context, fileIDs []int64) (map[int64]repository.MarkingRowsProgress, error) {
 	counts := map[int64]repository.MarkingRowsProgress{}
 	for _, id := range fileIDs {
@@ -727,6 +727,7 @@ func (r *markingRepository) MarkingRowsProgress(ctx context.Context, fileIDs []i
 			}
 			add(path.Shipped, &count.Shipped, &count.ShippedPart)
 			add(path.Importer, &count.Importer, &count.ImporterPart)
+			add(path.Circulated, &count.Circulated, &count.CirculatedPart)
 			add(path.Handed, &count.Handed, &count.HandedPart)
 			counts[id] = count
 		}
@@ -953,9 +954,9 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 var (
 	fileKeys = []string{"ai", "check", "clientOrder", "codePath", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id",
 		"importerId", "importerName", "marksOpenedAt", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets"}
-	listKeys = []string{"aiSkipped", "ask", "checked", "checkedRows", "createdAt", "createdBy", "createdByName", "free", "handed", "handedPart", "hasSource", "id",
-		"importer", "importerId", "importerName", "importerPart", "name", "processing", "ready", "received", "rejected", "remarks", "returnedAt", "rows", "sent",
-		"sheet", "shipped", "shippedPart", "waiting"}
+	listKeys = []string{"aiSkipped", "ask", "checked", "checkedRows", "circulated", "circulatedPart", "createdAt", "createdBy", "createdByName", "free",
+		"handed", "handedPart", "hasSource", "id", "importer", "importerId", "importerName", "importerPart", "name", "processing", "ready", "received",
+		"rejected", "remarks", "returnedAt", "rows", "sent", "sheet", "shipped", "shippedPart", "waiting"}
 )
 
 func jsonKeys(t *testing.T, raw []byte) []string {

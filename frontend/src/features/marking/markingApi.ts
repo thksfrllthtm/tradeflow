@@ -68,7 +68,8 @@ export type MarkingFile = MarkingResult & {
 // waiting — строк с вопросами; у отправленного заказа ready и checkedRows равны rows — этапы 1–2 пройдены, вопросы только в waiting;
 // aiSkipped — ИИ проверил не всё, остальное только программа (клиенту сервер отдаёт false);
 // shipped, shippedPart — строк, у которых в передачах карго все коды и часть кодов; importer, importerPart — все
-// и часть кодов принял импортёр; handed, handedPart — все и часть кодов переданы клиенту.
+// и часть кодов принял импортёр; circulated, circulatedPart — все и часть кодов введены в оборот; handed, handedPart —
+// все и часть кодов переданы клиенту.
 export type MarkingFileSummary = {
   id: number
   name: string
@@ -94,6 +95,8 @@ export type MarkingFileSummary = {
   shippedPart: number
   importer: number
   importerPart: number
+  circulated: number
+  circulatedPart: number
   handed: number
   handedPart: number
 } & MarkingAssignee
@@ -111,7 +114,7 @@ const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFil
   processing: item.processing ?? 0, received: item.received ?? 0, rejected: item.rejected ?? 0, hasSource: item.hasSource ?? false,
   createdBy: item.createdBy ?? null, returnedAt: item.returnedAt ?? null, createdByName: item.createdByName ?? '', createdAt: item.createdAt ?? '', aiSkipped: item.aiSkipped ?? false,
   shipped: item.shipped ?? 0, shippedPart: item.shippedPart ?? 0, importer: item.importer ?? 0, importerPart: item.importerPart ?? 0,
-  handed: item.handed ?? 0, handedPart: item.handedPart ?? 0,
+  circulated: item.circulated ?? 0, circulatedPart: item.circulatedPart ?? 0, handed: item.handed ?? 0, handedPart: item.handedPart ?? 0,
   importerId: item.importerId ?? null, importerName: item.importerName ?? '', free: item.free ?? false,
 })
 

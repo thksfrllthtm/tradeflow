@@ -19,7 +19,7 @@ import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { User, isAdmin } from '@/shared/types/user'
 import { MarkingFileSummary, markingApi } from './markingApi'
-import { OrderScope, OrderStatus, STAGE_TITLES, captionStage, currentStage, orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderStages, orderStatus, processingNote, scopeCounts, stageAlerts, stageDetails, stageDone } from './markingList'
+import { OrderScope, OrderStatus, STAGE_TITLES, orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderStages, orderStatus, scopeCounts, stageDetails } from './markingList'
 import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
 
@@ -28,7 +28,7 @@ type Tab = 'all' | Exclude<OrderStatus, 'work'>
 const subtitle = 'Excel поставщика → таблица для загрузки на m-ark.asia'
 const PAGE_SIZE = 25
 
-// Маркировки: заказы (сотрудник видит свои, администратор — все) с ходом работы по трём этапам и создание нового.
+// Маркировки: заказы (сотрудник видит свои, администратор — все) с колонками этапов и создание нового.
 // Импортеру и администратору — списки «Мои / Свободные / Все» и столбец «Импортер» (кто ведёт заказ).
 export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const admin = isAdmin(user)
@@ -192,13 +192,14 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
                   <th className="mkl-client-col">Клиент</th>
                   {staff && <th className="mkl-importer-col">Импортер</th>}
                   <th className="mkl-file-col">Файл</th>
-                  <th className="mkl-stages-col">Ход работы</th>
+                  {/* Мягкий перенос в длинных словах: «Модери-ровано» в колонке 64px (hyphens: auto в Chrome без словаря не работает). */}
+                  {STAGE_TITLES.map((title) => <th key={title} className="mkl-stage-col">{title.replace(/(Модери|созда|полу|импор)/, '$1\u00AD')}</th>)}
                   <th className="mkl-attention-col">Внимание</th>
                   <th className="mkl-state-col">Статус</th>
                   <th className="mkl-menu-col" aria-label="Удаление" />
                 </tr></thead>
                 <tbody>
-                  {shown.length === 0 ? <EmptyRow colSpan={staff ? 8 : 7}>{loading ? 'Загружаем…' : undefined}</EmptyRow>
+                  {shown.length === 0 ? <EmptyRow colSpan={staff ? 15 : 14}>{loading ? 'Загружаем…' : undefined}</EmptyRow>
                     : shown.map((item, index) => {
                       const state = orderBadge(item)
                       const attention = orderAttention(item)
@@ -214,7 +215,7 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
                           <Link className="mkl-name" href={paths.marking(item.id)} onClick={(event) => event.stopPropagation()}>{item.name}</Link>
                           <span className="mkl-sub">{sub}</span>
                         </td>
-                        <td className="mkl-stages-col"><Stages item={item} /></td>
+                        <Stages item={item} />
                         <td className="mkl-attention-col">
                           {attention.length === 0 ? <span className="dir-none">Всё в порядке</span>
                             : <div className="mkl-attention">{attention.map((chip) => <span key={chip.label} className="badge warn" data-tip={chip.tip}>{chip.label}</span>)}</div>}
@@ -233,11 +234,6 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
             </div>
             <div className="mkl-foot">
               <span className="mkl-shown">Показано <b>{shown.length}</b> из {visible.length}</span>
-              <ul className="mkl-legend">
-                <li><span className="progress mkl-seg done" />этап пройден</li>
-                <li><span className="progress mkl-seg current" />идёт сейчас</li>
-                <li><span className="progress mkl-seg" />ещё не начат</li>
-              </ul>
               <Pager page={current} pages={pages} onPage={setPage} />
             </div>
           </section>
@@ -255,28 +251,17 @@ function createdText(iso: string, now: Date) {
   return `${day}, ${formatRuTime(date)}`
 }
 
-// Ход работы: полоса из шести отрезков (пройден — зелёный, текущий — с зелёной обводкой, ждёт действия человека — жёлтый,
-// дальше — серые), под ней подпись одного этапа (captionStage) и заметка; подробности каждого этапа (stageDetails) — в
-// подсказке и подписи отрезка.
+// Процент этапа: 100 — только когда пройден целиком, начатый — не меньше 1 (315 из 316 — 99%, 1 из 316 — 1%).
+const percent = (done: number, total: number) => done <= 0 || total <= 0 ? 0 : done >= total ? 100 : Math.min(99, Math.max(1, Math.round(done / total * 100)))
+
+// Восемь ячеек этапов: число строк, под ним полоска и процент; подробности этапа (stageDetails) — в подсказке.
 function Stages({ item }: { item: MarkingFileSummary }) {
-  const stages = orderStages(item)
-  const now = currentStage(stages)
-  const alerts = stageAlerts(item)
   const details = stageDetails(item)
-  const states = stages.map((stage, index) => alerts[index] ? 'warn' : stageDone(stage) ? 'done' : index === now ? 'current' : 'todo')
-  const caption = captionStage(stages, alerts)
-  // Заметка: что ждёт действия по этапам и «на обработке: N»; жёлтая, если ждёт действия, иначе серая.
-  const note = [...alerts, processingNote(item)].filter(Boolean).join(' · ')
-  return <div className="mkl-progress">
-    <div className="mkl-segs">
-      {stages.map((stage, index) => <ProgressBar key={index} className={`mkl-seg ${states[index]}`} value={stage.done} max={stage.total}
-        label={details[index]} tip={details[index]} tone={states[index] === 'done' ? 'ok' : states[index] === 'warn' ? 'warn' : undefined} />)}
-    </div>
-    <p className={`mkl-stage-now ${states[caption]}`}>
-      <span className="mkl-stage-title">{STAGE_TITLES[caption]}</span> · <span className="mkl-stage-count">{stages[caption].done} из {stages[caption].total}</span>
-    </p>
-    {note && <p className={alerts.some(Boolean) ? 'mkl-stage-note warn' : 'mkl-stage-note'}>{note}</p>}
-  </div>
+  return orderStages(item).map((stage, index) => <td key={index} className="mkl-stage-col">
+    <b className="mkl-stage-done">{stage.done}</b>
+    <ProgressBar value={stage.done} max={stage.total} label={details[index]} tip={details[index]} tone="ok" />
+    <span className="mkl-stage-pct">{percent(stage.done, stage.total)}%</span>
+  </td>)
 }
 
 // ponytail: все номера страниц подряд; при сотнях страниц понадобится окно «1 … 4 5 6 … 40».

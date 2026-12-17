@@ -431,12 +431,14 @@ func (r *Repository) MarkingCodePaths(ctx context.Context, fileID int64) (map[in
 	return paths, err
 }
 
-// MarkingRowsProgress — «Ход работы» в списке заказов, этапы 4–6: строк, у которых все коды (Shipped, Importer,
-// Handed) и часть кодов (…Part) — в передачах карго, у импортёра (в принятых им передачах от карго), переданы клиенту.
+// MarkingRowsProgress — «Ход работы» в списке заказов: строк, у которых все коды (Shipped, Importer, Circulated,
+// Handed) и часть кодов (…Part) — в передачах карго, у импортёра (в принятых им передачах от карго), введены в оборот,
+// переданы клиенту.
 type MarkingRowsProgress struct {
-	Shipped, ShippedPart   int
-	Importer, ImporterPart int
-	Handed, HandedPart     int
+	Shipped, ShippedPart       int
+	Importer, ImporterPart     int
+	Circulated, CirculatedPart int
+	Handed, HandedPart         int
 }
 
 // MarkingRowsProgress — по id заказа из fileIDs ход работы его строк с кодами в передачах карго (отклонённые передачи
@@ -459,8 +461,11 @@ func (r *Repository) MarkingRowsProgress(ctx context.Context, fileIDs []int64) (
 			count(*) FILTER (WHERE s.shipped = t.total) AS shipped, count(*) FILTER (WHERE s.shipped < t.total) AS shipped_part,
 			count(*) FILTER (WHERE s.importer = t.total) AS importer,
 			count(*) FILTER (WHERE s.importer > 0 AND s.importer < t.total) AS importer_part,
+			count(*) FILTER (WHERE s.circulated = t.total) AS circulated,
+			count(*) FILTER (WHERE s.circulated > 0 AND s.circulated < t.total) AS circulated_part,
 			count(*) FILTER (WHERE s.handed = t.total) AS handed, count(*) FILTER (WHERE s.handed > 0 AND s.handed < t.total) AS handed_part
 		FROM (SELECT c.file_id, c.source_row, count(*) AS shipped, count(*) FILTER (WHERE i.status = ?) AS importer,
+				count(*) FILTER (WHERE c.circulation_id IS NOT NULL) AS circulated,
 				count(*) FILTER (WHERE c.handover_id IS NOT NULL) AS handed
 			FROM marking_codes c LEFT JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id
 			WHERE c.shipment_id IS NOT NULL AND c.file_id IN ? GROUP BY c.file_id, c.source_row) s

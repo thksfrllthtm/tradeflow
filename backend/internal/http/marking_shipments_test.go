@@ -879,12 +879,13 @@ func TestMarkingShipmentSystemFlagsHTTP(t *testing.T) {
 }
 
 // «Ход работы» в ответах заказа: файл — codePath по строкам (в передачах карго, у импортёра, в обороте, передано
-// клиенту), список — строк целиком и частью на этапах карго, импортёра и передачи клиенту. Строка 5 (6 кодов) проходит
-// путь целиком, строка 6 (4 кода) — одним кодом. Ждущие приёмки и отклонённые передачи импортёру в «у импортёра» не
-// считаются; отклонённая передача карго уменьшает счёт; клиенту с закрытыми маркировками — пусто и 0, сотрудникам — как было.
+// клиенту), список — строк целиком и частью на этапах карго, импортёра, ввода в оборот и передачи клиенту. Строка 5
+// (6 кодов) проходит путь целиком, строка 6 (4 кода) — одним кодом. Ждущие приёмки и отклонённые передачи импортёру
+// в «у импортёра» не считаются; отклонённая передача карго уменьшает счёт; клиенту с закрытыми маркировками — пусто
+// и 0, сотрудникам — как было.
 func TestMarkingShippedCountsHTTP(t *testing.T) {
 	type path = repository.MarkingRowCodePath
-	type progress = [6]int // shipped, shippedPart, importer, importerPart, handed, handedPart
+	type progress = [8]int // shipped, shippedPart, importer, importerPart, circulated, circulatedPart, handed, handedPart
 	repo, id := shipmentOrder(t)
 	client, admin := as(repo, shipClient, repository.RoleClient), as(repo, 5, repository.RoleAdmin)
 	cargo, importer := as(repo, shipCargo, repository.RoleCargo), as(repo, shipImporter, repository.RoleImporter)
@@ -904,7 +905,8 @@ func TestMarkingShippedCountsHTTP(t *testing.T) {
 		t.Helper()
 		for _, item := range markingList(t, server) {
 			if item.ID == id {
-				return progress{item.Shipped, item.ShippedPart, item.Importer, item.ImporterPart, item.Handed, item.HandedPart}
+				return progress{item.Shipped, item.ShippedPart, item.Importer, item.ImporterPart, item.Circulated, item.CirculatedPart,
+					item.Handed, item.HandedPart}
 			}
 		}
 		t.Fatalf("заказа %d нет в списке", id)
@@ -948,16 +950,16 @@ func TestMarkingShippedCountsHTTP(t *testing.T) {
 	send(importer, circulatePath, `{"items":`+items(`[{"fileId":{file},"sourceRow":5,"count":6},{"fileId":{file},"sourceRow":6,"count":1}]`)+`}`, http.StatusCreated)
 	send(importer, handOverPath, `{"items":`+items(`[{"fileId":{file},"sourceRow":5,"count":2},{"fileId":{file},"sourceRow":6,"count":1}]`)+`}`, http.StatusCreated)
 	inProgress := map[int]path{5: {Shipped: 6, Importer: 6, Circulated: 6, Handed: 2}, 6: {Shipped: 1, Importer: 1, Circulated: 1, Handed: 1}}
-	check("клиенту передана часть", admin, inProgress, progress{1, 1, 1, 1, 0, 2})
-	check("клиент", client, inProgress, progress{1, 1, 1, 1, 0, 2})
+	check("клиенту передана часть", admin, inProgress, progress{1, 1, 1, 1, 1, 1, 0, 2})
+	check("клиент", client, inProgress, progress{1, 1, 1, 1, 1, 1, 0, 2})
 
 	opened := repo.files[id].MarksOpenedAt
 	repo.files[id].MarksOpenedAt = nil
 	check("клиент, маркировки закрыты", client, map[int]path{}, progress{})
-	check("администратор, маркировки закрыты", admin, inProgress, progress{1, 1, 1, 1, 0, 2})
+	check("администратор, маркировки закрыты", admin, inProgress, progress{1, 1, 1, 1, 1, 1, 0, 2})
 	repo.files[id].MarksOpenedAt = opened
 
 	send(importer, handOverPath, `{"items":`+items(`[{"fileId":{file},"sourceRow":5,"count":4}]`)+`}`, http.StatusCreated)
 	check("строка 5 передана клиенту целиком", client, map[int]path{5: {Shipped: 6, Importer: 6, Circulated: 6, Handed: 6},
-		6: {Shipped: 1, Importer: 1, Circulated: 1, Handed: 1}}, progress{1, 1, 1, 1, 1, 1})
+		6: {Shipped: 1, Importer: 1, Circulated: 1, Handed: 1}}, progress{1, 1, 1, 1, 1, 1, 1, 1})
 }
