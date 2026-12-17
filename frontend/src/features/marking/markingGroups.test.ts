@@ -259,11 +259,21 @@ describe('rowStage', () => {
     expect(rowStage({ ...filled, stage: 'rejected' }, true)).toEqual({ label: 'Отклонена', tone: 'error', tip: undefined })
   })
 
-  it('полученная строка с кодами у карго: часть — «Отправлено карго N/M» (info), все — «Отправлено карго» (ok); 0 — «Получена»', () => {
+  it('полученная строка — по самому дальнему шагу кодов: часть — «Шаг N/M» (info), все — «Шаг» (ok); пути нет — «Получена»', () => {
     const received = { ...filled, stage: 'received' as const, marks: 6 }
-    expect(rowStage(received, true, undefined, 0)).toEqual({ label: 'Получена', tone: 'ok' })
-    expect(rowStage(received, true, undefined, 2)).toEqual({ label: 'Отправлено карго 2/6', tone: 'info' })
-    expect(rowStage(received, true, undefined, 6)).toEqual({ label: 'Отправлено карго', tone: 'ok' })
+    const path = (shipped: number, importer = 0, circulated = 0, handed = 0) => ({ shipped, importer, circulated, handed })
+    expect(rowStage(received, true)).toEqual({ label: 'Получена', tone: 'ok' })
+    expect(rowStage(received, true, undefined, path(0))).toEqual({ label: 'Получена', tone: 'ok' })
+    expect(rowStage(received, true, undefined, path(2))).toEqual({ label: 'Отправлено карго 2/6', tone: 'info' })
+    expect(rowStage(received, true, undefined, path(6))).toEqual({ label: 'Отправлено карго', tone: 'ok' })
+    expect(rowStage(received, true, undefined, path(6, 3))).toEqual({ label: 'У импортёра 3/6', tone: 'info' })
+    expect(rowStage(received, true, undefined, path(6, 6))).toEqual({ label: 'У импортёра', tone: 'ok' })
+    expect(rowStage(received, true, undefined, path(6, 6, 1))).toEqual({ label: 'В обороте 1/6', tone: 'info' })
+    expect(rowStage(received, true, undefined, path(6, 6, 6))).toEqual({ label: 'В обороте', tone: 'ok' })
+    expect(rowStage(received, true, undefined, path(6, 6, 6, 4))).toEqual({ label: 'Передано клиенту 4/6', tone: 'info' })
+    expect(rowStage(received, true, undefined, path(6, 6, 6, 6))).toEqual({ label: 'Передано клиенту', tone: 'ok' })
+    // Путь у неполученной строки не важен.
+    expect(rowStage({ ...received, stage: 'processing' }, true, undefined, path(6, 6, 6, 6))).toEqual({ label: 'На обработке', tone: 'info' })
   })
 })
 

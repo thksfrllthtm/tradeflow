@@ -17,7 +17,7 @@ import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { User, isAdmin } from '@/shared/types/user'
-import { MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingOptions, MarkingRemark, MarkingResult, MarkingRow, MarkingStage, markingApi } from './markingApi'
+import { CodePath, MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingOptions, MarkingRemark, MarkingResult, MarkingRow, MarkingStage, markingApi } from './markingApi'
 import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, clientStageNote, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, mergeStages, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, selectOptions, sourceKey, stepAsk, toClipboardText } from './markingGroups'
 import { MarkingPath } from './MarkingPath'
 import '@/shared/styles/list-page.css'
@@ -1488,7 +1488,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                   activeKey={own(active)} openKey={own(editing)} selKey={sel && selected.has(index) ? sel.key : null}
                   tabKey={tabAt && Number(tabAt[0]) === index ? tabAt[1] : null} onCell={onCellClick} onPhoto={onRowPhoto}
                   picked={!readOnly && picked.has(result.rows[index].sourceRow)} onPick={readOnly ? undefined : onRowPick}
-                  sent={result.sent} remarkRows={remarkRows} shipped={result.shipped[result.rows[index].sourceRow] ?? 0} marksAt={marksAt} onMarks={onRowMarks} />
+                  sent={result.sent} remarkRows={remarkRows} path={result.codePath[result.rows[index].sourceRow]} marksAt={marksAt} onMarks={onRowMarks} />
               </Fragment>
             })}{spacer(shown.length - (drawn.length > 0 ? drawn[drawn.length - 1] + 1 : 0))}</tbody>
           </table>
@@ -1725,18 +1725,18 @@ type SheetRowProps = {
   picked: boolean
   onPick?: (sourceRow: number) => void
   // Для столбца «Статус» (rowStage): заказ отправлен, строки с замечаниями проверки (тот же набор, пока замечания те же),
-  // сколько кодов строки отправлено карго.
+  // путь кодов строки (объект из codePath — тот же, пока файл не перечитан; нет — коды не отправлялись).
   sent: boolean
   remarkRows: ReadonlySet<number>
-  shipped: number
+  path?: CodePath
   // Столбец «Маркировка»: после какого поля ('' — перед полями, null — столбца нет); onMarks — окошко кодов строки.
   marksAt: string | null
   onMarks: (index: number, sourceRow: number) => void
 }
 
 // Строка таблицы: перерисовывается, только когда меняется её строка или её срез активной ячейки, выделения и подсветки.
-const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhotos, photo, remarks, flash, activeKey, openKey, selKey, tabKey, onCell, onPhoto, picked, onPick, sent, remarkRows, shipped, marksAt, onMarks }: SheetRowProps) {
-  const stage = rowStage(row, sent, remarkRows, shipped)
+const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhotos, photo, remarks, flash, activeKey, openKey, selKey, tabKey, onCell, onPhoto, picked, onPick, sent, remarkRows, path, marksAt, onMarks }: SheetRowProps) {
+  const stage = rowStage(row, sent, remarkRows, path)
   const marks = row.marks ?? 0
   // Коды строки — кнопкой-ссылкой (окошко со списком); без кодов — прочерк. Не ячейка сетки: выделение сюда не ходит.
   const marksCell = marksAt !== null && <td className="mk-marks">{marks > 0

@@ -62,8 +62,8 @@ type FileRepository interface {
 	RejectMarkingShipment(ctx context.Context, id, cargoID int64, note string) error
 	MarkingShipmentCodes(ctx context.Context, id int64) ([]repository.MarkingCode, error)
 	MarkingRowsShipped(ctx context.Context, fileID int64, rows []int) (bool, error)
-	MarkingShippedCounts(ctx context.Context, fileID int64) (map[int]int, error)
-	MarkingShippedRows(ctx context.Context, fileIDs []int64) (map[int64]repository.MarkingShippedRows, error)
+	MarkingCodePaths(ctx context.Context, fileID int64) (map[int]repository.MarkingRowCodePath, error)
+	MarkingRowsProgress(ctx context.Context, fileIDs []int64) (map[int64]repository.MarkingRowsProgress, error)
 	// Склад карго и передачи кодов импортёру (importer_shipments.go).
 	MarkingCargoStock(ctx context.Context, cargoID int64) ([]repository.MarkingCargoStockRow, error)
 	MarkingImporters(ctx context.Context) ([]repository.MarkingImporter, error)
@@ -117,9 +117,9 @@ type FileView struct {
 	// Producers — производители действующего правила (без повторов названий, только при RulesApplied): налоговый номер
 	// и адрес для вставки на m-ark.asia; клиенту не отдаются (ClientView).
 	Producers []RuleProducer `json:"producers,omitempty"`
-	// Shipped — по номеру строки (SourceRow) число её кодов в передачах карго; строк без них нет; не nil. Клиенту, пока
-	// маркировки не открыты, — пусто (ClientView).
-	Shipped map[int]int `json:"shipped"`
+	// CodePath — по номеру строки (SourceRow) путь её кодов: в передачах карго, у импортёра, введено в оборот, передано
+	// клиенту; строк без кодов в передачах карго нет; не nil. Клиенту, пока маркировки не открыты, — пусто (ClientView).
+	CodePath map[int]repository.MarkingRowCodePath `json:"codePath"`
 }
 
 // importerOf — импортер заказа (кто ведёт): принявший заказ (assignee), а если его нет и владелец сам импортер — владелец;
@@ -340,7 +340,7 @@ func ClientView(view *FileView) {
 	ClientRows(view.Rows)
 	if view.MarksOpenedAt == nil {
 		HideMarks(view.Rows)
-		view.Shipped = map[int]int{}
+		view.CodePath = map[int]repository.MarkingRowCodePath{}
 	}
 	if view.Check != nil {
 		view.Check.Remarks = ClientRemarks(view.Check.Remarks)
@@ -426,12 +426,14 @@ func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repos
 	for i := range items {
 		ids[i] = items[i].ID
 	}
-	shipped, err := s.files.MarkingShippedRows(ctx, ids)
+	progress, err := s.files.MarkingRowsProgress(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
 	for i := range items {
-		items[i].Shipped, items[i].ShippedPart = shipped[items[i].ID].Shipped, shipped[items[i].ID].Part
+		p := progress[items[i].ID]
+		items[i].Shipped, items[i].ShippedPart, items[i].Importer, items[i].ImporterPart, items[i].Handed, items[i].HandedPart = p.Shipped, p.ShippedPart,
+			p.Importer, p.ImporterPart, p.Handed, p.HandedPart
 	}
 	client := role == repository.RoleClient
 	if client && len(items) > 0 {
@@ -448,7 +450,7 @@ func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repos
 			item.AISkipped = false // пометка «ИИ не проверял» — для сотрудников
 			if item.MarksOpenedAt == nil {
 				item.Processing, item.Received = item.Processing+item.Received, 0
-				item.Shipped, item.ShippedPart = 0, 0
+				item.Shipped, item.ShippedPart, item.Importer, item.ImporterPart, item.Handed, item.HandedPart = 0, 0, 0, 0, 0, 0
 			}
 		}
 		summaryProgress(item)
@@ -554,7 +556,7 @@ func (s *Service) File(ctx context.Context, id int64) (*FileView, error) {
 		check.Stale = stale(view.Rows, prints)
 		view.Check = check
 	}
-	if view.Shipped, err = s.files.MarkingShippedCounts(ctx, id); err != nil {
+	if view.CodePath, err = s.files.MarkingCodePaths(ctx, id); err != nil {
 		return nil, err
 	}
 	return view, nil

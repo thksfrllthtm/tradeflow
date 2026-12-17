@@ -79,10 +79,16 @@ type MarkingFileSummary struct {
 	CreatedAt     time.Time  `json:"createdAt"`
 	// AISkipped — последнюю проверку ИИ сделал не целиком (check_ai.skipped > 0); клиенту сервис ставит false.
 	AISkipped bool `json:"aiSkipped" gorm:"column:ai_skipped"`
-	// Shipped — строк, у которых все коды в передачах карго; ShippedPart — строк, у которых в передачах часть кодов;
-	// колонок нет, заполняет сервис (MarkingShippedRows); клиенту, пока маркировки не открыты, — 0 (marking.Service.Files).
-	Shipped     int `json:"shipped" gorm:"-"`
-	ShippedPart int `json:"shippedPart" gorm:"-"`
+	// Shipped — строк, у которых все коды в передачах карго; ShippedPart — строк, у которых в передачах часть кодов.
+	// Importer, ImporterPart — то же для кодов у импортёра (в принятых им передачах от карго); Handed, HandedPart — для
+	// переданных клиенту. Колонок нет, заполняет сервис (MarkingRowsProgress); клиенту, пока маркировки не открыты, — 0
+	// (marking.Service.Files).
+	Shipped      int `json:"shipped" gorm:"-"`
+	ShippedPart  int `json:"shippedPart" gorm:"-"`
+	Importer     int `json:"importer" gorm:"-"`
+	ImporterPart int `json:"importerPart" gorm:"-"`
+	Handed       int `json:"handed" gorm:"-"`
+	HandedPart   int `json:"handedPart" gorm:"-"`
 	// Waiting — строк с вопросами для зрителя; колонки нет, заполняет сервис (marking.Service.Files).
 	Waiting int `json:"waiting" gorm:"-"`
 	// Импортер заказа (кто ведёт) и «свободен» — считает сервис (marking.Service.Files) по роли загрузившего и закреплению.

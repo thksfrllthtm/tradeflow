@@ -31,9 +31,9 @@ func (r *kindFiles) MarkingFile(_ context.Context, id int64) (repository.Marking
 	return r.file, nil
 }
 
-// MarkingShippedCounts — коды файла в передачи не уходили.
-func (r *kindFiles) MarkingShippedCounts(context.Context, int64) (map[int]int, error) {
-	return map[int]int{}, nil
+// MarkingCodePaths — коды файла в передачи не уходили.
+func (r *kindFiles) MarkingCodePaths(context.Context, int64) (map[int]repository.MarkingRowCodePath, error) {
+	return map[int]repository.MarkingRowCodePath{}, nil
 }
 
 func (r *kindFiles) MarkingFileCheckState(ctx context.Context, id int64) (repository.MarkingFile, error) {

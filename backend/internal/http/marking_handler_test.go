@@ -679,14 +679,34 @@ func (r *markingRepository) MarkingRowsShipped(_ context.Context, fileID int64, 
 	return r.shippedIn(fileID, func(c repository.MarkingCode) bool { return slices.Contains(rows, c.SourceRow) }), nil
 }
 
-func (r *markingRepository) MarkingShippedCounts(_ context.Context, fileID int64) (map[int]int, error) {
-	return r.shippedCounts(fileID), nil
+// MarkingCodePaths — как SQL репозитория: по номеру строки файла fileID путь её кодов; строк без кодов в передачах
+// карго нет.
+func (r *markingRepository) MarkingCodePaths(_ context.Context, fileID int64) (map[int]repository.MarkingRowCodePath, error) {
+	paths := map[int]repository.MarkingRowCodePath{}
+	for _, c := range r.codes {
+		if c.FileID != fileID || r.shipped[c.Code] == 0 {
+			continue
+		}
+		path := paths[c.SourceRow]
+		path.Shipped++
+		if id := r.importerShipped[c.Code]; id != 0 && r.importerShipments[id-1].Status == repository.MarkingShipmentAccepted {
+			path.Importer++
+		}
+		if r.circulated[c.Code] != 0 {
+			path.Circulated++
+		}
+		if r.handed[c.Code] != 0 {
+			path.Handed++
+		}
+		paths[c.SourceRow] = path
+	}
+	return paths, nil
 }
 
-// MarkingShippedRows — как SQL репозитория: по заказу строк, у которых в передачах все коды, и строк, у которых часть;
-// заказов без таких строк нет.
-func (r *markingRepository) MarkingShippedRows(_ context.Context, fileIDs []int64) (map[int64]repository.MarkingShippedRows, error) {
-	counts := map[int64]repository.MarkingShippedRows{}
+// MarkingRowsProgress — как SQL репозитория: по заказу строк, у которых все коды и часть кодов в передачах карго, у
+// импортёра и переданы клиенту; заказов без строк в передачах карго нет.
+func (r *markingRepository) MarkingRowsProgress(ctx context.Context, fileIDs []int64) (map[int64]repository.MarkingRowsProgress, error) {
+	counts := map[int64]repository.MarkingRowsProgress{}
 	for _, id := range fileIDs {
 		total := map[int]int{}
 		for _, c := range r.codes {
@@ -694,28 +714,24 @@ func (r *markingRepository) MarkingShippedRows(_ context.Context, fileIDs []int6
 				total[c.SourceRow]++
 			}
 		}
-		for row, n := range r.shippedCounts(id) {
+		paths, _ := r.MarkingCodePaths(ctx, id)
+		for row, path := range paths {
 			count := counts[id]
-			if n == total[row] {
-				count.Shipped++
-			} else {
-				count.Part++
+			add := func(n int, full, part *int) {
+				switch {
+				case n == total[row]:
+					*full++
+				case n > 0:
+					*part++
+				}
 			}
+			add(path.Shipped, &count.Shipped, &count.ShippedPart)
+			add(path.Importer, &count.Importer, &count.ImporterPart)
+			add(path.Handed, &count.Handed, &count.HandedPart)
 			counts[id] = count
 		}
 	}
 	return counts, nil
-}
-
-// shippedCounts — по номеру строки файла fileID число её кодов в передачах; строк без них нет.
-func (r *markingRepository) shippedCounts(fileID int64) map[int]int {
-	counts := map[int]int{}
-	for _, c := range r.codes {
-		if c.FileID == fileID && r.shipped[c.Code] != 0 {
-			counts[c.SourceRow]++
-		}
-	}
-	return counts
 }
 
 // markingSlot — модель слота; ни один тест не должен до неё дойти (ИИ в тестах не вызывается).
@@ -935,11 +951,11 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 
 // fileKeys, listKeys — ключи ответов «файл» и строки списка из задания: frontend читает ровно их.
 var (
-	fileKeys = []string{"ai", "check", "clientOrder", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id", "importerId",
-		"importerName", "marksOpenedAt", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets", "shipped"}
-	listKeys = []string{"aiSkipped", "ask", "checked", "checkedRows", "createdAt", "createdBy", "createdByName", "free", "hasSource", "id", "importerId",
-		"importerName", "name", "processing", "ready", "received", "rejected", "remarks", "returnedAt", "rows", "sent", "sheet", "shipped", "shippedPart",
-		"waiting"}
+	fileKeys = []string{"ai", "check", "clientOrder", "codePath", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id",
+		"importerId", "importerName", "marksOpenedAt", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets"}
+	listKeys = []string{"aiSkipped", "ask", "checked", "checkedRows", "createdAt", "createdBy", "createdByName", "free", "handed", "handedPart", "hasSource", "id",
+		"importer", "importerId", "importerName", "importerPart", "name", "processing", "ready", "received", "rejected", "remarks", "returnedAt", "rows", "sent",
+		"sheet", "shipped", "shippedPart", "waiting"}
 )
 
 func jsonKeys(t *testing.T, raw []byte) []string {

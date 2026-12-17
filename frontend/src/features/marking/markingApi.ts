@@ -32,6 +32,8 @@ export type MarkingCheck = { remarks: MarkingRemark[]; checked: number; ai: Mark
 // free — отправлен на модерацию, владелец не импортер и никто не взял. Клиенту сервер отдаёт null и '', а free —
 // настоящий (в файле: можно вернуть на правку).
 export type MarkingAssignee = { importerId: number | null; importerName: string; free: boolean }
+// Сколько кодов строки дошло до каждого шага: отправлено карго, принято импортёром, введено в оборот, передано клиенту.
+export type CodePath = { shipped: number; importer: number; circulated: number; handed: number }
 // Файл на сервере: таблица (ai — итог ИИ при разборе, при повторном открытии пустой), последняя проверка (null — не
 // проверяли; remarks — только неразобранные), хранится ли исходный Excel (без него лист не сменить),
 // sent — заказ отправлен на модерацию (клиенту-владельцу — только чтение, пока импортер не вернёт); createdBy — id
@@ -55,8 +57,9 @@ export type MarkingFile = MarkingResult & {
   marksOpenedAt: string | null
   createdByName: string
   createdAt: string
-  // Отправлено карго: номер строки (sourceRow) → сколько её кодов в передачах карго; строк без отправленных нет.
-  shipped: Record<number, number>
+  // Путь кодов: номер строки (sourceRow) → сколько её кодов отправлено карго, принято импортёром, введено в оборот
+  // и передано клиенту; строк без отправленных кодов нет.
+  codePath: Record<number, CodePath>
 } & MarkingAssignee
 // Строка списка файлов (заказ): rows — строк, ready — строк без вопросов, ask — ячеек
 // с вопросом, checked — проверку запускали, checkedRows — строк проверено программой, remarks — неразобранных замечаний;
@@ -64,7 +67,8 @@ export type MarkingFile = MarkingResult & {
 // createdBy — id владельца (null — нет); returnedAt — когда вернули на доработку (null — не возвращали или отправлен снова);
 // waiting — строк с вопросами; у отправленного заказа ready и checkedRows равны rows — этапы 1–2 пройдены, вопросы только в waiting;
 // aiSkipped — ИИ проверил не всё, остальное только программа (клиенту сервер отдаёт false);
-// shipped, shippedPart — строк, у которых в передачах карго все коды и часть кодов.
+// shipped, shippedPart — строк, у которых в передачах карго все коды и часть кодов; importer, importerPart — все
+// и часть кодов принял импортёр; handed, handedPart — все и часть кодов переданы клиенту.
 export type MarkingFileSummary = {
   id: number
   name: string
@@ -88,6 +92,10 @@ export type MarkingFileSummary = {
   aiSkipped: boolean
   shipped: number
   shippedPart: number
+  importer: number
+  importerPart: number
+  handed: number
+  handedPart: number
 } & MarkingAssignee
 // Переключатели моделей ИИ маркировок; available: false — у сервера нет ключа. models — из чего можно выбрать
 // модель слота (старый сервер не присылает — выбора нет). photo — вид обуви по фото («Оценить по фото»); у photo
@@ -102,7 +110,8 @@ const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFil
   ask: item.ask ?? 0, checked: item.checked ?? false, remarks: item.remarks ?? 0, checkedRows: item.checkedRows ?? 0, sent: item.sent ?? 0,
   processing: item.processing ?? 0, received: item.received ?? 0, rejected: item.rejected ?? 0, hasSource: item.hasSource ?? false,
   createdBy: item.createdBy ?? null, returnedAt: item.returnedAt ?? null, createdByName: item.createdByName ?? '', createdAt: item.createdAt ?? '', aiSkipped: item.aiSkipped ?? false,
-  shipped: item.shipped ?? 0, shippedPart: item.shippedPart ?? 0,
+  shipped: item.shipped ?? 0, shippedPart: item.shippedPart ?? 0, importer: item.importer ?? 0, importerPart: item.importerPart ?? 0,
+  handed: item.handed ?? 0, handedPart: item.handedPart ?? 0,
   importerId: item.importerId ?? null, importerName: item.importerName ?? '', free: item.free ?? false,
 })
 
@@ -111,7 +120,7 @@ const file = (body: MarkingFile): MarkingFile => ({
   check: body.check ?? null, hasSource: body.hasSource ?? false,
   photoKinds: body.photoKinds ?? true, rulesApplied: body.rulesApplied ?? true, sent: body.sent ?? false, createdBy: body.createdBy ?? null, returnedAt: body.returnedAt ?? null,
   clientOrder: body.clientOrder ?? false, marksOpenedAt: body.marksOpenedAt ?? null, createdByName: body.createdByName ?? '', createdAt: body.createdAt ?? '',
-  importerId: body.importerId ?? null, importerName: body.importerName ?? '', free: body.free ?? false, shipped: body.shipped ?? {},
+  importerId: body.importerId ?? null, importerName: body.importerName ?? '', free: body.free ?? false, codePath: body.codePath ?? {},
 })
 
 const filePath = (id: number) => `/api/marking/files/${id}`

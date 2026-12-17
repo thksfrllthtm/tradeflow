@@ -6,16 +6,21 @@ import { captionStage, currentStage, orderAttention, orderBadge, orderCounts, or
 const item = (extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
   id: 1, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 10, ready: 10, waiting: Math.max(0, (extra.rows ?? 10) - (extra.ready ?? 10)), ask: 0, checked: false, remarks: 0,
   checkedRows: 0, sent: 0, processing: 0, received: 0, rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina',
-  createdAt: '2026-11-28T10:00:00Z', aiSkipped: false, shipped: 0, shippedPart: 0, importerId: null, importerName: '', free: false, ...extra,
+  createdAt: '2026-11-28T10:00:00Z', aiSkipped: false, shipped: 0, shippedPart: 0, importer: 0, importerPart: 0, handed: 0, handedPart: 0, importerId: null, importerName: '', free: false, ...extra,
 })
 // Пройдены этапы 1–3 (маркировки получены), карго ничего не отправлено.
 const finished = (rows = 10) => item({ rows, ready: rows, checkedRows: rows, sent: rows, processing: rows, received: rows })
 
 describe('orderStages и currentStage', () => {
-  it('шесть этапов «сделано/всего»: заполнено, отправлено, получено, отправлено карго, 5–6 — 0; «проверено» и «на обработке» не показываются', () => {
+  it('шесть этапов «сделано/всего»: заполнено, отправлено, получено, отправлено карго, у импортёра, передано клиенту; «проверено» и «на обработке» не показываются', () => {
     expect(orderStages(item({ rows: 316, ready: 279, checkedRows: 6, sent: 6, processing: 3, received: 2, shipped: 1, shippedPart: 1 }))).toEqual([
       { done: 279, total: 316 }, { done: 6, total: 316 }, { done: 2, total: 316 }, { done: 1, total: 316 }, { done: 0, total: 316 }, { done: 0, total: 316 },
     ])
+    // Этапы 5–6 — строки, все коды которых принял импортёр и передал клиенту; части в «сделано» не входят.
+    expect(orderStages({ ...finished(), shipped: 8, importer: 5, handed: 3 }).slice(3))
+      .toEqual([{ done: 8, total: 10 }, { done: 5, total: 10 }, { done: 3, total: 10 }])
+    expect(currentStage(orderStages({ ...finished(), shipped: 10, importer: 10, handed: 4 }))).toBe(5)
+    expect(currentStage(orderStages({ ...finished(), shipped: 10, importer: 10, handed: 10 }))).toBe(6)
   })
 
   it('заказ сотрудника (не отправлялся): строки со статусом третьего этапа считаются прошедшими этап 2', () => {
@@ -192,6 +197,14 @@ describe('stageDetails', () => {
       .toEqual(['Маркировки получены: 2 из 5 строк · на обработке: 2 · отклонено: 1', 'Отправлено карго: 1 из 5 строк · частично: 1'])
     expect(stageDetails(item({ ...sent, received: 5, shipped: 5 })).slice(2, 4))
       .toEqual(['Маркировки получены: 5 из 5 строк', 'Отправлено карго: 5 из 5 строк'])
+  })
+
+  it('этапы 5–6 — «частично: N» по importerPart и handedPart; нулевые части не пишутся', () => {
+    const sent = { rows: 5, ready: 5, checkedRows: 5, sent: 5, waiting: 0, received: 5, shipped: 5 }
+    expect(stageDetails(item({ ...sent, importer: 3, importerPart: 1, handed: 1, handedPart: 2 })).slice(4))
+      .toEqual(['Получено импортёром: 3 из 5 строк · частично: 1', 'Передано клиенту: 1 из 5 строк · частично: 2'])
+    expect(stageDetails(item({ ...sent, importer: 5, handed: 5 })).slice(4))
+      .toEqual(['Получено импортёром: 5 из 5 строк', 'Передано клиенту: 5 из 5 строк'])
   })
 })
 

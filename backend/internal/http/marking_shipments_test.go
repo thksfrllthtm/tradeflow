@@ -878,53 +878,86 @@ func TestMarkingShipmentSystemFlagsHTTP(t *testing.T) {
 	}
 }
 
-// «Отправлено карго» в ответах заказа: строка 5 отправлена целиком (6 из 6 кодов), строка 6 — частью (1 из 4). Файл —
-// shipped по строкам, список — строк целиком (shipped) и частью (shippedPart); клиенту с закрытыми маркировками — пусто
-// и 0, сотрудникам — как было; после отклонения передачи — снова пусто.
+// «Ход работы» в ответах заказа: файл — codePath по строкам (в передачах карго, у импортёра, в обороте, передано
+// клиенту), список — строк целиком и частью на этапах карго, импортёра и передачи клиенту. Строка 5 (6 кодов) проходит
+// путь целиком, строка 6 (4 кода) — одним кодом. Ждущие приёмки и отклонённые передачи импортёру в «у импортёра» не
+// считаются; отклонённая передача карго уменьшает счёт; клиенту с закрытыми маркировками — пусто и 0, сотрудникам — как было.
 func TestMarkingShippedCountsHTTP(t *testing.T) {
+	type path = repository.MarkingRowCodePath
+	type progress = [6]int // shipped, shippedPart, importer, importerPart, handed, handedPart
 	repo, id := shipmentOrder(t)
-	shipment := ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":6},{"fileId":{file},"sourceRow":6,"count":1}]`)
 	client, admin := as(repo, shipClient, repository.RoleClient), as(repo, 5, repository.RoleAdmin)
-	shipped := func(server *Server) map[int]int {
+	cargo, importer := as(repo, shipCargo, repository.RoleCargo), as(repo, shipImporter, repository.RoleImporter)
+	codePath := func(server *Server) map[int]path {
 		t.Helper()
 		response := markingGet(server, markingPath(id))
 		decodeFile(t, response, http.StatusOK)
 		var body struct {
-			Shipped map[int]int `json:"shipped"`
+			CodePath map[int]path `json:"codePath"`
 		}
-		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || body.Shipped == nil {
-			t.Fatalf("shipped: %v %s", err, response.Body.String())
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || body.CodePath == nil {
+			t.Fatalf("codePath: %v %s", err, response.Body.String())
 		}
-		return body.Shipped
+		return body.CodePath
 	}
-	listed := func(server *Server) [2]int {
+	listed := func(server *Server) progress {
 		t.Helper()
 		for _, item := range markingList(t, server) {
 			if item.ID == id {
-				return [2]int{item.Shipped, item.ShippedPart}
+				return progress{item.Shipped, item.ShippedPart, item.Importer, item.ImporterPart, item.Handed, item.HandedPart}
 			}
 		}
 		t.Fatalf("заказа %d нет в списке", id)
-		return [2]int{}
+		return progress{}
 	}
-	check := func(name string, server *Server, file map[int]int, list [2]int) {
+	check := func(name string, server *Server, file map[int]path, list progress) {
 		t.Helper()
-		if got := shipped(server); !maps.Equal(got, file) {
-			t.Errorf("%s: файл shipped %v, ждали %v", name, got, file)
+		if got := codePath(server); !maps.Equal(got, file) {
+			t.Errorf("%s: файл codePath %v, ждали %v", name, got, file)
 		}
 		if got := listed(server); got != list {
-			t.Errorf("%s: список shipped/shippedPart %v, ждали %v", name, got, list)
+			t.Errorf("%s: список %v, ждали %v", name, got, list)
 		}
 	}
-	check("клиент", client, map[int]int{5: 6, 6: 1}, [2]int{1, 1})
-	check("администратор", admin, map[int]int{5: 6, 6: 1}, [2]int{1, 1})
+	send := func(server *Server, path, body string, code int) {
+		t.Helper()
+		if response := markingSend(server, http.MethodPost, path, body); response.Code != code {
+			t.Fatalf("%s: %d %s", path, response.Code, response.Body.String())
+		}
+	}
+	items := func(rows string) string { return strings.ReplaceAll(rows, "{file}", strconv.FormatInt(id, 10)) }
+
+	shipment := ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":6},{"fileId":{file},"sourceRow":6,"count":1}]`)
+	check("отправлено карго", admin, map[int]path{5: {Shipped: 6}, 6: {Shipped: 1}}, progress{1, 1})
+	extra := ship(t, repo, id, `[{"fileId":{file},"sourceRow":6,"count":1}]`)
+	check("вторая передача карго", admin, map[int]path{5: {Shipped: 6}, 6: {Shipped: 2}}, progress{1, 1})
+	send(cargo, shipmentPath(extra, "reject"), `{"note":"брак"}`, http.StatusOK)
+	send(cargo, shipmentPath(shipment, "accept"), "", http.StatusOK)
+	check("вторая отклонена", admin, map[int]path{5: {Shipped: 6}, 6: {Shipped: 1}}, progress{1, 1})
+
+	whole := shipToImporter(t, repo, id, shipImporter, `[{"fileId":{file},"sourceRow":5,"count":6}]`)
+	rejected := shipToImporter(t, repo, id, shipImporter, `[{"fileId":{file},"sourceRow":6,"count":1}]`)
+	check("ждут приёмки импортёром", admin, map[int]path{5: {Shipped: 6}, 6: {Shipped: 1}}, progress{1, 1})
+	send(importer, importerShipmentPath(whole, "accept"), "", http.StatusOK)
+	send(importer, importerShipmentPath(rejected, "reject"), `{"note":"брак"}`, http.StatusOK)
+	check("строка 5 у импортёра, передача строки 6 отклонена", admin, map[int]path{5: {Shipped: 6, Importer: 6}, 6: {Shipped: 1}}, progress{1, 1, 1})
+	part := shipToImporter(t, repo, id, shipImporter, `[{"fileId":{file},"sourceRow":6,"count":1}]`)
+	send(importer, importerShipmentPath(part, "accept"), "", http.StatusOK)
+	check("строка 6 у импортёра частью", admin, map[int]path{5: {Shipped: 6, Importer: 6}, 6: {Shipped: 1, Importer: 1}}, progress{1, 1, 1, 1})
+
+	send(importer, circulatePath, `{"items":`+items(`[{"fileId":{file},"sourceRow":5,"count":6},{"fileId":{file},"sourceRow":6,"count":1}]`)+`}`, http.StatusCreated)
+	send(importer, handOverPath, `{"items":`+items(`[{"fileId":{file},"sourceRow":5,"count":2},{"fileId":{file},"sourceRow":6,"count":1}]`)+`}`, http.StatusCreated)
+	inProgress := map[int]path{5: {Shipped: 6, Importer: 6, Circulated: 6, Handed: 2}, 6: {Shipped: 1, Importer: 1, Circulated: 1, Handed: 1}}
+	check("клиенту передана часть", admin, inProgress, progress{1, 1, 1, 1, 0, 2})
+	check("клиент", client, inProgress, progress{1, 1, 1, 1, 0, 2})
 
 	opened := repo.files[id].MarksOpenedAt
 	repo.files[id].MarksOpenedAt = nil
-	check("клиент, маркировки закрыты", client, map[int]int{}, [2]int{0, 0})
-	check("администратор, маркировки закрыты", admin, map[int]int{5: 6, 6: 1}, [2]int{1, 1})
+	check("клиент, маркировки закрыты", client, map[int]path{}, progress{})
+	check("администратор, маркировки закрыты", admin, inProgress, progress{1, 1, 1, 1, 0, 2})
 	repo.files[id].MarksOpenedAt = opened
 
-	decodeShipment(t, markingSend(as(repo, shipCargo, repository.RoleCargo), http.MethodPost, shipmentPath(shipment, "reject"), `{"note":"брак"}`), http.StatusOK)
-	check("после отклонения", admin, map[int]int{}, [2]int{0, 0})
+	send(importer, handOverPath, `{"items":`+items(`[{"fileId":{file},"sourceRow":5,"count":4}]`)+`}`, http.StatusCreated)
+	check("строка 5 передана клиенту целиком", client, map[int]path{5: {Shipped: 6, Importer: 6, Circulated: 6, Handed: 6},
+		6: {Shipped: 1, Importer: 1, Circulated: 1, Handed: 1}}, progress{1, 1, 1, 1, 1, 1})
 }

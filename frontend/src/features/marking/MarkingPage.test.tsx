@@ -28,7 +28,7 @@ const cell = (source: string, value: string, status: MarkingCell['status'], extr
 function sample(extra: Partial<MarkingFile> = {}): MarkingFile {
   return {
     id: 12, check: null, hasSource: true, photoKinds: true, rulesApplied: true, sent: false, createdBy: 7, returnedAt: null, clientOrder: false, marksOpenedAt: null, createdByName: 'Alina', createdAt: '2026-11-28T10:00:00Z',
-    importerId: null, importerName: '', free: false, shipped: {},
+    importerId: null, importerName: '', free: false, codePath: {},
     fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1',
     fields: [
       { key: 'brand', title: 'Торговая марка', options: ['Nike', 'Adidas'] },
@@ -9733,6 +9733,11 @@ describe('MarkingPage: удаление строк со статусом и ко
   const stageText = (sourceRow: number) => tableRow(sourceRow).querySelector('td.mk-stage')?.textContent
   const marksText = (sourceRow: number) => tableRow(sourceRow).querySelector('td.mk-marks')?.textContent
   const OLD_TEXT = 'Строки уйдут из этого заказа. В исходном Excel и на m-ark.asia ничего не изменится. Вернуть их можно кнопкой «Отменить правку» (Ctrl+Z).'
+
+  it('статус полученной строки — по пути её кодов из codePath: самый дальний шаг, часть — с N/всего', async () => {
+    await openWithConfirm({ ...led(), codePath: { 2: { shipped: 1, importer: 1, circulated: 0, handed: 0 }, 3: { shipped: 2, importer: 2, circulated: 1, handed: 0 } } })
+    expect([stageText(2), stageText(3)]).toEqual(['У импортёра', 'В обороте 1/2'])
+  })
 
   it('строка с кодами: подтверждение предупреждает, что Ctrl+Z вернёт её без статуса и кодов; после отмены статус и коды — из ответа сервера', async () => {
     const { user } = await openWithConfirm(led())

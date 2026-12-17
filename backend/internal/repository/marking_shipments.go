@@ -401,53 +401,74 @@ func (r *Repository) MarkingRowsShipped(ctx context.Context, fileID int64, rows 
 	return len(found) > 0, err
 }
 
-// MarkingShippedCounts — по номеру строки заказа fileID число её кодов в передачах карго; строк без них в карте нет.
-func (r *Repository) MarkingShippedCounts(ctx context.Context, fileID int64) (map[int]int, error) {
+// MarkingRowCodePath — путь кодов строки заказа: Shipped — в передачах карго, Importer — у импортёра (в принятых им
+// передачах от карго), Circulated — введено в оборот, Handed — передано клиенту. Каждое следующее — часть предыдущего.
+type MarkingRowCodePath struct {
+	Shipped    int `json:"shipped"`
+	Importer   int `json:"importer"`
+	Circulated int `json:"circulated"`
+	Handed     int `json:"handed"`
+}
+
+// MarkingCodePaths — по номеру строки заказа fileID путь её кодов (MarkingRowCodePath); строк без кодов в передачах
+// карго в карте нет. Отклонённые передачи (карго и импортёру) коды обнуляют — такие коды уже не в счёте.
+func (r *Repository) MarkingCodePaths(ctx context.Context, fileID int64) (map[int]MarkingRowCodePath, error) {
 	var rows []struct {
 		SourceRow int
-		Count     int
+		MarkingRowCodePath
 	}
-	err := r.db.WithContext(ctx).Model(&MarkingCode{}).Select("source_row, count(*) AS count").
-		Where("file_id = ? AND shipment_id IS NOT NULL", fileID).Group("source_row").Scan(&rows).Error
-	counts := make(map[int]int, len(rows))
+	err := r.db.WithContext(ctx).Raw(`SELECT c.source_row, count(*) AS shipped,
+			count(*) FILTER (WHERE i.status = ?) AS importer,
+			count(*) FILTER (WHERE c.circulation_id IS NOT NULL) AS circulated,
+			count(*) FILTER (WHERE c.handover_id IS NOT NULL) AS handed
+		FROM marking_codes c LEFT JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id
+		WHERE c.file_id = ? AND c.shipment_id IS NOT NULL
+		GROUP BY c.source_row`, MarkingShipmentAccepted, fileID).Scan(&rows).Error
+	paths := make(map[int]MarkingRowCodePath, len(rows))
 	for _, row := range rows {
-		counts[row.SourceRow] = row.Count
+		paths[row.SourceRow] = row.MarkingRowCodePath
 	}
-	return counts, err
+	return paths, err
 }
 
-// MarkingShippedRows — «отправлено карго» в списке заказов: Shipped — строк, у которых все коды в передачах карго,
-// Part — строк, у которых в передачах часть кодов.
-type MarkingShippedRows struct {
-	Shipped int
-	Part    int
+// MarkingRowsProgress — «Ход работы» в списке заказов, этапы 4–6: строк, у которых все коды (Shipped, Importer,
+// Handed) и часть кодов (…Part) — в передачах карго, у импортёра (в принятых им передачах от карго), переданы клиенту.
+type MarkingRowsProgress struct {
+	Shipped, ShippedPart   int
+	Importer, ImporterPart int
+	Handed, HandedPart     int
 }
 
-// MarkingShippedRows — по id заказа из fileIDs строки с кодами в передачах карго (отклонённая передача коды
-// обнуляет, RejectMarkingShipment); заказов без таких строк в карте нет; fileIDs пуст — пустая карта без запроса.
-// Сначала отправленные коды заказов (частичный индекс marking_codes_shipment_idx или (file_id, source_row)), затем
-// «всего» по индексу (file_id, source_row) только для строк, где они есть: коды строк без передач не читаются.
+// MarkingRowsProgress — по id заказа из fileIDs ход работы его строк с кодами в передачах карго (отклонённые передачи
+// коды обнуляют: RejectMarkingShipment, RejectMarkingImporterShipment); заказов без таких строк в карте нет; fileIDs
+// пуст — пустая карта без запроса. Сначала отправленные коды заказов (частичный индекс marking_codes_shipment_idx или
+// (file_id, source_row)) с их передачами импортёру по первичному ключу, затем «всего» по индексу (file_id, source_row)
+// только для строк, где они есть: коды строк без передач не читаются.
 // ponytail: считает коды показанных заказов при каждом открытии списка; при больших объёмах — счётчики строк в
-// marking_files, обновляемые при создании и отклонении передачи.
-func (r *Repository) MarkingShippedRows(ctx context.Context, fileIDs []int64) (map[int64]MarkingShippedRows, error) {
-	counts := map[int64]MarkingShippedRows{}
+// marking_files, обновляемые при передачах, их отклонении и операциях импортёра.
+func (r *Repository) MarkingRowsProgress(ctx context.Context, fileIDs []int64) (map[int64]MarkingRowsProgress, error) {
+	counts := map[int64]MarkingRowsProgress{}
 	if len(fileIDs) == 0 {
 		return counts, nil
 	}
 	var rows []struct {
-		FileID  int64
-		Shipped int
-		Part    int
+		FileID int64
+		MarkingRowsProgress
 	}
-	err := r.db.WithContext(ctx).Raw(`SELECT s.file_id, count(*) FILTER (WHERE s.shipped = t.total) AS shipped,
-		count(*) FILTER (WHERE s.shipped < t.total) AS part
-		FROM (SELECT file_id, source_row, count(*) AS shipped FROM marking_codes
-			WHERE shipment_id IS NOT NULL AND file_id IN ? GROUP BY file_id, source_row) s
+	err := r.db.WithContext(ctx).Raw(`SELECT s.file_id,
+			count(*) FILTER (WHERE s.shipped = t.total) AS shipped, count(*) FILTER (WHERE s.shipped < t.total) AS shipped_part,
+			count(*) FILTER (WHERE s.importer = t.total) AS importer,
+			count(*) FILTER (WHERE s.importer > 0 AND s.importer < t.total) AS importer_part,
+			count(*) FILTER (WHERE s.handed = t.total) AS handed, count(*) FILTER (WHERE s.handed > 0 AND s.handed < t.total) AS handed_part
+		FROM (SELECT c.file_id, c.source_row, count(*) AS shipped, count(*) FILTER (WHERE i.status = ?) AS importer,
+				count(*) FILTER (WHERE c.handover_id IS NOT NULL) AS handed
+			FROM marking_codes c LEFT JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id
+			WHERE c.shipment_id IS NOT NULL AND c.file_id IN ? GROUP BY c.file_id, c.source_row) s
 		CROSS JOIN LATERAL (SELECT count(*) AS total FROM marking_codes c
 			WHERE c.file_id = s.file_id AND c.source_row = s.source_row) t
-		GROUP BY s.file_id`, fileIDs).Scan(&rows).Error
+		GROUP BY s.file_id`, MarkingShipmentAccepted, fileIDs).Scan(&rows).Error
 	for _, row := range rows {
-		counts[row.FileID] = MarkingShippedRows{Shipped: row.Shipped, Part: row.Part}
+		counts[row.FileID] = row.MarkingRowsProgress
 	}
 	return counts, err
 }

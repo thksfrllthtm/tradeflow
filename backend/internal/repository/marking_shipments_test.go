@@ -476,14 +476,18 @@ func TestDecideMarkingShipment(t *testing.T) {
 	}
 }
 
-// «Отправлено карго» на настоящей базе: MarkingShippedCounts — по строке число её кодов в передачах (отправленных и
-// принятых), строк без них нет; MarkingShippedRows — по заказу строк целиком (Shipped) и частью (Part), заказа без
-// таких строк в карте нет, пустой список id — пустая карта. Отклонение возвращает коды и меняет обе цифры; заказ без
-// кодов — пустая карта, а не ошибка.
+// «Ход работы» на настоящей базе: MarkingCodePaths — по строке число её кодов в передачах карго (отправленных и
+// принятых), у импортёра (только в принятых им передачах), в обороте и переданных клиенту, строк без кодов в передачах
+// карго нет; MarkingRowsProgress — по заказу строк целиком и частью на этапах карго, импортёра и передачи клиенту,
+// заказа без таких строк в карте нет, пустой список id — пустая карта. Отклонение передачи карго возвращает коды и
+// меняет цифры, ждущая и отклонённая передачи импортёру в «у импортёра» не считаются; заказ без кодов — пустая карта,
+// а не ошибка.
 func TestMarkingShippedCounts(t *testing.T) {
+	type path = MarkingRowCodePath
 	f := newShipmentsFixture(t)
 	repo, ctx := f.repo, f.ctx
 	client, cargo := f.user("client", "", RoleClient), f.user("cargo", "Карго", RoleCargo)
+	importer := f.user("importer", "Импортёр", RoleImporter)
 	a := f.order(client.ID, true, map[int]int{5: 3, 6: 2, 7: 1})
 	empty := f.order(client.ID, true, map[int]int{})
 	s1 := f.ship(client.ID, cargo.ID, item(a.ID, 5, 2), item(a.ID, 6, 1))
@@ -491,26 +495,51 @@ func TestMarkingShippedCounts(t *testing.T) {
 	if err := repo.AcceptMarkingShipment(ctx, s1, cargo.ID); err != nil {
 		t.Fatal(err)
 	}
-	check := func(name string, wantA map[int]int, wantRows map[int64]MarkingShippedRows) {
+	check := func(name string, wantA map[int]path, wantRows map[int64]MarkingRowsProgress) {
 		t.Helper()
-		for id, want := range map[int64]map[int]int{a.ID: wantA, empty.ID: {}, -1: {}} {
-			if got, err := repo.MarkingShippedCounts(ctx, id); err != nil || got == nil || !maps.Equal(got, want) {
-				t.Errorf("%s: MarkingShippedCounts(%d) %v, %v; ждали %v", name, id, got, err, want)
+		for id, want := range map[int64]map[int]path{a.ID: wantA, empty.ID: {}, -1: {}} {
+			if got, err := repo.MarkingCodePaths(ctx, id); err != nil || got == nil || !maps.Equal(got, want) {
+				t.Errorf("%s: MarkingCodePaths(%d) %v, %v; ждали %v", name, id, got, err, want)
 			}
 		}
-		if got, err := repo.MarkingShippedRows(ctx, []int64{a.ID, empty.ID, -1}); err != nil || !maps.Equal(got, wantRows) {
-			t.Errorf("%s: MarkingShippedRows %v, %v; ждали %v", name, got, err, wantRows)
+		if got, err := repo.MarkingRowsProgress(ctx, []int64{a.ID, empty.ID, -1}); err != nil || !maps.Equal(got, wantRows) {
+			t.Errorf("%s: MarkingRowsProgress %v, %v; ждали %v", name, got, err, wantRows)
 		}
 	}
-	check("строка 5 целиком, 6 частью", map[int]int{5: 3, 6: 1}, map[int64]MarkingShippedRows{a.ID: {Shipped: 1, Part: 1}})
-
-	if err := repo.RejectMarkingShipment(ctx, s2, cargo.ID, "брак"); err != nil {
-		t.Fatal(err)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
-	check("после отклонения второй", map[int]int{5: 2, 6: 1}, map[int64]MarkingShippedRows{a.ID: {Part: 2}})
-	if got, err := repo.MarkingShippedRows(ctx, nil); err != nil || got == nil || len(got) != 0 {
+	check("строка 5 целиком, 6 частью", map[int]path{5: {Shipped: 3}, 6: {Shipped: 1}}, map[int64]MarkingRowsProgress{a.ID: {Shipped: 1, ShippedPart: 1}})
+
+	must(repo.RejectMarkingShipment(ctx, s2, cargo.ID, "брак"))
+	check("после отклонения второй", map[int]path{5: {Shipped: 2}, 6: {Shipped: 1}}, map[int64]MarkingRowsProgress{a.ID: {ShippedPart: 2}})
+	if got, err := repo.MarkingRowsProgress(ctx, nil); err != nil || got == nil || len(got) != 0 {
 		t.Errorf("пустой список id: %v, %v", got, err)
 	}
+
+	must(repo.AcceptMarkingShipment(ctx, f.ship(client.ID, cargo.ID, item(a.ID, 5, 1)), cargo.ID))
+	whole := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 3))
+	check("ждёт приёмки импортёром", map[int]path{5: {Shipped: 3}, 6: {Shipped: 1}}, map[int64]MarkingRowsProgress{a.ID: {Shipped: 1, ShippedPart: 1}})
+	must(repo.AcceptMarkingImporterShipment(ctx, whole, importer.ID))
+	must(repo.RejectMarkingImporterShipment(ctx, f.shipImporter(cargo.ID, importer.ID, item(a.ID, 6, 1)), importer.ID, "брак"))
+	check("строка 5 у импортёра, передача строки 6 отклонена", map[int]path{5: {Shipped: 3, Importer: 3}, 6: {Shipped: 1}},
+		map[int64]MarkingRowsProgress{a.ID: {Shipped: 1, ShippedPart: 1, Importer: 1}})
+	part := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 6, 1))
+	must(repo.AcceptMarkingImporterShipment(ctx, part, importer.ID))
+	check("строка 6 у импортёра частью", map[int]path{5: {Shipped: 3, Importer: 3}, 6: {Shipped: 1, Importer: 1}},
+		map[int64]MarkingRowsProgress{a.ID: {Shipped: 1, ShippedPart: 1, Importer: 1, ImporterPart: 1}})
+
+	f.operate(importer.ID, MarkingOperationCirculate, item(a.ID, 5, 3), item(a.ID, 6, 1))
+	f.operate(importer.ID, MarkingOperationHandover, item(a.ID, 5, 1))
+	check("клиенту передана часть строки 5", map[int]path{5: {Shipped: 3, Importer: 3, Circulated: 3, Handed: 1}, 6: {Shipped: 1, Importer: 1, Circulated: 1}},
+		map[int64]MarkingRowsProgress{a.ID: {Shipped: 1, ShippedPart: 1, Importer: 1, ImporterPart: 1, HandedPart: 1}})
+	f.operate(importer.ID, MarkingOperationHandover, item(a.ID, 5, 2), item(a.ID, 6, 1))
+	check("строка 5 передана клиенту целиком, 6 частью", map[int]path{5: {Shipped: 3, Importer: 3, Circulated: 3, Handed: 3},
+		6: {Shipped: 1, Importer: 1, Circulated: 1, Handed: 1}},
+		map[int64]MarkingRowsProgress{a.ID: {Shipped: 1, ShippedPart: 1, Importer: 1, ImporterPart: 1, Handed: 1, HandedPart: 1}})
 }
 
 // Код в передаче не удаляется: удаление кодов строки, заказа (каскад), смена листа и снятие статуса строки —

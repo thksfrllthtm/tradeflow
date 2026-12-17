@@ -1,5 +1,5 @@
 import { plural } from '@/shared/lib/plural'
-import { MarkingCell, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow } from './markingApi'
+import { CodePath, MarkingCell, MarkingField, MarkingFile, MarkingRemark, MarkingResult, MarkingRow } from './markingApi'
 
 // Текст из файла без учёта регистра, ё и лишних пробелов (как marking.NormKey на сервере).
 export const sourceKey = (source: string) => source.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim()
@@ -259,13 +259,19 @@ export function rowMatches(row: MarkingRow, filter: RowFilter, remarkRows?: Read
 export type RowStage = { label: string; tone: '' | 'ok' | 'warn' | 'error' | 'info'; tip?: string }
 // Статус строки: отметка сотрудника (stage) важнее всего; без неё у отправленного заказа — «На модерации»; до отправки —
 // по строке: есть вопрос — «Ждёт ответа», замечание проверки (remarkRows) — «Замечание», иначе «Заполнена». Полученная
-// строка, коды которой отправлены карго (shipped — сколько кодов в передачах), — «Отправлено карго», часть — с N/всего.
-export function rowStage(row: MarkingRow, sent: boolean, remarkRows?: ReadonlySet<number>, shipped = 0): RowStage {
-  if (row.stage === 'received' && shipped > 0) {
+// строка — по самому дальнему шагу, до которого дошли её коды (path): передано клиенту, в обороте, у импортёра,
+// отправлено карго; часть кодов — с N/всего (info), все — без чисел (ok); кодов в пути нет — «Получена».
+export function rowStage(row: MarkingRow, sent: boolean, remarkRows?: ReadonlySet<number>, path?: CodePath): RowStage {
+  if (row.stage === 'received') {
     const marks = row.marks ?? 0
-    return shipped < marks ? { label: `Отправлено карго ${shipped}/${marks}`, tone: 'info' } : { label: 'Отправлено карго', tone: 'ok' }
+    const steps: [string, number][] = path
+      ? [['Передано клиенту', path.handed], ['В обороте', path.circulated], ['У импортёра', path.importer], ['Отправлено карго', path.shipped]]
+      : []
+    const step = steps.find(([, done]) => done > 0)
+    if (!step) return { label: 'Получена', tone: 'ok' }
+    const [label, done] = step
+    return done < marks ? { label: `${label} ${done}/${marks}`, tone: 'info' } : { label, tone: 'ok' }
   }
-  if (row.stage === 'received') return { label: 'Получена', tone: 'ok' }
   if (row.stage === 'processing') return { label: 'На обработке', tone: 'info' }
   if (row.stage === 'rejected') return { label: 'Отклонена', tone: 'error', tip: row.stageNote ? `Причина: ${row.stageNote}` : undefined }
   if (sent) return { label: 'На модерации', tone: '' }

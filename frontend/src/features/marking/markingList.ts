@@ -3,7 +3,7 @@ import { MarkingFileSummary } from './markingApi'
 
 // Список заказов маркировок: шесть этапов, статус и вкладка, внимание, поиск и сводные цифры — без React.
 
-type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'sent' | 'processing' | 'received' | 'rejected' | 'returnedAt' | 'shipped'>
+type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'sent' | 'processing' | 'received' | 'rejected' | 'returnedAt' | 'shipped' | 'importer' | 'handed'>
 
 // Названия этапов — для подписи под полосой «Ход работы» и подсказок у отрезков.
 export const STAGE_TITLES = ['1. Заполнено', '2. На модерации', '3. Маркировки получены', '4. Отправлено карго', '5. Получено импортёром', '6. Передано клиенту']
@@ -15,9 +15,9 @@ export const stageDone = (stage: OrderStage) => stage.total > 0 && stage.done >=
 
 // Шесть этапов «сделано/всего строк»; сделанное ограничено сверху числом строк (рассинхрон не переполняет полоску).
 // Строка со статусом третьего этапа этап 2 прошла: заказ сотрудника на модерацию не отправляется (sent = 0).
-// Этап 4 — строки, все коды которых в передачах карго; этапов 5–6 в сервисе ещё нет — сделано 0.
+// Этапы 4–6 — строки, все коды которых в передачах карго, приняты импортёром, переданы клиенту.
 export function orderStages(item: Order): OrderStage[] {
-  return [item.ready, Math.max(item.sent, item.processing + item.received + item.rejected), item.received, item.shipped, 0, 0]
+  return [item.ready, Math.max(item.sent, item.processing + item.received + item.rejected), item.received, item.shipped, item.importer, item.handed]
     .map((done) => ({ done: Math.max(0, Math.min(done, item.rows)), total: item.rows }))
 }
 
@@ -57,15 +57,16 @@ export const processingNote = (item: Pick<MarkingFileSummary, 'processing'>) => 
 
 // Подробная подпись каждого этапа (подсказка и подпись отрезка): «Название: сделано из всего строк» и через « · »
 // ненулевые подробности — подпись внимания этапа (stageAlerts), на обработке и отклонено у этапа 3, частично
-// отправленные у этапа 4. Числа «сделано» — из orderStages.
-export function stageDetails(item: Order & Pick<MarkingFileSummary, 'remarks' | 'shippedPart'>): string[] {
+// дошедшие у этапов 4–6. Числа «сделано» — из orderStages.
+export function stageDetails(item: Order & Pick<MarkingFileSummary, 'remarks' | 'shippedPart' | 'importerPart' | 'handedPart'>): string[] {
   const alerts = stageAlerts(item)
   const extra = [
     [alerts[0]],
     [alerts[1] && 'возвращён на доработку'],
     [processingNote(item), item.rejected > 0 ? `отклонено: ${item.rejected}` : '', alerts[2]],
     [item.shippedPart > 0 ? `частично: ${item.shippedPart}` : ''],
-    [], [],
+    [item.importerPart > 0 ? `частично: ${item.importerPart}` : ''],
+    [item.handedPart > 0 ? `частично: ${item.handedPart}` : ''],
   ]
   return orderStages(item).map((stage, index) => [
     `${STAGE_TITLES[index].replace(/^\d+\.\s*/, '')}: ${stage.done} из ${stage.total} ${plural(stage.total, 'строки', 'строк', 'строк')}`,
