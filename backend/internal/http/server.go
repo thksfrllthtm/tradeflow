@@ -437,6 +437,7 @@ func (s *Server) Router() *gin.Engine {
 	nctRoutes.GET("/batches/:id", s.getNCTBatch)
 	nctRoutes.DELETE("/batches/:id", s.deleteNCTBatch)
 	nctRoutes.GET("/batches/:id/export", s.exportNCTBatch)
+	nctRoutes.POST("/batches/:id/rows/set", s.setNCTRows)
 	nctRoutes.POST("/send", s.sendNCTRows)
 	nctRoutes.POST("/refresh", s.refreshNCTStatuses)
 	nctRoutes.POST("/rows/confirm", s.confirmNCTRows)

@@ -279,6 +279,29 @@ func (s *Server) updateNCTRow(c *gin.Context) {
 	c.JSON(http.StatusOK, row)
 }
 
+// setNCTRows — «Изменить для всех»: страна или единица в строках партии одним запросом (rowIds пусто — во всех).
+func (s *Server) setNCTRows(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	var input struct {
+		RowIDs []int64 `json:"rowIds"`
+		Field  string  `json:"field"`
+		Value  string  `json:"value"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		badRequest(c, "Неверный запрос", "")
+		return
+	}
+	updated, err := s.nct.SetRowsField(c.Request.Context(), id, input.RowIDs, input.Field, input.Value)
+	if err != nil {
+		nctError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"updated": updated})
+}
+
 func (s *Server) decideNCTDuplicate(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {

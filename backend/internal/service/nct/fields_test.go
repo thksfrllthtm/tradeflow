@@ -159,6 +159,21 @@ func TestBuildFieldsWithoutManufacturer(t *testing.T) {
 	}
 }
 
+// Страны в ячейке производителя нет — Китай написанием справочника; есть — остаётся из инвойса.
+func TestBuildFieldsDefaultCountry(t *testing.T) {
+	for _, c := range []struct{ manufacturer, country string }{
+		{"", "КИТАЙ"},
+		{"Huairen Porcelain Co., Ltd.", "КИТАЙ"},
+		{`"SHENZHEN JASIC CO., LTD."`, "КИТАЙ"},
+		{`"SHENZHEN JASIC CO., LTD.", Вьетнам`, "Вьетнам"},
+		{"ООО Ромашка, Россия", "Россия"},
+	} {
+		if got := BuildFields(InvoiceRow{Name: "Сверло", Manufacturer: c.manufacturer}, DefaultSettings(), "796").Country; got != c.country {
+			t.Errorf("%q: страна %q, ожидалась %q", c.manufacturer, got, c.country)
+		}
+	}
+}
+
 func TestReadInvoicePickedRows(t *testing.T) {
 	invoice, err := os.ReadFile("testdata/invoice-357-72.xlsx")
 	if err != nil {

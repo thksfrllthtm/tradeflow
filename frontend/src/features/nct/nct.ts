@@ -183,9 +183,10 @@ export function batchCommon(rows: NctRow[]): { countries: Counted[]; units: Coun
     for (const row of rows) {
       const value = pick(row).trim()
       if (!value) continue
-      const item = result.get(value) ?? { value, count: 0, ...(code && { code: code(row) }) }
+      const key = value.toLowerCase() // «Китай» из инвойса и «КИТАЙ» по умолчанию — одна страна
+      const item = result.get(key) ?? { value, count: 0, ...(code && { code: code(row) }) }
       item.count++
-      result.set(value, item)
+      result.set(key, item)
     }
     return [...result.values()].sort((a, b) => b.count - a.count || a.value.localeCompare(b.value))
   }

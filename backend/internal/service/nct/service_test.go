@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -136,6 +137,38 @@ func (s *fakeStore) NCTDictionaryLookup(_ context.Context, dictionary, value str
 		return item, repository.ErrNotFound
 	}
 	return item, nil
+}
+
+// SetNCTRowsFields — как UPDATE репозитория: строки партии (ids пусто — все), которые можно править и где хоть одно
+// значение другое; подтверждение ОКТРУ не меняется, ошибка стирается.
+func (s *fakeStore) SetNCTRowsFields(_ context.Context, batchID int64, ids []int64, set repository.JSON) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var values map[string]string
+	if err := json.Unmarshal(set, &values); err != nil {
+		return 0, err
+	}
+	updated := int64(0)
+	for id, row := range s.rows {
+		if row.BatchID != batchID || !slices.Contains(repository.NCTEditableStatuses, row.Status) || (len(ids) > 0 && !slices.Contains(ids, id)) {
+			continue
+		}
+		var fields map[string]string
+		_ = json.Unmarshal(row.Fields, &fields)
+		changed := false
+		for key, value := range values {
+			changed = changed || fields[key] != value
+			fields[key] = value
+		}
+		if !changed {
+			continue
+		}
+		row.Fields, _ = json.Marshal(fields)
+		row.Error = ""
+		s.rows[id] = row
+		updated++
+	}
+	return updated, nil
 }
 
 func (s *fakeStore) Setting(context.Context, string) (string, error) { return s.settings, nil }
@@ -642,5 +675,58 @@ func TestCancelRequest(t *testing.T) {
 	svc, _ = testService(t, api, confirmedRow(1))
 	if err := svc.Cancel(context.Background(), 1); err == nil || api.cancels.Load() != 1 {
 		t.Fatalf("черновик: %v, отзывов %d", err, api.cancels.Load())
+	}
+}
+
+// «Изменить для всех»: значение — по справочнику один раз («китай» → «КИТАЙ», единица — с кодом), меняются строки
+// своей партии, которые можно править и где значение другое; подтверждение ОКТРУ остаётся. Строка чужой партии в
+// выбранных не меняется; неизвестное значение — ошибка проверки, ничего не записано.
+func TestSetRowsField(t *testing.T) {
+	row := func(id, batchID int64, status, country string) repository.NCTRow {
+		r := confirmedRow(id)
+		r.BatchID, r.Status, r.Error = batchID, status, "прежняя ошибка"
+		var fields Fields
+		_ = json.Unmarshal(r.Fields, &fields)
+		fields.Country = country
+		r.Fields, _ = json.Marshal(fields)
+		return r
+	}
+	svc, st := testService(t, &fakeNCT{}, row(1, 7, "draft", "Вьетнам"), row(2, 7, "underRevision", "КИТАЙ"),
+		row(3, 7, "onModeration", "Вьетнам"), row(4, 8, "draft", "Вьетнам"))
+	fieldsOf := func(id int64) Fields {
+		var fields Fields
+		_ = json.Unmarshal(st.rows[id].Fields, &fields)
+		return fields
+	}
+	ctx := context.Background()
+
+	if n, err := svc.SetRowsField(ctx, 7, []int64{1, 4}, "country", " китай "); err != nil || n != 1 {
+		t.Fatalf("выбранные: %d, %v", n, err)
+	}
+	if f := fieldsOf(1); f.Country != "КИТАЙ" || f.OKTRU == "" || !st.rows[1].OKTRUConfirmed || st.rows[1].Error != "" {
+		t.Errorf("строка 1: %+v, подтверждён %v, ошибка %q", f, st.rows[1].OKTRUConfirmed, st.rows[1].Error)
+	}
+	if fieldsOf(4).Country != "Вьетнам" || st.rows[4].Error == "" {
+		t.Errorf("строка чужой партии изменена: %+v", st.rows[4])
+	}
+
+	if n, err := svc.SetRowsField(ctx, 7, nil, "measure_unit", "пара (2 шт.)"); err != nil || n != 2 {
+		t.Fatalf("все строки: %d, %v", n, err)
+	}
+	if f := fieldsOf(2); f.MeasureUnit != "Пара (2 шт.)" || f.Quantity != "715" || f.Country != "КИТАЙ" {
+		t.Errorf("строка 2: %+v", f)
+	}
+	if f := fieldsOf(3); f.MeasureUnit != "Штука" || f.Country != "Вьетнам" {
+		t.Errorf("строка на модерации изменена: %+v", f)
+	}
+
+	for _, c := range []struct{ field, value string }{{"country", "Атлантида"}, {"measure_unit", "Пра"}, {"tnved", "1"}} {
+		var validation *service.ValidationError
+		if _, err := svc.SetRowsField(ctx, 7, nil, c.field, c.value); !errors.As(err, &validation) {
+			t.Errorf("%s %q: ожидалась ошибка проверки, получено %v", c.field, c.value, err)
+		}
+	}
+	if fieldsOf(1).Country != "КИТАЙ" {
+		t.Errorf("после ошибки строка изменена: %+v", fieldsOf(1))
 	}
 }

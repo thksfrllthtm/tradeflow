@@ -180,6 +180,18 @@ func (r *Repository) UpdateNCTRowFields(ctx context.Context, id int64, fields JS
 	return result.RowsAffected > 0, result.Error
 }
 
+// SetNCTRowsFields — одни и те же поля (set — код атрибута → значение) одним UPDATE в строках партии batchID, которые
+// можно править и где хоть одно значение другое; ids пусто — все строки партии, id из чужой партии не меняются.
+// Подтверждение ОКТРУ остаётся, прежняя ошибка отправки стирается (как в UpdateNCTRowFields). Возвращает число строк.
+func (r *Repository) SetNCTRowsFields(ctx context.Context, batchID int64, ids []int64, set JSON) (int64, error) {
+	query := r.db.WithContext(ctx).Model(&NCTRow{}).Where("batch_id = ? AND status IN ? AND NOT fields @> ?::jsonb", batchID, NCTEditableStatuses, set)
+	if len(ids) > 0 {
+		query = query.Where("id IN ?", ids)
+	}
+	result := query.Updates(map[string]any{"fields": gorm.Expr("fields || ?::jsonb", set), "error": "", "updated_at": time.Now()})
+	return result.RowsAffected, result.Error
+}
+
 // SaveNCTOKTRU — итог подбора ОКТРУ; поля не трогаются, если строку успели отправить.
 func (r *Repository) SaveNCTOKTRU(ctx context.Context, id int64, candidates, fields JSON, confirmed bool, state string) error {
 	return r.db.WithContext(ctx).Model(&NCTRow{}).Where("id = ? AND status = 'draft'", id).

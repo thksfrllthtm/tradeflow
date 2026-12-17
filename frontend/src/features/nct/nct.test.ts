@@ -166,10 +166,10 @@ describe('rowNumbers', () => {
 
 describe('batchCommon', () => {
   const base = row(1, 1, 'a').fields
-  it('считает страны, единицы (с кодом) и производителей, сначала самые частые; пустые пропускает', () => {
+  it('считает страны, единицы (с кодом) и производителей, сначала самые частые; пустые пропускает; регистр не различает', () => {
     const rows = [
       row(1, 1, 'a', { fields: { ...base, country: 'Китай', a4282e5d: 'Zunlang' } }),
-      row(2, 2, 'b', { fields: { ...base, country: 'Китай ', a4282e5d: ' Zunlang' } }),
+      row(2, 2, 'b', { fields: { ...base, country: 'КИТАЙ ', a4282e5d: ' Zunlang' } }),
       row(3, 3, 'c', { fields: { ...base, country: 'Россия', measure_unit: 'Килограмм', quantity: '166', a4282e5d: 'Bosch' } }),
       row(4, 4, 'd', { fields: { ...base, country: '', measure_unit: '', a4282e5d: '' } }),
     ]

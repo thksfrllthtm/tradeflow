@@ -322,6 +322,7 @@ func TestEmployeesAndDirectoryChangesRequireSession(t *testing.T) {
 		{http.MethodGet, "/api/nct/batches"},
 		{http.MethodPut, "/api/nct/settings"},
 		{http.MethodPost, "/api/nct/dictionaries/import"},
+		{http.MethodPost, "/api/nct/batches/1/rows/set"},
 	} {
 		response := httptest.NewRecorder()
 		server.Router().ServeHTTP(response, httptest.NewRequest(route.method, route.path, nil))
@@ -359,6 +360,9 @@ func TestSectionAccessOverRole(t *testing.T) {
 		{repository.RoleTranslator, repository.SectionAccess{repository.SectionEstimates: true}, http.MethodGet, "/api/code-decisions", false},
 		{repository.RoleTranslator, repository.SectionAccess{repository.SectionEstimates: true}, http.MethodGet, "/api/goods-estimates", false},
 		{repository.RoleTranslator, nil, http.MethodGet, "/api/code-decisions", true},
+		// «Изменить для всех» в НКТ — те же права, что у правки строки: инвойсеру без раздела NTIN — 403.
+		{repository.RoleInvoicer, nil, http.MethodPost, "/api/nct/batches/1/rows/set", true},
+		{repository.RoleInvoicer, nil, http.MethodPatch, "/api/nct/rows/1", true},
 	} {
 		server, _ := markingServer(tc.role)
 		server.auth = auth.NewAuthService(sessionUser{user: repository.User{ID: 1, Email: "a@test", Role: tc.role, Access: tc.access}}, time.Hour)

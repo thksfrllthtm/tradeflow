@@ -162,21 +162,16 @@ export function NctBatchPage({ user, batchId, onLogout }: { user: User; batchId:
   })
 
   // Единица или страна сразу во многих строках: в выбранных флажками, иначе — во всех строках партии; только в тех,
-  // что можно править и где значение другое. По одной строке (тот же PATCH, что и сохранение строки).
-  // ponytail: запрос на строку; общий запрос на сервере — если партии станут на сотни строк.
+  // что можно править и где значение другое. Одним запросом: строки отбирает и меняет сервер, число — из его ответа.
   const setForAll = async (key: 'measure_unit' | 'country', value: string) => {
     const what = key === 'country' ? 'страну' : 'единицу'
     const targets = (picked.length > 0 ? picked : rows).filter((row) => editable(row.status) && row.fields[key].toLowerCase() !== value.toLowerCase())
-    const where = `${targets.length} ${plural(targets.length, 'строке', 'строках', 'строках')}${picked.length > 0 ? ' из выбранных' : ''}`
-    if (targets.length > 0 && !(await ask({ title: `Поставить ${what} «${value}» в ${where}?`, action: 'Поставить' }))) return
+    const where = (count: number) => `${count} ${plural(count, 'строке', 'строках', 'строках')}${picked.length > 0 ? ' из выбранных' : ''}`
+    if (targets.length > 0 && !(await ask({ title: `Поставить ${what} «${value}» в ${where(targets.length)}?`, action: 'Поставить' }))) return
     await run(async () => {
       if (targets.length === 0) return `Везде уже «${value}»`
-      try {
-        for (const row of targets) await nctApi.updateRow(row.id, { ...row.fields, [key]: value }, row.oktruConfirmed)
-      } finally {
-        await load()
-      }
-      return `${key === 'country' ? 'Страна' : 'Единица'} «${value}» — в ${where}`
+      const updated = await nctApi.setRows(batchId, picked.map((row) => row.id), key, value).finally(load)
+      return `${key === 'country' ? 'Страна' : 'Единица'} «${value}» — в ${where(updated)}`
     })
   }
 

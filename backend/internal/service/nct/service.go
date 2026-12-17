@@ -38,6 +38,7 @@ type store interface {
 	SaveNCTRequestID(ctx context.Context, id, requestID int64) error
 	SetNCTRowError(ctx context.Context, id int64, message string) error
 	SaveNCTRowState(ctx context.Context, row repository.NCTRow, comment string) error
+	SetNCTRowsFields(ctx context.Context, batchID int64, ids []int64, set repository.JSON) (int64, error)
 	NCTDictionaryLookup(ctx context.Context, dictionary, value string) (repository.NCTDictionaryItem, error)
 	Setting(ctx context.Context, key string) (string, error)
 }
@@ -407,6 +408,36 @@ func (s *Service) UpdateRow(ctx context.Context, id int64, fields Fields, confir
 	return rowView(row), err
 }
 
+// SetRowsField — «Изменить для всех»: страна или единица сразу во многих строках партии одним запросом. ids — выбранные
+// флажками строки, пусто — все строки партии; строки чужой партии не меняются. Значение ищется в справочнике один
+// раз, как в UpdateRow (страна — по названию без учёта регистра или коду; единица — и её код в quantity); меняются
+// только строки, которые можно править и где значение другое, подтверждение ОКТРУ остаётся. Возвращает число строк.
+func (s *Service) SetRowsField(ctx context.Context, batchID int64, ids []int64, field, value string) (int64, error) {
+	if _, err := s.store.NCTBatch(ctx, batchID); err != nil {
+		return 0, err
+	}
+	value = strings.TrimSpace(value)
+	var set map[string]string
+	switch field {
+	case "country":
+		item, err := s.store.NCTDictionaryLookup(ctx, "country", value)
+		if err != nil {
+			return 0, &service.ValidationError{Field: "country", Message: fmt.Sprintf("Страны «%s» нет в справочнике НКТ — впишите как в справочнике, например «Китай»", value)}
+		}
+		set = map[string]string{"country": item.NameRu}
+	case "measure_unit":
+		item, err := s.store.NCTDictionaryLookup(ctx, "measure_unit", value)
+		if err != nil {
+			return 0, &service.ValidationError{Field: "measure_unit", Message: fmt.Sprintf("Единицы «%s» нет в справочнике НКТ", value)}
+		}
+		set = map[string]string{"measure_unit": item.NameRu, "quantity": item.Code}
+	default:
+		return 0, &service.ValidationError{Field: "field", Message: "Для всех строк меняются только страна и единица"}
+	}
+	data, _ := json.Marshal(set)
+	return s.store.SetNCTRowsFields(ctx, batchID, ids, data)
+}
+
 // confirmSameRows — тот же ОКТРУ в неотправленные строки партии с тем же наименованием и ТН ВЭД, где выбор
 // ещё не подтверждён (подтверждённый вручную другой код не трогаем).
 func (s *Service) confirmSameRows(ctx context.Context, confirmed repository.NCTRow, nameKey, tnved, oktru string) error {
@@ -685,9 +716,9 @@ func (s *Service) sendFailed(ctx context.Context, id int64, client *Client, requ
 // requestBody — тело заявки с кодами справочников вместо названий страны и единицы.
 func (s *Service) requestBody(ctx context.Context, f Fields) (ProductRequest, error) {
 	// Страна обязательна для НКТ (без неё — 422 «Country of origin is required»). Она берётся из ячейки производителя
-	// инвойса («…», Китай); нет её там — сотрудник вписывает в колонку «Страна».
+	// инвойса («…», Китай), нет её там — Китай (DefaultCountry); пустой она бывает, только если сотрудник очистил поле.
 	if strings.TrimSpace(f.Country) == "" {
-		return ProductRequest{}, errors.New("Не указана страна происхождения: в ячейке производителя инвойса её нет — впишите страну в колонку «Страна»")
+		return ProductRequest{}, errors.New("Не указана страна происхождения — впишите страну в колонку «Страна»")
 	}
 	country, err := s.store.NCTDictionaryLookup(ctx, "country", f.Country)
 	if err != nil && f.Country != "" {

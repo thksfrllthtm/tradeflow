@@ -100,6 +100,9 @@ export const nctApi = {
   exportPath: (id: number, format: 'result' | 'import') => `/api/nct/batches/${id}/export?format=${format}`,
   updateRow: (id: number, fields: NctFields, oktruConfirmed: boolean) =>
     request<NctRow>(`/api/nct/rows/${id}`, { method: 'PATCH', body: JSON.stringify({ fields, oktruConfirmed }) }),
+  // «Изменить для всех»: страна или единица в строках партии одним запросом (rowIds пусто — во всех); ответ — сколько изменено.
+  setRows: (batchId: number, rowIds: number[], field: 'country' | 'measure_unit', value: string) =>
+    request<{ updated: number }>(`/api/nct/batches/${batchId}/rows/set`, { method: 'POST', body: JSON.stringify({ rowIds, field, value }) }).then((body) => body.updated),
   confirmRows: (rowIds: number[]) => request<{ confirmed: number }>('/api/nct/rows/confirm', { method: 'POST', body: JSON.stringify({ rowIds }) }).then((body) => body.confirmed),
   send: (rowIds: number[]) => request<void>('/api/nct/send', { method: 'POST', body: JSON.stringify({ rowIds }) }),
   refresh: () => request<void>('/api/nct/refresh', { method: 'POST' }),

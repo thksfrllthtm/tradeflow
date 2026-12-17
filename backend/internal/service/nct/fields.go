@@ -2,7 +2,7 @@ package nct
 
 // Перенос строки инвойса в поля заявки НКТ — так же, как сотрудник заполняет лист Import шаблона:
 // name_ru = русская часть наименования + производитель без формы собственности; name_kk и short_name_ru —
-// копии; страна — из колонки «производитель» после запятой; tnved — HC code; a4282e5d — производитель
+// копии; страна — из колонки «производитель» после запятой, нет её там — Китай; tnved — HC code; a4282e5d — производитель
 // из кавычек целиком. Текст не исправляется и не транслитерируется.
 
 import (
@@ -47,11 +47,19 @@ func DefaultSettings() Settings {
 	return Settings{MeasureUnit: "Штука", Units: []string{"Штука"}}
 }
 
+// DefaultCountry — страна новой строки, если в ячейке производителя инвойса её нет: почти все инвойсы из Китая.
+// Написание — как в справочнике НКТ (CN — «КИТАЙ», на странице — «Китай»); сотрудник меняет её в строке или
+// «Изменить для всех».
+const DefaultCountry = "КИТАЙ"
+
 // BuildFields — поля заявки из строки инвойса; unitCode — код единицы settings.MeasureUnit из справочника.
 // Производитель в наименовании — целиком, с формой собственности («… CO., LTD.»): автомодерация НКТ ищет в
 // наименовании ровно то, что записано в поле «Наименование производителя».
 func BuildFields(row InvoiceRow, settings Settings, unitCode string) Fields {
 	manufacturer, country := splitManufacturer(row.Manufacturer)
+	if country == "" {
+		country = DefaultCountry
+	}
 	manufacturer = Latinize(manufacturer)
 	name := strings.TrimSpace(Latinize(RussianName(row.Name)) + " " + manufacturer)
 	return Fields{

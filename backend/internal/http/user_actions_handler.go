@@ -98,6 +98,7 @@ var actionLabels = map[string]string{
 	"POST /api/nct/dictionaries/refresh":        "Обновление справочников НКТ",
 	"POST /api/nct/batches":                     "Загрузка инвойса для регистрации в НКТ",
 	"DELETE /api/nct/batches/:id":               "Удаление партии НКТ",
+	"POST /api/nct/batches/:id/rows/set":        "Страна или единица для всех строк партии НКТ",
 	"POST /api/nct/send":                        "Отправка заявок в НКТ",
 	"PATCH /api/nct/rows/:id":                   "Правка заявки НКТ",
 	"POST /api/nct/rows/confirm":                "Подтверждение ОКТРУ строк НКТ",
