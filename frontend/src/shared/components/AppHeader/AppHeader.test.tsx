@@ -49,6 +49,18 @@ describe('AppHeader: клиент', () => {
   })
 })
 
+describe('AppHeader: поставщик', () => {
+  it('в шапке только «Маркировки» и профиль: без «Склада», «Главной», групп разделов и «Справочника»', () => {
+    render(<AppHeader user={user('supplier')} section="marking" onLogout={() => {}} />)
+
+    const links = within(screen.getByRole('navigation', { name: 'Разделы' })).getAllByRole('link')
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['Маркировки', '/marking']])
+    expect(screen.queryByRole('button', { name: /Коды ТН ВЭД|Инструменты|Администрирование/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Справочник/ })).toBeNull()
+    expect(screen.getByRole('button', { name: /Профиль/ })).toBeTruthy()
+  })
+})
+
 describe('AppHeader: карго', () => {
   it('в шапке только «От клиентов», «Склад», «Импортёрам» и профиль: без «Главной», «Маркировок», групп разделов и «Справочника»', () => {
     render(<AppHeader user={user('cargo')} section="markingShipments" onLogout={() => {}} />)

@@ -449,8 +449,8 @@ func (s *Server) Router() *gin.Engine {
 	nctRoutes.DELETE("/rows/:id/request", s.deleteNCTRequest)
 	nctRoutes.POST("/rows/:id/cancel", s.cancelNCTRequest)
 
-	// Маркировки обуви для m-ark.asia — администратор, импортер, модератор и клиент. Файлы — свои (чужой — 404),
-	// администратору — все; импортеру — и заказы на модерации и заказы других импортеров (правит — только закреплённые
+	// Маркировки обуви для m-ark.asia — администратор, импортер, модератор, клиент и поставщик (как клиент, но без
+	// склада, передач и кодов). Файлы — свои (чужой — 404), администратору — все; импортеру — и заказы на модерации и заказы других импортеров (правит — только закреплённые
 	// за ним); клиент свой заказ на модерации только смотрит (requireMarkingFile). Отправить на модерацию и отозвать (пока никто
 	// не взял) — владелец, вернуть — импортер, который ведёт заказ, или администратор. Настройки ИИ (страница «Обновление данных») и правило
 	// маркировок — только администратор.
@@ -458,6 +458,9 @@ func (s *Server) Router() *gin.Engine {
 	markingRoutes.Use(s.requireUser, s.requireMarking)
 	markingRoutes.GET("/files", s.listMarkingFiles)
 	markingRoutes.POST("/files", s.createMarkingFile)
+	// Клиент заказа выбирают все, кто создаёт заказы, кроме клиента (у него — он сам).
+	markingRoutes.GET("/clients", requireRoles("Список клиентов клиенту недоступен", repository.RoleAdmin, repository.RoleImporter,
+		repository.RoleModerator, repository.RoleSupplier), s.markingClients)
 	// Возврат: роль — до доступа к файлу, чужой роли 403, а не 404 или 409.
 	markingRoutes.POST("/files/:id/return", requireRoles("Вернуть заказ с модерации может импортер или администратор", repository.RoleImporter, repository.RoleAdmin),
 		s.requireMarkingFile, s.returnMarkingFile)

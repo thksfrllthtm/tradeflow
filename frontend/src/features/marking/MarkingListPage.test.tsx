@@ -9,7 +9,7 @@ import { MarkingFile, MarkingFileSummary, markingApi } from './markingApi'
 import { MarkingListPage } from './MarkingListPage'
 
 // Сеть подменена; шапка с курсами валют не нужна — заглушка.
-vi.mock('./markingApi', () => ({ markingApi: { files: vi.fn(), createFile: vi.fn(), deleteFile: vi.fn(), takeFile: vi.fn(), releaseFile: vi.fn(), assignFile: vi.fn() } }))
+vi.mock('./markingApi', () => ({ markingApi: { files: vi.fn(), createFile: vi.fn(), clients: vi.fn(), deleteFile: vi.fn(), takeFile: vi.fn(), releaseFile: vi.fn(), assignFile: vi.fn() } }))
 vi.mock('@/features/employees/employeesApi', () => ({ employeesApi: { list: vi.fn() } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
@@ -18,6 +18,7 @@ const importer: User = { ...admin, role: 'importer' }
 
 const files = vi.mocked(markingApi.files)
 const createFile = vi.mocked(markingApi.createFile)
+const clients = vi.mocked(markingApi.clients)
 const deleteFile = vi.mocked(markingApi.deleteFile)
 const takeFile = vi.mocked(markingApi.takeFile)
 const releaseFile = vi.mocked(markingApi.releaseFile)
@@ -33,16 +34,16 @@ const local = (...parts: [number, number, number, number, number]) => new Date(.
 // waiting по умолчанию — rows − ready (как у неотправленного заказа); задан явно — берётся он.
 const summary = (extra: Partial<MarkingFileSummary> & { id: number; name: string }): MarkingFileSummary => ({
   sheet: '', rows: 1, ready: 1, waiting: Math.max(0, (extra.rows ?? 1) - (extra.ready ?? 1)), ask: 0, checked: false, remarks: 0, checkedRows: 0, sent: 0, processing: 0, received: 0,
-  rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina', createdAt: local(2026, 10, 28, 10, 0), aiSkipped: false,
+  rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Создатель', clientId: 3, clientName: 'Alina', createdAt: local(2026, 10, 28, 10, 0), aiSkipped: false,
   shipped: 0, shippedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, importerId: null, importerName: '', free: false, ...extra,
 })
 
-// Новые сверху: нужно действие; в работе; на модерации; маркировки получены (прошлый год, создатель неизвестен).
+// Новые сверху: нужно действие; в работе; на модерации; маркировки получены (прошлый год, клиента нет).
 const list = (): MarkingFileSummary[] => [
   summary({ id: 12, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 443, ready: 410, ask: 61, checked: true, remarks: 2 }),
-  summary({ id: 11, name: 'Ёлки.xlsx', rows: 316, ready: 316, createdByName: 'Борис', createdAt: local(2026, 10, 27, 18, 30) }),
-  summary({ id: 9, name: 'обувь.xlsx', createdByName: 'ИП Сёмин', rows: 316, ready: 316, checkedRows: 316, sent: 6, createdAt: local(2026, 10, 1, 9, 5) }),
-  summary({ id: 3, name: 'старый.xls', rows: 5, ready: 5, checkedRows: 5, sent: 5, received: 5, createdByName: '',
+  summary({ id: 11, name: 'Ёлки.xlsx', rows: 316, ready: 316, clientName: 'Борис', createdAt: local(2026, 10, 27, 18, 30) }),
+  summary({ id: 9, name: 'обувь.xlsx', clientName: 'ИП Сёмин', rows: 316, ready: 316, checkedRows: 316, sent: 6, createdAt: local(2026, 10, 1, 9, 5) }),
+  summary({ id: 3, name: 'старый.xls', rows: 5, ready: 5, checkedRows: 5, sent: 5, received: 5, clientId: null, clientName: '',
     createdAt: local(2025, 11, 30, 11, 0) }),
 ]
 // Много заказов — для страниц: «Заказ N.xlsx», новые сверху.
@@ -54,6 +55,7 @@ beforeEach(() => {
   vi.setSystemTime(NOW)
   window.history.replaceState(null, '', '/marking')
   files.mockResolvedValue(list())
+  clients.mockResolvedValue([{ id: 5, name: 'ИП Сёмин' }, { id: 6, name: 'ТОО Ромашка' }])
   deleteFile.mockResolvedValue(undefined)
   takeFile.mockResolvedValue(undefined)
   releaseFile.mockResolvedValue(undefined)
@@ -90,6 +92,14 @@ const stageCells = (name: string) => [...row(name).querySelectorAll('td.mkl-stag
 const stageTips = (name: string) => within(row(name)).getAllByRole('progressbar').map((bar) => bar.getAttribute('data-tip'))
 const fileInput = () => document.querySelector('input[type=file]') as HTMLInputElement
 const excel = () => new File(['x'], 'новый.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+// Окно «Клиент заказа» (всем, кроме клиента): выбрать клиента и «Создать заказ».
+const clientDialog = () => screen.findByRole('dialog', { name: 'Клиент заказа' })
+const createButton = (dialog: HTMLElement) => within(dialog).getByRole('button', { name: 'Создать заказ' }) as HTMLButtonElement
+async function chooseClient(user: ReturnType<typeof userEvent.setup>, name = 'ИП Сёмин') {
+  const dialog = await clientDialog()
+  await user.selectOptions(await within(dialog).findByLabelText('Клиент'), name)
+  await user.click(createButton(dialog))
+}
 
 describe('MarkingListPage', () => {
   describe('загрузка списка', () => {
@@ -110,44 +120,32 @@ describe('MarkingListPage', () => {
       expect(screen.queryByText('Перетащите Excel поставщика сюда')).toBeNull()
     })
 
-    it('пусто — зона загрузки вместо таблицы, кнопки в шапке нет; файл из зоны сразу уходит на разбор без клиента', async () => {
+    it('пусто — та же таблица со вкладками, поиском и кнопкой, без строк; файл из кнопки уходит на разбор с клиентом', async () => {
       files.mockResolvedValue([])
       createFile.mockReturnValue(new Promise(() => undefined))
       const user = userEvent.setup()
 
       render(<MarkingListPage user={admin} onLogout={() => undefined} />)
 
-      expect(await screen.findByText('Перетащите Excel поставщика сюда')).toBeTruthy()
-      expect(screen.queryByRole('table')).toBeNull()
-      expect(screen.queryByRole('button', { name: 'Создать заказ на маркировку' })).toBeNull()
-      expect(document.querySelectorAll('input[type=file]')).toHaveLength(1)
+      expect(await screen.findByText('Заказов пока нет')).toBeTruthy()
+      expect(screen.getByRole('table')).toBeTruthy()
+      expect(screen.getByRole('radiogroup', { name: 'Заказы' })).toBeTruthy()
+      expect(screen.getByLabelText('Поиск заказов')).toBeTruthy()
+      expect(screen.queryByText('Перетащите Excel поставщика сюда')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Создать заказ на маркировку' })).toBeTruthy()
       const upload = excel()
-      await user.upload(screen.getByLabelText('Excel поставщика'), upload)
+      await user.upload(fileInput(), upload)
+      await chooseClient(user)
 
-      expect(createFile).toHaveBeenCalledWith(upload)
-      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(createFile).toHaveBeenCalledWith(upload, { clientId: 5 })
     })
 
-    it('пусто: во время разбора зона загрузки недоступна, строка статуса', async () => {
-      files.mockResolvedValue([])
-      createFile.mockReturnValue(new Promise(() => undefined))
-      const user = userEvent.setup()
-      render(<MarkingListPage user={admin} onLogout={() => undefined} />)
-      await screen.findByText('Перетащите Excel поставщика сюда')
-
-      await user.upload(fileInput(), excel())
-
-      expect(screen.getByText('Разбираем файл…')).toBeTruthy()
-      expect(fileInput().disabled).toBe(true)
-      expect(screen.getByRole('status').textContent).toContain('«новый.xlsx»')
-    })
-
-    it('пусто: не Excel в зоне — Alert, на сервер не уходит', async () => {
+    it('пусто: не Excel — Alert, на сервер не уходит', async () => {
       files.mockResolvedValue([])
       render(<MarkingListPage user={admin} onLogout={() => undefined} />)
-      await screen.findByText('Перетащите Excel поставщика сюда')
+      await screen.findByText('Заказов пока нет')
 
-      fireEvent.change(screen.getByLabelText('Excel поставщика'), { target: { files: [new File(['x'], 'фото.png')] } })
+      fireEvent.change(fileInput(), { target: { files: [new File(['x'], 'фото.png')] } })
 
       expect(screen.getByRole('alert').textContent).toContain('Нужен файл Excel .xlsx или .xls')
       expect(createFile).not.toHaveBeenCalled()
@@ -202,7 +200,7 @@ describe('MarkingListPage', () => {
       expect(document.querySelector('.mkl-legend')).toBeNull()
     })
 
-    it('№ по порядку, клиент — создавший заказ аккаунт (неизвестен — серым «—»), файл со строкой «лист · строки · дата»', async () => {
+    it('№ по порядку, клиент — клиент заказа, не создатель (нет — серым «—»), файл со строкой «лист · строки · дата»', async () => {
       await openList()
 
       expect(numbers()).toEqual(['1', '2', '3', '4'])
@@ -210,6 +208,7 @@ describe('MarkingListPage', () => {
       expect(client('заказ.xlsx').textContent).toBe('Alina')
       expect(client('Ёлки.xlsx').textContent).toBe('Борис')
       expect(client('старый.xls').querySelector('.dir-none')?.textContent).toBe('—')
+      expect(screen.queryByText('Создатель')).toBeNull()
       expect(screen.queryByText('Клиент не указан')).toBeNull()
       expect(screen.queryByRole('button', { name: 'Указать клиента' })).toBeNull()
       expect(within(row('заказ.xlsx')).getByText('лист «Лист_1» · 443 строки · 28.11, 10:00')).toBeTruthy()
@@ -369,7 +368,7 @@ describe('MarkingListPage', () => {
       expect(bodyRows()).toEqual(['заказ.xlsx', 'Ёлки.xlsx', 'обувь.xlsx', 'старый.xls'])
     })
 
-    it('поиск по клиенту (создателю заказа) и по имени файла без учёта регистра и ё/е; ничего не нашлось — сообщение', async () => {
+    it('поиск по клиенту заказа (не создателю) и по имени файла без учёта регистра и ё/е; ничего не нашлось — сообщение', async () => {
       const { user } = await openList()
       const search = screen.getByRole('searchbox', { name: 'Поиск заказов' })
       expect(search.getAttribute('placeholder')).toBe('Клиент или имя файла')
@@ -381,6 +380,11 @@ describe('MarkingListPage', () => {
       await user.clear(search)
       await user.type(search, 'семин')
       expect(bodyRows()).toEqual(['обувь.xlsx'])
+
+      // Создатель заказа — не клиент: по нему не ищется.
+      await user.clear(search)
+      await user.type(search, 'создатель')
+      expect(bodyRows()).toEqual(['Ничего не найдено. Измените поиск или фильтр.'])
 
       await user.clear(search)
       await user.type(search, 'ЕЛКИ')
@@ -474,16 +478,19 @@ describe('MarkingListPage', () => {
       expect(screen.getByRole('link', { name: 'заказ.xlsx' })).toBeTruthy()
     })
 
-    it('выбран файл — заказ создаётся без клиента; во время разбора кнопка недоступна и строка статуса; после — страница файла', async () => {
-      const { user } = await openList()
+    it('у клиента выбран файл — заказ создаётся сразу, без окна клиента; во время разбора кнопка недоступна и строка статуса; после — страница файла', async () => {
+      const { user } = await openList({ ...admin, id: 3, role: 'client' })
       let finish: (value: MarkingFile) => void = () => undefined
       createFile.mockReturnValue(new Promise((resolve) => { finish = resolve }))
 
       const upload = excel()
       await user.upload(fileInput(), upload)
 
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(clients).not.toHaveBeenCalled()
       expect(createFile).toHaveBeenCalledTimes(1)
-      expect(createFile).toHaveBeenCalledWith(upload)
+      expect(createFile).toHaveBeenCalledWith(upload, {})
+      expect(createFile.mock.calls[0][1]?.clientId).toBeUndefined()
       // Значение поля сброшено — тот же файл можно выбрать снова.
       expect(fileInput().value).toBe('')
       expect((screen.getByRole('button', { name: 'Разбираем файл…' }) as HTMLButtonElement).disabled).toBe(true)
@@ -503,6 +510,7 @@ describe('MarkingListPage', () => {
       createFile.mockRejectedValue(new Error('В файле нет строк с товарами'))
 
       await user.upload(fileInput(), excel())
+      await chooseClient(user)
 
       expect((await screen.findByRole('alert')).textContent).toContain('В файле нет строк с товарами')
       expect((screen.getByRole('button', { name: 'Создать заказ на маркировку' }) as HTMLButtonElement).disabled).toBe(false)
@@ -520,8 +528,63 @@ describe('MarkingListPage', () => {
       fireEvent.change(fileInput(), { target: { files: [new File(['x'], 'фото.png')] } })
 
       expect((await screen.findByRole('alert')).textContent).toContain('Нужен файл Excel .xlsx или .xls')
+      expect(screen.queryByRole('dialog')).toBeNull()
       expect(createFile).not.toHaveBeenCalled()
       expect(screen.getByRole('link', { name: 'заказ.xlsx' })).toBeTruthy()
+    })
+  })
+
+  describe('клиент заказа', () => {
+    for (const actor of [admin, importer, { ...admin, id: 4, role: 'supplier' }] as User[]) {
+      it(`${actor.role}: после файла — окно с именем файла; без клиента «Создать заказ» недоступна, с клиентом — createFile с clientId`, async () => {
+        const { user } = await openList(actor)
+        createFile.mockReturnValue(new Promise(() => undefined))
+
+        const upload = excel()
+        await user.upload(fileInput(), upload)
+
+        const dialog = await clientDialog()
+        expect(within(dialog).getByText('новый.xlsx')).toBeTruthy()
+        expect(clients).toHaveBeenCalledTimes(1)
+        const select = await within(dialog).findByLabelText('Клиент') as HTMLSelectElement
+        expect([...select.options].map((option) => option.textContent)).toEqual(['Выберите', 'ИП Сёмин', 'ТОО Ромашка'])
+        expect(createButton(dialog).disabled).toBe(true)
+        expect(createFile).not.toHaveBeenCalled()
+
+        await user.selectOptions(select, 'ТОО Ромашка')
+        expect(createButton(dialog).disabled).toBe(false)
+        await user.click(createButton(dialog))
+
+        expect(createFile).toHaveBeenCalledTimes(1)
+        expect(createFile).toHaveBeenCalledWith(upload, { clientId: 6 })
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(screen.getByRole('status').textContent).toContain('Разбираем файл «новый.xlsx»')
+      })
+    }
+
+    it('«Отмена» — окно закрыто, на сервер ничего не уходит', async () => {
+      const { user } = await openList()
+
+      await user.upload(fileInput(), excel())
+      const dialog = await clientDialog()
+      await user.selectOptions(await within(dialog).findByLabelText('Клиент'), 'ИП Сёмин')
+      await user.click(within(dialog).getByRole('button', { name: 'Отмена' }))
+
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(createFile).not.toHaveBeenCalled()
+      expect(screen.queryByRole('status')).toBeNull()
+    })
+
+    it('клиентов нет — подсказка, выбора нет, «Создать заказ» недоступна', async () => {
+      clients.mockResolvedValue([])
+      const { user } = await openList(importer)
+
+      await user.upload(fileInput(), excel())
+      const dialog = await clientDialog()
+
+      expect(await within(dialog).findByText('Клиентов пока нет — добавьте сотрудника с ролью «Клиент»')).toBeTruthy()
+      expect(within(dialog).queryByRole('combobox')).toBeNull()
+      expect(createButton(dialog).disabled).toBe(true)
     })
   })
 
@@ -583,7 +646,7 @@ describe('MarkingListPage', () => {
       expect(screen.getByRole('link', { name: 'заказ.xlsx' })).toBeTruthy()
     })
 
-    it('корзина: администратору — у всех; остальным — только у своих; клиенту — только у своих неотправленных', async () => {
+    it('корзина: администратору — у всех; остальным — только у своих; клиенту и поставщику — только у своих неотправленных', async () => {
       const own = (id: number, name: string, createdBy: number | null, sent = 0) => summary({ id, name, createdBy, sent, rows: 5, ready: 5 })
       files.mockResolvedValue([own(3, 'заказ.xlsx', 9), own(2, 'отправлен.xlsx', 9, 5), own(1, 'чужой.xlsx', 8)])
       const trash = (name: string) => within(row(name)).queryByRole('button', { name: 'Удалить заказ' }) !== null
@@ -592,9 +655,11 @@ describe('MarkingListPage', () => {
       expect([trash('заказ.xlsx'), trash('отправлен.xlsx'), trash('чужой.xlsx')]).toEqual([true, true, true])
       cleanup()
 
-      await openList({ ...admin, id: 9, role: 'client' })
-      expect([trash('заказ.xlsx'), trash('отправлен.xlsx'), trash('чужой.xlsx')]).toEqual([true, false, false])
-      cleanup()
+      for (const role of ['client', 'supplier'] as const) {
+        await openList({ ...admin, id: 9, role })
+        expect([role, trash('заказ.xlsx'), trash('отправлен.xlsx'), trash('чужой.xlsx')]).toEqual([role, true, false, false])
+        cleanup()
+      }
 
       // Чужой заказ у импортера — в списке «Все».
       const { user } = await openList({ ...admin, id: 9, role: 'importer' })
@@ -727,8 +792,8 @@ describe('MarkingListPage: закрепление заказов за импор
     })
   })
 
-  it('клиент и модератор: ни переключателя, ни столбца «Импортер» — все заказы', async () => {
-    for (const actor of [{ ...admin, id: 3, role: 'client' }, { ...admin, id: 3, role: 'moderator' }] as User[]) {
+  it('клиент, поставщик и модератор: ни переключателя, ни столбца «Импортер» — все заказы', async () => {
+    for (const actor of [{ ...admin, id: 3, role: 'client' }, { ...admin, id: 3, role: 'supplier' }, { ...admin, id: 3, role: 'moderator' }] as User[]) {
       await openList(actor, 'свой.xlsx')
       expect(scopeGroup()).toBeNull()
       expect(screen.getAllByRole('columnheader').map((head) => head.textContent)).not.toContain('Импортер')

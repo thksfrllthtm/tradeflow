@@ -10,9 +10,11 @@ export type MarkingStatus = 'ok' | 'fixed' | 'ai' | 'ask'
 export type MarkingCell = { source: string; value: string; status: MarkingStatus; by?: string; options?: string[]; note?: string; reason?: string; was?: string; from?: string }
 // Статус строки на третьем этапе — ставит сотрудник (клиент только видит): processing — на обработке, received —
 // маркировка получена (marks — сколько кодов выдано, сами коды — markingApi.marks), rejected — отклонена (stageNote —
-// причина). Нет stage — статуса нет. Сохранение таблицы (saveFile) эти три поля не меняет: сервер берёт сохранённые.
+// причина). Нет stage — статуса нет. boxNo — номер строки для кода коробки (общий счётчик с 15271, выдаётся с первыми
+// кодами строки; клиенту до открытия маркировок не приходит). Сохранение таблицы (saveFile) эти поля не меняет:
+// сервер берёт сохранённые.
 export type MarkingStage = 'processing' | 'received' | 'rejected'
-export type MarkingRow = { sourceRow: number; cells: Record<string, MarkingCell>; stage?: MarkingStage; stageNote?: string; marks?: number }
+export type MarkingRow = { sourceRow: number; cells: Record<string, MarkingCell>; stage?: MarkingStage; stageNote?: string; marks?: number; boxNo?: number }
 // options — только у полей-списков (значения выпадающего списка m-ark.asia); rule — поле правила маркировок (документ,
 // производитель, КП ВЭД, ТН ВЭД, GPC): считает сервер, вопросы в нём не держат проверку и отправку на модерацию.
 // added — значения, добавленные в список импортером или администратором (часть options; их можно переименовать и удалить).
@@ -56,6 +58,9 @@ export type MarkingFile = MarkingResult & {
   // Когда маркировки открыли клиенту (null — закрыты: клиент видит строки «на обработке», без кодов).
   marksOpenedAt: string | null
   createdByName: string
+  // Клиент заказа (аккаунт с ролью «Клиент»); null и пусто — клиента нет.
+  clientId: number | null
+  clientName: string
   createdAt: string
   // Путь кодов: номер строки (sourceRow) → сколько её кодов отправлено карго, принято импортёром, введено в оборот
   // и передано клиенту; строк без отправленных кодов нет.
@@ -89,6 +94,8 @@ export type MarkingFileSummary = {
   createdBy: number | null
   returnedAt: string | null
   createdByName: string
+  clientId: number | null
+  clientName: string
   createdAt: string
   aiSkipped: boolean
   shipped: number
@@ -104,6 +111,8 @@ export type MarkingFileSummary = {
 // модель слота (старый сервер не присылает — выбора нет). photo — вид обуви по фото («Оценить по фото»); у photo
 // available: false — выбранная модель не настроена; старый сервер photo не присылает.
 export type MarkingModel = { name: string; enabled: boolean; available: boolean; models?: string[] }
+// Клиент для выбора при создании заказа.
+export type MarkingClient = { id: number; name: string }
 export type MarkingAISettings = { first: MarkingModel; second: MarkingModel; photo?: MarkingModel }
 
 // Vercel выкатывается раньше Render, а превью ветки ходит в прод: поля, которых нет у старого сервера, — запасными значениями.
@@ -112,7 +121,7 @@ const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFil
   waiting: item.waiting ?? Math.max(0, (item.rows ?? 0) - (item.ready ?? 0)),
   ask: item.ask ?? 0, checked: item.checked ?? false, remarks: item.remarks ?? 0, checkedRows: item.checkedRows ?? 0, sent: item.sent ?? 0,
   processing: item.processing ?? 0, received: item.received ?? 0, rejected: item.rejected ?? 0, hasSource: item.hasSource ?? false,
-  createdBy: item.createdBy ?? null, returnedAt: item.returnedAt ?? null, createdByName: item.createdByName ?? '', createdAt: item.createdAt ?? '', aiSkipped: item.aiSkipped ?? false,
+  createdBy: item.createdBy ?? null, returnedAt: item.returnedAt ?? null, createdByName: item.createdByName ?? '', clientId: item.clientId ?? null, clientName: item.clientName ?? '', createdAt: item.createdAt ?? '', aiSkipped: item.aiSkipped ?? false,
   shipped: item.shipped ?? 0, shippedPart: item.shippedPart ?? 0, importer: item.importer ?? 0, importerPart: item.importerPart ?? 0,
   circulated: item.circulated ?? 0, circulatedPart: item.circulatedPart ?? 0, handed: item.handed ?? 0, handedPart: item.handedPart ?? 0,
   importerId: item.importerId ?? null, importerName: item.importerName ?? '', free: item.free ?? false,
@@ -122,7 +131,7 @@ const file = (body: MarkingFile): MarkingFile => ({
   ...body, sheets: body.sheets ?? [], fields: body.fields ?? [], rows: body.rows ?? [], ai: body.ai ?? { used: [], error: '' },
   check: body.check ?? null, hasSource: body.hasSource ?? false,
   photoKinds: body.photoKinds ?? true, rulesApplied: body.rulesApplied ?? true, sent: body.sent ?? false, createdBy: body.createdBy ?? null, returnedAt: body.returnedAt ?? null,
-  clientOrder: body.clientOrder ?? false, marksOpenedAt: body.marksOpenedAt ?? null, createdByName: body.createdByName ?? '', createdAt: body.createdAt ?? '',
+  clientOrder: body.clientOrder ?? false, marksOpenedAt: body.marksOpenedAt ?? null, createdByName: body.createdByName ?? '', clientId: body.clientId ?? null, clientName: body.clientName ?? '', createdAt: body.createdAt ?? '',
   importerId: body.importerId ?? null, importerName: body.importerName ?? '', free: body.free ?? false, codePath: body.codePath ?? {},
 })
 
@@ -134,11 +143,15 @@ let created: MarkingFile | null = null
 // Маркировки (только администратор): Excel поставщика → строки в порядке столбцов m-ark.asia; каждый файл хранится на сервере.
 export const markingApi = {
   files: () => request<MarkingFileSummary[]>('/api/marking/files').then((list) => (Array.isArray(list) ? list : []).map(summary)),
-  // Новый заказ (клиент — создавший аккаунт). Разбор (словарь, ИИ, фото) идёт до двух минут; ответ — уже сохранённый файл.
-  createFile: async (upload: File, sheet?: string): Promise<MarkingFile> => {
+  // Активные клиенты для выбора при создании заказа (клиенту — 403, ему не нужно).
+  clients: () => request<MarkingClient[]>('/api/marking/clients').then((list) => Array.isArray(list) ? list : []),
+  // Новый заказ. clientId — клиент заказа: обязателен всем, кроме клиента (у него сервер берёт его самого).
+  // Разбор (словарь, ИИ, фото) идёт до двух минут; ответ — уже сохранённый файл.
+  createFile: async (upload: File, { sheet, clientId }: { sheet?: string; clientId?: number } = {}): Promise<MarkingFile> => {
     const form = new FormData()
     form.append('file', upload)
     if (sheet) form.append('sheet', sheet)
+    if (clientId !== undefined) form.append('clientId', String(clientId))
     const response = await fetch('/api/marking/files', { method: 'POST', credentials: 'include', body: form })
     const body = await response.json().catch(() => ({})) as MarkingFile & { error?: { message?: string } }
     if (!response.ok) throw new Error(body.error?.message ?? 'Не удалось разобрать файл')

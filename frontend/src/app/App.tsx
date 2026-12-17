@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { authApi } from '@/features/auth/authApi'
-import { canCeramics, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, isAdmin, noSections, onlyMarking, onlyShipments, User } from '@/shared/types/user'
+import { canCeramics, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, isAdmin, onlyMarking, onlyShipments, User } from '@/shared/types/user'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { RegisterPage } from '@/features/auth/RegisterPage'
 import { NomenclaturePage } from '@/features/directories/nomenclature/NomenclaturePage'
@@ -30,8 +30,6 @@ import { TranslatorPage } from '@/features/translator/TranslatorPage'
 import { TranslatorDocumentPage } from '@/features/translator/TranslatorDocumentPage'
 import { NctPage } from '@/features/nct/NctPage'
 import { NctBatchPage } from '@/features/nct/NctBatchPage'
-import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
-import { EmptyState } from '@/shared/components/EmptyState/EmptyState'
 import { navigate, parseRoute, paths, usePathname } from '@/shared/router/router'
 
 const estimatePages: string[] = ['goods']
@@ -64,10 +62,10 @@ export function App() {
   const authPage = route?.page === 'login' || route?.page === 'register'
   // Сотрудники и журнал агента — только администратору, «Переводчик» — переводчику и администратору, сметы,
   // справочник товаров, база решений и керамика — не переводчику, «Маркировки» — импортеру, модератору, клиенту и администратору,
-  // утильсбор — не импортеру; остальных на главную. Клиенту — только «Маркировки» и «Склад», его стартовая страница — список
-  // заказов; карго — только «От клиентов» (его стартовая страница), «Склад» и «Импортёрам»; «От карго», «Ввод в оборот» и «Передача клиенту» — только импортеру.
+  // утильсбор — не импортеру; остальных на главную. Клиенту — только «Маркировки» и «Склад», поставщику — только «Маркировки»,
+  // их стартовая страница — список заказов; карго — только «От клиентов» (его стартовая страница), «Склад» и «Импортёрам»; «От карго», «Ввод в оборот» и «Передача клиенту» — только импортеру.
   const adminPages: string[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates', 'markingRules']
-  const knownRoute = route !== null && !(user !== null && (onlyMarking(user) && route.page !== 'marking' && !stockPages.includes(route.page) || stockPages.includes(route.page) && !onlyMarking(user) || onlyShipments(user) !== cargoPages.includes(route.page) || importerPages.includes(route.page) && user.role !== 'importer' || adminPages.includes(route.page) && !isAdmin(user) || route.page === 'marking' && !canMark(user) || route.page === 'utilFee' && !canUtilFee(user) || route.page === 'translator' && !canTranslate(user) || route.page === 'nct' && !canUseNCT(user) || estimatePages.includes(route.page) && !canEstimate(user) || codeBasePages.includes(route.page) && !canSeeCodeBase(user) || route.page === 'exportCheck' && !canExportCheck(user) || route.page === 'ceramics' && !canCeramics(user)))
+  const knownRoute = route !== null && !(user !== null && (onlyMarking(user) && route.page !== 'marking' && !stockPages.includes(route.page) || stockPages.includes(route.page) && user.role !== 'client' || onlyShipments(user) !== cargoPages.includes(route.page) || importerPages.includes(route.page) && user.role !== 'importer' || adminPages.includes(route.page) && !isAdmin(user) || route.page === 'marking' && !canMark(user) || route.page === 'utilFee' && !canUtilFee(user) || route.page === 'translator' && !canTranslate(user) || route.page === 'nct' && !canUseNCT(user) || estimatePages.includes(route.page) && !canEstimate(user) || codeBasePages.includes(route.page) && !canSeeCodeBase(user) || route.page === 'exportCheck' && !canExportCheck(user) || route.page === 'ceramics' && !canCeramics(user)))
 
   useEffect(() => {
     const onSessionExpired = () => {
@@ -123,11 +121,6 @@ export function App() {
   if (!user) return route?.page === 'register'
     ? <RegisterPage onLogin={login} onLoginMode={() => { setSessionNotice(''); navigate(paths.login) }} />
     : <LoginPage notice={sessionNotice} onLogin={login} onRegister={() => { setSessionNotice(''); navigate(paths.register) }} />
-  // Поставщику разделы пока не открыты: на любом адресе — шапка (выход в меню профиля) и одна строка, без запросов к разделам.
-  if (noSections(user)) return <main className="app-shell directory-shell">
-    <AppHeader user={user} section="home" onLogout={() => void logout()} />
-    <section className="directory-page"><EmptyState title="Разделы для поставщика пока не открыты" /></section>
-  </main>
   if (!route || authPage || !knownRoute) return null
 
   switch (route.page) {
@@ -145,10 +138,10 @@ export function App() {
     case 'marking': return !canMark(user) ? null : route.fileId
       ? <MarkingPage key={route.fileId} user={user} fileId={route.fileId} onLogout={() => void logout()} />
       : <MarkingListPage user={user} onLogout={() => void logout()} />
-    case 'markingStock': return !onlyMarking(user) ? null : route.fileId
+    case 'markingStock': return user.role !== 'client' ? null : route.fileId
       ? <StockFilePage key={route.fileId} user={user} fileId={route.fileId} onLogout={() => void logout()} />
       : <StockPage user={user} onLogout={() => void logout()} />
-    case 'markingStockTransfers': return !onlyMarking(user) ? null : <TransfersPage user={user} onLogout={() => void logout()} />
+    case 'markingStockTransfers': return user.role !== 'client' ? null : <TransfersPage user={user} onLogout={() => void logout()} />
     case 'markingShipments': return !onlyShipments(user) ? null : <MarkingShipmentsPage user={user} onLogout={() => void logout()} />
     case 'cargoStock': return !onlyShipments(user) ? null : route.fileId
       ? <StockFilePage key={route.fileId} side={cargoSide} user={user} fileId={route.fileId} onLogout={() => void logout()} />

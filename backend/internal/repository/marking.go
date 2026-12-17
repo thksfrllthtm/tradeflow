@@ -46,13 +46,15 @@ type MarkingFile struct {
 	RejectedCount   int
 	CreatedBy       *int64
 	AssigneeID      *int64    // импортер, взявший заказ в работу; NULL — никто (миграция 000083)
+	ClientID        *int64    // клиент заказа (аккаунт «Клиент»); NULL — не указан или удалён (миграция 000094)
 	CreatedAt       time.Time `gorm:"default:now()"`
 	UpdatedAt       time.Time `gorm:"default:now()"`
-	// CreatedByName, CreatedByRole — имя (или email) и роль загрузившего, AssigneeName — имя (или email) взявшего; только
-	// чтение (MarkingFile), в таблице колонок нет.
+	// CreatedByName, CreatedByRole — имя (или email) и роль загрузившего, AssigneeName, ClientName — имя (или email)
+	// взявшего и клиента; только чтение (MarkingFile), в таблице колонок нет.
 	CreatedByName string `gorm:"->;-:migration"`
 	CreatedByRole string `gorm:"->;-:migration"`
 	AssigneeName  string `gorm:"->;-:migration"`
+	ClientName    string `gorm:"->;-:migration"`
 }
 
 func (MarkingFile) TableName() string { return "marking_files" }
@@ -77,6 +79,9 @@ type MarkingFileSummary struct {
 	CreatedBy     *int64     `json:"createdBy"`
 	CreatedByName string     `json:"createdByName"`
 	CreatedAt     time.Time  `json:"createdAt"`
+	// ClientID, ClientName — клиент заказа и его имя (или email); не указан — null и "".
+	ClientID   *int64 `json:"clientId"`
+	ClientName string `json:"clientName"`
 	// AISkipped — последнюю проверку ИИ сделал не целиком (check_ai.skipped > 0); клиенту сервис ставит false.
 	AISkipped bool `json:"aiSkipped" gorm:"column:ai_skipped"`
 	// Shipped — строк, у которых все коды в передачах карго; ShippedPart — строк, у которых в передачах часть кодов.
@@ -104,8 +109,13 @@ type MarkingFileSummary struct {
 	MarksOpenedAt *time.Time `json:"-"`
 }
 
-// markingPeople — роль загрузившего и имя взявшего заказ (к LEFT JOIN users u и users a) для списка и файла.
-const markingPeople = `COALESCE(u.role, '') AS created_by_role, COALESCE(NULLIF(a.name, ''), a.email, '') AS assignee_name`
+// markingPeople — роль загрузившего, имена взявшего заказ и клиента (к markingPeopleJoins) для списка и файла.
+const markingPeople = `COALESCE(u.role, '') AS created_by_role, COALESCE(NULLIF(a.name, ''), a.email, '') AS assignee_name,
+	COALESCE(NULLIF(cl.name, ''), cl.email, '') AS client_name`
+
+// markingPeopleJoins — к marking_files AS f: загрузивший u, взявший a, клиент cl.
+const markingPeopleJoins = `LEFT JOIN users u ON u.id = f.created_by LEFT JOIN users a ON a.id = f.assignee_id
+	LEFT JOIN users cl ON cl.id = f.client_id`
 
 func (r *Repository) CreateMarkingFile(ctx context.Context, file *MarkingFile) error {
 	// checked_rows — NULL (не jsonb null): проверки ещё не было.
@@ -118,8 +128,7 @@ func (r *Repository) CreateMarkingFile(ctx context.Context, file *MarkingFile) e
 // выдача — когда заказов станет больше 1000.
 func (r *Repository) MarkingFiles(ctx context.Context, userID int64, importer bool) ([]MarkingFileSummary, error) {
 	items := []MarkingFileSummary{}
-	query := r.db.WithContext(ctx).Table("marking_files AS f").Joins("LEFT JOIN users u ON u.id = f.created_by").
-		Joins("LEFT JOIN users a ON a.id = f.assignee_id")
+	query := r.db.WithContext(ctx).Table("marking_files AS f").Joins(markingPeopleJoins)
 	switch {
 	case userID == AllUsers:
 	case importer:
@@ -131,11 +140,25 @@ func (r *Repository) MarkingFiles(ctx context.Context, userID int64, importer bo
 		Select(`f.id, f.name, f.sheet, f.row_count AS rows, f.ready_count AS ready, f.ask_count AS ask,
 			f.checked_at IS NOT NULL AS checked, f.remark_count AS remarks, f.checked_count AS checked_rows,
 			f.sent_count AS sent, f.processing_count AS processing, f.received_count AS received,
-			f.rejected_count AS rejected, f.returned_at, f.source_key <> '' AS has_source, f.created_by,
+			f.rejected_count AS rejected, f.returned_at, f.source_key <> '' AS has_source, f.created_by, f.client_id,
 			COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name, f.created_at, f.assignee_id, f.marks_opened_at,
 			COALESCE((f.check_ai->>'skipped')::int, 0) > 0 AS ai_skipped, ` + markingPeople).
 		Order("f.created_at DESC, f.id DESC").Limit(1000).Scan(&items).Error
 	return items, err
+}
+
+// MarkingClient — клиент в выборе клиента заказа: имя (или email).
+type MarkingClient struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// MarkingClients — действующие (не заблокированные) аккаунты с ролью client по имени, как MarkingCargos.
+func (r *Repository) MarkingClients(ctx context.Context) ([]MarkingClient, error) {
+	clients := []MarkingClient{}
+	err := r.db.WithContext(ctx).Table("users").Select("id, COALESCE(NULLIF(name, ''), email) AS name").
+		Where("role = ? AND disabled_at IS NULL", RoleClient).Order("name, id").Scan(&clients).Error
+	return clients, err
 }
 
 // MarkingAccess — для проверки доступа к файлу: загрузивший и его роль, отправлен ли заказ на модерацию, за кем закреплён.
@@ -168,8 +191,7 @@ func (r *Repository) MarkingFileAccess(ctx context.Context, id int64) (MarkingAc
 
 func (r *Repository) MarkingFile(ctx context.Context, id int64) (MarkingFile, error) {
 	var file MarkingFile
-	err := r.db.WithContext(ctx).Table("marking_files AS f").Joins("LEFT JOIN users u ON u.id = f.created_by").
-		Joins("LEFT JOIN users a ON a.id = f.assignee_id").
+	err := r.db.WithContext(ctx).Table("marking_files AS f").Joins(markingPeopleJoins).
 		Select("f.*, COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name, "+markingPeople).Where("f.id = ?", id).Take(&file).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return file, ErrNotFound
@@ -337,6 +359,17 @@ func (r *Repository) SaveMarkingStages(ctx context.Context, file *MarkingFile, u
 		return nil
 	})
 	return markingCodesShipped(err)
+}
+
+// NextMarkingBoxNumbers — n новых номеров коробки (marking_box_no_seq) по возрастанию; номер не повторяется никогда,
+// невостребованный (откат, гонка) пропадает.
+func (r *Repository) NextMarkingBoxNumbers(ctx context.Context, n int) ([]int64, error) {
+	numbers := []int64{}
+	err := r.db.WithContext(ctx).Raw("SELECT nextval('marking_box_no_seq') AS n FROM generate_series(1, ?) ORDER BY n", n).Scan(&numbers).Error
+	if err != nil {
+		return nil, fmt.Errorf("next marking box numbers: %w", err)
+	}
+	return numbers, nil
 }
 
 // OpenMarkingMarks — открыть маркировки заказа клиенту (marks_opened_at — сейчас), только если заказ на модерации и не

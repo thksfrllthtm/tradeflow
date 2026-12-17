@@ -197,21 +197,47 @@ func TestValidRoleImporterAndClient(t *testing.T) {
 	}
 }
 
-// Поставщику пока открыт только вход: любой другой раздел — 403 белого списка, записи администратора не действуют.
-func TestSupplierOnlySignsIn(t *testing.T) {
+// Поставщику открыты вход и «Маркировки» (файлы — как клиенту): склад, передачи, коды, правило, ИИ и любой другой
+// раздел — 403, записи администратора не действуют. На своём черновике действия сотрудников — тоже 403.
+func TestSupplierSections(t *testing.T) {
 	if !repository.ValidRole("supplier") || repository.RoleSupplier != "supplier" {
 		t.Fatal("роль supplier недопустима")
 	}
-	supplier, _ := markingServer(repository.RoleSupplier)
+	supplier, repo := markingServer(repository.RoleSupplier)
+	id := addFile(t, repo, "заказ.xlsx", ruleAskRow(t), "")
+	draft := markingPath(id)
+	if response := markingGet(supplier, "/api/marking/files"); response.Code != http.StatusOK {
+		t.Errorf("поставщик GET /api/marking/files: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingSend(supplier, http.MethodPost, "/api/marking/files", "{}"); response.Code == http.StatusForbidden || response.Code == http.StatusNotFound {
+		t.Errorf("поставщик POST /api/marking/files: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingGet(supplier, draft); response.Code != http.StatusOK || ruleKeysIn(response.Body.String()) != nil {
+		t.Errorf("поставщик GET своего черновика: %d %s", response.Code, response.Body.String())
+	}
+	before := *repo.files[id]
 	for _, route := range []struct{ method, path string }{
-		{http.MethodGet, "/api/marking/files"},
-		{http.MethodPost, "/api/marking/files"},
-		{http.MethodGet, "/api/marking/files/1"},
+		{http.MethodPost, draft + "/photo-kinds"},
+		{http.MethodPost, draft + "/photo-names"},
+		{http.MethodPost, draft + "/rules"},
+		{http.MethodPut, draft + "/stages"},
+		{http.MethodPost, draft + "/open-marks"},
+		{http.MethodPost, draft + "/return"},
+		{http.MethodPost, draft + "/take"},
+		{http.MethodPost, draft + "/release"},
+		{http.MethodPut, draft + "/assignee"},
+		{http.MethodGet, "/api/marking/ai"},
+		{http.MethodGet, "/api/marking/rules"},
+		{http.MethodPost, "/api/marking/options"},
 		{http.MethodGet, "/api/marking/stock"},
+		{http.MethodGet, "/api/marking/cargos"},
 		{http.MethodGet, "/api/marking/shipments"},
 		{http.MethodPost, "/api/marking/shipments"},
 		{http.MethodGet, "/api/marking/cargo-stock"},
+		{http.MethodGet, "/api/marking/importers"},
 		{http.MethodGet, "/api/marking/importer-shipments"},
+		{http.MethodGet, "/api/marking/importer-stock"},
+		{http.MethodPost, "/api/marking/importer-stock/circulate"},
 		{http.MethodGet, "/api/goods-estimates"},
 		{http.MethodGet, "/api/hints"},
 		{http.MethodGet, "/api/tnved-nomenclature"},
@@ -225,6 +251,9 @@ func TestSupplierOnlySignsIn(t *testing.T) {
 		if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), `"code":"forbidden"`) {
 			t.Errorf("поставщик %s %s: %d %s", route.method, route.path, response.Code, response.Body.String())
 		}
+	}
+	if !reflectEqualFile(before, *repo.files[id]) || len(repo.settings) != 0 {
+		t.Error("поставщик изменил данные запрещёнными действиями")
 	}
 	if response := markingGet(supplier, "/api/auth/me"); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"role":"supplier"`) {
 		t.Errorf("поставщик GET /api/auth/me: %d %s", response.Code, response.Body.String())

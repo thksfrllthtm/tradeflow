@@ -64,6 +64,9 @@ type Row struct {
 	Stage     string          `json:"stage,omitempty"`
 	StageNote string          `json:"stageNote,omitempty"`
 	Marks     int             `json:"marks,omitempty"`
+	// BoxNo — номер строки для кода коробки (15271-002-001): выдаётся один раз из marking_box_no_seq при первой выдаче
+	// кодов (SetStages) и потом не меняется; 0 — ещё не выдан.
+	BoxNo int64 `json:"boxNo,omitempty"`
 }
 
 // Значения Row.Stage; "" — статуса нет.

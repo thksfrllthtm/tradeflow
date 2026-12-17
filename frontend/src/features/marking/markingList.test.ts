@@ -5,7 +5,7 @@ import { orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, or
 // waiting по умолчанию — rows − ready (как у неотправленного заказа); задан явно — берётся он.
 const item = (extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
   id: 1, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 10, ready: 10, waiting: Math.max(0, (extra.rows ?? 10) - (extra.ready ?? 10)), ask: 0, checked: false, remarks: 0,
-  checkedRows: 0, sent: 0, processing: 0, received: 0, rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina',
+  checkedRows: 0, sent: 0, processing: 0, received: 0, rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina', clientId: 3, clientName: 'Alina',
   createdAt: '2026-11-28T10:00:00Z', aiSkipped: false, shipped: 0, shippedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, importerId: null, importerName: '', free: false, ...extra,
 })
 // Все строки созданы, модерированы и получили коды (маркировки получены), карго ничего не отправлено.
@@ -167,14 +167,15 @@ describe('orderAttention', () => {
 })
 
 describe('orderMatches', () => {
-  it('по клиенту (создателю) и по имени файла без учёта регистра и ё/е, с пробелами по краям', () => {
-    const order = item({ name: 'Заказ Ёлка.XLSX', createdByName: 'Сёмин' })
+  it('по клиенту заказа (не создателю) и по имени файла без учёта регистра и ё/е, с пробелами по краям', () => {
+    const order = item({ name: 'Заказ Ёлка.XLSX', clientName: 'Сёмин', createdByName: 'Импортер Пётр' })
     expect(orderMatches(order, 'ЗАКАЗ')).toBe(true)
     expect(orderMatches(order, 'елка')).toBe(true)
     expect(orderMatches(order, 'семин')).toBe(true)
     expect(orderMatches(item({ name: 'елка.xlsx' }), 'Ёлка')).toBe(true)
     expect(orderMatches(order, '  xlsx  ')).toBe(true)
     expect(orderMatches(order, 'сапоги')).toBe(false)
+    expect(orderMatches(order, 'пётр')).toBe(false)
   })
 
   it('пустой запрос находит всё', () => {

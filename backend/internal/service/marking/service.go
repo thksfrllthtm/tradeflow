@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 )
@@ -50,13 +51,21 @@ type Service struct {
 	optionsMu sync.Mutex // добавленные значения списков (options.go) и сохранение правила
 
 	shipmentLocks sync.Map // id отправителя (клиент или карго) → chan struct{} ёмкости 1: замок отправки (lockClient, shipments.go)
+
+	// Moderate запускает имитацию модерации заказа клиента после отправки (Submit): по умолчанию — в фоне через
+	// moderationDelay; тесты подменяют (сразу или никогда).
+	Moderate func(run func())
 }
+
+// moderationDelay — через сколько после отправки заказ клиента «проходит модерацию» (имитация, Submit).
+const moderationDelay = 10 * time.Second
 
 // NewService — files — загруженные файлы в БД, sources — их исходные Excel (R2); slot отдаёт модель слота: first —
 // первый, иначе второй; model — выбранная для маркировок, "" или не из списка слота — модель агента ТН ВЭД; никогда
 // не nil.
 func NewService(repository Repository, files FileRepository, sources SourceStore, slot func(first bool, model string) SlotModel) *Service {
-	return &Service{repository: repository, files: files, sources: sources, slot: slot}
+	return &Service{repository: repository, files: files, sources: sources, slot: slot,
+		Moderate: func(run func()) { time.AfterFunc(moderationDelay, run) }}
 }
 
 // AIStatus — какие модели ответили и что сломалось; Skipped — у проверки: сколько разных сочетаний ИИ не проверил

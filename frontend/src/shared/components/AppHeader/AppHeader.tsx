@@ -1,5 +1,5 @@
 import { ReactNode, useLayoutEffect, useRef, useState } from 'react'
-import { canCeramics, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, isAdmin, noSections, onlyMarking, onlyShipments, roleLabels, User } from '@/shared/types/user'
+import { canCeramics, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, isAdmin, onlyMarking, onlyShipments, roleLabels, User } from '@/shared/types/user'
 import { Link } from '@/shared/router/Link'
 import { paths } from '@/shared/router/router'
 import { useTodayRates } from '@/shared/api/todayRates'
@@ -61,9 +61,9 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
   const translatorOnTop = user.role === 'translator' && canTranslate(user)
   // Импортеру «Маркировки» — основная работа: тоже ссылка в верхней строке; кроме неё — «Главная» и «Коды ТН ВЭД».
   // Импортеру рядом с «Маркировками» — «От карго» (передачи кодов от карго), «Ввод в оборот» и «Передача клиенту».
-  // Клиенту — только «Маркировки» и «Склад», карго — «От клиентов», «Склад» и «Импортёрам»: без «Главной», групп разделов и «Справочника».
+  // Клиенту — только «Маркировки» и «Склад», поставщику — только «Маркировки», карго — «От клиентов», «Склад» и «Импортёрам»: без «Главной», групп разделов и «Справочника».
   const markingOnTop = user.role === 'importer' || onlyMarking(user)
-  const client = onlyMarking(user) || onlyShipments(user) || noSections(user)
+  const client = onlyMarking(user) || onlyShipments(user)
   const allowed = (item: Item) => (item.value !== 'marking' || (canMark(user) && !markingOnTop)) && (item.value !== 'utilFee' || canUtilFee(user)) && (canEstimate(user) || !estimateSections.includes(item.value)) && (canSeeCodeBase(user) || !codeBaseSections.includes(item.value)) && (item.value !== 'exportCheck' || canExportCheck(user)) && (item.value !== 'ceramics' || canCeramics(user)) && (item.value !== 'translator' || (canTranslate(user) && !translatorOnTop)) && (item.value !== 'nct' || canUseNCT(user)) && (!adminSections.includes(item.value) || isAdmin(user))
   const menus = client ? [] : groups.map((group) => ({ ...group, items: group.items.filter(allowed) })).filter((group) => group.items.length > 0)
   const headerRef = useRef<HTMLElement>(null)
@@ -118,7 +118,7 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
       {canEstimate(user) && link({ value: 'estimates', label: 'Сметы', href: paths.goods() })}
       {translatorOnTop && link({ value: 'translator', label: 'Переводчик', href: paths.translator() })}
       {markingOnTop && link({ value: 'marking', label: 'Маркировки', href: paths.marking() })}
-      {onlyMarking(user) && link({ value: 'markingStock', label: 'Склад', href: paths.markingStock })}
+      {user.role === 'client' && link({ value: 'markingStock', label: 'Склад', href: paths.markingStock })}
       {user.role === 'importer' && link({ value: 'importerShipments', label: 'От логистики', href: paths.importerShipments() })}
       {user.role === 'importer' && link({ value: 'importerStock', label: 'Ввод в оборот', href: paths.importerStock })}
       {user.role === 'importer' && link({ value: 'importerHandover', label: 'Передача клиенту', href: paths.importerHandover })}

@@ -76,11 +76,11 @@ export function orderAttention(item: Pick<MarkingFileSummary, 'waiting' | 'ask' 
   return result
 }
 
-// Поиск по клиенту (создавший заказ аккаунт) и имени файла без учёта регистра и ё/е; пустой запрос — все.
-export function orderMatches(item: Pick<MarkingFileSummary, 'name' | 'createdByName'>, query: string): boolean {
+// Поиск по клиенту заказа и имени файла без учёта регистра и ё/е; пустой запрос — все.
+export function orderMatches(item: Pick<MarkingFileSummary, 'name' | 'clientName'>, query: string): boolean {
   const norm = (text: string) => text.toLowerCase().replace(/ё/g, 'е')
   const needle = norm(query.trim())
-  return !needle || norm(item.createdByName).includes(needle) || norm(item.name).includes(needle)
+  return !needle || norm(item.clientName).includes(needle) || norm(item.name).includes(needle)
 }
 
 // Списки заказов импортера и администратора: «Мои» — создал или ведёт, «Свободные» — никем не взятые, «Все».

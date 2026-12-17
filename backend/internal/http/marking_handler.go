@@ -54,8 +54,9 @@ func markingError(c *gin.Context, err error) {
 	}
 }
 
-// markingClient — запрос клиента: ему не отдаются поля правила маркировок и «Наименование».
-func markingClient(c *gin.Context) bool { return currentUser(c).Role == repository.RoleClient }
+// markingClient — запрос клиента или поставщика (repository.OrderAuthorRole): им не отдаются поля правила маркировок
+// и «Наименование», а коды строк — только после «Открыть клиенту».
+func markingClient(c *gin.Context) bool { return repository.OrderAuthorRole(currentUser(c).Role) }
 
 // markingView — ответ «файл» (marking.FileView); клиенту — без полей правила и «Наименования», а маркировки — только
 // открытые ему (marking.ClientView).
@@ -75,7 +76,18 @@ func (s *Server) listMarkingFiles(c *gin.Context) {
 	c.JSON(http.StatusOK, items)
 }
 
-// createMarkingFile — multipart: file (.xlsx/.xls до markingMaxFileBytes), необязательный sheet.
+// markingClients — [{"id","name"}]: из кого выбирают клиента заказа.
+func (s *Server) markingClients(c *gin.Context) {
+	clients, err := s.marking.Clients(c.Request.Context())
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, clients)
+}
+
+// createMarkingFile — multipart: file (.xlsx/.xls до markingMaxFileBytes), необязательный sheet, clientId — клиент
+// заказа (обязателен всем, кроме клиента: у него — он сам; проверяет marking.Service.CreateFile до разбора).
 func (s *Server) createMarkingFile(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, markingMaxFileBytes+(1<<20))
 	file, header, err := c.Request.FormFile("file")
@@ -93,7 +105,9 @@ func (s *Server) createMarkingFile(c *gin.Context) {
 		return
 	}
 	// multipart.File — io.ReaderAt: разбор читает его напрямую, в R2 он же пишется потоком, без копии в памяти.
-	view, err := s.marking.CreateFile(c.Request.Context(), file, header.Size, header.Filename, c.PostForm("sheet"), currentUser(c).ID)
+	user := currentUser(c)
+	clientID, _ := strconv.ParseInt(c.PostForm("clientId"), 10, 64) // неверное — 0: «Выберите клиента»
+	view, err := s.marking.CreateFile(c.Request.Context(), file, header.Size, header.Filename, c.PostForm("sheet"), user.ID, user.Role, clientID)
 	if err != nil {
 		markingError(c, err)
 		return

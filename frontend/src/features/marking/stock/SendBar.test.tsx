@@ -64,7 +64,7 @@ const orderRow = (key: string): MarkingRow => {
 const order = (id: number): MarkingFile => ({
   id, fileName: FILES[id][0], sheets: ['Лист1'], sheet: 'Лист1', fields: [{ key: 'name', title: 'Наименование' }, { key: 'article', title: 'Артикул' }], ai: { used: [], error: '' },
   rows: Object.keys(GOODS).filter((key) => key.startsWith(`${id}:`)).map(orderRow), check: null, hasSource: true, photoKinds: false, rulesApplied: true, sent: true,
-  createdBy: 3, returnedAt: null, clientOrder: true, marksOpenedAt: '2026-12-13T10:00:00Z', createdByName: 'ИП Сёмин', createdAt: FILES[id][1], importerId: null, importerName: '', free: false, codePath: {},
+  createdBy: 3, returnedAt: null, clientOrder: true, marksOpenedAt: '2026-12-13T10:00:00Z', createdByName: 'ИП Сёмин', clientId: 3, clientName: 'ИП Сёмин', createdAt: FILES[id][1], importerId: null, importerName: '', free: false, codePath: {},
 })
 const created = (extra: Partial<Shipment> = {}): Shipment => ({
   id: 9, status: 'sent', note: '', clientId: 3, clientName: 'ИП Сёмин', cargoId: 7, cargoName: 'Урумчи Логистик', codeCount: 65, createdAt: '2026-12-14T08:00:00Z',

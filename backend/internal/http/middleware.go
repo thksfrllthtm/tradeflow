@@ -36,8 +36,9 @@ func (s *Server) requireUser(c *gin.Context) {
 // с антидемпингом и СУР, база решений, справочник товаров, ТРОИС); права внутри — как у бухгалтера: админские
 // действия закрывает requireAdmin, подбор по сметам — requireEstimates; разделы, открытые импортёру администратором,
 // добавляют свои префиксы (sectionRoutes). Клиент: только вход и «Маркировки». Карго: только вход, передачи кодов от
-// клиентов, свой склад и передачи импортёру (ни файлов «Маркировок», ни склада клиента). Поставщик: только вход
-// (возможности будут открыты отдельно). Клиенту, карго и поставщику записи администратора белые списки не расширяют.
+// клиентов, свой склад и передачи импортёру (ни файлов «Маркировок», ни склада клиента). Поставщик: вход и «Маркировки»
+// (свои заказы как у клиента до модерации; склад, передачи и коды закрывают requireRoles). Клиенту, карго и поставщику
+// записи администратора белые списки не расширяют.
 var sectionPrefixes = map[string][]string{
 	repository.RoleImporter: {
 		"/api/auth", "/api/marking", "/api/tnved-agent", "/api/photos",
@@ -47,7 +48,7 @@ var sectionPrefixes = map[string][]string{
 	repository.RoleClient: {"/api/auth", "/api/marking"},
 	repository.RoleCargo: {"/api/auth", "/api/marking/shipments", "/api/marking/cargo-stock", "/api/marking/importers",
 		"/api/marking/importer-shipments"},
-	repository.RoleSupplier: {"/api/auth"},
+	repository.RoleSupplier: {"/api/auth", "/api/marking"},
 }
 
 // sectionRoutes — префиксы маршрутов раздела, которые добавляются импортёру, если раздел ему открыт (User.Can); права
@@ -105,20 +106,21 @@ func (s *Server) requireTranslator(c *gin.Context) {
 	requireSection(c, repository.SectionTranslator, "Переводчик")
 }
 
-// requireMarking follows requireUser on «Маркировки»: importers, clients, moderators and administrators only.
+// requireMarking follows requireUser on «Маркировки»: importers, clients, suppliers, moderators and administrators only.
 func (s *Server) requireMarking(c *gin.Context) {
-	if role := currentUser(c).Role; role != repository.RoleAdmin && role != repository.RoleImporter && role != repository.RoleModerator && role != repository.RoleClient {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел «Маркировки» доступен импортерам, клиентам, модераторам и администратору", "code": "forbidden"}})
+	if role := currentUser(c).Role; role != repository.RoleAdmin && role != repository.RoleImporter && role != repository.RoleModerator &&
+		!repository.OrderAuthorRole(role) {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел «Маркировки» доступен импортерам, клиентам, поставщикам, модераторам и администратору", "code": "forbidden"}})
 		return
 	}
 	c.Next()
 }
 
 // requireMarkingFile follows requireMarking on /api/marking/files/:id. An administrator works with every file, the
-// uploader (any role) with own files, sent for moderation or not — except a client: on an own order sent for moderation
-// the client only reads (GET), any change answers 409. An importer works with another user's order only while it is
-// assigned to him and sent for moderation, but neither deletes it nor changes its sheet (403); assigned but returned
-// to the client — reads only (changes 409). Another importer's own order and any order sent for moderation the importer
+// uploader (any role) with own files, sent for moderation or not — except a client or a supplier
+// (repository.OrderAuthorRole): on an own order sent for moderation they only read (GET), any change answers 409. An
+// importer works with another user's order only while it is assigned to him and sent for moderation, but neither
+// deletes it nor changes its sheet (403); assigned but returned to the client — reads only (changes 409). Another importer's own order and any order sent for moderation the importer
 // only reads: changes answer 403 (taken by another importer, or free — take it first). Any other file (or one without
 // an uploader) answers 404 like a missing one.
 func (s *Server) requireMarkingFile(c *gin.Context) {
@@ -137,7 +139,7 @@ func (s *Server) requireMarkingFile(c *gin.Context) {
 	switch {
 	case err != nil:
 	case access.Owner == user.ID:
-		if user.Role == repository.RoleClient && access.Sent && !read {
+		if repository.OrderAuthorRole(user.Role) && access.Sent && !read {
 			err = &marking.ConflictError{Message: "Заказ на модерации: изменения недоступны"}
 		}
 	case user.Role != repository.RoleImporter:

@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { canCeramics, canChangeAccess, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, noSections, onlyMarking, onlyShipments, Role, roleLabels, User } from './user'
+import { canCeramics, canChangeAccess, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, onlyMarking, onlyShipments, Role, roleLabels, User } from './user'
 
 const as = (role: Role): User => ({ id: 1, name: 'Сотрудник', email: 'user@example.com', role })
 
 describe('canMark', () => {
-  it('«Маркировки» — администратору, импортеру, модератору и клиенту', () => {
+  it('«Маркировки» — администратору, импортеру, модератору, клиенту и поставщику', () => {
     expect(canMark(as('admin'))).toBe(true)
     expect(canMark(as('importer'))).toBe(true)
     expect(canMark(as('moderator'))).toBe(true)
     expect(canMark(as('client'))).toBe(true)
+    expect(canMark(as('supplier'))).toBe(true)
     for (const role of ['invoicer', 'translator', 'broker', 'accountant'] as const) expect(canMark(as(role))).toBe(false)
   })
 })
@@ -61,7 +62,7 @@ describe('клиент', () => {
     expect(onlyMarking(client)).toBe(true)
     expect(roleLabels.client).toBe('Клиент')
   })
-  it('у остальных ролей onlyMarking нет', () => {
+  it('у остальных ролей, кроме поставщика, onlyMarking нет', () => {
     for (const role of ['admin', 'invoicer', 'translator', 'broker', 'accountant', 'importer', 'moderator', 'cargo'] as const) expect(onlyMarking(as(role))).toBe(false)
   })
 })
@@ -105,14 +106,11 @@ describe('карго', () => {
 })
 
 describe('поставщик', () => {
-  it('разделов пока нет: ни один не открыт, записи администратора не действуют', () => {
+  it('видит только «Маркировки», как клиент; записи администратора не действуют', () => {
     const supplier = { ...as('supplier'), access: { estimates: true, util_fee: true, ceramics: true, export_check: true, translator: true, nct: true } }
-    expect([canMark(supplier), canEstimate(supplier), canCeramics(supplier), canSeeCodeBase(supplier), canUtilFee(supplier), canExportCheck(supplier), canTranslate(supplier), canUseNCT(supplier), onlyMarking(supplier), onlyShipments(supplier)])
-      .toEqual([false, false, false, false, false, false, false, false, false, false])
-    expect(noSections(supplier)).toBe(true)
+    expect([canMark(supplier), onlyMarking(supplier)]).toEqual([true, true])
+    expect([canEstimate(supplier), canCeramics(supplier), canSeeCodeBase(supplier), canUtilFee(supplier), canExportCheck(supplier), canTranslate(supplier), canUseNCT(supplier), onlyShipments(supplier)])
+      .toEqual([false, false, false, false, false, false, false, false])
     expect(roleLabels.supplier).toBe('Поставщик')
-  })
-  it('у остальных ролей noSections нет', () => {
-    for (const role of ['admin', 'invoicer', 'translator', 'broker', 'accountant', 'importer', 'moderator', 'client', 'cargo'] as const) expect(noSections(as(role))).toBe(false)
   })
 })

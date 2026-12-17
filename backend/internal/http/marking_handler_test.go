@@ -56,6 +56,8 @@ type markingRepository struct {
 	beforeStages func()
 	// beforeOpen — вызывается в OpenMarkingMarks перед сравнением updated_at (гонка в тестах); nil — нет.
 	beforeOpen func()
+	// boxNo — последний выданный номер коробки (marking_box_no_seq); 0 — ещё ни одного, первый — 15271.
+	boxNo int64
 	// codes — коды маркировки (marking_codes) по порядку id.
 	codes []repository.MarkingCode
 	// users — сотрудники (роль владельца, имя импортера заказа, UserByID); кого нет — роль "" (не импортер).
@@ -105,6 +107,21 @@ func (r *markingRepository) userName(id *int64) string {
 		return user.Name
 	}
 	return user.Email
+}
+
+// orderClient — клиент, которого markingServer заводит в users, а multipartRequest указывает клиентом заказа.
+const orderClient int64 = 900
+
+// MarkingClients — как SQL репозитория: действующие клиенты по имени, затем id.
+func (r *markingRepository) MarkingClients(context.Context) ([]repository.MarkingClient, error) {
+	clients := []repository.MarkingClient{}
+	for _, id := range slices.Sorted(maps.Keys(r.users)) {
+		if user := r.users[id]; user.Role == repository.RoleClient && user.DisabledAt == nil {
+			clients = append(clients, repository.MarkingClient{ID: id, Name: r.userName(&id)})
+		}
+	}
+	slices.SortStableFunc(clients, func(a, b repository.MarkingClient) int { return strings.Compare(a.Name, b.Name) })
+	return clients, nil
 }
 
 func (r *markingRepository) UserByID(_ context.Context, id int64) (repository.User, error) {
@@ -221,7 +238,8 @@ func (r *markingRepository) MarkingFiles(_ context.Context, userID int64, import
 			Ready: f.ReadyCount, Ask: f.AskCount, Checked: f.CheckedAt != nil, Remarks: f.RemarkCount, CheckedRows: f.CheckedCount,
 			Sent: f.SentCount, Processing: f.ProcessingCount, Received: f.ReceivedCount, Rejected: f.RejectedCount,
 			ReturnedAt: f.ReturnedAt, HasSource: f.SourceKey != "", CreatedBy: f.CreatedBy, CreatedByName: r.userName(f.CreatedBy), CreatedAt: f.CreatedAt,
-			CreatedByRole: r.role(f.CreatedBy), AssigneeID: f.AssigneeID, AssigneeName: r.userName(f.AssigneeID), MarksOpenedAt: f.MarksOpenedAt})
+			CreatedByRole: r.role(f.CreatedBy), AssigneeID: f.AssigneeID, AssigneeName: r.userName(f.AssigneeID), MarksOpenedAt: f.MarksOpenedAt,
+			ClientID: f.ClientID, ClientName: r.userName(f.ClientID)})
 	}
 	return items, nil
 }
@@ -288,6 +306,16 @@ func (r *markingRepository) SaveMarkingStages(_ context.Context, in *repository.
 	return nil
 }
 
+// NextMarkingBoxNumbers — как последовательность: n следующих номеров, начиная с 15271.
+func (r *markingRepository) NextMarkingBoxNumbers(_ context.Context, n int) ([]int64, error) {
+	numbers := make([]int64, n)
+	for i := range numbers {
+		r.boxNo = max(r.boxNo+1, 15271)
+		numbers[i] = r.boxNo
+	}
+	return numbers, nil
+}
+
 // OpenMarkingMarks — как условный UPDATE репозитория: только отправленный заказ с updated_at — updatedAt; updated_at не
 // меняется. beforeOpen (если задан) выполняется перед сравнением.
 func (r *markingRepository) OpenMarkingMarks(_ context.Context, id int64, updatedAt time.Time) error {
@@ -346,6 +374,7 @@ func (r *markingRepository) MarkingFile(_ context.Context, id int64) (repository
 	}
 	out := *file
 	out.CreatedByName, out.CreatedByRole, out.AssigneeName = r.userName(file.CreatedBy), r.role(file.CreatedBy), r.userName(file.AssigneeID)
+	out.ClientName = r.userName(file.ClientID)
 	return out, nil
 }
 
@@ -760,7 +789,7 @@ func markingServer(role string) (*Server, *markingRepository) {
 	server := NewServer(nil, config.Config{SessionCookieName: "test_session", SessionTTL: time.Hour})
 	server.auth = auth.NewAuthService(sessionUser{user: repository.User{ID: 1, Email: "a@test", Role: role}}, time.Hour)
 	repo := &markingRepository{settings: map[string]string{}, files: map[int64]*repository.MarkingFile{}, store: photostore.NewMemory(),
-		users: map[int64]repository.User{}}
+		users: map[int64]repository.User{orderClient: {ID: orderClient, Name: "Клиент заказа", Role: repository.RoleClient}}}
 	useSlots(server, repo, &markingSlot{name: "first"}, &markingSlot{name: "second"})
 	return server, repo
 }
@@ -773,9 +802,17 @@ func as(repo *markingRepository, id int64, role string) *Server {
 	return server
 }
 
-// useSlots — сервис маркировок сервера поверх repo с этими слотами ИИ.
+// useSlots — сервис маркировок сервера поверх repo с этими слотами ИИ; имитация модерации после отправки заказа клиента
+// выключена (заказ остаётся на модерации у импортера), включает её moderateNow.
 func useSlots(server *Server, repo *markingRepository, first, second marking.SlotModel, chosen ...marking.SlotModel) {
 	server.marking = marking.NewService(repo, repo, repo.store, slotSource(first, second, chosen...))
+	server.marking.Moderate = func(func()) {}
+}
+
+// moderateNow — server, у которого имитация модерации после отправки заказа клиента идёт сразу, в запросе отправки.
+func moderateNow(server *Server) *Server {
+	server.marking.Moderate = func(run func()) { run() }
+	return server
 }
 
 // slotSource — источник слотов маркировок: выбранная модель из chosen по имени, иначе модель агента first, second.
@@ -879,8 +916,8 @@ func TestMarkingRoutesRequireAdmin(t *testing.T) {
 			t.Errorf("администратор GET %s: %d %s", target, response.Code, response.Body.String())
 		}
 	}
-	// Импортер, модератор и клиент проходят в файлы, но не в настройки ИИ и правило.
-	for _, role := range []string{repository.RoleImporter, repository.RoleModerator, repository.RoleClient} {
+	// Импортер, модератор, клиент и поставщик проходят в файлы, но не в настройки ИИ и правило.
+	for _, role := range []string{repository.RoleImporter, repository.RoleModerator, repository.RoleClient, repository.RoleSupplier} {
 		limited, _ := markingServer(role)
 		if response := markingGet(limited, "/api/marking/files"); response.Code != http.StatusOK {
 			t.Errorf("%s GET /api/marking/files: %d %s", role, response.Code, response.Body.String())
@@ -944,6 +981,7 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 	if sheet != "" {
 		writer.WriteField("sheet", sheet)
 	}
+	writer.WriteField("clientId", strconv.FormatInt(orderClient, 10))
 	writer.Close()
 	request := httptest.NewRequest(http.MethodPost, "/api/marking/files", &body)
 	request.Header.Set("Content-Type", writer.FormDataContentType())
@@ -952,9 +990,9 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 
 // fileKeys, listKeys — ключи ответов «файл» и строки списка из задания: frontend читает ровно их.
 var (
-	fileKeys = []string{"ai", "check", "clientOrder", "codePath", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id",
+	fileKeys = []string{"ai", "check", "clientId", "clientName", "clientOrder", "codePath", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id",
 		"importerId", "importerName", "marksOpenedAt", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets"}
-	listKeys = []string{"aiSkipped", "ask", "checked", "checkedRows", "circulated", "circulatedPart", "createdAt", "createdBy", "createdByName", "free",
+	listKeys = []string{"aiSkipped", "ask", "checked", "checkedRows", "circulated", "circulatedPart", "clientId", "clientName", "createdAt", "createdBy", "createdByName", "free",
 		"handed", "handedPart", "hasSource", "id", "importer", "importerId", "importerName", "importerPart", "name", "processing", "ready", "received",
 		"rejected", "remarks", "returnedAt", "rows", "sent", "sheet", "shipped", "shippedPart", "waiting"}
 )
@@ -1141,11 +1179,12 @@ func TestCreateMarkingFile(t *testing.T) {
 	}
 	items := markingList(t, server)
 	want := repository.MarkingFileSummary{ID: 1, Name: "volkova.xlsx", Sheet: "Обработка", Rows: len(created.Rows), Ready: ready, Ask: ask,
-		Waiting: len(created.Rows) - ready, HasSource: true, CreatedByName: "Alina"}
-	if len(items) != 1 || items[0].CreatedAt.IsZero() || items[0].CreatedBy == nil || *items[0].CreatedBy != 1 {
+		Waiting: len(created.Rows) - ready, HasSource: true, CreatedByName: "Alina", ClientName: "Клиент заказа"}
+	if len(items) != 1 || items[0].CreatedAt.IsZero() || items[0].CreatedBy == nil || *items[0].CreatedBy != 1 ||
+		items[0].ClientID == nil || *items[0].ClientID != orderClient {
 		t.Fatalf("список %+v", items)
 	}
-	items[0].CreatedAt, items[0].CreatedBy = time.Time{}, nil
+	items[0].CreatedAt, items[0].CreatedBy, items[0].ClientID = time.Time{}, nil, nil
 	if items[0] != want {
 		t.Errorf("список %+v, ждали %+v", items[0], want)
 	}
@@ -1161,6 +1200,105 @@ func TestCreateMarkingFile(t *testing.T) {
 	empty, _ := markingServer(repository.RoleAdmin)
 	if response := markingGet(empty, "/api/marking/files"); response.Body.String() != "[]" {
 		t.Errorf("пустой список: %s", response.Body.String())
+	}
+}
+
+// uploadFor — загрузка как multipartRequest, но clientId — client (nil — поля нет).
+func uploadFor(t *testing.T, content []byte, sheet string, client *string) *http.Request {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("file", "заказ.xlsx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	part.Write(content)
+	if sheet != "" {
+		writer.WriteField("sheet", sheet)
+	}
+	if client != nil {
+		writer.WriteField("clientId", *client)
+	}
+	writer.Close()
+	request := httptest.NewRequest(http.MethodPost, "/api/marking/files", &body)
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	return request
+}
+
+// Клиент заказа: всем, кроме клиента, — обязательный clientId действующего аккаунта «Клиент», проверка до разбора
+// (битый файл не разбирается: ошибка — про клиента, а не про файл); у клиента — он сам, поле не смотрится.
+func TestCreateMarkingFileClient(t *testing.T) {
+	str := func(s string) *string { return &s }
+	disabled := time.Now()
+	setUsers := func(repo *markingRepository) {
+		repo.users[1] = repository.User{ID: 1, Name: "Сам клиент", Role: repository.RoleClient}
+		repo.users[5] = repository.User{ID: 5, Name: "Иван", Role: repository.RoleImporter}
+		repo.users[6] = repository.User{ID: 6, Name: "Бывший", Role: repository.RoleClient, DisabledAt: &disabled}
+	}
+	for _, role := range []string{repository.RoleAdmin, repository.RoleImporter, repository.RoleModerator, repository.RoleSupplier} {
+		for _, client := range []*string{nil, str(""), str("abc"), str("0"), str("-3"), str("5"), str("6"), str("777")} {
+			_, repo := markingServer(role)
+			setUsers(repo)
+			server := as(repo, 2, role)
+			for _, sheet := range []string{"", "Sheet1"} {
+				response := serveMarking(server, true, uploadFor(t, []byte("не excel"), sheet, client))
+				if response.Code != http.StatusBadRequest || errorField(response) != "clientId" || !strings.Contains(response.Body.String(), "Выберите клиента") ||
+					len(repo.files) != 0 {
+					t.Errorf("%s, clientId %v, лист %q: %d %s, файлов %d", role, client, sheet, response.Code, response.Body.String(), len(repo.files))
+				}
+			}
+		}
+		_, repo := markingServer(role)
+		setUsers(repo)
+		created := decodeFile(t, serveMarking(as(repo, 2, role), true, uploadFor(t, twoSheetBook(t), "Sheet1", str("900"))), http.StatusCreated)
+		var body struct {
+			ClientID   *int64 `json:"clientId"`
+			ClientName string `json:"clientName"`
+		}
+		opened := markingGet(as(repo, 2, role), "/api/marking/files/"+strconv.FormatInt(created.ID, 10))
+		json.Unmarshal(opened.Body.Bytes(), &body)
+		if stored := repo.files[created.ID].ClientID; stored == nil || *stored != orderClient || body.ClientID == nil || *body.ClientID != orderClient ||
+			body.ClientName != "Клиент заказа" {
+			t.Errorf("%s: клиент %v, ответ %+v", role, stored, body)
+		}
+	}
+	// Клиент — сам себе клиент: без поля и с чужим id.
+	for _, client := range []*string{nil, str("900")} {
+		_, repo := markingServer(repository.RoleClient)
+		setUsers(repo)
+		response := serveMarking(as(repo, 1, repository.RoleClient), true, uploadFor(t, twoSheetBook(t), "Sheet1", client))
+		created := decodeFile(t, response, http.StatusCreated)
+		if stored := repo.files[created.ID].ClientID; stored == nil || *stored != 1 ||
+			!strings.Contains(response.Body.String(), `"clientId":1,"clientName":"Сам клиент"`) {
+			t.Errorf("клиент, clientId %v: в БД %v, ответ %s", client, stored, response.Body.String())
+		}
+		if items := markingList(t, as(repo, 1, repository.RoleClient)); len(items) != 1 || items[0].ClientName != "Сам клиент" {
+			t.Errorf("клиент: список %+v", items)
+		}
+	}
+}
+
+// Список клиентов для выбора: действующие клиенты по имени (пустое — email), затем id; клиенту и карго — 403.
+func TestMarkingClients(t *testing.T) {
+	disabled := time.Now()
+	for _, role := range []string{repository.RoleAdmin, repository.RoleImporter, repository.RoleModerator, repository.RoleSupplier} {
+		_, repo := markingServer(role)
+		repo.users[901] = repository.User{ID: 901, Email: "a@client", Role: repository.RoleClient}
+		repo.users[904] = repository.User{ID: 904, Name: "Аня", Role: repository.RoleClient}
+		repo.users[902] = repository.User{ID: 902, Name: "Аня", Role: repository.RoleClient}
+		repo.users[903] = repository.User{ID: 903, Name: "Блок", Role: repository.RoleClient, DisabledAt: &disabled}
+		repo.users[5] = repository.User{ID: 5, Name: "Иван", Role: repository.RoleImporter}
+		response := markingGet(as(repo, 2, role), "/api/marking/clients")
+		want := `[{"id":901,"name":"a@client"},{"id":902,"name":"Аня"},{"id":904,"name":"Аня"},{"id":900,"name":"Клиент заказа"}]`
+		if response.Code != http.StatusOK || response.Body.String() != want {
+			t.Errorf("%s: %d %s", role, response.Code, response.Body.String())
+		}
+	}
+	for _, role := range []string{repository.RoleClient, repository.RoleCargo} {
+		server, _ := markingServer(role)
+		if response := markingGet(server, "/api/marking/clients"); response.Code != http.StatusForbidden {
+			t.Errorf("%s: %d %s", role, response.Code, response.Body.String())
+		}
 	}
 }
 

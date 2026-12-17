@@ -28,7 +28,8 @@ const (
 // SetStages — статус stage ("" — снять) строкам заказа с номерами rows (повторы схлопываются) или при all — всем, кроме
 // отклонённых и уже получивших коды (all — только для received). received — выдача кодов: у строки — «Итого пар» кодов (при all
 // строка без него пропускается, при rows — ошибка проверки), уже получившая коды пропускается; rejected — с причиной
-// note; любой другой статус у получившей коды строки удаляет её коды. Заказ клиента, ещё не отправленный на модерацию, —
+// note; любой другой статус у получившей коды строки удаляет её коды. Строка, получающая коды впервые, получает и номер
+// коробки (BoxNo, по порядку строк таблицы); номер потом не меняется и не снимается. Заказ клиента, ещё не отправленный на модерацию, —
 // ConflictError; изменился между чтением и записью — ConflictError. Замечания, проверку и отправку не трогает; изменение
 // статусов закрывает клиенту маркировки (SaveMarkingStages), открывает их снова OpenMarks.
 func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool, stage, note string) (*FileView, error) {
@@ -54,7 +55,7 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 	if err != nil {
 		return nil, err
 	}
-	if file.CreatedByRole == repository.RoleClient && file.SentCount == 0 {
+	if repository.OrderAuthorRole(file.CreatedByRole) && file.SentCount == 0 {
 		return nil, &ConflictError{Message: "Заказ не отправлен на модерацию"}
 	}
 	table, err := fileRows(file)
@@ -89,6 +90,7 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 	// статуса, затёртого гонкой с сохранением таблицы, — SaveFile).
 	var removed []int
 	var codes []repository.MarkingCode
+	var boxless []int // индексы строк table, получающих коды без номера коробки
 	issued := map[string]bool{}
 	for _, i := range targets {
 		row := &table[i]
@@ -130,9 +132,25 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 		}
 		removed = append(removed, row.SourceRow)
 		row.Stage, row.StageNote, row.Marks = StageReceived, "", n
+		if row.BoxNo == 0 {
+			boxless = append(boxless, i)
+		}
 	}
 	if all && len(codes) == 0 {
 		return nil, &service.ValidationError{Field: "rows", Message: "Нет строк для выдачи кодов: проверьте «Итого пар»"}
+	}
+	if len(boxless) > 0 {
+		numbers, err := s.files.NextMarkingBoxNumbers(ctx, len(boxless))
+		if err != nil {
+			return nil, err
+		}
+		if len(numbers) != len(boxless) {
+			return nil, fmt.Errorf("marking box numbers: %d of %d", len(numbers), len(boxless))
+		}
+		slices.Sort(boxless)
+		for k, i := range boxless {
+			table[i].BoxNo = numbers[k]
+		}
 	}
 	updatedAt := file.UpdatedAt
 	if err := setRows(&file, table); err != nil {

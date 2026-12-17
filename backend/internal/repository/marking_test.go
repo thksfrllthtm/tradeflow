@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -179,9 +180,10 @@ func TestMarkingFileQueries(t *testing.T) {
 	if !strings.Contains(deleted[0], "DELETE FROM marking_files WHERE id = 7") {
 		t.Errorf("удаление:\n%s", deleted[0])
 	}
-	// Новые колонки: при создании нет client (не используется, в базе DEFAULT '') и checked_rows (NULL по умолчанию),
+	// Новые колонки: при создании нет client (не используется, в базе DEFAULT '') и checked_rows (NULL по умолчанию), а
+	// client_id (миграция 000094) — есть,
 	// счётчик проверенных строк — с таблицей и с итогом проверки, смена листа сбрасывает его, отпечатки и счётчики этапов.
-	if strings.Contains(created[0], "client") || strings.Contains(created[0], "checked_rows") {
+	if strings.Contains(created[0], `"client"`) || !strings.Contains(created[0], `"client_id"`) || strings.Contains(created[0], "checked_rows") {
 		t.Errorf("создание:\n%s", created[0])
 	}
 	if state[0] != `SELECT checked_at, checked_rows, remarks, rules_applied_at, marks_opened_at FROM "marking_files" WHERE id = 7 LIMIT 1` {
@@ -233,6 +235,34 @@ func TestMarkingFileQueries(t *testing.T) {
 // откатывается): updated_at не как прочитали — ErrMarkingChanged, ничего не записано; как прочитали — таблица, счётчики
 // и updated_at новые, коды строк removed удалены, новые вставлены (по порядку id); повтор кода — ошибка, ничего не
 // записано.
+// Номера коробки: n штук по возрастанию, не меньше 15271, следующий вызов — только большие (последовательность не
+// откатывается с транзакцией: номера теста пропадают, пропуски допустимы).
+func TestNextMarkingBoxNumbers(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL не задан")
+	}
+	repo, err := Open(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	first, err := repo.NextMarkingBoxNumbers(ctx, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first) != 3 || first[0] < 15271 || !slices.IsSorted(first) || len(slices.Compact(slices.Clone(first))) != 3 {
+		t.Fatalf("номера %v", first)
+	}
+	next, err := repo.NextMarkingBoxNumbers(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(next) != 1 || next[0] <= first[2] {
+		t.Errorf("следующий %v после %v", next, first)
+	}
+}
+
 func TestSaveMarkingStages(t *testing.T) {
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
@@ -550,5 +580,85 @@ func TestMarkMarkingRulesAppliedQuery(t *testing.T) {
 		!strings.HasSuffix(got[0], `WHERE id = 7 AND sheet = 'Лист1'`) || strings.Contains(got[0], "table_rows") ||
 		!strings.Contains(got[1], `SELECT "sheet" FROM "marking_files" WHERE id = 7`) || !errors.Is(err, ErrNotFound) {
 		t.Errorf("отметка правила: %v, %v", got, err)
+	}
+}
+
+// Клиент заказа (на настоящей базе: TEST_DATABASE_URL): client_id пишется той же вставкой, файл и список отдают его имя
+// (пустое — email); выбор клиента — только действующие клиенты по имени, затем id; удаление клиента обнуляет client_id,
+// а создатель-сотрудник при этом остаётся.
+func TestMarkingFileClient(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL не задан")
+	}
+	base, err := Open(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := base.db.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	defer tx.Rollback()
+	repo := &Repository{db: tx}
+	ctx := context.Background()
+	suffix := time.Now().Format("20060102150405.000000000")
+	n := 0
+	user := func(name, role string) User {
+		t.Helper()
+		n++
+		created, err := repo.CreateUserWithRole(ctx, "order-client-"+role+strconv.Itoa(n)+"-"+suffix+"@test.kz", "hash", name, role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created
+	}
+	admin, importer := user("Админ", RoleAdmin), user("Импортер", RoleImporter)
+	unnamed, named, twin, blocked := user("", RoleClient), user("Яна "+suffix, RoleClient), user("Яна "+suffix, RoleClient), user("Блок", RoleClient)
+	if _, err := repo.UpdateUser(ctx, blocked.ID, map[string]any{"disabled_at": time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+
+	file := MarkingFile{Name: "заказ.xlsx", Sheets: JSON(`["Sheet1"]`), Sheet: "Sheet1", TableRows: JSON("[]"), Remarks: JSON("[]"),
+		CheckAI: JSON("{}"), CreatedBy: &importer.ID, ClientID: &named.ID}
+	if err := repo.CreateMarkingFile(ctx, &file); err != nil {
+		t.Fatal(err)
+	}
+	other := MarkingFile{Name: "второй.xlsx", Sheets: JSON(`["Sheet1"]`), Sheet: "Sheet1", TableRows: JSON("[]"), Remarks: JSON("[]"),
+		CheckAI: JSON("{}"), CreatedBy: &importer.ID, ClientID: &unnamed.ID}
+	if err := repo.CreateMarkingFile(ctx, &other); err != nil {
+		t.Fatal(err)
+	}
+	if read, err := repo.MarkingFile(ctx, file.ID); err != nil || read.ClientID == nil || *read.ClientID != named.ID || read.ClientName != named.Name {
+		t.Errorf("файл: %v %v %q", err, read.ClientID, read.ClientName)
+	}
+	items, err := repo.MarkingFiles(ctx, importer.ID, false)
+	if err != nil || len(items) != 2 || items[0].ID != other.ID || items[0].ClientName != unnamed.Email || items[1].ClientName != named.Name ||
+		items[1].ClientID == nil || *items[1].ClientID != named.ID {
+		t.Errorf("список: %v %+v", err, items)
+	}
+
+	clients, err := repo.MarkingClients(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ours []MarkingClient
+	for _, client := range clients {
+		if slices.Contains([]int64{admin.ID, importer.ID, unnamed.ID, named.ID, twin.ID, blocked.ID}, client.ID) {
+			ours = append(ours, client)
+		}
+	}
+	// Имя без имени — email («order-client-client-…» латиницей — раньше кириллицы «Яна»), одинаковые имена — по id.
+	want := []MarkingClient{{unnamed.ID, unnamed.Email}, {named.ID, named.Name}, {twin.ID, twin.Name}}
+	if !slices.Equal(ours, want) {
+		t.Errorf("клиенты %+v, ждали %+v", ours, want)
+	}
+
+	if _, err := repo.DeleteUser(ctx, named.ID, admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	if read, err := repo.MarkingFile(ctx, file.ID); err != nil || read.ClientID != nil || read.ClientName != "" || read.CreatedBy == nil ||
+		*read.CreatedBy != importer.ID {
+		t.Errorf("после удаления клиента: %v клиент %v %q, создатель %v", err, read.ClientID, read.ClientName, read.CreatedBy)
 	}
 }

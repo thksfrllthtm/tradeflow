@@ -31,6 +31,7 @@ type FileRepository interface {
 	CreateMarkingFile(ctx context.Context, file *repository.MarkingFile) error
 	SetMarkingFileSource(ctx context.Context, id int64, key string) error
 	MarkingFiles(ctx context.Context, userID int64, importer bool) ([]repository.MarkingFileSummary, error)
+	MarkingClients(ctx context.Context) ([]repository.MarkingClient, error)
 	MarkingFileAccess(ctx context.Context, id int64) (repository.MarkingAccess, error)
 	MarkingFile(ctx context.Context, id int64) (repository.MarkingFile, error)
 	MarkingFileCheckState(ctx context.Context, id int64) (repository.MarkingFile, error)
@@ -40,6 +41,7 @@ type FileRepository interface {
 	MarkMarkingRulesApplied(ctx context.Context, id int64, sheet string) error
 	MarkMarkingSent(ctx context.Context, id int64, updatedAt time.Time, rows repository.JSON) error
 	SaveMarkingStages(ctx context.Context, file *repository.MarkingFile, updatedAt time.Time, removed []int, codes []repository.MarkingCode) error
+	NextMarkingBoxNumbers(ctx context.Context, n int) ([]int64, error)
 	OpenMarkingMarks(ctx context.Context, id int64, updatedAt time.Time) error
 	MarkingCodes(ctx context.Context, fileID int64, sourceRow int) ([]string, error)
 	DeleteMarkingCodes(ctx context.Context, fileID int64, rows []int) error
@@ -95,7 +97,7 @@ type SourceStore interface {
 // на доработку (nil — не возвращали или отправлен снова); CreatedBy — id владельца; ImporterID, ImporterName, Free —
 // импортер заказа и «свободен» (importerOf; клиенту импортер пуст, а Free остаётся — по нему сайт показывает «Вернуть
 // на правку», ClientView); ClientOrder — заказ загрузил клиент; MarksOpenedAt — когда маркировки открыли клиенту (nil —
-// закрыты: клиент их не видит, HideMarks).
+// закрыты: клиент их не видит, HideMarks); ClientID, ClientName — клиент заказа (null и "" — не указан).
 type FileView struct {
 	ID int64 `json:"id"`
 	*Result
@@ -114,6 +116,8 @@ type FileView struct {
 	Free          bool           `json:"free"`
 	ClientOrder   bool           `json:"clientOrder"`
 	MarksOpenedAt *time.Time     `json:"marksOpenedAt"`
+	ClientID      *int64         `json:"clientId"`
+	ClientName    string         `json:"clientName"`
 	// Producers — производители действующего правила (без повторов названий, только при RulesApplied): налоговый номер
 	// и адрес для вставки на m-ark.asia; клиенту не отдаются (ClientView).
 	Producers []RuleProducer `json:"producers,omitempty"`
@@ -147,14 +151,21 @@ var errNoSource = &service.ValidationError{Field: "sheet", Message: "Исход�
 
 // CreateFile — разбор Excel (как Process) прямо из source (size байт), запись файла в БД, исходник — в хранилище
 // потоком из того же source. Исходник не записался — файл всё равно создан, без исходника (причина — в журнал).
-func (s *Service) CreateFile(ctx context.Context, source io.ReaderAt, size int64, fileName, sheet string, userID int64) (*FileView, error) {
+// Клиент заказа: создатель с ролью client (role) — он сам, clientID не смотрится; остальным clientID — действующий
+// аккаунт «Клиент», иначе errChooseClient до разбора (разбор с ИИ платный).
+func (s *Service) CreateFile(ctx context.Context, source io.ReaderAt, size int64, fileName, sheet string, userID int64, role string, clientID int64) (*FileView, error) {
+	if role == repository.RoleClient {
+		clientID = userID
+	} else if err := s.checkClient(ctx, clientID); err != nil {
+		return nil, err
+	}
 	// Имя приходит от клиента: не в UTF-8 (curl в Windows шлёт cp1251) и с нулевым байтом PostgreSQL не примет.
 	name := strings.TrimSpace(strings.ToValidUTF8(strings.ReplaceAll(fileName, "\x00", ""), ""))
 	parsed, err := s.Process(ctx, source, size, name, sheet)
 	if err != nil {
 		return nil, err
 	}
-	file := repository.MarkingFile{Name: name, CreatedBy: &userID, Remarks: repository.JSON("[]"), CheckAI: repository.JSON("{}")}
+	file := repository.MarkingFile{Name: name, CreatedBy: &userID, ClientID: &clientID, Remarks: repository.JSON("[]"), CheckAI: repository.JSON("{}")}
 	// Новый файл — без отметки правила: столбцы правила пустые до «Заполнить по правилу».
 	if err := s.applyRules(ctx, parsed.Rows, false); err != nil {
 		return nil, err
@@ -172,6 +183,31 @@ func (s *Service) CreateFile(ctx context.Context, source io.ReaderAt, size int64
 	}
 	view.AI = parsed.AI
 	return view, nil
+}
+
+// errChooseClient — клиент заказа не указан, не клиент или заблокирован.
+var errChooseClient = &service.ValidationError{Field: "clientId", Message: "Выберите клиента"}
+
+// checkClient — id — действующий аккаунт с ролью client; иначе errChooseClient.
+func (s *Service) checkClient(ctx context.Context, id int64) error {
+	if id <= 0 {
+		return errChooseClient
+	}
+	user, err := s.files.UserByID(ctx, id)
+	switch {
+	case errors.Is(err, repository.ErrNotFound):
+		return errChooseClient
+	case err != nil:
+		return err
+	case user.Role != repository.RoleClient || user.DisabledAt != nil:
+		return errChooseClient
+	}
+	return nil
+}
+
+// Clients — из кого выбирают клиента заказа: действующие клиенты по имени.
+func (s *Service) Clients(ctx context.Context) ([]repository.MarkingClient, error) {
+	return s.files.MarkingClients(ctx)
 }
 
 // storeSource — исходник в хранилище и его ключ в БД; сбой — только в журнал: файл остаётся без исходника.
@@ -359,9 +395,11 @@ func ClientRows(rows []Row) []Row {
 }
 
 // HideMarks — строки, пока маркировки не открыты клиенту (на месте): полученные — «на обработке», без числа кодов;
-// отклонённые — как есть. Только для ответа клиенту: в ClientRows нельзя — его строки SaveFile записывает в БД.
+// отклонённые — как есть; номера коробки — ни у одной (остаётся и у строки, с которой коды сняли). Только для ответа
+// клиенту: в ClientRows нельзя — его строки SaveFile записывает в БД.
 func HideMarks(rows []Row) []Row {
 	for i := range rows {
+		rows[i].BoxNo = 0
 		if rows[i].Stage == StageReceived {
 			rows[i].Stage, rows[i].Marks = StageProcessing, 0
 		}
@@ -435,7 +473,7 @@ func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repos
 		items[i].Shipped, items[i].ShippedPart, items[i].Importer, items[i].ImporterPart = p.Shipped, p.ShippedPart, p.Importer, p.ImporterPart
 		items[i].Circulated, items[i].CirculatedPart, items[i].Handed, items[i].HandedPart = p.Circulated, p.CirculatedPart, p.Handed, p.HandedPart
 	}
-	client := role == repository.RoleClient
+	client := repository.OrderAuthorRole(role)
 	if client && len(items) > 0 {
 		if err := s.clientSummaries(ctx, items); err != nil {
 			return nil, err
@@ -511,6 +549,7 @@ func (s *Service) File(ctx context.Context, id int64) (*FileView, error) {
 		Sent: file.SentCount > 0, ReturnedAt: file.ReturnedAt, HasSource: file.SourceKey != "",
 		CreatedBy: file.CreatedBy, CreatedByName: file.CreatedByName, CreatedAt: file.CreatedAt,
 		ClientOrder: file.CreatedByRole == repository.RoleClient, MarksOpenedAt: file.MarksOpenedAt,
+		ClientID: file.ClientID, ClientName: file.ClientName,
 	}
 	view.ImporterID, view.ImporterName, view.Free = importerOf(file.CreatedBy, file.CreatedByRole, file.CreatedByName, file.AssigneeID,
 		file.AssigneeName, file.SentCount > 0)
@@ -583,7 +622,7 @@ func fileRows(file repository.MarkingFile) ([]Row, error) {
 // неразобранных; в обоих случаях из замечаний убираются строки, которых в таблице нет (remarksOnRows). Значения ячеек по спискам не проверяются: человек мог ввести своё. Ячейки правила маркировок
 // пересчитываются (applyRules по отметке правила файла); возвращает сохранённые строки и изменили ли их после проверки (stale). client — сохраняет клиент:
 // его ячейки и замечания по полям правила и «Наименованию» не принимаются, вместо них остаются сохранённые (ручные
-// правки импортера в этих столбцах не теряются). Статусы строк (Stage, StageNote, Marks) не принимаются ни от кого: у
+// правки импортера в этих столбцах не теряются). Статусы строк (Stage, StageNote, Marks, BoxNo) не принимаются ни от кого: у
 // каждой строки остаются сохранённые (новой строке — пустые), у удалённых строк удаляются коды.
 func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []Row, remarks *[]Remark, client bool) ([]Row, bool, error) {
 	if err := validateRows(rows); err != nil {
@@ -610,7 +649,7 @@ func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []R
 	present := make(map[int]bool, len(rows))
 	for i := range rows {
 		old := stages[rows[i].SourceRow]
-		rows[i].Stage, rows[i].StageNote, rows[i].Marks = old.Stage, old.StageNote, old.Marks
+		rows[i].Stage, rows[i].StageNote, rows[i].Marks, rows[i].BoxNo = old.Stage, old.StageNote, old.Marks, old.BoxNo
 		present[rows[i].SourceRow] = true
 	}
 	var removed []int
@@ -932,7 +971,8 @@ func (s *Service) ApplyFileRules(ctx context.Context, id int64) (*FileView, erro
 // вопросов и неразобранных замечаний в полях, видных клиенту (clientCounts), проверка состоялась (программой или ИИ) и
 // поля сайта строк вне замечаний после неё не меняли (stale; принятые подсказки в строках из замечаний — не изменение) —
 // для всех ролей одинаково, иначе ошибка проверки. Заказ изменился между чтением и отметкой (сохранили таблицу) —
-// ConflictError, не отправлен.
+// ConflictError, не отправлен. Временно заказ клиента (CreatedByRole — клиент, не поставщик и не сотрудники) после
+// отправки сам проходит модерацию без импортера: через moderationDelay в фоне (Moderate) — moderate.
 func (s *Service) Submit(ctx context.Context, id int64) error {
 	file, err := s.files.MarkingFile(ctx, id)
 	if err != nil {
@@ -993,6 +1033,36 @@ func (s *Service) Submit(ctx context.Context, id int64) error {
 	err = s.files.MarkMarkingSent(ctx, id, file.UpdatedAt, table)
 	if errors.Is(err, repository.ErrMarkingChanged) {
 		return &ConflictError{Message: "Заказ изменился во время отправки: отправьте ещё раз"}
+	}
+	if err != nil || file.CreatedByRole != repository.RoleClient {
+		return err
+	}
+	// ponytail: имитация модерации для заказов клиента — убрать, когда модерацию снова будет делать импортер. Таймер в
+	// памяти: перезапуск сервера за эти секунды — коды не выданы, их выдаст импортер вручную.
+	s.Moderate(func() { s.moderate(id) })
+	return nil
+}
+
+// moderate — имитация модерации отправленного заказа клиента id (Submit): коды всем строкам с «Итого пар» (SetStages),
+// затем маркировки открыты клиенту (OpenMarks). Ошибки проверки и конфликты (заказ отозвали или изменили, нет строк с
+// «Итого пар», не у каждой строки есть коды) пропускаются молча — заказ остаётся на модерации у импортера; прочие — в лог.
+func (s *Service) moderate(id int64) {
+	ctx := context.Background()
+	if _, err := s.SetStages(ctx, id, nil, true, StageReceived, ""); unexpected(err) != nil {
+		log.Printf("marking file %d: moderation imitation, codes not issued: %v", id, err)
+		return
+	}
+	if _, err := s.OpenMarks(ctx, id); unexpected(err) != nil {
+		log.Printf("marking file %d: moderation imitation, marks not opened: %v", id, err)
+	}
+}
+
+// unexpected — err, кроме ошибок проверки и конфликтов (для них nil): имитация модерации их пропускает.
+func unexpected(err error) error {
+	var validation *service.ValidationError
+	var conflict *ConflictError
+	if errors.As(err, &validation) || errors.As(err, &conflict) {
+		return nil
 	}
 	return err
 }

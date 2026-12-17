@@ -1,4 +1,4 @@
-import { Fragment, KeyboardEvent, MouseEvent, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, KeyboardEvent, MouseEvent, ReactNode, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button, IconButton } from '@/shared/components/Button/Button'
@@ -16,7 +16,7 @@ import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
-import { User, isAdmin } from '@/shared/types/user'
+import { User, isAdmin, onlyMarking } from '@/shared/types/user'
 import { CodePath, MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingOptions, MarkingRemark, MarkingResult, MarkingRow, MarkingStage, markingApi } from './markingApi'
 import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, clientStageNote, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, mergeStages, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, selectOptions, sourceKey, stepAsk, toClipboardText } from './markingGroups'
 import { MarkingPath } from './MarkingPath'
@@ -31,7 +31,7 @@ export const SHORT_TITLES: Record<string, string> = {
   child: 'Детская', gender: 'Пол', usage: 'Назначение', boxes: 'Коробок', pairsPerBox: 'Пар в коробке',
   document: 'Документ', producer: 'Производитель', kpved: 'КП ВЭД', tnved: 'ТН ВЭД',
 }
-// Связанные поля количеств: строка fx одного показывает, что в файле у остальных.
+// Связанные поля количеств: окошко одного показывает, что в файле у остальных.
 const QTY_KEYS = ['sizes', 'boxes', 'pairsPerBox', 'totalPairs']
 
 // sheet — лист таблицы в момент правки: опоздавшее сохранение прежнего листа сервер отклонит (409), а не затрёт новый разбор.
@@ -139,7 +139,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Клиент отправляет заказ на модерацию главной кнопкой; отправленный заказ ему — только для чтения
   // (сервер на правки отвечает 409): правки (change), окошко ячейки, действия с замечаниями и шапки недоступны.
   // Импортер правит свой заказ и отправленный, который ведёт; остальное только смотрит (сервер отвечает 403/409).
-  const client = user.role === 'client'
+  // Поставщик ведёт заказ так же, как клиент.
+  const client = onlyMarking(user)
   const importer = user.role === 'importer'
   const leads = result !== null && (result.importerId === user.id || result.createdBy === user.id)
   const locked = importer && result !== null && result.createdBy !== user.id && !(result.importerId === user.id && result.sent)
@@ -180,7 +181,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const [editing, setEditing] = useState<CellRef | null>(null)
   const anchor = useRef<HTMLElement | null>(null)
   // Ячейка, окошко которой открыть программно (вопрос, решение, F8) или куда перейти стрелкой, — эффект ниже
-  // после перерисовки; active — активная ячейка: её показывают строка fx и вкладка «Строка», от неё идут стрелки и F8;
+  // после перерисовки; active — активная ячейка: её показывает вкладка «Строка», от неё идут стрелки и F8;
   // selection — выделенные ячейки (в одном столбце).
   const [target, setTarget] = useState<Target | null>(null)
   const [active, setActive] = useState<CellRef | null>(null)
@@ -203,8 +204,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const rowsPop = usePopover()
   // Меню «Статус» у выбранных строк.
   const stagePop = usePopover()
-  // Строка fx развёрнута: по строке на поле, с полными названиями столбцов файла. Не запоминается.
-  const [fxOpen, setFxOpen] = useState(false)
   const confirm = useConfirm()
   // Подсвеченная ячейка (`${index}|${key}`) после перехода из замечания; снимается через FLASH_MS.
   const [flash, setFlash] = useState('')
@@ -575,13 +574,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     if (!wrap || !button) return
     const head = wrap.querySelector<HTMLElement>('th')
     const stageHead = wrap.querySelector<HTMLElement>('th.mk-stage')
+    const delHead = wrap.querySelector<HTMLElement>('th.mk-del')
     const photoHead = wrap.querySelector<HTMLElement>('th.mk-photo')
     const article = wrap.querySelector<HTMLElement>('th.mk-article')
     wrap.style.scrollPaddingTop = `${head?.offsetHeight ?? 0}px`
-    // Закреплённая область — «№», «Статус», «Фото» (если есть) и прилипший «Артикул»; сама ячейка артикула закреплена —
-    // только «№», «Статус» и «Фото», ячейка номера строки — ничего (она и есть закреплённая область).
+    // Закреплённая область слева — «№», «Фото» (если есть) и прилипший «Артикул»; сама ячейка артикула закреплена —
+    // только «№» и «Фото», ячейка номера строки — ничего (она и есть закреплённая область). Справа — «Статус» и удаление.
     const pinned = button.closest('td.mk-article') !== null
-    wrap.style.scrollPaddingLeft = cell ? `${(head?.offsetWidth ?? 0) + (stageHead?.offsetWidth ?? 0) + (photoHead?.offsetWidth ?? 0) + (article && !pinned ? article.offsetWidth : 0)}px` : '0px'
+    wrap.style.scrollPaddingLeft = cell ? `${(head?.offsetWidth ?? 0) + (photoHead?.offsetWidth ?? 0) + (article && !pinned ? article.offsetWidth : 0)}px` : '0px'
+    wrap.style.scrollPaddingRight = cell && !pinned ? `${(stageHead?.offsetWidth ?? 0) + (delHead?.offsetWidth ?? 0)}px` : '0px'
     button.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
     if (target.flash) {
       setFlash(cell ? `${target.index}|${target.key}` : `${target.index}`)
@@ -724,8 +725,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     resolveRemarks(group.indexes, applyToRows(latest.current, group.field, group.rows, picked), at)
   }
 
+  // ponytail: имитация модерации — сервер выдаёт коды заказу клиента через 10 с после отправки, страница перечитывает
+  // файл через 11 с (если открыта на этом заказе). Убрать вместе с имитацией на сервере.
+  const moderationTimer = useRef(0)
+  useEffect(() => () => window.clearTimeout(moderationTimer.current), [fileId])
+
   // «Отправить на модерацию» (клиент): сервер проверяет сохранённую таблицу — сначала дослать правки. Отправлено —
-  // заказ на странице только для чтения.
+  // заказ на странице только для чтения, «На модерации»; через 11 с — файл заново: коды, номера коробок и статусы.
   async function submit() {
     setSubmitting(true); setError('')
     try {
@@ -734,6 +740,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       const current = latest.current
       if (current) { const next = { ...current, sent: true }; latest.current = next; setResult(next) }
       setEditing(null)
+      window.clearTimeout(moderationTimer.current)
+      // Только пока заказ на странице на модерации: отозванный за это время уже правят — правки не затираются.
+      moderationTimer.current = window.setTimeout(() => {
+        markingApi.file(fileId).then((next) => { if (latest.current?.sent) show(next) }, () => {})
+      }, 11_000)
     } catch (reason) { setError(errorMessage(reason)) } finally { setSubmitting(false) }
   }
 
@@ -894,14 +905,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const editField = result && editing ? result.fields.find((field) => field.key === editing.key) : undefined
   const editCellValue = editRow && editing ? editRow.cells[editing.key] : undefined
   const filterInfo = result && filterField ? result.fields.find((field) => field.key === filterField) : undefined
-  // Активная ячейка (строка fx, вкладка «Строка»): открытая, иначе последняя открывавшаяся.
+  // Активная ячейка (вкладка «Строка»): открытая, иначе последняя открывавшаяся.
   const current = editing ?? active
   const activeRow = result && current ? result.rows[current.index] : undefined
-  const activeField = result && current ? result.fields.find((field) => field.key === current.key) : undefined
-  const activeCell = activeRow && current ? activeRow.cells[current.key] : undefined
   // Что осталось сделать в строке активной ячейки (вкладка «Строка»).
   const todos = result && current ? rowTodos(result, current.index, remarks, (field) => SHORT_TITLES[field.key] ?? field.title) : []
-  // Видимые строки и их позиции (описание — у выделения ниже); здесь — потому что от них зависит строка fx (галочки).
+  // Видимые строки и их позиции (описание — у выделения ниже); здесь — потому что от них зависят галочки строк.
   const visible = (row: MarkingRow, by: RowFilter) => rowMatches(row, by, remarkRows) && (!colFilter || matchesColumnFilter(row, colFilter))
   const shown = useMemo(() => result ? result.rows.flatMap((row, index) => rowMatches(row, filter, remarkRows) && (!colFilter || matchesColumnFilter(row, colFilter)) ? [index] : []) : [], [result, filter, colFilter, remarkRows])
   const shownPos = useMemo(() => new Map(shown.map((index, pos) => [index, pos])), [shown])
@@ -910,30 +919,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Они же номерами строк файла — для статуса строк.
   const pickedRows = () => result ? pickedIndexes.map((index) => result.rows[index].sourceRow) : []
   const allPicked = shown.length > 0 && pickedIndexes.length === shown.length
-  // Текст строки fx не помещается в одну строку (мерим в свёрнутом виде) — только тогда есть «Развернуть»; помещается —
-  // строка всегда в одну линию, а предпочтение fxOpen остаётся для следующей длинной ячейки. Мерим при смене активной
-  // ячейки и её содержимого, а не на каждый рендер (прокрутка таблицы); ширину ловит ResizeObserver. Блок «Выбрано N»
-  // справа отнимает место у текста — мерим и при смене числа выбранных.
-  const fxRef = useRef<HTMLDivElement>(null)
-  const [fxLong, setFxLong] = useState(false)
-  const fxShown = Boolean(result && counts && !parsing)
-  useLayoutEffect(() => {
-    const el = fxRef.current
-    if (!el) return
-    const measure = () => {
-      const open = el.classList.contains('open')
-      el.classList.remove('open')
-      const long = [...el.querySelectorAll('.mk-fx-value, .mk-fx-source')].some((part) => part.scrollWidth > part.clientWidth)
-      el.classList.toggle('open', open)
-      setFxLong(long)
-    }
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [fxShown, activeRow, activeField, activeCell, fxOpen, pickedIndexes.length])
-  const fxWide = fxOpen && fxLong
 
   // Вопросы по столбцам (бейджи в заголовках).
   const askIn = stats?.askIn ?? new Map<string, number>()
@@ -941,7 +926,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Видимые строки по фильтрам строк и столбца (индексы в result.rows) и их позиции (shownPos: индекс → позиция среди
   // видимых); выделение — только по видимым (sel: строка ушла из фильтра после ответа или отмены — в выделении её нет;
   // кроме выделенного галочкой «Все с текстом…» в окошке — withHidden);
-  // выделенные строки; ячейка с tabIndex 0 (roving tabindex). visible, shown и shownPos — выше строки fx.
+  // выделенные строки; ячейка с tabIndex 0 (roving tabindex). visible, shown и shownPos — выше.
   const selIndexes = selection ? selection.withHidden ? selection.indexes : selection.indexes.filter((index) => shownPos.has(index)) : []
   const sel: Selection | null = selection && selIndexes.length > 0 ? { ...selection, indexes: selIndexes } : null
   const selected = new Set(sel?.indexes)
@@ -1216,6 +1201,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     if (!next.delete(sourceRow)) next.add(sourceRow)
     return next
   }), [])
+  // Корзина в строке (index — номер в таблице).
+  const onRowDelete = useEvent((index: number, sourceRow: number) => { void deleteRows(new Set([sourceRow]), `Удалить строку ${index + 1}?`) })
 
   // Галочка «№» в шапке: отметить все видимые строки или снять их (отмеченные спрятанные фильтром не трогаем).
   function pickAllShown() {
@@ -1228,24 +1215,24 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     setPicked(next)
   }
 
-  // «Удалить» отмеченные видимые строки — после подтверждения, одной правкой (отмена вернёт и строки, и замечания).
-  // Из замечаний проверки уходят удалённые строки; замечание без оставшихся строк уходит целиком, без строк — остаётся.
-  // Статус и коды строки сервер удаляет с ней при сохранении: отмена вернёт строку уже без них — об этом в подтверждении.
-  async function deletePicked() {
-    if (!result || pickedIndexes.length === 0) return
-    const drop = new Set(pickedIndexes.map((index) => result.rows[index].sourceRow))
-    const staged = pickedIndexes.some((index) => Boolean(result.rows[index].stage) || (result.rows[index].marks ?? 0) > 0)
+  // Удалить строки (drop — номера строк файла) — после подтверждения (title), одной правкой (отмена вернёт и строки, и
+  // замечания); удалённые снимаются с отметки. Из замечаний проверки уходят удалённые строки; замечание без оставшихся
+  // строк уходит целиком, без строк — остаётся. Статус и коды строки сервер удаляет с ней при сохранении: отмена вернёт
+  // строку уже без них — об этом в подтверждении. Удалили — true.
+  async function deleteRows(drop: ReadonlySet<number>, title: string) {
+    if (!result || drop.size === 0) return false
+    const staged = result.rows.some((row) => drop.has(row.sourceRow) && (Boolean(row.stage) || (row.marks ?? 0) > 0))
     const text = staged
       ? 'Строки уйдут из этого заказа вместе со статусами и кодами маркировки. «Отменить правку» (Ctrl+Z) вернёт сами строки, но без статуса и кодов. В исходном Excel и на m-ark.asia ничего не изменится.'
       : 'Строки уйдут из этого заказа. В исходном Excel и на m-ark.asia ничего не изменится. Вернуть их можно кнопкой «Отменить правку» (Ctrl+Z).'
-    if (!(await confirm({ title: `Удалить строк: ${drop.size}?`, text, action: 'Удалить', danger: true }))) return
+    if (!(await confirm({ title, text, action: 'Удалить', danger: true }))) return false
     const current = latest.current
-    if (!current || readOnly || submitting || applying) return
+    if (!current || readOnly || submitting || applying) return false
     const rows = current.rows.filter((row) => !drop.has(row.sourceRow))
-    if (rows.length === 0 || rows.length === current.rows.length) return
+    if (rows.length === 0 || rows.length === current.rows.length) return false
     const next = { ...current, rows }
-    dropRowRefs(); setPicked(new Set())
-    if (!check) { change(next); return }
+    dropRowRefs(); setPicked((prev) => new Set([...prev].filter((row) => !drop.has(row))))
+    if (!check) { change(next); return true }
     const remarks = check.remarks.flatMap((remark) => {
       if (remark.rows.length === 0) return [remark]
       const left = remark.rows.filter((row) => !drop.has(row))
@@ -1253,6 +1240,14 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     })
     setCheck((prev) => prev && { ...prev, remarks })
     change(next, remarks)
+    return true
+  }
+
+  // «Удалить» отмеченные видимые строки; удалили — выбор снят целиком.
+  async function deletePicked() {
+    if (!result) return
+    const drop = new Set(pickedIndexes.map((index) => result.rows[index].sourceRow))
+    if (await deleteRows(drop, `Удалить строк: ${drop.size}?`)) setPicked(new Set())
   }
 
   // Окно строк (позиции среди видимых строк from…to): до первого замера — первые FIRST_ROWS; обёртка без высоты (jsdom) —
@@ -1271,11 +1266,14 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const keep = [active ? shownPos.get(active.index) : undefined, tabAt ? shownPos.get(Number(tabAt[0])) : undefined]
     .filter((pos): pos is number => pos !== undefined && (pos < from || pos >= to))
   const drawn = [...new Set([...keep, ...Array.from({ length: to - from }, (_, i) => from + i)])].sort((a, b) => a - b)
-  // Столбец «Маркировка» — первым незакреплённым: сразу за «Артикулом», если он виден, иначе перед полями ('');
-  // кодов нет — столбца нет (null).
+  // Столбцы «Код коробки» и «Маркировка» — первыми незакреплёнными: сразу за «Артикулом», если он виден, иначе перед
+  // полями (''); кодов нет — столбцов нет (null).
   const marksAt = !hasMarks ? null : fieldKeys.has('article') ? 'article' : ''
-  const marksHead = <th className="mk-marks">Маркировка</th>
-  const colCount = 2 + (hasPhotos ? 1 : 0) + (marksAt === null ? 0 : 1) + fields.length
+  const marksHead = <><th className="mk-box">Код коробки</th><th className="mk-marks">Маркировка</th></>
+  const colCount = 2 + (readOnly ? 0 : 1) + (hasPhotos ? 1 : 0) + (marksAt === null ? 0 : 2) + fields.length
+  // Корзина в строке недоступна, пока идёт действие, и у единственной строки (весь заказ удаляют в списке заказов).
+  const delBusy = submitting || applying || parsing || checking || staging !== null
+  const onlyRow = result?.rows.length === 1
   const spacer = (rows: number) => rows > 0 && rowH > 0 && <tr className="mk-spacer" aria-hidden="true"><td colSpan={colCount} style={{ height: rows * rowH }} /></tr>
 
   return <main className="app-shell directory-shell">
@@ -1390,72 +1388,63 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       {/* Пока идёт разбор другого листа — таблицы нет: ответы в прежнюю пропали бы. */}
       {result && counts && !parsing && <>
         {save.state === 'error' && <Alert action={<button type="button" className="button-link" onClick={() => void flush()}>Повторить</button>}>Не сохранено: {save.message}</Alert>}
-        {/* Строка fx над таблицей, во всю ширину — активная ячейка: поле и строка, значение, откуда оно. Свёрнута — одна
-            строка с многоточием в конце; развёрнута — по строке на поле. «Развернуть» — только когда текст не помещается. */}
-        <div ref={fxRef} className={fxWide ? 'mk-fx open' : 'mk-fx'} aria-label="Активная ячейка" role="group">
-          {current && activeRow && activeField && activeCell ? <>
-            <span className="mk-fx-cell"><b>{SHORT_TITLES[activeField.key] ?? activeField.title}</b> · строка {current.index + 1}</span>
-            <span className="mk-fx-label" aria-hidden="true">fx</span>
-            <b className="mk-fx-value">{activeCell.value || <span className="dir-none">{activeCell.status === 'ask' ? (activeField.options ? 'выберите' : 'укажите') : '—'}</span>}</b>
-            <FxSource field={activeField} cell={activeCell} sourceRow={activeRow.sourceRow} linked={linkedSources(result, activeRow, activeField.key)}
-              qty={QTY_KEYS.includes(activeField.key) ? qtyCheck(activeRow) : null} open={fxWide} />
-            {fxLong && <IconButton size="sm" tone="ghost" className="mk-fx-toggle" label={fxWide ? 'Свернуть' : 'Развернуть'} aria-expanded={fxWide}
-              onClick={() => setFxOpen(!fxWide)}>{fxWide ? <ChevronUpIcon size={14} /> : <ChevronDownIcon size={14} />}</IconButton>}
-          </> : <span className="dir-none">Выберите ячейку</span>}
-          {/* Отмеченные галочками строки — справа в строке fx (таблица не сдвигается). Все строки заказа удалить нельзя:
-              весь заказ удаляют в списке заказов. «Статус» — тому, кто ставит статусы строк (stageable). */}
-          {!readOnly && pickedIndexes.length > 0 && <div className="mk-fx-pick" role="group" aria-label="Выбранные строки">
-            <span>Выбрано <b>{pickedIndexes.length}</b></span>
-            <Button variant="secondary" size="sm" icon={<TrashIcon size={14} />} onClick={() => void deletePicked()}
-              disabled={submitting || applying || parsing || checking || staging !== null || pickedIndexes.length === result.rows.length}
-              data-tip={pickedIndexes.length === result.rows.length ? 'В заказе должна остаться хотя бы одна строка' : undefined}>Удалить</Button>
-            {stageable && <>
-              <Button ref={stagePop.anchor} variant="secondary" size="sm" aria-haspopup="menu" aria-expanded={stagePop.open} onClick={stagePop.toggle}
-                loading={staging === 'rows'} disabled={submitting || applying || parsing || checking || staging !== null}>Статус</Button>
-              <Menu anchor={stagePop.anchor} open={stagePop.open} onClose={stagePop.close} align="end" label="Статус строк">
-                <MenuItem onClick={() => void setStage({ rows: pickedRows(), stage: 'processing' })}>На обработке</MenuItem>
-                <MenuItem onClick={() => void setStage({ rows: pickedRows(), stage: 'received' })}>Получена</MenuItem>
-                <MenuItem onClick={() => setRejecting(true)}>Отклонена…</MenuItem>
-                <hr />
-                <MenuItem onClick={() => void setStage({ rows: pickedRows(), stage: '' })}>Снять статус</MenuItem>
-              </Menu>
-            </>}
-            <button type="button" className="button-link" onClick={() => setPicked(new Set())}>Снять выбор</button>
-          </div>}
-        </div>
+        {/* Отмеченные галочками строки — плавающая панель внизу по центру (таблица не сдвигается). Все строки заказа
+            удалить нельзя: весь заказ удаляют в списке заказов. «Статус» — тому, кто ставит статусы строк (stageable). */}
+        {!readOnly && pickedIndexes.length > 0 && <div className="mk-pick-bar" role="group" aria-label="Выбранные строки">
+          <span>Выбрано <b>{pickedIndexes.length}</b></span>
+          <Button variant="secondary" size="sm" icon={<TrashIcon size={14} />} onClick={() => void deletePicked()}
+            disabled={submitting || applying || parsing || checking || staging !== null || pickedIndexes.length === result.rows.length}
+            data-tip={pickedIndexes.length === result.rows.length ? 'В заказе должна остаться хотя бы одна строка' : undefined}>Удалить</Button>
+          {stageable && <>
+            <Button ref={stagePop.anchor} variant="secondary" size="sm" aria-haspopup="menu" aria-expanded={stagePop.open} onClick={stagePop.toggle}
+              loading={staging === 'rows'} disabled={submitting || applying || parsing || checking || staging !== null}>Статус<ChevronDownIcon size={14} /></Button>
+            <Menu anchor={stagePop.anchor} open={stagePop.open} onClose={stagePop.close} align="end" label="Статус строк">
+              <MenuItem onClick={() => void setStage({ rows: pickedRows(), stage: 'processing' })}>На обработке</MenuItem>
+              <MenuItem onClick={() => void setStage({ rows: pickedRows(), stage: 'received' })}>Получена</MenuItem>
+              <MenuItem onClick={() => setRejecting(true)}>Отклонена…</MenuItem>
+              <hr />
+              <MenuItem onClick={() => void setStage({ rows: pickedRows(), stage: '' })}>Снять статус</MenuItem>
+            </Menu>
+          </>}
+          <IconButton tone="ghost" size="sm" label="Снять выбор" onClick={() => setPicked(new Set())}><CloseIcon /></IconButton>
+        </div>}
         {/* Таблица (своя прокрутка) и боковая панель 300px (своя; скрывается в полосу с вкладками). */}
         <div className={sideHidden ? 'mk-work mk-side-off' : 'mk-work'}>
         <div ref={wrapRef} className="dir-table-wrap mk-table-wrap" onKeyDown={tableKey} onScroll={(event) => {
           // Окно строк — по прокрутке, не чаще раза в кадр.
           if (!viewFrame.current) viewFrame.current = requestAnimationFrame(() => { viewFrame.current = 0; measureView() })
-          // Ячейка окошка целиком ушла под закреплённые шапку или столбцы «№», «Статус», «Фото» и «Артикул» либо за край обёртки — закрываем,
-          // иначе окошко поедет за невидимой ячейкой (под шапку сайта). Пока видна хоть частично — едет за ней.
+          // Ячейка окошка целиком ушла под закреплённые шапку или столбцы («№», «Фото» и «Артикул» слева, «Статус» и удаление
+          // справа) либо за край обёртки — закрываем, иначе окошко поедет за невидимой ячейкой (под шапку сайта). Пока видна
+          // хоть частично — едет за ней.
           if (!editing || !anchor.current) return
           const wrap = event.currentTarget.getBoundingClientRect()
           const cell = anchor.current.getBoundingClientRect()
-          // Закреплены ячейки шапки (th), а не thead — он уезжает со строками; угловые th («№», «Статус» и «Фото») стоят на месте.
+          // Закреплены ячейки шапки (th), а не thead — он уезжает со строками; угловые th («№» и «Фото», справа «Статус») стоят на месте.
           const corner = event.currentTarget.querySelector('th')?.getBoundingClientRect()
-          const stageHead = event.currentTarget.querySelector('th.mk-stage')?.getBoundingClientRect()
           const photoHead = event.currentTarget.querySelector('th.mk-photo')?.getBoundingClientRect()
           const headBottom = corner?.bottom ?? wrap.top
-          const cornerRight = photoHead?.right ?? stageHead?.right ?? corner?.right ?? wrap.left
-          // Артикул уже прилип к «№», «Статусу» и «Фото» — закреплённая область до его правого края; до того он едет со всеми.
+          const cornerRight = photoHead?.right ?? corner?.right ?? wrap.left
+          // Справа закреплённая область начинается с «Статуса».
+          const stickyLeft = Math.min(wrap.right, event.currentTarget.querySelector('th.mk-stage')?.getBoundingClientRect().left ?? wrap.right)
+          // Артикул уже прилип к «№» и «Фото» — закреплённая область до его правого края; до того он едет со всеми.
           const article = event.currentTarget.querySelector('th.mk-article')?.getBoundingClientRect()
           const stickyRight = article && article.left <= cornerRight + 1 ? article.right : cornerRight
           // Ячейка самого артикула закреплена — по горизонтали не уезжает.
           const pinned = anchor.current.closest('td.mk-article') !== null
-          if (cell.bottom <= headBottom || cell.top >= wrap.bottom || (!pinned && (cell.right <= stickyRight || cell.left >= wrap.right))) setEditing(null)
+          if (cell.bottom <= headBottom || cell.top >= wrap.bottom || (!pinned && (cell.right <= stickyRight || cell.left >= stickyLeft))) setEditing(null)
         }}>
           {/* mk-pin-article — столбец «Артикул» закреплён рядом с «№» и «Фото» (разделитель — справа от него); mk-has-photo —
-              есть столбец «Фото» (закреплён, ширина --mk-photo-w); mk-filtered — строки отфильтрованы (номера строк другим цветом). Сетка: выделенные ячейки — aria-selected. */}
+              есть столбец «Фото» (закреплён, ширина --mk-photo-w); mk-filtered — строки отфильтрованы (номера строк другим цветом);
+              mk-pick — не только чтение: галочки в «№» и столбец удаления справа (--mk-del-w). Сетка: выделенные ячейки — aria-selected. */}
           <table role="grid" aria-label="Строки файла" aria-multiselectable="true" aria-rowcount={shown.length + 1} className={['sheet mk-table', fieldKeys.has('article') && 'mk-pin-article', hasPhotos && 'mk-has-photo', (filter !== 'all' || colFilter) && 'mk-filtered', !readOnly && 'mk-pick'].filter(Boolean).join(' ')}>
-            {/* «№», «Статус», «Фото» (если у файла есть фото) и «Артикул» закреплены; за ними — «Маркировка» (если выданы
-                коды, не закреплена; marksAt); скрытые столбцы («С вопросами») не рисуются,
+            {/* «№», «Фото» (если у файла есть фото) и «Артикул» закреплены слева, «Статус» и удаление строки (не только
+                чтение) — справа; за «Артикулом» — «Код коробки» и «Маркировка» (если выданы коды, не закреплены; marksAt);
+                скрытые столбцы («С вопросами») не рисуются,
                 перед столбцом, у которого слева скрыты другие, — двойная линия (mk-gap-before). Строки в DOM — только окно:
                 число строк и номер строки — aria-rowcount и aria-rowindex (шапка — 1). */}
             <thead><tr aria-rowindex={1}><th title="Номер строки">{!readOnly && <input type="checkbox" className="mk-pick-box" aria-label="Выбрать все показанные строки"
               checked={allPicked} ref={(element) => { if (element) element.indeterminate = pickedIndexes.length > 0 && !allPicked }} onChange={pickAllShown} />}№</th>
-              <th className="mk-stage">Статус</th>{hasPhotos && <th className="mk-photo">Фото</th>}{marksAt === '' && marksHead}{fields.map((field) => {
+              {hasPhotos && <th className="mk-photo">Фото</th>}{marksAt === '' && marksHead}{fields.map((field) => {
               const short = SHORT_TITLES[field.key]
               // Полное название — подсказкой на тексте заголовка, а не на th: над кнопкой фильтра — только её подсказка.
               const count = askIn.get(field.key)
@@ -1474,7 +1463,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                     onClick={(event) => { filterAnchor.current = event.currentTarget; setFilterField((open) => open === field.key ? null : field.key) }}><FilterIcon size={14} /></IconButton>
                 </div>
               </th>{field.key === marksAt && marksHead}</Fragment>
-            })}</tr></thead>
+            })}<th className="mk-stage">Статус</th>{!readOnly && <th className="mk-del" aria-label="Удалить" />}</tr></thead>
             {/* Фильтр прячет строки, но индекс — исходный в result.rows (номер «Строка», окошко, data-cell). Рисуются только
                 строки окна (drawn), между ними и по краям — распорки; строка — SheetRow в memo со своим срезом состояния. */}
             <tbody>{drawn.map((pos, at) => {
@@ -1488,7 +1477,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                   activeKey={own(active)} openKey={own(editing)} selKey={sel && selected.has(index) ? sel.key : null}
                   tabKey={tabAt && Number(tabAt[0]) === index ? tabAt[1] : null} onCell={onCellClick} onPhoto={onRowPhoto}
                   picked={!readOnly && picked.has(result.rows[index].sourceRow)} onPick={readOnly ? undefined : onRowPick}
-                  sent={result.sent} remarkRows={remarkRows} path={result.codePath[result.rows[index].sourceRow]} marksAt={marksAt} onMarks={onRowMarks} />
+                  sent={result.sent} remarkRows={remarkRows} path={result.codePath[result.rows[index].sourceRow]} marksAt={marksAt} onMarks={onRowMarks}
+                  onDelete={readOnly ? undefined : onRowDelete} delBusy={delBusy} onlyRow={onlyRow} />
               </Fragment>
             })}{spacer(shown.length - (drawn.length > 0 ? drawn[drawn.length - 1] + 1 : 0))}</tbody>
           </table>
@@ -1667,9 +1657,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       </>}
 
       {/* Ширина — в CSS (.mk-pop-cell): с ней окошко меряется уже при первом размещении. Какие ячейки заполнятся —
-          задаёт выделение: выбор значения в окошке сразу заполняет все выделенные этого столбца. */}
-      {!parsing && !readOnly && editing && editRow && editField && editCellValue && <Popover key={`${editing.index}|${editing.key}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} className="mk-pop mk-pop-cell">
+          задаёт выделение: выбор значения в окошке сразу заполняет все выделенные этого столбца. Вверху, под шапкой, —
+          откуда значение (FxSource); только просмотр — окошко без правки: шапка и откуда значение. */}
+      {!parsing && result && editing && editRow && editField && editCellValue && (readOnly ? <Popover key={`${editing.index}|${editing.key}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} className="mk-pop mk-pop-cell mk-pop-view">
+        <p className="mk-pop-head"><b>{editField.title}</b><span>строка {editing.index + 1}</span></p>
+        <FxSource field={editField} cell={editCellValue} sourceRow={editRow.sourceRow} linked={linkedSources(result, editRow, editField.key)}
+          qty={QTY_KEYS.includes(editField.key) ? qtyCheck(editRow) : null} />
+      </Popover> : <Popover key={`${editing.index}|${editing.key}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} className="mk-pop mk-pop-cell">
         <CellEditor field={editField} rows={`строка ${editing.index + 1}`} cell={editCellValue} initialQuery={editing.query}
+          source={<FxSource field={editField} cell={editCellValue} sourceRow={editRow.sourceRow} linked={linkedSources(result, editRow, editField.key)}
+            qty={QTY_KEYS.includes(editField.key) ? qtyCheck(editRow) : null} />}
           list={manageLists && editField.options ? {
             add: (value) => addOption(editField.key, value),
             rename: (from, to) => renameOption(editField.key, from, to),
@@ -1686,7 +1683,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           {where.length > 1 && <Segmented role="radiogroup" label="Куда заполнить" value={whereOn} onChange={pickWhere} options={where} />}
           {fillMany && !whereOn && <p className="mk-pop-note">{`Выбор заполнит ${fillCount} ${plural(fillCount, 'ячейку', 'ячейки', 'ячеек')}`}</p>}
         </div>}
-      </Popover>}
+      </Popover>)}
       {/* Окошко фильтра столбца — у кнопки в заголовке; «Показать N» считает строки вместе с фильтром строк. */}
       {!parsing && result && filterInfo && <Popover key={filterInfo.key} anchor={filterAnchor} open onClose={() => setFilterField(null)} role="dialog" label={`Фильтр: ${filterInfo.title}`} className="mk-filter-pop">
         <ColumnFilterEditor result={result} field={filterInfo} initial={colFilter?.field === filterInfo.key ? colFilter : null}
@@ -1729,24 +1726,33 @@ type SheetRowProps = {
   sent: boolean
   remarkRows: ReadonlySet<number>
   path?: CodePath
-  // Столбец «Маркировка»: после какого поля ('' — перед полями, null — столбца нет); onMarks — окошко кодов строки.
+  // Столбцы «Код коробки» и «Маркировка»: после какого поля ('' — перед полями, null — столбцов нет); onMarks — окошко кодов строки.
   marksAt: string | null
   onMarks: (index: number, sourceRow: number) => void
+  // Корзина строки (нет — только чтение, столбца нет); delBusy — идёт действие, onlyRow — строка в заказе одна (недоступна).
+  onDelete?: (index: number, sourceRow: number) => void
+  delBusy: boolean
+  onlyRow: boolean
 }
 
 // Строка таблицы: перерисовывается, только когда меняется её строка или её срез активной ячейки, выделения и подсветки.
-const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhotos, photo, remarks, flash, activeKey, openKey, selKey, tabKey, onCell, onPhoto, picked, onPick, sent, remarkRows, path, marksAt, onMarks }: SheetRowProps) {
+const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhotos, photo, remarks, flash, activeKey, openKey, selKey, tabKey, onCell, onPhoto, picked, onPick, sent, remarkRows, path, marksAt, onMarks, onDelete, delBusy, onlyRow }: SheetRowProps) {
   const stage = rowStage(row, sent, remarkRows, path)
   const marks = row.marks ?? 0
-  // Коды строки — кнопкой-ссылкой (окошко со списком); без кодов — прочерк. Не ячейка сетки: выделение сюда не ходит.
-  const marksCell = marksAt !== null && <td className="mk-marks">{marks > 0
-    ? <button type="button" className="button-link" aria-label={`Коды маркировки строки ${index + 1}: ${marks} ${plural(marks, 'код', 'кода', 'кодов')}`}
-      onClick={() => onMarks(index, row.sourceRow)}>{marks} {plural(marks, 'код', 'кода', 'кодов')}</button>
-    : <span className="dir-none" aria-hidden="true">—</span>}</td>
+  // Код коробки — номер строки (boxNo) и число коробок в 3 знака: 15271-002; нет номера, кодов или коробок — прочерк.
+  const boxes = cellCount(row.cells.boxes)
+  const boxCode = row.boxNo && marks > 0 && boxes >= 1 ? `${row.boxNo}-${String(boxes).padStart(3, '0')}` : null
+  // Коды строки — кнопкой-ссылкой (окошко со списком); без кодов — прочерк. Не ячейки сетки: выделение сюда не ходит.
+  const marksCell = marksAt !== null && <>
+    <td className="mk-box">{boxCode ?? <span className="dir-none" aria-hidden="true">—</span>}</td>
+    <td className="mk-marks">{marks > 0
+      ? <button type="button" className="button-link" aria-label={`Коды маркировки строки ${index + 1}: ${marks} ${plural(marks, 'код', 'кода', 'кодов')}`}
+        onClick={() => onMarks(index, row.sourceRow)}>{marks} {plural(marks, 'код', 'кода', 'кодов')}</button>
+      : <span className="dir-none" aria-hidden="true">—</span>}</td>
+  </>
   return <tr aria-rowindex={pos + 2} className={picked ? 'mk-picked' : undefined}>
     <td className={flash === `${index}` ? 'mk-row-no mk-flash' : 'mk-row-no'} data-row={index} title={`Строка ${row.sourceRow} в файле`}>
       {onPick && <input type="checkbox" className="mk-pick-box" tabIndex={-1} aria-label={`Выбрать строку ${index + 1}`} checked={picked} onChange={() => onPick(row.sourceRow)} />}{index + 1}</td>
-    <td className="mk-stage"><span className={stage.tone ? `badge ${stage.tone}` : 'badge'} data-tip={stage.tip}>{stage.label}</span></td>
     {hasPhotos && <td className="mk-photo">{photo && <button type="button" className="mk-thumb" tabIndex={-1} aria-label={`Фото строки ${index + 1}`}
       onClick={() => onPhoto(row.sourceRow)}><img src={photo} alt="" /></button>}</td>}
     {marksAt === '' && marksCell}
@@ -1774,6 +1780,10 @@ const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhot
         {notes && <RemarkBadge texts={notes} label={`Замечание проверки: ${field.title}, строка ${index + 1}`} />}
       </td>{after}</Fragment>
     })}
+    <td className="mk-stage"><span className={stage.tone ? `badge ${stage.tone}` : 'badge'} data-tip={stage.tip}>{stage.label}</span></td>
+    {onDelete && <td className="mk-del"><IconButton size="xs" tone="danger" className="ghost" tabIndex={-1} label={`Удалить строку ${index + 1}`}
+      tooltip={onlyRow ? 'В заказе должна остаться хотя бы одна строка' : undefined} disabled={delBusy || onlyRow}
+      onClick={() => onDelete(index, row.sourceRow)}><TrashIcon size={14} /></IconButton></td>}
   </tr>
 })
 
@@ -1941,7 +1951,7 @@ function fileColumn(from?: string) {
 }
 
 type QtyCheck = { ok: boolean; text: string }
-// Сверка количеств строки для строки fx: коробок × пар в коробке и итого пар («1 × 8 = 8» / «1 × 8 ≠ 9»).
+// Сверка количеств строки для окошка ячейки: коробок × пар в коробке и итого пар («1 × 8 = 8» / «1 × 8 ≠ 9»).
 // Какого-то числа нет — null.
 function qtyCheck(row: MarkingRow): QtyCheck | null {
   const boxes = cellCount(row.cells.boxes), perBox = cellCount(row.cells.pairsPerBox), total = cellCount(row.cells.totalPairs)
@@ -1953,29 +1963,27 @@ function qtyCheck(row: MarkingRow): QtyCheck | null {
 // Подпись пункта меню «⋯» и тихая строка под ней: почему недоступен или пояснение.
 const moreText = (label: string, note: string) => <span className="mk-more-text">{label}{note && <small>{note}</small>}</span>
 
-// Что в файле и почему — в строке fx: метка «в файле · J1» (буква столбца из from и строка файла; название столбца —
-// в подсказке), текст из файла, связанные количества «K1 Коробок 1», пояснение, кто из ИИ решил, что было до замены
-// по фото. Свёрнуто — в строку; open — по строке на поле, с полными названиями столбцов файла.
-function FxSource({ field, cell, linked, qty, sourceRow, open }: { field: MarkingField; cell: MarkingCell; linked?: { title: string; source: string; from?: string }[]; qty?: QtyCheck | null; sourceRow: number; open: boolean }) {
+// Что в файле и почему — вверху окошка ячейки, по строке на поле: метка «в файле · J1 «Название столбца»» (буква
+// столбца из from и строка файла), текст из файла, связанные количества, пояснение, кто из ИИ решил, что было до
+// замены по фото.
+function FxSource({ field, cell, linked, qty, sourceRow }: { field: MarkingField; cell: MarkingCell; linked?: { title: string; source: string; from?: string }[]; qty?: QtyCheck | null; sourceRow: number }) {
   const from = cell.from?.trim()
   const byRule = field.rule || from?.startsWith('по правилу')
   const byGender = from?.startsWith('по полу')
   const col = fileColumn(from)
-  const where = col ? `${col.letter}${sourceRow}${open && col.title ? ` ${col.title}` : ''}` : `строка ${sourceRow}${from ? ` · ${from}` : ''}`
+  const where = col ? `${col.letter}${sourceRow}${col.title ? ` ${col.title}` : ''}` : `строка ${sourceRow}${from ? ` · ${from}` : ''}`
   const label = byRule ? (cell.by === BY_HUMAN ? 'Исправлено вручную' : 'По правилу') : byGender ? `Определено ${from}` : `в файле · ${where}`
-  return <div className="mk-fx-source">
-    <small className="mk-fx-from" data-tip={!open && !byRule && !byGender && col?.title ? col.title : undefined}>{label}</small>
+  return <div className="mk-pop-source">
+    <small className="mk-pop-from">{label}</small>
     {cell.source.trim() ? <span className="mk-pop-source-text">{cell.source}</span> : !byRule && !byGender && !cell.note && <small>не указано</small>}
     {linked?.map((item) => {
       const column = fileColumn(item.from)
       const text = item.source.trim() || 'не указано'
       const at = column ? `${column.letter}${sourceRow}` : ''
-      return <small key={item.title} data-tip={!open && column?.title ? column.title : undefined}>
-        {open ? `${item.title}${at ? ` · в файле ${at}${column?.title ? ` ${column.title}` : ''}` : ''}: ${text}` : `${at ? `${at} ` : ''}${item.title} ${text}`}
-      </small>
+      return <small key={item.title}>{`${item.title}${at ? ` · в файле ${at}${column?.title ? ` ${column.title}` : ''}` : ''}: ${text}`}</small>
     })}
     {/* Итог сверки количеств: сходится — галочка и «=», нет — «≠» тоном предупреждения. */}
-    {qty && <small className={qty.ok ? 'mk-fx-qty' : 'mk-fx-qty warn'}>{qty.ok && <CheckIcon size={14} />}{qty.text}</small>}
+    {qty && <small className={qty.ok ? 'mk-pop-qty' : 'mk-pop-qty warn'}>{qty.ok && <CheckIcon size={14} />}{qty.text}</small>}
     {cell.note && <small>{cell.note}</small>}
     {cell.status === 'ai' && cell.by && <small>Решил ИИ: {cell.by}</small>}
     {cell.was && <small>ИИ заменил по фото, было: {cell.was}</small>}
@@ -2101,6 +2109,8 @@ type EditorProps = {
   cell: MarkingCell
   // Окошко открыто печатным символом на ячейке: с него начинается поиск по списку (у текстового поля — новый текст).
   initialQuery?: string
+  // Откуда значение (FxSource) — сразу под шапкой; нет — без него (окошко группы замечаний).
+  source?: ReactNode
   // Выбор пункта (щелчок, Enter, цифра) и сохранение текста; куда пойдёт значение (одна ячейка или всё выделенное) —
   // решает родитель.
   onPick: (value: string) => void
@@ -2122,7 +2132,7 @@ function listOptions(field: MarkingField, cell: MarkingCell, query: string) {
 
 // Окошко ячейки: выбор из списка сайта (с поиском) или правка текста. Список: стрелки — по пунктам, Enter — выбрать;
 // при вводе подсвечен первый найденный; цифры 1–9 при пустом поиске — N-й предложенный вариант.
-function CellEditor({ field, rows, cell, initialQuery, onPick, onSave, list: manage }: EditorProps) {
+function CellEditor({ field, rows, cell, initialQuery, source, onPick, onSave, list: manage }: EditorProps) {
   const id = useId()
   const text = useRef<HTMLInputElement>(null)
   const search = useRef<HTMLInputElement>(null)
@@ -2227,6 +2237,7 @@ function CellEditor({ field, rows, cell, initialQuery, onPick, onSave, list: man
 
   return <>
     <p className="mk-pop-head"><b>{field.title}</b><span>{rows}</span></p>
+    {source}
     {field.options ? <>
       {/* Вид — как у SearchField (.dir-search), но без него: тот гасит Esc (preventDefault), и окошко бы не закрывалось. */}
       <label className="dir-search">

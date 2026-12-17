@@ -79,10 +79,10 @@ func TestMarkingOptionsAccess(t *testing.T) {
 		for _, tc := range []struct{ role, message string }{
 			{repository.RoleClient, "Менять списки значений может импортер или администратор"},
 			{repository.RoleModerator, "Менять списки значений может импортер или администратор"},
-			{repository.RoleInvoicer, "Раздел «Маркировки» доступен импортерам, клиентам, модераторам и администратору"},
-			{repository.RoleTranslator, "Раздел «Маркировки» доступен импортерам, клиентам, модераторам и администратору"},
-			{repository.RoleBroker, "Раздел «Маркировки» доступен импортерам, клиентам, модераторам и администратору"},
-			{repository.RoleAccountant, "Раздел «Маркировки» доступен импортерам, клиентам, модераторам и администратору"},
+			{repository.RoleInvoicer, "Раздел «Маркировки» доступен импортерам, клиентам, поставщикам, модераторам и администратору"},
+			{repository.RoleTranslator, "Раздел «Маркировки» доступен импортерам, клиентам, поставщикам, модераторам и администратору"},
+			{repository.RoleBroker, "Раздел «Маркировки» доступен импортерам, клиентам, поставщикам, модераторам и администратору"},
+			{repository.RoleAccountant, "Раздел «Маркировки» доступен импортерам, клиентам, поставщикам, модераторам и администратору"},
 		} {
 			server, repo = markingServer(tc.role)
 			response := markingSend(server, route.method, route.path, route.body)

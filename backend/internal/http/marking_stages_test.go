@@ -320,6 +320,56 @@ func TestMarkingStagesNotSavedWithTable(t *testing.T) {
 	}
 }
 
+// Номер коробки: выдаётся при первой выдаче кодов по порядку строк таблицы (не запроса), только строкам без номера;
+// снятие статуса и повторная выдача его не меняют, сохранение таблицы (старая копия или подделка) не трогает.
+func TestMarkingBoxNo(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	table := stagesPairs(t, map[int]string{7: "2"})
+	id := addFile(t, repo, "заказ.xlsx", table, "")
+	boxes := func(name string, want [3]int64) {
+		t.Helper()
+		rows := storedRows(t, repo, id)
+		if got := [3]int64{rows[5].BoxNo, rows[6].BoxNo, rows[7].BoxNo}; got != want {
+			t.Errorf("%s: номера %v, ждали %v", name, got, want)
+		}
+	}
+	put := func(body string) string {
+		t.Helper()
+		response := stagesPut(server, id, body)
+		decodeFile(t, response, http.StatusOK)
+		return response.Body.String()
+	}
+	if body := put(`{"rows":[7,5],"stage":"received"}`); !strings.Contains(body, `"boxNo":15271`) {
+		t.Errorf("номера нет в ответе: %s", body)
+	}
+	boxes("выдача 7 и 5", [3]int64{15271, 0, 15272})
+	put(`{"rows":[6],"stage":"processing"}`)
+	boxes("на обработке", [3]int64{15271, 0, 15272})
+	put(`{"all":true,"stage":"received"}`)
+	boxes("выдача всем", [3]int64{15271, 15273, 15272})
+	put(`{"rows":[5],"stage":""}`)
+	put(`{"rows":[7],"stage":"rejected","note":"брак"}`)
+	boxes("снятие и отклонение", [3]int64{15271, 15273, 15272})
+	put(`{"rows":[5,7],"stage":"received"}`)
+	boxes("повторная выдача", [3]int64{15271, 15273, 15272})
+	if repo.boxNo != 15273 {
+		t.Errorf("лишние номера: последний %d", repo.boxNo)
+	}
+
+	var forged []marking.Row
+	if err := json.Unmarshal([]byte(table), &forged); err != nil {
+		t.Fatal(err)
+	}
+	forged[0].BoxNo = 1
+	encoded, _ := json.Marshal(forged)
+	for name, rows := range map[string]string{"старая копия": table, "подделка": string(encoded)} {
+		if response := markingSend(server, http.MethodPut, markingPath(id), `{"sheet":"Sheet1","rows":`+rows+`}`); response.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", name, response.Code, response.Body.String())
+		}
+		boxes(name, [3]int64{15271, 15273, 15272})
+	}
+}
+
 // Повторная отправка снимает отклонение строк (статус, причину, счётчик), полученные остаются; возврат и отзыв статусы не
 // трогают.
 func TestMarkingStagesSubmit(t *testing.T) {
@@ -572,7 +622,7 @@ func noMarks(t *testing.T, name string, repo *markingRepository, id int64) {
 	}
 	for _, target := range targets {
 		body := markingGet(client, target).Body.String()
-		for _, part := range []string{`"marks":`, `"stage":"received"`} {
+		for _, part := range []string{`"marks":`, `"boxNo":`, `"stage":"received"`} {
 			if strings.Contains(body, part) {
 				t.Errorf("%s: GET %s: есть %s", name, target, part)
 			}
@@ -793,6 +843,55 @@ func TestMarkingMarksResubmit(t *testing.T) {
 	}
 }
 
+// Имитация модерации (временно): заказ клиента после отправки получает коды всем строкам по «Итого пар», номер коробки
+// и статус «получено», маркировки открыты клиенту; заказы импортера и поставщика остаются без кодов. Повторная отправка
+// после возврата (новых кодов выдавать нечему — ошибка проверки имитации) проходит: коды те же, маркировки снова открыты.
+func TestMarkingSubmitModerationImitation(t *testing.T) {
+	for _, tc := range []struct {
+		name, role string
+		issued     bool
+	}{
+		{"клиент", repository.RoleClient, true},
+		{"импортер", repository.RoleImporter, false},
+		{"поставщик", repository.RoleSupplier, false},
+	} {
+		_, repo := markingServer(tc.role)
+		repo.users[1] = repository.User{ID: 1, Name: "Владелец", Role: tc.role}
+		id := addFile(t, repo, "заказ.xlsx", ruleAskRow(t), "")
+		owner := moderateNow(withChecker(as(repo, 1, tc.role), repo))
+		if response := markingSend(owner, http.MethodPost, markingPath(id)+"/check", ""); response.Code != http.StatusOK {
+			t.Fatalf("%s, проверка: %d %s", tc.name, response.Code, response.Body.String())
+		}
+		if response := markingSend(owner, http.MethodPost, markingPath(id)+"/submit", ""); !markingDone(response) || repo.files[id].SentCount != 1 {
+			t.Fatalf("%s, отправка: %d %s", tc.name, response.Code, response.Body.String())
+		}
+		row := storedRows(t, repo, id)[2]
+		if !tc.issued {
+			if row.Stage != "" || len(repo.codes) != 0 || repo.files[id].MarksOpenedAt != nil {
+				t.Errorf("%s: выдано без модерации: %+v, кодов %d", tc.name, row, len(repo.codes))
+			}
+			continue
+		}
+		view := decodeMarks(t, markingGet(owner, markingPath(id)))
+		if view.MarksOpenedAt == nil || view.row(2).Stage != marking.StageReceived || view.row(2).Marks != 1 || view.row(2).BoxNo != 15271 {
+			t.Errorf("%s: клиент видит %+v", tc.name, view)
+		}
+		codes := rowCodes(t, owner, id, 2)
+		if len(codes) != 1 || len(codes[0]) != 31 {
+			t.Errorf("%s: коды клиента %v", tc.name, codes)
+		}
+		if response := markingSend(as(repo, 5, repository.RoleAdmin), http.MethodPost, markingPath(id)+"/return", ""); !markingDone(response) {
+			t.Fatalf("%s, возврат: %d %s", tc.name, response.Code, response.Body.String())
+		}
+		if response := markingSend(owner, http.MethodPost, markingPath(id)+"/submit", ""); !markingDone(response) || repo.files[id].SentCount != 1 {
+			t.Fatalf("%s, повторная отправка: %d %s", tc.name, response.Code, response.Body.String())
+		}
+		if view := decodeMarks(t, markingGet(owner, markingPath(id))); view.MarksOpenedAt == nil || !slices.Equal(rowCodes(t, owner, id, 2), codes) || len(repo.codes) != 1 {
+			t.Errorf("%s, после повторной отправки: %+v, кодов %d", tc.name, view, len(repo.codes))
+		}
+	}
+}
+
 // Смена листа открытого заказа: доступ клиента закрыт, прежних кодов нет.
 func TestMarkingMarksClosedBySheet(t *testing.T) {
 	noTempLeft(t)
@@ -865,5 +964,76 @@ func TestMarkingStaffOwnMarks(t *testing.T) {
 		if counts := stageCounts(t, owner, tc.id); counts != [3]int{0, 1, 0} || len(rowCodes(t, owner, tc.id, 2)) != 1 {
 			t.Errorf("%s: счётчики %v", tc.name, counts)
 		}
+	}
+}
+
+// Заказ поставщика ведётся как заказ клиента до модерации: отправленный — только чтение (409), без полей правила и без
+// кодов; импортер его видит, берёт, ставит статусы и возвращает, но «Открыть клиенту» — 409 (открывать некому), и
+// коды поставщику не отдаются; после возврата поставщик снова правит, а статусы на неотправленном — 409.
+func TestMarkingSupplierOrder(t *testing.T) {
+	repo, _ := assigneeSetup(t)
+	repo.users[1] = repository.User{ID: 1, Name: "Поставщик", Role: repository.RoleSupplier}
+	id := addFile(t, repo, "заказ.xlsx", ruleAskRow(t), "")
+	path := markingPath(id)
+	supplier := withChecker(as(repo, 1, repository.RoleSupplier), repo)
+	if response := markingSend(supplier, http.MethodPost, path+"/check", ""); response.Code != http.StatusOK {
+		t.Fatalf("проверка: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingSend(supplier, http.MethodPost, path+"/submit", ""); !markingDone(response) || repo.files[id].SentCount != 1 {
+		t.Fatalf("отправка: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingSend(supplier, http.MethodPost, path+"/withdraw", ""); !markingDone(response) || repo.files[id].SentCount != 0 {
+		t.Fatalf("отзыв: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingSend(supplier, http.MethodPost, path+"/submit", ""); !markingDone(response) {
+		t.Fatalf("повторная отправка: %d %s", response.Code, response.Body.String())
+	}
+	before := *repo.files[id]
+	if response := markingSend(supplier, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+ruleAskRow(t)+`}`); response.Code != http.StatusConflict ||
+		!strings.Contains(response.Body.String(), "Заказ на модерации: изменения недоступны") || !reflectEqualFile(before, *repo.files[id]) {
+		t.Errorf("PUT отправленного: %d %s", response.Code, response.Body.String())
+	}
+
+	importer := as(repo, 2, repository.RoleImporter)
+	if items := markingList(t, importer); !slices.ContainsFunc(items, func(item repository.MarkingFileSummary) bool { return item.ID == id && item.Free }) {
+		t.Errorf("импортер не видит свободный заказ поставщика: %+v", items)
+	}
+	if response := markingSend(importer, http.MethodPost, path+"/take", ""); !markingDone(response) || !sameID(repo.files[id].AssigneeID, new(int64(2))) {
+		t.Fatalf("взять: %d %s", response.Code, response.Body.String())
+	}
+	decodeFile(t, stagesPut(importer, id, `{"rows":[2],"stage":"received"}`), http.StatusOK)
+	if len(repo.codes) == 0 {
+		t.Fatal("коды не выданы")
+	}
+	if response := openMarks(importer, id); response.Code != http.StatusConflict ||
+		!strings.Contains(response.Body.String(), "Заказ загрузил не клиент: открывать некому") || repo.files[id].MarksOpenedAt != nil {
+		t.Errorf("открыть заказ поставщика: %d %s", response.Code, response.Body.String())
+	}
+
+	response := markingGet(supplier, path)
+	if view := decodeMarks(t, response); ruleKeysIn(response.Body.String()) != nil || view.ClientOrder || view.row(2).Stage == marking.StageReceived {
+		t.Errorf("GET поставщика: %s", response.Body.String())
+	}
+	if codes := rowCodes(t, supplier, id, 2); len(codes) != 0 {
+		t.Errorf("коды поставщику: %v", codes)
+	}
+	for _, target := range []string{path, path + "/marks/2", "/api/marking/files"} {
+		body := markingGet(supplier, target).Body.String()
+		for _, code := range repo.codes {
+			if strings.Contains(body, code.Code[:18]) {
+				t.Errorf("GET %s: есть код", target)
+			}
+		}
+	}
+
+	if response := markingSend(importer, http.MethodPost, path+"/return", ""); !markingDone(response) || repo.files[id].SentCount != 0 {
+		t.Fatalf("вернуть: %d %s", response.Code, response.Body.String())
+	}
+	if response := markingSend(supplier, http.MethodPut, path, `{"sheet":"Sheet1","rows":`+ruleAskRow(t)+`}`); response.Code != http.StatusOK {
+		t.Errorf("PUT после возврата: %d %s", response.Code, response.Body.String())
+	}
+	if response := stagesPut(as(repo, 5, repository.RoleAdmin), id, `{"rows":[2],"stage":"processing"}`); response.Code != http.StatusConflict ||
+		!strings.Contains(response.Body.String(), "Заказ не отправлен на модерацию") {
+		t.Errorf("статусы на возвращённом заказе поставщика: %d %s", response.Code, response.Body.String())
 	}
 }

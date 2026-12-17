@@ -59,14 +59,12 @@ export const roleLabels: Record<Role, string> = {
 // Остальные работают в калькуляторах, а справочники только просматривают.
 export const isAdmin = (user: User) => user.role === 'admin'
 
-// Клиенту открыт только раздел «Маркировки»: свои заказы, отправка на модерацию импортеру.
-export const onlyMarking = (user: User) => user.role === 'client'
+// Клиенту и поставщику открыт только раздел «Маркировки»: свои заказы, отправка на модерацию импортеру; заказ они ведут
+// одинаково. «Склад» (передачи, коды) — только клиенту: там проверка user.role === 'client'.
+export const onlyMarking = (user: User) => user.role === 'client' || user.role === 'supplier'
 
 // Логистике (cargo) открыты только «Передачи»: коды, которые ей отправили клиенты со склада, — принять, отклонить, скачать принятые.
 export const onlyShipments = (user: User) => user.role === 'cargo'
-
-// Поставщику разделы пока не открыты: сервер пускает его только ко входу, /api/auth/me и выходу.
-export const noSections = (user: User) => user.role === 'supplier'
 
 // Шесть разделов ниже открываются по роли, а администратор может добавить или закрыть их сотруднику (sectionOpen).
 
@@ -77,9 +75,9 @@ export const canTranslate = opens('translator')
 // меняет только администратор.
 export const canUseNCT = opens('nct')
 
-// «Маркировки» — импортерам, модераторам, клиентам и администратору (на сервере — requireMarking). Импортеру, кроме
-// маркировок, доступны только главная (чат справки) и «Коды ТН ВЭД»; модератору — всё, что инвойсеру; клиенту — только маркировки.
-export const canMark = (user: User) => user.role === 'admin' || user.role === 'importer' || user.role === 'moderator' || user.role === 'client'
+// «Маркировки» — импортерам, модераторам, клиентам, поставщикам и администратору (на сервере — requireMarking). Импортеру, кроме
+// маркировок, доступны только главная (чат справки) и «Коды ТН ВЭД»; модератору — всё, что инвойсеру; клиенту и поставщику — только маркировки.
+export const canMark = (user: User) => user.role === 'admin' || user.role === 'importer' || user.role === 'moderator' || onlyMarking(user)
 
 // Сметы — по роли всем, кроме переводчика, бухгалтера, импортера, клиента, логистики и поставщика (на сервере — requireEstimates).
 export const canEstimate = opens('estimates')

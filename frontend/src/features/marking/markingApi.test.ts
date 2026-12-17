@@ -74,7 +74,7 @@ describe('markingApi.file', () => {
     fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', fields: [], rows: [] }))
 
     expect(await markingApi.file(12)).toMatchObject({ ai: { used: [], error: '' }, check: null, hasSource: false, photoKinds: true, sent: false, createdBy: null, returnedAt: null,
-      clientOrder: false, marksOpenedAt: null, importerId: null, importerName: '', free: false })
+      clientOrder: false, marksOpenedAt: null, clientId: null, clientName: '', importerId: null, importerName: '', free: false })
   })
 
   it('кто ведёт заказ и свободен ли он — из ответа', async () => {
@@ -149,7 +149,7 @@ describe('markingApi.files', () => {
 
     expect(await markingApi.files()).toEqual([{ id: 3, name: 'заказ.xlsx', sheet: '', rows: 0, ready: 0, waiting: 0, ask: 0, checked: false, remarks: 0,
       checkedRows: 0, sent: 0, processing: 0, received: 0, rejected: 0,
-      hasSource: false, createdBy: null, returnedAt: null, createdByName: '', createdAt: '', aiSkipped: false, shipped: 0, shippedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, importerId: null, importerName: '', free: false }])
+      hasSource: false, createdBy: null, returnedAt: null, createdByName: '', clientId: null, clientName: '', createdAt: '', aiSkipped: false, shipped: 0, shippedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, importerId: null, importerName: '', free: false }])
   })
 
   it('кто ведёт заказ и свободен ли он — из ответа', async () => {
@@ -173,11 +173,22 @@ describe('markingApi.files', () => {
   })
 })
 
+describe('markingApi.clients', () => {
+  it('GET /api/marking/clients; не список — пусто', async () => {
+    fetchMock.mockResolvedValue(json([{ id: 5, name: 'ИП Сёмин' }]))
+    expect(await markingApi.clients()).toEqual([{ id: 5, name: 'ИП Сёмин' }])
+    expect(sent()).toMatchObject({ url: '/api/marking/clients', method: 'GET' })
+
+    fetchMock.mockResolvedValue(json(null))
+    expect(await markingApi.clients()).toEqual([])
+  })
+})
+
 describe('markingApi.createFile', () => {
   it('multipart: file и лист, без клиента', async () => {
     fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', fields: [], rows: [] }, 201))
 
-    const created = await markingApi.createFile(new File(['xlsx'], 'заказ.xlsx'), 'Лист1')
+    const created = await markingApi.createFile(new File(['xlsx'], 'заказ.xlsx'), { sheet: 'Лист1' })
 
     expect(created.id).toBe(12)
     const request = sent()
@@ -185,7 +196,17 @@ describe('markingApi.createFile', () => {
     expect(request.method).toBe('POST')
     const form = request.body as FormData
     expect((form.get('file') as File).name).toBe('заказ.xlsx')
-    expect(form.has('client')).toBe(false)
+    expect(form.has('clientId')).toBe(false)
+    expect(form.get('sheet')).toBe('Лист1')
+  })
+
+  it('clientId — полем формы вместе с листом', async () => {
+    fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', fields: [], rows: [] }, 201))
+
+    await markingApi.createFile(new File(['xlsx'], 'заказ.xlsx'), { sheet: 'Лист1', clientId: 5 })
+
+    const form = sent().body as FormData
+    expect(form.get('clientId')).toBe('5')
     expect(form.get('sheet')).toBe('Лист1')
   })
 

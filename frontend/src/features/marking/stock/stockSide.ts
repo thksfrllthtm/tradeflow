@@ -110,7 +110,8 @@ export const clientSide: StockSide = {
   // Склад пуст — заказы нужны, чтобы отличить «заказ в работе» от «заказов нет».
   load: () => Promise.all([shipmentsApi.stock(), shipmentsApi.shipments()])
     .then(async ([rows, shipments]) => ({ rows, shipments, hasOrders: rows.length > 0 || (await markingApi.files()).length > 0 })),
-  loadFile: (fileId) => Promise.all([markingApi.file(fileId), shipmentsApi.stock()]).then(([file, rows]) => ({ file, rows })),
+  // Склад клиента: клиент заказа — он сам, в шапке файла его имени нет.
+  loadFile: (fileId) => Promise.all([markingApi.file(fileId), shipmentsApi.stock()]).then(([file, rows]) => ({ file: { ...file, clientName: '' }, rows })),
   send: (to, items, requestKey) => shipmentsApi.send(to, items, requestKey),
   byKey: (requestKey) => shipmentsApi.byKey(requestKey),
 }
