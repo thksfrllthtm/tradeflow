@@ -91,7 +91,8 @@ func hasCyrillic(text string) bool {
 }
 
 // splitManufacturer: ` "SHENZHEN JASIC СО., LTD.", Китай` → название из кавычек и страна после запятой.
-// Без кавычек — всё до последней запятой и страна после неё.
+// Без кавычек — всё до последней запятой и страна после неё, если после запятой не форма собственности
+// («Huairen Porcelain Co., Ltd.» — страны нет, название целиком).
 func splitManufacturer(value string) (name, country string) {
 	value = strings.TrimSpace(value)
 	open := strings.IndexAny(value, `"«“`)
@@ -108,9 +109,18 @@ func splitManufacturer(value string) (name, country string) {
 		}
 	}
 	if comma := strings.LastIndex(value, ","); comma >= 0 {
-		return strings.TrimSpace(value[:comma]), strings.TrimSpace(value[comma+1:])
+		tail := strings.TrimSpace(value[comma+1:])
+		if !legalForms[strings.ToLower(strings.Trim(Latinize(tail), ". "))] {
+			return strings.TrimSpace(value[:comma]), tail
+		}
 	}
 	return value, ""
+}
+
+// legalForms — формы собственности, которые стоят после запятой в названии и страной не являются.
+var legalForms = map[string]bool{
+	"ltd": true, "co": true, "co., ltd": true, "llc": true, "inc": true, "limited": true, "corp": true,
+	"gmbh": true, "ag": true, "s.a": true, "s.r.l": true, "plc": true, "тоо": true, "ооо": true, "ао": true, "зао": true,
 }
 
 // lookalikes — кириллические буквы, неотличимые от латинских (строчные — только те, что совпадают начертанием).

@@ -139,6 +139,11 @@ func TestSplitManufacturer(t *testing.T) {
 		{`«Ningbo Co., Ltd», Китай`, "Ningbo Co., Ltd", "Китай"},
 		{`Ningbo Tools Co., Ltd, Китай`, "Ningbo Tools Co., Ltd", "Китай"},
 		{`Ningbo`, "Ningbo", ""},
+		// инвойс US-04: страна только в шапке, в колонке — название с формой собственности после запятой
+		{`Huairen Tuоbo Рorcelain IndustryCo., Ltd.`, "Huairen Tuоbo Рorcelain IndustryCo., Ltd.", ""},
+		{`Ningbo Tools Co., LTD`, "Ningbo Tools Co., LTD", ""},
+		{`Ningbo Tools Co., Ltd., Китай`, "Ningbo Tools Co., Ltd.", "Китай"},
+		{`Ромашка, ТОО`, "Ромашка, ТОО", ""},
 	}
 	for _, c := range cases {
 		if name, country := splitManufacturer(c.in); name != c.name || country != c.country {
