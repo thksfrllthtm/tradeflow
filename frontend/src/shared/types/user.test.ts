@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canCeramics, canChangeAccess, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, onlyMarking, onlyShipments, Role, roleLabels, User } from './user'
+import { canCeramics, canChangeAccess, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, noSections, onlyMarking, onlyShipments, Role, roleLabels, User } from './user'
 
 const as = (role: Role): User => ({ id: 1, name: 'Сотрудник', email: 'user@example.com', role })
 
@@ -80,12 +80,13 @@ describe('доступ поверх роли', () => {
     expect(canEstimate(withAccess('admin', { estimates: false }))).toBe(true)
     expect(canEstimate(withAccess('client', { estimates: true }))).toBe(false)
     expect(canTranslate(withAccess('cargo', { translator: true }))).toBe(false)
+    expect(canEstimate(withAccess('supplier', { estimates: true }))).toBe(false)
   })
   it('без записей — как у роли', () => {
     expect([canEstimate(withAccess('broker', null)), canCeramics(withAccess('broker', {})), canTranslate(as('translator')), canUseNCT(as('accountant'))]).toEqual([true, false, true, true])
   })
   it('менять доступ можно всем, кроме администратора, клиента и карго', () => {
-    for (const role of ['admin', 'client', 'cargo'] as const) expect(canChangeAccess(role)).toBe(false)
+    for (const role of ['admin', 'client', 'cargo', 'supplier'] as const) expect(canChangeAccess(role)).toBe(false)
     for (const role of ['invoicer', 'translator', 'broker', 'accountant', 'importer', 'moderator'] as const) expect(canChangeAccess(role)).toBe(true)
   })
 })
@@ -96,9 +97,22 @@ describe('карго', () => {
     expect([canMark(cargo), canEstimate(cargo), canCeramics(cargo), canSeeCodeBase(cargo), canUtilFee(cargo), canExportCheck(cargo), canTranslate(cargo), canUseNCT(cargo), onlyMarking(cargo)])
       .toEqual([false, false, false, false, false, false, false, false, false])
     expect(onlyShipments(cargo)).toBe(true)
-    expect(roleLabels.cargo).toBe('Карго')
+    expect(roleLabels.cargo).toBe('Логистика')
   })
   it('у остальных ролей onlyShipments нет', () => {
     for (const role of ['admin', 'invoicer', 'translator', 'broker', 'accountant', 'importer', 'moderator', 'client'] as const) expect(onlyShipments(as(role))).toBe(false)
+  })
+})
+
+describe('поставщик', () => {
+  it('разделов пока нет: ни один не открыт, записи администратора не действуют', () => {
+    const supplier = { ...as('supplier'), access: { estimates: true, util_fee: true, ceramics: true, export_check: true, translator: true, nct: true } }
+    expect([canMark(supplier), canEstimate(supplier), canCeramics(supplier), canSeeCodeBase(supplier), canUtilFee(supplier), canExportCheck(supplier), canTranslate(supplier), canUseNCT(supplier), onlyMarking(supplier), onlyShipments(supplier)])
+      .toEqual([false, false, false, false, false, false, false, false, false, false])
+    expect(noSections(supplier)).toBe(true)
+    expect(roleLabels.supplier).toBe('Поставщик')
+  })
+  it('у остальных ролей noSections нет', () => {
+    for (const role of ['admin', 'invoicer', 'translator', 'broker', 'accountant', 'importer', 'moderator', 'client', 'cargo'] as const) expect(noSections(as(role))).toBe(false)
   })
 })

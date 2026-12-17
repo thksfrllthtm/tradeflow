@@ -192,14 +192,14 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
                   <th className="mkl-client-col">Клиент</th>
                   {staff && <th className="mkl-importer-col">Импортер</th>}
                   <th className="mkl-file-col">Файл</th>
-                  {/* Мягкий перенос в длинных словах: «Модери-ровано» в колонке 64px (hyphens: auto в Chrome без словаря не работает). */}
-                  {STAGE_TITLES.map((title) => <th key={title} className="mkl-stage-col">{title.replace(/(Модери|созда|полу|импор)/, '$1\u00AD')}</th>)}
+                  {/* Мягкий перенос в длинных словах: «Модери-ровано» в колонке 60px (hyphens: auto в Chrome без словаря не работает). */}
+                  {STAGE_TITLES.map((title) => <th key={title} className="mkl-stage-col">{title.replace(/(Модери|созда|полу|нане|импор)/, '$1\u00AD')}</th>)}
                   <th className="mkl-attention-col">Внимание</th>
                   <th className="mkl-state-col">Статус</th>
                   <th className="mkl-menu-col" aria-label="Удаление" />
                 </tr></thead>
                 <tbody>
-                  {shown.length === 0 ? <EmptyRow colSpan={staff ? 15 : 14}>{loading ? 'Загружаем…' : undefined}</EmptyRow>
+                  {shown.length === 0 ? <EmptyRow colSpan={staff ? 16 : 15}>{loading ? 'Загружаем…' : undefined}</EmptyRow>
                     : shown.map((item, index) => {
                       const state = orderBadge(item)
                       const attention = orderAttention(item)
@@ -254,7 +254,7 @@ function createdText(iso: string, now: Date) {
 // Процент этапа: 100 — только когда пройден целиком, начатый — не меньше 1 (315 из 316 — 99%, 1 из 316 — 1%).
 const percent = (done: number, total: number) => done <= 0 || total <= 0 ? 0 : done >= total ? 100 : Math.min(99, Math.max(1, Math.round(done / total * 100)))
 
-// Восемь ячеек этапов: число строк, под ним полоска и процент; подробности этапа (stageDetails) — в подсказке.
+// Девять ячеек этапов: число строк, под ним полоска и процент; подробности этапа (stageDetails) — в подсказке.
 function Stages({ item }: { item: MarkingFileSummary }) {
   const details = stageDetails(item)
   return orderStages(item).map((stage, index) => <td key={index} className="mkl-stage-col">

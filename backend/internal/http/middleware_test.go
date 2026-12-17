@@ -197,6 +197,48 @@ func TestValidRoleImporterAndClient(t *testing.T) {
 	}
 }
 
+// Поставщику пока открыт только вход: любой другой раздел — 403 белого списка, записи администратора не действуют.
+func TestSupplierOnlySignsIn(t *testing.T) {
+	if !repository.ValidRole("supplier") || repository.RoleSupplier != "supplier" {
+		t.Fatal("роль supplier недопустима")
+	}
+	supplier, _ := markingServer(repository.RoleSupplier)
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, "/api/marking/files"},
+		{http.MethodPost, "/api/marking/files"},
+		{http.MethodGet, "/api/marking/files/1"},
+		{http.MethodGet, "/api/marking/stock"},
+		{http.MethodGet, "/api/marking/shipments"},
+		{http.MethodPost, "/api/marking/shipments"},
+		{http.MethodGet, "/api/marking/cargo-stock"},
+		{http.MethodGet, "/api/marking/importer-shipments"},
+		{http.MethodGet, "/api/goods-estimates"},
+		{http.MethodGet, "/api/hints"},
+		{http.MethodGet, "/api/tnved-nomenclature"},
+		{http.MethodGet, "/api/code-decisions"},
+		{http.MethodGet, "/api/util-fee"},
+		{http.MethodGet, "/api/employees"},
+		{http.MethodGet, "/api/translator/documents"},
+		{http.MethodGet, "/api/nct/status"},
+	} {
+		response := serveMarking(supplier, true, httptest.NewRequest(route.method, route.path, strings.NewReader("{}")))
+		if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), `"code":"forbidden"`) {
+			t.Errorf("поставщик %s %s: %d %s", route.method, route.path, response.Code, response.Body.String())
+		}
+	}
+	if response := markingGet(supplier, "/api/auth/me"); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"role":"supplier"`) {
+		t.Errorf("поставщик GET /api/auth/me: %d %s", response.Code, response.Body.String())
+	}
+	// Выход — без requireUser (роль не проверяется), белый список его тоже пропускает.
+	if !sectionAllowed(repository.User{Role: repository.RoleSupplier}, http.MethodPost, "/api/auth/logout") {
+		t.Error("поставщику закрыт выход")
+	}
+	open := repository.User{Role: repository.RoleSupplier, Access: repository.SectionAccess{repository.SectionEstimates: true}}
+	if open.Can(repository.SectionEstimates) || sectionAllowed(open, http.MethodGet, "/api/goods-estimates") {
+		t.Error("поставщику открыт раздел записью администратора")
+	}
+}
+
 func TestRequireEstimatesBlocksTranslatorsAccountantsAndImporters(t *testing.T) {
 	for role, want := range map[string]int{
 		repository.RoleAdmin:      http.StatusNoContent,

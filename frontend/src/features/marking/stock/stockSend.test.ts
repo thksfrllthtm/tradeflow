@@ -43,17 +43,17 @@ describe('итог отправки', () => {
     decidedAt: null, items: [], rejectedBySystem: false, cargoDeleted: false, ...extra,
   })
 
-  it('отправлена — «N кодов отправлены карго Имя»', () => {
-    expect(sendResult(shipment({}))).toEqual({ tone: 'ok', title: '65 кодов отправлены карго Урумчи Логистик', note: 'Карго примет или отклонит передачу. Ответ появится в списке передач.' })
-    expect(sendResult(shipment({ codeCount: 1 })).title).toBe('1 код отправлен карго Урумчи Логистик')
+  it('отправлена — «N кодов отправлены логистике Имя»', () => {
+    expect(sendResult(shipment({}))).toEqual({ tone: 'ok', title: '65 кодов отправлены логистике Урумчи Логистик', note: 'Логистика примет или отклонит передачу. Ответ появится в списке передач.' })
+    expect(sendResult(shipment({ codeCount: 1 })).title).toBe('1 код отправлен логистике Урумчи Логистик')
   })
 
   it('повтор вернул уже решённую передачу — её настоящий статус, а не «отправлены»', () => {
-    expect(sendResult(shipment({ status: 'accepted' }))).toEqual({ tone: 'ok', title: 'Карго Урумчи Логистик уже принял эту передачу, 65 кодов', note: 'Коды у карго.' })
-    expect(sendResult(shipment({ status: 'rejected', note: 'Не тот рейс' }))).toEqual({ tone: 'error', title: 'Карго Урумчи Логистик отклонил эту передачу, 65 кодов вернулись на склад', note: 'Причина: «Не тот рейс»' })
+    expect(sendResult(shipment({ status: 'accepted' }))).toEqual({ tone: 'ok', title: 'Логистика Урумчи Логистик уже приняла эту передачу, 65 кодов', note: 'Коды у логистики.' })
+    expect(sendResult(shipment({ status: 'rejected', note: 'Не тот рейс' }))).toEqual({ tone: 'error', title: 'Логистика Урумчи Логистик отклонила эту передачу, 65 кодов вернулись на склад', note: 'Причина: «Не тот рейс»' })
     expect(sendResult(shipment({ status: 'rejected', rejectedBySystem: true, codeCount: 1 }))).toEqual({ tone: 'error', title: 'Передача отклонена, 1 код вернулся на склад', note: '' })
     // Причину системы пишет сервер («Карго удалён», «Карго отключён») — в заголовке с маленькой буквы, без кавычек и строки «Причина».
-    expect(sendResult(shipment({ status: 'rejected', rejectedBySystem: true, note: 'Карго отключён' }))).toEqual({ tone: 'error', title: 'Передача отклонена: карго отключён, 65 кодов вернулись на склад', note: '' })
-    expect(sendResult(shipment({ status: 'accepted', cargoDeleted: true })).title).toBe('Карго Урумчи Логистик (удалён) уже принял эту передачу, 65 кодов')
+    expect(sendResult(shipment({ status: 'rejected', rejectedBySystem: true, note: 'Логистика отключена' }))).toEqual({ tone: 'error', title: 'Передача отклонена: логистика отключена, 65 кодов вернулись на склад', note: '' })
+    expect(sendResult(shipment({ status: 'accepted', cargoDeleted: true })).title).toBe('Логистика Урумчи Логистик (удалён) уже приняла эту передачу, 65 кодов')
   })
 })

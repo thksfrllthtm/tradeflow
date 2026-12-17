@@ -172,7 +172,7 @@ describe('TransfersPage: выбор передачи', () => {
     expect(within(card).getByRole('heading', { name: '161 код, Урумчи Логистик' })).toBeTruthy()
     expect(within(card).getByText('Отправлена').parentElement?.textContent).toBe(`Отправлена ${dateTimeText('2026-12-05T08:00:00Z')}`)
     expect(within(card).getByText('Принята').parentElement?.textContent).toBe(`Принята ${dateTimeText('2026-12-05T20:00:00Z')}`)
-    expect(within(card).getByText('Коды у карго.')).toBeTruthy()
+    expect(within(card).getByText('Коды у логистики.')).toBeTruthy()
     expect(within(card).queryByText('Причина отказа')).toBeNull()
     expect(within(card).queryByRole('button', { name: 'Отправить снова' })).toBeNull()
 
@@ -199,7 +199,7 @@ describe('TransfersPage: выбор передачи', () => {
     expect(within(card).getByText('Отправлена')).toBeTruthy()
     expect(within(card).queryByText('Отклонена')).toBeNull()
     expect(within(card).queryByText('Принята')).toBeNull()
-    expect(within(card).getByText('Карго примет или отклонит передачу. Отменить её нельзя.')).toBeTruthy()
+    expect(within(card).getByText('Логистика примет или отклонит передачу. Отменить её нельзя.')).toBeTruthy()
     expect(within(card).queryByRole('button', { name: 'Отправить снова' })).toBeNull()
   })
 
@@ -235,7 +235,7 @@ describe('TransfersPage: «Отправить снова»', () => {
     expect(within(card).getByRole('heading', { name: '64 кода, Урумчи Логистик' })).toBeTruthy()
     expect(within(card).getByText('Отклонена').parentElement?.textContent).toBe(`Отклонена ${dateTimeText('2026-12-11T20:00:00Z')}`)
     expect(within(card).getByText('Причина отказа').nextElementSibling?.textContent).toBe(REASON)
-    expect(within(card).getByText('Коды вернулись на склад, их можно отправить снова этому или другому карго. Сейчас на складе 40 из 64 кодов этой передачи — снова уйдут только они.')).toBeTruthy()
+    expect(within(card).getByText('Коды вернулись на склад, их можно отправить снова этой или другой логистике. Сейчас на складе 40 из 64 кодов этой передачи — снова уйдут только они.')).toBeTruthy()
 
     await actor.click(within(card).getByRole('button', { name: 'Отправить снова' }))
 
@@ -256,7 +256,7 @@ describe('TransfersPage: «Отправить снова»', () => {
 
   it('все коды на складе — без строки «Сейчас на складе»; один код из многих — «уйдёт только он»', async () => {
     await openAt('/marking/stock/transfers?id=5')
-    expect(within(details()).getByText('Коды вернулись на склад, их можно отправить снова этому или другому карго.')).toBeTruthy()
+    expect(within(details()).getByText('Коды вернулись на склад, их можно отправить снова этой или другой логистике.')).toBeTruthy()
     cleanup()
 
     stock.mockResolvedValue([row(4, 1, 1)])
@@ -265,8 +265,8 @@ describe('TransfersPage: «Отправить снова»', () => {
   })
 
   it.each([
-    ['принятая', '/marking/stock/transfers?id=4', 'Коды у карго.'],
-    ['ждущая', '/marking/stock/transfers?id=7', 'Карго примет или отклонит передачу. Отменить её нельзя.'],
+    ['принятая', '/marking/stock/transfers?id=4', 'Коды у логистики.'],
+    ['ждущая', '/marking/stock/transfers?id=7', 'Логистика примет или отклонит передачу. Отменить её нельзя.'],
     ['отклонённая, кодов на складе нет', '/marking/stock/transfers?id=2', 'Коды этой передачи уже отправлены снова или их больше нет на складе.'],
   ])('%s — кнопки нет', async (_, path, text) => {
     await openAt(path)
@@ -284,13 +284,13 @@ describe('TransfersPage: «Отправить снова»', () => {
   it.each([
     ['карго удалён', { cargoDeleted: true }, '64 кода, Урумчи Логистик (удалён)'],
     ['отклонена системой', { rejectedBySystem: true }, '64 кода, Урумчи Логистик'],
-  ] as const)('%s — «их можно отправить другому карго»', async (_, extra, title) => {
+  ] as const)('%s — «их можно отправить другой логистике»', async (_, extra, title) => {
     shipments.mockResolvedValue(list().map((one) => one.id === 5 ? { ...one, ...extra } : one))
     await openAt('/marking/stock/transfers?id=5')
 
     const card = details()
     expect(within(card).getByRole('heading', { name: title })).toBeTruthy()
-    expect(within(card).getByText('Коды вернулись на склад, их можно отправить другому карго.')).toBeTruthy()
+    expect(within(card).getByText('Коды вернулись на склад, их можно отправить другой логистике.')).toBeTruthy()
     expect(within(card).getByRole('button', { name: 'Отправить снова' })).toBeTruthy()
     expect(within(rowOf(dateTimeText('2026-12-11T08:00:00Z'))).getByText(title.slice('64 кода, '.length))).toBeTruthy()
   })
@@ -429,8 +429,8 @@ describe('ImporterShipmentsPage', () => {
   it('входящие от карго: столбец «Карго», отправитель; удалённый карго — «(удалён)»; у решённой кнопок нет', async () => {
     const actor = await openPage('importer', '/marking/importer-shipments')
 
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Передачи от карго')
-    expect(within(table()).getByRole('columnheader', { name: 'Карго' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Передачи от логистики')
+    expect(within(table()).getByRole('columnheader', { name: 'Логистика' })).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'Склад' })).toBeNull()
     const card = details()
     expect(within(card).getByRole('heading', { name: '180 кодов, Урумчи Логистик' })).toBeTruthy()
@@ -540,7 +540,7 @@ describe('ImporterShipmentsPage', () => {
     await actor.click(submit)
 
     expect(reject).toHaveBeenCalledWith(12, 'Не тот рейс')
-    expect(await within(details()).findByText('Коды вернулись карго.')).toBeTruthy()
+    expect(await within(details()).findByText('Коды вернулись логистике.')).toBeTruthy()
     expect(within(details()).getByText('Причина отказа').nextElementSibling?.textContent).toBe('Не тот рейс')
     expect(importerShipments).toHaveBeenCalledTimes(2)
   })
@@ -553,7 +553,7 @@ describe('ImporterShipmentsPage', () => {
     await actor.click(within(details()).getByRole('button', { name: 'Принять' }))
 
     expect(await screen.findByText('Передача уже решена')).toBeTruthy()
-    await waitFor(() => expect(within(details()).getByText('Коды вернулись карго.')).toBeTruthy())
+    await waitFor(() => expect(within(details()).getByText('Коды вернулись логистике.')).toBeTruthy())
     expect(importerShipments).toHaveBeenCalledTimes(2)
   })
 })

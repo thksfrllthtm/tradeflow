@@ -102,9 +102,9 @@ async function openFile(fileId: number) {
   await screen.findByRole('table', { name: 'Строки файла' })
   return actor
 }
-const bar = () => screen.getByRole('region', { name: 'Отправка карго' })
+const bar = () => screen.getByRole('region', { name: 'Отправка логистике' })
 const steps = () => within(bar()).getAllByRole('listitem')
-const picker = () => within(bar()).getByRole('button', { name: /^Карго:/ })
+const picker = () => within(bar()).getByRole('button', { name: /^Логистика:/ })
 const dialog = () => screen.getByRole('dialog')
 const sendKey = (call: number) => send.mock.calls[call][2]
 // Неверное количество, которое сверка с остатками не исправит (больше остатка — сверка уменьшает до остатка).
@@ -116,7 +116,7 @@ describe('полоса отправки: шаги', () => {
   it('до выбора — три подсказки без кнопок; текущий шаг — первый', async () => {
     await openStock()
 
-    expect(steps().map((step) => step.textContent)).toEqual(['1Отметьте файлыили откройте файл и выберите отдельные строки', '2Выберите карго', '3Отправьте'])
+    expect(steps().map((step) => step.textContent)).toEqual(['1Отметьте файлыили откройте файл и выберите отдельные строки', '2Выберите логистику', '3Отправьте'])
     expect(within(bar()).queryAllByRole('button')).toEqual([])
     expect(steps().map((step) => step.getAttribute('aria-current'))).toEqual(['step', null, null])
   })
@@ -148,13 +148,13 @@ describe('полоса отправки: шаги', () => {
     expect([stockSelection.get(), stockSelection.cargo()]).toEqual([{}, URUMQI])
   })
 
-  it('карго нет в системе — «Карго пока нет, обратитесь в TradeFlow», отправить нельзя', async () => {
+  it('карго нет в системе — «Логистики пока нет, обратитесь в TradeFlow», отправить нельзя', async () => {
     cargos.mockResolvedValue([])
     pick65()
     await openStock()
     await settle()
 
-    expect(within(steps()[1]).getByText('Карго пока нет, обратитесь в TradeFlow')).toBeTruthy()
+    expect(within(steps()[1]).getByText('Логистики пока нет, обратитесь в TradeFlow')).toBeTruthy()
     expect(within(bar()).queryByRole('button', { name: /Отправить/ })).toBeNull()
     expect(within(steps()[2]).getByText('Отправьте')).toBeTruthy()
   })
@@ -165,10 +165,10 @@ describe('полоса отправки: карго', () => {
     pick65()
     const actor = await openStock()
     expect(steps().map((step) => step.getAttribute('aria-current'))).toEqual([null, 'step', null])
-    expect(picker().getAttribute('aria-label')).toBe('Карго: не выбрано')
+    expect(picker().getAttribute('aria-label')).toBe('Логистика: не выбрано')
 
     await actor.click(within(bar()).getByRole('button', { name: 'Отправить 65 кодов' }))
-    expect(within(bar()).getByText('Сначала выберите карго. Одна передача идёт одному карго.')).toBeTruthy()
+    expect(within(bar()).getByText('Сначала выберите логистику. Одна передача идёт одной логистике.')).toBeTruthy()
     expect([picker().getAttribute('aria-expanded'), picker().classList.contains('warn')]).toEqual(['true', true])
     expect(document.activeElement).toBe(within(bar()).getByRole('radio', { name: 'Урумчи Логистик' }))
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -176,11 +176,11 @@ describe('полоса отправки: карго', () => {
     await actor.click(within(bar()).getByRole('radio', { name: 'Хоргос Карго' }))
     expect(within(bar()).queryByRole('radiogroup')).toBeNull()
     expect(document.activeElement).toBe(picker())
-    expect([picker().getAttribute('aria-label'), picker().getAttribute('aria-expanded'), picker().classList.contains('warn')]).toEqual(['Карго: Хоргос Карго', 'false', false])
+    expect([picker().getAttribute('aria-label'), picker().getAttribute('aria-expanded'), picker().classList.contains('warn')]).toEqual(['Логистика: Хоргос Карго', 'false', false])
     expect(steps().map((step) => step.getAttribute('aria-current'))).toEqual([null, null, 'step'])
 
     await actor.click(within(bar()).getByRole('button', { name: 'Отправить 65 кодов' }))
-    expect(dialog().textContent).toContain('Отправить 65 кодов из 2 файлов карго Хоргос Карго?')
+    expect(dialog().textContent).toContain('Отправить 65 кодов из 2 файлов логистике Хоргос Карго?')
   })
 
   it('обычное открытие списка — без подсказки; Esc закрывает и возвращает фокус на кнопку; выбор общий со страницей файла', async () => {
@@ -188,8 +188,8 @@ describe('полоса отправки: карго', () => {
     const actor = await openStock()
 
     await actor.click(picker())
-    expect(within(bar()).getByRole('radiogroup', { name: 'Карго' })).toBeTruthy()
-    expect(within(bar()).queryByText(/Сначала выберите карго/)).toBeNull()
+    expect(within(bar()).getByRole('radiogroup', { name: 'Логистика' })).toBeTruthy()
+    expect(within(bar()).queryByText(/Сначала выберите логистику/)).toBeNull()
     expect(picker().classList.contains('warn')).toBe(false)
     await actor.keyboard('{Escape}')
     expect(within(bar()).queryByRole('radiogroup')).toBeNull()
@@ -199,7 +199,7 @@ describe('полоса отправки: карго', () => {
     await actor.click(within(bar()).getByRole('radio', { name: 'Урумчи Логистик' }))
     cleanup()
     await openFile(3)
-    expect(picker().getAttribute('aria-label')).toBe('Карго: Урумчи Логистик')
+    expect(picker().getAttribute('aria-label')).toBe('Логистика: Урумчи Логистик')
   })
 
   it('стрелки и «щелчок» с клавиатуры меняют карго, список открыт; Enter — выбор и закрытие, фокус на кнопке', async () => {
@@ -226,18 +226,18 @@ describe('полоса отправки: карго', () => {
     await openStock()
     await settle()
 
-    expect(picker().getAttribute('aria-label')).toBe('Карго: Урумчи Логистик')
+    expect(picker().getAttribute('aria-label')).toBe('Логистика: Урумчи Логистик')
     expect(steps()[2].getAttribute('aria-current')).toBe('step')
   })
 
-  it('список карго не загрузился — «Не удалось загрузить карго» и «Повторить»', async () => {
+  it('список карго не загрузился — «Не удалось загрузить логистики» и «Повторить»', async () => {
     cargos.mockRejectedValueOnce(new Error('сеть'))
     pick65()
     const actor = await openStock()
     await settle()
 
     await actor.click(picker())
-    expect(within(bar()).getByText('Не удалось загрузить карго')).toBeTruthy()
+    expect(within(bar()).getByText('Не удалось загрузить логистики')).toBeTruthy()
     await actor.click(within(bar()).getByRole('button', { name: 'Повторить' }))
     expect(await within(bar()).findByRole('radio', { name: 'Хоргос Карго' })).toBeTruthy()
     expect(cargos).toHaveBeenCalledTimes(2)
@@ -328,15 +328,15 @@ describe('отправка', () => {
   it('окно: заголовок, по строке на файл в порядке «Склада», «Всего», предупреждение', async () => {
     await openDialog()
 
-    expect(within(dialog()).getByRole('heading', { name: 'Отправить 65 кодов из 2 файлов карго Урумчи Логистик?' })).toBeTruthy()
+    expect(within(dialog()).getByRole('heading', { name: 'Отправить 65 кодов из 2 файлов логистике Урумчи Логистик?' })).toBeTruthy()
     expect(dialog().getAttribute('aria-modal')).toBe('true')
-    const table = within(dialog()).getByRole('table', { name: 'Что уйдёт карго' })
+    const table = within(dialog()).getByRole('table', { name: 'Что уйдёт логистике' })
     expect([...table.querySelectorAll('tbody tr, tfoot tr')].map((tr) => [...tr.children].map((cell) => cell.textContent))).toEqual([
       ['Обувь осень, партия 3.xlsx', 'целиком, 1 строка', '40'],
       ['999-202782销售单(1).xlsx', '2 строки из 3', '25'],
       ['Всего', '', '65'],
     ])
-    expect(within(dialog()).getByText('Отменить передачу после отправки нельзя. Если карго отклонит её, коды вернутся на склад.')).toBeTruthy()
+    expect(within(dialog()).getByText('Отменить передачу после отправки нельзя. Если логистика отклонит её, коды вернутся на склад.')).toBeTruthy()
   })
 
   it('фокус в окне: Tab с последней кнопки — на первую, Shift+Tab — обратно; Esc закрывает, фокус на кнопке полосы', async () => {
@@ -392,8 +392,8 @@ describe('отправка', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     expect([stockSelection.get(), stockSelection.cargo()]).toEqual([{}, null])
     const status = within(bar()).getByRole('status')
-    expect(status.textContent).toContain('65 кодов отправлены карго Урумчи Логистик')
-    expect(status.textContent).toContain('Карго примет или отклонит передачу. Ответ появится в списке передач.')
+    expect(status.textContent).toContain('65 кодов отправлены логистике Урумчи Логистик')
+    expect(status.textContent).toContain('Логистика примет или отклонит передачу. Ответ появится в списке передач.')
     expect(within(status).getByRole('link', { name: 'Открыть передачу' }).getAttribute('href')).toBe('/marking/stock/transfers?id=9')
     expect(document.activeElement).toBe(within(status).getByRole('link', { name: 'Открыть передачу' }))
     expect([stock.mock.calls.length, shipments.mock.calls.length]).toEqual([2, 2])
@@ -416,8 +416,8 @@ describe('отправка', () => {
   })
 
   it.each([
-    [created({ status: 'accepted' }), 'Карго Урумчи Логистик уже принял эту передачу, 65 кодов', 'Коды у карго.'],
-    [created({ status: 'rejected', note: 'Не тот рейс' }), 'Карго Урумчи Логистик отклонил эту передачу, 65 кодов вернулись на склад', 'Причина: «Не тот рейс»'],
+    [created({ status: 'accepted' }), 'Логистика Урумчи Логистик уже приняла эту передачу, 65 кодов', 'Коды у логистики.'],
+    [created({ status: 'rejected', note: 'Не тот рейс' }), 'Логистика Урумчи Логистик отклонила эту передачу, 65 кодов вернулись на склад', 'Причина: «Не тот рейс»'],
   ])('повтор вернул решённую передачу — её настоящий статус, а не «отправлены»', async (shipment, title, note) => {
     send.mockResolvedValue(shipment)
     const actor = await openDialog()
@@ -476,7 +476,7 @@ describe('отправка', () => {
 
     pick65()
     stockSelection.setCargo(URUMQI)
-    send.mockRejectedValueOnce(Object.assign(new Error('Выберите карго'), { status: 400 }))
+    send.mockRejectedValueOnce(Object.assign(new Error('Выберите логистику'), { status: 400 }))
     await act(async () => { await Promise.resolve() })
     await actor.click(within(bar()).getByRole('button', { name: 'Отправить 65 кодов' }))
     await actor.click(main())
@@ -506,7 +506,7 @@ describe('отправка', () => {
       expect(byKey).toHaveBeenCalledWith(first)
       expect(send).toHaveBeenCalledTimes(1)
       expect(screen.queryByRole('dialog')).toBeNull()
-      expect(within(bar()).getByRole('status').textContent).toContain('65 кодов отправлены карго Урумчи Логистик')
+      expect(within(bar()).getByRole('status').textContent).toContain('65 кодов отправлены логистике Урумчи Логистик')
       expect([stockSelection.get(), stockSelection.unconfirmedKey()]).toEqual([{}, null])
     })
 
@@ -520,7 +520,7 @@ describe('отправка', () => {
       byKey.mockResolvedValue(created())
 
       await openStock()
-      await screen.findByText('65 кодов отправлены карго Урумчи Логистик')
+      await screen.findByText('65 кодов отправлены логистике Урумчи Логистик')
       expect(byKey).toHaveBeenCalledTimes(1)
       expect(byKey).toHaveBeenCalledWith(first)
       expect(send).toHaveBeenCalledTimes(1)
@@ -538,7 +538,7 @@ describe('отправка', () => {
 
       await actor.click(within(dialog()).getByRole('button', { name: 'Вернуться' }))
       act(() => stockSelection.setCount('3:3', '19'))
-      send.mockRejectedValueOnce(Object.assign(new Error('Выберите карго'), { status: 400 }))
+      send.mockRejectedValueOnce(Object.assign(new Error('Выберите логистику'), { status: 400 }))
       await actor.click(within(bar()).getByRole('button', { name: 'Отправить 64 кода' }))
       await actor.click(main())
       expect(byKey).toHaveBeenCalledTimes(2)
@@ -577,12 +577,12 @@ describe('отправка', () => {
   })
 
   it('ошибка сервера (400): текст сервера в окне, кнопки работают, список карго перечитан; выбранного карго больше нет — выбор карго сброшен', async () => {
-    server(answer(400, { error: { message: 'Выберите карго', field: 'cargoId' } }))
+    server(answer(400, { error: { message: 'Выберите логистику', field: 'cargoId' } }))
     const actor = await openDialog()
     cargos.mockResolvedValue([KHORGOS, { id: 9, name: 'Алматы Транс' }])
 
     await actor.click(main())
-    expect(within(dialog()).getByRole('alert').textContent).toBe('Выберите карго')
+    expect(within(dialog()).getByRole('alert').textContent).toBe('Выберите логистику')
     expect(main().hasAttribute('disabled')).toBe(false)
     expect(cargos).toHaveBeenCalledTimes(2)
     await settle()
@@ -591,23 +591,23 @@ describe('отправка', () => {
     // Отправить без карго нельзя: окно закрывается, открыт список с подсказкой.
     await actor.click(main())
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(within(bar()).getByText('Сначала выберите карго. Одна передача идёт одному карго.')).toBeTruthy()
+    expect(within(bar()).getByText('Сначала выберите логистику. Одна передача идёт одной логистике.')).toBeTruthy()
     expect(send).toHaveBeenCalledTimes(1)
   })
 
   it('окно отправляет только своему карго: после 400 в новом списке один другой карго (выбран сам) — ничего не отправлено, выбрать заново', async () => {
-    server(answer(400, { error: { message: 'Выберите карго', field: 'cargoId' } }))
+    server(answer(400, { error: { message: 'Выберите логистику', field: 'cargoId' } }))
     const actor = await openDialog()
     cargos.mockResolvedValue([KHORGOS])
 
     await actor.click(main())
     await settle()
     expect(stockSelection.cargo()).toEqual(KHORGOS)
-    expect(within(dialog()).getByRole('heading').textContent).toContain('карго Урумчи Логистик?')
+    expect(within(dialog()).getByRole('heading').textContent).toContain('логистике Урумчи Логистик?')
 
     await actor.click(main())
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(within(bar()).getByText('Сначала выберите карго. Одна передача идёт одному карго.')).toBeTruthy()
+    expect(within(bar()).getByText('Сначала выберите логистику. Одна передача идёт одной логистике.')).toBeTruthy()
     expect(send).toHaveBeenCalledTimes(1)
   })
 
@@ -667,7 +667,7 @@ describe('отправка', () => {
 
     expect(within(dialog()).getByText('Этих кодов на складе больше нет, отправлять нечего.')).toBeTruthy()
     expect(within(dialog()).getAllByRole('button').map((button) => button.textContent)).toEqual(['Вернуться к выбору'])
-    expect(screen.queryByRole('region', { name: 'Отправка карго' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Отправка логистике' })).toBeNull()
     expect(stock).toHaveBeenCalledTimes(2)
   })
 

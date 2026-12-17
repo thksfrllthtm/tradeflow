@@ -1,24 +1,24 @@
 import { plural } from '@/shared/lib/plural'
 import { MarkingFileSummary } from './markingApi'
 
-// Список заказов маркировок: восемь этапов, статус и вкладка, внимание, поиск и сводные цифры — без React.
+// Список заказов маркировок: девять этапов, статус и вкладка, внимание, поиск и сводные цифры — без React.
 
 type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'sent' | 'processing' | 'received' | 'rejected' | 'returnedAt' | 'shipped' | 'importer' | 'circulated' | 'handed'>
 
 // Названия этапов — заголовки колонок и начало подсказок.
-export const STAGE_TITLES = ['Создано заявок', 'Модерировано', 'Коды создаются', 'Коды получены', 'Коды высланы', 'У импортёра', 'Введены в оборот', 'У клиента']
+export const STAGE_TITLES = ['Создано заявок', 'Модерировано', 'Коды создаются', 'Коды получены', 'Коды нанесены', 'Коды высланы', 'У импортёра', 'Введены в оборот', 'У клиента']
 
 export type OrderStage = { done: number; total: number }
 export type OrderStatus = 'action' | 'done' | 'moderation' | 'work'
 
 export const stageDone = (stage: OrderStage) => stage.total > 0 && stage.done >= stage.total
 
-// Восемь этапов «сделано/всего строк»; сделанное ограничено числом строк (рассинхрон не переполняет полоску).
+// Девять этапов «сделано/всего строк»; сделанное ограничено числом строк (рассинхрон не переполняет полоску).
 // «Модерировано» — строки на обработке, с кодами и отклонённые (отклонённая модерацию прошла, с отказом);
-// «Коды создаются» — только те, что на обработке сейчас (не накопительно). Этапы 5–8 — строки, все коды которых
-// в передачах карго, приняты импортёром, введены в оборот, переданы клиенту.
+// «Коды создаются» — только те, что на обработке сейчас (не накопительно); «Коды нанесены» — шага нанесения ещё нет,
+// всегда 0. Этапы 6–9 — строки, все коды которых в передачах карго, приняты импортёром, введены в оборот, переданы клиенту.
 export function orderStages(item: Order): OrderStage[] {
-  return [item.ready, item.processing + item.received + item.rejected, item.processing, item.received, item.shipped, item.importer, item.circulated, item.handed]
+  return [item.ready, item.processing + item.received + item.rejected, item.processing, item.received, 0, item.shipped, item.importer, item.circulated, item.handed]
     .map((done) => ({ done: Math.max(0, Math.min(done, item.rows)), total: item.rows }))
 }
 
@@ -29,11 +29,11 @@ export const waitingRows = (item: Pick<MarkingFileSummary, 'waiting'>) => item.w
 export const orderReturned = (item: Pick<MarkingFileSummary, 'returnedAt' | 'sent'>) => item.returnedAt !== null && item.sent === 0
 
 // Подсказка каждого этапа: «Название: сделано из всего строк» и через « · » ненулевые подробности — возврат
-// на доработку у «Модерировано», отклонённые у «Коды получены», частично дошедшие у этапов 5–8. Вопросы и замечания
+// на доработку у «Модерировано», отклонённые у «Коды получены», частично дошедшие у этапов 6–9. Вопросы и замечания
 // здесь не пишутся — они в колонке «Внимание».
 export function stageDetails(item: Order & Pick<MarkingFileSummary, 'shippedPart' | 'importerPart' | 'circulatedPart' | 'handedPart'>): string[] {
   const part = (count: number) => count > 0 ? `частично: ${count}` : ''
-  const extra = ['', orderReturned(item) ? 'возвращён на доработку' : '', '', item.rejected > 0 ? `отклонено: ${item.rejected}` : '',
+  const extra = ['', orderReturned(item) ? 'возвращён на доработку' : '', '', item.rejected > 0 ? `отклонено: ${item.rejected}` : '', '',
     part(item.shippedPart), part(item.importerPart), part(item.circulatedPart), part(item.handedPart)]
   return orderStages(item).map((stage, index) => [
     `${STAGE_TITLES[index]}: ${stage.done} из ${stage.total} ${plural(stage.total, 'строки', 'строк', 'строк')}`,
@@ -43,7 +43,7 @@ export function stageDetails(item: Order & Pick<MarkingFileSummary, 'shippedPart
 
 // Статус (он же вкладка), по приоритету: ждут ответа, есть замечания, отклонённые строки или возвращён на доработку
 // (ждёт действий владельца) → все строки созданы, модерированы и получили коды (маркировки получены; «Коды создаются»
-// и этапы 5–8 статус не меняют) → отправлено → в работе. Возвращённый не отправлен (sent = 0) — коды у него получены
+// и этапы 5–9 статус не меняют) → отправлено → в работе. Возвращённый не отправлен (sent = 0) — коды у него получены
 // быть не могут, «Маркировки получены» он не перебивает; с отклонёнными строками заказ «Маркировки получены» не бывает.
 export function orderStatus(item: Order & Pick<MarkingFileSummary, 'remarks'>): OrderStatus {
   if (orderReturned(item) || waitingRows(item) > 0 || item.remarks > 0 || item.rejected > 0) return 'action'

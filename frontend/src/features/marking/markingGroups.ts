@@ -265,7 +265,7 @@ export function rowStage(row: MarkingRow, sent: boolean, remarkRows?: ReadonlySe
   if (row.stage === 'received') {
     const marks = row.marks ?? 0
     const steps: [string, number][] = path
-      ? [['Передано клиенту', path.handed], ['В обороте', path.circulated], ['У импортёра', path.importer], ['Отправлено карго', path.shipped]]
+      ? [['Передано клиенту', path.handed], ['В обороте', path.circulated], ['У импортёра', path.importer], ['Отправлено логистике', path.shipped]]
       : []
     const step = steps.find(([, done]) => done > 0)
     if (!step) return { label: 'Получена', tone: 'ok' }

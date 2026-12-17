@@ -10,13 +10,13 @@ export type Stops = readonly { key: Stop; title: string; short: string; caption:
 
 export const CLIENT_STOPS: Stops = [
   { key: 'stock', title: 'На складе', short: 'на складе', caption: 'можно отправить', head: 'На складе' },
-  { key: 'sent', title: 'Ждут приёмки', short: 'ждут', caption: 'карго ещё не ответил', head: 'Ждут' },
-  { key: 'accepted', title: 'У карго', short: 'у карго', caption: 'приняты', head: 'У карго' },
+  { key: 'sent', title: 'Ждут приёмки', short: 'ждут', caption: 'логистика ещё не ответила', head: 'Ждут' },
+  { key: 'accepted', title: 'У логистики', short: 'у логистики', caption: 'приняты', head: 'У логистики' },
 ]
 
 // Склад карго: у карго → ждут приёмки импортёром → у импортёра.
 export const CARGO_STOPS: Stops = [
-  { key: 'stock', title: 'У карго', short: 'у карго', caption: 'можно отправить', head: 'У карго' },
+  { key: 'stock', title: 'У логистики', short: 'у логистики', caption: 'можно отправить', head: 'У логистики' },
   { key: 'sent', title: 'Ждут приёмки', short: 'ждут', caption: 'импортёр ещё не ответил', head: 'Ждут' },
   { key: 'accepted', title: 'У импортёра', short: 'у импортёра', caption: 'приняты', head: 'У импортёра' },
 ]
@@ -70,7 +70,7 @@ export function CodePath({ counts, variant, stops = CLIENT_STOPS }: { counts: Co
 
 // Пояснение трёх остановок для пустого склада: полые кружки и «На складе: коды готовы, можно отправить».
 export function CodePathLegend() {
-  const texts = ['коды готовы, можно отправить', 'карго ещё не ответил', 'коды приняты']
+  const texts = ['коды готовы, можно отправить', 'логистика ещё не ответила', 'коды приняты']
   return <ol className="stk-path stk-legend">
     {CLIENT_STOPS.map((stop, index) => <li key={stop.key} className="stk-stop">
       <span className="stk-stop-track">

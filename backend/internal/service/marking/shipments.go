@@ -23,7 +23,7 @@ import (
 const maxShipmentItems = MaxRows
 
 // ShippedRowsMessage — ответ 409, когда изменение удалило бы коды, переданные карго.
-const ShippedRowsMessage = "Часть кодов заказа передана карго: менять статус этих строк, удалять их, менять лист или удалять заказ нельзя"
+const ShippedRowsMessage = "Часть кодов заказа передана логистике: менять статус этих строк, удалять их, менять лист или удалять заказ нельзя"
 
 // Stock — склад клиента clientID (repository.MarkingStock: свободные коды открытых ему заказов и коды в передачах, в том
 // числе у заказов, уже закрытых) с наименованием, артикулом и размерным рядом строк из таблиц заказов
@@ -129,7 +129,7 @@ func (s *Service) CreateShipment(ctx context.Context, clientID, cargoID int64, r
 	cargo, err := s.files.UserByID(ctx, cargoID)
 	switch {
 	case errors.Is(err, repository.ErrNotFound) || err == nil && (cargo.Role != repository.RoleCargo || cargo.DisabledAt != nil):
-		return repository.MarkingShipment{}, false, &service.ValidationError{Field: "cargoId", Message: "Выберите карго"}
+		return repository.MarkingShipment{}, false, &service.ValidationError{Field: "cargoId", Message: "Выберите логистику"}
 	case err != nil:
 		return repository.MarkingShipment{}, false, err
 	}
@@ -170,7 +170,7 @@ func (s *Service) CreateShipment(ctx context.Context, clientID, cargoID int64, r
 	switch {
 	case errors.Is(err, repository.ErrMarkingCargoGone):
 		// Карго отключили, удалили или сменили ему роль после проверки выше.
-		return repository.MarkingShipment{}, false, &service.ValidationError{Field: "cargoId", Message: "Выберите карго"}
+		return repository.MarkingShipment{}, false, &service.ValidationError{Field: "cargoId", Message: "Выберите логистику"}
 	case errors.As(err, &short):
 		return repository.MarkingShipment{}, false, &ConflictError{Message: "На складе меньше кодов, чем вы отправляете", Short: short.Short}
 	case errors.Is(err, repository.ErrMarkingShipmentKeyTaken):

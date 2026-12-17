@@ -104,7 +104,7 @@ describe('«Ввод в оборот»', () => {
 
     await actor.click(fileBox(1))
     expect(within(bar()).getAllByRole('listitem')).toHaveLength(2)
-    expect(within(bar()).queryByRole('button', { name: /^Импортёр:|^Карго:/ })).toBeNull()
+    expect(within(bar()).queryByRole('button', { name: /^Импортёр:|^Логистика:/ })).toBeNull()
     await actor.click(within(bar()).getByRole('button', { name: 'Ввести в оборот 220 кодов' }))
     expect(within(dialog()).getByRole('heading', { name: 'Ввести в оборот 220 кодов из 1 файла?' })).toBeTruthy()
     expect(within(dialog()).getByText('Отменить ввод в оборот нельзя.')).toBeTruthy()
@@ -149,8 +149,8 @@ describe('«Ввод в оборот»', () => {
     render(<StockPage side={circulateSide} user={importer} onLogout={() => undefined} />)
 
     expect(await screen.findByRole('heading', { name: 'Кодов пока нет' })).toBeTruthy()
-    expect(screen.getByText('Примите передачи карго в разделе «От карго»')).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Открыть «От карго»' }).getAttribute('href')).toBe('/marking/importer-shipments')
+    expect(screen.getByText('Примите передачи логистики в разделе «От логистики»')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Открыть «От логистики»' }).getAttribute('href')).toBe('/marking/importer-shipments')
     noOtherApi()
   })
 

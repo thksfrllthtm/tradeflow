@@ -174,7 +174,7 @@ const handoverStock = () => importerStockApi.stock().then((rows) => rows.map(han
 export const circulateSide: StockSide = {
   section: 'importerStock',
   title: 'Ввод в оборот',
-  subtitle: 'Коды маркировки, принятые от карго, которые можно ввести в оборот',
+  subtitle: 'Коды маркировки, принятые от логистики, которые можно ввести в оборот',
   act: {
     verb: 'Ввести в оборот',
     busy: 'Вводим в оборот…',
@@ -196,7 +196,7 @@ export const circulateSide: StockSide = {
   home: paths.importerStock,
   fileHref: paths.importerStockFile,
   search: cargoSide.search,
-  empty: { title: 'Кодов пока нет', text: 'Примите передачи карго в разделе «От карго»', href: paths.importerShipments(), link: 'Открыть «От карго»' },
+  empty: { title: 'Кодов пока нет', text: 'Примите передачи логистики в разделе «От логистики»', href: paths.importerShipments(), link: 'Открыть «От логистики»' },
   load: () => circulateStock().then((rows) => ({ rows, shipments: [], hasOrders: false })),
   loadFile: (fileId) => circulateStock().then((rows) => fileOf(rows, fileId)),
   send: (_, items, requestKey) => importerStockApi.circulate(items, requestKey).then(asDone),

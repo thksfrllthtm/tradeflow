@@ -105,7 +105,7 @@ describe('StockPage: состояния', () => {
 
     expect(screen.getByRole('status').textContent).toBe('Загружаем склад…')
     expect(screen.getByRole('heading', { name: 'Склад' })).toBeTruthy()
-    expect(screen.getByText('Коды маркировки, которые готовы к передаче карго')).toBeTruthy()
+    expect(screen.getByText('Коды маркировки, которые готовы к передаче логистике')).toBeTruthy()
     expect(screen.queryByRole('table', { name: /Файлы/ })).toBeNull()
     expect(screen.queryByRole('checkbox')).toBeNull()
   })
@@ -141,7 +141,7 @@ describe('StockPage: состояния', () => {
     expect(await screen.findByRole('heading', { name: 'Кодов пока нет, заказ в работе' })).toBeTruthy()
     expect(screen.getByText(/Сотрудник TradeFlow проверяет данные/)).toBeTruthy()
     expect([...document.querySelectorAll('.stk-legend-text')].map((text) => text.textContent))
-      .toEqual(['На складе: коды готовы, можно отправить', 'Ждут приёмки: карго ещё не ответил', 'У карго: коды приняты'])
+      .toEqual(['На складе: коды готовы, можно отправить', 'Ждут приёмки: логистика ещё не ответила', 'У логистики: коды приняты'])
     expect(document.querySelectorAll('.stk-legend .stk-dot.empty')).toHaveLength(3)
     expect(screen.getByRole('link', { name: 'Открыть «Маркировки»' }).getAttribute('href')).toBe('/marking')
     expect(screen.queryByRole('region', { name: 'Передачи' })).toBeNull()
@@ -196,12 +196,12 @@ describe('StockPage: файлы', () => {
 
     const totals = document.querySelector('.stk-path.total') as HTMLElement
     expect([...totals.querySelectorAll('.stk-stop')].map((stop) => stop.textContent))
-      .toEqual(['На складе469можно отправить', 'Ждут приёмки190карго ещё не ответил', 'У карго781приняты'])
+      .toEqual(['На складе469можно отправить', 'Ждут приёмки190логистика ещё не ответила', 'У логистики781приняты'])
     const path = (name: string) => fileRow(name).querySelector('.stk-path') as HTMLElement
-    expect([...path(NAMES[3][0]).querySelectorAll('.stk-stop-count')].map((stop) => stop.textContent)).toEqual(['125 на складе', '10 ждут', '65 у карго'])
+    expect([...path(NAMES[3][0]).querySelectorAll('.stk-stop-count')].map((stop) => stop.textContent)).toEqual(['125 на складе', '10 ждут', '65 у логистики'])
     expect([...path(NAMES[1][0]).querySelectorAll('.stk-stop-count')].map((stop) => stop.textContent)).toEqual(['240 на складе'])
     expect(path(NAMES[1][0]).querySelectorAll('.stk-dot.empty')).toHaveLength(2)
-    expect([...path(NAMES[1][0]).querySelectorAll('.sr-only')].map((text) => text.textContent)).toEqual(['0 ждут', '0 у карго'])
+    expect([...path(NAMES[1][0]).querySelectorAll('.sr-only')].map((text) => text.textContent)).toEqual(['0 ждут', '0 у логистики'])
     expect([...path(NAMES[5][0]).querySelectorAll('.stk-stop-count')].map((stop) => stop.textContent)).toEqual(['180 ждут'])
     // Записи «40 / 0 / 0» нигде нет.
     expect(document.body.textContent).not.toMatch(/\d+\s*\/\s*\d+/)
@@ -365,7 +365,7 @@ describe('StockPage: передачи', () => {
     await openStock()
 
     expect(within(transfers()).getByText('Передач ещё не было')).toBeTruthy()
-    expect(within(transfers()).getByText('Отправьте коды карго, и здесь появится ответ: принято или отклонено.')).toBeTruthy()
+    expect(within(transfers()).getByText('Отправьте коды логистике, и здесь появится ответ: принято или отклонено.')).toBeTruthy()
     expect(within(transfers()).queryByRole('link')).toBeNull()
     expect(banner()).toBeNull()
   })
@@ -402,15 +402,15 @@ describe('StockPage: баннер отказа', () => {
   })
 
   it('отклонила система — причина в заголовке с маленькой буквы, без имени карго, без кавычек и строки «Причина»; в «Передачах» — без кавычек', async () => {
-    shipments.mockResolvedValue(list().map((one) => one.id === 5 ? { ...one, rejectedBySystem: true, cargoDeleted: true, cargoId: 0, note: 'Карго удалён' } : one))
+    shipments.mockResolvedValue(list().map((one) => one.id === 5 ? { ...one, rejectedBySystem: true, cargoDeleted: true, cargoId: 0, note: 'Логистика удалена' } : one))
     await openStock()
 
     const box = banner() as HTMLElement
-    expect(box.querySelector('.stk-banner-title')?.textContent).toBe('Передача отклонена: карго удалён, 64 кода вернулись на склад')
+    expect(box.querySelector('.stk-banner-title')?.textContent).toBe('Передача отклонена: логистика удалена, 64 кода вернулись на склад')
     expect(box.textContent).not.toContain('Урумчи')
     expect(box.textContent).not.toContain('Причина')
     expect(box.textContent).not.toContain('«')
-    expect(within(transfers()).getAllByRole('listitem')[2].querySelector('.stk-transfer-note')?.textContent).toBe('Карго удалён')
+    expect(within(transfers()).getAllByRole('listitem')[2].querySelector('.stk-transfer-note')?.textContent).toBe('Логистика удалена')
   })
 
   it('отклонила система без причины — «Передача отклонена, N кодов вернулись на склад»', async () => {
@@ -494,15 +494,15 @@ describe('StockPage: склад карго', () => {
     return actor
   }
 
-  it('склад — со склада карго; путь «У карго → Ждут приёмки → У импортёра»; у файла — клиент; ссылки — на файл и передачи карго', async () => {
+  it('склад — со склада карго; путь «У логистики → Ждут приёмки → У импортёра»; у файла — клиент; ссылки — на файл и передачи карго', async () => {
     await openCargo()
 
     expect([stock, shipments, orders].map((call) => call.mock.calls.length)).toEqual([0, 0, 0])
     expect(screen.getByText('Коды маркировки, которые готовы к передаче импортёру')).toBeTruthy()
     const totals = document.querySelector('.stk-path.total') as HTMLElement
     expect([...totals.querySelectorAll('.stk-stop')].map((stop) => stop.textContent))
-      .toEqual(['У карго220можно отправить', 'Ждут приёмки50импортёр ещё не ответил', 'У импортёра30приняты'])
-    expect([...fileRow(NAMES[1][0]).querySelectorAll('.stk-stop-count')].map((stop) => stop.textContent)).toEqual(['220 у карго', '40 ждут'])
+      .toEqual(['У логистики220можно отправить', 'Ждут приёмки50импортёр ещё не ответил', 'У импортёра30приняты'])
+    expect([...fileRow(NAMES[1][0]).querySelectorAll('.stk-stop-count')].map((stop) => stop.textContent)).toEqual(['220 у логистики', '40 ждут'])
     expect(fileRow(NAMES[1][0]).querySelector('.stk-file-client')?.textContent).toBe('ИП Сёмин')
     expect(fileRow(NAMES[2][0]).querySelector('.stk-file-client')?.textContent).toBe('ТОО Арман')
     expect(names(readyTable())).toEqual([NAMES[1][0]])

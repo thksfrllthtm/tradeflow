@@ -325,7 +325,7 @@ function CargoPicker({ to, cargos, failed, cargo, mode, onMode, onRetry }: Picke
     </button>
     {/* Tab из списка — закрыть его, когда фокус уже ушёл дальше. */}
     {mode && <div className="stk-cargo-list" id={id} ref={list} onKeyDown={(event) => { if (event.key === 'Tab') setTimeout(() => onMode('')) }}>
-      {mode === 'need' && <div className="stk-cargo-hint">Сначала выберите {to.acc}. Одна передача идёт одному {to.dat}.</div>}
+      {mode === 'need' && <div className="stk-cargo-hint">Сначала выберите {to.acc}. Одна передача идёт {to.fem ? 'одной' : 'одному'} {to.dat}.</div>}
       {failed ? <div className="stk-cargo-failed">
           <span>Не удалось загрузить {to.many}</span>
           <Button variant="secondary" size="sm" onClick={onRetry}>Повторить</Button>

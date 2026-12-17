@@ -36,8 +36,8 @@ func (s *Server) requireUser(c *gin.Context) {
 // с антидемпингом и СУР, база решений, справочник товаров, ТРОИС); права внутри — как у бухгалтера: админские
 // действия закрывает requireAdmin, подбор по сметам — requireEstimates; разделы, открытые импортёру администратором,
 // добавляют свои префиксы (sectionRoutes). Клиент: только вход и «Маркировки». Карго: только вход, передачи кодов от
-// клиентов, свой склад и передачи импортёру (ни файлов «Маркировок», ни склада клиента). Клиенту и карго записи
-// администратора белые списки не расширяют.
+// клиентов, свой склад и передачи импортёру (ни файлов «Маркировок», ни склада клиента). Поставщик: только вход
+// (возможности будут открыты отдельно). Клиенту, карго и поставщику записи администратора белые списки не расширяют.
 var sectionPrefixes = map[string][]string{
 	repository.RoleImporter: {
 		"/api/auth", "/api/marking", "/api/tnved-agent", "/api/photos",
@@ -47,6 +47,7 @@ var sectionPrefixes = map[string][]string{
 	repository.RoleClient: {"/api/auth", "/api/marking"},
 	repository.RoleCargo: {"/api/auth", "/api/marking/shipments", "/api/marking/cargo-stock", "/api/marking/importers",
 		"/api/marking/importer-shipments"},
+	repository.RoleSupplier: {"/api/auth"},
 }
 
 // sectionRoutes — префиксы маршрутов раздела, которые добавляются импортёру, если раздел ему открыт (User.Can); права

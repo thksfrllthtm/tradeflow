@@ -33,7 +33,7 @@ export function ShipmentsList({ shipments, loading, counterpart, actions }: { sh
     <table className="sheet dir-table tall mks-table">
       <thead><tr>
         <th className="mks-date-col">Дата</th>
-        <th className="mks-who-col">{counterpart === 'cargo' ? 'Карго' : 'От кого'}</th>
+        <th className="mks-who-col">{counterpart === 'cargo' ? 'Логистика' : 'От кого'}</th>
         <th className="c-num">Кодов</th>
         <th>Состав</th>
         <th className="mks-state-col">Статус</th>

@@ -192,13 +192,13 @@ describe('MarkingListPage', () => {
   })
 
   describe('строки', () => {
-    it('столбцы: №, Клиент, Импортер, Файл, восемь этапов, Внимание, Статус, удаление; легенды в подвале нет', async () => {
+    it('столбцы: №, Клиент, Импортер, Файл, девять этапов, Внимание, Статус, удаление; легенды в подвале нет', async () => {
       await openList()
 
       const heads = screen.getAllByRole('columnheader')
       expect(heads.map((head) => head.textContent?.replace(/\u00AD/g, ''))).toEqual(['№', 'Клиент', 'Импортер', 'Файл', 'Создано заявок', 'Модерировано', 'Коды создаются',
-        'Коды получены', 'Коды высланы', 'У импортёра', 'Введены в оборот', 'У клиента', 'Внимание', 'Статус', ''])
-      expect(heads[14].getAttribute('aria-label')).toBe('Удаление')
+        'Коды получены', 'Коды нанесены', 'Коды высланы', 'У импортёра', 'Введены в оборот', 'У клиента', 'Внимание', 'Статус', ''])
+      expect(heads[15].getAttribute('aria-label')).toBe('Удаление')
       expect(document.querySelector('.mkl-legend')).toBeNull()
     })
 
@@ -232,17 +232,17 @@ describe('MarkingListPage', () => {
     it('этапы: в каждой ячейке число строк, полоска и процент; подсказка — подробности этапа без вопросов и замечаний', async () => {
       await openList()
 
-      expect(stageCells('заказ.xlsx')).toEqual(['410 93%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%'])
+      expect(stageCells('заказ.xlsx')).toEqual(['410 93%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%'])
       expect(stageTips('заказ.xlsx')[0]).toBe('Создано заявок: 410 из 443 строк')
-      expect(stageCells('старый.xls')).toEqual(['5 100%', '5 100%', '0 0%', '5 100%', '0 0%', '0 0%', '0 0%', '0 0%'])
+      expect(stageCells('старый.xls')).toEqual(['5 100%', '5 100%', '0 0%', '5 100%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%'])
       // Полоски — с подробной подписью этапа (stageDetails); подсказка при наведении — тот же текст.
       const bars = within(row('Ёлки.xlsx')).getAllByRole('progressbar')
       expect(bars.map((bar) => bar.getAttribute('aria-label'))).toEqual([
-        'Создано заявок: 316 из 316 строк', 'Модерировано: 0 из 316 строк', 'Коды создаются: 0 из 316 строк', 'Коды получены: 0 из 316 строк',
+        'Создано заявок: 316 из 316 строк', 'Модерировано: 0 из 316 строк', 'Коды создаются: 0 из 316 строк', 'Коды получены: 0 из 316 строк', 'Коды нанесены: 0 из 316 строк',
         'Коды высланы: 0 из 316 строк', 'У импортёра: 0 из 316 строк', 'Введены в оборот: 0 из 316 строк', 'У клиента: 0 из 316 строк',
       ])
       expect(stageTips('Ёлки.xlsx')).toEqual(bars.map((bar) => bar.getAttribute('aria-label')))
-      expect(bars.map((bar) => bar.className)).toEqual(Array(8).fill('progress ok'))
+      expect(bars.map((bar) => bar.className)).toEqual(Array(9).fill('progress ok'))
     })
 
     it('процент: 100% — только пройденный целиком этап, начатый — не меньше 1%', async () => {
@@ -662,7 +662,7 @@ describe('MarkingListPage: закрепление заказов за импор
 
       expect(screen.getByRole('table')).toBeTruthy()
       expect(screen.queryByText('Перетащите Excel поставщика сюда')).toBeNull()
-      expect(document.querySelector('tbody td')?.getAttribute('colspan')).toBe('15')
+      expect(document.querySelector('tbody td')?.getAttribute('colspan')).toBe('16')
     })
 
     it('смена списка — на первую страницу', async () => {

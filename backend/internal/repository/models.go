@@ -68,12 +68,13 @@ const (
 	RoleImporter   = "importer"   // «Импортер»: только «Маркировки» (свои заказы и отправленные клиентами на модерацию) и «Коды ТН ВЭД»
 	RoleClient     = "client"     // «Клиент»: только «Маркировки», свои заказы, без столбцов правила
 	RoleModerator  = "moderator"  // права инвойсера плюс «Маркировки» (свои файлы, без решений и настроек)
-	RoleCargo      = "cargo"      // «Карго»: только передачи кодов маркировки от клиентов (принять, отклонить, выгрузить коды)
+	RoleCargo      = "cargo"      // «Логистика» (до 2026-12-17 «Карго»): только передачи кодов маркировки от клиентов (принять, отклонить, выгрузить коды)
+	RoleSupplier   = "supplier"   // «Поставщик»: создатель заявок маркировки — завод, фабрика, магазин КНР; возможности пока не открыты, только вход
 )
 
 func ValidRole(role string) bool {
 	switch role {
-	case RoleAdmin, RoleInvoicer, RoleTranslator, RoleBroker, RoleAccountant, RoleImporter, RoleModerator, RoleClient, RoleCargo:
+	case RoleAdmin, RoleInvoicer, RoleTranslator, RoleBroker, RoleAccountant, RoleImporter, RoleModerator, RoleClient, RoleCargo, RoleSupplier:
 		return true
 	}
 	return false
@@ -141,13 +142,13 @@ func (a SectionAccess) encode() (string, error) {
 func RoleSection(role, section string) bool {
 	switch section {
 	case SectionEstimates:
-		return !slices.Contains([]string{RoleTranslator, RoleAccountant, RoleImporter, RoleClient, RoleCargo}, role)
+		return !slices.Contains([]string{RoleTranslator, RoleAccountant, RoleImporter, RoleClient, RoleCargo, RoleSupplier}, role)
 	case SectionUtilFee:
-		return !slices.Contains([]string{RoleImporter, RoleClient, RoleCargo}, role)
+		return !slices.Contains([]string{RoleImporter, RoleClient, RoleCargo, RoleSupplier}, role)
 	case SectionCeramics:
-		return !slices.Contains([]string{RoleTranslator, RoleAccountant, RoleBroker, RoleImporter, RoleClient, RoleCargo}, role)
+		return !slices.Contains([]string{RoleTranslator, RoleAccountant, RoleBroker, RoleImporter, RoleClient, RoleCargo, RoleSupplier}, role)
 	case SectionExportCheck:
-		return !slices.Contains([]string{RoleAccountant, RoleBroker, RoleImporter, RoleClient, RoleCargo}, role)
+		return !slices.Contains([]string{RoleAccountant, RoleBroker, RoleImporter, RoleClient, RoleCargo, RoleSupplier}, role)
 	case SectionTranslator:
 		return role == RoleAdmin || role == RoleTranslator
 	case SectionNCT:
@@ -156,13 +157,13 @@ func RoleSection(role, section string) bool {
 	return false
 }
 
-// accessByRoleOnly — роли, у которых записи администратора не действуют: администратору открыто всё, клиенту и
-// карго — только по роли.
+// accessByRoleOnly — роли, у которых записи администратора не действуют: администратору открыто всё, клиенту,
+// карго и поставщику — только по роли.
 func accessByRoleOnly(role string) bool {
-	return role == RoleAdmin || role == RoleClient || role == RoleCargo
+	return role == RoleAdmin || role == RoleClient || role == RoleCargo || role == RoleSupplier
 }
 
-// Can — открыт ли раздел сотруднику: администратору — всегда, клиенту и карго — по роли, остальным — запись
+// Can — открыт ли раздел сотруднику: администратору — всегда, клиенту, карго и поставщику — по роли, остальным — запись
 // администратора, если она есть, иначе роль.
 func (u User) Can(section string) bool {
 	if u.IsAdmin() {

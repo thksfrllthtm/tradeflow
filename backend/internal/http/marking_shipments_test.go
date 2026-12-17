@@ -359,12 +359,12 @@ func TestCreateMarkingShipmentHTTP(t *testing.T) {
 		message    string
 	}{
 		{"не JSON", "не JSON", http.StatusBadRequest, "Не удалось прочитать передачу"},
-		{"без карго", strings.Replace(shipBody(0, id, row5), `"cargoId":0,`, "", 1), http.StatusBadRequest, "Выберите карго"},
-		{"карго 0", shipBody(0, id, row5), http.StatusBadRequest, "Выберите карго"},
-		{"не карго", shipBody(2, id, row5), http.StatusBadRequest, "Выберите карго"},
-		{"клиент вместо карго", shipBody(shipStranger, id, row5), http.StatusBadRequest, "Выберите карго"},
-		{"карго заблокирован", shipBody(shipDisabled, id, row5), http.StatusBadRequest, "Выберите карго"},
-		{"карго нет", shipBody(999, id, row5), http.StatusBadRequest, "Выберите карго"},
+		{"без карго", strings.Replace(shipBody(0, id, row5), `"cargoId":0,`, "", 1), http.StatusBadRequest, "Выберите логистику"},
+		{"карго 0", shipBody(0, id, row5), http.StatusBadRequest, "Выберите логистику"},
+		{"не карго", shipBody(2, id, row5), http.StatusBadRequest, "Выберите логистику"},
+		{"клиент вместо карго", shipBody(shipStranger, id, row5), http.StatusBadRequest, "Выберите логистику"},
+		{"карго заблокирован", shipBody(shipDisabled, id, row5), http.StatusBadRequest, "Выберите логистику"},
+		{"карго нет", shipBody(999, id, row5), http.StatusBadRequest, "Выберите логистику"},
 		{"пустые позиции", shipBody(shipCargo, id, `[]`), http.StatusBadRequest, "Выберите строки для передачи"},
 		{"без позиций", fmt.Sprintf(`{"cargoId":%d}`, shipCargo), http.StatusBadRequest, "Выберите строки для передачи"},
 		{"count 0", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":5,"count":0}]`), http.StatusBadRequest, "Строка 5: укажите, сколько кодов отправить"},
@@ -795,7 +795,7 @@ func TestMarkingShipmentCargoGoneHTTP(t *testing.T) {
 		repo.users[shipCargo] = cargo
 	}
 	response := markingSend(as(repo, shipClient, repository.RoleClient), http.MethodPost, "/api/marking/shipments", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":5,"count":1}]`))
-	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"cargoId"`) || !strings.Contains(response.Body.String(), "Выберите карго") ||
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"cargoId"`) || !strings.Contains(response.Body.String(), "Выберите логистику") ||
 		len(repo.shipments) != 0 || len(repo.shipped) != 0 {
 		t.Errorf("карго отключён во время отправки: %d %s", response.Code, response.Body.String())
 	}

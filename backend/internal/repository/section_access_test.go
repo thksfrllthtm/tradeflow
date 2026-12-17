@@ -13,7 +13,7 @@ import (
 
 // Базовый доступ по роли — как до записей администратора.
 func TestRoleSectionMatchesRoles(t *testing.T) {
-	roles := []string{RoleAdmin, RoleInvoicer, RoleTranslator, RoleBroker, RoleAccountant, RoleImporter, RoleModerator, RoleClient, RoleCargo}
+	roles := []string{RoleAdmin, RoleInvoicer, RoleTranslator, RoleBroker, RoleAccountant, RoleImporter, RoleModerator, RoleClient, RoleCargo, RoleSupplier}
 	open := map[string][]string{
 		SectionEstimates:   {RoleAdmin, RoleInvoicer, RoleBroker, RoleModerator},
 		SectionUtilFee:     {RoleAdmin, RoleInvoicer, RoleTranslator, RoleBroker, RoleAccountant, RoleModerator},
@@ -52,6 +52,7 @@ func TestUserCanAppliesAccessOverRole(t *testing.T) {
 		{RoleAdmin, SectionAccess{SectionEstimates: false}, SectionEstimates, true},
 		{RoleClient, SectionAccess{SectionEstimates: true}, SectionEstimates, false},
 		{RoleCargo, SectionAccess{SectionUtilFee: true}, SectionUtilFee, false},
+		{RoleSupplier, SectionAccess{SectionEstimates: true}, SectionEstimates, false},
 		{RoleTranslator, SectionAccess{SectionTranslator: false}, SectionTranslator, false},
 		{RoleInvoicer, SectionAccess{"marking": true}, "marking", false},
 	} {
@@ -69,7 +70,7 @@ func TestNormalizeAccess(t *testing.T) {
 	if _, err := NormalizeAccess(RoleInvoicer, SectionAccess{"marking": true}); err == nil {
 		t.Fatal("неизвестный раздел должен быть ошибкой")
 	}
-	for _, role := range []string{RoleAdmin, RoleClient, RoleCargo} {
+	for _, role := range []string{RoleAdmin, RoleClient, RoleCargo, RoleSupplier} {
 		if got, err := NormalizeAccess(role, SectionAccess{SectionEstimates: true, SectionNCT: false}); err != nil || got == nil || len(got) != 0 {
 			t.Errorf("%s: записей нет, получено %v %v", role, got, err)
 		}

@@ -108,7 +108,7 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 		}
 		// Передачи, ещё ждущие приёмки удаляемым карго, отклоняются: администратор их не примет и не отклонит, коды клиента
 		// зависли бы навсегда. До переназначения cargo_id наследнику.
-		if err := rejectCargoShipments(tx, id, "Карго удалён"); err != nil {
+		if err := rejectCargoShipments(tx, id, "Логистика удалена"); err != nil {
 			return err
 		}
 		// Во все его передачи как карго (любой статус) — его имя (или email): после переназначения cargo_id указывает на
@@ -212,9 +212,9 @@ func cargoLeftNote(before, after User) string {
 	case before.Role != RoleCargo:
 		return ""
 	case before.DisabledAt == nil && after.DisabledAt != nil:
-		return "Карго отключён"
+		return "Логистика отключена"
 	case after.Role != RoleCargo:
-		return "Сотрудник больше не карго"
+		return "Сотрудник больше не логистика"
 	}
 	return ""
 }

@@ -241,3 +241,17 @@ describe('App: адрес возврата — только внутренний
     expect(internalPath(path)).toBeNull()
   })
 })
+
+describe('App: поставщик', () => {
+  it.each(['/', '/estimates/goods', '/marking', '/marking/shipments'])('поставщик на %s — только «Разделы пока не открыты», шапка без разделов', async (path) => {
+    // Шапка просит только открытый курс НБРК.
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{"rates":[]}'))
+    vi.stubGlobal('fetch', fetchMock)
+    await open(path, 'supplier')
+    expect(await screen.findByText('Разделы для поставщика пока не открыты')).toBeTruthy()
+    expect(screen.queryByText('Главная')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Коды ТН ВЭД/ })).toBeNull()
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/rates/today'])
+    vi.unstubAllGlobals()
+  })
+})

@@ -69,10 +69,11 @@ const plainClick = (event: MouseEvent) => event.button === 0 && !event.metaKey &
 // Что сказать отправителю о передаче и можно ли отправить её снова; to — получатель (карго или импортёр).
 function senderText(shipment: Shipment, notice: RejectedNotice | undefined, to: Recipient) {
   if (shipment.status === 'sent') return `${to.nom} примет или отклонит передачу. Отменить её нельзя.`
-  if (shipment.status === 'accepted') return `Коды у ${to.acc}.`
+  if (shipment.status === 'accepted') return `Коды у ${to.gen}.`
   if (!notice) return 'Коды этой передачи уже отправлены снова или их больше нет на складе.'
   const other = shipment.rejectedBySystem || shipment.cargoDeleted
-  const text = other ? `Коды вернулись на склад, их можно отправить другому ${to.dat}.` : `Коды вернулись на склад, их можно отправить снова этому или другому ${to.dat}.`
+  const another = to.fem ? 'другой' : 'другому'
+  const text = other ? `Коды вернулись на склад, их можно отправить ${another} ${to.dat}.` : `Коды вернулись на склад, их можно отправить снова ${to.fem ? 'этой' : 'этому'} или ${another} ${to.dat}.`
   if (notice.codes >= shipment.codeCount) return text
   const left = `Сейчас на складе ${formatRuNumber(notice.codes)} из ${formatRuNumber(shipment.codeCount)} ${plural(shipment.codeCount, 'кода', 'кодов', 'кодов')} этой передачи`
   return `${text} ${left} — снова ${plural(notice.codes, 'уйдёт только он', 'уйдут только они', 'уйдут только они')}.`
@@ -121,19 +122,19 @@ const cargoTransfers = senderSide('cargoTransfers', 'Передачи импор
 const IMPORTER_TEXT: Record<ShipmentStatus, string> = {
   sent: 'Примите передачу или отклоните её с причиной.',
   accepted: 'Коды у вас.',
-  rejected: 'Коды вернулись карго.',
+  rejected: 'Коды вернулись логистике.',
 }
 
 // Импортёр: передачи, адресованные ему; ждущую — принять или отклонить с причиной.
 const importerTransfers: Side<ImporterShipment, { shipments: ImporterShipment[] }> = {
   section: 'importerShipments',
-  title: 'Передачи от карго',
+  title: 'Передачи от логистики',
   path: paths.importerShipments,
   empty: <>
     <h2>Передач ещё не было</h2>
-    <p>Здесь появятся коды, которые вам отправят карго.</p>
+    <p>Здесь появятся коды, которые вам отправит логистика.</p>
   </>,
-  who: 'Карго',
+  who: 'Логистика',
   label: cargoLabel,
   load: () => importerShipmentsApi.shipments().then((shipments) => ({ shipments })),
   detail: (shipment, _, reload) => <ImporterDecision shipment={shipment} reload={reload} />,

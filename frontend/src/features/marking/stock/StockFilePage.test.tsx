@@ -90,7 +90,7 @@ describe('StockFilePage: таблица', () => {
     expect(screen.getByRole('link', { name: 'Склад' }).getAttribute('href')).toBe('/marking/stock')
     expect(screen.getByRole('heading', { level: 1, name: FILE }).getAttribute('title')).toBe(FILE)
     expect(document.querySelector('.stk-file-title-meta')?.textContent).toBe('02.12.2026, 5 строк')
-    expect([...document.querySelectorAll('.stk-path.head .stk-stop-count')].map((stop) => stop.textContent)).toEqual(['70 на складе', '10 ждут', '39 у карго'])
+    expect([...document.querySelectorAll('.stk-path.head .stk-stop-count')].map((stop) => stop.textContent)).toEqual(['70 на складе', '10 ждут', '39 у логистики'])
   })
 
   it('нулевая остановка в шапке — полый кружок без числа', async () => {
@@ -106,7 +106,7 @@ describe('StockFilePage: таблица', () => {
     await openFile()
 
     expect(within(table()).getAllByRole('columnheader').map((head) => head.textContent))
-      .toEqual(['Выбор', '№', 'Товар', 'Размерный ряд', 'Торговая марка', 'Детская', 'Коробок', 'На складеЖдутУ карго', 'Отправить'])
+      .toEqual(['Выбор', '№', 'Товар', 'Размерный ряд', 'Торговая марка', 'Детская', 'Коробок', 'На складеЖдутУ логистики', 'Отправить'])
     expect(within(table()).getByRole('columnheader', { name: 'Детская' }).getAttribute('title')).toBe('Детская обувь')
   })
 
@@ -118,7 +118,7 @@ describe('StockFilePage: таблица', () => {
     expect(within(table()).queryByText('Сандалии')).toBeNull()
     expect([...rowOf(3).querySelectorAll('.stk-pin-item span')].map((span) => span.textContent)).toEqual(['Туфли, чёрный', '12F2-2-1106'])
     expect([...rowOf(3).querySelectorAll('td:not(.stk-pin)')].map((td) => td.textContent)).toEqual(['36-1, 37-2', 'BONAVI', 'Нет', '3'])
-    expect([...rowOf(3).querySelectorAll('.stk-pin-path .stk-stop-count')].map((stop) => stop.textContent)).toEqual(['25 на складе', '10 ждут', '15 у карго'])
+    expect([...rowOf(3).querySelectorAll('.stk-pin-path .stk-stop-count')].map((stop) => stop.textContent)).toEqual(['25 на складе', '10 ждут', '15 у логистики'])
     expect(within(table()).queryByText('Другое')).toBeNull()
   })
 
@@ -405,7 +405,7 @@ describe('StockFilePage: склад карго', () => {
     importer.importers.mockResolvedValue([{ id: 21, name: 'Ли Импорт' }])
   })
 
-  it('строки — со склада карго (заказ не запрашивается); в шапке — клиент; путь «У карго → Ждут → У импортёра»; «← Склад» — на склад карго', async () => {
+  it('строки — со склада карго (заказ не запрашивается); в шапке — клиент; путь «У логистики → Ждут → У импортёра»; «← Склад» — на склад карго', async () => {
     render(<StockFilePage side={cargoSide} user={{ ...client, role: 'cargo' }} fileId={3} onLogout={() => undefined} />)
     await screen.findByRole('table', { name: 'Строки файла' })
 
@@ -414,9 +414,9 @@ describe('StockFilePage: склад карго', () => {
     expect(screen.getByRole('link', { name: 'Склад' }).getAttribute('href')).toBe('/marking/cargo-stock')
     expect(screen.getByRole('heading', { level: 1, name: FILE })).toBeTruthy()
     expect(document.querySelector('.stk-file-title-meta')?.textContent).toBe('ИП Сёмин, 02.12.2026, 2 строки')
-    expect([...document.querySelectorAll('.stk-path.head .stk-stop-count')].map((stop) => stop.textContent)).toEqual(['25 у карго', '4 ждут', '3 у импортёра'])
+    expect([...document.querySelectorAll('.stk-path.head .stk-stop-count')].map((stop) => stop.textContent)).toEqual(['25 у логистики', '4 ждут', '3 у импортёра'])
     expect(within(table()).getAllByRole('columnheader').map((head) => head.textContent))
-      .toEqual(['Выбор', '№', 'Товар', 'Размерный ряд', 'У каргоЖдутУ импортёра', 'Отправить'])
+      .toEqual(['Выбор', '№', 'Товар', 'Размерный ряд', 'У логистикиЖдутУ импортёра', 'Отправить'])
     expect(within(rowOf(4)).getByText('36-4')).toBeTruthy()
     expect(box(2, 4)).toBeTruthy()
   })

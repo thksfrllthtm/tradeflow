@@ -625,7 +625,7 @@ func TestDeleteUserMarkingShipments(t *testing.T) {
 	if _, err := repo.UserByID(ctx, cargo.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("карго не удалён: %v", err)
 	}
-	if got := f.shipment(waiting); got.Status != MarkingShipmentRejected || got.Note != "Карго удалён" || got.DecidedAt == nil || got.CargoID != heir.ID {
+	if got := f.shipment(waiting); got.Status != MarkingShipmentRejected || got.Note != "Логистика удалена" || got.DecidedAt == nil || got.CargoID != heir.ID {
 		t.Errorf("ждущая приёмки: %+v", got)
 	}
 	if got := f.shipped(a.ID, 5); !slices.Equal(got, []int64{accepted, 0, 0, elsewhere}) {
@@ -760,7 +760,7 @@ func TestUpdateUserMarkingShipments(t *testing.T) {
 	status(waiting2, MarkingShipmentSent, "")
 
 	update(cargo.ID, map[string]any{"disabled_at": time.Now()})
-	status(waiting, MarkingShipmentRejected, "Карго отключён")
+	status(waiting, MarkingShipmentRejected, "Логистика отключена")
 	status(accepted, MarkingShipmentAccepted, "")
 	status(waiting2, MarkingShipmentSent, "")
 	status(elsewhere, MarkingShipmentSent, "")
@@ -782,7 +782,7 @@ func TestUpdateUserMarkingShipments(t *testing.T) {
 	status(again, MarkingShipmentSent, "")
 
 	update(cargo2.ID, map[string]any{"role": RoleClient})
-	status(waiting2, MarkingShipmentRejected, "Сотрудник больше не карго")
+	status(waiting2, MarkingShipmentRejected, "Сотрудник больше не логистика")
 	status(again, MarkingShipmentSent, "")
 	status(elsewhere, MarkingShipmentSent, "")
 	if got := f.shipped(a.ID, 6); !slices.Equal(got, []int64{0, 0}) {
