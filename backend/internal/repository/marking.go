@@ -79,6 +79,8 @@ type MarkingFileSummary struct {
 	CreatedBy     *int64     `json:"createdBy"`
 	CreatedByName string     `json:"createdByName"`
 	CreatedAt     time.Time  `json:"createdAt"`
+	// UpdatedAt — последнее сохранение заказа (marking_files.updated_at).
+	UpdatedAt time.Time `json:"updatedAt"`
 	// ClientID, ClientName — клиент заказа и его имя (или email); не указан — null и "".
 	ClientID   *int64 `json:"clientId"`
 	ClientName string `json:"clientName"`
@@ -96,6 +98,13 @@ type MarkingFileSummary struct {
 	CirculatedPart int `json:"circulatedPart" gorm:"-"`
 	Handed         int `json:"handed" gorm:"-"`
 	HandedPart     int `json:"handedPart" gorm:"-"`
+	// CargoWaiting, CargoAccepted — у логиста (Rows — его строки заказа) строк, которые ждут его приёмки и которые он
+	// принял; колонок нет, заполняет сервис (marking.Service.Files), остальным — 0.
+	CargoWaiting  int `json:"cargoWaiting" gorm:"-"`
+	CargoAccepted int `json:"cargoAccepted" gorm:"-"`
+	// Applied — строк с отметкой «Коды нанесены»; колонки нет, заполняет сервис (MarkingRowsApplied), клиенту, пока
+	// маркировки не открыты, — 0.
+	Applied int `json:"applied" gorm:"-"`
 	// Waiting — строк с вопросами для зрителя; колонки нет, заполняет сервис (marking.Service.Files).
 	Waiting int `json:"waiting" gorm:"-"`
 	// Импортер заказа (кто ведёт) и «свободен» — считает сервис (marking.Service.Files) по роли загрузившего и закреплению.
@@ -127,7 +136,6 @@ func (r *Repository) CreateMarkingFile(ctx context.Context, file *MarkingFile) e
 // ponytail: без постраничной выдачи — последние 1000 файлов, страница листает их сама по 25; серверная постраничная
 // выдача — когда заказов станет больше 1000.
 func (r *Repository) MarkingFiles(ctx context.Context, userID int64, importer bool) ([]MarkingFileSummary, error) {
-	items := []MarkingFileSummary{}
 	query := r.db.WithContext(ctx).Table("marking_files AS f").Joins(markingPeopleJoins)
 	switch {
 	case userID == AllUsers:
@@ -136,15 +144,52 @@ func (r *Repository) MarkingFiles(ctx context.Context, userID int64, importer bo
 	default:
 		query = query.Where("f.created_by = ?", userID)
 	}
+	return markingFileSummaries(query)
+}
+
+// MarkingFilesByID — строки списка (как MarkingFiles) файлов ids, новые сверху; ids пуст — пусто без запроса.
+func (r *Repository) MarkingFilesByID(ctx context.Context, ids []int64) ([]MarkingFileSummary, error) {
+	if len(ids) == 0 {
+		return []MarkingFileSummary{}, nil
+	}
+	return markingFileSummaries(r.db.WithContext(ctx).Table("marking_files AS f").Joins(markingPeopleJoins).Where("f.id IN ?", ids))
+}
+
+// markingFileSummaries — строки списка файлов по запросу query (marking_files AS f с markingPeopleJoins и условием).
+func markingFileSummaries(query *gorm.DB) ([]MarkingFileSummary, error) {
+	items := []MarkingFileSummary{}
 	err := query.
 		Select(`f.id, f.name, f.sheet, f.row_count AS rows, f.ready_count AS ready, f.ask_count AS ask,
 			f.checked_at IS NOT NULL AS checked, f.remark_count AS remarks, f.checked_count AS checked_rows,
 			f.sent_count AS sent, f.processing_count AS processing, f.received_count AS received,
 			f.rejected_count AS rejected, f.returned_at, f.source_key <> '' AS has_source, f.created_by, f.client_id,
-			COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name, f.created_at, f.assignee_id, f.marks_opened_at,
+			COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name, f.created_at, f.updated_at, f.assignee_id, f.marks_opened_at,
 			COALESCE((f.check_ai->>'skipped')::int, 0) > 0 AS ai_skipped, ` + markingPeople).
 		Order("f.created_at DESC, f.id DESC").Limit(1000).Scan(&items).Error
 	return items, err
+}
+
+// MarkingRowsApplied — по id заказа из fileIDs число строк с отметкой «Коды нанесены» (table_rows: "applied": true);
+// таблица читается только у заказов с полученными строками (received_count > 0), заказов без отметок в карте нет;
+// fileIDs пуст — пустая карта без запроса.
+// ponytail: разбирает jsonb таблиц показанных заказов при каждом открытии списка; при больших объёмах — счётчик
+// applied_count в marking_files, как received_count.
+func (r *Repository) MarkingRowsApplied(ctx context.Context, fileIDs []int64) (map[int64]int, error) {
+	counts := map[int64]int{}
+	if len(fileIDs) == 0 {
+		return counts, nil
+	}
+	var rows []struct {
+		ID      int64
+		Applied int
+	}
+	err := r.db.WithContext(ctx).Raw(`SELECT f.id, count(*) AS applied FROM marking_files f
+		CROSS JOIN LATERAL jsonb_array_elements(f.table_rows) AS r
+		WHERE f.id IN ? AND f.received_count > 0 AND r->>'applied' = 'true' GROUP BY f.id`, fileIDs).Scan(&rows).Error
+	for _, row := range rows {
+		counts[row.ID] = row.Applied
+	}
+	return counts, err
 }
 
 // MarkingClient — клиент в выборе клиента заказа: имя (или email).
@@ -392,6 +437,25 @@ func (r *Repository) MarkingCodes(ctx context.Context, fileID int64, sourceRow i
 	return codes, err
 }
 
+// MarkingRowsCodes — коды строк rows файла одним запросом: по номеру строки — коды по порядку выдачи; строк без кодов
+// в ответе нет, rows пуст — пусто. cargoID > 0 — только коды логиста cargoID (cargoCodes), 0 — все.
+func (r *Repository) MarkingRowsCodes(ctx context.Context, fileID int64, rows []int, cargoID int64) (map[int][]string, error) {
+	codes := map[int][]string{}
+	if len(rows) == 0 {
+		return codes, nil
+	}
+	var found []MarkingCode
+	query := r.db.WithContext(ctx).Select("source_row", "code").Where("file_id = ? AND source_row IN ?", fileID, rows)
+	if cargoID > 0 {
+		query = query.Where(cargoCodes, cargoID)
+	}
+	err := query.Order("id").Find(&found).Error
+	for _, code := range found {
+		codes[code.SourceRow] = append(codes[code.SourceRow], code.Code)
+	}
+	return codes, err
+}
+
 // DeleteMarkingCodes — удалить коды строк rows файла; rows пуст — ничего. Код в передаче карго —
 // ErrMarkingCodesShipped, ничего не удалено. Сначала блокируется строка заказа (FOR NO KEY UPDATE), как в
 // CreateMarkingShipment: иначе удаление и передача брали бы коды одной строки в разном порядке и могли ждать друг
@@ -516,10 +580,10 @@ func (r *Repository) TakeMarkingFile(ctx context.Context, id, userID int64) erro
 
 // WithdrawMarkingFile — владелец userID отзывает свой заказ с модерации на правку (sent_count = 0, маркировки
 // клиенту закрыты; returned_at не трогается — это не возврат на доработку), только пока его никто не взял: из одновременных «взять» и «отозвать»
-// побеждает один (условие в UPDATE). Не изменено: файла нет или владелец другой — ErrNotFound, иначе — ErrMarkingNotFree.
+// побеждает один (условие в UPDATE); у строк есть коды (received_count > 0) — тоже не отзывается. Не изменено: файла нет или владелец другой — ErrNotFound, иначе — ErrMarkingNotFree.
 func (r *Repository) WithdrawMarkingFile(ctx context.Context, id, userID int64) error {
 	result := r.db.WithContext(ctx).Model(&MarkingFile{}).
-		Where("id = ? AND created_by = ? AND sent_count > 0 AND assignee_id IS NULL", id, userID).
+		Where("id = ? AND created_by = ? AND sent_count > 0 AND assignee_id IS NULL AND received_count = 0", id, userID).
 		Updates(map[string]any{"sent_count": 0, "marks_opened_at": nil, "updated_at": time.Now()})
 	if result.Error != nil || result.RowsAffected > 0 {
 		return result.Error

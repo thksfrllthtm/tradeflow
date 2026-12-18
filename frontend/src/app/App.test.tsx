@@ -15,12 +15,12 @@ vi.mock('@/features/auth/LoginPage', () => ({ LoginPage: ({ onLogin }: { onLogin
 vi.mock('@/features/home/HomePage', () => ({ HomePage: () => <p>Главная</p> }))
 vi.mock('@/features/marking/MarkingListPage', () => ({ MarkingListPage: () => <p>Список маркировок</p> }))
 vi.mock('@/features/marking/stock/TransfersPage', () => ({
-  TransfersPage: () => <p>Передачи клиента</p>, CargoTransfersPage: () => <p>Передачи импортёрам</p>, ImporterShipmentsPage: () => <p>Передачи от карго</p>,
+  CargoTransfersPage: () => <p>Передачи импортёрам</p>, ImporterShipmentsPage: () => <p>Передачи от карго</p>,
 }))
-// Заглушки «Склада» называют сторону: карго, импортёр (ввод в оборот, передача клиенту) или клиент.
+// Заглушки «Склада» называют сторону: карго или импортёр (ввод в оборот, передача клиенту).
 const SIDES: Record<string, string> = { cargoStock: 'карго', importerStock: 'ввода в оборот', importerHandover: 'передачи клиенту' }
-vi.mock('@/features/marking/stock/StockFilePage', () => ({ StockFilePage: ({ fileId, side }: { fileId: number; side?: { section: string } }) => <p>{side && SIDES[side.section] ? `Файл склада ${SIDES[side.section]}` : 'Файл склада'} {fileId}</p> }))
-vi.mock('@/features/marking/stock/StockPage', () => ({ StockPage: ({ onLogout, side }: { onLogout: () => void; side?: { section: string } }) => <><p>{side && SIDES[side.section] ? `Склад ${SIDES[side.section]}` : 'Склад клиента'}</p><button onClick={onLogout}>Выйти</button></> }))
+vi.mock('@/features/marking/stock/StockFilePage', () => ({ StockFilePage: ({ fileId, side }: { fileId: number; side: { section: string } }) => <p>Файл склада {SIDES[side.section]} {fileId}</p> }))
+vi.mock('@/features/marking/stock/StockPage', () => ({ StockPage: ({ onLogout, side }: { onLogout: () => void; side: { section: string } }) => <><p>Склад {SIDES[side.section]}</p><button onClick={onLogout}>Выйти</button></> }))
 vi.mock('@/features/marking/MarkingShipmentsPage', () => ({ MarkingShipmentsPage: () => <p>Передачи карго</p> }))
 
 const me = vi.mocked(authApi.me)
@@ -53,26 +53,16 @@ describe('App: перенаправления клиента', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/'))
   })
 
-  it('клиент на /marking/stock — остаётся на складе', async () => {
-    await open('/marking/stock', 'client')
-    expect(await screen.findByText('Склад клиента')).toBeTruthy()
-    expect(window.location.pathname).toBe('/marking/stock')
-  })
-
-  it('клиент на /marking/stock/12 — остаётся в файле склада', async () => {
-    await open('/marking/stock/12', 'client')
-    expect(await screen.findByText('Файл склада 12')).toBeTruthy()
-    expect(window.location.pathname).toBe('/marking/stock/12')
-  })
-
-  it.each(['/marking/stock/transfers', '/marking/stock/transfers?id=5', '/marking/stock/transfers?status=rejected', '/marking/stock/transfers?id=5&status=accepted'])('клиент на %s — на новой странице «Передачи»', async (path) => {
+  // Склада и «Передач» у клиента нет (коды он отправляет со страницы заказа): старые адреса — в список, адрес заменяется.
+  it.each(['/marking/stock', '/marking/stock/12', '/marking/stock/transfers', '/marking/stock/transfers?id=5&status=rejected'])('клиент на %s — в списке маркировок', async (path) => {
     await open(path, 'client')
-    expect(await screen.findByText('Передачи клиента')).toBeTruthy()
-    expect(window.location.pathname + window.location.search).toBe(path)
+    expect(await screen.findByText('Список маркировок')).toBeTruthy()
+    await waitFor(() => expect(window.location.pathname + window.location.search).toBe('/marking'))
+    expect(screen.queryByText(/Склад|Файл склада|Передачи/)).toBeNull()
   })
 
-  it('без сессии на «Передачах» с ?id= и ?status= — вход, после входа — обратно на тот же адрес со строкой запроса', async () => {
-    window.history.replaceState(null, '', '/marking/stock/transfers?id=5&status=rejected')
+  it('без сессии на адресе со строкой запроса — вход, после входа — обратно на тот же адрес со строкой запроса', async () => {
+    window.history.replaceState(null, '', '/marking?id=5&status=rejected')
     me.mockRejectedValue(Object.assign(new Error('Нужен вход'), { status: 401 }))
     render(<App />)
     const login = await screen.findByRole('button', { name: 'Войти' })
@@ -80,8 +70,8 @@ describe('App: перенаправления клиента', () => {
 
     login.click()
 
-    expect(await screen.findByText('Передачи клиента')).toBeTruthy()
-    expect(window.location.pathname + window.location.search).toBe('/marking/stock/transfers?id=5&status=rejected')
+    expect(await screen.findByText('Список маркировок')).toBeTruthy()
+    expect(window.location.pathname + window.location.search).toBe('/marking?id=5&status=rejected')
   })
 
   // Вход без сессии и возврат: что запомнено — туда и ведёт navigate после входа.
@@ -97,11 +87,11 @@ describe('App: перенаправления клиента', () => {
   }
 
   it('?next=https://evil.example — просто строка запроса того же внутреннего пути, со страницы не уводит', async () => {
-    const origin = await loginFrom('/marking/stock/transfers?next=https://evil.example')
+    const origin = await loginFrom('/marking?next=https://evil.example')
 
-    expect(await screen.findByText('Передачи клиента')).toBeTruthy()
+    expect(await screen.findByText('Список маркировок')).toBeTruthy()
     expect(window.location.origin).toBe(origin)
-    expect(window.location.pathname + window.location.search).toBe('/marking/stock/transfers?next=https://evil.example')
+    expect(window.location.pathname + window.location.search).toBe('/marking?next=https://evil.example')
   })
 
   it.each(['/нет-такой?next=/marking/stock', '/%2F%2Fevil.example'])('неизвестный адрес %s не запоминается — после входа стартовая страница', async (path) => {
@@ -110,20 +100,6 @@ describe('App: перенаправления клиента', () => {
     expect(await screen.findByText('Список маркировок')).toBeTruthy()
     expect(window.location.origin).toBe(origin)
     expect(window.location.pathname + window.location.search).toBe('/marking')
-  })
-
-  it('переход «Склад» → «Передачи» → «Склад» не сбрасывает выбор кодов', async () => {
-    await open('/marking/stock', 'client')
-    await screen.findByText('Склад клиента')
-    act(() => stockSelection.add([{ fileId: 1, sourceRow: 5, count: 10 }]))
-
-    act(() => navigate(paths.markingStockTransfers({ id: 5 })))
-    await screen.findByText('Передачи клиента')
-    act(() => navigate(paths.markingStock))
-    await screen.findByText('Склад клиента')
-
-    expect(stockSelection.get()).toEqual({ '1:5': '10' })
-    act(() => stockSelection.reset())
   })
 
   it('клиент на /marking/shipments — в списке маркировок', async () => {
@@ -162,6 +138,20 @@ describe('App: перенаправления карго', () => {
     await open(path, 'cargo')
     expect(await screen.findByText('Передачи импортёрам')).toBeTruthy()
     expect(window.location.pathname + window.location.search).toBe(path)
+  })
+
+  it('переход «Склад» → «Импортёрам» → «Склад» не сбрасывает выбор кодов', async () => {
+    await open('/marking/cargo-stock', 'cargo')
+    await screen.findByText('Склад карго')
+    act(() => stockSelection.add([{ fileId: 1, sourceRow: 5, count: 10 }]))
+
+    act(() => navigate(paths.cargoTransfers({ id: 5 })))
+    await screen.findByText('Передачи импортёрам')
+    act(() => navigate(paths.cargoStock))
+    await screen.findByText('Склад карго')
+
+    expect(stockSelection.get()).toEqual({ '1:5': '10' })
+    act(() => stockSelection.reset())
   })
 })
 
@@ -209,31 +199,29 @@ describe('App: склад и передачи — не для сотрудник
     await open(path, role)
     expect(await screen.findByText('Главная')).toBeTruthy()
     expect(window.location.pathname).toBe('/')
-    expect(screen.queryByText('Склад клиента')).toBeNull()
     expect(screen.queryByText('Склад карго')).toBeNull()
     expect(screen.queryByText('Передачи импортёрам')).toBeNull()
     expect(screen.queryByText(/Файл склада/)).toBeNull()
     expect(screen.queryByText('Передачи карго')).toBeNull()
-    expect(screen.queryByText('Передачи клиента')).toBeNull()
   })
 })
 
 describe('App: выход сбрасывает выбор кодов на складе', () => {
   it.each(['кнопка «Выйти»', 'сессия истекла'])('%s — выбор пуст', async (way) => {
-    await open('/marking/stock', 'client')
-    await screen.findByText('Склад клиента')
+    await open('/marking/cargo-stock', 'cargo')
+    await screen.findByText('Склад карго')
     stockSelection.add([{ fileId: 1, sourceRow: 5, count: 10 }])
 
     if (way === 'сессия истекла') window.dispatchEvent(new Event('tradeflow-session-expired'))
     else screen.getByRole('button', { name: 'Выйти' }).click()
 
-    await waitFor(() => expect(screen.queryByText('Склад клиента')).toBeNull())
+    await waitFor(() => expect(screen.queryByText('Склад карго')).toBeNull())
     expect(stockSelection.get()).toEqual({})
   })
 })
 
 describe('App: адрес возврата — только внутренний путь', () => {
-  it.each(['/marking/stock', '/marking/stock/transfers?id=5&status=rejected', '/marking/stock/transfers?next=https://evil.example'])('%s — как есть', (path) => {
+  it.each(['/marking/cargo-stock', '/marking/cargo-stock/transfers?id=5&status=rejected', '/marking?next=https://evil.example'])('%s — как есть', (path) => {
     expect(internalPath(path)).toBe(path)
   })
 
@@ -243,14 +231,12 @@ describe('App: адрес возврата — только внутренний
 })
 
 describe('App: поставщик', () => {
-  // Как клиент, но без «Склада»: склад, файл склада и передачи тоже ведут в список маркировок.
+  // Как клиент: старые адреса склада, файла склада и передач тоже ведут в список маркировок.
   it.each(['/', '/estimates/goods', '/decisions', '/marking/shipments', '/marking/stock', '/marking/stock/12', '/marking/stock/transfers', '/marking/cargo-stock', '/нет-такой'])('поставщик на %s — в списке маркировок', async (path) => {
     await open(path, 'supplier')
     expect(await screen.findByText('Список маркировок')).toBeTruthy()
     expect(window.location.pathname).toBe('/marking')
-    expect(screen.queryByText('Склад клиента')).toBeNull()
-    expect(screen.queryByText(/Файл склада/)).toBeNull()
-    expect(screen.queryByText('Передачи клиента')).toBeNull()
+    expect(screen.queryByText(/Склад|Файл склада/)).toBeNull()
   })
 
   it('поставщик на /marking — остаётся', async () => {

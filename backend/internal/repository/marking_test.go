@@ -219,6 +219,10 @@ func TestMarkingFileQueries(t *testing.T) {
 		t.Errorf("отправка с таблицей: %v; без таблицы: %v", withRows, sent)
 	}
 	codes := run(func() { _, _ = repo.MarkingCodes(ctx, 7, 5) })
+	rowsCodes := run(func() { _, _ = repo.MarkingRowsCodes(ctx, 7, []int{5, 6}, 0) })
+	if len(rowsCodes) != 1 || rowsCodes[0] != `SELECT "source_row","code" FROM "marking_codes" WHERE file_id = 7 AND source_row IN (5,6) ORDER BY id` {
+		t.Errorf("коды строк: %v", rowsCodes)
+	}
 	// Удаление кодов — транзакция (в DryRun не открывается): её записи — без неё; сначала блокируется заказ.
 	deleteRows := run(func() { _ = repo.deleteMarkingCodes(ctx, 7, []int{5, 6}) })
 	deleteNone := run(func() { _ = repo.DeleteMarkingCodes(ctx, 7, nil) })
@@ -427,6 +431,9 @@ func TestOpenMarkingMarks(t *testing.T) {
 		if (item.MarksOpenedAt != nil) != (item.ID == file.ID) {
 			t.Errorf("список, заказ %d: marks_opened_at %v", item.ID, item.MarksOpenedAt)
 		}
+		if item.UpdatedAt.IsZero() {
+			t.Errorf("список, заказ %d: updated_at пустой", item.ID)
+		}
 	}
 
 	for _, tc := range []struct {
@@ -470,7 +477,7 @@ func TestWithdrawMarkingFileQuery(t *testing.T) {
 	err := repo.WithdrawMarkingFile(context.Background(), 7, 3)
 	got := recorder.sql
 	if len(got) != 2 || !strings.HasPrefix(got[0], `UPDATE "marking_files" SET "marks_opened_at"=NULL,"sent_count"=0,"updated_at"=`) ||
-		!strings.HasSuffix(got[0], `WHERE id = 7 AND created_by = 3 AND sent_count > 0 AND assignee_id IS NULL`) ||
+		!strings.HasSuffix(got[0], `WHERE id = 7 AND created_by = 3 AND sent_count > 0 AND assignee_id IS NULL AND received_count = 0`) ||
 		strings.Contains(got[0], "returned_at") || strings.Contains(got[0], `"assignee_id"=`) ||
 		got[1] != `SELECT "id" FROM "marking_files" WHERE id = 7 AND created_by = 3` || !errors.Is(err, ErrNotFound) {
 		t.Errorf("отозвать: %v, %v", got, err)

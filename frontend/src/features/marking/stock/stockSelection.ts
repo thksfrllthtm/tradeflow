@@ -164,7 +164,7 @@ export function applyShort(selection: StockSelection, short: StockShort[]) {
 }
 
 // Новый ключ запроса. randomUUID есть только на https и localhost — иначе те же 128 бит из getRandomValues.
-const newKey = () => typeof crypto.randomUUID === 'function' ? crypto.randomUUID()
+export const newKey = () => typeof crypto.randomUUID === 'function' ? crypto.randomUUID()
   : Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
 
 // Хранилище в памяти модуля: переживает переход между «Складом» и файлом, сбрасывается перезагрузкой вкладки.

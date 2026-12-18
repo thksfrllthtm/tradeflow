@@ -19,7 +19,7 @@ import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { User, isAdmin, onlyMarking } from '@/shared/types/user'
 import { MarkingClient, MarkingFileSummary, markingApi } from './markingApi'
-import { OrderScope, OrderStatus, STAGE_TITLES, orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderStages, orderStatus, scopeCounts, stageDetails } from './markingList'
+import { OrderScope, OrderStatus, STAGE_TITLES, orderAttention, orderBadge, orderCounts, orderDraft, orderInScope, orderMatches, orderStages, orderStatus, scopeCounts, stageDetails } from './markingList'
 import '@/shared/styles/drawer.css'
 import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
@@ -208,7 +208,7 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
                       const state = orderBadge(item)
                       const attention = orderAttention(item)
                       const sub = [item.sheet && `лист «${item.sheet}»`, `${item.rows} ${plural(item.rows, 'строка', 'строки', 'строк')}`,
-                        createdText(item.createdAt, now)].filter(Boolean).join(' · ')
+                        orderDraft(item) && item.updatedAt ? `сохранено ${createdText(item.updatedAt, now)}` : createdText(item.createdAt, now)].filter(Boolean).join(' · ')
                       return <tr key={item.id} onClick={() => navigate(paths.marking(item.id))}>
                         <td className="mkl-num-col">{offset + index + 1}</td>
                         {/* Клиент заказа; нет — «—». */}
@@ -224,7 +224,7 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
                           {attention.length === 0 ? <span className="dir-none">Всё в порядке</span>
                             : <div className="mkl-attention">{attention.map((chip) => <span key={chip.label} className="badge warn" data-tip={chip.tip}>{chip.label}</span>)}</div>}
                         </td>
-                        <td className="mkl-state-col"><span className={`badge ${state.tone}`}>{state.label}</span></td>
+                        <td className="mkl-state-col"><span className={state.tone ? `badge ${state.tone}` : 'badge'}>{state.label}</span></td>
                         {/* Щелчок рядом с кнопкой не открывает файл. Удалить — администратору любой заказ, остальным свой;
                             клиенту — только пока не отправлен на модерацию (проверяет и сервер). */}
                         <td className="mkl-menu-col" onClick={(event) => event.stopPropagation()}>

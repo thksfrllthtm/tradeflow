@@ -449,11 +449,12 @@ func (s *Server) Router() *gin.Engine {
 	nctRoutes.DELETE("/rows/:id/request", s.deleteNCTRequest)
 	nctRoutes.POST("/rows/:id/cancel", s.cancelNCTRequest)
 
-	// Маркировки обуви для m-ark.asia — администратор, импортер, модератор, клиент и поставщик (как клиент, но без
-	// склада, передач и кодов). Файлы — свои (чужой — 404), администратору — все; импортеру — и заказы на модерации и заказы других импортеров (правит — только закреплённые
+	// Маркировки обуви для m-ark.asia — администратор, импортер, модератор, клиент и поставщик (как клиент: коды после
+	// «Открыть клиенту» — скачать, нанести, отправить логистике; но без склада). Файлы — свои (чужой — 404), администратору — все; импортеру — и заказы на модерации и заказы других импортеров (правит — только закреплённые
 	// за ним); клиент свой заказ на модерации только смотрит (requireMarkingFile). Отправить на модерацию и отозвать (пока никто
 	// не взял) — владелец, вернуть — импортер, который ведёт заказ, или администратор. Настройки ИИ (страница «Обновление данных») и правило
-	// маркировок — только администратор.
+	// маркировок — только администратор. Логистика только читает (GET, cargoMarkingRoutes в requireMarking) список заказов
+	// со своими строками, заказ, фото и коды своих строк (requireMarkingFile: заказ без его строк — 404).
 	markingRoutes := router.Group("/api/marking")
 	markingRoutes.Use(s.requireUser, s.requireMarking)
 	markingRoutes.GET("/files", s.listMarkingFiles)
@@ -474,6 +475,13 @@ func (s *Server) Router() *gin.Engine {
 	markingRoutes.POST("/files/:id/release", requireRoles("Снять заказ с импортера может импортер или администратор", repository.RoleImporter, repository.RoleAdmin),
 		s.releaseMarkingFile)
 	markingRoutes.PUT("/files/:id/assignee", s.requireAdmin, s.assignMarkingFile)
+	// «Коды нанесены» у строки — владелец заказа (клиент или поставщик), сотрудникам — 403. Без requireMarkingFile: он
+	// отвечает владельцу на отправленный заказ 409, а отметка ставится как раз на нём; владельца и состояние строки
+	// проверяет сервис (чужой заказ — 404).
+	markingRoutes.POST("/files/:id/rows/:row/applied", requireRoles("Отметить нанесение кодов может только владелец заказа",
+		repository.RoleClient, repository.RoleSupplier), s.setMarkingRowApplied)
+	markingRoutes.POST("/files/:id/rows/applied", requireRoles("Отметить нанесение кодов может только владелец заказа",
+		repository.RoleClient, repository.RoleSupplier), s.setMarkingRowsApplied)
 	markingFileRoutes := markingRoutes.Group("/files/:id", s.requireMarkingFile)
 	markingFileRoutes.GET("", s.markingFile)
 	markingFileRoutes.PUT("", s.saveMarkingFile)
@@ -499,6 +507,9 @@ func (s *Server) Router() *gin.Engine {
 	markingFileRoutes.POST("/open-marks", requireRoles("Открыть маркировки клиенту может импортер или администратор", repository.RoleImporter, repository.RoleAdmin),
 		s.openMarkingMarks)
 	markingFileRoutes.GET("/marks/:row", s.markingRowCodes)
+	// Коды строки файлом Excel — тем же, кто читает коды строки (клиенту и поставщику — после открытия маркировок).
+	markingFileRoutes.GET("/rows/:row/codes.xlsx", s.markingRowCodesXLSX)
+	markingFileRoutes.GET("/codes.xlsx", s.markingRowsCodesXLSX) // ?rows=2,5,7 — коды нескольких строк одним файлом
 	markingRoutes.GET("/ai", s.requireAdmin, s.markingAI)
 	markingRoutes.PUT("/ai", s.requireAdmin, s.changeMarkingAI)
 	markingRoutes.GET("/rules", s.requireAdmin, s.markingRules)
@@ -508,24 +519,30 @@ func (s *Server) Router() *gin.Engine {
 	markingRoutes.POST("/options", optionRoles, s.addMarkingOption)
 	markingRoutes.PUT("/options", optionRoles, s.renameMarkingOption)
 	markingRoutes.DELETE("/options", optionRoles, s.deleteMarkingOption)
-	// Склад кодов клиента и передачи кодов карго — отдельной группой без requireMarking: карго в «Маркировки» (файлы) не
-	// входит, ему открыты только /api/marking/shipments и маршруты склада карго ниже (sectionPrefixes). Склад, список
+	// Склад кодов клиента и передачи кодов карго — отдельной группой без requireMarking: в «Маркировках» карго только читает
+	// свои строки заказов, здесь ему открыты только /api/marking/shipments и маршруты склада карго ниже (sectionPrefixes). Склад, список
 	// карго и отправка — клиент (коды своих заказов, открытых ему); принять, отклонить и выгрузить коды — карго (только
 	// адресованные ему передачи, чужая — 404); список передач — клиенту свои, карго адресованные. Чужой роли (и администратору) — 403. Передача по ключу
 	// запроса (by-key) — клиенту своя: после обрыва связи страница узнаёт, создана ли отправка.
+	// Склад — только клиенту; список карго, отправка, передача по ключу и список передач — и поставщику (владелец заказа,
+	// как клиент).
 	clientOnly := requireRoles("Склад кодов и отправка логистике доступны только клиенту", repository.RoleClient)
+	owners := requireRoles("Отправка логистике доступна только клиенту и поставщику", repository.RoleClient, repository.RoleSupplier)
 	cargoOnly := requireRoles("Принять, отклонить и выгрузить коды передачи может только логистика", repository.RoleCargo)
 	shipmentRoutes := router.Group("/api/marking")
 	shipmentRoutes.Use(s.requireUser)
 	shipmentRoutes.GET("/stock", clientOnly, s.markingStock)
-	shipmentRoutes.GET("/cargos", clientOnly, s.markingCargos)
-	shipmentRoutes.POST("/shipments", clientOnly, s.createMarkingShipment)
-	shipmentRoutes.GET("/shipments/by-key/:key", clientOnly, s.markingShipmentByKey)
-	shipmentRoutes.GET("/shipments", requireRoles("Передачи кодов доступны клиенту и логистике", repository.RoleClient, repository.RoleCargo),
+	shipmentRoutes.GET("/cargos", owners, s.markingCargos)
+	shipmentRoutes.POST("/shipments", owners, s.createMarkingShipment)
+	shipmentRoutes.GET("/shipments/by-key/:key", owners, s.markingShipmentByKey)
+	shipmentRoutes.GET("/shipments", requireRoles("Передачи кодов доступны клиенту, поставщику и логистике", repository.RoleClient, repository.RoleSupplier,
+		repository.RoleCargo),
 		s.listMarkingShipments)
 	shipmentRoutes.POST("/shipments/:id/accept", cargoOnly, s.acceptMarkingShipment)
 	shipmentRoutes.POST("/shipments/:id/reject", cargoOnly, s.rejectMarkingShipment)
 	shipmentRoutes.GET("/shipments/:id/codes", cargoOnly, s.markingShipmentCodes)
+	shipmentRoutes.GET("/shipments/:id/waybill.xlsx", requireRoles("Накладная передачи доступна клиенту, поставщику и логистике",
+		repository.RoleClient, repository.RoleSupplier, repository.RoleCargo), s.markingShipmentWaybill)
 	// Склад карго и передачи кодов импортёру (миграция 000090): склад, список импортёров, отправка и передача по ключу —
 	// карго (коды принятых им передач клиентов); принять и отклонить — импортёр (только адресованные ему, чужая — 404);
 	// список — карго отправленные им, импортёру адресованные. Остальным (клиенту, модератору, администратору) — 403.

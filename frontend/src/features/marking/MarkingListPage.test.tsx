@@ -32,10 +32,11 @@ const NOW = new Date(2026, 10, 28, 15, 0)
 const local = (...parts: [number, number, number, number, number]) => new Date(...parts).toISOString()
 
 // waiting по умолчанию — rows − ready (как у неотправленного заказа); задан явно — берётся он.
+// updatedAt по умолчанию пустой (как от старого сервера) — под названием время создания.
 const summary = (extra: Partial<MarkingFileSummary> & { id: number; name: string }): MarkingFileSummary => ({
   sheet: '', rows: 1, ready: 1, waiting: Math.max(0, (extra.rows ?? 1) - (extra.ready ?? 1)), ask: 0, checked: false, remarks: 0, checkedRows: 0, sent: 0, processing: 0, received: 0,
-  rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Создатель', clientId: 3, clientName: 'Alina', createdAt: local(2026, 10, 28, 10, 0), aiSkipped: false,
-  shipped: 0, shippedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, importerId: null, importerName: '', free: false, ...extra,
+  rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Создатель', clientId: 3, clientName: 'Alina', createdAt: local(2026, 10, 28, 10, 0), updatedAt: '', aiSkipped: false,
+  shipped: 0, shippedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, importerId: null, importerName: '', free: false, ...extra,
 })
 
 // Новые сверху: нужно действие; в работе; на модерации; маркировки получены (прошлый год, клиента нет).
@@ -43,7 +44,7 @@ const list = (): MarkingFileSummary[] => [
   summary({ id: 12, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 443, ready: 410, ask: 61, checked: true, remarks: 2 }),
   summary({ id: 11, name: 'Ёлки.xlsx', rows: 316, ready: 316, clientName: 'Борис', createdAt: local(2026, 10, 27, 18, 30) }),
   summary({ id: 9, name: 'обувь.xlsx', clientName: 'ИП Сёмин', rows: 316, ready: 316, checkedRows: 316, sent: 6, createdAt: local(2026, 10, 1, 9, 5) }),
-  summary({ id: 3, name: 'старый.xls', rows: 5, ready: 5, checkedRows: 5, sent: 5, received: 5, clientId: null, clientName: '',
+  summary({ id: 3, name: 'старый.xls', rows: 5, ready: 5, checkedRows: 5, sent: 5, received: 5, applied: 2, clientId: null, clientName: '',
     createdAt: local(2025, 11, 30, 11, 0) }),
 ]
 // Много заказов — для страниц: «Заказ N.xlsx», новые сверху.
@@ -233,7 +234,8 @@ describe('MarkingListPage', () => {
 
       expect(stageCells('заказ.xlsx')).toEqual(['410 93%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%'])
       expect(stageTips('заказ.xlsx')[0]).toBe('Создано заявок: 410 из 443 строк')
-      expect(stageCells('старый.xls')).toEqual(['5 100%', '5 100%', '0 0%', '5 100%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%'])
+      // «Коды нанесены» — applied.
+      expect(stageCells('старый.xls')).toEqual(['5 100%', '5 100%', '5 100%', '5 100%', '2 40%', '0 0%', '0 0%', '0 0%', '0 0%'])
       // Полоски — с подробной подписью этапа (stageDetails); подсказка при наведении — тот же текст.
       const bars = within(row('Ёлки.xlsx')).getAllByRole('progressbar')
       expect(bars.map((bar) => bar.getAttribute('aria-label'))).toEqual([
@@ -248,7 +250,7 @@ describe('MarkingListPage', () => {
       files.mockResolvedValue([summary({ id: 50, name: 'почти.xlsx', rows: 316, ready: 315, sent: 316, processing: 1, received: 315 })])
       await openList(admin, 'почти.xlsx')
 
-      expect(stageCells('почти.xlsx').slice(0, 4)).toEqual(['315 99%', '316 100%', '1 1%', '315 99%'])
+      expect(stageCells('почти.xlsx').slice(0, 4)).toEqual(['315 99%', '316 100%', '316 100%', '315 99%'])
     })
 
     it('внимание: «Ждут ответа» — строк, подсказка — ячеек; «Замечаний»; иначе «Всё в порядке»', async () => {
@@ -267,10 +269,25 @@ describe('MarkingListPage', () => {
         const cell = row(name).querySelector('td.mkl-state-col') as HTMLElement
         return [cell.querySelector('.badge')?.className, cell.querySelector('.badge')?.textContent, cell.textContent]
       }
-      expect(status('заказ.xlsx')).toEqual(['badge warn', 'Нужно действие', 'Нужно действие'])
-      expect(status('Ёлки.xlsx')).toEqual(['badge info', 'В работе', 'В работе'])
+      // Не отправленные на модерацию — серая «Черновик» (класс без тона), даже с вопросами.
+      expect(status('заказ.xlsx')).toEqual(['badge', 'Черновик', 'Черновик'])
+      expect(status('Ёлки.xlsx')).toEqual(['badge', 'Черновик', 'Черновик'])
       expect(status('обувь.xlsx')).toEqual(['badge info', 'На модерации', 'На модерации'])
       expect(status('старый.xls')).toEqual(['badge ok', 'Маркировки получены', 'Маркировки получены'])
+    })
+
+    it('черновик: под названием «сохранено» и время последнего сохранения; у отправленного и возвращённого — время создания', async () => {
+      files.mockResolvedValue([
+        summary({ id: 1, name: 'черновик.xlsx', updatedAt: local(2026, 10, 28, 14, 32) }),
+        summary({ id: 2, name: 'отправлен.xlsx', checkedRows: 1, sent: 1, updatedAt: local(2026, 10, 28, 14, 32) }),
+        summary({ id: 3, name: 'возвращён.xlsx', returnedAt: local(2026, 10, 28, 12, 0), updatedAt: local(2026, 10, 28, 14, 32) }),
+      ])
+      await openList(admin, 'черновик.xlsx')
+
+      const sub = (name: string) => row(name).querySelector('td.mkl-file-col .mkl-sub')?.textContent
+      expect(sub('черновик.xlsx')).toBe('1 строка · сохранено 28.11, 14:32')
+      expect(sub('отправлен.xlsx')).toBe('1 строка · 28.11, 10:00')
+      expect(sub('возвращён.xlsx')).toBe('1 строка · 28.11, 10:00')
     })
 
     it('возвращённый на доработку: плашка «Возвращён на доработку», заказ во вкладке и сводке «Нужно действие»', async () => {
@@ -294,7 +311,7 @@ describe('MarkingListPage', () => {
       expect(row('клиент.xlsx').querySelector('td.mkl-state-col .badge')?.textContent).toBe('Нужно действие')
     })
 
-    it('«Коды получены» из received, «Коды создаются» — на обработке, плашка «Отклонено: N» и вкладка «Нужно действие»', async () => {
+    it('«Коды получены» из received, «Коды создаются» — на обработке и с кодами, плашка «Отклонено: N» и вкладка «Нужно действие»', async () => {
       const sent = { rows: 10, ready: 10, checkedRows: 10, sent: 10 }
       files.mockResolvedValue([...list().slice(0, 2),
         summary({ id: 40, name: 'коды.xlsx', ...sent, received: 6, processing: 2, rejected: 2 }),
@@ -302,8 +319,8 @@ describe('MarkingListPage', () => {
       const { user } = await openList()
 
       expect(stageTips('коды.xlsx')[3]).toBe('Коды получены: 6 из 10 строк · отклонено: 2')
-      expect(stageCells('коды.xlsx').slice(1, 4)).toEqual(['10 100%', '2 20%', '6 60%'])
-      expect(stageCells('в обработке.xlsx').slice(1, 4)).toEqual(['10 100%', '7 70%', '3 30%'])
+      expect(stageCells('коды.xlsx').slice(1, 4)).toEqual(['10 100%', '8 80%', '6 60%'])
+      expect(stageCells('в обработке.xlsx').slice(1, 4)).toEqual(['10 100%', '10 100%', '3 30%'])
       const rejected = within(row('коды.xlsx')).getByText('Отклонено: 2')
       expect([rejected.className, rejected.getAttribute('data-tip')]).toEqual(['badge warn', 'Строк отклонено: 2'])
       expect(row('коды.xlsx').querySelector('td.mkl-state-col .badge')?.textContent).toBe('Нужно действие')

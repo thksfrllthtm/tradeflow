@@ -4,7 +4,7 @@ import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { ArrowLeftIcon, ArrowRightIcon, CameraIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, EditIcon, FilterIcon, InfoIcon, MoreIcon, RedoIcon, SearchIcon, ShieldIcon, TrashIcon, UndoIcon } from '@/shared/components/icons'
+import { ArrowLeftIcon, ArrowRightIcon, CameraIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, DownloadIcon, EditIcon, FilterIcon, InfoIcon, MoreIcon, RedoIcon, SearchIcon, ShieldIcon, BarcodeCheckIcon, BarcodeIcon, TrashIcon, TruckIcon, UndoIcon } from '@/shared/components/icons'
 import { Modal } from '@/shared/components/Modal/Modal'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Menu, MenuItem, Popover, usePopover } from '@/shared/components/Popover/Popover'
@@ -12,14 +12,22 @@ import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { Toast } from '@/shared/components/Toast/Toast'
+import { savedAtText } from '@/shared/lib/dates'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
+import { BackLink } from '@/shared/components/BackLink/BackLink'
 import { navigate, paths } from '@/shared/router/router'
 import { User, isAdmin, onlyMarking } from '@/shared/types/user'
 import { CodePath, MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingOptions, MarkingRemark, MarkingResult, MarkingRow, MarkingStage, markingApi } from './markingApi'
 import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, clientStageNote, ColumnFilter, RemarkGroup, RowFilter, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, mergeStages, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, selectOptions, sourceKey, stepAsk, toClipboardText } from './markingGroups'
 import { MarkingPath } from './MarkingPath'
+import { orderBadge, pageOrder } from './markingList'
+import { Cargo, Shipment, ShipmentStatus, itemState, shipmentsApi } from './shipmentsApi'
+import { ShipmentBadge } from './stock/ShipmentBadge'
+import { newKey } from './stock/stockSelection'
+import { codesText, dateTimeText } from './stock/stockModel'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
 
@@ -65,7 +73,7 @@ const sameSelection = (table: MarkingResult, cell: { index: number; key: string 
   return indexes.length > 1 ? { key: cell.key, indexes, anchor: cell.index, withHidden: true } : single(cell)
 }
 // Вкладка боковой панели.
-type Panel = 'ask' | 'row' | 'remarks'
+type Panel = 'ask' | 'row' | 'remarks' | 'transfers'
 // Фильтры строк (кнопка со списком в нижней строке); swatch — образец цвета ячеек этого вида (как в легенде), '' — пустой квадрат.
 const ROW_CHIPS: { value: RowFilter; label: string; swatch: string }[] = [
   { value: 'all', label: 'Все', swatch: '' }, { value: 'ask', label: 'С вопросами', swatch: 'mk-ask' },
@@ -163,6 +171,22 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Окошко причины для «Отклонена…» и окошко кодов строки (index — номер в result.rows).
   const [rejecting, setRejecting] = useState(false)
   const [marksOf, setMarksOf] = useState<{ index: number; sourceRow: number } | null>(null)
+  // Окно «Отправить логистике» (строки и сколько их кодов уйдёт) и отметка «Коды нанесены», которая идёт сейчас
+  // (номер строки файла или 'picked' — выбранные строки из панели; пока идёт — кнопки отметки недоступны у всех строк).
+  const [sendOf, setSendOf] = useState<SendOf | null>(null)
+  const [applyingRow, setApplyingRow] = useState<number | 'picked' | null>(null)
+  // Передачи логистике с кодами этого заказа (в составе — только его строки), новые сверху; null — ещё не загружены.
+  // Номер запроса отсекает устаревший ответ.
+  const [transfers, setTransfers] = useState<Shipment[] | null>(null)
+  const [transfersError, setTransfersError] = useState('')
+  const transfersRun = useRef(0)
+  const loadTransfers = useCallback(() => {
+    const run = ++transfersRun.current
+    shipmentsApi.shipments().then((list) => {
+      if (run !== transfersRun.current) return
+      setTransfers(orderShipments(list, fileId)); setTransfersError('')
+    }, (reason) => { if (run === transfersRun.current) setTransfersError(errorMessage(reason)) })
+  }, [fileId])
   // Идёт «Отправить на модерацию» (клиент).
   const [submitting, setSubmitting] = useState(false)
   // Идёт «Взять в работу» (импортер, свободный заказ).
@@ -241,6 +265,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const timer = useRef(0)
   const queue = useRef<Promise<boolean>>(Promise.resolve(true))
   const [save, setSave] = useState<SaveState>({ state: 'idle' })
+  // Когда заказ последний раз сохранён (ISO): из файла сервера, после своего сохранения — время ответа.
+  const [savedAt, setSavedAt] = useState('')
 
   // Отмена и возврат правок: снимки таблицы до правки; remarks — список замечаний до правки, только если правка его меняла.
   // ponytail: 100 снимков таблицы в past — строки делят неизменённые объекты, память умеренная; больше — хранить разницу.
@@ -249,7 +275,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Открытие файла и смена листа — история с чистого листа: снимки прежнего листа к новому не относятся.
   // keepCols — оценка по фото: выбор столбцов человека остаётся (переключатель пропал — все столбцы).
   function show(next: MarkingFile, keepCols = false) {
-    latest.current = next; setResult(next); setCheck(next.check); setCopied(null)
+    latest.current = next; setResult(next); setCheck(next.check); setCopied(null); setSavedAt(next.updatedAt)
     setActive(null); setSelection(null); setPicked(new Set()); setColFilter(null); setFilterField(null); setToast(null); setAskTotal(decisionsIn(next)); setExpanded(new Set())
     history.current = { past: [], future: [] }
     window.clearTimeout(flashTimer.current); setFlash('')
@@ -325,7 +351,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           return false
         }
       }
-      if (sent) setSave({ state: 'saved' })
+      if (sent) { setSave({ state: 'saved' }); setSavedAt(new Date().toISOString()) }
       return true
     })
     return queue.current
@@ -573,16 +599,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     setTarget(null)
     if (!wrap || !button) return
     const head = wrap.querySelector<HTMLElement>('th')
-    const stageHead = wrap.querySelector<HTMLElement>('th.mk-stage')
-    const delHead = wrap.querySelector<HTMLElement>('th.mk-del')
+    // Закреплённые справа: «Код коробки» и «Коды» (если есть коды), «Статус», «Операции».
+    const rightWidth = [...wrap.querySelectorAll<HTMLElement>('th.mk-box, th.mk-marks, th.mk-stage, th.mk-ops')].reduce((sum, head) => sum + head.offsetWidth, 0)
     const photoHead = wrap.querySelector<HTMLElement>('th.mk-photo')
     const article = wrap.querySelector<HTMLElement>('th.mk-article')
     wrap.style.scrollPaddingTop = `${head?.offsetHeight ?? 0}px`
     // Закреплённая область слева — «№», «Фото» (если есть) и прилипший «Артикул»; сама ячейка артикула закреплена —
-    // только «№» и «Фото», ячейка номера строки — ничего (она и есть закреплённая область). Справа — «Статус» и удаление.
+    // только «№» и «Фото», ячейка номера строки — ничего (она и есть закреплённая область). Справа — rightWidth.
     const pinned = button.closest('td.mk-article') !== null
     wrap.style.scrollPaddingLeft = cell ? `${(head?.offsetWidth ?? 0) + (photoHead?.offsetWidth ?? 0) + (article && !pinned ? article.offsetWidth : 0)}px` : '0px'
-    wrap.style.scrollPaddingRight = cell && !pinned ? `${(stageHead?.offsetWidth ?? 0) + (delHead?.offsetWidth ?? 0)}px` : '0px'
+    wrap.style.scrollPaddingRight = cell && !pinned ? `${rightWidth}px` : '0px'
     button.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
     if (target.flash) {
       setFlash(cell ? `${target.index}|${target.key}` : `${target.index}`)
@@ -846,6 +872,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Плашка клиента над взятым в работу заказом; тон ok — маркировки получили все строки (шаг «На модерацию» пройден).
   const stageNote = clientStageNote(result?.rows ?? [])
   const marked = Boolean(result?.sent) && stageNote.tone === 'ok'
+  // Плашка статуса заказа в шапке — та же, что в списке заказов (orderBadge), по таблице страницы.
+  const badge = useMemo(() => result && orderBadge(pageOrder(result.rows, result.sent, result.returnedAt, remarks.length)), [result, remarks])
   // Сотрудник после проверки: «Наименование» (строки с пустым; столбца нет — старый сервер — не в счёт), затем «Заполнить по
   // правилу» (rulesApplied) и вопросы столбцов правила (ruleAsks). Фото пустых строк: пока превью грузятся — считаем, что
   // фото есть (кнопка не мигает «Вписать» → «Поставить»); доступность — как у «Оценить по фото».
@@ -883,8 +911,17 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // «Открыть клиенту» — отправленный заказ клиента, маркировки ещё закрыты: все строки получены или отклонены (не
   // sendable), хоть одна получена.
   const openable = stageable && !sendable && Boolean(result?.clientOrder && result.sent && result.marksOpenedAt === null && result.rows.some((row) => row.stage === 'received'))
-  // Столбец «Маркировка» — когда хоть одной строке выданы коды.
+  // Столбцы «Код коробки» и «Коды» — когда хоть одной строке выданы коды.
   const hasMarks = Boolean(result?.rows.some((row) => (row.marks ?? 0) > 0))
+  // Вкладка «Передачи» и баннер отказа — владельцу заказа с кодами.
+  const transfersTab = client && hasMarks
+  useEffect(() => {
+    if (!transfersTab) return
+    loadTransfers()
+    return () => { transfersRun.current++ }
+  }, [transfersTab, loadTransfers])
+  // Последний отказ логистики, строки которого ещё не отправляли снова, а коды у них остались.
+  const rejectedOf = useMemo(() => transfersTab && transfers && result ? pendingReject(transfers, result) : null, [transfersTab, transfers, result])
   // Решение (пункт вкладки «Вопросы») открыто сейчас — в нём активная ячейка: подсветка во вкладке.
   const on = (item: PanelItem) => Boolean(active && item.groups.some((group) => group.field === active.key && group.indexes.includes(active.index)))
   // Решений полей сайта (без «Нет в правиле») — для «Ответить на N».
@@ -919,6 +956,14 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Они же номерами строк файла — для статуса строк.
   const pickedRows = () => result ? pickedIndexes.map((index) => result.rows[index].sourceRow) : []
   const allPicked = shown.length > 0 && pickedIndexes.length === shown.length
+  // Галочки в «№» — пока заказ правят и, у заказа с кодами, в режиме только чтения (скачать, нанести, отправить).
+  const pickable = !readOnly || hasMarks
+  // Выбранные строки с кодами; из них — ещё не нанесённые («Нанести») и нанесённые с неотправленным остатком («Отправить»).
+  const left = (row: MarkingRow) => (row.marks ?? 0) - (result?.codePath[row.sourceRow]?.shipped ?? 0)
+  const pickedMarked = result ? pickedIndexes.filter((index) => (result.rows[index].marks ?? 0) > 0) : []
+  const pickedToApply = result ? pickedMarked.filter((index) => !result.rows[index].applied) : []
+  const pickedToSend = result ? pickedMarked.filter((index) => result.rows[index].applied && left(result.rows[index]) > 0) : []
+  const noCodesTip = 'У выбранных строк нет кодов'
 
   // Вопросы по столбцам (бейджи в заголовках).
   const askIn = stats?.askIn ?? new Map<string, number>()
@@ -1203,6 +1248,49 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   }), [])
   // Корзина в строке (index — номер в таблице).
   const onRowDelete = useEvent((index: number, sourceRow: number) => { void deleteRows(new Set([sourceRow]), `Удалить строку ${index + 1}?`) })
+  // Ответ на отметку «Коды нанесены» — файл целиком, но поменялась только отметка строк: без сброса show — выбор строк,
+  // фильтр, активная ячейка и раскрытые группы остаются (после «Нанести» в той же панели — «Отправить»).
+  function adoptApplied(next: MarkingFile) {
+    latest.current = next; setResult(next); setSavedAt(next.updatedAt)
+  }
+  // «Нанести» / «Снять отметку» (владелец заказа): после подтверждения — запрос, ответ сервера — файл целиком.
+  const onRowApply = useEvent(async (index: number, sourceRow: number, applied: boolean) => {
+    // Заголовок короткий (в одну строку), под ним — что изменится.
+    if (!(await confirm(applied
+      ? { title: `Коды строки ${index + 1} нанесены?`, text: 'Отметьте, когда коды наклеены на товар. После этого строку можно отправить логистике.', action: 'Отметить' }
+      : { title: `Снять отметку у строки ${index + 1}?`, text: 'Коды строки снова будут считаться ненанесёнными: отправить её логистике не получится, пока не отметите снова.', action: 'Снять отметку' }))) return
+    setApplyingRow(sourceRow); setError('')
+    try { adoptApplied(await markingApi.setApplied(fileId, sourceRow, applied)) } catch (reason) { setError(errorMessage(reason)) } finally { setApplyingRow(null) }
+  })
+  const onRowSend = useCallback((index: number, sourceRow: number, count: number) => setSendOf({ items: [{ index, sourceRow, count }], unapplied: 0, shipped: 0 }), [])
+  // «Нанести» в панели: выбранные строки с кодами, ещё не нанесённые, — одним запросом; ответ сервера — файл целиком.
+  async function applyPicked() {
+    if (!result) return
+    const rows = pickedToApply.map((index) => result.rows[index].sourceRow)
+    if (!(await confirm({ title: `Коды нанесены у строк: ${rows.length}?`, text: 'Отметьте, когда коды наклеены на товар. После этого строки можно отправить логистике.', action: 'Отметить' }))) return
+    setApplyingRow('picked'); setError('')
+    try { adoptApplied(await markingApi.setAppliedRows(fileId, rows, true)) } catch (reason) { setError(errorMessage(reason)) } finally { setApplyingRow(null) }
+  }
+  // «Отправить» в панели: нанесённые выбранные строки с остатком; остальные строки с кодами окно называет.
+  function sendPicked() {
+    if (!result) return
+    setSendOf({
+      items: pickedToSend.map((index) => ({ index, sourceRow: result.rows[index].sourceRow, count: left(result.rows[index]) })),
+      unapplied: pickedToApply.length, shipped: pickedMarked.length - pickedToApply.length - pickedToSend.length,
+    })
+  }
+  // «Отправить снова» в баннере отказа: строки отклонённой передачи с неотправленными кодами — целиком; не нанесённые окно называет.
+  function resendRejected() {
+    if (!result || !rejectedOf) return
+    const ready = rejectedOf.rows.filter((index) => result.rows[index].applied)
+    setSendOf({ items: ready.map((index) => ({ index, sourceRow: result.rows[index].sourceRow, count: left(result.rows[index]) })), unapplied: rejectedOf.rows.length - ready.length, shipped: 0 })
+  }
+  // Строки отправили логистике — окно закрыть, файл и передачи перечитать (статус и путь кодов строк; выбор снимает show).
+  async function rowSent() {
+    setSendOf(null); setError('')
+    loadTransfers()
+    try { show(await markingApi.file(fileId), true) } catch (reason) { setError(errorMessage(reason)) }
+  }
 
   // Галочка «№» в шапке: отметить все видимые строки или снять их (отмеченные спрятанные фильтром не трогаем).
   function pickAllShown() {
@@ -1266,11 +1354,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const keep = [active ? shownPos.get(active.index) : undefined, tabAt ? shownPos.get(Number(tabAt[0])) : undefined]
     .filter((pos): pos is number => pos !== undefined && (pos < from || pos >= to))
   const drawn = [...new Set([...keep, ...Array.from({ length: to - from }, (_, i) => from + i)])].sort((a, b) => a - b)
-  // Столбцы «Код коробки» и «Маркировка» — первыми незакреплёнными: сразу за «Артикулом», если он виден, иначе перед
-  // полями (''); кодов нет — столбцов нет (null).
-  const marksAt = !hasMarks ? null : fieldKeys.has('article') ? 'article' : ''
-  const marksHead = <><th className="mk-box">Код коробки</th><th className="mk-marks">Маркировка</th></>
-  const colCount = 2 + (readOnly ? 0 : 1) + (hasPhotos ? 1 : 0) + (marksAt === null ? 0 : 2) + fields.length
+  // «№», «Статус», «Операции», «Фото», «Код коробки» и «Коды» (если выданы коды) и поля.
+  const colCount = 3 + (hasPhotos ? 1 : 0) + (hasMarks ? 2 : 0) + fields.length
   // Корзина в строке недоступна, пока идёт действие, и у единственной строки (весь заказ удаляют в списке заказов).
   const delBusy = submitting || applying || parsing || checking || staging !== null
   const onlyRow = result?.rows.length === 1
@@ -1279,12 +1364,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   return <main className="app-shell directory-shell">
     <AppHeader user={user} section="marking" onLogout={onLogout} />
     <section className="directory-page mk-page mk-file-page">
-      {/* Шапка файла одной строкой: «Все файлы», название и лист; в центре путь файла; справа отмена и возврат, меню «⋯»
+      {/* Шапка файла одной строкой: «Все заказы», название и лист; в центре путь файла; справа отмена и возврат, меню «⋯»
           и главная кнопка этапа. Узко — путь переносится второй строкой. */}
       <header className="mk-head">
         <div className="mk-head-file">
-          <Link href={paths.marking()} className="icon-button sm" aria-label="Все файлы" data-tip="Все файлы"><ArrowLeftIcon size={16} /></Link>
-          <h1 data-tip={result?.fileName}>{result?.fileName ?? 'Маркировки'}</h1>
+          <BackLink href={paths.marking()}>Все заказы</BackLink>
+          {/* Что это — подписью сверху; название — без расширения Excel (полное имя файла — в подсказке). */}
+          <div className="mk-head-title">
+            <span className="mk-head-kind">Заказ на маркировку</span>
+            <h1 data-tip={result?.fileName}>{result ? result.fileName.replace(/\.(xlsx|xlsm|xls|csv)$/i, '') : 'Маркировки'}</h1>
+          </div>
           {/* Лист — только если есть из чего выбрать и исходный Excel хранится (без него сервер заново не разберёт); отправленный
               заказ клиента лист меняет только администратор; в режиме «только чтение» выбора нет. */}
           {result && result.sheets.length > 1 && result.hasSource && (!result.sent || isAdmin(user)) && !readOnly && <span className="mk-sheet-pick">
@@ -1306,7 +1395,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               { title: 'Наименование', stop: namesDone ? 'done' : submitReady ? 'current' : 'ahead' },
               { title: 'По правилу', stop: !namesDone ? 'ahead' : ruleAsks === 0 ? 'done' : submitReady ? 'current' : 'ahead' },
             ]}
-            checkNote={checkDone ? (remarks.length === 0 ? 'замечаний нет' : `${remarks.length} ${plural(remarks.length, 'замечание', 'замечания', 'замечаний')}`) : ''}
+            checkNote={checkDone && remarks.length > 0 ? `${remarks.length} ${plural(remarks.length, 'замечание', 'замечания', 'замечаний')}` : ''}
             disabled={parsing} onAsks={() => pickFilter('ask')} onCheck={() => { setPanel('remarks'); setSideHidden(false) }} />
           {!readOnly && <div className="mk-head-actions">
             {/* Отмена и возврат. Стеки — в ref: каждая правка, отмена и возврат перерисовывают страницу (setResult), состояние кнопок свежее. */}
@@ -1377,24 +1466,42 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       </div>}
       {client && readOnly && (result?.free
         ? <Alert tone="info" action={<Button variant="secondary" size="sm" loading={withdrawing} onClick={() => void withdraw()}>Вернуть на правку</Button>}>Заказ отправлен на модерацию. Пока импортер не взял его в работу, можно вернуть на правку</Alert>
-        : <Alert tone={stageNote.tone}>{stageNote.text}</Alert>)}
+        // Маркировки получены у всех строк — без плашки: это видно в шапке (статус и пройденный путь).
+        : stageNote.tone !== 'ok' && <Alert tone={stageNote.tone}>{stageNote.text}</Alert>)}
       {lockNote && <Alert tone={result?.free ? 'warn' : 'info'} action={result?.free && <Button variant="secondary" size="sm" loading={taking} onClick={() => void take()}>Взять в работу</Button>}>{lockNote}</Alert>}
       {result && result.returnedAt !== null && !result.sent && !lockNote && <Alert tone="warn">Заказ возвращён на доработку</Alert>}
       {loadState === 'notFound' && <Alert>Файл не найден: его удалили или ссылка неверная. Вернитесь к списку файлов.</Alert>}
       {error && <Alert onClose={loadState === 'error' ? undefined : () => setError('')}>{error}</Alert>}
       {result?.ai?.error && <Alert tone="warn">ИИ не ответил: {result.ai.error}, нерешённое оставлено человеку</Alert>}
       {checkWarn && <Alert tone="warn">{checkWarn}</Alert>}
+      {/* Отказ логистики: коды строк вернулись — отправить снова (строки целиком, только нанесённые). */}
+      {rejectedOf && result && <Alert tone="warn" action={<Button variant="secondary" size="sm" onClick={resendRejected}
+        disabled={rejectedOf.rows.every((index) => !result.rows[index].applied)}
+        data-tip={rejectedOf.rows.some((index) => result.rows[index].applied) ? undefined : 'Сначала нанесите коды'}>Отправить снова</Button>}>
+        {rejectText(rejectedOf)}</Alert>}
 
       {/* Пока идёт разбор другого листа — таблицы нет: ответы в прежнюю пропали бы. */}
       {result && counts && !parsing && <>
         {save.state === 'error' && <Alert action={<button type="button" className="button-link" onClick={() => void flush()}>Повторить</button>}>Не сохранено: {save.message}</Alert>}
-        {/* Отмеченные галочками строки — плавающая панель внизу по центру (таблица не сдвигается). Все строки заказа
-            удалить нельзя: весь заказ удаляют в списке заказов. «Статус» — тому, кто ставит статусы строк (stageable). */}
-        {!readOnly && pickedIndexes.length > 0 && <div className="mk-pick-bar" role="group" aria-label="Выбранные строки">
+        {/* Отмеченные галочками строки — плавающая панель внизу по центру (таблица не сдвигается). Есть коды — «Скачать»
+            (один Excel кодов выбранных строк) всем, владельцу заказа ещё «Нанести» и «Отправить»; снять отметку — только
+            флажком в строке. Пока заказ правят — «Удалить» (все строки заказа удалить нельзя: весь заказ удаляют в списке
+            заказов) и «Статус» тому, кто ставит статусы строк (stageable). */}
+        {pickable && pickedIndexes.length > 0 && <div className="mk-pick-bar" role="group" aria-label="Выбранные строки">
           <span>Выбрано <b>{pickedIndexes.length}</b></span>
-          <Button variant="secondary" size="sm" icon={<TrashIcon size={14} />} onClick={() => void deletePicked()}
+          {hasMarks && (pickedMarked.length > 0
+            ? <a className="secondary sm mk-act-xlsx" href={markingApi.codesUrl(fileId, pickedMarked.map((index) => result.rows[index].sourceRow))} download><DownloadIcon size={14} />Скачать</a>
+            : <Button variant="secondary" size="sm" className="mk-act-xlsx" icon={<DownloadIcon size={14} />} disabled data-tip={noCodesTip}>Скачать</Button>)}
+          {client && hasMarks && <>
+            <Button variant="secondary" size="sm" className="mk-act-apply" icon={<BarcodeIcon size={14} className="mk-flag" />} onClick={() => void applyPicked()}
+              loading={applyingRow === 'picked'} disabled={applyingRow !== null || pickedToApply.length === 0}
+              data-tip={pickedMarked.length === 0 ? noCodesTip : pickedToApply.length === 0 ? 'Выбранные строки уже нанесены' : undefined}>Нанести</Button>
+            <Button variant="secondary" size="sm" className="mk-act-send" icon={<TruckIcon size={14} />} onClick={sendPicked} disabled={pickedToSend.length === 0}
+              data-tip={pickedToSend.length > 0 ? undefined : pickedMarked.length === 0 ? noCodesTip : pickedToApply.length > 0 ? 'Сначала нанесите коды' : 'Коды выбранных строк уже отправлены'}>Отправить</Button>
+          </>}
+          {!readOnly && <Button variant="secondary" size="sm" className="mk-act-delete" icon={<TrashIcon size={14} />} onClick={() => void deletePicked()}
             disabled={submitting || applying || parsing || checking || staging !== null || pickedIndexes.length === result.rows.length}
-            data-tip={pickedIndexes.length === result.rows.length ? 'В заказе должна остаться хотя бы одна строка' : undefined}>Удалить</Button>
+            data-tip={pickedIndexes.length === result.rows.length ? 'В заказе должна остаться хотя бы одна строка' : undefined}>Удалить</Button>}
           {stageable && <>
             <Button ref={stagePop.anchor} variant="secondary" size="sm" aria-haspopup="menu" aria-expanded={stagePop.open} onClick={stagePop.toggle}
               loading={staging === 'rows'} disabled={submitting || applying || parsing || checking || staging !== null}>Статус<ChevronDownIcon size={14} /></Button>
@@ -1413,19 +1520,20 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         <div ref={wrapRef} className="dir-table-wrap mk-table-wrap" onKeyDown={tableKey} onScroll={(event) => {
           // Окно строк — по прокрутке, не чаще раза в кадр.
           if (!viewFrame.current) viewFrame.current = requestAnimationFrame(() => { viewFrame.current = 0; measureView() })
-          // Ячейка окошка целиком ушла под закреплённые шапку или столбцы («№», «Фото» и «Артикул» слева, «Статус» и удаление
-          // справа) либо за край обёртки — закрываем, иначе окошко поедет за невидимой ячейкой (под шапку сайта). Пока видна
-          // хоть частично — едет за ней.
+          // Ячейка окошка целиком ушла под закреплённые шапку или столбцы («№», «Фото» и «Артикул» слева, «Код коробки»,
+          // «Коды», «Статус» и «Операции» справа) либо за край обёртки — закрываем, иначе окошко поедет за невидимой
+          // ячейкой (под шапку сайта). Пока видна хоть частично — едет за ней.
           if (!editing || !anchor.current) return
           const wrap = event.currentTarget.getBoundingClientRect()
           const cell = anchor.current.getBoundingClientRect()
-          // Закреплены ячейки шапки (th), а не thead — он уезжает со строками; угловые th («№» и «Фото», справа «Статус») стоят на месте.
+          // Закреплены ячейки шапки (th), а не thead — он уезжает со строками; угловые th («№» и «Фото», справа «Код коробки» или «Статус») стоят на месте.
           const corner = event.currentTarget.querySelector('th')?.getBoundingClientRect()
           const photoHead = event.currentTarget.querySelector('th.mk-photo')?.getBoundingClientRect()
           const headBottom = corner?.bottom ?? wrap.top
           const cornerRight = photoHead?.right ?? corner?.right ?? wrap.left
-          // Справа закреплённая область начинается с «Статуса».
-          const stickyLeft = Math.min(wrap.right, event.currentTarget.querySelector('th.mk-stage')?.getBoundingClientRect().left ?? wrap.right)
+          // Справа закреплённая область начинается с «Кода коробки» (есть коды), иначе со «Статуса».
+          const firstRight = event.currentTarget.querySelector('th.mk-box') ?? event.currentTarget.querySelector('th.mk-stage')
+          const stickyLeft = Math.min(wrap.right, firstRight?.getBoundingClientRect().left ?? wrap.right)
           // Артикул уже прилип к «№» и «Фото» — закреплённая область до его правого края; до того он едет со всеми.
           const article = event.currentTarget.querySelector('th.mk-article')?.getBoundingClientRect()
           const stickyRight = article && article.left <= cornerRight + 1 ? article.right : cornerRight
@@ -1435,16 +1543,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         }}>
           {/* mk-pin-article — столбец «Артикул» закреплён рядом с «№» и «Фото» (разделитель — справа от него); mk-has-photo —
               есть столбец «Фото» (закреплён, ширина --mk-photo-w); mk-filtered — строки отфильтрованы (номера строк другим цветом);
-              mk-pick — не только чтение: галочки в «№» и столбец удаления справа (--mk-del-w). Сетка: выделенные ячейки — aria-selected. */}
-          <table role="grid" aria-label="Строки файла" aria-multiselectable="true" aria-rowcount={shown.length + 1} className={['sheet mk-table', fieldKeys.has('article') && 'mk-pin-article', hasPhotos && 'mk-has-photo', (filter !== 'all' || colFilter) && 'mk-filtered', !readOnly && 'mk-pick'].filter(Boolean).join(' ')}>
-            {/* «№», «Фото» (если у файла есть фото) и «Артикул» закреплены слева, «Статус» и удаление строки (не только
-                чтение) — справа; за «Артикулом» — «Код коробки» и «Маркировка» (если выданы коды, не закреплены; marksAt);
-                скрытые столбцы («С вопросами») не рисуются,
+              mk-pick — галочки в «№» (не только чтение или есть коды); mk-has-marks — выданы коды: справа закреплены и «Код коробки» с «Кодами». Сетка: выделенные ячейки — aria-selected. */}
+          <table role="grid" aria-label="Строки файла" aria-multiselectable="true" aria-rowcount={shown.length + 1} className={['sheet mk-table', fieldKeys.has('article') && 'mk-pin-article', hasPhotos && 'mk-has-photo', (filter !== 'all' || colFilter) && 'mk-filtered', pickable && 'mk-pick', hasMarks && 'mk-has-marks'].filter(Boolean).join(' ')}>
+            {/* «№», «Фото» (если у файла есть фото) и «Артикул» закреплены слева; справа — «Код коробки» и «Коды» (если
+                выданы коды), «Статус» и «Операции»; скрытые столбцы («С вопросами») не рисуются,
                 перед столбцом, у которого слева скрыты другие, — двойная линия (mk-gap-before). Строки в DOM — только окно:
                 число строк и номер строки — aria-rowcount и aria-rowindex (шапка — 1). */}
-            <thead><tr aria-rowindex={1}><th title="Номер строки">{!readOnly && <input type="checkbox" className="mk-pick-box" aria-label="Выбрать все показанные строки"
+            <thead><tr aria-rowindex={1}><th title="Номер строки">{pickable && <input type="checkbox" className="mk-pick-box" aria-label="Выбрать все показанные строки"
               checked={allPicked} ref={(element) => { if (element) element.indeterminate = pickedIndexes.length > 0 && !allPicked }} onChange={pickAllShown} />}№</th>
-              {hasPhotos && <th className="mk-photo">Фото</th>}{marksAt === '' && marksHead}{fields.map((field) => {
+              {hasPhotos && <th className="mk-photo">Фото</th>}{fields.map((field) => {
               const short = SHORT_TITLES[field.key]
               // Полное название — подсказкой на тексте заголовка, а не на th: над кнопкой фильтра — только её подсказка.
               const count = askIn.get(field.key)
@@ -1462,8 +1569,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                     aria-haspopup="dialog" aria-expanded={filterField === field.key}
                     onClick={(event) => { filterAnchor.current = event.currentTarget; setFilterField((open) => open === field.key ? null : field.key) }}><FilterIcon size={14} /></IconButton>
                 </div>
-              </th>{field.key === marksAt && marksHead}</Fragment>
-            })}<th className="mk-stage">Статус</th>{!readOnly && <th className="mk-del" aria-label="Удалить" />}</tr></thead>
+              </th></Fragment>
+            })}{hasMarks && <><th className="mk-box">Код коробки</th><th className="mk-marks">Коды</th></>}<th className="mk-stage">Статус</th><th className="mk-ops">Операции</th></tr></thead>
             {/* Фильтр прячет строки, но индекс — исходный в result.rows (номер «Строка», окошко, data-cell). Рисуются только
                 строки окна (drawn), между ними и по краям — распорки; строка — SheetRow в memo со своим срезом состояния. */}
             <tbody>{drawn.map((pos, at) => {
@@ -1476,9 +1583,10 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                   flash={flash === `${index}` || flash.startsWith(`${index}|`) ? flash : ''}
                   activeKey={own(active)} openKey={own(editing)} selKey={sel && selected.has(index) ? sel.key : null}
                   tabKey={tabAt && Number(tabAt[0]) === index ? tabAt[1] : null} onCell={onCellClick} onPhoto={onRowPhoto}
-                  picked={!readOnly && picked.has(result.rows[index].sourceRow)} onPick={readOnly ? undefined : onRowPick}
-                  sent={result.sent} remarkRows={remarkRows} path={result.codePath[result.rows[index].sourceRow]} marksAt={marksAt} onMarks={onRowMarks}
-                  onDelete={readOnly ? undefined : onRowDelete} delBusy={delBusy} onlyRow={onlyRow} />
+                  picked={pickable && picked.has(result.rows[index].sourceRow)} onPick={pickable ? onRowPick : undefined}
+                  sent={result.sent} remarkRows={remarkRows} path={result.codePath[result.rows[index].sourceRow]} hasMarks={hasMarks} onMarks={onRowMarks}
+                  onDelete={readOnly ? undefined : onRowDelete} delBusy={delBusy} onlyRow={onlyRow}
+                  fileId={fileId} owner={client} applyingRow={applyingRow} onApply={onRowApply} onSend={onRowSend} />
               </Fragment>
             })}{spacer(shown.length - (drawn.length > 0 ? drawn[drawn.length - 1] + 1 : 0))}</tbody>
           </table>
@@ -1490,16 +1598,18 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               { value: 'ask', label: 'Вопросы', count: decisionsLeft, tone: '', unit: plural(decisionsLeft, 'решение', 'решения', 'решений') },
               { value: 'row', label: 'Строка', count: 0, tone: '', unit: '' },
               { value: 'remarks', label: 'Замечания', count: groups.length, tone: ' warn', unit: plural(groups.length, 'замечание', 'замечания', 'замечаний') },
+              ...transfersTab ? [{ value: 'transfers', label: 'Передачи', count: 0, tone: '', unit: '' }] as const : [],
             ] as const).map((tab) => <button key={tab.value} type="button" className={tab.value === panel ? 'active' : undefined}
               aria-label={`Показать панель: ${tab.label}${tab.count > 0 ? `, ${tab.count} ${tab.unit}` : ''}`}
               onClick={() => { setPanel(tab.value); setSideHidden(false) }}>
               {tab.label}{tab.count > 0 && <span className={`count${tab.tone}`}>{tab.count}</span>}
             </button>)}
           </div> : <>
-          <Segmented role="tablist" label="Боковая панель" value={panel} onChange={setPanel} options={[
+          <Segmented role="tablist" label="Боковая панель" value={panel} onChange={setPanel} className={transfersTab ? 'mk-side-tabs4' : undefined} options={[
             { value: 'ask', label: 'Вопросы' },
             { value: 'row', label: 'Строка' },
             { value: 'remarks', label: 'Замечания', count: groups.length || undefined, countTone: 'warn' },
+            ...transfersTab ? [{ value: 'transfers' as const, label: 'Передачи' }] : [],
           ]} />
           {/* Решения карточками (panelItems): задание по полю или «Впишите значения по правилу»; щелчок по пункту — его ячейки выделены, окошко первой
               открыто (пункт правила — в первом поле правила). Открытое сейчас решение — то, где активная ячейка. */}
@@ -1599,6 +1709,14 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               {siteAskCount > 0 && !readOnly && <small id={recheckReason} className="mk-check-reason">Сначала ответьте на вопросы</small>}
             </> : <p className="mk-side-empty">Проверки ещё не было</p>}
           </div>}
+          {/* Передачи логистике с кодами этого заказа: статус, логистика, даты, сколько кодов и каких строк, причина отказа. */}
+          {panel === 'transfers' && transfersTab && <div className="mk-side-body" role="tabpanel" aria-label="Передачи">
+            {/* Ошибка — и поверх уже загруженного списка (не удалось перечитать после отправки), с повтором. */}
+            {transfersError && <p className="mk-side-empty" role="alert">{transfersError} <Button variant="link" size="sm" onClick={loadTransfers}>Повторить</Button></p>}
+            {!transfers ? !transfersError && <p className="mk-side-empty" role="status">Загружаем…</p>
+              : transfers.length === 0 ? <p className="mk-side-empty">Передач пока нет</p>
+              : <ul className="mk-transfers">{transfers.map((shipment) => <TransferCard key={shipment.id} shipment={shipment} />)}</ul>}
+          </div>}
           {/* Внизу панели, вне прокрутки тела. */}
           <div className="mk-side-foot">
             <Button variant="link" className="with-icon" onClick={() => setSideHidden(true)}>Скрыть панель<ChevronRightIcon size={14} /></Button>
@@ -1648,7 +1766,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               <Button variant="link" onClick={dropFilters}>Снять фильтр</Button>
             </span>}
             {counts.auto > 0 && <span className="mk-bottombar-auto">Исправлено автоматически: {counts.auto}</span>}
-            {(save.state === 'saving' || save.state === 'saved') && <span className="mk-save" aria-live="polite">{save.state === 'saving' ? 'Сохраняем…' : 'Сохранено'}</span>}
+            {/* Справа внизу — статус заказа (как в списке, но только то, чего не видно по пути: «Черновик», «Нужно действие»,
+                «Возвращён на доработку»; «На модерации» и «Маркировки получены» — по этапам) и до отправки — сохранение. */}
+            {badge && badge.tone !== 'info' && badge.tone !== 'ok' && <span className={badge.tone ? `badge ${badge.tone}` : 'badge mk-draft'}>{badge.label}</span>}
+            {!result.sent && <span className={save.state === 'error' ? 'mk-save error' : 'mk-save'} aria-live="polite">
+              {save.state === 'saving' ? 'Сохраняем…' : save.state === 'error' ? 'Не сохранено' : savedAt ? savedAtText(savedAt) : ''}
+            </span>}
           </span>
         </div>
         {toast && <Toast key={toast.id} tone="ok" action={{ label: 'Отменить', onClick: undoFill }} onClose={() => setToast(null)}>
@@ -1691,6 +1814,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       </Popover>}
       {photo && <PhotoLightbox photos={[photo]} startIndex={0} onClose={() => setPhoto('')} />}
       {marksOf && <MarksDialog fileId={fileId} index={marksOf.index} sourceRow={marksOf.sourceRow} onClose={() => setMarksOf(null)} />}
+      {sendOf && <SendDialog fileId={fileId} {...sendOf} onClose={() => setSendOf(null)} onSent={() => void rowSent()} />}
       {rejecting && <RejectDialog title={`Отклонить строк: ${pickedIndexes.length}`} onCancel={() => setRejecting(false)}
         onReject={(note) => { setRejecting(false); void setStage({ rows: pickedRows(), stage: 'rejected', note }) }} />}
     </section>
@@ -1718,7 +1842,7 @@ type SheetRowProps = {
   tabKey: string | null
   onCell: (event: MouseEvent<HTMLButtonElement>, at: { index: number; key: string }) => void
   onPhoto: (sourceRow: number) => void
-  // Строка отмечена галочкой; onPick — галочка в «№» (нет — только чтение, галочки нет).
+  // Строка отмечена галочкой; onPick — галочка в «№» (нет — только чтение без кодов, галочки нет).
   picked: boolean
   onPick?: (sourceRow: number) => void
   // Для столбца «Статус» (rowStage): заказ отправлен, строки с замечаниями проверки (тот же набор, пока замечания те же),
@@ -1726,24 +1850,40 @@ type SheetRowProps = {
   sent: boolean
   remarkRows: ReadonlySet<number>
   path?: CodePath
-  // Столбцы «Код коробки» и «Маркировка»: после какого поля ('' — перед полями, null — столбцов нет); onMarks — окошко кодов строки.
-  marksAt: string | null
+  // Столбцы «Код коробки» и «Коды» (закреплены справа, перед «Статусом»); onMarks — окошко кодов строки.
+  hasMarks: boolean
   onMarks: (index: number, sourceRow: number) => void
-  // Корзина строки (нет — только чтение, столбца нет); delBusy — идёт действие, onlyRow — строка в заказе одна (недоступна).
+  // «Операции», строка без кодов — корзина (onDelete; нет — только чтение, корзины нет); delBusy — идёт действие,
+  // onlyRow — строка в заказе одна (недоступна).
   onDelete?: (index: number, sourceRow: number) => void
   delBusy: boolean
   onlyRow: boolean
+  // «Операции», строка с кодами — значки без подписей (подсказка при наведении): «Скачать» (зелёный лист Excel) всем;
+  // владельцу заказа (owner) — ещё флажок «Нанести» (onApply; нанесено — зелёный квадрат с галочкой; applyingRow — строка
+  // или 'picked' — выбранные, отметка которых идёт сейчас, пока идёт — отметка недоступна у всех) и грузовик «Отправить»
+  // (onSend; count — кодов к отправке).
+  fileId: number
+  owner: boolean
+  applyingRow: number | 'picked' | null
+  onApply: (index: number, sourceRow: number, applied: boolean) => void | Promise<void>
+  onSend: (index: number, sourceRow: number, count: number) => void
 }
 
 // Строка таблицы: перерисовывается, только когда меняется её строка или её срез активной ячейки, выделения и подсветки.
-const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhotos, photo, remarks, flash, activeKey, openKey, selKey, tabKey, onCell, onPhoto, picked, onPick, sent, remarkRows, path, marksAt, onMarks, onDelete, delBusy, onlyRow }: SheetRowProps) {
+const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhotos, photo, remarks, flash, activeKey, openKey, selKey, tabKey, onCell, onPhoto, picked, onPick, sent, remarkRows, path, hasMarks, onMarks, onDelete, delBusy, onlyRow, fileId, owner, applyingRow, onApply, onSend }: SheetRowProps) {
   const stage = rowStage(row, sent, remarkRows, path)
   const marks = row.marks ?? 0
   // Код коробки — номер строки (boxNo) и число коробок в 3 знака: 15271-002; нет номера, кодов или коробок — прочерк.
   const boxes = cellCount(row.cells.boxes)
   const boxCode = row.boxNo && marks > 0 && boxes >= 1 ? `${row.boxNo}-${String(boxes).padStart(3, '0')}` : null
+  // «Отправить» логистике — только нанесённые коды и пока не все отправлены (иначе подсказка-причина).
+  const applied = Boolean(row.applied)
+  const shipped = path?.shipped ?? 0
+  const sendBlock = shipped >= marks ? 'Коды строки уже отправлены' : !applied ? 'Сначала нанесите коды' : undefined
+  // Сервер отметку у отправленной строки тоже не снимет (409) — кнопка недоступна сразу.
+  const unapplyBlock = applied && shipped > 0 ? 'Коды строки уже отправлены: отметку не снять' : undefined
   // Коды строки — кнопкой-ссылкой (окошко со списком); без кодов — прочерк. Не ячейки сетки: выделение сюда не ходит.
-  const marksCell = marksAt !== null && <>
+  const marksCell = hasMarks && <>
     <td className="mk-box">{boxCode ?? <span className="dir-none" aria-hidden="true">—</span>}</td>
     <td className="mk-marks">{marks > 0
       ? <button type="button" className="button-link" aria-label={`Коды маркировки строки ${index + 1}: ${marks} ${plural(marks, 'код', 'кода', 'кодов')}`}
@@ -1755,12 +1895,10 @@ const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhot
       {onPick && <input type="checkbox" className="mk-pick-box" tabIndex={-1} aria-label={`Выбрать строку ${index + 1}`} checked={picked} onChange={() => onPick(row.sourceRow)} />}{index + 1}</td>
     {hasPhotos && <td className="mk-photo">{photo && <button type="button" className="mk-thumb" tabIndex={-1} aria-label={`Фото строки ${index + 1}`}
       onClick={() => onPhoto(row.sourceRow)}><img src={photo} alt="" /></button>}</td>}
-    {marksAt === '' && marksCell}
     {fields.map((field) => {
       const cell = row.cells[field.key]
       const pin = [field.key === 'article' && 'mk-article', gaps.has(field.key) && 'mk-gap-before'].filter(Boolean).join(' ')
-      const after = field.key === marksAt && marksCell
-      if (!cell) return <Fragment key={field.key}><td className={pin || undefined} />{after}</Fragment>
+      if (!cell) return <td key={field.key} className={pin || undefined} />
       const notes = remarks.get(`${row.sourceRow}|${field.key}`)
       // Тон — кто решил: вопрос и ИИ — по статусу; зелёный — только правка человека или расчёт (поле правила,
       // исправленное человеком, тоже); по правилу — свой; словарь и файл — без фона.
@@ -1778,12 +1916,24 @@ const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhot
             : <span className="dir-none" aria-hidden="true">—</span>)}
         </button>
         {notes && <RemarkBadge texts={notes} label={`Замечание проверки: ${field.title}, строка ${index + 1}`} />}
-      </td>{after}</Fragment>
+      </td></Fragment>
     })}
+    {marksCell}
     <td className="mk-stage"><span className={stage.tone ? `badge ${stage.tone}` : 'badge'} data-tip={stage.tip}>{stage.label}</span></td>
-    {onDelete && <td className="mk-del"><IconButton size="xs" tone="danger" className="ghost" tabIndex={-1} label={`Удалить строку ${index + 1}`}
+    <td className="mk-ops">{marks === 0 ? onDelete && <IconButton size="xs" tone="danger" className="ghost" tabIndex={-1} label={`Удалить строку ${index + 1}`}
       tooltip={onlyRow ? 'В заказе должна остаться хотя бы одна строка' : undefined} disabled={delBusy || onlyRow}
-      onClick={() => onDelete(index, row.sourceRow)}><TrashIcon size={14} /></IconButton></td>}
+      onClick={() => onDelete(index, row.sourceRow)}><TrashIcon size={14} /></IconButton>
+      : <>
+        <a className="icon-button xs ghost" href={markingApi.rowCodesUrl(fileId, row.sourceRow)} download tabIndex={-1}
+          aria-label={`Скачать коды строки ${index + 1}`} data-tip={`Скачать коды строки ${index + 1}`}><DownloadIcon size={14} /></a>
+        {owner && <>
+          <IconButton size="xs" tone="ghost" tabIndex={-1} aria-pressed={applied} loading={applyingRow === row.sourceRow} disabled={applyingRow !== null || unapplyBlock !== undefined}
+            tooltip={unapplyBlock ?? (applied ? `Снять отметку «нанесены», строка ${index + 1}` : `Нанести коды строки ${index + 1}`)} label={`Коды строки ${index + 1} нанесены`}
+            onClick={() => void onApply(index, row.sourceRow, !applied)}>{applied ? <BarcodeCheckIcon size={14} className="mk-flag on" /> : <BarcodeIcon size={14} className="mk-flag" />}</IconButton>
+          <IconButton size="xs" tone="ghost" tabIndex={-1} label={`Отправить строку ${index + 1} логистике`} tooltip={sendBlock} disabled={sendBlock !== undefined}
+            onClick={() => onSend(index, row.sourceRow, marks - shipped)}><TruckIcon size={14} /></IconButton>
+        </>}
+      </>}</td>
   </tr>
 })
 
@@ -1800,6 +1950,141 @@ function MarksDialog({ fileId, index, sourceRow, onClose }: { fileId: number; in
     {error ? <p className="mk-marks-note">{error}</p> : !codes ? <p className="mk-marks-note" role="status">Загружаем…</p>
       : codes.length === 0 ? <p className="mk-marks-note">Кодов нет</p>
       : <ol className="mk-marks-list" aria-label="Коды маркировки">{codes.map((code, at) => <li key={at}>{code}</li>)}</ol>}
+  </Modal>
+}
+
+const time = (iso: string | null) => (iso && Date.parse(iso)) || 0
+
+// Передачи заказа fileId (порядок сервера — новые сверху); в составе — только позиции этого заказа.
+function orderShipments(shipments: Shipment[], fileId: number) {
+  return shipments.flatMap((shipment) => {
+    const items = shipment.items.filter((item) => item.fileId === fileId)
+    return items.length > 0 ? [{ ...shipment, items }] : []
+  })
+}
+
+// Отказ для баннера (передачи одного заказа): самая свежая передача с отклонёнными строками, у которых есть неотправленные
+// коды и которые не попали ни в одну передачу, созданную позже отказа строки. rows — эти строки (индексы в file.rows),
+// notes — их причины, whole — это все строки передачи (в этом заказе), bySystem — все они отклонены системой.
+function pendingReject(shipments: Shipment[], file: MarkingFile) {
+  const index = new Map(file.rows.map((row, at) => [row.sourceRow, at]))
+  // Когда строку отправляли последний раз.
+  const lastSent = new Map<number, number>()
+  for (const shipment of shipments) for (const item of shipment.items) lastSent.set(item.sourceRow, Math.max(lastSent.get(item.sourceRow) ?? 0, time(shipment.createdAt)))
+  let found: { shipment: Shipment; rows: number[]; notes: string[]; whole: boolean; bySystem: boolean; decided: number } | null = null
+  for (const shipment of shipments) {
+    const rows = new Set<number>(), notes = new Set<string>()
+    let decided = 0, bySystem = true
+    for (const item of shipment.items) {
+      const state = itemState(item, shipment)
+      if (state.status !== 'rejected') continue
+      const at = time(state.decidedAt ?? shipment.decidedAt ?? shipment.createdAt), row = index.get(item.sourceRow)
+      if (row === undefined || (lastSent.get(item.sourceRow) ?? 0) > at) continue
+      if ((file.rows[row].marks ?? 0) - (file.codePath[item.sourceRow]?.shipped ?? 0) <= 0) continue
+      rows.add(row); notes.add(state.note.trim()); bySystem &&= state.bySystem; decided = Math.max(decided, at)
+    }
+    if (rows.size > 0 && !(found && found.decided >= decided)) found = { shipment, rows: [...rows], notes: [...notes], whole: rows.size === shipment.items.length, bySystem, decided }
+  }
+  return found
+}
+
+// Баннер отказа: отклонила логистика — её имя, вся передача или сколько строк, и причина (у строк разные — без причины:
+// они в карточке передачи); система (логистика удалена, отключена) — её причина.
+function rejectText({ shipment, rows, notes, whole, bySystem }: NonNullable<ReturnType<typeof pendingReject>>) {
+  const note = notes.length === 1 ? notes[0] : ''
+  if (bySystem) {
+    const system = note || shipment.note.trim()
+    return system ? `Передачу отклонила система: ${system[0].toLowerCase()}${system.slice(1)}` : 'Передачу отклонила система'
+  }
+  const what = whole ? 'передачу' : `${formatRuNumber(rows.length)} ${plural(rows.length, 'строку', 'строки', 'строк')}`
+  return `Логистика «${shipment.cargoName}» отклонила ${what}${note ? `: ${note}` : ''}`
+}
+
+const ITEM_STATE: Record<ShipmentStatus, string> = { sent: 'ждёт приёмки', accepted: 'принята', rejected: 'отклонена' }
+
+// Передача во вкладке «Передачи»: статус, сколько кодов заказа, логистика, когда отправлена и решена, причина отказа, строки, накладная.
+// Решения строк разные (приёмка по строкам) — у каждой строки её статус, у отклонённой — причина.
+function TransferCard({ shipment }: { shipment: Shipment }) {
+  const codes = shipment.items.reduce((sum, item) => sum + item.count, 0)
+  const decided = shipment.status === 'sent' ? '' : dateTimeText(shipment.decidedAt)
+  const note = shipment.status === 'rejected' ? shipment.note.trim() : ''
+  const states = shipment.items.map((item) => itemState(item, shipment))
+  const mixed = states.some((state) => state.status !== states[0].status)
+  return <li className="mk-transfer">
+    <div className="mk-transfer-head"><ShipmentBadge status={shipment.status} items={shipment.items} /><span>{codesText(codes)}</span></div>
+    <p className="mk-transfer-cargo">{shipment.cargoName}{shipment.cargoDeleted && <small> · логистика удалена</small>}</p>
+    <p className="mk-transfer-time">Отправлено {dateTimeText(shipment.createdAt)}{decided && <><br />{shipment.status === 'rejected' ? 'Отклонено' : 'Принято'} {decided}</>}</p>
+    {note && <p className="mk-transfer-note">{shipment.rejectedBySystem ? `Отклонила система: ${note}` : `Причина: «${note}»`}</p>}
+    <ul className="mk-transfer-items">{shipment.items.map((item, at) => <li key={at}>{[item.name, item.article, item.sizes].filter(Boolean).join(' · ')} · {formatRuNumber(item.count)}
+      {mixed && <> · {ITEM_STATE[states[at].status] ?? states[at].status}{states[at].status === 'rejected' && states[at].note.trim() && (states[at].bySystem ? `. Отклонила система: ${states[at].note.trim()}` : `. Причина: «${states[at].note.trim()}»`)}</>}</li>)}</ul>
+    <a className="button-link mk-transfer-waybill" href={shipmentsApi.waybillUrl(shipment.id)} download>Скачать накладную</a>
+  </li>
+}
+
+// Позиции окна отправки: строки (index — номер в таблице) и сколько кодов каждой уйдёт; unapplied и shipped — сколько
+// выбранных строк с кодами не вошло: коды не нанесены, уже отправлены целиком.
+type SendOf = { items: { index: number; sourceRow: number; count: number }[]; unapplied: number; shipped: number }
+
+// Окно «Отправить логистике» для строки или выбранных строк: выбор логистики (одна — выбрана сразу), одна передача на
+// все позиции; ошибка — в окне, успех — onSent. Пока идёт отправка, окно не закрывается.
+function SendDialog({ fileId, items, unapplied, shipped, onClose, onSent }: SendOf & { fileId: number; onClose: () => void; onSent: () => void }) {
+  const [cargos, setCargos] = useState<Cargo[] | null>(null)
+  const [cargoId, setCargoId] = useState<number | null>(null)
+  const [loadError, setLoadError] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState('')
+  const name = useId()
+  // Ключ повтора — один на окно: повтор после ошибки не создаст вторую передачу, если первая всё же дошла.
+  const [key] = useState(newKey)
+  useEffect(() => {
+    let current = true
+    shipmentsApi.cargos().then((list) => {
+      if (!current) return
+      setCargos(list)
+    }, (reason) => { if (current) setLoadError(errorMessage(reason)) })
+    return () => { current = false }
+  }, [])
+  async function send() {
+    if (cargoId === null) return
+    setSending(true); setError('')
+    try {
+      await shipmentsApi.send(cargoId, items.map(({ sourceRow, count }) => ({ fileId, sourceRow, count })), key)
+      onSent()
+    } catch (reason) {
+      // Ответ потерян (нет связи, 5xx) — передача могла создаться: найдена по ключу — это успех.
+      const status = (reason as { status?: number }).status
+      if (!status || status >= 500) {
+        const found = await shipmentsApi.byKey(key).catch(() => null)
+        if (found) { onSent(); return }
+      }
+      setError(errorMessage(reason)); setSending(false)
+    }
+  }
+  const close = () => { if (!sending) onClose() }
+  const count = items.reduce((sum, item) => sum + item.count, 0)
+  const title = items.length === 1 ? `строка ${items[0].index + 1}` : `строк: ${items.length}`
+  return <Modal title={`Отправить логистике · ${title}`} width={440} onClose={close}
+    footer={<>
+      <Button variant="secondary" disabled={sending} onClick={close}>Отмена</Button>
+      <Button loading={sending} disabled={cargoId === null} onClick={() => void send()}>Отправить</Button>
+    </>}>
+    {loadError ? <p className="mk-marks-note">{loadError}</p> : !cargos ? <p className="mk-marks-note" role="status">Загружаем…</p>
+      : cargos.length === 0 ? <p className="mk-marks-note">Нет логистики</p>
+      : <div className="mk-send">
+        <p className="mk-marks-note">Уйдёт {formatRuNumber(count)} {plural(count, 'код', 'кода', 'кодов')}</p>
+        {unapplied > 0 && <p className="mk-marks-note">Не войдут: {unapplied} — коды не нанесены</p>}
+        {shipped > 0 && <p className="mk-marks-note">Не войдут: {shipped} — уже отправлены</p>}
+        {/* Логистика — карточками: рамка, грузовик, выбранная — зелёная. */}
+        <div className="mk-send-cargos" role="radiogroup" aria-labelledby={name + '-label'}>
+          <span className="mk-send-label" id={name + '-label'}>Логистика</span>
+          {cargos.map((cargo) => <label key={cargo.id} className={cargoId === cargo.id ? 'mk-send-cargo on' : 'mk-send-cargo'}>
+            <input type="radio" name={name} checked={cargoId === cargo.id} disabled={sending} onChange={() => setCargoId(cargo.id)} />
+            <TruckIcon size={16} />
+            <span>{cargo.name}</span>
+          </label>)}
+        </div>
+        {error && <Alert>{error}</Alert>}
+      </div>}
   </Modal>
 }
 
@@ -1971,10 +2256,12 @@ function FxSource({ field, cell, linked, qty, sourceRow }: { field: MarkingField
   const byRule = field.rule || from?.startsWith('по правилу')
   const byGender = from?.startsWith('по полу')
   const col = fileColumn(from)
-  const where = col ? `${col.letter}${sourceRow}${col.title ? ` ${col.title}` : ''}` : `строка ${sourceRow}${from ? ` · ${from}` : ''}`
-  const label = byRule ? (cell.by === BY_HUMAN ? 'Исправлено вручную' : 'По правилу') : byGender ? `Определено ${from}` : `в файле · ${where}`
+  // Подпись: слева — откуда (словами), справа — где (ячейка или строка файла, столбец).
+  const where = col ? `ячейка ${col.letter}${sourceRow}${col.title ? ` · ${col.title}` : ''}` : `строка ${sourceRow}${from ? ` · ${from}` : ''}`
+  const [label, at] = byRule ? [cell.by === BY_HUMAN ? 'Исправлено вручную' : 'По правилу', '']
+    : byGender ? ['Определено по полу', from?.replace(/^по полу,?\s*/, '') ?? ''] : ['Из файла поставщика', where]
   return <div className="mk-pop-source">
-    <small className="mk-pop-from">{label}</small>
+    <small className="mk-pop-from"><span>{label}</span>{at && <span className="mk-pop-at">{at}</span>}</small>
     {cell.source.trim() ? <span className="mk-pop-source-text">{cell.source}</span> : !byRule && !byGender && !cell.note && <small>не указано</small>}
     {linked?.map((item) => {
       const column = fileColumn(item.from)

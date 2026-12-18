@@ -1,4 +1,4 @@
-/* «Склад» клиента (StockPage, StockFilePage, CodePath, SendBar, SendDialog): каркас — .directory-page (list-page.css), карточки — .card (base.css).
+/* «Склад» карго и страницы импортёра (StockPage, StockFilePage, CodePath, SendBar, SendDialog): каркас — .directory-page (list-page.css), карточки — .card (base.css).
    Только токены --tf-* и --fs-*; своё — переменные --stk-* в .stk-page (--stk-line — цвет из макета). Страница прокручивается вниз целиком, вбок — нет. */
 
 /* --stk-line — линия пути кодов, цвет из макета (#dcd9cf): --tf-border светлее и пропадает на выбранной строке, токена нет.
@@ -48,10 +48,6 @@
 .stk-stop-caption { color: var(--tf-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); white-space: normal; }
 .stk-total-num { color: var(--tf-text); font-family: var(--tf-font); font-size: var(--fs-xl); font-variant-numeric: tabular-nums; font-weight: 600; line-height: 28px; }
 .stk-total-num.zero { color: var(--tf-muted); }
-/* Пояснение остановок у пустого склада. */
-.stk-legend { align-items: start; margin: 24px 0; padding: 0; list-style: none; }
-.stk-legend-text { display: block; margin-top: 8px; padding: 0 24px 0 3px; color: var(--tf-text-2); font-size: var(--fs-md); line-height: var(--lh-ui); }
-.stk-legend-text b { color: var(--tf-text); font-weight: 500; }
 
 /* ── Файлы: шапка (поиск и итоги) в сетке тех же столбцов, что и таблицы групп ── */
 .stk-files-head { display: grid; grid-template-columns: minmax(0, 1fr) var(--stk-path) var(--stk-action); align-items: center; padding: 16px 0; border-bottom: 1px solid var(--tf-border); }

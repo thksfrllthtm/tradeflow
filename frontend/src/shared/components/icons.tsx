@@ -62,6 +62,10 @@ export const iconPaths = {
   Filter: 'M2.5 3.5h11L9.5 8.5v4l-3 1.5V8.5z', // Фильтр столбца
   Clock: 'M8 2.25a5.75 5.75 0 1 0 0 11.5a5.75 5.75 0 0 0 0-11.5zM8 4.75V8l2.25 1.5', // Ждёт ответа: передача ждёт приёмки
   AlertCircle: 'M8 2a6 6 0 1 0 0 12a6 6 0 0 0 0-12zM8 4.75v3.75M8 11v.25', // Ошибка: кружок с «!» (отказ, неверный шаг)
+  Excel: 'M4 2.5h5l3 3v8H4zM9 2.5v3h3M6.25 8l3.5 3.5M9.75 8l-3.5 3.5', // Скачать Excel: лист с «X»
+  Truck: 'M3 11.5H1.5v-8h8v8M6 11.5h4M13 11.5h1.5V9l-2-2.5h-3M4.5 10a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3zM11.5 10a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3z', // Отправить логистике
+  Barcode: 'M2 5V2.5h2.5M11.5 2.5H14V5M14 11v2.5h-2.5M4.5 13.5H2V11M5.5 5.5v5M8 5.5v5M10.5 5.5v5', // Нанести коды: штрихкод в рамке сканера
+  BarcodeCheck: 'M2 5V2.5h2.5M11.5 2.5H14V5M14 11v2.5h-2.5M4.5 13.5H2V11M5 8.25l2 2 4-4.5', // Коды нанесены: рамка сканера с галочкой
   Snowflake: 'M8 2.5V13.5M12.76 5.25L3.24 10.75M12.76 10.75L3.24 5.25M6.6 2.9L8 4.2L9.4 2.9M11.72 4.24L11.29 6.1L13.12 6.66M13.12 9.34L11.29 9.9L11.72 11.76M9.4 13.1L8 11.8L6.6 13.1M4.28 11.76L4.71 9.9L2.88 9.34M2.88 6.66L4.71 6.1L4.28 4.24', // Снег: включить/выключить
 } as const
 
@@ -133,6 +137,10 @@ export const FilterIcon = make('Filter')
 export const ClockIcon = make('Clock')
 export const SnowflakeIcon = make('Snowflake')
 export const AlertCircleIcon = make('AlertCircle')
+export const ExcelIcon = make('Excel')
+export const TruckIcon = make('Truck')
+export const BarcodeIcon = make('Barcode')
+export const BarcodeCheckIcon = make('BarcodeCheck')
 
 // Значки для разметки, собранной строкой (листы jspreadsheet): тот же рисунок и та же толщина.
 export function iconMarkup(name: IconName, size = 16) {

@@ -106,6 +106,10 @@ func (r *Repository) CreateMarkingImporterOperation(ctx context.Context, importe
 	if err != nil {
 		return 0, err
 	}
+	items = slices.Clone(items)
+	for i := range items {
+		items[i] = items[i].Undecided() // поля решения карго — только у передач карго
+	}
 	encoded, err := json.Marshal(items)
 	if err != nil {
 		return 0, err

@@ -22,7 +22,8 @@ function sent() {
 const stockRow: StockRow = { fileId: 1, fileName: 'заказ.xlsx', fileCreatedAt: '2026-12-10T08:00:00Z', sourceRow: 5, name: 'Кроссовки', article: 'NB-574', sizes: '36-41',
   stock: 500, sent: 0, accepted: 0 }
 const shipment: Shipment = { id: 4, status: 'sent', note: '', clientId: 3, clientName: 'ИП Сёмин', cargoId: 7, cargoName: 'Карго Алматы', codeCount: 300,
-  createdAt: '2026-12-14T10:00:00Z', decidedAt: null, items: [{ fileId: 1, fileName: 'заказ.xlsx', sourceRow: 5, name: 'Кроссовки', article: 'NB-574', sizes: '36-41', count: 300 }],
+  createdAt: '2026-12-14T10:00:00Z', decidedAt: null,
+  items: [{ fileId: 1, fileName: 'заказ.xlsx', sourceRow: 5, name: 'Кроссовки', article: 'NB-574', sizes: '36-41', count: 300, status: 'sent', note: '', decidedAt: null, bySystem: false }],
   rejectedBySystem: false, cargoDeleted: false }
 
 describe('shipmentsApi.stock и cargos', () => {
@@ -61,6 +62,22 @@ describe('shipmentsApi.shipments', () => {
     fetchMock.mockResolvedValue(json({ shipments: [{ ...bare, items: null }, { ...bare, id: 5 }] }))
 
     expect((await shipmentsApi.shipments()).map((item) => [item.id, item.items])).toEqual([[4, []], [5, []]])
+  })
+
+  it('решения строк — как пришли; нет полей (старый сервер) — статус, причина и время всей передачи', async () => {
+    const old = { fileId: 1, fileName: 'заказ.xlsx', sourceRow: 5, name: 'Кроссовки', article: 'NB-574', sizes: '36-41', count: 300 }
+    const rowed = { ...old, sourceRow: 6, status: 'rejected', note: 'Брак', decidedAt: '2026-12-15T08:00:00Z' }
+    // Пустой статус (передачи импортёру) — тоже как у передачи, вместе с причиной и временем.
+    const blank = { ...old, sourceRow: 8, status: '', note: '', decidedAt: null }
+    fetchMock.mockResolvedValue(json({ shipments: [
+      { ...shipment, status: 'rejected', note: 'Не тот рейс', decidedAt: '2026-12-16T09:00:00Z', rejectedBySystem: true, items: [old, blank] },
+      { ...shipment, id: 5, items: [rowed, { ...old, sourceRow: 7, status: 'sent', note: '', decidedAt: null }] },
+    ] }))
+
+    expect((await shipmentsApi.shipments()).map((item) => item.items.map(({ status, note, decidedAt, bySystem }) => ({ status, note, decidedAt, bySystem })))).toEqual([
+      [{ status: 'rejected', note: 'Не тот рейс', decidedAt: '2026-12-16T09:00:00Z', bySystem: true }, { status: 'rejected', note: 'Не тот рейс', decidedAt: '2026-12-16T09:00:00Z', bySystem: true }],
+      [{ status: 'rejected', note: 'Брак', decidedAt: '2026-12-15T08:00:00Z', bySystem: false }, { status: 'sent', note: '', decidedAt: null, bySystem: false }],
+    ])
   })
 
   it('признаки «отклонено системой» и «карго удалён» — как пришли; нет полей (старый сервер) — false', async () => {
@@ -127,6 +144,19 @@ describe('shipmentsApi.accept, reject и codesUrl', () => {
     expect(await shipmentsApi.reject(4, 'Не тот товар')).toMatchObject({ status: 'rejected', note: 'Не тот товар' })
     expect(sent()).toMatchObject({ url: '/api/marking/shipments/4/reject', method: 'POST' })
     expect(JSON.parse(sent().body as string)).toEqual({ note: 'Не тот товар' })
+  })
+
+  it('accept и reject со строками — rows в теле', async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(json(shipment)))
+    const rows = [{ fileId: 1, sourceRow: 5 }, { fileId: 2, sourceRow: 3 }]
+
+    await shipmentsApi.accept(4, rows)
+    expect(sent()).toMatchObject({ url: '/api/marking/shipments/4/accept', method: 'POST' })
+    expect(JSON.parse(sent().body as string)).toEqual({ rows })
+
+    await shipmentsApi.reject(4, 'Брак', [rows[1]])
+    expect(sent()).toMatchObject({ url: '/api/marking/shipments/4/reject', method: 'POST' })
+    expect(JSON.parse(sent().body as string)).toEqual({ note: 'Брак', rows: [{ fileId: 2, sourceRow: 3 }] })
   })
 
   it('409 у accept — сообщение сервера как есть', async () => {

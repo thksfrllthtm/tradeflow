@@ -1,21 +1,30 @@
-/* Путь файла в шапке: остановки и линии между ними. */
+/* Путь файла в шапке: остановки-плашки и линии между ними. */
 .mk-path { display: flex; align-items: center; gap: 8px; min-width: 0; container-type: inline-size; }
 
-/* Остановка: кружок 20px с номером и подпись. Кнопка — без зелёного фона общей кнопки. */
-.mk-path-stop { display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 2px 4px; border: 0; border-radius: var(--tf-radius); background: transparent; color: var(--tf-muted); font-size: var(--fs-md); font-weight: 400; line-height: var(--lh-ui); }
+/* Остановка — плашка в рамке: кружок 20px с номером и подпись (у «Проверки» под ней — примечание). Впереди — серая рамка,
+   пройдена — зелёная плашка, текущая — зелёная рамка в 2px (вторая — тенью внутрь, раскладка не сдвигается).
+   Кнопка — без зелёного фона общей кнопки. */
+.mk-path-stop { display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 32px; padding: 4px 10px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-muted); font-size: var(--fs-md); font-weight: 400; line-height: var(--lh-ui); }
 button.mk-path-stop:hover:not(:disabled) { background: var(--tf-chip); }
 .mk-path-dot { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; border: 1px solid var(--tf-border-strong); border-radius: 999px; font-family: var(--tf-num); font-size: var(--fs-xs); line-height: var(--lh-none); }
-.mk-path-stop.current { color: var(--tf-text); font-weight: 600; }
+.mk-path-stop.current { border-color: var(--tf-green); box-shadow: inset 0 0 0 1px var(--tf-green); color: var(--tf-text); font-weight: 600; }
 .mk-path-stop.current .mk-path-dot { border-color: var(--tf-green); background: var(--tf-green); color: var(--tf-on-green); }
-.mk-path-stop.done { color: var(--tf-green); }
-.mk-path-stop.done .mk-path-dot { border-color: var(--tf-green-border); background: var(--tf-green-soft); }
+.mk-path-stop.done { border-color: var(--tf-green-border); background: var(--tf-green-soft); color: var(--tf-green); }
+button.mk-path-stop.done:hover:not(:disabled) { background: var(--tf-green-border); }
+.mk-path-stop.done .mk-path-dot { border-color: var(--tf-green-border); background: var(--tf-card); }
+
+/* Подпись и примечание столбиком; с примечанием плашка ниже отступами — шапка не вырастает. */
+.mk-path-text { display: flex; flex-direction: column; min-width: 0; text-align: left; }
+.mk-path-stop:has(.mk-path-note) { padding-block: 2px; }
+.mk-path-stop:has(.mk-path-note) .mk-path-label { line-height: var(--lh-sm); }
 
 .mk-path-line { flex: none; width: 24px; height: 2px; border-radius: 999px; background: var(--tf-border); }
 .mk-path-line.done { background: var(--tf-green); }
 
-.mk-path-note { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
+.mk-path-note { overflow: hidden; color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 400; line-height: var(--lh-xs); text-overflow: ellipsis; white-space: nowrap; }
+.mk-path-stop.done .mk-path-note { color: var(--tf-green); opacity: .8; }
 
-/* Мало места в самом пути (не в окне): подпись сначала обрезается многоточием (выше), уже 600px — прячется; остановки остаются. */
+/* Мало места в самом пути (не в окне): уже 600px примечание прячется; остановки остаются. */
 @container (max-width: 599px) { .mk-path-note { display: none; } }
-/* Телефон (путь уже 380px): короче линии и отступы остановок — три остановки помещаются в 360px. */
-@container (max-width: 379px) { .mk-path-line { width: 8px; } .mk-path-stop { gap: 4px; padding: 2px 1px; } }
+/* Телефон (путь уже 380px): короче линии и отступы плашек — три остановки помещаются в 360px. */
+@container (max-width: 379px) { .mk-path-line { width: 4px; } .mk-path-stop { gap: 4px; padding: 2px 3px; } }

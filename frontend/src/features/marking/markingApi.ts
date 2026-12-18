@@ -12,9 +12,9 @@ export type MarkingCell = { source: string; value: string; status: MarkingStatus
 // маркировка получена (marks — сколько кодов выдано, сами коды — markingApi.marks), rejected — отклонена (stageNote —
 // причина). Нет stage — статуса нет. boxNo — номер строки для кода коробки (общий счётчик с 15271, выдаётся с первыми
 // кодами строки; клиенту до открытия маркировок не приходит). Сохранение таблицы (saveFile) эти поля не меняет:
-// сервер берёт сохранённые.
+// сервер берёт сохранённые. applied — владелец отметил, что коды строки нанесены на товар (вся строка; нет — false).
 export type MarkingStage = 'processing' | 'received' | 'rejected'
-export type MarkingRow = { sourceRow: number; cells: Record<string, MarkingCell>; stage?: MarkingStage; stageNote?: string; marks?: number; boxNo?: number }
+export type MarkingRow = { sourceRow: number; cells: Record<string, MarkingCell>; stage?: MarkingStage; stageNote?: string; marks?: number; boxNo?: number; applied?: boolean }
 // options — только у полей-списков (значения выпадающего списка m-ark.asia); rule — поле правила маркировок (документ,
 // производитель, КП ВЭД, ТН ВЭД, GPC): считает сервер, вопросы в нём не держат проверку и отправку на модерацию.
 // added — значения, добавленные в список импортером или администратором (часть options; их можно переименовать и удалить).
@@ -39,7 +39,8 @@ export type CodePath = { shipped: number; importer: number; circulated: number; 
 // Файл на сервере: таблица (ai — итог ИИ при разборе, при повторном открытии пустой), последняя проверка (null — не
 // проверяли; remarks — только неразобранные), хранится ли исходный Excel (без него лист не сменить),
 // sent — заказ отправлен на модерацию (клиенту-владельцу — только чтение, пока импортер не вернёт); createdBy — id
-// владельца (null — нет); returnedAt — когда вернули на доработку (null — не возвращали или отправлен снова).
+// владельца (null — нет); returnedAt — когда вернули на доработку (null — не возвращали или отправлен снова);
+// updatedAt — когда заказ последний раз сохраняли (старый сервер не присылает — пусто).
 export type MarkingFile = MarkingResult & {
   id: number
   check: MarkingCheck | null
@@ -62,6 +63,7 @@ export type MarkingFile = MarkingResult & {
   clientId: number | null
   clientName: string
   createdAt: string
+  updatedAt: string
   // Путь кодов: номер строки (sourceRow) → сколько её кодов отправлено карго, принято импортёром, введено в оборот
   // и передано клиенту; строк без отправленных кодов нет.
   codePath: Record<number, CodePath>
@@ -70,11 +72,12 @@ export type MarkingFile = MarkingResult & {
 // с вопросом, checked — проверку запускали, checkedRows — строк проверено программой, remarks — неразобранных замечаний;
 // sent, processing, received, rejected — строк отправлено на модерацию, на обработке, с полученными маркировками, отклонено;
 // createdBy — id владельца (null — нет); returnedAt — когда вернули на доработку (null — не возвращали или отправлен снова);
+// updatedAt — когда заказ последний раз сохраняли (старый сервер — пусто);
 // waiting — строк с вопросами; у отправленного заказа ready и checkedRows равны rows — этапы 1–2 пройдены, вопросы только в waiting;
 // aiSkipped — ИИ проверил не всё, остальное только программа (клиенту сервер отдаёт false);
 // shipped, shippedPart — строк, у которых в передачах карго все коды и часть кодов; importer, importerPart — все
 // и часть кодов принял импортёр; circulated, circulatedPart — все и часть кодов введены в оборот; handed, handedPart —
-// все и часть кодов переданы клиенту.
+// все и часть кодов переданы клиенту; applied — строк, коды которых владелец отметил нанесёнными.
 export type MarkingFileSummary = {
   id: number
   name: string
@@ -97,6 +100,7 @@ export type MarkingFileSummary = {
   clientId: number | null
   clientName: string
   createdAt: string
+  updatedAt: string
   aiSkipped: boolean
   shipped: number
   shippedPart: number
@@ -106,6 +110,7 @@ export type MarkingFileSummary = {
   circulatedPart: number
   handed: number
   handedPart: number
+  applied: number
 } & MarkingAssignee
 // Переключатели моделей ИИ маркировок; available: false — у сервера нет ключа. models — из чего можно выбрать
 // модель слота (старый сервер не присылает — выбора нет). photo — вид обуви по фото («Оценить по фото»); у photo
@@ -121,9 +126,9 @@ const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFil
   waiting: item.waiting ?? Math.max(0, (item.rows ?? 0) - (item.ready ?? 0)),
   ask: item.ask ?? 0, checked: item.checked ?? false, remarks: item.remarks ?? 0, checkedRows: item.checkedRows ?? 0, sent: item.sent ?? 0,
   processing: item.processing ?? 0, received: item.received ?? 0, rejected: item.rejected ?? 0, hasSource: item.hasSource ?? false,
-  createdBy: item.createdBy ?? null, returnedAt: item.returnedAt ?? null, createdByName: item.createdByName ?? '', clientId: item.clientId ?? null, clientName: item.clientName ?? '', createdAt: item.createdAt ?? '', aiSkipped: item.aiSkipped ?? false,
+  createdBy: item.createdBy ?? null, returnedAt: item.returnedAt ?? null, createdByName: item.createdByName ?? '', clientId: item.clientId ?? null, clientName: item.clientName ?? '', createdAt: item.createdAt ?? '', updatedAt: item.updatedAt ?? '', aiSkipped: item.aiSkipped ?? false,
   shipped: item.shipped ?? 0, shippedPart: item.shippedPart ?? 0, importer: item.importer ?? 0, importerPart: item.importerPart ?? 0,
-  circulated: item.circulated ?? 0, circulatedPart: item.circulatedPart ?? 0, handed: item.handed ?? 0, handedPart: item.handedPart ?? 0,
+  circulated: item.circulated ?? 0, circulatedPart: item.circulatedPart ?? 0, handed: item.handed ?? 0, handedPart: item.handedPart ?? 0, applied: item.applied ?? 0,
   importerId: item.importerId ?? null, importerName: item.importerName ?? '', free: item.free ?? false,
 })
 
@@ -131,7 +136,7 @@ const file = (body: MarkingFile): MarkingFile => ({
   ...body, sheets: body.sheets ?? [], fields: body.fields ?? [], rows: body.rows ?? [], ai: body.ai ?? { used: [], error: '' },
   check: body.check ?? null, hasSource: body.hasSource ?? false,
   photoKinds: body.photoKinds ?? true, rulesApplied: body.rulesApplied ?? true, sent: body.sent ?? false, createdBy: body.createdBy ?? null, returnedAt: body.returnedAt ?? null,
-  clientOrder: body.clientOrder ?? false, marksOpenedAt: body.marksOpenedAt ?? null, createdByName: body.createdByName ?? '', clientId: body.clientId ?? null, clientName: body.clientName ?? '', createdAt: body.createdAt ?? '',
+  clientOrder: body.clientOrder ?? false, marksOpenedAt: body.marksOpenedAt ?? null, createdByName: body.createdByName ?? '', clientId: body.clientId ?? null, clientName: body.clientName ?? '', createdAt: body.createdAt ?? '', updatedAt: body.updatedAt ?? '',
   importerId: body.importerId ?? null, importerName: body.importerName ?? '', free: body.free ?? false, codePath: body.codePath ?? {},
 })
 
@@ -195,6 +200,16 @@ export const markingApi = {
   openMarks: (id: number) => request<MarkingFile>(`${filePath(id)}/open-marks`, { method: 'POST' }).then(file),
   // Коды маркировки строки (sourceRow), по порядку выдачи; нет кодов — пустой список. Читает и клиент-владелец.
   marks: (id: number, sourceRow: number) => request<{ codes?: string[] }>(`${filePath(id)}/marks/${sourceRow}`).then((body) => body.codes ?? []),
+  // Коды строки файлом Excel — адрес для <a href download> (cookie того же домена).
+  rowCodesUrl: (id: number, sourceRow: number) => `${filePath(id)}/rows/${sourceRow}/codes.xlsx`,
+  // Отметка «Коды нанесены» у строки (только владелец заказа; нельзя — 409 с причиной). Ответ — файл целиком.
+  setApplied: (id: number, sourceRow: number, applied: boolean) =>
+    request<MarkingFile>(`${filePath(id)}/rows/${sourceRow}/applied`, { method: 'POST', body: JSON.stringify({ applied }) }).then(file),
+  // Та же отметка у нескольких строк (rows — номера строк файла) — всё или ничего (нельзя — 400/409 с причиной). Ответ — файл.
+  setAppliedRows: (id: number, rows: number[], applied: boolean) =>
+    request<MarkingFile>(`${filePath(id)}/rows/applied`, { method: 'POST', body: JSON.stringify({ rows, applied }) }).then(file),
+  // Коды нескольких строк одним Excel — адрес для <a href download>; rows — номера строк файла через запятую.
+  codesUrl: (id: number, rows: number[]) => `${filePath(id)}/codes.xlsx?rows=${rows.join(',')}`,
   // ИИ проверяет СОХРАНЁННУЮ таблицу (ничего не меняет — только замечания, они сохраняются на сервере).
   checkFile: (id: number) => request<MarkingCheck>(`${filePath(id)}/check`, { method: 'POST' }),
   // Клиент отправляет заказ на модерацию импортеру (не готов — 400 с причиной, уже отправлен — 409).

@@ -132,6 +132,9 @@ var actionLabels = map[string]string{
 	"POST /api/marking/shipments/:id/accept":  "Приёмка передачи кодов маркировки",
 	"POST /api/marking/shipments/:id/reject":  "Отклонение передачи кодов маркировки",
 
+	"POST /api/marking/files/:id/rows/:row/applied": "Отметка «Коды нанесены» в заказе маркировок",
+	"POST /api/marking/files/:id/rows/applied":      "Отметка «Коды нанесены» у строк заказа маркировок",
+
 	"POST /api/marking/importer-shipments":            "Передача кодов маркировки импортёру",
 	"POST /api/marking/importer-shipments/:id/accept": "Приёмка передачи кодов маркировки от логистики",
 	"POST /api/marking/importer-shipments/:id/reject": "Отклонение передачи кодов маркировки от логистики",

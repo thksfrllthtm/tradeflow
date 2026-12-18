@@ -1,18 +1,18 @@
 import { paths } from '@/shared/router/router'
 import { CargoStockRow, ImporterShipment, importerShipmentsApi } from '../importerShipmentsApi'
 import { ImporterOperation, ImporterStockRow, importerStockApi } from '../importerStockApi'
-import { MarkingFile, markingApi } from '../markingApi'
-import { Cargo, Shipment, ShipmentInput, ShipmentStatus, shipmentsApi } from '../shipmentsApi'
-import { CARGO_STOPS, CIRCULATE_STOPS, CLIENT_STOPS, HANDOVER_STOPS, Stops } from './CodePath'
+import { MarkingFile } from '../markingApi'
+import { Cargo, Shipment, ShipmentInput, ShipmentStatus } from '../shipmentsApi'
+import { CARGO_STOPS, CIRCULATE_STOPS, HANDOVER_STOPS, Stops } from './CodePath'
 import { SideRow } from './stockModel'
 import { ON_STOCK_ONLY } from './stockSelection'
-import { Recipient, TO_CARGO, TO_IMPORTER, circulatedText, handedText } from './stockSend'
+import { Recipient, TO_IMPORTER, circulatedText, handedText } from './stockSend'
 
-// Сторона «Склада»: чей склад и что делается с выбранными кодами. Клиент — свой склад, отправка карго; карго — коды,
-// принятые от клиентов, отправка импортёру; импортёр — две страницы, как листы m-ark: «Ввод в оборот» (коды, принятые
-// от карго) и «Передача клиенту» (введённые в оборот — клиенту их заказа). Страницы, полоса и окно отправки одни,
-// сторона даёт загрузку, действие, адреса и подписи. Выбор кодов (stockSelection) — свой у каждой стороны (у
-// импортёра их две).
+// Сторона «Склада»: чей склад и что делается с выбранными кодами. Карго — коды, принятые от клиентов, отправка
+// импортёру (склада у клиента нет: коды он отправляет со страницы заказа); импортёр — две страницы, как листы m-ark:
+// «Ввод в оборот» (коды, принятые от карго) и «Передача клиенту» (введённые в оборот — клиенту их заказа). Страницы,
+// полоса и окно отправки одни, сторона даёт загрузку, действие, адреса и подписи. Выбор кодов (stockSelection) — свой
+// у каждой стороны (у импортёра их две).
 
 // Заказ на странице файла: имя, дата, столбцы и строки; у карго и импортёра — ещё клиент.
 export type StockOrder = Pick<MarkingFile, 'fileName' | 'createdAt' | 'fields' | 'rows'> & { clientName?: string }
@@ -43,7 +43,7 @@ export type StockAct = {
 }
 
 export type StockSide = {
-  section: 'markingStock' | 'cargoStock' | 'importerStock' | 'importerHandover'
+  section: 'cargoStock' | 'importerStock' | 'importerHandover'
   // Заголовок страницы (и ссылки назад со страницы файла) и подзаголовок.
   title: string
   subtitle: string
@@ -58,14 +58,14 @@ export type StockSide = {
   // История передач; нет — без колонки «Передачи» на «Складе» и ссылки на передачу в итоге.
   transfersHref?: (query?: { id?: number; status?: ShipmentStatus }) => string
   search: { label: string; missing: (query: string) => string; hint: string }
-  // Пустой склад: что сказать и куда перейти; нет — как у клиента (заказ в работе или загрузить заказ).
-  empty?: { title: string; text: string; href: string; link: string }
+  // Пустой склад: что сказать и куда перейти.
+  empty: { title: string; text: string; href: string; link: string }
   // Кому уходят коды — клиентам заказов: в окне видно, каким, если их несколько.
   toClients?: boolean
   // Какие строки склада показаны в списке файлов и в таблице файла; итоги пути и число строк — по всем. Нет — все.
   listed?: (row: SideRow) => boolean
-  // Склад, передачи (новые сверху) и есть ли заказы — для пустого склада.
-  load: () => Promise<{ rows: SideRow[]; shipments: Shipment[]; hasOrders: boolean }>
+  // Склад и передачи (новые сверху).
+  load: () => Promise<{ rows: SideRow[]; shipments: Shipment[] }>
   // Заказ и весь склад: выбор сверяется со всеми строками.
   loadFile: (fileId: number) => Promise<{ file: StockOrder; rows: SideRow[] }>
   // to — id получателя; без получателя — 0.
@@ -73,7 +73,7 @@ export type StockSide = {
   byKey: (requestKey: string) => Promise<Shipment | null>
 }
 
-// Отправка получателю: подписи одни у клиента и карго.
+// Отправка получателю (склад карго).
 const sendAct = (to: Recipient): StockAct => ({
   verb: 'Отправить',
   busy: 'Отправляем…',
@@ -90,31 +90,6 @@ const sendAct = (to: Recipient): StockAct => ({
   checkAll: 'Отметить все строки на складе',
   emptyFile: ['В этом файле нет маркировок на складе.', 'Вернуться на склад'],
 })
-
-export const clientSide: StockSide = {
-  section: 'markingStock',
-  title: 'Склад',
-  subtitle: `Коды маркировки, которые готовы к передаче ${TO_CARGO.dat}`,
-  to: TO_CARGO,
-  recipients: () => shipmentsApi.cargos(),
-  act: sendAct(TO_CARGO),
-  stops: CLIENT_STOPS,
-  home: paths.markingStock,
-  fileHref: paths.markingStockFile,
-  transfersHref: paths.markingStockTransfers,
-  search: {
-    label: 'Найти файл по названию',
-    missing: (query) => `Файл «${query}» не найден`,
-    hint: 'Проверьте название: оно совпадает с именем Excel-файла, который вы загрузили.',
-  },
-  // Склад пуст — заказы нужны, чтобы отличить «заказ в работе» от «заказов нет».
-  load: () => Promise.all([shipmentsApi.stock(), shipmentsApi.shipments()])
-    .then(async ([rows, shipments]) => ({ rows, shipments, hasOrders: rows.length > 0 || (await markingApi.files()).length > 0 })),
-  // Склад клиента: клиент заказа — он сам, в шапке файла его имени нет.
-  loadFile: (fileId) => Promise.all([markingApi.file(fileId), shipmentsApi.stock()]).then(([file, rows]) => ({ file: { ...file, clientName: '' }, rows })),
-  send: (to, items, requestKey) => shipmentsApi.send(to, items, requestKey),
-  byKey: (requestKey) => shipmentsApi.byKey(requestKey),
-}
 
 // Заказ клиента карго и импортёру не открыт: строки и размеры — со склада, № — по порядку строк на складе.
 function fileOf(rows: SideRow[], fileId: number) {
@@ -152,7 +127,7 @@ export const cargoSide: StockSide = {
   // Заказов карго не видит: пустой склад — «примите передачи от клиентов».
   empty: { title: 'Кодов пока нет', text: 'Примите передачи клиентов в разделе «От клиентов»', href: paths.markingShipments, link: 'Открыть «От клиентов»' },
   load: () => Promise.all([cargoStock(), importerShipmentsApi.shipments()])
-    .then(([rows, shipments]) => ({ rows, shipments: shipments.map(asShipment), hasOrders: false })),
+    .then(([rows, shipments]) => ({ rows, shipments: shipments.map(asShipment) })),
   loadFile: (fileId) => cargoStock().then((rows) => fileOf(rows, fileId)),
   send: (to, items, requestKey) => importerShipmentsApi.send(to, items, requestKey).then(asShipment),
   byKey: (requestKey) => importerShipmentsApi.byKey(requestKey).then((found) => found && asShipment(found)),
@@ -198,7 +173,7 @@ export const circulateSide: StockSide = {
   fileHref: paths.importerStockFile,
   search: cargoSide.search,
   empty: { title: 'Кодов пока нет', text: 'Примите передачи логистики в разделе «От логистики»', href: paths.importerShipments(), link: 'Открыть «От логистики»' },
-  load: () => circulateStock().then((rows) => ({ rows, shipments: [], hasOrders: false })),
+  load: () => circulateStock().then((rows) => ({ rows, shipments: [] })),
   loadFile: (fileId) => circulateStock().then((rows) => fileOf(rows, fileId)),
   send: (_, items, requestKey) => importerStockApi.circulate(items, requestKey).then(asDone),
   byKey: (requestKey) => importerStockApi.circulateByKey(requestKey).then((found) => found && asDone(found)),
@@ -236,7 +211,7 @@ export const handoverSide: StockSide = {
   empty: { title: 'Нет кодов в обороте', text: 'Введите коды в оборот в разделе «Ввод в оборот»', href: paths.importerStock, link: 'Открыть «Ввод в оборот»' },
   toClients: true,
   listed: (row) => row.stock + row.accepted > 0,
-  load: () => handoverStock().then((rows) => ({ rows, shipments: [], hasOrders: false })),
+  load: () => handoverStock().then((rows) => ({ rows, shipments: [] })),
   loadFile: (fileId) => handoverStock().then((rows) => fileOf(rows, fileId)),
   send: (_, items, requestKey) => importerStockApi.handOver(items, requestKey).then(asDone),
   byKey: (requestKey) => importerStockApi.handOverByKey(requestKey).then((found) => found && asDone(found)),

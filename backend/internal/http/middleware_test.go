@@ -197,7 +197,8 @@ func TestValidRoleImporterAndClient(t *testing.T) {
 	}
 }
 
-// Поставщику открыты вход и «Маркировки» (файлы — как клиенту): склад, передачи, коды, правило, ИИ и любой другой
+// Поставщику открыты вход и «Маркировки» (файлы и отправка логистике — как клиенту, TestMarkingSupplierShipment): склад
+// клиента, склады логистики и импортёра, правило, ИИ и любой другой
 // раздел — 403, записи администратора не действуют. На своём черновике действия сотрудников — тоже 403.
 func TestSupplierSections(t *testing.T) {
 	if !repository.ValidRole("supplier") || repository.RoleSupplier != "supplier" {
@@ -230,9 +231,6 @@ func TestSupplierSections(t *testing.T) {
 		{http.MethodGet, "/api/marking/rules"},
 		{http.MethodPost, "/api/marking/options"},
 		{http.MethodGet, "/api/marking/stock"},
-		{http.MethodGet, "/api/marking/cargos"},
-		{http.MethodGet, "/api/marking/shipments"},
-		{http.MethodPost, "/api/marking/shipments"},
 		{http.MethodGet, "/api/marking/cargo-stock"},
 		{http.MethodGet, "/api/marking/importers"},
 		{http.MethodGet, "/api/marking/importer-shipments"},

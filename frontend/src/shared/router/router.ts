@@ -14,11 +14,9 @@ import { useEffect, useState } from 'react'
 //   /documents-base         — база документов: ответы «Документы для ввоза» по кодам, справки и акты (только администратор)
 //   /data-updates            — обновление данных: номенклатура, перечень РК, антидемпинг, СУР, ТРОИС (только администратор)
 //   /marking[/id]            — маркировки: Excel поставщика → таблица для m-ark.asia: файлы или файл (клиенту свои, администратору все)
-//   /marking/stock[/id]      — склад кодов клиента и отправка их карго: файлы или файл (только клиент)
-//   /marking/stock/transfers — история передач клиента: ?id=<передача> — открыта эта, ?status=sent|rejected|accepted — фильтр (только клиент)
 //   /marking/shipments       — передачи кодов, адресованные карго: принять, отклонить, скачать (только карго)
 //   /marking/cargo-stock[/id] — склад карго (коды, принятые от клиентов) и отправка их импортёру: файлы или файл (только карго)
-//   /marking/cargo-stock/transfers — история передач карго импортёрам: ?id= и ?status= — как у клиента (только карго)
+//   /marking/cargo-stock/transfers — история передач карго импортёрам: ?id=<передача> — открыта эта, ?status=sent|rejected|accepted — фильтр (только карго)
 //   /marking/importer-shipments — передачи кодов от карго, адресованные импортёру: принять, отклонить; ?id= и ?status= (только импортёр)
 //   /marking/importer-stock[/id] — ввод в оборот кодов, принятых импортёром от карго: файлы или файл (только импортёр)
 //   /marking/importer-handover[/id] — передача введённых в оборот кодов клиенту заказа: файлы или файл (только импортёр)
@@ -42,8 +40,6 @@ type Route =
   | { page: 'dataUpdates' }
   | { page: 'markingRules' }
   | { page: 'marking'; fileId: number | null }
-  | { page: 'markingStock'; fileId: number | null }
-  | { page: 'markingStockTransfers' }
   | { page: 'markingShipments' }
   | { page: 'cargoStock'; fileId: number | null }
   | { page: 'cargoTransfers' }
@@ -83,9 +79,6 @@ export const paths = {
   dataUpdates: '/data-updates',
   markingRules: '/marking-rules',
   marking: (id?: number | null) => id ? `/marking/${id}` : '/marking',
-  markingStock: '/marking/stock',
-  markingStockFile: (id: number) => `/marking/stock/${id}`,
-  markingStockTransfers: (query: TransfersQuery = {}) => transfersPath('/marking/stock/transfers', query),
   markingShipments: '/marking/shipments',
   cargoStock: '/marking/cargo-stock',
   cargoStockFile: (id: number) => `/marking/cargo-stock/${id}`,
@@ -121,9 +114,6 @@ export function parseRoute(pathname: string): Route | null {
   if (path === paths.documentsBase) return { page: 'documentsBase' }
   if (path === paths.dataUpdates) return { page: 'dataUpdates' }
   if (path === paths.markingRules) return { page: 'markingRules' }
-  if (path === paths.markingStockTransfers()) return { page: 'markingStockTransfers' }
-  const stockFile = /^\/marking\/stock(?:\/(\d+))?$/.exec(path)
-  if (stockFile) return { page: 'markingStock', fileId: stockFile[1] ? Number(stockFile[1]) : null }
   if (path === paths.markingShipments) return { page: 'markingShipments' }
   if (path === paths.cargoTransfers()) return { page: 'cargoTransfers' }
   const cargoFile = /^\/marking\/cargo-stock(?:\/(\d+))?$/.exec(path)

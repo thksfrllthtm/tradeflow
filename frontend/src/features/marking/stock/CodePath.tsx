@@ -2,17 +2,11 @@ import { CheckIcon } from '@/shared/components/icons'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { CodeCounts } from './stockModel'
 
-// Путь кодов из трёх остановок: на складе → ждут приёмки → у карго. Кружок — цвет остановки (у карго — с галочкой),
+// Путь кодов из трёх остановок: на складе → ждут приёмки → у получателя. Кружок — цвет остановки (accepted — с галочкой),
 // пустая — полый кружок; между остановками — линия. Сетка столбцов одна у итогов и у строк файлов (Stock.css).
-// Ключи остановок (цвет и число) одни у обеих сторон склада, подписи — свои; head — шапка столбца пути в таблице файла.
+// Ключи остановок (цвет и число) одни у всех сторон склада, подписи — свои; head — шапка столбца пути в таблице файла.
 type Stop = keyof CodeCounts
 export type Stops = readonly { key: Stop; title: string; short: string; caption: string; head: string }[]
-
-export const CLIENT_STOPS: Stops = [
-  { key: 'stock', title: 'На складе', short: 'на складе', caption: 'можно отправить', head: 'На складе' },
-  { key: 'sent', title: 'Ждут приёмки', short: 'ждут', caption: 'логистика ещё не ответила', head: 'Ждут' },
-  { key: 'accepted', title: 'У логистики', short: 'у логистики', caption: 'приняты', head: 'У логистики' },
-]
 
 // Склад карго: у карго → ждут приёмки импортёром → у импортёра.
 export const CARGO_STOPS: Stops = [
@@ -42,8 +36,8 @@ function StopDot({ stop, empty }: { stop: Stop; empty?: boolean }) {
 // Варианты: total — итоги над списком файлов: название остановки сверху, крупное число, пояснение снизу, пустая — серый 0;
 // без варианта — строка файла на «Складе»: «240 на складе»; head — то же крупно, в шапке страницы файла; cell — ячейка
 // строки файла: только число (подпись — в шапке столбца и для диктора). Кроме total, пустая остановка — полый кружок
-// без числа (число — только для диктора). stops — подписи стороны склада, без них — клиента.
-export function CodePath({ counts, variant, stops = CLIENT_STOPS }: { counts: CodeCounts; variant?: 'total' | 'head' | 'cell'; stops?: Stops }) {
+// без числа (число — только для диктора). stops — подписи стороны склада.
+export function CodePath({ counts, variant, stops }: { counts: CodeCounts; variant?: 'total' | 'head' | 'cell'; stops: Stops }) {
   return <div className={variant ? `stk-path ${variant}` : 'stk-path'}>
     {stops.map((stop, index) => {
       const count = counts[stop.key]
@@ -66,18 +60,4 @@ export function CodePath({ counts, variant, stops = CLIENT_STOPS }: { counts: Co
       </div>
     })}
   </div>
-}
-
-// Пояснение трёх остановок для пустого склада: полые кружки и «На складе: коды готовы, можно отправить».
-export function CodePathLegend() {
-  const texts = ['коды готовы, можно отправить', 'логистика ещё не ответила', 'коды приняты']
-  return <ol className="stk-path stk-legend">
-    {CLIENT_STOPS.map((stop, index) => <li key={stop.key} className="stk-stop">
-      <span className="stk-stop-track">
-        <StopDot stop={stop.key} empty />
-        {index < CLIENT_STOPS.length - 1 && <span className="stk-line" aria-hidden="true" />}
-      </span>
-      <span className="stk-legend-text"><b>{stop.title}:</b> {texts[index]}</span>
-    </li>)}
-  </ol>
 }

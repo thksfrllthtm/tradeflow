@@ -9,7 +9,7 @@ import { codesText, filesText, rowsText, stockFiles, stockKey } from './stockMod
 import { Recipient, inFilesText, inRowsText, sendResult } from './stockSend'
 import { filePick, requestSign, selectionErrors, selectionSummary, sendItems, stockSelection, useStockCargo, useStockSelection } from './stockSelection'
 import { Changed, SendDialog } from './SendDialog'
-import { StockSide, clientSide } from './stockSide'
+import { StockSide } from './stockSide'
 
 // Получатель стороны, где его не выбирают.
 const NOBODY: Cargo = { id: 0, name: '' }
@@ -18,9 +18,9 @@ const NOBODY: Cargo = { id: 0, name: '' }
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 type Props = {
-  // Сторона склада: получатели, отправка, проверка по ключу, адреса и подписи; без неё — клиент.
-  side?: StockSide
-  // Весь склад клиента в порядке сервера: выбор может быть из разных файлов.
+  // Сторона склада: получатели, отправка, проверка по ключу, адреса и подписи.
+  side: StockSide
+  // Весь склад в порядке сервера: выбор может быть из разных файлов.
   rows: StockRow[]
   // Страница файла — его id; на «Складе» нет.
   fileId?: number
@@ -40,7 +40,7 @@ type Mode = '' | 'pick' | 'need'
 // (stockSelection). Отправка — одним запросом с ключом повтора: пока не пришёл успех и не изменились карго, состав или
 // количество, повтор уходит с тем же ключом. Ответ потерялся (сбой сети) — до новой отправки полоса узнаёт у сервера,
 // создана ли передача с прежним ключом: перед отправкой и тихо, когда полоса появилась или склад перечитан.
-export function SendBar({ side = clientSide, rows, fileId, result, onSent, onStale }: Props) {
+export function SendBar({ side, rows, fileId, result, onSent, onStale }: Props) {
   const to = side.to
   const selection = useStockSelection()
   const cargo = useStockCargo()

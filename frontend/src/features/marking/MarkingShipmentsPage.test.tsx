@@ -9,7 +9,7 @@ import { Shipment, shipmentsApi } from './shipmentsApi'
 // Сеть подменена (codesUrl — настоящий); шапка с курсами валют не нужна — заглушка.
 vi.mock('./shipmentsApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./shipmentsApi')>()
-  return { shipmentsApi: { ...actual.shipmentsApi, stock: vi.fn(), cargos: vi.fn(), send: vi.fn(), shipments: vi.fn(), accept: vi.fn(), reject: vi.fn() } }
+  return { ...actual, shipmentsApi: { ...actual.shipmentsApi, stock: vi.fn(), cargos: vi.fn(), send: vi.fn(), shipments: vi.fn(), accept: vi.fn(), reject: vi.fn() } }
 })
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
@@ -86,7 +86,7 @@ describe('MarkingShipmentsPage', () => {
     expect(badge('ИП Сёмин')).toBe('Ждёт приёмки')
     const buttons = within(row('ИП Сёмин')).getAllByRole('button')
     expect(buttons).toEqual([within(row('ИП Сёмин')).getByRole('button', { name: 'Принять' }), within(row('ИП Сёмин')).getByRole('button', { name: 'Отклонить' })])
-    expect(within(row('ИП Сёмин')).queryByRole('link')).toBeNull()
+    expect(within(row('ИП Сёмин')).queryByRole('link', { name: 'Скачать коды' })).toBeNull()
 
     expect(badge('ТОО Альфа')).toBe('Принято')
     const download = within(row('ТОО Альфа')).getByRole('link', { name: 'Скачать коды' })
@@ -97,7 +97,49 @@ describe('MarkingShipmentsPage', () => {
     expect(badge('ИП Ким')).toBe('Отклонено')
     expect(within(row('ИП Ким')).getByText('Причина: Коды не те')).toBeTruthy()
     expect(within(row('ИП Ким')).queryByRole('button')).toBeNull()
-    expect(within(row('ИП Ким')).queryByRole('link')).toBeNull()
+    expect(within(row('ИП Ким')).queryByRole('link', { name: 'Скачать коды' })).toBeNull()
+  })
+
+  it('приёмка по строкам: часть решена — «Принимается N/M», «Принять», «Отклонить» и коды принятой строки; принята с отказом строки — «Принято частично»', async () => {
+    const [sent, accepted] = list()
+    shipments.mockResolvedValue([
+      { ...sent, items: [{ ...sent.items[0], status: 'accepted', note: '', decidedAt: '2026-12-15T08:00:00Z' }, { ...sent.items[1], status: 'sent', note: '', decidedAt: null }] },
+      { ...accepted, items: [{ ...accepted.items[0], status: 'accepted' }, { ...accepted.items[1], status: 'rejected', note: 'Брак' }] },
+      { ...sent, id: 1, clientName: 'ИП Ким', items: [{ ...sent.items[0], status: 'rejected', note: 'Брак' }, { ...sent.items[1], status: 'sent' }] },
+    ])
+    await openShipments()
+
+    expect(badge('ИП Сёмин')).toBe('Принимается 1/2')
+    expect(within(row('ИП Сёмин')).getAllByRole('button')).toEqual([within(row('ИП Сёмин')).getByRole('button', { name: 'Принять' }), within(row('ИП Сёмин')).getByRole('button', { name: 'Отклонить' })])
+    expect(within(row('ИП Сёмин')).getByRole('link', { name: 'Скачать коды' }).getAttribute('href')).toBe('/api/marking/shipments/3/codes')
+
+    expect(badge('ТОО Альфа')).toBe('Принято частично')
+    expect(within(row('ТОО Альфа')).queryByRole('button')).toBeNull()
+    expect(within(row('ТОО Альфа')).getByRole('link', { name: 'Скачать коды' })).toBeTruthy()
+
+    // Принятых строк нет — кодов нет, решать остальное можно.
+    expect(badge('ИП Ким')).toBe('Принимается 1/2')
+    expect(within(row('ИП Ким')).getAllByRole('button')).toHaveLength(2)
+    expect(within(row('ИП Ким')).queryByRole('link', { name: 'Скачать коды' })).toBeNull()
+  })
+
+  it('пустой статус строк (передачи без приёмки по строкам) — как у передачи: «Ждёт приёмки»', async () => {
+    const [sent] = list()
+    shipments.mockResolvedValue([{ ...sent, items: sent.items.map((item) => ({ ...item, status: '' as const, note: '', decidedAt: null })) }])
+    await openShipments()
+
+    expect(badge('ИП Сёмин')).toBe('Ждёт приёмки')
+    expect(within(row('ИП Сёмин')).queryByRole('link', { name: 'Скачать коды' })).toBeNull()
+  })
+
+  it('«Скачать накладную» — у каждой передачи (sent, accepted, rejected) по адресу накладной', async () => {
+    await openShipments()
+
+    for (const [client, id] of [['ИП Сёмин', 3], ['ТОО Альфа', 2], ['ИП Ким', 1]] as const) {
+      const waybill = within(row(client)).getByRole('link', { name: 'Скачать накладную' })
+      expect(waybill.getAttribute('href')).toBe(`/api/marking/shipments/${id}/waybill.xlsx`)
+      expect(waybill.hasAttribute('download')).toBe(true)
+    }
   })
 
   it('«Принять» — accept по id, на время запроса кнопки недоступны, после — список перечитан', async () => {

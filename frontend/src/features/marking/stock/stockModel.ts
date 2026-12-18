@@ -3,7 +3,7 @@ import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { plural } from '@/shared/lib/plural'
 import { Shipment, ShipmentInput, StockRow } from '../shipmentsApi'
 
-// «Склад» клиента без React: файлы из строк склада, итоги, группы, «вернулись после отказа», подписи с окончаниями.
+// «Склад» без React: файлы из строк склада, итоги, группы, «вернулись после отказа», подписи с окончаниями.
 
 // Строка заказа на складе — ключ выбора и индексов: «fileId:sourceRow».
 export const stockKey = (row: Pick<StockRow, 'fileId' | 'sourceRow'>) => `${row.fileId}:${row.sourceRow}`

@@ -260,7 +260,8 @@ export type RowStage = { label: string; tone: '' | 'ok' | 'warn' | 'error' | 'in
 // Статус строки: отметка сотрудника (stage) важнее всего; без неё у отправленного заказа — «На модерации»; до отправки —
 // по строке: есть вопрос — «Ждёт ответа», замечание проверки (remarkRows) — «Замечание», иначе «Заполнена». Полученная
 // строка — по самому дальнему шагу, до которого дошли её коды (path): передано клиенту, в обороте, у импортёра,
-// отправлено карго; часть кодов — с N/всего (info), все — без чисел (ok); кодов в пути нет — «Получена».
+// отправлено карго; часть кодов — с N/всего (info), все — без чисел (ok); кодов в пути нет — «Коды нанесены», если
+// владелец отметил нанесение (applied), иначе «Получена».
 export function rowStage(row: MarkingRow, sent: boolean, remarkRows?: ReadonlySet<number>, path?: CodePath): RowStage {
   if (row.stage === 'received') {
     const marks = row.marks ?? 0
@@ -268,7 +269,7 @@ export function rowStage(row: MarkingRow, sent: boolean, remarkRows?: ReadonlySe
       ? [['Передано клиенту', path.handed], ['В обороте', path.circulated], ['У импортёра', path.importer], ['Отправлено логистике', path.shipped]]
       : []
     const step = steps.find(([, done]) => done > 0)
-    if (!step) return { label: 'Получена', tone: 'ok' }
+    if (!step) return { label: row.applied ? 'Коды нанесены' : 'Получена', tone: 'ok' }
     const [label, done] = step
     return done < marks ? { label: `${label} ${done}/${marks}`, tone: 'info' } : { label, tone: 'ok' }
   }
@@ -286,7 +287,7 @@ export function clientStageNote(rows: MarkingRow[]): { tone: 'ok' | 'warn' | 'in
   const received = rows.filter((row) => row.stage === 'received').length
   const rejected = rows.filter((row) => row.stage === 'rejected').length
   if (received === 0 && rejected === 0) return { tone: 'info', text: 'Заказ на модерации у импортера: изменения недоступны' }
-  if (received === rows.length) return { tone: 'ok', text: 'Маркировки получены: коды — в столбце «Маркировка»' }
+  if (received === rows.length) return { tone: 'ok', text: 'Маркировки получены: коды — в столбце «Коды»' }
   const text = `Заказ у импортера: маркировки получены по ${received} из ${rows.length} строк`
   return rejected > 0 ? { tone: 'warn', text: `${text} · отклонено: ${rejected} — причина в столбце «Статус»` } : { tone: 'info', text }
 }

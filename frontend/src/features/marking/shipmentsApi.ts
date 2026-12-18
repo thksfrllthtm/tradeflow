@@ -4,10 +4,15 @@ import { request } from '@/shared/api/client'
 // складе, sent — отправлено карго и ждёт приёмки, accepted — принято карго. Порядок задаёт сервер.
 export type StockRow = { fileId: number; fileName: string; fileCreatedAt: string; sourceRow: number; name: string; article: string; sizes: string; stock: number; sent: number; accepted: number }
 export type Cargo = { id: number; name: string }
-// Позиция передачи: сколько кодов строки заказа (count) ушло карго.
-export type ShipmentItem = { fileId: number; fileName: string; sourceRow: number; name: string; article: string; sizes: string; count: number }
 // sent — ждёт приёмки, accepted — карго принял (коды можно скачать), rejected — отклонил (note — причина, коды вернулись на склад).
+// У передачи клиента логистике: sent — пока есть нерешённая строка, accepted — все решены и принята хоть одна, rejected — все отклонены.
 export type ShipmentStatus = 'sent' | 'accepted' | 'rejected'
+// Позиция передачи: сколько кодов строки заказа (count) ушло карго. Логистика принимает передачу по строкам: status, note
+// (причина отказа строки), decidedAt и bySystem (строку отклонила система) — решение по строке; у передач импортёру и операций
+// их нет или status пустой — как у всей передачи (itemState).
+export type ShipmentItem = { fileId: number; fileName: string; sourceRow: number; name: string; article: string; sizes: string; count: number; status?: ShipmentStatus | ''; note?: string; decidedAt?: string | null; bySystem?: boolean }
+// Строка передачи для приёмки или отказа по строкам.
+export type ShipmentRowRef = { fileId: number; sourceRow: number }
 export type Shipment = {
   id: number
   status: ShipmentStatus
@@ -33,8 +38,19 @@ export type SendError = Error & { status?: number; short?: StockShort[] }
 
 const shipmentPath = (id: number) => `/api/marking/shipments/${id}`
 
-// Передача из ответа сервера: нет состава (null) или признаков (старый сервер) — пустой состав и false.
-const shipmentOf = (item: Shipment): Shipment => ({ ...item, items: item.items ?? [], rejectedBySystem: item.rejectedBySystem ?? false, cargoDeleted: item.cargoDeleted ?? false })
+// Решение по строке передачи; своего статуса нет или он пустой (старый сервер, передача импортёру) — статус, причина и время
+// всей передачи. bySystem без поля — как у передачи.
+export const itemState = (item: ShipmentItem, shipment: Pick<Shipment, 'status' | 'note' | 'decidedAt' | 'rejectedBySystem'>) => {
+  const bySystem = item.bySystem ?? shipment.rejectedBySystem ?? false
+  return item.status
+    ? { status: item.status, note: item.note ?? '', decidedAt: item.decidedAt ?? null, bySystem }
+    : { status: shipment.status, note: shipment.note, decidedAt: shipment.decidedAt, bySystem }
+}
+
+// Передача из ответа сервера: нет состава (null) или признаков (старый сервер) — пустой состав и false; решения строк — itemState.
+const shipmentOf = (item: Shipment): Shipment => ({
+  ...item, items: (item.items ?? []).map((row) => ({ ...row, ...itemState(row, item) })), rejectedBySystem: item.rejectedBySystem ?? false, cargoDeleted: item.cargoDeleted ?? false,
+})
 
 // Склад кодов клиента и передачи их карго. Склад, список карго и отправка — только клиенту; приёмка, отказ и
 // скачивание — только карго; список передач — каждому свои (клиенту отправленные им, карго — адресованные ему).
@@ -61,10 +77,14 @@ export const shipmentsApi = {
     }),
   // Новые сверху.
   shipments: () => request<{ shipments?: Shipment[] }>('/api/marking/shipments').then((body) => (body.shipments ?? []).map(shipmentOf)),
-  // Уже решена — 409.
-  accept: (id: number) => request<Shipment>(`${shipmentPath(id)}/accept`, { method: 'POST' }),
-  // Причина обязательна, до 500 знаков.
-  reject: (id: number, note: string) => request<Shipment>(`${shipmentPath(id)}/reject`, { method: 'POST', body: JSON.stringify({ note }) }),
+  // rows — какие строки принять; без них — все ждущие. Строка или передача уже решена — 409.
+  accept: (id: number, rows?: ShipmentRowRef[]) =>
+    request<Shipment>(`${shipmentPath(id)}/accept`, { method: 'POST', body: rows ? JSON.stringify({ rows }) : undefined }).then(shipmentOf),
+  // Причина обязательна, до 500 знаков; rows — как у accept.
+  reject: (id: number, note: string, rows?: ShipmentRowRef[]) =>
+    request<Shipment>(`${shipmentPath(id)}/reject`, { method: 'POST', body: JSON.stringify(rows ? { note, rows } : { note }) }).then(shipmentOf),
   // Коды принятой передачи файлом CSV — адрес для <a href download> (cookie того же домена).
   codesUrl: (id: number) => `${shipmentPath(id)}/codes`,
+  // Накладная передачи для сверки коробок при приёмке — Excel, адрес для <a href download>; любой статус, владельцу и логисту.
+  waybillUrl: (id: number) => `${shipmentPath(id)}/waybill.xlsx`,
 }

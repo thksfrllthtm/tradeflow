@@ -15,6 +15,7 @@ import (
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
+	"github.com/xuri/excelize/v2"
 )
 
 const (
@@ -28,7 +29,8 @@ const (
 // SetStages — статус stage ("" — снять) строкам заказа с номерами rows (повторы схлопываются) или при all — всем, кроме
 // отклонённых и уже получивших коды (all — только для received). received — выдача кодов: у строки — «Итого пар» кодов (при all
 // строка без него пропускается, при rows — ошибка проверки), уже получившая коды пропускается; rejected — с причиной
-// note; любой другой статус у получившей коды строки удаляет её коды. Строка, получающая коды впервые, получает и номер
+// note; любой другой статус у получившей коды строки удаляет её коды. Снятые и новые коды — без отметки «Коды нанесены»
+// (Applied). Строка, получающая коды впервые, получает и номер
 // коробки (BoxNo, по порядку строк таблицы); номер потом не меняется и не снимается. Заказ клиента, ещё не отправленный на модерацию, —
 // ConflictError; изменился между чтением и записью — ConflictError. Замечания, проверку и отправку не трогает; изменение
 // статусов закрывает клиенту маркировки (SaveMarkingStages), открывает их снова OpenMarks.
@@ -96,7 +98,7 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 		row := &table[i]
 		if stage != StageReceived {
 			removed = append(removed, row.SourceRow)
-			row.Stage, row.StageNote, row.Marks = stage, note, 0
+			row.Stage, row.StageNote, row.Marks, row.Applied = stage, note, 0, false
 			continue
 		}
 		if row.Stage == StageReceived {
@@ -131,7 +133,7 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 			}
 		}
 		removed = append(removed, row.SourceRow)
-		row.Stage, row.StageNote, row.Marks = StageReceived, "", n
+		row.Stage, row.StageNote, row.Marks, row.Applied = StageReceived, "", n, false
 		if row.BoxNo == 0 {
 			boxless = append(boxless, i)
 		}
@@ -167,7 +169,7 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 }
 
 // OpenMarks — открыть клиенту маркировки его заказа: до этого полученные строки он видит «на обработке», без кодов. Заказ
-// загрузил не клиент, не на модерации или изменился между чтением и записью — ConflictError; не у каждой строки есть
+// загрузил не клиент и не поставщик (поставщику — так же, как клиенту), не на модерации или изменился между чтением и записью — ConflictError; не у каждой строки есть
 // маркировка или отказ или маркировок нет совсем — ошибка проверки; уже открыт — файл без записи.
 func (s *Service) OpenMarks(ctx context.Context, id int64) (*FileView, error) {
 	file, err := s.files.MarkingFile(ctx, id)
@@ -175,8 +177,8 @@ func (s *Service) OpenMarks(ctx context.Context, id int64) (*FileView, error) {
 		return nil, err
 	}
 	switch {
-	case file.CreatedByRole != repository.RoleClient:
-		return nil, &ConflictError{Message: "Заказ загрузил не клиент: открывать некому"}
+	case !repository.OrderAuthorRole(file.CreatedByRole):
+		return nil, &ConflictError{Message: "Заказ загрузил не клиент и не поставщик: открывать некому"}
 	case file.SentCount == 0:
 		return nil, &ConflictError{Message: "Заказ не на модерации"}
 	case file.MarksOpenedAt != nil:
@@ -210,12 +212,20 @@ func (s *Service) OpenMarks(ctx context.Context, id int64) (*FileView, error) {
 }
 
 // MarkCodes — коды строки sourceRow заказа по порядку выдачи; нет кодов или клиенту (client) они не открыты (OpenMarks) —
-// пустой список, нет заказа — repository.ErrNotFound (администратору requireMarkingFile его не проверяет).
-func (s *Service) MarkCodes(ctx context.Context, id int64, sourceRow int, client bool) ([]string, error) {
+// пустой список, нет заказа — repository.ErrNotFound (администратору requireMarkingFile его не проверяет). cargoID > 0 —
+// только коды логиста cargoID (что строка его, проверяет requireMarkingFile с обработчиком).
+func (s *Service) MarkCodes(ctx context.Context, id int64, sourceRow int, client bool, cargoID int64) ([]string, error) {
 	// Коды — до доступа: выданные между двумя чтениями (выдача доступ закрывает) клиенту не попадут.
 	codes, err := s.files.MarkingCodes(ctx, id, sourceRow)
 	if err != nil {
 		return nil, err
+	}
+	if cargoID > 0 {
+		own, err := s.files.MarkingRowsCodes(ctx, id, []int{sourceRow}, cargoID)
+		if err != nil {
+			return nil, err
+		}
+		codes = append([]string{}, own[sourceRow]...)
 	}
 	state, err := s.files.MarkingFileCheckState(ctx, id)
 	if err != nil {
@@ -225,6 +235,300 @@ func (s *Service) MarkCodes(ctx context.Context, id int64, sourceRow int, client
 		return []string{}, nil
 	}
 	return codes, nil
+}
+
+// SetApplied — владелец userID отмечает (applied) или снимает «Коды нанесены» у строк sourceRows своего заказа id, всё
+// или ничего, одной условной записью (повторы номеров схлопываются). Заказа нет или он чужой — repository.ErrNotFound;
+// строк нет в запросе, больше maxShipmentItems или какой-то нет в таблице — ошибка проверки; у строки нет кодов или
+// маркировки ему не открыты — ConflictError; снять отметку, когда коды строки уже в передаче логистике, — ConflictError;
+// заказ изменился между чтением и записью — ConflictError. Строку называет номер, когда строк в запросе больше одной.
+// Отметки уже такие — файл без записи. Маркировки не закрывает (SaveMarkingStages без removed и codes). Идёт под замком
+// отправок владельца (lockClient): снятие не разминётся с идущей отправкой строки.
+// ponytail: замок — в памяти одного экземпляра; при двух экземплярах снятие и отправка той же строки в одно мгновение
+// могут разминуться (строка уйдёт без отметки) — условие на отметку внутри транзакции отправки, если это станет заметно.
+func (s *Service) SetApplied(ctx context.Context, id, userID int64, sourceRows []int, applied bool) (*FileView, error) {
+	rows := slices.Compact(slices.Sorted(slices.Values(sourceRows)))
+	switch {
+	case len(rows) == 0:
+		return nil, &service.ValidationError{Field: "rows", Message: "Выберите строки"}
+	case len(rows) > maxShipmentItems:
+		return nil, &service.ValidationError{Field: "rows", Message: fmt.Sprintf("Слишком много строк за раз: больше %d", maxShipmentItems)}
+	}
+	// rowText — «строки» или «строки N» (в запросе больше одной строки).
+	rowText := func(sourceRow int) string {
+		if len(rows) > 1 {
+			return fmt.Sprintf("строки %d", sourceRow)
+		}
+		return "строки"
+	}
+	unlock, err := s.lockClient(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	file, err := s.files.MarkingFile(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if file.CreatedBy == nil || *file.CreatedBy != userID {
+		return nil, repository.ErrNotFound
+	}
+	table, err := fileRows(file)
+	if err != nil {
+		return nil, err
+	}
+	index := make(map[int]int, len(table))
+	for i, row := range table {
+		index[row.SourceRow] = i
+	}
+	var changed []int
+	for _, sourceRow := range rows {
+		i, ok := index[sourceRow]
+		switch {
+		case !ok:
+			return nil, &service.ValidationError{Field: "row", Message: fmt.Sprintf("Строки %d нет в таблице", sourceRow)}
+		case table[i].Stage != StageReceived || file.MarksOpenedAt == nil:
+			return nil, &ConflictError{Message: "Коды " + rowText(sourceRow) + " ещё не получены"}
+		case table[i].Applied != applied:
+			changed = append(changed, sourceRow)
+		}
+	}
+	if len(changed) == 0 {
+		return s.File(ctx, id)
+	}
+	if !applied {
+		shipped, err := s.files.MarkingRowsShipped(ctx, id, changed)
+		if err != nil {
+			return nil, err
+		}
+		if shipped {
+			// Какая именно — по строке, только когда отказ уже ясен.
+			for _, sourceRow := range changed {
+				if shipped, err = s.files.MarkingRowsShipped(ctx, id, []int{sourceRow}); err != nil || shipped {
+					if err != nil {
+						return nil, err
+					}
+					return nil, &ConflictError{Message: "Коды " + rowText(sourceRow) + " уже отправлены: отметку не снять"}
+				}
+			}
+			return nil, &ConflictError{Message: "Таблица изменилась, повторите"} // отправленное между двумя чтениями ушло
+		}
+	}
+	for _, sourceRow := range changed {
+		table[index[sourceRow]].Applied = applied
+	}
+	updatedAt := file.UpdatedAt
+	if err := setRows(&file, table); err != nil {
+		return nil, err
+	}
+	err = s.files.SaveMarkingStages(ctx, &file, updatedAt, nil, nil)
+	if errors.Is(err, repository.ErrMarkingChanged) {
+		return nil, &ConflictError{Message: "Таблица изменилась, повторите"}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.File(ctx, id)
+}
+
+// rowBox — код коробки строки: номер коробки строки и число её коробок из трёх цифр (15271-002); нет номера или
+// коробок — пусто.
+func rowBox(row Row) string {
+	if boxes, ok := parseCount(row.Cells["boxes"].Value); ok && boxes > 0 && row.BoxNo > 0 {
+		return fmt.Sprintf("%d-%03d", row.BoxNo, boxes)
+	}
+	return ""
+}
+
+// RowCodesXLSX — коды строки sourceRow заказа id файлом Excel (codesXLSX) и его имя: «<артикул>.xlsx» (codesFileName), без
+// артикула — «<код коробки>.xlsx», без кода
+// коробки (rowBox) — «строка-<sourceRow>.xlsx». Нет кодов или клиенту (client) маркировки не открыты — nil; нет заказа —
+// repository.ErrNotFound. cargoID > 0 — только коды логиста cargoID (cargoLines), его кодов нет — nil.
+func (s *Service) RowCodesXLSX(ctx context.Context, id int64, sourceRow int, client bool, cargoID int64) ([]byte, string, error) {
+	// Коды — до заказа, как в MarkCodes: выданные между двумя чтениями (выдача доступ закрывает) клиенту не попадут.
+	codes, err := s.files.MarkingCodes(ctx, id, sourceRow)
+	if err != nil {
+		return nil, "", err
+	}
+	file, err := s.files.MarkingFile(ctx, id)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(codes) == 0 || client && file.MarksOpenedAt == nil {
+		return nil, "", nil
+	}
+	rows, err := rowsBySource(file)
+	if err != nil {
+		return nil, "", err
+	}
+	row := rows[sourceRow]
+	box, name := rowBox(row), fmt.Sprintf("строка-%d.xlsx", sourceRow)
+	if box != "" {
+		name = box + ".xlsx"
+	}
+	lines := codesLines(row, codes)
+	if cargoID > 0 {
+		own, err := s.files.MarkingRowsCodes(ctx, id, []int{sourceRow}, cargoID)
+		if err != nil {
+			return nil, "", err
+		}
+		if lines = cargoLines(lines, own[sourceRow]); len(lines) == 0 {
+			return nil, "", nil
+		}
+	}
+	body, err := codesXLSX(lines)
+	return body, codesFileName([]Row{row}, name), err
+}
+
+// cargoLines — из строк файла кодов (codesLines по всем кодам строки: номера коробок — как на этикетках, даже если
+// строка ушла разным логистам) только с кодами own, как накладная ShipmentWaybillXLSX.
+func cargoLines(lines [][]string, own []string) [][]string {
+	set := make(map[string]bool, len(own))
+	for _, code := range own {
+		set[code] = true
+	}
+	return slices.DeleteFunc(lines, func(line []string) bool { return !set[line[2]] })
+}
+
+// codesFileName — имя файла кодов по артикулам строк rows (без повторов, в их порядке): до трёх — через запятую
+// («A1, B2.xlsx»), больше — первые три и «и ещё N»; артикулов нет — fallback. Символы, недопустимые в имени файла
+// (и кавычки — имя идёт в заголовок Content-Disposition), — «_».
+func codesFileName(rows []Row, fallback string) string {
+	var articles []string
+	for _, row := range rows {
+		if article := fileNamePart(row.Cells["article"].Value); article != "" && !slices.Contains(articles, article) {
+			articles = append(articles, article)
+		}
+	}
+	if len(articles) == 0 {
+		return fallback
+	}
+	name := strings.Join(articles[:min(3, len(articles))], ", ")
+	if len(articles) > 3 {
+		name += fmt.Sprintf(" и ещё %d", len(articles)-3)
+	}
+	return name + ".xlsx"
+}
+
+// fileNamePart — текст для имени файла: недопустимые в Windows символы и управляющие — «_», пробелы и точки по краям
+// убраны, не длиннее 60 символов.
+func fileNamePart(text string) string {
+	text = strings.Map(func(r rune) rune {
+		if r < 32 || strings.ContainsRune(`\/:*?"<>|`, r) {
+			return '_'
+		}
+		return r
+	}, strings.Join(strings.Fields(text), " "))
+	if runes := []rune(text); len(runes) > 60 {
+		text = string(runes[:60])
+	}
+	return strings.Trim(text, " .")
+}
+
+// RowsCodesXLSX — коды строк sourceRows заказа id одним файлом Excel (codesXLSX): строки в порядке таблицы заказа, коды
+// каждой — в порядке выдачи, строки без кодов пропускаются; имя — по артикулам (codesFileName), без них — «коды-<id>.xlsx». Строк в запросе нет или больше
+// maxShipmentItems — ошибка проверки; кодов нет ни у одной или клиенту (client) маркировки не открыты — nil; нет заказа —
+// repository.ErrNotFound. cargoID > 0 — только коды логиста cargoID (cargoLines), строки без его кодов пропускаются.
+func (s *Service) RowsCodesXLSX(ctx context.Context, id int64, sourceRows []int, client bool, cargoID int64) ([]byte, string, error) {
+	rows := slices.Compact(slices.Sorted(slices.Values(sourceRows)))
+	switch {
+	case len(rows) == 0:
+		return nil, "", &service.ValidationError{Field: "rows", Message: "Выберите строки"}
+	case len(rows) > maxShipmentItems:
+		return nil, "", &service.ValidationError{Field: "rows", Message: fmt.Sprintf("Слишком много строк за раз: больше %d", maxShipmentItems)}
+	}
+	// Коды — до заказа, как в MarkCodes.
+	codes, err := s.files.MarkingRowsCodes(ctx, id, rows, 0)
+	if err != nil {
+		return nil, "", err
+	}
+	var own map[int][]string
+	if cargoID > 0 {
+		if own, err = s.files.MarkingRowsCodes(ctx, id, rows, cargoID); err != nil {
+			return nil, "", err
+		}
+	}
+	file, err := s.files.MarkingFile(ctx, id)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(codes) == 0 || client && file.MarksOpenedAt == nil {
+		return nil, "", nil
+	}
+	table, err := fileRows(file)
+	if err != nil {
+		return nil, "", err
+	}
+	var lines [][]string
+	var coded []Row
+	for _, row := range table {
+		rowLines := codesLines(row, codes[row.SourceRow])
+		if cargoID > 0 {
+			rowLines = cargoLines(rowLines, own[row.SourceRow])
+		}
+		if len(rowLines) > 0 {
+			lines, coded = append(lines, rowLines...), append(coded, row)
+		}
+	}
+	if len(lines) == 0 { // коды есть только у строк, которых уже нет в таблице (у логиста — или его кодов нет)
+		return nil, "", nil
+	}
+	body, err := codesXLSX(lines)
+	return body, codesFileName(coded, fmt.Sprintf("коды-%d.xlsx", id)), err
+}
+
+// codesLines — строки файла кодов строки row: код коробки, артикул, код — по коду в строке. Код коробки — rowBox и номер
+// коробки в 3 знака (15271-003-002): коды по порядку, в коробку — «Пар в коробке»; его нет — поровну на «Коробок» с
+// округлением вверх; коды сверх коробок — в последнюю. Нет rowBox — пусто.
+func codesLines(row Row, codes []string) [][]string {
+	box, article := rowBox(row), row.Cells["article"].Value
+	boxes, _ := parseCount(row.Cells["boxes"].Value)
+	perBox, ok := parseCount(row.Cells["pairsPerBox"].Value)
+	if !ok || perBox <= 0 {
+		perBox = (len(codes) + boxes - 1) / max(boxes, 1)
+	}
+	lines := make([][]string, 0, len(codes))
+	for i, code := range codes {
+		line := []string{"", article, code}
+		if box != "" {
+			line[0] = fmt.Sprintf("%s-%03d", box, min(i/max(perBox, 1)+1, boxes))
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// codesXLSX — файл Excel кодов: лист «Коды», заголовки «Код коробки», «Артикул», «Код маркировки», под ними lines, все
+// ячейки — текстом.
+func codesXLSX(lines [][]string) ([]byte, error) {
+	book := excelize.NewFile()
+	defer book.Close()
+	const sheet = "Коды"
+	if err := book.SetSheetName("Sheet1", sheet); err != nil {
+		return nil, err
+	}
+	lines = append([][]string{{"Код коробки", "Артикул", "Код маркировки"}}, lines...)
+	for r, line := range lines {
+		for c, value := range line {
+			cell, _ := excelize.CoordinatesToCellName(c+1, r+1)
+			if err := book.SetCellStr(sheet, cell, value); err != nil {
+				return nil, err
+			}
+		}
+	}
+	last := "C" + strconv.Itoa(len(lines))
+	text, _ := book.NewStyle(&excelize.Style{NumFmt: 49}) // «@»: коды и артикулы — текстом, без перевода в числа
+	bold, _ := book.NewStyle(&excelize.Style{Font: &excelize.Font{Bold: true}, NumFmt: 49})
+	_ = book.SetCellStyle(sheet, "A1", last, text)
+	_ = book.SetCellStyle(sheet, "A1", "C1", bold)
+	_ = book.AddIgnoredErrors(sheet, "A1:"+last, excelize.IgnoredErrorsNumberStoredAsText)
+	_ = book.SetColWidth(sheet, "A", "B", 18)
+	_ = book.SetColWidth(sheet, "C", "C", 40)
+	buffer, err := book.WriteToBuffer()
+	if err != nil {
+		return nil, err
+	}
+	return buffer.Bytes(), nil
 }
 
 // markingGTIN — GTIN строки заказа: 13 случайных цифр и контрольная цифра GS1 (mod 10, веса 3 и 1 справа налево).

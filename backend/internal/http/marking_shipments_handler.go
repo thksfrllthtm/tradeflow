@@ -4,7 +4,9 @@ package httpapi
 // клиенту, принять, отклонить и выгрузить коды — карго, список передач — обоим (каждому свои).
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
@@ -92,13 +94,23 @@ func (s *Server) listMarkingShipments(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"shipments": shipments})
 }
 
-// acceptMarkingShipment — карго принимает передачу: ответ — передача; нет или чужая — 404, уже решена — 409.
+// acceptMarkingShipment — JSON {"rows":[{"fileId":1,"sourceRow":5}]} (необязателен; нет тела или rows пуст — все ещё
+// ждущие строки): карго принимает строки передачи; ответ — передача. Неверное тело или строки нет в передаче — 400, нет
+// или чужая — 404, передача или строка уже решена — 409.
 func (s *Server) acceptMarkingShipment(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
 		return
 	}
-	shipment, err := s.marking.AcceptShipment(c.Request.Context(), id, currentUser(c).ID)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	var input struct {
+		Rows []repository.MarkingShipmentRow `json:"rows"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil && !errors.Is(err, io.EOF) {
+		badRequest(c, "Не удалось прочитать строки", "rows")
+		return
+	}
+	shipment, err := s.marking.AcceptShipment(c.Request.Context(), id, currentUser(c).ID, input.Rows)
 	if err != nil {
 		shipmentError(c, err, "Передача не найдена")
 		return
@@ -106,8 +118,9 @@ func (s *Server) acceptMarkingShipment(c *gin.Context) {
 	c.JSON(http.StatusOK, shipment)
 }
 
-// rejectMarkingShipment — JSON {"note":"…"}: карго отклоняет передачу с причиной, коды возвращаются на склад клиента;
-// ответ — передача. Нет причины — 400, нет или чужая — 404, уже решена — 409.
+// rejectMarkingShipment — JSON {"note":"…","rows":[{"fileId":1,"sourceRow":5}]} (rows необязателен, пуст — все ещё
+// ждущие строки): карго отклоняет строки передачи с причиной, их коды возвращаются на склад клиента; ответ — передача.
+// Нет причины, неверное тело или строки нет в передаче — 400, нет или чужая — 404, передача или строка уже решена — 409.
 func (s *Server) rejectMarkingShipment(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
@@ -115,13 +128,14 @@ func (s *Server) rejectMarkingShipment(c *gin.Context) {
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 	var input struct {
-		Note string `json:"note"`
+		Note string                          `json:"note"`
+		Rows []repository.MarkingShipmentRow `json:"rows"`
 	}
 	if c.ShouldBindJSON(&input) != nil {
 		badRequest(c, "Не удалось прочитать причину", "note")
 		return
 	}
-	shipment, err := s.marking.RejectShipment(c.Request.Context(), id, currentUser(c).ID, input.Note)
+	shipment, err := s.marking.RejectShipment(c.Request.Context(), id, currentUser(c).ID, input.Rows, input.Note)
 	if err != nil {
 		shipmentError(c, err, "Передача не найдена")
 		return
@@ -129,8 +143,8 @@ func (s *Server) rejectMarkingShipment(c *gin.Context) {
 	c.JSON(http.StatusOK, shipment)
 }
 
-// markingShipmentCodes — коды принятой передачи файлом CSV (marking-codes-<id>.csv); нет или чужая — 404, не принята —
-// 409. Коды в журнал не пишутся.
+// markingShipmentCodes — коды принятых строк передачи файлом CSV (marking-codes-<id>.csv); нет или чужая — 404, ни одной
+// принятой строки — 409. Коды в журнал не пишутся.
 func (s *Server) markingShipmentCodes(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
@@ -143,4 +157,19 @@ func (s *Server) markingShipmentCodes(c *gin.Context) {
 	}
 	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="marking-codes-%d.csv"`, id))
 	c.Data(http.StatusOK, "text/csv; charset=utf-8", body)
+}
+
+// markingShipmentWaybill — накладная передачи файлом Excel («Накладная <id>.xlsx», запасное имя waybill-<id>.xlsx):
+// отправителю и логистике, любой статус; нет или чужая — 404.
+func (s *Server) markingShipmentWaybill(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	body, name, err := s.marking.ShipmentWaybillXLSX(c.Request.Context(), id, currentUser(c).ID)
+	if err != nil {
+		shipmentError(c, err, "Передача не найдена")
+		return
+	}
+	sendCodesXLSX(c, body, name, fmt.Sprintf("waybill-%d.xlsx", id), nil)
 }

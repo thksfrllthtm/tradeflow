@@ -7,15 +7,14 @@ import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
-import { paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { Shipment } from '../shipmentsApi'
-import { CodePath, CodePathLegend } from './CodePath'
+import { CodePath } from './CodePath'
 import { SendBar } from './SendBar'
 import { ShipmentBadge } from './ShipmentBadge'
 import { RejectedNotice, StockFile, cargoLabel, codesText, dateText, fileMatches, filesText, reasonText, rejectedState, returnedText, rowsText, shipmentFiles, stockFiles, stockGroups, stockTotals, systemRejectedTitle } from './stockModel'
 import { FilePick, filePick, stockSelection, useStockSelection } from './stockSelection'
-import { StockSide, clientSide } from './stockSide'
+import { StockSide } from './stockSide'
 import { Recipient } from './stockSend'
 import '@/shared/styles/list-page.css'
 import './Stock.css'
@@ -25,12 +24,12 @@ type Data = Awaited<ReturnType<StockSide['load']>>
 // Галочка «частично»: indeterminate задаётся только из кода.
 const mixed = (on: boolean) => (element: HTMLInputElement | null) => { if (element) element.indeterminate = on }
 
-// «Склад» клиента (или другой стороны — side): итоги по кодам, файлы двумя группами («Можно отправить» с галочками и «Отправлено полностью»),
+// «Склад» стороны (side: карго или импортёр): итоги по кодам, файлы двумя группами («Можно отправить» с галочками и «Отправлено полностью»),
 // справа пять последних передач (у стороны без истории передач — нет, файлы во всю ширину), сверху — баннер последнего
 // отказа, коды которого ещё на складе.
 // Выбор (stockSelection) общий со страницей файла и сверяется с остатками после каждой загрузки; внизу — полоса
 // отправки (SendBar), пока есть что отправить или виден итог отправки.
-export function StockPage({ user, onLogout, side = clientSide }: { user: User; onLogout: () => void; side?: StockSide }) {
+export function StockPage({ user, onLogout, side }: { user: User; onLogout: () => void; side: StockSide }) {
   const [data, setData] = useState<Data | null>(null)
   const [failed, setFailed] = useState(false)
   // Итог последней отправки: виден, пока не начат новый выбор; пропадает вместе со страницей.
@@ -87,7 +86,7 @@ export function StockPage({ user, onLogout, side = clientSide }: { user: User; o
       <PageHead title={side.title} subtitle={side.subtitle} />
       {failed ? <Alert action={<Button variant="secondary" size="sm" onClick={() => load()}>Повторить</Button>}>Не удалось загрузить склад</Alert>
         : !data ? <StockSkeleton transfers={!!transfersHref} />
-        : listed.length === 0 ? <StockEmpty side={side} hasOrders={data.hasOrders} />
+        : listed.length === 0 ? <StockEmpty side={side} />
         : <>
           {transfersHref && rejected.pending.length > 0 && <RejectBanner href={transfersHref} notice={rejected.pending[0]} more={rejected.pending.length - 1} />}
           {/* Без истории передач (у импортёра) — колонки «Передачи» нет, файлы во всю ширину. */}
@@ -220,7 +219,7 @@ function Transfers({ href, to, shipments, fresh }: { href: NonNullable<StockSide
           return <li key={shipment.id} className={shipment.id === fresh ? 'stk-fresh' : undefined}>
             <Link className="stk-transfer" href={href({ id: shipment.id })}>
               <span className="stk-transfer-top">
-                <ShipmentBadge status={shipment.status} />
+                <ShipmentBadge status={shipment.status} items={shipment.items} />
                 <span className="stk-transfer-date">{dateText(shipment.createdAt)}</span>
               </span>
               <span className="stk-transfer-main">
@@ -236,19 +235,12 @@ function Transfers({ href, to, shipments, fresh }: { href: NonNullable<StockSide
   </section>
 }
 
-// Склад пуст: есть заказ — «заказ в работе» и пояснение трёх остановок; заказов нет — куда загрузить. У карго и
-// импортёра — своё (side.empty): где взять коды.
-function StockEmpty({ side, hasOrders }: { side: StockSide; hasOrders: boolean }) {
-  if (side.empty) return <section className="card stk-empty">
+// Склад пуст: где взять коды (side.empty).
+function StockEmpty({ side }: { side: StockSide }) {
+  return <section className="card stk-empty">
     <h2>{side.empty.title}</h2>
     <p>{side.empty.text}</p>
     <Link className="secondary stk-button-link" href={side.empty.href}>{side.empty.link}</Link>
-  </section>
-  return <section className="card stk-empty">
-    <h2>{hasOrders ? 'Кодов пока нет, заказ в работе' : 'Кодов пока нет'}</h2>
-    <p>{hasOrders ? 'Сотрудник TradeFlow проверяет данные из вашего Excel-файла. Когда коды будут готовы, файл появится здесь.' : 'Загрузите заказ в разделе «Маркировки»'}</p>
-    {hasOrders && <CodePathLegend />}
-    <Link className="secondary stk-button-link" href={paths.marking()}>Открыть «Маркировки»</Link>
   </section>
 }
 

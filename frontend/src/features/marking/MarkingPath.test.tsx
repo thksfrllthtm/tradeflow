@@ -102,6 +102,18 @@ describe('MarkingPath: подпись', () => {
     expect(screen.getByText('3 замечания')).toBeTruthy()
   })
 
+  it('checkNote — внутри плашки «Проверка» под подписью, не между остановками; в имя кнопки не входит', () => {
+    const { container } = setup({ checkNote: 'замечаний нет' })
+    const note = screen.getByText('замечаний нет')
+    expect(note.closest('.mk-path-stop')).toBe(stopOf(container, 'Проверка'))
+    expect(note.parentElement!.classList.contains('mk-path-text')).toBe(true)
+    expect(note.previousElementSibling!.textContent).toBe('Проверка')
+    expect(note.getAttribute('data-tip')).toBe('замечаний нет')
+    // Непосредственные дети пути — только остановки и линии.
+    expect([...container.querySelector('.mk-path')!.children].every((el) => el.matches('.mk-path-stop, .mk-path-line'))).toBe(true)
+    expect(screen.getByRole('button', { name: 'Проверка — текущий шаг' })).toBeTruthy()
+  })
+
   it('пустой checkNote не выводится; решений в пути нет', () => {
     const { container } = setup({ checkNote: '' })
     expect(screen.queryByRole('group')).toBeNull()

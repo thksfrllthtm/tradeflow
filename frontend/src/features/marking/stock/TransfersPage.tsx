@@ -12,10 +12,10 @@ import { navigate, paths, useSearch } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { RejectDialog } from '../MarkingPage'
 import { ImporterShipment, importerShipmentsApi } from '../importerShipmentsApi'
-import { Shipment, ShipmentItem, ShipmentStatus, StockRow, shipmentsApi } from '../shipmentsApi'
+import { Shipment, ShipmentItem, ShipmentStatus, StockRow } from '../shipmentsApi'
 import { ShipmentBadge } from './ShipmentBadge'
 import { RejectedNotice, cargoLabel, codesText, dateTimeText, filesText, reasonText, rejectedState } from './stockModel'
-import { Recipient, TO_CARGO, TO_IMPORTER } from './stockSend'
+import { Recipient, TO_IMPORTER } from './stockSend'
 import { stockSelection } from './stockSelection'
 import { asShipment, cargoRow } from './stockSide'
 import '@/shared/styles/list-page.css'
@@ -24,7 +24,7 @@ import './Stock.css'
 
 type Filter = 'all' | ShipmentStatus
 type Section = ComponentProps<typeof AppHeader>['section']
-// Общее у передач клиента карго и карго импортёру.
+// Общее у передач карго импортёру и входящих передач импортёра.
 type Transfer = Pick<Shipment, 'id' | 'status' | 'note' | 'rejectedBySystem' | 'codeCount' | 'createdAt' | 'decidedAt' | 'items'>
 
 // Чем различаются «Передачи» сторон: шапка, адрес, кто на другой стороне, что загрузить и что сказать о передаче.
@@ -85,7 +85,7 @@ type SentData = { shipments: Shipment[]; pending: Map<number, RejectedNotice> }
 const withPending = ([shipments, rows]: [Shipment[], StockRow[]]): SentData =>
   ({ shipments, pending: new Map(rejectedState(shipments, rows).pending.map((notice) => [notice.shipment.id, notice])) })
 
-// Отправитель — клиент или карго: получатель — в cargo* передачи; у отклонённой, коды которой вернулись на склад
+// Отправитель — карго: получатель — в cargo* передачи; у отклонённой, коды которой вернулись на склад
 // (home), — «Отправить снова»: коды добавляются к выбору «Склада» (он один на вкладку) и открывается «Склад».
 function senderSide(section: Section, title: string, path: Side<Shipment, SentData>['path'], home: string, to: Recipient, load: () => Promise<SentData>): Side<Shipment, SentData> {
   return {
@@ -111,10 +111,7 @@ function senderSide(section: Section, title: string, path: Side<Shipment, SentDa
   }
 }
 
-const clientTransfers = senderSide('markingStock', 'Передачи', paths.markingStockTransfers, paths.markingStock, TO_CARGO,
-  () => Promise.all([shipmentsApi.shipments(), shipmentsApi.stock()]).then(withPending))
-
-// Передачи карго импортёру и склад карго — в виде передач и склада клиента (stockSide).
+// Передачи карго импортёру и склад карго — в общем виде (stockSide).
 const cargoTransfers = senderSide('cargoTransfers', 'Передачи импортёрам', paths.cargoTransfers, paths.cargoStock, TO_IMPORTER,
   () => Promise.all([importerShipmentsApi.shipments(), importerShipmentsApi.stock()])
     .then(([shipments, rows]) => withPending([shipments.map(asShipment), rows.map(cargoRow)])))
@@ -140,14 +137,7 @@ const importerTransfers: Side<ImporterShipment, { shipments: ImporterShipment[] 
   detail: (shipment, _, reload) => <ImporterDecision shipment={shipment} reload={reload} />,
 }
 
-// «Передачи» клиента: фильтр по статусу, слева все передачи таблицей, справа — выбранная: путь во времени, причина
-// отказа, что можно сделать и состав по файлам. Фильтр и выбор — в адресе (replace: «Назад» уводит туда, откуда
-// пришли); передача из адреса, которой нет в списке клиента, — «Передача не найдена».
-export function TransfersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
-  return <TransfersView user={user} onLogout={onLogout} side={clientTransfers} />
-}
-
-// «Передачи» карго — те же, что у клиента, только получатель — импортёр.
+// «Передачи» карго импортёрам.
 export function CargoTransfersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   return <TransfersView user={user} onLogout={onLogout} side={cargoTransfers} />
 }
@@ -157,6 +147,9 @@ export function ImporterShipmentsPage({ user, onLogout }: { user: User; onLogout
   return <TransfersView user={user} onLogout={onLogout} side={importerTransfers} />
 }
 
+// «Передачи»: фильтр по статусу, слева все передачи таблицей, справа — выбранная: путь во времени, причина отказа, что
+// можно сделать и состав по файлам. Фильтр и выбор — в адресе (replace: «Назад» уводит туда, откуда пришли); передача
+// из адреса, которой нет в списке, — «Передача не найдена».
 function TransfersView<T extends Transfer, D extends { shipments: T[] }>({ user, onLogout, side }: { user: User; onLogout: () => void; side: Side<T, D> }) {
   const [data, setData] = useState<D | null>(null)
   const [failed, setFailed] = useState(false)
@@ -330,7 +323,7 @@ function TransferTable<T extends Transfer>({ list, selected, who, label, hrefOf 
                 : names.length > 1 && <span className="stk-tr-cut stk-tr-sub" title={names.join('; ')}>{names.join('; ')}</span>}
             </td>
             <td>
-              <ShipmentBadge status={shipment.status} />
+              <ShipmentBadge status={shipment.status} items={shipment.items} />
               {decided && <span className="stk-tr-decided">{decided}</span>}
             </td>
           </tr>
@@ -356,7 +349,7 @@ function TransferDetails({ shipment, label, children }: { shipment: Transfer; la
   const decided = shipment.status === 'sent' ? '' : dateTimeText(shipment.decidedAt)
   const note = shipment.status === 'rejected' ? shipment.note.trim() : ''
   return <section className="card stk-tr-detail" aria-label="Передача" tabIndex={0}>
-    <ShipmentBadge status={shipment.status} />
+    <ShipmentBadge status={shipment.status} items={shipment.items} />
     <h2 className="stk-tr-title">{codesText(shipment.codeCount)}, {label}</h2>
     <ol className="stk-tr-time">
       <li><span className="stk-tr-mark"><span className="stk-tr-dot" />{decided && <span className="stk-tr-line" />}</span><span><b>Отправлена</b> {dateTimeText(shipment.createdAt)}</span></li>

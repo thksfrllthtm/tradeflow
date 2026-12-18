@@ -149,7 +149,7 @@ describe('markingApi.files', () => {
 
     expect(await markingApi.files()).toEqual([{ id: 3, name: 'заказ.xlsx', sheet: '', rows: 0, ready: 0, waiting: 0, ask: 0, checked: false, remarks: 0,
       checkedRows: 0, sent: 0, processing: 0, received: 0, rejected: 0,
-      hasSource: false, createdBy: null, returnedAt: null, createdByName: '', clientId: null, clientName: '', createdAt: '', aiSkipped: false, shipped: 0, shippedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, importerId: null, importerName: '', free: false }])
+      hasSource: false, createdBy: null, returnedAt: null, createdByName: '', clientId: null, clientName: '', createdAt: '', updatedAt: '', aiSkipped: false, shipped: 0, shippedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, importerId: null, importerName: '', free: false }])
   })
 
   it('кто ведёт заказ и свободен ли он — из ответа', async () => {
@@ -170,6 +170,52 @@ describe('markingApi.files', () => {
     fetchMock.mockResolvedValue(json([{ id: 3, name: 'а.xlsx', aiSkipped: true }, { id: 4, name: 'б.xlsx', aiSkipped: false }, { id: 5, name: 'в.xlsx' }]))
 
     expect((await markingApi.files()).map((item) => item.aiSkipped)).toEqual([true, false, false])
+  })
+
+  it('applied — из ответа; нет поля — 0', async () => {
+    fetchMock.mockResolvedValue(json([{ id: 3, name: 'а.xlsx', applied: 4 }, { id: 4, name: 'б.xlsx' }]))
+
+    expect((await markingApi.files()).map((item) => item.applied)).toEqual([4, 0])
+  })
+})
+
+describe('markingApi: коды строки', () => {
+  it('setApplied — POST {applied} на rows/:row/applied; ответ нормализуется как файл', async () => {
+    const applied = [{ ...rows[0], applied: true }]
+    fetchMock.mockImplementation(async () => json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', rows: applied }))
+
+    expect(await markingApi.setApplied(12, 5, true)).toMatchObject({ id: 12, rows: applied, fields: [], check: null, codePath: {} })
+    expect(sent()).toMatchObject({ url: '/api/marking/files/12/rows/5/applied', method: 'POST' })
+    expect(JSON.parse(sent().body as string)).toEqual({ applied: true })
+
+    await markingApi.setApplied(12, 5, false)
+    expect(JSON.parse(sent().body as string)).toEqual({ applied: false })
+  })
+
+  it('setApplied: 409 — сообщение сервера как есть', async () => {
+    fetchMock.mockResolvedValue(json({ error: { message: 'Коды строки уже отправлены' } }, 409))
+
+    await expect(markingApi.setApplied(12, 5, false)).rejects.toThrow('Коды строки уже отправлены')
+  })
+
+  it('rowCodesUrl — адрес Excel кодов строки', () => {
+    expect(markingApi.rowCodesUrl(12, 5)).toBe('/api/marking/files/12/rows/5/codes.xlsx')
+  })
+
+  it('setAppliedRows — POST {rows, applied} на rows/applied; ответ нормализуется как файл; 409 — сообщение сервера', async () => {
+    const applied = [{ ...rows[0], applied: true }]
+    fetchMock.mockImplementation(async () => json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', rows: applied }))
+
+    expect(await markingApi.setAppliedRows(12, [2, 5], true)).toMatchObject({ id: 12, rows: applied, fields: [], check: null, codePath: {} })
+    expect(sent()).toMatchObject({ url: '/api/marking/files/12/rows/applied', method: 'POST' })
+    expect(JSON.parse(sent().body as string)).toEqual({ rows: [2, 5], applied: true })
+
+    fetchMock.mockResolvedValue(json({ error: { message: 'Коды строки 5 уже отправлены' } }, 409))
+    await expect(markingApi.setAppliedRows(12, [5], false)).rejects.toThrow('Коды строки 5 уже отправлены')
+  })
+
+  it('codesUrl — один Excel кодов строк: номера через запятую', () => {
+    expect(markingApi.codesUrl(12, [2, 5, 7])).toBe('/api/marking/files/12/codes.xlsx?rows=2,5,7')
   })
 })
 

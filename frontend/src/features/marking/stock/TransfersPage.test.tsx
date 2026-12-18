@@ -3,25 +3,21 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { User } from '@/shared/types/user'
-import { ImporterShipment, importerShipmentsApi } from '../importerShipmentsApi'
-import { Shipment, ShipmentItem, StockRow, shipmentsApi } from '../shipmentsApi'
+import { CargoStockRow, ImporterShipment, importerShipmentsApi } from '../importerShipmentsApi'
+import { ShipmentItem } from '../shipmentsApi'
 import { dateTimeText } from './stockModel'
 import { stockSelection } from './stockSelection'
-import { CargoTransfersPage, ImporterShipmentsPage, TransfersPage } from './TransfersPage'
+import { CargoTransfersPage, ImporterShipmentsPage } from './TransfersPage'
 
-// Сеть подменена; шапка с курсами валют не нужна — заглушка.
-vi.mock('../shipmentsApi', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../shipmentsApi')>()
-  return { shipmentsApi: { ...actual.shipmentsApi, stock: vi.fn(), shipments: vi.fn() } }
-})
+// Общее у «Передач» — на передачах карго импортёрам (у клиента этой страницы нет). Сеть подменена; шапка с курсами
+// валют не нужна — заглушка.
 vi.mock('../importerShipmentsApi', () => ({ importerShipmentsApi: { shipments: vi.fn(), stock: vi.fn(), accept: vi.fn(), reject: vi.fn() } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
-const client: User = { id: 3, name: 'ИП Сёмин', email: 'client@example.com', role: 'client' }
-const stock = vi.mocked(shipmentsApi.stock)
-const shipments = vi.mocked(shipmentsApi.shipments)
 const importerShipments = vi.mocked(importerShipmentsApi.shipments)
 const cargoStock = vi.mocked(importerShipmentsApi.stock)
+const stock = cargoStock
+const shipments = importerShipments
 const accept = vi.mocked(importerShipmentsApi.accept)
 const reject = vi.mocked(importerShipmentsApi.reject)
 
@@ -29,25 +25,26 @@ const LONG = '广州鞋业-2026冬季女鞋订单-最终版-客户确认(3).xlsx
 const NAMES: Record<number, string> = { 1: 'Детская обувь, партия 1.xlsx', 3: '999-202782销售单(1).xlsx', 4: LONG, 5: 'Зима женская, дозаказ.xlsx', 6: '999-202641销售单.xlsx' }
 const REASON = 'Не тот рейс, отправьте после 20 декабря'
 
-const row = (fileId: number, sourceRow: number, left: number): StockRow =>
-  ({ fileId, sourceRow, fileName: NAMES[fileId], fileCreatedAt: '2026-12-01T08:00:00Z', name: `Товар ${sourceRow}`, article: '', sizes: '', stock: left, sent: 0, accepted: 0 })
+// left — кодов у карго.
+const row = (fileId: number, sourceRow: number, left: number): CargoStockRow =>
+  ({ fileId, sourceRow, fileName: NAMES[fileId], fileCreatedAt: '2026-12-01T08:00:00Z', clientName: '', name: `Товар ${sourceRow}`, article: '', sizes: '', atCargo: left, sent: 0, accepted: 0 })
 const item = (fileId: number, sourceRow: number, count: number, extra: Partial<ShipmentItem> = {}): ShipmentItem =>
   ({ fileId, fileName: NAMES[fileId], sourceRow, name: `Товар ${sourceRow}`, article: '', sizes: '', count, ...extra })
-const shipment = (id: number, status: Shipment['status'], cargoName: string, createdAt: string, items: ShipmentItem[], extra: Partial<Shipment> = {}): Shipment => ({
-  id, status, note: '', clientId: 3, clientName: 'ИП Сёмин', cargoId: 7, cargoName, codeCount: items.reduce((sum, one) => sum + one.count, 0), createdAt,
-  decidedAt: status === 'sent' ? null : createdAt.replace('T08', 'T20'), items, rejectedBySystem: false, cargoDeleted: false, ...extra,
+const shipment = (id: number, status: ImporterShipment['status'], importerName: string, createdAt: string, items: ShipmentItem[], extra: Partial<ImporterShipment> = {}): ImporterShipment => ({
+  id, status, note: '', rejectedBySystem: false, cargoId: 7, cargoName: 'Урумчи Логистик', cargoDeleted: false, importerId: 9, importerName, importerDeleted: false,
+  codeCount: items.reduce((sum, one) => sum + one.count, 0), createdAt, decidedAt: status === 'sent' ? null : createdAt.replace('T08', 'T20'), items, ...extra,
 })
 const boot = { name: 'Ботинки', article: 'H-2206-1', sizes: '36-1, 37-2' }
-// Новые сверху: две ждут, две отклонены (№5 — коды строки 4:1 на складе, №2 — кодов строки 6:1 больше нет), две приняты.
-const list = (): Shipment[] => [
-  shipment(7, 'sent', 'Урумчи Логистик', '2026-12-13T08:00:00Z', [item(5, 1, 180)]),
-  shipment(6, 'sent', 'Хоргос Карго', '2026-12-12T08:00:00Z', [item(3, 1, 10)]),
-  shipment(5, 'rejected', 'Урумчи Логистик', '2026-12-11T08:00:00Z', [item(4, 1, 64)], { note: REASON }),
-  shipment(4, 'accepted', 'Урумчи Логистик', '2026-12-05T08:00:00Z', [item(3, 1, 60, boot), item(3, 2, 5, boot), item(4, 1, 96)]),
-  shipment(3, 'accepted', 'Урумчи Логистик', '2026-11-20T08:00:00Z', [item(6, 1, 620)]),
-  shipment(2, 'rejected', 'Хоргос Карго', '2026-11-18T08:00:00Z', [item(6, 1, 620)], { note: 'Рейс заполнен, отправьте другому карго' }),
+// Новые сверху: две ждут, две отклонены (№5 — коды строки 4:1 у карго, №2 — кодов строки 6:1 больше нет), две приняты.
+const list = (): ImporterShipment[] => [
+  shipment(7, 'sent', 'Ли Импорт', '2026-12-13T08:00:00Z', [item(5, 1, 180)]),
+  shipment(6, 'sent', 'Хан Импорт', '2026-12-12T08:00:00Z', [item(3, 1, 10)]),
+  shipment(5, 'rejected', 'Ли Импорт', '2026-12-11T08:00:00Z', [item(4, 1, 64)], { note: REASON }),
+  shipment(4, 'accepted', 'Ли Импорт', '2026-12-05T08:00:00Z', [item(3, 1, 60, boot), item(3, 2, 5, boot), item(4, 1, 96)]),
+  shipment(3, 'accepted', 'Ли Импорт', '2026-11-20T08:00:00Z', [item(6, 1, 620)]),
+  shipment(2, 'rejected', 'Хан Импорт', '2026-11-18T08:00:00Z', [item(6, 1, 620)], { note: 'Не успеваем, отправьте другому импортёру' }),
 ]
-const rows = (): StockRow[] => [row(4, 1, 64), row(3, 1, 100), row(1, 1, 200), row(6, 1, 0)]
+const rows = (): CargoStockRow[] => [row(4, 1, 64), row(3, 1, 100), row(1, 1, 200), row(6, 1, 0)]
 
 const scrolled = vi.fn()
 
@@ -65,7 +62,7 @@ const address = () => window.location.pathname + window.location.search
 async function openAt(path: string) {
   window.history.replaceState(null, '', path)
   const actor = userEvent.setup()
-  render(<TransfersPage user={client} onLogout={() => {}} />)
+  render(<CargoTransfersPage user={cargo} onLogout={() => {}} />)
   await screen.findByRole('group', { name: 'Статус передачи' })
   return actor
 }
@@ -79,7 +76,7 @@ const filterButton = (name: RegExp) => screen.getByRole('button', { name })
 
 describe('TransfersPage: фильтр', () => {
   it('сегменты с числами, клик меняет список и адрес без новой записи истории; строка целиком выбирает передачу', async () => {
-    const actor = await openAt('/marking/stock/transfers')
+    const actor = await openAt('/marking/cargo-stock/transfers')
 
     expect(filterButton(/^Все 6$/).getAttribute('aria-pressed')).toBe('true')
     expect(filterButton(/^Ждёт приёмки 2$/).getAttribute('aria-pressed')).toBe('false')
@@ -91,37 +88,37 @@ describe('TransfersPage: фильтр', () => {
     await actor.click(filterButton(/^Отклонено/))
     expect(filterButton(/^Отклонено/).getAttribute('aria-pressed')).toBe('true')
     expect(bodyRows()).toHaveLength(2)
-    expect(address()).toBe('/marking/stock/transfers?status=rejected')
+    expect(address()).toBe('/marking/cargo-stock/transfers?status=rejected')
     expect(window.history.length).toBe(length)
     // Выбрана первая отклонённая, причины отказа — красной строкой в «Откуда».
     expect(current()).toEqual([rowOf(dateTimeText('2026-12-11T08:00:00Z'))])
     expect(within(bodyRows()[0]).getByText(`«${REASON}»`)).toBeTruthy()
 
-    // Клик по ячейке «Карго» другой строки — выбрана она, адрес с её номером и прежним фильтром.
-    await actor.click(within(bodyRows()[1]).getByText('Хоргос Карго'))
-    expect(address()).toBe('/marking/stock/transfers?id=2&status=rejected')
+    // Клик по ячейке «Импортёр» другой строки — выбрана она, адрес с её номером и прежним фильтром.
+    await actor.click(within(bodyRows()[1]).getByText('Хан Импорт'))
+    expect(address()).toBe('/marking/cargo-stock/transfers?id=2&status=rejected')
     expect(current()).toEqual([bodyRows()[1]])
     expect(window.history.length).toBe(length)
 
     // Ссылка даты — тот же выбор, тоже без новой записи истории.
     const link = within(bodyRows()[0]).getByRole('link')
-    expect(link.getAttribute('href')).toBe('/marking/stock/transfers?id=5&status=rejected')
+    expect(link.getAttribute('href')).toBe('/marking/cargo-stock/transfers?id=5&status=rejected')
     await actor.click(link)
-    expect(address()).toBe('/marking/stock/transfers?id=5&status=rejected')
+    expect(address()).toBe('/marking/cargo-stock/transfers?id=5&status=rejected')
     expect(window.history.length).toBe(length)
 
     // Выбранная подходит под «Все» — остаётся выбранной; под «Ждёт приёмки» — нет: выбрана первая ждущая, номера в адресе нет.
     await actor.click(filterButton(/^Все/))
-    expect(address()).toBe('/marking/stock/transfers?id=5')
+    expect(address()).toBe('/marking/cargo-stock/transfers?id=5')
     expect(current()).toEqual([rowOf(dateTimeText('2026-12-11T08:00:00Z'))])
     await actor.click(filterButton(/^Ждёт приёмки/))
-    expect(address()).toBe('/marking/stock/transfers?status=sent')
+    expect(address()).toBe('/marking/cargo-stock/transfers?status=sent')
     expect(current()).toEqual([rowOf(dateTimeText('2026-12-13T08:00:00Z'))])
   })
 
   it('пустой фильтр: сообщение и «Показать все», справа пусто; все четыре сегмента видны и с нулём', async () => {
     shipments.mockResolvedValue(list().filter((one) => one.status !== 'accepted'))
-    const actor = await openAt('/marking/stock/transfers?status=accepted')
+    const actor = await openAt('/marking/cargo-stock/transfers?status=accepted')
 
     expect(filterButton(/^Принято 0$/).getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByText('Принятых передач нет')).toBeTruthy()
@@ -129,7 +126,7 @@ describe('TransfersPage: фильтр', () => {
     expect(screen.queryByRole('region', { name: 'Передача' })).toBeNull()
 
     await actor.click(screen.getByRole('button', { name: 'Показать все' }))
-    expect(address()).toBe('/marking/stock/transfers')
+    expect(address()).toBe('/marking/cargo-stock/transfers')
     expect(bodyRows()).toHaveLength(4)
     // Кнопка исчезла — фокус на сегменте «Все», а не на body.
     expect(document.activeElement).toBe(filterButton(/^Все/))
@@ -137,7 +134,7 @@ describe('TransfersPage: фильтр', () => {
 
   it('?id= не найден, а фильтр пуст — и «Принятых передач нет», и «Передача не найдена»', async () => {
     shipments.mockResolvedValue(list().filter((one) => one.status !== 'accepted'))
-    await openAt('/marking/stock/transfers?id=999&status=accepted')
+    await openAt('/marking/cargo-stock/transfers?id=999&status=accepted')
 
     expect(screen.getByText('Принятых передач нет')).toBeTruthy()
     expect(within(details()).getByRole('heading', { name: 'Передача не найдена' })).toBeTruthy()
@@ -148,7 +145,7 @@ describe('TransfersPage: фильтр', () => {
     ['rejected', 'Отклонённых передач нет'],
   ] as const)('пустой фильтр %s — «%s»', async (status, text) => {
     shipments.mockResolvedValue(list().filter((one) => one.status !== status))
-    await openAt(`/marking/stock/transfers?status=${status}`)
+    await openAt(`/marking/cargo-stock/transfers?status=${status}`)
     expect(screen.getByText(text)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Показать все' })).toBeTruthy()
   })
@@ -156,7 +153,7 @@ describe('TransfersPage: фильтр', () => {
 
 describe('TransfersPage: выбор передачи', () => {
   it('?id= — выбрана эта передача, строка прокручена в список; подробности и состав по файлам, одинаковые товары — двумя строками', async () => {
-    await openAt('/marking/stock/transfers?id=4')
+    await openAt('/marking/cargo-stock/transfers?id=4')
 
     const selected = rowOf(dateTimeText('2026-12-05T08:00:00Z'))
     expect(current()).toEqual([selected])
@@ -169,10 +166,10 @@ describe('TransfersPage: выбор передачи', () => {
     expect(within(selected).getByText(dateTimeText('2026-12-05T20:00:00Z'))).toBeTruthy()
 
     const card = details()
-    expect(within(card).getByRole('heading', { name: '161 код, Урумчи Логистик' })).toBeTruthy()
+    expect(within(card).getByRole('heading', { name: '161 код, Ли Импорт' })).toBeTruthy()
     expect(within(card).getByText('Отправлена').parentElement?.textContent).toBe(`Отправлена ${dateTimeText('2026-12-05T08:00:00Z')}`)
     expect(within(card).getByText('Принята').parentElement?.textContent).toBe(`Принята ${dateTimeText('2026-12-05T20:00:00Z')}`)
-    expect(within(card).getByText('Коды у логистики.')).toBeTruthy()
+    expect(within(card).getByText('Коды у импортёра.')).toBeTruthy()
     expect(within(card).queryByText('Причина отказа')).toBeNull()
     expect(within(card).queryByRole('button', { name: 'Отправить снова' })).toBeNull()
 
@@ -189,22 +186,22 @@ describe('TransfersPage: выбор передачи', () => {
   })
 
   it('без ?id= — выбрана первая передача; ждущая: только «Отправлена» и «Отменить её нельзя»', async () => {
-    await openAt('/marking/stock/transfers')
+    await openAt('/marking/cargo-stock/transfers')
 
     expect(current()).toEqual([bodyRows()[0]])
-    expect(address()).toBe('/marking/stock/transfers')
+    expect(address()).toBe('/marking/cargo-stock/transfers')
     const card = details()
-    expect(within(card).getByRole('heading', { name: '180 кодов, Урумчи Логистик' })).toBeTruthy()
+    expect(within(card).getByRole('heading', { name: '180 кодов, Ли Импорт' })).toBeTruthy()
     expect(within(card).getByText('Ждёт приёмки')).toBeTruthy()
     expect(within(card).getByText('Отправлена')).toBeTruthy()
     expect(within(card).queryByText('Отклонена')).toBeNull()
     expect(within(card).queryByText('Принята')).toBeNull()
-    expect(within(card).getByText('Логистика примет или отклонит передачу. Отменить её нельзя.')).toBeTruthy()
+    expect(within(card).getByText('Импортёр примет или отклонит передачу. Отменить её нельзя.')).toBeTruthy()
     expect(within(card).queryByRole('button', { name: 'Отправить снова' })).toBeNull()
   })
 
-  it.each(['/marking/stock/transfers?id=999', '/marking/stock/transfers?id=999&status=rejected'])('чужая или несуществующая передача (%s) — «Передача не найдена», без её данных и без выделения', async (path) => {
-    // Передачи 999 нет в списке клиента: другой клиент или её нет вовсе — запроса по номеру нет.
+  it.each(['/marking/cargo-stock/transfers?id=999', '/marking/cargo-stock/transfers?id=999&status=rejected'])('чужая или несуществующая передача (%s) — «Передача не найдена», без её данных и без выделения', async (path) => {
+    // Передачи 999 нет в списке карго: другой карго или её нет вовсе — запроса по номеру нет.
     await openAt(path)
 
     expect(current()).toEqual([])
@@ -216,12 +213,12 @@ describe('TransfersPage: выбор передачи', () => {
   })
 
   it('?id= и неподходящий ?status= — передача важнее: фильтр «Все», статус убран из адреса', async () => {
-    await openAt('/marking/stock/transfers?id=5&status=accepted')
+    await openAt('/marking/cargo-stock/transfers?id=5&status=accepted')
 
     expect(filterButton(/^Все/).getAttribute('aria-pressed')).toBe('true')
     expect(bodyRows()).toHaveLength(6)
     expect(current()).toEqual([rowOf(dateTimeText('2026-12-11T08:00:00Z'))])
-    await waitFor(() => expect(address()).toBe('/marking/stock/transfers?id=5'))
+    await waitFor(() => expect(address()).toBe('/marking/cargo-stock/transfers?id=5'))
   })
 })
 
@@ -229,25 +226,25 @@ describe('TransfersPage: «Отправить снова»', () => {
   it('отклонённая, коды на складе: причина, текст, кнопка; добавляет к выбору не больше остатка и уводит на «Склад»', async () => {
     stock.mockResolvedValue([row(4, 1, 40), row(1, 1, 200)])
     stockSelection.add([{ fileId: 1, sourceRow: 1, count: 5 }])
-    const actor = await openAt('/marking/stock/transfers?id=5')
+    const actor = await openAt('/marking/cargo-stock/transfers?id=5')
 
     const card = details()
-    expect(within(card).getByRole('heading', { name: '64 кода, Урумчи Логистик' })).toBeTruthy()
+    expect(within(card).getByRole('heading', { name: '64 кода, Ли Импорт' })).toBeTruthy()
     expect(within(card).getByText('Отклонена').parentElement?.textContent).toBe(`Отклонена ${dateTimeText('2026-12-11T20:00:00Z')}`)
     expect(within(card).getByText('Причина отказа').nextElementSibling?.textContent).toBe(REASON)
-    expect(within(card).getByText('Коды вернулись на склад, их можно отправить снова этой или другой логистике. Сейчас на складе 40 из 64 кодов этой передачи — снова уйдут только они.')).toBeTruthy()
+    expect(within(card).getByText('Коды вернулись на склад, их можно отправить снова этому или другому импортёру. Сейчас на складе 40 из 64 кодов этой передачи — снова уйдут только они.')).toBeTruthy()
 
     await actor.click(within(card).getByRole('button', { name: 'Отправить снова' }))
 
     expect(stockSelection.get()).toEqual({ '1:1': '5', '4:1': '40' })
     expect(stockSelection.cargo()).toBeNull()
-    expect(address()).toBe('/marking/stock')
+    expect(address()).toBe('/marking/cargo-stock')
   })
 
-  it('строка передачи уже выбрана клиентом — остаётся большее: его 26 при вернувшихся 4 не пропадают', async () => {
+  it('строка передачи уже выбрана — остаётся большее: его 26 при вернувшихся 4 не пропадают', async () => {
     shipments.mockResolvedValue(list().map((one) => one.id === 5 ? { ...one, items: [item(4, 1, 4), item(1, 1, 10)], codeCount: 14 } : one))
     stockSelection.add([{ fileId: 4, sourceRow: 1, count: 26 }, { fileId: 1, sourceRow: 1, count: 2 }])
-    const actor = await openAt('/marking/stock/transfers?id=5')
+    const actor = await openAt('/marking/cargo-stock/transfers?id=5')
 
     await actor.click(within(details()).getByRole('button', { name: 'Отправить снова' }))
 
@@ -255,19 +252,19 @@ describe('TransfersPage: «Отправить снова»', () => {
   })
 
   it('все коды на складе — без строки «Сейчас на складе»; один код из многих — «уйдёт только он»', async () => {
-    await openAt('/marking/stock/transfers?id=5')
-    expect(within(details()).getByText('Коды вернулись на склад, их можно отправить снова этой или другой логистике.')).toBeTruthy()
+    await openAt('/marking/cargo-stock/transfers?id=5')
+    expect(within(details()).getByText('Коды вернулись на склад, их можно отправить снова этому или другому импортёру.')).toBeTruthy()
     cleanup()
 
     stock.mockResolvedValue([row(4, 1, 1)])
-    await openAt('/marking/stock/transfers?id=5')
+    await openAt('/marking/cargo-stock/transfers?id=5')
     expect(within(details()).getByText(/Сейчас на складе 1 из 64 кодов этой передачи — снова уйдёт только он\.$/)).toBeTruthy()
   })
 
   it.each([
-    ['принятая', '/marking/stock/transfers?id=4', 'Коды у логистики.'],
-    ['ждущая', '/marking/stock/transfers?id=7', 'Логистика примет или отклонит передачу. Отменить её нельзя.'],
-    ['отклонённая, кодов на складе нет', '/marking/stock/transfers?id=2', 'Коды этой передачи уже отправлены снова или их больше нет на складе.'],
+    ['принятая', '/marking/cargo-stock/transfers?id=4', 'Коды у импортёра.'],
+    ['ждущая', '/marking/cargo-stock/transfers?id=7', 'Импортёр примет или отклонит передачу. Отменить её нельзя.'],
+    ['отклонённая, кодов на складе нет', '/marking/cargo-stock/transfers?id=2', 'Коды этой передачи уже отправлены снова или их больше нет на складе.'],
   ])('%s — кнопки нет', async (_, path, text) => {
     await openAt(path)
     expect(within(details()).getByText(text)).toBeTruthy()
@@ -275,50 +272,50 @@ describe('TransfersPage: «Отправить снова»', () => {
   })
 
   it('отклонённая, коды которой уже отправлены снова, — кнопки нет', async () => {
-    shipments.mockResolvedValue([shipment(9, 'sent', 'Хоргос Карго', '2026-12-14T08:00:00Z', [item(4, 1, 64)]), ...list()])
-    await openAt('/marking/stock/transfers?id=5')
+    shipments.mockResolvedValue([shipment(9, 'sent', 'Хан Импорт', '2026-12-14T08:00:00Z', [item(4, 1, 64)]), ...list()])
+    await openAt('/marking/cargo-stock/transfers?id=5')
     expect(within(details()).getByText('Коды этой передачи уже отправлены снова или их больше нет на складе.')).toBeTruthy()
     expect(within(details()).queryByRole('button', { name: 'Отправить снова' })).toBeNull()
   })
 
   it.each([
-    ['карго удалён', { cargoDeleted: true }, '64 кода, Урумчи Логистик (удалён)'],
-    ['отклонена системой', { rejectedBySystem: true }, '64 кода, Урумчи Логистик'],
-  ] as const)('%s — «их можно отправить другой логистике»', async (_, extra, title) => {
+    ['импортёр удалён', { importerDeleted: true }, '64 кода, Ли Импорт (удалён)'],
+    ['отклонена системой', { rejectedBySystem: true }, '64 кода, Ли Импорт'],
+  ] as const)('%s — «их можно отправить другому импортёру»', async (_, extra, title) => {
     shipments.mockResolvedValue(list().map((one) => one.id === 5 ? { ...one, ...extra } : one))
-    await openAt('/marking/stock/transfers?id=5')
+    await openAt('/marking/cargo-stock/transfers?id=5')
 
     const card = details()
     expect(within(card).getByRole('heading', { name: title })).toBeTruthy()
-    expect(within(card).getByText('Коды вернулись на склад, их можно отправить другой логистике.')).toBeTruthy()
+    expect(within(card).getByText('Коды вернулись на склад, их можно отправить другому импортёру.')).toBeTruthy()
     expect(within(card).getByRole('button', { name: 'Отправить снова' })).toBeTruthy()
     expect(within(rowOf(dateTimeText('2026-12-11T08:00:00Z'))).getByText(title.slice('64 кода, '.length))).toBeTruthy()
   })
 
-  it('причина в списке: слова карго — в кавычках, причина системы («Карго удалён») — без кавычек', async () => {
-    shipments.mockResolvedValue(list().map((one) => one.id === 2 ? { ...one, rejectedBySystem: true, note: 'Карго удалён' } : one))
-    await openAt('/marking/stock/transfers?status=rejected')
+  it('причина в списке: слова импортёра — в кавычках, причина системы («Импортёр удалён») — без кавычек', async () => {
+    shipments.mockResolvedValue(list().map((one) => one.id === 2 ? { ...one, rejectedBySystem: true, note: 'Импортёр удалён' } : one))
+    await openAt('/marking/cargo-stock/transfers?status=rejected')
 
-    expect(bodyRows().map((one) => one.querySelector('.stk-tr-note')?.textContent)).toEqual([`«${REASON}»`, 'Карго удалён'])
-    expect(bodyRows()[1].querySelector('.stk-tr-note')?.getAttribute('title')).toBe('Карго удалён')
+    expect(bodyRows().map((one) => one.querySelector('.stk-tr-note')?.textContent)).toEqual([`«${REASON}»`, 'Импортёр удалён'])
+    expect(bodyRows()[1].querySelector('.stk-tr-note')?.getAttribute('title')).toBe('Импортёр удалён')
   })
 })
 
 describe('TransfersPage: состояния', () => {
   it('загрузка — заготовка и «Загружаем передачи…»', async () => {
     shipments.mockReturnValue(new Promise(() => {}))
-    window.history.replaceState(null, '', '/marking/stock/transfers')
-    render(<TransfersPage user={client} onLogout={() => {}} />)
+    window.history.replaceState(null, '', '/marking/cargo-stock/transfers')
+    render(<CargoTransfersPage user={cargo} onLogout={() => {}} />)
     expect(screen.getByRole('status').textContent).toBe('Загружаем передачи…')
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Передачи')
-    expect(screen.getByRole('link', { name: 'Склад' }).getAttribute('href')).toBe('/marking/stock')
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Передачи импортёрам')
+    expect(screen.getByRole('link', { name: 'Склад' }).getAttribute('href')).toBe('/marking/cargo-stock')
   })
 
   it('ошибка — «Не удалось загрузить передачи», «Повторить» загружает снова', async () => {
     shipments.mockRejectedValueOnce(new Error('сеть'))
-    window.history.replaceState(null, '', '/marking/stock/transfers')
+    window.history.replaceState(null, '', '/marking/cargo-stock/transfers')
     const actor = userEvent.setup()
-    render(<TransfersPage user={client} onLogout={() => {}} />)
+    render(<CargoTransfersPage user={cargo} onLogout={() => {}} />)
 
     expect(await screen.findByText('Не удалось загрузить передачи')).toBeTruthy()
     await actor.click(screen.getByRole('button', { name: 'Повторить' }))
@@ -330,11 +327,11 @@ describe('TransfersPage: состояния', () => {
 
   it('передач нет — «Передач ещё не было» и ссылка на «Склад», без фильтра и подробностей', async () => {
     shipments.mockResolvedValue([])
-    window.history.replaceState(null, '', '/marking/stock/transfers?id=5')
-    render(<TransfersPage user={client} onLogout={() => {}} />)
+    window.history.replaceState(null, '', '/marking/cargo-stock/transfers?id=5')
+    render(<CargoTransfersPage user={cargo} onLogout={() => {}} />)
 
     expect(await screen.findByText('Передач ещё не было')).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Открыть «Склад»' }).getAttribute('href')).toBe('/marking/stock')
+    expect(screen.getByRole('link', { name: 'Открыть «Склад»' }).getAttribute('href')).toBe('/marking/cargo-stock')
     expect(screen.queryByRole('group', { name: 'Статус передачи' })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Передача' })).toBeNull()
   })
@@ -371,7 +368,7 @@ describe('CargoTransfersPage', () => {
     cargoStock.mockResolvedValue([cargoRow(5, 1, 0), cargoRow(4, 1, 40)])
   })
 
-  it('передачи импортёрам: столбец «Импортёр», получатель в списке и подробностях, адрес — свой; данные клиента не читает', async () => {
+  it('передачи импортёрам: столбец «Импортёр», получатель в списке и подробностях, адрес — свой', async () => {
     const actor = await openPage('cargo', '/marking/cargo-stock/transfers')
 
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Передачи импортёрам')
@@ -380,8 +377,6 @@ describe('CargoTransfersPage', () => {
     expect(within(details()).getByRole('heading', { name: '180 кодов, ТОО Импорт' })).toBeTruthy()
     expect(within(details()).getByText('Импортёр примет или отклонит передачу. Отменить её нельзя.')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Склад' }).getAttribute('href')).toBe('/marking/cargo-stock')
-    expect(stock).not.toHaveBeenCalled()
-    expect(shipments).not.toHaveBeenCalled()
 
     await actor.click(filterButton(/^Отклонено/))
     expect(address()).toBe('/marking/cargo-stock/transfers?status=rejected')

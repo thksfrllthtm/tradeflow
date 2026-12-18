@@ -67,10 +67,10 @@ type MarkingCargoStockRow struct {
 	Accepted      int       `json:"accepted"`
 }
 
-// MarkingCargoStock — склад карго cargoID: по строке на каждую строку заказов с кодами в принятых им передачах
-// клиентов; новые заказы сверху, внутри заказа — по номеру строки. Коды ждущих его приёмки передач (sent) — ещё не у
-// него, отклонённых — уже не у него (shipment_id обнулён). Заказ закрыт клиенту позже (возврат, отзыв) — строки
-// остаются: принятые коды у карго не пропадают.
+// MarkingCargoStock — склад карго cargoID: по строке на каждую строку заказов с кодами в принятых им строках
+// передач клиентов (cargo_accepted или принятая целиком передача — запас на старый код до 000096, как в MarkingStock);
+// новые заказы сверху, внутри заказа — по номеру строки. Коды ждущих его приёмки строк — ещё не у него, отклонённых — уже не у него (shipment_id обнулён). Заказ закрыт клиенту позже (возврат,
+// отзыв) — строки остаются: принятые коды у карго не пропадают.
 func (r *Repository) MarkingCargoStock(ctx context.Context, cargoID int64) ([]MarkingCargoStockRow, error) {
 	rows := []MarkingCargoStockRow{}
 	err := r.db.WithContext(ctx).Raw(`SELECT c.file_id, f.name AS file_name, f.created_at AS file_created_at, c.source_row,
@@ -83,7 +83,7 @@ func (r *Repository) MarkingCargoStock(ctx context.Context, cargoID int64) ([]Ma
 		JOIN marking_files f ON f.id = c.file_id
 		LEFT JOIN users u ON u.id = f.created_by
 		LEFT JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id
-		WHERE s.cargo_id = ? AND s.status = ?
+		WHERE s.cargo_id = ? AND (c.cargo_accepted OR s.status = ?)
 		GROUP BY c.file_id, f.name, f.created_at, c.source_row, u.name, u.email
 		ORDER BY f.created_at DESC, c.file_id DESC, c.source_row`, MarkingShipmentSent, MarkingShipmentAccepted, cargoID, MarkingShipmentAccepted).
 		Scan(&rows).Error
@@ -106,8 +106,8 @@ func (r *Repository) MarkingImporters(ctx context.Context) ([]MarkingImporter, e
 
 // CreateMarkingImporterShipment — передача карго cargoID импортёру importerID (статус sent, code_count — сумма count,
 // items — снимок, requestKey — ключ запроса, "" — без ключа) одной транзакцией: каждой позиции помечается ровно count
-// кодов её строки, которые сейчас у карго (в принятой им передаче клиента, без передачи импортёру; самые ранние по
-// id). Кодов меньше — *MarkingStockShortError со всеми такими позициями (stock — сколько у карго); ключ уже у другой
+// кодов её строки, которые сейчас у карго (в принятой им строке передачи клиента, без передачи импортёру; самые ранние
+// по id). Кодов меньше — *MarkingStockShortError со всеми такими позициями (stock — сколько у карго); ключ уже у другой
 // передачи карго — ErrMarkingShipmentKeyTaken; импортёр уже не действующий импортёр — ErrMarkingImporterGone; во всех
 // случаях ничего не записано. Возвращает id передачи.
 //
@@ -117,6 +117,10 @@ func (r *Repository) MarkingImporters(ctx context.Context) ([]MarkingImporter, e
 // триггер marking_codes_keep_shipped не даёт удалить, а клиент меняет только свободные коды (shipment_id NULL).
 // ponytail: по UPDATE на позицию, как CreateMarkingShipment.
 func (r *Repository) CreateMarkingImporterShipment(ctx context.Context, cargoID, importerID int64, requestKey string, items []MarkingShipmentItem) (int64, error) {
+	items = slices.Clone(items)
+	for i := range items {
+		items[i] = items[i].Undecided() // поля решения карго — только у передач карго
+	}
 	encoded, err := json.Marshal(items)
 	if err != nil {
 		return 0, err
@@ -158,7 +162,8 @@ func (r *Repository) CreateMarkingImporterShipment(ctx context.Context, cargoID,
 			// ANY(ARRAY(…)) — подзапрос один раз, как в CreateMarkingShipment (с IN (…) мог пометить больше count).
 			result := tx.Exec(`UPDATE marking_codes SET importer_shipment_id = ? WHERE id = ANY(ARRAY(
 				SELECT c.id FROM marking_codes c JOIN marking_shipments s ON s.id = c.shipment_id
-				WHERE c.file_id = ? AND c.source_row = ? AND c.importer_shipment_id IS NULL AND s.cargo_id = ? AND s.status = ?
+				WHERE c.file_id = ? AND c.source_row = ? AND c.importer_shipment_id IS NULL AND s.cargo_id = ?
+					AND (c.cargo_accepted OR s.status = ?)
 				ORDER BY c.id LIMIT ? FOR UPDATE OF c))`, shipment.ID, item.FileID, item.SourceRow, cargoID, MarkingShipmentAccepted, item.Count)
 			if result.Error != nil {
 				return fmt.Errorf("ship marking codes to importer: %w", result.Error)

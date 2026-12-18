@@ -1,6 +1,7 @@
 package httpapi
 
-// Маркировки (администратор, импортер, модератор и клиент — requireMarking на маршрутах; доступ к файлу —
+// Маркировки (администратор, импортер, модератор и клиент — requireMarking на маршрутах, логистика — только чтение своих
+// строк заказов; доступ к файлу —
 // requireMarkingFile; клиенту — без полей правила и «Наименования»; настройки ИИ и правило маркировок — только администратор):
 // загруженные файлы (Excel поставщика → строки в порядке столбцов m-ark.asia), проверка, отправка на модерацию и
 // возврат, переключатели и выбор моделей ИИ, правило маркировок.
@@ -9,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -67,6 +70,29 @@ func markingView(c *gin.Context, code int, view *marking.FileView) {
 	c.JSON(code, view)
 }
 
+// markingCargoRowsKey — свои строки логиста в заказе ([]int по возрастанию; ставит requireMarkingFile).
+const markingCargoRowsKey = "markingCargoRows"
+
+// markingCargo — запрос логиста к заказу: его id и его строки (requireMarkingFile); не логист — 0 и nil.
+func markingCargo(c *gin.Context) (int64, []int) {
+	rows, ok := c.Get(markingCargoRowsKey)
+	if !ok {
+		return 0, nil
+	}
+	return currentUser(c).ID, rows.([]int)
+}
+
+// markingCargoRow — строка row своя логисту или запрос не логиста; иначе 404 «Строка не найдена» и false.
+func markingCargoRow(c *gin.Context, row int) bool {
+	if cargoID, rows := markingCargo(c); cargoID > 0 {
+		if _, found := slices.BinarySearch(rows, row); !found {
+			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": "Строка не найдена"}})
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) listMarkingFiles(c *gin.Context) {
 	items, err := s.marking.Files(c.Request.Context(), estimateScope(c), currentUser(c).Role)
 	if err != nil {
@@ -115,9 +141,19 @@ func (s *Server) createMarkingFile(c *gin.Context) {
 	markingView(c, http.StatusCreated, view)
 }
 
+// markingFile — заказ (marking.FileView); логисту — только его строки (marking.Service.CargoFile).
 func (s *Server) markingFile(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
+		return
+	}
+	if cargoID, rows := markingCargo(c); cargoID > 0 {
+		view, err := s.marking.CargoFile(c.Request.Context(), id, cargoID, rows)
+		if err != nil {
+			markingError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, view)
 		return
 	}
 	view, err := s.marking.File(c.Request.Context(), id)
@@ -260,6 +296,7 @@ func (s *Server) applyMarkingRules(c *gin.Context) {
 }
 
 // markingFilePhotos — превью фото строк: {"photos": {"6": "data:image/jpeg;base64,…"}}, ключ — sourceRow; нет фото — {}.
+// Логисту — только его строк.
 func (s *Server) markingFilePhotos(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
@@ -270,10 +307,19 @@ func (s *Server) markingFilePhotos(c *gin.Context) {
 		markingError(c, err)
 		return
 	}
+	if cargoID, rows := markingCargo(c); cargoID > 0 {
+		own := make(map[string]string, len(rows)) // новая карта: thumbs — из кэша фото сервиса
+		for _, row := range rows {
+			if thumb, ok := thumbs[strconv.Itoa(row)]; ok {
+				own[strconv.Itoa(row)] = thumb
+			}
+		}
+		thumbs = own
+	}
 	c.JSON(http.StatusOK, gin.H{"photos": thumbs})
 }
 
-// markingFilePhoto — фото строки :row как в Excel (PNG или JPEG); у строки фото нет — 404.
+// markingFilePhoto — фото строки :row как в Excel (PNG или JPEG); у строки фото нет или строка не логиста — 404.
 func (s *Server) markingFilePhoto(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
@@ -282,6 +328,9 @@ func (s *Server) markingFilePhoto(c *gin.Context) {
 	row, err := strconv.Atoi(c.Param("row"))
 	if err != nil || row <= 0 {
 		badRequest(c, "Неверный номер строки", "row")
+		return
+	}
+	if !markingCargoRow(c, row) {
 		return
 	}
 	photo, err := s.marking.FilePhoto(c.Request.Context(), id, row)
@@ -339,7 +388,7 @@ func (s *Server) openMarkingMarks(c *gin.Context) {
 }
 
 // markingRowCodes — коды маркировки строки :row: {"codes":["01…",…]}; нет кодов или клиенту они ещё не открыты — пустой
-// массив.
+// массив. Логисту — только его коды его строки (строка не его — 404).
 func (s *Server) markingRowCodes(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
@@ -350,12 +399,133 @@ func (s *Server) markingRowCodes(c *gin.Context) {
 		badRequest(c, "Неверный номер строки", "row")
 		return
 	}
-	codes, err := s.marking.MarkCodes(c.Request.Context(), id, row, markingClient(c))
+	if !markingCargoRow(c, row) {
+		return
+	}
+	cargoID, _ := markingCargo(c)
+	codes, err := s.marking.MarkCodes(c.Request.Context(), id, row, markingClient(c), cargoID)
 	if err != nil {
 		markingError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"codes": codes})
+}
+
+// markingRowRef — id заказа и номер строки :row из адреса; неверные — 400 и false.
+func markingRowRef(c *gin.Context) (int64, int, bool) {
+	id, ok := nctID(c)
+	if !ok {
+		return 0, 0, false
+	}
+	row, err := strconv.Atoi(c.Param("row"))
+	if err != nil || row <= 0 {
+		badRequest(c, "Неверный номер строки", "row")
+		return 0, 0, false
+	}
+	return id, row, true
+}
+
+// setMarkingRowApplied — JSON {"applied":true|false}: владелец заказа (клиент или поставщик) отмечает или снимает «Коды
+// нанесены» у строки :row; ответ — файл, как GET /api/marking/files/:id. Нет applied или строки — 400, заказа нет или
+// чужой — 404; у строки нет кодов или маркировки не открыты, коды строки уже у логистики (снять), заказ изменился — 409.
+func (s *Server) setMarkingRowApplied(c *gin.Context) {
+	id, row, ok := markingRowRef(c)
+	if !ok {
+		return
+	}
+	s.setMarkingApplied(c, id, []int{row})
+}
+
+// setMarkingRowsApplied — JSON {"rows":[номера строк],"applied":true|false}: то же, что setMarkingRowApplied, для
+// нескольких строк сразу — всё или ничего; ошибка называет строку. Пустой rows — 400 «Выберите строки».
+func (s *Server) setMarkingRowsApplied(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	s.setMarkingApplied(c, id, nil)
+}
+
+// setMarkingApplied — общая часть отметки «Коды нанесены»: rows — строка из адреса; nil — строки из тела (rows).
+func (s *Server) setMarkingApplied(c *gin.Context, id int64, rows []int) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	var input struct {
+		Rows    []int `json:"rows"`
+		Applied *bool `json:"applied"`
+	}
+	if c.ShouldBindJSON(&input) != nil || input.Applied == nil {
+		badRequest(c, "Укажите applied", "applied")
+		return
+	}
+	if rows == nil {
+		rows = input.Rows
+	}
+	view, err := s.marking.SetApplied(c.Request.Context(), id, currentUser(c).ID, rows, *input.Applied)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	markingView(c, http.StatusOK, view)
+}
+
+// markingRowCodesXLSX — коды строки :row файлом Excel (marking.Service.RowCodesXLSX: «<артикул>.xlsx», без него — «<код коробки>.xlsx» или
+// «строка-<row>.xlsx»); нет кодов или клиенту они ещё не открыты — 404 «Кодов нет». Логисту — только его коды его строки
+// (строка не его — 404 «Строка не найдена»).
+func (s *Server) markingRowCodesXLSX(c *gin.Context) {
+	id, row, ok := markingRowRef(c)
+	if !ok || !markingCargoRow(c, row) {
+		return
+	}
+	cargoID, _ := markingCargo(c)
+	body, name, err := s.marking.RowCodesXLSX(c.Request.Context(), id, row, markingClient(c), cargoID)
+	sendCodesXLSX(c, body, name, fmt.Sprintf("codes-%d.xlsx", row), err)
+}
+
+// markingRowsCodesXLSX — коды строк ?rows=2,5,7 одним файлом Excel, имя — по артикулам, без них «коды-<id>.xlsx» (marking.Service.RowsCodesXLSX);
+// rows нет или не по формату — 400; кодов нет ни у одной строки или клиенту они ещё не открыты — 404 «Кодов нет».
+// Логисту — только его коды; хоть одна строка в rows не его — 404 «Строка не найдена».
+func (s *Server) markingRowsCodesXLSX(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	var rows []int
+	if text := c.Query("rows"); text != "" {
+		for _, part := range strings.Split(text, ",") {
+			row, err := strconv.Atoi(strings.TrimSpace(part))
+			if err != nil || row <= 0 {
+				badRequest(c, "Неверный номер строки", "rows")
+				return
+			}
+			rows = append(rows, row)
+		}
+	}
+	for _, row := range rows {
+		if !markingCargoRow(c, row) {
+			return
+		}
+	}
+	cargoID, _ := markingCargo(c)
+	body, name, err := s.marking.RowsCodesXLSX(c.Request.Context(), id, rows, markingClient(c), cargoID)
+	sendCodesXLSX(c, body, name, fmt.Sprintf("codes-%d.xlsx", id), err)
+}
+
+// sendCodesXLSX — ответ файлом кодов body с именем name (fallback — ASCII-имя для filename, когда в name есть не ASCII);
+// ошибка — markingError, файла нет — 404 «Кодов нет».
+func sendCodesXLSX(c *gin.Context, body []byte, name, fallback string, err error) {
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	if body == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": "Кодов нет"}})
+		return
+	}
+	if !strings.ContainsFunc(name, func(r rune) bool { return r > 127 }) { // filename — только ASCII, полное имя — в filename*
+		fallback = name
+	}
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, fallback, url.PathEscape(name)))
+	c.Data(http.StatusOK, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body)
 }
 
 // submitMarkingFile — владелец (или администратор) отправляет готовый заказ на модерацию: 204; не готов — 400; уже

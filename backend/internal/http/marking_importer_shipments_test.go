@@ -19,10 +19,10 @@ import (
 
 // Склад карго и передачи импортёру — в памяти, как SQL marking_importer_shipments.go.
 
-// atCargo — код у карго cargoID: в принятой им передаче клиента.
+// atCargo — код у карго cargoID: в принятой им строке передачи клиента.
 func (r *markingRepository) atCargo(code string, cargoID int64) bool {
 	id := r.shipped[code]
-	return id != 0 && r.shipments[id-1].CargoID == cargoID && r.shipments[id-1].Status == repository.MarkingShipmentAccepted
+	return id != 0 && r.shipments[id-1].CargoID == cargoID && r.cargoAccepted[code]
 }
 
 // MarkingCargoStock — как SQL репозитория: коды принятых карго передач клиентов по заказу и строке — у карго,

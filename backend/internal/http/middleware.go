@@ -36,7 +36,8 @@ func (s *Server) requireUser(c *gin.Context) {
 // с антидемпингом и СУР, база решений, справочник товаров, ТРОИС); права внутри — как у бухгалтера: админские
 // действия закрывает requireAdmin, подбор по сметам — requireEstimates; разделы, открытые импортёру администратором,
 // добавляют свои префиксы (sectionRoutes). Клиент: только вход и «Маркировки». Карго: только вход, передачи кодов от
-// клиентов, свой склад и передачи импортёру (ни файлов «Маркировок», ни склада клиента). Поставщик: вход и «Маркировки»
+// клиентов, свой склад, передачи импортёру и заказы «Маркировок» (внутри — только чтение своих строк:
+// cargoMarkingRoutes в requireMarking; склада клиента нет). Поставщик: вход и «Маркировки»
 // (свои заказы как у клиента до модерации; склад, передачи и коды закрывают requireRoles). Клиенту, карго и поставщику
 // записи администратора белые списки не расширяют.
 var sectionPrefixes = map[string][]string{
@@ -47,7 +48,7 @@ var sectionPrefixes = map[string][]string{
 	},
 	repository.RoleClient: {"/api/auth", "/api/marking"},
 	repository.RoleCargo: {"/api/auth", "/api/marking/shipments", "/api/marking/cargo-stock", "/api/marking/importers",
-		"/api/marking/importer-shipments"},
+		"/api/marking/importer-shipments", "/api/marking/files"},
 	repository.RoleSupplier: {"/api/auth", "/api/marking"},
 }
 
@@ -106,8 +107,25 @@ func (s *Server) requireTranslator(c *gin.Context) {
 	requireSection(c, repository.SectionTranslator, "Переводчик")
 }
 
-// requireMarking follows requireUser on «Маркировки»: importers, clients, suppliers, moderators and administrators only.
+// cargoMarkingRoutes — маршруты «Маркировок» (c.FullPath()), открытые логистике, только GET: список заказов с его
+// строками, заказ, фото и коды его строк (что строки его, проверяют requireMarkingFile и обработчики). Любой другой
+// (и новый) маршрут ему закрыт.
+var cargoMarkingRoutes = []string{
+	"/api/marking/files", "/api/marking/files/:id", "/api/marking/files/:id/photos", "/api/marking/files/:id/photos/:row",
+	"/api/marking/files/:id/marks/:row", "/api/marking/files/:id/rows/:row/codes.xlsx", "/api/marking/files/:id/codes.xlsx",
+}
+
+// requireMarking follows requireUser on «Маркировки»: importers, clients, suppliers, moderators and administrators; cargo
+// only reads (GET) cargoMarkingRoutes, anything else answers 403.
 func (s *Server) requireMarking(c *gin.Context) {
+	if currentUser(c).Role == repository.RoleCargo {
+		if c.Request.Method != http.MethodGet || !slices.Contains(cargoMarkingRoutes, c.FullPath()) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Логистика только просматривает свои строки заказов", "code": "forbidden"}})
+			return
+		}
+		c.Next()
+		return
+	}
 	if role := currentUser(c).Role; role != repository.RoleAdmin && role != repository.RoleImporter && role != repository.RoleModerator &&
 		!repository.OrderAuthorRole(role) {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Раздел «Маркировки» доступен импортерам, клиентам, поставщикам, модераторам и администратору", "code": "forbidden"}})
@@ -122,7 +140,8 @@ func (s *Server) requireMarking(c *gin.Context) {
 // importer works with another user's order only while it is assigned to him and sent for moderation, but neither
 // deletes it nor changes its sheet (403); assigned but returned to the client — reads only (changes 409). Another importer's own order and any order sent for moderation the importer
 // only reads: changes answer 403 (taken by another importer, or free — take it first). Any other file (or one without
-// an uploader) answers 404 like a missing one.
+// an uploader) answers 404 like a missing one. Cargo (reads only — requireMarking) sees an order only with own rows
+// (marking.Service.CargoRows): they go to the context (markingCargoRows) for the handlers; none — 404.
 func (s *Server) requireMarkingFile(c *gin.Context) {
 	user := currentUser(c)
 	if user.IsAdmin() {
@@ -132,6 +151,20 @@ func (s *Server) requireMarkingFile(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
 		c.Abort()
+		return
+	}
+	if user.Role == repository.RoleCargo {
+		rows, err := s.marking.CargoRows(c.Request.Context(), user.ID, id)
+		if err == nil && len(rows) == 0 {
+			err = repository.ErrNotFound
+		}
+		if err != nil {
+			markingError(c, err)
+			c.Abort()
+			return
+		}
+		c.Set(markingCargoRowsKey, rows)
+		c.Next()
 		return
 	}
 	access, err := s.marking.FileAccess(c.Request.Context(), id)

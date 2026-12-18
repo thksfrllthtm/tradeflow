@@ -32,7 +32,7 @@ func (r *kindFiles) MarkingFile(_ context.Context, id int64) (repository.Marking
 }
 
 // MarkingCodePaths — коды файла в передачи не уходили.
-func (r *kindFiles) MarkingCodePaths(context.Context, int64) (map[int]repository.MarkingRowCodePath, error) {
+func (r *kindFiles) MarkingCodePaths(context.Context, int64, int64) (map[int]repository.MarkingRowCodePath, error) {
 	return map[int]repository.MarkingRowCodePath{}, nil
 }
 

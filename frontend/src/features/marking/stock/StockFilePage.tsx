@@ -14,13 +14,13 @@ import { CodePath } from './CodePath'
 import { SendBar } from './SendBar'
 import { codesText, dateText, rowMatches, rowsText, stockKey } from './stockModel'
 import { acceptCount, countError, stockSelection, useStockReveal, useStockSelection } from './stockSelection'
-import { StockOrder, StockSide, clientSide } from './stockSide'
+import { StockOrder, StockSide } from './stockSide'
 import '@/shared/styles/list-page.css'
 import './Stock.css'
 
 // Строка файла на складе: строка заказа (столбцы), её номер в заказе и коды строки.
 type Line = { row: MarkingRow; no: number; item: StockRow; key: string }
-// rows — весь склад клиента: выбор сверяется со всеми строками, а не только с этим файлом.
+// rows — весь склад: выбор сверяется со всеми строками, а не только с этим файлом.
 type Data = { file: StockOrder; rows: StockRow[] }
 type Load = 'loading' | 'error' | 'missing' | 'ready'
 
@@ -32,10 +32,10 @@ const NUMERIC_KEYS = new Set(['boxes', 'pairsPerBox', 'totalPairs'])
 // Галочка «частично»: indeterminate задаётся только из кода.
 const mixed = (on: boolean) => (element: HTMLInputElement | null) => { if (element) element.indeterminate = on }
 
-// Файл склада (клиента или другой стороны — side): строки заказа, у которых есть коды, — в порядке заказа; закреплены слева галочка, № и «Товар», справа —
+// Файл склада стороны (side: карго или импортёр): строки заказа, у которых есть коды, — в порядке заказа; закреплены слева галочка, № и «Товар», справа —
 // путь кодов строки и «Отправить» (сколько кодов). Выбор — общий со «Складом» (stockSelection), сверяется с остатками
 // всего склада после каждой загрузки. Внизу — полоса отправки (SendBar), как на «Складе».
-export function StockFilePage({ user, fileId, onLogout, side = clientSide }: { user: User; fileId: number; onLogout: () => void; side?: StockSide }) {
+export function StockFilePage({ user, fileId, onLogout, side }: { user: User; fileId: number; onLogout: () => void; side: StockSide }) {
   const [data, setData] = useState<Data | null>(null)
   const [load, setLoad] = useState<Load>('loading')
   const [query, setQuery] = useState('')

@@ -275,6 +275,13 @@ describe('rowStage', () => {
     // Путь у неполученной строки не важен.
     expect(rowStage({ ...received, stage: 'processing' }, true, undefined, path(6, 6, 6, 6))).toEqual({ label: 'На обработке', tone: 'info' })
   })
+
+  it('коды нанесены (applied), логистике не отправлены — «Коды нанесены»; отправленные — по пути кодов', () => {
+    const applied = { ...filled, stage: 'received' as const, marks: 6, applied: true }
+    expect(rowStage(applied, true)).toEqual({ label: 'Коды нанесены', tone: 'ok' })
+    expect(rowStage(applied, true, undefined, { shipped: 0, importer: 0, circulated: 0, handed: 0 })).toEqual({ label: 'Коды нанесены', tone: 'ok' })
+    expect(rowStage(applied, true, undefined, { shipped: 2, importer: 0, circulated: 0, handed: 0 })).toEqual({ label: 'Отправлено логистике 2/6', tone: 'info' })
+  })
 })
 
 describe('clientStageNote', () => {
@@ -288,7 +295,7 @@ describe('clientStageNote', () => {
   })
 
   it('маркировки у всех строк — ok', () => {
-    expect(clientStageNote(rows('received', 'received'))).toEqual({ tone: 'ok', text: 'Маркировки получены: коды — в столбце «Маркировка»' })
+    expect(clientStageNote(rows('received', 'received'))).toEqual({ tone: 'ok', text: 'Маркировки получены: коды — в столбце «Коды»' })
   })
 
   it('получена часть — info с числами', () => {

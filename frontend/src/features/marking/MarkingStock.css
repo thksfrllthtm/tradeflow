@@ -23,3 +23,6 @@
 .mks-item-count { flex: none; font-family: var(--tf-num); font-weight: 600; }
 
 .mks-actions { display: flex; gap: 8px; }
+/* «Скачать накладную» — отдельной строкой под кнопками или «Скачать коды». */
+.mks-waybill { display: block; }
+.mks-waybill:not(:first-child) { margin-top: 6px; }

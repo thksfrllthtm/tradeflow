@@ -1,30 +1,30 @@
 import { describe, expect, it } from 'vitest'
-import { MarkingFileSummary } from './markingApi'
-import { orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderStages, orderStatus, scopeCounts, stageDetails, waitingRows } from './markingList'
+import { MarkingFileSummary, MarkingRow } from './markingApi'
+import { orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderStages, orderStatus, pageOrder, scopeCounts, stageDetails, waitingRows } from './markingList'
 
 // waiting по умолчанию — rows − ready (как у неотправленного заказа); задан явно — берётся он.
 const item = (extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
   id: 1, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 10, ready: 10, waiting: Math.max(0, (extra.rows ?? 10) - (extra.ready ?? 10)), ask: 0, checked: false, remarks: 0,
   checkedRows: 0, sent: 0, processing: 0, received: 0, rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina', clientId: 3, clientName: 'Alina',
-  createdAt: '2026-11-28T10:00:00Z', aiSkipped: false, shipped: 0, shippedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, importerId: null, importerName: '', free: false, ...extra,
+  createdAt: '2026-11-28T10:00:00Z', updatedAt: '2026-11-28T10:00:00Z', aiSkipped: false, shipped: 0, shippedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, importerId: null, importerName: '', free: false, ...extra,
 })
 // Все строки созданы, модерированы и получили коды (маркировки получены), карго ничего не отправлено.
 const finished = (rows = 10) => item({ rows, ready: rows, checkedRows: rows, sent: rows, processing: rows, received: rows })
 
 describe('orderStages', () => {
-  it('девять этапов «сделано/всего строк»: создано, модерировано, коды создаются, получены, нанесены (пока всегда 0), высланы, у импортёра, в обороте, у клиента', () => {
-    expect(orderStages(item({ rows: 316, ready: 279, checkedRows: 6, sent: 6, processing: 3, received: 2, rejected: 1, shipped: 1, shippedPart: 1 }))).toEqual([
-      { done: 279, total: 316 }, { done: 6, total: 316 }, { done: 3, total: 316 }, { done: 2, total: 316 },
-      { done: 0, total: 316 }, { done: 1, total: 316 }, { done: 0, total: 316 }, { done: 0, total: 316 }, { done: 0, total: 316 },
+  it('девять этапов «сделано/всего строк»: создано, модерировано, коды создаются, получены, нанесены (applied), высланы, у импортёра, в обороте, у клиента', () => {
+    expect(orderStages(item({ rows: 316, ready: 279, checkedRows: 6, sent: 6, processing: 3, received: 2, rejected: 1, applied: 2, shipped: 1, shippedPart: 1 }))).toEqual([
+      { done: 279, total: 316 }, { done: 6, total: 316 }, { done: 5, total: 316 }, { done: 2, total: 316 },
+      { done: 2, total: 316 }, { done: 1, total: 316 }, { done: 0, total: 316 }, { done: 0, total: 316 }, { done: 0, total: 316 },
     ])
     // Этапы 6–9 — строки, все коды которых дошли; части в «сделано» не входят.
     expect(orderStages({ ...finished(), shipped: 8, importer: 5, circulated: 4, handed: 3 }).slice(5))
       .toEqual([{ done: 8, total: 10 }, { done: 5, total: 10 }, { done: 4, total: 10 }, { done: 3, total: 10 }])
   })
 
-  it('«Коды создаются» — текущее: коды пришли — 0', () => {
-    expect(orderStages(item({ sent: 10, processing: 4, received: 6 }))[2]).toEqual({ done: 4, total: 10 })
-    expect(orderStages(item({ sent: 10, received: 10 }))[2]).toEqual({ done: 0, total: 10 })
+  it('«Коды создаются» — накопительно: на обработке и уже с кодами', () => {
+    expect(orderStages(item({ sent: 10, processing: 4, received: 3 }))[2]).toEqual({ done: 7, total: 10 })
+    expect(orderStages(item({ sent: 10, received: 10 }))[2]).toEqual({ done: 10, total: 10 })
   })
 
   it('заказ сотрудника (не отправлялся): строки на обработке, с кодами и отклонённые — модерированы', () => {
@@ -49,6 +49,7 @@ describe('orderStatus', () => {
     expect(orderStatus({ ...finished(), shipped: 0 })).toBe('done')
     expect(orderStatus({ ...finished(), shipped: 10 })).toBe('done')
     expect(orderStatus({ ...finished(), shipped: 3 })).toBe('done')
+    expect(orderStatus({ ...finished(), applied: 4 })).toBe('done')
     expect(orderStatus(item({ sent: 10, received: 10 }))).toBe('done')
   })
 
@@ -95,11 +96,51 @@ describe('orderBadge', () => {
     expect(orderBadge(item({ checkedRows: 10, returnedAt }))).toEqual({ tone: 'warn', label: 'Возвращён на доработку' })
     expect(orderBadge(item({ ready: 7, returnedAt }))).toEqual({ tone: 'warn', label: 'Возвращён на доработку' })
   })
-  it('остальные — плашка статуса как раньше; отправленный снова возвращённым не считается', () => {
-    expect(orderBadge(item({ ready: 7 }))).toEqual({ tone: 'warn', label: 'Нужно действие' })
-    expect(orderBadge(item())).toEqual({ tone: 'info', label: 'В работе' })
+  it('черновик (не отправлен и не возвращён) — серая «Черновик» даже с вопросами и замечаниями; вкладка — по orderStatus, как раньше', () => {
+    expect(orderBadge(item())).toEqual({ tone: '', label: 'Черновик' })
+    expect(orderBadge(item({ ready: 7 }))).toEqual({ tone: '', label: 'Черновик' })
+    expect(orderBadge(item({ remarks: 2 }))).toEqual({ tone: '', label: 'Черновик' })
+    expect(orderStatus(item())).toBe('work')
+    expect(orderStatus(item({ ready: 7 }))).toBe('action')
+    expect(orderStatus(item({ remarks: 2 }))).toBe('action')
+  })
+  it('отправленные — плашка статуса как раньше; отправленный снова возвращённым не считается', () => {
+    expect(orderBadge(item({ checkedRows: 3, sent: 3, waiting: 2 }))).toEqual({ tone: 'warn', label: 'Нужно действие' })
+    expect(orderBadge(item({ checkedRows: 10, sent: 10 }))).toEqual({ tone: 'info', label: 'На модерации' })
     expect(orderBadge(item({ checkedRows: 10, sent: 10, returnedAt }))).toEqual({ tone: 'info', label: 'На модерации' })
     expect(orderBadge(finished())).toEqual({ tone: 'ok', label: 'Маркировки получены' })
+  })
+})
+
+describe('pageOrder', () => {
+  const returnedAt = '2026-12-08T10:00:00Z'
+  // Строка таблицы страницы: ask — есть ячейка с вопросом.
+  const row = (sourceRow: number, ask = false, stage?: MarkingRow['stage']): MarkingRow => ({
+    sourceRow, stage, cells: { brand: { source: 'Nike', value: 'Nike', status: 'ok' }, gender: { source: '', value: '', status: ask ? 'ask' : 'ok' } },
+  })
+  const zero = { applied: 0, shipped: 0, importer: 0, circulated: 0, handed: 0 }
+
+  it('черновик с вопросами: waiting — строк с вопросом, ready — без; не отправлен — sent 0', () => {
+    expect(pageOrder([row(2, true), row(3, true), row(4), row(5)], false, null, 1)).toEqual({
+      rows: 4, ready: 2, waiting: 2, sent: 0, processing: 0, received: 0, rejected: 0, returnedAt: null, remarks: 1, ...zero,
+    })
+  })
+
+  it('отправленный: ready и sent — все строки, этапы — по статусам строк', () => {
+    expect(pageOrder([row(2, false, 'processing'), row(3, false, 'received'), row(4, false, 'received'), row(5, false, 'rejected'), row(6)], true, null, 0)).toEqual({
+      rows: 5, ready: 5, waiting: 0, sent: 5, processing: 1, received: 2, rejected: 1, returnedAt: null, remarks: 0, ...zero,
+    })
+  })
+
+  it('плашка через orderBadge: получены у всех — «Маркировки получены», часть на обработке — «На модерации», с отклонённой — «Нужно действие»', () => {
+    expect(orderBadge(pageOrder([row(2, false, 'received'), row(3, false, 'received')], true, null, 0))).toEqual({ tone: 'ok', label: 'Маркировки получены' })
+    expect(orderBadge(pageOrder([row(2, false, 'processing'), row(3)], true, null, 0))).toEqual({ tone: 'info', label: 'На модерации' })
+    expect(orderBadge(pageOrder([row(2, false, 'received'), row(3, false, 'rejected')], true, null, 0))).toEqual({ tone: 'warn', label: 'Нужно действие' })
+  })
+
+  it('не отправлен: без возврата — «Черновик», с returnedAt — «Возвращён на доработку»', () => {
+    expect(orderBadge(pageOrder([row(2, true), row(3)], false, null, 0))).toEqual({ tone: '', label: 'Черновик' })
+    expect(orderBadge(pageOrder([row(2), row(3)], false, returnedAt, 0))).toEqual({ tone: 'warn', label: 'Возвращён на доработку' })
   })
 })
 
@@ -126,10 +167,10 @@ describe('stageDetails', () => {
   it('«Коды получены» — «отклонено: N», этапы 6–9 — «частично: N»; нулевые подробности не пишутся', () => {
     const sent = { rows: 5, ready: 5, checkedRows: 5, sent: 5, waiting: 0 }
     expect(stageDetails(item({ ...sent, processing: 2, received: 2, rejected: 1, shipped: 1, shippedPart: 1, importerPart: 1, circulatedPart: 2, handedPart: 3 })).slice(2))
-      .toEqual(['Коды создаются: 2 из 5 строк', 'Коды получены: 2 из 5 строк · отклонено: 1', 'Коды нанесены: 0 из 5 строк', 'Коды высланы: 1 из 5 строк · частично: 1',
+      .toEqual(['Коды создаются: 4 из 5 строк', 'Коды получены: 2 из 5 строк · отклонено: 1', 'Коды нанесены: 0 из 5 строк', 'Коды высланы: 1 из 5 строк · частично: 1',
         'У импортёра: 0 из 5 строк · частично: 1', 'Введены в оборот: 0 из 5 строк · частично: 2', 'У клиента: 0 из 5 строк · частично: 3'])
-    expect(stageDetails(item({ ...sent, received: 5, shipped: 5, importer: 5, circulated: 5, handed: 5 })).slice(3))
-      .toEqual(['Коды получены: 5 из 5 строк', 'Коды нанесены: 0 из 5 строк', 'Коды высланы: 5 из 5 строк', 'У импортёра: 5 из 5 строк', 'Введены в оборот: 5 из 5 строк', 'У клиента: 5 из 5 строк'])
+    expect(stageDetails(item({ ...sent, received: 5, applied: 5, shipped: 5, importer: 5, circulated: 5, handed: 5 })).slice(3))
+      .toEqual(['Коды получены: 5 из 5 строк', 'Коды нанесены: 5 из 5 строк', 'Коды высланы: 5 из 5 строк', 'У импортёра: 5 из 5 строк', 'Введены в оборот: 5 из 5 строк', 'У клиента: 5 из 5 строк'])
   })
 })
 

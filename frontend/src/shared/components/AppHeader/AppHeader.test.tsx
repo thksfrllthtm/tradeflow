@@ -39,12 +39,13 @@ describe('AppHeader: клиент', () => {
     expect(screen.getByRole('button', { name: /Профиль/ })).toBeTruthy()
   })
 
-  it('в разделах «Маркировки» и «Склад», «Передач» нет; открытый раздел отмечен', () => {
-    render(<AppHeader user={user('client')} section="markingStock" onLogout={() => {}} />)
+  it('в разделах только «Маркировки» — без «Склада» и «Передач» (коды отправляются со страницы заказа); раздел отмечен', () => {
+    render(<AppHeader user={user('client')} section="marking" onLogout={() => {}} />)
 
     const links = within(screen.getByRole('navigation', { name: 'Разделы' })).getAllByRole('link')
-    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['Маркировки', '/marking'], ['Склад', '/marking/stock']])
-    expect(screen.getByRole('link', { name: 'Склад' }).getAttribute('aria-current')).toBe('page')
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['Маркировки', '/marking']])
+    expect(screen.getByRole('link', { name: 'Маркировки' }).getAttribute('aria-current')).toBe('page')
+    expect(screen.queryByRole('link', { name: 'Склад' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'Передачи' })).toBeNull()
   })
 })

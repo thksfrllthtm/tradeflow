@@ -1,9 +1,10 @@
 import { plural } from '@/shared/lib/plural'
-import { MarkingFileSummary } from './markingApi'
+import { MarkingFileSummary, MarkingRow } from './markingApi'
+import { rowMatches } from './markingGroups'
 
 // Список заказов маркировок: девять этапов, статус и вкладка, внимание, поиск и сводные цифры — без React.
 
-type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'sent' | 'processing' | 'received' | 'rejected' | 'returnedAt' | 'shipped' | 'importer' | 'circulated' | 'handed'>
+type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'sent' | 'processing' | 'received' | 'rejected' | 'returnedAt' | 'applied' | 'shipped' | 'importer' | 'circulated' | 'handed'>
 
 // Названия этапов — заголовки колонок и начало подсказок.
 export const STAGE_TITLES = ['Создано заявок', 'Модерировано', 'Коды создаются', 'Коды получены', 'Коды нанесены', 'Коды высланы', 'У импортёра', 'Введены в оборот', 'У клиента']
@@ -15,10 +16,10 @@ export const stageDone = (stage: OrderStage) => stage.total > 0 && stage.done >=
 
 // Девять этапов «сделано/всего строк»; сделанное ограничено числом строк (рассинхрон не переполняет полоску).
 // «Модерировано» — строки на обработке, с кодами и отклонённые (отклонённая модерацию прошла, с отказом);
-// «Коды создаются» — только те, что на обработке сейчас (не накопительно); «Коды нанесены» — шага нанесения ещё нет,
-// всегда 0. Этапы 6–9 — строки, все коды которых в передачах карго, приняты импортёром, введены в оборот, переданы клиенту.
+// «Коды создаются» — накопительно, как остальные: на обработке и уже с кодами (с 2026-12-18; раньше — только на обработке); «Коды нанесены» — строки, коды которых
+// владелец отметил нанесёнными (applied). Этапы 6–9 — строки, все коды которых в передачах карго, приняты импортёром, введены в оборот, переданы клиенту.
 export function orderStages(item: Order): OrderStage[] {
-  return [item.ready, item.processing + item.received + item.rejected, item.processing, item.received, 0, item.shipped, item.importer, item.circulated, item.handed]
+  return [item.ready, item.processing + item.received + item.rejected, item.processing + item.received, item.received, item.applied, item.shipped, item.importer, item.circulated, item.handed]
     .map((done) => ({ done: Math.max(0, Math.min(done, item.rows)), total: item.rows }))
 }
 
@@ -59,10 +60,28 @@ export const STATUSES: Record<OrderStatus, { tone: string; label: string }> = {
   work: { tone: 'info', label: 'В работе' },
 }
 
-// Плашка статуса: у возвращённого на доработку — «Возвращён на доработку» вместо «Нужно действие» (тон тот же).
+// Черновик: не отправлен на модерацию и не возвращён на доработку.
+export const orderDraft = (item: Pick<MarkingFileSummary, 'returnedAt' | 'sent'>) => item.sent === 0 && item.returnedAt === null
+
+// Плашка статуса: черновик — серая «Черновик» (вкладка — по orderStatus: с вопросами — «Нужно действие»); у возвращённого
+// на доработку — «Возвращён на доработку» вместо «Нужно действие» (тон тот же).
 export function orderBadge(item: Order & Pick<MarkingFileSummary, 'remarks'>): { tone: string; label: string } {
+  if (orderDraft(item)) return { tone: '', label: 'Черновик' }
   const status = orderStatus(item)
   return status === 'action' && orderReturned(item) ? { tone: 'warn', label: 'Возвращён на доработку' } : STATUSES[status]
+}
+
+// Заказ для плашки статуса в шапке страницы файла — из её таблицы, по смыслу как строка списка с сервера (setRows и
+// summaryProgress): waiting — строк с вопросом, ready — без (отправленный — все), sent — все строки после отправки,
+// этапы — по статусам строк; remarks — неразобранных замечаний. Этапы 5–9 статус не меняют — 0.
+export function pageOrder(rows: MarkingRow[], sent: boolean, returnedAt: string | null, remarks: number): Order & Pick<MarkingFileSummary, 'remarks'> {
+  const stage = (name: MarkingRow['stage']) => rows.filter((row) => row.stage === name).length
+  const waiting = rows.filter((row) => rowMatches(row, 'ask')).length
+  return {
+    rows: rows.length, ready: sent ? rows.length : rows.length - waiting, waiting, sent: sent ? rows.length : 0,
+    processing: stage('processing'), received: stage('received'), rejected: stage('rejected'), returnedAt, remarks,
+    applied: 0, shipped: 0, importer: 0, circulated: 0, handed: 0,
+  }
 }
 
 // Плашки «Внимание» (tip — подсказка при наведении); пустой список — всё в порядке.

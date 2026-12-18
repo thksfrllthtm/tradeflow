@@ -66,6 +66,8 @@ type markingRepository struct {
 	// нет — код на складе).
 	shipments []repository.MarkingShipment
 	shipped   map[string]int64
+	// cargoAccepted — код в принятой карго строке передачи (marking_codes.cargo_accepted).
+	cargoAccepted map[string]bool
 	// beforeShipment — вызывается в CreateMarkingShipment перед проверкой ключа запроса (одновременный запрос в тестах);
 	// nil — нет.
 	beforeShipment func()
@@ -155,7 +157,7 @@ func (r *markingRepository) WithdrawMarkingFile(_ context.Context, id, userID in
 	if file.CreatedBy == nil || *file.CreatedBy != userID {
 		return repository.ErrNotFound
 	}
-	if file.SentCount == 0 || file.AssigneeID != nil {
+	if file.SentCount == 0 || file.AssigneeID != nil || file.ReceivedCount > 0 {
 		return repository.ErrMarkingNotFree
 	}
 	file.SentCount, file.MarksOpenedAt = 0, nil
@@ -242,6 +244,32 @@ func (r *markingRepository) MarkingFiles(_ context.Context, userID int64, import
 			ClientID: f.ClientID, ClientName: r.userName(f.ClientID)})
 	}
 	return items, nil
+}
+
+// MarkingFilesByID — как SQL репозитория: строки списка файлов ids, новые сверху.
+func (r *markingRepository) MarkingFilesByID(ctx context.Context, ids []int64) ([]repository.MarkingFileSummary, error) {
+	all, _ := r.MarkingFiles(ctx, repository.AllUsers, false)
+	return slices.DeleteFunc(all, func(item repository.MarkingFileSummary) bool { return !slices.Contains(ids, item.ID) }), nil
+}
+
+// MarkingCargoShipments — как SQL репозитория: передачи логиста cargoID, кроме отклонённых целиком, по id; fileID > 0 —
+// только со строками заказа fileID.
+func (r *markingRepository) MarkingCargoShipments(_ context.Context, cargoID, fileID int64) ([]repository.MarkingShipment, error) {
+	shipments := []repository.MarkingShipment{}
+	for i := range r.shipments {
+		shipment, _ := r.shipment(int64(i + 1))
+		if shipment.CargoID != cargoID || shipment.Status == repository.MarkingShipmentRejected {
+			continue
+		}
+		var items []repository.MarkingShipmentItem
+		if err := json.Unmarshal(shipment.Items, &items); err != nil {
+			return nil, err
+		}
+		if fileID == 0 || slices.ContainsFunc(items, func(item repository.MarkingShipmentItem) bool { return item.FileID == fileID }) {
+			shipments = append(shipments, shipment)
+		}
+	}
+	return shipments, nil
 }
 
 func (r *markingRepository) MarkingFileAccess(_ context.Context, id int64) (repository.MarkingAccess, error) {
@@ -336,6 +364,22 @@ func (r *markingRepository) MarkingCodes(_ context.Context, fileID int64, source
 	for _, code := range r.codes {
 		if code.FileID == fileID && code.SourceRow == sourceRow {
 			codes = append(codes, code.Code)
+		}
+	}
+	return codes, nil
+}
+
+// cargoCode — код code в передаче логиста cargoID (как условие cargoCodes репозитория); cargoID 0 — любой код.
+func (r *markingRepository) cargoCode(code string, cargoID int64) bool {
+	id := r.shipped[code]
+	return cargoID == 0 || id != 0 && r.shipments[id-1].CargoID == cargoID
+}
+
+func (r *markingRepository) MarkingRowsCodes(_ context.Context, fileID int64, rows []int, cargoID int64) (map[int][]string, error) {
+	codes := map[int][]string{}
+	for _, code := range r.codes {
+		if code.FileID == fileID && slices.Contains(rows, code.SourceRow) && r.cargoCode(code.Code, cargoID) {
+			codes[code.SourceRow] = append(codes[code.SourceRow], code.Code)
 		}
 	}
 	return codes, nil
@@ -500,9 +544,9 @@ func (r *markingRepository) MarkingStock(_ context.Context, clientID int64) ([]r
 		switch {
 		case shipment == 0:
 			row.Stock++
-		case r.shipments[shipment-1].Status == repository.MarkingShipmentSent:
+		case !r.cargoAccepted[code.Code]:
 			row.Sent++
-		case r.shipments[shipment-1].Status == repository.MarkingShipmentAccepted:
+		default:
 			row.Accepted++
 		}
 	}
@@ -595,6 +639,10 @@ func (r *markingRepository) CreateMarkingShipment(_ context.Context, clientID, c
 	if short != nil {
 		return 0, &repository.MarkingStockShortError{Short: short}
 	}
+	items = slices.Clone(items)
+	for i := range items {
+		items[i].Status = repository.MarkingShipmentSent
+	}
 	encoded, err := json.Marshal(items)
 	if err != nil {
 		return 0, err
@@ -659,8 +707,9 @@ func (r *markingRepository) MarkingShipment(_ context.Context, id int64) (reposi
 	return repository.MarkingShipment{}, repository.ErrNotFound
 }
 
-// decide — как decideMarkingShipment: только своя ждущая приёмки; нет или чужая — ErrNotFound, иначе ErrMarkingShipmentDecided.
-func (r *markingRepository) decide(id, cargoID int64, status, note string) error {
+// DecideMarkingShipmentRows — как транзакция репозитория: только своя ждущая приёмки; строки rows (пусто — все ждущие)
+// принимаются (коды — cargoAccepted) или отклоняются (коды — на склад); снимок items и итог передачи — по строкам.
+func (r *markingRepository) DecideMarkingShipmentRows(_ context.Context, id, cargoID int64, rows []repository.MarkingShipmentRow, accept bool, note string) error {
 	shipment, ok := r.shipment(id)
 	if !ok || shipment.CargoID != cargoID {
 		return repository.ErrNotFound
@@ -668,22 +717,66 @@ func (r *markingRepository) decide(id, cargoID int64, status, note string) error
 	if shipment.Status != repository.MarkingShipmentSent {
 		return repository.ErrMarkingShipmentDecided
 	}
-	now := time.Now()
-	stored := &r.shipments[id-1]
-	stored.Status, stored.Note, stored.DecidedAt = status, note, &now
-	return nil
-}
-
-func (r *markingRepository) AcceptMarkingShipment(_ context.Context, id, cargoID int64) error {
-	return r.decide(id, cargoID, repository.MarkingShipmentAccepted, "")
-}
-
-// RejectMarkingShipment — как транзакция репозитория: отклонённая возвращает коды на склад.
-func (r *markingRepository) RejectMarkingShipment(_ context.Context, id, cargoID int64, note string) error {
-	if err := r.decide(id, cargoID, repository.MarkingShipmentRejected, note); err != nil {
+	var items []repository.MarkingShipmentItem
+	if err := json.Unmarshal(shipment.Items, &items); err != nil {
 		return err
 	}
-	maps.DeleteFunc(r.shipped, func(_ string, shipment int64) bool { return shipment == id })
+	var picked []int
+	for i, item := range items {
+		want := len(rows) == 0 && item.Status == repository.MarkingShipmentSent ||
+			slices.Contains(rows, repository.MarkingShipmentRow{FileID: item.FileID, SourceRow: item.SourceRow})
+		if want && item.Status != repository.MarkingShipmentSent {
+			return repository.ErrMarkingShipmentRowDecided
+		}
+		if want {
+			picked = append(picked, i)
+		}
+	}
+	if len(rows) == 0 && len(picked) == 0 {
+		return repository.ErrMarkingShipmentDecided
+	}
+	for _, row := range rows {
+		if !slices.ContainsFunc(items, func(item repository.MarkingShipmentItem) bool {
+			return item.FileID == row.FileID && item.SourceRow == row.SourceRow
+		}) {
+			return repository.ErrMarkingShipmentRowMissing
+		}
+	}
+	status, itemNote := repository.MarkingShipmentAccepted, ""
+	if !accept {
+		status, itemNote = repository.MarkingShipmentRejected, note
+	}
+	if r.cargoAccepted == nil {
+		r.cargoAccepted = map[string]bool{}
+	}
+	now := time.Now()
+	for _, i := range picked {
+		items[i].Status, items[i].Note, items[i].DecidedAt = status, itemNote, &now
+		for _, code := range r.codes {
+			if code.FileID == items[i].FileID && code.SourceRow == items[i].SourceRow && r.shipped[code.Code] == id {
+				if accept {
+					r.cargoAccepted[code.Code] = true
+				} else {
+					delete(r.shipped, code.Code)
+				}
+			}
+		}
+	}
+	stored := &r.shipments[id-1]
+	encoded, err := json.Marshal(items)
+	if err != nil {
+		return err
+	}
+	stored.Items = encoded
+	pending := slices.ContainsFunc(items, func(item repository.MarkingShipmentItem) bool { return item.Status == repository.MarkingShipmentSent })
+	if !pending {
+		stored.Status, stored.DecidedAt = repository.MarkingShipmentAccepted, &now
+		if !slices.ContainsFunc(items, func(item repository.MarkingShipmentItem) bool {
+			return item.Status == repository.MarkingShipmentAccepted
+		}) {
+			stored.Status, stored.Note = repository.MarkingShipmentRejected, note
+		}
+	}
 	return nil
 }
 
@@ -709,11 +802,11 @@ func (r *markingRepository) MarkingRowsShipped(_ context.Context, fileID int64, 
 }
 
 // MarkingCodePaths — как SQL репозитория: по номеру строки файла fileID путь её кодов; строк без кодов в передачах
-// карго нет.
-func (r *markingRepository) MarkingCodePaths(_ context.Context, fileID int64) (map[int]repository.MarkingRowCodePath, error) {
+// карго нет; cargoID > 0 — только коды логиста cargoID (cargoCode).
+func (r *markingRepository) MarkingCodePaths(_ context.Context, fileID, cargoID int64) (map[int]repository.MarkingRowCodePath, error) {
 	paths := map[int]repository.MarkingRowCodePath{}
 	for _, c := range r.codes {
-		if c.FileID != fileID || r.shipped[c.Code] == 0 {
+		if c.FileID != fileID || r.shipped[c.Code] == 0 || !r.cargoCode(c.Code, cargoID) {
 			continue
 		}
 		path := paths[c.SourceRow]
@@ -733,8 +826,9 @@ func (r *markingRepository) MarkingCodePaths(_ context.Context, fileID int64) (m
 }
 
 // MarkingRowsProgress — как SQL репозитория: по заказу строк, у которых все коды и часть кодов в передачах карго, у
-// импортёра, введены в оборот и переданы клиенту; заказов без строк в передачах карго нет.
-func (r *markingRepository) MarkingRowsProgress(ctx context.Context, fileIDs []int64) (map[int64]repository.MarkingRowsProgress, error) {
+// импортёра, введены в оборот и переданы клиенту; заказов без строк в передачах карго нет; cargoID > 0 — по кодам
+// логиста cargoID, «всего» — по всем кодам строки.
+func (r *markingRepository) MarkingRowsProgress(ctx context.Context, fileIDs []int64, cargoID int64) (map[int64]repository.MarkingRowsProgress, error) {
 	counts := map[int64]repository.MarkingRowsProgress{}
 	for _, id := range fileIDs {
 		total := map[int]int{}
@@ -743,7 +837,7 @@ func (r *markingRepository) MarkingRowsProgress(ctx context.Context, fileIDs []i
 				total[c.SourceRow]++
 			}
 		}
-		paths, _ := r.MarkingCodePaths(ctx, id)
+		paths, _ := r.MarkingCodePaths(ctx, id, cargoID)
 		for row, path := range paths {
 			count := counts[id]
 			add := func(n int, full, part *int) {
@@ -759,6 +853,28 @@ func (r *markingRepository) MarkingRowsProgress(ctx context.Context, fileIDs []i
 			add(path.Circulated, &count.Circulated, &count.CirculatedPart)
 			add(path.Handed, &count.Handed, &count.HandedPart)
 			counts[id] = count
+		}
+	}
+	return counts, nil
+}
+
+// MarkingRowsApplied — как SQL репозитория: по заказу с полученными строками число строк с "applied": true; заказов без
+// отметок нет.
+func (r *markingRepository) MarkingRowsApplied(_ context.Context, fileIDs []int64) (map[int64]int, error) {
+	counts := map[int64]int{}
+	for _, id := range fileIDs {
+		file, ok := r.files[id]
+		if !ok || file.ReceivedCount == 0 {
+			continue
+		}
+		var rows []struct{ Applied bool }
+		if err := json.Unmarshal(file.TableRows, &rows); err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if row.Applied {
+				counts[id]++
+			}
 		}
 	}
 	return counts, nil
@@ -881,6 +997,8 @@ var markingRoutes = []struct{ method, path, body string }{
 	{http.MethodPut, "/api/marking/files/1/stages", `{"rows":[5],"stage":"processing"}`},
 	{http.MethodPost, "/api/marking/files/1/open-marks", ""},
 	{http.MethodGet, "/api/marking/files/1/marks/5", ""},
+	{http.MethodGet, "/api/marking/files/1/rows/5/codes.xlsx", ""},
+	{http.MethodGet, "/api/marking/files/1/codes.xlsx?rows=5", ""},
 	{http.MethodGet, "/api/marking/ai", ""},
 	{http.MethodPut, "/api/marking/ai", `{"firstEnabled":true,"secondEnabled":true}`},
 	{http.MethodGet, "/api/marking/rules", ""},
@@ -991,10 +1109,10 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 // fileKeys, listKeys — ключи ответов «файл» и строки списка из задания: frontend читает ровно их.
 var (
 	fileKeys = []string{"ai", "check", "clientId", "clientName", "clientOrder", "codePath", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id",
-		"importerId", "importerName", "marksOpenedAt", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets"}
-	listKeys = []string{"aiSkipped", "ask", "checked", "checkedRows", "circulated", "circulatedPart", "clientId", "clientName", "createdAt", "createdBy", "createdByName", "free",
+		"importerId", "importerName", "marksOpenedAt", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets", "updatedAt"}
+	listKeys = []string{"aiSkipped", "applied", "ask", "cargoAccepted", "cargoWaiting", "checked", "checkedRows", "circulated", "circulatedPart", "clientId", "clientName", "createdAt", "createdBy", "createdByName", "free",
 		"handed", "handedPart", "hasSource", "id", "importer", "importerId", "importerName", "importerPart", "name", "processing", "ready", "received",
-		"rejected", "remarks", "returnedAt", "rows", "sent", "sheet", "shipped", "shippedPart", "waiting"}
+		"rejected", "remarks", "returnedAt", "rows", "sent", "sheet", "shipped", "shippedPart", "updatedAt", "waiting"}
 )
 
 func jsonKeys(t *testing.T, raw []byte) []string {

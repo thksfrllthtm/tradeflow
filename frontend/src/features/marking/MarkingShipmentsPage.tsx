@@ -10,7 +10,8 @@ import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { User } from '@/shared/types/user'
 import { RejectDialog } from './MarkingPage'
-import { Shipment, ShipmentStatus, shipmentsApi } from './shipmentsApi'
+import { Shipment, ShipmentStatus, itemState, shipmentsApi } from './shipmentsApi'
+import { partialLabel } from './stock/ShipmentBadge'
 import '@/shared/styles/list-page.css'
 import './MarkingStock.css'
 
@@ -56,7 +57,7 @@ export function ShipmentsList({ shipments, loading, counterpart, actions }: { sh
                 </ul>
               </td>
               <td className="mks-state-col">
-                <span className={`badge ${status.tone}`}>{status.label}</span>
+                <span className={`badge ${status.tone}`}>{partialLabel(shipment.status, shipment.items) ?? status.label}</span>
                 {shipment.status === 'rejected' && shipment.note && <span className="mks-sub">Причина: {shipment.note}</span>}
               </td>
               {actions && <td className="mks-actions-col">{actions(shipment)}</td>}
@@ -67,7 +68,8 @@ export function ShipmentsList({ shipments, loading, counterpart, actions }: { sh
   </div>
 }
 
-// Карго: передачи кодов, которые ему отправили клиенты. Ждущую приёмки — принять или отклонить с причиной; принятую — скачать файлом.
+// Карго: передачи кодов, которые ему отправили клиенты. Ждущую приёмки — принять или отклонить с причиной; принятую — скачать файлом;
+// накладную для сверки при приёмке — у любой.
 export function MarkingShipmentsPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [shipments, setShipments] = useState<Shipment[]>([])
   const [loading, setLoading] = useState(true)
@@ -100,13 +102,15 @@ export function MarkingShipmentsPage({ user, onLogout }: { user: User; onLogout:
     <section className="directory-page mks-page">
       <PageHead title="Передачи" />
       {loadError && <Alert>{loadError}</Alert>}
-      <ShipmentsList shipments={shipments} loading={loading} counterpart="client" actions={(shipment) =>
-        shipment.status === 'sent' ? <div className="mks-actions">
+      <ShipmentsList shipments={shipments} loading={loading} counterpart="client" actions={(shipment) => <>
+        {/* «Принять» и «Отклонить» — все ещё не решённые строки; коды — когда принята хоть одна строка. */}
+        {shipment.status === 'sent' && <div className="mks-actions">
           <Button size="sm" loading={busy === shipment.id} disabled={busy !== 0} onClick={() => void decide(shipment, () => shipmentsApi.accept(shipment.id))}>Принять</Button>
           <Button size="sm" variant="secondary" disabled={busy !== 0} onClick={() => setRejecting(shipment)}>Отклонить</Button>
-        </div>
-        : shipment.status === 'accepted' ? <a className="button-link" href={shipmentsApi.codesUrl(shipment.id)} download>Скачать коды</a>
-        : null} />
+        </div>}
+        {(shipment.status === 'accepted' || shipment.items.some((item) => itemState(item, shipment).status === 'accepted')) && <a className="button-link" href={shipmentsApi.codesUrl(shipment.id)} download>Скачать коды</a>}
+        <a className="button-link mks-waybill" href={shipmentsApi.waybillUrl(shipment.id)} download>Скачать накладную</a>
+      </>} />
     </section>
     {rejecting && <RejectDialog title="Отклонить передачу" onCancel={() => setRejecting(null)}
       onReject={(note) => { const shipment = rejecting; setRejecting(null); void decide(shipment, () => shipmentsApi.reject(shipment.id, note)) }} />}

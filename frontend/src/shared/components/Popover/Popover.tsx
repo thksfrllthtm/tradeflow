@@ -52,6 +52,19 @@ export function Popover({ anchor, open, onClose, align = 'start', side = 'bottom
   // До первого размещения — прозрачный в углу экрана (не visibility: hidden — иначе autoFocus внутри не сработает).
   const [style, setStyle] = useState<CSSProperties>({ top: 0, left: 0, opacity: 0 })
   const [layered, setLayered] = useState(false)
+  // После закрытия поповер ещё лежит в DOM с классом closing, пока играет анимация закрытия из CSS компонента;
+  // без неё (или при prefers-reduced-motion) убирается сразу, до отрисовки.
+  const [rendered, setRendered] = useState(open)
+  if (open && !rendered) setRendered(true)
+  const closing = !open && rendered
+  useLayoutEffect(() => {
+    if (!closing) return
+    const name = ref.current ? getComputedStyle(ref.current).animationName : ''
+    if (!name || name === 'none') { setRendered(false); return }
+    // Страховка: у .closing не своя анимация (animationend не придёт) — всё равно убрать.
+    const timer = setTimeout(() => setRendered(false), 400)
+    return () => clearTimeout(timer)
+  }, [closing])
 
   // Вложенный поповер, окно подтверждения поверх и тосты щелчком «мимо» не считаются (useDismiss).
   useDismiss([ref, anchor], () => {
@@ -114,9 +127,11 @@ export function Popover({ anchor, open, onClose, align = 'start', side = 'bottom
     ;(page[page.indexOf(a) + 1] ?? a).focus({ preventScroll: true })
   }
 
-  if (!open) return null
+  if (!rendered) return null
   return createPortal(
-    <div ref={ref} id={id} role={role} onKeyDown={onKeyDown} aria-label={label} className={['popover', layered && 'layered', className].filter(Boolean).join(' ')} style={style}>
+    <div ref={ref} id={id} role={role} onKeyDown={onKeyDown} aria-label={label} inert={closing || undefined} style={style}
+      className={['popover', layered && 'layered', closing && 'closing', className].filter(Boolean).join(' ')}
+      onAnimationEnd={(event) => { if (closing && event.target === event.currentTarget) setRendered(false) }}>
       <CloseContext.Provider value={onClose}>{children}</CloseContext.Provider>
     </div>,
     document.body,
