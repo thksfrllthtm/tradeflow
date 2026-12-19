@@ -32,7 +32,7 @@ const NUMERIC_KEYS = new Set(['boxes', 'pairsPerBox', 'totalPairs'])
 // Галочка «частично»: indeterminate задаётся только из кода.
 const mixed = (on: boolean) => (element: HTMLInputElement | null) => { if (element) element.indeterminate = on }
 
-// Файл склада стороны (side: карго или импортёр): строки заказа, у которых есть коды, — в порядке заказа; закреплены слева галочка, № и «Товар», справа —
+// Файл склада стороны (side): строки заказа, у которых есть коды, — в порядке заказа; закреплены слева галочка, № и «Товар», справа —
 // путь кодов строки и «Отправить» (сколько кодов). Выбор — общий со «Складом» (stockSelection), сверяется с остатками
 // всего склада после каждой загрузки. Внизу — полоса отправки (SendBar), как на «Складе».
 export function StockFilePage({ user, fileId, onLogout, side }: { user: User; fileId: number; onLogout: () => void; side: StockSide }) {

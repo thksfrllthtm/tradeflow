@@ -8,7 +8,8 @@ import { savedAtText } from '@/shared/lib/dates'
 import { User } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingFile, MarkingRemark, MarkingRow, markingApi } from './markingApi'
 import { MarkingPage } from './MarkingPage'
-import { Shipment, shipmentsApi } from './shipmentsApi'
+import { Shipment, ShipmentItem, shipmentsApi } from './shipmentsApi'
+import { CargoStockRow, importerShipmentsApi } from './importerShipmentsApi'
 
 // Сеть подменена; шапка с курсами валют не нужна — заглушка.
 vi.mock('./markingApi', () => ({ markingApi: {
@@ -20,8 +21,10 @@ vi.mock('./markingApi', () => ({ markingApi: {
 // Сеть подменена; waybillUrl — настоящий.
 vi.mock('./shipmentsApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./shipmentsApi')>()
-  return { ...actual, shipmentsApi: { cargos: vi.fn(), send: vi.fn(), byKey: vi.fn(), shipments: vi.fn(), waybillUrl: actual.shipmentsApi.waybillUrl } }
+  return { ...actual, shipmentsApi: { cargos: vi.fn(), send: vi.fn(), byKey: vi.fn(), shipments: vi.fn(), accept: vi.fn(), reject: vi.fn(), waybillUrl: actual.shipmentsApi.waybillUrl } }
 })
+// Склад логиста и передачи импортёру — сеть подменена.
+vi.mock('./importerShipmentsApi', () => ({ importerShipmentsApi: { stock: vi.fn(), importers: vi.fn(), send: vi.fn(), byKey: vi.fn() } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
 const admin: User = { id: 7, name: 'Админ', email: 'admin@example.com', role: 'admin' }
@@ -10642,5 +10645,498 @@ describe('MarkingPage: удаление строк со статусом и ко
     await act(async () => undefined)
 
     expect([stageText(3), marksText(3)]).toEqual(['Получена', '2 кода'])
+  })
+})
+
+describe('MarkingPage: логистика (cargo)', () => {
+  const cargo: User = { ...admin, id: 11, role: 'cargo' }
+  const client: User = { ...admin, id: 9, role: 'client' }
+  const stock = vi.mocked(importerShipmentsApi.stock)
+  const importers = vi.mocked(importerShipmentsApi.importers)
+  const importerSend = vi.mocked(importerShipmentsApi.send)
+  const importerByKey = vi.mocked(importerShipmentsApi.byKey)
+  const accept = vi.mocked(shipmentsApi.accept)
+  const reject = vi.mocked(shipmentsApi.reject)
+  // Кодов у строк файла: 2 — 2, 3 — 2, 4 — 3, 5 — 4.
+  const MARKS: Record<number, number> = { 2: 2, 3: 2, 4: 3, 5: 4 }
+  const path = (shipped: number, importer = 0, circulated = 0, handed = 0) => ({ shipped, importer, circulated, handed })
+  // Заказ клиента 9 (ведёт импортер 8) с открытыми маркировками; у всех строк коды; codePath — по его кодам.
+  const order = (codePath: MarkingFile['codePath'] = {}, extra: Partial<MarkingFile> = {}): MarkingFile => {
+    const base = answered({ sent: true, createdBy: 9, importerId: 8, importerName: 'Импортер', clientOrder: true, marksOpenedAt: '2026-12-14T10:00:00Z',
+      check: { checked: 3, remarks: [], ai: { used: [], error: '' } }, codePath, ...extra })
+    return { ...base, rows: base.rows.map((row) => ({ ...row, stage: 'received' as const, marks: MARKS[row.sourceRow] })) }
+  }
+  const stockRow = (sourceRow: number, atCargo: number, sent = 0, fileId = 12): CargoStockRow =>
+    ({ fileId, fileName: `заказ ${fileId}.xlsx`, fileCreatedAt: '2026-12-01T10:00:00Z', clientName: 'ИП Сёмин', sourceRow, name: 'Кеды', article: 'A-1', sizes: '36-40', atCargo, sent, accepted: 0 })
+  const shipment = (extra: Partial<Shipment>): Shipment => ({
+    id: 1, status: 'sent', note: '', clientId: 9, clientName: 'ИП Сёмин', cargoId: 11, cargoName: 'Карго Восток', codeCount: 2,
+    createdAt: '2026-12-15T10:00:00Z', decidedAt: null, items: [], rejectedBySystem: false, cargoDeleted: false, ...extra,
+  })
+  const item = (fileId: number, sourceRow: number, count: number, status: ShipmentItem['status'] = '', name = 'Кеды'): ShipmentItem =>
+    ({ fileId, fileName: `заказ ${fileId}.xlsx`, sourceRow, name, article: 'A-1', sizes: '36-40', count, status, note: '', decidedAt: status && status !== 'sent' ? '2026-12-16T09:00:00Z' : null, bySystem: false })
+
+  const stageTd = (sourceRow: number) => tableRow(sourceRow).querySelector('td.mk-stage') as HTMLTableCellElement
+  const stageBadge = (sourceRow: number) => stageTd(sourceRow).querySelector('.badge') as HTMLElement
+  const stages = () => [2, 3, 4, 5].map((row) => [stageBadge(row).textContent, stageBadge(row).className])
+  const opsLabels = (sourceRow: number) => [...(tableRow(sourceRow).querySelector('td.mk-ops') as HTMLElement).querySelectorAll('a, button')].map((el) => el.getAttribute('aria-label'))
+  const toImporterButton = (n: number) => screen.getByRole('button', { name: `Отправить строку ${n} импортёру` }) as HTMLButtonElement
+  const sendDialog = (title: string) => screen.getByRole('dialog', { name: `Отправить импортёру · ${title}` })
+  const cards = () => [...sidePanel('Передачи').querySelectorAll('li.mk-transfer')] as HTMLElement[]
+  const rowBox = (n: number) => screen.getByRole('checkbox', { name: `Выбрать строку ${n}` }) as HTMLInputElement
+  const bar = () => screen.getByRole('group', { name: 'Выбранные строки' })
+  const barItems = () => [...bar().querySelectorAll('a, button')].map((el) => el.getAttribute('aria-label')
+    ?? el.querySelector('.btn-swap > [aria-hidden="false"]')?.textContent ?? el.textContent)
+  // Ни одного запроса записи по заказу (сервер ответил бы 403).
+  const writes = () => [saveFile, changeSheet, checkFile, submitFile, returnFile, takeFile, releaseFile, setStages, openMarks, setApplied, setAppliedRows,
+    vi.mocked(markingApi.withdrawFile), vi.mocked(markingApi.applyRules), vi.mocked(markingApi.photoKinds), vi.mocked(markingApi.photoNames),
+    vi.mocked(markingApi.addOption), vi.mocked(markingApi.renameOption), vi.mocked(markingApi.deleteOption), send].filter((fn) => fn.mock.calls.length > 0).length
+
+  // Строка 3 ждёт его приёмки (передача 5); строки 2, 4, 5 приняты передачей 4. У логиста: строки 2 — 1 код (1 отправлен
+  // импортёру), 4 — 3 кода, 5 — ничего (все 4 у импортёра).
+  const waiting = shipment({ id: 5, items: [item(12, 3, 2, 'sent')] })
+  const acceptedShipment = shipment({ id: 4, status: 'accepted', decidedAt: '2026-12-16T09:00:00Z', items: [item(12, 2, 2, 'accepted'), item(12, 4, 3, 'accepted'), item(12, 5, 4, 'accepted')] })
+  const mixedPath = { 2: path(2), 3: path(2), 4: path(3), 5: path(4, 4, 1) }
+  const mixedStock = () => [stockRow(2, 1, 1), stockRow(4, 3), stockRow(5, 0), stockRow(7, 9, 0, 20)]
+
+  beforeEach(() => {
+    localStorage.removeItem('marking.sideHidden')
+    window.history.replaceState(null, '', '/marking/12')
+    stock.mockResolvedValue(mixedStock())
+    shipments.mockResolvedValue([waiting, acceptedShipment])
+    accept.mockResolvedValue({} as Shipment)
+    reject.mockResolvedValue({} as Shipment)
+    importers.mockResolvedValue([{ id: 30, name: 'Импортёр Алма' }])
+  })
+  afterEach(() => window.history.replaceState(null, '', '/'))
+
+  describe('статус строки', () => {
+    it('ждёт его приёмки — «Ждёт приёмки»; принято и ничего не отправлено импортёру — «Принято»; часть отправлена — «Отправлено импортёру N/M»; дальше — как у клиента', async () => {
+      await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(stageBadge(2).textContent).toBe('Отправлено импортёру 1/2'))
+      expect(stages()).toEqual([
+        ['Отправлено импортёру 1/2', 'badge info'], ['Ждёт приёмки', 'badge warn'], ['Принято', 'badge ok'], ['В обороте 1/4', 'badge info'],
+      ])
+      expect(stock).toHaveBeenCalledTimes(1)
+    })
+
+    it('все его коды строки отправлены импортёру — «Отправлено импортёру»; импортёр принял — «У импортёра», у клиента — «Передано клиенту»; части — из его кодов строки', async () => {
+      stock.mockResolvedValue([stockRow(2, 0, 2), stockRow(3, 0, 0), stockRow(4, 0, 0), stockRow(5, 0, 0)])
+      shipments.mockResolvedValue([acceptedShipment, shipment({ id: 3, status: 'accepted', decidedAt: '2026-12-16T09:00:00Z', items: [item(12, 3, 1, 'accepted')] })])
+      // Строка 3: у логиста 1 код из 2 (shipped — его коды), импортёр принял 1 — целиком.
+      await openFile(order({ 2: path(2), 3: path(1, 1), 4: path(3, 2), 5: path(4, 4, 4, 4) }), cargo)
+      await waitFor(() => expect(stageBadge(2).textContent).toBe('Отправлено импортёру'))
+      expect(stages()).toEqual([
+        ['Отправлено импортёру', 'badge ok'], ['У импортёра', 'badge ok'], ['У импортёра 2/3', 'badge info'], ['Передано клиенту', 'badge ok'],
+      ])
+    })
+  })
+
+  describe('только чтение', () => {
+    it('нет пути, действий шапки, вкладок «Вопросы» и «Замечания»; панель открыта на «Передачах»; нет плашки статуса и времени сохранения', async () => {
+      // Неотправленный заказ: клиенту здесь были бы «Черновик» и время сохранения.
+      await openFile(sample({ updatedAt: new Date(2026, 10, 28, 14, 32).toISOString() }), cargo)
+
+      expect(screen.queryByRole('navigation', { name: 'Путь файла' })).toBeNull()
+      expect(document.querySelector('.mk-head-actions')).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Ещё действия' })).toBeNull()
+      expect(within(screen.getByRole('tablist', { name: 'Боковая панель' })).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Строка', 'Передачи'])
+      expect(screen.getByRole('tabpanel', { name: 'Передачи' })).toBeTruthy()
+      const end = document.querySelector('.mk-bottombar-end') as HTMLElement
+      expect(end.querySelector('.badge')).toBeNull()
+      expect(end.querySelector('.mk-save')).toBeNull()
+      expect(within(grid()).queryAllByRole('checkbox')).toEqual([])
+    })
+
+    it('свёрнутая панель — в полосе только «Строка» и «Передачи»', async () => {
+      localStorage.setItem('marking.sideHidden', '1')
+      try {
+        await openFile(order(mixedPath), cargo)
+        expect([...document.querySelectorAll('.mk-side-rail button')].map((button) => button.textContent)).toEqual(['Строка', 'Передачи'])
+      } finally { localStorage.removeItem('marking.sideHidden') }
+    })
+
+    it('ни одного запроса записи: ни при открытии, ни после выбора строк и открытия ячейки; баннера отказа нет даже при отклонённой передаче', async () => {
+      shipments.mockResolvedValue([waiting, shipment({ id: 2, status: 'rejected', note: 'Не тот рейс', decidedAt: '2026-12-16T09:00:00Z', items: [item(12, 4, 3, 'rejected')] })])
+      const { user } = await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(cards()).toHaveLength(2))
+
+      fireEvent.click(rowBox(1))
+      await user.click(cellButton('Пол', 2))
+      await user.click(cellButton('Пол', 2))
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 900)) })
+
+      expect(writes()).toBe(0)
+      // Во вкладке «Строка» нет «что осталось сделать» — заказ ведёт не он.
+      expect(sidePanel('Строка').textContent).not.toMatch(/осталось сделать|всё заполнено/)
+      expect(screen.queryByText(/отклонил[а]? /)).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Отправить снова' })).toBeNull()
+    })
+  })
+
+  describe('вкладка «Передачи»', () => {
+    it('карточка — клиент вместо логистики, только строки этого заказа; у ждущей строки «Принять» и «Отклонить», у решённой — нет; одна ждущая — без «Принять всё оставшееся»', async () => {
+      shipments.mockResolvedValue([shipment({ id: 5, items: [item(12, 3, 2, 'sent'), item(20, 2, 5, 'sent')] }), acceptedShipment])
+      await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(cards()).toHaveLength(2))
+      const [sent, done] = cards()
+
+      expect(sent.querySelector('.mk-transfer-cargo')?.textContent).toBe('ИП Сёмин')
+      expect(sent.querySelectorAll('.mk-transfer-items > li')).toHaveLength(1)
+      expect(within(sent).getAllByRole('button').map((button) => button.textContent)).toEqual(['Принять', 'Отклонить'])
+      expect(within(sent).getByRole('link', { name: 'Скачать накладную' }).getAttribute('href')).toBe('/api/marking/shipments/5/waybill.xlsx')
+      expect(within(done).queryAllByRole('button')).toEqual([])
+      expect(within(done).getByRole('link', { name: 'Скачать накладную' })).toBeTruthy()
+    })
+
+    it('«Принять» — accept(передача, [строка]); после — передачи, склад и заказ заново, статус строки — «Принято»', async () => {
+      const { user } = await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(cards()).toHaveLength(2))
+      await waitFor(() => expect(stageBadge(3).textContent).toBe('Ждёт приёмки'))
+
+      shipments.mockResolvedValue([shipment({ id: 5, items: [item(12, 3, 2, 'accepted')] }), acceptedShipment])
+      stock.mockResolvedValue([...mixedStock(), stockRow(3, 2)])
+      await user.click(within(cards()[0]).getByRole('button', { name: 'Принять' }))
+
+      expect(accept).toHaveBeenCalledTimes(1)
+      expect(accept).toHaveBeenCalledWith(5, [{ fileId: 12, sourceRow: 3 }])
+      await waitFor(() => expect(file).toHaveBeenCalledTimes(2))
+      expect(shipments).toHaveBeenCalledTimes(2)
+      expect(stock).toHaveBeenCalledTimes(2)
+      await waitFor(() => expect(stageBadge(3).textContent).toBe('Принято'))
+      expect(within(cards()[0]).queryByRole('button', { name: 'Принять' })).toBeNull()
+    })
+
+    it('«Принять всё оставшееся» — строки всех ждущих позиций ЭТОГО заказа (не без rows: в передаче есть строки других заказов)', async () => {
+      shipments.mockResolvedValue([shipment({ id: 6, items: [item(12, 3, 2, 'sent'), item(20, 2, 5, 'sent'), item(12, 4, 3, 'sent'), item(12, 5, 4, 'accepted')] })])
+      const { user } = await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(cards()).toHaveLength(1))
+
+      await user.click(within(cards()[0]).getByRole('button', { name: 'Принять всё оставшееся' }))
+
+      expect(accept).toHaveBeenCalledTimes(1)
+      expect(accept.mock.calls[0]).toEqual([6, [{ fileId: 12, sourceRow: 3 }, { fileId: 12, sourceRow: 4 }]])
+    })
+
+    it('«Отклонить» — окно причины; «Отмена» — ничего; причина — reject(передача, причина, [строка])', async () => {
+      const { user } = await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(cards()).toHaveLength(2))
+
+      await user.click(within(cards()[0]).getByRole('button', { name: 'Отклонить' }))
+      let box = screen.getByRole('dialog', { name: 'Отклонить строку передачи' })
+      expect((within(box).getByRole('button', { name: 'Отклонить' }) as HTMLButtonElement).disabled).toBe(true)
+      await user.click(within(box).getByRole('button', { name: 'Отмена' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(reject).not.toHaveBeenCalled()
+
+      await user.click(within(cards()[0]).getByRole('button', { name: 'Отклонить' }))
+      box = screen.getByRole('dialog', { name: 'Отклонить строку передачи' })
+      await user.type(within(box).getByLabelText('Причина'), '  Брак ')
+      await user.click(within(box).getByRole('button', { name: 'Отклонить' }))
+
+      expect(reject).toHaveBeenCalledWith(5, 'Брак', [{ fileId: 12, sourceRow: 3 }])
+      expect(accept).not.toHaveBeenCalled()
+      await waitFor(() => expect(file).toHaveBeenCalledTimes(2))
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('пока идёт решение — «Принять» и «Отклонить» недоступны во всех карточках', async () => {
+      shipments.mockResolvedValue([waiting, shipment({ id: 6, items: [item(12, 4, 3, 'sent')] })])
+      let done: (value: Shipment) => void = () => undefined
+      accept.mockReturnValue(new Promise((resolve) => { done = resolve }))
+      const { user } = await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(cards()).toHaveLength(2))
+
+      await user.click(within(cards()[0]).getByRole('button', { name: 'Принять' }))
+
+      const decideButtons = () => cards().flatMap((card) => within(card).getAllByRole('button')) as HTMLButtonElement[]
+      expect(decideButtons().map((button) => button.disabled)).toEqual([true, true, true, true])
+      await act(async () => done({} as Shipment))
+      await waitFor(() => expect(decideButtons().every((button) => !button.disabled)).toBe(true))
+    })
+
+    it('после решения заказ вернул 404 (строк логиста в нём не осталось) — переход в список заказов', async () => {
+      const { user } = await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(cards()).toHaveLength(2))
+      file.mockRejectedValue(Object.assign(new Error('Не найдено'), { status: 404 }))
+
+      await user.click(within(cards()[0]).getByRole('button', { name: 'Отклонить' }))
+      await user.type(within(screen.getByRole('dialog', { name: 'Отклонить строку передачи' })).getByLabelText('Причина'), 'Брак')
+      await user.click(within(screen.getByRole('dialog', { name: 'Отклонить строку передачи' })).getByRole('button', { name: 'Отклонить' }))
+
+      await waitFor(() => expect(window.location.pathname).toBe('/marking'))
+    })
+
+    it('ошибка решения — текст ошибки, всё перечитано; заказ 404 — «Файл не найден», остаёмся на адресе заказа', async () => {
+      const { user } = await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(cards()).toHaveLength(2))
+      accept.mockRejectedValue(Object.assign(new Error('Строка уже решена'), { status: 409 }))
+
+      await user.click(within(cards()[0]).getByRole('button', { name: 'Принять' }))
+
+      expect(await screen.findByText('Строка уже решена')).toBeTruthy()
+      await waitFor(() => expect(file).toHaveBeenCalledTimes(2))
+      expect(shipments).toHaveBeenCalledTimes(2)
+      cleanup()
+
+      await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(cards()).toHaveLength(2))
+      file.mockRejectedValue(Object.assign(new Error('Не найдено'), { status: 404 }))
+      await userEvent.setup().click(within(cards()[0]).getByRole('button', { name: 'Принять' }))
+
+      expect(await screen.findByText(/^Файл не найден/)).toBeTruthy()
+      expect(window.location.pathname).toBe('/marking/12')
+    })
+  })
+
+  describe('«Операции» и отправка импортёру', () => {
+    it('у строки с кодами — «Скачать» и «Отправить строку N импортёру»; нет его кодов — недоступна с причиной; «Нанести» и «логистике» нет', async () => {
+      await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(toImporterButton(3).disabled).toBe(false))
+
+      expect(opsLabels(2)).toEqual(['Скачать коды строки 1', 'Отправить строку 1 импортёру'])
+      expect(toImporterButton(1).disabled).toBe(false)
+      // Строка 3 файла ждёт приёмки, у строки 5 его кодов не осталось.
+      expect(toImporterButton(2).disabled).toBe(true)
+      expect(toImporterButton(2).getAttribute('data-tip')).toBe('Сначала примите коды строки')
+      expect(toImporterButton(4).disabled).toBe(true)
+      expect(toImporterButton(4).getAttribute('data-tip')).toBe('Коды строки уже отправлены импортёру')
+      expect(screen.queryByRole('button', { name: /^Коды строки \d+ нанесены$/ })).toBeNull()
+      expect(screen.queryByRole('button', { name: /логистике$/ })).toBeNull()
+    })
+
+    it('окно «Отправить импортёру»: импортёр не выбран; после выбора — send(импортёр, [его коды строки], ключ); окно закрыто, склад и заказ заново', async () => {
+      const { user } = await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(toImporterButton(3).disabled).toBe(false))
+      importerSend.mockResolvedValue({} as Awaited<ReturnType<typeof importerShipmentsApi.send>>)
+
+      await user.click(toImporterButton(3))
+
+      const box = sendDialog('строка 3')
+      expect(await within(box).findByText('Уйдёт 3 кода')).toBeTruthy()
+      const radio = within(within(box).getByRole('radiogroup', { name: 'Импортёр' })).getByRole('radio', { name: 'Импортёр Алма' }) as HTMLInputElement
+      expect(radio.checked).toBe(false)
+      expect((within(box).getByRole('button', { name: 'Отправить' }) as HTMLButtonElement).disabled).toBe(true)
+      await user.click(radio)
+      await user.click(within(box).getByRole('button', { name: 'Отправить' }))
+
+      expect(importerSend).toHaveBeenCalledWith(30, [{ fileId: 12, sourceRow: 4, count: 3 }], expect.any(String))
+      expect(send).not.toHaveBeenCalled()
+      expect(cargos).not.toHaveBeenCalled()
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      await waitFor(() => expect(file).toHaveBeenCalledTimes(2))
+      expect(stock).toHaveBeenCalledTimes(2)
+    })
+
+    it('импортёров нет — «Нет импортёров»', async () => {
+      importers.mockResolvedValue([])
+      const { user } = await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(toImporterButton(3).disabled).toBe(false))
+      await user.click(toImporterButton(3))
+      expect(await within(sendDialog('строка 3')).findByText('Нет импортёров')).toBeTruthy()
+    })
+
+    it('ответ потерян — передача ищется по тому же ключу у importerShipmentsApi; найдена — успех', async () => {
+      const { user } = await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(toImporterButton(3).disabled).toBe(false))
+      importerSend.mockRejectedValue(new Error('Нет связи'))
+      importerByKey.mockResolvedValue({} as Awaited<ReturnType<typeof importerShipmentsApi.byKey>>)
+
+      await user.click(toImporterButton(3))
+      await user.click(await within(sendDialog('строка 3')).findByRole('radio', { name: 'Импортёр Алма' }))
+      await user.click(within(sendDialog('строка 3')).getByRole('button', { name: 'Отправить' }))
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(importerByKey).toHaveBeenCalledWith(importerSend.mock.calls[0][2])
+      expect(byKey).not.toHaveBeenCalled()
+    })
+
+    it('409 с short — количество уменьшено до остатка, склад перечитан; повтор — с остатком и новым ключом', async () => {
+      const { user } = await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(toImporterButton(3).disabled).toBe(false))
+      importerSend.mockRejectedValueOnce(Object.assign(new Error('Кодов меньше'), { status: 409, short: [{ fileId: 12, sourceRow: 4, stock: 1 }] }))
+      importerSend.mockResolvedValueOnce({} as Awaited<ReturnType<typeof importerShipmentsApi.send>>)
+
+      await user.click(toImporterButton(3))
+      const box = sendDialog('строка 3')
+      await user.click(await within(box).findByRole('radio', { name: 'Импортёр Алма' }))
+      await user.click(within(box).getByRole('button', { name: 'Отправить' }))
+
+      expect(await within(box).findByText('Пока окно было открыто, кодов стало меньше. Мы уменьшили количество — проверьте его и отправьте снова.')).toBeTruthy()
+      expect(within(box).getByText('Уйдёт 1 код')).toBeTruthy()
+      expect(stock).toHaveBeenCalledTimes(2)
+
+      await user.click(within(box).getByRole('button', { name: 'Отправить' }))
+      expect(importerSend).toHaveBeenCalledTimes(2)
+      expect(importerSend.mock.calls[1][1]).toEqual([{ fileId: 12, sourceRow: 4, count: 1 }])
+      expect(importerSend.mock.calls[1][2]).not.toBe(importerSend.mock.calls[0][2])
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    })
+
+    it('409 с short без остатка — «отправлять нечего», «Отправить» недоступна', async () => {
+      const { user } = await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(toImporterButton(3).disabled).toBe(false))
+      importerSend.mockRejectedValue(Object.assign(new Error('Кодов нет'), { status: 409, short: [{ fileId: 12, sourceRow: 4, stock: 0 }] }))
+
+      await user.click(toImporterButton(3))
+      const box = sendDialog('строка 3')
+      await user.click(await within(box).findByRole('radio', { name: 'Импортёр Алма' }))
+      await user.click(within(box).getByRole('button', { name: 'Отправить' }))
+
+      expect(await within(box).findByText('Этих кодов у вас больше нет, отправлять нечего.')).toBeTruthy()
+      expect((within(box).getByRole('button', { name: 'Отправить' }) as HTMLButtonElement).disabled).toBe(true)
+      expect(importerSend).toHaveBeenCalledTimes(1)
+    })
+
+    it('панель выбора: «Скачать · Отправить импортёру · Снять выбор»; уходят его коды выбранных строк, остальные — «Не войдут»', async () => {
+      const { user } = await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(toImporterButton(3).disabled).toBe(false))
+      importerSend.mockResolvedValue({} as Awaited<ReturnType<typeof importerShipmentsApi.send>>)
+
+      for (const n of [1, 2, 3, 4]) fireEvent.click(rowBox(n))
+      expect(barItems()).toEqual(['Скачать', 'Отправить импортёру', 'Снять выбор'])
+      await user.click(within(bar()).getByRole('button', { name: 'Отправить импортёру' }))
+
+      const box = sendDialog('строк: 2')
+      expect(await within(box).findByText('Уйдёт 4 кода')).toBeTruthy()
+      expect(within(box).getByText('Не войдут: 1 — коды ещё не приняты')).toBeTruthy()
+      expect(within(box).getByText('Не войдут: 1 — уже отправлены')).toBeTruthy()
+      await user.click(within(box).getByRole('radio', { name: 'Импортёр Алма' }))
+      await user.click(within(box).getByRole('button', { name: 'Отправить' }))
+
+      expect(importerSend).toHaveBeenCalledWith(30, [{ fileId: 12, sourceRow: 2, count: 1 }, { fileId: 12, sourceRow: 4, count: 3 }], expect.any(String))
+    })
+
+    it('панель выбора: выбраны только ждущие приёмки — «Отправить импортёру» недоступна: «Сначала примите коды»; только отправленные — «уже отправлены»', async () => {
+      await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(toImporterButton(3).disabled).toBe(false))
+
+      fireEvent.click(rowBox(2))
+      const button = () => within(bar()).getByRole('button', { name: 'Отправить импортёру' }) as HTMLButtonElement
+      expect(button().disabled).toBe(true)
+      expect(button().getAttribute('data-tip')).toBe('Сначала примите коды')
+
+      fireEvent.click(rowBox(2)); fireEvent.click(rowBox(4))
+      expect(button().disabled).toBe(true)
+      expect(button().getAttribute('data-tip')).toBe('Коды выбранных строк уже отправлены')
+    })
+  })
+
+  describe('данные логиста ещё не пришли или не загрузились', () => {
+    const never = <T,>() => new Promise<T>(() => undefined)
+
+    it('склад или передачи грузятся — статус строк «…», не «Принято»', async () => {
+      stock.mockReturnValue(never())
+      await openFile(order(mixedPath), cargo)
+      expect(stages().map(([label]) => label)).toEqual(['…', '…', '…', '…'])
+      cleanup()
+
+      shipments.mockReturnValue(never())
+      stock.mockResolvedValue(mixedStock())
+      await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(stock).toHaveBeenCalledTimes(2))
+      await act(async () => undefined)
+      expect(stages().map(([label]) => label)).toEqual(['…', '…', '…', '…'])
+    })
+
+    it('склад или передачи упали — «Нет данных», не «Принято»', async () => {
+      stock.mockRejectedValue(new Error('Склад недоступен'))
+      await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(stageBadge(4).textContent).toBe('Нет данных'))
+      expect(stages().map(([label]) => label)).toEqual(['Нет данных', 'Нет данных', 'Нет данных', 'Нет данных'])
+      cleanup()
+
+      stock.mockResolvedValue(mixedStock())
+      shipments.mockRejectedValue(new Error('Передачи недоступны'))
+      await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(stageBadge(4).textContent).toBe('Нет данных'))
+      expect(screen.queryByText('Принято')).toBeNull()
+    })
+
+    it('склад упал — «Отправить импортёру» в строке и в панели выбора недоступна: «Склад логиста не загрузился: обновите страницу»', async () => {
+      stock.mockRejectedValue(new Error('Склад недоступен'))
+      await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(stageBadge(4).textContent).toBe('Нет данных'))
+
+      expect(toImporterButton(3).disabled).toBe(true)
+      expect(toImporterButton(3).getAttribute('data-tip')).toBe('Склад логиста не загрузился: обновите страницу')
+      fireEvent.click(rowBox(3))
+      const button = within(bar()).getByRole('button', { name: 'Отправить импортёру' }) as HTMLButtonElement
+      expect(button.disabled).toBe(true)
+      expect(button.getAttribute('data-tip')).toBe('Склад логиста не загрузился: обновите страницу')
+    })
+  })
+
+  it('после решения кнопки приёмки доступны, только когда перечитаны и заказ, и передачи, и склад', async () => {
+    const { user } = await openFile(order(mixedPath), cargo)
+    await waitFor(() => expect(cards()).toHaveLength(2))
+    await waitFor(() => expect(stageBadge(3).textContent).toBe('Ждёт приёмки'))
+    let stockDone: (rows: CargoStockRow[]) => void = () => undefined
+    stock.mockReturnValueOnce(new Promise((resolve) => { stockDone = resolve }))
+    shipments.mockResolvedValue([waiting, shipment({ id: 6, items: [item(12, 4, 3, 'sent')] })])
+
+    await user.click(within(cards()[0]).getByRole('button', { name: 'Принять' }))
+    await waitFor(() => expect(file).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(shipments).toHaveBeenCalledTimes(2))
+    await act(async () => undefined)
+
+    const decideButtons = () => cards().flatMap((card) => within(card).queryAllByRole('button')) as HTMLButtonElement[]
+    expect(decideButtons().length).toBeGreaterThan(0)
+    expect(decideButtons().every((button) => button.disabled)).toBe(true)
+    await act(async () => stockDone(mixedStock()))
+    await waitFor(() => expect(decideButtons().every((button) => !button.disabled)).toBe(true))
+  })
+
+  it('«Коды» и «Код коробки» — число его кодов строки (codePath.shipped), а не все коды строки', async () => {
+    const data = counts()
+    data.rows = [{ ...data.rows[0], stage: 'received', marks: 20, boxNo: 15271 }, { ...data.rows[1], stage: 'received', marks: 30, boxNo: 15272 }]
+    // У логиста 5 кодов строки 2; строки 3 в его передачах нет.
+    data.codePath = { 2: path(5) }
+    stock.mockResolvedValue([stockRow(2, 5)])
+    shipments.mockResolvedValue([shipment({ id: 4, status: 'accepted', decidedAt: '2026-12-16T09:00:00Z', items: [item(12, 2, 5, 'accepted')] })])
+    await openFile(data, cargo)
+
+    const marksTd = (sourceRow: number) => tableRow(sourceRow).querySelector('td.mk-marks') as HTMLElement
+    const boxTd = (sourceRow: number) => tableRow(sourceRow).querySelector('td.mk-box') as HTMLElement
+    expect([marksTd(2).textContent, marksTd(3).textContent]).toEqual(['5 кодов', '—'])
+    expect([boxTd(2).textContent, boxTd(3).textContent]).toEqual(['15271-010', '—'])
+    cleanup()
+
+    // Клиенту — все коды строки.
+    await openFile(data, client)
+    expect([(tableRow(2).querySelector('td.mk-marks') as HTMLElement).textContent, (tableRow(3).querySelector('td.mk-marks') as HTMLElement).textContent]).toEqual(['20 кодов', '30 кодов'])
+  })
+
+  it('409 с short, но состав окна не меняется (нехватка по другой строке) — ошибка сервера как есть, ключ прежний; склад перечитан', async () => {
+    const { user } = await openFile(order(mixedPath), cargo)
+    await waitFor(() => expect(toImporterButton(3).disabled).toBe(false))
+    importerSend.mockRejectedValueOnce(Object.assign(new Error('Кодов у логиста меньше'), { status: 409, short: [{ fileId: 12, sourceRow: 2, stock: 0 }, { fileId: 12, sourceRow: 4, stock: 3 }] }))
+    importerSend.mockResolvedValueOnce({} as Awaited<ReturnType<typeof importerShipmentsApi.send>>)
+
+    await user.click(toImporterButton(3))
+    const box = sendDialog('строка 3')
+    await user.click(await within(box).findByRole('radio', { name: 'Импортёр Алма' }))
+    await user.click(within(box).getByRole('button', { name: 'Отправить' }))
+
+    expect(await within(box).findByText('Кодов у логиста меньше')).toBeTruthy()
+    expect(within(box).queryByText(/Мы уменьшили количество/)).toBeNull()
+    expect(within(box).getByText('Уйдёт 3 кода')).toBeTruthy()
+    await waitFor(() => expect(stock).toHaveBeenCalledTimes(2))
+
+    await user.click(within(box).getByRole('button', { name: 'Отправить' }))
+    expect(importerSend.mock.calls[1][1]).toEqual([{ fileId: 12, sourceRow: 4, count: 3 }])
+    expect(importerSend.mock.calls[1][2]).toBe(importerSend.mock.calls[0][2])
+  })
+
+  it('клиенту — прежнее: склад логиста не запрашивается, в карточке логистика, кнопок приёмки нет, «Отправить строку N логистике»', async () => {
+    shipments.mockResolvedValue([waiting])
+    await openFile(order({}), client)
+    await waitFor(() => expect(cards()).toHaveLength(1))
+
+    expect(stock).not.toHaveBeenCalled()
+    expect(cards()[0].querySelector('.mk-transfer-cargo')?.textContent).toBe('Карго Восток')
+    expect(within(cards()[0]).queryAllByRole('button')).toEqual([])
+    expect(screen.getByRole('button', { name: 'Отправить строку 2 логистике' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /импортёру$/ })).toBeNull()
+    expect(within(screen.getByRole('tablist', { name: 'Боковая панель' })).getAllByRole('tab').map((tab) => tab.textContent?.replace(/\d+$/, ''))).toEqual(['Вопросы', 'Строка', 'Замечания', 'Передачи'])
   })
 })

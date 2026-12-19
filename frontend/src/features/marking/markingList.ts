@@ -23,6 +23,30 @@ export function orderStages(item: Order): OrderStage[] {
     .map((done) => ({ done: Math.max(0, Math.min(done, item.rows)), total: item.rows }))
 }
 
+// Логистике (cargo) — четыре этапа по её строкам: принято ею, у импортёра, введены в оборот, у клиента.
+export const CARGO_STAGE_TITLES = ['Принято', 'У импортёра', 'Введены в оборот', 'У клиента']
+
+type CargoOrder = Pick<MarkingFileSummary, 'rows' | 'cargoAccepted' | 'importer' | 'importerPart' | 'circulated' | 'circulatedPart' | 'handed' | 'handedPart'>
+
+export function cargoStages(item: CargoOrder): OrderStage[] {
+  return [item.cargoAccepted, item.importer, item.circulated, item.handed]
+    .map((done) => ({ done: Math.max(0, Math.min(done, item.rows)), total: item.rows }))
+}
+
+// Подсказки этапов логистики — как у клиента: «Название: сделано из всего строк» и частично дошедшие.
+export function cargoStageDetails(item: CargoOrder): string[] {
+  const part = (count: number) => count > 0 ? `частично: ${count}` : ''
+  const extra = ['', part(item.importerPart), part(item.circulatedPart), part(item.handedPart)]
+  return cargoStages(item).map((stage, index) => [
+    `${CARGO_STAGE_TITLES[index]}: ${stage.done} из ${stage.total} ${plural(stage.total, 'строки', 'строк', 'строк')}`,
+    extra[index],
+  ].filter(Boolean).join(' · '))
+}
+
+// Статус заказа у логистики: есть строки, ждущие её приёмки, — «Ждёт приёмки: N» (тон «Нужно действие»), иначе «Принято».
+export const cargoBadge = (item: Pick<MarkingFileSummary, 'cargoWaiting'>): { tone: string; label: string } =>
+  item.cargoWaiting > 0 ? { tone: 'warn', label: `Ждёт приёмки: ${item.cargoWaiting}` } : { tone: 'ok', label: 'Принято' }
+
 // Строк с вопросами (не ячеек).
 export const waitingRows = (item: Pick<MarkingFileSummary, 'waiting'>) => item.waiting
 

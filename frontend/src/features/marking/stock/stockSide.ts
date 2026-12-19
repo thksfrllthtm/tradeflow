@@ -1,26 +1,23 @@
 import { paths } from '@/shared/router/router'
-import { CargoStockRow, ImporterShipment, importerShipmentsApi } from '../importerShipmentsApi'
 import { ImporterOperation, ImporterStockRow, importerStockApi } from '../importerStockApi'
 import { MarkingFile } from '../markingApi'
-import { Cargo, Shipment, ShipmentInput, ShipmentStatus } from '../shipmentsApi'
-import { CARGO_STOPS, CIRCULATE_STOPS, HANDOVER_STOPS, Stops } from './CodePath'
+import { Shipment, ShipmentInput } from '../shipmentsApi'
+import { CIRCULATE_STOPS, HANDOVER_STOPS, Stops } from './CodePath'
 import { SideRow } from './stockModel'
-import { ON_STOCK_ONLY } from './stockSelection'
-import { Recipient, TO_IMPORTER, circulatedText, handedText } from './stockSend'
+import { circulatedText, handedText } from './stockSend'
 
-// Сторона «Склада»: чей склад и что делается с выбранными кодами. Карго — коды, принятые от клиентов, отправка
-// импортёру (склада у клиента нет: коды он отправляет со страницы заказа); импортёр — две страницы, как листы m-ark:
+// Сторона «Склада»: чей склад и что делается с выбранными кодами. Импортёр — две страницы, как листы m-ark:
 // «Ввод в оборот» (коды, принятые от карго) и «Передача клиенту» (введённые в оборот — клиенту их заказа). Страницы,
 // полоса и окно отправки одни, сторона даёт загрузку, действие, адреса и подписи. Выбор кодов (stockSelection) — свой
-// у каждой стороны (у импортёра их две).
+// у каждой стороны.
 
-// Заказ на странице файла: имя, дата, столбцы и строки; у карго и импортёра — ещё клиент.
+// Заказ на странице файла: имя, дата, столбцы и строки; у импортёра — ещё клиент.
 export type StockOrder = Pick<MarkingFile, 'fileName' | 'createdAt' | 'fields' | 'rows'> & { clientName?: string }
 
-// Подписи действия: verb — кнопки и окно («Отправить 40 кодов»), busy — кнопка во время запроса, ask — подсказка
+// Подписи действия: verb — кнопки и окно («Ввести в оборот 40 кодов»), busy — кнопка во время запроса, ask — подсказка
 // последнего шага полосы, ready и done — группы файлов «Склада» (заголовок и имя таблицы), column и none — столбец
-// действия на странице файла и строка без доступных кодов, warn — предупреждение в окне. result — итог действия без
-// получателя (rows — склад); нет — итог передачи получателю (sendResult).
+// действия на странице файла и строка без доступных кодов, warn — предупреждение в окне, result — итог действия
+// (rows — склад).
 // network и unchecked — ошибки в окне: ответ на запрос потерян и не удалось проверить прошлый запрос; short —
 // заголовок окна «кодов меньше, чем выбрано»; only — ошибка поля «больше доступного»; checkAll — «отметить все» на
 // странице файла; emptyFile — файл без строк для этой страницы и ссылка назад.
@@ -33,7 +30,7 @@ export type StockAct = {
   column: string
   none: string
   warn: string
-  result?: (operation: Shipment, rows: SideRow[]) => string
+  result: (operation: Shipment, rows: SideRow[]) => string
   network: string
   unchecked: string
   short: string
@@ -43,20 +40,14 @@ export type StockAct = {
 }
 
 export type StockSide = {
-  section: 'cargoStock' | 'importerStock' | 'importerHandover'
+  section: 'importerStock' | 'importerHandover'
   // Заголовок страницы (и ссылки назад со страницы файла) и подзаголовок.
   title: string
   subtitle: string
-  // Получатель, которого выбирают в полосе отправки, и список получателей — оба или ни одного. Нет — получателя не
-  // выбирают (ввод в оборот, передача клиенту заказа): в полосе нет шага «кому», в окне — имени получателя.
-  to?: Recipient
-  recipients?: () => Promise<Cargo[]>
   act: StockAct
   stops: Stops
   home: string
   fileHref: (id: number) => string
-  // История передач; нет — без колонки «Передачи» на «Складе» и ссылки на передачу в итоге.
-  transfersHref?: (query?: { id?: number; status?: ShipmentStatus }) => string
   search: { label: string; missing: (query: string) => string; hint: string }
   // Пустой склад: что сказать и куда перейти.
   empty: { title: string; text: string; href: string; link: string }
@@ -64,34 +55,14 @@ export type StockSide = {
   toClients?: boolean
   // Какие строки склада показаны в списке файлов и в таблице файла; итоги пути и число строк — по всем. Нет — все.
   listed?: (row: SideRow) => boolean
-  // Склад и передачи (новые сверху).
-  load: () => Promise<{ rows: SideRow[]; shipments: Shipment[] }>
+  load: () => Promise<{ rows: SideRow[] }>
   // Заказ и весь склад: выбор сверяется со всеми строками.
   loadFile: (fileId: number) => Promise<{ file: StockOrder; rows: SideRow[] }>
-  // to — id получателя; без получателя — 0.
-  send: (to: number, items: ShipmentInput[], requestKey: string) => Promise<Shipment>
+  send: (items: ShipmentInput[], requestKey: string) => Promise<Shipment>
   byKey: (requestKey: string) => Promise<Shipment | null>
 }
 
-// Отправка получателю (склад карго).
-const sendAct = (to: Recipient): StockAct => ({
-  verb: 'Отправить',
-  busy: 'Отправляем…',
-  ask: 'Отправьте',
-  ready: ['Можно отправить', 'Файлы, которые можно отправить'],
-  done: ['Отправлено полностью', 'Файлы, отправленные полностью'],
-  column: 'Отправить',
-  none: 'нет на складе',
-  warn: `Отменить передачу после отправки нельзя. Если ${to.nom.toLowerCase()} отклонит её, коды вернутся на склад.`,
-  network: 'Не удалось отправить. Проверьте список передач и попробуйте снова.',
-  unchecked: 'Не удалось проверить, создана ли прошлая передача. Проверьте связь и попробуйте снова.',
-  short: 'На складе меньше кодов, чем вы отправляете',
-  only: ON_STOCK_ONLY,
-  checkAll: 'Отметить все строки на складе',
-  emptyFile: ['В этом файле нет маркировок на складе.', 'Вернуться на склад'],
-})
-
-// Заказ клиента карго и импортёру не открыт: строки и размеры — со склада, № — по порядку строк на складе.
+// Заказ клиента импортёру не открыт: строки и размеры — со склада, № — по порядку строк на складе.
 function fileOf(rows: SideRow[], fileId: number) {
   const mine = rows.filter((row) => row.fileId === fileId)
   return { rows, file: {
@@ -101,36 +72,11 @@ function fileOf(rows: SideRow[], fileId: number) {
   } }
 }
 
-// Строка склада карго в общем виде: «у карго» — в stock (и для «Передач» карго).
-export const cargoRow = (row: CargoStockRow): SideRow => ({ ...row, stock: row.atCargo })
-// Передача импортёру в общем виде: получатель (импортёр) — в cargo*, как у передачи клиента.
-export const asShipment = (shipment: ImporterShipment): Shipment =>
-  ({ ...shipment, clientId: 0, clientName: '', cargoId: shipment.importerId, cargoName: shipment.importerName, cargoDeleted: shipment.importerDeleted })
-const cargoStock = () => importerShipmentsApi.stock().then((rows) => rows.map(cargoRow))
-
-export const cargoSide: StockSide = {
-  section: 'cargoStock',
-  title: 'Склад',
-  subtitle: `Коды маркировки, которые готовы к передаче ${TO_IMPORTER.dat}`,
-  to: TO_IMPORTER,
-  recipients: () => importerShipmentsApi.importers(),
-  act: sendAct(TO_IMPORTER),
-  stops: CARGO_STOPS,
-  home: paths.cargoStock,
-  fileHref: paths.cargoStockFile,
-  transfersHref: paths.cargoTransfers,
-  search: {
-    label: 'Найти по файлу или клиенту',
-    missing: (query) => `По запросу «${query}» файлов нет`,
-    hint: 'Ищите по имени Excel-файла или клиента.',
-  },
-  // Заказов карго не видит: пустой склад — «примите передачи от клиентов».
-  empty: { title: 'Кодов пока нет', text: 'Примите передачи клиентов в разделе «От клиентов»', href: paths.markingShipments, link: 'Открыть «От клиентов»' },
-  load: () => Promise.all([cargoStock(), importerShipmentsApi.shipments()])
-    .then(([rows, shipments]) => ({ rows, shipments: shipments.map(asShipment) })),
-  loadFile: (fileId) => cargoStock().then((rows) => fileOf(rows, fileId)),
-  send: (to, items, requestKey) => importerShipmentsApi.send(to, items, requestKey).then(asShipment),
-  byKey: (requestKey) => importerShipmentsApi.byKey(requestKey).then((found) => found && asShipment(found)),
+// Поиск на страницах импортёра — по файлу и клиенту заказа.
+const SEARCH: StockSide['search'] = {
+  label: 'Найти по файлу или клиенту',
+  missing: (query) => `По запросу «${query}» файлов нет`,
+  hint: 'Ищите по имени Excel-файла или клиента.',
 }
 
 // Операция импортёра в виде передачи: решать её некому — сразу «принята», получателя нет.
@@ -171,11 +117,11 @@ export const circulateSide: StockSide = {
   stops: CIRCULATE_STOPS,
   home: paths.importerStock,
   fileHref: paths.importerStockFile,
-  search: cargoSide.search,
+  search: SEARCH,
   empty: { title: 'Кодов пока нет', text: 'Примите передачи логистики в разделе «От логистики»', href: paths.importerShipments(), link: 'Открыть «От логистики»' },
-  load: () => circulateStock().then((rows) => ({ rows, shipments: [] })),
+  load: () => circulateStock().then((rows) => ({ rows })),
   loadFile: (fileId) => circulateStock().then((rows) => fileOf(rows, fileId)),
-  send: (_, items, requestKey) => importerStockApi.circulate(items, requestKey).then(asDone),
+  send: (items, requestKey) => importerStockApi.circulate(items, requestKey).then(asDone),
   byKey: (requestKey) => importerStockApi.circulateByKey(requestKey).then((found) => found && asDone(found)),
 }
 
@@ -207,12 +153,12 @@ export const handoverSide: StockSide = {
   stops: HANDOVER_STOPS,
   home: paths.importerHandover,
   fileHref: paths.importerHandoverFile,
-  search: cargoSide.search,
+  search: SEARCH,
   empty: { title: 'Нет кодов в обороте', text: 'Введите коды в оборот в разделе «Ввод в оборот»', href: paths.importerStock, link: 'Открыть «Ввод в оборот»' },
   toClients: true,
   listed: (row) => row.stock + row.accepted > 0,
-  load: () => handoverStock().then((rows) => ({ rows, shipments: [] })),
+  load: () => handoverStock().then((rows) => ({ rows })),
   loadFile: (fileId) => handoverStock().then((rows) => fileOf(rows, fileId)),
-  send: (_, items, requestKey) => importerStockApi.handOver(items, requestKey).then(asDone),
+  send: (items, requestKey) => importerStockApi.handOver(items, requestKey).then(asDone),
   byKey: (requestKey) => importerStockApi.handOverByKey(requestKey).then((found) => found && asDone(found)),
 }

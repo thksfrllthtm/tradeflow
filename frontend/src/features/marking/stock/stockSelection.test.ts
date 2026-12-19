@@ -175,10 +175,10 @@ describe('позиции передачи', () => {
     expect(sendItems({ '1:5': ' 0012 ' }, rows())).toEqual([{ fileId: 1, sourceRow: 5, count: 12 }])
   })
 
-  it('подпись: карго и позиции без учёта порядка; другое количество, состав или карго — другая подпись', () => {
+  it('подпись: позиции без учёта порядка; другое количество или состав — другая подпись', () => {
     const items = [{ fileId: 1, sourceRow: 5, count: 30 }, { fileId: 2, sourceRow: 3, count: 7 }]
-    expect(requestSign(7, items)).toBe(requestSign(7, [...items].reverse()))
-    expect(new Set([requestSign(7, items), requestSign(8, items), requestSign(7, items.slice(1)), requestSign(7, [{ ...items[0], count: 29 }, items[1]])]).size).toBe(4)
+    expect(requestSign(items)).toBe(requestSign([...items].reverse()))
+    expect(new Set([requestSign(items), requestSign(items.slice(1)), requestSign([{ ...items[0], count: 29 }, items[1]])]).size).toBe(3)
   })
 
   it('нехватка кодов (409): количество уменьшено до остатка, строка без остатка убрана, остальные как были', () => {
@@ -195,22 +195,21 @@ describe('позиции передачи', () => {
   })
 })
 
-describe('карго и ключ запроса в хранилище', () => {
-  it('ключ: та же подпись — тот же ключ, другая — новый; сброс стирает ключ, карго и выбор; «Сбросить» снимает только строки', () => {
+describe('ключ запроса в хранилище', () => {
+  it('ключ: та же подпись — тот же ключ, другая — новый; сброс стирает ключ и выбор; «Сбросить» снимает только строки', () => {
     const first = stockSelection.requestKey('7|1:5:30')
     expect(first).toMatch(/^[A-Za-z0-9_-]{1,64}$/)
     expect(stockSelection.requestKey('7|1:5:30')).toBe(first)
     const second = stockSelection.requestKey('7|1:5:29')
     expect(second).not.toBe(first)
 
-    stockSelection.setCargo({ id: 7, name: 'Урумчи Логистик' })
     stockSelection.pickRows([rows()[0]], true)
     stockSelection.clear()
-    expect([stockSelection.get(), stockSelection.cargo()]).toEqual([{}, { id: 7, name: 'Урумчи Логистик' }])
+    expect([stockSelection.get(), stockSelection.requestKey('7|1:5:29')]).toEqual([{}, second])
 
     stockSelection.pickRows([rows()[0]], true)
     stockSelection.reset()
-    expect([stockSelection.get(), stockSelection.cargo()]).toEqual([{}, null])
+    expect(stockSelection.get()).toEqual({})
     expect(stockSelection.requestKey('7|1:5:29')).not.toBe(second)
   })
 

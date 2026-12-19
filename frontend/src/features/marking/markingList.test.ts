@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingFileSummary, MarkingRow } from './markingApi'
-import { orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderStages, orderStatus, pageOrder, scopeCounts, stageDetails, waitingRows } from './markingList'
+import { CARGO_STAGE_TITLES, cargoBadge, cargoStageDetails, cargoStages, orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderStages, orderStatus, pageOrder, scopeCounts, stageDetails, waitingRows } from './markingList'
 
 // waiting по умолчанию — rows − ready (как у неотправленного заказа); задан явно — берётся он.
 const item = (extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
   id: 1, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 10, ready: 10, waiting: Math.max(0, (extra.rows ?? 10) - (extra.ready ?? 10)), ask: 0, checked: false, remarks: 0,
   checkedRows: 0, sent: 0, processing: 0, received: 0, rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina', clientId: 3, clientName: 'Alina',
-  createdAt: '2026-11-28T10:00:00Z', updatedAt: '2026-11-28T10:00:00Z', aiSkipped: false, shipped: 0, shippedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, importerId: null, importerName: '', free: false, ...extra,
+  createdAt: '2026-11-28T10:00:00Z', updatedAt: '2026-11-28T10:00:00Z', aiSkipped: false, shipped: 0, shippedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, cargoAccepted: 0, importerId: null, importerName: '', free: false, ...extra,
 })
 // Все строки созданы, модерированы и получили коды (маркировки получены), карго ничего не отправлено.
 const finished = (rows = 10) => item({ rows, ready: rows, checkedRows: rows, sent: rows, processing: rows, received: rows })
@@ -34,6 +34,35 @@ describe('orderStages', () => {
 
   it('сделано больше строк (рассинхрон) — ограничено числом строк', () => {
     expect(orderStages(item({ rows: 5, ready: 7, processing: 9 })).slice(0, 3)).toEqual([{ done: 5, total: 5 }, { done: 5, total: 5 }, { done: 5, total: 5 }])
+  })
+})
+
+describe('этапы и статус логистики (cargo)', () => {
+  it('четыре этапа «сделано/всего строк»: принято логистикой, у импортёра, в обороте, у клиента; части в «сделано» не входят', () => {
+    expect(CARGO_STAGE_TITLES).toEqual(['Принято', 'У импортёра', 'Введены в оборот', 'У клиента'])
+    expect(cargoStages(item({ rows: 6, cargoAccepted: 5, cargoWaiting: 1, importer: 3, importerPart: 1, circulated: 2, circulatedPart: 2, handed: 1, handedPart: 1 })))
+      .toEqual([{ done: 5, total: 6 }, { done: 3, total: 6 }, { done: 2, total: 6 }, { done: 1, total: 6 }])
+    // Этапы клиента логистике не нужны: модерация, нанесение и отправка на её этапы не влияют.
+    expect(cargoStages(item({ rows: 4, ready: 4, checkedRows: 4, sent: 4, received: 4, applied: 4, shipped: 4 })))
+      .toEqual([{ done: 0, total: 4 }, { done: 0, total: 4 }, { done: 0, total: 4 }, { done: 0, total: 4 }])
+  })
+
+  it('сделано больше строк (рассинхрон) или меньше нуля — в пределах 0…строк', () => {
+    expect(cargoStages(item({ rows: 3, cargoAccepted: 5, importer: -1, circulated: 3, handed: 9 })))
+      .toEqual([{ done: 3, total: 3 }, { done: 0, total: 3 }, { done: 3, total: 3 }, { done: 3, total: 3 }])
+  })
+
+  it('подсказки: «Этап: N из M строк», у дошедших частично — «частично: K»; у «Принято» частей нет', () => {
+    expect(cargoStageDetails(item({ rows: 5, cargoAccepted: 4, importer: 2, importerPart: 1, circulated: 1, circulatedPart: 0, handed: 0, handedPart: 2 }))).toEqual([
+      'Принято: 4 из 5 строк', 'У импортёра: 2 из 5 строк · частично: 1', 'Введены в оборот: 1 из 5 строк', 'У клиента: 0 из 5 строк · частично: 2',
+    ])
+    expect(cargoStageDetails(item({ rows: 1, cargoAccepted: 1 }))[0]).toBe('Принято: 1 из 1 строки')
+  })
+
+  it('статус: есть строки, ждущие приёмки, — «Ждёт приёмки: N» (warn), иначе «Принято» (ok)', () => {
+    expect(cargoBadge(item({ cargoWaiting: 3, cargoAccepted: 2 }))).toEqual({ tone: 'warn', label: 'Ждёт приёмки: 3' })
+    expect(cargoBadge(item({ cargoWaiting: 0, cargoAccepted: 2 }))).toEqual({ tone: 'ok', label: 'Принято' })
+    expect(cargoBadge(item())).toEqual({ tone: 'ok', label: 'Принято' })
   })
 })
 

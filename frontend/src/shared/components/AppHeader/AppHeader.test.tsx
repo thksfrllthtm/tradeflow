@@ -63,27 +63,17 @@ describe('AppHeader: поставщик', () => {
 })
 
 describe('AppHeader: карго', () => {
-  it('в шапке только «От клиентов», «Склад», «Импортёрам» и профиль: без «Главной», «Маркировок», групп разделов и «Справочника»', () => {
-    render(<AppHeader user={user('cargo')} section="markingShipments" onLogout={() => {}} />)
+  it('в шапке только «Маркировки» (текущая) и профиль: без «Главной», групп разделов и «Справочника»', () => {
+    render(<AppHeader user={user('cargo')} section="marking" onLogout={() => {}} />)
 
     const links = within(screen.getByRole('navigation', { name: 'Разделы' })).getAllByRole('link')
-    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
-      ['От клиентов', '/marking/shipments'], ['Склад', '/marking/cargo-stock'], ['Импортёрам', '/marking/cargo-stock/transfers'],
-    ])
-    expect(screen.getByRole('link', { name: 'От клиентов' }).getAttribute('aria-current')).toBe('page')
-    expect(screen.getByRole('link', { name: 'Склад' }).getAttribute('aria-current')).toBeNull()
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['Маркировки', '/marking']])
+    expect(screen.getByRole('link', { name: 'Маркировки' }).getAttribute('aria-current')).toBe('page')
     expect(screen.queryByRole('link', { name: 'Главная' })).toBeNull()
-    expect(screen.queryByRole('link', { name: 'Маркировки' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'От логистики' })).toBeNull()
     expect(screen.queryByRole('button', { name: /Коды ТН ВЭД|Инструменты|Администрирование/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /Справочник/ })).toBeNull()
     expect(screen.getByRole('button', { name: /Профиль/ })).toBeTruthy()
-  })
-
-  it('открыт склад карго — отмечен «Склад»', () => {
-    render(<AppHeader user={user('cargo')} section="cargoStock" onLogout={() => {}} />)
-
-    expect(screen.getByRole('link', { name: 'Склад' }).getAttribute('aria-current')).toBe('page')
   })
 
   it.each(['admin', 'invoicer', 'importer', 'moderator'] as const)('%s не видит «Склад» и «Передачи»', (role) => {

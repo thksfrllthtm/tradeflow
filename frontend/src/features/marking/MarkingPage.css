@@ -122,6 +122,9 @@
 .mk-transfer-note { color: var(--tf-text); }
 .mk-transfer-items li { overflow-wrap: anywhere; }
 .mk-transfer-waybill { align-self: flex-start; font-size: var(--fs-xs); }
+/* Логист: «Принять» и «Отклонить» под строкой передачи, «Принять всё оставшееся» под списком. */
+.mk-transfer-acts { display: flex; gap: 8px; margin: 4px 0 6px; }
+.mk-transfer-all { align-self: flex-start; }
 /* «Скрыть панель» — внизу панели, под линией, тихая ссылка. */
 .mk-side-foot { flex: none; padding: 8px 12px; border-top: 1px solid var(--tf-border-inner); font-size: var(--fs-xs); }
 .mk-side-foot .button-link { color: var(--tf-text-2); }

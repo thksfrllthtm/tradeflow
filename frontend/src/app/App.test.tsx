@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authApi } from '@/features/auth/authApi'
 import { Role, User } from '@/shared/types/user'
 import { stockSelection } from '@/features/marking/stock/stockSelection'
-import { navigate, paths } from '@/shared/router/router'
 import { App, internalPath } from './App'
 
 const client: User = { id: 1, name: 'Тест', email: 'test@example.com', role: 'client' }
@@ -14,14 +13,12 @@ vi.mock('@/features/auth/authApi', () => ({ authApi: { me: vi.fn(), logout: vi.f
 vi.mock('@/features/auth/LoginPage', () => ({ LoginPage: ({ onLogin }: { onLogin: (user: User) => void }) => <button onClick={() => onLogin(client)}>Войти</button> }))
 vi.mock('@/features/home/HomePage', () => ({ HomePage: () => <p>Главная</p> }))
 vi.mock('@/features/marking/MarkingListPage', () => ({ MarkingListPage: () => <p>Список маркировок</p> }))
-vi.mock('@/features/marking/stock/TransfersPage', () => ({
-  CargoTransfersPage: () => <p>Передачи импортёрам</p>, ImporterShipmentsPage: () => <p>Передачи от карго</p>,
-}))
-// Заглушки «Склада» называют сторону: карго или импортёр (ввод в оборот, передача клиенту).
-const SIDES: Record<string, string> = { cargoStock: 'карго', importerStock: 'ввода в оборот', importerHandover: 'передачи клиенту' }
+vi.mock('@/features/marking/MarkingPage', () => ({ MarkingPage: ({ fileId }: { fileId: number }) => <p>Заказ {fileId}</p> }))
+vi.mock('@/features/marking/stock/TransfersPage', () => ({ ImporterShipmentsPage: () => <p>Передачи от карго</p> }))
+// Заглушки «Склада» называют сторону импортёра: ввод в оборот или передача клиенту.
+const SIDES: Record<string, string> = { importerStock: 'ввода в оборот', importerHandover: 'передачи клиенту' }
 vi.mock('@/features/marking/stock/StockFilePage', () => ({ StockFilePage: ({ fileId, side }: { fileId: number; side: { section: string } }) => <p>Файл склада {SIDES[side.section]} {fileId}</p> }))
 vi.mock('@/features/marking/stock/StockPage', () => ({ StockPage: ({ onLogout, side }: { onLogout: () => void; side: { section: string } }) => <><p>Склад {SIDES[side.section]}</p><button onClick={onLogout}>Выйти</button></> }))
-vi.mock('@/features/marking/MarkingShipmentsPage', () => ({ MarkingShipmentsPage: () => <p>Передачи карго</p> }))
 
 const me = vi.mocked(authApi.me)
 
@@ -110,48 +107,24 @@ describe('App: перенаправления клиента', () => {
 })
 
 describe('App: перенаправления карго', () => {
-  it.each(['/', '/marking', '/marking/12', '/marking/stock', '/marking/stock/12', '/marking/stock/transfers', '/marking/importer-shipments', '/estimates/goods', '/decisions', '/marking-rules', '/нет-такой'])('карго на %s — в передачах', async (path) => {
+  // Старые страницы логиста («От клиентов», «Склад», «Импортёрам») убраны: их адреса тоже ведут в список маркировок.
+  it.each(['/', '/marking/stock', '/marking/stock/12', '/marking/stock/transfers', '/marking/importer-shipments', '/estimates/goods', '/decisions', '/marking-rules', '/нет-такой',
+    '/marking/shipments', '/marking/cargo-stock', '/marking/cargo-stock/12', '/marking/cargo-stock/transfers'])('карго на %s — в списке маркировок', async (path) => {
     await open(path, 'cargo')
-    expect(await screen.findByText('Передачи карго')).toBeTruthy()
-    expect(window.location.pathname).toBe('/marking/shipments')
+    expect(await screen.findByText('Список маркировок')).toBeTruthy()
+    expect(window.location.pathname).toBe('/marking')
   })
 
-  it('карго на /marking/shipments — остаётся', async () => {
-    await open('/marking/shipments', 'cargo')
-    expect(await screen.findByText('Передачи карго')).toBeTruthy()
-    expect(window.location.pathname).toBe('/marking/shipments')
+  it('карго на /marking — остаётся', async () => {
+    await open('/marking', 'cargo')
+    expect(await screen.findByText('Список маркировок')).toBeTruthy()
+    expect(window.location.pathname).toBe('/marking')
   })
 
-  it('карго на /marking/cargo-stock — на своём складе', async () => {
-    await open('/marking/cargo-stock', 'cargo')
-    expect(await screen.findByText('Склад карго')).toBeTruthy()
-    expect(window.location.pathname).toBe('/marking/cargo-stock')
-  })
-
-  it('карго на /marking/cargo-stock/12 — в файле своего склада', async () => {
-    await open('/marking/cargo-stock/12', 'cargo')
-    expect(await screen.findByText('Файл склада карго 12')).toBeTruthy()
-    expect(window.location.pathname).toBe('/marking/cargo-stock/12')
-  })
-
-  it.each(['/marking/cargo-stock/transfers', '/marking/cargo-stock/transfers?id=5&status=rejected'])('карго на %s — в передачах импортёрам', async (path) => {
-    await open(path, 'cargo')
-    expect(await screen.findByText('Передачи импортёрам')).toBeTruthy()
-    expect(window.location.pathname + window.location.search).toBe(path)
-  })
-
-  it('переход «Склад» → «Импортёрам» → «Склад» не сбрасывает выбор кодов', async () => {
-    await open('/marking/cargo-stock', 'cargo')
-    await screen.findByText('Склад карго')
-    act(() => stockSelection.add([{ fileId: 1, sourceRow: 5, count: 10 }]))
-
-    act(() => navigate(paths.cargoTransfers({ id: 5 })))
-    await screen.findByText('Передачи импортёрам')
-    act(() => navigate(paths.cargoStock))
-    await screen.findByText('Склад карго')
-
-    expect(stockSelection.get()).toEqual({ '1:5': '10' })
-    act(() => stockSelection.reset())
+  it('карго на /marking/12 — на странице заказа', async () => {
+    await open('/marking/12', 'cargo')
+    expect(await screen.findByText('Заказ 12')).toBeTruthy()
+    expect(window.location.pathname).toBe('/marking/12')
   })
 })
 
@@ -181,7 +154,7 @@ describe('App: ввод в оборот и передача клиенту — �
 
   it.each([
     ['admin', '/marking/importer-stock', '/'], ['invoicer', '/marking/importer-handover', '/'], ['moderator', '/marking/importer-stock/12', '/'],
-    ['client', '/marking/importer-handover/12', '/marking'], ['cargo', '/marking/importer-stock', '/marking/shipments'],
+    ['client', '/marking/importer-handover/12', '/marking'], ['cargo', '/marking/importer-stock', '/marking'],
   ] as [Role, string, string][])('%s на %s — на стартовой', async (role, path, start) => {
     await open(path, role)
     await waitFor(() => expect(window.location.pathname).toBe(start))
@@ -199,29 +172,26 @@ describe('App: склад и передачи — не для сотрудник
     await open(path, role)
     expect(await screen.findByText('Главная')).toBeTruthy()
     expect(window.location.pathname).toBe('/')
-    expect(screen.queryByText('Склад карго')).toBeNull()
-    expect(screen.queryByText('Передачи импортёрам')).toBeNull()
-    expect(screen.queryByText(/Файл склада/)).toBeNull()
-    expect(screen.queryByText('Передачи карго')).toBeNull()
+    expect(screen.queryByText(/Склад|Файл склада/)).toBeNull()
   })
 })
 
 describe('App: выход сбрасывает выбор кодов на складе', () => {
   it.each(['кнопка «Выйти»', 'сессия истекла'])('%s — выбор пуст', async (way) => {
-    await open('/marking/cargo-stock', 'cargo')
-    await screen.findByText('Склад карго')
+    await open('/marking/importer-stock', 'importer')
+    await screen.findByText('Склад ввода в оборот')
     stockSelection.add([{ fileId: 1, sourceRow: 5, count: 10 }])
 
     if (way === 'сессия истекла') window.dispatchEvent(new Event('tradeflow-session-expired'))
     else screen.getByRole('button', { name: 'Выйти' }).click()
 
-    await waitFor(() => expect(screen.queryByText('Склад карго')).toBeNull())
+    await waitFor(() => expect(screen.queryByText('Склад ввода в оборот')).toBeNull())
     expect(stockSelection.get()).toEqual({})
   })
 })
 
 describe('App: адрес возврата — только внутренний путь', () => {
-  it.each(['/marking/cargo-stock', '/marking/cargo-stock/transfers?id=5&status=rejected', '/marking?next=https://evil.example'])('%s — как есть', (path) => {
+  it.each(['/marking/importer-stock', '/marking/importer-shipments?id=5&status=rejected', '/marking?next=https://evil.example'])('%s — как есть', (path) => {
     expect(internalPath(path)).toBe(path)
   })
 

@@ -8,13 +8,6 @@ import { CodeCounts } from './stockModel'
 type Stop = keyof CodeCounts
 export type Stops = readonly { key: Stop; title: string; short: string; caption: string; head: string }[]
 
-// Склад карго: у карго → ждут приёмки импортёром → у импортёра.
-export const CARGO_STOPS: Stops = [
-  { key: 'stock', title: 'У логистики', short: 'у логистики', caption: 'можно отправить', head: 'У логистики' },
-  { key: 'sent', title: 'Ждут приёмки', short: 'ждут', caption: 'импортёр ещё не ответил', head: 'Ждут' },
-  { key: 'accepted', title: 'У импортёра', short: 'у импортёра', caption: 'приняты', head: 'У импортёра' },
-]
-
 // Импортёр: у импортёра → в обороте → передано клиенту. Цвет — у остановки, с которой работает страница (stock):
 // «Ввод в оборот» — коды у импортёра, «Передача клиенту» — коды в обороте (stockSide раскладывает строки так же).
 const HANDED = { key: 'accepted', title: 'Передано клиенту', short: 'передано', caption: 'у клиента', head: 'Передано' } as const

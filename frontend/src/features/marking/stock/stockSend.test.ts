@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { Shipment, StockRow } from '../shipmentsApi'
-import { fromFilesText, inFilesText, inRowsText, sendFiles, sendResult, sentText } from './stockSend'
+import { StockRow } from '../shipmentsApi'
+import { fromFilesText, inFilesText, inRowsText, sendFiles } from './stockSend'
 
 const stockRow = (fileId: number, sourceRow: number, stock: number, fileCreatedAt: string): StockRow =>
   ({ fileId, sourceRow, stock, fileName: `файл ${fileId}.xlsx`, fileCreatedAt, name: '', article: '', sizes: '', sent: 0, accepted: 0 })
@@ -24,36 +24,11 @@ describe('состав передачи: «целиком» или «весь о
 })
 
 describe('подписи с окончаниями', () => {
-  it.each([[1, '1 код отправлен'], [2, '2 кода отправлены'], [5, '5 кодов отправлены'], [21, '21 код отправлен'], [1500, '1 500 кодов отправлены']])('%i — «%s»', (count, text) => {
-    expect(sentText(count)).toBe(text)
-  })
-
   it.each([[1, 'из 1 файла'], [2, 'из 2 файлов'], [5, 'из 5 файлов'], [21, 'из 21 файла']])('%i — «%s»', (count, text) => {
     expect(fromFilesText(count)).toBe(text)
   })
 
   it.each([[1, 'в 1 файле', 'в 1 строке'], [2, 'в 2 файлах', 'в 2 строках'], [5, 'в 5 файлах', 'в 5 строках'], [11, 'в 11 файлах', 'в 11 строках']])('%i — «%s», «%s»', (count, files, rows) => {
     expect([inFilesText(count), inRowsText(count)]).toEqual([files, rows])
-  })
-})
-
-describe('итог отправки', () => {
-  const shipment = (extra: Partial<Shipment>): Shipment => ({
-    id: 9, status: 'sent', note: '', clientId: 3, clientName: '', cargoId: 7, cargoName: 'Урумчи Логистик', codeCount: 65, createdAt: '2026-12-14T08:00:00Z',
-    decidedAt: null, items: [], rejectedBySystem: false, cargoDeleted: false, ...extra,
-  })
-
-  it('отправлена — «N кодов отправлены логистике Имя»', () => {
-    expect(sendResult(shipment({}))).toEqual({ tone: 'ok', title: '65 кодов отправлены логистике Урумчи Логистик', note: 'Логистика примет или отклонит передачу. Ответ появится в списке передач.' })
-    expect(sendResult(shipment({ codeCount: 1 })).title).toBe('1 код отправлен логистике Урумчи Логистик')
-  })
-
-  it('повтор вернул уже решённую передачу — её настоящий статус, а не «отправлены»', () => {
-    expect(sendResult(shipment({ status: 'accepted' }))).toEqual({ tone: 'ok', title: 'Логистика Урумчи Логистик уже приняла эту передачу, 65 кодов', note: 'Коды у логистики.' })
-    expect(sendResult(shipment({ status: 'rejected', note: 'Не тот рейс' }))).toEqual({ tone: 'error', title: 'Логистика Урумчи Логистик отклонила эту передачу, 65 кодов вернулись на склад', note: 'Причина: «Не тот рейс»' })
-    expect(sendResult(shipment({ status: 'rejected', rejectedBySystem: true, codeCount: 1 }))).toEqual({ tone: 'error', title: 'Передача отклонена, 1 код вернулся на склад', note: '' })
-    // Причину системы пишет сервер («Карго удалён», «Карго отключён») — в заголовке с маленькой буквы, без кавычек и строки «Причина».
-    expect(sendResult(shipment({ status: 'rejected', rejectedBySystem: true, note: 'Логистика отключена' }))).toEqual({ tone: 'error', title: 'Передача отклонена: логистика отключена, 65 кодов вернулись на склад', note: '' })
-    expect(sendResult(shipment({ status: 'accepted', cargoDeleted: true })).title).toBe('Логистика Урумчи Логистик (удалён) уже приняла эту передачу, 65 кодов')
   })
 })

@@ -85,7 +85,6 @@ describe('«Ввод в оборот»', () => {
     expect(names('Файлы, введённые в оборот полностью')).toEqual([FILES[2][0], FILES[3][0]])
     expect(screen.getByRole('link', { name: FILES[1][0] }).getAttribute('href')).toBe('/marking/importer-stock/1')
     expect(screen.queryByRole('region', { name: 'Передачи' })).toBeNull()
-    expect(document.querySelector('.stk-layout')?.classList.contains('solo')).toBe(true)
     noOtherApi()
   })
 

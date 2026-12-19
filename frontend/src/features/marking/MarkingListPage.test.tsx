@@ -36,7 +36,7 @@ const local = (...parts: [number, number, number, number, number]) => new Date(.
 const summary = (extra: Partial<MarkingFileSummary> & { id: number; name: string }): MarkingFileSummary => ({
   sheet: '', rows: 1, ready: 1, waiting: Math.max(0, (extra.rows ?? 1) - (extra.ready ?? 1)), ask: 0, checked: false, remarks: 0, checkedRows: 0, sent: 0, processing: 0, received: 0,
   rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Создатель', clientId: 3, clientName: 'Alina', createdAt: local(2026, 10, 28, 10, 0), updatedAt: '', aiSkipped: false,
-  shipped: 0, shippedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, importerId: null, importerName: '', free: false, ...extra,
+  shipped: 0, shippedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, cargoAccepted: 0, importerId: null, importerName: '', free: false, ...extra,
 })
 
 // Новые сверху: нужно действие; в работе; на модерации; маркировки получены (прошлый год, клиента нет).
@@ -882,5 +882,80 @@ describe('MarkingListPage: закрепление заказов за импор
       expect(importerCell('свободен.xlsx').querySelector('.status-dot')?.textContent).toBe('Свободен')
       expect(within(importerCell('свободен.xlsx')).queryByRole('button', { name: 'Взять в работу' })).toBeNull()
     })
+  })
+})
+
+describe('MarkingListPage: логистика (cargo)', () => {
+  // id 7 — как у создателя заказов из summary: корзины нет и у «своего» заказа.
+  const cargo: User = { ...admin, role: 'cargo' }
+  // Заказ 21: 5 строк логистики, 2 ждут приёмки, 3 принято, у импортёра 1 (и 1 частично); заказ 20: всё принято, 1 у клиента.
+  const cargoList = () => [
+    summary({ id: 21, name: 'кеды.xlsx', clientName: 'ИП Сёмин', rows: 5, ready: 5, checkedRows: 5, sent: 5, received: 5, cargoWaiting: 2, cargoAccepted: 3, importer: 1, importerPart: 1 }),
+    summary({ id: 20, name: 'сапоги.xlsx', rows: 2, ready: 2, checkedRows: 2, sent: 2, received: 2, cargoAccepted: 2, importer: 2, circulated: 2, handed: 1, handedPart: 1, createdAt: local(2026, 10, 27, 18, 30) }),
+  ]
+
+  it('8 колонок: №, Клиент, Файл, Принято, У импортёра, Введены в оборот, У клиента, Статус — без «Внимания» и удаления', async () => {
+    files.mockResolvedValue(cargoList())
+    await openList(cargo, 'кеды.xlsx')
+
+    expect(screen.getAllByRole('columnheader').map((head) => head.textContent?.replace(/\u00AD/g, ''))).toEqual(['№', 'Клиент', 'Файл', 'Принято', 'У импортёра', 'Введены в оборот', 'У клиента', 'Статус'])
+    expect([...row('кеды.xlsx').cells].map((td) => td.className)).toEqual(['mkl-num-col', 'mkl-client-col', 'mkl-file-col', 'mkl-stage-col', 'mkl-stage-col', 'mkl-stage-col', 'mkl-stage-col', 'mkl-state-col'])
+    expect(row('кеды.xlsx').querySelector('td.mkl-client-col')?.textContent).toBe('ИП Сёмин')
+    expect(within(row('кеды.xlsx')).getByText('5 строк · 28.11, 10:00')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'кеды.xlsx' }).getAttribute('href')).toBe('/marking/21')
+    expect(screen.queryByRole('button', { name: 'Удалить заказ' })).toBeNull()
+  })
+
+  it('этапы — по строкам логистики: принято (cargoAccepted), у импортёра, в обороте, у клиента; подсказки с частями', async () => {
+    files.mockResolvedValue(cargoList())
+    await openList(cargo, 'кеды.xlsx')
+
+    expect(stageCells('кеды.xlsx')).toEqual(['3 60%', '1 20%', '0 0%', '0 0%'])
+    expect(stageCells('сапоги.xlsx')).toEqual(['2 100%', '2 100%', '2 100%', '1 50%'])
+    expect(stageTips('кеды.xlsx')).toEqual(['Принято: 3 из 5 строк', 'У импортёра: 1 из 5 строк · частично: 1', 'Введены в оборот: 0 из 5 строк', 'У клиента: 0 из 5 строк'])
+  })
+
+  it('статус: строки ждут приёмки — «Ждёт приёмки: N» (warn), иначе «Принято» (ok)', async () => {
+    files.mockResolvedValue(cargoList())
+    await openList(cargo, 'кеды.xlsx')
+
+    const badge = (name: string) => row(name).querySelector('td.mkl-state-col .badge') as HTMLElement
+    expect(badge('кеды.xlsx').textContent).toBe('Ждёт приёмки: 2')
+    expect(badge('кеды.xlsx').className).toBe('badge warn')
+    expect(badge('сапоги.xlsx').textContent).toBe('Принято')
+    expect(badge('сапоги.xlsx').className).toBe('badge ok')
+  })
+
+  it('нет кнопки создания, поля файла, вкладок статусов и «N строк ждут ответа»; поиск есть', async () => {
+    files.mockResolvedValue(cargoList())
+    await openList(cargo, 'кеды.xlsx')
+
+    expect(screen.queryByRole('button', { name: 'Создать заказ на маркировку' })).toBeNull()
+    expect(document.querySelector('input[type=file]')).toBeNull()
+    expect(screen.queryByRole('radiogroup', { name: 'Заказы' })).toBeNull()
+    expect(screen.queryByRole('radiogroup', { name: 'Списки заказов' })).toBeNull()
+    expect(document.querySelector('.mkl-waiting')).toBeNull()
+    expect(screen.getByLabelText('Поиск заказов')).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(clients).not.toHaveBeenCalled()
+    expect(employees).not.toHaveBeenCalled()
+  })
+
+  it('поиск по клиенту — только его заказы', async () => {
+    files.mockResolvedValue(cargoList())
+    const { user } = await openList(cargo, 'кеды.xlsx')
+
+    await user.type(screen.getByLabelText('Поиск заказов'), 'Сёмин')
+
+    expect(bodyRows()).toEqual(['кеды.xlsx'])
+  })
+
+  it('пустой список — «Передач от клиентов пока нет» на всю ширину таблицы', async () => {
+    files.mockResolvedValue([])
+    render(<MarkingListPage user={cargo} onLogout={() => undefined} />)
+
+    const empty = await screen.findByText('Передач от клиентов пока нет')
+    expect(empty.closest('td')?.colSpan).toBe(8)
+    expect(screen.queryByText('Заказов пока нет')).toBeNull()
   })
 })

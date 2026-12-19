@@ -78,6 +78,8 @@ export type MarkingFile = MarkingResult & {
 // shipped, shippedPart — строк, у которых в передачах карго все коды и часть кодов; importer, importerPart — все
 // и часть кодов принял импортёр; circulated, circulatedPart — все и часть кодов введены в оборот; handed, handedPart —
 // все и часть кодов переданы клиенту; applied — строк, коды которых владелец отметил нанесёнными.
+// Логистике (cargo) rows — строк из её передач (кроме отклонённых), cargoWaiting и cargoAccepted — из них ждут приёмки
+// и приняты (остальным и старому серверу — 0).
 export type MarkingFileSummary = {
   id: number
   name: string
@@ -111,6 +113,8 @@ export type MarkingFileSummary = {
   handed: number
   handedPart: number
   applied: number
+  cargoWaiting: number
+  cargoAccepted: number
 } & MarkingAssignee
 // Переключатели моделей ИИ маркировок; available: false — у сервера нет ключа. models — из чего можно выбрать
 // модель слота (старый сервер не присылает — выбора нет). photo — вид обуви по фото («Оценить по фото»); у photo
@@ -129,6 +133,7 @@ const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFil
   createdBy: item.createdBy ?? null, returnedAt: item.returnedAt ?? null, createdByName: item.createdByName ?? '', clientId: item.clientId ?? null, clientName: item.clientName ?? '', createdAt: item.createdAt ?? '', updatedAt: item.updatedAt ?? '', aiSkipped: item.aiSkipped ?? false,
   shipped: item.shipped ?? 0, shippedPart: item.shippedPart ?? 0, importer: item.importer ?? 0, importerPart: item.importerPart ?? 0,
   circulated: item.circulated ?? 0, circulatedPart: item.circulatedPart ?? 0, handed: item.handed ?? 0, handedPart: item.handedPart ?? 0, applied: item.applied ?? 0,
+  cargoWaiting: item.cargoWaiting ?? 0, cargoAccepted: item.cargoAccepted ?? 0,
   importerId: item.importerId ?? null, importerName: item.importerName ?? '', free: item.free ?? false,
 })
 

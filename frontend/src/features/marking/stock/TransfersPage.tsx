@@ -3,28 +3,23 @@ import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button } from '@/shared/components/Button/Button'
 import { Toast } from '@/shared/components/Toast/Toast'
-import { ArrowLeftIcon } from '@/shared/components/icons'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
-import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
 import { navigate, paths, useSearch } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { RejectDialog } from '../MarkingPage'
 import { ImporterShipment, importerShipmentsApi } from '../importerShipmentsApi'
-import { Shipment, ShipmentItem, ShipmentStatus, StockRow } from '../shipmentsApi'
+import { Shipment, ShipmentItem, ShipmentStatus } from '../shipmentsApi'
 import { ShipmentBadge } from './ShipmentBadge'
-import { RejectedNotice, cargoLabel, codesText, dateTimeText, filesText, reasonText, rejectedState } from './stockModel'
-import { Recipient, TO_IMPORTER } from './stockSend'
-import { stockSelection } from './stockSelection'
-import { asShipment, cargoRow } from './stockSide'
+import { cargoLabel, codesText, dateTimeText, filesText, reasonText } from './stockModel'
 import '@/shared/styles/list-page.css'
 import '../MarkingStock.css'
 import './Stock.css'
 
 type Filter = 'all' | ShipmentStatus
 type Section = ComponentProps<typeof AppHeader>['section']
-// Общее у передач карго импортёру и входящих передач импортёра.
+// Что «Передачам» нужно от передачи.
 type Transfer = Pick<Shipment, 'id' | 'status' | 'note' | 'rejectedBySystem' | 'codeCount' | 'createdAt' | 'decidedAt' | 'items'>
 
 // Чем различаются «Передачи» сторон: шапка, адрес, кто на другой стороне, что загрузить и что сказать о передаче.
@@ -32,8 +27,6 @@ type Side<T extends Transfer, D extends { shipments: T[] }> = {
   section: Section
   title: string
   path: (query: { id?: number; status?: ShipmentStatus }) => string
-  // Ссылка назад над заголовком.
-  back?: { href: string; label: string }
   // Карточка «передач не было».
   empty: ReactNode
   // Столбец другой стороны и её имя у передачи.
@@ -66,56 +59,6 @@ const addressOf = (path: Side<Transfer, { shipments: Transfer[] }>['path'], id: 
 // Обычный клик без клавиш — переход внутри страницы; Ctrl/⌘ и средняя кнопка — новая вкладка, как у ссылки.
 const plainClick = (event: MouseEvent) => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
 
-// Что сказать отправителю о передаче и можно ли отправить её снова; to — получатель (карго или импортёр).
-function senderText(shipment: Shipment, notice: RejectedNotice | undefined, to: Recipient) {
-  if (shipment.status === 'sent') return `${to.nom} примет или отклонит передачу. Отменить её нельзя.`
-  if (shipment.status === 'accepted') return `Коды у ${to.gen}.`
-  if (!notice) return 'Коды этой передачи уже отправлены снова или их больше нет на складе.'
-  const other = shipment.rejectedBySystem || shipment.cargoDeleted
-  const another = to.fem ? 'другой' : 'другому'
-  const text = other ? `Коды вернулись на склад, их можно отправить ${another} ${to.dat}.` : `Коды вернулись на склад, их можно отправить снова ${to.fem ? 'этой' : 'этому'} или ${another} ${to.dat}.`
-  if (notice.codes >= shipment.codeCount) return text
-  const left = `Сейчас на складе ${formatRuNumber(notice.codes)} из ${formatRuNumber(shipment.codeCount)} ${plural(shipment.codeCount, 'кода', 'кодов', 'кодов')} этой передачи`
-  return `${text} ${left} — снова ${plural(notice.codes, 'уйдёт только он', 'уйдут только они', 'уйдут только они')}.`
-}
-
-type SentData = { shipments: Shipment[]; pending: Map<number, RejectedNotice> }
-
-// Передачи отправителя и его склад → ждущие «Отправить снова» по номеру передачи.
-const withPending = ([shipments, rows]: [Shipment[], StockRow[]]): SentData =>
-  ({ shipments, pending: new Map(rejectedState(shipments, rows).pending.map((notice) => [notice.shipment.id, notice])) })
-
-// Отправитель — карго: получатель — в cargo* передачи; у отклонённой, коды которой вернулись на склад
-// (home), — «Отправить снова»: коды добавляются к выбору «Склада» (он один на вкладку) и открывается «Склад».
-function senderSide(section: Section, title: string, path: Side<Shipment, SentData>['path'], home: string, to: Recipient, load: () => Promise<SentData>): Side<Shipment, SentData> {
-  return {
-    section,
-    title,
-    path,
-    back: { href: home, label: 'Склад' },
-    empty: <>
-      <h2>Передач ещё не было</h2>
-      <p>{`Отправьте коды ${to.dat}, и здесь появится ответ: принято или отклонено.`}</p>
-      <Link className="secondary stk-button-link" href={home}>Открыть «Склад»</Link>
-    </>,
-    who: to.nom,
-    label: cargoLabel,
-    load,
-    detail: (shipment, { pending }) => {
-      const notice = pending.get(shipment.id)
-      return <>
-        <p className="stk-tr-text">{senderText(shipment, notice, to)}</p>
-        {notice && <Button onClick={() => { stockSelection.add(notice.items); navigate(home) }}>Отправить снова</Button>}
-      </>
-    },
-  }
-}
-
-// Передачи карго импортёру и склад карго — в общем виде (stockSide).
-const cargoTransfers = senderSide('cargoTransfers', 'Передачи импортёрам', paths.cargoTransfers, paths.cargoStock, TO_IMPORTER,
-  () => Promise.all([importerShipmentsApi.shipments(), importerShipmentsApi.stock()])
-    .then(([shipments, rows]) => withPending([shipments.map(asShipment), rows.map(cargoRow)])))
-
 const IMPORTER_TEXT: Record<ShipmentStatus, string> = {
   sent: 'Примите передачу или отклоните её с причиной.',
   accepted: 'Коды у вас.',
@@ -135,11 +78,6 @@ const importerTransfers: Side<ImporterShipment, { shipments: ImporterShipment[] 
   label: cargoLabel,
   load: () => importerShipmentsApi.shipments().then((shipments) => ({ shipments })),
   detail: (shipment, _, reload) => <ImporterDecision shipment={shipment} reload={reload} />,
-}
-
-// «Передачи» карго импортёрам.
-export function CargoTransfersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
-  return <TransfersView user={user} onLogout={onLogout} side={cargoTransfers} />
 }
 
 // «Передачи» импортёра — входящие от карго; ждущую он принимает или отклоняет.
@@ -199,7 +137,6 @@ function TransfersView<T extends Transfer, D extends { shipments: T[] }>({ user,
     <AppHeader user={user} section={side.section} onLogout={onLogout} />
     <section className="directory-page stk-page stk-tr-page">
       <header className="stk-tr-head">
-        {side.back && <Link className="stk-back" href={side.back.href}><ArrowLeftIcon size={14} />{side.back.label}</Link>}
         <h1>{side.title}</h1>
       </header>
       {failed ? <Alert action={<Button variant="secondary" size="sm" onClick={() => void load()}>Повторить</Button>}>Не удалось загрузить передачи</Alert>

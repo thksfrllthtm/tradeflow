@@ -19,7 +19,7 @@ import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { User, isAdmin, onlyMarking } from '@/shared/types/user'
 import { MarkingClient, MarkingFileSummary, markingApi } from './markingApi'
-import { OrderScope, OrderStatus, STAGE_TITLES, orderAttention, orderBadge, orderCounts, orderDraft, orderInScope, orderMatches, orderStages, orderStatus, scopeCounts, stageDetails } from './markingList'
+import { CARGO_STAGE_TITLES, OrderScope, OrderStage, OrderStatus, STAGE_TITLES, cargoBadge, cargoStageDetails, cargoStages, orderAttention, orderBadge, orderCounts, orderDraft, orderInScope, orderMatches, orderStages, orderStatus, scopeCounts, stageDetails } from './markingList'
 import '@/shared/styles/drawer.css'
 import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
@@ -31,9 +31,12 @@ const PAGE_SIZE = 25
 
 // Маркировки: заказы (сотрудник видит свои, администратор — все) с колонками этапов и создание нового.
 // Импортеру и администратору — списки «Мои / Свободные / Все» и столбец «Импортер» (кто ведёт заказ).
+// Логистике (cargo) — только чтение заказов с её строками: без создания, удаления и вкладок статусов; четыре своих этапа
+// и статус приёмки вместо «Внимания» и статуса заказа.
 export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const admin = isAdmin(user)
   const staff = admin || user.role === 'importer'
+  const cargo = user.role === 'cargo'
   const [items, setItems] = useState<MarkingFileSummary[]>([])
   const [scope, setScope] = useState<OrderScope>(admin ? 'all' : 'mine')
   // Импортеры для выбора у администратора; null — ещё не пришли или запрос упал (тогда просто имя).
@@ -162,14 +165,14 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
             { value: 'all', label: 'Все', count: scopes.all },
           ]} />}
           {admin && <Button variant="secondary" onClick={() => navigate(paths.markingRules)}>Правила маркировок</Button>}
-          <Button className="with-icon" icon={<PlusIcon />} onClick={pick} loading={parsing !== ''} loadingText="Разбираем файл…">Создать заказ на маркировку</Button>
+          {!cargo && <Button className="with-icon" icon={<PlusIcon />} onClick={pick} loading={parsing !== ''} loadingText="Разбираем файл…">Создать заказ на маркировку</Button>}
         </>} />
       {/* Поле для кнопки в шапке. Значение сбрасывается — тот же файл можно выбрать снова. */}
-      <input ref={fileInput} type="file" accept=".xlsx,.xls" style={{ display: 'none' }} onChange={(event) => {
+      {!cargo && <input ref={fileInput} type="file" accept=".xlsx,.xls" style={{ display: 'none' }} onChange={(event) => {
         const upload = event.target.files?.[0]
         event.target.value = ''
         if (upload) picked(upload)
-      }} />
+      }} />}
       {pending && <ClientDialog upload={pending} onCancel={() => setPending(null)} onCreate={(clientId) => void create(pending, clientId)} />}
       {loadError && <Alert>{loadError}</Alert>}
       {parseError && <Alert onClose={() => setParseError('')}>{parseError}</Alert>}
@@ -179,14 +182,17 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
         : <>
           <section className="card mkl-card" aria-label="Заказы">
             <div className="mkl-card-head">
-              <Segmented role="radiogroup" label="Заказы" value={tab} onChange={(value) => { setTab(value); setPage(1) }} options={[
-                { value: 'all', label: 'Все', count: counts.all },
-                { value: 'action', label: 'Нужно действие', count: counts.action, countTone: counts.action > 0 ? 'error' : undefined },
-                { value: 'moderation', label: 'На модерации', count: counts.moderation },
-                { value: 'done', label: 'Маркировки получены', count: counts.done },
-              ]} />
-              {/* Единственная цифра, которой нет на вкладках: строки с вопросами по всем заказам списка. */}
-              <p className="mkl-waiting"><b className={counts.waiting > 0 ? 'error' : undefined}>{counts.waiting}</b> {plural(counts.waiting, 'строка ждёт', 'строки ждут', 'строк ждут')} ответа</p>
+              {/* Логистике вкладок и строк с вопросами нет: эти цифры считаются по счётчикам, которых сервер ей не отдаёт. */}
+              {!cargo && <>
+                <Segmented role="radiogroup" label="Заказы" value={tab} onChange={(value) => { setTab(value); setPage(1) }} options={[
+                  { value: 'all', label: 'Все', count: counts.all },
+                  { value: 'action', label: 'Нужно действие', count: counts.action, countTone: counts.action > 0 ? 'error' : undefined },
+                  { value: 'moderation', label: 'На модерации', count: counts.moderation },
+                  { value: 'done', label: 'Маркировки получены', count: counts.done },
+                ]} />
+                {/* Единственная цифра, которой нет на вкладках: строки с вопросами по всем заказам списка. */}
+                <p className="mkl-waiting"><b className={counts.waiting > 0 ? 'error' : undefined}>{counts.waiting}</b> {plural(counts.waiting, 'строка ждёт', 'строки ждут', 'строк ждут')} ответа</p>
+              </>}
               <SearchField className="mkl-search" value={query} onChange={(value) => { setQuery(value); setPage(1) }} label="Поиск заказов" placeholder="Клиент или имя файла" />
             </div>
             <div className={loading ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
@@ -197,18 +203,19 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
                   {staff && <th className="mkl-importer-col">Импортер</th>}
                   <th className="mkl-file-col">Файл</th>
                   {/* Мягкий перенос в длинных словах: «Модери-ровано» в колонке 60px (hyphens: auto в Chrome без словаря не работает). */}
-                  {STAGE_TITLES.map((title) => <th key={title} className="mkl-stage-col">{title.replace(/(Модери|созда|полу|нане|импор)/, '$1\u00AD')}</th>)}
-                  <th className="mkl-attention-col">Внимание</th>
+                  {(cargo ? CARGO_STAGE_TITLES : STAGE_TITLES).map((title) => <th key={title} className="mkl-stage-col">{title.replace(/(Модери|созда|полу|нане|импор)/, '$1\u00AD')}</th>)}
+                  {!cargo && <th className="mkl-attention-col">Внимание</th>}
                   <th className="mkl-state-col">Статус</th>
-                  <th className="mkl-menu-col" aria-label="Удаление" />
+                  {!cargo && <th className="mkl-menu-col" aria-label="Удаление" />}
                 </tr></thead>
                 <tbody>
-                  {shown.length === 0 ? <EmptyRow colSpan={staff ? 16 : 15}>{loading ? 'Загружаем…' : items.length === 0 ? 'Заказов пока нет' : undefined}</EmptyRow>
+                  {shown.length === 0 ? <EmptyRow colSpan={cargo ? 8 : staff ? 16 : 15}>{loading ? 'Загружаем…' : items.length === 0 ? cargo ? 'Передач от клиентов пока нет' : 'Заказов пока нет' : undefined}</EmptyRow>
                     : shown.map((item, index) => {
-                      const state = orderBadge(item)
+                      const state = cargo ? cargoBadge(item) : orderBadge(item)
                       const attention = orderAttention(item)
+                      // Черновик у логистики не бывает (sent у неё — только на модерации): дата — создания заказа.
                       const sub = [item.sheet && `лист «${item.sheet}»`, `${item.rows} ${plural(item.rows, 'строка', 'строки', 'строк')}`,
-                        orderDraft(item) && item.updatedAt ? `сохранено ${createdText(item.updatedAt, now)}` : createdText(item.createdAt, now)].filter(Boolean).join(' · ')
+                        !cargo && orderDraft(item) && item.updatedAt ? `сохранено ${createdText(item.updatedAt, now)}` : createdText(item.createdAt, now)].filter(Boolean).join(' · ')
                       return <tr key={item.id} onClick={() => navigate(paths.marking(item.id))}>
                         <td className="mkl-num-col">{offset + index + 1}</td>
                         {/* Клиент заказа; нет — «—». */}
@@ -219,18 +226,18 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
                           <Link className="mkl-name" href={paths.marking(item.id)} onClick={(event) => event.stopPropagation()}>{item.name}</Link>
                           <span className="mkl-sub">{sub}</span>
                         </td>
-                        <Stages item={item} />
-                        <td className="mkl-attention-col">
+                        {cargo ? <Stages stages={cargoStages(item)} details={cargoStageDetails(item)} /> : <Stages stages={orderStages(item)} details={stageDetails(item)} />}
+                        {!cargo && <td className="mkl-attention-col">
                           {attention.length === 0 ? <span className="dir-none">Всё в порядке</span>
                             : <div className="mkl-attention">{attention.map((chip) => <span key={chip.label} className="badge warn" data-tip={chip.tip}>{chip.label}</span>)}</div>}
-                        </td>
+                        </td>}
                         <td className="mkl-state-col"><span className={state.tone ? `badge ${state.tone}` : 'badge'}>{state.label}</span></td>
                         {/* Щелчок рядом с кнопкой не открывает файл. Удалить — администратору любой заказ, остальным свой;
                             клиенту — только пока не отправлен на модерацию (проверяет и сервер). */}
-                        <td className="mkl-menu-col" onClick={(event) => event.stopPropagation()}>
+                        {!cargo && <td className="mkl-menu-col" onClick={(event) => event.stopPropagation()}>
                           {(admin || item.createdBy === user.id && (!onlyMarking(user) || item.sent === 0)) && <IconButton size="sm" tone="danger" className="ghost" label="Удалить заказ" disabled={removing !== 0} loading={removing === item.id}
                             onClick={() => void remove(item)}><TrashIcon /></IconButton>}
-                        </td>
+                        </td>}
                       </tr>
                     })}
                 </tbody>
@@ -293,10 +300,9 @@ function createdText(iso: string, now: Date) {
 // Процент этапа: 100 — только когда пройден целиком, начатый — не меньше 1 (315 из 316 — 99%, 1 из 316 — 1%).
 const percent = (done: number, total: number) => done <= 0 || total <= 0 ? 0 : done >= total ? 100 : Math.min(99, Math.max(1, Math.round(done / total * 100)))
 
-// Девять ячеек этапов: число строк, под ним полоска и процент; подробности этапа (stageDetails) — в подсказке.
-function Stages({ item }: { item: MarkingFileSummary }) {
-  const details = stageDetails(item)
-  return orderStages(item).map((stage, index) => <td key={index} className="mkl-stage-col">
+// Ячейки этапов (девять у заказа, четыре у логистики): число строк, под ним полоска и процент; подробности этапа — в подсказке.
+function Stages({ stages, details }: { stages: OrderStage[]; details: string[] }) {
+  return stages.map((stage, index) => <td key={index} className="mkl-stage-col">
     <b className="mkl-stage-done">{stage.done}</b>
     <ProgressBar value={stage.done} max={stage.total} label={details[index]} tip={details[index]} tone="ok" />
     <span className="mkl-stage-pct">{percent(stage.done, stage.total)}%</span>

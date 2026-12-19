@@ -1,4 +1,4 @@
-/* «Склад» карго и страницы импортёра (StockPage, StockFilePage, CodePath, SendBar, SendDialog): каркас — .directory-page (list-page.css), карточки — .card (base.css).
+/* Страницы склада и передач импортёра (StockPage, StockFilePage, CodePath, SendBar, SendDialog): каркас — .directory-page (list-page.css), карточки — .card (base.css).
    Только токены --tf-* и --fs-*; своё — переменные --stk-* в .stk-page (--stk-line — цвет из макета). Страница прокручивается вниз целиком, вбок — нет. */
 
 /* --stk-line — линия пути кодов, цвет из макета (#dcd9cf): --tf-border светлее и пропадает на выбранной строке, токена нет.
@@ -9,13 +9,9 @@
 .stk-page p { margin: 0; }
 .stk-page a { text-decoration: none; }
 
-/* Слева файлы, справа последние передачи. */
-.stk-layout { display: grid; grid-template-columns: minmax(0, 1fr) 344px; gap: 16px; align-items: start; }
-/* Без колонки «Передачи» (у импортёра) — файлы во всю ширину. */
-.stk-layout.solo { grid-template-columns: minmax(0, 1fr); }
-.stk-files, .stk-transfers { min-width: 0; overflow: hidden; }
-/* Узкий экран: «Передачи» — под файлами, а не сбоку. */
-@media (max-width: 1099px) { .stk-layout { grid-template-columns: minmax(0, 1fr); } }
+/* Файлы во всю ширину. */
+.stk-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.stk-files { min-width: 0; overflow: hidden; }
 
 /* Ссылка-действие: зелёная, подчёркивание при наведении. */
 .stk-link, .stk-action { color: var(--tf-green); font-size: var(--fs-md); font-weight: 500; white-space: nowrap; }
@@ -92,42 +88,15 @@
 .stk-file-meta { flex: none; white-space: nowrap; }
 .stk-file-line { display: flex; flex: 0 1 auto; flex-direction: row-reverse; flex-wrap: wrap; justify-content: flex-end; align-content: flex-start; min-width: min-content; max-width: calc(100% - var(--stk-date)); height: var(--lh-sm); margin-left: -12px; overflow: hidden; }
 .stk-file-line::before { content: ""; }
-.stk-file-line > :is(.stk-picked, .stk-returned) { margin-left: 12px; }
+.stk-file-line > .stk-picked { margin-left: 12px; }
 .stk-file-rows { white-space: nowrap; }
-.stk-picked, .stk-returned { flex: none; max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stk-picked { flex: none; max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stk-picked { color: var(--tf-green); font-weight: 500; }
-.stk-returned { color: var(--tf-error); }
 
 /* Поиск ничего не нашёл. */
 .stk-search-empty { display: flex; flex-direction: column; align-items: flex-start; padding: 40px 16px 48px; color: var(--tf-text-2); font-size: var(--fs-md); }
 .stk-search-empty-title { color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; }
 .stk-search-empty-title + p { margin: 4px 0 16px; }
-
-/* ── Баннер отказа ── */
-.stk-banner { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border: 1px solid var(--tf-error-border); border-radius: var(--tf-radius); background: var(--tf-error-bg); color: var(--tf-text); font-size: var(--fs-md); }
-.stk-banner-icon { align-self: flex-start; margin-top: 3px; color: var(--tf-error); }
-.stk-banner-text { flex: 1 1 auto; min-width: 0; }
-.stk-banner-title { color: var(--tf-error); font-size: var(--fs-base); font-weight: 600; }
-.stk-banner-actions { display: flex; flex: none; gap: 8px; }
-
-/* ── Передачи ── */
-.stk-transfers-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 12px; border-bottom: 1px solid var(--tf-border); }
-.stk-transfers-head h2 { margin: 0; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; }
-.stk-transfer-list { margin: 0; padding: 0; list-style: none; }
-.stk-transfer-list > li + li { border-top: 1px solid var(--tf-border-inner); }
-.stk-transfer { display: flex; flex-direction: column; gap: 3px; padding: 12px 16px; color: var(--tf-text); }
-a.stk-transfer:hover { background: var(--tf-bg); }
-.stk-transfer-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; }
-.stk-transfer-date { color: var(--tf-muted); font-family: var(--tf-num); font-size: var(--fs-xs); }
-.stk-transfer-main { display: flex; justify-content: space-between; gap: 12px; font-size: var(--fs-md); }
-.stk-transfer-cargo { min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.stk-transfer-codes { font-family: var(--tf-num); white-space: nowrap; }
-.stk-transfer-sub, .stk-transfer-note { font-size: var(--fs-sm); line-height: var(--lh-sm); }
-.stk-transfer-sub { min-width: 0; overflow: hidden; color: var(--tf-muted); text-overflow: ellipsis; white-space: nowrap; }
-.stk-transfer-note { color: var(--tf-error); overflow-wrap: anywhere; }
-.stk-transfers-empty { padding: 20px 16px 24px; color: var(--tf-text-2); font-size: var(--fs-md); }
-.stk-transfers-empty-title + p { margin-top: 4px; }
-.stk-transfers-empty-title { color: var(--tf-text); font-size: var(--fs-base); font-weight: 500; }
 
 /* ── Пустой склад ── */
 .stk-empty { box-sizing: border-box; max-width: 720px; padding: 32px; }
@@ -154,9 +123,6 @@ a.stk-transfer:hover { background: var(--tf-bg); }
 .stk-skel.file { width: 180px; }
 .stk-skel-head { display: grid; gap: 14px; padding: 16px; border-bottom: 1px solid var(--tf-border-inner); }
 .stk-skel-check-all { display: flex; align-items: center; gap: 10px; }
-.stk-skel-transfer { gap: 10px; }
-/* Полоса заголовка «Передач» — посередине строки h2 (15px × 1.5): шапка той же высоты, что после загрузки. */
-.stk-transfers-head > .stk-skel.title { margin-block: calc((var(--fs-base) * var(--lh-body) - 16px) / 2); }
 
 /* ── Файл склада (StockFilePage) ──
    Карточка сжимается до высоты окна, таблица прокручивается внутри неё по обеим осям (страница вбок — нет).
@@ -223,16 +189,13 @@ a.stk-transfer:hover { background: var(--tf-bg); }
 .stk-skel-line { display: flex; align-items: center; gap: 24px; height: 52px; padding: 0 16px; border-bottom: 1px solid var(--tf-border-inner); }
 
 /* ── Полоса отправки (SendBar): под прокручиваемой страницей, третьим элементом main.app-shell — не поверх
-   содержимого, последняя строка и прокрутка таблицы файла под неё не уходят. z-index — список карго, открытый вверх,
-   лежит над страницей; окно отправки — не внутри полосы, а после неё. ── */
+   содержимого, последняя строка и прокрутка таблицы файла под неё не уходят. z-index — полоса лежит над страницей; окно отправки — не внутри полосы, а после неё. ── */
 .stk-bar { box-sizing: border-box; position: relative; z-index: var(--z-dropdown); display: grid; flex: none; align-items: center; height: 80px; padding: 0 24px; border-top: 1px solid var(--tf-border); background: var(--tf-card); color: var(--tf-text); }
 /* Область итога есть всё время (её озвучивает диктор), шаги — на её месте. */
 .stk-bar > * { grid-area: 1 / 1; }
 .stk-bar.ok { background: var(--tf-ok-bg); }
-.stk-bar a { text-decoration: none; }
-.stk-steps { display: grid; grid-template-columns: 1.1fr 1.1fr auto; align-items: center; margin: 0; padding: 0; list-style: none; }
-/* Без шага «кому» (получателя не выбирают): что выбрано и действие. */
-.stk-steps.short { grid-template-columns: minmax(0, 1fr) auto; }
+/* Два шага: что выбрано и действие (получателя не выбирают). */
+.stk-steps { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; margin: 0; padding: 0; list-style: none; }
 .stk-step { position: relative; box-sizing: border-box; display: flex; align-items: center; gap: 12px; min-width: 0; height: 48px; padding: 0 24px; }
 .stk-step:first-child { padding-left: 0; }
 .stk-step:last-child { min-width: 240px; padding-right: 0; }
@@ -247,7 +210,6 @@ a.stk-transfer:hover { background: var(--tf-bg); }
 /* Узкий экран: шаги сжимаются, подсказка шага переносится внутри него, а не заходит на соседний. */
 @media (max-width: 760px) {
   .stk-bar { padding: 0 12px; }
-  .stk-steps { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
   .stk-step { gap: 8px; padding: 0 12px; }
   .stk-step:last-child { min-width: 0; }
   .stk-step-hint { min-width: 0; font-size: var(--fs-sm); line-height: var(--lh-sm); }
@@ -264,22 +226,6 @@ a.stk-transfer:hover { background: var(--tf-bg); }
 /* Итог отправки. */
 .stk-result { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .stk-result .stk-step-text { flex: 1 1 auto; }
-
-/* Выбор карго: кнопка-список 260px, список 300px открывается вверх. */
-.stk-cargo { position: relative; flex: 0 1 auto; width: 260px; min-width: 0; }
-.stk-bar .stk-cargo-button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: var(--h-md); padding: 0 12px; border-radius: var(--tf-radius-sm); font-weight: 500; text-align: left; }
-.stk-bar .stk-cargo-button.warn, .stk-bar .stk-cargo-button.warn:hover:not(:disabled) { border-color: var(--tf-warn-dot); background: var(--tf-warn-bg); color: var(--tf-warn-text); }
-.stk-cargo-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stk-cargo-list { position: absolute; bottom: calc(100% + 8px); left: 0; width: 300px; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); }
-.stk-cargo-hint { padding: 10px 12px; background: var(--tf-warn-bg); color: var(--tf-warn-text); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-.stk-cargo-options { max-height: 280px; overflow-y: auto; padding: 4px 0; }
-.stk-cargo-option { box-sizing: border-box; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; cursor: pointer; }
-.stk-cargo-option:hover { background: var(--xl-hover); }
-.stk-cargo-option span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stk-cargo-failed { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; color: var(--tf-error); font-size: var(--fs-md); }
-
-/* Только что отправленная передача в «Передачах» — пока виден итог. */
-.stk-transfer-list > li.stk-fresh, .stk-transfer-list > li.stk-fresh a.stk-transfer:hover { background: var(--tf-green-soft); }
 
 /* ── Окно отправки (SendDialog): 560px, без шапки и крестика; длинный состав прокручивается внутри окна ── */
 .stk-dialog { box-sizing: border-box; width: min(560px, 100%); padding: 24px; }

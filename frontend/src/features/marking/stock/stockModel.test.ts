@@ -1,17 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { Shipment, ShipmentItem, StockRow } from '../shipmentsApi'
-import { cargoLabel, codesText, fileMatches, filesText, rejectedState, returnedText, rowsText, shipmentFiles, stockFiles, stockGroups, stockKey, stockTotals } from './stockModel'
+import { StockRow } from '../shipmentsApi'
+import { cargoLabel, codesText, fileMatches, filesText, rowsText, stockFiles, stockGroups, stockKey, stockTotals } from './stockModel'
 
 const stockRow = (extra: Partial<StockRow> & Pick<StockRow, 'fileId' | 'sourceRow' | 'stock'>): StockRow =>
   ({ fileName: `файл ${extra.fileId}.xlsx`, fileCreatedAt: '', name: '', article: '', sizes: '', sent: 0, accepted: 0, ...extra })
-
-const item = (fileId: number, sourceRow: number, count: number): ShipmentItem =>
-  ({ fileId, fileName: `файл ${fileId}.xlsx`, sourceRow, name: '', article: '', sizes: '', count })
-
-const shipment = (id: number, status: Shipment['status'], items: ShipmentItem[], createdAt: string, decidedAt: string | null = null, extra: Partial<Shipment> = {}): Shipment => ({
-  id, status, note: '', clientId: 3, clientName: 'ИП Сёмин', cargoId: 7, cargoName: 'Урумчи Логистик', codeCount: items.reduce((sum, one) => sum + one.count, 0),
-  createdAt, decidedAt, items, rejectedBySystem: false, cargoDeleted: false, ...extra,
-})
 
 describe('stockFiles и stockTotals', () => {
   const rows = [
@@ -56,87 +48,8 @@ describe('подписи с окончаниями', () => {
     expect([codesText(count), filesText(count), rowsText(count)]).toEqual([codes, files, rows])
   })
 
-  it('«вернулся» / «вернулись»', () => {
-    expect([returnedText(1), returnedText(2), returnedText(5), returnedText(21), returnedText(64)]).toEqual(['1 код вернулся', '2 кода вернулись', '5 кодов вернулись', '21 код вернулся', '64 кода вернулись'])
-  })
-
   it('удалённый карго — «Имя (удалён)»', () => {
     expect(cargoLabel({ cargoName: 'Хоргос Карго', cargoDeleted: true })).toBe('Хоргос Карго (удалён)')
     expect(cargoLabel({ cargoName: 'Хоргос Карго', cargoDeleted: false })).toBe('Хоргос Карго')
-  })
-
-  it('состав передачи: один файл — его имя, несколько — «2 файла», пусто — ничего', () => {
-    expect(shipmentFiles(shipment(1, 'sent', [item(1, 1, 5), item(1, 2, 5)], '2026-12-01T10:00:00Z'))).toBe('файл 1.xlsx')
-    expect(shipmentFiles(shipment(1, 'sent', [item(1, 1, 5), item(2, 2, 5), item(1, 3, 1)], '2026-12-01T10:00:00Z'))).toBe('2 файла')
-    expect(shipmentFiles(shipment(1, 'sent', [], '2026-12-01T10:00:00Z'))).toBe('')
-  })
-})
-
-describe('rejectedState: вернулись после отказа', () => {
-  // Отказ R: отправлена 10-го, отклонена 12-го; строка 1:5 снова на складе.
-  const rows = [stockRow({ fileId: 1, sourceRow: 5, stock: 64 }), stockRow({ fileId: 1, sourceRow: 6, stock: 30 }), stockRow({ fileId: 2, sourceRow: 1, stock: 0 })]
-  const rejectedR = shipment(1, 'rejected', [item(1, 5, 64)], '2026-12-10T10:00:00Z', '2026-12-12T10:00:00Z', { note: 'Не тот рейс' })
-
-  it('отказ без повторной отправки — ждёт действия: коды и набор «Отправить снова», пометка у файла', () => {
-    const state = rejectedState([rejectedR], rows)
-    expect(state.pending.map((notice) => [notice.shipment.id, notice.codes, notice.items])).toEqual([[1, 64, [{ fileId: 1, sourceRow: 5, count: 64 }]]])
-    expect([...state.returned]).toEqual([[1, 64]])
-  })
-
-  it('передача, созданная между отправкой и отказом, баннер не скрывает; созданная после отказа — скрывает', () => {
-    const between = shipment(2, 'sent', [item(1, 5, 1)], '2026-12-11T10:00:00Z')
-    expect(rejectedState([between, rejectedR], rows).pending.map((notice) => notice.shipment.id)).toEqual([1])
-
-    const after = shipment(3, 'accepted', [item(1, 5, 1)], '2026-12-13T10:00:00Z', '2026-12-13T12:00:00Z')
-    const state = rejectedState([after, between, rejectedR], rows)
-    expect(state.pending).toEqual([])
-    expect(state.returned.size).toBe(0)
-  })
-
-  it('поздняя передача другой строки баннер не скрывает', () => {
-    const other = shipment(3, 'sent', [item(1, 6, 10)], '2026-12-13T10:00:00Z')
-    expect(rejectedState([other, rejectedR], rows).pending.map((notice) => notice.codes)).toEqual([64])
-  })
-
-  it('одна строка в двух отклонённых передачах — количества складываются, но не больше остатка', () => {
-    // Обе отправлены до обоих отказов: 40 + 50 = 90 > остатка 64.
-    const first = shipment(1, 'rejected', [item(1, 5, 40)], '2026-12-08T10:00:00Z', '2026-12-12T10:00:00Z')
-    const second = shipment(2, 'rejected', [item(1, 5, 50), item(1, 6, 20)], '2026-12-09T10:00:00Z', '2026-12-13T10:00:00Z')
-    const state = rejectedState([second, first], rows)
-    expect(state.pending.map((notice) => [notice.shipment.id, notice.codes])).toEqual([[2, 70], [1, 40]])
-    expect(state.returned.get(1)).toBe(64 + 20)
-
-    const small = rejectedState([second, first], [stockRow({ fileId: 1, sourceRow: 5, stock: 100 }), stockRow({ fileId: 1, sourceRow: 6, stock: 5 })])
-    expect(small.returned.get(1)).toBe(90 + 5)
-    expect(small.pending.map((notice) => notice.codes)).toEqual([50 + 5, 40])
-  })
-
-  it('строка без остатка (или исчезнувшая со склада) не считается; отказ без таких позиций не ждёт действия', () => {
-    const gone = shipment(4, 'rejected', [item(2, 1, 10), item(5, 5, 10)], '2026-12-10T10:00:00Z', '2026-12-12T10:00:00Z')
-    expect(rejectedState([gone], rows)).toEqual({ pending: [], returned: new Map() })
-
-    const mixed = shipment(5, 'rejected', [item(2, 1, 10), item(1, 6, 10)], '2026-12-10T10:00:00Z', '2026-12-12T10:00:00Z')
-    const state = rejectedState([mixed], rows)
-    expect(state.pending.map((notice) => [notice.codes, notice.items])).toEqual([[10, [{ fileId: 1, sourceRow: 6, count: 10 }]]])
-  })
-
-  it('принятые и ждущие передачи не дают баннера', () => {
-    const sent = shipment(1, 'sent', [item(1, 5, 10)], '2026-12-10T10:00:00Z')
-    const accepted = shipment(2, 'accepted', [item(1, 6, 10)], '2026-12-10T10:00:00Z', '2026-12-11T10:00:00Z')
-    expect(rejectedState([sent, accepted], rows).pending).toEqual([])
-  })
-
-  it('несколько ждущих — первой самая свежая по времени отказа, а не по времени отправки', () => {
-    const early = shipment(1, 'rejected', [item(1, 5, 10)], '2026-12-01T10:00:00Z', '2026-12-14T10:00:00Z')
-    const late = shipment(2, 'rejected', [item(1, 6, 10)], '2026-12-05T10:00:00Z', '2026-12-06T10:00:00Z')
-    const third = shipment(3, 'rejected', [item(1, 5, 5)], '2026-12-02T10:00:00Z', '2026-12-03T10:00:00Z')
-    expect(rejectedState([late, third, early], rows).pending.map((notice) => notice.shipment.id)).toEqual([1, 2, 3])
-  })
-
-  it('«Отправить снова» — позиции, ещё не отправленные снова, каждая min(count, stock)', () => {
-    const big = shipment(1, 'rejected', [item(1, 5, 100), item(1, 6, 10), item(2, 1, 7)], '2026-12-10T10:00:00Z', '2026-12-12T10:00:00Z')
-    const resent = shipment(2, 'sent', [item(1, 6, 3)], '2026-12-13T10:00:00Z')
-    const [notice] = rejectedState([resent, big], rows).pending
-    expect([notice.codes, notice.items]).toEqual([64, [{ fileId: 1, sourceRow: 5, count: 64 }]])
   })
 })
