@@ -129,13 +129,17 @@ var actionLabels = map[string]string{
 	"PUT /api/marking/options":                "Переименование значения списка маркировок",
 	"DELETE /api/marking/options":             "Удаление значения из списка маркировок",
 	"POST /api/marking/shipments":             "Передача кодов маркировки логистике",
+	"POST /api/marking/shipments/:id/items":   "Досылка кодов маркировки в передачу логистике",
+	"POST /api/marking/shipments/:id/recall":  "Отзыв строк передачи кодов маркировки",
 	"POST /api/marking/shipments/:id/accept":  "Приёмка передачи кодов маркировки",
 	"POST /api/marking/shipments/:id/reject":  "Отклонение передачи кодов маркировки",
+	"POST /api/marking/shipments/:id/undo":    "Отмена приёмки передачи кодов маркировки",
 
 	"POST /api/marking/files/:id/rows/:row/applied": "Отметка «Коды нанесены» в заказе маркировок",
 	"POST /api/marking/files/:id/rows/applied":      "Отметка «Коды нанесены» у строк заказа маркировок",
 
 	"POST /api/marking/importer-shipments":            "Передача кодов маркировки импортёру",
+	"POST /api/marking/importer-shipments/recall":     "Возврат кодов маркировки от импортёра",
 	"POST /api/marking/importer-shipments/:id/accept": "Приёмка передачи кодов маркировки от логистики",
 	"POST /api/marking/importer-shipments/:id/reject": "Отклонение передачи кодов маркировки от логистики",
 	"POST /api/marking/importer-stock/circulate":      "Ввод кодов маркировки в оборот",

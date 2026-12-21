@@ -100,6 +100,13 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 		if err := tx.Raw(`SELECT id FROM marking_files WHERE created_by = ? ORDER BY id FOR NO KEY UPDATE`, id).Scan(&lockedFiles).Error; err != nil {
 			return err
 		}
+		// Сотрудник — под FOR UPDATE раньше его передач, как в UpdateUser: одновременные отправка ему (CreateMarkingShipment)
+		// и отмена им приёмки (UndoMarkingShipmentRows) держат его KEY SHARE до конца — их передачи отклоняются ниже, а
+		// начавшиеся позже его уже не найдут. После заказов — как в CreateMarkingShipment (заказы, затем users).
+		var lockedUser []int64
+		if err := tx.Raw(`SELECT id FROM users WHERE id = ? FOR UPDATE`, id).Scan(&lockedUser).Error; err != nil {
+			return err
+		}
 		// Файлы маркировок видит только загрузивший: без передачи они стали бы ничьими (created_by NULL) и недоступными.
 		for _, table := range []string{"translator_documents", "marking_files"} {
 			if err := tx.Table(table).Where("created_by = ?", id).Update("created_by", heirID).Error; err != nil {

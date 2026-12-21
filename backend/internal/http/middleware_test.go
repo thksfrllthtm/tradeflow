@@ -227,6 +227,7 @@ func TestSupplierSections(t *testing.T) {
 		{http.MethodPost, draft + "/take"},
 		{http.MethodPost, draft + "/release"},
 		{http.MethodPut, draft + "/assignee"},
+		{http.MethodGet, draft + "/shipments"},
 		{http.MethodGet, "/api/marking/ai"},
 		{http.MethodGet, "/api/marking/rules"},
 		{http.MethodPost, "/api/marking/options"},

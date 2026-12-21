@@ -3,7 +3,7 @@ package repository
 // Маркировки, склад клиента: коды выданных ему заказов и передачи кодов карго (миграция 000088). Код на складе —
 // без передачи (shipment_id NULL) у заказа, открытого клиенту (marks_opened_at); в передаче — ждёт приёмки, пока карго
 // не принял его строку; принятый (cargo_accepted, миграция 000096) — у карго. Отклонение строки возвращает её коды на
-// склад.
+// склад, приёмка с недостачей — коды не приехавших коробок.
 
 import (
 	"cmp"
@@ -45,6 +45,14 @@ var (
 	ErrMarkingShipmentRowDecided = errors.New("marking shipment row is already decided")
 	// ErrMarkingShipmentRowMissing — такой строки в передаче нет: передача не изменена.
 	ErrMarkingShipmentRowMissing = errors.New("marking shipment row is not in the shipment")
+	// ErrMarkingShipmentRowChanged — количество кодов строки в передаче не то, что видел карго (клиент дослал или
+	// отозвал и отправил заново), или коды недостачи уже не в ней; у передачи импортёру — количество кодов всей передачи
+	// (карго вернул строки): передача не изменена.
+	ErrMarkingShipmentRowChanged = errors.New("marking shipment row count has changed")
+	// ErrMarkingShipmentRowNotAccepted — отменить приёмку нельзя: строка передачи не принята (ждёт или отклонена).
+	ErrMarkingShipmentRowNotAccepted = errors.New("marking shipment row is not accepted")
+	// ErrMarkingShipmentRowAtImporter — отменить приёмку нельзя: хоть один код строки уже в передаче импортёру.
+	ErrMarkingShipmentRowAtImporter = errors.New("marking shipment row codes are at the importer")
 )
 
 // markingCodesShipped — ошибка записи с кодами: сработал триггер marking_codes_keep_shipped — ErrMarkingCodesShipped,
@@ -60,7 +68,8 @@ func markingCodesShipped(err error) error {
 // (CargoDeleted, только чтение: cargo_id — администратор-наследник) CargoName — сохранённое имя удалённого карго
 // (CargoDeletedName, наружу не отдаётся), не наследника. Items — снимок состава ([]MarkingShipmentItem).
 // RejectedBySystem — система (карго удалён, заблокирован, сменил роль) отклонила хоть одну строку передачи (итог —
-// rejected или accepted с принятыми раньше строками). RequestKey — ключ запроса
+// rejected или accepted с принятыми раньше строками). ChangedAt — когда клиент последний раз дослал или отозвал строки
+// (миграция 000097; nil — не менял), решения карго его не меняют. RequestKey — ключ запроса
 // создания (миграция 000089; nil — без ключа), наружу не отдаётся.
 type MarkingShipment struct {
 	ID               int64      `json:"id" gorm:"primaryKey"`
@@ -76,6 +85,7 @@ type MarkingShipment struct {
 	CodeCount        int        `json:"codeCount"`
 	CreatedAt        time.Time  `json:"createdAt" gorm:"default:now()"`
 	DecidedAt        *time.Time `json:"decidedAt"`
+	ChangedAt        *time.Time `json:"changedAt"`
 	Items            JSON       `json:"items" gorm:"type:jsonb"`
 	RequestKey       *string    `json:"-"`
 }
@@ -84,20 +94,25 @@ func (MarkingShipment) TableName() string { return "marking_shipments" }
 
 // MarkingShipmentItem — позиция передачи: count кодов строки sourceRow заказа fileID; название заказа и ячейки строки —
 // на момент отправки. У передачи карго (миграция 000096) — решение карго по строке: Status (sent — ждёт, accepted,
-// rejected), Note (причина отказа, у остальных — пусто), DecidedAt (nil — ещё ждёт), BySystem (строку отклонила
-// система: карго удалён, заблокирован, сменил роль); в передачах импортёру и операциях импортёра пустые.
+// rejected), Note (причина отказа или недостачи, у остальных — пусто), DecidedAt (nil — ещё ждёт), BySystem (строку
+// отклонила система: карго удалён, заблокирован, сменил роль). Принята с недостачей — accepted и Missing > 0: столько
+// кодов позиции не приехало (коробки MissingBoxes), они вернулись отправителю; Count остаётся отправленным числом. В
+// передачах импортёру решение по позициям — только у принятой с недостачей (AcceptMarkingImporterShipment), в остальных
+// и в операциях импортёра поля решения пустые.
 type MarkingShipmentItem struct {
-	FileID    int64      `json:"fileId"`
-	FileName  string     `json:"fileName"`
-	SourceRow int        `json:"sourceRow"`
-	Name      string     `json:"name"`
-	Article   string     `json:"article"`
-	Sizes     string     `json:"sizes"`
-	Count     int        `json:"count"`
-	Status    string     `json:"status"`
-	Note      string     `json:"note"`
-	DecidedAt *time.Time `json:"decidedAt"`
-	BySystem  bool       `json:"bySystem"`
+	FileID       int64      `json:"fileId"`
+	FileName     string     `json:"fileName"`
+	SourceRow    int        `json:"sourceRow"`
+	Name         string     `json:"name"`
+	Article      string     `json:"article"`
+	Sizes        string     `json:"sizes"`
+	Count        int        `json:"count"`
+	Status       string     `json:"status"`
+	Note         string     `json:"note"`
+	DecidedAt    *time.Time `json:"decidedAt"`
+	BySystem     bool       `json:"bySystem"`
+	Missing      int        `json:"missing,omitempty"`
+	MissingBoxes []string   `json:"missingBoxes,omitempty"`
 }
 
 // Waiting — строка передачи карго ждёт решения: sent или без статуса (передачу создал старый код до 000096, пока при
@@ -110,13 +125,26 @@ func (item MarkingShipmentItem) Waiting() bool {
 // входных позициях отбрасываются).
 func (item MarkingShipmentItem) Undecided() MarkingShipmentItem {
 	item.Status, item.Note, item.DecidedAt, item.BySystem = "", "", nil, false
+	item.Missing, item.MissingBoxes = 0, nil
 	return item
 }
 
-// MarkingShipmentRow — строка передачи карго (позиция items): строка sourceRow заказа fileID.
+// MarkingShipmentRow — строка передачи карго (позиция items): строка sourceRow заказа fileID. Count — сколько кодов
+// строки видел карго при решении (DecideMarkingShipmentRows сверяет с позицией); 0 — не сверять. Ключ map — только
+// FileID и SourceRow, без Count.
 type MarkingShipmentRow struct {
 	FileID    int64 `json:"fileId"`
 	SourceRow int   `json:"sourceRow"`
+	Count     int   `json:"count"`
+}
+
+// MarkingShipmentMissing — недостача позиции передачи при приёмке: не приехали коробки Boxes, в них коды Codes (все —
+// сейчас в этой передаче; находит сервис). Codes не короче Count позиции — не приехала вся строка.
+type MarkingShipmentMissing struct {
+	FileID    int64    `json:"fileId"`
+	SourceRow int      `json:"sourceRow"`
+	Boxes     []string `json:"boxes"`
+	Codes     []string `json:"-"`
 }
 
 // MarkingStockRow — строка склада клиента: коды строки sourceRow заказа по месту (на складе, отправлены, у карго).
@@ -227,7 +255,6 @@ func (e *MarkingStockShortError) Is(target error) bool { return target == ErrMar
 // ложной нехватки; две передачи из нескольких заказов не ждут друг друга по кругу. Изменения заказа (статусы строк,
 // смена листа, удаление, возврат, закрытие маркировок) тоже начинают с его строки: ждут передачу или она их. Заказы —
 // раньше вставки: DeleteUser клиента берёт его заказы раньше его строки в users.
-// ponytail: по UPDATE на позицию; одним UPDATE с unnest позиций, если передачи в тысячи строк станут медленными.
 func (r *Repository) CreateMarkingShipment(ctx context.Context, clientID, cargoID int64, requestKey string, items []MarkingShipmentItem) (int64, error) {
 	items = slices.Clone(items)
 	for i := range items {
@@ -242,25 +269,15 @@ func (r *Repository) CreateMarkingShipment(ctx context.Context, clientID, cargoI
 	if requestKey != "" {
 		shipment.RequestKey = &requestKey
 	}
-	ordered := slices.Clone(items)
-	slices.SortFunc(ordered, func(a, b MarkingShipmentItem) int {
-		return cmp.Or(cmp.Compare(a.FileID, b.FileID), cmp.Compare(a.SourceRow, b.SourceRow))
-	})
-	var files []int64
-	for _, item := range ordered {
+	for _, item := range items {
 		shipment.CodeCount += item.Count
-		if len(files) == 0 || files[len(files)-1] != item.FileID {
-			files = append(files, item.FileID)
-		}
 	}
 	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockMarkingShipmentClient(tx, clientID); err != nil {
 			return err
 		}
-		var locked []int64
-		if err := tx.Raw(`SELECT id FROM marking_files WHERE id IN ? AND created_by = ? ORDER BY id FOR NO KEY UPDATE`, files, clientID).
-			Scan(&locked).Error; err != nil {
-			return fmt.Errorf("lock marking files: %w", err)
+		if err := lockMarkingShipmentFiles(tx, clientID, items); err != nil {
+			return err
 		}
 		// Карго — ещё действующий карго, KEY SHARE до конца транзакции: одновременное отключение или смена роли
 		// (UpdateUser, FOR UPDATE на сотрудника) либо закончилось раньше — карго здесь не найден, либо ждёт этой передачи
@@ -279,32 +296,209 @@ func (r *Repository) CreateMarkingShipment(ctx context.Context, clientID, cargoI
 			}
 			return fmt.Errorf("create marking shipment: %w", err)
 		}
-		var short []MarkingStockShort
-		for _, item := range ordered {
-			// ANY(ARRAY(…)) — подзапрос выполняется один раз (InitPlan); с IN (…) планировщик может перезапускать его на
-			// каждую строку (semi join), и LIMIT с FOR UPDATE пометил бы все свободные коды строки, а не count.
-			// cargo_accepted = false: запас на код, вернувшийся на склад старым кодом (до 000096) с флагом принятой строки.
-			result := tx.Exec(`UPDATE marking_codes SET shipment_id = ?, cargo_accepted = false WHERE id = ANY(ARRAY(
-				SELECT c.id FROM marking_codes c JOIN marking_files f ON f.id = c.file_id
-				WHERE c.file_id = ? AND c.source_row = ? AND c.shipment_id IS NULL AND f.created_by = ? AND f.marks_opened_at IS NOT NULL
-				ORDER BY c.id LIMIT ? FOR UPDATE OF c))`, shipment.ID, item.FileID, item.SourceRow, clientID, item.Count)
-			if result.Error != nil {
-				return fmt.Errorf("ship marking codes: %w", result.Error)
-			}
-			// Заказ заблокирован: помечено меньше count — значит, свободных кодов у строки ровно столько.
-			if result.RowsAffected < int64(item.Count) {
-				short = append(short, MarkingStockShort{FileID: item.FileID, SourceRow: item.SourceRow, Stock: int(result.RowsAffected)})
-			}
-		}
-		if len(short) > 0 {
-			return &MarkingStockShortError{Short: short}
-		}
-		return nil
+		return shipMarkingCodes(tx, shipment.ID, clientID, items)
 	})
 	if err != nil {
 		return 0, err
 	}
 	return shipment.ID, nil
+}
+
+// lockMarkingShipmentFiles — в транзакции tx блокирует строки своих заказов клиента clientID из позиций items (FOR NO
+// KEY UPDATE по id: не мешает внешним ключам на marking_files) — второй шаг блокировок CreateMarkingShipment.
+func lockMarkingShipmentFiles(tx *gorm.DB, clientID int64, items []MarkingShipmentItem) error {
+	files := make([]int64, 0, len(items))
+	for _, item := range items {
+		files = append(files, item.FileID)
+	}
+	var locked []int64
+	if err := tx.Raw(`SELECT id FROM marking_files WHERE id IN ? AND created_by = ? ORDER BY id FOR NO KEY UPDATE`, files, clientID).
+		Scan(&locked).Error; err != nil {
+		return fmt.Errorf("lock marking files: %w", err)
+	}
+	return nil
+}
+
+// shipMarkingCodes — в транзакции tx помечает передаче shipmentID по count свободных кодов строки каждой позиции items
+// (самые ранние по id, только у своего заказа клиента clientID, открытого ему), позиции — по заказу и строке. Заказы
+// уже заблокированы (lockMarkingShipmentFiles). Кодов меньше — *MarkingStockShortError со всеми такими позициями:
+// транзакцию откатывает вызывающий.
+// ponytail: по UPDATE на позицию; одним UPDATE с unnest позиций, если передачи в тысячи строк станут медленными.
+func shipMarkingCodes(tx *gorm.DB, shipmentID, clientID int64, items []MarkingShipmentItem) error {
+	ordered := slices.Clone(items)
+	slices.SortFunc(ordered, func(a, b MarkingShipmentItem) int {
+		return cmp.Or(cmp.Compare(a.FileID, b.FileID), cmp.Compare(a.SourceRow, b.SourceRow))
+	})
+	var short []MarkingStockShort
+	for _, item := range ordered {
+		// ANY(ARRAY(…)) — подзапрос выполняется один раз (InitPlan); с IN (…) планировщик может перезапускать его на
+		// каждую строку (semi join), и LIMIT с FOR UPDATE пометил бы все свободные коды строки, а не count.
+		// cargo_accepted = false: запас на код, вернувшийся на склад старым кодом (до 000096) с флагом принятой строки.
+		result := tx.Exec(`UPDATE marking_codes SET shipment_id = ?, cargo_accepted = false WHERE id = ANY(ARRAY(
+			SELECT c.id FROM marking_codes c JOIN marking_files f ON f.id = c.file_id
+			WHERE c.file_id = ? AND c.source_row = ? AND c.shipment_id IS NULL AND f.created_by = ? AND f.marks_opened_at IS NOT NULL
+			ORDER BY c.id LIMIT ? FOR UPDATE OF c))`, shipmentID, item.FileID, item.SourceRow, clientID, item.Count)
+		if result.Error != nil {
+			return fmt.Errorf("ship marking codes: %w", result.Error)
+		}
+		// Заказ заблокирован: помечено меньше count — значит, свободных кодов у строки ровно столько.
+		if result.RowsAffected < int64(item.Count) {
+			short = append(short, MarkingStockShort{FileID: item.FileID, SourceRow: item.SourceRow, Stock: int(result.RowsAffected)})
+		}
+	}
+	if len(short) > 0 {
+		return &MarkingStockShortError{Short: short}
+	}
+	return nil
+}
+
+// lockOwnMarkingShipment — в транзакции tx передача id клиента clientID под FOR UPDATE, ещё ждущая приёмки: нет или
+// чужая — ErrNotFound, уже решена — ErrMarkingShipmentDecided.
+func lockOwnMarkingShipment(tx *gorm.DB, id, clientID int64) (MarkingShipment, error) {
+	var shipment MarkingShipment
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND client_id = ?", id, clientID).Take(&shipment).Error
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return shipment, ErrNotFound
+	case err != nil:
+		return shipment, fmt.Errorf("lock marking shipment: %w", err)
+	case shipment.Status != MarkingShipmentSent:
+		return shipment, ErrMarkingShipmentDecided
+	}
+	return shipment, nil
+}
+
+// AddMarkingShipmentItems — клиент clientID досылает позиции items в свою ждущую приёмки (sent) передачу id одной
+// транзакцией: каждой позиции помечается count свободных кодов её строки, как в CreateMarkingShipment. Строка уже в
+// передаче и ждёт — её count растёт (остальной снимок позиции не меняется), иначе позиция (sent) — в конец items в
+// порядке запроса; code_count — плюс сумма count, статус остаётся sent. Ничего не записано: передачи нет или чужая —
+// ErrNotFound; уже решена — ErrMarkingShipmentDecided; строка уже принята или отклонена в ней —
+// ErrMarkingShipmentRowDecided (две позиции одной строки нельзя: решение обновляет коды по строке); кодов меньше —
+// *MarkingStockShortError со всеми такими позициями. changed_at — сейчас.
+//
+// Блокировки — по порядку, как в CreateMarkingShipment: замок передач клиента, строки своих заказов клиента из items,
+// передача (FOR UPDATE), коды. Логиста в users не блокирует: передача под FOR UPDATE ещё sent — значит, его отключение
+// (rejectCargoShipments, тоже FOR UPDATE на передачи) либо ещё не дошло до неё и после нашего коммита отклонит и
+// досланные строки, либо ждёт нас.
+func (r *Repository) AddMarkingShipmentItems(ctx context.Context, id, clientID int64, items []MarkingShipmentItem) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockMarkingShipmentClient(tx, clientID); err != nil {
+			return err
+		}
+		if err := lockMarkingShipmentFiles(tx, clientID, items); err != nil {
+			return err
+		}
+		shipment, err := lockOwnMarkingShipment(tx, id, clientID)
+		if err != nil {
+			return err
+		}
+		var stored []MarkingShipmentItem
+		if err := json.Unmarshal(shipment.Items, &stored); err != nil {
+			return fmt.Errorf("read marking shipment items: %w", err)
+		}
+		index := make(map[MarkingShipmentRow]int, len(stored))
+		for i, item := range stored {
+			index[MarkingShipmentRow{FileID: item.FileID, SourceRow: item.SourceRow}] = i
+		}
+		for _, item := range items {
+			if i, ok := index[MarkingShipmentRow{FileID: item.FileID, SourceRow: item.SourceRow}]; ok && !stored[i].Waiting() {
+				return ErrMarkingShipmentRowDecided
+			}
+		}
+		if err := shipMarkingCodes(tx, shipment.ID, clientID, items); err != nil {
+			return err
+		}
+		count := 0
+		for _, item := range items {
+			count += item.Count
+			key := MarkingShipmentRow{FileID: item.FileID, SourceRow: item.SourceRow}
+			if i, ok := index[key]; ok {
+				stored[i].Count += item.Count
+				continue
+			}
+			item = item.Undecided()
+			item.Status = MarkingShipmentSent
+			index[key] = len(stored)
+			stored = append(stored, item)
+		}
+		encoded, err := json.Marshal(stored)
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&MarkingShipment{}).Where("id = ?", shipment.ID).
+			Updates(map[string]any{"items": JSON(encoded), "code_count": shipment.CodeCount + count, "changed_at": time.Now()}).Error; err != nil {
+			return fmt.Errorf("add marking shipment items: %w", err)
+		}
+		return nil
+	})
+}
+
+// RecallMarkingShipmentRows — клиент clientID убирает ждущие строки rows из своей ждущей приёмки (sent) передачи id
+// одной транзакцией: их коды возвращаются на склад (shipment_id NULL, как при отклонении), позиции удаляются из items,
+// code_count — минус их count. Повтор строки в rows — один раз; Count строки не сверяется (строка убирается целиком).
+// Позиций не осталось — передача удаляется (deleted); остались только решённые — передача решена, как после решения
+// последней строки (markingShipmentDecision). changed_at — сейчас. Ничего не
+// изменено: передачи нет или чужая — ErrNotFound; уже решена — ErrMarkingShipmentDecided; строки нет в передаче —
+// ErrMarkingShipmentRowMissing; строка уже решена — ErrMarkingShipmentRowDecided. Передача блокируется (FOR UPDATE)
+// раньше кодов, как в DecideMarkingShipmentRows: отзыв и решения логиста по одной передаче идут по очереди.
+func (r *Repository) RecallMarkingShipmentRows(ctx context.Context, id, clientID int64, rows []MarkingShipmentRow) (deleted bool, err error) {
+	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		shipment, err := lockOwnMarkingShipment(tx, id, clientID)
+		if err != nil {
+			return err
+		}
+		var items []MarkingShipmentItem
+		if err := json.Unmarshal(shipment.Items, &items); err != nil {
+			return fmt.Errorf("read marking shipment items: %w", err)
+		}
+		index := make(map[MarkingShipmentRow]int, len(items))
+		for i, item := range items {
+			index[MarkingShipmentRow{FileID: item.FileID, SourceRow: item.SourceRow}] = i
+		}
+		recalled := make(map[int]bool, len(rows))
+		pairs := make([][]any, 0, len(rows))
+		count := 0
+		for _, row := range rows {
+			i, ok := index[MarkingShipmentRow{FileID: row.FileID, SourceRow: row.SourceRow}]
+			switch {
+			case !ok:
+				return ErrMarkingShipmentRowMissing
+			case !items[i].Waiting():
+				return ErrMarkingShipmentRowDecided
+			case !recalled[i]:
+				recalled[i] = true
+				pairs = append(pairs, []any{row.FileID, row.SourceRow})
+				count += items[i].Count
+			}
+		}
+		if err := tx.Exec(`UPDATE marking_codes SET shipment_id = NULL WHERE shipment_id = ? AND (file_id, source_row) IN ?`, shipment.ID, pairs).Error; err != nil {
+			return fmt.Errorf("recall marking shipment codes: %w", err)
+		}
+		kept := make([]MarkingShipmentItem, 0, len(items))
+		for i, item := range items {
+			if !recalled[i] {
+				kept = append(kept, item)
+			}
+		}
+		if len(kept) == 0 {
+			if err := tx.Delete(&MarkingShipment{}, shipment.ID).Error; err != nil {
+				return fmt.Errorf("delete marking shipment: %w", err)
+			}
+			deleted = true
+			return nil
+		}
+		now := time.Now()
+		values, err := markingShipmentDecision(kept, now)
+		if err != nil {
+			return err
+		}
+		values["code_count"], values["changed_at"] = shipment.CodeCount-count, now
+		if err := tx.Model(&MarkingShipment{}).Where("id = ?", shipment.ID).Updates(values).Error; err != nil {
+			return fmt.Errorf("recall marking shipment rows: %w", err)
+		}
+		return nil
+	})
+	return deleted && err == nil, err
 }
 
 // lockMarkingShipmentClient — транзакционный advisory-замок передач клиента clientID (до конца транзакции tx): создание
@@ -355,6 +549,16 @@ func (r *Repository) MarkingShipments(ctx context.Context, userID int64, cargo b
 	return shipments, err
 }
 
+// MarkingFileShipments — передачи, в составе которых есть строки заказа fileID (items @>), в любом статусе, новые
+// сверху; items — весь снимок, с позициями других заказов.
+// ponytail: без индекса по items, как MarkingCargoShipments; GIN-индекс, если передач станут тысячи.
+func (r *Repository) MarkingFileShipments(ctx context.Context, fileID int64) ([]MarkingShipment, error) {
+	shipments := []MarkingShipment{}
+	err := r.markingShipments(ctx).Where("s.items @> ?::jsonb", fmt.Sprintf(`[{"fileId":%d}]`, fileID)).
+		Order("s.created_at DESC, s.id DESC").Find(&shipments).Error
+	return shipments, err
+}
+
 // MarkingShipment — передача id; нет — ErrNotFound.
 func (r *Repository) MarkingShipment(ctx context.Context, id int64) (MarkingShipment, error) {
 	var shipment MarkingShipment
@@ -385,35 +589,82 @@ func (r *Repository) MarkingCargoShipments(ctx context.Context, cargoID, fileID 
 }
 
 // DecideMarkingShipmentRows — карго cargoID принимает (accept) или отклоняет с причиной note строки rows передачи id
-// одной транзакцией; rows пуст — все ещё ждущие. Решение по строке окончательное: принятые коды — у карго
-// (cargo_accepted), отклонённые возвращаются на склад клиента (shipment_id NULL). Повтор строки в rows — один раз.
+// одной транзакцией; rows пуст — все ещё ждущие. Принятые коды — у карго (cargo_accepted; ошибочную приёмку отменяет
+// UndoMarkingShipmentRows), отклонённые возвращаются на склад клиента (shipment_id NULL), отказ окончательный. Повтор строки в rows — один раз.
 // Ничего не изменено: передачи нет или чужая — ErrNotFound; уже решена (или rows пуст, а ждущих нет) —
 // ErrMarkingShipmentDecided; строки нет в передаче — ErrMarkingShipmentRowMissing; строка уже решена —
-// ErrMarkingShipmentRowDecided. Передача блокируется (FOR UPDATE) раньше кодов, как в rejectCargoShipments: решения
-// по одной передаче идут по очереди.
+// ErrMarkingShipmentRowDecided; Count строки (больше 0) не совпал с позицией — ErrMarkingShipmentRowChanged (клиент
+// изменил строку после того, как карго её увидел). Передача блокируется (FOR UPDATE) раньше кодов, как в
+// rejectCargoShipments: решения по одной передаче идут по очереди.
 func (r *Repository) DecideMarkingShipmentRows(ctx context.Context, id, cargoID int64, rows []MarkingShipmentRow, accept bool, note string) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var shipment MarkingShipment
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND cargo_id = ?", id, cargoID).Take(&shipment).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrNotFound
-		}
+		shipment, err := lockCargoMarkingShipment(tx, id, cargoID)
 		if err != nil {
-			return fmt.Errorf("lock marking shipment: %w", err)
+			return err
 		}
 		if shipment.Status != MarkingShipmentSent {
 			return ErrMarkingShipmentDecided
 		}
-		return decideMarkingShipmentRows(tx, &shipment, rows, accept, note, false)
+		return decideMarkingShipmentRows(tx, &shipment, rows, nil, accept, note, false)
 	})
 }
 
+// AcceptMarkingShipmentMissing — как DecideMarkingShipmentRows с accept, но часть строк rows принимается с недостачей
+// missing (по одной на строку, строка — из rows): её коды Codes возвращаются на склад клиента (shipment_id NULL),
+// остальные коды строки — у карго; в снимке позиция — accepted с Missing, MissingBoxes и причиной note. Коды недостачи
+// уже не все в этой передаче или это все коды строки — ErrMarkingShipmentRowChanged, ничего не изменено.
+func (r *Repository) AcceptMarkingShipmentMissing(ctx context.Context, id, cargoID int64, rows []MarkingShipmentRow, missing []MarkingShipmentMissing, note string) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		shipment, err := lockCargoMarkingShipment(tx, id, cargoID)
+		if err != nil {
+			return err
+		}
+		if shipment.Status != MarkingShipmentSent {
+			return ErrMarkingShipmentDecided
+		}
+		return decideMarkingShipmentRows(tx, &shipment, rows, missing, true, note, false)
+	})
+}
+
+// lockCargoMarkingShipment — в транзакции tx передача id карго cargoID под FOR UPDATE, в любом статусе: нет или чужая —
+// ErrNotFound.
+func lockCargoMarkingShipment(tx *gorm.DB, id, cargoID int64) (MarkingShipment, error) {
+	var shipment MarkingShipment
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND cargo_id = ?", id, cargoID).Take(&shipment).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return shipment, ErrNotFound
+	}
+	if err != nil {
+		return shipment, fmt.Errorf("lock marking shipment: %w", err)
+	}
+	return shipment, nil
+}
+
+// returnMissingCodes — в транзакции tx возвращает отправителю коды недостачи m передачи shipmentID: column (shipment_id
+// или importer_shipment_id) — NULL. Не все они сейчас в этой передаче — ErrMarkingShipmentRowChanged.
+// ponytail: по UPDATE на строку с недостачей (до 10 000 кодов на строку — в пределах параметров запроса).
+func returnMissingCodes(tx *gorm.DB, column string, shipmentID int64, m MarkingShipmentMissing) error {
+	if len(m.Codes) == 0 {
+		return ErrMarkingShipmentRowChanged
+	}
+	result := tx.Exec(`UPDATE marking_codes SET `+column+` = NULL WHERE `+column+` = ? AND file_id = ? AND source_row = ? AND code IN ?`,
+		shipmentID, m.FileID, m.SourceRow, m.Codes)
+	if result.Error != nil {
+		return fmt.Errorf("return missing marking codes: %w", result.Error)
+	}
+	if result.RowsAffected != int64(len(m.Codes)) {
+		return ErrMarkingShipmentRowChanged
+	}
+	return nil
+}
+
 // decideMarkingShipmentRows — решение по строкам rows (пуст — все ждущие) передачи shipment, уже заблокированной в tx и
-// ждущей приёмки (sent); ошибки — как DecideMarkingShipmentRows. Коды строк, затем снимок items (status, note,
+// ждущей приёмки (sent); missing — недостача принимаемых строк (AcceptMarkingShipmentMissing; note — её причина); ошибки
+// — как DecideMarkingShipmentRows. Коды строк, затем снимок items (status, note,
 // decidedAt — сейчас); ждущих строк не осталось — решена и передача: accepted, если принята хоть одна строка, иначе
 // rejected с причиной note (последнего отказа); decided_at — сейчас. bySystem — строки отклонила система: передаче
 // rejected_by_system при любом итоге.
-func decideMarkingShipmentRows(tx *gorm.DB, shipment *MarkingShipment, rows []MarkingShipmentRow, accept bool, note string, bySystem bool) error {
+func decideMarkingShipmentRows(tx *gorm.DB, shipment *MarkingShipment, rows []MarkingShipmentRow, missing []MarkingShipmentMissing, accept bool, note string, bySystem bool) error {
 	var items []MarkingShipmentItem
 	if err := json.Unmarshal(shipment.Items, &items); err != nil {
 		return fmt.Errorf("read marking shipment items: %w", err)
@@ -435,21 +686,36 @@ func decideMarkingShipmentRows(tx *gorm.DB, shipment *MarkingShipment, rows []Ma
 		}
 		seen := make(map[int]bool, len(rows))
 		for _, row := range rows {
-			i, ok := index[row]
+			i, ok := index[MarkingShipmentRow{FileID: row.FileID, SourceRow: row.SourceRow}]
 			switch {
 			case !ok:
 				return ErrMarkingShipmentRowMissing
 			case !items[i].Waiting():
 				return ErrMarkingShipmentRowDecided
+			case row.Count > 0 && row.Count != items[i].Count:
+				return ErrMarkingShipmentRowChanged
 			case !seen[i]:
 				seen[i] = true
 				picked = append(picked, i)
 			}
 		}
 	}
+	// Коды недостачи — до остальных: уйдя из передачи, под решение строки они не попадут.
+	short := make(map[MarkingShipmentRow]MarkingShipmentMissing, len(missing))
+	for _, m := range missing {
+		short[MarkingShipmentRow{FileID: m.FileID, SourceRow: m.SourceRow}] = m
+	}
 	pairs := make([][]any, 0, len(picked))
 	for _, i := range picked {
 		pairs = append(pairs, []any{items[i].FileID, items[i].SourceRow})
+		if m, ok := short[MarkingShipmentRow{FileID: items[i].FileID, SourceRow: items[i].SourceRow}]; ok {
+			if len(m.Codes) >= items[i].Count {
+				return ErrMarkingShipmentRowChanged
+			}
+			if err := returnMissingCodes(tx, "shipment_id", shipment.ID, m); err != nil {
+				return err
+			}
+		}
 	}
 	status, set, itemNote := MarkingShipmentAccepted, "cargo_accepted = true", ""
 	if !accept {
@@ -461,23 +727,13 @@ func decideMarkingShipmentRows(tx *gorm.DB, shipment *MarkingShipment, rows []Ma
 	now := time.Now()
 	for _, i := range picked {
 		items[i].Status, items[i].Note, items[i].DecidedAt, items[i].BySystem = status, itemNote, &now, bySystem && !accept
+		if m, ok := short[MarkingShipmentRow{FileID: items[i].FileID, SourceRow: items[i].SourceRow}]; ok {
+			items[i].Note, items[i].Missing, items[i].MissingBoxes = note, len(m.Codes), m.Boxes
+		}
 	}
-	pending, accepted := false, false
-	for _, item := range items {
-		pending = pending || item.Waiting()
-		accepted = accepted || item.Status == MarkingShipmentAccepted
-	}
-	encoded, err := json.Marshal(items)
+	values, err := markingShipmentDecision(items, now)
 	if err != nil {
 		return err
-	}
-	values := map[string]any{"items": JSON(encoded)}
-	if !pending {
-		values["decided_at"] = now
-		values["status"] = MarkingShipmentAccepted
-		if !accepted {
-			values["status"], values["note"] = MarkingShipmentRejected, note
-		}
 	}
 	if bySystem {
 		values["rejected_by_system"] = true
@@ -486,6 +742,139 @@ func decideMarkingShipmentRows(tx *gorm.DB, shipment *MarkingShipment, rows []Ma
 		return fmt.Errorf("decide marking shipment: %w", err)
 	}
 	return nil
+}
+
+// markingShipmentDecision — поля передачи для записи по её снимку items (уже изменённому): items; ждущих строк не
+// осталось — передача решена: status accepted, если принята хоть одна строка, иначе rejected с причиной последнего по
+// времени (decidedAt) отказа; decided_at — now.
+func markingShipmentDecision(items []MarkingShipmentItem, now time.Time) (map[string]any, error) {
+	pending, accepted := false, false
+	var last *MarkingShipmentItem
+	for i, item := range items {
+		pending = pending || item.Waiting()
+		accepted = accepted || item.Status == MarkingShipmentAccepted
+		if item.Status == MarkingShipmentRejected && (last == nil || last.DecidedAt == nil ||
+			item.DecidedAt != nil && !item.DecidedAt.Before(*last.DecidedAt)) {
+			last = &items[i]
+		}
+	}
+	encoded, err := json.Marshal(items)
+	if err != nil {
+		return nil, err
+	}
+	values := map[string]any{"items": JSON(encoded)}
+	if !pending {
+		values["decided_at"] = now
+		values["status"] = MarkingShipmentAccepted
+		if !accepted {
+			values["status"] = MarkingShipmentRejected
+			if last != nil {
+				values["note"] = last.Note
+			}
+		}
+	}
+	return values, nil
+}
+
+// UndoMarkingShipmentRows — карго cargoID отменяет ошибочную приёмку строк rows (Count не сверяется, повтор — один раз)
+// передачи id одной транзакцией: строки снова ждут приёмки, их коды — без cargo_accepted; передача — sent, decided_at
+// NULL, note пустая. Строка была принята с недостачей — недостающие коды остаются у клиента: count позиции — сколько
+// её кодов сейчас в передаче, code_count меньше на разницу. rejected_by_system — по оставшимся позициям (BySystem). Передача была accepted — её остальные позиции без статуса становятся accepted, а коды —
+// cargo_accepted (запас на старый код до 000096: у них принятие определял статус передачи). Ничего не изменено:
+// передачи нет или чужая — ErrNotFound; строки нет в ней — ErrMarkingShipmentRowMissing; строка не принята —
+// ErrMarkingShipmentRowNotAccepted; хоть один её код в передаче импортёру — ErrMarkingShipmentRowAtImporter.
+//
+// Блокировки — по порядку: замок передач карго импортёрам (lockMarkingImporterShipmentCargo), карго в users (KEY SHARE),
+// передача (FOR UPDATE), коды. Карго — раньше передачи: отключение, смена роли и удаление (UpdateUser, DeleteUser) берут
+// его FOR UPDATE раньше его передач — либо уже закончились (карго не найден — ErrNotFound), либо ждут отмены и отклонят
+// снова ждущие строки; иначе они остались бы ждать карго, которого нет. Круга нет: advisory-замок те не берут, а
+// CreateMarkingImporterShipment после него тоже берёт сначала users. Замок — первым: CreateMarkingImporterShipment берёт его же и читает статус передачи без блокировки её строки —
+// без замка он мог бы отправить импортёру коды по прежнему accepted.
+func (r *Repository) UndoMarkingShipmentRows(ctx context.Context, id, cargoID int64, rows []MarkingShipmentRow) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockMarkingImporterShipmentCargo(tx, cargoID); err != nil {
+			return err
+		}
+		var cargo []int64
+		if err := tx.Raw(`SELECT id FROM users WHERE id = ? AND role = ? AND disabled_at IS NULL FOR KEY SHARE`, cargoID, RoleCargo).
+			Scan(&cargo).Error; err != nil {
+			return fmt.Errorf("lock marking cargo: %w", err)
+		}
+		if len(cargo) == 0 {
+			return ErrNotFound
+		}
+		shipment, err := lockCargoMarkingShipment(tx, id, cargoID)
+		if err != nil {
+			return err
+		}
+		var items []MarkingShipmentItem
+		if err := json.Unmarshal(shipment.Items, &items); err != nil {
+			return fmt.Errorf("read marking shipment items: %w", err)
+		}
+		index := make(map[MarkingShipmentRow]int, len(items))
+		for i := range items {
+			if shipment.Status == MarkingShipmentAccepted && items[i].Waiting() {
+				items[i].Status, items[i].DecidedAt = MarkingShipmentAccepted, shipment.DecidedAt
+			}
+			index[MarkingShipmentRow{FileID: items[i].FileID, SourceRow: items[i].SourceRow}] = i
+		}
+		undone := make(map[int]bool, len(rows))
+		pairs := make([][]any, 0, len(rows))
+		for _, row := range rows {
+			i, ok := index[MarkingShipmentRow{FileID: row.FileID, SourceRow: row.SourceRow}]
+			switch {
+			case !ok:
+				return ErrMarkingShipmentRowMissing
+			case items[i].Status != MarkingShipmentAccepted:
+				return ErrMarkingShipmentRowNotAccepted
+			case !undone[i]:
+				undone[i] = true
+				pairs = append(pairs, []any{row.FileID, row.SourceRow})
+			}
+		}
+		var codes []struct {
+			FileID           int64
+			SourceRow        int
+			Total, Forwarded int
+		}
+		if err := tx.Raw(`SELECT file_id, source_row, count(*) AS total, count(importer_shipment_id) AS forwarded FROM marking_codes
+			WHERE shipment_id = ? AND (file_id, source_row) IN ? GROUP BY file_id, source_row`, id, pairs).Scan(&codes).Error; err != nil {
+			return fmt.Errorf("count marking shipment codes: %w", err)
+		}
+		actual := make(map[MarkingShipmentRow]int, len(codes))
+		for _, row := range codes {
+			if row.Forwarded > 0 {
+				return ErrMarkingShipmentRowAtImporter
+			}
+			actual[MarkingShipmentRow{FileID: row.FileID, SourceRow: row.SourceRow}] = row.Total
+		}
+		if shipment.Status == MarkingShipmentAccepted {
+			if err := tx.Exec(`UPDATE marking_codes SET cargo_accepted = true WHERE shipment_id = ? AND NOT cargo_accepted`, id).Error; err != nil {
+				return fmt.Errorf("keep accepted marking codes: %w", err)
+			}
+		}
+		if err := tx.Exec(`UPDATE marking_codes SET cargo_accepted = false WHERE shipment_id = ? AND (file_id, source_row) IN ?`, id, pairs).Error; err != nil {
+			return fmt.Errorf("undo marking shipment codes: %w", err)
+		}
+		count := shipment.CodeCount
+		for i := range undone {
+			// Не Count − Missing: старый код (до 000097), решая другую строку при деплое, стёр бы Missing из снимка.
+			left := actual[MarkingShipmentRow{FileID: items[i].FileID, SourceRow: items[i].SourceRow}]
+			count -= items[i].Count - left
+			items[i] = items[i].Undecided()
+			items[i].Status, items[i].Count = MarkingShipmentSent, left
+		}
+		bySystem := slices.ContainsFunc(items, func(item MarkingShipmentItem) bool { return item.BySystem })
+		encoded, err := json.Marshal(items)
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&MarkingShipment{}).Where("id = ?", id).Updates(map[string]any{"items": JSON(encoded), "code_count": count,
+			"status": MarkingShipmentSent, "decided_at": nil, "note": "", "rejected_by_system": bySystem}).Error; err != nil {
+			return fmt.Errorf("undo marking shipment rows: %w", err)
+		}
+		return nil
+	})
 }
 
 // AcceptMarkingShipment — карго cargoID принимает все ждущие строки передачи id; ошибки — DecideMarkingShipmentRows.
@@ -514,7 +903,7 @@ func rejectCargoShipments(tx *gorm.DB, cargoID int64, note string) error {
 	for i := range shipments {
 		// Ждущих строк нет, а передача sent (несогласованный снимок, например после деплоя со старым кодом) — пропускается:
 		// удаление или блокировка карго из-за одной передачи не срывается.
-		err := decideMarkingShipmentRows(tx, &shipments[i], nil, false, note, true)
+		err := decideMarkingShipmentRows(tx, &shipments[i], nil, nil, false, note, true)
 		if err != nil && !errors.Is(err, ErrMarkingShipmentDecided) {
 			return fmt.Errorf("reject cargo shipment %d: %w", shipments[i].ID, err)
 		}

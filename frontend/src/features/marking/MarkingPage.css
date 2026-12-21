@@ -122,8 +122,8 @@
 .mk-transfer-note { color: var(--tf-text); }
 .mk-transfer-items li { overflow-wrap: anywhere; }
 .mk-transfer-waybill { align-self: flex-start; font-size: var(--fs-xs); }
-/* Логист: «Принять» и «Отклонить» под строкой передачи, «Принять всё оставшееся» под списком. */
-.mk-transfer-acts { display: flex; gap: 8px; margin: 4px 0 6px; }
+/* Логист: «Принять», «Отклонить», «Приехало не всё» или «Отменить приёмку» под строкой передачи, «Принять всё оставшееся» под списком; там же у владельца «Отправить снова». */
+.mk-transfer-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 6px; }
 .mk-transfer-all { align-self: flex-start; }
 /* «Скрыть панель» — внизу панели, под линией, тихая ссылка. */
 .mk-side-foot { flex: none; padding: 8px 12px; border-top: 1px solid var(--tf-border-inner); font-size: var(--fs-xs); }
@@ -203,6 +203,9 @@
 .mk-rows-button .mk-swatch, .mk-rows-menu .mk-swatch { width: 12px; height: 12px; }
 .mk-rows-button .count, .mk-rows-menu .count { min-width: 0; padding: 0; background: none; color: var(--tf-muted); font-weight: 400; }
 .mk-rows-menu .count { margin-left: auto; padding-left: 12px; }
+/* «Порядок строк: По накладным логистики | Как в файле Excel» — в высоту фишки фильтра строк. */
+.mk-order { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.mk-bottombar .dir-seg button { height: 22px; padding: 0 8px; font-size: var(--fs-sm); }
 /* Меню открывается над кнопкой: всплывает снизу; стрелка на кнопке поворачивается. */
 .popover.mk-rows-menu { transform-origin: bottom left; animation: mk-rows-in .16s ease-out; }
 .popover.mk-rows-menu.closing { animation: mk-rows-out .12s ease-in forwards; }
@@ -215,6 +218,8 @@
 .mk-bottombar-end > * { flex: none; white-space: nowrap; }
 .mk-bottombar-end > .mk-filter-chip { flex: 0 100 auto; min-width: 72px; }
 .mk-bottombar-end > .mk-bottombar-auto { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Телефон: нижняя строка переносится, а не растягивает страницу. */
+@media (max-width: 760px) { .mk-bottombar, .mk-order { flex-wrap: wrap; } .mk-order { max-width: 100%; } }
 .mk-bottombar-shown { display: inline-flex; align-items: center; gap: 8px; }
 
 /* Замечания проверки — вкладка боковой панели. Шапка: сколько групп и строк, «Принять все подсказки». Группа замечаний:
@@ -248,7 +253,7 @@
 /* Таблица результата — лист (table.sheet, sheet.css: сетка, серая шапка) в карточке .dir-table-wrap на всю высоту ряда;
    шапка 36, строка 36 (с нижней границей), ячейка 0 6px, всё по центру (и шапка). Фон ячейки — кто менял значение (ok — без фона). */
 .dir-table-wrap.mk-table-wrap { min-height: 0; }
-.mk-table { --mk-no-w: 48px; --mk-photo-w: 0px; --mk-box-w: 0px; --mk-marks-w: 0px; --mk-stage-w: 144px; --mk-ops-w: 116px; width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-sm); }
+.mk-table { --mk-no-w: 48px; --mk-photo-w: 0px; --mk-box-w: 0px; --mk-marks-w: 0px; --mk-stage-w: 144px; --mk-ops-w: 116px; --mk-band-h: 60px; width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-sm); }
 .mk-table tbody tr { cursor: default; }
 /* Распорка вместо строк за окном прокрутки (высота — style): без границ и отступов, иначе высота разойдётся со строками. */
 table.sheet.mk-table tbody tr.mk-spacer > td { padding: 0; border: 0; background: none; }
@@ -257,7 +262,7 @@ table.sheet.mk-table tbody tr.mk-spacer > td { padding: 0; border: 0; background
 .mk-col-size { display: block; height: 0; font-size: var(--fs-sm); }
 .mk-col-size-rule { max-width: 260px; }
 /* Заголовки закреплены сверху; короткие, длинные — не больше двух строк (без max-width в прокручиваемой обёртке не переносятся). */
-.mk-table th { position: sticky; top: 0; z-index: var(--z-raised); height: var(--row-head); padding: 0 6px; font-size: var(--fs-xs); text-align: center; white-space: normal; }
+.mk-table th { position: sticky; top: 0; z-index: calc(var(--z-raised) + 2); height: var(--row-head); padding: 0 6px; font-size: var(--fs-xs); text-align: center; white-space: normal; }
 .mk-table td { height: var(--row-sheet); padding: 0 6px; text-align: center; color: var(--tf-text); vertical-align: middle; white-space: nowrap; }
 .mk-th { display: -webkit-box; max-width: 160px; overflow: hidden; line-height: var(--lh-text); -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 /* Заголовок: название, счётчик вопросов (.count из base.css) и кнопка фильтра у правого края в строку; счётчик и кнопка
@@ -278,6 +283,8 @@ table.sheet.mk-table tbody tr.mk-spacer > td { padding: 0; border: 0; background
 /* Галочки выбора строк (не только чтение) — «№» шире: галочка 16 + отступ 8 слева от номера. */
 .mk-table.mk-pick { --mk-no-w: 72px; }
 .mk-table.mk-has-marks { --mk-box-w: 104px; --mk-marks-w: 96px; }
+/* У строки владельца, ждущей приёмки, — четвёртая кнопка «Убрать из накладной»; у логиста — «Вернуть от импортёра». */
+.mk-table.mk-has-recall { --mk-ops-w: 152px; }
 .mk-table .mk-pick-box { width: 16px; height: 16px; margin: 0 8px 0 0; vertical-align: middle; cursor: pointer; }
 .mk-table .mk-pick-box:focus-visible { outline: 2px solid var(--tf-green); outline-offset: 1px; }
 .mk-table th:first-child, .mk-table td.mk-row-no { position: sticky; left: 0; box-sizing: border-box; width: var(--mk-no-w); min-width: var(--mk-no-w); max-width: var(--mk-no-w); white-space: nowrap; box-shadow: inset -1px 0 0 var(--tf-border-inner); }
@@ -297,7 +304,39 @@ table.sheet.mk-table tbody tr.mk-spacer > td { padding: 0; border: 0; background
 .mk-table .mk-ops .icon-button { width: 28px; height: 28px; vertical-align: middle; }
 .mk-table .mk-ops .icon-button + .icon-button { margin-left: 8px; }
 .mk-table td:is(.mk-row-no, .mk-photo, .mk-article, .mk-box, .mk-marks, .mk-stage, .mk-ops) { z-index: var(--z-raised); background: var(--tf-card); }
-.mk-table :is(th:first-child, th.mk-photo, th.mk-article, th.mk-box, th.mk-marks, th.mk-stage, th.mk-ops) { z-index: calc(var(--z-raised) + 1); }
+.mk-table :is(th:first-child, th.mk-photo, th.mk-article, th.mk-box, th.mk-marks, th.mk-stage, th.mk-ops) { z-index: calc(var(--z-raised) + 3); }
+/* Полоса накладной над её строками — карточка отправки: закреплена под шапкой, следующая её сменяет; слой — над
+   закреплёнными столбцами, под шапкой. Высота --mk-band-h — вместе с границами, больше строки: окно строк меряет её отдельно.
+   Кнопка на всю ширину таблицы; при горизонтальной прокрутке шеврон, значок и тексты стоят у левого края, ход приёмки —
+   у правого, над «Статусом» и «Операциями», поверх левой части. */
+table.sheet.mk-table tbody tr > td.mk-band { position: sticky; top: var(--row-head); z-index: calc(var(--z-raised) + 1); height: var(--mk-band-h); border-top: 1px solid var(--tf-border); background: var(--tf-bg); text-align: left; }
+.mk-table .mk-band-toggle, .mk-table .mk-band-toggle:hover:not(:disabled) { display: flex; align-items: center; width: 100%; height: calc(var(--mk-band-h) - 2px); padding: 0 0 0 13px; border: 0; border-radius: 0; background: transparent; color: var(--tf-text); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-weight: 400; text-align: left; white-space: nowrap; }
+.directory-page .mk-table .mk-band-toggle:focus-visible { outline-offset: -2px; }
+.mk-band-toggle b { font-weight: 600; }
+.mk-band-main { position: sticky; left: 13px; display: flex; flex: none; align-items: center; gap: 12px; }
+.mk-band-icon { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border: 1px solid var(--tf-border); border-radius: 10px; background: var(--tf-chip); color: var(--tf-text-2); }
+.mk-band-icon.ok { border-color: var(--tf-ok-border); background: var(--tf-ok-bg); color: var(--tf-ok); }
+.mk-band-icon.warn { border-color: var(--tf-warn-border); background: var(--tf-warn-bg); color: var(--tf-warn-text); }
+.mk-band-text { display: grid; gap: 1px; max-width: min(480px, 100vw - 760px); }
+.mk-band-title { display: flex; align-items: baseline; min-width: 0; }
+.mk-band-title b { overflow: hidden; font-size: var(--fs-lg); text-overflow: ellipsis; }
+.mk-band-title small { flex: none; color: var(--tf-muted); font-size: var(--fs-xs); white-space: pre; }
+.mk-band-info { overflow: hidden; color: var(--tf-text-2); text-overflow: ellipsis; }
+/* Два столбца — ровно под «Статусом» и «Операциями»: состояние по центру, как плашки строк, «N из M» — над кнопками; полоска —
+   от края плашек до последней кнопки. Прозрачная граница справа — рамке фокуса. */
+.mk-band-side { position: sticky; right: 0; z-index: 1; display: grid; flex: none; grid-template-columns: var(--mk-stage-w) var(--mk-ops-w); align-content: center; row-gap: 6px; box-sizing: border-box; width: calc(var(--mk-stage-w) + var(--mk-ops-w)); height: calc(100% - 4px); margin-left: auto; border-right: 2px solid transparent; background: var(--tf-bg) padding-box; color: var(--tf-text-2); text-align: center; }
+.mk-band-side .warn { color: var(--tf-warn-text); }
+.mk-band-side .info { color: var(--tf-info); }
+.mk-band-side .ok { color: var(--tf-ok); }
+.mk-band-side .badge { justify-content: center; margin: 0 8px; line-height: 1.15; white-space: normal; }
+.mk-band-side .progress { grid-column: 1 / -1; margin: 0 8px; background: var(--tf-border); }
+/* Узко: ход приёмки не закреплён — стоит в конце таблицы и название не закрывает. */
+@media (max-width: 1099px) {
+  .mk-band-side { position: relative; }
+  .mk-band-text { max-width: min(480px, 100vw - 470px); }
+}
+/* Боковая панель уходит под таблицу — тексту вся ширина. */
+@media (max-width: 760px) { .mk-band-text { max-width: calc(100vw - 140px); } }
 /* «Код коробки» — текстом, «Коды» — «N кодов» ссылкой; окошко кодов — список моноширинным, прокручивается тело окна. */
 .mk-table tbody td:is(.mk-box, .mk-marks) { padding: 0 6px; }
 /* «Операции» и панель выбора: «Скачать» — стрелка вниз (как везде на сайте); «Нанести» — штрихкод в рамке сканера (серый, как грузовик), нанесено —
@@ -315,6 +354,11 @@ table.sheet.mk-table tbody tr.mk-spacer > td { padding: 0; border: 0; background
 .mk-send-cargo svg { flex: none; color: var(--tf-text-2); }
 .mk-send-cargo.on svg { color: var(--tf-green); }
 .mk-send-cargo span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Окно «Приехало не всё»: коробки строки с отметками. */
+.mk-missing { display: flex; flex-direction: column; gap: 8px; }
+.mk-missing-error { margin-top: 12px; }
+.mk-missing p { margin: 0; overflow-wrap: anywhere; }
+.mk-missing label { display: flex; align-items: center; gap: 8px; color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; cursor: pointer; }
 .mk-marks-note { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); }
 .mk-marks-list { margin: 0; padding-left: 40px; color: var(--tf-text); font-family: var(--tf-mono); font-size: var(--fs-sm); line-height: var(--lh-text); overflow-wrap: anywhere; }
 /* Между видимыми столбцами скрыты другие («С вопросами») — двойная линия слева, как у скрытых столбцов в Excel. */

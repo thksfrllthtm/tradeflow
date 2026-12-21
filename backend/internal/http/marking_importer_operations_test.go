@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -285,7 +286,7 @@ func TestMarkingImporterOperationFlow(t *testing.T) {
 	body := operationBody(id, "k1", `[{"fileId":{file},"sourceRow":5,"count":2,"name":"подмена"}]`)
 	first := decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, body), http.StatusCreated)
 	if first.Kind != repository.MarkingOperationCirculate || first.CodeCount != 2 || first.CreatedAt.IsZero() || len(first.ItemList) != 1 ||
-		first.ItemList[0] != (repository.MarkingShipmentItem{FileID: id, FileName: "заказ.xlsx", SourceRow: 5, Name: "Сапоги", Article: "A5", Sizes: "36-2, 37-4", Count: 2}) {
+		!reflect.DeepEqual(first.ItemList[0], repository.MarkingShipmentItem{FileID: id, FileName: "заказ.xlsx", SourceRow: 5, Name: "Сапоги", Article: "A5", Sizes: "36-2, 37-4", Count: 2}) {
 		t.Errorf("ввод в оборот: %+v", first)
 	}
 	if again := decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, body), http.StatusOK); again.ID != first.ID {

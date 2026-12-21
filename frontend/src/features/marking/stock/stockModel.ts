@@ -1,7 +1,8 @@
 import { formatRuTime } from '@/shared/lib/dates'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { plural } from '@/shared/lib/plural'
-import { Shipment, StockRow } from '../shipmentsApi'
+import type { ReturnedCodes } from '../importerShipmentsApi'
+import { Shipment, ShipmentItem, StockRow } from '../shipmentsApi'
 
 // «Склад» без React: файлы из строк склада, итоги, группы, подписи с окончаниями.
 
@@ -74,6 +75,23 @@ export function fileMatches(file: StockFile, query: string) {
 export const codesText = (count: number) => `${formatRuNumber(count)} ${plural(count, 'код', 'кода', 'кодов')}`
 export const filesText = (count: number) => `${formatRuNumber(count)} ${plural(count, 'файл', 'файла', 'файлов')}`
 export const rowsText = (count: number) => `${formatRuNumber(count)} ${plural(count, 'строка', 'строки', 'строк')}`
+
+// Кодов у позиции передачи: «120», приехало не всё — принято из отправленных: «108 из 120».
+export const itemCountText = (item: ShipmentItem) => item.missing ? `${formatRuNumber(item.count - item.missing)} из ${formatRuNumber(item.count)}` : formatRuNumber(item.count)
+// Недостача позиции: какие коробки не приехали (не известны — сколько кодов) и причина; приехало всё — пусто.
+export function missingText(item: ShipmentItem) {
+  if (!item.missing) return ''
+  const what = item.missingBoxes?.length ? item.missingBoxes.join(', ') : `${formatRuNumber(item.missing)} ${plural(item.missing, 'кода', 'кодов', 'кодов')}`
+  const note = item.note?.trim()
+  return `Приехало не всё: нет ${what}.${note ? ` Причина: «${note}»` : ''}`
+}
+
+// Что и почему вернул логисту импортёр (или система).
+export function returnedText({ boxes, count, note: raw, bySystem }: ReturnedCodes) {
+  const note = raw.trim()
+  if (bySystem) return `Отклонила система${note && `: ${note}`}`
+  return `${boxes?.length ? `Импортёр не получил: ${boxes.join(', ')}` : `Импортёр вернул ${codesText(count)}`}.${note && ` Причина: «${note}»`}`
+}
 
 // Карго передачи; удалённый — «Имя (удалён)».
 export const cargoLabel = (shipment: Pick<Shipment, 'cargoName' | 'cargoDeleted'>) => shipment.cargoDeleted ? `${shipment.cargoName} (удалён)` : shipment.cargoName

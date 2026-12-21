@@ -1,10 +1,15 @@
 import { request } from '@/shared/api/client'
-import type { SendError, ShipmentInput, ShipmentItem, ShipmentStatus, StockShort } from './shipmentsApi'
+import type { RowBoxes, SendError, ShipmentInput, ShipmentItem, ShipmentRowRef, ShipmentStatus, StockShort } from './shipmentsApi'
 
+// Последняя передача импортёру вернула коды строки карго, и они всё ещё у него: сколько (count), какие коробки не приехали
+// (boxes; пусто или null — не известны), причина; bySystem — вернула система, а не импортёр.
+export type ReturnedCodes = { boxes: string[] | null; count: number; note: string; bySystem: boolean; at: string }
 // Строка склада карго — одна строка заказа (fileId, sourceRow) клиента clientName с кодами в принятых карго передачах:
 // atCargo — кодов у карго, sent — отправлено импортёру и ждёт приёмки, accepted — принято импортёром. Порядок задаёт сервер.
-export type CargoStockRow = { fileId: number; fileName: string; fileCreatedAt: string; clientName: string; sourceRow: number; name: string; article: string; sizes: string; atCargo: number; sent: number; accepted: number }
+export type CargoStockRow = { fileId: number; fileName: string; fileCreatedAt: string; clientName: string; sourceRow: number; name: string; article: string; sizes: string; atCargo: number; sent: number; accepted: number; returned?: ReturnedCodes }
 export type Importer = { id: number; name: string }
+// Строка передачи, приехавшая не вся: boxes — неприехавшие коробки, пусто — не приехала вся строка.
+export type MissingRow = { fileId: number; sourceRow: number; boxes: string[] }
 export type ImporterShipment = {
   id: number
   status: ShipmentStatus
@@ -22,6 +27,8 @@ export type ImporterShipment = {
   codeCount: number
   createdAt: string
   decidedAt: string | null
+  // Логист менял передачу (вернул себе часть кодов); не менял — null, у старого сервера поля нет.
+  changedAt?: string | null
   items: ShipmentItem[]
 }
 
@@ -53,8 +60,15 @@ export const importerShipmentsApi = {
     }),
   // Новые сверху.
   shipments: () => request<{ shipments?: ImporterShipment[] }>('/api/marking/importer-shipments').then((body) => (body.shipments ?? []).map(shipmentOf)),
-  // Уже решена — 409.
-  accept: (id: number) => request<ImporterShipment>(`${shipmentPath(id)}/accept`, { method: 'POST' }).then(shipmentOf),
-  // Причина обязательна.
-  reject: (id: number, note: string) => request<ImporterShipment>(`${shipmentPath(id)}/reject`, { method: 'POST', body: JSON.stringify({ note }) }).then(shipmentOf),
+  // Карго возвращает себе коды строк, которые ещё ждут импортёра; импортёр уже решил — 409.
+  recall: (rows: ShipmentRowRef[]) => request<undefined>('/api/marking/importer-shipments/recall', { method: 'POST', body: JSON.stringify({ rows }) }),
+  // Коробки строк ждущей передачи — для «Приехало не всё».
+  boxes: (id: number) => request<{ rows?: RowBoxes[] }>(`${shipmentPath(id)}/boxes`).then((body) => body.rows ?? []),
+  // count — сколько кодов в передаче видит импортёр (codeCount): карго успел изменить её или она уже решена — 409.
+  // missing — что не приехало, тогда причина note обязательна.
+  accept: (id: number, count: number, missing?: MissingRow[], note?: string) =>
+    request<ImporterShipment>(`${shipmentPath(id)}/accept`, { method: 'POST', body: JSON.stringify({ count, missing, note }) }).then(shipmentOf),
+  // Причина обязательна; count — как у accept.
+  reject: (id: number, note: string, count: number) =>
+    request<ImporterShipment>(`${shipmentPath(id)}/reject`, { method: 'POST', body: JSON.stringify({ note, count }) }).then(shipmentOf),
 }

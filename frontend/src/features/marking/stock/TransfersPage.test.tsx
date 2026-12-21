@@ -9,11 +9,12 @@ import { dateTimeText } from './stockModel'
 import { ImporterShipmentsPage } from './TransfersPage'
 
 // «Передачи» импортёра — входящие от логистики. Сеть подменена; шапка с курсами валют не нужна — заглушка.
-vi.mock('../importerShipmentsApi', () => ({ importerShipmentsApi: { shipments: vi.fn(), accept: vi.fn(), reject: vi.fn() } }))
+vi.mock('../importerShipmentsApi', () => ({ importerShipmentsApi: { shipments: vi.fn(), boxes: vi.fn(), accept: vi.fn(), reject: vi.fn() } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
 const importerShipments = vi.mocked(importerShipmentsApi.shipments)
 const shipments = importerShipments
+const boxes = vi.mocked(importerShipmentsApi.boxes)
 const accept = vi.mocked(importerShipmentsApi.accept)
 const reject = vi.mocked(importerShipmentsApi.reject)
 
@@ -294,7 +295,7 @@ describe('ImporterShipmentsPage', () => {
 
     await actor.click(within(details()).getByRole('button', { name: 'Принять' }))
 
-    expect(accept).toHaveBeenCalledWith(12)
+    expect(accept).toHaveBeenCalledWith(12, 180)
     expect(await within(details()).findByText('Коды у вас.')).toBeTruthy()
     expect(address()).toBe('/marking/importer-shipments?id=12')
     expect(within(details()).getByRole('heading', { name: '180 кодов, Урумчи Логистик' })).toBeTruthy()
@@ -382,7 +383,7 @@ describe('ImporterShipmentsPage', () => {
     await actor.type(dialog.getByRole('textbox', { name: 'Причина' }), 'Не тот рейс ')
     await actor.click(submit)
 
-    expect(reject).toHaveBeenCalledWith(12, 'Не тот рейс')
+    expect(reject).toHaveBeenCalledWith(12, 'Не тот рейс', 180)
     expect(await within(details()).findByText('Коды вернулись логистике.')).toBeTruthy()
     expect(within(details()).getByText('Причина отказа').nextElementSibling?.textContent).toBe('Не тот рейс')
     expect(importerShipments).toHaveBeenCalledTimes(2)
@@ -398,5 +399,80 @@ describe('ImporterShipmentsPage', () => {
     expect(await screen.findByText('Передача уже решена')).toBeTruthy()
     await waitFor(() => expect(within(details()).getByText('Коды вернулись логистике.')).toBeTruthy())
     expect(importerShipments).toHaveBeenCalledTimes(2)
+  })
+
+  describe('«Приехало не всё»', () => {
+    // Передача 12: строка 1 — две коробки по 60 кодов, строка 2 — 60 кодов, коды коробок не известны.
+    const two = (extra: Partial<ImporterShipment> = {}, first: Partial<ShipmentItem> = {}, second: Partial<ShipmentItem> = {}) =>
+      toImporter(12, 'sent', '2026-12-14T08:00:00Z', { items: [item(5, 1, 120, first), item(5, 2, 60, second)], ...extra })
+    const withTwo = (one: ImporterShipment) => importerList().map((other) => other.id === 12 ? one : other)
+    const box = () => screen.getByRole('dialog', { name: 'Приехало не всё' })
+    const check = (name: string) => within(box()).getByRole('checkbox', { name }) as HTMLInputElement
+    const submit = () => within(box()).getByRole('button', { name: /^Принять/ }) as HTMLButtonElement
+    const itemRows = () => within(within(details()).getByRole('table', { name: `Состав: ${NAMES[5]}` })).getAllByRole('row').slice(1).map((row) => row.textContent)
+
+    async function openMissing() {
+      importerShipments.mockResolvedValue(withTwo(two()))
+      boxes.mockResolvedValue([{ fileId: 5, sourceRow: 1, boxes: [{ code: '15271-001', count: 60 }, { code: '15271-002', count: 60 }] }, { fileId: 5, sourceRow: 2, boxes: [] }])
+      const actor = await openAt('/marking/importer-shipments')
+      await actor.click(within(details()).getByRole('button', { name: 'Приехало не всё' }))
+      await waitFor(() => expect(within(box()).getAllByRole('checkbox')).toHaveLength(3))
+      return actor
+    }
+
+    it('строки и их коробки отмечены, строка без кодов коробок — одной отметкой; снята часть — accept с count, коробками и причиной; итог — «Принято частично»', async () => {
+      const actor = await openMissing()
+      expect(boxes).toHaveBeenCalledWith(12)
+      expect(within(box()).getAllByRole('group').map((group) => [group.getAttribute('aria-label'), within(group).getAllByRole('checkbox').map((one) => one.closest('label')?.textContent)]))
+        .toEqual([['Товар 1', ['15271-001 · 60 кодов', '15271-002 · 60 кодов']], ['Товар 2', ['Вся строка · 60 кодов']]])
+      expect((within(box()).getAllByRole('checkbox') as HTMLInputElement[]).every((one) => one.checked)).toBe(true)
+      expect(submit().disabled).toBe(true)
+
+      await actor.click(check('15271-002 · 60 кодов'))
+      await actor.click(check('Вся строка · 60 кодов'))
+      accept.mockResolvedValue({} as ImporterShipment)
+      importerShipments.mockResolvedValue(withTwo(two({ status: 'accepted', decidedAt: '2026-12-15T10:00:00Z' },
+        { status: 'accepted', missing: 60, missingBoxes: ['15271-002'], note: 'Не приехала' }, { status: 'rejected', note: 'Не приехала' })))
+      await actor.click(submit())
+
+      expect(accept.mock.calls).toEqual([[12, 180, [{ fileId: 5, sourceRow: 1, boxes: ['15271-002'] }, { fileId: 5, sourceRow: 2, boxes: [] }], 'Не приехала']])
+      expect(await within(details()).findByText('Принятые коды у вас, остальные вернулись логистике.')).toBeTruthy()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(within(details()).getByText('Принято частично')).toBeTruthy()
+      expect(itemRows()).toEqual(['Товар 1Приехало не всё: нет 15271-002. Причина: «Не приехала»60 из 120', 'Товар 2Отклонено. Причина: «Не приехала»60'])
+    })
+
+    it('сняты все коробки строки — вся строка (boxes: []); снято всё — принять нельзя', async () => {
+      const actor = await openMissing()
+      for (const name of ['15271-001 · 60 кодов', '15271-002 · 60 кодов', 'Вся строка · 60 кодов']) await actor.click(check(name))
+      expect(submit().disabled).toBe(true)
+
+      await actor.click(check('Вся строка · 60 кодов'))
+      await actor.click(submit())
+      expect(accept.mock.calls).toEqual([[12, 180, [{ fileId: 5, sourceRow: 1, boxes: [] }], 'Не приехала']])
+    })
+
+    it('ошибка — в окне, отметки на месте; передачу тем временем решили — окна нет, ошибка на странице', async () => {
+      accept.mockRejectedValue(Object.assign(new Error('Логист изменил передачу'), { status: 409 }))
+      const actor = await openMissing()
+      await actor.click(check('15271-002 · 60 кодов'))
+      await actor.click(submit())
+      expect((await within(box()).findByRole('alert')).textContent).toBe('Логист изменил передачу')
+      await waitFor(() => expect(submit().disabled).toBe(false))
+      expect([check('15271-001 · 60 кодов').checked, check('15271-002 · 60 кодов').checked]).toEqual([true, false])
+
+      importerShipments.mockResolvedValue(withTwo(two({ status: 'accepted', decidedAt: '2026-12-15T10:00:00Z' })))
+      await actor.click(submit())
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(screen.getByText('Логист изменил передачу')).toBeTruthy()
+    })
+  })
+
+  it('«Изменена» — у передачи, которую логист менял; не менял — нет', async () => {
+    importerShipments.mockResolvedValue(importerList().map((one) => one.id === 12 ? { ...one, changedAt: '2026-12-14T09:30:00Z' } : one))
+    const actor = await openAt('/marking/importer-shipments')
+    expect(within(details()).getByText('Изменена').parentElement?.textContent).toBe(`Изменена ${dateTimeText('2026-12-14T09:30:00Z')}`)
+    await actor.click(within(bodyRows()[2]).getByRole('link'))
+    expect(within(details()).queryByText('Изменена')).toBeNull()
   })
 })

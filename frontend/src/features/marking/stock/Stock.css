@@ -334,6 +334,8 @@ p.stk-tr-reason-title { color: var(--tf-error); font-size: var(--fs-sm); font-we
 p.stk-tr-text { margin-bottom: 12px; overflow-wrap: anywhere; color: var(--tf-text-2); }
 p.stk-tr-text:last-child { margin-bottom: 0; }
 
+.stk-tr-detail .mks-actions { flex-wrap: wrap; }
+.stk-tr-item-table .stk-tr-note { margin-top: 2px; overflow-wrap: anywhere; }
 .stk-tr-items { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--tf-border); }
 .stk-tr-items h3 { margin: 0; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; }
 .stk-tr-file + .stk-tr-file { margin-top: 16px; }

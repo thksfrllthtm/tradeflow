@@ -683,6 +683,9 @@ func (r *markingRepository) shipment(id int64) (repository.MarkingShipment, bool
 		return repository.MarkingShipment{}, false
 	}
 	out := r.shipments[id-1]
+	if out.ID == 0 {
+		return out, false // удалена отзывом последней строки (RecallMarkingShipmentRows)
+	}
 	out.ClientName, out.CargoName = r.userName(&out.ClientID), r.userName(&out.CargoID)
 	if out.CargoDeleted = out.CargoDeletedName != nil; out.CargoDeleted {
 		out.CargoName = *out.CargoDeletedName
@@ -701,6 +704,22 @@ func (r *markingRepository) MarkingShipments(_ context.Context, userID int64, ca
 	return shipments, nil
 }
 
+// MarkingFileShipments — как SQL репозитория: передачи со строками заказа fileID, новые сверху.
+func (r *markingRepository) MarkingFileShipments(_ context.Context, fileID int64) ([]repository.MarkingShipment, error) {
+	shipments := []repository.MarkingShipment{}
+	for i := len(r.shipments); i > 0; i-- {
+		shipment, _ := r.shipment(int64(i))
+		var items []repository.MarkingShipmentItem
+		if err := json.Unmarshal(shipment.Items, &items); err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(items, func(item repository.MarkingShipmentItem) bool { return item.FileID == fileID }) {
+			shipments = append(shipments, shipment)
+		}
+	}
+	return shipments, nil
+}
+
 func (r *markingRepository) MarkingShipment(_ context.Context, id int64) (repository.MarkingShipment, error) {
 	if shipment, ok := r.shipment(id); ok {
 		return shipment, nil
@@ -708,9 +727,83 @@ func (r *markingRepository) MarkingShipment(_ context.Context, id int64) (reposi
 	return repository.MarkingShipment{}, repository.ErrNotFound
 }
 
+// shipmentRowKeys — строки rows без Count: так их сравнивают с позициями передачи, как ключ map в репозитории.
+func shipmentRowKeys(rows []repository.MarkingShipmentRow) []repository.MarkingShipmentRow {
+	keys := make([]repository.MarkingShipmentRow, len(rows))
+	for i, row := range rows {
+		keys[i] = repository.MarkingShipmentRow{FileID: row.FileID, SourceRow: row.SourceRow}
+	}
+	return keys
+}
+
 // DecideMarkingShipmentRows — как транзакция репозитория: только своя ждущая приёмки; строки rows (пусто — все ждущие)
 // принимаются (коды — cargoAccepted) или отклоняются (коды — на склад); снимок items и итог передачи — по строкам.
+// Count строки больше 0 и не равен позиции — ErrMarkingShipmentRowChanged.
 func (r *markingRepository) DecideMarkingShipmentRows(_ context.Context, id, cargoID int64, rows []repository.MarkingShipmentRow, accept bool, note string) error {
+	return r.decideShipmentRows(id, cargoID, rows, nil, accept, note)
+}
+
+// AcceptMarkingShipmentMissing — как транзакция репозитория: приёмка строк rows, коды недостачи missing — на склад
+// клиента, позиция — accepted с Missing, MissingBoxes и причиной; коды уже не в передаче или это вся строка —
+// ErrMarkingShipmentRowChanged.
+func (r *markingRepository) AcceptMarkingShipmentMissing(_ context.Context, id, cargoID int64, rows []repository.MarkingShipmentRow, missing []repository.MarkingShipmentMissing, note string) error {
+	return r.decideShipmentRows(id, cargoID, rows, missing, true, note)
+}
+
+// UndoMarkingShipmentRows — как транзакция репозитория: принятые строки rows снова ждут (count — без недостачи),
+// передача — sent. Нет или чужая — ErrNotFound, строки нет — ErrMarkingShipmentRowMissing, не принята —
+// ErrMarkingShipmentRowNotAccepted, код у импортёра — ErrMarkingShipmentRowAtImporter; ничего не изменено.
+func (r *markingRepository) UndoMarkingShipmentRows(_ context.Context, id, cargoID int64, rows []repository.MarkingShipmentRow) error {
+	shipment, ok := r.shipment(id)
+	if !ok || shipment.CargoID != cargoID {
+		return repository.ErrNotFound
+	}
+	var items []repository.MarkingShipmentItem
+	if err := json.Unmarshal(shipment.Items, &items); err != nil {
+		return err
+	}
+	keys := shipmentRowKeys(rows)
+	for _, key := range keys {
+		i := slices.IndexFunc(items, func(item repository.MarkingShipmentItem) bool {
+			return item.FileID == key.FileID && item.SourceRow == key.SourceRow
+		})
+		switch {
+		case i < 0:
+			return repository.ErrMarkingShipmentRowMissing
+		case items[i].Status != repository.MarkingShipmentAccepted:
+			return repository.ErrMarkingShipmentRowNotAccepted
+		}
+	}
+	undone := func(code repository.MarkingCode) bool {
+		return r.shipped[code.Code] == id && slices.Contains(keys, repository.MarkingShipmentRow{FileID: code.FileID, SourceRow: code.SourceRow})
+	}
+	if slices.ContainsFunc(r.codes, func(code repository.MarkingCode) bool { return undone(code) && r.importerShipped[code.Code] != 0 }) {
+		return repository.ErrMarkingShipmentRowAtImporter
+	}
+	for _, code := range r.codes {
+		if undone(code) {
+			delete(r.cargoAccepted, code.Code)
+		}
+	}
+	stored := &r.shipments[id-1]
+	for i, item := range items {
+		if slices.Contains(keys, repository.MarkingShipmentRow{FileID: item.FileID, SourceRow: item.SourceRow}) {
+			items[i] = item.Undecided()
+			items[i].Status = repository.MarkingShipmentSent
+			items[i].Count -= item.Missing
+			stored.CodeCount -= item.Missing
+		}
+	}
+	encoded, err := json.Marshal(items)
+	if err != nil {
+		return err
+	}
+	stored.Items, stored.Status, stored.DecidedAt, stored.Note = encoded, repository.MarkingShipmentSent, nil, ""
+	return nil
+}
+
+// decideShipmentRows — DecideMarkingShipmentRows и AcceptMarkingShipmentMissing.
+func (r *markingRepository) decideShipmentRows(id, cargoID int64, rows []repository.MarkingShipmentRow, missing []repository.MarkingShipmentMissing, accept bool, note string) error {
 	shipment, ok := r.shipment(id)
 	if !ok || shipment.CargoID != cargoID {
 		return repository.ErrNotFound
@@ -723,9 +816,10 @@ func (r *markingRepository) DecideMarkingShipmentRows(_ context.Context, id, car
 		return err
 	}
 	var picked []int
+	keys := shipmentRowKeys(rows)
 	for i, item := range items {
 		want := len(rows) == 0 && item.Status == repository.MarkingShipmentSent ||
-			slices.Contains(rows, repository.MarkingShipmentRow{FileID: item.FileID, SourceRow: item.SourceRow})
+			slices.Contains(keys, repository.MarkingShipmentRow{FileID: item.FileID, SourceRow: item.SourceRow})
 		if want && item.Status != repository.MarkingShipmentSent {
 			return repository.ErrMarkingShipmentRowDecided
 		}
@@ -743,6 +837,23 @@ func (r *markingRepository) DecideMarkingShipmentRows(_ context.Context, id, car
 			return repository.ErrMarkingShipmentRowMissing
 		}
 	}
+	// Count строки (больше 0) не совпал с позицией — клиент изменил строку: ничего не изменено.
+	for _, row := range rows {
+		i := slices.IndexFunc(items, func(item repository.MarkingShipmentItem) bool {
+			return item.FileID == row.FileID && item.SourceRow == row.SourceRow
+		})
+		if row.Count > 0 && row.Count != items[i].Count {
+			return repository.ErrMarkingShipmentRowChanged
+		}
+	}
+	for _, m := range missing {
+		i := slices.IndexFunc(items, func(item repository.MarkingShipmentItem) bool {
+			return item.FileID == m.FileID && item.SourceRow == m.SourceRow
+		})
+		if len(m.Codes) == 0 || len(m.Codes) >= items[i].Count || slices.ContainsFunc(m.Codes, func(code string) bool { return r.shipped[code] != id }) {
+			return repository.ErrMarkingShipmentRowChanged
+		}
+	}
 	status, itemNote := repository.MarkingShipmentAccepted, ""
 	if !accept {
 		status, itemNote = repository.MarkingShipmentRejected, note
@@ -753,6 +864,14 @@ func (r *markingRepository) DecideMarkingShipmentRows(_ context.Context, id, car
 	now := time.Now()
 	for _, i := range picked {
 		items[i].Status, items[i].Note, items[i].DecidedAt = status, itemNote, &now
+		for _, m := range missing {
+			if m.FileID == items[i].FileID && m.SourceRow == items[i].SourceRow {
+				items[i].Note, items[i].Missing, items[i].MissingBoxes = note, len(m.Codes), m.Boxes
+				for _, code := range m.Codes {
+					delete(r.shipped, code)
+				}
+			}
+		}
 		for _, code := range r.codes {
 			if code.FileID == items[i].FileID && code.SourceRow == items[i].SourceRow && r.shipped[code.Code] == id {
 				if accept {
@@ -779,6 +898,141 @@ func (r *markingRepository) DecideMarkingShipmentRows(_ context.Context, id, car
 		}
 	}
 	return nil
+}
+
+// AddMarkingShipmentItems — как транзакция репозитория: только своя ждущая приёмки передача (нет или чужая —
+// ErrNotFound, решена — ErrMarkingShipmentDecided); строка, уже решённая в ней, — ErrMarkingShipmentRowDecided; каждой
+// позиции — count самых ранних свободных кодов строки своего открытого заказа клиента, не хватает —
+// *MarkingStockShortError по всем таким позициям, ничего не записано. Ждущей строке — плюс count, новой — позиция sent.
+func (r *markingRepository) AddMarkingShipmentItems(_ context.Context, id, clientID int64, add []repository.MarkingShipmentItem) error {
+	shipment, ok := r.shipment(id)
+	if !ok || shipment.ClientID != clientID {
+		return repository.ErrNotFound
+	}
+	if shipment.Status != repository.MarkingShipmentSent {
+		return repository.ErrMarkingShipmentDecided
+	}
+	var items []repository.MarkingShipmentItem
+	if err := json.Unmarshal(shipment.Items, &items); err != nil {
+		return err
+	}
+	at := func(item repository.MarkingShipmentItem) int {
+		return slices.IndexFunc(items, func(x repository.MarkingShipmentItem) bool {
+			return x.FileID == item.FileID && x.SourceRow == item.SourceRow
+		})
+	}
+	for _, item := range add {
+		if i := at(item); i >= 0 && items[i].Status != repository.MarkingShipmentSent {
+			return repository.ErrMarkingShipmentRowDecided
+		}
+	}
+	ordered := slices.Clone(add)
+	slices.SortFunc(ordered, func(a, b repository.MarkingShipmentItem) int {
+		return cmp.Or(cmp.Compare(a.FileID, b.FileID), cmp.Compare(a.SourceRow, b.SourceRow))
+	})
+	var picked []string
+	var short []repository.MarkingStockShort
+	for _, item := range ordered {
+		file, ok := r.files[item.FileID]
+		var free []string
+		for _, code := range r.codes {
+			if ok && file.CreatedBy != nil && *file.CreatedBy == clientID && file.MarksOpenedAt != nil && code.FileID == item.FileID &&
+				code.SourceRow == item.SourceRow && r.shipped[code.Code] == 0 && len(free) < item.Count {
+				free = append(free, code.Code)
+			}
+		}
+		if len(free) != item.Count {
+			short = append(short, repository.MarkingStockShort{FileID: item.FileID, SourceRow: item.SourceRow, Stock: len(free)})
+		}
+		picked = append(picked, free...)
+	}
+	if short != nil {
+		return &repository.MarkingStockShortError{Short: short}
+	}
+	stored := &r.shipments[id-1]
+	for _, item := range add {
+		if i := at(item); i >= 0 {
+			items[i].Count += item.Count
+		} else {
+			item.Status = repository.MarkingShipmentSent
+			items = append(items, item)
+		}
+		stored.CodeCount += item.Count
+	}
+	for _, code := range picked {
+		r.shipped[code] = id
+		delete(r.cargoAccepted, code)
+	}
+	encoded, err := json.Marshal(items)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	stored.Items, stored.ChangedAt = encoded, &now
+	return nil
+}
+
+// RecallMarkingShipmentRows — как транзакция репозитория: клиент убирает ждущие строки rows своей передачи — их коды на
+// склад, позиции из снимка, code_count — минус их count. Нет или чужая — ErrNotFound, решена —
+// ErrMarkingShipmentDecided, строки нет — ErrMarkingShipmentRowMissing, строка решена — ErrMarkingShipmentRowDecided,
+// ничего не изменено. Строк не осталось — передача удалена (deleted; в shipments — пустая запись с ID 0, чтобы номера
+// остальных не сдвинулись); остались только решённые — итог передачи, как у решения последней строки.
+func (r *markingRepository) RecallMarkingShipmentRows(_ context.Context, id, clientID int64, rows []repository.MarkingShipmentRow) (bool, error) {
+	shipment, ok := r.shipment(id)
+	if !ok || shipment.ClientID != clientID {
+		return false, repository.ErrNotFound
+	}
+	if shipment.Status != repository.MarkingShipmentSent {
+		return false, repository.ErrMarkingShipmentDecided
+	}
+	var items []repository.MarkingShipmentItem
+	if err := json.Unmarshal(shipment.Items, &items); err != nil {
+		return false, err
+	}
+	for _, row := range rows {
+		i := slices.IndexFunc(items, func(item repository.MarkingShipmentItem) bool {
+			return item.FileID == row.FileID && item.SourceRow == row.SourceRow
+		})
+		switch {
+		case i < 0:
+			return false, repository.ErrMarkingShipmentRowMissing
+		case items[i].Status != repository.MarkingShipmentSent:
+			return false, repository.ErrMarkingShipmentRowDecided
+		}
+	}
+	stored := &r.shipments[id-1]
+	keys := shipmentRowKeys(rows)
+	items = slices.DeleteFunc(items, func(item repository.MarkingShipmentItem) bool {
+		if !slices.Contains(keys, repository.MarkingShipmentRow{FileID: item.FileID, SourceRow: item.SourceRow}) {
+			return false
+		}
+		stored.CodeCount -= item.Count
+		return true
+	})
+	for _, code := range r.codes {
+		if r.shipped[code.Code] == id && slices.Contains(keys, repository.MarkingShipmentRow{FileID: code.FileID, SourceRow: code.SourceRow}) {
+			delete(r.shipped, code.Code)
+		}
+	}
+	if len(items) == 0 {
+		r.shipments[id-1] = repository.MarkingShipment{Items: repository.JSON("[]")}
+		return true, nil
+	}
+	encoded, err := json.Marshal(items)
+	if err != nil {
+		return false, err
+	}
+	now := time.Now()
+	stored.Items, stored.ChangedAt = encoded, &now
+	if !slices.ContainsFunc(items, func(item repository.MarkingShipmentItem) bool { return item.Status == repository.MarkingShipmentSent }) {
+		stored.Status, stored.DecidedAt = repository.MarkingShipmentAccepted, &now
+		if !slices.ContainsFunc(items, func(item repository.MarkingShipmentItem) bool {
+			return item.Status == repository.MarkingShipmentAccepted
+		}) {
+			stored.Status, stored.Note = repository.MarkingShipmentRejected, items[len(items)-1].Note
+		}
+	}
+	return false, nil
 }
 
 // MarkingShipmentCodes — коды передачи по заказу, строке и порядку выдачи.

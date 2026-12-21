@@ -2,7 +2,7 @@ package marking
 
 // Склад клиента и передачи кодов карго: заказ заканчивается выдачей кодов клиенту (OpenMarks), дальше клиент отправляет
 // коды своих строк карго (CreateShipment), карго принимает или отклоняет передачу по строкам (отклонённая строка
-// возвращает коды на склад).
+// возвращает коды на склад, принятая с недостачей — коды не приехавших коробок).
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -135,45 +136,8 @@ func (s *Service) CreateShipment(ctx context.Context, clientID, cargoID int64, r
 	case err != nil:
 		return repository.MarkingShipment{}, false, err
 	}
-	if err := checkShipmentItems(items); err != nil {
+	if err := s.shipmentSnapshot(ctx, clientID, items); err != nil {
 		return repository.MarkingShipment{}, false, err
-	}
-	type order struct {
-		name string
-		rows map[int]Row
-	}
-	orders := map[int64]order{}
-	for i := range items {
-		item := &items[i]
-		o, ok := orders[item.FileID]
-		if !ok {
-			file, err := s.files.MarkingFile(ctx, item.FileID)
-			if err != nil {
-				return repository.MarkingShipment{}, false, err
-			}
-			if file.CreatedBy == nil || *file.CreatedBy != clientID {
-				return repository.MarkingShipment{}, false, repository.ErrNotFound
-			}
-			if file.MarksOpenedAt == nil {
-				return repository.MarkingShipment{}, false, &ConflictError{Message: "Маркировки заказа «" + file.Name + "» ещё не открыты: обновите страницу"}
-			}
-			rows, err := rowsBySource(file)
-			if err != nil {
-				return repository.MarkingShipment{}, false, err
-			}
-			o = order{name: file.Name, rows: rows}
-			orders[item.FileID] = o
-		}
-		row := o.rows[item.SourceRow]
-		if !row.Applied {
-			label := row.Cells["article"].Value
-			if label == "" {
-				label = strconv.Itoa(item.SourceRow)
-			}
-			return repository.MarkingShipment{}, false, &service.ValidationError{Field: "items",
-				Message: "Строка «" + label + "» заказа «" + o.name + "»: сначала нанесите коды"}
-		}
-		item.FileName, item.Name, item.Article, item.Sizes = o.name, row.Cells[nameField].Value, row.Cells["article"].Value, row.Cells["sizes"].Value
 	}
 	id, err := s.files.CreateMarkingShipment(ctx, clientID, cargoID, key, items)
 	var short *repository.MarkingStockShortError
@@ -195,6 +159,110 @@ func (s *Service) CreateShipment(ctx context.Context, clientID, cargoID int64, r
 	}
 	shipment, err = s.files.MarkingShipment(ctx, id)
 	return shipment, err == nil, err
+}
+
+// shipmentSnapshot — проверка позиций передачи клиента clientID карго (отправка и досылка) и снимок из заказа: ошибки
+// checkShipmentItems; заказа нет или он чужой — repository.ErrNotFound; маркировки заказа клиенту не открыты —
+// ConflictError; у строки нет отметки «Коды нанесены» (Row.Applied, строки нет в таблице — тоже) — ошибка проверки.
+// Каждой позиции — FileName, Name, Article, Sizes из заказа (присланные не используются).
+func (s *Service) shipmentSnapshot(ctx context.Context, clientID int64, items []repository.MarkingShipmentItem) error {
+	if err := checkShipmentItems(items); err != nil {
+		return err
+	}
+	type order struct {
+		name string
+		rows map[int]Row
+	}
+	orders := map[int64]order{}
+	for i := range items {
+		item := &items[i]
+		o, ok := orders[item.FileID]
+		if !ok {
+			file, err := s.files.MarkingFile(ctx, item.FileID)
+			if err != nil {
+				return err
+			}
+			if file.CreatedBy == nil || *file.CreatedBy != clientID {
+				return repository.ErrNotFound
+			}
+			if file.MarksOpenedAt == nil {
+				return &ConflictError{Message: "Маркировки заказа «" + file.Name + "» ещё не открыты: обновите страницу"}
+			}
+			rows, err := rowsBySource(file)
+			if err != nil {
+				return err
+			}
+			o = order{name: file.Name, rows: rows}
+			orders[item.FileID] = o
+		}
+		row := o.rows[item.SourceRow]
+		if !row.Applied {
+			label := row.Cells["article"].Value
+			if label == "" {
+				label = strconv.Itoa(item.SourceRow)
+			}
+			return &service.ValidationError{Field: "items", Message: "Строка «" + label + "» заказа «" + o.name + "»: сначала нанесите коды"}
+		}
+		item.FileName, item.Name, item.Article, item.Sizes = o.name, row.Cells[nameField].Value, row.Cells["article"].Value, row.Cells["sizes"].Value
+	}
+	return nil
+}
+
+// AddShipmentItems — клиент clientID досылает коды строк своих заказов (items — FileID, SourceRow, Count; проверки и
+// снимок — как при отправке, shipmentSnapshot) в свою ждущую приёмки передачу id (repository.AddMarkingShipmentItems):
+// ждущей строке — плюс count, новая — в конец. Передачи нет или чужая — repository.ErrNotFound; передача или строка в
+// ней уже решена, кодов меньше count (Short по всем таким позициям) — ConflictError; ничего не записано. Передача — в
+// виде для клиента (clientShipment). Идёт в очереди отправок клиента (lockClient).
+// ponytail: без ключа повтора — повтор запроса после обрыва связи добавит количество дважды; лишнее клиент убирает
+// отзывом. Ключ запроса, как у CreateShipment, если это станет проблемой.
+func (s *Service) AddShipmentItems(ctx context.Context, id, clientID int64, items []repository.MarkingShipmentItem) (repository.MarkingShipment, error) {
+	unlock, err := s.lockClient(ctx, clientID)
+	if err != nil {
+		return repository.MarkingShipment{}, err
+	}
+	defer unlock()
+	if err := s.shipmentSnapshot(ctx, clientID, items); err != nil {
+		return repository.MarkingShipment{}, err
+	}
+	err = s.files.AddMarkingShipmentItems(ctx, id, clientID, items)
+	var short *repository.MarkingStockShortError
+	switch {
+	case errors.Is(err, repository.ErrMarkingShipmentDecided):
+		return repository.MarkingShipment{}, &ConflictError{Message: "Накладную уже приняли или отклонили: отправьте новой накладной"}
+	case errors.Is(err, repository.ErrMarkingShipmentRowDecided):
+		return repository.MarkingShipment{}, &ConflictError{Message: "Строка в этой накладной уже принята или отклонена: остаток отправьте новой накладной"}
+	case errors.As(err, &short):
+		return repository.MarkingShipment{}, &ConflictError{Message: "На складе меньше кодов, чем вы отправляете", Short: short.Short}
+	case err != nil:
+		return repository.MarkingShipment{}, err
+	}
+	shipment, err := s.files.MarkingShipment(ctx, id)
+	return clientShipment(shipment), err
+}
+
+// RecallShipmentRows — клиент clientID убирает ждущие строки rows из своей ждущей приёмки передачи id
+// (repository.RecallMarkingShipmentRows): их коды — снова на складе. rows пуст или строки нет в передаче — ошибка
+// проверки; передача или строка уже решена — ConflictError; нет или чужая — repository.ErrNotFound; ничего не изменено.
+// Строк не осталось — передача удалена: deleted, передача пустая; иначе — передача в виде для клиента (clientShipment).
+func (s *Service) RecallShipmentRows(ctx context.Context, id, clientID int64, rows []repository.MarkingShipmentRow) (shipment repository.MarkingShipment, deleted bool, err error) {
+	if len(rows) == 0 {
+		return repository.MarkingShipment{}, false, &service.ValidationError{Field: "rows", Message: "Выберите строки накладной"}
+	}
+	deleted, err = s.files.RecallMarkingShipmentRows(ctx, id, clientID, rows)
+	switch {
+	case errors.Is(err, repository.ErrMarkingShipmentRowMissing):
+		return repository.MarkingShipment{}, false, &service.ValidationError{Field: "rows", Message: "Такой строки нет в накладной: обновите страницу"}
+	case errors.Is(err, repository.ErrMarkingShipmentRowDecided):
+		return repository.MarkingShipment{}, false, &ConflictError{Message: "Логист уже принял или отклонил эту строку: обновите страницу"}
+	case errors.Is(err, repository.ErrMarkingShipmentDecided):
+		return repository.MarkingShipment{}, false, &ConflictError{Message: "Накладную уже приняли или отклонили: обновите страницу"}
+	case err != nil:
+		return repository.MarkingShipment{}, false, err
+	case deleted:
+		return repository.MarkingShipment{}, true, nil
+	}
+	shipment, err = s.files.MarkingShipment(ctx, id)
+	return clientShipment(shipment), false, err
 }
 
 // checkShipmentItems — проверка позиций передачи (клиента карго и карго импортёру): позиций нет или больше
@@ -320,6 +388,40 @@ func (s *Service) Shipments(ctx context.Context, userID int64, cargo bool) ([]re
 	return shipments, err
 }
 
+// FileShipments — передачи со строками заказа id для администратора, новые сверху, с отклонёнными: в том же виде, что
+// клиенту (clientShipment), но items — только позиции этого заказа, codeCount — их коды. Заказа нет —
+// repository.ErrNotFound.
+func (s *Service) FileShipments(ctx context.Context, id int64) ([]repository.MarkingShipment, error) {
+	if _, err := s.files.MarkingFileCheckState(ctx, id); err != nil {
+		return nil, err
+	}
+	shipments, err := s.files.MarkingFileShipments(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for i := range shipments {
+		all, err := shipmentItems(shipments[i])
+		if err != nil {
+			return nil, fmt.Errorf("read marking shipment items: %w", err)
+		}
+		var items []repository.MarkingShipmentItem
+		count := 0
+		for _, item := range all {
+			if item.FileID == id {
+				items = append(items, item)
+				count += item.Count
+			}
+		}
+		encoded, err := json.Marshal(items)
+		if err != nil {
+			return nil, fmt.Errorf("encode marking shipment items: %w", err)
+		}
+		shipments[i] = clientShipment(shipments[i])
+		shipments[i].Items, shipments[i].CodeCount = encoded, count
+	}
+	return shipments, nil
+}
+
 // clientShipment — передача для ответа клиенту: у удалённого карго (CargoDeleted) cargo_id — администратор-наследник,
 // его id клиенту не отдаётся (0; имя — сохранённое имя удалённого карго, уже в запросе). Только для ответа: проверки
 // работают с настоящим cargo_id.
@@ -333,41 +435,167 @@ func clientShipment(shipment repository.MarkingShipment) repository.MarkingShipm
 // errShipmentDecided — передачу уже приняли или отклонили.
 var errShipmentDecided = &ConflictError{Message: "Передачу уже приняли или отклонили: обновите страницу"}
 
+// AcceptRow — строка приёмки передачи карго: MissingBoxes — коды коробок строки, которые не приехали (пусто — строка
+// приехала целиком).
+type AcceptRow struct {
+	repository.MarkingShipmentRow
+	MissingBoxes []string `json:"missingBoxes"`
+}
+
 // AcceptShipment — карго cargoID принимает строки rows адресованной ему передачи id (пусто — все ещё ждущие): их коды
-// у карго. Нет или чужая — repository.ErrNotFound; строки нет в передаче — ошибка проверки; передача или строка уже
-// решена — ConflictError. Возвращает передачу.
-func (s *Service) AcceptShipment(ctx context.Context, id, cargoID int64, rows []repository.MarkingShipmentRow) (repository.MarkingShipment, error) {
-	return s.decideShipment(ctx, id, cargoID, rows, true, "")
+// у карго, а коды не приехавших коробок (MissingBoxes) возвращаются на склад клиента с причиной note (обязательна, если
+// они есть; до maxStageNote знаков; иначе не используется). Нет или чужая — repository.ErrNotFound; строки или коробки
+// нет в передаче, не приехали все коробки строки — ошибка проверки; передача или строка уже решена, количество строки не
+// то, что видел карго (Count) — ConflictError. Возвращает передачу.
+func (s *Service) AcceptShipment(ctx context.Context, id, cargoID int64, rows []AcceptRow, note string) (repository.MarkingShipment, error) {
+	keys := make([]repository.MarkingShipmentRow, len(rows))
+	var missing []repository.MarkingShipmentMissing
+	for i, row := range rows {
+		keys[i] = row.MarkingShipmentRow
+		if len(row.MissingBoxes) > 0 {
+			missing = append(missing, repository.MarkingShipmentMissing{FileID: row.FileID, SourceRow: row.SourceRow, Boxes: row.MissingBoxes})
+		}
+	}
+	if len(missing) == 0 {
+		return s.decideShipment(ctx, id, cargoID, keys, true, "")
+	}
+	note, err := requiredNote(note, "Укажите причину: что не приехало")
+	if err != nil {
+		return repository.MarkingShipment{}, err
+	}
+	if err = s.shipmentMissing(ctx, id, cargoID, keys, missing); err == nil {
+		err = s.files.AcceptMarkingShipmentMissing(ctx, id, cargoID, keys, missing, note)
+	}
+	if err != nil {
+		return repository.MarkingShipment{}, shipmentDecisionError(err)
+	}
+	return s.files.MarkingShipment(ctx, id)
+}
+
+// shipmentMissing — недостача missing строк rows передачи id карго cargoID: коробки — в коды (missingCodes, на месте),
+// Count строк rows — количество из передачи, прочитанной здесь: изменится до записи — репозиторий откажет. Передача и
+// строки проверяются до коробок (ошибки — repository, как у решения): чужая — ErrNotFound без подробностей о её
+// коробках. Не приехали все коробки строки — ошибка проверки.
+func (s *Service) shipmentMissing(ctx context.Context, id, cargoID int64, rows []repository.MarkingShipmentRow, missing []repository.MarkingShipmentMissing) error {
+	shipment, err := s.files.MarkingShipment(ctx, id)
+	switch {
+	case err != nil:
+		return err
+	case shipment.CargoID != cargoID:
+		return repository.ErrNotFound
+	case shipment.Status != repository.MarkingShipmentSent:
+		return repository.ErrMarkingShipmentDecided
+	}
+	items, err := shipmentItems(shipment)
+	if err != nil {
+		return err
+	}
+	byKey := make(map[shipmentItemKey]repository.MarkingShipmentItem, len(items))
+	for _, item := range items {
+		byKey[shipmentItemKey{item.FileID, item.SourceRow}] = item
+	}
+	for i := range rows {
+		item, ok := byKey[shipmentItemKey{rows[i].FileID, rows[i].SourceRow}]
+		switch {
+		case !ok:
+			return repository.ErrMarkingShipmentRowMissing
+		case !item.Waiting():
+			return repository.ErrMarkingShipmentRowDecided
+		case rows[i].Count > 0 && rows[i].Count != item.Count:
+			return repository.ErrMarkingShipmentRowChanged
+		}
+		rows[i].Count = item.Count
+	}
+	codes, err := s.files.MarkingShipmentCodes(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := s.missingCodes(ctx, codes, missing); err != nil {
+		return err
+	}
+	for _, m := range missing {
+		if len(m.Codes) >= byKey[shipmentItemKey{m.FileID, m.SourceRow}].Count {
+			return &service.ValidationError{Field: "rows", Message: "Не приехала ни одна коробка строки: отклоните её"}
+		}
+	}
+	return nil
+}
+
+// requiredNote — причина note без пробелов по краям: пустая — ошибка проверки с текстом empty, длиннее maxStageNote
+// знаков — тоже ошибка проверки.
+func requiredNote(note, empty string) (string, error) {
+	note = strings.TrimSpace(note)
+	switch {
+	case note == "":
+		return "", &service.ValidationError{Field: "note", Message: empty}
+	case utf8.RuneCountInString(note) > maxStageNote:
+		return "", &service.ValidationError{Field: "note", Message: fmt.Sprintf("Причина длиннее %d знаков", maxStageNote)}
+	}
+	return note, nil
 }
 
 // RejectShipment — карго cargoID отклоняет строки rows адресованной ему передачи id (пусто — все ещё ждущие) с причиной
 // note (обязательна, до maxStageNote знаков): их коды возвращаются на склад клиента. Ошибки — как AcceptShipment.
 // Возвращает передачу.
 func (s *Service) RejectShipment(ctx context.Context, id, cargoID int64, rows []repository.MarkingShipmentRow, note string) (repository.MarkingShipment, error) {
-	note = strings.TrimSpace(note)
-	switch {
-	case note == "":
-		return repository.MarkingShipment{}, &service.ValidationError{Field: "note", Message: "Укажите причину отклонения"}
-	case utf8.RuneCountInString(note) > maxStageNote:
-		return repository.MarkingShipment{}, &service.ValidationError{Field: "note", Message: fmt.Sprintf("Причина длиннее %d знаков", maxStageNote)}
+	note, err := requiredNote(note, "Укажите причину отклонения")
+	if err != nil {
+		return repository.MarkingShipment{}, err
 	}
 	return s.decideShipment(ctx, id, cargoID, rows, false, note)
 }
 
 // decideShipment — решение карго по строкам передачи (repository.DecideMarkingShipmentRows) с ошибками для ответа.
 func (s *Service) decideShipment(ctx context.Context, id, cargoID int64, rows []repository.MarkingShipmentRow, accept bool, note string) (repository.MarkingShipment, error) {
-	err := s.files.DecideMarkingShipmentRows(ctx, id, cargoID, rows, accept, note)
-	switch {
-	case errors.Is(err, repository.ErrMarkingShipmentDecided):
-		return repository.MarkingShipment{}, errShipmentDecided
-	case errors.Is(err, repository.ErrMarkingShipmentRowDecided):
-		return repository.MarkingShipment{}, &ConflictError{Message: "Строка уже принята или отклонена: обновите страницу"}
-	case errors.Is(err, repository.ErrMarkingShipmentRowMissing):
-		return repository.MarkingShipment{}, &service.ValidationError{Field: "rows", Message: "Такой строки нет в передаче: обновите страницу"}
-	case err != nil:
-		return repository.MarkingShipment{}, err
+	if err := s.files.DecideMarkingShipmentRows(ctx, id, cargoID, rows, accept, note); err != nil {
+		return repository.MarkingShipment{}, shipmentDecisionError(err)
 	}
 	return s.files.MarkingShipment(ctx, id)
+}
+
+// shipmentDecisionError — ошибка решения карго по передаче (repository) для ответа; остальные — как есть.
+func shipmentDecisionError(err error) error {
+	switch {
+	case errors.Is(err, repository.ErrMarkingShipmentDecided):
+		return errShipmentDecided
+	case errors.Is(err, repository.ErrMarkingShipmentRowDecided):
+		return &ConflictError{Message: "Строка уже принята или отклонена: обновите страницу"}
+	case errors.Is(err, repository.ErrMarkingShipmentRowChanged):
+		return &ConflictError{Message: "Клиент изменил количество в строке накладной: обновите страницу"}
+	case errors.Is(err, repository.ErrMarkingShipmentRowNotAccepted):
+		return &ConflictError{Message: "Строка не принята: обновите страницу"}
+	case errors.Is(err, repository.ErrMarkingShipmentRowAtImporter):
+		return &ConflictError{Message: "Коды строки уже у импортёра: приёмку отменить нельзя. Если он их ещё не принял — сначала верните их от импортёра"}
+	case errors.Is(err, repository.ErrMarkingShipmentRowMissing):
+		return &service.ValidationError{Field: "rows", Message: "Такой строки нет в передаче: обновите страницу"}
+	}
+	return err
+}
+
+// UndoShipmentRows — карго cargoID отменяет ошибочную приёмку строк rows адресованной ему передачи id
+// (repository.UndoMarkingShipmentRows): они снова ждут приёмки. rows пуст, слишком много или строки нет в передаче —
+// ошибка проверки; строка не принята или её коды уже отправлены импортёру — ConflictError; нет или чужая —
+// repository.ErrNotFound; ничего не изменено. Возвращает передачу.
+func (s *Service) UndoShipmentRows(ctx context.Context, id, cargoID int64, rows []repository.MarkingShipmentRow) (repository.MarkingShipment, error) {
+	if err := checkShipmentRows(rows); err != nil {
+		return repository.MarkingShipment{}, err
+	}
+	if err := s.files.UndoMarkingShipmentRows(ctx, id, cargoID, rows); err != nil {
+		return repository.MarkingShipment{}, shipmentDecisionError(err)
+	}
+	return s.files.MarkingShipment(ctx, id)
+}
+
+// checkShipmentRows — строки в запросе карго (отмена приёмки, возврат от импортёра): нет или больше maxShipmentItems —
+// ошибка проверки.
+func checkShipmentRows(rows []repository.MarkingShipmentRow) error {
+	switch {
+	case len(rows) == 0:
+		return &service.ValidationError{Field: "rows", Message: "Выберите строки"}
+	case len(rows) > maxShipmentItems:
+		return &service.ValidationError{Field: "rows", Message: fmt.Sprintf("Слишком много строк за раз: больше %d", maxShipmentItems)}
+	}
+	return nil
 }
 
 // shipmentItems — позиции передачи карго с решением по строке. Ждущая строка решённой передачи получает решение
@@ -390,6 +618,180 @@ func shipmentItems(shipment repository.MarkingShipment) ([]repository.MarkingShi
 	return items, nil
 }
 
+// ShipmentBox — коробка строки передачи: код (15271-010-004) и сколько её кодов в этой передаче.
+type ShipmentBox struct {
+	Code  string `json:"code"`
+	Count int    `json:"count"`
+}
+
+// ShipmentBoxRow — коробки ждущей приёмки позиции передачи по порядку; у строки нет кода коробки (rowBox) или заказ
+// удалён — пусто.
+type ShipmentBoxRow struct {
+	FileID    int64         `json:"fileId"`
+	SourceRow int           `json:"sourceRow"`
+	Boxes     []ShipmentBox `json:"boxes"`
+}
+
+// ShipmentBoxes — коробки ждущих позиций передачи id карго cargoID (boxRows): по ним он отмечает, что не приехало. Нет
+// или чужая — repository.ErrNotFound; ждущих нет — пусто.
+func (s *Service) ShipmentBoxes(ctx context.Context, id, cargoID int64) ([]ShipmentBoxRow, error) {
+	shipment, err := s.files.MarkingShipment(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if shipment.CargoID != cargoID {
+		return nil, repository.ErrNotFound
+	}
+	items, err := shipmentItems(shipment)
+	if err != nil {
+		return nil, err
+	}
+	codes, err := s.files.MarkingShipmentCodes(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.boxRows(ctx, items, codes)
+}
+
+// boxRows — коробки ждущих позиций items передачи, коды которой — codes (boxLines); порядок — позиций и коробок строки.
+func (s *Service) boxRows(ctx context.Context, items []repository.MarkingShipmentItem, codes []repository.MarkingCode) ([]ShipmentBoxRow, error) {
+	out := []ShipmentBoxRow{}
+	var files []int64
+	for _, item := range items {
+		if item.Waiting() {
+			out = append(out, ShipmentBoxRow{FileID: item.FileID, SourceRow: item.SourceRow, Boxes: []ShipmentBox{}})
+			files = append(files, item.FileID)
+		}
+	}
+	rows, err := s.orderRows(ctx, files)
+	if err != nil {
+		return nil, err
+	}
+	_, lines, err := s.boxLines(ctx, rows, codes)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		row := &out[i]
+		for _, line := range lines[shipmentItemKey{row.FileID, row.SourceRow}] {
+			last := len(row.Boxes) - 1
+			switch {
+			case line[0] == "":
+			case last >= 0 && row.Boxes[last].Code == line[0]: // коробки в строке — по порядку
+				row.Boxes[last].Count++
+			default:
+				row.Boxes = append(row.Boxes, ShipmentBox{Code: line[0], Count: 1})
+			}
+		}
+	}
+	return out, nil
+}
+
+// missingCodes — коробки недостачи missing в коды, на месте: Codes — коды коробок Boxes строки (Boxes пуст — все её
+// коды) из кодов передачи codes, Boxes — без повторов по порядку. Строка повторяется, коробки нет среди кодов передачи
+// (или кодов строки нет совсем) — ошибка проверки.
+func (s *Service) missingCodes(ctx context.Context, codes []repository.MarkingCode, missing []repository.MarkingShipmentMissing) error {
+	wanted := make(map[shipmentItemKey]bool, len(missing))
+	files := make([]int64, 0, len(missing))
+	for _, m := range missing {
+		key := shipmentItemKey{m.FileID, m.SourceRow}
+		if wanted[key] {
+			return &service.ValidationError{Field: "rows", Message: fmt.Sprintf("Строка %d повторяется", m.SourceRow)}
+		}
+		wanted[key] = true
+		files = append(files, m.FileID)
+	}
+	codes = slices.DeleteFunc(slices.Clone(codes), func(code repository.MarkingCode) bool {
+		return !wanted[shipmentItemKey{code.FileID, code.SourceRow}]
+	})
+	rows, err := s.orderRows(ctx, files)
+	if err != nil {
+		return err
+	}
+	_, lines, err := s.boxLines(ctx, rows, codes)
+	if err != nil {
+		return err
+	}
+	for i := range missing {
+		m := &missing[i]
+		absent := make(map[string]bool, len(m.Boxes))
+		for _, box := range m.Boxes {
+			absent[box] = true
+		}
+		var boxes []string
+		for _, line := range lines[shipmentItemKey{m.FileID, m.SourceRow}] {
+			if len(absent) > 0 && (line[0] == "" || !absent[line[0]]) {
+				continue
+			}
+			m.Codes = append(m.Codes, line[2])
+			if len(absent) > 0 && (len(boxes) == 0 || boxes[len(boxes)-1] != line[0]) { // коробки в строке — по порядку
+				boxes = append(boxes, line[0])
+			}
+		}
+		if len(m.Codes) == 0 || len(boxes) != len(absent) {
+			return &service.ValidationError{Field: "rows", Message: "Такой коробки нет в накладной: обновите страницу"}
+		}
+		m.Boxes = boxes
+	}
+	return nil
+}
+
+// orderRows — строки таблиц заказов files (id могут повторяться) по заказу и строке; удалённого заказа — нет.
+func (s *Service) orderRows(ctx context.Context, files []int64) (map[shipmentItemKey]Row, error) {
+	rows := map[shipmentItemKey]Row{}
+	read := map[int64]bool{}
+	for _, id := range files {
+		if read[id] {
+			continue
+		}
+		read[id] = true
+		file, err := s.files.MarkingFile(ctx, id)
+		if errors.Is(err, repository.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		bySource, err := rowsBySource(file)
+		if err != nil {
+			return nil, err
+		}
+		for sourceRow, row := range bySource {
+			rows[shipmentItemKey{id, sourceRow}] = row
+		}
+	}
+	return rows, nil
+}
+
+// boxLines — строки файла кодов (код коробки, артикул, код) по строке заказа для кодов передачи codes (по заказу и
+// строке, как MarkingShipmentCodes): codesLines по всем кодам строки (номера коробок — как на этикетках RowCodesXLSX,
+// даже если строка ушла несколькими передачами), из них — только коды codes. rows — строки заказов (orderRows). keys —
+// строки заказов по порядку codes.
+func (s *Service) boxLines(ctx context.Context, rows map[shipmentItemKey]Row, codes []repository.MarkingCode) (keys []shipmentItemKey, lines map[shipmentItemKey][][]string, err error) {
+	own := map[shipmentItemKey][]string{}
+	sourceRows := map[int64][]int{}
+	for _, code := range codes {
+		key := shipmentItemKey{code.FileID, code.SourceRow}
+		if own[key] == nil {
+			keys = append(keys, key)
+			sourceRows[key.file] = append(sourceRows[key.file], key.row)
+		}
+		own[key] = append(own[key], code.Code)
+	}
+	lines = make(map[shipmentItemKey][][]string, len(keys))
+	for file, list := range sourceRows {
+		all, err := s.files.MarkingRowsCodes(ctx, file, list, 0)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, row := range list {
+			key := shipmentItemKey{file, row}
+			lines[key] = cargoLines(codesLines(rows[key], all[row]), own[key])
+		}
+	}
+	return keys, lines, nil
+}
+
 // waybillZone — часовой пояс дат накладной: Казахстан, UTC+5 (как kzZone в rates и directory).
 var waybillZone = time.FixedZone("UTC+5", 5*60*60)
 
@@ -404,11 +806,13 @@ var shipmentStatusText = map[string]string{
 // Лист «Накладная» — шапка (номер, дата, отправитель, логистика, статус, даты) и таблица позиций из снимка передачи;
 // код коробки — из строки заказа (после выдачи кодов заказ не правится), строки или заказа нет — пусто; «Коробок» —
 // различные коды коробок кодов передачи, а без кодов (строка отклонена) или без кода коробки — ячейка строки заказа.
-// Статус — передачи, а пока решена часть строк — «Принимается: решено N из M», принятой с отклонёнными строками —
-// «Принято частично: отклонено N». «Принято» — по решению строки: принята — все её коды, отклонена — 0, ждёт — пусто
-// (отметка на бумаге); итог — сумма принятых, если решена хоть одна строка. Есть отклонённые строки — в конце колонка
-// «Причина отказа» (строки, отклонённой системой, — «Отклонила система: …»). Лист «Коды» — по коду с кодом коробки
-// (codesLines по всем кодам строки, как на этикетках), только если у передачи есть коды (принятых и ждущих строк).
+// Статус — передачи, а пока решена часть строк — «Принимается: решено N из M», принятой с отклонёнными строками или
+// недостачей — «Принято частично: …». «Изменено» — когда клиент последний раз менял строки (ChangedAt), если менял.
+// «Принято» — по решению строки: принята — её коды без недостачи (Missing), отклонена — 0, ждёт — пусто
+// (отметка на бумаге); итог — сумма принятых, если решена хоть одна строка. «Коробок» строки с недостачей — вместе с не
+// приехавшими. Есть отклонённые строки или недостача — в конце колонка «Причина отказа» (строки, отклонённой системой, —
+// «Отклонила система: …», с недостачей — «Не приехали: <коробки>. <причина>»). Лист «Коды» — по коду с кодом коробки
+// (boxLines: как на этикетках), только если у передачи есть коды (принятых и ждущих строк).
 // Видят отправитель (ClientID) и логистика (CargoID), любой статус; нет или чужая — repository.ErrNotFound.
 func (s *Service) ShipmentWaybillXLSX(ctx context.Context, id, userID int64) ([]byte, string, error) {
 	shipment, err := s.files.MarkingShipment(ctx, id)
@@ -422,56 +826,21 @@ func (s *Service) ShipmentWaybillXLSX(ctx context.Context, id, userID int64) ([]
 	if err != nil {
 		return nil, "", err
 	}
-	rows := map[shipmentItemKey]Row{}
-	read := map[int64]bool{}
-	for _, item := range items {
-		if read[item.FileID] {
-			continue
-		}
-		read[item.FileID] = true
-		file, err := s.files.MarkingFile(ctx, item.FileID)
-		if errors.Is(err, repository.ErrNotFound) {
-			continue // заказ удалён: код коробки и коробок пустые
-		}
-		if err != nil {
-			return nil, "", err
-		}
-		bySource, err := rowsBySource(file)
-		if err != nil {
-			return nil, "", err
-		}
-		for sourceRow, row := range bySource {
-			rows[shipmentItemKey{item.FileID, sourceRow}] = row
-		}
+	files := make([]int64, len(items))
+	for i, item := range items {
+		files[i] = item.FileID
+	}
+	rows, err := s.orderRows(ctx, files) // заказ удалён: код коробки и коробок пустые
+	if err != nil {
+		return nil, "", err
 	}
 	codes, err := s.files.MarkingShipmentCodes(ctx, id)
 	if err != nil {
 		return nil, "", err
 	}
-	// Строки листа «Коды» по строке заказа: codesLines по всем кодам строки (номера коробок — как на этикетках
-	// RowCodesXLSX, даже если строка ушла несколькими передачами), из них — только коды этой передачи. Коды передачи
-	// идут по заказу и строке, коды строки — по порядку выдачи, поэтому порядок — как в MarkingShipmentCodes.
-	var codeKeys []shipmentItemKey
-	codeLines := map[shipmentItemKey][][]string{}
-	inShipment := map[shipmentItemKey]map[string]bool{}
-	for _, code := range codes {
-		key := shipmentItemKey{code.FileID, code.SourceRow}
-		if inShipment[key] == nil {
-			inShipment[key] = map[string]bool{}
-			codeKeys = append(codeKeys, key)
-		}
-		inShipment[key][code.Code] = true
-	}
-	for _, key := range codeKeys {
-		all, err := s.files.MarkingCodes(ctx, key.file, key.row)
-		if err != nil {
-			return nil, "", err
-		}
-		for _, line := range codesLines(rows[key], all) {
-			if inShipment[key][line[2]] {
-				codeLines[key] = append(codeLines[key], line)
-			}
-		}
+	codeKeys, codeLines, err := s.boxLines(ctx, rows, codes)
+	if err != nil {
+		return nil, "", err
 	}
 
 	book := excelize.NewFile()
@@ -505,8 +874,9 @@ func (s *Service) ShipmentWaybillXLSX(ctx context.Context, id, userID int64) ([]
 		cargo += " (удалена)"
 	}
 	// Решения логистики по строкам: статус передачи, пока она принимается или принята не целиком, — с их счётом.
-	decided, rejected := 0, 0
+	decided, rejected, short := 0, 0, false
 	for _, item := range items {
+		short = short || item.Missing > 0
 		switch item.Status {
 		case repository.MarkingShipmentRejected:
 			rejected++
@@ -521,6 +891,11 @@ func (s *Service) ShipmentWaybillXLSX(ctx context.Context, id, userID int64) ([]
 		status = fmt.Sprintf("Принимается: решено %d из %d", decided, len(items))
 	case shipment.Status == repository.MarkingShipmentAccepted && rejected > 0:
 		status = fmt.Sprintf("Принято частично: отклонено %d", rejected)
+		if short {
+			status += ", приехали не все коробки"
+		}
+	case shipment.Status == repository.MarkingShipmentAccepted && short:
+		status = "Принято частично: приехали не все коробки"
 	}
 	info := [][2]string{
 		{"Отправитель", shipment.ClientName},
@@ -536,6 +911,9 @@ func (s *Service) ShipmentWaybillXLSX(ctx context.Context, id, userID int64) ([]
 	}
 	const dateTime = "02.01.2006 15:04"
 	info = append(info, [2]string{"Отправлено", shipment.CreatedAt.In(waybillZone).Format(dateTime)})
+	if shipment.ChangedAt != nil {
+		info = append(info, [2]string{"Изменено", shipment.ChangedAt.In(waybillZone).Format(dateTime)})
+	}
 	if shipment.DecidedAt != nil && shipment.Status != repository.MarkingShipmentSent {
 		info = append(info, [2]string{shipmentStatusText[shipment.Status], shipment.DecidedAt.In(waybillZone).Format(dateTime)})
 	}
@@ -548,7 +926,7 @@ func (s *Service) ShipmentWaybillXLSX(ctx context.Context, id, userID int64) ([]
 
 	head := r + 1 // после пустой строки
 	titles := []string{"№", "Заказ", "Код коробки", "Коробок", "Артикул", "Наименование", "Размеры", "Кодов", "Принято"}
-	if rejected > 0 {
+	if rejected > 0 || short {
 		titles = append(titles, "Причина отказа")
 	}
 	for c, title := range titles {
@@ -564,8 +942,12 @@ func (s *Service) ShipmentWaybillXLSX(ctx context.Context, id, userID int64) ([]
 		put(sheet, 2, r, item.FileName, text)
 		put(sheet, 3, r, box, text)
 		if lines := codeLines[key]; box != "" && len(lines) > 0 {
-			// Коробок этой передачи — различные коды коробок её кодов (часть строки — не все коробки строки).
+			// Коробок этой передачи — различные коды коробок её кодов (часть строки — не все коробки строки) и не
+			// приехавшие коробки: их кодов в передаче уже нет.
 			distinct := map[string]bool{}
+			for _, missing := range item.MissingBoxes {
+				distinct[missing] = true
+			}
 			for _, line := range lines {
 				distinct[line[0]] = true
 			}
@@ -585,8 +967,11 @@ func (s *Service) ShipmentWaybillXLSX(ctx context.Context, id, userID int64) ([]
 		codesTotal += item.Count
 		switch item.Status {
 		case repository.MarkingShipmentAccepted:
-			put(sheet, 9, r, item.Count, 0)
-			acceptedTotal += item.Count
+			put(sheet, 9, r, item.Count-item.Missing, 0)
+			acceptedTotal += item.Count - item.Missing
+			if item.Missing > 0 {
+				put(sheet, 10, r, "Не приехали: "+strings.Join(item.MissingBoxes, ", ")+". "+item.Note, text)
+			}
 		case repository.MarkingShipmentRejected:
 			put(sheet, 9, r, 0, 0)
 			note := item.Note
@@ -606,7 +991,7 @@ func (s *Service) ShipmentWaybillXLSX(ctx context.Context, id, userID int64) ([]
 		put(sheet, 9, r, acceptedTotal, bold)
 	}
 	lastCol := "I"
-	if rejected > 0 {
+	if rejected > 0 || short {
 		lastCol = "J"
 		_ = book.SetColWidth(sheet, "J", "J", 36)
 	}

@@ -2,7 +2,8 @@ package repository
 
 // Маркировки, склад карго: коды, принятые карго от клиентов, и передачи кодов импортёру (миграция 000090). Код у карго —
 // в принятой им передаче клиента (marking_shipments accepted) без передачи импортёру (importer_shipment_id NULL); в
-// передаче импортёру sent — ждёт приёмки, в accepted — у импортёра. Отклонение передачи возвращает её коды карго.
+// передаче импортёру sent — ждёт приёмки, в accepted — у импортёра. Отклонение передачи возвращает её коды карго,
+// приёмка с недостачей — коды не приехавших коробок; ждущие строки карго возвращает и сам (отзыв).
 // Ошибки — общие с передачами клиента (marking_shipments.go): ErrMarkingStockShort, ErrMarkingShipmentKeyTaken,
 // ErrMarkingShipmentDecided.
 
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ErrMarkingImporterGone — получателя передачи уже нет среди действующих импортёров (удалён, заблокирован, сменил
@@ -26,7 +28,8 @@ var ErrMarkingImporterGone = errors.New("marking importer is not an active impor
 // У удалённого карго (CargoDeleted, только чтение: cargo_id — администратор-наследник) CargoName — сохранённое имя
 // удалённого карго (CargoDeletedName, наружу не отдаётся), не наследника; у удалённого импортёра — так же
 // (ImporterDeleted, ImporterDeletedName). Items — снимок состава ([]MarkingShipmentItem). RejectedBySystem — отклонила
-// система (импортёр удалён, заблокирован, сменил роль), а не сам импортёр. RequestKey — ключ запроса создания (nil — без
+// система (импортёр удалён, заблокирован, сменил роль), а не сам импортёр. ChangedAt — когда карго последний раз вернул
+// себе её строки (миграция 000097; nil — не возвращал). RequestKey — ключ запроса создания (nil — без
 // ключа), наружу не отдаётся.
 type MarkingImporterShipment struct {
 	ID                  int64      `json:"id" gorm:"primaryKey"`
@@ -44,6 +47,7 @@ type MarkingImporterShipment struct {
 	CodeCount           int        `json:"codeCount"`
 	CreatedAt           time.Time  `json:"createdAt" gorm:"default:now()"`
 	DecidedAt           *time.Time `json:"decidedAt"`
+	ChangedAt           *time.Time `json:"changedAt"`
 	Items               JSON       `json:"items" gorm:"type:jsonb"`
 	RequestKey          *string    `json:"-"`
 }
@@ -52,7 +56,8 @@ func (MarkingImporterShipment) TableName() string { return "marking_importer_shi
 
 // MarkingCargoStockRow — строка склада карго: его коды строки sourceRow заказа по месту (у карго, отправлены импортёру,
 // у импортёра). ClientName — владелец заказа (имя или email). Name, Article, Sizes — ячейки строки, колонок нет:
-// заполняет сервис по таблице заказа (MarkingStockCells).
+// заполняет сервис по таблице заказа (MarkingStockCells). Returned — что вернул импортёр (nil — не возвращал, строка
+// снова отправлена или у карго её кодов нет).
 type MarkingCargoStockRow struct {
 	FileID        int64     `json:"fileId"`
 	FileName      string    `json:"fileName"`
@@ -65,12 +70,25 @@ type MarkingCargoStockRow struct {
 	AtCargo       int       `json:"atCargo"`
 	Sent          int       `json:"sent"`
 	Accepted      int       `json:"accepted"`
+
+	Returned *MarkingReturned `json:"returned,omitempty" gorm:"-"`
+}
+
+// MarkingReturned — возврат строки импортёром: Count кодов, Note — причина, At — время решения; Boxes — не приехавшие
+// коробки (пусто — вернулась вся отправленная строка), BySystem — отклонила система (импортёр удалён, отключён, сменил
+// роль).
+type MarkingReturned struct {
+	Boxes    []string  `json:"boxes"`
+	Count    int       `json:"count"`
+	Note     string    `json:"note"`
+	BySystem bool      `json:"bySystem"`
+	At       time.Time `json:"at"`
 }
 
 // MarkingCargoStock — склад карго cargoID: по строке на каждую строку заказов с кодами в принятых им строках
 // передач клиентов (cargo_accepted или принятая целиком передача — запас на старый код до 000096, как в MarkingStock);
 // новые заказы сверху, внутри заказа — по номеру строки. Коды ждущих его приёмки строк — ещё не у него, отклонённых — уже не у него (shipment_id обнулён). Заказ закрыт клиенту позже (возврат,
-// отзыв) — строки остаются: принятые коды у карго не пропадают.
+// отзыв) — строки остаются: принятые коды у карго не пропадают. Returned — у строк с кодами у карго (markingReturned).
 func (r *Repository) MarkingCargoStock(ctx context.Context, cargoID int64) ([]MarkingCargoStockRow, error) {
 	rows := []MarkingCargoStockRow{}
 	err := r.db.WithContext(ctx).Raw(`SELECT c.file_id, f.name AS file_name, f.created_at AS file_created_at, c.source_row,
@@ -87,7 +105,59 @@ func (r *Repository) MarkingCargoStock(ctx context.Context, cargoID int64) ([]Ma
 		GROUP BY c.file_id, f.name, f.created_at, c.source_row, u.name, u.email
 		ORDER BY f.created_at DESC, c.file_id DESC, c.source_row`, MarkingShipmentSent, MarkingShipmentAccepted, cargoID, MarkingShipmentAccepted).
 		Scan(&rows).Error
+	if err != nil {
+		return rows, err
+	}
+	returned, err := r.markingReturned(ctx, cargoID)
+	for i := range rows {
+		if rows[i].AtCargo > 0 {
+			rows[i].Returned = returned[MarkingShipmentRow{FileID: rows[i].FileID, SourceRow: rows[i].SourceRow}]
+		}
+	}
 	return rows, err
+}
+
+// markingReturned — по строке заказа (Count 0), что вернул импортёр карго cargoID: по самой поздней передаче импортёру с
+// этой строкой, если она решена и строку вернула — отклонена вся передача, позиция или часть её коробок (Missing).
+// ponytail: разбирает снимки всех передач карго на каждый запрос склада; таблица позиций, если передач станут тысячи.
+func (r *Repository) markingReturned(ctx context.Context, cargoID int64) (map[MarkingShipmentRow]*MarkingReturned, error) {
+	var last []struct {
+		Status           string
+		Note             string
+		RejectedBySystem bool
+		DecidedAt        *time.Time
+		Item             JSON
+	}
+	if err := r.db.WithContext(ctx).Raw(`SELECT DISTINCT ON ((e.item->>'fileId')::bigint, (e.item->>'sourceRow')::int)
+			s.status, s.note, s.rejected_by_system, s.decided_at, e.item
+		FROM marking_importer_shipments s
+		CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(s.items) = 'array' THEN s.items ELSE '[]' END) AS e(item)
+		WHERE s.cargo_id = ?
+		ORDER BY (e.item->>'fileId')::bigint, (e.item->>'sourceRow')::int, s.id DESC`, cargoID).Scan(&last).Error; err != nil {
+		return nil, fmt.Errorf("read rows returned by importer: %w", err)
+	}
+	returned := map[MarkingShipmentRow]*MarkingReturned{}
+	for _, row := range last {
+		if row.Status == MarkingShipmentSent || row.DecidedAt == nil {
+			continue
+		}
+		var item MarkingShipmentItem
+		if err := json.Unmarshal(row.Item, &item); err != nil {
+			return nil, fmt.Errorf("read marking importer shipment item: %w", err)
+		}
+		back := MarkingReturned{Boxes: []string{}, Count: item.Count, Note: item.Note, At: *row.DecidedAt}
+		switch {
+		case row.Status == MarkingShipmentRejected:
+			back.Note, back.BySystem = row.Note, row.RejectedBySystem
+		case item.Status == MarkingShipmentRejected:
+		case item.Missing > 0:
+			back.Boxes, back.Count = item.MissingBoxes, item.Missing
+		default:
+			continue
+		}
+		returned[MarkingShipmentRow{FileID: item.FileID, SourceRow: item.SourceRow}] = &back
+	}
+	return returned, nil
 }
 
 // MarkingImporter — импортёр в списке получателей передачи карго: имя (или email).
@@ -237,38 +307,94 @@ func (r *Repository) MarkingImporterShipment(ctx context.Context, id int64) (Mar
 	return shipment, err
 }
 
-// decideMarkingImporterShipment — решение импортёра importerID по передаче id (values, decided_at — сейчас), только
-// если она адресована ему и ещё ждёт приёмки (условие в самом UPDATE). Не изменено: нет или чужая — ErrNotFound, иначе
-// ErrMarkingShipmentDecided. Как decideMarkingShipment.
-func decideMarkingImporterShipment(tx *gorm.DB, id, importerID int64, values map[string]any) error {
-	values["decided_at"] = time.Now()
-	result := tx.Model(&MarkingImporterShipment{}).Where("id = ? AND importer_id = ? AND status = ?", id, importerID, MarkingShipmentSent).Updates(values)
-	if result.Error != nil || result.RowsAffected > 0 {
-		return result.Error
+// lockOwnMarkingImporterShipment — в транзакции tx передача id импортёру importerID под FOR UPDATE, ещё ждущая приёмки:
+// нет или чужая — ErrNotFound, уже решена — ErrMarkingShipmentDecided; count (сколько кодов в ней видел импортёр; 0 — не
+// сверять) не совпал — ErrMarkingShipmentRowChanged. Решение импортёра и возврат строк карго
+// (RecallMarkingImporterShipmentRows) по одной передаче идут по очереди.
+func lockOwnMarkingImporterShipment(tx *gorm.DB, id, importerID int64, count int) (MarkingImporterShipment, error) {
+	var shipment MarkingImporterShipment
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND importer_id = ?", id, importerID).Take(&shipment).Error
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return shipment, ErrNotFound
+	case err != nil:
+		return shipment, fmt.Errorf("lock marking importer shipment: %w", err)
+	case shipment.Status != MarkingShipmentSent:
+		return shipment, ErrMarkingShipmentDecided
+	case count > 0 && count != shipment.CodeCount:
+		return shipment, ErrMarkingShipmentRowChanged
 	}
-	var found []int64
-	if err := tx.Model(&MarkingImporterShipment{}).Where("id = ? AND importer_id = ?", id, importerID).Pluck("id", &found).Error; err != nil {
-		return err
-	}
-	if len(found) == 0 {
-		return ErrNotFound
-	}
-	return ErrMarkingShipmentDecided
+	return shipment, nil
 }
 
-// AcceptMarkingImporterShipment — импортёр importerID принимает передачу id (accepted); ошибки —
-// decideMarkingImporterShipment.
-func (r *Repository) AcceptMarkingImporterShipment(ctx context.Context, id, importerID int64) error {
-	return decideMarkingImporterShipment(r.db.WithContext(ctx), id, importerID, map[string]any{"status": MarkingShipmentAccepted})
+// AcceptMarkingImporterShipment — импортёр importerID принимает передачу id (accepted) одной транзакцией; ошибки —
+// lockOwnMarkingImporterShipment (count — сколько кодов он видел). missing — недостача (по одной на позицию): коды Codes
+// возвращаются карго (importer_shipment_id NULL); все коды позиции — она rejected с причиной note, часть — accepted с
+// Missing, MissingBoxes и note, остальные позиции — accepted. Без недостачи снимок не меняется. Позиции нет —
+// ErrMarkingShipmentRowMissing; коды недостачи уже не в этой передаче или это все её коды — ErrMarkingShipmentRowChanged;
+// ничего не изменено.
+func (r *Repository) AcceptMarkingImporterShipment(ctx context.Context, id, importerID int64, count int, missing []MarkingShipmentMissing, note string) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		shipment, err := lockOwnMarkingImporterShipment(tx, id, importerID, count)
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		values := map[string]any{"status": MarkingShipmentAccepted, "decided_at": now}
+		if len(missing) > 0 {
+			var items []MarkingShipmentItem
+			if err := json.Unmarshal(shipment.Items, &items); err != nil {
+				return fmt.Errorf("read marking importer shipment items: %w", err)
+			}
+			index := make(map[MarkingShipmentRow]int, len(items))
+			for i := range items {
+				items[i].Status, items[i].DecidedAt = MarkingShipmentAccepted, &now
+				index[MarkingShipmentRow{FileID: items[i].FileID, SourceRow: items[i].SourceRow}] = i
+			}
+			returned := 0
+			for _, m := range missing {
+				i, ok := index[MarkingShipmentRow{FileID: m.FileID, SourceRow: m.SourceRow}]
+				if !ok {
+					return ErrMarkingShipmentRowMissing
+				}
+				if err := returnMissingCodes(tx, "importer_shipment_id", id, m); err != nil {
+					return err
+				}
+				returned += len(m.Codes)
+				items[i].Note = note
+				if len(m.Codes) >= items[i].Count {
+					items[i].Status = MarkingShipmentRejected
+				} else {
+					items[i].Missing, items[i].MissingBoxes = len(m.Codes), m.Boxes
+				}
+			}
+			if returned >= shipment.CodeCount {
+				return ErrMarkingShipmentRowChanged
+			}
+			encoded, err := json.Marshal(items)
+			if err != nil {
+				return err
+			}
+			values["items"] = JSON(encoded)
+		}
+		if err := tx.Model(&MarkingImporterShipment{}).Where("id = ?", id).Updates(values).Error; err != nil {
+			return fmt.Errorf("accept marking importer shipment: %w", err)
+		}
+		return nil
+	})
 }
 
 // RejectMarkingImporterShipment — импортёр importerID отклоняет передачу id с причиной note (rejected) и той же
-// транзакцией возвращает её коды карго (importer_shipment_id NULL); ошибки — decideMarkingImporterShipment, тогда коды
-// не трогаются.
-func (r *Repository) RejectMarkingImporterShipment(ctx context.Context, id, importerID int64, note string) error {
+// транзакцией возвращает её коды карго (importer_shipment_id NULL); ошибки — lockOwnMarkingImporterShipment (count —
+// сколько кодов он видел), тогда коды не трогаются.
+func (r *Repository) RejectMarkingImporterShipment(ctx context.Context, id, importerID int64, count int, note string) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := decideMarkingImporterShipment(tx, id, importerID, map[string]any{"status": MarkingShipmentRejected, "note": note}); err != nil {
+		if _, err := lockOwnMarkingImporterShipment(tx, id, importerID, count); err != nil {
 			return err
+		}
+		if err := tx.Model(&MarkingImporterShipment{}).Where("id = ?", id).
+			Updates(map[string]any{"status": MarkingShipmentRejected, "note": note, "decided_at": time.Now()}).Error; err != nil {
+			return fmt.Errorf("reject marking importer shipment: %w", err)
 		}
 		if err := tx.Model(&MarkingCode{}).Where("importer_shipment_id = ?", id).Update("importer_shipment_id", nil).Error; err != nil {
 			return fmt.Errorf("return marking codes to cargo: %w", err)
@@ -277,13 +403,94 @@ func (r *Repository) RejectMarkingImporterShipment(ctx context.Context, id, impo
 	})
 }
 
+// RecallMarkingImporterShipmentRows — карго cargoID возвращает себе строки rows (повтор — один раз) из всех своих
+// передач импортёрам, ещё ждущих приёмки, одной транзакцией: коды — снова у карго (importer_shipment_id NULL), позиции
+// удаляются из items, code_count — минус их count, changed_at — сейчас; передача без позиций удаляется. Хоть у одной
+// строки нет ждущих кодов у импортёра (принял, отклонил или не отправляли) — ErrMarkingShipmentDecided, ничего не
+// изменено.
+//
+// Блокировки — по порядку: замок передач карго (как CreateMarkingImporterShipment), передачи с этими строками (FOR
+// UPDATE по id: с решением импортёра — по очереди), коды.
+func (r *Repository) RecallMarkingImporterShipmentRows(ctx context.Context, cargoID int64, rows []MarkingShipmentRow) error {
+	found := make(map[MarkingShipmentRow]bool, len(rows))
+	pairs := make([][]any, 0, len(rows))
+	for _, row := range rows {
+		key := MarkingShipmentRow{FileID: row.FileID, SourceRow: row.SourceRow}
+		if _, ok := found[key]; !ok {
+			found[key] = false
+			pairs = append(pairs, []any{row.FileID, row.SourceRow})
+		}
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockMarkingImporterShipmentCargo(tx, cargoID); err != nil {
+			return err
+		}
+		var shipments []MarkingImporterShipment
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("cargo_id = ? AND status = ?", cargoID, MarkingShipmentSent).
+			Where("id IN (SELECT importer_shipment_id FROM marking_codes WHERE (file_id, source_row) IN ? AND importer_shipment_id IS NOT NULL)", pairs).
+			Order("id").Find(&shipments).Error; err != nil {
+			return fmt.Errorf("lock marking importer shipments: %w", err)
+		}
+		now := time.Now()
+		for _, shipment := range shipments {
+			var items []MarkingShipmentItem
+			if err := json.Unmarshal(shipment.Items, &items); err != nil {
+				return fmt.Errorf("read marking importer shipment items: %w", err)
+			}
+			count := shipment.CodeCount
+			kept := make([]MarkingShipmentItem, 0, len(items))
+			for _, item := range items {
+				key := MarkingShipmentRow{FileID: item.FileID, SourceRow: item.SourceRow}
+				if _, ok := found[key]; !ok {
+					kept = append(kept, item)
+					continue
+				}
+				found[key] = true
+				count -= item.Count
+			}
+			if err := tx.Exec(`UPDATE marking_codes SET importer_shipment_id = NULL WHERE importer_shipment_id = ? AND (file_id, source_row) IN ?`, shipment.ID, pairs).Error; err != nil {
+				return fmt.Errorf("recall marking importer shipment codes: %w", err)
+			}
+			if len(kept) == 0 {
+				if err := tx.Delete(&MarkingImporterShipment{}, shipment.ID).Error; err != nil {
+					return fmt.Errorf("delete marking importer shipment: %w", err)
+				}
+				continue
+			}
+			encoded, err := json.Marshal(kept)
+			if err != nil {
+				return err
+			}
+			if err := tx.Model(&MarkingImporterShipment{}).Where("id = ?", shipment.ID).
+				Updates(map[string]any{"items": JSON(encoded), "code_count": count, "changed_at": now}).Error; err != nil {
+				return fmt.Errorf("recall marking importer shipment rows: %w", err)
+			}
+		}
+		for _, ok := range found {
+			if !ok {
+				return ErrMarkingShipmentDecided
+			}
+		}
+		return nil
+	})
+}
+
+// MarkingImporterShipmentCodes — коды передачи импортёру id, как MarkingShipmentCodes.
+func (r *Repository) MarkingImporterShipmentCodes(ctx context.Context, id int64) ([]MarkingCode, error) {
+	codes := []MarkingCode{}
+	err := r.db.WithContext(ctx).Model(&MarkingCode{}).Select("id, file_id, source_row, code").Where("importer_shipment_id = ?", id).
+		Order("file_id, source_row, id").Find(&codes).Error
+	return codes, err
+}
+
 // rejectImporterShipments — в транзакции tx отклоняет с причиной note все передачи импортёру importerID, ещё ждущие
 // приёмки (удалён, заблокирован, сменил роль: решать их больше некому), с отметкой «отклонила система», и возвращает
-// их коды карго. Порядок — как rejectCargoShipments: сначала статус (UPDATE блокирует строки передач), коды — только у
-// отклонённых сейчас.
+// их коды карго. Порядок — как rejectCargoShipments: сначала статус (передачи блокируются по id, как в
+// RecallMarkingImporterShipmentRows, — без взаимной блокировки), коды — только у отклонённых сейчас.
 func rejectImporterShipments(tx *gorm.DB, importerID int64, note string) error {
 	var ids []int64
-	if err := tx.Raw(`UPDATE marking_importer_shipments SET status = ?, note = ?, decided_at = ?, rejected_by_system = true WHERE importer_id = ? AND status = ? RETURNING id`,
+	if err := tx.Raw(`UPDATE marking_importer_shipments SET status = ?, note = ?, decided_at = ?, rejected_by_system = true
+		WHERE id = ANY(ARRAY(SELECT id FROM marking_importer_shipments WHERE importer_id = ? AND status = ? ORDER BY id FOR UPDATE)) RETURNING id`,
 		MarkingShipmentRejected, note, time.Now(), importerID, MarkingShipmentSent).Scan(&ids).Error; err != nil {
 		return fmt.Errorf("reject importer shipments: %w", err)
 	}

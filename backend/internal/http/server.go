@@ -482,6 +482,9 @@ func (s *Server) Router() *gin.Engine {
 		repository.RoleClient, repository.RoleSupplier), s.setMarkingRowApplied)
 	markingRoutes.POST("/files/:id/rows/applied", requireRoles("Отметить нанесение кодов может только владелец заказа",
 		repository.RoleClient, repository.RoleSupplier), s.setMarkingRowsApplied)
+	// Передачи заказа логистике (накладные его строк) — администратору, только чтение; сами передачи (список, накладная
+	// файлом, отправка, приёмка) ему по-прежнему закрыты — shipmentRoutes ниже.
+	markingRoutes.GET("/files/:id/shipments", s.requireAdmin, s.markingFileShipments)
 	markingFileRoutes := markingRoutes.Group("/files/:id", s.requireMarkingFile)
 	markingFileRoutes.GET("", s.markingFile)
 	markingFileRoutes.PUT("", s.saveMarkingFile)
@@ -535,26 +538,36 @@ func (s *Server) Router() *gin.Engine {
 	shipmentRoutes.GET("/stock", clientOnly, s.markingStock)
 	shipmentRoutes.GET("/cargos", owners, s.markingCargos)
 	shipmentRoutes.POST("/shipments", owners, s.createMarkingShipment)
+	// Досылка и отзыв ждущих строк своей накладной, пока её ждут, — отправителю (чужая — 404 по client_id в запросе).
+	shipmentRoutes.POST("/shipments/:id/items", owners, s.addMarkingShipmentItems)
+	shipmentRoutes.POST("/shipments/:id/recall", owners, s.recallMarkingShipmentRows)
 	shipmentRoutes.GET("/shipments/by-key/:key", owners, s.markingShipmentByKey)
 	shipmentRoutes.GET("/shipments", requireRoles("Передачи кодов доступны клиенту, поставщику и логистике", repository.RoleClient, repository.RoleSupplier,
 		repository.RoleCargo),
 		s.listMarkingShipments)
 	shipmentRoutes.POST("/shipments/:id/accept", cargoOnly, s.acceptMarkingShipment)
 	shipmentRoutes.POST("/shipments/:id/reject", cargoOnly, s.rejectMarkingShipment)
+	// Ошибочную приёмку строки логист отменяет сам, пока её коды не ушли импортёру; коробки ждущих строк — отметить, что
+	// не приехало.
+	shipmentRoutes.POST("/shipments/:id/undo", cargoOnly, s.undoMarkingShipmentRows)
+	shipmentRoutes.GET("/shipments/:id/boxes", cargoOnly, s.markingShipmentBoxes)
 	shipmentRoutes.GET("/shipments/:id/waybill.xlsx", requireRoles("Накладная передачи доступна клиенту, поставщику и логистике",
 		repository.RoleClient, repository.RoleSupplier, repository.RoleCargo), s.markingShipmentWaybill)
 	// Склад логиста и передачи кодов импортёру (миграция 000090): склад (коды принятых им строк передач клиентов — для
-	// отправки импортёру с экрана заказа), список импортёров, отправка и передача по ключу — логист; принять, отклонить и
-	// список передач — импортёр (только адресованные ему, чужая — 404). Остальным (клиенту, модератору, администратору) —
+	// отправки импортёру с экрана заказа), список импортёров, отправка, возврат строк, которые импортёр ещё не решил, и
+	// передача по ключу — логист; принять (с недостачей коробок), отклонить, коробки и список передач — импортёр (только
+	// адресованные ему, чужая — 404). Остальным (клиенту, модератору, администратору) —
 	// 403.
 	cargoSender := requireRoles("Отправка импортёру доступна только логистике", repository.RoleCargo)
 	importerOnly := requireRoles("Принять или отклонить передачу логистики может только импортёр", repository.RoleImporter)
 	shipmentRoutes.GET("/cargo-stock", cargoSender, s.markingCargoStock)
 	shipmentRoutes.GET("/importers", cargoSender, s.markingImporters)
 	shipmentRoutes.POST("/importer-shipments", cargoSender, s.createMarkingImporterShipment)
+	shipmentRoutes.POST("/importer-shipments/recall", cargoSender, s.recallMarkingImporterShipmentRows)
 	shipmentRoutes.GET("/importer-shipments/by-key/:key", cargoSender, s.markingImporterShipmentByKey)
 	shipmentRoutes.GET("/importer-shipments", requireRoles("Передачи кодов от логистики доступны только импортёру", repository.RoleImporter),
 		s.listMarkingImporterShipments)
+	shipmentRoutes.GET("/importer-shipments/:id/boxes", importerOnly, s.markingImporterShipmentBoxes)
 	shipmentRoutes.POST("/importer-shipments/:id/accept", importerOnly, s.acceptMarkingImporterShipment)
 	shipmentRoutes.POST("/importer-shipments/:id/reject", importerOnly, s.rejectMarkingImporterShipment)
 	// Склад импортёра (миграция 000092): коды принятых им передач, ввод в оборот (имитация) и передача введённых

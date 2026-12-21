@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { StockRow } from '../shipmentsApi'
-import { cargoLabel, codesText, fileMatches, filesText, rowsText, stockFiles, stockGroups, stockKey, stockTotals } from './stockModel'
+import { ShipmentItem, StockRow } from '../shipmentsApi'
+import { cargoLabel, codesText, fileMatches, filesText, itemCountText, missingText, rowsText, stockFiles, stockGroups, stockKey, stockTotals } from './stockModel'
 
 const stockRow = (extra: Partial<StockRow> & Pick<StockRow, 'fileId' | 'sourceRow' | 'stock'>): StockRow =>
   ({ fileName: `файл ${extra.fileId}.xlsx`, fileCreatedAt: '', name: '', article: '', sizes: '', sent: 0, accepted: 0, ...extra })
@@ -51,5 +51,20 @@ describe('подписи с окончаниями', () => {
   it('удалённый карго — «Имя (удалён)»', () => {
     expect(cargoLabel({ cargoName: 'Хоргос Карго', cargoDeleted: true })).toBe('Хоргос Карго (удалён)')
     expect(cargoLabel({ cargoName: 'Хоргос Карго', cargoDeleted: false })).toBe('Хоргос Карго')
+  })
+})
+
+describe('приехало не всё: itemCountText и missingText', () => {
+  const item = (extra: Partial<ShipmentItem>): ShipmentItem => ({ fileId: 1, fileName: 'заказ.xlsx', sourceRow: 2, name: 'Кеды', article: '', sizes: '', count: 120, ...extra })
+
+  it('приехало всё — просто число, пояснения нет', () => {
+    for (const one of [item({}), item({ missing: 0, missingBoxes: [], note: 'Брак' })]) expect([itemCountText(one), missingText(one)]).toEqual(['120', ''])
+  })
+
+  it('недостача — «принято из отправленных», коробки и причина; коробки не известны — сколько кодов; без причины — без неё', () => {
+    const boxes = item({ missing: 12, missingBoxes: ['15271-009', '15271-010'], note: ' Не приехала ' })
+    expect([itemCountText(boxes), missingText(boxes)]).toEqual(['108 из 120', 'Приехало не всё: нет 15271-009, 15271-010. Причина: «Не приехала»'])
+    expect(missingText(item({ missing: 21 }))).toBe('Приехало не всё: нет 21 кода.')
+    expect(missingText(item({ missing: 12, missingBoxes: [] }))).toBe('Приехало не всё: нет 12 кодов.')
   })
 })

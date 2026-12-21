@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingCell, MarkingResult, MarkingRow } from './markingApi'
-import { applyEdit, applyToRows, askByField, AskGroup, askGroups, askNote, fieldTask, rowTodos, BY_CALC, clearToAsk, clientStageNote, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, mergeStages, recountRow, remarkCells, remarkRowSet, rowMatches, rowStage, selectOptions, stepAsk, toClipboardText } from './markingGroups'
+import { applyEdit, applyToRows, askByField, AskGroup, askGroups, askNote, fieldTask, rowTodos, BY_CALC, clearToAsk, clientStageNote, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, RowReject, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, mergeStages, recountRow, remarkCells, remarkRowSet, rowMatches, rowStage, selectOptions, stepAsk, toClipboardText, NO_CODES, waybillGroups } from './markingGroups'
+import { Shipment, ShipmentItem } from './shipmentsApi'
 
 const fields = [
   { key: 'brand', title: 'Торговая марка', options: ['24PFM', 'Nike'] },
@@ -296,6 +297,32 @@ describe('rowStage', () => {
     // Импортёр принял часть — дальний шаг «У импортёра», а не «Принято логистикой», даже если логистика приняла всё.
     expect(rowStage(received, true, undefined, path(6, 6, 1))).toEqual({ label: 'У импортёра 1/6', tone: 'info' })
     expect(rowStage(received, true, undefined, path(6, 6, 6))).toEqual({ label: 'У импортёра', tone: 'ok' })
+  })
+
+  it('открытый отказ логистики — важнее «Получена», «Коды нанесены» и шагов пути; причина — в подсказке; только у полученной строки', () => {
+    const received = { ...filled, stage: 'received' as const, marks: 6 }
+    const reject = (note: string, bySystem = false) => ({ shipmentId: 5, note, bySystem })
+    const byCargo = { label: 'Отклонено логистикой', tone: 'error', tip: 'Причина: Брак' }
+    expect(rowStage(received, true, undefined, undefined, reject('Брак'))).toEqual(byCargo)
+    expect(rowStage({ ...received, applied: true }, true, undefined, undefined, reject('Брак'))).toEqual(byCargo)
+    expect(rowStage(received, true, undefined, { shipped: 3, accepted: 3, importer: 1, circulated: 0, handed: 0 }, reject('Брак'))).toEqual(byCargo)
+    expect(rowStage(received, true, undefined, undefined, reject('Логистика удалена', true))).toEqual({ label: 'Отклонено системой', tone: 'error', tip: 'Логистика удалена' })
+    // Причины нет — без подсказки.
+    expect(rowStage(received, true, undefined, undefined, reject('')).tip).toBeUndefined()
+    expect(rowStage(received, true, undefined, undefined, reject('', true)).tip).toBeUndefined()
+    expect(rowStage({ ...received, stage: 'processing' }, true, undefined, undefined, reject('Брак'))).toEqual({ label: 'На обработке', tone: 'info' })
+    expect(rowStage(filled, true, undefined, undefined, reject('Брак'))).toEqual({ label: 'На модерации', tone: '' })
+  })
+
+  it('приехало не всё — «Приехало не всё N/всего», пока принятые коды у логистики; дальше — обычный шаг; чего нет — в подсказке', () => {
+    const received = { ...filled, stage: 'received' as const, marks: 6 }
+    const missing = 'Приехало не всё: нет 15271-010.'
+    const reject: RowReject = { shipmentId: 5, note: '', bySystem: false, missing }
+    const path = (importer: number) => ({ shipped: 4, accepted: 4, importer, circulated: 0, handed: 0 })
+    expect(rowStage(received, true, undefined, path(0), reject)).toEqual({ label: 'Приехало не всё 4/6', tone: 'warn', tip: missing })
+    expect(rowStage(received, true, undefined, path(3), reject)).toEqual({ label: 'У импортёра 3/6', tone: 'info', tip: missing })
+    // Остаток отправили снова (отказа нет) — обычный шаг без подсказки.
+    expect(rowStage(received, true, undefined, { ...path(0), shipped: 6 })).toEqual({ label: 'Принято логистикой 4/6', tone: 'info' })
   })
 })
 
@@ -1578,6 +1605,94 @@ describe('nextPanelGroup', () => {
     // Следующих нет в after, есть только новый пункт (пересчёт количеств добавил вопрос).
     const gN = g('n1', 'totalPairs')
     expect(nextPanelGroup(before, [fieldCard('totalPairs', item('n1', gN))], gB1)).toBe(gN)
+  })
+})
+
+describe('waybillGroups', () => {
+  // Строки 2, 3, … с кодами по порядку marks; shipped — сколько кодов строки уже отправлено.
+  const order = (marks: number[], shipped: Record<number, number> = {}) => ({
+    rows: marks.map((n, index): MarkingRow => ({ sourceRow: index + 2, cells: {}, stage: 'received', marks: n })),
+    codePath: Object.fromEntries(Object.entries(shipped).map(([row, n]) => [row, { shipped: n, accepted: 0, importer: 0, circulated: 0, handed: 0 }])),
+  })
+  const item = (sourceRow: number, count: number, status?: ShipmentItem['status']): ShipmentItem =>
+    ({ fileId: 1, fileName: 'заказ.xls', sourceRow, name: 'Кеды', article: 'A-1', sizes: '36-40', count, status })
+  const shipment = (id: number, day: number, items: ShipmentItem[], status: Shipment['status'] = 'sent'): Shipment => ({
+    id, status, note: '', clientId: 9, clientName: 'Клиент', cargoId: 4, cargoName: 'Карго', codeCount: 0, createdAt: `2026-12-${day}T10:00:00Z`,
+    decidedAt: null, items, rejectedBySystem: false, cargoDeleted: false,
+  })
+  const reject = (shipmentId: number, bySystem = false): RowReject => ({ shipmentId, note: '', bySystem })
+  const brief = (groups: ReturnType<typeof waybillGroups>) => groups.map(({ id, indexes }) => [id, indexes])
+
+  it('накладные — по возрастанию номера, «Не отправлено» — последней; внутри — порядок файла, в «Не отправлено» сначала строки с отказом', () => {
+    // Строки 2, 5, 6 не отправлены, у 5 и 6 — открытые отказы.
+    const groups = waybillGroups(order([1, 1, 1, 1, 1, 1]), [
+      shipment(9, 17, [item(3, 1)]), shipment(4, 13, [item(7, 1), item(4, 1)]),
+    ], new Map([[6, reject(2)], [5, reject(3)]]))
+    expect(brief(groups)).toEqual([[4, [2, 5]], [9, [1]], [0, [3, 4, 0]]])
+    expect(groups.map((group) => group.shipment?.id ?? null)).toEqual([4, 9, null])
+  })
+
+  it('строки без кодов — отдельной группой в самом конце, а не в «Не отправлено»; отправлено всё, кроме них, — «Не отправлено» нет', () => {
+    const groups = waybillGroups(order([0, 2, 0, 3]), [shipment(4, 13, [item(3, 2)])], null)
+    expect(brief(groups)).toEqual([[4, [1]], [0, [3]], [NO_CODES, [0, 2]]])
+    expect(groups.map((group) => group.codes)).toEqual([2, 3, 0])
+    expect(brief(waybillGroups(order([0, 2]), [shipment(4, 13, [item(3, 2)])], null))).toEqual([[4, [1]], [NO_CODES, [0]]])
+  })
+
+  it('передач нет — одна группа «Не отправлено»; все строки отправлены — её нет', () => {
+    expect(brief(waybillGroups(order([1, 1]), [], null))).toEqual([[0, [0, 1]]])
+    expect(brief(waybillGroups(order([1, 1]), [shipment(4, 13, [item(2, 1), item(3, 1)])], null))).toEqual([[4, [0, 1]]])
+  })
+
+  it('строка в нескольких передачах — в самой новой неотклонённой, в каком бы порядке они ни пришли', () => {
+    const file = order([4, 4, 4])
+    // Строка 2: обе приняты к отправке — новая (5). Строка 3: в 4 отклонена, в 5 отправлена снова. Строка 4: новая отклонена — остаётся в 4.
+    const older = shipment(4, 13, [item(2, 1), item(3, 4, 'rejected'), item(4, 1)])
+    const newer = shipment(5, 14, [item(2, 3), item(3, 4), item(4, 3, 'rejected')])
+    for (const list of [[older, newer], [newer, older]]) expect(brief(waybillGroups(file, list, null))).toEqual([[4, [2]], [5, [0, 1]]])
+    // Новее — по времени создания, а не по номеру.
+    expect(brief(waybillGroups(order([2]), [shipment(8, 12, [item(2, 1)]), shipment(3, 15, [item(2, 1)])], null))).toEqual([[3, [0]]])
+  })
+
+  it('строку отклонили и снова не отправили — «Не отправлено»', () => {
+    expect(brief(waybillGroups(order([2, 2]), [shipment(4, 13, [item(2, 2, 'rejected'), item(3, 2, 'accepted')], 'accepted')], new Map([[2, reject(4)]]))))
+      .toEqual([[4, [1]], [0, [0]]])
+  })
+
+  it('открытый отказ важнее другой накладной: часть кодов принята, остальное отклонено — строка в «Не отправлено», коды — остаток', () => {
+    // Строка 2 — 10 кодов: 6 принято по накладной 4, 4 отклонены в передаче 5; строка 3 — в накладной 4.
+    const list = [shipment(4, 13, [item(2, 6, 'accepted'), item(3, 3, 'accepted')], 'accepted'), shipment(5, 14, [item(2, 4, 'rejected')], 'rejected')]
+    const numbers = (rejects: ReadonlyMap<number, RowReject> | null) => waybillGroups(order([10, 3], { 2: 6, 3: 3 }), list, rejects)
+      .map(({ id, indexes, codes, accepted, rejected }) => ({ id, indexes, codes, accepted, rejected }))
+    expect(numbers(new Map([[2, reject(5)]]))).toEqual([
+      { id: 4, indexes: [1], codes: 3, accepted: 1, rejected: 0 }, { id: 0, indexes: [0], codes: 4, accepted: 0, rejected: 1 },
+    ])
+    // Отказ закрыт (в rejects его нет) — строка в своей накладной.
+    expect(numbers(null)).toEqual([{ id: 4, indexes: [0, 1], codes: 9, accepted: 2, rejected: 0 }])
+  })
+
+  it('приехало не всё — строка остаётся в своей накладной принятой, а не в «Не отправлено»; коды — без неприехавших', () => {
+    const short: ShipmentItem = { ...item(2, 10, 'accepted'), missing: 4 }
+    const groups = waybillGroups(order([10, 3], { 2: 6, 3: 3 }), [shipment(4, 13, [short, item(3, 3, 'accepted')], 'accepted')], new Map([[2, { ...reject(4), missing: 'Приехало не всё: нет 4 кодов.' }]]))
+    expect(groups.map(({ id, indexes, codes, accepted, rejected }) => ({ id, indexes, codes, accepted, rejected }))).toEqual([{ id: 4, indexes: [0, 1], codes: 9, accepted: 2, rejected: 0 }])
+  })
+
+  it('числа: коды накладной — из её состава, неотправленных — остаток; принятые строки; отказ системы не считается', () => {
+    // Строка 2 — 10 кодов, в накладной 6; строка 3 — принята; строки 4–6 не отправлены: 5 кодов (2 ушли раньше), 7 и строка без кодов.
+    const groups = waybillGroups(order([10, 3, 5, 7, 0], { 2: 6, 3: 3, 4: 2 }), [shipment(4, 13, [item(2, 6, 'sent'), item(3, 3, 'accepted')])],
+      new Map([[4, reject(2)], [5, reject(3, true)]]))
+    expect(groups.map(({ id, codes, accepted, rejected }) => ({ id, codes, accepted, rejected }))).toEqual([
+      { id: 4, codes: 9, accepted: 1, rejected: 0 }, { id: 0, codes: 10, accepted: 0, rejected: 1 }, { id: NO_CODES, codes: 0, accepted: 0, rejected: 0 },
+    ])
+  })
+
+  it('решение — по строке, а не по передаче: передача принята, строка отклонена — не в накладной; у строки нет статуса — статус передачи', () => {
+    const file = order([1, 1])
+    expect(waybillGroups(file, [shipment(4, 13, [item(2, 1, 'rejected'), item(3, 1, 'accepted')], 'accepted')], null).map(({ id, indexes, accepted }) => [id, indexes, accepted]))
+      .toEqual([[4, [1], 1], [0, [0], 0]])
+    // Старые передачи без статуса строк.
+    expect(waybillGroups(file, [shipment(4, 13, [item(2, 1)], 'accepted'), shipment(5, 14, [item(3, 1)], 'rejected')], null).map(({ id, indexes, accepted }) => [id, indexes, accepted]))
+      .toEqual([[4, [0], 1], [0, [1], 0]])
   })
 })
 

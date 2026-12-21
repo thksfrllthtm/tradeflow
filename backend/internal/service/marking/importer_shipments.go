@@ -2,14 +2,13 @@ package marking
 
 // Склад карго и передачи кодов импортёру — шаг после передач клиент → карго (shipments.go): принятые карго коды лежат на
 // его складе (CargoStock), карго отправляет их импортёру, выбранному из списка (CreateImporterShipment), импортёр
-// принимает или отклоняет передачу с причиной (отклонённая возвращает коды карго).
+// принимает (целиком или без не приехавших коробок) или отклоняет передачу с причиной (отклонённая и не приехавшие
+// коробки возвращают коды карго); пока он не решил, карго может вернуть строки себе (RecallImporterRows).
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"fmt"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
@@ -178,36 +177,123 @@ func importerShipmentView(shipment repository.MarkingImporterShipment) repositor
 	return shipment
 }
 
-// AcceptImporterShipment — импортёр importerID принимает адресованную ему передачу id: нет или чужая —
-// repository.ErrNotFound, уже решена — ConflictError. Возвращает передачу.
-func (s *Service) AcceptImporterShipment(ctx context.Context, id, importerID int64) (repository.MarkingImporterShipment, error) {
-	err := s.files.AcceptMarkingImporterShipment(ctx, id, importerID)
-	if errors.Is(err, repository.ErrMarkingShipmentDecided) {
-		return repository.MarkingImporterShipment{}, errShipmentDecided
+// AcceptImporterShipment — импортёр importerID принимает адресованную ему передачу id; count — сколько кодов в ней он
+// видел (0 — не сверять). missing — что не приехало: коробки Boxes строки, пусто (или все её коробки) — вся строка; их
+// коды возвращаются карго, строка без единой коробки — отклонённая; note — причина (обязательна при missing, до
+// maxStageNote знаков; иначе не используется). Нет или чужая — repository.ErrNotFound; коробки нет в передаче, не
+// приехало ничего — ошибка проверки; уже решена, карго изменил передачу (count) — ConflictError. Возвращает передачу.
+func (s *Service) AcceptImporterShipment(ctx context.Context, id, importerID int64, count int, missing []repository.MarkingShipmentMissing, note string) (repository.MarkingImporterShipment, error) {
+	var err error
+	if len(missing) == 0 {
+		note = ""
+	} else {
+		if note, err = requiredNote(note, "Укажите причину: что не приехало"); err != nil {
+			return repository.MarkingImporterShipment{}, err
+		}
+		count, err = s.importerShipmentMissing(ctx, id, importerID, count, missing)
+	}
+	if err == nil {
+		err = s.files.AcceptMarkingImporterShipment(ctx, id, importerID, count, missing, note)
 	}
 	if err != nil {
-		return repository.MarkingImporterShipment{}, err
+		return repository.MarkingImporterShipment{}, importerDecisionError(err)
 	}
 	shipment, err := s.files.MarkingImporterShipment(ctx, id)
 	return importerShipmentView(shipment), err
 }
 
-// RejectImporterShipment — импортёр importerID отклоняет адресованную ему передачу id с причиной note (обязательна, до
-// maxStageNote знаков): коды возвращаются карго. Ошибки — как AcceptImporterShipment. Возвращает передачу.
-func (s *Service) RejectImporterShipment(ctx context.Context, id, importerID int64, note string) (repository.MarkingImporterShipment, error) {
-	note = strings.TrimSpace(note)
+// importerShipmentMissing — недостача missing передачи id импортёру importerID: коробки — в коды (missingCodes, на
+// месте). Передача проверяется до коробок, как в shipmentMissing (ошибки — repository); не приехало ничего — ошибка
+// проверки. Возвращает количество кодов передачи, прочитанной здесь: изменится до записи — репозиторий откажет.
+func (s *Service) importerShipmentMissing(ctx context.Context, id, importerID int64, count int, missing []repository.MarkingShipmentMissing) (int, error) {
+	shipment, err := s.files.MarkingImporterShipment(ctx, id)
 	switch {
-	case note == "":
-		return repository.MarkingImporterShipment{}, &service.ValidationError{Field: "note", Message: "Укажите причину отклонения"}
-	case utf8.RuneCountInString(note) > maxStageNote:
-		return repository.MarkingImporterShipment{}, &service.ValidationError{Field: "note", Message: fmt.Sprintf("Причина длиннее %d знаков", maxStageNote)}
+	case err != nil:
+		return 0, err
+	case shipment.ImporterID != importerID:
+		return 0, repository.ErrNotFound
+	case shipment.Status != repository.MarkingShipmentSent:
+		return 0, repository.ErrMarkingShipmentDecided
+	case count > 0 && count != shipment.CodeCount:
+		return 0, repository.ErrMarkingShipmentRowChanged
 	}
-	err := s.files.RejectMarkingImporterShipment(ctx, id, importerID, note)
+	codes, err := s.files.MarkingImporterShipmentCodes(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	if err := s.missingCodes(ctx, codes, missing); err != nil {
+		return 0, err
+	}
+	returned := 0
+	for _, m := range missing {
+		returned += len(m.Codes)
+	}
+	if returned >= shipment.CodeCount {
+		return 0, &service.ValidationError{Field: "rows", Message: "Не приехала ни одна коробка: отклоните передачу"}
+	}
+	return shipment.CodeCount, nil
+}
+
+// importerDecisionError — ошибка решения импортёра по передаче (repository) для ответа; остальные — как есть.
+func importerDecisionError(err error) error {
+	switch {
+	case errors.Is(err, repository.ErrMarkingShipmentDecided):
+		return errShipmentDecided
+	case errors.Is(err, repository.ErrMarkingShipmentRowChanged):
+		return &ConflictError{Message: "Логистика изменила передачу: обновите страницу"}
+	case errors.Is(err, repository.ErrMarkingShipmentRowMissing):
+		return &service.ValidationError{Field: "rows", Message: "Такой строки нет в передаче: обновите страницу"}
+	}
+	return err
+}
+
+// ImporterShipmentBoxes — коробки позиций ждущей приёмки передачи id импортёру importerID, как ShipmentBoxes; уже
+// решена — пусто.
+func (s *Service) ImporterShipmentBoxes(ctx context.Context, id, importerID int64) ([]ShipmentBoxRow, error) {
+	shipment, err := s.files.MarkingImporterShipment(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if shipment.ImporterID != importerID {
+		return nil, repository.ErrNotFound
+	}
+	if shipment.Status != repository.MarkingShipmentSent {
+		return []ShipmentBoxRow{}, nil
+	}
+	var items []repository.MarkingShipmentItem // у ждущей передачи решений по позициям нет: ждут все
+	if err := json.Unmarshal(shipment.Items, &items); err != nil {
+		return nil, err
+	}
+	codes, err := s.files.MarkingImporterShipmentCodes(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.boxRows(ctx, items, codes)
+}
+
+// RecallImporterRows — карго cargoID возвращает себе строки rows из всех своих передач импортёрам, ещё ждущих приёмки
+// (repository.RecallMarkingImporterShipmentRows). rows пуст или слишком много — ошибка проверки; хоть у одной строки
+// ждущих кодов у импортёра нет — ConflictError, ничего не изменено.
+func (s *Service) RecallImporterRows(ctx context.Context, cargoID int64, rows []repository.MarkingShipmentRow) error {
+	if err := checkShipmentRows(rows); err != nil {
+		return err
+	}
+	err := s.files.RecallMarkingImporterShipmentRows(ctx, cargoID, rows)
 	if errors.Is(err, repository.ErrMarkingShipmentDecided) {
-		return repository.MarkingImporterShipment{}, errShipmentDecided
+		return &ConflictError{Message: "Импортёр уже принял или отклонил эту передачу: обновите страницу"}
 	}
+	return err
+}
+
+// RejectImporterShipment — импортёр importerID отклоняет адресованную ему передачу id с причиной note (обязательна, до
+// maxStageNote знаков): коды возвращаются карго. count и ошибки — как AcceptImporterShipment. Возвращает передачу.
+func (s *Service) RejectImporterShipment(ctx context.Context, id, importerID int64, count int, note string) (repository.MarkingImporterShipment, error) {
+	note, err := requiredNote(note, "Укажите причину отклонения")
 	if err != nil {
 		return repository.MarkingImporterShipment{}, err
+	}
+	if err := s.files.RejectMarkingImporterShipment(ctx, id, importerID, count, note); err != nil {
+		return repository.MarkingImporterShipment{}, importerDecisionError(err)
 	}
 	shipment, err := s.files.MarkingImporterShipment(ctx, id)
 	return importerShipmentView(shipment), err

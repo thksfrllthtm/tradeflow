@@ -9,10 +9,11 @@ import { Link } from '@/shared/router/Link'
 import { navigate, paths, useSearch } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { RejectDialog } from '../MarkingPage'
+import { MissingBoxesDialog } from '../MissingBoxesDialog'
 import { ImporterShipment, importerShipmentsApi } from '../importerShipmentsApi'
-import { Shipment, ShipmentItem, ShipmentStatus } from '../shipmentsApi'
-import { ShipmentBadge } from './ShipmentBadge'
-import { cargoLabel, codesText, dateTimeText, filesText, reasonText } from './stockModel'
+import { Shipment, ShipmentItem, ShipmentStatus, itemState } from '../shipmentsApi'
+import { ShipmentBadge, partialLabel } from './ShipmentBadge'
+import { cargoLabel, codesText, dateTimeText, filesText, itemCountText, missingText, reasonText } from './stockModel'
 import '@/shared/styles/list-page.css'
 import '../MarkingStock.css'
 import './Stock.css'
@@ -20,7 +21,7 @@ import './Stock.css'
 type Filter = 'all' | ShipmentStatus
 type Section = ComponentProps<typeof AppHeader>['section']
 // Что «Передачам» нужно от передачи.
-type Transfer = Pick<Shipment, 'id' | 'status' | 'note' | 'rejectedBySystem' | 'codeCount' | 'createdAt' | 'decidedAt' | 'items'>
+type Transfer = Pick<Shipment, 'id' | 'status' | 'note' | 'rejectedBySystem' | 'codeCount' | 'createdAt' | 'decidedAt' | 'changedAt' | 'items'>
 
 // Чем различаются «Передачи» сторон: шапка, адрес, кто на другой стороне, что загрузить и что сказать о передаче.
 type Side<T extends Transfer, D extends { shipments: T[] }> = {
@@ -33,8 +34,9 @@ type Side<T extends Transfer, D extends { shipments: T[] }> = {
   who: string
   label: (shipment: T) => string
   load: () => Promise<D>
-  // Текст и действия в подробностях; reload — перечитать передачи, не показывая заготовку.
-  detail: (shipment: T, data: D, reload: () => Promise<void>) => ReactNode
+  // Текст и действия в подробностях; reload — перечитать передачи, не показывая заготовку; error — ошибка решения по
+  // этой передаче, onError — записать её ('' — снять).
+  detail: (shipment: T, data: D, reload: () => Promise<void>, error: string, onError: (text: string) => void) => ReactNode
 }
 
 const FILTERS: { key: Filter; label: string; empty: string }[] = [
@@ -77,7 +79,7 @@ const importerTransfers: Side<ImporterShipment, { shipments: ImporterShipment[] 
   who: 'Логистика',
   label: cargoLabel,
   load: () => importerShipmentsApi.shipments().then((shipments) => ({ shipments })),
-  detail: (shipment, _, reload) => <ImporterDecision shipment={shipment} reload={reload} />,
+  detail: (shipment, _, reload, error, onError) => <ImporterDecision shipment={shipment} reload={reload} error={error} setError={onError} />,
 }
 
 // «Передачи» импортёра — входящие от карго; ждущую он принимает или отклоняет.
@@ -91,6 +93,8 @@ export function ImporterShipmentsPage({ user, onLogout }: { user: User; onLogout
 function TransfersView<T extends Transfer, D extends { shipments: T[] }>({ user, onLogout, side }: { user: User; onLogout: () => void; side: Side<T, D> }) {
   const [data, setData] = useState<D | null>(null)
   const [failed, setFailed] = useState(false)
+  // Ошибка решения по передаче id — здесь, а не в подробностях: логист мог забрать передачу целиком, и её больше нет.
+  const [decideError, setDecideError] = useState<{ id: number; text: string } | null>(null)
   const request = useRef(0)
   const allRef = useRef<HTMLButtonElement>(null)
   const { id, filter: asked } = readAddress(useSearch())
@@ -158,25 +162,27 @@ function TransfersView<T extends Transfer, D extends { shipments: T[] }>({ user,
                 : <TransferTable list={list} selected={selected} who={side.who} label={side.label} hrefOf={(shipment) => addressOf(path, shipment.id, filter)} />}
             </section>
             {/* Передачи из адреса нет — сказать об этом, даже если фильтр пуст; пустой фильтр без ?id= — справа ничего. */}
-            {selected ? <TransferDetails key={selected.id} shipment={selected} label={side.label(selected)}>{side.detail(selected, data, reload)}</TransferDetails>
+            {selected ? <TransferDetails key={selected.id} shipment={selected} label={side.label(selected)}>{side.detail(selected, data, reload, decideError?.id === selected.id ? decideError.text : '',
+                (text) => setDecideError(text ? { id: selected.id, text } : null))}</TransferDetails>
               : id !== null && <section className="card stk-tr-detail" aria-label="Передача">
                 <h2 className="stk-tr-title">Передача не найдена</h2>
                 <p className="stk-tr-text">Её нет среди ваших передач. Выберите передачу из списка.</p>
               </section>}
           </div>
         </>}
+      {data && decideError && !shipments.some((shipment) => shipment.id === decideError.id) && <Toast onClose={() => setDecideError(null)}>{decideError.text}</Toast>}
     </section>
   </main>
 }
 
-// Решение импортёра по передаче: текст, у ждущей — «Принять» и «Отклонить» (с причиной). После запроса — и при ошибке:
+// Решение импортёра по передаче: текст, у ждущей — «Принять», «Отклонить» (с причиной) и «Приехало не всё» (окно коробок). После запроса — и при ошибке:
 // передачу могли уже решить (409) — передачи перечитываются, а эта остаётся выбранной; импортёр за это время выбрал
-// другую — адрес не трогаем. Окно причины закрывается только после ответа «готово»: при ошибке причина остаётся в нём.
+// другую — адрес не трогаем. Окна закрываются только после ответа «готово»: при ошибке введённое остаётся в них.
 // Передача решилась на глазах — кнопок больше нет: фокус на карточку, итог — диктору.
-function ImporterDecision({ shipment, reload }: { shipment: ImporterShipment; reload: () => Promise<void> }) {
-  const [busy, setBusy] = useState<'accept' | 'reject' | ''>('')
+function ImporterDecision({ shipment, reload, error, setError }: { shipment: ImporterShipment; reload: () => Promise<void>; error: string; setError: (text: string) => void }) {
+  const [busy, setBusy] = useState<'accept' | 'reject' | 'missing' | ''>('')
   const [rejecting, setRejecting] = useState(false)
-  const [error, setError] = useState('')
+  const [missing, setMissing] = useState(false)
   const [shown] = useState(shipment.status)
   const text = useRef<HTMLParagraphElement>(null)
   const alive = useRef(true)
@@ -185,6 +191,9 @@ function ImporterDecision({ shipment, reload }: { shipment: ImporterShipment; re
     return () => { alive.current = false }
   }, [])
   const decided = shown === 'sent' && shipment.status !== 'sent'
+  // Передачу решили, пока окно открыто (409), — окна больше нет, ошибка — в плашке.
+  const missingOpen = missing && shipment.status === 'sent'
+  const partial = shipment.status === 'accepted' && partialLabel(shipment.status, shipment.items) !== null
 
   useEffect(() => {
     if (!decided) return
@@ -194,12 +203,12 @@ function ImporterDecision({ shipment, reload }: { shipment: ImporterShipment; re
     if (card && (!active || active === document.body || !active.isConnected || card.contains(active))) card.focus()
   }, [decided])
 
-  async function decide(kind: 'accept' | 'reject', action: () => Promise<unknown>) {
+  async function decide(kind: 'accept' | 'reject' | 'missing', action: () => Promise<unknown>) {
     setBusy(kind)
     setError('')
     try {
       await action()
-      if (alive.current) setRejecting(false)
+      if (alive.current) { setRejecting(false); setMissing(false) }
     } catch (reason) {
       if (alive.current) setError(errorMessage(reason))
     }
@@ -210,16 +219,19 @@ function ImporterDecision({ shipment, reload }: { shipment: ImporterShipment; re
   }
 
   return <>
-    <p className="stk-tr-text" ref={text}>{IMPORTER_TEXT[shipment.status]}</p>
+    <p className="stk-tr-text" ref={text}>{partial ? 'Принятые коды у вас, остальные вернулись логистике.' : IMPORTER_TEXT[shipment.status]}</p>
     <p className="sr-only" role="status">{decided ? (shipment.status === 'accepted' ? 'Передача принята' : 'Передача отклонена') : ''}</p>
     {shipment.status === 'sent' && <div className="mks-actions">
-      <Button loading={busy === 'accept'} disabled={busy !== ''} onClick={() => void decide('accept', () => importerShipmentsApi.accept(shipment.id))}>Принять</Button>
+      <Button loading={busy === 'accept'} disabled={busy !== ''} onClick={() => void decide('accept', () => importerShipmentsApi.accept(shipment.id, shipment.codeCount))}>Принять</Button>
       <Button variant="secondary" loading={busy === 'reject'} disabled={busy !== ''} onClick={() => setRejecting(true)}>Отклонить</Button>
+      <Button variant="secondary" disabled={busy !== ''} onClick={() => { setError(''); setMissing(true) }}>Приехало не всё</Button>
     </div>}
     {/* Передачу решили, пока окно открыто (409), — окна больше нет. */}
     {rejecting && shipment.status === 'sent' && <RejectDialog title="Отклонить передачу" busy={busy === 'reject'} onCancel={() => { if (!busy) setRejecting(false) }}
-      onReject={(note) => void decide('reject', () => importerShipmentsApi.reject(shipment.id, note))} />}
-    {error && <Toast onClose={() => setError('')}>{error}</Toast>}
+      onReject={(note) => void decide('reject', () => importerShipmentsApi.reject(shipment.id, note, shipment.codeCount))} />}
+    {missingOpen && <MissingBoxesDialog title="Приехало не всё" shipmentId={shipment.id} rows={shipment.items} load={importerShipmentsApi.boxes} busy={busy !== ''} error={error} onClose={() => { setMissing(false); setError('') }}
+      onAccept={(rows, note) => void decide('missing', () => importerShipmentsApi.accept(shipment.id, shipment.codeCount, rows, note))} />}
+    {error && !missingOpen && <Toast onClose={() => setError('')}>{error}</Toast>}
   </>
 }
 
@@ -281,15 +293,25 @@ function byFiles(items: ShipmentItem[]) {
   return [...files.entries()]
 }
 
+// Что не так с позицией передачи, решённой не целиком: приехало не всё или строку отклонили; отклонена вся передача — причина сверху.
+function itemNote(item: ShipmentItem, shipment: Transfer) {
+  const state = itemState(item, shipment)
+  if (shipment.status === 'rejected' || state.status !== 'rejected') return missingText(item)
+  const note = state.note.trim()
+  return `Отклонено${!note ? '' : state.bySystem ? `. Отклонила система: ${note}` : `. Причина: «${note}»`}`
+}
+
 // Подробности: label — другая сторона, children — что сказать и что можно сделать (у каждой стороны своё).
 function TransferDetails({ shipment, label, children }: { shipment: Transfer; label: string; children: ReactNode }) {
   const decided = shipment.status === 'sent' ? '' : dateTimeText(shipment.decidedAt)
+  const changed = dateTimeText(shipment.changedAt ?? null)
   const note = shipment.status === 'rejected' ? shipment.note.trim() : ''
   return <section className="card stk-tr-detail" aria-label="Передача" tabIndex={0}>
     <ShipmentBadge status={shipment.status} items={shipment.items} />
     <h2 className="stk-tr-title">{codesText(shipment.codeCount)}, {label}</h2>
     <ol className="stk-tr-time">
-      <li><span className="stk-tr-mark"><span className="stk-tr-dot" />{decided && <span className="stk-tr-line" />}</span><span><b>Отправлена</b> {dateTimeText(shipment.createdAt)}</span></li>
+      <li><span className="stk-tr-mark"><span className="stk-tr-dot" />{(changed || decided) && <span className="stk-tr-line" />}</span><span><b>Отправлена</b> {dateTimeText(shipment.createdAt)}</span></li>
+      {changed && <li><span className="stk-tr-mark"><span className="stk-tr-dot" />{decided && <span className="stk-tr-line" />}</span><span><b>Изменена</b> {changed}</span></li>}
       {decided && <li><span className="stk-tr-mark"><span className={`stk-tr-dot ${shipment.status}`} /></span><span><b>{shipment.status === 'rejected' ? 'Отклонена' : 'Принята'}</b> {decided}</span></li>}
     </ol>
     {note && <div className="stk-tr-reason"><p className="stk-tr-reason-title">Причина отказа</p><p>{note}</p></div>}
@@ -302,14 +324,17 @@ function TransferDetails({ shipment, label, children }: { shipment: Transfer; la
           <colgroup><col /><col className="stk-tr-col-sizes" /><col className="stk-tr-col-count" /></colgroup>
           <thead><tr><th scope="col">Товар</th><th scope="col">Размеры</th><th scope="col" className="stk-num">Кодов</th></tr></thead>
           <tbody>
-            {file.items.map(({ item, index }) => <tr key={index}>
+            {file.items.map(({ item, index }) => {
+              const remark = itemNote(item, shipment)
+              return <tr key={index}>
               <th scope="row">
                 <span className="stk-item-name" title={item.name}>{item.name}</span>
                 {item.article && <span className="stk-item-article" title={item.article}>{item.article}</span>}
+                {remark && <p className="stk-tr-note">{remark}</p>}
               </th>
               <td className="stk-tr-sizes">{item.sizes}</td>
-              <td className="stk-num stk-tr-codes">{formatRuNumber(item.count)}</td>
-            </tr>)}
+              <td className="stk-num stk-tr-codes">{itemCountText(item)}</td>
+            </tr>})}
           </tbody>
         </table>
       </div>)}

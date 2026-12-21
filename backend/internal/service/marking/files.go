@@ -61,9 +61,14 @@ type FileRepository interface {
 	CreateMarkingShipment(ctx context.Context, clientID, cargoID int64, requestKey string, items []repository.MarkingShipmentItem) (int64, error)
 	MarkingShipmentByKey(ctx context.Context, clientID int64, key string) (repository.MarkingShipment, error)
 	MarkingShipments(ctx context.Context, userID int64, cargo bool) ([]repository.MarkingShipment, error)
+	MarkingFileShipments(ctx context.Context, fileID int64) ([]repository.MarkingShipment, error)
 	MarkingShipment(ctx context.Context, id int64) (repository.MarkingShipment, error)
 	MarkingCargoShipments(ctx context.Context, cargoID, fileID int64) ([]repository.MarkingShipment, error)
 	DecideMarkingShipmentRows(ctx context.Context, id, cargoID int64, rows []repository.MarkingShipmentRow, accept bool, note string) error
+	AcceptMarkingShipmentMissing(ctx context.Context, id, cargoID int64, rows []repository.MarkingShipmentRow, missing []repository.MarkingShipmentMissing, note string) error
+	UndoMarkingShipmentRows(ctx context.Context, id, cargoID int64, rows []repository.MarkingShipmentRow) error
+	AddMarkingShipmentItems(ctx context.Context, id, clientID int64, items []repository.MarkingShipmentItem) error
+	RecallMarkingShipmentRows(ctx context.Context, id, clientID int64, rows []repository.MarkingShipmentRow) (bool, error)
 	MarkingShipmentCodes(ctx context.Context, id int64) ([]repository.MarkingCode, error)
 	MarkingRowsShipped(ctx context.Context, fileID int64, rows []int) (bool, error)
 	MarkingCodePaths(ctx context.Context, fileID, cargoID int64) (map[int]repository.MarkingRowCodePath, error)
@@ -76,8 +81,10 @@ type FileRepository interface {
 	MarkingImporterShipmentByKey(ctx context.Context, cargoID int64, key string) (repository.MarkingImporterShipment, error)
 	MarkingImporterShipments(ctx context.Context, importerID int64) ([]repository.MarkingImporterShipment, error)
 	MarkingImporterShipment(ctx context.Context, id int64) (repository.MarkingImporterShipment, error)
-	AcceptMarkingImporterShipment(ctx context.Context, id, importerID int64) error
-	RejectMarkingImporterShipment(ctx context.Context, id, importerID int64, note string) error
+	AcceptMarkingImporterShipment(ctx context.Context, id, importerID int64, count int, missing []repository.MarkingShipmentMissing, note string) error
+	RejectMarkingImporterShipment(ctx context.Context, id, importerID int64, count int, note string) error
+	RecallMarkingImporterShipmentRows(ctx context.Context, cargoID int64, rows []repository.MarkingShipmentRow) error
+	MarkingImporterShipmentCodes(ctx context.Context, id int64) ([]repository.MarkingCode, error)
 	// Склад импортёра: ввод в оборот и передача клиенту (importer_operations.go).
 	MarkingImporterStock(ctx context.Context, importerID int64) ([]repository.MarkingImporterStockRow, error)
 	CreateMarkingImporterOperation(ctx context.Context, importerID int64, kind, requestKey string, items []repository.MarkingShipmentItem) (int64, error)

@@ -23,15 +23,15 @@ function Stop({ n, label, state, note, disabled, onClick }: { n: number; label: 
 const Line = ({ done }: { done: boolean }) => <span className={done ? 'mk-path-line done' : 'mk-path-line'} aria-hidden="true" />
 
 // Путь файла в шапке: «Вопросы» → «Проверка» (checkNote — «N замечаний» внутри её плашки; замечаний нет — без подписи) → остановки
-// stops (не кнопки; клиенту — «На модерацию», сотруднику — «Наименование» → «По правилу»).
+// stops (не кнопки, как и «Вопросы» без onAsks, «Проверка» без onCheck — делать там нечего; клиенту — «На модерацию», сотруднику — «Наименование» → «По правилу»).
 // disabled — идёт разбор листа или оценка по фото (таблицы нет): остановки не нажимаются.
 export function MarkingPath({ asks, check, stops, checkNote, disabled, onAsks, onCheck }: {
   asks: PathStop; check: PathStop
   stops: { title: string; stop: PathStop }[]
   checkNote: string
   disabled?: boolean
-  onAsks: () => void
-  onCheck: () => void
+  onAsks?: () => void
+  onCheck?: () => void
 }) {
   return <nav className="mk-path" aria-label="Путь файла">
     <Stop n={1} label="Вопросы" state={asks} disabled={disabled} onClick={onAsks} />

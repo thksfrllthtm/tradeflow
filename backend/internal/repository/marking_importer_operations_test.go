@@ -61,7 +61,7 @@ func TestMarkingImporterOperation(t *testing.T) {
 		t.Fatal(err)
 	}
 	accepted := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 3))
-	if err := repo.AcceptMarkingImporterShipment(ctx, accepted, importer.ID); err != nil {
+	if err := repo.AcceptMarkingImporterShipment(ctx, accepted, importer.ID, 0, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	f.shipImporter(cargo.ID, importer.ID, item(a.ID, 6, 2)) // ждёт приёмки: ещё не у импортёра
@@ -192,7 +192,7 @@ func TestDeleteUserMarkingImporterOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	accepted := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 3))
-	if err := repo.AcceptMarkingImporterShipment(ctx, accepted, importer.ID); err != nil {
+	if err := repo.AcceptMarkingImporterShipment(ctx, accepted, importer.ID, 0, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	circulate, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationCirculate, "k1", []MarkingShipmentItem{item(a.ID, 5, 2)})
