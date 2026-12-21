@@ -8136,7 +8136,7 @@ describe('MarkingPage: заказ клиента и модерация', () => {
     const { user } = await openFile(answered({ check: clean, createdBy: importer.id }), importer)
     // Все этапы пройдены: главная — «Отправить на получение маркировки», рядом «Скопировать для сайта»; в меню такого пункта нет.
     expect(mainButton()).toBe(sendButton())
-    expect(sendButton()?.disabled).toBe(true) // импортёру получение маркировки пока недоступно
+    expect(sendButton()?.disabled).toBe(false)
     expect(within(headActions()).queryByRole('button', { name: 'Скопировать для сайта' })).toBeTruthy()
     expect(peekMore(() => queryMoreItem('Скопировать для сайта'))).toBeNull()
     await chooseOne(user, 'Пол', 3, 'Женский')
@@ -9731,8 +9731,8 @@ describe('MarkingPage: статусы строк и коды маркировк�
       expect(screen.queryByRole('button', { name: SEND })).toBeNull()
     })
 
-    it('администратор, отправленный заказ: меню «На обработке · Получена · Отклонена… · Снять статус»; каждый пункт — свой статус выбранным показанным строкам', async () => {
-      const { user } = await openFile(led(), admin)
+    it('импортер, ведущий отправленный заказ: меню «На обработке · Получена · Отклонена… · Снять статус»; каждый пункт — свой статус выбранным показанным строкам', async () => {
+      const { user } = await openFile(led(), importer)
       const cases = [['На обработке', 'processing'], ['Получена', 'received'], ['Снять статус', '']] as const
       for (const [item, stage] of cases) {
         setStages.mockClear()
@@ -9822,7 +9822,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
     })
 
     it('ошибка сервера — сообщение, таблица и выбор прежние', async () => {
-      const { user } = await openFile(led(), admin)
+      const { user } = await openFile(led(), importer)
       setStages.mockRejectedValue(new Error('Таблицу изменили — обновите страницу'))
       fireEvent.click(rowBox(1))
       await user.click(stageButton() as HTMLButtonElement)
@@ -9842,21 +9842,8 @@ describe('MarkingPage: статусы строк и коды маркировк�
   })
 
   describe('«Отправить на получение маркировки»', () => {
-    it('импортёру пока недоступно: кнопка и «Получена» в меню статуса неактивны, запроса нет', async () => {
+    it('импортер, ведущий заказ: одно тело { all: true, stage: received }; пока идёт — «Получаем маркировки…»', async () => {
       const { user } = await openFile(led(), importer)
-      expect(sendButton()?.disabled).toBe(true)
-      expect(sendButton()?.getAttribute('data-tip')).toBe('Получение маркировки пока недоступно')
-      fireEvent.click(rowBox(1))
-      await user.click(stageButton() as HTMLButtonElement)
-      const items = within(stageMenu() as HTMLElement).getAllByRole('menuitem') as HTMLButtonElement[]
-      expect(items.map((item) => item.disabled)).toEqual([false, true, false, false])
-      await user.click(items[1])
-      await user.click(sendButton() as HTMLButtonElement)
-      expect(setStages).not.toHaveBeenCalled()
-    })
-
-    it('администратор: одно тело { all: true, stage: received }; пока идёт — «Получаем маркировки…»', async () => {
-      const { user } = await openFile(led(), admin)
       let answer: (file: MarkingFile) => void = () => undefined
       setStages.mockReturnValue(new Promise((resolve) => { answer = resolve }))
 
@@ -9921,7 +9908,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
 
     it('есть строка без статуса или «на обработке» — вместо неё «Отправить на получение маркировки»', async () => {
       for (const stage of [undefined, 'processing'] as const) {
-        await openFile(closed({ ...allReceived, 5: { stage } }), admin)
+        await openFile(closed({ ...allReceived, 5: { stage } }), importer)
         expect(openButton()).toBeNull()
         expect(sendButton()?.disabled).toBe(false)
         expect(mainButton()).toBe(sendButton())

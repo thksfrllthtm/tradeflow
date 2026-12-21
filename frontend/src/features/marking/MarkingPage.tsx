@@ -1001,8 +1001,6 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Статусы строк ставят администратор и импортер, который ведёт заказ (свой — и до отправки); права проверяет сервер,
   // здесь — только показ. «Отправить на получение маркировки» — пока есть строка без кодов и не отклонённая.
   const stageable = !client && !readOnly && user.role !== 'moderator' && Boolean(result && (result.sent || result.createdBy === user.id))
-  // Импортёру получение маркировки (кнопка и «Получена» в «Статусе») временно недоступно — выдаёт только администратор.
-  const receiveOff = importer ? 'Получение маркировки пока недоступно' : ''
   const sendable = stageable && Boolean(result?.rows.some((row) => row.stage !== 'received' && row.stage !== 'rejected'))
   // «Открыть клиенту» — отправленный заказ клиента, маркировки ещё закрыты: все строки получены или отклонены (не
   // sendable), хоть одна получена.
@@ -1679,7 +1677,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               : submitReady && (client
                 ? <Button onClick={() => void submit()} loading={submitting} loadingText="Отправляем…" disabled={parsing}>Отправить на модерацию</Button>
                 : sendable ? <Button onClick={() => void setStage({ all: true, stage: 'received' })} loading={staging === 'all'} loadingText="Получаем маркировки…"
-                  disabled={parsing || staging !== null || receiveOff !== ''} data-tip={receiveOff || undefined}>Отправить на получение маркировки</Button>
+                  disabled={parsing || staging !== null}>Отправить на получение маркировки</Button>
                 : openable && <Button onClick={() => void openMarks()} loading={staging === 'open'} loadingText="Открываем…"
                   disabled={parsing || staging !== null}>Открыть клиенту</Button>)}
           </div>}
@@ -1740,7 +1738,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               loading={staging === 'rows'} disabled={submitting || applying || parsing || checking || staging !== null}>Статус<ChevronDownIcon size={14} /></Button>
             <Menu anchor={stagePop.anchor} open={stagePop.open} onClose={stagePop.close} align="end" label="Статус строк">
               <MenuItem onClick={() => void setStage({ rows: pickedRows(), stage: 'processing' })}>На обработке</MenuItem>
-              <MenuItem onClick={() => void setStage({ rows: pickedRows(), stage: 'received' })} disabled={receiveOff !== ''}>{moreText('Получена', receiveOff)}</MenuItem>
+              <MenuItem onClick={() => void setStage({ rows: pickedRows(), stage: 'received' })}>Получена</MenuItem>
               <MenuItem onClick={() => setRejecting(true)}>Отклонена…</MenuItem>
               <hr />
               <MenuItem onClick={() => void setStage({ rows: pickedRows(), stage: '' })}>Снять статус</MenuItem>
