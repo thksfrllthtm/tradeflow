@@ -89,7 +89,7 @@ type MarkingFileSummary struct {
 	// Shipped — строк, у которых все коды в передачах карго; ShippedPart — строк, у которых в передачах часть кодов.
 	// Accepted, AcceptedPart — то же для кодов, принятых логистикой (ушедшие импортёру — тоже); Importer, ImporterPart —
 	// для кодов у импортёра (в принятых им передачах от карго); Circulated, CirculatedPart — для введённых в оборот;
-	// Handed, HandedPart — для переданных клиенту. Колонок нет, заполняет сервис (MarkingRowsProgress); клиенту, пока
+	// Handed, HandedPart — для кодов у клиента (ждущие его приёмки — ещё нет). Колонок нет, заполняет сервис (MarkingRowsProgress); клиенту, пока
 	// маркировки не открыты, — 0 (marking.Service.Files).
 	Shipped        int `json:"shipped" gorm:"-"`
 	ShippedPart    int `json:"shippedPart" gorm:"-"`

@@ -1,10 +1,12 @@
 import { request } from '@/shared/api/client'
+import type { ReturnedCodes } from './importerShipmentsApi'
 import type { SendError, ShipmentInput, ShipmentItem, StockShort } from './shipmentsApi'
 
 // Строка склада импортёра — одна строка заказа (fileId, sourceRow) клиента clientName с кодами, которые импортёр
-// принял от карго: accepted — у импортёра, не в обороте; circulated — в обороте, клиенту ещё не передано; handed —
-// передано клиенту. Порядок задаёт сервер.
-export type ImporterStockRow = { fileId: number; fileName: string; fileCreatedAt: string; clientName: string; sourceRow: number; name: string; article: string; sizes: string; accepted: number; circulated: number; handed: number }
+// принял от карго: accepted — у импортёра, не в обороте; circulated — в обороте, клиенту ещё не передано; handed — у
+// клиента; clientWaiting — передано клиенту и ждёт его приёмки (нет — 0); returned — что вернул клиент, пока эти коды
+// не переданы снова (нет — null). Порядок задаёт сервер.
+export type ImporterStockRow = { fileId: number; fileName: string; fileCreatedAt: string; clientName: string; sourceRow: number; name: string; article: string; sizes: string; accepted: number; circulated: number; handed: number; clientWaiting?: number; returned?: ReturnedCodes | null }
 // Операция импортёра над своими кодами: ввод в оборот или передача клиенту заказа.
 export type ImporterOperation = { id: number; kind: 'circulate' | 'handover'; codeCount: number; createdAt: string; items: ShipmentItem[] }
 

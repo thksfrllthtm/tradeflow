@@ -74,8 +74,8 @@ type MarkingCargoStockRow struct {
 	Returned *MarkingReturned `json:"returned,omitempty" gorm:"-"`
 }
 
-// MarkingReturned — возврат строки импортёром: Count кодов, Note — причина, At — время решения; Boxes — не приехавшие
-// коробки (пусто — вернулась вся отправленная строка), BySystem — отклонила система (импортёр удалён, отключён, сменил
+// MarkingReturned — возврат строки получателем (импортёром карго, клиентом импортёру): Count кодов, Note — причина, At — время решения; Boxes — не приехавшие
+// коробки (пусто — вернулась вся отправленная строка), BySystem — отклонила система (получатель удалён, отключён, сменил
 // роль).
 type MarkingReturned struct {
 	Boxes    []string  `json:"boxes"`
@@ -118,9 +118,25 @@ func (r *Repository) MarkingCargoStock(ctx context.Context, cargoID int64) ([]Ma
 }
 
 // markingReturned — по строке заказа (Count 0), что вернул импортёр карго cargoID: по самой поздней передаче импортёру с
-// этой строкой, если она решена и строку вернула — отклонена вся передача, позиция или часть её коробок (Missing).
+// этой строкой, если она решена и строку вернула — отклонена вся передача, позиция или часть её коробок (Missing). Карго
+// принял эту строку от клиента уже после возврата (отменил приёмку, клиент прислал снова) — прежний возврат не в счёт.
 // ponytail: разбирает снимки всех передач карго на каждый запрос склада; таблица позиций, если передач станут тысячи.
 func (r *Repository) markingReturned(ctx context.Context, cargoID int64) (map[MarkingShipmentRow]*MarkingReturned, error) {
+	return markingReturnedRows(r.db.WithContext(ctx).Raw(`SELECT * FROM (SELECT DISTINCT ON ((e.item->>'fileId')::bigint, (e.item->>'sourceRow')::int)
+			s.status, s.note, s.rejected_by_system, s.decided_at, e.item
+		FROM marking_importer_shipments s
+		CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(s.items) = 'array' THEN s.items ELSE '[]' END) AS e(item)
+		WHERE s.cargo_id = ?
+		ORDER BY (e.item->>'fileId')::bigint, (e.item->>'sourceRow')::int, s.id DESC) AS l
+		WHERE NOT EXISTS (SELECT 1 FROM marking_shipments c
+			CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(c.items) = 'array' THEN c.items ELSE '[]' END) AS a(item)
+			WHERE c.cargo_id = ? AND a.item->'fileId' = l.item->'fileId' AND a.item->'sourceRow' = l.item->'sourceRow'
+				AND a.item->>'status' = ? AND (a.item->>'decidedAt')::timestamptz > l.decided_at)`, cargoID, cargoID, MarkingShipmentAccepted))
+}
+
+// markingReturnedRows — возвраты по передачам строк, по одной на строку (query — status, note, rejected_by_system, decided_at
+// передачи и её позиция item): передача решена и строку вернула — отклонена вся, позиция или часть её коробок (Missing).
+func markingReturnedRows(query *gorm.DB) (map[MarkingShipmentRow]*MarkingReturned, error) {
 	var last []struct {
 		Status           string
 		Note             string
@@ -128,13 +144,8 @@ func (r *Repository) markingReturned(ctx context.Context, cargoID int64) (map[Ma
 		DecidedAt        *time.Time
 		Item             JSON
 	}
-	if err := r.db.WithContext(ctx).Raw(`SELECT DISTINCT ON ((e.item->>'fileId')::bigint, (e.item->>'sourceRow')::int)
-			s.status, s.note, s.rejected_by_system, s.decided_at, e.item
-		FROM marking_importer_shipments s
-		CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(s.items) = 'array' THEN s.items ELSE '[]' END) AS e(item)
-		WHERE s.cargo_id = ?
-		ORDER BY (e.item->>'fileId')::bigint, (e.item->>'sourceRow')::int, s.id DESC`, cargoID).Scan(&last).Error; err != nil {
-		return nil, fmt.Errorf("read rows returned by importer: %w", err)
+	if err := query.Scan(&last).Error; err != nil {
+		return nil, fmt.Errorf("read returned marking rows: %w", err)
 	}
 	returned := map[MarkingShipmentRow]*MarkingReturned{}
 	for _, row := range last {
@@ -143,7 +154,7 @@ func (r *Repository) markingReturned(ctx context.Context, cargoID int64) (map[Ma
 		}
 		var item MarkingShipmentItem
 		if err := json.Unmarshal(row.Item, &item); err != nil {
-			return nil, fmt.Errorf("read marking importer shipment item: %w", err)
+			return nil, fmt.Errorf("read marking shipment item: %w", err)
 		}
 		back := MarkingReturned{Boxes: []string{}, Count: item.Count, Note: item.Note, At: *row.DecidedAt}
 		switch {
@@ -339,49 +350,61 @@ func (r *Repository) AcceptMarkingImporterShipment(ctx context.Context, id, impo
 		if err != nil {
 			return err
 		}
-		now := time.Now()
-		values := map[string]any{"status": MarkingShipmentAccepted, "decided_at": now}
-		if len(missing) > 0 {
-			var items []MarkingShipmentItem
-			if err := json.Unmarshal(shipment.Items, &items); err != nil {
-				return fmt.Errorf("read marking importer shipment items: %w", err)
-			}
-			index := make(map[MarkingShipmentRow]int, len(items))
-			for i := range items {
-				items[i].Status, items[i].DecidedAt = MarkingShipmentAccepted, &now
-				index[MarkingShipmentRow{FileID: items[i].FileID, SourceRow: items[i].SourceRow}] = i
-			}
-			returned := 0
-			for _, m := range missing {
-				i, ok := index[MarkingShipmentRow{FileID: m.FileID, SourceRow: m.SourceRow}]
-				if !ok {
-					return ErrMarkingShipmentRowMissing
-				}
-				if err := returnMissingCodes(tx, "importer_shipment_id", id, m); err != nil {
-					return err
-				}
-				returned += len(m.Codes)
-				items[i].Note = note
-				if len(m.Codes) >= items[i].Count {
-					items[i].Status = MarkingShipmentRejected
-				} else {
-					items[i].Missing, items[i].MissingBoxes = len(m.Codes), m.Boxes
-				}
-			}
-			if returned >= shipment.CodeCount {
-				return ErrMarkingShipmentRowChanged
-			}
-			encoded, err := json.Marshal(items)
-			if err != nil {
-				return err
-			}
-			values["items"] = JSON(encoded)
+		values, err := markingAcceptance(tx, "importer_shipment_id", "importer_shipment_id = NULL", id, shipment.CodeCount, shipment.Items, missing, note)
+		if err != nil {
+			return err
 		}
 		if err := tx.Model(&MarkingImporterShipment{}).Where("id = ?", id).Updates(values).Error; err != nil {
 			return fmt.Errorf("accept marking importer shipment: %w", err)
 		}
 		return nil
 	})
+}
+
+// markingAcceptance — в транзакции tx поля приёмки (accepted) передачи id, которую решают целиком (импортёру, клиенту):
+// codeCount — её коды, raw — снимок items; коды недостачи missing возвращаются отправителю (column, back —
+// returnMissingCodes), решение — в items; правила и ошибки — AcceptMarkingImporterShipment. Записывает вызывающий.
+func markingAcceptance(tx *gorm.DB, column, back string, id int64, codeCount int, raw JSON, missing []MarkingShipmentMissing, note string) (map[string]any, error) {
+	now := time.Now()
+	values := map[string]any{"status": MarkingShipmentAccepted, "decided_at": now}
+	if len(missing) == 0 {
+		return values, nil
+	}
+	var items []MarkingShipmentItem
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, fmt.Errorf("read marking shipment items: %w", err)
+	}
+	index := make(map[MarkingShipmentRow]int, len(items))
+	for i := range items {
+		items[i].Status, items[i].DecidedAt = MarkingShipmentAccepted, &now
+		index[MarkingShipmentRow{FileID: items[i].FileID, SourceRow: items[i].SourceRow}] = i
+	}
+	returned := 0
+	for _, m := range missing {
+		i, ok := index[MarkingShipmentRow{FileID: m.FileID, SourceRow: m.SourceRow}]
+		if !ok {
+			return nil, ErrMarkingShipmentRowMissing
+		}
+		if err := returnMissingCodes(tx, column, back, id, m); err != nil {
+			return nil, err
+		}
+		returned += len(m.Codes)
+		items[i].Note = note
+		if len(m.Codes) >= items[i].Count {
+			items[i].Status = MarkingShipmentRejected
+		} else {
+			items[i].Missing, items[i].MissingBoxes = len(m.Codes), m.Boxes
+		}
+	}
+	if returned >= codeCount {
+		return nil, ErrMarkingShipmentRowChanged
+	}
+	encoded, err := json.Marshal(items)
+	if err != nil {
+		return nil, err
+	}
+	values["items"] = JSON(encoded)
+	return values, nil
 }
 
 // RejectMarkingImporterShipment — импортёр importerID отклоняет передачу id с причиной note (rejected) и той же

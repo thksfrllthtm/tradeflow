@@ -2,15 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button } from '@/shared/components/Button/Button'
+import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
+import { Toast } from '@/shared/components/Toast/Toast'
+import { errorMessage } from '@/shared/lib/errorMessage'
+import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
 import { User } from '@/shared/types/user'
+import { ClientShipment } from '../clientShipmentsApi'
 import { Shipment } from '../shipmentsApi'
 import { CodePath } from './CodePath'
 import { SendBar } from './SendBar'
-import { StockFile, codesText, dateText, fileMatches, filesText, rowsText, stockFiles, stockGroups, stockTotals } from './stockModel'
+import { StockFile, codesText, dateText, dateTimeText, fileMatches, filesText, rowsText, stockFiles, stockGroups, stockTotals, waitingText } from './stockModel'
 import { FilePick, filePick, stockSelection, useStockSelection } from './stockSelection'
 import { StockSide } from './stockSide'
 import '@/shared/styles/list-page.css'
@@ -21,8 +26,8 @@ type Data = Awaited<ReturnType<StockSide['load']>>
 // Галочка «частично»: indeterminate задаётся только из кода.
 const mixed = (on: boolean) => (element: HTMLInputElement | null) => { if (element) element.indeterminate = on }
 
-// «Склад» стороны (side): итоги по кодам, файлы во всю ширину двумя группами (side.act.ready с галочками и
-// side.act.done).
+// «Склад» стороны (side): накладные, которые ждут приёмки (side.recall), итоги по кодам, файлы во всю ширину группами
+// (side.act.ready с галочками, side.act.waiting и side.act.done).
 // Выбор (stockSelection) общий со страницей файла и сверяется с остатками после каждой загрузки; внизу — полоса
 // отправки (SendBar), пока есть что отправить или виден итог отправки.
 export function StockPage({ user, onLogout, side }: { user: User; onLogout: () => void; side: StockSide }) {
@@ -33,6 +38,13 @@ export function StockPage({ user, onLogout, side }: { user: User; onLogout: () =
   const [query, setQuery] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
   const selection = useStockSelection()
+  const ask = useConfirm()
+  // Накладная, которую сейчас отзывают (0 — нет), отозванная последней — диктору, и ошибка отзыва.
+  const [recalling, setRecalling] = useState(0)
+  const [recalled, setRecalled] = useState(0)
+  const [error, setError] = useState('')
+  const page = useRef<HTMLElement>(null)
+  const alive = useRef(true)
   // Номер последнего запроса: ответ устаревшего (начат новый или страница закрыта) не трогает ни выбор, ни страницу —
   // иначе старые остатки сверкой убрали бы строку, отмеченную уже по свежим данным.
   const request = useRef(0)
@@ -45,7 +57,7 @@ export function StockPage({ user, onLogout, side }: { user: User; onLogout: () =
       setFailed(false)
       setData(null)
     }
-    side.load()
+    return side.load()
       .then((next) => {
         if (id !== request.current) return
         stockSelection.reconcile(next.rows)
@@ -54,9 +66,10 @@ export function StockPage({ user, onLogout, side }: { user: User; onLogout: () =
       .catch(() => { if (id === request.current && !silent) setFailed(true) })
   }, [side])
   useEffect(() => {
+    alive.current = true
     stockSelection.use(side.section)
-    load()
-    return () => { request.current++ }
+    void load()
+    return () => { alive.current = false; request.current++ }
   }, [load, side])
 
   const files = useMemo(() => stockFiles(data?.rows ?? []), [data])
@@ -69,6 +82,30 @@ export function StockPage({ user, onLogout, side }: { user: User; onLogout: () =
 
   useEffect(() => { if (Object.keys(selection).length > 0) setSent(null) }, [selection])
 
+  // Отозвали — кнопки накладной больше нет: фокус не должен остаться на <body>.
+  useEffect(() => {
+    if (recalled && (!document.activeElement || document.activeElement === document.body)) page.current?.focus()
+  }, [recalled])
+
+  // После отзыва (и при ошибке: клиент мог уже решить — 409) — склад и накладные заново. Страницы уже нет — перечитывать
+  // нечего (сверка задела бы выбор открытой сейчас страницы).
+  async function recall(bill: ClientShipment) {
+    if (!side.recall || !(await ask({ title: `Отозвать накладную № ${bill.id}?`, action: 'Отозвать', danger: true,
+      text: `${bill.clientName}, ${codesText(bill.codeCount)}. Коды вернутся к вам, их можно будет передать снова.` }))) return
+    setRecalling(bill.id); setRecalled(0); setError('')
+    let done = 0
+    try { await side.recall(bill.id); done = bill.id; setSent(null) } catch (reason) { setError(errorMessage(reason)) }
+    if (!alive.current) return
+    if (done) {
+      // Накладной больше нет, даже если склад не перечитается. Передача с потерянным ответом могла быть этой же: проверка
+      // по ключу нашла бы её операцию и показала бы «переданы» — ключ забывается.
+      setData((prev) => prev && { ...prev, waiting: prev.waiting?.filter((one) => one.id !== done) })
+      if (stockSelection.unconfirmedKey()) stockSelection.sent(side.section)
+    }
+    await load(true)
+    setRecalling(0); setRecalled(done)
+  }
+
   function clearSearch() {
     setQuery('')
     searchRef.current?.focus()
@@ -76,8 +113,10 @@ export function StockPage({ user, onLogout, side }: { user: User; onLogout: () =
 
   return <main className="app-shell directory-shell">
     <AppHeader user={user} section={side.section} onLogout={onLogout} />
-    <section className="directory-page stk-page">
+    <section className="directory-page stk-page" ref={page} tabIndex={side.recall && -1}>
       <PageHead title={side.title} subtitle={side.subtitle} />
+      {side.recall && <p className="sr-only" role="status">{recalled ? `Накладная № ${recalled} отозвана` : ''}</p>}
+      {!failed && data?.waiting && data.waiting.length > 0 && <WaitingBills bills={data.waiting} recalling={recalling} onRecall={(bill) => void recall(bill)} />}
       {failed ? <Alert action={<Button variant="secondary" size="sm" onClick={() => load()}>Повторить</Button>}>Не удалось загрузить склад</Alert>
         : !data ? <StockSkeleton />
         : listed.length === 0 ? <StockEmpty side={side} />
@@ -97,6 +136,7 @@ export function StockPage({ user, onLogout, side }: { user: User; onLogout: () =
                 </div>
                 : <>
                   {groups.ready.length > 0 && <FileGroup side={side} files={groups.ready} picks={picks} selectable />}
+                  {groups.waiting.length > 0 && <FileGroup side={side} files={groups.waiting} picks={picks} titles={side.act.waiting} />}
                   {groups.done.length > 0 && <FileGroup side={side} files={groups.done} picks={picks} />}
                 </>}
             </section>
@@ -104,16 +144,33 @@ export function StockPage({ user, onLogout, side }: { user: User; onLogout: () =
         </>}
     </section>
     {!failed && data && <SendBar side={side} rows={data.rows} result={sent} onSent={(shipment) => { setSent(shipment); load(true) }} onStale={() => load(true)} />}
+    {error && <Toast onClose={() => setError('')}>{error}</Toast>}
   </main>
+}
+
+// Накладные, которые ждут приёмки клиентом: номер, клиент, кодов, когда переданы; «Отозвать» — пока клиент не решил.
+function WaitingBills({ bills, recalling, onRecall }: { bills: ClientShipment[]; recalling: number; onRecall: (bill: ClientShipment) => void }) {
+  return <section className="card stk-files" aria-label="Ждут приёмки клиентом">
+    <div className="stk-group-head"><h2>Ждут приёмки клиентом</h2><span>{formatRuNumber(bills.length)} {plural(bills.length, 'накладная', 'накладные', 'накладных')}</span></div>
+    <ul className="stk-bills">
+      {bills.map((bill) => <li key={bill.id}>
+        <div>
+          <span className="stk-file-name" title={bill.clientName}>№ {bill.id} · {bill.clientName}</span>
+          <span className="stk-file-sub">{codesText(bill.codeCount)} · {dateTimeText(bill.createdAt)}</span>
+        </div>
+        <Button variant="secondary" size="sm" aria-label={`Отозвать накладную № ${bill.id}`} loading={recalling === bill.id} disabled={recalling !== 0} onClick={() => onRecall(bill)}>Отозвать</Button>
+      </li>)}
+    </ul>
+  </section>
 }
 
 // Ширины столбцов — общие у таблиц групп и заготовки загрузки (Stock.css), путь кодов — ровно под итогами.
 const Cols = () => <colgroup><col className="stk-col-check" /><col /><col className="stk-col-path" /><col className="stk-col-action" /></colgroup>
 
 // Группа файлов. selectable — «Можно отправить»: галочка у файла и «Отметить все» (действует на показанные файлы группы);
-// иначе «Отправлено полностью» — без галочек, действие «Открыть».
-function FileGroup({ side, files, picks, selectable }: { side: StockSide; files: StockFile[]; picks: Map<number, FilePick>; selectable?: boolean }) {
-  const [title, label] = selectable ? side.act.ready : side.act.done
+// иначе «Отправлено полностью» (titles — свой заголовок и имя таблицы) — без галочек, действие «Открыть».
+function FileGroup({ side, files, picks, selectable, titles = selectable ? side.act.ready : side.act.done }: { side: StockSide; files: StockFile[]; picks: Map<number, FilePick>; selectable?: boolean; titles?: [string, string] }) {
+  const [title, label] = titles
   const states = files.map((file) => picks.get(file.fileId)?.state ?? 'none')
   const all = states.every((state) => state === 'whole')
   const some = states.some((state) => state !== 'none')
@@ -157,6 +214,9 @@ function FileGroup({ side, files, picks, selectable }: { side: StockSide; files:
                   {pickText && <span className="stk-picked" title={pickText}>{pickText}</span>}
                   <span className="stk-file-rows" title={meta} aria-hidden="true">{rowsPart}</span>
                 </span>
+                {file.waiting > 0 && <span className="stk-wait">{waitingText(file.waiting)}</span>}
+                {/* Причина — у строки на странице файла. */}
+                {file.returned > 0 && <span className="stk-wait error">Клиент вернул {codesText(file.returned)}</span>}
               </span>
             </th>
             <td><CodePath counts={file} stops={side.stops} /></td>

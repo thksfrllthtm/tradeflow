@@ -9,14 +9,14 @@ import { StockSelection, filePick } from './stockSelection'
 export type SendFile = { fileId: number; fileName: string; clientName?: string; what: string; codes: number }
 
 // По строке на файл с выбором, в порядке «Склада»: «целиком, 8 строк» (из файла ничего не отправляли), «весь остаток,
-// 8 строк» (выбран весь остаток, но часть кодов файла уже отправлена) или «2 строки из 12» (12 — строк файла на
+// 8 строк» (выбран весь остаток, но часть кодов файла уже отправлена или ждёт приёмки) или «2 строки из 12» (12 — строк файла на
 // складе, как в подписи файла на «Складе»).
 export function sendFiles(selection: StockSelection, rows: SideRow[]): SendFile[] {
   return stockFiles(rows).flatMap((file) => {
     const pick = filePick(file, selection)
     if (pick.state === 'none') return []
     const what = pick.state !== 'whole' ? `${rowsText(pick.rows)} из ${formatRuNumber(file.rows.length)}`
-      : `${file.sent + file.accepted > 0 ? 'весь остаток' : 'целиком'}, ${rowsText(pick.rows)}`
+      : `${file.sent + file.accepted + file.waiting > 0 ? 'весь остаток' : 'целиком'}, ${rowsText(pick.rows)}`
     return [{ fileId: file.fileId, fileName: file.fileName, clientName: file.clientName, what, codes: pick.codes }]
   })
 }

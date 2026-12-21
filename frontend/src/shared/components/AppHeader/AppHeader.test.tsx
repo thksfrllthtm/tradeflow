@@ -29,7 +29,7 @@ describe('AppHeader: администрирование', () => {
 })
 
 describe('AppHeader: клиент', () => {
-  it('в шапке только «Маркировки» и профиль: без «Главной», групп разделов и «Справочника»', () => {
+  it('в шапке только «Маркировки», «Приёмка» и профиль: без «Главной», групп разделов и «Справочника»', () => {
     render(<AppHeader user={user('client')} section="marking" onLogout={() => {}} />)
 
     expect(screen.getByRole('link', { name: 'Маркировки' })).toBeTruthy()
@@ -39,11 +39,11 @@ describe('AppHeader: клиент', () => {
     expect(screen.getByRole('button', { name: /Профиль/ })).toBeTruthy()
   })
 
-  it('в разделах только «Маркировки» — без «Склада» и «Передач» (коды отправляются со страницы заказа); раздел отмечен', () => {
+  it('в разделах только «Маркировки» и «Приёмка» — без «Склада» и «Передач» (коды отправляются со страницы заказа); раздел отмечен', () => {
     render(<AppHeader user={user('client')} section="marking" onLogout={() => {}} />)
 
     const links = within(screen.getByRole('navigation', { name: 'Разделы' })).getAllByRole('link')
-    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['Маркировки', '/marking']])
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['Маркировки', '/marking'], ['Приёмка', '/marking/acceptance']])
     expect(screen.getByRole('link', { name: 'Маркировки' }).getAttribute('aria-current')).toBe('page')
     expect(screen.queryByRole('link', { name: 'Склад' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'Передачи' })).toBeNull()
@@ -63,14 +63,13 @@ describe('AppHeader: поставщик', () => {
 })
 
 describe('AppHeader: карго', () => {
-  it('в шапке только «Маркировки» (текущая) и профиль: без «Главной», групп разделов и «Справочника»', () => {
+  it('в шапке только «Маркировки» (текущая), «Приёмка» и профиль: без «Главной», групп разделов и «Справочника»', () => {
     render(<AppHeader user={user('cargo')} section="marking" onLogout={() => {}} />)
 
     const links = within(screen.getByRole('navigation', { name: 'Разделы' })).getAllByRole('link')
-    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['Маркировки', '/marking']])
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['Маркировки', '/marking'], ['Приёмка', '/marking/acceptance']])
     expect(screen.getByRole('link', { name: 'Маркировки' }).getAttribute('aria-current')).toBe('page')
     expect(screen.queryByRole('link', { name: 'Главная' })).toBeNull()
-    expect(screen.queryByRole('link', { name: 'От логистики' })).toBeNull()
     expect(screen.queryByRole('button', { name: /Коды ТН ВЭД|Инструменты|Администрирование/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /Справочник/ })).toBeNull()
     expect(screen.getByRole('button', { name: /Профиль/ })).toBeTruthy()
@@ -87,29 +86,29 @@ describe('AppHeader: карго', () => {
 })
 
 describe('AppHeader: импортер', () => {
-  it('рядом с «Маркировками» — «От логистики»', () => {
+  it('рядом с «Маркировками» — «Приёмка»', () => {
     render(<AppHeader user={user('importer')} section="importerShipments" onLogout={() => {}} />)
 
     const links = within(screen.getByRole('navigation', { name: 'Разделы' })).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])
     const at = links.findIndex(([text]) => text === 'Маркировки')
-    expect(links[at + 1]).toEqual(['От логистики', '/marking/importer-shipments'])
-    expect(screen.getByRole('link', { name: 'От логистики' }).getAttribute('aria-current')).toBe('page')
+    expect(links[at + 1]).toEqual(['Приёмка', '/marking/importer-shipments'])
+    expect(screen.getByRole('link', { name: 'Приёмка' }).getAttribute('aria-current')).toBe('page')
   })
 
-  it('после «От логистики» — «Ввод в оборот» и «Передача клиенту»; открытая отмечена', () => {
+  it('после «Приёмки» — «Ввод в оборот» и «Передача клиенту»; открытая отмечена', () => {
     render(<AppHeader user={user('importer')} section="importerHandover" onLogout={() => {}} />)
 
     const links = within(screen.getByRole('navigation', { name: 'Разделы' })).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])
-    const at = links.findIndex(([text]) => text === 'От логистики')
+    const at = links.findIndex(([text]) => text === 'Приёмка')
     expect(links.slice(at + 1, at + 3)).toEqual([['Ввод в оборот', '/marking/importer-stock'], ['Передача клиенту', '/marking/importer-handover']])
     expect(screen.getByRole('link', { name: 'Передача клиенту' }).getAttribute('aria-current')).toBe('page')
     expect(screen.getByRole('link', { name: 'Ввод в оборот' }).getAttribute('aria-current')).toBeNull()
   })
 
-  it.each(['admin', 'invoicer', 'moderator', 'client', 'cargo'] as const)('%s не видит «От логистики», «Ввод в оборот» и «Передача клиенту»', (role) => {
+  it.each(['admin', 'invoicer', 'moderator', 'client', 'cargo', 'supplier'] as const)('%s не видит приёмку импортёра, «Ввод в оборот» и «Передача клиенту»', (role) => {
     render(<AppHeader user={user(role)} section="home" onLogout={() => {}} />)
 
-    expect(screen.queryByRole('link', { name: 'От логистики' })).toBeNull()
+    expect(screen.queryAllByRole('link', { name: 'Приёмка' }).map((link) => link.getAttribute('href'))).toEqual(role === 'cargo' || role === 'client' ? ['/marking/acceptance'] : [])
     expect(screen.queryByRole('link', { name: 'Ввод в оборот' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'Передача клиенту' })).toBeNull()
   })

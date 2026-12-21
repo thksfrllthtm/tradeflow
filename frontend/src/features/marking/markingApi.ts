@@ -35,8 +35,8 @@ export type MarkingCheck = { remarks: MarkingRemark[]; checked: number; ai: Mark
 // настоящий (в файле: можно вернуть на правку).
 export type MarkingAssignee = { importerId: number | null; importerName: string; free: boolean }
 // Сколько кодов строки дошло до каждого шага: отправлено логистике, принято логистикой, принято импортёром, введено
-// в оборот, передано клиенту.
-export type CodePath = { shipped: number; accepted: number; importer: number; circulated: number; handed: number }
+// в оборот (вместе с переданными дальше), у клиента; clientWaiting — передано клиенту и ждёт его приёмки (нет — 0).
+export type CodePath = { shipped: number; accepted: number; importer: number; circulated: number; handed: number; clientWaiting?: number }
 // Файл на сервере: таблица (ai — итог ИИ при разборе, при повторном открытии пустой), последняя проверка (null — не
 // проверяли; remarks — только неразобранные), хранится ли исходный Excel (без него лист не сменить),
 // sent — заказ отправлен на модерацию (клиенту-владельцу — только чтение, пока импортер не вернёт); createdBy — id

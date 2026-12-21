@@ -97,8 +97,8 @@ func (MarkingShipment) TableName() string { return "marking_shipments" }
 // rejected), Note (причина отказа или недостачи, у остальных — пусто), DecidedAt (nil — ещё ждёт), BySystem (строку
 // отклонила система: карго удалён, заблокирован, сменил роль). Принята с недостачей — accepted и Missing > 0: столько
 // кодов позиции не приехало (коробки MissingBoxes), они вернулись отправителю; Count остаётся отправленным числом. В
-// передачах импортёру решение по позициям — только у принятой с недостачей (AcceptMarkingImporterShipment), в остальных
-// и в операциях импортёра поля решения пустые.
+// передачах импортёру и клиенту решение по позициям — только у принятой с недостачей (AcceptMarkingImporterShipment,
+// AcceptMarkingClientShipment), в остальных и в операциях импортёра поля решения пустые.
 type MarkingShipmentItem struct {
 	FileID       int64      `json:"fileId"`
 	FileName     string     `json:"fileName"`
@@ -640,14 +640,15 @@ func lockCargoMarkingShipment(tx *gorm.DB, id, cargoID int64) (MarkingShipment, 
 	return shipment, nil
 }
 
-// returnMissingCodes — в транзакции tx возвращает отправителю коды недостачи m передачи shipmentID: column (shipment_id
-// или importer_shipment_id) — NULL. Не все они сейчас в этой передаче — ErrMarkingShipmentRowChanged.
+// returnMissingCodes — в транзакции tx возвращает отправителю коды недостачи m передачи shipmentID: column — колонка
+// передачи (shipment_id, importer_shipment_id, client_shipment_id), back — SET возврата кода. Не все они сейчас в этой
+// передаче — ErrMarkingShipmentRowChanged.
 // ponytail: по UPDATE на строку с недостачей (до 10 000 кодов на строку — в пределах параметров запроса).
-func returnMissingCodes(tx *gorm.DB, column string, shipmentID int64, m MarkingShipmentMissing) error {
+func returnMissingCodes(tx *gorm.DB, column, back string, shipmentID int64, m MarkingShipmentMissing) error {
 	if len(m.Codes) == 0 {
 		return ErrMarkingShipmentRowChanged
 	}
-	result := tx.Exec(`UPDATE marking_codes SET `+column+` = NULL WHERE `+column+` = ? AND file_id = ? AND source_row = ? AND code IN ?`,
+	result := tx.Exec(`UPDATE marking_codes SET `+back+` WHERE `+column+` = ? AND file_id = ? AND source_row = ? AND code IN ?`,
 		shipmentID, m.FileID, m.SourceRow, m.Codes)
 	if result.Error != nil {
 		return fmt.Errorf("return missing marking codes: %w", result.Error)
@@ -712,7 +713,7 @@ func decideMarkingShipmentRows(tx *gorm.DB, shipment *MarkingShipment, rows []Ma
 			if len(m.Codes) >= items[i].Count {
 				return ErrMarkingShipmentRowChanged
 			}
-			if err := returnMissingCodes(tx, "shipment_id", shipment.ID, m); err != nil {
+			if err := returnMissingCodes(tx, "shipment_id", "shipment_id = NULL", shipment.ID, m); err != nil {
 				return err
 			}
 		}
@@ -933,14 +934,20 @@ func (r *Repository) MarkingRowsShipped(ctx context.Context, fileID int64, rows 
 // MarkingRowCodePath — путь кодов строки заказа: Shipped — в передачах карго, Accepted — приняты логистикой (строка
 // передачи принята, cargo_accepted, или принята целиком передача — запас на код до 000096, как в MarkingStock;
 // ушедшие импортёру — тоже), Importer — у импортёра (в принятых им передачах от карго), Circulated — введено в
-// оборот, Handed — передано клиенту. Каждое следующее — часть предыдущего.
+// оборот. Каждое следующее — часть предыдущего. Из введённых в оборот: ClientWaiting — переданы клиенту и ждут его
+// приёмки, Handed — у клиента (принял накладную или передано без неё, markingHanded).
 type MarkingRowCodePath struct {
-	Shipped    int `json:"shipped"`
-	Accepted   int `json:"accepted"`
-	Importer   int `json:"importer"`
-	Circulated int `json:"circulated"`
-	Handed     int `json:"handed"`
+	Shipped       int `json:"shipped"`
+	Accepted      int `json:"accepted"`
+	Importer      int `json:"importer"`
+	Circulated    int `json:"circulated"`
+	ClientWaiting int `json:"clientWaiting"`
+	Handed        int `json:"handed"`
 }
+
+// markingHanded — условие «код у клиента» (c — marking_codes, k — его накладная клиенту, LEFT JOIN; параметр —
+// MarkingShipmentAccepted): передан и накладную принял клиент либо накладной нет (передан до 000098, принимать некому).
+const markingHanded = "c.handover_id IS NOT NULL AND (c.client_shipment_id IS NULL OR k.status = ?)"
 
 // MarkingCodePaths — по номеру строки заказа fileID путь её кодов (MarkingRowCodePath); строк без кодов в передачах
 // карго в карте нет. Отклонённые передачи (карго и импортёру) коды обнуляют — такие коды уже не в счёте. cargoID > 0 —
@@ -950,7 +957,7 @@ func (r *Repository) MarkingCodePaths(ctx context.Context, fileID, cargoID int64
 		SourceRow int
 		MarkingRowCodePath
 	}
-	where, args := "", []any{MarkingShipmentAccepted, MarkingShipmentAccepted, fileID}
+	where, args := "", []any{MarkingShipmentAccepted, MarkingShipmentAccepted, MarkingShipmentSent, MarkingShipmentAccepted, fileID}
 	if cargoID > 0 {
 		where, args = " AND c."+cargoCodes, append(args, cargoID)
 	}
@@ -958,9 +965,11 @@ func (r *Repository) MarkingCodePaths(ctx context.Context, fileID, cargoID int64
 			count(*) FILTER (WHERE c.cargo_accepted OR s.status = ?) AS accepted,
 			count(*) FILTER (WHERE i.status = ?) AS importer,
 			count(*) FILTER (WHERE c.circulation_id IS NOT NULL) AS circulated,
-			count(*) FILTER (WHERE c.handover_id IS NOT NULL) AS handed
+			count(*) FILTER (WHERE k.status = ?) AS client_waiting,
+			count(*) FILTER (WHERE `+markingHanded+`) AS handed
 		FROM marking_codes c LEFT JOIN marking_shipments s ON s.id = c.shipment_id
 		LEFT JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id
+		LEFT JOIN marking_client_shipments k ON k.id = c.client_shipment_id
 		WHERE c.file_id = ? AND c.shipment_id IS NOT NULL`+where+`
 		GROUP BY c.source_row`, args...).Scan(&rows).Error
 	paths := make(map[int]MarkingRowCodePath, len(rows))
@@ -973,7 +982,7 @@ func (r *Repository) MarkingCodePaths(ctx context.Context, fileID, cargoID int64
 // MarkingRowsProgress — «Ход работы» в списке заказов: строк, у которых все коды (Shipped, Accepted, Importer,
 // Circulated, Handed) и часть кодов (…Part) — в передачах карго, приняты логистикой (cargo_accepted или принята целиком
 // передача — запас на код до 000096, как в MarkingStock; ушедшие импортёру — тоже), у импортёра (в принятых им
-// передачах от карго), введены в оборот, переданы клиенту.
+// передачах от карго), введены в оборот, у клиента (markingHanded: ждущие его приёмки — ещё нет).
 type MarkingRowsProgress struct {
 	Shipped, ShippedPart       int
 	Accepted, AcceptedPart     int
@@ -1000,7 +1009,7 @@ func (r *Repository) MarkingRowsProgress(ctx context.Context, fileIDs []int64, c
 		FileID int64
 		MarkingRowsProgress
 	}
-	where, args := "", []any{MarkingShipmentAccepted, MarkingShipmentAccepted, fileIDs}
+	where, args := "", []any{MarkingShipmentAccepted, MarkingShipmentAccepted, MarkingShipmentAccepted, fileIDs}
 	if cargoID > 0 {
 		where, args = " AND c."+cargoCodes, append(args, cargoID, cargoID)
 	}
@@ -1017,9 +1026,10 @@ func (r *Repository) MarkingRowsProgress(ctx context.Context, fileIDs []int64, c
 				count(*) FILTER (WHERE c.cargo_accepted OR cs.status = ?) AS accepted,
 				count(*) FILTER (WHERE i.status = ?) AS importer,
 				count(*) FILTER (WHERE c.circulation_id IS NOT NULL) AS circulated,
-				count(*) FILTER (WHERE c.handover_id IS NOT NULL) AS handed
+				count(*) FILTER (WHERE `+markingHanded+`) AS handed
 			FROM marking_codes c LEFT JOIN marking_shipments cs ON cs.id = c.shipment_id
 			LEFT JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id
+			LEFT JOIN marking_client_shipments k ON k.id = c.client_shipment_id
 			WHERE c.shipment_id IS NOT NULL AND c.file_id IN ?`+where+` GROUP BY c.file_id, c.source_row) s
 		CROSS JOIN LATERAL (SELECT count(*) AS total FROM marking_codes c
 			WHERE c.file_id = s.file_id AND c.source_row = s.source_row`+where+`) t

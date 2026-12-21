@@ -9,19 +9,19 @@ import { Link } from '@/shared/router/Link'
 import { User } from '@/shared/types/user'
 import { SHORT_TITLES } from '../MarkingPage'
 import { MarkingField, MarkingRow } from '../markingApi'
-import { Shipment, StockRow } from '../shipmentsApi'
+import { Shipment } from '../shipmentsApi'
 import { CodePath } from './CodePath'
 import { SendBar } from './SendBar'
-import { codesText, dateText, rowMatches, rowsText, stockKey } from './stockModel'
+import { SideRow, codesText, dateText, returnedText, rowMatches, rowsText, stockKey, waitingText } from './stockModel'
 import { acceptCount, countError, stockSelection, useStockReveal, useStockSelection } from './stockSelection'
 import { StockOrder, StockSide } from './stockSide'
 import '@/shared/styles/list-page.css'
 import './Stock.css'
 
 // Строка файла на складе: строка заказа (столбцы), её номер в заказе и коды строки.
-type Line = { row: MarkingRow; no: number; item: StockRow; key: string }
+type Line = { row: MarkingRow; no: number; item: SideRow; key: string }
 // rows — весь склад: выбор сверяется со всеми строками, а не только с этим файлом.
-type Data = { file: StockOrder; rows: StockRow[] }
+type Data = { file: StockOrder; rows: SideRow[] }
 type Load = 'loading' | 'error' | 'missing' | 'ready'
 
 // Наименование и артикул — в закреплённом «Товаре», не в столбцах заказа.
@@ -79,6 +79,7 @@ export function StockFilePage({ user, fileId, onLogout, side }: { user: User; fi
   const lines = useMemo(() => { const listed = side.listed; return listed ? fileLines.filter((line) => listed(line.item)) : fileLines }, [fileLines, side])
   const fields = useMemo(() => (data?.file.fields ?? []).filter((field) => !ITEM_KEYS.has(field.key)), [data])
   const counts = useMemo(() => fileLines.reduce((sum, { item }) => ({ stock: sum.stock + item.stock, sent: sum.sent + item.sent, accepted: sum.accepted + item.accepted }), { stock: 0, sent: 0, accepted: 0 }), [fileLines])
+  const waiting = fileLines.reduce((sum, { item }) => sum + (item.waiting ?? 0), 0)
   const shown = useMemo(() => lines.filter((line) => rowMatches(line.item, query)), [lines, query])
 
   // Общая галочка — только показанные строки с остатком.
@@ -129,7 +130,7 @@ export function StockFilePage({ user, fileId, onLogout, side }: { user: User; fi
         {load === 'ready' && file && lines.length > 0 && <div className="stk-file-title">
           <div className="stk-file-title-text">
             <h1 title={file.fileName}>{file.fileName}</h1>
-            <span className="stk-file-title-meta">{[file.clientName, dateText(file.createdAt), rowsText(fileLines.length)].filter(Boolean).join(', ')}</span>
+            <span className="stk-file-title-meta">{[file.clientName, dateText(file.createdAt), rowsText(fileLines.length), waitingText(waiting)].filter(Boolean).join(', ')}</span>
           </div>
           <CodePath counts={counts} variant="head" stops={side.stops} />
         </div>}
@@ -185,6 +186,9 @@ const FileRow = memo(function FileRow({ line, fields, side, value }: { line: Lin
   const on = value !== undefined
   const label = [item.name, item.article].filter(Boolean).join(' ')
   const error = on ? countError(value, item.stock, side.act.only) : ''
+  // Сколько кодов строки ждёт приёмки клиентом; что и почему он вернул — подсказкой, диктору — описанием ячейки.
+  const waiting = waitingText(item.waiting)
+  const returned = item.returned ? returnedText(item.returned, 'Клиент') : undefined
   const errorId = `stk-count-error-${item.fileId}-${item.sourceRow}`
   return <tr className={on ? 'stk-on' : undefined}>
     <td className="stk-pin stk-pin-check">
@@ -198,8 +202,8 @@ const FileRow = memo(function FileRow({ line, fields, side, value }: { line: Lin
     </th>
     {fields.map((field) => <td key={field.key} className={NUMERIC_KEYS.has(field.key) ? 'stk-num' : undefined}>{row.cells[field.key]?.value}</td>)}
     <td className="stk-pin stk-pin-path"><CodePath counts={item} variant="cell" stops={side.stops} /></td>
-    <td className="stk-pin stk-pin-send">
-      {item.stock === 0 ? <span className="stk-none">{side.act.none}</span>
+    <td className="stk-pin stk-pin-send" aria-description={returned}>
+      {item.stock === 0 ? !waiting && <span className="stk-none">{side.act.none}</span>
         : on && <div className="stk-send">
           <span className="stk-send-row">
             <input id={countId(key)} type="text" inputMode="numeric" autoComplete="off" className="stk-count" value={value}
@@ -212,6 +216,8 @@ const FileRow = memo(function FileRow({ line, fields, side, value }: { line: Lin
           </span>
           {error && <span id={errorId} className="stk-count-error">{error}</span>}
         </div>}
+      {waiting && <span className="stk-wait">{waiting}</span>}
+      {returned && <span className="badge error" data-tip={returned}>Вернул клиент</span>}
     </td>
   </tr>
 })

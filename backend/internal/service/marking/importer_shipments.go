@@ -202,9 +202,8 @@ func (s *Service) AcceptImporterShipment(ctx context.Context, id, importerID int
 	return importerShipmentView(shipment), err
 }
 
-// importerShipmentMissing — недостача missing передачи id импортёру importerID: коробки — в коды (missingCodes, на
-// месте). Передача проверяется до коробок, как в shipmentMissing (ошибки — repository); не приехало ничего — ошибка
-// проверки. Возвращает количество кодов передачи, прочитанной здесь: изменится до записи — репозиторий откажет.
+// importerShipmentMissing — недостача missing передачи id импортёру importerID (wholeShipmentMissing); нет или чужая —
+// repository.ErrNotFound.
 func (s *Service) importerShipmentMissing(ctx context.Context, id, importerID int64, count int, missing []repository.MarkingShipmentMissing) (int, error) {
 	shipment, err := s.files.MarkingImporterShipment(ctx, id)
 	switch {
@@ -212,12 +211,25 @@ func (s *Service) importerShipmentMissing(ctx context.Context, id, importerID in
 		return 0, err
 	case shipment.ImporterID != importerID:
 		return 0, repository.ErrNotFound
-	case shipment.Status != repository.MarkingShipmentSent:
+	}
+	return s.wholeShipmentMissing(ctx, id, shipment.Status, shipment.CodeCount, count, missing, s.files.MarkingImporterShipmentCodes)
+}
+
+// shipmentCodes — чтение кодов передачи по id (repository: импортёру или клиенту).
+type shipmentCodes func(ctx context.Context, id int64) ([]repository.MarkingCode, error)
+
+// wholeShipmentMissing — недостача missing своей передачи id, которую решают целиком (импортёру, клиенту): коробки — в
+// коды (missingCodes, на месте). Состояние передачи (status, codeCount) проверяется до коробок, как в shipmentMissing
+// (ошибки — repository); не приехало ничего — ошибка проверки. Возвращает codeCount — количество кодов прочитанной
+// передачи: изменится до записи — репозиторий откажет.
+func (s *Service) wholeShipmentMissing(ctx context.Context, id int64, status string, codeCount, count int, missing []repository.MarkingShipmentMissing, codesOf shipmentCodes) (int, error) {
+	switch {
+	case status != repository.MarkingShipmentSent:
 		return 0, repository.ErrMarkingShipmentDecided
-	case count > 0 && count != shipment.CodeCount:
+	case count > 0 && count != codeCount:
 		return 0, repository.ErrMarkingShipmentRowChanged
 	}
-	codes, err := s.files.MarkingImporterShipmentCodes(ctx, id)
+	codes, err := codesOf(ctx, id)
 	if err != nil {
 		return 0, err
 	}
@@ -228,10 +240,10 @@ func (s *Service) importerShipmentMissing(ctx context.Context, id, importerID in
 	for _, m := range missing {
 		returned += len(m.Codes)
 	}
-	if returned >= shipment.CodeCount {
+	if returned >= codeCount {
 		return 0, &service.ValidationError{Field: "rows", Message: "Не приехала ни одна коробка: отклоните передачу"}
 	}
-	return shipment.CodeCount, nil
+	return codeCount, nil
 }
 
 // importerDecisionError — ошибка решения импортёра по передаче (repository) для ответа; остальные — как есть.
@@ -257,14 +269,20 @@ func (s *Service) ImporterShipmentBoxes(ctx context.Context, id, importerID int6
 	if shipment.ImporterID != importerID {
 		return nil, repository.ErrNotFound
 	}
-	if shipment.Status != repository.MarkingShipmentSent {
+	return s.wholeShipmentBoxes(ctx, id, shipment.Status, shipment.Items, s.files.MarkingImporterShipmentCodes)
+}
+
+// wholeShipmentBoxes — коробки позиций stored своей передачи id, которую решают целиком (импортёру, клиенту); уже решена
+// (status) — пусто.
+func (s *Service) wholeShipmentBoxes(ctx context.Context, id int64, status string, stored repository.JSON, codesOf shipmentCodes) ([]ShipmentBoxRow, error) {
+	if status != repository.MarkingShipmentSent {
 		return []ShipmentBoxRow{}, nil
 	}
 	var items []repository.MarkingShipmentItem // у ждущей передачи решений по позициям нет: ждут все
-	if err := json.Unmarshal(shipment.Items, &items); err != nil {
+	if err := json.Unmarshal(stored, &items); err != nil {
 		return nil, err
 	}
-	codes, err := s.files.MarkingImporterShipmentCodes(ctx, id)
+	codes, err := codesOf(ctx, id)
 	if err != nil {
 		return nil, err
 	}

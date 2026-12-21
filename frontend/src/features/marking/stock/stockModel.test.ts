@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { ReturnedCodes } from '../importerShipmentsApi'
 import { ShipmentItem, StockRow } from '../shipmentsApi'
-import { cargoLabel, codesText, fileMatches, filesText, itemCountText, missingText, rowsText, stockFiles, stockGroups, stockKey, stockTotals } from './stockModel'
+import { cargoLabel, codesText, fileMatches, filesText, importerLabel, itemCountText, missingText, returnedText, rowsText, stockFiles, stockGroups, stockKey, stockTotals, waitingText } from './stockModel'
 
 const stockRow = (extra: Partial<StockRow> & Pick<StockRow, 'fileId' | 'sourceRow' | 'stock'>): StockRow =>
   ({ fileName: `файл ${extra.fileId}.xlsx`, fileCreatedAt: '', name: '', article: '', sizes: '', sent: 0, accepted: 0, ...extra })
@@ -31,6 +32,25 @@ describe('stockFiles и stockTotals', () => {
     expect(groups.done.map((file) => file.fileId)).toEqual([3, 9])
   })
 
+  it('вернул клиент: сумма кодов по строкам файла; возврата нет (null или поля нет) — 0', () => {
+    const back = (count: number): ReturnedCodes => ({ boxes: null, count, note: 'Брак', bySystem: false, at: '2026-12-20T08:00:00Z' })
+    const files = stockFiles([
+      { ...stockRow({ fileId: 1, sourceRow: 1, stock: 5 }), returned: back(5) }, { ...stockRow({ fileId: 1, sourceRow: 2, stock: 9 }), returned: back(7) },
+      { ...stockRow({ fileId: 1, sourceRow: 3, stock: 9 }), returned: null }, stockRow({ fileId: 2, sourceRow: 1, stock: 1 }),
+    ])
+    expect(files.map((file) => file.returned)).toEqual([12, 0])
+  })
+
+  it('ждут приёмки клиентом: сумма по файлу; на складе 0 — своя группа, а не «отправлено полностью»', () => {
+    const files = stockFiles([
+      { ...stockRow({ fileId: 1, sourceRow: 1, stock: 5 }), waiting: 3 }, { ...stockRow({ fileId: 1, sourceRow: 2, stock: 0 }), waiting: 4 },
+      { ...stockRow({ fileId: 2, sourceRow: 1, stock: 0, accepted: 9 }), waiting: 1 }, stockRow({ fileId: 3, sourceRow: 1, stock: 0, accepted: 9 }),
+    ])
+    expect(files.map((file) => file.waiting)).toEqual([7, 1, 0])
+    const groups = stockGroups(files)
+    expect([groups.ready, groups.waiting, groups.done].map((group) => group.map((file) => file.fileId))).toEqual([[1], [2], [3]])
+  })
+
   it('поиск по имени файла без учёта регистра', () => {
     const [file] = stockFiles([stockRow({ fileId: 1, sourceRow: 1, fileName: 'Обувь ОСЕНЬ.xlsx', stock: 1 })])
     expect([fileMatches(file, 'осень'), fileMatches(file, '  ОБУВЬ '), fileMatches(file, ''), fileMatches(file, 'весна')]).toEqual([true, true, true, false])
@@ -48,9 +68,34 @@ describe('подписи с окончаниями', () => {
     expect([codesText(count), filesText(count), rowsText(count)]).toEqual([codes, files, rows])
   })
 
-  it('удалённый карго — «Имя (удалён)»', () => {
+  it('waitingText — «код ждёт», «кодов ждут»; нет — пусто', () => {
+    expect([waitingText(1), waitingText(40), waitingText(0), waitingText()]).toEqual(['1 код ждёт приёмки', '40 кодов ждут приёмки', '', ''])
+  })
+
+  it('удалённые карго и импортёр — «Имя (удалён)»', () => {
+    expect(importerLabel({ importerName: 'ТОО Импорт', importerDeleted: true })).toBe('ТОО Импорт (удалён)')
     expect(cargoLabel({ cargoName: 'Хоргос Карго', cargoDeleted: true })).toBe('Хоргос Карго (удалён)')
     expect(cargoLabel({ cargoName: 'Хоргос Карго', cargoDeleted: false })).toBe('Хоргос Карго')
+  })
+})
+
+describe('returnedText', () => {
+  const returned = (extra: Partial<ReturnedCodes>): ReturnedCodes => ({ boxes: null, count: 12, note: 'Не приехала', bySystem: false, at: '2026-12-17T09:00:00Z', ...extra })
+
+  it.each([
+    ['коробки известны', { boxes: ['15271-009', '15271-010'] }, 'Импортёр не получил: 15271-009, 15271-010. Причина: «Не приехала»'],
+    ['коробок нет (null)', {}, 'Импортёр вернул 12 кодов. Причина: «Не приехала»'],
+    ['коробок нет (пусто)', { boxes: [], count: 1 }, 'Импортёр вернул 1 код. Причина: «Не приехала»'],
+    ['причина пустая', { note: '  ' }, 'Импортёр вернул 12 кодов.'],
+    ['система', { bySystem: true, note: ' Импортёр удалён ' }, 'Отклонила система: Импортёр удалён'],
+    ['система без причины', { bySystem: true, note: '' }, 'Отклонила система'],
+  ])('%s', (_, extra, text) => {
+    expect(returnedText(returned(extra))).toBe(text)
+  })
+
+  it('вернул клиент', () => {
+    expect(returnedText(returned({}), 'Клиент')).toBe('Клиент вернул 12 кодов. Причина: «Не приехала»')
+    expect(returnedText(returned({ boxes: ['15271-009'] }), 'Клиент')).toBe('Клиент не получил: 15271-009. Причина: «Не приехала»')
   })
 })
 

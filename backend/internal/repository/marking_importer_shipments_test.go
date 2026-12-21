@@ -712,6 +712,20 @@ func TestMarkingCargoStockReturned(t *testing.T) {
 	rejected := f.shipImporter(cargo.ID, importer.ID, item(c.ID, 5, 1))
 	must(repo.RejectMarkingImporterShipment(ctx, rejected, importer.ID, 0, "брак"))
 	check("до отмены приёмки", cargo.ID, c.ID, 5, 1, &MarkingReturned{Boxes: []string{}, Count: 1, Note: "брак"}, rejected)
+
+	// Те же коды прошли путь заново: приёмку отменили, клиент отозвал строку и прислал снова — прежний возврат не в счёт.
+	d := f.order(client.ID, true, map[int]int{5: 1})
+	first := f.ship(client.ID, cargo.ID, item(d.ID, 5, 1))
+	must(repo.AcceptMarkingShipment(ctx, first, cargo.ID))
+	old := f.shipImporter(cargo.ID, importer.ID, item(d.ID, 5, 1))
+	must(repo.RejectMarkingImporterShipment(ctx, old, importer.ID, 0, "старый отказ"))
+	check("до нового круга", cargo.ID, d.ID, 5, 1, &MarkingReturned{Boxes: []string{}, Count: 1, Note: "старый отказ"}, old)
+	rows := []MarkingShipmentRow{{FileID: d.ID, SourceRow: 5}}
+	must(repo.UndoMarkingShipmentRows(ctx, first, cargo.ID, rows))
+	_, err = repo.RecallMarkingShipmentRows(ctx, first, client.ID, rows)
+	must(err)
+	must(repo.AcceptMarkingShipment(ctx, f.ship(client.ID, cargo.ID, item(d.ID, 5, 1)), cargo.ID))
+	check("новый круг", cargo.ID, d.ID, 5, 1, nil, 0)
 	must(repo.UndoMarkingShipmentRows(ctx, undone, cargo.ID, rowsOf(c.ID, 5)))
 	check("у карго кодов нет", cargo.ID, c.ID, 5, 0, nil, 0)
 }

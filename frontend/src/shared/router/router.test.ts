@@ -11,8 +11,10 @@ describe('router: склада клиента нет', () => {
   })
 })
 
-describe('router: передачи импортёру', () => {
-  it('адреса передач от карго — со строкой запроса', () => {
+describe('router: приёмка', () => {
+  it('адреса приёмки логиста и импортёра — со строкой запроса', () => {
+    expect(paths.acceptance()).toBe('/marking/acceptance')
+    expect(paths.acceptance({ status: 'sent' })).toBe('/marking/acceptance?status=sent')
     expect(paths.importerShipments()).toBe('/marking/importer-shipments')
     expect(paths.importerShipments({ status: 'sent' })).toBe('/marking/importer-shipments?status=sent')
   })
@@ -22,6 +24,7 @@ describe('router: передачи импортёру', () => {
     expect(parseRoute('/marking/cargo-stock')).toBeNull()
     expect(parseRoute('/marking/cargo-stock/7')).toBeNull()
     expect(parseRoute('/marking/cargo-stock/transfers')).toBeNull()
+    expect(parseRoute('/marking/acceptance')).toEqual({ page: 'acceptance' })
     expect(parseRoute('/marking/importer-shipments')).toEqual({ page: 'importerShipments' })
     expect(parseRoute('/marking/importer-shipments/3')).toBeNull()
   })

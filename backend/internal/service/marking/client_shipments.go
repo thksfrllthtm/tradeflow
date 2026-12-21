@@ -1,0 +1,110 @@
+package marking
+
+// Приёмка клиентом — шаг после склада импортёра (importer_operations.go): накладные, которые создала передача клиенту
+// (repository.CreateMarkingImporterOperation). Клиент принимает накладную (целиком или без не приехавших коробок) или
+// отклоняет с причиной — отклонённое и не приехавшее снова у импортёра в обороте; пока он не решил, импортёр может
+// отозвать её целиком. Клиент видит только накладную и её коробки: доступа к самому заказу она не даёт.
+
+import (
+	"context"
+	"errors"
+
+	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
+)
+
+// ClientShipments — накладные, адресованные клиенту userID, а при importer — отправленные импортёром userID (в виде для
+// ответа); новые сверху.
+func (s *Service) ClientShipments(ctx context.Context, userID int64, importer bool) ([]repository.MarkingClientShipment, error) {
+	shipments, err := s.files.MarkingClientShipments(ctx, userID, importer)
+	for i := range shipments {
+		shipments[i] = clientShipmentView(shipments[i])
+	}
+	return shipments, err
+}
+
+// clientShipmentView — накладная для ответа, как importerShipmentView: id удалённых импортёра и клиента — 0.
+func clientShipmentView(shipment repository.MarkingClientShipment) repository.MarkingClientShipment {
+	if shipment.ImporterDeleted {
+		shipment.ImporterID = 0
+	}
+	if shipment.ClientDeleted {
+		shipment.ClientID = 0
+	}
+	return shipment
+}
+
+// ownClientShipment — накладная id, адресованная клиенту clientID; нет или чужая — repository.ErrNotFound.
+func (s *Service) ownClientShipment(ctx context.Context, id, clientID int64) (repository.MarkingClientShipment, error) {
+	shipment, err := s.files.MarkingClientShipment(ctx, id)
+	if err == nil && shipment.ClientID != clientID {
+		return repository.MarkingClientShipment{}, repository.ErrNotFound
+	}
+	return shipment, err
+}
+
+// AcceptClientShipment — клиент clientID принимает адресованную ему накладную id; count, missing, note и ошибки — как у
+// AcceptImporterShipment, коды недостачи возвращаются импортёру. Возвращает накладную.
+func (s *Service) AcceptClientShipment(ctx context.Context, id, clientID int64, count int, missing []repository.MarkingShipmentMissing, note string) (repository.MarkingClientShipment, error) {
+	var err error
+	if len(missing) == 0 {
+		note = ""
+	} else {
+		if note, err = requiredNote(note, "Укажите причину: что не приехало"); err != nil {
+			return repository.MarkingClientShipment{}, err
+		}
+		var shipment repository.MarkingClientShipment
+		if shipment, err = s.ownClientShipment(ctx, id, clientID); err == nil {
+			count, err = s.wholeShipmentMissing(ctx, id, shipment.Status, shipment.CodeCount, count, missing, s.files.MarkingClientShipmentCodes)
+		}
+	}
+	if err == nil {
+		err = s.files.AcceptMarkingClientShipment(ctx, id, clientID, count, missing, note)
+	}
+	if err != nil {
+		return repository.MarkingClientShipment{}, clientDecisionError(err)
+	}
+	shipment, err := s.files.MarkingClientShipment(ctx, id)
+	return clientShipmentView(shipment), err
+}
+
+// RejectClientShipment — клиент clientID отклоняет адресованную ему накладную id с причиной note, как
+// RejectImporterShipment: коды возвращаются импортёру. Возвращает накладную.
+func (s *Service) RejectClientShipment(ctx context.Context, id, clientID int64, count int, note string) (repository.MarkingClientShipment, error) {
+	note, err := requiredNote(note, "Укажите причину отклонения")
+	if err != nil {
+		return repository.MarkingClientShipment{}, err
+	}
+	if err := s.files.RejectMarkingClientShipment(ctx, id, clientID, count, note); err != nil {
+		return repository.MarkingClientShipment{}, clientDecisionError(err)
+	}
+	shipment, err := s.files.MarkingClientShipment(ctx, id)
+	return clientShipmentView(shipment), err
+}
+
+// clientDecisionError — как importerDecisionError; состав накладной клиенту не меняется, поэтому другое количество —
+// устаревшая или чужая страница.
+func clientDecisionError(err error) error {
+	if errors.Is(err, repository.ErrMarkingShipmentRowChanged) {
+		return &ConflictError{Message: "Передача изменилась: обновите страницу"}
+	}
+	return importerDecisionError(err)
+}
+
+// ClientShipmentBoxes — коробки позиций ждущей приёмки накладной id клиенту clientID, как ImporterShipmentBoxes.
+func (s *Service) ClientShipmentBoxes(ctx context.Context, id, clientID int64) ([]ShipmentBoxRow, error) {
+	shipment, err := s.ownClientShipment(ctx, id, clientID)
+	if err != nil {
+		return nil, err
+	}
+	return s.wholeShipmentBoxes(ctx, id, shipment.Status, shipment.Items, s.files.MarkingClientShipmentCodes)
+}
+
+// RecallClientShipment — импортёр importerID отзывает свою ждущую накладную id целиком: она удаляется, коды снова у него
+// в обороте. Нет или чужая — repository.ErrNotFound, клиент уже решил — ConflictError.
+func (s *Service) RecallClientShipment(ctx context.Context, id, importerID int64) error {
+	err := s.files.RecallMarkingClientShipment(ctx, id, importerID)
+	if errors.Is(err, repository.ErrMarkingShipmentDecided) {
+		return &ConflictError{Message: "Клиент уже принял или отклонил эту передачу: обновите страницу"}
+	}
+	return err
+}

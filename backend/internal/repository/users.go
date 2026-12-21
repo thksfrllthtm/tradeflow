@@ -77,6 +77,8 @@ func (r *Repository) EstimateCountsByUser(ctx context.Context) (map[int64]int64,
 // и ещё ждущие приёмки (sent), сначала отклоняются с причиной «Карго удалён», их коды возвращаются на склад клиента.
 // Передачи карго импортёрам — так же; ждущие приёмки удаляемым импортёром отклоняются («Импортёр удалён»), коды
 // возвращаются к карго. Операции импортёра (ввод в оборот, передача клиенту) — тоже наследнику, с именем удалённого.
+// Накладные клиентам — так же: ждущие приёмки удаляемым клиентом отклоняются («Клиент удалён»), коды — импортёру; ждущие
+// от удаляемого импортёра остаются — их решит клиент.
 // Сессии удаляются каскадом, в керамике и журналах загрузок ссылка обнуляется. Возвращает число
 // переданных смет.
 func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, error) {
@@ -95,9 +97,12 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 			}
 		}
 		// Заказы маркировок сотрудника — блокировкой по id, как CreateMarkingShipment: UPDATE ниже взял бы их в порядке
-		// обхода, и одновременная передача из нескольких его заказов могла бы ждать его по кругу.
+		// обхода, и одновременная передача из нескольких его заказов могла бы ждать его по кругу. Заказы, где он клиент или
+		// импортёр, — тоже: удаление сотрудника обнулит их ссылки (ON DELETE SET NULL) уже после накладных клиентам, и
+		// одновременные удаления клиента и импортёра одного заказа ждали бы друг друга.
 		var lockedFiles []int64
-		if err := tx.Raw(`SELECT id FROM marking_files WHERE created_by = ? ORDER BY id FOR NO KEY UPDATE`, id).Scan(&lockedFiles).Error; err != nil {
+		if err := tx.Raw(`SELECT id FROM marking_files WHERE created_by = ? OR client_id = ? OR assignee_id = ? ORDER BY id FOR NO KEY UPDATE`, id, id, id).
+			Scan(&lockedFiles).Error; err != nil {
 			return err
 		}
 		// Сотрудник — под FOR UPDATE раньше его передач, как в UpdateUser: одновременные отправка ему (CreateMarkingShipment)
@@ -161,6 +166,24 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 		if err := tx.Table("marking_importer_operations").Where("importer_id = ?", id).Updates(map[string]any{"importer_id": heirID, "request_key": nil}).Error; err != nil {
 			return err
 		}
+		// Накладные клиентам (миграция 000098) — так же: ждущие приёмки удаляемым клиентом отклоняются системой, имена
+		// удалённых сохраняются один раз, id — наследник. Все его накладные — сначала блокировкой по id: одновременное
+		// удаление другой их стороны берёт те же строки в том же порядке.
+		var lockedShipments []int64
+		if err := tx.Raw(`SELECT id FROM marking_client_shipments WHERE client_id = ? OR importer_id = ? ORDER BY id FOR UPDATE`, id, id).
+			Scan(&lockedShipments).Error; err != nil {
+			return err
+		}
+		if err := rejectClientShipments(tx, id, "Клиент удалён"); err != nil {
+			return err
+		}
+		for _, column := range []string{"client", "importer"} {
+			if err := tx.Exec(`UPDATE marking_client_shipments SET `+column+`_id = ?,
+				`+column+`_deleted_name = COALESCE(`+column+`_deleted_name, (SELECT COALESCE(NULLIF(name, ''), email) FROM users WHERE id = ?))
+				WHERE `+column+`_id = ?`, heirID, id, id).Error; err != nil {
+				return err
+			}
+		}
 		deleted := tx.Delete(&User{}, id)
 		if deleted.Error != nil {
 			return deleted.Error
@@ -176,7 +199,8 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 // UpdateUser changes only the given columns (role, name, email, password_hash, disabled_at). Карго, которого этим
 // заблокировали или лишили роли cargo, той же транзакцией теряет ждущие приёмки передачи: они отклоняются, коды
 // возвращаются на склад клиента (rejectCargoShipments); импортёр так же теряет ждущие приёмки передачи от карго — их
-// коды возвращаются к карго (rejectImporterShipments).
+// коды возвращаются к карго (rejectImporterShipments); клиент — накладные от импортёра, коды — импортёру
+// (rejectClientShipments).
 func (r *Repository) UpdateUser(ctx context.Context, id int64, changes map[string]any) (User, error) {
 	if email, ok := changes["email"].(string); ok {
 		changes["email"] = normalizeEmail(email)
@@ -203,6 +227,9 @@ func (r *Repository) UpdateUser(ctx context.Context, id int64, changes map[strin
 		}
 		if note := importerLeftNote(before, user); note != "" {
 			return rejectImporterShipments(tx, id, note)
+		}
+		if note := clientLeftNote(before, user); note != "" {
+			return rejectClientShipments(tx, id, note)
 		}
 		return nil
 	})
@@ -236,6 +263,20 @@ func importerLeftNote(before, after User) string {
 		return "Импортёр отключён"
 	case after.Role != RoleImporter:
 		return "Сотрудник больше не импортёр"
+	}
+	return ""
+}
+
+// clientLeftNote — как cargoLeftNote, для клиента: причина отклонения ждущих накладных импортёра
+// (rejectClientShipments), если его отключили или дали другую роль; иначе "".
+func clientLeftNote(before, after User) string {
+	switch {
+	case before.Role != RoleClient:
+		return ""
+	case before.DisabledAt == nil && after.DisabledAt != nil:
+		return "Клиент отключён"
+	case after.Role != RoleClient:
+		return "Сотрудник больше не клиент"
 	}
 	return ""
 }

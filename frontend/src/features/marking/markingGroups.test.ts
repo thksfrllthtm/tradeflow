@@ -274,6 +274,12 @@ describe('rowStage', () => {
     expect(rowStage(received, true, undefined, path(6, 6, 6, 4))).toEqual({ label: 'У клиента 4/6', tone: 'info' })
     expect(rowStage(received, true, undefined, path(6, 6, 6, 6))).toEqual({ label: 'У клиента', tone: 'ok' })
     // Путь у неполученной строки не важен.
+    // Ждут приёмки клиентом — между «Введено в оборот» и «У клиента»; полный текст — в подсказке.
+    const tip = 'Передано клиенту, ждёт приёмки'
+    expect(rowStage(received, true, undefined, { ...path(6, 6, 6), clientWaiting: 2 })).toEqual({ label: 'Передано клиенту 2/6', tone: 'info', tip })
+    expect(rowStage(received, true, undefined, { ...path(6, 6, 6), clientWaiting: 6 })).toEqual({ label: 'Передано клиенту', tone: 'ok', tip })
+    expect(rowStage(received, true, undefined, { ...path(6, 6, 6, 4), clientWaiting: 2 })).toEqual({ label: 'У клиента 4/6', tone: 'info' })
+    expect(rowStage(received, true, undefined, { ...path(6, 6, 6), clientWaiting: 0 })).toEqual({ label: 'Введено в оборот', tone: 'ok' })
     expect(rowStage({ ...received, stage: 'processing' }, true, undefined, path(6, 6, 6, 6))).toEqual({ label: 'На обработке', tone: 'info' })
   })
 
@@ -321,6 +327,7 @@ describe('rowStage', () => {
     const path = (importer: number) => ({ shipped: 4, accepted: 4, importer, circulated: 0, handed: 0 })
     expect(rowStage(received, true, undefined, path(0), reject)).toEqual({ label: 'Приехало не всё 4/6', tone: 'warn', tip: missing })
     expect(rowStage(received, true, undefined, path(3), reject)).toEqual({ label: 'У импортёра 3/6', tone: 'info', tip: missing })
+    expect(rowStage(received, true, undefined, { ...path(4), circulated: 4, clientWaiting: 4 }, reject)).toEqual({ label: 'Передано клиенту 4/6', tone: 'info', tip: `Передано клиенту, ждёт приёмки. ${missing}` })
     // Остаток отправили снова (отказа нет) — обычный шаг без подсказки.
     expect(rowStage(received, true, undefined, { ...path(0), shipped: 6 })).toEqual({ label: 'Принято логистикой 4/6', tone: 'info' })
   })

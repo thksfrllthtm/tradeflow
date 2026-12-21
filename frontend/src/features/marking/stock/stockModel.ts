@@ -1,7 +1,7 @@
 import { formatRuTime } from '@/shared/lib/dates'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { plural } from '@/shared/lib/plural'
-import type { ReturnedCodes } from '../importerShipmentsApi'
+import type { ImporterShipment, ReturnedCodes } from '../importerShipmentsApi'
 import { Shipment, ShipmentItem, StockRow } from '../shipmentsApi'
 
 // «Склад» без React: файлы из строк склада, итоги, группы, подписи с окончаниями.
@@ -12,11 +12,13 @@ export const stockKey = (row: Pick<StockRow, 'fileId' | 'sourceRow'>) => `${row.
 // Где коды: три остановки пути (что значит каждая — у стороны склада, stockSide).
 export type CodeCounts = { stock: number; sent: number; accepted: number }
 
-// Строка склада любой стороны: у импортёра — ещё клиент заказа.
-export type SideRow = StockRow & { clientName?: string }
+// Строка склада любой стороны: у импортёра — ещё клиент заказа; на «Передаче клиенту» — сколько кодов ждёт приёмки
+// клиентом (waiting) и что он вернул (returned).
+export type SideRow = StockRow & { clientName?: string; waiting?: number; returned?: ReturnedCodes | null }
 
-// Файл склада (заказ): его строки с кодами и суммы по ним; clientName — клиент заказа на складе импортёра.
-export type StockFile = CodeCounts & { fileId: number; fileName: string; fileCreatedAt: string; clientName?: string; rows: StockRow[] }
+// Файл склада (заказ): его строки с кодами и суммы по ним (waiting — ждут приёмки клиентом, returned — он вернул);
+// clientName — клиент заказа на складе импортёра.
+export type StockFile = CodeCounts & { waiting: number; returned: number; fileId: number; fileName: string; fileCreatedAt: string; clientName?: string; rows: StockRow[] }
 
 const time = (iso: string | null | undefined) => (iso && Date.parse(iso)) || 0
 
@@ -27,13 +29,15 @@ export function stockFiles(rows: SideRow[]): StockFile[] {
   for (const row of rows) {
     let file = files.get(row.fileId)
     if (!file) {
-      file = { fileId: row.fileId, fileName: row.fileName, fileCreatedAt: row.fileCreatedAt, clientName: row.clientName, rows: [], stock: 0, sent: 0, accepted: 0 }
+      file = { fileId: row.fileId, fileName: row.fileName, fileCreatedAt: row.fileCreatedAt, clientName: row.clientName, rows: [], stock: 0, sent: 0, accepted: 0, waiting: 0, returned: 0 }
       files.set(row.fileId, file)
     }
     file.rows.push(row)
     file.stock += row.stock
     file.sent += row.sent
     file.accepted += row.accepted
+    file.waiting += row.waiting ?? 0
+    file.returned += row.returned?.count ?? 0
   }
   return [...files.values()].sort((a, b) => time(b.fileCreatedAt) - time(a.fileCreatedAt))
 }
@@ -49,9 +53,11 @@ export function stockTotals(files: StockFile[]): CodeCounts {
   return totals
 }
 
-// Группы: «Можно отправить» — на складе что-то есть, «Отправлено полностью» — на складе 0. Порядок — как у файлов.
+// Группы: «Можно отправить» — на складе что-то есть; на складе 0 — «Ждут приёмки» (waiting), если клиент ещё не решил,
+// иначе «Отправлено полностью». Порядок — как у файлов.
 export function stockGroups(files: StockFile[]) {
-  return { ready: files.filter((file) => file.stock > 0), done: files.filter((file) => file.stock === 0) }
+  const rest = files.filter((file) => file.stock === 0)
+  return { ready: files.filter((file) => file.stock > 0), waiting: rest.filter((file) => file.waiting > 0), done: rest.filter((file) => file.waiting === 0) }
 }
 
 // «10.12.2026» по местному времени; нет даты — пусто.
@@ -76,6 +82,9 @@ export const codesText = (count: number) => `${formatRuNumber(count)} ${plural(c
 export const filesText = (count: number) => `${formatRuNumber(count)} ${plural(count, 'файл', 'файла', 'файлов')}`
 export const rowsText = (count: number) => `${formatRuNumber(count)} ${plural(count, 'строка', 'строки', 'строк')}`
 
+// «40 кодов ждут приёмки», «1 код ждёт приёмки»; нет — пусто.
+export const waitingText = (count = 0) => count > 0 ? `${codesText(count)} ${plural(count, 'ждёт', 'ждут', 'ждут')} приёмки` : ''
+
 // Кодов у позиции передачи: «120», приехало не всё — принято из отправленных: «108 из 120».
 export const itemCountText = (item: ShipmentItem) => item.missing ? `${formatRuNumber(item.count - item.missing)} из ${formatRuNumber(item.count)}` : formatRuNumber(item.count)
 // Недостача позиции: какие коробки не приехали (не известны — сколько кодов) и причина; приехало всё — пусто.
@@ -86,15 +95,17 @@ export function missingText(item: ShipmentItem) {
   return `Приехало не всё: нет ${what}.${note ? ` Причина: «${note}»` : ''}`
 }
 
-// Что и почему вернул логисту импортёр (или система).
-export function returnedText({ boxes, count, note: raw, bySystem }: ReturnedCodes) {
+// Что и почему вернул получатель (who): логисту — импортёр, импортёру — клиент (или система).
+export function returnedText({ boxes, count, note: raw, bySystem }: ReturnedCodes, who = 'Импортёр') {
   const note = raw.trim()
   if (bySystem) return `Отклонила система${note && `: ${note}`}`
-  return `${boxes?.length ? `Импортёр не получил: ${boxes.join(', ')}` : `Импортёр вернул ${codesText(count)}`}.${note && ` Причина: «${note}»`}`
+  return `${boxes?.length ? `${who} не получил: ${boxes.join(', ')}` : `${who} вернул ${codesText(count)}`}.${note && ` Причина: «${note}»`}`
 }
 
-// Карго передачи; удалённый — «Имя (удалён)».
-export const cargoLabel = (shipment: Pick<Shipment, 'cargoName' | 'cargoDeleted'>) => shipment.cargoDeleted ? `${shipment.cargoName} (удалён)` : shipment.cargoName
+// Карго и импортёр передачи; удалённый — «Имя (удалён)».
+const nameLabel = (name: string, deleted: boolean) => deleted ? `${name} (удалён)` : name
+export const cargoLabel = (shipment: Pick<Shipment, 'cargoName' | 'cargoDeleted'>) => nameLabel(shipment.cargoName, shipment.cargoDeleted)
+export const importerLabel = (shipment: Pick<ImporterShipment, 'importerName' | 'importerDeleted'>) => nameLabel(shipment.importerName, shipment.importerDeleted)
 
 // Причина отказа в списках: слова логиста — в кавычках («Не тот рейс»), причина системы («Логистика удалена») — как есть.
 export function reasonText(shipment: Pick<Shipment, 'note' | 'rejectedBySystem'>) {

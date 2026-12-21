@@ -17,8 +17,8 @@ export function partialLabel(status: ShipmentStatus, items: ShipmentItem[] = [])
   return null
 }
 
-// Статус передачи бейджем — на «Складе» и в «Передачах»; незнакомый статус — как есть, серым.
-export function ShipmentBadge({ status, items }: { status: ShipmentStatus; items?: ShipmentItem[] }) {
+// Статус передачи бейджем — в «Передачах» и «Приёмке»; незнакомый статус — как есть, серым. label — своя подпись вместо обычной.
+export function ShipmentBadge({ status, items, label }: { status: ShipmentStatus; items?: ShipmentItem[]; label?: string }) {
   const view = STATUS[status] ?? { label: status, tone: '', icon: ClockIcon }
-  return <span className={`badge ${view.tone}`}><view.icon size={14} />{partialLabel(status, items) ?? view.label}</span>
+  return <span className={`badge ${view.tone}`}><view.icon size={14} />{label ?? partialLabel(status, items) ?? view.label}</span>
 }

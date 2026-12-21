@@ -55,6 +55,27 @@
 .mkl-stage-col .progress { margin: 2px 0 4px; }
 .mkl-stage-pct { display: block; color: var(--tf-muted); font-family: var(--tf-num); font-size: var(--fs-xs); line-height: var(--lh-xs); }
 
+/* «Приёмка» (AcceptancePage): та же таблица, столбцов меньше — прокрутка вбок только на узком экране. */
+.mkl-bills { min-width: 860px; }
+/* На телефоне вкладки переносятся: обрезанное карточкой «Отклонено» было бы не нажать. */
+.mkl-bill-tabs { flex-shrink: 1; flex-wrap: wrap; }
+.mkl-bills .mkl-num-col { width: 56px; }
+.mkl-bills .mkl-codes-col { width: 80px; font-family: var(--tf-num); text-align: center; }
+.mkl-bills .mkl-stage-col { width: 88px; padding-inline: 8px; }
+/* position — текст для диктора (.sr-only) обрезается прокруткой таблицы, а не растягивает документ. */
+.mkl-bills .mkl-state-col { position: relative; width: 208px; }
+.mkl-bills .mkl-accept-col { width: 124px; padding-inline: 8px; text-align: center; cursor: default; }
+/* Таблица прокручивается вбок (min-width 860px и поля страницы) — столбец «Принять» закреплён справа, пока на странице
+   есть что принимать (.mkl-bills-pin). Фон при наведении — общий (sheet.css), он сильнее. */
+@media (max-width: 910px) {
+  .mkl-bills-pin .mkl-accept-col { position: sticky; right: 0; box-shadow: -1px 0 var(--xl-grid); }
+  .mkl-bills-pin td.mkl-accept-col { z-index: 1; background: var(--tf-card); }
+}
+@media (max-width: 760px) {
+  .mkl-bills .mkl-accept-col { width: 94px; padding-inline: 4px; }
+  .mkl-accept-col button { padding-inline: 4px; }
+}
+
 /* Подвал: «Показано X из Y», страницы справа. */
 .mkl-foot { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 8px 12px; border-top: 1px solid var(--tf-border-inner); color: var(--tf-muted); font-size: var(--fs-sm); }
 .mkl-shown b { color: var(--tf-text); font-family: var(--tf-num); font-weight: 600; }

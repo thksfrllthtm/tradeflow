@@ -14,7 +14,7 @@ vi.mock('@/features/auth/LoginPage', () => ({ LoginPage: ({ onLogin }: { onLogin
 vi.mock('@/features/home/HomePage', () => ({ HomePage: () => <p>Главная</p> }))
 vi.mock('@/features/marking/MarkingListPage', () => ({ MarkingListPage: () => <p>Список маркировок</p> }))
 vi.mock('@/features/marking/MarkingPage', () => ({ MarkingPage: ({ fileId }: { fileId: number }) => <p>Заказ {fileId}</p> }))
-vi.mock('@/features/marking/stock/TransfersPage', () => ({ ImporterShipmentsPage: () => <p>Передачи от карго</p> }))
+vi.mock('@/features/marking/AcceptancePage', () => ({ AcceptancePage: () => <p>Приёмка</p> }))
 // Заглушки «Склада» называют сторону импортёра: ввод в оборот или передача клиенту.
 const SIDES: Record<string, string> = { importerStock: 'ввода в оборот', importerHandover: 'передачи клиенту' }
 vi.mock('@/features/marking/stock/StockFilePage', () => ({ StockFilePage: ({ fileId, side }: { fileId: number; side: { section: string } }) => <p>Файл склада {SIDES[side.section]} {fileId}</p> }))
@@ -121,6 +121,12 @@ describe('App: перенаправления карго', () => {
     expect(window.location.pathname).toBe('/marking')
   })
 
+  it('карго на /marking/acceptance — остаётся', async () => {
+    await open('/marking/acceptance?status=sent', 'cargo')
+    expect(await screen.findByText('Приёмка')).toBeTruthy()
+    expect(window.location.pathname + window.location.search).toBe('/marking/acceptance?status=sent')
+  })
+
   it('карго на /marking/12 — на странице заказа', async () => {
     await open('/marking/12', 'cargo')
     expect(await screen.findByText('Заказ 12')).toBeTruthy()
@@ -128,17 +134,27 @@ describe('App: перенаправления карго', () => {
   })
 })
 
-describe('App: передачи от карго — только импортеру', () => {
-  it.each(['/marking/importer-shipments', '/marking/importer-shipments?id=5&status=sent'])('импортер на %s — остаётся', async (path) => {
-    await open(path, 'importer')
-    expect(await screen.findByText('Передачи от карго')).toBeTruthy()
+describe('App: приёмка импортёра — только импортёру, приёмка /marking/acceptance — логисту и клиенту', () => {
+  it.each(['/marking/acceptance', '/marking/acceptance?id=5&status=sent'])('клиент на %s — остаётся', async (path) => {
+    await open(path, 'client')
+    expect(await screen.findByText('Приёмка')).toBeTruthy()
     expect(window.location.pathname + window.location.search).toBe(path)
   })
 
-  it.each([['admin', '/'], ['invoicer', '/'], ['moderator', '/'], ['client', '/marking']] as [Role, string][])('%s на /marking/importer-shipments — на стартовой', async (role, start) => {
-    await open('/marking/importer-shipments', role)
+  it.each(['/marking/importer-shipments', '/marking/importer-shipments?id=5&status=sent'])('импортер на %s — остаётся', async (path) => {
+    await open(path, 'importer')
+    expect(await screen.findByText('Приёмка')).toBeTruthy()
+    expect(window.location.pathname + window.location.search).toBe(path)
+  })
+
+  it.each([
+    ['admin', '/marking/importer-shipments', '/'], ['invoicer', '/marking/importer-shipments', '/'], ['moderator', '/marking/importer-shipments', '/'], ['client', '/marking/importer-shipments', '/marking'],
+    ['admin', '/marking/acceptance', '/'], ['importer', '/marking/acceptance', '/'],
+    ['moderator', '/marking/acceptance', '/'], ['supplier', '/marking/acceptance', '/marking'], ['supplier', '/marking/importer-shipments', '/marking'],
+  ] as [Role, string, string][])('%s на %s — на стартовой', async (role, path, start) => {
+    await open(path, role)
     await waitFor(() => expect(window.location.pathname).toBe(start))
-    expect(screen.queryByText('Передачи от карго')).toBeNull()
+    expect(screen.queryByText('Приёмка')).toBeNull()
   })
 })
 

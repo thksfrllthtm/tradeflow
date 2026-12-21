@@ -117,24 +117,48 @@ func (s *Server) markingImporterShipmentBoxes(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"rows": rows})
 }
 
+// shipmentDecision — тело решения по передаче, которую решают целиком (импортёру, клиенту): Count — сколько кодов в ней
+// видел получатель (0 — не сверять), Missing — что не приехало (только приёмка), Note — причина.
+type shipmentDecision struct {
+	Count   int                                 `json:"count"`
+	Missing []repository.MarkingShipmentMissing `json:"missing"`
+	Note    string                              `json:"note"`
+}
+
+// bindShipmentAcceptance — :id и тело приёмки (нет тела — принять всё); не читается — ответ 400 и ok false.
+func bindShipmentAcceptance(c *gin.Context) (id int64, input shipmentDecision, ok bool) {
+	if id, ok = nctID(c); !ok {
+		return id, input, false
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
+	if err := c.ShouldBindJSON(&input); err != nil && !errors.Is(err, io.EOF) {
+		badRequest(c, "Не удалось прочитать недостачу", "missing")
+		return id, input, false
+	}
+	return id, input, true
+}
+
+// bindShipmentRejection — :id и тело отказа (note, count); не читается — ответ 400 и ok false.
+func bindShipmentRejection(c *gin.Context) (id int64, input shipmentDecision, ok bool) {
+	if id, ok = nctID(c); !ok {
+		return id, input, false
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	if c.ShouldBindJSON(&input) != nil {
+		badRequest(c, "Не удалось прочитать причину", "note")
+		return id, input, false
+	}
+	return id, input, true
+}
+
 // acceptMarkingImporterShipment — JSON {"count":300,"missing":[{"fileId":1,"sourceRow":5,"boxes":["15271-010-004"]}],
 // "note":"…"} (необязателен; нет тела — принять всё): импортёр принимает передачу; count — сколько кодов в ней он видел
 // (необязателен), missing — что не приехало (boxes пуст — вся строка): их коды возвращаются карго, note тогда
 // обязательна; ответ — передача. Неверное тело, нет причины, коробки нет в передаче, не приехало ничего — 400, нет или
 // чужая — 404, уже решена или количество кодов изменилось — 409.
 func (s *Server) acceptMarkingImporterShipment(c *gin.Context) {
-	id, ok := nctID(c)
+	id, input, ok := bindShipmentAcceptance(c)
 	if !ok {
-		return
-	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
-	var input struct {
-		Count   int                                 `json:"count"`
-		Missing []repository.MarkingShipmentMissing `json:"missing"`
-		Note    string                              `json:"note"`
-	}
-	if err := c.ShouldBindJSON(&input); err != nil && !errors.Is(err, io.EOF) {
-		badRequest(c, "Не удалось прочитать недостачу", "missing")
 		return
 	}
 	shipment, err := s.marking.AcceptImporterShipment(c.Request.Context(), id, currentUser(c).ID, input.Count, input.Missing, input.Note)
@@ -149,17 +173,8 @@ func (s *Server) acceptMarkingImporterShipment(c *gin.Context) {
 // acceptMarkingImporterShipment): импортёр отклоняет передачу с причиной, коды возвращаются карго; ответ — передача. Нет
 // причины — 400, нет или чужая — 404, уже решена или количество кодов изменилось — 409.
 func (s *Server) rejectMarkingImporterShipment(c *gin.Context) {
-	id, ok := nctID(c)
+	id, input, ok := bindShipmentRejection(c)
 	if !ok {
-		return
-	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-	var input struct {
-		Note  string `json:"note"`
-		Count int    `json:"count"`
-	}
-	if c.ShouldBindJSON(&input) != nil {
-		badRequest(c, "Не удалось прочитать причину", "note")
 		return
 	}
 	shipment, err := s.marking.RejectImporterShipment(c.Request.Context(), id, currentUser(c).ID, input.Count, input.Note)

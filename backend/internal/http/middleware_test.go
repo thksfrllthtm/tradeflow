@@ -237,6 +237,8 @@ func TestSupplierSections(t *testing.T) {
 		{http.MethodGet, "/api/marking/importer-shipments"},
 		{http.MethodGet, "/api/marking/importer-stock"},
 		{http.MethodPost, "/api/marking/importer-stock/circulate"},
+		{http.MethodGet, "/api/marking/client-shipments"},
+		{http.MethodPost, "/api/marking/client-shipments/1/accept"},
 		{http.MethodGet, "/api/goods-estimates"},
 		{http.MethodGet, "/api/hints"},
 		{http.MethodGet, "/api/tnved-nomenclature"},

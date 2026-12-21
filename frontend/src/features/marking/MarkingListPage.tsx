@@ -28,7 +28,8 @@ type Tab = 'all' | Exclude<OrderStatus, 'work'>
 
 // Подзаголовок — только сотрудникам: клиенту, поставщику и логисту он ни к чему.
 const subtitle = 'Excel поставщика → таблица для загрузки на m-ark.asia'
-const PAGE_SIZE = 25
+// PAGE_SIZE, createdText, percent и Pager — общие с «Приёмкой» (AcceptancePage).
+export const PAGE_SIZE = 25
 
 // Маркировки: заказы (сотрудник видит свои, администратор — все) с колонками этапов и создание нового.
 // Импортеру и администратору — списки «Мои / Свободные / Все» и столбец «Импортер» (кто ведёт заказ).
@@ -291,7 +292,7 @@ function ClientDialog({ upload, onCancel, onCreate }: { upload: File; onCancel: 
 }
 
 // «17.11, 14:20»; прошлый год — с годом (как в списке партий NTIN).
-function createdText(iso: string, now: Date) {
+export function createdText(iso: string, now: Date) {
   if (!iso) return ''
   const date = new Date(iso)
   const day = date.toLocaleDateString('ru-RU', date.getFullYear() === now.getFullYear() ? { day: '2-digit', month: '2-digit' } : undefined)
@@ -299,7 +300,7 @@ function createdText(iso: string, now: Date) {
 }
 
 // Процент этапа: 100 — только когда пройден целиком, начатый — не меньше 1 (315 из 316 — 99%, 1 из 316 — 1%).
-const percent = (done: number, total: number) => done <= 0 || total <= 0 ? 0 : done >= total ? 100 : Math.min(99, Math.max(1, Math.round(done / total * 100)))
+export const percent = (done: number, total: number) => done <= 0 || total <= 0 ? 0 : done >= total ? 100 : Math.min(99, Math.max(1, Math.round(done / total * 100)))
 
 // Ячейки этапов (девять у заказа, четыре у логистики): число строк, под ним полоска и процент; подробности этапа — в подсказке.
 function Stages({ stages, details }: { stages: OrderStage[]; details: string[] }) {
@@ -311,7 +312,7 @@ function Stages({ stages, details }: { stages: OrderStage[]; details: string[] }
 }
 
 // ponytail: все номера страниц подряд; при сотнях страниц понадобится окно «1 … 4 5 6 … 40».
-function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (page: number) => void }) {
+export function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (page: number) => void }) {
   return <nav className="mkl-pager" aria-label="Страницы">
     <IconButton size="sm" tone="ghost" label="Предыдущая страница" disabled={page === 1} onClick={() => onPage(page - 1)}><ChevronLeftIcon /></IconButton>
     {Array.from({ length: pages }, (_, index) => index + 1).map((number) => <button key={number} type="button"

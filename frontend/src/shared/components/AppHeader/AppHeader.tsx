@@ -1,5 +1,5 @@
 import { ReactNode, useLayoutEffect, useRef, useState } from 'react'
-import { canCeramics, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, isAdmin, onlyMarking, onlyShipments, roleLabels, User } from '@/shared/types/user'
+import { canAccept, canCeramics, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, isAdmin, onlyMarking, onlyShipments, roleLabels, User } from '@/shared/types/user'
 import { Link } from '@/shared/router/Link'
 import { paths } from '@/shared/router/router'
 import { useTodayRates } from '@/shared/api/todayRates'
@@ -12,8 +12,9 @@ import { xmasOn } from '@/shared/xmas/season'
 import './AppHeader.css'
 
 // home — главная, на неё ведут логотип и пункт «Главная».
-type AppSection = 'home' | 'estimates' | 'products' | 'nomenclature' | 'trademarks' | 'decisions' | 'ceramics' | 'utilFee' | 'exportCheck' | 'employees' | 'agentLog' | 'userActions' | 'documentsBase' | 'dataUpdates' | 'translator' | 'nct' | 'marking' | 'importerShipments' | 'importerStock' | 'importerHandover'
-type Item = { value: AppSection; label: string; href: string; hint?: string }
+type AppSection = 'home' | 'estimates' | 'products' | 'nomenclature' | 'trademarks' | 'decisions' | 'ceramics' | 'utilFee' | 'exportCheck' | 'employees' | 'agentLog' | 'userActions' | 'documentsBase' | 'dataUpdates' | 'translator' | 'nct' | 'marking' | 'acceptance' | 'importerShipments' | 'importerStock' | 'importerHandover'
+// search — ссылка срабатывает и на той же странице с другой строкой запроса («Приёмка»: ?id=, ?status=).
+type Item = { value: AppSection; label: string; href: string; hint?: string; search?: true }
 type Group = { label: string; items: Item[] }
 
 // Разделы меню по смыслу: всё для точного кода ТН ВЭД, разовые калькуляторы, администрирование.
@@ -60,8 +61,8 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
   // Переводчику «Переводчик» — основная работа: ссылка в верхней строке, а не внутри «Инструментов».
   const translatorOnTop = user.role === 'translator' && canTranslate(user)
   // Импортеру «Маркировки» — основная работа: тоже ссылка в верхней строке; кроме неё — «Главная» и «Коды ТН ВЭД».
-  // Импортеру рядом с «Маркировками» — «От логистики» (передачи кодов от логистики), «Ввод в оборот» и «Передача клиенту».
-  // Клиенту и поставщику — только «Маркировки», логисту — тоже только «Маркировки»: без «Главной», групп разделов и «Справочника».
+  // Импортеру рядом с «Маркировками» — «Приёмка» (накладные от логистики), «Ввод в оборот» и «Передача клиенту».
+  // Поставщику — только «Маркировки», клиенту и логисту — «Маркировки» и «Приёмка»: без «Главной», групп разделов и «Справочника».
   const markingOnTop = user.role === 'importer' || onlyMarking(user) || onlyShipments(user)
   const client = onlyMarking(user) || onlyShipments(user)
   const allowed = (item: Item) => (item.value !== 'marking' || (canMark(user) && !markingOnTop)) && (item.value !== 'utilFee' || canUtilFee(user)) && (canEstimate(user) || !estimateSections.includes(item.value)) && (canSeeCodeBase(user) || !codeBaseSections.includes(item.value)) && (item.value !== 'exportCheck' || canExportCheck(user)) && (item.value !== 'ceramics' || canCeramics(user)) && (item.value !== 'translator' || (canTranslate(user) && !translatorOnTop)) && (item.value !== 'nct' || canUseNCT(user)) && (!adminSections.includes(item.value) || isAdmin(user))
@@ -105,7 +106,7 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
   }, [])
 
   // close — ссылка внутри выпадающего меню: пункт меню, после перехода меню закрывается.
-  const link = (item: Item, close?: () => void) => <Link key={item.value} href={item.href} title={item.hint} role={close && 'menuitem'} onClick={close}
+  const link = (item: Item, close?: () => void) => <Link key={item.value} href={item.href} search={item.search} title={item.hint} role={close && 'menuitem'} onClick={close}
     className={[close && 'menu-item', item.value === section && 'active'].filter(Boolean).join(' ') || undefined} aria-current={item.value === section ? 'page' : undefined}>{item.label}</Link>
 
   return <header className="app-header" ref={headerRef}>
@@ -118,7 +119,8 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
       {canEstimate(user) && link({ value: 'estimates', label: 'Сметы', href: paths.goods() })}
       {translatorOnTop && link({ value: 'translator', label: 'Переводчик', href: paths.translator() })}
       {markingOnTop && link({ value: 'marking', label: 'Маркировки', href: paths.marking() })}
-      {user.role === 'importer' && link({ value: 'importerShipments', label: 'От логистики', href: paths.importerShipments() })}
+      {canAccept(user) && link({ value: 'acceptance', label: 'Приёмка', href: paths.acceptance(), search: true })}
+      {user.role === 'importer' && link({ value: 'importerShipments', label: 'Приёмка', href: paths.importerShipments(), search: true })}
       {user.role === 'importer' && link({ value: 'importerStock', label: 'Ввод в оборот', href: paths.importerStock })}
       {user.role === 'importer' && link({ value: 'importerHandover', label: 'Передача клиенту', href: paths.importerHandover })}
       {menus.map((menu) => {

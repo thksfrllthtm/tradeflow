@@ -79,6 +79,10 @@ type markingRepository struct {
 	// (circulation_id) и передачи клиенту (handover_id). Методы — marking_importer_operations_test.go.
 	importerOperations []repository.MarkingImporterOperation
 	circulated, handed map[string]int64
+	// clientShipments — накладные импортёров клиентам по порядку id; clientShipped — код → id его накладной
+	// (client_shipment_id). Методы — marking_client_shipments_test.go.
+	clientShipments []repository.MarkingClientShipment
+	clientShipped   map[string]int64
 }
 
 // shippedIn — есть ли среди кодов файла fileID, для которых match — true, переданные карго (как триггер
@@ -1075,7 +1079,10 @@ func (r *markingRepository) MarkingCodePaths(_ context.Context, fileID, cargoID 
 		if r.circulated[c.Code] != 0 {
 			path.Circulated++
 		}
-		if r.handed[c.Code] != 0 {
+		switch {
+		case r.waitsClient(c.Code):
+			path.ClientWaiting++
+		case r.handed[c.Code] != 0:
 			path.Handed++
 		}
 		paths[c.SourceRow] = path

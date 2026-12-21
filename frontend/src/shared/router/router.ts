@@ -14,7 +14,8 @@ import { useEffect, useState } from 'react'
 //   /documents-base         — база документов: ответы «Документы для ввоза» по кодам, справки и акты (только администратор)
 //   /data-updates            — обновление данных: номенклатура, перечень РК, антидемпинг, СУР, ТРОИС (только администратор)
 //   /marking[/id]            — маркировки: Excel поставщика → таблица для m-ark.asia: файлы или файл (клиенту свои, администратору все)
-//   /marking/importer-shipments — «От логистики»: передачи кодов от логистики, адресованные импортёру: принять, отклонить; ?id= и ?status= (только импортёр)
+//   /marking/acceptance      — «Приёмка» логиста (накладные от клиентов) и клиента (от импортёра); ?id= — подробности, ?status= — вкладка (только логист и клиент)
+//   /marking/importer-shipments — «Приёмка» импортёра: накладные от логистики; ?id= — подробности, ?status= — вкладка (только импортёр)
 //   /marking/importer-stock[/id] — ввод в оборот кодов, принятых импортёром от логистики: файлы или файл (только импортёр)
 //   /marking/importer-handover[/id] — передача введённых в оборот кодов клиенту заказа: файлы или файл (только импортёр)
 //   /ceramics[/base]         — подбор наименования и цены керамики (отдельно от смет)
@@ -37,6 +38,7 @@ type Route =
   | { page: 'dataUpdates' }
   | { page: 'markingRules' }
   | { page: 'marking'; fileId: number | null }
+  | { page: 'acceptance' }
   | { page: 'importerShipments' }
   | { page: 'importerStock'; fileId: number | null }
   | { page: 'importerHandover'; fileId: number | null }
@@ -50,7 +52,7 @@ type Route =
 
 type TransfersQuery = { id?: number; status?: 'sent' | 'rejected' | 'accepted' }
 
-// Адрес списка передач со строкой запроса: ?id= — открыта эта, ?status= — фильтр.
+// Адрес «Приёмки» со строкой запроса: ?id= — открыта эта накладная, ?status= — вкладка.
 function transfersPath(path: string, { id, status }: TransfersQuery) {
   const query = new URLSearchParams()
   if (id) query.set('id', String(id))
@@ -73,6 +75,7 @@ export const paths = {
   dataUpdates: '/data-updates',
   markingRules: '/marking-rules',
   marking: (id?: number | null) => id ? `/marking/${id}` : '/marking',
+  acceptance: (query: TransfersQuery = {}) => transfersPath('/marking/acceptance', query),
   importerShipments: (query: TransfersQuery = {}) => transfersPath('/marking/importer-shipments', query),
   importerStock: '/marking/importer-stock',
   importerStockFile: (id: number) => `/marking/importer-stock/${id}`,
@@ -104,6 +107,7 @@ export function parseRoute(pathname: string): Route | null {
   if (path === paths.documentsBase) return { page: 'documentsBase' }
   if (path === paths.dataUpdates) return { page: 'dataUpdates' }
   if (path === paths.markingRules) return { page: 'markingRules' }
+  if (path === paths.acceptance()) return { page: 'acceptance' }
   if (path === paths.importerShipments()) return { page: 'importerShipments' }
   const importerFile = /^\/marking\/importer-(stock|handover)(?:\/(\d+))?$/.exec(path)
   if (importerFile) return { page: importerFile[1] === 'stock' ? 'importerStock' : 'importerHandover', fileId: importerFile[2] ? Number(importerFile[2]) : null }

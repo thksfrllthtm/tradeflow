@@ -103,7 +103,12 @@ func newShipmentsFixture(t *testing.T) *shipmentsFixture {
 	if tx.Error != nil {
 		t.Fatal(tx.Error)
 	}
-	t.Cleanup(func() { tx.Rollback() })
+	t.Cleanup(func() {
+		tx.Rollback()
+		if sqlDB, err := base.db.DB(); err == nil {
+			sqlDB.Close() // иначе соединения тестов копятся до конца пакета
+		}
+	})
 	return &shipmentsFixture{t: t, repo: &Repository{db: tx}, ctx: context.Background(), suffix: time.Now().Format("20060102150405.000000000")}
 }
 

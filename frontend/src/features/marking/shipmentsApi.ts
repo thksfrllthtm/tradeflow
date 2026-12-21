@@ -37,6 +37,8 @@ export type Shipment = {
   // Карго удалён: cargoName — сохранённое имя, cargoId = 0.
   cargoDeleted: boolean
 }
+// Общее у накладных всех сторон — клиента логисту, логиста импортёру, импортёра клиенту: для «Приёмки» и подробностей.
+export type Bill = Pick<Shipment, 'id' | 'status' | 'note' | 'codeCount' | 'createdAt' | 'decidedAt' | 'changedAt' | 'items' | 'rejectedBySystem'>
 export type ShipmentInput = { fileId: number; sourceRow: number; count: number }
 // Нехватка кодов при отправке (409): сколько кодов у строки сейчас на складе (0 — нет или строки нет).
 export type StockShort = { fileId: number; sourceRow: number; stock: number }

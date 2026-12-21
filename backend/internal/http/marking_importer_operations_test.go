@@ -27,7 +27,7 @@ func (r *markingRepository) atImporter(code string, importerID int64) bool {
 }
 
 // MarkingImporterStock — как SQL репозитория: коды принятых импортёром передач по заказу и строке — принят, в
-// обороте, передан клиенту; новые заказы сверху, внутри — по строке.
+// обороте, ждёт клиента, у клиента; новые заказы сверху, внутри — по строке. Returned — только в тесте репозитория.
 func (r *markingRepository) MarkingImporterStock(_ context.Context, importerID int64) ([]repository.MarkingImporterStockRow, error) {
 	counts := map[[2]int64]*repository.MarkingImporterStockRow{}
 	for _, code := range r.codes {
@@ -39,10 +39,12 @@ func (r *markingRepository) MarkingImporterStock(_ context.Context, importerID i
 		row := counts[k]
 		if row == nil {
 			row = &repository.MarkingImporterStockRow{FileID: file.ID, FileName: file.Name, FileCreatedAt: file.CreatedAt, SourceRow: code.SourceRow,
-				ClientName: r.userName(file.CreatedBy)}
+				ClientName: r.userName(cmp.Or(file.ClientID, file.CreatedBy))}
 			counts[k] = row
 		}
 		switch {
+		case r.waitsClient(code.Code):
+			row.ClientWaiting++
 		case r.handed[code.Code] != 0:
 			row.Handed++
 		case r.circulated[code.Code] != 0:
@@ -110,6 +112,9 @@ func (r *markingRepository) CreateMarkingImporterOperation(_ context.Context, im
 		operation.RequestKey = &requestKey
 	}
 	r.importerOperations = append(r.importerOperations, operation)
+	if kind == repository.MarkingOperationHandover {
+		return id, r.shipToClients(operation, items, picked)
+	}
 	return id, nil
 }
 
@@ -132,7 +137,8 @@ func (r *markingRepository) MarkingImporterOperation(_ context.Context, id int64
 // operationKeys, importerStockKeys — ключи ответов по контракту.
 var (
 	operationKeys     = []string{"codeCount", "createdAt", "id", "items", "kind"}
-	importerStockKeys = []string{"accepted", "article", "circulated", "clientName", "fileCreatedAt", "fileId", "fileName", "handed", "name", "sizes", "sourceRow"}
+	importerStockKeys = []string{"accepted", "article", "circulated", "clientName", "clientWaiting", "fileCreatedAt", "fileId", "fileName", "handed", "name",
+		"returned", "sizes", "sourceRow"}
 )
 
 const (

@@ -295,9 +295,17 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const [askTotal, setAskTotal] = useState(0)
   // Логисту вкладок «Вопросы» и «Замечания» нет — панель открывается на его передачах.
   const [panel, setPanel] = useState<Panel>(cargo ? 'transfers' : 'ask')
+  // Логист пришёл из «Приёмки» (?bill=<накладная>): панель открыта, даже если её скрывали, карточка накладной — на виду.
+  const [billId] = useState(() => cargo ? Number(new URLSearchParams(window.location.search).get('bill')) : 0)
   // Панель свёрнута в полосу с кнопкой — таблица во всю ширину.
-  const [sideHidden, setSideHidden] = useState(() => { try { return localStorage.getItem(SIDE_HIDDEN_KEY) === '1' } catch { return false } })
-  useEffect(() => { try { localStorage.setItem(SIDE_HIDDEN_KEY, sideHidden ? '1' : '0') } catch { /* без сохранения */ } }, [sideHidden])
+  const [sideHidden, setSideHidden] = useState(() => { if (billId) return false; try { return localStorage.getItem(SIDE_HIDDEN_KEY) === '1' } catch { return false } })
+  // Запоминается только выбор человека, а не панель, раскрытая из «Приёмки».
+  const sideSaved = useRef(sideHidden)
+  useEffect(() => {
+    if (sideSaved.current === sideHidden) return
+    sideSaved.current = sideHidden
+    try { localStorage.setItem(SIDE_HIDDEN_KEY, sideHidden ? '1' : '0') } catch { /* без сохранения */ }
+  }, [sideHidden])
   // Развёрнутые карточки вкладки «Вопросы» (ключи карточек); сбрасываются при смене листа.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const legendPop = usePopover()
@@ -1949,7 +1957,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             {transfersError && <p className="mk-side-empty" role="alert">{transfersError} <Button variant="link" size="sm" onClick={loadTransfers}>Повторить</Button></p>}
             {!transfers ? !transfersError && <p className="mk-side-empty" role="status">Загружаем…</p>
               : transfers.length === 0 ? <p className="mk-side-empty">Передач пока нет</p>
-              : <ul className="mk-transfers">{transfers.map((shipment) => <TransferCard key={shipment.id} shipment={shipment} rows={rowInfo} resend={resendOf(shipment)} decide={cargo ? {
+              : <ul className="mk-transfers">{transfers.map((shipment) => <TransferCard key={shipment.id} inView={shipment.id === billId} shipment={shipment} rows={rowInfo} resend={resendOf(shipment)} decide={cargo ? {
                 busy: deciding, onAccept: (rows) => acceptRows(shipment, rows), onReject: (rows) => setRejectOf({ shipment, rows }),
                 onMissing: (item) => { setMissingError(''); setMissingOf({ id: shipment.id, sourceRow: item.sourceRow }) }, undoable, onUndo: (item) => void undoAccept(shipment, item),
               } : undefined} recall={client ? { busy: recalling, onRecall: () => void recallBill(shipment) } : undefined} />)}</ul>}
@@ -2147,7 +2155,8 @@ function cargoStage(row: MarkingRow, sent: boolean, path: CodePath | undefined, 
   if (data === 'error') return { label: 'Нет данных', tone: '' }
   if (returned) {
     const all = !waiting && toImporter === 0 && path?.importer === 0 && returned.count >= path.shipped
-    return { ...all ? { label: 'Вернул импортёр', tone: 'error' } : cargoStage(row, sent, path, waiting, toImporter, data), tip: returnedText(returned) }
+    const stage: RowStage = all ? { label: 'Вернул импортёр', tone: 'error' } : cargoStage(row, sent, path, waiting, toImporter, data)
+    return { ...stage, tip: [stage.tip, returnedText(returned)].filter(Boolean).join('. ') }
   }
   if (waiting) return { label: 'Ждёт приёмки', tone: 'warn' }
   if (!path) return rowStage(row, sent)
@@ -2209,7 +2218,8 @@ const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhot
       </td></Fragment>
     })}
     {marksCell}
-    <td className="mk-stage"><span className={stage.tone ? `badge ${stage.tone}` : 'badge'} data-tip={stage.tip}>{stage.label}</span>{stage.tip && <span className="sr-only">{stage.tip}</span>}</td>
+    {/* Подсказка — только при наведении, поэтому диктору причина — описанием ячейки. */}
+    <td className="mk-stage" aria-description={stage.tip}><span className={stage.tone ? `badge ${stage.tone}` : 'badge'} data-tip={stage.tip}>{stage.label}</span></td>
     <td className="mk-ops">{marks === 0 ? onDelete && <IconButton size="xs" tone="danger" className="ghost" tabIndex={-1} label={`Удалить строку ${index + 1}`}
       tooltip={onlyRow ? 'В заказе должна остаться хотя бы одна строка' : undefined} disabled={delBusy || onlyRow}
       onClick={() => onDelete(index, row.sourceRow)}><TrashIcon size={14} /></IconButton>
@@ -2308,6 +2318,8 @@ function pendingRejects(shipments: Shipment[], file: MarkingFile): Map<number, R
   return found
 }
 
+const scrollToCard = (card: HTMLElement | null) => card?.scrollIntoView?.({ block: 'nearest' })
+
 const ITEM_STATE: Record<ShipmentStatus, string> = { sent: 'ждёт приёмки', accepted: 'принята', rejected: 'отклонена' }
 
 // Приёмка строк передачи логистом: busy — передача, по которой идёт запрос (0 — нет; пока идёт — кнопки недоступны у всех),
@@ -2328,7 +2340,8 @@ type TransferResend = { ready: boolean; onResend: () => void }
 // «Отменить приёмку», ждущих больше одной — ещё «Принять всё оставшееся» (только строки этого заказа). Владельцу, пока
 // отказ не закрыт (resend), — «Отправить снова», пока есть ждущие строки (recall) — «Отозвать накладную». rows — строки
 // таблицы: номер (в подписях кнопок для диктора) и число коробок.
-function TransferCard({ shipment, rows, decide, resend, recall }: { shipment: Shipment; rows: ReadonlyMap<number, { n: number; boxes: number }>; decide?: TransferDecide; resend?: TransferResend; recall?: TransferRecall }) {
+// inView — при появлении прокрутить к этой карточке.
+function TransferCard({ shipment, rows, decide, resend, recall, inView }: { inView?: boolean; shipment: Shipment; rows: ReadonlyMap<number, { n: number; boxes: number }>; decide?: TransferDecide; resend?: TransferResend; recall?: TransferRecall }) {
   const codes = shipment.items.reduce((sum, item) => sum + item.count, 0)
   const decided = shipment.status === 'sent' ? '' : dateTimeText(shipment.decidedAt)
   const note = shipment.status === 'rejected' ? shipment.note.trim() : ''
@@ -2337,7 +2350,7 @@ function TransferCard({ shipment, rows, decide, resend, recall }: { shipment: Sh
   const ref = (item: ShipmentItem): ShipmentRowRef => ({ fileId: item.fileId, sourceRow: item.sourceRow, count: item.count })
   const pending = shipment.items.filter((_, at) => states[at].status === 'sent')
   const spoken = (action: string, item: ShipmentItem) => `${action}: строка ${rows.get(item.sourceRow)?.n ?? item.sourceRow} накладной № ${shipment.id}`
-  return <li className="mk-transfer">
+  return <li className="mk-transfer" ref={inView ? scrollToCard : undefined}>
     <div className="mk-transfer-head"><ShipmentBadge status={shipment.status} items={shipment.items} /><span>{codesText(codes)}</span></div>
     {decide ? <p className="mk-transfer-cargo">{shipment.clientName}</p>
       : <p className="mk-transfer-cargo">{shipment.cargoName}{shipment.cargoDeleted && <small> · логистика удалена</small>}</p>}

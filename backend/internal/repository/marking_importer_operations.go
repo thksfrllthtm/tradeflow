@@ -3,9 +3,9 @@ package repository
 // Маркировки, склад импортёра: коды принятых им передач от карго, ввод в оборот и передача клиенту (миграция 000092).
 // Код у импортёра — в принятой им передаче от карго (marking_importer_shipments accepted): без операций
 // (circulation_id NULL) — принят, введён в оборот (circulation_id есть, handover_id NULL), передан клиенту (handover_id
-// есть). Ввод в оборот — имитация (отметка операцией, без ISMET); передать клиенту можно только введённые в оборот,
-// клиент не принимает — сразу «передано». Ошибки — общие с передачами (marking_shipments.go): ErrMarkingStockShort,
-// ErrMarkingShipmentKeyTaken.
+// есть). Ввод в оборот — имитация (отметка операцией, без ISMET); передать клиенту можно только введённые в оборот:
+// переданные ждут приёмки клиентом в накладной (marking_client_shipments.go), а если принимать некому — сразу у клиента.
+// Ошибки — общие с передачами (marking_shipments.go): ErrMarkingStockShort, ErrMarkingShipmentKeyTaken.
 
 import (
 	"cmp"
@@ -41,9 +41,10 @@ type MarkingImporterOperation struct {
 
 func (MarkingImporterOperation) TableName() string { return "marking_importer_operations" }
 
-// MarkingImporterStockRow — строка склада импортёра: его коды строки sourceRow заказа по месту (принят, в обороте,
-// передан клиенту). ClientName — владелец заказа (имя или email). Name, Article, Sizes — ячейки строки, колонок нет:
-// заполняет сервис по таблице заказа (MarkingStockCells).
+// MarkingImporterStockRow — строка склада импортёра: его коды строки sourceRow заказа по месту (принят, в обороте, ждёт
+// приёмки клиентом, у клиента — markingHanded). ClientName — клиент заказа (имя или email), не указан — создатель. Name,
+// Article, Sizes — ячейки строки, колонок нет: заполняет сервис по таблице заказа (MarkingStockCells). Returned — что
+// вернул клиент (nil — не возвращал, строка снова передана или её кодов в обороте нет).
 type MarkingImporterStockRow struct {
 	FileID        int64     `json:"fileId"`
 	FileName      string    `json:"fileName"`
@@ -55,27 +56,43 @@ type MarkingImporterStockRow struct {
 	Sizes         string    `json:"sizes" gorm:"-"`
 	Accepted      int       `json:"accepted"`
 	Circulated    int       `json:"circulated"`
+	ClientWaiting int       `json:"clientWaiting"`
 	Handed        int       `json:"handed"`
+
+	Returned *MarkingReturned `json:"returned" gorm:"-"`
 }
 
 // MarkingImporterStock — склад импортёра importerID: по строке на каждую строку заказов с кодами в принятых им
 // передачах от карго; новые заказы сверху, внутри заказа — по номеру строки. Коды ждущих его приёмки передач — ещё не
-// у него, отклонённых — уже не у него (importer_shipment_id обнулён).
+// у него, отклонённых — уже не у него (importer_shipment_id обнулён). Returned — у строк с кодами в обороте
+// (markingReturnedByClient).
 func (r *Repository) MarkingImporterStock(ctx context.Context, importerID int64) ([]MarkingImporterStockRow, error) {
 	rows := []MarkingImporterStockRow{}
 	err := r.db.WithContext(ctx).Raw(`SELECT c.file_id, f.name AS file_name, f.created_at AS file_created_at, c.source_row,
-			COALESCE(NULLIF(u.name, ''), u.email, '') AS client_name,
+			COALESCE(NULLIF(cl.name, ''), cl.email, NULLIF(u.name, ''), u.email, '') AS client_name,
 			count(*) FILTER (WHERE c.circulation_id IS NULL) AS accepted,
 			count(*) FILTER (WHERE c.circulation_id IS NOT NULL AND c.handover_id IS NULL) AS circulated,
-			count(*) FILTER (WHERE c.handover_id IS NOT NULL) AS handed
+			count(*) FILTER (WHERE k.status = ?) AS client_waiting,
+			count(*) FILTER (WHERE `+markingHanded+`) AS handed
 		FROM marking_codes c
 		JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id
 		JOIN marking_files f ON f.id = c.file_id
 		LEFT JOIN users u ON u.id = f.created_by
+		LEFT JOIN users cl ON cl.id = f.client_id
+		LEFT JOIN marking_client_shipments k ON k.id = c.client_shipment_id
 		WHERE i.importer_id = ? AND i.status = ?
-		GROUP BY c.file_id, f.name, f.created_at, c.source_row, u.name, u.email
-		ORDER BY f.created_at DESC, c.file_id DESC, c.source_row`, importerID, MarkingShipmentAccepted).
+		GROUP BY c.file_id, f.name, f.created_at, c.source_row, u.name, u.email, cl.name, cl.email
+		ORDER BY f.created_at DESC, c.file_id DESC, c.source_row`, MarkingShipmentSent, MarkingShipmentAccepted, importerID, MarkingShipmentAccepted).
 		Scan(&rows).Error
+	if err != nil {
+		return rows, err
+	}
+	returned, err := r.markingReturnedByClient(ctx, importerID)
+	for i := range rows {
+		if rows[i].Circulated > 0 {
+			rows[i].Returned = returned[MarkingShipmentRow{FileID: rows[i].FileID, SourceRow: rows[i].SourceRow}]
+		}
+	}
 	return rows, err
 }
 
@@ -96,10 +113,15 @@ func markingOperationStep(kind string) (column, available string, err error) {
 // из принятых им передач от карго, доступных для этого шага (markingOperationStep; самые ранние по id). Кодов меньше —
 // *MarkingStockShortError со всеми такими позициями (stock — сколько доступно для этого шага); ключ уже у другой
 // операции этого вида — ErrMarkingShipmentKeyTaken; в обоих случаях ничего не записано. Возвращает id операции.
+// Передача клиенту (handover) — ещё и накладные клиентам заказов (createMarkingClientShipments), коды помечаются вместе
+// с накладной.
 //
 // Блокировки — по порядку: замок операций импортёра (lockMarkingImporterOperations: операции и чтение по ключу — по
-// очереди на всех экземплярах), вставка операции, коды по (file_id, source_row). Коды принятых импортёром передач
-// никто, кроме него, не меняет: карго и клиент меняют только свои (importer_shipment_id NULL и shipment_id NULL).
+// очереди на всех экземплярах), клиенты накладных в users (KEY SHARE по id), вставка операции и накладных, коды по
+// (file_id, source_row). created_at — часами приложения, как decided_at накладных, и после ожидания замков: по нему
+// markingReturnedByClient отличает передачу после возврата (now() базы — начало транзакции, ещё до ожидания).
+// Доступные для шага коды никто, кроме импортёра, не меняет: карго и отправитель меняют
+// только свои (importer_shipment_id NULL и shipment_id NULL), а решение клиента и отзыв — только коды накладных ему.
 // ponytail: по UPDATE на позицию, как CreateMarkingImporterShipment.
 func (r *Repository) CreateMarkingImporterOperation(ctx context.Context, importerID int64, kind, requestKey string, items []MarkingShipmentItem) (int64, error) {
 	column, available, err := markingOperationStep(kind)
@@ -129,22 +151,38 @@ func (r *Repository) CreateMarkingImporterOperation(ctx context.Context, importe
 		if err := lockMarkingImporterOperations(tx, importerID); err != nil {
 			return err
 		}
+		var clients map[int64]int64 // заказ → его действующий клиент; нет — принимать некому
+		if kind == MarkingOperationHandover {
+			var err error
+			if clients, err = lockMarkingOrderClients(tx, items); err != nil {
+				return err
+			}
+		}
+		operation.CreatedAt = time.Now()
 		if err := tx.Create(&operation).Error; err != nil {
 			if requestKey != "" && isUniqueViolation(err) {
 				return ErrMarkingShipmentKeyTaken
 			}
 			return fmt.Errorf("create marking importer operation: %w", err)
 		}
+		shipments, err := createMarkingClientShipments(tx, operation, items, clients)
+		if err != nil {
+			return err
+		}
 		var short []MarkingStockShort
 		for _, item := range ordered {
+			set, args := column+" = ?", []any{operation.ID}
+			if id, ok := shipments[item.FileID]; ok {
+				set, args = set+", client_shipment_id = ?", append(args, id)
+			}
 			// = ANY(ARRAY(…)), а не IN (…): ARRAY — InitPlan, выполняется один раз. Подзапрос в IN планировщик может
 			// поставить внутренней стороной Nested Loop Semi Join (так бывает на почти пустой таблице) и перезапускать
 			// на каждую строку: LIMIT с FOR UPDATE пропускает уже помеченные этой же командой и берёт следующие —
 			// помечаются все доступные коды строки, а не count.
-			result := tx.Exec(`UPDATE marking_codes SET `+column+` = ? WHERE id = ANY(ARRAY(
+			result := tx.Exec(`UPDATE marking_codes SET `+set+` WHERE id = ANY(ARRAY(
 				SELECT c.id FROM marking_codes c JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id
 				WHERE c.file_id = ? AND c.source_row = ? AND `+available+` AND i.importer_id = ? AND i.status = ?
-				ORDER BY c.id LIMIT ? FOR UPDATE OF c))`, operation.ID, item.FileID, item.SourceRow, importerID, MarkingShipmentAccepted, item.Count)
+				ORDER BY c.id LIMIT ? FOR UPDATE OF c))`, append(args, item.FileID, item.SourceRow, importerID, MarkingShipmentAccepted, item.Count)...)
 			if result.Error != nil {
 				return fmt.Errorf("mark marking codes (%s): %w", kind, result.Error)
 			}

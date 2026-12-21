@@ -263,24 +263,26 @@ export type RowStage = { label: string; tone: '' | 'ok' | 'warn' | 'error' | 'in
 export type RowReject = { shipmentId: number; note: string; bySystem: boolean; missing?: string }
 // Статус строки: отметка сотрудника (stage) важнее всего; без неё у отправленного заказа — «На модерации»; до отправки —
 // по строке: есть вопрос — «Ждёт ответа», замечание проверки (remarkRows) — «Замечание», иначе «Заполнена». Полученная
-// строка — по самому дальнему шагу, до которого дошли её коды (path): у клиента, введено в оборот, у импортёра,
-// принято логистикой, отправлено логистике; часть кодов — с N/всего (info), все — без чисел (ok); кодов в пути нет —
+// строка — по самому дальнему шагу, до которого дошли её коды (path): у клиента, передано клиенту (ждёт его
+// приёмки), введено в оборот, у импортёра, принято логистикой, отправлено логистике; часть кодов — с N/всего (info), все —
+// без чисел (ok); кодов в пути нет —
 // «Коды нанесены», если владелец отметил нанесение (applied), иначе «Получена». Открытый отказ логистики (reject) у
 // полученной строки важнее всех этих шагов; приехало не всё (reject.missing) — «Приехало не всё N/всего», пока принятые коды у
-// логистики, дальше — обычный шаг; чего нет — в подсказке.
+// логистики, дальше — обычный шаг; чего нет — в подсказке. Коды ждут приёмки клиентом — «Передано клиенту», целиком
+// «Передано клиенту, ждёт приёмки» — в подсказке: в плашке это три-четыре строки, а строки таблицы — одной высоты.
 export function rowStage(row: MarkingRow, sent: boolean, remarkRows?: ReadonlySet<number>, path?: CodePath, reject?: RowReject): RowStage {
   if (row.stage === 'received') {
     if (reject?.bySystem) return { label: 'Отклонено системой', tone: 'error', tip: reject.note || undefined }
     if (reject && !reject.missing) return { label: 'Отклонено логистикой', tone: 'error', tip: reject.note ? `Причина: ${reject.note}` : undefined }
     const marks = row.marks ?? 0
-    const steps: [string, number][] = path
-      ? [['У клиента', path.handed], ['Введено в оборот', path.circulated], ['У импортёра', path.importer], ['Принято логистикой', path.accepted], ['Отправлено логистике', path.shipped]]
+    const steps: [label: string, done: number, note?: string][] = path
+      ? [['У клиента', path.handed], ['Передано клиенту', path.clientWaiting ?? 0, 'Передано клиенту, ждёт приёмки'], ['Введено в оборот', path.circulated], ['У импортёра', path.importer], ['Принято логистикой', path.accepted], ['Отправлено логистике', path.shipped]]
       : []
     const step = steps.find(([, done]) => done > 0)
     if (reject?.missing && (!path || path.importer === 0)) return { label: `Приехало не всё ${path?.accepted ?? 0}/${marks}`, tone: 'warn', tip: reject.missing }
     if (!step) return { label: row.applied ? 'Коды нанесены' : 'Получена', tone: 'ok' }
-    const [label, done] = step
-    return done < marks ? { label: `${label} ${done}/${marks}`, tone: 'info', tip: reject?.missing } : { label, tone: 'ok' }
+    const [label, done, note] = step
+    return done < marks ? { label: `${label} ${done}/${marks}`, tone: 'info', tip: [note, reject?.missing].filter(Boolean).join('. ') || undefined } : { label, tone: 'ok', tip: note }
   }
   if (row.stage === 'processing') return { label: 'На обработке', tone: 'info' }
   if (row.stage === 'rejected') return { label: 'Отклонена', tone: 'error', tip: row.stageNote ? `Причина: ${row.stageNote}` : undefined }

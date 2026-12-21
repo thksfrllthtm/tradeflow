@@ -3594,7 +3594,7 @@ describe('MarkingPage', () => {
 
     it('скрытая панель запоминается в localStorage и остаётся скрытой при новом открытии страницы', async () => {
       const { user } = await openFile()
-      expect(localStorage.getItem('marking.sideHidden')).toBe('0')
+      expect(localStorage.getItem('marking.sideHidden')).not.toBe('1')
 
       await user.click(hideButton())
       expect(localStorage.getItem('marking.sideHidden')).toBe('1')
@@ -11205,7 +11205,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
               cargos.mockResolvedValue([{ id: 4, name: 'Карго Восток' }])
               addItems.mockRejectedValue(failure)
               shipments.mockResolvedValue([bill7with(before), bill6, bill4])
-              const { user } = await openFile(billed({ 2: way(2), 3: way(2, 2), 5: way(4), ...(before ? { 4: way(before) } : {}) }), client)
+              const { user } = await openFile(billed({ 2: way(2), 3: way(2, 2), 4: way(before), 5: way(4) }), client)
               await waitFor(() => expect(bands().length).toBeGreaterThan(0))
               await user.click(sendButton(3))
               await pickCargo(user, sendDialog(3), 'Карго Восток')
@@ -11647,6 +11647,55 @@ describe('MarkingPage: логистика (cargo)', () => {
     })
   })
 
+  describe('из «Приёмки»: ?bill=<накладная>', () => {
+    // jsdom не умеет scrollIntoView — подменяем и запоминаем карточки накладных, к которым прокрутили.
+    let scrolled: Element[]
+    beforeEach(() => {
+      scrolled = []
+      Element.prototype.scrollIntoView = vi.fn(function (this: Element) { if (this.matches('li.mk-transfer')) scrolled.push(this) })
+    })
+    afterEach(() => { delete (Element.prototype as Partial<Element>).scrollIntoView; localStorage.removeItem('marking.sideHidden') })
+    const rail = () => document.querySelector('.mk-side-rail')
+
+    it('скрытая панель раскрыта на «Передачах», прокручена карточка этой накладной; после решения по строке — не ещё раз', async () => {
+      localStorage.setItem('marking.sideHidden', '1')
+      window.history.replaceState(null, '', '/marking/12?bill=4')
+      const { user } = await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(cards()).toHaveLength(2))
+      expect(rail()).toBeNull()
+      expect(scrolled).toEqual([cards()[1]])
+      // Выбор «скрыть панель» — человека: переход из «Приёмки» его не стирает.
+      expect(localStorage.getItem('marking.sideHidden')).toBe('1')
+
+      await user.click(within(cards()[0]).getByRole('button', { name: /^Принять:/ }))
+      await waitFor(() => expect(shipments).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect((within(cards()[0]).getByRole('button', { name: /^Принять:/ }) as HTMLButtonElement).disabled).toBe(false))
+      expect(scrolled).toHaveLength(1)
+    })
+
+    it('без ?bill= — скрытая панель остаётся скрытой, открытая ни к чему не прокручена', async () => {
+      localStorage.setItem('marking.sideHidden', '1')
+      await openFile(order(mixedPath), cargo)
+      expect(rail()).toBeTruthy()
+      cleanup()
+
+      localStorage.removeItem('marking.sideHidden')
+      await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(cards()).toHaveLength(2))
+      expect(scrolled).toEqual([])
+    })
+
+    it('клиенту ?bill= не действует: скрытая панель скрыта, во вкладке «Передачи» прокрутки нет', async () => {
+      localStorage.setItem('marking.sideHidden', '1')
+      window.history.replaceState(null, '', '/marking/12?bill=4')
+      const { user } = await openFile(order(mixedPath), client)
+      expect(rail()).toBeTruthy()
+      await user.click(await screen.findByRole('button', { name: 'Показать панель: Передачи' }))
+      await waitFor(() => expect(cards()).toHaveLength(2))
+      expect(scrolled).toEqual([])
+    })
+  })
+
   describe('«Операции» и отправка импортёру', () => {
     it('у строки с кодами — «Скачать» и «Отправить строку N импортёру», ждёт импортёра — «Вернуть строку N от импортёра»; нет его кодов — недоступна с причиной; «Нанести» и «логистике» нет', async () => {
       await openFile(order(mixedPath), cargo)
@@ -11938,6 +11987,68 @@ describe('MarkingPage: логистика (cargo)', () => {
       expect(boxes).toHaveBeenCalledTimes(2)
     })
 
+    // Снять вторую коробку, вписать причину и принять: первый ответ сервера — 409.
+    async function conflict(user: Ev) {
+      accept.mockRejectedValueOnce(Object.assign(new Error('Клиент изменил строку'), { status: 409 }))
+      await user.click(boxChecks()[1])
+      await user.clear(note())
+      await user.type(note(), 'Потеряли')
+      await user.click(submit())
+    }
+
+    it('409: клиент дослал коды — в окне новые коробки, снятая отметка и причина целы, повтор уходит с новым count', async () => {
+      const { user } = await openMissing()
+      shipments.mockResolvedValue([shipment({ id: 5, items: [item(12, 3, 3, 'sent')] }), acceptedShipment])
+      boxes.mockResolvedValue([{ fileId: 12, sourceRow: 3, boxes: ['15272-001', '15272-002', '15272-003'].map((code) => ({ code, count: 1 })) }])
+      await conflict(user)
+
+      await waitFor(() => expect(boxChecks().map((box) => box.checked)).toEqual([true, false, true]))
+      expect(note().value).toBe('Потеряли')
+      expect(within(missingDialog()).getByRole('alert').textContent).toBe('Клиент изменил строку')
+      await waitFor(() => expect(submit('Принять 2 из 3').disabled).toBe(false))
+      await user.click(submit())
+
+      expect(accept.mock.calls.map(([, rows]) => rows?.[0].count)).toEqual([2, 3])
+      expect(accept).toHaveBeenLastCalledWith(5, [{ fileId: 12, sourceRow: 3, count: 3, missingBoxes: ['15272-002'] }], 'Потеряли')
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    })
+
+    it('409: снятой коробки в накладной больше нет — отметок не осталось, принять нельзя', async () => {
+      const { user } = await openMissing()
+      shipments.mockResolvedValue([shipment({ id: 5, items: [item(12, 3, 1, 'sent')] }), acceptedShipment])
+      boxes.mockResolvedValue([{ fileId: 12, sourceRow: 3, boxes: [{ code: '15272-001', count: 1 }] }])
+      await conflict(user)
+      await waitFor(() => expect(boxChecks().map((box) => box.checked)).toEqual([true]))
+      expect(submit('Принять 1 из 1').disabled).toBe(true)
+    })
+
+    it.each([
+      ['строка уже решена', [shipment({ id: 5, status: 'accepted', decidedAt: '2026-12-16T10:00:00Z', items: [item(12, 3, 2, 'accepted')] }), acceptedShipment]], ['клиент отозвал накладную', [acceptedShipment]],
+    ])('409: %s — окно закрыто, ошибка на странице', async (_, list) => {
+      const { user } = await openMissing()
+      shipments.mockResolvedValue(list)
+      await conflict(user)
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(await screen.findByText('Клиент изменил строку')).toBeTruthy()
+      expect(accept).toHaveBeenCalledTimes(1)
+    })
+
+    it('409, и новые коробки не загрузились — «Повторить»; принять нельзя; после повтора отметка и причина целы', async () => {
+      const { user } = await openMissing()
+      boxes.mockRejectedValueOnce(new Error('Сервер недоступен'))
+      shipments.mockResolvedValue([shipment({ id: 5, items: [item(12, 3, 2, 'sent')] }), acceptedShipment])
+      await conflict(user)
+
+      const again = await within(missingDialog()).findByRole('button', { name: 'Повторить' })
+      expect(within(missingDialog()).getAllByRole('alert').map((alert) => alert.querySelector('.alert-body')?.textContent)).toEqual(['Сервер недоступен', 'Клиент изменил строку'])
+      expect(submit().disabled).toBe(true)
+
+      await user.click(again)
+      await waitFor(() => expect(boxChecks().map((box) => box.checked)).toEqual([true, false]))
+      expect(note().value).toBe('Потеряли')
+      expect(submit('Принять 1 из 2').disabled).toBe(false)
+    })
+
     // Строка 4 файла: принято 3 кода, из них missing не приехало; у логиста сейчас atCargo.
     it.each([[3, 0, true], [2, 0, false], [0, 0, false], [2, 1, true], [1, 1, false]])('«Отменить приёмку» — пока все принятые коды у логиста: у него %i из 3, не приехало %i — %s', async (atCargo, missing, seen) => {
       stock.mockResolvedValue([stockRow(4, atCargo)])
@@ -11971,6 +12082,42 @@ describe('MarkingPage: логистика (cargo)', () => {
       await waitFor(() => expect(stageBadge(4).textContent).toBe('Ждёт приёмки'))
       expect([file.mock.calls.length, shipments.mock.calls.length, stock.mock.calls.length]).toEqual([2, 2, 2])
       expect(undoButton()).toBeNull()
+    })
+
+    it('«Отменить приёмку» строки с недостачей — подтверждение предупреждает, что неприехавшие коробки остались у клиента', async () => {
+      file.mockResolvedValue(boxed())
+      stock.mockResolvedValue([stockRow(4, 2)])
+      shipments.mockResolvedValue([shipment({ id: 4, status: 'accepted', decidedAt: '2026-12-16T09:00:00Z', items: [{ ...item(12, 4, 3, 'accepted'), missing: 1, note: 'Не приехала' }] })])
+      const user = userEvent.setup()
+      render(<ConfirmProvider><MarkingPage user={cargo} fileId={12} onLogout={() => undefined} /></ConfirmProvider>)
+      await waitFor(() => expect(undoButton()).not.toBeNull())
+      await user.click(undoButton()!)
+      expect(screen.getByRole('dialog', { name: 'Отменить приёмку строки 3?' }).querySelector('.modal-body')?.textContent)
+        .toBe('Строка снова будет ждать вашей приёмки. Коды неприехавших коробок остались у клиента: чтобы принять и их, он должен отправить их снова.')
+    })
+
+    it('импортёр вернул коды: всю строку — «Вернул импортёр»; часть, часть снова отправлена, есть принятые или строка ждёт приёмки — обычный шаг; что и почему — в подсказке и описании ячейки', async () => {
+      const returned = (count: number, codes: string[] | null = null) => ({ boxes: codes, count, note: 'Не приехала', bySystem: false, at: '2026-12-17T09:00:00Z' })
+      const tip = (count: string) => `Импортёр вернул ${count}. Причина: «Не приехала»`
+      // Статус строки: подпись, тон, подсказка и описание ячейки для диктора.
+      const view = (sourceRow: number) => { const badge = stageBadge(sourceRow); return [badge.textContent, badge.className, badge.getAttribute('data-tip'), stageTd(sourceRow).getAttribute('aria-description')] }
+
+      stock.mockResolvedValue([{ ...stockRow(2, 2), returned: returned(2, ['15271-001', '15271-002']) }, { ...stockRow(3, 0), returned: returned(2) }, { ...stockRow(4, 3), returned: returned(1) }, { ...stockRow(5, 1), returned: returned(1) }])
+      await openFile(boxed(), cargo)
+      await waitFor(() => expect(stageBadge(2).textContent).toBe('Вернул импортёр'))
+      const got = 'Импортёр не получил: 15271-001, 15271-002. Причина: «Не приехала»'
+      expect(view(2)).toEqual(['Вернул импортёр', 'badge error', got, got])
+      expect(view(3)).toEqual(['Ждёт приёмки', 'badge warn', tip('2 кода'), tip('2 кода')])
+      expect(view(4)).toEqual(['Принято', 'badge ok', tip('1 код'), tip('1 код')])
+      expect(view(5)).toEqual(['Введено в оборот 1/4', 'badge info', tip('1 код'), tip('1 код')])
+      cleanup()
+
+      // Строку 4 вернули целиком, 1 код из 3 уже отправлен снова; строку 2 не возвращали.
+      stock.mockResolvedValue([stockRow(2, 2), { ...stockRow(4, 2, 1), returned: returned(3) }])
+      await openFile(boxed(), cargo)
+      await waitFor(() => expect(stageBadge(2).textContent).toBe('Принято'))
+      expect(view(4)).toEqual(['Отправлено импортёру 1/3', 'badge info', tip('3 кода'), tip('3 кода')])
+      expect(view(2)).toEqual(['Принято', 'badge ok', null, null])
     })
 
     it('отмена приёмки не прошла (409) — ошибка на странице, всё перечитано', async () => {
