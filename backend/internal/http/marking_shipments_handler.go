@@ -1,7 +1,7 @@
 package httpapi
 
 // Склад кодов клиента и передачи кодов карго (роли — requireRoles на маршрутах): склад, список карго и отправка —
-// клиенту, принять, отклонить и выгрузить коды — карго, список передач — обоим (каждому свои).
+// клиенту, принять и отклонить — логисту, список передач и накладная — обоим (каждому свои).
 
 import (
 	"errors"
@@ -141,22 +141,6 @@ func (s *Server) rejectMarkingShipment(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, shipment)
-}
-
-// markingShipmentCodes — коды принятых строк передачи файлом CSV (marking-codes-<id>.csv); нет или чужая — 404, ни одной
-// принятой строки — 409. Коды в журнал не пишутся.
-func (s *Server) markingShipmentCodes(c *gin.Context) {
-	id, ok := nctID(c)
-	if !ok {
-		return
-	}
-	body, err := s.marking.ShipmentCodesCSV(c.Request.Context(), id, currentUser(c).ID)
-	if err != nil {
-		shipmentError(c, err, "Передача не найдена")
-		return
-	}
-	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="marking-codes-%d.csv"`, id))
-	c.Data(http.StatusOK, "text/csv; charset=utf-8", body)
 }
 
 // markingShipmentWaybill — накладная передачи файлом Excel («Накладная <id>.xlsx», запасное имя waybill-<id>.xlsx):

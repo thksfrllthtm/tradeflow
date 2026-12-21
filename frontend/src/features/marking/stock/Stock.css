@@ -169,7 +169,8 @@
 .stk-file-table .stk-pin-path { right: var(--stk-pin-send); width: var(--stk-pin-path); min-width: var(--stk-pin-path); max-width: var(--stk-pin-path); border-left: 1px solid var(--tf-border); }
 .stk-file-table .stk-pin-send { right: 0; width: var(--stk-pin-send); min-width: var(--stk-pin-send); max-width: var(--stk-pin-send); }
 .stk-file-table thead .stk-pin-no { color: var(--tf-text-2); }
-.stk-path-heads { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); white-space: nowrap; }
+/* Шапки остановок переносятся: «Введено в оборот» в треть столбца пути не помещается, шапка (44px) берёт две строки. */
+.stk-path-heads { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: center; }
 
 .stk-item-name, .stk-item-article { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stk-item-name { color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; line-height: var(--lh-ui); }

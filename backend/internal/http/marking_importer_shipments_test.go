@@ -144,11 +144,11 @@ func (r *markingRepository) MarkingImporterShipmentByKey(_ context.Context, carg
 	return repository.MarkingImporterShipment{}, repository.ErrNotFound
 }
 
-func (r *markingRepository) MarkingImporterShipments(_ context.Context, userID int64, importer bool) ([]repository.MarkingImporterShipment, error) {
+func (r *markingRepository) MarkingImporterShipments(_ context.Context, importerID int64) ([]repository.MarkingImporterShipment, error) {
 	shipments := []repository.MarkingImporterShipment{}
 	for i := len(r.importerShipments); i > 0; i-- {
 		shipment, _ := r.importerShipment(int64(i))
-		if !importer && shipment.CargoID == userID || importer && shipment.ImporterID == userID {
+		if shipment.ImporterID == importerID {
 			shipments = append(shipments, shipment)
 		}
 	}
@@ -312,7 +312,7 @@ func importerState(repo *markingRepository) string {
 }
 
 // Права на 7 маршрутов склада карго и передач импортёру: карго — склад, импортёры, отправка, по ключу (ключа нет —
-// 404) и список; импортёру — список, принять, отклонить; клиенту, модератору, администратору и инвойсеру — 403,
+// 404); импортёру — список, принять, отклонить; клиенту, модератору, администратору и инвойсеру — 403,
 // данные не меняются; без входа — 401.
 func TestMarkingImporterShipmentRoutesAccess(t *testing.T) {
 	routes := []struct {
@@ -324,7 +324,7 @@ func TestMarkingImporterShipmentRoutesAccess(t *testing.T) {
 		{http.MethodGet, "/api/marking/importers", "", []string{repository.RoleCargo}, http.StatusOK},
 		{http.MethodPost, "/api/marking/importer-shipments", `[{"fileId":{file},"sourceRow":6,"count":1}]`, []string{repository.RoleCargo}, http.StatusCreated},
 		{http.MethodGet, "/api/marking/importer-shipments/by-key/missing", "", []string{repository.RoleCargo}, http.StatusNotFound},
-		{http.MethodGet, "/api/marking/importer-shipments", "", []string{repository.RoleCargo, repository.RoleImporter}, http.StatusOK},
+		{http.MethodGet, "/api/marking/importer-shipments", "", []string{repository.RoleImporter}, http.StatusOK},
 		{http.MethodPost, importerShipmentPath(1, "accept"), "", []string{repository.RoleImporter}, http.StatusOK},
 		{http.MethodPost, importerShipmentPath(1, "reject"), `{"note":"брак"}`, []string{repository.RoleImporter}, http.StatusOK},
 	}
@@ -427,6 +427,10 @@ func TestMarkingImporterShipmentFlow(t *testing.T) {
 	if want := fmt.Sprintf(`"short":[{"fileId":%d,"sourceRow":5,"stock":1}]`, id); !strings.Contains(response.Body.String(), want) {
 		t.Errorf("нехватка: %s, ждали %s", response.Body.String(), want)
 	}
+	// Логист отправляет со своих строк на экране заказа, а не со «склада».
+	if want := `"message":"У вас меньше кодов, чем вы отправляете"`; !strings.Contains(response.Body.String(), want) {
+		t.Errorf("текст нехватки: %s, ждали %s", response.Body.String(), want)
+	}
 
 	accepted := decodeImporterShipment(t, markingSend(importer, http.MethodPost, importerShipmentPath(first.ID, "accept"), ""), http.StatusOK)
 	if accepted.Status != repository.MarkingShipmentAccepted || accepted.DecidedAt == nil {
@@ -459,10 +463,8 @@ func TestMarkingImporterShipmentFlow(t *testing.T) {
 	if got := stockCounts(t, repo); got[5] != [3]int{3, 0, 3} || got[6] != [3]int{2, 0, 2} {
 		t.Errorf("склад клиента: %v", got)
 	}
-	for name, server := range map[string]*Server{"карго": cargo, "импортёр": importer} {
-		if list := importerShipmentList(t, server); len(list) != 2 || list[0].ID != second || list[1].ID != first.ID {
-			t.Errorf("%s, список: %+v", name, list)
-		}
+	if list := importerShipmentList(t, importer); len(list) != 2 || list[0].ID != second || list[1].ID != first.ID {
+		t.Errorf("импортёр, список: %+v", list)
 	}
 }
 
@@ -490,9 +492,6 @@ func TestMarkingImporterShipmentsForeign(t *testing.T) {
 		t.Errorf("чужой импортёр видит передачи: %+v", list)
 	}
 	otherCargo := as(repo, shipCargo2, repository.RoleCargo)
-	if list := importerShipmentList(t, otherCargo); len(list) != 0 {
-		t.Errorf("чужой карго видит передачи: %+v", list)
-	}
 	if got := cargoStock(t, repo, shipCargo2); len(got) != 0 {
 		t.Errorf("чужой карго видит склад: %v", got)
 	}

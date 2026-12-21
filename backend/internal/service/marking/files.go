@@ -74,7 +74,7 @@ type FileRepository interface {
 	MarkingImporters(ctx context.Context) ([]repository.MarkingImporter, error)
 	CreateMarkingImporterShipment(ctx context.Context, cargoID, importerID int64, requestKey string, items []repository.MarkingShipmentItem) (int64, error)
 	MarkingImporterShipmentByKey(ctx context.Context, cargoID int64, key string) (repository.MarkingImporterShipment, error)
-	MarkingImporterShipments(ctx context.Context, userID int64, importer bool) ([]repository.MarkingImporterShipment, error)
+	MarkingImporterShipments(ctx context.Context, importerID int64) ([]repository.MarkingImporterShipment, error)
 	MarkingImporterShipment(ctx context.Context, id int64) (repository.MarkingImporterShipment, error)
 	AcceptMarkingImporterShipment(ctx context.Context, id, importerID int64) error
 	RejectMarkingImporterShipment(ctx context.Context, id, importerID int64, note string) error
@@ -488,6 +488,7 @@ func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repos
 		items[i].Applied = applied[items[i].ID]
 		p := progress[items[i].ID]
 		items[i].Shipped, items[i].ShippedPart, items[i].Importer, items[i].ImporterPart = p.Shipped, p.ShippedPart, p.Importer, p.ImporterPart
+		items[i].Accepted, items[i].AcceptedPart = p.Accepted, p.AcceptedPart
 		items[i].Circulated, items[i].CirculatedPart, items[i].Handed, items[i].HandedPart = p.Circulated, p.CirculatedPart, p.Handed, p.HandedPart
 	}
 	client := repository.OrderAuthorRole(role)
@@ -506,6 +507,7 @@ func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repos
 			if item.MarksOpenedAt == nil {
 				item.Processing, item.Received = item.Processing+item.Received, 0
 				item.Shipped, item.ShippedPart, item.Importer, item.ImporterPart = 0, 0, 0, 0
+				item.Accepted, item.AcceptedPart = 0, 0
 				item.Circulated, item.CirculatedPart, item.Handed, item.HandedPart, item.Applied = 0, 0, 0, 0, 0
 			}
 		}
@@ -593,10 +595,11 @@ func (s *Service) CargoRows(ctx context.Context, cargoID, id int64) ([]int, erro
 }
 
 // cargoFiles — список логиста cargoID (Files): заказы с его строками (cargoOrders), новые сверху. Rows — его строк,
-// CargoWaiting и CargoAccepted — из них ждут его приёмки и принятых, ход работы (Shipped…HandedPart) — по его кодам
-// (MarkingRowsProgress), Sent — его строк, если заказ на модерации. Остальное о заказе по всем строкам и о работе
-// клиента и импортёра (вопросы, проверка, этапы, «Коды нанесены», отметка ИИ, исходник, возврат, импортер заказа,
-// «свободен») — пустое: строка списка собирается заново, новые поля сводки логисту не уходят.
+// CargoWaiting — из них ждут его приёмки, ход работы (Shipped…HandedPart, в том числе «Принято» — Accepted, строки, все
+// его коды которых он принял) — по его кодам (MarkingRowsProgress), Sent — его строк, если заказ на модерации.
+// Остальное о заказе по всем строкам и о работе клиента и импортёра (вопросы, проверка, этапы, «Коды нанесены», отметка
+// ИИ, исходник, возврат, импортер заказа, «свободен») — пустое: строка списка собирается заново, новые поля сводки
+// логисту не уходят.
 func (s *Service) cargoFiles(ctx context.Context, cargoID int64) ([]repository.MarkingFileSummary, error) {
 	orders, err := s.cargoOrders(ctx, cargoID, 0)
 	if err != nil {
@@ -626,8 +629,9 @@ func (s *Service) cargoFiles(ctx context.Context, cargoID int64) ([]repository.M
 		items[i] = repository.MarkingFileSummary{
 			ID: item.ID, Name: item.Name, Sheet: item.Sheet, Rows: len(rows), Sent: sent,
 			CreatedBy: item.CreatedBy, CreatedByName: item.CreatedByName, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt,
-			ClientID: item.ClientID, ClientName: item.ClientName, CargoWaiting: waiting, CargoAccepted: len(rows) - waiting,
-			Shipped: p.Shipped, ShippedPart: p.ShippedPart, Importer: p.Importer, ImporterPart: p.ImporterPart,
+			ClientID: item.ClientID, ClientName: item.ClientName, CargoWaiting: waiting,
+			Shipped: p.Shipped, ShippedPart: p.ShippedPart, Accepted: p.Accepted, AcceptedPart: p.AcceptedPart,
+			Importer: p.Importer, ImporterPart: p.ImporterPart,
 			Circulated: p.Circulated, CirculatedPart: p.CirculatedPart, Handed: p.Handed, HandedPart: p.HandedPart,
 		}
 	}

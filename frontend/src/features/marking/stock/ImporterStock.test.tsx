@@ -72,12 +72,12 @@ function noOtherApi() {
 describe('«Ввод в оборот»', () => {
   const bar = () => screen.getByRole('region', { name: 'Ввод в оборот' })
 
-  it('склад импортёра: путь «У импортёра → В обороте → Передано клиенту», у файла — клиент; группы по кодам у импортёра; колонки «Передачи» нет', async () => {
+  it('склад импортёра: путь «У импортёра → Введено в оборот → У клиента», у файла — клиент; группы по кодам у импортёра; колонки «Передачи» нет', async () => {
     await open(circulateSide)
 
     expect(screen.getByRole('heading', { level: 1, name: 'Ввод в оборот' })).toBeTruthy()
-    expect(totals()).toEqual(['У импортёра235можно ввести в оборот', 'В обороте70введены', 'Передано клиенту90у клиента'])
-    expect(counts(fileRow(1))).toEqual(['220 у импортёра', '40 в обороте', '10 передано'])
+    expect(totals()).toEqual(['У импортёра235можно ввести в оборот', 'Введено в оборот70введены', 'У клиента90переданы'])
+    expect(counts(fileRow(1))).toEqual(['220 у импортёра', '40 введено', '10 у клиента'])
     expect(fileRow(1).querySelector('.stk-file-client')?.textContent).toBe('ИП Сёмин')
     expect(fileRow(2).querySelector('.stk-file-client')?.textContent).toBe('ТОО Арман')
     expect(screen.getByRole('heading', { name: 'Можно ввести в оборот' })).toBeTruthy()
@@ -161,7 +161,7 @@ describe('«Ввод в оборот»', () => {
     expect(screen.getByRole('link', { name: 'Ввод в оборот' }).getAttribute('href')).toBe('/marking/importer-stock')
     expect(document.querySelector('.stk-file-title-meta')?.textContent).toBe('ИП Сёмин, 10.12.2026, 3 строки')
     expect(within(table).getAllByRole('columnheader').map((head) => head.textContent))
-      .toEqual(['Выбор', '№', 'Товар', 'Размерный ряд', 'У импортёраВ оборотеПередано', 'В оборот'])
+      .toEqual(['Выбор', '№', 'Товар', 'Размерный ряд', 'У импортёраВведено в оборотУ клиента', 'В оборот'])
     expect(within(table).getByText('всё в обороте')).toBeTruthy()
     noOtherApi()
   })
@@ -174,9 +174,9 @@ describe('«Передача клиенту»', () => {
     await open(handoverSide)
 
     expect(screen.getByRole('heading', { level: 1, name: 'Передача клиенту' })).toBeTruthy()
-    expect(totals()).toEqual(['У импортёра235не в обороте', 'В обороте70можно передать', 'Передано клиенту90у клиента'])
+    expect(totals()).toEqual(['У импортёра235не в обороте', 'Введено в оборот70можно передать', 'У клиента90переданы'])
     // Строка 1:2 — только у импортёра: в счёт пути и строк файла входит.
-    expect(counts(fileRow(1))).toEqual(['220 у импортёра', '40 в обороте', '10 передано'])
+    expect(counts(fileRow(1))).toEqual(['220 у импортёра', '40 введено', '10 у клиента'])
     expect(fileRow(1).querySelector('.stk-file-rows')?.textContent).toBe(', 2 строки')
     expect(fileRow(2).querySelector('.stk-file-client')?.textContent).toBe('ТОО Арман')
     expect(names('Файлы, которые можно передать')).toEqual([FILES[1][0], FILES[2][0]])
@@ -185,6 +185,13 @@ describe('«Передача клиенту»', () => {
     expect(screen.getByRole('link', { name: FILES[2][0] }).getAttribute('href')).toBe('/marking/importer-handover/2')
     expect(screen.queryByRole('region', { name: 'Передачи' })).toBeNull()
     noOtherApi()
+  })
+
+  it('группы файлов: «Можно передать» и «У клиента»; старых названий этапов («Передано клиенту», «В обороте») на странице нет', async () => {
+    await open(handoverSide)
+
+    expect([...document.querySelectorAll('.stk-group-head h2')].map((head) => head.textContent)).toEqual(['Можно передать', 'У клиента'])
+    for (const old of ['Передано клиенту', 'В обороте', 'Введены в оборот']) expect(document.body.textContent).not.toContain(old)
   })
 
   it('заказы двух клиентов: в окне — каким клиентам уйдут коды; запрос — handOver с позициями; итог «переданы клиентам»', async () => {
@@ -215,7 +222,7 @@ describe('«Передача клиенту»', () => {
     // В таблице — только строка с кодами в обороте, путь и число строк в заголовке — по всем строкам файла.
     expect(within(table).getAllByRole('row')).toHaveLength(2)
     expect(document.querySelector('.stk-file-title-meta')?.textContent).toBe('ИП Сёмин, 10.12.2026, 2 строки')
-    expect(counts(document.querySelector('.stk-path.head') as HTMLElement)).toEqual(['220 у импортёра', '40 в обороте', '10 передано'])
+    expect(counts(document.querySelector('.stk-path.head') as HTMLElement)).toEqual(['220 у импортёра', '40 введено', '10 у клиента'])
     expect(within(table).getAllByRole('columnheader').at(-1)?.textContent).toBe('Передать')
     expect(screen.getByRole('link', { name: 'Передача клиенту' }).getAttribute('href')).toBe('/marking/importer-handover')
 

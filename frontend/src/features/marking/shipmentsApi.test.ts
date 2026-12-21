@@ -134,7 +134,7 @@ describe('shipmentsApi.byKey', () => {
   })
 })
 
-describe('shipmentsApi.accept, reject и codesUrl', () => {
+describe('shipmentsApi.accept и reject', () => {
   it('accept — POST без тела; reject — POST с причиной; ответ — передача', async () => {
     fetchMock.mockResolvedValue(json({ ...shipment, status: 'accepted' }))
     expect((await shipmentsApi.accept(4)).status).toBe('accepted')
@@ -163,9 +163,5 @@ describe('shipmentsApi.accept, reject и codesUrl', () => {
     fetchMock.mockResolvedValue(json({ error: { message: 'Передача уже решена' } }, 409))
 
     await expect(shipmentsApi.accept(4)).rejects.toThrow('Передача уже решена')
-  })
-
-  it('адрес кодов принятой передачи', () => {
-    expect(shipmentsApi.codesUrl(4)).toBe('/api/marking/shipments/4/codes')
   })
 })

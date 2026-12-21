@@ -103,7 +103,7 @@ func (s *Service) CreateImporterShipment(ctx context.Context, cargoID, importerI
 		// Импортёра отключили, удалили или сменили ему роль после проверки выше.
 		return repository.MarkingImporterShipment{}, false, errImporterChoice
 	case errors.As(err, &short):
-		return repository.MarkingImporterShipment{}, false, &ConflictError{Message: "На складе меньше кодов, чем вы отправляете", Short: short.Short}
+		return repository.MarkingImporterShipment{}, false, &ConflictError{Message: "У вас меньше кодов, чем вы отправляете", Short: short.Short}
 	case errors.Is(err, repository.ErrMarkingShipmentKeyTaken):
 		// Одновременный запрос с тем же ключом успел первым: его передача — ответ и на этот.
 		shipment, found, err := s.repeatedImporterShipment(ctx, cargoID, importerID, key, items)
@@ -157,10 +157,9 @@ func (s *Service) ImporterShipmentByKey(ctx context.Context, cargoID int64, key 
 	return importerShipmentView(shipment), nil
 }
 
-// ImporterShipments — передачи, отправленные карго userID, а при importer — адресованные импортёру userID (в виде для
-// ответа); новые сверху.
-func (s *Service) ImporterShipments(ctx context.Context, userID int64, importer bool) ([]repository.MarkingImporterShipment, error) {
-	shipments, err := s.files.MarkingImporterShipments(ctx, userID, importer)
+// ImporterShipments — передачи, адресованные импортёру importerID (в виде для ответа); новые сверху.
+func (s *Service) ImporterShipments(ctx context.Context, importerID int64) ([]repository.MarkingImporterShipment, error) {
+	shipments, err := s.files.MarkingImporterShipments(ctx, importerID)
 	for i := range shipments {
 		shipments[i] = importerShipmentView(shipments[i])
 	}

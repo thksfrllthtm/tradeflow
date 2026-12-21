@@ -78,7 +78,7 @@ export const rowsText = (count: number) => `${formatRuNumber(count)} ${plural(co
 // Карго передачи; удалённый — «Имя (удалён)».
 export const cargoLabel = (shipment: Pick<Shipment, 'cargoName' | 'cargoDeleted'>) => shipment.cargoDeleted ? `${shipment.cargoName} (удалён)` : shipment.cargoName
 
-// Причина отказа в списках: слова карго — в кавычках («Не тот рейс»), причина системы («Карго удалён») — как есть.
+// Причина отказа в списках: слова логиста — в кавычках («Не тот рейс»), причина системы («Логистика удалена») — как есть.
 export function reasonText(shipment: Pick<Shipment, 'note' | 'rejectedBySystem'>) {
   const note = shipment.note.trim()
   return !note || shipment.rejectedBySystem ? note : `«${note}»`

@@ -654,6 +654,7 @@ func (r *markingRepository) CreateMarkingShipment(_ context.Context, clientID, c
 	for _, codes := range picked {
 		for _, code := range codes {
 			r.shipped[code] = id
+			delete(r.cargoAccepted, code) // как cargo_accepted = false в репозитории
 		}
 	}
 	shipment := repository.MarkingShipment{ID: id, Status: repository.MarkingShipmentSent, ClientID: clientID, CargoID: cargoID,
@@ -811,6 +812,9 @@ func (r *markingRepository) MarkingCodePaths(_ context.Context, fileID, cargoID 
 		}
 		path := paths[c.SourceRow]
 		path.Shipped++
+		if r.cargoAccepted[c.Code] {
+			path.Accepted++
+		}
 		if id := r.importerShipped[c.Code]; id != 0 && r.importerShipments[id-1].Status == repository.MarkingShipmentAccepted {
 			path.Importer++
 		}
@@ -827,13 +831,13 @@ func (r *markingRepository) MarkingCodePaths(_ context.Context, fileID, cargoID 
 
 // MarkingRowsProgress — как SQL репозитория: по заказу строк, у которых все коды и часть кодов в передачах карго, у
 // импортёра, введены в оборот и переданы клиенту; заказов без строк в передачах карго нет; cargoID > 0 — по кодам
-// логиста cargoID, «всего» — по всем кодам строки.
+// логиста cargoID, «всего» — тоже по его кодам строки (0 — по всем).
 func (r *markingRepository) MarkingRowsProgress(ctx context.Context, fileIDs []int64, cargoID int64) (map[int64]repository.MarkingRowsProgress, error) {
 	counts := map[int64]repository.MarkingRowsProgress{}
 	for _, id := range fileIDs {
 		total := map[int]int{}
 		for _, c := range r.codes {
-			if c.FileID == id {
+			if c.FileID == id && r.cargoCode(c.Code, cargoID) {
 				total[c.SourceRow]++
 			}
 		}
@@ -849,6 +853,7 @@ func (r *markingRepository) MarkingRowsProgress(ctx context.Context, fileIDs []i
 				}
 			}
 			add(path.Shipped, &count.Shipped, &count.ShippedPart)
+			add(path.Accepted, &count.Accepted, &count.AcceptedPart)
 			add(path.Importer, &count.Importer, &count.ImporterPart)
 			add(path.Circulated, &count.Circulated, &count.CirculatedPart)
 			add(path.Handed, &count.Handed, &count.HandedPart)
@@ -1110,7 +1115,7 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 var (
 	fileKeys = []string{"ai", "check", "clientId", "clientName", "clientOrder", "codePath", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id",
 		"importerId", "importerName", "marksOpenedAt", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets", "updatedAt"}
-	listKeys = []string{"aiSkipped", "applied", "ask", "cargoAccepted", "cargoWaiting", "checked", "checkedRows", "circulated", "circulatedPart", "clientId", "clientName", "createdAt", "createdBy", "createdByName", "free",
+	listKeys = []string{"accepted", "acceptedPart", "aiSkipped", "applied", "ask", "cargoWaiting", "checked", "checkedRows", "circulated", "circulatedPart", "clientId", "clientName", "createdAt", "createdBy", "createdByName", "free",
 		"handed", "handedPart", "hasSource", "id", "importer", "importerId", "importerName", "importerPart", "name", "processing", "ready", "received",
 		"rejected", "remarks", "returnedAt", "rows", "sent", "sheet", "shipped", "shippedPart", "updatedAt", "waiting"}
 )

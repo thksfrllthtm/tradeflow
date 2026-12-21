@@ -18,7 +18,7 @@
 .mkl-search { flex: 0 1 320px; }
 
 /* Ширины столбцов заданы, «Файл» — остаток. «Клиент» и «Статус» сужаются вместе с окном (clamp по vw), уже min-width
-   (сумма минимальных ширин, «Файлу» — от 110px) — прокрутка; помещается от 1366px. */
+   (сумма минимальных ширин, «Файлу» — от 106px) — прокрутка; помещается от 1366px. */
 .mkl-table { min-width: 1300px; table-layout: fixed; }
 .mkl-table .mkl-num-col { width: 40px; padding-inline: 4px; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; text-align: center; }
 .mkl-table .mkl-client-col { width: clamp(90px, 9vw, 150px); }
@@ -27,8 +27,9 @@
 /* «Статус» — плашка в одну строку: самая длинная, «Возвращён на доработку», 134px текста + 16 плашки + 16 ячейки. */
 .mkl-table .mkl-state-col { width: clamp(168px, 10.5vw, 192px); padding-inline: 8px; text-align: center; }
 .mkl-table .mkl-menu-col { width: 44px; padding-inline: 6px; text-align: center; cursor: default; }
-/* Этапы — девять узких столбцов по центру; заголовок переносится в две строки («Создано / заявок»). */
-.mkl-table .mkl-stage-col { width: 64px; padding-inline: 2px; text-align: center; }
+/* Этапы — десять узких столбцов по центру (58px: десять занимают столько же, сколько прежние девять по 64px);
+   заголовок переносится в две-три строки («Создано / заявок», «Отправ- / лено ло- / гистике»). */
+.mkl-table .mkl-stage-col { width: 58px; padding-inline: 2px; text-align: center; }
 .mkl-table th.mkl-stage-col { white-space: normal; font-size: var(--fs-xs); line-height: var(--lh-xs); hyphens: manual; }
 /* Все ячейки — по середине строки: высоту задают этапы (число, полоска, процент), «Внимание» и «Статус» не висят сверху. */
 .mkl-table td { vertical-align: middle; padding-block: 8px; }

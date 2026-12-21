@@ -179,16 +179,14 @@ func TestMarkingImporterShipment(t *testing.T) {
 		t.Errorf("склад клиента: %+v, %v", stock, err)
 	}
 	for name, tc := range map[string]struct {
-		user     int64
-		importer bool
-		want     []int64
+		user int64
+		want []int64
 	}{
-		"карго":           {cargo.ID, false, []int64{second, first}},
-		"импортёр":        {importer.ID, true, []int64{second, first}},
-		"другой импортёр": {importer2.ID, true, nil},
-		"другой карго":    {cargo2.ID, false, nil},
+		"импортёр":        {importer.ID, []int64{second, first}},
+		"другой импортёр": {importer2.ID, nil},
+		"карго":           {cargo.ID, nil},
 	} {
-		list, err := repo.MarkingImporterShipments(ctx, tc.user, tc.importer)
+		list, err := repo.MarkingImporterShipments(ctx, tc.user)
 		var ids []int64
 		for _, s := range list {
 			ids = append(ids, s.ID)

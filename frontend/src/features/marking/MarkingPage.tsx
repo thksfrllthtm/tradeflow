@@ -1003,7 +1003,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const pickedToImporter = result && cargo ? pickedMarked.filter((index) => (atCargo.get(result.rows[index].sourceRow) ?? 0) > 0) : []
   // Логист: передачи и склад пришли (ready), ещё нет (loading) или загрузка упала (error) — от них статус строки.
   const cargoData = !cargo ? 'ready' : transfersError || stockState === 'error' ? 'error' : transfers === null || stockState === 'loading' ? 'loading' : 'ready'
-  const stockFailedTip = 'Склад логиста не загрузился: обновите страницу'
+  const stockFailedTip = 'Не удалось загрузить ваши коды: обновите страницу'
 
   // Вопросы по столбцам (бейджи в заголовках).
   const askIn = stats?.askIn ?? new Map<string, number>()
@@ -1540,7 +1540,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         <button type="button" className="icon-button ghost mk-copy-help-close" aria-label="Закрыть инструкцию" title="Закрыть" onClick={() => setCopied(null)}><CloseIcon /></button>
       </div>}
       {client && readOnly && (result?.free
-        ? <Alert tone="info" action={<Button variant="secondary" size="sm" loading={withdrawing} onClick={() => void withdraw()}>Вернуть на правку</Button>}>Заказ отправлен на модерацию. Пока импортер не взял его в работу, можно вернуть на правку</Alert>
+        ? <Alert tone="info" action={<Button variant="secondary" size="sm" loading={withdrawing} onClick={() => void withdraw()}>Вернуть на правку</Button>}>Заказ отправлен на модерацию. Пока импортёр не взял его в работу, можно вернуть на правку</Alert>
         // Маркировки получены у всех строк — без плашки: это видно в шапке (статус и пройденный путь).
         : stageNote.tone !== 'ok' && <Alert tone={stageNote.tone}>{stageNote.text}</Alert>)}
       {lockNote && <Alert tone={result?.free ? 'warn' : 'info'} action={result?.free && <Button variant="secondary" size="sm" loading={taking} onClick={() => void take()}>Взять в работу</Button>}>{lockNote}</Alert>}
@@ -2046,7 +2046,7 @@ const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhot
             onClick={() => onSend(index, row.sourceRow, marks - shipped)}><TruckIcon size={14} /></IconButton>
         </>}
         {cargo && <IconButton size="xs" tone="ghost" tabIndex={-1} label={`Отправить строку ${index + 1} импортёру`}
-          tooltip={atCargo > 0 ? undefined : stockFailed ? 'Склад логиста не загрузился: обновите страницу' : waiting ? 'Сначала примите коды строки' : 'Коды строки уже отправлены импортёру'} disabled={atCargo === 0}
+          tooltip={atCargo > 0 ? undefined : stockFailed ? 'Не удалось загрузить ваши коды: обновите страницу' : waiting ? 'Сначала примите коды строки' : 'Коды строки уже отправлены импортёру'} disabled={atCargo === 0}
           onClick={() => onSend(index, row.sourceRow, atCargo)}><TruckIcon size={14} /></IconButton>}
       </>}</td>
   </tr>

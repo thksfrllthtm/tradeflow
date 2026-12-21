@@ -60,8 +60,8 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
   // Переводчику «Переводчик» — основная работа: ссылка в верхней строке, а не внутри «Инструментов».
   const translatorOnTop = user.role === 'translator' && canTranslate(user)
   // Импортеру «Маркировки» — основная работа: тоже ссылка в верхней строке; кроме неё — «Главная» и «Коды ТН ВЭД».
-  // Импортеру рядом с «Маркировками» — «От карго» (передачи кодов от карго), «Ввод в оборот» и «Передача клиенту».
-  // Клиенту и поставщику — только «Маркировки», карго — тоже только «Маркировки»: без «Главной», групп разделов и «Справочника».
+  // Импортеру рядом с «Маркировками» — «От логистики» (передачи кодов от логистики), «Ввод в оборот» и «Передача клиенту».
+  // Клиенту и поставщику — только «Маркировки», логисту — тоже только «Маркировки»: без «Главной», групп разделов и «Справочника».
   const markingOnTop = user.role === 'importer' || onlyMarking(user) || onlyShipments(user)
   const client = onlyMarking(user) || onlyShipments(user)
   const allowed = (item: Item) => (item.value !== 'marking' || (canMark(user) && !markingOnTop)) && (item.value !== 'utilFee' || canUtilFee(user)) && (canEstimate(user) || !estimateSections.includes(item.value)) && (canSeeCodeBase(user) || !codeBaseSections.includes(item.value)) && (item.value !== 'exportCheck' || canExportCheck(user)) && (item.value !== 'ceramics' || canCeramics(user)) && (item.value !== 'translator' || (canTranslate(user) && !translatorOnTop)) && (item.value !== 'nct' || canUseNCT(user)) && (!adminSections.includes(item.value) || isAdmin(user))

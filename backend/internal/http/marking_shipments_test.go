@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"bytes"
-	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -185,8 +184,8 @@ func shipState(repo *markingRepository) string {
 	return string(encoded)
 }
 
-// Права на 8 маршрутов склада и передач: клиенту — склад, карго, отправка, передача по ключу (здесь ключа нет — 404) и
-// список; карго — список, принять, отклонить, выгрузить; импортеру, модератору, администратору, инвойсеру и чужой из двух ролей — 403, данные не меняются; без входа — 401.
+// Права на 7 маршрутов склада и передач: клиенту — склад, карго, отправка, передача по ключу (здесь ключа нет — 404) и
+// список; карго — список, принять, отклонить; импортеру, модератору, администратору, инвойсеру и чужой из двух ролей — 403, данные не меняются; без входа — 401.
 func TestMarkingShipmentRoutesAccess(t *testing.T) {
 	routes := []struct {
 		method, path, body string
@@ -201,7 +200,6 @@ func TestMarkingShipmentRoutesAccess(t *testing.T) {
 		{http.MethodGet, "/api/marking/shipments", "", []string{repository.RoleClient, repository.RoleCargo}, http.StatusOK, false},
 		{http.MethodPost, shipmentPath(1, "accept"), "", []string{repository.RoleCargo}, http.StatusOK, false},
 		{http.MethodPost, shipmentPath(1, "reject"), `{"note":"брак"}`, []string{repository.RoleCargo}, http.StatusOK, false},
-		{http.MethodGet, shipmentPath(1, "codes"), "", []string{repository.RoleCargo}, http.StatusOK, true},
 	}
 	users := map[string]int64{repository.RoleClient: shipClient, repository.RoleCargo: shipCargo, repository.RoleImporter: 2,
 		repository.RoleModerator: 4, repository.RoleAdmin: 5, repository.RoleInvoicer: 10}
@@ -298,7 +296,7 @@ func TestMarkingCargoSections(t *testing.T) {
 	}
 }
 
-// Чужое: карго не принимает, не отклоняет и не выгружает передачу другого карго — 404, передача не тронута; в списке
+// Чужое: карго не принимает и не отклоняет передачу другого карго — 404, передача не тронута; в списке
 // каждому — только свои. Другой клиент не видит чужих передач и склада и не отправляет коды из чужого заказа — 404.
 func TestMarkingShipmentsForeign(t *testing.T) {
 	repo, id := shipmentOrder(t)
@@ -307,7 +305,6 @@ func TestMarkingShipmentsForeign(t *testing.T) {
 	for _, tc := range []struct{ method, path, body string }{
 		{http.MethodPost, shipmentPath(1, "accept"), ""},
 		{http.MethodPost, shipmentPath(1, "reject"), `{"note":"не моё"}`},
-		{http.MethodGet, shipmentPath(1, "codes"), ""},
 		{http.MethodPost, shipmentPath(99, "accept"), ""},
 	} {
 		before := shipState(repo)
@@ -318,11 +315,6 @@ func TestMarkingShipmentsForeign(t *testing.T) {
 	}
 	if response := markingSend(other, http.MethodPost, "/api/marking/shipments/x/accept", ""); response.Code != http.StatusBadRequest {
 		t.Errorf("id не число: %d %s", response.Code, response.Body.String())
-	}
-	// Принятую тоже: коды выгружает только её карго.
-	decodeShipment(t, markingSend(as(repo, shipCargo, repository.RoleCargo), http.MethodPost, shipmentPath(1, "accept"), ""), http.StatusOK)
-	if response := markingGet(other, shipmentPath(1, "codes")); response.Code != http.StatusNotFound || strings.Contains(response.Body.String(), "Заказ;") {
-		t.Errorf("чужой карго, коды принятой: %d %s", response.Code, response.Body.String())
 	}
 	if list := shipmentList(t, other); len(list) != 0 {
 		t.Errorf("чужой карго видит передачи: %+v", list)
@@ -506,7 +498,7 @@ func TestDecideMarkingShipmentHTTP(t *testing.T) {
 
 // Приёмка по строкам: клиенту — 403, чужому карго — 404, строки нет в передаче и неверное тело — 400, отклонение без
 // причины — 400, ничего не записано. Принятая строка — 200, передача ещё sent, у строки accepted и decidedAt, её коды у
-// карго и в CSV (ждущей строки — нет; пока принятых нет — 409); повтор решения строки — 409. Отклонение последней
+// карго (ждущей строки — нет); повтор решения строки — 409. Отклонение последней
 // ждущей — передача accepted, у строки причина, коды — на склад; дальше — 409 «Передачу уже приняли».
 func TestDecideMarkingShipmentRowsHTTP(t *testing.T) {
 	repo, id := shipmentOrder(t)
@@ -535,9 +527,6 @@ func TestDecideMarkingShipmentRowsHTTP(t *testing.T) {
 			t.Errorf("%s: %d %s", tc.name, response.Code, response.Body.String())
 		}
 	}
-	if response := markingGet(cargo, shipmentPath(1, "codes")); response.Code != http.StatusConflict {
-		t.Errorf("CSV без принятых строк: %d %s", response.Code, response.Body.String())
-	}
 
 	partial := decodeShipment(t, markingSend(cargo, http.MethodPost, shipmentPath(1, "accept"), rows(5)), http.StatusOK)
 	if partial.Status != "sent" || partial.DecidedAt != nil || len(partial.ItemList) != 2 ||
@@ -548,16 +537,6 @@ func TestDecideMarkingShipmentRowsHTTP(t *testing.T) {
 	if counts := stockCounts(t, repo); !maps.Equal(counts, map[int][3]int{5: {4, 0, 2}, 6: {3, 1, 0}}) {
 		t.Errorf("склад после строки 5: %v", counts)
 	}
-	five := rowCodes(t, as(repo, 5, repository.RoleAdmin), id, 5)
-	response := markingGet(cargo, shipmentPath(1, "codes"))
-	reader := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(response.Body.Bytes(), []byte("\xEF\xBB\xBF"))))
-	reader.Comma = ';'
-	records, err := reader.ReadAll()
-	want := [][]string{{"Заказ", "Артикул", "Наименование", "Код"}, {"заказ.xlsx", "A5", "Сапоги", five[0]}, {"заказ.xlsx", "A5", "Сапоги", five[1]}}
-	if response.Code != http.StatusOK || err != nil || !slices.EqualFunc(records, want, slices.Equal) {
-		t.Errorf("CSV частично принятой: %d %v\n%q\nждали\n%q", response.Code, err, records, want)
-	}
-
 	for _, tc := range []struct{ action, body string }{{"accept", rows(5)}, {"reject", `{"note":"брак","rows":[{"fileId":` + strconv.FormatInt(id, 10) + `,"sourceRow":5}]}`}} {
 		before := shipState(repo)
 		if response := markingSend(cargo, http.MethodPost, shipmentPath(1, tc.action), tc.body); response.Code != http.StatusConflict ||
@@ -578,62 +557,6 @@ func TestDecideMarkingShipmentRowsHTTP(t *testing.T) {
 	if response := markingSend(cargo, http.MethodPost, shipmentPath(1, "accept"), ""); response.Code != http.StatusConflict ||
 		!strings.Contains(response.Body.String(), "Передачу уже приняли или отклонили") {
 		t.Errorf("решённая: %d %s", response.Code, response.Body.String())
-	}
-}
-
-// Выгрузка кодов: только у принятой (ждущая и отклонённая — 409); CSV для Excel — BOM, «;», заголовок, по строке на код
-// по заказу, строке и порядку выдачи; текст клиента с «=» — с апострофом, код — как есть.
-func TestMarkingShipmentCodesCSVHTTP(t *testing.T) {
-	repo, id := shipmentOrder(t)
-	repo.files[id].Name = "=заказ.xlsx"
-	setCells(t, repo, id, "article", map[int]string{6: "=1+1"})
-	for i := range repo.codes {
-		if repo.codes[i].SourceRow == 5 {
-			repo.codes[i].Code = "=CODE-" + repo.codes[i].Code[6:]
-			break
-		}
-	}
-	admin := as(repo, 5, repository.RoleAdmin)
-	five, six := rowCodes(t, admin, id, 5), rowCodes(t, admin, id, 6)
-	if !strings.HasPrefix(five[0], "=CODE-") {
-		t.Fatalf("первый код строки 5: %q", five[0])
-	}
-	ship(t, repo, id, `[{"fileId":{file},"sourceRow":6,"count":2},{"fileId":{file},"sourceRow":5,"count":2}]`)
-	ship(t, repo, id, `[{"fileId":{file},"sourceRow":6,"count":1}]`)
-	cargo := as(repo, shipCargo, repository.RoleCargo)
-	decodeShipment(t, markingSend(cargo, http.MethodPost, shipmentPath(2, "reject"), `{"note":"брак"}`), http.StatusOK)
-	for _, shipment := range []int64{1, 2} {
-		if response := markingGet(cargo, shipmentPath(shipment, "codes")); response.Code != http.StatusConflict ||
-			!strings.Contains(response.Body.String(), "Коды можно выгрузить только у принятых строк") {
-			t.Errorf("передача %d не принята: %d %s", shipment, response.Code, response.Body.String())
-		}
-	}
-	decodeShipment(t, markingSend(cargo, http.MethodPost, shipmentPath(1, "accept"), ""), http.StatusOK)
-	response := markingGet(cargo, shipmentPath(1, "codes"))
-	if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "text/csv; charset=utf-8" ||
-		response.Header().Get("Content-Disposition") != `attachment; filename="marking-codes-1.csv"` {
-		t.Fatalf("выгрузка: %d %v %s", response.Code, response.Header(), response.Body.String())
-	}
-	body := response.Body.Bytes()
-	if !bytes.HasPrefix(body, []byte("\xEF\xBB\xBFЗаказ;Артикул;Наименование;Код\n")) {
-		t.Fatalf("начало файла: %q", body[:min(len(body), 80)])
-	}
-	reader := csv.NewReader(bytes.NewReader(body[3:]))
-	reader.Comma = ';'
-	records, err := reader.ReadAll()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := [][]string{
-		{"Заказ", "Артикул", "Наименование", "Код"},
-		{"'=заказ.xlsx", "A5", "Сапоги", five[0]},
-		{"'=заказ.xlsx", "A5", "Сапоги", five[1]},
-		{"'=заказ.xlsx", "'=1+1", "Ботинки", six[0]},
-		{"'=заказ.xlsx", "'=1+1", "Ботинки", six[1]},
-	}
-	// Код — как выдан (в том числе начало с «=»); «;» и кавычки внутри кода csv берёт в кавычки, разбор возвращает его целиком.
-	if !slices.EqualFunc(records, want, slices.Equal) {
-		t.Errorf("CSV:\n%q\nждали\n%q", records, want)
 	}
 }
 
@@ -865,9 +788,6 @@ func TestMarkingShipmentByKeyHTTP(t *testing.T) {
 	if accepted.Status != repository.MarkingShipmentAccepted {
 		t.Errorf("принять рядом с by-key: %+v", accepted)
 	}
-	if response := markingGet(as(repo, shipCargo, repository.RoleCargo), shipmentPath(created.ID, "codes")); response.Code != http.StatusOK {
-		t.Errorf("коды рядом с by-key: %d %s", response.Code, response.Body.String())
-	}
 }
 
 // Карго отключили между проверкой и записью передачи — 400 «Выберите карго» (поле cargoId), ничего не записано.
@@ -970,7 +890,7 @@ func TestMarkingShipmentSystemFlagsHTTP(t *testing.T) {
 	}
 }
 
-// «Ход работы» в ответах заказа: файл — codePath по строкам (в передачах карго, у импортёра, в обороте, передано
+// «Ход работы» в ответах заказа: файл — codePath по строкам (в передачах карго, принято логистикой, у импортёра, в обороте, передано
 // клиенту), список — строк целиком и частью на этапах карго, импортёра, ввода в оборот и передачи клиенту. Строка 5
 // (6 кодов) проходит путь целиком, строка 6 (4 кода) — одним кодом. Ждущие приёмки и отклонённые передачи импортёру
 // в «у импортёра» не считаются; отклонённая передача карго уменьшает счёт; клиенту с закрытыми маркировками — пусто
@@ -1027,21 +947,22 @@ func TestMarkingShippedCountsHTTP(t *testing.T) {
 	check("вторая передача карго", admin, map[int]path{5: {Shipped: 6}, 6: {Shipped: 2}}, progress{1, 1})
 	send(cargo, shipmentPath(extra, "reject"), `{"note":"брак"}`, http.StatusOK)
 	send(cargo, shipmentPath(shipment, "accept"), "", http.StatusOK)
-	check("вторая отклонена", admin, map[int]path{5: {Shipped: 6}, 6: {Shipped: 1}}, progress{1, 1})
+	check("вторая отклонена", admin, map[int]path{5: {Shipped: 6, Accepted: 6}, 6: {Shipped: 1, Accepted: 1}}, progress{1, 1})
 
 	whole := shipToImporter(t, repo, id, shipImporter, `[{"fileId":{file},"sourceRow":5,"count":6}]`)
 	rejected := shipToImporter(t, repo, id, shipImporter, `[{"fileId":{file},"sourceRow":6,"count":1}]`)
-	check("ждут приёмки импортёром", admin, map[int]path{5: {Shipped: 6}, 6: {Shipped: 1}}, progress{1, 1})
+	check("ждут приёмки импортёром", admin, map[int]path{5: {Shipped: 6, Accepted: 6}, 6: {Shipped: 1, Accepted: 1}}, progress{1, 1})
 	send(importer, importerShipmentPath(whole, "accept"), "", http.StatusOK)
 	send(importer, importerShipmentPath(rejected, "reject"), `{"note":"брак"}`, http.StatusOK)
-	check("строка 5 у импортёра, передача строки 6 отклонена", admin, map[int]path{5: {Shipped: 6, Importer: 6}, 6: {Shipped: 1}}, progress{1, 1, 1})
+	check("строка 5 у импортёра, передача строки 6 отклонена", admin, map[int]path{5: {Shipped: 6, Accepted: 6, Importer: 6}, 6: {Shipped: 1, Accepted: 1}}, progress{1, 1, 1})
 	part := shipToImporter(t, repo, id, shipImporter, `[{"fileId":{file},"sourceRow":6,"count":1}]`)
 	send(importer, importerShipmentPath(part, "accept"), "", http.StatusOK)
-	check("строка 6 у импортёра частью", admin, map[int]path{5: {Shipped: 6, Importer: 6}, 6: {Shipped: 1, Importer: 1}}, progress{1, 1, 1, 1})
+	check("строка 6 у импортёра частью", admin, map[int]path{5: {Shipped: 6, Accepted: 6, Importer: 6}, 6: {Shipped: 1, Accepted: 1, Importer: 1}}, progress{1, 1, 1, 1})
 
 	send(importer, circulatePath, `{"items":`+items(`[{"fileId":{file},"sourceRow":5,"count":6},{"fileId":{file},"sourceRow":6,"count":1}]`)+`}`, http.StatusCreated)
 	send(importer, handOverPath, `{"items":`+items(`[{"fileId":{file},"sourceRow":5,"count":2},{"fileId":{file},"sourceRow":6,"count":1}]`)+`}`, http.StatusCreated)
-	inProgress := map[int]path{5: {Shipped: 6, Importer: 6, Circulated: 6, Handed: 2}, 6: {Shipped: 1, Importer: 1, Circulated: 1, Handed: 1}}
+	inProgress := map[int]path{5: {Shipped: 6, Accepted: 6, Importer: 6, Circulated: 6, Handed: 2},
+		6: {Shipped: 1, Accepted: 1, Importer: 1, Circulated: 1, Handed: 1}}
 	check("клиенту передана часть", admin, inProgress, progress{1, 1, 1, 1, 1, 1, 0, 2})
 	check("клиент", client, inProgress, progress{1, 1, 1, 1, 1, 1, 0, 2})
 
@@ -1052,8 +973,8 @@ func TestMarkingShippedCountsHTTP(t *testing.T) {
 	repo.files[id].MarksOpenedAt = opened
 
 	send(importer, handOverPath, `{"items":`+items(`[{"fileId":{file},"sourceRow":5,"count":4}]`)+`}`, http.StatusCreated)
-	check("строка 5 передана клиенту целиком", client, map[int]path{5: {Shipped: 6, Importer: 6, Circulated: 6, Handed: 6},
-		6: {Shipped: 1, Importer: 1, Circulated: 1, Handed: 1}}, progress{1, 1, 1, 1, 1, 1, 1, 1})
+	check("строка 5 передана клиенту целиком", client, map[int]path{5: {Shipped: 6, Accepted: 6, Importer: 6, Circulated: 6, Handed: 6},
+		6: {Shipped: 1, Accepted: 1, Importer: 1, Circulated: 1, Handed: 1}}, progress{1, 1, 1, 1, 1, 1, 1, 1})
 }
 
 // Накладная передачи: отправителю (клиент или поставщик-владелец) и логистике-получателю — 200, файл Excel с номером в
@@ -1111,4 +1032,77 @@ func TestMarkingShipmentWaybillHTTP(t *testing.T) {
 	if response := serveMarking(as(repo, shipClient, repository.RoleClient), false, httptest.NewRequest(http.MethodGet, path, nil)); response.Code != http.StatusUnauthorized {
 		t.Errorf("без входа: %d", response.Code)
 	}
+}
+
+// Выгрузка кодов передачи CSV убрана: GET /api/marking/shipments/:id/codes — 404 «Не найдено» любой роли, в том числе
+// логистике-получателю принятой передачи; кодов в ответе нет.
+func TestMarkingShipmentCodesRouteRemoved(t *testing.T) {
+	repo, id := shipmentOrder(t)
+	shipment := ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":2}]`)
+	decodeShipment(t, markingSend(as(repo, shipCargo, repository.RoleCargo), http.MethodPost, shipmentPath(shipment, "accept"), ""), http.StatusOK)
+	codes := rowCodeList(repo, id, 5)
+	for role, user := range map[string]int64{repository.RoleCargo: shipCargo, repository.RoleClient: shipClient, repository.RoleSupplier: shipClient,
+		repository.RoleImporter: shipImporter, repository.RoleModerator: 4, repository.RoleAdmin: 5, repository.RoleInvoicer: 10} {
+		response := markingGet(as(repo, user, role), shipmentPath(shipment, "codes"))
+		if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), `"code":"not_found"`) ||
+			strings.Contains(response.Body.String(), codes[0]) {
+			t.Errorf("%s: %d %s", role, response.Code, response.Body.String())
+		}
+	}
+}
+
+// «Принято логистикой» в списке заказов: клиенту accepted — строк, все коды которых логистика приняла, acceptedPart —
+// часть (строка 6 отправлена 2 кодами из 4); строка, которая ещё ждёт приёмки, — ни там, ни там; codePath[row].accepted —
+// принятых кодов строки. Клиенту с закрытыми маркировками — 0, администратору — как было. Логисту — по его кодам: обе
+// строки целиком (поля cargoAccepted в ответе нет — ключи списка сверяет markingList).
+func TestMarkingAcceptedListHTTP(t *testing.T) {
+	type path = repository.MarkingRowCodePath
+	repo, id := shipmentOrder(t)
+	client, admin, cargo := as(repo, shipClient, repository.RoleClient), as(repo, 5, repository.RoleAdmin), as(repo, shipCargo, repository.RoleCargo)
+	listed := func(server *Server) [2]int {
+		t.Helper()
+		for _, item := range markingList(t, server) {
+			if item.ID == id {
+				return [2]int{item.Accepted, item.AcceptedPart}
+			}
+		}
+		t.Fatalf("заказа %d нет в списке", id)
+		return [2]int{}
+	}
+	check := func(name string, server *Server, wantPath map[int]path, want [2]int) {
+		t.Helper()
+		response := markingGet(server, markingPath(id))
+		decodeFile(t, response, http.StatusOK)
+		got := map[int]path{}
+		for row, p := range codePathOf(t, response) {
+			n, _ := strconv.Atoi(row)
+			got[n] = p
+		}
+		if !maps.Equal(got, wantPath) {
+			t.Errorf("%s: codePath %v, ждали %v", name, got, wantPath)
+		}
+		if got := listed(server); got != want {
+			t.Errorf("%s: accepted, acceptedPart %v, ждали %v", name, got, want)
+		}
+	}
+	shipment := ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":6},{"fileId":{file},"sourceRow":6,"count":2}]`)
+	check("ждут приёмки", client, map[int]path{5: {Shipped: 6}, 6: {Shipped: 2}}, [2]int{0, 0})
+
+	decodeShipment(t, markingSend(cargo, http.MethodPost, shipmentPath(shipment, "accept"),
+		fmt.Sprintf(`{"rows":[{"fileId":%d,"sourceRow":5}]}`, id)), http.StatusOK)
+	check("строка 5 принята, 6 ждёт", client, map[int]path{5: {Shipped: 6, Accepted: 6}, 6: {Shipped: 2}}, [2]int{1, 0})
+
+	decodeShipment(t, markingSend(cargo, http.MethodPost, shipmentPath(shipment, "accept"), ""), http.StatusOK)
+	accepted := map[int]path{5: {Shipped: 6, Accepted: 6}, 6: {Shipped: 2, Accepted: 2}}
+	check("обе приняты", client, accepted, [2]int{1, 1})
+	check("логист", cargo, accepted, [2]int{2, 0})
+	if item := cargoListItem(t, cargo); item["accepted"] != float64(2) || item["cargoWaiting"] != float64(0) {
+		t.Errorf("логист, строка списка: %v", item)
+	} else if _, found := item["cargoAccepted"]; found {
+		t.Errorf("логист, cargoAccepted в ответе: %v", item)
+	}
+
+	repo.files[id].MarksOpenedAt = nil
+	check("клиент, маркировки закрыты", client, map[int]path{}, [2]int{0, 0})
+	check("администратор, маркировки закрыты", admin, accepted, [2]int{1, 1})
 }

@@ -1,7 +1,7 @@
 package httpapi
 
 // Склад карго и передачи кодов импортёру (роли — requireRoles на маршрутах): склад, список импортёров, отправка и
-// передача по ключу — карго, принять и отклонить — импортёру, список передач — обоим (каждому свои).
+// передача по ключу — логисту, принять, отклонить и список передач — импортёру (адресованные ему).
 
 import (
 	"net/http"
@@ -68,11 +68,10 @@ func (s *Server) markingImporterShipmentByKey(c *gin.Context) {
 	c.JSON(http.StatusOK, shipment)
 }
 
-// listMarkingImporterShipments — {"shipments":[…]}: карго — отправленные им, импортёру — адресованные ему; новые
+// listMarkingImporterShipments — {"shipments":[…]}: импортёру — адресованные ему (маршрут только импортёру); новые
 // сверху.
 func (s *Server) listMarkingImporterShipments(c *gin.Context) {
-	user := currentUser(c)
-	shipments, err := s.marking.ImporterShipments(c.Request.Context(), user.ID, user.Role == repository.RoleImporter)
+	shipments, err := s.marking.ImporterShipments(c.Request.Context(), currentUser(c).ID)
 	if err != nil {
 		markingError(c, err)
 		return

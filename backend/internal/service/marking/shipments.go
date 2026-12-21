@@ -1,13 +1,11 @@
 package marking
 
 // Склад клиента и передачи кодов карго: заказ заканчивается выдачей кодов клиенту (OpenMarks), дальше клиент отправляет
-// коды своих строк карго (CreateShipment), карго принимает или отклоняет передачу (отклонённая возвращает коды на склад)
-// и выгружает коды принятой (ShipmentCodesCSV).
+// коды своих строк карго (CreateShipment), карго принимает или отклоняет передачу по строкам (отклонённая строка
+// возвращает коды на склад).
 
 import (
-	"bytes"
 	"context"
-	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -392,60 +390,6 @@ func shipmentItems(shipment repository.MarkingShipment) ([]repository.MarkingShi
 	return items, nil
 }
 
-// ShipmentCodesCSV — коды принятых строк передачи id карго cargoID файлом CSV для Excel: BOM UTF-8, разделитель «;»,
-// заголовок «Заказ;Артикул;Наименование;Код», по строке на код (по заказу, строке и порядку выдачи); заказ, артикул и
-// наименование — из снимка передачи. Нет или чужая — repository.ErrNotFound, ни одной принятой строки — ConflictError.
-func (s *Service) ShipmentCodesCSV(ctx context.Context, id, cargoID int64) ([]byte, error) {
-	shipment, err := s.files.MarkingShipment(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if shipment.CargoID != cargoID {
-		return nil, repository.ErrNotFound
-	}
-	items, err := shipmentItems(shipment)
-	if err != nil {
-		return nil, err
-	}
-	type key struct {
-		file int64
-		row  int
-	}
-	// Только принятые строки: их коды у карго (cargo_accepted ставится той же транзакцией, что статус строки в items);
-	// коды ждущих строк ещё не его.
-	byRow := make(map[key]repository.MarkingShipmentItem, len(items))
-	for _, item := range items {
-		if item.Status == repository.MarkingShipmentAccepted {
-			byRow[key{item.FileID, item.SourceRow}] = item
-		}
-	}
-	if len(byRow) == 0 {
-		return nil, &ConflictError{Message: "Коды можно выгрузить только у принятых строк"}
-	}
-	codes, err := s.files.MarkingShipmentCodes(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	var out bytes.Buffer
-	out.WriteString("\xEF\xBB\xBF")
-	w := csv.NewWriter(&out)
-	w.Comma = ';'
-	if err := w.Write([]string{"Заказ", "Артикул", "Наименование", "Код"}); err != nil {
-		return nil, err
-	}
-	for _, code := range codes {
-		item, ok := byRow[key{code.FileID, code.SourceRow}]
-		if !ok {
-			continue
-		}
-		if err := w.Write([]string{csvText(item.FileName), csvText(item.Article), csvText(item.Name), code.Code}); err != nil {
-			return nil, err
-		}
-	}
-	w.Flush()
-	return out.Bytes(), w.Error()
-}
-
 // waybillZone — часовой пояс дат накладной: Казахстан, UTC+5 (как kzZone в rates и directory).
 var waybillZone = time.FixedZone("UTC+5", 5*60*60)
 
@@ -717,13 +661,4 @@ func (s *Service) ShipmentWaybillXLSX(ctx context.Context, id, userID int64) ([]
 		return nil, "", err
 	}
 	return buffer.Bytes(), fmt.Sprintf("Накладная %d.xlsx", id), nil
-}
-
-// csvText — текст клиента для ячейки CSV: начало с «=», «+», «-», «@», табуляции или \r Excel выполнил бы как
-// формулу, поэтому такому значению в начало ставится апостроф. Код маркировки через неё не идёт: его менять нельзя.
-func csvText(value string) string {
-	if value != "" && strings.ContainsRune("=+-@\t\r", rune(value[0])) {
-		return "'" + value
-	}
-	return value
 }

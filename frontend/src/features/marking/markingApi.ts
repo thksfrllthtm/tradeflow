@@ -34,8 +34,9 @@ export type MarkingCheck = { remarks: MarkingRemark[]; checked: number; ai: Mark
 // free — отправлен на модерацию, владелец не импортер и никто не взял. Клиенту сервер отдаёт null и '', а free —
 // настоящий (в файле: можно вернуть на правку).
 export type MarkingAssignee = { importerId: number | null; importerName: string; free: boolean }
-// Сколько кодов строки дошло до каждого шага: отправлено карго, принято импортёром, введено в оборот, передано клиенту.
-export type CodePath = { shipped: number; importer: number; circulated: number; handed: number }
+// Сколько кодов строки дошло до каждого шага: отправлено логистике, принято логистикой, принято импортёром, введено
+// в оборот, передано клиенту.
+export type CodePath = { shipped: number; accepted: number; importer: number; circulated: number; handed: number }
 // Файл на сервере: таблица (ai — итог ИИ при разборе, при повторном открытии пустой), последняя проверка (null — не
 // проверяли; remarks — только неразобранные), хранится ли исходный Excel (без него лист не сменить),
 // sent — заказ отправлен на модерацию (клиенту-владельцу — только чтение, пока импортер не вернёт); createdBy — id
@@ -64,8 +65,8 @@ export type MarkingFile = MarkingResult & {
   clientName: string
   createdAt: string
   updatedAt: string
-  // Путь кодов: номер строки (sourceRow) → сколько её кодов отправлено карго, принято импортёром, введено в оборот
-  // и передано клиенту; строк без отправленных кодов нет.
+  // Путь кодов: номер строки (sourceRow) → сколько её кодов отправлено логистике, принято логистикой, принято
+  // импортёром, введено в оборот и передано клиенту; строк без отправленных кодов нет.
   codePath: Record<number, CodePath>
 } & MarkingAssignee
 // Строка списка файлов (заказ): rows — строк, ready — строк без вопросов, ask — ячеек
@@ -75,11 +76,11 @@ export type MarkingFile = MarkingResult & {
 // updatedAt — когда заказ последний раз сохраняли (старый сервер — пусто);
 // waiting — строк с вопросами; у отправленного заказа ready и checkedRows равны rows — этапы 1–2 пройдены, вопросы только в waiting;
 // aiSkipped — ИИ проверил не всё, остальное только программа (клиенту сервер отдаёт false);
-// shipped, shippedPart — строк, у которых в передачах карго все коды и часть кодов; importer, importerPart — все
-// и часть кодов принял импортёр; circulated, circulatedPart — все и часть кодов введены в оборот; handed, handedPart —
-// все и часть кодов переданы клиенту; applied — строк, коды которых владелец отметил нанесёнными.
-// Логистике (cargo) rows — строк из её передач (кроме отклонённых), cargoWaiting и cargoAccepted — из них ждут приёмки
-// и приняты (остальным и старому серверу — 0).
+// shipped, shippedPart — строк, у которых в передачах логистике все коды и часть кодов; accepted, acceptedPart — все
+// и часть кодов приняла логистика (накопительно); importer, importerPart — все и часть кодов принял импортёр;
+// circulated, circulatedPart — все и часть кодов введены в оборот; handed, handedPart — все и часть кодов переданы клиенту; applied — строк, коды которых владелец отметил нанесёнными.
+// Логистике (cargo) rows — строк из её передач (кроме отклонённых), cargoWaiting — из них ждут её приёмки
+// (остальным и старому серверу — 0); этапы — по её кодам.
 export type MarkingFileSummary = {
   id: number
   name: string
@@ -106,6 +107,8 @@ export type MarkingFileSummary = {
   aiSkipped: boolean
   shipped: number
   shippedPart: number
+  accepted: number
+  acceptedPart: number
   importer: number
   importerPart: number
   circulated: number
@@ -114,7 +117,6 @@ export type MarkingFileSummary = {
   handedPart: number
   applied: number
   cargoWaiting: number
-  cargoAccepted: number
 } & MarkingAssignee
 // Переключатели моделей ИИ маркировок; available: false — у сервера нет ключа. models — из чего можно выбрать
 // модель слота (старый сервер не присылает — выбора нет). photo — вид обуви по фото («Оценить по фото»); у photo
@@ -131,9 +133,9 @@ const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFil
   ask: item.ask ?? 0, checked: item.checked ?? false, remarks: item.remarks ?? 0, checkedRows: item.checkedRows ?? 0, sent: item.sent ?? 0,
   processing: item.processing ?? 0, received: item.received ?? 0, rejected: item.rejected ?? 0, hasSource: item.hasSource ?? false,
   createdBy: item.createdBy ?? null, returnedAt: item.returnedAt ?? null, createdByName: item.createdByName ?? '', clientId: item.clientId ?? null, clientName: item.clientName ?? '', createdAt: item.createdAt ?? '', updatedAt: item.updatedAt ?? '', aiSkipped: item.aiSkipped ?? false,
-  shipped: item.shipped ?? 0, shippedPart: item.shippedPart ?? 0, importer: item.importer ?? 0, importerPart: item.importerPart ?? 0,
+  shipped: item.shipped ?? 0, shippedPart: item.shippedPart ?? 0, accepted: item.accepted ?? 0, acceptedPart: item.acceptedPart ?? 0, importer: item.importer ?? 0, importerPart: item.importerPart ?? 0,
   circulated: item.circulated ?? 0, circulatedPart: item.circulatedPart ?? 0, handed: item.handed ?? 0, handedPart: item.handedPart ?? 0, applied: item.applied ?? 0,
-  cargoWaiting: item.cargoWaiting ?? 0, cargoAccepted: item.cargoAccepted ?? 0,
+  cargoWaiting: item.cargoWaiting ?? 0,
   importerId: item.importerId ?? null, importerName: item.importerName ?? '', free: item.free ?? false,
 })
 

@@ -124,13 +124,13 @@ describe('StockPage: файлы', () => {
 
     const totals = document.querySelector('.stk-path.total') as HTMLElement
     expect([...totals.querySelectorAll('.stk-stop')].map((stop) => stop.textContent))
-      .toEqual(['У импортёра469можно ввести в оборот', 'В обороте190введены', 'Передано клиенту781у клиента'])
+      .toEqual(['У импортёра469можно ввести в оборот', 'Введено в оборот190введены', 'У клиента781переданы'])
     const path = (name: string) => fileRow(name).querySelector('.stk-path') as HTMLElement
-    expect([...path(NAMES[3][0]).querySelectorAll('.stk-stop-count')].map((stop) => stop.textContent)).toEqual(['125 у импортёра', '10 в обороте', '65 передано'])
+    expect([...path(NAMES[3][0]).querySelectorAll('.stk-stop-count')].map((stop) => stop.textContent)).toEqual(['125 у импортёра', '10 введено', '65 у клиента'])
     expect([...path(NAMES[1][0]).querySelectorAll('.stk-stop-count')].map((stop) => stop.textContent)).toEqual(['240 у импортёра'])
     expect(path(NAMES[1][0]).querySelectorAll('.stk-dot.empty')).toHaveLength(2)
-    expect([...path(NAMES[1][0]).querySelectorAll('.sr-only')].map((text) => text.textContent)).toEqual(['0 в обороте', '0 передано'])
-    expect([...path(NAMES[5][0]).querySelectorAll('.stk-stop-count')].map((stop) => stop.textContent)).toEqual(['180 в обороте'])
+    expect([...path(NAMES[1][0]).querySelectorAll('.sr-only')].map((text) => text.textContent)).toEqual(['0 введено', '0 у клиента'])
+    expect([...path(NAMES[5][0]).querySelectorAll('.stk-stop-count')].map((stop) => stop.textContent)).toEqual(['180 введено'])
     // Записи «40 / 0 / 0» нигде нет.
     expect(document.body.textContent).not.toMatch(/\d+\s*\/\s*\d+/)
   })

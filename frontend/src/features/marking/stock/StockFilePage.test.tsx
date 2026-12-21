@@ -63,7 +63,7 @@ describe('StockFilePage: таблица', () => {
     expect(screen.getByRole('link', { name: 'Ввод в оборот' }).getAttribute('href')).toBe('/marking/importer-stock')
     expect(screen.getByRole('heading', { level: 1, name: FILE }).getAttribute('title')).toBe(FILE)
     expect(document.querySelector('.stk-file-title-meta')?.textContent).toBe('ИП Сёмин, 02.12.2026, 5 строк')
-    expect([...document.querySelectorAll('.stk-path.head .stk-stop-count')].map((stop) => stop.textContent)).toEqual(['70 у импортёра', '10 в обороте', '39 передано'])
+    expect([...document.querySelectorAll('.stk-path.head .stk-stop-count')].map((stop) => stop.textContent)).toEqual(['70 у импортёра', '10 введено', '39 у клиента'])
   })
 
   it('нулевая остановка в шапке — полый кружок без числа', async () => {
@@ -83,7 +83,7 @@ describe('StockFilePage: таблица', () => {
     expect(within(table()).queryByText('Сандалии')).toBeNull()
     expect([...rowOf(3).querySelectorAll('.stk-pin-item span')].map((span) => span.textContent)).toEqual(['Туфли, чёрный', '12F2-2-1106'])
     expect([...rowOf(3).querySelectorAll('td:not(.stk-pin)')].map((td) => td.textContent)).toEqual(['36-1, 37-2'])
-    expect([...rowOf(3).querySelectorAll('.stk-pin-path .stk-stop-count')].map((stop) => stop.textContent)).toEqual(['25 у импортёра', '10 в обороте', '15 передано'])
+    expect([...rowOf(3).querySelectorAll('.stk-pin-path .stk-stop-count')].map((stop) => stop.textContent)).toEqual(['25 у импортёра', '10 введено', '15 у клиента'])
     expect(within(table()).queryByText('Другое')).toBeNull()
   })
 

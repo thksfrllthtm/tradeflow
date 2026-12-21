@@ -8,17 +8,18 @@ import { CodeCounts } from './stockModel'
 type Stop = keyof CodeCounts
 export type Stops = readonly { key: Stop; title: string; short: string; caption: string; head: string }[]
 
-// Импортёр: у импортёра → в обороте → передано клиенту. Цвет — у остановки, с которой работает страница (stock):
-// «Ввод в оборот» — коды у импортёра, «Передача клиенту» — коды в обороте (stockSide раскладывает строки так же).
-const HANDED = { key: 'accepted', title: 'Передано клиенту', short: 'передано', caption: 'у клиента', head: 'Передано' } as const
+// Импортёр: у импортёра → введено в оборот → у клиента (названия этапов — как у клиента и логиста). Цвет — у остановки,
+// с которой работает страница (stock): «Ввод в оборот» — коды у импортёра, «Передача клиенту» — коды в обороте
+// (stockSide раскладывает строки так же). short у «Введено в оборот» — «введено»: «240 введено в оборот» в строке не помещается.
+const HANDED = { key: 'accepted', title: 'У клиента', short: 'у клиента', caption: 'переданы', head: 'У клиента' } as const
 export const CIRCULATE_STOPS: Stops = [
   { key: 'stock', title: 'У импортёра', short: 'у импортёра', caption: 'можно ввести в оборот', head: 'У импортёра' },
-  { key: 'sent', title: 'В обороте', short: 'в обороте', caption: 'введены', head: 'В обороте' },
+  { key: 'sent', title: 'Введено в оборот', short: 'введено', caption: 'введены', head: 'Введено в оборот' },
   HANDED,
 ]
 export const HANDOVER_STOPS: Stops = [
   { key: 'sent', title: 'У импортёра', short: 'у импортёра', caption: 'не в обороте', head: 'У импортёра' },
-  { key: 'stock', title: 'В обороте', short: 'в обороте', caption: 'можно передать', head: 'В обороте' },
+  { key: 'stock', title: 'Введено в оборот', short: 'введено', caption: 'можно передать', head: 'Введено в оборот' },
   HANDED,
 ]
 

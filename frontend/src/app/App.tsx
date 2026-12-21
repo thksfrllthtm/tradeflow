@@ -35,7 +35,7 @@ const estimatePages: string[] = ['goods']
 const codeBasePages: string[] = ['products', 'decisions']
 // Логисту открыты только «Маркировки» (заказы с его строками, только чтение — сервер пускает к ним как к своим и запрещает запись).
 const markingOpen = (user: User) => canMark(user) || onlyShipments(user)
-// Импортёр: передачи от карго, ввод в оборот и передача клиенту (и файлы обеих страниц).
+// Импортёр: передачи от логистики, ввод в оборот и передача клиенту (и файлы обеих страниц).
 const importerPages: string[] = ['importerShipments', 'importerStock', 'importerHandover']
 // Витрина иконок — только в разработке: в рабочей сборке import.meta.env.DEV = false, модуль вырезается.
 const DevIconsPage = import.meta.env.DEV ? lazy(() => import('@/dev/IconsPage')) : null
@@ -60,7 +60,7 @@ export function App() {
   // Сотрудники и журнал агента — только администратору, «Переводчик» — переводчику и администратору, сметы,
   // справочник товаров, база решений и керамика — не переводчику, «Маркировки» — импортеру, модератору, клиенту и администратору,
   // утильсбор — не импортеру; остальных на главную. Клиенту и поставщику — только «Маркировки»,
-  // их стартовая страница — список заказов; логисту — только «Маркировки» (его стартовая страница); «От карго», «Ввод в оборот» и «Передача клиенту» — только импортеру.
+  // их стартовая страница — список заказов; логисту — только «Маркировки» (его стартовая страница); «От логистики», «Ввод в оборот» и «Передача клиенту» — только импортеру.
   const adminPages: string[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates', 'markingRules']
   const knownRoute = route !== null && !(user !== null && ((onlyMarking(user) || onlyShipments(user)) && route.page !== 'marking' || importerPages.includes(route.page) && user.role !== 'importer' || adminPages.includes(route.page) && !isAdmin(user) || route.page === 'marking' && !markingOpen(user) || route.page === 'utilFee' && !canUtilFee(user) || route.page === 'translator' && !canTranslate(user) || route.page === 'nct' && !canUseNCT(user) || estimatePages.includes(route.page) && !canEstimate(user) || codeBasePages.includes(route.page) && !canSeeCodeBase(user) || route.page === 'exportCheck' && !canExportCheck(user) || route.page === 'ceramics' && !canCeramics(user)))
 

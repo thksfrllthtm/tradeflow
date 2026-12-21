@@ -16,25 +16,6 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-// Текст клиента в CSV карго: значение, которое Excel выполнил бы как формулу, получает апостроф в начале.
-func TestCSVText(t *testing.T) {
-	for value, want := range map[string]string{
-		"":             "",
-		"Кроссовки 42": "Кроссовки 42",
-		"A-15":         "A-15",
-		"=1+1":         "'=1+1",
-		"+77011234567": "'+77011234567",
-		"-5":           "'-5",
-		"@x":           "'@x",
-		"\tfoo":        "'\tfoo",
-		"\rfoo":        "'\rfoo",
-	} {
-		if got := csvText(value); got != want {
-			t.Errorf("csvText(%q) = %q, ждали %q", value, got, want)
-		}
-	}
-}
-
 // keyFiles — передачи в памяти для ShipmentByKey и отправки (остальные методы FileRepository тесту не нужны): карго 6,
 // заказ 1 клиента 1 открыт ему, у строки 5 — «Коды нанесены». inside не nil — CreateMarkingShipment сообщает в него, что вошёл, и ждёт release.
 type keyFiles struct {

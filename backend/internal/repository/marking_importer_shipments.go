@@ -219,16 +219,11 @@ func (r *Repository) markingImporterShipments(ctx context.Context) *gorm.DB {
 			"COALESCE(s.importer_deleted_name, NULLIF(m.name, ''), m.email) AS importer_name, s.importer_deleted_name IS NOT NULL AS importer_deleted")
 }
 
-// MarkingImporterShipments — передачи, отправленные карго userID (importer — адресованные импортёру userID), новые
-// сверху.
+// MarkingImporterShipments — передачи, адресованные импортёру importerID, новые сверху.
 // ponytail: без постраничной выдачи — последние 1000 передач, как MarkingShipments.
-func (r *Repository) MarkingImporterShipments(ctx context.Context, userID int64, importer bool) ([]MarkingImporterShipment, error) {
-	column := "s.cargo_id"
-	if importer {
-		column = "s.importer_id"
-	}
+func (r *Repository) MarkingImporterShipments(ctx context.Context, importerID int64) ([]MarkingImporterShipment, error) {
 	shipments := []MarkingImporterShipment{}
-	err := r.markingImporterShipments(ctx).Where(column+" = ?", userID).Order("s.created_at DESC, s.id DESC").Limit(1000).Find(&shipments).Error
+	err := r.markingImporterShipments(ctx).Where("s.importer_id = ?", importerID).Order("s.created_at DESC, s.id DESC").Limit(1000).Find(&shipments).Error
 	return shipments, err
 }
 

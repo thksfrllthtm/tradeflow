@@ -17,7 +17,7 @@ import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
-import { User, isAdmin, onlyMarking } from '@/shared/types/user'
+import { User, isAdmin, onlyMarking, onlyShipments } from '@/shared/types/user'
 import { MarkingClient, MarkingFileSummary, markingApi } from './markingApi'
 import { CARGO_STAGE_TITLES, OrderScope, OrderStage, OrderStatus, STAGE_TITLES, cargoBadge, cargoStageDetails, cargoStages, orderAttention, orderBadge, orderCounts, orderDraft, orderInScope, orderMatches, orderStages, orderStatus, scopeCounts, stageDetails } from './markingList'
 import '@/shared/styles/drawer.css'
@@ -26,6 +26,7 @@ import './MarkingListPage.css'
 
 type Tab = 'all' | Exclude<OrderStatus, 'work'>
 
+// Подзаголовок — только сотрудникам: клиенту, поставщику и логисту он ни к чему.
 const subtitle = 'Excel поставщика → таблица для загрузки на m-ark.asia'
 const PAGE_SIZE = 25
 
@@ -136,7 +137,7 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
       // Текущий импортер выключен — всё равно виден в списке.
       const options = importers.some((option) => option.id === item.importerId) || item.importerId === null ? importers
         : [...importers, { id: item.importerId, name: item.importerName }]
-      return <select className="sm" aria-label={`Импортер заказа «${item.name}»`} value={item.importerId ?? ''} disabled={pinning !== 0} onChange={(event) => {
+      return <select className="sm" aria-label={`Импортёр заказа «${item.name}»`} value={item.importerId ?? ''} disabled={pinning !== 0} onChange={(event) => {
           const id = Number(event.target.value)
           void pin(item, () => id ? markingApi.assignFile(item.id, id) : markingApi.releaseFile(item.id))
         }}>
@@ -155,7 +156,7 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
   return <main className="app-shell directory-shell">
     <AppHeader user={user} section="marking" onLogout={onLogout} />
     <section className="directory-page mkl-page">
-      <PageHead title="Маркировки" subtitle={subtitle}
+      <PageHead title="Маркировки" subtitle={onlyMarking(user) || onlyShipments(user) ? undefined : subtitle}
         actions={<>
           {/* Списки «Мои / Свободные / Все» — в шапке, слева от кнопок: чьи заказы; вкладки карточки ниже — в каком они
               состоянии. Первая загрузка — без них (списка ещё нет). */}
@@ -200,16 +201,16 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
                 <thead><tr>
                   <th className="mkl-num-col">№</th>
                   <th className="mkl-client-col">Клиент</th>
-                  {staff && <th className="mkl-importer-col">Импортер</th>}
+                  {staff && <th className="mkl-importer-col">Импортёр</th>}
                   <th className="mkl-file-col">Файл</th>
-                  {/* Мягкий перенос в длинных словах: «Модери-ровано» в колонке 60px (hyphens: auto в Chrome без словаря не работает). */}
-                  {(cargo ? CARGO_STAGE_TITLES : STAGE_TITLES).map((title) => <th key={title} className="mkl-stage-col">{title.replace(/(Модери|созда|полу|нане|импор)/, '$1\u00AD')}</th>)}
+                  {/* Мягкий перенос в длинных словах: «Модери-ровано», «Отправ-лено ло-гистике» в колонке 58px — не больше трёх строк (hyphens: auto в Chrome без словаря не работает). */}
+                  {(cargo ? CARGO_STAGE_TITLES : STAGE_TITLES).map((title) => <th key={title} className="mkl-stage-col">{title.replace(/(Модери|созда|полу|нане|импор|Отправ|ло(?=гисти))/g, '$1\u00AD')}</th>)}
                   {!cargo && <th className="mkl-attention-col">Внимание</th>}
                   <th className="mkl-state-col">Статус</th>
                   {!cargo && <th className="mkl-menu-col" aria-label="Удаление" />}
                 </tr></thead>
                 <tbody>
-                  {shown.length === 0 ? <EmptyRow colSpan={cargo ? 8 : staff ? 16 : 15}>{loading ? 'Загружаем…' : items.length === 0 ? cargo ? 'Передач от клиентов пока нет' : 'Заказов пока нет' : undefined}</EmptyRow>
+                  {shown.length === 0 ? <EmptyRow colSpan={cargo ? 8 : staff ? 17 : 16}>{loading ? 'Загружаем…' : items.length === 0 ? cargo ? 'Передач от клиентов пока нет' : 'Заказов пока нет' : undefined}</EmptyRow>
                     : shown.map((item, index) => {
                       const state = cargo ? cargoBadge(item) : orderBadge(item)
                       const attention = orderAttention(item)

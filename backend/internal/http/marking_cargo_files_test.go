@@ -95,16 +95,16 @@ func codePathOf(t *testing.T, response *httptest.ResponseRecorder) map[string]re
 	return body.CodePath
 }
 
-// Список заказов логиста: только заказ с его строками; rows — его строк (отклонённая им не в счёте), ждут его приёмки и
-// приняты — по его строкам, ход работы — по его кодам (2 из 6 кодов строки 5 — «частью»), sent — его строк (заказ на
-// модерации); всё остальное о заказе (вопросы, проверка, этапы импортера, «Коды нанесены», импортер, «свободен») — пусто.
-// После приёмки строки 5 — она в принятых. Клиент видит тот же заказ со всеми строками и счётчиками.
+// Список заказов логиста: только заказ с его строками; rows — его строк (отклонённая им не в счёте), ждут его приёмки —
+// по его строкам, ход работы — по его кодам и от его кодов в строке (2 из 6 кодов строки 5 у него — строка целиком),
+// sent — его строк (заказ на модерации); всё остальное о заказе (вопросы, проверка, этапы импортера, «Коды нанесены»,
+// импортер, «свободен») — пусто. После приёмки строки 5 — она в принятых (accepted). Клиент видит тот же заказ со всеми строками и счётчиками.
 func TestMarkingCargoFilesList(t *testing.T) {
 	repo, id := cargoRowsOrder(t)
 	cargo := as(repo, shipCargo, repository.RoleCargo)
 	want := map[string]any{
-		"id": float64(id), "name": "заказ.xlsx", "rows": float64(1), "sent": float64(1), "cargoWaiting": float64(1), "cargoAccepted": float64(0),
-		"shipped": float64(0), "shippedPart": float64(1), "importer": float64(0), "importerPart": float64(0), "circulated": float64(0),
+		"id": float64(id), "name": "заказ.xlsx", "rows": float64(1), "sent": float64(1), "cargoWaiting": float64(1), "accepted": float64(0),
+		"acceptedPart": float64(0), "shipped": float64(1), "shippedPart": float64(0), "importer": float64(0), "importerPart": float64(0), "circulated": float64(0),
 		"circulatedPart": float64(0), "handed": float64(0), "handedPart": float64(0),
 		"ready": float64(0), "ask": float64(0), "checked": false, "remarks": float64(0), "checkedRows": float64(0), "processing": float64(0),
 		"received": float64(0), "rejected": float64(0), "applied": float64(0), "waiting": float64(0), "aiSkipped": false, "hasSource": false,
@@ -123,7 +123,7 @@ func TestMarkingCargoFilesList(t *testing.T) {
 
 	decodeShipment(t, markingSend(cargo, http.MethodPost, shipmentPath(1, "accept"), ""), http.StatusOK)
 	accepted := maps.Clone(want)
-	accepted["cargoWaiting"], accepted["cargoAccepted"] = float64(0), float64(1)
+	accepted["cargoWaiting"], accepted["accepted"] = float64(0), float64(1)
 	check("после приёмки строки 5", accepted)
 
 	// Клиент — по-прежнему все свои заказы и все строки этого.
@@ -296,7 +296,7 @@ func TestMarkingCargoRowShippedAgain(t *testing.T) {
 	if view := decodeMarks(t, markingGet(cargo, path)); len(view.Rows) != 2 || view.Rows[0].SourceRow != 5 || view.Rows[1].SourceRow != 6 {
 		t.Errorf("строки логиста: %+v", view.Rows)
 	}
-	if item := cargoListItem(t, cargo); item["rows"] != float64(2) || item["cargoWaiting"] != float64(2) || item["cargoAccepted"] != float64(0) {
+	if item := cargoListItem(t, cargo); item["rows"] != float64(2) || item["cargoWaiting"] != float64(2) || item["accepted"] != float64(0) {
 		t.Errorf("список: %v", item)
 	}
 }

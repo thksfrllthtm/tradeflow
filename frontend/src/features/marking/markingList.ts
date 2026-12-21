@@ -2,41 +2,42 @@ import { plural } from '@/shared/lib/plural'
 import { MarkingFileSummary, MarkingRow } from './markingApi'
 import { rowMatches } from './markingGroups'
 
-// Список заказов маркировок: девять этапов, статус и вкладка, внимание, поиск и сводные цифры — без React.
+// Список заказов маркировок: десять этапов, статус и вкладка, внимание, поиск и сводные цифры — без React.
 
-type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'sent' | 'processing' | 'received' | 'rejected' | 'returnedAt' | 'applied' | 'shipped' | 'importer' | 'circulated' | 'handed'>
+type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'sent' | 'processing' | 'received' | 'rejected' | 'returnedAt' | 'applied' | 'shipped' | 'accepted' | 'importer' | 'circulated' | 'handed'>
 
 // Названия этапов — заголовки колонок и начало подсказок.
-export const STAGE_TITLES = ['Создано заявок', 'Модерировано', 'Коды создаются', 'Коды получены', 'Коды нанесены', 'Коды высланы', 'У импортёра', 'Введены в оборот', 'У клиента']
+export const STAGE_TITLES = ['Создано заявок', 'Модерировано', 'Коды создаются', 'Коды получены', 'Коды нанесены', 'Отправлено логистике', 'Принято логистикой', 'У импортёра', 'Введено в оборот', 'У клиента']
 
 export type OrderStage = { done: number; total: number }
 export type OrderStatus = 'action' | 'done' | 'moderation' | 'work'
 
 export const stageDone = (stage: OrderStage) => stage.total > 0 && stage.done >= stage.total
 
-// Девять этапов «сделано/всего строк»; сделанное ограничено числом строк (рассинхрон не переполняет полоску).
+// Десять этапов «сделано/всего строк»; сделанное ограничено числом строк (рассинхрон не переполняет полоску).
 // «Модерировано» — строки на обработке, с кодами и отклонённые (отклонённая модерацию прошла, с отказом);
 // «Коды создаются» — накопительно, как остальные: на обработке и уже с кодами (с 2026-12-18; раньше — только на обработке); «Коды нанесены» — строки, коды которых
-// владелец отметил нанесёнными (applied). Этапы 6–9 — строки, все коды которых в передачах карго, приняты импортёром, введены в оборот, переданы клиенту.
+// владелец отметил нанесёнными (applied). Этапы 6–10 — строки, все коды которых в передачах логистике, приняты логистикой, приняты импортёром,
+// введены в оборот, переданы клиенту.
 export function orderStages(item: Order): OrderStage[] {
-  return [item.ready, item.processing + item.received + item.rejected, item.processing + item.received, item.received, item.applied, item.shipped, item.importer, item.circulated, item.handed]
+  return [item.ready, item.processing + item.received + item.rejected, item.processing + item.received, item.received, item.applied, item.shipped, item.accepted, item.importer, item.circulated, item.handed]
     .map((done) => ({ done: Math.max(0, Math.min(done, item.rows)), total: item.rows }))
 }
 
-// Логистике (cargo) — четыре этапа по её строкам: принято ею, у импортёра, введены в оборот, у клиента.
-export const CARGO_STAGE_TITLES = ['Принято', 'У импортёра', 'Введены в оборот', 'У клиента']
+// Логистике (cargo) — четыре этапа по её строкам: принято ею, у импортёра, введено в оборот, у клиента.
+export const CARGO_STAGE_TITLES = ['Принято', 'У импортёра', 'Введено в оборот', 'У клиента']
 
-type CargoOrder = Pick<MarkingFileSummary, 'rows' | 'cargoAccepted' | 'importer' | 'importerPart' | 'circulated' | 'circulatedPart' | 'handed' | 'handedPart'>
+type CargoOrder = Pick<MarkingFileSummary, 'rows' | 'accepted' | 'acceptedPart' | 'importer' | 'importerPart' | 'circulated' | 'circulatedPart' | 'handed' | 'handedPart'>
 
 export function cargoStages(item: CargoOrder): OrderStage[] {
-  return [item.cargoAccepted, item.importer, item.circulated, item.handed]
+  return [item.accepted, item.importer, item.circulated, item.handed]
     .map((done) => ({ done: Math.max(0, Math.min(done, item.rows)), total: item.rows }))
 }
 
 // Подсказки этапов логистики — как у клиента: «Название: сделано из всего строк» и частично дошедшие.
 export function cargoStageDetails(item: CargoOrder): string[] {
   const part = (count: number) => count > 0 ? `частично: ${count}` : ''
-  const extra = ['', part(item.importerPart), part(item.circulatedPart), part(item.handedPart)]
+  const extra = [part(item.acceptedPart), part(item.importerPart), part(item.circulatedPart), part(item.handedPart)]
   return cargoStages(item).map((stage, index) => [
     `${CARGO_STAGE_TITLES[index]}: ${stage.done} из ${stage.total} ${plural(stage.total, 'строки', 'строк', 'строк')}`,
     extra[index],
@@ -54,12 +55,12 @@ export const waitingRows = (item: Pick<MarkingFileSummary, 'waiting'>) => item.w
 export const orderReturned = (item: Pick<MarkingFileSummary, 'returnedAt' | 'sent'>) => item.returnedAt !== null && item.sent === 0
 
 // Подсказка каждого этапа: «Название: сделано из всего строк» и через « · » ненулевые подробности — возврат
-// на доработку у «Модерировано», отклонённые у «Коды получены», частично дошедшие у этапов 6–9. Вопросы и замечания
+// на доработку у «Модерировано», отклонённые у «Коды получены», частично дошедшие у этапов 6–10. Вопросы и замечания
 // здесь не пишутся — они в колонке «Внимание».
-export function stageDetails(item: Order & Pick<MarkingFileSummary, 'shippedPart' | 'importerPart' | 'circulatedPart' | 'handedPart'>): string[] {
+export function stageDetails(item: Order & Pick<MarkingFileSummary, 'shippedPart' | 'acceptedPart' | 'importerPart' | 'circulatedPart' | 'handedPart'>): string[] {
   const part = (count: number) => count > 0 ? `частично: ${count}` : ''
   const extra = ['', orderReturned(item) ? 'возвращён на доработку' : '', '', item.rejected > 0 ? `отклонено: ${item.rejected}` : '', '',
-    part(item.shippedPart), part(item.importerPart), part(item.circulatedPart), part(item.handedPart)]
+    part(item.shippedPart), part(item.acceptedPart), part(item.importerPart), part(item.circulatedPart), part(item.handedPart)]
   return orderStages(item).map((stage, index) => [
     `${STAGE_TITLES[index]}: ${stage.done} из ${stage.total} ${plural(stage.total, 'строки', 'строк', 'строк')}`,
     extra[index],
@@ -68,7 +69,7 @@ export function stageDetails(item: Order & Pick<MarkingFileSummary, 'shippedPart
 
 // Статус (он же вкладка), по приоритету: ждут ответа, есть замечания, отклонённые строки или возвращён на доработку
 // (ждёт действий владельца) → все строки созданы, модерированы и получили коды (маркировки получены; «Коды создаются»
-// и этапы 5–9 статус не меняют) → отправлено → в работе. Возвращённый не отправлен (sent = 0) — коды у него получены
+// и этапы 5–10 статус не меняют) → отправлено → в работе. Возвращённый не отправлен (sent = 0) — коды у него получены
 // быть не могут, «Маркировки получены» он не перебивает; с отклонёнными строками заказ «Маркировки получены» не бывает.
 export function orderStatus(item: Order & Pick<MarkingFileSummary, 'remarks'>): OrderStatus {
   if (orderReturned(item) || waitingRows(item) > 0 || item.remarks > 0 || item.rejected > 0) return 'action'
@@ -97,14 +98,14 @@ export function orderBadge(item: Order & Pick<MarkingFileSummary, 'remarks'>): {
 
 // Заказ для плашки статуса в шапке страницы файла — из её таблицы, по смыслу как строка списка с сервера (setRows и
 // summaryProgress): waiting — строк с вопросом, ready — без (отправленный — все), sent — все строки после отправки,
-// этапы — по статусам строк; remarks — неразобранных замечаний. Этапы 5–9 статус не меняют — 0.
+// этапы — по статусам строк; remarks — неразобранных замечаний. Этапы 5–10 статус не меняют — 0.
 export function pageOrder(rows: MarkingRow[], sent: boolean, returnedAt: string | null, remarks: number): Order & Pick<MarkingFileSummary, 'remarks'> {
   const stage = (name: MarkingRow['stage']) => rows.filter((row) => row.stage === name).length
   const waiting = rows.filter((row) => rowMatches(row, 'ask')).length
   return {
     rows: rows.length, ready: sent ? rows.length : rows.length - waiting, waiting, sent: sent ? rows.length : 0,
     processing: stage('processing'), received: stage('received'), rejected: stage('rejected'), returnedAt, remarks,
-    applied: 0, shipped: 0, importer: 0, circulated: 0, handed: 0,
+    applied: 0, shipped: 0, accepted: 0, importer: 0, circulated: 0, handed: 0,
   }
 }
 

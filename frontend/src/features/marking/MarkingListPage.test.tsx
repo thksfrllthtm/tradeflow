@@ -36,7 +36,7 @@ const local = (...parts: [number, number, number, number, number]) => new Date(.
 const summary = (extra: Partial<MarkingFileSummary> & { id: number; name: string }): MarkingFileSummary => ({
   sheet: '', rows: 1, ready: 1, waiting: Math.max(0, (extra.rows ?? 1) - (extra.ready ?? 1)), ask: 0, checked: false, remarks: 0, checkedRows: 0, sent: 0, processing: 0, received: 0,
   rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Создатель', clientId: 3, clientName: 'Alina', createdAt: local(2026, 10, 28, 10, 0), updatedAt: '', aiSkipped: false,
-  shipped: 0, shippedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, cargoAccepted: 0, importerId: null, importerName: '', free: false, ...extra,
+  shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, importerId: null, importerName: '', free: false, ...extra,
 })
 
 // Новые сверху: нужно действие; в работе; на модерации; маркировки получены (прошлый год, клиента нет).
@@ -191,13 +191,13 @@ describe('MarkingListPage', () => {
   })
 
   describe('строки', () => {
-    it('столбцы: №, Клиент, Импортер, Файл, девять этапов, Внимание, Статус, удаление; легенды в подвале нет', async () => {
+    it('столбцы: №, Клиент, Импортёр, Файл, десять этапов, Внимание, Статус, удаление; легенды в подвале нет', async () => {
       await openList()
 
       const heads = screen.getAllByRole('columnheader')
-      expect(heads.map((head) => head.textContent?.replace(/\u00AD/g, ''))).toEqual(['№', 'Клиент', 'Импортер', 'Файл', 'Создано заявок', 'Модерировано', 'Коды создаются',
-        'Коды получены', 'Коды нанесены', 'Коды высланы', 'У импортёра', 'Введены в оборот', 'У клиента', 'Внимание', 'Статус', ''])
-      expect(heads[15].getAttribute('aria-label')).toBe('Удаление')
+      expect(heads.map((head) => head.textContent?.replace(/\u00AD/g, ''))).toEqual(['№', 'Клиент', 'Импортёр', 'Файл', 'Создано заявок', 'Модерировано', 'Коды создаются',
+        'Коды получены', 'Коды нанесены', 'Отправлено логистике', 'Принято логистикой', 'У импортёра', 'Введено в оборот', 'У клиента', 'Внимание', 'Статус', ''])
+      expect(heads[16].getAttribute('aria-label')).toBe('Удаление')
       expect(document.querySelector('.mkl-legend')).toBeNull()
     })
 
@@ -232,18 +232,18 @@ describe('MarkingListPage', () => {
     it('этапы: в каждой ячейке число строк, полоска и процент; подсказка — подробности этапа без вопросов и замечаний', async () => {
       await openList()
 
-      expect(stageCells('заказ.xlsx')).toEqual(['410 93%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%'])
+      expect(stageCells('заказ.xlsx')).toEqual(['410 93%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%'])
       expect(stageTips('заказ.xlsx')[0]).toBe('Создано заявок: 410 из 443 строк')
       // «Коды нанесены» — applied.
-      expect(stageCells('старый.xls')).toEqual(['5 100%', '5 100%', '5 100%', '5 100%', '2 40%', '0 0%', '0 0%', '0 0%', '0 0%'])
+      expect(stageCells('старый.xls')).toEqual(['5 100%', '5 100%', '5 100%', '5 100%', '2 40%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%'])
       // Полоски — с подробной подписью этапа (stageDetails); подсказка при наведении — тот же текст.
       const bars = within(row('Ёлки.xlsx')).getAllByRole('progressbar')
       expect(bars.map((bar) => bar.getAttribute('aria-label'))).toEqual([
         'Создано заявок: 316 из 316 строк', 'Модерировано: 0 из 316 строк', 'Коды создаются: 0 из 316 строк', 'Коды получены: 0 из 316 строк', 'Коды нанесены: 0 из 316 строк',
-        'Коды высланы: 0 из 316 строк', 'У импортёра: 0 из 316 строк', 'Введены в оборот: 0 из 316 строк', 'У клиента: 0 из 316 строк',
+        'Отправлено логистике: 0 из 316 строк', 'Принято логистикой: 0 из 316 строк', 'У импортёра: 0 из 316 строк', 'Введено в оборот: 0 из 316 строк', 'У клиента: 0 из 316 строк',
       ])
       expect(stageTips('Ёлки.xlsx')).toEqual(bars.map((bar) => bar.getAttribute('aria-label')))
-      expect(bars.map((bar) => bar.className)).toEqual(Array(9).fill('progress ok'))
+      expect(bars.map((bar) => bar.className)).toEqual(Array(10).fill('progress ok'))
     })
 
     it('процент: 100% — только пройденный целиком этап, начатый — не меньше 1%', async () => {
@@ -744,7 +744,7 @@ describe('MarkingListPage: закрепление заказов за импор
 
       expect(screen.getByRole('table')).toBeTruthy()
       expect(screen.queryByText('Перетащите Excel поставщика сюда')).toBeNull()
-      expect(document.querySelector('tbody td')?.getAttribute('colspan')).toBe('16')
+      expect(document.querySelector('tbody td')?.getAttribute('colspan')).toBe('17')
     })
 
     it('смена списка — на первую страницу', async () => {
@@ -757,12 +757,12 @@ describe('MarkingListPage: закрепление заказов за импор
       expect(numbers()[0]).toBe('1')
     })
 
-    it('столбец «Импортер» после «Клиент»: имя (своё — с «(вы)»), «Свободен» со ссылкой «Взять в работу», иначе «—»', async () => {
+    it('столбец «Импортёр» после «Клиент»: имя (своё — с «(вы)»), «Свободен» со ссылкой «Взять в работу», иначе «—»', async () => {
       const { user } = await openList(petr, 'свой.xlsx')
       await user.click(scope('Все'))
 
       const heads = screen.getAllByRole('columnheader').map((head) => head.firstChild?.textContent ?? '')
-      expect(heads.slice(1, 4)).toEqual(['Клиент', 'Импортер', 'Файл'])
+      expect(heads.slice(1, 4)).toEqual(['Клиент', 'Импортёр', 'Файл'])
       expect(importerCell('свой.xlsx').textContent).toBe('Пётр (вы)')
       expect(importerCell('свой.xlsx').querySelector('.dir-none')?.textContent).toBe(' (вы)')
       expect(importerCell('чужой.xlsx').textContent).toBe('Иван')
@@ -809,14 +809,37 @@ describe('MarkingListPage: закрепление заказов за импор
     })
   })
 
-  it('клиент, поставщик и модератор: ни переключателя, ни столбца «Импортер» — все заказы', async () => {
+  it('клиент, поставщик и модератор: ни переключателя, ни столбца «Импортёр» — все заказы', async () => {
     for (const actor of [{ ...admin, id: 3, role: 'client' }, { ...admin, id: 3, role: 'supplier' }, { ...admin, id: 3, role: 'moderator' }] as User[]) {
       await openList(actor, 'свой.xlsx')
       expect(scopeGroup()).toBeNull()
-      expect(screen.getAllByRole('columnheader').map((head) => head.textContent)).not.toContain('Импортер')
+      expect(screen.getAllByRole('columnheader').map((head) => head.textContent)).not.toContain('Импортёр')
       expect(document.querySelector('.mkl-importer-col')).toBeNull()
       expect(bodyRows()).toHaveLength(5)
       expect(employees).not.toHaveBeenCalled()
+      cleanup()
+    }
+  })
+
+  it('клиент и поставщик: «Принято логистикой» — между «Отправлено логистике» и «У импортёра», по accepted, подсказка «частично» по acceptedPart', async () => {
+    files.mockResolvedValue([summary({ id: 6, name: 'партия.xlsx', createdBy: 3, rows: 4, ready: 4, checkedRows: 4, sent: 4, received: 4, applied: 4,
+      shipped: 4, accepted: 3, acceptedPart: 1, importer: 1, importerPart: 2 })])
+    for (const actor of [{ ...admin, id: 3, role: 'client' }, { ...admin, id: 3, role: 'supplier' }] as User[]) {
+      await openList(actor, 'партия.xlsx')
+      const heads = screen.getAllByRole('columnheader').map((head) => head.textContent?.replace(/\u00AD/g, ''))
+      expect(heads.slice(7, 12)).toEqual(['Коды нанесены', 'Отправлено логистике', 'Принято логистикой', 'У импортёра', 'Введено в оборот'])
+      expect(stageCells('партия.xlsx').slice(5)).toEqual(['4 100%', '3 75%', '1 25%', '0 0%', '0 0%'])
+      expect(stageTips('партия.xlsx').slice(5, 8)).toEqual(['Отправлено логистике: 4 из 4 строк', 'Принято логистикой: 3 из 4 строк · частично: 1', 'У импортёра: 1 из 4 строк · частично: 2'])
+      for (const old of ['Коды высланы', 'Введены в оборот', 'В обороте', 'Передано клиенту']) expect(document.querySelector('table')?.textContent).not.toContain(old)
+      cleanup()
+    }
+  })
+
+  it('подзаголовок «Excel поставщика → таблица для загрузки на m-ark.asia» — администратору, импортеру и модератору; клиенту, поставщику и логисту — нет', async () => {
+    const subtitle = 'Excel поставщика → таблица для загрузки на m-ark.asia'
+    for (const [role, shown] of [['admin', true], ['importer', true], ['moderator', true], ['client', false], ['supplier', false], ['cargo', false]] as const) {
+      await openList({ ...admin, id: 8, role }, 'свой.xlsx')
+      expect(screen.queryByText(subtitle) !== null, role).toBe(shown)
       cleanup()
     }
   })
@@ -890,15 +913,15 @@ describe('MarkingListPage: логистика (cargo)', () => {
   const cargo: User = { ...admin, role: 'cargo' }
   // Заказ 21: 5 строк логистики, 2 ждут приёмки, 3 принято, у импортёра 1 (и 1 частично); заказ 20: всё принято, 1 у клиента.
   const cargoList = () => [
-    summary({ id: 21, name: 'кеды.xlsx', clientName: 'ИП Сёмин', rows: 5, ready: 5, checkedRows: 5, sent: 5, received: 5, cargoWaiting: 2, cargoAccepted: 3, importer: 1, importerPart: 1 }),
-    summary({ id: 20, name: 'сапоги.xlsx', rows: 2, ready: 2, checkedRows: 2, sent: 2, received: 2, cargoAccepted: 2, importer: 2, circulated: 2, handed: 1, handedPart: 1, createdAt: local(2026, 10, 27, 18, 30) }),
+    summary({ id: 21, name: 'кеды.xlsx', clientName: 'ИП Сёмин', rows: 5, ready: 5, checkedRows: 5, sent: 5, received: 5, cargoWaiting: 2, accepted: 3, importer: 1, importerPart: 1 }),
+    summary({ id: 20, name: 'сапоги.xlsx', rows: 2, ready: 2, checkedRows: 2, sent: 2, received: 2, accepted: 2, importer: 2, circulated: 2, handed: 1, handedPart: 1, createdAt: local(2026, 10, 27, 18, 30) }),
   ]
 
-  it('8 колонок: №, Клиент, Файл, Принято, У импортёра, Введены в оборот, У клиента, Статус — без «Внимания» и удаления', async () => {
+  it('8 колонок: №, Клиент, Файл, Принято, У импортёра, Введено в оборот, У клиента, Статус — без «Внимания» и удаления', async () => {
     files.mockResolvedValue(cargoList())
     await openList(cargo, 'кеды.xlsx')
 
-    expect(screen.getAllByRole('columnheader').map((head) => head.textContent?.replace(/\u00AD/g, ''))).toEqual(['№', 'Клиент', 'Файл', 'Принято', 'У импортёра', 'Введены в оборот', 'У клиента', 'Статус'])
+    expect(screen.getAllByRole('columnheader').map((head) => head.textContent?.replace(/\u00AD/g, ''))).toEqual(['№', 'Клиент', 'Файл', 'Принято', 'У импортёра', 'Введено в оборот', 'У клиента', 'Статус'])
     expect([...row('кеды.xlsx').cells].map((td) => td.className)).toEqual(['mkl-num-col', 'mkl-client-col', 'mkl-file-col', 'mkl-stage-col', 'mkl-stage-col', 'mkl-stage-col', 'mkl-stage-col', 'mkl-state-col'])
     expect(row('кеды.xlsx').querySelector('td.mkl-client-col')?.textContent).toBe('ИП Сёмин')
     expect(within(row('кеды.xlsx')).getByText('5 строк · 28.11, 10:00')).toBeTruthy()
@@ -906,13 +929,13 @@ describe('MarkingListPage: логистика (cargo)', () => {
     expect(screen.queryByRole('button', { name: 'Удалить заказ' })).toBeNull()
   })
 
-  it('этапы — по строкам логистики: принято (cargoAccepted), у импортёра, в обороте, у клиента; подсказки с частями', async () => {
+  it('этапы — по строкам логистики: принято (accepted), у импортёра, введено в оборот, у клиента; подсказки с частями', async () => {
     files.mockResolvedValue(cargoList())
     await openList(cargo, 'кеды.xlsx')
 
     expect(stageCells('кеды.xlsx')).toEqual(['3 60%', '1 20%', '0 0%', '0 0%'])
     expect(stageCells('сапоги.xlsx')).toEqual(['2 100%', '2 100%', '2 100%', '1 50%'])
-    expect(stageTips('кеды.xlsx')).toEqual(['Принято: 3 из 5 строк', 'У импортёра: 1 из 5 строк · частично: 1', 'Введены в оборот: 0 из 5 строк', 'У клиента: 0 из 5 строк'])
+    expect(stageTips('кеды.xlsx')).toEqual(['Принято: 3 из 5 строк', 'У импортёра: 1 из 5 строк · частично: 1', 'Введено в оборот: 0 из 5 строк', 'У клиента: 0 из 5 строк'])
   })
 
   it('статус: строки ждут приёмки — «Ждёт приёмки: N» (warn), иначе «Принято» (ok)', async () => {
@@ -948,6 +971,17 @@ describe('MarkingListPage: логистика (cargo)', () => {
     await user.type(screen.getByLabelText('Поиск заказов'), 'Сёмин')
 
     expect(bodyRows()).toEqual(['кеды.xlsx'])
+  })
+
+  it('«Принято» — частично принятые строки (acceptedPart) в подсказке; этапов клиента («Отправлено логистике», «Принято логистикой») нет', async () => {
+    files.mockResolvedValue([summary({ id: 22, name: 'туфли.xlsx', rows: 4, ready: 4, checkedRows: 4, sent: 4, received: 4, cargoWaiting: 1, shipped: 4, accepted: 2, acceptedPart: 1 })])
+    await openList(cargo, 'туфли.xlsx')
+
+    expect(stageCells('туфли.xlsx')).toEqual(['2 50%', '0 0%', '0 0%', '0 0%'])
+    expect(stageTips('туфли.xlsx')[0]).toBe('Принято: 2 из 4 строк · частично: 1')
+    const heads = screen.getAllByRole('columnheader').map((head) => head.textContent?.replace(/\u00AD/g, ''))
+    expect(heads).not.toContain('Отправлено логистике')
+    expect(heads).not.toContain('Принято логистикой')
   })
 
   it('пустой список — «Передач от клиентов пока нет» на всю ширину таблицы', async () => {

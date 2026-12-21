@@ -87,21 +87,23 @@ type MarkingFileSummary struct {
 	// AISkipped — последнюю проверку ИИ сделал не целиком (check_ai.skipped > 0); клиенту сервис ставит false.
 	AISkipped bool `json:"aiSkipped" gorm:"column:ai_skipped"`
 	// Shipped — строк, у которых все коды в передачах карго; ShippedPart — строк, у которых в передачах часть кодов.
-	// Importer, ImporterPart — то же для кодов у импортёра (в принятых им передачах от карго); Circulated,
-	// CirculatedPart — для введённых в оборот; Handed, HandedPart — для переданных клиенту. Колонок нет, заполняет сервис
-	// (MarkingRowsProgress); клиенту, пока маркировки не открыты, — 0 (marking.Service.Files).
+	// Accepted, AcceptedPart — то же для кодов, принятых логистикой (ушедшие импортёру — тоже); Importer, ImporterPart —
+	// для кодов у импортёра (в принятых им передачах от карго); Circulated, CirculatedPart — для введённых в оборот;
+	// Handed, HandedPart — для переданных клиенту. Колонок нет, заполняет сервис (MarkingRowsProgress); клиенту, пока
+	// маркировки не открыты, — 0 (marking.Service.Files).
 	Shipped        int `json:"shipped" gorm:"-"`
 	ShippedPart    int `json:"shippedPart" gorm:"-"`
+	Accepted       int `json:"accepted" gorm:"-"`
+	AcceptedPart   int `json:"acceptedPart" gorm:"-"`
 	Importer       int `json:"importer" gorm:"-"`
 	ImporterPart   int `json:"importerPart" gorm:"-"`
 	Circulated     int `json:"circulated" gorm:"-"`
 	CirculatedPart int `json:"circulatedPart" gorm:"-"`
 	Handed         int `json:"handed" gorm:"-"`
 	HandedPart     int `json:"handedPart" gorm:"-"`
-	// CargoWaiting, CargoAccepted — у логиста (Rows — его строки заказа) строк, которые ждут его приёмки и которые он
-	// принял; колонок нет, заполняет сервис (marking.Service.Files), остальным — 0.
-	CargoWaiting  int `json:"cargoWaiting" gorm:"-"`
-	CargoAccepted int `json:"cargoAccepted" gorm:"-"`
+	// CargoWaiting — у логиста (Rows — его строки заказа) строк, которые ждут его приёмки (принятые — Accepted); колонки
+	// нет, заполняет сервис (marking.Service.Files), остальным — 0.
+	CargoWaiting int `json:"cargoWaiting" gorm:"-"`
 	// Applied — строк с отметкой «Коды нанесены»; колонки нет, заполняет сервис (MarkingRowsApplied), клиенту, пока
 	// маркировки не открыты, — 0.
 	Applied int `json:"applied" gorm:"-"`

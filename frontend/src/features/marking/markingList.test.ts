@@ -6,20 +6,20 @@ import { CARGO_STAGE_TITLES, cargoBadge, cargoStageDetails, cargoStages, orderAt
 const item = (extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
   id: 1, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 10, ready: 10, waiting: Math.max(0, (extra.rows ?? 10) - (extra.ready ?? 10)), ask: 0, checked: false, remarks: 0,
   checkedRows: 0, sent: 0, processing: 0, received: 0, rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina', clientId: 3, clientName: 'Alina',
-  createdAt: '2026-11-28T10:00:00Z', updatedAt: '2026-11-28T10:00:00Z', aiSkipped: false, shipped: 0, shippedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, cargoAccepted: 0, importerId: null, importerName: '', free: false, ...extra,
+  createdAt: '2026-11-28T10:00:00Z', updatedAt: '2026-11-28T10:00:00Z', aiSkipped: false, shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, importerId: null, importerName: '', free: false, ...extra,
 })
 // Все строки созданы, модерированы и получили коды (маркировки получены), карго ничего не отправлено.
 const finished = (rows = 10) => item({ rows, ready: rows, checkedRows: rows, sent: rows, processing: rows, received: rows })
 
 describe('orderStages', () => {
-  it('девять этапов «сделано/всего строк»: создано, модерировано, коды создаются, получены, нанесены (applied), высланы, у импортёра, в обороте, у клиента', () => {
-    expect(orderStages(item({ rows: 316, ready: 279, checkedRows: 6, sent: 6, processing: 3, received: 2, rejected: 1, applied: 2, shipped: 1, shippedPart: 1 }))).toEqual([
+  it('десять этапов «сделано/всего строк»: создано, модерировано, коды создаются, получены, нанесены (applied), отправлено логистике, принято логистикой, у импортёра, введено в оборот, у клиента', () => {
+    expect(orderStages(item({ rows: 316, ready: 279, checkedRows: 6, sent: 6, processing: 3, received: 2, rejected: 1, applied: 2, shipped: 1, shippedPart: 1, accepted: 1 }))).toEqual([
       { done: 279, total: 316 }, { done: 6, total: 316 }, { done: 5, total: 316 }, { done: 2, total: 316 },
-      { done: 2, total: 316 }, { done: 1, total: 316 }, { done: 0, total: 316 }, { done: 0, total: 316 }, { done: 0, total: 316 },
+      { done: 2, total: 316 }, { done: 1, total: 316 }, { done: 1, total: 316 }, { done: 0, total: 316 }, { done: 0, total: 316 }, { done: 0, total: 316 },
     ])
-    // Этапы 6–9 — строки, все коды которых дошли; части в «сделано» не входят.
-    expect(orderStages({ ...finished(), shipped: 8, importer: 5, circulated: 4, handed: 3 }).slice(5))
-      .toEqual([{ done: 8, total: 10 }, { done: 5, total: 10 }, { done: 4, total: 10 }, { done: 3, total: 10 }])
+    // Этапы 6–10 — строки, все коды которых дошли; части в «сделано» не входят.
+    expect(orderStages({ ...finished(), shipped: 8, accepted: 6, importer: 5, circulated: 4, handed: 3 }).slice(5))
+      .toEqual([{ done: 8, total: 10 }, { done: 6, total: 10 }, { done: 5, total: 10 }, { done: 4, total: 10 }, { done: 3, total: 10 }])
   })
 
   it('«Коды создаются» — накопительно: на обработке и уже с кодами', () => {
@@ -38,9 +38,9 @@ describe('orderStages', () => {
 })
 
 describe('этапы и статус логистики (cargo)', () => {
-  it('четыре этапа «сделано/всего строк»: принято логистикой, у импортёра, в обороте, у клиента; части в «сделано» не входят', () => {
-    expect(CARGO_STAGE_TITLES).toEqual(['Принято', 'У импортёра', 'Введены в оборот', 'У клиента'])
-    expect(cargoStages(item({ rows: 6, cargoAccepted: 5, cargoWaiting: 1, importer: 3, importerPart: 1, circulated: 2, circulatedPart: 2, handed: 1, handedPart: 1 })))
+  it('четыре этапа «сделано/всего строк»: принято логистикой, у импортёра, введено в оборот, у клиента; части в «сделано» не входят', () => {
+    expect(CARGO_STAGE_TITLES).toEqual(['Принято', 'У импортёра', 'Введено в оборот', 'У клиента'])
+    expect(cargoStages(item({ rows: 6, accepted: 5, cargoWaiting: 1, importer: 3, importerPart: 1, circulated: 2, circulatedPart: 2, handed: 1, handedPart: 1 })))
       .toEqual([{ done: 5, total: 6 }, { done: 3, total: 6 }, { done: 2, total: 6 }, { done: 1, total: 6 }])
     // Этапы клиента логистике не нужны: модерация, нанесение и отправка на её этапы не влияют.
     expect(cargoStages(item({ rows: 4, ready: 4, checkedRows: 4, sent: 4, received: 4, applied: 4, shipped: 4 })))
@@ -48,20 +48,20 @@ describe('этапы и статус логистики (cargo)', () => {
   })
 
   it('сделано больше строк (рассинхрон) или меньше нуля — в пределах 0…строк', () => {
-    expect(cargoStages(item({ rows: 3, cargoAccepted: 5, importer: -1, circulated: 3, handed: 9 })))
+    expect(cargoStages(item({ rows: 3, accepted: 5, importer: -1, circulated: 3, handed: 9 })))
       .toEqual([{ done: 3, total: 3 }, { done: 0, total: 3 }, { done: 3, total: 3 }, { done: 3, total: 3 }])
   })
 
-  it('подсказки: «Этап: N из M строк», у дошедших частично — «частично: K»; у «Принято» частей нет', () => {
-    expect(cargoStageDetails(item({ rows: 5, cargoAccepted: 4, importer: 2, importerPart: 1, circulated: 1, circulatedPart: 0, handed: 0, handedPart: 2 }))).toEqual([
-      'Принято: 4 из 5 строк', 'У импортёра: 2 из 5 строк · частично: 1', 'Введены в оборот: 1 из 5 строк', 'У клиента: 0 из 5 строк · частично: 2',
+  it('подсказки: «Этап: N из M строк», у дошедших частично — «частично: K»; и у «Принято»', () => {
+    expect(cargoStageDetails(item({ rows: 5, accepted: 4, acceptedPart: 1, importer: 2, importerPart: 1, circulated: 1, circulatedPart: 0, handed: 0, handedPart: 2 }))).toEqual([
+      'Принято: 4 из 5 строк · частично: 1', 'У импортёра: 2 из 5 строк · частично: 1', 'Введено в оборот: 1 из 5 строк', 'У клиента: 0 из 5 строк · частично: 2',
     ])
-    expect(cargoStageDetails(item({ rows: 1, cargoAccepted: 1 }))[0]).toBe('Принято: 1 из 1 строки')
+    expect(cargoStageDetails(item({ rows: 1, accepted: 1 }))[0]).toBe('Принято: 1 из 1 строки')
   })
 
   it('статус: есть строки, ждущие приёмки, — «Ждёт приёмки: N» (warn), иначе «Принято» (ok)', () => {
-    expect(cargoBadge(item({ cargoWaiting: 3, cargoAccepted: 2 }))).toEqual({ tone: 'warn', label: 'Ждёт приёмки: 3' })
-    expect(cargoBadge(item({ cargoWaiting: 0, cargoAccepted: 2 }))).toEqual({ tone: 'ok', label: 'Принято' })
+    expect(cargoBadge(item({ cargoWaiting: 3, accepted: 2 }))).toEqual({ tone: 'warn', label: 'Ждёт приёмки: 3' })
+    expect(cargoBadge(item({ cargoWaiting: 0, accepted: 2 }))).toEqual({ tone: 'ok', label: 'Принято' })
     expect(cargoBadge(item())).toEqual({ tone: 'ok', label: 'Принято' })
   })
 })
@@ -73,7 +73,7 @@ describe('orderStatus', () => {
     expect(orderStatus({ ...finished(), remarks: 2 })).toBe('action')
   })
 
-  it('все строки созданы, модерированы и получили коды — «Маркировки получены»; «проверено», «Коды создаются» и «Коды нанесены» и этапы 6–9 на это не влияют', () => {
+  it('все строки созданы, модерированы и получили коды — «Маркировки получены»; «проверено», «Коды создаются» и «Коды нанесены» и этапы 6–10 на это не влияют', () => {
     expect(orderStatus(finished())).toBe('done')
     expect(orderStatus({ ...finished(), shipped: 0 })).toBe('done')
     expect(orderStatus({ ...finished(), shipped: 10 })).toBe('done')
@@ -147,7 +147,7 @@ describe('pageOrder', () => {
   const row = (sourceRow: number, ask = false, stage?: MarkingRow['stage']): MarkingRow => ({
     sourceRow, stage, cells: { brand: { source: 'Nike', value: 'Nike', status: 'ok' }, gender: { source: '', value: '', status: ask ? 'ask' : 'ok' } },
   })
-  const zero = { applied: 0, shipped: 0, importer: 0, circulated: 0, handed: 0 }
+  const zero = { applied: 0, shipped: 0, accepted: 0, importer: 0, circulated: 0, handed: 0 }
 
   it('черновик с вопросами: waiting — строк с вопросом, ready — без; не отправлен — sent 0', () => {
     expect(pageOrder([row(2, true), row(3, true), row(4), row(5)], false, null, 1)).toEqual({
@@ -181,10 +181,10 @@ describe('waitingRows', () => {
 })
 
 describe('stageDetails', () => {
-  it('«Название: сделано из всего строк» по девяти этапам; вопросы и замечания не пишутся', () => {
+  it('«Название: сделано из всего строк» по десяти этапам; вопросы и замечания не пишутся', () => {
     expect(stageDetails(item({ rows: 5, ready: 3, remarks: 2 }))).toEqual([
       'Создано заявок: 3 из 5 строк', 'Модерировано: 0 из 5 строк', 'Коды создаются: 0 из 5 строк', 'Коды получены: 0 из 5 строк', 'Коды нанесены: 0 из 5 строк',
-      'Коды высланы: 0 из 5 строк', 'У импортёра: 0 из 5 строк', 'Введены в оборот: 0 из 5 строк', 'У клиента: 0 из 5 строк',
+      'Отправлено логистике: 0 из 5 строк', 'Принято логистикой: 0 из 5 строк', 'У импортёра: 0 из 5 строк', 'Введено в оборот: 0 из 5 строк', 'У клиента: 0 из 5 строк',
     ])
   })
 
@@ -193,13 +193,13 @@ describe('stageDetails', () => {
       .toEqual(['Создано заявок: 1 из 1 строки', 'Модерировано: 0 из 1 строки · возвращён на доработку'])
   })
 
-  it('«Коды получены» — «отклонено: N», этапы 6–9 — «частично: N»; нулевые подробности не пишутся', () => {
+  it('«Коды получены» — «отклонено: N», этапы 6–10 — «частично: N»; нулевые подробности не пишутся', () => {
     const sent = { rows: 5, ready: 5, checkedRows: 5, sent: 5, waiting: 0 }
-    expect(stageDetails(item({ ...sent, processing: 2, received: 2, rejected: 1, shipped: 1, shippedPart: 1, importerPart: 1, circulatedPart: 2, handedPart: 3 })).slice(2))
-      .toEqual(['Коды создаются: 4 из 5 строк', 'Коды получены: 2 из 5 строк · отклонено: 1', 'Коды нанесены: 0 из 5 строк', 'Коды высланы: 1 из 5 строк · частично: 1',
-        'У импортёра: 0 из 5 строк · частично: 1', 'Введены в оборот: 0 из 5 строк · частично: 2', 'У клиента: 0 из 5 строк · частично: 3'])
-    expect(stageDetails(item({ ...sent, received: 5, applied: 5, shipped: 5, importer: 5, circulated: 5, handed: 5 })).slice(3))
-      .toEqual(['Коды получены: 5 из 5 строк', 'Коды нанесены: 5 из 5 строк', 'Коды высланы: 5 из 5 строк', 'У импортёра: 5 из 5 строк', 'Введены в оборот: 5 из 5 строк', 'У клиента: 5 из 5 строк'])
+    expect(stageDetails(item({ ...sent, processing: 2, received: 2, rejected: 1, shipped: 1, shippedPart: 1, acceptedPart: 1, importerPart: 1, circulatedPart: 2, handedPart: 3 })).slice(2))
+      .toEqual(['Коды создаются: 4 из 5 строк', 'Коды получены: 2 из 5 строк · отклонено: 1', 'Коды нанесены: 0 из 5 строк', 'Отправлено логистике: 1 из 5 строк · частично: 1', 'Принято логистикой: 0 из 5 строк · частично: 1',
+        'У импортёра: 0 из 5 строк · частично: 1', 'Введено в оборот: 0 из 5 строк · частично: 2', 'У клиента: 0 из 5 строк · частично: 3'])
+    expect(stageDetails(item({ ...sent, received: 5, applied: 5, shipped: 5, accepted: 5, importer: 5, circulated: 5, handed: 5 })).slice(3))
+      .toEqual(['Коды получены: 5 из 5 строк', 'Коды нанесены: 5 из 5 строк', 'Отправлено логистике: 5 из 5 строк', 'Принято логистикой: 5 из 5 строк', 'У импортёра: 5 из 5 строк', 'Введено в оборот: 5 из 5 строк', 'У клиента: 5 из 5 строк'])
   })
 })
 

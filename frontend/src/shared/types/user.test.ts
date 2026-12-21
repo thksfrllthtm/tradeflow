@@ -34,7 +34,7 @@ describe('импортер', () => {
     expect(canUtilFee(importer)).toBe(false)
     expect(canTranslate(importer)).toBe(false)
     expect(canUseNCT(importer)).toBe(false)
-    expect(roleLabels.importer).toBe('Импортер')
+    expect(roleLabels.importer).toBe('Импортёр')
   })
   it('у администратора и инвойсера эти разделы остаются', () => {
     for (const role of ['admin', 'invoicer'] as const) {

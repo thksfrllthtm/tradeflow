@@ -261,17 +261,17 @@ describe('rowStage', () => {
 
   it('полученная строка — по самому дальнему шагу кодов: часть — «Шаг N/M» (info), все — «Шаг» (ok); пути нет — «Получена»', () => {
     const received = { ...filled, stage: 'received' as const, marks: 6 }
-    const path = (shipped: number, importer = 0, circulated = 0, handed = 0) => ({ shipped, importer, circulated, handed })
+    const path = (shipped: number, importer = 0, circulated = 0, handed = 0) => ({ shipped, accepted: importer, importer, circulated, handed })
     expect(rowStage(received, true)).toEqual({ label: 'Получена', tone: 'ok' })
     expect(rowStage(received, true, undefined, path(0))).toEqual({ label: 'Получена', tone: 'ok' })
     expect(rowStage(received, true, undefined, path(2))).toEqual({ label: 'Отправлено логистике 2/6', tone: 'info' })
     expect(rowStage(received, true, undefined, path(6))).toEqual({ label: 'Отправлено логистике', tone: 'ok' })
     expect(rowStage(received, true, undefined, path(6, 3))).toEqual({ label: 'У импортёра 3/6', tone: 'info' })
     expect(rowStage(received, true, undefined, path(6, 6))).toEqual({ label: 'У импортёра', tone: 'ok' })
-    expect(rowStage(received, true, undefined, path(6, 6, 1))).toEqual({ label: 'В обороте 1/6', tone: 'info' })
-    expect(rowStage(received, true, undefined, path(6, 6, 6))).toEqual({ label: 'В обороте', tone: 'ok' })
-    expect(rowStage(received, true, undefined, path(6, 6, 6, 4))).toEqual({ label: 'Передано клиенту 4/6', tone: 'info' })
-    expect(rowStage(received, true, undefined, path(6, 6, 6, 6))).toEqual({ label: 'Передано клиенту', tone: 'ok' })
+    expect(rowStage(received, true, undefined, path(6, 6, 1))).toEqual({ label: 'Введено в оборот 1/6', tone: 'info' })
+    expect(rowStage(received, true, undefined, path(6, 6, 6))).toEqual({ label: 'Введено в оборот', tone: 'ok' })
+    expect(rowStage(received, true, undefined, path(6, 6, 6, 4))).toEqual({ label: 'У клиента 4/6', tone: 'info' })
+    expect(rowStage(received, true, undefined, path(6, 6, 6, 6))).toEqual({ label: 'У клиента', tone: 'ok' })
     // Путь у неполученной строки не важен.
     expect(rowStage({ ...received, stage: 'processing' }, true, undefined, path(6, 6, 6, 6))).toEqual({ label: 'На обработке', tone: 'info' })
   })
@@ -279,8 +279,23 @@ describe('rowStage', () => {
   it('коды нанесены (applied), логистике не отправлены — «Коды нанесены»; отправленные — по пути кодов', () => {
     const applied = { ...filled, stage: 'received' as const, marks: 6, applied: true }
     expect(rowStage(applied, true)).toEqual({ label: 'Коды нанесены', tone: 'ok' })
-    expect(rowStage(applied, true, undefined, { shipped: 0, importer: 0, circulated: 0, handed: 0 })).toEqual({ label: 'Коды нанесены', tone: 'ok' })
-    expect(rowStage(applied, true, undefined, { shipped: 2, importer: 0, circulated: 0, handed: 0 })).toEqual({ label: 'Отправлено логистике 2/6', tone: 'info' })
+    expect(rowStage(applied, true, undefined, { shipped: 0, accepted: 0, importer: 0, circulated: 0, handed: 0 })).toEqual({ label: 'Коды нанесены', tone: 'ok' })
+    expect(rowStage(applied, true, undefined, { shipped: 2, accepted: 0, importer: 0, circulated: 0, handed: 0 })).toEqual({ label: 'Отправлено логистике 2/6', tone: 'info' })
+  })
+
+  it('логистика приняла коды — «Принято логистикой» (все — ok, часть — N/M); импортёр принял хоть один — «У импортёра»', () => {
+    const received = { ...filled, stage: 'received' as const, marks: 6, applied: true }
+    const path = (shipped: number, accepted: number, importer = 0) => ({ shipped, accepted, importer, circulated: 0, handed: 0 })
+    expect(rowStage(received, true, undefined, path(6, 6))).toEqual({ label: 'Принято логистикой', tone: 'ok' })
+    expect(rowStage(received, true, undefined, path(6, 4))).toEqual({ label: 'Принято логистикой 4/6', tone: 'info' })
+    // Отправлено больше, чем принято, — статус всё равно по дальнему шагу.
+    expect(rowStage(received, true, undefined, path(6, 1))).toEqual({ label: 'Принято логистикой 1/6', tone: 'info' })
+    // Логистика ещё не приняла — «Отправлено логистике».
+    expect(rowStage(received, true, undefined, path(6, 0))).toEqual({ label: 'Отправлено логистике', tone: 'ok' })
+    expect(rowStage(received, true, undefined, path(3, 0))).toEqual({ label: 'Отправлено логистике 3/6', tone: 'info' })
+    // Импортёр принял часть — дальний шаг «У импортёра», а не «Принято логистикой», даже если логистика приняла всё.
+    expect(rowStage(received, true, undefined, path(6, 6, 1))).toEqual({ label: 'У импортёра 1/6', tone: 'info' })
+    expect(rowStage(received, true, undefined, path(6, 6, 6))).toEqual({ label: 'У импортёра', tone: 'ok' })
   })
 })
 
@@ -288,7 +303,7 @@ describe('clientStageNote', () => {
   const rows = (...stages: MarkingRow['stage'][]): MarkingRow[] => stages.map((stage, i) => ({ sourceRow: i + 2, cells: {}, stage }))
 
   it('отметок нет (и строк нет) — «на модерации», info; «На обработке» не в счёт', () => {
-    const waiting = { tone: 'info', text: 'Заказ на модерации у импортера: изменения недоступны' }
+    const waiting = { tone: 'info', text: 'Заказ на модерации у импортёра: изменения недоступны' }
     expect(clientStageNote(rows(undefined, undefined))).toEqual(waiting)
     expect(clientStageNote(rows('processing', undefined))).toEqual(waiting)
     expect(clientStageNote([])).toEqual(waiting)
@@ -299,14 +314,14 @@ describe('clientStageNote', () => {
   })
 
   it('получена часть — info с числами', () => {
-    expect(clientStageNote(rows('received', 'processing', undefined))).toEqual({ tone: 'info', text: 'Заказ у импортера: маркировки получены по 1 из 3 строк' })
+    expect(clientStageNote(rows('received', 'processing', undefined))).toEqual({ tone: 'info', text: 'Заказ у импортёра: маркировки получены по 1 из 3 строк' })
   })
 
   it('есть отклонённые — warn, причина в «Статусе»; и без полученных', () => {
     expect(clientStageNote(rows('received', 'rejected', 'rejected', undefined)))
-      .toEqual({ tone: 'warn', text: 'Заказ у импортера: маркировки получены по 1 из 4 строк · отклонено: 2 — причина в столбце «Статус»' })
+      .toEqual({ tone: 'warn', text: 'Заказ у импортёра: маркировки получены по 1 из 4 строк · отклонено: 2 — причина в столбце «Статус»' })
     expect(clientStageNote(rows('rejected', 'rejected')))
-      .toEqual({ tone: 'warn', text: 'Заказ у импортера: маркировки получены по 0 из 2 строк · отклонено: 2 — причина в столбце «Статус»' })
+      .toEqual({ tone: 'warn', text: 'Заказ у импортёра: маркировки получены по 0 из 2 строк · отклонено: 2 — причина в столбце «Статус»' })
   })
 })
 

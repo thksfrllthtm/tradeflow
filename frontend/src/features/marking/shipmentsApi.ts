@@ -83,8 +83,6 @@ export const shipmentsApi = {
   // Причина обязательна, до 500 знаков; rows — как у accept.
   reject: (id: number, note: string, rows?: ShipmentRowRef[]) =>
     request<Shipment>(`${shipmentPath(id)}/reject`, { method: 'POST', body: JSON.stringify(rows ? { note, rows } : { note }) }).then(shipmentOf),
-  // Коды принятой передачи файлом CSV — адрес для <a href download> (cookie того же домена).
-  codesUrl: (id: number) => `${shipmentPath(id)}/codes`,
   // Накладная передачи для сверки коробок при приёмке — Excel, адрес для <a href download>; любой статус, владельцу и логисту.
   waybillUrl: (id: number) => `${shipmentPath(id)}/waybill.xlsx`,
 }
