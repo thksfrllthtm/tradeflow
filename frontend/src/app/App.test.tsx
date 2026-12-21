@@ -20,6 +20,8 @@ const SIDES: Record<string, string> = { importerStock: 'ввода в оборо
 vi.mock('@/features/marking/stock/StockFilePage', () => ({ StockFilePage: ({ fileId, side }: { fileId: number; side: { section: string } }) => <p>Файл склада {SIDES[side.section]} {fileId}</p> }))
 vi.mock('@/features/marking/stock/StockPage', () => ({ StockPage: ({ onLogout, side }: { onLogout: () => void; side: { section: string } }) => <><p>Склад {SIDES[side.section]}</p><button onClick={onLogout}>Выйти</button></> }))
 
+vi.mock('@/features/markingRules/MarkingRulesPage', () => ({ MarkingRulesPage: () => <p>Правила</p> }))
+
 const me = vi.mocked(authApi.me)
 
 beforeEach(() => { sessionStorage.clear() })
@@ -175,6 +177,19 @@ describe('App: ввод в оборот и передача клиенту — �
     await open(path, role)
     await waitFor(() => expect(window.location.pathname).toBe(start))
     expect(screen.queryByText(/ввода в оборот|передачи клиенту/)).toBeNull()
+  })
+})
+
+describe('App: «Правила маркировок» — импортёру и администратору', () => {
+  it.each(['importer', 'admin'] as Role[])('%s — открыты', async (role) => {
+    await open('/marking-rules', role)
+    expect(await screen.findByText('Правила')).toBeTruthy()
+    expect(window.location.pathname).toBe('/marking-rules')
+  })
+  it.each(['moderator', 'invoicer'] as Role[])('%s — на главной', async (role) => {
+    await open('/marking-rules', role)
+    expect(await screen.findByText('Главная')).toBeTruthy()
+    expect(window.location.pathname).toBe('/')
   })
 })
 

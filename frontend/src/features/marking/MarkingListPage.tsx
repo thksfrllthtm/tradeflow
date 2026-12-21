@@ -17,7 +17,7 @@ import { errorMessage } from '@/shared/lib/errorMessage'
 import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
-import { User, isAdmin, onlyMarking, onlyShipments } from '@/shared/types/user'
+import { canMarkingRules, User, isAdmin, onlyMarking, onlyShipments } from '@/shared/types/user'
 import { MarkingClient, MarkingFileSummary, markingApi } from './markingApi'
 import { CARGO_STAGE_TITLES, OrderScope, OrderStage, OrderStatus, STAGE_TITLES, cargoBadge, cargoStageDetails, cargoStages, orderAttention, orderBadge, orderCounts, orderDraft, orderInScope, orderMatches, orderStages, orderStatus, scopeCounts, stageDetails } from './markingList'
 import '@/shared/styles/drawer.css'
@@ -166,7 +166,7 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
             { value: 'free', label: 'Свободные', count: scopes.free, countTone: scopes.free > 0 ? 'warn' : undefined },
             { value: 'all', label: 'Все', count: scopes.all },
           ]} />}
-          {admin && <Button variant="secondary" onClick={() => navigate(paths.markingRules)}>Правила маркировок</Button>}
+          {canMarkingRules(user) && <Button variant="secondary" onClick={() => navigate(paths.markingRules)}>Правила маркировок</Button>}
           {!cargo && <Button className="with-icon" icon={<PlusIcon />} onClick={pick} loading={parsing !== ''} loadingText="Разбираем файл…">Создать заказ на маркировку</Button>}
         </>} />
       {/* Поле для кнопки в шапке. Значение сбрасывается — тот же файл можно выбрать снова. */}

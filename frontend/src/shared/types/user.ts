@@ -83,6 +83,9 @@ export const canUseNCT = opens('nct')
 // маркировок, доступны только главная (чат справки) и «Коды ТН ВЭД»; модератору — всё, что инвойсеру; клиенту и поставщику — только маркировки.
 export const canMark = (user: User) => user.role === 'admin' || user.role === 'importer' || user.role === 'moderator' || onlyMarking(user)
 
+// «Правила маркировок» — импортёру и администратору: правило общее на все заказы (на сервере — requireRoles у /api/marking/rules).
+export const canMarkingRules = (user: User) => isAdmin(user) || user.role === 'importer'
+
 // Сметы — по роли всем, кроме переводчика, бухгалтера, импортера, клиента, логистики и поставщика (на сервере — requireEstimates).
 export const canEstimate = opens('estimates')
 

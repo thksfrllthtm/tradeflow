@@ -347,17 +347,17 @@ describe('MarkingListPage', () => {
     })
   })
 
-  describe('кнопки администратора', () => {
-    it('администратору — «Правила маркировок», ведёт на страницу правил', async () => {
-      const { user } = await openList()
+  describe('кнопка «Правила маркировок»', () => {
+    it.each([['администратору', undefined], ['импортёру', importer]])('%s — есть, ведёт на страницу правил', async (_, actor) => {
+      const { user } = await openList(actor)
 
       await user.click(screen.getByRole('button', { name: 'Правила маркировок' }))
 
       expect(window.location.pathname).toBe('/marking-rules')
     })
 
-    it('импортеру кнопки «Правила маркировок» нет', async () => {
-      await openList(importer)
+    it('модератору кнопки нет', async () => {
+      await openList({ ...importer, role: 'moderator' })
 
       expect(screen.queryByRole('button', { name: 'Правила маркировок' })).toBeNull()
     })

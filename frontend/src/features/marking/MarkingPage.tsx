@@ -19,7 +19,7 @@ import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
 import { navigate, paths } from '@/shared/router/router'
-import { User, isAdmin, onlyMarking, onlyShipments } from '@/shared/types/user'
+import { canMarkingRules, User, isAdmin, onlyMarking, onlyShipments } from '@/shared/types/user'
 import { CodePath, MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingOptions, MarkingRemark, MarkingResult, MarkingRow, MarkingStage, markingApi } from './markingApi'
 import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, clientStageNote, ColumnFilter, RemarkGroup, RowFilter, RowReject, RowStage, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, mergeStages, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, selectOptions, sourceKey, stepAsk, toClipboardText, WaybillGroup, NO_CODES, waybillGroups } from './markingGroups'
 import { MarkingPath } from './MarkingPath'
@@ -1001,6 +1001,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Статусы строк ставят администратор и импортер, который ведёт заказ (свой — и до отправки); права проверяет сервер,
   // здесь — только показ. «Отправить на получение маркировки» — пока есть строка без кодов и не отклонённая.
   const stageable = !client && !readOnly && user.role !== 'moderator' && Boolean(result && (result.sent || result.createdBy === user.id))
+  // Импортёру получение маркировки (кнопка и «Получена» в «Статусе») временно недоступно — выдаёт только администратор.
+  const receiveOff = importer ? 'Получение маркировки пока недоступно' : ''
   const sendable = stageable && Boolean(result?.rows.some((row) => row.stage !== 'received' && row.stage !== 'rejected'))
   // «Открыть клиенту» — отправленный заказ клиента, маркировки ещё закрыты: все строки получены или отклонены (не
   // sendable), хоть одна получена.
@@ -1677,7 +1679,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               : submitReady && (client
                 ? <Button onClick={() => void submit()} loading={submitting} loadingText="Отправляем…" disabled={parsing}>Отправить на модерацию</Button>
                 : sendable ? <Button onClick={() => void setStage({ all: true, stage: 'received' })} loading={staging === 'all'} loadingText="Получаем маркировки…"
-                  disabled={parsing || staging !== null}>Отправить на получение маркировки</Button>
+                  disabled={parsing || staging !== null || receiveOff !== ''} data-tip={receiveOff || undefined}>Отправить на получение маркировки</Button>
                 : openable && <Button onClick={() => void openMarks()} loading={staging === 'open'} loadingText="Открываем…"
                   disabled={parsing || staging !== null}>Открыть клиенту</Button>)}
           </div>}
@@ -1738,7 +1740,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               loading={staging === 'rows'} disabled={submitting || applying || parsing || checking || staging !== null}>Статус<ChevronDownIcon size={14} /></Button>
             <Menu anchor={stagePop.anchor} open={stagePop.open} onClose={stagePop.close} align="end" label="Статус строк">
               <MenuItem onClick={() => void setStage({ rows: pickedRows(), stage: 'processing' })}>На обработке</MenuItem>
-              <MenuItem onClick={() => void setStage({ rows: pickedRows(), stage: 'received' })}>Получена</MenuItem>
+              <MenuItem onClick={() => void setStage({ rows: pickedRows(), stage: 'received' })} disabled={receiveOff !== ''}>{moreText('Получена', receiveOff)}</MenuItem>
               <MenuItem onClick={() => setRejecting(true)}>Отклонена…</MenuItem>
               <hr />
               <MenuItem onClick={() => void setStage({ rows: pickedRows(), stage: '' })}>Снять статус</MenuItem>
@@ -1896,8 +1898,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                   {card.items.length > ASK_FOLD && (!open || at < ASK_FOLD) && <button type="button" className="button-link mk-ask-more" aria-expanded={open} onClick={toggle}>
                     {open ? <>Свернуть<ChevronUpIcon size={14} /></> : <>Ещё {card.items.length - ASK_FOLD}<ChevronDownIcon size={14} /></>}
                   </button>}
-                  {/* Правило маркировок правит администратор; несохранённое досылает уход со страницы (эффект с flush). */}
-                  {card.kind === 'rule' && isAdmin(user) && <Link href={paths.markingRules} className="button-link mk-ask-rules">Открыть правило маркировок</Link>}
+                  {/* Правило маркировок правят импортёр и администратор; несохранённое досылает уход со страницы (эффект с flush). */}
+                  {card.kind === 'rule' && canMarkingRules(user) && <Link href={paths.markingRules} className="button-link mk-ask-rules">Открыть правило маркировок</Link>}
                 </section>
               })}
               <p className="mk-ask-help">Щелчок по пункту выделяет его ячейки. Выбранное в окошке значение заполнит их все.</p>

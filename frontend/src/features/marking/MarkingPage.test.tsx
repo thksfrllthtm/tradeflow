@@ -7361,7 +7361,7 @@ describe('MarkingPage: поля правила маркировок', () => {
     expect(Array.from(askCards()[3].querySelectorAll('.tag'), (tag) => tag.textContent)).toEqual(['Производитель', 'КП ВЭД'])
   })
 
-  it('«Открыть правило маркировок» — у администратора в карточке «Нет в правиле»; у импортера нет; без вопросов правила нет и у администратора', async () => {
+  it('«Открыть правило маркировок» — у администратора и импортёра в карточке «Нет в правиле»; у модератора нет; без вопросов правила нет и у администратора', async () => {
     await openFile(threeRuleFields())
     // Ссылка (<a>) на страницу правила, а не кнопка.
     const link = within(askCards()[3]).getByRole('link', { name: 'Открыть правило маркировок' })
@@ -7373,9 +7373,14 @@ describe('MarkingPage: поля правила маркировок', () => {
     cleanup()
 
     file.mockResolvedValue(threeRuleFields())
-    render(<MarkingPage user={{ ...admin, role: 'importer' }} fileId={12} onLogout={() => undefined} />)
+    const importerPage = render(<MarkingPage user={{ ...admin, role: 'importer' }} fileId={12} onLogout={() => undefined} />)
     await screen.findByRole('grid')
     expect(askCards()).toHaveLength(4)
+    expect(screen.getByRole('link', { name: 'Открыть правило маркировок' }).getAttribute('href')).toBe('/marking-rules')
+    importerPage.unmount()
+
+    render(<MarkingPage user={{ ...admin, role: 'moderator' }} fileId={12} onLogout={() => undefined} />)
+    await screen.findByRole('grid')
     expect(screen.queryByText('Открыть правило маркировок')).toBeNull()
     cleanup()
 
@@ -8131,7 +8136,7 @@ describe('MarkingPage: заказ клиента и модерация', () => {
     const { user } = await openFile(answered({ check: clean, createdBy: importer.id }), importer)
     // Все этапы пройдены: главная — «Отправить на получение маркировки», рядом «Скопировать для сайта»; в меню такого пункта нет.
     expect(mainButton()).toBe(sendButton())
-    expect(sendButton()?.disabled).toBe(false)
+    expect(sendButton()?.disabled).toBe(true) // импортёру получение маркировки пока недоступно
     expect(within(headActions()).queryByRole('button', { name: 'Скопировать для сайта' })).toBeTruthy()
     expect(peekMore(() => queryMoreItem('Скопировать для сайта'))).toBeNull()
     await chooseOne(user, 'Пол', 3, 'Женский')
@@ -9726,8 +9731,8 @@ describe('MarkingPage: статусы строк и коды маркировк�
       expect(screen.queryByRole('button', { name: SEND })).toBeNull()
     })
 
-    it('импортер, ведущий отправленный заказ: меню «На обработке · Получена · Отклонена… · Снять статус»; каждый пункт — свой статус выбранным показанным строкам', async () => {
-      const { user } = await openFile(led(), importer)
+    it('администратор, отправленный заказ: меню «На обработке · Получена · Отклонена… · Снять статус»; каждый пункт — свой статус выбранным показанным строкам', async () => {
+      const { user } = await openFile(led(), admin)
       const cases = [['На обработке', 'processing'], ['Получена', 'received'], ['Снять статус', '']] as const
       for (const [item, stage] of cases) {
         setStages.mockClear()
@@ -9817,7 +9822,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
     })
 
     it('ошибка сервера — сообщение, таблица и выбор прежние', async () => {
-      const { user } = await openFile(led(), importer)
+      const { user } = await openFile(led(), admin)
       setStages.mockRejectedValue(new Error('Таблицу изменили — обновите страницу'))
       fireEvent.click(rowBox(1))
       await user.click(stageButton() as HTMLButtonElement)
@@ -9837,8 +9842,21 @@ describe('MarkingPage: статусы строк и коды маркировк�
   })
 
   describe('«Отправить на получение маркировки»', () => {
-    it('импортер, ведущий заказ: одно тело { all: true, stage: received }; пока идёт — «Получаем маркировки…»', async () => {
+    it('импортёру пока недоступно: кнопка и «Получена» в меню статуса неактивны, запроса нет', async () => {
       const { user } = await openFile(led(), importer)
+      expect(sendButton()?.disabled).toBe(true)
+      expect(sendButton()?.getAttribute('data-tip')).toBe('Получение маркировки пока недоступно')
+      fireEvent.click(rowBox(1))
+      await user.click(stageButton() as HTMLButtonElement)
+      const items = within(stageMenu() as HTMLElement).getAllByRole('menuitem') as HTMLButtonElement[]
+      expect(items.map((item) => item.disabled)).toEqual([false, true, false, false])
+      await user.click(items[1])
+      await user.click(sendButton() as HTMLButtonElement)
+      expect(setStages).not.toHaveBeenCalled()
+    })
+
+    it('администратор: одно тело { all: true, stage: received }; пока идёт — «Получаем маркировки…»', async () => {
+      const { user } = await openFile(led(), admin)
       let answer: (file: MarkingFile) => void = () => undefined
       setStages.mockReturnValue(new Promise((resolve) => { answer = resolve }))
 
@@ -9903,7 +9921,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
 
     it('есть строка без статуса или «на обработке» — вместо неё «Отправить на получение маркировки»', async () => {
       for (const stage of [undefined, 'processing'] as const) {
-        await openFile(closed({ ...allReceived, 5: { stage } }), importer)
+        await openFile(closed({ ...allReceived, 5: { stage } }), admin)
         expect(openButton()).toBeNull()
         expect(sendButton()?.disabled).toBe(false)
         expect(mainButton()).toBe(sendButton())

@@ -1300,7 +1300,7 @@ func TestMarkingRoutesRequireAdmin(t *testing.T) {
 			t.Errorf("администратор GET %s: %d %s", target, response.Code, response.Body.String())
 		}
 	}
-	// Импортер, модератор, клиент и поставщик проходят в файлы, но не в настройки ИИ и правило.
+	// Импортер, модератор, клиент и поставщик проходят в файлы, но не в настройки ИИ; в правило — только импортер.
 	for _, role := range []string{repository.RoleImporter, repository.RoleModerator, repository.RoleClient, repository.RoleSupplier} {
 		limited, _ := markingServer(role)
 		if response := markingGet(limited, "/api/marking/files"); response.Code != http.StatusOK {
@@ -1309,7 +1309,10 @@ func TestMarkingRoutesRequireAdmin(t *testing.T) {
 		if response := markingGet(limited, "/api/marking/ai"); response.Code != http.StatusForbidden {
 			t.Errorf("%s GET /api/marking/ai: %d", role, response.Code)
 		}
-		// Правило маркировок — только администратору.
+		// Правило маркировок — администратору и импортеру (TestMarkingRules).
+		if role == repository.RoleImporter {
+			continue
+		}
 		limited, repo := markingServer(role)
 		if response := markingGet(limited, "/api/marking/rules"); response.Code != http.StatusForbidden {
 			t.Errorf("%s GET /api/marking/rules: %d", role, response.Code)
@@ -1921,7 +1924,13 @@ func TestSaveMarkingFileAppliesRules(t *testing.T) {
 // Правило маркировок: по умолчанию — встроенное; сохранённое администратором действует на файлы при открытии;
 // неверное — 400, ничего не сохранено.
 func TestMarkingRules(t *testing.T) {
-	server, repo := markingServer(repository.RoleAdmin)
+	for _, role := range []string{repository.RoleAdmin, repository.RoleImporter} {
+		t.Run(role, func(t *testing.T) { testMarkingRules(t, role) })
+	}
+}
+
+func testMarkingRules(t *testing.T, role string) {
+	server, repo := markingServer(role)
 	response := markingGet(server, "/api/marking/rules")
 	var rules marking.Rules
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &rules) != nil || len(rules.Groups) != 7 ||

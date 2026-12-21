@@ -52,7 +52,7 @@ function ProfileBlock({ title, value, onChange }: { title: string; value: RulePr
 }
 
 // Правила маркировок: по ним сервер подставляет в файлы маркировок обуви коды, документ и производителя.
-// Только администратор: сервер проверяет права сам, а приложение не показывает страницу остальным.
+// Только импортёр и администратор (canMarkingRules): сервер проверяет права сам, а приложение не показывает страницу остальным.
 export function MarkingRulesPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [form, setForm] = useState<Form | null>(null)
   const [loading, setLoading] = useState(true)

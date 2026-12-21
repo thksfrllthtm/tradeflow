@@ -515,8 +515,10 @@ func (s *Server) Router() *gin.Engine {
 	markingFileRoutes.GET("/codes.xlsx", s.markingRowsCodesXLSX) // ?rows=2,5,7 — коды нескольких строк одним файлом
 	markingRoutes.GET("/ai", s.requireAdmin, s.markingAI)
 	markingRoutes.PUT("/ai", s.requireAdmin, s.changeMarkingAI)
-	markingRoutes.GET("/rules", s.requireAdmin, s.markingRules)
-	markingRoutes.PUT("/rules", s.requireAdmin, s.changeMarkingRules)
+	// Правило маркировок — общее на все заказы: смотрят и меняют импортер и администратор.
+	ruleRoles := requireRoles("Правило маркировок доступно импортеру и администратору", repository.RoleImporter, repository.RoleAdmin)
+	markingRoutes.GET("/rules", ruleRoles, s.markingRules)
+	markingRoutes.PUT("/rules", ruleRoles, s.changeMarkingRules)
 	// Свои значения списков сайта (встроенные не меняются) — импортер и администратор.
 	optionRoles := requireRoles("Менять списки значений может импортер или администратор", repository.RoleImporter, repository.RoleAdmin)
 	markingRoutes.POST("/options", optionRoles, s.addMarkingOption)
