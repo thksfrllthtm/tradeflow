@@ -256,15 +256,15 @@ func (r *markingRepository) SetMarkingFileSource(_ context.Context, id int64, ke
 	return err
 }
 
-// MarkingFiles — как SQL репозитория: только файлы userID (importer — и закреплённые за ним, отправленные на модерацию и
-// заказы импортеров, клиенту — и заказы сотрудников, коды которых ведёт он), новые сверху, имена — userName.
+// MarkingFiles — как SQL репозитория: только файлы userID (importer — и закреплённые за ним, отправленные на модерацию,
+// заказы импортеров и те, коды которых он принял, клиенту — и заказы сотрудников, коды которых ведёт он), новые сверху, имена — userName.
 func (r *markingRepository) MarkingFiles(_ context.Context, userID int64, importer bool) ([]repository.MarkingFileSummary, error) {
 	items := []repository.MarkingFileSummary{}
 	for _, id := range slices.Backward(slices.Sorted(maps.Keys(r.files))) {
 		f := r.files[id]
 		own := sameID(f.CreatedBy, &userID) || sameID(r.holder(f), &userID)
 		assigned := f.AssigneeID != nil && *f.AssigneeID == userID
-		if userID != repository.AllUsers && !own && !(importer && (assigned || f.SentCount > 0 || r.role(f.CreatedBy) == repository.RoleImporter)) {
+		if userID != repository.AllUsers && !own && !(importer && (assigned || f.SentCount > 0 || r.role(f.CreatedBy) == repository.RoleImporter || r.holdsCodes(userID, id))) {
 			continue
 		}
 		var ai struct{ Skipped int }
@@ -1410,7 +1410,7 @@ var (
 	fileKeys = []string{"ai", "check", "clientId", "clientName", "clientOrder", "codePath", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id",
 		"importerId", "importerName", "marksOpenedAt", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets", "updatedAt"}
 	listKeys = []string{"accepted", "acceptedPart", "aiSkipped", "applied", "ask", "cargoWaiting", "checked", "checkedRows", "circulated", "circulatedPart", "clientId", "clientName", "createdAt", "createdBy", "createdByName", "free",
-		"handed", "handedPart", "hasSource", "id", "importer", "importerId", "importerName", "importerPart", "name", "processing", "ready", "received",
+		"handed", "handedPart", "hasSource", "holdsCodes", "id", "importer", "importerId", "importerName", "importerPart", "name", "processing", "ready", "received",
 		"rejected", "remarks", "returnedAt", "rows", "sent", "sheet", "shipped", "shippedPart", "updatedAt", "waiting"}
 )
 

@@ -16,10 +16,6 @@ import { MarkingRulesPage } from '@/features/markingRules/MarkingRulesPage'
 import { MarkingPage } from '@/features/marking/MarkingPage'
 import { AcceptancePage } from '@/features/marking/AcceptancePage'
 import { MarkingListPage } from '@/features/marking/MarkingListPage'
-import { StockFilePage } from '@/features/marking/stock/StockFilePage'
-import { StockPage } from '@/features/marking/stock/StockPage'
-import { stockSelection } from '@/features/marking/stock/stockSelection'
-import { circulateSide, handoverSide } from '@/features/marking/stock/stockSide'
 import { CeramicsPage } from '@/features/ceramics/CeramicsPage'
 import { DecisionsPage } from '@/features/decisions/DecisionsPage'
 import { HomePage } from '@/features/home/HomePage'
@@ -29,14 +25,12 @@ import { TranslatorPage } from '@/features/translator/TranslatorPage'
 import { TranslatorDocumentPage } from '@/features/translator/TranslatorDocumentPage'
 import { NctPage } from '@/features/nct/NctPage'
 import { NctBatchPage } from '@/features/nct/NctBatchPage'
-import { mayLeave, navigate, parseRoute, paths, usePathname } from '@/shared/router/router'
+import { isOldImporterPath, mayLeave, navigate, parseRoute, paths, usePathname } from '@/shared/router/router'
 
 const estimatePages: string[] = ['goods']
 const codeBasePages: string[] = ['products', 'decisions']
 // Логисту открыты «Маркировки» (заказы с его строками, только чтение — сервер пускает к ним как к своим и запрещает запись) и «Приёмка».
 const markingOpen = (user: User) => canMark(user) || onlyShipments(user)
-// Импортёр: приёмка от логистики, ввод в оборот и передача клиенту (и файлы обеих страниц).
-const importerPages: string[] = ['importerShipments', 'importerStock', 'importerHandover']
 // Витрина иконок — только в разработке: в рабочей сборке import.meta.env.DEV = false, модуль вырезается.
 const DevIconsPage = import.meta.env.DEV ? lazy(() => import('@/dev/IconsPage')) : null
 // Витрина общих компонентов (/dev/ui) — тоже только в разработке.
@@ -60,15 +54,13 @@ export function App() {
   // Сотрудники и журнал агента — только администратору, «Переводчик» — переводчику и администратору, сметы,
   // справочник товаров, база решений и керамика — не переводчику, «Маркировки» — импортеру, модератору, клиенту и администратору,
   // утильсбор — не импортеру; остальных на главную. Клиенту, поставщику и логисту — только «Маркировки»
-  // (их стартовая страница — список заказов), клиенту и логисту — ещё их «Приёмка»; «Приёмка» от логистики, «Ввод в оборот» и «Передача клиенту» — только импортеру.
+  // (их стартовая страница — список заказов), клиенту и логисту — ещё их «Приёмка»; «Приёмка» от логистики — только импортеру.
   const adminPages: string[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates']
-  const knownRoute = route !== null && !(user !== null && ((onlyMarking(user) || onlyShipments(user)) && route.page !== 'marking' && route.page !== 'acceptance' || route.page === 'acceptance' && !canAccept(user) || importerPages.includes(route.page) && user.role !== 'importer' || adminPages.includes(route.page) && !isAdmin(user) || route.page === 'markingRules' && !canMarkingRules(user) || route.page === 'marking' && !markingOpen(user) || route.page === 'utilFee' && !canUtilFee(user) || route.page === 'translator' && !canTranslate(user) || route.page === 'nct' && !canUseNCT(user) || estimatePages.includes(route.page) && !canEstimate(user) || codeBasePages.includes(route.page) && !canSeeCodeBase(user) || route.page === 'exportCheck' && !canExportCheck(user) || route.page === 'ceramics' && !canCeramics(user)))
+  const knownRoute = route !== null && !(user !== null && ((onlyMarking(user) || onlyShipments(user)) && route.page !== 'marking' && route.page !== 'acceptance' || route.page === 'acceptance' && !canAccept(user) || route.page === 'importerShipments' && user.role !== 'importer' || adminPages.includes(route.page) && !isAdmin(user) || route.page === 'markingRules' && !canMarkingRules(user) || route.page === 'marking' && !markingOpen(user) || route.page === 'utilFee' && !canUtilFee(user) || route.page === 'translator' && !canTranslate(user) || route.page === 'nct' && !canUseNCT(user) || estimatePages.includes(route.page) && !canEstimate(user) || codeBasePages.includes(route.page) && !canSeeCodeBase(user) || route.page === 'exportCheck' && !canExportCheck(user) || route.page === 'ceramics' && !canCeramics(user)))
 
   useEffect(() => {
     const onSessionExpired = () => {
       sessionStorage.removeItem('tradeflow.authenticated')
-      // Выбор кодов на складе живёт в памяти вкладки — следующему, кто войдёт, он не достаётся.
-      stockSelection.reset()
       setUser(null)
       setSessionNotice('Сессия завершена. Войдите снова')
     }
@@ -96,7 +88,7 @@ export function App() {
     } else if (user && (authPage || !knownRoute)) {
       navigate(returnTo.current ?? startPage, { replace: true })
       returnTo.current = null
-    }
+    } else if (user && isOldImporterPath(pathname)) navigate(paths.marking(), { replace: true })
   }, [checkingSession, devIcons, devUi, user, authPage, knownRoute, pathname, startPage])
 
   function login(currentUser: User) {
@@ -110,7 +102,6 @@ export function App() {
     if (!mayLeave({ logout: true, proceed: () => void logout() })) return
     sessionStorage.removeItem('tradeflow.authenticated')
     try { await authApi.logout() } catch { /* сессия уже недействительна — всё равно выходим */ }
-    stockSelection.reset()
     setUser(null)
   }
 
@@ -139,15 +130,6 @@ export function App() {
       : <MarkingListPage user={user} onLogout={() => void logout()} />
     case 'acceptance': return !canAccept(user) ? null : <AcceptancePage user={user} onLogout={() => void logout()} />
     case 'importerShipments': return user.role !== 'importer' ? null : <AcceptancePage user={user} onLogout={() => void logout()} />
-    // Две страницы импортёра — одни и те же компоненты: key, чтобы при переходе между ними страница начиналась заново.
-    case 'importerStock':
-    case 'importerHandover': {
-      if (user.role !== 'importer') return null
-      const side = route.page === 'importerStock' ? circulateSide : handoverSide
-      return route.fileId
-        ? <StockFilePage key={`${route.page}-${route.fileId}`} side={side} user={user} fileId={route.fileId} onLogout={() => void logout()} />
-        : <StockPage key={route.page} side={side} user={user} onLogout={() => void logout()} />
-    }
     case 'decisions': return <DecisionsPage user={user} onLogout={() => void logout()} />
     case 'ceramics': return !canCeramics(user) ? null : <CeramicsPage user={user} tab={route.tab} onLogout={() => void logout()} />
     case 'utilFee': return !canUtilFee(user) ? null : <UtilFeePage user={user} onLogout={() => void logout()} />

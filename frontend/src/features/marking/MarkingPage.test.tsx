@@ -10,7 +10,9 @@ import { User } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingFile, MarkingRemark, MarkingRow, markingApi } from './markingApi'
 import { MarkingPage } from './MarkingPage'
 import { Shipment, ShipmentItem, shipmentsApi } from './shipmentsApi'
+import { ClientShipment, clientShipmentsApi } from './clientShipmentsApi'
 import { CargoStockRow, importerShipmentsApi } from './importerShipmentsApi'
+import { ImporterStockRow, importerStockApi } from './importerStockApi'
 import { dateTimeText } from './stock/stockModel'
 
 // Сеть подменена; шапка с курсами валют не нужна — заглушка.
@@ -27,6 +29,9 @@ vi.mock('./shipmentsApi', async (importOriginal) => {
 })
 // Склад логиста и передачи импортёру — сеть подменена.
 vi.mock('./importerShipmentsApi', () => ({ importerShipmentsApi: { stock: vi.fn(), importers: vi.fn(), send: vi.fn(), recall: vi.fn(), byKey: vi.fn() } }))
+// Коды импортёра и его накладные клиенту — сеть подменена (по умолчанию пусто).
+vi.mock('./importerStockApi', () => ({ importerStockApi: { stock: vi.fn(), circulate: vi.fn(), circulateByKey: vi.fn(), handOver: vi.fn(), handOverByKey: vi.fn() } }))
+vi.mock('./clientShipmentsApi', () => ({ clientShipmentsApi: { shipments: vi.fn(), recall: vi.fn() } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
 const admin: User = { id: 7, name: 'Админ', email: 'admin@example.com', role: 'admin' }
@@ -151,6 +156,8 @@ beforeEach(() => {
   codesUrl.mockImplementation((id, rows) => `/api/marking/files/${id}/codes.xlsx?rows=${rows.join(',')}`)
   shipments.mockResolvedValue([])
   fileShipments.mockResolvedValue([])
+  vi.mocked(importerStockApi.stock).mockResolvedValue([])
+  vi.mocked(clientShipmentsApi.shipments).mockResolvedValue([])
   // Смена листа спрашивает подтверждение (useConfirm без ConfirmProvider — window.confirm): по умолчанию «да».
   confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
 })
@@ -12727,5 +12734,275 @@ describe('MarkingPage: логистика (cargo)', () => {
     expect(screen.getByRole('button', { name: 'Отправить строку 2 логистике' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /импортёру$/ })).toBeNull()
     expect(within(screen.getByRole('tablist', { name: 'Боковая панель' })).getAllByRole('tab').map((tab) => tab.textContent?.replace(/\d+$/, ''))).toEqual(['Вопросы', 'Строка', 'Замечания', 'Передачи'])
+  })
+})
+
+describe('MarkingPage: импортёр вводит в оборот и передаёт клиенту', () => {
+  const importer: User = { ...admin, id: 8, name: 'Пётр', role: 'importer' }
+  const row = (sourceRow: number, extra: Partial<ImporterStockRow>): ImporterStockRow => ({ fileId: 12, fileName: 'заказ.xlsx', fileCreatedAt: '', clientName: 'ИП Сёмин', sourceRow, name: '', article: '', sizes: '', accepted: 0, circulated: 0, handed: 0, ...extra })
+  const path = (circulated: number) => ({ shipped: 10, accepted: 10, importer: 10, circulated, handed: 0 })
+  // Заказ ведёт он сам; коды — у строк 2 и 3 файла.
+  const order = (circulated: number) => {
+    const data = answered({ sent: true, createdBy: 9, importerId: 8, importerName: 'Пётр', clientName: 'ИП Сёмин', codePath: { 2: path(circulated), 3: path(circulated) } })
+    return { ...data, rows: data.rows.map((one) => one.sourceRow < 4 ? { ...one, stage: 'received' as const, marks: 10 } : one) }
+  }
+  const stage = (sourceRow: number) => tableRow(sourceRow).querySelector('td.mk-stage')?.textContent
+  const bar = () => within(screen.getByRole('group', { name: 'Выбранные строки' }))
+
+  it('перечитывание после действия не теряет несохранённую правку и выбор; потом сразу «Передать клиенту»', async () => {
+    const stockApi = vi.mocked(importerStockApi)
+    stockApi.stock.mockResolvedValue([row(2, { accepted: 10 }), row(3, { accepted: 10 }), row(2, { fileId: 99, accepted: 5 })])
+    saveFile.mockReturnValue(new Promise(() => {}))
+    const { user } = await openFile(order(0), importer)
+    const circulate = await screen.findByRole('button', { name: 'Ввести в оборот строку 1' })
+    expect((screen.getByRole('button', { name: 'Передать строку 1 клиенту' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((circulate as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Ввести в оборот строку 3' })).toBeNull()
+
+    await choose(user, 'Пол', 5, 'Мужской')
+    for (const n of [1, 2]) await user.click(screen.getByRole('checkbox', { name: `Выбрать строку ${n}` }))
+    // Ответ потерян, но действие нашлось по ключу — успех.
+    stockApi.circulate.mockRejectedValue(new Error('Failed to fetch'))
+    stockApi.circulateByKey.mockResolvedValue({ id: 1, kind: 'circulate', codeCount: 20, createdAt: '', items: [] })
+    stockApi.stock.mockResolvedValue([row(2, { circulated: 10 }), row(3, { circulated: 10 })])
+    file.mockResolvedValue(order(10))
+    await user.click(bar().getByRole('button', { name: 'Ввести в оборот' }))
+
+    await waitFor(() => expect(stage(2)).toBe('Введено в оборот'))
+    expect(stockApi.circulate.mock.calls[0][0]).toEqual([{ fileId: 12, sourceRow: 2, count: 10 }, { fileId: 12, sourceRow: 3, count: 10 }])
+    expect(stockApi.circulateByKey).toHaveBeenCalledWith(stockApi.circulate.mock.calls[0][1])
+    expect(screen.queryByText('Failed to fetch')).toBeNull()
+    expect(cellButton('Пол', 5).textContent).toBe('Мужской')
+
+    stockApi.handOver.mockRejectedValue(Object.assign(new Error('Кодов меньше'), { status: 409 }))
+    await waitFor(() => expect((bar().getByRole('button', { name: 'Передать клиенту' }) as HTMLButtonElement).disabled).toBe(false))
+    await user.click(bar().getByRole('button', { name: 'Передать клиенту' }))
+    expect(await screen.findByText('Кодов меньше')).toBeTruthy()
+    expect(stockApi.handOverByKey).not.toHaveBeenCalled()
+  })
+
+  it('чужой неотправленный заказ, коды которого он держит, — только просмотр с причиной, но ввод в оборот доступен', async () => {
+    vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { accepted: 10 })])
+    await openFile({ ...order(0), sent: false, importerId: null, importerName: '' }, importer)
+    expect(screen.getByText('Заказ ведёт другой сотрудник: только просмотр')).toBeTruthy()
+    expect((await screen.findByRole('button', { name: 'Ввести в оборот строку 1' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Удалить строку 3' })).toBeNull()
+  })
+
+  it('клиент вернул все коды — «Вернул клиент»; старая накладная с другим заказом — предупреждение при отзыве', async () => {
+    vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { circulated: 10, returned: { boxes: null, count: 10, note: 'Брак', bySystem: false, at: '' } })])
+    const item = { fileId: 12, fileName: 'заказ.xlsx', sourceRow: 3, name: 'Кеды', article: '', sizes: '', count: 10 }
+    vi.mocked(clientShipmentsApi.shipments).mockResolvedValue([{ id: 5, status: 'sent', note: '', rejectedBySystem: false, importerId: 8, importerName: 'Пётр', importerDeleted: false,
+      clientId: 3, clientName: 'ИП Сёмин', clientDeleted: false, codeCount: 40, createdAt: '2026-12-20T10:00:00Z', decidedAt: null, items: [item, { ...item, fileId: 99, count: 30 }] }])
+    file.mockResolvedValue(order(10))
+    const user = userEvent.setup()
+    render(<ConfirmProvider><MarkingPage user={importer} fileId={12} onLogout={() => undefined} /></ConfirmProvider>)
+    await waitFor(() => expect(stage(2)).toBe('Вернул клиент'))
+    expect(tableRow(2).querySelector('td.mk-stage')?.getAttribute('aria-description')).toBe('Клиент вернул 10 кодов. Причина: «Брак»')
+
+    const panel = sidePanel('Передачи')
+    expect(within(panel).getByText('10 кодов')).toBeTruthy()
+    expect(within(panel).queryByRole('link')).toBeNull()
+    await user.click(within(panel).getByRole('button', { name: 'Отозвать накладную № 5' }))
+    expect(dialog('Отозвать накладную № 5?').textContent).toContain('вернутся и их коды, всего 40 кодов')
+    await user.click(screen.getByRole('button', { name: 'Отозвать' }))
+    await waitFor(() => expect(clientShipmentsApi.recall).toHaveBeenCalledWith(5))
+  })
+
+  // Кнопки строк (n — номер в таблице); окно подтверждения настоящее — виден его текст.
+  const circulateButton = (n: number) => screen.getByRole('button', { name: `Ввести в оборот строку ${n}` }) as HTMLButtonElement
+  const handOverButton = (n: number) => screen.getByRole('button', { name: `Передать строку ${n} клиенту` }) as HTMLButtonElement
+  const actions = () => screen.queryAllByRole('button', { name: /^(Ввести в оборот|Передать строку|Передать клиенту)/ }) as HTMLButtonElement[]
+  async function openWithConfirm(result: MarkingFile) {
+    file.mockResolvedValue(result)
+    const user = userEvent.setup()
+    render(<ConfirmProvider><MarkingPage user={importer} fileId={12} onLogout={() => undefined} /></ConfirmProvider>)
+    await screen.findByRole('grid')
+    return user
+  }
+  const answer = (user: Ev, title: string, button: string) => user.click(within(dialog(title)).getByRole('button', { name: button }))
+  const done = (kind: 'circulate' | 'handover') => ({ id: 1, kind, codeCount: 10, createdAt: '', items: [] })
+  const bill = (extra: Partial<ClientShipment>): ClientShipment => ({ id: 5, status: 'sent', note: '', rejectedBySystem: false, importerId: 8, importerName: 'Пётр', importerDeleted: false,
+    clientId: 3, clientName: 'ИП Сёмин', clientDeleted: false, codeCount: 10, createdAt: '2026-12-20T10:00:00Z', decidedAt: null,
+    items: [{ fileId: 12, fileName: 'заказ.xlsx', sourceRow: 2, name: 'Кеды', article: '', sizes: '', count: 10 }], ...extra })
+
+  it('в заказе нет клиента — окно предупреждает, что передачу не отозвать', async () => {
+    vi.mocked(importerStockApi).stock.mockResolvedValue([row(2, { circulated: 10 })])
+    const user = await openWithConfirm({ ...order(10), clientId: null, clientName: '' })
+    await waitFor(() => expect(handOverButton(1).disabled).toBe(false))
+    await user.click(handOverButton(1))
+    const text = dialog('Передать клиенту строку 1?').textContent
+    expect(text).toContain('Клиент в заказе не указан: коды сразу перейдут в «У клиента» — отменить это нельзя.')
+    expect(text).not.toContain('можно отозвать')
+  })
+
+  it('«Передать строку» — окно называет клиента и число кодов; отказ — запроса нет; согласие — все введённые коды, статус обновлён', async () => {
+    const stockApi = vi.mocked(importerStockApi)
+    stockApi.stock.mockResolvedValue([row(2, { accepted: 3, circulated: 7 })])
+    stockApi.handOver.mockResolvedValue(done('handover'))
+    const user = await openWithConfirm(order(7))
+    await waitFor(() => expect(handOverButton(1).disabled).toBe(false))
+    expect(stage(2)).toBe('Введено в оборот 7/10')
+
+    await user.click(handOverButton(1))
+    const text = dialog('Передать клиенту строку 1?').textContent
+    expect(text).toContain('1 строка, 7 кодов.')
+    expect(text).toContain('Клиент — «ИП Сёмин».')
+    expect(text).toContain('Останутся у вас, ещё не введены в оборот: 3 кода.')
+    expect(text).not.toContain('Клиент в заказе не указан')
+    await answer(user, 'Передать клиенту строку 1?', 'Отмена')
+    expect(stockApi.handOver).not.toHaveBeenCalled()
+
+    stockApi.stock.mockResolvedValue([row(2, { accepted: 3, clientWaiting: 7 })])
+    file.mockResolvedValue({ ...order(7), codePath: { 2: { ...path(7), clientWaiting: 7 } } })
+    await user.click(handOverButton(1))
+    await answer(user, 'Передать клиенту строку 1?', 'Передать')
+    await waitFor(() => expect(stage(2)).toBe('Передано клиенту 7/10'))
+    expect(stockApi.handOver.mock.calls).toEqual([[[{ fileId: 12, sourceRow: 2, count: 7 }], expect.stringMatching(/./)]])
+    await waitFor(() => expect(circulateButton(1).disabled).toBe(false))
+    expect(handOverButton(1).disabled).toBe(true)
+  })
+
+  it('панель, выбраны разные строки: уходит только подходящая, окно называет, сколько не войдёт и почему', async () => {
+    const stockApi = vi.mocked(importerStockApi)
+    stockApi.stock.mockResolvedValue([row(2, { accepted: 10 }), row(3, { circulated: 8 }), row(4, { handed: 6 })])
+    stockApi.handOver.mockResolvedValue(done('handover'))
+    stockApi.circulate.mockResolvedValue(done('circulate'))
+    const data = order(0)
+    // Коды есть и у третьей строки (4 в файле).
+    const user = await openWithConfirm({ ...data, rows: data.rows.map((one) => one.sourceRow === 4 ? { ...one, stage: 'received', marks: 10 } : one) })
+    await screen.findByRole('button', { name: 'Ввести в оборот строку 3' })
+    for (const n of [1, 2, 3]) await user.click(screen.getByRole('checkbox', { name: `Выбрать строку ${n}` }))
+
+    await user.click(bar().getByRole('button', { name: 'Передать клиенту' }))
+    const text = dialog('Передать клиенту строк: 1?').textContent
+    expect(text).toContain('1 строка, 8 кодов.')
+    expect(text).toContain('Не войдут: 1 — ещё не введены в оборот.')
+    expect(text).toContain('Не войдут: 1 — уже переданы.')
+    await answer(user, 'Передать клиенту строк: 1?', 'Передать')
+    await waitFor(() => expect(stockApi.handOver.mock.calls.map(([items]) => items)).toEqual([[{ fileId: 12, sourceRow: 3, count: 8 }]]))
+
+    // Коды перечитаны теми же — «Ввести в оборот» берёт только первую строку.
+    await waitFor(() => expect((bar().getByRole('button', { name: 'Ввести в оборот' }) as HTMLButtonElement).disabled).toBe(false))
+    await user.click(bar().getByRole('button', { name: 'Ввести в оборот' }))
+    expect(dialog('Ввести в оборот строк: 1?').textContent).toContain('Не войдут: 2 — уже в обороте.')
+    await answer(user, 'Ввести в оборот строк: 1?', 'Ввести в оборот')
+    await waitFor(() => expect(stockApi.circulate.mock.calls.map(([items]) => items)).toEqual([[{ fileId: 12, sourceRow: 2, count: 10 }]]))
+  })
+
+  it('ответ потерян и по ключу не нашлось — ошибка, коды перечитаны; повтор — с новым ключом', async () => {
+    const stockApi = vi.mocked(importerStockApi)
+    stockApi.stock.mockResolvedValue([row(2, { accepted: 10 })])
+    stockApi.circulate.mockRejectedValue(new Error('Нет связи'))
+    stockApi.circulateByKey.mockResolvedValue(null)
+    const { user } = await openFile(order(0), importer)
+    await user.click(await screen.findByRole('button', { name: 'Ввести в оборот строку 1' }))
+    expect(await screen.findByText('Нет связи')).toBeTruthy()
+    await waitFor(() => expect(circulateButton(1).disabled).toBe(false))
+    expect(stockApi.stock).toHaveBeenCalledTimes(2)
+    expect(screen.getByText('Нет связи')).toBeTruthy()
+
+    await user.click(circulateButton(1))
+    await waitFor(() => expect(stockApi.circulate).toHaveBeenCalledTimes(2))
+    const [first, second] = stockApi.circulate.mock.calls.map(([, key]) => key)
+    expect(first).toBeTruthy()
+    expect(second).toBeTruthy()
+    expect(second).not.toBe(first)
+  })
+
+  it('коды не загрузились — плашка с «Повторить», после повтора кнопки есть; упало перечитывание — кнопки недоступны', async () => {
+    const stockApi = vi.mocked(importerStockApi)
+    stockApi.stock.mockRejectedValueOnce(new Error('Сервер занят')).mockResolvedValueOnce([row(2, { accepted: 10 })]).mockRejectedValue(new Error('Сервер занят'))
+    stockApi.circulate.mockResolvedValue(done('circulate'))
+    const { user } = await openFile(order(0), importer)
+    const failed = async () => (await screen.findByText('Не удалось загрузить ваши коды: Сервер занят')).closest('[role="alert"]') as HTMLElement
+    const alert = await failed()
+    expect(actions()).toEqual([])
+    await user.click(within(alert).getByRole('button', { name: 'Повторить' }))
+    await waitFor(() => expect(circulateButton(1).disabled).toBe(false))
+    expect(screen.queryByText(/^Не удалось загрузить ваши коды/)).toBeNull()
+
+    await user.click(circulateButton(1))
+    await failed()
+    expect(actions().map((button) => button.disabled)).toEqual([true, true])
+  })
+
+  it('его кодов в заказе нет — ни кнопок (и в панели), ни вкладки «Передачи»', async () => {
+    vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { fileId: 99, accepted: 5 })])
+    const { user } = await openFile(order(0), importer)
+    await waitFor(() => expect(importerStockApi.stock).toHaveBeenCalledTimes(1))
+    await user.click(screen.getByRole('checkbox', { name: 'Выбрать строку 1' }))
+    expect(bar()).toBeTruthy()
+    expect(actions()).toEqual([])
+    expect(screen.queryByRole('tab', { name: /^Передачи/ })).toBeNull()
+  })
+
+  it.each(['admin', 'moderator', 'client', 'cargo'] as const)('%s — ни кнопок, ни запроса кодов импортёра', async (role) => {
+    // Ответь сервер кодами — кнопок всё равно быть не должно.
+    vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { accepted: 10 })])
+    vi.mocked(importerShipmentsApi.stock).mockResolvedValue([])
+    await openFile(order(0), { ...admin, id: 9, role })
+    await act(async () => {})
+    expect(actions()).toEqual([])
+    expect(importerStockApi.stock).not.toHaveBeenCalled()
+  })
+
+  it('«Отозвать накладную»: клиент уже решил (409) — ошибка и перечитывание; у решённых отзыва нет, у отклонённой — причина', async () => {
+    const bills = vi.mocked(clientShipmentsApi.shipments)
+    const rejected = bill({ id: 4, status: 'rejected', note: 'Не тот цвет', decidedAt: '2026-12-20T12:00:00Z' })
+    vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { circulated: 10 })])
+    bills.mockResolvedValue([bill({}), rejected])
+    vi.mocked(clientShipmentsApi.recall).mockRejectedValue(Object.assign(new Error('Клиент уже принял накладную'), { status: 409 }))
+    const { user } = await openFile(order(10), importer)
+    await screen.findByRole('button', { name: 'Передать строку 1 клиенту' })
+    const panel = sidePanel('Передачи')
+    const recalls = () => within(panel).queryAllByRole('button', { name: /^Отозвать накладную/ }).map((button) => button.getAttribute('aria-label'))
+    expect(recalls()).toEqual(['Отозвать накладную № 5'])
+    expect(within(panel).getByText('Причина: «Не тот цвет»')).toBeTruthy()
+    expect(within(panel).queryByText('Скачать накладную')).toBeNull()
+
+    bills.mockResolvedValue([bill({ status: 'accepted', decidedAt: '2026-12-20T13:00:00Z' }), rejected])
+    await user.click(within(panel).getByRole('button', { name: 'Отозвать накладную № 5' }))
+    expect(await screen.findByText('Клиент уже принял накладную')).toBeTruthy()
+    await waitFor(() => expect(recalls()).toEqual([]))
+    expect(importerStockApi.stock).toHaveBeenCalledTimes(2)
+    expect(file).toHaveBeenCalledTimes(2)
+  })
+
+  it('пока действие идёт — обе кнопки недоступны у всех строк, потом снова доступны', async () => {
+    const stockApi = vi.mocked(importerStockApi)
+    stockApi.stock.mockResolvedValue([row(2, { accepted: 5, circulated: 5 }), row(3, { accepted: 5, circulated: 5 })])
+    let finish = () => {}
+    stockApi.circulate.mockReturnValue(new Promise((resolve) => { finish = () => resolve(done('circulate')) }))
+    const { user } = await openFile(order(5), importer)
+    await screen.findByRole('button', { name: 'Ввести в оборот строку 1' })
+    const disabled = () => [circulateButton(1), handOverButton(1), circulateButton(2), handOverButton(2)].map((button) => button.disabled)
+    expect(disabled()).toEqual([false, false, false, false])
+    await user.click(circulateButton(1))
+    await waitFor(() => expect(disabled()).toEqual([true, true, true, true]))
+    await act(async () => finish())
+    await waitFor(() => expect(disabled()).toEqual([false, false, false, false]))
+  })
+
+  it('«Отменить правку» после ввода в оборот возвращает ячейку, а статус строки остаётся «Введено в оборот»', async () => {
+    const stockApi = vi.mocked(importerStockApi)
+    stockApi.stock.mockResolvedValue([row(2, { accepted: 10 })])
+    stockApi.circulate.mockResolvedValue(done('circulate'))
+    const { user } = await openFile(order(0), importer)
+    await screen.findByRole('button', { name: 'Ввести в оборот строку 1' })
+    expect(stage(2)).toBe('У импортёра')
+    expect(cellButton('Пол', 5).textContent).toBe('Женский')
+    await choose(user, 'Пол', 5, 'Мужской')
+    expect(cellButton('Пол', 5).textContent).toBe('Мужской')
+
+    stockApi.stock.mockResolvedValue([row(2, { circulated: 10 })])
+    file.mockResolvedValue(order(10))
+    await user.click(circulateButton(1))
+    await waitFor(() => expect(stage(2)).toBe('Введено в оборот'))
+    await waitFor(() => expect(handOverButton(1).disabled).toBe(false))
+
+    await user.click(screen.getByRole('button', { name: 'Отменить правку' }))
+    expect(cellButton('Пол', 5).textContent).toBe('Женский')
+    expect(stage(2)).toBe('Введено в оборот')
   })
 })

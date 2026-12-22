@@ -36,7 +36,7 @@ const local = (...parts: [number, number, number, number, number]) => new Date(.
 const summary = (extra: Partial<MarkingFileSummary> & { id: number; name: string }): MarkingFileSummary => ({
   sheet: '', rows: 1, ready: 1, waiting: Math.max(0, (extra.rows ?? 1) - (extra.ready ?? 1)), ask: 0, checked: false, remarks: 0, checkedRows: 0, sent: 0, processing: 0, received: 0,
   rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Создатель', clientId: 3, clientName: 'Alina', createdAt: local(2026, 10, 28, 10, 0), updatedAt: '', aiSkipped: false,
-  shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, importerId: null, importerName: '', free: false, ...extra,
+  shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, importerId: null, importerName: '', free: false, ...extra,
 })
 
 // Новые сверху: нужно действие; в работе; на модерации; маркировки получены (прошлый год, клиента нет).
@@ -390,6 +390,20 @@ describe('MarkingListPage', () => {
   })
 
   describe('вкладки и поиск', () => {
+    it('импортёр: заказ, где у него только коды, — в «Моих», но чужие вопросы не ждут его; взятый им — ждут', async () => {
+      const extra = { rows: 5, ready: 3, ask: 4, remarks: 1, createdBy: 3, holdsCodes: true }
+      files.mockResolvedValue([
+        summary({ id: 2, name: 'ведёт сам.xlsx', ...extra, importerId: 8 }),
+        summary({ id: 1, name: 'только коды.xlsx', ...extra }),
+      ])
+      await openList({ ...admin, id: 8, role: 'importer' }, 'только коды.xlsx')
+
+      expect(row('только коды.xlsx').querySelector('td.mkl-attention-col')?.textContent).toBe('Всё в порядке')
+      expect(row('ведёт сам.xlsx').querySelector('td.mkl-attention-col')?.textContent).toBe('Ждут ответа: 2Замечаний: 1')
+      expect(tabs().slice(0, 2)).toEqual(['Все2', 'Нужно действие1'])
+      expect(waiting()[0]).toBe('2 строки ждут ответа')
+    })
+
     it('клиент: чужой заказ (создал сотрудник) — не «Нужно действие»: плашка, вкладки, «ждут ответа» и «Внимание»; свой — по-старому', async () => {
       const extra = { rows: 5, ready: 3, ask: 4, remarks: 1, aiSkipped: true }
       files.mockResolvedValue([

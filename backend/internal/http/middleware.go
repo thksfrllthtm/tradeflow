@@ -140,7 +140,8 @@ func (s *Server) requireMarking(c *gin.Context) {
 // (repository.OrderAuthorRole): on an own order sent for moderation they only read (GET), any change answers 409. An
 // importer works with another user's order only while it is assigned to him and sent for moderation, but neither
 // deletes it nor changes its sheet (403); assigned but returned to the client — reads only (changes 409). Another importer's own order and any order sent for moderation the importer
-// only reads: changes answer 403 (taken by another importer, or free — take it first). Any other file (or one without
+// only reads: changes answer 403 (taken by another importer, or free — take it first); so does any other order whose codes the
+// importer accepted from cargo (marking.Service.ImporterHolds). Any other file (or one without
 // an uploader) answers 404 like a missing one. The client of an order uploaded by staff who holds its codes
 // (repository.MarkingAccess.Holder: marks are opened to him or his codes are already shipped) only reads it: any change
 // answers 409; before that — 404. Cargo (reads only — requireMarking) sees an order only with own rows
@@ -200,8 +201,15 @@ func (s *Server) requireMarkingFile(c *gin.Context) {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": message, "code": "forbidden"}})
 			return
 		}
-	default:
-		err = repository.ErrNotFound
+	default: // импортёр: заказ не на модерации — только если он принял его коды от логистики
+		var holds bool
+		if holds, err = s.marking.ImporterHolds(c.Request.Context(), user.ID, id); err == nil && !holds {
+			err = repository.ErrNotFound
+		}
+		if holds && !read {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Заказ ведёт другой сотрудник: только просмотр", "code": "forbidden"}})
+			return
+		}
 	}
 	if err != nil {
 		markingError(c, err)

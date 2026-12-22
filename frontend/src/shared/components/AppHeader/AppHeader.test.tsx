@@ -95,21 +95,15 @@ describe('AppHeader: импортер', () => {
     expect(screen.getByRole('link', { name: 'Приёмка' }).getAttribute('aria-current')).toBe('page')
   })
 
-  it('после «Приёмки» — «Ввод в оборот» и «Передача клиенту»; открытая отмечена', () => {
-    render(<AppHeader user={user('importer')} section="importerHandover" onLogout={() => {}} />)
-
-    const links = within(screen.getByRole('navigation', { name: 'Разделы' })).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])
-    const at = links.findIndex(([text]) => text === 'Приёмка')
-    expect(links.slice(at + 1, at + 3)).toEqual([['Ввод в оборот', '/marking/importer-stock'], ['Передача клиенту', '/marking/importer-handover']])
-    expect(screen.getByRole('link', { name: 'Передача клиенту' }).getAttribute('aria-current')).toBe('page')
-    expect(screen.getByRole('link', { name: 'Ввод в оборот' }).getAttribute('aria-current')).toBeNull()
+  it('пунктов «Ввод в оборот» и «Передача клиенту» нет — это на странице заказа', () => {
+    render(<AppHeader user={user('importer')} section="marking" onLogout={() => {}} />)
+    expect(screen.queryByRole('link', { name: 'Ввод в оборот' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Передача клиенту' })).toBeNull()
   })
 
-  it.each(['admin', 'invoicer', 'moderator', 'client', 'cargo', 'supplier'] as const)('%s не видит приёмку импортёра, «Ввод в оборот» и «Передача клиенту»', (role) => {
+  it.each(['admin', 'invoicer', 'moderator', 'client', 'cargo', 'supplier'] as const)('%s не видит приёмку импортёра', (role) => {
     render(<AppHeader user={user(role)} section="home" onLogout={() => {}} />)
 
     expect(screen.queryAllByRole('link', { name: 'Приёмка' }).map((link) => link.getAttribute('href'))).toEqual(role === 'cargo' || role === 'client' ? ['/marking/acceptance'] : [])
-    expect(screen.queryByRole('link', { name: 'Ввод в оборот' })).toBeNull()
-    expect(screen.queryByRole('link', { name: 'Передача клиенту' })).toBeNull()
   })
 })

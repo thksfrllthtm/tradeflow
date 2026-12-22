@@ -26,6 +26,53 @@ func (r *markingRepository) atImporter(code string, importerID int64) bool {
 	return id != 0 && r.importerShipments[id-1].ImporterID == importerID && r.importerShipments[id-1].Status == repository.MarkingShipmentAccepted
 }
 
+// holdsCodes — у импортёра importerID есть коды заказа fileID, как markingImporterHolds.
+func (r *markingRepository) holdsCodes(importerID, fileID int64) bool {
+	return slices.ContainsFunc(r.codes, func(code repository.MarkingCode) bool {
+		return code.FileID == fileID && r.atImporter(code.Code, importerID)
+	})
+}
+
+func (r *markingRepository) MarkingImporterFiles(_ context.Context, importerID int64, ids []int64) ([]int64, error) {
+	return slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return !r.holdsCodes(importerID, id) }), nil
+}
+
+// Заказ сотрудника не на модерации: импортёр, принявший его коды от логистики, видит его в списке и только читает;
+// другому импортёру его нет.
+func TestImporterReadsOrderWithOwnCodes(t *testing.T) {
+	repo, id := importerOrder(t)
+	moderator, client := int64(4), int64(1)
+	repo.users[moderator] = repository.User{ID: moderator, Role: repository.RoleModerator}
+	file := repo.files[id]
+	file.CreatedBy, file.ClientID, file.AssigneeID, file.SentCount = &moderator, &client, nil, 0
+	repo.files[id] = file
+	path := "/api/marking/files/" + strconv.FormatInt(id, 10)
+	for importer, want := range map[int64]struct {
+		read, write int
+		listed      bool
+	}{shipImporter: {http.StatusOK, http.StatusForbidden, true}, shipImporter2: {http.StatusNotFound, http.StatusNotFound, false}} {
+		server := as(repo, importer, repository.RoleImporter)
+		for _, read := range []string{path, path + "/photos", path + "/marks/5"} {
+			if got := markingGet(server, read); got.Code != want.read {
+				t.Errorf("импортёр %d, GET %s: %d %s", importer, read, got.Code, got.Body.String())
+			}
+		}
+		for _, change := range [][3]string{{http.MethodPut, path, "{}"}, {http.MethodDelete, path, ""}, {http.MethodPut, path + "/client", `{"clientId":1}`},
+			{http.MethodPut, path + "/stages", "{}"}, {http.MethodPost, path + "/submit", ""}, {http.MethodPost, path + "/open-marks", ""}} {
+			if got := markingSend(server, change[0], change[1], change[2]); got.Code != want.write {
+				t.Errorf("импортёр %d, %s %s: %d %s", importer, change[0], change[1], got.Code, got.Body.String())
+			}
+		}
+		var list []repository.MarkingFileSummary
+		response := markingGet(server, "/api/marking/files")
+		json.Unmarshal(response.Body.Bytes(), &list)
+		listed := slices.ContainsFunc(list, func(item repository.MarkingFileSummary) bool { return item.ID == id && item.HoldsCodes })
+		if response.Code != http.StatusOK || listed != want.listed {
+			t.Errorf("импортёр %d, список: %d %s", importer, response.Code, response.Body.String())
+		}
+	}
+}
+
 // MarkingImporterStock — как SQL репозитория: коды принятых импортёром передач по заказу и строке — принят, в
 // обороте, ждёт клиента, у клиента; новые заказы сверху, внутри — по строке. Returned — только в тесте репозитория.
 func (r *markingRepository) MarkingImporterStock(_ context.Context, importerID int64) ([]repository.MarkingImporterStockRow, error) {

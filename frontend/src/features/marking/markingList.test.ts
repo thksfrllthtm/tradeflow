@@ -6,7 +6,7 @@ import { CARGO_STAGE_TITLES, cargoBadge, cargoStageDetails, cargoStages, orderAt
 const item = (extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
   id: 1, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 10, ready: 10, waiting: Math.max(0, (extra.rows ?? 10) - (extra.ready ?? 10)), ask: 0, checked: false, remarks: 0,
   checkedRows: 0, sent: 0, processing: 0, received: 0, rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina', clientId: 3, clientName: 'Alina',
-  createdAt: '2026-11-28T10:00:00Z', updatedAt: '2026-11-28T10:00:00Z', aiSkipped: false, shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, importerId: null, importerName: '', free: false, ...extra,
+  createdAt: '2026-11-28T10:00:00Z', updatedAt: '2026-11-28T10:00:00Z', aiSkipped: false, shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, importerId: null, importerName: '', free: false, ...extra,
 })
 // Все строки созданы, модерированы и получили коды (маркировки получены), карго ничего не отправлено.
 const finished = (rows = 10) => item({ rows, ready: rows, checkedRows: rows, sent: rows, processing: rows, received: rows })
@@ -323,6 +323,12 @@ describe('orderInScope и scopeCounts', () => {
     expect(ids('all')).toEqual([1, 2, 3, 4, 5])
     // Создал сам, хотя importerId не пришёл (старый сервер), — тоже «Мои».
     expect(orderInScope(item({ createdBy: 8 }), 'mine', 8)).toBe(true)
+  })
+
+  it('держит коды заказа, который ведёт не он (и свободного), — тоже «Мои»', () => {
+    const held = [item({ createdBy: 3, importerId: 9, holdsCodes: true }), item({ createdBy: 3, free: true, holdsCodes: true })]
+    expect(held.map((order) => orderInScope(order, 'mine', 8))).toEqual([true, true])
+    expect(scopeCounts([...orders, ...held], 8)).toEqual({ mine: 4, free: 2, all: 7 })
   })
 
   it('счётчики списков', () => {

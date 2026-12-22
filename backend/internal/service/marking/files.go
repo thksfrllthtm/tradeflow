@@ -35,6 +35,7 @@ type FileRepository interface {
 	MarkingClients(ctx context.Context) ([]repository.MarkingClient, error)
 	SetMarkingClient(ctx context.Context, id, clientID int64) error
 	MarkingFileAccess(ctx context.Context, id int64) (repository.MarkingAccess, error)
+	MarkingImporterFiles(ctx context.Context, importerID int64, ids []int64) ([]int64, error)
 	MarkingFile(ctx context.Context, id int64) (repository.MarkingFile, error)
 	MarkingFileCheckState(ctx context.Context, id int64) (repository.MarkingFile, error)
 	SaveMarkingTable(ctx context.Context, file *repository.MarkingFile, withRemarks, unsent bool) error
@@ -509,7 +510,7 @@ func lockRows(rows []Row) {
 }
 
 // Files — список файлов сотрудника userID (repository.AllUsers — всех), новые сверху; импортеру — и закреплённые за ним,
-// отправленные на модерацию и заказы других импортеров; клиенту — счётчики без скрытых от него полей (clientCounts), без
+// отправленные на модерацию, заказы других импортеров и те, коды которых он принял (HoldsCodes); клиенту — счётчики без скрытых от него полей (clientCounts), без
 // импортера заказа, а полученные строки, пока маркировки ему не открыты, — «на обработке». Ход работы — summaryProgress, импортер заказа — importerOf.
 // Логисту — только заказы с его строками (cargoFiles).
 func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repository.MarkingFileSummary, error) {
@@ -538,6 +539,15 @@ func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repos
 		items[i].Shipped, items[i].ShippedPart, items[i].Importer, items[i].ImporterPart = p.Shipped, p.ShippedPart, p.Importer, p.ImporterPart
 		items[i].Accepted, items[i].AcceptedPart = p.Accepted, p.AcceptedPart
 		items[i].Circulated, items[i].CirculatedPart, items[i].Handed, items[i].HandedPart = p.Circulated, p.CirculatedPart, p.Handed, p.HandedPart
+	}
+	if role == repository.RoleImporter {
+		held, err := s.files.MarkingImporterFiles(ctx, userID, ids)
+		if err != nil {
+			return nil, err
+		}
+		for i := range items {
+			items[i].HoldsCodes = slices.Contains(held, items[i].ID)
+		}
 	}
 	client := repository.OrderAuthorRole(role)
 	if client && len(items) > 0 {
@@ -606,6 +616,13 @@ func summaryProgress(item *repository.MarkingFileSummary) {
 // неизвестен — repository.ErrNotFound.
 func (s *Service) FileAccess(ctx context.Context, id int64) (repository.MarkingAccess, error) {
 	return s.files.MarkingFileAccess(ctx, id)
+}
+
+// ImporterHolds — принял ли импортёр importerID от логистики коды заказа id: такой заказ он смотрит, даже если на модерацию
+// его не отправляли.
+func (s *Service) ImporterHolds(ctx context.Context, importerID, id int64) (bool, error) {
+	held, err := s.files.MarkingImporterFiles(ctx, importerID, []int64{id})
+	return len(held) > 0, err
 }
 
 // cargoOrders — свои строки логиста cargoID по заказам: строки из его передач (MarkingCargoShipments), кроме

@@ -126,7 +126,9 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
   const scopes = scopeCounts(items, user.id)
   const scoped = staff ? items.filter((item) => orderInScope(item, scope, user.id)) : items
   // Заказ сотрудника у его клиента: клиент его не вёл и не отправляет — не черновик, действий от него не ждут.
-  const isForeign = (item: MarkingFileSummary) => onlyMarking(user) && item.createdBy !== user.id
+  // Так же у импортёра заказ, который он видит из-за своих кодов (holdsCodes), а ведёт другой: править его нельзя.
+  const isForeign = (item: MarkingFileSummary) => item.createdBy !== user.id
+    && (onlyMarking(user) || user.role === 'importer' && item.holdsCodes && !item.free && item.importerId !== user.id)
   const counts = orderCounts(scoped, isForeign)
   const visible = scoped.filter((item) => (tab === 'all' || orderStatus(item, isForeign(item)) === tab) && orderMatches(item, query))
   const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE))

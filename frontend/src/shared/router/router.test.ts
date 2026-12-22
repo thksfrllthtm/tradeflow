@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BeforeNavigate, beforeNavigateEvent, navigate, parseRoute, paths, usePathname, useSearch } from './router'
+import { BeforeNavigate, beforeNavigateEvent, isOldImporterPath, navigate, parseRoute, paths, usePathname, useSearch } from './router'
 
 describe('router: склада клиента нет', () => {
   it('старые адреса склада и передач клиента — неизвестные (приложение перенаправит в список заказов)', () => {
@@ -30,21 +30,15 @@ describe('router: приёмка', () => {
   })
 })
 
-describe('router: ввод в оборот и передача клиенту', () => {
-  it('адреса страниц и файлов', () => {
-    expect(paths.importerStock).toBe('/marking/importer-stock')
-    expect(paths.importerStockFile(7)).toBe('/marking/importer-stock/7')
-    expect(paths.importerHandover).toBe('/marking/importer-handover')
-    expect(paths.importerHandoverFile(7)).toBe('/marking/importer-handover/7')
-  })
-
-  it('разбор', () => {
-    expect(parseRoute('/marking/importer-stock')).toEqual({ page: 'importerStock', fileId: null })
-    expect(parseRoute('/marking/importer-stock/7/')).toEqual({ page: 'importerStock', fileId: 7 })
-    expect(parseRoute('/marking/importer-handover')).toEqual({ page: 'importerHandover', fileId: null })
-    expect(parseRoute('/marking/importer-handover/7')).toEqual({ page: 'importerHandover', fileId: 7 })
+describe('router: убранные страницы импортёра', () => {
+  it('ввод в оборот и передача клиенту (и файлы) — список заказов; прочее под ними — неизвестный адрес', () => {
+    for (const path of ['/marking/importer-stock', '/marking/importer-stock/7/', '/marking/importer-handover', '/marking/importer-handover/7']) {
+      expect(parseRoute(path)).toEqual({ page: 'marking', fileId: null })
+      expect(isOldImporterPath(path)).toBe(true)
+    }
     expect(parseRoute('/marking/importer-stock/x')).toBeNull()
     expect(parseRoute('/marking/importer-handover/7/transfers')).toBeNull()
+    expect(isOldImporterPath('/marking/importer-shipments')).toBe(false)
   })
 })
 
@@ -169,9 +163,9 @@ describe('router: строка запроса', () => {
     expect(result.current).toEqual({ search: '?id=5&status=rejected', pathname: '/marking/importer-shipments' })
 
     act(() => {
-      window.history.replaceState(null, '', '/marking/importer-stock')
+      window.history.replaceState(null, '', '/marking/acceptance')
       window.dispatchEvent(new PopStateEvent('popstate'))
     })
-    expect(result.current).toEqual({ search: '', pathname: '/marking/importer-stock' })
+    expect(result.current).toEqual({ search: '', pathname: '/marking/acceptance' })
   })
 })

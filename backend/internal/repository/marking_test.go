@@ -66,7 +66,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	}
 	// Импортеру — свои, закреплённые за ним, все отправленные и все заказы импортеров.
 	listSent := run(func() { _, _ = repo.MarkingFiles(ctx, 3, true) })
-	if len(listSent) != 1 || !strings.Contains(listSent[0], "WHERE f.created_by = 3 OR f.assignee_id = 3 OR f.sent_count > 0 OR u.role = 'importer'") ||
+	if len(listSent) != 1 || !strings.Contains(listSent[0], "WHERE f.created_by = 3 OR f.assignee_id = 3 OR f.sent_count > 0 OR u.role = 'importer' OR EXISTS (SELECT 1 FROM marking_codes ic") ||
 		strings.Contains(list[0], "sent_count > 0") || strings.Contains(listSent[0], markingHolder) || strings.Contains(list[0], "assignee_id = 3") {
 		t.Errorf("импортеру — свои, закреплённые, отправленные и заказы импортеров: %v", listSent)
 	}

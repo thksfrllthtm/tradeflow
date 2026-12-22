@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authApi } from '@/features/auth/authApi'
 import { Role, User } from '@/shared/types/user'
 import { BeforeNavigate, beforeNavigateEvent } from '@/shared/router/router'
-import { stockSelection } from '@/features/marking/stock/stockSelection'
 import { App, internalPath } from './App'
 
 const client: User = { id: 1, name: 'Тест', email: 'test@example.com', role: 'client' }
@@ -13,13 +12,9 @@ const client: User = { id: 1, name: 'Тест', email: 'test@example.com', role:
 vi.mock('@/features/auth/authApi', () => ({ authApi: { me: vi.fn(), logout: vi.fn() } }))
 vi.mock('@/features/auth/LoginPage', () => ({ LoginPage: ({ onLogin }: { onLogin: (user: User) => void }) => <button onClick={() => onLogin(client)}>Войти</button> }))
 vi.mock('@/features/home/HomePage', () => ({ HomePage: () => <p>Главная</p> }))
-vi.mock('@/features/marking/MarkingListPage', () => ({ MarkingListPage: () => <p>Список маркировок</p> }))
+vi.mock('@/features/marking/MarkingListPage', () => ({ MarkingListPage: ({ onLogout }: { onLogout: () => void }) => <><p>Список маркировок</p><button onClick={onLogout}>Выйти</button></> }))
 vi.mock('@/features/marking/MarkingPage', () => ({ MarkingPage: ({ fileId }: { fileId: number }) => <p>Заказ {fileId}</p> }))
 vi.mock('@/features/marking/AcceptancePage', () => ({ AcceptancePage: () => <p>Приёмка</p> }))
-// Заглушки «Склада» называют сторону импортёра: ввод в оборот или передача клиенту.
-const SIDES: Record<string, string> = { importerStock: 'ввода в оборот', importerHandover: 'передачи клиенту' }
-vi.mock('@/features/marking/stock/StockFilePage', () => ({ StockFilePage: ({ fileId, side }: { fileId: number; side: { section: string } }) => <p>Файл склада {SIDES[side.section]} {fileId}</p> }))
-vi.mock('@/features/marking/stock/StockPage', () => ({ StockPage: ({ onLogout, side }: { onLogout: () => void; side: { section: string } }) => <><p>Склад {SIDES[side.section]}</p><button onClick={onLogout}>Выйти</button></> }))
 
 vi.mock('@/features/markingRules/MarkingRulesPage', () => ({ MarkingRulesPage: () => <p>Правила</p> }))
 
@@ -161,23 +156,20 @@ describe('App: приёмка импортёра — только импортё
   })
 })
 
-describe('App: ввод в оборот и передача клиенту — только импортеру', () => {
+describe('App: убранные страницы «Ввод в оборот» и «Передача клиенту»', () => {
   it.each([
-    ['/marking/importer-stock', 'Склад ввода в оборот'], ['/marking/importer-stock/12', 'Файл склада ввода в оборот 12'],
-    ['/marking/importer-handover', 'Склад передачи клиенту'], ['/marking/importer-handover/12', 'Файл склада передачи клиенту 12'],
-  ])('импортер на %s — остаётся', async (path, text) => {
-    await open(path, 'importer')
-    expect(await screen.findByText(text)).toBeTruthy()
-    expect(window.location.pathname).toBe(path)
+    ['importer', '/marking/importer-stock'], ['importer', '/marking/importer-stock/12'], ['importer', '/marking/importer-handover'], ['importer', '/marking/importer-handover/12'],
+    ['client', '/marking/importer-handover/12'], ['cargo', '/marking/importer-stock'],
+  ] as [Role, string][])('%s на %s — в списке заказов, адрес заменяется', async (role, path) => {
+    await open(path, role)
+    expect(await screen.findByText('Список маркировок')).toBeTruthy()
+    await waitFor(() => expect(window.location.pathname).toBe('/marking'))
   })
 
-  it.each([
-    ['admin', '/marking/importer-stock', '/'], ['invoicer', '/marking/importer-handover', '/'], ['moderator', '/marking/importer-stock/12', '/'],
-    ['client', '/marking/importer-handover/12', '/marking'], ['cargo', '/marking/importer-stock', '/marking'],
-  ] as [Role, string, string][])('%s на %s — на стартовой', async (role, path, start) => {
-    await open(path, role)
-    await waitFor(() => expect(window.location.pathname).toBe(start))
-    expect(screen.queryByText(/ввода в оборот|передачи клиенту/)).toBeNull()
+  it('без «Маркировок» (инвойсер) — на главной', async () => {
+    await open('/marking/importer-stock', 'invoicer')
+    expect(await screen.findByText('Главная')).toBeTruthy()
+    expect(window.location.pathname).toBe('/')
   })
 })
 
@@ -204,28 +196,13 @@ describe('App: склад и передачи — не для сотрудник
     await open(path, role)
     expect(await screen.findByText('Главная')).toBeTruthy()
     expect(window.location.pathname).toBe('/')
-    expect(screen.queryByText(/Склад|Файл склада/)).toBeNull()
-  })
-})
-
-describe('App: выход сбрасывает выбор кодов на складе', () => {
-  it.each(['кнопка «Выйти»', 'сессия истекла'])('%s — выбор пуст', async (way) => {
-    await open('/marking/importer-stock', 'importer')
-    await screen.findByText('Склад ввода в оборот')
-    stockSelection.add([{ fileId: 1, sourceRow: 5, count: 10 }])
-
-    if (way === 'сессия истекла') window.dispatchEvent(new Event('tradeflow-session-expired'))
-    else screen.getByRole('button', { name: 'Выйти' }).click()
-
-    await waitFor(() => expect(screen.queryByText('Склад ввода в оборот')).toBeNull())
-    expect(stockSelection.get()).toEqual({})
   })
 })
 
 describe('App: выход спрашивает страницу', () => {
   it('страница отменила — сессия цела; proceed повторяет выход', async () => {
-    await open('/marking/importer-stock', 'importer')
-    await screen.findByText('Склад ввода в оборот')
+    await open('/marking', 'importer')
+    await screen.findByText('Список маркировок')
     const before = vi.fn((event: Event) => event.preventDefault())
     window.addEventListener(beforeNavigateEvent, before)
     try { screen.getByRole('button', { name: 'Выйти' }).click() } finally { window.removeEventListener(beforeNavigateEvent, before) }
@@ -243,7 +220,7 @@ describe('App: выход спрашивает страницу', () => {
 })
 
 describe('App: адрес возврата — только внутренний путь', () => {
-  it.each(['/marking/importer-stock', '/marking/importer-shipments?id=5&status=rejected', '/marking?next=https://evil.example'])('%s — как есть', (path) => {
+  it.each(['/marking/acceptance', '/marking/importer-shipments?id=5&status=rejected', '/marking?next=https://evil.example'])('%s — как есть', (path) => {
     expect(internalPath(path)).toBe(path)
   })
 
@@ -258,7 +235,6 @@ describe('App: поставщик', () => {
     await open(path, 'supplier')
     expect(await screen.findByText('Список маркировок')).toBeTruthy()
     expect(window.location.pathname).toBe('/marking')
-    expect(screen.queryByText(/Склад|Файл склада/)).toBeNull()
   })
 
   it('поставщик на /marking — остаётся', async () => {

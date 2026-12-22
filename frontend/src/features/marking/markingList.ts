@@ -136,16 +136,16 @@ export function orderMatches(item: Pick<MarkingFileSummary, 'name' | 'clientName
   return !needle || norm(item.clientName).includes(needle) || norm(item.name).includes(needle)
 }
 
-// Списки заказов импортера и администратора: «Мои» — создал или ведёт, «Свободные» — никем не взятые, «Все».
+// Списки заказов импортера и администратора: «Мои» — создал, ведёт или держит его коды (holdsCodes), «Свободные» — никем не взятые, «Все».
 export type OrderScope = 'mine' | 'free' | 'all'
 
-export function orderInScope(item: Pick<MarkingFileSummary, 'createdBy' | 'importerId' | 'free'>, scope: OrderScope, userId: number): boolean {
+export function orderInScope(item: Pick<MarkingFileSummary, 'createdBy' | 'importerId' | 'free' | 'holdsCodes'>, scope: OrderScope, userId: number): boolean {
   if (scope === 'free') return item.free
-  return scope === 'all' || item.createdBy === userId || item.importerId === userId
+  return scope === 'all' || item.createdBy === userId || item.importerId === userId || item.holdsCodes
 }
 
 // Счётчики переключателя списков.
-export function scopeCounts(items: Pick<MarkingFileSummary, 'createdBy' | 'importerId' | 'free'>[], userId: number): Record<OrderScope, number> {
+export function scopeCounts(items: Pick<MarkingFileSummary, 'createdBy' | 'importerId' | 'free' | 'holdsCodes'>[], userId: number): Record<OrderScope, number> {
   const count = (scope: OrderScope) => items.filter((item) => orderInScope(item, scope, userId)).length
   return { mine: count('mine'), free: count('free'), all: items.length }
 }

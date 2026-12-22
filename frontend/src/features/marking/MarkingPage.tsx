@@ -4,7 +4,7 @@ import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { ArrowLeftIcon, ArrowRightIcon, CameraIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, DownloadIcon, EditIcon, FilterIcon, InfoIcon, MoreIcon, RedoIcon, SearchIcon, ShieldIcon, BarcodeCheckIcon, BarcodeIcon, BoxIcon, TrashIcon, TruckIcon, UndoIcon } from '@/shared/components/icons'
+import { ArrowLeftIcon, ArrowRightIcon, CameraIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, DownloadIcon, EditIcon, FilterIcon, InfoIcon, MoreIcon, RedoIcon, SearchIcon, ShieldIcon, BarcodeCheckIcon, BarcodeIcon, BoxIcon, SwapIcon, TrashIcon, TruckIcon, UndoIcon } from '@/shared/components/icons'
 import { Modal } from '@/shared/components/Modal/Modal'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Menu, MenuItem, Popover, usePopover } from '@/shared/components/Popover/Popover'
@@ -25,12 +25,13 @@ import { CodePath, MarkingCell, MarkingCheck, MarkingClient, MarkingField, Marki
 import { AskGroup, BY_CALC, CODE_KEYS, count as cellCount, BY_HUMAN, clientStageNote, ColumnFilter, RemarkGroup, RowFilter, RowReject, RowStage, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, lockedChange, matchesColumnFilter, mergeRuleCells, mergeStages, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, selectOptions, sourceKey, stepAsk, toClipboardText, upperFirst, WaybillGroup, NO_CODES, waybillGroups } from './markingGroups'
 import { MarkingPath } from './MarkingPath'
 import { STATUSES, orderBadge, orderStatus, pageOrder } from './markingList'
+import { ClientShipment, clientShipmentsApi } from './clientShipmentsApi'
 import { ReturnedCodes, importerShipmentsApi } from './importerShipmentsApi'
+import { ImporterStockRow, importerStockApi } from './importerStockApi'
 import { MissingBoxesDialog } from './MissingBoxesDialog'
-import { Cargo, SendError, Shipment, ShipmentItem, ShipmentRowRef, ShipmentStatus, itemState, shipmentsApi } from './shipmentsApi'
+import { Bill, Cargo, SendError, Shipment, ShipmentItem, ShipmentRowRef, ShipmentStatus, itemState, shipmentsApi } from './shipmentsApi'
 import { ShipmentBadge } from './stock/ShipmentBadge'
-import { newKey } from './stock/stockSelection'
-import { codesText, dateText, dateTimeText, itemCountText, missingText, returnedText, rowsText } from './stock/stockModel'
+import { codesText, dateText, dateTimeText, itemCountText, missingText, newKey, returnedText, rowsText } from './stock/stockModel'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
 
@@ -81,6 +82,10 @@ const ROW_CHIPS: { value: RowFilter; label: string; swatch: string }[] = [
 ]
 const rowSwatch = (chip: (typeof ROW_CHIPS)[number]) =>
   <span className={chip.swatch ? `mk-swatch ${chip.swatch}` : 'mk-swatch'} aria-hidden="true">{chip.value === 'remark' && <InfoIcon size={12} />}</span>
+// Подсказка недоступных кнопок логиста и импортёра, когда их коды не загрузились.
+const STOCK_FAILED = 'Не удалось загрузить ваши коды: обновите страницу'
+// Действие импортёра с его кодами: ввод в оборот или передача клиенту.
+type MineAct = 'circulate' | 'handover'
 // Сколько держится подсветка ячейки после перехода из замечания.
 const FLASH_MS = 2000
 type HistoryEntry = { file: MarkingFile; remarks?: MarkingRemark[] }
@@ -204,7 +209,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const [sendOf, setSendOf] = useState<SendOf | null>(null)
   const [applyingRow, setApplyingRow] = useState<number | 'picked' | null>(null)
   // Отзыв, который идёт сейчас: «Убрать из накладной» или «Вернуть от импортёра» — номер строки файла, «Отозвать
-  // накладную» — 'bill<номер>'; пока идёт — все кнопки отзыва недоступны.
+  // накладную» — 'bill<номер>'; пока идёт — все кнопки отзыва недоступны. У импортёра здесь же ввод в оборот и передача
+  // клиенту: 'circulate<номер строки>', 'handover<номер строки>' или '…picked' — выбранные строки из панели.
   const [recalling, setRecalling] = useState<number | string | null>(null)
   // Передачи логистике с кодами этого заказа (в составе — только его строки), новые сверху; null — ещё не загружены.
   // Администратору — передачи заказа (fileShipments), владельцу и логисту — их собственные. Номер запроса отсекает
@@ -257,6 +263,20 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     loadStock()
     return () => { stockRun.current++ }
   }, [cargo, loadStock])
+  // Импортёр: его коды строк этого заказа (sourceRow → строка его склада; кодов нет — карта пуста) и накладные, которыми он
+  // передал их клиенту (в составе — только строки этого заказа); null — ещё не загружены. Последняя загрузка упала —
+  // mineError: прежние данные остаются, действия недоступны. Номер запроса отсекает устаревший ответ.
+  const [mine, setMine] = useState<{ rows: ReadonlyMap<number, ImporterStockRow>; bills: ClientShipment[] } | null>(null)
+  const [mineError, setMineError] = useState('')
+  const mineRun = useRef(0)
+  const loadMine = useCallback((): Promise<void> => {
+    const run = ++mineRun.current
+    return Promise.all([importerStockApi.stock(), clientShipmentsApi.shipments()]).then(([rows, bills]) => {
+      if (run !== mineRun.current) return
+      setMine({ rows: new Map(rows.flatMap((row) => row.fileId === fileId ? [[row.sourceRow, row]] : [])), bills: orderShipments(bills, fileId) })
+      setMineError('')
+    }, (reason) => { if (run === mineRun.current) setMineError(errorMessage(reason)) })
+  }, [fileId])
   // Логист: передача, строки которой сейчас принимаются или отклоняются (0 — нет), и строки, для которых спрашиваем
   // причину отказа.
   const [deciding, setDeciding] = useState(0)
@@ -528,8 +548,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     // Списки полей хранит сервер — снимок их не откатывает. Выданы ли коды — тоже не из снимка, а как сейчас: у строки,
     // которую вернула отмена удаления, кодов нет, пока сервер не ответит иначе.
     const coded = new Set(latest.current.rows.flatMap((row) => row.locked ? [row.sourceRow] : []))
-    const { fields, clientId, clientName } = latest.current // клиента заказа сервер хранит отдельно — снимок его тоже не откатывает
-    const next = { ...entry.file, fields, clientId, clientName,
+    const { fields, clientId, clientName, codePath } = latest.current // клиента заказа и путь кодов сервер хранит отдельно — снимок их тоже не откатывает
+    const next = { ...entry.file, fields, clientId, clientName, codePath,
       rows: entry.file.rows.map((row) => Boolean(row.locked) === coded.has(row.sourceRow) ? row : { ...row, locked: coded.has(row.sourceRow) }) }
     if (blockedByCodes(next)) return
     from.pop()
@@ -977,10 +997,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     } catch (reason) { setError(errorMessage(reason)) }
   }
 
-  // Почему импортеру только просмотр ('' — не заблокирован или причины не знаем).
+  // Почему импортеру только просмотр ('' — не заблокирован или причина в другой плашке).
   const lockNote = !locked || !result ? '' : result.free ? 'Заказ свободен. Возьмите его в работу, чтобы править'
     : result.importerId === user.id ? 'Заказ на доработке у клиента: только просмотр'
-    : result.importerId !== null ? `Заказ ведёт ${result.importerName}: только просмотр` : ''
+    : result.importerId !== null ? `Заказ ведёт ${result.importerName}: только просмотр`
+    // Не на модерации, но импортёр держит его коды; возвращённый — под своей плашкой «Заказ возвращён на доработку».
+    : result.returnedAt !== null ? '' : result.clientOrder ? 'Заказ у клиента: только просмотр' : 'Заказ ведёт другой сотрудник: только просмотр'
 
   const status = loadState === 'loading' ? 'Загружаем…' : estimating ? 'Смотрим фото…' : naming ? 'Ставим наименования…' : parsing ? 'Разбираем файл…' : ''
   const remarks = check?.remarks ?? NO_REMARKS
@@ -1062,11 +1084,20 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const openable = stageable && !sendable && Boolean(result && (result.clientOrder ? result.sent : result.clientId !== null) && result.marksOpenedAt === null && result.rows.some((row) => row.stage === 'received'))
   // Столбцы «Код коробки» и «Коды» — когда хоть одной строке выданы коды.
   const hasMarks = Boolean(result?.rows.some((row) => (row.marks ?? 0) > 0))
-  // Вкладка «Передачи» — владельцу заказа с кодами и логисту (его передачи с этим заказом).
-  const transfersTab = client && hasMarks || cargo
+  // Импортёр: его коды и накладные клиенту — только у заказа с кодами. Кодов у него нет — на странице ничего не меняется.
+  const needMine = importer && hasMarks
+  useEffect(() => {
+    if (!needMine) return
+    loadMine()
+    return () => { mineRun.current++ }
+  }, [needMine, loadMine])
+  const holds = mine !== null && mine.rows.size > 0
+  // Вкладка «Передачи» — владельцу заказа с кодами, логисту (его передачи с этим заказом) и импортёру, у которого есть коды
+  // заказа (его накладные клиенту).
+  const transfersTab = client && hasMarks || cargo || holds
   // Накладные заказа видят его владелец и администратор (у него вкладки нет — только полосы в таблице и статусы строк).
   const withBills = (client || admin) && hasMarks
-  const needTransfers = transfersTab || withBills
+  const needTransfers = cargo || withBills
   useEffect(() => {
     if (!needTransfers) return
     loadTransfers()
@@ -1153,7 +1184,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const pickedToImporter = result && cargo ? pickedMarked.filter((index) => (atCargo.get(result.rows[index].sourceRow) ?? 0) > 0) : []
   // Логист: передачи и склад пришли (ready), ещё нет (loading) или загрузка упала (error) — от них статус строки.
   const cargoData = !cargo ? 'ready' : transfersError || stockState === 'error' ? 'error' : transfers === null || stockState === 'loading' ? 'loading' : 'ready'
-  const stockFailedTip = 'Не удалось загрузить ваши коды: обновите страницу'
+  // Импортёр: выбранные строки, у которых есть его коды; из них — не введённые в оборот и введённые, но не переданные клиенту.
+  const pickedMine = result && mine ? pickedIndexes.flatMap((index) => mine.rows.get(result.rows[index].sourceRow) ?? []) : []
+  const pickedToCirculate = pickedMine.filter((row) => row.accepted > 0)
+  const pickedToHandOver = pickedMine.filter((row) => row.circulated > 0)
+  const noMineTip = mineError ? STOCK_FAILED : pickedMarked.length === 0 ? noCodesTip : pickedMine.length === 0 ? 'Кодов выбранных строк у вас нет' : ''
 
   // Вопросы по столбцам (бейджи в заголовках).
   const askIn = stats?.askIn ?? new Map<string, number>()
@@ -1485,12 +1520,60 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       text: rows.length < shipment.items.length ? 'Коды ждущих строк вернутся на склад. Принятые и отклонённые строки останутся.' : 'Коды вернутся на склад.' }))) return
     await runRecall(`bill${shipment.id}`, () => shipmentsApi.recall(shipment.id, rows.map(({ sourceRow }) => ({ fileId, sourceRow }))))
   }
-  // После отзыва (и при ошибке: строку могли уже решить — 409) — передачи и заказ заново.
+  // После отзыва и действия импортёра (и при ошибке: строку могли уже решить — 409) — передачи (коды импортёра) и заказ заново.
   async function runRecall(what: number | string, action: () => Promise<unknown>) {
     setRecalling(what); setError('')
     try { await action() } catch (reason) { setError(errorMessage(reason)) }
-    await reloadOrder()
+    await (importer ? reloadMine() : reloadOrder())
     setRecalling(null)
+  }
+  // Импортёр: его коды, накладные и путь кодов заново. Из файла — только путь кодов: импортёр может вести заказ, и его
+  // несохранённые правки, выбор строк, фильтр и активная ячейка остаются.
+  async function reloadMine() {
+    const lists = loadMine(), run = mineRun.current
+    try {
+      const { codePath } = await markingApi.file(fileId)
+      if (latest.current && run === mineRun.current) { latest.current = { ...latest.current, codePath }; setResult(latest.current) }
+    } catch (reason) { if (run === mineRun.current) setError((was) => was || errorMessage(reason)) }
+    await lists
+  }
+  // «Ввести в оборот» и «Передать клиенту» (импортёр): rows — строки с его кодами, уходят все доступные коды строки; строки
+  // без доступных окно называет. n — номер строки в таблице, нет — выбранные строки из панели. Ответ потерян (нет связи,
+  // 5xx) — действие могло пройти: нашлось по ключу — это успех.
+  async function actMine(act: MineAct, rows: ImporterStockRow[], n?: number) {
+    const circulate = act === 'circulate'
+    const items = rows.flatMap(({ sourceRow, accepted, circulated }) => (circulate ? accepted : circulated) > 0 ? [{ fileId, sourceRow, count: circulate ? accepted : circulated }] : [])
+    if (!result || items.length === 0) return
+    const early = circulate ? 0 : rows.filter((row) => row.circulated === 0 && row.accepted > 0).length
+    const done = rows.length - items.length - early
+    // Строка передаётся с тем, что уже в обороте; остаток её кодов ждёт ввода.
+    const rest = circulate ? 0 : rows.reduce((sum, row) => sum + (row.circulated > 0 ? row.accepted : 0), 0)
+    const text = [
+      `${rowsText(items.length)}, ${codesText(items.reduce((sum, item) => sum + item.count, 0))}.`,
+      !circulate && result.clientName && `Клиент — «${result.clientName}».`,
+      early > 0 && `Не войдут: ${early} — ещё не введены в оборот.`,
+      done > 0 && `Не войдут: ${done} — ${circulate ? 'уже в обороте' : 'уже переданы'}.`,
+      rest > 0 && `Останутся у вас, ещё не введены в оборот: ${codesText(rest)}.`,
+      circulate ? 'Отменить ввод в оборот нельзя.'
+        : result.clientName ? 'Пока клиент не принял накладную, её можно отозвать. Если вход клиента отключён, коды сразу перейдут в «У клиента» — отменить это нельзя.'
+        : 'Клиент в заказе не указан: коды сразу перейдут в «У клиента» — отменить это нельзя.',
+    ].filter(Boolean).join(' ')
+    const verb = circulate ? 'Ввести в оборот' : 'Передать клиенту'
+    if (!(await confirm({ title: n === undefined ? `${verb} строк: ${items.length}?` : `${verb} строку ${n}?`, text, action: circulate ? verb : 'Передать' }))) return
+    const key = newKey()
+    await runRecall(`${act}${n === undefined ? 'picked' : items[0].sourceRow}`, () => (circulate ? importerStockApi.circulate(items, key) : importerStockApi.handOver(items, key)).catch(async (reason: SendError) => {
+      const lost = !reason.status || reason.status >= 500
+      if (!lost || !(await (circulate ? importerStockApi.circulateByKey(key) : importerStockApi.handOverByKey(key)).catch(() => null))) throw reason
+    }))
+  }
+  const onRowMine = useEvent((act: MineAct, index: number, row: ImporterStockRow) => { void actMine(act, [row], index + 1) })
+  // «Отозвать накладную» клиенту (импортёр, клиент её ещё не решил) — целиком. Накладная — на клиента: в старых бывают строки и
+  // других заказов, их коды вернутся тоже.
+  async function recallMine(shipment: ClientShipment) {
+    const others = shipment.codeCount > shipment.items.reduce((sum, item) => sum + item.count, 0)
+    if (!(await confirm({ title: `Отозвать накладную № ${shipment.id}?`, action: 'Отозвать', danger: true,
+      text: `Коды вернутся к вам, их можно будет передать снова.${others ? ` В накладной есть и другие заказы: вернутся и их коды, всего ${codesText(shipment.codeCount)}.` : ''}` }))) return
+    await runRecall(`bill${shipment.id}`, () => clientShipmentsApi.recall(shipment.id))
   }
   // «Нанести» в панели: выбранные строки с кодами, ещё не нанесённые, — одним запросом; ответ сервера — файл целиком.
   async function applyPicked() {
@@ -1784,6 +1867,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       {/* Без накладных таблица выглядит так, будто ничего не отправлено. Во вкладке «Передачи» ошибка своя — не повторяем. */}
       {withBills && transfersError && (sideHidden || panel !== 'transfers') && <Alert action={<button type="button" className="button-link" onClick={() => void loadTransfers()}>Повторить</button>}>Не удалось загрузить накладные: {transfersError}</Alert>}
 
+      {importer && mineError && <Alert action={<button type="button" className="button-link" onClick={() => void reloadMine()}>Повторить</button>}>Не удалось загрузить ваши коды: {mineError}</Alert>}
+
       {/* Пока идёт разбор другого листа — таблицы нет: ответы в прежнюю пропали бы. */}
       {result && counts && !parsing && <>
         {save.state === 'error' && <Alert action={<button type="button" className="button-link" onClick={() => void flush()}>Повторить</button>}>Не сохранено: {save.message}</Alert>}
@@ -1805,7 +1890,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           </>}
           {/* Логист — его коды выбранных строк, ещё не отправленные импортёру. */}
           {cargo && hasMarks && <Button variant="secondary" size="sm" className="mk-act-send" icon={<TruckIcon size={14} />} onClick={sendPickedImporter} disabled={pickedToImporter.length === 0}
-            data-tip={pickedToImporter.length > 0 ? undefined : pickedMarked.length === 0 ? noCodesTip : stockState === 'error' ? stockFailedTip : pickedMarked.some((index) => waiting.has(result.rows[index].sourceRow)) ? 'Сначала примите коды' : 'Коды выбранных строк уже отправлены'}>Отправить импортёру</Button>}
+            data-tip={pickedToImporter.length > 0 ? undefined : pickedMarked.length === 0 ? noCodesTip : stockState === 'error' ? STOCK_FAILED : pickedMarked.some((index) => waiting.has(result.rows[index].sourceRow)) ? 'Сначала примите коды' : 'Коды выбранных строк уже отправлены'}>Отправить импортёру</Button>}
+          {/* Импортёр — его коды выбранных строк; заказ при этом может быть только для чтения. */}
+          {holds && <>
+            <Button variant="secondary" size="sm" className="mk-act-apply" icon={<SwapIcon size={14} />} onClick={() => void actMine('circulate', pickedMine)}
+              loading={recalling === 'circulatepicked'} disabled={recalling !== null || mineError !== '' || pickedToCirculate.length === 0}
+              data-tip={noMineTip || (pickedToCirculate.length === 0 ? 'Коды выбранных строк уже в обороте' : undefined)}>Ввести в оборот</Button>
+            <Button variant="secondary" size="sm" className="mk-act-send" icon={<TruckIcon size={14} />} onClick={() => void actMine('handover', pickedMine)}
+              loading={recalling === 'handoverpicked'} disabled={recalling !== null || mineError !== '' || pickedToHandOver.length === 0}
+              data-tip={noMineTip || (pickedToHandOver.length > 0 ? undefined : pickedToCirculate.length > 0 ? 'Сначала введите коды в оборот' : 'Коды выбранных строк уже переданы')}>Передать клиенту</Button>
+          </>}
           {!readOnly && <Button variant="secondary" size="sm" className="mk-act-delete" icon={<TrashIcon size={14} />} onClick={() => void deletePicked()}
             disabled={submitting || applying || parsing || checking || staging !== null || pickedIndexes.length === result.rows.length}
             data-tip={pickedIndexes.length === result.rows.length ? 'В заказе должна остаться хотя бы одна строка' : undefined}>Удалить</Button>}
@@ -1904,7 +1998,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                   fileId={fileId} owner={client} applyingRow={applyingRow} onApply={onRowApply} onSend={onRowSend}
                   recallBill={recallBills.get(result.rows[index].sourceRow)} recalling={recalling} onRecall={onRowRecall}
                   cargo={cargo} waiting={waiting.has(result.rows[index].sourceRow)} atCargo={atCargo.get(result.rows[index].sourceRow) ?? 0}
-                  toImporter={toImporter.get(result.rows[index].sourceRow) ?? 0} cargoData={cargoData} stockFailed={stockState === 'error'} returned={returned.get(result.rows[index].sourceRow)} />
+                  toImporter={toImporter.get(result.rows[index].sourceRow) ?? 0} cargoData={cargoData} stockFailed={stockState === 'error' || mineError !== ''} returned={returned.get(result.rows[index].sourceRow)}
+                  mine={mine?.rows.get(result.rows[index].sourceRow)} onMine={onRowMine} />
               </Fragment>
             })}{spacer(lines.length - (drawn.length > 0 ? drawn[drawn.length - 1] + 1 : 0))}</tbody>
           </table>
@@ -2027,8 +2122,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               {siteAskCount > 0 && !readOnly && <small id={recheckReason} className="mk-check-reason">Сначала ответьте на вопросы</small>}
             </> : <p className="mk-side-empty">Проверки ещё не было</p>}
           </div>}
-          {/* Передачи логистике с кодами этого заказа: статус, логистика, даты, сколько кодов и каких строк, причина отказа. */}
-          {panel === 'transfers' && transfersTab && <div className="mk-side-body" role="tabpanel" aria-label="Передачи">
+          {/* Импортёр — его накладные клиенту. Клиент и логист — передачи логистике с кодами этого заказа: статус, логистика, даты, сколько кодов и каких строк, причина отказа. */}
+          {panel === 'transfers' && holds && <div className="mk-side-body" role="tabpanel" aria-label="Передачи">
+            {mine.bills.length === 0 ? <p className="mk-side-empty">Передач пока нет</p>
+              : <ul className="mk-transfers">{mine.bills.map((shipment) => <TransferCard key={shipment.id} shipment={shipment} rows={rowInfo}
+                recall={{ busy: recalling ?? (mineError || null), onRecall: () => void recallMine(shipment) }} />)}</ul>}
+          </div>}
+          {panel === 'transfers' && (client || cargo) && transfersTab && <div className="mk-side-body" role="tabpanel" aria-label="Передачи">
             {/* Ошибка — и поверх уже загруженного списка (не удалось перечитать после отправки), с повтором. */}
             {transfersError && <p className="mk-side-empty" role="alert">{transfersError} <Button variant="link" size="sm" onClick={loadTransfers}>Повторить</Button></p>}
             {!transfers ? !transfersError && <p className="mk-side-empty" role="status">Загружаем…</p>
@@ -2228,6 +2328,19 @@ type SheetRowProps = {
   stockFailed: boolean
   // Логист: коды строки, которые вернул импортёр и которые всё ещё у логиста.
   returned?: ReturnedCodes
+  // Импортёр: его коды строки (нет — кнопок «Ввести в оборот» и «Передать клиенту» нет); пока идёт любое его действие
+  // (recalling) или коды не загрузились (stockFailed) — обе недоступны.
+  mine?: ImporterStockRow
+  onMine: (act: MineAct, index: number, row: ImporterStockRow) => void
+}
+
+// Статус строки у импортёра — обычный (rowStage); клиент вернул его коды — что и почему в подсказке, а если вернул все и
+// у клиента ничего нет — «Вернул клиент».
+function importerStage(stage: RowStage, mine?: ImporterStockRow): RowStage {
+  if (!mine?.returned) return stage
+  const all = !mine.clientWaiting && mine.handed === 0 && mine.returned.count >= mine.accepted + mine.circulated
+  const base: RowStage = all ? { label: 'Вернул клиент', tone: 'error' } : stage
+  return { ...base, tip: [base.tip, returnedText(mine.returned, 'Клиент')].filter(Boolean).join('. ') }
 }
 
 // Статус строки у логиста — по самому дальнему шагу: ждёт его приёмки — «Ждёт приёмки»; дальше по пути кодов ничего —
@@ -2253,8 +2366,8 @@ function cargoStage(row: MarkingRow, sent: boolean, path: CodePath | undefined, 
 }
 
 // Строка таблицы: перерисовывается, только когда меняется её строка или её срез активной ячейки, выделения и подсветки.
-const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhotos, photo, clientName, onClient, remarks, flash, activeKey, openKey, selKey, tabKey, onCell, onPhoto, picked, onPick, sent, remarkRows, path, reject, hasMarks, onMarks, onDelete, delBusy, onlyRow, fileId, owner, applyingRow, onApply, onSend, recallBill, recalling, onRecall, cargo, waiting, atCargo, toImporter, cargoData, stockFailed, returned }: SheetRowProps) {
-  const stage = cargo ? cargoStage(row, sent, path, waiting, toImporter, cargoData, returned) : rowStage(row, sent, remarkRows, path, reject)
+const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhotos, photo, clientName, onClient, remarks, flash, activeKey, openKey, selKey, tabKey, onCell, onPhoto, picked, onPick, sent, remarkRows, path, reject, hasMarks, onMarks, onDelete, delBusy, onlyRow, fileId, owner, applyingRow, onApply, onSend, recallBill, recalling, onRecall, cargo, waiting, atCargo, toImporter, cargoData, stockFailed, returned, mine, onMine }: SheetRowProps) {
+  const stage = cargo ? cargoStage(row, sent, path, waiting, toImporter, cargoData, returned) : importerStage(rowStage(row, sent, remarkRows, path, reject), mine)
   // Логисту — только его коды строки (строку могут поделить между логистами).
   const marks = cargo ? path?.shipped ?? 0 : row.marks ?? 0
   // Код коробки — номер строки (boxNo) и число коробок в 3 знака: 15271-002; нет номера, кодов или коробок — прочерк.
@@ -2326,10 +2439,18 @@ const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhot
             loading={recalling === row.sourceRow} disabled={recalling !== null} onClick={() => void onRecall(index, row.sourceRow, recallBill)}><UndoIcon size={14} /></IconButton>}
         </>}
         {cargo && <IconButton size="xs" tone="ghost" tabIndex={-1} label={`Отправить строку ${index + 1} импортёру`}
-          tooltip={atCargo > 0 ? undefined : stockFailed ? 'Не удалось загрузить ваши коды: обновите страницу' : waiting ? 'Сначала примите коды строки' : 'Коды строки уже отправлены импортёру'} disabled={atCargo === 0}
+          tooltip={atCargo > 0 ? undefined : stockFailed ? STOCK_FAILED : waiting ? 'Сначала примите коды строки' : 'Коды строки уже отправлены импортёру'} disabled={atCargo === 0}
           onClick={() => onSend(index, row.sourceRow, atCargo)}><TruckIcon size={14} /></IconButton>}
         {cargo && toImporter > 0 && <IconButton size="xs" tone="ghost" tabIndex={-1} label={`Вернуть строку ${index + 1} от импортёра`}
           loading={recalling === row.sourceRow} disabled={recalling !== null} onClick={() => void onRecall(index, row.sourceRow)}><UndoIcon size={14} /></IconButton>}
+        {mine && <>
+          <IconButton size="xs" tone="ghost" tabIndex={-1} label={`Ввести в оборот строку ${index + 1}`} loading={recalling === `circulate${row.sourceRow}`}
+            tooltip={stockFailed ? STOCK_FAILED : mine.accepted > 0 ? undefined : 'Коды строки уже в обороте'} disabled={recalling !== null || stockFailed || mine.accepted === 0}
+            onClick={() => onMine('circulate', index, mine)}><SwapIcon size={14} /></IconButton>
+          <IconButton size="xs" tone="ghost" tabIndex={-1} label={`Передать строку ${index + 1} клиенту`} loading={recalling === `handover${row.sourceRow}`}
+            tooltip={stockFailed ? STOCK_FAILED : mine.circulated > 0 ? undefined : mine.accepted > 0 ? 'Сначала введите коды строки в оборот' : 'Коды строки уже переданы'} disabled={recalling !== null || stockFailed || mine.circulated === 0}
+            onClick={() => onMine('handover', index, mine)}><TruckIcon size={14} /></IconButton>
+        </>}
       </>}</td>
   </tr>
 })
@@ -2382,7 +2503,7 @@ function MarksDialog({ fileId, index, sourceRow, onClose }: { fileId: number; in
 const time = (iso: string | null) => (iso && Date.parse(iso)) || 0
 
 // Передачи заказа fileId (порядок сервера — новые сверху); в составе — только позиции этого заказа.
-function orderShipments(shipments: Shipment[], fileId: number) {
+function orderShipments<T extends Bill>(shipments: T[], fileId: number): T[] {
   return shipments.flatMap((shipment) => {
     const items = shipment.items.filter((item) => item.fileId === fileId)
     return items.length > 0 ? [{ ...shipment, items }] : []
@@ -2419,7 +2540,7 @@ type TransferDecide = {
   busy: number; onAccept: (rows: ShipmentRowRef[]) => void; onReject: (rows: ShipmentRowRef[]) => void
   onMissing: (item: ShipmentItem) => void; undoable: (item: ShipmentItem) => boolean; onUndo: (item: ShipmentItem) => void
 }
-// «Отозвать накладную» у владельца: busy — отзыв, который идёт сейчас (recalling страницы).
+// «Отозвать накладную» у владельца и у импортёра (накладная клиенту): busy — отзыв, который идёт сейчас (recalling страницы).
 type TransferRecall = { busy: number | string | null; onRecall: () => void }
 // «Отправить снова» у владельца: ready — у строк отказа есть нанесённые коды (иначе кнопка недоступна).
 type TransferResend = { ready: boolean; onResend: () => void }
@@ -2430,8 +2551,10 @@ type TransferResend = { ready: boolean; onResend: () => void }
 // «Отменить приёмку», ждущих больше одной — ещё «Принять всё оставшееся» (только строки этого заказа). Владельцу, пока
 // отказ не закрыт (resend), — «Отправить снова», пока есть ждущие строки (recall) — «Отозвать накладную». rows — строки
 // таблицы: номер (в подписях кнопок для диктора) и число коробок.
-// inView — при появлении прокрутить к этой карточке.
-function TransferCard({ shipment, rows, decide, resend, recall, inView }: { inView?: boolean; shipment: Shipment; rows: ReadonlyMap<number, { n: number; boxes: number }>; decide?: TransferDecide; resend?: TransferResend; recall?: TransferRecall }) {
+// inView — при появлении прокрутить к этой карточке. Накладная импортёра клиенту (ClientShipment) — вместо логистики клиент,
+// накладной-файла у неё нет; отзыв (recall) — целиком.
+function TransferCard({ shipment, rows, decide, resend, recall, inView }: { inView?: boolean; shipment: Shipment | ClientShipment; rows: ReadonlyMap<number, { n: number; boxes: number }>; decide?: TransferDecide; resend?: TransferResend; recall?: TransferRecall }) {
+  const toCargo = 'cargoId' in shipment ? shipment : null
   const codes = shipment.items.reduce((sum, item) => sum + item.count, 0)
   const decided = shipment.status === 'sent' ? '' : dateTimeText(shipment.decidedAt)
   const note = shipment.status === 'rejected' ? shipment.note.trim() : ''
@@ -2443,8 +2566,9 @@ function TransferCard({ shipment, rows, decide, resend, recall, inView }: { inVi
   return <li className="mk-transfer" ref={inView ? scrollToCard : undefined}>
     <div className="mk-transfer-head"><ShipmentBadge status={shipment.status} items={shipment.items} /><span>{codesText(codes)}</span></div>
     {decide ? <p className="mk-transfer-cargo">{shipment.clientName}</p>
-      : <p className="mk-transfer-cargo">{shipment.cargoName}{shipment.cargoDeleted && <small> · логистика удалена</small>}</p>}
-    <p className="mk-transfer-time">Отправлено {dateTimeText(shipment.createdAt)}{shipment.changedAt && <><br />Изменено {dateTimeText(shipment.changedAt)}</>}{decided && <><br />{shipment.status === 'rejected' ? 'Отклонено' : 'Принято'} {decided}</>}</p>
+      : toCargo ? <p className="mk-transfer-cargo">{toCargo.cargoName}{toCargo.cargoDeleted && <small> · логистика удалена</small>}</p>
+      : 'clientDeleted' in shipment && <p className="mk-transfer-cargo">{shipment.clientName}{shipment.clientDeleted && <small> · клиент удалён</small>}</p>}
+    <p className="mk-transfer-time">Отправлено {dateTimeText(shipment.createdAt)}{toCargo?.changedAt && <><br />Изменено {dateTimeText(toCargo.changedAt)}</>}{decided && <><br />{shipment.status === 'rejected' ? 'Отклонено' : 'Принято'} {decided}</>}</p>
     {note && <p className="mk-transfer-note">{shipment.rejectedBySystem ? `Отклонила система: ${note}` : `Причина: «${note}»`}</p>}
     <ul className="mk-transfer-items">{shipment.items.map((item, at) => <li key={at}>{[item.name, item.article, item.sizes].filter(Boolean).join(' · ')} · {itemCountText(item)}
       {decide && states[at].status === 'sent' ? <span className="mk-transfer-acts">
@@ -2460,7 +2584,7 @@ function TransferCard({ shipment, rows, decide, resend, recall, inView }: { inVi
     {decide && pending.length > 1 && <Button size="sm" className="mk-transfer-all" disabled={decide.busy !== 0} onClick={() => decide.onAccept(pending.map(ref))}>Принять всё оставшееся</Button>}
     {resend && <Button size="sm" variant="secondary" className="mk-transfer-all" disabled={!resend.ready} data-tip={resend.ready ? undefined : 'Сначала нанесите коды'} onClick={resend.onResend}>Отправить снова</Button>}
     {recall && pending.length > 0 && <Button size="sm" variant="secondary" className="mk-transfer-all" aria-label={`Отозвать накладную № ${shipment.id}`} loading={recall.busy === `bill${shipment.id}`} disabled={recall.busy !== null} onClick={recall.onRecall}>Отозвать накладную</Button>}
-    <a className="button-link mk-transfer-waybill" href={shipmentsApi.waybillUrl(shipment.id)} download>Скачать накладную</a>
+    {toCargo && <a className="button-link mk-transfer-waybill" href={shipmentsApi.waybillUrl(shipment.id)} download>Скачать накладную</a>}
   </li>
 }
 

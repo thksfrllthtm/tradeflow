@@ -76,6 +76,24 @@ func TestMarkingImporterOperation(t *testing.T) {
 	if got := f.importerStock(importer2.ID, a.ID); len(got) != 0 {
 		t.Errorf("склад другого импортёра: %v", got)
 	}
+	// Заказ сотрудника, не отправленный на модерацию: в списке и на просмотр — только импортёру, принявшему его коды.
+	staff := f.user("staff", "Модератор", RoleModerator)
+	if err := repo.db.Model(&MarkingFile{}).Where("id = ?", a.ID).Updates(map[string]any{"created_by": staff.ID, "sent_count": 0}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[int64]bool{importer.ID: true, importer2.ID: false} {
+		held, err := repo.MarkingImporterFiles(ctx, id, []int64{a.ID})
+		if err != nil || slices.Contains(held, a.ID) != want {
+			t.Errorf("коды заказа у импортёра %d: %v, %v", id, held, err)
+		}
+		list, err := repo.MarkingFiles(ctx, id, true)
+		if err != nil || slices.ContainsFunc(list, func(file MarkingFileSummary) bool { return file.ID == a.ID }) != want {
+			t.Errorf("заказ в списке импортёра %d: нужно %v, %v", id, want, err)
+		}
+	}
+	if err := repo.db.Model(&MarkingFile{}).Where("id = ?", a.ID).Updates(map[string]any{"created_by": client.ID, "sent_count": 2}).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	for name, tc := range map[string]struct {
 		importer int64

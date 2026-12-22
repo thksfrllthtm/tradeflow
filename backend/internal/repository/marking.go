@@ -112,9 +112,11 @@ type MarkingFileSummary struct {
 	// Waiting — строк с вопросами для зрителя; колонки нет, заполняет сервис (marking.Service.Files).
 	Waiting int `json:"waiting" gorm:"-"`
 	// Импортер заказа (кто ведёт) и «свободен» — считает сервис (marking.Service.Files) по роли загрузившего и закреплению.
-	ImporterID    *int64 `json:"importerId" gorm:"-"`
-	ImporterName  string `json:"importerName" gorm:"-"`
-	Free          bool   `json:"free" gorm:"-"`
+	ImporterID   *int64 `json:"importerId" gorm:"-"`
+	ImporterName string `json:"importerName" gorm:"-"`
+	Free         bool   `json:"free" gorm:"-"`
+	// HoldsCodes — импортёру: он принял от логистики коды этого заказа (MarkingImporterFiles); остальным — false.
+	HoldsCodes    bool   `json:"holdsCodes" gorm:"-"`
 	CreatedByRole string `json:"-"`
 	AssigneeID    *int64 `json:"-"`
 	AssigneeName  string `json:"-"`
@@ -143,13 +145,30 @@ const markingHolder = `(SELECT CASE WHEN h.role IN ` + markingAuthorRoles + ` TH
 	THEN (SELECT hk.id FROM users hk WHERE hk.id = f.client_id AND hk.role = '` + RoleClient + `') END
 	FROM users h WHERE h.id = f.created_by)`
 
+// markingImporterHolds — у импортёра (параметры — его id и MarkingShipmentAccepted) есть коды заказа marking_files AS f: в
+// принятых им передачах от логистики, в том числе уже переданные клиенту.
+const markingImporterHolds = `EXISTS (SELECT 1 FROM marking_codes ic JOIN marking_importer_shipments ih ON ih.id = ic.importer_shipment_id
+		WHERE ic.file_id = f.id AND ih.importer_id = ? AND ih.status = ?)`
+
+// MarkingImporterFiles — какие из заказов ids держат коды импортёра importerID (markingImporterHolds); ids пуст — пусто без
+// запроса.
+func (r *Repository) MarkingImporterFiles(ctx context.Context, importerID int64, ids []int64) ([]int64, error) {
+	held := []int64{}
+	if len(ids) == 0 {
+		return held, nil
+	}
+	err := r.db.WithContext(ctx).Table("marking_files AS f").Where("f.id IN ? AND "+markingImporterHolds, ids, importerID, MarkingShipmentAccepted).
+		Pluck("f.id", &held).Error
+	return held, err
+}
+
 func (r *Repository) CreateMarkingFile(ctx context.Context, file *MarkingFile) error {
 	// checked_rows — NULL (не jsonb null): проверки ещё не было.
 	return r.db.WithContext(ctx).Omit("checked_rows").Create(file).Error
 }
 
-// MarkingFiles — файлы сотрудника userID (importer — ещё закреплённые за ним, все отправленные на модерацию и все заказы
-// импортеров: их он только смотрит; клиенту — и заказы сотрудников, коды которых ведёт он, markingHolder); AllUsers
+// MarkingFiles — файлы сотрудника userID (importer — ещё закреплённые за ним, все отправленные на модерацию, все заказы
+// импортеров и заказы, коды которых он принял от логистики (markingImporterHolds): их он только смотрит; клиенту — и заказы сотрудников, коды которых ведёт он, markingHolder); AllUsers
 // (администратор) — файлы всех.
 // ponytail: без постраничной выдачи — последние 1000 файлов, страница листает их сама по 25; серверная постраничная
 // выдача — когда заказов станет больше 1000.
@@ -158,7 +177,7 @@ func (r *Repository) MarkingFiles(ctx context.Context, userID int64, importer bo
 	switch {
 	case userID == AllUsers:
 	case importer:
-		query = query.Where("f.created_by = ? OR f.assignee_id = ? OR f.sent_count > 0 OR u.role = ?", userID, userID, RoleImporter)
+		query = query.Where("f.created_by = ? OR f.assignee_id = ? OR f.sent_count > 0 OR u.role = ? OR "+markingImporterHolds, userID, userID, RoleImporter, userID, MarkingShipmentAccepted)
 	default:
 		query = query.Where("f.created_by = ? OR "+markingHolder+" = ?", userID, userID)
 	}

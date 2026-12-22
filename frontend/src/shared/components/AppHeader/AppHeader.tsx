@@ -12,7 +12,7 @@ import { xmasOn } from '@/shared/xmas/season'
 import './AppHeader.css'
 
 // home — главная, на неё ведут логотип и пункт «Главная».
-type AppSection = 'home' | 'estimates' | 'products' | 'nomenclature' | 'trademarks' | 'decisions' | 'ceramics' | 'utilFee' | 'exportCheck' | 'employees' | 'agentLog' | 'userActions' | 'documentsBase' | 'dataUpdates' | 'translator' | 'nct' | 'marking' | 'acceptance' | 'importerShipments' | 'importerStock' | 'importerHandover'
+type AppSection = 'home' | 'estimates' | 'products' | 'nomenclature' | 'trademarks' | 'decisions' | 'ceramics' | 'utilFee' | 'exportCheck' | 'employees' | 'agentLog' | 'userActions' | 'documentsBase' | 'dataUpdates' | 'translator' | 'nct' | 'marking' | 'acceptance' | 'importerShipments'
 // search — ссылка срабатывает и на той же странице с другой строкой запроса («Приёмка»: ?id=, ?status=).
 type Item = { value: AppSection; label: string; href: string; hint?: string; search?: true }
 type Group = { label: string; items: Item[] }
@@ -61,7 +61,7 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
   // Переводчику «Переводчик» — основная работа: ссылка в верхней строке, а не внутри «Инструментов».
   const translatorOnTop = user.role === 'translator' && canTranslate(user)
   // Импортеру «Маркировки» — основная работа: тоже ссылка в верхней строке; кроме неё — «Главная» и «Коды ТН ВЭД».
-  // Импортеру рядом с «Маркировками» — «Приёмка» (накладные от логистики), «Ввод в оборот» и «Передача клиенту».
+  // Импортеру рядом с «Маркировками» — «Приёмка» (накладные от логистики).
   // Поставщику — только «Маркировки», клиенту и логисту — «Маркировки» и «Приёмка»: без «Главной», групп разделов и «Справочника».
   const markingOnTop = user.role === 'importer' || onlyMarking(user) || onlyShipments(user)
   const client = onlyMarking(user) || onlyShipments(user)
@@ -121,8 +121,6 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
       {markingOnTop && link({ value: 'marking', label: 'Маркировки', href: paths.marking() })}
       {canAccept(user) && link({ value: 'acceptance', label: 'Приёмка', href: paths.acceptance(), search: true })}
       {user.role === 'importer' && link({ value: 'importerShipments', label: 'Приёмка', href: paths.importerShipments(), search: true })}
-      {user.role === 'importer' && link({ value: 'importerStock', label: 'Ввод в оборот', href: paths.importerStock })}
-      {user.role === 'importer' && link({ value: 'importerHandover', label: 'Передача клиенту', href: paths.importerHandover })}
       {menus.map((menu) => {
         // Открыта страница из группы — группа подсвечена, а рядом с её названием видно, какая именно страница.
         const current = menu.items.find((item) => item.value === section)
