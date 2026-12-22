@@ -89,7 +89,8 @@ func (s *EmployeeService) List(ctx context.Context) ([]Employee, error) {
 }
 
 // Delete удаляет сотрудника; его сметы и записи справочников переходят к actor. Нельзя удалить
-// себя и последнего активного администратора. Возвращает число переданных смет.
+// себя, последнего активного администратора и сотрудника, за которым коды маркировки, ещё не переданные дальше
+// (repository.MarkingCodesHeldError). Возвращает число переданных смет.
 func (s *EmployeeService) Delete(ctx context.Context, actor repository.User, id int64) (int64, error) {
 	if id == actor.ID {
 		return 0, &service.ValidationError{Field: "id", Message: "Нельзя удалить себя"}
@@ -107,7 +108,13 @@ func (s *EmployeeService) Delete(ctx context.Context, actor repository.User, id 
 			return 0, &service.ValidationError{Field: "id", Message: "Это последний администратор: сначала назначьте другого"}
 		}
 	}
-	return s.repository.DeleteUser(ctx, id, actor.ID)
+	moved, err := s.repository.DeleteUser(ctx, id, actor.ID)
+	var held *repository.MarkingCodesHeldError
+	if errors.As(err, &held) {
+		return 0, &service.ValidationError{Field: "id", Message: fmt.Sprintf(
+			"Кодов маркировки за сотрудником: %d. Сначала их нужно передать дальше. Пока можно отключить ему вход", held.Count)}
+	}
+	return moved, err
 }
 
 func (s *EmployeeService) Create(ctx context.Context, input EmployeeInput) (Employee, error) {

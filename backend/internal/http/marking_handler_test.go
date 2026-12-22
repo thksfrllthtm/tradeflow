@@ -88,7 +88,7 @@ type markingRepository struct {
 // shippedIn — есть ли среди кодов файла fileID, для которых match — true, переданные карго (как триггер
 // marking_codes_keep_shipped перед удалением).
 func (r *markingRepository) shippedIn(fileID int64, match func(repository.MarkingCode) bool) bool {
-	return slices.ContainsFunc(r.codes, func(c repository.MarkingCode) bool { return c.FileID == fileID && match(c) && r.shipped[c.Code] != 0 })
+	return slices.ContainsFunc(r.codes, func(c repository.MarkingCode) bool { return c.FileID == fileID && r.shipped[c.Code] != 0 && match(c) })
 }
 
 // role — роль сотрудника id (nil или неизвестный — "").
@@ -113,6 +113,22 @@ func (r *markingRepository) userName(id *int64) string {
 		return user.Name
 	}
 	return user.Email
+}
+
+// holder — владелец кодов заказа, как markingHolder репозитория: создатель — клиент или поставщик; у заказа сотрудника — его
+// клиент, если маркировки открыты или коды заказа в его передачах; иначе nil.
+func (r *markingRepository) holder(file *repository.MarkingFile) *int64 {
+	switch {
+	case file.CreatedBy == nil:
+		return nil
+	case repository.OrderAuthorRole(r.role(file.CreatedBy)):
+		return file.CreatedBy
+	case r.role(file.ClientID) == repository.RoleClient && (file.MarksOpenedAt != nil || r.shippedIn(file.ID, func(c repository.MarkingCode) bool {
+		return r.shipments[r.shipped[c.Code]-1].ClientID == *file.ClientID
+	})):
+		return file.ClientID
+	}
+	return nil
 }
 
 // orderClient — клиент, которого markingServer заводит в users, а multipartRequest указывает клиентом заказа.
@@ -182,6 +198,19 @@ func (r *markingRepository) ReleaseMarkingFile(_ context.Context, id, userID int
 	return nil
 }
 
+// SetMarkingClient — как условный UPDATE репозитория (коды в передачах — repository.TestSetMarkingClient).
+func (r *markingRepository) SetMarkingClient(_ context.Context, id, clientID int64) error {
+	file, err := r.file(id)
+	if err != nil {
+		return err
+	}
+	if file.ClientID != nil && (file.CreatedBy != nil && *file.CreatedBy == *file.ClientID || file.MarksOpenedAt != nil) {
+		return repository.ErrMarkingClientFixed
+	}
+	file.ClientID = &clientID
+	return nil
+}
+
 // AssignMarkingFile — как условный UPDATE репозитория: владелец заказа не импортер.
 func (r *markingRepository) AssignMarkingFile(_ context.Context, id, userID int64) error {
 	file, err := r.file(id)
@@ -228,12 +257,12 @@ func (r *markingRepository) SetMarkingFileSource(_ context.Context, id int64, ke
 }
 
 // MarkingFiles — как SQL репозитория: только файлы userID (importer — и закреплённые за ним, отправленные на модерацию и
-// заказы импортеров), новые сверху, имена — userName.
+// заказы импортеров, клиенту — и заказы сотрудников, коды которых ведёт он), новые сверху, имена — userName.
 func (r *markingRepository) MarkingFiles(_ context.Context, userID int64, importer bool) ([]repository.MarkingFileSummary, error) {
 	items := []repository.MarkingFileSummary{}
 	for _, id := range slices.Backward(slices.Sorted(maps.Keys(r.files))) {
 		f := r.files[id]
-		own := f.CreatedBy != nil && *f.CreatedBy == userID
+		own := sameID(f.CreatedBy, &userID) || sameID(r.holder(f), &userID)
 		assigned := f.AssigneeID != nil && *f.AssigneeID == userID
 		if userID != repository.AllUsers && !own && !(importer && (assigned || f.SentCount > 0 || r.role(f.CreatedBy) == repository.RoleImporter)) {
 			continue
@@ -284,7 +313,8 @@ func (r *markingRepository) MarkingFileAccess(_ context.Context, id int64) (repo
 	if file.CreatedBy == nil {
 		return repository.MarkingAccess{}, repository.ErrNotFound
 	}
-	return repository.MarkingAccess{Owner: *file.CreatedBy, OwnerRole: r.role(file.CreatedBy), Sent: file.SentCount > 0, Assignee: file.AssigneeID}, nil
+	return repository.MarkingAccess{Owner: *file.CreatedBy, OwnerRole: r.role(file.CreatedBy), Sent: file.SentCount > 0, Assignee: file.AssigneeID,
+		Holder: r.holder(file)}, nil
 }
 
 // MarkMarkingSent — как условный UPDATE репозитория: только если updated_at файла — updatedAt (прочитанное при
@@ -299,7 +329,7 @@ func (r *markingRepository) MarkMarkingSent(_ context.Context, id int64, updated
 	}
 	file.SentCount, file.ReturnedAt = file.RowCount, nil
 	if rows != nil {
-		file.TableRows, file.RejectedCount = rows, 0
+		file.TableRows, file.RejectedCount, file.MarksOpenedAt = rows, 0, nil
 	}
 	return nil
 }
@@ -348,14 +378,14 @@ func (r *markingRepository) NextMarkingBoxNumbers(_ context.Context, n int) ([]i
 	return numbers, nil
 }
 
-// OpenMarkingMarks — как условный UPDATE репозитория: только отправленный заказ с updated_at — updatedAt; updated_at не
+// OpenMarkingMarks — как условный UPDATE репозитория: только заказ с updated_at — updatedAt; updated_at не
 // меняется. beforeOpen (если задан) выполняется перед сравнением.
 func (r *markingRepository) OpenMarkingMarks(_ context.Context, id int64, updatedAt time.Time) error {
 	if r.beforeOpen != nil {
 		r.beforeOpen()
 	}
 	file, ok := r.files[id]
-	if !ok || !file.UpdatedAt.Equal(updatedAt) || file.SentCount == 0 {
+	if !ok || !file.UpdatedAt.Equal(updatedAt) {
 		return repository.ErrMarkingChanged
 	}
 	now := time.Now()
@@ -422,7 +452,7 @@ func (r *markingRepository) MarkingFile(_ context.Context, id int64) (repository
 	}
 	out := *file
 	out.CreatedByName, out.CreatedByRole, out.AssigneeName = r.userName(file.CreatedBy), r.role(file.CreatedBy), r.userName(file.AssigneeID)
-	out.ClientName = r.userName(file.ClientID)
+	out.ClientName, out.HolderID = r.userName(file.ClientID), r.holder(file)
 	return out, nil
 }
 
@@ -537,7 +567,7 @@ func (r *markingRepository) MarkingStock(_ context.Context, clientID int64) ([]r
 	for _, code := range r.codes {
 		file, ok := r.files[code.FileID]
 		shipment := r.shipped[code.Code]
-		if !ok || file.CreatedBy == nil || *file.CreatedBy != clientID || file.MarksOpenedAt == nil && shipment == 0 {
+		if !ok || !sameID(r.holder(file), &clientID) || file.MarksOpenedAt == nil && shipment == 0 {
 			continue
 		}
 		row := counts[key{code.FileID, code.SourceRow}]
@@ -629,7 +659,7 @@ func (r *markingRepository) CreateMarkingShipment(_ context.Context, clientID, c
 		file, ok := r.files[item.FileID]
 		var free []string
 		for _, code := range r.codes {
-			if ok && file.CreatedBy != nil && *file.CreatedBy == clientID && file.MarksOpenedAt != nil && code.FileID == item.FileID &&
+			if ok && sameID(r.holder(file), &clientID) && file.MarksOpenedAt != nil && code.FileID == item.FileID &&
 				code.SourceRow == item.SourceRow && r.shipped[code.Code] == 0 && len(free) < item.Count {
 				free = append(free, code.Code)
 			}
@@ -940,7 +970,7 @@ func (r *markingRepository) AddMarkingShipmentItems(_ context.Context, id, clien
 		file, ok := r.files[item.FileID]
 		var free []string
 		for _, code := range r.codes {
-			if ok && file.CreatedBy != nil && *file.CreatedBy == clientID && file.MarksOpenedAt != nil && code.FileID == item.FileID &&
+			if ok && sameID(r.holder(file), &clientID) && file.MarksOpenedAt != nil && code.FileID == item.FileID &&
 				code.SourceRow == item.SourceRow && r.shipped[code.Code] == 0 && len(free) < item.Count {
 				free = append(free, code.Code)
 			}
@@ -1686,6 +1716,64 @@ func TestMarkingClients(t *testing.T) {
 		if response := markingGet(server, "/api/marking/clients"); response.Code != http.StatusForbidden {
 			t.Errorf("%s: %d %s", role, response.Code, response.Body.String())
 		}
+	}
+}
+
+// Клиент созданного заказа: ставит сотрудник, который правит заказ; не клиент, заблокирован или не указан — 400; открытый
+// клиенту заказ и заказ самого клиента — 409; клиенту и поставщику — 403, чужой заказ — 404 или 403.
+func TestSetMarkingClient(t *testing.T) {
+	repo, o := assigneeSetup(t)
+	disabled := time.Now()
+	repo.users[904] = repository.User{ID: 904, Name: "L044", Role: repository.RoleClient}
+	repo.users[905] = repository.User{ID: 905, Name: "L577", Role: repository.RoleClient}
+	repo.users[903] = repository.User{ID: 903, Name: "Блок", Role: repository.RoleClient, DisabledAt: &disabled}
+	put := func(user int64, role string, file int64, body string) int {
+		t.Helper()
+		response := markingSend(as(repo, user, role), http.MethodPut, markingPath(file)+"/client", body)
+		if markingDone(response) {
+			return http.StatusNoContent
+		}
+		return response.Code
+	}
+	repo.files[o.own].ClientID, repo.files[o.moder].ClientID, repo.files[o.draft].ClientID = nil, nil, new(int64(1))
+	for _, step := range []struct {
+		name string
+		user int64
+		role string
+		file int64
+		body string
+		code int
+	}{
+		{"клиента нет в теле", 2, repository.RoleImporter, o.own, "{}", http.StatusBadRequest},
+		{"не число", 2, repository.RoleImporter, o.own, `{"clientId":"x"}`, http.StatusBadRequest},
+		{"не клиент", 2, repository.RoleImporter, o.own, `{"clientId":3}`, http.StatusBadRequest},
+		{"заблокирован", 2, repository.RoleImporter, o.own, `{"clientId":903}`, http.StatusBadRequest},
+		{"свой заказ импортера", 2, repository.RoleImporter, o.own, `{"clientId":904}`, http.StatusNoContent},
+		{"сменить", 2, repository.RoleImporter, o.own, `{"clientId":905}`, http.StatusNoContent},
+		{"заказ другого импортера", 2, repository.RoleImporter, o.other, `{"clientId":904}`, http.StatusForbidden},
+		{"свой заказ модератора", 4, repository.RoleModerator, o.moder, `{"clientId":904}`, http.StatusNoContent},
+		{"чужой заказ модератору", 4, repository.RoleModerator, o.own, `{"clientId":904}`, http.StatusNotFound},
+		{"заказ самого клиента", 7, repository.RoleAdmin, o.draft, `{"clientId":904}`, http.StatusConflict},
+		{"клиенту", 1, repository.RoleClient, o.draft, `{"clientId":904}`, http.StatusForbidden},
+		{"логисту", 1, repository.RoleCargo, o.own, `{"clientId":904}`, http.StatusForbidden},
+		{"нет заказа", 7, repository.RoleAdmin, 999, `{"clientId":904}`, http.StatusNotFound},
+	} {
+		if code := put(step.user, step.role, step.file, step.body); code != step.code {
+			t.Errorf("%s: %d, ждали %d", step.name, code, step.code)
+		}
+	}
+	if got := repo.files[o.own].ClientID; got == nil || *got != 905 {
+		t.Errorf("клиент заказа %v, ждали 905", got)
+	}
+	repo.files[o.own].MarksOpenedAt = &disabled
+	if code := put(2, repository.RoleImporter, o.own, `{"clientId":904}`); code != http.StatusConflict {
+		t.Errorf("маркировки открыты: %d", code)
+	}
+	supplier := repository.User{ID: 6, Role: repository.RoleSupplier}
+	repo.users[6] = supplier
+	repo.files[o.moder].CreatedBy = &supplier.ID
+	if code := put(6, repository.RoleSupplier, o.moder, `{"clientId":905}`); code != http.StatusForbidden {
+		t.Errorf("поставщику: %d", code)
 	}
 }
 

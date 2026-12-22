@@ -33,6 +33,7 @@ type FileRepository interface {
 	MarkingFiles(ctx context.Context, userID int64, importer bool) ([]repository.MarkingFileSummary, error)
 	MarkingFilesByID(ctx context.Context, ids []int64) ([]repository.MarkingFileSummary, error)
 	MarkingClients(ctx context.Context) ([]repository.MarkingClient, error)
+	SetMarkingClient(ctx context.Context, id, clientID int64) error
 	MarkingFileAccess(ctx context.Context, id int64) (repository.MarkingAccess, error)
 	MarkingFile(ctx context.Context, id int64) (repository.MarkingFile, error)
 	MarkingFileCheckState(ctx context.Context, id int64) (repository.MarkingFile, error)
@@ -114,7 +115,7 @@ type SourceStore interface {
 // на доработку (nil — не возвращали или отправлен снова); CreatedBy — id владельца; UpdatedAt — последнее сохранение
 // заказа (marking_files.updated_at, клиенту тоже); ImporterID, ImporterName, Free —
 // импортер заказа и «свободен» (importerOf; клиенту импортер пуст, а Free остаётся — по нему сайт показывает «Вернуть
-// на правку», ClientView); ClientOrder — заказ загрузил клиент или поставщик (repository.OrderAuthorRole); MarksOpenedAt — когда маркировки открыли клиенту (nil —
+// на правку», ClientView; в чужом заказе — false); ClientOrder — заказ загрузил клиент или поставщик (repository.OrderAuthorRole); MarksOpenedAt — когда маркировки открыли клиенту (nil —
 // закрыты: клиент их не видит, HideMarks); ClientID, ClientName — клиент заказа (null и "" — не указан).
 type FileView struct {
 	ID int64 `json:"id"`
@@ -227,6 +228,19 @@ func (s *Service) checkClient(ctx context.Context, id int64) error {
 // Clients — из кого выбирают клиента заказа: действующие клиенты по имени.
 func (s *Service) Clients(ctx context.Context) ([]repository.MarkingClient, error) {
 	return s.files.MarkingClients(ctx)
+}
+
+// SetClient — указать или сменить клиента заказа id: clientID — действующий клиент, иначе errChooseClient; когда уже
+// нельзя (repository.SetMarkingClient) — ConflictError; нет заказа — repository.ErrNotFound.
+func (s *Service) SetClient(ctx context.Context, id, clientID int64) error {
+	if err := s.checkClient(ctx, clientID); err != nil {
+		return err
+	}
+	err := s.files.SetMarkingClient(ctx, id, clientID)
+	if errors.Is(err, repository.ErrMarkingClientFixed) {
+		return &ConflictError{Message: "Клиента не сменить: заказ создал он сам, маркировки ему уже открыты или коды отправлены"}
+	}
+	return err
 }
 
 // storeSource — исходник в хранилище и его ключ в БД; сбой — только в журнал: файл остаётся без исходника.
@@ -387,14 +401,19 @@ func clientCounts(file repository.MarkingFile, rows []Row) (ready, asks, checked
 
 // ClientView — файл для клиента: без полей правила и «Наименования» (clientHidden) в списке полей, в ячейках строк и
 // в замечаниях проверки; кто ведёт заказ, клиенту не показывается. Free остаётся: отправлен и никем не взят — клиент
-// может отозвать заказ (Withdraw); у строк уже есть коды — Free false (отозвать нельзя, Withdraw — 409). RulesApplied — состояние скрытых от клиента столбцов: клиенту всегда false. Маркировки
+// может отозвать заказ (Withdraw); у строк уже есть коды или заказ создал сотрудник — Free false (отозвать нельзя, Withdraw
+// — 409 или 404). RulesApplied — состояние скрытых от клиента столбцов: клиенту всегда false. Маркировки
 // клиенту не открыты — полученные строки показываются «на обработке» (HideMarks).
 func ClientView(view *FileView) {
 	view.ImporterID, view.ImporterName, view.RulesApplied, view.Producers = nil, "", false, nil
 	view.Fields = slices.DeleteFunc(view.Fields, func(f Field) bool { return clientHidden(f.Key) })
 	ClientRows(view.Rows)
-	if slices.ContainsFunc(view.Rows, func(row Row) bool { return row.Stage == StageReceived }) {
+	if !view.ClientOrder || slices.ContainsFunc(view.Rows, func(row Row) bool { return row.Stage == StageReceived }) {
 		view.Free = false
+	}
+	// Возврат на доработку заказа сотрудника и имя сотрудника к его клиенту не относятся (как и в списке, Files).
+	if !view.ClientOrder {
+		view.ReturnedAt, view.CreatedByName = nil, ""
 	}
 	if view.MarksOpenedAt == nil {
 		HideMarks(view.Rows)
@@ -417,7 +436,8 @@ func ClientRows(rows []Row) []Row {
 }
 
 // HideMarks — строки, пока маркировки не открыты клиенту (на месте): полученные — «на обработке», без числа кодов;
-// отклонённые — как есть; номера коробки и отметки «Коды нанесены» — ни у одной (остаётся и у строки, с которой коды сняли). Только для ответа
+// отклонённые — как есть; номера коробки и отметки «Коды нанесены» — ни у одной (остаётся и у строки, с которой коды сняли); Locked остаётся:
+// клиент видит, что поля строки не изменить. Только для ответа
 // клиенту: в ClientRows нельзя — его строки SaveFile записывает в БД.
 func HideMarks(rows []Row) []Row {
 	for i := range rows {
@@ -445,10 +465,13 @@ func setTable(file *repository.MarkingFile, result *Result) error {
 }
 
 // setRows — строки таблицы и счётчики: строк, строк без вопросов, ячеек-вопросов, строк на обработке, получивших коды и
-// отклонённых.
+// отклонённых. Locked не хранится — сбрасывается (на месте).
 func setRows(file *repository.MarkingFile, rows []Row) error {
 	if rows == nil {
 		rows = []Row{}
+	}
+	for i := range rows {
+		rows[i].Locked = false
 	}
 	table, err := json.Marshal(rows)
 	if err != nil {
@@ -472,6 +495,17 @@ func setRows(file *repository.MarkingFile, rows []Row) error {
 		}
 	}
 	return nil
+}
+
+// lockedFields — поля, под которые выданы коды: у строки с кодами их значения не меняются (SaveFile), иначе число кодов,
+// этикетки коробок и накладные расходились бы с заказом.
+var lockedFields = []string{"article", "sizes", "boxes", "pairsPerBox", "totalPairs"}
+
+// lockRows — Row.Locked для ответа (на месте): у строки есть выданные коды.
+func lockRows(rows []Row) {
+	for i := range rows {
+		rows[i].Locked = rows[i].Marks > 0
+	}
 }
 
 // Files — список файлов сотрудника userID (repository.AllUsers — всех), новые сверху; импортеру — и закреплённые за ним,
@@ -518,6 +552,9 @@ func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repos
 				item.AssigneeName, item.Sent > 0)
 		} else {
 			item.AISkipped = false // пометка «ИИ не проверял» — для сотрудников
+			if !repository.OrderAuthorRole(item.CreatedByRole) {
+				item.ReturnedAt, item.CreatedByName = nil, ""
+			}
 			if item.MarksOpenedAt == nil {
 				item.Processing, item.Received = item.Processing+item.Received, 0
 				item.Shipped, item.ShippedPart, item.Importer, item.ImporterPart = 0, 0, 0, 0
@@ -699,6 +736,7 @@ func (s *Service) file(ctx context.Context, id, cargoID int64) (*FileView, error
 	if view.Rows, err = fileRows(file); err != nil {
 		return nil, err
 	}
+	lockRows(view.Rows)
 	// Правило — на лету: старые файлы получают его ячейки, изменённое правило действует без записи в БД.
 	view.RulesApplied = file.RulesAppliedAt != nil
 	if view.RulesApplied {
@@ -763,7 +801,8 @@ func fileRows(file repository.MarkingFile) ([]Row, error) {
 // пересчитываются (applyRules по отметке правила файла); возвращает сохранённые строки и изменили ли их после проверки (stale). client — сохраняет клиент:
 // его ячейки и замечания по полям правила и «Наименованию» не принимаются, вместо них остаются сохранённые (ручные
 // правки импортера в этих столбцах не теряются). Статусы строк (Stage, StageNote, Marks, BoxNo, Applied) не принимаются ни от кого: у
-// каждой строки остаются сохранённые (новой строке — пустые), у удалённых строк удаляются коды.
+// каждой строки остаются сохранённые (новой строке — пустые), у удалённых строк удаляются коды. У строки с выданными кодами
+// значения lockedFields не меняются — ConflictError, ничего не записано (статус и пометки ячейки — можно).
 func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []Row, remarks *[]Remark, client bool) ([]Row, bool, error) {
 	if err := validateRows(rows); err != nil {
 		return nil, false, err
@@ -791,6 +830,14 @@ func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []R
 	for i := range rows {
 		old := stages[rows[i].SourceRow]
 		rows[i].Stage, rows[i].StageNote, rows[i].Marks, rows[i].BoxNo, rows[i].Applied = old.Stage, old.StageNote, old.Marks, old.BoxNo, old.Applied
+		if old.Marks > 0 && slices.ContainsFunc(lockedFields, func(key string) bool { return rows[i].Cells[key].Value != old.Cells[key].Value }) {
+			action := "Сначала снимите"
+			if client {
+				action = "Попросите импортёра снять"
+			}
+			return nil, false, &ConflictError{Message: fmt.Sprintf("Строка %d файла: коды уже выданы, поэтому артикул, размеры и количества не меняются. %s статус «Получена»",
+				old.SourceRow, action)}
+		}
 		present[rows[i].SourceRow] = true
 	}
 	var removed []int
@@ -883,6 +930,7 @@ func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []R
 	case err != nil:
 		return nil, false, err
 	}
+	lockRows(rows)
 	// ponytail: коды удалённых строк удаляются после записи таблицы, без общей транзакции; сбой — только в журнал, коды
 	// остаются без строки (новую строку с тем же номером SetStages перед выдачей чистит). Одна транзакция с записью
 	// таблицы, если такие остатки начнут мешать.

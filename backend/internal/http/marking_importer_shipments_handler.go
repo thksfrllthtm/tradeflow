@@ -1,15 +1,18 @@
 package httpapi
 
 // Склад карго и передачи кодов импортёру (роли — requireRoles на маршрутах): склад, список импортёров, отправка,
-// возврат ждущих строк и передача по ключу — логисту, принять, отклонить, коробки и список передач — импортёру
+// возврат ждущих строк и передача по ключу — логисту, принять, отклонить, строки с фото, коробки и список передач — импортёру
 // (адресованные ему).
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/marking"
 	"github.com/gin-gonic/gin"
 )
 
@@ -115,6 +118,57 @@ func (s *Server) markingImporterShipmentBoxes(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"rows": rows})
+}
+
+// markingImporterShipmentRows — строки передачи :id импортёру (shipmentRows).
+func (s *Server) markingImporterShipmentRows(c *gin.Context) {
+	shipmentRows(c, s.marking.ImporterShipmentRows)
+}
+
+// markingImporterShipmentPhoto — фото строки передачи :id импортёру (shipmentPhoto).
+func (s *Server) markingImporterShipmentPhoto(c *gin.Context) {
+	shipmentPhoto(c, s.marking.ImporterShipmentPhoto)
+}
+
+// shipmentRows — строки накладной :id её получателю, в любом состоянии: {"fields":[{"key","title"}],"rows":[{"fileId":1,
+// "sourceRow":5,"cells":{"brand":"…"},"boxCode":"15274-001","photo":"data:image/jpeg;base64,…"}]} — только строки
+// накладной; удалённых из заказа нет, boxCode и photo могут быть пустыми. Нет или чужая — 404.
+func shipmentRows(c *gin.Context, rows func(ctx context.Context, id, userID int64) (*marking.ShipmentTable, error)) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	table, err := rows(c.Request.Context(), id, currentUser(c).ID)
+	if err != nil {
+		shipmentError(c, err, "Передача не найдена")
+		return
+	}
+	c.JSON(http.StatusOK, table)
+}
+
+// shipmentPhoto — фото строки :row заказа :file из накладной :id её получателю, ответ — как у markingFilePhoto. Накладной
+// нет, она чужая, строки в ней нет или у строки нет фото — 404.
+func shipmentPhoto(c *gin.Context, photo func(ctx context.Context, id, userID, fileID int64, sourceRow int) ([]byte, error)) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	file, err := strconv.ParseInt(c.Param("file"), 10, 64)
+	if err != nil || file <= 0 {
+		badRequest(c, "Неверный идентификатор", "file")
+		return
+	}
+	row, err := strconv.Atoi(c.Param("row"))
+	if err != nil || row <= 0 {
+		badRequest(c, "Неверный номер строки", "row")
+		return
+	}
+	data, err := photo(c.Request.Context(), id, currentUser(c).ID, file, row)
+	if err != nil {
+		shipmentError(c, err, "Передача не найдена")
+		return
+	}
+	sendMarkingPhoto(c, data)
 }
 
 // shipmentDecision — тело решения по передаче, которую решают целиком (импортёру, клиенту): Count — сколько кодов в ней

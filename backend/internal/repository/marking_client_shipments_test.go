@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// clientOrder — заказ owner с клиентом client (0 — не указан), все коды строк rows — у импортёра importer в обороте.
+// clientOrder — заказ owner с клиентом client (0 — не указан), отправленный владельцем кодов (markingHolder): все коды строк rows — у импортёра importer в обороте.
 func (f *shipmentsFixture) clientOrder(owner, client, cargo, importer int64, rows map[int]int) shipOrder {
 	f.t.Helper()
 	o := f.order(owner, true, rows)
@@ -24,7 +24,11 @@ func (f *shipmentsFixture) clientOrder(owner, client, cargo, importer int64, row
 	for _, row := range slices.Sorted(maps.Keys(rows)) {
 		items = append(items, item(o.ID, row, rows[row]))
 	}
-	if err := f.repo.AcceptMarkingShipment(f.ctx, f.ship(owner, cargo, items...), cargo); err != nil {
+	stored, err := f.repo.MarkingFile(f.ctx, o.ID)
+	if err != nil || stored.HolderID == nil {
+		f.t.Fatalf("владелец кодов заказа: %v, %v", stored.HolderID, err)
+	}
+	if err := f.repo.AcceptMarkingShipment(f.ctx, f.ship(*stored.HolderID, cargo, items...), cargo); err != nil {
 		f.t.Fatal(err)
 	}
 	if err := f.repo.AcceptMarkingImporterShipment(f.ctx, f.shipImporter(cargo, importer, items...), importer, 0, nil, ""); err != nil {
@@ -542,8 +546,8 @@ func TestMarkingImporterStockReturned(t *testing.T) {
 }
 
 // Удаление клиента: ждущие отклоняет система, коды — импортёру, принятая остаётся; client_id — наследник, имя
-// сохраняется один раз (удаление наследника его не меняет). Удаление импортёра: имя сохраняется, ждущая остаётся — её
-// решает клиент. Смена роли клиента — системный отказ, смена имени — нет.
+// сохраняется один раз (удаление наследника его не меняет). Удаление импортёра (все его коды уже у клиентов: иначе не
+// удалить) — так же. Смена роли клиента — системный отказ, смена имени — нет.
 func TestDeleteUserMarkingClientShipments(t *testing.T) {
 	f := newShipmentsFixture(t)
 	repo, ctx := f.repo, f.ctx
@@ -598,17 +602,18 @@ func TestDeleteUserMarkingClientShipments(t *testing.T) {
 		t.Errorf("коды после смены роли: %v", got)
 	}
 
+	if err := repo.AcceptMarkingClientShipment(ctx, left, client2.ID, 1, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.operate(importer.ID, MarkingOperationHandover, item(a.ID, 5, 1), item(c.ID, 5, 1)) // клиентов уже нет — без накладных
 	remove(importer.ID, heir.ID)
 	remove(heir.ID, heir2.ID)
-	if got := f.clientShipment(left); got.Status != MarkingShipmentSent || got.ImporterID != heir2.ID || !got.ImporterDeleted ||
+	if got := f.clientShipment(left); got.Status != MarkingShipmentAccepted || got.ImporterID != heir2.ID || !got.ImporterDeleted ||
 		got.ImporterName != "Импортёр Алматы" || got.ClientDeleted {
-		t.Errorf("ждущая от удалённого импортёра: %+v", got)
+		t.Errorf("накладная удалённого импортёра: %+v", got)
 	}
 	if got := f.clientShipment(accepted); got.ClientID != heir2.ID || got.ClientName != "Клиент Алия" || got.ImporterName != "Импортёр Алматы" {
 		t.Errorf("принятая после всех удалений: %+v", got)
-	}
-	if err := repo.AcceptMarkingClientShipment(ctx, left, client2.ID, 1, nil, ""); err != nil {
-		t.Errorf("приёмка от удалённого импортёра: %v", err)
 	}
 }
 
@@ -711,7 +716,9 @@ func TestCreateMarkingClientShipmentConcurrentClientLeft(t *testing.T) {
 }
 
 // Одновременно удаляются клиент и импортёр с несколькими накладными между ними (заказы — созданные импортёром и
-// закреплённые за ним) и решается одна из накладных — без взаимной блокировки: удаления проходят, ждущих нет.
+// закреплённые за ним) и решается одна из накладных — без взаимной блокировки: удаления проходят, ждущих нет. Через раз
+// (чётные) все накладные уже приняты — оба удаления доходят до конца; иначе импортёра с кодом ждущей накладной удалить
+// нельзя, пока клиент её не принял или коды не переданы снова.
 func TestDeleteUserConcurrentClientShipments(t *testing.T) {
 	f := newCommittedShipmentsFixture(t)
 	f.cleanClientShipments()
@@ -725,6 +732,14 @@ func TestDeleteUserConcurrentClientShipments(t *testing.T) {
 		}
 		ids := []int64{f.handOver(importer.ID, item(own.ID, 5, 1)), f.handOver(importer.ID, item(taken.ID, 5, 1)),
 			f.handOver(importer.ID, item(own.ID, 5, 1)), f.handOver(importer.ID, item(taken.ID, 5, 1))}
+		for n, id := range ids {
+			if n == 2 && i%2 == 1 {
+				continue
+			}
+			if err := f.repo.AcceptMarkingClientShipment(f.ctx, id, client.ID, 1, nil, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
 		// Первая перезаписана последней: UPDATE без блокировки по id обходил бы накладные не по порядку.
 		if err := f.repo.db.Exec(`UPDATE marking_client_shipments SET note = '' WHERE id = ?`, ids[0]).Error; err != nil {
 			t.Fatal(err)
@@ -739,6 +754,13 @@ func TestDeleteUserConcurrentClientShipments(t *testing.T) {
 				}
 				return err
 			})
+		var held *MarkingCodesHeldError
+		if i%2 == 1 && errs[0] == nil && errors.As(errs[1], &held) && held.Count == 1 {
+			if f.clientShipment(ids[2]).Status == MarkingShipmentRejected { // код вернулся импортёру; клиента уже нет — без накладной
+				f.operate(importer.ID, MarkingOperationHandover, item(own.ID, 5, 1))
+			}
+			_, errs[1] = f.repo.DeleteUser(f.ctx, importer.ID, heir.ID)
+		}
 		if errs[0] != nil || errs[1] != nil || errs[2] != nil {
 			t.Fatalf("удаления и приёмка: %v", errs)
 		}

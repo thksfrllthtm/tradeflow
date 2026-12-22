@@ -112,13 +112,23 @@ describe('MarkingListPage', () => {
       expect(screen.getByText('Загружаем…')).toBeTruthy()
     })
 
-    it('ошибка загрузки — текст ошибки', async () => {
-      files.mockRejectedValue(new Error('сеть недоступна'))
+    it('ошибка загрузки — текст ошибки и «Повторить», без карточки «Заказы» и «Заказов пока нет»; повтор показывает список', async () => {
+      files.mockRejectedValueOnce(new Error('сеть недоступна'))
+      const user = userEvent.setup()
 
       render(<MarkingListPage user={admin} onLogout={() => undefined} />)
 
-      expect((await screen.findByRole('alert')).textContent).toBe('сеть недоступна')
+      expect((await screen.findByRole('alert')).textContent).toContain('сеть недоступна')
       expect(screen.queryByText('Перетащите Excel поставщика сюда')).toBeNull()
+      expect(screen.queryByRole('region', { name: 'Заказы' })).toBeNull()
+      expect(screen.queryByText('Заказов пока нет')).toBeNull()
+
+      await user.click(screen.getByRole('button', { name: 'Повторить' }))
+
+      expect(await screen.findByRole('link', { name: 'заказ.xlsx' })).toBeTruthy()
+      expect(screen.getByRole('region', { name: 'Заказы' })).toBeTruthy()
+      expect(files).toHaveBeenCalledTimes(2)
+      expect(screen.queryByRole('alert')).toBeNull()
     })
 
     it('пусто — та же таблица со вкладками, поиском и кнопкой, без строк; файл из кнопки уходит на разбор с клиентом', async () => {
@@ -276,11 +286,24 @@ describe('MarkingListPage', () => {
       expect(status('старый.xls')).toEqual(['badge ok', 'Маркировки получены', 'Маркировки получены'])
     })
 
+    it('заказ сотрудника у его клиента, маркировки снова закрыты, — не черновик: плашка по статусу, время создания; свой — черновик', async () => {
+      files.mockResolvedValue([
+        summary({ id: 1, name: 'свой.xlsx', createdBy: 9, updatedAt: local(2026, 10, 28, 14, 32) }),
+        summary({ id: 2, name: 'сотрудника.xlsx', createdBy: 8, ready: 1, waiting: 0, processing: 1, updatedAt: local(2026, 10, 28, 14, 32) }),
+      ])
+      await openList({ ...admin, id: 9, role: 'client' }, 'свой.xlsx')
+
+      const texts = (name: string) => ['td.mkl-state-col', '.mkl-sub'].map((part) => row(name).querySelector(part)?.textContent)
+      expect(texts('свой.xlsx')).toEqual(['Черновик', '1 строка · сохранено 28.11, 14:32'])
+      expect(texts('сотрудника.xlsx')).toEqual(['В работе', '1 строка · 28.11, 10:00'])
+    })
+
     it('черновик: под названием «сохранено» и время последнего сохранения; у отправленного и возвращённого — время создания', async () => {
       files.mockResolvedValue([
         summary({ id: 1, name: 'черновик.xlsx', updatedAt: local(2026, 10, 28, 14, 32) }),
         summary({ id: 2, name: 'отправлен.xlsx', checkedRows: 1, sent: 1, updatedAt: local(2026, 10, 28, 14, 32) }),
         summary({ id: 3, name: 'возвращён.xlsx', returnedAt: local(2026, 10, 28, 12, 0), updatedAt: local(2026, 10, 28, 14, 32) }),
+        summary({ id: 4, name: 'получен.xlsx', received: 1, updatedAt: local(2026, 10, 28, 14, 32) }),
       ])
       await openList(admin, 'черновик.xlsx')
 
@@ -288,6 +311,9 @@ describe('MarkingListPage', () => {
       expect(sub('черновик.xlsx')).toBe('1 строка · сохранено 28.11, 14:32')
       expect(sub('отправлен.xlsx')).toBe('1 строка · 28.11, 10:00')
       expect(sub('возвращён.xlsx')).toBe('1 строка · 28.11, 10:00')
+      // Не отправлен, но маркировки получены (заказ сотрудника) — не черновик.
+      expect(sub('получен.xlsx')).toBe('1 строка · 28.11, 10:00')
+      expect(row('получен.xlsx').querySelector('td.mkl-state-col')?.textContent).toBe('Маркировки получены')
     })
 
     it('возвращённый на доработку: плашка «Возвращён на доработку», заказ во вкладке и сводке «Нужно действие»', async () => {

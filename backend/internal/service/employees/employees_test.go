@@ -19,6 +19,7 @@ type fakeEmployeeRepository struct {
 	nextID         int64
 	loggedOutUsers []int64
 	estimates      map[int64]int64
+	heldCodes      int64 // коды маркировки за сотрудником: удаление — *MarkingCodesHeldError
 }
 
 func newFakeEmployees(users ...repository.User) *fakeEmployeeRepository {
@@ -110,6 +111,9 @@ func (f *fakeEmployeeRepository) EstimateCountsByUser(context.Context) (map[int6
 func (f *fakeEmployeeRepository) DeleteUser(_ context.Context, id, heirID int64) (int64, error) {
 	if _, ok := f.users[id]; !ok {
 		return 0, repository.ErrNotFound
+	}
+	if f.heldCodes > 0 {
+		return 0, &repository.MarkingCodesHeldError{Count: f.heldCodes}
 	}
 	delete(f.users, id)
 	moved := f.estimates[id]
@@ -242,6 +246,21 @@ func TestDeleteEmployeeRefusesSelfAndLastAdministrator(t *testing.T) {
 	}
 	if _, err := service.Delete(context.Background(), testAdmin, 99); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("expected not found, got %v", err)
+	}
+}
+
+// Коды маркировки за сотрудником — понятный отказ с их числом, сотрудник на месте.
+func TestDeleteEmployeeRefusesMarkingCodes(t *testing.T) {
+	repo := newFakeEmployees(testAdmin, testInvoicer)
+	repo.heldCodes = 120
+	_, err := (&EmployeeService{repository: repo}).Delete(context.Background(), testAdmin, testInvoicer.ID)
+	want := "Кодов маркировки за сотрудником: 120. Сначала их нужно передать дальше. Пока можно отключить ему вход"
+	var validation *service.ValidationError
+	if !errors.As(err, &validation) || validation.Field != "id" || validation.Message != want {
+		t.Fatalf("отказ: %v", err)
+	}
+	if _, ok := repo.users[testInvoicer.ID]; !ok {
+		t.Fatal("сотрудник удалён")
 	}
 }
 

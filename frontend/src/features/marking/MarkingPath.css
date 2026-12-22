@@ -13,6 +13,10 @@ button.mk-path-stop:hover:not(:disabled) { background: var(--tf-chip); }
 button.mk-path-stop.done:hover:not(:disabled) { background: var(--tf-green-border); }
 .mk-path-stop.done .mk-path-dot { border-color: var(--tf-green-border); background: var(--tf-card); }
 
+/* Отказ (накладная отклонена) — красным тоном. */
+.mk-path-stop.rejected { border-color: var(--tf-error-border); background: var(--tf-error-bg); color: var(--tf-error); }
+.mk-path-stop.rejected .mk-path-dot { border-color: var(--tf-error-border); background: var(--tf-card); }
+
 /* Подпись и примечание столбиком; с примечанием плашка ниже отступами — шапка не вырастает. */
 .mk-path-text { display: flex; flex-direction: column; min-width: 0; text-align: left; }
 .mk-path-stop:has(.mk-path-note) { padding-block: 2px; }
@@ -23,6 +27,7 @@ button.mk-path-stop.done:hover:not(:disabled) { background: var(--tf-green-borde
 
 .mk-path-note { overflow: hidden; color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 400; line-height: var(--lh-xs); text-overflow: ellipsis; white-space: nowrap; }
 .mk-path-stop.done .mk-path-note { color: var(--tf-green); opacity: .8; }
+.mk-path-stop.rejected .mk-path-note { color: inherit; }
 
 /* Мало места в самом пути (не в окне): уже 600px примечание прячется; остановки остаются. */
 @container (max-width: 599px) { .mk-path-note { display: none; } }

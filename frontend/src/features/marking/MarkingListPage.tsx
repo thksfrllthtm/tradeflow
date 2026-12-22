@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Employee, employeesApi } from '@/features/employees/employeesApi'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
@@ -6,7 +6,6 @@ import { Button, IconButton } from '@/shared/components/Button/Button'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { EmptyRow } from '@/shared/components/EmptyState/EmptyState'
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon, TrashIcon } from '@/shared/components/icons'
-import { Modal } from '@/shared/components/Modal/Modal'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
@@ -18,8 +17,9 @@ import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { canMarkingRules, User, isAdmin, onlyMarking, onlyShipments } from '@/shared/types/user'
-import { MarkingClient, MarkingFileSummary, markingApi } from './markingApi'
-import { CARGO_STAGE_TITLES, OrderScope, OrderStage, OrderStatus, STAGE_TITLES, cargoBadge, cargoStageDetails, cargoStages, orderAttention, orderBadge, orderCounts, orderDraft, orderInScope, orderMatches, orderStages, orderStatus, scopeCounts, stageDetails } from './markingList'
+import { ClientDialog } from './ClientDialog'
+import { MarkingFileSummary, markingApi } from './markingApi'
+import { CARGO_STAGE_TITLES, OrderScope, OrderStage, OrderStatus, STAGE_TITLES, STATUSES, cargoBadge, cargoStageDetails, cargoStages, orderAttention, orderBadge, orderCounts, orderDraft, orderInScope, orderMatches, orderStages, orderStatus, scopeCounts, stageDetails } from './markingList'
 import '@/shared/styles/drawer.css'
 import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
@@ -65,7 +65,12 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
     .then((list) => { setItems(list); setLoadError('') })
     .catch((reason) => setLoadError(errorMessage(reason)))
 
-  useEffect(() => { void load().finally(() => setLoading(false)) }, [])
+  // Первая загрузка и «Повторить».
+  function reload() {
+    setLoading(true); setLoadError('')
+    void load().finally(() => setLoading(false))
+  }
+  useEffect(reload, [])
   useEffect(() => {
     if (admin) employeesApi.list().then((list) => setImporters(list.filter((item) => item.role === 'importer' && !item.disabled)), () => {})
   }, [admin])
@@ -128,6 +133,8 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
   const offset = (current - 1) * PAGE_SIZE
   const shown = visible.slice(offset, offset + PAGE_SIZE)
   const now = new Date()
+  // Списка ещё нет: грузится или не пришёл — без таблицы и нулей на вкладках.
+  const noList = items.length === 0 && (loading || loadError !== '')
   // Кнопка «Создать заказ на маркировку» сразу открывает окно выбора файла.
   const pick = () => fileInput.current?.click()
 
@@ -160,8 +167,8 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
       <PageHead title="Маркировки" subtitle={onlyMarking(user) || onlyShipments(user) ? undefined : subtitle}
         actions={<>
           {/* Списки «Мои / Свободные / Все» — в шапке, слева от кнопок: чьи заказы; вкладки карточки ниже — в каком они
-              состоянии. Первая загрузка — без них (списка ещё нет). */}
-          {staff && !(loading && items.length === 0) && <Segmented role="radiogroup" label="Списки заказов" className="mkl-scope" value={scope} onChange={(value) => { setScope(value); setPage(1) }} options={[
+              состоянии. Без них, пока списка нет. */}
+          {staff && !noList && <Segmented role="radiogroup" label="Списки заказов" className="mkl-scope" value={scope} onChange={(value) => { setScope(value); setPage(1) }} options={[
             { value: 'mine', label: 'Мои', count: scopes.mine },
             { value: 'free', label: 'Свободные', count: scopes.free, countTone: scopes.free > 0 ? 'warn' : undefined },
             { value: 'all', label: 'Все', count: scopes.all },
@@ -175,12 +182,12 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
         event.target.value = ''
         if (upload) picked(upload)
       }} />}
-      {pending && <ClientDialog upload={pending} onCancel={() => setPending(null)} onCreate={(clientId) => void create(pending, clientId)} />}
-      {loadError && <Alert>{loadError}</Alert>}
+      {pending && <ClientDialog subtitle={pending.name} action="Создать заказ" onCancel={() => setPending(null)} onPick={(picked) => void create(pending, picked.id)} />}
+      {loadError && <Alert action={<Button variant="secondary" size="sm" onClick={reload}>Повторить</Button>}>{loadError}</Alert>}
       {parseError && <Alert onClose={() => setParseError('')}>{parseError}</Alert>}
       {parsing && <p className="loading-text" role="status">Разбираем файл «{parsing}»: словарь и ИИ подбирают значения — это может занять до двух минут</p>}
-      {/* Первая загрузка — только «Загружаем…»; пустой список — та же таблица без строк. */}
-      {loading && items.length === 0 ? <p className="loading-text">Загружаем…</p>
+      {/* Первая загрузка — только «Загружаем…», не пришёл — только ошибка; пустой список — та же таблица без строк. */}
+      {noList ? loading && <p className="loading-text">Загружаем…</p>
         : <>
           <section className="card mkl-card" aria-label="Заказы">
             <div className="mkl-card-head">
@@ -213,11 +220,13 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
                 <tbody>
                   {shown.length === 0 ? <EmptyRow colSpan={cargo ? 8 : staff ? 17 : 16}>{loading ? 'Загружаем…' : items.length === 0 ? cargo ? 'Передач от клиентов пока нет' : 'Заказов пока нет' : undefined}</EmptyRow>
                     : shown.map((item, index) => {
-                      const state = cargo ? cargoBadge(item) : orderBadge(item)
+                      // Заказ сотрудника у его клиента — не черновик: клиент его не вёл и не отправляет.
+                      const foreign = onlyMarking(user) && item.createdBy !== user.id
+                      const state = cargo ? cargoBadge(item) : foreign ? STATUSES[orderStatus(item)] : orderBadge(item)
                       const attention = orderAttention(item)
                       // Черновик у логистики не бывает (sent у неё — только на модерации): дата — создания заказа.
                       const sub = [item.sheet && `лист «${item.sheet}»`, `${item.rows} ${plural(item.rows, 'строка', 'строки', 'строк')}`,
-                        !cargo && orderDraft(item) && item.updatedAt ? `сохранено ${createdText(item.updatedAt, now)}` : createdText(item.createdAt, now)].filter(Boolean).join(' · ')
+                        !cargo && !foreign && orderDraft(item) && item.updatedAt ? `сохранено ${createdText(item.updatedAt, now)}` : createdText(item.createdAt, now)].filter(Boolean).join(' · ')
                       return <tr key={item.id} onClick={() => navigate(paths.marking(item.id))}>
                         <td className="mkl-num-col">{offset + index + 1}</td>
                         {/* Клиент заказа; нет — «—». */}
@@ -254,41 +263,6 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
     </section>
     {error && <Toast onClose={() => setError('')}>{error}</Toast>}
   </main>
-}
-
-// Окно после выбора файла (всем, кроме клиента): клиент заказа обязателен — «Создать заказ» недоступна, пока его нет.
-function ClientDialog({ upload, onCancel, onCreate }: { upload: File; onCancel: () => void; onCreate: (clientId: number) => void }) {
-  // null — список ещё не пришёл.
-  const [clients, setClients] = useState<MarkingClient[] | null>(null)
-  const [loadError, setLoadError] = useState('')
-  const [clientId, setClientId] = useState('')
-
-  useEffect(() => {
-    markingApi.clients().then(setClients, (reason) => { setClients([]); setLoadError(errorMessage(reason)) })
-  }, [])
-
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    if (clientId) onCreate(Number(clientId))
-  }
-
-  return <Modal title="Клиент заказа" subtitle={upload.name} onClose={onCancel} width={440}
-    footer={<>
-      <Button variant="secondary" onClick={onCancel}>Отмена</Button>
-      <Button type="submit" form="mkl-client-form" disabled={!clientId}>Создать заказ</Button>
-    </>}>
-    <form id="mkl-client-form" onSubmit={submit}>
-      {loadError ? <Alert>{loadError}</Alert>
-        : !clients ? <p className="loading-text" role="status">Загружаем…</p>
-        : clients.length === 0 ? <p>Клиентов пока нет — добавьте сотрудника с ролью «Клиент»</p>
-        : <label className="drawer-field"><span>Клиент</span>
-          <select value={clientId} required autoFocus onChange={(event) => setClientId(event.target.value)}>
-            <option value="" disabled>Выберите</option>
-            {clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
-          </select>
-        </label>}
-    </form>
-  </Modal>
 }
 
 // «17.11, 14:20»; прошлый год — с годом (как в списке партий NTIN).

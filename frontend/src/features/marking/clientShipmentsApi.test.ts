@@ -59,6 +59,17 @@ describe('clientShipmentsApi', () => {
     expect(await clientShipmentsApi.boxes(4)).toEqual([])
   })
 
+  it('rows — GET полей и строк накладной; пустой ответ — пустые списки; photoUrl — адрес фото строки', async () => {
+    const body = { fields: [{ key: 'brand', title: 'Торговая марка' }], rows: [{ fileId: 1, sourceRow: 5, cells: { brand: 'BONAVI' }, boxCode: '15274-001', photo: '' }] }
+    fetchMock.mockResolvedValue(json(body))
+    expect(await clientShipmentsApi.rows(4)).toEqual(body)
+    expect(sent()).toMatchObject({ url: '/api/marking/client-shipments/4/rows', method: 'GET' })
+
+    fetchMock.mockResolvedValue(json({}))
+    expect(await clientShipmentsApi.rows(4)).toEqual({ fields: [], rows: [] })
+    expect(clientShipmentsApi.photoUrl(4, 1, 5)).toBe('/api/marking/client-shipments/4/photos/1/5')
+  })
+
   it('recall — POST без тела, ответ 204; 409 — сообщение сервера', async () => {
     expect(await clientShipmentsApi.recall(4)).toBeUndefined()
     expect(sent()).toEqual({ url: '/api/marking/client-shipments/4/recall', method: 'POST', body: undefined })

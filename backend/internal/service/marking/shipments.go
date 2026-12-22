@@ -99,7 +99,8 @@ type shipmentItemKey struct {
 	row  int
 }
 
-// CreateShipment — клиент clientID отправляет карго cargoID коды строк своих заказов: items — FileID, SourceRow, Count
+// CreateShipment — клиент clientID отправляет карго cargoID коды строк своих заказов (MarkingFile.HolderID — и созданных для
+// него сотрудником): items — FileID, SourceRow, Count
 // (остальные поля заполняются из заказа, присланные не используются). requestKey — ключ запроса от страницы (nil — без
 // ключа; не по формату shipmentRequestKey — ошибка проверки): передача клиента с этим ключом уже есть — она и
 // возвращается (created false), до всех остальных проверок (повтор после обрыва связи или двойного нажатия, даже если
@@ -182,7 +183,7 @@ func (s *Service) shipmentSnapshot(ctx context.Context, clientID int64, items []
 			if err != nil {
 				return err
 			}
-			if file.CreatedBy == nil || *file.CreatedBy != clientID {
+			if file.HolderID == nil || *file.HolderID != clientID {
 				return repository.ErrNotFound
 			}
 			if file.MarksOpenedAt == nil {

@@ -88,11 +88,13 @@ type MarkingReturned struct {
 // MarkingCargoStock — склад карго cargoID: по строке на каждую строку заказов с кодами в принятых им строках
 // передач клиентов (cargo_accepted или принятая целиком передача — запас на старый код до 000096, как в MarkingStock);
 // новые заказы сверху, внутри заказа — по номеру строки. Коды ждущих его приёмки строк — ещё не у него, отклонённых — уже не у него (shipment_id обнулён). Заказ закрыт клиенту позже (возврат,
-// отзыв) — строки остаются: принятые коды у карго не пропадают. Returned — у строк с кодами у карго (markingReturned).
+// отзыв) — строки остаются: принятые коды у карго не пропадают. ClientName — создатель заказа, а у заказа сотрудника — его
+// клиент (клиент удалён — создатель). Returned — у строк с кодами у карго (markingReturned).
 func (r *Repository) MarkingCargoStock(ctx context.Context, cargoID int64) ([]MarkingCargoStockRow, error) {
 	rows := []MarkingCargoStockRow{}
 	err := r.db.WithContext(ctx).Raw(`SELECT c.file_id, f.name AS file_name, f.created_at AS file_created_at, c.source_row,
-			COALESCE(NULLIF(u.name, ''), u.email, '') AS client_name,
+			COALESCE(CASE WHEN u.role NOT IN `+markingAuthorRoles+` THEN COALESCE(NULLIF(cl.name, ''), cl.email) END,
+				NULLIF(u.name, ''), u.email, '') AS client_name,
 			count(*) FILTER (WHERE c.importer_shipment_id IS NULL) AS at_cargo,
 			count(*) FILTER (WHERE i.status = ?) AS sent,
 			count(*) FILTER (WHERE i.status = ?) AS accepted
@@ -100,9 +102,10 @@ func (r *Repository) MarkingCargoStock(ctx context.Context, cargoID int64) ([]Ma
 		JOIN marking_shipments s ON s.id = c.shipment_id
 		JOIN marking_files f ON f.id = c.file_id
 		LEFT JOIN users u ON u.id = f.created_by
+		LEFT JOIN users cl ON cl.id = f.client_id
 		LEFT JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id
 		WHERE s.cargo_id = ? AND (c.cargo_accepted OR s.status = ?)
-		GROUP BY c.file_id, f.name, f.created_at, c.source_row, u.name, u.email
+		GROUP BY c.file_id, f.name, f.created_at, c.source_row, u.role, u.name, u.email, cl.name, cl.email
 		ORDER BY f.created_at DESC, c.file_id DESC, c.source_row`, MarkingShipmentSent, MarkingShipmentAccepted, cargoID, MarkingShipmentAccepted).
 		Scan(&rows).Error
 	if err != nil {

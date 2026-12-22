@@ -16,6 +16,7 @@ import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
 import { navigate, paths, useSearch } from '@/shared/router/router'
 import { Role, User } from '@/shared/types/user'
+import { BillPage, DecisionSide } from './BillPage'
 import { clientShipmentsApi } from './clientShipmentsApi'
 import { importerShipmentsApi } from './importerShipmentsApi'
 import { PAGE_SIZE, Pager, createdText, percent } from './MarkingListPage'
@@ -23,7 +24,6 @@ import { orderMatches } from './markingList'
 import { Bill, ShipmentStatus, itemState, shipmentsApi } from './shipmentsApi'
 import { ShipmentBadge } from './stock/ShipmentBadge'
 import { cargoLabel, codesText, filesText, importerLabel, reasonText, rowsText } from './stock/stockModel'
-import { DecisionSide, TransferDecision, TransferDetails } from './stock/TransferDetails'
 import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
 
@@ -88,7 +88,7 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
   // null — ещё не пришли.
   const [items, setItems] = useState<SideBill[] | null>(null)
   const [loadError, setLoadError] = useState('')
-  // Ошибка приёмки или отказа — тостом (в подробностях её показывает TransferDecision).
+  // Ошибка приёмки или отказа — тостом (на странице накладной её показывает BillPage).
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(1)
@@ -157,16 +157,15 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
 
   if (id !== null && items) {
     const bill = items.find((one) => one.id === id)
+    const back = address({ status })
     return <main className="app-shell directory-shell">
       {header}
-      <section className="directory-page stk-page">
-        <PageHead title={bill ? `Накладная № ${id}` : 'Накладная не найдена'} subtitle={bill ? undefined : 'Её нет среди ваших накладных'}
-          back={<BackLink href={address({ status })} search>Приёмка</BackLink>} />
-        {failed}
-        {bill && <TransferDetails key={id} shipment={bill} label={bill.who}>
-          {decision && <TransferDecision side={decision} shipment={bill} locked={accepting !== 0} reload={load} error={error} setError={setError} />}
-        </TransferDetails>}
-      </section>
+      {bill ? <BillPage key={id} bill={bill} kind={[column, bill.who].filter(Boolean).join(' · ')} back={back} decision={decision}
+        locked={accepting !== 0} reload={load} error={error} setError={setError}>{failed}</BillPage>
+        : <section className="directory-page">
+          <PageHead title="Накладная не найдена" subtitle="Её нет среди ваших накладных" back={<BackLink href={back} search>Приёмка</BackLink>} />
+          {failed}
+        </section>}
       {(!decision || !bill) && toast}
     </main>
   }

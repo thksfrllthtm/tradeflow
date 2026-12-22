@@ -1,16 +1,17 @@
 import { Fragment } from 'react'
-import { CheckIcon } from '@/shared/components/icons'
+import { CheckIcon, CloseIcon } from '@/shared/components/icons'
 import './MarkingPath.css'
 
-export type PathStop = 'ahead' | 'current' | 'done'
+// rejected — путь на этой остановке оборвался (отклонённая накладная, BillPage).
+export type PathStop = 'ahead' | 'current' | 'done' | 'rejected'
 
-const stopText: Record<PathStop, string> = { ahead: 'впереди', current: 'текущий шаг', done: 'пройдено' }
+const stopText: Record<PathStop, string> = { ahead: 'впереди', current: 'текущий шаг', done: 'пройдено', rejected: 'не пройдено' }
 
-// Остановка пути — плашка: кружок с номером (пройдена — галочка), подпись и под ней примечание note (видимый текст;
+// Остановка пути — плашка: кружок с номером (пройдена — галочка, отказ — крестик), подпись и под ней примечание note (видимый текст;
 // у кнопки в имя не входит — имя задаёт aria-label). Без onClick — не кнопка: aria-label у span без роли может
 // не озвучиться, поэтому состояние — скрытым текстом (.sr-only).
-function Stop({ n, label, state, note, disabled, onClick }: { n: number; label: string; state: PathStop; note?: string; disabled?: boolean; onClick?: () => void }) {
-  const dot = <span className="mk-path-dot" aria-hidden="true">{state === 'done' ? <CheckIcon size={14} /> : n}</span>
+export function Stop({ n, label, state, note, disabled, onClick }: { n: number; label: string; state: PathStop; note?: string; disabled?: boolean; onClick?: () => void }) {
+  const dot = <span className="mk-path-dot" aria-hidden="true">{state === 'done' ? <CheckIcon size={14} /> : state === 'rejected' ? <CloseIcon size={14} /> : n}</span>
   const text = <span className="mk-path-text"><span className="mk-path-label">{label}</span>
     {note && <span className="mk-path-note mk-path-checknote" data-tip={note}>{note}</span>}</span>
   const cls = `mk-path-stop ${state}`
@@ -20,7 +21,7 @@ function Stop({ n, label, state, note, disabled, onClick }: { n: number; label: 
 }
 
 // Линия после остановки: зелёная, если остановка пройдена.
-const Line = ({ done }: { done: boolean }) => <span className={done ? 'mk-path-line done' : 'mk-path-line'} aria-hidden="true" />
+export const Line = ({ done }: { done: boolean }) => <span className={done ? 'mk-path-line done' : 'mk-path-line'} aria-hidden="true" />
 
 // Путь файла в шапке: «Вопросы» → «Проверка» (checkNote — «N замечаний» внутри её плашки; замечаний нет — без подписи) → остановки
 // stops (не кнопки, как и «Вопросы» без onAsks, «Проверка» без onCheck — делать там нечего; клиенту — «На модерацию», сотруднику — «Наименование» → «По правилу»).

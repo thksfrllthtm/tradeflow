@@ -112,6 +112,28 @@ func (s *Server) markingClients(c *gin.Context) {
 	c.JSON(http.StatusOK, clients)
 }
 
+// setMarkingClient — JSON {"clientId": 12}: клиент созданного заказа: 204; не клиент или заблокирован — 400, уже не
+// сменить — 409 (marking.Service.SetClient).
+func (s *Server) setMarkingClient(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	var input struct {
+		ClientID int64 `json:"clientId"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		badRequest(c, "Выберите клиента", "clientId")
+		return
+	}
+	if err := s.marking.SetClient(c.Request.Context(), id, input.ClientID); err != nil {
+		markingError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 // createMarkingFile — multipart: file (.xlsx/.xls до markingMaxFileBytes), необязательный sheet, clientId — клиент
 // заказа (обязателен всем, кроме клиента: у него — он сам; проверяет marking.Service.CreateFile до разбора).
 func (s *Server) createMarkingFile(c *gin.Context) {
@@ -338,6 +360,11 @@ func (s *Server) markingFilePhoto(c *gin.Context) {
 		markingError(c, err)
 		return
 	}
+	sendMarkingPhoto(c, photo)
+}
+
+// sendMarkingPhoto — ответ с фото строки; nil — 404.
+func sendMarkingPhoto(c *gin.Context, photo []byte) {
 	if photo == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": "У строки нет фото"}})
 		return
@@ -373,7 +400,7 @@ func (s *Server) setMarkingStages(c *gin.Context) {
 }
 
 // openMarkingMarks — открыть клиенту маркировки его заказа: ответ — файл; не у всех строк есть маркировка или отказ —
-// 400; заказ не клиента, не на модерации или изменился во время записи — 409.
+// 400; заказ сотрудника без клиента, заказ клиента не на модерации или изменился во время записи — 409.
 func (s *Server) openMarkingMarks(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
@@ -425,7 +452,7 @@ func markingRowRef(c *gin.Context) (int64, int, bool) {
 	return id, row, true
 }
 
-// setMarkingRowApplied — JSON {"applied":true|false}: владелец заказа (клиент или поставщик) отмечает или снимает «Коды
+// setMarkingRowApplied — JSON {"applied":true|false}: владелец кодов заказа (клиент или поставщик) отмечает или снимает «Коды
 // нанесены» у строки :row; ответ — файл, как GET /api/marking/files/:id. Нет applied или строки — 400, заказа нет или
 // чужой — 404; у строки нет кодов или маркировки не открыты, коды строки уже у логистики (снять), заказ изменился — 409.
 func (s *Server) setMarkingRowApplied(c *gin.Context) {

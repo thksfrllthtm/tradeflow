@@ -3,7 +3,7 @@ package marking
 // Приёмка клиентом — шаг после склада импортёра (importer_operations.go): накладные, которые создала передача клиенту
 // (repository.CreateMarkingImporterOperation). Клиент принимает накладную (целиком или без не приехавших коробок) или
 // отклоняет с причиной — отклонённое и не приехавшее снова у импортёра в обороте; пока он не решил, импортёр может
-// отозвать её целиком. Клиент видит только накладную и её коробки: доступа к самому заказу она не даёт.
+// отозвать её целиком. Клиент видит только накладную, её строки и коробки: доступа к самому заказу она не даёт.
 
 import (
 	"context"
@@ -97,6 +97,24 @@ func (s *Service) ClientShipmentBoxes(ctx context.Context, id, clientID int64) (
 		return nil, err
 	}
 	return s.wholeShipmentBoxes(ctx, id, shipment.Status, shipment.Items, s.files.MarkingClientShipmentCodes)
+}
+
+// ClientShipmentRows — строки накладной id клиенту clientID, как ImporterShipmentRows.
+func (s *Service) ClientShipmentRows(ctx context.Context, id, clientID int64) (*ShipmentTable, error) {
+	shipment, err := s.ownClientShipment(ctx, id, clientID)
+	if err != nil {
+		return nil, err
+	}
+	return s.shipmentTable(ctx, shipment.Items)
+}
+
+// ClientShipmentPhoto — фото строки из накладной id клиенту clientID, как ImporterShipmentPhoto.
+func (s *Service) ClientShipmentPhoto(ctx context.Context, id, clientID, fileID int64, sourceRow int) ([]byte, error) {
+	shipment, err := s.ownClientShipment(ctx, id, clientID)
+	if err != nil {
+		return nil, err
+	}
+	return s.shipmentPhoto(ctx, shipment.Items, fileID, sourceRow)
 }
 
 // RecallClientShipment — импортёр importerID отзывает свою ждущую накладную id целиком: она удаляется, коды снова у него

@@ -13,8 +13,10 @@ export type MarkingCell = { source: string; value: string; status: MarkingStatus
 // причина). Нет stage — статуса нет. boxNo — номер строки для кода коробки (общий счётчик с 15271, выдаётся с первыми
 // кодами строки; клиенту до открытия маркировок не приходит). Сохранение таблицы (saveFile) эти поля не меняет:
 // сервер берёт сохранённые. applied — владелец отметил, что коды строки нанесены на товар (вся строка; нет — false).
+// locked — у строки уже есть выданные коды (клиенту — и когда их число от него скрыто): артикул, размеры и количества
+// сервер менять не даёт (409).
 export type MarkingStage = 'processing' | 'received' | 'rejected'
-export type MarkingRow = { sourceRow: number; cells: Record<string, MarkingCell>; stage?: MarkingStage; stageNote?: string; marks?: number; boxNo?: number; applied?: boolean }
+export type MarkingRow = { sourceRow: number; cells: Record<string, MarkingCell>; stage?: MarkingStage; stageNote?: string; marks?: number; boxNo?: number; applied?: boolean; locked?: boolean }
 // options — только у полей-списков (значения выпадающего списка m-ark.asia); rule — поле правила маркировок (документ,
 // производитель, КП ВЭД, ТН ВЭД, GPC): считает сервер, вопросы в нём не держат проверку и отправку на модерацию.
 // added — значения, добавленные в список импортером или администратором (часть options; их можно переименовать и удалить).
@@ -157,6 +159,8 @@ export const markingApi = {
   files: () => request<MarkingFileSummary[]>('/api/marking/files').then((list) => (Array.isArray(list) ? list : []).map(summary)),
   // Активные клиенты для выбора при создании заказа (клиенту — 403, ему не нужно).
   clients: () => request<MarkingClient[]>('/api/marking/clients').then((list) => Array.isArray(list) ? list : []),
+  // Клиент созданного заказа — сотруднику; уже не сменить (заказ создал он сам, маркировки открыты, коды отправлены) — 409.
+  setClient: (id: number, clientId: number) => request<void>(`${filePath(id)}/client`, { method: 'PUT', body: JSON.stringify({ clientId }) }),
   // Новый заказ. clientId — клиент заказа: обязателен всем, кроме клиента (у него сервер берёт его самого).
   // Разбор (словарь, ИИ, фото) идёт до двух минут; ответ — уже сохранённый файл.
   createFile: async (upload: File, { sheet, clientId }: { sheet?: string; clientId?: number } = {}): Promise<MarkingFile> => {

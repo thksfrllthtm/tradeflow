@@ -18,6 +18,12 @@ export type ShipmentItem = { fileId: number; fileName: string; sourceRow: number
 export type ShipmentRowRef = { fileId: number; sourceRow: number; count?: number; missingBoxes?: string[] }
 // Коробки ждущей строки передачи и сколько в каждой кодов; boxes пуст — коды коробок не известны.
 export type RowBoxes = { fileId: number; sourceRow: number; boxes: { code: string; count: number }[] }
+// Строки накладной с полями заказа — таблица на странице накладной: fields — столбцы (ключи — как у заказа), cells — непустые
+// значения, boxCode — код коробки, photo — превью (data url); нет — пусто. Удалённых из заказа строк нет.
+export type BillRows = {
+  fields: { key: string; title: string }[]
+  rows: { fileId: number; sourceRow: number; cells: Record<string, string>; boxCode: string; photo: string }[]
+}
 export type Shipment = {
   id: number
   status: ShipmentStatus

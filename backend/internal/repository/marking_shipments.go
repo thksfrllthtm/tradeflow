@@ -162,7 +162,8 @@ type MarkingStockRow struct {
 	Accepted      int       `json:"accepted"`
 }
 
-// MarkingStock — склад клиента clientID: по строке на каждую строку его заказов с кодами; новые заказы сверху, внутри
+// MarkingStock — склад клиента clientID: по строке на каждую строку с кодами заказов, коды которых ведёт он
+// (markingHolder: свои и созданные для него сотрудником); новые заказы сверху, внутри
 // заказа — по номеру строки. Свободные коды — только у заказов, открытых ему (marks_opened_at); у закрытого (вернули
 // на доработку, отозвали) видны лишь строки с кодами в передачах — stock у них 0: коды у карго не пропадают со склада.
 // У карго — код принятой строки (cargo_accepted) или код принятой целиком передачи: запас на деплой, когда старый код
@@ -176,7 +177,7 @@ func (r *Repository) MarkingStock(ctx context.Context, clientID int64) ([]Markin
 		FROM marking_codes c
 		JOIN marking_files f ON f.id = c.file_id
 		LEFT JOIN marking_shipments s ON s.id = c.shipment_id
-		WHERE f.created_by = ? AND (f.marks_opened_at IS NOT NULL OR c.shipment_id IS NOT NULL)
+		WHERE `+markingHolder+` = ? AND (f.marks_opened_at IS NOT NULL OR c.shipment_id IS NOT NULL)
 		GROUP BY c.file_id, f.name, f.created_at, c.source_row
 		ORDER BY f.created_at DESC, c.file_id DESC, c.source_row`, MarkingShipmentAccepted, MarkingShipmentAccepted, clientID).
 		Scan(&rows).Error
@@ -243,7 +244,7 @@ func (e *MarkingStockShortError) Is(target error) bool { return target == ErrMar
 
 // CreateMarkingShipment — передача клиента clientID карго cargoID (статус sent, code_count — сумма count, items —
 // снимок, requestKey — ключ запроса, "" — без ключа) одной транзакцией: каждой позиции помечается ровно count
-// свободных кодов её строки (самые ранние по id), только у своего заказа клиента, открытого ему. Кодов меньше —
+// свободных кодов её строки (самые ранние по id), только у своего заказа клиента (markingHolder), открытого ему. Кодов меньше —
 // *MarkingStockShortError со всеми такими позициями, ничего не записано; ключ уже у другой передачи клиента —
 // ErrMarkingShipmentKeyTaken; карго уже не действующий карго — ErrMarkingCargoGone; в обоих случаях ничего не
 // записано. Возвращает id передачи.
@@ -304,15 +305,16 @@ func (r *Repository) CreateMarkingShipment(ctx context.Context, clientID, cargoI
 	return shipment.ID, nil
 }
 
-// lockMarkingShipmentFiles — в транзакции tx блокирует строки своих заказов клиента clientID из позиций items (FOR NO
-// KEY UPDATE по id: не мешает внешним ключам на marking_files) — второй шаг блокировок CreateMarkingShipment.
+// lockMarkingShipmentFiles — в транзакции tx блокирует строки своих заказов клиента clientID (markingHolder) из позиций
+// items (FOR NO KEY UPDATE по id: не мешает внешним ключам на marking_files; OF f — только заказы, не users) — второй шаг
+// блокировок CreateMarkingShipment.
 func lockMarkingShipmentFiles(tx *gorm.DB, clientID int64, items []MarkingShipmentItem) error {
 	files := make([]int64, 0, len(items))
 	for _, item := range items {
 		files = append(files, item.FileID)
 	}
 	var locked []int64
-	if err := tx.Raw(`SELECT id FROM marking_files WHERE id IN ? AND created_by = ? ORDER BY id FOR NO KEY UPDATE`, files, clientID).
+	if err := tx.Raw(`SELECT f.id FROM marking_files f WHERE f.id IN ? AND `+markingHolder+` = ? ORDER BY f.id FOR NO KEY UPDATE OF f`, files, clientID).
 		Scan(&locked).Error; err != nil {
 		return fmt.Errorf("lock marking files: %w", err)
 	}
@@ -336,7 +338,7 @@ func shipMarkingCodes(tx *gorm.DB, shipmentID, clientID int64, items []MarkingSh
 		// cargo_accepted = false: запас на код, вернувшийся на склад старым кодом (до 000096) с флагом принятой строки.
 		result := tx.Exec(`UPDATE marking_codes SET shipment_id = ?, cargo_accepted = false WHERE id = ANY(ARRAY(
 			SELECT c.id FROM marking_codes c JOIN marking_files f ON f.id = c.file_id
-			WHERE c.file_id = ? AND c.source_row = ? AND c.shipment_id IS NULL AND f.created_by = ? AND f.marks_opened_at IS NOT NULL
+			WHERE c.file_id = ? AND c.source_row = ? AND c.shipment_id IS NULL AND `+markingHolder+` = ? AND f.marks_opened_at IS NOT NULL
 			ORDER BY c.id LIMIT ? FOR UPDATE OF c))`, shipmentID, item.FileID, item.SourceRow, clientID, item.Count)
 		if result.Error != nil {
 			return fmt.Errorf("ship marking codes: %w", result.Error)

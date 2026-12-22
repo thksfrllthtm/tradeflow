@@ -45,6 +45,19 @@ describe('importerShipmentsApi.stock и importers', () => {
   })
 })
 
+describe('importerShipmentsApi.rows', () => {
+  it('GET полей и строк передачи; пустой ответ — пустые списки; photoUrl — адрес фото строки', async () => {
+    const body = { fields: [{ key: 'brand', title: 'Торговая марка' }], rows: [{ fileId: 1, sourceRow: 5, cells: { brand: 'BONAVI' }, boxCode: '15274-001', photo: '' }] }
+    fetchMock.mockResolvedValue(json(body))
+    expect(await importerShipmentsApi.rows(4)).toEqual(body)
+    expect(sent()).toMatchObject({ url: '/api/marking/importer-shipments/4/rows', method: 'GET' })
+
+    fetchMock.mockResolvedValue(json({}))
+    expect(await importerShipmentsApi.rows(4)).toEqual({ fields: [], rows: [] })
+    expect(importerShipmentsApi.photoUrl(4, 1, 5)).toBe('/api/marking/importer-shipments/4/photos/1/5')
+  })
+})
+
 describe('importerShipmentsApi.shipments', () => {
   it('GET передач — из shipments; пустой ответ — пустой список', async () => {
     fetchMock.mockResolvedValue(json({ shipments: [shipment] }))

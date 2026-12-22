@@ -191,7 +191,7 @@ func TestDeleteUserMarkingImporterOperations(t *testing.T) {
 	if err := repo.AcceptMarkingShipment(ctx, in, cargo.ID); err != nil {
 		t.Fatal(err)
 	}
-	accepted := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 3))
+	accepted := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 2))
 	if err := repo.AcceptMarkingImporterShipment(ctx, accepted, importer.ID, 0, nil, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestDeleteUserMarkingImporterOperations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handover := f.operate(importer.ID, MarkingOperationHandover, item(a.ID, 5, 1))
+	handover := f.operate(importer.ID, MarkingOperationHandover, item(a.ID, 5, 2)) // все: с кодами на складе не удалить
 
 	if _, err := repo.DeleteUser(ctx, importer.ID, heir.ID); err != nil {
 		t.Fatalf("удаление импортёра: %v", err)
@@ -213,7 +213,7 @@ func TestDeleteUserMarkingImporterOperations(t *testing.T) {
 			t.Errorf("операция %d после удаления: %+v, %v", id, got, err)
 		}
 	}
-	if circulated, handed := f.marks(a.ID, 5); !slices.Equal(circulated, []int64{circulate, circulate, 0}) || !slices.Equal(handed, []int64{handover, 0, 0}) {
+	if circulated, handed := f.marks(a.ID, 5); !slices.Equal(circulated, []int64{circulate, circulate, 0}) || !slices.Equal(handed, []int64{handover, handover, 0}) {
 		t.Errorf("коды после удаления: %v %v", circulated, handed)
 	}
 }

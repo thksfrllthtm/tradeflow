@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -70,15 +71,59 @@ func (r *Repository) EstimateCountsByUser(ctx context.Context) (map[int64]int64,
 	return counts, nil
 }
 
-// DeleteUser удаляет сотрудника в одной транзакции. Его сметы, документы переводчика, файлы маркировок, передачи кодов
+// MarkingCodesHeldError — удалить сотрудника нельзя: за ним Count кодов маркировки, которые после удаления застряли бы
+// (markingCodesHeld).
+type MarkingCodesHeldError struct{ Count int64 }
+
+func (e *MarkingCodesHeldError) Error() string {
+	return fmt.Sprintf("user holds %d marking codes", e.Count)
+}
+
+// markingCodesHeld — в транзакции tx, где сотрудник id уже под FOR UPDATE: за ним есть коды маркировки —
+// *MarkingCodesHeldError с их числом. Роль не важна: её могли сменить перед удалением. Как логист — принятые им и ещё не
+// принятые импортёром (ждущие его приёмки отказ вернёт логисту), как импортёр — принятые им и ещё не у клиента
+// (markingHanded; ждущие приёмки клиентом отказ вернёт импортёру). Передачи, унаследованные от удалённых раньше
+// (…_deleted_name), не в счёт: иначе администратора-наследника было бы не удалить.
+//
+// Приёмка логистом и импортёром сотрудника в users не блокирует, только передачу (FOR UPDATE), поэтому сначала — его
+// ждущие передачи, по id, как в rejectCargoShipments и rejectImporterShipments: начатая приёмка закончится и попадёт в
+// счёт, новая дождётся удаления. Отправка импортёру, операции импортёра и отмена приёмки берут KEY SHARE сотрудника —
+// их держит его FOR UPDATE; остальные решения (импортёра, клиента) кодов за ним не прибавляют.
+// ponytail: OR по разным таблицам — просмотр всех кодов; два запроса по индексам передач, если удаление станет медленным.
+func markingCodesHeld(tx *gorm.DB, id int64) error {
+	for _, own := range []string{"marking_shipments WHERE cargo_id", "marking_importer_shipments WHERE importer_id"} {
+		var locked []int64
+		if err := tx.Raw(`SELECT id FROM `+own+` = ? AND status = ? ORDER BY id FOR UPDATE`, id, MarkingShipmentSent).Scan(&locked).Error; err != nil {
+			return fmt.Errorf("lock user marking shipments: %w", err)
+		}
+	}
+	var count int64
+	if err := tx.Raw(`SELECT count(*) FROM marking_codes c
+		JOIN marking_shipments s ON s.id = c.shipment_id
+		LEFT JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id
+		LEFT JOIN marking_client_shipments k ON k.id = c.client_shipment_id
+		WHERE (s.cargo_id = ? AND s.cargo_deleted_name IS NULL AND (c.cargo_accepted OR s.status = ?)
+				AND (c.importer_shipment_id IS NULL OR i.status = ?))
+			OR (i.importer_id = ? AND i.importer_deleted_name IS NULL AND i.status = ? AND NOT (`+markingHanded+`))`,
+		id, MarkingShipmentAccepted, MarkingShipmentSent, id, MarkingShipmentAccepted, MarkingShipmentAccepted).Scan(&count).Error; err != nil {
+		return fmt.Errorf("count user marking codes: %w", err)
+	}
+	if count > 0 {
+		return &MarkingCodesHeldError{Count: count}
+	}
+	return nil
+}
+
+// DeleteUser удаляет сотрудника в одной транзакции. За ним коды маркировки, которые ещё не переданы дальше
+// (markingCodesHeld), — *MarkingCodesHeldError, ничего не изменено: у наследника нет ни склада логиста, ни склада
+// импортёра. Его сметы, документы переводчика, файлы маркировок, передачи кодов
 // карго и авторство
 // записей справочников переходят к heirID (администратору, который удаляет): иначе сметы удалились бы вместе с
 // сотрудником (ON DELETE CASCADE), а записи справочников не дали бы его удалить. Передачи, адресованные ему как карго
 // и ещё ждущие приёмки (sent), сначала отклоняются с причиной «Карго удалён», их коды возвращаются на склад клиента.
 // Передачи карго импортёрам — так же; ждущие приёмки удаляемым импортёром отклоняются («Импортёр удалён»), коды
 // возвращаются к карго. Операции импортёра (ввод в оборот, передача клиенту) — тоже наследнику, с именем удалённого.
-// Накладные клиентам — так же: ждущие приёмки удаляемым клиентом отклоняются («Клиент удалён»), коды — импортёру; ждущие
-// от удаляемого импортёра остаются — их решит клиент.
+// Накладные клиентам — так же: ждущие приёмки удаляемым клиентом отклоняются («Клиент удалён»), коды — импортёру.
 // Сессии удаляются каскадом, в керамике и журналах загрузок ссылка обнуляется. Возвращает число
 // переданных смет.
 func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, error) {
@@ -112,6 +157,9 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 		if err := tx.Raw(`SELECT id FROM users WHERE id = ? FOR UPDATE`, id).Scan(&lockedUser).Error; err != nil {
 			return err
 		}
+		if err := markingCodesHeld(tx, id); err != nil {
+			return err
+		}
 		// Файлы маркировок видит только загрузивший: без передачи они стали бы ничьими (created_by NULL) и недоступными.
 		for _, table := range []string{"translator_documents", "marking_files"} {
 			if err := tx.Table(table).Where("created_by = ?", id).Update("created_by", heirID).Error; err != nil {
@@ -140,7 +188,7 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 			return err
 		}
 		// Передачи карго импортёрам (миграция 000090) — так же. Ждущие приёмки удаляемым импортёром отклоняются системой,
-		// коды возвращаются к карго; ждущие от удаляемого карго — нет: их решит импортёр. Имена удалённых карго и
+		// коды возвращаются к карго; ждущих от удаляемого карго здесь нет (markingCodesHeld). Имена удалённых карго и
 		// импортёра сохраняются один раз; ключ запроса удалённого карго обнуляется (уникален по cargo_id, request_key).
 		if err := rejectImporterShipments(tx, id, "Импортёр удалён"); err != nil {
 			return err

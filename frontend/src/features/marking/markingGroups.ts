@@ -48,8 +48,9 @@ function clearCell(row: MarkingRow, key: string): MarkingRow {
 //    без остатка, снимается только вопрос с причиной 'boxes' — вопросы с другой причиной или без неё (например,
 //    сервер не прочитал число) остаются.
 // В отличие от сервера, вопрос (ask) в посчитанной ячейке перезаписывается: правка человека разрешает расхождение.
-// Нечего считать — та же строка.
+// Нечего считать или коды строке уже выданы (locked) — та же строка.
 export function recountRow(row: MarkingRow, edited: string): MarkingRow {
+  if (row.locked) return row
   const { boxes, pairsPerBox, totalPairs } = row.cells
   const B = count(boxes), P = count(pairsPerBox), T = count(totalPairs)
   if (edited === 'boxes' && B === 0) {
@@ -190,11 +191,24 @@ export function mergeRuleCells<T extends MarkingResult>(result: T, rows: Marking
   return changed ? { ...result, rows: next } : result
 }
 
-// Статус строк из ответа сохранения (stage, stageNote, marks) — по sourceRow: его знает только сервер (строку, удалённую
+// Поля, по которым выданы коды: у строки с кодами (locked) их значения не меняются.
+export const CODE_KEYS = ['article', 'sizes', 'boxes', 'pairsPerBox', 'totalPairs']
+// Индекс первой строки с кодами в rows, у которой в next (по sourceRow) другое значение такого поля; нет — -1. Удалённая
+// строка — не в счёт.
+export function lockedChange(rows: MarkingRow[], next: MarkingRow[]): number {
+  const after = new Map(next.map((row) => [row.sourceRow, row]))
+  return rows.findIndex((row) => {
+    const to = row.locked ? after.get(row.sourceRow) : undefined
+    return to !== undefined && to !== row && CODE_KEYS.some((key) => (to.cells[key]?.value ?? '') !== (row.cells[key]?.value ?? ''))
+  })
+}
+
+// Статус строк из ответа сохранения (stage, stageNote, marks, locked) — по sourceRow: его знает только сервер (строку, удалённую
 // и возвращённую отменой, он хранит как новую — без статуса и кодов). Полей у строки в ответе нет — у неё их тоже нет;
 // строки нет в ответе — остаётся своя. Ничего не изменилось — тот же объект.
 const sameStage = (a: MarkingRow, b: MarkingRow) =>
-  (a.stage ?? '') === (b.stage ?? '') && (a.stageNote ?? '') === (b.stageNote ?? '') && (a.marks ?? 0) === (b.marks ?? 0)
+  (a.stage ?? '') === (b.stage ?? '') && (a.stageNote ?? '') === (b.stageNote ?? '') && (a.marks ?? 0) === (b.marks ?? 0) &&
+  Boolean(a.locked) === Boolean(b.locked)
 export function mergeStages<T extends MarkingResult>(result: T, rows: MarkingRow[]): T {
   const saved = new Map(rows.map((row) => [row.sourceRow, row]))
   let changed = false
@@ -202,8 +216,8 @@ export function mergeStages<T extends MarkingResult>(result: T, rows: MarkingRow
     const from = saved.get(row.sourceRow)
     if (!from || sameStage(row, from)) return row
     changed = true
-    const { stage: _stage, stageNote: _note, marks: _marks, ...rest } = row
-    return { ...rest, ...(from.stage && { stage: from.stage }), ...(from.stageNote && { stageNote: from.stageNote }), ...(from.marks && { marks: from.marks }) }
+    const { stage: _stage, stageNote: _note, marks: _marks, locked: _locked, ...rest } = row
+    return { ...rest, ...(from.stage && { stage: from.stage }), ...(from.stageNote && { stageNote: from.stageNote }), ...(from.marks && { marks: from.marks }), ...(from.locked && { locked: true }) }
   })
   return changed ? { ...result, rows: next } : result
 }
@@ -305,6 +319,7 @@ export function clientStageNote(rows: MarkingRow[]): { tone: 'ok' | 'warn' | 'in
 
 // Таблица для вставки по Ctrl+V в новый интерфейс m-ark.asia — как диапазон из Excel: заголовки первой строкой (сайт
 // сопоставляет столбцы по тексту заголовка, порядок не важен), ячейки через табуляцию, строки через \r\n (и в конце).
+// Первым — «Клиент» заказа (сайт ищет его в своём справочнике по коду, названию или БИН; клиента нет — нет и столбца).
 // Все столбцы, включая правило; после «Производителя» — его налоговый номер и адрес (producers). Сайт разбирает
 // документ как «номер + даты» — вид документа убираем; ТН ВЭД по размерам — «36-37: код», сдвоенный размер (40/41)
 // не поймёт — диапазон через дефис. Табуляция и перевод строки сломали бы сетку — пробел; значение с кавычки в начале
@@ -323,14 +338,15 @@ const siteValue = (key: string, value: string) =>
   key === 'document' ? value.replace(/^(?:Декларация|Сертификат)(?:\s+|$)/i, '')
     : key === 'tnved' ? value.split(';').map((part) => part.trim()).filter(Boolean).map(tnvedPart).join('; ')
       : value
-export function toClipboardText(result: Pick<MarkingFile, 'fields' | 'rows' | 'producers'>): string {
+export function toClipboardText(result: Pick<MarkingFile, 'fields' | 'rows' | 'producers'> & { clientName?: string }): string {
   const producer = (row: MarkingRow) => result.producers?.find((item) => item.name === (row.cells.producer?.value ?? '').trim())
-  const columns = result.fields.flatMap((field) => {
+  const client = result.clientName ? [{ title: 'Клиент', value: (_: MarkingRow) => result.clientName ?? '' }] : []
+  const columns = [...client, ...result.fields.flatMap((field) => {
     const column = { title: field.title, value: (row: MarkingRow) => siteValue(field.key, row.cells[field.key]?.value ?? '') }
     return field.key !== 'producer' ? [column] : [column,
       { title: 'Налоговый номер производителя', value: (row: MarkingRow) => producer(row)?.taxId ?? '' },
       { title: 'Юридический адрес производителя', value: (row: MarkingRow) => producer(row)?.address ?? '' }]
-  })
+  })]
   const lines = [columns.map((column) => clip(column.title)), ...result.rows.map((row) => columns.map((column) => clip(column.value(row))))]
   return lines.map((line) => `${line.join('\t')}\r\n`).join('')
 }
@@ -444,7 +460,7 @@ export function fieldTask(field: Pick<MarkingField, 'key' | 'title'>, form: 'do'
   return task ? `${VERBS[task[0]][at]}${task[1].startsWith(',') ? '' : ' '}${task[1]}` : `${['Заполните', 'Заполнить'][at]}: ${field.title}`
 }
 
-const upperFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+export const upperFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 // Вторая строка пункта поля: причина (note) с заглавной, без начального «в файле » (оно уже в первой строке), и через
 // тире — что сделать (action); причины нет — только действие. В причине уже сказано, что делать («выберите лист с
 // нужным клиентом», «— проверьте», «заведите её на сайте»), — без действия: второе указание увело бы от верного. В

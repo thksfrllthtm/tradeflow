@@ -1,4 +1,4 @@
-/* Страницы склада и передач импортёра (StockPage, StockFilePage, CodePath, SendBar, SendDialog, TransferDetails): каркас — .directory-page (list-page.css), карточки — .card (base.css).
+/* Страницы склада импортёра (StockPage, StockFilePage, CodePath, SendBar, SendDialog): каркас — .directory-page (list-page.css), карточки — .card (base.css).
    Только токены --tf-* и --fs-*; своё — переменные --stk-* в .stk-page (--stk-line — цвет из макета). Страница прокручивается вниз целиком, вбок — нет. */
 
 /* --stk-line — линия пути кодов, цвет из макета (#dcd9cf): --tf-border светлее и пропадает на выбранной строке, токена нет.
@@ -270,44 +270,3 @@
 .stk-dialog-actions { display: flex; flex: none; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 /* «Отправляем…» — полноцветная, как на макете: у недоступной кнопки base.css меняет только opacity и cursor. */
 .stk-dialog button[aria-busy="true"]:disabled { opacity: 1; cursor: default; }
-
-/* ── Накладная импортёру (TransferDetails) — карточка на странице «Приёмка» ── */
-.stk-tr-detail { box-sizing: border-box; width: 100%; max-width: 720px; padding: 20px; color: var(--tf-text); font-size: var(--fs-md); }
-.stk-tr-detail:focus-visible { outline: 2px solid var(--tf-green); outline-offset: -2px; }
-.stk-tr-codes { font-weight: 500; }
-.stk-tr-note { color: var(--tf-error); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-
-/* Подробности: бейдж, заголовок, путь во времени (точки и линия между ними), причина, что делать, состав. */
-.stk-tr-title { margin: 8px 0 14px; color: var(--tf-text); font-family: var(--tf-num); font-size: var(--fs-lg); font-weight: 600; line-height: 24px; }
-.stk-tr-time { margin: 0 0 16px; padding: 0; list-style: none; font-family: var(--tf-num); line-height: var(--lh-ui); }
-.stk-tr-time li { display: flex; gap: 12px; color: var(--tf-text-2); }
-.stk-tr-time li:not(:last-child) { padding-bottom: 12px; }
-.stk-tr-time b { color: var(--tf-text); font-weight: 500; }
-.stk-tr-mark { display: flex; flex: none; flex-direction: column; align-items: center; width: 12px; margin-bottom: -12px; }
-.stk-tr-time li:last-child .stk-tr-mark { margin-bottom: 0; }
-.stk-tr-dot { flex: none; width: 10px; height: 10px; margin-top: 5px; border-radius: 50%; background: var(--tf-green); }
-.stk-tr-dot.rejected { background: var(--tf-error); }
-.stk-tr-dot.accepted { background: var(--tf-ok); }
-.stk-tr-line { flex: 1; width: 2px; margin-top: 4px; background: var(--stk-line); }
-.stk-tr-reason { margin-bottom: 16px; overflow-wrap: anywhere; padding: 12px 14px; border-radius: var(--tf-radius-sm); background: var(--tf-error-bg); font-size: var(--fs-base); }
-p.stk-tr-reason-title { color: var(--tf-error); font-size: var(--fs-sm); font-weight: 500; }
-.stk-tr-reason-title + p { margin-top: 2px; }
-p.stk-tr-text { margin-bottom: 12px; overflow-wrap: anywhere; color: var(--tf-text-2); }
-p.stk-tr-text:last-child { margin-bottom: 0; }
-
-.stk-tr-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.stk-tr-item-table .stk-tr-note { margin-top: 2px; overflow-wrap: anywhere; }
-.stk-tr-items { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--tf-border); }
-.stk-tr-items h3 { margin: 0; color: var(--tf-text); font-size: var(--fs-base); font-weight: 600; }
-.stk-tr-file + .stk-tr-file { margin-top: 16px; }
-p.stk-tr-file-name { margin: 2px 0 8px; overflow: hidden; color: var(--tf-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
-.stk-tr-col-sizes { width: 40%; }
-/* Размеры видны целиком: не помещаются — переносятся, строка растёт (height у ячейки — наименьшая высота). */
-.stk-tr-item-table .stk-tr-sizes { line-height: var(--lh-sm); overflow-wrap: anywhere; }
-.stk-tr-col-count { width: 60px; }
-.stk-tr-item-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
-.stk-tr-item-table :is(th, td) { box-sizing: border-box; height: 52px; padding: 4px 12px 4px 0; border-bottom: 1px solid var(--tf-border-inner); color: var(--tf-text); font-size: var(--fs-sm); font-weight: 400; text-align: left; vertical-align: middle; }
-.stk-tr-item-table thead th { height: 28px; padding-block: 0; border-bottom-color: var(--tf-border); color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 500; }
-.stk-tr-item-table :is(th, td):last-child { padding-right: 0; }
-.stk-tr-item-table .stk-num { font-family: var(--tf-num); text-align: right; }
-.stk-tr-item-table tbody tr:last-child > * { border-bottom: 0; }

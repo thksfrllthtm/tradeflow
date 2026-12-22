@@ -140,6 +140,46 @@ func TestMarkingStagesAccess(t *testing.T) {
 	}
 }
 
+// Строка с вопросом в поле, которое с кодами не меняется: по rows коды не выдаются (400 с названием поля, ничего не
+// записано), по all она пропускается; вопрос в другом поле выдаче не мешает.
+func TestMarkingStagesAsk(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	id := addFile(t, repo, "заказ.xlsx", stagesRowsJSON(t), "")
+	table := repo.files[id].TableRows
+	ask := func(key string) {
+		t.Helper()
+		var rows []marking.Row
+		if err := json.Unmarshal(table, &rows); err != nil {
+			t.Fatal(err)
+		}
+		cell := rows[0].Cells[key]
+		cell.Status = marking.StatusAsk
+		rows[0].Cells[key] = cell
+		repo.files[id].TableRows, _ = json.Marshal(rows)
+	}
+	for key, title := range map[string]string{"article": "Артикул", "sizes": "Размерный ряд", "boxes": "Количество коробок",
+		"pairsPerBox": "Количество пар в одной коробке", "totalPairs": "Итого пар"} {
+		ask(key)
+		before := *repo.files[id]
+		response := stagesPut(server, id, `{"rows":[6,5],"stage":"received"}`)
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "В строке 5 файла есть вопрос в поле «"+title+"»: сначала ответьте на него") ||
+			!reflectEqualFile(before, *repo.files[id]) || len(repo.codes) != 0 {
+			t.Errorf("%s: %d %s", key, response.Code, response.Body.String())
+		}
+	}
+	ask("sizes")
+	decodeFile(t, stagesPut(server, id, `{"all":true,"stage":"received"}`), http.StatusOK)
+	if rows := storedRows(t, repo, id); rows[5].Stage != "" || rows[5].Marks != 0 || rows[6].Marks != 4 || len(repo.codes) != 4 {
+		t.Errorf("все: %+v %+v", rows[5], rows[6])
+	}
+	repo.codes = nil
+	ask("color")
+	decodeFile(t, stagesPut(server, id, `{"rows":[5],"stage":"received"}`), http.StatusOK)
+	if len(repo.codes) != 6 {
+		t.Errorf("вопрос в цвете: кодов %d", len(repo.codes))
+	}
+}
+
 // Выдача кодов и статусы: проверки входа — 400 без записи; received по all пропускает отклонённые, уже получившие и
 // строки без «Итого пар», по rows такая строка — 400, по all без единого кода — 400; кодов — «Итого пар», все разные,
 // повторная выдача их не меняет;

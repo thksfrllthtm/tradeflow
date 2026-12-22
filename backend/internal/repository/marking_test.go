@@ -57,14 +57,17 @@ func TestMarkingFileQueries(t *testing.T) {
 	var accessErr error
 	access := run(func() { _, accessErr = repo.MarkingFileAccess(ctx, 7) })
 	// В DryRun строк нет — как файла нет: ErrNotFound. Доступу нужны ещё роль владельца и за кем закреплён заказ.
-	if len(access) != 1 || access[0] != `SELECT f.created_by, COALESCE(u.role, '') AS owner_role, f.sent_count, f.assignee_id FROM marking_files AS f `+
+	if len(access) != 1 || access[0] != `SELECT f.created_by, COALESCE(u.role, '') AS owner_role, f.sent_count, f.assignee_id, `+markingHolder+` AS holder_id FROM marking_files AS f `+
 		`LEFT JOIN users u ON u.id = f.created_by WHERE f.id = 7` || !errors.Is(accessErr, ErrNotFound) {
 		t.Errorf("владелец файла: %v, %v", access, accessErr)
+	}
+	if !strings.Contains(one[0], markingHolder+" AS holder_id") || strings.Contains(created[0], "holder_id") {
+		t.Errorf("владелец кодов — только в чтении файла: %s\n%s", one[0], created[0])
 	}
 	// Импортеру — свои, закреплённые за ним, все отправленные и все заказы импортеров.
 	listSent := run(func() { _, _ = repo.MarkingFiles(ctx, 3, true) })
 	if len(listSent) != 1 || !strings.Contains(listSent[0], "WHERE f.created_by = 3 OR f.assignee_id = 3 OR f.sent_count > 0 OR u.role = 'importer'") ||
-		strings.Contains(list[0], "sent_count > 0") || strings.Contains(list[0], "assignee_id = 3") {
+		strings.Contains(list[0], "sent_count > 0") || strings.Contains(listSent[0], markingHolder) || strings.Contains(list[0], "assignee_id = 3") {
 		t.Errorf("импортеру — свои, закреплённые, отправленные и заказы импортеров: %v", listSent)
 	}
 	// Импортер заказа считает сервис: список и файл отдают роль владельца, закрепление и имя принявшего.
@@ -145,7 +148,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	if !strings.HasSuffix(emptyClient[0], `WHERE (id = 7 AND sheet = 'Лист1') AND (row_count = 0 AND sent_count = 0)`) {
 		t.Errorf("пустая таблица клиентом:\n%s", emptyClient[0])
 	}
-	for _, part := range []string{"LEFT JOIN users u ON u.id = f.created_by", "WHERE f.created_by = 3", "f.row_count AS rows", "f.checked_at IS NOT NULL AS checked",
+	for _, part := range []string{"LEFT JOIN users u ON u.id = f.created_by", "WHERE f.created_by = 3 OR " + markingHolder + " = 3", "f.row_count AS rows", "f.checked_at IS NOT NULL AS checked",
 		"f.source_key <> '' AS has_source", "ORDER BY f.created_at DESC, f.id DESC", "LIMIT 1000",
 		"f.marks_opened_at", "f.checked_count AS checked_rows", "f.sent_count AS sent", "f.created_by,", "f.returned_at", "f.processing_count AS processing", "f.received_count AS received"} {
 		if !strings.Contains(list[0], part) {
@@ -212,9 +215,10 @@ func TestMarkingFileQueries(t *testing.T) {
 			t.Errorf("таблица или смена листа без %q:\n%s\n%s", part, table[0], sheet[0])
 		}
 	}
-	// Отправка с таблицей (снято отклонение строк) — та же условная запись ставит таблицу и rejected_count = 0.
+	// Отправка с таблицей (снято отклонение строк) — та же условная запись ставит таблицу, rejected_count = 0 и закрывает маркировки.
 	withRows := run(func() { _ = repo.MarkMarkingSent(ctx, 7, at, JSON(`[{"sourceRow":2}]`)) })
 	if len(withRows) != 1 || !strings.Contains(withRows[0], `"table_rows"='[{"sourceRow":2}]'`) || !strings.Contains(withRows[0], `"rejected_count"=0`) ||
+		!strings.Contains(withRows[0], `"marks_opened_at"=NULL`) || strings.Contains(sent[0], "marks_opened_at") ||
 		!strings.Contains(withRows[0], "WHERE id = 7 AND updated_at = ") || strings.Contains(sent[0], "table_rows") || strings.Contains(sent[0], "rejected_count") {
 		t.Errorf("отправка с таблицей: %v; без таблицы: %v", withRows, sent)
 	}
@@ -348,8 +352,8 @@ func TestSaveMarkingStages(t *testing.T) {
 	}
 }
 
-// Открыть маркировки клиенту — одним условным UPDATE только marks_opened_at (время, не NULL): заказ на модерации и не
-// менялся с чтения; updated_at не записывается. Не изменено (в DryRun строк нет) — ErrMarkingChanged.
+// Открыть маркировки клиенту — одним условным UPDATE только marks_opened_at (время, не NULL): заказ не менялся с чтения
+// (отправку на модерацию проверяет сервис: заказу сотрудника она не нужна); updated_at не записывается. Не изменено (в DryRun строк нет) — ErrMarkingChanged.
 func TestOpenMarkingMarksQuery(t *testing.T) {
 	repo, recorder := dryRunRepository(t)
 	repo.db = repo.db.Session(&gorm.Session{SkipDefaultTransaction: true})
@@ -357,14 +361,14 @@ func TestOpenMarkingMarksQuery(t *testing.T) {
 	err := repo.OpenMarkingMarks(context.Background(), 7, at)
 	got := recorder.sql
 	if len(got) != 1 || !strings.HasPrefix(got[0], `UPDATE "marking_files" SET "marks_opened_at"='`) || strings.Contains(got[0], `"updated_at"`) ||
-		!strings.Contains(got[0], `WHERE id = 7 AND updated_at = '2026-12-09 10:11:12.345`) || !strings.HasSuffix(got[0], ` AND sent_count > 0`) ||
+		!strings.Contains(got[0], `WHERE id = 7 AND updated_at = '2026-12-09 10:11:12.345`) || strings.Contains(got[0], "sent_count") ||
 		!errors.Is(err, ErrMarkingChanged) {
 		t.Errorf("открыть маркировки: %v, %v", got, err)
 	}
 }
 
 // Доступ клиента к маркировкам на настоящей базе (TEST_DATABASE_URL, иначе тест пропускается; всё — в транзакции, которая
-// откатывается): открывается только отправленный заказ с прочитанным updated_at, updated_at тот же, отметка видна в
+// откатывается): открывается только заказ с прочитанным updated_at, updated_at тот же, отметка видна в
 // файле, состоянии и списке; запись статусов без изменений доступ оставляет, а смена статусов, выдача, возврат, отзыв и
 // смена листа — закрывают.
 func TestOpenMarkingMarks(t *testing.T) {
@@ -407,10 +411,8 @@ func TestOpenMarkingMarks(t *testing.T) {
 		return file
 	}
 
-	draft, file := add(0), add(1)
-	if err := repo.OpenMarkingMarks(ctx, draft.ID, old); !errors.Is(err, ErrMarkingChanged) || read(draft.ID).MarksOpenedAt != nil {
-		t.Errorf("не отправлен: %v", err)
-	}
+	add(0)
+	file := add(1)
 	if err := repo.OpenMarkingMarks(ctx, file.ID, old.Add(time.Second)); !errors.Is(err, ErrMarkingChanged) || read(file.ID).MarksOpenedAt != nil {
 		t.Errorf("устаревшее чтение: %v", err)
 	}
@@ -668,4 +670,44 @@ func TestMarkingFileClient(t *testing.T) {
 		*read.CreatedBy != importer.ID {
 		t.Errorf("после удаления клиента: %v клиент %v %q, создатель %v", err, read.ClientID, read.ClientName, read.CreatedBy)
 	}
+}
+
+// Клиент созданного заказа (на настоящей базе): не указанного ставит всегда; другого — пока заказ с прежним не связан.
+func TestSetMarkingClient(t *testing.T) {
+	f := newShipmentsFixture(t)
+	staff, supplier, cargo := f.user("staff", "Модератор", RoleModerator), f.user("supplier", "Поставщик", RoleSupplier), f.user("cargo", "Карго", RoleCargo)
+	first, second := f.user("first", "L044", RoleClient), f.user("second", "L577", RoleClient)
+	set := func(name string, id int64, client User, want error) {
+		t.Helper()
+		before, _ := f.repo.MarkingFile(f.ctx, id)
+		if err := f.repo.SetMarkingClient(f.ctx, id, client.ID); !errors.Is(err, want) {
+			t.Fatalf("%s: %v, ждали %v", name, err, want)
+		}
+		after, _ := f.repo.MarkingFile(f.ctx, id)
+		if want == nil && (after.ClientID == nil || *after.ClientID != client.ID || !after.UpdatedAt.After(before.UpdatedAt)) {
+			t.Errorf("%s: клиент %v, изменён %v", name, after.ClientID, after.UpdatedAt)
+		}
+		if want != nil && after.ClientName != before.ClientName {
+			t.Errorf("%s: клиент изменился: %q", name, after.ClientName)
+		}
+	}
+	order := f.order(staff.ID, false, map[int]int{2: 1})
+	set("не указан", order.ID, first, nil)
+	set("сменить", order.ID, second, nil)
+	f.setOpened(order.ID, true)
+	set("маркировки открыты", order.ID, first, ErrMarkingClientFixed)
+
+	unset := f.order(staff.ID, true, map[int]int{2: 1})
+	set("открыт, но клиента нет", unset.ID, first, nil)
+
+	own := f.order(first.ID, false, map[int]int{2: 1})
+	set("заказ клиента без клиента", own.ID, first, nil)
+	set("создал сам клиент", own.ID, second, ErrMarkingClientFixed)
+
+	sent := f.order(supplier.ID, true, map[int]int{2: 1})
+	f.ship(supplier.ID, cargo.ID, MarkingShipmentItem{FileID: sent.ID, SourceRow: 2, Count: 1})
+	set("коды отправлены, клиента нет", sent.ID, first, nil)
+	f.setOpened(sent.ID, false)
+	set("коды отправлены", sent.ID, second, ErrMarkingClientFixed)
+	set("нет заказа", -1, first, ErrNotFound)
 }

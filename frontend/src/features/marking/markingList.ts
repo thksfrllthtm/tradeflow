@@ -85,8 +85,10 @@ export const STATUSES: Record<OrderStatus, { tone: string; label: string }> = {
   work: { tone: 'info', label: 'В работе' },
 }
 
-// Черновик: не отправлен на модерацию и не возвращён на доработку.
-export const orderDraft = (item: Pick<MarkingFileSummary, 'returnedAt' | 'sent'>) => item.sent === 0 && item.returnedAt === null
+// Черновик: не отправлен на модерацию, не возвращён на доработку и ещё не прошёл маркировку: заказ сотрудника получает
+// коды и без отправки — у каждой строки маркировка или отказ, хоть одна маркировка (как для «Открыть клиенту»).
+export const orderDraft = (item: Pick<MarkingFileSummary, 'returnedAt' | 'sent' | 'rows' | 'received' | 'rejected'>) =>
+  item.sent === 0 && item.returnedAt === null && !(item.received > 0 && item.received + item.rejected >= item.rows)
 
 // Плашка статуса: черновик — серая «Черновик» (вкладка — по orderStatus: с вопросами — «Нужно действие»); у возвращённого
 // на доработку — «Возвращён на доработку» вместо «Нужно действие» (тон тот же).

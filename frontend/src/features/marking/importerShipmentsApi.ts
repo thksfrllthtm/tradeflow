@@ -1,5 +1,5 @@
 import { request } from '@/shared/api/client'
-import type { RowBoxes, SendError, ShipmentInput, ShipmentItem, ShipmentRowRef, ShipmentStatus, StockShort } from './shipmentsApi'
+import type { BillRows, RowBoxes, SendError, ShipmentInput, ShipmentItem, ShipmentRowRef, ShipmentStatus, StockShort } from './shipmentsApi'
 
 // Последняя передача импортёру вернула коды строки карго, и они всё ещё у него: сколько (count), какие коробки не приехали
 // (boxes; пусто или null — не известны), причина; bySystem — вернула система, а не импортёр.
@@ -64,6 +64,9 @@ export const importerShipmentsApi = {
   recall: (rows: ShipmentRowRef[]) => request<undefined>('/api/marking/importer-shipments/recall', { method: 'POST', body: JSON.stringify({ rows }) }),
   // Коробки строк ждущей передачи — для «Приехало не всё».
   boxes: (id: number) => request<{ rows?: RowBoxes[] }>(`${shipmentPath(id)}/boxes`).then((body) => body.rows ?? []),
+  // Строки передачи с полями заказа, кодами коробок и превью фото; photoUrl — фото строки целиком, адрес для <img>.
+  rows: (id: number) => request<Partial<BillRows>>(`${shipmentPath(id)}/rows`).then((body): BillRows => ({ fields: body.fields ?? [], rows: body.rows ?? [] })),
+  photoUrl: (id: number, fileId: number, sourceRow: number) => `${shipmentPath(id)}/photos/${fileId}/${sourceRow}`,
   // count — сколько кодов в передаче видит импортёр (codeCount): карго успел изменить её или она уже решена — 409.
   // missing — что не приехало, тогда причина note обязательна.
   accept: (id: number, count: number, missing?: MissingRow[], note?: string) =>

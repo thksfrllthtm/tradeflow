@@ -1,7 +1,7 @@
 package httpapi
 
 // Накладные импортёра клиенту (роли — requireRoles на маршрутах): список — клиенту адресованные ему, импортёру
-// отправленные им; принять, отклонить и коробки — клиенту, отозвать — импортёру.
+// отправленные им; принять, отклонить, строки с фото и коробки — клиенту, отозвать — импортёру.
 
 import (
 	"net/http"
@@ -33,6 +33,16 @@ func (s *Server) markingClientShipmentBoxes(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"rows": rows})
+}
+
+// markingClientShipmentRows — строки накладной :id клиенту (shipmentRows).
+func (s *Server) markingClientShipmentRows(c *gin.Context) {
+	shipmentRows(c, s.marking.ClientShipmentRows)
+}
+
+// markingClientShipmentPhoto — фото строки накладной :id клиенту (shipmentPhoto).
+func (s *Server) markingClientShipmentPhoto(c *gin.Context) {
+	shipmentPhoto(c, s.marking.ClientShipmentPhoto)
 }
 
 // acceptMarkingClientShipment — клиент принимает накладную :id; тело, ответ и ошибки — как у

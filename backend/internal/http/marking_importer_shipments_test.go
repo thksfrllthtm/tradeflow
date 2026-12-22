@@ -38,8 +38,12 @@ func (r *markingRepository) MarkingCargoStock(_ context.Context, cargoID int64) 
 		k := [2]int64{code.FileID, int64(code.SourceRow)}
 		row := counts[k]
 		if row == nil {
+			client := file.CreatedBy
+			if !repository.OrderAuthorRole(r.role(client)) {
+				client = cmp.Or(file.ClientID, client)
+			}
 			row = &repository.MarkingCargoStockRow{FileID: file.ID, FileName: file.Name, FileCreatedAt: file.CreatedAt, SourceRow: code.SourceRow,
-				ClientName: r.userName(file.CreatedBy)}
+				ClientName: r.userName(client)}
 			counts[k] = row
 		}
 		switch id := r.importerShipped[code.Code]; {

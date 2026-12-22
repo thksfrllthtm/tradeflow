@@ -9,6 +9,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
+	"slices"
+	"strconv"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
@@ -287,6 +290,109 @@ func (s *Service) wholeShipmentBoxes(ctx context.Context, id int64, status strin
 		return nil, err
 	}
 	return s.boxRows(ctx, items, codes)
+}
+
+// ShipmentTable — строки накладной таблицей, как на странице заказа: Fields — поля сайта (fieldOrder, только ключ и
+// название), без markFields и полей правила.
+type ShipmentTable struct {
+	Fields []Field            `json:"fields"`
+	Rows   []ShipmentTableRow `json:"rows"`
+}
+
+// ShipmentTableRow — строка заказа в накладной: Cells — непустые значения полей Fields, BoxCode — код коробки (rowBox),
+// Photo — превью фото (FileThumbs); нет — пусто.
+type ShipmentTableRow struct {
+	FileID    int64             `json:"fileId"`
+	SourceRow int               `json:"sourceRow"`
+	Cells     map[string]string `json:"cells"`
+	BoxCode   string            `json:"boxCode"`
+	Photo     string            `json:"photo"`
+}
+
+// ownImporterShipment — передача id, адресованная импортёру importerID; нет или чужая — repository.ErrNotFound.
+func (s *Service) ownImporterShipment(ctx context.Context, id, importerID int64) (repository.MarkingImporterShipment, error) {
+	shipment, err := s.files.MarkingImporterShipment(ctx, id)
+	if err == nil && shipment.ImporterID != importerID {
+		return repository.MarkingImporterShipment{}, repository.ErrNotFound
+	}
+	return shipment, err
+}
+
+// ImporterShipmentRows — строки передачи id импортёру importerID в любом её состоянии (shipmentTable).
+func (s *Service) ImporterShipmentRows(ctx context.Context, id, importerID int64) (*ShipmentTable, error) {
+	shipment, err := s.ownImporterShipment(ctx, id, importerID)
+	if err != nil {
+		return nil, err
+	}
+	return s.shipmentTable(ctx, shipment.Items)
+}
+
+// ImporterShipmentPhoto — фото строки sourceRow заказа fileID из передачи id импортёру importerID (shipmentPhoto).
+func (s *Service) ImporterShipmentPhoto(ctx context.Context, id, importerID, fileID int64, sourceRow int) ([]byte, error) {
+	shipment, err := s.ownImporterShipment(ctx, id, importerID)
+	if err != nil {
+		return nil, err
+	}
+	return s.shipmentPhoto(ctx, shipment.Items, fileID, sourceRow)
+}
+
+// shipmentTable — строки заказов по позициям stored своей накладной, в их порядке; заказа или строки уже нет — позиции
+// нет. Фото не прочитались — строки без фото (причина — в журнал).
+func (s *Service) shipmentTable(ctx context.Context, stored repository.JSON) (*ShipmentTable, error) {
+	var items []repository.MarkingShipmentItem
+	if err := json.Unmarshal(stored, &items); err != nil {
+		return nil, err
+	}
+	files := make([]int64, len(items))
+	for i, item := range items {
+		files[i] = item.FileID
+	}
+	rows, err := s.orderRows(ctx, files)
+	if err != nil {
+		return nil, err
+	}
+	table := &ShipmentTable{Fields: make([]Field, len(fieldOrder)), Rows: []ShipmentTableRow{}}
+	for i, field := range Fields()[:len(fieldOrder)] {
+		table.Fields[i] = Field{Key: field.Key, Title: field.Title}
+	}
+	thumbs := map[int64]map[string]string{}
+	for _, item := range items {
+		row, ok := rows[shipmentItemKey{item.FileID, item.SourceRow}]
+		if !ok {
+			continue
+		}
+		photos, read := thumbs[item.FileID]
+		if !read {
+			if photos, err = s.FileThumbs(ctx, item.FileID); err != nil {
+				log.Printf("marking file %d: shipment rows without photos: %v", item.FileID, err)
+			}
+			thumbs[item.FileID] = photos
+		}
+		cells := map[string]string{}
+		for _, field := range fieldOrder {
+			if value := row.Cells[field.Key].Value; value != "" {
+				cells[field.Key] = value
+			}
+		}
+		table.Rows = append(table.Rows, ShipmentTableRow{FileID: item.FileID, SourceRow: item.SourceRow, Cells: cells,
+			BoxCode: rowBox(row), Photo: photos[strconv.Itoa(item.SourceRow)]})
+	}
+	return table, nil
+}
+
+// shipmentPhoto — фото строки (FilePhoto), только если она есть среди позиций stored своей накладной; иначе —
+// repository.ErrNotFound.
+func (s *Service) shipmentPhoto(ctx context.Context, stored repository.JSON, fileID int64, sourceRow int) ([]byte, error) {
+	var items []repository.MarkingShipmentItem
+	if err := json.Unmarshal(stored, &items); err != nil {
+		return nil, err
+	}
+	if !slices.ContainsFunc(items, func(item repository.MarkingShipmentItem) bool {
+		return item.FileID == fileID && item.SourceRow == sourceRow
+	}) {
+		return nil, repository.ErrNotFound
+	}
+	return s.FilePhoto(ctx, fileID, sourceRow)
 }
 
 // RecallImporterRows — карго cargoID возвращает себе строки rows из всех своих передач импортёрам, ещё ждущих приёмки

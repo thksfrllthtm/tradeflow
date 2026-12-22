@@ -28,7 +28,8 @@ const (
 
 // SetStages — статус stage ("" — снять) строкам заказа с номерами rows (повторы схлопываются) или при all — всем, кроме
 // отклонённых и уже получивших коды (all — только для received). received — выдача кодов: у строки — «Итого пар» кодов (при all
-// строка без него пропускается, при rows — ошибка проверки), уже получившая коды пропускается; rejected — с причиной
+// строка без него пропускается, при rows — ошибка проверки; так же — строка с вопросом в lockedFields: с кодами на него уже
+// не ответить), уже получившая коды пропускается; rejected — с причиной
 // note; любой другой статус у получившей коды строки удаляет её коды. Снятые и новые коды — без отметки «Коды нанесены»
 // (Applied). Строка, получающая коды впервые, получает и номер
 // коробки (BoxNo, по порядку строк таблицы); номер потом не меняется и не снимается. Заказ клиента, ещё не отправленный на модерацию, —
@@ -104,6 +105,14 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 		if row.Stage == StageReceived {
 			continue
 		}
+		if at := slices.IndexFunc(lockedFields, func(key string) bool { return row.Cells[key].Status == StatusAsk }); at >= 0 {
+			if all {
+				continue
+			}
+			fields := Fields()
+			title := fields[slices.IndexFunc(fields, func(f Field) bool { return f.Key == lockedFields[at] })].Title
+			return nil, &service.ValidationError{Field: "rows", Message: fmt.Sprintf("В строке %d файла есть вопрос в поле «%s»: сначала ответьте на него", row.SourceRow, title)}
+		}
 		// Как проверка программой: «1 200», «12,00» читаются.
 		n, ok := parseCount(row.Cells["totalPairs"].Value)
 		switch {
@@ -139,7 +148,7 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 		}
 	}
 	if all && len(codes) == 0 {
-		return nil, &service.ValidationError{Field: "rows", Message: "Нет строк для выдачи кодов: проверьте «Итого пар»"}
+		return nil, &service.ValidationError{Field: "rows", Message: "Нет строк для выдачи кодов: проверьте «Итого пар» и вопросы по артикулу, размерам и количествам"}
 	}
 	if len(boxless) > 0 {
 		numbers, err := s.files.NextMarkingBoxNumbers(ctx, len(boxless))
@@ -168,18 +177,21 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 	return s.File(ctx, id)
 }
 
-// OpenMarks — открыть клиенту маркировки его заказа: до этого полученные строки он видит «на обработке», без кодов. Заказ
-// загрузил не клиент и не поставщик (поставщику — так же, как клиенту), не на модерации или изменился между чтением и записью — ConflictError; не у каждой строки есть
+// OpenMarks — открыть клиенту маркировки его заказа: до этого полученные строки он видит «на обработке», без кодов.
+// Поставщику — так же, как клиенту. Заказ сотрудника открывается клиенту заказа (до этого он его не видит, repository.markingHolder)
+// и без отправки на модерацию; клиент не указан — ConflictError. Заказ клиента или поставщика не на модерации или любой
+// изменился между чтением и записью — ConflictError; не у каждой строки есть
 // маркировка или отказ или маркировок нет совсем — ошибка проверки; уже открыт — файл без записи.
 func (s *Service) OpenMarks(ctx context.Context, id int64) (*FileView, error) {
 	file, err := s.files.MarkingFile(ctx, id)
 	if err != nil {
 		return nil, err
 	}
+	author := repository.OrderAuthorRole(file.CreatedByRole)
 	switch {
-	case !repository.OrderAuthorRole(file.CreatedByRole):
+	case !author && file.ClientID == nil:
 		return nil, &ConflictError{Message: "Заказ загрузил не клиент и не поставщик: открывать некому"}
-	case file.SentCount == 0:
+	case author && file.SentCount == 0:
 		return nil, &ConflictError{Message: "Заказ не на модерации"}
 	case file.MarksOpenedAt != nil:
 		return s.File(ctx, id)
@@ -237,7 +249,8 @@ func (s *Service) MarkCodes(ctx context.Context, id int64, sourceRow int, client
 	return codes, nil
 }
 
-// SetApplied — владелец userID отмечает (applied) или снимает «Коды нанесены» у строк sourceRows своего заказа id, всё
+// SetApplied — владелец кодов userID (MarkingFile.HolderID: клиент или поставщик, создавший заказ, у заказа сотрудника — его
+// клиент) отмечает (applied) или снимает «Коды нанесены» у строк sourceRows своего заказа id, всё
 // или ничего, одной условной записью (повторы номеров схлопываются). Заказа нет или он чужой — repository.ErrNotFound;
 // строк нет в запросе, больше maxShipmentItems или какой-то нет в таблице — ошибка проверки; у строки нет кодов или
 // маркировки ему не открыты — ConflictError; снять отметку, когда коды строки уже в передаче логистике, — ConflictError;
@@ -270,7 +283,7 @@ func (s *Service) SetApplied(ctx context.Context, id, userID int64, sourceRows [
 	if err != nil {
 		return nil, err
 	}
-	if file.CreatedBy == nil || *file.CreatedBy != userID {
+	if file.HolderID == nil || *file.HolderID != userID {
 		return nil, repository.ErrNotFound
 	}
 	table, err := fileRows(file)

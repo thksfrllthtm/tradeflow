@@ -1,6 +1,6 @@
 import { request } from '@/shared/api/client'
 import type { ImporterShipment, MissingRow } from './importerShipmentsApi'
-import type { RowBoxes } from './shipmentsApi'
+import type { BillRows, RowBoxes } from './shipmentsApi'
 
 // Накладная клиенту от импортёра: поля — как у ImporterShipment, только получатель — клиент заказа.
 export type ClientShipment = Omit<ImporterShipment, 'cargoId' | 'cargoName' | 'cargoDeleted' | 'changedAt'> & {
@@ -24,6 +24,9 @@ export const clientShipmentsApi = {
   shipments: () => request<{ shipments?: ClientShipment[] }>('/api/marking/client-shipments').then((body) => (body.shipments ?? []).map(shipmentOf)),
   // Коробки строк ждущей накладной — для «Приехало не всё».
   boxes: (id: number) => request<{ rows?: RowBoxes[] }>(`${shipmentPath(id)}/boxes`).then((body) => body.rows ?? []),
+  // Как importerShipmentsApi.rows и photoUrl.
+  rows: (id: number) => request<Partial<BillRows>>(`${shipmentPath(id)}/rows`).then((body): BillRows => ({ fields: body.fields ?? [], rows: body.rows ?? [] })),
+  photoUrl: (id: number, fileId: number, sourceRow: number) => `${shipmentPath(id)}/photos/${fileId}/${sourceRow}`,
   // Как importerShipmentsApi.accept: count — сколько кодов видит клиент (codeCount), накладная уже решена — 409; missing —
   // что не приехало, тогда причина note обязательна.
   accept: (id: number, count: number, missing?: MissingRow[], note?: string) =>

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { navigate, parseRoute, paths, usePathname, useSearch } from './router'
+import { beforeNavigateEvent, navigate, parseRoute, paths, usePathname, useSearch } from './router'
 
 describe('router: склада клиента нет', () => {
   it('старые адреса склада и передач клиента — неизвестные (приложение перенаправит в список заказов)', () => {
@@ -45,6 +45,32 @@ describe('router: ввод в оборот и передача клиенту', 
     expect(parseRoute('/marking/importer-handover/7')).toEqual({ page: 'importerHandover', fileId: 7 })
     expect(parseRoute('/marking/importer-stock/x')).toBeNull()
     expect(parseRoute('/marking/importer-handover/7/transfers')).toBeNull()
+  })
+})
+
+describe('router: отмена перехода', () => {
+  it('событие перед переходом отменено — адрес и история прежние; тот же путь — события нет; без отмены — переход', () => {
+    window.history.replaceState(null, '', '/marking/12')
+    const length = window.history.length
+    const changed = vi.fn()
+    const before = vi.fn((event: Event) => event.preventDefault())
+    window.addEventListener('tradeflow-navigate', changed)
+    window.addEventListener(beforeNavigateEvent, before)
+
+    navigate('/marking/12')
+    expect(before).not.toHaveBeenCalled()
+
+    navigate('/marking')
+    expect(before).toHaveBeenCalledTimes(1)
+    expect(window.location.pathname).toBe('/marking/12')
+    expect(window.history.length).toBe(length)
+    expect(changed).not.toHaveBeenCalled()
+
+    window.removeEventListener(beforeNavigateEvent, before)
+    navigate('/marking')
+    expect(window.location.pathname).toBe('/marking')
+    expect(changed).toHaveBeenCalledTimes(1)
+    window.removeEventListener('tradeflow-navigate', changed)
   })
 })
 

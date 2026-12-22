@@ -18,12 +18,13 @@ import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
-import { navigate, paths } from '@/shared/router/router'
+import { BeforeNavigate, beforeNavigateEvent, navigate, paths } from '@/shared/router/router'
 import { canMarkingRules, User, isAdmin, onlyMarking, onlyShipments } from '@/shared/types/user'
-import { CodePath, MarkingCell, MarkingCheck, MarkingField, MarkingFile, MarkingOptions, MarkingRemark, MarkingResult, MarkingRow, MarkingStage, markingApi } from './markingApi'
-import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, clientStageNote, ColumnFilter, RemarkGroup, RowFilter, RowReject, RowStage, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, matchesColumnFilter, mergeRuleCells, mergeStages, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, selectOptions, sourceKey, stepAsk, toClipboardText, WaybillGroup, NO_CODES, waybillGroups } from './markingGroups'
+import { ClientDialog } from './ClientDialog'
+import { CodePath, MarkingCell, MarkingCheck, MarkingClient, MarkingField, MarkingFile, MarkingOptions, MarkingRemark, MarkingResult, MarkingRow, MarkingStage, markingApi } from './markingApi'
+import { AskGroup, BY_CALC, CODE_KEYS, count as cellCount, BY_HUMAN, clientStageNote, ColumnFilter, RemarkGroup, RowFilter, RowReject, RowStage, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, lockedChange, matchesColumnFilter, mergeRuleCells, mergeStages, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, selectOptions, sourceKey, stepAsk, toClipboardText, upperFirst, WaybillGroup, NO_CODES, waybillGroups } from './markingGroups'
 import { MarkingPath } from './MarkingPath'
-import { orderBadge, pageOrder } from './markingList'
+import { STATUSES, orderBadge, orderStatus, pageOrder } from './markingList'
 import { ReturnedCodes, importerShipmentsApi } from './importerShipmentsApi'
 import { MissingBoxesDialog } from './MissingBoxesDialog'
 import { Cargo, SendError, Shipment, ShipmentItem, ShipmentRowRef, ShipmentStatus, itemState, shipmentsApi } from './shipmentsApi'
@@ -179,7 +180,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const cargo = onlyShipments(user)
   const leads = result !== null && (result.importerId === user.id || result.createdBy === user.id)
   const locked = importer && result !== null && result.createdBy !== user.id && !(result.importerId === user.id && result.sent)
-  const readOnly = client && Boolean(result?.sent) || locked || cargo
+  // Заказ для клиента создал сотрудник: клиент видит его после «Открыть клиенту» и только смотрит, даже если на модерацию
+  // заказ не отправляли (коды наносит и отправляет, как в своём).
+  const foreign = client && result !== null && result.createdBy !== user.id
+  const readOnly = client && Boolean(result?.sent) || foreign || locked || cargo
+  // Почему артикул, размеры и количества строки с выданными кодами не изменить.
+  const codesNote = `коды уже выданы, поэтому артикул, размеры и количества не меняются. ${client ? 'Попросите импортёра снять' : 'Сначала снимите'} статус «Получена»`
   // Значения списков полей добавляют, переименовывают и удаляют в окошке ячейки импортер и администратор.
   const manageLists = importer || isAdmin(user)
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'notFound' | 'error'>('loading')
@@ -274,6 +280,10 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   }, [missingLost, missingError])
   // «Скопировать для сайта»: сколько строк скопировано — плашка-инструкция под шапкой (null — нет); правка таблицы снимает.
   const [copied, setCopied] = useState<number | null>(null)
+  // Окно «Клиент заказа» (щелчок по ячейке столбца «Клиент») и его запрос.
+  const [clientOpen, setClientOpen] = useState(false)
+  const [clientBusy, setClientBusy] = useState(false)
+  const [clientError, setClientError] = useState('')
   // Замечания проверки — до смены листа; номер запуска отсекает ответ, пришедший после неё.
   const [checking, setChecking] = useState(false)
   // resolved — человек разобрал хотя бы одно замечание (пустой список — «разобраны», а не «нет»).
@@ -456,11 +466,36 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     return () => window.removeEventListener('beforeunload', beforeUnload)
   }, [unsaved])
 
+  // Переход внутри сайта, когда правки не сохранились (ошибка), — сначала вопрос; «Уйти» — тот же переход уже без слушателя.
+  // Пока сохраняется — не держим: досылка при уходе (эффект выше).
+  // ponytail: только navigate(); «Назад» и «Вперёд» браузера (popstate) не перехватываются — адрес к этому событию уже
+  // сменился. Понадобится — возвращать адрес в самом роутере.
+  const saveFailed = save.state === 'error'
+  const leaveAsked = useRef(false)
+  const beforeNavigate = useEvent(async (event: Event) => {
+    event.preventDefault()
+    // Окно уже открыто — второго не нужно.
+    if (leaveAsked.current) return
+    leaveAsked.current = true
+    const { path, options } = (event as BeforeNavigate).detail
+    const leave = await confirm({ title: 'Уйти без сохранения?', text: 'Последние правки не сохранились на сервере и пропадут.', action: 'Уйти', danger: true })
+    leaveAsked.current = false
+    if (!leave) return
+    window.removeEventListener(beforeNavigateEvent, beforeNavigate)
+    navigate(path, options)
+  })
+  useEffect(() => {
+    if (!saveFailed) return
+    window.addEventListener(beforeNavigateEvent, beforeNavigate)
+    return () => window.removeEventListener(beforeNavigateEvent, beforeNavigate)
+  }, [saveFailed, beforeNavigate])
+
   // Правка таблицы: показать и отправить после паузы; remarks — новый список неразобранных замечаний (правка по замечанию).
-  // Одно действие человека — один вызов change и одна запись истории; record = false — отмена или возврат.
-  function change(next: MarkingFile, remarks?: MarkingRemark[], record = true) {
+  // Одно действие человека — один вызов change и одна запись истории; record = false — отмена или возврат. false — правка
+  // не принята, ничего не изменилось.
+  function change(next: MarkingFile, remarks?: MarkingRemark[], record = true): boolean {
     // Идёт отправка на модерацию — правка ушла бы после неё (сервер ответит 409).
-    if (readOnly || submitting || applying || staging) return
+    if (readOnly || submitting || applying || staging || blockedByCodes(next)) return false
     if (record && latest.current) {
       const { past } = history.current
       past.push({ file: latest.current, remarks: remarks !== undefined ? (check?.remarks ?? []) : undefined })
@@ -478,19 +513,34 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     setSave({ state: 'saving' })
     window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => void flush(), SAVE_DELAY)
+    return true
+  }
+
+  // Действие меняет артикул, размеры или количества строки с выданными кодами — не выполняется целиком: ошибка и true.
+  function blockedByCodes(next: MarkingFile): boolean {
+    const at = latest.current ? lockedChange(latest.current.rows, next.rows) : -1
+    if (at >= 0) setError(`Строка ${at + 1}: ${codesNote}`)
+    return at >= 0
   }
 
   // Отмена (undo) и возврат (redo): запись из одного стека, текущее состояние — в другой; сохраняется как обычная правка.
   function travel(from: HistoryEntry[], to: HistoryEntry[]) {
     if (readOnly || submitting || applying || staging || !latest.current) return
-    const entry = from.pop()
+    const entry = from[from.length - 1]
     if (!entry) return
+    // Списки полей хранит сервер — снимок их не откатывает. Выданы ли коды — тоже не из снимка, а как сейчас: у строки,
+    // которую вернула отмена удаления, кодов нет, пока сервер не ответит иначе.
+    const coded = new Set(latest.current.rows.flatMap((row) => row.locked ? [row.sourceRow] : []))
+    const { fields, clientId, clientName } = latest.current // клиента заказа сервер хранит отдельно — снимок его тоже не откатывает
+    const next = { ...entry.file, fields, clientId, clientName,
+      rows: entry.file.rows.map((row) => Boolean(row.locked) === coded.has(row.sourceRow) ? row : { ...row, locked: coded.has(row.sourceRow) }) }
+    if (blockedByCodes(next)) return
+    from.pop()
     to.push({ file: latest.current, remarks: entry.remarks !== undefined ? (check?.remarks ?? []) : undefined })
     if (entry.remarks !== undefined && check) setCheck({ ...check, remarks: entry.remarks })
     // Отмена или возврат удаления строк — индексы сдвинулись.
     if (entry.file.rows.length !== latest.current.rows.length) dropRowRefs()
-    // Списки полей хранит сервер — снимок их не откатывает.
-    change({ ...entry.file, fields: latest.current.fields }, entry.remarks, false)
+    change(next, entry.remarks, false)
   }
   // Строки ушли или вернулись — всё, что держит индекс строки, снимается: активная ячейка, окошко, выделение ячеек,
   // переход и подсветка.
@@ -819,8 +869,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     if (!check || readOnly || submitting) return
     const drop = new Set(indexes)
     const remarks = check.remarks.filter((_, at) => !drop.has(at))
+    if (!change(next, remarks)) return
     setCheck({ ...check, remarks, resolved: true })
-    change(next, remarks)
     focusAfter.current = focus
   }
 
@@ -850,7 +900,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const moderationTimer = useRef(0)
   useEffect(() => () => window.clearTimeout(moderationTimer.current), [fileId])
 
-  // «Отправить на модерацию» (клиент): сервер проверяет сохранённую таблицу — сначала дослать правки. Отправлено —
+  // «Отправить на модерацию»: сервер проверяет сохранённую таблицу — сначала дослать правки. Отправлено — у клиента
   // заказ на странице только для чтения, «На модерации»; через 11 с — файл заново: коды, номера коробок и статусы.
   async function submit() {
     setSubmitting(true); setError('')
@@ -858,12 +908,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       if (!(await flush())) return
       await markingApi.submitFile(fileId)
       const current = latest.current
-      if (current) { const next = { ...current, sent: true }; latest.current = next; setResult(next) }
+      const sent = current && { ...current, sent: true }
+      if (sent) { latest.current = sent; setResult(sent) }
       setEditing(null)
       window.clearTimeout(moderationTimer.current)
-      // Только пока заказ на странице на модерации: отозванный за это время уже правят — правки не затираются.
+      // Имитация — только у заказов клиента и поставщика; свой заказ сотрудник правит дальше, перечитывать нечего.
+      if (!client && !current?.clientOrder) return
+      // Клиенту — только пока заказ на странице на модерации: отозванный за это время уже правят. Администратор правит и
+      // отправленный: таблица уже не та, что отправлена (любая правка её заменяет), — его правки и отмена остаются.
       moderationTimer.current = window.setTimeout(() => {
-        markingApi.file(fileId).then((next) => { if (latest.current?.sent) show(next) }, () => {})
+        markingApi.file(fileId).then((next) => { if (client ? latest.current?.sent : latest.current === sent) show(next) }, () => {})
       }, 11_000)
     } catch (reason) { setError(errorMessage(reason)) } finally { setSubmitting(false) }
   }
@@ -967,7 +1021,14 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const stageNote = clientStageNote(result?.rows ?? [])
   const marked = Boolean(result?.sent) && stageNote.tone === 'ok'
   // Плашка статуса заказа в шапке — та же, что в списке заказов (orderBadge), по таблице страницы.
-  const badge = useMemo(() => result && orderBadge(pageOrder(result.rows, result.sent, result.returnedAt, remarks.length)), [result, remarks])
+  // Возврат на доработку клиенту чужого заказа (foreign) не показываем: он к нему не относится.
+  const returnedAt = foreign ? null : result?.returnedAt ?? null
+  // И черновиком такой заказ для него не бывает.
+  const badge = useMemo(() => {
+    if (!result) return null
+    const order = pageOrder(result.rows, result.sent, returnedAt, remarks.length)
+    return foreign ? STATUSES[orderStatus(order)] : orderBadge(order)
+  }, [result, returnedAt, remarks, foreign])
   // Сотрудник после проверки: «Наименование» (строки с пустым; столбца нет — старый сервер — не в счёт), затем «Заполнить по
   // правилу» (rulesApplied) и вопросы столбцов правила (ruleAsks). Фото пустых строк: пока превью грузятся — считаем, что
   // фото есть (кнопка не мигает «Вписать» → «Поставить»); доступность — как у «Оценить по фото».
@@ -982,7 +1043,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const staffDone = !client && submitReady && namesDone && ruleAsks === 0
   // ИИ проверил не всё (skipped) — остальное только программа: клиенту без технической ошибки; «можно отправить» —
   // только когда и правда можно (submitReady).
-  const canSend = (note: string) => submitReady ? ` Заказ можно отправить: ${note}` : ''
+  const canSend = (note: string) => submitReady && !readOnly ? ` Заказ можно отправить: ${note}` : ''
   const checkWarn = !check ? '' : skipped > 0 && check.checked === 0
     ? (client ? `ИИ сейчас недоступен — таблицу проверила только программа.${canSend('модератор увидит, что ИИ его не проверял.')}`
       : `ИИ не проверял таблицу — проверила только программа${aiError ? `: ${aiError}` : ''}`)
@@ -1002,9 +1063,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // здесь — только показ. «Отправить на получение маркировки» — пока есть строка без кодов и не отклонённая.
   const stageable = !client && !readOnly && user.role !== 'moderator' && Boolean(result && (result.sent || result.createdBy === user.id))
   const sendable = stageable && Boolean(result?.rows.some((row) => row.stage !== 'received' && row.stage !== 'rejected'))
-  // «Открыть клиенту» — отправленный заказ клиента, маркировки ещё закрыты: все строки получены или отклонены (не
-  // sendable), хоть одна получена.
-  const openable = stageable && !sendable && Boolean(result?.clientOrder && result.sent && result.marksOpenedAt === null && result.rows.some((row) => row.stage === 'received'))
+  // «Открыть клиенту» — отправленный заказ клиента или заказ сотрудника для клиента (и без отправки), маркировки ещё
+  // закрыты: все строки получены или отклонены (не sendable), хоть одна получена.
+  const openable = stageable && !sendable && Boolean(result && (result.clientOrder ? result.sent : result.clientId !== null) && result.marksOpenedAt === null && result.rows.some((row) => row.stage === 'received'))
   // Столбцы «Код коробки» и «Коды» — когда хоть одной строке выданы коды.
   const hasMarks = Boolean(result?.rows.some((row) => (row.marks ?? 0) > 0))
   // Вкладка «Передачи» — владельцу заказа с кодами и логисту (его передачи с этим заказом).
@@ -1332,7 +1393,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     const from = editing ?? active
     const asked = askGroups(current)
     const was = from ? asked.find((group) => group.field === from.key && group.indexes.includes(from.index)) : undefined
-    change(next)
+    if (!change(next)) { closeEditor(); return }
     setToast({ id: Date.now(), filled })
     // Окошко закрыть сейчас: следующее решение откроет новое (с подсветкой с чистого листа).
     setEditing(null)
@@ -1376,6 +1437,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const onCellClick = useEvent(clickCell)
   const onRowPhoto = useCallback((sourceRow: number) => setPhoto(markingApi.photoUrl(fileId, sourceRow)), [fileId])
   const onRowMarks = useCallback((index: number, sourceRow: number) => setMarksOf({ index, sourceRow }), [])
+  const onRowClient = useCallback(() => { setClientError(''); setClientOpen(true) }, [])
+  // Выбран клиент заказа: правка таблицы не нужна, в буфере мог остаться прежний — инструкция по вставке снимается.
+  async function changeClient(picked: MarkingClient) {
+    setClientBusy(true); setClientError('')
+    try {
+      await markingApi.setClient(fileId, picked.id)
+      if (latest.current) { latest.current = { ...latest.current, clientId: picked.id, clientName: picked.name }; setResult(latest.current) }
+      setCopied(null); setClientOpen(false)
+    } catch (reason) { setClientError(errorMessage(reason)) } finally { setClientBusy(false) }
+  }
   const onRowPick = useCallback((sourceRow: number) => setPicked((prev) => {
     const next = new Set(prev)
     if (!next.delete(sourceRow)) next.add(sourceRow)
@@ -1584,8 +1655,14 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const keep = [active ? shownPos.get(active.index) : undefined, tabAt ? shownPos.get(Number(tabAt[0])) : undefined, ...bandPos]
     .filter((pos): pos is number => pos !== undefined && (pos < from || pos >= to))
   const drawn = [...new Set([...keep, ...Array.from({ length: to - from }, (_, i) => from + i)])].sort((a, b) => a - b)
-  // «№», «Статус», «Операции», «Фото», «Код коробки» и «Коды» (если выданы коды) и поля.
-  const colCount = 3 + (hasPhotos ? 1 : 0) + (hasMarks ? 2 : 0) + fields.length
+  // Столбец «Клиент» (клиент заказа, один на все строки) — сотруднику: клиенту и логисту он не нужен.
+  const rowClient = client || cargo ? undefined : result?.clientName ?? ''
+  // Клиента выбирают, пока сервер разрешает (repository.SetMarkingClient): не указан — всегда, другого — если заказ создал
+  // не он сам, маркировки не открыты и коды не отправлены.
+  const canPickClient = rowClient !== undefined && !readOnly && result !== null && (result.clientId === null
+    || result.createdBy !== result.clientId && !result.marksOpenedAt && Object.keys(result.codePath).length === 0)
+  // «№», «Статус», «Операции», «Фото», «Клиент», «Код коробки» и «Коды» (если выданы коды) и поля.
+  const colCount = 3 + (hasPhotos ? 1 : 0) + (rowClient !== undefined ? 1 : 0) + (hasMarks ? 2 : 0) + fields.length
   // Корзина в строке недоступна, пока идёт действие, и у единственной строки (весь заказ удаляют в списке заказов).
   const delBusy = submitting || applying || parsing || checking || staging !== null
   const onlyRow = result?.rows.length === 1
@@ -1619,9 +1696,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               правила держат его остановку «По правилу». «Проверку» держат только вопросы сайта. Клиенту дальше «На модерацию»
               (пройдена, когда заказ отправлен и маркировки получили все строки);
               сотруднику — «Наименование» (все вписаны и правило применено) и «По правилу» (применено, наименования есть, вопросов
-              правила нет). Логисту пути нет: вопросы, проверка и модерация — не его работа.
+              правила нет). Логисту и клиенту чужого заказа (foreign) пути нет: вопросы, проверка и модерация — не их работа.
               Вопросов нет, проверка чистая — остановка не кнопка: вела бы в пустой список. */}
-          {!cargo && <MarkingPath asks={(client ? askList.length : siteAskCount) > 0 ? 'current' : 'done'} check={siteAskCount > 0 ? 'ahead' : checkedClean ? 'done' : 'current'}
+          {!cargo && !foreign && <MarkingPath asks={(client ? askList.length : siteAskCount) > 0 ? 'current' : 'done'} check={siteAskCount > 0 ? 'ahead' : checkedClean ? 'done' : 'current'}
             stops={client ? [{ title: 'На модерацию', stop: marked ? 'done' : submitReady ? 'current' : 'ahead' }] : [
               { title: 'Наименование', stop: namesDone ? 'done' : submitReady ? 'current' : 'ahead' },
               { title: 'По правилу', stop: !namesDone ? 'ahead' : ruleAsks === 0 ? 'done' : submitReady ? 'current' : 'ahead' },
@@ -1692,15 +1769,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           <li>Щёлкните по строке, с которой начать. Ничего не выбрано — вставка начнётся с первого черновика.</li>
           <li>Нажмите Ctrl+V.</li>
         </ol>
-        <small>Столбцы сайт находит по заголовкам. Строки ложатся сверху вниз: черновики ниже выбранной строки перезаписываются, недостающие сайт создаёт сам. Клиента и фото укажите на сайте.</small>
+        <small>Столбцы сайт находит по заголовкам. Строки ложатся сверху вниз: черновики ниже выбранной строки перезаписываются, недостающие сайт создаёт сам. {result?.clientName ? 'Фото' : 'Клиента и фото'} укажите на сайте.</small>
         <button type="button" className="icon-button ghost mk-copy-help-close" aria-label="Закрыть инструкцию" title="Закрыть" onClick={() => setCopied(null)}><CloseIcon /></button>
       </div>}
       {client && readOnly && (result?.free
         ? <Alert tone="info" action={<Button variant="secondary" size="sm" loading={withdrawing} onClick={() => void withdraw()}>Вернуть на правку</Button>}>Заказ отправлен на модерацию. Пока импортёр не взял его в работу, можно вернуть на правку</Alert>
-        // Маркировки получены у всех строк — без плашки: это видно в шапке (статус и пройденный путь).
-        : stageNote.tone !== 'ok' && <Alert tone={stageNote.tone}>{stageNote.text}</Alert>)}
+        // Маркировки получены у всех строк — без плашки: это видно в шапке (статус и пройденный путь). В чужом заказе
+        // (foreign) — только об отклонённых строках: модерация к нему не относится.
+        : (foreign ? stageNote.tone === 'warn' : stageNote.tone !== 'ok') && <Alert tone={stageNote.tone}>{stageNote.text}</Alert>)}
       {lockNote && <Alert tone={result?.free ? 'warn' : 'info'} action={result?.free && <Button variant="secondary" size="sm" loading={taking} onClick={() => void take()}>Взять в работу</Button>}>{lockNote}</Alert>}
-      {result && result.returnedAt !== null && !result.sent && !lockNote && <Alert tone="warn">Заказ возвращён на доработку</Alert>}
+      {result && returnedAt !== null && !result.sent && !lockNote && <Alert tone="warn">Заказ возвращён на доработку</Alert>}
       {loadState === 'notFound' && <Alert>Файл не найден: его удалили или ссылка неверная. Вернитесь к списку файлов.</Alert>}
       {error && <Alert onClose={loadState === 'error' ? undefined : () => setError('')}>{error}</Alert>}
       {result?.ai?.error && <Alert tone="warn">ИИ не ответил: {result.ai.error}, нерешённое оставлено человеку</Alert>}
@@ -1783,7 +1861,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                 число строк и номер строки — aria-rowcount и aria-rowindex (шапка — 1). */}
             <thead><tr aria-rowindex={1}><th title="Номер строки">{pickable && <input type="checkbox" className="mk-pick-box" aria-label="Выбрать все показанные строки" disabled={shown.length === 0}
               checked={allPicked} ref={(element) => { if (element) element.indeterminate = pickedIndexes.length > 0 && !allPicked }} onChange={pickAllShown} />}№</th>
-              {hasPhotos && <th className="mk-photo">Фото</th>}{fields.map((field) => {
+              {hasPhotos && <th className="mk-photo">Фото</th>}{rowClient !== undefined && <th>Клиент</th>}{fields.map((field) => {
               const short = SHORT_TITLES[field.key]
               // Полное название — подсказкой на тексте заголовка, а не на th: над кнопкой фильтра — только её подсказка.
               const count = askIn.get(field.key)
@@ -1817,7 +1895,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               const own = (cell: CellRef | null) => cell?.index === index ? cell.key : null
               return <Fragment key={index}>
                 {gap}
-                <SheetRow row={result.rows[index]} index={index} pos={pos} fields={fields} gaps={gaps} hasPhotos={hasPhotos}
+                <SheetRow row={result.rows[index]} index={index} pos={pos} fields={fields} gaps={gaps} hasPhotos={hasPhotos} clientName={rowClient} onClient={canPickClient ? onRowClient : undefined}
                   photo={photos[result.rows[index].sourceRow]} remarks={cellRemarks}
                   flash={flash === `${index}` || flash.startsWith(`${index}|`) ? flash : ''}
                   activeKey={own(active)} openKey={own(editing)} selKey={sel && selected.has(index) ? sel.key : null}
@@ -2018,7 +2096,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                 «Возвращён на доработку»; «На модерации» и «Маркировки получены» — по этапам) и до отправки — сохранение. Логисту
                 ни того, ни другого: заказ он не ведёт и не правит. */}
             {!cargo && badge && badge.tone !== 'info' && badge.tone !== 'ok' && <span className={badge.tone ? `badge ${badge.tone}` : 'badge mk-draft'}>{badge.label}</span>}
-            {!result.sent && !cargo && <span className={save.state === 'error' ? 'mk-save error' : 'mk-save'} aria-live="polite">
+            {!result.sent && !cargo && !foreign && <span className={save.state === 'error' ? 'mk-save error' : 'mk-save'} aria-live="polite">
               {save.state === 'saving' ? 'Сохраняем…' : save.state === 'error' ? 'Не сохранено' : savedAt ? savedAtText(savedAt) : ''}
             </span>}
           </span>
@@ -2030,11 +2108,14 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
       {/* Ширина — в CSS (.mk-pop-cell): с ней окошко меряется уже при первом размещении. Какие ячейки заполнятся —
           задаёт выделение: выбор значения в окошке сразу заполняет все выделенные этого столбца. Вверху, под шапкой, —
-          откуда значение (FxSource); только просмотр — окошко без правки: шапка и откуда значение. */}
-      {!parsing && result && editing && editRow && editField && editCellValue && (readOnly ? <Popover key={`${editing.index}|${editing.key}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} className="mk-pop mk-pop-cell mk-pop-view">
+          откуда значение (FxSource); только просмотр — окошко без правки: шапка и откуда значение (у строки с кодами —
+          ещё почему эту ячейку не изменить). Вопрос (ask) у строки с кодами — обычное окошко: подтвердить то же значение можно,
+          другое остановит blockedByCodes. */}
+      {!parsing && result && editing && editRow && editField && editCellValue && (readOnly || editRow.locked && CODE_KEYS.includes(editField.key) && editCellValue.status !== 'ask' ? <Popover key={`${editing.index}|${editing.key}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} className="mk-pop mk-pop-cell mk-pop-view">
         <p className="mk-pop-head"><b>{editField.title}</b><span>строка {editing.index + 1}</span></p>
         <FxSource field={editField} cell={editCellValue} sourceRow={editRow.sourceRow} linked={linkedSources(result, editRow, editField.key)}
           qty={QTY_KEYS.includes(editField.key) ? qtyCheck(editRow) : null} />
+        {!readOnly && <p className="mk-pop-note">{upperFirst(codesNote)}</p>}
       </Popover> : <Popover key={`${editing.index}|${editing.key}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} className="mk-pop mk-pop-cell">
         <CellEditor field={editField} rows={`строка ${editing.index + 1}`} cell={editCellValue} initialQuery={editing.query}
           source={<FxSource field={editField} cell={editCellValue} sourceRow={editRow.sourceRow} linked={linkedSources(result, editRow, editField.key)}
@@ -2062,6 +2143,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           rows={result.rows.flatMap((row, index) => rowMatches(row, filter, remarkRows) ? [index] : [])} onApply={applyColFilter} onCancel={cancelColFilter} />
       </Popover>}
       {photo && <PhotoLightbox photos={[photo]} startIndex={0} onClose={() => setPhoto('')} />}
+      {clientOpen && result && <ClientDialog subtitle={result.fileName} action="Сохранить" current={result.clientId} busy={clientBusy} error={clientError}
+        onCancel={() => setClientOpen(false)} onPick={(picked) => void changeClient(picked)} />}
       {marksOf && <MarksDialog fileId={fileId} index={marksOf.index} sourceRow={marksOf.sourceRow} onClose={() => setMarksOf(null)} />}
       {sendOf && <SendDialog fileId={fileId} {...sendOf} toImporter={cargo} bills={transfers} onClose={() => setSendOf(null)} onSent={() => void rowSent()} onStale={loadStock} />}
       {rejectOf && <RejectDialog title={rejectOf.rows.length === 1 ? 'Отклонить строку передачи' : `Отклонить строк: ${rejectOf.rows.length}`} onCancel={() => setRejectOf(null)}
@@ -2088,6 +2171,10 @@ type SheetRowProps = {
   gaps: ReadonlySet<string>
   hasPhotos: boolean
   photo?: string
+  // Клиент заказа — столбец «Клиент» ('' — не указан); нет — столбца нет. onClient — ячейка открывает выбор клиента, один
+  // на весь заказ (нет — только чтение).
+  clientName?: string
+  onClient?: () => void
   // Замечания по ячейкам (`${sourceRow}|${key}` → тексты).
   remarks: ReadonlyMap<string, string[]>
   // Подсветка после перехода из замечания, если она в этой строке (`${index}` — номер строки, `${index}|${key}` — ячейка); иначе ''.
@@ -2168,7 +2255,7 @@ function cargoStage(row: MarkingRow, sent: boolean, path: CodePath | undefined, 
 }
 
 // Строка таблицы: перерисовывается, только когда меняется её строка или её срез активной ячейки, выделения и подсветки.
-const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhotos, photo, remarks, flash, activeKey, openKey, selKey, tabKey, onCell, onPhoto, picked, onPick, sent, remarkRows, path, reject, hasMarks, onMarks, onDelete, delBusy, onlyRow, fileId, owner, applyingRow, onApply, onSend, recallBill, recalling, onRecall, cargo, waiting, atCargo, toImporter, cargoData, stockFailed, returned }: SheetRowProps) {
+const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhotos, photo, clientName, onClient, remarks, flash, activeKey, openKey, selKey, tabKey, onCell, onPhoto, picked, onPick, sent, remarkRows, path, reject, hasMarks, onMarks, onDelete, delBusy, onlyRow, fileId, owner, applyingRow, onApply, onSend, recallBill, recalling, onRecall, cargo, waiting, atCargo, toImporter, cargoData, stockFailed, returned }: SheetRowProps) {
   const stage = cargo ? cargoStage(row, sent, path, waiting, toImporter, cargoData, returned) : rowStage(row, sent, remarkRows, path, reject)
   // Логисту — только его коды строки (строку могут поделить между логистами).
   const marks = cargo ? path?.shipped ?? 0 : row.marks ?? 0
@@ -2194,6 +2281,11 @@ const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhot
       {onPick && <input type="checkbox" className="mk-pick-box" tabIndex={-1} aria-label={`Выбрать строку ${index + 1}`} checked={picked} onChange={() => onPick(row.sourceRow)} />}{index + 1}</td>
     {hasPhotos && <td className="mk-photo">{photo && <button type="button" className="mk-thumb" tabIndex={-1} aria-label={`Фото строки ${index + 1}`}
       onClick={() => onPhoto(row.sourceRow)}><img src={photo} alt="" /></button>}</td>}
+    {clientName !== undefined && <td className="mk-client" title={clientName || undefined}>
+      {/* Клиент один на заказ — по Tab доступна только первая строка (первой линией может быть полоса накладной). */}
+      {onClient ? <button type="button" aria-haspopup="dialog" tabIndex={pos <= 1 ? 0 : -1} aria-label={`Клиент заказа: ${clientName || 'не указан'}`} onClick={onClient}>
+        {clientName || <span className="dir-none">выберите</span>}</button>
+        : clientName || <span className="dir-none" aria-hidden="true">—</span>}</td>}
     {fields.map((field) => {
       const cell = row.cells[field.key]
       const pin = [field.key === 'article' && 'mk-article', gaps.has(field.key) && 'mk-gap-before'].filter(Boolean).join(' ')

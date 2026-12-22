@@ -207,7 +207,7 @@ func TestMarkingImporterShipment(t *testing.T) {
 
 // Удаление импортёра отклоняет системой его ждущие приёмки («Импортёр удалён»), коды возвращаются к карго, имя
 // сохраняется во всех его передачах, importer_id — наследник; принятая остаётся. Удаление карго: имя сохраняется,
-// cargo_id — наследник, ключ — NULL, ждущая приёмки — не трогается. Блокировка и смена роли импортёра — отклоняют его
+// cargo_id — наследник, ключ — NULL (принятое у обоих сначала передано дальше: иначе не удалить). Блокировка и смена роли импортёра — отклоняют его
 // ждущие («Импортёр отключён», «Сотрудник больше не импортёр»), смена имени — нет.
 func TestDeleteUserMarkingImporterShipments(t *testing.T) {
 	f := newShipmentsFixture(t)
@@ -231,6 +231,8 @@ func TestDeleteUserMarkingImporterShipments(t *testing.T) {
 		t.Fatal(err)
 	}
 	third := f.shipImporter(cargo.ID, importer3.ID, item(a.ID, 5, 1))
+	f.operate(importer.ID, MarkingOperationCirculate, item(a.ID, 5, 1))
+	f.operate(importer.ID, MarkingOperationHandover, item(a.ID, 5, 1))
 
 	if _, err := repo.DeleteUser(ctx, importer.ID, heir.ID); err != nil {
 		t.Fatalf("удаление импортёра: %v", err)
@@ -245,17 +247,6 @@ func TestDeleteUserMarkingImporterShipments(t *testing.T) {
 	}
 	if got := f.toImporter(a.ID, 5); !slices.Equal(got, []int64{accepted, 0, keyed, third, 0, 0}) {
 		t.Errorf("коды после удаления импортёра: %v", got)
-	}
-
-	if _, err := repo.DeleteUser(ctx, cargo.ID, heir.ID); err != nil {
-		t.Fatalf("удаление карго: %v", err)
-	}
-	if got := f.importerShipment(keyed); got.Status != MarkingShipmentSent || got.CargoID != heir.ID || !got.CargoDeleted ||
-		got.CargoName != "Урумчи Логистик" || got.RequestKey != nil || got.ImporterDeleted {
-		t.Errorf("ждущая приёмки от удалённого карго: %+v", got)
-	}
-	if got := f.importerShipment(accepted); got.CargoName != "Урумчи Логистик" || got.ImporterName != "Импортёр Алматы" {
-		t.Errorf("принятая после удаления карго: %+v", got)
 	}
 
 	update := func(id int64, changes map[string]any) {
@@ -279,10 +270,29 @@ func TestDeleteUserMarkingImporterShipments(t *testing.T) {
 		t.Errorf("коды после блокировки и смены роли: %v", got)
 	}
 	if err := f.guarded(func() error {
-		_, err := repo.CreateMarkingImporterShipment(ctx, heir.ID, importer2.ID, "", []MarkingShipmentItem{item(a.ID, 5, 1)})
+		_, err := repo.CreateMarkingImporterShipment(ctx, cargo.ID, importer2.ID, "", []MarkingShipmentItem{item(a.ID, 5, 1)})
 		return err
 	}); !errors.Is(err, ErrMarkingImporterGone) {
 		t.Errorf("передача заблокированному импортёру: %v", err)
+	}
+
+	importer4 := f.user("importer4", "", RoleImporter)
+	rest := f.shipImporter(cargo.ID, importer4.ID, item(a.ID, 5, 5))
+	if err := repo.AcceptMarkingImporterShipment(ctx, rest, importer4.ID, 0, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.DeleteUser(ctx, cargo.ID, heir.ID); err != nil {
+		t.Fatalf("удаление карго: %v", err)
+	}
+	if got := f.importerShipment(keyed); got.Status != MarkingShipmentRejected || got.Note != "Импортёр отключён" || got.CargoID != heir.ID ||
+		!got.CargoDeleted || got.CargoName != "Урумчи Логистик" || got.RequestKey != nil || got.ImporterDeleted {
+		t.Errorf("передача с ключом после удаления карго: %+v", got)
+	}
+	if got := f.importerShipment(accepted); got.CargoName != "Урумчи Логистик" || got.ImporterName != "Импортёр Алматы" {
+		t.Errorf("принятая после удаления карго: %+v", got)
+	}
+	if got := f.importerShipment(rest); got.Status != MarkingShipmentAccepted || got.CargoID != heir.ID || got.ImporterID != importer4.ID || got.ImporterDeleted {
+		t.Errorf("принятая другим импортёром после удаления карго: %+v", got)
 	}
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingCell, MarkingResult, MarkingRow } from './markingApi'
-import { applyEdit, applyToRows, askByField, AskGroup, askGroups, askNote, fieldTask, rowTodos, BY_CALC, clearToAsk, clientStageNote, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, RowReject, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, mergeRuleCells, mergeStages, recountRow, remarkCells, remarkRowSet, rowMatches, rowStage, selectOptions, stepAsk, toClipboardText, NO_CODES, waybillGroups } from './markingGroups'
+import { applyEdit, applyToRows, askByField, AskGroup, askGroups, askNote, fieldTask, rowTodos, BY_CALC, clearToAsk, clientStageNote, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, RowReject, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, lockedChange, mergeRuleCells, mergeStages, recountRow, remarkCells, remarkRowSet, rowMatches, rowStage, selectOptions, stepAsk, toClipboardText, NO_CODES, waybillGroups } from './markingGroups'
 import { Shipment, ShipmentItem } from './shipmentsApi'
 
 const fields = [
@@ -477,6 +477,13 @@ describe('toClipboardText', () => {
       '\t\t\t\t\r\n')
   })
 
+  it('клиент заказа — первым столбцом в каждой строке; не указан — столбца нет', () => {
+    const table = result([{ brand: cell('Nike', 'Nike', 'ok') }, {}])
+    expect(toClipboardText({ ...table, clientName: 'L044' })).toBe(
+      'Клиент\tТорговая марка\tАртикул\tМатериал верха\tМатериал подкладки\r\nL044\tNike\t\t\t\r\nL044\t\t\t\t\r\n')
+    expect(toClipboardText({ ...table, clientName: '' })).toBe(toClipboardText(table))
+  })
+
   it('без строк — только заголовки', () => {
     expect(toClipboardText(result([]))).toBe('Торговая марка\tАртикул\tМатериал верха\tМатериал подкладки\r\n')
   })
@@ -656,6 +663,13 @@ describe('mergeStages', () => {
     expect(next.rows[0].cells).toBe(before.rows[0].cells)
   })
 
+  it('locked — тоже из ответа, даже когда статус и число кодов те же; снят на сервере — уходит', () => {
+    const before = table()
+    const next = mergeStages(before, [{ ...before.rows[0], locked: true }])
+    expect(next.rows[0]).toEqual({ ...before.rows[0], locked: true })
+    expect(mergeStages(next, [before.rows[0]]).rows[0]).toEqual(before.rows[0])
+  })
+
   it('ничего не изменилось (пустые причина и 0 кодов — как их отсутствие) или строки нет в ответе — тот же объект', () => {
     const before = table()
     expect(mergeStages(before, before.rows.map((row) => ({ ...row, cells: {}, stageNote: row.stageNote ?? '', marks: row.marks ?? 0 })))).toBe(before)
@@ -663,7 +677,27 @@ describe('mergeStages', () => {
   })
 })
 
+describe('lockedChange', () => {
+  const row = (sourceRow: number, article: string, total: string, locked?: boolean): MarkingRow =>
+    ({ sourceRow, locked, cells: { article: cell('', article, 'ok'), totalPairs: cell('', total, 'ok'), brand: cell('', 'Nike', 'ok') } })
+  const rows = [row(2, 'A-1', '10'), row(3, 'A-2', '20', true)]
+
+  it('индекс строки с кодами, у которой сменилось значение артикула, размеров или количеств; иначе -1', () => {
+    expect(lockedChange(rows, [rows[0], row(3, 'A-2', '21', true)])).toBe(1)
+    expect(lockedChange(rows, [row(3, 'B', '20')])).toBe(1)
+    expect(lockedChange(rows, [row(2, 'B', '11'), rows[1]])).toBe(-1)
+    // Другое поле, статус ячейки без смены значения и удаление строки.
+    expect(lockedChange(rows, [rows[0], { ...rows[1], cells: { ...rows[1].cells, brand: cell('', 'Adidas', 'fixed'), article: cell('', 'A-2', 'fixed') } }])).toBe(-1)
+    expect(lockedChange(rows, [rows[0]])).toBe(-1)
+  })
+})
+
 describe('recountRow', () => {
+  it('коды строке уже выданы (locked) — количества не пересчитываются', () => {
+    const row: MarkingRow = { sourceRow: 2, locked: true, cells: { boxes: cell('', '2', 'ok'), pairsPerBox: cell('', '3', 'ok'), totalPairs: cell('', '7', 'ok') } }
+    expect(recountRow(row, 'boxes')).toBe(row)
+  })
+
   // Строка с коробками, парами в коробке и итого (значение = текст из файла, статус ok) и брендом.
   const counts = (boxes: string, pairs: string, total: string): MarkingRow => ({ sourceRow: 2, cells: {
     brand: cell('Nike', 'Nike', 'ok'), boxes: cell(boxes, boxes, 'ok'), pairsPerBox: cell(pairs, pairs, 'ok'), totalPairs: cell(total, total, 'ok'),

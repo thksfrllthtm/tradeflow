@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -8,6 +9,8 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -302,6 +305,8 @@ func TestMarkingClientShipmentRoutesAccess(t *testing.T) {
 	}{
 		{http.MethodGet, clientShipmentsPath, "", []string{repository.RoleClient, repository.RoleImporter}, http.StatusOK},
 		{http.MethodGet, clientShipmentPath(1, "boxes"), "", client, http.StatusOK},
+		{http.MethodGet, clientShipmentPath(1, "rows"), "", client, http.StatusOK},
+		{http.MethodGet, clientShipmentPath(1, "photos/1/5"), "", client, http.StatusNotFound}, // фото в заказе нет
 		{http.MethodPost, clientShipmentPath(1, "accept"), "", client, http.StatusOK},
 		{http.MethodPost, clientShipmentPath(1, "reject"), `{"note":"брак"}`, client, http.StatusOK},
 		{http.MethodPost, clientShipmentPath(1, "recall"), "", importer, http.StatusNoContent},
@@ -442,4 +447,132 @@ func TestMarkingClientShipmentFlow(t *testing.T) {
 	if list := clientShipmentList(t, client); list[0].ImporterID != 0 || list[0].ClientID != 0 || !list[0].ImporterDeleted || !list[0].ClientDeleted {
 		t.Errorf("удалённые стороны: %+v", list[0])
 	}
+}
+
+// Строки и фото накладной — её получателю: импортёру (решённая) и клиенту заказа поставщика (ждущая и принятая), которому
+// сам заказ закрыт. Поля — сайта, без «Знак…» и правила; строк заказа не из накладной нет ни в строках, ни в фото; чужая
+// накладная — 404. Исходника нет — строки без фото, заказ удалён — строк нет.
+func TestMarkingShipmentRowsHTTP(t *testing.T) {
+	noTempLeft(t)
+	data, err := os.ReadFile(filepath.Join("..", "service", "marking", "testdata", "volkova_order.xls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, id, box := supplierOrder(t)
+	key, err := repo.store.PutMarkingSource(context.Background(), id, "заказ.xls", bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.files[id].Name, repo.files[id].Sheet, repo.files[id].SourceKey = "заказ.xls", "Обработка", key
+	setCells(t, repo, id, "brand", map[int]string{6: "BONAVI"})
+	setCells(t, repo, id, "color", map[int]string{6: ""})
+	setCells(t, repo, id, "document", map[int]string{6: "СЕКРЕТ"})
+	setCells(t, repo, id, "circulationMark", map[int]string{6: "Нет"})
+	shipment := handOver(t, repo, id, `[{"fileId":{file},"sourceRow":6,"count":2}]`)
+	client, importer := as(repo, shipStranger, repository.RoleClient), as(repo, shipImporter, repository.RoleImporter)
+
+	type table struct {
+		Fields []map[string]any `json:"fields"`
+		Rows   []struct {
+			FileID    int64             `json:"fileId"`
+			SourceRow int               `json:"sourceRow"`
+			Cells     map[string]string `json:"cells"`
+			BoxCode   string            `json:"boxCode"`
+			Photo     string            `json:"photo"`
+		} `json:"rows"`
+	}
+	fields := []string{"brand", "article", "name", "color", "kind", "child", "gender", "usage", "upper", "lining", "sole", "heel", "sizes", "boxes",
+		"pairsPerBox", "totalPairs"}
+	read := func(name string, server *Server, path string, sources ...int) table {
+		t.Helper()
+		response := markingGet(server, path)
+		var out table
+		if err := json.Unmarshal(response.Body.Bytes(), &out); response.Code != http.StatusOK || err != nil || out.Rows == nil {
+			t.Fatalf("%s: %d %s", name, response.Code, response.Body.String())
+		}
+		var keys []string
+		for _, field := range out.Fields {
+			if title, _ := field["title"].(string); len(field) != 2 || title == "" {
+				t.Errorf("%s, поле: %v", name, field)
+			}
+			keys = append(keys, fmt.Sprint(field["key"]))
+		}
+		if !slices.Equal(keys, fields) {
+			t.Errorf("%s, поля: %v", name, keys)
+		}
+		var got []int
+		for _, row := range out.Rows {
+			got = append(got, row.SourceRow)
+			for key, value := range row.Cells {
+				if !slices.Contains(fields, key) || value == "" {
+					t.Errorf("%s, строка %d: лишняя ячейка %s=%q", name, row.SourceRow, key, value)
+				}
+			}
+			if row.FileID != id || row.BoxCode == "" || !strings.HasPrefix(box(row.SourceRow, 1), row.BoxCode+"-") {
+				t.Errorf("%s, строка: %+v", name, row)
+			}
+		}
+		if !slices.Equal(got, sources) {
+			t.Errorf("%s, строки %v, ждали %v", name, got, sources)
+		}
+		return out
+	}
+	photo := func(path string, row int) string { return fmt.Sprintf("%s/%d/%d", path, id, row) }
+
+	// Заказ клиенту закрыт, его строка из накладной — открыта, и после приёмки тоже.
+	if response := markingGet(client, markingPath(id)); response.Code != http.StatusNotFound {
+		t.Fatalf("клиент открыл заказ поставщика: %d", response.Code)
+	}
+	for _, state := range []string{"ждущая", "принятая"} {
+		row := read("клиент, "+state, client, clientShipmentPath(shipment, "rows"), 6).Rows[0]
+		if row.Cells["brand"] != "BONAVI" || row.Cells["article"] != "A6" || row.Cells["name"] != "Ботинки" || !strings.HasPrefix(row.Photo, "data:image/jpeg;base64,") {
+			t.Errorf("%s, строка: %v %.40q", state, row.Cells, row.Photo)
+		}
+		if state == "ждущая" {
+			decodeClientShipment(t, markingSend(client, http.MethodPost, clientShipmentPath(shipment, "accept"), ""))
+		}
+	}
+	read("импортёр, принятая", importer, importerShipmentPath(1, "rows"), 5, 6)
+
+	for name, tc := range map[string]struct {
+		server *Server
+		path   string
+	}{"клиент": {client, clientShipmentPath(shipment, "photos")}, "импортёр": {importer, importerShipmentPath(1, "photos")}} {
+		response := markingGet(tc.server, photo(tc.path, 6))
+		if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "image/png" || response.Header().Get("Cache-Control") != "private, max-age=3600" ||
+			!bytes.HasPrefix(response.Body.Bytes(), []byte("\x89PNG")) {
+			t.Errorf("%s, фото: %d %v %.20q", name, response.Code, response.Header(), response.Body.String())
+		}
+		// У строки 7 заказа фото есть, но в накладной её нет.
+		if response := markingGet(as(repo, 5, repository.RoleAdmin), markingPath(id)+"/photos/7"); response.Code != http.StatusOK {
+			t.Fatalf("фото строки 7 заказа: %d", response.Code)
+		}
+		for path, code := range map[string]int{photo(tc.path, 7): http.StatusNotFound, fmt.Sprintf("%s/%d/6", tc.path, id+1): http.StatusNotFound,
+			tc.path + "/x/6": http.StatusBadRequest, photo(tc.path, 0): http.StatusBadRequest} {
+			if response := markingGet(tc.server, path); response.Code != code {
+				t.Errorf("%s, %s: %d, ждали %d", name, path, response.Code, code)
+			}
+		}
+	}
+
+	stranger, other := as(repo, 12, repository.RoleClient), as(repo, shipImporter2, repository.RoleImporter)
+	for path, server := range map[string]*Server{
+		clientShipmentPath(shipment, "rows"): stranger, photo(clientShipmentPath(shipment, "photos"), 6): stranger, clientShipmentPath(99, "rows"): client,
+		importerShipmentPath(1, "rows"): other, photo(importerShipmentPath(1, "photos"), 6): other, importerShipmentPath(99, "rows"): importer,
+	} {
+		if response := markingGet(server, path); response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), "Передача не найдена") {
+			t.Errorf("чужая %s: %d %s", path, response.Code, response.Body.String())
+		}
+	}
+
+	// Новый сервер — без фото в кэше.
+	if err := repo.store.DeleteMarkingSource(context.Background(), key); err != nil {
+		t.Fatal(err)
+	}
+	client = as(repo, shipStranger, repository.RoleClient)
+	if row := read("без исходника", client, clientShipmentPath(shipment, "rows"), 6).Rows[0]; row.Photo != "" {
+		t.Errorf("без исходника, фото: %.40q", row.Photo)
+	}
+	delete(repo.files, id)
+	read("заказ удалён", client, clientShipmentPath(shipment, "rows"))
 }

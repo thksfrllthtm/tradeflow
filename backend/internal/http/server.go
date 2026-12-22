@@ -451,7 +451,8 @@ func (s *Server) Router() *gin.Engine {
 
 	// Маркировки обуви для m-ark.asia — администратор, импортер, модератор, клиент и поставщик (как клиент: коды после
 	// «Открыть клиенту» — скачать, нанести, отправить логистике; но без склада). Файлы — свои (чужой — 404), администратору — все; импортеру — и заказы на модерации и заказы других импортеров (правит — только закреплённые
-	// за ним); клиент свой заказ на модерации только смотрит (requireMarkingFile). Отправить на модерацию и отозвать (пока никто
+	// за ним); клиент свой заказ на модерации только смотрит (requireMarkingFile). Заказ, который сотрудник создал для клиента,
+	// клиент видит после «Открыть клиенту» и только смотрит, но коды ведёт он: наносит и отправляет логистике. Отправить на модерацию и отозвать (пока никто
 	// не взял) — владелец, вернуть — импортер, который ведёт заказ, или администратор. Настройки ИИ (страница «Обновление данных») —
 	// только администратор, правило маркировок — и импортер. Логистика только читает (GET, cargoMarkingRoutes в requireMarking) список заказов
 	// со своими строками, заказ, фото и коды своих строк (requireMarkingFile: заказ без его строк — 404).
@@ -475,7 +476,8 @@ func (s *Server) Router() *gin.Engine {
 	markingRoutes.POST("/files/:id/release", requireRoles("Снять заказ с импортера может импортер или администратор", repository.RoleImporter, repository.RoleAdmin),
 		s.releaseMarkingFile)
 	markingRoutes.PUT("/files/:id/assignee", s.requireAdmin, s.assignMarkingFile)
-	// «Коды нанесены» у строки — владелец заказа (клиент или поставщик), сотрудникам — 403. Без requireMarkingFile: он
+	// «Коды нанесены» у строки — владелец кодов заказа (клиент или поставщик, создавший заказ; у заказа сотрудника — его
+	// клиент), сотрудникам — 403. Без requireMarkingFile: он
 	// отвечает владельцу на отправленный заказ 409, а отметка ставится как раз на нём; владельца и состояние строки
 	// проверяет сервис (чужой заказ — 404).
 	markingRoutes.POST("/files/:id/rows/:row/applied", requireRoles("Отметить нанесение кодов может только владелец заказа",
@@ -490,6 +492,9 @@ func (s *Server) Router() *gin.Engine {
 	markingFileRoutes.PUT("", s.saveMarkingFile)
 	markingFileRoutes.DELETE("", s.deleteMarkingFile)
 	markingFileRoutes.POST("/sheet", s.changeMarkingSheet)
+	// Клиент созданного заказа — сотрудник с правом править этот заказ; клиенту и поставщику — нет.
+	markingFileRoutes.PUT("/client", requireRoles("Менять клиента заказа может только сотрудник", repository.RoleAdmin, repository.RoleImporter, repository.RoleModerator),
+		s.setMarkingClient)
 	markingFileRoutes.POST("/check", s.checkMarkingFile)
 	// Оценка по фото — не клиенту (после доступа к файлу: его заказ на модерации отвечает 409, как на любую правку).
 	markingFileRoutes.POST("/photo-kinds", requireRoles("Оценка по фото клиенту недоступна", repository.RoleAdmin, repository.RoleImporter, repository.RoleModerator),
@@ -524,7 +529,7 @@ func (s *Server) Router() *gin.Engine {
 	markingRoutes.POST("/options", optionRoles, s.addMarkingOption)
 	markingRoutes.PUT("/options", optionRoles, s.renameMarkingOption)
 	markingRoutes.DELETE("/options", optionRoles, s.deleteMarkingOption)
-	// Склад кодов клиента и передачи кодов логистике — отдельной группой без requireMarking: логист работает на экране
+	// Склад кодов клиента и передачи кодов логистике (своих заказов и созданных для него сотрудником) — отдельной группой без requireMarking: логист работает на экране
 	// заказов (в «Маркировках» — только чтение своих строк, cargoMarkingRoutes), здесь ему открыты передачи (приёмка по
 	// строкам, накладная) и отправка импортёру ниже (sectionPrefixes). Склад, список логистов и отправка — клиент (коды
 	// своих заказов, открытых ему); принять и отклонить — логист (только адресованные ему передачи, чужая — 404); список
@@ -557,7 +562,7 @@ func (s *Server) Router() *gin.Engine {
 		repository.RoleClient, repository.RoleSupplier, repository.RoleCargo), s.markingShipmentWaybill)
 	// Склад логиста и передачи кодов импортёру (миграция 000090): склад (коды принятых им строк передач клиентов — для
 	// отправки импортёру с экрана заказа), список импортёров, отправка, возврат строк, которые импортёр ещё не решил, и
-	// передача по ключу — логист; принять (с недостачей коробок), отклонить, коробки и список передач — импортёр (только
+	// передача по ключу — логист; принять (с недостачей коробок), отклонить, строки с фото, коробки и список передач — импортёр (только
 	// адресованные ему, чужая — 404). Остальным (клиенту, модератору, администратору) —
 	// 403.
 	cargoSender := requireRoles("Отправка импортёру доступна только логистике", repository.RoleCargo)
@@ -570,6 +575,8 @@ func (s *Server) Router() *gin.Engine {
 	shipmentRoutes.GET("/importer-shipments", requireRoles("Передачи кодов от логистики доступны только импортёру", repository.RoleImporter),
 		s.listMarkingImporterShipments)
 	shipmentRoutes.GET("/importer-shipments/:id/boxes", importerOnly, s.markingImporterShipmentBoxes)
+	shipmentRoutes.GET("/importer-shipments/:id/rows", importerOnly, s.markingImporterShipmentRows)
+	shipmentRoutes.GET("/importer-shipments/:id/photos/:file/:row", importerOnly, s.markingImporterShipmentPhoto)
 	shipmentRoutes.POST("/importer-shipments/:id/accept", importerOnly, s.acceptMarkingImporterShipment)
 	shipmentRoutes.POST("/importer-shipments/:id/reject", importerOnly, s.rejectMarkingImporterShipment)
 	// Склад импортёра (миграция 000092): коды принятых им передач, ввод в оборот (имитация) и передача введённых
@@ -581,12 +588,15 @@ func (s *Server) Router() *gin.Engine {
 	shipmentRoutes.POST("/importer-stock/hand-over", importerStock, s.createMarkingImporterOperation(repository.MarkingOperationHandover))
 	shipmentRoutes.GET("/importer-stock/hand-over/by-key/:key", importerStock, s.markingImporterOperationByKey(repository.MarkingOperationHandover))
 	// Накладные импортёра клиенту (миграция 000098, создаёт их hand-over): список — клиенту адресованные ему, импортёру
-	// отправленные им; принять (с недостачей коробок), отклонить и коробки — клиент, отозвать ждущую целиком — импортёр;
-	// чужая — 404. Остальным (поставщику, модератору, администратору) — 403. Доступа к заказу накладная не даёт.
+	// отправленные им; принять (с недостачей коробок), отклонить, строки с фото и коробки — клиент, отозвать ждущую
+	// целиком — импортёр; чужая — 404. Остальным (поставщику, модератору, администратору) — 403. Доступа к заказу
+	// накладная не даёт — только к своим строкам.
 	recipientOnly := requireRoles("Принять или отклонить передачу импортёра может только клиент", repository.RoleClient)
 	shipmentRoutes.GET("/client-shipments", requireRoles("Передачи кодов клиенту доступны только клиенту и импортёру", repository.RoleClient, repository.RoleImporter),
 		s.listMarkingClientShipments)
 	shipmentRoutes.GET("/client-shipments/:id/boxes", recipientOnly, s.markingClientShipmentBoxes)
+	shipmentRoutes.GET("/client-shipments/:id/rows", recipientOnly, s.markingClientShipmentRows)
+	shipmentRoutes.GET("/client-shipments/:id/photos/:file/:row", recipientOnly, s.markingClientShipmentPhoto)
 	shipmentRoutes.POST("/client-shipments/:id/accept", recipientOnly, s.acceptMarkingClientShipment)
 	shipmentRoutes.POST("/client-shipments/:id/reject", recipientOnly, s.rejectMarkingClientShipment)
 	shipmentRoutes.POST("/client-shipments/:id/recall", requireRoles("Отозвать передачу клиенту может только импортёр", repository.RoleImporter),

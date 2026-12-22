@@ -141,7 +141,9 @@ func (s *Server) requireMarking(c *gin.Context) {
 // importer works with another user's order only while it is assigned to him and sent for moderation, but neither
 // deletes it nor changes its sheet (403); assigned but returned to the client — reads only (changes 409). Another importer's own order and any order sent for moderation the importer
 // only reads: changes answer 403 (taken by another importer, or free — take it first). Any other file (or one without
-// an uploader) answers 404 like a missing one. Cargo (reads only — requireMarking) sees an order only with own rows
+// an uploader) answers 404 like a missing one. The client of an order uploaded by staff who holds its codes
+// (repository.MarkingAccess.Holder: marks are opened to him or his codes are already shipped) only reads it: any change
+// answers 409; before that — 404. Cargo (reads only — requireMarking) sees an order only with own rows
 // (marking.Service.CargoRows): they go to the context (markingCargoRows) for the handlers; none — 404.
 func (s *Server) requireMarkingFile(c *gin.Context) {
 	user := currentUser(c)
@@ -175,6 +177,10 @@ func (s *Server) requireMarkingFile(c *gin.Context) {
 	case access.Owner == user.ID:
 		if repository.OrderAuthorRole(user.Role) && access.Sent && !read {
 			err = &marking.ConflictError{Message: "Заказ на модерации: изменения недоступны"}
+		}
+	case access.Holder != nil && *access.Holder == user.ID:
+		if !read {
+			err = &marking.ConflictError{Message: "Заказ ведёт сотрудник: изменения недоступны"}
 		}
 	case user.Role != repository.RoleImporter:
 		err = repository.ErrNotFound

@@ -133,6 +133,12 @@ describe('orderBadge', () => {
     expect(orderStatus(item({ ready: 7 }))).toBe('action')
     expect(orderStatus(item({ remarks: 2 }))).toBe('action')
   })
+  it('не отправлен, но у всех строк маркировка или отказ — не черновик; хоть одна строка не решена или одни отказы — «Черновик»', () => {
+    expect(orderBadge(item({ received: 10 }))).toEqual({ tone: 'ok', label: 'Маркировки получены' })
+    expect(orderBadge(item({ received: 9, rejected: 1 }))).toEqual({ tone: 'warn', label: 'Нужно действие' })
+    expect(orderBadge(item({ received: 9, processing: 1 }))).toEqual({ tone: '', label: 'Черновик' })
+    expect(orderBadge(item({ rejected: 10 }))).toEqual({ tone: '', label: 'Черновик' })
+  })
   it('отправленные — плашка статуса как раньше; отправленный снова возвращённым не считается', () => {
     expect(orderBadge(item({ checkedRows: 3, sent: 3, waiting: 2 }))).toEqual({ tone: 'warn', label: 'Нужно действие' })
     expect(orderBadge(item({ checkedRows: 10, sent: 10 }))).toEqual({ tone: 'info', label: 'На модерации' })

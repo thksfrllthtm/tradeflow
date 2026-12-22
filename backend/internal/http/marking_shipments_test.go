@@ -1577,6 +1577,8 @@ func TestMarkingBoxRoutesAccess(t *testing.T) {
 		{http.MethodPost, shipmentPath(1, "accept"), `{"note":"нет","rows":[{"fileId":{file},"sourceRow":5,"count":4,"missingBoxes":["{box}"]}]}`, repository.RoleCargo, http.StatusOK},
 		{http.MethodPost, shipmentPath(3, "undo"), `{"rows":[{"fileId":{file},"sourceRow":5}]}`, repository.RoleCargo, http.StatusOK},
 		{http.MethodGet, importerShipmentPath(1, "boxes"), "", repository.RoleImporter, http.StatusOK},
+		{http.MethodGet, importerShipmentPath(1, "rows"), "", repository.RoleImporter, http.StatusOK},
+		{http.MethodGet, importerShipmentPath(1, "photos/1/6"), "", repository.RoleImporter, http.StatusNotFound}, // фото в заказе нет
 		{http.MethodPost, "/api/marking/importer-shipments/recall", `{"rows":[{"fileId":{file},"sourceRow":6}]}`, repository.RoleCargo, http.StatusNoContent},
 		{http.MethodPost, importerShipmentPath(1, "accept"), `{"count":3,"note":"нет","missing":[{"fileId":{file},"sourceRow":6,"boxes":["{box6}"]}]}`, repository.RoleImporter, http.StatusOK},
 		{http.MethodPost, importerShipmentPath(1, "reject"), `{"count":3,"note":"брак"}`, repository.RoleImporter, http.StatusOK},
@@ -1647,6 +1649,8 @@ func TestMarkingBoxRoutesForeign(t *testing.T) {
 		{"недостача, уже принята", cargo, http.MethodPost, shipmentPath, 2, "accept", accept(6, box(6, 1))},
 		{"отмена", cargo, http.MethodPost, shipmentPath, 2, "undo", fmt.Sprintf(`{"rows":[{"fileId":%d,"sourceRow":6}]}`, id)},
 		{"импортёр, коробки", importer, http.MethodGet, importerShipmentPath, 1, "boxes", ""},
+		{"импортёр, строки", importer, http.MethodGet, importerShipmentPath, 1, "rows", ""},
+		{"импортёр, фото", importer, http.MethodGet, importerShipmentPath, 1, "photos/1/6", ""},
 		{"импортёр, её коробка", importer, http.MethodPost, importerShipmentPath, 1, "accept", missing(6, box(6, 1))},
 		{"импортёр, не её коробка", importer, http.MethodPost, importerShipmentPath, 1, "accept", missing(6, "1-001-001")},
 		{"импортёр, другой count", importer, http.MethodPost, importerShipmentPath, 1, "accept", `{"count":1}`},

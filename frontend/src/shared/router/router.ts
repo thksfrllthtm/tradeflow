@@ -127,11 +127,16 @@ export function parseRoute(pathname: string): Route | null {
 }
 
 const navigateEvent = 'tradeflow-navigate'
+// Перед сменой адреса в navigate(): preventDefault() отменяет переход (страница с несохранёнными правками сначала спрашивает).
+export const beforeNavigateEvent = 'tradeflow-before-navigate'
+type NavigateOptions = { replace?: boolean; search?: true }
+export type BeforeNavigate = CustomEvent<{ path: string; options: NavigateOptions }>
 
 // Тот же путь — ничего (страницы, которые читают строку запроса только при открытии, её не теряют). search — путь
 // сравнивается вместе со строкой запроса: смена одного ?id= или ?status= — тоже переход (страницы на useSearch).
-export function navigate(path: string, options: { replace?: boolean; search?: true } = {}) {
+export function navigate(path: string, options: NavigateOptions = {}) {
   if (path === window.location.pathname + (options.search ? window.location.search : '')) return
+  if (!window.dispatchEvent(new CustomEvent(beforeNavigateEvent, { cancelable: true, detail: { path, options } }))) return
   if (options.replace) window.history.replaceState(null, '', path)
   else window.history.pushState(null, '', path)
   window.dispatchEvent(new Event(navigateEvent))

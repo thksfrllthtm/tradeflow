@@ -866,7 +866,8 @@ func TestMarkingCodesShippedTrigger(t *testing.T) {
 	}
 }
 
-// Удаление карго: его передачи, ждущие приёмки, отклонены с причиной «Карго удалён», коды вернулись на склад; принятые
+// Удаление карго (принятое им — уже у импортёра: иначе не удалить): его передачи, ждущие приёмки, отклонены с причиной
+// «Карго удалён», коды вернулись на склад; принятые
 // и отклонённые — у наследника с прежним статусом и кодами. Во всех его передачах — его имя (без имени — email), а не
 // имя наследника; удаление самого наследника сохранённое имя не перезаписывает. Удаление клиента: его передачи — у
 // наследника.
@@ -887,6 +888,10 @@ func TestDeleteUserMarkingShipments(t *testing.T) {
 		t.Fatal(err)
 	}
 	elsewhere := f.ship(client.ID, cargo2.ID, item(a.ID, 5, 1))
+	importer := f.user("importer", "", RoleImporter)
+	if err := repo.AcceptMarkingImporterShipment(ctx, f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 1)), importer.ID, 0, nil, ""); err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := repo.DeleteUser(ctx, cargo.ID, heir.ID); err != nil {
 		t.Fatalf("удаление карго: %v", err)
@@ -1027,6 +1032,8 @@ func TestUpdateUserMarkingShipments(t *testing.T) {
 	update(client.ID, map[string]any{"role": RoleImporter, "disabled_at": nil})
 	status(waiting, MarkingShipmentSent, "")
 	status(waiting2, MarkingShipmentSent, "")
+	// Коды ведёт клиент или поставщик (markingHolder): ниже он снова отправляет.
+	update(client.ID, map[string]any{"role": RoleClient})
 
 	update(cargo.ID, map[string]any{"disabled_at": time.Now()})
 	status(waiting, MarkingShipmentRejected, "Логистика отключена")
@@ -2891,10 +2898,12 @@ func TestUndoMarkingShipmentRowsMissingErased(t *testing.T) {
 
 // Отмена приёмки одновременно с удалением логиста, отключением и сменой роли — без взаимной блокировки; ждущих передач у
 // выбывшего (и у наследника) нет: отмена прошла — снова ждущую строку отклонила система, коды у клиента, или не прошла
-// (ErrNotFound) — строка осталась принятой. Вторая принятая строка на месте, другая ждущая передача отклонена.
+// (ErrNotFound) — строка осталась принятой. Вторая принятая строка на месте, другая ждущая передача отклонена. Удаление
+// раньше отмены — отказ (принятые коды за логистом), ничего не изменено; после отмены — проходит.
 func TestUndoMarkingShipmentConcurrentCargoLeft(t *testing.T) {
 	f := newCommittedShipmentsFixture(t)
-	heir, client := f.user("heir", "", RoleAdmin), f.user("client", "", RoleClient)
+	f.cleanImporterShipments()
+	heir, client, importer := f.user("heir", "", RoleAdmin), f.user("client", "", RoleClient), f.user("importer", "", RoleImporter)
 	for i := range 30 {
 		cargo := f.user(fmt.Sprintf("cargo%d", i), "", RoleCargo)
 		o := f.order(client.ID, true, map[int]int{5: 2, 6: 1, 7: 1})
@@ -2910,9 +2919,18 @@ func TestUndoMarkingShipmentConcurrentCargoLeft(t *testing.T) {
 				change = map[string]any{"role": RoleClient}
 			}
 			left = func() error { _, err := f.repo.UpdateUser(f.ctx, cargo.ID, change); return err }
+		} else if err := f.repo.AcceptMarkingImporterShipment(f.ctx, f.shipImporter(cargo.ID, importer.ID, item(o.ID, 6, 1)), importer.ID, 0, nil, ""); err != nil {
+			t.Fatal(err) // удаляемый: за ним — только коды отменяемой строки 5
 		}
 		errs := together(t,
 			func() error { return f.repo.UndoMarkingShipmentRows(f.ctx, s, cargo.ID, rowsOf(o.ID, 5)) }, left)
+		var held *MarkingCodesHeldError
+		if i%3 == 0 && errors.As(errs[1], &held) {
+			if got := f.shipment(waiting); held.Count != 2 || errs[0] != nil || got.Status != MarkingShipmentSent || got.CargoID != cargo.ID {
+				t.Fatalf("отказ в удалении: %v, ждущая передача %+v", errs, got)
+			}
+			errs[1] = left()
+		}
 		if errs[1] != nil || errs[0] != nil && !errors.Is(errs[0], ErrNotFound) {
 			t.Fatalf("отмена и выбытие логиста (%d): %v", i%3, errs)
 		}
@@ -2932,4 +2950,96 @@ func TestUndoMarkingShipmentConcurrentCargoLeft(t *testing.T) {
 	if err := f.repo.db.Model(&MarkingShipment{}).Where("client_id = ? AND status = ?", client.ID, MarkingShipmentSent).Count(&sent).Error; err != nil || sent != 0 {
 		t.Errorf("ждущих передач: %d, %v", sent, err)
 	}
+}
+
+// Заказ сотрудника с клиентом (markingHolder) на настоящей базе: закрытый клиент не видит (список, доступ, склад) и
+// отправить коды не может; открытый — видит, коды ведёт он, но не создатель, не чужой клиент и не поставщик; закрытый
+// снова — виден, пока его коды в передаче. Логисту клиент заказа назван клиентом. Заказ поставщика ведёт поставщик, его
+// клиенту он закрыт. Клиент сменил роль — владельца кодов нет.
+func TestMarkingStaffOrderHolder(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	importer, client, other := f.user("importer", "Импортёр", RoleImporter), f.user("client", "Клиент Алия", RoleClient), f.user("other", "", RoleClient)
+	supplier, cargo := f.user("supplier", "Поставщик", RoleSupplier), f.user("cargo", "", RoleCargo)
+	setClient := func(id int64) {
+		t.Helper()
+		if err := repo.db.Model(&MarkingFile{}).Where("id = ?", id).Update("client_id", client.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	o := f.order(importer.ID, false, map[int]int{5: 3, 6: 1})
+	setClient(o.ID)
+	sees := func(name string, fileID int64, holder *int64, users map[int64]bool) {
+		t.Helper()
+		access, err := repo.MarkingFileAccess(ctx, fileID)
+		file, fileErr := repo.MarkingFile(ctx, fileID)
+		if err != nil || fileErr != nil || !reflect.DeepEqual(access.Holder, holder) || !reflect.DeepEqual(file.HolderID, holder) {
+			t.Errorf("%s: владелец кодов %v %v, %v %v", name, access.Holder, file.HolderID, err, fileErr)
+		}
+		for user, want := range users {
+			items, err := repo.MarkingFiles(ctx, user, false)
+			if got := slices.ContainsFunc(items, func(item MarkingFileSummary) bool { return item.ID == fileID }); err != nil || got != want {
+				t.Errorf("%s: в списке %d — %v, %v", name, user, got, err)
+			}
+		}
+	}
+	short := func(name string, user, fileID int64) {
+		t.Helper()
+		if err := f.guarded(func() error {
+			_, err := repo.CreateMarkingShipment(ctx, user, cargo.ID, "", []MarkingShipmentItem{item(fileID, 5, 1)})
+			return err
+		}); !errors.Is(err, ErrMarkingStockShort) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	sees("закрыт", o.ID, nil, map[int64]bool{client.ID: false, importer.ID: true, other.ID: false})
+	if got := f.clientStock(client.ID, o.ID); len(got) != 0 {
+		t.Errorf("склад, закрыт: %v", got)
+	}
+	short("закрыт", client.ID, o.ID)
+
+	f.setOpened(o.ID, true)
+	sees("открыт", o.ID, &client.ID, map[int64]bool{client.ID: true, importer.ID: true, other.ID: false, supplier.ID: false})
+	for name, user := range map[string]int64{"создатель": importer.ID, "чужой клиент": other.ID, "поставщик": supplier.ID} {
+		short(name, user, o.ID)
+		if got := f.clientStock(user, o.ID); len(got) != 0 {
+			t.Errorf("склад, %s: %v", name, got)
+		}
+	}
+	s := f.ship(client.ID, cargo.ID, item(o.ID, 5, 2))
+	if err := repo.AddMarkingShipmentItems(ctx, s, client.ID, []MarkingShipmentItem{item(o.ID, 6, 1)}); err != nil {
+		t.Fatalf("досылка: %v", err)
+	}
+	if got := f.clientStock(client.ID, o.ID); !maps.Equal(got, map[int][3]int{5: {1, 2, 0}, 6: {0, 1, 0}}) {
+		t.Errorf("склад клиента: %v", got)
+	}
+	if err := repo.AcceptMarkingShipment(ctx, s, cargo.ID); err != nil {
+		t.Fatal(err)
+	}
+	stock, err := repo.MarkingCargoStock(ctx, cargo.ID)
+	if err != nil || len(stock) != 2 || stock[0].ClientName != "Клиент Алия" || stock[1].ClientName != "Клиент Алия" {
+		t.Errorf("склад логиста: %+v, %v", stock, err)
+	}
+
+	f.setOpened(o.ID, false)
+	sees("закрыт, коды в передаче", o.ID, &client.ID, map[int64]bool{client.ID: true, other.ID: false})
+	short("закрыт, коды в передаче", client.ID, o.ID)
+
+	bySupplier := f.order(supplier.ID, true, map[int]int{5: 2})
+	setClient(bySupplier.ID)
+	sees("заказ поставщика", bySupplier.ID, &supplier.ID, map[int64]bool{supplier.ID: true, client.ID: false})
+	short("клиент заказа поставщика", client.ID, bySupplier.ID)
+	if err := repo.AcceptMarkingShipment(ctx, f.ship(supplier.ID, cargo.ID, item(bySupplier.ID, 5, 1)), cargo.ID); err != nil {
+		t.Fatal(err)
+	}
+	if stock, err = repo.MarkingCargoStock(ctx, cargo.ID); err != nil || len(stock) != 3 || stock[0].ClientName != "Поставщик" {
+		t.Errorf("склад логиста, заказ поставщика: %+v, %v", stock, err)
+	}
+
+	f.setOpened(o.ID, true)
+	if err := repo.db.Exec(`UPDATE users SET role = ? WHERE id = ?`, RoleModerator, client.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	sees("клиент сменил роль", o.ID, nil, map[int64]bool{client.ID: false})
 }

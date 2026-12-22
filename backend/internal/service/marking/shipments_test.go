@@ -39,7 +39,7 @@ func (r *keyFiles) MarkingFile(_ context.Context, id int64) (repository.MarkingF
 		return repository.MarkingFile{}, repository.ErrNotFound
 	}
 	client, opened := int64(1), time.Now()
-	return repository.MarkingFile{ID: id, Name: "Заказ", CreatedBy: &client, MarksOpenedAt: &opened,
+	return repository.MarkingFile{ID: id, Name: "Заказ", CreatedBy: &client, HolderID: &client, MarksOpenedAt: &opened,
 		TableRows: []byte(`[{"sourceRow":5,"cells":{},"stage":"received","marks":1,"applied":true}]`)}, nil
 }
 
@@ -411,11 +411,11 @@ func (r *editFiles) MarkingFile(_ context.Context, id int64) (repository.Marking
 		`{"sourceRow":6,"cells":{"article":{"value":"A6"}},"stage":"received","marks":1}]`)
 	switch id {
 	case 1:
-		return repository.MarkingFile{ID: id, Name: "Заказ", CreatedBy: &client, MarksOpenedAt: &opened, TableRows: rows}, nil
+		return repository.MarkingFile{ID: id, Name: "Заказ", CreatedBy: &client, HolderID: &client, MarksOpenedAt: &opened, TableRows: rows}, nil
 	case 2:
-		return repository.MarkingFile{ID: id, Name: "Закрытый", CreatedBy: &client, TableRows: rows}, nil
+		return repository.MarkingFile{ID: id, Name: "Закрытый", CreatedBy: &client, HolderID: &client, TableRows: rows}, nil
 	case 3:
-		return repository.MarkingFile{ID: id, Name: "Чужой", CreatedBy: &other, MarksOpenedAt: &opened, TableRows: rows}, nil
+		return repository.MarkingFile{ID: id, Name: "Чужой", CreatedBy: &other, HolderID: &other, MarksOpenedAt: &opened, TableRows: rows}, nil
 	}
 	return repository.MarkingFile{}, repository.ErrNotFound
 }

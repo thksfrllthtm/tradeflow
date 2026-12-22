@@ -32,7 +32,7 @@ type MarkingFile struct {
 	// RulesAppliedAt — нажали «Заполнить по правилу»: столбцы правила считаются; NULL — ещё нет (миграция 000084).
 	RulesAppliedAt *time.Time
 	// MarksOpenedAt — маркировки открыты клиенту («Открыть клиенту»); NULL — закрыты (миграция 000087). У неотправленного
-	// заказа всегда NULL.
+	// заказа клиента или поставщика всегда NULL.
 	MarksOpenedAt *time.Time
 	SourceKey     string
 	// Строк проверено программой и отпечатки строк на момент проверки (NULL — проверка до отпечатков или её не было).
@@ -55,6 +55,8 @@ type MarkingFile struct {
 	CreatedByRole string `gorm:"->;-:migration"`
 	AssigneeName  string `gorm:"->;-:migration"`
 	ClientName    string `gorm:"->;-:migration"`
+	// HolderID — владелец кодов заказа (markingHolder); nil — сейчас никто; только чтение (MarkingFile).
+	HolderID *int64 `gorm:"->;-:migration"`
 }
 
 func (MarkingFile) TableName() string { return "marking_files" }
@@ -128,13 +130,27 @@ const markingPeople = `COALESCE(u.role, '') AS created_by_role, COALESCE(NULLIF(
 const markingPeopleJoins = `LEFT JOIN users u ON u.id = f.created_by LEFT JOIN users a ON a.id = f.assignee_id
 	LEFT JOIN users cl ON cl.id = f.client_id`
 
+// markingAuthorRoles — роли OrderAuthorRole списком SQL.
+const markingAuthorRoles = `('` + RoleClient + `', '` + RoleSupplier + `')`
+
+// markingHolder — id владельца кодов заказа (к marking_files AS f): кто наносит коды и отправляет их логистике. Создатель,
+// если он клиент или поставщик; у заказа сотрудника — клиент заказа (client_id), но только когда заказ ему уже виден:
+// маркировки открыты или коды заказа в его передачах логистике. Иначе NULL: черновик сотрудника клиенту не виден. Условие
+// — только здесь: по нему и список, и доступ к заказу, и отметка «Коды нанесены», и отправка.
+const markingHolder = `(SELECT CASE WHEN h.role IN ` + markingAuthorRoles + ` THEN h.id
+	WHEN f.marks_opened_at IS NOT NULL OR EXISTS (SELECT 1 FROM marking_codes hc JOIN marking_shipments hs ON hs.id = hc.shipment_id
+		WHERE hc.file_id = f.id AND hs.client_id = f.client_id)
+	THEN (SELECT hk.id FROM users hk WHERE hk.id = f.client_id AND hk.role = '` + RoleClient + `') END
+	FROM users h WHERE h.id = f.created_by)`
+
 func (r *Repository) CreateMarkingFile(ctx context.Context, file *MarkingFile) error {
 	// checked_rows — NULL (не jsonb null): проверки ещё не было.
 	return r.db.WithContext(ctx).Omit("checked_rows").Create(file).Error
 }
 
 // MarkingFiles — файлы сотрудника userID (importer — ещё закреплённые за ним, все отправленные на модерацию и все заказы
-// импортеров: их он только смотрит); AllUsers (администратор) — файлы всех.
+// импортеров: их он только смотрит; клиенту — и заказы сотрудников, коды которых ведёт он, markingHolder); AllUsers
+// (администратор) — файлы всех.
 // ponytail: без постраничной выдачи — последние 1000 файлов, страница листает их сама по 25; серверная постраничная
 // выдача — когда заказов станет больше 1000.
 func (r *Repository) MarkingFiles(ctx context.Context, userID int64, importer bool) ([]MarkingFileSummary, error) {
@@ -144,7 +160,7 @@ func (r *Repository) MarkingFiles(ctx context.Context, userID int64, importer bo
 	case importer:
 		query = query.Where("f.created_by = ? OR f.assignee_id = ? OR f.sent_count > 0 OR u.role = ?", userID, userID, RoleImporter)
 	default:
-		query = query.Where("f.created_by = ?", userID)
+		query = query.Where("f.created_by = ? OR "+markingHolder+" = ?", userID, userID)
 	}
 	return markingFileSummaries(query)
 }
@@ -208,12 +224,14 @@ func (r *Repository) MarkingClients(ctx context.Context) ([]MarkingClient, error
 	return clients, err
 }
 
-// MarkingAccess — для проверки доступа к файлу: загрузивший и его роль, отправлен ли заказ на модерацию, за кем закреплён.
+// MarkingAccess — для проверки доступа к файлу: загрузивший и его роль, отправлен ли заказ на модерацию, за кем закреплён,
+// владелец кодов (markingHolder; nil — никто).
 type MarkingAccess struct {
 	Owner     int64
 	OwnerRole string
 	Sent      bool
 	Assignee  *int64
+	Holder    *int64
 }
 
 // MarkingFileAccess — доступ к файлу (MarkingAccess); файла нет или загрузивший неизвестен (created_by NULL) —
@@ -224,22 +242,24 @@ func (r *Repository) MarkingFileAccess(ctx context.Context, id int64) (MarkingAc
 		OwnerRole  string
 		SentCount  int
 		AssigneeID *int64
+		HolderID   *int64
 	}
 	err := r.db.WithContext(ctx).Table("marking_files AS f").Joins("LEFT JOIN users u ON u.id = f.created_by").
-		Select("f.created_by, COALESCE(u.role, '') AS owner_role, f.sent_count, f.assignee_id").Where("f.id = ?", id).Find(&rows).Error
+		Select("f.created_by, COALESCE(u.role, '') AS owner_role, f.sent_count, f.assignee_id, "+markingHolder+" AS holder_id").Where("f.id = ?", id).Find(&rows).Error
 	if err != nil {
 		return MarkingAccess{}, err
 	}
 	if len(rows) == 0 || rows[0].CreatedBy == nil {
 		return MarkingAccess{}, ErrNotFound
 	}
-	return MarkingAccess{Owner: *rows[0].CreatedBy, OwnerRole: rows[0].OwnerRole, Sent: rows[0].SentCount > 0, Assignee: rows[0].AssigneeID}, nil
+	return MarkingAccess{Owner: *rows[0].CreatedBy, OwnerRole: rows[0].OwnerRole, Sent: rows[0].SentCount > 0, Assignee: rows[0].AssigneeID,
+		Holder: rows[0].HolderID}, nil
 }
 
 func (r *Repository) MarkingFile(ctx context.Context, id int64) (MarkingFile, error) {
 	var file MarkingFile
 	err := r.db.WithContext(ctx).Table("marking_files AS f").Joins(markingPeopleJoins).
-		Select("f.*, COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name, "+markingPeople).Where("f.id = ?", id).Take(&file).Error
+		Select("f.*, COALESCE(NULLIF(u.name, ''), u.email, '') AS created_by_name, "+markingPeople+", "+markingHolder+" AS holder_id").Where("f.id = ?", id).Take(&file).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return file, ErrNotFound
 	}
@@ -419,12 +439,13 @@ func (r *Repository) NextMarkingBoxNumbers(ctx context.Context, n int) ([]int64,
 	return numbers, nil
 }
 
-// OpenMarkingMarks — открыть маркировки заказа клиенту (marks_opened_at — сейчас), только если заказ на модерации и не
-// менялся с чтения (updated_at — прочитанное значение, условие в самом UPDATE), иначе ErrMarkingChanged. updated_at не
-// меняется: открытие — не правка заказа.
+// OpenMarkingMarks — открыть маркировки заказа клиенту (marks_opened_at — сейчас), только если заказ не менялся с чтения
+// (updated_at — прочитанное значение, условие в самом UPDATE), иначе ErrMarkingChanged. Что заказ клиента на модерации,
+// проверяет сервис по прочитанному: отправка, возврат и отзыв меняют updated_at. Сам updated_at не меняется: открытие —
+// не правка заказа.
 func (r *Repository) OpenMarkingMarks(ctx context.Context, id int64, updatedAt time.Time) error {
 	// UpdateColumn — без автоматического updated_at GORM.
-	result := r.db.WithContext(ctx).Model(&MarkingFile{}).Where("id = ? AND updated_at = ? AND sent_count > 0", id, updatedAt).
+	result := r.db.WithContext(ctx).Model(&MarkingFile{}).Where("id = ? AND updated_at = ?", id, updatedAt).
 		UpdateColumn("marks_opened_at", time.Now())
 	if result.Error == nil && result.RowsAffected == 0 {
 		return ErrMarkingChanged
@@ -511,11 +532,11 @@ func (r *Repository) MarkingSourceKeys(ctx context.Context) (map[string]bool, er
 // MarkMarkingSent — заказ отправлен на модерацию (sent_count = row_count, пометки о возврате нет), только если он не
 // менялся с чтения: updated_at — прочитанное из БД значение (условие в самом UPDATE; каждая запись таблицы, замечаний
 // и проверки ставит updated_at). rows не nil — та же запись ставит таблицу rows и rejected_count = 0 (повторная отправка
-// снимает отклонение строк). Не записано — ErrMarkingChanged (в том числе если файла уже нет).
+// снимает отклонение строк: они снова без решения) и закрывает маркировки клиенту (marks_opened_at). Не записано — ErrMarkingChanged (в том числе если файла уже нет).
 func (r *Repository) MarkMarkingSent(ctx context.Context, id int64, updatedAt time.Time, rows JSON) error {
 	values := map[string]any{"sent_count": gorm.Expr("row_count"), "returned_at": nil, "updated_at": time.Now()}
 	if rows != nil {
-		values["table_rows"], values["rejected_count"] = rows, 0
+		values["table_rows"], values["rejected_count"], values["marks_opened_at"] = rows, 0, nil
 	}
 	result := r.db.WithContext(ctx).Model(&MarkingFile{}).Where("id = ? AND updated_at = ?", id, updatedAt).Updates(values)
 	if result.Error == nil && result.RowsAffected == 0 {
@@ -547,6 +568,8 @@ var (
 	ErrMarkingNotAssignee = errors.New("marking file is not assigned to the user")
 	// ErrMarkingOwnerImporter — заказ загрузил импортер (свой заказ он ведёт сам): не закреплён.
 	ErrMarkingOwnerImporter = errors.New("marking file owner is an importer")
+	// ErrMarkingClientFixed — клиента заказа уже не сменить (SetMarkingClient).
+	ErrMarkingClientFixed = errors.New("marking file client cannot be changed")
 )
 
 // setMarkingAssignee — assignee_id файла (nil — никто), только если выполнено условие where (в самом UPDATE; "" — без
@@ -614,6 +637,29 @@ func (r *Repository) ReleaseMarkingFile(ctx context.Context, id, userID int64) e
 func (r *Repository) AssignMarkingFile(ctx context.Context, id, userID int64) error {
 	return r.setMarkingAssignee(ctx, id, userID, "created_by IS NOT NULL AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = marking_files.created_by AND u.role = ?)",
 		[]any{RoleImporter}, ErrMarkingOwnerImporter)
+}
+
+// SetMarkingClient — клиент заказа clientID (что это действующий клиент, проверяет сервис). Не указанного (или удалённого)
+// клиента ставит всегда; другого вместо указанного — только пока заказ с ним не связан: создал не он сам, маркировки не
+// открыты и ни один код не отправлен (markingHolder и накладные — по client_id). Условие — в самом UPDATE; updated_at
+// меняется: одновременное «Открыть клиенту» прочитало прежнего клиента и получит ErrMarkingChanged. Не изменено: файла
+// нет — ErrNotFound, иначе — ErrMarkingClientFixed.
+func (r *Repository) SetMarkingClient(ctx context.Context, id, clientID int64) error {
+	result := r.db.WithContext(ctx).Model(&MarkingFile{}).Where("id = ?", id).
+		Where(`client_id IS NULL OR client_id IS DISTINCT FROM created_by AND marks_opened_at IS NULL
+			AND NOT EXISTS (SELECT 1 FROM marking_codes c WHERE c.file_id = marking_files.id AND c.shipment_id IS NOT NULL)`).
+		Updates(map[string]any{"client_id": clientID, "updated_at": time.Now()})
+	if result.Error != nil || result.RowsAffected > 0 {
+		return result.Error
+	}
+	var found []int64
+	if err := r.db.WithContext(ctx).Model(&MarkingFile{}).Where("id = ?", id).Pluck("id", &found).Error; err != nil {
+		return err
+	}
+	if len(found) == 0 {
+		return ErrNotFound
+	}
+	return ErrMarkingClientFixed
 }
 
 // DeleteMarkingFile — удалить файл (коды — каскадом); нет — ErrNotFound, есть коды в передаче карго —

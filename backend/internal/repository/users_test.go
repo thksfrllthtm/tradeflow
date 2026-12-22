@@ -3,7 +3,9 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +31,166 @@ func TestCreateSessionDeletesExpiredSessionsFirst(t *testing.T) {
 	if !strings.HasPrefix(insert, `INSERT INTO "sessions"`) {
 		t.Errorf("второй запрос — вставка сессии:\n%s", insert)
 	}
+}
+
+// Удаление сотрудника, за которым коды маркировки, — *MarkingCodesHeldError с их числом, ничего не изменено: логист —
+// принятые (строкой, старым кодом — целой передачей; роль ему уже сменили — тоже) и ждущие импортёра; импортёр —
+// принятые, в обороте и ждущие клиента. Всё передано дальше — удаляются, ждущая логиста строка отклоняется.
+func TestDeleteUserMarkingCodesHeld(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	heir, client := f.user("heir", "", RoleAdmin), f.user("client", "", RoleClient)
+	cargo, importer := f.user("cargo", "", RoleCargo), f.user("importer", "", RoleImporter)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, b := f.order(client.ID, true, map[int]int{5: 2, 6: 1}), f.order(client.ID, true, map[int]int{5: 1})
+	must(repo.db.Model(&MarkingFile{}).Where("id = ?", a.ID).Update("client_id", client.ID).Error)
+	state := func() string {
+		t.Helper()
+		var out string
+		must(repo.db.Raw(`SELECT string_agg(x, chr(10) ORDER BY x) FROM (
+			SELECT u::text AS x FROM users u WHERE id IN @users
+			UNION ALL SELECT m::text FROM marking_files m WHERE id IN @files
+			UNION ALL SELECT c::text FROM marking_codes c WHERE file_id IN @files
+			UNION ALL SELECT s::text FROM marking_shipments s WHERE client_id IN @users
+			UNION ALL SELECT i::text FROM marking_importer_shipments i WHERE cargo_id IN @users
+			UNION ALL SELECT o::text FROM marking_importer_operations o WHERE importer_id IN @users
+			UNION ALL SELECT k::text FROM marking_client_shipments k WHERE importer_id IN @users) AS t`,
+			map[string]any{"users": f.users, "files": []int64{a.ID, b.ID}}).Scan(&out).Error)
+		return out
+	}
+	refused := func(name string, id, want int64) {
+		t.Helper()
+		before := state()
+		_, err := repo.DeleteUser(ctx, id, heir.ID)
+		var held *MarkingCodesHeldError
+		if !errors.As(err, &held) || held.Count != want {
+			t.Fatalf("%s: %v, ждали отказ с %d", name, err, want)
+		}
+		if after := state(); after != before {
+			t.Errorf("%s: изменено\nбыло  %s\nстало %s", name, before, after)
+		}
+	}
+
+	s := f.ship(client.ID, cargo.ID, item(a.ID, 5, 2), item(a.ID, 6, 1))
+	must(repo.DecideMarkingShipmentRows(ctx, s, cargo.ID, rowsOf(a.ID, 5), true, ""))
+	refused("приняты строкой, другая ждёт", cargo.ID, 2)
+	old := f.ship(client.ID, cargo.ID, item(b.ID, 5, 1))
+	must(repo.db.Exec(`UPDATE marking_shipments SET status = 'accepted', decided_at = now() WHERE id = ?`, old).Error)
+	refused("и старым кодом", cargo.ID, 3)
+	must(repo.db.Exec(`UPDATE users SET role = ? WHERE id = ?`, RoleInvoicer, cargo.ID).Error)
+	refused("уже не логист", cargo.ID, 3)
+	must(repo.db.Exec(`UPDATE users SET role = ? WHERE id = ?`, RoleCargo, cargo.ID).Error)
+	sent := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 2), item(b.ID, 5, 1))
+	refused("ждут импортёра", cargo.ID, 3)
+
+	must(repo.AcceptMarkingImporterShipment(ctx, sent, importer.ID, 0, nil, ""))
+	refused("приняты импортёром", importer.ID, 3)
+	f.operate(importer.ID, MarkingOperationCirculate, item(a.ID, 5, 2), item(b.ID, 5, 1))
+	refused("в обороте", importer.ID, 3)
+	f.operate(importer.ID, MarkingOperationHandover, item(b.ID, 5, 1)) // клиента у заказа нет — сразу у клиента
+	refused("часть у клиента без накладной", importer.ID, 2)
+	first := f.handOver(importer.ID, item(a.ID, 5, 1))
+	refused("часть ждёт клиента", importer.ID, 2)
+	must(repo.AcceptMarkingClientShipment(ctx, first, client.ID, 0, nil, ""))
+	second := f.handOver(importer.ID, item(a.ID, 5, 1))
+	refused("последний ждёт клиента", importer.ID, 1)
+	must(repo.AcceptMarkingClientShipment(ctx, second, client.ID, 0, nil, ""))
+
+	for name, id := range map[string]int64{"логист": cargo.ID, "импортёр": importer.ID} {
+		if _, err := repo.DeleteUser(ctx, id, heir.ID); err != nil {
+			t.Errorf("%s, всё передано дальше: %v", name, err)
+		}
+	}
+	if got := f.shipped(a.ID, 6); !slices.Equal(got, []int64{0}) {
+		t.Errorf("ждущая строка удалённого логиста: %v", got)
+	}
+}
+
+// Коды, унаследованные администратором от удалённых раньше логиста и импортёра, удалить его не мешают, а принятые им
+// самим (был логистом) — мешают.
+func TestDeleteUserMarkingCodesInherited(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	heir, heir2, client := f.user("heir", "", RoleAdmin), f.user("heir2", "", RoleAdmin), f.user("client", "", RoleClient)
+	cargo, importer := f.user("cargo", "", RoleCargo), f.user("importer", "", RoleImporter)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := f.order(client.ID, true, map[int]int{5: 3})
+	inherited, own := f.ship(client.ID, cargo.ID, item(a.ID, 5, 2)), f.ship(client.ID, cargo.ID, item(a.ID, 5, 1))
+	must(repo.AcceptMarkingShipment(ctx, inherited, cargo.ID))
+	sent := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 1))
+	must(repo.AcceptMarkingImporterShipment(ctx, sent, importer.ID, 0, nil, ""))
+	must(repo.AcceptMarkingShipment(ctx, own, cargo.ID))
+	// Так передачи переписывало удаление до запрета: один код — у удалённого логиста, один — у удалённого импортёра.
+	must(repo.db.Exec(`UPDATE marking_shipments SET cargo_id = ?, cargo_deleted_name = 'Логист' WHERE id = ?`, heir.ID, inherited).Error)
+	must(repo.db.Exec(`UPDATE marking_importer_shipments SET cargo_id = ?, cargo_deleted_name = 'Логист', importer_id = ?, importer_deleted_name = 'Импортёр' WHERE id = ?`,
+		heir.ID, heir.ID, sent).Error)
+	must(repo.db.Exec(`UPDATE marking_shipments SET cargo_id = ? WHERE id = ?`, heir.ID, own).Error)
+
+	_, err := repo.DeleteUser(ctx, heir.ID, heir2.ID)
+	var held *MarkingCodesHeldError
+	if !errors.As(err, &held) || held.Count != 1 {
+		t.Fatalf("свой код и унаследованные: %v, ждали отказ с 1", err)
+	}
+	must(repo.db.Exec(`UPDATE marking_shipments SET cargo_deleted_name = 'Логист' WHERE id = ?`, own).Error)
+	if _, err := repo.DeleteUser(ctx, heir.ID, heir2.ID); err != nil {
+		t.Errorf("только унаследованные: %v", err)
+	}
+}
+
+// Удаление логиста или импортёра одновременно с его приёмкой: либо принято и удалить нельзя, либо удалён и приёмка не
+// прошла, код — у отправителя; принятых кодов за удалённым не остаётся.
+func TestDeleteUserConcurrentMarkingAccept(t *testing.T) {
+	f := newCommittedShipmentsFixture(t)
+	f.cleanImporterShipments()
+	heir, client, cargo := f.user("heir", "", RoleAdmin), f.user("client", "", RoleClient), f.user("cargo", "", RoleCargo)
+	accepted := 0
+	for i := range 40 {
+		o := f.order(client.ID, true, map[int]int{5: 1})
+		var id int64
+		var user User
+		accept, codes := f.repo.AcceptMarkingShipment, f.shipped
+		if i%2 == 0 {
+			user = f.user(fmt.Sprintf("cargo%d", i), "", RoleCargo)
+			id = f.ship(client.ID, user.ID, item(o.ID, 5, 1))
+		} else {
+			user = f.user(fmt.Sprintf("importer%d", i), "", RoleImporter)
+			if err := f.repo.AcceptMarkingShipment(f.ctx, f.ship(client.ID, cargo.ID, item(o.ID, 5, 1)), cargo.ID); err != nil {
+				t.Fatal(err)
+			}
+			id = f.shipImporter(cargo.ID, user.ID, item(o.ID, 5, 1))
+			codes = f.toImporter
+			accept = func(ctx context.Context, id, importer int64) error {
+				return f.repo.AcceptMarkingImporterShipment(ctx, id, importer, 0, nil, "")
+			}
+		}
+		errs := together(t,
+			func() error { return accept(f.ctx, id, user.ID) },
+			func() error { _, err := f.repo.DeleteUser(f.ctx, user.ID, heir.ID); return err })
+		want := int64(0)
+		var held *MarkingCodesHeldError
+		switch {
+		case errs[0] == nil && errors.As(errs[1], &held) && held.Count == 1:
+			accepted++
+			want = id
+		case errs[1] == nil && (errors.Is(errs[0], ErrNotFound) || errors.Is(errs[0], ErrMarkingShipmentDecided)):
+		default:
+			t.Fatalf("ровно одно должно пройти: приёмка %v, удаление %v", errs[0], errs[1])
+		}
+		if got := codes(o.ID, 5); !slices.Equal(got, []int64{want}) {
+			t.Errorf("код: %v, ждали %d (%v)", got, want, errs)
+		}
+	}
+	t.Logf("приёмка первой: %d из 40", accepted)
 }
 
 // На настоящей базе (TEST_DATABASE_URL, иначе тест пропускается): вход одного сотрудника удаляет
