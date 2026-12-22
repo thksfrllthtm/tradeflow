@@ -59,6 +59,7 @@ type FileRepository interface {
 	// Склад клиента и передачи кодов карго (shipments.go).
 	MarkingStock(ctx context.Context, clientID int64) ([]repository.MarkingStockRow, error)
 	MarkingStockCells(ctx context.Context, ids []int64, nameKey string) ([]repository.MarkingStockCells, error)
+	MarkingOrderBoxes(ctx context.Context, ids []int64) ([]repository.MarkingOrderBox, error)
 	MarkingCargos(ctx context.Context) ([]repository.MarkingCargo, error)
 	CreateMarkingShipment(ctx context.Context, clientID, cargoID int64, requestKey string, items []repository.MarkingShipmentItem) (int64, error)
 	MarkingShipmentByKey(ctx context.Context, clientID int64, key string) (repository.MarkingShipment, error)

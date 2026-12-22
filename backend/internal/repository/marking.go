@@ -126,7 +126,10 @@ type MarkingFileSummary struct {
 
 // markingPeople — роль загрузившего, имена взявшего заказ и клиента (к markingPeopleJoins) для списка и файла.
 const markingPeople = `COALESCE(u.role, '') AS created_by_role, COALESCE(NULLIF(a.name, ''), a.email, '') AS assignee_name,
-	COALESCE(NULLIF(cl.name, ''), cl.email, '') AS client_name`
+	` + markingClientName
+
+// markingClientName — имя (или email) клиента заказа cl; не указан — "".
+const markingClientName = `COALESCE(NULLIF(cl.name, ''), cl.email, '') AS client_name`
 
 // markingPeopleJoins — к marking_files AS f: загрузивший u, взявший a, клиент cl.
 const markingPeopleJoins = `LEFT JOIN users u ON u.id = f.created_by LEFT JOIN users a ON a.id = f.assignee_id

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { CargoStockRow } from './importerShipmentsApi'
 import { MarkingFileSummary, MarkingRow } from './markingApi'
-import { CARGO_STAGE_TITLES, cargoBadge, cargoStageDetails, cargoStages, orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderStages, orderStatus, pageOrder, scopeCounts, stageDetails, waitingRows } from './markingList'
+import { CARGO_STAGE_TITLES, cargoAction, cargoMatches, cargoOrders, cargoStageDetails, cargoStages, cargoState, inCargoTab, orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderStages, orderStatus, pageOrder, scopeCounts, stageDetails, waitingRows } from './markingList'
+import { Shipment, ShipmentItem } from './shipmentsApi'
 
 // waiting по умолчанию — rows − ready (как у неотправленного заказа); задан явно — берётся он.
 const item = (extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
@@ -57,12 +59,6 @@ describe('этапы и статус логистики (cargo)', () => {
       'Принято: 4 из 5 строк · частично: 1', 'У импортёра: 2 из 5 строк · частично: 1', 'Введено в оборот: 1 из 5 строк', 'У клиента: 0 из 5 строк · частично: 2',
     ])
     expect(cargoStageDetails(item({ rows: 1, accepted: 1 }))[0]).toBe('Принято: 1 из 1 строки')
-  })
-
-  it('статус: есть строки, ждущие приёмки, — «Ждёт приёмки: N» (warn), иначе «Принято» (ok)', () => {
-    expect(cargoBadge(item({ cargoWaiting: 3, accepted: 2 }))).toEqual({ tone: 'warn', label: 'Ждёт приёмки: 3' })
-    expect(cargoBadge(item({ cargoWaiting: 0, accepted: 2 }))).toEqual({ tone: 'ok', label: 'Принято' })
-    expect(cargoBadge(item())).toEqual({ tone: 'ok', label: 'Принято' })
   })
 })
 
@@ -280,6 +276,8 @@ describe('orderMatches', () => {
     expect(orderMatches(order, 'семин')).toBe(true)
     expect(orderMatches(item({ name: 'елка.xlsx' }), 'Ёлка')).toBe(true)
     expect(orderMatches(order, '  xlsx  ')).toBe(true)
+    // Номер, скопированный со страницы, — с неразрывным пробелом.
+    expect(orderMatches(item({ name: '№ 86' }), '№\u00A086')).toBe(true)
     expect(orderMatches(order, 'сапоги')).toBe(false)
     expect(orderMatches(order, 'пётр')).toBe(false)
   })
@@ -334,5 +332,93 @@ describe('orderInScope и scopeCounts', () => {
   it('счётчики списков', () => {
     expect(scopeCounts(orders, 8)).toEqual({ mine: 2, free: 1, all: 5 })
     expect(scopeCounts([], 8)).toEqual({ mine: 0, free: 0, all: 0 })
+  })
+})
+
+describe('cargoOrders: заказы логиста', () => {
+  const line = (fileId: number, sourceRow: number, status: ShipmentItem['status'], extra: Partial<ShipmentItem> = {}): ShipmentItem =>
+    ({ fileId, fileName: `заказ ${fileId}.xlsx`, sourceRow, name: 'Ботинки', article: `A-${fileId}${sourceRow}`, sizes: '36-1', count: 8, status, ...extra })
+  const bill = (id: number, day: number, clientName: string, items: ShipmentItem[]): Shipment => ({
+    id, status: 'sent', note: '', clientId: 1, clientName, cargoId: 7, cargoName: 'Карго', cargoDeleted: false, rejectedBySystem: false, codeCount: 8 * items.length,
+    createdAt: `2026-12-${day}T10:00:00Z`, decidedAt: null, items,
+  })
+  const stock = (fileId: number, sourceRow: number, extra: Partial<CargoStockRow>): CargoStockRow => ({
+    fileId, fileName: '', fileCreatedAt: '', clientName: '', sourceRow, name: '', article: '', sizes: '', atCargo: 0, sent: 0, accepted: 0, ...extra,
+  })
+  const returned = { boxes: null, count: 3, note: 'Не та модель', bySystem: false, at: '' }
+
+  it('ждущие приёмки — первыми, дальше как у сервера; в накладных заказа — только его строки', () => {
+    const orders = cargoOrders([item({ id: 3 }), item({ id: 2 }), item({ id: 1 })],
+      [bill(12, 12, 'Alina', [line(1, 1, 'sent'), line(2, 1, 'accepted')]), bill(11, 11, 'Alina', [line(3, 1, 'accepted')])], [])
+    expect(orders.map((order) => order.fileId)).toEqual([1, 3, 2])
+    expect(orders[0].bills.map((one) => [one.id, one.items.length])).toEqual([[12, 1]])
+  })
+
+  it('строку отклонили и прислали снова — не отклонена; последней накладной отклонена — отклонена', () => {
+    const resent = (status: ShipmentItem['status']) => cargoOrders([item({ rows: 1 })], [bill(12, 12, 'Alina', [line(1, 1, status)]), bill(11, 11, 'Alina', [line(1, 1, 'rejected')])], [])[0]
+    expect([resent('sent'), resent('accepted'), resent('rejected')].map((order) => [order.waiting, order.rejected])).toEqual([[1, 0], [0, 0], [0, 1]])
+    // Дослали в более раннюю накладную, которая ещё ждёт.
+    expect(cargoOrders([item()], [bill(12, 12, 'Alina', [line(1, 1, 'rejected')]), bill(11, 11, 'Alina', [line(1, 1, 'sent')])], [])[0]).toMatchObject({ waiting: 1, rejected: 0 })
+  })
+
+  it('накладная от поставщика: клиент — из заказа, поставщик — отправитель', () => {
+    expect(cargoOrders([item({ clientName: 'Волкова' })], [bill(12, 12, 'KNR', [line(1, 1, 'sent')]), bill(11, 11, 'Волкова', [line(1, 2, 'sent')])], [])[0])
+      .toMatchObject({ client: 'Волкова', senders: ['KNR'] })
+  })
+
+  it('отклонено всё — заказа в списке сервера нет, он собран из накладной; клиент — orderClient, без него — отправитель', () => {
+    const [order] = cargoOrders([], [bill(12, 12, 'KNR', [line(5, 1, 'rejected', { orderClient: 'Ким' }), line(5, 2, 'rejected')])], [])
+    expect(order).toMatchObject({ fileId: 5, name: 'заказ 5.xlsx', client: 'Ким', senders: ['KNR'], rows: 2, rejected: 2, file: undefined })
+    expect(cargoState(order, 'all')).toEqual({ tone: 'error', label: 'Отклонено' })
+    expect(cargoAction(order, 'all')).toBeNull()
+    expect(cargoOrders([], [bill(12, 12, 'KNR', [line(5, 1, 'rejected')])], [])[0]).toMatchObject({ client: 'KNR', senders: [] })
+  })
+
+  it('строк всего — вместе с отклонёнными, которых сервер в заказе не считает', () => {
+    const [order] = cargoOrders([item({ rows: 1 })], [bill(12, 12, 'Alina', [line(1, 1, 'accepted'), line(1, 2, 'rejected')])], [stock(1, 1, { atCargo: 8 })])
+    expect(order.rows).toBe(2)
+    expect(cargoState(order, 'all').label).toBe('Принято: 1')
+    expect(cargoState(order, 'rejected').label).toBe('Отклонено: 1')
+  })
+
+  it('статус, действие и вкладки: ждёт одна строка, вернул импортёр — другую', () => {
+    const [order] = cargoOrders([item({ rows: 3 })], [bill(12, 12, 'Alina', [line(1, 1, 'sent'), line(1, 2, 'accepted'), line(1, 3, 'accepted')])],
+      [stock(1, 2, { atCargo: 3, accepted: 5, returned }), stock(1, 3, { atCargo: 8 }), stock(9, 1, { atCargo: 1 })])
+    expect(order.toSend).toEqual([{ index: 0, sourceRow: 2, count: 3 }, { index: 1, sourceRow: 3, count: 8 }])
+    expect([cargoState(order, 'all').label, cargoState(order, 'send').label]).toEqual(['Ждёт приёмки: 1', 'Вернул импортёр: 1'])
+    expect(cargoState(order, 'gone').label).toBe('У импортёра: 1')
+    expect((['take', 'send', 'gone', 'rejected', 'all'] as const).map((tab) => [inCargoTab(order, tab), cargoAction(order, tab)]))
+      .toEqual([[true, 'take'], [true, 'send'], [true, null], [false, null], [true, 'take']])
+  })
+
+  it('приоритет статуса: убираем то, что важнее, — виден следующий; тоны', () => {
+    // Семь строк: ждёт, вернул импортёр, у логиста, ждёт импортёра, у импортёра, в обороте, у клиента; восьмая отклонена.
+    const statuses = ['sent', 'accepted', 'accepted', 'accepted', 'accepted', 'accepted', 'accepted', 'rejected'] as const
+    const rows = [stock(1, 2, { atCargo: 8, returned }), stock(1, 3, { atCargo: 8 }), stock(1, 4, { sent: 8 }), stock(1, 5, { accepted: 8 }), stock(1, 6, { accepted: 8 }), stock(1, 7, { accepted: 8 })]
+    const state = (from: number, file: Partial<MarkingFileSummary> = { circulated: 2, handed: 1 }) => cargoState(cargoOrders([item({ rows: 7, ...file })],
+      [bill(12, 12, 'Alina', statuses.map((status, at) => line(1, at + 1, at === 0 && from > 0 ? 'accepted' : status)))], rows.filter((row) => row.sourceRow > from))[0], 'all')
+    expect(state(0)).toEqual({ tone: 'warn', label: 'Ждёт приёмки: 1' })
+    // toSend — и возвращённая строка, и обычная, но статус считает только возвращённую.
+    expect(state(1)).toEqual({ tone: 'error', label: 'Вернул импортёр: 1' })
+    expect(state(2)).toEqual({ tone: 'ok', label: 'Принято: 1' })
+    expect(state(3)).toEqual({ tone: 'ok', label: 'Отправлено импортёру: 1' })
+    expect(state(4)).toEqual({ tone: 'ok', label: 'У импортёра: 1' })
+    expect(state(5)).toEqual({ tone: 'ok', label: 'Введено в оборот: 1' })
+    expect(state(6, { circulated: 1, handed: 1 })).toEqual({ tone: 'ok', label: 'У клиента: 1' })
+    expect(state(7, {})).toEqual({ tone: 'error', label: 'Отклонено: 1' })
+  })
+
+  it('статус после отправки — где строки ближе всего к логисту', () => {
+    const state = (file: Partial<MarkingFileSummary>, row: Partial<CargoStockRow>) => cargoState(cargoOrders([item({ rows: 2, ...file })], [], [stock(1, 1, row), stock(1, 2, { accepted: 8 })])[0], 'all').label
+    expect(state({}, { sent: 8 })).toBe('Отправлено импортёру: 1')
+    expect(state({ circulated: 1 }, { accepted: 8 })).toBe('У импортёра: 1')
+    expect(state({ circulated: 2, handed: 1 }, { accepted: 8 })).toBe('Введено в оборот: 1')
+    expect(state({ circulated: 2, handed: 2 }, { accepted: 8 })).toBe('У клиента')
+  })
+
+  it('поиск: клиент, отправитель, файл, накладная, артикул, код строки и одной коробки', () => {
+    const [order] = cargoOrders([item({ clientName: 'Сёмин' })], [bill(86, 12, 'KNR', [line(1, 1, 'sent', { article: 'K23-08', boxCode: '15271-003' })])], [])
+    for (const query of ['', 'семин', 'knr', 'заказ.xlsx', '86', '№ 86', '№86', 'k23-08', '15271', '15271-003', ' 15271-003-002 ']) expect(cargoMatches(order, query), query).toBe(true)
+    for (const query of ['87', '15271-004', '15271-0031']) expect(cargoMatches(order, query), query).toBe(false)
   })
 })

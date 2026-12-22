@@ -63,11 +63,11 @@ describe('AppHeader: поставщик', () => {
 })
 
 describe('AppHeader: карго', () => {
-  it('в шапке только «Маркировки» (текущая), «Приёмка» и профиль: без «Главной», групп разделов и «Справочника»', () => {
+  it('в шапке только «Маркировки» (текущая) и профиль: без «Приёмки», «Главной», групп разделов и «Справочника»', () => {
     render(<AppHeader user={user('cargo')} section="marking" onLogout={() => {}} />)
 
     const links = within(screen.getByRole('navigation', { name: 'Разделы' })).getAllByRole('link')
-    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['Маркировки', '/marking'], ['Приёмка', '/marking/acceptance']])
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['Маркировки', '/marking']])
     expect(screen.getByRole('link', { name: 'Маркировки' }).getAttribute('aria-current')).toBe('page')
     expect(screen.queryByRole('link', { name: 'Главная' })).toBeNull()
     expect(screen.queryByRole('button', { name: /Коды ТН ВЭД|Инструменты|Администрирование/ })).toBeNull()
@@ -104,6 +104,6 @@ describe('AppHeader: импортер', () => {
   it.each(['admin', 'invoicer', 'moderator', 'client', 'cargo', 'supplier'] as const)('%s не видит приёмку импортёра', (role) => {
     render(<AppHeader user={user(role)} section="home" onLogout={() => {}} />)
 
-    expect(screen.queryAllByRole('link', { name: 'Приёмка' }).map((link) => link.getAttribute('href'))).toEqual(role === 'cargo' || role === 'client' ? ['/marking/acceptance'] : [])
+    expect(screen.queryAllByRole('link', { name: 'Приёмка' }).map((link) => link.getAttribute('href'))).toEqual(role === 'client' ? ['/marking/acceptance'] : [])
   })
 })

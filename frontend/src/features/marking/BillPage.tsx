@@ -122,7 +122,7 @@ const SAVED_FIELDS = [{ key: 'article', title: 'Артикул' }, { key: 'name'
 
 // Накладная в «Приёмке» — страница того же вида, что страница заказа (MarkingPage): шапка с путём и решением, таблица строк
 // на весь экран (только чтение), нижняя строка. kind — другая сторона («Логистика · 575»), back — адрес списка, decision — решение
-// получателя (логисту — ничего: решает он в заказе), children — сообщения страницы под шапкой. Другая накладная — другой key.
+// получателя (логисту — ничего: решает он в «Маркировках»), children — сообщения страницы под шапкой. Другая накладная — другой key.
 export function BillPage({ bill, kind, back, decision, locked, reload, error, setError, children }: {
   bill: Bill; kind: string; back: string; decision?: DecisionSide; locked: boolean
   reload: () => Promise<void>; error: string; setError: (text: string) => void; children?: ReactNode
@@ -165,7 +165,7 @@ export function BillPage({ bill, kind, back, decision, locked, reload, error, se
   return <section className="directory-page mk-page mk-file-page mk-bill" aria-label="Передача" tabIndex={-1}>
     <header className="mk-head">
       <div className="mk-head-file">
-        <BackLink href={back} search>Приёмка</BackLink>
+        <BackLink href={back} search>{decision ? 'Приёмка' : 'Все заказы'}</BackLink>
         <div className="mk-head-title">
           <span className="mk-head-kind">{kind}</span>
           <h1>Накладная № {id}</h1>

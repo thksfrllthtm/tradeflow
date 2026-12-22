@@ -71,6 +71,12 @@
   .mkl-bills-pin .mkl-accept-col { position: sticky; right: 0; box-shadow: -1px 0 var(--xl-grid); }
   .mkl-bills-pin td.mkl-accept-col { z-index: 1; background: var(--tf-card); }
 }
+/* Список логиста (CargoOrders): четыре этапа — таблица шире, столбец действия закрепляется раньше (1080px и поля страницы). */
+.mkl-cargo { min-width: 1080px; }
+@media (max-width: 1130px) {
+  :where(.mkl-cargo).mkl-bills-pin .mkl-accept-col { position: sticky; right: 0; box-shadow: -1px 0 var(--xl-grid); }
+  :where(.mkl-cargo).mkl-bills-pin td.mkl-accept-col { z-index: 1; background: var(--tf-card); }
+}
 @media (max-width: 760px) {
   .mkl-bills .mkl-accept-col { width: 94px; padding-inline: 4px; }
   .mkl-accept-col button { padding-inline: 4px; }

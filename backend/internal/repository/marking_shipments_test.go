@@ -1610,6 +1610,62 @@ func TestMarkingStockCells(t *testing.T) {
 	}
 }
 
+// Список передач логиста: ждущие приёмки — раньше решённых, внутри — новые сверху; у клиента — просто новые сверху.
+func TestMarkingShipmentsWaitingFirst(t *testing.T) {
+	f := newShipmentsFixture(t)
+	client, cargo := f.user("client", "", RoleClient).ID, f.user("cargo", "", RoleCargo).ID
+	o := f.order(client, true, map[int]int{5: 4})
+	var ids [4]int64
+	for i := range ids {
+		ids[i] = f.ship(client, cargo, item(o.ID, 5, 1))
+	}
+	for _, id := range []int64{ids[1], ids[3]} {
+		if err := f.repo.AcceptMarkingShipment(f.ctx, id, cargo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for isCargo, want := range map[bool][]int64{true: {ids[2], ids[0], ids[3], ids[1]}, false: {ids[3], ids[2], ids[1], ids[0]}} {
+		user := client
+		if isCargo {
+			user = cargo
+		}
+		list, err := f.repo.MarkingShipments(f.ctx, user, isCargo)
+		got := []int64{}
+		for _, shipment := range list {
+			got = append(got, shipment.ID)
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("логист %v: %v, %v; ждали %v", isCargo, got, err, want)
+		}
+	}
+}
+
+// Коробки и клиент заказов для передач логиста: клиент — как ClientName списка файлов; номер строки и «Коробок» — по
+// строке, один sourceRow дважды — последняя; заказ без строк — одной строкой, заказа нет — ничего.
+func TestMarkingOrderBoxes(t *testing.T) {
+	f := newShipmentsFixture(t)
+	owner, client := f.user("supplier", "Поставщик", RoleSupplier).ID, f.user("client", "Клиент Алия", RoleClient)
+	file := func(clientID *int64, table string) int64 {
+		t.Helper()
+		file := MarkingFile{Name: "заказ.xlsx", Sheets: JSON(`["Sheet1"]`), Sheet: "Sheet1", TableRows: JSON(table), Remarks: JSON("[]"), CheckAI: JSON("{}"), CreatedBy: &owner, ClientID: clientID}
+		if err := f.repo.CreateMarkingFile(f.ctx, &file); err != nil {
+			t.Fatal(err)
+		}
+		return file.ID
+	}
+	a := file(&client.ID, `[{"sourceRow":5,"boxNo":1,"cells":{"boxes":{"value":"1"}}},{"sourceRow":5,"boxNo":15271,"cells":{"boxes":{"value":"2"}}},{"sourceRow":6,"cells":null}]`)
+	empty, unset := file(&client.ID, `[]`), file(nil, `[{"sourceRow":5,"cells":{}}]`)
+	got, err := f.repo.MarkingOrderBoxes(f.ctx, []int64{a, empty, unset, -1})
+	want := []MarkingOrderBox{{a, "Клиент Алия", 5, 15271, "2"}, {a, "Клиент Алия", 6, 0, ""}, {empty, "Клиент Алия", 0, 0, ""}, {unset, "", 5, 0, ""}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("%+v, %v; ждали %+v", got, err, want)
+	}
+	items, err := f.repo.MarkingFilesByID(f.ctx, []int64{a})
+	if err != nil || len(items) != 1 || items[0].ClientName != got[0].ClientName {
+		t.Errorf("клиент в списке файлов: %+v, %v", items, err)
+	}
+}
+
 // Строки и коды логиста на настоящей базе. MarkingCargoShipments — передачи логиста по id без отклонённых целиком
 // (частично отклонённая остаётся, решение строки — в items), fileID — только передачи со строками заказа; чужие — нет.
 // MarkingRowsCodes, MarkingCodePaths и MarkingRowsProgress с cargoID — только коды его передач (код другого логиста и

@@ -377,16 +377,70 @@ func sameShipmentItems(stored repository.JSON, items []repository.MarkingShipmen
 	return same, nil
 }
 
-// Shipments — передачи клиента userID (в виде для клиента, clientShipment), а при cargo — адресованные карго userID;
-// новые сверху.
+// Shipments — передачи клиента userID (в виде для клиента, clientShipment), а при cargo — адресованные карго userID,
+// с кодом коробок и клиентом заказа у позиций (cargoShipmentItems); новые сверху, у карго сначала ждущие приёмки.
 func (s *Service) Shipments(ctx context.Context, userID int64, cargo bool) ([]repository.MarkingShipment, error) {
 	shipments, err := s.files.MarkingShipments(ctx, userID, cargo)
-	if !cargo {
-		for i := range shipments {
-			shipments[i] = clientShipment(shipments[i])
+	if err != nil {
+		return nil, err
+	}
+	if cargo {
+		return shipments, s.cargoShipmentItems(ctx, shipments)
+	}
+	for i := range shipments {
+		shipments[i] = clientShipment(shipments[i])
+	}
+	return shipments, nil
+}
+
+// cargoShipmentItem — позиция передачи в списке логиста: BoxCode — код коробок строки (rowBox), OrderClient — клиент
+// заказа, как в списке заказов; у отклонённой позиции — "": заказ логисту уже закрыт. Только для ответа: в снимке
+// передачи их нет.
+type cargoShipmentItem struct {
+	repository.MarkingShipmentItem
+	BoxCode     string `json:"boxCode"`
+	OrderClient string `json:"orderClient"`
+}
+
+// cargoShipmentItems — дополняет позиции передач shipments (с решением по строке, shipmentItems), на месте, до
+// cargoShipmentItem; заказа или строки уже нет — "".
+func (s *Service) cargoShipmentItems(ctx context.Context, shipments []repository.MarkingShipment) error {
+	lists := make([][]cargoShipmentItem, len(shipments))
+	var ids []int64
+	for i, shipment := range shipments {
+		items, err := shipmentItems(shipment)
+		if err != nil {
+			return fmt.Errorf("read marking shipment items: %w", err)
+		}
+		lists[i] = make([]cargoShipmentItem, len(items))
+		for j, item := range items {
+			lists[i][j].MarkingShipmentItem = item
+			ids = append(ids, item.FileID)
 		}
 	}
-	return shipments, err
+	slices.Sort(ids)
+	orders, err := s.files.MarkingOrderBoxes(ctx, slices.Compact(ids))
+	if err != nil {
+		return err
+	}
+	clients, boxes := map[int64]string{}, make(map[shipmentItemKey]string, len(orders))
+	for _, row := range orders {
+		clients[row.FileID] = row.ClientName
+		boxes[shipmentItemKey{row.FileID, row.SourceRow}] = rowBox(Row{BoxNo: row.BoxNo, Cells: map[string]Cell{"boxes": {Value: row.Boxes}}})
+	}
+	for i, items := range lists {
+		for j := range items {
+			item := &items[j]
+			item.BoxCode = boxes[shipmentItemKey{item.FileID, item.SourceRow}]
+			if item.Status != repository.MarkingShipmentRejected {
+				item.OrderClient = clients[item.FileID]
+			}
+		}
+		if shipments[i].Items, err = json.Marshal(items); err != nil {
+			return fmt.Errorf("encode marking shipment items: %w", err)
+		}
+	}
+	return nil
 }
 
 // FileShipments — передачи со строками заказа id для администратора, новые сверху, с отклонёнными: в том же виде, что

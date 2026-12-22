@@ -34,7 +34,9 @@ var (
 	shipmentKeys = []string{"cargoDeleted", "cargoId", "cargoName", "changedAt", "clientId", "clientName", "codeCount", "createdAt", "decidedAt", "id", "items", "note",
 		"rejectedBySystem", "status"}
 	shipmentItemKeys = []string{"article", "bySystem", "count", "decidedAt", "fileId", "fileName", "name", "note", "sizes", "sourceRow", "status"}
-	stockKeys        = []string{"accepted", "article", "fileCreatedAt", "fileId", "fileName", "name", "sent", "sizes", "sourceRow", "stock"}
+	// cargoItemKeys — ещё ключи позиций в списке передач логиста.
+	cargoItemKeys = []string{"boxCode", "orderClient"}
+	stockKeys     = []string{"accepted", "article", "fileCreatedAt", "fileId", "fileName", "name", "sent", "sizes", "sourceRow", "stock"}
 )
 
 // setCells — ячейки field строк заказа id (номер строки → значение).
@@ -106,8 +108,10 @@ func decodeShipment(t *testing.T, response *httptest.ResponseRecorder, code int)
 	return decodeShipmentJSON(t, response.Body.Bytes())
 }
 
-func decodeShipmentJSON(t *testing.T, raw []byte) shipmentResponse {
+// decodeShipmentJSON — передача из ответа raw; extra — ключи позиций сверх shipmentItemKeys.
+func decodeShipmentJSON(t *testing.T, raw []byte, extra ...string) shipmentResponse {
 	t.Helper()
+	itemKeys := slices.Sorted(slices.Values(slices.Concat(shipmentItemKeys, extra)))
 	if keys := jsonKeys(t, raw); !slices.Equal(keys, shipmentKeys) {
 		t.Errorf("ключи передачи %v", keys)
 	}
@@ -116,7 +120,7 @@ func decodeShipmentJSON(t *testing.T, raw []byte) shipmentResponse {
 	}
 	json.Unmarshal(raw, &items)
 	for _, item := range items.Items {
-		if keys := jsonKeys(t, item); !slices.Equal(keys, shipmentItemKeys) {
+		if keys := jsonKeys(t, item); !slices.Equal(keys, itemKeys) {
 			t.Errorf("ключи позиции %v", keys)
 		}
 	}
@@ -127,8 +131,8 @@ func decodeShipmentJSON(t *testing.T, raw []byte) shipmentResponse {
 	return out
 }
 
-// shipmentList — GET /api/marking/shipments от server: 200, передачи по контракту.
-func shipmentList(t *testing.T, server *Server) []shipmentResponse {
+// shipmentList — GET /api/marking/shipments от server: 200, передачи по контракту (extra — как у decodeShipmentJSON).
+func shipmentList(t *testing.T, server *Server, extra ...string) []shipmentResponse {
 	t.Helper()
 	response := markingGet(server, "/api/marking/shipments")
 	var body struct {
@@ -139,7 +143,7 @@ func shipmentList(t *testing.T, server *Server) []shipmentResponse {
 	}
 	out := []shipmentResponse{}
 	for _, raw := range body.Shipments {
-		out = append(out, decodeShipmentJSON(t, raw))
+		out = append(out, decodeShipmentJSON(t, raw, extra...))
 	}
 	return out
 }
@@ -320,7 +324,7 @@ func TestMarkingShipmentsForeign(t *testing.T) {
 	if list := shipmentList(t, other); len(list) != 0 {
 		t.Errorf("чужой карго видит передачи: %+v", list)
 	}
-	if list := shipmentList(t, as(repo, shipCargo, repository.RoleCargo)); len(list) != 1 || list[0].ID != 1 {
+	if list := shipmentList(t, as(repo, shipCargo, repository.RoleCargo), cargoItemKeys...); len(list) != 1 || list[0].ID != 1 {
 		t.Errorf("карго: %+v", list)
 	}
 	if list := shipmentList(t, as(repo, shipClient, repository.RoleClient)); len(list) != 1 || list[0].ID != 1 || list[0].ClientID != shipClient {
@@ -872,7 +876,7 @@ func TestMarkingShipmentSystemFlagsHTTP(t *testing.T) {
 		t.Errorf("признаки: %s", response.Body.String())
 	}
 	// Ответы карго — как в базе.
-	if cargo := shipmentList(t, as(repo, shipCargo, repository.RoleCargo)); len(cargo) != 1 || !cargo[0].RejectedBySystem || cargo[0].CargoID != shipCargo {
+	if cargo := shipmentList(t, as(repo, shipCargo, repository.RoleCargo), cargoItemKeys...); len(cargo) != 1 || !cargo[0].RejectedBySystem || cargo[0].CargoID != shipCargo {
 		t.Errorf("карго: %+v", cargo)
 	}
 
@@ -1106,6 +1110,50 @@ func TestMarkingAcceptedListHTTP(t *testing.T) {
 	repo.files[id].MarksOpenedAt = nil
 	check("клиент, маркировки закрыты", client, map[int]path{}, [2]int{0, 0})
 	check("администратор, маркировки закрыты", admin, accepted, [2]int{1, 1})
+}
+
+// Список передач логиста: у позиции — код коробок строки, как в накладной, и клиент заказа, как в списке заказов; нет
+// «Коробок» — код пуст, заказ удалён — пусто оба; у отклонённой позиции (и у ждущей в отклонённой целиком передаче, как
+// у старого кода) клиента нет, код коробок есть. У клиента этих ключей нет (shipmentList), снимок передачи не меняется.
+func TestMarkingCargoShipmentItems(t *testing.T) {
+	repo, id := shipmentOrder(t)
+	gone := secondShipmentOrder(t, repo, "удалён.xlsx")
+	repo.files[id].ClientID, repo.files[gone].ClientID = new(shipStranger), new(shipStranger)
+	for _, file := range []int64{id, gone} {
+		setCells(t, repo, file, "boxes", map[int]string{5: "3", 6: ""})
+	}
+	ship(t, repo, id, fmt.Sprintf(`[{"fileId":{file},"sourceRow":5,"count":2},{"fileId":{file},"sourceRow":6,"count":1},{"fileId":%d,"sourceRow":5,"count":1}]`, gone))
+	box := fmt.Sprintf("%d-003", storedRows(t, repo, id)[5].BoxNo)
+	delete(repo.files, gone)
+	before := shipState(repo)
+
+	cargo := as(repo, shipCargo, repository.RoleCargo)
+	shipmentList(t, cargo, cargoItemKeys...)
+	check := func(name, format string) {
+		t.Helper()
+		var body struct {
+			Shipments []struct {
+				Items []struct{ BoxCode, OrderClient string }
+			}
+		}
+		if err := json.Unmarshal(markingGet(cargo, "/api/marking/shipments").Body.Bytes(), &body); err != nil || len(body.Shipments) != 1 {
+			t.Fatalf("%v: %+v", err, body)
+		}
+		if got, want := fmt.Sprint(body.Shipments[0].Items), fmt.Sprintf(format, box); got != want {
+			t.Errorf("%s: позиции %s, ждали %s", name, got, want)
+		}
+	}
+	check("ждёт", "[{%s Другой клиент} { Другой клиент} { }]")
+	if list := shipmentList(t, as(repo, shipClient, repository.RoleClient)); len(list) != 1 {
+		t.Errorf("список клиента: %+v", list)
+	}
+	if shipState(repo) != before {
+		t.Error("чтение изменило передачи")
+	}
+	decodeShipment(t, markingSend(cargo, http.MethodPost, shipmentPath(1, "reject"), fmt.Sprintf(`{"note":"брак","rows":[{"fileId":%d,"sourceRow":5}]}`, id)), http.StatusOK)
+	check("строка отклонена", "[{%s } { Другой клиент} { }]")
+	repo.shipments[0].Status = repository.MarkingShipmentRejected
+	check("отклонена целиком", "[{%s } { } { }]")
 }
 
 // secondShipmentOrder — ещё один заказ name клиента 1 в repo, готовый к отправке: строка 5 — 6 кодов, 6 — 4, коды

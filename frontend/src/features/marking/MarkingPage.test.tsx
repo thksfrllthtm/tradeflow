@@ -11893,6 +11893,9 @@ describe('MarkingPage: логистика (cargo)', () => {
   const importerByKey = vi.mocked(importerShipmentsApi.byKey)
   const accept = vi.mocked(shipmentsApi.accept)
   const reject = vi.mocked(shipmentsApi.reject)
+  const boxes = vi.mocked(shipmentsApi.boxes)
+  const undo = vi.mocked(shipmentsApi.undo)
+  const importerRecall = vi.mocked(importerShipmentsApi.recall)
   // Кодов у строк файла: 2 — 2, 3 — 2, 4 — 3, 5 — 4.
   const MARKS: Record<number, number> = { 2: 2, 3: 2, 4: 3, 5: 4 }
   const path = (shipped: number, importer = 0, circulated = 0, handed = 0) => ({ shipped, accepted: importer, importer, circulated, handed })
@@ -11917,7 +11920,26 @@ describe('MarkingPage: логистика (cargo)', () => {
   const opsLabels = (sourceRow: number) => [...(tableRow(sourceRow).querySelector('td.mk-ops') as HTMLElement).querySelectorAll('a, button')].map((el) => el.getAttribute('aria-label'))
   const toImporterButton = (n: number) => screen.getByRole('button', { name: `Отправить строку ${n} импортёру` }) as HTMLButtonElement
   const sendDialog = (title: string) => screen.getByRole('dialog', { name: `Отправить импортёру · ${title}` })
-  const cards = () => [...sidePanel('Передачи').querySelectorAll('li.mk-transfer')] as HTMLElement[]
+  const allCards = () => [...sidePanel('Передачи').querySelectorAll('li.mk-transfer')] as HTMLElement[]
+  // Накладные — со ссылкой на файл накладной; остальные карточки логиста — его передачи импортёру.
+  const isBill = (card: HTMLElement) => card.querySelector('.mk-transfer-waybill') !== null
+  const cards = () => allCards().filter(isBill)
+  const importerCards = () => allCards().filter((card) => !isBill(card))
+  const buttonNames = (card: HTMLElement) => within(card).queryAllByRole('button')
+    .map((button) => button.getAttribute('aria-label') ?? button.querySelector('.btn-swap > [aria-hidden="false"]')?.textContent ?? button.textContent)
+  const cardButtons = () => allCards().flatMap((card) => within(card).queryAllByRole('button')) as HTMLButtonElement[]
+  // «Принять» на карточке накладной и её окно приёмки.
+  const acceptButton = (id: number) => within(sidePanel('Передачи')).queryByRole('button', { name: `Принять накладную № ${id}` }) as HTMLButtonElement | null
+  const billDialog = (id = 5) => screen.getByRole('dialog', { name: `Принять накладную № ${id}` })
+  const boxChecks = (id = 5) => within(billDialog(id)).getAllByRole('checkbox') as HTMLInputElement[]
+  // Главная кнопка окна: «Принять…» или «Отклонить накладную».
+  const submit = (name: string | RegExp = /^(Принять|Отклонить)/, id = 5) => within(billDialog(id)).getByRole('button', { name }) as HTMLButtonElement
+  const note = () => within(billDialog()).getByLabelText('Причина') as HTMLTextAreaElement
+  // Щелчок «Принять» на карточке и ожидание коробок (по умолчанию коды коробок не известны: у строки одна отметка).
+  async function openAccept(user: Ev, id = 5) {
+    await user.click(acceptButton(id)!)
+    await waitFor(() => expect(boxChecks(id).length).toBeGreaterThan(0))
+  }
   const rowBox = (n: number) => screen.getByRole('checkbox', { name: `Выбрать строку ${n}` }) as HTMLInputElement
   const bar = () => screen.getByRole('group', { name: 'Выбранные строки' })
   const barItems = () => [...bar().querySelectorAll('a, button')].map((el) => el.getAttribute('aria-label')
@@ -11941,6 +11963,7 @@ describe('MarkingPage: логистика (cargo)', () => {
     shipments.mockResolvedValue([waiting, acceptedShipment])
     accept.mockResolvedValue({} as Shipment)
     reject.mockResolvedValue({} as Shipment)
+    boxes.mockResolvedValue([])
     importers.mockResolvedValue([{ id: 30, name: 'Импортёр Алма' }])
   })
   afterEach(() => window.history.replaceState(null, '', '/'))
@@ -11974,6 +11997,18 @@ describe('MarkingPage: логистика (cargo)', () => {
   })
 
   describe('только чтение', () => {
+    it('в шапке — клиент заказа; клиента нет — только «Заказ на маркировку»; не логисту — без клиента', async () => {
+      const kind = () => document.querySelector('.mk-head-kind')?.textContent
+      await openFile(order(mixedPath, { clientId: 9, clientName: 'L044' }), cargo)
+      expect(kind()).toBe('Заказ на маркировку · L044')
+      cleanup()
+      await openFile(order(mixedPath), cargo)
+      expect(kind()).toBe('Заказ на маркировку')
+      cleanup()
+      await openFile(order(mixedPath, { clientId: 9, clientName: 'L044' }))
+      expect(kind()).toBe('Заказ на маркировку')
+    })
+
     it('нет пути, действий шапки, вкладок «Вопросы» и «Замечания»; панель открыта на «Передачах»; нет плашки статуса и времени сохранения', async () => {
       // Неотправленный заказ: клиенту здесь были бы «Черновик» и время сохранения.
       await openFile(sample({ updatedAt: new Date(2026, 10, 28, 14, 32).toISOString(), clientId: 9, clientName: 'L044' }), cargo)
@@ -12028,84 +12063,101 @@ describe('MarkingPage: логистика (cargo)', () => {
   })
 
   describe('вкладка «Передачи»', () => {
-    it('карточка — клиент вместо логистики, только строки этого заказа; у ждущей строки «Принять» и «Отклонить», у принятой, чьи коды ещё у него, — «Отменить приёмку»; одна ждущая — без «Принять всё оставшееся»', async () => {
-      shipments.mockResolvedValue([shipment({ id: 5, items: [item(12, 3, 2, 'sent'), item(20, 2, 5, 'sent')] }), acceptedShipment])
+    it('карточка — клиент вместо логистики, номер накладной, только строки этого заказа; ждёт приёмки — одна «Принять» на накладную, коды принятой ещё у него — «Отменить приёмку»; «Отозвать накладную» нет', async () => {
+      shipments.mockResolvedValue([shipment({ id: 5, items: [item(12, 3, 2, 'sent'), item(12, 5, 1, 'sent'), item(20, 2, 5, 'sent')] }), acceptedShipment])
       await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(cards()).toHaveLength(2))
       const [sent, done] = cards()
 
       expect(sent.querySelector('.mk-transfer-cargo')?.textContent).toBe('ИП Сёмин')
-      expect(sent.querySelectorAll('.mk-transfer-items > li')).toHaveLength(1)
-      expect(within(sent).getAllByRole('button').map((button) => button.textContent)).toEqual(['Принять', 'Отклонить'])
+      expect(sent.querySelector('.mk-transfer-time')?.textContent).toBe(`Накладная № 5Отправлено ${dateTimeText('2026-12-15T10:00:00Z')}`)
+      expect(sent.querySelectorAll('.mk-transfer-items > li')).toHaveLength(2)
+      expect(within(sent).getAllByRole('button').map((button) => button.textContent)).toEqual(['Принять'])
+      expect(buttonNames(sent)).toEqual(['Принять накладную № 5'])
       expect(within(sent).getByRole('link', { name: 'Скачать накладную' }).getAttribute('href')).toBe('/api/marking/shipments/5/waybill.xlsx')
-      expect(within(done).queryAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Отменить приёмку: строка 3 накладной № 4'])
+      await waitFor(() => expect(buttonNames(done)).toEqual(['Отменить приёмку накладной № 4']))
       expect(within(done).getByRole('link', { name: 'Скачать накладную' })).toBeTruthy()
     })
 
-    it('«Принять» — accept(передача, [строка]); после — передачи, склад и заказ заново, статус строки — «Принято»', async () => {
+    it('порядок карточек: ждущие накладные, передачи импортёру, решённые накладные — даже если решённая новее', async () => {
+      shipments.mockResolvedValue([acceptedShipment, waiting])
+      await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(allCards()).toHaveLength(3))
+      expect(allCards().map((card) => card.querySelector('.badge')?.textContent)).toEqual(['Ждёт приёмки', 'Ждёт импортёра', 'Принято'])
+    })
+
+    it('«Принять» → окно → accept(накладная, [строка]) без недостачи; после — передачи, склад и заказ заново, окно закрыто, статус строки — «Принято»', async () => {
       const { user } = await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(cards()).toHaveLength(2))
       await waitFor(() => expect(stageBadge(3).textContent).toBe('Ждёт приёмки'))
 
+      await openAccept(user)
+      expect(accept).not.toHaveBeenCalled()
       shipments.mockResolvedValue([shipment({ id: 5, items: [item(12, 3, 2, 'accepted')] }), acceptedShipment])
       stock.mockResolvedValue([...mixedStock(), stockRow(3, 2)])
-      await user.click(within(cards()[0]).getByRole('button', { name: /^Принять:/ }))
+      await user.click(submit('Принять'))
 
-      expect(accept).toHaveBeenCalledTimes(1)
-      expect(accept).toHaveBeenCalledWith(5, [{ fileId: 12, sourceRow: 3, count: 2 }])
+      expect(accept.mock.calls).toEqual([[5, [{ fileId: 12, sourceRow: 3, count: 2 }], undefined]])
+      expect(reject).not.toHaveBeenCalled()
       await waitFor(() => expect(file).toHaveBeenCalledTimes(2))
       expect(shipments).toHaveBeenCalledTimes(2)
       expect(stock).toHaveBeenCalledTimes(2)
       await waitFor(() => expect(stageBadge(3).textContent).toBe('Принято'))
-      expect(within(cards()[0]).queryByRole('button', { name: /^Принять:/ })).toBeNull()
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(acceptButton(5)).toBeNull()
     })
 
-    it('«Принять всё оставшееся» — строки всех ждущих позиций ЭТОГО заказа (не без rows: в передаче есть строки других заказов)', async () => {
-      shipments.mockResolvedValue([shipment({ id: 6, items: [item(12, 3, 2, 'sent'), item(20, 2, 5, 'sent'), item(12, 4, 3, 'sent'), item(12, 5, 4, 'accepted')] })])
+    it('принимаются все ждущие строки ЭТОГО заказа (не без rows: в накладной есть строки других заказов), решённых и чужих в окне нет', async () => {
+      shipments.mockResolvedValue([shipment({ id: 6, items: [item(12, 3, 2, 'sent', 'Кеды'), item(20, 2, 5, 'sent', 'Чужие'), item(12, 4, 3, 'sent', 'Сапоги'), item(12, 5, 4, 'accepted', 'Туфли')] })])
       const { user } = await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(cards()).toHaveLength(1))
 
-      await user.click(within(cards()[0]).getByRole('button', { name: 'Принять всё оставшееся' }))
+      await openAccept(user, 6)
+      expect(within(billDialog(6)).getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['Кеды · A-1 · 36-40', 'Сапоги · A-1 · 36-40'])
+      await user.click(submit('Принять', 6))
 
-      expect(accept).toHaveBeenCalledTimes(1)
-      expect(accept.mock.calls[0]).toEqual([6, [{ fileId: 12, sourceRow: 3, count: 2 }, { fileId: 12, sourceRow: 4, count: 3 }]])
+      expect(accept.mock.calls).toEqual([[6, [{ fileId: 12, sourceRow: 3, count: 2 }, { fileId: 12, sourceRow: 4, count: 3 }], undefined]])
+      expect(reject).not.toHaveBeenCalled()
     })
 
-    it('«Отклонить» — окно причины; «Отмена» — ничего; причина — reject(передача, причина, [строка])', async () => {
+    it('ничего не приехало — «Отклонить накладную»: причина обязательна; «Отмена» — ничего; иначе — reject(накладная, причина, [строка])', async () => {
       const { user } = await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(cards()).toHaveLength(2))
 
-      await user.click(within(cards()[0]).getByRole('button', { name: /^Отклонить:/ }))
-      let box = screen.getByRole('dialog', { name: 'Отклонить строку передачи' })
-      expect((within(box).getByRole('button', { name: 'Отклонить' }) as HTMLButtonElement).disabled).toBe(true)
-      await user.click(within(box).getByRole('button', { name: 'Отмена' }))
+      await openAccept(user)
+      await user.click(boxChecks()[0])
+      await user.clear(note())
+      expect(submit('Отклонить накладную').disabled).toBe(true)
+      await user.click(within(billDialog()).getByRole('button', { name: 'Отмена' }))
       expect(screen.queryByRole('dialog')).toBeNull()
       expect(reject).not.toHaveBeenCalled()
 
-      await user.click(within(cards()[0]).getByRole('button', { name: /^Отклонить:/ }))
-      box = screen.getByRole('dialog', { name: 'Отклонить строку передачи' })
-      await user.type(within(box).getByLabelText('Причина'), '  Брак ')
-      await user.click(within(box).getByRole('button', { name: 'Отклонить' }))
+      await openAccept(user)
+      await user.click(boxChecks()[0])
+      await user.clear(note())
+      await user.type(note(), '  Брак ')
+      shipments.mockResolvedValue([shipment({ id: 5, status: 'rejected', note: 'Брак', items: [item(12, 3, 2, 'rejected')] }), acceptedShipment])
+      await user.click(submit('Отклонить накладную'))
 
-      expect(reject).toHaveBeenCalledWith(5, 'Брак', [{ fileId: 12, sourceRow: 3, count: 2 }])
+      expect(reject.mock.calls).toEqual([[5, 'Брак', [{ fileId: 12, sourceRow: 3, count: 2 }]]])
       expect(accept).not.toHaveBeenCalled()
       await waitFor(() => expect(file).toHaveBeenCalledTimes(2))
-      expect(screen.queryByRole('dialog')).toBeNull()
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     })
 
-    it('пока идёт решение — «Принять» и «Отклонить» недоступны во всех карточках', async () => {
-      shipments.mockResolvedValue([waiting, shipment({ id: 6, items: [item(12, 4, 3, 'sent')] })])
+    it('пока идёт запрос по накладной — кнопки недоступны во всех карточках', async () => {
+      shipments.mockResolvedValue([waiting, shipment({ id: 6, items: [item(12, 5, 4, 'sent')] }), shipment({ id: 4, status: 'accepted', items: [item(12, 4, 3, 'accepted')] })])
       let done: (value: Shipment) => void = () => undefined
-      accept.mockReturnValue(new Promise((resolve) => { done = resolve }))
+      undo.mockReturnValue(new Promise((resolve) => { done = resolve }))
       const { user } = await openFile(order(mixedPath), cargo)
-      await waitFor(() => expect(cards()).toHaveLength(2))
+      const names = ['Принять накладную № 5', 'Принять накладную № 6', 'Отозвать', 'Отменить приёмку накладной № 4']
+      await waitFor(() => expect(allCards().flatMap(buttonNames)).toEqual(names))
 
-      await user.click(within(cards()[0]).getByRole('button', { name: /^Принять:/ }))
+      await user.click(screen.getByRole('button', { name: 'Отменить приёмку накладной № 4' }))
 
-      const decideButtons = () => cards().flatMap((card) => within(card).getAllByRole('button')) as HTMLButtonElement[]
-      expect(decideButtons().map((button) => button.disabled)).toEqual([true, true, true, true])
+      expect(cardButtons().map((button) => button.disabled)).toEqual([true, true, true, true])
       await act(async () => done({} as Shipment))
-      await waitFor(() => expect(decideButtons().every((button) => !button.disabled)).toBe(true))
+      await waitFor(() => expect(cardButtons().map((button) => button.disabled)).toEqual([false, false, false, false]))
     })
 
     it('после решения заказ вернул 404 (строк логиста в нём не осталось) — переход в список заказов', async () => {
@@ -12113,29 +12165,33 @@ describe('MarkingPage: логистика (cargo)', () => {
       await waitFor(() => expect(cards()).toHaveLength(2))
       file.mockRejectedValue(Object.assign(new Error('Не найдено'), { status: 404 }))
 
-      await user.click(within(cards()[0]).getByRole('button', { name: /^Отклонить:/ }))
-      await user.type(within(screen.getByRole('dialog', { name: 'Отклонить строку передачи' })).getByLabelText('Причина'), 'Брак')
-      await user.click(within(screen.getByRole('dialog', { name: 'Отклонить строку передачи' })).getByRole('button', { name: 'Отклонить' }))
+      await openAccept(user)
+      await user.click(boxChecks()[0])
+      await user.click(submit('Отклонить накладную'))
 
       await waitFor(() => expect(window.location.pathname).toBe('/marking'))
+      expect(reject).toHaveBeenCalledTimes(1)
     })
 
-    it('ошибка решения — текст ошибки, всё перечитано; заказ 404 — «Файл не найден», остаёмся на адресе заказа', async () => {
+    it('ошибка решения — текст ошибки в окне, всё перечитано; заказ 404 — «Файл не найден», остаёмся на адресе заказа', async () => {
       const { user } = await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(cards()).toHaveLength(2))
       accept.mockRejectedValue(Object.assign(new Error('Строка уже решена'), { status: 409 }))
 
-      await user.click(within(cards()[0]).getByRole('button', { name: /^Принять:/ }))
+      await openAccept(user)
+      await user.click(submit())
 
-      expect(await screen.findByText('Строка уже решена')).toBeTruthy()
+      expect((await within(billDialog()).findByRole('alert')).textContent).toBe('Строка уже решена')
       await waitFor(() => expect(file).toHaveBeenCalledTimes(2))
       expect(shipments).toHaveBeenCalledTimes(2)
+      expect(stock).toHaveBeenCalledTimes(2)
       cleanup()
 
-      await openFile(order(mixedPath), cargo)
+      const again = await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(cards()).toHaveLength(2))
       file.mockRejectedValue(Object.assign(new Error('Не найдено'), { status: 404 }))
-      await userEvent.setup().click(within(cards()[0]).getByRole('button', { name: /^Принять:/ }))
+      await openAccept(again.user)
+      await again.user.click(submit())
 
       expect(await screen.findByText(/^Файл не найден/)).toBeTruthy()
       expect(window.location.pathname).toBe('/marking/12')
@@ -12152,7 +12208,7 @@ describe('MarkingPage: логистика (cargo)', () => {
     afterEach(() => { delete (Element.prototype as Partial<Element>).scrollIntoView; localStorage.removeItem('marking.sideHidden') })
     const rail = () => document.querySelector('.mk-side-rail')
 
-    it('скрытая панель раскрыта на «Передачах», прокручена карточка этой накладной; после решения по строке — не ещё раз', async () => {
+    it('скрытая панель раскрыта на «Передачах», прокручена карточка этой накладной; после решения по другой накладной — не ещё раз', async () => {
       localStorage.setItem('marking.sideHidden', '1')
       window.history.replaceState(null, '', '/marking/12?bill=4')
       const { user } = await openFile(order(mixedPath), cargo)
@@ -12162,10 +12218,26 @@ describe('MarkingPage: логистика (cargo)', () => {
       // Выбор «скрыть панель» — человека: переход из «Приёмки» его не стирает.
       expect(localStorage.getItem('marking.sideHidden')).toBe('1')
 
-      await user.click(within(cards()[0]).getByRole('button', { name: /^Принять:/ }))
+      await openAccept(user)
+      shipments.mockResolvedValue([shipment({ id: 5, status: 'accepted', items: [item(12, 3, 2, 'accepted')] }), acceptedShipment])
+      await user.click(submit())
       await waitFor(() => expect(shipments).toHaveBeenCalledTimes(2))
-      await waitFor(() => expect((within(cards()[0]).getByRole('button', { name: /^Принять:/ }) as HTMLButtonElement).disabled).toBe(false))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
       expect(scrolled).toHaveLength(1)
+    })
+
+    it('приняли саму эту накладную — карточка ушла вниз, под карточки импортёра, второй раз к ней не прокручено', async () => {
+      window.history.replaceState(null, '', '/marking/12?bill=5')
+      const { user } = await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(allCards()).toHaveLength(3))
+      expect(scrolled).toEqual([allCards()[0]])
+
+      await openAccept(user)
+      shipments.mockResolvedValue([shipment({ id: 5, status: 'accepted', items: [item(12, 3, 2, 'accepted')] }), acceptedShipment])
+      await user.click(submit())
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(allCards().map((card) => card.querySelector('.badge')?.textContent)).toEqual(['Ждёт импортёра', 'Принято', 'Принято'])
+      expect(scrolled).toEqual([allCards()[1]])
     })
 
     it('без ?bill= — скрытая панель остаётся скрытой, открытая ни к чему не прокручена', async () => {
@@ -12369,76 +12441,50 @@ describe('MarkingPage: логистика (cargo)', () => {
     })
   })
 
-  describe('приехало не всё, отмена приёмки, возврат от импортёра', () => {
-    const boxes = vi.mocked(shipmentsApi.boxes)
-    const undo = vi.mocked(shipmentsApi.undo)
-    const importerRecall = vi.mocked(importerShipmentsApi.recall)
-    // Коробок у строк файла: 2 и 3 — по две, 4 — одна, 5 — не указано.
-    const BOXES: Record<number, string> = { 2: '2', 3: '2', 4: '1', 5: '' }
-    const boxed = () => {
-      const base = order(mixedPath)
-      return { ...base, rows: base.rows.map((row) => ({ ...row, cells: { ...row.cells, boxes: cell('', BOXES[row.sourceRow], 'ok') } })) }
-    }
-    const missingButton = () => screen.getByRole('button', { name: 'Приехало не всё: строка 2 накладной № 5' })
-    const missingDialog = () => screen.getByRole('dialog', { name: 'Приехало не всё · строка 2' })
-    const boxChecks = () => within(missingDialog()).getAllByRole('checkbox') as HTMLInputElement[]
-    const submit = (name: string | RegExp = /^Принять/) => within(missingDialog()).getByRole('button', { name }) as HTMLButtonElement
-    const note = () => within(missingDialog()).getByLabelText('Причина') as HTMLTextAreaElement
-    const undoButton = () => screen.queryByRole('button', { name: 'Отменить приёмку: строка 3 накладной № 4' }) as HTMLButtonElement | null
+  describe('окно приёмки, отмена приёмки, передачи импортёру', () => {
+    // Отметки коробок (у строки — своя, над ними).
+    const codeChecks = () => within(billDialog()).getAllByRole('checkbox', { name: /^15272-/ }) as HTMLInputElement[]
+    const undoButton = () => screen.queryByRole('button', { name: 'Отменить приёмку накладной № 4' }) as HTMLButtonElement | null
     const recallLabels = () => screen.queryAllByRole('button', { name: /^Вернуть строку \d+ от импортёра$/ }).map((button) => button.getAttribute('aria-label'))
 
     async function openBoxed() {
       boxes.mockResolvedValue([{ fileId: 12, sourceRow: 3, boxes: [{ code: '15272-001', count: 1 }, { code: '15272-002', count: 1 }] }])
-      const opened = await openFile(boxed(), cargo)
+      const opened = await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(cards()).toHaveLength(2))
       await waitFor(() => expect(stageBadge(3).textContent).toBe('Ждёт приёмки'))
       return opened
     }
     async function openMissing() {
       const opened = await openBoxed()
-      await opened.user.click(missingButton())
-      await waitFor(() => expect(boxChecks()).toHaveLength(2))
+      await openAccept(opened.user)
+      expect(codeChecks()).toHaveLength(2)
       return opened
     }
 
-    it('«Приехало не всё» — только у ждущей строки, где больше одной коробки; «Отозвать накладную» у логиста нет', async () => {
-      shipments.mockResolvedValue([shipment({ id: 5, items: [item(12, 3, 2, 'sent'), item(12, 4, 3, 'sent'), item(12, 5, 4, 'sent'), item(12, 2, 2, 'accepted')] })])
-      await openFile(boxed(), cargo)
-      await waitFor(() => expect(cards()).toHaveLength(1))
-      expect(screen.getAllByRole('button', { name: /^Приехало не всё/ })).toEqual([missingButton()])
-      expect(screen.queryByRole('button', { name: /^Отозвать накладную/ })).toBeNull()
-    })
-
-    it('«Принять» — в один клик: без окна и без запроса коробок, в запросе нет недостачи', async () => {
-      const { user } = await openBoxed()
-      await user.click(screen.getByRole('button', { name: 'Принять: строка 2 накладной № 5' }))
-      expect(screen.queryByRole('dialog')).toBeNull()
-      expect(boxes).not.toHaveBeenCalled()
-      expect(accept.mock.calls).toEqual([[5, [{ fileId: 12, sourceRow: 3, count: 2 }]]])
-    })
-
-    it('окно: все коробки отмечены; ничего не снято, снято всё или пустая причина — принять нельзя; иначе — accept с неприехавшими коробками и причиной', async () => {
+    it('окно: все коробки отмечены, причины нет — принять можно; снято всё — «Отклонить накладную»; пустая причина — нельзя; иначе — accept с неприехавшими коробками и причиной', async () => {
       const { user } = await openMissing()
-      expect(boxes).toHaveBeenCalledWith(5)
-      expect(boxChecks().map((box) => [box.closest('label')?.textContent, box.checked])).toEqual([['15272-001 · 1 код', true], ['15272-002 · 1 код', true]])
-      expect(submit('Принять 2 из 2').disabled).toBe(true)
+      expect(boxes.mock.calls).toEqual([[5]])
+      expect(codeChecks().map((box) => [box.closest('label')?.textContent, box.checked])).toEqual([['15272-001', true], ['15272-002', true]])
+      expect(submit('Принять 2 коробки').disabled).toBe(false)
+      expect(within(billDialog()).queryByLabelText('Причина')).toBeNull()
+
+      await user.click(codeChecks()[0])
       expect(note().value).toBe('Не приехала')
+      await user.click(codeChecks()[1])
+      expect(submit('Отклонить накладную').disabled).toBe(false)
 
-      await user.click(boxChecks()[0])
-      await user.click(boxChecks()[1])
-      expect(submit('Принять 0 из 2').disabled).toBe(true)
-      expect(within(missingDialog()).getByText('Не приехало ничего — закройте окно и нажмите «Отклонить»')).toBeTruthy()
-
-      await user.click(boxChecks()[0])
+      await user.click(codeChecks()[0])
       expect(submit('Принять 1 из 2').disabled).toBe(false)
       await user.clear(note())
       expect(submit().disabled).toBe(true)
       await user.type(note(), '   ')
       expect(submit().disabled).toBe(true)
       await user.type(note(), 'Осталась в Урумчи ')
+      shipments.mockResolvedValue([shipment({ id: 5, status: 'accepted', items: [{ ...item(12, 3, 2, 'accepted'), missing: 1 }] }), acceptedShipment])
       await user.click(submit())
 
       expect(accept.mock.calls).toEqual([[5, [{ fileId: 12, sourceRow: 3, count: 2, missingBoxes: ['15272-002'] }], 'Осталась в Урумчи']])
+      expect(reject).not.toHaveBeenCalled()
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
       await waitFor(() => expect(file).toHaveBeenCalledTimes(2))
       expect([shipments.mock.calls.length, stock.mock.calls.length]).toEqual([2, 2])
@@ -12448,22 +12494,24 @@ describe('MarkingPage: логистика (cargo)', () => {
       let fail: (reason: Error) => void = () => undefined
       accept.mockReturnValueOnce(new Promise((_, rejectWith) => { fail = rejectWith }))
       const { user } = await openMissing()
-      await user.click(boxChecks()[1])
+      await user.click(codeChecks()[1])
       await user.clear(note())
       await user.type(note(), 'Потеряли')
       await user.click(submit())
 
-      expect((within(missingDialog()).getByRole('button', { name: 'Отмена' }) as HTMLButtonElement).disabled).toBe(true)
+      expect((within(billDialog()).getByRole('button', { name: 'Отмена' }) as HTMLButtonElement).disabled).toBe(true)
+      expect([submit().disabled, note().disabled, ...boxChecks().map((box) => box.disabled)]).toEqual([true, true, true, true, true])
       await user.keyboard('{Escape}')
-      expect(missingDialog()).toBeTruthy()
+      expect(billDialog()).toBeTruthy()
 
       await act(async () => fail(Object.assign(new Error('Клиент изменил строку'), { status: 409 })))
-      expect((await within(missingDialog()).findByRole('alert')).textContent).toBe('Клиент изменил строку')
+      expect((await within(billDialog()).findByRole('alert')).textContent).toBe('Клиент изменил строку')
       expect(screen.getAllByText('Клиент изменил строку')).toHaveLength(1)
       await waitFor(() => expect(submit().disabled).toBe(false))
-      expect(boxChecks().map((box) => box.checked)).toEqual([true, false])
+      expect(codeChecks().map((box) => box.checked)).toEqual([true, false])
       expect(note().value).toBe('Потеряли')
 
+      shipments.mockResolvedValue([shipment({ id: 5, status: 'accepted', items: [item(12, 3, 2, 'accepted')] }), acceptedShipment])
       await user.click(submit())
       expect(accept).toHaveBeenCalledTimes(2)
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -12472,20 +12520,20 @@ describe('MarkingPage: логистика (cargo)', () => {
     it('коробки не загрузились — ошибка и «Повторить»; принять нельзя, пока их нет', async () => {
       const { user } = await openBoxed()
       boxes.mockRejectedValueOnce(new Error('Сервер недоступен'))
-      await user.click(missingButton())
-      expect((await within(missingDialog()).findByRole('alert')).textContent).toContain('Сервер недоступен')
+      await user.click(acceptButton(5)!)
+      expect((await within(billDialog()).findByRole('alert')).textContent).toContain('Сервер недоступен')
       expect(submit().disabled).toBe(true)
 
-      await user.click(within(missingDialog()).getByRole('button', { name: 'Повторить' }))
-      await waitFor(() => expect(boxChecks()).toHaveLength(2))
-      expect(within(missingDialog()).queryByRole('alert')).toBeNull()
+      await user.click(within(billDialog()).getByRole('button', { name: 'Повторить' }))
+      await waitFor(() => expect(codeChecks()).toHaveLength(2))
+      expect(within(billDialog()).queryByRole('alert')).toBeNull()
       expect(boxes).toHaveBeenCalledTimes(2)
     })
 
     // Снять вторую коробку, вписать причину и принять: первый ответ сервера — 409.
     async function conflict(user: Ev) {
       accept.mockRejectedValueOnce(Object.assign(new Error('Клиент изменил строку'), { status: 409 }))
-      await user.click(boxChecks()[1])
+      await user.click(codeChecks()[1])
       await user.clear(note())
       await user.type(note(), 'Потеряли')
       await user.click(submit())
@@ -12497,10 +12545,11 @@ describe('MarkingPage: логистика (cargo)', () => {
       boxes.mockResolvedValue([{ fileId: 12, sourceRow: 3, boxes: ['15272-001', '15272-002', '15272-003'].map((code) => ({ code, count: 1 })) }])
       await conflict(user)
 
-      await waitFor(() => expect(boxChecks().map((box) => box.checked)).toEqual([true, false, true]))
+      await waitFor(() => expect(codeChecks().map((box) => box.checked)).toEqual([true, false, true]))
       expect(note().value).toBe('Потеряли')
-      expect(within(missingDialog()).getByRole('alert').textContent).toBe('Клиент изменил строку')
+      expect(within(billDialog()).getByRole('alert').textContent).toBe('Клиент изменил строку')
       await waitFor(() => expect(submit('Принять 2 из 3').disabled).toBe(false))
+      shipments.mockResolvedValue([shipment({ id: 5, status: 'accepted', items: [{ ...item(12, 3, 3, 'accepted'), missing: 1 }] }), acceptedShipment])
       await user.click(submit())
 
       expect(accept.mock.calls.map(([, rows]) => rows?.[0].count)).toEqual([2, 3])
@@ -12508,13 +12557,16 @@ describe('MarkingPage: логистика (cargo)', () => {
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     })
 
-    it('409: снятой коробки в накладной больше нет — отметок не осталось, принять нельзя', async () => {
+    it('409: снятой коробки в накладной больше нет — снятых отметок не осталось: причины нет, повтор — без недостачи и с новым count', async () => {
       const { user } = await openMissing()
       shipments.mockResolvedValue([shipment({ id: 5, items: [item(12, 3, 1, 'sent')] }), acceptedShipment])
       boxes.mockResolvedValue([{ fileId: 12, sourceRow: 3, boxes: [{ code: '15272-001', count: 1 }] }])
       await conflict(user)
-      await waitFor(() => expect(boxChecks().map((box) => box.checked)).toEqual([true]))
-      expect(submit('Принять 1 из 1').disabled).toBe(true)
+      await waitFor(() => expect(codeChecks().map((box) => box.checked)).toEqual([true]))
+      await waitFor(() => expect(submit('Принять 1 коробку').disabled).toBe(false))
+      expect(within(billDialog()).queryByLabelText('Причина')).toBeNull()
+      await user.click(submit())
+      expect(accept).toHaveBeenLastCalledWith(5, [{ fileId: 12, sourceRow: 3, count: 1 }], undefined)
     })
 
     it.each([
@@ -12531,15 +12583,15 @@ describe('MarkingPage: логистика (cargo)', () => {
     it('409, и новые коробки не загрузились — «Повторить»; принять нельзя; после повтора отметка и причина целы', async () => {
       const { user } = await openMissing()
       boxes.mockRejectedValueOnce(new Error('Сервер недоступен'))
-      shipments.mockResolvedValue([shipment({ id: 5, items: [item(12, 3, 2, 'sent')] }), acceptedShipment])
+      shipments.mockResolvedValue([shipment({ id: 5, changedAt: '2026-12-15T12:30:00Z', items: [item(12, 3, 2, 'sent')] }), acceptedShipment])
       await conflict(user)
 
-      const again = await within(missingDialog()).findByRole('button', { name: 'Повторить' })
-      expect(within(missingDialog()).getAllByRole('alert').map((alert) => alert.querySelector('.alert-body')?.textContent)).toEqual(['Сервер недоступен', 'Клиент изменил строку'])
+      const again = await within(billDialog()).findByRole('button', { name: 'Повторить' })
+      expect(within(billDialog()).getAllByRole('alert').map((alert) => alert.querySelector('.alert-body')?.textContent)).toEqual(['Сервер недоступен', 'Клиент изменил строку'])
       expect(submit().disabled).toBe(true)
 
       await user.click(again)
-      await waitFor(() => expect(boxChecks().map((box) => box.checked)).toEqual([true, false]))
+      await waitFor(() => expect(codeChecks().map((box) => box.checked)).toEqual([true, false]))
       expect(note().value).toBe('Потеряли')
       expect(submit('Принять 1 из 2').disabled).toBe(false)
     })
@@ -12548,14 +12600,14 @@ describe('MarkingPage: логистика (cargo)', () => {
     it.each([[3, 0, true], [2, 0, false], [0, 0, false], [2, 1, true], [1, 1, false]])('«Отменить приёмку» — пока все принятые коды у логиста: у него %i из 3, не приехало %i — %s', async (atCargo, missing, seen) => {
       stock.mockResolvedValue([stockRow(4, atCargo)])
       shipments.mockResolvedValue([shipment({ id: 4, status: 'accepted', decidedAt: '2026-12-16T09:00:00Z', items: [{ ...item(12, 4, 3, 'accepted'), missing }] })])
-      await openFile(boxed(), cargo)
+      await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(stageBadge(4).textContent).toBe('Принято'))
       expect(cards()).toHaveLength(1)
       expect(undoButton() !== null).toBe(seen)
     })
 
     it('«Отменить приёмку» → подтверждение → undo, всё перечитано, строка снова ждёт; «Не отменять» — запроса нет', async () => {
-      file.mockResolvedValue(boxed())
+      file.mockResolvedValue(order(mixedPath))
       undo.mockResolvedValue({} as Shipment)
       const user = userEvent.setup()
       render(<ConfirmProvider><MarkingPage user={cargo} fileId={12} onLogout={() => undefined} /></ConfirmProvider>)
@@ -12575,12 +12627,40 @@ describe('MarkingPage: логистика (cargo)', () => {
 
       expect(undo.mock.calls).toEqual([[4, [{ fileId: 12, sourceRow: 4 }]]])
       await waitFor(() => expect(stageBadge(4).textContent).toBe('Ждёт приёмки'))
+      expect(acceptButton(4)).not.toBeNull()
       expect([file.mock.calls.length, shipments.mock.calls.length, stock.mock.calls.length]).toEqual([2, 2, 2])
       expect(undoButton()).toBeNull()
     })
 
+    it('«Отменить приёмку» — одна на накладную: все её строки, чьи коды ещё у логиста, одним запросом', async () => {
+      stock.mockResolvedValue([stockRow(2, 2), stockRow(4, 3), stockRow(5, 1, 3)])
+      undo.mockResolvedValue({} as Shipment)
+      const { user } = await openBoxed()
+      await waitFor(() => expect(undoButton()).not.toBeNull())
+      expect(screen.getAllByRole('button', { name: /^Отменить приёмку/ })).toHaveLength(1)
+
+      await user.click(undoButton()!)
+      expect(confirmSpy).toHaveBeenLastCalledWith('Отменить приёмку строк: 2?')
+      expect(undo.mock.calls).toEqual([[4, [{ fileId: 12, sourceRow: 2 }, { fileId: 12, sourceRow: 4 }]]])
+    })
+
+    it('«Отменить приёмку» — строка принята в двух накладных, коды одной уже у импортёра: ни в одной её не отменить, остальные — можно', async () => {
+      // Строка 4: в № 4 принято 4 из 10 (ушли импортёру), дослано и принято в № 6 ещё 6 — у логиста 6.
+      stock.mockResolvedValue([stockRow(4, 6, 4), stockRow(5, 4)])
+      shipments.mockResolvedValue([
+        shipment({ id: 6, status: 'accepted', decidedAt: '2026-12-17T09:00:00Z', items: [item(12, 4, 6, 'accepted')] }),
+        shipment({ id: 4, status: 'accepted', decidedAt: '2026-12-16T09:00:00Z', items: [{ ...item(12, 4, 10, 'accepted'), missing: 6 }, item(12, 5, 4, 'accepted')] }),
+      ])
+      undo.mockResolvedValue({} as Shipment)
+      const { user } = await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(undoButton()).not.toBeNull())
+      expect(screen.getAllByRole('button', { name: /^Отменить приёмку/ })).toEqual([undoButton()])
+      await user.click(undoButton()!)
+      expect(undo.mock.calls).toEqual([[4, [{ fileId: 12, sourceRow: 5 }]]])
+    })
+
     it('«Отменить приёмку» строки с недостачей — подтверждение предупреждает, что неприехавшие коробки остались у клиента', async () => {
-      file.mockResolvedValue(boxed())
+      file.mockResolvedValue(order(mixedPath))
       stock.mockResolvedValue([stockRow(4, 2)])
       shipments.mockResolvedValue([shipment({ id: 4, status: 'accepted', decidedAt: '2026-12-16T09:00:00Z', items: [{ ...item(12, 4, 3, 'accepted'), missing: 1, note: 'Не приехала' }] })])
       const user = userEvent.setup()
@@ -12598,7 +12678,7 @@ describe('MarkingPage: логистика (cargo)', () => {
       const view = (sourceRow: number) => { const badge = stageBadge(sourceRow); return [badge.textContent, badge.className, badge.getAttribute('data-tip'), stageTd(sourceRow).getAttribute('aria-description')] }
 
       stock.mockResolvedValue([{ ...stockRow(2, 2), returned: returned(2, ['15271-001', '15271-002']) }, { ...stockRow(3, 0), returned: returned(2) }, { ...stockRow(4, 3), returned: returned(1) }, { ...stockRow(5, 1), returned: returned(1) }])
-      await openFile(boxed(), cargo)
+      await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(stageBadge(2).textContent).toBe('Вернул импортёр'))
       const got = 'Импортёр не получил: 15271-001, 15271-002. Причина: «Не приехала»'
       expect(view(2)).toEqual(['Вернул импортёр', 'badge error', got, got])
@@ -12609,7 +12689,7 @@ describe('MarkingPage: логистика (cargo)', () => {
 
       // Строку 4 вернули целиком, 1 код из 3 уже отправлен снова; строку 2 не возвращали.
       stock.mockResolvedValue([stockRow(2, 2), { ...stockRow(4, 2, 1), returned: returned(3) }])
-      await openFile(boxed(), cargo)
+      await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(stageBadge(2).textContent).toBe('Принято'))
       expect(view(4)).toEqual(['Отправлено импортёру 1/3', 'badge info', tip('3 кода'), tip('3 кода')])
       expect(view(2)).toEqual(['Принято', 'badge ok', null, null])
@@ -12652,34 +12732,131 @@ describe('MarkingPage: логистика (cargo)', () => {
       await waitFor(() => expect(stock).toHaveBeenCalledTimes(2))
     })
 
+    describe('карточки передач импортёру', () => {
+      const back = (sourceRow: number, note: string, extra: Partial<CargoStockRow['returned'] & object> = {}): CargoStockRow =>
+        ({ ...stockRow(sourceRow, 2), returned: { boxes: null, count: 1, note, bySystem: false, at: '2026-12-17T09:00:00Z', importerName: 'Импортёр Алма', ...extra } })
+      const lines = (card: HTMLElement) => [...card.querySelectorAll('.mk-transfer-items > li')].map((li) => li.textContent)
+
+      it('«Вернул импортёр», «Ждёт импортёра», «Принято»: кто, сколько кодов, строки; строк других заказов нет; у принятой кнопок нет', async () => {
+        stock.mockResolvedValue([back(2, 'Не приехала', { boxes: ['15271-001'] }), back(3, 'Не приехала'), { ...stockRow(4, 0, 3), sentTo: 'Импортёр Алма' },
+          { ...stockRow(5, 0), accepted: 4, acceptedBy: 'Импортёр Бета' }, { ...stockRow(7, 0, 9, 20), accepted: 9 }])
+        await openFile(order(mixedPath), cargo)
+        await waitFor(() => expect(importerCards()).toHaveLength(3))
+        const [returned, sent, taken] = importerCards()
+
+        expect(importerCards().map((card) => card.querySelector('.mk-transfer-head')?.textContent)).toEqual(['Вернул импортёр2 кода', 'Ждёт импортёра3 кода', 'Принято4 кода'])
+        expect(importerCards().map((card) => card.querySelector('.mk-transfer-cargo')?.textContent)).toEqual(['Импортёр Алма', 'Импортёр Алма', 'Импортёр Бета'])
+        expect(importerCards().map(buttonNames)).toEqual([['Отправить снова'], ['Отозвать'], []])
+        expect(returned.querySelector('.mk-transfer-time')?.textContent).toBe(`Возвращено ${dateTimeText('2026-12-17T09:00:00Z')}`)
+        // Причина одна на всех — один раз над строками, у строки — только неприехавшие коробки.
+        expect(within(returned).getAllByText(/Причина/).map((el) => el.textContent)).toEqual(['Причина: «Не приехала»'])
+        expect(lines(returned)).toEqual(['Кеды · A-1 · 36-40 · 1Импортёр не получил: 15271-001.', 'Кеды · A-1 · 36-40 · 1'])
+        expect(lines(sent)).toEqual(['Кеды · A-1 · 36-40 · 3'])
+        expect(lines(taken)).toEqual(['Кеды · A-1 · 36-40 · 4'])
+      })
+
+      it('причины возврата разные — у каждой строки своя; имени импортёра нет (старый сервер) — «Импортёр»', async () => {
+        stock.mockResolvedValue([back(2, 'Брак', { importerName: undefined }), back(4, 'Импортёр удалён', { importerName: undefined, bySystem: true })])
+        await openFile(order(mixedPath), cargo)
+        await waitFor(() => expect(importerCards()).toHaveLength(1))
+        expect(importerCards()[0].querySelector('.mk-transfer-cargo')?.textContent).toBe('Импортёр')
+        expect(lines(importerCards()[0])).toEqual(['Кеды · A-1 · 36-40 · 1Импортёр вернул 1 код. Причина: «Брак»', 'Кеды · A-1 · 36-40 · 1Отклонила система: Импортёр удалён'])
+      })
+
+      it('«Отправить снова» — окно импортёра со всеми возвращёнными строками и всеми их кодами у логиста; после отправки всё перечитано', async () => {
+        stock.mockResolvedValue([back(2, 'Брак'), stockRow(3, 1), back(4, 'Брак')])
+        importerSend.mockResolvedValue({} as Awaited<ReturnType<typeof importerShipmentsApi.send>>)
+        const { user } = await openFile(order(mixedPath), cargo)
+        await user.click(await screen.findByRole('button', { name: 'Отправить снова' }))
+
+        const box = sendDialog('строк: 2')
+        expect(await within(box).findByText('Уйдёт 4 кода')).toBeTruthy()
+        await user.click(within(box).getByRole('radio', { name: 'Импортёр Алма' }))
+        await user.click(within(box).getByRole('button', { name: 'Отправить' }))
+
+        expect(importerSend.mock.calls).toEqual([[30, [{ fileId: 12, sourceRow: 2, count: 2 }, { fileId: 12, sourceRow: 4, count: 2 }], expect.any(String)]])
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        await waitFor(() => expect([file.mock.calls.length, shipments.mock.calls.length, stock.mock.calls.length]).toEqual([2, 2, 2]))
+      })
+
+      it('«Отозвать» — подтверждение, один запрос со всеми ждущими импортёра строками; отказ от подтверждения — ничего; 409 — ошибка на странице, всё перечитано', async () => {
+        stock.mockResolvedValue([stockRow(2, 1, 1), stockRow(4, 0, 3), stockRow(5, 0), stockRow(7, 0, 9, 20)])
+        importerRecall.mockRejectedValue(Object.assign(new Error('Импортёр уже принял эти коды'), { status: 409 }))
+        const { user } = await openFile(order(mixedPath), cargo)
+        const button = await screen.findByRole('button', { name: 'Отозвать' })
+
+        confirmSpy.mockReturnValueOnce(false)
+        await user.click(button)
+        expect(confirmSpy).toHaveBeenLastCalledWith('Отозвать у импортёра строк: 2?')
+        expect(importerRecall).not.toHaveBeenCalled()
+
+        await user.click(button)
+        expect(importerRecall.mock.calls).toEqual([[[{ fileId: 12, sourceRow: 2 }, { fileId: 12, sourceRow: 4 }]]])
+        expect(recall).not.toHaveBeenCalled()
+        expect(await screen.findByText('Импортёр уже принял эти коды')).toBeTruthy()
+        await waitFor(() => expect([file.mock.calls.length, shipments.mock.calls.length, stock.mock.calls.length]).toEqual([2, 2, 2]))
+      })
+    })
+
     it('клиент изменил накладную — логист видит «Изменено»', async () => {
       shipments.mockResolvedValue([{ ...waiting, changedAt: '2026-12-15T12:30:00Z' }, { ...acceptedShipment, changedAt: null }])
-      await openFile(boxed(), cargo)
+      await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(cards()).toHaveLength(2))
       const times = cards().map((card) => card.querySelector('.mk-transfer-time')?.textContent)
-      expect(times[0]).toBe(`Отправлено ${dateTimeText('2026-12-15T10:00:00Z')}Изменено ${dateTimeText('2026-12-15T12:30:00Z')}`)
+      expect(times[0]).toBe(`Накладная № 5Отправлено ${dateTimeText('2026-12-15T10:00:00Z')}Изменено ${dateTimeText('2026-12-15T12:30:00Z')}`)
       expect(times[1]).not.toContain('Изменено')
     })
   })
 
-  it('после решения кнопки приёмки доступны, только когда перечитаны и заказ, и передачи, и склад', async () => {
+  it('после решения окно переходит к следующей накладной; её кнопки доступны, только когда перечитаны и заказ, и передачи, и склад', async () => {
+    const other = shipment({ id: 6, items: [item(12, 4, 3, 'sent')] })
+    shipments.mockResolvedValue([waiting, other])
     const { user } = await openFile(order(mixedPath), cargo)
     await waitFor(() => expect(cards()).toHaveLength(2))
     await waitFor(() => expect(stageBadge(3).textContent).toBe('Ждёт приёмки'))
+    await openAccept(user)
     let stockDone: (rows: CargoStockRow[]) => void = () => undefined
     stock.mockReturnValueOnce(new Promise((resolve) => { stockDone = resolve }))
-    shipments.mockResolvedValue([waiting, shipment({ id: 6, items: [item(12, 4, 3, 'sent')] })])
+    shipments.mockResolvedValue([shipment({ id: 5, status: 'accepted', items: [item(12, 3, 2, 'accepted')] }), other])
 
-    await user.click(within(cards()[0]).getByRole('button', { name: /^Принять:/ }))
+    await user.click(submit())
     await waitFor(() => expect(file).toHaveBeenCalledTimes(2))
-    await waitFor(() => expect(shipments).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(boxChecks(6)).toHaveLength(1))
     await act(async () => undefined)
 
-    const decideButtons = () => cards().flatMap((card) => within(card).queryAllByRole('button')) as HTMLButtonElement[]
-    expect(decideButtons().length).toBeGreaterThan(0)
-    expect(decideButtons().every((button) => button.disabled)).toBe(true)
+    const decideButtons = () => [submit(/^Принять/, 6), within(billDialog(6)).getByRole('button', { name: 'Отмена' }) as HTMLButtonElement, ...boxChecks(6)]
+    expect(decideButtons().map((button) => button.disabled)).toEqual([true, true, true])
     await act(async () => stockDone(mixedStock()))
-    await waitFor(() => expect(decideButtons().every((button) => !button.disabled)).toBe(true))
+    await waitFor(() => expect(decideButtons().map((button) => button.disabled)).toEqual([false, false, false]))
+    expect(accept).toHaveBeenCalledTimes(1)
+  })
+
+  it('ждущих накладных больше нет — кнопки карточек доступны, только когда перечитан и склад', async () => {
+    const { user } = await openFile(order(mixedPath), cargo)
+    await waitFor(() => expect(allCards().flatMap(buttonNames)).toContain('Отменить приёмку накладной № 4'))
+    await openAccept(user)
+    let stockDone: (rows: CargoStockRow[]) => void = () => undefined
+    stock.mockReturnValueOnce(new Promise((resolve) => { stockDone = resolve }))
+    shipments.mockResolvedValue([shipment({ id: 5, status: 'accepted', items: [item(12, 3, 2, 'accepted')] }), acceptedShipment])
+
+    await user.click(submit())
+    await waitFor(() => expect(file).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(acceptButton(5)).toBeNull())
+    await act(async () => undefined)
+
+    expect(cardButtons().length).toBeGreaterThan(0)
+    // Окно ещё открыто (закрывает карточки) или кнопки недоступны.
+    expect(screen.queryByRole('dialog') !== null || cardButtons().every((button) => button.disabled)).toBe(true)
+    await act(async () => stockDone(mixedStock()))
+    await waitFor(() => expect(cardButtons().every((button) => !button.disabled)).toBe(true))
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    // Отменили приёмку другой накладной — она снова ждёт, но окно само не открывается.
+    undo.mockResolvedValue({} as Shipment)
+    shipments.mockResolvedValue([shipment({ id: 4, items: [item(12, 4, 3, 'sent')] })])
+    await user.click(screen.getByRole('button', { name: 'Отменить приёмку накладной № 4' }))
+    await waitFor(() => expect(acceptButton(4)?.disabled).toBe(false))
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('«Коды» и «Код коробки» — число его кодов строки (codePath.shipped), а не все коды строки', async () => {

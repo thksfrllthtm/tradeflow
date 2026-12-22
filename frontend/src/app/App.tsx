@@ -29,7 +29,7 @@ import { isOldImporterPath, mayLeave, navigate, parseRoute, paths, usePathname }
 
 const estimatePages: string[] = ['goods']
 const codeBasePages: string[] = ['products', 'decisions']
-// Логисту открыты «Маркировки» (заказы с его строками, только чтение — сервер пускает к ним как к своим и запрещает запись) и «Приёмка».
+// Логисту открыты «Маркировки» (заказы с его строками, только чтение — сервер пускает к ним как к своим и запрещает запись).
 const markingOpen = (user: User) => canMark(user) || onlyShipments(user)
 // Витрина иконок — только в разработке: в рабочей сборке import.meta.env.DEV = false, модуль вырезается.
 const DevIconsPage = import.meta.env.DEV ? lazy(() => import('@/dev/IconsPage')) : null
@@ -54,7 +54,8 @@ export function App() {
   // Сотрудники и журнал агента — только администратору, «Переводчик» — переводчику и администратору, сметы,
   // справочник товаров, база решений и керамика — не переводчику, «Маркировки» — импортеру, модератору, клиенту и администратору,
   // утильсбор — не импортеру; остальных на главную. Клиенту, поставщику и логисту — только «Маркировки»
-  // (их стартовая страница — список заказов), клиенту и логисту — ещё их «Приёмка»; «Приёмка» от логистики — только импортеру.
+  // (их стартовая страница — список заказов), клиенту — ещё «Приёмка», логисту по тому же адресу — только подробности накладной
+  // (?id=); «Приёмка» от логистики — только импортеру.
   const adminPages: string[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates']
   const knownRoute = route !== null && !(user !== null && ((onlyMarking(user) || onlyShipments(user)) && route.page !== 'marking' && route.page !== 'acceptance' || route.page === 'acceptance' && !canAccept(user) || route.page === 'importerShipments' && user.role !== 'importer' || adminPages.includes(route.page) && !isAdmin(user) || route.page === 'markingRules' && !canMarkingRules(user) || route.page === 'marking' && !markingOpen(user) || route.page === 'utilFee' && !canUtilFee(user) || route.page === 'translator' && !canTranslate(user) || route.page === 'nct' && !canUseNCT(user) || estimatePages.includes(route.page) && !canEstimate(user) || codeBasePages.includes(route.page) && !canSeeCodeBase(user) || route.page === 'exportCheck' && !canExportCheck(user) || route.page === 'ceramics' && !canCeramics(user)))
 

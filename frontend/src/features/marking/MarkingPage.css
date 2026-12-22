@@ -122,8 +122,7 @@
 .mk-transfer-note { color: var(--tf-text); }
 .mk-transfer-items li { overflow-wrap: anywhere; }
 .mk-transfer-waybill { align-self: flex-start; font-size: var(--fs-xs); }
-/* Логист: «Принять», «Отклонить», «Приехало не всё» или «Отменить приёмку» под строкой передачи, «Принять всё оставшееся» под списком; там же у владельца «Отправить снова». */
-.mk-transfer-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 6px; }
+/* Кнопки карточки — под строками: «Принять», «Отменить приёмку», «Отправить снова», «Отозвать». */
 .mk-transfer-all { align-self: flex-start; }
 /* «Скрыть панель» — внизу панели, под линией, тихая ссылка. */
 .mk-side-foot { flex: none; padding: 8px 12px; border-top: 1px solid var(--tf-border-inner); font-size: var(--fs-xs); }
@@ -359,7 +358,10 @@ table.sheet.mk-table tbody tr > td.mk-band { position: sticky; top: var(--row-he
 .mk-send-cargo svg { flex: none; color: var(--tf-text-2); }
 .mk-send-cargo.on svg { color: var(--tf-green); }
 .mk-send-cargo span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Окно «Приехало не всё»: коробки строки с отметками. */
+/* Окна «Приехало не всё» и «Принять накладную»: коробки строки с отметками; у второго — сеткой под отметкой строки, над
+   ними — переключатель накладных. */
+.mk-missing-head { display: flex; margin-bottom: 12px; }
+.mk-missing-boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 8px 12px; padding-left: 22px; font-family: var(--tf-num); }
 .mk-missing { display: flex; flex-direction: column; gap: 8px; }
 .mk-missing-error { margin-top: 12px; }
 .mk-missing p { margin: 0; overflow-wrap: anywhere; }

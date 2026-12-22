@@ -1,0 +1,442 @@
+// @vitest-environment jsdom
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { User } from '@/shared/types/user'
+import { CargoOrders } from './CargoOrders'
+import { CargoStockRow, ImporterShipment, importerShipmentsApi } from './importerShipmentsApi'
+import { MarkingFileSummary, markingApi } from './markingApi'
+import { Shipment, ShipmentItem, shipmentsApi } from './shipmentsApi'
+
+// «Маркировки» логиста: строка — заказ, собранный из заказов, накладных и склада. Сеть подменена; шапка — заглушка.
+vi.mock('./markingApi', () => ({ markingApi: { files: vi.fn() } }))
+vi.mock('./shipmentsApi', async (importOriginal) => ({ ...await importOriginal<typeof import('./shipmentsApi')>(), shipmentsApi: { shipments: vi.fn(), boxes: vi.fn(), accept: vi.fn(), reject: vi.fn() } }))
+vi.mock('./importerShipmentsApi', () => ({ importerShipmentsApi: { stock: vi.fn(), importers: vi.fn(), send: vi.fn(), byKey: vi.fn() } }))
+vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
+
+const cargo: User = { id: 7, name: 'Урумчи Логистик', email: 'cargo@example.com', role: 'cargo' }
+const files = vi.mocked(markingApi.files)
+const shipments = vi.mocked(shipmentsApi.shipments)
+const stock = vi.mocked(importerShipmentsApi.stock)
+const accept = vi.mocked(shipmentsApi.accept)
+const reject = vi.mocked(shipmentsApi.reject)
+const send = vi.mocked(importerShipmentsApi.send)
+
+const NAMES: Record<number, string> = { 2: 'зима.xlsx', 3: 'сапоги.xlsx', 4: 'кеды.xlsx', 5: 'туфли.xlsx', 6: 'отказ.xlsx' }
+const REASON = 'Не тот рейс, отправьте после 20 декабря'
+
+// Время — местное (без Z), чтобы часы в ожиданиях не зависели от пояса.
+const file = (id: number, clientName: string, rows: number, extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
+  id, name: NAMES[id] ?? `Заказ ${id}.xlsx`, sheet: '', rows, ready: rows, waiting: 0, ask: 0, checked: false, remarks: 0, checkedRows: rows, sent: rows, processing: 0, received: rows, rejected: 0,
+  hasSource: true, createdBy: 1, returnedAt: null, createdByName: '', clientId: 1, clientName, createdAt: '2026-12-10T09:15:00', updatedAt: '', aiSkipped: false, shipped: 0, shippedPart: 0,
+  accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, importerId: null,
+  importerName: '', free: false, ...extra,
+})
+const item = (fileId: number, sourceRow: number, count: number, status: ShipmentItem['status'], extra: Partial<ShipmentItem> = {}): ShipmentItem =>
+  ({ fileId, fileName: NAMES[fileId] ?? `Заказ ${fileId}.xlsx`, sourceRow, name: `Товар ${sourceRow}`, article: '', sizes: '', count, status, ...extra })
+const bill = (id: number, status: Shipment['status'], clientName: string, items: ShipmentItem[], extra: Partial<Shipment> = {}): Shipment => ({
+  id, status, note: '', clientId: 1, clientName, cargoId: 7, cargoName: 'Урумчи Логистик', cargoDeleted: false, rejectedBySystem: false,
+  codeCount: items.reduce((sum, one) => sum + one.count, 0), createdAt: `2026-12-${id - 70}T08:05:00`, decidedAt: status === 'sent' ? null : `2026-12-${id - 70}T20:00:00`, items, ...extra,
+})
+const at = (fileId: number, sourceRow: number, extra: Partial<CargoStockRow>): CargoStockRow =>
+  ({ fileId, fileName: NAMES[fileId], fileCreatedAt: '', clientName: '', sourceRow, name: '', article: '', sizes: '', atCargo: 0, sent: 0, accepted: 0, ...extra })
+
+// Как отдаёт сервер, новые сверху. «Туфли» целиком у логиста; «кеды»: две строки поставщика KNR ждут, одна у логиста; «сапоги» ждут импортёра;
+// «зима» уже у клиента; «отказ» отклонён целиком — в списке заказов его нет.
+const fileList = () => [file(5, 'ТОО Алтын', 2, { accepted: 2 }), file(4, 'ИП Сёмин', 3, { accepted: 1, acceptedPart: 1 }), file(3, 'Alina', 1, { accepted: 1 }),
+  file(2, '', 1, { accepted: 1, importer: 1, circulated: 1, handed: 1 })]
+const waitingBill = () => bill(86, 'sent', 'KNR', [item(4, 1, 60, 'sent', { article: 'K23-08', boxCode: '15271-003' }), item(4, 2, 30, 'sent')])
+const billList = () => [
+  waitingBill(),
+  bill(85, 'accepted', 'ТОО Алтын', [item(5, 1, 30, 'accepted', { boxCode: '15271-004' }), item(5, 2, 20, 'accepted')]),
+  bill(84, 'rejected', 'KNR', [item(6, 1, 64, 'rejected', { orderClient: 'Ким', note: REASON })], { note: REASON }),
+  bill(83, 'accepted', 'ИП Сёмин', [item(4, 3, 10, 'accepted')]),
+  bill(82, 'accepted', 'Alina', [item(3, 1, 15, 'accepted')]),
+  bill(81, 'accepted', '', [item(2, 1, 15, 'accepted')]),
+]
+const stockList = () => [at(5, 1, { atCargo: 30 }), at(5, 2, { atCargo: 20 }), at(4, 3, { atCargo: 10 }), at(3, 1, { sent: 15 }), at(2, 1, { accepted: 15 })]
+// Накладную 86 приняли.
+const acceptedBills = () => billList().map((one): Shipment => one.id === 86 ? { ...one, status: 'accepted', items: one.items.map((row) => ({ ...row, status: 'accepted' })) } : one)
+const acceptedStock = () => [at(4, 1, { atCargo: 60 }), at(4, 2, { atCargo: 30 }), ...stockList()]
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  // Даты этого года — без года: «сегодня» закреплено.
+  vi.setSystemTime(new Date(2026, 11, 21, 12))
+  window.history.replaceState(null, '', '/marking')
+  files.mockResolvedValue(fileList())
+  shipments.mockResolvedValue(billList())
+  stock.mockResolvedValue(stockList())
+  vi.mocked(shipmentsApi.boxes).mockResolvedValue([
+    { fileId: 4, sourceRow: 1, boxes: [{ code: '15271-003-001', count: 30 }, { code: '15271-003-002', count: 30 }] }, { fileId: 4, sourceRow: 2, boxes: [{ code: '15271-005-001', count: 30 }] },
+  ])
+  vi.mocked(importerShipmentsApi.importers).mockResolvedValue([{ id: 9, name: 'ТОО Импорт' }, { id: 10, name: 'Ли Импорт' }])
+  send.mockResolvedValue({} as ImporterShipment)
+})
+afterEach(() => { cleanup(); vi.useRealTimers() })
+
+async function open() {
+  const actor = userEvent.setup()
+  render(<CargoOrders user={cargo} onLogout={() => {}} />)
+  await waitFor(() => expect(screen.queryByText('Загружаем…')).toBeNull())
+  return actor
+}
+async function openAll() {
+  const actor = await open()
+  await actor.click(tab('Все'))
+  return actor
+}
+
+const address = () => window.location.pathname + window.location.search
+const tab = (name: string) => within(screen.getByRole('radiogroup', { name: 'Заказы' })).getByRole('radio', { name: new RegExp(`^${name}\\d+$`) })
+const tabs = () => within(screen.getByRole('radiogroup', { name: 'Заказы' })).getAllByRole('radio').map((one) => one.textContent)
+const chosen = () => within(screen.getByRole('radiogroup', { name: 'Заказы' })).getAllByRole('radio', { checked: true }).map((one) => one.textContent)
+const names = () => within(screen.getByRole('table')).queryAllByRole('link').map((one) => one.textContent)
+const row = (name: string) => screen.getByRole('link', { name }).closest('tr') as HTMLTableRowElement
+const cell = (name: string, column: string) => row(name).querySelector(`td.mkl-${column}-col`) as HTMLElement
+const subs = (name: string) => [...row(name).querySelectorAll('.mkl-sub')].map((one) => one.textContent?.replace(/\u00A0/g, ' '))
+const badge = (name: string) => { const one = cell(name, 'state').querySelector('.badge'); return [one?.textContent, one?.className] }
+const actions = () => within(screen.getByRole('table')).queryAllByRole('button').map((one) => one.getAttribute('aria-label'))
+const button = (name: string) => screen.getByRole('button', { name })
+const search = () => screen.getByRole('searchbox', { name: 'Поиск заказов' })
+const dialog = () => within(screen.getByRole('dialog'))
+
+describe('CargoOrders: таблица', () => {
+  it('столбцы, подписи поиска и вкладок; ждущие первыми, дальше — как отдал сервер, отклонённый целиком — в конце; создания и подзаголовка нет', async () => {
+    await openAll()
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Маркировки')
+    expect(screen.getAllByRole('columnheader').map((one) => one.getAttribute('aria-label') ?? one.textContent?.replace(/\u00AD/g, '')))
+      .toEqual(['№', 'Клиент', 'Файл', 'Принято', 'У импортёра', 'Введено в оборот', 'У клиента', 'Статус', 'Действие'])
+    expect(tabs()).toEqual(['Принять1', 'Отправить импортёру2', 'Отправлено2', 'Отклонено1', 'Все5'])
+    expect(names()).toEqual(['кеды.xlsx', 'туфли.xlsx', 'сапоги.xlsx', 'зима.xlsx', 'отказ.xlsx'])
+    expect(search().getAttribute('placeholder')).toBe('Клиент, файл, накладная или коробка')
+    expect(screen.queryByText(/m-ark\.asia/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /Создать заказ|Удалить/ })).toBeNull()
+  })
+
+  it('клиент — из заказа (нет — «—»), отправитель — у накладной; под файлом накладные, строки и дата заказа', async () => {
+    await openAll()
+    expect(['кеды.xlsx', 'зима.xlsx', 'отказ.xlsx'].map((name) => cell(name, 'client').textContent)).toEqual(['ИП Сёмин', '—', 'Ким'])
+    expect(subs('кеды.xlsx')).toEqual(['накладные № 86, № 83 от KNR', '3 строки · 10.12, 09:15'])
+    expect(subs('туфли.xlsx')).toEqual(['накладная № 85', '2 строки · 10.12, 09:15'])
+    // Заказа нет — дата накладной.
+    expect(subs('отказ.xlsx')).toEqual(['накладная № 84 от KNR', '1 строка · 14.12, 08:05'])
+  })
+
+  it('накладных больше трёх — первые три «и ещё N», все — подсказкой', async () => {
+    shipments.mockResolvedValue([90, 89, 88, 87, 86].map((id, index) => bill(id, 'accepted', 'Alina', [item(3, index + 1, 5, 'accepted')])))
+    await openAll()
+    expect(subs('сапоги.xlsx')[0]).toBe('накладные № 90, № 89, № 88 и ещё 2')
+    expect(row('сапоги.xlsx').querySelector('.mkl-sub')?.getAttribute('data-tip')?.replace(/\u00A0/g, ' ')).toBe('накладные № 90, № 89, № 88, № 87, № 86')
+  })
+
+  it('этапы — по строкам заказа: число, процент и подпись полоски; у отклонённого целиком — нули', async () => {
+    await openAll()
+    const stages = (name: string) => [...row(name).querySelectorAll('td.mkl-stage-col')].map((one) => `${one.querySelector('.mkl-stage-done')?.textContent} ${one.querySelector('.mkl-stage-pct')?.textContent}`)
+    const labels = (name: string) => within(row(name)).getAllByRole('progressbar').map((one) => one.getAttribute('aria-label'))
+    expect(stages('кеды.xlsx')).toEqual(['1 33%', '0 0%', '0 0%', '0 0%'])
+    expect(labels('кеды.xlsx')).toEqual(['Принято: 1 из 3 строк · частично: 1', 'У импортёра: 0 из 3 строк', 'Введено в оборот: 0 из 3 строк', 'У клиента: 0 из 3 строк'])
+    expect(stages('зима.xlsx')).toEqual(['1 100%', '1 100%', '1 100%', '1 100%'])
+    expect(stages('отказ.xlsx')).toEqual(['0 0%', '0 0%', '0 0%', '0 0%'])
+  })
+
+  it('статус — самое срочное у заказа, «: N» — когда не все его строки; на вкладке — про её строки', async () => {
+    const actor = await openAll()
+    expect(['кеды.xlsx', 'туфли.xlsx', 'сапоги.xlsx', 'зима.xlsx', 'отказ.xlsx'].map(badge)).toEqual([
+      ['Ждёт приёмки: 2', 'badge warn'], ['Принято', 'badge ok'], ['Отправлено импортёру', 'badge ok'], ['У клиента', 'badge ok'], ['Отклонено', 'badge error'],
+    ])
+    await actor.click(tab('Отправить импортёру'))
+    expect(['кеды.xlsx', 'туфли.xlsx'].map(badge)).toEqual([['Принято: 1', 'badge ok'], ['Принято', 'badge ok']])
+  })
+
+  it('вернул импортёр — «Вернул импортёр: N», и заказ снова можно отправить', async () => {
+    stock.mockResolvedValue([at(3, 1, { atCargo: 15, returned: { boxes: null, count: 15, note: 'Брак', bySystem: false, at: '' } }), at(5, 1, { atCargo: 30, returned: { boxes: null, count: 5, note: 'Брак', bySystem: false, at: '' } }), at(5, 2, { atCargo: 20 })])
+    await openAll()
+    expect([badge('сапоги.xlsx'), badge('туфли.xlsx')]).toEqual([['Вернул импортёр', 'badge error'], ['Вернул импортёр: 1', 'badge error']])
+    expect(within(row('сапоги.xlsx')).getByRole('button', { name: 'Отправить заказ «сапоги.xlsx»' })).toBeTruthy()
+  })
+
+  it('больше 25 заказов — страницы: старый ждущий — на первой, № сквозной; смена поиска и вкладки возвращает на первую', async () => {
+    // Новые сверху; ждёт только самый старый (№ 101).
+    const ids = Array.from({ length: 27 }, (_, index) => 127 - index)
+    files.mockResolvedValue(ids.map((id) => file(id, 'ИП Сёмин', 1)))
+    shipments.mockResolvedValue([bill(80, 'sent', 'ИП Сёмин', [item(101, 1, 5, 'sent')])])
+    stock.mockResolvedValue(ids.filter((id) => id !== 101).map((id) => at(id, 1, { atCargo: 5 })))
+    const actor = await openAll()
+    const pager = () => within(screen.getByRole('navigation', { name: 'Страницы' }))
+    const numbers = () => [...document.querySelectorAll('tbody td.mkl-num-col')].map((one) => one.textContent)
+    expect(names()).toHaveLength(25)
+    expect(names().slice(0, 2)).toEqual(['Заказ 101.xlsx', 'Заказ 127.xlsx'])
+    expect(screen.getByText(/^Показано/).textContent).toBe('Показано 25 из 27')
+
+    await actor.click(pager().getByRole('button', { name: '2' }))
+    expect([names(), numbers()]).toEqual([['Заказ 103.xlsx', 'Заказ 102.xlsx'], ['26', '27']])
+    await actor.type(search(), 'семин')
+    expect(pager().getByRole('button', { name: '1' }).getAttribute('aria-current')).toBe('page')
+    expect(names()).toHaveLength(25)
+
+    await actor.click(pager().getByRole('button', { name: 'Следующая страница' }))
+    expect(names()).toHaveLength(2)
+    await actor.click(tab('Отправить импортёру'))
+    expect(names()[0]).toBe('Заказ 127.xlsx')
+    expect(names()).toHaveLength(25)
+  })
+})
+
+describe('CargoOrders: вкладки', () => {
+  it('открывается первая, где есть что делать: «Принять», нечего принять — «Отправить импортёру», нечего и отправить — «Все»', async () => {
+    await open()
+    expect([chosen(), names()]).toEqual([['Принять1'], ['кеды.xlsx']])
+    cleanup()
+
+    shipments.mockResolvedValue(billList().slice(1))
+    await open()
+    expect([chosen(), names()]).toEqual([['Отправить импортёру2'], ['туфли.xlsx', 'кеды.xlsx']])
+    cleanup()
+
+    stock.mockResolvedValue([])
+    await open()
+    expect(chosen()).toEqual(['Все5'])
+  })
+
+  it('заметный счётчик — только у «Принять» и «Отправить импортёру», где есть заказы', async () => {
+    const tones = () => screen.getAllByRole('radio').map((one) => one.querySelector('.count')?.className)
+    await open()
+    expect(tones()).toEqual(['count warn', 'count warn', 'count', 'count', 'count'])
+    cleanup()
+    shipments.mockResolvedValue([]); stock.mockResolvedValue([])
+    await open()
+    expect(tones()).toEqual(['count', 'count', 'count', 'count', 'count'])
+  })
+
+  it('пустая вкладка — свой текст; передач нет вовсе — «Передач от клиентов пока нет» на всю ширину', async () => {
+    files.mockResolvedValue([file(3, 'Alina', 1)]); shipments.mockResolvedValue([]); stock.mockResolvedValue([])
+    const actor = await open()
+    for (const [name, text] of [['Принять', 'Всё, что приехало, уже принято'], ['Отправить импортёру', 'Всё принятое уже отправлено импортёру'],
+      ['Отправлено', 'Импортёру пока ничего не отправляли'], ['Отклонено', 'Отклонённых накладных нет']]) {
+      await actor.click(tab(name))
+      expect(screen.getByText(text)).toBeTruthy()
+    }
+    cleanup()
+
+    files.mockResolvedValue([])
+    await open()
+    expect(chosen()).toEqual(['Все0'])
+    expect(screen.getByText('Передач от клиентов пока нет').closest('td')?.colSpan).toBe(9)
+  })
+
+  it('кнопка — одна, по вкладке; на «Отправлено» и «Отклонено» нет, даже когда заказ можно принять или отправить', async () => {
+    // У «кед» ещё и строка у импортёра и отклонённая строка, у «туфель» — часть кодов ждёт импортёра.
+    shipments.mockResolvedValue([bill(87, 'rejected', 'KNR', [item(4, 4, 5, 'rejected')]), ...billList()])
+    stock.mockResolvedValue([at(5, 1, { atCargo: 10, sent: 20 }), at(4, 3, { atCargo: 5, accepted: 5 })])
+    const actor = await openAll()
+    expect(actions()).toEqual(['Принять заказ «кеды.xlsx»', 'Отправить заказ «туфли.xlsx»'])
+    await actor.click(tab('Принять'))
+    expect(actions()).toEqual(['Принять заказ «кеды.xlsx»'])
+    await actor.click(tab('Отправить импортёру'))
+    expect(actions()).toEqual(['Отправить заказ «кеды.xlsx»', 'Отправить заказ «туфли.xlsx»'])
+    await actor.click(tab('Отправлено'))
+    expect([names(), actions()]).toEqual([['кеды.xlsx', 'туфли.xlsx'], []])
+    await actor.click(tab('Отклонено'))
+    expect([names(), actions()]).toEqual([['кеды.xlsx', 'отказ.xlsx'], []])
+    expect(badge('кеды.xlsx')).toEqual(['Отклонено: 1', 'badge error'])
+  })
+})
+
+describe('CargoOrders: поиск', () => {
+  it.each([
+    ['номер накладной', '№ 86', ['кеды.xlsx']], ['код коробок строки', '15271-003', ['кеды.xlsx']], ['код одной коробки', '15271-003-002', ['кеды.xlsx']],
+    ['артикул', 'k23-08', ['кеды.xlsx']], ['клиент, «е» вместо «ё»', 'семин', ['кеды.xlsx']], ['отправитель', 'knr', ['кеды.xlsx', 'отказ.xlsx']], ['файл', 'САПОГИ', ['сапоги.xlsx']],
+  ])('%s — «%s»', async (_, query, found) => {
+    const actor = await openAll()
+    await actor.type(search(), query)
+    expect(names()).toEqual(found)
+  })
+
+  it('действует внутри вкладки; ничего не нашлось — «Ничего не найдено…»', async () => {
+    const actor = await open()
+    await actor.type(search(), '15271-004')
+    expect(screen.getByText('Ничего не найдено. Измените поиск или фильтр.')).toBeTruthy()
+    await actor.click(tab('Все'))
+    expect(names()).toEqual(['туфли.xlsx'])
+  })
+})
+
+describe('CargoOrders: открыть заказ', () => {
+  it('строка и ссылка — страница заказа', async () => {
+    const actor = await openAll()
+    expect(screen.getByRole('link', { name: 'кеды.xlsx' }).getAttribute('href')).toBe('/marking/4')
+    await actor.click(cell('кеды.xlsx', 'client'))
+    expect(address()).toBe('/marking/4')
+  })
+
+  it('отклонено всё — подробности накладной (там причина), а не заказ, которого логисту не открыть', async () => {
+    const actor = await openAll()
+    expect(screen.getByRole('link', { name: 'отказ.xlsx' }).getAttribute('href')).toBe('/marking/acceptance?id=84')
+    await actor.click(cell('отказ.xlsx', 'client'))
+    expect(address()).toBe('/marking/acceptance?id=84')
+  })
+
+  it('щелчок по кнопке и рядом с ней заказ не открывает', async () => {
+    const actor = await openAll()
+    for (const name of ['Принять заказ «кеды.xlsx»', 'Отправить заказ «туфли.xlsx»']) {
+      await actor.click(button(name))
+      expect(address()).toBe('/marking')
+      await actor.click(dialog().getByRole('button', { name: 'Отмена' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      await actor.click(button(name).closest('td') as HTMLElement)
+      expect(address()).toBe('/marking')
+    }
+    expect(accept).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+    expect(files).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('CargoOrders: загрузка', () => {
+  it('идёт — «Загружаем…», без таблицы', () => {
+    files.mockReturnValue(new Promise(() => {}))
+    render(<CargoOrders user={cargo} onLogout={() => {}} />)
+    expect(screen.getByText('Загружаем…')).toBeTruthy()
+    expect(screen.queryByRole('table')).toBeNull()
+  })
+
+  it.each([['заказы', files], ['накладные', shipments], ['склад', stock]])('не пришли %s — ошибка без таблицы, «Повторить» загружает снова', async (_, api) => {
+    api.mockRejectedValueOnce(new Error('Сеть недоступна'))
+    const actor = await open()
+    expect(screen.getByRole('alert').textContent).toContain('Сеть недоступна')
+    expect(screen.queryByRole('table')).toBeNull()
+    await actor.click(button('Повторить'))
+    expect(await screen.findByRole('table')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(chosen()).toEqual(['Принять1'])
+    for (const one of [files, shipments, stock]) expect(one).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('CargoOrders: приёмка и отправка', () => {
+  const openAccept = async (actor: ReturnType<typeof userEvent.setup>) => {
+    await actor.click(button('Принять заказ «кеды.xlsx»'))
+    await screen.findByRole('checkbox', { name: '15271-003-002' })
+  }
+  const importer = () => screen.findByRole('radio', { name: 'ТОО Импорт' })
+  const ref = (sourceRow: number, count: number) => ({ fileId: 4, sourceRow, count })
+
+  it('«Принять» → окно накладной → тост → «Отправить импортёру» → отправка всего, что у логиста; вкладка сама не переключается', async () => {
+    const actor = await open()
+    await openAccept(actor)
+    expect(screen.getByRole('dialog', { name: 'Принять накладную № 86' })).toBeTruthy()
+    shipments.mockResolvedValue(acceptedBills()); stock.mockResolvedValue(acceptedStock())
+    await actor.click(dialog().getByRole('button', { name: 'Принять 3 коробки' }))
+
+    const toast = (await screen.findByText('Накладная № 86 принята')).closest('.toast') as HTMLElement
+    expect(accept).toHaveBeenCalledTimes(1)
+    expect(accept).toHaveBeenCalledWith(86, [ref(1, 60), ref(2, 30)], undefined)
+    expect(reject).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(toast.getAttribute('role')).toBe('status')
+    // Принимать больше нечего, но человек остаётся на своей вкладке.
+    expect([chosen(), names()]).toEqual([['Принять0'], []])
+    expect(screen.getByText('Всё, что приехало, уже принято')).toBeTruthy()
+
+    await actor.click(within(toast).getByRole('button', { name: 'Отправить импортёру' }))
+    expect(screen.getByRole('dialog', { name: 'Отправить импортёру · строк: 3' })).toBeTruthy()
+    expect(screen.queryByText('Накладная № 86 принята')).toBeNull()
+    await actor.click(await importer())
+    expect(dialog().getByText('Уйдёт 100 кодов')).toBeTruthy()
+    stock.mockResolvedValue([1, 2, 3].map((sourceRow) => at(4, sourceRow, { sent: 10 })))
+    await actor.click(dialog().getByRole('button', { name: 'Отправить' }))
+
+    expect(await screen.findByText('Отправлено импортёру', { selector: '.toast-body' })).toBeTruthy()
+    expect(send.mock.calls).toEqual([[9, [ref(1, 60), ref(2, 30), ref(3, 10)], expect.stringMatching(/.{16,}/)]])
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(chosen()).toEqual(['Принять0'])
+    await actor.click(tab('Отправлено'))
+    expect(badge('кеды.xlsx')).toEqual(['Отправлено импортёру', 'badge ok'])
+    expect(address()).toBe('/marking')
+  })
+
+  it('не приехало ничего — накладная отклонена с причиной; тост не зовёт отправлять, хотя у логиста есть коды этого заказа', async () => {
+    const actor = await open()
+    await openAccept(actor)
+    for (const name of ['Товар 1 · K23-08', 'Товар 2']) await actor.click(dialog().getByRole('checkbox', { name }))
+    shipments.mockResolvedValue(billList().map((one): Shipment => one.id === 86 ? { ...one, status: 'rejected', items: one.items.map((line) => ({ ...line, status: 'rejected' })) } : one))
+    await actor.click(dialog().getByRole('button', { name: 'Отклонить накладную' }))
+
+    const toast = (await screen.findByText('Накладная № 86 отклонена')).closest('.toast') as HTMLElement
+    expect(reject.mock.calls).toEqual([[86, 'Не приехала', [ref(1, 60), ref(2, 30)]]])
+    expect(accept).not.toHaveBeenCalled()
+    expect(within(toast).queryByRole('button', { name: 'Отправить импортёру' })).toBeNull()
+    await actor.click(tab('Отклонено'))
+    expect(badge('кеды.xlsx')).toEqual(['Отклонено: 2', 'badge error'])
+  })
+
+  it('у заказа ждут две накладные — после первой окно показывает вторую, отправить тост ещё не предлагает', async () => {
+    const second = bill(87, 'sent', 'KNR', [item(4, 5, 5, 'sent')])
+    shipments.mockResolvedValue([second, ...billList()])
+    const actor = await open()
+    await actor.click(button('Принять заказ «кеды.xlsx»'))
+    await actor.click(within(await screen.findByRole('dialog', { name: 'Принять накладную № 87' })).getByRole('radio', { name: '№ 86' }))
+    await screen.findByRole('checkbox', { name: '15271-003-002' })
+    shipments.mockResolvedValue([second, ...acceptedBills()]); stock.mockResolvedValue(acceptedStock())
+    await actor.click(dialog().getByRole('button', { name: 'Принять 3 коробки' }))
+
+    const toast = (await screen.findByText('Накладная № 86 принята')).closest('.toast') as HTMLElement
+    expect(within(toast).queryByRole('button', { name: 'Отправить импортёру' })).toBeNull()
+    expect(await screen.findByRole('dialog', { name: 'Принять накладную № 87' })).toBeTruthy()
+  })
+
+  it('409, а накладная тем временем решена — окно закрывается, ошибка сервера — тостом, список перечитан', async () => {
+    accept.mockRejectedValue(Object.assign(new Error('Накладная уже решена'), { status: 409 }))
+    const actor = await open()
+    await openAccept(actor)
+    shipments.mockResolvedValue(acceptedBills()); stock.mockResolvedValue(acceptedStock())
+    await actor.click(dialog().getByRole('button', { name: 'Принять 3 коробки' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const toast = screen.getByRole('alert')
+    expect(toast.className).toBe('toast error')
+    expect(toast.textContent).toContain('Накладная уже решена')
+    expect(within(toast).queryByRole('button', { name: 'Отправить импортёру' })).toBeNull()
+    expect(tabs()[0]).toBe('Принять0')
+  })
+
+  it('приняли, а перечитать не удалось — прежний список остаётся, над ним ошибка и «Повторить»', async () => {
+    const actor = await open()
+    await openAccept(actor)
+    shipments.mockRejectedValueOnce(new Error('Сеть недоступна'))
+    await actor.click(dialog().getByRole('button', { name: 'Принять 3 коробки' }))
+
+    expect(await screen.findByText('Накладная № 86 принята')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('Сеть недоступна')
+    expect([chosen(), names()]).toEqual([['Принять1'], ['кеды.xlsx']])
+
+    shipments.mockResolvedValue(acceptedBills()); stock.mockResolvedValue(acceptedStock())
+    await actor.click(button('Повторить'))
+    await waitFor(() => expect(tabs()[0]).toBe('Принять0'))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('409 при отправке: количество уменьшено, повтор — с новым ключом; опоздавший ответ прежней загрузки список не портит', async () => {
+    const actor = await open()
+    await actor.click(tab('Отправить импортёру'))
+    await actor.click(button('Отправить заказ «кеды.xlsx»'))
+    await actor.click(await importer())
+    send.mockRejectedValueOnce(Object.assign(new Error('Кодов меньше'), { status: 409, short: [{ fileId: 4, sourceRow: 3, stock: 4 }] }))
+    let late = (_: MarkingFileSummary[]) => {}
+    files.mockReturnValueOnce(new Promise((resolve) => { late = resolve }))
+    await actor.click(dialog().getByRole('button', { name: 'Отправить' }))
+    expect(await screen.findByText(/Мы уменьшили количество/)).toBeTruthy()
+
+    // Отправлено — и новый список пришёл раньше, чем тот, что запросили после 409.
+    files.mockResolvedValue([file(5, 'Новый клиент', 2)])
+    await actor.click(dialog().getByRole('button', { name: 'Отправить' }))
+    expect(await screen.findByText('Отправлено импортёру', { selector: '.toast-body' })).toBeTruthy()
+    expect(send.mock.calls.map(([to, items]) => [to, items])).toEqual([[9, [ref(3, 10)]], [9, [ref(3, 4)]]])
+    expect(send.mock.calls[0][2]).not.toBe(send.mock.calls[1][2])
+
+    await act(async () => late(fileList()))
+    expect(files).toHaveBeenCalledTimes(3)
+    expect(cell('туфли.xlsx', 'client').textContent).toBe('Новый клиент')
+  })
+})

@@ -1,5 +1,5 @@
 import { ReactNode, useLayoutEffect, useRef, useState } from 'react'
-import { canAccept, canCeramics, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, isAdmin, onlyMarking, onlyShipments, roleLabels, User } from '@/shared/types/user'
+import { canCeramics, canEstimate, canExportCheck, canMark, canSeeCodeBase, canTranslate, canUseNCT, canUtilFee, isAdmin, onlyMarking, onlyShipments, roleLabels, User } from '@/shared/types/user'
 import { Link } from '@/shared/router/Link'
 import { paths } from '@/shared/router/router'
 import { useTodayRates } from '@/shared/api/todayRates'
@@ -62,7 +62,7 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
   const translatorOnTop = user.role === 'translator' && canTranslate(user)
   // Импортеру «Маркировки» — основная работа: тоже ссылка в верхней строке; кроме неё — «Главная» и «Коды ТН ВЭД».
   // Импортеру рядом с «Маркировками» — «Приёмка» (накладные от логистики).
-  // Поставщику — только «Маркировки», клиенту и логисту — «Маркировки» и «Приёмка»: без «Главной», групп разделов и «Справочника».
+  // Поставщику и логисту — только «Маркировки», клиенту — «Маркировки» и «Приёмка»: без «Главной», групп разделов и «Справочника».
   const markingOnTop = user.role === 'importer' || onlyMarking(user) || onlyShipments(user)
   const client = onlyMarking(user) || onlyShipments(user)
   const allowed = (item: Item) => (item.value !== 'marking' || (canMark(user) && !markingOnTop)) && (item.value !== 'utilFee' || canUtilFee(user)) && (canEstimate(user) || !estimateSections.includes(item.value)) && (canSeeCodeBase(user) || !codeBaseSections.includes(item.value)) && (item.value !== 'exportCheck' || canExportCheck(user)) && (item.value !== 'ceramics' || canCeramics(user)) && (item.value !== 'translator' || (canTranslate(user) && !translatorOnTop)) && (item.value !== 'nct' || canUseNCT(user)) && (!adminSections.includes(item.value) || isAdmin(user))
@@ -119,7 +119,7 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
       {canEstimate(user) && link({ value: 'estimates', label: 'Сметы', href: paths.goods() })}
       {translatorOnTop && link({ value: 'translator', label: 'Переводчик', href: paths.translator() })}
       {markingOnTop && link({ value: 'marking', label: 'Маркировки', href: paths.marking() })}
-      {canAccept(user) && link({ value: 'acceptance', label: 'Приёмка', href: paths.acceptance(), search: true })}
+      {user.role === 'client' && link({ value: 'acceptance', label: 'Приёмка', href: paths.acceptance(), search: true })}
       {user.role === 'importer' && link({ value: 'importerShipments', label: 'Приёмка', href: paths.importerShipments(), search: true })}
       {menus.map((menu) => {
         // Открыта страница из группы — группа подсвечена, а рядом с её названием видно, какая именно страница.

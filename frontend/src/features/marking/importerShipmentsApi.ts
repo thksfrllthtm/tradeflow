@@ -2,11 +2,13 @@ import { request } from '@/shared/api/client'
 import type { BillRows, RowBoxes, SendError, ShipmentInput, ShipmentItem, ShipmentRowRef, ShipmentStatus, StockShort } from './shipmentsApi'
 
 // Последняя передача импортёру вернула коды строки карго, и они всё ещё у него: сколько (count), какие коробки не приехали
-// (boxes; пусто или null — не известны), причина; bySystem — вернула система, а не импортёр.
-export type ReturnedCodes = { boxes: string[] | null; count: number; note: string; bySystem: boolean; at: string }
+// (boxes; пусто или null — не известны), причина; bySystem — вернула система, а не импортёр; importerName — кто вернул (у
+// старого сервера поля нет).
+export type ReturnedCodes = { boxes: string[] | null; count: number; note: string; bySystem: boolean; at: string; importerName?: string }
 // Строка склада карго — одна строка заказа (fileId, sourceRow) клиента clientName с кодами в принятых карго передачах:
-// atCargo — кодов у карго, sent — отправлено импортёру и ждёт приёмки, accepted — принято импортёром. Порядок задаёт сервер.
-export type CargoStockRow = { fileId: number; fileName: string; fileCreatedAt: string; clientName: string; sourceRow: number; name: string; article: string; sizes: string; atCargo: number; sent: number; accepted: number; returned?: ReturnedCodes }
+// atCargo — кодов у карго, sent — отправлено импортёру и ждёт приёмки, accepted — принято импортёром; sentTo и acceptedBy —
+// имена этих импортёров (у старого сервера полей нет). Порядок задаёт сервер.
+export type CargoStockRow = { fileId: number; fileName: string; fileCreatedAt: string; clientName: string; sourceRow: number; name: string; article: string; sizes: string; atCargo: number; sent: number; accepted: number; sentTo?: string; acceptedBy?: string; returned?: ReturnedCodes }
 export type Importer = { id: number; name: string }
 // Строка передачи, приехавшая не вся: boxes — неприехавшие коробки, пусто — не приехала вся строка.
 export type MissingRow = { fileId: number; sourceRow: number; boxes: string[] }

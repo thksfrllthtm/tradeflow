@@ -1,6 +1,8 @@
 import { plural } from '@/shared/lib/plural'
+import type { CargoStockRow } from './importerShipmentsApi'
 import { MarkingFileSummary, MarkingRow } from './markingApi'
 import { rowMatches } from './markingGroups'
+import { Shipment, itemState } from './shipmentsApi'
 
 // Список заказов маркировок: десять этапов, статус и вкладка, внимание, поиск и сводные цифры — без React.
 
@@ -27,15 +29,15 @@ export function orderStages(item: Order): OrderStage[] {
 // Логистике (cargo) — четыре этапа по её строкам: принято ею, у импортёра, введено в оборот, у клиента.
 export const CARGO_STAGE_TITLES = ['Принято', 'У импортёра', 'Введено в оборот', 'У клиента']
 
-type CargoOrder = Pick<MarkingFileSummary, 'rows' | 'accepted' | 'acceptedPart' | 'importer' | 'importerPart' | 'circulated' | 'circulatedPart' | 'handed' | 'handedPart'>
+type CargoStaged = Pick<MarkingFileSummary, 'rows' | 'accepted' | 'acceptedPart' | 'importer' | 'importerPart' | 'circulated' | 'circulatedPart' | 'handed' | 'handedPart'>
 
-export function cargoStages(item: CargoOrder): OrderStage[] {
+export function cargoStages(item: CargoStaged): OrderStage[] {
   return [item.accepted, item.importer, item.circulated, item.handed]
     .map((done) => ({ done: Math.max(0, Math.min(done, item.rows)), total: item.rows }))
 }
 
 // Подсказки этапов логистики — как у клиента: «Название: сделано из всего строк» и частично дошедшие.
-export function cargoStageDetails(item: CargoOrder): string[] {
+export function cargoStageDetails(item: CargoStaged): string[] {
   const part = (count: number) => count > 0 ? `частично: ${count}` : ''
   const extra = [part(item.acceptedPart), part(item.importerPart), part(item.circulatedPart), part(item.handedPart)]
   return cargoStages(item).map((stage, index) => [
@@ -43,10 +45,6 @@ export function cargoStageDetails(item: CargoOrder): string[] {
     extra[index],
   ].filter(Boolean).join(' · '))
 }
-
-// Статус заказа у логистики: есть строки, ждущие её приёмки, — «Ждёт приёмки: N» (тон «Нужно действие»), иначе «Принято».
-export const cargoBadge = (item: Pick<MarkingFileSummary, 'cargoWaiting'>): { tone: string; label: string } =>
-  item.cargoWaiting > 0 ? { tone: 'warn', label: `Ждёт приёмки: ${item.cargoWaiting}` } : { tone: 'ok', label: 'Принято' }
 
 // Строк с вопросами (не ячеек).
 export const waitingRows = (item: Pick<MarkingFileSummary, 'waiting'>) => item.waiting
@@ -129,9 +127,9 @@ export function orderAttention(item: Pick<MarkingFileSummary, 'waiting' | 'ask' 
   return result
 }
 
-// Поиск по клиенту заказа и имени файла без учёта регистра и ё/е; пустой запрос — все.
+// Поиск по клиенту заказа и имени файла без учёта регистра, ё/е и неразрывных пробелов; пустой запрос — все.
 export function orderMatches(item: Pick<MarkingFileSummary, 'name' | 'clientName'>, query: string): boolean {
-  const norm = (text: string) => text.toLowerCase().replace(/ё/g, 'е')
+  const norm = (text: string) => text.toLowerCase().replace(/ё/g, 'е').replace(/\u00A0/g, ' ')
   const needle = norm(query.trim())
   return !needle || norm(item.clientName).includes(needle) || norm(item.name).includes(needle)
 }
@@ -160,4 +158,103 @@ export function orderCounts<T extends Order & Pick<MarkingFileSummary, 'remarks'
     if (!foreign) counts.waiting += waitingRows(item)
   }
   return counts
+}
+
+// Заказ в списке логиста. file — нет, если все его строки отклонены: такой заказ сервер в списке не отдаёт. bills — его
+// накладные (новые сверху), в составе — только строки этого заказа; senders — отправители, кроме самого клиента.
+// Числа — строк: rows — всего (и отклонённые), waiting — ждут приёмки, returned — вернул импортёр (они же в toSend),
+// sent — ждут импортёра, accepted — принял импортёр. toSend — строки с кодами у логиста, count — кодов.
+export type CargoOrder = {
+  fileId: number; name: string; client: string; createdAt: string; file?: MarkingFileSummary
+  bills: Shipment[]; senders: string[]
+  rows: number; waiting: number; returned: number; sent: number; accepted: number; rejected: number
+  toSend: { index: number; sourceRow: number; count: number }[]
+}
+
+// Заказы логиста из его списка заказов, накладных и склада: ждущие приёмки — первыми, дальше — как отдал сервер.
+export function cargoOrders(files: MarkingFileSummary[], shipments: Shipment[], stock: CargoStockRow[]): CargoOrder[] {
+  const known = new Map(files.map((file) => [file.id, file]))
+  // Накладные (в составе — только строки заказа) и склад — по заказам.
+  const billsOf = new Map<number, Shipment[]>(), stockOf = new Map<number, CargoStockRow[]>()
+  const put = <T>(map: Map<number, T[]>, fileId: number, value: T) => map.set(fileId, map.get(fileId) ?? []).get(fileId)!.push(value)
+  for (const bill of shipments) {
+    const items = new Map<number, Shipment['items']>()
+    for (const item of bill.items) put(items, item.fileId, item)
+    for (const [fileId, own] of items) put(billsOf, fileId, { ...bill, items: own })
+  }
+  for (const row of stock) put(stockOf, row.fileId, row)
+  const ids = new Set([...known.keys(), ...billsOf.keys()])
+  const orders = [...ids].map((fileId): CargoOrder => {
+    const file = known.get(fileId)
+    const bills = billsOf.get(fileId) ?? []
+    const items = bills.flatMap((bill) => bill.items)
+    // Решения по строке в самой поздней накладной с ней; ждёт хоть в одной — ждёт.
+    const last = new Map<number, { at: number; states: string[] }>()
+    const waiting = new Set<number>()
+    for (const bill of bills) for (const item of bill.items) {
+      const { status } = itemState(item, bill), at = Date.parse(bill.createdAt), found = last.get(item.sourceRow)
+      if (status === 'sent') waiting.add(item.sourceRow)
+      if (!found || at > found.at) last.set(item.sourceRow, { at, states: [status] })
+      else if (at === found.at) found.states.push(status)
+    }
+    const own = stockOf.get(fileId) ?? []
+    const client = file ? file.clientName : items.find((item) => item.orderClient)?.orderClient || bills[0].clientName
+    return {
+      fileId, name: file?.name ?? items[0].fileName, client, createdAt: file?.createdAt ?? bills[0].createdAt, file, bills,
+      senders: [...new Set(bills.map((bill) => bill.clientName))].filter((name) => name && name !== client),
+      rows: Math.max(file?.rows ?? 0, last.size),
+      waiting: waiting.size,
+      returned: own.filter((row) => row.atCargo > 0 && row.returned).length,
+      sent: own.filter((row) => row.sent > 0).length,
+      accepted: own.filter((row) => row.accepted > 0).length,
+      rejected: [...last].filter(([row, { states }]) => !waiting.has(row) && states.every((state) => state === 'rejected')).length,
+      toSend: own.filter((row) => row.atCargo > 0).map((row, index) => ({ index, sourceRow: row.sourceRow, count: row.atCargo })),
+    }
+  })
+  return [...orders.filter((order) => order.waiting > 0), ...orders.filter((order) => order.waiting === 0)]
+}
+
+// Вкладки списка логиста: «Принять», «Отправить импортёру», «Отправлено», «Отклонено», «Все».
+export type CargoTab = 'take' | 'send' | 'gone' | 'rejected' | 'all'
+
+export function inCargoTab(order: CargoOrder, tab: CargoTab): boolean {
+  if (tab === 'take') return order.waiting > 0
+  if (tab === 'send') return order.toSend.length > 0
+  if (tab === 'gone') return order.sent > 0 || order.accepted > 0
+  return tab === 'all' || order.rejected > 0
+}
+
+// Следующее действие логиста с заказом; на вкладках «Отправлено» и «Отклонено» его нет.
+export function cargoAction(order: CargoOrder, tab: CargoTab): 'take' | 'send' | null {
+  if (tab === 'gone' || tab === 'rejected') return null
+  return order.waiting > 0 && tab !== 'send' ? 'take' : order.toSend.length > 0 ? 'send' : null
+}
+
+// Плашка статуса — первое, что есть у заказа, по порядку; не у всех его строк — «: N». На вкладке «Отправить импортёру»
+// ждущие приёмки не в счёт, на «Отправлено» — только с «Отправлено импортёру», на «Отклонено» — всегда «Отклонено».
+export function cargoState(order: CargoOrder, tab: CargoTab): { tone: string; label: string } {
+  const circulated = order.file?.circulated ?? 0, handed = order.file?.handed ?? 0
+  const rejected = { count: order.rejected, tone: 'error', label: 'Отклонено' }
+  const { count, tone, label } = (tab === 'rejected' ? [rejected] : [
+    { count: tab === 'send' ? 0 : order.waiting, tone: 'warn', label: 'Ждёт приёмки' },
+    { count: order.returned, tone: 'error', label: 'Вернул импортёр' },
+    { count: order.toSend.length, tone: 'ok', label: 'Принято' },
+    { count: order.sent, tone: 'ok', label: 'Отправлено импортёру' },
+    { count: order.accepted - circulated, tone: 'ok', label: 'У импортёра' },
+    { count: circulated - handed, tone: 'ok', label: 'Введено в оборот' },
+    { count: handed, tone: 'ok', label: 'У клиента' },
+    rejected,
+  ].slice(tab === 'gone' ? 3 : 0)).find((state) => state.count > 0) ?? { count: order.rows, tone: 'ok', label: 'Принято' }
+  return { tone, label: count < order.rows ? `${label}: ${count}` : label }
+}
+
+// Поиск логиста: клиент, отправитель, файл, № накладной, артикул и код коробки — строки (15271-003) или одной коробки
+// (15271-003-002).
+export function cargoMatches(order: CargoOrder, query: string): boolean {
+  const items = order.bills.flatMap((bill) => bill.items)
+  const box = query.trim().toLowerCase()
+  return items.some((item) => item.boxCode && box.startsWith(`${item.boxCode.toLowerCase()}-`)) || orderMatches({
+    clientName: [order.client, ...order.senders].join('\n'),
+    name: [order.name, ...order.bills.flatMap((bill) => [`№ ${bill.id}`, `№${bill.id}`]), ...items.flatMap((item) => [item.article, item.boxCode ?? ''])].join('\n'),
+  }, query)
 }

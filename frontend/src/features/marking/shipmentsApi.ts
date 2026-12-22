@@ -11,7 +11,8 @@ export type ShipmentStatus = 'sent' | 'accepted' | 'rejected'
 // (причина отказа строки), decidedAt и bySystem (строку отклонила система) — решение по строке; у передач импортёру и операций
 // их нет или status пустой — как у всей передачи (itemState). Приняли не всё — status accepted, missing — сколько кодов из
 // count не приехало (вернулись отправителю), missingBoxes — коды неприехавших коробок (не известны — пусто), note — причина.
-export type ShipmentItem = { fileId: number; fileName: string; sourceRow: number; name: string; article: string; sizes: string; count: number; status?: ShipmentStatus | ''; note?: string; decidedAt?: string | null; bySystem?: boolean; missing?: number; missingBoxes?: string[] }
+// boxCode — код коробки строки, orderClient — клиент заказа: только в ответе логисту.
+export type ShipmentItem = { fileId: number; fileName: string; sourceRow: number; name: string; article: string; sizes: string; count: number; status?: ShipmentStatus | ''; note?: string; decidedAt?: string | null; bySystem?: boolean; missing?: number; missingBoxes?: string[]; boxCode?: string; orderClient?: string }
 // Строка передачи для приёмки или отказа по строкам. count — сколько кодов строки видел логист: сервер сверяет при приёмке
 // и отклонении (клиент мог дослать или убрать коды); у «Убрать из накладной» не нужен. missingBoxes — при приёмке: коробки
 // строки, которые не приехали (не все).

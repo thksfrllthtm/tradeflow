@@ -619,6 +619,30 @@ func (r *markingRepository) MarkingStockCells(_ context.Context, ids []int64, na
 	return cells, nil
 }
 
+// MarkingOrderBoxes — как SQL репозитория: по строке таблиц заказов ids — клиент заказа, номер строки и «Коробок»; заказ
+// без строк — одной строкой с SourceRow 0.
+func (r *markingRepository) MarkingOrderBoxes(_ context.Context, ids []int64) ([]repository.MarkingOrderBox, error) {
+	boxes := []repository.MarkingOrderBox{}
+	for _, id := range ids {
+		file, ok := r.files[id]
+		if !ok {
+			continue
+		}
+		var rows []marking.Row
+		if err := json.Unmarshal(file.TableRows, &rows); err != nil {
+			return nil, err
+		}
+		if len(rows) == 0 {
+			rows = []marking.Row{{}}
+		}
+		for _, row := range rows {
+			boxes = append(boxes, repository.MarkingOrderBox{FileID: id, ClientName: r.userName(file.ClientID), SourceRow: row.SourceRow,
+				BoxNo: row.BoxNo, Boxes: row.Cells["boxes"].Value})
+		}
+	}
+	return boxes, nil
+}
+
 // MarkingCargos — как SQL репозитория: действующие карго из users по имени (или email).
 func (r *markingRepository) MarkingCargos(context.Context) ([]repository.MarkingCargo, error) {
 	cargos := []repository.MarkingCargo{}

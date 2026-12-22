@@ -642,6 +642,57 @@ func TestRecallMarkingImporterShipmentConcurrentImporterLeft(t *testing.T) {
 	}
 }
 
+// Имена импортёров на складе карго: SentTo — у кого коды строки ждут приёмки, AcceptedBy — кто принял; несколько — через
+// «, » без повторов, без имени — email, удалённого — сохранённое имя, а не наследника; кодов у карго — "". Числа строки —
+// по всем её передачам, строки — по порядку.
+func TestMarkingCargoStockImporters(t *testing.T) {
+	f := newShipmentsFixture(t)
+	heir, client, cargo := f.user("heir", "", RoleAdmin), f.user("client", "", RoleClient), f.user("cargo", "", RoleCargo)
+	a, b := f.user("a", "Алматы", RoleImporter), f.user("b", "Восток", RoleImporter)
+	unnamed := f.user("unnamed", "", RoleImporter)
+	o := f.order(client.ID, true, map[int]int{5: 6, 6: 2, 7: 1})
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(f.repo.AcceptMarkingShipment(f.ctx, f.ship(client.ID, cargo.ID, item(o.ID, 5, 6), item(o.ID, 6, 2), item(o.ID, 7, 1)), cargo.ID))
+	for _, importer := range []int64{b.ID, a.ID, b.ID} {
+		f.shipImporter(cargo.ID, importer, item(o.ID, 5, 1))
+	}
+	for _, importer := range []int64{b.ID, a.ID} {
+		must(f.repo.AcceptMarkingImporterShipment(f.ctx, f.shipImporter(cargo.ID, importer, item(o.ID, 5, 1)), importer, 0, nil, ""))
+	}
+	f.shipImporter(cargo.ID, unnamed.ID, item(o.ID, 6, 1))
+	names := func() map[int][2]string {
+		t.Helper()
+		rows, err := f.repo.MarkingCargoStock(f.ctx, cargo.ID)
+		must(err)
+		var counts [][4]int
+		for _, row := range rows {
+			counts = append(counts, [4]int{row.SourceRow, row.AtCargo, row.Sent, row.Accepted})
+		}
+		if want := [][4]int{{5, 1, 3, 2}, {6, 1, 1, 0}, {7, 1, 0, 0}}; !slices.Equal(counts, want) {
+			t.Errorf("строка, у карго, отправлено, принято: %v, ждали %v", counts, want)
+		}
+		out := map[int][2]string{}
+		for _, row := range rows {
+			out[row.SourceRow] = [2]string{row.SentTo, row.AcceptedBy}
+		}
+		return out
+	}
+	if got := names(); !maps.Equal(got, map[int][2]string{5: {"Алматы, Восток", "Алматы, Восток"}, 6: {unnamed.Email, ""}, 7: {"", ""}}) {
+		t.Errorf("импортёры: %v", got)
+	}
+	// Как после удаления импортёра, коды которого уже у клиента: передачи — у наследника, имя сохранено.
+	must(f.repo.db.Exec(`UPDATE marking_importer_shipments SET importer_id = ?, importer_deleted_name = 'Бывший' WHERE importer_id = ? AND status = ?`,
+		heir.ID, a.ID, MarkingShipmentAccepted).Error)
+	if got := names(); got[5] != [2]string{"Алматы, Восток", "Бывший, Восток"} {
+		t.Errorf("импортёр удалён: %q", got[5])
+	}
+}
+
 // Returned на складе карго — что вернул импортёр последней передачей строки: отклонил всю передачу (причина передачи) или
 // позицию (причина позиции) — boxes пуст, count — отправлено; недостача — коробки и число кодов; отклонила система —
 // bySystem. Поля нет: не возвращал, строка отправлена снова (ждёт или принята, хотя часть кодов у карго), у карго кодов
@@ -670,7 +721,8 @@ func TestMarkingCargoStockReturned(t *testing.T) {
 		}
 		got := rows[i].Returned
 		if want != nil {
-			want.At = *f.importerShipment(decided).DecidedAt
+			shipment := f.importerShipment(decided)
+			want.At, want.ImporterName = *shipment.DecidedAt, shipment.ImporterName
 			if got != nil && got.At.Equal(want.At) {
 				got.At = want.At
 			}

@@ -12,6 +12,8 @@ import { MarkingListPage } from './MarkingListPage'
 vi.mock('./markingApi', () => ({ markingApi: { files: vi.fn(), createFile: vi.fn(), clients: vi.fn(), deleteFile: vi.fn(), takeFile: vi.fn(), releaseFile: vi.fn(), assignFile: vi.fn() } }))
 vi.mock('@/features/employees/employeesApi', () => ({ employeesApi: { list: vi.fn() } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
+// Список логиста — свои тесты (CargoOrders.test.tsx).
+vi.mock('./CargoOrders', () => ({ CargoOrders: () => <p>Заказы логиста</p> }))
 
 const admin: User = { id: 7, name: 'Админ', email: 'admin@example.com', role: 'admin' }
 const importer: User = { ...admin, role: 'importer' }
@@ -900,9 +902,9 @@ describe('MarkingListPage: закрепление заказов за импор
     }
   })
 
-  it('подзаголовок «Excel поставщика → таблица для загрузки на m-ark.asia» — администратору, импортеру и модератору; клиенту, поставщику и логисту — нет', async () => {
+  it('подзаголовок «Excel поставщика → таблица для загрузки на m-ark.asia» — администратору, импортеру и модератору; клиенту и поставщику — нет', async () => {
     const subtitle = 'Excel поставщика → таблица для загрузки на m-ark.asia'
-    for (const [role, shown] of [['admin', true], ['importer', true], ['moderator', true], ['client', false], ['supplier', false], ['cargo', false]] as const) {
+    for (const [role, shown] of [['admin', true], ['importer', true], ['moderator', true], ['client', false], ['supplier', false]] as const) {
       await openList({ ...admin, id: 8, role }, 'свой.xlsx')
       expect(screen.queryByText(subtitle) !== null, role).toBe(shown)
       cleanup()
@@ -974,87 +976,12 @@ describe('MarkingListPage: закрепление заказов за импор
 })
 
 describe('MarkingListPage: логистика (cargo)', () => {
-  // id 7 — как у создателя заказов из summary: корзины нет и у «своего» заказа.
-  const cargo: User = { ...admin, role: 'cargo' }
-  // Заказ 21: 5 строк логистики, 2 ждут приёмки, 3 принято, у импортёра 1 (и 1 частично); заказ 20: всё принято, 1 у клиента.
-  const cargoList = () => [
-    summary({ id: 21, name: 'кеды.xlsx', clientName: 'ИП Сёмин', rows: 5, ready: 5, checkedRows: 5, sent: 5, received: 5, cargoWaiting: 2, accepted: 3, importer: 1, importerPart: 1 }),
-    summary({ id: 20, name: 'сапоги.xlsx', rows: 2, ready: 2, checkedRows: 2, sent: 2, received: 2, accepted: 2, importer: 2, circulated: 2, handed: 1, handedPart: 1, createdAt: local(2026, 10, 27, 18, 30) }),
-  ]
+  it('логисту — свой список (CargoOrders): без создания, удаления и списков сотрудников, заказы этой страницы не запрашиваются', () => {
+    render(<MarkingListPage user={{ ...admin, role: 'cargo' }} onLogout={() => undefined} />)
 
-  it('8 колонок: №, Клиент, Файл, Принято, У импортёра, Введено в оборот, У клиента, Статус — без «Внимания» и удаления', async () => {
-    files.mockResolvedValue(cargoList())
-    await openList(cargo, 'кеды.xlsx')
-
-    expect(screen.getAllByRole('columnheader').map((head) => head.textContent?.replace(/\u00AD/g, ''))).toEqual(['№', 'Клиент', 'Файл', 'Принято', 'У импортёра', 'Введено в оборот', 'У клиента', 'Статус'])
-    expect([...row('кеды.xlsx').cells].map((td) => td.className)).toEqual(['mkl-num-col', 'mkl-client-col', 'mkl-file-col', 'mkl-stage-col', 'mkl-stage-col', 'mkl-stage-col', 'mkl-stage-col', 'mkl-state-col'])
-    expect(row('кеды.xlsx').querySelector('td.mkl-client-col')?.textContent).toBe('ИП Сёмин')
-    expect(within(row('кеды.xlsx')).getByText('5 строк · 28.11, 10:00')).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'кеды.xlsx' }).getAttribute('href')).toBe('/marking/21')
-    expect(screen.queryByRole('button', { name: 'Удалить заказ' })).toBeNull()
-  })
-
-  it('этапы — по строкам логистики: принято (accepted), у импортёра, введено в оборот, у клиента; подсказки с частями', async () => {
-    files.mockResolvedValue(cargoList())
-    await openList(cargo, 'кеды.xlsx')
-
-    expect(stageCells('кеды.xlsx')).toEqual(['3 60%', '1 20%', '0 0%', '0 0%'])
-    expect(stageCells('сапоги.xlsx')).toEqual(['2 100%', '2 100%', '2 100%', '1 50%'])
-    expect(stageTips('кеды.xlsx')).toEqual(['Принято: 3 из 5 строк', 'У импортёра: 1 из 5 строк · частично: 1', 'Введено в оборот: 0 из 5 строк', 'У клиента: 0 из 5 строк'])
-  })
-
-  it('статус: строки ждут приёмки — «Ждёт приёмки: N» (warn), иначе «Принято» (ok)', async () => {
-    files.mockResolvedValue(cargoList())
-    await openList(cargo, 'кеды.xlsx')
-
-    const badge = (name: string) => row(name).querySelector('td.mkl-state-col .badge') as HTMLElement
-    expect(badge('кеды.xlsx').textContent).toBe('Ждёт приёмки: 2')
-    expect(badge('кеды.xlsx').className).toBe('badge warn')
-    expect(badge('сапоги.xlsx').textContent).toBe('Принято')
-    expect(badge('сапоги.xlsx').className).toBe('badge ok')
-  })
-
-  it('нет кнопки создания, поля файла, вкладок статусов и «N строк ждут ответа»; поиск есть', async () => {
-    files.mockResolvedValue(cargoList())
-    await openList(cargo, 'кеды.xlsx')
-
-    expect(screen.queryByRole('button', { name: 'Создать заказ на маркировку' })).toBeNull()
+    expect(screen.getByText('Заказы логиста')).toBeTruthy()
+    expect(screen.queryByRole('button')).toBeNull()
     expect(document.querySelector('input[type=file]')).toBeNull()
-    expect(screen.queryByRole('radiogroup', { name: 'Заказы' })).toBeNull()
-    expect(screen.queryByRole('radiogroup', { name: 'Списки заказов' })).toBeNull()
-    expect(document.querySelector('.mkl-waiting')).toBeNull()
-    expect(screen.getByLabelText('Поиск заказов')).toBeTruthy()
-    expect(screen.queryByRole('dialog')).toBeNull()
-    expect(clients).not.toHaveBeenCalled()
-    expect(employees).not.toHaveBeenCalled()
-  })
-
-  it('поиск по клиенту — только его заказы', async () => {
-    files.mockResolvedValue(cargoList())
-    const { user } = await openList(cargo, 'кеды.xlsx')
-
-    await user.type(screen.getByLabelText('Поиск заказов'), 'Сёмин')
-
-    expect(bodyRows()).toEqual(['кеды.xlsx'])
-  })
-
-  it('«Принято» — частично принятые строки (acceptedPart) в подсказке; этапов клиента («Отправлено логистике», «Принято логистикой») нет', async () => {
-    files.mockResolvedValue([summary({ id: 22, name: 'туфли.xlsx', rows: 4, ready: 4, checkedRows: 4, sent: 4, received: 4, cargoWaiting: 1, shipped: 4, accepted: 2, acceptedPart: 1 })])
-    await openList(cargo, 'туфли.xlsx')
-
-    expect(stageCells('туфли.xlsx')).toEqual(['2 50%', '0 0%', '0 0%', '0 0%'])
-    expect(stageTips('туфли.xlsx')[0]).toBe('Принято: 2 из 4 строк · частично: 1')
-    const heads = screen.getAllByRole('columnheader').map((head) => head.textContent?.replace(/\u00AD/g, ''))
-    expect(heads).not.toContain('Отправлено логистике')
-    expect(heads).not.toContain('Принято логистикой')
-  })
-
-  it('пустой список — «Передач от клиентов пока нет» на всю ширину таблицы', async () => {
-    files.mockResolvedValue([])
-    render(<MarkingListPage user={cargo} onLogout={() => undefined} />)
-
-    const empty = await screen.findByText('Передач от клиентов пока нет')
-    expect(empty.closest('td')?.colSpan).toBe(8)
-    expect(screen.queryByText('Заказов пока нет')).toBeNull()
+    for (const api of [files, clients, employees]) expect(api).not.toHaveBeenCalled()
   })
 })

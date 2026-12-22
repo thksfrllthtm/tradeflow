@@ -20,16 +20,17 @@ import { Link } from '@/shared/router/Link'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
 import { BeforeNavigate, beforeNavigateEvent, navigate, paths } from '@/shared/router/router'
 import { canMarkingRules, User, isAdmin, onlyMarking, onlyShipments } from '@/shared/types/user'
+import { AcceptBillDialog } from './AcceptBillDialog'
 import { ClientDialog } from './ClientDialog'
 import { CodePath, MarkingCell, MarkingCheck, MarkingClient, MarkingField, MarkingFile, MarkingOptions, MarkingRemark, MarkingResult, MarkingRow, MarkingStage, markingApi } from './markingApi'
 import { AskGroup, BY_CALC, CODE_KEYS, count as cellCount, BY_HUMAN, clientStageNote, ColumnFilter, RemarkGroup, RowFilter, RowReject, RowStage, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, lockedChange, matchesColumnFilter, mergeRuleCells, mergeStages, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, selectOptions, sourceKey, stepAsk, toClipboardText, upperFirst, WaybillGroup, NO_CODES, waybillGroups } from './markingGroups'
 import { MarkingPath } from './MarkingPath'
 import { STATUSES, orderBadge, orderStatus, pageOrder } from './markingList'
 import { ClientShipment, clientShipmentsApi } from './clientShipmentsApi'
-import { ReturnedCodes, importerShipmentsApi } from './importerShipmentsApi'
+import { CargoStockRow, ReturnedCodes, importerShipmentsApi } from './importerShipmentsApi'
 import { ImporterStockRow, importerStockApi } from './importerStockApi'
-import { MissingBoxesDialog } from './MissingBoxesDialog'
-import { Bill, Cargo, SendError, Shipment, ShipmentItem, ShipmentRowRef, ShipmentStatus, itemState, shipmentsApi } from './shipmentsApi'
+import { SendDialog, SendOf } from './SendDialog'
+import { Bill, SendError, Shipment, ShipmentItem, ShipmentStatus, itemState, shipmentsApi } from './shipmentsApi'
 import { ShipmentBadge } from './stock/ShipmentBadge'
 import { codesText, dateText, dateTimeText, itemCountText, missingText, newKey, returnedText, rowsText } from './stock/stockModel'
 import '@/shared/styles/list-page.css'
@@ -176,7 +177,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const client = onlyMarking(user)
   const importer = user.role === 'importer'
   // Логист (cargo) только смотрит свои строки заказа (сервер на любую запись по заказу отвечает 403); со страницы он
-  // принимает и отклоняет строки своих передач и отправляет принятые коды импортёру.
+  // принимает свои накладные и отправляет принятые коды импортёру.
   const cargo = onlyShipments(user)
   const leads = result !== null && (result.importerId === user.id || result.createdBy === user.id)
   const locked = importer && result !== null && result.createdBy !== user.id && !(result.importerId === user.id && result.sent)
@@ -209,7 +210,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const [sendOf, setSendOf] = useState<SendOf | null>(null)
   const [applyingRow, setApplyingRow] = useState<number | 'picked' | null>(null)
   // Отзыв, который идёт сейчас: «Убрать из накладной» или «Вернуть от импортёра» — номер строки файла, «Отозвать
-  // накладную» — 'bill<номер>'; пока идёт — все кнопки отзыва недоступны. У импортёра здесь же ввод в оборот и передача
+  // накладную» — 'bill<номер>', у логиста «Отозвать» — 'importer', «Отменить приёмку» — 'undo<номер накладной>'; пока идёт —
+  // все эти кнопки недоступны. У импортёра здесь же ввод в оборот и передача
   // клиенту: 'circulate<номер строки>', 'handover<номер строки>' или '…picked' — выбранные строки из панели.
   const [recalling, setRecalling] = useState<number | string | null>(null)
   // Передачи логистике с кодами этого заказа (в составе — только его строки), новые сверху; null — ещё не загружены.
@@ -237,24 +239,21 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Идёт «Вернуть на правку» (клиент, заказ ещё никто не взял).
   const [withdrawing, setWithdrawing] = useState(false)
   const [error, setError] = useState('')
-  // Логист: сколько кодов строки этого заказа у него и ещё не отправлено импортёру (sourceRow → atCargo склада логиста);
-  // toImporter — сколько его кодов строки отправлено импортёру и ждёт его приёмки (sent склада логиста); номер запроса
+  // Логист: строки его склада с кодами этого заказа. Из них по sourceRow: atCargo — сколько кодов у него и ещё не отправлено
+  // импортёру, toImporter — сколько отправлено и ждёт приёмки импортёром, returned — что импортёр вернул. Номер запроса
   // отсекает устаревший ответ. stockState — склад ещё не пришёл (loading), пришёл (ready), последняя загрузка упала (error);
   // перечитывание прежние числа не сбрасывает. Обещание — когда ответ разобран.
-  const [atCargo, setAtCargo] = useState<ReadonlyMap<number, number>>(new Map())
-  const [toImporter, setToImporter] = useState<ReadonlyMap<number, number>>(new Map())
-  // Коды строки, которые вернул импортёр (sourceRow → returned склада логиста).
-  const [returned, setReturned] = useState<ReadonlyMap<number, ReturnedCodes>>(new Map())
+  const [stock, setStock] = useState<CargoStockRow[]>([])
+  const atCargo = useMemo(() => new Map(stock.map((row) => [row.sourceRow, row.atCargo])), [stock])
+  const toImporter = useMemo(() => new Map(stock.map((row) => [row.sourceRow, row.sent])), [stock])
+  const returned = useMemo(() => new Map(stock.flatMap((row): [number, ReturnedCodes][] => row.returned ? [[row.sourceRow, row.returned]] : [])), [stock])
   const [stockState, setStockState] = useState<'loading' | 'ready' | 'error'>('loading')
   const stockRun = useRef(0)
   const loadStock = useCallback((): Promise<void> => {
     const run = ++stockRun.current
     return importerShipmentsApi.stock().then((rows) => {
       if (run !== stockRun.current) return
-      const mine = rows.filter((row) => row.fileId === fileId)
-      setAtCargo(new Map(mine.map((row) => [row.sourceRow, row.atCargo])))
-      setToImporter(new Map(mine.map((row) => [row.sourceRow, row.sent])))
-      setReturned(new Map(mine.flatMap((row) => row.returned ? [[row.sourceRow, row.returned]] : [])))
+      setStock(rows.filter((row) => row.fileId === fileId))
       setStockState('ready')
     }, (reason) => { if (run === stockRun.current) { setStockState('error'); setError(errorMessage(reason)) } })
   }, [fileId])
@@ -277,22 +276,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       setMineError('')
     }, (reason) => { if (run === mineRun.current) setMineError(errorMessage(reason)) })
   }, [fileId])
-  // Логист: передача, строки которой сейчас принимаются или отклоняются (0 — нет), и строки, для которых спрашиваем
-  // причину отказа.
-  const [deciding, setDeciding] = useState(0)
-  const [rejectOf, setRejectOf] = useState<{ shipment: Shipment; rows: ShipmentRowRef[] } | null>(null)
-  // Окно «Приехало не всё» (накладная id и строка) и ошибка его запроса. Позиция — всегда из последних передач; строка
-  // больше не ждёт — окно закрывается, ошибка — на странице.
-  const [missingOf, setMissingOf] = useState<{ id: number; sourceRow: number } | null>(null)
-  const [missingError, setMissingError] = useState('')
-  const missingBill = missingOf ? transfers?.find((shipment) => shipment.id === missingOf.id) : undefined
-  const missingRows = useMemo(() => missingBill?.items.filter((item) => item.sourceRow === missingOf?.sourceRow && itemState(item, missingBill).status === 'sent') ?? [], [missingBill, missingOf])
-  const missingLost = missingOf !== null && missingRows.length === 0
-  useEffect(() => {
-    if (!missingLost) return
-    setMissingOf(null)
-    if (missingError) setError(missingError)
-  }, [missingLost, missingError])
+  // Логист: накладная, с которой открыто окно приёмки (null — закрыто).
+  const [accepting, setAccepting] = useState<number | null>(null)
   // «Скопировать для сайта»: сколько строк скопировано — плашка-инструкция под шапкой (null — нет); правка таблицы снимает.
   const [copied, setCopied] = useState<number | null>(null)
   // Окно «Клиент заказа» (щелчок по ячейке столбца «Клиент») и его запрос.
@@ -1103,8 +1088,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     loadTransfers()
     return () => { transfersRun.current++ }
   }, [needTransfers, loadTransfers])
-  // Для карточек передач: номер строки в таблице и сколько в ней коробок (sourceRow → …).
-  const rowInfo = useMemo(() => new Map(result?.rows.map((row, index) => [row.sourceRow, { n: index + 1, boxes: cellCount(row.cells.boxes) }])), [result])
+  // Для карточек передач логиста: место строки в таблице (sourceRow → индекс).
+  const rowIndex = useMemo(() => new Map(result?.rows.map((row, index) => [row.sourceRow, index])), [result])
   // Открытые отказы логистики по строкам — статус строки (владельцу и администратору) и «Отправить снова» в карточке
   // передачи (владельцу).
   const rejects = useMemo(() => withBills && transfers && result ? pendingRejects(transfers, result) : null, [withBills, transfers, result])
@@ -1116,6 +1101,14 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const byBill = order === 'waybills' && bills.length > 0
   // Логист: строки заказа, ждущие его приёмки (позиция его передачи в состоянии sent).
   const waiting = useMemo(() => new Set(cargo && transfers ? transfers.flatMap((shipment) => shipment.items.flatMap((item) => itemState(item, shipment).status === 'sent' ? [item.sourceRow] : [])) : []), [cargo, transfers])
+  // Логист: сколько кодов строки он принял — по всем накладным с ней.
+  const takenCodes = useMemo(() => {
+    const taken = new Map<number, number>()
+    if (cargo && transfers) for (const shipment of transfers) for (const item of shipment.items) {
+      if (itemState(item, shipment).status === 'accepted') taken.set(item.sourceRow, (taken.get(item.sourceRow) ?? 0) + item.count - (item.missing ?? 0))
+    }
+    return taken
+  }, [cargo, transfers])
   // Владелец: накладная, где строка ждёт приёмки, — «Убрать из накладной»; таких несколько — самая новая (передачи — новые сверху).
   const recallBills = useMemo(() => {
     const bills = new Map<number, Shipment>()
@@ -1520,7 +1513,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       text: rows.length < shipment.items.length ? 'Коды ждущих строк вернутся на склад. Принятые и отклонённые строки останутся.' : 'Коды вернутся на склад.' }))) return
     await runRecall(`bill${shipment.id}`, () => shipmentsApi.recall(shipment.id, rows.map(({ sourceRow }) => ({ fileId, sourceRow }))))
   }
-  // После отзыва и действия импортёра (и при ошибке: строку могли уже решить — 409) — передачи (коды импортёра) и заказ заново.
+  // Логист, карточка «Ждёт импортёра» — «Отозвать»: коды всех её строк снова у него.
+  async function recallSent(rows: CargoStockRow[]) {
+    if (!(await confirm({ title: `Отозвать у импортёра строк: ${rows.length}?`, text: 'Коды, которые ждут приёмки импортёром, снова будут у вас.', action: 'Отозвать', danger: true }))) return
+    await runRecall('importer', () => importerShipmentsApi.recall(rows.map(({ sourceRow }) => ({ fileId, sourceRow }))))
+  }
+  // После отзыва, отмены приёмки и действия импортёра (и при ошибке: строку могли уже решить — 409) — передачи (коды импортёра) и заказ заново.
   async function runRecall(what: number | string, action: () => Promise<unknown>) {
     setRecalling(what); setError('')
     try { await action() } catch (reason) { setError(errorMessage(reason)) }
@@ -1631,27 +1629,20 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       unapplied: unaccepted, shipped: rest.length - unaccepted,
     })
   }
-  // Логист принимает или отклоняет строки своей передачи — всегда строками этого заказа (без них сервер решил бы и ждущие
-  // строки других заказов). Ошибка — в общей плашке (окна «Приехало не всё» — в нём, onError); после (и при ошибке: строку могли уже решить — 409) — передачи,
-  // склад и заказ заново: статусы строк — по пути кодов.
-  async function decide(shipment: Shipment, action: () => Promise<unknown>, onError = setError) {
-    setDeciding(shipment.id); setError(''); onError('')
-    let done = true
-    try { await action() } catch (reason) { done = false; onError(errorMessage(reason)) }
-    await reloadOrder(done)
-    setDeciding(0)
+  // «Отменить приёмку»: принятая строка снова ждёт решения. Можно, пока у логиста все коды строки,
+  // принятые по всем накладным: из какой накладной ушли коды, склад не знает, а из-за одной такой строки сервер отклонит запрос.
+  const undoable = (shipment: Shipment) => shipment.items.filter((item) => itemState(item, shipment).status === 'accepted'
+    && item.count > (item.missing ?? 0) && (atCargo.get(item.sourceRow) ?? 0) >= (takenCodes.get(item.sourceRow) ?? 0))
+  async function undoAccept(shipment: Shipment, items: ShipmentItem[]) {
+    const one = items.length === 1
+    if (!(await confirm({ title: one ? `Отменить приёмку строки ${(rowIndex.get(items[0].sourceRow) ?? items[0].sourceRow - 1) + 1}?` : `Отменить приёмку строк: ${items.length}?`,
+      text: `${one ? 'Строка снова будет' : 'Строки снова будут'} ждать вашей приёмки.${items.some((item) => item.missing) ? ' Коды неприехавших коробок остались у клиента: чтобы принять и их, он должен отправить их снова.' : ''}`, action: 'Отменить приёмку', cancel: 'Не отменять' }))) return
+    await runRecall(`undo${shipment.id}`, () => shipmentsApi.undo(shipment.id, items.map(({ sourceRow }) => ({ fileId, sourceRow }))))
   }
-  const acceptRows = (shipment: Shipment, rows: ShipmentRowRef[]) => void decide(shipment, () => shipmentsApi.accept(shipment.id, rows))
-  // «Отменить приёмку»: принятая строка снова ждёт решения. Кнопка — пока все принятые коды строки ещё у логиста.
-  const undoable = (item: ShipmentItem) => {
-    const taken = item.count - (item.missing ?? 0)
-    return taken > 0 && (atCargo.get(item.sourceRow) ?? 0) >= taken
-  }
-  async function undoAccept(shipment: Shipment, item: ShipmentItem) {
-    const n = rowInfo.get(item.sourceRow)?.n ?? item.sourceRow
-    if (!(await confirm({ title: `Отменить приёмку строки ${n}?`, text: `Строка снова будет ждать вашей приёмки.${item.missing ? ' Коды неприехавших коробок остались у клиента: чтобы принять и их, он должен отправить их снова.' : ''}`, action: 'Отменить приёмку', cancel: 'Не отменять' }))) return
-    await decide(shipment, () => shipmentsApi.undo(shipment.id, [{ fileId, sourceRow: item.sourceRow }]))
-  }
+  // Карточка «Вернул импортёр» — «Отправить снова»: её строки со всеми кодами, которые сейчас у логиста.
+  const resendReturned = (rows: CargoStockRow[]) => setSendOf({
+    items: rows.map(({ sourceRow, atCargo }) => ({ index: rowIndex.get(sourceRow) ?? sourceRow - 1, sourceRow, count: atCargo })), unapplied: 0, shipped: 0,
+  })
 
   // Галочка «№» в шапке: отметить все видимые строки или снять их (отмеченные спрятанные фильтром не трогаем).
   function pickAllShown() {
@@ -1747,6 +1738,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Корзина в строке недоступна, пока идёт действие, и у единственной строки (весь заказ удаляют в списке заказов).
   const delBusy = submitting || applying || parsing || checking || staging !== null
   const onlyRow = result?.rows.length === 1
+  // Накладная во вкладке «Передачи» логиста.
+  const cargoCard = (shipment: Shipment) => {
+    const items = undoable(shipment)
+    return <TransferCard key={shipment.id} inView={shipment.id === billId} shipment={shipment}
+      decide={{ busy: recalling, onAccept: () => { setError(''); setAccepting(shipment.id) }, onUndo: items.length > 0 ? () => void undoAccept(shipment, items) : undefined }} />
+  }
   const spacer = (rows: number) => rows > 0 && rowH > 0 && <tr className="mk-spacer" aria-hidden="true"><td colSpan={colCount} style={{ height: rows * rowH }} /></tr>
 
   return <main className="app-shell directory-shell">
@@ -1759,7 +1756,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           <BackLink href={paths.marking()}>Все заказы</BackLink>
           {/* Что это — подписью сверху; название — без расширения Excel (полное имя файла — в подсказке). */}
           <div className="mk-head-title">
-            <span className="mk-head-kind">Заказ на маркировку</span>
+            <span className="mk-head-kind">Заказ на маркировку{cargo && result?.clientName && ` · ${result.clientName}`}</span>
             <h1 data-tip={result?.fileName}>{result ? result.fileName.replace(/\.(xlsx|xlsm|xls|csv)$/i, '') : 'Маркировки'}</h1>
           </div>
           {/* Лист — только если есть из чего выбрать и исходный Excel хранится (без него сервер заново не разберёт); отправленный
@@ -2125,7 +2122,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           {/* Импортёр — его накладные клиенту. Клиент и логист — передачи логистике с кодами этого заказа: статус, логистика, даты, сколько кодов и каких строк, причина отказа. */}
           {panel === 'transfers' && holds && <div className="mk-side-body" role="tabpanel" aria-label="Передачи">
             {mine.bills.length === 0 ? <p className="mk-side-empty">Передач пока нет</p>
-              : <ul className="mk-transfers">{mine.bills.map((shipment) => <TransferCard key={shipment.id} shipment={shipment} rows={rowInfo}
+              : <ul className="mk-transfers">{mine.bills.map((shipment) => <TransferCard key={shipment.id} shipment={shipment}
                 recall={{ busy: recalling ?? (mineError || null), onRecall: () => void recallMine(shipment) }} />)}</ul>}
           </div>}
           {panel === 'transfers' && (client || cargo) && transfersTab && <div className="mk-side-body" role="tabpanel" aria-label="Передачи">
@@ -2133,10 +2130,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             {transfersError && <p className="mk-side-empty" role="alert">{transfersError} <Button variant="link" size="sm" onClick={loadTransfers}>Повторить</Button></p>}
             {!transfers ? !transfersError && <p className="mk-side-empty" role="status">Загружаем…</p>
               : transfers.length === 0 ? <p className="mk-side-empty">Передач пока нет</p>
-              : <ul className="mk-transfers">{transfers.map((shipment) => <TransferCard key={shipment.id} inView={shipment.id === billId} shipment={shipment} rows={rowInfo} resend={resendOf(shipment)} decide={cargo ? {
-                busy: deciding, onAccept: (rows) => acceptRows(shipment, rows), onReject: (rows) => setRejectOf({ shipment, rows }),
-                onMissing: (item) => { setMissingError(''); setMissingOf({ id: shipment.id, sourceRow: item.sourceRow }) }, undoable, onUndo: (item) => void undoAccept(shipment, item),
-              } : undefined} recall={client ? { busy: recalling, onRecall: () => void recallBill(shipment) } : undefined} />)}</ul>}
+              : client ? <ul className="mk-transfers">{transfers.map((shipment) => <TransferCard key={shipment.id} shipment={shipment} resend={resendOf(shipment)}
+                recall={{ busy: recalling, onRecall: () => void recallBill(shipment) }} />)}</ul>
+              // Логист: сверху — что ждёт его (накладные на приёмку, возвраты импортёра), ниже — что у импортёра и решённые
+              // накладные. Одним массивом: решённая накладная переезжает вниз, а не создаётся заново (inView прокрутил бы ещё раз).
+              : <ul className="mk-transfers">{[
+                ...transfers.filter(hasWaiting).map(cargoCard),
+                <ImporterCards key="importer" rows={stock} busy={recalling} onResend={resendReturned} onRecall={(rows) => void recallSent(rows)} />,
+                ...transfers.filter((shipment) => !hasWaiting(shipment)).map(cargoCard),
+              ]}</ul>}
           </div>}
           {/* Внизу панели, вне прокрутки тела. */}
           <div className="mk-side-foot">
@@ -2245,14 +2247,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         onCancel={() => setClientOpen(false)} onPick={(picked) => void changeClient(picked)} />}
       {marksOf && <MarksDialog fileId={fileId} index={marksOf.index} sourceRow={marksOf.sourceRow} onClose={() => setMarksOf(null)} />}
       {sendOf && <SendDialog fileId={fileId} {...sendOf} toImporter={cargo} bills={transfers} onClose={() => setSendOf(null)} onSent={() => void rowSent()} onStale={loadStock} />}
-      {rejectOf && <RejectDialog title={rejectOf.rows.length === 1 ? 'Отклонить строку передачи' : `Отклонить строк: ${rejectOf.rows.length}`} onCancel={() => setRejectOf(null)}
-        onReject={(note) => { const { shipment, rows } = rejectOf; setRejectOf(null); void decide(shipment, () => shipmentsApi.reject(shipment.id, note, rows)) }} />}
-      {missingOf && missingBill && !missingLost && <MissingBoxesDialog title={`Приехало не всё · строка ${rowInfo.get(missingOf.sourceRow)?.n ?? missingOf.sourceRow}`} shipmentId={missingBill.id} rows={missingRows}
-        load={shipmentsApi.boxes} busy={deciding !== 0} error={missingError} onClose={() => setMissingOf(null)}
-        onAccept={([{ fileId, sourceRow, boxes }], note) => void decide(missingBill, async () => {
-          await shipmentsApi.accept(missingBill.id, [{ fileId, sourceRow, count: missingRows[0].count, missingBoxes: boxes }], note)
-          setMissingOf(null)
-        }, setMissingError)} />}
+      {accepting !== null && transfers && <AcceptBillDialog bills={transfers} initialId={accepting} onDone={() => reloadOrder(true)} onChanged={reloadOrder}
+        onClose={(reason) => { setAccepting(null); if (reason) setError(reason) }} />}
       {rejecting && <RejectDialog title={`Отклонить строк: ${pickedIndexes.length}`} onCancel={() => setRejecting(false)}
         onReject={(note) => { setRejecting(false); void setStage({ rows: pickedRows(), stage: 'rejected', note }) }} />}
     </section>
@@ -2533,13 +2529,11 @@ const scrollToCard = (card: HTMLElement | null) => card?.scrollIntoView?.({ bloc
 
 const ITEM_STATE: Record<ShipmentStatus, string> = { sent: 'ждёт приёмки', accepted: 'принята', rejected: 'отклонена' }
 
-// Приёмка строк передачи логистом: busy — передача, по которой идёт запрос (0 — нет; пока идёт — кнопки недоступны у всех),
-// onAccept и onReject — строки этого заказа; onMissing — «Приехало не всё» (в строке больше одной коробки); undoable —
-// принятую строку ещё можно вернуть в ждущие (onUndo).
-type TransferDecide = {
-  busy: number; onAccept: (rows: ShipmentRowRef[]) => void; onReject: (rows: ShipmentRowRef[]) => void
-  onMissing: (item: ShipmentItem) => void; undoable: (item: ShipmentItem) => boolean; onUndo: (item: ShipmentItem) => void
-}
+const hasWaiting = (shipment: Shipment) => shipment.items.some((item) => itemState(item, shipment).status === 'sent')
+
+// Накладная у логиста: busy — идущий запрос (recalling страницы: пока идёт — кнопки недоступны); onAccept — окно приёмки;
+// onUndo — «Отменить приёмку», нет — отменять нечего.
+type TransferDecide = { busy: number | string | null; onAccept: () => void; onUndo?: () => void }
 // «Отозвать накладную» у владельца и у импортёра (накладная клиенту): busy — отзыв, который идёт сейчас (recalling страницы).
 type TransferRecall = { busy: number | string | null; onRecall: () => void }
 // «Отправить снова» у владельца: ready — у строк отказа есть нанесённые коды (иначе кнопка недоступна).
@@ -2547,158 +2541,71 @@ type TransferResend = { ready: boolean; onResend: () => void }
 
 // Передача во вкладке «Передачи»: статус, сколько кодов заказа, логистика, когда отправлена и решена, причина отказа, строки, накладная.
 // Решения строк разные (приёмка по строкам) — у каждой строки её статус, у отклонённой — причина; приехало не всё — чего нет, всегда.
-// Логисту (decide) — вместо логистики клиент; у ждущей строки — «Принять», «Отклонить» и «Приехало не всё», у принятой —
-// «Отменить приёмку», ждущих больше одной — ещё «Принять всё оставшееся» (только строки этого заказа). Владельцу, пока
-// отказ не закрыт (resend), — «Отправить снова», пока есть ждущие строки (recall) — «Отозвать накладную». rows — строки
-// таблицы: номер (в подписях кнопок для диктора) и число коробок.
+// Логисту (decide) — вместо логистики клиент, номер накладной, «Принять», пока есть ждущие строки, и «Отменить приёмку».
+// Владельцу, пока отказ не закрыт (resend), — «Отправить снова», пока есть ждущие строки (recall) — «Отозвать накладную».
 // inView — при появлении прокрутить к этой карточке. Накладная импортёра клиенту (ClientShipment) — вместо логистики клиент,
 // накладной-файла у неё нет; отзыв (recall) — целиком.
-function TransferCard({ shipment, rows, decide, resend, recall, inView }: { inView?: boolean; shipment: Shipment | ClientShipment; rows: ReadonlyMap<number, { n: number; boxes: number }>; decide?: TransferDecide; resend?: TransferResend; recall?: TransferRecall }) {
+function TransferCard({ shipment, decide, resend, recall, inView }: { inView?: boolean; shipment: Shipment | ClientShipment; decide?: TransferDecide; resend?: TransferResend; recall?: TransferRecall }) {
   const toCargo = 'cargoId' in shipment ? shipment : null
   const codes = shipment.items.reduce((sum, item) => sum + item.count, 0)
   const decided = shipment.status === 'sent' ? '' : dateTimeText(shipment.decidedAt)
   const note = shipment.status === 'rejected' ? shipment.note.trim() : ''
   const states = shipment.items.map((item) => itemState(item, shipment))
   const mixed = states.some((state) => state.status !== states[0].status)
-  const ref = (item: ShipmentItem): ShipmentRowRef => ({ fileId: item.fileId, sourceRow: item.sourceRow, count: item.count })
-  const pending = shipment.items.filter((_, at) => states[at].status === 'sent')
-  const spoken = (action: string, item: ShipmentItem) => `${action}: строка ${rows.get(item.sourceRow)?.n ?? item.sourceRow} накладной № ${shipment.id}`
+  const pending = states.some((state) => state.status === 'sent')
   return <li className="mk-transfer" ref={inView ? scrollToCard : undefined}>
     <div className="mk-transfer-head"><ShipmentBadge status={shipment.status} items={shipment.items} /><span>{codesText(codes)}</span></div>
     {decide ? <p className="mk-transfer-cargo">{shipment.clientName}</p>
       : toCargo ? <p className="mk-transfer-cargo">{toCargo.cargoName}{toCargo.cargoDeleted && <small> · логистика удалена</small>}</p>
       : 'clientDeleted' in shipment && <p className="mk-transfer-cargo">{shipment.clientName}{shipment.clientDeleted && <small> · клиент удалён</small>}</p>}
-    <p className="mk-transfer-time">Отправлено {dateTimeText(shipment.createdAt)}{toCargo?.changedAt && <><br />Изменено {dateTimeText(toCargo.changedAt)}</>}{decided && <><br />{shipment.status === 'rejected' ? 'Отклонено' : 'Принято'} {decided}</>}</p>
+    <p className="mk-transfer-time">{decide && <>Накладная № {shipment.id}<br /></>}Отправлено {dateTimeText(shipment.createdAt)}{toCargo?.changedAt && <><br />Изменено {dateTimeText(toCargo.changedAt)}</>}{decided && <><br />{shipment.status === 'rejected' ? 'Отклонено' : 'Принято'} {decided}</>}</p>
     {note && <p className="mk-transfer-note">{shipment.rejectedBySystem ? `Отклонила система: ${note}` : `Причина: «${note}»`}</p>}
     <ul className="mk-transfer-items">{shipment.items.map((item, at) => <li key={at}>{[item.name, item.article, item.sizes].filter(Boolean).join(' · ')} · {itemCountText(item)}
-      {decide && states[at].status === 'sent' ? <span className="mk-transfer-acts">
-        <Button size="sm" aria-label={spoken('Принять', item)} disabled={decide.busy !== 0} onClick={() => decide.onAccept([ref(item)])}>Принять</Button>
-        <Button size="sm" variant="secondary" aria-label={spoken('Отклонить', item)} disabled={decide.busy !== 0} onClick={() => decide.onReject([ref(item)])}>Отклонить</Button>
-        {(rows.get(item.sourceRow)?.boxes ?? 0) > 1 && <Button size="sm" variant="secondary" aria-label={spoken('Приехало не всё', item)} disabled={decide.busy !== 0} onClick={() => decide.onMissing(item)}>Приехало не всё</Button>}
-      </span>
-      : mixed && <> · {ITEM_STATE[states[at].status] ?? states[at].status}{states[at].status === 'rejected' && states[at].note.trim() && (states[at].bySystem ? `. Отклонила система: ${states[at].note.trim()}` : `. Причина: «${states[at].note.trim()}»`)}</>}
+      {mixed && <> · {ITEM_STATE[states[at].status] ?? states[at].status}{states[at].status === 'rejected' && states[at].note.trim() && (states[at].bySystem ? `. Отклонила система: ${states[at].note.trim()}` : `. Причина: «${states[at].note.trim()}»`)}</>}
       {item.missing ? <p className="mk-transfer-note">{missingText(item)}</p> : null}
-      {decide && states[at].status === 'accepted' && decide.undoable(item) && <span className="mk-transfer-acts">
-        <Button size="sm" variant="secondary" aria-label={spoken('Отменить приёмку', item)} disabled={decide.busy !== 0} onClick={() => decide.onUndo(item)}>Отменить приёмку</Button>
-      </span>}</li>)}</ul>
-    {decide && pending.length > 1 && <Button size="sm" className="mk-transfer-all" disabled={decide.busy !== 0} onClick={() => decide.onAccept(pending.map(ref))}>Принять всё оставшееся</Button>}
+    </li>)}</ul>
+    {decide && pending && <Button size="sm" className="mk-transfer-all" aria-label={`Принять накладную № ${shipment.id}`} disabled={decide.busy !== null} onClick={decide.onAccept}>Принять</Button>}
+    {decide?.onUndo && <Button size="sm" variant="secondary" className="mk-transfer-all" aria-label={`Отменить приёмку накладной № ${shipment.id}`} loading={decide.busy === `undo${shipment.id}`} disabled={decide.busy !== null} onClick={decide.onUndo}>Отменить приёмку</Button>}
     {resend && <Button size="sm" variant="secondary" className="mk-transfer-all" disabled={!resend.ready} data-tip={resend.ready ? undefined : 'Сначала нанесите коды'} onClick={resend.onResend}>Отправить снова</Button>}
-    {recall && pending.length > 0 && <Button size="sm" variant="secondary" className="mk-transfer-all" aria-label={`Отозвать накладную № ${shipment.id}`} loading={recall.busy === `bill${shipment.id}`} disabled={recall.busy !== null} onClick={recall.onRecall}>Отозвать накладную</Button>}
+    {recall && pending && <Button size="sm" variant="secondary" className="mk-transfer-all" aria-label={`Отозвать накладную № ${shipment.id}`} loading={recall.busy === `bill${shipment.id}`} disabled={recall.busy !== null} onClick={recall.onRecall}>Отозвать накладную</Button>}
     {toCargo && <a className="button-link mk-transfer-waybill" href={shipmentsApi.waybillUrl(shipment.id)} download>Скачать накладную</a>}
   </li>
 }
 
-// Позиции окна отправки: строки (index — номер в таблице) и сколько кодов каждой уйдёт; unapplied и shipped — сколько
-// выбранных строк с кодами не вошло: коды не нанесены (у логиста — ещё не приняты им), уже отправлены целиком.
-type SendOf = { items: { index: number; sourceRow: number; count: number }[]; unapplied: number; shipped: number }
+// Почему вернули коды — без того, что вернули.
+const returnedWhy = (codes: ReturnedCodes) => codes.bySystem ? returnedText(codes) : codes.note.trim() && `Причина: «${codes.note.trim()}»`
 
-// Окно «Отправить логистике» для строки или выбранных строк: выбор логистики (одна — выбрана сразу), одна передача на
-// все позиции; ошибка — в окне, успех — onSent. Пока идёт отправка, окно не закрывается.
-// toImporter — окно логиста «Отправить импортёру»: получатели — импортёры, передача — importerShipmentsApi. Кодов у
-// логиста меньше, чем в окне (409 с short), — количество уменьшается до остатка (строка без остатка убирается), склад
-// страницы перечитывается (onStale), ключ повтора — новый: состав другой.
-// bills — передачи клиента (окно логистике): накладные выбранной логистике, ждущие приёмки, можно выбрать вместо новой —
-// коды досылаются в неё (addItems). Ключа повтора у досылки нет: ответ потерян или 409 (повтор: коды уже в накладной) —
-// накладная перечитывается, и если каждая строка в ней выросла на отправленное, это успех.
-function SendDialog({ fileId, items: initial, unapplied, shipped, toImporter, bills, onClose, onSent, onStale }: SendOf & { fileId: number; toImporter?: boolean; bills?: Shipment[] | null; onClose: () => void; onSent: () => void; onStale?: () => void }) {
-  const [cargos, setCargos] = useState<Cargo[] | null>(null)
-  const [cargoId, setCargoId] = useState<number | null>(null)
-  // Накладная, куда дослать (0 — новая); пропала из ждущих (перечитали передачи) — снова новая.
-  const [billId, setBillId] = useState(0)
-  const open = toImporter || cargoId === null ? [] : (bills ?? []).filter((bill) => bill.status === 'sent' && bill.cargoId === cargoId && !bill.cargoDeleted)
-  const target = open.some((bill) => bill.id === billId) ? billId : 0
-  const [loadError, setLoadError] = useState('')
-  const [sending, setSending] = useState(false)
-  const [error, setError] = useState('')
-  const [items, setItems] = useState(initial)
-  const name = useId()
-  // Ключ повтора — один на окно: повтор после ошибки не создаст вторую передачу, если первая всё же дошла.
-  const [key, setKey] = useState(newKey)
-  useEffect(() => {
-    let current = true
-    ;(toImporter ? importerShipmentsApi.importers() : shipmentsApi.cargos()).then((list) => {
-      if (!current) return
-      setCargos(list)
-    }, (reason) => { if (current) setLoadError(errorMessage(reason)) })
-    return () => { current = false }
-  }, [toImporter])
-  async function send() {
-    if (cargoId === null || items.length === 0) return
-    setSending(true); setError('')
-    const input = items.map(({ sourceRow, count }) => ({ fileId, sourceRow, count }))
-    try {
-      if (target) await shipmentsApi.addItems(target, input)
-      else await (toImporter ? importerShipmentsApi.send(cargoId, input, key) : shipmentsApi.send(cargoId, input, key))
-      onSent()
-    } catch (reason) {
-      // Ответ потерян (нет связи, 5xx) — передача могла создаться: найдена по ключу — это успех.
-      const failure = reason as SendError
-      const status = failure.status
-      if (!target && (!status || status >= 500)) {
-        const found = await (toImporter ? importerShipmentsApi.byKey(key) : shipmentsApi.byKey(key)).catch(() => null)
-        if (found) { onSent(); return }
-      }
-      if (target && (!status || status >= 500 || status === 409)) {
-        const inBill = (list: Shipment[] | null | undefined, sourceRow: number) => (list?.find((bill) => bill.id === target)?.items ?? [])
-          .reduce((sum, item) => item.fileId === fileId && item.sourceRow === sourceRow ? sum + item.count : sum, 0)
-        const now = await shipmentsApi.shipments().catch(() => null)
-        if (now && input.every((item) => inBill(now, item.sourceRow) >= inBill(bills, item.sourceRow) + item.count)) { onSent(); return }
-      }
-      if (toImporter && status === 409 && failure.short) {
-        const left = new Map(failure.short.filter((item) => item.fileId === fileId).map((item) => [item.sourceRow, Math.max(0, item.stock)]))
-        const next = items.flatMap((item) => {
-          const stock = left.get(item.sourceRow)
-          return stock === undefined || stock >= item.count ? [item] : stock > 0 ? [{ ...item, count: stock }] : []
-        })
-        onStale?.()
-        // Нехватка не про эти строки (состав тот же) — ошибка сервера как есть.
-        const changed = next.length !== items.length || next.some((item, at) => item.count !== items[at].count)
-        if (changed) {
-          setItems(next); setKey(newKey())
-          setError(next.length === 0 ? 'Этих кодов у вас больше нет, отправлять нечего.' : 'Пока окно было открыто, кодов стало меньше. Мы уменьшили количество — проверьте его и отправьте снова.')
-          setSending(false)
-          return
-        }
-      }
-      setError(errorMessage(reason)); setSending(false)
-    }
-  }
-  const close = () => { if (!sending) onClose() }
-  const count = items.reduce((sum, item) => sum + item.count, 0)
-  const title = initial.length === 1 ? `строка ${initial[0].index + 1}` : `строк: ${initial.length}`
-  const to = toImporter ? { dat: 'импортёру', nom: 'Импортёр', none: 'Нет импортёров', unapplied: 'коды ещё не приняты' }
-    : { dat: 'логистике', nom: 'Логистика', none: 'Нет логистики', unapplied: 'коды не нанесены' }
-  return <Modal title={`Отправить ${to.dat} · ${title}`} width={440} onClose={close}
-    footer={<>
-      <Button variant="secondary" disabled={sending} onClick={close}>Отмена</Button>
-      <Button loading={sending} disabled={cargoId === null || items.length === 0} onClick={() => void send()}>Отправить</Button>
-    </>}>
-    {loadError ? <p className="mk-marks-note">{loadError}</p> : !cargos ? <p className="mk-marks-note" role="status">Загружаем…</p>
-      : cargos.length === 0 ? <p className="mk-marks-note">{to.none}</p>
-      : <div className="mk-send">
-        <p className="mk-marks-note">Уйдёт {formatRuNumber(count)} {plural(count, 'код', 'кода', 'кодов')}</p>
-        {unapplied > 0 && <p className="mk-marks-note">Не войдут: {unapplied} — {to.unapplied}</p>}
-        {shipped > 0 && <p className="mk-marks-note">Не войдут: {shipped} — уже отправлены</p>}
-        {/* Получатели — карточками: рамка, грузовик, выбранный — зелёный. */}
-        <div className="mk-send-cargos" role="radiogroup" aria-labelledby={name + '-label'}>
-          <span className="mk-send-label" id={name + '-label'}>{to.nom}</span>
-          {cargos.map((cargo) => <label key={cargo.id} className={cargoId === cargo.id ? 'mk-send-cargo on' : 'mk-send-cargo'}>
-            <input type="radio" name={name} checked={cargoId === cargo.id} disabled={sending} onChange={() => { setCargoId(cargo.id); setBillId(0) }} />
-            <TruckIcon size={16} />
-            <span>{cargo.name}</span>
-          </label>)}
-        </div>
-        {open.length > 0 && <div className="mk-send-cargos" role="radiogroup" aria-labelledby={name + '-bill'}>
-          <span className="mk-send-label" id={name + '-bill'}>Накладная</span>
-          {[{ id: 0, text: 'Новая накладная' }, ...open.map((bill) => ({ id: bill.id, text: `Накладная № ${bill.id} от ${dateText(bill.createdAt)}` }))].map(({ id, text }) =>
-            <label key={id} className={target === id ? 'mk-send-cargo on' : 'mk-send-cargo'}>
-              <input type="radio" name={name + '-bill'} checked={target === id} disabled={sending} onChange={() => setBillId(id)} />
-              <span>{text}</span>
-            </label>)}
-        </div>}
-        {error && <Alert>{error}</Alert>}
-      </div>}
-  </Modal>
+// Передачи логиста импортёру во вкладке «Передачи» — по его складу (rows — строки этого заказа), до трёх карточек: что импортёр
+// вернул, что ждёт его приёмки и что он принял. busy — идущий запрос страницы (recalling).
+function ImporterCards({ rows, busy, onResend, onRecall }: { rows: CargoStockRow[]; busy: number | string | null; onResend: (rows: CargoStockRow[]) => void; onRecall: (rows: CargoStockRow[]) => void }) {
+  const back = rows.flatMap((row) => row.returned ? [{ row, codes: row.returned }] : [])
+  const sent = rows.filter((row) => row.sent > 0), accepted = rows.filter((row) => row.accepted > 0)
+  // Причина у всех строк одна — один раз над строками, у строк — только неприехавшие коробки; разные — у каждой своя.
+  const whys = [...new Set(back.map(({ codes }) => returnedWhy(codes)))]
+  const backNote = (codes: ReturnedCodes) => whys.length > 1 ? returnedText(codes) : codes.boxes?.length && !codes.bySystem ? returnedText({ ...codes, note: '' }) : ''
+  return <>
+    {back.length > 0 && <ImporterCard badge={<ShipmentBadge status="rejected" label="Вернул импортёр" />} time={[...new Set(back.map(({ codes }) => `Возвращено ${dateTimeText(codes.at)}`))].join('; ')}
+      why={whys.length === 1 ? whys[0] : ''} items={back.map(({ row, codes }) => ({ row, who: codes.importerName, count: codes.count, note: backNote(codes) }))}>
+      <Button size="sm" className="mk-transfer-all" disabled={busy !== null} onClick={() => onResend(back.map(({ row }) => row))}>Отправить снова</Button>
+    </ImporterCard>}
+    {sent.length > 0 && <ImporterCard badge={<ShipmentBadge status="sent" label="Ждёт импортёра" />} time="Отправлено импортёру" items={sent.map((row) => ({ row, who: row.sentTo, count: row.sent }))}>
+      <Button size="sm" variant="secondary" className="mk-transfer-all" loading={busy === 'importer'} disabled={busy !== null} onClick={() => onRecall(sent)}>Отозвать</Button>
+    </ImporterCard>}
+    {accepted.length > 0 && <ImporterCard badge={<ShipmentBadge status="accepted" />} time="Принято импортёром" items={accepted.map((row) => ({ row, who: row.acceptedBy, count: row.accepted }))} />}
+  </>
+}
+
+// Карточка передачи импортёру: who — имя импортёра (старый сервер его не отдаёт), count — кодов строки, note — пояснение под ней.
+function ImporterCard({ badge, time, why, items, children }: { badge: ReactNode; time: string; why?: string; items: { row: CargoStockRow; who?: string; count: number; note?: string }[]; children?: ReactNode }) {
+  return <li className="mk-transfer">
+    <div className="mk-transfer-head">{badge}<span>{codesText(items.reduce((sum, item) => sum + item.count, 0))}</span></div>
+    <p className="mk-transfer-cargo">{[...new Set(items.map((item) => item.who || 'Импортёр'))].join(', ')}</p>
+    <p className="mk-transfer-time">{time}</p>
+    {why && <p className="mk-transfer-note">{why}</p>}
+    <ul className="mk-transfer-items">{items.map(({ row, count, note }) => <li key={row.sourceRow}>{[row.name, row.article, row.sizes].filter(Boolean).join(' · ')} · {formatRuNumber(count)}
+      {note && <p className="mk-transfer-note">{note}</p>}</li>)}</ul>
+    {children}
+  </li>
 }
 
 // Окошко причины отказа (выбранных строк, передачи кодов у карго): причина обязательна, до 500 знаков.

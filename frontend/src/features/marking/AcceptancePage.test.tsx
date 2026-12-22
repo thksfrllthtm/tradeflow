@@ -11,10 +11,10 @@ import { ImporterShipment, importerShipmentsApi } from './importerShipmentsApi'
 import { createdText } from './MarkingListPage'
 import { BillRows, Shipment, ShipmentItem, shipmentsApi } from './shipmentsApi'
 
-// «Приёмка»: импортёру — накладные от логистики, логисту — от клиентов, клиенту — от импортёра; таблица и подробности (?id=). Сеть подменена; шапка с курсами валют не нужна — заглушка.
+// «Приёмка»: импортёру — накладные от логистики, клиенту — от импортёра; таблица и подробности (?id=); логисту — только подробности. Сеть подменена; шапка с курсами валют не нужна — заглушка.
 vi.mock('./importerShipmentsApi', () => ({ importerShipmentsApi: { shipments: vi.fn(), boxes: vi.fn(), rows: vi.fn(), photoUrl: vi.fn(), accept: vi.fn(), reject: vi.fn() } }))
 vi.mock('./clientShipmentsApi', () => ({ clientShipmentsApi: { shipments: vi.fn(), boxes: vi.fn(), rows: vi.fn(), photoUrl: vi.fn(), accept: vi.fn(), reject: vi.fn() } }))
-vi.mock('./shipmentsApi', async (importOriginal) => ({ ...await importOriginal<typeof import('./shipmentsApi')>(), shipmentsApi: { shipments: vi.fn(), accept: vi.fn() } }))
+vi.mock('./shipmentsApi', async (importOriginal) => ({ ...await importOriginal<typeof import('./shipmentsApi')>(), shipmentsApi: { shipments: vi.fn() } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
 const importerShipments = vi.mocked(importerShipmentsApi.shipments)
@@ -696,234 +696,76 @@ describe('Приёмка клиента', () => {
   })
 })
 
-describe('Приёмка логиста', () => {
+describe('Накладная логиста', () => {
   const cargo: User = { id: 7, name: 'Урумчи Логистик', email: 'cargo@example.com', role: 'cargo' }
   const cargoShipments = vi.mocked(shipmentsApi.shipments)
-  const cargoAccept = vi.mocked(shipmentsApi.accept)
   // Время — местное (без Z), чтобы часы в ожиданиях не зависели от пояса.
   const bill = (id: number, status: Shipment['status'], clientName: string, items: ShipmentItem[], extra: Partial<Shipment> = {}): Shipment => ({
     id, status, note: '', clientId: 1, clientName, cargoId: 7, cargoName: 'Урумчи Логистик', cargoDeleted: false, rejectedBySystem: false,
     codeCount: items.reduce((sum, one) => sum + one.count, 0), createdAt: `2026-12-${id}T08:05:00`, decidedAt: status === 'sent' ? null : `2026-12-${id}T20:00:00`, items, ...extra,
   })
-  // Как отдаёт сервер, новые сверху: №14 решена частично (ждут строки второго заказа), №15 приехала не вся, у №10 первая строка отклонена.
   const cargoList = (): Shipment[] => [
-    bill(15, 'accepted', 'ИП Сёмин', [item(1, 1, 100, { status: 'accepted', missing: 40, note: 'Не приехала' })]),
-    bill(14, 'sent', 'ИП Сёмин', [item(5, 1, 10, { status: 'accepted' }), item(3, 1, 30, { status: 'sent' }), item(3, 2, 20, { status: 'sent' })]),
+    bill(15, 'accepted', 'ИП Сёмин', [item(1, 1, 100, { status: 'accepted', missing: 40, note: 'Не приехала' }), item(1, 2, 25, { status: 'rejected', note: 'Брак' })]),
     bill(13, 'rejected', 'ТОО Алтын', [item(4, 1, 64, { status: 'rejected', note: REASON })], { note: REASON }),
     bill(12, 'sent', 'ТОО Алтын', [item(1, 1, 180, { ...boot, status: 'sent' })], { changedAt: '2026-12-13T09:30:00' }),
-    bill(11, 'accepted', 'ТОО Алтын', [item(6, 1, 620, { status: 'accepted' })]),
-    bill(10, 'accepted', 'ИП Сёмин', [item(5, 1, 25, { status: 'rejected', note: 'Брак' }), item(4, 1, 75, { status: 'accepted' })]),
   ]
-  const search = () => screen.getByRole('searchbox', { name: 'Поиск накладных' })
-  const dialog = () => within(screen.getByRole('dialog'))
-  const openCargo = (path = '/marking/acceptance') => openAt(path, cargo)
+  const openCargo = (path: string) => openAt(path, cargo)
+  const back = () => screen.getByRole('link', { name: 'Все заказы' }).getAttribute('href')
 
   beforeEach(() => { cargoShipments.mockResolvedValue(cargoList()) })
 
-  describe('таблица', () => {
-    it('столбцы; ждущие первыми, внутри — как отдал сервер; «Принять» — только у ждущих; накладные импортёра не запрашиваются', async () => {
-      await openCargo()
-      expect(within(table()).getAllByRole('columnheader').map((one) => one.getAttribute('aria-label') ?? one.textContent)).toEqual(['№', 'Клиент', 'Файл', 'Кодов', 'Принято', 'Статус', 'Приёмка'])
-      expect(numbers()).toEqual(['14', '12', '15', '13', '11', '10'])
-      expect(within(table()).getAllByRole('button').map((one) => one.getAttribute('aria-label'))).toEqual(['Принять накладную № 14', 'Принять накладную № 12'])
-      expect(importerShipments).not.toHaveBeenCalled()
-    })
-
-    it('вкладки со счётчиками и ?status=; «Все» убирает его; неверный ?status= — «Все»', async () => {
-      const actor = await openCargo('/marking/acceptance?status=accepted')
-      expect(screen.getAllByRole('radio').map((one) => one.textContent)).toEqual(['Все6', 'Ждёт приёмки2', 'Принято3', 'Отклонено1'])
-      expect(tab(/^Принято/).getAttribute('aria-checked')).toBe('true')
-      expect(numbers()).toEqual(['15', '11', '10'])
-
-      await actor.click(tab(/^Ждёт приёмки/))
-      expect(address()).toBe('/marking/acceptance?status=sent')
-      expect(numbers()).toEqual(['14', '12'])
-      await actor.click(tab(/^Все/))
-      expect(address()).toBe('/marking/acceptance')
-      expect(numbers()).toHaveLength(6)
-      cleanup()
-
-      await openCargo('/marking/acceptance?status=nope')
-      expect(tab(/^Все/).getAttribute('aria-checked')).toBe('true')
-      expect(numbers()).toHaveLength(6)
-    })
-
-    it.each([
-      ['клиент, «е» вместо «ё»', 'семин', ['14', '15', '10']], ['файл не первой строки', '202782', ['14']], ['номер', '12', ['12']], ['номер со знаком', '№ 12', ['12']],
-      ['артикул', 'h-2206', ['12']],
-    ])('поиск: %s — «%s»', async (_, query, found) => {
-      const actor = await openCargo()
-      await actor.type(search(), query)
-      expect(numbers()).toEqual(found)
-    })
-
-    it('поиск действует вместе с вкладкой; ничего не нашлось — «Ничего не найдено…»', async () => {
-      const actor = await openCargo('/marking/acceptance?status=accepted')
-      await actor.type(search(), 'алтын')
-      expect(numbers()).toEqual(['11'])
-      await actor.type(search(), ' нет такого')
-      expect(screen.getByText('Ничего не найдено. Измените поиск или фильтр.')).toBeTruthy()
-    })
-
-    it('накладных нет — «Передач от клиентов пока нет»', async () => {
-      cargoShipments.mockResolvedValue([])
-      await openCargo()
-      expect(screen.getByText('Передач от клиентов пока нет')).toBeTruthy()
-    })
-
-    it('ошибка загрузки — её текст, «Повторить» загружает снова', async () => {
-      cargoShipments.mockRejectedValueOnce(new Error('Сеть недоступна'))
-      const actor = await openCargo()
-      expect(screen.getByRole('alert').textContent).toContain('Сеть недоступна')
-      expect(screen.queryByRole('table')).toBeNull()
-      await actor.click(screen.getByRole('button', { name: 'Повторить' }))
-      expect(await screen.findByRole('table', { name: 'Накладные' })).toBeTruthy()
-      expect(screen.queryByRole('alert')).toBeNull()
-    })
-
-    it('больше 25 накладных — страницы: старая ждущая — на первой; смена поиска и вкладки возвращает на первую', async () => {
-      // №41 … №67, новые сверху; ждёт только самая старая.
-      const many = Array.from({ length: 27 }, (_, at) => bill(67 - at, at === 26 ? 'sent' : 'accepted', 'ИП Сёмин', [item(1, 1, 5)], { createdAt: '2026-12-01T08:00:00', decidedAt: null }))
-      cargoShipments.mockResolvedValue(many)
-      const actor = await openCargo()
-      const pager = () => within(screen.getByRole('navigation', { name: 'Страницы' }))
-      expect(numbers()).toHaveLength(25)
-      expect(numbers()[0]).toBe('41')
-      expect(screen.getByText(/^Показано/).textContent).toBe('Показано 25 из 27')
-
-      await actor.click(pager().getByRole('button', { name: '2' }))
-      expect(numbers()).toEqual(['43', '42'])
-      await actor.type(search(), 'семин')
-      expect(pager().getByRole('button', { name: '1' }).getAttribute('aria-current')).toBe('page')
-      expect(numbers()).toHaveLength(25)
-
-      await actor.click(pager().getByRole('button', { name: 'Следующая страница' }))
-      expect(numbers()).toHaveLength(2)
-      await actor.click(tab(/^Принято/))
-      expect(numbers()).toHaveLength(25)
-      expect(numbers()[0]).toBe('67')
-    })
+  it.each(['', '?status=sent', '?id=abc'])('/marking/acceptance%s без накладной — сразу «Маркировки», без записи в истории и запроса', async (search) => {
+    window.history.replaceState(null, '', '/marking/acceptance' + search)
+    const length = window.history.length
+    await openCargo('/marking/acceptance' + search)
+    expect(address()).toBe('/marking')
+    expect(window.history.length).toBe(length)
+    expect(screen.queryByRole('main')).toBeNull()
+    expect(cargoShipments).not.toHaveBeenCalled()
   })
 
-  describe('строка накладной', () => {
-    // [кодов, принято, процент, подпись полоски, статус]
-    it.each([
-      ['недостача не считается принятой', 15, ['100', '60', '60%', 'Принято: 60 из 100 кодов', 'Принято частично']],
-      ['часть строк ждёт', 14, ['60', '10', '17%', 'Принято: 10 из 60 кодов', 'Ждёт приёмки: 2 из 3']],
-      ['ждёт целиком', 12, ['180', '0', '0%', 'Принято: 0 из 180 кодов', 'Ждёт приёмки']],
-      ['принята целиком', 11, ['620', '620', '100%', 'Принято: 620 из 620 кодов', 'Принято']],
-      ['строка отклонена', 10, ['100', '75', '75%', 'Принято: 75 из 100 кодов', 'Принято частично']],
-      ['отклонена', 13, ['64', '0', '0%', 'Принято: 0 из 64 кодов', 'Отклонено']],
-    ])('%s (№ %i)', async (_, id, expected) => {
-      await openCargo()
-      const row = rowOf(id)
-      const text = (selector: string) => row.querySelector(selector)?.textContent
-      expect([text('.mkl-codes-col'), text('.mkl-stage-done'), text('.mkl-stage-pct'), within(row).getByRole('progressbar').getAttribute('aria-label'), badge(id)]).toEqual(expected)
-    })
-
-    it('причина отказа — подсказкой и текстом для диктора, у остальных её нет', async () => {
-      await openCargo()
-      expect(within(rowOf(13)).getByText(`Причина: «${REASON}»`).className).toBe('sr-only')
-      expect(rowOf(13).querySelector('.mkl-state-col [data-tip]')?.getAttribute('data-tip')).toBe(`«${REASON}»`)
-      expect(screen.getAllByText(/^Причина: /)).toHaveLength(1)
-    })
-
-    it('под файлом — строки, когда отправлена и, если меняли, когда изменена; несколько заказов — «2 файла» с именами в подсказке', async () => {
-      await openCargo()
-      const sub = (id: number) => rowOf(id).querySelector('.mkl-sub')?.textContent
-      expect(sub(12)).toBe('1 строка · 12.12, 08:05 · изменена 13.12, 09:30')
-      expect(sub(14)).toBe('3 строки · 14.12, 08:05')
-      expect(within(rowOf(14)).getByRole('link', { name: '2 файла' }).getAttribute('data-tip')).toBe(`${NAMES[5]}; ${NAMES[3]}`)
-      expect(within(rowOf(12)).getByRole('link', { name: NAMES[1] }).getAttribute('data-tip')).toBeNull()
-    })
+  it('отклонённая: клиент, причина видимым текстом и у строки, без кнопок решения и запроса строк; назад — «Все заказы»', async () => {
+    await openCargo('/marking/acceptance?id=13&status=rejected')
+    expect(address()).toBe('/marking/acceptance?id=13&status=rejected')
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Накладная № 13')
+    expect(kind()).toBe('Клиент · ТОО Алтын')
+    expect(within(details()).getByText(`Причина: «${REASON}».`)).toBeTruthy()
+    expect(cells()).toEqual([['1', 'Товар 1', '64 кода', 'Отклонено']])
+    expect(stage(1)).toEqual(['Отклонено', 'error', `Причина: «${REASON}»`])
+    expect(within(details()).queryByRole('button')).toBeNull()
+    expect(back()).toBe('/marking')
+    for (const api of [billRows, clientShipmentsApi.rows, importerShipments, clientShipmentsApi.shipments]) expect(api).not.toHaveBeenCalled()
   })
 
-  describe('«Принять» из таблицы', () => {
-    it('в вопросе и в запросе — только ждущие строки с их count; накладная не открывается, список перечитан', async () => {
-      cargoAccept.mockResolvedValue({} as Shipment)
-      const actor = await openCargo()
-      await actor.click(acceptButton(14))
-      expect(screen.getByRole('dialog', { name: 'Принять накладную № 14?' })).toBeTruthy()
-      expect(dialog().getByText('2 строки, 50 кодов. Если приехало не всё — откройте накладную.')).toBeTruthy()
-      expect(cargoAccept).not.toHaveBeenCalled()
-
-      cargoShipments.mockResolvedValue(cargoList().map((one) => one.id === 14 ? { ...one, status: 'accepted', items: one.items.map((row) => ({ ...row, status: 'accepted' as const })) } : one))
-      await actor.click(dialog().getByRole('button', { name: 'Принять' }))
-      expect(cargoAccept.mock.calls).toEqual([[14, [{ fileId: 3, sourceRow: 1, count: 30 }, { fileId: 3, sourceRow: 2, count: 20 }]]])
-      await waitFor(() => expect(badge(14)).toBe('Принято'))
-      expect(cargoShipments).toHaveBeenCalledTimes(2)
-      expect(numbers()).toEqual(['12', '15', '14', '13', '11', '10'])
-      expect(address()).toBe('/marking/acceptance')
-      expect(accept).not.toHaveBeenCalled()
-    })
-
-    it('«Отмена» — запроса нет, кнопка снова доступна; щелчок рядом с кнопкой накладную не открывает', async () => {
-      const actor = await openCargo()
-      await actor.click(acceptButton(14))
-      await actor.click(dialog().getByRole('button', { name: 'Отмена' }))
-      expect(screen.queryByRole('dialog')).toBeNull()
-      expect(cargoAccept).not.toHaveBeenCalled()
-      expect(cargoShipments).toHaveBeenCalledTimes(1)
-      expect(acceptButton(14).disabled).toBe(false)
-
-      await actor.click(acceptButton(14).closest('td') as HTMLElement)
-      expect(address()).toBe('/marking/acceptance')
-    })
-
-    it('пока идёт запрос — все «Принять» недоступны, индикатор только у своей; 409 — ошибка видна, список перечитан, кнопки доступны', async () => {
-      let fail = (_: Error) => {}
-      cargoAccept.mockReturnValue(new Promise((_, rejectWith) => { fail = rejectWith }))
-      const actor = await openCargo()
-      await actor.click(acceptButton(14))
-      await actor.click(dialog().getByRole('button', { name: 'Принять' }))
-      await waitFor(() => expect([14, 12].map((id) => [acceptButton(id).disabled, acceptButton(id).getAttribute('aria-busy')])).toEqual([[true, 'true'], [true, null]]))
-
-      // Клиент тем временем убрал строку: ждёт одна.
-      cargoShipments.mockResolvedValue(cargoList().map((one) => one.id === 14 ? { ...one, codeCount: 40, items: one.items.slice(0, 2) } : one))
-      fail(Object.assign(new Error('Накладную изменили'), { status: 409 }))
-      expect((await screen.findByRole('alert')).textContent).toContain('Накладную изменили')
-      await waitFor(() => expect(badge(14)).toBe('Ждёт приёмки: 1 из 2'))
-      await waitFor(() => expect([14, 12].map((id) => acceptButton(id).disabled)).toEqual([false, false]))
-      expect(cargoShipments).toHaveBeenCalledTimes(2)
-    })
+  it('ждущая — тоже только просмотр: решают в «Маркировках»', async () => {
+    await openCargo('/marking/acceptance?id=12')
+    expect(path()).toEqual(['Отправлена12.12, 08:05 · изменена 13.12, 09:30 — пройдено', '2Приёмка — текущий шаг'])
+    expect(cells()).toEqual([['1', 'H-2206-1', 'Ботинки', '36-1, 37-2', '180 кодов', 'Ждёт приёмки']])
+    expect(within(details()).queryByRole('button')).toBeNull()
   })
 
-  describe('открыть накладную', () => {
-    it.each([
-      ['ждёт строка второго заказа — он', 14, '/marking/3?bill=14'], ['ждёт целиком', 12, '/marking/1?bill=12'],
-      ['первая строка отклонена — заказ с принятой', 10, '/marking/4?bill=10'],
-    ])('%s: ссылка и щелчок по строке — заказ с ?bill=', async (_, id, href) => {
-      const actor = await openCargo()
-      expect(within(rowOf(id)).getByRole('link').getAttribute('href')).toBe(href)
-      await actor.click(rowOf(id).querySelector('.mkl-client-col') as HTMLElement)
-      expect(address()).toBe(href)
-    })
+  it('принята не вся: недостача и причина отказа — у строк; пояснения получателя («коды у вас») нет', async () => {
+    await openCargo('/marking/acceptance?id=15')
+    expect(cells()).toEqual([['1', 'Товар 1', '60 из 100', 'Принято 60 из 100'], ['2', 'Товар 2', '25 кодов', 'Отклонено']])
+    expect([stage(1), stage(2)]).toEqual([
+      ['Принято 60 из 100', 'warn', 'Приехало не всё: нет 40 кодов. Причина: «Не приехала»'], ['Отклонено', 'error', 'Причина: «Брак»'],
+    ])
+    expect(within(details()).queryByText(/коды у вас/)).toBeNull()
+  })
 
-    it('отклонённая — подробности на этой странице: клиент, причина, без кнопок решения и запроса строк; «Приёмка» — назад на ту же вкладку', async () => {
-      const actor = await openCargo('/marking/acceptance?status=rejected')
-      expect(within(rowOf(13)).getByRole('link').getAttribute('href')).toBe('/marking/acceptance?id=13&status=rejected')
-      await actor.click(within(rowOf(13)).getByText('ТОО Алтын'))
+  it('чужой ?id= — «Накладная не найдена», назад — «Все заказы»', async () => {
+    await openCargo('/marking/acceptance?id=999')
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Накладная не найдена')
+    expect(screen.queryByRole('region', { name: 'Передача' })).toBeNull()
+    expect(back()).toBe('/marking')
+  })
 
-      expect(address()).toBe('/marking/acceptance?id=13&status=rejected')
-      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Накладная № 13')
-      expect(kind()).toBe('Клиент · ТОО Алтын')
-      expect(within(details()).getByText(`Причина: «${REASON}».`)).toBeTruthy()
-      expect(cells()).toEqual([['1', 'Товар 1', '64 кода', 'Отклонено']])
-      expect(stage(1)).toEqual(['Отклонено', 'error', `Причина: «${REASON}»`])
-      expect(within(details()).queryByRole('button')).toBeNull()
-      expect(billRows).not.toHaveBeenCalled()
-      expect(clientShipmentsApi.rows).not.toHaveBeenCalled()
-
-      await actor.click(screen.getByRole('link', { name: 'Приёмка' }))
-      expect(address()).toBe('/marking/acceptance?status=rejected')
-      expect(numbers()).toEqual(['13'])
-    })
-
-    it('чужой ?id= — «Накладная не найдена»', async () => {
-      await openCargo('/marking/acceptance?id=999')
-      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Накладная не найдена')
-      expect(screen.queryByRole('region', { name: 'Передача' })).toBeNull()
-      expect(screen.getByRole('link', { name: 'Приёмка' }).getAttribute('href')).toBe('/marking/acceptance')
-    })
+  it('ошибка загрузки — её текст, «Повторить» открывает накладную', async () => {
+    cargoShipments.mockRejectedValueOnce(new Error('Сеть недоступна'))
+    const actor = await openCargo('/marking/acceptance?id=13')
+    expect(screen.getByRole('alert').textContent).toContain('Сеть недоступна')
+    await actor.click(screen.getByRole('button', { name: 'Повторить' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Накладная № 13' })).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

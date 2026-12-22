@@ -14,7 +14,7 @@ import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
-import { navigate, paths, useSearch } from '@/shared/router/router'
+import { navigate, parseRoute, paths, useSearch } from '@/shared/router/router'
 import { Role, User } from '@/shared/types/user'
 import { BillPage, DecisionSide } from './BillPage'
 import { clientShipmentsApi } from './clientShipmentsApi'
@@ -39,48 +39,47 @@ function readAddress(search: string) {
   return { id, status }
 }
 
-// Строки накладной, которые ещё ждут приёмки.
-const waitingItems = (bill: Bill) => bill.items.filter((item) => itemState(item, bill).status === 'sent')
 // Принято кодов: по принятым строкам, без недостачи.
 const acceptedCodes = (bill: Bill) => bill.items.reduce((sum, item) => itemState(item, bill).status === 'accepted' ? sum + item.count - (item.missing ?? 0) : sum, 0)
 
-// Чья «Приёмка»: пункт шапки, адрес, отправитель (столбец и «Передач от … пока нет»), загрузка и «Принять» из таблицы.
-// decision — решение в подробностях накладной; нет (логист) — решают в заказе, подробности только для просмотра.
+// Чья «Приёмка»: пункт шапки, адрес, отправитель (столбец и «Передач от … пока нет»), загрузка.
+// decision — решение по накладной; нет (логист) — решают в «Маркировках» (CargoOrders), здесь только подробности для просмотра.
 type Side = {
-  section: 'acceptance' | 'importerShipments'
+  section: 'marking' | 'acceptance' | 'importerShipments'
   address: typeof paths.acceptance
   sender: [column: string, genitive: string]
   load: () => Promise<SideBill[]>
-  // Число кодов сервер сверяет со своим: накладную успели изменить или решить — 409.
-  accept: (bill: Bill) => Promise<unknown>
   decision?: DecisionSide
 }
 const SIDES: Partial<Record<Role, Side>> = {
   cargo: {
-    section: 'acceptance', address: paths.acceptance, sender: ['Клиент', 'клиентов'],
+    section: 'marking', address: paths.acceptance, sender: ['Клиент', 'клиентов'],
     load: () => shipmentsApi.shipments().then((bills) => bills.map((bill) => ({ ...bill, who: bill.clientName }))),
-    accept: (bill) => shipmentsApi.accept(bill.id, waitingItems(bill).map(({ fileId, sourceRow, count }) => ({ fileId, sourceRow, count }))),
   },
   importer: {
     section: 'importerShipments', address: paths.importerShipments, sender: ['Логистика', 'логистики'],
     load: () => importerShipmentsApi.shipments().then((bills) => bills.map((bill) => ({ ...bill, who: cargoLabel(bill) }))),
-    accept: (bill) => importerShipmentsApi.accept(bill.id, bill.codeCount),
     decision: { api: importerShipmentsApi, back: 'логистике' },
   },
   client: {
     section: 'acceptance', address: paths.acceptance, sender: ['Импортёр', 'импортёра'],
     load: () => clientShipmentsApi.shipments().then((bills) => bills.map((bill) => ({ ...bill, who: importerLabel(bill) }))),
-    accept: (bill) => clientShipmentsApi.accept(bill.id, bill.codeCount),
     decision: { api: clientShipmentsApi, back: 'импортёру' },
   },
 }
 
-// «Приёмка»: накладные логисту от клиентов, импортёру от логистики и клиенту от импортёра — таблица того же вида, что
-// «Маркировки» (MarkingListPage). «Принять» принимает всё, что ждёт; решать по частям логист идёт в заказ, импортёр и
-// клиент — в подробности накладной (?id=) на этой же странице. Другим ролям страница не открывается (App).
+// «Приёмка»: накладные импортёру от логистики и клиенту от импортёра — таблица того же вида, что «Маркировки»
+// (MarkingListPage). «Принять» принимает всю накладную; решать по частям — в её подробностях (?id=) на этой же странице.
+// Логисту — только подробности накладной, без ?id= — его «Маркировки». Другим ролям страница не открывается (App).
 export function AcceptancePage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const side = SIDES[user.role]
-  return side ? <SidePage side={side} user={user} onLogout={onLogout} /> : null
+  const { id } = readAddress(useSearch())
+  const toOrders = user.role === 'cargo' && id === null
+  useEffect(() => {
+    // Адрес уже другой — страницу закрывают, переходить незачем.
+    if (toOrders && parseRoute(window.location.pathname)?.page === 'acceptance') navigate(paths.marking(), { replace: true })
+  }, [toOrders])
+  return side && !toOrders ? <SidePage side={side} user={user} onLogout={onLogout} /> : null
 }
 
 function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: () => void }) {
@@ -118,25 +117,18 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
   useEffect(() => { setError('') }, [id])
 
   async function accept(bill: Bill) {
-    const waiting = waitingItems(bill)
-    const codes = waiting.reduce((sum, item) => sum + item.count, 0)
+    if (!decision) return
     if (!(await ask({ title: `Принять накладную № ${bill.id}?`, action: 'Принять',
-      text: `${rowsText(waiting.length)}, ${codesText(codes)}. Если приехало не всё — откройте накладную.` }))) return
+      text: `${rowsText(bill.items.length)}, ${codesText(bill.codeCount)}. Если приехало не всё — откройте накладную.` }))) return
     setAccepting(bill.id); setError('')
     try {
-      await side.accept(bill)
+      // Число кодов сервер сверяет со своим: накладную успели изменить или решить — 409.
+      await decision.api.accept(bill.id, bill.codeCount)
     } catch (reason) {
       setError(errorMessage(reason))
     }
     await load()
     setAccepting(0)
-  }
-
-  // Логисту — заказ с открытой вкладкой «Передачи»: первый с ждущей строкой, иначе с принятой. Заказ, где все его строки
-  // отклонены, сервер логисту не отдаёт — отклонённая накладная, как и все у импортёра и клиента, открывается подробностями здесь.
-  function hrefOf(bill: Bill) {
-    const item = decision ? undefined : waitingItems(bill)[0] ?? bill.items.find((one) => itemState(one, bill).status === 'accepted')
-    return item ? `${paths.marking(item.fileId)}?bill=${bill.id}` : address({ id: bill.id, status })
   }
 
   const bills = items ?? []
@@ -157,23 +149,23 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
 
   if (id !== null && items) {
     const bill = items.find((one) => one.id === id)
-    const back = address({ status })
+    const back = decision ? address({ status }) : paths.marking()
     return <main className="app-shell directory-shell">
       {header}
       {bill ? <BillPage key={id} bill={bill} kind={[column, bill.who].filter(Boolean).join(' · ')} back={back} decision={decision}
         locked={accepting !== 0} reload={load} error={error} setError={setError}>{failed}</BillPage>
         : <section className="directory-page">
-          <PageHead title="Накладная не найдена" subtitle="Её нет среди ваших накладных" back={<BackLink href={back} search>Приёмка</BackLink>} />
+          <PageHead title="Накладная не найдена" subtitle="Её нет среди ваших накладных" back={<BackLink href={back} search>{decision ? 'Приёмка' : 'Все заказы'}</BackLink>} />
           {failed}
         </section>}
-      {(!decision || !bill) && toast}
+      {!bill && toast}
     </main>
   }
 
   return <main className="app-shell directory-shell">
     {header}
     <section className="directory-page mkl-page">
-      <PageHead title="Приёмка" />
+      <PageHead title={decision ? 'Приёмка' : 'Маркировки'} />
       {failed}
       {!items ? !loadError && <p className="loading-text">Загружаем…</p>
         : <section className="card mkl-card" aria-label="Накладные">
@@ -200,9 +192,8 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
               <tbody>
                 {shown.length === 0 ? <EmptyRow colSpan={7}>{bills.length === 0 ? `Передач от ${sender} пока нет` : undefined}</EmptyRow>
                   : shown.map((bill) => {
-                    const href = hrefOf(bill)
+                    const href = address({ id: bill.id, status })
                     const files = [...new Map(bill.items.map((item) => [item.fileId, item.fileName])).values()]
-                    const waiting = waitingItems(bill).length
                     const accepted = acceptedCodes(bill)
                     const acceptedText = `Принято: ${formatRuNumber(accepted)} из ${formatRuNumber(bill.codeCount)} ${plural(bill.codeCount, 'кода', 'кодов', 'кодов')}`
                     const reason = bill.status === 'rejected' ? reasonText(bill) : ''
@@ -221,7 +212,7 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
                       </td>
                       {/* Причина отказа — подсказкой, диктору — текстом. */}
                       <td className="mkl-state-col"><span data-tip={reason || undefined}>
-                        <ShipmentBadge status={bill.status} items={bill.items} label={bill.status === 'sent' && waiting < bill.items.length ? `Ждёт приёмки: ${waiting} из ${bill.items.length}` : undefined} />
+                        <ShipmentBadge status={bill.status} items={bill.items} />
                         {reason && <span className="sr-only">Причина: {reason}</span>}
                       </span></td>
                       {/* Щелчок по кнопке и рядом с ней не открывает накладную. */}

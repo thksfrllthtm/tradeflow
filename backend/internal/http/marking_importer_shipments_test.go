@@ -51,8 +51,10 @@ func (r *markingRepository) MarkingCargoStock(_ context.Context, cargoID int64) 
 			row.AtCargo++
 		case r.importerShipments[id-1].Status == repository.MarkingShipmentSent:
 			row.Sent++
+			row.SentTo = r.addImporter(row.SentTo, id)
 		case r.importerShipments[id-1].Status == repository.MarkingShipmentAccepted:
 			row.Accepted++
+			row.AcceptedBy = r.addImporter(row.AcceptedBy, id)
 		}
 	}
 	rows := []repository.MarkingCargoStockRow{}
@@ -63,6 +65,14 @@ func (r *markingRepository) MarkingCargoStock(_ context.Context, cargoID int64) 
 		return cmp.Or(cmp.Compare(b.FileID, a.FileID), cmp.Compare(a.SourceRow, b.SourceRow))
 	})
 	return rows, nil
+}
+
+// addImporter — names и имя импортёра передачи id через «, », без повторов.
+func (r *markingRepository) addImporter(names string, id int64) string {
+	shipment, _ := r.importerShipment(id)
+	list := append(strings.Split(names, ", "), shipment.ImporterName)
+	slices.Sort(list)
+	return strings.TrimPrefix(strings.Join(slices.Compact(list), ", "), ", ")
 }
 
 // MarkingImporters — как SQL репозитория: действующие импортёры по имени (или email).
@@ -307,7 +317,7 @@ func (r *markingRepository) MarkingImporterShipmentCodes(_ context.Context, id i
 var (
 	importerShipmentKeys = []string{"cargoDeleted", "cargoId", "cargoName", "changedAt", "codeCount", "createdAt", "decidedAt", "id", "importerDeleted", "importerId",
 		"importerName", "items", "note", "rejectedBySystem", "status"}
-	cargoStockKeys = []string{"accepted", "article", "atCargo", "clientName", "fileCreatedAt", "fileId", "fileName", "name", "sent", "sizes", "sourceRow"}
+	cargoStockKeys = []string{"accepted", "acceptedBy", "article", "atCargo", "clientName", "fileCreatedAt", "fileId", "fileName", "name", "sent", "sentTo", "sizes", "sourceRow"}
 )
 
 const (

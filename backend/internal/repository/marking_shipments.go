@@ -213,6 +213,36 @@ func (r *Repository) MarkingStockCells(ctx context.Context, ids []int64, nameKey
 	return cells, err
 }
 
+// MarkingOrderBox — строка заказа для передач логиста: клиент заказа (имя или email, как ClientName списка файлов), номер
+// строки для кода коробки и ячейка «Коробок». SourceRow 0 — в таблице заказа строк нет.
+type MarkingOrderBox struct {
+	FileID     int64
+	ClientName string
+	SourceRow  int
+	BoxNo      int64
+	Boxes      string
+}
+
+// MarkingOrderBoxes — по строке на каждую строку таблиц заказов ids, как MarkingStockCells (только эти значения; один
+// sourceRow дважды — последняя), но заказ без строк — тоже одной строкой: клиент известен. Заказа нет — ничего; ids
+// пуст — пустой список без запроса.
+func (r *Repository) MarkingOrderBoxes(ctx context.Context, ids []int64) ([]MarkingOrderBox, error) {
+	boxes := []MarkingOrderBox{}
+	if len(ids) == 0 {
+		return boxes, nil
+	}
+	err := r.db.WithContext(ctx).Raw(`SELECT DISTINCT ON (f.id, (t.row->>'sourceRow')::int) f.id AS file_id, `+markingClientName+`,
+			COALESCE((t.row->>'sourceRow')::int, 0) AS source_row, COALESCE((t.row->>'boxNo')::bigint, 0) AS box_no,
+			COALESCE(t.row->'cells'->'boxes'->>'value', '') AS boxes
+		FROM marking_files f
+		LEFT JOIN users cl ON cl.id = f.client_id
+		LEFT JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(f.table_rows) = 'array' THEN f.table_rows ELSE '[]' END) WITH ORDINALITY AS t(row, n)
+			ON t.row->>'sourceRow' IS NOT NULL
+		WHERE f.id IN ?
+		ORDER BY f.id, (t.row->>'sourceRow')::int, t.n DESC`, ids).Scan(&boxes).Error
+	return boxes, err
+}
+
 // MarkingCargo — карго в списке получателей передачи: имя (или email).
 type MarkingCargo struct {
 	ID   int64  `json:"id"`
@@ -539,15 +569,16 @@ func (r *Repository) markingShipments(ctx context.Context) *gorm.DB {
 			"COALESCE(s.cargo_deleted_name, NULLIF(g.name, ''), g.email) AS cargo_name, s.cargo_deleted_name IS NOT NULL AS cargo_deleted")
 }
 
-// MarkingShipments — передачи клиента userID (cargo — адресованные карго userID), новые сверху.
+// MarkingShipments — передачи клиента userID (cargo — адресованные карго userID), новые сверху; у карго ждущие приёмки —
+// раньше решённых: лимит их не отрежет.
 // ponytail: без постраничной выдачи — последние 1000 передач, как MarkingFiles.
 func (r *Repository) MarkingShipments(ctx context.Context, userID int64, cargo bool) ([]MarkingShipment, error) {
-	column := "s.client_id"
+	column, order := "s.client_id", "s.created_at DESC, s.id DESC"
 	if cargo {
-		column = "s.cargo_id"
+		column, order = "s.cargo_id", "s.status = '"+MarkingShipmentSent+"' DESC, "+order
 	}
 	shipments := []MarkingShipment{}
-	err := r.markingShipments(ctx).Where(column+" = ?", userID).Order("s.created_at DESC, s.id DESC").Limit(1000).Find(&shipments).Error
+	err := r.markingShipments(ctx).Where(column+" = ?", userID).Order(order).Limit(1000).Find(&shipments).Error
 	return shipments, err
 }
 
