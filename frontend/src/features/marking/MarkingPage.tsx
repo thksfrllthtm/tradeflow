@@ -52,7 +52,7 @@ type SaveState = { state: 'idle' | 'saving' | 'saved' } | { state: 'error'; mess
 // символом на ячейке).
 type CellRef = { index: number; key: string; query?: string }
 // Выделение — строки одного столбца key (индексы в result.rows); anchor — строка, от которой тянут Shift. withHidden —
-// строки, скрытые фильтром, остаются в выделении (галочка «Все с текстом…» в окошке ячейки).
+// строки, скрытые фильтром, остаются в выделении (переключатель «Куда» в окошке ячейки).
 type Selection = { key: string; indexes: number[]; anchor: number; withHidden?: boolean }
 // Куда перейти программно: окошко ячейки; flash — только прокрутка и подсветка (номер строки в замечании);
 // move — сделать активной, прокрутить и перевести на неё фокус, без окошка (стрелки); select — выделение вместо
@@ -69,11 +69,6 @@ const sameIndexes = (table: MarkingResult, cell: { index: number; key: string })
   if (cell.key === 'name') return [cell.index]
   const text = sourceKey(table.rows[cell.index]?.cells[cell.key]?.source ?? '')
   return table.rows.flatMap((row, index) => row.cells[cell.key] && sourceKey(row.cells[cell.key].source) === text ? [index] : [])
-}
-// Выделение при открытии окошка одной ячейки: по умолчанию «С таким текстом».
-const sameSelection = (table: MarkingResult, cell: { index: number; key: string }): Selection => {
-  const indexes = sameIndexes(table, cell)
-  return indexes.length > 1 ? { key: cell.key, indexes, anchor: cell.index, withHidden: true } : single(cell)
 }
 // Вкладка боковой панели.
 type Panel = 'ask' | 'row' | 'remarks' | 'transfers'
@@ -466,29 +461,31 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     return () => window.removeEventListener('beforeunload', beforeUnload)
   }, [unsaved])
 
-  // Переход внутри сайта, когда правки не сохранились (ошибка), — сначала вопрос; «Уйти» — тот же переход уже без слушателя.
-  // Пока сохраняется — не держим: досылка при уходе (эффект выше).
-  // ponytail: только navigate(); «Назад» и «Вперёд» браузера (popstate) не перехватываются — адрес к этому событию уже
-  // сменился. Понадобится — возвращать адрес в самом роутере.
-  const saveFailed = save.state === 'error'
+  // Уход внутри сайта (переход, «Назад/Вперёд», «Выйти»), когда правки не сохранились (ошибка), — сначала вопрос; «Уйти» —
+  // то же самое уже без слушателя. Пока сохраняется, переход не держим: досылка при уходе (эффект выше). А выход — держим:
+  // после него сессии нет и досылка не прошла бы; сохранилось — выходим, нет — тот же вопрос.
   const leaveAsked = useRef(false)
   const beforeNavigate = useEvent(async (event: Event) => {
+    const { proceed, logout } = (event as BeforeNavigate).detail
+    const saving = save.state === 'saving'
+    if (saving && !logout) return
     event.preventDefault()
-    // Окно уже открыто — второго не нужно.
+    // Окно уже открыто или выход ждёт сохранения — второго не нужно.
     if (leaveAsked.current) return
     leaveAsked.current = true
-    const { path, options } = (event as BeforeNavigate).detail
-    const leave = await confirm({ title: 'Уйти без сохранения?', text: 'Последние правки не сохранились на сервере и пропадут.', action: 'Уйти', danger: true })
+    const leave = saving && await flush() || await confirm({ title: 'Уйти без сохранения?', text: 'Последние правки не сохранились на сервере и пропадут.', action: 'Уйти', danger: true })
     leaveAsked.current = false
     if (!leave) return
+    // Выход: несохранённое не досылаем — ответ 401 показал бы «Сессия завершена».
+    if (logout) pending.current = null
     window.removeEventListener(beforeNavigateEvent, beforeNavigate)
-    navigate(path, options)
+    proceed()
   })
   useEffect(() => {
-    if (!saveFailed) return
+    if (!unsaved) return
     window.addEventListener(beforeNavigateEvent, beforeNavigate)
     return () => window.removeEventListener(beforeNavigateEvent, beforeNavigate)
-  }, [saveFailed, beforeNavigate])
+  }, [unsaved, beforeNavigate])
 
   // Правка таблицы: показать и отправить после паузы; remarks — новый список неразобранных замечаний (правка по замечанию).
   // Одно действие человека — один вызов change и одна запись истории; record = false — отмена или возврат. false — правка
@@ -679,15 +676,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     if (anchor.current?.isConnected) anchor.current.focus()
   }
 
-  // После ответа: отвечали на вопрос — сразу окошко следующего вопроса того же столбца, как F8 (по новой таблице; столбец
-  // кончился — следующего; он в решении из нескольких ячеек — решение целиком, openGroup); вопросов нет или ячейка не
-  // была вопросом — закрыть.
+  // После ответа одной ячейке: отвечали на вопрос — сразу окошко следующего вопроса того же столбца, как F8 (по новой
+  // таблице; столбец кончился — следующего), тоже на «Эта ячейка»; вопросов нет или ячейка не была вопросом — закрыть.
   // Стоит ручной фильтр (окошко фильтра) — следующий вопрос только среди видимых строк, по тому же порядку; видимых
   // вопросов не осталось — как без фильтра, а после последнего вопроса ручной фильтр не снимается.
   function afterAnswer(from: CellRef, wasAsk: boolean) {
     const table = latest.current
     let at = wasAsk && table ? stepAsk(table, from, 1) : null
-    let keepFilter = false
     if (at && table && colFilter?.manual) {
       // ponytail: stepAsk по кругу до видимого — O(вопросов × ячеек); на тысячах вопросов — один проход по видимым строкам.
       const seen = new Set<string>()
@@ -696,13 +691,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         seen.add(`${next.index}|${next.key}`)
         next = stepAsk(table, next, 1)
       }
-      if (next && visible(table.rows[next.index], filter)) { at = next; keepFilter = true }
+      if (next && visible(table.rows[next.index], filter)) at = next
     }
-    if (at && table) {
-      const group = askGroups(table).find((item) => item.field === at.key && item.indexes.includes(at.index))
-      // Видимый вопрос под ручным фильтром — фильтр решением не заменяем: только переход к ячейке.
-      if (group && group.indexes.length > 1 && !keepFilter) openGroup(group, table)
-      else setTarget(at)
+    if (at) {
+      // Следующий вопрос в другом столбце — фильтр прежнего решения уже ни к чему.
+      if (!colFilter?.manual && colFilter?.field !== at.key) setColFilter(null)
+      setTarget(at)
       return
     }
     closeEditor()
@@ -764,7 +758,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     anchor.current = button
     setActive(at)
     if (target.move) { if (target.select) setSelection(target.select); button.focus({ preventScroll: true }); return }
-    setSelection(target.select ?? sameSelection(result, at))
+    setSelection(target.select ?? single(at))
     setEditing({ index: target.index, key: target.key, query: target.query })
   }, [target, result, filter, colFilter, check, cols, askFields, view, closed])
 
@@ -1027,7 +1021,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const badge = useMemo(() => {
     if (!result) return null
     const order = pageOrder(result.rows, result.sent, returnedAt, remarks.length)
-    return foreign ? STATUSES[orderStatus(order)] : orderBadge(order)
+    return foreign ? STATUSES[orderStatus(order, foreign)] : orderBadge(order)
   }, [result, returnedAt, remarks, foreign])
   // Сотрудник после проверки: «Наименование» (строки с пустым; столбца нет — старый сервер — не в счёт), затем «Заполнить по
   // правилу» (rulesApplied) и вопросы столбцов правила (ruleAsks). Фото пустых строк: пока превью грузятся — считаем, что
@@ -1166,12 +1160,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
   // Строки на экране (shown, индексы в result.rows, сверху вниз: по фильтрам строк и столбца — matched — без свёрнутых
   // накладных) и их позиции (shownPos: индекс → позиция среди линий); выделение — только по видимым (sel: строка ушла из фильтра после ответа или отмены — в выделении её нет;
-  // кроме выделенного галочкой «Все с текстом…» в окошке — withHidden);
+  // кроме выделенного переключателем в окошке — withHidden);
   // выделенные строки; ячейка с tabIndex 0 (roving tabindex). visible, shown и shownPos — выше.
   const selIndexes = selection ? selection.withHidden ? selection.indexes : selection.indexes.filter((index) => shownPos.has(index)) : []
   const sel: Selection | null = selection && selIndexes.length > 0 ? { ...selection, indexes: selIndexes } : null
   const selected = new Set(sel?.indexes)
   const multi = (sel?.indexes.length ?? 0) > 1
+  // Несколько ячеек выделено в таблице или решением — открытие окошка их не меняет; оставшиеся от переключателя в
+  // окошке (withHidden) — снова «Эта ячейка».
+  const ownMulti = multi && !sel?.withHidden
 
   // Выделено несколько ячеек столбца окошка — выбор значения в окошке заполняет их все. В поле правила заполнятся только
   // вопросы (fillCount — сколько ячеек реально заполнится).
@@ -1180,13 +1177,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const selAsks = selCells.filter((cell) => cell.status === 'ask').length
   const fillCount = selField?.rule ? selAsks : selCells.length
   const fillMany = multi && Boolean(sel && editing && sel.key === editing.key)
-  // Переключатель внизу окошка: с таким текстом (по умолчанию), эта ячейка, весь столбец; повторы не показываем.
+  // Переключатель внизу окошка: эта ячейка (по умолчанию), с таким текстом, весь столбец; повторы не показываем.
   // Выбранный — тот, чей набор строк точно совпадает с выделением в столбце окошка.
   const whereSame = result && editing ? sameIndexes(result, editing) : []
   const whereAll = result && editing ? result.rows.flatMap((row, index) => row.cells[editing.key] ? [index] : []) : []
   const where = editing ? [
-    ...whereSame.length > 1 ? [{ value: 'same', label: `С таким текстом · ${whereSame.length}`, indexes: whereSame }] : [],
     { value: 'one', label: 'Эта ячейка', indexes: [editing.index] },
+    ...whereSame.length > 1 ? [{ value: 'same', label: `С таким текстом · ${whereSame.length}`, indexes: whereSame }] : [],
     ...whereAll.length > Math.max(whereSame.length, 1) ? [{ value: 'all', label: `Весь столбец · ${whereAll.length}`, indexes: whereAll }] : [],
   ] : []
   const whereOn = where.find((item) => sel?.key === editing?.key && item.indexes.length === sel?.indexes.length && item.indexes.every((index) => selected.has(index)))?.value ?? ''
@@ -1297,7 +1294,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     }
     if (active?.index === at.index && active.key === at.key) {
       const open = editing?.index === at.index && editing.key === at.key
-      if (!open && result && !multi) setSelection(sameSelection(result, at))
+      if (!open && !ownMulti) setSelection(single(at))
       setEditing(open ? null : at)
       return
     }
@@ -1310,7 +1307,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     if (!button) return
     anchor.current = button
     setActive(at)
-    if (result && !multi) setSelection(sameSelection(result, at))
+    if (!ownMulti) setSelection(single(at))
     setEditing({ ...at, query })
   }
 
@@ -1371,14 +1368,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
   // Открыть решение (table — таблица, в которой оно найдено): фильтр столбца на его текст из файла (только вопросы);
   // у поля правила и вопроса количеств фильтра по тексту нет — прежний снимается, иначе ячейки решения были бы скрыты.
-  // Фильтр строк скрывает ячейки решения — «Все». Выделены все ячейки решения, активная — первая, окошко открыто.
-  function openGroup(group: AskGroup, table: MarkingResult) {
-    const first = group.indexes[0]
+  // Фильтр строк скрывает ячейки решения — «Все». Выделены все ячейки решения, активная — первая, окошко открыто; one —
+  // отвечали одной ячейке в строке one: выделена только одна, эта же строка, если она в решении.
+  function openGroup(group: AskGroup, table: MarkingResult, one?: number) {
+    const first = one !== undefined && group.indexes.includes(one) ? one : group.indexes[0]
     const reason = table.rows[first]?.cells[group.field]?.reason
     const byText = !table.fields.some((field) => field.key === group.field && field.rule) && reason !== 'boxes' && reason !== 'sizes'
     setColFilter(byText ? { field: group.field, by: 'source', values: new Set([sourceKey(group.text)]), asksOnly: true, texts: [group.text] } : null)
     if (group.indexes.some((index) => !rowMatches(table.rows[index], filter, remarkRows))) setFilter('all')
-    setTarget({ index: first, key: group.field, select: { key: group.field, indexes: group.indexes, anchor: first } })
+    setTarget({ index: first, key: group.field, select: one === undefined ? { key: group.field, indexes: group.indexes, anchor: first } : undefined })
   }
 
   // Заполнить выделенные ячейки значением, выбранным в окошке (несколько выделенных) — одна запись истории. Заполнять
@@ -1428,7 +1426,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       const asked = askGroups(before)
       const was = asked.find((group) => group.field === editing.key && group.indexes.includes(editing.index))
       const group = was && nextPanelGroup(panelItems(before, asked), panelItems(after, askGroups(after)), was)
-      if (group) { openGroup(group, after); return }
+      if (group) { openGroup(group, after, editing.index); return }
     }
     afterAnswer(editing, editCellValue.status === 'ask')
   }
@@ -2642,12 +2640,12 @@ type FilterProps = {
   onCancel: () => void
 }
 
-// Окошко фильтра столбца: по тексту в файле или значению в таблице, «Содержит…» (сужает список и само условие),
+// Окошко фильтра столбца: по значению в таблице (по умолчанию) или тексту в файле, «Содержит…» (сужает список и само условие),
 // «Только вопросы», список значений с галочками (число — вопросов или ячеек; сколько уже решено), «Показать N и выделить».
 function ColumnFilterEditor({ result, field, initial, rows, onApply, onCancel }: FilterProps) {
   // Числа в окошке — по строкам фильтра строк (rows), как «Показать N».
   const asks = rows.filter((index) => result.rows[index].cells[field.key]?.status === 'ask').length
-  const [by, setBy] = useState<'source' | 'value'>(initial?.by ?? 'source')
+  const [by, setBy] = useState<'source' | 'value'>(initial?.by ?? 'value')
   const [query, setQuery] = useState(initial?.contains ?? '')
   // По умолчанию — только вопросы, если они в столбце есть.
   const [asksOnly, setAsksOnly] = useState(asks > 0 && (initial ? Boolean(initial.asksOnly) : true))
@@ -2679,7 +2677,7 @@ function ColumnFilterEditor({ result, field, initial, rows, onApply, onCancel }:
 
   return <>
     <Segmented role="radiogroup" label="Фильтровать по" value={by} onChange={(next) => { setBy(next); setChecked(undefined) }} options={[
-      { value: 'source', label: 'Текст в файле' }, { value: 'value', label: 'Значение в таблице' },
+      { value: 'value', label: 'Значение в таблице' }, { value: 'source', label: 'Текст в файле' },
     ]} />
     <SearchField value={query} onChange={setQuery} label="Содержит" placeholder="Содержит…" autoFocus autoComplete="off" />
     <label className="mk-filter-check"><input type="checkbox" checked={asksOnly} disabled={asks === 0}

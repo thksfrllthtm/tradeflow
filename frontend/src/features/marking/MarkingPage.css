@@ -451,7 +451,7 @@ table.sheet.mk-table tbody tr.mk-picked > td:not([aria-selected="true"]) { backg
 .mk-pop-acts { display: flex; gap: 2px; margin-left: auto; }
 .mk-pop-empty { margin: 0; padding: 8px 12px; color: var(--tf-muted); font-size: var(--fs-sm); }
 /* Низ окошка ячейки: под списком, не прокручивается (сжимается только список), сверху тонкая линия; переключатель
-   «С таким текстом | Эта ячейка | Весь столбец» на всю ширину, под ним мелко — сколько заполнит своё выделение. */
+   «Эта ячейка | С таким текстом | Весь столбец» на всю ширину, под ним мелко — сколько заполнит своё выделение. */
 .mk-pop-foot { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--tf-border-inner); }
 /* «Куда поставить ответ»: подпись и варианты отдельными кнопками с рамкой (без серой подложки сегментов — на ней
    невыбранные читались как текст); выбранный — зелёный «выбранного», как .chip-button.active. Не помещаются — перенос. */

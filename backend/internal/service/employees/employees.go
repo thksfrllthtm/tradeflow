@@ -89,8 +89,8 @@ func (s *EmployeeService) List(ctx context.Context) ([]Employee, error) {
 }
 
 // Delete удаляет сотрудника; его сметы и записи справочников переходят к actor. Нельзя удалить
-// себя, последнего активного администратора и сотрудника, за которым коды маркировки, ещё не переданные дальше
-// (repository.MarkingCodesHeldError). Возвращает число переданных смет.
+// себя, последнего активного администратора и сотрудника, за которым коды маркировки, ещё не переданные дальше: логиста,
+// импортёра, клиента или поставщика (repository.MarkingCodesHeldError). Возвращает число переданных смет.
 func (s *EmployeeService) Delete(ctx context.Context, actor repository.User, id int64) (int64, error) {
 	if id == actor.ID {
 		return 0, &service.ValidationError{Field: "id", Message: "Нельзя удалить себя"}

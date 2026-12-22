@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authApi } from '@/features/auth/authApi'
 import { Role, User } from '@/shared/types/user'
+import { BeforeNavigate, beforeNavigateEvent } from '@/shared/router/router'
 import { stockSelection } from '@/features/marking/stock/stockSelection'
 import { App, internalPath } from './App'
 
@@ -218,6 +219,26 @@ describe('App: выход сбрасывает выбор кодов на скл
 
     await waitFor(() => expect(screen.queryByText('Склад ввода в оборот')).toBeNull())
     expect(stockSelection.get()).toEqual({})
+  })
+})
+
+describe('App: выход спрашивает страницу', () => {
+  it('страница отменила — сессия цела; proceed повторяет выход', async () => {
+    await open('/marking/importer-stock', 'importer')
+    await screen.findByText('Склад ввода в оборот')
+    const before = vi.fn((event: Event) => event.preventDefault())
+    window.addEventListener(beforeNavigateEvent, before)
+    try { screen.getByRole('button', { name: 'Выйти' }).click() } finally { window.removeEventListener(beforeNavigateEvent, before) }
+
+    expect(before).toHaveBeenCalledTimes(1)
+    const { logout, proceed } = (before.mock.calls[0][0] as BeforeNavigate).detail
+    expect(logout).toBe(true)
+    expect(authApi.logout).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem('tradeflow.authenticated')).toBe('1')
+
+    proceed()
+    expect(await screen.findByRole('button', { name: 'Войти' })).toBeTruthy()
+    expect(authApi.logout).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -390,6 +390,31 @@ describe('MarkingListPage', () => {
   })
 
   describe('вкладки и поиск', () => {
+    it('клиент: чужой заказ (создал сотрудник) — не «Нужно действие»: плашка, вкладки, «ждут ответа» и «Внимание»; свой — по-старому', async () => {
+      const extra = { rows: 5, ready: 3, ask: 4, remarks: 1, aiSkipped: true }
+      files.mockResolvedValue([
+        summary({ id: 4, name: 'свой.xlsx', createdBy: 9, ...extra, sent: 5 }),
+        summary({ id: 3, name: 'вопросы.xlsx', createdBy: 8, ...extra }),
+        summary({ id: 2, name: 'возврат.xlsx', createdBy: 8, rows: 5, ready: 5, returnedAt: local(2026, 10, 28, 12, 0) }),
+        summary({ id: 1, name: 'получен.xlsx', createdBy: 8, ...extra, received: 4, rejected: 1 }),
+      ])
+      const { user } = await openList({ ...admin, id: 9, role: 'client' }, 'свой.xlsx')
+
+      const texts = (name: string) => ['td.mkl-state-col', 'td.mkl-attention-col'].map((part) => row(name).querySelector(part)?.textContent)
+      expect(texts('свой.xlsx')).toEqual(['Нужно действие', 'Ждут ответа: 2Замечаний: 1ИИ не проверял'])
+      expect(texts('вопросы.xlsx')).toEqual(['В работе', 'Всё в порядке'])
+      expect(texts('возврат.xlsx')).toEqual(['В работе', 'Всё в порядке'])
+      expect(stageTips('возврат.xlsx')[1]).toBe('Модерировано: 0 из 5 строк')
+      expect(texts('получен.xlsx')).toEqual(['Маркировки получены', 'Отклонено: 1'])
+      expect(tabs()).toEqual(['Все4', 'Нужно действие1', 'На модерации0', 'Маркировки получены1'])
+      expect(waiting()[0]).toBe('2 строки ждут ответа')
+
+      await user.click(screen.getByRole('radio', { name: /^Нужно действие/ }))
+      expect(bodyRows()).toEqual(['свой.xlsx'])
+      await user.click(screen.getByRole('radio', { name: /^Маркировки получены/ }))
+      expect(bodyRows()).toEqual(['получен.xlsx'])
+    })
+
     it('счётчики вкладок и фильтр по вкладке; «В работе» — только во «Все»', async () => {
       const { user } = await openList()
 

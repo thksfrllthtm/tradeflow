@@ -170,6 +170,14 @@ func (f *shipmentsFixture) setOpened(id int64, opened bool) {
 	}
 }
 
+// setClient — клиент заказа (client_id).
+func (f *shipmentsFixture) setClient(id, client int64) {
+	f.t.Helper()
+	if err := f.repo.db.Model(&MarkingFile{}).Where("id = ?", id).Update("client_id", client).Error; err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 // shipped — shipment_id кодов строки row заказа fileID по порядку выдачи (0 — на складе).
 func (f *shipmentsFixture) shipped(fileID int64, row int) []int64 {
 	f.t.Helper()
@@ -869,25 +877,26 @@ func TestMarkingCodesShippedTrigger(t *testing.T) {
 // Удаление карго (принятое им — уже у импортёра: иначе не удалить): его передачи, ждущие приёмки, отклонены с причиной
 // «Карго удалён», коды вернулись на склад; принятые
 // и отклонённые — у наследника с прежним статусом и кодами. Во всех его передачах — его имя (без имени — email), а не
-// имя наследника; удаление самого наследника сохранённое имя не перезаписывает. Удаление клиента: его передачи — у
-// наследника.
+// имя наследника; удаление самого наследника сохранённое имя не перезаписывает. Удаление отправителя — поставщика, чей
+// заказ дальше ведёт клиент (иначе с кодами не удалить): его передачи — у наследника, ждущая остаётся ждать.
 func TestDeleteUserMarkingShipments(t *testing.T) {
 	f := newShipmentsFixture(t)
 	repo, ctx := f.repo, f.ctx
 	heir, heir2 := f.user("heir", "Наследник", RoleAdmin), f.user("heir2", "Второй наследник", RoleAdmin)
-	client := f.user("client", "", RoleClient)
+	supplier, client := f.user("supplier", "", RoleSupplier), f.user("client", "", RoleClient)
 	cargo, cargo2 := f.user("cargo", "Урумчи Логистик", RoleCargo), f.user("cargo2", "", RoleCargo)
-	a := f.order(client.ID, true, map[int]int{5: 4, 6: 1})
-	accepted := f.ship(client.ID, cargo.ID, item(a.ID, 5, 1))
+	a := f.order(supplier.ID, true, map[int]int{5: 4, 6: 1})
+	f.setClient(a.ID, client.ID)
+	accepted := f.ship(supplier.ID, cargo.ID, item(a.ID, 5, 1))
 	if err := repo.AcceptMarkingShipment(ctx, accepted, cargo.ID); err != nil {
 		t.Fatal(err)
 	}
-	waiting := f.ship(client.ID, cargo.ID, item(a.ID, 5, 2))
-	rejected := f.ship(client.ID, cargo.ID, item(a.ID, 6, 1))
+	waiting := f.ship(supplier.ID, cargo.ID, item(a.ID, 5, 2))
+	rejected := f.ship(supplier.ID, cargo.ID, item(a.ID, 6, 1))
 	if err := repo.RejectMarkingShipment(ctx, rejected, cargo.ID, "брак"); err != nil {
 		t.Fatal(err)
 	}
-	elsewhere := f.ship(client.ID, cargo2.ID, item(a.ID, 5, 1))
+	elsewhere := f.ship(supplier.ID, cargo2.ID, item(a.ID, 5, 1))
 	importer := f.user("importer", "", RoleImporter)
 	if err := repo.AcceptMarkingImporterShipment(ctx, f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 1)), importer.ID, 0, nil, ""); err != nil {
 		t.Fatal(err)
@@ -931,25 +940,25 @@ func TestDeleteUserMarkingShipments(t *testing.T) {
 	if got := f.shipment(elsewhere); got.RejectedBySystem || got.CargoDeleted || got.CargoDeletedName != nil || got.CargoName != cargo2.Email {
 		t.Errorf("передача другому карго, признаки: %+v", got)
 	}
-	if list, err := repo.MarkingShipments(ctx, client.ID, false); err != nil || len(list) != 4 || list[0].ID != elsewhere || list[0].CargoName != cargo2.Email ||
+	if list, err := repo.MarkingShipments(ctx, supplier.ID, false); err != nil || len(list) != 4 || list[0].ID != elsewhere || list[0].CargoName != cargo2.Email ||
 		list[1].CargoName != "Урумчи Логистик" || list[1].ID != rejected {
-		t.Errorf("список клиента: %+v, %v", list, err)
+		t.Errorf("список поставщика: %+v, %v", list, err)
 	}
-	rows, err := repo.MarkingStock(ctx, client.ID)
+	rows, err := repo.MarkingStock(ctx, supplier.ID)
 	if err != nil || len(rows) != 2 || rows[0].SourceRow != 5 || rows[0].Stock != 2 || rows[0].Sent != 1 || rows[0].Accepted != 1 {
 		t.Errorf("склад: %+v, %v", rows, err)
 	}
 
-	if _, err := repo.DeleteUser(ctx, client.ID, heir.ID); err != nil {
-		t.Fatalf("удаление клиента: %v", err)
+	if _, err := repo.DeleteUser(ctx, supplier.ID, heir.ID); err != nil {
+		t.Fatalf("удаление поставщика: %v", err)
 	}
 	for _, id := range []int64{accepted, waiting, rejected, elsewhere} {
 		if got := f.shipment(id); got.ClientID != heir.ID {
-			t.Errorf("передача %d клиента: %+v", id, got)
+			t.Errorf("передача %d поставщика: %+v", id, got)
 		}
 	}
 	if got := f.shipment(elsewhere); got.Status != MarkingShipmentSent {
-		t.Errorf("ждущая приёмки другим карго после удаления клиента: %+v", got)
+		t.Errorf("ждущая приёмки другим карго после удаления поставщика: %+v", got)
 	}
 
 	// Карго без имени — сохраняется email.
@@ -974,7 +983,8 @@ func TestDeleteUserMarkingShipments(t *testing.T) {
 }
 
 // Два клиента с одинаковым ключом запроса, обоих удаляет один администратор: оба удаления проходят (ключи у наследника
-// не сталкиваются по уникальному индексу), передачи — у наследника, ключи — NULL.
+// не сталкиваются по уникальному индексу), передачи — у наследника, ключи — NULL. Передачи приняты: со ждущими клиента
+// не удалить.
 func TestDeleteUserMarkingShipmentKeys(t *testing.T) {
 	f := newShipmentsFixture(t)
 	heir, cargo := f.user("heir", "", RoleAdmin), f.user("cargo", "", RoleCargo)
@@ -987,6 +997,9 @@ func TestDeleteUserMarkingShipmentKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 		ids = append(ids, id)
+		if err := f.repo.AcceptMarkingShipment(f.ctx, id, cargo.ID); err != nil {
+			t.Fatal(err)
+		}
 		if err := f.guarded(func() error { _, err := f.repo.DeleteUser(f.ctx, client.ID, heir.ID); return err }); err != nil {
 			t.Fatalf("удаление %s: %v", label, err)
 		}
@@ -1518,30 +1531,32 @@ func TestDeleteMarkingCodesConcurrentShipment(t *testing.T) {
 	}
 }
 
-// Удаление клиента одновременно с его передачей из двух заказов — без взаимной блокировки: удаление проходит, передача
-// либо успела (и перешла к наследнику), либо не создана; заказы — у наследника. Строка заказа a перезаписана после b —
-// UPDATE без блокировки по id обходил бы их в порядке b, a, а передача берёт a, b.
+// Удаление поставщика (заказы дальше ведёт их клиент: иначе с кодами не удалить) одновременно с его передачей из двух
+// заказов — без взаимной блокировки: удаление проходит, передача либо успела (и перешла к наследнику), либо не создана;
+// заказы — у наследника. Строка заказа a перезаписана после b — UPDATE без блокировки по id обходил бы их в порядке b, a, а передача берёт a, b.
 func TestDeleteUserConcurrentShipment(t *testing.T) {
 	f := newCommittedShipmentsFixture(t)
-	heir, cargo := f.user("heir", "", RoleAdmin), f.user("cargo", "", RoleCargo)
+	heir, cargo, client := f.user("heir", "", RoleAdmin), f.user("cargo", "", RoleCargo), f.user("client", "", RoleClient)
 	for i := range 20 {
-		client := f.user(fmt.Sprintf("client%d", i), "", RoleClient)
-		a := f.order(client.ID, true, map[int]int{5: 2})
-		b := f.order(client.ID, true, map[int]int{5: 2})
+		supplier := f.user(fmt.Sprintf("supplier%d", i), "", RoleSupplier)
+		a := f.order(supplier.ID, true, map[int]int{5: 2})
+		b := f.order(supplier.ID, true, map[int]int{5: 2})
+		f.setClient(a.ID, client.ID)
+		f.setClient(b.ID, client.ID)
 		f.setOpened(a.ID, true)
 		var created int64
 		errs := together(t,
-			func() error { _, err := f.repo.DeleteUser(f.ctx, client.ID, heir.ID); return err },
+			func() error { _, err := f.repo.DeleteUser(f.ctx, supplier.ID, heir.ID); return err },
 			func() (err error) {
-				created, err = f.repo.CreateMarkingShipment(f.ctx, client.ID, cargo.ID, "", []MarkingShipmentItem{item(b.ID, 5, 1), item(a.ID, 5, 1)})
+				created, err = f.repo.CreateMarkingShipment(f.ctx, supplier.ID, cargo.ID, "", []MarkingShipmentItem{item(b.ID, 5, 1), item(a.ID, 5, 1)})
 				return err
 			})
 		if errs[0] != nil || deadlocked(errs[1]) {
-			t.Fatalf("удаление клиента и передача: %v", errs)
+			t.Fatalf("удаление поставщика и передача: %v", errs)
 		}
 		if errs[1] == nil {
 			if got := f.shipment(created); got.ClientID != heir.ID {
-				t.Errorf("передача удалённого клиента: %+v", got)
+				t.Errorf("передача удалённого поставщика: %+v", got)
 			}
 		} else if a, b := f.shipped(a.ID, 5), f.shipped(b.ID, 5); !slices.Equal(a, []int64{0, 0}) || !slices.Equal(b, []int64{0, 0}) {
 			t.Errorf("передача не создана, а коды помечены: %v %v", a, b)

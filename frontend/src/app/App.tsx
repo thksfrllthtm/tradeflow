@@ -29,7 +29,7 @@ import { TranslatorPage } from '@/features/translator/TranslatorPage'
 import { TranslatorDocumentPage } from '@/features/translator/TranslatorDocumentPage'
 import { NctPage } from '@/features/nct/NctPage'
 import { NctBatchPage } from '@/features/nct/NctBatchPage'
-import { navigate, parseRoute, paths, usePathname } from '@/shared/router/router'
+import { mayLeave, navigate, parseRoute, paths, usePathname } from '@/shared/router/router'
 
 const estimatePages: string[] = ['goods']
 const codeBasePages: string[] = ['products', 'decisions']
@@ -106,6 +106,8 @@ export function App() {
   }
 
   async function logout() {
+    // Страница с несохранёнными правками сначала досылает их или спрашивает, потом повторяет выход.
+    if (!mayLeave({ logout: true, proceed: () => void logout() })) return
     sessionStorage.removeItem('tradeflow.authenticated')
     try { await authApi.logout() } catch { /* сессия уже недействительна — всё равно выходим */ }
     stockSelection.reset()

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
-import { beforeNavigateEvent, navigate, parseRoute, paths, usePathname, useSearch } from './router'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { BeforeNavigate, beforeNavigateEvent, navigate, parseRoute, paths, usePathname, useSearch } from './router'
 
 describe('router: склада клиента нет', () => {
   it('старые адреса склада и передач клиента — неизвестные (приложение перенаправит в список заказов)', () => {
@@ -71,6 +71,53 @@ describe('router: отмена перехода', () => {
     expect(window.location.pathname).toBe('/marking')
     expect(changed).toHaveBeenCalledTimes(1)
     window.removeEventListener('tradeflow-navigate', changed)
+  })
+})
+
+describe('router: «Назад/Вперёд» браузера', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.resetModules() })
+
+  // Слушатель ставится при загрузке модуля — роутер загружается заново с подставным window.navigation.
+  async function load() {
+    vi.resetModules()
+    const traverseTo = vi.fn(() => ({ committed: Promise.reject(new Error('прерван')), finished: Promise.reject(new Error('прерван')) }))
+    const navigation = Object.assign(new EventTarget(), { traverseTo })
+    vi.stubGlobal('navigation', navigation)
+    await import('./router')
+    window.history.replaceState(null, '', '/marking/12')
+    const traverse = ({ type = 'traverse', path = '/marking', cancelable = true, sameDocument = true } = {}) => {
+      const event = Object.assign(new Event('navigate', { cancelable }), { navigationType: type, destination: { url: window.location.origin + path, key: 'k1', sameDocument } })
+      navigation.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    return { traverse, traverseTo }
+  }
+
+  it('страница не пускает — переход отменён, proceed повторяет его по ключу записи истории; страница пускает — не отменён', async () => {
+    const { traverse, traverseTo } = await load()
+    expect(traverse()).toBe(false)
+
+    const before = vi.fn((event: Event) => event.preventDefault())
+    window.addEventListener(beforeNavigateEvent, before)
+    try {
+      expect(traverse()).toBe(true)
+      expect(before).toHaveBeenCalledTimes(1)
+      expect(traverseTo).not.toHaveBeenCalled()
+      // Отклонённые committed и finished не остаются необработанными — иначе vitest уронил бы прогон.
+      ;(before.mock.calls[0][0] as BeforeNavigate).detail.proceed()
+      expect(traverseTo).toHaveBeenCalledExactlyOnceWith('k1')
+    } finally { window.removeEventListener(beforeNavigateEvent, before) }
+  })
+
+  it('не спрашивает: обычный переход, неотменяемый, уход с сайта, тот же путь с другой строкой запроса', async () => {
+    const { traverse } = await load()
+    const before = vi.fn((event: Event) => event.preventDefault())
+    window.addEventListener(beforeNavigateEvent, before)
+    try {
+      expect([traverse({ type: 'push' }), traverse({ cancelable: false }), traverse({ sameDocument: false }), traverse({ path: '/marking/12?bill=3' })])
+        .toEqual([false, false, false, false])
+      expect(before).not.toHaveBeenCalled()
+    } finally { window.removeEventListener(beforeNavigateEvent, before) }
   })
 })
 

@@ -242,6 +242,36 @@ describe('orderAttention', () => {
   })
 })
 
+describe('чужой заказ клиента (создал сотрудник)', () => {
+  const returnedAt = '2026-12-08T10:00:00Z'
+
+  it('«Нужно действие» не бывает: вопросы, замечания, возврат и отклонённые строки не в счёт', () => {
+    for (const extra of [{ ready: 7 }, { remarks: 2 }, { returnedAt }, { rejected: 3 }, { rejected: 10 }]) {
+      expect(orderStatus(item(extra))).toBe('action')
+      expect(orderStatus(item(extra), true)).toBe('work')
+    }
+    expect(orderStatus(item({ sent: 10, remarks: 1, received: 4, rejected: 1 }), true)).toBe('moderation')
+  })
+
+  it('у всех строк маркировка получена или отклонена, хоть одна получена — «Маркировки получены»', () => {
+    expect(orderStatus(item({ ready: 7, received: 9, rejected: 1 }), true)).toBe('done')
+    expect(orderStatus(item({ sent: 10, received: 10 }), true)).toBe('done')
+    expect(orderStatus(item({ sent: 10, received: 8, rejected: 1 }), true)).toBe('moderation')
+    expect(orderStatus(item({ rows: 0, ready: 0 }), true)).toBe('work')
+  })
+
+  it('«Внимание» — только «Отклонено»; в подсказке этапа нет возврата', () => {
+    expect(orderAttention(item({ ready: 7, ask: 5, remarks: 2, rejected: 1, aiSkipped: true }), true)).toEqual([{ label: 'Отклонено: 1', tip: 'Строк отклонено: 1' }])
+    expect(stageDetails(item({ returnedAt }))[1]).toContain('возвращён на доработку')
+    expect(stageDetails(item({ returnedAt }), true)[1]).toBe('Модерировано: 0 из 10 строк')
+  })
+
+  it('сводка вперемешку: свои — по-старому, чужие — без «Нужно действие» и «ждут ответа»', () => {
+    const items = [item({ ready: 7 }), item({ ready: 4, createdBy: 8 }), item({ received: 9, rejected: 1, createdBy: 8 })]
+    expect(orderCounts(items, (order) => order.createdBy !== 7)).toEqual({ all: 3, action: 1, done: 1, moderation: 0, work: 1, waiting: 3 })
+  })
+})
+
 describe('orderMatches', () => {
   it('по клиенту заказа (не создателю) и по имени файла без учёта регистра и ё/е, с пробелами по краям', () => {
     const order = item({ name: 'Заказ Ёлка.XLSX', clientName: 'Сёмин', createdByName: 'Импортер Пётр' })

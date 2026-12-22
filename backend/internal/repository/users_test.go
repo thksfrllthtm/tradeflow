@@ -111,6 +111,120 @@ func TestDeleteUserMarkingCodesHeld(t *testing.T) {
 	}
 }
 
+// Удаление владельца кодов заказа (markingHolder), — отказ с числом неотправленных и ждущих логиста кодов: свой заказ
+// клиента, заказ сотрудника, открытый клиенту, и заказ поставщика без клиента. Принятые логистом, закрытый заказ
+// сотрудника и заказ поставщика, который дальше ведёт клиент, не мешают; наследник потом удаляется.
+func TestDeleteUserMarkingCodesHolder(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	heir, heir2, staff := f.user("heir", "", RoleAdmin), f.user("heir2", "", RoleAdmin), f.user("staff", "", RoleInvoicer)
+	client, client2, idle := f.user("client", "", RoleClient), f.user("client2", "", RoleClient), f.user("idle", "", RoleClient)
+	supplier, cargo := f.user("supplier", "", RoleSupplier), f.user("cargo", "", RoleCargo)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := func(name string, id, heir, want int64) { // want — кодов в отказе, 0 — удаляется
+		t.Helper()
+		_, err := repo.DeleteUser(ctx, id, heir)
+		var held *MarkingCodesHeldError
+		if want == 0 && err != nil || want > 0 && (!errors.As(err, &held) || held.Count != want) {
+			t.Fatalf("%s: %v, ждали отказ с %d (0 — удалён)", name, err, want)
+		}
+	}
+
+	own := f.order(client.ID, false, map[int]int{5: 2, 6: 1})
+	remove("свой заказ, не открыт", client.ID, heir.ID, 3)
+	f.setOpened(own.ID, true)
+	s := f.ship(client.ID, cargo.ID, item(own.ID, 5, 2))
+	remove("часть ждёт логиста", client.ID, heir.ID, 3)
+	must(repo.AcceptMarkingShipment(ctx, s, cargo.ID))
+	remove("часть принята", client.ID, heir.ID, 1)
+	must(repo.RejectMarkingShipment(ctx, f.ship(client.ID, cargo.ID, item(own.ID, 6, 1)), cargo.ID, "брак"))
+	remove("логист отказал", client.ID, heir.ID, 1)
+	must(repo.AcceptMarkingShipment(ctx, f.ship(client.ID, cargo.ID, item(own.ID, 6, 1)), cargo.ID))
+
+	byStaff := f.order(staff.ID, true, map[int]int{5: 2, 6: 1})
+	f.setClient(byStaff.ID, client.ID)
+	remove("заказ сотрудника открыт", client.ID, heir.ID, 3)
+	s = f.ship(client.ID, cargo.ID, item(byStaff.ID, 5, 2), item(byStaff.ID, 6, 1))
+	f.setOpened(byStaff.ID, false)
+	remove("заказ сотрудника, всё ждёт логиста", client.ID, heir.ID, 3)
+	must(repo.DecideMarkingShipmentRows(ctx, s, cargo.ID, rowsOf(byStaff.ID, 5), true, ""))
+	remove("заказ сотрудника, принята строка", client.ID, heir.ID, 1)
+	must(repo.AcceptMarkingShipment(ctx, s, cargo.ID))
+	remove("всё принято логистом", client.ID, heir.ID, 0)
+
+	f.setClient(f.order(staff.ID, false, map[int]int{5: 1}).ID, idle.ID)
+	remove("заказ сотрудника не открыт", idle.ID, heir.ID, 0)
+
+	bySupplier := f.order(supplier.ID, true, map[int]int{5: 2})
+	waiting := f.ship(supplier.ID, cargo.ID, item(bySupplier.ID, 5, 1))
+	remove("заказ поставщика без клиента", supplier.ID, heir.ID, 2)
+	f.setClient(bySupplier.ID, staff.ID)
+	remove("клиент заказа — уже не клиент", supplier.ID, heir.ID, 2)
+	f.setClient(bySupplier.ID, client2.ID)
+	remove("заказ поставщика с клиентом", supplier.ID, heir.ID, 0)
+	remove("наследник", heir.ID, heir2.ID, 0)
+	remove("ждущую передачу отправил удалённый поставщик", client2.ID, heir2.ID, 2)
+	must(repo.RejectMarkingShipment(ctx, waiting, cargo.ID, "брак"))
+	remove("клиент заказа удалённого поставщика", client2.ID, heir2.ID, 2)
+}
+
+// Удаление клиента одновременно с отправкой логисту, отказом логиста, отзывом передачи и выдачей кодов — без взаимной
+// блокировки. Код всё время за клиентом: удаление — отказ. Выдача кодов: либо раньше — отказ, либо клиент уже удалён и
+// коды — в заказе наследника.
+func TestDeleteUserConcurrentMarkingHolder(t *testing.T) {
+	f := newCommittedShipmentsFixture(t)
+	heir, cargo := f.user("heir", "", RoleAdmin), f.user("cargo", "", RoleCargo)
+	refused := 0
+	for i := range 40 {
+		client := f.user(fmt.Sprintf("client%d", i), "", RoleClient)
+		rows := map[int]int{5: 1}
+		if i%4 == 3 {
+			rows = nil
+		}
+		o := f.order(client.ID, true, rows)
+		var act func() error
+		switch i % 4 {
+		case 0:
+			act = func() error {
+				_, err := f.repo.CreateMarkingShipment(f.ctx, client.ID, cargo.ID, "", []MarkingShipmentItem{item(o.ID, 5, 1)})
+				return err
+			}
+		case 1:
+			s := f.ship(client.ID, cargo.ID, item(o.ID, 5, 1))
+			act = func() error { return f.repo.RejectMarkingShipment(f.ctx, s, cargo.ID, "брак") }
+		case 2:
+			s := f.ship(client.ID, cargo.ID, item(o.ID, 5, 1))
+			act = func() error {
+				_, err := f.repo.RecallMarkingShipmentRows(f.ctx, s, client.ID, rowsOf(o.ID, 5))
+				return err
+			}
+		default:
+			file, err := f.repo.MarkingFile(f.ctx, o.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			act = func() error {
+				return f.repo.SaveMarkingStages(f.ctx, &file, file.UpdatedAt, nil, []MarkingCode{{FileID: o.ID, SourceRow: 5, Code: fmt.Sprintf("issue-%s-%d", f.suffix, i)}})
+			}
+		}
+		errs := together(t, act, func() error { _, err := f.repo.DeleteUser(f.ctx, client.ID, heir.ID); return err })
+		var held *MarkingCodesHeldError
+		switch {
+		case errs[0] == nil && errors.As(errs[1], &held) && held.Count == 1:
+			refused++
+		case errs[0] == nil && errs[1] == nil && i%4 == 3:
+		default:
+			t.Fatalf("вид %d: действие %v, удаление %v", i%4, errs[0], errs[1])
+		}
+	}
+	t.Logf("отказов в удалении: %d из 40", refused)
+}
+
 // Коды, унаследованные администратором от удалённых раньше логиста и импортёра, удалить его не мешают, а принятые им
 // самим (был логистом) — мешают.
 func TestDeleteUserMarkingCodesInherited(t *testing.T) {

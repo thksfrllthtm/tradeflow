@@ -125,8 +125,10 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
   // Цифры полосы и вкладок — по заказам выбранного списка; таблица — по вкладке и поиску, по 25 строк.
   const scopes = scopeCounts(items, user.id)
   const scoped = staff ? items.filter((item) => orderInScope(item, scope, user.id)) : items
-  const counts = orderCounts(scoped)
-  const visible = scoped.filter((item) => (tab === 'all' || orderStatus(item) === tab) && orderMatches(item, query))
+  // Заказ сотрудника у его клиента: клиент его не вёл и не отправляет — не черновик, действий от него не ждут.
+  const isForeign = (item: MarkingFileSummary) => onlyMarking(user) && item.createdBy !== user.id
+  const counts = orderCounts(scoped, isForeign)
+  const visible = scoped.filter((item) => (tab === 'all' || orderStatus(item, isForeign(item)) === tab) && orderMatches(item, query))
   const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE))
   // После удаления последней строки страницы номер страницы мог выйти за край — показываем последнюю.
   const current = Math.min(page, pages)
@@ -220,10 +222,9 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
                 <tbody>
                   {shown.length === 0 ? <EmptyRow colSpan={cargo ? 8 : staff ? 17 : 16}>{loading ? 'Загружаем…' : items.length === 0 ? cargo ? 'Передач от клиентов пока нет' : 'Заказов пока нет' : undefined}</EmptyRow>
                     : shown.map((item, index) => {
-                      // Заказ сотрудника у его клиента — не черновик: клиент его не вёл и не отправляет.
-                      const foreign = onlyMarking(user) && item.createdBy !== user.id
-                      const state = cargo ? cargoBadge(item) : foreign ? STATUSES[orderStatus(item)] : orderBadge(item)
-                      const attention = orderAttention(item)
+                      const foreign = isForeign(item)
+                      const state = cargo ? cargoBadge(item) : foreign ? STATUSES[orderStatus(item, foreign)] : orderBadge(item)
+                      const attention = orderAttention(item, foreign)
                       // Черновик у логистики не бывает (sent у неё — только на модерации): дата — создания заказа.
                       const sub = [item.sheet && `лист «${item.sheet}»`, `${item.rows} ${plural(item.rows, 'строка', 'строки', 'строк')}`,
                         !cargo && !foreign && orderDraft(item) && item.updatedAt ? `сохранено ${createdText(item.updatedAt, now)}` : createdText(item.createdAt, now)].filter(Boolean).join(' · ')
@@ -237,7 +238,7 @@ export function MarkingListPage({ user, onLogout }: { user: User; onLogout: () =
                           <Link className="mkl-name" href={paths.marking(item.id)} onClick={(event) => event.stopPropagation()}>{item.name}</Link>
                           <span className="mkl-sub">{sub}</span>
                         </td>
-                        {cargo ? <Stages stages={cargoStages(item)} details={cargoStageDetails(item)} /> : <Stages stages={orderStages(item)} details={stageDetails(item)} />}
+                        {cargo ? <Stages stages={cargoStages(item)} details={cargoStageDetails(item)} /> : <Stages stages={orderStages(item)} details={stageDetails(item, foreign)} />}
                         {!cargo && <td className="mkl-attention-col">
                           {attention.length === 0 ? <span className="dir-none">Всё в порядке</span>
                             : <div className="mkl-attention">{attention.map((chip) => <span key={chip.label} className="badge warn" data-tip={chip.tip}>{chip.label}</span>)}</div>}

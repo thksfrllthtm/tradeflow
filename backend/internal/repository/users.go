@@ -82,13 +82,20 @@ func (e *MarkingCodesHeldError) Error() string {
 // markingCodesHeld — в транзакции tx, где сотрудник id уже под FOR UPDATE: за ним есть коды маркировки —
 // *MarkingCodesHeldError с их числом. Роль не важна: её могли сменить перед удалением. Как логист — принятые им и ещё не
 // принятые импортёром (ждущие его приёмки отказ вернёт логисту), как импортёр — принятые им и ещё не у клиента
-// (markingHanded; ждущие приёмки клиентом отказ вернёт импортёру). Передачи, унаследованные от удалённых раньше
-// (…_deleted_name), не в счёт: иначе администратора-наследника было бы не удалить.
+// (markingHanded; ждущие приёмки клиентом отказ вернёт импортёру). Как владелец кодов заказа (markingHolder: клиент или
+// поставщик) — ещё не отправленные и ждущие приёмки логистом, кто бы их ни отправил (отказ вернёт их ему). Клиентом его заказа
+// указан другой клиент — не в счёт: после удаления заказ ведёт тот. Заказ сотрудника, ещё не открытый клиенту, — тоже:
+// владельца у него нет, администратор выберет другого клиента. Передачи, унаследованные от удалённых раньше логиста и
+// импортёра (…_deleted_name), не в счёт: иначе администратора-наследника было бы не удалить; владельцем кодов
+// унаследованных заказов markingHolder администратора не считает.
 //
 // Приёмка логистом и импортёром сотрудника в users не блокирует, только передачу (FOR UPDATE), поэтому сначала — его
 // ждущие передачи, по id, как в rejectCargoShipments и rejectImporterShipments: начатая приёмка закончится и попадёт в
 // счёт, новая дождётся удаления. Отправка импортёру, операции импортёра и отмена приёмки берут KEY SHARE сотрудника —
 // их держит его FOR UPDATE; остальные решения (импортёра, клиента) кодов за ним не прибавляют.
+// Владелец кодов: выдачу кодов, открытие заказа и отправку логисту держат его заказы, заблокированные в DeleteUser,
+// назначение его клиентом заказа — его FOR UPDATE (внешний ключ). Передачи его заказов не блокируются: ждущий
+// код и код, возвращённый отказом, недостачей или отзывом, — оба в счёте, а незаконченная приёмка даст лишь отказ в удалении.
 // ponytail: OR по разным таблицам — просмотр всех кодов; два запроса по индексам передач, если удаление станет медленным.
 func markingCodesHeld(tx *gorm.DB, id int64) error {
 	for _, own := range []string{"marking_shipments WHERE cargo_id", "marking_importer_shipments WHERE importer_id"} {
@@ -99,13 +106,18 @@ func markingCodesHeld(tx *gorm.DB, id int64) error {
 	}
 	var count int64
 	if err := tx.Raw(`SELECT count(*) FROM marking_codes c
-		JOIN marking_shipments s ON s.id = c.shipment_id
+		LEFT JOIN marking_shipments s ON s.id = c.shipment_id
 		LEFT JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id
 		LEFT JOIN marking_client_shipments k ON k.id = c.client_shipment_id
 		WHERE (s.cargo_id = ? AND s.cargo_deleted_name IS NULL AND (c.cargo_accepted OR s.status = ?)
 				AND (c.importer_shipment_id IS NULL OR i.status = ?))
-			OR (i.importer_id = ? AND i.importer_deleted_name IS NULL AND i.status = ? AND NOT (`+markingHanded+`))`,
-		id, MarkingShipmentAccepted, MarkingShipmentSent, id, MarkingShipmentAccepted, MarkingShipmentAccepted).Scan(&count).Error; err != nil {
+			OR (i.importer_id = ? AND i.importer_deleted_name IS NULL AND i.status = ? AND NOT (`+markingHanded+`))
+			OR (c.file_id IN (SELECT f.id FROM marking_files f
+					WHERE (f.created_by = ? OR f.client_id = ?) AND `+markingHolder+` = ?
+						AND NOT EXISTS (SELECT 1 FROM users o WHERE o.id = f.client_id AND o.id <> ? AND o.role = '`+RoleClient+`'))
+				AND (c.shipment_id IS NULL OR (s.status = ? AND NOT c.cargo_accepted)))`,
+		id, MarkingShipmentAccepted, MarkingShipmentSent, id, MarkingShipmentAccepted, MarkingShipmentAccepted,
+		id, id, id, id, MarkingShipmentSent).Scan(&count).Error; err != nil {
 		return fmt.Errorf("count user marking codes: %w", err)
 	}
 	if count > 0 {
@@ -116,7 +128,7 @@ func markingCodesHeld(tx *gorm.DB, id int64) error {
 
 // DeleteUser удаляет сотрудника в одной транзакции. За ним коды маркировки, которые ещё не переданы дальше
 // (markingCodesHeld), — *MarkingCodesHeldError, ничего не изменено: у наследника нет ни склада логиста, ни склада
-// импортёра. Его сметы, документы переводчика, файлы маркировок, передачи кодов
+// импортёра, ни склада клиента. Его сметы, документы переводчика, файлы маркировок, передачи кодов
 // карго и авторство
 // записей справочников переходят к heirID (администратору, который удаляет): иначе сметы удалились бы вместе с
 // сотрудником (ON DELETE CASCADE), а записи справочников не дали бы его удалить. Передачи, адресованные ему как карго

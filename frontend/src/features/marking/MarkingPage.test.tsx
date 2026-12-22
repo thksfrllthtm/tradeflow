@@ -5,7 +5,7 @@ import { MockInstance, afterEach, beforeEach, describe, expect, it, vi } from 'v
 import { ConfirmProvider } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { iconPaths } from '@/shared/components/icons'
 import { savedAtText } from '@/shared/lib/dates'
-import { navigate } from '@/shared/router/router'
+import { mayLeave, navigate } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { MarkingCell, MarkingCheck, MarkingFile, MarkingRemark, MarkingRow, markingApi } from './markingApi'
 import { MarkingPage } from './MarkingPage'
@@ -219,7 +219,7 @@ async function choose(user: Ev, title: string, sourceRow: number, option: string
   const popup = await openCell(user, title, sourceRow)
   await user.click(within(popup).getByRole('option', { name: option }))
 }
-// То же только в эту ячейку: перед выбором в переключателе «Куда заполнить» — «Эта ячейка».
+// То же только в эту ячейку, явно: перед выбором в переключателе «Куда заполнить» — «Эта ячейка».
 async function chooseOne(user: Ev, title: string, sourceRow: number, option: string) {
   const popup = await openCell(user, title, sourceRow)
   await thisCell(user)
@@ -398,7 +398,7 @@ async function fillSelectedText(user: Ev, value: string) {
   await user.clear(input)
   await user.type(input, `${value}{Enter}`)
 }
-// Низ окошка ячейки: переключатель «Куда заполнить» (radiogroup) — «С таким текстом · N», «Эта ячейка», «Весь столбец · N»
+// Низ окошка ячейки: переключатель «Куда заполнить» (radiogroup) — «Эта ячейка», «С таким текстом · N», «Весь столбец · N»
 // (нет — null); выбранный вариант (ни один — null); строка «Выбор заполнит N ячеек» (нет — null).
 const whereGroup = () => document.querySelector<HTMLElement>('.mk-pop-cell [role="radiogroup"][aria-label="Куда заполнить"]')
 const whereOptions = () => { const group = whereGroup(); return group ? within(group).getAllByRole('radio').map((radio) => radio.textContent) : null }
@@ -407,7 +407,8 @@ const whereOn = () => { const group = whereGroup(); return group ? within(group)
 const whereRadio = (start: string) => within(whereGroup() as HTMLElement).getByRole('radio', { name: new RegExp(`^${escapeRe(start)}`) })
 const pickWhere = (user: Ev, start: string) => user.click(whereRadio(start))
 const pickWhereSync = (start: string) => fireEvent.click(whereRadio(start))
-// Ответ одной ячейке: в окошке выбрать «Эта ячейка» (переключателя нет — ячейка и так одна).
+// Ответ одной ячейке: выбрать «Эта ячейка» явно — чтобы тест не зависел от начального варианта (окошко и так открывается
+// на нём; переключателя нет — ячейка и так одна). Начальный вариант проверяют тесты с whereOn() сразу после открытия.
 const thisCell = async (user: Ev) => { if (whereGroup()) await pickWhere(user, 'Эта ячейка') }
 const thisCellSync = () => { if (whereGroup()) pickWhereSync('Эта ячейка') }
 const popNote = () => document.querySelector('.mk-pop-cell .mk-pop-note')?.textContent ?? null
@@ -425,6 +426,8 @@ async function openFilter(user: Ev, title: string) {
   await user.click(filterButton(title))
   return screen.getByRole('dialog', { name: `Фильтр: ${title}` })
 }
+// Фильтр по тексту файла: новое окошко открывается на «Значение в таблице», уже стоящий фильтр — в своём режиме.
+const bySource = (user: Ev) => user.click(within(filterDialog()).getByRole('radio', { name: 'Текст в файле' }))
 const onlyAsksBox = () => within(filterDialog()).getByRole('checkbox', { name: /^Только вопросы · \d+$/ }) as HTMLInputElement
 const selectAllBox = () => within(filterDialog()).getByRole('checkbox', { name: '(Выделить все)' }) as HTMLInputElement
 // Значения списка: «☑ «текст» (пометка) число» — отметка, текст (пустой — «(пусто)»), сколько решено, число справа.
@@ -665,12 +668,13 @@ describe('MarkingPage', () => {
       await user.type(sizes, '{Enter}')
       expect(tabCount('С вопросами')).toBe(3)
       expect(tabCount('Правки человека')).toBe(1)
-      // Следующий вопрос (верх строки 2) — в решении «иск. кожа» из двух ячеек: открыто решение целиком.
-      expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
-      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
+      // Следующий вопрос (верх строки 2) — в решении «иск. кожа» из двух ячеек, но открыта одна ячейка: фильтра нет.
+      expect(filterChip()).toBeNull()
+      expect(whereOn()).toBe('Эта ячейка')
+      expect(selected()).toEqual(['Материал верха, строка 1'])
       expectOpen('Материал верха', 2)
-      // Окошко закрыть, фильтр снять, Esc на таблице — выделена одна активная.
-      await backToTable(user)
+      // Окошко закрыть, Esc на таблице — выделена одна активная.
+      await user.keyboard('{Escape}')
       await user.keyboard('{Escape}')
       expect(selected()).toEqual(['Материал верха, строка 1'])
 
@@ -1189,7 +1193,7 @@ describe('MarkingPage', () => {
       expect(numbers.map((td) => td.title)).toEqual(['Строка 3 в файле', 'Строка 4 в файле', 'Строка 5 в файле'])
     })
 
-    it('щелчок открывает окошко: под шапкой — откуда значение (текст из файла, пояснение), ниже поиск и список; внизу переключатель «Куда заполнить» на «С таким текстом»; повторный щелчок закрывает', async () => {
+    it('щелчок открывает окошко: под шапкой — откуда значение (текст из файла, пояснение), ниже поиск и список; внизу переключатель «Куда заполнить» на «Эта ячейка» (первая); повторный щелчок закрывает', async () => {
       const { user } = await openFile()
 
       const popup = await openCell(user, 'Материал верха', 2)
@@ -1206,8 +1210,13 @@ describe('MarkingPage', () => {
       const list = within(popup).getByRole('listbox', { name: 'Материал верха' })
       expect(optionNames(list)).toEqual(['Искусственная кожа', 'Натуральная кожа', 'Текстиль', 'Шёлк'])
       // Внизу — переключатель: у всех 4 ячеек столбца текст «иск. кожа» (регистр не важен), поэтому «Весь столбец» не
-      // повторяется; выбран «С таким текстом» — выделены все 4.
-      expect(whereOptions()).toEqual(['С таким текстом · 4', 'Эта ячейка'])
+      // повторяется; первая и выбранная — «Эта ячейка», выделена одна.
+      expect(whereOptions()).toEqual(['Эта ячейка', 'С таким текстом · 4'])
+      expect(whereOn()).toBe('Эта ячейка')
+      expect(selected()).toEqual(['Материал верха, строка 1'])
+      expect(popNote()).toBeNull()
+      // «С таким текстом» — выделены все 4.
+      await pickWhere(user, 'С таким текстом')
       expect(whereOn()).toBe('С таким текстом · 4')
       expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2', 'Материал верха, строка 3', 'Материал верха, строка 4'])
       expect(popNote()).toBeNull()
@@ -1245,16 +1254,15 @@ describe('MarkingPage', () => {
       // Решение «(пусто)» — строки 3 и 4: выделение совпадает с «С таким текстом» (пустые), строки «Выбор заполнит…» нет.
       await openDecision(user, /^Выберите пол:/)
       expect(selected()).toEqual(['Пол, строка 2', 'Пол, строка 3'])
-      expect(whereOptions()).toEqual(['С таким текстом · 2', 'Эта ячейка', 'Весь столбец · 4'])
+      expect(whereOptions()).toEqual(['Эта ячейка', 'С таким текстом · 2', 'Весь столбец · 4'])
       expect(whereOn()).toBe('С таким текстом · 2')
       expect(popNote()).toBeNull()
     })
 
-    it('одна выделенная ячейка («Эта ячейка») — ответ только в неё; дальше — окошко следующего вопроса того же столбца', async () => {
+    it('окошко открыли и сразу выбрали значение — ответ только в эту ячейку; дальше — следующий вопрос того же решения, тоже «Эта ячейка», без фильтра столбца', async () => {
       const { user } = await openFile()
       const popup = await openCell(user, 'Материал верха', 2)
-      await pickWhere(user, 'Эта ячейка')
-      // Одна выделенная ячейка — вариант выбран, строки «Выбор заполнит…» нет.
+      // Переключатель не трогаем: «Эта ячейка» выбрана с открытия, выделена одна, строки «Выбор заполнит…» нет.
       expect(whereOn()).toBe('Эта ячейка')
       expect(selected()).toEqual(['Материал верха, строка 1'])
       expect(popNote()).toBeNull()
@@ -1266,10 +1274,11 @@ describe('MarkingPage', () => {
       // В строке 2 вопросов не осталось.
       expect(tabs()).toBe('Все 4 · С вопросами 2 · Правки человека 1 · ИИ 1 · ИИ заменил 0 · С замечаниями 0')
       expect(askCells()).toBe('Остались ячейки без ответа: 4')
-      // Следующий вопрос — того же столбца (строка 3); окошко снова на «С таким текстом» — выделены все 4 с этим текстом.
+      // Следующий вопрос — того же столбца (строка 3); решение у них одно, но выделена одна ячейка и фильтр не ставится.
       expectOpen('Материал верха', 3)
-      expect(whereOn()).toBe('С таким текстом · 4')
-      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2', 'Материал верха, строка 3', 'Материал верха, строка 4'])
+      expect(whereOn()).toBe('Эта ячейка')
+      expect(filterChip()).toBeNull()
+      expect(selected()).toEqual(['Материал верха, строка 2'])
       expect(popNote()).toBeNull()
     })
 
@@ -1416,11 +1425,11 @@ describe('MarkingPage', () => {
       await thisCell(user)
       await user.click(within(popup).getByRole('option', { name: 'Искусственная кожа' }))
 
-      // Ниже в столбце вопросов нет — следующий столбец с вопросами: пол строки 3 в решении «(пусто)» из двух ячеек —
-      // открыто решение целиком.
+      // Ниже в столбце вопросов нет — следующий столбец с вопросами: пол строки 3 в решении «(пусто)» из двух ячеек,
+      // но открыта одна ячейка, фильтра нет.
       expectOpen('Пол', 3)
-      expect(filterChip()).toBe('Пол: в файле (пусто) · вопросы')
-      expect(selected()).toEqual(['Пол, строка 2', 'Пол, строка 3'])
+      expect(filterChip()).toBeNull()
+      expect(selected()).toEqual(['Пол, строка 2'])
       // Выделена была одна ячейка — ответ только в неё (верх строки 2 — по-прежнему вопрос).
       await backToTable(user)
       expect(tableCell(3, 'Материал верха')).toBe('Искусственная кожа')
@@ -1934,9 +1943,9 @@ describe('MarkingPage', () => {
 
       // После последнего вопроса таблицы — по кругу на первый: верх строки 2.
       await saveUnchanged(user, 'Размеры', 4, 'click', ['Материал верха', 2])
-      // Верх строки 2 — в решении «иск. кожа» из двух ячеек: открыто решение, строку 4 скрыл его фильтр.
-      expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
-      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
+      // Верх строки 2 — в решении «иск. кожа» из двух ячеек, но открыта одна ячейка: фильтра нет.
+      expect(filterChip()).toBeNull()
+      expect(selected()).toEqual(['Материал верха, строка 1'])
       await backToTable(user)
 
       expect(tableCell(4, 'Размеры')).toBe('укажите')
@@ -2175,6 +2184,7 @@ describe('MarkingPage', () => {
       const { user } = await openFile(data)
 
       await openFilter(user, 'Размеры')
+      await bySource(user)
       expect(filterItems()).toEqual(['☑ «36--41» 1', '☑ (пусто) 1'])
       await user.click(valueBox('«36--41»'))
       await user.click(showButton())
@@ -2187,9 +2197,9 @@ describe('MarkingPage', () => {
       const popup = dialog('Размеры')
       await user.type(within(popup).getByRole('textbox'), '41{Enter}')
       // Видимых вопросов под ручным фильтром не осталось — как без фильтра: ниже в «Размерах» вопросов нет, по кругу
-      // верх строки 2, решение из двух ячеек — открыто оно (под своим фильтром, ручной заменён).
-      expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
-      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
+      // верх строки 2: открыта одна эта ячейка, ручной фильтр её скрывал — снят.
+      expect(filterChip()).toBeNull()
+      expect(selected()).toEqual(['Материал верха, строка 1'])
       expectOpen('Материал верха', 2)
       await backToTable(user)
       expect([2, 3, 4, 5].map((row) => tableCell(row, 'Размеры'))).toEqual(['36-40', '36--41', '41', '38'])
@@ -2210,7 +2220,7 @@ describe('MarkingPage', () => {
       expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2', 'Материал верха, строка 3'])
       await user.keyboard('{Enter}')
       // Текст в файле у выделенных разный — ни «С таким текстом» (строки 2, 3, 5), ни «Весь столбец» выделение не описывают.
-      expect(whereOptions()).toEqual(['С таким текстом · 3', 'Эта ячейка', 'Весь столбец · 4'])
+      expect(whereOptions()).toEqual(['Эта ячейка', 'С таким текстом · 3', 'Весь столбец · 4'])
       expect(whereOn()).toBeNull()
       expect(popNote()).toBe('Выбор заполнит 3 ячейки')
       await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Шёлк' }))
@@ -2227,7 +2237,7 @@ describe('MarkingPage', () => {
       await selectColumn(user, 'Материал верха', 2)
       await user.keyboard('{Enter}')
       // У всех ячеек столбца один текст «иск. кожа» — весь столбец и есть «С таким текстом»: он выбран, «Весь столбец» нет.
-      expect(whereOptions()).toEqual(['С таким текстом · 4', 'Эта ячейка'])
+      expect(whereOptions()).toEqual(['Эта ячейка', 'С таким текстом · 4'])
       expect(whereOn()).toBe('С таким текстом · 4')
       expect(popNote()).toBeNull()
       await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Шёлк' }))
@@ -2247,12 +2257,11 @@ describe('MarkingPage', () => {
       expect([2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Шёлк', 'Шёлк', 'выберите', 'иск. кожа'])
     })
 
-    it('одна ячейка без такой же ошибки — по умолчанию «С таким текстом»; «Эта ячейка» — выбор только в неё', async () => {
+    it('одна ячейка без такой же ошибки — тот же текст есть в других строках, но по умолчанию «Эта ячейка»: выбор только в неё', async () => {
       const { user } = await openFile()
       // Строка 5: «иск. кожа» как есть — тот же текст ещё в строках 2–4 с другими значениями.
       const popup = await openCell(user, 'Материал верха', 5)
-      expect(whereOn()).toBe('С таким текстом · 4')
-      await pickWhere(user, 'Эта ячейка')
+      expect(whereOptions()).toEqual(['Эта ячейка', 'С таким текстом · 4'])
       expect(whereOn()).toBe('Эта ячейка')
       expect(selected()).toEqual(['Материал верха, строка 4'])
       expect(popNote()).toBeNull()
@@ -2797,9 +2806,9 @@ describe('MarkingPage', () => {
 
       expectOpen('Материал верха', 2)
       expect(activeCell()).toBe('Материал верха, строка 1')
-      // Окошко одной ячейки — по умолчанию «С таким текстом»: «иск. кожа» во всех 4 строках.
-      expect(whereOn()).toBe('С таким текстом · 4')
-      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2', 'Материал верха, строка 3', 'Материал верха, строка 4'])
+      // Окошко одной ячейки — на «Эта ячейка», хотя «иск. кожа» во всех 4 строках.
+      expect(whereOn()).toBe('Эта ячейка')
+      expect(selected()).toEqual(['Материал верха, строка 1'])
     })
 
     it('F8 при открытом окне поверх страницы (фото, aria-modal) не срабатывает', async () => {
@@ -5170,23 +5179,22 @@ describe('MarkingPage', () => {
       }
     })
 
-    it('вопрос с единственным среди вопросов текстом, который есть и в других строках с другим значением, — по умолчанию «С таким текстом · 3»; «Эта ячейка» — ответ только в ячейку', async () => {
+    it('вопрос с единственным среди вопросов текстом, который есть и в других строках с другим значением, — по умолчанию «Эта ячейка», есть «С таким текстом · 3»; ответ только в ячейку', async () => {
       const data = sample()
       // Строка 3: «Иск. Кожа» — тот же нормализованный текст, что у строк 4, 5 (другие значения); строка 2 — другой текст.
       data.rows[0].cells.upper = cell('кожзам', 'Текстиль', 'ok')
       const { user } = await openFile(data)
 
       const popup = await openCell(user, 'Материал верха', 3)
-      expect(whereOptions()).toEqual(['С таким текстом · 3', 'Эта ячейка', 'Весь столбец · 4'])
-      expect(whereOn()).toBe('С таким текстом · 3')
-      expect(popNote()).toBeNull()
-      await pickWhere(user, 'Эта ячейка')
+      expect(whereOptions()).toEqual(['Эта ячейка', 'С таким текстом · 3', 'Весь столбец · 4'])
+      expect(whereOn()).toBe('Эта ячейка')
       expect(selected()).toEqual(['Материал верха, строка 2'])
       expect(popNote()).toBeNull()
       await user.click(within(popup).getByRole('option', { name: 'Шёлк' }))
 
-      // Следующий вопрос — пол строки 3, решение «(пусто)» из двух ячеек: открыто оно; снимаем его фильтр.
-      expect(filterChip()).toBe('Пол: в файле (пусто) · вопросы')
+      // Следующий вопрос — пол строки 3, решение «(пусто)» из двух ячеек, но открыта одна, фильтра нет.
+      expect(filterChip()).toBeNull()
+      expect(selected()).toEqual(['Пол, строка 2'])
       await backToTable(user)
       expect([2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))).toEqual(['Текстиль', 'Шёлк', 'Искусственная кожа', 'иск. кожа'])
     })
@@ -5233,7 +5241,7 @@ describe('MarkingPage', () => {
       expect(popup.lastElementChild).toBe(foot)
       expect(within(popup).getByRole('listbox').compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       // Окошко активной (строка 3, «Иск. Кожа»): тот же текст во всех 4 строках; выделены 2 — ни один вариант не выбран.
-      expect(whereOptions()).toEqual(['С таким текстом · 4', 'Эта ячейка'])
+      expect(whereOptions()).toEqual(['Эта ячейка', 'С таким текстом · 4'])
       expect(whereOn()).toBeNull()
       expect(popNote()).toBe('Выбор заполнит 2 ячейки')
 
@@ -5482,11 +5490,11 @@ describe('MarkingPage', () => {
 
       await user.click(within(popup).getByRole('option', { name: 'Женский' }))
 
-      // По строке следующим был бы «Размеры» строки 3; по столбцу — пол строки 4. Окошко снова на «С таким текстом»
-      // (пусто в строках 3 и 4).
+      // По строке следующим был бы «Размеры» строки 3; по столбцу — пол строки 4. Окошко снова на «Эта ячейка»
+      // (хотя пусто в строках 3 и 4).
       expectOpen('Пол', 4)
-      expect(whereOn()).toBe('С таким текстом · 2')
-      expect(selected()).toEqual(['Пол, строка 2', 'Пол, строка 3'])
+      expect(whereOn()).toBe('Эта ячейка')
+      expect(selected()).toEqual(['Пол, строка 3'])
       expect(tableCell(3, 'Пол')).toBe('Женский')
       expect(tableCell(4, 'Пол')).toBe('выберите')
     })
@@ -5516,7 +5524,7 @@ describe('MarkingPage', () => {
       expect((recheckInRow() as HTMLButtonElement).disabled).toBe(false)
     })
 
-    it('одиночный ответ, следующий вопрос — в решении из нескольких ячеек: открыто решение целиком (чип, выделены все, «Выбор заполнит…»)', async () => {
+    it('одиночный ответ, следующий вопрос — в решении из нескольких ячеек: открыта одна ячейка («Эта ячейка»), решением фильтр не ставится', async () => {
       const { user } = await openFile()
       // Размеры строки 3 — единственный вопрос столбца; «Сохранить» без правки подтверждает его.
       const input = within(await openCell(user, 'Размеры', 3)).getByRole('textbox')
@@ -5525,10 +5533,29 @@ describe('MarkingPage', () => {
       // По кругу — верх строки 2, решение «иск. кожа» из строк 2 и 3.
       expectOpen('Материал верха', 2)
       expect(activeCell()).toBe('Материал верха, строка 1')
+      expect(filterChip()).toBeNull()
+      expect(whereOn()).toBe('Эта ячейка')
+      expect(selected()).toEqual(['Материал верха, строка 1'])
+      expect([shownLine(), visibleRows().length]).toEqual([null, 4])
+      expect(popNote()).toBeNull()
+    })
+
+    it('одиночный ответ под фильтром решения, следующий вопрос — в другом столбце: фильтр прежнего решения снят', async () => {
+      const data = answered()
+      for (const row of [0, 1]) data.rows[row].cells.upper = cell('иск. кожа', '', 'ask')
+      data.rows[0].cells.sizes = cell('', '', 'ask')
+      const { user } = await openFile(data)
+      await user.click(answerButton() as HTMLElement)
       expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
-      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
-      expect(shownLine()).toBe('Показано 2 из 4 строк')
-      expect(popNote()).toBe('Выбор заполнит 2 ячейки')
+      await user.keyboard('{Escape}')
+
+      // Отвечаем только строке 3: верх строки 2 — ещё вопрос, под фильтр решения она подходит.
+      const popup = await openCell(user, 'Материал верха', 3)
+      await user.click(within(popup).getByRole('option', { name: 'Текстиль' }))
+
+      expectOpen('Размеры', 2)
+      expect(filterChip()).toBeNull()
+      expect(visibleRows().length).toBe(4)
     })
 
     it('одиночный ответ, следующий вопрос — в решении из одной ячейки: окошко одной ячейки, фильтра столбца нет', async () => {
@@ -5657,14 +5684,19 @@ describe('MarkingPage', () => {
     }
     const upperCells = () => [2, 3, 4, 5].map((row) => tableCell(row, 'Материал верха'))
 
-    it('одна ячейка, у текста три одинаковых: варианты «С таким текстом · 3», «Эта ячейка», «Весь столбец · 4»; выбран первый — выделены три (и скрытая фильтром), выбор заполняет ровно их', async () => {
+    it('одна ячейка, у текста три одинаковых: варианты «Эта ячейка» (первая, выбрана), «С таким текстом · 3», «Весь столбец · 4»; «С таким текстом» — выделены три (и скрытая фильтром), выбор заполняет ровно их', async () => {
       const { user } = await openFile(mixed())
       await pickFilter(user, 'С вопросами')
       expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле', 'Строка 3 в файле', 'Строка 4 в файле'])
 
       const popup = await openCell(user, 'Материал верха', 2)
 
-      expect(whereOptions()).toEqual(['С таким текстом · 3', 'Эта ячейка', 'Весь столбец · 4'])
+      expect(whereOptions()).toEqual(['Эта ячейка', 'С таким текстом · 3', 'Весь столбец · 4'])
+      expect(whereOn()).toBe('Эта ячейка')
+      expect(selected()).toEqual(['Материал верха, строка 1'])
+
+      await pickWhere(user, 'С таким текстом')
+
       expect(whereOn()).toBe('С таким текстом · 3')
       // Видимые 2 и 3 выделены (строка 5 скрыта фильтром, но в выделении); строки «Выбор заполнит…» нет; фокус в поиске.
       expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
@@ -5679,9 +5711,10 @@ describe('MarkingPage', () => {
       expect(upperCells()).toEqual(['Текстиль', 'Текстиль', 'Натуральная кожа', 'Текстиль'])
     })
 
-    it('«Эта ячейка» — выделена одна ячейка окошка, окошко и фокус на месте; выбор отвечает только ей, тоста нет', async () => {
+    it('с «С таким текстом» обратно на «Эта ячейка» — выделена одна ячейка окошка, окошко и фокус на месте; выбор отвечает только ей, тоста нет', async () => {
       const { user } = await openFile(mixed())
       const popup = await openCell(user, 'Материал верха', 2)
+      await pickWhere(user, 'С таким текстом')
       expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2', 'Материал верха, строка 4'])
 
       await pickWhere(user, 'Эта ячейка')
@@ -5729,11 +5762,11 @@ describe('MarkingPage', () => {
       expect(whereOn()).toBe('Эта ячейка')
       cleanup()
 
-      // Все 4 «иск. кожа» (регистр не важен): «С таким текстом» и есть весь столбец.
+      // Все 4 «иск. кожа» (регистр не важен): «С таким текстом» и есть весь столбец; выбрана всё равно «Эта ячейка».
       const second = await openFile()
       await openCell(second.user, 'Материал верха', 3)
-      expect(whereOptions()).toEqual(['С таким текстом · 4', 'Эта ячейка'])
-      expect(whereOn()).toBe('С таким текстом · 4')
+      expect(whereOptions()).toEqual(['Эта ячейка', 'С таким текстом · 4'])
+      expect(whereOn()).toBe('Эта ячейка')
       cleanup()
 
       // Одна строка в файле: остался бы один вариант «Эта ячейка» — переключателя и низа окошка нет.
@@ -5745,24 +5778,24 @@ describe('MarkingPage', () => {
       expect(document.querySelector('.mk-pop-cell .mk-pop-foot')).toBeNull()
     })
 
-    it('после «Эта ячейка» повторное открытие окошка (Enter, щелчок) снова стоит на «С таким текстом»', async () => {
+    it('выбрали «С таким текстом» или «Весь столбец», закрыли без ответа — повторное открытие (Enter, F2, печатный символ, щелчок) снова на «Эта ячейка»; ответ только в неё', async () => {
       const { user } = await openFile(mixed())
       await openCell(user, 'Материал верха', 2)
-      await pickWhere(user, 'Эта ячейка')
-      await user.keyboard('{Escape}')
-      noDialog()
+      const reopen = [() => user.keyboard('{Enter}'), () => user.keyboard('{F2}'), () => user.keyboard('т'), () => user.click(cellButton('Материал верха', 2))]
+      for (const [i, open] of reopen.entries()) {
+        await pickWhere(user, i % 2 ? 'Весь столбец' : 'С таким текстом')
+        expect(selected(), `открытие ${i}`).toHaveLength(i % 2 ? 4 : 3)
+        await user.keyboard('{Escape}')
+        noDialog()
 
-      await user.keyboard('{Enter}')
-      expectOpen('Материал верха', 2)
-      expect(whereOn()).toBe('С таким текстом · 3')
-      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2', 'Материал верха, строка 4'])
+        await open()
 
-      await pickWhere(user, 'Эта ячейка')
-      await user.keyboard('{Escape}')
-      await user.click(cellButton('Материал верха', 2))
-      expectOpen('Материал верха', 2)
-      expect(whereOn()).toBe('С таким текстом · 3')
-      expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2', 'Материал верха, строка 4'])
+        expectOpen('Материал верха', 2)
+        expect(whereOn(), `открытие ${i}`).toBe('Эта ячейка')
+        expect(selected(), `открытие ${i}`).toEqual(['Материал верха, строка 1'])
+      }
+      await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Текстиль' }))
+      expect(upperCells()).toEqual(['Текстиль', 'выберите', 'Натуральная кожа', 'иск. кожа'])
     })
 
     it('своё выделение (Shift) из двух — ни один вариант не выбран, «Выбор заполнит 2 ячейки», выбор заполняет обе', async () => {
@@ -5776,7 +5809,7 @@ describe('MarkingPage', () => {
       // Выделение не меняется (выделено несколько); окошко — у активной (строка 3).
       expectOpen('Материал верха', 3)
       expect(selected()).toEqual(['Материал верха, строка 1', 'Материал верха, строка 2'])
-      expect(whereOptions()).toEqual(['С таким текстом · 3', 'Эта ячейка', 'Весь столбец · 4'])
+      expect(whereOptions()).toEqual(['Эта ячейка', 'С таким текстом · 3', 'Весь столбец · 4'])
       expect(whereOn()).toBeNull()
       expect(popNote()).toBe('Выбор заполнит 2 ячейки')
       await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Шёлк' }))
@@ -5791,7 +5824,7 @@ describe('MarkingPage', () => {
       await selectColumn(user, 'Материал верха', 2)
       await user.keyboard('{Enter}')
 
-      expect(whereOptions()).toEqual(['С таким текстом · 3', 'Эта ячейка', 'Весь столбец · 4'])
+      expect(whereOptions()).toEqual(['Эта ячейка', 'С таким текстом · 3', 'Весь столбец · 4'])
       expect(whereOn()).toBe('Весь столбец · 4')
       expect(popNote()).toBeNull()
       await user.click(within(dialog('Материал верха')).getByRole('option', { name: 'Шёлк' }))
@@ -5818,14 +5851,15 @@ describe('MarkingPage', () => {
       expect([2, 3, 4, 5].map((row) => tableCell(row, 'Размеры'))).toEqual(['37', '37', '40', '38'])
     })
 
-    it('кнопки «Заполнить» в окошке нет: «С таким текстом», «Эта ячейка», своё выделение', async () => {
+    it('кнопки «Заполнить» в окошке нет: «Эта ячейка», «С таким текстом», своё выделение', async () => {
       const { user } = await openFile(mixed())
       const popup = await openCell(user, 'Материал верха', 2)
-      expect(whereOn()).toBe('С таким текстом · 3')
+      expect(whereOn()).toBe('Эта ячейка')
       noFillButton()
       expect(within(popup).queryAllByRole('button', { name: (name) => !name.startsWith('Удалить «') })).toEqual([])
 
-      await pickWhere(user, 'Эта ячейка')
+      await pickWhere(user, 'С таким текстом')
+      expect(whereOn()).toBe('С таким текстом · 3')
       noFillButton()
       expect(within(popup).queryAllByRole('button', { name: (name) => !name.startsWith('Удалить «') })).toEqual([])
       await user.keyboard('{Escape}')
@@ -6051,13 +6085,15 @@ describe('MarkingPage', () => {
       expect(badge('Размеры')?.textContent).toBe('1 вопрос')
     })
 
-    it('окошко: «Текст в файле / Значение в таблице», «Содержит…», «Только вопросы · N» включена; при ней — значения с вопросами и «ещё N решено», без неё — все и число ячеек', async () => {
+    it('окошко: «Значение в таблице» (первым, выбрано) / «Текст в файле», «Содержит…», «Только вопросы · N» включена; при ней — значения с вопросами и «ещё N решено», без неё — все и число ячеек', async () => {
       const { user } = await openFile(suede())
       await openFilter(user, 'Материал верха')
 
       const by = within(filterDialog()).getByRole('radiogroup', { name: 'Фильтровать по' })
       expect(within(by).getAllByRole('radio').map((radio) => [radio.textContent, radio.getAttribute('aria-checked')]))
-        .toEqual([['Текст в файле', 'true'], ['Значение в таблице', 'false']])
+        .toEqual([['Значение в таблице', 'true'], ['Текст в файле', 'false']])
+      expect(filterItems()).toEqual(['☑ (пусто) 3'])
+      await bySource(user)
       expect(within(filterDialog()).getByRole('searchbox', { name: 'Содержит' })).toBeTruthy()
       expect(onlyAsksBox().checked).toBe(true)
       expect(onlyAsksBox().disabled).toBe(false)
@@ -6077,6 +6113,7 @@ describe('MarkingPage', () => {
     it('«(Выделить все)» — три состояния; ничего не отмечено — «Показать 0 и выделить» недоступна', async () => {
       const { user } = await openFile(suede())
       await openFilter(user, 'Материал верха')
+      await bySource(user)
 
       await user.click(valueBox('«замша»'))
       expect(selectAllBox().checked).toBe(false)
@@ -6096,9 +6133,10 @@ describe('MarkingPage', () => {
       expect(showButton().disabled).toBe(true)
     })
 
-    it('«Показать N и выделить»: фильтр столбца и чип, выделены подходящие вопросы, активная — первая, окошко ячейки не открыто; повторно окошко — с этим состоянием; «Отмена» — ничего не меняет, фокус на кнопке фильтра', async () => {
+    it('«Показать N и выделить»: фильтр столбца и чип, выделены подходящие вопросы, активная — первая, окошко ячейки не открыто; повторно окошко — с этим состоянием («Текст в файле»); «Отмена» — ничего не меняет, фокус на кнопке фильтра', async () => {
       const { user } = await openFile(suede())
       await openFilter(user, 'Материал верха')
+      await bySource(user)
       await user.click(valueBox('«замша»'))
 
       await user.click(showButton())
@@ -6113,6 +6151,8 @@ describe('MarkingPage', () => {
       expect(activeCell()).toBe('Материал верха, строка 1')
 
       await openFilter(user, 'Материал верха')
+      // Уже стоящий фильтр открывается в своём режиме, а не на «Значение в таблице».
+      expect(within(filterDialog()).getByRole('radio', { name: 'Текст в файле' }).getAttribute('aria-checked')).toBe('true')
       expect(onlyAsksBox().checked).toBe(true)
       expect(filterItems()).toEqual(['☑ «иск. кожа» (ещё 1 решено) 2', '☐ «замша» 1'])
       await user.click(valueBox('«замша»'))
@@ -6127,6 +6167,7 @@ describe('MarkingPage', () => {
     it('«Значение в таблице» — список значений, отметки сбрасываются (и при возврате к «Текст в файле»); фильтр по значению без вопросов — выделены все подходящие', async () => {
       const { user } = await openFile(suede())
       await openFilter(user, 'Материал верха')
+      await bySource(user)
       await user.click(valueBox('«замша»'))
 
       await user.click(within(filterDialog()).getByRole('radio', { name: 'Значение в таблице' }))
@@ -6150,6 +6191,7 @@ describe('MarkingPage', () => {
     it('«Содержит…» сужает список и само условие (чип «содержит “…”»); ничего не нашлось — «Показать 0» недоступна', async () => {
       const { user } = await openFile(suede())
       await openFilter(user, 'Материал верха')
+      await bySource(user)
       const search = within(filterDialog()).getByRole('searchbox', { name: 'Содержит' })
 
       await user.type(search, 'xyz')
@@ -6170,6 +6212,7 @@ describe('MarkingPage', () => {
     it('в столбце нет вопросов — «Только вопросы · 0» выключена и недоступна, все значения с числом ячеек и подписью «решено»; выделены все подходящие', async () => {
       const { user } = await openFile()
       await openFilter(user, 'Торговая марка')
+      await bySource(user)
 
       expect(onlyAsksBox().checked).toBe(false)
       expect(onlyAsksBox().disabled).toBe(true)
@@ -6189,6 +6232,7 @@ describe('MarkingPage', () => {
       data.rows.push({ sourceRow: 6, cells: { ...data.rows[3].cells, sizes: cell('42', '42', 'ok') } })
       const { user } = await openFile(data)
       await openFilter(user, 'Размеры')
+      await bySource(user)
       await user.click(onlyAsksBox())
       expect(filterItems()).toEqual(['☑ «36-40» (решено) 1', '☑ «36--41» 1', '☑ «40» (решено) 1', '☑ «38» (решено) 1', '☑ «42» (решено) 1'])
       await user.click(valueBox('«42»'))
@@ -6218,6 +6262,7 @@ describe('MarkingPage', () => {
       await pickFilter(user, 'С вопросами')
 
       await openFilter(user, 'Торговая марка')
+      await bySource(user)
       // Под «Вопросы» видны строки 2, 3, 4 — все Nike; Adidas (строка 5) скрыта и в списке не показан.
       expect(filterItems()).toEqual(['☑ «Nike» (решено) 3'])
       expect(showButton().textContent).toBe('Показать 3 и выделить')
@@ -6239,6 +6284,7 @@ describe('MarkingPage', () => {
     it('числа «Только вопросы · N» и у значений — по строкам фильтра строк', async () => {
       const { user } = await openFile()
       await openFilter(user, 'Материал верха')
+      await bySource(user)
       expect(onlyAsksBox().parentElement?.textContent).toBe('Только вопросы · 2')
       expect(filterItems()).toEqual(['☑ «иск. кожа» (ещё 2 решено) 2'])
       await user.keyboard('{Escape}')
@@ -6246,6 +6292,7 @@ describe('MarkingPage', () => {
       // «ИИ» — видна только строка 2: один вопрос верха, решённых с этим текстом среди видимых нет.
       await pickFilter(user, 'ИИ')
       await openFilter(user, 'Материал верха')
+      await bySource(user)
       expect(onlyAsksBox().parentElement?.textContent).toBe('Только вопросы · 1')
       expect(filterItems()).toEqual(['☑ «иск. кожа» 1'])
       expect(showButton().textContent).toBe('Показать 1 и выделить')
@@ -6283,6 +6330,7 @@ describe('MarkingPage', () => {
       data.rows[2].cells.upper = cell('иск. кожа', '', 'ask')
       const { user } = await openFile(data)
       await openFilter(user, 'Материал верха')
+      await bySource(user)
       await user.click(valueBox('«замша»'))
       await user.click(showButton())
       expect(filterChip()).toBe('Материал верха: в файле “иск. кожа” · вопросы')
@@ -6309,6 +6357,7 @@ describe('MarkingPage', () => {
       data.rows[2].cells.upper = cell('иск. кожа', '', 'ask')
       const { user } = await openFile(data)
       await openFilter(user, 'Торговая марка')
+      await bySource(user)
       await user.type(within(filterDialog()).getByRole('searchbox', { name: 'Содержит' }), 'nik')
       await user.click(showButton())
 
@@ -6317,9 +6366,9 @@ describe('MarkingPage', () => {
 
       expect(filterChip()).toBe('Торговая марка: в файле содержит “nik”')
       expectOpen('Материал верха', 3)
-      // Окошко одной ячейки — как всегда, на «С таким текстом»: «иск. кожа» в строках 3, 4 и скрытой фильтром 5.
-      expect(whereOn()).toBe('С таким текстом · 3')
-      expect(selected()).toEqual(['Материал верха, строка 2', 'Материал верха, строка 3'])
+      // Окошко одной ячейки — как всегда, на «Эта ячейка», хотя «иск. кожа» ещё в строке 4 и скрытой фильтром 5.
+      expect(whereOn()).toBe('Эта ячейка')
+      expect(selected()).toEqual(['Материал верха, строка 2'])
       expect(popNote()).toBeNull()
     })
 
@@ -6329,6 +6378,7 @@ describe('MarkingPage', () => {
       data.rows[1].cells.sizes.status = 'ask'
       const { user } = await openFile(data)
       await openFilter(user, 'Размеры')
+      await bySource(user)
       await user.click(onlyAsksBox())
       await user.type(within(filterDialog()).getByRole('searchbox', { name: 'Содержит' }), '--')
       await user.click(showButton())
@@ -6364,6 +6414,7 @@ describe('MarkingPage', () => {
     it('F8 к ячейке, скрытой фильтром столбца «содержит», — фильтр снят', async () => {
       const { user } = await openFile()
       await openFilter(user, 'Торговая марка')
+      await bySource(user)
       await user.type(within(filterDialog()).getByRole('searchbox', { name: 'Содержит' }), 'adi')
       await user.click(showButton())
       expect(filterChip()).toBe('Торговая марка: в файле содержит “adi”')
@@ -6601,6 +6652,103 @@ describe('MarkingPage', () => {
         expect(screen.getAllByRole('dialog')).toHaveLength(1)
         await answer('Уйти')
         expect(window.location.pathname).toBe('/marking')
+      } finally { window.history.replaceState(null, '', '/') }
+    })
+
+    describe('выход', () => {
+      // Выход как в App: сначала спросить страницу, повтор — через proceed. Возвращает, сколько раз вышли.
+      async function openLogout() {
+        const out = vi.fn()
+        const logout = () => { if (mayLeave({ logout: true, proceed: logout })) out() }
+        file.mockResolvedValue(sample())
+        const view = render(<ConfirmProvider><MarkingPage user={admin} fileId={12} onLogout={logout} /></ConfirmProvider>)
+        await screen.findByRole('grid')
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        return { out, view, logout: async () => { act(logout); await settle() } }
+      }
+      const answer = async (name: string) => {
+        fireEvent.click(within(dialog('Уйти без сохранения?')).getByRole('button', { name }))
+        await settle()
+      }
+
+      it('всё сохранено — сразу', async () => {
+        const { out, logout } = await openLogout()
+        await logout()
+        expect(out).toHaveBeenCalledTimes(1)
+        noDialog()
+      })
+
+      it('правки не сохранились — вопрос: «Отмена» — остаёмся, снова «Выйти» — снова вопрос; «Уйти» — выход, при размонтировании досылки нет', async () => {
+        const { out, view, logout } = await openLogout()
+        saveFile.mockRejectedValue(new Error('сеть недоступна'))
+        typeSizes(2, '37')
+        await tick(800)
+
+        await logout()
+        await answer('Отмена')
+        noDialog()
+        expect(out).not.toHaveBeenCalled()
+        expect(tableCell(2, 'Размеры')).toBe('37')
+
+        await logout()
+        await logout()
+        expect(screen.getAllByRole('dialog')).toHaveLength(1)
+        await answer('Уйти')
+        expect(out).toHaveBeenCalledTimes(1)
+        view.unmount()
+        await settle()
+        expect(saveFile).toHaveBeenCalledTimes(1)
+      })
+
+      it.each(['правка ждёт паузы', 'запрос в пути'])('%s — выход ждёт сохранения; повторный «Выйти» не выходит дважды', async (when) => {
+        const { out, logout } = await openLogout()
+        const saving = deferred()
+        saveFile.mockReturnValueOnce(saving.promise.then(() => undefined))
+        typeSizes(2, '37')
+        if (when === 'запрос в пути') await tick(800)
+
+        await logout()
+        await logout()
+        expect(saveFile).toHaveBeenCalledTimes(1)
+        expect(out).not.toHaveBeenCalled()
+        noDialog()
+
+        saving.resolve()
+        await settle()
+        expect(out).toHaveBeenCalledTimes(1)
+        expect(saveFile).toHaveBeenCalledTimes(1)
+        noDialog()
+      })
+
+      it('сохранение при выходе не удалось — вопрос; «Отмена» — слушатель работает дальше, «Уйти» — выход', async () => {
+        const { out, logout } = await openLogout()
+        const saving = deferred()
+        saveFile.mockReturnValueOnce(saving.promise.then(() => undefined))
+        typeSizes(2, '37')
+        await logout()
+        saving.reject(new Error('сеть недоступна'))
+        await settle()
+        expect(screen.getByText('Не сохранено: сеть недоступна')).toBeTruthy()
+        // Окно уже ждёт ответа — «Выйти» второго не открывает.
+        await logout()
+        expect(screen.getAllByRole('dialog')).toHaveLength(1)
+        await answer('Отмена')
+        expect(out).not.toHaveBeenCalled()
+
+        await logout()
+        await answer('Уйти')
+        expect(out).toHaveBeenCalledTimes(1)
+      })
+    })
+
+    it('пока сохраняется, обычный переход не держим', async () => {
+      window.history.replaceState(null, '', '/marking/12')
+      try {
+        await openFake()
+        typeSizes(2, '37')
+        act(() => navigate('/marking'))
+        expect(window.location.pathname).toBe('/marking')
+        noDialog()
       } finally { window.history.replaceState(null, '', '/') }
     })
 
@@ -7262,7 +7410,7 @@ describe('MarkingPage: поля правила маркировок', () => {
     const input = within(dialog('Документ соответствия')).getByRole('textbox')
     // Все четыре пустые в файле — выделение совпадает с «С таким текстом · 4» («Весь столбец» не повторяется), строки
     // «Выбор заполнит…» нет; заполняются всё равно только вопросы.
-    expect(whereOptions()).toEqual(['С таким текстом · 4', 'Эта ячейка'])
+    expect(whereOptions()).toEqual(['Эта ячейка', 'С таким текстом · 4'])
     expect(whereOn()).toBe('С таким текстом · 4')
     expect(popNote()).toBeNull()
     noFillButton()
@@ -7564,6 +7712,29 @@ describe('MarkingPage: поля правила маркировок', () => {
     expectOpen('GPC', 2)
   })
 
+  it('поле правила, ответ одной ячейке — следующее решение вкладки, но выделена одна ячейка («Эта ячейка»): та же строка, если она в нём есть, иначе первая', async () => {
+    const { user } = await openFile(twoCombos('dense'))
+    await openCell(user, 'Документ соответствия', 2)
+    expect(whereOn()).toBe('Эта ячейка')
+
+    await typeAndFill(user, 'ДС-1')
+
+    // Сочетание A в документе ещё не заполнено в строке 3 — ответ был только строке 2.
+    expect([2, 3].map((row) => tableCell(row, 'Документ'))).toEqual(['ДС-1', 'укажите'])
+    expectOpen('Документ соответствия', 3)
+    expect(selected()).toEqual(['Документ соответствия, строка 2'])
+
+    await typeAndFill(user, 'ДС-2')
+
+    // Дальше A в КП ВЭД — строки 2 и 3; открыта та же строка 3, выделена только она.
+    expectOpen('Код КП ВЭД', 3)
+    expect(whereOn()).toBe('Эта ячейка')
+    expect(selected()).toEqual(['Код КП ВЭД, строка 2'])
+    expect(filterChip()).toBeNull()
+    await typeAndFill(user, '15.21')
+    expect([2, 3].map((row) => tableCell(row, 'КП ВЭД'))).toEqual(['укажите', '15.21'])
+  })
+
   it('пояснение с разделителем — метка до «; », причина второй строкой и в aria-label', async () => {
     const note = { note: 'Для размеров 36, 37 кода в правиле нет; впишите вместо «?»' }
     await openFile(withDocument([cell('', '36: ?', 'ask', note), rule('Д-1'), rule('Д-1'), rule('Д-1')]))
@@ -7840,7 +8011,7 @@ describe('MarkingPage: окно строк', () => {
     await user.keyboard('{Enter}')
 
     // У всех 200 текст «муж» — выбран «С таким текстом», он считает все 200.
-    expect(whereOptions()).toEqual(['С таким текстом · 200', 'Эта ячейка'])
+    expect(whereOptions()).toEqual(['Эта ячейка', 'С таким текстом · 200'])
     expect(whereOn()).toBe('С таким текстом · 200')
     // В DOM выделены только нарисованные — их 35.
     expect(selected()).toHaveLength(35)
@@ -10204,8 +10375,9 @@ describe('MarkingPage: статусы строк и коды маркировк�
       expectViewPop('Торговая марка', 2)
       cleanup()
 
-      // Есть отказ — плашка с числами и статус «Нужно действие», а не «Черновик».
+      // Есть отказ — плашка с числами; статуса «Нужно действие» и «Черновик» нет (спокойные статусы на странице не пишутся).
       await openFile(opened({ ...allReceived, 3: rejected }), client)
+      expect(screen.queryByText('Нужно действие')).toBeNull()
       expect(screen.getByText(/маркировки получены по 3 из 4 строк · отклонено: 1/)).toBeTruthy()
       expect(document.body.textContent).not.toMatch(/модераци|Черновик|на доработку/)
       cleanup()

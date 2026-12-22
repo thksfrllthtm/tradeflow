@@ -56,10 +56,10 @@ export const orderReturned = (item: Pick<MarkingFileSummary, 'returnedAt' | 'sen
 
 // Подсказка каждого этапа: «Название: сделано из всего строк» и через « · » ненулевые подробности — возврат
 // на доработку у «Модерировано», отклонённые у «Коды получены», частично дошедшие у этапов 6–10. Вопросы и замечания
-// здесь не пишутся — они в колонке «Внимание».
-export function stageDetails(item: Order & Pick<MarkingFileSummary, 'shippedPart' | 'acceptedPart' | 'importerPart' | 'circulatedPart' | 'handedPart'>): string[] {
+// здесь не пишутся — они в колонке «Внимание». foreign — чужой заказ клиента (см. orderStatus): без возврата.
+export function stageDetails(item: Order & Pick<MarkingFileSummary, 'shippedPart' | 'acceptedPart' | 'importerPart' | 'circulatedPart' | 'handedPart'>, foreign = false): string[] {
   const part = (count: number) => count > 0 ? `частично: ${count}` : ''
-  const extra = ['', orderReturned(item) ? 'возвращён на доработку' : '', '', item.rejected > 0 ? `отклонено: ${item.rejected}` : '', '',
+  const extra = ['', !foreign && orderReturned(item) ? 'возвращён на доработку' : '', '', item.rejected > 0 ? `отклонено: ${item.rejected}` : '', '',
     part(item.shippedPart), part(item.acceptedPart), part(item.importerPart), part(item.circulatedPart), part(item.handedPart)]
   return orderStages(item).map((stage, index) => [
     `${STAGE_TITLES[index]}: ${stage.done} из ${stage.total} ${plural(stage.total, 'строки', 'строк', 'строк')}`,
@@ -67,11 +67,17 @@ export function stageDetails(item: Order & Pick<MarkingFileSummary, 'shippedPart
   ].filter(Boolean).join(' · '))
 }
 
+// Маркировка у каждой строки получена или отклонена, хоть одна — получена.
+const allMarked = (item: Pick<MarkingFileSummary, 'rows' | 'received' | 'rejected'>) => item.received > 0 && item.received + item.rejected >= item.rows
+
 // Статус (он же вкладка), по приоритету: ждут ответа, есть замечания, отклонённые строки или возвращён на доработку
 // (ждёт действий владельца) → все строки созданы, модерированы и получили коды (маркировки получены; «Коды создаются»
 // и этапы 5–10 статус не меняют) → отправлено → в работе. Возвращённый не отправлен (sent = 0) — коды у него получены
 // быть не могут, «Маркировки получены» он не перебивает; с отклонёнными строками заказ «Маркировки получены» не бывает.
-export function orderStatus(item: Order & Pick<MarkingFileSummary, 'remarks'>): OrderStatus {
+// foreign — чужой заказ клиента (создал сотрудник): вопросы, замечания, возврат и отклонённые строки — работа сотрудников,
+// «Нужно действие» у него не бывает.
+export function orderStatus(item: Order & Pick<MarkingFileSummary, 'remarks'>, foreign = false): OrderStatus {
+  if (foreign) return allMarked(item) ? 'done' : item.sent > 0 ? 'moderation' : 'work'
   if (orderReturned(item) || waitingRows(item) > 0 || item.remarks > 0 || item.rejected > 0) return 'action'
   const [ready, moderated, , received] = orderStages(item)
   if ([ready, moderated, received].every(stageDone)) return 'done'
@@ -88,7 +94,7 @@ export const STATUSES: Record<OrderStatus, { tone: string; label: string }> = {
 // Черновик: не отправлен на модерацию, не возвращён на доработку и ещё не прошёл маркировку: заказ сотрудника получает
 // коды и без отправки — у каждой строки маркировка или отказ, хоть одна маркировка (как для «Открыть клиенту»).
 export const orderDraft = (item: Pick<MarkingFileSummary, 'returnedAt' | 'sent' | 'rows' | 'received' | 'rejected'>) =>
-  item.sent === 0 && item.returnedAt === null && !(item.received > 0 && item.received + item.rejected >= item.rows)
+  item.sent === 0 && item.returnedAt === null && !allMarked(item)
 
 // Плашка статуса: черновик — серая «Черновик» (вкладка — по orderStatus: с вопросами — «Нужно действие»); у возвращённого
 // на доработку — «Возвращён на доработку» вместо «Нужно действие» (тон тот же).
@@ -111,14 +117,15 @@ export function pageOrder(rows: MarkingRow[], sent: boolean, returnedAt: string 
   }
 }
 
-// Плашки «Внимание» (tip — подсказка при наведении); пустой список — всё в порядке.
-export function orderAttention(item: Pick<MarkingFileSummary, 'waiting' | 'ask' | 'remarks' | 'rejected' | 'aiSkipped'>): { label: string; tip?: string }[] {
+// Плашки «Внимание» (tip — подсказка при наведении); пустой список — всё в порядке. foreign — чужой заказ клиента
+// (см. orderStatus): только отклонённые, для справки, какие строки без кодов.
+export function orderAttention(item: Pick<MarkingFileSummary, 'waiting' | 'ask' | 'remarks' | 'rejected' | 'aiSkipped'>, foreign = false): { label: string; tip?: string }[] {
   const result: { label: string; tip?: string }[] = []
   const waiting = waitingRows(item)
-  if (waiting > 0) result.push({ label: `Ждут ответа: ${waiting}`, tip: `Ячеек без ответа: ${item.ask}` })
-  if (item.remarks > 0) result.push({ label: `Замечаний: ${item.remarks}` })
+  if (!foreign && waiting > 0) result.push({ label: `Ждут ответа: ${waiting}`, tip: `Ячеек без ответа: ${item.ask}` })
+  if (!foreign && item.remarks > 0) result.push({ label: `Замечаний: ${item.remarks}` })
   if (item.rejected > 0) result.push({ label: `Отклонено: ${item.rejected}`, tip: `Строк отклонено: ${item.rejected}` })
-  if (item.aiSkipped) result.push({ label: 'ИИ не проверял', tip: 'ИИ был недоступен: заказ проверила только программа' })
+  if (!foreign && item.aiSkipped) result.push({ label: 'ИИ не проверял', tip: 'ИИ был недоступен: заказ проверила только программа' })
   return result
 }
 
@@ -143,12 +150,14 @@ export function scopeCounts(items: Pick<MarkingFileSummary, 'createdBy' | 'impor
   return { mine: count('mine'), free: count('free'), all: items.length }
 }
 
-// Сводные цифры по заказам выбранного списка: число заказов по статусам и сколько строк всего ждут ответа.
-export function orderCounts(items: (Order & Pick<MarkingFileSummary, 'remarks'>)[]) {
+// Сводные цифры по заказам выбранного списка: число заказов по статусам и сколько строк всего ждут ответа
+// (строки чужих заказов клиента, isForeign, ждут не его).
+export function orderCounts<T extends Order & Pick<MarkingFileSummary, 'remarks'>>(items: T[], isForeign: (item: T) => boolean = () => false) {
   const counts: Record<OrderStatus | 'all' | 'waiting', number> = { all: items.length, action: 0, done: 0, moderation: 0, work: 0, waiting: 0 }
   for (const item of items) {
-    counts[orderStatus(item)]++
-    counts.waiting += waitingRows(item)
+    const foreign = isForeign(item)
+    counts[orderStatus(item, foreign)]++
+    if (!foreign) counts.waiting += waitingRows(item)
   }
   return counts
 }
