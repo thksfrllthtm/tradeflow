@@ -135,7 +135,7 @@ func TestApplySecondOpinion(t *testing.T) {
 		{Kind: "cc", Measure: "Сертификат ТР ТС 010/2011", URL: "https://docs.eaeunion.org/6", Applies: "yes", Requirement: "Средство малой механизации."},
 		{Kind: "conditional", Measure: "Условный выпуск", Applies: "yes"},
 	}
-	if changed := applySecondOpinion(result, others, "claude-sonnet-5-5", "", nil, 0); changed != 2 {
+	if changed := applySecondOpinion(result, others, "claude-sonnet-5-6", "", nil, 0); changed != 2 {
 		t.Fatalf("изменено мер: %d", changed)
 	}
 	byMeasure := map[string]AgentDocument{}
@@ -143,7 +143,7 @@ func TestApplySecondOpinion(t *testing.T) {
 		byMeasure[document.Measure] = document
 	}
 	if byMeasure["Сертификат ТР ТС 004/2011"].Applies != "yes" || byMeasure["Санэпиднадзор"].Applies != "maybe" ||
-		!strings.Contains(byMeasure["Санэпиднадзор"].Requirement, "Вторая модель (claude-sonnet-5-5): нужно — Продукция машиностроения") ||
+		!strings.Contains(byMeasure["Санэпиднадзор"].Requirement, "Вторая модель (claude-sonnet-5-6): нужно — Продукция машиностроения") ||
 		byMeasure["Сертификат ТР ТС 010/2011"].Applies != "maybe" || !strings.HasPrefix(byMeasure["Сертификат ТР ТС 010/2011"].Requirement, "Нашла только вторая модель") {
 		t.Fatalf("меры: %+v", result.Documents)
 	}

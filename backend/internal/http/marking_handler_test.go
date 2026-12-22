@@ -2436,38 +2436,38 @@ func TestMarkingAISettingsRequiresBoth(t *testing.T) {
 // в запросе выбор не сбрасывается.
 func TestMarkingAIModels(t *testing.T) {
 	server, repo := markingServer(repository.RoleAdmin)
-	claude := []string{"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"}
+	claude := []string{"claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"}
 	deepseek := []string{"deepseek-flash", "deepseek-v4-pro"}
 	slot := func(name string, models []string) *checkSlot {
 		return &checkSlot{markingSlot: markingSlot{name: name, models: models}}
 	}
-	useSlots(server, repo, slot("claude-sonnet-5-5", claude), slot("deepseek-v4-pro", deepseek),
-		slot("claude-opus-5-5", claude), slot("deepseek-flash", deepseek))
+	useSlots(server, repo, slot("claude-sonnet-5-6", claude), slot("deepseek-v4-pro", deepseek),
+		slot("claude-opus-5-6", claude), slot("deepseek-flash", deepseek))
 	put := func(body string) *httptest.ResponseRecorder {
 		return serveMarking(server, true, httptest.NewRequest(http.MethodPut, "/api/marking/ai", strings.NewReader(body)))
 	}
 
 	response := serveMarking(server, true, httptest.NewRequest(http.MethodGet, "/api/marking/ai", nil))
-	want := `{"first":{"name":"claude-sonnet-5-5","enabled":true,"available":true,"models":["claude-haiku-5-5","claude-sonnet-5-5","claude-opus-5-5"]},` +
+	want := `{"first":{"name":"claude-sonnet-5-6","enabled":true,"available":true,"models":["claude-haiku-5-5","claude-sonnet-5-6","claude-opus-5-6"]},` +
 		`"second":{"name":"deepseek-v4-pro","enabled":true,"available":true,"models":["deepseek-flash","deepseek-v4-pro"]},` + noPhoto + `}`
 	if response.Code != http.StatusOK || response.Body.String() != want {
 		t.Errorf("GET: %d %s", response.Code, response.Body.String())
 	}
 
-	response = put(`{"firstEnabled":true,"secondEnabled":false,"firstModel":"claude-opus-5-5","secondModel":""}`)
-	want = `{"first":{"name":"claude-opus-5-5","enabled":true,"available":true,"models":["claude-haiku-5-5","claude-sonnet-5-5","claude-opus-5-5"]},` +
+	response = put(`{"firstEnabled":true,"secondEnabled":false,"firstModel":"claude-opus-5-6","secondModel":""}`)
+	want = `{"first":{"name":"claude-opus-5-6","enabled":true,"available":true,"models":["claude-haiku-5-5","claude-sonnet-5-6","claude-opus-5-6"]},` +
 		`"second":{"name":"deepseek-v4-pro","enabled":false,"available":true,"models":["deepseek-flash","deepseek-v4-pro"]},` + noPhoto + `}`
 	if response.Code != http.StatusOK || response.Body.String() != want {
 		t.Errorf("PUT: %d %s", response.Code, response.Body.String())
 	}
-	saved := map[string]string{"marking_ai_first_enabled": "true", "marking_ai_second_enabled": "false", "marking_ai_first_model": "claude-opus-5-5"}
+	saved := map[string]string{"marking_ai_first_enabled": "true", "marking_ai_second_enabled": "false", "marking_ai_first_model": "claude-opus-5-6"}
 	if !maps.Equal(repo.settings, saved) {
 		t.Errorf("настройки %v", repo.settings)
 	}
 
 	// Модель не из списка слота — 400 с полем, ни переключатели, ни вторая модель не сохранены.
 	for body, field := range map[string]string{
-		`{"firstEnabled":false,"secondEnabled":true,"firstModel":"claude-haiku-5-5","secondModel":"claude-opus-5-5"}`: "secondModel",
+		`{"firstEnabled":false,"secondEnabled":true,"firstModel":"claude-haiku-5-5","secondModel":"claude-opus-5-6"}`: "secondModel",
 		`{"firstEnabled":false,"secondEnabled":true,"firstModel":"deepseek-flash","secondModel":"deepseek-flash"}`:    "firstModel",
 	} {
 		response := put(body)
@@ -2482,36 +2482,36 @@ func TestMarkingAIModels(t *testing.T) {
 
 	// Без моделей выбор не сбрасывается.
 	response = put(`{"firstEnabled":true,"secondEnabled":true}`)
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"first":{"name":"claude-opus-5-5"`) ||
-		repo.settings["marking_ai_first_model"] != "claude-opus-5-5" {
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"first":{"name":"claude-opus-5-6"`) ||
+		repo.settings["marking_ai_first_model"] != "claude-opus-5-6" {
 		t.Errorf("без моделей: %d %s, настройки %v", response.Code, response.Body.String(), repo.settings)
 	}
 }
 
 // noPhoto — настройки оценки по фото, когда ни одна модель слотов не смотрит фото: Sonnet по умолчанию недоступен.
-const noPhoto = `"photo":{"name":"claude-sonnet-5-5","enabled":true,"available":false,"models":[]}`
+const noPhoto = `"photo":{"name":"claude-sonnet-5-6","enabled":true,"available":false,"models":[]}`
 
 // Оценка по фото: выбор — модели слотов со зрением; photoEnabled и photoModel меняют настройку, модель не из выбора —
 // 400 с полем photoModel и ничего не сохранено.
 func TestMarkingAIPhoto(t *testing.T) {
 	server, repo := markingServer(repository.RoleAdmin)
-	claude := []string{"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"}
+	claude := []string{"claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"}
 	slot := func(name string) *visionSlot {
 		return &visionSlot{checkSlot: checkSlot{markingSlot: markingSlot{name: name, models: claude}}}
 	}
-	useSlots(server, repo, slot("claude-sonnet-5-5"), &markingSlot{name: "second"}, slot("claude-haiku-5-5"))
+	useSlots(server, repo, slot("claude-sonnet-5-6"), &markingSlot{name: "second"}, slot("claude-haiku-5-5"))
 	put := func(body string) *httptest.ResponseRecorder {
 		return serveMarking(server, true, httptest.NewRequest(http.MethodPut, "/api/marking/ai", strings.NewReader(body)))
 	}
 
 	response := serveMarking(server, true, httptest.NewRequest(http.MethodGet, "/api/marking/ai", nil))
-	want := `"photo":{"name":"claude-sonnet-5-5","enabled":true,"available":true,"models":["claude-haiku-5-5","claude-sonnet-5-5"]}}`
+	want := `"photo":{"name":"claude-sonnet-5-6","enabled":true,"available":true,"models":["claude-haiku-5-5","claude-sonnet-5-6"]}}`
 	if response.Code != http.StatusOK || !strings.HasSuffix(response.Body.String(), want) {
 		t.Errorf("GET: %d %s", response.Code, response.Body.String())
 	}
 
 	response = put(`{"firstEnabled":true,"secondEnabled":true,"photoEnabled":false,"photoModel":"claude-haiku-5-5"}`)
-	want = `"photo":{"name":"claude-haiku-5-5","enabled":false,"available":true,"models":["claude-haiku-5-5","claude-sonnet-5-5"]}}`
+	want = `"photo":{"name":"claude-haiku-5-5","enabled":false,"available":true,"models":["claude-haiku-5-5","claude-sonnet-5-6"]}}`
 	if response.Code != http.StatusOK || !strings.HasSuffix(response.Body.String(), want) {
 		t.Errorf("PUT: %d %s", response.Code, response.Body.String())
 	}
@@ -2521,7 +2521,7 @@ func TestMarkingAIPhoto(t *testing.T) {
 		t.Errorf("настройки %v", repo.settings)
 	}
 
-	response = put(`{"firstEnabled":false,"secondEnabled":false,"photoEnabled":true,"photoModel":"claude-opus-5-5"}`)
+	response = put(`{"firstEnabled":false,"secondEnabled":false,"photoEnabled":true,"photoModel":"claude-opus-5-6"}`)
 	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"field":"photoModel"`) {
 		t.Errorf("модель не из выбора: %d %s", response.Code, response.Body.String())
 	}
@@ -3211,7 +3211,7 @@ func TestMarkingClientPhotoKindsForbidden(t *testing.T) {
 	key, _ := repo.store.PutMarkingSource(context.Background(), 1, "заказ.xlsx", bytes.NewReader(data), int64(len(data)))
 	id := addFile(t, repo, "заказ.xlsx", leatherBootsRow(t, "Женский", "36-1, 38-1", ""), key)
 	client := as(repo, 1, repository.RoleClient)
-	slot := &visionSlot{checkSlot: checkSlot{markingSlot: markingSlot{name: "claude-sonnet-5-5", models: []string{"claude-sonnet-5-5"}}}}
+	slot := &visionSlot{checkSlot: checkSlot{markingSlot: markingSlot{name: "claude-sonnet-5-6", models: []string{"claude-sonnet-5-6"}}}}
 	useSlots(client, repo, slot, &markingSlot{name: "second"})
 	response := markingSend(client, http.MethodPost, "/api/marking/files/"+strconv.FormatInt(id, 10)+"/photo-kinds", "")
 	if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), `"code":"forbidden"`) || slot.photos != 0 {
@@ -3897,7 +3897,7 @@ func photoNamesSetup(t *testing.T) (*markingRepository, int64, *visionSlot) {
 		t.Fatal(err)
 	}
 	id := addFile(t, repo, "заказ.xlsx", leatherBootsRow(t, "Женский", "36-1, 38-1", ""), key)
-	slot := &visionSlot{checkSlot: checkSlot{markingSlot: markingSlot{name: "claude-sonnet-5-5", models: []string{"claude-sonnet-5-5"}}},
+	slot := &visionSlot{checkSlot: checkSlot{markingSlot: markingSlot{name: "claude-sonnet-5-6", models: []string{"claude-sonnet-5-6"}}},
 		photoReply: `{"items":[{"photo":1,"name":"Ботинки","sure":true}]}`}
 	return repo, id, slot
 }
@@ -3933,10 +3933,10 @@ func TestMarkingClientPhotoNamesRulesForbidden(t *testing.T) {
 			t.Errorf("%s, правило без наименований: %d %s", role, response.Code, response.Body.String())
 		}
 		named := decodeFile(t, markingSend(owner, http.MethodPost, path+"/photo-names", ""), http.StatusOK)
-		if got := named.Rows[0].Cells["name"]; got.Value != "Ботинки" || got.Status != marking.StatusAI || got.By != "claude-sonnet-5-5 · фото" || slot.photos != 1 {
+		if got := named.Rows[0].Cells["name"]; got.Value != "Ботинки" || got.Status != marking.StatusAI || got.By != "claude-sonnet-5-6 · фото" || slot.photos != 1 {
 			t.Errorf("%s, наименование по фото: %+v, запросов %d", role, got, slot.photos)
 		}
-		if named.AI == nil || len(named.AI.Used) != 1 || named.AI.Used[0] != "claude-sonnet-5-5" {
+		if named.AI == nil || len(named.AI.Used) != 1 || named.AI.Used[0] != "claude-sonnet-5-6" {
 			t.Errorf("%s, ai: %+v", role, named.AI)
 		}
 	}

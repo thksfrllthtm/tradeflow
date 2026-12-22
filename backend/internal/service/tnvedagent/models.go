@@ -38,8 +38,8 @@ var modelPrices = map[string]modelPrice{
 	"deepseek-flash":    {input: "0.30", cached: "0.006", output: "1.20", vision: true},
 	"deepseek-v4-pro":   {input: "1.32", cached: "0.044", output: "3.96"},
 	"claude-haiku-5-5":  {input: "0.10", cached: "0.01", output: "0.50", vision: true, longPrompt: 100_000},
-	"claude-sonnet-5-5": {input: "2", cached: "0.10", output: "10", vision: true},
-	"claude-opus-5-5":   {input: "4", cached: "0.20", output: "20", vision: true},
+	"claude-sonnet-5-6": {input: "2", cached: "0.10", output: "10", vision: true},
+	"claude-opus-5-6":   {input: "4", cached: "0.20", output: "20", vision: true},
 }
 
 var longPromptFactor = decimal.NewFromInt(5)
@@ -50,7 +50,7 @@ func (c *AgentModelClient) Models() []string {
 	case c == nil:
 		return []string{}
 	case c.config.Provider == providerAnthropic:
-		return []string{"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"}
+		return []string{"claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"}
 	case strings.Contains(c.config.BaseURL, "api.deepseek.com"):
 		return []string{"deepseek-flash", "deepseek-v4-pro"}
 	}

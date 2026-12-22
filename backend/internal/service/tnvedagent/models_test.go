@@ -131,7 +131,7 @@ func TestWorkSeconds(t *testing.T) {
 
 // Haiku: ввод больше 100 000 токенов — все цены ×5.
 func TestHaikuLongPromptCost(t *testing.T) {
-	slot := NewAgentModelClient(AgentModelConfig{Provider: providerAnthropic, APIKey: "a", Model: "claude-sonnet-5-5", Vision: true})
+	slot := NewAgentModelClient(AgentModelConfig{Provider: providerAnthropic, APIKey: "a", Model: "claude-sonnet-5-6", Vision: true})
 	haiku := slot.WithModel("claude-haiku-5-5")
 	// 100 000 ввода (из них 20 000 из кэша) и 10 000 вывода: 80 000×0.10 + 20 000×0.01 + 10 000×0.50 = 13 200 / 1M.
 	if got := haiku.Cost(agentUsage{PromptTokens: 100_000, CachedTokens: 20_000, CompletionTokens: 10_000}); !got.Equal(decimal.RequireFromString("0.0132")) {
@@ -147,7 +147,7 @@ func modelSlotsForTest() ModelPair {
 	return ModelPair{
 		First: NewAgentModelClient(AgentModelConfig{APIKey: "d", Model: "deepseek-v4-pro", Vision: false,
 			PriceInput: decimal.RequireFromString("9"), PriceCached: decimal.RequireFromString("9"), PriceOutput: decimal.RequireFromString("9")}),
-		Second: NewAgentModelClient(AgentModelConfig{Provider: providerAnthropic, APIKey: "a", Model: "claude-sonnet-5-5", Vision: true,
+		Second: NewAgentModelClient(AgentModelConfig{Provider: providerAnthropic, APIKey: "a", Model: "claude-sonnet-5-6", Vision: true,
 			PriceInput: decimal.RequireFromString("2"), PriceCached: decimal.RequireFromString("0.10"), PriceOutput: decimal.RequireFromString("10")}),
 		MainEffort: "high", ShadowEffort: "low",
 		Shadow: ShadowSettings{BudgetUSD: decimal.RequireFromString("80")},
@@ -157,7 +157,7 @@ func modelSlotsForTest() ModelPair {
 func TestChangeSlotModelOutsideList(t *testing.T) {
 	agent := &TNVEDAgentService{}
 	agent.SetModels(modelSlotsForTest())
-	err := agent.ChangeModelRoles(context.Background(), false, true, "claude-opus-5-5", "", 1)
+	err := agent.ChangeModelRoles(context.Background(), false, true, "claude-opus-5-6", "", 1)
 	if validation, ok := err.(*service.ValidationError); !ok || validation.Field != "firstModel" {
 		t.Fatalf("opus в слоте DeepSeek: %v", err)
 	}
@@ -171,7 +171,7 @@ func TestSlotModels(t *testing.T) {
 	agent := &TNVEDAgentService{}
 	agent.SetModels(modelSlotsForTest())
 	usage := agentUsage{PromptTokens: 100_000}
-	if roles := agent.ModelRoles(); roles.First != "deepseek-v4-pro" || roles.Second != "claude-sonnet-5-5" ||
+	if roles := agent.ModelRoles(); roles.First != "deepseek-v4-pro" || roles.Second != "claude-sonnet-5-6" ||
 		len(roles.FirstModels) != 2 || len(roles.SecondModels) != 3 {
 		t.Fatalf("из окружения: %+v", roles)
 	}
@@ -207,11 +207,11 @@ func TestSlotModels(t *testing.T) {
 		!model.Cost(usage).Equal(decimal.RequireFromString("0.9")) || model.config.Effort != "high" {
 		t.Fatalf("маркировки, модель из окружения: %s %s %s", model.Name(), model.Cost(usage), model.config.Effort)
 	}
-	if model := agent.SlotModel(false, "claude-opus-5-5"); model.Name() != "claude-opus-5-5" || !model.Vision() || model.config.Effort != "low" {
+	if model := agent.SlotModel(false, "claude-opus-5-6"); model.Name() != "claude-opus-5-6" || !model.Vision() || model.config.Effort != "low" {
 		t.Fatalf("маркировки, второй слот: %s vision=%v %s", model.Name(), model.Vision(), model.config.Effort)
 	}
 	// Не задано или не из списка слота — модель, выбранная для агента.
-	for _, choice := range []string{"", "claude-opus-5-5"} {
+	for _, choice := range []string{"", "claude-opus-5-6"} {
 		if model := agent.SlotModel(true, choice); model.Name() != "deepseek-flash" {
 			t.Fatalf("маркировки %q: %s, нужна модель агента", choice, model.Name())
 		}
@@ -231,7 +231,7 @@ func TestSlotModels(t *testing.T) {
 	}
 
 	// Сохранённая модель не из списка слота (окружение поменяли) — модель из окружения.
-	agent.firstModel = "claude-opus-5-5"
+	agent.firstModel = "claude-opus-5-6"
 	agent.applyRoles(false, true)
 	if main := agent.mainModel(); main.Name() != "deepseek-v4-pro" || !main.Cost(usage).Equal(decimal.RequireFromString("0.9")) {
 		t.Fatalf("не из списка: %s %s", main.Name(), main.Cost(usage))

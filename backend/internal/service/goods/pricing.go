@@ -36,7 +36,7 @@ const (
 // priceAIModels — модели, которые администратор может выбрать у провайдера.
 var priceAIModels = map[string][]string{
 	PriceAIDeepSeek: {"deepseek-flash", "deepseek-v4-pro"},
-	PriceAIClaude:   {"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"},
+	PriceAIClaude:   {"claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"},
 }
 
 type PriceAIOption struct {

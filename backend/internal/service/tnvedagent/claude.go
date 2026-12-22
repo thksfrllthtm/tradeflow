@@ -30,6 +30,14 @@ const (
 	claudeTimeout   = 5 * time.Minute
 )
 
+// dropStaleThinking — размышления Claude привязаны к подсказке, инструментам и прежним сообщениям. После обновления
+// программы (другая подсказка или инструменты) Claude 5.6 на продолжение старого чата ответил бы 400; drop_block —
+// вместо ошибки отбросить устаревшие размышления. Обычная переписка только дописывается, и ничего не отбрасывается.
+var dropStaleThinking = []option.RequestOption{
+	option.WithHeaderAdd("anthropic-beta", string(anthropic.AnthropicBetaThinkingBindingControls2026_08_01)),
+	option.WithJSONSet("thinking.block_binding.prefix_mismatch_behavior", "drop_block"),
+}
+
 func (c *AgentModelClient) claudeClient() anthropic.Client {
 	return anthropic.NewClient(option.WithAPIKey(c.config.APIKey), option.WithRequestTimeout(claudeTimeout), option.WithMaxRetries(2))
 }
@@ -46,7 +54,7 @@ func (c *AgentModelClient) claudeComplete(ctx context.Context, messages []agentM
 	// Растущая переписка — автоматической точкой кэша в конце запроса.
 	params.CacheControl = anthropic.NewCacheControlEphemeralParam()
 	client := c.claudeClient()
-	response, err := client.Messages.New(ctx, params)
+	response, err := client.Messages.New(ctx, params, dropStaleThinking...)
 	if err != nil {
 		return agentReply{}, claudeError(ctx, err)
 	}

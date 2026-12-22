@@ -49,7 +49,7 @@ import (
 )
 
 // Модели прогона по файлу. Цены — USD за 1 млн токенов (ввод, ввод из кэша, вывод): DeepSeek — часы пик,
-// Claude — прайс Anthropic (2026-10).
+// Claude — прайс Anthropic (2026-12).
 func models(cfg config.Config) map[string]tnvedagent.AgentModelConfig {
 	price := decimal.RequireFromString
 	claudeKey := strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY"))
@@ -58,10 +58,10 @@ func models(cfg config.Config) map[string]tnvedagent.AgentModelConfig {
 			PriceInput: price("0.30"), PriceCached: price("0.006"), PriceOutput: price("1.20")},
 		"pro": {APIKey: cfg.TNVEDAIAPIKey, BaseURL: cfg.TNVEDAIBaseURL, Model: "deepseek-v4-pro", Effort: "high",
 			PriceInput: price("1.32"), PriceCached: price("0.044"), PriceOutput: price("3.96")},
-		"claude-opus": {Provider: "anthropic", APIKey: claudeKey, Model: "claude-opus-5-5", Vision: true, Effort: "medium",
+		"claude-opus": {Provider: "anthropic", APIKey: claudeKey, Model: "claude-opus-5-6", Vision: true, Effort: "medium",
 			PriceInput: price("4"), PriceCached: price("0.20"), PriceOutput: price("20")},
-		"claude-sonnet": {Provider: "anthropic", APIKey: claudeKey, Model: "claude-sonnet-5-5", Effort: "high",
-			PriceInput: price("2"), PriceCached: price("0.20"), PriceOutput: price("10")},
+		"claude-sonnet": {Provider: "anthropic", APIKey: claudeKey, Model: "claude-sonnet-5-6", Effort: "high",
+			PriceInput: price("2"), PriceCached: price("0.10"), PriceOutput: price("10")},
 	}
 }
 

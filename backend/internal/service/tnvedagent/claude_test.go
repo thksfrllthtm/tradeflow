@@ -1,7 +1,11 @@
 package tnvedagent
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -47,5 +51,28 @@ func TestAPIKeyWithoutInnerWhitespace(t *testing.T) {
 	client := NewAgentModelClient(AgentModelConfig{Provider: providerAnthropic, APIKey: " sk-ant-api03-\nAbCd \r\n123\t"})
 	if client.config.APIKey != "sk-ant-api03-AbCd123" {
 		t.Fatalf("ключ: %q", client.config.APIKey)
+	}
+}
+
+// Продолжение старого чата после обновления программы: Claude 5.6 на изменённую подсказку или инструменты ответил бы
+// 400, поэтому запрос просит отбросить устаревшие размышления (drop_block с бета-заголовком).
+func TestClaudeCompleteDropsStaleThinking(t *testing.T) {
+	var body, beta string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		body, beta = string(data), r.Header.Get("anthropic-beta")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"m","type":"message","role":"assistant","model":"claude-sonnet-5-6","content":[{"type":"text","text":"ок"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+	}))
+	defer server.Close()
+	t.Setenv("ANTHROPIC_BASE_URL", server.URL)
+	client := NewAgentModelClient(AgentModelConfig{Provider: providerAnthropic, APIKey: "k", Model: "claude-sonnet-5-6", Effort: "high"})
+	reply, err := client.Complete(context.Background(), []agentMessage{{Role: "user", Content: "Подбери код"}}, nil, "")
+	if err != nil || reply.Content != "ок" {
+		t.Fatalf("ответ %q, ошибка %v", reply.Content, err)
+	}
+	if !strings.Contains(body, `"block_binding":{"prefix_mismatch_behavior":"drop_block"}`) || !strings.Contains(body, `"type":"adaptive"`) ||
+		beta != "thinking-binding-controls-2026-08-01" {
+		t.Fatalf("beta %q, запрос %s", beta, body)
 	}
 }

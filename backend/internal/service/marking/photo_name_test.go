@@ -372,8 +372,8 @@ func TestPhotoNamesRefuses(t *testing.T) {
 	}{
 		{"нет исходника", nil, nil, "photos", "Исходный Excel не сохранён — фото не прочитать"},
 		{"оценка выключена", book, map[string]string{photoEnabledSetting: "false"}, "model", "Оценка по фото выключена в «Обновлении данных»"},
-		{"выбранной модели нет", book, map[string]string{photoModelSetting: "claude-opus-5-5"}, "model",
-			"Модель «claude-opus-5-5» для фото не настроена на сервере"},
+		{"выбранной модели нет", book, map[string]string{photoModelSetting: "claude-opus-5-6"}, "model",
+			"Модель «claude-opus-5-6» для фото не настроена на сервере"},
 		{"нет фото", buildBook(t, colorBook), nil, "photos", "В файле нет фото"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

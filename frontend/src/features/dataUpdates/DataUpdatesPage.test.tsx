@@ -9,7 +9,7 @@ vi.mock('@/features/marking/markingApi', () => ({ markingApi: { aiSettings: vi.f
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
 const settings = (): MarkingAISettings => ({
-  first: { name: 'claude-sonnet-5-5', enabled: true, available: true, models: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5'] },
+  first: { name: 'claude-sonnet-5-6', enabled: true, available: true, models: ['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6'] },
   second: { name: 'deepseek-v4-pro', enabled: false, available: true, models: ['deepseek-flash', 'deepseek-v4-pro'] },
 })
 
@@ -22,7 +22,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks() })
 describe('MarkingAICard', () => {
   it('заголовки блоков; бейдж «Включена» только у включённой модели', async () => {
     vi.mocked(markingApi.aiSettings).mockResolvedValue({ ...settings(),
-      photo: { name: 'claude-sonnet-5-5', enabled: false, available: true, models: ['claude-sonnet-5-5'] } })
+      photo: { name: 'claude-sonnet-5-6', enabled: false, available: true, models: ['claude-sonnet-5-6'] } })
     render(<MarkingAICard />)
 
     expect(await screen.findByText('Разбор файла · модель 1')).toBeTruthy()
@@ -52,7 +52,7 @@ describe('MarkingAICard', () => {
     const select = await screen.findByLabelText('Первая модель: выбор') as HTMLSelectElement
 
     expect(select.value).toBe('claude-custom')
-    expect([...select.options].map((option) => option.value)).toEqual(['claude-custom', 'claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5'])
+    expect([...select.options].map((option) => option.value)).toEqual(['claude-custom', 'claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6'])
   })
 
   it('щелчок по списку не переключает галочку', async () => {
@@ -70,7 +70,7 @@ describe('MarkingAICard', () => {
     vi.mocked(markingApi.aiSettings).mockResolvedValue({ first: { name: first.name, enabled: true, available: true }, second: { name: second.name, enabled: false, available: false } })
     render(<MarkingAICard />)
 
-    expect(await screen.findByText('Claude Sonnet 5.5')).toBeTruthy()
+    expect(await screen.findByText('Claude Sonnet 5.6')).toBeTruthy()
     expect(screen.getByText('DeepSeek Pro')).toBeTruthy()
     expect(screen.getByText('Недоступна: нет ключа')).toBeTruthy()
     expect(screen.queryByRole('combobox')).toBeNull()
@@ -87,7 +87,7 @@ describe('MarkingAICard', () => {
 
   describe('вид обуви по фото', () => {
     const withPhoto = (photo: Partial<NonNullable<MarkingAISettings['photo']>> = {}): MarkingAISettings => ({ ...settings(),
-      photo: { name: 'claude-sonnet-5-5', enabled: true, available: true, models: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5'], ...photo } })
+      photo: { name: 'claude-sonnet-5-6', enabled: true, available: true, models: ['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6'], ...photo } })
 
     it('сервер без photo — пункта нет', async () => {
       render(<MarkingAICard />)
@@ -103,8 +103,8 @@ describe('MarkingAICard', () => {
 
       expect((await screen.findByLabelText('Вид обуви и цвет по фото') as HTMLInputElement).checked).toBe(true)
       const select = screen.getByLabelText('Вид обуви и цвет по фото: выбор') as HTMLSelectElement
-      expect(select.value).toBe('claude-sonnet-5-5')
-      expect([...select.options].map((option) => option.text)).toEqual(['Claude Haiku 5.5', 'Claude Sonnet 5.5', 'Claude Opus 5.5'])
+      expect(select.value).toBe('claude-sonnet-5-6')
+      expect([...select.options].map((option) => option.text)).toEqual(['Claude Haiku 5.5', 'Claude Sonnet 5.6', 'Claude Opus 5.6'])
       expect(screen.getByText('Кнопка «Оценить по фото» в файле маркировки')).toBeTruthy()
     })
 
@@ -114,7 +114,7 @@ describe('MarkingAICard', () => {
 
       fireEvent.click(await screen.findByLabelText('Вид обуви и цвет по фото'))
 
-      await waitFor(() => expect(markingApi.changeAiSettings).toHaveBeenCalledWith(true, false, { photoEnabled: false, photoModel: 'claude-sonnet-5-5' }))
+      await waitFor(() => expect(markingApi.changeAiSettings).toHaveBeenCalledWith(true, false, { photoEnabled: false, photoModel: 'claude-sonnet-5-6' }))
       expect(markingApi.changeAiSettings).toHaveBeenCalledTimes(1)
     })
 

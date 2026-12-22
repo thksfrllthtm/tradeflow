@@ -34,7 +34,7 @@ func claudeServer(t *testing.T, status int, stop, text string, inspect func(body
 		})
 	}))
 	t.Cleanup(server.Close)
-	client := NewClaudePriceClient("claude-key", "claude-opus-5-5")
+	client := NewClaudePriceClient("claude-key", "claude-opus-5-6")
 	client.endpoint = server.URL
 	return client
 }
@@ -48,14 +48,14 @@ func TestClaudeSuggestsPricesWithSamePrompt(t *testing.T) {
 		if !strings.Contains(r.Header.Get("Anthropic-Beta"), "server-side-fallback-2026-07-01") || body["fallbacks"] != "default" {
 			t.Errorf("refusal fallback must be on: beta %q, fallbacks %v", r.Header.Get("Anthropic-Beta"), body["fallbacks"])
 		}
-		if body["model"] != "claude-opus-5-5" {
+		if body["model"] != "claude-opus-5-6" {
 			t.Errorf("unexpected model %v", body["model"])
 		}
 		system, _ := json.Marshal(body["system"])
 		if !strings.Contains(string(system), "Одна марка, разные модели") {
 			t.Errorf("system prompt must be the shared price prompt, got %s", system)
 		}
-		// Opus 5.5: ни temperature, ни выключенных размышлений — иначе 400.
+		// Opus 5.6: ни temperature, ни выключенных размышлений — иначе 400.
 		if _, ok := body["temperature"]; ok {
 			t.Errorf("temperature must not be sent")
 		}
@@ -83,7 +83,7 @@ func TestClaudeRefusalAndErrors(t *testing.T) {
 	if _, err := claudeServer(t, http.StatusUnauthorized, "", "", nil).SuggestUnitPrices(context.Background(), 1, testPriceRequest); !errors.Is(err, ErrAIUnauthorized) {
 		t.Fatalf("401: got %v", err)
 	}
-	if _, err := NewClaudePriceClient("", "claude-opus-5-5").SuggestUnitPrices(context.Background(), 1, testPriceRequest); !errors.Is(err, ErrAINotConfigured) {
+	if _, err := NewClaudePriceClient("", "claude-opus-5-6").SuggestUnitPrices(context.Background(), 1, testPriceRequest); !errors.Is(err, ErrAINotConfigured) {
 		t.Fatalf("no key: got %v", err)
 	}
 }
@@ -91,7 +91,7 @@ func TestClaudeRefusalAndErrors(t *testing.T) {
 // Проверка цен через Claude уходит со своей системной подсказкой; пустой список — выбросов нет.
 func TestClaudeCheckUsesCheckPrompt(t *testing.T) {
 	client := claudeServer(t, http.StatusOK, "end_turn", `{"prices":[]}`, func(body map[string]any, _ *http.Request) {
-		if body["model"] != "claude-sonnet-5-5" {
+		if body["model"] != "claude-sonnet-5-6" {
 			t.Errorf("unexpected model %v", body["model"])
 		}
 		system, _ := json.Marshal(body["system"])
@@ -103,7 +103,7 @@ func TestClaudeCheckUsesCheckPrompt(t *testing.T) {
 			t.Errorf("program prices expected, got %s", messages)
 		}
 	})
-	prices, err := client.CheckUnitPricesModel(context.Background(), 1, "claude-sonnet-5-5", testCheckRequest())
+	prices, err := client.CheckUnitPricesModel(context.Background(), 1, "claude-sonnet-5-6", testCheckRequest())
 	if err != nil || prices == nil || len(prices) != 0 {
 		t.Fatalf("expected empty non-nil prices, got %+v, %v", prices, err)
 	}

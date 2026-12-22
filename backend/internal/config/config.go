@@ -19,7 +19,7 @@ type Config struct {
 	DeepSeekAPIKey    string
 	DeepSeekModel     string
 	// PricingClaude* — второй ИИ подбора цен «По товарам» (выбор — в «Обновлении данных»): ключ PRICING_CLAUDE_API_KEY
-	// (по умолчанию ANTHROPIC_API_KEY, затем ключ агента или тени на Claude), модель PRICING_CLAUDE_MODEL (по умолчанию claude-opus-5-5).
+	// (по умолчанию ANTHROPIC_API_KEY, затем ключ агента или тени на Claude), модель PRICING_CLAUDE_MODEL (по умолчанию claude-opus-5-6).
 	PricingClaudeAPIKey string
 	PricingClaudeModel  string
 	// Ceramics module AI: any OpenAI-compatible Chat Completions API. Empty key and model fall
@@ -179,8 +179,8 @@ func Load() (Config, error) {
 	for name, fallback := range map[string]string{
 		"TNVED_AI_PRICE_INPUT": "0.30", "TNVED_AI_PRICE_CACHED": "0.006", "TNVED_AI_PRICE_OUTPUT": "1.20",
 		"TNVED_AI_VISION_PRICE_INPUT": "0.30", "TNVED_AI_VISION_PRICE_CACHED": "0.006", "TNVED_AI_VISION_PRICE_OUTPUT": "1.20",
-		// Цены тени по умолчанию — Claude Sonnet 5.5 (прайс Anthropic, 2026-10).
-		"TNVED_AI_SHADOW_PRICE_INPUT": "2", "TNVED_AI_SHADOW_PRICE_CACHED": "0.20", "TNVED_AI_SHADOW_PRICE_OUTPUT": "10",
+		// Цены тени по умолчанию — Claude Sonnet 5.6 (прайс Anthropic, 2026-12).
+		"TNVED_AI_SHADOW_PRICE_INPUT": "2", "TNVED_AI_SHADOW_PRICE_CACHED": "0.10", "TNVED_AI_SHADOW_PRICE_OUTPUT": "10",
 		"TNVED_AI_SHADOW_BUDGET_USD": "0",
 	} {
 		value, err := nonNegativeDecimalEnv(name, fallback)
@@ -221,7 +221,7 @@ func Load() (Config, error) {
 		DeepSeekAPIKey:              strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")),
 		DeepSeekModel:               stringEnv("DEEPSEEK_MODEL", "deepseek-flash"),
 		PricingClaudeAPIKey:         pricingClaudeKey(tnvedProvider, tnvedAPIKey, shadowProvider, shadowAPIKey),
-		PricingClaudeModel:          stringEnv("PRICING_CLAUDE_MODEL", "claude-opus-5-5"),
+		PricingClaudeModel:          stringEnv("PRICING_CLAUDE_MODEL", "claude-opus-5-6"),
 		CeramicsAIAPIKey:            stringEnv("CERAMICS_AI_API_KEY", strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY"))),
 		CeramicsAIBaseURL:           stringEnv("CERAMICS_AI_BASE_URL", "https://api.deepseek.com"),
 		CeramicsAIModel:             stringEnv("CERAMICS_AI_MODEL", stringEnv("DEEPSEEK_MODEL", "deepseek-flash")),

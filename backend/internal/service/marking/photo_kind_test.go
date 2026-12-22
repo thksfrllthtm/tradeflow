@@ -450,7 +450,7 @@ func TestPhotoKindsRefuses(t *testing.T) {
 	off.configured = false
 	unlisted := sonnet(answers)
 	unlisted.models = nil
-	noSonnet := "Модель «claude-sonnet-5-5» для фото не настроена на сервере"
+	noSonnet := "Модель «claude-sonnet-5-6» для фото не настроена на сервере"
 	for _, tc := range []struct {
 		name          string
 		book          []byte
@@ -463,8 +463,8 @@ func TestPhotoKindsRefuses(t *testing.T) {
 		{"Sonnet без зрения", book, blind, &fakeModel{name: "second"}, nil, noSonnet},
 		{"Sonnet не настроен", book, off, &fakeModel{name: "second"}, nil, noSonnet},
 		{"Sonnet не в выборе слота", book, unlisted, &fakeModel{name: "second"}, nil, noSonnet},
-		{"выбранной модели нет", book, sonnet(answers), &fakeModel{name: "second"}, map[string]string{photoModelSetting: "claude-opus-5-5"},
-			"Модель «claude-opus-5-5» для фото не настроена на сервере"},
+		{"выбранной модели нет", book, sonnet(answers), &fakeModel{name: "second"}, map[string]string{photoModelSetting: "claude-opus-5-6"},
+			"Модель «claude-opus-5-6» для фото не настроена на сервере"},
 		{"оценка выключена", book, sonnet(answers), &fakeModel{name: "second"}, map[string]string{photoEnabledSetting: "false"},
 			"Оценка по фото выключена в «Обновлении данных»"},
 		{"нет исходника", nil, sonnet(answers), &fakeModel{name: "second"}, nil, "Исходный Excel не сохранён — фото не прочитать"},
@@ -542,7 +542,7 @@ func TestFilePhotoKinds(t *testing.T) {
 		{"включена явно", sonnet(nil), map[string]string{photoEnabledSetting: "true"}, true},
 		{"выключена", sonnet(nil), map[string]string{photoEnabledSetting: "false"}, false},
 		{"Sonnet не настроен", off, nil, false},
-		{"выбранной модели нет", sonnet(nil), map[string]string{photoModelSetting: "claude-opus-5-5"}, false},
+		{"выбранной модели нет", sonnet(nil), map[string]string{photoModelSetting: "claude-opus-5-6"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, _ := kindService(t, rows, nil, tc.first, &fakeModel{name: "second"})
@@ -569,10 +569,10 @@ func TestFilePhotoKinds(t *testing.T) {
 func TestServicePhotoSettings(t *testing.T) {
 	repo := &memoryRepository{}
 	first := sonnet(nil)
-	first.models = []string{"claude-haiku-5-5", defaultPhotoKindModel, "claude-opus-5-5"}
+	first.models = []string{"claude-haiku-5-5", defaultPhotoKindModel, "claude-opus-5-6"}
 	second := &fakeModel{name: "deepseek", configured: true, models: []string{defaultPhotoKindModel, "gemini"}}
 	svc := fakeService(repo, first, second, kindModel("claude-haiku-5-5", nil),
-		&fakeModel{name: "claude-opus-5-5", configured: true}, kindModel("gemini", nil))
+		&fakeModel{name: "claude-opus-5-6", configured: true}, kindModel("gemini", nil))
 	ctx := context.Background()
 	models := []string{"claude-haiku-5-5", defaultPhotoKindModel, "gemini"}
 
@@ -596,7 +596,7 @@ func TestServicePhotoSettings(t *testing.T) {
 
 	saved := maps.Clone(repo.settings)
 	on := true
-	_, err = svc.SetAISettings(ctx, false, false, "", "", &on, "claude-opus-5-5", 7)
+	_, err = svc.SetAISettings(ctx, false, false, "", "", &on, "claude-opus-5-6", 7)
 	var validation *service.ValidationError
 	if !errors.As(err, &validation) || validation.Field != "photoModel" || !maps.Equal(repo.settings, saved) {
 		t.Errorf("модель без зрения: %v, настройки %v", err, repo.settings)

@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	defaultPhotoKindModel = "claude-sonnet-5-5" // модель оценки по фото, пока администратор не выбрал другую
+	defaultPhotoKindModel = "claude-sonnet-5-6" // модель оценки по фото, пока администратор не выбрал другую
 	photoKindBatch        = 6                   // разных фото в одном запросе
 	photoKindTimeout      = 4 * time.Minute
 )

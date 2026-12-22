@@ -330,7 +330,9 @@ export function MarkingAICard() {
 const priceAITitles: Record<PriceAIProvider, string> = { deepseek: 'DeepSeek', claude: 'Claude' }
 const priceAIModelTitles: Record<string, string> = {
   'deepseek-flash': 'DeepSeek Flash', 'deepseek-v4-pro': 'DeepSeek Pro',
-  'claude-haiku-5-5': 'Claude Haiku 5.5', 'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-opus-5-5': 'Claude Opus 5.5',
+  'claude-haiku-5-5': 'Claude Haiku 5.5', 'claude-sonnet-5-6': 'Claude Sonnet 5.6', 'claude-opus-5-6': 'Claude Opus 5.6',
+  // Прежние — могут остаться в переменных окружения сервера.
+  'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-opus-5-5': 'Claude Opus 5.5',
 }
 
 // Какой ИИ даёт цены «По товарам» в подборе под кассу. Одна настройка на всех, действует со следующего подбора.

@@ -499,7 +499,7 @@ func TestDocumentsWarmCacheBeforeSubagents(t *testing.T) {
 	if usage := other.Warm(context.Background(), tnvedDocumentsActPrompt, documentsTools()); usage != (agentUsage{}) {
 		t.Fatalf("прогрев не у Claude: %+v", usage)
 	}
-	claude := &AgentModelClient{config: AgentModelConfig{Provider: providerAnthropic, Model: "claude-sonnet-5-5"}}
+	claude := &AgentModelClient{config: AgentModelConfig{Provider: providerAnthropic, Model: "claude-sonnet-5-6"}}
 	system, _, _ := claudeMessages([]agentMessage{{Role: "system", Content: "первая часть"}, {Role: "system", Content: "вторая часть"}})
 	body, _ := json.Marshal(claude.claudeRequest(system, documentsTools()))
 	if text := string(body); strings.Count(text, "cache_control") != 1 || strings.Index(text, "cache_control") < strings.Index(text, "вторая часть") {
