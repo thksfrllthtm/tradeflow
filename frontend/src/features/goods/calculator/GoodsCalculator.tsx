@@ -40,10 +40,11 @@ import { useRowDecisions } from '../hooks/useRowDecisions'
 import { useAgentRows } from '../agent/useAgentRows'
 import { useAgentBatch } from '../agent/useAgentBatch'
 
-// exportName — название сметы и клиент для имени файла выгрузки.
-type Props = { estimateId: number; onEstimateSaved?: (estimate: GoodsEstimateSummary) => void; headerSlot: ReactNode; exportName?: string }
+// exportName — название сметы и клиент для имени файла выгрузки. ensureName — у сметы есть своё название
+// или человек ввёл его в окне (action — кнопка окна); false — отказался, действие не выполняем.
+type Props = { estimateId: number; onEstimateSaved?: (estimate: GoodsEstimateSummary) => void; ensureName: (fileName: string, action: string) => Promise<boolean>; headerSlot: ReactNode; exportName?: string }
 
-export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, exportName }: Props) {
+export function GoodsCalculator({ estimateId, onEstimateSaved, ensureName, headerSlot, exportName }: Props) {
   const paramsStorageKey = storageKey(PARAMS_KEY, estimateId)
   const itemsStorageKey = storageKey(ITEMS_KEY, estimateId)
   const localUpdatedStorageKey = storageKey(LOCAL_UPDATED_KEY, estimateId)
@@ -405,6 +406,8 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
   }
 
   const includedCount = items.filter((item) => !item.excluded).length
+  // После перезагрузки файла в браузере нет — имя берём из сохранённой сметы.
+  const sourceFileName = excel.selectedFile?.name ?? sourceSnapshot?.filename ?? ''
   const hasSource = excel.headers.length > 0 || items.length > 0
   const resultStep = step === 3 && Boolean(result)
   const calculatorStepper = <CalculatorStepper step={step} setStep={setStep} items={items} result={result} params={params} reviewCheck={reviewCheck} hasSource={hasSource} />
@@ -428,18 +431,17 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, headerSlot, expor
         headers={excel.headers}
         rawRows={excel.rawRows}
         mapping={excel.mapping}
-        // После перезагрузки файла в браузере нет — имя берём из сохранённой сметы.
-        fileName={excel.selectedFile?.name ?? sourceSnapshot?.filename ?? ''}
+        fileName={sourceFileName}
         selectedFileAvailable={Boolean(excel.selectedFile)}
         mappingFieldOptions={mappingFieldOptions}
-        upload={excel.upload}
+        upload={async (file) => { if (await ensureName(file.name, 'Сохранить и загрузить')) await excel.upload(file) }}
         addEmptyRow={() => { addEmptyRow(); setStep(2) }}
         setSheet={excel.setSheet}
         reparseSelectedSheet={excel.reparseSelectedSheet}
         mappedFieldForHeader={mappedFieldForHeader}
         setMappingForHeader={excel.setMappingForHeader}
         setRawRowIncluded={excel.setRawRowIncluded}
-        applyMapping={excel.applyMapping}
+        applyMapping={async () => { if (await ensureName(sourceFileName, 'Сохранить и продолжить')) await excel.applyMapping() }}
       />}
 
       {step === 2 && <ReviewStep

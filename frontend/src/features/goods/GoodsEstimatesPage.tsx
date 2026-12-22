@@ -16,12 +16,14 @@ import { Toast } from '@/shared/components/Toast/Toast'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { Popover, usePopover } from '@/shared/components/Popover/Popover'
 import { navigate, paths } from '@/shared/router/router'
+import { EstimateNameDialog } from './components/EstimateNameDialog/EstimateNameDialog'
 import { EstimatesSidebar } from './components/EstimatesSidebar/EstimatesSidebar'
 import './GoodsEstimatesPage.css'
 
 // estimateId — номер сметы из адреса /estimates/goods/:id (null — адрес без номера: начальный
 // экран, смета создаётся кнопкой на нём).
 type Props = { user: User; estimateId: number | null; onLogout: () => void }
+type NameRequest = { fileName: string; action: string; resolve: (named: boolean) => void }
 
 export function GoodsEstimatesPage({ user, estimateId, onLogout }: Props) {
   const fresh = estimateId === null
@@ -74,6 +76,20 @@ export function GoodsEstimatesPage({ user, estimateId, onLogout }: Props) {
     setMeta({ name: hasOwnName(selected.name) ? estimateTitle(selected.name) : '', client: selected.client, assessmentDate: selected.assessmentDate })
   }, [selected])
 
+  // Окно «Название сметы» открыто и ждёт ответа. Ушли на другую смету или со страницы — ответ «нет».
+  const [nameRequest, setNameRequest] = useState<NameRequest | null>(null)
+  function answerName(request: NameRequest, named: boolean) {
+    request.resolve(named)
+    setNameRequest((current) => current === request ? null : current)
+  }
+  useEffect(() => nameRequest ? () => answerName(nameRequest, false) : undefined, [nameRequest, estimateId])
+
+  // Своё название обязательно до загрузки файла и до проверки строк: нет — спрашиваем в окне.
+  function ensureName(fileName: string, action: string) {
+    if (!selected || hasOwnName(selected.name)) return Promise.resolve(true)
+    return new Promise<boolean>((resolve) => setNameRequest({ fileName, action, resolve }))
+  }
+
   async function create() {
     setError('')
     try {
@@ -86,14 +102,19 @@ export function GoodsEstimatesPage({ user, estimateId, onLogout }: Props) {
     }
   }
 
+  async function updateEstimate(id: number, input: GoodsEstimateInput) {
+    const saved = await goodsEstimatesApi.update(id, input)
+    setEstimates((current) => current.map((item) => item.id === saved.id ? saved : item))
+    setForeign((current) => current?.id === saved.id ? { ...current, ...saved, ownerId: current.ownerId, ownerName: current.ownerName } : current)
+  }
+
   async function saveMeta() {
     if (!selected || savingMeta) return false
+    if (hasOwnName(selected.name) && !hasOwnName(meta.name)) { setError('Введите название сметы'); return false }
     setSavingMeta(true); setError('')
     try {
       const normalizedMeta = { ...meta, name: meta.name.trim() ? estimateTitle(meta.name) : 'Смета товаров' }
-      const saved = await goodsEstimatesApi.update(selected.id, normalizedMeta)
-      setEstimates((current) => current.map((item) => item.id === saved.id ? saved : item))
-      setForeign((current) => current?.id === saved.id ? { ...current, ...saved, ownerId: current.ownerId, ownerName: current.ownerName } : current)
+      await updateEstimate(selected.id, normalizedMeta)
       return true
     } catch (reason) {
       setError(errorMessage(reason))
@@ -139,6 +160,7 @@ export function GoodsEstimatesPage({ user, estimateId, onLogout }: Props) {
           key={selected.id}
           estimateId={selected.id}
           onEstimateSaved={onEstimateSaved}
+          ensureName={ensureName}
           exportName={[estimateTitle(selected.name), selected.client].filter(Boolean).join(' — ')}
           headerSlot={<div className="estimate-bar-meta">
             <h1 title={estimateName(selected)}>{estimateName(selected)}</h1>
@@ -162,5 +184,7 @@ export function GoodsEstimatesPage({ user, estimateId, onLogout }: Props) {
         </div>}
       </section>
     </div>
+    {nameRequest && selected && <EstimateNameDialog fileName={nameRequest.fileName} action={nameRequest.action} onAnswer={(named) => answerName(nameRequest, named)}
+      onSave={(name) => updateEstimate(selected.id, { name: estimateTitle(name), client: selected.client, assessmentDate: selected.assessmentDate })} />}
   </main>
 }
