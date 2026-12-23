@@ -186,6 +186,54 @@ func TestSaveChangesMerge(t *testing.T) {
 	}
 }
 
+// Таблица целиком (SaveFile), а во время записи со строки сняли «Получена» и поставили наименование: повтор пишет снятый
+// статус, а не прочитанный раньше; клиент сохраняет и новое наименование. Заказ меняют три раза подряд — ConflictError.
+func TestSaveFileStageRace(t *testing.T) {
+	received := shoeRow(1, nil)
+	received.Stage, received.Marks, received.BoxNo, received.Applied = StageReceived, 10, 7, true
+	for _, client := range []bool{false, true} {
+		for _, races := range []int{0, 1, 3} {
+			_, kinds := kindService(t, []Row{received}, nil, sonnet(nil), &fakeModel{name: "second"})
+			kinds.file.UpdatedAt = time.Now()
+			files := &raceFiles{kindFiles: kinds, races: races, other: func() {
+				row := shoeRow(1, map[string]Cell{nameField: okCell("Ботинки", "Ботинки")})
+				row.Stage, row.BoxNo = StageProcessing, 7
+				kinds.file.TableRows, _ = json.Marshal([]Row{row})
+			}}
+			svc := NewService(&memoryRepository{}, files, nil, slotSource(sonnet(nil), &fakeModel{name: "second"}, nil))
+			got, _, err := svc.SaveFile(t.Context(), 1, "Sheet1", []Row{shoeRow(1, map[string]Cell{"color": okCell("Белый", "Белый")})}, nil, client)
+			if races == 3 {
+				var conflict *ConflictError
+				if !errors.As(err, &conflict) || kinds.saves != 0 {
+					t.Errorf("заказ всё время меняют: %v, записей %d", err, kinds.saves)
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			stored, err := fileRows(kinds.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stage, marks, name := StageReceived, 10, ""
+			if races == 1 {
+				stage, marks = StageProcessing, 0
+				if client {
+					name = "Ботинки"
+				}
+			}
+			for _, row := range []Row{got[0], stored[0]} {
+				if row.Stage != stage || row.Marks != marks || row.Applied != (races == 0) || row.BoxNo != 7 ||
+					row.Cells["color"].Value != "Белый" || row.Cells[nameField].Value != name {
+					t.Errorf("клиент %v, гонок %d: статус %q, кодов %d, нанесены %v, коробка %d, цвет %q, наименование %q", client, races, row.Stage, row.Marks,
+						row.Applied, row.BoxNo, row.Cells["color"].Value, row.Cells[nameField].Value)
+				}
+			}
+		}
+	}
+}
+
 // Слияние правок страницы, открытой на start, с тем, что другой сохранил раньше неё или во время самой записи (итог один):
 // want — «номер:цвет», у полученной строки — ещё «+» и у нанесённой «*».
 func TestSaveChangesCases(t *testing.T) {

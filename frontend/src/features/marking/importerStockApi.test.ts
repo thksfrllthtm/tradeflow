@@ -41,24 +41,24 @@ describe.each([
 ] as const)('importerStockApi.%s', (_, run, byKey, path) => {
   it('POST позиций и ключа; ответ — операция, нет состава (null) — пустой', async () => {
     fetchMock.mockResolvedValue(json(operation, 201))
-    expect(await run([{ fileId: 1, sourceRow: 5, count: 60 }], 'k1')).toEqual(operation)
+    expect(await run(7, [{ fileId: 1, sourceRow: 5, count: 60 }], 'k1')).toEqual(operation)
     const request = sent()
     expect(request.url).toBe(path)
     expect(request.method).toBe('POST')
-    expect(JSON.parse(request.body as string)).toEqual({ items: [{ fileId: 1, sourceRow: 5, count: 60 }], requestKey: 'k1' })
+    expect(JSON.parse(request.body as string)).toEqual({ shipmentId: 7, items: [{ fileId: 1, sourceRow: 5, count: 60 }], requestKey: 'k1' })
 
     fetchMock.mockResolvedValue(json({ ...operation, items: null }))
-    expect((await run([{ fileId: 1, sourceRow: 5, count: 60 }], 'k1')).items).toEqual([])
+    expect((await run(7, [{ fileId: 1, sourceRow: 5, count: 60 }], 'k1')).items).toEqual([])
   })
 
   it('409 — status и сообщение сервера; список нехватки из error.short тела — в short ошибки', async () => {
     fetchMock.mockResolvedValue(json({ error: { message: 'Кодов меньше, чем выбрано' } }, 409))
-    const plain = await run([{ fileId: 1, sourceRow: 5, count: 900 }]).catch((reason) => reason)
+    const plain = await run(7, [{ fileId: 1, sourceRow: 5, count: 900 }]).catch((reason) => reason)
     expect(plain).toMatchObject({ status: 409, message: 'Кодов меньше, чем выбрано' })
     expect(plain.short).toBeUndefined()
 
     fetchMock.mockResolvedValue(json({ error: { message: 'Кодов меньше, чем выбрано', short: [{ fileId: 1, sourceRow: 5, stock: 12 }] } }, 409))
-    await expect(run([{ fileId: 1, sourceRow: 5, count: 900 }])).rejects.toMatchObject({ status: 409, short: [{ fileId: 1, sourceRow: 5, stock: 12 }] })
+    await expect(run(7, [{ fileId: 1, sourceRow: 5, count: 900 }])).rejects.toMatchObject({ status: 409, short: [{ fileId: 1, sourceRow: 5, stock: 12 }] })
   })
 
   it('по ключу: 200 — операция, 404 — null (с кодом not_found — бросает), прочие ошибки — бросает', async () => {

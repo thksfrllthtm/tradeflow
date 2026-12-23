@@ -17,7 +17,7 @@ import '@/shared/styles/list-page.css'
 import './employees.css'
 
 const roles = Object.keys(roleLabels) as Role[]
-const emptyForm = { name: '', email: '', password: '', role: 'invoicer' as Role }
+const emptyForm = { name: '', email: '', password: '', role: 'invoicer' as Role, company: '' }
 // Накладные маркировок принимают логистика, импортёр и клиент: блокировка или другая роль отклоняет ждущие (на сервере).
 const pendingText = (role: Role) => ['cargo', 'importer', 'client'].includes(role)
   ? 'Накладные, которые ждут приёмки этим сотрудником, отклонятся, а коды вернутся отправителю.' : undefined
@@ -38,7 +38,7 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
   const [saving, setSaving] = useState(false)
   const [passwordFor, setPasswordFor] = useState<number | null>(null)
   const [newPassword, setNewPassword] = useState('')
-  const [editing, setEditing] = useState<{ id: number; name: string; email: string } | null>(null)
+  const [editing, setEditing] = useState<{ id: number; name: string; email: string; company?: string } | null>(null)
   const [estimatesOf, setEstimatesOf] = useState<Employee | null>(null)
   const [accessOf, setAccessOf] = useState<Employee | null>(null)
 
@@ -65,7 +65,7 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
   async function create() {
     setSaving(true); setError(''); setNotice('')
     try {
-      const employee = await employeesApi.create({ ...form, name: form.name.trim(), email: form.email.trim() })
+      const employee = await employeesApi.create({ ...form, name: form.name.trim(), email: form.email.trim(), company: form.role === 'importer' ? form.company.trim() : undefined })
       setItems((current) => [...current, employee])
       setForm(emptyForm)
       setAdding(false)
@@ -90,7 +90,8 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
   async function saveDetails(event: FormEvent, employee: Employee) {
     event.preventDefault()
     if (!editing) return
-    if (await update(employee, { name: editing.name.trim(), email: editing.email.trim() },`Данные сотрудника ${editing.name.trim() || editing.email.trim()} сохранены.`)) setEditing(null)
+    const company = employee.role === 'importer' ? editing.company?.trim() : undefined
+    if (await update(employee, { name: editing.name.trim(), email: editing.email.trim(), company },`Данные сотрудника ${editing.name.trim() || editing.email.trim()} сохранены.`)) setEditing(null)
   }
 
   // Отказ или ошибка — в списке остаётся прежняя роль: его значение — роль из ответа сервера.
@@ -138,6 +139,7 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
           <label className="drawer-field"><span>Email</span><input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} required autoComplete="off" /></label>
           <label className="drawer-field"><span>Пароль</span><input value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} required minLength={8} autoComplete="new-password" placeholder="не короче 8 символов" /></label>
           <label className="drawer-field"><span>Роль</span><select value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value as Role })}>{roles.map((role) => <option key={role} value={role}>{roleLabels[role]}</option>)}</select></label>
+          {form.role === 'importer' && <label className="drawer-field"><span>Компания</span><input value={form.company} onChange={(event) => setForm({ ...form, company: event.target.value })} maxLength={120} /></label>}
         </div>
       </Drawer>}
       {listError && <Alert onClose={() => setListError('')}>{listError}</Alert>}
@@ -155,8 +157,9 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
                       ? <form id={`emp-edit-${employee.id}`} className="emp-edit" onSubmit={(event) => void saveDetails(event, employee)}>
                         <input className="sm" value={edit.name} onChange={(event) => setEditing({ ...edit, name: event.target.value })} required maxLength={120} autoFocus placeholder="Имя" aria-label="Имя" />
                         <input className="sm" type="email" value={edit.email} onChange={(event) => setEditing({ ...edit, email: event.target.value })} required placeholder="Email" aria-label="Email" autoComplete="off" />
+                        {employee.role === 'importer' && <input className="sm" value={edit.company ?? ''} onChange={(event) => setEditing({ ...edit, company: event.target.value })} maxLength={120} placeholder="Компания" aria-label="Компания" />}
                       </form>
-                      : <><strong>{employee.name || '—'}{self && <span className="emp-self"> (вы)</span>}</strong><small title={employee.email}>{employee.email}</small></>}
+                      : <><strong>{employee.name || '—'}{employee.role === 'importer' && employee.company && <span className="emp-self"> · {employee.company}</span>}{self && <span className="emp-self"> (вы)</span>}</strong><small title={employee.email}>{employee.email}</small></>}
                   </td>
                   <td>
                     <select className="emp-role sm" value={employee.role} disabled={self} title={self ? 'Свою роль администратор изменить не может' : undefined} aria-label={`Роль ${employee.email}`}
@@ -183,7 +186,7 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
                         <button type="button" className="secondary sm" onClick={() => { setPasswordFor(null); setNewPassword('') }}>Отмена</button>
                       </form>
                       : <div className="emp-actions" key="idle">
-                        <button type="button" className="secondary sm" onClick={(event) => { event.preventDefault(); setEditing({ id: employee.id, name: employee.name, email: employee.email }); setPasswordFor(null) }}>Изменить</button>
+                        <button type="button" className="secondary sm" onClick={(event) => { event.preventDefault(); setEditing({ id: employee.id, name: employee.name, email: employee.email, company: employee.company }); setPasswordFor(null) }}>Изменить</button>
                         {canChangeAccess(employee.role) && <button type="button" className="secondary sm" onClick={() => setAccessOf(employee)}>Доступ</button>}
                         <button type="button" className="secondary sm" onClick={() => { setPasswordFor(employee.id); setNewPassword(''); setEditing(null) }}>Сменить пароль</button>
                         {!self && <button type="button" className="secondary sm" onClick={() => void toggleBlocked(employee)}>{employee.disabled ? 'Разблокировать' : 'Заблокировать'}</button>}

@@ -123,7 +123,8 @@ func TestMarkingLockedRow(t *testing.T) {
 	}
 }
 
-// staffOrder — заказ импортера 2 для клиента 1, не отправленный на модерацию: у строк 5 и 6 коды (6 и 4), 7 отклонена;
+// staffOrder — заказ импортера 2 для клиента 1, не отправленный на модерацию: у строк 5 и 6 коды (6 и 4), 7 без решения —
+// клиенту не открыт (откроет resolveLast);
 // сотрудники передач — как в shipmentOrder, поставщик 11.
 func staffOrder(t *testing.T) (*markingRepository, int64) {
 	t.Helper()
@@ -131,9 +132,7 @@ func staffOrder(t *testing.T) (*markingRepository, int64) {
 	repo.users[11] = repository.User{ID: 11, Name: "Поставщик", Role: repository.RoleSupplier}
 	id := addFile(t, repo, "заказ сотрудника.xlsx", stagesRowsJSON(t), "")
 	repo.files[id].CreatedBy, repo.files[id].ClientID = new(int64(2)), new(shipClient)
-	for _, body := range []string{`{"rows":[5,6],"stage":"received"}`, `{"rows":[7],"stage":"rejected","note":"нет пар"}`} {
-		decodeFile(t, stagesPut(as(repo, 2, repository.RoleImporter), id, body), http.StatusOK)
-	}
+	decodeFile(t, stagesPut(as(repo, 2, repository.RoleImporter), id, `{"rows":[5,6],"stage":"received"}`), http.StatusOK)
 	return repo, id
 }
 
@@ -156,7 +155,7 @@ func TestMarkingStaffActsForClient(t *testing.T) {
 	}
 	applied := markingPath(id) + "/rows/applied"
 	send(author, applied, `{"rows":[5,6],"applied":true}`, http.StatusForbidden) // маркировки ещё не открыты
-	decodeMarks(t, openMarks(author, id))
+	decodeMarks(t, resolveLast(author, id))
 	send(stranger, applied, `{"rows":[5,6],"applied":true}`, http.StatusNotFound)
 	send(author, applied, `{"rows":[5,6],"applied":true}`, http.StatusOK)
 
@@ -254,8 +253,8 @@ func TestMarkingSaveChanged(t *testing.T) {
 	}
 }
 
-// Заказ, который сотрудник создал для клиента: до «Открыть клиенту» клиент его не видит (404, в списке нет, название не
-// узнать и отправкой); открыть можно и без модерации; после — клиент только смотрит (правка — 409), но коды ведёт он:
+// Заказ, который сотрудник создал для клиента: до решения по последней строке клиент его не видит (404, в списке нет, название не
+// узнать и отправкой); открывается и без модерации; после — клиент только смотрит (правка — 409), но коды ведёт он:
 // наносит, отправляет, отзывает; логисту клиент заказа назван им, а не сотрудником. Чужому клиенту и поставщику — 404.
 func TestMarkingStaffOrder(t *testing.T) {
 	repo, id := staffOrder(t)
@@ -284,7 +283,7 @@ func TestMarkingStaffOrder(t *testing.T) {
 	}
 	hidden("клиент до открытия", client)
 
-	if view := decodeMarks(t, openMarks(importer, id)); view.MarksOpenedAt == nil || view.ClientOrder || repo.files[id].SentCount != 0 {
+	if view := decodeMarks(t, resolveLast(importer, id)); view.MarksOpenedAt == nil || view.ClientOrder || repo.files[id].SentCount != 0 {
 		t.Fatalf("открытие: %+v", view)
 	}
 	for name, server := range strangers {
@@ -325,11 +324,11 @@ func TestMarkingStaffOrder(t *testing.T) {
 		{http.MethodPut, "", tableBody(t, client, id, nil), http.StatusConflict}, {http.MethodDelete, "", "", http.StatusConflict},
 		{http.MethodPost, "/sheet", `{"sheet":"Sheet1"}`, http.StatusConflict}, {http.MethodPost, "/check", "", http.StatusConflict},
 		{http.MethodPost, "/submit", "", http.StatusConflict}, {http.MethodPost, "/rules", "", http.StatusConflict},
-		{http.MethodPut, "/stages", `{"rows":[5],"stage":""}`, http.StatusForbidden}, {http.MethodPost, "/open-marks", "", http.StatusForbidden},
+		{http.MethodPut, "/stages", `{"rows":[5],"stage":""}`, http.StatusForbidden},
 		{http.MethodPost, "/return", "", http.StatusForbidden}, {http.MethodPost, "/withdraw", "", http.StatusNotFound},
 	} {
 		response := markingSend(client, request.method, markingPath(id)+request.path, request.body)
-		// Статусы и открытие закрыты и ролью, и доступом к заказу (он раньше): любой из отказов.
+		// Статусы закрыты и ролью, и доступом к заказу (он раньше): любой из отказов.
 		if response.Code != request.code && !(request.code == http.StatusForbidden && response.Code == http.StatusConflict) ||
 			response.Code == http.StatusConflict && !strings.Contains(response.Body.String(), "Заказ ведёт сотрудник: изменения недоступны") {
 			t.Errorf("клиент %s %s: %d %s", request.method, request.path, response.Code, response.Body.String())
@@ -374,17 +373,29 @@ func TestMarkingStaffOrder(t *testing.T) {
 	noMarks(t, "закрыт после отправки", repo, id)
 }
 
-// Открывать некому: у заказа сотрудника нет клиента — 409. Заказ поставщика ведёт поставщик: клиенту заказа он закрыт
-// и после открытия.
+// Открывать некому: у заказа сотрудника нет клиента — решения есть у всех строк, а маркировки закрыты; клиента указали —
+// открылись ему сразу. Заказ поставщика ведёт поставщик: клиенту заказа он закрыт и после открытия.
 func TestMarkingStaffOrderNoHolder(t *testing.T) {
 	repo, id := staffOrder(t)
 	repo.files[id].ClientID = nil
-	if response := openMarks(as(repo, 5, repository.RoleAdmin), id); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "открывать некому") {
-		t.Errorf("без клиента: %d %s", response.Code, response.Body.String())
+	admin, client := as(repo, 5, repository.RoleAdmin), as(repo, shipClient, repository.RoleClient)
+	if view := decodeMarks(t, resolveLast(admin, id)); view.MarksOpenedAt != nil {
+		t.Errorf("без клиента: открыт %v", view.MarksOpenedAt)
 	}
-	repo.files[id].CreatedBy, repo.files[id].ClientID, repo.files[id].SentCount = new(int64(11)), new(shipClient), 3
-	decodeMarks(t, openMarks(as(repo, 5, repository.RoleAdmin), id))
-	client := as(repo, shipClient, repository.RoleClient)
+	setClient := func() {
+		t.Helper()
+		if response := markingSend(admin, http.MethodPut, markingPath(id)+"/client", `{"clientId":1}`); !markingDone(response) {
+			t.Fatalf("клиент заказа: %d %s", response.Code, response.Body.String())
+		}
+	}
+	if setClient(); repo.files[id].MarksOpenedAt == nil || len(rowCodes(t, client, id, 5)) != 6 {
+		t.Errorf("клиента указали: открыт %v", repo.files[id].MarksOpenedAt)
+	}
+	file := repo.files[id]
+	file.CreatedBy, file.ClientID, file.SentCount, file.MarksOpenedAt = new(int64(11)), nil, 3, nil
+	if setClient(); file.MarksOpenedAt == nil {
+		t.Error("заказ поставщика не открыт")
+	}
 	if response := markingGet(client, markingPath(id)); response.Code != http.StatusNotFound {
 		t.Errorf("клиенту заказ поставщика: %d %s", response.Code, response.Body.String())
 	}
@@ -414,7 +425,7 @@ func actOrder(t *testing.T, supplier, login bool) (repo *markingRepository, id, 
 		holder, role = 11, repository.RoleSupplier
 		repo.files[id].CreatedBy = new(holder)
 	}
-	decodeMarks(t, openMarks(as(repo, 5, repository.RoleAdmin), id))
+	decodeMarks(t, resolveLast(as(repo, 5, repository.RoleAdmin), id))
 	decodeMarks(t, setRowsApplied(as(repo, holder, role), id, "[5,6]", true))
 	response := markingSend(as(repo, holder, role), http.MethodPost, "/api/marking/shipments", keyBody(shipCargo, id, `"k1"`, `[{"fileId":{file},"sourceRow":5,"count":2}]`))
 	return repo, id, decodeShipment(t, response, http.StatusCreated).ID

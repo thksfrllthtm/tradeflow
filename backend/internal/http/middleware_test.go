@@ -222,7 +222,6 @@ func TestSupplierSections(t *testing.T) {
 		{http.MethodPost, draft + "/photo-names"},
 		{http.MethodPost, draft + "/rules"},
 		{http.MethodPut, draft + "/stages"},
-		{http.MethodPost, draft + "/open-marks"},
 		{http.MethodPost, draft + "/return"},
 		{http.MethodPost, draft + "/take"},
 		{http.MethodPost, draft + "/release"},

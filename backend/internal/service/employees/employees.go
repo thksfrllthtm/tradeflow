@@ -17,8 +17,10 @@ import (
 )
 
 type Employee struct {
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	// Компания импортёра (у остальных ролей — ""): в «Маркировках» показывается вместо имени.
+	Company   string `json:"company"`
 	Email     string `json:"email"`
 	Role      string `json:"role"`
 	Disabled  bool   `json:"disabled"`
@@ -31,6 +33,7 @@ type Employee struct {
 
 type EmployeeInput struct {
 	Name     string `json:"name"`
+	Company  string `json:"company"`
 	Email    string `json:"email"`
 	Password string `json:"password"`
 	Role     string `json:"role"`
@@ -39,6 +42,7 @@ type EmployeeInput struct {
 // EmployeeUpdate changes only the fields that are set.
 type EmployeeUpdate struct {
 	Name     *string `json:"name"`
+	Company  *string `json:"company"`
 	Email    *string `json:"email"`
 	Role     *string `json:"role"`
 	Disabled *bool   `json:"disabled"`
@@ -51,7 +55,7 @@ type employeeRepository interface {
 	ListUsers(context.Context) ([]repository.User, error)
 	UserByID(context.Context, int64) (repository.User, error)
 	UserByEmail(context.Context, string) (repository.User, error)
-	CreateUserWithRole(context.Context, string, string, string, string) (repository.User, error)
+	CreateEmployee(context.Context, repository.User) (repository.User, error)
 	UpdateUser(context.Context, int64, map[string]any) (repository.User, error)
 	CountActiveAdmins(context.Context) (int64, error)
 	DeleteUserSessions(context.Context, int64) error
@@ -129,6 +133,10 @@ func (s *EmployeeService) Create(ctx context.Context, input EmployeeInput) (Empl
 	if !repository.ValidRole(input.Role) {
 		return Employee{}, &service.ValidationError{Field: "role", Message: "Выберите роль"}
 	}
+	company, err := employeeCompany(input.Role, input.Company)
+	if err != nil {
+		return Employee{}, err
+	}
 	if err := auth.ValidateNewPassword(input.Password); err != nil {
 		return Employee{}, err
 	}
@@ -141,7 +149,7 @@ func (s *EmployeeService) Create(ctx context.Context, input EmployeeInput) (Empl
 	if err != nil {
 		return Employee{}, fmt.Errorf("hash password: %w", err)
 	}
-	user, err := s.repository.CreateUserWithRole(ctx, email, string(hash), name, input.Role)
+	user, err := s.repository.CreateEmployee(ctx, repository.User{Name: name, Company: company, Email: email, PasswordHash: string(hash), Role: input.Role})
 	if err != nil {
 		if auth.IsUniqueViolation(err) {
 			return Employee{}, auth.ErrEmailAlreadyExists
@@ -193,6 +201,20 @@ func (s *EmployeeService) Update(ctx context.Context, actor repository.User, id 
 		}
 		changes["role"] = *update.Role
 		losesAdmin = target.IsAdmin()
+	}
+	// Компания — под итоговую роль: перестал быть импортёром — стирается, даже если её не прислали.
+	role, company := target.Role, target.Company
+	if update.Role != nil {
+		role = *update.Role
+	}
+	if update.Company != nil {
+		company = *update.Company
+	}
+	if company, err = employeeCompany(role, company); err != nil {
+		return Employee{}, err
+	}
+	if company != target.Company {
+		changes["company"] = company
 	}
 	// Записи разделов — под новую роль: пришли новые или сменилась роль (совпавшие с ролью убираются, у администратора,
 	// клиента и карго записей нет). Сессии не сбрасываются: сотрудник читается из БД на каждый запрос.
@@ -270,9 +292,21 @@ func (s *EmployeeService) Update(ctx context.Context, actor repository.User, id 
 
 func employeeFromUser(user repository.User) Employee {
 	return Employee{
-		ID: user.ID, Name: user.Name, Email: user.Email, Role: user.Role,
+		ID: user.ID, Name: user.Name, Company: user.Company, Email: user.Email, Role: user.Role,
 		Disabled: user.DisabledAt != nil, CreatedAt: user.CreatedAt.UTC().Format(time.RFC3339), Access: user.Access,
 	}
+}
+
+// employeeCompany — компания для записи: до 120 символов, можно пустую; не импортёру — всегда "".
+func employeeCompany(role, company string) (string, error) {
+	company = strings.TrimSpace(company)
+	if len([]rune(company)) > 120 {
+		return "", &service.ValidationError{Field: "company", Message: "Название компании — до 120 символов"}
+	}
+	if role != repository.RoleImporter {
+		return "", nil
+	}
+	return company, nil
 }
 
 func validateEmployeeName(name string) (string, error) {

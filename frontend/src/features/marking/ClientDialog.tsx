@@ -8,8 +8,9 @@ import '@/shared/styles/drawer.css'
 
 // Окно «Клиент заказа»: выбор аккаунта с ролью «Клиент» — при создании заказа и в созданном (current — его клиент).
 // admin — смотрит администратор: клиентов добавляет он. action — подпись кнопки; busy и error — запрос после выбора (окно остаётся открытым).
-export function ClientDialog({ admin = false, subtitle, action, current, busy = false, error = '', onCancel, onPick }: {
-  admin?: boolean; subtitle: string; action: string; current?: number | null; busy?: boolean; error?: string
+// note — чем выбор кончится (нет — без пояснения).
+export function ClientDialog({ admin = false, subtitle, action, current, busy = false, error = '', note, onCancel, onPick }: {
+  admin?: boolean; subtitle: string; action: string; current?: number | null; busy?: boolean; error?: string; note?: string
   onCancel: () => void; onPick: (client: MarkingClient) => void
 }) {
   // null — список ещё не пришёл.
@@ -32,6 +33,7 @@ export function ClientDialog({ admin = false, subtitle, action, current, busy = 
       <Button variant="secondary" onClick={onCancel} disabled={busy}>Отмена</Button>
       <Button type="submit" form="mkl-client-form" disabled={!picked || picked.id === current} loading={busy}>{action}</Button>
     </>}>
+    {note && <p className="mk-marks-note">{note}</p>}
     <form id="mkl-client-form" onSubmit={submit}>
       {error && <Alert>{error}</Alert>}
       {loadError ? <Alert>{loadError}</Alert>

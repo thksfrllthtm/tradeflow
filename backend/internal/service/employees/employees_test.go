@@ -20,6 +20,7 @@ type fakeEmployeeRepository struct {
 	loggedOutUsers []int64
 	estimates      map[int64]int64
 	heldCodes      int64 // коды маркировки за сотрудником: удаление и смена роли — *MarkingCodesHeldError
+	lastChanges    map[string]any
 }
 
 func newFakeEmployees(users ...repository.User) *fakeEmployeeRepository {
@@ -60,15 +61,16 @@ func (f *fakeEmployeeRepository) UserByEmail(_ context.Context, email string) (r
 	return repository.User{}, repository.ErrNotFound
 }
 
-func (f *fakeEmployeeRepository) CreateUserWithRole(_ context.Context, email, hash, name, role string) (repository.User, error) {
+func (f *fakeEmployeeRepository) CreateEmployee(_ context.Context, user repository.User) (repository.User, error) {
 	f.nextID++
-	user := repository.User{ID: f.nextID, Email: strings.ToLower(email), PasswordHash: hash, Name: name, Role: role}
+	user.ID, user.Email = f.nextID, strings.ToLower(user.Email)
 	f.users[user.ID] = user
 	return user, nil
 }
 
 func (f *fakeEmployeeRepository) UpdateUser(_ context.Context, id int64, changes map[string]any) (repository.User, error) {
 	user := f.users[id]
+	f.lastChanges = changes
 	if _, ok := changes["role"]; ok && f.heldCodes > 0 {
 		return repository.User{}, &repository.MarkingCodesHeldError{Count: f.heldCodes}
 	}
@@ -76,6 +78,8 @@ func (f *fakeEmployeeRepository) UpdateUser(_ context.Context, id int64, changes
 		switch key {
 		case "name":
 			user.Name = value.(string)
+		case "company":
+			user.Company = value.(string)
 		case "email":
 			user.Email = strings.ToLower(value.(string))
 		case "role":
@@ -294,6 +298,50 @@ func TestUpdateEmployeeEmail(t *testing.T) {
 	}
 	if _, err := service.Update(context.Background(), testAdmin, testInvoicer.ID, EmployeeUpdate{Email: ptr("not-an-email")}); validationField(err) != "email" {
 		t.Fatalf("an invalid email must be refused, got %v", err)
+	}
+}
+
+// Компания — только у импортёра: без пробелов по краям, до 120 символов (не байт); у другой роли — "", смена роли с
+// импортёра стирает её и без присланной; прежнее значение не записывается.
+func TestEmployeeCompany(t *testing.T) {
+	repo := newFakeEmployees(testAdmin)
+	service := &EmployeeService{repository: repo}
+	ctx := context.Background()
+	input := func(email, role, company string) EmployeeInput {
+		return EmployeeInput{Name: "Сотрудник", Company: company, Email: email, Password: "password1", Role: role}
+	}
+	const company = "ТОО «Восток»"
+	limit := strings.Repeat("я", 120)
+
+	importer, err := service.Create(ctx, input("imp@example.com", repository.RoleImporter, "  "+company+" "))
+	if err != nil || importer.Company != company || repo.users[importer.ID].Company != company {
+		t.Fatalf("создание импортёра: %+v %v", importer, err)
+	}
+	invoicer, err := service.Create(ctx, input("inv@example.com", repository.RoleInvoicer, company))
+	if err != nil || invoicer.Company != "" || repo.users[invoicer.ID].Company != "" {
+		t.Fatalf("компания у другой роли: %+v %v", invoicer, err)
+	}
+	if _, err := service.Create(ctx, input("long@example.com", repository.RoleImporter, limit+"я")); validationField(err) != "company" {
+		t.Fatalf("создание, 121 символ: %v", err)
+	}
+	if _, err := service.Update(ctx, testAdmin, importer.ID, EmployeeUpdate{Company: ptr(limit + "я")}); validationField(err) != "company" {
+		t.Fatalf("правка, 121 символ: %v", err)
+	}
+
+	if _, err := service.Update(ctx, testAdmin, importer.ID, EmployeeUpdate{Name: ptr("Новое имя"), Company: ptr(" " + company)}); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{"name": "Новое имя"}; !maps.Equal(repo.lastChanges, want) {
+		t.Fatalf("прежняя компания записана: %v", repo.lastChanges)
+	}
+	for _, value := range []string{limit, "", "Запад"} {
+		if got, err := service.Update(ctx, testAdmin, importer.ID, EmployeeUpdate{Company: &value}); err != nil || got.Company != value || repo.users[importer.ID].Company != value {
+			t.Fatalf("правка на %q: %+v %v", value, got, err)
+		}
+	}
+	got, err := service.Update(ctx, testAdmin, importer.ID, EmployeeUpdate{Role: ptr(repository.RoleInvoicer)})
+	if err != nil || got.Role != repository.RoleInvoicer || got.Company != "" || repo.users[importer.ID].Company != "" {
+		t.Fatalf("смена роли: %+v %v", got, err)
 	}
 }
 

@@ -19,7 +19,7 @@ import { dateTimeText } from './stock/stockModel'
 vi.mock('./markingApi', () => ({ markingApi: {
   file: vi.fn(), takeCreated: vi.fn(), saveFile: vi.fn(), changeSheet: vi.fn(), checkFile: vi.fn(),
   photos: vi.fn(), photoUrl: vi.fn(), photoKinds: vi.fn(), photoNames: vi.fn(), applyRules: vi.fn(), submitFile: vi.fn(), returnFile: vi.fn(),
-  takeFile: vi.fn(), releaseFile: vi.fn(), withdrawFile: vi.fn(), setStages: vi.fn(), openMarks: vi.fn(), marks: vi.fn(), setApplied: vi.fn(), setAppliedRows: vi.fn(), rowCodesUrl: vi.fn(), codesUrl: vi.fn(),
+  takeFile: vi.fn(), releaseFile: vi.fn(), withdrawFile: vi.fn(), setStages: vi.fn(), marks: vi.fn(), setApplied: vi.fn(), setAppliedRows: vi.fn(), rowCodesUrl: vi.fn(), codesUrl: vi.fn(),
   addOption: vi.fn(), renameOption: vi.fn(), deleteOption: vi.fn(), clients: vi.fn(), setClient: vi.fn(),
 } }))
 // Сеть подменена; waybillUrl — настоящий.
@@ -129,7 +129,6 @@ const returnFile = vi.mocked(markingApi.returnFile)
 const takeFile = vi.mocked(markingApi.takeFile)
 const releaseFile = vi.mocked(markingApi.releaseFile)
 const setStages = vi.mocked(markingApi.setStages)
-const openMarks = vi.mocked(markingApi.openMarks)
 const marks = vi.mocked(markingApi.marks)
 const setApplied = vi.mocked(markingApi.setApplied)
 const rowCodesUrl = vi.mocked(markingApi.rowCodesUrl)
@@ -6699,13 +6698,13 @@ describe('MarkingPage', () => {
       const actor: User = { ...admin, id: 8, role: 'importer' }
       const waitingBill: Shipment = { id: 7, status: 'sent', note: '', clientId: 9, clientName: 'ТОО Обувь', cargoId: 4, cargoName: 'Карго Восток', codeCount: 2, createdAt: '2026-12-15T10:00:00Z', decidedAt: null,
         rejectedBySystem: false, cargoDeleted: false, items: [{ fileId: 12, fileName: 'заказ.xlsx', sourceRow: 3, name: 'Кеды', article: '', sizes: '', count: 2 }] }
-      // Заказ сотрудника 5: строка 3 файла — с двумя нанесёнными кодами; rows — таблица на сервере.
+      // Заказ сотрудника 5: строка 3 файла — с двумя нанесёнными кодами, остальные отклонены (заказ открыт); rows — таблица на сервере.
       const order = (rows: MarkingRow[], shipped: number): MarkingFile => ({ ...answered({ sent: true, createdBy: 5, importerId: 8, clientId: 9, clientName: 'ТОО Обувь', clientNoLogin: true, marksOpenedAt: '2026-12-14T10:00:00Z',
         codePath: { 3: { shipped, accepted: 0, importer: 0, circulated: 0, handed: 0 } } }), rows })
 
       // Открыть заказ и довести до перечитывания: второй GET ждёт gate, а таблицу отдаёт ту, что была на сервере в его начале.
       async function untilReload(action: 'отзыв' | 'отправка') {
-        const server = { rows: answered().rows.map((row) => row.sourceRow === 3 ? { ...row, stage: 'received' as const, marks: 2, applied: true } : row) }
+        const server: { rows: MarkingRow[] } = { rows: answered().rows.map((row) => row.sourceRow === 3 ? { ...row, stage: 'received' as const, marks: 2, applied: true } : { ...row, stage: 'rejected' as const }) }
         const gate = deferred()
         fileShipments.mockResolvedValue(action === 'отзыв' ? [waitingBill] : [])
         cargos.mockResolvedValue([{ id: 4, name: 'Карго Восток' }])
@@ -8473,16 +8472,17 @@ describe('MarkingPage: заказ клиента и модерация', () => {
     } finally { vi.useRealTimers() }
   })
 
-  it('сотрудник, свой заказ: после отправки файл через 11 с не перечитывается', async () => {
+  it('сотрудник, свой заказ: после отправки файл читается сразу (не открылся ли клиенту), через 11 с — нет', async () => {
     await openFile(answered({ check: clean }))
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       fireEvent.click(moreItem('Отправить на модерацию'))
       await act(async () => { await vi.advanceTimersByTimeAsync(0) })
       expect(submitFile).toHaveBeenCalledWith(12)
+      expect(file).toHaveBeenCalledTimes(2)
 
       await act(async () => { await vi.advanceTimersByTimeAsync(11_000) })
-      expect(file).toHaveBeenCalledTimes(1)
+      expect(file).toHaveBeenCalledTimes(2)
     } finally { vi.useRealTimers() }
   })
 
@@ -10464,7 +10464,9 @@ describe('MarkingPage: статусы строк и коды маркировк�
 
       await pick('Отклонена…')
       expect(confirmSpy).toHaveBeenCalledTimes(1)
-      expect(dialog('Отклонить строк: 2').textContent).toContain('У строк 5 кодов. Коды сотрутся, новая выдача даст другие. Отметка «нанесены» снимется. Весь заказ закроется для клиента до «Открыть клиенту».')
+      expect(dialog('Отклонить строк: 2').textContent).toContain('У строк 5 кодов. Коды сотрутся, новая выдача даст другие. Отметка «нанесены» снимется.')
+      // Отказ — тоже решение: заказ для клиента остаётся открытым.
+      expect(dialog('Отклонить строк: 2').textContent).not.toContain('закроется')
       await user.click(within(dialog('Отклонить строк: 2')).getByRole('button', { name: 'Отмена' }))
 
       confirmSpy.mockReturnValue(true)
@@ -10647,51 +10649,189 @@ describe('MarkingPage: статусы строк и коды маркировк�
     })
   })
 
-  describe('«Открыть клиенту»', () => {
-    const OPEN = 'Открыть клиенту'
+  describe('маркировки клиенту открывает сервер', () => {
     const received = { stage: 'received', marks: 1 } as const
     const rejected = { stage: 'rejected', stageNote: 'нет сертификата' } as const
     const allReceived = { 2: received, 3: received, 4: received, 5: received }
     // Отправленный заказ клиента, маркировки закрыты; ведёт импортер 8.
     const closed = (stages: Record<number, Partial<MarkingRow>> = allReceived, extra: Partial<MarkingFile> = {}) => staged(led({ clientOrder: true, clientId: 9, ...extra }), stages)
-    const openButton = () => within(headActions()).queryByRole('button', { name: OPEN }) as HTMLButtonElement | null
+    const openButton = () => screen.queryByRole('button', { name: /^Открыть (клиенту|поставщику|маркировки)$/ })
 
-    it.each([['администратор', admin], ['ведущий импортер', importer]])('%s: все строки получены или часть отклонена — главная кнопка', async (_, actor) => {
-      for (const stages of [allReceived, { ...allReceived, 3: rejected }]) {
-        await openFile(closed(stages), actor)
-        expect(openButton()?.disabled).toBe(false)
-        expect(mainButton()).toBe(openButton())
-        expect(sendButton()).toBeNull()
-        cleanup()
-      }
+    describe.each([['администратор', admin], ['ведущий импортер', importer]])('%s', (_, actor) => {
+      it.each<[string, MarkingFile]>([
+        ['заказ клиента', closed()],
+        ['часть строк отклонена', closed({ ...allReceived, 3: rejected })],
+        ['заказ поставщика', closed(allReceived, { clientId: 3 })],
+        ['кто создал, не узнать', closed(allReceived, { clientId: null })],
+        ['заказ сотрудника для клиента, не отправлен', closed(allReceived, { clientOrder: false, sent: false, createdBy: actor.id })],
+      ])('все строки решены — главной кнопки нет, «Скопировать для сайта» и «⋯» есть: %s', async (_, result) => {
+        await openFile(result, actor)
+        expect(openButton()).toBeNull()
+        expect(mainButton()).toBeNull()
+        expect(within(headActions()).getByRole('button', { name: 'Скопировать для сайта' })).toBeTruthy()
+        expect(moreLabels().length).toBeGreaterThan(0)
+      })
+
+      it('последний статус — ответ с marksOpenedAt принят, кнопки открытия нет; снятие статуса предупреждает, что заказ закроется', async () => {
+        file.mockResolvedValue(closed({ ...allReceived, 5: { stage: 'processing' } }))
+        setStages.mockResolvedValue(closed(allReceived, { marksOpenedAt: '2026-12-14T10:00:00Z' }))
+        const user = userEvent.setup()
+        render(<ConfirmProvider><MarkingPage user={actor} fileId={12} onLogout={() => undefined} /></ConfirmProvider>)
+        await screen.findByRole('grid')
+
+        await user.click(sendButton() as HTMLButtonElement)
+
+        await waitFor(() => expect(stageTexts()).toEqual(['Получена', 'Получена', 'Получена', 'Получена']))
+        expect(openButton()).toBeNull()
+        expect(mainButton()).toBeNull()
+
+        await user.click(rowBox(1))
+        await user.click(stageButton() as HTMLButtonElement)
+        await user.click(within(stageMenu() as HTMLElement).getByRole('menuitem', { name: 'Снять статус' }))
+        expect(within(dialog('Сменить статус и стереть 1 код?')).getByText('Коды сотрутся, новая выдача даст другие. Отметка «нанесены» снимется. Весь заказ закроется для клиента, пока у каждой строки снова не будет маркировки или отказа.')).toBeTruthy()
+      })
     })
 
-    it.each<[string, MarkingFile, User]>([
-      ['заказ сотрудника без клиента', closed(allReceived, { clientOrder: false, clientId: null }), admin],
-      ['заказ клиента не отправлен', closed(allReceived, { sent: false, createdBy: admin.id, clientId: 9 }), admin],
-      ['маркировки уже открыты', closed(allReceived, { marksOpenedAt: '2026-12-14T10:00:00Z' }), admin],
-      ['все строки отклонены', closed({ 2: rejected, 3: rejected, 4: rejected, 5: rejected }), admin],
-      ['клиент', closed(), client],
-      ['модератор', closed(), moderator],
-      ['импортер, который заказ не ведёт', closed(allReceived, { importerId: 11, importerName: 'Другой' }), importer],
-    ])('кнопки нет: %s', async (_, result, actor) => {
-      await openFile(result, actor)
-      expect(screen.queryByRole('button', { name: OPEN })).toBeNull()
-      expect(screen.queryByRole('button', { name: SEND })).toBeNull()
-    })
+    describe('ответ на действие об открытии не говорит — страница перечитывает файл', () => {
+      const opened = { marksOpenedAt: '2026-12-14T10:00:00Z', clientNoLogin: true }
+      // Заказ сотрудника 7 для клиента 9; у последней строки статус last.
+      const own = (extra: Partial<MarkingFile> = {}, last: Partial<MarkingRow> = received) =>
+        staged(answered({ clientId: 9, clientName: 'L044', check: { ...clean, remarks: [] }, ...extra }), { ...allReceived, 2: { ...received, applied: true }, 5: last })
+      // Работа за клиента без входа: «Нанести» у ненанесённой строки, «Отправить» у нанесённой.
+      const actButtons = () => [screen.queryByRole('button', { name: 'Коды строки 2 нанесены' }), screen.queryByRole('button', { name: 'Отправить строку 1 логистике' })].map(Boolean)
+      const undo = () => screen.getByRole('button', { name: 'Отменить правку' }) as HTMLButtonElement
+      const undecided: Partial<MarkingRow> = { stage: 'processing' }
 
-    it('заказ сотрудника для клиента — и без отправки на модерацию; после открытия кнопки нет', async () => {
-      const own = (extra: Partial<MarkingFile> = {}) => closed(allReceived, { clientOrder: false, sent: false, createdBy: 8, clientId: 9, clientName: 'Клиент', ...extra })
-      openMarks.mockResolvedValue(own({ marksOpenedAt: '2026-12-14T10:00:00Z' }))
-      const { user } = await openFile(own(), importer)
-      expect(mainButton()).toBe(openButton())
+      it('выбрали клиента без входа — «Нанести» и «Отправить» появились, клиента уже не сменить; несохранённая правка, выбор строк и отмена остались', async () => {
+        vi.mocked(markingApi.clients).mockResolvedValue([{ id: 9, name: 'L044' }])
+        vi.mocked(markingApi.setClient).mockReset().mockResolvedValue(undefined)
+        const { user } = await openFile(own({ clientId: null, clientName: '' }))
+        expect(actButtons()).toEqual([false, false])
+        // Правка не сохраняется: ответа на сохранение нет, пока читается файл.
+        saveFile.mockReturnValue(new Promise(() => undefined))
+        await chooseOne(user, 'Торговая марка', 5, 'Nike')
+        await user.click(rowBox(1))
+        let answer: (file: MarkingFile) => void = () => undefined
+        file.mockClear()
+        file.mockReturnValue(new Promise((resolve) => { answer = resolve }))
 
-      await user.click(openButton() as HTMLButtonElement)
+        await user.click(tableTd(3, 'Клиент').querySelector('button') as HTMLElement)
+        const dialog = await screen.findByRole('dialog', { name: 'Клиент заказа' })
+        await within(dialog).findByRole('option', { name: 'L044' })
+        await user.selectOptions(within(dialog).getByRole('combobox'), 'L044')
+        await user.click(within(dialog).getByRole('button', { name: 'Сохранить' }))
+        await waitFor(() => expect(file).toHaveBeenCalledTimes(1))
+        await act(async () => answer(own(opened)))
 
-      expect(openMarks.mock.calls).toEqual([[12]])
-      expect(mainButton()).toBeNull()
-      // Маркировки получены у всех строк — не черновик.
-      expect(document.querySelector('.mk-bottombar')?.textContent).not.toContain('Черновик')
+        expect(actButtons()).toEqual([true, true])
+        expect(tableTd(3, 'Клиент').querySelector('button')).toBeNull()
+        expect(tableCell(5, 'Торговая марка')).toBe('Nike')
+        expect(rowBox(1).checked).toBe(true)
+        expect(undo().disabled).toBe(false)
+      })
+
+      it('сотрудник снова отправил свой возвращённый заказ — открылся сразу', async () => {
+        const { user } = await openFile(own({ clientNoLogin: true, returnedAt: '2026-12-10T10:00:00Z' }))
+        expect(actButtons()).toEqual([false, false])
+        file.mockClear()
+        file.mockResolvedValue(own({ ...opened, sent: true }))
+
+        await moreAction(user, 'Отправить на модерацию')
+
+        await waitFor(() => expect(actButtons()).toEqual([true, true]))
+        expect(file).toHaveBeenCalledTimes(1)
+      })
+
+      it('удалили последнюю строку без решения — открылся; ошибка чтения — молча', async () => {
+        for (const fails of [false, true]) {
+          const { user } = await openFile(own({ clientNoLogin: true }, undecided))
+          file.mockClear()
+          if (fails) file.mockRejectedValue(new Error('Нет связи'))
+          else { const next = own(opened); file.mockResolvedValue({ ...next, rows: next.rows.slice(0, 3) }) }
+          saveFile.mockImplementation(async (_id, _sheet, rows) => ({ rows }))
+
+          await user.click(screen.getByRole('button', { name: 'Удалить строку 4' }))
+
+          await waitFor(() => expect(file).toHaveBeenCalledTimes(1), { timeout: 3000 })
+          await waitFor(() => expect(actButtons()).toEqual([!fails, !fails]))
+          expect(screen.queryByText('Нет связи')).toBeNull()
+          cleanup()
+        }
+      })
+
+      it('удалили последнюю «Получена», остались отказы — заказ закрылся: клиента снова можно сменить', async () => {
+        const data = own(opened)
+        const rows = data.rows.map((row) => row.sourceRow === 5 ? row : { ...row, ...rejected, marks: 0, applied: false })
+        const { user } = await openFile({ ...data, rows })
+        expect(tableTd(3, 'Клиент').querySelector('button')).toBeNull()
+        file.mockClear()
+        file.mockResolvedValue({ ...data, rows: rows.slice(0, 3), marksOpenedAt: null })
+        saveFile.mockImplementation(async (_id, _sheet, rows) => ({ rows }))
+
+        await user.click(rowBox(4))
+        await user.click(within(pickBar() as HTMLElement).getByRole('button', { name: 'Удалить' }))
+
+        await waitFor(() => expect(tableTd(3, 'Клиент').querySelector('button')).not.toBeNull(), { timeout: 3000 })
+        expect(file).toHaveBeenCalledTimes(1)
+      })
+
+      it('обычная правка — файл не перечитывается: заказ не закончен, открыт, открыт, но клиента удалили', async () => {
+        saveFile.mockImplementation(async (_id, _sheet, rows) => ({ rows }))
+        for (const order of [own({}, undecided), own(opened), own({ ...opened, clientId: null })]) {
+          const { user } = await openFile(order)
+          file.mockClear(); saveFile.mockClear()
+          await chooseOne(user, 'Торговая марка', 5, 'Nike')
+          await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(1), { timeout: 3000 })
+          await act(async () => undefined)
+          expect(file).not.toHaveBeenCalled()
+          cleanup()
+        }
+      })
+
+      it('сервер ответил прежним (заказ не открыл) — следующие правки файл не перечитывают', async () => {
+        const { user } = await openFile(own({}, undecided))
+        file.mockClear(); file.mockResolvedValue(own())
+        saveFile.mockImplementation(async (_id, _sheet, rows) => ({ rows }))
+        await user.click(screen.getByRole('button', { name: 'Удалить строку 4' }))
+        await waitFor(() => expect(file).toHaveBeenCalledTimes(1), { timeout: 3000 })
+        await chooseOne(user, 'Торговая марка', 2, 'Adidas')
+        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2), { timeout: 3000 })
+        await act(async () => undefined)
+        expect(file).toHaveBeenCalledTimes(1)
+      })
+
+      it.each<[string, MarkingFile, boolean]>([
+        ['все строки решены', own({ clientId: null }), true],
+        ['есть строка без решения', own({ clientId: null }, undecided), false],
+        ['одни отказы', staged(own({ clientId: null }), { 2: rejected, 3: rejected, 4: rejected, 5: rejected }), false],
+        ['возвращён и не отправлен снова', own({ clientId: null, returnedAt: '2026-12-10T10:00:00Z' }), false],
+      ])('окно «Клиент заказа» предупреждает, что заказ сразу откроется, — только когда так и будет: %s', async (_, order, shown) => {
+        vi.mocked(markingApi.clients).mockResolvedValue([{ id: 9, name: 'L044' }])
+        const { user } = await openFile(order)
+        await user.click(tableTd(3, 'Клиент').querySelector('button') as HTMLElement)
+        const dialog = await screen.findByRole('dialog', { name: 'Клиент заказа' })
+        await within(dialog).findByRole('option', { name: 'L044' })
+        expect(within(dialog).queryByText('Заказ сразу откроется клиенту, сменить его потом будет нельзя') !== null).toBe(shown)
+      })
+
+      it('пока файл читали, таблицу сохранили — ответ мог устареть: он отброшен, файл читается ещё раз', async () => {
+        const { user } = await openFile(own({ clientNoLogin: true, returnedAt: '2026-12-10T10:00:00Z' }, undecided))
+        let answer: (file: MarkingFile) => void = () => undefined
+        file.mockClear()
+        file.mockReturnValueOnce(new Promise((resolve) => { answer = resolve })).mockResolvedValue(own({ clientNoLogin: true, sent: true }, undecided))
+        saveFile.mockImplementation(async (_id, _sheet, rows) => ({ rows }))
+        await moreAction(user, 'Отправить на модерацию')
+        await waitFor(() => expect(file).toHaveBeenCalledTimes(1))
+        await chooseOne(user, 'Торговая марка', 5, 'Nike')
+        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(1), { timeout: 3000 })
+        expect(file).toHaveBeenCalledTimes(1)
+
+        await act(async () => answer(own({ ...opened, sent: true }, undecided)))
+
+        expect(file).toHaveBeenCalledTimes(2)
+        expect(actButtons()).toEqual([false, false])
+        expect(tableCell(5, 'Торговая марка')).toBe('Nike')
+      })
     })
 
     it('клиент открытого ему заказа сотрудника (не отправлен): только просмотр, без пути и черновика; нанести и отправить можно', async () => {
@@ -10726,62 +10866,22 @@ describe('MarkingPage: статусы строк и коды маркировк�
       expect(document.body.textContent).not.toMatch(/Черновик|Сохранено/)
     })
 
-    it('есть строка без статуса или «на обработке» — вместо неё «Отправить на получение маркировки»', async () => {
+    it('есть строка без статуса или «на обработке» — «Отправить на получение маркировки»', async () => {
       for (const stage of [undefined, 'processing'] as const) {
         await openFile(closed({ ...allReceived, 5: { stage } }), importer)
-        expect(openButton()).toBeNull()
         expect(sendButton()?.disabled).toBe(false)
         expect(mainButton()).toBe(sendButton())
         cleanup()
       }
     })
 
-    it('заказ поставщика — «Открыть поставщику»; кто создал, не узнать — «Открыть маркировки»', async () => {
+    it('возврат: заказ поставщика — поставщику; кто создал, не узнать — автору заказа', async () => {
       await openFile(closed(allReceived, { clientId: 3 }), importer)
-      expect(mainButton()).toBe(screen.getByRole('button', { name: 'Открыть поставщику' }))
       expect(queryMoreItem('Вернуть поставщику на доработку')).toBeTruthy()
       cleanup()
 
       await openFile(closed(allReceived, { clientId: null }), importer)
-      expect(mainButton()).toBe(screen.getByRole('button', { name: 'Открыть маркировки' }))
       expect(queryMoreItem('Вернуть автору заказа на доработку')).toBeTruthy()
-    })
-
-    it('отмена подтверждения — запроса нет, кнопка остаётся', async () => {
-      confirmSpy.mockReturnValue(false)
-      const { user } = await openFile(closed(), importer)
-
-      await user.click(openButton() as HTMLButtonElement)
-
-      expect(confirmSpy).toHaveBeenCalledWith('Открыть маркировки клиенту?')
-      expect(openMarks).not.toHaveBeenCalled()
-      expect(openButton()?.disabled).toBe(false)
-    })
-
-    it('подтверждение — один запрос с id; пока идёт — «Открываем…» недоступна; ответ с marksOpenedAt — кнопки нет', async () => {
-      const { user } = await openFile(closed(), importer)
-      let answer: (file: MarkingFile) => void = () => undefined
-      openMarks.mockReturnValue(new Promise((resolve) => { answer = resolve }))
-
-      await user.click(openButton() as HTMLButtonElement)
-
-      expect(openMarks.mock.calls).toEqual([[12]])
-      const busy = within(headActions()).getByRole('button', { name: 'Открываем…' }) as HTMLButtonElement
-      expect(busy.disabled).toBe(true)
-
-      await act(async () => answer(closed(allReceived, { marksOpenedAt: '2026-12-14T10:00:00Z' })))
-      expect(mainButton()).toBeNull()
-      expect(stageTexts()).toEqual(['Получена', 'Получена', 'Получена', 'Получена'])
-    })
-
-    it('ошибка сервера — текст виден, кнопка остаётся доступной', async () => {
-      const { user } = await openFile(closed(), importer)
-      openMarks.mockRejectedValue(new Error('Таблицу изменили — обновите страницу'))
-
-      await user.click(openButton() as HTMLButtonElement)
-
-      expect(await screen.findByText('Таблицу изменили — обновите страницу')).toBeTruthy()
-      expect(openButton()?.disabled).toBe(false)
     })
   })
 
@@ -12233,7 +12333,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
     const CODES = 'Выданные коды и статусы строк тоже удалятся.'
     const MODERATION = 'Заказ снимется с модерации.'
     const CLOSED = 'Выданные коды закроются до новой отправки.'
-    const HIDDEN = 'Маркировки закроются для клиента, пока их не откроют снова.'
+    const HIDDEN = 'Маркировки закроются для клиента, пока заказ не отправят снова.'
     const marksOpenedAt = '2026-12-14T10:00:00Z'
     const stays = (who: string) => `Заказ останется за вами, но пока ${who} не отправит его снова, вы сможете его только смотреть.`
 
@@ -12439,7 +12539,7 @@ describe('MarkingPage: логистика (cargo)', () => {
   const barItems = () => [...bar().querySelectorAll('a, button')].map((el) => el.getAttribute('aria-label')
     ?? el.querySelector('.btn-swap > [aria-hidden="false"]')?.textContent ?? el.textContent)
   // Ни одного запроса записи по заказу (сервер ответил бы 403).
-  const writes = () => [saveFile, changeSheet, checkFile, submitFile, returnFile, takeFile, releaseFile, setStages, openMarks, setApplied, setAppliedRows,
+  const writes = () => [saveFile, changeSheet, checkFile, submitFile, returnFile, takeFile, releaseFile, setStages, setApplied, setAppliedRows,
     vi.mocked(markingApi.withdrawFile), vi.mocked(markingApi.applyRules), vi.mocked(markingApi.photoKinds), vi.mocked(markingApi.photoNames),
     vi.mocked(markingApi.addOption), vi.mocked(markingApi.renameOption), vi.mocked(markingApi.deleteOption), send].filter((fn) => fn.mock.calls.length > 0).length
 
@@ -13436,63 +13536,54 @@ describe('MarkingPage: логистика (cargo)', () => {
   })
 })
 
-describe('MarkingPage: импортёр вводит в оборот и передаёт клиенту', () => {
+describe('MarkingPage: импортёр, у которого коды заказа', () => {
   const importer: User = { ...admin, id: 8, name: 'Пётр', role: 'importer' }
   const row = (sourceRow: number, extra: Partial<ImporterStockRow>): ImporterStockRow => ({ fileId: 12, fileName: 'заказ.xlsx', fileCreatedAt: '', clientName: 'ИП Сёмин', sourceRow, name: '', article: '', sizes: '', accepted: 0, circulated: 0, handed: 0, ...extra })
-  const path = (circulated: number) => ({ shipped: 10, accepted: 10, importer: 10, circulated, handed: 0 })
+  const path = (circulated: number, clientWaiting = 0) => ({ shipped: 10, accepted: 10, importer: 10, circulated, handed: 0, clientWaiting })
   // Заказ ведёт он сам; коды — у строк 2 и 3 файла.
-  const order = (circulated: number) => {
-    const data = answered({ sent: true, createdBy: 9, importerId: 8, importerName: 'Пётр', clientName: 'ИП Сёмин', codePath: { 2: path(circulated), 3: path(circulated) } })
+  const order = (circulated: number, clientWaiting = 0) => {
+    const data = answered({ sent: true, createdBy: 9, importerId: 8, importerName: 'Пётр', clientName: 'ИП Сёмин', codePath: { 2: path(circulated, clientWaiting), 3: path(circulated) } })
     return { ...data, rows: data.rows.map((one) => one.sourceRow < 4 ? { ...one, stage: 'received' as const, marks: 10 } : one) }
   }
   const stage = (sourceRow: number) => tableRow(sourceRow).querySelector('td.mk-stage')?.textContent
   const bar = () => within(screen.getByRole('group', { name: 'Выбранные строки' }))
+  const bill = (extra: Partial<ClientShipment> = {}): ClientShipment => ({ id: 5, status: 'sent', note: '', rejectedBySystem: false, importerId: 8, importerName: 'Пётр', importerDeleted: false,
+    clientId: 3, clientName: 'ИП Сёмин', clientDeleted: false, codeCount: 10, createdAt: '2026-12-20T10:00:00Z', decidedAt: null,
+    items: [{ fileId: 12, fileName: 'заказ.xlsx', sourceRow: 2, name: 'Кеды', article: '', sizes: '', count: 10 }], ...extra })
+  // Коды загружены — появилась вкладка «Передачи».
+  const loaded = () => screen.findByRole('tab', { name: /^Передачи/ })
+  const recallButton = () => screen.getByRole('button', { name: 'Отозвать накладную № 5' }) as HTMLButtonElement
+  // Ввод в оборот и передача клиенту — в «Приёмке», по накладным: в заказе этих кнопок нет ни в строке, ни в панели.
+  const noActions = () => expect(screen.queryAllByRole('button', { name: /ввести в оборот|передать/i })).toEqual([])
 
-  it('перечитывание после действия не теряет несохранённую правку и выбор; потом сразу «Передать клиенту»', async () => {
-    const stockApi = vi.mocked(importerStockApi)
-    stockApi.stock.mockResolvedValue([row(2, { accepted: 10 }), row(3, { accepted: 10 }), row(2, { fileId: 99, accepted: 5 })])
-    saveFile.mockReturnValue(new Promise(() => {}))
-    const { user } = await openFile(order(0), importer)
-    const circulate = await screen.findByRole('button', { name: 'Ввести в оборот строку 1' })
-    expect((screen.getByRole('button', { name: 'Передать строку 1 клиенту' }) as HTMLButtonElement).disabled).toBe(true)
-    expect((circulate as HTMLButtonElement).disabled).toBe(false)
-    expect(screen.queryByRole('button', { name: 'Ввести в оборот строку 3' })).toBeNull()
-
-    await choose(user, 'Пол', 5, 'Мужской')
+  it('«Ввести в оборот» и «Передать клиенту» нет ни в строках, ни в панели «Выбрано» — и у не введённых, и у введённых кодов; статусы видны', async () => {
+    vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { accepted: 10 }), row(3, { circulated: 10 })])
+    const { user } = await openFile({ ...order(0), codePath: { 2: path(0), 3: path(10) } }, importer)
+    await loaded()
+    expect([stage(2), stage(3)]).toEqual(['У импортёра', 'Введено в оборот'])
+    expect([...tableRow(2).querySelectorAll('td.mk-ops a, td.mk-ops button')].map((one) => one.getAttribute('aria-label'))).toEqual(['Скачать коды строки 1'])
+    noActions()
     for (const n of [1, 2]) await user.click(screen.getByRole('checkbox', { name: `Выбрать строку ${n}` }))
-    // Ответ потерян, но действие нашлось по ключу — успех.
-    stockApi.circulate.mockRejectedValue(new Error('Failed to fetch'))
-    stockApi.circulateByKey.mockResolvedValue({ id: 1, kind: 'circulate', codeCount: 20, createdAt: '', items: [] })
-    stockApi.stock.mockResolvedValue([row(2, { circulated: 10 }), row(3, { circulated: 10 })])
-    file.mockResolvedValue(order(10))
-    await user.click(bar().getByRole('button', { name: 'Ввести в оборот' }))
-
-    await waitFor(() => expect(stage(2)).toBe('Введено в оборот'))
-    expect(stockApi.circulate.mock.calls[0][0]).toEqual([{ fileId: 12, sourceRow: 2, count: 10 }, { fileId: 12, sourceRow: 3, count: 10 }])
-    expect(stockApi.circulateByKey).toHaveBeenCalledWith(stockApi.circulate.mock.calls[0][1])
-    expect(screen.queryByText('Failed to fetch')).toBeNull()
-    expect(cellButton('Пол', 5).textContent).toBe('Мужской')
-
-    stockApi.handOver.mockRejectedValue(Object.assign(new Error('Кодов меньше'), { status: 409 }))
-    await waitFor(() => expect((bar().getByRole('button', { name: 'Передать клиенту' }) as HTMLButtonElement).disabled).toBe(false))
-    await user.click(bar().getByRole('button', { name: 'Передать клиенту' }))
-    expect(await screen.findByText('Кодов меньше')).toBeTruthy()
-    expect(stockApi.handOverByKey).not.toHaveBeenCalled()
+    expect(bar().getByRole('link', { name: 'Скачать' }).getAttribute('href')).toBe('/api/marking/files/12/codes.xlsx?rows=2,3')
+    noActions()
   })
 
-  it('чужой неотправленный заказ, коды которого он держит, — только просмотр с причиной, но ввод в оборот доступен', async () => {
+  it('чужой неотправленный заказ, коды которого он держит, — только просмотр с причиной; выбор строк и «Скачать» есть, действий нет', async () => {
     vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { accepted: 10 })])
-    await openFile({ ...order(0), sent: false, importerId: null, importerName: '' }, importer)
+    const { user } = await openFile({ ...order(0), sent: false, importerId: null, importerName: '' }, importer)
+    await loaded()
     expect(screen.getByText('Заказ ведёт другой сотрудник: только просмотр')).toBeTruthy()
-    expect((await screen.findByRole('button', { name: 'Ввести в оборот строку 1' }) as HTMLButtonElement).disabled).toBe(false)
-    expect(screen.queryByRole('button', { name: 'Удалить строку 3' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Удалить строку/ })).toBeNull()
+    await user.click(screen.getByRole('checkbox', { name: 'Выбрать строку 1' }))
+    expect(bar().getByRole('link', { name: 'Скачать' }).getAttribute('href')).toBe('/api/marking/files/12/codes.xlsx?rows=2')
+    expect(bar().getAllByRole('button').map((one) => one.getAttribute('aria-label'))).toEqual(['Снять выбор'])
+    noActions()
   })
 
   it('клиент вернул все коды — «Вернул клиент»; старая накладная с другим заказом — предупреждение при отзыве', async () => {
     vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { circulated: 10, returned: { boxes: null, count: 10, note: 'Брак', bySystem: false, at: '' } })])
     const item = { fileId: 12, fileName: 'заказ.xlsx', sourceRow: 3, name: 'Кеды', article: '', sizes: '', count: 10 }
-    vi.mocked(clientShipmentsApi.shipments).mockResolvedValue([{ id: 5, status: 'sent', note: '', rejectedBySystem: false, importerId: 8, importerName: 'Пётр', importerDeleted: false,
-      clientId: 3, clientName: 'ИП Сёмин', clientDeleted: false, codeCount: 40, createdAt: '2026-12-20T10:00:00Z', decidedAt: null, items: [item, { ...item, fileId: 99, count: 30 }] }])
+    vi.mocked(clientShipmentsApi.shipments).mockResolvedValue([bill({ codeCount: 40, items: [item, { ...item, fileId: 99, count: 30 }] })])
     file.mockResolvedValue(order(10))
     const user = userEvent.setup()
     render(<ConfirmProvider><MarkingPage user={importer} fileId={12} onLogout={() => undefined} /></ConfirmProvider>)
@@ -13502,85 +13593,34 @@ describe('MarkingPage: импортёр вводит в оборот и пере
     const panel = sidePanel('Передачи')
     expect(within(panel).getByText('10 кодов')).toBeTruthy()
     expect(within(panel).queryByRole('link')).toBeNull()
-    await user.click(within(panel).getByRole('button', { name: 'Отозвать накладную № 5' }))
+    await user.click(recallButton())
     expect(dialog('Отозвать накладную № 5?').textContent).toContain('вернутся и их коды, всего 40 кодов')
     await user.click(screen.getByRole('button', { name: 'Отозвать' }))
     await waitFor(() => expect(clientShipmentsApi.recall).toHaveBeenCalledWith(5))
-  })
-
-  // Кнопки строк (n — номер в таблице); окно подтверждения настоящее — виден его текст.
-  const circulateButton = (n: number) => screen.getByRole('button', { name: `Ввести в оборот строку ${n}` }) as HTMLButtonElement
-  const handOverButton = (n: number) => screen.getByRole('button', { name: `Передать строку ${n} клиенту` }) as HTMLButtonElement
-  const actions = () => screen.queryAllByRole('button', { name: /^(Ввести в оборот|Передать строку|Передать клиенту)/ }) as HTMLButtonElement[]
-  async function openWithConfirm(result: MarkingFile) {
-    file.mockResolvedValue(result)
-    const user = userEvent.setup()
-    render(<ConfirmProvider><MarkingPage user={importer} fileId={12} onLogout={() => undefined} /></ConfirmProvider>)
-    await screen.findByRole('grid')
-    return user
-  }
-  const answer = (user: Ev, title: string, button: string) => user.click(within(dialog(title)).getByRole('button', { name: button }))
-  const done = (kind: 'circulate' | 'handover') => ({ id: 1, kind, codeCount: 10, createdAt: '', items: [] })
-  const bill = (extra: Partial<ClientShipment>): ClientShipment => ({ id: 5, status: 'sent', note: '', rejectedBySystem: false, importerId: 8, importerName: 'Пётр', importerDeleted: false,
-    clientId: 3, clientName: 'ИП Сёмин', clientDeleted: false, codeCount: 10, createdAt: '2026-12-20T10:00:00Z', decidedAt: null,
-    items: [{ fileId: 12, fileName: 'заказ.xlsx', sourceRow: 2, name: 'Кеды', article: '', sizes: '', count: 10 }], ...extra })
-
-  it('в заказе нет клиента — окно предупреждает, что передачу не отозвать', async () => {
-    vi.mocked(importerStockApi).stock.mockResolvedValue([row(2, { circulated: 10 })])
-    const user = await openWithConfirm({ ...order(10), clientId: null, clientName: '' })
-    await waitFor(() => expect(handOverButton(1).disabled).toBe(false))
-    await user.click(handOverButton(1))
-    const text = dialog('Передать клиенту строку 1?').textContent
-    expect(text).toContain('Клиент в заказе не указан: коды сразу перейдут в «У клиента» — отменить это нельзя.')
-    expect(text).not.toContain('можно отозвать')
-  })
-
-  it.each<[string, boolean, string, string]>([
-    ['клиент без входа', true, 'Клиент не входит в систему, приёмки не будет: коды сразу перейдут в «У клиента» — отменить это нельзя.', 'можно отозвать'],
-    ['клиент со входом', false, 'Пока клиент не принял накладную, её можно отозвать.', 'приёмки не будет'],
-  ])('«Передать клиенту», %s — окно говорит, будет ли приёмка; из строки и из панели — одинаково', async (_, clientNoLogin, text, other) => {
-    const stockApi = vi.mocked(importerStockApi)
-    stockApi.stock.mockResolvedValue([row(2, { circulated: 10 })])
-    stockApi.handOver.mockResolvedValue(done('handover'))
-    const user = await openWithConfirm({ ...order(10), clientId: 3, clientNoLogin })
-    await waitFor(() => expect(handOverButton(1).disabled).toBe(false))
-
-    await user.click(handOverButton(1))
-    expect(dialog('Передать клиенту строку 1?').textContent).toContain(text)
-    expect(dialog('Передать клиенту строку 1?').textContent).not.toContain(other)
-    await answer(user, 'Передать клиенту строку 1?', 'Отмена')
-
-    await user.click(screen.getByRole('checkbox', { name: 'Выбрать строку 1' }))
-    await user.click(bar().getByRole('button', { name: 'Передать клиенту' }))
-    expect(dialog('Передать клиенту строк: 1?').textContent).toContain(text)
-    await answer(user, 'Передать клиенту строк: 1?', 'Передать')
-    await waitFor(() => expect(stockApi.handOver.mock.calls.map(([items]) => items)).toEqual([[{ fileId: 12, sourceRow: 2, count: 10 }]]))
   })
 
   // Кнопки «за клиента» — нанести и отправить логистике, в строках и в панели.
   const forClient = () => screen.queryAllByRole('button', { name: /^(Коды строки \d+ нанесены|Отправить строку \d+ логистике|Нанести|Отправить)$/ }).map((button) => button.getAttribute('aria-label') ?? button.textContent)
   const NO_LOGIN = 'Клиент ИП Сёмин не входит в систему: коды наносите и отправляете вы'
 
-  it('ведущий импортёр, клиент без входа: в строке, панели и «Передачах» сразу и работа за клиента, и ввод в оборот с передачей', async () => {
+  it('ведущий импортёр, клиент без входа: в строке и панели — работа за клиента, в «Передачах» — и его накладные клиенту, и передачи логистике', async () => {
     vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { accepted: 4, circulated: 6 })])
-    vi.mocked(clientShipmentsApi.shipments).mockResolvedValue([bill({ id: 5 })])
+    vi.mocked(clientShipmentsApi.shipments).mockResolvedValue([bill()])
     fileShipments.mockResolvedValue([{ id: 31, status: 'accepted', note: '', clientId: 3, clientName: 'ИП Сёмин', cargoId: 4, cargoName: 'Карго Восток', codeCount: 10, createdAt: '2026-12-18T10:00:00Z',
       decidedAt: '2026-12-19T10:00:00Z', rejectedBySystem: false, cargoDeleted: false, items: [{ fileId: 12, fileName: 'заказ.xlsx', sourceRow: 2, name: 'Кеды', article: '', sizes: '', count: 10 }] }])
     const { user } = await openFile({ ...order(6), createdBy: 5, clientId: 3, clientNoLogin: true, marksOpenedAt: '2026-12-14T10:00:00Z' }, importer)
-    await screen.findByRole('button', { name: 'Ввести в оборот строку 1' })
 
     expect([...tableRow(2).querySelectorAll('td.mk-ops a, td.mk-ops button')].map((one) => one.getAttribute('aria-label')))
-      .toEqual(['Скачать коды строки 1', 'Коды строки 1 нанесены', 'Отправить строку 1 логистике', 'Ввести в оборот строку 1', 'Передать строку 1 клиенту'])
-    expect(grid().classList.contains('mk-act-both')).toBe(true)
-
+      .toEqual(['Скачать коды строки 1', 'Коды строки 1 нанесены', 'Отправить строку 1 логистике'])
     await user.click(screen.getByRole('checkbox', { name: 'Выбрать строку 1' }))
-    for (const name of ['Нанести', 'Отправить', 'Ввести в оборот', 'Передать клиенту']) expect(bar().getByRole('button', { name })).toBeTruthy()
+    for (const name of ['Нанести', 'Отправить']) expect(bar().getByRole('button', { name })).toBeTruthy()
 
     const panel = sidePanel('Передачи')
     expect(within(panel).getByText(NO_LOGIN)).toBeTruthy()
-    expect(within(panel).getByRole('button', { name: 'Отозвать накладную № 5' })).toBeTruthy()
+    expect(await within(panel).findByRole('button', { name: 'Отозвать накладную № 5' })).toBeTruthy()
     expect(await within(panel).findByText('Карго Восток')).toBeTruthy()
     expect(shipments).not.toHaveBeenCalled()
+    noActions()
   })
 
   it.each<[string, User, number]>([
@@ -13588,121 +13628,43 @@ describe('MarkingPage: импортёр вводит в оборот и пере
   ])('заказ создал %s — кнопок «за клиента» нет, даже если клиент без входа', async (_, actor, createdBy) => {
     vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { accepted: 4, circulated: 6 })])
     const { user } = await openFile({ ...order(6), clientOrder: true, createdBy, clientId: 3, clientNoLogin: true, marksOpenedAt: '2026-12-14T10:00:00Z' }, actor)
-    if (actor === importer) await screen.findByRole('button', { name: 'Ввести в оборот строку 1' })
+    if (actor === importer) await loaded()
     await user.click(screen.getByRole('checkbox', { name: 'Выбрать строку 1' }))
     expect(bar().getByRole('link', { name: 'Скачать' })).toBeTruthy()
     expect(forClient()).toEqual([])
     expect(screen.queryByText(NO_LOGIN)).toBeNull()
   })
 
-  it('«Передать строку» — окно называет клиента и число кодов; отказ — запроса нет; согласие — все введённые коды, статус обновлён', async () => {
-    const stockApi = vi.mocked(importerStockApi)
-    stockApi.stock.mockResolvedValue([row(2, { accepted: 3, circulated: 7 })])
-    stockApi.handOver.mockResolvedValue(done('handover'))
-    const user = await openWithConfirm(order(7))
-    await waitFor(() => expect(handOverButton(1).disabled).toBe(false))
-    expect(stage(2)).toBe('Введено в оборот 7/10')
-
-    await user.click(handOverButton(1))
-    const text = dialog('Передать клиенту строку 1?').textContent
-    expect(text).toContain('1 строка, 7 кодов.')
-    expect(text).toContain('Клиент — «ИП Сёмин».')
-    expect(text).toContain('Останутся у вас, ещё не введены в оборот: 3 кода.')
-    expect(text).not.toContain('Клиент в заказе не указан')
-    await answer(user, 'Передать клиенту строку 1?', 'Отмена')
-    expect(stockApi.handOver).not.toHaveBeenCalled()
-
-    stockApi.stock.mockResolvedValue([row(2, { accepted: 3, clientWaiting: 7 })])
-    file.mockResolvedValue({ ...order(7), codePath: { 2: { ...path(7), clientWaiting: 7 } } })
-    await user.click(handOverButton(1))
-    await answer(user, 'Передать клиенту строку 1?', 'Передать')
-    await waitFor(() => expect(stage(2)).toBe('Передано клиенту 7/10'))
-    expect(stockApi.handOver.mock.calls).toEqual([[[{ fileId: 12, sourceRow: 2, count: 7 }], expect.stringMatching(/./)]])
-    await waitFor(() => expect(circulateButton(1).disabled).toBe(false))
-    expect(handOverButton(1).disabled).toBe(true)
-  })
-
-  it('панель, выбраны разные строки: уходит только подходящая, окно называет, сколько не войдёт и почему', async () => {
-    const stockApi = vi.mocked(importerStockApi)
-    stockApi.stock.mockResolvedValue([row(2, { accepted: 10 }), row(3, { circulated: 8 }), row(4, { handed: 6 })])
-    stockApi.handOver.mockResolvedValue(done('handover'))
-    stockApi.circulate.mockResolvedValue(done('circulate'))
-    const data = order(0)
-    // Коды есть и у третьей строки (4 в файле).
-    const user = await openWithConfirm({ ...data, rows: data.rows.map((one) => one.sourceRow === 4 ? { ...one, stage: 'received', marks: 10 } : one) })
-    await screen.findByRole('button', { name: 'Ввести в оборот строку 3' })
-    for (const n of [1, 2, 3]) await user.click(screen.getByRole('checkbox', { name: `Выбрать строку ${n}` }))
-
-    await user.click(bar().getByRole('button', { name: 'Передать клиенту' }))
-    const text = dialog('Передать клиенту строк: 1?').textContent
-    expect(text).toContain('1 строка, 8 кодов.')
-    expect(text).toContain('Не войдут: 1 — ещё не введены в оборот.')
-    expect(text).toContain('Не войдут: 1 — уже переданы.')
-    await answer(user, 'Передать клиенту строк: 1?', 'Передать')
-    await waitFor(() => expect(stockApi.handOver.mock.calls.map(([items]) => items)).toEqual([[{ fileId: 12, sourceRow: 3, count: 8 }]]))
-
-    // Коды перечитаны теми же — «Ввести в оборот» берёт только первую строку.
-    await waitFor(() => expect((bar().getByRole('button', { name: 'Ввести в оборот' }) as HTMLButtonElement).disabled).toBe(false))
-    await user.click(bar().getByRole('button', { name: 'Ввести в оборот' }))
-    expect(dialog('Ввести в оборот строк: 1?').textContent).toContain('Не войдут: 2 — уже в обороте.')
-    await answer(user, 'Ввести в оборот строк: 1?', 'Ввести в оборот')
-    await waitFor(() => expect(stockApi.circulate.mock.calls.map(([items]) => items)).toEqual([[{ fileId: 12, sourceRow: 2, count: 10 }]]))
-  })
-
-  it('ответ потерян и по ключу не нашлось — ошибка, коды перечитаны; повтор — с новым ключом', async () => {
-    const stockApi = vi.mocked(importerStockApi)
-    stockApi.stock.mockResolvedValue([row(2, { accepted: 10 })])
-    stockApi.circulate.mockRejectedValue(new Error('Нет связи'))
-    stockApi.circulateByKey.mockResolvedValue(null)
-    const { user } = await openFile(order(0), importer)
-    await user.click(await screen.findByRole('button', { name: 'Ввести в оборот строку 1' }))
-    expect(await screen.findByText('Нет связи')).toBeTruthy()
-    await waitFor(() => expect(circulateButton(1).disabled).toBe(false))
-    expect(stockApi.stock).toHaveBeenCalledTimes(2)
-    expect(screen.getByText('Нет связи')).toBeTruthy()
-
-    await user.click(circulateButton(1))
-    await waitFor(() => expect(stockApi.circulate).toHaveBeenCalledTimes(2))
-    const [first, second] = stockApi.circulate.mock.calls.map(([, key]) => key)
-    expect(first).toBeTruthy()
-    expect(second).toBeTruthy()
-    expect(second).not.toBe(first)
-  })
-
-  it('коды не загрузились — плашка с «Повторить», после повтора кнопки есть; упало перечитывание — кнопки недоступны', async () => {
-    const stockApi = vi.mocked(importerStockApi)
-    stockApi.stock.mockRejectedValueOnce(new Error('Сервер занят')).mockResolvedValueOnce([row(2, { accepted: 10 })]).mockRejectedValue(new Error('Сервер занят'))
-    stockApi.circulate.mockResolvedValue(done('circulate'))
-    const { user } = await openFile(order(0), importer)
+  it('коды не загрузились — плашка с «Повторить», после повтора они есть; упало перечитывание — плашка снова, отзыв недоступен', async () => {
+    const stock = vi.mocked(importerStockApi.stock)
+    stock.mockRejectedValueOnce(new Error('Сервер занят')).mockResolvedValueOnce([row(2, { circulated: 10 })]).mockRejectedValue(new Error('Сервер занят'))
+    vi.mocked(clientShipmentsApi.shipments).mockResolvedValue([bill()])
+    const { user } = await openFile(order(10), importer)
     const failed = async () => (await screen.findByText('Не удалось загрузить ваши коды: Сервер занят')).closest('[role="alert"]') as HTMLElement
     const alert = await failed()
-    expect(actions()).toEqual([])
+    expect(screen.queryByRole('tab', { name: /^Передачи/ })).toBeNull()
     await user.click(within(alert).getByRole('button', { name: 'Повторить' }))
-    await waitFor(() => expect(circulateButton(1).disabled).toBe(false))
+    await loaded()
     expect(screen.queryByText(/^Не удалось загрузить ваши коды/)).toBeNull()
 
-    await user.click(circulateButton(1))
+    sidePanel('Передачи')
+    await user.click(recallButton())
     await failed()
-    expect(actions().map((button) => button.disabled)).toEqual([true, true])
+    expect(recallButton().disabled).toBe(true)
   })
 
-  it('его кодов в заказе нет — ни кнопок (и в панели), ни вкладки «Передачи»', async () => {
+  it('его кодов в заказе нет — вкладки «Передачи» нет', async () => {
     vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { fileId: 99, accepted: 5 })])
-    const { user } = await openFile(order(0), importer)
+    await openFile(order(0), importer)
     await waitFor(() => expect(importerStockApi.stock).toHaveBeenCalledTimes(1))
-    await user.click(screen.getByRole('checkbox', { name: 'Выбрать строку 1' }))
-    expect(bar()).toBeTruthy()
-    expect(actions()).toEqual([])
+    await act(async () => {})
     expect(screen.queryByRole('tab', { name: /^Передачи/ })).toBeNull()
   })
 
-  it.each(['admin', 'moderator', 'client', 'cargo'] as const)('%s — ни кнопок, ни запроса кодов импортёра', async (role) => {
-    // Ответь сервер кодами — кнопок всё равно быть не должно.
-    vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { accepted: 10 })])
+  it.each(['admin', 'moderator', 'client', 'cargo'] as const)('%s — запроса кодов импортёра нет', async (role) => {
     vi.mocked(importerShipmentsApi.stock).mockResolvedValue([])
     await openFile(order(0), { ...admin, id: 9, role })
     await act(async () => {})
-    expect(actions()).toEqual([])
     expect(importerStockApi.stock).not.toHaveBeenCalled()
   })
 
@@ -13710,10 +13672,10 @@ describe('MarkingPage: импортёр вводит в оборот и пере
     const bills = vi.mocked(clientShipmentsApi.shipments)
     const rejected = bill({ id: 4, status: 'rejected', note: 'Не тот цвет', decidedAt: '2026-12-20T12:00:00Z' })
     vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { circulated: 10 })])
-    bills.mockResolvedValue([bill({}), rejected])
+    bills.mockResolvedValue([bill(), rejected])
     vi.mocked(clientShipmentsApi.recall).mockRejectedValue(Object.assign(new Error('Клиент уже принял накладную'), { status: 409 }))
     const { user } = await openFile(order(10), importer)
-    await screen.findByRole('button', { name: 'Передать строку 1 клиенту' })
+    await loaded()
     const panel = sidePanel('Передачи')
     const recalls = () => within(panel).queryAllByRole('button', { name: /^Отозвать накладную/ }).map((button) => button.getAttribute('aria-label'))
     expect(recalls()).toEqual(['Отозвать накладную № 5'])
@@ -13721,44 +13683,38 @@ describe('MarkingPage: импортёр вводит в оборот и пере
     expect(within(panel).queryByText('Скачать накладную')).toBeNull()
 
     bills.mockResolvedValue([bill({ status: 'accepted', decidedAt: '2026-12-20T13:00:00Z' }), rejected])
-    await user.click(within(panel).getByRole('button', { name: 'Отозвать накладную № 5' }))
+    await user.click(recallButton())
     expect(await screen.findByText('Клиент уже принял накладную')).toBeTruthy()
     await waitFor(() => expect(recalls()).toEqual([]))
     expect(importerStockApi.stock).toHaveBeenCalledTimes(2)
     expect(file).toHaveBeenCalledTimes(2)
   })
 
-  it('пока действие идёт — обе кнопки недоступны у всех строк, потом снова доступны', async () => {
-    const stockApi = vi.mocked(importerStockApi)
-    stockApi.stock.mockResolvedValue([row(2, { accepted: 5, circulated: 5 }), row(3, { accepted: 5, circulated: 5 })])
+  it('отзыв накладной: пока идёт — кнопка недоступна; перечитывание не теряет несохранённую правку и выбор, «Отменить правку» возвращает ячейку, а не статус', async () => {
+    const stock = vi.mocked(importerStockApi.stock)
+    stock.mockResolvedValue([row(2, { clientWaiting: 10 })])
+    vi.mocked(clientShipmentsApi.shipments).mockResolvedValue([bill()])
     let finish = () => {}
-    stockApi.circulate.mockReturnValue(new Promise((resolve) => { finish = () => resolve(done('circulate')) }))
-    const { user } = await openFile(order(5), importer)
-    await screen.findByRole('button', { name: 'Ввести в оборот строку 1' })
-    const disabled = () => [circulateButton(1), handOverButton(1), circulateButton(2), handOverButton(2)].map((button) => button.disabled)
-    expect(disabled()).toEqual([false, false, false, false])
-    await user.click(circulateButton(1))
-    await waitFor(() => expect(disabled()).toEqual([true, true, true, true]))
-    await act(async () => finish())
-    await waitFor(() => expect(disabled()).toEqual([false, false, false, false]))
-  })
-
-  it('«Отменить правку» после ввода в оборот возвращает ячейку, а статус строки остаётся «Введено в оборот»', async () => {
-    const stockApi = vi.mocked(importerStockApi)
-    stockApi.stock.mockResolvedValue([row(2, { accepted: 10 })])
-    stockApi.circulate.mockResolvedValue(done('circulate'))
-    const { user } = await openFile(order(0), importer)
-    await screen.findByRole('button', { name: 'Ввести в оборот строку 1' })
-    expect(stage(2)).toBe('У импортёра')
+    vi.mocked(clientShipmentsApi.recall).mockReturnValue(new Promise((resolve) => { finish = () => resolve(undefined as never) }))
+    saveFile.mockReturnValue(new Promise(() => {}))
+    const { user } = await openFile(order(10, 10), importer)
+    await loaded()
+    expect(stage(2)).toBe('Передано клиенту')
     expect(cellButton('Пол', 5).textContent).toBe('Женский')
     await choose(user, 'Пол', 5, 'Мужской')
-    expect(cellButton('Пол', 5).textContent).toBe('Мужской')
+    await user.click(screen.getByRole('checkbox', { name: 'Выбрать строку 1' }))
 
-    stockApi.stock.mockResolvedValue([row(2, { circulated: 10 })])
+    sidePanel('Передачи')
+    await user.click(recallButton())
+    expect(recallButton().disabled).toBe(true)
+    stock.mockResolvedValue([row(2, { circulated: 10 })])
+    vi.mocked(clientShipmentsApi.shipments).mockResolvedValue([])
     file.mockResolvedValue(order(10))
-    await user.click(circulateButton(1))
+    await act(async () => finish())
+
     await waitFor(() => expect(stage(2)).toBe('Введено в оборот'))
-    await waitFor(() => expect(handOverButton(1).disabled).toBe(false))
+    expect(cellButton('Пол', 5).textContent).toBe('Мужской')
+    expect((screen.getByRole('checkbox', { name: 'Выбрать строку 1' }) as HTMLInputElement).checked).toBe(true)
 
     await user.click(screen.getByRole('button', { name: 'Отменить правку' }))
     expect(cellButton('Пол', 5).textContent).toBe('Женский')

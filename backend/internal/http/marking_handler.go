@@ -61,7 +61,7 @@ func markingError(c *gin.Context, err error) {
 }
 
 // markingClient — запрос клиента или поставщика (repository.OrderAuthorRole): им не отдаются поля правила маркировок
-// и «Наименование», а коды строк — только после «Открыть клиенту».
+// и «Наименование», а коды строк — только открытые ему (решение есть у каждой строки заказа).
 func markingClient(c *gin.Context) bool { return repository.OrderAuthorRole(currentUser(c).Role) }
 
 // markingView — ответ «файл» (marking.FileView); клиенту — без полей правила и «Наименования», а маркировки — только
@@ -407,21 +407,6 @@ func (s *Server) setMarkingStages(c *gin.Context) {
 		return
 	}
 	view, err := s.marking.SetStages(c.Request.Context(), id, input.Rows, input.All, input.Stage, input.Note)
-	if err != nil {
-		markingError(c, err)
-		return
-	}
-	markingView(c, http.StatusOK, view)
-}
-
-// openMarkingMarks — открыть клиенту маркировки его заказа: ответ — файл; не у всех строк есть маркировка или отказ —
-// 400; заказ сотрудника без клиента, заказ клиента не на модерации или изменился во время записи — 409.
-func (s *Server) openMarkingMarks(c *gin.Context) {
-	id, ok := nctID(c)
-	if !ok {
-		return
-	}
-	view, err := s.marking.OpenMarks(c.Request.Context(), id)
 	if err != nil {
 		markingError(c, err)
 		return

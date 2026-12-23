@@ -203,11 +203,23 @@ func (r *markingRepository) MarkingImporterShipmentByKey(_ context.Context, carg
 	return repository.MarkingImporterShipment{}, repository.ErrNotFound
 }
 
+// MarkingImporterShipments — как в репозитории: Progress — только здесь, у принятой — по строке на позицию (числа — в
+// тесте репозитория), у остальных — пустой.
 func (r *markingRepository) MarkingImporterShipments(_ context.Context, importerID int64) ([]repository.MarkingImporterShipment, error) {
 	shipments := []repository.MarkingImporterShipment{}
 	for i := len(r.importerShipments); i > 0; i-- {
 		shipment, ok := r.importerShipment(int64(i))
 		if ok && shipment.ImporterID == importerID {
+			shipment.Progress = []repository.MarkingImporterProgress{}
+			var items []repository.MarkingShipmentItem
+			if err := json.Unmarshal(shipment.Items, &items); err != nil {
+				return nil, err
+			}
+			for _, item := range items {
+				if shipment.Status == repository.MarkingShipmentAccepted {
+					shipment.Progress = append(shipment.Progress, repository.MarkingImporterProgress{FileID: item.FileID, SourceRow: item.SourceRow})
+				}
+			}
 			shipments = append(shipments, shipment)
 		}
 	}
@@ -354,8 +366,9 @@ func (r *markingRepository) MarkingImporterShipmentCodes(_ context.Context, id i
 	return codes, nil
 }
 
-// importerShipmentKeys, cargoStockKeys — ключи ответов по контракту.
+// importerShipmentKeys, importerProgressKeys, cargoStockKeys — ключи ответов по контракту; progress — только в списке импортёра.
 var (
+	importerProgressKeys = []string{"accepted", "circulated", "clientAccepts", "clientName", "clientWaiting", "fileId", "handed", "returned", "sourceRow"}
 	importerShipmentKeys = []string{"cargoDeleted", "cargoId", "cargoName", "changedAt", "codeCount", "createdAt", "decidedAt", "id", "importerDeleted", "importerId",
 		"importerName", "items", "note", "rejectedBySystem", "status", "undoable"}
 	cargoStockKeys = []string{"accepted", "acceptedBy", "article", "atCargo", "clientName", "fileCreatedAt", "fileId", "fileName", "name", "sent", "sentTo", "sizes", "sourceRow"}
@@ -399,9 +412,10 @@ func decodeImporterShipment(t *testing.T, response *httptest.ResponseRecorder, c
 	return decodeImporterShipmentJSON(t, response.Body.Bytes())
 }
 
-func decodeImporterShipmentJSON(t *testing.T, raw []byte) importerShipmentResponse {
+// decodeImporterShipmentJSON — передача с ключами importerShipmentKeys и extra.
+func decodeImporterShipmentJSON(t *testing.T, raw []byte, extra ...string) importerShipmentResponse {
 	t.Helper()
-	if keys := jsonKeys(t, raw); !slices.Equal(keys, importerShipmentKeys) {
+	if keys := jsonKeys(t, raw); !slices.Equal(keys, slices.Sorted(slices.Values(slices.Concat(importerShipmentKeys, extra)))) {
 		t.Errorf("ключи передачи импортёру %v", keys)
 	}
 	var items struct {
@@ -427,7 +441,8 @@ func shipToImporter(t *testing.T, repo *markingRepository, id, importer int64, i
 	return decodeImporterShipment(t, response, http.StatusCreated).ID
 }
 
-// importerShipmentList — GET /api/marking/importer-shipments от server: 200, передачи по контракту.
+// importerShipmentList — GET /api/marking/importer-shipments от server: 200, передачи по контракту, у каждой progress (не
+// принята — [], а не null).
 func importerShipmentList(t *testing.T, server *Server) []importerShipmentResponse {
 	t.Helper()
 	response := markingGet(server, "/api/marking/importer-shipments")
@@ -439,7 +454,20 @@ func importerShipmentList(t *testing.T, server *Server) []importerShipmentRespon
 	}
 	out := []importerShipmentResponse{}
 	for _, raw := range body.Shipments {
-		out = append(out, decodeImporterShipmentJSON(t, raw))
+		shipment := decodeImporterShipmentJSON(t, raw, "progress")
+		var progress struct {
+			Progress []json.RawMessage `json:"progress"`
+		}
+		json.Unmarshal(raw, &progress)
+		if progress.Progress == nil || (len(progress.Progress) > 0) != (shipment.Status == repository.MarkingShipmentAccepted) {
+			t.Errorf("progress передачи %s: %s", shipment.Status, raw)
+		}
+		for _, row := range progress.Progress {
+			if keys := jsonKeys(t, row); !slices.Equal(keys, importerProgressKeys) {
+				t.Errorf("ключи progress %v", keys)
+			}
+		}
+		out = append(out, shipment)
 	}
 	return out
 }

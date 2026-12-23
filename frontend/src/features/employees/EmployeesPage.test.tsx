@@ -70,6 +70,25 @@ describe('EmployeesPage, доступ к разделам', () => {
   })
 })
 
+describe('EmployeesPage, компания импортёра', () => {
+  it('поле «Компания» в правке — у импортёра, у другой роли нет; правка уходит в PATCH', async () => {
+    vi.mocked(employeesApi.list).mockResolvedValue([{ ...employee(2, 'importer'), company: 'Восток' }, employee(3, 'invoicer')])
+    render(<EmployeesPage user={admin} onLogout={() => {}} />)
+    const other = await rowOf('user3@example.com')
+    fireEvent.click(within(other).getByRole('button', { name: 'Изменить' }))
+    expect(within(other).getByLabelText('Имя')).toBeTruthy()
+    expect(within(other).queryByLabelText('Компания')).toBeNull()
+
+    const row = await rowOf('user2@example.com')
+    fireEvent.click(within(row).getByRole('button', { name: 'Изменить' }))
+    const company = within(row).getByLabelText('Компания') as HTMLInputElement
+    expect(company.value).toBe('Восток')
+    fireEvent.change(company, { target: { value: ' Запад ' } })
+    fireEvent.click(within(row).getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(employeesApi.update).toHaveBeenCalledWith(2, { name: 'Сотрудник 2', email: 'user2@example.com', company: 'Запад' }))
+  })
+})
+
 describe('EmployeesPage, смена роли и блокировка', () => {
   const PENDING = 'Накладные, которые ждут приёмки этим сотрудником, отклонятся, а коды вернутся отправителю.'
   const roleOf = async (id: number) => await screen.findByLabelText(`Роль user${id}@example.com`) as HTMLSelectElement

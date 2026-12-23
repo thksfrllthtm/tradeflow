@@ -12,6 +12,11 @@ export type CargoStockRow = { fileId: number; fileName: string; fileCreatedAt: s
 export type Importer = { id: number; name: string }
 // Строка передачи, приехавшая не вся: boxes — неприехавшие коробки, пусто — не приехала вся строка.
 export type MissingRow = { fileId: number; sourceRow: number; boxes: string[] }
+// Где сейчас принятые коды этой накладной по строке заказа: accepted — у импортёра, не в обороте; circulated — в обороте, клиенту
+// не переданы; clientWaiting — переданы и ждут приёмки клиентом; handed — у клиента. clientName — клиент заказа (не указан —
+// пусто), clientAccepts — есть кому принять (нет — переданные коды сразу «У клиента»), returned — что вернул клиент, пока эти
+// коды не переданы снова.
+export type BillProgress = { fileId: number; sourceRow: number; accepted: number; circulated: number; clientWaiting: number; handed: number; clientName: string; clientAccepts: boolean; returned: ReturnedCodes | null }
 export type ImporterShipment = {
   id: number
   status: ShipmentStatus
@@ -33,6 +38,8 @@ export type ImporterShipment = {
   changedAt?: string | null
   // Импортёр может отменить приёмку (undo); логисту и у старого сервера поля нет.
   undoable?: boolean
+  // Только импортёру: ход принятой накладной (не принята — пусто); логисту и у старого сервера поля нет.
+  progress?: BillProgress[] | null
   items: ShipmentItem[]
 }
 

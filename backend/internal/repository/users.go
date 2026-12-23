@@ -33,7 +33,12 @@ func (r *Repository) CreateUser(ctx context.Context, email, passwordHash string,
 }
 
 func (r *Repository) CreateUserWithRole(ctx context.Context, email, passwordHash, name, role string) (User, error) {
-	user := User{Name: strings.TrimSpace(name), Email: normalizeEmail(email), PasswordHash: passwordHash, Role: role}
+	return r.CreateEmployee(ctx, User{Name: name, Email: email, PasswordHash: passwordHash, Role: role})
+}
+
+// CreateEmployee создаёт сотрудника со всеми полями user (в том числе Company) одной записью.
+func (r *Repository) CreateEmployee(ctx context.Context, user User) (User, error) {
+	user.Name, user.Email = strings.TrimSpace(user.Name), normalizeEmail(user.Email)
 	if err := r.db.WithContext(ctx).Create(&user).Error; err != nil {
 		return User{}, err
 	}
@@ -211,12 +216,12 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 		}
 		// Передачи карго импортёрам (миграция 000090) — так же. Ждущие приёмки удаляемым импортёром отклоняются системой,
 		// коды возвращаются к карго; ждущих от удаляемого карго здесь нет (markingCodesHeld). Имена удалённых карго и
-		// импортёра сохраняются один раз; ключ запроса удалённого карго обнуляется (уникален по cargo_id, request_key).
+		// импортёра (у него — компания, markingImporterName) сохраняются один раз; ключ запроса удалённого карго обнуляется (уникален по cargo_id, request_key).
 		if err := rejectImporterShipments(tx, id, "Импортёр удалён"); err != nil {
 			return err
 		}
 		for _, column := range []string{"cargo", "importer"} {
-			if err := tx.Exec(`UPDATE marking_importer_shipments SET `+column+`_deleted_name = (SELECT COALESCE(NULLIF(name, ''), email) FROM users WHERE id = ?)
+			if err := tx.Exec(`UPDATE marking_importer_shipments SET `+column+`_deleted_name = (SELECT COALESCE(`+markingImporterName("users")+`) FROM users WHERE id = ?)
 				WHERE `+column+`_id = ? AND `+column+`_deleted_name IS NULL`, id, id).Error; err != nil {
 				return err
 			}
@@ -229,7 +234,7 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 		}
 		// Операции импортёра — ввод в оборот и передача клиенту (миграция 000092) — так же: имя сохраняется один раз,
 		// importer_id — наследник, ключ запроса обнуляется (уникален по importer_id, kind, request_key).
-		if err := tx.Exec(`UPDATE marking_importer_operations SET importer_deleted_name = (SELECT COALESCE(NULLIF(name, ''), email) FROM users WHERE id = ?)
+		if err := tx.Exec(`UPDATE marking_importer_operations SET importer_deleted_name = (SELECT COALESCE(`+markingImporterName("users")+`) FROM users WHERE id = ?)
 			WHERE importer_id = ? AND importer_deleted_name IS NULL`, id, id).Error; err != nil {
 			return err
 		}
@@ -249,7 +254,7 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 		}
 		for _, column := range []string{"client", "importer"} {
 			if err := tx.Exec(`UPDATE marking_client_shipments SET `+column+`_id = ?,
-				`+column+`_deleted_name = COALESCE(`+column+`_deleted_name, (SELECT COALESCE(NULLIF(name, ''), email) FROM users WHERE id = ?))
+				`+column+`_deleted_name = COALESCE(`+column+`_deleted_name, (SELECT COALESCE(`+markingImporterName("users")+`) FROM users WHERE id = ?))
 				WHERE `+column+`_id = ?`, heirID, id, id).Error; err != nil {
 				return err
 			}
@@ -266,7 +271,7 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 	return moved, err
 }
 
-// UpdateUser changes only the given columns (role, name, email, password_hash, disabled_at). Смена роли, когда за
+// UpdateUser changes only the given columns (role, name, company, email, password_hash, disabled_at). Смена роли, когда за
 // сотрудником в прежней роли коды маркировки, которых он в новой лишится (markingCodesHeld), — *MarkingCodesHeldError,
 // ничего не изменено: он не увидит их и не передаст дальше; блокировки — как в DeleteUser (заказы, потом сотрудник, потом его передачи). Ждущие его
 // приёмки передачи — не за ним и смене роли не мешают. Отключить можно всегда. Карго, которого этим

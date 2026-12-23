@@ -1,7 +1,7 @@
 import { plural } from '@/shared/lib/plural'
 import { User } from '@/shared/types/user'
 import type { CargoStockRow } from './importerShipmentsApi'
-import { MarkingFileSummary, MarkingRow } from './markingApi'
+import { MarkingFile, MarkingFileSummary, MarkingRow } from './markingApi'
 import { rowMatches } from './markingGroups'
 import { Shipment, itemState } from './shipmentsApi'
 
@@ -98,7 +98,7 @@ const STATUSES: Record<OrderStatus, { tone: string; label: string }> = {
 }
 
 // Черновик: не отправлен на модерацию, не возвращён на доработку и ещё не прошёл маркировку: заказ сотрудника получает
-// коды и без отправки — у каждой строки маркировка или отказ, хоть одна маркировка (как для «Открыть клиенту»).
+// коды и без отправки — у каждой строки маркировка или отказ, хоть одна маркировка.
 export const orderDraft = (item: Pick<MarkingFileSummary, 'returnedAt' | 'sent' | 'rows' | 'received' | 'rejected'>) =>
   item.sent === 0 && item.returnedAt === null && !allMarked(item)
 
@@ -123,6 +123,13 @@ export function pageOrder(rows: MarkingRow[], sent: boolean, returnedAt: string 
   }
 }
 
+// Пора ли маркировкам файла быть открытыми клиенту — как решает сервер (markingMarksReady): у каждой строки маркировка или
+// отказ, хоть одна маркировка; заказ клиента или поставщика — отправлен, заказ сотрудника — с клиентом и не на доработке.
+export function marksReady(file: Pick<MarkingFile, 'clientOrder' | 'sent' | 'clientId' | 'returnedAt'>, rows: MarkingRow[]): boolean {
+  return allMarked(pageOrder(rows, file.sent, file.returnedAt, 0))
+    && (file.clientOrder ? file.sent : file.clientId !== null && (file.sent || file.returnedAt === null))
+}
+
 // Плашки «Внимание» (tip — подсказка при наведении); пустой список — всё в порядке. foreign — чужой заказ клиента
 // (см. orderStatus): только отклонённые, для справки, какие строки без кодов. stage — этап (индекс STAGE_TITLES), на котором ход.
 export function orderAttention(item: Pick<MarkingFileSummary, 'waiting' | 'ask' | 'remarks' | 'rejected' | 'aiSkipped'>, foreign = false): { label: string; tip?: string; stage?: number }[] {
@@ -138,39 +145,24 @@ export function orderAttention(item: Pick<MarkingFileSummary, 'waiting' | 'ask' 
 // Кто смотрит список.
 export type Viewer = Pick<User, 'id' | 'role'>
 
-// Поля заказа для orderSteps: строка списка или заказ страницы (там коды у импортёра — не в счёт).
-type Stepped = Order & Pick<MarkingFileSummary, 'ask' | 'remarks' | 'createdBy' | 'importerId' | 'clientId' | 'marksOpened' | 'clientNoLogin'>
-  & Partial<Pick<MarkingFileSummary, 'holdsCodes' | 'importerPart' | 'circulatedPart' | 'handedPart' | 'clientWaiting'>>
+// Поля заказа для orderSteps: строка списка или заказ страницы.
+type Stepped = Order & Pick<MarkingFileSummary, 'ask' | 'remarks' | 'createdBy' | 'importerId' | 'marksOpened' | 'clientNoLogin'>
 
 // Что с заказом делать сейчас именно этому человеку — по порядку работы; пусто — ход не его. Подписи вопросов, замечаний
 // и отказов — те же, что у плашек orderAttention. Владелец кодов — клиент или поставщик (чужих заказов в их списке нет, кроме
 // созданных для клиента сотрудником); за клиента без входа (clientNoLogin) коды наносит и отправляет сотрудник, который ведёт заказ.
+// Ввод в оборот и передача клиенту — не здесь: их импортёр делает по накладным в «Приёмке» (importerBill).
 export function orderSteps(item: Stepped, { id, role }: Viewer): { label: string; tip?: string; stage?: number }[] {
   const steps: { label: string; tip?: string; stage?: number }[] = []
-  const admin = role === 'admin', owner = role === 'client' || role === 'supplier', author = item.createdBy === id
+  const owner = role === 'client' || role === 'supplier', author = item.createdBy === id
   // Может править таблицу: клиент и поставщик — свой неотправленный, импортёр — свой или взятый и отправленный, прочие — свой.
-  const edits = owner ? author && item.sent === 0 : admin || author || role === 'importer' && item.importerId === id && item.sent > 0
+  const edits = owner ? author && item.sent === 0 : role === 'admin' || author || role === 'importer' && item.importerId === id && item.sent > 0
   if (edits) steps.push(...orderAttention({ ...item, aiSkipped: false }))
   if (author && orderReturned(item)) steps.push({ label: 'Исправьте и отправьте снова' })
-  // Возвращённый заказ клиента или поставщика сервер не откроет, пока его не отправят снова, а заказ сотрудника — откроет.
-  // ponytail: заказ сотрудника виден по автору (сам зритель, ведущий импортёр) и клиенту без входа; возвращённый заказ другого
-  // сотрудника от заказа поставщика не отличить — шага нет; понадобится — признак автора с сервера.
-  const byStaff = author || item.importerId !== null && item.importerId === item.createdBy || item.clientNoLogin
-  if (edits && (admin || role === 'importer') && allMarked(item) && !item.marksOpened && item.clientId !== null && (!orderReturned(item) || byStaff)) steps.push({ label: 'Откройте маркировки' })
   if (item.marksOpened && (owner || edits && item.clientNoLogin)) {
     if (item.received > item.applied) steps.push({ label: `Нанесите коды: ${item.received - item.applied}`, stage: 4 })
     // shipped — строки, ушедшие целиком: ушедшие частично (shippedPart) остаются в разнице.
     if (item.applied > item.shipped) steps.push({ label: `Отправьте логистике: ${item.applied - item.shipped}`, stage: 5 })
-  }
-  if (role === 'importer' && item.holdsCodes) {
-    // Дальше прошло меньше строк целиком или меньше начатых строк — есть что делать.
-    // ponytail: строка, где и предыдущий, и следующий шаг пройдены частично, считается сделанной: сколько в ней кодов,
-    // список не знает; понадобится точность — счётчик с сервера.
-    // ponytail: счётчики — по всему заказу, а holdsCodes — по самому импортёру: если коды заказа у двух импортёров, шаг (и жёлтая
-    // ячейка) может показаться тому, кто своё уже сделал; точность — счётчики по кодам импортёра с сервера.
-    const { importer, importerPart = 0, circulated, circulatedPart = 0, handed, handedPart = 0, clientWaiting: waiting = 0 } = item
-    if (importer > circulated || importer + importerPart > circulated + circulatedPart) steps.push({ label: 'Введите в оборот', stage: 8 })
-    if (circulated > handed + waiting || circulated + circulatedPart > handed + handedPart + waiting) steps.push({ label: 'Передайте клиенту', stage: 9 })
   }
   return steps
 }

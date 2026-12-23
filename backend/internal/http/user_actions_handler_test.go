@@ -8,7 +8,11 @@ import (
 	"github.com/east-trans-logistic/import-calculator/backend/internal/config"
 )
 
-// Каждый маршрут-изменение либо подписан для журнала, либо явно не пишется; в списках нет удалённых маршрутов.
+// removedRoutes — удалённые маршруты, чьи подписи остаются: по ним в журнале показываются прежние записи.
+var removedRoutes = map[string]bool{"POST /api/marking/files/:id/open-marks": true}
+
+// Каждый маршрут-изменение либо подписан для журнала, либо явно не пишется; удалённых маршрутов в списках нет, кроме
+// removedRoutes.
 func TestEveryChangeRouteIsClassified(t *testing.T) {
 	server := NewServer(nil, config.Config{SessionCookieName: "test_session", SessionTTL: time.Hour})
 	routes := map[string]bool{}
@@ -24,8 +28,8 @@ func TestEveryChangeRouteIsClassified(t *testing.T) {
 		}
 	}
 	for key := range actionLabels {
-		if !routes[key] {
-			t.Errorf("actionLabels: маршрута %s нет", key)
+		if routes[key] == removedRoutes[key] {
+			t.Errorf("actionLabels: маршрута %s нет или он не удалён (removedRoutes)", key)
 		}
 	}
 	for key := range notRecorded {

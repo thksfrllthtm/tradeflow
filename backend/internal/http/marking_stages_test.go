@@ -484,19 +484,13 @@ func TestMarkingStagesSheetChange(t *testing.T) {
 // Коды строки: клиент-владелец читает (и заказ на модерации), но только открытые ему (до открытия — пустой массив), посторонний — 404, строка без кодов — пустой массив, номер
 // не число — 400.
 func TestMarkingRowCodes(t *testing.T) {
-	repo, id := sentOrder(t)
-	admin := as(repo, 5, repository.RoleAdmin)
-	if response := stagesPut(admin, id, `{"rows":[2],"stage":"received"}`); response.Code != http.StatusOK {
-		t.Fatalf("выдача: %d %s", response.Code, response.Body.String())
-	}
+	repo, id := pendingOrder(t)
 	client := as(repo, 1, repository.RoleClient)
-	if codes := rowCodes(t, client, id, 2); len(codes) != 0 {
+	if codes := rowCodes(t, client, id, 5); len(codes) != 0 {
 		t.Errorf("клиент до открытия: %v", codes)
 	}
-	if response := markingSend(admin, http.MethodPost, markingPath(id)+"/open-marks", ""); response.Code != http.StatusOK {
-		t.Fatalf("открытие: %d %s", response.Code, response.Body.String())
-	}
-	if codes := rowCodes(t, client, id, 2); len(codes) != 1 || len(codes[0]) != 31 {
+	decodeMarks(t, resolveLast(as(repo, 5, repository.RoleAdmin), id))
+	if codes := rowCodes(t, client, id, 5); len(codes) != 6 || len(codes[0]) != 31 {
 		t.Errorf("клиент: %v", codes)
 	}
 	if response := markingGet(client, markingPath(id)+"/marks/3"); response.Code != http.StatusOK || response.Body.String() != `{"codes":[]}` {
@@ -506,7 +500,7 @@ func TestMarkingRowCodes(t *testing.T) {
 		t.Errorf("не число: %d %s", response.Code, response.Body.String())
 	}
 	for _, server := range []*Server{as(repo, 9, repository.RoleClient), as(repo, 4, repository.RoleModerator)} {
-		if response := markingGet(server, markingPath(id)+"/marks/2"); response.Code != http.StatusNotFound {
+		if response := markingGet(server, markingPath(id)+"/marks/5"); response.Code != http.StatusNotFound {
 			t.Errorf("посторонний: %d %s", response.Code, response.Body.String())
 		}
 	}
@@ -594,9 +588,9 @@ func TestMarkingStagesClientNewRow(t *testing.T) {
 	}
 }
 
-// openMarks — «Открыть клиенту».
-func openMarks(server *Server, id int64) *httptest.ResponseRecorder {
-	return markingSend(server, http.MethodPost, markingPath(id)+"/open-marks", "")
+// resolveLast — отказ последней строке без решения, 7 (pendingOrder, staffOrder): после него маркировки открываются сами.
+func resolveLast(server *Server, id int64) *httptest.ResponseRecorder {
+	return stagesPut(server, id, `{"rows":[7],"stage":"rejected","note":"нет пар"}`)
 }
 
 // marksResponse — часть ответа «файл» о маркировках.
@@ -626,16 +620,24 @@ func decodeMarks(t *testing.T, response *httptest.ResponseRecorder) marksRespons
 	return out
 }
 
-// markedOrder — отправленный заказ клиента 1, который ведёт импортер 2 (сотрудники — assigneeSetup, администратор — 5):
-// строка 5 получила 6 кодов, строка 6 — 4, строка 7 отклонена («нет пар»); клиенту не открыт.
+// markedOrder — pendingOrder, где строка 7 отклонена («нет пар»): решение есть у каждой строки, клиенту открыт.
 func markedOrder(t *testing.T) (*markingRepository, int64) {
+	t.Helper()
+	repo, id := pendingOrder(t)
+	if view := decodeMarks(t, resolveLast(as(repo, 2, repository.RoleImporter), id)); view.MarksOpenedAt == nil {
+		t.Fatal("маркировки не открылись")
+	}
+	return repo, id
+}
+
+// pendingOrder — отправленный заказ клиента 1, который ведёт импортер 2 (сотрудники — assigneeSetup, администратор — 5):
+// строка 5 получила 6 кодов, строка 6 — 4, строка 7 без решения; клиенту не открыт.
+func pendingOrder(t *testing.T) (*markingRepository, int64) {
 	t.Helper()
 	repo, _ := assigneeSetup(t)
 	id := addFile(t, repo, "заказ.xlsx", stagesRowsJSON(t), "")
 	repo.files[id].SentCount, repo.files[id].AssigneeID = 3, new(int64(2))
-	for _, body := range []string{`{"rows":[5,6],"stage":"received"}`, `{"rows":[7],"stage":"rejected","note":"нет пар"}`} {
-		decodeFile(t, stagesPut(as(repo, 2, repository.RoleImporter), id, body), http.StatusOK)
-	}
+	decodeFile(t, stagesPut(as(repo, 2, repository.RoleImporter), id, `{"rows":[5,6],"stage":"received"}`), http.StatusOK)
 	if len(repo.codes) != 10 {
 		t.Fatalf("кодов %d", len(repo.codes))
 	}
@@ -676,145 +678,79 @@ func noMarks(t *testing.T, name string, repo *markingRepository, id int64) {
 	}
 }
 
-// До открытия клиент видит полученные строки «на обработке», без числа и кодов, отклонённую — с причиной, а импортер
-// заказа и администратор — всё; после открытия клиент видит то же, что они. Повторное открытие — 200, время прежнее.
-func TestMarkingOpenMarks(t *testing.T) {
-	repo, id := markedOrder(t)
+// Маркировки открываются клиенту сами, той же записью, что и последнее решение: до него клиент видит полученные строки
+// «на обработке», без числа и кодов, а импортер заказа и администратор — всё; после — клиент видит то же, что они.
+func TestMarkingMarksOpen(t *testing.T) {
+	repo, id := pendingOrder(t)
 	client := as(repo, 1, repository.RoleClient)
 	staff := map[string]*Server{"импортер": as(repo, 2, repository.RoleImporter), "администратор": as(repo, 5, repository.RoleAdmin)}
-	sees := func(name string, server *Server) {
+	sees := func(name string, server *Server, seventh string, counts [3]int) {
 		t.Helper()
 		view := decodeMarks(t, markingGet(server, markingPath(id)))
-		five, six, seven := view.row(5), view.row(6), view.row(7)
+		five, six := view.row(5), view.row(6)
 		if !view.ClientOrder || five.Stage != marking.StageReceived || five.Marks != 6 || six.Stage != marking.StageReceived || six.Marks != 4 ||
-			seven.Stage != marking.StageRejected || seven.StageNote != "нет пар" {
+			view.row(7).Stage != seventh {
 			t.Errorf("%s: %+v", name, view)
 		}
-		if counts := stageCounts(t, server, id); counts != [3]int{0, 2, 1} {
-			t.Errorf("%s: счётчики %v", name, counts)
+		if got := stageCounts(t, server, id); got != counts {
+			t.Errorf("%s: счётчики %v", name, got)
 		}
 		if a, b := len(rowCodes(t, server, id, 5)), len(rowCodes(t, server, id, 6)); a != 6 || b != 4 {
 			t.Errorf("%s: кодов %d и %d", name, a, b)
 		}
 	}
 
-	noMarks(t, "до открытия", repo, id)
+	noMarks(t, "до последнего решения", repo, id)
 	view := decodeMarks(t, markingGet(client, markingPath(id)))
-	if !view.ClientOrder || view.row(5).Stage != marking.StageProcessing || view.row(6).Stage != marking.StageProcessing ||
-		view.row(7).Stage != marking.StageRejected || view.row(7).StageNote != "нет пар" {
+	if !view.ClientOrder || view.row(5).Stage != marking.StageProcessing || view.row(6).Stage != marking.StageProcessing || view.row(7).Stage != "" {
 		t.Errorf("клиент до открытия: %+v", view)
 	}
-	if counts := stageCounts(t, client, id); counts != [3]int{2, 0, 1} {
+	if counts := stageCounts(t, client, id); counts != [3]int{2, 0, 0} {
 		t.Errorf("клиент до открытия: счётчики %v", counts)
 	}
 	for name, server := range staff {
-		sees(name+" до открытия", server)
+		sees(name+" до открытия", server, "", [3]int{0, 2, 0})
 	}
+	decodeMarks(t, stagesPut(staff["импортер"], id, `{"rows":[7],"stage":"processing"}`))
+	noMarks(t, "последняя строка на обработке", repo, id)
 
-	opened := decodeMarks(t, openMarks(staff["импортер"], id))
+	opened := decodeMarks(t, resolveLast(staff["импортер"], id))
 	if opened.MarksOpenedAt == nil || opened.row(5).Marks != 6 {
-		t.Fatalf("открытие: %+v", opened)
+		t.Fatalf("последнее решение: %+v", opened)
 	}
-	sees("клиент после открытия", client)
-	if view := decodeMarks(t, markingGet(client, markingPath(id))); view.MarksOpenedAt == nil || !view.MarksOpenedAt.Equal(*opened.MarksOpenedAt) {
-		t.Errorf("клиент после открытия: marksOpenedAt %v", view.MarksOpenedAt)
+	sees("клиент после открытия", client, marking.StageRejected, [3]int{0, 2, 1})
+	if view := decodeMarks(t, markingGet(client, markingPath(id))); view.MarksOpenedAt == nil || !view.MarksOpenedAt.Equal(*opened.MarksOpenedAt) || view.row(7).StageNote != "нет пар" {
+		t.Errorf("клиент после открытия: %+v", view)
 	}
+}
+
+// Не открываются: все строки отклонены; заказ сотрудника без клиента. Ручного открытия нет: open-marks — 404 всем.
+func TestMarkingMarksNotOpen(t *testing.T) {
+	repo, id := pendingOrder(t)
+	admin := as(repo, 5, repository.RoleAdmin)
+	if view := decodeMarks(t, stagesPut(admin, id, `{"rows":[5,6,7],"stage":"rejected","note":"брак"}`)); view.MarksOpenedAt != nil {
+		t.Error("все отклонены: открыт")
+	}
+	repo, id = pendingOrder(t)
+	repo.files[id].CreatedBy = new(int64(4))
+	if view := decodeMarks(t, resolveLast(as(repo, 5, repository.RoleAdmin), id)); view.MarksOpenedAt != nil {
+		t.Error("заказ сотрудника без клиента: открыт")
+	}
+	repo, id = pendingOrder(t)
 	before := *repo.files[id]
-	if again := decodeMarks(t, openMarks(staff["администратор"], id)); again.MarksOpenedAt == nil || !again.MarksOpenedAt.Equal(*opened.MarksOpenedAt) ||
-		!reflectEqualFile(before, *repo.files[id]) {
-		t.Errorf("повторное открытие: %v, было %v", again.MarksOpenedAt, opened.MarksOpenedAt)
+	for user, role := range map[int64]string{1: repository.RoleClient, 2: repository.RoleImporter, 4: repository.RoleModerator, 5: repository.RoleAdmin} {
+		if response := markingSend(as(repo, user, role), http.MethodPost, markingPath(id)+"/open-marks", ""); response.Code != http.StatusNotFound {
+			t.Errorf("open-marks, %s: %d %s", role, response.Code, response.Body.String())
+		}
+	}
+	if !reflectEqualFile(before, *repo.files[id]) {
+		t.Error("open-marks изменил заказ")
 	}
 }
 
-// Открыть может импортер, который ведёт заказ, и администратор. Остальным отказ до записи, коды — как у статусов строк:
-// клиенту — 403, на своём отправленном — 409 раньше роли (requireMarkingFile), модератору на своём — 403, на чужом — 404.
-func TestMarkingOpenMarksAccess(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		user    int64
-		role    string
-		prepare func(file *repository.MarkingFile)
-		code    int
-		message string
-	}{
-		{"импортер заказа", 2, repository.RoleImporter, nil, http.StatusOK, ""},
-		{"администратор", 5, repository.RoleAdmin, nil, http.StatusOK, ""},
-		{"клиент-владелец, отправлен", 1, repository.RoleClient, nil, http.StatusConflict, "Заказ на модерации: изменения недоступны"},
-		{"клиент-владелец, возвращён", 1, repository.RoleClient, func(f *repository.MarkingFile) { f.SentCount = 0 }, http.StatusForbidden, "Открыть маркировки клиенту может импортер или администратор"},
-		{"другой клиент", 9, repository.RoleClient, nil, http.StatusNotFound, "Файл не найден"},
-		{"модератор, чужой", 4, repository.RoleModerator, nil, http.StatusNotFound, "Файл не найден"},
-		{"модератор, свой", 4, repository.RoleModerator, func(f *repository.MarkingFile) { f.CreatedBy = new(int64(4)) }, http.StatusForbidden, "Открыть маркировки клиенту может импортер или администратор"},
-		{"другой импортер", 3, repository.RoleImporter, nil, http.StatusForbidden, "Заказ ведёт другой импортер: только просмотр"},
-		{"импортер, заказ свободен", 2, repository.RoleImporter, func(f *repository.MarkingFile) { f.AssigneeID = nil }, http.StatusForbidden, "Сначала возьмите заказ в работу"},
-		{"импортер, возвращён клиенту", 2, repository.RoleImporter, func(f *repository.MarkingFile) { f.SentCount = 0 }, http.StatusConflict, "Заказ на доработке у клиента"},
-	} {
-		repo, id := markedOrder(t)
-		if tc.prepare != nil {
-			tc.prepare(repo.files[id])
-		}
-		before := *repo.files[id]
-		response := openMarks(as(repo, tc.user, tc.role), id)
-		if response.Code != tc.code || !strings.Contains(response.Body.String(), tc.message) {
-			t.Errorf("%s: %d %s", tc.name, response.Code, response.Body.String())
-		}
-		if tc.code != http.StatusOK && !reflectEqualFile(before, *repo.files[id]) {
-			t.Errorf("%s: заказ изменён", tc.name)
-		}
-		if opened := repo.files[id].MarksOpenedAt != nil; opened != (tc.code == http.StatusOK) {
-			t.Errorf("%s: открыт %v", tc.name, opened)
-		}
-	}
-	repo, id := markedOrder(t)
-	request := httptest.NewRequest(http.MethodPost, markingPath(id)+"/open-marks", nil)
-	if response := serveMarking(as(repo, 5, repository.RoleAdmin), false, request); response.Code != http.StatusUnauthorized || repo.files[id].MarksOpenedAt != nil {
-		t.Errorf("без входа: %d %s", response.Code, response.Body.String())
-	}
-}
-
-// Открыть нельзя: есть строка без статуса или «на обработке», все отклонены — 400; заказ не на модерации, загружен
-// сотрудником или изменился между чтением и записью — 409; ничего не записано. Заказа нет — 404.
-func TestMarkingOpenMarksRefused(t *testing.T) {
-	const incomplete = "Открыть можно, когда у каждой строки есть маркировка или отказ"
-	for _, tc := range []struct {
-		name    string
-		stages  string
-		prepare func(repo *markingRepository, file *repository.MarkingFile)
-		code    int
-		message string
-	}{
-		{"строка без статуса", `{"rows":[7],"stage":""}`, nil, http.StatusBadRequest, incomplete},
-		{"строка на обработке", `{"rows":[6],"stage":"processing"}`, nil, http.StatusBadRequest, incomplete},
-		{"все отклонены", `{"rows":[5,6,7],"stage":"rejected","note":"брак"}`, nil, http.StatusBadRequest, "Открывать нечего: ни у одной строки нет маркировки"},
-		{"не на модерации", "", func(_ *markingRepository, f *repository.MarkingFile) { f.SentCount = 0 }, http.StatusConflict, "Заказ не на модерации"},
-		{"загрузил модератор", "", func(_ *markingRepository, f *repository.MarkingFile) { f.CreatedBy = new(int64(4)) }, http.StatusConflict, "Заказ загрузил не клиент и не поставщик: открывать некому"},
-		{"загрузил импортер", "", func(_ *markingRepository, f *repository.MarkingFile) { f.CreatedBy = new(int64(2)) }, http.StatusConflict, "Заказ загрузил не клиент и не поставщик: открывать некому"},
-		{"изменился во время открытия", "", func(r *markingRepository, f *repository.MarkingFile) {
-			r.beforeOpen = func() { f.UpdatedAt = f.UpdatedAt.Add(time.Microsecond) }
-		}, http.StatusConflict, "Таблица изменилась, повторите"},
-	} {
-		repo, id := markedOrder(t)
-		admin := as(repo, 5, repository.RoleAdmin)
-		if tc.stages != "" {
-			decodeFile(t, stagesPut(admin, id, tc.stages), http.StatusOK)
-		}
-		if tc.prepare != nil {
-			tc.prepare(repo, repo.files[id])
-		}
-		if response := openMarks(admin, id); response.Code != tc.code || !strings.Contains(response.Body.String(), tc.message) {
-			t.Errorf("%s: %d %s", tc.name, response.Code, response.Body.String())
-		}
-		if repo.files[id].MarksOpenedAt != nil {
-			t.Errorf("%s: открыт", tc.name)
-		}
-	}
-	repo, _ := markedOrder(t)
-	if response := openMarks(as(repo, 5, repository.RoleAdmin), 999); response.Code != http.StatusNotFound {
-		t.Errorf("нет заказа: %d %s", response.Code, response.Body.String())
-	}
-}
-
-// Изменение статуса любой строки и возврат закрывают клиенту весь заказ (и коды строк, которых изменение не касалось);
-// холостая повторная выдача уже получившим строкам и сохранение той же таблицы сотрудником — нет.
+// Строка без решения и возврат закрывают клиенту весь заказ (и коды строк, которых изменение не касалось); отклонение
+// полученной строки (решение есть у всех), холостая повторная выдача уже получившим строкам и сохранение той же таблицы
+// сотрудником — нет. Удалили последнюю строку без решения — открывается снова.
 func TestMarkingMarksClosed(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, path, body string
@@ -822,7 +758,7 @@ func TestMarkingMarksClosed(t *testing.T) {
 	}{
 		{"снятие статуса", http.MethodPut, "/stages", `{"rows":[6],"stage":""}`, false},
 		{"на обработке", http.MethodPut, "/stages", `{"rows":[6],"stage":"processing"}`, false},
-		{"отклонение", http.MethodPut, "/stages", `{"rows":[6],"stage":"rejected","note":"брак"}`, false},
+		{"отклонение", http.MethodPut, "/stages", `{"rows":[6],"stage":"rejected","note":"брак"}`, true},
 		{"снятие отклонения", http.MethodPut, "/stages", `{"rows":[7],"stage":""}`, false},
 		{"возврат клиенту", http.MethodPost, "/return", "", false},
 		{"повторная выдача", http.MethodPut, "/stages", `{"rows":[5,6],"stage":"received"}`, true},
@@ -831,7 +767,6 @@ func TestMarkingMarksClosed(t *testing.T) {
 	} {
 		repo, id := markedOrder(t)
 		admin := as(repo, 5, repository.RoleAdmin)
-		at := decodeMarks(t, openMarks(admin, id)).MarksOpenedAt
 		if response := markingSend(admin, tc.method, markingPath(id)+tc.path, tc.body); response.Code != http.StatusOK {
 			t.Fatalf("%s: %d %s", tc.name, response.Code, response.Body.String())
 		}
@@ -843,13 +778,28 @@ func TestMarkingMarksClosed(t *testing.T) {
 			continue
 		}
 		view := decodeMarks(t, markingGet(as(repo, 1, repository.RoleClient), markingPath(id)))
-		if at == nil || view.MarksOpenedAt == nil || !view.MarksOpenedAt.Equal(*at) || view.row(5).Marks != 6 || view.row(6).Marks != 4 {
+		if view.MarksOpenedAt == nil || view.row(5).Marks != 6 || len(rowCodes(t, as(repo, 1, repository.RoleClient), id, 5)) != 6 {
 			t.Errorf("%s: доступ закрыт: %+v", tc.name, view)
 		}
 	}
+	repo, id := pendingOrder(t)
+	admin := as(repo, 5, repository.RoleAdmin)
+	body := tableBody(t, admin, id, nil)
+	var table map[string]any
+	if err := json.Unmarshal([]byte(body), &table); err != nil {
+		t.Fatal(err)
+	}
+	table["rows"] = slices.DeleteFunc(table["rows"].([]any), func(row any) bool { return row.(map[string]any)["sourceRow"] == float64(7) })
+	encoded, _ := json.Marshal(table)
+	if response := markingSend(admin, http.MethodPut, markingPath(id), string(encoded)); response.Code != http.StatusOK {
+		t.Fatalf("удаление строки: %d %s", response.Code, response.Body.String())
+	}
+	if repo.files[id].MarksOpenedAt == nil || len(rowCodes(t, as(repo, 1, repository.RoleClient), id, 5)) != 6 {
+		t.Error("удалили последнюю строку без решения: закрыт")
+	}
 }
 
-// Возврат и повторная отправка: коды строки остаются те же, но клиенту скрыты, пока заказ не откроют снова. Отзыв
+// Возврат скрывает коды от клиента, повторная отправка (коды есть у всех строк) сразу открывает их снова — те же. Отзыв
 // владельцем заказа с кодами — 409, заказ остаётся на модерации и открытым.
 func TestMarkingMarksResubmit(t *testing.T) {
 	for _, action := range []string{"return", "withdraw"} {
@@ -857,7 +807,6 @@ func TestMarkingMarksResubmit(t *testing.T) {
 		admin := as(repo, 5, repository.RoleAdmin)
 		client := withChecker(as(repo, 1, repository.RoleClient), repo)
 		decodeFile(t, stagesPut(admin, id, `{"rows":[2],"stage":"received"}`), http.StatusOK)
-		decodeFile(t, openMarks(admin, id), http.StatusOK)
 		codes := rowCodes(t, client, id, 2)
 		if len(codes) != 1 {
 			t.Fatalf("%s: коды после открытия: %v", action, codes)
@@ -877,13 +826,8 @@ func TestMarkingMarksResubmit(t *testing.T) {
 		if response := markingSend(client, http.MethodPost, markingPath(id)+"/submit", ""); !markingDone(response) || repo.files[id].SentCount != 1 {
 			t.Fatalf("%s, отправка: %d %s", action, response.Code, response.Body.String())
 		}
-		noMarks(t, action+" и отправка", repo, id)
-		if !slices.Equal(rowCodes(t, admin, id, 2), codes) {
-			t.Errorf("%s: коды изменились", action)
-		}
-		decodeFile(t, openMarks(admin, id), http.StatusOK)
-		if !slices.Equal(rowCodes(t, client, id, 2), codes) {
-			t.Errorf("%s: после нового открытия клиент кодов не видит", action)
+		if repo.files[id].MarksOpenedAt == nil || !slices.Equal(rowCodes(t, client, id, 2), codes) || !slices.Equal(rowCodes(t, admin, id, 2), codes) {
+			t.Errorf("%s: после повторной отправки клиент кодов не видит или они другие", action)
 		}
 	}
 }
@@ -956,8 +900,7 @@ func TestMarkingMarksClosedBySheet(t *testing.T) {
 	client, admin := as(repo, 1, repository.RoleClient), as(repo, 5, repository.RoleAdmin)
 	id := decodeFile(t, serveMarking(client, true, multipartRequest(t, "заказ.xlsx", twoSheetBook(t), "Sheet1")), http.StatusCreated).ID
 	repo.files[id].SentCount = repo.files[id].RowCount
-	decodeFile(t, stagesPut(admin, id, `{"all":true,"stage":"received"}`), http.StatusOK)
-	if opened := decodeMarks(t, openMarks(admin, id)); opened.MarksOpenedAt == nil || len(repo.codes) != 8 {
+	if opened := decodeMarks(t, stagesPut(admin, id, `{"all":true,"stage":"received"}`)); opened.MarksOpenedAt == nil || len(repo.codes) != 8 {
 		t.Fatalf("открытие: %+v, кодов %d", opened, len(repo.codes))
 	}
 	decodeFile(t, markingSend(admin, http.MethodPost, markingPath(id)+"/sheet", `{"sheet":"Второй"}`), http.StatusOK)
@@ -999,7 +942,7 @@ func TestMarkingHiddenMarksNotSaved(t *testing.T) {
 	noMarks(t, "после сохранения", repo, id)
 }
 
-// Свой заказ импортера и модератора: маркировки видны владельцу сразу, без «Открыть клиенту».
+// Свой заказ импортера и модератора (без клиента): маркировки видны владельцу сразу, хотя открывать их некому.
 func TestMarkingStaffOwnMarks(t *testing.T) {
 	repo, o := assigneeSetup(t)
 	for _, tc := range []struct {
@@ -1024,7 +967,7 @@ func TestMarkingStaffOwnMarks(t *testing.T) {
 }
 
 // Заказ поставщика ведётся как заказ клиента до модерации: отправленный — только чтение (409), без полей правила и без
-// кодов; импортер его видит, берёт, ставит статусы; до «Открыть клиенту» коды поставщику не отдаются, после — видны,
+// кодов; импортер его видит, берёт, ставит статусы; пока маркировки закрыты, коды поставщику не отдаются, открыты — видны,
 // как клиенту; после возврата поставщик снова правит, а статусы на неотправленном — 409.
 func TestMarkingSupplierOrder(t *testing.T) {
 	repo, _ := assigneeSetup(t)
@@ -1058,14 +1001,16 @@ func TestMarkingSupplierOrder(t *testing.T) {
 		t.Fatalf("взять: %d %s", response.Code, response.Body.String())
 	}
 	decodeFile(t, stagesPut(importer, id, `{"rows":[2],"stage":"received"}`), http.StatusOK)
-	if len(repo.codes) == 0 {
-		t.Fatal("коды не выданы")
+	opened := repo.files[id].MarksOpenedAt
+	if len(repo.codes) == 0 || opened == nil {
+		t.Fatalf("кодов %d, открыт %v", len(repo.codes), opened)
 	}
+	repo.files[id].MarksOpenedAt = nil // закрытый заказ поставщика
 	response := markingGet(supplier, path)
 	if view := decodeMarks(t, response); ruleKeysIn(response.Body.String()) != nil || !view.ClientOrder || view.row(2).Stage == marking.StageReceived {
 		t.Errorf("GET поставщика: %s", response.Body.String())
 	}
-	// Импортеру заказ поставщика — заказ владельца-клиента: по clientOrder сайт показывает «Открыть клиенту».
+	// Импортеру заказ поставщика — заказ владельца-клиента: по нему сайт узнаёт заказ клиента или поставщика (clientOrder).
 	if view := decodeMarks(t, markingGet(importer, path)); !view.ClientOrder {
 		t.Errorf("GET импортера: clientOrder false у заказа поставщика")
 	}
@@ -1081,9 +1026,7 @@ func TestMarkingSupplierOrder(t *testing.T) {
 		}
 	}
 
-	if response := openMarks(importer, id); response.Code != http.StatusOK || repo.files[id].MarksOpenedAt == nil {
-		t.Errorf("открыть заказ поставщика: %d %s", response.Code, response.Body.String())
-	}
+	repo.files[id].MarksOpenedAt = opened
 	if view := decodeMarks(t, markingGet(supplier, path)); view.row(2).Stage != marking.StageReceived || view.row(2).Marks != 1 || view.row(2).BoxNo == 0 {
 		t.Errorf("поставщик после открытия: %+v", view.row(2))
 	}

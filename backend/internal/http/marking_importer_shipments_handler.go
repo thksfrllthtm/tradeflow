@@ -75,7 +75,7 @@ func (s *Server) markingImporterShipmentByKey(c *gin.Context) {
 }
 
 // listMarkingImporterShipments — {"shipments":[…]}: импортёру — адресованные ему (маршрут только импортёру); новые
-// сверху.
+// сверху. У каждой — progress: по строкам принятой, сколько её кодов в обороте и у клиента (не принята — []).
 func (s *Server) listMarkingImporterShipments(c *gin.Context) {
 	shipments, err := s.marking.ImporterShipments(c.Request.Context(), currentUser(c).ID)
 	if err != nil {

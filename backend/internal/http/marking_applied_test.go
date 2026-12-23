@@ -47,7 +47,7 @@ func appliedCount(t *testing.T, server *Server, id int64) int {
 // 400, у отклонённой строки — 409; владелец ставит и снимает отметку (ответ — файл, маркировки не закрываются), повтор —
 // без записи; в списке — число отмеченных строк.
 func TestMarkingRowApplied(t *testing.T) {
-	repo, id := markedOrder(t)
+	repo, id := pendingOrder(t)
 	repo.users[shipStranger] = repository.User{ID: shipStranger, Role: repository.RoleClient}
 	client := as(repo, 1, repository.RoleClient)
 	conflict := func(name string, response *httptest.ResponseRecorder, message string) {
@@ -61,7 +61,7 @@ func TestMarkingRowApplied(t *testing.T) {
 	if !reflectEqualFile(before, *repo.files[id]) {
 		t.Error("до открытия: заказ изменён")
 	}
-	decodeMarks(t, openMarks(as(repo, 5, repository.RoleAdmin), id))
+	decodeMarks(t, resolveLast(as(repo, 5, repository.RoleAdmin), id))
 	before = *repo.files[id]
 	// Заказ клиента: ведущий импортёр и администратор за него не действуют — 403, модератору заказ чужой — 404.
 	for role, tc := range map[string]struct {
@@ -120,7 +120,6 @@ func TestMarkingRowApplied(t *testing.T) {
 // снимает её отметку; пока маркировки закрыты, отметок не видно ни в файле, ни в списке владельца (сотрудникам — видно).
 func TestMarkingRowAppliedKept(t *testing.T) {
 	repo, id := markedOrder(t)
-	decodeMarks(t, openMarks(as(repo, 5, repository.RoleAdmin), id))
 	applyRows(t, repo, id, 5)
 
 	var rows []map[string]any
@@ -222,7 +221,7 @@ func TestMarkingSupplierShipment(t *testing.T) {
 // коробок из трёх цифр, имя файла — по артикулу строки. Владельцу до открытия, строке без кодов и
 // чужому — 404; сотруднику — до открытия тоже.
 func TestMarkingRowCodesXLSX(t *testing.T) {
-	repo, id := markedOrder(t)
+	repo, id := pendingOrder(t)
 	setCells(t, repo, id, "article", map[int]string{5: "0123"})
 	setCells(t, repo, id, "boxes", map[int]string{5: "2"})
 	repo.users[shipStranger] = repository.User{ID: shipStranger, Role: repository.RoleClient}
@@ -240,7 +239,7 @@ func TestMarkingRowCodesXLSX(t *testing.T) {
 	if response := markingGet(as(repo, 2, repository.RoleImporter), path+"5/codes.xlsx"); response.Code != http.StatusOK {
 		t.Errorf("импортеру до открытия: %d %s", response.Code, response.Body.String())
 	}
-	decodeMarks(t, openMarks(as(repo, 5, repository.RoleAdmin), id))
+	decodeMarks(t, resolveLast(as(repo, 5, repository.RoleAdmin), id))
 
 	var want []string
 	for _, code := range repo.codes {
@@ -309,7 +308,7 @@ func setRowsApplied(server *Server, id int64, rows string, applied bool) *httpte
 // открытия — 409); пустой rows или больше лимита — 400; сотрудникам — 403, чужому — 404; отметка и снятие — одной
 // записью, повторы номеров схлопываются, повтор — без записи; гонка — 409, отметок нет.
 func TestMarkingRowsApplied(t *testing.T) {
-	repo, id := markedOrder(t)
+	repo, id := pendingOrder(t)
 	repo.users[shipStranger] = repository.User{ID: shipStranger, Role: repository.RoleClient}
 	client := as(repo, 1, repository.RoleClient)
 	failed := func(name string, response *httptest.ResponseRecorder, code int, message string) {
@@ -320,7 +319,7 @@ func TestMarkingRowsApplied(t *testing.T) {
 	}
 	before := *repo.files[id]
 	failed("до открытия", setRowsApplied(client, id, `[6,5]`, true), http.StatusConflict, "Коды строки 5 ещё не получены")
-	decodeMarks(t, openMarks(as(repo, 5, repository.RoleAdmin), id))
+	decodeMarks(t, resolveLast(as(repo, 5, repository.RoleAdmin), id))
 	before = *repo.files[id]
 	failed("импортёр", setRowsApplied(as(repo, 2, repository.RoleImporter), id, `[5,6]`, true), http.StatusForbidden, "сам клиент")
 	failed("администратор", setRowsApplied(as(repo, 5, repository.RoleAdmin), id, `[5,6]`, true), http.StatusForbidden, "сам клиент")
@@ -390,7 +389,7 @@ func TestMarkingRowsAppliedShipped(t *testing.T) {
 // формату — 400; кодов нет ни у одной строки и владельцу до открытия — 404, сотруднику до открытия — файл; чужому — 404,
 // логистике — 403.
 func TestMarkingRowsCodesXLSX(t *testing.T) {
-	repo, id := markedOrder(t)
+	repo, id := pendingOrder(t)
 	setCells(t, repo, id, "article", map[int]string{5: "0123", 6: "0456"})
 	setCells(t, repo, id, "boxes", map[int]string{5: "2"})
 	repo.users[shipStranger] = repository.User{ID: shipStranger, Role: repository.RoleClient}
@@ -408,7 +407,7 @@ func TestMarkingRowsCodesXLSX(t *testing.T) {
 	if response := markingGet(as(repo, 2, repository.RoleImporter), path+"?rows=5"); response.Code != http.StatusOK {
 		t.Errorf("импортеру до открытия: %d %s", response.Code, response.Body.String())
 	}
-	decodeMarks(t, openMarks(as(repo, 5, repository.RoleAdmin), id))
+	decodeMarks(t, resolveLast(as(repo, 5, repository.RoleAdmin), id))
 	failed("без rows", client, path, http.StatusBadRequest, "Выберите строки")
 	failed("пустой rows", client, path+"?rows=", http.StatusBadRequest, "Выберите строки")
 	failed("не число", client, path+"?rows=5,x", http.StatusBadRequest, "Неверный номер строки")

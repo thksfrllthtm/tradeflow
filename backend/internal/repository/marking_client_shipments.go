@@ -118,7 +118,7 @@ func createMarkingClientShipments(tx *gorm.DB, operation MarkingImporterOperatio
 func (r *Repository) markingClientShipments(ctx context.Context) *gorm.DB {
 	return r.db.WithContext(ctx).Table("marking_client_shipments AS s").
 		Joins("JOIN users m ON m.id = s.importer_id").Joins("JOIN users c ON c.id = s.client_id").
-		Select("s.*, COALESCE(s.importer_deleted_name, NULLIF(m.name, ''), m.email) AS importer_name, s.importer_deleted_name IS NOT NULL AS importer_deleted, " +
+		Select("s.*, COALESCE(s.importer_deleted_name, " + markingImporterName("m") + ") AS importer_name, s.importer_deleted_name IS NOT NULL AS importer_deleted, " +
 			"COALESCE(s.client_deleted_name, NULLIF(c.name, ''), c.email) AS client_name, s.client_deleted_name IS NOT NULL AS client_deleted")
 }
 
@@ -247,23 +247,29 @@ func rejectClientShipments(tx *gorm.DB, clientID int64, note string) error {
 	return returnClientShipmentCodes(tx, ids)
 }
 
-// markingReturnedByClient — по строке заказа (Count 0), что вернул клиент импортёру importerID: последний по времени
-// решения возврат строки — отклонена вся накладная, позиция или часть её коробок (Missing). Как в markingReturned,
-// другие накладные строки, отправленные до этого решения (ждут или приняты), его не скрывают: строку передают частями.
-// Не в счёт, если после решения строка передана снова. «Передана снова» — по кодам: у отозванной накладной handover_id
-// обнулён (операция остаётся, возврат снова виден), а новая накладная, вернувшая все коды строки, сама и есть последний
-// возврат. Возвращённые коды до новой передачи — у импортёра: они в обороте, отменить их приёмку нельзя, — поэтому
-// принятые им от карго позже другие коды строки возврат не скрывают.
+// markingReturnedByClient — что вернул клиент импортёру importerID: последний по времени решения возврат строки заказа
+// по каждой накладной от карго (её помнит операция, MarkingOperationItem) — отклонена вся накладная, позиция или часть её
+// коробок (Missing). byShipment — ключ с накладной от карго (0 — операция её не помнит: возврат — по строке, у всех её
+// накладных); иначе — только строка, последний из возвратов по всем накладным. Как в markingReturned, другие накладные
+// строки, отправленные до этого решения (ждут или приняты), его не скрывают: строку передают частями.
+// Не в счёт, если после решения строка передана снова — коды той же накладной от карго (не помнит — любые коды строки).
+// «Передана снова» — по кодам: у отозванной накладной handover_id обнулён (операция остаётся, возврат снова виден), а
+// новая накладная, вернувшая все коды строки, сама и есть последний возврат. Возвращённые коды до новой передачи — у
+// импортёра: они в обороте, отменить их приёмку нельзя, — поэтому принятые им от карго позже другие коды строки возврат
+// не скрывают.
 // ponytail: снимки всех накладных импортёра на каждый запрос склада, как markingReturned.
-func (r *Repository) markingReturnedByClient(ctx context.Context, importerID int64) (map[MarkingShipmentRow]*MarkingReturned, error) {
-	return markingReturnedRows(r.db.WithContext(ctx).Raw(`SELECT * FROM (SELECT DISTINCT ON ((e.item->>'fileId')::bigint, (e.item->>'sourceRow')::int)
-			s.status, s.note, s.rejected_by_system, s.decided_at, e.item
+func (r *Repository) markingReturnedByClient(ctx context.Context, importerID int64, byShipment bool) (map[markingReturnedKey]*MarkingReturned, error) {
+	return markingReturnedRows(r.db.WithContext(ctx).Raw(`SELECT * FROM (SELECT DISTINCT ON (h.shipment_id, (e.item->>'fileId')::bigint, (e.item->>'sourceRow')::int)
+			s.id, s.status, s.note, s.rejected_by_system, s.decided_at, h.shipment_id, e.item
 		FROM marking_client_shipments s
+		JOIN (SELECT id, COALESCE((items->0->>'importerShipmentId')::bigint, 0) AS shipment_id FROM marking_importer_operations) AS h ON h.id = s.operation_id
 		CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(s.items) = 'array' THEN s.items ELSE '[]' END) AS e(item)
 		WHERE s.importer_id = ? AND (s.status = ? OR s.status = ? AND (e.item->>'status' = ? OR (e.item->>'missing')::int > 0))
-		ORDER BY (e.item->>'fileId')::bigint, (e.item->>'sourceRow')::int, s.decided_at DESC, s.id DESC) AS l
+		ORDER BY h.shipment_id, (e.item->>'fileId')::bigint, (e.item->>'sourceRow')::int, s.decided_at DESC, s.id DESC) AS l
 		WHERE NOT EXISTS (SELECT 1 FROM marking_codes c JOIN marking_importer_operations o ON o.id = c.handover_id
 			WHERE c.file_id = (l.item->>'fileId')::bigint AND c.source_row = (l.item->>'sourceRow')::int
-				AND o.importer_id = ? AND o.created_at > l.decided_at)`, importerID, MarkingShipmentRejected, MarkingShipmentAccepted,
-		MarkingShipmentRejected, importerID))
+				AND (l.shipment_id = 0 OR c.importer_shipment_id = l.shipment_id)
+				AND o.importer_id = ? AND o.created_at > l.decided_at)
+		ORDER BY l.decided_at, l.id`, importerID, MarkingShipmentRejected, MarkingShipmentAccepted,
+		MarkingShipmentRejected, importerID), byShipment)
 }

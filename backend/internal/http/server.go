@@ -450,9 +450,9 @@ func (s *Server) Router() *gin.Engine {
 	nctRoutes.POST("/rows/:id/cancel", s.cancelNCTRequest)
 
 	// Маркировки обуви для m-ark.asia — администратор, импортер, модератор, клиент и поставщик (как клиент: коды после
-	// «Открыть клиенту» — скачать, нанести, отправить логистике; но без склада). Файлы — свои (чужой — 404), администратору — все; импортеру — и заказы на модерации и заказы других импортеров (правит — только закреплённые
+	// открытия маркировок — скачать, нанести, отправить логистике; но без склада). Файлы — свои (чужой — 404), администратору — все; импортеру — и заказы на модерации и заказы других импортеров (правит — только закреплённые
 	// за ним), и — только для чтения — заказы, коды которых он принял от логистики; клиент свой заказ на модерации только смотрит (requireMarkingFile). Заказ, который сотрудник создал для клиента,
-	// клиент видит после «Открыть клиенту» и только смотрит, но коды ведёт он: наносит и отправляет логистике. Отправить на модерацию и отозвать (пока никто
+	// клиент видит после открытия маркировок и только смотрит, но коды ведёт он: наносит и отправляет логистике. Отправить на модерацию и отозвать (пока никто
 	// не взял) — владелец, вернуть — импортер, который ведёт заказ, или администратор. Настройки ИИ (страница «Обновление данных») —
 	// только администратор, правило маркировок — и импортер. Логистика только читает (GET, cargoMarkingRoutes в requireMarking) список заказов
 	// со своими строками, заказ, фото и коды своих строк (requireMarkingFile: заказ без его строк — 404).
@@ -512,11 +512,9 @@ func (s *Server) Router() *gin.Engine {
 	markingFileRoutes.GET("/photos/:row", s.markingFilePhoto)
 	// Статусы строк и выдача кодов (этап 3) — импортер или администратор (после доступа к файлу, как правка заказа: чужой
 	// заказ — 404, свой отправленный клиенту — 409, свой клиенту или модератору — 403). Коды строки читают все, кто читает
-	// заказ, но клиент — только после «Открыть клиенту» (open-marks; права те же, что у статусов).
+	// заказ, но клиент — только открытые ему: маркировки открываются сами, когда решение есть у каждой строки заказа.
 	markingFileRoutes.PUT("/stages", requireRoles("Статусы строк ставит импортер или администратор", repository.RoleImporter, repository.RoleAdmin),
 		s.setMarkingStages)
-	markingFileRoutes.POST("/open-marks", requireRoles("Открыть маркировки клиенту может импортер или администратор", repository.RoleImporter, repository.RoleAdmin),
-		s.openMarkingMarks)
 	markingFileRoutes.GET("/marks/:row", s.markingRowCodes)
 	// Коды строки файлом Excel — тем же, кто читает коды строки (клиенту и поставщику — после открытия маркировок).
 	markingFileRoutes.GET("/rows/:row/codes.xlsx", s.markingRowCodesXLSX)
@@ -588,7 +586,8 @@ func (s *Server) Router() *gin.Engine {
 	shipmentRoutes.POST("/importer-shipments/:id/reject", importerOnly, s.rejectMarkingImporterShipment)
 	shipmentRoutes.POST("/importer-shipments/:id/undo", importerOnly, s.undoMarkingImporterShipment)
 	// Склад импортёра (миграция 000092): коды принятых им передач, ввод в оборот (имитация) и передача введённых
-	// клиенту, по ключу запроса — только импортёру, каждому свои. Остальным — 403 (карго закрыт и sectionPrefixes).
+	// клиенту — по накладной от логиста (shipmentId) или из всех принятых, по ключу запроса — только импортёру,
+	// каждому свои. Остальным — 403 (карго закрыт и sectionPrefixes).
 	importerStock := requireRoles("Склад импортёра доступен только импортёру", repository.RoleImporter)
 	shipmentRoutes.GET("/importer-stock", importerStock, s.markingImporterStock)
 	shipmentRoutes.POST("/importer-stock/circulate", importerStock, s.createMarkingImporterOperation(repository.MarkingOperationCirculate))

@@ -147,14 +147,17 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   function importerCell(item: MarkingFileSummary) {
     if (importers && (item.free || item.importerId !== null && item.importerId !== item.createdBy)) {
       // Текущий импортер выключен — всё равно виден в списке.
-      const options = importers.some((option) => option.id === item.importerId) || item.importerId === null ? importers
+      const options: Pick<Employee, 'id' | 'name' | 'company'>[] = importers.some((option) => option.id === item.importerId) || item.importerId === null ? importers
         : [...importers, { id: item.importerId, name: item.importerName }]
+      // Подпись — компания; имя добавляется, когда такая же подпись есть у другого импортера.
+      const label = ({ id, name, company }: (typeof options)[number]) => !company ? name
+        : options.some((other) => other.id !== id && (other.company || other.name) === company) ? `${company} (${name})` : company
       return <select className="sm" aria-label={`Импортёр заказа «${item.name}»`} value={item.importerId ?? ''} disabled={pinning !== 0} onChange={(event) => {
           const id = Number(event.target.value)
           void pin(item, () => id ? markingApi.assignFile(item.id, id) : markingApi.releaseFile(item.id))
         }}>
         <option value="">Свободен</option>
-        {options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+        {options.map((option) => <option key={option.id} value={option.id}>{label(option)}</option>)}
       </select>
     }
     // Две строки, как у файла: статус точкой (никто не начал — нейтральный), под ним действие-ссылка.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { CargoStockRow } from './importerShipmentsApi'
 import { MarkingFileSummary, MarkingRow } from './markingApi'
-import { CARGO_STAGE_TITLES, cargoAction, cargoMatches, cargoOrders, cargoStageDetails, cargoStages, cargoState, inCargoTab, inOrderTab, orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderNotes, orderStages, orderStatus, orderSteps, pageOrder, scopeCounts, stageDetails, stepStages, waitingRows } from './markingList'
+import { CARGO_STAGE_TITLES, cargoAction, cargoMatches, cargoOrders, cargoStageDetails, cargoStages, cargoState, inCargoTab, inOrderTab, marksReady, orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderNotes, orderStages, orderStatus, orderSteps, pageOrder, scopeCounts, stageDetails, stepStages, waitingRows } from './markingList'
 import { Shipment, ShipmentItem } from './shipmentsApi'
 import { Role } from '@/shared/types/user'
 
@@ -144,6 +144,27 @@ describe('orderBadge', () => {
   })
 })
 
+describe('marksReady — пора ли маркировкам быть открытыми клиенту', () => {
+  const rows = (...stages: MarkingRow['stage'][]): MarkingRow[] => stages.map((stage, index) => ({ sourceRow: index + 2, cells: {}, stage }))
+  const own = { clientOrder: false, sent: false, clientId: 3, returnedAt: null }, returnedAt = '2026-12-08T10:00:00Z'
+  const got = rows('received', 'rejected')
+
+  it.each<[string, Parameters<typeof marksReady>[0], MarkingRow[], boolean]>([
+    ['заказ сотрудника, не отправлен', own, got, true],
+    ['есть строка без решения', own, rows('received', undefined), false],
+    ['есть строка «на обработке»', own, rows('received', 'processing'), false],
+    ['одни отказы', own, rows('rejected', 'rejected'), false],
+    ['строк нет', own, [], false],
+    ['клиента нет', { ...own, clientId: null }, got, false],
+    ['заказ сотрудника на доработке', { ...own, returnedAt }, got, false],
+    ['он же, отправлен снова', { ...own, returnedAt, sent: true }, got, true],
+    ['заказ клиента, не отправлен', { ...own, clientOrder: true }, got, false],
+    ['заказ клиента, отправлен', { ...own, clientOrder: true, sent: true }, got, true],
+  ])('%s', (_, file, table, expected) => {
+    expect(marksReady(file, table)).toBe(expected)
+  })
+})
+
 describe('pageOrder', () => {
   const returnedAt = '2026-12-08T10:00:00Z'
   // Строка таблицы страницы: ask — есть ячейка с вопросом.
@@ -274,7 +295,7 @@ describe('orderSteps — чей сейчас ход', () => {
   const sent = { rows: 10, ready: 10, sent: 10 }
   const done = { ...sent, received: 10 }
   const returned = { returnedAt: '2026-12-08T10:00:00Z' }
-  const RETURNED = 'Исправьте и отправьте снова', OPEN = 'Откройте маркировки', CIRCULATE = 'Введите в оборот', HAND = 'Передайте клиенту'
+  const RETURNED = 'Исправьте и отправьте снова'
   // Автор заказа — 7, ведёт импортёр — 8, посторонний — 9.
   const led = { importerId: 8 }
 
@@ -306,22 +327,11 @@ describe('orderSteps — чей сейчас ход', () => {
     ['отклонённые, администратор', { ...sent, rejected: 2, ...led }, 'admin', 9, ['Отклонено: 2']],
     ['отклонённые, клиент, отправлен', { ...sent, rejected: 2 }, 'client', 7, []],
     ['отклонённые, клиент, не отправлен', { rejected: 2 }, 'client', 7, ['Отклонено: 2']],
-    // Открыть клиенту.
-    ['открыть, администратор', done, 'admin', 9, [OPEN]],
-    ['открыть, импортёр ведёт', { ...done, ...led }, 'importer', 8, [OPEN]],
-    ['открыть, чужой импортёр', { ...done, ...led }, 'importer', 9, []],
-    ['открыть, модератор не может', done, 'moderator', 7, []],
-    ['открыть, есть отказ', { ...sent, received: 9, rejected: 1 }, 'admin', 9, ['Отклонено: 1', OPEN]],
-    ['открыть, одни отказы', { ...sent, rejected: 10 }, 'admin', 9, ['Отклонено: 10']],
-    ['открыть, не все получены', { ...sent, received: 9 }, 'admin', 9, []],
-    ['открыть некому', { ...done, clientId: null }, 'admin', 9, []],
-    ['открыть, уже открыты', { ...done, marksOpened: true }, 'admin', 9, []],
-    // Возвращённый со всеми кодами: заказ сотрудника открыть можно, заказ клиента — только после новой отправки.
-    ['открыть, возвращён заказ клиента, администратор', { ...done, sent: 0, ...returned, ...led }, 'admin', 9, []],
-    ['открыть, возвращён заказ клиента, импортёр ведёт', { ...done, sent: 0, ...returned, ...led }, 'importer', 8, []],
-    ['открыть, возвращён, импортёр-автор', { ...done, sent: 0, ...returned, importerId: 7 }, 'importer', 7, [RETURNED, OPEN]],
-    ['открыть, возвращён, администратор, автор ведёт сам', { ...done, sent: 0, ...returned, importerId: 7 }, 'admin', 9, [OPEN]],
-    ['открыть, возвращён, администратор, клиент без входа', { ...done, sent: 0, ...returned, clientNoLogin: true }, 'admin', 9, [OPEN]],
+    // Маркировки клиенту открывает сервер — у сотрудника такого шага нет.
+    ['все коды получены, ещё закрыты, администратор', done, 'admin', 9, []],
+    ['все коды получены, ещё закрыты, импортёр ведёт', { ...done, ...led }, 'importer', 8, []],
+    ['коды или отказ, ещё закрыты, администратор', { ...sent, received: 9, rejected: 1 }, 'admin', 9, ['Отклонено: 1']],
+    ['возвращён с кодами, импортёр-автор', { ...done, sent: 0, ...returned, importerId: 7 }, 'importer', 7, [RETURNED]],
     // Нанести и отправить логистике.
     ['нанести, клиент-автор', { ...done, marksOpened: true, applied: 4, shipped: 4 }, 'client', 7, ['Нанесите коды: 6']],
     ['нанести, клиент заказа сотрудника', { ...done, marksOpened: true }, 'client', 3, ['Нанесите коды: 10']],
@@ -334,18 +344,13 @@ describe('orderSteps — чей сейчас ход', () => {
     ['клиент без входа, модератор-автор', { ...done, marksOpened: true, clientNoLogin: true }, 'moderator', 7, ['Нанесите коды: 10']],
     ['клиент без входа, импортёр ведёт', { ...done, marksOpened: true, clientNoLogin: true, ...led }, 'importer', 8, ['Нанесите коды: 10']],
     ['клиент без входа, чужой импортёр', { ...done, marksOpened: true, clientNoLogin: true, ...led }, 'importer', 9, []],
-    // Коды у импортёра (ведёт заказ другой).
-    ['ввести в оборот', { importer: 3, circulated: 1, handed: 1, holdsCodes: true }, 'importer', 9, [CIRCULATE]],
-    ['ввести, строка пришла частично', { importerPart: 1, holdsCodes: true }, 'importer', 9, [CIRCULATE]],
-    ['ввести, строка введена частично', { importer: 1, circulatedPart: 1, handedPart: 1, holdsCodes: true }, 'importer', 9, [CIRCULATE]],
-    ['передать клиенту', { importer: 3, circulated: 3, handed: 1, clientWaiting: 1, holdsCodes: true }, 'importer', 9, [HAND]],
-    ['передать, строка введена частично', { importerPart: 1, circulatedPart: 1, holdsCodes: true }, 'importer', 9, [HAND]],
-    ['передать, строка передана частично', { importer: 1, circulated: 1, handedPart: 1, holdsCodes: true }, 'importer', 9, [HAND]],
-    ['всё ждёт клиента', { importer: 3, circulated: 3, handed: 1, clientWaiting: 2, holdsCodes: true }, 'importer', 9, []],
+    // Коды у импортёра: ввод в оборот и передача клиенту — в «Приёмке», в заказе это не его ход.
+    ['держит коды, не все в обороте', { importer: 3, circulated: 1, handed: 1, holdsCodes: true }, 'importer', 9, []],
+    ['держит коды, введены, но не переданы', { importer: 3, circulated: 3, handed: 1, clientWaiting: 1, holdsCodes: true }, 'importer', 9, []],
     ['кодов у импортёра нет', { importer: 3 }, 'importer', 9, []],
     ['коды у импортёра, администратор', { importer: 3, circulated: 1 }, 'admin', 9, []],
     ['ведёт заказ без входа и держит коды', { ...done, ...led, marksOpened: true, clientNoLogin: true, applied: 8, shipped: 5, importer: 5, circulated: 2, holdsCodes: true }, 'importer', 8,
-      ['Нанесите коды: 2', 'Отправьте логистике: 3', CIRCULATE, HAND]],
+      ['Нанесите коды: 2', 'Отправьте логистике: 3']],
   ])('%s', (_, extra, role, id, expected) => {
     expect(labels(extra, role, id)).toEqual(expected)
   })
@@ -396,13 +401,8 @@ describe('stepStages — этапы, где ход зрителя', () => {
     ['замечания и возврат — шаги без этапа', { remarks: 2, returnedAt: '2026-12-08T10:00:00Z' }, 'client', 7, []],
     ['всё нанесено и отправлено', { ...opened, applied: 10, shipped: 10 }, 'client', 7, []],
     ['маркировки не открыты', { ...opened, marksOpened: false, applied: 6, shipped: 1 }, 'client', 7, []],
-    // Коды у импортёра 9 (ведёт заказ другой).
-    ['ввести в оборот — «Введено в оборот»', { importer: 3, circulated: 1, handed: 1, holdsCodes: true }, 'importer', 9, [8]],
-    ['передать — «У клиента»', { importer: 3, circulated: 3, handed: 1, clientWaiting: 1, holdsCodes: true }, 'importer', 9, [9]],
-    ['ввести и передать — оба', { importer: 5, circulated: 3, handed: 1, clientWaiting: 1, holdsCodes: true }, 'importer', 9, [8, 9]],
-    ['введённое ждёт клиента — ход не импортёра', { importer: 3, circulated: 3, handed: 1, clientWaiting: 2, holdsCodes: true }, 'importer', 9, []],
-    ['всё введено и передано', { importer: 10, circulated: 10, handed: 10, holdsCodes: true }, 'importer', 9, []],
-    ['коды не у него', { importer: 5, circulated: 3, handed: 1 }, 'importer', 9, []],
+    ['импортёр держит коды — ход в «Приёмке», этапов нет', { importer: 5, circulated: 3, handed: 1, clientWaiting: 1, holdsCodes: true }, 'importer', 9, []],
+    ['ведёт заказ без входа и держит коды — только работа за клиента', { ...opened, clientNoLogin: true, importerId: 8, applied: 8, shipped: 5, importer: 5, circulated: 2, holdsCodes: true }, 'importer', 8, [4, 5]],
     // Отвечать на вопросы отправленного заказа — администратору и импортёру, который его ведёт.
     ['строки ждут ответа, администратор', { sent: 10, waiting: 3, importerId: 8 }, 'admin', 9, [0]],
     ['строки ждут ответа, импортёр ведёт', { sent: 10, waiting: 3, importerId: 8 }, 'importer', 8, [0]],
@@ -438,9 +438,9 @@ describe('orderMatches', () => {
 })
 
 describe('orderCounts', () => {
-  it('заказы по вкладкам и сумма строк, ждущих ответа; «Откройте маркировки» — и в «Маркировки получены», и в «Нужно действие»', () => {
+  it('заказы по вкладкам и сумма строк, ждущих ответа; маркировки получены, хода нет — в «Нужно действие» не попадает', () => {
     expect(orderCounts([item({ rows: 316, ready: 279 }), item({ ready: 4 }), item({ remarks: 1 }), finished(), item({ sent: 2 }), item()], { id: 7, role: 'admin' }))
-      .toEqual({ all: 6, action: 4, done: 1, moderation: 1, waiting: 37 + 6 })
+      .toEqual({ all: 6, action: 3, done: 1, moderation: 1, waiting: 37 + 6 })
   })
 
   it('возвращённый на доработку — в «нужно действие»', () => {

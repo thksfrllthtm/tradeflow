@@ -36,13 +36,16 @@ var (
 // ErrMarkingCargoWaiting — в заказе передачи импортёру есть коды, ждущие приёмки этого карго: передача не создана.
 var ErrMarkingCargoWaiting = errors.New("marking order has codes waiting for cargo decision")
 
-// MarkingImporterShipment — передача кодов карго импортёру; CargoName, ImporterName — имя (или email), только чтение.
+// MarkingImporterShipment — передача кодов карго импортёру; CargoName — имя (или email), ImporterName — компания (или
+// имя, или email: markingImporterName), только чтение.
 // У удалённого карго (CargoDeleted, только чтение: cargo_id — администратор-наследник) CargoName — сохранённое имя
 // удалённого карго (CargoDeletedName, наружу не отдаётся), не наследника; у удалённого импортёра — так же
 // (ImporterDeleted, ImporterDeletedName). Items — снимок состава ([]MarkingShipmentItem). RejectedBySystem — отклонила
 // система (импортёр удалён, заблокирован, сменил роль), а не сам импортёр. ChangedAt — когда карго последний раз вернул
 // себе её строки (миграция 000097; nil — не возвращал). Undoable — импортёр может отменить приёмку
 // (markingImporterUndoable), только чтение. RequestKey — ключ запроса создания (nil — без ключа), наружу не отдаётся.
+// Progress — что импортёр сделал с кодами принятой накладной; заполняет только его список (MarkingImporterShipments), в
+// остальных ответах поля нет (nil): логисту клиент импортёра не виден.
 type MarkingImporterShipment struct {
 	ID                  int64      `json:"id" gorm:"primaryKey"`
 	Status              string     `json:"status"`
@@ -63,15 +66,35 @@ type MarkingImporterShipment struct {
 	Items               JSON       `json:"items" gorm:"type:jsonb"`
 	Undoable            bool       `json:"undoable" gorm:"->;-:migration"`
 	RequestKey          *string    `json:"-"`
+
+	Progress []MarkingImporterProgress `json:"progress,omitzero" gorm:"-"`
 }
 
 func (MarkingImporterShipment) TableName() string { return "marking_importer_shipments" }
 
+// MarkingImporterProgress — коды строки sourceRow заказа из одной накладной импортёру по месту, как в
+// MarkingImporterStockRow. ClientName — клиент заказа, кому передавать (имя или email; не указан — "", а не создатель);
+// ClientAccepts — накладную ему есть кому принять (как в lockMarkingOrderClients), иначе коды сразу у клиента. Returned —
+// что вернул клиент (nil — не возвращал или кодов строки в обороте в этой накладной нет).
+type MarkingImporterProgress struct {
+	ShipmentID    int64  `json:"-"`
+	FileID        int64  `json:"fileId"`
+	SourceRow     int    `json:"sourceRow"`
+	Accepted      int    `json:"accepted"`
+	Circulated    int    `json:"circulated"`
+	ClientWaiting int    `json:"clientWaiting"`
+	Handed        int    `json:"handed"`
+	ClientName    string `json:"clientName"`
+	ClientAccepts bool   `json:"clientAccepts"`
+
+	Returned *MarkingReturned `json:"returned" gorm:"-"`
+}
+
 // MarkingCargoStockRow — строка склада карго: его коды строки sourceRow заказа по месту (у карго, отправлены импортёру,
 // у импортёра). ClientName — владелец заказа (имя или email). Name, Article, Sizes — ячейки строки, колонок нет:
 // заполняет сервис по таблице заказа (MarkingStockCells). Returned — что вернул импортёр (nil — не возвращал, строка
-// снова отправлена или у карго её кодов нет). SentTo, AcceptedBy — имена импортёров, у которых коды строки ждут приёмки
-// и приняты, через «, » без повторов (нет — "").
+// снова отправлена или у карго её кодов нет). SentTo, AcceptedBy — импортёры (markingImporterName), у которых коды строки
+// ждут приёмки и приняты, через «, » без повторов (нет — "").
 type MarkingCargoStockRow struct {
 	FileID        int64     `json:"fileId"`
 	FileName      string    `json:"fileName"`
@@ -116,8 +139,8 @@ func (r *Repository) MarkingCargoStock(ctx context.Context, cargoID int64) ([]Ma
 			COALESCE(sum(c.n) FILTER (WHERE c.importer_shipment_id IS NULL), 0)::bigint AS at_cargo,
 			COALESCE(sum(c.n) FILTER (WHERE i.status = ?), 0)::bigint AS sent,
 			COALESCE(sum(c.n) FILTER (WHERE i.status = ?), 0)::bigint AS accepted,
-			COALESCE(string_agg(DISTINCT COALESCE(i.importer_deleted_name, NULLIF(m.name, ''), m.email), ', ') FILTER (WHERE i.status = ?), '') AS sent_to,
-			COALESCE(string_agg(DISTINCT COALESCE(i.importer_deleted_name, NULLIF(m.name, ''), m.email), ', ') FILTER (WHERE i.status = ?), '') AS accepted_by
+			COALESCE(string_agg(DISTINCT COALESCE(i.importer_deleted_name, `+markingImporterName("m")+`), ', ') FILTER (WHERE i.status = ?), '') AS sent_to,
+			COALESCE(string_agg(DISTINCT COALESCE(i.importer_deleted_name, `+markingImporterName("m")+`), ', ') FILTER (WHERE i.status = ?), '') AS accepted_by
 		FROM (SELECT mc.file_id, mc.source_row, mc.importer_shipment_id, count(*) AS n
 			FROM marking_codes mc
 			JOIN marking_shipments s ON s.id = mc.shipment_id
@@ -138,7 +161,7 @@ func (r *Repository) MarkingCargoStock(ctx context.Context, cargoID int64) ([]Ma
 	returned, err := r.markingReturned(ctx, cargoID)
 	for i := range rows {
 		if rows[i].AtCargo > 0 {
-			rows[i].Returned = returned[MarkingShipmentRow{FileID: rows[i].FileID, SourceRow: rows[i].SourceRow}]
+			rows[i].Returned = returned[markingReturnedKey{FileID: rows[i].FileID, SourceRow: rows[i].SourceRow}]
 		}
 	}
 	return rows, err
@@ -152,10 +175,10 @@ func (r *Repository) MarkingCargoStock(ctx context.Context, cargoID int64) ([]Ma
 // позже другие коды строки возврат не скрывают. Время приёмки строки — decidedAt позиции, нет его (накладная старого кода
 // до 000096) — время решения накладной.
 // ponytail: разбирает снимки всех передач карго на каждый запрос склада; таблица позиций, если передач станут тысячи.
-func (r *Repository) markingReturned(ctx context.Context, cargoID int64) (map[MarkingShipmentRow]*MarkingReturned, error) {
+func (r *Repository) markingReturned(ctx context.Context, cargoID int64) (map[markingReturnedKey]*MarkingReturned, error) {
 	return markingReturnedRows(r.db.WithContext(ctx).Raw(`SELECT * FROM (SELECT DISTINCT ON ((e.item->>'fileId')::bigint, (e.item->>'sourceRow')::int)
 			s.status, s.note, s.rejected_by_system, s.decided_at, e.item,
-			COALESCE(s.importer_deleted_name, NULLIF(m.name, ''), m.email) AS importer_name
+			COALESCE(s.importer_deleted_name, `+markingImporterName("m")+`) AS importer_name
 		FROM marking_importer_shipments s
 		JOIN users m ON m.id = s.importer_id
 		CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(s.items) = 'array' THEN s.items ELSE '[]' END) AS e(item)
@@ -170,12 +193,19 @@ func (r *Repository) markingReturned(ctx context.Context, cargoID int64) (map[Ma
 				AND COALESCE((a.item->>'decidedAt')::timestamptz, g.decided_at) <= l.decided_at
 				AND EXISTS (SELECT 1 FROM marking_codes c WHERE c.shipment_id = g.id AND c.file_id = (l.item->>'fileId')::bigint
 					AND c.source_row = (l.item->>'sourceRow')::int AND c.importer_shipment_id IS NULL AND (c.cargo_accepted OR g.status = ?)))`,
-		cargoID, MarkingShipmentRejected, MarkingShipmentAccepted, MarkingShipmentRejected, cargoID, cargoID, MarkingShipmentAccepted))
+		cargoID, MarkingShipmentRejected, MarkingShipmentAccepted, MarkingShipmentRejected, cargoID, cargoID, MarkingShipmentAccepted), false)
 }
 
-// markingReturnedRows — возвраты по передачам строк, по одной на строку (query — status, note, rejected_by_system, decided_at
-// передачи, её позиция item и, если есть, importer_name): передача решена и строку вернула — отклонена вся, позиция или часть её коробок (Missing).
-func markingReturnedRows(query *gorm.DB) (map[MarkingShipmentRow]*MarkingReturned, error) {
+// markingReturnedKey — строка sourceRow заказа fileID; ShipmentID — ещё и накладная импортёру от карго (0 — без неё).
+type markingReturnedKey struct {
+	ShipmentID, FileID int64
+	SourceRow          int
+}
+
+// markingReturnedRows — возвраты по передачам строк, по одной на строку, а при byShipment — на строку накладной
+// shipment_id; на ключ несколько — последний в query (query — status, note, rejected_by_system, decided_at
+// передачи, её позиция item и, если есть, importer_name, shipment_id): передача решена и строку вернула — отклонена вся, позиция или часть её коробок (Missing).
+func markingReturnedRows(query *gorm.DB, byShipment bool) (map[markingReturnedKey]*MarkingReturned, error) {
 	var last []struct {
 		Status           string
 		Note             string
@@ -183,11 +213,12 @@ func markingReturnedRows(query *gorm.DB) (map[MarkingShipmentRow]*MarkingReturne
 		DecidedAt        *time.Time
 		Item             JSON
 		ImporterName     string
+		ShipmentID       int64
 	}
 	if err := query.Scan(&last).Error; err != nil {
 		return nil, fmt.Errorf("read returned marking rows: %w", err)
 	}
-	returned := map[MarkingShipmentRow]*MarkingReturned{}
+	returned := map[markingReturnedKey]*MarkingReturned{}
 	for _, row := range last {
 		if row.Status == MarkingShipmentSent || row.DecidedAt == nil {
 			continue
@@ -206,21 +237,28 @@ func markingReturnedRows(query *gorm.DB) (map[MarkingShipmentRow]*MarkingReturne
 		default:
 			continue
 		}
-		returned[MarkingShipmentRow{FileID: item.FileID, SourceRow: item.SourceRow}] = &back
+		key := markingReturnedKey{FileID: item.FileID, SourceRow: item.SourceRow}
+		if byShipment {
+			key.ShipmentID = row.ShipmentID
+		}
+		returned[key] = &back
 	}
 	return returned, nil
 }
 
-// MarkingImporter — импортёр в списке получателей передачи карго: имя (или email).
+// MarkingImporter — импортёр в списке получателей передачи карго: компания (или имя, или email).
 type MarkingImporter struct {
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
 }
 
-// MarkingImporters — действующие (не заблокированные) сотрудники с ролью importer по имени, как MarkingCargos.
+// MarkingImporters — действующие (не заблокированные) сотрудники с ролью importer по показываемому имени
+// (markingImporterName); одна компания у нескольких из них — «Компания (имя или email)», иначе их не различить.
 func (r *Repository) MarkingImporters(ctx context.Context) ([]MarkingImporter, error) {
 	importers := []MarkingImporter{}
-	err := r.db.WithContext(ctx).Table("users").Select("id, COALESCE(NULLIF(name, ''), email) AS name").
+	err := r.db.WithContext(ctx).Table("users").
+		Select("id, CASE WHEN company <> '' AND count(*) OVER (PARTITION BY company) > 1 "+
+			"THEN company || ' (' || COALESCE(NULLIF(name, ''), email) || ')' ELSE COALESCE("+markingImporterName("users")+") END AS name").
 		Where("role = ? AND disabled_at IS NULL", RoleImporter).Order("name, id").Scan(&importers).Error
 	return importers, err
 }
@@ -355,22 +393,78 @@ const markingImporterUndoable = `(s.status = '` + MarkingShipmentAccepted + `' A
 	AND NOT s.items @> '[{"status":"` + MarkingShipmentAccepted + `"}]' AND NOT s.items @> '[{"status":"` + MarkingShipmentRejected + `"}]'
 	AND NOT EXISTS (SELECT 1 FROM marking_codes uc WHERE uc.importer_shipment_id = s.id AND uc.circulation_id IS NOT NULL))`
 
-// markingImporterShipments — передачи импортёрам с именами карго и импортёра (имя или email); удалённого — имя,
+// markingImporterShipments — передачи импортёрам с именами карго (имя или email) и импортёра (markingImporterName); удалённого — имя,
 // сохранённое при удалении: id у него — администратор-наследник; undoable — markingImporterUndoable.
 func (r *Repository) markingImporterShipments(ctx context.Context) *gorm.DB {
 	return r.db.WithContext(ctx).Table("marking_importer_shipments AS s").
 		Joins("JOIN users g ON g.id = s.cargo_id").Joins("JOIN users m ON m.id = s.importer_id").
 		Select("s.*, COALESCE(s.cargo_deleted_name, NULLIF(g.name, ''), g.email) AS cargo_name, s.cargo_deleted_name IS NOT NULL AS cargo_deleted, " +
-			"COALESCE(s.importer_deleted_name, NULLIF(m.name, ''), m.email) AS importer_name, s.importer_deleted_name IS NOT NULL AS importer_deleted, " +
+			"COALESCE(s.importer_deleted_name, " + markingImporterName("m") + ") AS importer_name, s.importer_deleted_name IS NOT NULL AS importer_deleted, " +
 			markingImporterUndoable + " AS undoable")
 }
 
-// MarkingImporterShipments — передачи, адресованные импортёру importerID, новые сверху.
-// ponytail: без постраничной выдачи — последние 1000 передач, как MarkingShipments.
+// MarkingImporterShipments — передачи, адресованные импортёру importerID, новые сверху; у каждой — Progress (не принята —
+// пустой).
+// ponytail: без постраничной выдачи — последние 1000 передач, как MarkingShipments. Накладная старше последней тысячи
+// импортёру недоступна, даже если её коды ещё у него; понадобится — отдавать незавершённые всегда.
 func (r *Repository) MarkingImporterShipments(ctx context.Context, importerID int64) ([]MarkingImporterShipment, error) {
 	shipments := []MarkingImporterShipment{}
 	err := r.markingImporterShipments(ctx).Where("s.importer_id = ?", importerID).Order("s.created_at DESC, s.id DESC").Limit(1000).Find(&shipments).Error
-	return shipments, err
+	if err != nil {
+		return shipments, err
+	}
+	return shipments, r.fillMarkingImporterProgress(ctx, importerID, shipments)
+}
+
+// fillMarkingImporterProgress — Progress накладных shipments импортёра importerID: одним запросом на все принятые, у
+// остальных — пустой. Returned — возврат по этой накладной; возврат по операции, не помнящей накладную, — у всех
+// накладных строки (markingReturnedByClient), из двух — последний.
+func (r *Repository) fillMarkingImporterProgress(ctx context.Context, importerID int64, shipments []MarkingImporterShipment) error {
+	var ids []int64
+	index := map[int64]int{}
+	for i := range shipments {
+		shipments[i].Progress = []MarkingImporterProgress{}
+		if shipments[i].Status == MarkingShipmentAccepted {
+			ids = append(ids, shipments[i].ID)
+			index[shipments[i].ID] = i
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var rows []MarkingImporterProgress
+	if err := r.db.WithContext(ctx).Raw(`SELECT c.importer_shipment_id AS shipment_id, c.file_id, c.source_row,
+			count(*) FILTER (WHERE c.circulation_id IS NULL) AS accepted,
+			count(*) FILTER (WHERE c.circulation_id IS NOT NULL AND c.handover_id IS NULL) AS circulated,
+			count(*) FILTER (WHERE k.status = ?) AS client_waiting,
+			count(*) FILTER (WHERE `+markingHanded+`) AS handed,
+			`+markingClientName+`, COALESCE(cl.role = ? AND NOT `+markingNoLogin("cl")+`, false) AS client_accepts
+		FROM marking_codes c
+		JOIN marking_files f ON f.id = c.file_id
+		LEFT JOIN users cl ON cl.id = f.client_id
+		LEFT JOIN marking_client_shipments k ON k.id = c.client_shipment_id
+		WHERE c.importer_shipment_id IN ?
+		GROUP BY c.importer_shipment_id, c.file_id, c.source_row, cl.id
+		ORDER BY c.importer_shipment_id, c.file_id, c.source_row`, MarkingShipmentSent, MarkingShipmentAccepted, RoleClient, ids).
+		Scan(&rows).Error; err != nil {
+		return fmt.Errorf("read marking importer shipments progress: %w", err)
+	}
+	returned, err := r.markingReturnedByClient(ctx, importerID, true)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.Circulated > 0 {
+			row.Returned = returned[markingReturnedKey{ShipmentID: row.ShipmentID, FileID: row.FileID, SourceRow: row.SourceRow}]
+			byRow := returned[markingReturnedKey{FileID: row.FileID, SourceRow: row.SourceRow}]
+			if row.Returned == nil || byRow != nil && byRow.At.After(row.Returned.At) {
+				row.Returned = byRow
+			}
+		}
+		shipment := &shipments[index[row.ShipmentID]]
+		shipment.Progress = append(shipment.Progress, row)
+	}
+	return nil
 }
 
 // MarkingImporterShipment — передача импортёру id; нет — ErrNotFound.

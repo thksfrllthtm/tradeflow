@@ -1,7 +1,7 @@
 package httpapi
 
 // Склад импортёра: ввод кодов в оборот (имитация, без ISMET) и передача введённых клиенту — только импортёру
-// (requireRoles на маршрутах), каждому — его склад и его операции.
+// (requireRoles на маршрутах), каждому — его склад и его операции. Страница «Приёмка» делает это по накладным от логиста.
 
 import (
 	"net/http"
@@ -20,13 +20,15 @@ func (s *Server) markingImporterStock(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"rows": rows})
 }
 
-// createMarkingImporterOperation — операция kind: JSON {"items":[{"fileId":1,"sourceRow":5,"count":300}],"requestKey":"…"},
+// createMarkingImporterOperation — операция kind: JSON {"shipmentId":7,"items":[{"fileId":1,"sourceRow":5,"count":300}],"requestKey":"…"}:
+// shipmentId — взять коды только этой накладной от логиста (необязателен: нет или 0 — всех принятых, меньше 0 — 400);
 // ответ 201 — операция; повтор с тем же requestKey и тем же составом — 200 и уже созданная. Ошибка проверки или
-// неверный requestKey — 400, ключ уже у другой операции или кодов для шага меньше — 409 (при нехватке — ещё и short).
+// неверный requestKey — 400, ключ уже у другой операции или кодов для шага меньше (накладная чужая — их нет) — 409 (при нехватке — ещё и short).
 func (s *Server) createMarkingImporterOperation(kind string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
 		var input struct {
+			ShipmentID int64                            `json:"shipmentId"`
 			Items      []repository.MarkingShipmentItem `json:"items"`
 			RequestKey *string                          `json:"requestKey"`
 		}
@@ -34,7 +36,7 @@ func (s *Server) createMarkingImporterOperation(kind string) gin.HandlerFunc {
 			badRequest(c, "Не удалось прочитать операцию", "items")
 			return
 		}
-		operation, created, err := s.marking.CreateImporterOperation(c.Request.Context(), currentUser(c).ID, kind, input.RequestKey, input.Items)
+		operation, created, err := s.marking.CreateImporterOperation(c.Request.Context(), currentUser(c).ID, kind, input.ShipmentID, input.RequestKey, input.Items)
 		if err != nil {
 			shipmentError(c, err, "Заказ не найден")
 			return

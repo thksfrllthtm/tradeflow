@@ -1,6 +1,6 @@
 import { request } from '@/shared/api/client'
 
-// Строка склада клиента — одна строка заказа (fileId, sourceRow), чьи коды сотрудник открыл клиенту: stock — кодов на
+// Строка склада клиента — одна строка заказа (fileId, sourceRow), чьи коды открыты клиенту: stock — кодов на
 // складе, sent — отправлено карго и ждёт приёмки, accepted — принято карго. Порядок задаёт сервер.
 export type StockRow = { fileId: number; fileName: string; fileCreatedAt: string; sourceRow: number; name: string; article: string; sizes: string; stock: number; sent: number; accepted: number }
 export type Cargo = { id: number; name: string }

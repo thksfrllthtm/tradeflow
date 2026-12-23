@@ -7,6 +7,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -163,7 +164,7 @@ func TestMarkingClientShipment(t *testing.T) {
 		t.Fatalf("накладные после ввода в оборот: %d, %v", total, err)
 	}
 	items := []MarkingShipmentItem{item(c.ID, 5, 1), item(a.ID, 6, 2), item(none.ID, 5, 1), item(b.ID, 5, 1), item(off.ID, 5, 1), item(a.ID, 5, 2), item(other.ID, 5, 1), item(seeded.ID, 5, 1)}
-	op, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, "k1", items)
+	op, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "k1", items)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,14 +233,14 @@ func TestMarkingClientShipment(t *testing.T) {
 	}
 
 	if err := f.guarded(func() error {
-		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, "k1", []MarkingShipmentItem{item(a.ID, 5, 1)})
+		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "k1", []MarkingShipmentItem{item(a.ID, 5, 1)})
 		return err
 	}); !errors.Is(err, ErrMarkingShipmentKeyTaken) {
 		t.Errorf("тот же ключ: %v", err)
 	}
 	// Ждущие коды второй раз не передаются; нехватка — ни операции, ни накладной.
 	if err := f.guarded(func() error {
-		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, "", []MarkingShipmentItem{item(a.ID, 5, 2)})
+		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "", []MarkingShipmentItem{item(a.ID, 5, 2)})
 		return err
 	}); !errors.Is(err, ErrMarkingStockShort) {
 		t.Errorf("ждущие ещё раз: %v", err)
@@ -550,6 +551,105 @@ func TestMarkingImporterStockReturned(t *testing.T) {
 	check("от логиста пришли другие коды", importer.ID, d.ID, 5, 1, &MarkingReturned{Boxes: []string{}, Count: 1, Note: "старый отказ"}, old)
 }
 
+// Возврат — по накладной от логиста, из которой передали: строка пришла накладными А и Б, возврат по А не виден у Б,
+// передача и возврат Б его не прячут ни в progress, ни на складе (там — последний из возвратов), прячет только повторная
+// передача А, отзыв показывает снова. Операция без накладной (старая) — по строке: возврат у обеих, прячет передача
+// любой. Номер накладной от логиста — в снимке операции, в накладной клиенту его нет.
+func TestMarkingReturnedByImporterShipment(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	client, cargo, importer := f.user("client", "Клиент Алия", RoleClient), f.user("cargo", "", RoleCargo), f.user("importer", "", RoleImporter)
+	o := f.order(client.ID, true, map[int]int{5: 4, 6: 4})
+	f.setClient(o.ID, client.ID)
+	must(repo.AcceptMarkingShipment(ctx, f.ship(client.ID, cargo.ID, item(o.ID, 5, 4), item(o.ID, 6, 4)), cargo.ID))
+	arrive := func() int64 {
+		t.Helper()
+		id := f.shipImporter(cargo.ID, importer.ID, item(o.ID, 5, 2), item(o.ID, 6, 2))
+		must(repo.AcceptMarkingImporterShipment(ctx, id, importer.ID, 0, nil, ""))
+		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationCirculate, id, "", []MarkingShipmentItem{item(o.ID, 5, 2), item(o.ID, 6, 2)})
+		must(err)
+		return id
+	}
+	a, b := arrive(), arrive()
+	// handOver — передать count кодов строки row из накладной shipment (0 — без неё, как старая операция): накладная клиенту.
+	handOver := func(shipment int64, row, count int) int64 {
+		t.Helper()
+		time.Sleep(20 * time.Millisecond) // часы Windows идут шагами: передача — позже прошлого решения
+		op, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, shipment, "", []MarkingShipmentItem{item(o.ID, row, count)})
+		must(err)
+		stored, err := repo.MarkingImporterOperation(ctx, op)
+		must(err)
+		bill := f.clientShipments(op)[0]
+		if strings.Contains(string(stored.Items), "importerShipmentId") != (shipment > 0) || strings.Contains(string(bill.Items), "importerShipmentId") {
+			t.Errorf("снимки операции и накладной клиенту: %s\n%s", stored.Items, bill.Items)
+		}
+		return bill.ID
+	}
+	reject := func(bill int64, note string) {
+		t.Helper()
+		time.Sleep(20 * time.Millisecond)
+		must(repo.RejectMarkingClientShipment(ctx, bill, client.ID, 0, note))
+	}
+	// check — причины возврата строки row: у накладной А, у Б и на складе ("" — возврата нет).
+	check := func(name string, row int, want ...string) {
+		t.Helper()
+		note := func(returned *MarkingReturned) string {
+			if returned == nil {
+				return ""
+			}
+			return returned.Note
+		}
+		got := []string{"нет строки", "нет строки", "нет строки"}
+		list, err := repo.MarkingImporterShipments(ctx, importer.ID)
+		must(err)
+		for _, s := range list {
+			for _, p := range s.Progress {
+				if p.SourceRow == row {
+					got[slices.Index([]int64{a, b}, s.ID)] = note(p.Returned)
+				}
+			}
+		}
+		stock, err := repo.MarkingImporterStock(ctx, importer.ID)
+		must(err)
+		for _, r := range stock {
+			if r.FileID == o.ID && r.SourceRow == row {
+				got[2] = note(r.Returned)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %q, ждали %q", name, got, want)
+		}
+	}
+
+	reject(handOver(a, 5, 2), "отказ А")
+	check("А отклонена, Б не передавали", 5, "отказ А", "", "отказ А")
+	billB := handOver(b, 5, 1)
+	check("Б передана", 5, "отказ А", "", "отказ А")
+	reject(billB, "отказ Б")
+	check("Б отклонена", 5, "отказ А", "отказ Б", "отказ Б")
+	again := handOver(a, 5, 1)
+	check("А передана снова", 5, "", "отказ Б", "отказ Б")
+	must(repo.RecallMarkingClientShipment(ctx, again, importer.ID))
+	check("А отозвана", 5, "отказ А", "отказ Б", "отказ Б")
+	handOver(b, 5, 2)
+	check("Б передана снова", 5, "отказ А", "", "отказ А")
+	handOver(0, 5, 2)
+	check("А передана без накладной", 5, "", "", "")
+
+	reject(handOver(0, 6, 1), "старый отказ")
+	check("старая операция", 6, "старый отказ", "старый отказ", "старый отказ")
+	billB = handOver(b, 6, 1)
+	check("после старой передана Б", 6, "", "", "")
+	reject(billB, "отказ Б")
+	check("старый и новый отказ", 6, "старый отказ", "отказ Б", "отказ Б")
+}
+
 // Удаление клиента: ждущие отклоняет система, коды — импортёру, принятая остаётся; client_id — наследник, имя
 // сохраняется один раз (удаление наследника его не меняет). Удаление импортёра (все его коды уже у клиентов: иначе не
 // удалить) — так же. Смена роли клиента — системный отказ, смена имени — нет.
@@ -673,7 +773,7 @@ func TestCreateMarkingClientShipmentConcurrentClientLeft(t *testing.T) {
 		var ops [2]int64
 		send := func(n int, importer int64, items ...MarkingShipmentItem) func() error {
 			return func() (err error) {
-				ops[n], err = f.repo.CreateMarkingImporterOperation(f.ctx, importer, MarkingOperationHandover, "", items)
+				ops[n], err = f.repo.CreateMarkingImporterOperation(f.ctx, importer, MarkingOperationHandover, 0, "", items)
 				return err
 			}
 		}

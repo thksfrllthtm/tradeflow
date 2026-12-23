@@ -73,7 +73,6 @@ func shipmentOrder(t *testing.T) (*markingRepository, int64) {
 	}
 	setCells(t, repo, id, "name", map[int]string{5: "Сапоги", 6: "Ботинки"})
 	setCells(t, repo, id, "article", map[int]string{5: "A5", 6: "A6"})
-	decodeMarks(t, openMarks(as(repo, 5, repository.RoleAdmin), id))
 	applyRows(t, repo, id, 5, 6)
 	return repo, id
 }
@@ -634,7 +633,6 @@ func TestMarkingShippedSheetConflict(t *testing.T) {
 	id := decodeFile(t, serveMarking(client, true, multipartRequest(t, "заказ.xlsx", twoSheetBook(t), "Sheet1")), http.StatusCreated).ID
 	repo.files[id].SentCount = repo.files[id].RowCount
 	decodeFile(t, stagesPut(admin, id, `{"all":true,"stage":"received"}`), http.StatusOK)
-	decodeMarks(t, openMarks(admin, id))
 	codes := len(repo.codes)
 	var row int
 	for _, code := range repo.codes {
@@ -1174,7 +1172,6 @@ func secondShipmentOrder(t *testing.T, repo *markingRepository, name string) int
 	for _, body := range []string{`{"rows":[5,6],"stage":"received"}`, `{"rows":[7],"stage":"rejected","note":"нет пар"}`} {
 		decodeFile(t, stagesPut(as(repo, 2, repository.RoleImporter), id, body), http.StatusOK)
 	}
-	decodeMarks(t, openMarks(as(repo, 5, repository.RoleAdmin), id))
 	applyRows(t, repo, id, 5, 6)
 	return id
 }

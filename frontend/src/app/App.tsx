@@ -80,7 +80,8 @@ export function App() {
 
   const startPage = user === null ? paths.home : onlyMarking(user) || onlyShipments(user) ? paths.marking() : paths.home
 
-  // Перенаправления: неизвестный адрес → главная (клиенту и карго — список маркировок); без входа → /login; после входа — обратно.
+  // Перенаправления: неизвестный адрес → главная (клиенту и карго — список маркировок); без входа → /login; после входа — обратно;
+  // убранные страницы импортёра → его «Приёмка», остальным — список маркировок.
   useEffect(() => {
     if (checkingSession || devIcons || devUi) return
     if (!user && !authPage) {
@@ -89,7 +90,7 @@ export function App() {
     } else if (user && (authPage || !knownRoute)) {
       navigate(returnTo.current ?? startPage, { replace: true })
       returnTo.current = null
-    } else if (user && isOldImporterPath(pathname)) navigate(paths.marking(), { replace: true })
+    } else if (user && isOldImporterPath(pathname)) navigate(user.role === 'importer' ? paths.importerShipments() : paths.marking(), { replace: true })
   }, [checkingSession, devIcons, devUi, user, authPage, knownRoute, pathname, startPage])
 
   function login(currentUser: User) {

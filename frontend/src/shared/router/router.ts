@@ -46,7 +46,8 @@ type Route =
   | { page: 'login' }
   | { page: 'register' }
 
-type TransfersQuery = { id?: number; status?: 'sent' | 'rejected' | 'accepted' }
+// accepted — вкладка клиента, circulate, handover и done — импортёра.
+type TransfersQuery = { id?: number; status?: 'sent' | 'rejected' | 'accepted' | 'circulate' | 'handover' | 'done' }
 
 // Адрес «Приёмки» со строкой запроса: ?id= — открыта эта накладная, ?status= — вкладка.
 function transfersPath(path: string, { id, status }: TransfersQuery) {
@@ -83,7 +84,8 @@ export const paths = {
   register: '/register',
 }
 
-// Убранные страницы импортёра (ввод в оборот и передача клиенту — теперь на странице заказа): ведут в список заказов.
+// Убранные страницы импортёра (ввод в оборот и передача клиенту — теперь в «Приёмке»): импортёра ведут туда, остальных — в список
+// заказов (App).
 export const isOldImporterPath = (pathname: string) => /^\/marking\/importer-(stock|handover)(\/\d+)?\/*$/.test(pathname)
 
 // null — неизвестный адрес (приложение перенаправит на главную).

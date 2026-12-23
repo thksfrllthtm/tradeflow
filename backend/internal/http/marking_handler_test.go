@@ -54,8 +54,6 @@ type markingRepository struct {
 	beforeReturned func()
 	// beforeStages — вызывается в SaveMarkingStages перед сравнением updated_at (гонка в тестах); nil — нет.
 	beforeStages func()
-	// beforeOpen — вызывается в OpenMarkingMarks перед сравнением updated_at (гонка в тестах); nil — нет.
-	beforeOpen func()
 	// boxNo — последний выданный номер коробки (marking_box_no_seq); 0 — ещё ни одного, первый — 15271.
 	boxNo int64
 	// codes — коды маркировки (marking_codes) по порядку id.
@@ -89,6 +87,21 @@ type markingRepository struct {
 // marking_codes_keep_shipped перед удалением).
 func (r *markingRepository) shippedIn(fileID int64, match func(repository.MarkingCode) bool) bool {
 	return slices.ContainsFunc(r.codes, func(c repository.MarkingCode) bool { return c.FileID == fileID && r.shipped[c.Code] != 0 && match(c) })
+}
+
+// openReady — как openReadyMarks репозитория (условие markingMarksReady) после записи заказа file: маркировки открываются
+// клиенту, updated_at не меняется.
+func (r *markingRepository) openReady(file *repository.MarkingFile) {
+	if file.MarksOpenedAt != nil || file.ReceivedCount == 0 || file.ReceivedCount+file.RejectedCount != file.RowCount {
+		return
+	}
+	ready := r.role(file.ClientID) == repository.RoleClient && (file.SentCount > 0 || file.ReturnedAt == nil)
+	if repository.OrderAuthorRole(r.role(file.CreatedBy)) {
+		ready = file.SentCount > 0
+	}
+	if ready {
+		file.MarksOpenedAt = new(time.Now())
+	}
 }
 
 // role — роль сотрудника id (nil или неизвестный — "").
@@ -217,6 +230,7 @@ func (r *markingRepository) SetMarkingClient(_ context.Context, id, clientID int
 		return repository.ErrMarkingClientFixed
 	}
 	file.ClientID = &clientID
+	r.openReady(file)
 	return nil
 }
 
@@ -340,6 +354,7 @@ func (r *markingRepository) MarkMarkingSent(_ context.Context, id int64, updated
 	if rows != nil {
 		file.TableRows, file.RejectedCount, file.MarksOpenedAt = rows, 0, nil
 	}
+	r.openReady(file)
 	return nil
 }
 
@@ -373,6 +388,7 @@ func (r *markingRepository) SaveMarkingStages(_ context.Context, in *repository.
 	if len(removed) > 0 || len(codes) > 0 {
 		file.MarksOpenedAt = nil
 	}
+	r.openReady(file)
 	file.UpdatedAt = time.Now()
 	return nil
 }
@@ -385,21 +401,6 @@ func (r *markingRepository) NextMarkingBoxNumbers(_ context.Context, n int) ([]i
 		numbers[i] = r.boxNo
 	}
 	return numbers, nil
-}
-
-// OpenMarkingMarks — как условный UPDATE репозитория: только заказ с updated_at — updatedAt; updated_at не
-// меняется. beforeOpen (если задан) выполняется перед сравнением.
-func (r *markingRepository) OpenMarkingMarks(_ context.Context, id int64, updatedAt time.Time) error {
-	if r.beforeOpen != nil {
-		r.beforeOpen()
-	}
-	file, ok := r.files[id]
-	if !ok || !file.UpdatedAt.Equal(updatedAt) {
-		return repository.ErrMarkingChanged
-	}
-	now := time.Now()
-	file.MarksOpenedAt = &now
-	return nil
 }
 
 func (r *markingRepository) MarkingCodes(_ context.Context, fileID int64, sourceRow int) ([]string, error) {
@@ -501,9 +502,10 @@ func (r *markingRepository) SaveMarkingTable(_ context.Context, in *repository.M
 	file.TableRows, file.RowCount, file.ReadyCount, file.AskCount = in.TableRows, in.RowCount, in.ReadyCount, in.AskCount
 	file.CheckedCount = in.CheckedCount
 	file.ProcessingCount, file.ReceivedCount, file.RejectedCount = in.ProcessingCount, in.ReceivedCount, in.RejectedCount
-	if in.ReceivedCount+in.RejectedCount < in.RowCount {
+	if in.ReceivedCount == 0 || in.ReceivedCount+in.RejectedCount < in.RowCount {
 		file.MarksOpenedAt = nil
 	}
+	r.openReady(file)
 	if withRemarks {
 		file.Remarks, file.RemarkCount = in.Remarks, in.RemarkCount
 	}
@@ -1335,7 +1337,6 @@ var markingRoutes = []struct{ method, path, body string }{
 	{http.MethodGet, "/api/marking/files/1/photos", ""},
 	{http.MethodGet, "/api/marking/files/1/photos/2", ""},
 	{http.MethodPut, "/api/marking/files/1/stages", `{"rows":[5],"stage":"processing"}`},
-	{http.MethodPost, "/api/marking/files/1/open-marks", ""},
 	{http.MethodGet, "/api/marking/files/1/marks/5", ""},
 	{http.MethodGet, "/api/marking/files/1/rows/5/codes.xlsx", ""},
 	{http.MethodGet, "/api/marking/files/1/codes.xlsx?rows=5", ""},

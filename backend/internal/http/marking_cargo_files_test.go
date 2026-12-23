@@ -383,7 +383,6 @@ func TestMarkingCargoReadOnly(t *testing.T) {
 		{http.MethodPost, file + "/rows/5/applied", `{"applied":false}`, readOnly},
 		{http.MethodPost, file + "/rows/applied", `{"rows":[5],"applied":false}`, readOnly},
 		{http.MethodPut, file + "/stages", `{"rows":[5],"stage":"rejected","note":"x"}`, readOnly},
-		{http.MethodPost, file + "/open-marks", "", readOnly},
 		{http.MethodGet, file + "/shipments", "", readOnly},
 		{http.MethodPut, "/api/marking/ai", `{"firstEnabled":true,"secondEnabled":true}`, ""},
 		{http.MethodPut, "/api/marking/rules", `{"groups":[]}`, ""},

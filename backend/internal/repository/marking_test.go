@@ -41,10 +41,10 @@ func TestMarkingFileQueries(t *testing.T) {
 	})
 	state := run(func() { _, _ = repo.MarkingFileCheckState(ctx, 7) })
 	var tableErr error
-	table := run(func() { tableErr = repo.SaveMarkingTable(ctx, file, false, false) })
-	tableRemarks := run(func() { _ = repo.SaveMarkingTable(ctx, file, true, false) })
+	table := run(func() { tableErr = repo.saveMarkingTable(ctx, file, false, false) })
+	tableRemarks := run(func() { _ = repo.saveMarkingTable(ctx, file, true, false) })
 	var clientErr error
-	clientTable := run(func() { clientErr = repo.SaveMarkingTable(ctx, file, false, true) })
+	clientTable := run(func() { clientErr = repo.saveMarkingTable(ctx, file, false, true) })
 	// Смена листа — транзакция (в DryRun не открывается): её записи — без неё; файла нет — до удаления кодов не доходит
 	// (удаление кодов — TestSaveMarkingStages).
 	sheet := run(func() { _ = repo.replaceMarkingSheet(ctx, file) })
@@ -52,7 +52,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	deleted := run(func() { _ = repo.DeleteMarkingFile(ctx, 7) })
 	empty := *file
 	empty.RowCount = 0
-	emptyTable := run(func() { _ = repo.SaveMarkingTable(ctx, &empty, false, false) })
+	emptyTable := run(func() { _ = repo.saveMarkingTable(ctx, &empty, false, false) })
 	sources := run(func() { _, _ = repo.MarkingSourceKeys(ctx) })
 	var accessErr error
 	access := run(func() { _, accessErr = repo.MarkingFileAccess(ctx, 7) })
@@ -73,7 +73,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	// Импортер заказа считает сервис: список и файл отдают роль владельца, закрепление и имя принявшего.
 	for name, got := range map[string]string{"список": list[0], "файл": one[0]} {
 		for _, part := range []string{"LEFT JOIN users a ON a.id = f.assignee_id", "COALESCE(u.role, '') AS created_by_role",
-			"COALESCE(NULLIF(a.name, ''), a.email, '') AS assignee_name"} {
+			"COALESCE(NULLIF(a.company, ''), NULLIF(a.name, ''), a.email, '') AS assignee_name"} {
 			if !strings.Contains(got, part) {
 				t.Errorf("%s без %q:\n%s", name, part, got)
 			}
@@ -107,10 +107,11 @@ func TestMarkingFileQueries(t *testing.T) {
 		}
 	}
 	// Отправка — только если заказ не менялся с чтения (updated_at — как прочитали); в DryRun строк нет — ErrMarkingChanged.
-	// Возврат — транзакция (в DryRun не открывается): TestMarkMarkingReturnedShipped.
+	// Возврат — транзакция (в DryRun не открывается): TestMarkMarkingReturnedShipped. Отправка, таблица и клиент заказа — тоже
+	// (открытие маркировок той же транзакцией — TestReadyMarksWrites): здесь — только их записи.
 	var sentErr error
 	at := time.Date(2026, 12, 9, 10, 11, 12, 345678000, time.UTC)
-	sent := run(func() { sentErr = repo.MarkMarkingSent(ctx, 7, at, nil) })
+	sent := run(func() { sentErr = repo.markMarkingSent(ctx, 7, at, nil) })
 	if len(sent) != 1 || !strings.Contains(sent[0], `"sent_count"=row_count`) || !strings.Contains(sent[0], `"returned_at"=NULL`) ||
 		!strings.Contains(sent[0], `WHERE id = 7 AND updated_at = '2026-12-09 10:11:12.345`) || !errors.Is(sentErr, ErrMarkingChanged) {
 		t.Errorf("отправка: %v, %v", sent, sentErr)
@@ -137,7 +138,7 @@ func TestMarkingFileQueries(t *testing.T) {
 		t.Errorf("сохранение клиентом: %v, %v", clientTable, clientErr)
 	}
 	emptyClient := run(func() {
-		_ = repo.SaveMarkingTable(ctx, &MarkingFile{ID: 7, Sheet: "Лист1", TableRows: JSON("[]")}, false, true)
+		_ = repo.saveMarkingTable(ctx, &MarkingFile{ID: 7, Sheet: "Лист1", TableRows: JSON("[]")}, false, true)
 	})
 	if !strings.HasSuffix(emptyClient[0], `WHERE (id = 7 AND sheet = 'Лист1') AND (row_count = 0 AND sent_count = 0)`) {
 		t.Errorf("пустая таблица клиентом:\n%s", emptyClient[0])
@@ -210,7 +211,7 @@ func TestMarkingFileQueries(t *testing.T) {
 		}
 	}
 	// Отправка с таблицей (снято отклонение строк) — та же условная запись ставит таблицу, rejected_count = 0 и закрывает маркировки.
-	withRows := run(func() { _ = repo.MarkMarkingSent(ctx, 7, at, JSON(`[{"sourceRow":2}]`)) })
+	withRows := run(func() { _ = repo.markMarkingSent(ctx, 7, at, JSON(`[{"sourceRow":2}]`)) })
 	if len(withRows) != 1 || !strings.Contains(withRows[0], `"table_rows"='[{"sourceRow":2}]'`) || !strings.Contains(withRows[0], `"rejected_count"=0`) ||
 		!strings.Contains(withRows[0], `"marks_opened_at"=NULL`) || strings.Contains(sent[0], "marks_opened_at") ||
 		!strings.Contains(withRows[0], "WHERE id = 7 AND updated_at = ") || strings.Contains(sent[0], "table_rows") || strings.Contains(sent[0], "rejected_count") {
@@ -346,121 +347,277 @@ func TestSaveMarkingStages(t *testing.T) {
 	}
 }
 
-// Открыть маркировки клиенту — одним условным UPDATE только marks_opened_at (время, не NULL): заказ не менялся с чтения
-// (отправку на модерацию проверяет сервис: заказу сотрудника она не нужна); updated_at не записывается. Не изменено (в DryRun строк нет) — ErrMarkingChanged.
-func TestOpenMarkingMarksQuery(t *testing.T) {
-	repo, recorder := dryRunRepository(t)
-	repo.db = repo.db.Session(&gorm.Session{SkipDefaultTransaction: true})
-	at := time.Date(2026, 12, 9, 10, 11, 12, 345678000, time.UTC)
-	err := repo.OpenMarkingMarks(context.Background(), 7, at)
-	got := recorder.sql
-	if len(got) != 1 || !strings.HasPrefix(got[0], `UPDATE "marking_files" SET "marks_opened_at"='`) || strings.Contains(got[0], `"updated_at"`) ||
-		!strings.Contains(got[0], `WHERE id = 7 AND updated_at = '2026-12-09 10:11:12.345`) || strings.Contains(got[0], "sent_count") ||
-		!errors.Is(err, ErrMarkingChanged) {
-		t.Errorf("открыть маркировки: %v, %v", got, err)
+// readyMarksCase — заказ и открываются ли его маркировки клиенту по правилу markingMarksReady.
+type readyMarksCase struct {
+	name                           string
+	role                           string // роль создателя; "" — создатель неизвестен
+	rows, received, rejected, sent int
+	client                         string // роль клиента заказа сейчас; "" — клиента нет
+	returned, open                 bool
+}
+
+// readyMarksCases — одни и те же для правила (TestOpenReadyMarks) и миграции 000101: условие в них записано дважды.
+var readyMarksCases = []readyMarksCase{
+	{"клиент: все с маркировкой", RoleClient, 3, 3, 0, 3, RoleClient, false, true},
+	{"клиент: маркировка и отказ", RoleClient, 3, 1, 2, 3, RoleClient, false, true},
+	{"клиент: одна строка без решения", RoleClient, 3, 1, 1, 3, RoleClient, false, false},
+	{"клиент: все отклонены", RoleClient, 3, 0, 3, 3, RoleClient, false, false},
+	{"клиент: таблица пустая", RoleClient, 0, 0, 0, 0, RoleClient, false, false},
+	{"клиент: не на модерации", RoleClient, 3, 3, 0, 0, RoleClient, false, false},
+	{"клиент: возвращён", RoleClient, 3, 3, 0, 0, RoleClient, true, false},
+	{"поставщик без клиента", RoleSupplier, 3, 2, 1, 3, "", false, true},
+	{"поставщик: не на модерации, клиент указан", RoleSupplier, 3, 3, 0, 0, RoleClient, false, false},
+	{"сотрудник без клиента", RoleImporter, 3, 3, 0, 3, "", false, false},
+	{"сотрудник с клиентом, не отправлен", RoleImporter, 3, 2, 1, 0, RoleClient, false, true},
+	{"сотрудник с клиентом, отправлен", RoleModerator, 3, 3, 0, 3, RoleClient, false, true},
+	{"сотрудник: одна строка без решения", RoleImporter, 3, 2, 0, 0, RoleClient, false, false},
+	{"сотрудник: все отклонены", RoleAdmin, 3, 0, 3, 0, RoleClient, false, false},
+	{"сотрудник: возвращён", RoleImporter, 3, 3, 0, 0, RoleClient, true, false},
+	{"создатель неизвестен, с клиентом", "", 3, 3, 0, 0, RoleClient, false, true},
+	{"создатель неизвестен, без клиента", "", 3, 3, 0, 3, "", false, false},
+	{"сотрудник: у клиента сменили роль", RoleImporter, 3, 3, 0, 3, RoleSupplier, false, false},
+}
+
+// readyMarksOld — updated_at заказов readyOrder.
+var readyMarksOld = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+// readyOrder — закрытый клиенту заказ tc (создатель и клиент — новые сотрудники, у заказа клиента это один человек).
+func (f *shipmentsFixture) readyOrder(tc readyMarksCase) MarkingFile {
+	f.t.Helper()
+	n := strconv.Itoa(len(f.users))
+	file := MarkingFile{Name: "заказ.xlsx", Sheets: JSON(`["Sheet1"]`), Sheet: "Sheet1", TableRows: JSON("[]"), Remarks: JSON("[]"), CheckAI: JSON("{}"),
+		RowCount: tc.rows, ReceivedCount: tc.received, RejectedCount: tc.rejected, SentCount: tc.sent, UpdatedAt: readyMarksOld}
+	if tc.role != "" {
+		file.CreatedBy = new(f.user("ready-owner"+n, "", tc.role).ID)
+	}
+	switch {
+	case tc.client != "" && tc.role == RoleClient:
+		file.ClientID = file.CreatedBy
+	case tc.client != "":
+		file.ClientID = new(f.user("ready-client"+n, "", tc.client).ID)
+	}
+	if tc.returned {
+		file.ReturnedAt = new(readyMarksOld)
+	}
+	if err := f.repo.CreateMarkingFile(f.ctx, &file); err != nil {
+		f.t.Fatal(err)
+	}
+	return file
+}
+
+// read — заказ id из базы.
+func (f *shipmentsFixture) read(id int64) MarkingFile {
+	f.t.Helper()
+	file, err := f.repo.MarkingFile(f.ctx, id)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return file
+}
+
+// Правило открытия маркировок клиенту (на настоящей базе): по случаям; updated_at не меняется, остальные заказы не тронуты,
+// уже открытый остаётся с прежним временем.
+func TestOpenReadyMarks(t *testing.T) {
+	f := newShipmentsFixture(t)
+	other := f.readyOrder(readyMarksCases[0])
+	for _, tc := range readyMarksCases {
+		file := f.readyOrder(tc)
+		if err := openReadyMarks(f.repo.db, file.ID); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		after := f.read(file.ID)
+		if (after.MarksOpenedAt != nil) != tc.open || !after.UpdatedAt.Equal(readyMarksOld) {
+			t.Errorf("%s: marks_opened_at %v, updated_at %v", tc.name, after.MarksOpenedAt, after.UpdatedAt)
+		}
+		if err := openReadyMarks(f.repo.db, file.ID); err != nil {
+			t.Fatalf("%s, повтор: %v", tc.name, err)
+		}
+		if again := f.read(file.ID); tc.open && !again.MarksOpenedAt.Equal(*after.MarksOpenedAt) {
+			t.Errorf("%s, повтор: %v, было %v", tc.name, again.MarksOpenedAt, after.MarksOpenedAt)
+		}
+	}
+	if f.read(other.ID).MarksOpenedAt != nil {
+		t.Error("открыт другой заказ")
 	}
 }
 
-// Доступ клиента к маркировкам на настоящей базе (TEST_DATABASE_URL, иначе тест пропускается; всё — в транзакции, которая
-// откатывается): открывается только заказ с прочитанным updated_at, updated_at тот же, отметка видна в
-// файле, состоянии и списке; запись статусов без изменений доступ оставляет, а смена статусов, выдача, возврат, отзыв и
-// смена листа — закрывают.
-func TestOpenMarkingMarks(t *testing.T) {
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("TEST_DATABASE_URL не задан")
-	}
-	base, err := Open(url)
+// Миграция 000101 на заказах во всех состояниях: открылись только готовые, updated_at прежний, открытый раньше — с прежним
+// временем; повторный запуск ничего не меняет.
+func TestMarkingOpenReadyMigration(t *testing.T) {
+	f := newShipmentsFixture(t)
+	up, err := os.ReadFile("../../migrations/000101_marking_open_ready.up.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := base.db.Begin()
-	if tx.Error != nil {
-		t.Fatal(tx.Error)
+	var files []MarkingFile
+	for _, tc := range readyMarksCases {
+		files = append(files, f.readyOrder(tc))
 	}
-	defer tx.Rollback()
-	repo := &Repository{db: tx}
-	ctx := context.Background()
-	suffix := time.Now().Format("20060102150405.000000000")
-	client, err := repo.CreateUserWithRole(ctx, "open-marks-"+suffix+"@test.kz", "hash", "", RoleClient)
-	if err != nil {
+	opened := f.readyOrder(readyMarksCases[0])
+	if err := f.repo.db.Model(&MarkingFile{}).Where("id = ?", opened.ID).UpdateColumn("marks_opened_at", readyMarksOld).Error; err != nil {
 		t.Fatal(err)
 	}
-	old := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	add := func(sent int) MarkingFile {
-		t.Helper()
-		file := MarkingFile{Name: "заказ.xlsx", Sheets: JSON(`["Sheet1"]`), Sheet: "Sheet1", TableRows: JSON("[]"), Remarks: JSON("[]"),
-			CheckAI: JSON("{}"), RowCount: 1, SentCount: sent, CreatedBy: &client.ID, UpdatedAt: old}
-		if err := repo.CreateMarkingFile(ctx, &file); err != nil {
-			t.Fatal(err)
-		}
-		return file
+	if err := f.repo.db.Exec(string(up)).Error; err != nil {
+		t.Fatal(err)
 	}
-	read := func(id int64) MarkingFile {
-		t.Helper()
-		file, err := repo.MarkingFile(ctx, id)
-		if err != nil {
-			t.Fatal(err)
+	for i, tc := range readyMarksCases {
+		if after := f.read(files[i].ID); (after.MarksOpenedAt != nil) != tc.open || !after.UpdatedAt.Equal(readyMarksOld) {
+			t.Errorf("%s: marks_opened_at %v, updated_at %v", tc.name, after.MarksOpenedAt, after.UpdatedAt)
 		}
-		return file
 	}
+	if after := f.read(opened.ID); after.MarksOpenedAt == nil || !after.MarksOpenedAt.Equal(readyMarksOld) {
+		t.Errorf("открытый раньше: %v", after.MarksOpenedAt)
+	}
+	if again := f.repo.db.Exec(string(up)); again.Error != nil || again.RowsAffected != 0 {
+		t.Errorf("повторный запуск: %v, изменено %d", again.Error, again.RowsAffected)
+	}
+}
 
-	add(0)
-	file := add(1)
-	if err := repo.OpenMarkingMarks(ctx, file.ID, old.Add(time.Second)); !errors.Is(err, ErrMarkingChanged) || read(file.ID).MarksOpenedAt != nil {
-		t.Errorf("устаревшее чтение: %v", err)
+// Записи заказа (на настоящей базе) сами открывают маркировки, когда пора, — статусы, таблица, отправка, клиент — и
+// закрывают, когда нет; отметка видна в файле, состоянии и списке. Отклонённая запись ничего не открывает.
+func TestReadyMarksWrites(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	pending := readyMarksCase{role: RoleClient, rows: 2, received: 1, sent: 2, client: RoleClient} // одна строка без решения
+	code := func(file *MarkingFile, row int) []MarkingCode {
+		return []MarkingCode{{FileID: file.ID, SourceRow: row, Code: "ready-" + strconv.FormatInt(file.ID, 10) + "-" + strconv.Itoa(row) + "-" + f.suffix}}
 	}
-	if err := repo.OpenMarkingMarks(ctx, file.ID, old); err != nil {
-		t.Fatalf("открыть: %v", err)
-	}
-	if after := read(file.ID); after.MarksOpenedAt == nil || !after.UpdatedAt.Equal(old) {
-		t.Errorf("после открытия: marks_opened_at %v, updated_at %v", after.MarksOpenedAt, after.UpdatedAt)
-	}
-	if state, err := repo.MarkingFileCheckState(ctx, file.ID); err != nil || state.MarksOpenedAt == nil {
-		t.Errorf("состояние: %v, %v", state.MarksOpenedAt, err)
-	}
-	items, err := repo.MarkingFiles(ctx, client.ID, false)
-	if err != nil || len(items) != 2 {
-		t.Fatalf("список: %d, %v", len(items), err)
-	}
-	for _, item := range items {
-		if (item.MarksOpenedAt != nil) != (item.ID == file.ID) {
-			t.Errorf("список, заказ %d: marks_opened_at %v", item.ID, item.MarksOpenedAt)
-		}
-		if item.UpdatedAt.IsZero() {
-			t.Errorf("список, заказ %d: updated_at пустой", item.ID)
-		}
-	}
-
+	stale := readyMarksOld.Add(time.Second)
 	for _, tc := range []struct {
-		name string
-		open bool
-		act  func(file *MarkingFile) error
+		name  string
+		order readyMarksCase
+		open  bool // открыт до записи
+		write func(file *MarkingFile) error
+		err   error
+		want  bool
 	}{
-		{"статусы без изменений", true, func(f *MarkingFile) error { return repo.SaveMarkingStages(ctx, f, old, nil, nil) }},
-		{"смена статуса", false, func(f *MarkingFile) error { return repo.SaveMarkingStages(ctx, f, old, []int{5}, nil) }},
-		{"выдача", false, func(f *MarkingFile) error {
-			return repo.SaveMarkingStages(ctx, f, old, nil, []MarkingCode{{FileID: f.ID, SourceRow: 5, Code: "open-" + suffix}})
-		}},
-		{"возврат", false, func(f *MarkingFile) error { return repo.MarkMarkingReturned(ctx, f.ID) }},
-		{"отзыв", false, func(f *MarkingFile) error { return repo.WithdrawMarkingFile(ctx, f.ID, client.ID) }},
-		{"смена листа", false, func(f *MarkingFile) error { return repo.ReplaceMarkingSheet(ctx, f) }},
-		{"таблица, строка без маркировки", false, func(f *MarkingFile) error { return repo.SaveMarkingTable(ctx, f, false, false) }},
-		{"таблица, все с маркировкой", true, func(f *MarkingFile) error {
-			f.ReceivedCount = f.RowCount
-			return repo.SaveMarkingTable(ctx, f, false, false)
-		}},
+		{"статусы: последняя маркировка", pending, false, func(file *MarkingFile) error {
+			file.ReceivedCount = 2
+			return repo.SaveMarkingStages(ctx, file, readyMarksOld, []int{6}, code(file, 6))
+		}, nil, true},
+		{"статусы: последний отказ", pending, false, func(file *MarkingFile) error {
+			file.RejectedCount = 1
+			return repo.SaveMarkingStages(ctx, file, readyMarksOld, []int{6}, nil)
+		}, nil, true},
+		{"статусы: получена → на обработке", readyMarksCases[1], true, func(file *MarkingFile) error {
+			file.ProcessingCount, file.RejectedCount = 1, 1
+			return repo.SaveMarkingStages(ctx, file, readyMarksOld, []int{6}, nil)
+		}, nil, false},
+		{"статусы: получена → отклонена, остальные решены", readyMarksCases[0], true, func(file *MarkingFile) error {
+			file.ReceivedCount, file.RejectedCount = 2, 1
+			return repo.SaveMarkingStages(ctx, file, readyMarksOld, []int{6}, nil)
+		}, nil, true},
+		{"статусы: отклонена последняя маркировка", readyMarksCases[1], true, func(file *MarkingFile) error {
+			file.ReceivedCount, file.RejectedCount = 0, 3
+			return repo.SaveMarkingStages(ctx, file, readyMarksOld, []int{6}, nil)
+		}, nil, false},
+		{"статусы: заказ изменился", pending, false, func(file *MarkingFile) error {
+			file.ReceivedCount = 2
+			return repo.SaveMarkingStages(ctx, file, stale, []int{6}, code(file, 6))
+		}, ErrMarkingChanged, false},
+		{"таблица: удалили последнюю без решения", pending, false, func(file *MarkingFile) error {
+			file.RowCount = 1
+			return repo.SaveMarkingTable(ctx, file, false, false)
+		}, nil, true},
+		{"таблица: новая строка", readyMarksCases[0], true, func(file *MarkingFile) error {
+			file.RowCount = 4
+			return repo.SaveMarkingTable(ctx, file, false, false)
+		}, nil, false},
+		{"таблица: удалили все маркировки, остались отказы", readyMarksCases[1], true, func(file *MarkingFile) error {
+			file.RowCount, file.ReceivedCount = 2, 0
+			return repo.SaveMarkingTable(ctx, file, false, false)
+		}, nil, false},
+		{"таблица: клиент правит возвращённый", readyMarksCase{role: RoleClient, rows: 2, received: 1, client: RoleClient, returned: true}, false, func(file *MarkingFile) error {
+			file.RowCount = 1
+			return repo.SaveMarkingTable(ctx, file, false, true)
+		}, nil, false},
+		{"таблица: сотрудник правит возвращённый", readyMarksCase{role: RoleImporter, rows: 2, received: 1, client: RoleClient, returned: true}, false, func(file *MarkingFile) error {
+			file.RowCount = 1
+			return repo.SaveMarkingTable(ctx, file, false, false)
+		}, nil, false},
+		{"таблица: заказ изменился", pending, false, func(file *MarkingFile) error {
+			file.RowCount, file.UpdatedAt = 1, stale
+			return repo.SaveMarkingTable(ctx, file, false, false)
+		}, ErrMarkingChanged, false},
+		{"отправка: возвращённый заказ клиента", readyMarksCases[6], false, func(file *MarkingFile) error {
+			return repo.MarkMarkingSent(ctx, file.ID, readyMarksOld, nil)
+		}, nil, true},
+		{"отправка: возвращённый заказ сотрудника", readyMarksCases[14], false, func(file *MarkingFile) error {
+			return repo.MarkMarkingSent(ctx, file.ID, readyMarksOld, nil)
+		}, nil, true},
+		{"отправка: отклонение снято", readyMarksCase{role: RoleClient, rows: 2, received: 1, rejected: 1, client: RoleClient, returned: true}, false, func(file *MarkingFile) error {
+			return repo.MarkMarkingSent(ctx, file.ID, readyMarksOld, JSON("[]"))
+		}, nil, false},
+		{"отправка: заказ изменился", readyMarksCases[6], false, func(file *MarkingFile) error {
+			return repo.MarkMarkingSent(ctx, file.ID, stale, nil)
+		}, ErrMarkingChanged, false},
+		{"клиент указан", readyMarksCases[9], false, func(file *MarkingFile) error {
+			return repo.SetMarkingClient(ctx, file.ID, f.user("ready-set", "", RoleClient).ID)
+		}, nil, true},
+		{"клиент указан, строка без решения", readyMarksCase{role: RoleImporter, rows: 2, received: 1}, false, func(file *MarkingFile) error {
+			return repo.SetMarkingClient(ctx, file.ID, f.user("ready-set2", "", RoleClient).ID)
+		}, nil, false},
+		{"возврат", readyMarksCases[0], true, func(file *MarkingFile) error { return repo.MarkMarkingReturned(ctx, file.ID) }, nil, false},
+		{"возврат заказа сотрудника", readyMarksCases[11], true, func(file *MarkingFile) error { return repo.MarkMarkingReturned(ctx, file.ID) }, nil, false},
+		{"смена листа", readyMarksCases[10], true, func(file *MarkingFile) error {
+			return repo.ReplaceMarkingSheet(ctx, &MarkingFile{ID: file.ID, Sheets: JSON(`["Sheet1"]`), Sheet: "Sheet1", TableRows: JSON("[]"), RowCount: 3})
+		}, nil, false},
 	} {
-		file := add(1)
-		if err := repo.OpenMarkingMarks(ctx, file.ID, old); err != nil {
-			t.Fatalf("%s: открыть: %v", tc.name, err)
+		file := f.readyOrder(tc.order)
+		if tc.open {
+			if err := openReadyMarks(repo.db, file.ID); err != nil || f.read(file.ID).MarksOpenedAt == nil {
+				t.Fatalf("%s: не открыт до записи: %v", tc.name, err)
+			}
 		}
-		if err := tc.act(&file); err != nil {
-			t.Fatalf("%s: %v", tc.name, err)
+		if err := tc.write(&file); !errors.Is(err, tc.err) {
+			t.Fatalf("%s: %v, ждали %v", tc.name, err, tc.err)
 		}
-		if after := read(file.ID); (after.MarksOpenedAt != nil) != tc.open {
+		after := f.read(file.ID)
+		if (after.MarksOpenedAt != nil) != tc.want {
 			t.Errorf("%s: marks_opened_at %v", tc.name, after.MarksOpenedAt)
 		}
+		if tc.err != nil && !after.UpdatedAt.Equal(readyMarksOld) {
+			t.Errorf("%s: заказ записан", tc.name)
+		}
+		if state, err := repo.MarkingFileCheckState(ctx, file.ID); err != nil || (state.MarksOpenedAt != nil) != tc.want {
+			t.Errorf("%s: состояние %v, %v", tc.name, state.MarksOpenedAt, err)
+		}
+		items, err := repo.MarkingFilesByID(ctx, []int64{file.ID})
+		if err != nil || len(items) != 1 || (items[0].MarksOpenedAt != nil) != tc.want {
+			t.Errorf("%s: список %+v, %v", tc.name, items, err)
+		}
+	}
+
+	// Запись статусов без изменений («Коды нанесены») время открытия не меняет.
+	file := f.readyOrder(readyMarksCases[0])
+	if err := openReadyMarks(repo.db, file.ID); err != nil {
+		t.Fatal(err)
+	}
+	before := f.read(file.ID)
+	if err := repo.SaveMarkingStages(ctx, &file, readyMarksOld, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if after := f.read(file.ID); after.MarksOpenedAt == nil || !after.MarksOpenedAt.Equal(*before.MarksOpenedAt) || !after.UpdatedAt.After(readyMarksOld) {
+		t.Errorf("статусы без изменений: открыт %v → %v", before.MarksOpenedAt, after.MarksOpenedAt)
+	}
+}
+
+// Код строки уже в передаче логистике: запись статусов, после которой решение было бы у каждой строки, откатывается
+// (ErrMarkingCodesShipped) вместе с открытием.
+func TestReadyMarksShippedRollback(t *testing.T) {
+	f := newShipmentsFixture(t)
+	client, cargo := f.user("client", "", RoleClient), f.user("cargo", "", RoleCargo)
+	o := f.order(client.ID, true, map[int]int{5: 1, 6: 1})
+	f.ship(client.ID, cargo.ID, item(o.ID, 5, 1))
+	f.setOpened(o.ID, false)
+	before := f.read(o.ID)
+	file := before
+	file.ReceivedCount, file.RejectedCount = 1, 1
+	if err := f.repo.SaveMarkingStages(f.ctx, &file, before.UpdatedAt, []int{5}, nil); !errors.Is(err, ErrMarkingCodesShipped) {
+		t.Fatalf("снять отправленную: %v", err)
+	}
+	if after := f.read(o.ID); after.MarksOpenedAt != nil || after.ReceivedCount != before.ReceivedCount || !after.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Errorf("записано: открыт %v, получено %d", after.MarksOpenedAt, after.ReceivedCount)
 	}
 }
 

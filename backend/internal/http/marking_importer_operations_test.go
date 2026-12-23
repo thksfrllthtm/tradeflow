@@ -58,7 +58,7 @@ func TestImporterReadsOrderWithOwnCodes(t *testing.T) {
 			}
 		}
 		for _, change := range [][3]string{{http.MethodPut, path, "{}"}, {http.MethodDelete, path, ""}, {http.MethodPut, path + "/client", `{"clientId":1}`},
-			{http.MethodPut, path + "/stages", "{}"}, {http.MethodPost, path + "/submit", ""}, {http.MethodPost, path + "/open-marks", ""}} {
+			{http.MethodPut, path + "/stages", "{}"}, {http.MethodPost, path + "/submit", ""}} {
 			if got := markingSend(server, change[0], change[1], change[2]); got.Code != want.write {
 				t.Errorf("импортёр %d, %s %s: %d %s", importer, change[0], change[1], got.Code, got.Body.String())
 			}
@@ -112,8 +112,8 @@ func (r *markingRepository) MarkingImporterStock(_ context.Context, importerID i
 
 // CreateMarkingImporterOperation — как транзакция репозитория: ключ этого вида занят — ErrMarkingShipmentKeyTaken;
 // каждой позиции — count самых ранних кодов строки у импортёра, доступных для шага (в оборот — не введённые, клиенту
-// — введённые и не переданные); не хватает — *MarkingStockShortError, ничего не записано.
-func (r *markingRepository) CreateMarkingImporterOperation(_ context.Context, importerID int64, kind, requestKey string, items []repository.MarkingShipmentItem) (int64, error) {
+// — введённые и не переданные), shipmentID > 0 — только из этой накладной; не хватает — *MarkingStockShortError, ничего не записано.
+func (r *markingRepository) CreateMarkingImporterOperation(_ context.Context, importerID int64, kind string, shipmentID int64, requestKey string, items []repository.MarkingShipmentItem) (int64, error) {
 	if requestKey != "" {
 		if _, err := r.MarkingImporterOperationByKey(context.Background(), importerID, kind, requestKey); err == nil {
 			return 0, repository.ErrMarkingShipmentKeyTaken
@@ -130,7 +130,7 @@ func (r *markingRepository) CreateMarkingImporterOperation(_ context.Context, im
 		var free []string
 		for _, code := range r.codes {
 			if code.FileID == item.FileID && code.SourceRow == item.SourceRow && r.atImporter(code.Code, importerID) && available(code.Code) &&
-				len(free) < item.Count {
+				(shipmentID == 0 || r.importerShipped[code.Code] == shipmentID) && len(free) < item.Count {
 				free = append(free, code.Code)
 			}
 		}
@@ -143,7 +143,11 @@ func (r *markingRepository) CreateMarkingImporterOperation(_ context.Context, im
 	if short != nil {
 		return 0, &repository.MarkingStockShortError{Short: short}
 	}
-	encoded, err := json.Marshal(items)
+	snapshot := make([]repository.MarkingOperationItem, len(items))
+	for i, item := range items {
+		snapshot[i] = repository.MarkingOperationItem{MarkingShipmentItem: item, ImporterShipmentID: shipmentID}
+	}
+	encoded, err := json.Marshal(snapshot)
 	if err != nil {
 		return 0, err
 	}
@@ -216,8 +220,8 @@ type operationResponse struct {
 	ItemList []repository.MarkingShipmentItem `json:"items"`
 }
 
-// decodeOperation — ответ «операция импортёра» с кодом code: ключи — operationKeys, позиций — shipmentItemKeys.
-func decodeOperation(t *testing.T, response *httptest.ResponseRecorder, code int) operationResponse {
+// decodeOperation — ответ «операция импортёра» с кодом code: ключи — operationKeys, позиций — shipmentItemKeys и extra.
+func decodeOperation(t *testing.T, response *httptest.ResponseRecorder, code int, extra ...string) operationResponse {
 	t.Helper()
 	if response.Code != code {
 		t.Fatalf("%d %s", response.Code, response.Body.String())
@@ -231,7 +235,7 @@ func decodeOperation(t *testing.T, response *httptest.ResponseRecorder, code int
 	}
 	json.Unmarshal(raw, &items)
 	for _, item := range items.Items {
-		if keys := jsonKeys(t, item); !slices.Equal(keys, shipmentItemKeys) {
+		if keys := jsonKeys(t, item); !slices.Equal(keys, slices.Sorted(slices.Values(slices.Concat(shipmentItemKeys, extra)))) {
 			t.Errorf("ключи позиции %v", keys)
 		}
 	}
@@ -440,5 +444,130 @@ func TestMarkingImporterOperationsForeign(t *testing.T) {
 	response := markingSend(as(repo, shipImporter2, repository.RoleImporter), http.MethodPost, circulatePath, operationBody(id, "", `[{"fileId":{file},"sourceRow":5,"count":1}]`))
 	if response.Code != http.StatusConflict {
 		t.Errorf("в оборот до приёмки: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// shipmentId: коды — только этой накладной от логиста, хотя у первой есть более ранние; нет поля или 0 — самые ранние из
+// всех принятых. Меньше 0 или не число — 400; больше, чем в накладной, и чужая накладная — 409 short без данных о заказе,
+// ничего не записано. progress есть только в списке импортёра: логисту и клиенту его не отдают.
+func TestMarkingImporterOperationShipmentHTTP(t *testing.T) {
+	repo, id := cargoOrder(t)
+	repo.files[id].ClientID = new(shipClient)
+	importer, cargo := as(repo, shipImporter, repository.RoleImporter), as(repo, shipCargo, repository.RoleCargo)
+	arrive := func(count int) int64 {
+		t.Helper()
+		shipment := shipToImporter(t, repo, id, shipImporter, fmt.Sprintf(`[{"fileId":{file},"sourceRow":5,"count":%d}]`, count))
+		decodeImporterShipment(t, markingSend(importer, http.MethodPost, importerShipmentPath(shipment, "accept"), ""), http.StatusOK)
+		return shipment
+	}
+	first, second := arrive(2), arrive(1)
+	// body — строка 5, count кодов; shipment — значение shipmentId ("" — без поля).
+	body := func(shipment string, count int) string {
+		out := operationBody(id, "", fmt.Sprintf(`[{"fileId":{file},"sourceRow":5,"count":%d}]`, count))
+		if shipment != "" {
+			out = `{"shipmentId":` + shipment + "," + out[1:]
+		}
+		return out
+	}
+	// marked — сколько кодов накладных first и second помечено шагом.
+	marked := func(marks map[string]int64) (out [2]int) {
+		for code := range marks {
+			switch repo.importerShipped[code] {
+			case first:
+				out[0]++
+			case second:
+				out[1]++
+			}
+		}
+		return out
+	}
+	refused := func(name string, server *Server, path, body string, code int, want string) {
+		t.Helper()
+		before := clientState(repo)
+		response := markingSend(server, http.MethodPost, path, body)
+		if text := response.Body.String(); response.Code != code || !strings.Contains(text, want) || strings.Contains(text, "Сапоги") || strings.Contains(text, "заказ.xlsx") {
+			t.Errorf("%s %s: %d %s, ждали %d %s", name, path, response.Code, text, code, want)
+		}
+		if clientState(repo) != before {
+			t.Errorf("%s %s: записано", name, path)
+		}
+	}
+	short := func(stock int) string {
+		return fmt.Sprintf(`"short":[{"fileId":%d,"sourceRow":5,"stock":%d}]`, id, stock)
+	}
+	inSecond := strconv.FormatInt(second, 10)
+
+	refused("больше, чем в накладной", importer, circulatePath, body(inSecond, 2), http.StatusConflict, short(1))
+	decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, body(inSecond, 1)), http.StatusCreated, "importerShipmentId")
+	if got := marked(repo.circulated); got != [2]int{0, 1} {
+		t.Errorf("в обороте по второй: %v", got)
+	}
+	decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, body("", 1)), http.StatusCreated)
+	decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, body("0", 1)), http.StatusCreated)
+	if got := marked(repo.circulated); got != [2]int{2, 1} {
+		t.Errorf("в обороте без накладной: %v", got)
+	}
+	for _, path := range []string{circulatePath, handOverPath} {
+		refused("меньше 0", importer, path, body("-1", 1), http.StatusBadRequest, `"shipmentId"`)
+		refused("не число", importer, path, body(`"x"`, 1), http.StatusBadRequest, "Не удалось прочитать операцию")
+		refused("чужой импортёр", as(repo, shipImporter2, repository.RoleImporter), path, body(inSecond, 1), http.StatusConflict, short(0))
+	}
+	decodeOperation(t, markingSend(importer, http.MethodPost, handOverPath, body(inSecond, 1)), http.StatusCreated, "importerShipmentId")
+	if got := marked(repo.handed); got != [2]int{0, 1} {
+		t.Errorf("передано по второй: %v", got)
+	}
+	decodeOperation(t, markingSend(importer, http.MethodPost, handOverPath, body("", 1)), http.StatusCreated)
+	if got := marked(repo.handed); got != [2]int{1, 1} {
+		t.Errorf("передано без накладной: %v", got)
+	}
+
+	if list := importerShipmentList(t, importer); len(list) != 2 || len(list[0].Progress) != 1 || list[0].Progress[0].SourceRow != 5 {
+		t.Errorf("список импортёра: %+v", list)
+	}
+	keyed := strings.Replace(importerBody(shipImporter, id, `[{"fileId":{file},"sourceRow":6,"count":1}]`), "{", `{"requestKey":"k1",`, 1)
+	for name, response := range map[string]*httptest.ResponseRecorder{
+		"логист, создание": markingSend(cargo, http.MethodPost, "/api/marking/importer-shipments", keyed),
+		"логист, по ключу": markingGet(cargo, "/api/marking/importer-shipments/by-key/k1"),
+		"клиент":           markingGet(as(repo, shipClient, repository.RoleClient), clientShipmentsPath),
+	} {
+		if text := response.Body.String(); response.Code >= http.StatusBadRequest || !strings.Contains(text, `"items"`) || strings.Contains(text, `"progress"`) {
+			t.Errorf("%s: %d %s", name, response.Code, text)
+		}
+	}
+}
+
+// Повтор ключа: та же накладная от логиста — 200 и та же операция; другая или без накладной с теми же позициями — 409,
+// ничего не записано. Операция без накладной в снимке (старая) — сверяются только позиции.
+func TestMarkingImporterOperationKeyOtherShipment(t *testing.T) {
+	repo, id := cargoOrder(t)
+	importer := as(repo, shipImporter, repository.RoleImporter)
+	arrive := func() int64 {
+		t.Helper()
+		shipment := shipToImporter(t, repo, id, shipImporter, `[{"fileId":{file},"sourceRow":5,"count":1}]`)
+		decodeImporterShipment(t, markingSend(importer, http.MethodPost, importerShipmentPath(shipment, "accept"), ""), http.StatusOK)
+		return shipment
+	}
+	first, second := arrive(), arrive()
+	send := func(key string, shipment int64) *httptest.ResponseRecorder {
+		t.Helper()
+		body := operationBody(id, key, `[{"fileId":{file},"sourceRow":5,"count":1}]`)
+		return markingSend(importer, http.MethodPost, circulatePath, fmt.Sprintf(`{"shipmentId":%d,%s`, shipment, body[1:]))
+	}
+	created := decodeOperation(t, send("k1", first), http.StatusCreated, "importerShipmentId")
+	if again := decodeOperation(t, send("k1", first), http.StatusOK, "importerShipmentId"); again.ID != created.ID {
+		t.Errorf("повтор: %d, ждали %d", again.ID, created.ID)
+	}
+	before := operationState(repo)
+	for _, shipment := range []int64{second, 0} {
+		if response := send("k1", shipment); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "уже использован") {
+			t.Errorf("накладная %d: %d %s", shipment, response.Code, response.Body.String())
+		}
+	}
+	if operationState(repo) != before {
+		t.Error("отказ изменил операции")
+	}
+	old := decodeOperation(t, send("k2", 0), http.StatusCreated)
+	if again := decodeOperation(t, send("k2", second), http.StatusOK); again.ID != old.ID {
+		t.Errorf("повтор старой: %d, ждали %d", again.ID, old.ID)
 	}
 }

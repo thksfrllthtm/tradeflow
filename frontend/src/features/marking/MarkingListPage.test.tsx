@@ -400,20 +400,12 @@ describe('MarkingListPage', () => {
         expect(stageTips('коды.xlsx').map((tip) => tip?.endsWith(' · ваш ход'))).toEqual(cells.map((_, index) => index === 0))
       })
 
-      it('импортёр держит коды: жёлтые «Введено в оборот» и «У клиента»; всё передано или коды не у него — жёлтых нет', async () => {
-        const shipped = { ...sent, applied: 10, shipped: 10, accepted: 10, importer: 6 }
-        files.mockResolvedValue([
-          summary({ id: 1, name: 'у импортёра.xlsx', ...shipped, circulated: 3, handed: 1, holdsCodes: true }),
-          summary({ id: 2, name: 'передано.xlsx', ...shipped, circulated: 6, handed: 6, holdsCodes: true }),
-          summary({ id: 3, name: 'не у него.xlsx', ...shipped, circulated: 3, handed: 1 }),
-        ])
+      it('импортёр держит коды, не введённые или не переданные, — жёлтых нет: его ход в «Приёмке»; этапы заказа видны', async () => {
+        files.mockResolvedValue([summary({ id: 1, name: 'у импортёра.xlsx', ...sent, applied: 10, shipped: 10, accepted: 10, importer: 6, circulated: 3, handed: 1, holdsCodes: true })])
         await openList({ ...importer, id: 8 }, 'у импортёра.xlsx')
 
-        expect(mine('у импортёра.xlsx')).toEqual(Array(4).fill([8, 9]))
-        expect([...row('у импортёра.xlsx').querySelectorAll('td.mkl-stage-mine')].map((cell) => cell.getAttribute('data-tip')))
-          .toEqual(['Введено в оборот: 3 из 10 строк · ваш ход', 'У клиента: 1 из 10 строк · ваш ход'])
-        expect(mine('передано.xlsx')).toEqual(Array(4).fill([]))
-        expect(mine('не у него.xlsx')).toEqual(Array(4).fill([]))
+        expect(mine('у импортёра.xlsx')).toEqual(Array(4).fill([]))
+        expect(stageTips('у импортёра.xlsx').slice(8, 10)).toEqual(['Введено в оборот: 3 из 10 строк', 'У клиента: 1 из 10 строк'])
       })
     })
 
@@ -496,7 +488,7 @@ describe('MarkingListPage', () => {
       const orders = (): MarkingFileSummary[] => [
         summary({ id: 6, name: 'вопросы.xlsx', rows: 5, ready: 3 }),
         summary({ id: 5, name: 'нанести.xlsx', createdBy: 3, importerId: 8, ...got, marksOpened: true }),
-        summary({ id: 4, name: 'открыть.xlsx', createdBy: 3, importerId: 8, ...got }),
+        summary({ id: 4, name: 'закрыт.xlsx', createdBy: 3, importerId: 8, ...got }),
         summary({ id: 3, name: 'без входа.xlsx', importerId: 8, ...got, marksOpened: true, clientNoLogin: true }),
         summary({ id: 2, name: 'оборот.xlsx', createdBy: 3, importerId: 9, ...got, marksOpened: true, applied: 5, shipped: 5, accepted: 5, importer: 5 }),
         summary({ id: 1, name: 'возврат.xlsx', createdBy: 3, importerId: 8, returnedAt: local(2026, 10, 28, 12, 0) }),
@@ -504,9 +496,9 @@ describe('MarkingListPage', () => {
       it.each<[string, User['role'], number, string[]]>([
         ['клиент', 'client', 3, ['нанести.xlsx', 'возврат.xlsx']],
         ['поставщик', 'supplier', 3, ['нанести.xlsx', 'возврат.xlsx']],
-        ['импортёр, ведёт и держит коды', 'importer', 8, ['открыть.xlsx', 'без входа.xlsx', 'оборот.xlsx']],
+        ['импортёр, ведёт и держит коды (их ход — в «Приёмке»)', 'importer', 8, ['без входа.xlsx']],
         ['импортёр, чужие заказы', 'importer', 9, []],
-        ['администратор', 'admin', 7, ['вопросы.xlsx', 'открыть.xlsx', 'без входа.xlsx']],
+        ['администратор', 'admin', 7, ['вопросы.xlsx', 'без входа.xlsx']],
         ['модератор', 'moderator', 7, ['вопросы.xlsx', 'без входа.xlsx']],
       ])('%s', async (_, role, id, names) => {
         // Клиенту и поставщику сервер отдаёт только их заказы; holdsCodes — только тому, кто держит коды.
@@ -1043,6 +1035,15 @@ describe('MarkingListPage: закрепление заказов за импор
       expect((pick('свободен.xlsx') as HTMLSelectElement).value).toBe('')
       expect((pick('чужой.xlsx') as HTMLSelectElement).value).toBe('9')
       expect((pick('принят.xlsx') as HTMLSelectElement).value).toBe('8')
+    })
+
+    it('в вариантах — компания вместо имени; одинаковая у двоих — с именем в скобках', async () => {
+      employees.mockResolvedValue([{ ...employee(8, 'Пётр'), company: 'Восток' }, { ...employee(9, 'Иван'), company: 'Запад' }, { ...employee(12, 'Мария'), company: 'Запад' }, employee(13, 'Олег')])
+      await openList(admin, 'свой.xlsx')
+      await screen.findAllByRole('combobox')
+
+      expect(optionsOf(pick('свободен.xlsx') as HTMLSelectElement)).toEqual(['Свободен', 'Восток', 'Запад (Иван)', 'Запад (Мария)', 'Олег'])
+      expect((pick('чужой.xlsx') as HTMLSelectElement).selectedOptions[0].textContent).toBe('Запад (Иван)')
     })
 
     it('выбор импортера — assignFile и перечитать список; «Свободен» — releaseFile; заказ не открывается', async () => {

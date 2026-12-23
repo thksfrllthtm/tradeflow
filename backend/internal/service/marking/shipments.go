@@ -1,6 +1,6 @@
 package marking
 
-// Склад клиента и передачи кодов карго: заказ заканчивается выдачей кодов клиенту (OpenMarks), дальше клиент отправляет
+// Склад клиента и передачи кодов карго: заказ заканчивается выдачей кодов клиенту, дальше клиент отправляет
 // коды своих строк карго (CreateShipment), карго принимает или отклоняет передачу по строкам (отклонённая строка
 // возвращает коды на склад, принятая с недостачей — коды не приехавших коробок).
 
@@ -115,7 +115,7 @@ func (s *Service) ActingClient(ctx context.Context, userID int64, role string, f
 		case repository.OrderAuthorRole(access.OwnerRole) || !access.ClientNoLogin:
 			return 0, &ForbiddenError{Message: "Коды этого заказа отмечает и отправляет логистике сам клиент"}
 		case access.Holder == nil:
-			return 0, &ForbiddenError{Message: "Сначала откройте маркировки клиенту"}
+			return 0, &ForbiddenError{Message: "Маркировки ещё не открыты: у каждой строки должна быть маркировка или отказ"}
 		case client != 0 && *access.Holder != client:
 			return 0, &service.ValidationError{Field: "items", Message: "Заказы разных клиентов отправьте разными накладными"}
 		}

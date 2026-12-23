@@ -5,6 +5,8 @@
 .mkl-page > * { flex-shrink: 0; }
 .mkl-page > .drop-zone { flex: 1 1 auto; }
 .mkl-page > .mkl-card { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 240px; overflow: hidden; }
+/* Фокус — после действия в таблице «Приёмки» (AcceptancePage). */
+.mkl-card:focus-visible { outline: 2px solid var(--tf-green); outline-offset: -2px; }
 .mkl-card .dir-table-wrap { flex: 1 1 auto; min-height: 0; border: 0; border-radius: 0; }
 
 /* Переключатель списков «Мои / Свободные / Все» — в шапке страницы, чуть отделён от кнопок справа. */
@@ -22,7 +24,9 @@
 .mkl-table { min-width: 1300px; table-layout: fixed; }
 .mkl-table .mkl-num-col { width: 40px; padding-inline: 4px; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; text-align: center; }
 .mkl-table .mkl-client-col { width: clamp(90px, 9vw, 150px); }
-.mkl-table .mkl-importer-col { width: 140px; }
+/* Импортёр — компания: от 1536px «East Trans Logistics» в списке выбора видно целиком; текст переносится. */
+.mkl-table .mkl-importer-col { width: clamp(140px, 28vw - 242px, 188px); }
+.mkl-importer-col .mkl-client { white-space: normal; overflow-wrap: anywhere; }
 .mkl-table .mkl-attention-col { width: 132px; text-align: center; }
 /* «Статус» — плашка в одну строку: самая длинная, «Возвращён на доработку», 134px текста + 16 плашки + 16 ячейки. */
 .mkl-table .mkl-state-col { width: clamp(168px, 10.5vw, 192px); padding-inline: 8px; text-align: center; }
@@ -83,8 +87,10 @@
 /* position — текст для диктора (.sr-only) обрезается прокруткой таблицы, а не растягивает документ. */
 .mkl-bills .mkl-state-col { position: relative; width: 208px; }
 .mkl-bills .mkl-accept-col { width: 124px; padding-inline: 8px; text-align: center; cursor: default; }
-/* Таблица прокручивается вбок (min-width 860px и поля страницы) — столбец «Принять» закреплён справа, пока на странице
-   есть что принимать (.mkl-bills-pin). Фон при наведении — общий (sheet.css), он сильнее. */
+/* У импортёра самая длинная кнопка — «Передать клиенту»; ширина одна при любых кнопках. */
+.mkl-bills-steps .mkl-accept-col { width: 176px; }
+/* Таблица прокручивается вбок (min-width 860px и поля страницы) — столбец с кнопкой закреплён справа, пока на странице
+   есть хоть одна (.mkl-bills-pin). Фон при наведении — общий (sheet.css), он сильнее. */
 @media (max-width: 910px) {
   .mkl-bills-pin .mkl-accept-col { position: sticky; right: 0; box-shadow: -1px 0 var(--xl-grid); }
   .mkl-bills-pin td.mkl-accept-col { z-index: 1; background: var(--tf-card); }
@@ -97,6 +103,7 @@
 }
 @media (max-width: 760px) {
   .mkl-bills .mkl-accept-col { width: 94px; padding-inline: 4px; }
+  .mkl-bills-steps .mkl-accept-col { width: 154px; }
   .mkl-accept-col button { padding-inline: 4px; }
 }
 

@@ -45,7 +45,6 @@ type FileRepository interface {
 	MarkMarkingSent(ctx context.Context, id int64, updatedAt time.Time, rows repository.JSON) error
 	SaveMarkingStages(ctx context.Context, file *repository.MarkingFile, updatedAt time.Time, removed []int, codes []repository.MarkingCode) error
 	NextMarkingBoxNumbers(ctx context.Context, n int) ([]int64, error)
-	OpenMarkingMarks(ctx context.Context, id int64, updatedAt time.Time) error
 	MarkingCodes(ctx context.Context, fileID int64, sourceRow int) ([]string, error)
 	MarkingRowsCodes(ctx context.Context, fileID int64, rows []int, cargoID int64) (map[int][]string, error)
 	DeleteMarkingCodes(ctx context.Context, fileID int64, rows []int) error
@@ -91,7 +90,7 @@ type FileRepository interface {
 	MarkingImporterShipmentCodes(ctx context.Context, id int64) ([]repository.MarkingCode, error)
 	// Склад импортёра: ввод в оборот и передача клиенту (importer_operations.go).
 	MarkingImporterStock(ctx context.Context, importerID int64) ([]repository.MarkingImporterStockRow, error)
-	CreateMarkingImporterOperation(ctx context.Context, importerID int64, kind, requestKey string, items []repository.MarkingShipmentItem) (int64, error)
+	CreateMarkingImporterOperation(ctx context.Context, importerID int64, kind string, shipmentID int64, requestKey string, items []repository.MarkingShipmentItem) (int64, error)
 	MarkingImporterOperationByKey(ctx context.Context, importerID int64, kind, key string) (repository.MarkingImporterOperation, error)
 	MarkingImporterOperation(ctx context.Context, id int64) (repository.MarkingImporterOperation, error)
 	// Накладные импортёра клиенту (client_shipments.go).
@@ -118,7 +117,7 @@ type SourceStore interface {
 // на доработку (nil — не возвращали или отправлен снова); CreatedBy — id владельца; UpdatedAt — последнее сохранение
 // заказа (marking_files.updated_at, клиенту тоже); ImporterID, ImporterName, Free —
 // импортер заказа и «свободен» (importerOf; клиенту импортер пуст, а Free остаётся — по нему сайт показывает «Вернуть
-// на правку», ClientView; в чужом заказе — false); ClientOrder — заказ загрузил клиент или поставщик (repository.OrderAuthorRole); MarksOpenedAt — когда маркировки открыли клиенту (nil —
+// на правку», ClientView; в чужом заказе — false); ClientOrder — заказ загрузил клиент или поставщик (repository.OrderAuthorRole); MarksOpenedAt — когда маркировки открылись клиенту (nil —
 // закрыты: клиент их не видит, HideMarks); ClientID, ClientName — клиент заказа (null и "" — не указан); ClientNoLogin —
 // он сам войти не может: за него действует сотрудник (ActingClient). Здесь — по клиенту заказа, кто бы заказ ни создал (нужно
 // окну «Передать клиенту»), в отличие от списка (Files); клиенту и логисту — всегда false (ClientView).
@@ -839,27 +838,34 @@ func fileRows(file repository.MarkingFile) ([]Row, error) {
 // его ячейки и замечания по полям правила и «Наименованию» не принимаются, вместо них остаются сохранённые (ручные
 // правки импортера в этих столбцах не теряются). Статусы строк (Stage, StageNote, Marks, BoxNo, Applied) не принимаются ни от кого: у
 // каждой строки остаются сохранённые (новой строке — пустые), у удалённых строк удаляются коды. У строки с выданными кодами
-// значения lockedFields не меняются — ConflictError, ничего не записано (статус и пометки ячейки — можно).
+// значения lockedFields не меняются — ConflictError, ничего не записано (статус и пометки ячейки — можно). Таблица пишется,
+// только если заказ не менялся с чтения (saveRetry): статус, поставленный или снятый во время записи, не затирается.
 func (s *Service) SaveFile(ctx context.Context, id int64, sheet string, rows []Row, remarks *[]Remark, client bool) ([]Row, bool, error) {
-	return s.saveFile(ctx, id, sheet, rows, nil, remarks, client)
+	return s.saveRetry(ctx, id, sheet, rows, nil, remarks, client)
 }
 
 // TableEdit — что изменили на странице: номера изменённых и новых строк (Changed) и удалённых (Removed).
 type TableEdit struct{ Changed, Removed []int }
 
-// maxSaveAttempts — сколько раз SaveChanges перечитывает заказ, изменившийся между чтением и записью.
+// maxSaveAttempts — сколько раз saveRetry читает заказ, изменившийся между чтением и записью.
 const maxSaveAttempts = 3
 
 // SaveChanges — как SaveFile, но из rows берутся только строки edit.Changed, а удаляются только edit.Removed: остальное —
 // из сохранённой таблицы (mergeRows), поэтому правки, сохранённые другим сотрудником, пока страница была открыта, не
-// теряются. Все проверки SaveFile — по слитой таблице; замечания remarks, как и там, заменяют список целиком. Таблица
-// пишется, только если заказ не менялся с чтения; изменился — сливается заново, maxSaveAttempts раза подряд —
-// ConflictError. Возвращает слитую таблицу.
+// теряются. Все проверки SaveFile — по слитой таблице; замечания remarks, как и там, заменяют список целиком. Заказ
+// изменился между чтением и записью — сливается заново (saveRetry). Возвращает слитую таблицу.
 func (s *Service) SaveChanges(ctx context.Context, id int64, sheet string, rows []Row, edit TableEdit, remarks *[]Remark, client bool) ([]Row, bool, error) {
+	return s.saveRetry(ctx, id, sheet, rows, &edit, remarks, client)
+}
+
+// saveRetry — saveFile; заказ изменился между чтением и записью — заново по свежей таблице, maxSaveAttempts раза подряд —
+// ConflictError. Повтор с теми же rows верен, хотя saveFile меняет их на месте: статусы, скрытые от клиента ячейки и ячейки
+// правила каждая попытка ставит заново.
+func (s *Service) saveRetry(ctx context.Context, id int64, sheet string, rows []Row, edit *TableEdit, remarks *[]Remark, client bool) ([]Row, bool, error) {
 	for range maxSaveAttempts {
-		merged, stale, err := s.saveFile(ctx, id, sheet, rows, &edit, remarks, client)
+		saved, stale, err := s.saveFile(ctx, id, sheet, rows, edit, remarks, client)
 		if !errors.Is(err, repository.ErrMarkingChanged) {
-			return merged, stale, err
+			return saved, stale, err
 		}
 	}
 	return nil, false, &ConflictError{Message: "Таблица изменилась, повторите"}
@@ -908,7 +914,7 @@ func mergeRows(saved, rows []Row, edit TableEdit) []Row {
 	return merged
 }
 
-// saveFile — SaveFile (edit nil — таблица rows целиком) и одна попытка SaveChanges: заказ изменился между чтением и
+// saveFile — одна попытка SaveFile (edit nil — таблица rows целиком) или SaveChanges: заказ изменился между чтением и
 // записью — repository.ErrMarkingChanged, ничего не записано.
 func (s *Service) saveFile(ctx context.Context, id int64, sheet string, rows []Row, edit *TableEdit, remarks *[]Remark, client bool) ([]Row, bool, error) {
 	if err := validateRows(rows); err != nil {
@@ -925,7 +931,7 @@ func (s *Service) saveFile(ctx context.Context, id int64, sheet string, rows []R
 	if err != nil {
 		return nil, false, err
 	}
-	file := repository.MarkingFile{ID: id, Sheet: sheet}
+	file := repository.MarkingFile{ID: id, Sheet: sheet, UpdatedAt: saved.UpdatedAt} // запись — только поверх прочитанного
 	if edit != nil {
 		if saved.Sheet != sheet {
 			return nil, false, errOtherSheet
@@ -933,12 +939,9 @@ func (s *Service) saveFile(ctx context.Context, id int64, sheet string, rows []R
 		if rows = mergeRows(savedRows, rows, *edit); len(rows) > MaxRows {
 			return nil, false, errTooManyRows
 		}
-		file.UpdatedAt = saved.UpdatedAt // запись — только поверх прочитанного
 	}
-	// ponytail: таблица целиком (edit nil) пишется без условия на updated_at — статус, поставленный между чтением и
-	// записью (SetStages), затирается прежним (его коды удалит или перевыпустит следующий SetStages строки); так же
-	// затирается отметка «Коды нанесены» (Applied), поставленная или снятая между чтением и записью (SetApplied). Так пишут
-	// правило, «по фото» и страница, открытая до появления changed; перевести их на SaveChanges, если гонки станут заметны.
+	// ponytail: таблица целиком (edit nil) затирает правки ячеек, сохранённые другим после того, как вызывающий прочитал rows.
+	// Так пишут правило, «по фото» и страница, открытая до появления changed; перевести их на SaveChanges, если это станет заметно.
 	stages := make(map[int]Row, len(savedRows))
 	for _, row := range savedRows {
 		stages[row.SourceRow] = row
@@ -1353,9 +1356,9 @@ func (s *Service) Submit(ctx context.Context, id int64) error {
 	return nil
 }
 
-// moderate — имитация модерации отправленного заказа клиента или поставщика id (Submit): коды всем строкам с «Итого пар» (SetStages),
-// затем маркировки открыты клиенту (OpenMarks). Ошибки проверки и конфликты (заказ отозвали или изменили, нет строк с
-// «Итого пар», не у каждой строки есть коды) пропускаются молча — заказ остаётся на модерации у импортера; прочие — в лог.
+// moderate — имитация модерации отправленного заказа клиента или поставщика id (Submit): коды всем строкам с «Итого пар»
+// (SetStages); получили все — маркировки открываются клиенту сами. Ошибки проверки и конфликты (заказ отозвали или изменили,
+// нет строк с «Итого пар») пропускаются молча — заказ остаётся на модерации у импортера; прочие — в лог.
 func (s *Service) moderate(id int64) {
 	ctx := context.Background()
 	// Шаги сотрудника тоже имитируются: пустые наименования (imitateNames) и «Заполнить по правилу».
@@ -1367,10 +1370,6 @@ func (s *Service) moderate(id int64) {
 	}
 	if _, err := s.SetStages(ctx, id, nil, true, StageReceived, ""); unexpected(err) != nil {
 		log.Printf("marking file %d: moderation imitation, codes not issued: %v", id, err)
-		return
-	}
-	if _, err := s.OpenMarks(ctx, id); unexpected(err) != nil {
-		log.Printf("marking file %d: moderation imitation, marks not opened: %v", id, err)
 	}
 }
 

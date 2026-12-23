@@ -14,9 +14,9 @@ export type ImporterOperation = { id: number; kind: 'circulate' | 'handover'; co
 const operationOf = (item: ImporterOperation): ImporterOperation => ({ ...item, items: item.items ?? [] })
 
 // Как shipmentsApi.send: ошибка проверки — 400; кодов для действия меньше — 409 (short — сколько кодов доступно,
-// поле stock); requestKey — ключ повтора.
-const run = (path: string) => (items: ShipmentInput[], requestKey?: string) =>
-  request<ImporterOperation>(path, { method: 'POST', body: JSON.stringify({ items, requestKey }) })
+// поле stock); requestKey — ключ повтора. shipmentId — накладная импортёру: берутся только её коды.
+const run = (path: string) => (shipmentId: number, items: ShipmentInput[], requestKey?: string) =>
+  request<ImporterOperation>(path, { method: 'POST', body: JSON.stringify({ shipmentId, items, requestKey }) })
     .then(operationOf, (reason: SendError & { error?: { short?: StockShort[] } }) => {
       if (Array.isArray(reason.error?.short)) reason.short = reason.error.short
       throw reason

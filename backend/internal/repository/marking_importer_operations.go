@@ -26,7 +26,7 @@ const (
 )
 
 // MarkingImporterOperation — операция импортёра: ввод кодов в оборот или передача клиенту. Items — снимок состава
-// ([]MarkingShipmentItem). ImporterID, RequestKey (nil — без ключа), ImporterDeletedName (имя удалённого импортёра,
+// ([]MarkingOperationItem). ImporterID, RequestKey (nil — без ключа), ImporterDeletedName (имя удалённого импортёра,
 // importer_id тогда — администратор-наследник) наружу не отдаются.
 type MarkingImporterOperation struct {
 	ID                  int64     `json:"id" gorm:"primaryKey"`
@@ -40,6 +40,14 @@ type MarkingImporterOperation struct {
 }
 
 func (MarkingImporterOperation) TableName() string { return "marking_importer_operations" }
+
+// MarkingOperationItem — позиция снимка операции импортёра. ImporterShipmentID — накладная от карго, из которой взяты
+// коды: одна на всю операцию; 0 (поля нет) — из всех принятых и у операций до появления поля. Отдельный тип, а не поле
+// MarkingShipmentItem: в накладную клиенту номер не попадает, из запроса не читается.
+type MarkingOperationItem struct {
+	MarkingShipmentItem
+	ImporterShipmentID int64 `json:"importerShipmentId,omitempty"`
+}
 
 // MarkingImporterStockRow — строка склада импортёра: его коды строки sourceRow заказа по месту (принят, в обороте, ждёт
 // приёмки клиентом, у клиента — markingHanded). ClientName — клиент заказа (имя или email), не указан — создатель. Name,
@@ -87,10 +95,10 @@ func (r *Repository) MarkingImporterStock(ctx context.Context, importerID int64)
 	if err != nil {
 		return rows, err
 	}
-	returned, err := r.markingReturnedByClient(ctx, importerID)
+	returned, err := r.markingReturnedByClient(ctx, importerID, false)
 	for i := range rows {
 		if rows[i].Circulated > 0 {
-			rows[i].Returned = returned[MarkingShipmentRow{FileID: rows[i].FileID, SourceRow: rows[i].SourceRow}]
+			rows[i].Returned = returned[markingReturnedKey{FileID: rows[i].FileID, SourceRow: rows[i].SourceRow}]
 		}
 	}
 	return rows, err
@@ -111,7 +119,8 @@ func markingOperationStep(kind string) (column, available string, err error) {
 // CreateMarkingImporterOperation — операция kind импортёра importerID (code_count — сумма count, items — снимок,
 // requestKey — ключ запроса, "" — без ключа) одной транзакцией: каждой позиции помечается ровно count кодов её строки
 // из принятых им передач от карго, доступных для этого шага (markingOperationStep; самые ранние по id). Кодов меньше —
-// *MarkingStockShortError со всеми такими позициями (stock — сколько доступно для этого шага); ключ уже у другой
+// *MarkingStockShortError со всеми такими позициями (stock — сколько доступно для этого шага); shipmentID > 0 — только
+// коды этой накладной от карго (строка заказа может прийти несколькими), она же — в снимке, 0 — всех принятых; ключ уже у другой
 // операции этого вида — ErrMarkingShipmentKeyTaken; в обоих случаях ничего не записано. Возвращает id операции.
 // Передача клиенту (handover) — ещё и накладные клиентам заказов (createMarkingClientShipments), коды помечаются вместе
 // с накладной.
@@ -123,16 +132,22 @@ func markingOperationStep(kind string) (column, available string, err error) {
 // Доступные для шага коды никто, кроме импортёра, не меняет: карго и отправитель меняют
 // только свои (importer_shipment_id NULL и shipment_id NULL), а решение клиента и отзыв — только коды накладных ему.
 // ponytail: по UPDATE на позицию, как CreateMarkingImporterShipment.
-func (r *Repository) CreateMarkingImporterOperation(ctx context.Context, importerID int64, kind, requestKey string, items []MarkingShipmentItem) (int64, error) {
+func (r *Repository) CreateMarkingImporterOperation(ctx context.Context, importerID int64, kind string, shipmentID int64, requestKey string, items []MarkingShipmentItem) (int64, error) {
 	column, available, err := markingOperationStep(kind)
 	if err != nil {
 		return 0, err
 	}
+	var from []any // накладная — к условию available
+	if shipmentID > 0 {
+		available, from = available+" AND c.importer_shipment_id = ?", []any{shipmentID}
+	}
 	items = slices.Clone(items)
+	snapshot := make([]MarkingOperationItem, len(items))
 	for i := range items {
 		items[i] = items[i].Undecided() // поля решения карго — только у передач карго
+		snapshot[i] = MarkingOperationItem{MarkingShipmentItem: items[i], ImporterShipmentID: shipmentID}
 	}
-	encoded, err := json.Marshal(items)
+	encoded, err := json.Marshal(snapshot)
 	if err != nil {
 		return 0, err
 	}
@@ -175,6 +190,7 @@ func (r *Repository) CreateMarkingImporterOperation(ctx context.Context, importe
 			if id, ok := shipments[item.FileID]; ok {
 				set, args = set+", client_shipment_id = ?", append(args, id)
 			}
+			args = append(append(args, item.FileID, item.SourceRow), from...)
 			// = ANY(ARRAY(…)), а не IN (…): ARRAY — InitPlan, выполняется один раз. Подзапрос в IN планировщик может
 			// поставить внутренней стороной Nested Loop Semi Join (так бывает на почти пустой таблице) и перезапускать
 			// на каждую строку: LIMIT с FOR UPDATE пропускает уже помеченные этой же командой и берёт следующие —
@@ -182,7 +198,7 @@ func (r *Repository) CreateMarkingImporterOperation(ctx context.Context, importe
 			result := tx.Exec(`UPDATE marking_codes SET `+set+` WHERE id = ANY(ARRAY(
 				SELECT c.id FROM marking_codes c JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id
 				WHERE c.file_id = ? AND c.source_row = ? AND `+available+` AND i.importer_id = ? AND i.status = ?
-				ORDER BY c.id LIMIT ? FOR UPDATE OF c))`, append(args, item.FileID, item.SourceRow, importerID, MarkingShipmentAccepted, item.Count)...)
+				ORDER BY c.id LIMIT ? FOR UPDATE OF c))`, append(args, importerID, MarkingShipmentAccepted, item.Count)...)
 			if result.Error != nil {
 				return fmt.Errorf("mark marking codes (%s): %w", kind, result.Error)
 			}

@@ -116,21 +116,6 @@ describe('markingApi.photoNames и applyRules', () => {
   })
 })
 
-describe('markingApi.openMarks', () => {
-  it('POST без тела на open-marks; clientOrder и marksOpenedAt — из ответа, остальное нормализуется как файл', async () => {
-    fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', rows, clientOrder: true, marksOpenedAt: '2026-12-14T10:00:00Z' }))
-
-    expect(await markingApi.openMarks(12)).toMatchObject({ id: 12, rows, fields: [], check: null, clientOrder: true, marksOpenedAt: '2026-12-14T10:00:00Z' })
-    expect(sent()).toMatchObject({ url: '/api/marking/files/12/open-marks', method: 'POST', body: undefined })
-  })
-
-  it('409 — сообщение сервера как есть', async () => {
-    fetchMock.mockResolvedValue(json({ error: { message: 'Маркировки получены не по всем строкам' } }, 409))
-
-    await expect(markingApi.openMarks(12)).rejects.toThrow('Маркировки получены не по всем строкам')
-  })
-})
-
 describe('markingApi.photoKinds', () => {
   it('POST без тела на photo-kinds; ответ нормализуется как файл', async () => {
     fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', rows }))

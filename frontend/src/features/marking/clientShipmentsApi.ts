@@ -3,7 +3,7 @@ import type { ImporterShipment, MissingRow } from './importerShipmentsApi'
 import type { BillRows, RowBoxes } from './shipmentsApi'
 
 // Накладная клиенту от импортёра: поля — как у ImporterShipment, только получатель — клиент заказа.
-export type ClientShipment = Omit<ImporterShipment, 'cargoId' | 'cargoName' | 'cargoDeleted' | 'changedAt'> & {
+export type ClientShipment = Omit<ImporterShipment, 'cargoId' | 'cargoName' | 'cargoDeleted' | 'changedAt' | 'progress'> & {
   clientId: number
   // Клиент удалён: clientName — сохранённое имя.
   clientName: string

@@ -2,13 +2,17 @@ package marking
 
 // Склад импортёра — шаг после передач карго → импортёр (importer_shipments.go): коды принятых импортёром передач лежат
 // на его складе (ImporterStock), импортёр вводит их в оборот (имитация: только отметка, без ISMET) и передаёт введённые
-// клиенту заказа (CreateImporterOperation); клиент принимает их по накладной (client_shipments.go).
+// клиенту заказа (CreateImporterOperation) — на странице «Приёмка», по накладным от карго; клиент
+// принимает их по накладной (client_shipments.go).
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 )
 
 // ImporterStock — склад импортёра importerID (repository.MarkingImporterStock: коды принятых им передач по месту) с
@@ -38,11 +42,16 @@ func (s *Service) ImporterStock(ctx context.Context, importerID int64) ([]reposi
 // CreateImporterOperation — импортёр importerID вводит в оборот (kind repository.MarkingOperationCirculate) или
 // передаёт клиенту (MarkingOperationHandover, только введённые в оборот) коды со своего склада: items — FileID,
 // SourceRow, Count (название заказа и ячейки строки берутся со склада импортёра, присланные не используются). Правила —
-// как у CreateImporterShipment: requestKey (nil — без ключа) с тем же составом возвращает уже созданную операцию этого
+// как у CreateImporterShipment: requestKey (nil — без ключа) с тем же составом и накладной возвращает уже созданную операцию этого
 // вида (created false) до остальных проверок, с другим — ConflictError; позиции — checkShipmentItems; кодов строки,
 // доступных для шага, меньше count (в том числе строки нет на его складе) — ConflictError с Short по всем таким
-// позициям, ничего не записано. Операции импортёра идут по одной — замком отправки по id сотрудника (lockClient).
-func (s *Service) CreateImporterOperation(ctx context.Context, importerID int64, kind string, requestKey *string, items []repository.MarkingShipmentItem) (operation repository.MarkingImporterOperation, created bool, err error) {
+// позициям, ничего не записано. shipmentID > 0 — только коды этой накладной от карго (чужая или нет такой — доступных
+// кодов нет, тот же ConflictError), 0 — все принятые (страница, открытая до выкладки), меньше 0 — ошибка проверки.
+// Операции импортёра идут по одной — замком отправки по id сотрудника (lockClient).
+func (s *Service) CreateImporterOperation(ctx context.Context, importerID int64, kind string, shipmentID int64, requestKey *string, items []repository.MarkingShipmentItem) (operation repository.MarkingImporterOperation, created bool, err error) {
+	if shipmentID < 0 {
+		return repository.MarkingImporterOperation{}, false, &service.ValidationError{Field: "shipmentId", Message: "Неверная накладная"}
+	}
 	unlock, err := s.lockClient(ctx, importerID)
 	if err != nil {
 		return repository.MarkingImporterOperation{}, false, err
@@ -54,7 +63,7 @@ func (s *Service) CreateImporterOperation(ctx context.Context, importerID int64,
 			return repository.MarkingImporterOperation{}, false, errShipmentRequestKey
 		}
 		key = *requestKey
-		if operation, found, err := s.repeatedImporterOperation(ctx, importerID, kind, key, items); found || err != nil {
+		if operation, found, err := s.repeatedImporterOperation(ctx, importerID, kind, shipmentID, key, items); found || err != nil {
 			return operation, false, err
 		}
 	}
@@ -75,7 +84,7 @@ func (s *Service) CreateImporterOperation(ctx context.Context, importerID int64,
 		row := rows[shipmentItemKey{item.FileID, item.SourceRow}]
 		item.FileName, item.Name, item.Article, item.Sizes = row.FileName, row.Name, row.Article, row.Sizes
 	}
-	id, err := s.files.CreateMarkingImporterOperation(ctx, importerID, kind, key, items)
+	id, err := s.files.CreateMarkingImporterOperation(ctx, importerID, kind, shipmentID, key, items)
 	var short *repository.MarkingStockShortError
 	switch {
 	case errors.As(err, &short):
@@ -86,7 +95,7 @@ func (s *Service) CreateImporterOperation(ctx context.Context, importerID int64,
 		return repository.MarkingImporterOperation{}, false, &ConflictError{Message: message, Short: short.Short}
 	case errors.Is(err, repository.ErrMarkingShipmentKeyTaken):
 		// Одновременный запрос с тем же ключом успел первым: его операция — ответ и на этот.
-		operation, found, err := s.repeatedImporterOperation(ctx, importerID, kind, key, items)
+		operation, found, err := s.repeatedImporterOperation(ctx, importerID, kind, shipmentID, key, items)
 		if err == nil && !found {
 			err = repository.ErrMarkingShipmentKeyTaken
 		}
@@ -99,8 +108,9 @@ func (s *Service) CreateImporterOperation(ctx context.Context, importerID int64,
 }
 
 // repeatedImporterOperation — операция kind импортёра importerID с ключом запроса key: нет — found false; есть, но
-// позиции другие — ConflictError.
-func (s *Service) repeatedImporterOperation(ctx context.Context, importerID int64, kind, key string, items []repository.MarkingShipmentItem) (repository.MarkingImporterOperation, bool, error) {
+// позиции или накладная от карго shipmentID другие — ConflictError. Операция без накладной в снимке
+// (repository.MarkingOperationItem) — сверяются только позиции.
+func (s *Service) repeatedImporterOperation(ctx context.Context, importerID int64, kind string, shipmentID int64, key string, items []repository.MarkingShipmentItem) (repository.MarkingImporterOperation, bool, error) {
 	operation, err := s.files.MarkingImporterOperationByKey(ctx, importerID, kind, key)
 	if errors.Is(err, repository.ErrNotFound) {
 		return repository.MarkingImporterOperation{}, false, nil
@@ -112,13 +122,19 @@ func (s *Service) repeatedImporterOperation(ctx context.Context, importerID int6
 	if err != nil {
 		return repository.MarkingImporterOperation{}, false, err
 	}
-	if !same {
+	var stored []repository.MarkingOperationItem
+	if err := json.Unmarshal(operation.Items, &stored); err != nil {
+		return repository.MarkingImporterOperation{}, false, err
+	}
+	if !same || slices.ContainsFunc(stored, func(item repository.MarkingOperationItem) bool {
+		return item.ImporterShipmentID != 0 && item.ImporterShipmentID != shipmentID
+	}) {
 		return repository.MarkingImporterOperation{}, false, errOperationKeyUsed
 	}
 	return operation, true, nil
 }
 
-// errOperationKeyUsed — ключ запроса уже у операции с другим составом.
+// errOperationKeyUsed — ключ запроса уже у операции с другим составом или накладной.
 var errOperationKeyUsed = &ConflictError{Message: "Этот запрос уже использован для другой операции: обновите страницу"}
 
 // ImporterOperationByKey — операция kind импортёра importerID с ключом запроса key: так страница импортёра после обрыва

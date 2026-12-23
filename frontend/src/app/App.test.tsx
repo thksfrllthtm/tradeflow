@@ -158,8 +158,15 @@ describe('App: приёмка импортёра — только импортё
 
 describe('App: убранные страницы «Ввод в оборот» и «Передача клиенту»', () => {
   it.each([
-    ['importer', '/marking/importer-stock'], ['importer', '/marking/importer-stock/12'], ['importer', '/marking/importer-handover'], ['importer', '/marking/importer-handover/12'],
-    ['client', '/marking/importer-handover/12'], ['cargo', '/marking/importer-stock'],
+    '/marking/importer-stock', '/marking/importer-stock/12', '/marking/importer-handover', '/marking/importer-handover/12',
+  ])('импортёр на %s — в «Приёмке», адрес заменяется', async (path) => {
+    await open(path, 'importer')
+    expect(await screen.findByText('Приёмка')).toBeTruthy()
+    expect(window.location.pathname).toBe('/marking/importer-shipments')
+  })
+
+  it.each([
+    ['client', '/marking/importer-handover/12'], ['cargo', '/marking/importer-stock'], ['admin', '/marking/importer-stock'],
   ] as [Role, string][])('%s на %s — в списке заказов, адрес заменяется', async (role, path) => {
     await open(path, role)
     expect(await screen.findByText('Список маркировок')).toBeTruthy()

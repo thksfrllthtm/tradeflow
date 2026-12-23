@@ -216,12 +216,10 @@ export const markingApi = {
   // Статус строк (администратор и импортер, который ведёт заказ; остальным 403): rows — номера строк файла (sourceRow)
   // или all: true — все строки (только со stage 'received': «Отправить на получение маркировки» — коды всем строкам,
   // кроме отклонённых и уже получивших). stage '' — снять статус; 'rejected' — с причиной note; 'received' — сервер
-  // выдаёт строке коды по «Итого пар». Таблицу изменили во время запроса — 409. Ответ — файл целиком.
+  // выдаёт строке коды по «Итого пар». Таблицу изменили во время запроса — 409. Клиенту маркировки открывает и закрывает
+  // сервер: открыты, пока у каждой строки есть маркировка или отказ. Ответ — файл целиком (с marksOpenedAt).
   setStages: (id: number, body: { rows?: number[]; all?: boolean; stage: MarkingStage | ''; note?: string }) =>
     request<MarkingFile>(`${filePath(id)}/stages`, { method: 'PUT', body: JSON.stringify(body) }).then(file),
-  // «Открыть клиенту» (те же, кто ставит статусы): клиент увидит статусы строк и коды. Новая выдача, снятие статуса и
-  // возврат клиенту снова закрывают доступ — это делает сервер. Ответ — файл целиком.
-  openMarks: (id: number) => request<MarkingFile>(`${filePath(id)}/open-marks`, { method: 'POST' }).then(file),
   // Коды маркировки строки (sourceRow), по порядку выдачи; нет кодов — пустой список. Читает и клиент-владелец.
   marks: (id: number, sourceRow: number) => request<{ codes?: string[] }>(`${filePath(id)}/marks/${sourceRow}`).then((body) => body.codes ?? []),
   // Коды строки файлом Excel — адрес для <a href download> (cookie того же домена).

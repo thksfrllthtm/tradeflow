@@ -256,9 +256,11 @@
 .mk-table tbody tr { cursor: default; }
 /* Распорка вместо строк за окном прокрутки (высота — style): без границ и отступов, иначе высота разойдётся со строками. */
 table.sheet.mk-table tbody tr.mk-spacer > td { padding: 0; border: 0; background: none; }
-/* «Клиент» — длинное имя обрезается, целиком — в подсказке; кнопка выбора клиента — на всю ячейку, как .mk-cell. */
+/* «Клиент» — длинное имя обрезается, целиком — в подсказке; кнопка выбора клиента — на всю ячейку, как .mk-cell;
+   без кнопки (просмотр) отступы — у самой ячейки: общие у td обнулены ниже. */
 .mk-table td.mk-client { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
-.mk-table .mk-client > button, .mk-table .mk-client > button:hover:not(:disabled) { display: block; box-sizing: border-box; width: 100%; padding: 0 6px; overflow: hidden; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; line-height: calc(var(--row-sheet) - 1px); text-align: center; text-overflow: ellipsis; cursor: pointer; }
+.mk-table td.mk-client:not(:has(> button)) { padding: 0 12px; }
+.mk-table .mk-client > button, .mk-table .mk-client > button:hover:not(:disabled) { display: block; box-sizing: border-box; width: 100%; padding: 0 12px; overflow: hidden; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; line-height: calc(var(--row-sheet) - 1px); text-align: center; text-overflow: ellipsis; cursor: pointer; }
 .mk-table .mk-client > button:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--tf-border-strong); }
 .mk-table .mk-client > button:focus-visible { outline: 0; box-shadow: inset 0 0 0 2px var(--tf-green); }
 /* Невидимая полоса в заголовке — ширина столбца по самому длинному тексту ячейки (style width в ch), шрифтом ячеек;
@@ -289,8 +291,6 @@ table.sheet.mk-table tbody tr.mk-spacer > td { padding: 0; border: 0; background
 .mk-table.mk-has-marks { --mk-box-w: 104px; --mk-marks-w: 96px; }
 /* У строки владельца, ждущей приёмки, — четвёртая кнопка «Убрать из накладной»; у логиста — «Вернуть от импортёра». */
 .mk-table.mk-has-recall { --mk-ops-w: 152px; }
-/* Импортёр действует за клиента без входа и держит коды — к кнопкам владельца ещё «Ввести в оборот» и «Передать клиенту». */
-.mk-table.mk-act-both { --mk-ops-w: 224px; }
 .mk-table .mk-pick-box { width: 16px; height: 16px; margin: 0 8px 0 0; vertical-align: middle; cursor: pointer; }
 .mk-table .mk-pick-box:focus-visible { outline: 2px solid var(--tf-green); outline-offset: 1px; }
 .mk-table th:first-child, .mk-table td.mk-row-no { position: sticky; left: 0; box-sizing: border-box; width: var(--mk-no-w); min-width: var(--mk-no-w); max-width: var(--mk-no-w); white-space: nowrap; box-shadow: inset -1px 0 0 var(--tf-border-inner); }
@@ -369,6 +369,7 @@ table.sheet.mk-table tbody tr > td.mk-band { position: sticky; top: var(--row-he
 .mk-missing p { margin: 0; overflow-wrap: anywhere; }
 .mk-missing label { display: flex; align-items: center; gap: 8px; color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; cursor: pointer; }
 .mk-marks-note { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); }
+.mk-marks-note + form { margin-top: 12px; }
 .mk-marks-list { margin: 0; padding-left: 40px; color: var(--tf-text); font-family: var(--tf-mono); font-size: var(--fs-sm); line-height: var(--lh-text); overflow-wrap: anywhere; }
 /* Между видимыми столбцами скрыты другие («С вопросами») — двойная линия слева, как у скрытых столбцов в Excel. */
 table.sheet.mk-table .mk-gap-before { border-left: 3px double var(--tf-border-strong); }
@@ -492,13 +493,19 @@ table.sheet.mk-table tbody tr.mk-picked > td:not([aria-selected="true"]) { backg
 .mk-bill .mk-table:not(:has(.mk-box)) .mk-marks { box-shadow: inset 1px 0 0 var(--tf-border-inner); }
 .mk-bill .mk-table td.mk-bill-file { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
 .mk-bill-note { flex: none; overflow-wrap: anywhere; }
-/* Остановок две: пути хватает 300px, даты видны при любой ширине; не помещается дата изменения — многоточие. */
+/* Остановок две: пути хватает 300px (у импортёра четыре — 640px, как у пути заказа), даты видны при любой ширине; не
+   помещается дата изменения — многоточие. */
 .mk-bill .mk-head .mk-path { min-width: 300px; }
 .mk-bill .mk-path-stop:first-child { flex: 0 1 auto; min-width: 0; }
 .mk-bill .mk-path-note { display: block; }
 /* Длинное имя файла сжимается, число строк и кодов видно целиком. */
 .mk-bill .mk-bill-files { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 1099px) { .mk-bill .mk-head .mk-path { min-width: 0; } }
+/* У импортёра рядом с длинным путём ещё статус и две кнопки: путь уходит своей строкой раньше, чем у заказа. */
+@media (max-width: 1499px) {
+  .mk-bill .mk-head:has(.mk-path-stop ~ .mk-path-stop ~ .mk-path-stop ~ .mk-path-stop) { flex-wrap: wrap; }
+  .mk-bill .mk-head .mk-path:has(.mk-path-stop ~ .mk-path-stop ~ .mk-path-stop ~ .mk-path-stop) { order: 1; flex-basis: 100%; flex-wrap: wrap; min-width: 0; justify-content: flex-start; }
+}
 /* Телефон: закреплённые справа столбцы закрыли бы товар целиком — прокручиваются вместе с таблицей. */
 @media (max-width: 760px) {
   .mk-bill .mk-head-actions { flex: 0 1 auto; flex-wrap: wrap; }
