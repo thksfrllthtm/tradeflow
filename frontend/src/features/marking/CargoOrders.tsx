@@ -38,12 +38,14 @@ const NO_STAGES = { accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, 
 const loadOrders = () => Promise.all([markingApi.files(), shipmentsApi.shipments(), importerShipmentsApi.stock()])
   .then(([files, shipments, stock]) => cargoOrders(files, shipments, stock))
 
-// Накладные заказа под именем файла: «накладные № 90, № 88 от KNR»; больше трёх — первые три «и ещё N», все — подсказкой.
-function billsText({ bills, senders }: CargoOrder) {
+// Накладные заказа — заголовок строки: «№ 90, № 88»; больше трёх — первые три «и ещё N», все — подсказкой; label — для
+// подписей кнопок. Накладных нет — только если заказы и накладные (разные запросы, loadOrders) разошлись на миг.
+function billsText({ bills }: CargoOrder): { text: string; label: string; tip?: string } {
+  if (bills.length === 0) return { text: 'Без накладной', label: 'без накладной' }
   const numbers = bills.map((bill) => `№\u00A0${bill.id}`)
-  const text = (list: string) => `${bills.length > 1 ? 'накладные' : 'накладная'} ${list}${senders.length > 0 ? ` от ${senders.join(', ')}` : ''}`
-  return numbers.length > 3 ? { text: text(`${numbers.slice(0, 3).join(', ')} и ещё ${numbers.length - 3}`), tip: text(numbers.join(', ')) }
-    : { text: text(numbers.join(', ')) }
+  const all = numbers.join(', '), more = numbers.length > 3
+  const text = more ? `${numbers.slice(0, 3).join(', ')} и ещё ${numbers.length - 3}` : all
+  return { text, label: `${numbers.length > 1 ? 'накладные' : 'накладная'} ${text}`, tip: more ? all : undefined }
 }
 
 // «Маркировки» логиста: одна строка — один заказ с одной кнопкой следующего действия — «Принять» (AcceptBillDialog) или
@@ -116,14 +118,14 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
               const count = all.filter((order) => inCargoTab(order, value)).length
               return { value, label, count, countTone: warn && count > 0 ? 'warn' : undefined }
             })} />
-            <SearchField className="mkl-search" value={query} onChange={(value) => { setQuery(value); setPage(1) }} label="Поиск заказов" placeholder="Клиент, файл, накладная или коробка" />
+            <SearchField className="mkl-search" value={query} onChange={(value) => { setQuery(value); setPage(1) }} label="Поиск заказов" placeholder="Клиент, накладная или коробка" />
           </div>
           <div className="dir-table-wrap">
             <table className={`sheet dir-table tall mkl-table mkl-bills${shown.some((order) => cargoAction(order, tab)) ? ' mkl-bills-pin' : ''} mkl-cargo`}>
               <thead><tr>
                 <th className="mkl-num-col">№</th>
                 <th className="mkl-client-col">Клиент</th>
-                <th className="mkl-file-col">Файл</th>
+                <th className="mkl-file-col">Накладная</th>
                 {CARGO_STAGE_TITLES.map((title) => <th key={title} className="mkl-stage-col">{stageTitle(title)}</th>)}
                 <th className="mkl-state-col">Статус</th>
                 <th className="mkl-accept-col" aria-label="Действие" />
@@ -141,16 +143,16 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
                       <td className="mkl-num-col">{offset + index + 1}</td>
                       <td className="mkl-client-col">{order.client ? <span className="mkl-client">{order.client}</span> : <span className="dir-none">—</span>}</td>
                       <td className="mkl-file-col">
-                        <Link className="mkl-name" href={href} onClick={(event) => event.stopPropagation()}>{order.name}</Link>
-                        {order.bills.length > 0 && <span className="mkl-sub" data-tip={bills.tip}>{bills.text}</span>}
+                        <Link className="mkl-name" href={href} data-tip={bills.tip} onClick={(event) => event.stopPropagation()}>{bills.text}</Link>
+                        {order.senders.length > 0 && <span className="mkl-sub">от {order.senders.join(', ')}</span>}
                         <span className="mkl-sub">{rowsText(order.rows)} · {createdText(order.createdAt, now)}</span>
                       </td>
                       <Stages stages={cargoStages(stages)} details={cargoStageDetails(stages)} mine={action === 'take' ? [0] : action === 'send' ? [1] : undefined} />
                       <td className="mkl-state-col"><span className={`badge ${state.tone}`}>{state.label}</span></td>
                       {/* Щелчок по кнопке и рядом с ней не открывает заказ. */}
                       <td className="mkl-accept-col" onClick={(event) => event.stopPropagation()}>
-                        {action === 'take' && <Button size="sm" aria-label={`Принять заказ «${order.name}»`} onClick={() => openAccept(order.fileId)}>Принять</Button>}
-                        {action === 'send' && <Button size="sm" aria-label={`Отправить заказ «${order.name}»`} onClick={() => openSend(order)}>Отправить</Button>}
+                        {action === 'take' && <Button size="sm" aria-label={`Принять заказ: ${bills.label}`} onClick={() => openAccept(order.fileId)}>Принять</Button>}
+                        {action === 'send' && <Button size="sm" aria-label={`Отправить заказ: ${bills.label}`} onClick={() => openSend(order)}>Отправить</Button>}
                       </td>
                     </tr>
                   })}

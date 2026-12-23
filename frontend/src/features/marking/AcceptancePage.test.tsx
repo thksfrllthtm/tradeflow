@@ -75,8 +75,10 @@ async function openAt(path: string, user = importer) {
 
 const table = () => screen.getByRole('table', { name: 'Накладные' })
 const bodyRows = () => within(table()).getAllByRole('row').slice(1)
-const numbers = () => bodyRows().map((one) => one.querySelector('td')?.textContent)
-const rowOf = (id: number) => bodyRows().find((one) => one.querySelector('td')?.textContent === String(id)) as HTMLElement
+// Номер накладной — из ссылки «№ 7».
+const numberOf = (row: HTMLElement) => row.querySelector('.mkl-name')?.textContent?.replace(/^№ /, '')
+const numbers = () => bodyRows().map(numberOf)
+const rowOf = (id: number) => bodyRows().find((one) => numberOf(one) === String(id)) as HTMLElement
 const acceptButton = (id: number) => within(rowOf(id)).getByRole('button', { name: `Принять накладную № ${id}` }) as HTMLButtonElement
 const badge = (id: number) => rowOf(id).querySelector('.mkl-state-col .badge')?.textContent
 // Страница накладной: другая сторона над заголовком, путь (с датами), заголовки и ячейки таблицы, статус строки (по номеру) с подсказкой.
@@ -129,11 +131,18 @@ describe('Приёмка импортёра: таблица', () => {
     expect(address()).toBe('/marking/importer-shipments?status=rejected')
     expect(numbers()).toEqual(['5', '2'])
 
-    // Ссылка имени файла — то же самое.
-    const link = within(rowOf(5)).getByRole('link')
+    // Ссылка с номером — то же самое.
+    const link = within(rowOf(5)).getByRole('link', { name: '№ 5' })
     expect(link.getAttribute('href')).toBe('/marking/importer-shipments?id=5&status=rejected')
     await actor.click(link)
     expect(address()).toBe('/marking/importer-shipments?id=5&status=rejected')
+  })
+
+  it('столбцы: накладная — номером, один раз; имени файла нет ни в таблице, ни в подсказках', async () => {
+    await openAt('/marking/importer-shipments')
+    expect(within(table()).getAllByRole('columnheader').map((one) => one.getAttribute('aria-label') ?? one.textContent)).toEqual(['Логистика', 'Накладная', 'Кодов', 'Принято', 'Статус', 'Действие'])
+    expect(bodyRows()).toHaveLength(6)
+    expect(document.body.innerHTML).not.toContain('.xlsx')
   })
 
   it.each(['sent', 'circulate', 'handover', 'done', 'rejected'])('вкладка %s пуста — «Ничего не найдено…», все вкладки видны', async (status) => {
@@ -153,8 +162,8 @@ describe('Приёмка импортёра: таблица', () => {
 })
 
 describe('Приёмка импортёра: подробности', () => {
-  it('?id= — эта накладная: путь с датами, строки двух файлов — со столбцом «Файл», одинаковые товары — двумя строками; в списке у неё — «2 файла»', async () => {
-    const actor = await openAt('/marking/importer-shipments?id=4')
+  it('?id= — эта накладная: путь с датами, строки двух заказов, одинаковые товары — двумя строками; имён файлов нет', async () => {
+    await openAt('/marking/importer-shipments?id=4')
 
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Накладная № 4')
     expect(kind()).toBe('Логистика · Урумчи Логистик')
@@ -164,20 +173,17 @@ describe('Приёмка импортёра: подробности', () => {
     expect(within(details()).queryByText(/Причина|вернулись/)).toBeNull()
 
     // Строки — в порядке позиций накладной.
-    expect(heads()).toEqual(['№', 'Файл', 'Артикул', 'Наименование', 'Размерный ряд', 'Коды', 'Статус'])
+    expect(heads()).toEqual(['№', 'Артикул', 'Наименование', 'Размерный ряд', 'Коды', 'Статус'])
     expect(cells()).toEqual([
-      ['1', NAMES[3], 'H-2206-1', 'Ботинки', '36-1, 37-2', '60 кодов', 'Принято'],
-      ['2', NAMES[3], 'H-2206-1', 'Ботинки', '36-1, 37-2', '5 кодов', 'Принято'],
-      ['3', LONG, '—', 'Товар 1', '—', '96 кодов', 'Принято'],
+      ['1', 'H-2206-1', 'Ботинки', '36-1, 37-2', '60 кодов', 'Принято'],
+      ['2', 'H-2206-1', 'Ботинки', '36-1, 37-2', '5 кодов', 'Принято'],
+      ['3', '—', 'Товар 1', '—', '96 кодов', 'Принято'],
     ])
-    expect(details().querySelector('.mk-bottombar')?.textContent).toBe('2 файла3 строки · 161 код')
-    expect(within(details()).getByText('2 файла').getAttribute('data-tip')).toBe(`${NAMES[3]}; ${LONG}`)
-
-    await actor.click(screen.getByRole('link', { name: 'Приёмка' }))
-    expect(within(rowOf(4)).getByRole('link', { name: '2 файла' }).getAttribute('data-tip')).toBe(`${NAMES[3]}; ${LONG}`)
+    expect(details().querySelector('.mk-bottombar')?.textContent).toBe('3 строки · 161 код')
+    expect(document.body.innerHTML).not.toContain('.xlsx')
   })
 
-  it('ждущая: «Приёмка» — текущий шаг, «Принять» — последней; пустые столбцы и «Файл» не показаны', async () => {
+  it('ждущая: «Приёмка» — текущий шаг, «Принять» — последней; пустые столбцы не показаны', async () => {
     await openAt('/marking/importer-shipments?id=7')
 
     expect(path()).toEqual([`Отправлена${short('2026-12-13T08:00:00Z')} — пройдено`, '2Приёмка — текущий шаг', '3В обороте — впереди', '4У клиента — впереди'])
@@ -186,7 +192,7 @@ describe('Приёмка импортёра: подробности', () => {
     expect(heads()).toEqual(['№', 'Наименование', 'Коды', 'Статус'])
     expect(cells()).toEqual([['1', 'Товар 1', '180 кодов', 'Ждёт приёмки']])
     expect(stage(1)).toEqual(['Ждёт приёмки', 'warn', null])
-    expect(details().querySelector('.mk-bottombar')?.textContent).toBe(`${NAMES[5]}1 строка · 180 кодов`)
+    expect(details().querySelector('.mk-bottombar')?.textContent).toBe('1 строка · 180 кодов')
   })
 
   it('отклонённая — причина сверху и у строк, коды вернулись логистике; отклонила система — её причина без кавычек', async () => {
@@ -218,11 +224,11 @@ describe('Приёмка импортёра: подробности', () => {
       await screen.findByText('15274-001')
 
       expect(billRows.mock.calls).toEqual([[4]])
-      expect(heads()).toEqual(['№', 'Фото', 'Файл', 'Наименование', 'Артикул', 'Торговая марка', 'Детская', 'Код коробки', 'Коды', 'Статус'])
+      expect(heads()).toEqual(['№', 'Фото', 'Наименование', 'Артикул', 'Торговая марка', 'Детская', 'Код коробки', 'Коды', 'Статус'])
       expect(cells()).toEqual([
-        ['1', '', NAMES[3], 'Ботинки', 'H-2206-1', 'BONAVI', 'Да', '15274-001', '60 кодов', 'Принято'],
-        ['2', '', NAMES[3], 'Ботинки', 'H-2206-1', 'BONAVI', '—', '—', '5 кодов', 'Принято'],
-        ['3', '', LONG, 'Товар 1', '—', '—', '—', '—', '96 кодов', 'Принято'],
+        ['1', '', 'Ботинки', 'H-2206-1', 'BONAVI', 'Да', '15274-001', '60 кодов', 'Принято'],
+        ['2', '', 'Ботинки', 'H-2206-1', 'BONAVI', '—', '—', '5 кодов', 'Принято'],
+        ['3', '', 'Товар 1', '—', '—', '—', '—', '96 кодов', 'Принято'],
       ])
       expect(lines().className).toBe('sheet mk-table mk-has-marks mk-pin-article mk-has-photo')
 
@@ -691,7 +697,7 @@ describe('Приёмка импортёра: оборот и передача к
     expect(tabs()).toEqual(['Все8', 'Принять1', 'Ввести в оборот1', 'Передать клиенту2', 'Передано2', 'Отклонено1'])
     expect(screen.getAllByRole('radio').map((one) => one.querySelector('.count')?.className)).toEqual(['count', 'count warn', 'count warn', 'count warn', 'count', 'count'])
     // Порядок сервера внутри обеих частей сохраняется.
-    expect(bodyRows().map((one) => [one.querySelector('td')?.textContent, one.querySelector('.mkl-state-col .badge')?.textContent, within(one).queryAllByRole('button').map((button) => button.getAttribute('aria-label')).join()])).toEqual([
+    expect(bodyRows().map((one) => [numberOf(one), one.querySelector('.mkl-state-col .badge')?.textContent, within(one).queryAllByRole('button').map((button) => button.getAttribute('aria-label')).join()])).toEqual([
       ['27', 'Введено в оборот', 'Передать клиенту накладную № 27'],
       ['26', 'Ждёт приёмки', 'Принять накладную № 26'],
       ['25', 'Принято', 'Ввести в оборот накладную № 25'],
@@ -998,7 +1004,7 @@ describe('Приёмка клиента', () => {
     expect(shipmentsApi.shipments).not.toHaveBeenCalled()
 
     const search = screen.getByRole('searchbox', { name: 'Поиск накладных' }) as HTMLInputElement
-    expect(search.placeholder).toBe('Импортёр, файл или номер накладной')
+    expect(search.placeholder).toBe('Импортёр или номер накладной')
     await actor.type(search, 'ли импорт')
     expect(numbers()).toEqual(['13'])
 

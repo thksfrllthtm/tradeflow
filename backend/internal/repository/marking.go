@@ -234,7 +234,8 @@ func markingFileSummaries(query *gorm.DB) ([]MarkingFileSummary, error) {
 	return items, err
 }
 
-// MarkingRowsApplied — по id заказа из fileIDs число строк с отметкой «Коды нанесены» (table_rows: "applied": true);
+// MarkingRowsApplied — по id заказа из fileIDs число строк с отметкой «Коды нанесены» (table_rows: "applied": true) или
+// без неё, но со всеми кодами у логистики: их отправили, когда отметки ещё не было;
 // таблица читается только у заказов с полученными строками (received_count > 0), заказов без отметок в карте нет;
 // fileIDs пуст — пустая карта без запроса.
 // ponytail: разбирает jsonb таблиц показанных заказов при каждом открытии списка; при больших объёмах — счётчик
@@ -250,7 +251,9 @@ func (r *Repository) MarkingRowsApplied(ctx context.Context, fileIDs []int64) (m
 	}
 	err := r.db.WithContext(ctx).Raw(`SELECT f.id, count(*) AS applied FROM marking_files f
 		CROSS JOIN LATERAL jsonb_array_elements(f.table_rows) AS r
-		WHERE f.id IN ? AND f.received_count > 0 AND r->>'applied' = 'true' GROUP BY f.id`, fileIDs).Scan(&rows).Error
+		WHERE f.id IN ? AND f.received_count > 0 AND (r->>'applied' = 'true' OR r->>'stage' = 'received' AND NOT EXISTS (
+			SELECT 1 FROM marking_codes c WHERE c.file_id = f.id AND c.source_row = (r->>'sourceRow')::int AND c.shipment_id IS NULL))
+		GROUP BY f.id`, fileIDs).Scan(&rows).Error
 	for _, row := range rows {
 		counts[row.ID] = row.Applied
 	}

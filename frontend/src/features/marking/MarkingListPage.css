@@ -19,14 +19,14 @@
 .mkl-waiting b.error { color: var(--tf-error); }
 .mkl-search { flex: 0 1 320px; }
 
-/* Ширины столбцов заданы, «Файл» — остаток. «Клиент» и «Статус» сужаются вместе с окном (clamp по vw), уже min-width
+/* Ширины столбцов заданы, «Файл» (в .mkl-bills — «Накладная») — остаток. «Клиент» и «Статус» сужаются вместе с окном (clamp по vw), уже min-width
    (сумма минимальных ширин, «Файлу» — от 106px) — прокрутка; помещается от 1366px. */
 .mkl-table { min-width: 1300px; table-layout: fixed; }
 .mkl-table .mkl-num-col { width: 40px; padding-inline: 4px; color: var(--tf-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; text-align: center; }
 .mkl-table .mkl-client-col { width: clamp(90px, 9vw, 150px); }
 /* Импортёр — компания: от 1536px «East Trans Logistics» в списке выбора видно целиком; текст переносится. */
 .mkl-table .mkl-importer-col { width: clamp(140px, 28vw - 242px, 188px); }
-.mkl-importer-col .mkl-client { white-space: normal; overflow-wrap: anywhere; }
+.mkl-importer-col .mkl-client, .mkl-bills .mkl-client { white-space: normal; overflow-wrap: anywhere; }
 .mkl-table .mkl-attention-col { width: 132px; text-align: center; }
 /* «Статус» — плашка в одну строку: самая длинная, «Возвращён на доработку», 134px текста + 16 плашки + 16 ячейки. */
 .mkl-table .mkl-state-col { width: clamp(168px, 10.5vw, 192px); padding-inline: 8px; text-align: center; }

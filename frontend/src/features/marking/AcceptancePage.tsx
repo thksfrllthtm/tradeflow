@@ -24,7 +24,7 @@ import { PAGE_SIZE, Pager, createdText, percent } from './MarkingListPage'
 import { orderMatches } from './markingList'
 import { Bill, ShipmentStatus, itemState, shipmentsApi } from './shipmentsApi'
 import { ShipmentBadge } from './stock/ShipmentBadge'
-import { cargoLabel, filesText, importerLabel, reasonText, rowsText } from './stock/stockModel'
+import { cargoLabel, importerLabel, reasonText, rowsText } from './stock/stockModel'
 import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
 
@@ -202,24 +202,22 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
                 return { value, label, count: own.length, countTone: own.some(nextOf) ? 'warn' as const : undefined }
               }),
             ]} />
-            <SearchField className="mkl-search" value={query} onChange={(value) => { setQuery(value); setPage(1) }} label="Поиск накладных" placeholder={`${column}, файл или номер накладной`} />
+            <SearchField className="mkl-search" value={query} onChange={(value) => { setQuery(value); setPage(1) }} label="Поиск накладных" placeholder={`${column} или номер накладной`} />
           </div>
           <div className="dir-table-wrap">
             <table className={`sheet dir-table tall mkl-table mkl-bills${shown.some(nextOf) ? ' mkl-bills-pin' : ''}${importer ? ' mkl-bills-steps' : ''}`} aria-label="Накладные">
               <thead><tr>
-                <th className="mkl-num-col">№</th>
                 <th className="mkl-client-col">{column}</th>
-                <th className="mkl-file-col">Файл</th>
+                <th className="mkl-file-col">Накладная</th>
                 <th className="mkl-codes-col">Кодов</th>
                 <th className="mkl-stage-col">Принято</th>
                 <th className="mkl-state-col">Статус</th>
                 <th className="mkl-accept-col" aria-label={importer ? 'Действие' : 'Приёмка'} />
               </tr></thead>
               <tbody>
-                {shown.length === 0 ? <EmptyRow colSpan={7}>{bills.length === 0 ? `Передач от ${sender} пока нет` : undefined}</EmptyRow>
+                {shown.length === 0 ? <EmptyRow colSpan={6}>{bills.length === 0 ? `Передач от ${sender} пока нет` : undefined}</EmptyRow>
                   : shown.map((bill) => {
                     const href = address({ id: bill.id, status })
-                    const files = [...new Map(bill.items.map((item) => [item.fileId, item.fileName])).values()]
                     const accepted = acceptedCodes(bill)
                     const acceptedText = `Принято: ${formatRuNumber(accepted)} из ${formatRuNumber(bill.codeCount)} ${plural(bill.codeCount, 'кода', 'кодов', 'кодов')}`
                     const reason = bill.status === 'rejected' ? reasonText(bill) : ''
@@ -227,10 +225,9 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
                     const tip = reason || state?.tip
                     const step = nextOf(bill)
                     return <tr key={bill.id} onClick={() => navigate(href, { search: true })}>
-                      <td className="mkl-num-col">{bill.id}</td>
                       <td className="mkl-client-col">{bill.who ? <span className="mkl-client">{bill.who}</span> : <span className="dir-none">—</span>}</td>
                       <td className="mkl-file-col">
-                        <Link className="mkl-name" href={href} search data-tip={files.length > 1 ? files.join('; ') : undefined} onClick={(event) => event.stopPropagation()}>{files.length === 1 ? files[0] : filesText(files.length)}</Link>
+                        <Link className="mkl-name" href={href} search onClick={(event) => event.stopPropagation()}>№ {bill.id}</Link>
                         <span className="mkl-sub">{[rowsText(bill.items.length), createdText(bill.createdAt, now), bill.changedAt && `изменена ${createdText(bill.changedAt, now)}`].filter(Boolean).join(' · ')}</span>
                       </td>
                       <td className="mkl-codes-col">{formatRuNumber(bill.codeCount)}</td>

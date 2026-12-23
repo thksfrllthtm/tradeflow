@@ -620,12 +620,12 @@ func (s *Service) clientSummaries(ctx context.Context, items []repository.Markin
 	return nil
 }
 
-// summaryProgress — ход работы строки списка для любой роли: waiting — строк с вопросами (по настоящему ready);
-// отправленный на модерацию заказ заполнен и проверен целиком — этапы 1–2 пройдены у всех, счётчики в БД не меняются.
+// summaryProgress — ход работы строки списка для любой роли: waiting — строк с вопросами (rows − ready, и у
+// отправленного заказа); отправленный на модерацию заказ проверен целиком, счётчики в БД не меняются.
 func summaryProgress(item *repository.MarkingFileSummary) {
 	item.Waiting = max(0, item.Rows-item.Ready)
 	if item.Sent > 0 {
-		item.Ready, item.CheckedRows = item.Rows, item.Rows
+		item.CheckedRows = item.Rows
 	}
 }
 

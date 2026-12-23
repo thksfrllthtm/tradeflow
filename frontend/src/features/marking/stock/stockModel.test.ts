@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { ReturnedCodes } from '../importerShipmentsApi'
 import { ShipmentItem } from '../shipmentsApi'
-import { cargoLabel, codesText, filesText, importerLabel, itemCountText, missingText, returnedText, rowsText, stockKey } from './stockModel'
+import { cargoLabel, codesText, importerLabel, itemCountText, missingText, returnedText, rowsText, stockKey } from './stockModel'
 
 it('ключ строки — «fileId:sourceRow»', () => {
   expect(stockKey({ fileId: 4, sourceRow: 12 })).toBe('4:12')
 })
 
 describe('подписи с окончаниями', () => {
-  it.each([[0, '0 кодов', '0 файлов', '0 строк'], [1, '1 код', '1 файл', '1 строка'], [2, '2 кода', '2 файла', '2 строки'], [5, '5 кодов', '5 файлов', '5 строк'],
-    [11, '11 кодов', '11 файлов', '11 строк'], [12, '12 кодов', '12 файлов', '12 строк'], [14, '14 кодов', '14 файлов', '14 строк'],
-    [21, '21 код', '21 файл', '21 строка'], [111, '111 кодов', '111 файлов', '111 строк'], [1234, '1 234 кода', '1 234 файла', '1 234 строки']])('%i', (count, codes, files, rows) => {
-    expect([codesText(count), filesText(count), rowsText(count)]).toEqual([codes, files, rows])
+  it.each([[0, '0 кодов', '0 строк'], [1, '1 код', '1 строка'], [2, '2 кода', '2 строки'], [5, '5 кодов', '5 строк'],
+    [11, '11 кодов', '11 строк'], [12, '12 кодов', '12 строк'], [14, '14 кодов', '14 строк'],
+    [21, '21 код', '21 строка'], [111, '111 кодов', '111 строк'], [1234, '1 234 кода', '1 234 строки']])('%i', (count, codes, rows) => {
+    expect([codesText(count), rowsText(count)]).toEqual([codes, rows])
   })
 
   it('удалённые карго и импортёр — «Имя (удалён)»', () => {

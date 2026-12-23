@@ -12,7 +12,7 @@ import { Line, Stop } from './MarkingPath'
 import { MissingBoxesDialog } from './MissingBoxesDialog'
 import { Bill, BillRows, RowBoxes, ShipmentItem, ShipmentStatus, itemState } from './shipmentsApi'
 import { ShipmentBadge, partialLabel } from './stock/ShipmentBadge'
-import { codesText, filesText, itemCountText, missingText, rowsText, stockKey } from './stock/stockModel'
+import { codesText, itemCountText, missingText, rowsText, stockKey } from './stock/stockModel'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
 
@@ -196,7 +196,6 @@ export function BillPage({ bill, kind, back, decision, acting, act, error, setEr
   const fields = (data?.fields.length ? data.fields : SAVED_FIELDS).filter((field) => lines.some((line) => line.value(field.key)))
   const hasPhotos = lines.some((line) => line.row?.photo)
   const hasBoxes = lines.some((line) => line.row?.boxCode)
-  const files = [...new Map(items.map((item) => [item.fileId, item.fileName])).values()]
 
   const now = new Date()
   const sent = [createdText(bill.createdAt, now), bill.changedAt && `изменена ${createdText(bill.changedAt, now)}`].filter(Boolean).join(' · ')
@@ -248,7 +247,6 @@ export function BillPage({ bill, kind, back, decision, acting, act, error, setEr
         <thead><tr>
           <th title="Номер строки">№</th>
           {hasPhotos && <th className="mk-photo">Фото</th>}
-          {files.length > 1 && <th>Файл</th>}
           {fields.map(({ key, title }) => <th key={key} className={key === 'article' ? 'mk-article' : undefined}>
             <div className="mk-th-box"><span className="mk-th" title={SHORT_TITLES[key] ? title : undefined}>{SHORT_TITLES[key] ?? title}</span></div>
           </th>)}
@@ -260,7 +258,6 @@ export function BillPage({ bill, kind, back, decision, acting, act, error, setEr
           <td className="mk-row-no" title={`Строка ${item.sourceRow} в файле`}>{index + 1}</td>
           {hasPhotos && <td className="mk-photo">{api && row?.photo && <button type="button" className="mk-thumb" aria-label={`Фото строки ${index + 1}`}
             onClick={() => setPhoto(api.photoUrl(id, item.fileId, item.sourceRow))}><img src={row.photo} alt="" /></button>}</td>}
-          {files.length > 1 && <td className="mk-bill-file" title={item.fileName}>{item.fileName}</td>}
           {fields.map(({ key }) => <td key={key} className={key === 'article' ? 'mk-article' : undefined}>{value(key) || dash}</td>)}
           {hasBoxes && <td className="mk-box">{row?.boxCode || dash}</td>}
           <td className="mk-marks">{item.missing ? itemCountText(item) : codesText(item.count)}</td>
@@ -270,7 +267,6 @@ export function BillPage({ bill, kind, back, decision, acting, act, error, setEr
       </table>
     </div>
     <div className="mk-bottombar">
-      <span className="mk-bill-files" data-tip={files.join('; ')}>{files.length === 1 ? files[0] : filesText(files.length)}</span>
       <span className="mk-bottombar-end"><span>{rowsText(items.length)} · {codesText(bill.codeCount)}</span></span>
     </div>
     {photo && <PhotoLightbox photos={[photo]} startIndex={0} onClose={() => setPhoto('')} />}

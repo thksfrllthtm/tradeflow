@@ -11127,6 +11127,18 @@ describe('MarkingPage: статусы строк и коды маркировк�
       expect(await within(sendDialog(2)).findByText('Уйдёт 1 код')).toBeTruthy()
     })
 
+    it('коды ушли до появления отметки: все — «нанесены», «Нанести» недоступна; часть — можно нанести', async () => {
+      const path = (shipped: number) => ({ codePath: { 3: { shipped, accepted: 0, importer: 0, circulated: 0, handed: 0 } } })
+      await openFile(owned({}, path(2)), client)
+      expect([applyButton(2).disabled, applyButton(2).getAttribute('aria-pressed')]).toEqual([true, 'true'])
+      expect(applyButton(2).getAttribute('data-tip')).toBe('Коды строки уже отправлены: отметку не снять')
+      cleanup()
+
+      await openFile(owned({}, path(1)), client)
+      expect([applyButton(2).disabled, applyButton(2).getAttribute('aria-pressed')]).toEqual([false, 'false'])
+      expect(sendButton(2).getAttribute('data-tip')).toBe('Сначала нанесите коды')
+    })
+
     it('логистика приняла коды строки — статус «Принято логистикой» (часть — «N/M»), а не «Отправлено логистике»', async () => {
       for (const actor of [client, supplier]) {
         await openFile(owned({ 3: { applied: true } }, { codePath: { 3: { shipped: 2, accepted: 1, importer: 0, circulated: 0, handed: 0 } } }), actor)
@@ -11468,6 +11480,13 @@ describe('MarkingPage: статусы строк и коды маркировк�
         fireEvent.click(rowBox(1))
         expect(barButton('Нанести').disabled).toBe(true)
         expect(barButton('Нанести').getAttribute('data-tip')).toBe('Выбранные строки уже нанесены')
+        cleanup()
+
+        // Коды ушли без отметки — наносить нечего.
+        await openFile(owned({}, { codePath: { 3: { shipped: 2, accepted: 0, importer: 0, circulated: 0, handed: 0 } } }), client)
+        fireEvent.click(rowBox(2))
+        expect([barButton('Нанести').disabled, barButton('Отправить').disabled]).toEqual([true, true])
+        expect(barButton('Отправить').getAttribute('data-tip')).toBe('Коды выбранных строк уже отправлены')
         cleanup()
 
         await openFile(owned(), client)

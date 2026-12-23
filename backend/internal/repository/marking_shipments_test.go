@@ -749,6 +749,27 @@ func TestDecideMarkingShipmentRowsOldCode(t *testing.T) {
 	}
 }
 
+// «Коды нанесены» в списке: строка с отметкой; без отметки — только когда у логистики все её коды (отправлены до появления
+// отметки), часть кодов или ни одного — нет.
+func TestMarkingRowsAppliedShipped(t *testing.T) {
+	f := newShipmentsFixture(t)
+	client, cargo := f.user("client", "", RoleClient), f.user("cargo", "Карго", RoleCargo)
+	a := f.order(client.ID, true, map[int]int{5: 2, 6: 2, 7: 1, 8: 1})
+	if err := f.repo.db.Model(&MarkingFile{}).Where("id = ?", a.ID).Updates(map[string]any{"received_count": 4, "table_rows": JSON(
+		`[{"sourceRow":5,"stage":"received"},{"sourceRow":6,"stage":"received"},{"sourceRow":7,"stage":"received"},{"sourceRow":8,"stage":"received","applied":true},{"sourceRow":9,"stage":"rejected"}]`)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	check := func(name string, want int) {
+		t.Helper()
+		if got, err := f.repo.MarkingRowsApplied(f.ctx, []int64{a.ID}); err != nil || got[a.ID] != want {
+			t.Errorf("%s: %v, %v; ждали %d", name, got, err, want)
+		}
+	}
+	check("до отправки", 1)
+	f.ship(client.ID, cargo.ID, item(a.ID, 5, 2), item(a.ID, 6, 1))
+	check("строка 5 ушла целиком, 6 — частью", 2)
+}
+
 // «Ход работы» на настоящей базе: MarkingCodePaths — по строке число её кодов в передачах карго (отправленных и
 // принятых), принятых логистикой (cargo_accepted, и после передачи импортёру), у импортёра (только в принятых им
 // передачах), в обороте и переданных клиенту, строк без кодов в передачах карго нет; MarkingRowsProgress — по заказу строк целиком и частью на этапах карго, импортёра и передачи клиенту,

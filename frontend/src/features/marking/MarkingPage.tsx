@@ -1152,11 +1152,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const badge = useMemo(() => {
     if (!result) return null
     const order = pageOrder(result.rows, result.sent, returnedAt, remarks.length)
+    // Коды строки ушли логистике целиком — нанесены и без отметки (отправлены, когда её ещё не было); так же считает список.
+    const gone = (row: MarkingRow) => (row.marks ?? 0) > 0 && (result.codePath[row.sourceRow]?.shipped ?? 0) >= (row.marks ?? 0)
     const steps = orderSteps({
       ...order, ask: 0, createdBy: result.createdBy, importerId: result.importerId,
       marksOpened: result.marksOpenedAt !== null, clientNoLogin: !result.clientOrder && result.clientNoLogin,
-      applied: result.rows.filter((row) => row.applied).length,
-      shipped: result.rows.filter((row) => (row.marks ?? 0) > 0 && (result.codePath[row.sourceRow]?.shipped ?? 0) >= (row.marks ?? 0)).length,
+      applied: result.rows.filter((row) => row.applied || gone(row)).length,
+      shipped: result.rows.filter(gone).length,
     }, user)
     return orderBadge(order, foreign, steps.length === 0)
   }, [result, returnedAt, remarks, foreign, user])
@@ -1303,7 +1305,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Выбранные строки с кодами; из них — ещё не нанесённые («Нанести») и нанесённые с неотправленным остатком («Отправить»).
   const left = (row: MarkingRow) => (row.marks ?? 0) - (result?.codePath[row.sourceRow]?.shipped ?? 0)
   const pickedMarked = result ? pickedIndexes.filter((index) => (result.rows[index].marks ?? 0) > 0) : []
-  const pickedToApply = result ? pickedMarked.filter((index) => !result.rows[index].applied) : []
+  const pickedToApply = result ? pickedMarked.filter((index) => !result.rows[index].applied && left(result.rows[index]) > 0) : []
   const pickedToSend = result ? pickedMarked.filter((index) => result.rows[index].applied && left(result.rows[index]) > 0) : []
   const noCodesTip = 'У выбранных строк нет кодов'
   // Статус выбранных строк: сколько кодов сотрётся и чем это кончится; коды хоть одной строки уже у логистики — не сменить.
@@ -2474,8 +2476,9 @@ const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhot
   const boxes = cellCount(row.cells.boxes)
   const boxCode = row.boxNo && marks > 0 && boxes >= 1 ? `${row.boxNo}-${String(boxes).padStart(3, '0')}` : null
   // «Отправить» логистике — только нанесённые коды и пока не все отправлены (иначе подсказка-причина).
-  const applied = Boolean(row.applied)
   const shipped = path?.shipped ?? 0
+  // Все коды уже у логистики — нанесены и без отметки: отправлены, когда её ещё не было.
+  const applied = Boolean(row.applied) || shipped >= marks
   const sendBlock = shipped >= marks ? 'Коды строки уже отправлены' : !applied ? 'Сначала нанесите коды' : undefined
   // Сервер отметку у отправленной строки тоже не снимет (409) — кнопка недоступна сразу.
   const unapplyBlock = applied && shipped > 0 ? 'Коды строки уже отправлены: отметку не снять' : undefined

@@ -20,7 +20,6 @@ export const dateTimeText = (iso: string | null) => iso ? `${dateText(iso)}, ${f
 
 // Подписи с числом: «1 код», «2 кода», «5 кодов».
 export const codesText = (count: number) => `${formatRuNumber(count)} ${plural(count, 'код', 'кода', 'кодов')}`
-export const filesText = (count: number) => `${formatRuNumber(count)} ${plural(count, 'файл', 'файла', 'файлов')}`
 export const rowsText = (count: number) => `${formatRuNumber(count)} ${plural(count, 'строка', 'строки', 'строк')}`
 
 // Кодов у позиции передачи: «120», приехало не всё — принято из отправленных: «108 из 120».

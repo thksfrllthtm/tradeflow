@@ -41,8 +41,8 @@ const bill = (id: number, status: Shipment['status'], clientName: string, items:
 const at = (fileId: number, sourceRow: number, extra: Partial<CargoStockRow>): CargoStockRow =>
   ({ fileId, fileName: NAMES[fileId], fileCreatedAt: '', clientName: '', sourceRow, name: '', article: '', sizes: '', atCargo: 0, sent: 0, accepted: 0, ...extra })
 
-// Как отдаёт сервер, новые сверху. «Туфли» целиком у логиста; «кеды»: две строки поставщика KNR ждут, одна у логиста; «сапоги» ждут импортёра;
-// «зима» уже у клиента; «отказ» отклонён целиком — в списке заказов его нет.
+// Как отдаёт сервер, новые сверху. «Туфли» (№ 85) целиком у логиста; «кеды» (№ 86, № 83): две строки поставщика KNR ждут, одна у логиста; «сапоги» (№ 82)
+// ждут импортёра; «зима» (№ 81) уже у клиента; «отказ» (№ 84) отклонён целиком — в списке заказов его нет.
 const fileList = () => [file(5, 'ТОО Алтын', 2, { accepted: 2 }), file(4, 'ИП Сёмин', 3, { accepted: 1, acceptedPart: 1 }), file(3, 'Alina', 1, { accepted: 1 }),
   file(2, '', 1, { accepted: 1, importer: 1, circulated: 1, handed: 1 })]
 const waitingBill = () => bill(86, 'sent', 'KNR', [item(4, 1, 60, 'sent', { article: 'K23-08', boxCode: '15271-003' }), item(4, 2, 30, 'sent')])
@@ -91,13 +91,16 @@ const address = () => window.location.pathname + window.location.search
 const tab = (name: string) => within(screen.getByRole('radiogroup', { name: 'Заказы' })).getByRole('radio', { name: new RegExp(`^${name}\\d+$`) })
 const tabs = () => within(screen.getByRole('radiogroup', { name: 'Заказы' })).getAllByRole('radio').map((one) => one.textContent)
 const chosen = () => within(screen.getByRole('radiogroup', { name: 'Заказы' })).getAllByRole('radio', { checked: true }).map((one) => one.textContent)
-const names = () => within(screen.getByRole('table')).queryAllByRole('link').map((one) => one.textContent)
-const row = (name: string) => screen.getByRole('link', { name }).closest('tr') as HTMLTableRowElement
+// Номера накладных — с неразрывным пробелом после «№»; здесь — с обычным.
+const plain = (text: string | null | undefined) => (text ?? '').replace(/\u00A0/g, ' ')
+const names = () => within(screen.getByRole('table')).queryAllByRole('link').map((one) => plain(one.textContent))
+const link = (name: string) => screen.getByRole('link', { name: (text) => plain(text) === name })
+const row = (name: string) => link(name).closest('tr') as HTMLTableRowElement
 const cell = (name: string, column: string) => row(name).querySelector(`td.mkl-${column}-col`) as HTMLElement
-const subs = (name: string) => [...row(name).querySelectorAll('.mkl-sub')].map((one) => one.textContent?.replace(/\u00A0/g, ' '))
+const subs = (name: string) => [...row(name).querySelectorAll('.mkl-sub')].map((one) => plain(one.textContent))
 const badge = (name: string) => { const one = cell(name, 'state').querySelector('.badge'); return [one?.textContent, one?.className] }
-const actions = () => within(screen.getByRole('table')).queryAllByRole('button').map((one) => one.getAttribute('aria-label'))
-const button = (name: string) => screen.getByRole('button', { name })
+const actions = () => within(screen.getByRole('table')).queryAllByRole('button').map((one) => plain(one.getAttribute('aria-label')))
+const button = (name: string) => screen.getByRole('button', { name: (text) => plain(text) === name })
 const search = () => screen.getByRole('searchbox', { name: 'Поиск заказов' })
 const dialog = () => within(screen.getByRole('dialog'))
 
@@ -106,38 +109,50 @@ describe('CargoOrders: таблица', () => {
     await openAll()
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Маркировки')
     expect(screen.getAllByRole('columnheader').map((one) => one.getAttribute('aria-label') ?? one.textContent?.replace(/\u00AD/g, '')))
-      .toEqual(['№', 'Клиент', 'Файл', 'Принято', 'У импортёра', 'Введено в оборот', 'У клиента', 'Статус', 'Действие'])
+      .toEqual(['№', 'Клиент', 'Накладная', 'Принято', 'У импортёра', 'Введено в оборот', 'У клиента', 'Статус', 'Действие'])
     expect(tabs()).toEqual(['Принять1', 'Отправить импортёру1', 'Отправлено2', 'Отклонено1', 'Все5'])
-    expect(names()).toEqual(['кеды.xlsx', 'туфли.xlsx', 'сапоги.xlsx', 'зима.xlsx', 'отказ.xlsx'])
-    expect(search().getAttribute('placeholder')).toBe('Клиент, файл, накладная или коробка')
+    expect(names()).toEqual(['№ 86, № 83', '№ 85', '№ 82', '№ 81', '№ 84'])
+    expect(search().getAttribute('placeholder')).toBe('Клиент, накладная или коробка')
     expect(screen.queryByText(/m-ark\.asia/)).toBeNull()
     expect(screen.queryByRole('button', { name: /Создать заказ|Удалить/ })).toBeNull()
   })
 
-  it('клиент — из заказа (нет — «—»), отправитель — у накладной; под файлом накладные, строки и дата заказа', async () => {
+  it('клиент — из заказа (нет — «—»), отправитель — у накладной; заголовок — накладные, под ним отправитель, строки и дата заказа', async () => {
     await openAll()
-    expect(['кеды.xlsx', 'зима.xlsx', 'отказ.xlsx'].map((name) => cell(name, 'client').textContent)).toEqual(['ИП Сёмин', '—', 'Ким'])
-    expect(subs('кеды.xlsx')).toEqual(['накладные № 86, № 83 от KNR', '3 строки · 10.12, 09:15'])
-    expect(subs('туфли.xlsx')).toEqual(['накладная № 85', '2 строки · 10.12, 09:15'])
+    expect(['№ 86, № 83', '№ 81', '№ 84'].map((name) => cell(name, 'client').textContent)).toEqual(['ИП Сёмин', '—', 'Ким'])
+    expect(subs('№ 86, № 83')).toEqual(['от KNR', '3 строки · 10.12, 09:15'])
+    expect(subs('№ 85')).toEqual(['2 строки · 10.12, 09:15'])
     // Заказа нет — дата накладной.
-    expect(subs('отказ.xlsx')).toEqual(['накладная № 84 от KNR', '1 строка · 14.12, 08:05'])
+    expect(subs('№ 84')).toEqual(['от KNR', '1 строка · 14.12, 08:05'])
   })
 
   it('накладных больше трёх — первые три «и ещё N», все — подсказкой', async () => {
     shipments.mockResolvedValue([90, 89, 88, 87, 86].map((id, index) => bill(id, 'accepted', 'Alina', [item(3, index + 1, 5, 'accepted')])))
     await openAll()
-    expect(subs('сапоги.xlsx')[0]).toBe('накладные № 90, № 89, № 88 и ещё 2')
-    expect(row('сапоги.xlsx').querySelector('.mkl-sub')?.getAttribute('data-tip')?.replace(/\u00A0/g, ' ')).toBe('накладные № 90, № 89, № 88, № 87, № 86')
+    expect(plain(link('№ 90, № 89, № 88 и ещё 2').getAttribute('data-tip'))).toBe('№ 90, № 89, № 88, № 87, № 86')
+  })
+
+  it('накладных у заказа нет — «Без накладной»', async () => {
+    files.mockResolvedValue([file(5, 'ТОО Алтын', 2)]); shipments.mockResolvedValue([])
+    await openAll()
+    expect([names(), actions(), subs('Без накладной')]).toEqual([['Без накладной'], ['Отправить заказ: без накладной'], ['2 строки · 10.12, 09:15']])
+    expect(link('Без накладной').getAttribute('href')).toBe('/marking/5')
+  })
+
+  it('имени файла нет ни в тексте, ни в подсказках и подписях', async () => {
+    await openAll()
+    expect(names()).toHaveLength(5)
+    expect(document.body.innerHTML).not.toContain('.xlsx')
   })
 
   it('этапы — по строкам заказа: число, процент и подпись полоски; у отклонённого целиком — нули', async () => {
     await openAll()
     const stages = (name: string) => [...row(name).querySelectorAll('td.mkl-stage-col')].map((one) => `${one.querySelector('.mkl-stage-done')?.textContent} ${one.querySelector('.mkl-stage-pct')?.textContent}`)
     const labels = (name: string) => within(row(name)).getAllByRole('progressbar').map((one) => one.getAttribute('aria-label'))
-    expect(stages('кеды.xlsx')).toEqual(['1 33%', '0 0%', '0 0%', '0 0%'])
-    expect(labels('кеды.xlsx')).toEqual(['Принято: 1 из 3 строк · частично: 1 · ваш ход', 'У импортёра: 0 из 3 строк', 'Введено в оборот: 0 из 3 строк', 'У клиента: 0 из 3 строк'])
-    expect(stages('зима.xlsx')).toEqual(['1 100%', '1 100%', '1 100%', '1 100%'])
-    expect(stages('отказ.xlsx')).toEqual(['0 0%', '0 0%', '0 0%', '0 0%'])
+    expect(stages('№ 86, № 83')).toEqual(['1 33%', '0 0%', '0 0%', '0 0%'])
+    expect(labels('№ 86, № 83')).toEqual(['Принято: 1 из 3 строк · частично: 1 · ваш ход', 'У импортёра: 0 из 3 строк', 'Введено в оборот: 0 из 3 строк', 'У клиента: 0 из 3 строк'])
+    expect(stages('№ 81')).toEqual(['1 100%', '1 100%', '1 100%', '1 100%'])
+    expect(stages('№ 84')).toEqual(['0 0%', '0 0%', '0 0%', '0 0%'])
   })
 
   it('жёлтая — одна ячейка, где ход логиста: ждёт приёмки — «Принято», можно отправить — «У импортёра»; без действия — нет', async () => {
@@ -149,15 +164,15 @@ describe('CargoOrders: таблица', () => {
     })
     // У «кед» одна строка уже принята, и отправить её можно, но сначала — приёмка остальных.
     const take = 'Принято: 1 из 3 строк · частично: 1 · ваш ход', give = 'У импортёра: 0 из 2 строк · ваш ход'
-    expect(mine('кеды.xlsx')).toEqual([[take, 'progress warn', take]])
-    expect(mine('туфли.xlsx')).toEqual([[give, 'progress warn', give]])
-    expect(['сапоги.xlsx', 'зима.xlsx', 'отказ.xlsx'].map(mine)).toEqual([[], [], []])
+    expect(mine('№ 86, № 83')).toEqual([[take, 'progress warn', take]])
+    expect(mine('№ 85')).toEqual([[give, 'progress warn', give]])
+    expect(['№ 82', '№ 81', '№ 84'].map(mine)).toEqual([[], [], []])
     expect(document.querySelectorAll('.progress.warn')).toHaveLength(2)
   })
 
   it('статус — самое срочное у заказа, «: N» — когда не все его строки', async () => {
     await openAll()
-    expect(['кеды.xlsx', 'туфли.xlsx', 'сапоги.xlsx', 'зима.xlsx', 'отказ.xlsx'].map(badge)).toEqual([
+    expect(['№ 86, № 83', '№ 85', '№ 82', '№ 81', '№ 84'].map(badge)).toEqual([
       ['Ждёт приёмки: 2', 'badge warn'], ['Принято', 'badge ok'], ['Отправлено импортёру', 'badge ok'], ['У клиента', 'badge ok'], ['Отклонено', 'badge error'],
     ])
   })
@@ -165,25 +180,25 @@ describe('CargoOrders: таблица', () => {
   it('вернул импортёр — «Вернул импортёр: N», и заказ снова можно отправить', async () => {
     stock.mockResolvedValue([at(3, 1, { atCargo: 15, returned: { boxes: null, count: 15, note: 'Брак', bySystem: false, at: '' } }), at(5, 1, { atCargo: 30, returned: { boxes: null, count: 5, note: 'Брак', bySystem: false, at: '' } }), at(5, 2, { atCargo: 20 })])
     await openAll()
-    expect([badge('сапоги.xlsx'), badge('туфли.xlsx')]).toEqual([['Вернул импортёр', 'badge error'], ['Вернул импортёр: 1', 'badge error']])
-    expect(within(row('сапоги.xlsx')).getByRole('button', { name: 'Отправить заказ «сапоги.xlsx»' })).toBeTruthy()
+    expect([badge('№ 82'), badge('№ 85')]).toEqual([['Вернул импортёр', 'badge error'], ['Вернул импортёр: 1', 'badge error']])
+    expect(button('Отправить заказ: накладная № 82')).toBeTruthy()
   })
 
   it('больше 25 заказов — страницы: старый ждущий — на первой, № сквозной; смена поиска и вкладки возвращает на первую', async () => {
     // Новые сверху; ждёт только самый старый (№ 101).
     const ids = Array.from({ length: 27 }, (_, index) => 127 - index)
     files.mockResolvedValue(ids.map((id) => file(id, 'ИП Сёмин', 1)))
-    shipments.mockResolvedValue([bill(80, 'sent', 'ИП Сёмин', [item(101, 1, 5, 'sent')])])
+    shipments.mockResolvedValue(ids.map((id) => bill(id, id === 101 ? 'sent' : 'accepted', 'ИП Сёмин', [item(id, 1, 5, id === 101 ? 'sent' : 'accepted')], { createdAt: '2026-12-10T08:05:00' })))
     stock.mockResolvedValue(ids.filter((id) => id !== 101).map((id) => at(id, 1, { atCargo: 5 })))
     const actor = await openAll()
     const pager = () => within(screen.getByRole('navigation', { name: 'Страницы' }))
     const numbers = () => [...document.querySelectorAll('tbody td.mkl-num-col')].map((one) => one.textContent)
     expect(names()).toHaveLength(25)
-    expect(names().slice(0, 2)).toEqual(['Заказ 101.xlsx', 'Заказ 127.xlsx'])
+    expect(names().slice(0, 2)).toEqual(['№ 101', '№ 127'])
     expect(screen.getByText(/^Показано/).textContent).toBe('Показано 25 из 27')
 
     await actor.click(pager().getByRole('button', { name: '2' }))
-    expect([names(), numbers()]).toEqual([['Заказ 103.xlsx', 'Заказ 102.xlsx'], ['26', '27']])
+    expect([names(), numbers()]).toEqual([['№ 103', '№ 102'], ['26', '27']])
     await actor.type(search(), 'семин')
     expect(pager().getByRole('button', { name: '1' }).getAttribute('aria-current')).toBe('page')
     expect(names()).toHaveLength(25)
@@ -191,7 +206,7 @@ describe('CargoOrders: таблица', () => {
     await actor.click(pager().getByRole('button', { name: 'Следующая страница' }))
     expect(names()).toHaveLength(2)
     await actor.click(tab('Отправить импортёру'))
-    expect(names()[0]).toBe('Заказ 127.xlsx')
+    expect(names()[0]).toBe('№ 127')
     expect(names()).toHaveLength(25)
   })
 })
@@ -199,12 +214,12 @@ describe('CargoOrders: таблица', () => {
 describe('CargoOrders: вкладки', () => {
   it('открывается первая, где есть что делать: «Принять», нечего принять — «Отправить импортёру», нечего и отправить — «Все»', async () => {
     await open()
-    expect([chosen(), names()]).toEqual([['Принять1'], ['кеды.xlsx']])
+    expect([chosen(), names()]).toEqual([['Принять1'], ['№ 86, № 83']])
     cleanup()
 
     shipments.mockResolvedValue(billList().slice(1))
     await open()
-    expect([chosen(), names()]).toEqual([['Отправить импортёру2'], ['туфли.xlsx', 'кеды.xlsx']])
+    expect([chosen(), names()]).toEqual([['Отправить импортёру2'], ['№ 85', '№ 83']])
     cleanup()
 
     stock.mockResolvedValue([])
@@ -247,7 +262,7 @@ describe('CargoOrders: вкладки', () => {
 
     shipments.mockResolvedValue(acceptedBills()); stock.mockResolvedValue(acceptedStock())
     await open()
-    expect([chosen(), actions()]).toEqual([['Отправить импортёру2'], ['Отправить заказ «туфли.xlsx»', 'Отправить заказ «кеды.xlsx»']])
+    expect([chosen(), actions()]).toEqual([['Отправить импортёру2'], ['Отправить заказ: накладная № 85', 'Отправить заказ: накладные № 86, № 83']])
   })
 
   it('кнопка — одна, по вкладке; на «Отправлено» и «Отклонено» нет, даже когда заказ можно принять или отправить', async () => {
@@ -255,16 +270,16 @@ describe('CargoOrders: вкладки', () => {
     shipments.mockResolvedValue([bill(87, 'rejected', 'KNR', [item(4, 4, 5, 'rejected')]), ...billList()])
     stock.mockResolvedValue([at(5, 1, { atCargo: 10, sent: 20 }), at(4, 3, { atCargo: 5, accepted: 5 })])
     const actor = await openAll()
-    expect(actions()).toEqual(['Принять заказ «кеды.xlsx»', 'Отправить заказ «туфли.xlsx»'])
+    expect(actions()).toEqual(['Принять заказ: накладные № 87, № 86, № 83', 'Отправить заказ: накладная № 85'])
     await actor.click(tab('Принять'))
-    expect(actions()).toEqual(['Принять заказ «кеды.xlsx»'])
+    expect(actions()).toEqual(['Принять заказ: накладные № 87, № 86, № 83'])
     await actor.click(tab('Отправить импортёру'))
-    expect(actions()).toEqual(['Отправить заказ «туфли.xlsx»'])
+    expect(actions()).toEqual(['Отправить заказ: накладная № 85'])
     await actor.click(tab('Отправлено'))
-    expect([names(), actions()]).toEqual([['кеды.xlsx', 'туфли.xlsx'], []])
+    expect([names(), actions()]).toEqual([['№ 87, № 86, № 83', '№ 85'], []])
     await actor.click(tab('Отклонено'))
-    expect([names(), actions()]).toEqual([['кеды.xlsx', 'отказ.xlsx'], []])
-    expect(badge('кеды.xlsx')).toEqual(['Отклонено: 1', 'badge error'])
+    expect([names(), actions()]).toEqual([['№ 87, № 86, № 83', '№ 84'], []])
+    expect(badge('№ 87, № 86, № 83')).toEqual(['Отклонено: 1', 'badge error'])
   })
 
   it('жёлтая ячейка этапа — по вкладке, как кнопка: на «Отправлено» и «Отклонено» её нет, даже когда заказ можно принять или отправить', async () => {
@@ -275,10 +290,10 @@ describe('CargoOrders: вкладки', () => {
     // Номера жёлтых этапов у каждой строки таблицы.
     const mine = () => names().map((name) => [...row(name as string).querySelectorAll('td.mkl-stage-col')].flatMap((one, index) => one.classList.contains('mkl-stage-mine') ? [index] : []))
     await actor.click(tab('Принять'))
-    expect([names(), mine()]).toEqual([['кеды.xlsx'], [[0]]])
+    expect([names(), mine()]).toEqual([['№ 87, № 86, № 83'], [[0]]])
     await actor.click(tab('Отправить импортёру'))
-    expect([names(), mine()]).toEqual([['туфли.xlsx'], [[1]]])
-    for (const [name, orders] of [['Отправлено', ['кеды.xlsx', 'туфли.xlsx']], ['Отклонено', ['кеды.xlsx', 'отказ.xlsx']]] as const) {
+    expect([names(), mine()]).toEqual([['№ 85'], [[1]]])
+    for (const [name, orders] of [['Отправлено', ['№ 87, № 86, № 83', '№ 85']], ['Отклонено', ['№ 87, № 86, № 83', '№ 84']]] as const) {
       await actor.click(tab(name))
       expect(names()).toEqual(orders)
       expect(document.querySelector('.mkl-stage-mine')).toBeNull()
@@ -289,8 +304,8 @@ describe('CargoOrders: вкладки', () => {
 
 describe('CargoOrders: поиск', () => {
   it.each([
-    ['номер накладной', '№ 86', ['кеды.xlsx']], ['код коробок строки', '15271-003', ['кеды.xlsx']], ['код одной коробки', '15271-003-002', ['кеды.xlsx']],
-    ['артикул', 'k23-08', ['кеды.xlsx']], ['клиент, «е» вместо «ё»', 'семин', ['кеды.xlsx']], ['отправитель', 'knr', ['кеды.xlsx', 'отказ.xlsx']], ['файл', 'САПОГИ', ['сапоги.xlsx']],
+    ['номер накладной', '№ 86', ['№ 86, № 83']], ['код коробок строки', '15271-003', ['№ 86, № 83']], ['код одной коробки', '15271-003-002', ['№ 86, № 83']],
+    ['артикул', 'k23-08', ['№ 86, № 83']], ['клиент, «е» вместо «ё»', 'семин', ['№ 86, № 83']], ['отправитель', 'knr', ['№ 86, № 83', '№ 84']], ['файл', 'САПОГИ', ['№ 82']],
   ])('%s — «%s»', async (_, query, found) => {
     const actor = await openAll()
     await actor.type(search(), query)
@@ -302,28 +317,28 @@ describe('CargoOrders: поиск', () => {
     await actor.type(search(), '15271-004')
     expect(screen.getByText('Ничего не найдено. Измените поиск или фильтр.')).toBeTruthy()
     await actor.click(tab('Все'))
-    expect(names()).toEqual(['туфли.xlsx'])
+    expect(names()).toEqual(['№ 85'])
   })
 })
 
 describe('CargoOrders: открыть заказ', () => {
   it('строка и ссылка — страница заказа', async () => {
     const actor = await openAll()
-    expect(screen.getByRole('link', { name: 'кеды.xlsx' }).getAttribute('href')).toBe('/marking/4')
-    await actor.click(cell('кеды.xlsx', 'client'))
+    expect(link('№ 86, № 83').getAttribute('href')).toBe('/marking/4')
+    await actor.click(cell('№ 86, № 83', 'client'))
     expect(address()).toBe('/marking/4')
   })
 
   it('отклонено всё — подробности накладной (там причина), а не заказ, которого логисту не открыть', async () => {
     const actor = await openAll()
-    expect(screen.getByRole('link', { name: 'отказ.xlsx' }).getAttribute('href')).toBe('/marking/acceptance?id=84')
-    await actor.click(cell('отказ.xlsx', 'client'))
+    expect(link('№ 84').getAttribute('href')).toBe('/marking/acceptance?id=84')
+    await actor.click(cell('№ 84', 'client'))
     expect(address()).toBe('/marking/acceptance?id=84')
   })
 
   it('щелчок по кнопке и рядом с ней заказ не открывает', async () => {
     const actor = await openAll()
-    for (const name of ['Принять заказ «кеды.xlsx»', 'Отправить заказ «туфли.xlsx»']) {
+    for (const name of ['Принять заказ: накладные № 86, № 83', 'Отправить заказ: накладная № 85']) {
       await actor.click(button(name))
       expect(address()).toBe('/marking')
       await actor.click(dialog().getByRole('button', { name: 'Отмена' }))
@@ -360,7 +375,7 @@ describe('CargoOrders: загрузка', () => {
 
 describe('CargoOrders: приёмка и отправка', () => {
   const openAccept = async (actor: ReturnType<typeof userEvent.setup>) => {
-    await actor.click(button('Принять заказ «кеды.xlsx»'))
+    await actor.click(button('Принять заказ: накладные № 86, № 83'))
     await screen.findByRole('checkbox', { name: '15271-003-002' })
   }
   const importer = () => screen.findByRole('radio', { name: 'ТОО Импорт' })
@@ -396,7 +411,7 @@ describe('CargoOrders: приёмка и отправка', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(chosen()).toEqual(['Принять0'])
     await actor.click(tab('Отправлено'))
-    expect(badge('кеды.xlsx')).toEqual(['Отправлено импортёру', 'badge ok'])
+    expect(badge('№ 86, № 83')).toEqual(['Отправлено импортёру', 'badge ok'])
     expect(address()).toBe('/marking')
   })
 
@@ -412,14 +427,14 @@ describe('CargoOrders: приёмка и отправка', () => {
     expect(accept).not.toHaveBeenCalled()
     expect(within(toast).queryByRole('button', { name: 'Отправить импортёру' })).toBeNull()
     await actor.click(tab('Отклонено'))
-    expect(badge('кеды.xlsx')).toEqual(['Отклонено: 2', 'badge error'])
+    expect(badge('№ 86, № 83')).toEqual(['Отклонено: 2', 'badge error'])
   })
 
   it('у заказа ждут две накладные — после первой окно показывает вторую, отправить тост ещё не предлагает', async () => {
     const second = bill(87, 'sent', 'KNR', [item(4, 5, 5, 'sent')])
     shipments.mockResolvedValue([second, ...billList()])
     const actor = await open()
-    await actor.click(button('Принять заказ «кеды.xlsx»'))
+    await actor.click(button('Принять заказ: накладные № 87, № 86, № 83'))
     await actor.click(within(await screen.findByRole('dialog', { name: 'Принять накладную № 87' })).getByRole('radio', { name: '№ 86' }))
     await screen.findByRole('checkbox', { name: '15271-003-002' })
     shipments.mockResolvedValue([second, ...acceptedBills()]); stock.mockResolvedValue(acceptedStock())
@@ -453,7 +468,7 @@ describe('CargoOrders: приёмка и отправка', () => {
 
     expect(await screen.findByText('Накладная № 86 принята')).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toContain('Сеть недоступна')
-    expect([chosen(), names()]).toEqual([['Принять1'], ['кеды.xlsx']])
+    expect([chosen(), names()]).toEqual([['Принять1'], ['№ 86, № 83']])
 
     shipments.mockResolvedValue(acceptedBills()); stock.mockResolvedValue(acceptedStock())
     await actor.click(button('Повторить'))
@@ -465,7 +480,7 @@ describe('CargoOrders: приёмка и отправка', () => {
     shipments.mockResolvedValue(billList().slice(1))
     const actor = await open()
     await actor.click(tab('Отправить импортёру'))
-    await actor.click(button('Отправить заказ «кеды.xlsx»'))
+    await actor.click(button('Отправить заказ: накладная № 83'))
     await actor.click(await importer())
     send.mockRejectedValueOnce(Object.assign(new Error('Приёмку отменили'), { status: 409 }))
     const calls = [files, shipments, stock].map((api) => api.mock.calls.length)
@@ -478,7 +493,7 @@ describe('CargoOrders: приёмка и отправка', () => {
     shipments.mockResolvedValue(billList().slice(1))
     const actor = await open()
     await actor.click(tab('Отправить импортёру'))
-    await actor.click(button('Отправить заказ «кеды.xlsx»'))
+    await actor.click(button('Отправить заказ: накладная № 83'))
     await actor.click(await importer())
     send.mockRejectedValueOnce(Object.assign(new Error('Кодов меньше'), { status: 409, short: [{ fileId: 4, sourceRow: 3, stock: 4 }] }))
     let late = (_: MarkingFileSummary[]) => {}
@@ -495,6 +510,6 @@ describe('CargoOrders: приёмка и отправка', () => {
 
     await act(async () => late(fileList()))
     expect(files).toHaveBeenCalledTimes(3)
-    expect(cell('туфли.xlsx', 'client').textContent).toBe('Новый клиент')
+    expect(cell('№ 85', 'client').textContent).toBe('Новый клиент')
   })
 })

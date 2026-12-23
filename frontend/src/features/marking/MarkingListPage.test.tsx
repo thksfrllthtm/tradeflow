@@ -331,9 +331,10 @@ describe('MarkingListPage', () => {
     })
 
     it('отправленный заказ с вопросами глазами импортера: вопросы — в «Внимании», не в подсказках этапов', async () => {
-      files.mockResolvedValue([summary({ id: 30, name: 'клиент.xlsx', rows: 5, ready: 5, checkedRows: 5, sent: 5, waiting: 5, ask: 25 })])
+      files.mockResolvedValue([summary({ id: 30, name: 'клиент.xlsx', rows: 5, ready: 0, checkedRows: 5, sent: 5, waiting: 5, ask: 25 })])
       await openList(importer, 'клиент.xlsx')
 
+      expect(stageTips('клиент.xlsx')[0]).toContain('Создано заявок: 0 из 5 строк')
       expect(stageTips('клиент.xlsx').join(' ')).not.toContain('ждут ответа')
       expect(within(row('клиент.xlsx')).getByText('Ждут ответа: 5')).toBeTruthy()
       expect(row('клиент.xlsx').querySelector('td.mkl-state-col .badge')?.textContent).toBe('Нужно действие')
@@ -474,7 +475,7 @@ describe('MarkingListPage', () => {
       expect(stageTips('возврат.xlsx')[1]).toBe('Модерировано: 0 из 5 строк')
       expect(texts('получен.xlsx')).toEqual(['Маркировки получены', 'Отклонено: 1'])
       expect(tabs()).toEqual(['Все4', 'Нужно действие0', 'На модерации1', 'Маркировки получены1'])
-      expect(waiting()[0]).toBe('2 строки ждут ответа')
+      expect(waiting()[0]).toBe('0 строк ждут ответа')
 
       await user.click(screen.getByRole('radio', { name: /^На модерации/ }))
       expect(bodyRows()).toEqual(['свой.xlsx'])

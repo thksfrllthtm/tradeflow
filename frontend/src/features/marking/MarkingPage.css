@@ -491,15 +491,12 @@ table.sheet.mk-table tbody tr.mk-picked > td:not([aria-selected="true"]) { backg
 .mk-bill .mk-table { --mk-ops-w: 0px; }
 .mk-bill .mk-table td:not(.mk-row-no, .mk-photo, .mk-stage) { padding: 0 6px; }
 .mk-bill .mk-table:not(:has(.mk-box)) .mk-marks { box-shadow: inset 1px 0 0 var(--tf-border-inner); }
-.mk-bill .mk-table td.mk-bill-file { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
 .mk-bill-note { flex: none; overflow-wrap: anywhere; }
 /* Остановок две: пути хватает 300px (у импортёра четыре — 640px, как у пути заказа), даты видны при любой ширине; не
    помещается дата изменения — многоточие. */
 .mk-bill .mk-head .mk-path { min-width: 300px; }
 .mk-bill .mk-path-stop:first-child { flex: 0 1 auto; min-width: 0; }
 .mk-bill .mk-path-note { display: block; }
-/* Длинное имя файла сжимается, число строк и кодов видно целиком. */
-.mk-bill .mk-bill-files { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 1099px) { .mk-bill .mk-head .mk-path { min-width: 0; } }
 /* У импортёра рядом с длинным путём ещё статус и две кнопки: путь уходит своей строкой раньше, чем у заказа. */
 @media (max-width: 1499px) {

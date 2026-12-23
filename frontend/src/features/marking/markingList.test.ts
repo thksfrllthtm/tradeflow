@@ -179,6 +179,10 @@ describe('pageOrder', () => {
     })
   })
 
+  it('отправленный с вопросом: ready — только строки без вопроса', () => {
+    expect(pageOrder([row(2, true), row(3)], true, null, 0)).toMatchObject({ rows: 2, ready: 1, waiting: 1, sent: 2 })
+  })
+
   it('отправленный: ready и sent — все строки, этапы — по статусам строк', () => {
     expect(pageOrder([row(2, false, 'processing'), row(3, false, 'received'), row(4, false, 'received'), row(5, false, 'rejected'), row(6)], true, null, 0)).toEqual({
       rows: 5, ready: 5, waiting: 0, sent: 5, processing: 1, received: 2, rejected: 1, returnedAt: null, remarks: 0, ...zero,
@@ -360,6 +364,17 @@ describe('orderSteps — чей сейчас ход', () => {
     expect(orderNotes(order, { id: 7, role: 'client' }).map((chip) => chip.label)).toEqual(['Ждут ответа: 2', 'Нанесите коды: 10'])
     expect(orderNotes(order, { id: 7, role: 'admin' })).toEqual([{ label: 'Ждут ответа: 2', tip: 'Ячеек без ответа: 3', stage: 0 }])
     expect(orderNotes(item({ ...done, marksOpened: true, applied: 10, shipped: 10 }), { id: 7, role: 'client' })).toEqual([])
+  })
+
+  it('«ждут ответа» у импортёра: заказ ведёт другой — ни плашки, ни в сумме; свободный — плашка, но не в сумме; свой — и там и там', () => {
+    const viewer = { id: 9, role: 'importer' as const }
+    const seen = (extra: Partial<MarkingFileSummary>) => {
+      const order = item({ ...sent, waiting: 3, rejected: 1, ...extra })
+      return [orderNotes(order, viewer).map((chip) => chip.label), orderCounts([order], viewer).waiting]
+    }
+    expect(seen({ importerId: 8 })).toEqual([['Отклонено: 1'], 0])
+    expect(seen({ free: true })).toEqual([['Ждут ответа: 3', 'Отклонено: 1'], 0])
+    expect(seen({ importerId: 9 })).toEqual([['Ждут ответа: 3', 'Отклонено: 1'], 3])
   })
 
   it.each<[string, Partial<MarkingFileSummary>, Role, number, boolean, string, string[]]>([
