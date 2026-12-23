@@ -245,7 +245,7 @@ describe('MarkingListPage', () => {
       await openList()
 
       expect(stageCells('заказ.xlsx')).toEqual(['410 93%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%'])
-      expect(stageTips('заказ.xlsx')[0]).toBe('Создано заявок: 410 из 443 строк')
+      expect(stageTips('заказ.xlsx')[0]).toBe('Создано заявок: 410 из 443 строк · ваш ход')
       // «Коды нанесены» — applied.
       expect(stageCells('старый.xls')).toEqual(['5 100%', '5 100%', '5 100%', '5 100%', '2 40%', '0 0%', '0 0%', '0 0%', '0 0%', '0 0%'])
       // Полоски — с подробной подписью этапа (stageDetails); подсказка при наведении — тот же текст.
@@ -369,19 +369,20 @@ describe('MarkingListPage', () => {
         ])
       })
 
+      // Номера этапов по каждому признаку: класс ячейки, тон полоски, подпись, подсказка.
+      const mine = (name: string) => {
+        const cells = [...row(name).querySelectorAll('td.mkl-stage-col')]
+        const bars = within(row(name)).getAllByRole('progressbar')
+        const at = (flags: (boolean | undefined)[]) => flags.flatMap((flag, index) => flag ? [index] : [])
+        return [at(cells.map((cell) => cell.classList.contains('mkl-stage-mine'))), at(bars.map((bar) => bar.className === 'progress warn')),
+          at(bars.map((bar) => bar.getAttribute('aria-label')?.endsWith(' · ваш ход'))), at(stageTips(name).map((tip) => tip?.endsWith(' · ваш ход')))]
+      }
+
       it.each(['client', 'supplier'] as const)('%s: только у его этапов — класс ячейки, тон полоски warn и «ваш ход» в подписи и подсказке', async (role) => {
         await openList({ ...admin, id: 9, role }, 'коды.xlsx')
 
-        // Номера этапов по каждому признаку: класс ячейки, тон полоски, подпись, подсказка.
-        const mine = (name: string) => {
-          const cells = [...row(name).querySelectorAll('td.mkl-stage-col')]
-          const bars = within(row(name)).getAllByRole('progressbar')
-          const at = (flags: (boolean | undefined)[]) => flags.flatMap((flag, index) => flag ? [index] : [])
-          return [at(cells.map((cell) => cell.classList.contains('mkl-stage-mine'))), at(bars.map((bar) => bar.className === 'progress warn')),
-            at(bars.map((bar) => bar.getAttribute('aria-label')?.endsWith(' · ваш ход'))), at(stageTips(name).map((tip) => tip?.endsWith(' · ваш ход')))]
-        }
-        // Вид списка владельца (широкие этапы, акцент, жёлтый фон) держится на классе таблицы.
-        expect(document.querySelector('table.mkl-owner')).not.toBeNull()
+        // Вид списка заказов (широкие этапы, акцент) держится на классе таблицы.
+        expect(document.querySelector('table.mkl-orders')).not.toBeNull()
         expect([...row('коды.xlsx').querySelectorAll('td.mkl-stage-mine')].map((cell) => cell.getAttribute('data-tip'))).toEqual(['Коды нанесены: 6 из 10 строк · ваш ход', 'Отправлено логистике: 1 из 10 строк · ваш ход'])
         expect(mine('коды.xlsx')).toEqual(Array(4).fill([4, 5]))
         expect(mine('вопросы.xlsx')).toEqual(Array(4).fill([0]))
@@ -389,14 +390,30 @@ describe('MarkingListPage', () => {
         expect(stageTips('коды.xlsx').slice(3, 6)).toEqual(['Коды получены: 10 из 10 строк', 'Коды нанесены: 6 из 10 строк · ваш ход', 'Отправлено логистике: 1 из 10 строк · ваш ход'])
       })
 
-      it.each([['администратор', admin], ['импортёр', { ...importer, id: 8 }]])('%s: жёлтых ячеек нет, хотя вопросы ждут его', async (_, actor) => {
+      it.each([['администратор', admin], ['импортёр', { ...importer, id: 8 }]])('%s: вид тот же, жёлтый — этап 0, где вопросы ждут его', async (_, actor) => {
         await openList(actor, 'коды.xlsx')
 
         expect(within(row('коды.xlsx')).getByText('Ждут ответа: 2')).toBeTruthy()
-        expect(document.querySelector('table.mkl-owner')).toBeNull()
-        expect(document.querySelector('.mkl-stage-mine')).toBeNull()
-        expect(document.querySelector('.progress.warn')).toBeNull()
-        expect(stageTips('коды.xlsx').join(' ')).not.toContain('ваш ход')
+        const cells = [...row('коды.xlsx').querySelectorAll('td.mkl-stage-col')]
+        expect(cells.map((cell) => cell.classList.contains('mkl-stage-mine'))).toEqual(cells.map((_, index) => index === 0))
+        expect(cells.map((cell) => cell.querySelector('.progress.warn') !== null)).toEqual(cells.map((_, index) => index === 0))
+        expect(stageTips('коды.xlsx').map((tip) => tip?.endsWith(' · ваш ход'))).toEqual(cells.map((_, index) => index === 0))
+      })
+
+      it('импортёр держит коды: жёлтые «Введено в оборот» и «У клиента»; всё передано или коды не у него — жёлтых нет', async () => {
+        const shipped = { ...sent, applied: 10, shipped: 10, accepted: 10, importer: 6 }
+        files.mockResolvedValue([
+          summary({ id: 1, name: 'у импортёра.xlsx', ...shipped, circulated: 3, handed: 1, holdsCodes: true }),
+          summary({ id: 2, name: 'передано.xlsx', ...shipped, circulated: 6, handed: 6, holdsCodes: true }),
+          summary({ id: 3, name: 'не у него.xlsx', ...shipped, circulated: 3, handed: 1 }),
+        ])
+        await openList({ ...importer, id: 8 }, 'у импортёра.xlsx')
+
+        expect(mine('у импортёра.xlsx')).toEqual(Array(4).fill([8, 9]))
+        expect([...row('у импортёра.xlsx').querySelectorAll('td.mkl-stage-mine')].map((cell) => cell.getAttribute('data-tip')))
+          .toEqual(['Введено в оборот: 3 из 10 строк · ваш ход', 'У клиента: 1 из 10 строк · ваш ход'])
+        expect(mine('передано.xlsx')).toEqual(Array(4).fill([]))
+        expect(mine('не у него.xlsx')).toEqual(Array(4).fill([]))
       })
     })
 

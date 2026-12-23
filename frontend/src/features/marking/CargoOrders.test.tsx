@@ -135,9 +135,24 @@ describe('CargoOrders: таблица', () => {
     const stages = (name: string) => [...row(name).querySelectorAll('td.mkl-stage-col')].map((one) => `${one.querySelector('.mkl-stage-done')?.textContent} ${one.querySelector('.mkl-stage-pct')?.textContent}`)
     const labels = (name: string) => within(row(name)).getAllByRole('progressbar').map((one) => one.getAttribute('aria-label'))
     expect(stages('кеды.xlsx')).toEqual(['1 33%', '0 0%', '0 0%', '0 0%'])
-    expect(labels('кеды.xlsx')).toEqual(['Принято: 1 из 3 строк · частично: 1', 'У импортёра: 0 из 3 строк', 'Введено в оборот: 0 из 3 строк', 'У клиента: 0 из 3 строк'])
+    expect(labels('кеды.xlsx')).toEqual(['Принято: 1 из 3 строк · частично: 1 · ваш ход', 'У импортёра: 0 из 3 строк', 'Введено в оборот: 0 из 3 строк', 'У клиента: 0 из 3 строк'])
     expect(stages('зима.xlsx')).toEqual(['1 100%', '1 100%', '1 100%', '1 100%'])
     expect(stages('отказ.xlsx')).toEqual(['0 0%', '0 0%', '0 0%', '0 0%'])
+  })
+
+  it('жёлтая — одна ячейка, где ход логиста: ждёт приёмки — «Принято», можно отправить — «У импортёра»; без действия — нет', async () => {
+    await openAll()
+    // Класс ячейки, её подсказка, тон и подпись полоски — у каждой жёлтой.
+    const mine = (name: string) => [...row(name).querySelectorAll('td.mkl-stage-mine')].map((one) => {
+      const bar = within(one as HTMLElement).getByRole('progressbar')
+      return [one.getAttribute('data-tip'), bar.className, bar.getAttribute('aria-label')]
+    })
+    // У «кед» одна строка уже принята, и отправить её можно, но сначала — приёмка остальных.
+    const take = 'Принято: 1 из 3 строк · частично: 1 · ваш ход', give = 'У импортёра: 0 из 2 строк · ваш ход'
+    expect(mine('кеды.xlsx')).toEqual([[take, 'progress warn', take]])
+    expect(mine('туфли.xlsx')).toEqual([[give, 'progress warn', give]])
+    expect(['сапоги.xlsx', 'зима.xlsx', 'отказ.xlsx'].map(mine)).toEqual([[], [], []])
+    expect(document.querySelectorAll('.progress.warn')).toHaveLength(2)
   })
 
   it('статус — самое срочное у заказа, «: N» — когда не все его строки', async () => {
@@ -250,6 +265,25 @@ describe('CargoOrders: вкладки', () => {
     await actor.click(tab('Отклонено'))
     expect([names(), actions()]).toEqual([['кеды.xlsx', 'отказ.xlsx'], []])
     expect(badge('кеды.xlsx')).toEqual(['Отклонено: 1', 'badge error'])
+  })
+
+  it('жёлтая ячейка этапа — по вкладке, как кнопка: на «Отправлено» и «Отклонено» её нет, даже когда заказ можно принять или отправить', async () => {
+    // Данные — как в тесте о кнопке: «кеды» и «туфли» есть и на этих вкладках.
+    shipments.mockResolvedValue([bill(87, 'rejected', 'KNR', [item(4, 4, 5, 'rejected')]), ...billList()])
+    stock.mockResolvedValue([at(5, 1, { atCargo: 10, sent: 20 }), at(4, 3, { atCargo: 5, accepted: 5 })])
+    const actor = await openAll()
+    // Номера жёлтых этапов у каждой строки таблицы.
+    const mine = () => names().map((name) => [...row(name as string).querySelectorAll('td.mkl-stage-col')].flatMap((one, index) => one.classList.contains('mkl-stage-mine') ? [index] : []))
+    await actor.click(tab('Принять'))
+    expect([names(), mine()]).toEqual([['кеды.xlsx'], [[0]]])
+    await actor.click(tab('Отправить импортёру'))
+    expect([names(), mine()]).toEqual([['туфли.xlsx'], [[1]]])
+    for (const [name, orders] of [['Отправлено', ['кеды.xlsx', 'туфли.xlsx']], ['Отклонено', ['кеды.xlsx', 'отказ.xlsx']]] as const) {
+      await actor.click(tab(name))
+      expect(names()).toEqual(orders)
+      expect(document.querySelector('.mkl-stage-mine')).toBeNull()
+      expect(document.querySelector('.progress.warn')).toBeNull()
+    }
   })
 })
 

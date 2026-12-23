@@ -166,9 +166,11 @@ export function orderSteps(item: Stepped, { id, role }: Viewer): { label: string
     // Дальше прошло меньше строк целиком или меньше начатых строк — есть что делать.
     // ponytail: строка, где и предыдущий, и следующий шаг пройдены частично, считается сделанной: сколько в ней кодов,
     // список не знает; понадобится точность — счётчик с сервера.
+    // ponytail: счётчики — по всему заказу, а holdsCodes — по самому импортёру: если коды заказа у двух импортёров, шаг (и жёлтая
+    // ячейка) может показаться тому, кто своё уже сделал; точность — счётчики по кодам импортёра с сервера.
     const { importer, importerPart = 0, circulated, circulatedPart = 0, handed, handedPart = 0, clientWaiting: waiting = 0 } = item
-    if (importer > circulated || importer + importerPart > circulated + circulatedPart) steps.push({ label: 'Введите в оборот' })
-    if (circulated > handed + waiting || circulated + circulatedPart > handed + handedPart + waiting) steps.push({ label: 'Передайте клиенту' })
+    if (importer > circulated || importer + importerPart > circulated + circulatedPart) steps.push({ label: 'Введите в оборот', stage: 8 })
+    if (circulated > handed + waiting || circulated + circulatedPart > handed + handedPart + waiting) steps.push({ label: 'Передайте клиенту', stage: 9 })
   }
   return steps
 }

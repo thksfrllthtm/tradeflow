@@ -206,7 +206,7 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
               <SearchField className="mkl-search" value={query} onChange={(value) => { setQuery(value); setPage(1) }} label="Поиск заказов" placeholder="Клиент или имя файла" />
             </div>
             <div className={loading ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
-              <table className={onlyMarking(user) ? 'sheet dir-table tall mkl-table mkl-owner' : 'sheet dir-table tall mkl-table'}>
+              <table className="sheet dir-table tall mkl-table mkl-orders">
                 <thead><tr>
                   <th className="mkl-num-col">№</th>
                   <th className="mkl-client-col">Клиент</th>
@@ -236,7 +236,7 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
                           <Link className="mkl-name" href={paths.marking(item.id)} onClick={(event) => event.stopPropagation()}>{item.name}</Link>
                           <span className="mkl-sub">{sub}</span>
                         </td>
-                        <Stages stages={orderStages(item)} details={stageDetails(item, foreign)} mine={onlyMarking(user) ? stepStages(item, user) : undefined} />
+                        <Stages stages={orderStages(item)} details={stageDetails(item, foreign)} mine={stepStages(item, user)} />
                         <td className="mkl-attention-col">
                           {attention.length === 0 ? <span className="dir-none">Всё в порядке</span>
                             : <div className="mkl-attention">{attention.map((chip) => <span key={chip.label} className="badge warn" data-tip={chip.tip}>{chip.label}</span>)}</div>}
@@ -275,7 +275,7 @@ export function createdText(iso: string, now: Date) {
 // Процент этапа: 100 — только когда пройден целиком, начатый — не меньше 1 (315 из 316 — 99%, 1 из 316 — 1%).
 export const percent = (done: number, total: number) => done <= 0 || total <= 0 ? 0 : done >= total ? 100 : Math.min(99, Math.max(1, Math.round(done / total * 100)))
 
-// Заголовок этапа с мягким переносом в длинных словах: «Модери-ровано», «Отправ-лено ло-гистике» в колонке 58px — не
+// Заголовок этапа с мягким переносом в длинных словах: «Модери-ровано», «Отправ-лено ло-гистике» в узкой колонке (от 58px) — не
 // больше трёх строк (hyphens: auto в Chrome без словаря не работает).
 export const stageTitle = (title: string) => title.replace(/(Модери|созда|полу|нане|импор|Отправ|ло(?=гисти))/g, '$1\u00AD')
 

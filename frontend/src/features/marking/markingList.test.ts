@@ -396,6 +396,22 @@ describe('stepStages — этапы, где ход зрителя', () => {
     ['замечания и возврат — шаги без этапа', { remarks: 2, returnedAt: '2026-12-08T10:00:00Z' }, 'client', 7, []],
     ['всё нанесено и отправлено', { ...opened, applied: 10, shipped: 10 }, 'client', 7, []],
     ['маркировки не открыты', { ...opened, marksOpened: false, applied: 6, shipped: 1 }, 'client', 7, []],
+    // Коды у импортёра 9 (ведёт заказ другой).
+    ['ввести в оборот — «Введено в оборот»', { importer: 3, circulated: 1, handed: 1, holdsCodes: true }, 'importer', 9, [8]],
+    ['передать — «У клиента»', { importer: 3, circulated: 3, handed: 1, clientWaiting: 1, holdsCodes: true }, 'importer', 9, [9]],
+    ['ввести и передать — оба', { importer: 5, circulated: 3, handed: 1, clientWaiting: 1, holdsCodes: true }, 'importer', 9, [8, 9]],
+    ['введённое ждёт клиента — ход не импортёра', { importer: 3, circulated: 3, handed: 1, clientWaiting: 2, holdsCodes: true }, 'importer', 9, []],
+    ['всё введено и передано', { importer: 10, circulated: 10, handed: 10, holdsCodes: true }, 'importer', 9, []],
+    ['коды не у него', { importer: 5, circulated: 3, handed: 1 }, 'importer', 9, []],
+    // Отвечать на вопросы отправленного заказа — администратору и импортёру, который его ведёт.
+    ['строки ждут ответа, администратор', { sent: 10, waiting: 3, importerId: 8 }, 'admin', 9, [0]],
+    ['строки ждут ответа, импортёр ведёт', { sent: 10, waiting: 3, importerId: 8 }, 'importer', 8, [0]],
+    ['строки ждут ответа, чужой импортёр', { sent: 10, waiting: 3, importerId: 8 }, 'importer', 9, []],
+    ['строки ждут ответа, модератор, свой заказ', { sent: 10, waiting: 3 }, 'moderator', 7, [0]],
+    ['строки ждут ответа, модератор, чужой заказ', { sent: 10, waiting: 3 }, 'moderator', 9, []],
+    ['нанести за клиента без входа, администратор', { ...opened, clientNoLogin: true }, 'admin', 9, [4]],
+    ['нанести за клиента без входа, импортёр ведёт', { ...opened, clientNoLogin: true, importerId: 8 }, 'importer', 8, [4]],
+    ['нанести, клиент входит сам, администратор', opened, 'admin', 9, []],
   ])('%s', (_, extra, role, id, expected) => {
     expect(stepStages(item(extra), { id, role })).toEqual(expected)
   })

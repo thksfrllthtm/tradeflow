@@ -145,7 +145,7 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
                         {order.bills.length > 0 && <span className="mkl-sub" data-tip={bills.tip}>{bills.text}</span>}
                         <span className="mkl-sub">{rowsText(order.rows)} · {createdText(order.createdAt, now)}</span>
                       </td>
-                      <Stages stages={cargoStages(stages)} details={cargoStageDetails(stages)} />
+                      <Stages stages={cargoStages(stages)} details={cargoStageDetails(stages)} mine={action === 'take' ? [0] : action === 'send' ? [1] : undefined} />
                       <td className="mkl-state-col"><span className={`badge ${state.tone}`}>{state.label}</span></td>
                       {/* Щелчок по кнопке и рядом с ней не открывает заказ. */}
                       <td className="mkl-accept-col" onClick={(event) => event.stopPropagation()}>
