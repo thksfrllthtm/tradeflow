@@ -20,12 +20,10 @@ import { canMarkingRules, User, isAdmin, onlyMarking, onlyShipments } from '@/sh
 import { CargoOrders } from './CargoOrders'
 import { ClientDialog } from './ClientDialog'
 import { MarkingFileSummary, markingApi } from './markingApi'
-import { OrderScope, OrderStage, OrderStatus, STAGE_TITLES, STATUSES, orderAttention, orderBadge, orderCounts, orderDraft, orderInScope, orderMatches, orderStages, orderStatus, scopeCounts, stageDetails } from './markingList'
+import { OrderScope, OrderStage, OrderTab, STAGE_TITLES, inOrderTab, orderBadge, orderCounts, orderDraft, orderInScope, orderMatches, orderNotes, orderStages, orderSteps, orderTakeable, scopeCounts, stageDetails, stepStages } from './markingList'
 import '@/shared/styles/drawer.css'
 import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
-
-type Tab = 'all' | Exclude<OrderStatus, 'work'>
 
 // Подзаголовок — только сотрудникам: клиенту и поставщику он ни к чему.
 const subtitle = 'Excel поставщика → таблица для загрузки на m-ark.asia'
@@ -53,7 +51,7 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
-  const [tab, setTab] = useState<Tab>('all')
+  const [tab, setTab] = useState<OrderTab>('all')
   const [page, setPage] = useState(1)
   // Имя файла, который сейчас разбирается; пусто — разбора нет.
   const [parsing, setParsing] = useState('')
@@ -98,31 +96,30 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
     }
   }
 
+  // Список перечитывается и после ошибки: заказ могли уже взять, удалить или отправить.
   async function remove(item: MarkingFileSummary) {
     if (!(await ask({ title: 'Удалить заказ?', action: 'Удалить заказ', danger: true,
-      text: 'Удалятся таблица с ответами, замечания проверки и исходный Excel — вернуть их будет нельзя. На m-ark.asia черновики и заявки останутся.' }))) return
+      text: `Удалятся таблица с ответами, замечания проверки${item.received > 0 ? ', исходный Excel и выданные коды маркировки' : ' и исходный Excel'} — вернуть их будет нельзя. На m-ark.asia черновики и заявки останутся.` }))) return
     setRemoving(item.id); setError('')
     try {
       await markingApi.deleteFile(item.id)
-      await load()
     } catch (reason) {
       setError(errorMessage(reason))
-    } finally {
-      setRemoving(0)
     }
+    await load()
+    setRemoving(0)
   }
 
-  // Взять, закрепить или освободить заказ — и перечитать список; ошибка — тостом (сообщение сервера).
+  // Взять, закрепить или освободить заказ — и перечитать список (и после ошибки); ошибка — тостом (сообщение сервера).
   async function pin(item: MarkingFileSummary, action: () => Promise<void>) {
     setPinning(item.id); setError('')
     try {
       await action()
-      await load()
     } catch (reason) {
       setError(errorMessage(reason))
-    } finally {
-      setPinning(0)
     }
+    await load()
+    setPinning(0)
   }
 
   // Цифры полосы и вкладок — по заказам выбранного списка; таблица — по вкладке и поиску, по 25 строк.
@@ -132,8 +129,8 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   // Так же у импортёра заказ, который он видит из-за своих кодов (holdsCodes), а ведёт другой: править его нельзя.
   const isForeign = (item: MarkingFileSummary) => item.createdBy !== user.id
     && (onlyMarking(user) || user.role === 'importer' && item.holdsCodes && !item.free && item.importerId !== user.id)
-  const counts = orderCounts(scoped, isForeign)
-  const visible = scoped.filter((item) => (tab === 'all' || orderStatus(item, isForeign(item)) === tab) && orderMatches(item, query))
+  const counts = orderCounts(scoped, user, isForeign)
+  const visible = scoped.filter((item) => inOrderTab(item, tab, user, isForeign(item)) && orderMatches(item, query))
   const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE))
   // После удаления последней строки страницы номер страницы мог выйти за край — показываем последнюю.
   const current = Math.min(page, pages)
@@ -162,7 +159,7 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
     }
     // Две строки, как у файла: статус точкой (никто не начал — нейтральный), под ним действие-ссылка.
     if (item.free) return <span className="mkl-free"><span className="status-dot">Свободен</span>
-      {user.role === 'importer' && <Button variant="link" className="mkl-take" loading={pinning === item.id} disabled={pinning !== 0}
+      {user.role === 'importer' && orderTakeable(item) && <Button variant="link" className="mkl-take" loading={pinning === item.id} disabled={pinning !== 0}
         onClick={() => void pin(item, () => markingApi.takeFile(item.id))}>Взять в работу</Button>}</span>
     if (item.importerName) return <span className="mkl-client">{item.importerName}{item.importerId === user.id && <span className="dir-none"> (вы)</span>}</span>
     return <span className="dir-none">—</span>
@@ -189,7 +186,7 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
         event.target.value = ''
         if (upload) picked(upload)
       }} />
-      {pending && <ClientDialog subtitle={pending.name} action="Создать заказ" onCancel={() => setPending(null)} onPick={(picked) => void create(pending, picked.id)} />}
+      {pending && <ClientDialog admin={admin} subtitle={pending.name} action="Создать заказ" onCancel={() => setPending(null)} onPick={(picked) => void create(pending, picked.id)} />}
       {loadError && <Alert action={<Button variant="secondary" size="sm" onClick={reload}>Повторить</Button>}>{loadError}</Alert>}
       {parseError && <Alert onClose={() => setParseError('')}>{parseError}</Alert>}
       {parsing && <p className="loading-text" role="status">Разбираем файл «{parsing}»: словарь и ИИ подбирают значения — это может занять до двух минут</p>}
@@ -209,7 +206,7 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
               <SearchField className="mkl-search" value={query} onChange={(value) => { setQuery(value); setPage(1) }} label="Поиск заказов" placeholder="Клиент или имя файла" />
             </div>
             <div className={loading ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
-              <table className="sheet dir-table tall mkl-table">
+              <table className={onlyMarking(user) ? 'sheet dir-table tall mkl-table mkl-owner' : 'sheet dir-table tall mkl-table'}>
                 <thead><tr>
                   <th className="mkl-num-col">№</th>
                   <th className="mkl-client-col">Клиент</th>
@@ -224,8 +221,9 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
                   {shown.length === 0 ? <EmptyRow colSpan={staff ? 17 : 16}>{loading ? 'Загружаем…' : items.length === 0 ? 'Заказов пока нет' : undefined}</EmptyRow>
                     : shown.map((item, index) => {
                       const foreign = isForeign(item)
-                      const state = foreign ? STATUSES[orderStatus(item, foreign)] : orderBadge(item)
-                      const attention = orderAttention(item, foreign)
+                      const state = orderBadge(item, foreign, orderSteps(item, user).length === 0)
+                      const attention = orderNotes(item, user, foreign)
+                      const gone = item.shipped > 0 || item.shippedPart > 0
                       const sub = [item.sheet && `лист «${item.sheet}»`, `${item.rows} ${plural(item.rows, 'строка', 'строки', 'строк')}`,
                         !foreign && orderDraft(item) && item.updatedAt ? `сохранено ${createdText(item.updatedAt, now)}` : createdText(item.createdAt, now)].filter(Boolean).join(' · ')
                       return <tr key={item.id} onClick={() => navigate(paths.marking(item.id))}>
@@ -238,16 +236,16 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
                           <Link className="mkl-name" href={paths.marking(item.id)} onClick={(event) => event.stopPropagation()}>{item.name}</Link>
                           <span className="mkl-sub">{sub}</span>
                         </td>
-                        <Stages stages={orderStages(item)} details={stageDetails(item, foreign)} />
+                        <Stages stages={orderStages(item)} details={stageDetails(item, foreign)} mine={onlyMarking(user) ? stepStages(item, user) : undefined} />
                         <td className="mkl-attention-col">
                           {attention.length === 0 ? <span className="dir-none">Всё в порядке</span>
                             : <div className="mkl-attention">{attention.map((chip) => <span key={chip.label} className="badge warn" data-tip={chip.tip}>{chip.label}</span>)}</div>}
                         </td>
                         <td className="mkl-state-col"><span className={state.tone ? `badge ${state.tone}` : 'badge'}>{state.label}</span></td>
                         {/* Щелчок рядом с кнопкой не открывает файл. Удалить — администратору любой заказ, остальным свой;
-                            клиенту — только пока не отправлен на модерацию (проверяет и сервер). */}
+                            клиенту — только пока не отправлен на модерацию; коды уже у логистики — никому (проверяет и сервер). */}
                         <td className="mkl-menu-col" onClick={(event) => event.stopPropagation()}>
-                          {(admin || item.createdBy === user.id && (!onlyMarking(user) || item.sent === 0)) && <IconButton size="sm" tone="danger" className="ghost" label="Удалить заказ" disabled={removing !== 0} loading={removing === item.id}
+                          {(admin || item.createdBy === user.id && (!onlyMarking(user) || item.sent === 0)) && <IconButton size="sm" tone="danger" className="ghost" label="Удалить заказ" title={gone ? 'Коды заказа уже у логистики' : undefined} disabled={gone || removing !== 0} loading={removing === item.id}
                             onClick={() => void remove(item)}><TrashIcon /></IconButton>}
                         </td>
                       </tr>
@@ -282,12 +280,17 @@ export const percent = (done: number, total: number) => done <= 0 || total <= 0 
 export const stageTitle = (title: string) => title.replace(/(Модери|созда|полу|нане|импор|Отправ|ло(?=гисти))/g, '$1\u00AD')
 
 // Ячейки этапов (десять у заказа, четыре у логистики): число строк, под ним полоска и процент; подробности этапа — в подсказке.
-export function Stages({ stages, details }: { stages: OrderStage[]; details: string[] }) {
-  return stages.map((stage, index) => <td key={index} className="mkl-stage-col">
-    <b className="mkl-stage-done">{stage.done}</b>
-    <ProgressBar value={stage.done} max={stage.total} label={details[index]} tip={details[index]} tone="ok" />
-    <span className="mkl-stage-pct">{percent(stage.done, stage.total)}%</span>
-  </td>)
+// mine — этапы, где ход зрителя: ячейка и полоска жёлтые, в подсказке — «ваш ход» (она у всей ячейки, а не только у полоски).
+export function Stages({ stages, details, mine }: { stages: OrderStage[]; details: string[]; mine?: number[] }) {
+  return stages.map((stage, index) => {
+    const turn = mine?.includes(index)
+    const detail = turn ? `${details[index]} · ваш ход` : details[index]
+    return <td key={index} className={turn ? 'mkl-stage-col mkl-stage-mine' : 'mkl-stage-col'} data-tip={turn ? detail : undefined}>
+      <b className="mkl-stage-done">{stage.done}</b>
+      <ProgressBar value={stage.done} max={stage.total} label={detail} tip={detail} tone={turn ? 'warn' : 'ok'} />
+      <span className="mkl-stage-pct">{percent(stage.done, stage.total)}%</span>
+    </td>
+  })
 }
 
 // ponytail: все номера страниц подряд; при сотнях страниц понадобится окно «1 … 4 5 6 … 40».

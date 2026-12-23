@@ -57,8 +57,8 @@ func TestMarkingFileQueries(t *testing.T) {
 	var accessErr error
 	access := run(func() { _, accessErr = repo.MarkingFileAccess(ctx, 7) })
 	// В DryRun строк нет — как файла нет: ErrNotFound. Доступу нужны ещё роль владельца и за кем закреплён заказ.
-	if len(access) != 1 || access[0] != `SELECT f.created_by, COALESCE(u.role, '') AS owner_role, f.sent_count, f.assignee_id, `+markingHolder+` AS holder_id FROM marking_files AS f `+
-		`LEFT JOIN users u ON u.id = f.created_by WHERE f.id = 7` || !errors.Is(accessErr, ErrNotFound) {
+	if len(access) != 1 || access[0] != `SELECT f.created_by, COALESCE(u.role, '') AS owner_role, f.sent_count, f.assignee_id, `+markingHolder+` AS holder_id, COALESCE(`+markingNoLogin("cl")+`, false) AS client_no_login FROM marking_files AS f `+
+		`LEFT JOIN users u ON u.id = f.created_by LEFT JOIN users cl ON cl.id = f.client_id WHERE f.id = 7` || !errors.Is(accessErr, ErrNotFound) {
 		t.Errorf("владелец файла: %v, %v", access, accessErr)
 	}
 	if !strings.Contains(one[0], markingHolder+" AS holder_id") || strings.Contains(created[0], "holder_id") {
@@ -107,19 +107,13 @@ func TestMarkingFileQueries(t *testing.T) {
 		}
 	}
 	// Отправка — только если заказ не менялся с чтения (updated_at — как прочитали); в DryRun строк нет — ErrMarkingChanged.
-	// Возврат — только если заказ на модерации; в DryRun строк нет — ErrMarkingNotSent.
-	var sentErr, returnedErr error
+	// Возврат — транзакция (в DryRun не открывается): TestMarkMarkingReturnedShipped.
+	var sentErr error
 	at := time.Date(2026, 12, 9, 10, 11, 12, 345678000, time.UTC)
 	sent := run(func() { sentErr = repo.MarkMarkingSent(ctx, 7, at, nil) })
-	returned := run(func() { returnedErr = repo.MarkMarkingReturned(ctx, 7) })
 	if len(sent) != 1 || !strings.Contains(sent[0], `"sent_count"=row_count`) || !strings.Contains(sent[0], `"returned_at"=NULL`) ||
 		!strings.Contains(sent[0], `WHERE id = 7 AND updated_at = '2026-12-09 10:11:12.345`) || !errors.Is(sentErr, ErrMarkingChanged) {
 		t.Errorf("отправка: %v, %v", sent, sentErr)
-	}
-	if len(returned) != 1 || !strings.Contains(returned[0], `"sent_count"=0`) || !strings.Contains(returned[0], `"returned_at"=`) ||
-		!strings.Contains(returned[0], `"marks_opened_at"=NULL`) || strings.Contains(returned[0], `"returned_at"=NULL`) || !strings.HasSuffix(returned[0], "WHERE id = 7 AND sent_count > 0") ||
-		!errors.Is(returnedErr, ErrMarkingNotSent) {
-		t.Errorf("возврат: %v, %v", returned, returnedErr)
 	}
 
 	for name, got := range map[string][]string{"список": list, "файл": one, "смена листа": sheet, "удаление": deleted, "ключи": sources,
@@ -130,7 +124,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	}
 	for name, got := range map[string][]string{"таблица": table, "таблица с замечаниями": tableRemarks, "проверка": check, "пустая таблица": emptyTable} {
 		// В DryRun UPDATE не меняет строк — второй запрос читает лист файла, чтобы назвать причину.
-		if len(got) != 2 || !strings.Contains(got[1], `SELECT "sheet" FROM "marking_files" WHERE id = 7`) {
+		if len(got) != 2 || !strings.Contains(got[1], `SELECT "sheet","updated_at" FROM "marking_files" WHERE id = 7`) {
 			t.Fatalf("%s: запросы %v", name, got)
 		}
 	}
@@ -587,7 +581,7 @@ func TestMarkMarkingRulesAppliedQuery(t *testing.T) {
 	got := recorder.sql
 	if len(got) != 2 || !strings.HasPrefix(got[0], `UPDATE "marking_files" SET "rules_applied_at"='`) ||
 		!strings.HasSuffix(got[0], `WHERE id = 7 AND sheet = 'Лист1'`) || strings.Contains(got[0], "table_rows") ||
-		!strings.Contains(got[1], `SELECT "sheet" FROM "marking_files" WHERE id = 7`) || !errors.Is(err, ErrNotFound) {
+		!strings.Contains(got[1], `SELECT "sheet","updated_at" FROM "marking_files" WHERE id = 7`) || !errors.Is(err, ErrNotFound) {
 		t.Errorf("отметка правила: %v, %v", got, err)
 	}
 }

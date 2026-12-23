@@ -28,12 +28,12 @@ func (r *markingRepository) waitsClient(code string) bool {
 	return id != 0 && r.clientShipments[id-1].Status == repository.MarkingShipmentSent
 }
 
-// shipToClients — накладные операции operation: по одной на действующего клиента заказов items, с кодами picked.
+// shipToClients — накладные операции operation: по одной на клиента заказов items, который входит сам (noLogin — нет), с кодами picked.
 func (r *markingRepository) shipToClients(operation repository.MarkingImporterOperation, items []repository.MarkingShipmentItem, picked []string) error {
 	byClient := map[int64][]repository.MarkingShipmentItem{}
 	for _, item := range items {
 		if id := r.files[item.FileID].ClientID; id != nil {
-			if user, ok := r.users[*id]; ok && user.Role == repository.RoleClient && user.DisabledAt == nil {
+			if r.role(id) == repository.RoleClient && !r.noLogin(r.files[item.FileID]) {
 				byClient[*id] = append(byClient[*id], item)
 			}
 		}

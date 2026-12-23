@@ -87,12 +87,18 @@ func (r *markingRepository) MarkingImporters(context.Context) ([]repository.Mark
 	return importers, nil
 }
 
-// CreateMarkingImporterShipment — как транзакция репозитория: импортёр не действующий — ErrMarkingImporterGone, ключ
-// занят — ErrMarkingShipmentKeyTaken; каждой позиции — count самых ранних кодов строки у карго без передачи
-// импортёру; не хватает — *MarkingStockShortError, ничего не записано.
+// CreateMarkingImporterShipment — как транзакция репозитория: импортёр не действующий — ErrMarkingImporterGone, в
+// заказах передачи есть коды, ждущие приёмки карго, — ErrMarkingCargoWaiting, ключ занят —
+// ErrMarkingShipmentKeyTaken; каждой позиции — count самых ранних кодов строки у карго без передачи импортёру; не хватает — *MarkingStockShortError, ничего не записано.
 func (r *markingRepository) CreateMarkingImporterShipment(_ context.Context, cargoID, importerID int64, requestKey string, items []repository.MarkingShipmentItem) (int64, error) {
 	if importer, ok := r.users[importerID]; !ok || importer.Role != repository.RoleImporter || importer.DisabledAt != nil {
 		return 0, repository.ErrMarkingImporterGone
+	}
+	for _, code := range r.codes {
+		if id := r.shipped[code.Code]; id != 0 && r.shipments[id-1].CargoID == cargoID && r.shipments[id-1].Status == repository.MarkingShipmentSent &&
+			!r.cargoAccepted[code.Code] && slices.ContainsFunc(items, func(item repository.MarkingShipmentItem) bool { return item.FileID == code.FileID }) {
+			return 0, repository.ErrMarkingCargoWaiting
+		}
 	}
 	if requestKey != "" {
 		if _, err := r.MarkingImporterShipmentByKey(context.Background(), cargoID, requestKey); err == nil {
@@ -149,7 +155,42 @@ func (r *markingRepository) importerShipment(id int64) (repository.MarkingImport
 		return out, false // удалена возвратом последней строки (RecallMarkingImporterShipmentRows)
 	}
 	out.CargoName, out.ImporterName = r.userName(&out.CargoID), r.userName(&out.ImporterID)
+	out.Undoable = r.undoImporterError(out) == nil
 	return out, true
+}
+
+// undoImporterError — почему приёмку передачи импортёру нельзя отменить, как в репозитории (nil — можно).
+func (r *markingRepository) undoImporterError(shipment repository.MarkingImporterShipment) error {
+	var items []repository.MarkingShipmentItem
+	json.Unmarshal(shipment.Items, &items)
+	switch {
+	case shipment.Status != repository.MarkingShipmentAccepted:
+		return repository.ErrMarkingShipmentNotAccepted
+	case r.role(&shipment.CargoID) != repository.RoleCargo:
+		return repository.ErrMarkingCargoGone
+	case slices.ContainsFunc(items, func(item repository.MarkingShipmentItem) bool { return !item.Waiting() }):
+		return repository.ErrMarkingShipmentPartial
+	}
+	for code, id := range r.importerShipped {
+		if id == shipment.ID && r.circulated[code] != 0 {
+			return repository.ErrMarkingShipmentCirculated
+		}
+	}
+	return nil
+}
+
+// UndoMarkingImporterShipment — как транзакция репозитория: принятая передача импортёра снова ждёт решения.
+func (r *markingRepository) UndoMarkingImporterShipment(_ context.Context, id, importerID int64) error {
+	shipment, ok := r.importerShipment(id)
+	if !ok || shipment.ImporterID != importerID {
+		return repository.ErrNotFound
+	}
+	if err := r.undoImporterError(shipment); err != nil {
+		return err
+	}
+	stored := &r.importerShipments[id-1]
+	stored.Status, stored.DecidedAt = repository.MarkingShipmentSent, nil
+	return nil
 }
 
 func (r *markingRepository) MarkingImporterShipmentByKey(_ context.Context, cargoID int64, key string) (repository.MarkingImporterShipment, error) {
@@ -316,7 +357,7 @@ func (r *markingRepository) MarkingImporterShipmentCodes(_ context.Context, id i
 // importerShipmentKeys, cargoStockKeys — ключи ответов по контракту.
 var (
 	importerShipmentKeys = []string{"cargoDeleted", "cargoId", "cargoName", "changedAt", "codeCount", "createdAt", "decidedAt", "id", "importerDeleted", "importerId",
-		"importerName", "items", "note", "rejectedBySystem", "status"}
+		"importerName", "items", "note", "rejectedBySystem", "status", "undoable"}
 	cargoStockKeys = []string{"accepted", "acceptedBy", "article", "atCargo", "clientName", "fileCreatedAt", "fileId", "fileName", "name", "sent", "sentTo", "sizes", "sourceRow"}
 )
 
@@ -434,8 +475,46 @@ func importerState(repo *markingRepository) string {
 	return string(encoded)
 }
 
-// Права на 7 маршрутов склада карго и передач импортёру: карго — склад, импортёры, отправка, по ключу (ключа нет —
-// 404); импортёру — список, принять, отклонить; клиенту, модератору, администратору и инвойсеру — 403,
+// Отмена приёмки импортёром: принятая снова ждёт (undoable был true, стал false), повтор — 409; чужая — 404; с недостачей и
+// с кодом в обороте — 409 с понятным текстом.
+func TestMarkingImporterShipmentUndoHTTP(t *testing.T) {
+	repo, id := cargoOrder(t)
+	importer := as(repo, shipImporter, repository.RoleImporter)
+	undo := func(server *Server, shipment int64, message string) {
+		t.Helper()
+		before := importerState(repo)
+		if response := markingSend(server, http.MethodPost, importerShipmentPath(shipment, "undo"), ""); response.Code != http.StatusConflict ||
+			!strings.Contains(response.Body.String(), message) || importerState(repo) != before {
+			t.Errorf("ждали 409 %q: %d %s", message, response.Code, response.Body.String())
+		}
+	}
+	s := shipToImporter(t, repo, id, shipImporter, `[{"fileId":{file},"sourceRow":5,"count":2}]`)
+	undo(importer, s, "Передача не принята")
+	if got := decodeImporterShipment(t, markingSend(importer, http.MethodPost, importerShipmentPath(s, "accept"), ""), http.StatusOK); !got.Undoable {
+		t.Errorf("принята: %+v", got)
+	}
+	if response := markingSend(as(repo, shipImporter2, repository.RoleImporter), http.MethodPost, importerShipmentPath(s, "undo"), ""); response.Code != http.StatusNotFound {
+		t.Errorf("чужая: %d %s", response.Code, response.Body.String())
+	}
+	if got := decodeImporterShipment(t, markingSend(importer, http.MethodPost, importerShipmentPath(s, "undo"), ""), http.StatusOK); got.Status != repository.MarkingShipmentSent ||
+		got.DecidedAt != nil || got.Undoable {
+		t.Errorf("отменена: %+v", got)
+	}
+	undo(importer, s, "Передача не принята")
+	decodeImporterShipment(t, markingSend(importer, http.MethodPost, importerShipmentPath(s, "accept"), ""), http.StatusOK)
+	if response := markingSend(importer, http.MethodPost, "/api/marking/importer-stock/circulate", operationBody(id, "", `[{"fileId":{file},"sourceRow":5,"count":1}]`)); response.Code != http.StatusCreated {
+		t.Fatalf("в оборот: %d %s", response.Code, response.Body.String())
+	}
+	undo(importer, s, "введены в оборот")
+
+	part := shipToImporter(t, repo, id, shipImporter, `[{"fileId":{file},"sourceRow":5,"count":1},{"fileId":{file},"sourceRow":6,"count":2}]`)
+	decodeImporterShipment(t, markingSend(importer, http.MethodPost, importerShipmentPath(part, "accept"),
+		fmt.Sprintf(`{"missing":[{"fileId":%d,"sourceRow":6,"boxes":[]}],"note":"нет"}`, id)), http.StatusOK)
+	undo(importer, part, "с недостачей")
+}
+
+// Права на 8 маршрутов склада карго и передач импортёру: карго — склад, импортёры, отправка, по ключу (ключа нет —
+// 404); импортёру — список, принять, отклонить, отменить приёмку (ждущую — 409); клиенту, модератору, администратору и инвойсеру — 403,
 // данные не меняются; без входа — 401.
 func TestMarkingImporterShipmentRoutesAccess(t *testing.T) {
 	routes := []struct {
@@ -450,6 +529,7 @@ func TestMarkingImporterShipmentRoutesAccess(t *testing.T) {
 		{http.MethodGet, "/api/marking/importer-shipments", "", []string{repository.RoleImporter}, http.StatusOK},
 		{http.MethodPost, importerShipmentPath(1, "accept"), "", []string{repository.RoleImporter}, http.StatusOK},
 		{http.MethodPost, importerShipmentPath(1, "reject"), `{"note":"брак"}`, []string{repository.RoleImporter}, http.StatusOK},
+		{http.MethodPost, importerShipmentPath(1, "undo"), "", []string{repository.RoleImporter}, http.StatusConflict},
 	}
 	users := map[string]int64{repository.RoleClient: shipClient, repository.RoleCargo: shipCargo, repository.RoleImporter: shipImporter,
 		repository.RoleModerator: 4, repository.RoleAdmin: 5, repository.RoleInvoicer: 10}
@@ -489,6 +569,34 @@ func TestMarkingImporterShipmentRoutesAccess(t *testing.T) {
 			t.Errorf("sectionAllowed(cargo, %s) = %v, ожидалось %v", path, got, want)
 		}
 	}
+}
+
+// Пока карго не решил все строки заказа, его принятые коды импортёру не уходят: 409 с текстом, без short, ничего не
+// записано; повтор уже созданной передачи по ключу — она же. Накладная другого карго не мешает; решил — отправка проходит.
+func TestMarkingImporterShipmentWaiting(t *testing.T) {
+	repo, id := cargoOrder(t)
+	cargo := as(repo, shipCargo, repository.RoleCargo)
+	send := func(body string) *httptest.ResponseRecorder {
+		return markingSend(cargo, http.MethodPost, "/api/marking/importer-shipments", body)
+	}
+	if response := markingSend(as(repo, shipClient, repository.RoleClient), http.MethodPost, "/api/marking/shipments",
+		shipBody(shipCargo2, id, `[{"fileId":{file},"sourceRow":6,"count":1}]`)); response.Code != http.StatusCreated {
+		t.Fatalf("накладная другому карго: %d %s", response.Code, response.Body.String())
+	}
+	keyed := strings.Replace(importerBody(shipImporter, id, `[{"fileId":{file},"sourceRow":5,"count":1}]`), "{", `{"requestKey":"k1",`, 1)
+	first := decodeImporterShipment(t, send(keyed), http.StatusCreated)
+
+	waiting := ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":1}]`)
+	before, body := importerState(repo), importerBody(shipImporter, id, `[{"fileId":{file},"sourceRow":6,"count":1}]`)
+	if response := send(body); response.Code != http.StatusConflict || importerState(repo) != before ||
+		response.Body.String() != `{"error":{"message":"Сначала примите или отклоните все накладные этого заказа"}}` {
+		t.Errorf("строка ждёт: %d %s", response.Code, response.Body.String())
+	}
+	if again := decodeImporterShipment(t, send(keyed), http.StatusOK); again.ID != first.ID || importerState(repo) != before {
+		t.Errorf("повтор по ключу, строка ждёт: %+v", again)
+	}
+	decodeShipment(t, markingSend(cargo, http.MethodPost, shipmentPath(waiting, "reject"), `{"note":"брак"}`), http.StatusOK)
+	decodeImporterShipment(t, send(body), http.StatusCreated)
 }
 
 // Путь кодов: карго отправляет часть кодов строки импортёру (снимок — со склада карго), склад карго — у карго,
@@ -725,5 +833,52 @@ func TestMarkingImporterShipmentMissingHTTP(t *testing.T) {
 	if all := decodeImporterShipment(t, markingSend(importer, http.MethodPost, importerShipmentPath(third, "accept"), ""), http.StatusOK); all.Status != "accepted" ||
 		all.ItemList[0].Status != "" {
 		t.Errorf("приёмка без тела: %+v", all)
+	}
+}
+
+// После отмены приёмки передачу можно отклонить: коды снова у карго, причину он видит в своей передаче (по ключу). Логист
+// сменил роль — отменить нельзя (409, undoable false в списке). Нет такой передачи — 404, неверный id — 400.
+func TestMarkingImporterShipmentUndoReject(t *testing.T) {
+	repo, id := cargoOrder(t)
+	importer, cargo := as(repo, shipImporter, repository.RoleImporter), as(repo, shipCargo, repository.RoleCargo)
+	post := func(shipment int64, action, body string, code int) importerShipmentResponse {
+		t.Helper()
+		return decodeImporterShipment(t, markingSend(importer, http.MethodPost, importerShipmentPath(shipment, action), body), code)
+	}
+	body := strings.Replace(importerBody(shipImporter, id, `[{"fileId":{file},"sourceRow":5,"count":3}]`), "{", `{"requestKey":"k1",`, 1)
+	s := decodeImporterShipment(t, markingSend(cargo, http.MethodPost, "/api/marking/importer-shipments", body), http.StatusCreated).ID
+	post(s, "accept", "", http.StatusOK)
+	if got := cargoStock(t, repo, shipCargo)[5]; got != [3]int{0, 0, 3} {
+		t.Errorf("принята: склад карго %v", got)
+	}
+	post(s, "undo", "", http.StatusOK)
+	if got := cargoStock(t, repo, shipCargo)[5]; got != [3]int{0, 3, 0} || len(importerStock(t, repo, shipImporter)) != 0 {
+		t.Errorf("отменена: склад карго %v, импортёра %v", got, importerStock(t, repo, shipImporter))
+	}
+	if got := post(s, "reject", `{"note":"привезли не то"}`, http.StatusOK); got.Status != repository.MarkingShipmentRejected || got.Undoable {
+		t.Errorf("отклонена: %+v", got)
+	}
+	got := decodeImporterShipment(t, markingGet(cargo, "/api/marking/importer-shipments/by-key/k1"), http.StatusOK)
+	if got.Note != "привезли не то" || got.RejectedBySystem || cargoStock(t, repo, shipCargo)[5] != [3]int{3, 0, 0} {
+		t.Errorf("логисту: %+v, склад %v", got, cargoStock(t, repo, shipCargo)[5])
+	}
+
+	again := shipToImporter(t, repo, id, shipImporter, `[{"fileId":{file},"sourceRow":5,"count":3}]`)
+	post(again, "accept", "", http.StatusOK)
+	left := repo.users[shipCargo]
+	left.Role = repository.RoleInvoicer
+	repo.users[shipCargo] = left
+	before := importerState(repo)
+	for _, shipment := range importerShipmentList(t, importer) {
+		if shipment.Undoable {
+			t.Errorf("логист сменил роль: %+v", shipment)
+		}
+	}
+	for path, code := range map[string]int{importerShipmentPath(again, "undo"): http.StatusConflict, importerShipmentPath(99, "undo"): http.StatusNotFound,
+		"/api/marking/importer-shipments/x/undo": http.StatusBadRequest} {
+		response := markingSend(importer, http.MethodPost, path, "")
+		if response.Code != code || importerState(repo) != before || code == http.StatusConflict && !strings.Contains(response.Body.String(), "больше нет") {
+			t.Errorf("%s: %d %s, ждали %d", path, response.Code, response.Body.String(), code)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useRef, useState } from 'react'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
 import { Button } from '@/shared/components/Button/Button'
+import { ConfirmOptions, useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { errorMessage } from '@/shared/lib/errorMessage'
@@ -24,20 +25,33 @@ export type DecisionSide = {
     boxes: (id: number) => Promise<RowBoxes[]>
     rows: (id: number) => Promise<BillRows>
     photoUrl: (id: number, fileId: number, sourceRow: number) => string
+    // Отменить приёмку — только у импортёра.
+    undo?: (id: number) => Promise<unknown>
   }
   back: string
 }
+// undoable — приёмку ещё можно отменить (накладная импортёру).
+export type DecisionBill = Bill & { undoable?: boolean }
+
+// Вопрос перед «Принять» — один и тот же в таблице «Приёмки» и на странице накладной.
+export const acceptQuestion = (bill: Bill): ConfirmOptions => ({
+  title: `Принять накладную № ${bill.id}?`, action: 'Принять',
+  text: `${rowsText(bill.items.length)}, ${codesText(bill.codeCount)}. Если приехало не всё — выберите в накладной «Приехало не всё».`,
+})
 
 // Решение получателя (импортёра или клиента) по накладной в шапке: «Приехало не всё» (окно коробок), «Отклонить» (с причиной)
-// и «Принять»; у решённой — бейдж. После запроса — и при ошибке: накладную могли уже решить (409) — накладные
+// и «Принять» (после подтверждения); у решённой — бейдж, у импортёра ещё «Отменить приёмку», пока можно (undoable). После запроса — и при ошибке: накладную могли уже решить (409) — накладные
 // перечитываются. Ошибка живёт на странице (setError): получатель мог уйти в список, а отправитель — забрать накладную.
 // Окна закрываются только после ответа «готово»: при ошибке введённое остаётся в них.
 // Накладная решилась на глазах — кнопок больше нет: фокус на страницу накладной, итог — диктору.
-function BillDecision({ side: { api }, bill, locked, reload, error, setError }: { side: DecisionSide; bill: Bill; locked: boolean; reload: () => Promise<void>; error: string; setError: (text: string) => void }) {
-  const [busy, setBusy] = useState<'accept' | 'reject' | 'missing' | ''>('')
+function BillDecision({ side: { api }, bill, locked, reload, error, setError }: { side: DecisionSide; bill: DecisionBill; locked: boolean; reload: () => Promise<void>; error: string; setError: (text: string) => void }) {
+  const ask = useConfirm()
+  const [busy, setBusy] = useState<'accept' | 'reject' | 'missing' | 'undo' | ''>('')
   const [rejecting, setRejecting] = useState(false)
   const [missing, setMissing] = useState(false)
-  const [shown] = useState(bill.status)
+  // Ждала ли накладная решения на этой странице: сразу или после отмены приёмки.
+  const [shown, setShown] = useState(bill.status)
+  const before = useRef(bill.status)
   const result = useRef<HTMLParagraphElement>(null)
   const alive = useRef(true)
   useEffect(() => {
@@ -50,13 +64,15 @@ function BillDecision({ side: { api }, bill, locked, reload, error, setError }: 
   const missingOpen = missing && waiting
 
   useEffect(() => {
-    if (!decided) return
+    if (waiting) setShown('sent')
+    if (before.current === bill.status) return
+    before.current = bill.status
     const active = document.activeElement
     // Фокус был на исчезнувшей кнопке; ушёл в другое место — не отнимаем.
     if (!active || active === document.body || !active.isConnected) result.current?.closest<HTMLElement>('.mk-bill')?.focus()
-  }, [decided])
+  }, [bill.status])
 
-  async function decide(kind: 'accept' | 'reject' | 'missing', action: () => Promise<unknown>) {
+  async function decide(kind: 'accept' | 'reject' | 'missing' | 'undo', action: () => Promise<unknown>) {
     setBusy(kind)
     setError('')
     try {
@@ -69,13 +85,22 @@ function BillDecision({ side: { api }, bill, locked, reload, error, setError }: 
     if (alive.current) setBusy('')
   }
 
+  async function accept() {
+    if (await ask(acceptQuestion(bill))) await decide('accept', () => api.accept(bill.id, bill.codeCount))
+  }
+  async function undo() {
+    if (api.undo && await ask({ title: `Отменить приёмку накладной № ${bill.id}?`, action: 'Отменить приёмку', cancel: 'Не отменять',
+      text: 'Накладная снова будет ждать вашего решения.' })) await decide('undo', () => api.undo!(bill.id))
+  }
+
   return <>
     <p className="sr-only" role="status" ref={result}>{decided ? (bill.status === 'accepted' ? 'Передача принята' : 'Передача отклонена') : ''}</p>
     {waiting && <>
       <Button variant="secondary" disabled={locked || busy !== ''} onClick={() => { setError(''); setMissing(true) }}>Приехало не всё</Button>
       <Button variant="secondary" loading={busy === 'reject'} disabled={locked || busy !== ''} onClick={() => setRejecting(true)}>Отклонить</Button>
-      <Button loading={busy === 'accept'} disabled={locked || busy !== ''} onClick={() => void decide('accept', () => api.accept(bill.id, bill.codeCount))}>Принять</Button>
+      <Button loading={busy === 'accept'} disabled={locked || busy !== ''} onClick={() => void accept()}>Принять</Button>
     </>}
+    {bill.status === 'accepted' && bill.undoable && api.undo && <Button variant="secondary" loading={busy === 'undo'} disabled={locked || busy !== ''} onClick={() => void undo()}>Отменить приёмку</Button>}
     {rejecting && waiting && <RejectDialog title="Отклонить передачу" busy={busy === 'reject'} onCancel={() => { if (!busy) setRejecting(false) }}
       onReject={(note) => void decide('reject', () => api.reject(bill.id, note, bill.codeCount))} />}
     {missingOpen && <MissingBoxesDialog title="Приехало не всё" shipmentId={bill.id} rows={bill.items} load={api.boxes} busy={busy !== ''} error={error} onClose={() => { setMissing(false); setError('') }}
@@ -124,7 +149,7 @@ const SAVED_FIELDS = [{ key: 'article', title: 'Артикул' }, { key: 'name'
 // на весь экран (только чтение), нижняя строка. kind — другая сторона («Логистика · 575»), back — адрес списка, decision — решение
 // получателя (логисту — ничего: решает он в «Маркировках»), children — сообщения страницы под шапкой. Другая накладная — другой key.
 export function BillPage({ bill, kind, back, decision, locked, reload, error, setError, children }: {
-  bill: Bill; kind: string; back: string; decision?: DecisionSide; locked: boolean
+  bill: DecisionBill; kind: string; back: string; decision?: DecisionSide; locked: boolean
   reload: () => Promise<void>; error: string; setError: (text: string) => void; children?: ReactNode
 }) {
   const { id, status, items } = bill

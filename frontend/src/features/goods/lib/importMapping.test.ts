@@ -30,10 +30,10 @@ describe('набор из объединённых строк Excel', () => {
       { ...row(5, { 'Наименование': '动物模具', 'Количество': '', 'Брутто': '' }), merged: { 'Количество': 4, 'Брутто': 4 } },
       { ...row(6, { 'Наименование': '两件套铲子', 'Количество': '', 'Брутто': '' }), merged: { 'Количество': 4, 'Брутто': 4 } },
       row(7, { 'Наименование': 'Лопата', 'Количество': '10', 'Брутто': '5' }),
-    ], [{ sourceRow: 4, data: 'AAA', mimeType: 'image/png' }, { sourceRow: 5, data: 'BBB', mimeType: 'image/png' }], mapping, '0', 0)
+    ], [{ sourceRow: 4, url: 'data:image/png;base64,AAA' }, { sourceRow: 5, url: '/api/photos/b.png' }], mapping, '0', 0)
     expect(items.map((item) => item.name)).toEqual(['三件套小刀叉蓝色 + 动物模具 + 两件套铲子', 'Лопата'])
     expect(items[0]).toMatchObject({ pairs: '1200', grossKg: '16', supplierName: '三件套小刀叉蓝色 + 动物模具 + 两件套铲子' })
-    expect(items[0].photoUrls).toEqual(['data:image/png;base64,AAA', 'data:image/png;base64,BBB'])
+    expect(items[0].photoUrls).toEqual(['data:image/png;base64,AAA', '/api/photos/b.png'])
   })
 
   it('объединён только вес (общая коробка) — строки остаются отдельными', () => {

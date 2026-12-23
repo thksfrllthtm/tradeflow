@@ -12,7 +12,7 @@ import { createdText } from './MarkingListPage'
 import { BillRows, Shipment, ShipmentItem, shipmentsApi } from './shipmentsApi'
 
 // «Приёмка»: импортёру — накладные от логистики, клиенту — от импортёра; таблица и подробности (?id=); логисту — только подробности. Сеть подменена; шапка с курсами валют не нужна — заглушка.
-vi.mock('./importerShipmentsApi', () => ({ importerShipmentsApi: { shipments: vi.fn(), boxes: vi.fn(), rows: vi.fn(), photoUrl: vi.fn(), accept: vi.fn(), reject: vi.fn() } }))
+vi.mock('./importerShipmentsApi', () => ({ importerShipmentsApi: { shipments: vi.fn(), boxes: vi.fn(), rows: vi.fn(), photoUrl: vi.fn(), accept: vi.fn(), reject: vi.fn(), undo: vi.fn() } }))
 vi.mock('./clientShipmentsApi', () => ({ clientShipmentsApi: { shipments: vi.fn(), boxes: vi.fn(), rows: vi.fn(), photoUrl: vi.fn(), accept: vi.fn(), reject: vi.fn() } }))
 vi.mock('./shipmentsApi', async (importOriginal) => ({ ...await importOriginal<typeof import('./shipmentsApi')>(), shipmentsApi: { shipments: vi.fn() } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
@@ -23,6 +23,7 @@ const boxes = vi.mocked(importerShipmentsApi.boxes)
 const billRows = vi.mocked(importerShipmentsApi.rows)
 const accept = vi.mocked(importerShipmentsApi.accept)
 const reject = vi.mocked(importerShipmentsApi.reject)
+const undo = vi.mocked(importerShipmentsApi.undo)
 
 const LONG = '广州鞋业-2026冬季女鞋订单-最终版-客户确认(3).xlsx'
 const NAMES: Record<number, string> = { 1: 'Детская обувь, партия 1.xlsx', 3: '999-202782销售单(1).xlsx', 4: LONG, 5: 'Зима женская, дозаказ.xlsx', 6: '999-202641销售单.xlsx' }
@@ -87,6 +88,11 @@ const stage = (n: number) => {
   return [badge?.textContent, badge?.className.replace('badge ', ''), badge?.getAttribute('data-tip')]
 }
 const accepted = () => screen.findByText('Принята')
+// «Принять» на странице накладной и в окне подтверждения.
+async function acceptOpen(actor: ReturnType<typeof userEvent.setup>) {
+  await actor.click(within(details()).getByRole('button', { name: 'Принять' }))
+  await actor.click(within(screen.getByRole('dialog', { name: /^Принять накладную № \d+\?$/ })).getByRole('button', { name: 'Принять' }))
+}
 const tab = (name: RegExp) => screen.getByRole('radio', { name })
 
 describe('Приёмка импортёра: таблица', () => {
@@ -226,7 +232,7 @@ describe('Приёмка импортёра: подробности', () => {
       expect(screen.queryByText('Сеть недоступна')).toBeNull()
 
       shipments.mockResolvedValue(list().map((one) => one.id === 7 ? { ...one, status: 'accepted', decidedAt: '2026-12-15T10:00:00Z' } : one))
-      await actor.click(within(details()).getByRole('button', { name: 'Принять' }))
+      await acceptOpen(actor)
       expect(accept.mock.calls).toEqual([[7, 180]])
       expect(await accepted()).toBeTruthy()
       expect(stage(1)).toEqual(['Принято', 'ok', null])
@@ -323,7 +329,7 @@ describe('Приёмка импортёра: решение', () => {
     const actor = await openAt('/marking/importer-shipments?id=12&status=sent')
     importerShipments.mockResolvedValue(importerList().map((one) => one.id === 12 ? { ...one, status: 'accepted', decidedAt: '2026-12-15T10:00:00Z' } : one))
 
-    await actor.click(within(details()).getByRole('button', { name: 'Принять' }))
+    await acceptOpen(actor)
 
     expect(accept).toHaveBeenCalledWith(12, 180)
     expect(await accepted()).toBeTruthy()
@@ -335,11 +341,64 @@ describe('Приёмка импортёра: решение', () => {
     expect(within(details()).getByRole('status').textContent).toBe('Передача принята')
   })
 
+  it('«Принять» спрашивает теми же словами, что таблица; «Отмена» — запроса нет', async () => {
+    const actor = await openAt('/marking/importer-shipments?id=12')
+    await actor.click(within(details()).getByRole('button', { name: 'Принять' }))
+    const box = within(screen.getByRole('dialog', { name: 'Принять накладную № 12?' }))
+    expect(box.getByText('1 строка, 180 кодов. Если приехало не всё — выберите в накладной «Приехало не всё».')).toBeTruthy()
+    await actor.click(box.getByRole('button', { name: 'Отмена' }))
+    expect(accept).not.toHaveBeenCalled()
+  })
+
+  it('«Отменить приёмку» — у принятой с undoable: после подтверждения undo, накладная снова ждёт решения, фокус на странице', async () => {
+    const withUndo = importerList().map((one) => one.id === 10 ? { ...one, undoable: true } : one)
+    importerShipments.mockResolvedValue(withUndo)
+    undo.mockResolvedValue({} as ImporterShipment)
+    const actor = await openAt('/marking/importer-shipments?id=10')
+    const button = () => within(details()).queryByRole('button', { name: 'Отменить приёмку' })
+
+    await actor.click(button() as HTMLElement)
+    const box = () => within(screen.getByRole('dialog', { name: 'Отменить приёмку накладной № 10?' }))
+    await actor.click(box().getByRole('button', { name: 'Не отменять' }))
+    expect(undo).not.toHaveBeenCalled()
+
+    importerShipments.mockResolvedValue(importerList().map((one) => one.id === 10 ? { ...one, status: 'sent', decidedAt: null } : one))
+    await actor.click(button() as HTMLElement)
+    await actor.click(box().getByRole('button', { name: 'Отменить приёмку' }))
+    expect(undo.mock.calls).toEqual([[10]])
+    expect(await within(details()).findByRole('button', { name: 'Принять' })).toBeTruthy()
+    expect(button()).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(details()))
+  })
+
+  it.each<[string, Partial<ImporterShipment>]>([
+    ['принята, undoable нет (старый сервер)', { status: 'accepted' }],
+    ['принята, undoable: false', { status: 'accepted', undoable: false }],
+    ['ждёт решения', { status: 'sent', decidedAt: null, undoable: true }],
+    ['отклонена', { status: 'rejected', note: 'Брак', undoable: true }],
+  ])('«Отменить приёмку» нет: %s', async (_, extra) => {
+    importerShipments.mockResolvedValue(importerList().map((one) => one.id === 10 ? { ...one, ...extra } : one))
+    await openAt('/marking/importer-shipments?id=10')
+    expect(within(details()).getByRole('heading', { name: 'Накладная № 10' })).toBeTruthy()
+    expect(within(details()).queryByRole('button', { name: 'Отменить приёмку' })).toBeNull()
+  })
+
+  it('отменить приёмку нельзя (409) — сообщение сервера, накладные перечитаны', async () => {
+    importerShipments.mockResolvedValue(importerList().map((one) => one.id === 10 ? { ...one, undoable: true } : one))
+    undo.mockRejectedValue(Object.assign(new Error('Коды уже введены в оборот'), { status: 409 }))
+    const actor = await openAt('/marking/importer-shipments?id=10')
+    importerShipments.mockResolvedValue(importerList())
+    await actor.click(within(details()).getByRole('button', { name: 'Отменить приёмку' }))
+    await actor.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Отменить приёмку' }))
+    expect(await screen.findByText('Коды уже введены в оборот')).toBeTruthy()
+    await waitFor(() => expect(within(details()).queryByRole('button', { name: 'Отменить приёмку' })).toBeNull())
+  })
+
   it('пока идёт «Принять»: индикатор только на ней, «Отклонить» недоступна', async () => {
     accept.mockReturnValue(new Promise(() => {}))
     const actor = await openAt('/marking/importer-shipments?id=12')
 
-    await actor.click(within(details()).getByRole('button', { name: 'Принять' }))
+    await acceptOpen(actor)
 
     const [acceptButton, rejectButton] = ['Принять', 'Отклонить'].map((name) => within(details()).getByRole('button', { name }) as HTMLButtonElement)
     expect(acceptButton.getAttribute('aria-busy')).toBe('true')
@@ -351,7 +410,7 @@ describe('Приёмка импортёра: решение', () => {
     let answer = (_: ImporterShipment) => {}
     accept.mockReturnValue(new Promise((resolve) => { answer = resolve }))
     const actor = await openAt('/marking/importer-shipments?id=12&status=sent')
-    await actor.click(within(details()).getByRole('button', { name: 'Принять' }))
+    await acceptOpen(actor)
     cleanup()
 
     answer(toImporter(12, 'accepted', '2026-12-14T08:00:00Z'))
@@ -365,7 +424,7 @@ describe('Приёмка импортёра: решение', () => {
     let answer = (_: ImporterShipment) => {}
     accept.mockReturnValue(new Promise((resolve) => { answer = resolve }))
     const actor = await openAt('/marking/importer-shipments?id=12')
-    await actor.click(within(details()).getByRole('button', { name: 'Принять' }))
+    await acceptOpen(actor)
     await actor.click(screen.getByRole('link', { name: 'Приёмка' }))
     await actor.click(within(rowOf(10)).getByRole('link'))
     importerShipments.mockResolvedValue(importerList().map((one) => one.id === 12 ? { ...one, status: 'accepted', decidedAt: '2026-12-15T10:00:00Z' } : one))
@@ -383,7 +442,7 @@ describe('Приёмка импортёра: решение', () => {
     let fail = (_: Error) => {}
     accept.mockReturnValue(new Promise((_, rejectWith) => { fail = rejectWith }))
     const actor = await openAt('/marking/importer-shipments?id=12')
-    await actor.click(within(details()).getByRole('button', { name: 'Принять' }))
+    await acceptOpen(actor)
     await actor.click(screen.getByRole('link', { name: 'Приёмка' }))
 
     fail(new Error('Сеть недоступна'))
@@ -440,7 +499,7 @@ describe('Приёмка импортёра: решение', () => {
     const actor = await openAt('/marking/importer-shipments?id=12')
     importerShipments.mockResolvedValue(importerList().map((one) => one.id === 12 ? { ...one, status: 'rejected', rejectedBySystem: true, note: 'Импортёр отключён' } : one))
 
-    await actor.click(within(details()).getByRole('button', { name: 'Принять' }))
+    await acceptOpen(actor)
 
     expect(await screen.findByText('Передача уже решена')).toBeTruthy()
     await waitFor(() => expect(within(details()).getByText('Отклонила система: Импортёр отключён. Коды вернулись логистике.')).toBeTruthy())
@@ -571,7 +630,7 @@ describe('Приёмка импортёра: «Принять» из табли�
     const actor = await openAt('/marking/importer-shipments')
     await actor.click(acceptButton(12))
     const box = within(screen.getByRole('dialog', { name: 'Принять накладную № 12?' }))
-    expect(box.getByText('1 строка, 180 кодов. Если приехало не всё — откройте накладную.')).toBeTruthy()
+    expect(box.getByText('1 строка, 180 кодов. Если приехало не всё — выберите в накладной «Приехало не всё».')).toBeTruthy()
     importerShipments.mockResolvedValue(importerList().map((one) => one.id === 12 ? { ...one, status: 'accepted', decidedAt: '2026-12-15T10:00:00Z' } : one))
     await actor.click(box.getByRole('button', { name: 'Принять' }))
 
@@ -655,9 +714,15 @@ describe('Приёмка клиента', () => {
     expect(api.rows.mock.calls).toEqual([[12]])
     expect(billRows).not.toHaveBeenCalled()
     api.shipments.mockResolvedValue(decided({ status: 'accepted' }))
-    await actor.click(within(details()).getByRole('button', { name: 'Принять' }))
+    await acceptOpen(actor)
     expect(api.accept.mock.calls).toEqual([[12, 180]])
     expect(await accepted()).toBeTruthy()
+  })
+
+  it('у принятой кнопок нет: приёмку отменяет только импортёр', async () => {
+    api.shipments.mockResolvedValue(billList().map((one) => ({ ...one, undoable: true })))
+    await openClient('/marking/acceptance?id=14')
+    expect(within(details()).queryByRole('button')).toBeNull()
   })
 
   it('«Отклонить» с причиной — reject, коды вернулись импортёру', async () => {
@@ -690,7 +755,7 @@ describe('Приёмка клиента', () => {
     api.accept.mockRejectedValue(Object.assign(new Error('Импортёр отозвал накладную'), { status: 409 }))
     const actor = await openClient('/marking/acceptance?id=12')
     api.shipments.mockResolvedValue(billList().slice(0, 2))
-    await actor.click(within(details()).getByRole('button', { name: 'Принять' }))
+    await acceptOpen(actor)
     expect(await screen.findByText('Накладная не найдена')).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toContain('Импортёр отозвал накладную')
   })

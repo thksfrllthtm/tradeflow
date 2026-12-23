@@ -33,10 +33,10 @@ describe('markingApi.saveFile', () => {
     expect(JSON.parse(request.body as string)).toEqual({ sheet: 'Лист1', rows })
   })
 
-  it('с remarks — заменяет список неразобранных', async () => {
-    await markingApi.saveFile(12, 'Лист1', rows, [])
+  it('с remarks — заменяет список неразобранных; changed и removed — что изменил и удалил человек', async () => {
+    await markingApi.saveFile(12, 'Лист1', rows, [], [2], [])
 
-    expect(JSON.parse(sent().body as string)).toEqual({ sheet: 'Лист1', rows, remarks: [] })
+    expect(JSON.parse(sent().body as string)).toEqual({ sheet: 'Лист1', rows, remarks: [], changed: [2], removed: [] })
   })
 
   it('ответ 200 — строки после пересчёта правила и stale; старый сервер (204 без тела) — undefined', async () => {
@@ -149,7 +149,7 @@ describe('markingApi.files', () => {
 
     expect(await markingApi.files()).toEqual([{ id: 3, name: 'заказ.xlsx', sheet: '', rows: 0, ready: 0, waiting: 0, ask: 0, checked: false, remarks: 0,
       checkedRows: 0, sent: 0, processing: 0, received: 0, rejected: 0,
-      hasSource: false, createdBy: null, returnedAt: null, createdByName: '', clientId: null, clientName: '', createdAt: '', updatedAt: '', aiSkipped: false, shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, importerId: null, importerName: '', free: false }])
+      hasSource: false, createdBy: null, returnedAt: null, createdByName: '', clientId: null, clientName: '', createdAt: '', updatedAt: '', aiSkipped: false, shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, clientNoLogin: false, marksOpened: false, clientWaiting: 0, importerId: null, importerName: '', free: false }])
   })
 
   it('кто ведёт заказ и свободен ли он — из ответа', async () => {

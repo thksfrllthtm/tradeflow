@@ -1,13 +1,15 @@
 package httpapi
 
 // Склад кодов клиента и передачи кодов карго (роли — requireRoles на маршрутах): склад, список карго и отправка —
-// клиенту, принять, отклонить, отменить приёмку и коробки ждущих строк — логисту, список передач и накладная — обоим (каждому свои).
+// клиенту (отправка — и сотруднику за клиента, который сам войти не может: markingActor), принять, отклонить, отменить
+// приёмку и коробки ждущих строк — логисту, список передач и накладная — обоим (каждому свои).
 
 import (
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
@@ -22,6 +24,34 @@ func shipmentError(c *gin.Context, err error, missing string) {
 		return
 	}
 	markingError(c, err)
+}
+
+// markingActor — от чьего имени запрос к кодам заказов fileIDs (marking.Service.ActingClient): клиент и поставщик — он сам,
+// сотрудник — клиент заказов, за которого он действует; нельзя — ошибка для markingError (403, 404 или 400).
+func (s *Server) markingActor(c *gin.Context, fileIDs ...int64) (int64, error) {
+	user := currentUser(c)
+	return s.marking.ActingClient(c.Request.Context(), user.ID, user.Role, fileIDs)
+}
+
+// sendMarkingShipment — ответ 200 с передачей; сотруднику — только позиции заказов fileIDs (marking.OrderShipment).
+func sendMarkingShipment(c *gin.Context, shipment repository.MarkingShipment, fileIDs []int64) {
+	if !markingClient(c) {
+		var err error
+		if shipment, err = marking.OrderShipment(shipment, fileIDs); err != nil {
+			markingError(c, err)
+			return
+		}
+	}
+	c.JSON(http.StatusOK, shipment)
+}
+
+// shipmentFiles — id заказов позиций items.
+func shipmentFiles(items []repository.MarkingShipmentItem) []int64 {
+	ids := make([]int64, len(items))
+	for i, item := range items {
+		ids[i] = item.FileID
+	}
+	return ids
 }
 
 // markingStock — склад клиента: {"rows":[…]} по строке на строку его открытых заказов с кодами.
@@ -46,7 +76,8 @@ func (s *Server) markingCargos(c *gin.Context) {
 
 // createMarkingShipment — JSON {"cargoId":7,"items":[{"fileId":1,"sourceRow":5,"count":300}],"requestKey":"…"}:
 // передача кодов карго, ответ 201 — передача; повтор с тем же requestKey (необязателен) и тем же содержимым — 200 и
-// уже созданная передача. Ошибка проверки, неверный requestKey или не тот карго — 400, заказа нет или чужой — 404,
+// уже созданная передача. Сотрудник отправляет от имени клиента всех заказов items (markingActor; нельзя — 403). Ошибка
+// проверки, неверный requestKey, не тот карго или заказы разных клиентов — 400, заказа нет или чужой — 404,
 // заказ не открыт клиенту, ключ уже у другой передачи или кодов на складе меньше — 409 (при нехватке — ещё и short:
 // [{"fileId","sourceRow","stock"}] по позициям, которым не хватило).
 func (s *Server) createMarkingShipment(c *gin.Context) {
@@ -60,7 +91,12 @@ func (s *Server) createMarkingShipment(c *gin.Context) {
 		badRequest(c, "Не удалось прочитать передачу", "items")
 		return
 	}
-	shipment, created, err := s.marking.CreateShipment(c.Request.Context(), currentUser(c).ID, input.CargoID, input.RequestKey, input.Items)
+	clientID, err := s.markingActor(c, shipmentFiles(input.Items)...)
+	if err != nil {
+		shipmentError(c, err, "Заказ не найден")
+		return
+	}
+	shipment, created, err := s.marking.CreateShipment(c.Request.Context(), clientID, input.CargoID, input.RequestKey, input.Items)
 	if err != nil {
 		shipmentError(c, err, "Заказ не найден")
 		return
@@ -73,7 +109,8 @@ func (s *Server) createMarkingShipment(c *gin.Context) {
 }
 
 // addMarkingShipmentItems — JSON {"items":[{"fileId":1,"sourceRow":5,"count":300}]}: отправитель досылает коды строк в
-// свою накладную :id, пока она ждёт приёмки; ответ 200 — накладная. Неверное тело, ошибка проверки — 400, заказа или
+// свою накладную :id, пока она ждёт приёмки; ответ 200 — накладная (сотруднику за клиента — только строки этих заказов;
+// нельзя — 403). Неверное тело, ошибка проверки — 400, заказа или
 // накладной нет или они чужие — 404, заказ не открыт, накладная или строка в ней уже решена, кодов на складе меньше —
 // 409 (при нехватке — ещё и short, как у отправки).
 func (s *Server) addMarkingShipmentItems(c *gin.Context) {
@@ -89,18 +126,24 @@ func (s *Server) addMarkingShipmentItems(c *gin.Context) {
 		badRequest(c, "Не удалось прочитать строки", "items")
 		return
 	}
-	shipment, err := s.marking.AddShipmentItems(c.Request.Context(), id, currentUser(c).ID, input.Items)
+	files := shipmentFiles(input.Items)
+	clientID, err := s.markingActor(c, files...)
 	if err != nil {
 		shipmentError(c, err, "Накладная или заказ не найдены")
 		return
 	}
-	c.JSON(http.StatusOK, shipment)
+	shipment, err := s.marking.AddShipmentItems(c.Request.Context(), id, clientID, input.Items)
+	if err != nil {
+		shipmentError(c, err, "Накладная или заказ не найдены")
+		return
+	}
+	sendMarkingShipment(c, shipment, files)
 }
 
 // recallMarkingShipmentRows — JSON {"rows":[{"fileId":1,"sourceRow":5}]}: отправитель убирает ждущие строки из своей
 // накладной :id, их коды — снова на складе; ответ 200 — накладная, а если строк не осталось и накладная удалена — 204
-// без тела. Неверное тело, rows пуст или строки нет в накладной — 400, нет или чужая — 404, строка или накладная уже
-// решена — 409.
+// без тела. Сотрудник — за клиента заказов rows (markingActor; нельзя — 403), ответ — только строки этих заказов. Неверное
+// тело, rows пуст или строки нет в накладной — 400, нет или чужая — 404, строка или накладная уже решена — 409.
 func (s *Server) recallMarkingShipmentRows(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
@@ -114,7 +157,16 @@ func (s *Server) recallMarkingShipmentRows(c *gin.Context) {
 		badRequest(c, "Не удалось прочитать строки", "rows")
 		return
 	}
-	shipment, deleted, err := s.marking.RecallShipmentRows(c.Request.Context(), id, currentUser(c).ID, input.Rows)
+	files := make([]int64, len(input.Rows))
+	for i, row := range input.Rows {
+		files[i] = row.FileID
+	}
+	clientID, err := s.markingActor(c, files...)
+	if err != nil {
+		shipmentError(c, err, "Накладная не найдена")
+		return
+	}
+	shipment, deleted, err := s.marking.RecallShipmentRows(c.Request.Context(), id, clientID, input.Rows)
 	switch {
 	case err != nil:
 		shipmentError(c, err, "Накладная не найдена")
@@ -122,18 +174,42 @@ func (s *Server) recallMarkingShipmentRows(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 		c.Writer.WriteHeaderNow() // сразу, а не после журнала действий (recordAction)
 	default:
-		c.JSON(http.StatusOK, shipment)
+		sendMarkingShipment(c, shipment, files)
 	}
 }
 
 // markingShipmentByKey — передача клиента с ключом запроса :key, 200 и тот же JSON, что у отправки: так страница после
 // обрыва связи узнаёт, создана ли передача (ответ — после идущей отправки этого клиента). Ключ не по формату — 400,
-// у клиента такой передачи нет — 404.
+// у клиента такой передачи нет — 404. Сотруднику обязателен ?fileId= — заказ передачи: ищется передача его клиента
+// (markingActor; нельзя — 403), в которой этот заказ есть; ответ — только его строки.
 func (s *Server) markingShipmentByKey(c *gin.Context) {
-	shipment, err := s.marking.ShipmentByKey(c.Request.Context(), currentUser(c).ID, c.Param("key"))
+	var files []int64
+	if !markingClient(c) {
+		id, err := strconv.ParseInt(c.Query("fileId"), 10, 64)
+		if err != nil || id <= 0 {
+			badRequest(c, "Укажите заказ", "fileId")
+			return
+		}
+		files = []int64{id}
+	}
+	clientID, err := s.markingActor(c, files...)
+	if err != nil {
+		shipmentError(c, err, "Заказ не найден")
+		return
+	}
+	shipment, err := s.marking.ShipmentByKey(c.Request.Context(), clientID, c.Param("key"))
 	if err != nil {
 		shipmentError(c, err, "Передача не найдена")
 		return
+	}
+	if files != nil {
+		if shipment, err = marking.OrderShipment(shipment, files); err == nil && shipment.CodeCount == 0 {
+			err = repository.ErrNotFound // передача клиента есть, но не этого заказа
+		}
+		if err != nil {
+			shipmentError(c, err, "Передача не найдена")
+			return
+		}
 	}
 	c.JSON(http.StatusOK, shipment)
 }
@@ -149,14 +225,23 @@ func (s *Server) listMarkingShipments(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"shipments": shipments})
 }
 
-// markingFileShipments — {"shipments":[…]}: администратору — передачи со строками заказа :id (в items — только они),
-// новые сверху, только чтение. Заказа нет — 404.
+// markingFileShipments — {"shipments":[…]}: передачи со строками заказа :id (в items — только они), новые сверху, только
+// чтение: администратору — всегда, другому сотруднику — передачи клиента, за которого он действует (markingActor; нельзя —
+// 403). Заказа нет или чужой — 404.
 func (s *Server) markingFileShipments(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
 		return
 	}
-	shipments, err := s.marking.FileShipments(c.Request.Context(), id)
+	var clientID int64 // администратору — все
+	if !currentUser(c).IsAdmin() {
+		var err error
+		if clientID, err = s.markingActor(c, id); err != nil {
+			shipmentError(c, err, "Заказ не найден")
+			return
+		}
+	}
+	shipments, err := s.marking.FileShipments(c.Request.Context(), id, clientID)
 	if err != nil {
 		shipmentError(c, err, "Заказ не найден")
 		return
@@ -258,13 +343,20 @@ func (s *Server) markingShipmentBoxes(c *gin.Context) {
 }
 
 // markingShipmentWaybill — накладная передачи файлом Excel («Накладная <id>.xlsx», запасное имя waybill-<id>.xlsx):
-// отправителю и логистике, любой статус; нет или чужая — 404.
+// отправителю и логистике, любой статус; администратору — любая, другому сотруднику — если действует за отправителя по всем
+// её заказам (marking.Service.WaybillUser; нельзя — 403); нет или чужая — 404.
 func (s *Server) markingShipmentWaybill(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
 		return
 	}
-	body, name, err := s.marking.ShipmentWaybillXLSX(c.Request.Context(), id, currentUser(c).ID)
+	user := currentUser(c)
+	viewer, err := s.marking.WaybillUser(c.Request.Context(), id, user.ID, user.Role)
+	if err != nil {
+		shipmentError(c, err, "Передача не найдена")
+		return
+	}
+	body, name, err := s.marking.ShipmentWaybillXLSX(c.Request.Context(), id, viewer)
 	if err != nil {
 		shipmentError(c, err, "Передача не найдена")
 		return

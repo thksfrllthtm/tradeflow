@@ -1015,13 +1015,15 @@ func (r *Repository) MarkingCodePaths(ctx context.Context, fileID, cargoID int64
 // MarkingRowsProgress — «Ход работы» в списке заказов: строк, у которых все коды (Shipped, Accepted, Importer,
 // Circulated, Handed) и часть кодов (…Part) — в передачах карго, приняты логистикой (cargo_accepted или принята целиком
 // передача — запас на код до 000096, как в MarkingStock; ушедшие импортёру — тоже), у импортёра (в принятых им
-// передачах от карго), введены в оборот, у клиента (markingHanded: ждущие его приёмки — ещё нет).
+// передачах от карго), введены в оборот, у клиента (markingHanded: ждущие его приёмки — ещё нет). ClientWaiting — строк, у
+// которых хоть один код ждёт приёмки клиентом.
 type MarkingRowsProgress struct {
 	Shipped, ShippedPart       int
 	Accepted, AcceptedPart     int
 	Importer, ImporterPart     int
 	Circulated, CirculatedPart int
 	Handed, HandedPart         int
+	ClientWaiting              int
 }
 
 // MarkingRowsProgress — по id заказа из fileIDs ход работы его строк с кодами в передачах карго (отклонённые передачи
@@ -1042,7 +1044,7 @@ func (r *Repository) MarkingRowsProgress(ctx context.Context, fileIDs []int64, c
 		FileID int64
 		MarkingRowsProgress
 	}
-	where, args := "", []any{MarkingShipmentAccepted, MarkingShipmentAccepted, MarkingShipmentAccepted, fileIDs}
+	where, args := "", []any{MarkingShipmentAccepted, MarkingShipmentAccepted, MarkingShipmentSent, MarkingShipmentAccepted, fileIDs}
 	if cargoID > 0 {
 		where, args = " AND c."+cargoCodes, append(args, cargoID, cargoID)
 	}
@@ -1054,11 +1056,13 @@ func (r *Repository) MarkingRowsProgress(ctx context.Context, fileIDs []int64, c
 			count(*) FILTER (WHERE s.importer > 0 AND s.importer < t.total) AS importer_part,
 			count(*) FILTER (WHERE s.circulated = t.total) AS circulated,
 			count(*) FILTER (WHERE s.circulated > 0 AND s.circulated < t.total) AS circulated_part,
-			count(*) FILTER (WHERE s.handed = t.total) AS handed, count(*) FILTER (WHERE s.handed > 0 AND s.handed < t.total) AS handed_part
+			count(*) FILTER (WHERE s.handed = t.total) AS handed, count(*) FILTER (WHERE s.handed > 0 AND s.handed < t.total) AS handed_part,
+			count(*) FILTER (WHERE s.client_waiting > 0) AS client_waiting
 		FROM (SELECT c.file_id, c.source_row, count(*) AS shipped,
 				count(*) FILTER (WHERE c.cargo_accepted OR cs.status = ?) AS accepted,
 				count(*) FILTER (WHERE i.status = ?) AS importer,
 				count(*) FILTER (WHERE c.circulation_id IS NOT NULL) AS circulated,
+				count(*) FILTER (WHERE k.status = ?) AS client_waiting,
 				count(*) FILTER (WHERE `+markingHanded+`) AS handed
 			FROM marking_codes c LEFT JOIN marking_shipments cs ON cs.id = c.shipment_id
 			LEFT JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id

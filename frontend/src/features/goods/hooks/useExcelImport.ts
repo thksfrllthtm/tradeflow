@@ -4,8 +4,11 @@ import { goodsEstimatesApi } from '../goodsEstimatesApi'
 import { GoodsMapping } from '../types'
 import { columnMappingActions } from '../lib/columnMappingActions'
 import { FILE_KEY, setDraftItem, storageKey } from '../lib/draftStorage'
-import { buildGloveItems, emptyMapping, matchImportedTnvedCodes } from '../lib/importMapping'
+import { imageDataUrl } from '../lib/excelColumns'
+import { buildGloveItems, emptyMapping, matchImportedTnvedCodes, RowImage } from '../lib/importMapping'
+import { rowsReady } from '../lib/importedRows'
 import { requestErrorMessage } from '../lib/requestErrorMessage'
+import { photosOf } from '@/shared/lib/itemPhotos'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 
 type Options = {
@@ -33,7 +36,7 @@ export function useExcelImport({ estimateId, items, packageWeightKg, setItems, s
   const [sheet, setSheet] = useState('')
   const [headers, setHeaders] = useState<string[]>([])
   const [rawRows, setRawRows] = useState<GoodsParseRow[]>([])
-  const [parsedImages, setParsedImages] = useState<{ sourceRow: number; data: string; mimeType: string }[]>([])
+  const [parsedImages, setParsedImages] = useState<RowImage[]>([])
   const [mapping, setMapping] = useState<GoodsMapping>(emptyMapping)
   const [fileSignature, setFileSignature] = useState(() => localStorage.getItem(fileStorageKey) ?? '')
   const selectedFileRef = useRef<File | null>(null)
@@ -51,12 +54,14 @@ export function useExcelImport({ estimateId, items, packageWeightKg, setItems, s
       let newItems: GoodsItemInput[]
       setHeaders(parsed.headers ?? [])
       setRawRows(parsed.rows)
-      setParsedImages(parsed.images)
+      const images = parsed.images.map((image) => ({ sourceRow: image.sourceRow, url: imageDataUrl(image) }))
+      setParsedImages(images)
       const nextMapping = emptyMapping()
       setMapping(nextMapping)
-      newItems = buildGloveItems(parsed.rows, parsed.images, nextMapping, packageWeightKg, items.length)
+      newItems = buildGloveItems(parsed.rows, images, nextMapping, packageWeightKg, items.length)
       setSourceSnapshot({ filename: file.name, signature, sheet: selectedSheet, headerRow, dataStartRow, headers: parsed.headers ?? [], rows: parsed.rows, mapping: nextMapping })
-      setItems((current) => replaceExisting ? newItems : [...current, ...newItems])
+      // Готовые строки остаются до «Применить»: у строк нового файла ещё нет колонок.
+      setItems((current) => replaceExisting || !rowsReady(current) ? newItems : current)
       setFileSignature(signature)
       // Подпись нужна только для вопроса о повторной загрузке того же файла: без неё разбор не ломаем.
       try { setDraftItem(fileStorageKey, signature, estimateId) } catch { /* не запомнится — не страшно */ }
@@ -82,7 +87,7 @@ export function useExcelImport({ estimateId, items, packageWeightKg, setItems, s
     }
     const signature = `${file.name}:${file.size}:${file.lastModified}`
     let replaceExisting = false
-    if (items.length > 0 && fileSignature === signature) {
+    if (rowsReady(items) && fileSignature === signature) {
       if (!(await confirm({ title: 'Этот файл уже загружен в эту смету. Заменить текущие строки?', action: 'Заменить', danger: true }))) return
       replaceExisting = true
     }
@@ -102,11 +107,18 @@ export function useExcelImport({ estimateId, items, packageWeightKg, setItems, s
 
   async function applyMapping() {
     if (rawRows.length === 0) return
-    if (items.length > 0 && !(await confirm({ title: 'Пересобрать строки по выбранным колонкам? Ручные исправления текущих строк будут заменены.', action: 'Пересобрать', danger: true }))) return
+    const ready = rowsReady(items)
+    // После перезагрузки страницы фото файла есть только у строк-заготовок. У готовых строк они могут быть от другого файла.
+    const images = parsedImages.length > 0 || ready ? parsedImages : items.flatMap((item) => photosOf(item).map((url) => ({ sourceRow: item.sourceRow ?? 0, url })))
+    const importedItems = buildGloveItems(rawRows, images, mapping, packageWeightKg, 0)
+    if (!rowsReady(importedItems)) {
+      setError('В выбранных колонках пусто — выберите другие')
+      return
+    }
+    if (ready && !(await confirm({ title: 'Пересобрать строки по выбранным колонкам? Ручные исправления текущих строк будут заменены.', action: 'Пересобрать', danger: true }))) return
     setLoading(true)
     setError('')
     try {
-      const importedItems = buildGloveItems(rawRows, parsedImages, mapping, packageWeightKg, 0)
       const matched = await matchImportedTnvedCodes(importedItems)
       setItems(matched.items)
       setSourceSnapshot((current) => current ? { ...current, sheet, headerRow, dataStartRow, headers, rows: rawRows, mapping } : current)

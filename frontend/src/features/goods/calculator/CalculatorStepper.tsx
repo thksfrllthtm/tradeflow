@@ -2,6 +2,7 @@ import { AlertIcon, CheckIcon } from '@/shared/components/icons'
 import { GoodsCalculationResult, GoodsItemInput, GoodsParams } from '@/shared/types/goods'
 import { plural } from '@/shared/lib/plural'
 import { rowProblems } from '../lib/errorGroups'
+import { rowsReady } from '../lib/importedRows'
 import { ReviewCheck } from '../lib/reviewCheck'
 import { reviewStatus, rowMissing } from '../lib/reviewStatus'
 import '@/shared/styles/steps.css'
@@ -15,18 +16,17 @@ type Props = {
   result: GoodsCalculationResult | null
   params: GoodsParams
   reviewCheck: ReviewCheck | null
-  hasSource: boolean
 }
 
 // Этапы сметы в строке заголовка: «✓ Файл · ✓ Проверка · Результат».
-export function CalculatorStepper({ step, setStep, items, result, params, reviewCheck, hasSource }: Props) {
+export function CalculatorStepper({ step, setStep, items, result, params, reviewCheck }: Props) {
   // На этапе проверки строк — красный счётчик строк, требующих внимания (те же проверки, что в таблице).
   const reviewStep = step === 2
   const reviewAttention = reviewStep ? items.filter((item, index) => reviewStatus(item, result?.items[index], result ? undefined : reviewCheck?.rows[item.id ?? ''], rowMissing(item, params.packageWeightKg)).attention).length : 0
   const codeProblemRows = result ? result.items.filter((item, index) => !item.excluded && rowProblems(item, item.code || items[index]?.code || '').some((problem) => problem.kind === 'code')).length : 0
   const stepList: { value: Step; label: string; available: boolean }[] = [
     { value: 1, label: 'Файл', available: true },
-    { value: 2, label: 'Проверка строк', available: hasSource },
+    { value: 2, label: 'Проверка строк', available: rowsReady(items) },
     { value: 3, label: 'Результат', available: Boolean(result) },
   ]
   return <nav className="est-steps compact" aria-label="Этапы расчёта товаров">

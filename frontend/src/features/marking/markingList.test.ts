@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { CargoStockRow } from './importerShipmentsApi'
 import { MarkingFileSummary, MarkingRow } from './markingApi'
-import { CARGO_STAGE_TITLES, cargoAction, cargoMatches, cargoOrders, cargoStageDetails, cargoStages, cargoState, inCargoTab, orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderStages, orderStatus, pageOrder, scopeCounts, stageDetails, waitingRows } from './markingList'
+import { CARGO_STAGE_TITLES, cargoAction, cargoMatches, cargoOrders, cargoStageDetails, cargoStages, cargoState, inCargoTab, inOrderTab, orderAttention, orderBadge, orderCounts, orderInScope, orderMatches, orderNotes, orderStages, orderStatus, orderSteps, pageOrder, scopeCounts, stageDetails, stepStages, waitingRows } from './markingList'
 import { Shipment, ShipmentItem } from './shipmentsApi'
+import { Role } from '@/shared/types/user'
 
 // waiting по умолчанию — rows − ready (как у неотправленного заказа); задан явно — берётся он.
 const item = (extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
   id: 1, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 10, ready: 10, waiting: Math.max(0, (extra.rows ?? 10) - (extra.ready ?? 10)), ask: 0, checked: false, remarks: 0,
   checkedRows: 0, sent: 0, processing: 0, received: 0, rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina', clientId: 3, clientName: 'Alina',
-  createdAt: '2026-11-28T10:00:00Z', updatedAt: '2026-11-28T10:00:00Z', aiSkipped: false, shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, importerId: null, importerName: '', free: false, ...extra,
+  createdAt: '2026-11-28T10:00:00Z', updatedAt: '2026-11-28T10:00:00Z', aiSkipped: false, shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, importerId: null, importerName: '', free: false, marksOpened: false, clientWaiting: 0, clientNoLogin: false, ...extra,
 })
 // Все строки созданы, модерированы и получили коды (маркировки получены), карго ничего не отправлено.
 const finished = (rows = 10) => item({ rows, ready: rows, checkedRows: rows, sent: rows, processing: rows, received: rows })
@@ -90,7 +91,7 @@ describe('orderStatus', () => {
     expect(orderStatus(item({ ...sent, received: 9, rejected: 1 }))).toBe('action')
     expect(orderStatus(item({ ...sent, received: 10, rejected: 1 }))).toBe('action')
     expect(orderBadge(item({ ...sent, received: 9, rejected: 1 }))).toEqual({ tone: 'warn', label: 'Нужно действие' })
-    expect(orderCounts([item({ ...sent, rejected: 2 })])).toMatchObject({ action: 1, done: 0, moderation: 0 })
+    expect(orderCounts([item({ ...sent, rejected: 2 })], { id: 7, role: 'admin' })).toMatchObject({ action: 1, done: 0, moderation: 0 })
   })
 
   it('received без заполненного этапа 1 — не «получены»; этап 2 полученные строки прошли сами', () => {
@@ -216,7 +217,7 @@ describe('orderAttention', () => {
 
   it('«Ждут ответа» — строк (waiting), в подсказке — ячеек; «Замечаний»', () => {
     expect(orderAttention(item({ rows: 443, ready: 410, ask: 61, remarks: 2 }))).toEqual([
-      { label: 'Ждут ответа: 33', tip: 'Ячеек без ответа: 61' },
+      { label: 'Ждут ответа: 33', tip: 'Ячеек без ответа: 61', stage: 0 },
       { label: 'Замечаний: 2' },
     ])
     expect(orderAttention(item({ remarks: 1 }))).toEqual([{ label: 'Замечаний: 1' }])
@@ -230,7 +231,7 @@ describe('orderAttention', () => {
     const skipped = { label: 'ИИ не проверял', tip: 'ИИ был недоступен: заказ проверила только программа' }
     expect(orderAttention(item({ aiSkipped: true }))).toEqual([skipped])
     expect(orderAttention(item({ rows: 443, ready: 410, ask: 61, remarks: 2, aiSkipped: true }))).toEqual([
-      { label: 'Ждут ответа: 33', tip: 'Ячеек без ответа: 61' },
+      { label: 'Ждут ответа: 33', tip: 'Ячеек без ответа: 61', stage: 0 },
       { label: 'Замечаний: 2' },
       skipped,
     ])
@@ -262,9 +263,141 @@ describe('чужой заказ клиента (создал сотрудник)
     expect(stageDetails(item({ returnedAt }), true)[1]).toBe('Модерировано: 0 из 10 строк')
   })
 
-  it('сводка вперемешку: свои — по-старому, чужие — без «Нужно действие» и «ждут ответа»', () => {
+  it('сводка вперемешку: чужие — без «ждут ответа», а «Нужно действие» — только своё', () => {
     const items = [item({ ready: 7 }), item({ ready: 4, createdBy: 8 }), item({ received: 9, rejected: 1, createdBy: 8 })]
-    expect(orderCounts(items, (order) => order.createdBy !== 7)).toEqual({ all: 3, action: 1, done: 1, moderation: 0, work: 1, waiting: 3 })
+    expect(orderCounts(items, { id: 7, role: 'client' }, (order) => order.createdBy !== 7)).toEqual({ all: 3, action: 1, done: 1, moderation: 0, waiting: 3 })
+  })
+})
+
+describe('orderSteps — чей сейчас ход', () => {
+  const labels = (extra: Partial<MarkingFileSummary>, role: Role, id = 7) => orderSteps(item(extra), { id, role }).map((step) => step.label)
+  const sent = { rows: 10, ready: 10, sent: 10 }
+  const done = { ...sent, received: 10 }
+  const returned = { returnedAt: '2026-12-08T10:00:00Z' }
+  const RETURNED = 'Исправьте и отправьте снова', OPEN = 'Откройте маркировки', CIRCULATE = 'Введите в оборот', HAND = 'Передайте клиенту'
+  // Автор заказа — 7, ведёт импортёр — 8, посторонний — 9.
+  const led = { importerId: 8 }
+
+  it.each<[string, Partial<MarkingFileSummary>, Role, number, string[]]>([
+    // Вопросы и замечания — тому, кто может править.
+    ['клиент, свой неотправленный', { ready: 7, remarks: 2 }, 'client', 7, ['Ждут ответа: 3', 'Замечаний: 2']],
+    ['поставщик, свой неотправленный', { ready: 7 }, 'supplier', 7, ['Ждут ответа: 3']],
+    ['клиент, свой отправленный', { ...sent, waiting: 3, remarks: 2 }, 'client', 7, []],
+    ['клиент, заказ сотрудника', { ready: 7, remarks: 2 }, 'client', 3, []],
+    ['администратор, любой', { ...sent, waiting: 3, ...led }, 'admin', 9, ['Ждут ответа: 3']],
+    ['модератор, свой', { ready: 7 }, 'moderator', 7, ['Ждут ответа: 3']],
+    ['импортёр, свой', { ready: 7, importerId: 7 }, 'importer', 7, ['Ждут ответа: 3']],
+    ['импортёр, взятый и отправленный', { ...sent, remarks: 1, ...led }, 'importer', 8, ['Замечаний: 1']],
+    ['импортёр, взятый, но на доработке', { ready: 7, ...led }, 'importer', 8, []],
+    ['импортёр, свободный', { ...sent, waiting: 3, free: true }, 'importer', 8, []],
+    ['импортёр, чужой', { ...sent, waiting: 3, ...led }, 'importer', 9, []],
+    ['логист', { ...sent, waiting: 3, rejected: 1 }, 'cargo', 9, []],
+    ['модератор, чужой', { ready: 7, remarks: 2 }, 'moderator', 9, []],
+    ['поставщик, свой отправленный', { ...sent, waiting: 3 }, 'supplier', 7, []],
+    // Возврат — автору.
+    ['возвращён, клиент-автор', returned, 'client', 7, [RETURNED]],
+    ['возвращён, сотрудник-автор', returned, 'moderator', 7, [RETURNED]],
+    ['возвращён, поставщик-автор, с вопросами', { ...returned, ready: 7 }, 'supplier', 7, ['Ждут ответа: 3', RETURNED]],
+    ['возвращён, клиент заказа сотрудника', returned, 'client', 3, []],
+    ['возвращён, администратор', returned, 'admin', 9, []],
+    ['возвращён, импортёр ведёт', { ...returned, ...led }, 'importer', 8, []],
+    // Отклонённые — тому, кто ведёт; автору-клиенту — пока не отправлен.
+    ['отклонённые, импортёр ведёт', { ...sent, rejected: 2, ...led }, 'importer', 8, ['Отклонено: 2']],
+    ['отклонённые, администратор', { ...sent, rejected: 2, ...led }, 'admin', 9, ['Отклонено: 2']],
+    ['отклонённые, клиент, отправлен', { ...sent, rejected: 2 }, 'client', 7, []],
+    ['отклонённые, клиент, не отправлен', { rejected: 2 }, 'client', 7, ['Отклонено: 2']],
+    // Открыть клиенту.
+    ['открыть, администратор', done, 'admin', 9, [OPEN]],
+    ['открыть, импортёр ведёт', { ...done, ...led }, 'importer', 8, [OPEN]],
+    ['открыть, чужой импортёр', { ...done, ...led }, 'importer', 9, []],
+    ['открыть, модератор не может', done, 'moderator', 7, []],
+    ['открыть, есть отказ', { ...sent, received: 9, rejected: 1 }, 'admin', 9, ['Отклонено: 1', OPEN]],
+    ['открыть, одни отказы', { ...sent, rejected: 10 }, 'admin', 9, ['Отклонено: 10']],
+    ['открыть, не все получены', { ...sent, received: 9 }, 'admin', 9, []],
+    ['открыть некому', { ...done, clientId: null }, 'admin', 9, []],
+    ['открыть, уже открыты', { ...done, marksOpened: true }, 'admin', 9, []],
+    // Возвращённый со всеми кодами: заказ сотрудника открыть можно, заказ клиента — только после новой отправки.
+    ['открыть, возвращён заказ клиента, администратор', { ...done, sent: 0, ...returned, ...led }, 'admin', 9, []],
+    ['открыть, возвращён заказ клиента, импортёр ведёт', { ...done, sent: 0, ...returned, ...led }, 'importer', 8, []],
+    ['открыть, возвращён, импортёр-автор', { ...done, sent: 0, ...returned, importerId: 7 }, 'importer', 7, [RETURNED, OPEN]],
+    ['открыть, возвращён, администратор, автор ведёт сам', { ...done, sent: 0, ...returned, importerId: 7 }, 'admin', 9, [OPEN]],
+    ['открыть, возвращён, администратор, клиент без входа', { ...done, sent: 0, ...returned, clientNoLogin: true }, 'admin', 9, [OPEN]],
+    // Нанести и отправить логистике.
+    ['нанести, клиент-автор', { ...done, marksOpened: true, applied: 4, shipped: 4 }, 'client', 7, ['Нанесите коды: 6']],
+    ['нанести, клиент заказа сотрудника', { ...done, marksOpened: true }, 'client', 3, ['Нанесите коды: 10']],
+    ['нанести и отправить, поставщик', { ...done, marksOpened: true, applied: 6, shipped: 1, shippedPart: 2 }, 'supplier', 7, ['Нанесите коды: 4', 'Отправьте логистике: 5']],
+    ['ушла только часть строки', { ...done, marksOpened: true, applied: 10, shipped: 9, shippedPart: 1 }, 'client', 7, ['Отправьте логистике: 1']],
+    ['всё отправлено', { ...done, marksOpened: true, applied: 10, shipped: 10 }, 'client', 7, []],
+    ['маркировки закрыты', { ...done, applied: 4 }, 'client', 7, []],
+    ['чужая работа клиента, администратор', { ...done, marksOpened: true, applied: 4 }, 'admin', 9, []],
+    ['клиент без входа, администратор', { ...done, marksOpened: true, applied: 4, clientNoLogin: true }, 'admin', 9, ['Нанесите коды: 6', 'Отправьте логистике: 4']],
+    ['клиент без входа, модератор-автор', { ...done, marksOpened: true, clientNoLogin: true }, 'moderator', 7, ['Нанесите коды: 10']],
+    ['клиент без входа, импортёр ведёт', { ...done, marksOpened: true, clientNoLogin: true, ...led }, 'importer', 8, ['Нанесите коды: 10']],
+    ['клиент без входа, чужой импортёр', { ...done, marksOpened: true, clientNoLogin: true, ...led }, 'importer', 9, []],
+    // Коды у импортёра (ведёт заказ другой).
+    ['ввести в оборот', { importer: 3, circulated: 1, handed: 1, holdsCodes: true }, 'importer', 9, [CIRCULATE]],
+    ['ввести, строка пришла частично', { importerPart: 1, holdsCodes: true }, 'importer', 9, [CIRCULATE]],
+    ['ввести, строка введена частично', { importer: 1, circulatedPart: 1, handedPart: 1, holdsCodes: true }, 'importer', 9, [CIRCULATE]],
+    ['передать клиенту', { importer: 3, circulated: 3, handed: 1, clientWaiting: 1, holdsCodes: true }, 'importer', 9, [HAND]],
+    ['передать, строка введена частично', { importerPart: 1, circulatedPart: 1, holdsCodes: true }, 'importer', 9, [HAND]],
+    ['передать, строка передана частично', { importer: 1, circulated: 1, handedPart: 1, holdsCodes: true }, 'importer', 9, [HAND]],
+    ['всё ждёт клиента', { importer: 3, circulated: 3, handed: 1, clientWaiting: 2, holdsCodes: true }, 'importer', 9, []],
+    ['кодов у импортёра нет', { importer: 3 }, 'importer', 9, []],
+    ['коды у импортёра, администратор', { importer: 3, circulated: 1 }, 'admin', 9, []],
+    ['ведёт заказ без входа и держит коды', { ...done, ...led, marksOpened: true, clientNoLogin: true, applied: 8, shipped: 5, importer: 5, circulated: 2, holdsCodes: true }, 'importer', 8,
+      ['Нанесите коды: 2', 'Отправьте логистике: 3', CIRCULATE, HAND]],
+  ])('%s', (_, extra, role, id, expected) => {
+    expect(labels(extra, role, id)).toEqual(expected)
+  })
+
+  it('«Внимание»: плашки-сведения видны и без хода, шаги — после них и без повторов', () => {
+    const order = item({ ...done, waiting: 2, ask: 3, marksOpened: true })
+    expect(orderNotes(order, { id: 7, role: 'client' }).map((chip) => chip.label)).toEqual(['Ждут ответа: 2', 'Нанесите коды: 10'])
+    expect(orderNotes(order, { id: 7, role: 'admin' })).toEqual([{ label: 'Ждут ответа: 2', tip: 'Ячеек без ответа: 3', stage: 0 }])
+    expect(orderNotes(item({ ...done, marksOpened: true, applied: 10, shipped: 10 }), { id: 7, role: 'client' })).toEqual([])
+  })
+
+  it.each<[string, Partial<MarkingFileSummary>, Role, number, boolean, string, string[]]>([
+    ['клиент, свой отправленный с вопросами', { ...sent, waiting: 3 }, 'client', 7, false, 'На модерации', ['all', 'moderation']],
+    ['клиент, свой: у всех строк коды или отказ, всё отправлено', { ...sent, received: 9, rejected: 1, marksOpened: true, applied: 9, shipped: 9 }, 'client', 7, false, 'Маркировки получены', ['all', 'done']],
+    ['администратор, тот же с отказом', { ...sent, received: 9, rejected: 1, marksOpened: true, applied: 9, shipped: 9 }, 'admin', 9, false, 'Нужно действие', ['all', 'action']],
+    ['возвращён с кодами, клиент-автор', { ...done, sent: 0, ...returned, ...led }, 'client', 7, false, 'Возвращён на доработку', ['all', 'action']],
+    ['возвращён с кодами, администратор', { ...done, sent: 0, ...returned, ...led }, 'admin', 9, false, 'Возвращён на доработку', ['all']],
+    ['возвращён с кодами, импортёр ведёт', { ...done, sent: 0, ...returned, ...led }, 'importer', 8, false, 'Возвращён на доработку', ['all']],
+    ['возвращён без кодов, чужой', { ...returned }, 'client', 3, true, 'В работе', ['all']],
+    ['возвращён с кодами, чужой', { ...done, sent: 0, ...returned }, 'client', 3, true, 'В работе', ['all']],
+  ])('плашка и вкладка говорят одно: %s', (_, extra, role, id, foreign, label, tabs) => {
+    const order = item(extra), viewer = { id, role }
+    expect(orderBadge(order, foreign, orderSteps(order, viewer).length === 0).label).toBe(label)
+    expect((['all', 'action', 'moderation', 'done'] as const).filter((tab) => inOrderTab(order, tab, viewer, foreign))).toEqual(tabs)
+  })
+
+  it('вкладки: ход чужой — не в «Нужно действие», а по ходу маркировки; с шагом «Маркировки получены» — в обеих', () => {
+    const tabs = (extra: Partial<MarkingFileSummary>, role: Role) => (['all', 'action', 'moderation', 'done'] as const).filter((tab) => inOrderTab(item(extra), tab, { id: 7, role }))
+    expect(tabs({ ...sent, waiting: 3 }, 'client')).toEqual(['all', 'moderation'])
+    expect(tabs({ ...sent, waiting: 3 }, 'admin')).toEqual(['all', 'action'])
+    expect(tabs({ ...done, marksOpened: true }, 'client')).toEqual(['all', 'action', 'done'])
+    expect(tabs({}, 'client')).toEqual(['all'])
+  })
+})
+
+describe('stepStages — этапы, где ход зрителя', () => {
+  // Автор заказа — 7; коды получены у всех десяти строк, маркировки открыты.
+  const opened = { sent: 10, received: 10, marksOpened: true }
+
+  it.each<[string, Partial<MarkingFileSummary>, Role, number, number[]]>([
+    ['нанести — «Коды нанесены»', opened, 'client', 7, [4]],
+    ['отправить — «Отправлено логистике»', { ...opened, applied: 10, shipped: 4 }, 'client', 7, [5]],
+    ['нанести и отправить — оба', { ...opened, applied: 6, shipped: 1 }, 'client', 7, [4, 5]],
+    ['нанести и отправить, поставщик — оба', { ...opened, applied: 6, shipped: 1 }, 'supplier', 7, [4, 5]],
+    ['нанести, клиент заказа сотрудника', opened, 'client', 3, [4]],
+    ['свой неотправленный, строки ждут ответа — «Создано заявок»', { ready: 7 }, 'client', 7, [0]],
+    ['свой отправленный, строки ждут ответа — ход не его', { sent: 10, waiting: 3 }, 'client', 7, []],
+    ['замечания и возврат — шаги без этапа', { remarks: 2, returnedAt: '2026-12-08T10:00:00Z' }, 'client', 7, []],
+    ['всё нанесено и отправлено', { ...opened, applied: 10, shipped: 10 }, 'client', 7, []],
+    ['маркировки не открыты', { ...opened, marksOpened: false, applied: 6, shipped: 1 }, 'client', 7, []],
+  ])('%s', (_, extra, role, id, expected) => {
+    expect(stepStages(item(extra), { id, role })).toEqual(expected)
   })
 })
 
@@ -289,18 +422,18 @@ describe('orderMatches', () => {
 })
 
 describe('orderCounts', () => {
-  it('заказы по статусам и сумма строк, ждущих ответа', () => {
-    expect(orderCounts([item({ rows: 316, ready: 279 }), item({ ready: 4 }), item({ remarks: 1 }), finished(), item({ sent: 2 }), item()]))
-      .toEqual({ all: 6, action: 3, done: 1, moderation: 1, work: 1, waiting: 37 + 6 })
+  it('заказы по вкладкам и сумма строк, ждущих ответа; «Откройте маркировки» — и в «Маркировки получены», и в «Нужно действие»', () => {
+    expect(orderCounts([item({ rows: 316, ready: 279 }), item({ ready: 4 }), item({ remarks: 1 }), finished(), item({ sent: 2 }), item()], { id: 7, role: 'admin' }))
+      .toEqual({ all: 6, action: 4, done: 1, moderation: 1, waiting: 37 + 6 })
   })
 
   it('возвращённый на доработку — в «нужно действие»', () => {
-    expect(orderCounts([item({ checkedRows: 10, returnedAt: '2026-12-08T10:00:00Z' }), item()]))
-      .toEqual({ all: 2, action: 1, done: 0, moderation: 0, work: 1, waiting: 0 })
+    expect(orderCounts([item({ checkedRows: 10, returnedAt: '2026-12-08T10:00:00Z' }), item()], { id: 7, role: 'admin' }))
+      .toEqual({ all: 2, action: 1, done: 0, moderation: 0, waiting: 0 })
   })
 
   it('пустой список — нули', () => {
-    expect(orderCounts([])).toEqual({ all: 0, action: 0, done: 0, moderation: 0, work: 0, waiting: 0 })
+    expect(orderCounts([], { id: 7, role: 'admin' })).toEqual({ all: 0, action: 0, done: 0, moderation: 0, waiting: 0 })
   })
 })
 
@@ -332,6 +465,12 @@ describe('orderInScope и scopeCounts', () => {
   it('счётчики списков', () => {
     expect(scopeCounts(orders, 8)).toEqual({ mine: 2, free: 1, all: 5 })
     expect(scopeCounts([], 8)).toEqual({ mine: 0, free: 0, all: 0 })
+  })
+
+  it('свободный, где у каждой строки маркировка или отказ, — не в «Свободных»; одни отказы или не все строки — там', () => {
+    const free = [item({ free: true, received: 9, rejected: 1 }), item({ free: true, received: 9 }), item({ free: true, rejected: 10 })]
+    expect(free.map((order) => orderInScope(order, 'free', 8))).toEqual([false, true, true])
+    expect(scopeCounts(free, 8)).toEqual({ mine: 0, free: 2, all: 3 })
   })
 })
 
@@ -385,10 +524,22 @@ describe('cargoOrders: заказы логиста', () => {
     const [order] = cargoOrders([item({ rows: 3 })], [bill(12, 12, 'Alina', [line(1, 1, 'sent'), line(1, 2, 'accepted'), line(1, 3, 'accepted')])],
       [stock(1, 2, { atCargo: 3, accepted: 5, returned }), stock(1, 3, { atCargo: 8 }), stock(9, 1, { atCargo: 1 })])
     expect(order.toSend).toEqual([{ index: 0, sourceRow: 2, count: 3 }, { index: 1, sourceRow: 3, count: 8 }])
-    expect([cargoState(order, 'all').label, cargoState(order, 'send').label]).toEqual(['Ждёт приёмки: 1', 'Вернул импортёр: 1'])
+    expect(cargoState(order, 'all').label).toBe('Ждёт приёмки: 1')
     expect(cargoState(order, 'gone').label).toBe('У импортёра: 1')
     expect((['take', 'send', 'gone', 'rejected', 'all'] as const).map((tab) => [inCargoTab(order, tab), cargoAction(order, tab)]))
-      .toEqual([[true, 'take'], [true, 'send'], [true, null], [false, null], [true, 'take']])
+      .toEqual([[true, 'take'], [false, 'take'], [true, null], [false, null], [true, 'take']])
+  })
+
+  it('отправить импортёру — только когда в заказе ничего не ждёт приёмки: все строки приняты или отклонены', () => {
+    const send = (status: ShipmentItem['status'], waitingFile = 1) => {
+      const [order] = cargoOrders([item({ rows: 2 })], [bill(13, 13, 'Alina', [line(waitingFile, 1, status)]), bill(12, 12, 'Alina', [line(1, 2, 'accepted')])], [stock(1, 2, { atCargo: 8 })])
+        .filter((one) => one.fileId === 1)
+      return [inCargoTab(order, 'send'), cargoAction(order, 'send'), cargoAction(order, 'all')]
+    }
+    expect(send('sent')).toEqual([false, 'take', 'take'])
+    expect([send('accepted'), send('rejected')]).toEqual([[true, 'send', 'send'], [true, 'send', 'send']])
+    // Ждёт строка другого заказа.
+    expect(send('sent', 2)).toEqual([true, 'send', 'send'])
   })
 
   it('приоритет статуса: убираем то, что важнее, — виден следующий; тоны', () => {

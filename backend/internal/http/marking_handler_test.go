@@ -131,6 +131,15 @@ func (r *markingRepository) holder(file *repository.MarkingFile) *int64 {
 	return nil
 }
 
+// noLogin — клиент заказа сам войти не может, как markingNoLogin репозитория.
+func (r *markingRepository) noLogin(file *repository.MarkingFile) bool {
+	if r.role(file.ClientID) != repository.RoleClient {
+		return false
+	}
+	user := r.users[*file.ClientID]
+	return user.DisabledAt != nil || strings.HasSuffix(user.Email, "@clients.invalid")
+}
+
 // orderClient — клиент, которого markingServer заводит в users, а multipartRequest указывает клиентом заказа.
 const orderClient int64 = 900
 
@@ -274,7 +283,7 @@ func (r *markingRepository) MarkingFiles(_ context.Context, userID int64, import
 			Sent: f.SentCount, Processing: f.ProcessingCount, Received: f.ReceivedCount, Rejected: f.RejectedCount,
 			ReturnedAt: f.ReturnedAt, HasSource: f.SourceKey != "", CreatedBy: f.CreatedBy, CreatedByName: r.userName(f.CreatedBy), CreatedAt: f.CreatedAt,
 			CreatedByRole: r.role(f.CreatedBy), AssigneeID: f.AssigneeID, AssigneeName: r.userName(f.AssigneeID), MarksOpenedAt: f.MarksOpenedAt,
-			ClientID: f.ClientID, ClientName: r.userName(f.ClientID)})
+			ClientID: f.ClientID, ClientName: r.userName(f.ClientID), ClientNoLogin: r.noLogin(f)})
 	}
 	return items, nil
 }
@@ -314,7 +323,7 @@ func (r *markingRepository) MarkingFileAccess(_ context.Context, id int64) (repo
 		return repository.MarkingAccess{}, repository.ErrNotFound
 	}
 	return repository.MarkingAccess{Owner: *file.CreatedBy, OwnerRole: r.role(file.CreatedBy), Sent: file.SentCount > 0, Assignee: file.AssigneeID,
-		Holder: r.holder(file)}, nil
+		Holder: r.holder(file), ClientNoLogin: r.noLogin(file)}, nil
 }
 
 // MarkMarkingSent — как условный UPDATE репозитория: только если updated_at файла — updatedAt (прочитанное при
@@ -427,7 +436,8 @@ func (r *markingRepository) DeleteMarkingCodes(_ context.Context, fileID int64, 
 	return nil
 }
 
-// MarkMarkingReturned — как условный UPDATE репозитория: только если заказ на модерации, иначе ErrMarkingNotSent.
+// MarkMarkingReturned — как транзакция репозитория: только если заказ на модерации, иначе ErrMarkingNotSent, и ни один его
+// код не в передаче — иначе ErrMarkingCodesShipped.
 // beforeReturned (если задан) выполняется перед проверкой — «пока шёл возврат».
 func (r *markingRepository) MarkMarkingReturned(_ context.Context, id int64) error {
 	if r.beforeReturned != nil {
@@ -439,6 +449,9 @@ func (r *markingRepository) MarkMarkingReturned(_ context.Context, id int64) err
 	}
 	if file.SentCount == 0 {
 		return repository.ErrMarkingNotSent
+	}
+	if r.shippedIn(id, func(repository.MarkingCode) bool { return true }) {
+		return repository.ErrMarkingCodesShipped
 	}
 	now := time.Now()
 	file.SentCount, file.ReturnedAt, file.MarksOpenedAt = 0, &now, nil
@@ -452,7 +465,7 @@ func (r *markingRepository) MarkingFile(_ context.Context, id int64) (repository
 	}
 	out := *file
 	out.CreatedByName, out.CreatedByRole, out.AssigneeName = r.userName(file.CreatedBy), r.role(file.CreatedBy), r.userName(file.AssigneeID)
-	out.ClientName, out.HolderID = r.userName(file.ClientID), r.holder(file)
+	out.ClientName, out.HolderID, out.ClientNoLogin = r.userName(file.ClientID), r.holder(file), r.noLogin(file)
 	return out, nil
 }
 
@@ -467,7 +480,7 @@ func (r *markingRepository) MarkingFileCheckState(_ context.Context, id int64) (
 }
 
 // SaveMarkingTable — как условный UPDATE репозитория: только на том же листе, пустая таблица — только поверх пустой,
-// unsent — только неотправленный на модерацию заказ.
+// unsent — только неотправленный на модерацию заказ, UpdatedAt не ноль — только если заказ не менялся с чтения.
 func (r *markingRepository) SaveMarkingTable(_ context.Context, in *repository.MarkingFile, withRemarks, unsent bool) error {
 	file, err := r.file(in.ID)
 	if err != nil {
@@ -478,6 +491,9 @@ func (r *markingRepository) SaveMarkingTable(_ context.Context, in *repository.M
 	}
 	if in.RowCount == 0 && file.RowCount > 0 {
 		return repository.ErrMarkingTableNotEmpty
+	}
+	if !in.UpdatedAt.IsZero() && !file.UpdatedAt.Equal(in.UpdatedAt) {
+		return repository.ErrMarkingChanged
 	}
 	if unsent && file.SentCount > 0 {
 		return repository.ErrMarkingSent
@@ -491,6 +507,7 @@ func (r *markingRepository) SaveMarkingTable(_ context.Context, in *repository.M
 	if withRemarks {
 		file.Remarks, file.RemarkCount = in.Remarks, in.RemarkCount
 	}
+	file.UpdatedAt = time.Now()
 	return nil
 }
 
@@ -1172,6 +1189,9 @@ func (r *markingRepository) MarkingRowsProgress(ctx context.Context, fileIDs []i
 			add(path.Importer, &count.Importer, &count.ImporterPart)
 			add(path.Circulated, &count.Circulated, &count.CirculatedPart)
 			add(path.Handed, &count.Handed, &count.HandedPart)
+			if path.ClientWaiting > 0 {
+				count.ClientWaiting++
+			}
 			counts[id] = count
 		}
 	}
@@ -1431,10 +1451,10 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 
 // fileKeys, listKeys — ключи ответов «файл» и строки списка из задания: frontend читает ровно их.
 var (
-	fileKeys = []string{"ai", "check", "clientId", "clientName", "clientOrder", "codePath", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id",
-		"importerId", "importerName", "marksOpenedAt", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets", "updatedAt"}
-	listKeys = []string{"accepted", "acceptedPart", "aiSkipped", "applied", "ask", "cargoWaiting", "checked", "checkedRows", "circulated", "circulatedPart", "clientId", "clientName", "createdAt", "createdBy", "createdByName", "free",
-		"handed", "handedPart", "hasSource", "holdsCodes", "id", "importer", "importerId", "importerName", "importerPart", "name", "processing", "ready", "received",
+	fileKeys = []string{"ai", "check", "clientId", "clientName", "clientNoLogin", "clientOrder", "codePath", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id",
+		"importerId", "importerName", "marksOpenedAt", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets", "shippedRows", "updatedAt"}
+	listKeys = []string{"accepted", "acceptedPart", "aiSkipped", "applied", "ask", "cargoWaiting", "checked", "checkedRows", "circulated", "circulatedPart", "clientId", "clientName", "clientNoLogin", "clientWaiting", "createdAt", "createdBy", "createdByName", "free",
+		"handed", "handedPart", "hasSource", "holdsCodes", "id", "importer", "importerId", "importerName", "importerPart", "marksOpened", "name", "processing", "ready", "received",
 		"rejected", "remarks", "returnedAt", "rows", "sent", "sheet", "shipped", "shippedPart", "updatedAt", "waiting"}
 )
 

@@ -31,6 +31,8 @@ export type ImporterShipment = {
   decidedAt: string | null
   // Логист менял передачу (вернул себе часть кодов); не менял — null, у старого сервера поля нет.
   changedAt?: string | null
+  // Импортёр может отменить приёмку (undo); логисту и у старого сервера поля нет.
+  undoable?: boolean
   items: ShipmentItem[]
 }
 
@@ -73,6 +75,8 @@ export const importerShipmentsApi = {
   // missing — что не приехало, тогда причина note обязательна.
   accept: (id: number, count: number, missing?: MissingRow[], note?: string) =>
     request<ImporterShipment>(`${shipmentPath(id)}/accept`, { method: 'POST', body: JSON.stringify({ count, missing, note }) }).then(shipmentOf),
+  // Отменить приёмку: передача снова ждёт решения. Нельзя (коды введены в оборот, принята с недостачей, логист удалён) — 409.
+  undo: (id: number) => request<ImporterShipment>(`${shipmentPath(id)}/undo`, { method: 'POST' }).then(shipmentOf),
   // Причина обязательна; count — как у accept.
   reject: (id: number, note: string, count: number) =>
     request<ImporterShipment>(`${shipmentPath(id)}/reject`, { method: 'POST', body: JSON.stringify({ note, count }) }).then(shipmentOf),

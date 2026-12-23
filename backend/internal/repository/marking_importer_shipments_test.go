@@ -58,7 +58,7 @@ func (f *shipmentsFixture) cargoStock(cargo, fileID int64) map[int][3]int {
 }
 
 // Склад карго — только коды принятых им передач клиентов; передача импортёру помечает самые ранние коды строки у
-// карго, нехватка (в том числе коды ждущей приёмки передачи клиента и чужого карго) — ErrMarkingStockShort без
+// карго, нехватка (в том числе коды отклонённой передачи клиента и чужого карго) — ErrMarkingStockShort без
 // записи; ключ — один на карго; не импортёр — ErrMarkingImporterGone. Решает только адресат и только sent; отклонение
 // возвращает коды карго. Код в передаче импортёру нельзя вернуть клиенту (CHECK) и удалить (триггер).
 func TestMarkingImporterShipment(t *testing.T) {
@@ -72,7 +72,7 @@ func TestMarkingImporterShipment(t *testing.T) {
 	if err := repo.AcceptMarkingShipment(ctx, accepted, cargo.ID); err != nil {
 		t.Fatal(err)
 	}
-	f.ship(client.ID, cargo.ID, item(a.ID, 6, 2)) // ждёт приёмки: ещё не у карго
+	waiting := f.ship(client.ID, cargo.ID, item(a.ID, 6, 2)) // ждёт приёмки: ещё не у карго
 
 	if got := f.cargoStock(cargo.ID, a.ID); len(got) != 1 || got[5] != [3]int{3, 0, 0} {
 		t.Errorf("склад карго: %v", got)
@@ -84,12 +84,15 @@ func TestMarkingImporterShipment(t *testing.T) {
 	if got := f.cargoStock(cargo2.ID, a.ID); len(got) != 0 {
 		t.Errorf("склад другого карго: %v", got)
 	}
+	if err := repo.RejectMarkingShipment(ctx, waiting, cargo.ID, "брак"); err != nil {
+		t.Fatal(err)
+	}
 
 	for name, tc := range map[string]struct {
 		cargo int64
 		items []MarkingShipmentItem
 	}{
-		"ждёт приёмки карго":  {cargo.ID, []MarkingShipmentItem{item(a.ID, 6, 1)}},
+		"отклонена карго":     {cargo.ID, []MarkingShipmentItem{item(a.ID, 6, 1)}},
 		"больше, чем у карго": {cargo.ID, []MarkingShipmentItem{item(a.ID, 5, 4)}},
 		"чужой карго":         {cargo2.ID, []MarkingShipmentItem{item(a.ID, 5, 1)}},
 	} {
@@ -202,6 +205,46 @@ func TestMarkingImporterShipment(t *testing.T) {
 	if importers, err := repo.MarkingImporters(ctx); err != nil || !slices.ContainsFunc(importers, func(m MarkingImporter) bool { return m.ID == importer2.ID && m.Name == importer2.Email }) ||
 		slices.ContainsFunc(importers, func(m MarkingImporter) bool { return m.ID == cargo.ID || m.ID == client.ID }) {
 		t.Errorf("импортёры: %+v, %v", importers, err)
+	}
+}
+
+// Пока карго не решил все строки заказа, его принятые коды импортёру не уходят (и вместе с кодами другого заказа) —
+// ErrMarkingCargoWaiting, ничего не записано; ждущие накладные другого заказа и другого карго не мешают. Решил — уходят.
+func TestMarkingImporterShipmentWaiting(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	client, importer := f.user("client", "", RoleClient), f.user("importer", "", RoleImporter)
+	cargo, cargo2 := f.user("cargo", "", RoleCargo), f.user("cargo2", "", RoleCargo)
+	a, b := f.order(client.ID, true, map[int]int{5: 2, 6: 2}), f.order(client.ID, true, map[int]int{5: 1, 6: 1})
+	s := f.ship(client.ID, cargo.ID, item(a.ID, 5, 2), item(a.ID, 6, 1), item(b.ID, 5, 1))
+	f.ship(client.ID, cargo2.ID, item(a.ID, 6, 1), item(b.ID, 6, 1))
+	if err := repo.DecideMarkingShipmentRows(ctx, s, cargo.ID, append(rowsOf(a.ID, 5), rowsOf(b.ID, 5)...), true, ""); err != nil {
+		t.Fatal(err)
+	}
+	for name, items := range map[string][]MarkingShipmentItem{
+		"принятая строка":     {item(a.ID, 5, 1)},
+		"ждущая строка":       {item(a.ID, 6, 1)},
+		"вместе с решённым b": {item(b.ID, 5, 1), item(a.ID, 5, 1)},
+	} {
+		if _, err := repo.CreateMarkingImporterShipment(ctx, cargo.ID, importer.ID, "", items); !errors.Is(err, ErrMarkingCargoWaiting) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if list, err := repo.MarkingImporterShipments(ctx, importer.ID); err != nil || len(list) != 0 || !slices.Equal(f.toImporter(a.ID, 5), []int64{0, 0}) ||
+		!slices.Equal(f.toImporter(b.ID, 5), []int64{0}) {
+		t.Errorf("записано: %+v, %v", list, err)
+	}
+
+	other := f.shipImporter(cargo.ID, importer.ID, item(b.ID, 5, 1)) // в a ещё ждёт строка 6
+	if got := f.toImporter(b.ID, 5); !slices.Equal(got, []int64{other}) {
+		t.Errorf("другой заказ: %v", got)
+	}
+	if err := repo.DecideMarkingShipmentRows(ctx, s, cargo.ID, rowsOf(a.ID, 6), false, "брак"); err != nil {
+		t.Fatal(err)
+	}
+	sent := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 2))
+	if got := f.toImporter(a.ID, 5); !slices.Equal(got, []int64{sent, sent}) {
+		t.Errorf("заказ решён: %v", got)
 	}
 }
 
@@ -693,7 +736,183 @@ func TestMarkingCargoStockImporters(t *testing.T) {
 	}
 }
 
-// Returned на складе карго — что вернул импортёр последней передачей строки: отклонил всю передачу (причина передачи) или
+// Отмена приёмки импортёром: передача снова ждёт (sent, decided_at NULL), коды — в ней, её можно принять или отклонить.
+// Отказ, ничего не изменено (undoable — то же условие): чужая — ErrNotFound, не принята — ErrMarkingShipmentNotAccepted,
+// с недостачей — ErrMarkingShipmentPartial, код в обороте — ErrMarkingShipmentCirculated, карго сменил роль или удалён —
+// ErrMarkingCargoGone, импортёр отключён — ErrNotFound.
+func TestUndoMarkingImporterShipment(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	heir, client := f.user("heir", "", RoleAdmin), f.user("client", "", RoleClient)
+	cargo, importer, importer2 := f.user("cargo", "", RoleCargo), f.user("importer", "", RoleImporter), f.user("importer2", "", RoleImporter)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := f.order(client.ID, true, map[int]int{5: 2, 6: 3, 7: 1})
+	must(repo.AcceptMarkingShipment(ctx, f.ship(client.ID, cargo.ID, item(a.ID, 5, 2), item(a.ID, 6, 3), item(a.ID, 7, 1)), cargo.ID))
+	refused := func(name string, id, importer int64, want error) {
+		t.Helper()
+		if want != ErrNotFound && f.importerShipment(id).Undoable {
+			t.Errorf("%s: undoable", name)
+		}
+		before := f.importerState(id) + f.codesState(a.ID, 5, 6, 7)
+		if err := f.guarded(func() error { return repo.UndoMarkingImporterShipment(ctx, id, importer) }); !errors.Is(err, want) {
+			t.Errorf("%s: %v, ждали %v", name, err, want)
+		}
+		if after := f.importerState(id) + f.codesState(a.ID, 5, 6, 7); after != before {
+			t.Errorf("%s: изменено\nбыло  %s\nстало %s", name, before, after)
+		}
+	}
+
+	s := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 2), item(a.ID, 7, 1))
+	refused("ждёт", s, importer.ID, ErrMarkingShipmentNotAccepted)
+	must(repo.AcceptMarkingImporterShipment(ctx, s, importer.ID, 0, nil, ""))
+	refused("чужая", s, importer2.ID, ErrNotFound)
+	if list, err := repo.MarkingImporterShipments(ctx, importer.ID); err != nil || len(list) != 1 || !list[0].Undoable {
+		t.Errorf("принятая в списке: %+v, %v", list, err)
+	}
+	must(repo.UndoMarkingImporterShipment(ctx, s, importer.ID))
+	if got := f.importerShipment(s); got.Status != MarkingShipmentSent || got.DecidedAt != nil || got.CodeCount != 3 || got.Undoable ||
+		!slices.Equal(f.toImporter(a.ID, 5), []int64{s, s}) {
+		t.Errorf("отменена: %+v, коды %v", got, f.toImporter(a.ID, 5))
+	}
+	if _, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationCirculate, "", []MarkingShipmentItem{item(a.ID, 5, 1)}); !errors.Is(err, ErrMarkingStockShort) {
+		t.Errorf("в оборот после отмены: %v", err)
+	}
+	must(repo.AcceptMarkingImporterShipment(ctx, s, importer.ID, 3, nil, ""))
+	_, err := repo.UpdateUser(ctx, cargo.ID, map[string]any{"disabled_at": time.Now()})
+	must(err)
+	if !f.importerShipment(s).Undoable {
+		t.Error("карго отключён: отменить можно")
+	}
+	must(repo.db.Exec(`UPDATE users SET role = ?, disabled_at = NULL WHERE id = ?`, RoleInvoicer, cargo.ID).Error)
+	refused("карго сменил роль", s, importer.ID, ErrMarkingCargoGone)
+	must(repo.db.Exec(`UPDATE users SET role = ? WHERE id = ?`, RoleCargo, cargo.ID).Error)
+	must(repo.db.Exec(`UPDATE users SET disabled_at = now() WHERE id = ?`, importer.ID).Error)
+	refused("импортёр отключён", s, importer.ID, ErrNotFound)
+	must(repo.db.Exec(`UPDATE users SET disabled_at = NULL WHERE id = ?`, importer.ID).Error)
+	f.operate(importer.ID, MarkingOperationCirculate, item(a.ID, 5, 1))
+	refused("код в обороте", s, importer.ID, ErrMarkingShipmentCirculated)
+
+	part := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 6, 3))
+	must(repo.AcceptMarkingImporterShipment(ctx, part, importer.ID, 0, []MarkingShipmentMissing{
+		{FileID: a.ID, SourceRow: 6, Boxes: []string{"1"}, Codes: a.codes[6][:1]}}, "нет коробки"))
+	refused("с недостачей", part, importer.ID, ErrMarkingShipmentPartial)
+	last := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 6, 1))
+	must(repo.AcceptMarkingImporterShipment(ctx, last, importer.ID, 0, nil, ""))
+	_, err = repo.DeleteUser(ctx, cargo.ID, heir.ID)
+	must(err)
+	refused("карго удалён", last, importer.ID, ErrMarkingCargoGone)
+}
+
+// Отмена приёмки одновременно с вводом в оборот, отключением импортёра и удалением карго — без взаимной блокировки:
+// в обороте нет кодов ждущей передачи, у выбывших ждущих передач не остаётся.
+func TestUndoMarkingImporterShipmentConcurrent(t *testing.T) {
+	f := newCommittedShipmentsFixture(t)
+	f.cleanClientShipments()
+	heir, client := f.user("heir", "", RoleAdmin), f.user("client", "", RoleClient)
+	for i := range 30 {
+		cargo, importer := f.user(fmt.Sprintf("cargo%d", i), "", RoleCargo), f.user(fmt.Sprintf("importer%d", i), "", RoleImporter)
+		o := f.order(client.ID, true, map[int]int{5: 2})
+		if err := f.repo.AcceptMarkingShipment(f.ctx, f.ship(client.ID, cargo.ID, item(o.ID, 5, 2)), cargo.ID); err != nil {
+			t.Fatal(err)
+		}
+		s := f.shipImporter(cargo.ID, importer.ID, item(o.ID, 5, 2))
+		if err := f.repo.AcceptMarkingImporterShipment(f.ctx, s, importer.ID, 0, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+		undo := func() error { return f.repo.UndoMarkingImporterShipment(f.ctx, s, importer.ID) }
+		var held *MarkingCodesHeldError
+		switch i % 3 {
+		case 0:
+			errs := together(t, undo, func() error {
+				_, err := f.repo.CreateMarkingImporterOperation(f.ctx, importer.ID, MarkingOperationCirculate, "", []MarkingShipmentItem{item(o.ID, 5, 1)})
+				return err
+			})
+			if got := f.importerShipment(s).Status; !(errs[0] == nil && errors.Is(errs[1], ErrMarkingStockShort) && got == MarkingShipmentSent ||
+				errs[1] == nil && errors.Is(errs[0], ErrMarkingShipmentCirculated) && got == MarkingShipmentAccepted) {
+				t.Fatalf("отмена и ввод в оборот: %v, %s", errs, got)
+			}
+		case 1:
+			errs := together(t, undo, func() error {
+				_, err := f.repo.UpdateUser(f.ctx, importer.ID, map[string]any{"disabled_at": time.Now()})
+				return err
+			})
+			if got := f.importerShipment(s); errs[1] != nil || !(errs[0] == nil && got.Status == MarkingShipmentRejected && got.RejectedBySystem ||
+				errors.Is(errs[0], ErrNotFound) && got.Status == MarkingShipmentAccepted) {
+				t.Fatalf("отмена и отключение импортёра: %v, %+v", errs, got)
+			}
+		default:
+			errs := together(t, undo, func() error { _, err := f.repo.DeleteUser(f.ctx, cargo.ID, heir.ID); return err })
+			if got := f.importerShipment(s); !(errs[0] == nil && errors.As(errs[1], &held) && got.Status == MarkingShipmentSent && !got.CargoDeleted ||
+				errs[1] == nil && errors.Is(errs[0], ErrMarkingCargoGone) && got.Status == MarkingShipmentAccepted) {
+				t.Fatalf("отмена и удаление карго: %v, %+v", errs, got)
+			}
+		}
+	}
+}
+
+// Возврат импортёра не пропадает из-за других кодов строки: карго позже принял от клиента ещё коды; другая передача
+// строки, отправленная до решения, ждёт. Скрывает его только новая передача, а её отзыв показывает снова.
+func TestMarkingCargoStockReturnedOtherCodes(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	client, cargo, importer := f.user("client", "", RoleClient), f.user("cargo", "", RoleCargo), f.user("importer", "", RoleImporter)
+	a := f.order(client.ID, true, map[int]int{5: 16, 6: 16})
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	accept := func(row int) {
+		t.Helper()
+		must(repo.AcceptMarkingShipment(ctx, f.ship(client.ID, cargo.ID, item(a.ID, row, 8)), cargo.ID))
+	}
+	check := func(name string, row int, note string) { // note "" — возврата нет
+		t.Helper()
+		time.Sleep(20 * time.Millisecond) // часы Windows идут шагами: следующее — позже
+		rows, err := repo.MarkingCargoStock(ctx, cargo.ID)
+		must(err)
+		got := ""
+		for _, r := range rows {
+			if r.SourceRow == row && r.Returned != nil {
+				got = r.Returned.Note
+			}
+		}
+		if got != note {
+			t.Errorf("%s: возврат %q, ждали %q", name, got, note)
+		}
+	}
+
+	accept(5)
+	time.Sleep(20 * time.Millisecond)
+	must(repo.RejectMarkingImporterShipment(ctx, f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 8)), importer.ID, 0, "брак"))
+	check("отклонена", 5, "брак")
+	accept(5)
+	check("клиент дослал, карго принял", 5, "брак")
+	again := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 1))
+	check("отправлена снова", 5, "")
+	must(repo.RecallMarkingImporterShipmentRows(ctx, cargo.ID, rowsOf(a.ID, 5)))
+	check("новая отозвана", 5, "брак")
+	if _, err := repo.MarkingImporterShipment(ctx, again); !errors.Is(err, ErrNotFound) {
+		t.Errorf("отозванная: %v", err)
+	}
+
+	accept(6)
+	accept(6)
+	first, second := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 6, 8)), f.shipImporter(cargo.ID, importer.ID, item(a.ID, 6, 7))
+	time.Sleep(20 * time.Millisecond)
+	must(repo.RejectMarkingImporterShipment(ctx, first, importer.ID, 0, "первая"))
+	check("отклонена первая, вторая ждёт", 6, "первая")
+	must(repo.AcceptMarkingImporterShipment(ctx, second, importer.ID, 0, nil, ""))
+	check("вторая принята", 6, "первая")
+}
+
+// Returned на складе карго — что вернул импортёр: отклонил всю передачу (причина передачи) или
 // позицию (причина позиции) — boxes пуст, count — отправлено; недостача — коробки и число кодов; отклонила система —
 // bySystem. Поля нет: не возвращал, строка отправлена снова (ждёт или принята, хотя часть кодов у карго), у карго кодов
 // строки не осталось, та же строка у другого карго.
@@ -712,6 +931,7 @@ func TestMarkingCargoStockReturned(t *testing.T) {
 	// check — у строки row заказа fileID на складе cargo: atCargo кодов и Returned want (At — решение передачи decided).
 	check := func(name string, cargo, fileID int64, row, atCargo int, want *MarkingReturned, decided int64) {
 		t.Helper()
+		time.Sleep(20 * time.Millisecond) // часы Windows идут шагами: следующая передача — позже прошлого решения
 		rows, err := repo.MarkingCargoStock(ctx, cargo)
 		must(err)
 		i := slices.IndexFunc(rows, func(r MarkingCargoStockRow) bool { return r.FileID == fileID && r.SourceRow == row })
@@ -790,4 +1010,55 @@ func TestMarkingCargoStockReturned(t *testing.T) {
 	check("новый круг", cargo.ID, d.ID, 5, 1, nil, 0)
 	must(repo.UndoMarkingShipmentRows(ctx, undone, cargo.ID, rowsOf(c.ID, 5)))
 	check("у карго кодов нет", cargo.ID, c.ID, 5, 0, nil, 0)
+}
+
+// Причина возврата на складе карго: недостача — видна; дослал часть кодов — не видна; отозвал досланное — видна снова;
+// досланную приняли — не видна. Приёмку отменили и отклонили — видна причина отказа; пока передача снова ждёт — нет.
+func TestMarkingCargoStockReturnedResent(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	client, cargo, importer := f.user("client", "", RoleClient), f.user("cargo", "", RoleCargo), f.user("importer", "", RoleImporter)
+	a := f.order(client.ID, true, map[int]int{5: 4, 6: 2})
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(name string, row, atCargo int, note string, count int) { // note "" — возврата нет
+		t.Helper()
+		time.Sleep(20 * time.Millisecond) // часы Windows идут шагами: следующее — позже
+		rows, err := repo.MarkingCargoStock(ctx, cargo.ID)
+		must(err)
+		i := slices.IndexFunc(rows, func(r MarkingCargoStockRow) bool { return r.FileID == a.ID && r.SourceRow == row })
+		if i < 0 {
+			t.Fatalf("%s: строки %d нет", name, row)
+		}
+		got := MarkingReturned{}
+		if rows[i].Returned != nil {
+			got = *rows[i].Returned
+		}
+		if rows[i].AtCargo != atCargo || got.Note != note || got.Count != count {
+			t.Errorf("%s: у карго %d, возврат %q (%d); ждали %d, %q (%d)", name, rows[i].AtCargo, got.Note, got.Count, atCargo, note, count)
+		}
+	}
+	must(repo.AcceptMarkingShipment(ctx, f.ship(client.ID, cargo.ID, item(a.ID, 5, 4), item(a.ID, 6, 2)), cargo.ID))
+
+	short := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 4))
+	must(repo.AcceptMarkingImporterShipment(ctx, short, importer.ID, 4, []MarkingShipmentMissing{
+		{FileID: a.ID, SourceRow: 5, Boxes: []string{"1-004-002"}, Codes: a.codes[5][1:]}}, "нет коробки"))
+	check("недостача", 5, 3, "нет коробки", 3)
+	f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 1))
+	check("дослана часть", 5, 2, "", 0)
+	must(repo.RecallMarkingImporterShipmentRows(ctx, cargo.ID, rowsOf(a.ID, 5)))
+	check("досланная отозвана", 5, 3, "нет коробки", 3)
+	must(repo.AcceptMarkingImporterShipment(ctx, f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 1)), importer.ID, 0, nil, ""))
+	check("досланная принята", 5, 2, "", 0)
+
+	undone := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 6, 2))
+	must(repo.AcceptMarkingImporterShipment(ctx, undone, importer.ID, 0, nil, ""))
+	must(repo.UndoMarkingImporterShipment(ctx, undone, importer.ID))
+	check("приёмка отменена", 6, 0, "", 0)
+	must(repo.RejectMarkingImporterShipment(ctx, undone, importer.ID, 2, "привезли не то"))
+	check("отклонена после отмены", 6, 2, "привезли не то", 2)
 }

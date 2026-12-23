@@ -8,6 +8,7 @@ import { GoodsCalculationInput, GoodsCalculationResult, GoodsEstimateSummary, Go
 import { goodsEstimatesApi } from '../goodsEstimatesApi'
 import { CalculatorActivity, GoodsMapping } from '../types'
 import { draftSnapshot, emptyParams, ensureItemIds, FILE_KEY, goodsPhotoStore, ITEMS_KEY, LOCAL_UPDATED_KEY, normalizeParams, PARAMS_KEY, RESULT_KEY, storageKey, storedItems, storedParams, storedResult } from '../lib/draftStorage'
+import { isPlaceholderRow, rowsReady } from '../lib/importedRows'
 import { emptyMapping, mappingFieldOptions, upgradeLegacyMapping } from '../lib/importMapping'
 import { lookupNomenclature, withNomenclatureRates } from '../lib/nomenclatureRates'
 import { requestErrorMessage } from '../lib/requestErrorMessage'
@@ -50,7 +51,7 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, ensureName, heade
   const localUpdatedStorageKey = storageKey(LOCAL_UPDATED_KEY, estimateId)
   const [params, setParams] = useState<GoodsParams>(() => storedParams(estimateId))
   const [items, setItems] = useState<GoodsItemInput[]>(() => storedItems(estimateId))
-  const [step, setStep] = useState<1 | 2 | 3>(() => storedResult(estimateId) ? 3 : storedItems(estimateId).length > 0 ? 2 : 1)
+  const [step, setStep] = useState<1 | 2 | 3>(() => storedResult(estimateId) ? 3 : rowsReady(storedItems(estimateId)) ? 2 : 1)
   const [result, setResult] = useState<GoodsCalculationResult | null>(() => storedResult(estimateId))
   // Вид таблиц: каждая смета открывается компактной и без «всех колонок»; выбор живёт, пока открыта эта смета.
   const [compact, setCompact] = useState(true)
@@ -157,7 +158,7 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, ensureName, heade
         setItems(mergeStoredPhotos(restoredItems, storedPhotos))
         setResult(draft.result ?? null)
         if (draft.result) setReviewCheck(checkFromResult(estimateId, restoredItems, draft.result))
-        setStep(draft.result ? 3 : Array.isArray(draft.input?.items) && draft.input.items.length > 0 ? 2 : 1)
+        setStep(draft.result ? 3 : rowsReady(restoredItems) ? 2 : 1)
         setStorageNotice(savedAtText(draft.updatedAt))
       } else {
         setItems((current) => mergeStoredPhotos(current, storedPhotos))
@@ -342,7 +343,7 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, ensureName, heade
     setPreviousBulkResult(null)
     setResult(null)
     setItems((current) => current.map((item) => ({ ...item, pricePerPair: item.sourcePricePerPair ?? '' })))
-    setStep(2)
+    setStep(rowsReady(items) ? 2 : 1)
   }
 
   // ТС по инвойсу, по ИТП (касса = нетто × ИТП, стоимость строк подбирается по нетто под кассу), по ИТС (ИТС строки × нетто) или по СУР, ИТП, вес, снижение и страна СУР: хранятся в параметрах
@@ -408,9 +409,8 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, ensureName, heade
   const includedCount = items.filter((item) => !item.excluded).length
   // После перезагрузки файла в браузере нет — имя берём из сохранённой сметы.
   const sourceFileName = excel.selectedFile?.name ?? sourceSnapshot?.filename ?? ''
-  const hasSource = excel.headers.length > 0 || items.length > 0
   const resultStep = step === 3 && Boolean(result)
-  const calculatorStepper = <CalculatorStepper step={step} setStep={setStep} items={items} result={result} params={params} reviewCheck={reviewCheck} hasSource={hasSource} />
+  const calculatorStepper = <CalculatorStepper step={step} setStep={setStep} items={items} result={result} params={params} reviewCheck={reviewCheck} />
   // Пока смета не загружена с сервера, правки некуда положить: ответ сервера заменил бы строки,
   // добавленные до него (на Render после простоя ответ идёт около минуты). Шапку сметы не
   // показываем: после загрузки её рисует этап, и открытая форма названия закрылась бы.
@@ -435,7 +435,8 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, ensureName, heade
         selectedFileAvailable={Boolean(excel.selectedFile)}
         mappingFieldOptions={mappingFieldOptions}
         upload={async (file) => { if (await ensureName(file.name, 'Сохранить и загрузить')) await excel.upload(file) }}
-        addEmptyRow={() => { addEmptyRow(); setStep(2) }}
+        // Заготовки файла без колонок на этап проверки не переносим.
+        addEmptyRow={() => { setItems((current) => current.filter((item) => !isPlaceholderRow(item))); addEmptyRow(); setStep(2) }}
         setSheet={excel.setSheet}
         reparseSelectedSheet={excel.reparseSelectedSheet}
         mappedFieldForHeader={mappedFieldForHeader}

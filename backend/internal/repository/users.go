@@ -71,8 +71,8 @@ func (r *Repository) EstimateCountsByUser(ctx context.Context) (map[int64]int64,
 	return counts, nil
 }
 
-// MarkingCodesHeldError — удалить сотрудника нельзя: за ним Count кодов маркировки, которые после удаления застряли бы
-// (markingCodesHeld).
+// MarkingCodesHeldError — удалить сотрудника или сменить ему роль нельзя: за ним Count кодов маркировки, которые после
+// этого застряли бы (markingCodesHeld).
 type MarkingCodesHeldError struct{ Count int64 }
 
 func (e *MarkingCodesHeldError) Error() string {
@@ -80,7 +80,7 @@ func (e *MarkingCodesHeldError) Error() string {
 }
 
 // markingCodesHeld — в транзакции tx, где сотрудник id уже под FOR UPDATE: за ним есть коды маркировки —
-// *MarkingCodesHeldError с их числом. Роль не важна: её могли сменить перед удалением. Как логист — принятые им и ещё не
+// *MarkingCodesHeldError с их числом. Удаление (from и to — "") — роль не важна: её могли сменить раньше. Как логист — принятые им и ещё не
 // принятые импортёром (ждущие его приёмки отказ вернёт логисту), как импортёр — принятые им и ещё не у клиента
 // (markingHanded; ждущие приёмки клиентом отказ вернёт импортёру). Как владелец кодов заказа (markingHolder: клиент или
 // поставщик) — ещё не отправленные и ждущие приёмки логистом, кто бы их ни отправил (отказ вернёт их ему). Клиентом его заказа
@@ -96,8 +96,12 @@ func (e *MarkingCodesHeldError) Error() string {
 // Владелец кодов: выдачу кодов, открытие заказа и отправку логисту держат его заказы, заблокированные в DeleteUser,
 // назначение его клиентом заказа — его FOR UPDATE (внешний ключ). Передачи его заказов не блокируются: ждущий
 // код и код, возвращённый отказом, недостачей или отзывом, — оба в счёте, а незаконченная приёмка даст лишь отказ в удалении.
+// Смена роли (UpdateUser) from на to — блокировки те же, но в счёте только то, чем он распоряжается в роли from и потеряет в
+// to: принятое логистом — только у логиста, импортёром — только у импортёра (оставшееся от прежней роли не держит: иначе её
+// было бы не вернуть), коды заказов — у клиента и поставщика; между этими двумя ролями созданные им заказы остаются за ним
+// (markingHolder), а заказы сотрудников, где он клиент, — нет.
 // ponytail: OR по разным таблицам — просмотр всех кодов; два запроса по индексам передач, если удаление станет медленным.
-func markingCodesHeld(tx *gorm.DB, id int64) error {
+func markingCodesHeld(tx *gorm.DB, id int64, from, to string) error {
 	for _, own := range []string{"marking_shipments WHERE cargo_id", "marking_importer_shipments WHERE importer_id"} {
 		var locked []int64
 		if err := tx.Raw(`SELECT id FROM `+own+` = ? AND status = ? ORDER BY id FOR UPDATE`, id, MarkingShipmentSent).Scan(&locked).Error; err != nil {
@@ -109,21 +113,33 @@ func markingCodesHeld(tx *gorm.DB, id int64) error {
 		LEFT JOIN marking_shipments s ON s.id = c.shipment_id
 		LEFT JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id
 		LEFT JOIN marking_client_shipments k ON k.id = c.client_shipment_id
-		WHERE (s.cargo_id = ? AND s.cargo_deleted_name IS NULL AND (c.cargo_accepted OR s.status = ?)
+		WHERE (? AND s.cargo_id = ? AND s.cargo_deleted_name IS NULL AND (c.cargo_accepted OR s.status = ?)
 				AND (c.importer_shipment_id IS NULL OR i.status = ?))
-			OR (i.importer_id = ? AND i.importer_deleted_name IS NULL AND i.status = ? AND NOT (`+markingHanded+`))
+			OR (? AND i.importer_id = ? AND i.importer_deleted_name IS NULL AND i.status = ? AND NOT (`+markingHanded+`))
 			OR (c.file_id IN (SELECT f.id FROM marking_files f
-					WHERE (f.created_by = ? OR f.client_id = ?) AND `+markingHolder+` = ?
+					WHERE (f.created_by = ? OR f.client_id = ?) AND `+markingHolder+` = ? AND NOT (? AND f.created_by = ?)
 						AND NOT EXISTS (SELECT 1 FROM users o WHERE o.id = f.client_id AND o.id <> ? AND o.role = '`+RoleClient+`'))
 				AND (c.shipment_id IS NULL OR (s.status = ? AND NOT c.cargo_accepted)))`,
-		id, MarkingShipmentAccepted, MarkingShipmentSent, id, MarkingShipmentAccepted, MarkingShipmentAccepted,
-		id, id, id, id, MarkingShipmentSent).Scan(&count).Error; err != nil {
+		from == "" || from == RoleCargo, id, MarkingShipmentAccepted, MarkingShipmentSent,
+		from == "" || from == RoleImporter, id, MarkingShipmentAccepted, MarkingShipmentAccepted,
+		id, id, id, OrderAuthorRole(to), id, id, MarkingShipmentSent).Scan(&count).Error; err != nil {
 		return fmt.Errorf("count user marking codes: %w", err)
 	}
 	if count > 0 {
 		return &MarkingCodesHeldError{Count: count}
 	}
 	return nil
+}
+
+// lockUserMarkingFiles — в транзакции tx блокирует заказы маркировок сотрудника id (удаление и смена роли) по id, как
+// CreateMarkingShipment: UPDATE в DeleteUser взял бы их в порядке обхода, и одновременная передача из нескольких его
+// заказов могла бы ждать его по кругу. Заказы, где он клиент или импортёр, — тоже: удаление сотрудника обнулит их ссылки
+// (ON DELETE SET NULL) уже после накладных клиентам, и одновременные удаления клиента и импортёра одного заказа ждали бы
+// друг друга.
+func lockUserMarkingFiles(tx *gorm.DB, id int64) error {
+	var locked []int64
+	return tx.Raw(`SELECT id FROM marking_files WHERE created_by = ? OR client_id = ? OR assignee_id = ? ORDER BY id FOR NO KEY UPDATE`, id, id, id).
+		Scan(&locked).Error
 }
 
 // DeleteUser удаляет сотрудника в одной транзакции. За ним коды маркировки, которые ещё не переданы дальше
@@ -153,13 +169,7 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 				}
 			}
 		}
-		// Заказы маркировок сотрудника — блокировкой по id, как CreateMarkingShipment: UPDATE ниже взял бы их в порядке
-		// обхода, и одновременная передача из нескольких его заказов могла бы ждать его по кругу. Заказы, где он клиент или
-		// импортёр, — тоже: удаление сотрудника обнулит их ссылки (ON DELETE SET NULL) уже после накладных клиентам, и
-		// одновременные удаления клиента и импортёра одного заказа ждали бы друг друга.
-		var lockedFiles []int64
-		if err := tx.Raw(`SELECT id FROM marking_files WHERE created_by = ? OR client_id = ? OR assignee_id = ? ORDER BY id FOR NO KEY UPDATE`, id, id, id).
-			Scan(&lockedFiles).Error; err != nil {
+		if err := lockUserMarkingFiles(tx, id); err != nil {
 			return err
 		}
 		// Сотрудник — под FOR UPDATE раньше его передач, как в UpdateUser: одновременные отправка ему (CreateMarkingShipment)
@@ -169,7 +179,7 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 		if err := tx.Raw(`SELECT id FROM users WHERE id = ? FOR UPDATE`, id).Scan(&lockedUser).Error; err != nil {
 			return err
 		}
-		if err := markingCodesHeld(tx, id); err != nil {
+		if err := markingCodesHeld(tx, id, "", ""); err != nil {
 			return err
 		}
 		// Файлы маркировок видит только загрузивший: без передачи они стали бы ничьими (created_by NULL) и недоступными.
@@ -256,7 +266,10 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 	return moved, err
 }
 
-// UpdateUser changes only the given columns (role, name, email, password_hash, disabled_at). Карго, которого этим
+// UpdateUser changes only the given columns (role, name, email, password_hash, disabled_at). Смена роли, когда за
+// сотрудником в прежней роли коды маркировки, которых он в новой лишится (markingCodesHeld), — *MarkingCodesHeldError,
+// ничего не изменено: он не увидит их и не передаст дальше; блокировки — как в DeleteUser (заказы, потом сотрудник, потом его передачи). Ждущие его
+// приёмки передачи — не за ним и смене роли не мешают. Отключить можно всегда. Карго, которого этим
 // заблокировали или лишили роли cargo, той же транзакцией теряет ждущие приёмки передачи: они отклоняются, коды
 // возвращаются на склад клиента (rejectCargoShipments); импортёр так же теряет ждущие приёмки передачи от карго — их
 // коды возвращаются к карго (rejectImporterShipments); клиент — накладные от импортёра, коды — импортёру
@@ -268,6 +281,12 @@ func (r *Repository) UpdateUser(ctx context.Context, id int64, changes map[strin
 	changes["updated_at"] = time.Now().UTC()
 	var user User
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		role, changesRole := changes["role"].(string)
+		if changesRole {
+			if err := lockUserMarkingFiles(tx, id); err != nil {
+				return err
+			}
+		}
 		var before User
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&before, id).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -275,6 +294,11 @@ func (r *Repository) UpdateUser(ctx context.Context, id int64, changes map[strin
 		}
 		if err != nil {
 			return err
+		}
+		if changesRole && role != before.Role {
+			if err := markingCodesHeld(tx, id, before.Role, role); err != nil {
+				return err
+			}
 		}
 		if err := tx.Model(&User{}).Where("id = ?", id).Updates(changes).Error; err != nil {
 			return err

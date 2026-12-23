@@ -84,6 +84,90 @@ func (s *Service) Cargos(ctx context.Context) ([]repository.MarkingCargo, error)
 	return s.files.MarkingCargos(ctx)
 }
 
+// ActingClient — от чьего имени (id клиента) пользователь userID с ролью role отмечает «Коды нанесены» и отправляет
+// логистике коды заказов fileIDs. Клиент и поставщик — всегда он сам, без запроса: заказ проверяет само действие по
+// владельцу кодов (MarkingFile.HolderID). Сотрудник — «за клиента»: заказ создал сотрудник, коды ведёт клиент заказа, а
+// войти сам он не может (ClientNoLogin); действует администратор, автор заказа или импортёр, за которым отправленный
+// заказ закреплён. Заказа нет или он чужой — repository.ErrNotFound; свой, но действовать за клиента нельзя (он входит
+// сам, маркировки ему ещё не открыты), — ForbiddenError; заказов нет, слишком много или клиенты у них разные — ошибка
+// проверки. Вызывать до lockClient: замок — по id клиента.
+func (s *Service) ActingClient(ctx context.Context, userID int64, role string, fileIDs []int64) (int64, error) {
+	if repository.OrderAuthorRole(role) {
+		return userID, nil
+	}
+	ids := slices.Compact(slices.Sorted(slices.Values(fileIDs)))
+	switch {
+	case len(ids) == 0:
+		return 0, &service.ValidationError{Field: "items", Message: "Выберите строки"}
+	case len(ids) > maxShipmentItems:
+		return 0, &service.ValidationError{Field: "items", Message: fmt.Sprintf("Слишком много строк за раз: больше %d", maxShipmentItems)}
+	}
+	var client int64
+	for _, id := range ids {
+		access, err := s.files.MarkingFileAccess(ctx, id)
+		if err != nil {
+			return 0, err
+		}
+		leads := role == repository.RoleImporter && access.Sent && access.Assignee != nil && *access.Assignee == userID
+		switch {
+		case role != repository.RoleAdmin && access.Owner != userID && !leads:
+			return 0, repository.ErrNotFound
+		case repository.OrderAuthorRole(access.OwnerRole) || !access.ClientNoLogin:
+			return 0, &ForbiddenError{Message: "Коды этого заказа отмечает и отправляет логистике сам клиент"}
+		case access.Holder == nil:
+			return 0, &ForbiddenError{Message: "Сначала откройте маркировки клиенту"}
+		case client != 0 && *access.Holder != client:
+			return 0, &service.ValidationError{Field: "items", Message: "Заказы разных клиентов отправьте разными накладными"}
+		}
+		client = *access.Holder
+	}
+	return client, nil
+}
+
+// WaybillUser — от чьего имени пользователь userID с ролью role смотрит накладную передачи id (ShipmentWaybillXLSX): клиент,
+// поставщик и логист — он сам; администратор — отправитель; другой сотрудник — отправитель, если действует за него
+// (ActingClient) по всем ещё существующим заказам накладной: в файле — коды их всех, а у удалённого заказа кодов нет
+// (заказ с кодами в передаче не удалить). Иначе — ошибки ActingClient; нет передачи или ни одного её заказа —
+// repository.ErrNotFound.
+func (s *Service) WaybillUser(ctx context.Context, id, userID int64, role string) (int64, error) {
+	if repository.OrderAuthorRole(role) || role == repository.RoleCargo {
+		return userID, nil
+	}
+	shipment, err := s.files.MarkingShipment(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	if role == repository.RoleAdmin {
+		return shipment.ClientID, nil
+	}
+	items, err := shipmentItems(shipment)
+	if err != nil {
+		return 0, fmt.Errorf("read marking shipment items: %w", err)
+	}
+	files := map[int64]bool{}
+	for _, item := range items {
+		files[item.FileID] = true
+	}
+	var ids []int64
+	for file := range files {
+		// ErrNotFound здесь — заказа нет; у чужого заказа ошибки нет, на нём откажет ActingClient.
+		switch _, err := s.files.MarkingFileAccess(ctx, file); {
+		case err == nil:
+			ids = append(ids, file)
+		case !errors.Is(err, repository.ErrNotFound):
+			return 0, err
+		}
+	}
+	if len(ids) == 0 {
+		return 0, repository.ErrNotFound
+	}
+	client, err := s.ActingClient(ctx, userID, role, ids)
+	if err == nil && client != shipment.ClientID {
+		err = repository.ErrNotFound
+	}
+	return client, err
+}
+
 // shipmentRequestKey — ключ запроса передачи: 1–64 латинских букв, цифр, «_» и «-».
 var shipmentRequestKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
@@ -443,10 +527,10 @@ func (s *Service) cargoShipmentItems(ctx context.Context, shipments []repository
 	return nil
 }
 
-// FileShipments — передачи со строками заказа id для администратора, новые сверху, с отклонёнными: в том же виде, что
-// клиенту (clientShipment), но items — только позиции этого заказа, codeCount — их коды. Заказа нет —
+// FileShipments — передачи со строками заказа id, новые сверху, с отклонёнными: администратору (clientID 0) — все,
+// действующему за клиента (ActingClient) — только передачи этого клиента clientID; в виде OrderShipment. Заказа нет —
 // repository.ErrNotFound.
-func (s *Service) FileShipments(ctx context.Context, id int64) ([]repository.MarkingShipment, error) {
+func (s *Service) FileShipments(ctx context.Context, id, clientID int64) ([]repository.MarkingShipment, error) {
 	if _, err := s.files.MarkingFileCheckState(ctx, id); err != nil {
 		return nil, err
 	}
@@ -454,27 +538,38 @@ func (s *Service) FileShipments(ctx context.Context, id int64) ([]repository.Mar
 	if err != nil {
 		return nil, err
 	}
+	if clientID != 0 {
+		shipments = slices.DeleteFunc(shipments, func(shipment repository.MarkingShipment) bool { return shipment.ClientID != clientID })
+	}
 	for i := range shipments {
-		all, err := shipmentItems(shipments[i])
-		if err != nil {
-			return nil, fmt.Errorf("read marking shipment items: %w", err)
+		if shipments[i], err = OrderShipment(shipments[i], []int64{id}); err != nil {
+			return nil, err
 		}
-		var items []repository.MarkingShipmentItem
-		count := 0
-		for _, item := range all {
-			if item.FileID == id {
-				items = append(items, item)
-				count += item.Count
-			}
-		}
-		encoded, err := json.Marshal(items)
-		if err != nil {
-			return nil, fmt.Errorf("encode marking shipment items: %w", err)
-		}
-		shipments[i] = clientShipment(shipments[i])
-		shipments[i].Items, shipments[i].CodeCount = encoded, count
 	}
 	return shipments, nil
+}
+
+// OrderShipment — передача для сотрудника: в том же виде, что клиенту (clientShipment), но items — только позиции заказов
+// files (в передаче клиента могут быть и заказы других сотрудников), codeCount — их коды.
+func OrderShipment(shipment repository.MarkingShipment, files []int64) (repository.MarkingShipment, error) {
+	all, err := shipmentItems(shipment)
+	if err != nil {
+		return repository.MarkingShipment{}, fmt.Errorf("read marking shipment items: %w", err)
+	}
+	items, count := []repository.MarkingShipmentItem{}, 0
+	for _, item := range all {
+		if slices.Contains(files, item.FileID) {
+			items = append(items, item)
+			count += item.Count
+		}
+	}
+	encoded, err := json.Marshal(items)
+	if err != nil {
+		return repository.MarkingShipment{}, fmt.Errorf("encode marking shipment items: %w", err)
+	}
+	shipment = clientShipment(shipment)
+	shipment.Items, shipment.CodeCount = encoded, count
+	return shipment, nil
 }
 
 // clientShipment — передача для ответа клиенту: у удалённого карго (CargoDeleted) cargo_id — администратор-наследник,

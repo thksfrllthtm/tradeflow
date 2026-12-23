@@ -16,19 +16,19 @@ import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
 import { navigate, parseRoute, paths, useSearch } from '@/shared/router/router'
 import { Role, User } from '@/shared/types/user'
-import { BillPage, DecisionSide } from './BillPage'
+import { BillPage, DecisionBill, DecisionSide, acceptQuestion } from './BillPage'
 import { clientShipmentsApi } from './clientShipmentsApi'
 import { importerShipmentsApi } from './importerShipmentsApi'
 import { PAGE_SIZE, Pager, createdText, percent } from './MarkingListPage'
 import { orderMatches } from './markingList'
 import { Bill, ShipmentStatus, itemState, shipmentsApi } from './shipmentsApi'
 import { ShipmentBadge } from './stock/ShipmentBadge'
-import { cargoLabel, codesText, filesText, importerLabel, reasonText, rowsText } from './stock/stockModel'
+import { cargoLabel, filesText, importerLabel, reasonText, rowsText } from './stock/stockModel'
 import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
 
 // who — отправитель накладной: столбец, поиск и подробности.
-type SideBill = Bill & { who: string }
+type SideBill = DecisionBill & { who: string }
 type Tab = 'all' | ShipmentStatus
 
 // Адрес: ?status=<sent|accepted|rejected> — вкладка, ?id=<накладная> — её подробности; неверное значение — как без него.
@@ -118,8 +118,7 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
 
   async function accept(bill: Bill) {
     if (!decision) return
-    if (!(await ask({ title: `Принять накладную № ${bill.id}?`, action: 'Принять',
-      text: `${rowsText(bill.items.length)}, ${codesText(bill.codeCount)}. Если приехало не всё — откройте накладную.` }))) return
+    if (!(await ask(acceptQuestion(bill)))) return
     setAccepting(bill.id); setError('')
     try {
       // Число кодов сервер сверяет со своим: накладную успели изменить или решить — 409.

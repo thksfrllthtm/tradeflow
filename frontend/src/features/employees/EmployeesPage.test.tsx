@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ConfirmProvider } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { User } from '@/shared/types/user'
 import { Employee, employeesApi } from './employeesApi'
 import { EmployeesPage } from './EmployeesPage'
@@ -66,5 +67,49 @@ describe('EmployeesPage, доступ к разделам', () => {
     fireEvent.click(within(row).getByRole('button', { name: 'Изменить' }))
     fireEvent.click(within(row).getByRole('button', { name: 'Сохранить' }))
     await waitFor(() => expect(employeesApi.update).toHaveBeenCalledWith(2, { name: 'Сотрудник 2', email: 'user2@example.com' }))
+  })
+})
+
+describe('EmployeesPage, смена роли и блокировка', () => {
+  const PENDING = 'Накладные, которые ждут приёмки этим сотрудником, отклонятся, а коды вернутся отправителю.'
+  const roleOf = async (id: number) => await screen.findByLabelText(`Роль user${id}@example.com`) as HTMLSelectElement
+  const open = () => render(<ConfirmProvider><EmployeesPage user={admin} onLogout={() => {}} /></ConfirmProvider>)
+  beforeEach(() => { vi.mocked(employeesApi.list).mockResolvedValue([employee(2, 'importer'), employee(3, 'invoicer')]) })
+
+  it('роль меняется после подтверждения (старая → новая, накладные); отказ — прежняя роль и запроса нет', async () => {
+    vi.mocked(employeesApi.update).mockResolvedValue(employee(2, 'cargo'))
+    open()
+    fireEvent.change(await roleOf(2), { target: { value: 'cargo' } })
+    let box = within(screen.getByRole('dialog', { name: 'Сменить роль Сотрудник 2: «Импортёр» → «Логистика»?' }))
+    expect(box.getByText(PENDING)).toBeTruthy()
+    fireEvent.click(box.getByRole('button', { name: 'Отмена' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect((await roleOf(2)).value).toBe('importer')
+    expect(employeesApi.update).not.toHaveBeenCalled()
+
+    fireEvent.change(await roleOf(2), { target: { value: 'cargo' } })
+    box = within(screen.getByRole('dialog'))
+    fireEvent.click(box.getByRole('button', { name: 'Сменить роль' }))
+    await waitFor(() => expect(employeesApi.update).toHaveBeenCalledWith(2, { role: 'cargo' }))
+    await waitFor(async () => expect((await roleOf(2)).value).toBe('cargo'))
+  })
+
+  it('сервер отказал (за сотрудником коды) — его сообщение, роль прежняя', async () => {
+    vi.mocked(employeesApi.update).mockRejectedValue(Object.assign(new Error('За сотрудником числятся коды маркировки'), { status: 400 }))
+    open()
+    fireEvent.change(await roleOf(2), { target: { value: 'invoicer' } })
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Сменить роль' }))
+    expect(await screen.findByText('За сотрудником числятся коды маркировки')).toBeTruthy()
+    expect((await roleOf(2)).value).toBe('importer')
+  })
+
+  it('«Заблокировать» предупреждает о накладных только у тех, кто их принимает', async () => {
+    open()
+    for (const [id, warned] of [[2, true], [3, false]] as const) {
+      fireEvent.click(within(await rowOf(`user${id}@example.com`)).getByRole('button', { name: 'Заблокировать' }))
+      const box = within(screen.getByRole('dialog'))
+      expect(box.queryByText(PENDING) !== null).toBe(warned)
+      fireEvent.click(box.getByRole('button', { name: 'Отмена' }))
+    }
   })
 })

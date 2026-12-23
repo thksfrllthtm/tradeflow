@@ -48,7 +48,8 @@ type MarkingClientShipment struct {
 func (MarkingClientShipment) TableName() string { return "marking_client_shipments" }
 
 // lockMarkingOrderClients — в транзакции tx по id заказов из items их действующие клиенты (marking_files.client_id, а не
-// создатель); клиента у заказа нет или он не действующий клиент (удалён, отключён, сменил роль) — заказа в карте нет.
+// создатель); клиента у заказа нет, он уже не клиент (удалён, сменил роль) или без входа (markingNoLogin: принять
+// накладную некому) — заказа в карте нет.
 //
 // Клиенты — KEY SHARE до конца транзакции, по id: одновременное отключение, смена роли или удаление (UpdateUser,
 // DeleteUser — FOR UPDATE на сотрудника) либо закончилось раньше — клиент здесь не найден, либо ждёт этой передачи и
@@ -70,7 +71,7 @@ func lockMarkingOrderClients(tx *gorm.DB, items []MarkingShipmentItem) (map[int6
 		ids = append(ids, order.ClientID)
 	}
 	var active []int64
-	if err := tx.Raw(`SELECT id FROM users WHERE id IN ? AND role = ? AND disabled_at IS NULL ORDER BY id FOR KEY SHARE`, ids, RoleClient).
+	if err := tx.Raw(`SELECT u.id FROM users u WHERE u.id IN ? AND u.role = ? AND NOT `+markingNoLogin("u")+` ORDER BY u.id FOR KEY SHARE`, ids, RoleClient).
 		Scan(&active).Error; err != nil {
 		return nil, fmt.Errorf("lock marking clients: %w", err)
 	}
@@ -247,11 +248,12 @@ func rejectClientShipments(tx *gorm.DB, clientID int64, note string) error {
 }
 
 // markingReturnedByClient — по строке заказа (Count 0), что вернул клиент импортёру importerID: последний по времени
-// решения возврат строки — отклонена вся накладная, позиция или часть её коробок (Missing). В отличие от
-// markingReturned, другие накладные строки, отправленные до этого решения (ждут или приняты), его не скрывают: строку
-// передают частями. Не в счёт, если после решения строка передана снова или импортёр заново принял её от карго.
-// «Передана снова» — по кодам: у отозванной накладной handover_id обнулён (операция остаётся, возврат снова виден), а
-// новая накладная, вернувшая все коды строки, сама и есть последний возврат.
+// решения возврат строки — отклонена вся накладная, позиция или часть её коробок (Missing). Как в markingReturned,
+// другие накладные строки, отправленные до этого решения (ждут или приняты), его не скрывают: строку передают частями.
+// Не в счёт, если после решения строка передана снова. «Передана снова» — по кодам: у отозванной накладной handover_id
+// обнулён (операция остаётся, возврат снова виден), а новая накладная, вернувшая все коды строки, сама и есть последний
+// возврат. Возвращённые коды до новой передачи — у импортёра: они в обороте, отменить их приёмку нельзя, — поэтому
+// принятые им от карго позже другие коды строки возврат не скрывают.
 // ponytail: снимки всех накладных импортёра на каждый запрос склада, как markingReturned.
 func (r *Repository) markingReturnedByClient(ctx context.Context, importerID int64) (map[MarkingShipmentRow]*MarkingReturned, error) {
 	return markingReturnedRows(r.db.WithContext(ctx).Raw(`SELECT * FROM (SELECT DISTINCT ON ((e.item->>'fileId')::bigint, (e.item->>'sourceRow')::int)
@@ -262,11 +264,6 @@ func (r *Repository) markingReturnedByClient(ctx context.Context, importerID int
 		ORDER BY (e.item->>'fileId')::bigint, (e.item->>'sourceRow')::int, s.decided_at DESC, s.id DESC) AS l
 		WHERE NOT EXISTS (SELECT 1 FROM marking_codes c JOIN marking_importer_operations o ON o.id = c.handover_id
 			WHERE c.file_id = (l.item->>'fileId')::bigint AND c.source_row = (l.item->>'sourceRow')::int
-				AND o.importer_id = ? AND o.created_at > l.decided_at)
-		AND NOT EXISTS (SELECT 1 FROM marking_importer_shipments i
-			CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(i.items) = 'array' THEN i.items ELSE '[]' END) AS a(item)
-			WHERE i.importer_id = ? AND i.status = ? AND i.decided_at > l.decided_at
-				AND a.item->'fileId' = l.item->'fileId' AND a.item->'sourceRow' = l.item->'sourceRow'
-				AND COALESCE(a.item->>'status', '') <> ?)`, importerID, MarkingShipmentRejected, MarkingShipmentAccepted, MarkingShipmentRejected,
-		importerID, importerID, MarkingShipmentAccepted, MarkingShipmentRejected))
+				AND o.importer_id = ? AND o.created_at > l.decided_at)`, importerID, MarkingShipmentRejected, MarkingShipmentAccepted,
+		MarkingShipmentRejected, importerID))
 }

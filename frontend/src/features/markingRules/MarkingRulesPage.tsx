@@ -4,11 +4,12 @@ import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
 import { Button } from '@/shared/components/Button/Button'
+import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { EmptyRow } from '@/shared/components/EmptyState/EmptyState'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { errorMessage } from '@/shared/lib/errorMessage'
-import { paths } from '@/shared/router/router'
+import { BeforeNavigate, beforeNavigateEvent, paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { RuleGroup, RuleProfile, Rules, markingRulesApi } from './markingRulesApi'
 import '@/shared/styles/list-page.css'
@@ -64,6 +65,32 @@ export function MarkingRulesPage({ user, onLogout }: { user: User; onLogout: () 
   useEffect(() => {
     markingRulesApi.rules().then((rules) => setForm(toForm(rules))).catch((reason) => setError(errorMessage(reason))).finally(() => setLoading(false))
   }, [])
+
+  // Уход с несохранёнными правками — вопрос, как на странице заказа (MarkingPage): закрытие вкладки спрашивает браузер,
+  // переход, «Назад/Вперёд» и «Выйти» — мы; «Уйти» повторяет то же самое уже без слушателя.
+  const confirm = useConfirm()
+  useEffect(() => {
+    if (!dirty) return
+    let asked = false
+    const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    const beforeNavigate = async (event: Event) => {
+      event.preventDefault()
+      // Окно уже открыто — второго не нужно.
+      if (asked) return
+      asked = true
+      const leave = await confirm({ title: 'Уйти без сохранения?', text: 'Последние правки не сохранены и пропадут.', action: 'Уйти', danger: true })
+      asked = false
+      if (!leave) return
+      window.removeEventListener(beforeNavigateEvent, beforeNavigate)
+      ;(event as BeforeNavigate).detail.proceed()
+    }
+    window.addEventListener('beforeunload', beforeUnload)
+    window.addEventListener(beforeNavigateEvent, beforeNavigate)
+    return () => {
+      window.removeEventListener('beforeunload', beforeUnload)
+      window.removeEventListener(beforeNavigateEvent, beforeNavigate)
+    }
+  }, [dirty, confirm])
 
   const change = (next: Form) => { setForm(next); setDirty(true) }
   const changeRow = (index: number, patch: Partial<Row>) => form && change({ ...form, groups: form.groups.map((row, i) => i === index ? { ...row, ...patch } : row) })

@@ -19,7 +19,7 @@ type fakeEmployeeRepository struct {
 	nextID         int64
 	loggedOutUsers []int64
 	estimates      map[int64]int64
-	heldCodes      int64 // коды маркировки за сотрудником: удаление — *MarkingCodesHeldError
+	heldCodes      int64 // коды маркировки за сотрудником: удаление и смена роли — *MarkingCodesHeldError
 }
 
 func newFakeEmployees(users ...repository.User) *fakeEmployeeRepository {
@@ -69,6 +69,9 @@ func (f *fakeEmployeeRepository) CreateUserWithRole(_ context.Context, email, ha
 
 func (f *fakeEmployeeRepository) UpdateUser(_ context.Context, id int64, changes map[string]any) (repository.User, error) {
 	user := f.users[id]
+	if _, ok := changes["role"]; ok && f.heldCodes > 0 {
+		return repository.User{}, &repository.MarkingCodesHeldError{Count: f.heldCodes}
+	}
 	for key, value := range changes {
 		switch key {
 		case "name":
@@ -261,6 +264,21 @@ func TestDeleteEmployeeRefusesMarkingCodes(t *testing.T) {
 	}
 	if _, ok := repo.users[testInvoicer.ID]; !ok {
 		t.Fatal("сотрудник удалён")
+	}
+}
+
+func TestUpdateEmployeeRoleRefusesMarkingCodes(t *testing.T) {
+	repo := newFakeEmployees(testAdmin, testInvoicer)
+	repo.heldCodes = 120
+	employees := &EmployeeService{repository: repo}
+	_, err := employees.Update(context.Background(), testAdmin, testInvoicer.ID, EmployeeUpdate{Role: ptr(repository.RoleTranslator)})
+	want := "За сотрудником коды маркировки: 120. Сначала их нужно передать дальше. Пока можно отключить ему вход"
+	var validation *service.ValidationError
+	if !errors.As(err, &validation) || validation.Field != "role" || validation.Message != want {
+		t.Fatalf("отказ: %v", err)
+	}
+	if got, err := employees.Update(context.Background(), testAdmin, testInvoicer.ID, EmployeeUpdate{Disabled: ptr(true)}); err != nil || !got.Disabled {
+		t.Fatalf("отключение: %+v, %v", got, err)
 	}
 }
 

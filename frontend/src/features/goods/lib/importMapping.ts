@@ -1,6 +1,6 @@
 import { GoodsItemInput, GoodsParseRow } from '@/shared/types/goods'
 import { GoodsMapping } from '../types'
-import { excelPrice, imageDataUrl, mappedValue, rowId } from './excelColumns'
+import { excelPrice, mappedValue, rowId } from './excelColumns'
 import { lookupNomenclature, normalizeTnvedCode, withNomenclatureRates } from './nomenclatureRates'
 
 // Этап 1: сопоставление колонок Excel с полями строки и сборка строк сметы.
@@ -50,7 +50,10 @@ export function upgradeLegacyMapping(mapping: GoodsMapping & { name2?: string; n
   return { ...rest, data1: rest.data1 || name2 || '', data2: rest.data2 || name3 || '' }
 }
 
-export function buildGloveItems(rows: GoodsParseRow[], images: { sourceRow: number; data: string; mimeType: string }[], mapping: GoodsMapping, packageWeightKg: string, offset: number): GoodsItemInput[] {
+// Фото строки: url — data: из файла или ссылка хранилища (фото, уже сохранённое на сервере).
+export type RowImage = { sourceRow: number; url: string }
+
+export function buildGloveItems(rows: GoodsParseRow[], images: RowImage[], mapping: GoodsMapping, packageWeightKg: string, offset: number): GoodsItemInput[] {
   const included = rows.filter((row) => row.included)
   const items = included.map((row, index): GoodsItemInput => {
     const name = mappedValue(row.values, mapping.name)
@@ -73,7 +76,7 @@ export function buildGloveItems(rows: GoodsParseRow[], images: { sourceRow: numb
       coefficient: '', deliveryUsd: '', deliveryManual: false, deliveryIncluded: false, excluded: false,
       deliveryAlreadyInCost: false,
       pricePerPair: price, sourcePricePerPair: price, costInput: cost, costCurrency: cost ? 'USD' : '', extraExpenses: '', customsValueDirectKzt: '',
-      photoUrl: imageDataUrl(rowImages[0]), photoUrls: rowImages.map(imageDataUrl),
+      photoUrl: rowImages[0]?.url ?? '', photoUrls: rowImages.map((image) => image.url),
     }
   })
   return foldSetRows(included, items, mapping)

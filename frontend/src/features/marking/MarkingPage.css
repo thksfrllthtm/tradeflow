@@ -58,7 +58,7 @@
 .mk-more-menu .menu-item.danger:hover:not(:disabled), .mk-more-menu .menu-item.danger:focus-visible { border-color: var(--tf-error-border); background: var(--tf-error-bg); }
 .mk-more-menu .menu-item:disabled { border-style: dashed; }
 .mk-more-menu .menu-item > svg { margin-top: 1px; }
-.mk-more-menu .mk-more-text { display: flex; flex-direction: column; gap: 2px; }
+.mk-more-text { display: flex; flex-direction: column; gap: 2px; }
 
 .mk-status-line { margin: 0; padding: 12px 16px; border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text-2); font-size: var(--fs-base); }
 /* Как вставить скопированное на сайт: шаги списком, крестик справа вверху. */
@@ -289,6 +289,8 @@ table.sheet.mk-table tbody tr.mk-spacer > td { padding: 0; border: 0; background
 .mk-table.mk-has-marks { --mk-box-w: 104px; --mk-marks-w: 96px; }
 /* У строки владельца, ждущей приёмки, — четвёртая кнопка «Убрать из накладной»; у логиста — «Вернуть от импортёра». */
 .mk-table.mk-has-recall { --mk-ops-w: 152px; }
+/* Импортёр действует за клиента без входа и держит коды — к кнопкам владельца ещё «Ввести в оборот» и «Передать клиенту». */
+.mk-table.mk-act-both { --mk-ops-w: 224px; }
 .mk-table .mk-pick-box { width: 16px; height: 16px; margin: 0 8px 0 0; vertical-align: middle; cursor: pointer; }
 .mk-table .mk-pick-box:focus-visible { outline: 2px solid var(--tf-green); outline-offset: 1px; }
 .mk-table th:first-child, .mk-table td.mk-row-no { position: sticky; left: 0; box-sizing: border-box; width: var(--mk-no-w); min-width: var(--mk-no-w); max-width: var(--mk-no-w); white-space: nowrap; box-shadow: inset -1px 0 0 var(--tf-border-inner); }

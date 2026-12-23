@@ -190,7 +190,9 @@ func shipState(repo *markingRepository) string {
 }
 
 // Права на 7 маршрутов склада и передач: клиенту — склад, карго, отправка, передача по ключу (здесь ключа нет — 404) и
-// список; карго — список, принять, отклонить; импортеру, модератору, администратору, инвойсеру и чужой из двух ролей — 403, данные не меняются; без входа — 401.
+// список; карго — список, принять, отклонить; импортеру, модератору и администратору — список логистов, а заказ клиента,
+// который входит сам, они не отправляют (403, чужой — 404; за клиента без входа — TestMarkingStaffActsForClient); инвойсеру и
+// чужой из двух ролей — 403, данные не меняются; без входа — 401.
 func TestMarkingShipmentRoutesAccess(t *testing.T) {
 	routes := []struct {
 		method, path, body string
@@ -199,7 +201,7 @@ func TestMarkingShipmentRoutesAccess(t *testing.T) {
 		accepted           bool // передача 1 перед запросом принята
 	}{
 		{http.MethodGet, "/api/marking/stock", "", []string{repository.RoleClient}, http.StatusOK, false},
-		{http.MethodGet, "/api/marking/cargos", "", []string{repository.RoleClient}, http.StatusOK, false},
+		{http.MethodGet, "/api/marking/cargos", "", []string{repository.RoleClient, repository.RoleImporter, repository.RoleModerator, repository.RoleAdmin}, http.StatusOK, false},
 		{http.MethodPost, "/api/marking/shipments", `[{"fileId":{file},"sourceRow":6,"count":1}]`, []string{repository.RoleClient}, http.StatusCreated, false},
 		{http.MethodGet, "/api/marking/shipments/by-key/missing", "", []string{repository.RoleClient}, http.StatusNotFound, false},
 		{http.MethodGet, "/api/marking/shipments", "", []string{repository.RoleClient, repository.RoleCargo}, http.StatusOK, false},
@@ -227,8 +229,15 @@ func TestMarkingShipmentRoutesAccess(t *testing.T) {
 				}
 				continue
 			}
-			if response.Code != http.StatusForbidden {
-				t.Errorf("%s %s %s: %d %s, ждали 403", role, route.method, route.path, response.Code, response.Body.String())
+			want := http.StatusForbidden
+			switch staff := role == repository.RoleImporter || role == repository.RoleModerator || role == repository.RoleAdmin; {
+			case staff && strings.Contains(route.path, "/by-key/"):
+				want = http.StatusBadRequest // без ?fileId=
+			case role == repository.RoleModerator && route.method == http.MethodPost && route.path == "/api/marking/shipments":
+				want = http.StatusNotFound // заказ ему чужой
+			}
+			if response.Code != want {
+				t.Errorf("%s %s %s: %d %s, ждали %d", role, route.method, route.path, response.Code, response.Body.String(), want)
 			}
 			if shipState(repo) != before {
 				t.Errorf("%s %s %s: изменены передачи", role, route.method, route.path)
@@ -775,9 +784,9 @@ func TestMarkingShipmentByKeyHTTP(t *testing.T) {
 		{"пробел", client, "a%20b", http.StatusBadRequest, `"field":"requestKey"`},
 		{"кириллица", client, "%D0%BA%D0%BB%D1%8E%D1%87", http.StatusBadRequest, `"field":"requestKey"`},
 		{"65 знаков", client, strings.Repeat("a", 65), http.StatusBadRequest, "Неверный ключ запроса: обновите страницу"},
-		{"карго", as(repo, shipCargo, repository.RoleCargo), "key-1", http.StatusForbidden, "только клиенту"},
-		{"администратор", as(repo, 5, repository.RoleAdmin), "key-1", http.StatusForbidden, "только клиенту"},
-		{"импортер", as(repo, 2, repository.RoleImporter), "key-1", http.StatusForbidden, "только клиенту"},
+		{"карго", as(repo, shipCargo, repository.RoleCargo), "key-1", http.StatusForbidden, `"code":"forbidden"`},
+		{"администратор", as(repo, 5, repository.RoleAdmin), "key-1", http.StatusBadRequest, `"field":"fileId"`},
+		{"импортер", as(repo, 2, repository.RoleImporter), "key-1?fileId=" + strconv.FormatInt(id, 10), http.StatusForbidden, "сам клиент"},
 	} {
 		if response := markingGet(tc.server, path+tc.key); response.Code != tc.code || !strings.Contains(response.Body.String(), tc.want) {
 			t.Errorf("%s: %d %s", tc.name, response.Code, response.Body.String())
@@ -1021,9 +1030,9 @@ func TestMarkingShipmentWaybillHTTP(t *testing.T) {
 		"другой поставщик": {as(repo, shipStranger, repository.RoleSupplier), http.StatusNotFound, "Передача не найдена"},
 		"другая логистика": {as(repo, shipCargo2, repository.RoleCargo), http.StatusNotFound, "Передача не найдена"},
 		"нет такой":        {as(repo, shipClient, repository.RoleClient), http.StatusNotFound, "Передача не найдена"},
-		"импортёр":         {as(repo, 2, repository.RoleImporter), http.StatusForbidden, "Накладная передачи доступна клиенту, поставщику и логистике"},
-		"модератор":        {as(repo, 4, repository.RoleModerator), http.StatusForbidden, "Накладная передачи доступна клиенту, поставщику и логистике"},
-		"администратор":    {as(repo, 5, repository.RoleAdmin), http.StatusForbidden, "Накладная передачи доступна клиенту, поставщику и логистике"},
+		"импортёр":         {as(repo, 2, repository.RoleImporter), http.StatusForbidden, "сам клиент"},
+		"модератор":        {as(repo, 4, repository.RoleModerator), http.StatusNotFound, "Передача не найдена"},
+		"администратор":    {as(repo, 5, repository.RoleAdmin), http.StatusOK, ""},
 		"инвойсер":         {as(repo, 10, repository.RoleInvoicer), http.StatusForbidden, ""},
 	} {
 		target := path
@@ -1201,7 +1210,8 @@ func fileShipmentRows(list []shipmentResponse) []string {
 }
 
 // Права на передачи заказа: только администратор — 200; клиент и поставщик — владельцы заказа, логист-получатель,
-// импортёр, который ведёт заказ, и остальные роли — 403; без входа — 401. Передачи не меняются, в отказе их нет.
+// импортёр, который ведёт заказ (клиент входит сам), и остальные роли — 403, модератору заказ чужой — 404; без входа — 401.
+// Передачи не меняются, в отказе их нет.
 func TestMarkingFileShipmentsAccess(t *testing.T) {
 	repo, id := shipmentOrder(t)
 	ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":2}]`)
@@ -1210,8 +1220,11 @@ func TestMarkingFileShipmentsAccess(t *testing.T) {
 		repository.RoleCargo: shipCargo, repository.RoleImporter: 2, repository.RoleModerator: 4, repository.RoleInvoicer: 10,
 		repository.RoleTranslator: 10, repository.RoleBroker: 10, repository.RoleAccountant: 10} {
 		want := http.StatusForbidden
-		if role == repository.RoleAdmin {
+		switch role {
+		case repository.RoleAdmin:
 			want = http.StatusOK
+		case repository.RoleModerator:
+			want = http.StatusNotFound
 		}
 		response := markingGet(as(repo, user, role), fileShipmentsPath(id))
 		if response.Code != want || strings.Contains(response.Body.String(), "Карго Восток") != (want == http.StatusOK) {
@@ -1368,8 +1381,8 @@ func shortOf(t *testing.T, response *httptest.ResponseRecorder) []repository.Mar
 	return body.Error.Short
 }
 
-// Досылка и отзыв строк накладной — только отправителю (клиент, поставщик): логисту, импортёру, модератору,
-// администратору и инвойсеру — 403, данные не меняются; без входа — 401.
+// Досылка и отзыв строк накладной клиента, который входит сам, — только отправителю (клиент, поставщик): логисту, импортёру,
+// администратору и инвойсеру — 403, модератору (заказ чужой) — 404, данные не меняются; без входа — 401.
 func TestMarkingShipmentEditAccess(t *testing.T) {
 	routes := []struct{ path, key, list string }{
 		{shipmentPath(1, "items"), "items", `[{"fileId":{file},"sourceRow":5,"count":1}]`},
@@ -1389,8 +1402,12 @@ func TestMarkingShipmentEditAccess(t *testing.T) {
 				}
 				continue
 			}
-			if response.Code != http.StatusForbidden || shipState(repo) != before {
-				t.Errorf("%s %s: %d %s, ждали 403 без изменений", role, route.path, response.Code, response.Body.String())
+			want := http.StatusForbidden
+			if role == repository.RoleModerator {
+				want = http.StatusNotFound
+			}
+			if response.Code != want || shipState(repo) != before {
+				t.Errorf("%s %s: %d %s, ждали %d без изменений", role, route.path, response.Code, response.Body.String(), want)
 			}
 		}
 		repo, id := shipmentOrder(t)
@@ -1620,10 +1637,10 @@ func TestMarkingBoxRoutesAccess(t *testing.T) {
 		method, path, body, allowed string
 		code                        int
 	}{
-		// Передача 1 (строка 5) ждёт, 2 (строка 6) принята; передача импортёру 1 (код строки 6) ждёт.
-		{http.MethodGet, shipmentPath(1, "boxes"), "", repository.RoleCargo, http.StatusOK},
-		{http.MethodPost, shipmentPath(1, "accept"), `{"note":"нет","rows":[{"fileId":{file},"sourceRow":5,"count":4,"missingBoxes":["{box}"]}]}`, repository.RoleCargo, http.StatusOK},
-		{http.MethodPost, shipmentPath(3, "undo"), `{"rows":[{"fileId":{file},"sourceRow":5}]}`, repository.RoleCargo, http.StatusOK},
+		// Передачи 1 (строка 6) и 2 (строка 5) приняты, 3 (строка 5) ждёт; передача импортёру 1 (код строки 6) ждёт.
+		{http.MethodGet, shipmentPath(3, "boxes"), "", repository.RoleCargo, http.StatusOK},
+		{http.MethodPost, shipmentPath(3, "accept"), `{"note":"нет","rows":[{"fileId":{file},"sourceRow":5,"count":4,"missingBoxes":["{box}"]}]}`, repository.RoleCargo, http.StatusOK},
+		{http.MethodPost, shipmentPath(2, "undo"), `{"rows":[{"fileId":{file},"sourceRow":5}]}`, repository.RoleCargo, http.StatusOK},
 		{http.MethodGet, importerShipmentPath(1, "boxes"), "", repository.RoleImporter, http.StatusOK},
 		{http.MethodGet, importerShipmentPath(1, "rows"), "", repository.RoleImporter, http.StatusOK},
 		{http.MethodGet, importerShipmentPath(1, "photos/1/6"), "", repository.RoleImporter, http.StatusNotFound}, // фото в заказе нет
@@ -1633,13 +1650,13 @@ func TestMarkingBoxRoutesAccess(t *testing.T) {
 	} {
 		setup := func() (*markingRepository, string) {
 			repo, id, box := boxOrder(t)
-			ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":4}]`)
 			ship(t, repo, id, `[{"fileId":{file},"sourceRow":6,"count":4}]`)
 			ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":1}]`)
-			for _, accepted := range []int64{2, 3} {
+			for _, accepted := range []int64{1, 2} {
 				decodeShipment(t, markingSend(as(repo, shipCargo, repository.RoleCargo), http.MethodPost, shipmentPath(accepted, "accept"), ""), http.StatusOK)
 			}
 			shipToImporter(t, repo, id, shipImporter, `[{"fileId":{file},"sourceRow":6,"count":3}]`)
+			ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":4}]`)
 			return repo, strings.NewReplacer("{file}", strconv.FormatInt(id, 10), "{box}", box(5, 2), "{box6}", box(6, 2)).Replace(route.body)
 		}
 		for role, user := range users {
@@ -1670,10 +1687,10 @@ func TestMarkingBoxRoutesAccess(t *testing.T) {
 // несуществующей, ничего не изменено; чужой логист не возвращает чужие строки от импортёра — 409.
 func TestMarkingBoxRoutesForeign(t *testing.T) {
 	repo, id, box := boxOrder(t)
-	ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":4}]`)
 	ship(t, repo, id, `[{"fileId":{file},"sourceRow":6,"count":4}]`)
-	decodeShipment(t, markingSend(as(repo, shipCargo, repository.RoleCargo), http.MethodPost, shipmentPath(2, "accept"), ""), http.StatusOK)
+	decodeShipment(t, markingSend(as(repo, shipCargo, repository.RoleCargo), http.MethodPost, shipmentPath(1, "accept"), ""), http.StatusOK)
 	shipToImporter(t, repo, id, shipImporter, `[{"fileId":{file},"sourceRow":6,"count":4}]`)
+	ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":4}]`)
 	cargo, importer := as(repo, shipCargo2, repository.RoleCargo), as(repo, shipImporter2, repository.RoleImporter)
 	accept := func(row int, box string) string {
 		return fmt.Sprintf(`{"note":"нет","rows":[{"fileId":%d,"sourceRow":%d,"missingBoxes":[%q]}]}`, id, row, box)
@@ -1690,12 +1707,12 @@ func TestMarkingBoxRoutesForeign(t *testing.T) {
 		action string
 		body   string
 	}{
-		{"коробки", cargo, http.MethodGet, shipmentPath, 1, "boxes", ""},
-		{"недостача, её коробка", cargo, http.MethodPost, shipmentPath, 1, "accept", accept(5, box(5, 1))},
-		{"недостача, не её коробка", cargo, http.MethodPost, shipmentPath, 1, "accept", accept(5, "1-001-001")},
-		{"недостача, не её строка", cargo, http.MethodPost, shipmentPath, 1, "accept", accept(99, "1-001-001")},
-		{"недостача, уже принята", cargo, http.MethodPost, shipmentPath, 2, "accept", accept(6, box(6, 1))},
-		{"отмена", cargo, http.MethodPost, shipmentPath, 2, "undo", fmt.Sprintf(`{"rows":[{"fileId":%d,"sourceRow":6}]}`, id)},
+		{"коробки", cargo, http.MethodGet, shipmentPath, 2, "boxes", ""},
+		{"недостача, её коробка", cargo, http.MethodPost, shipmentPath, 2, "accept", accept(5, box(5, 1))},
+		{"недостача, не её коробка", cargo, http.MethodPost, shipmentPath, 2, "accept", accept(5, "1-001-001")},
+		{"недостача, не её строка", cargo, http.MethodPost, shipmentPath, 2, "accept", accept(99, "1-001-001")},
+		{"недостача, уже принята", cargo, http.MethodPost, shipmentPath, 1, "accept", accept(6, box(6, 1))},
+		{"отмена", cargo, http.MethodPost, shipmentPath, 1, "undo", fmt.Sprintf(`{"rows":[{"fileId":%d,"sourceRow":6}]}`, id)},
 		{"импортёр, коробки", importer, http.MethodGet, importerShipmentPath, 1, "boxes", ""},
 		{"импортёр, строки", importer, http.MethodGet, importerShipmentPath, 1, "rows", ""},
 		{"импортёр, фото", importer, http.MethodGet, importerShipmentPath, 1, "photos/1/6", ""},

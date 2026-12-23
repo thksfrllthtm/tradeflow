@@ -7,9 +7,9 @@ import { MarkingClient, markingApi } from './markingApi'
 import '@/shared/styles/drawer.css'
 
 // Окно «Клиент заказа»: выбор аккаунта с ролью «Клиент» — при создании заказа и в созданном (current — его клиент).
-// action — подпись кнопки; busy и error — запрос после выбора (окно остаётся открытым).
-export function ClientDialog({ subtitle, action, current, busy = false, error = '', onCancel, onPick }: {
-  subtitle: string; action: string; current?: number | null; busy?: boolean; error?: string
+// admin — смотрит администратор: клиентов добавляет он. action — подпись кнопки; busy и error — запрос после выбора (окно остаётся открытым).
+export function ClientDialog({ admin = false, subtitle, action, current, busy = false, error = '', onCancel, onPick }: {
+  admin?: boolean; subtitle: string; action: string; current?: number | null; busy?: boolean; error?: string
   onCancel: () => void; onPick: (client: MarkingClient) => void
 }) {
   // null — список ещё не пришёл.
@@ -36,7 +36,7 @@ export function ClientDialog({ subtitle, action, current, busy = false, error = 
       {error && <Alert>{error}</Alert>}
       {loadError ? <Alert>{loadError}</Alert>
         : !clients ? <p className="loading-text" role="status">Загружаем…</p>
-        : clients.length === 0 ? <p>Клиентов пока нет — добавьте сотрудника с ролью «Клиент»</p>
+        : clients.length === 0 ? <p>Клиентов пока нет — {admin ? 'добавьте сотрудника с ролью «Клиент»' : 'попросите администратора добавить клиента'}</p>
         : <label className="drawer-field"><span>Клиент</span>
           <select value={picked ? clientId : ''} required autoFocus onChange={(event) => setClientId(event.target.value)}>
             <option value="" disabled>Выберите</option>

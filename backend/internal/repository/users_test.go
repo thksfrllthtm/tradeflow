@@ -85,7 +85,9 @@ func TestDeleteUserMarkingCodesHeld(t *testing.T) {
 	must(repo.db.Exec(`UPDATE users SET role = ? WHERE id = ?`, RoleInvoicer, cargo.ID).Error)
 	refused("уже не логист", cargo.ID, 3)
 	must(repo.db.Exec(`UPDATE users SET role = ? WHERE id = ?`, RoleCargo, cargo.ID).Error)
+	must(repo.DecideMarkingShipmentRows(ctx, s, cargo.ID, rowsOf(a.ID, 6), false, "брак")) // пока ждёт — импортёру не отправить
 	sent := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 2), item(b.ID, 5, 1))
+	f.ship(client.ID, cargo.ID, item(a.ID, 6, 1))
 	refused("ждут импортёра", cargo.ID, 3)
 
 	must(repo.AcceptMarkingImporterShipment(ctx, sent, importer.ID, 0, nil, ""))
@@ -108,6 +110,53 @@ func TestDeleteUserMarkingCodesHeld(t *testing.T) {
 	}
 	if got := f.shipped(a.ID, 6); !slices.Equal(got, []int64{0}) {
 		t.Errorf("ждущая строка удалённого логиста: %v", got)
+	}
+}
+
+// Смена роли, когда за сотрудником коды маркировки, — *MarkingCodesHeldError с их числом, ничего не изменено (и ждущая
+// его накладная); отключить можно. Кодов за ним нет — роль меняется, ждущие его приёмки отклоняет система.
+func TestUpdateUserRoleMarkingCodesHeld(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	client, idle := f.user("client", "", RoleClient), f.user("idle", "", RoleCargo)
+	cargo, importer := f.user("cargo", "", RoleCargo), f.user("importer", "", RoleImporter)
+	a := f.order(client.ID, true, map[int]int{5: 2, 6: 3})
+	if err := repo.AcceptMarkingShipment(ctx, f.ship(client.ID, cargo.ID, item(a.ID, 5, 2)), cargo.ID); err != nil {
+		t.Fatal(err)
+	}
+	waiting, own := f.ship(client.ID, idle.ID, item(a.ID, 6, 1)), f.ship(client.ID, cargo.ID, item(a.ID, 6, 1))
+	refused := func(name string, id, want int64) {
+		t.Helper()
+		before, _ := repo.UserByID(ctx, id)
+		_, err := repo.UpdateUser(ctx, id, map[string]any{"role": RoleInvoicer, "name": "Другое имя"})
+		var held *MarkingCodesHeldError
+		if !errors.As(err, &held) || held.Count != want {
+			t.Errorf("%s: %v, ждали отказ с %d", name, err, want)
+		}
+		if after, err := repo.UserByID(ctx, id); err != nil || after.Role != before.Role || after.Name != before.Name || f.shipment(own).Status != MarkingShipmentSent {
+			t.Errorf("%s: изменено: %+v, %v", name, after, err)
+		}
+	}
+	refused("клиент", client.ID, 3) // свободный и два ждущих логистов
+	refused("логист", cargo.ID, 2)
+	if _, err := repo.UpdateUser(ctx, idle.ID, map[string]any{"role": RoleInvoicer}); err != nil {
+		t.Errorf("кодов за логистом нет: %v", err)
+	}
+	if got := f.shipment(waiting); got.Status != MarkingShipmentRejected || got.Note != "Сотрудник больше не логистика" || !got.RejectedBySystem {
+		t.Errorf("ждущая бывшего логиста: %+v", got)
+	}
+	if err := repo.RejectMarkingShipment(ctx, own, cargo.ID, "брак"); err != nil {
+		t.Fatal(err)
+	}
+	s := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 2))
+	if err := repo.AcceptMarkingImporterShipment(ctx, s, importer.ID, 0, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.UpdateUser(ctx, importer.ID, map[string]any{"role": RoleInvoicer}); !errors.As(err, new(*MarkingCodesHeldError)) {
+		t.Errorf("импортёр: %v", err)
+	}
+	if got, err := repo.UpdateUser(ctx, importer.ID, map[string]any{"disabled_at": time.Now()}); err != nil || got.DisabledAt == nil {
+		t.Errorf("отключение импортёра: %+v, %v", got, err)
 	}
 }
 
@@ -239,10 +288,11 @@ func TestDeleteUserMarkingCodesInherited(t *testing.T) {
 		}
 	}
 	a := f.order(client.ID, true, map[int]int{5: 3})
-	inherited, own := f.ship(client.ID, cargo.ID, item(a.ID, 5, 2)), f.ship(client.ID, cargo.ID, item(a.ID, 5, 1))
+	inherited := f.ship(client.ID, cargo.ID, item(a.ID, 5, 2))
 	must(repo.AcceptMarkingShipment(ctx, inherited, cargo.ID))
 	sent := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 1))
 	must(repo.AcceptMarkingImporterShipment(ctx, sent, importer.ID, 0, nil, ""))
+	own := f.ship(client.ID, cargo.ID, item(a.ID, 5, 1))
 	must(repo.AcceptMarkingShipment(ctx, own, cargo.ID))
 	// Так передачи переписывало удаление до запрета: один код — у удалённого логиста, один — у удалённого импортёра.
 	must(repo.db.Exec(`UPDATE marking_shipments SET cargo_id = ?, cargo_deleted_name = 'Логист' WHERE id = ?`, heir.ID, inherited).Error)
@@ -353,5 +403,82 @@ func TestCreateSessionRemovesExpiredSessionOfOtherUser(t *testing.T) {
 	}
 	if user, err := repo.UserBySessionToken(ctx, "new-"+suffix); err != nil || user.ID != me.ID {
 		t.Errorf("новая сессия не находится: %+v %v", user, err)
+	}
+}
+
+// Смену роли держат только коды, которыми сотрудник распоряжается в старой роли и потеряет в новой: логист с принятыми,
+// клиент с заказом — отказ с их числом, роль прежняя. Коды прежней роли, которую ему возвращают, и свой заказ поставщика,
+// ставшего клиентом (и наоборот), не мешают и остаются за ним. Удалить нельзя ни до, ни после.
+func TestUpdateUserRoleKeepsMarkingCodes(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		from, now, to string // роль, в которой получил коды; роль перед сменой (прямым SQL); новая
+		staffOrder    bool   // заказ для него создал сотрудник
+		refused       bool
+	}{
+		{"логист с принятыми", RoleCargo, RoleCargo, RoleInvoicer, false, true},
+		{"был логистом, снова логист", RoleCargo, RoleInvoicer, RoleCargo, false, false},
+		{"поставщик со своим заказом — клиент", RoleSupplier, RoleSupplier, RoleClient, false, false},
+		{"клиент со своим заказом — поставщик", RoleClient, RoleClient, RoleSupplier, false, false},
+		{"клиент со своим заказом — переводчик", RoleClient, RoleClient, RoleTranslator, false, true},
+		{"клиент заказа сотрудника — переводчик", RoleClient, RoleClient, RoleTranslator, true, true},
+		{"клиент заказа сотрудника — поставщик, заказ не его", RoleClient, RoleClient, RoleSupplier, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newShipmentsFixture(t)
+			repo, ctx := f.repo, f.ctx
+			heir, staff, client := f.user("heir", "", RoleAdmin), f.user("staff", "", RoleModerator), f.user("client", "", RoleClient)
+			user, cargo := f.user("user", "", tc.from), f.user("cargo", "", RoleCargo)
+			author := user.ID
+			switch {
+			case tc.from == RoleCargo:
+				author = client.ID
+			case tc.staffOrder:
+				author = staff.ID
+			}
+			o := f.order(author, true, map[int]int{5: 2})
+			if tc.staffOrder {
+				f.setClient(o.ID, user.ID)
+			}
+			if tc.from == RoleCargo {
+				if err := repo.AcceptMarkingShipment(ctx, f.ship(client.ID, user.ID, item(o.ID, 5, 2)), user.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := repo.db.Exec(`UPDATE users SET role = ? WHERE id = ?`, tc.now, user.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			held := func(name string, err error) {
+				t.Helper()
+				var held *MarkingCodesHeldError
+				if !errors.As(err, &held) || held.Count != 2 {
+					t.Fatalf("%s: %v, ждали отказ с 2", name, err)
+				}
+			}
+			_, err := repo.DeleteUser(ctx, user.ID, heir.ID)
+			held("удаление до смены роли", err)
+			codes, want := f.codesState(o.ID, 5), tc.to
+			_, err = repo.UpdateUser(ctx, user.ID, map[string]any{"role": tc.to})
+			if tc.refused {
+				want = tc.now
+				held("смена роли", err)
+			} else if err != nil {
+				t.Fatalf("смена роли: %v", err)
+			}
+			if got, err := repo.UserByID(ctx, user.ID); err != nil || got.Role != want || f.codesState(o.ID, 5) != codes {
+				t.Errorf("роль %q, ждали %q; коды %s, были %s; %v", got.Role, want, f.codesState(o.ID, 5), codes, err)
+			}
+			_, err = repo.DeleteUser(ctx, user.ID, heir.ID)
+			held("удаление после", err)
+			switch { // сменили — распоряжается кодами по-прежнему
+			case tc.refused:
+			case tc.to == RoleCargo:
+				if got := f.cargoStock(user.ID, o.ID)[5]; got != [3]int{2, 0, 0} {
+					t.Errorf("склад логиста: %v", got)
+				}
+			default:
+				f.ship(user.ID, cargo.ID, item(o.ID, 5, 2))
+			}
+		})
 	}
 }

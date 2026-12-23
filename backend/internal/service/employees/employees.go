@@ -154,7 +154,8 @@ func (s *EmployeeService) Create(ctx context.Context, input EmployeeInput) (Empl
 // Update applies an administrator's changes. The administrator cannot take
 // the admin role away from themselves or block themselves, and the last active
 // administrator cannot be demoted or blocked — otherwise nobody could manage
-// employees any more.
+// employees any more. Сменить роль сотруднику, за которым в ней коды маркировки, нельзя
+// (repository.UpdateUser).
 func (s *EmployeeService) Update(ctx context.Context, actor repository.User, id int64, update EmployeeUpdate) (Employee, error) {
 	target, err := s.repository.UserByID(ctx, id)
 	if err != nil {
@@ -251,6 +252,11 @@ func (s *EmployeeService) Update(ctx context.Context, actor repository.User, id 
 	if err != nil {
 		if auth.IsUniqueViolation(err) {
 			return Employee{}, auth.ErrEmailAlreadyExists
+		}
+		var held *repository.MarkingCodesHeldError
+		if errors.As(err, &held) {
+			return Employee{}, &service.ValidationError{Field: "role", Message: fmt.Sprintf(
+				"За сотрудником коды маркировки: %d. Сначала их нужно передать дальше. Пока можно отключить ему вход", held.Count)}
 		}
 		return Employee{}, err
 	}

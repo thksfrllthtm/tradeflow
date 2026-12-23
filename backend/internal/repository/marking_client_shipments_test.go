@@ -133,7 +133,7 @@ func (f *shipmentsFixture) cleanClientShipments() {
 }
 
 // Передача клиенту: накладная sent каждому действующему клиенту заказов (client_id, а не создатель — заказ поставщика),
-// коды ждут; заказ без клиента, с отключённым клиентом и с аккаунтом другой роли — накладной нет, коды сразу у клиента,
+// коды ждут; заказ без клиента, с клиентом без входа (отключён, …@clients.invalid) и с аккаунтом другой роли — накладной нет, коды сразу у клиента,
 // как и переданные до миграции. Приёмка — у клиента; отказ — обе колонки NULL, коды снова в обороте и передаются
 // новой накладной. Ввод в оборот накладных не создаёт; повтор ключа — вторых накладных нет.
 func TestMarkingClientShipment(t *testing.T) {
@@ -141,6 +141,10 @@ func TestMarkingClientShipment(t *testing.T) {
 	repo, ctx := f.repo, f.ctx
 	client, client2 := f.user("client", "Клиент Алия", RoleClient), f.user("client2", "", RoleClient)
 	disabled, moved := f.user("disabled", "Отключённый", RoleClient), f.user("moved", "", RoleInvoicer)
+	noEmail := f.user("noemail", "", RoleClient)
+	if err := repo.db.Exec(`UPDATE users SET email = 'b2-' || id || '@clients.invalid' WHERE id = ?`, noEmail.ID).Error; err != nil {
+		t.Fatal(err)
+	}
 	supplier := f.user("supplier", "Поставщик", RoleSupplier)
 	cargo, importer, importer2 := f.user("cargo", "", RoleCargo), f.user("importer", "Импортёр Алматы", RoleImporter), f.user("importer2", "", RoleImporter)
 	if _, err := repo.UpdateUser(ctx, disabled.ID, map[string]any{"disabled_at": time.Now()}); err != nil {
@@ -152,17 +156,18 @@ func TestMarkingClientShipment(t *testing.T) {
 	none := f.clientOrder(supplier.ID, 0, cargo.ID, importer.ID, map[int]int{5: 1})
 	off := f.clientOrder(supplier.ID, disabled.ID, cargo.ID, importer.ID, map[int]int{5: 1})
 	other := f.clientOrder(supplier.ID, moved.ID, cargo.ID, importer.ID, map[int]int{5: 1})
+	seeded := f.clientOrder(supplier.ID, noEmail.ID, cargo.ID, importer.ID, map[int]int{5: 1})
 
 	var total int64
 	if err := repo.db.Model(&MarkingClientShipment{}).Where("importer_id = ?", importer.ID).Count(&total).Error; err != nil || total != 0 {
 		t.Fatalf("накладные после ввода в оборот: %d, %v", total, err)
 	}
-	items := []MarkingShipmentItem{item(c.ID, 5, 1), item(a.ID, 6, 2), item(none.ID, 5, 1), item(b.ID, 5, 1), item(off.ID, 5, 1), item(a.ID, 5, 2), item(other.ID, 5, 1)}
+	items := []MarkingShipmentItem{item(c.ID, 5, 1), item(a.ID, 6, 2), item(none.ID, 5, 1), item(b.ID, 5, 1), item(off.ID, 5, 1), item(a.ID, 5, 2), item(other.ID, 5, 1), item(seeded.ID, 5, 1)}
 	op, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, "k1", items)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := repo.MarkingImporterOperation(ctx, op); err != nil || got.CodeCount != 9 {
+	if got, err := repo.MarkingImporterOperation(ctx, op); err != nil || got.CodeCount != 10 {
 		t.Errorf("операция: %+v, %v", got, err)
 	}
 	shipments := f.clientShipments(op)
@@ -185,7 +190,7 @@ func TestMarkingClientShipment(t *testing.T) {
 	if _, handed := f.marks(a.ID, 5); !slices.Equal(handed, []int64{op, op, 0}) || !slices.Equal(f.toClient(a.ID, 5), []int64{first.ID, first.ID, 0}) {
 		t.Errorf("коды строки 5: %v %v", handed, f.toClient(a.ID, 5))
 	}
-	for name, id := range map[string]int64{"без клиента": none.ID, "клиент отключён": off.ID, "не клиент": other.ID} {
+	for name, id := range map[string]int64{"без клиента": none.ID, "клиент отключён": off.ID, "не клиент": other.ID, "без входа": seeded.ID} {
 		if _, handed := f.marks(id, 5); !slices.Equal(handed, []int64{op}) || !slices.Equal(f.toClient(id, 5), []int64{0}) {
 			t.Errorf("%s: %v %v", name, handed, f.toClient(id, 5))
 		}
@@ -422,8 +427,8 @@ func TestRecallMarkingClientShipment(t *testing.T) {
 }
 
 // Returned на складе импортёра — последний по времени решения возврат строки клиентом: другие её накладные, отправленные
-// до решения (ждут или приняты), его не скрывают. Поля нет: ждёт, после решения передана снова (накладной или сразу «у клиента», когда клиента отключили), кодов в обороте нет, другой
-// импортёр, строка пришла от логиста заново. Отзыв новой накладной снова показывает прежний возврат.
+// до решения (ждут или приняты), и другие её коды, принятые от логиста позже, его не скрывают. Поля нет: ждёт, после
+// решения передана снова (накладной или сразу «у клиента», когда клиента отключили), кодов в обороте нет, другой импортёр. Отзыв новой накладной снова показывает прежний возврат.
 func TestMarkingImporterStockReturned(t *testing.T) {
 	f := newShipmentsFixture(t)
 	repo, ctx := f.repo, f.ctx
@@ -525,7 +530,7 @@ func TestMarkingImporterStockReturned(t *testing.T) {
 	}
 	check("передана без накладной", importer.ID, c.ID, 5, 1, nil, 0)
 
-	// Строка снова пришла от логиста (остальные её коды) — прежний возврат не в счёт; у другого импортёра его нет.
+	// От логиста пришли остальные коды строки — прежний возврат виден; у другого импортёра его нет.
 	d := f.order(client.ID, true, map[int]int{5: 3})
 	must(repo.db.Model(&MarkingFile{}).Where("id = ?", d.ID).Update("client_id", client.ID).Error)
 	must(repo.AcceptMarkingShipment(ctx, f.ship(client.ID, cargo.ID, item(d.ID, 5, 3)), cargo.ID))
@@ -542,7 +547,7 @@ func TestMarkingImporterStockReturned(t *testing.T) {
 	check("до нового круга", importer.ID, d.ID, 5, 1, &MarkingReturned{Boxes: []string{}, Count: 1, Note: "старый отказ"}, old)
 	check("другой импортёр", importer2.ID, d.ID, 5, 1, nil, 0)
 	arrive(importer.ID)
-	check("новый круг", importer.ID, d.ID, 5, 1, nil, 0)
+	check("от логиста пришли другие коды", importer.ID, d.ID, 5, 1, &MarkingReturned{Boxes: []string{}, Count: 1, Note: "старый отказ"}, old)
 }
 
 // Удаление клиента: ждущие отклоняет система, коды — импортёру, принятая остаётся; client_id — наследник, имя
@@ -769,6 +774,37 @@ func TestDeleteUserConcurrentClientShipments(t *testing.T) {
 			if got.Status == MarkingShipmentSent || !got.ClientDeleted || !got.ImporterDeleted || got.ClientName != client.Email || got.ImporterName != importer.Email {
 				t.Errorf("после удалений: %+v", got)
 			}
+		}
+	}
+}
+
+// Клиент без входа: переданное — сразу у него, накладной нет. Получил email — следующая передача ждёт его приёмки, прежние
+// коды остаются у него; заблокировали и вернули вход — так же.
+func TestMarkingClientShipmentLoginGained(t *testing.T) {
+	f := newShipmentsFixture(t)
+	staff, client := f.user("staff", "", RoleModerator), f.user("client", "", RoleClient)
+	cargo, importer := f.user("cargo", "", RoleCargo), f.user("importer", "", RoleImporter)
+	o := f.clientOrder(staff.ID, client.ID, cargo.ID, importer.ID, map[int]int{5: 4})
+	for _, tc := range []struct {
+		name  string
+		user  map[string]any
+		waits bool
+		want  [3]int // на складе импортёра: в обороте, ждут клиента, у клиента
+	}{
+		{"без email", map[string]any{"email": f.suffix + "@clients.invalid"}, false, [3]int{3, 0, 1}},
+		{"получил email", map[string]any{"email": f.suffix + "-login@test.kz"}, true, [3]int{2, 1, 1}},
+		{"заблокирован", map[string]any{"disabled_at": time.Now()}, false, [3]int{1, 1, 2}},
+		{"вход вернули", map[string]any{"disabled_at": nil}, true, [3]int{0, 2, 2}},
+	} {
+		if err := f.repo.db.Model(&User{}).Where("id = ?", client.ID).Updates(tc.user).Error; err != nil {
+			t.Fatal(err)
+		}
+		shipments := f.clientShipments(f.operate(importer.ID, MarkingOperationHandover, item(o.ID, 5, 1)))
+		if (len(shipments) == 1) != tc.waits || tc.waits && (shipments[0].ClientID != client.ID || shipments[0].Status != MarkingShipmentSent) {
+			t.Errorf("%s: накладные %+v", tc.name, shipments)
+		}
+		if got := f.handedStock(importer.ID, o.ID)[5]; got != tc.want {
+			t.Errorf("%s: %v, ждали %v", tc.name, got, tc.want)
 		}
 	}
 }

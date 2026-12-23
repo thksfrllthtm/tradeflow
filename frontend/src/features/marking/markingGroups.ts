@@ -173,24 +173,6 @@ export function remarkCells(remarks: MarkingRemark[]): Map<string, string[]> {
   return cells
 }
 
-// Ячейки полей правила маркировок (rule) из ответа сохранения — по sourceRow: их пересчитал сервер, это не правка
-// человека. Сравнение по value/status/by/note; ячейки нет в ответе — остаётся своя. Ничего не изменилось — тот же объект.
-const sameRuleCell = (a: MarkingCell | undefined, b: MarkingCell) =>
-  a !== undefined && a.value === b.value && a.status === b.status && a.by === b.by && a.note === b.note
-export function mergeRuleCells<T extends MarkingResult>(result: T, rows: MarkingRow[]): T {
-  const keys = result.fields.filter((field) => field.rule).map((field) => field.key)
-  const saved = new Map(rows.map((row) => [row.sourceRow, row.cells]))
-  let changed = false
-  const next = result.rows.map((row) => {
-    const cells = saved.get(row.sourceRow)
-    const fresh = cells ? keys.filter((key) => cells[key] && !sameRuleCell(row.cells[key], cells[key])) : []
-    if (!cells || fresh.length === 0) return row
-    changed = true
-    return { ...row, cells: { ...row.cells, ...Object.fromEntries(fresh.map((key) => [key, cells[key]])) } }
-  })
-  return changed ? { ...result, rows: next } : result
-}
-
 // Поля, по которым выданы коды: у строки с кодами (locked) их значения не меняются.
 export const CODE_KEYS = ['article', 'sizes', 'boxes', 'pairsPerBox', 'totalPairs']
 // Индекс первой строки с кодами в rows, у которой в next (по sourceRow) другое значение такого поля; нет — -1. Удалённая

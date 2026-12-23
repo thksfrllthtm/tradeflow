@@ -130,6 +130,12 @@ describe('importerShipmentsApi.accept и reject', () => {
     expect(JSON.parse(sent().body as string)).toEqual({ note: 'Не тот товар', count: 300 })
   })
 
+  it('undo — POST без тела, ответ — передача', async () => {
+    fetchMock.mockResolvedValue(json({ ...shipment, items: null }))
+    expect(await importerShipmentsApi.undo(4)).toEqual({ ...shipment, items: [] })
+    expect(sent()).toMatchObject({ url: '/api/marking/importer-shipments/4/undo', method: 'POST', body: undefined })
+  })
+
   it('409 у accept — сообщение сервера как есть', async () => {
     fetchMock.mockResolvedValue(json({ error: { message: 'Передача уже решена' } }, 409))
     await expect(importerShipmentsApi.accept(4, 300)).rejects.toThrow('Передача уже решена')

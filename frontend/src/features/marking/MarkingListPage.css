@@ -55,6 +55,22 @@
 .mkl-stage-col .progress { margin: 2px 0 4px; }
 .mkl-stage-pct { display: block; color: var(--tf-muted); font-family: var(--tf-num); font-size: var(--fs-xs); line-height: var(--lh-xs); }
 
+/* Список клиента и поставщика (.mkl-owner): этапам — больше места за счёт «Клиента» и «Файла». Этап растёт с окном
+   (60px на 1366px, 71px на 1520px, не шире 96px), «Клиент» уже; «Файлу» с полосой прокрутки остаётся около 220px на 1366px и
+   250px на 1520px — длинная подпись переносится, как и раньше. */
+.mkl-owner .mkl-stage-col { width: clamp(60px, 8.5vw - 58px, 96px); }
+.mkl-owner .mkl-client-col { width: clamp(90px, 7vw, 130px); }
+/* Клиенту и поставщику главное — этапы 4–7, от «Коды получены» до «Принято логистикой»: акцент — зелёная шапка этих столбцов
+   и светло-зелёный фон под ней. Селектор сильнее фона при наведении на строку (sheet.css): фон остаётся.
+   Ячейки, где ход зрителя (.mkl-stage-mine), — не в счёт; :where — чтобы шапка по-прежнему перебивала этот фон. */
+.mkl-owner tr > :nth-child(n+4 of .mkl-stage-col):nth-child(-n+7 of .mkl-stage-col):not(:where(.mkl-stage-mine)) { border-color: color-mix(in srgb, var(--tf-green) 16%, transparent); background: var(--tf-green-soft); }
+.mkl-owner thead :nth-child(n+4 of .mkl-stage-col):nth-child(-n+7 of .mkl-stage-col) { border-color: color-mix(in srgb, var(--tf-on-green) 22%, var(--tf-green)); background: var(--tf-green); color: var(--tf-on-green); }
+.mkl-owner :nth-child(n+4 of .mkl-stage-col):nth-child(-n+7 of .mkl-stage-col):not(:where(.mkl-stage-mine)) .progress { background: color-mix(in srgb, var(--tf-green) 18%, transparent); }
+/* Этап, где сейчас ход клиента или поставщика (stepStages), — жёлтый, и при наведении на строку: селектор сильнее sheet.css. */
+.mkl-owner td.mkl-stage-col.mkl-stage-mine { background: var(--tf-warn-bg); }
+.mkl-stage-mine .progress { background: color-mix(in srgb, var(--tf-warn-dot) 30%, transparent); }
+.mkl-stage-mine .mkl-stage-pct { color: var(--tf-warn-text); }
+
 /* «Приёмка» (AcceptancePage): та же таблица, столбцов меньше — прокрутка вбок только на узком экране. */
 .mkl-bills { min-width: 860px; }
 /* На телефоне вкладки переносятся: обрезанное карточкой «Отклонено» было бы не нажать. */

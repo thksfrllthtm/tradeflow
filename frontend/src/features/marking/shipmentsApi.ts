@@ -74,7 +74,8 @@ const withShort = (reason: SendError & { error?: { short?: StockShort[] } }): ne
   throw reason
 }
 
-// Склад кодов клиента и передачи их карго. Склад, список карго и отправка — только клиенту; приёмка, отказ и
+// Склад кодов клиента и передачи их карго. Склад — только клиенту, список карго и отправка — ему, а за клиента без входа —
+// сотруднику; приёмка, отказ и
 // скачивание — только карго; список передач — каждому свои (клиенту отправленные им, карго — адресованные ему).
 export const shipmentsApi = {
   stock: () => request<{ rows?: StockRow[] }>('/api/marking/stock').then((body) => body.rows ?? []),
@@ -94,15 +95,16 @@ export const shipmentsApi = {
     request<Shipment | undefined>(`${shipmentPath(id)}/recall`, { method: 'POST', body: JSON.stringify({ rows }) }).then((body) => body ? shipmentOf(body) : null),
   // Передача по ключу запроса — создана ли она, если ответ на отправку потерялся: 404 — не создана (null; сервер
   // дожидается конца ещё идущей отправки этого клиента). Прочие ошибки — узнать не удалось, бросает; 404 с кодом
-  // not_found — тоже: так отвечает старый сервер, у которого нет этого адреса (выкладка, откат).
-  byKey: (requestKey: string) => request<Shipment>(`/api/marking/shipments/by-key/${encodeURIComponent(requestKey)}`)
+  // not_found — тоже: так отвечает старый сервер, у которого нет этого адреса (выкладка, откат). fileId — заказ: нужен
+  // сотруднику, отправлявшему за клиента.
+  byKey: (requestKey: string, fileId?: number) => request<Shipment>(`/api/marking/shipments/by-key/${encodeURIComponent(requestKey)}${fileId === undefined ? '' : `?fileId=${fileId}`}`)
     .then(shipmentOf, (reason: Error & { status?: number; error?: { code?: string } }) => {
       if (reason.status === 404 && reason.error?.code !== 'not_found') return null
       throw reason
     }),
   // Новые сверху.
   shipments: () => request<{ shipments?: Shipment[] }>('/api/marking/shipments').then((body) => (body.shipments ?? []).map(shipmentOf)),
-  // Передачи логистике с кодами одного заказа (в составе — только его строки) — только администратору.
+  // Передачи логистике с кодами одного заказа (в составе — только его строки) — администратору и сотруднику, действующему за клиента.
   fileShipments: (fileId: number) =>
     request<{ shipments?: Shipment[] }>(`/api/marking/files/${fileId}/shipments`).then((body) => (body.shipments ?? []).map(shipmentOf)),
   // rows — какие строки принять; без них — все ждущие. Строка или передача уже решена — 409. У строки есть missingBoxes —

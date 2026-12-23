@@ -3,7 +3,8 @@ package marking
 // Склад карго и передачи кодов импортёру — шаг после передач клиент → карго (shipments.go): принятые карго коды лежат на
 // его складе (CargoStock), карго отправляет их импортёру, выбранному из списка (CreateImporterShipment), импортёр
 // принимает (целиком или без не приехавших коробок) или отклоняет передачу с причиной (отклонённая и не приехавшие
-// коробки возвращают коды карго); пока он не решил, карго может вернуть строки себе (RecallImporterRows).
+// коробки возвращают коды карго); пока он не решил, карго может вернуть строки себе (RecallImporterRows). Ошибочную приёмку
+// импортёр отменяет, пока не ввёл коды в оборот (UndoImporterShipment).
 
 import (
 	"context"
@@ -53,8 +54,9 @@ func (s *Service) Importers(ctx context.Context) ([]repository.MarkingImporter, 
 // SourceRow, Count (название заказа и ячейки строки берутся со склада карго, присланные не используются). Правила — как
 // у CreateShipment: requestKey (nil — без ключа) с тем же содержимым возвращает уже созданную передачу (created false)
 // до остальных проверок, с другим — ConflictError; импортёра нет, не импортёр или заблокирован — ошибка проверки;
-// позиции — checkShipmentItems; кодов строки у карго меньше count (в том числе строки нет на его складе) —
-// ConflictError с Short по всем таким позициям, ничего не записано. Передача — в виде для ответа (importerShipmentView).
+// позиции — checkShipmentItems; в заказе есть строки, ждущие приёмки карго, — ConflictError без Short; кодов строки у
+// карго меньше count (в том числе строки нет на его складе) — ConflictError с Short по всем таким
+// позициям; ничего не записано. Передача — в виде для ответа (importerShipmentView).
 // Отправки карго идут по одной — тем же замком отправки по id сотрудника, что у клиента (lockClient).
 func (s *Service) CreateImporterShipment(ctx context.Context, cargoID, importerID int64, requestKey *string, items []repository.MarkingShipmentItem) (shipment repository.MarkingImporterShipment, created bool, err error) {
 	defer func() { shipment = importerShipmentView(shipment) }()
@@ -104,6 +106,8 @@ func (s *Service) CreateImporterShipment(ctx context.Context, cargoID, importerI
 	case errors.Is(err, repository.ErrMarkingImporterGone):
 		// Импортёра отключили, удалили или сменили ему роль после проверки выше.
 		return repository.MarkingImporterShipment{}, false, errImporterChoice
+	case errors.Is(err, repository.ErrMarkingCargoWaiting):
+		return repository.MarkingImporterShipment{}, false, &ConflictError{Message: "Сначала примите или отклоните все накладные этого заказа"}
 	case errors.As(err, &short):
 		return repository.MarkingImporterShipment{}, false, &ConflictError{Message: "У вас меньше кодов, чем вы отправляете", Short: short.Short}
 	case errors.Is(err, repository.ErrMarkingShipmentKeyTaken):
@@ -393,6 +397,27 @@ func (s *Service) shipmentPhoto(ctx context.Context, stored repository.JSON, fil
 		return nil, repository.ErrNotFound
 	}
 	return s.FilePhoto(ctx, fileID, sourceRow)
+}
+
+// UndoImporterShipment — импортёр importerID отменяет ошибочную приёмку адресованной ему передачи id: она снова ждёт
+// решения (repository.UndoMarkingImporterShipment). Нет или чужая — repository.ErrNotFound; не принята, коды уже в
+// обороте, принята с недостачей, логиста больше нет — ConflictError, ничего не изменено. Возвращает передачу.
+func (s *Service) UndoImporterShipment(ctx context.Context, id, importerID int64) (repository.MarkingImporterShipment, error) {
+	if err := s.files.UndoMarkingImporterShipment(ctx, id, importerID); err != nil {
+		switch {
+		case errors.Is(err, repository.ErrMarkingShipmentNotAccepted):
+			err = &ConflictError{Message: "Передача не принята: обновите страницу"}
+		case errors.Is(err, repository.ErrMarkingShipmentCirculated):
+			err = &ConflictError{Message: "Коды передачи уже введены в оборот: приёмку отменить нельзя"}
+		case errors.Is(err, repository.ErrMarkingShipmentPartial):
+			err = &ConflictError{Message: "Передача принята с недостачей, часть кодов уже вернулась логистике: приёмку отменить нельзя"}
+		case errors.Is(err, repository.ErrMarkingCargoGone):
+			err = &ConflictError{Message: "Логиста, который отправил передачу, больше нет: приёмку отменить нельзя"}
+		}
+		return repository.MarkingImporterShipment{}, err
+	}
+	shipment, err := s.files.MarkingImporterShipment(ctx, id)
+	return importerShipmentView(shipment), err
 }
 
 // RecallImporterRows — карго cargoID возвращает себе строки rows из всех своих передач импортёрам, ещё ждущих приёмки

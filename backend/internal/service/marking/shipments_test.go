@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strconv"
@@ -447,6 +448,115 @@ func (r *editFiles) RecallMarkingShipmentRows(_ context.Context, id, clientID in
 		return false, repository.ErrNotFound
 	}
 	return r.deleted, r.err
+}
+
+// actFiles — доступ к заказам в памяти (остальные методы FileRepository тесту не нужны).
+type actFiles struct {
+	FileRepository
+	orders map[int64]repository.MarkingAccess
+}
+
+func (r actFiles) MarkingFileAccess(_ context.Context, id int64) (repository.MarkingAccess, error) {
+	if access, ok := r.orders[id]; ok {
+		return access, nil
+	}
+	return repository.MarkingAccess{}, repository.ErrNotFound
+}
+
+// MarkingShipment — передача id клиента 50: 1 — заказы 1 и 2, 2 — заказ 2 и удалённый 99, 3 — удалённые 98 и 99, 4 — чужой
+// импортёру заказ 1 и удалённый 99.
+func (r actFiles) MarkingShipment(_ context.Context, id int64) (repository.MarkingShipment, error) {
+	files := map[int64][2]int64{1: {1, 2}, 2: {2, 99}, 3: {98, 99}, 4: {1, 99}}[id]
+	return repository.MarkingShipment{ID: id, Status: repository.MarkingShipmentSent, ClientID: 50, CargoID: 6,
+		Items: fmt.Appendf(nil, `[{"fileId":%d,"sourceRow":5,"count":2},{"fileId":%d,"sourceRow":5,"count":3}]`, files[0], files[1])}, nil
+}
+
+// «За клиента»: клиент и поставщик — всегда они сами; администратор, автор заказа и импортёр, ведущий отправленный заказ, —
+// клиент без входа; чужой заказ — ErrNotFound, клиент входит сам, заказ создал клиент или маркировки закрыты —
+// ForbiddenError, клиенты разные или заказов нет — ошибка проверки. Накладная сотруднику — только когда он действует за
+// клиента по всем её заказам, удалённые не в счёт; живых нет — ErrNotFound.
+func TestActingClient(t *testing.T) {
+	const moderator, importer, other = 10, 20, 30
+	id := func(n int64) *int64 { return &n }
+	staff := func(owner, client int64, noLogin bool) repository.MarkingAccess {
+		return repository.MarkingAccess{Owner: owner, OwnerRole: repository.RoleModerator, Sent: true, Holder: id(client), ClientNoLogin: noLogin}
+	}
+	led, unsent, closed := staff(other, 50, true), staff(other, 50, true), staff(moderator, 50, true)
+	led.Assignee, unsent.Assignee, unsent.Sent, closed.Holder = id(importer), id(importer), false, nil
+	s := NewService(nil, actFiles{orders: map[int64]repository.MarkingAccess{
+		1: staff(moderator, 50, true), 2: led, 3: unsent, 4: closed, 5: staff(moderator, 51, true), 6: staff(moderator, 52, false),
+		7: {Owner: 50, OwnerRole: repository.RoleClient, Sent: true, Holder: id(50), ClientNoLogin: true, Assignee: id(importer)},
+	}}, nil, nil)
+	for _, tc := range []struct {
+		name  string
+		user  int64
+		role  string
+		files []int64
+		want  int64
+		code  int // 0 — можно; 400, 403, 404
+	}{
+		{"клиент — сам", 50, repository.RoleClient, []int64{99}, 50, 0},
+		{"поставщик — сам", 60, repository.RoleSupplier, nil, 60, 0},
+		{"автор", moderator, repository.RoleModerator, []int64{1, 1}, 50, 0},
+		{"администратор", 1, repository.RoleAdmin, []int64{1, 2}, 50, 0},
+		{"импортёр ведёт", importer, repository.RoleImporter, []int64{2}, 50, 0},
+		{"импортёр, заказ не закреплён", importer, repository.RoleImporter, []int64{1}, 0, 404},
+		{"импортёр, один из заказов чужой", importer, repository.RoleImporter, []int64{2, 1}, 0, 404},
+		{"импортёр, заказ не отправлен", importer, repository.RoleImporter, []int64{3}, 0, 404},
+		{"модератор, чужой", moderator, repository.RoleModerator, []int64{2}, 0, 404},
+		{"закреплён, но уже не импортёр", importer, repository.RoleModerator, []int64{2}, 0, 404},
+		{"нет заказа", 1, repository.RoleAdmin, []int64{99}, 0, 404},
+		{"маркировки закрыты", moderator, repository.RoleModerator, []int64{4}, 0, 403},
+		{"клиент входит сам", moderator, repository.RoleModerator, []int64{6}, 0, 403},
+		{"клиент входит сам, администратор", 1, repository.RoleAdmin, []int64{6}, 0, 403},
+		{"заказ создал клиент", importer, repository.RoleImporter, []int64{7}, 0, 403},
+		{"клиенты разные", moderator, repository.RoleModerator, []int64{1, 5}, 0, 400},
+		{"без заказов", moderator, repository.RoleModerator, nil, 0, 400},
+	} {
+		got, err := s.ActingClient(t.Context(), tc.user, tc.role, tc.files)
+		if got != tc.want && tc.code == 0 || actCode(err) != tc.code {
+			t.Errorf("%s: %d, %v", tc.name, got, err)
+		}
+	}
+	for _, tc := range []struct {
+		name     string
+		shipment int64
+		user     int64
+		role     string
+		want     int64
+		code     int
+	}{
+		{"логист — сам", 1, 6, repository.RoleCargo, 6, 0},
+		{"администратор", 1, 1, repository.RoleAdmin, 50, 0},
+		{"автор одного из двух заказов", 1, moderator, repository.RoleModerator, 0, 404},
+		{"ведёт один, другой живой — чужой", 1, importer, repository.RoleImporter, 0, 404},
+		{"ведёт один, другой удалён", 2, importer, repository.RoleImporter, 50, 0},
+		{"живой — чужой, другой удалён", 4, importer, repository.RoleImporter, 0, 404},
+		{"живых нет", 3, importer, repository.RoleImporter, 0, 404},
+		{"живых нет, модератор", 3, moderator, repository.RoleModerator, 0, 404},
+		{"живых нет, администратор", 3, 1, repository.RoleAdmin, 50, 0},
+	} {
+		if got, err := s.WaybillUser(t.Context(), tc.shipment, tc.user, tc.role); got != tc.want && tc.code == 0 || actCode(err) != tc.code {
+			t.Errorf("накладная, %s: %d, %v", tc.name, got, err)
+		}
+	}
+}
+
+// actCode — код ответа на ошибку err: 0 — нет ошибки, -1 — неизвестная.
+func actCode(err error) int {
+	var forbidden *ForbiddenError
+	var validation *service.ValidationError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &forbidden):
+		return 403
+	case errors.As(err, &validation):
+		return 400
+	case errors.Is(err, repository.ErrNotFound):
+		return 404
+	}
+	return -1
 }
 
 // Досылка в передачу: позиции проверяются как при отправке (ошибка проверки, заказа нет или чужой — ErrNotFound,

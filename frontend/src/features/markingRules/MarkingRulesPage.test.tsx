@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ConfirmProvider } from '@/shared/components/ConfirmDialog/ConfirmDialog'
+import { navigate } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { Rules, markingRulesApi } from './markingRulesApi'
 import { MarkingRulesPage } from './MarkingRulesPage'
@@ -131,5 +133,35 @@ describe('MarkingRulesPage', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Строка 2: GPC — 8 цифр')
     expect(field('GPC, строка 2').value).toBe('123')
     expect(saveButton().disabled).toBe(false)
+  })
+
+  it('уход с несохранёнными правками — вопрос: «Отмена» оставляет, «Уйти» уводит; без правок — сразу', async () => {
+    window.history.replaceState(null, '', '/marking-rules')
+    render(<ConfirmProvider><MarkingRulesPage user={admin} onLogout={() => {}} /></ConfirmProvider>)
+    await screen.findByDisplayValue('15.20.13')
+    const closing = () => { const event = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented }
+    expect(closing()).toBe(false)
+
+    fireEvent.change(field('GPC, строка 1'), { target: { value: '10001078' } })
+    expect(closing()).toBe(true)
+    act(() => navigate('/marking'))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Уйти без сохранения?' })).getByRole('button', { name: 'Отмена' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(window.location.pathname).toBe('/marking-rules')
+    expect(field('GPC, строка 1').value).toBe('10001078')
+
+    act(() => navigate('/marking'))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Уйти' }))
+    await waitFor(() => expect(window.location.pathname).toBe('/marking'))
+  })
+
+  it('после сохранения уходит без вопроса', async () => {
+    window.history.replaceState(null, '', '/marking-rules')
+    await renderPage()
+    fireEvent.change(field('GPC, строка 1'), { target: { value: '10001078' } })
+    fireEvent.click(saveButton())
+    await screen.findByText('Правило сохранено')
+    act(() => navigate('/marking'))
+    expect(window.location.pathname).toBe('/marking')
   })
 })

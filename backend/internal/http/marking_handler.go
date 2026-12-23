@@ -23,16 +23,19 @@ import (
 
 const markingMaxFileBytes = 200 << 20
 
-// markingError — ошибка пользователя 400, нет файла 404, лист сменили или запись удалила бы коды, переданные карго
+// markingError — ошибка пользователя 400, действие не для этого сотрудника 403, нет файла 404, лист сменили или запись удалила бы коды, переданные карго
 // (смена статуса строки, удаление строки или заказа, смена листа), — 409, остальное — 500. Списки значений:
 // поле не список и неверное значение — 400, нет среди добавленных — 404, встроенное, дубль, значение в правиле,
 // потолок добавленных — 409.
 func markingError(c *gin.Context, err error) {
 	var validation *service.ValidationError
 	var conflict *marking.ConflictError
+	var forbidden *marking.ForbiddenError
 	switch {
 	case errors.As(err, &validation):
 		badRequest(c, validation.Message, validation.Field)
+	case errors.As(err, &forbidden):
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"message": forbidden.Message, "code": "forbidden"}})
 	case errors.As(err, &conflict):
 		body := gin.H{"message": conflict.Message}
 		if conflict.Short != nil {
@@ -186,8 +189,10 @@ func (s *Server) markingFile(c *gin.Context) {
 	markingView(c, http.StatusOK, view)
 }
 
-// saveMarkingFile — JSON {"sheet":"…","rows":[…],"remarks":[…]}: таблица целиком листа sheet (лист файла другой —
-// 409); sheet и rows обязательны; remarks нет — замечания не трогаются. Ответ — {"rows":[…],"stale":false} с ячейками
+// saveMarkingFile — JSON {"sheet":"…","rows":[…],"changed":[5],"removed":[6],"remarks":[…]}: таблица целиком листа sheet
+// (лист файла другой — 409); sheet и rows обязательны; remarks нет — замечания не трогаются. changed есть — из rows берутся
+// только строки с этими номерами (и новые), удаляются только removed, остальное — как сохранено сейчас
+// (marking.Service.SaveChanges; заказ всё время меняют — 409). Ответ — {"rows":[…],"stale":false} с ячейками
 // правила (клиенту — без них: его ячейки и замечания по полям правила не принимаются — и без полученных маркировок:
 // сохраняет он только неотправленный заказ, а у того они всегда закрыты); stale — строки изменили после
 // проверки, перед отправкой нужна новая.
@@ -200,6 +205,8 @@ func (s *Server) saveMarkingFile(c *gin.Context) {
 	var input struct {
 		Sheet   *string           `json:"sheet"`
 		Rows    *[]marking.Row    `json:"rows"`
+		Changed *[]int            `json:"changed"`
+		Removed []int             `json:"removed"`
 		Remarks *[]marking.Remark `json:"remarks"`
 	}
 	if c.ShouldBindJSON(&input) != nil {
@@ -215,7 +222,15 @@ func (s *Server) saveMarkingFile(c *gin.Context) {
 		return
 	}
 	client := markingClient(c)
-	rows, stale, err := s.marking.SaveFile(c.Request.Context(), id, *input.Sheet, *input.Rows, input.Remarks, client)
+	var rows []marking.Row
+	var stale bool
+	var err error
+	if input.Changed != nil {
+		edit := marking.TableEdit{Changed: *input.Changed, Removed: input.Removed}
+		rows, stale, err = s.marking.SaveChanges(c.Request.Context(), id, *input.Sheet, *input.Rows, edit, input.Remarks, client)
+	} else {
+		rows, stale, err = s.marking.SaveFile(c.Request.Context(), id, *input.Sheet, *input.Rows, input.Remarks, client)
+	}
 	if err != nil {
 		markingError(c, err)
 		return
@@ -452,9 +467,9 @@ func markingRowRef(c *gin.Context) (int64, int, bool) {
 	return id, row, true
 }
 
-// setMarkingRowApplied — JSON {"applied":true|false}: владелец кодов заказа (клиент или поставщик) отмечает или снимает «Коды
-// нанесены» у строки :row; ответ — файл, как GET /api/marking/files/:id. Нет applied или строки — 400, заказа нет или
-// чужой — 404; у строки нет кодов или маркировки не открыты, коды строки уже у логистики (снять), заказ изменился — 409.
+// setMarkingRowApplied — JSON {"applied":true|false}: владелец кодов заказа (клиент или поставщик; за клиента без входа —
+// сотрудник, markingActor) отмечает или снимает «Коды нанесены» у строки :row; ответ — файл, как GET /api/marking/files/:id.
+// Нет applied или строки — 400, сотруднику за клиента нельзя — 403, заказа нет или чужой — 404; у строки нет кодов или маркировки не открыты, коды строки уже у логистики (снять), заказ изменился — 409.
 func (s *Server) setMarkingRowApplied(c *gin.Context) {
 	id, row, ok := markingRowRef(c)
 	if !ok {
@@ -487,7 +502,12 @@ func (s *Server) setMarkingApplied(c *gin.Context, id int64, rows []int) {
 	if rows == nil {
 		rows = input.Rows
 	}
-	view, err := s.marking.SetApplied(c.Request.Context(), id, currentUser(c).ID, rows, *input.Applied)
+	clientID, err := s.markingActor(c, id)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	view, err := s.marking.SetApplied(c.Request.Context(), id, clientID, rows, *input.Applied)
 	if err != nil {
 		markingError(c, err)
 		return
@@ -570,7 +590,7 @@ func (s *Server) submitMarkingFile(c *gin.Context) {
 }
 
 // returnMarkingFile — импортер или администратор возвращает заказ с модерации на доработку: 204; заказ не на
-// модерации — 409.
+// модерации или его коды уже у логистики — 409.
 func (s *Server) returnMarkingFile(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {

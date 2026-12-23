@@ -43,7 +43,9 @@ export type CodePath = { shipped: number; accepted: number; importer: number; ci
 // проверяли; remarks — только неразобранные), хранится ли исходный Excel (без него лист не сменить),
 // sent — заказ отправлен на модерацию (клиенту-владельцу — только чтение, пока импортер не вернёт); createdBy — id
 // владельца (null — нет); returnedAt — когда вернули на доработку (null — не возвращали или отправлен снова);
-// updatedAt — когда заказ последний раз сохраняли (старый сервер не присылает — пусто).
+// updatedAt — когда заказ последний раз сохраняли (старый сервер не присылает — пусто). clientNoLogin — клиент заказа сам
+// войти не может (нет входа или отключён): коды за него наносит и отправляет сотрудник (клиенту и логисту — false);
+// shippedRows — строки (sourceRow), хоть один код которых в передаче логистике (старый сервер — нет поля).
 export type MarkingFile = MarkingResult & {
   id: number
   check: MarkingCheck | null
@@ -70,6 +72,8 @@ export type MarkingFile = MarkingResult & {
   // Путь кодов: номер строки (sourceRow) → сколько её кодов отправлено логистике, принято логистикой, принято
   // импортёром, введено в оборот и передано клиенту; строк без отправленных кодов нет.
   codePath: Record<number, CodePath>
+  clientNoLogin?: boolean
+  shippedRows?: number[]
 } & MarkingAssignee
 // Строка списка файлов (заказ): rows — строк, ready — строк без вопросов, ask — ячеек
 // с вопросом, checked — проверку запускали, checkedRows — строк проверено программой, remarks — неразобранных замечаний;
@@ -83,7 +87,8 @@ export type MarkingFile = MarkingResult & {
 // circulated, circulatedPart — все и часть кодов введены в оборот; handed, handedPart — все и часть кодов переданы клиенту; applied — строк, коды которых владелец отметил нанесёнными.
 // Логистике (cargo) rows — строк из её передач (кроме отклонённых), cargoWaiting — из них ждут её приёмки
 // (остальным и старому серверу — 0); этапы — по её кодам. holdsCodes — импортёр держит коды этого заказа, даже если ведёт его
-// не он (остальным и старому серверу — false).
+// не он (остальным и старому серверу — false). clientNoLogin — как в файле; marksOpened — маркировки открыты клиенту;
+// clientWaiting — строк, все или часть кодов которых ждут приёмки клиентом заказа.
 export type MarkingFileSummary = {
   id: number
   name: string
@@ -121,6 +126,9 @@ export type MarkingFileSummary = {
   applied: number
   cargoWaiting: number
   holdsCodes: boolean
+  clientNoLogin?: boolean
+  marksOpened?: boolean
+  clientWaiting?: number
 } & MarkingAssignee
 // Переключатели моделей ИИ маркировок; available: false — у сервера нет ключа. models — из чего можно выбрать
 // модель слота (старый сервер не присылает — выбора нет). photo — вид обуви по фото («Оценить по фото»); у photo
@@ -140,6 +148,7 @@ const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFil
   shipped: item.shipped ?? 0, shippedPart: item.shippedPart ?? 0, accepted: item.accepted ?? 0, acceptedPart: item.acceptedPart ?? 0, importer: item.importer ?? 0, importerPart: item.importerPart ?? 0,
   circulated: item.circulated ?? 0, circulatedPart: item.circulatedPart ?? 0, handed: item.handed ?? 0, handedPart: item.handedPart ?? 0, applied: item.applied ?? 0,
   cargoWaiting: item.cargoWaiting ?? 0, holdsCodes: item.holdsCodes ?? false,
+  clientNoLogin: item.clientNoLogin ?? false, marksOpened: item.marksOpened ?? false, clientWaiting: item.clientWaiting ?? 0,
   importerId: item.importerId ?? null, importerName: item.importerName ?? '', free: item.free ?? false,
 })
 
@@ -149,6 +158,7 @@ const file = (body: MarkingFile): MarkingFile => ({
   photoKinds: body.photoKinds ?? true, rulesApplied: body.rulesApplied ?? true, sent: body.sent ?? false, createdBy: body.createdBy ?? null, returnedAt: body.returnedAt ?? null,
   clientOrder: body.clientOrder ?? false, marksOpenedAt: body.marksOpenedAt ?? null, createdByName: body.createdByName ?? '', clientId: body.clientId ?? null, clientName: body.clientName ?? '', createdAt: body.createdAt ?? '', updatedAt: body.updatedAt ?? '',
   importerId: body.importerId ?? null, importerName: body.importerName ?? '', free: body.free ?? false, codePath: body.codePath ?? {},
+  clientNoLogin: body.clientNoLogin ?? false, shippedRows: body.shippedRows ?? [],
 })
 
 const filePath = (id: number) => `/api/marking/files/${id}`
@@ -188,11 +198,12 @@ export const markingApi = {
     if (reason.status === 404) throw Object.assign(new Error('Файл не найден: его удалили или ссылка неверная'), { status: 404 })
     throw reason
   }),
-  // Сохранить таблицу целиком; sheet — лист, к которому относятся строки (на сервере уже другой — 409); remarks —
-  // только когда список неразобранных замечаний изменился (нет — не трогать). Ответ — строки после пересчёта полей
-  // правила маркировок и stale — устарела ли проверка (старый сервер их не шлёт); 204 без тела — undefined.
-  saveFile: (id: number, sheet: string, rows: MarkingRow[], remarks?: MarkingRemark[]): Promise<{ rows?: MarkingRow[]; stale?: boolean } | undefined> =>
-    request<{ rows?: MarkingRow[]; stale?: boolean } | undefined>(filePath(id), { method: 'PUT', body: JSON.stringify(remarks ? { sheet, rows, remarks } : { sheet, rows }) }),
+  // Сохранить таблицу; sheet — лист, к которому относятся строки (на сервере уже другой — 409); remarks — только когда
+  // список неразобранных замечаний изменился (нет — не трогать). changed, removed — номера строк (sourceRow), которые
+  // изменил или удалил этот человек: остальные сервер берёт сохранённые — чужие правки не затираются. Ответ — таблица
+  // после этого и пересчёта полей правила и stale — устарела ли проверка (старый сервер их не шлёт); 204 без тела — undefined.
+  saveFile: (id: number, sheet: string, rows: MarkingRow[], remarks?: MarkingRemark[], changed?: number[], removed?: number[]): Promise<{ rows?: MarkingRow[]; stale?: boolean } | undefined> =>
+    request<{ rows?: MarkingRow[]; stale?: boolean } | undefined>(filePath(id), { method: 'PUT', body: JSON.stringify({ sheet, rows, remarks, changed, removed }) }),
   // Разобрать заново по другому листу (нужен сохранённый исходник); проверка сбрасывается.
   changeSheet: (id: number, sheet: string) =>
     request<MarkingFile>(`${filePath(id)}/sheet`, { method: 'POST', body: JSON.stringify({ sheet }) }).then(file),
@@ -215,7 +226,7 @@ export const markingApi = {
   marks: (id: number, sourceRow: number) => request<{ codes?: string[] }>(`${filePath(id)}/marks/${sourceRow}`).then((body) => body.codes ?? []),
   // Коды строки файлом Excel — адрес для <a href download> (cookie того же домена).
   rowCodesUrl: (id: number, sourceRow: number) => `${filePath(id)}/rows/${sourceRow}/codes.xlsx`,
-  // Отметка «Коды нанесены» у строки (только владелец заказа; нельзя — 409 с причиной). Ответ — файл целиком.
+  // Отметка «Коды нанесены» у строки (владелец заказа, а за клиента без входа — сотрудник; нельзя — 409 с причиной). Ответ — файл целиком.
   setApplied: (id: number, sourceRow: number, applied: boolean) =>
     request<MarkingFile>(`${filePath(id)}/rows/${sourceRow}/applied`, { method: 'POST', body: JSON.stringify({ applied }) }).then(file),
   // Та же отметка у нескольких строк (rows — номера строк файла) — всё или ничего (нельзя — 400/409 с причиной). Ответ — файл.

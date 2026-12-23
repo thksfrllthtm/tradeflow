@@ -63,8 +63,12 @@ func TestMarkingRowApplied(t *testing.T) {
 	}
 	decodeMarks(t, openMarks(as(repo, 5, repository.RoleAdmin), id))
 	before = *repo.files[id]
-	for role, user := range map[string]int64{repository.RoleImporter: 2, repository.RoleModerator: 4, repository.RoleAdmin: 5} {
-		if response := setApplied(as(repo, user, role), id, 5, true); response.Code != http.StatusForbidden {
+	// Заказ клиента: ведущий импортёр и администратор за него не действуют — 403, модератору заказ чужой — 404.
+	for role, tc := range map[string]struct {
+		user int64
+		code int
+	}{repository.RoleImporter: {2, http.StatusForbidden}, repository.RoleModerator: {4, http.StatusNotFound}, repository.RoleAdmin: {5, http.StatusForbidden}} {
+		if response := setApplied(as(repo, tc.user, role), id, 5, true); response.Code != tc.code {
 			t.Errorf("%s: %d %s", role, response.Code, response.Body.String())
 		}
 	}
@@ -318,9 +322,9 @@ func TestMarkingRowsApplied(t *testing.T) {
 	failed("до открытия", setRowsApplied(client, id, `[6,5]`, true), http.StatusConflict, "Коды строки 5 ещё не получены")
 	decodeMarks(t, openMarks(as(repo, 5, repository.RoleAdmin), id))
 	before = *repo.files[id]
-	for role, user := range map[string]int64{repository.RoleImporter: 2, repository.RoleModerator: 4, repository.RoleAdmin: 5} {
-		failed(role, setRowsApplied(as(repo, user, role), id, `[5,6]`, true), http.StatusForbidden, "")
-	}
+	failed("импортёр", setRowsApplied(as(repo, 2, repository.RoleImporter), id, `[5,6]`, true), http.StatusForbidden, "сам клиент")
+	failed("администратор", setRowsApplied(as(repo, 5, repository.RoleAdmin), id, `[5,6]`, true), http.StatusForbidden, "сам клиент")
+	failed("модератор", setRowsApplied(as(repo, 4, repository.RoleModerator), id, `[5,6]`, true), http.StatusNotFound, "")
 	request := httptest.NewRequest(http.MethodPost, markingPath(id)+"/rows/applied", strings.NewReader(`{"rows":[5],"applied":true}`))
 	if response := serveMarking(client, false, request); response.Code != http.StatusUnauthorized {
 		t.Errorf("без входа: %d", response.Code)

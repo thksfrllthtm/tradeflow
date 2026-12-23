@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingCell, MarkingResult, MarkingRow } from './markingApi'
-import { applyEdit, applyToRows, askByField, AskGroup, askGroups, askNote, fieldTask, rowTodos, BY_CALC, clearToAsk, clientStageNote, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, RowReject, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, lockedChange, mergeRuleCells, mergeStages, recountRow, remarkCells, remarkRowSet, rowMatches, rowStage, selectOptions, stepAsk, toClipboardText, NO_CODES, waybillGroups } from './markingGroups'
+import { applyEdit, applyToRows, askByField, AskGroup, askGroups, askNote, fieldTask, rowTodos, BY_CALC, clearToAsk, clientStageNote, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, RowReject, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, lockedChange, mergeStages, recountRow, remarkCells, remarkRowSet, rowMatches, rowStage, selectOptions, stepAsk, toClipboardText, NO_CODES, waybillGroups } from './markingGroups'
 import { Shipment, ShipmentItem } from './shipmentsApi'
 
 const fields = [
@@ -603,35 +603,6 @@ describe('toClipboardText', () => {
       'Торговая марка сайта\tАртикул\r\n' +
       'A 2 B C D\t"""Ромашка"" ООО"\r\n' +
       'ООО "Ромашка"\t"""x y"""\r\n')
-  })
-})
-
-describe('mergeRuleCells', () => {
-  const ruleFields = [...fields, { key: 'tnved', title: 'ТН ВЭД по размерам', rule: true }, { key: 'gpc', title: 'GPC', rule: true }]
-  const table = (): MarkingResult => ({ ...result([
-    { brand: cell('Nike', 'Nike', 'ok'), tnved: cell('', '', 'ok'), gpc: cell('', '10001234', 'ok', { by: 'правило' }) },
-    { brand: cell('Nike', 'Nike', 'ok'), tnved: cell('', '6403911100', 'fixed', { by: BY_HUMAN }) },
-  ]), fields: ruleFields })
-
-  it('ячейки полей rule — из ответа по sourceRow; остальные поля и ячейки, которых нет в ответе, не трогаются', () => {
-    const before = table()
-    const ask = cell('', '36–37: 6403919100; 40–45: ?', 'ask', { note: 'нет правила для 40–45' })
-    const next = mergeRuleCells(before, [
-      { sourceRow: 3, cells: { brand: cell('x', 'чужое', 'ok'), tnved: ask, gpc: cell('', '10005678', 'ok', { by: 'правило' }) } },
-      { sourceRow: 99, cells: { tnved: cell('', 'лишняя', 'ok') } },
-    ])
-
-    expect(next).not.toBe(before)
-    expect(next.rows[0]).toBe(before.rows[0])
-    expect(next.rows[1].cells.brand).toBe(before.rows[1].cells.brand)
-    expect(next.rows[1].cells.tnved).toEqual(ask)
-    expect(next.rows[1].cells.gpc).toEqual(cell('', '10005678', 'ok', { by: 'правило' }))
-  })
-
-  it('ничего не изменилось (value, status, by, note те же) — тот же объект', () => {
-    const before = table()
-    expect(mergeRuleCells(before, before.rows.map((row) => ({ ...row, cells: { ...row.cells, tnved: { ...row.cells.tnved, options: ['лишнее'] } } })))).toBe(before)
-    expect(mergeRuleCells(before, [])).toBe(before)
   })
 })
 

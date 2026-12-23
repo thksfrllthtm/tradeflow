@@ -1,8 +1,8 @@
 package httpapi
 
 // Склад карго и передачи кодов импортёру (роли — requireRoles на маршрутах): склад, список импортёров, отправка,
-// возврат ждущих строк и передача по ключу — логисту, принять, отклонить, строки с фото, коробки и список передач — импортёру
-// (адресованные ему).
+// возврат ждущих строк и передача по ключу — логисту, принять, отклонить, отменить приёмку, строки с фото, коробки и список
+// передач — импортёру (адресованные ему).
 
 import (
 	"context"
@@ -216,6 +216,22 @@ func (s *Server) acceptMarkingImporterShipment(c *gin.Context) {
 		return
 	}
 	shipment, err := s.marking.AcceptImporterShipment(c.Request.Context(), id, currentUser(c).ID, input.Count, input.Missing, input.Note)
+	if err != nil {
+		shipmentError(c, err, "Передача не найдена")
+		return
+	}
+	c.JSON(http.StatusOK, shipment)
+}
+
+// undoMarkingImporterShipment — импортёр отменяет ошибочную приёмку передачи :id целиком (тела нет): она снова ждёт
+// решения; ответ — передача. Нет или чужая — 404; не принята, принята с недостачей, коды уже в обороте или логиста больше
+// нет — 409.
+func (s *Server) undoMarkingImporterShipment(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	shipment, err := s.marking.UndoImporterShipment(c.Request.Context(), id, currentUser(c).ID)
 	if err != nil {
 		shipmentError(c, err, "Передача не найдена")
 		return

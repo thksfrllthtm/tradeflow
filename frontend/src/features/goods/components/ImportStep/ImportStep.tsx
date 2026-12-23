@@ -73,7 +73,7 @@ export function ImportStep({ header, loading, sheets, sheet, headers, rawRows, m
         {!mapping.name && <span className="rv-save-state unsaved" title="Нажмите на заголовок колонки с названиями товаров и выберите «Наименование»">Выберите колонку «Наименование»</span>}
         <FileButton accept=".xlsx,.xls" onChange={onFileChange} busy={loading}>{loading ? 'Обрабатываем…' : 'Заменить файл'}</FileButton>
         <button type="button" className="secondary with-icon" onClick={addEmptyRow}><PlusIcon />Строка вручную</button>
-        <button type="button" className="im-apply" onClick={applyMapping} disabled={loading || includedCount === 0}>Применить и перейти к проверке<ArrowRightIcon /></button>
+        <button type="button" className="im-apply" onClick={applyMapping} disabled={loading || includedCount === 0 || !mapping.name}>Применить и перейти к проверке<ArrowRightIcon /></button>
       </div>
     </div>
 

@@ -1,9 +1,16 @@
 package marking
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 )
 
 // Код коробки у кода: коды по порядку, в коробку — «Пар в коробке»; без него — поровну на «Коробок» (вверх); лишние —
@@ -107,6 +114,141 @@ func TestCodesFileName(t *testing.T) {
 	for _, c := range cases {
 		if got := codesFileName(c.rows, "строка-5.xlsx"); got != c.want {
 			t.Errorf("%s: codesFileName = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// raceFiles — таблица в памяти: перед каждой из первых races записей заказ меняет другой сотрудник (other) — запись не
+// проходит (ErrMarkingChanged), как условный UPDATE по updated_at.
+type raceFiles struct {
+	*kindFiles
+	races int
+	other func()
+}
+
+func (r *raceFiles) SaveMarkingTable(ctx context.Context, in *repository.MarkingFile, withRemarks, unsent bool) error {
+	if !in.UpdatedAt.IsZero() && r.races > 0 {
+		r.races--
+		r.other()
+		return repository.ErrMarkingChanged
+	}
+	return r.kindFiles.SaveMarkingTable(ctx, in, withRemarks, unsent)
+}
+
+// Правки двух сотрудников не затирают друг друга: пишутся только строки changed (новая — на своё место), удаляются только
+// removed, чужая правка и чужое удаление остаются — и когда их сохранили во время самой записи. Заказ меняют три раза
+// подряд — ConflictError. Скрытые от клиента ячейки остаются сохранёнными.
+func TestSaveChangesMerge(t *testing.T) {
+	color := func(value string) map[string]Cell { return map[string]Cell{"color": okCell(value, value)} }
+	start := []Row{shoeRow(1, nil), shoeRow(2, nil), shoeRow(3, nil), shoeRow(4, nil)}
+	start[0].Cells[nameField] = okCell("Ботинки", "Ботинки")
+	table := func(rows []Row) string {
+		var out []string
+		for _, row := range rows {
+			out = append(out, fmt.Sprintf("%d:%s", row.SourceRow, row.Cells["color"].Value))
+		}
+		return strings.Join(out, " ")
+	}
+	// Страница открыта на start: строка 1 изменена, 3 удалена, 9 добавлена после 2; строку 4 удалил другой, 2 — изменил.
+	page := []Row{shoeRow(1, color("Белый")), shoeRow(2, nil), shoeRow(9, color("Синий")), shoeRow(4, nil)}
+	edit := TableEdit{Changed: []int{1, 9}, Removed: []int{3}}
+	for _, races := range []int{0, 1, 3} {
+		_, kinds := kindService(t, start, nil, sonnet(nil), &fakeModel{name: "second"})
+		other := func() {
+			rows := []Row{shoeRow(1, nil), shoeRow(2, color("Красный")), shoeRow(3, nil)}
+			rows[0].Cells[nameField] = okCell("Ботинки", "Ботинки")
+			kinds.file.TableRows, _ = json.Marshal(rows)
+		}
+		if races == 0 {
+			other()
+		}
+		kinds.file.UpdatedAt = time.Now()
+		files := &raceFiles{kindFiles: kinds, races: races, other: other}
+		svc := NewService(&memoryRepository{}, files, nil, slotSource(sonnet(nil), &fakeModel{name: "second"}, nil))
+		got, _, err := svc.SaveChanges(t.Context(), 1, "Sheet1", page, edit, nil, true)
+		if races == 3 {
+			var conflict *ConflictError
+			if !errors.As(err, &conflict) || kinds.saves != 0 {
+				t.Errorf("заказ всё время меняют: %v, записей %d", err, kinds.saves)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored, err := fileRows(kinds.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "1:Белый 2:Красный 9:Синий"; table(got) != want || table(stored) != want || stored[0].Cells[nameField].Value != "Ботинки" {
+			t.Errorf("гонок %d: ответ %s, сохранено %s, наименование %q", races, table(got), table(stored), stored[0].Cells[nameField].Value)
+		}
+	}
+}
+
+// Слияние правок страницы, открытой на start, с тем, что другой сохранил раньше неё или во время самой записи (итог один):
+// want — «номер:цвет», у полученной строки — ещё «+» и у нанесённой «*».
+func TestSaveChangesCases(t *testing.T) {
+	row := func(n int, color string) Row { return shoeRow(n, map[string]Cell{"color": okCell(color, color)}) }
+	start := func() []Row { return []Row{row(1, "ч"), row(2, "ч"), row(3, "ч")} }
+	table := func(rows []Row) string {
+		var out []string
+		for _, r := range rows {
+			text := fmt.Sprintf("%d:%s", r.SourceRow, r.Cells["color"].Value)
+			if r.Stage == StageReceived && r.Marks == 6 {
+				text += "+"
+			}
+			if r.Applied {
+				text += "*"
+			}
+			out = append(out, text)
+		}
+		return strings.Join(out, " ")
+	}
+	marked := row(1, "ч")
+	marked.Stage, marked.Marks, marked.Applied = StageReceived, 6, true
+	forged := row(2, "б")
+	forged.Stage, forged.Marks, forged.Applied = StageReceived, 6, true
+	for _, tc := range []struct {
+		name        string
+		other, page []Row // сохранил другой; прислала страница
+		edit        TableEdit
+		want        string
+	}{
+		{"строки разных людей", []Row{row(1, "ч"), row(2, "к"), row(3, "ч")}, []Row{row(1, "б"), row(2, "ч"), row(3, "ч")}, TableEdit{Changed: []int{1}}, "1:б 2:к 3:ч"},
+		{"одна и та же строка — последний", []Row{row(1, "к"), row(2, "ч"), row(3, "ч")}, []Row{row(1, "б"), row(2, "ч"), row(3, "ч")}, TableEdit{Changed: []int{1}}, "1:б 2:ч 3:ч"},
+		{"удалил другой, строку не меняли", []Row{row(1, "ч"), row(3, "ч")}, []Row{row(1, "ч"), row(2, "ч"), row(3, "б")}, TableEdit{Changed: []int{3}}, "1:ч 3:б"},
+		{"удалил другой, строку меняли", []Row{row(1, "ч"), row(3, "ч")}, []Row{row(1, "ч"), row(2, "б"), row(3, "ч")}, TableEdit{Changed: []int{2}}, "1:ч 2:б 3:ч"},
+		{"вернули свою удалённую первую", []Row{row(2, "к"), row(3, "ч")}, start(), TableEdit{Changed: []int{1}}, "1:ч 2:к 3:ч"},
+		{"удалили две, вернули обе", []Row{row(3, "ч")}, start(), TableEdit{Changed: []int{2, 1}}, "1:ч 2:ч 3:ч"},
+		{"changed пуст", []Row{row(1, "ч"), row(2, "к"), row(3, "ч")}, []Row{row(1, "б"), row(2, "б"), row(3, "б")}, TableEdit{Changed: []int{}}, "1:ч 2:к 3:ч"},
+		{"только removed", []Row{row(1, "ч"), row(2, "к"), row(3, "ч")}, []Row{row(2, "ч"), row(3, "ч")}, TableEdit{Removed: []int{1}}, "2:к 3:ч"},
+		{"оба удалили одну", []Row{row(1, "ч"), row(3, "ч")}, []Row{row(1, "ч"), row(3, "ч")}, TableEdit{Removed: []int{2}}, "1:ч 3:ч"},
+		{"changed и removed вместе — удалена", start(), start(), TableEdit{Changed: []int{2}, Removed: []int{2}}, "1:ч 3:ч"},
+		{"строки changed нет в rows — остаётся", start(), []Row{row(1, "ч")}, TableEdit{Changed: []int{2}}, "1:ч 2:ч 3:ч"},
+		{"коды выданы и нанесены после открытия", []Row{marked, row(2, "ч"), row(3, "ч")}, []Row{row(1, "б"), row(2, "ч"), row(3, "ч")}, TableEdit{Changed: []int{1}}, "1:б+* 2:ч 3:ч"},
+		{"статус сняли после открытия, присланный не действует", start(), []Row{row(1, "ч"), forged, row(3, "ч")}, TableEdit{Changed: []int{2}}, "1:ч 2:б 3:ч"},
+	} {
+		for races := range 2 { // 0 — другой сохранил раньше, 1 — во время записи
+			_, kinds := kindService(t, start(), nil, sonnet(nil), &fakeModel{name: "second"})
+			other := func() { kinds.file.TableRows, _ = json.Marshal(tc.other) }
+			if races == 0 {
+				other()
+			}
+			kinds.file.UpdatedAt = time.Now()
+			svc := NewService(&memoryRepository{}, &raceFiles{kindFiles: kinds, races: races, other: other}, nil, slotSource(sonnet(nil), &fakeModel{name: "second"}, nil))
+			got, _, err := svc.SaveChanges(t.Context(), 1, "Sheet1", tc.page, tc.edit, nil, false)
+			if err != nil {
+				t.Errorf("%s, гонок %d: %v", tc.name, races, err)
+				continue
+			}
+			stored, err := fileRows(kinds.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if table(got) != tc.want || table(stored) != tc.want || kinds.saves != 1 {
+				t.Errorf("%s, гонок %d: ответ %s, сохранено %s (записей %d), ждали %s", tc.name, races, table(got), table(stored), kinds.saves, tc.want)
+			}
 		}
 	}
 }

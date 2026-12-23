@@ -18,6 +18,9 @@ import './employees.css'
 
 const roles = Object.keys(roleLabels) as Role[]
 const emptyForm = { name: '', email: '', password: '', role: 'invoicer' as Role }
+// Накладные маркировок принимают логистика, импортёр и клиент: блокировка или другая роль отклоняет ждущие (на сервере).
+const pendingText = (role: Role) => ['cargo', 'importer', 'client'].includes(role)
+  ? 'Накладные, которые ждут приёмки этим сотрудником, отклонятся, а коды вернутся отправителю.' : undefined
 const estimatesWord = (count: number) => plural(count, 'смета', 'сметы', 'смет')
 
 // Сотрудники: роли, данные, пароль, блокировка, удаление и сметы каждого. Страница доступна
@@ -90,9 +93,16 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
     if (await update(employee, { name: editing.name.trim(), email: editing.email.trim() },`Данные сотрудника ${editing.name.trim() || editing.email.trim()} сохранены.`)) setEditing(null)
   }
 
+  // Отказ или ошибка — в списке остаётся прежняя роль: его значение — роль из ответа сервера.
+  async function changeRole(employee: Employee, role: Role) {
+    const who = employee.name || employee.email
+    if (!(await confirm({ title: `Сменить роль ${who}: «${roleLabels[employee.role]}» → «${roleLabels[role]}»?`, text: pendingText(employee.role), action: 'Сменить роль' }))) return
+    void update(employee, { role }, `${who}: роль «${roleLabels[role]}».`)
+  }
+
   async function toggleBlocked(employee: Employee) {
     const who = employee.name || employee.email
-    if (!employee.disabled && !(await confirm({ title: `Заблокировать ${who}? Сотрудник сразу выйдет из системы и не сможет войти.`, action: 'Заблокировать' }))) return
+    if (!employee.disabled && !(await confirm({ title: `Заблокировать ${who}? Сотрудник сразу выйдет из системы и не сможет войти.`, text: pendingText(employee.role), action: 'Заблокировать' }))) return
     void update(employee, { disabled: !employee.disabled }, employee.disabled ? `${who} разблокирован.` : `${who} заблокирован.`)
   }
 
@@ -150,7 +160,7 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
                   </td>
                   <td>
                     <select className="emp-role sm" value={employee.role} disabled={self} title={self ? 'Свою роль администратор изменить не может' : undefined} aria-label={`Роль ${employee.email}`}
-                      onChange={(event) => void update(employee, { role: event.target.value as Role }, `${employee.name || employee.email}: роль «${roleLabels[event.target.value as Role]}».`)}>
+                      onChange={(event) => void changeRole(employee, event.target.value as Role)}>
                       {roles.map((role) => <option key={role} value={role}>{roleLabels[role]}</option>)}
                     </select>
                   </td>

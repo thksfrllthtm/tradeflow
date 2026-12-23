@@ -40,6 +40,9 @@ test('новая смета: Excel с фото → колонки → прове
   ])
   const parsed = page.waitForResponse((response) => response.url().includes('/api/goods/parse-xlsx'))
   await page.locator('input[type=file]').first().setInputFiles({ name: 'invoice.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: file })
+  // Название сметы обязательно: окно спрашивает его до отправки файла.
+  await page.getByRole('dialog', { name: 'Название сметы' }).getByLabel('Название').fill(name)
+  await page.getByRole('button', { name: 'Сохранить и загрузить' }).click()
   const parseBody = await (await parsed).json()
   expect(parseBody.sheets.map((sheet: { name: string }) => sheet.name)).toEqual(['Инвойс', 'Прочее'])
   expect(parseBody.images.length, 'фото из файла прочитано').toBe(1)
