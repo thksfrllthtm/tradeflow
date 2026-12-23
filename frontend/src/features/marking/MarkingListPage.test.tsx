@@ -1037,13 +1037,13 @@ describe('MarkingListPage: закрепление заказов за импор
       expect((pick('принят.xlsx') as HTMLSelectElement).value).toBe('8')
     })
 
-    it('в вариантах — компания вместо имени; одинаковая у двоих — с именем в скобках', async () => {
-      employees.mockResolvedValue([{ ...employee(8, 'Пётр'), company: 'Восток' }, { ...employee(9, 'Иван'), company: 'Запад' }, { ...employee(12, 'Мария'), company: 'Запад' }, employee(13, 'Олег')])
+    it('в вариантах — компания вместо имени; нет компании — имя', async () => {
+      employees.mockResolvedValue([{ ...employee(8, 'Пётр'), company: 'Восток' }, { ...employee(9, 'Иван'), company: 'Запад' }, employee(13, 'Олег')])
       await openList(admin, 'свой.xlsx')
       await screen.findAllByRole('combobox')
 
-      expect(optionsOf(pick('свободен.xlsx') as HTMLSelectElement)).toEqual(['Свободен', 'Восток', 'Запад (Иван)', 'Запад (Мария)', 'Олег'])
-      expect((pick('чужой.xlsx') as HTMLSelectElement).selectedOptions[0].textContent).toBe('Запад (Иван)')
+      expect(optionsOf(pick('свободен.xlsx') as HTMLSelectElement)).toEqual(['Свободен', 'Восток', 'Запад', 'Олег'])
+      expect((pick('чужой.xlsx') as HTMLSelectElement).selectedOptions[0].textContent).toBe('Запад')
     })
 
     it('выбор импортера — assignFile и перечитать список; «Свободен» — releaseFile; заказ не открывается', async () => {

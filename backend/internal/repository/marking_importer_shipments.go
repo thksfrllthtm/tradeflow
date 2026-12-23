@@ -253,12 +253,11 @@ type MarkingImporter struct {
 }
 
 // MarkingImporters — действующие (не заблокированные) сотрудники с ролью importer по показываемому имени
-// (markingImporterName); одна компания у нескольких из них — «Компания (имя или email)», иначе их не различить.
+// (markingImporterName).
 func (r *Repository) MarkingImporters(ctx context.Context) ([]MarkingImporter, error) {
 	importers := []MarkingImporter{}
 	err := r.db.WithContext(ctx).Table("users").
-		Select("id, CASE WHEN company <> '' AND count(*) OVER (PARTITION BY company) > 1 "+
-			"THEN company || ' (' || COALESCE(NULLIF(name, ''), email) || ')' ELSE COALESCE("+markingImporterName("users")+") END AS name").
+		Select("id, COALESCE("+markingImporterName("users")+") AS name").
 		Where("role = ? AND disabled_at IS NULL", RoleImporter).Order("name, id").Scan(&importers).Error
 	return importers, err
 }

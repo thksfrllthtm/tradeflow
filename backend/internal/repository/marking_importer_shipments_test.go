@@ -339,8 +339,8 @@ func TestDeleteUserMarkingImporterShipments(t *testing.T) {
 	}
 }
 
-// Компания импортёра — вместо имени: в накладной, у взятого им заказа (файл и список) и в списке получателей; одинаковая
-// у нескольких действующих — «Компания (имя или email)», отключённый не в счёт. После удаления импортёра компания остаётся.
+// Компания импортёра — вместо имени: в накладной, у взятого им заказа (файл и список) и в списке получателей
+// (отключённого там нет). После удаления импортёра компания остаётся.
 func TestMarkingImporterCompany(t *testing.T) {
 	f := newShipmentsFixture(t)
 	repo, ctx := f.repo, f.ctx
@@ -373,7 +373,7 @@ func TestMarkingImporterCompany(t *testing.T) {
 	}
 	recipients("одна компания", company, unnamed.Email)
 	update(unnamed.ID, map[string]any{"company": company})
-	recipients("одинаковые", company+" (Пётр)", company+" ("+unnamed.Email+")")
+	recipients("одинаковые", company, company)
 	update(unnamed.ID, map[string]any{"disabled_at": time.Now()})
 	recipients("второй отключён", company, "")
 
