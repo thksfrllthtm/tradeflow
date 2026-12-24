@@ -26,6 +26,9 @@ const (
 	MarkingShipmentRejected = "rejected"
 )
 
+// MarkingNoCargo — вместо имени логистики у передачи без неё (CreateMarkingDirectShipment).
+const MarkingNoCargo = "Без логистики"
+
 var (
 	// ErrMarkingCodesShipped — удаление затронуло коды в передаче карго (триггер marking_codes_keep_shipped, SQLSTATE
 	// MK001): вся запись откатилась.
@@ -70,7 +73,9 @@ func markingCodesShipped(err error) error {
 // RejectedBySystem — система (карго удалён, заблокирован, сменил роль) отклонила хоть одну строку передачи (итог —
 // rejected или accepted с принятыми раньше строками). ChangedAt — когда клиент последний раз дослал или отозвал строки
 // (миграция 000097; nil — не менял), решения карго его не меняют. RequestKey — ключ запроса
-// создания (миграция 000089; nil — без ключа), наружу не отдаётся.
+// создания (миграция 000089; nil — без ключа), наружу не отдаётся. DirectID — передача без логистики (миграция 000104): номер
+// накладной импортёра, в чью приёмку коды попали сразу (CreateMarkingDirectShipment), CargoName тогда — «Без логистики»; nil —
+// обычная.
 type MarkingShipment struct {
 	ID               int64      `json:"id" gorm:"primaryKey"`
 	Status           string     `json:"status"`
@@ -87,6 +92,7 @@ type MarkingShipment struct {
 	DecidedAt        *time.Time `json:"decidedAt"`
 	ChangedAt        *time.Time `json:"changedAt"`
 	Items            JSON       `json:"items" gorm:"type:jsonb"`
+	DirectID         *int64     `json:"directId"`
 	RequestKey       *string    `json:"-"`
 }
 
@@ -287,16 +293,35 @@ func (e *MarkingStockShortError) Is(target error) bool { return target == ErrMar
 // смена листа, удаление, возврат, закрытие маркировок) тоже начинают с его строки: ждут передачу или она их. Заказы —
 // раньше вставки: DeleteUser клиента берёт его заказы раньше его строки в users.
 func (r *Repository) CreateMarkingShipment(ctx context.Context, clientID, cargoID int64, requestKey string, items []MarkingShipmentItem) (int64, error) {
+	return r.createMarkingShipment(ctx, clientID, cargoID, requestKey, items, false)
+}
+
+// CreateMarkingDirectShipment — импортёр importerID отправляет коды клиента clientID без логистики, сразу в свою приёмку: одной
+// транзакцией — передача, как в CreateMarkingShipment (правила, ошибки и блокировки те же; вместо карго — действующий
+// импортёр, иначе ErrMarkingImporterGone), и накладная импортёру (DirectID), обе уже приняты им самим. Дальше коды — как
+// принятые от логистики: ввод в оборот и передача клиенту. Возвращает id передачи; отмена — UndoMarkingImporterShipment.
+func (r *Repository) CreateMarkingDirectShipment(ctx context.Context, clientID, importerID int64, requestKey string, items []MarkingShipmentItem) (int64, error) {
+	return r.createMarkingShipment(ctx, clientID, importerID, requestKey, items, true)
+}
+
+func (r *Repository) createMarkingShipment(ctx context.Context, clientID, cargoID int64, requestKey string, items []MarkingShipmentItem, direct bool) (int64, error) {
+	status, role, gone, now := MarkingShipmentSent, RoleCargo, ErrMarkingCargoGone, time.Now()
+	if direct {
+		status, role, gone = MarkingShipmentAccepted, RoleImporter, ErrMarkingImporterGone
+	}
 	items = slices.Clone(items)
 	for i := range items {
 		items[i] = items[i].Undecided()
-		items[i].Status = MarkingShipmentSent
+		items[i].Status = status
+		if direct {
+			items[i].DecidedAt = &now
+		}
 	}
 	encoded, err := json.Marshal(items)
 	if err != nil {
 		return 0, err
 	}
-	shipment := MarkingShipment{ClientID: clientID, CargoID: cargoID, Status: MarkingShipmentSent, Items: encoded}
+	shipment := MarkingShipment{ClientID: clientID, CargoID: cargoID, Status: status, Items: encoded}
 	if requestKey != "" {
 		shipment.RequestKey = &requestKey
 	}
@@ -310,16 +335,21 @@ func (r *Repository) CreateMarkingShipment(ctx context.Context, clientID, cargoI
 		if err := lockMarkingShipmentFiles(tx, clientID, items); err != nil {
 			return err
 		}
-		// Карго — ещё действующий карго, KEY SHARE до конца транзакции: одновременное отключение или смена роли
+		// Карго (без логистики — импортёр) — ещё действующий, KEY SHARE до конца транзакции: одновременное отключение или смена роли
 		// (UpdateUser, FOR UPDATE на сотрудника) либо закончилось раньше — карго здесь не найден, либо ждёт этой передачи
 		// и отклоняет её вместе с остальными ждущими приёмки.
 		var cargo []int64
-		if err := tx.Raw(`SELECT id FROM users WHERE id = ? AND role = ? AND disabled_at IS NULL FOR KEY SHARE`, cargoID, RoleCargo).
+		if err := tx.Raw(`SELECT id FROM users WHERE id = ? AND role = ? AND disabled_at IS NULL FOR KEY SHARE`, cargoID, role).
 			Scan(&cargo).Error; err != nil {
 			return fmt.Errorf("lock marking cargo: %w", err)
 		}
 		if len(cargo) == 0 {
-			return ErrMarkingCargoGone
+			return gone
+		}
+		if direct {
+			if err := createMarkingDirectBill(tx, &shipment, items, now); err != nil {
+				return err
+			}
 		}
 		if err := tx.Create(&shipment).Error; err != nil {
 			if requestKey != "" && isUniqueViolation(err) {
@@ -327,12 +357,40 @@ func (r *Repository) CreateMarkingShipment(ctx context.Context, clientID, cargoI
 			}
 			return fmt.Errorf("create marking shipment: %w", err)
 		}
-		return shipMarkingCodes(tx, shipment.ID, clientID, items)
+		if err := shipMarkingCodes(tx, shipment.ID, clientID, items); err != nil || !direct {
+			return err
+		}
+		if err := tx.Model(&MarkingCode{}).Where("shipment_id = ?", shipment.ID).
+			Updates(map[string]any{"cargo_accepted": true, "importer_shipment_id": *shipment.DirectID}).Error; err != nil {
+			return fmt.Errorf("accept direct marking codes: %w", err)
+		}
+		return nil
 	})
 	if err != nil {
 		return 0, err
 	}
 	return shipment.ID, nil
+}
+
+// createMarkingDirectBill — в транзакции tx накладная импортёру для передачи без логистики shipment (ещё не записана; items — её
+// позиции, now — время приёмки): принята, DirectID передачи — её номер.
+func createMarkingDirectBill(tx *gorm.DB, shipment *MarkingShipment, items []MarkingShipmentItem, now time.Time) error {
+	// Решения по позициям у накладной импортёру — только при недостаче (AcceptMarkingImporterShipment).
+	plain := make([]MarkingShipmentItem, len(items))
+	for i := range items {
+		plain[i] = items[i].Undecided()
+	}
+	encoded, err := json.Marshal(plain)
+	if err != nil {
+		return err
+	}
+	bill := MarkingImporterShipment{CargoID: shipment.CargoID, ImporterID: shipment.CargoID, Status: MarkingShipmentAccepted,
+		CodeCount: shipment.CodeCount, Items: encoded, CreatedAt: now, DecidedAt: &now}
+	if err := tx.Create(&bill).Error; err != nil {
+		return fmt.Errorf("create direct marking importer shipment: %w", err)
+	}
+	shipment.CreatedAt, shipment.DecidedAt, shipment.DirectID = now, &now, &bill.ID
+	return nil
 }
 
 // lockMarkingShipmentFiles — в транзакции tx блокирует строки своих заказов клиента clientID (markingHolder) из позиций
@@ -566,7 +624,8 @@ func (r *Repository) markingShipments(ctx context.Context) *gorm.DB {
 	return r.db.WithContext(ctx).Table("marking_shipments AS s").
 		Joins("JOIN users c ON c.id = s.client_id").Joins("JOIN users g ON g.id = s.cargo_id").
 		Select("s.*, COALESCE(NULLIF(c.name, ''), c.email) AS client_name, " +
-			"COALESCE(s.cargo_deleted_name, NULLIF(g.name, ''), g.email) AS cargo_name, s.cargo_deleted_name IS NOT NULL AS cargo_deleted")
+			"CASE WHEN s.direct_id IS NOT NULL THEN '" + MarkingNoCargo + "' ELSE COALESCE(s.cargo_deleted_name, NULLIF(g.name, ''), g.email) END AS cargo_name, " +
+			"s.cargo_deleted_name IS NOT NULL AND s.direct_id IS NULL AS cargo_deleted")
 }
 
 // MarkingShipments — передачи клиента userID (cargo — адресованные карго userID), новые сверху; у карго ждущие приёмки —
@@ -1016,7 +1075,8 @@ func (r *Repository) MarkingCodePaths(ctx context.Context, fileID, cargoID int64
 // Circulated, Handed) и часть кодов (…Part) — в передачах карго, приняты логистикой (cargo_accepted или принята целиком
 // передача — запас на код до 000096, как в MarkingStock; ушедшие импортёру — тоже), у импортёра (в принятых им
 // передачах от карго), введены в оборот, у клиента (markingHanded: ждущие его приёмки — ещё нет). ClientWaiting — строк, у
-// которых хоть один код ждёт приёмки клиентом.
+// которых хоть один код ждёт приёмки клиентом. Direct — строк, все коды которых ушли импортёру без логистики
+// (CreateMarkingDirectShipment); по кодам логиста — всегда 0.
 type MarkingRowsProgress struct {
 	Shipped, ShippedPart       int
 	Accepted, AcceptedPart     int
@@ -1024,6 +1084,7 @@ type MarkingRowsProgress struct {
 	Circulated, CirculatedPart int
 	Handed, HandedPart         int
 	ClientWaiting              int
+	Direct                     int
 }
 
 // MarkingRowsProgress — по id заказа из fileIDs ход работы его строк с кодами в передачах карго (отклонённые передачи
@@ -1057,8 +1118,10 @@ func (r *Repository) MarkingRowsProgress(ctx context.Context, fileIDs []int64, c
 			count(*) FILTER (WHERE s.circulated = t.total) AS circulated,
 			count(*) FILTER (WHERE s.circulated > 0 AND s.circulated < t.total) AS circulated_part,
 			count(*) FILTER (WHERE s.handed = t.total) AS handed, count(*) FILTER (WHERE s.handed > 0 AND s.handed < t.total) AS handed_part,
-			count(*) FILTER (WHERE s.client_waiting > 0) AS client_waiting
+			count(*) FILTER (WHERE s.client_waiting > 0) AS client_waiting,
+			count(*) FILTER (WHERE s.direct = t.total) AS direct
 		FROM (SELECT c.file_id, c.source_row, count(*) AS shipped,
+				count(*) FILTER (WHERE cs.direct_id IS NOT NULL) AS direct,
 				count(*) FILTER (WHERE c.cargo_accepted OR cs.status = ?) AS accepted,
 				count(*) FILTER (WHERE i.status = ?) AS importer,
 				count(*) FILTER (WHERE c.circulation_id IS NOT NULL) AS circulated,

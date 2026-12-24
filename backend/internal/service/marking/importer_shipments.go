@@ -401,9 +401,11 @@ func (s *Service) shipmentPhoto(ctx context.Context, stored repository.JSON, fil
 
 // UndoImporterShipment — импортёр importerID отменяет ошибочную приёмку адресованной ему передачи id: она снова ждёт
 // решения (repository.UndoMarkingImporterShipment). Нет или чужая — repository.ErrNotFound; не принята, коды уже в
-// обороте, принята с недостачей, логиста больше нет — ConflictError, ничего не изменено. Возвращает передачу.
-func (s *Service) UndoImporterShipment(ctx context.Context, id, importerID int64) (repository.MarkingImporterShipment, error) {
-	if err := s.files.UndoMarkingImporterShipment(ctx, id, importerID); err != nil {
+// обороте, принята с недостачей, логиста больше нет — ConflictError, ничего не изменено. Возвращает передачу; передача без
+// логистики удалена, её коды снова у заказа — deleted, передача пустая.
+func (s *Service) UndoImporterShipment(ctx context.Context, id, importerID int64) (shipment repository.MarkingImporterShipment, deleted bool, err error) {
+	deleted, err = s.files.UndoMarkingImporterShipment(ctx, id, importerID)
+	if err != nil {
 		switch {
 		case errors.Is(err, repository.ErrMarkingShipmentNotAccepted):
 			err = &ConflictError{Message: "Передача не принята: обновите страницу"}
@@ -414,10 +416,13 @@ func (s *Service) UndoImporterShipment(ctx context.Context, id, importerID int64
 		case errors.Is(err, repository.ErrMarkingCargoGone):
 			err = &ConflictError{Message: "Логиста, который отправил передачу, больше нет: приёмку отменить нельзя"}
 		}
-		return repository.MarkingImporterShipment{}, err
+		return repository.MarkingImporterShipment{}, false, err
 	}
-	shipment, err := s.files.MarkingImporterShipment(ctx, id)
-	return importerShipmentView(shipment), err
+	if deleted {
+		return repository.MarkingImporterShipment{}, true, nil
+	}
+	shipment, err = s.files.MarkingImporterShipment(ctx, id)
+	return importerShipmentView(shipment), false, err
 }
 
 // RecallImporterRows — карго cargoID возвращает себе строки rows из всех своих передач импортёрам, ещё ждущих приёмки

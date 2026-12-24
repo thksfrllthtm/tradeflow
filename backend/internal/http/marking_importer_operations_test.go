@@ -37,6 +37,43 @@ func (r *markingRepository) MarkingImporterFiles(_ context.Context, importerID i
 	return slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return !r.holdsCodes(importerID, id) }), nil
 }
 
+// MarkingImporterSteps — как SQL репозитория: по заказу строк с кодами импортёра importerID, ждущими его приёмки, ввода в оборот и
+// передачи клиенту.
+func (r *markingRepository) MarkingImporterSteps(_ context.Context, importerID int64, fileIDs []int64) (map[int64]repository.MarkingImporterSteps, error) {
+	type row struct {
+		file   int64
+		source int
+	}
+	waiting, circulate, hand := map[row]bool{}, map[row]bool{}, map[row]bool{}
+	for _, c := range r.codes {
+		id := r.importerShipped[c.Code]
+		if id == 0 || r.importerShipments[id-1].ImporterID != importerID || !slices.Contains(fileIDs, c.FileID) {
+			continue
+		}
+		key := row{c.FileID, c.SourceRow}
+		switch {
+		case r.importerShipments[id-1].Status == repository.MarkingShipmentSent:
+			waiting[key] = true
+		case r.circulated[c.Code] == 0:
+			circulate[key] = true
+		case r.handed[c.Code] == 0:
+			hand[key] = true
+		}
+	}
+	steps := map[int64]repository.MarkingImporterSteps{}
+	add := func(rows map[row]bool, count func(*repository.MarkingImporterSteps)) {
+		for key := range rows {
+			step := steps[key.file]
+			count(&step)
+			steps[key.file] = step
+		}
+	}
+	add(waiting, func(s *repository.MarkingImporterSteps) { s.Waiting++ })
+	add(circulate, func(s *repository.MarkingImporterSteps) { s.Circulate++ })
+	add(hand, func(s *repository.MarkingImporterSteps) { s.Hand++ })
+	return steps, nil
+}
+
 // Заказ сотрудника не на модерации: импортёр, принявший его коды от логистики, видит его в списке и только читает;
 // другому импортёру его нет.
 func TestImporterReadsOrderWithOwnCodes(t *testing.T) {

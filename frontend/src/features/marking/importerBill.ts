@@ -40,13 +40,14 @@ function returnedTip(rows: BillProgress[]) {
   return [...groups.values()].map((codes) => returnedText(codes, 'Клиент')).join(' · ')
 }
 
-// Статус принятой накладной (или её строки) по самым отставшим кодам; status — вид бейджа (ShipmentBadge). null — статус
-// обычный, по приёмке: коды ещё не в обороте или о них ничего не известно.
+// Статус принятой накладной (или её строки) по самым отставшим кодам; status — значок бейджа (ShipmentBadge), tone — его цвет:
+// «Ждёт клиента» — серый (ход не импортёра, жёлтый — только его шаги). null — статус обычный, по приёмке: коды ещё не в обороте
+// или о них ничего не известно.
 export function progressState(rows: BillProgress[]): { status: ShipmentStatus; tone: string; label: string; tip: string } | null {
   if (rows.some((row) => row.returned)) return { status: 'rejected', tone: 'error', label: 'Вернул клиент', tip: returnedTip(rows) }
   if (total(rows, 'accepted') > 0) return null
   if (total(rows, 'circulated') > 0) return { status: 'accepted', tone: 'ok', label: 'Введено в оборот', tip: '' }
-  if (total(rows, 'clientWaiting') > 0) return { status: 'sent', tone: 'warn', label: 'Ждёт клиента', tip: '' }
+  if (total(rows, 'clientWaiting') > 0) return { status: 'sent', tone: '', label: 'Ждёт клиента', tip: '' }
   return total(rows, 'handed') > 0 ? { status: 'accepted', tone: 'ok', label: 'У клиента', tip: '' } : null
 }
 
@@ -63,7 +64,7 @@ function handOverText(rows: BillProgress[]) {
   ].filter(Boolean).join('. ')
   return [
     clients.length === 1 ? `Клиент — ${clients[0]}.` : clients.length > 1 && `Клиенты — ${clients.join(', ')}: каждому своя накладная.`,
-    accepting.length > 0 && 'Пока клиент не принял накладную, её можно отозвать в заказе.',
+    accepting.length > 0 && 'Если ошиблись, клиент может отклонить накладную — коды вернутся к вам.',
     accepting.length === 0 ? `${without}: ${atOnce}` : `${without && `${without}. `}Если ${without && 'приёмки нет или '}вход клиента отключён, ${atOnce}`,
   ].filter(Boolean).join(' ')
 }

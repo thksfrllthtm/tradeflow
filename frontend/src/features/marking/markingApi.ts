@@ -38,7 +38,7 @@ type RuleProfileValues = { document: string; producer: string }
 export type MarkingRuleValues = { groups: RuleGroup[]; adult: RuleProfileValues; child: RuleProfileValues; adultMore?: RuleProfileValues[]; childMore?: RuleProfileValues[] }
 // Кто ведёт заказ: importerId, importerName — принявший его импортер (у заказа поставщика — выбранный при создании) или
 // сам владелец-импортер (нет — null и ''); free — отправлен на модерацию, владелец не импортер и никто не взял. Клиенту
-// сервер отдаёт null и '', а free — настоящий (в файле: можно вернуть на правку).
+// в файле сервер отдаёт null и '', а free — настоящий (можно вернуть на правку); в списке — импортёра, а free — false.
 export type MarkingAssignee = { importerId: number | null; importerName: string; free: boolean }
 // Сколько кодов строки дошло до каждого шага: отправлено логистике, принято логистикой, принято импортёром, введено
 // в оборот (вместе с переданными дальше), у клиента; clientWaiting — передано клиенту и ждёт его приёмки (нет — 0).
@@ -97,6 +97,10 @@ export type MarkingFile = MarkingResult & {
 // (остальным и старому серверу — 0); этапы — по её кодам. holdsCodes — импортёр держит коды этого заказа, даже если ведёт его
 // не он (остальным и старому серверу — false). clientNoLogin — как в файле; marksOpened — маркировки открыты клиенту;
 // clientWaiting — строк, все или часть кодов которых ждут приёмки клиентом заказа; parsing — как в файле.
+// direct — строк, все коды которых ушли импортёру напрямую, без логистики (они и в shipped, и в accepted, и в importer).
+// Импортёру, по его кодам (остальным — 0): importerWaiting — строк ждут его приёмки от логистики, toCirculate — приняты им и не
+// введены в оборот, toHand — введены в оборот и не переданы клиенту. importerActs — заказ с клиентом создал импортёр: коды наносит
+// и отправляет он сам. Старый сервер этих полей не присылает — 0 и false.
 export type MarkingFileSummary = {
   id: number
   name: string
@@ -138,6 +142,11 @@ export type MarkingFileSummary = {
   marksOpened?: boolean
   clientWaiting?: number
   parsing?: boolean
+  direct: number
+  importerWaiting: number
+  toCirculate: number
+  toHand: number
+  importerActs: boolean
 } & MarkingAssignee
 // Переключатели моделей ИИ маркировок; available: false — у сервера нет ключа. models — из чего можно выбрать
 // модель слота (старый сервер не присылает — выбора нет). photo — вид обуви по фото («Оценить по фото»); у photo
@@ -158,6 +167,7 @@ const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFil
   circulated: item.circulated ?? 0, circulatedPart: item.circulatedPart ?? 0, handed: item.handed ?? 0, handedPart: item.handedPart ?? 0, applied: item.applied ?? 0,
   cargoWaiting: item.cargoWaiting ?? 0, holdsCodes: item.holdsCodes ?? false,
   clientNoLogin: item.clientNoLogin ?? false, marksOpened: item.marksOpened ?? false, clientWaiting: item.clientWaiting ?? 0, parsing: item.parsing ?? false,
+  direct: item.direct ?? 0, importerWaiting: item.importerWaiting ?? 0, toCirculate: item.toCirculate ?? 0, toHand: item.toHand ?? 0, importerActs: item.importerActs ?? false,
   importerId: item.importerId ?? null, importerName: item.importerName ?? '', free: item.free ?? false,
 })
 

@@ -45,7 +45,8 @@ var ErrMarkingCargoWaiting = errors.New("marking order has codes waiting for car
 // себе её строки (миграция 000097; nil — не возвращал). Undoable — импортёр может отменить приёмку
 // (markingImporterUndoable), только чтение. RequestKey — ключ запроса создания (nil — без ключа), наружу не отдаётся.
 // Progress — что импортёр сделал с кодами принятой накладной; заполняет только его список (MarkingImporterShipments), в
-// остальных ответах поля нет (nil): логисту клиент импортёра не виден.
+// остальных ответах поля нет (nil): логисту клиент импортёра не виден. Direct — без логистики: импортёр передал коды себе сам
+// (CreateMarkingDirectShipment), только чтение; CargoName тогда — MarkingNoCargo.
 type MarkingImporterShipment struct {
 	ID                  int64      `json:"id" gorm:"primaryKey"`
 	Status              string     `json:"status"`
@@ -65,6 +66,7 @@ type MarkingImporterShipment struct {
 	ChangedAt           *time.Time `json:"changedAt"`
 	Items               JSON       `json:"items" gorm:"type:jsonb"`
 	Undoable            bool       `json:"undoable" gorm:"->;-:migration"`
+	Direct              bool       `json:"direct" gorm:"->;-:migration"`
 	RequestKey          *string    `json:"-"`
 
 	Progress []MarkingImporterProgress `json:"progress,omitzero" gorm:"-"`
@@ -385,10 +387,13 @@ func (r *Repository) MarkingImporterShipmentByKey(ctx context.Context, cargoID i
 	return shipment, err
 }
 
+// markingDirect — условие «накладная импортёру s — без логистики» (CreateMarkingDirectShipment).
+const markingDirect = `EXISTS (SELECT 1 FROM marking_shipments ds WHERE ds.direct_id = s.id)`
+
 // markingImporterUndoable — условие «приёмку передачи можно отменить» (s — передача, g — её карго в users; правила —
 // UndoMarkingImporterShipment): принята, без недостачи (решения по позициям — только у неё), карго не удалён и ещё
-// логист, ни один код не введён в оборот.
-const markingImporterUndoable = `(s.status = '` + MarkingShipmentAccepted + `' AND s.cargo_deleted_name IS NULL AND g.role = '` + RoleCargo + `'
+// логист (передача без логистики — markingDirect — их не требует), ни один код не введён в оборот.
+const markingImporterUndoable = `(s.status = '` + MarkingShipmentAccepted + `' AND (s.cargo_deleted_name IS NULL AND g.role = '` + RoleCargo + `' OR ` + markingDirect + `)
 	AND NOT s.items @> '[{"status":"` + MarkingShipmentAccepted + `"}]' AND NOT s.items @> '[{"status":"` + MarkingShipmentRejected + `"}]'
 	AND NOT EXISTS (SELECT 1 FROM marking_codes uc WHERE uc.importer_shipment_id = s.id AND uc.circulation_id IS NOT NULL))`
 
@@ -397,7 +402,8 @@ const markingImporterUndoable = `(s.status = '` + MarkingShipmentAccepted + `' A
 func (r *Repository) markingImporterShipments(ctx context.Context) *gorm.DB {
 	return r.db.WithContext(ctx).Table("marking_importer_shipments AS s").
 		Joins("JOIN users g ON g.id = s.cargo_id").Joins("JOIN users m ON m.id = s.importer_id").
-		Select("s.*, COALESCE(s.cargo_deleted_name, NULLIF(g.name, ''), g.email) AS cargo_name, s.cargo_deleted_name IS NOT NULL AS cargo_deleted, " +
+		Select("s.*, " + markingDirect + " AS direct, CASE WHEN " + markingDirect + " THEN '" + MarkingNoCargo + "' ELSE COALESCE(s.cargo_deleted_name, NULLIF(g.name, ''), g.email) END AS cargo_name, " +
+			"s.cargo_deleted_name IS NOT NULL AND NOT " + markingDirect + " AS cargo_deleted, " +
 			"COALESCE(s.importer_deleted_name, " + markingImporterName("m") + ") AS importer_name, s.importer_deleted_name IS NOT NULL AS importer_deleted, " +
 			markingImporterUndoable + " AS undoable")
 }
@@ -588,7 +594,8 @@ func (r *Repository) RejectMarkingImporterShipment(ctx context.Context, id, impo
 // (sent, decided_at NULL), её коды остаются в ней. Ничего не изменено: передачи нет или чужая, импортёр уже не
 // действующий — ErrNotFound; не принята — ErrMarkingShipmentNotAccepted; карго удалён или уже не логист (отказ вернул бы
 // коды тому, кто их не увидит) — ErrMarkingCargoGone; принята с недостачей — ErrMarkingShipmentPartial; хоть один код
-// введён в оборот — ErrMarkingShipmentCirculated.
+// введён в оборот — ErrMarkingShipmentCirculated. Передача без логистики (markingDirect) ждать решения не может: её коды — снова у
+// заказа, обе её записи удаляются — deleted.
 //
 // Блокировки — по порядку: замок операций импортёра (lockMarkingImporterOperations), импортёр и карго в users (KEY SHARE
 // по id), передача (FOR UPDATE); коды не меняются и не блокируются. Замок — первым, как в CreateMarkingImporterOperation:
@@ -599,8 +606,8 @@ func (r *Repository) RejectMarkingImporterShipment(ctx context.Context, id, impo
 // CreateMarkingImporterShipment (свой замок карго, импортёр KEY SHARE, свободные коды карго) этой передачи не касается;
 // RecallMarkingImporterShipmentRows (замок карго, передачи, коды) после передачи не ждёт ни сотрудников, ни замка
 // импортёра, а эта после передачи не ждёт никого.
-func (r *Repository) UndoMarkingImporterShipment(ctx context.Context, id, importerID int64) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+func (r *Repository) UndoMarkingImporterShipment(ctx context.Context, id, importerID int64) (deleted bool, err error) {
+	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockMarkingImporterOperations(tx, importerID); err != nil {
 			return err
 		}
@@ -622,7 +629,11 @@ func (r *Repository) UndoMarkingImporterShipment(ctx context.Context, id, import
 			return fmt.Errorf("lock marking importer shipment: %w", err)
 		case shipment.Status != MarkingShipmentAccepted:
 			return ErrMarkingShipmentNotAccepted
-		case shipment.CargoDeletedName != nil || !slices.Contains(active, shipment.CargoID):
+		}
+		if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM marking_shipments WHERE direct_id = ?)`, id).Scan(&deleted).Error; err != nil {
+			return fmt.Errorf("check direct marking shipment: %w", err)
+		}
+		if !deleted && (shipment.CargoDeletedName != nil || !slices.Contains(active, shipment.CargoID)) {
 			return ErrMarkingCargoGone
 		}
 		var items []MarkingShipmentItem
@@ -640,12 +651,33 @@ func (r *Repository) UndoMarkingImporterShipment(ctx context.Context, id, import
 		if circulated {
 			return ErrMarkingShipmentCirculated
 		}
+		if deleted {
+			return deleteMarkingDirectShipment(tx, id)
+		}
 		if err := tx.Model(&MarkingImporterShipment{}).Where("id = ?", id).
 			Updates(map[string]any{"status": MarkingShipmentSent, "decided_at": nil}).Error; err != nil {
 			return fmt.Errorf("undo marking importer shipment: %w", err)
 		}
 		return nil
 	})
+	return deleted && err == nil, err
+}
+
+// deleteMarkingDirectShipment — в транзакции tx возвращает коды накладной без логистики id заказу (отметка «Коды нанесены» у строк
+// остаётся) и удаляет накладную вместе с её передачей: как отзыв последней строки, следа она не оставляет. Состав у обеих
+// записей один: принятую передачу отправитель не меняет, а с недостачей свою накладную не принимают.
+func deleteMarkingDirectShipment(tx *gorm.DB, id int64) error {
+	if err := tx.Model(&MarkingCode{}).Where("importer_shipment_id = ?", id).
+		Updates(map[string]any{"importer_shipment_id": nil, "shipment_id": nil, "cargo_accepted": false}).Error; err != nil {
+		return fmt.Errorf("return direct marking codes: %w", err)
+	}
+	if err := tx.Where("direct_id = ?", id).Delete(&MarkingShipment{}).Error; err != nil {
+		return fmt.Errorf("delete direct marking shipment: %w", err)
+	}
+	if err := tx.Delete(&MarkingImporterShipment{}, id).Error; err != nil {
+		return fmt.Errorf("delete direct marking importer shipment: %w", err)
+	}
+	return nil
 }
 
 // RecallMarkingImporterShipmentRows — карго cargoID возвращает себе строки rows (повтор — один раз) из всех своих

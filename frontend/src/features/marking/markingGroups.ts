@@ -46,6 +46,19 @@ export function readSizes(text: string, totals: string[]): { sizes: { label: str
   return { sizes: tokens, sum }
 }
 
+// Размерный ряд text на все коробки строки: ряд одной коробки (сумма × коробок = итого) умножается на коробки.
+// boxesChanged — сменили число коробок: ряд, посчитанный на прежние, пересчитывается на новые. Иначе — как есть.
+export function fullSizes(row: MarkingRow, text: string, boxesChanged = false): string {
+  const value = (key: string) => row.cells[key]?.value ?? ''
+  const boxes = parseCount(value('boxes')), total = parseCount(value('totalPairs'))
+  const read = readSizes(text, [value('pairsPerBox'), value('totalPairs')])
+  if (!read?.sum || !boxes || !total || read.sum === total) return text
+  // На сколько коробок ряд записан сейчас.
+  const was = read.sum * boxes / total
+  if (was !== 1 && !(boxesChanged && Number.isInteger(was) && read.sizes.every(({ qty }) => qty % was === 0))) return text
+  return read.sizes.map(({ label, qty }) => `${label}-${qty / was * boxes}`).join(', ')
+}
+
 // Строка подсказки под полем: ok — сошлось (галочка), warn — предупреждение (сохранить не мешает).
 export type HintLine = { text: string; tone?: 'ok' | 'warn' }
 const pairs = (n: number) => `${n} ${plural(n, 'пара', 'пары', 'пар')}`
@@ -84,15 +97,14 @@ export function cellHint(key: string, text: string, row?: MarkingRow, many = fal
       // Набрано верно — подсказывать нечего.
       return key === 'totalPairs' && !many && boxes && perBox && parseCount(text) !== boxes * perBox ? [{ text: `В этой строке: ${boxes} × ${perBox} = ${boxes * perBox}` }] : []
     case 'sizes': {
-      const read = readSizes(text, [value('pairsPerBox'), value('totalPairs')])
+      // Ряд одной коробки сохранится умноженным на коробки (applyEdit) — таким и показываем.
+      const read = readSizes(row && !many ? fullSizes(row, text) : text, [value('pairsPerBox'), value('totalPairs')])
       if (!read) return [{ text: 'Не понятно, сколько пар. Напишите так: 40-1, 41-2, 42-1', tone: 'warn' }]
       const { sizes, sum } = read
       if (sizes.length === 0) return []
-      // Те же условия, что у проверки на сервере (check_program.go): сумма — итого или пары одной коробки.
       const summary: HintLine = many || !total ? { text: `Всего ${pairs(sum)}` }
         : sum === total ? { text: `Всего ${sum}, как в «Итого пар»`, tone: 'ok' }
-          : sum * boxes === total ? { text: `В коробке ${sum}, коробок ${boxes} — итого ${total}`, tone: 'ok' }
-            : { text: `По размерам ${pairs(sum)}, а итого ${total}`, tone: 'warn' }
+          : { text: `По размерам ${pairs(sum)}, а итого ${total}`, tone: 'warn' }
       return [{ text: sizes.map(({ label, qty }) => `${label} — ${pairs(qty)}`).join(' · ') }, summary]
     }
     default: return []
@@ -164,11 +176,20 @@ export function recountRow(row: MarkingRow, edited: string): MarkingRow {
 // Правка ячейки key значением value (value уже очищено вызывающим). Любая правка — одиночная и массовая (в будущем
 // весь столбец, незаполненные, диапазон) — идёт через applyEdit, чтобы пересчёт количеств шёл в каждой строке.
 // Источник, варианты и пояснение ячейки остаются, причина вопроса и замена ИИ по фото (was) — нет. Ячейки нет — та же строка.
+// Размерный ряд после правки количеств — на все коробки (fullSizes); вопрос остаётся вопросом, строка с кодами — как есть.
 export function applyEdit(row: MarkingRow, key: string, value: string, by: string = BY_HUMAN): MarkingRow {
   const cell = row.cells[key]
   if (!cell) return row
   const { reason: _reason, was: _was, ...rest } = cell
-  return recountRow({ ...row, cells: { ...row.cells, [key]: { ...rest, value, status: 'fixed', by } } }, key)
+  const text = key === 'sizes' && !row.locked ? fullSizes(row, value) : value
+  const next = recountRow({ ...row, cells: { ...row.cells, [key]: { ...rest, value: text, status: 'fixed', by } } }, key)
+  const sizes = next.cells.sizes
+  if (row.locked || !sizes || !['boxes', 'pairsPerBox', 'totalPairs'].includes(key)) return next
+  const full = fullSizes(next, sizes.value, key === 'boxes')
+  if (full === sizes.value) return next
+  const boxes = parseCount(next.cells.boxes.value)
+  return { ...next, cells: { ...next.cells, sizes: sizes.status === 'ask' ? { ...sizes, value: full }
+    : { ...sizes, value: full, status: 'fixed', by: BY_CALC, note: `посчитано: ряд одной коробки × ${boxes}` } } }
 }
 
 // Очистка ячейки поля сайта (Delete): как applyEdit с пустым значением (пересчёт количеств тот же), но ячейка — снова
@@ -403,7 +424,11 @@ export function toClipboardText(result: Pick<MarkingFile, 'fields' | 'rows' | 'p
   const producer = (row: MarkingRow) => result.producers?.find((item) => item.name === (row.cells.producer?.value ?? '').trim())
   const client = result.clientName ? [{ title: 'Клиент', value: (_: MarkingRow) => result.clientName ?? '' }] : []
   const columns = [...client, ...result.fields.flatMap((field) => {
-    const column = { title: field.title, value: (row: MarkingRow) => siteValue(field.key, row.cells[field.key]?.value ?? '') }
+    const column = { title: field.title, value: (row: MarkingRow) => {
+      const value = row.cells[field.key]?.value ?? ''
+      // Заказы, загруженные раньше, хранят ряд одной коробки — сайту нужен на все.
+      return field.key === 'sizes' ? fullSizes(row, value) : siteValue(field.key, value)
+    } }
     return field.key !== 'producer' ? [column] : [column,
       { title: 'Налоговый номер производителя', value: (row: MarkingRow) => producer(row)?.taxId ?? '' },
       { title: 'Юридический адрес производителя', value: (row: MarkingRow) => producer(row)?.address ?? '' }]

@@ -36,6 +36,7 @@ type FileRepository interface {
 	SetMarkingClient(ctx context.Context, id, clientID int64) error
 	MarkingFileAccess(ctx context.Context, id int64) (repository.MarkingAccess, error)
 	MarkingImporterFiles(ctx context.Context, importerID int64, ids []int64) ([]int64, error)
+	MarkingImporterSteps(ctx context.Context, importerID int64, fileIDs []int64) (map[int64]repository.MarkingImporterSteps, error)
 	MarkingFile(ctx context.Context, id int64) (repository.MarkingFile, error)
 	MarkingFileCheckState(ctx context.Context, id int64) (repository.MarkingFile, error)
 	MarkingFileParsing(ctx context.Context, id int64) (bool, error)
@@ -65,6 +66,7 @@ type FileRepository interface {
 	MarkingOrderBoxes(ctx context.Context, ids []int64) ([]repository.MarkingOrderBox, error)
 	MarkingCargos(ctx context.Context) ([]repository.MarkingCargo, error)
 	CreateMarkingShipment(ctx context.Context, clientID, cargoID int64, requestKey string, items []repository.MarkingShipmentItem) (int64, error)
+	CreateMarkingDirectShipment(ctx context.Context, clientID, importerID int64, requestKey string, items []repository.MarkingShipmentItem) (int64, error)
 	MarkingShipmentByKey(ctx context.Context, clientID int64, key string) (repository.MarkingShipment, error)
 	MarkingShipments(ctx context.Context, userID int64, cargo bool) ([]repository.MarkingShipment, error)
 	MarkingFileShipments(ctx context.Context, fileID int64) ([]repository.MarkingShipment, error)
@@ -89,7 +91,7 @@ type FileRepository interface {
 	MarkingImporterShipment(ctx context.Context, id int64) (repository.MarkingImporterShipment, error)
 	AcceptMarkingImporterShipment(ctx context.Context, id, importerID int64, count int, missing []repository.MarkingShipmentMissing, note string) error
 	RejectMarkingImporterShipment(ctx context.Context, id, importerID int64, count int, note string) error
-	UndoMarkingImporterShipment(ctx context.Context, id, importerID int64) error
+	UndoMarkingImporterShipment(ctx context.Context, id, importerID int64) (deleted bool, err error)
 	RecallMarkingImporterShipmentRows(ctx context.Context, cargoID int64, rows []repository.MarkingShipmentRow) error
 	MarkingImporterShipmentCodes(ctx context.Context, id int64) ([]repository.MarkingCode, error)
 	// Склад импортёра: ввод в оборот и передача клиенту (importer_operations.go).
@@ -120,7 +122,7 @@ type SourceStore interface {
 // правила пустые; клиенту — всегда false, ClientView); Sent — заказ отправлен на модерацию; ReturnedAt — когда его вернули
 // на доработку (nil — не возвращали или отправлен снова); CreatedBy — id владельца; UpdatedAt — последнее сохранение
 // заказа (marking_files.updated_at, клиенту тоже); ImporterID, ImporterName, Free —
-// импортер заказа и «свободен» (importerOf; клиенту импортер пуст — поставщику и логисту нет, — а Free остаётся — по нему сайт показывает «Вернуть
+// импортер заказа и «свободен» (importerOf; клиенту в файле импортер пуст — поставщику и логисту нет, в списке (Files) виден и клиенту, — а Free остаётся — по нему сайт показывает «Вернуть
 // на правку», ClientView; в чужом заказе — false); ClientOrder — заказ загрузил клиент или поставщик (repository.OrderAuthorRole); MarksOpenedAt — когда маркировки открылись клиенту (nil —
 // закрыты: клиент их не видит, HideMarks); ClientID, ClientName — клиент заказа (null и "" — не указан); ClientNoLogin —
 // он сам войти не может: за него действует сотрудник (ActingClient). Здесь — по клиенту заказа, кто бы заказ ни создал (нужно
@@ -566,8 +568,9 @@ func lockRows(rows []Row) {
 }
 
 // Files — список файлов сотрудника userID (repository.AllUsers — всех), новые сверху; импортеру — и закреплённые за ним
-// (кроме ни разу не отправленных), отправленные на модерацию, заказы других импортеров и те, коды которых он принял (HoldsCodes); клиенту — счётчики без скрытых от него полей (clientCounts), без
-// импортера заказа (поставщику импортер показывается, «свободен» — нет), а полученные строки, пока маркировки ему не открыты, — «на обработке». Ход работы — summaryProgress, импортер заказа — importerOf.
+// (кроме ни разу не отправленных), отправленные на модерацию, заказы других импортеров и те, коды которых он принял (HoldsCodes); клиенту — счётчики без скрытых от него полей (clientCounts),
+// импортер заказа показывается (как и поставщику), «свободен» — нет, а полученные строки, пока маркировки ему не открыты, — «на обработке». Ход работы — summaryProgress, импортер заказа — importerOf.
+// Импортеру — и шаги по его кодам (MarkingImporterSteps); всем — действует ли в заказе сам импортер (ImporterActs).
 // Логисту — только заказы с его строками (cargoFiles).
 func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repository.MarkingFileSummary, error) {
 	if role == repository.RoleCargo {
@@ -595,15 +598,21 @@ func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repos
 		items[i].Shipped, items[i].ShippedPart, items[i].Importer, items[i].ImporterPart = p.Shipped, p.ShippedPart, p.Importer, p.ImporterPart
 		items[i].Accepted, items[i].AcceptedPart = p.Accepted, p.AcceptedPart
 		items[i].Circulated, items[i].CirculatedPart, items[i].Handed, items[i].HandedPart = p.Circulated, p.CirculatedPart, p.Handed, p.HandedPart
-		items[i].ClientWaiting, items[i].MarksOpened = p.ClientWaiting, items[i].MarksOpenedAt != nil
+		items[i].ClientWaiting, items[i].Direct, items[i].MarksOpened = p.ClientWaiting, p.Direct, items[i].MarksOpenedAt != nil
 	}
 	if role == repository.RoleImporter {
 		held, err := s.files.MarkingImporterFiles(ctx, userID, ids)
 		if err != nil {
 			return nil, err
 		}
+		steps, err := s.files.MarkingImporterSteps(ctx, userID, ids)
+		if err != nil {
+			return nil, err
+		}
 		for i := range items {
+			step := steps[items[i].ID]
 			items[i].HoldsCodes = slices.Contains(held, items[i].ID)
+			items[i].ImporterWaiting, items[i].ToCirculate, items[i].ToHand = step.Waiting, step.Circulate, step.Hand
 		}
 	}
 	client := repository.OrderAuthorRole(role)
@@ -614,13 +623,12 @@ func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repos
 	}
 	for i := range items {
 		item := &items[i]
+		item.ImporterActs = item.CreatedByRole == repository.RoleImporter && item.ClientID != nil
 		if client || repository.OrderAuthorRole(item.CreatedByRole) {
 			item.ClientNoLogin = false // «клиент без входа» — сотруднику и только у заказа сотрудника: за него он и действует
 		}
-		if role != repository.RoleClient {
-			item.ImporterID, item.ImporterName, item.Free = importerOf(item.CreatedBy, item.CreatedByRole, item.CreatedByName, item.AssigneeID,
-				item.AssigneeName, item.Sent > 0)
-		}
+		item.ImporterID, item.ImporterName, item.Free = importerOf(item.CreatedBy, item.CreatedByRole, item.CreatedByName, item.AssigneeID,
+			item.AssigneeName, item.Sent > 0)
 		if client {
 			item.Free = false
 			item.AISkipped = false // пометка «ИИ не проверял» — для сотрудников
@@ -632,6 +640,7 @@ func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repos
 				item.Shipped, item.ShippedPart, item.Importer, item.ImporterPart = 0, 0, 0, 0
 				item.Accepted, item.AcceptedPart = 0, 0
 				item.Circulated, item.CirculatedPart, item.Handed, item.HandedPart, item.ClientWaiting, item.Applied = 0, 0, 0, 0, 0, 0
+				item.Direct = 0
 			}
 		}
 		summaryProgress(item)
@@ -1500,7 +1509,7 @@ func (s *Service) Return(ctx context.Context, id int64) error {
 	case errors.Is(err, repository.ErrMarkingNotSent):
 		return &ConflictError{Message: "Заказ не на модерации"}
 	case errors.Is(err, repository.ErrMarkingCodesShipped):
-		return &ConflictError{Message: "Коды заказа уже у логистики: вернуть на доработку нельзя"}
+		return &ConflictError{Message: "Коды заказа уже отправлены: вернуть на доработку нельзя"}
 	}
 	return err
 }

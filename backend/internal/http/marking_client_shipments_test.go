@@ -292,7 +292,7 @@ func clientStockRow(t *testing.T, repo *markingRepository, source int) [3]int {
 	return [3]int{}
 }
 
-// Права: список — клиенту и импортёру, коробки и решение — клиенту, отзыв — импортёру; остальным (поставщику —
+// Права: список — клиенту и импортёру, коробки и решение — клиенту, отзыв — импортёру (заказ создал он); остальным (поставщику —
 // создателю заказа, логисту, модератору, администратору) — 403 без изменений, без входа — 401.
 func TestMarkingClientShipmentRoutesAccess(t *testing.T) {
 	users := map[string]int64{repository.RoleAdmin: 5, repository.RoleClient: shipStranger, repository.RoleSupplier: shipClient, repository.RoleCargo: shipCargo,
@@ -314,6 +314,7 @@ func TestMarkingClientShipmentRoutesAccess(t *testing.T) {
 		for role, user := range users {
 			repo, id, _ := supplierOrder(t)
 			handOver(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":2}]`)
+			repo.files[id].CreatedBy = new(shipImporter) // отзывает импортёр только накладную заказа, который создал сам
 			before := clientState(repo)
 			response := markingSend(as(repo, user, role), route.method, route.path, route.body)
 			if slices.Contains(route.allowed, role) {
@@ -393,6 +394,14 @@ func TestMarkingClientShipmentFlow(t *testing.T) {
 	refused("чужой клиент, недостача", stranger, http.MethodPost, accept, `{"note":"нет",`+missing+`}`, http.StatusNotFound, "Передача не найдена")
 	refused("чужой клиент отклоняет", stranger, http.MethodPost, reject, `{"note":"нет"}`, http.StatusNotFound, "Передача не найдена")
 	refused("чужой импортёр отзывает", as(repo, shipImporter2, repository.RoleImporter), http.MethodPost, recall, "", http.StatusNotFound, "Передача не найдена")
+	// Заказ создал поставщик, импортёр его только обрабатывает: накладную не отзывает и до решения клиента, и после; own — заказ его.
+	refused("отозвать в заказе поставщика", importer, http.MethodPost, recall, "", http.StatusForbidden, "создали не вы")
+	own := func(mine bool) {
+		repo.files[id].CreatedBy = new(shipClient)
+		if mine {
+			repo.files[id].CreatedBy = new(shipImporter)
+		}
+	}
 	refused("нет такой", client, http.MethodPost, clientShipmentPath(99, "accept"), "", http.StatusNotFound, "Передача не найдена")
 	refused("id не число", client, http.MethodPost, clientShipmentsPath+"/x/accept", "", http.StatusBadRequest, "")
 	refused("приёмка, другое количество", client, http.MethodPost, accept, `{"count":7}`, http.StatusConflict, "Передача изменилась")
@@ -416,7 +425,10 @@ func TestMarkingClientShipmentFlow(t *testing.T) {
 		t.Errorf("склад после недостачи: %v %v", five, six)
 	}
 	refused("принять ещё раз", client, http.MethodPost, accept, "", http.StatusConflict, "уже приняли или отклонили")
+	refused("отозвать принятую в заказе поставщика", importer, http.MethodPost, recall, "", http.StatusForbidden, "создали не вы")
+	own(true)
 	refused("отозвать принятую", importer, http.MethodPost, recall, "", http.StatusConflict, "Клиент уже принял или отклонил")
+	own(false)
 	if response := markingGet(client, clientShipmentPath(first, "boxes")); response.Code != http.StatusOK || response.Body.String() != `{"rows":[]}` {
 		t.Errorf("коробки решённой: %d %s", response.Code, response.Body.String())
 	}
@@ -427,12 +439,14 @@ func TestMarkingClientShipmentFlow(t *testing.T) {
 		t.Errorf("отказ: %+v", got)
 	}
 	third := handOver(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":2}]`)
+	own(true)
 	if response := markingSend(importer, http.MethodPost, clientShipmentPath(third, "recall"), ""); response.Code != http.StatusNoContent || response.Body.Len() != 0 {
 		t.Fatalf("отзыв: %d %s", response.Code, response.Body.String())
 	}
 	if got := clientStockRow(t, repo, 5); got != [3]int{2, 0, 4} {
 		t.Errorf("склад после отзыва: %v", got)
 	}
+	own(false)
 	refused("принять отозванную", client, http.MethodPost, clientShipmentPath(third, "accept"), "", http.StatusNotFound, "Передача не найдена")
 	fourth := handOver(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":2}]`)
 	if got := decodeClientShipment(t, markingSend(client, http.MethodPost, clientShipmentPath(fourth, "accept"), "")); got.Status != "accepted" || got.ItemList[0].Status != "" {

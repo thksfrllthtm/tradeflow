@@ -38,6 +38,8 @@ export type ImporterShipment = {
   changedAt?: string | null
   // Импортёр может отменить приёмку (undo); логисту и у старого сервера поля нет.
   undoable?: boolean
+  // Без логистики: импортёр передал коды себе сам; отмена (undo) возвращает их в заказ, накладной больше нет.
+  direct?: boolean
   // Только импортёру: ход принятой накладной (не принята — пусто); логисту и у старого сервера поля нет.
   progress?: BillProgress[] | null
   items: ShipmentItem[]
@@ -82,8 +84,8 @@ export const importerShipmentsApi = {
   // missing — что не приехало, тогда причина note обязательна.
   accept: (id: number, count: number, missing?: MissingRow[], note?: string) =>
     request<ImporterShipment>(`${shipmentPath(id)}/accept`, { method: 'POST', body: JSON.stringify({ count, missing, note }) }).then(shipmentOf),
-  // Отменить приёмку: передача снова ждёт решения. Нельзя (коды введены в оборот, принята с недостачей, логист удалён) — 409.
-  undo: (id: number) => request<ImporterShipment>(`${shipmentPath(id)}/undo`, { method: 'POST' }).then(shipmentOf),
+  // Отменить приёмку: передача снова ждёт решения; без логистики — удалена (204 без тела), null. Нельзя (коды введены в оборот, принята с недостачей, логист удалён) — 409.
+  undo: (id: number) => request<ImporterShipment | undefined>(`${shipmentPath(id)}/undo`, { method: 'POST' }).then((body) => body ? shipmentOf(body) : null),
   // Причина обязательна; count — как у accept.
   reject: (id: number, note: string, count: number) =>
     request<ImporterShipment>(`${shipmentPath(id)}/reject`, { method: 'POST', body: JSON.stringify({ note, count }) }).then(shipmentOf),

@@ -1001,6 +1001,41 @@ describe('applyEdit', () => {
     expect(next.cells.totalPairs).toEqual({ source: '', value: '120', status: 'fixed', by: 'расчёт', note: 'посчитано: коробок × пар в коробке' })
     expect(next.cells.pairsPerBox).toBe(before.cells.pairsPerBox)
   })
+
+  describe('размерный ряд — на все коробки', () => {
+    const sized = (sizes: string, boxes: string, pairs: string, total: string, status: MarkingCell['status'] = 'ok'): MarkingRow => ({ sourceRow: 2, cells: {
+      brand: cell('', '', 'ok'), sizes: cell('', sizes, status), boxes: cell('', boxes, 'ok'), pairsPerBox: cell('', pairs, 'ok'), totalPairs: cell('', total, 'ok'),
+    } })
+    const one = '40-1, 41-2, 42-1', two = '40-2, 41-4, 42-2', three = '40-3, 41-6, 42-3'
+
+    it.each<[string, MarkingRow, string, string, string]>([
+      ['вписан на одну коробку — умножен', sized('', '2', '4', '8'), 'sizes', one, two],
+      ['вписан на все — как есть', sized('', '2', '4', '8'), 'sizes', two, two],
+      ['сдвоенный', sized('', '2', '4', '8'), 'sizes', '40-41-4', '40-41-8'],
+      ['не сходится — как есть', sized('', '2', '4', '8'), 'sizes', '40-1, 41-2', '40-1, 41-2'],
+      ['больше итого — не уменьшаем', sized('', '2', '4', '8'), 'sizes', '40-4, 41-8, 42-4', '40-4, 41-8, 42-4'],
+      ['не читается — как есть', sized('', '2', '4', '8'), 'sizes', '40', '40'],
+      ['коробок 1 → 2', sized(one, '1', '4', '4'), 'boxes', '2', two],
+      ['коробок 2 → 3', sized(two, '2', '4', '8'), 'boxes', '3', three],
+      ['коробок 3 → 1', sized(three, '3', '4', '12'), 'boxes', '1', one],
+      ['не делится на прежние коробки — не трогаем', sized('40-1, 41-5, 42-2', '2', '4', '8'), 'boxes', '3', '40-1, 41-5, 42-2'],
+      ['правка другого поля ряд не трогает', sized(one, '2', '4', '8'), 'brand', 'Nike', one],
+    ])('%s', (_, before, key, value, want) => expect(applyEdit(before, key, value).cells.sizes.value).toBe(want))
+
+    it('пересчитанный ряд — «расчёт»; вопрос остаётся вопросом; у строки с кодами ряд прежний', () => {
+      expect(applyEdit(sized(one, '1', '4', '4'), 'boxes', '2').cells.sizes).toEqual({ source: '', value: two, status: 'fixed', by: BY_CALC, note: 'посчитано: ряд одной коробки × 2' })
+      expect(applyEdit(sized(one, '1', '4', '4', 'ask'), 'boxes', '2').cells.sizes).toEqual({ source: '', value: two, status: 'ask' })
+      expect(applyEdit({ ...sized(one, '2', '4', '8'), locked: true }, 'sizes', one).cells.sizes.value).toBe(one)
+    })
+
+    it('«Скопировать для сайта»: ряд старых заказов на одну коробку уходит на все коробки, в том числе у строки с кодами', () => {
+      const site = (row: MarkingRow) => toClipboardText({ fields: [{ key: 'sizes', title: 'Размерный ряд' }], rows: [row] })
+      for (const row of [sized(one, '2', '4', '8'), { ...sized(one, '2', '4', '8'), locked: true }, sized(two, '2', '4', '8')]) {
+        expect(site(row)).toBe('Размерный ряд\r\n' + two + '\r\n')
+      }
+      expect(site(sized('40-1, 41-2', '2', '4', '8'))).toBe('Размерный ряд\r\n40-1, 41-2\r\n')
+    })
+  })
 })
 
 describe('clearToAsk', () => {
@@ -1710,7 +1745,7 @@ describe('cellHint', () => {
   it.each<[string, string, MarkingRow | undefined, string[]]>([
     ['пусто', ' ', undefined, []],
     ['сумма — итого', '40-1, 41-2, 42-1', row('1', '4', '4'), [three, '✓ Всего 4, как в «Итого пар»']],
-    ['сумма × коробки — итого', '40-1, 41-2, 42-1', row('2', '4', '8'), [three, '✓ В коробке 4, коробок 2 — итого 8']],
+    ['ряд одной коробки — показан на все коробки', '40-1, 41-2, 42-1', row('2', '4', '8'), ['40 — 2 пары · 41 — 4 пары · 42 — 2 пары', '✓ Всего 8, как в «Итого пар»']],
     ['не сходится', '40-1, 41-4', row('1', '4', '4'), ['40 — 1 пара · 41 — 4 пары', '! По размерам 5 пар, а итого 4']],
     ['итого пусто', '40-1, 41-2, 42-1', row('2', '4', ''), [three, 'Всего 4 пары']],
     ['итого не число', '40-5', row('', '', '4 шт'), ['40 — 5 пар', 'Всего 5 пар']],
@@ -1718,7 +1753,7 @@ describe('cellHint', () => {
     ['длинное тире, пробелы, дробный, лишняя запятая', '36 – 2,37.5—1,', undefined, ['36 — 2 пары · 37.5 — 1 пара', 'Всего 3 пары']],
     ['похоже на диапазон', '36–41', row('1', '6', '6'), unread],
     ['похоже на диапазон, но сошлось с итого', '36–41', row('', '', '41'), ['36 — 41 пара', '✓ Всего 41, как в «Итого пар»']],
-    ['похоже на диапазон, но сошлось с парами в коробке', '36-41', row('2', '41', '82'), ['36 — 41 пара', '✓ В коробке 41, коробок 2 — итого 82']],
+    ['похоже на диапазон, но сошлось с парами в коробке', '36-41', row('2', '41', '82'), ['36 — 82 пары', '✓ Всего 82, как в «Итого пар»']],
     ['количество больше 50 — не диапазон', '36-60', undefined, ['36 — 60 пар', 'Всего 60 пар']],
     ['диапазон', '40-42', undefined, unread],
     ['без количества', '40', undefined, unread],

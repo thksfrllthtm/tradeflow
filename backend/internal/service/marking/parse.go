@@ -948,7 +948,7 @@ func countCells(sizes []sizeQty, source, boxes, perBox, total string) (sizesCell
 		totalCell = recount(totalCell, total, T, "посчитано: коробок × пар в коробке", ByCalc)
 	}
 	// Коробок нет, итого кратно парам по размерам: размеры даны на одну коробку (TOFA: пар в коробке = сумме размеров;
-	// BONAVI из 1С: нет и пар в коробке). Ниже в ячейке остаётся ряд одной коробки, итого = коробок × пар по размерам.
+	// BONAVI из 1С: нет и пар в коробке). Ниже размеры умножаются на коробки.
 	// By пустой: коробки frontend не пересчитывает, а пары в коробке посчитаны не из коробок и итого — очищать их при
 	// правке коробок не нужно. Пар в коробке нет, а размеров меньше трёх («38 — 1, итого 8») — на коробку ли размеры, не ясно: всё посчитанное — вопрос.
 	guessed := false
@@ -977,19 +977,21 @@ func countCells(sizes []sizeQty, source, boxes, perBox, total string) (sizesCell
 		case S == T:
 			sizesCell = Cell{Source: source, Value: formatSizes(sizes, 1), Status: StatusOK}
 		case B > 0 && (S*B == T || T == 0): // T == 0 здесь — в файле нет ни итога, ни пар в коробке
-			sizesCell = Cell{Source: source, Value: formatSizes(sizes, 1), Status: StatusOK}
+			if sizesCell = (Cell{Source: source, Value: formatSizes(sizes, B), Status: StatusOK}); B > 1 {
+				sizesCell.Status, sizesCell.Note = StatusFixed, fmt.Sprintf("в файле на одну коробку, умножено на %d", B)
+			}
 			if T == 0 {
 				totalCell = recount(totalCell, total, S*B, "посчитано по размерам", "")
 				if B > 1 {
-					sizesCell = ask(source, "в файле нет итога пар: размеры посчитаны как на одну коробку, итого = коробок × пар по размерам — проверьте")
-					sizesCell.Value = formatSizes(sizes, 1)
+					sizesCell = ask(source, "в файле нет итога пар: размеры посчитаны как на одну коробку и умножены на число коробок — проверьте")
+					sizesCell.Value = formatSizes(sizes, B)
 					sizesCell.Reason = ReasonSizes
 				}
 			}
 			T = S * B
 			if guessed {
-				sizesCell = ask(source, "размеров меньше трёх: посчитаны как на одну коробку — проверьте")
-				sizesCell.Value = formatSizes(sizes, 1)
+				sizesCell = ask(source, "размеров меньше трёх: посчитаны как на одну коробку и умножены на число коробок — проверьте")
+				sizesCell.Value = formatSizes(sizes, B)
 				sizesCell.Reason = ReasonSizes
 			}
 		case T == 0 && B == 0:

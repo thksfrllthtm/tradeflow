@@ -133,7 +133,7 @@ func (s *EmployeeService) Create(ctx context.Context, input EmployeeInput) (Empl
 	if !repository.ValidRole(input.Role) {
 		return Employee{}, &service.ValidationError{Field: "role", Message: "Выберите роль"}
 	}
-	company, err := employeeCompany(input.Role, input.Company)
+	company, err := employeeCompany(input.Role, input.Company, true)
 	if err != nil {
 		return Employee{}, err
 	}
@@ -210,7 +210,7 @@ func (s *EmployeeService) Update(ctx context.Context, actor repository.User, id 
 	if update.Company != nil {
 		company = *update.Company
 	}
-	if company, err = employeeCompany(role, company); err != nil {
+	if company, err = employeeCompany(role, company, update.Company != nil || role != target.Role); err != nil {
 		return Employee{}, err
 	}
 	if company != target.Company {
@@ -297,14 +297,19 @@ func employeeFromUser(user repository.User) Employee {
 	}
 }
 
-// employeeCompany — компания для записи: до 120 символов, можно пустую; не импортёру — всегда "".
-func employeeCompany(role, company string) (string, error) {
+// employeeCompany — компания для записи: до 120 символов; не импортёру — всегда "". Импортёру она обязательна (required):
+// при создании, при смене роли на импортёра и когда её прислали. Остальные правки импортёра, заведённого раньше без
+// компании (блокировка, пароль, доступ), проходят и с пустой.
+func employeeCompany(role, company string, required bool) (string, error) {
 	company = strings.TrimSpace(company)
 	if len([]rune(company)) > 120 {
 		return "", &service.ValidationError{Field: "company", Message: "Название компании — до 120 символов"}
 	}
 	if role != repository.RoleImporter {
 		return "", nil
+	}
+	if company == "" && required {
+		return "", &service.ValidationError{Field: "company", Message: "Укажите компанию импортёра"}
 	}
 	return company, nil
 }

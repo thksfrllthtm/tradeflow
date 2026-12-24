@@ -1,18 +1,34 @@
-import { useEffect, useId, useState } from 'react'
+import { Fragment, useEffect, useId, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { Button } from '@/shared/components/Button/Button'
-import { TruckIcon } from '@/shared/components/icons'
+import { BoxIcon, TruckIcon } from '@/shared/components/icons'
 import { Modal } from '@/shared/components/Modal/Modal'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { plural } from '@/shared/lib/plural'
+import { rowRangeParts } from '@/shared/lib/rowRangeParts'
 import { importerShipmentsApi } from './importerShipmentsApi'
 import { Cargo, SendError, Shipment, itemState, shipmentsApi } from './shipmentsApi'
 import { dateText, newKey } from './stock/stockModel'
 
-// Позиции окна отправки: строки (index — номер в таблице) и сколько кодов каждой уйдёт; unapplied и shipped — сколько
-// выбранных строк с кодами не вошло: коды не нанесены (у логиста — всегда 0), уже отправлены целиком.
-export type SendOf = { items: { index: number; sourceRow: number; count: number }[]; unapplied: number; shipped: number }
+// Позиции окна отправки: строки (index — место в таблице заказа, с нуля; из списка заказов не известно) и сколько кодов
+// каждой уйдёт; unapplied и shipped — index выбранных строк с кодами, которые не вошли: коды не нанесены (у логиста таких
+// нет), уже отправлены целиком.
+export type SendOf = { items: { index?: number; sourceRow: number; count: number }[]; unapplied?: number[]; shipped?: number[] }
+
+// Получатель «без логистики» среди карточек (id логистики — больше нуля).
+const DIRECT = 0
+
+// Номера строк, как в столбце «№»: «1, 4–9».
+const rowNumbers = (indexes: number[]) => rowRangeParts(indexes.map((index) => index + 1)).map(({ label }) => label).join(', ')
+
+// «Отправятся строки 1, 3 (6 кодов)»; места строк не известны — «Отправятся 2 строки (6 кодов)».
+function sendsText(items: SendOf['items']) {
+  const indexes = items.flatMap(({ index }) => index ?? []), n = items.length
+  const count = items.reduce((sum, item) => sum + item.count, 0)
+  const rows = indexes.length === n ? `${n === 1 ? 'строка' : 'строки'} ${rowNumbers(indexes)}` : `${formatRuNumber(n)} ${plural(n, 'строка', 'строки', 'строк')}`
+  return `${n === 1 ? 'Отправится' : 'Отправятся'} ${rows} (${formatRuNumber(count)} ${plural(count, 'код', 'кода', 'кодов')})`
+}
 
 // Окно «Отправить логистике» для строки или выбранных строк: выбор логистики, одна передача на
 // все позиции; ошибка — в окне, успех — onSent. Пока идёт отправка, окно не закрывается.
@@ -25,8 +41,8 @@ export type SendOf = { items: { index: number; sourceRow: number; count: number 
 // bills — передачи клиента (окно логистике): накладные выбранной логистике, ждущие приёмки, можно выбрать вместо новой —
 // коды досылаются в неё (addItems); кроме накладных, где одну из этих строк логистика уже решила (сервер ответит 409). Ключа повтора у досылки нет: ответ потерян или 409 (повтор: коды уже в накладной) —
 // накладная перечитывается, и если каждая строка в ней выросла на отправленное, это успех.
-// title — хвост заголовка вместо «строка N» или «строк: N».
-export function SendDialog({ fileId, items: initial, unapplied, shipped, title, toImporter, importerId, acting, bills, onClose, onSent, onStale }: SendOf & { fileId: number; title?: string; toImporter?: boolean; importerId?: number | null; acting?: boolean; bills?: Shipment[] | null; onClose: () => void; onSent: () => void; onStale?: () => void }) {
+// direct — импортёр в своём заказе: можно и без логистики, сразу в свою приёмку.
+export function SendDialog({ fileId, items: initial, unapplied = [], shipped = [], toImporter, importerId, acting, direct, bills, onClose, onSent, onStale }: SendOf & { fileId: number; toImporter?: boolean; importerId?: number | null; acting?: boolean; direct?: boolean; bills?: Shipment[] | null; onClose: () => void; onSent: () => void; onStale?: () => void }) {
   const [cargos, setCargos] = useState<Cargo[] | null>(null)
   const [cargoId, setCargoId] = useState<number | null>(null)
   // Накладная, куда дослать (0 — новая); пропала из ждущих (перечитали передачи) — снова новая.
@@ -57,7 +73,7 @@ export function SendDialog({ fileId, items: initial, unapplied, shipped, title, 
     const input = items.map(({ sourceRow, count }) => ({ fileId, sourceRow, count }))
     try {
       if (target) await shipmentsApi.addItems(target, input)
-      else await (toImporter ? importerShipmentsApi.send(cargoId, input, key) : shipmentsApi.send(cargoId, input, key))
+      else await (toImporter ? importerShipmentsApi.send(cargoId, input, key) : cargoId === DIRECT ? shipmentsApi.sendDirect(input, key) : shipmentsApi.send(cargoId, input, key))
       onSent()
     } catch (reason) {
       // Ответ потерян (нет связи, 5xx) — передача могла создаться: найдена по ключу — это успех.
@@ -93,28 +109,32 @@ export function SendDialog({ fileId, items: initial, unapplied, shipped, title, 
     }
   }
   const close = () => { if (!sending) onClose() }
-  const count = items.reduce((sum, item) => sum + item.count, 0)
-  const to = toImporter ? { dat: 'импортёру', nom: 'Импортёр', none: 'Нет импортёров' }
-    : { dat: 'логистике', nom: 'Логистика', none: 'Нет логистики' }
-  return <Modal title={`Отправить ${to.dat} · ${title ?? (initial.length === 1 ? `строка ${initial[0].index + 1}` : `строк: ${initial.length}`)}`} width={440} onClose={close}
+  // Получатели одним списком: у импортёра в своём заказе последний — он сам.
+  const places = cargos && (direct ? [...cargos, { id: DIRECT, name: 'Себе, без логистики' }] : cargos)
+  return <Modal title={toImporter ? 'Отправить импортёру' : direct ? 'Отправить коды' : 'Отправить логистике'} width={440} onClose={close}
     footer={<>
       <Button variant="secondary" disabled={sending} onClick={close}>Отмена</Button>
       <Button loading={sending} disabled={cargoId === null || items.length === 0} onClick={() => void send()}>Отправить</Button>
     </>}>
-    {loadError ? <p className="mk-marks-note">{loadError}</p> : !cargos ? <p className="mk-marks-note" role="status">Загружаем…</p>
-      : cargos.length === 0 ? <p className="mk-marks-note">{to.none}</p>
+    {loadError ? <p className="mk-marks-note">{loadError}</p> : !places ? <p className="mk-marks-note" role="status">Загружаем…</p>
+      : places.length === 0 ? <p className="mk-marks-note">{toImporter ? 'Нет импортёров' : 'Нет логистики'}</p>
       : <div className="mk-send">
-        <p className="mk-marks-note">Уйдёт {formatRuNumber(count)} {plural(count, 'код', 'кода', 'кодов')}</p>
-        {unapplied > 0 && <p className="mk-marks-note">Не войдут: {unapplied} — коды не нанесены</p>}
-        {shipped > 0 && <p className="mk-marks-note">Не войдут: {shipped} — уже отправлены</p>}
+        {items.length > 0 && <p className="mk-send-what">{sendsText(items)}</p>}
+        {(shipped.length > 0 || unapplied.length > 0) && <div>
+          {shipped.length > 0 && <p className="mk-marks-note">{shipped.length === 1 ? 'Строка' : 'Строки'} {rowNumbers(shipped)} уже {shipped.length === 1 ? 'отправлена' : 'отправлены'}</p>}
+          {unapplied.length > 0 && <p className="mk-marks-note">{unapplied.length === 1 ? 'Строка' : 'Строки'} {rowNumbers(unapplied)}: сначала отметьте «Коды нанесены»</p>}
+        </div>}
         {/* Получатели — карточками: рамка, грузовик, выбранный — зелёный. */}
-        <div className="mk-send-cargos" role="radiogroup" aria-labelledby={name + '-label'}>
-          <span className="mk-send-label" id={name + '-label'}>{to.nom}</span>
-          {cargos.map((cargo) => <label key={cargo.id} className={cargoId === cargo.id ? 'mk-send-cargo on' : 'mk-send-cargo'}>
-            <input type="radio" name={name} checked={cargoId === cargo.id} disabled={sending} onChange={() => { setCargoId(cargo.id); setBillId(0) }} />
-            <TruckIcon size={16} />
-            <span>{cargo.name}</span>
-          </label>)}
+        <div className="mk-send-cargos" role="radiogroup" aria-labelledby={name + '-to'}>
+          <span className="mk-send-label" id={name + '-to'}>Кому</span>
+          {places.map((cargo) => <Fragment key={cargo.id}>
+            {cargo.id === DIRECT && places.length > 1 && <span className="mk-send-or">или</span>}
+            <label className={cargoId === cargo.id ? 'mk-send-cargo on' : 'mk-send-cargo'}>
+              <input type="radio" name={name} checked={cargoId === cargo.id} disabled={sending} onChange={() => { setCargoId(cargo.id); setBillId(0) }} />
+              {cargo.id === DIRECT ? <BoxIcon size={16} /> : <TruckIcon size={16} />}
+              <span>{cargo.name}{cargo.id === DIRECT && <small>Товар сразу будет принят у вас</small>}</span>
+            </label>
+          </Fragment>)}
         </div>
         {open.length > 0 && <div className="mk-send-cargos" role="radiogroup" aria-labelledby={name + '-bill'}>
           <span className="mk-send-label" id={name + '-bill'}>Накладная</span>

@@ -25,7 +25,7 @@ vi.mock('./markingApi', () => ({ markingApi: {
 // Сеть подменена; waybillUrl — настоящий.
 vi.mock('./shipmentsApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./shipmentsApi')>()
-  return { ...actual, shipmentsApi: { cargos: vi.fn(), send: vi.fn(), addItems: vi.fn(), recall: vi.fn(), byKey: vi.fn(), shipments: vi.fn(), fileShipments: vi.fn(), accept: vi.fn(), undo: vi.fn(), boxes: vi.fn(), reject: vi.fn(), waybillUrl: actual.shipmentsApi.waybillUrl } }
+  return { ...actual, shipmentsApi: { cargos: vi.fn(), send: vi.fn(), sendDirect: vi.fn(), addItems: vi.fn(), recall: vi.fn(), byKey: vi.fn(), shipments: vi.fn(), fileShipments: vi.fn(), accept: vi.fn(), undo: vi.fn(), boxes: vi.fn(), reject: vi.fn(), waybillUrl: actual.shipmentsApi.waybillUrl } }
 })
 // Склад логиста и передачи импортёру — сеть подменена.
 vi.mock('./importerShipmentsApi', () => ({ importerShipmentsApi: { stock: vi.fn(), importers: vi.fn(), send: vi.fn(), recall: vi.fn(), byKey: vi.fn() } }))
@@ -4739,6 +4739,16 @@ describe('MarkingPage', () => {
       expect(tableCell(5, 'Размеры')).toBe('40-1, 41-2, 42')
     })
 
+    it('размерный ряд одной коробки (заказ загружен раньше): «Сохранить» без правки ставит ряд на все коробки', async () => {
+      const data = sample()
+      Object.assign(data.rows[3].cells, { sizes: cell('', '40-1, 41-2, 42-1', 'ok'), boxes: cell('', '2', 'ok'), pairsPerBox: cell('', '4', 'ok'), totalPairs: cell('', '8', 'ok') })
+      const { user } = await openFile(data)
+      await openCell(user, 'Размеры', 5)
+      expect(hintLines()).toEqual(['40 — 2 пары · 41 — 4 пары · 42 — 2 пары', 'Всего 8, как в «Итого пар»'])
+      await user.click(within(cellPop()).getByRole('button', { name: 'Сохранить' }))
+      expect(tableCell(5, 'Размеры')).toBe('40-2, 41-4, 42-2')
+    })
+
     it('количества: подсказка поля, у итого — по числам строки; не число — предупреждение, «Сохранить» доступна', async () => {
       const { user } = await openFile(counts())
       allColumns()
@@ -6776,12 +6786,12 @@ describe('MarkingPage', () => {
       expect(tableCell(2, 'Размеры')).toBe('44')
     })
 
-    describe('импортёр за клиента без входа: правка, пока заказ перечитывается', () => {
+    describe('импортёр в своём заказе за клиента без входа: правка, пока заказ перечитывается', () => {
       const actor: User = { ...admin, id: 8, role: 'importer' }
       const waitingBill: Shipment = { id: 7, status: 'sent', note: '', clientId: 9, clientName: 'ТОО Обувь', cargoId: 4, cargoName: 'Карго Восток', codeCount: 2, createdAt: '2026-12-15T10:00:00Z', decidedAt: null,
         rejectedBySystem: false, cargoDeleted: false, items: [{ fileId: 12, fileName: 'заказ.xlsx', sourceRow: 3, name: 'Кеды', article: '', sizes: '', count: 2 }] }
-      // Заказ сотрудника 5: строка 3 файла — с двумя нанесёнными кодами, остальные отклонены (заказ открыт); rows — таблица на сервере.
-      const order = (rows: MarkingRow[], shipped: number): MarkingFile => ({ ...answered({ sent: true, createdBy: 5, importerId: 8, clientId: 9, clientName: 'ТОО Обувь', clientNoLogin: true, marksOpenedAt: '2026-12-14T10:00:00Z',
+      // Заказ создал сам импортёр 8 (чужой он только обрабатывает и за клиента не действует): строка 3 файла — с двумя нанесёнными кодами, остальные отклонены (заказ открыт); rows — таблица на сервере.
+      const order = (rows: MarkingRow[], shipped: number): MarkingFile => ({ ...answered({ sent: true, createdBy: 8, importerId: 8, clientId: 9, clientName: 'ТОО Обувь', clientNoLogin: true, marksOpenedAt: '2026-12-14T10:00:00Z',
         codePath: { 3: { shipped, accepted: 0, importer: 0, circulated: 0, handed: 0 } } }), rows })
 
       // Открыть заказ и довести до перечитывания: второй GET ждёт gate, а таблицу отдаёт ту, что была на сервере в его начале.
@@ -6802,9 +6812,9 @@ describe('MarkingPage', () => {
 
         if (action === 'отзыв') fireEvent.click(within(sidePanel('Передачи')).getByRole('button', { name: 'Отозвать накладную № 7' }))
         else {
-          fireEvent.click(screen.getByRole('button', { name: 'Отправить строку 2 логистике' }))
+          fireEvent.click(screen.getByRole('button', { name: 'Отправить строку 2' }))
           await settle()
-          const box = within(screen.getByRole('dialog', { name: 'Отправить логистике · строка 2' }))
+          const box = within(screen.getByRole('dialog', { name: 'Отправить коды' }))
           fireEvent.click(box.getByRole('radio', { name: 'Карго Восток' }))
           fireEvent.click(box.getByRole('button', { name: 'Отправить' }))
         }
@@ -6826,7 +6836,7 @@ describe('MarkingPage', () => {
         expect(saveFile.mock.invocationCallOrder[0]).toBeLessThan(file.mock.invocationCallOrder[2])
         expect(tableCell(2, 'Размеры')).toBe('37')
         // Перечитанное — на странице: коды отозваны или ушли.
-        expect((screen.getByRole('button', { name: 'Отправить строку 2 логистике' }) as HTMLButtonElement).disabled).toBe(action === 'отправка')
+        expect((screen.getByRole('button', { name: 'Отправить строку 2' }) as HTMLButtonElement).disabled).toBe(action === 'отправка')
 
         // Следующая правка прежнюю не затирает.
         typeSizes(5, '39')
@@ -7679,6 +7689,22 @@ describe('MarkingPage', () => {
         data.rows = data.rows.map((row) => ({ ...row, stage: 'received', marks: 1 }))
         await openFake(data)
         expect(headBadge()).toBeNull()
+      })
+
+      it('плашка статуса: у клиента заказа с отказом «Нужно действие» — только если переданные коды ждут его приёмки', async () => {
+        const open = async (clientWaiting: number) => {
+          const data = answered({ updatedAt, sent: true, clientOrder: true, createdBy: 9, clientId: 9, marksOpenedAt: '2026-12-14T10:00:00Z',
+            codePath: { 3: { shipped: 1, accepted: 1, importer: 1, circulated: 1, handed: 0, clientWaiting } } })
+          data.rows = data.rows.map((row) => row.sourceRow === 3 ? { ...row, stage: 'received', marks: 1 } : { ...row, stage: 'rejected', stageNote: 'Нет фото' })
+          await openFake(data, { ...admin, id: 9, role: 'client' })
+        }
+        await open(0)
+        expect(headBadge()).toBeNull()
+        cleanup()
+        vi.useRealTimers()
+
+        await open(1)
+        expect(headBadge()).toEqual(['badge warn', 'Нужно действие'])
       })
 
       it('плашка статуса: возвращённый на доработку — «Возвращён на доработку»', async () => {
@@ -10707,7 +10733,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
 
       await user.click(rowBox(2))
       const remove = within(pickBar() as HTMLElement).getByRole('button', { name: 'Удалить' }) as HTMLButtonElement
-      expect([remove.disabled, remove.getAttribute('data-tip')]).toEqual([true, 'Коды строки уже у логистики'])
+      expect([remove.disabled, remove.getAttribute('data-tip')]).toEqual([true, 'Коды строки уже отправлены'])
       await user.click(stageButton() as HTMLButtonElement)
       expect(within(stageMenu() as HTMLElement).getAllByRole('menuitem').map((item) => (item as HTMLButtonElement).disabled)).toEqual([true, false, true, true])
       cleanup()
@@ -10715,7 +10741,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
       // Клиент в возвращённом заказе: число кодов от него скрыто, корзина всё равно недоступна.
       await openFile(staged(answered({ createdBy: 9, shippedRows: [3] }), { 3: { stage: 'processing', locked: true } }), client)
       const bin = screen.getByRole('button', { name: 'Удалить строку 2' }) as HTMLButtonElement
-      expect([bin.disabled, bin.getAttribute('data-tip')]).toEqual([true, 'Коды строки уже у логистики'])
+      expect([bin.disabled, bin.getAttribute('data-tip')]).toEqual([true, 'Коды строки уже отправлены'])
     })
 
     it('модератор кнопки не видит (удалить может); импортер, который не ведёт заказ, — только просмотр', async () => {
@@ -11204,8 +11230,8 @@ describe('MarkingPage: статусы строк и коды маркировк�
     // Флажок «Нанести»: подпись постоянная, состояние — aria-pressed, что сделает щелчок — в подсказке.
     const applyButton = (n: number) => screen.getByRole('button', { name: `Коды строки ${n} нанесены` }) as HTMLButtonElement
     const sendButton = (n: number) => screen.getByRole('button', { name: `Отправить строку ${n} логистике` }) as HTMLButtonElement
-    const sendDialog = (n: number) => screen.getByRole('dialog', { name: `Отправить логистике · строка ${n}` })
-    const dialogButton = (n: number, name: string) => within(sendDialog(n)).getByRole('button', { name }) as HTMLButtonElement
+    const sendDialog = () => screen.getByRole('dialog', { name: 'Отправить логистике' })
+    const dialogButton = (name: string) => within(sendDialog()).getByRole('button', { name }) as HTMLButtonElement
     // Логистика сама не выбирается, даже единственная: человек выбирает её в окне.
     const pickCargo = async (user: Ev, box: HTMLElement, name: string) => user.click(await within(box).findByRole('radio', { name }))
 
@@ -11235,19 +11261,19 @@ describe('MarkingPage: статусы строк и коды маркировк�
         expect(opsLabels(3)).toEqual(['Скачать коды строки 2'])
         expect(opsLabels(2)).toEqual(['Удалить строку 1'])
         expect(screen.queryByRole('button', { name: /^Коды строки \d+ нанесены$/ })).toBeNull()
-        expect(screen.queryByRole('button', { name: /логистике$/ })).toBeNull()
+        expect(screen.queryByRole('button', { name: /^Отправить строку/ })).toBeNull()
         cleanup()
       }
     })
 
-    it('клиент без входа: сотрудник наносит и отправляет за него; заказ самого клиента или закрытый — нет', async () => {
+    it('клиент без входа: администратор наносит и отправляет за него; заказ самого клиента или закрытый — нет; импортёр, который заказ только ведёт, — тоже нет', async () => {
       const data = (stages: Record<number, Partial<MarkingRow>> = {}, extra: Partial<MarkingFile> = {}) =>
         owned(stages, { clientOrder: false, createdBy: 7, clientId: 9, clientName: 'ТОО Обувь', clientNoLogin: true, ...extra })
       setApplied.mockResolvedValue(data({ 3: { applied: true } }))
       cargos.mockResolvedValue([{ id: 4, name: 'Карго Восток' }])
       send.mockRejectedValue(new TypeError('Failed to fetch'))
       byKey.mockResolvedValue({} as Shipment)
-      const { user } = await openFile(data(), importer)
+      const { user } = await openFile(data(), admin)
       expect(opsLabels(3)).toEqual(['Скачать коды строки 2', 'Коды строки 2 нанесены', 'Отправить строку 2 логистике'])
       expect(within(sidePanel('Передачи')).getByText('Клиент ТОО Обувь не входит в систему: коды наносите и отправляете вы')).toBeTruthy()
 
@@ -11258,8 +11284,9 @@ describe('MarkingPage: статусы строк и коды маркировк�
       expect(saveFile.mock.invocationCallOrder[0]).toBeLessThan(setApplied.mock.invocationCallOrder[0])
 
       await user.click(sendButton(2))
-      await pickCargo(user, sendDialog(2), 'Карго Восток')
-      await user.click(dialogButton(2, 'Отправить'))
+      const box = screen.getByRole('dialog', { name: 'Отправить логистике' })
+      await pickCargo(user, box, 'Карго Восток')
+      await user.click(within(box).getByRole('button', { name: 'Отправить' }))
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
       expect(byKey).toHaveBeenCalledWith(send.mock.calls[0][2], 12)
       expect(fileShipments).toHaveBeenCalledWith(12)
@@ -11267,14 +11294,51 @@ describe('MarkingPage: статусы строк и коды маркировк�
       cleanup()
 
       for (const extra of [{ clientOrder: true }, { marksOpenedAt: null }, { clientNoLogin: false }]) {
-        await openFile(data({}, extra), importer)
+        await openFile(data({}, extra), admin)
+        expect(opsLabels(3)).toEqual(['Скачать коды строки 2'])
+        cleanup()
+      }
+      // Импортёр ведёт этот заказ, но создал его не он: только обрабатывает — ни «нанести», ни «отправить», ни вкладки «Передачи».
+      await openFile(data(), importer)
+      expect(opsLabels(3)).toEqual(['Скачать коды строки 2'])
+      expect(screen.queryByRole('tab', { name: /^Передачи/ })).toBeNull()
+      expect(screen.queryByText(/не входит в систему/)).toBeNull()
+    })
+
+    it('импортёр в заказе, который создал сам (клиент входит): наносит и отправляет, в том числе сразу в свою приёмку; администратору и ведущему — нет', async () => {
+      const data = (stages: Record<number, Partial<MarkingRow>> = {}, extra: Partial<MarkingFile> = {}) =>
+        owned(stages, { clientOrder: false, createdBy: importer.id, clientId: 9, clientName: 'ТОО Обувь', clientNoLogin: false, ...extra })
+      cargos.mockResolvedValue([{ id: 4, name: 'Карго Восток' }])
+      const sendDirect = vi.mocked(shipmentsApi.sendDirect).mockResolvedValue({} as Shipment)
+      const { user } = await openFile(data({ 3: { applied: true } }), importer)
+      expect(opsLabels(3)).toEqual(['Скачать коды строки 2', 'Коды строки 2 нанесены', 'Отправить строку 2'])
+      expect(screen.queryByText(/не входит в систему/)).toBeNull()
+
+      const sent = data({ 3: { applied: true } }, { shippedRows: [3], codePath: { 3: { shipped: 2, accepted: 2, importer: 2, circulated: 0, handed: 0 } } })
+      file.mockResolvedValue(sent)
+      fileShipments.mockResolvedValue([{ id: 4, directId: 11, status: 'accepted', note: '', clientId: 9, clientName: 'ТОО Обувь', cargoId: 0, cargoName: 'Без логистики', codeCount: 2,
+        createdAt: '2026-12-24T10:00:00Z', decidedAt: '2026-12-24T10:00:00Z', rejectedBySystem: false, cargoDeleted: false,
+        items: [{ fileId: 12, fileName: 'заказ.xlsx', sourceRow: 3, name: 'Кеды', article: '', sizes: '', count: 2, status: 'accepted' }] }])
+      await user.click(screen.getByRole('button', { name: 'Отправить строку 2' }))
+      await user.click(await screen.findByRole('radio', { name: /^Себе, без логистики/ }))
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Отправить' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(sendDirect.mock.calls).toEqual([[[{ fileId: 12, sourceRow: 3, count: 2 }], expect.any(String)]])
+      expect(send).not.toHaveBeenCalled()
+      // Номер — накладной в «Приёмке», ссылка ведёт на неё.
+      expect(await screen.findByRole('button', { name: /^Без логистики, накладная № 11 от / })).toBeTruthy()
+      expect(within(sidePanel('Передачи')).getByRole('link', { name: 'Открыть в приёмке' }).getAttribute('href')).toBe('/marking/importer-shipments?id=11')
+      cleanup()
+
+      for (const [actor, extra] of [[admin, {}], [importer, { createdBy: 7 }], [importer, { clientId: null, clientName: '' }]] as const) {
+        await openFile(data({}, extra), actor)
         expect(opsLabels(3)).toEqual(['Скачать коды строки 2'])
         cleanup()
       }
     })
 
-    describe('сотрудник за клиента без входа: пока идёт отметка «нанесены» и после ответа', () => {
-      const acting = (stages: Record<number, Partial<MarkingRow>> = {}) => owned(stages, { clientOrder: false, createdBy: 5, clientId: 9, clientName: 'ТОО Обувь', clientNoLogin: true })
+    describe('импортёр в своём заказе за клиента без входа: пока идёт отметка «нанесены» и после ответа', () => {
+      const acting = (stages: Record<number, Partial<MarkingRow>> = {}) => owned(stages, { clientOrder: false, createdBy: importer.id, clientId: 9, clientName: 'ТОО Обувь', clientNoLogin: true })
       // Отметка строки 2 отправлена, ответ ждёт finish.
       async function applying() {
         let finish: (next: MarkingFile) => void = () => undefined
@@ -11349,7 +11413,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
       const { user } = await openFile(owned({ 3: { applied: true } }, { codePath: { 3: { shipped: 1, accepted: 0, importer: 0, circulated: 0, handed: 0 } } }), client)
       expect(sendButton(2).disabled).toBe(false)
       await user.click(sendButton(2))
-      expect(await within(sendDialog(2)).findByText('Уйдёт 1 код')).toBeTruthy()
+      expect(await within(sendDialog()).findByText('Отправится строка 2 (1 код)')).toBeTruthy()
     })
 
     it('коды ушли до появления отметки: все — «нанесены», «Нанести» недоступна; часть — можно нанести', async () => {
@@ -11419,27 +11483,27 @@ describe('MarkingPage: статусы строк и коды маркировк�
       expect(stageTd(3).textContent).toBe('Коды нанесены')
     })
 
-    it('окно «Отправить логистике · строка N»: даже одна логистика сначала не выбрана, «Отправить» недоступна; после выбора — send, окно закрыто, файл перечитан', async () => {
+    it('окно «Отправить логистике»: даже одна логистика сначала не выбрана, «Отправить» недоступна; после выбора — send, окно закрыто, файл перечитан', async () => {
       cargos.mockResolvedValue([{ id: 4, name: 'Карго Восток' }])
       const { user } = await openFile(owned({ 3: { applied: true } }), client)
       send.mockResolvedValue({} as Awaited<ReturnType<typeof shipmentsApi.send>>)
 
       await user.click(sendButton(2))
 
-      const box = sendDialog(2)
-      expect(await within(box).findByText('Уйдёт 2 кода')).toBeTruthy()
-      const radio = within(within(box).getByRole('radiogroup', { name: 'Логистика' })).getByRole('radio', { name: 'Карго Восток' }) as HTMLInputElement
+      const box = sendDialog()
+      expect(await within(box).findByText('Отправится строка 2 (2 кода)')).toBeTruthy()
+      const radio = within(within(box).getByRole('radiogroup', { name: 'Кому' })).getByRole('radio', { name: 'Карго Восток' }) as HTMLInputElement
       expect(radio.checked).toBe(false)
-      expect(dialogButton(2, 'Отправить').disabled).toBe(true)
-      expect(dialogButton(2, 'Отмена').disabled).toBe(false)
+      expect(dialogButton('Отправить').disabled).toBe(true)
+      expect(dialogButton('Отмена').disabled).toBe(false)
       expect(send).not.toHaveBeenCalled()
 
       await user.click(radio)
       expect(radio.checked).toBe(true)
-      expect(dialogButton(2, 'Отправить').disabled).toBe(false)
+      expect(dialogButton('Отправить').disabled).toBe(false)
 
       file.mockResolvedValue(owned({ 3: { applied: true } }, { codePath: { 3: { shipped: 2, accepted: 0, importer: 0, circulated: 0, handed: 0 } } }))
-      await user.click(dialogButton(2, 'Отправить'))
+      await user.click(dialogButton('Отправить'))
 
       expect(send).toHaveBeenCalledTimes(1)
       expect(send).toHaveBeenCalledWith(4, [{ fileId: 12, sourceRow: 3, count: 2 }], expect.any(String))
@@ -11456,21 +11520,21 @@ describe('MarkingPage: статусы строк и коды маркировк�
       const { user } = await openFile(owned({ 3: { applied: true } }), client)
 
       await user.click(sendButton(2))
-      const radios = await within(sendDialog(2)).findAllByRole('radio') as HTMLInputElement[]
+      const radios = await within(sendDialog()).findAllByRole('radio') as HTMLInputElement[]
       expect(radios.map((radio) => radio.checked)).toEqual([false, false])
-      expect(dialogButton(2, 'Отправить').disabled).toBe(true)
+      expect(dialogButton('Отправить').disabled).toBe(true)
 
-      await user.click(within(sendDialog(2)).getByRole('radio', { name: 'Карго Б' }))
-      await user.click(dialogButton(2, 'Отправить'))
+      await user.click(within(sendDialog()).getByRole('radio', { name: 'Карго Б' }))
+      await user.click(dialogButton('Отправить'))
 
       expect(send).toHaveBeenCalledWith(5, [{ fileId: 12, sourceRow: 3, count: 2 }], expect.any(String))
-      expect((await within(sendDialog(2)).findByRole('alert')).textContent).toBe('Коды строки не нанесены')
-      expect(dialogButton(2, 'Отправить').disabled).toBe(false)
+      expect((await within(sendDialog()).findByRole('alert')).textContent).toBe('Коды строки не нанесены')
+      expect(dialogButton('Отправить').disabled).toBe(false)
       expect(file).toHaveBeenCalledTimes(1)
       // Ответ сервера получен — передачи точно нет, по ключу не ищется.
       expect(byKey).not.toHaveBeenCalled()
 
-      await user.click(dialogButton(2, 'Отмена'))
+      await user.click(dialogButton('Отмена'))
       expect(screen.queryByRole('dialog')).toBeNull()
     })
 
@@ -11480,21 +11544,21 @@ describe('MarkingPage: статусы строк и коды маркировк�
       const { user } = await openFile(owned({ 3: { applied: true } }), client)
 
       await user.click(sendButton(2))
-      await within(sendDialog(2)).findByText('Уйдёт 2 кода')
-      await pickCargo(user, sendDialog(2), 'Карго')
-      await user.click(dialogButton(2, 'Отправить'))
-      await within(sendDialog(2)).findByRole('alert')
-      await user.click(dialogButton(2, 'Отправить'))
+      await within(sendDialog()).findByText('Отправится строка 2 (2 кода)')
+      await pickCargo(user, sendDialog(), 'Карго')
+      await user.click(dialogButton('Отправить'))
+      await within(sendDialog()).findByRole('alert')
+      await user.click(dialogButton('Отправить'))
       await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
       const first = send.mock.calls[0][2] as string
       expect(first).toMatch(/^[A-Za-z0-9_-]{1,64}$/)
       expect(send.mock.calls[1][2]).toBe(first)
 
-      await user.click(dialogButton(2, 'Отмена'))
+      await user.click(dialogButton('Отмена'))
       await user.click(sendButton(2))
-      await within(sendDialog(2)).findByText('Уйдёт 2 кода')
-      await pickCargo(user, sendDialog(2), 'Карго')
-      await user.click(dialogButton(2, 'Отправить'))
+      await within(sendDialog()).findByText('Отправится строка 2 (2 кода)')
+      await pickCargo(user, sendDialog(), 'Карго')
+      await user.click(dialogButton('Отправить'))
       await waitFor(() => expect(send).toHaveBeenCalledTimes(3))
       expect(send.mock.calls[2][2]).not.toBe(first)
     })
@@ -11506,17 +11570,17 @@ describe('MarkingPage: статусы строк и коды маркировк�
       const { user } = await openFile(owned({ 3: { applied: true } }), client)
 
       await user.click(sendButton(2))
-      await within(sendDialog(2)).findByText('Уйдёт 2 кода')
-      await pickCargo(user, sendDialog(2), 'Карго')
-      await user.click(dialogButton(2, 'Отправить'))
-      expect(await within(sendDialog(2)).findByRole('alert')).toBeTruthy()
+      await within(sendDialog()).findByText('Отправится строка 2 (2 кода)')
+      await pickCargo(user, sendDialog(), 'Карго')
+      await user.click(dialogButton('Отправить'))
+      expect(await within(sendDialog()).findByRole('alert')).toBeTruthy()
       const key = send.mock.calls[0][2] as string
       expect(byKey).toHaveBeenLastCalledWith(key)
       expect(file).toHaveBeenCalledTimes(1)
 
       byKey.mockResolvedValueOnce({} as Awaited<ReturnType<typeof shipmentsApi.byKey>>)
       file.mockResolvedValue(owned({ 3: { applied: true } }, { codePath: { 3: { shipped: 2, accepted: 0, importer: 0, circulated: 0, handed: 0 } } }))
-      await user.click(dialogButton(2, 'Отправить'))
+      await user.click(dialogButton('Отправить'))
 
       expect(send.mock.calls[1][2]).toBe(key)
       expect(byKey).toHaveBeenCalledTimes(2)
@@ -11543,8 +11607,8 @@ describe('MarkingPage: статусы строк и коды маркировк�
 
       await user.click(sendButton(2))
 
-      expect(await within(sendDialog(2)).findByText('Нет логистики')).toBeTruthy()
-      expect(dialogButton(2, 'Отправить').disabled).toBe(true)
+      expect(await within(sendDialog()).findByText('Нет логистики')).toBeTruthy()
+      expect(dialogButton('Отправить').disabled).toBe(true)
       expect(send).not.toHaveBeenCalled()
     })
 
@@ -11686,7 +11750,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
         expect(tableRow(2).querySelector('td.mk-active')).toBeTruthy()
         expect(barButton('Отправить').disabled).toBe(false)
         await user.click(barButton('Отправить'))
-        expect(await within(screen.getByRole('dialog', { name: 'Отправить логистике · строк: 3' })).findByText('Уйдёт 8 кодов')).toBeTruthy()
+        expect(await within(screen.getByRole('dialog', { name: 'Отправить логистике' })).findByText('Отправятся строки 1–3 (8 кодов)')).toBeTruthy()
         await user.click(screen.getByRole('button', { name: 'Отмена' }))
 
         // Флажок в строке — тоже без сброса.
@@ -11736,11 +11800,11 @@ describe('MarkingPage: статусы строк и коды маркировк�
 
         await user.click(barButton('Отправить'))
 
-        const box = screen.getByRole('dialog', { name: 'Отправить логистике · строк: 2' })
+        const box = screen.getByRole('dialog', { name: 'Отправить логистике' })
         // Строка 2 файла — 3 кода, строка 4 — остаток 3 из 4; строка 3 не нанесена, строка 5 отправлена целиком.
-        expect(await within(box).findByText('Уйдёт 6 кодов')).toBeTruthy()
-        expect(within(box).getByText('Не войдут: 1 — коды не нанесены')).toBeTruthy()
-        expect(within(box).getByText('Не войдут: 1 — уже отправлены')).toBeTruthy()
+        expect(await within(box).findByText('Отправятся строки 1, 3 (6 кодов)')).toBeTruthy()
+        expect(within(box).getByText('Строка 2: сначала отметьте «Коды нанесены»')).toBeTruthy()
+        expect(within(box).getByText('Строка 4 уже отправлена')).toBeTruthy()
 
         file.mockResolvedValue(mixed())
         await pickCargo(user, box, 'Карго Восток')
@@ -11760,14 +11824,14 @@ describe('MarkingPage: статусы строк и коды маркировк�
         fireEvent.click(rowBox(1))
         fireEvent.click(rowBox(3))
         await user.click(barButton('Отправить'))
-        const box = screen.getByRole('dialog', { name: 'Отправить логистике · строк: 2' })
-        expect(await within(box).findByText('Уйдёт 6 кодов')).toBeTruthy()
-        expect(within(box).queryByText(/^Не войдут/)).toBeNull()
+        const box = screen.getByRole('dialog', { name: 'Отправить логистике' })
+        expect(await within(box).findByText('Отправятся строки 1, 3 (6 кодов)')).toBeTruthy()
+        expect(within(box).queryByText(/уже отправлен|сначала отметьте/)).toBeNull()
         await user.click(within(box).getByRole('button', { name: 'Отмена' }))
 
         fireEvent.click(rowBox(1))
         await user.click(barButton('Отправить'))
-        expect(await within(screen.getByRole('dialog', { name: 'Отправить логистике · строка 3' })).findByText('Уйдёт 3 кода')).toBeTruthy()
+        expect(await within(screen.getByRole('dialog', { name: 'Отправить логистике' })).findByText('Отправится строка 3 (3 кода)')).toBeTruthy()
         await user.click(screen.getByRole('button', { name: 'Отмена' }))
 
         // Только ненанесённая — «Сначала нанесите коды»; только отправленная целиком — «уже отправлены».
@@ -11861,12 +11925,12 @@ describe('MarkingPage: статусы строк и коды маркировк�
         await waitFor(() => expect(stage(3)).toEqual(byCargo('Не тот рейс')))
         noBanner()
         await user.click(again(cards()[0])!)
-        expect(await within(sendDialog(2)).findByText('Уйдёт 2 кода')).toBeTruthy()
+        expect(await within(sendDialog()).findByText('Отправится строка 2 (2 кода)')).toBeTruthy()
 
         file.mockResolvedValue(owned({ 3: { applied: true } }, { codePath: { 3: { shipped: 2, accepted: 0, importer: 0, circulated: 0, handed: 0 } } }))
         shipments.mockResolvedValue([shipment({ id: 8, createdAt: '2026-12-17T10:00:00Z', items: [item(12, 3, 2)] }), rejected])
-        await pickCargo(user, sendDialog(2), 'Карго Восток')
-        await user.click(dialogButton(2, 'Отправить'))
+        await pickCargo(user, sendDialog(), 'Карго Восток')
+        await user.click(dialogButton('Отправить'))
 
         expect(send).toHaveBeenCalledWith(4, [{ fileId: 12, sourceRow: 3, count: 2 }], expect.any(String))
         await waitFor(() => expect(shipments).toHaveBeenCalledTimes(2))
@@ -11912,8 +11976,8 @@ describe('MarkingPage: статусы строк и коды маркировк�
         await waitFor(() => expect(stage(3)).toEqual(byCargo('Брак')))
         expect(stage(4)).toEqual(['Принято логистикой', 'badge ok', null])
         await user.click(again(cards()[0])!)
-        await pickCargo(user, sendDialog(2), 'Карго Восток')
-        await user.click(dialogButton(2, 'Отправить'))
+        await pickCargo(user, sendDialog(), 'Карго Восток')
+        await user.click(dialogButton('Отправить'))
         expect(send).toHaveBeenCalledWith(4, [{ fileId: 12, sourceRow: 3, count: 2 }], expect.any(String))
         cleanup()
 
@@ -11939,7 +12003,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
 
         await user.click(again(cards()[0])!)
         const box = screen.getByRole('dialog', { name: /^Отправить логистике/ })
-        expect(within(box).getByText(/^Не войдут/).textContent).toContain('1')
+        expect(within(box).getByText('Строка 4: сначала отметьте «Коды нанесены»')).toBeTruthy()
         await pickCargo(user, box, 'Карго Восток')
         await user.click(within(box).getByRole('button', { name: 'Отправить' }))
         expect(send).toHaveBeenCalledWith(4, [{ fileId: 12, sourceRow: 3, count: 2 }, { fileId: 12, sourceRow: 4, count: 3 }], expect.any(String))
@@ -11977,10 +12041,10 @@ describe('MarkingPage: статусы строк и коды маркировк�
         noBanner()
 
         await user.click(again(cards()[0])!)
-        expect(await within(sendDialog(3)).findByText('Уйдёт 3 кода')).toBeTruthy()
-        await user.click(dialogButton(3, 'Отмена'))
+        expect(await within(sendDialog()).findByText('Отправится строка 3 (3 кода)')).toBeTruthy()
+        await user.click(dialogButton('Отмена'))
         await user.click(again(cards()[1])!)
-        expect(await within(sendDialog(2)).findByText('Уйдёт 2 кода')).toBeTruthy()
+        expect(await within(sendDialog()).findByText('Отправится строка 2 (2 кода)')).toBeTruthy()
       })
 
       it('строку после отказа отправили снова: новую передачу тоже отклонили — самый поздний отказ, кнопка у его карточки; ждёт приёмки — отказа нет', async () => {
@@ -12034,11 +12098,11 @@ describe('MarkingPage: статусы строк и коды маркировк�
           expect(cards()[0].querySelector('.mk-transfer-items li')?.textContent).toBe(`Кеды · A-1 · 36-40 · 108 из 120${TEXT}`)
 
           await user.click(again(cards()[0])!)
-          expect(await within(sendDialog(2)).findByText('Уйдёт 12 кодов')).toBeTruthy()
-          await pickCargo(user, sendDialog(2), 'Карго Восток')
+          expect(await within(sendDialog()).findByText('Отправится строка 2 (12 кодов)')).toBeTruthy()
+          await pickCargo(user, sendDialog(), 'Карго Восток')
           file.mockResolvedValue(partly(120))
           shipments.mockResolvedValue([shipment({ id: 8, createdAt: '2026-12-17T10:00:00Z', items: [item(12, 3, 12)] }), short])
-          await user.click(dialogButton(2, 'Отправить'))
+          await user.click(dialogButton('Отправить'))
 
           expect(send).toHaveBeenCalledWith(4, [{ fileId: 12, sourceRow: 3, count: 12 }], expect.any(String))
           await waitFor(() => expect(stage(3)).toEqual(['Принято логистикой 108/120', 'badge info', null]))
@@ -12342,10 +12406,10 @@ describe('MarkingPage: статусы строк и коды маркировк�
           send.mockResolvedValue({} as Awaited<ReturnType<typeof shipmentsApi.send>>)
           const { user } = await openBilled()
           await user.click(sendButton(3))
-          await pickCargo(user, sendDialog(3), 'Карго Восток')
+          await pickCargo(user, sendDialog(), 'Карго Восток')
           file.mockResolvedValue(billed({ 2: way(2), 3: way(2, 2), 4: way(3), 5: way(4) }))
           shipments.mockResolvedValue([shipment({ id: 9, createdAt: '2026-12-18T10:00:00Z', items: [item(12, 4, 3)] }), bill7, bill6, bill4])
-          await user.click(dialogButton(3, 'Отправить'))
+          await user.click(dialogButton('Отправить'))
 
           await waitFor(() => expect(lines()).toEqual(['Накладная № 4', '2', '4', 'Накладная № 7', '1', 'Накладная № 9', '3']))
           expect(band('Накладная № 9').getAttribute('aria-label')).toBe('Логистика «Карго Восток», накладная № 9 от 18.12.2026, 1 строка, 3 кода, Ждёт приёмки 0 из 1')
@@ -12402,7 +12466,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
         })
 
         describe('окно «Отправить логистике»: дослать в ждущую накладную', () => {
-          const billGroup = () => within(sendDialog(3)).queryByRole('radiogroup', { name: 'Накладная' })
+          const billGroup = () => within(sendDialog()).queryByRole('radiogroup', { name: 'Накладная' })
           const billRadio = (name: string) => within(billGroup() as HTMLElement).getByRole('radio', { name }) as HTMLInputElement
 
           it('ждущие накладные выбранной логистики — выбор «Новая накладная» (по умолчанию) и «Накладная № N от …»; по умолчанию — send', async () => {
@@ -12410,13 +12474,13 @@ describe('MarkingPage: статусы строк и коды маркировк�
             send.mockResolvedValue({} as Shipment)
             const { user } = await openBilled()
             await user.click(sendButton(3))
-            await within(sendDialog(3)).findByText('Уйдёт 3 кода')
+            await within(sendDialog()).findByText('Отправится строка 3 (3 кода)')
             expect(billGroup()).toBeNull()
 
-            await pickCargo(user, sendDialog(3), 'Карго Восток')
+            await pickCargo(user, sendDialog(), 'Карго Восток')
             expect(within(billGroup() as HTMLElement).getAllByRole('radio').map((radio) => [radio.closest('label')?.textContent, (radio as HTMLInputElement).checked]))
               .toEqual([['Новая накладная', true], ['Накладная № 7 от 16.12.2026', false], ['Накладная № 4 от 13.12.2026', false]])
-            await user.click(dialogButton(3, 'Отправить'))
+            await user.click(dialogButton('Отправить'))
 
             expect(send).toHaveBeenCalledWith(4, [{ fileId: 12, sourceRow: 4, count: 3 }], expect.any(String))
             expect(addItems).not.toHaveBeenCalled()
@@ -12427,10 +12491,10 @@ describe('MarkingPage: статусы строк и коды маркировк�
             addItems.mockResolvedValue({} as Shipment)
             const { user } = await openBilled()
             await user.click(sendButton(3))
-            await pickCargo(user, sendDialog(3), 'Карго Восток')
+            await pickCargo(user, sendDialog(), 'Карго Восток')
             await user.click(billRadio('Накладная № 7 от 16.12.2026'))
             expect(billRadio('Новая накладная').checked).toBe(false)
-            await user.click(dialogButton(3, 'Отправить'))
+            await user.click(dialogButton('Отправить'))
 
             expect(addItems).toHaveBeenCalledWith(7, [{ fileId: 12, sourceRow: 4, count: 3 }])
             expect(send).not.toHaveBeenCalled()
@@ -12448,17 +12512,17 @@ describe('MarkingPage: статусы строк и коды маркировк�
             await waitFor(() => expect(bands().length).toBeGreaterThan(0))
             await user.click(sendButton(3))
 
-            await pickCargo(user, sendDialog(3), 'Карго Восток')
+            await pickCargo(user, sendDialog(), 'Карго Восток')
             expect(billGroup()).toBeNull()
 
-            await pickCargo(user, sendDialog(3), 'Хоргос')
+            await pickCargo(user, sendDialog(), 'Хоргос')
             await user.click(billRadio('Накладная № 7 от 16.12.2026'))
-            await pickCargo(user, sendDialog(3), 'Карго Восток')
-            await pickCargo(user, sendDialog(3), 'Хоргос')
+            await pickCargo(user, sendDialog(), 'Карго Восток')
+            await pickCargo(user, sendDialog(), 'Хоргос')
             expect(billRadio('Новая накладная').checked).toBe(true)
 
-            await pickCargo(user, sendDialog(3), 'Карго Восток')
-            await user.click(dialogButton(3, 'Отправить'))
+            await pickCargo(user, sendDialog(), 'Карго Восток')
+            await user.click(dialogButton('Отправить'))
             expect(send).toHaveBeenCalledWith(4, [{ fileId: 12, sourceRow: 4, count: 3 }], expect.any(String))
             expect(addItems).not.toHaveBeenCalled()
           })
@@ -12476,11 +12540,11 @@ describe('MarkingPage: статусы строк и коды маркировк�
               const { user } = await openFile(billed({ 2: way(2), 3: way(2, 2), 4: way(before), 5: way(4) }), client)
               await waitFor(() => expect(bands().length).toBeGreaterThan(0))
               await user.click(sendButton(3))
-              await pickCargo(user, sendDialog(3), 'Карго Восток')
+              await pickCargo(user, sendDialog(), 'Карго Восток')
               await user.click(billRadio('Накладная № 7 от 16.12.2026'))
               if (after === null) shipments.mockRejectedValue(new Error('Нет связи'))
               else shipments.mockResolvedValue([bill7with(after), bill6, bill4])
-              await user.click(dialogButton(3, 'Отправить'))
+              await user.click(dialogButton('Отправить'))
               expect(addItems).toHaveBeenCalledWith(7, [{ fileId: 12, sourceRow: 4, count: 3 - before }])
             }
 
@@ -12499,15 +12563,15 @@ describe('MarkingPage: статусы строк и коды маркировк�
               ['строка уже была и не выросла', failed(409), 1, 1, 'Ошибка 409'], ['выросла меньше, чем отправляли', failed(409), 1, 2, 'Ошибка 409'], ['перечитать не удалось', failed(500), 0, null, 'Ошибка 500'],
             ])('кодов в накладной нет (%s) — ошибка в окне, оно открыто', async (_, failure, before, after, text) => {
               await append(failure, before, after)
-              expect((await within(sendDialog(3)).findByRole('alert')).textContent).toBe(text)
-              expect(dialogButton(3, 'Отправить').disabled).toBe(false)
+              expect((await within(sendDialog()).findByRole('alert')).textContent).toBe(text)
+              expect(dialogButton('Отправить').disabled).toBe(false)
               // 409 — на странице уже не то: заказ перечитан.
               await waitFor(() => expect(file).toHaveBeenCalledTimes((failure as SendError).status === 409 ? 2 : 1))
             })
 
             it('сервер отказал (400) — ошибка сразу, накладная не перечитывается', async () => {
               await append(failed(400), 0, 3)
-              expect((await within(sendDialog(3)).findByRole('alert')).textContent).toBe('Ошибка 400')
+              expect((await within(sendDialog()).findByRole('alert')).textContent).toBe('Ошибка 400')
               expect(shipments).toHaveBeenCalledTimes(1)
             })
           })
@@ -12757,7 +12821,7 @@ describe('MarkingPage: логистика (cargo)', () => {
   const stages = () => [2, 3, 4, 5].map((row) => [stageBadge(row).textContent, stageBadge(row).className])
   const opsLabels = (sourceRow: number) => [...(tableRow(sourceRow).querySelector('td.mk-ops') as HTMLElement).querySelectorAll('a, button')].map((el) => el.getAttribute('aria-label'))
   const toImporterButton = (n: number) => screen.getByRole('button', { name: `Отправить строку ${n} импортёру` }) as HTMLButtonElement
-  const sendDialog = (title: string) => screen.getByRole('dialog', { name: `Отправить импортёру · ${title}` })
+  const sendDialog = () => screen.getByRole('dialog', { name: 'Отправить импортёру' })
   const allCards = () => [...sidePanel('Передачи').querySelectorAll('li.mk-transfer')] as HTMLElement[]
   // Накладные — со ссылкой на файл накладной; остальные карточки логиста — его передачи импортёру.
   const isBill = (card: HTMLElement) => card.querySelector('.mk-transfer-waybill') !== null
@@ -13129,7 +13193,7 @@ describe('MarkingPage: логистика (cargo)', () => {
       await waitFor(() => expect(toImporterButton(3).disabled).toBe(false))
       importerSend.mockRejectedValue(Object.assign(new Error('Сначала примите или отклоните все накладные этого заказа'), { status: 409 }))
       await user.click(toImporterButton(3))
-      const box = sendDialog('строка 3')
+      const box = sendDialog()
       await user.click(await within(box).findByRole('radio', { name: 'Импортёр Алма' }))
       await user.click(within(box).getByRole('button', { name: 'Отправить' }))
       expect((await within(box).findByRole('alert')).textContent).toBe('Сначала примите или отклоните все накладные этого заказа')
@@ -13145,7 +13209,7 @@ describe('MarkingPage: логистика (cargo)', () => {
       expect(toImporterButton(4).disabled).toBe(true)
       expect(toImporterButton(4).getAttribute('data-tip')).toBe('Коды строки уже отправлены импортёру')
       expect(screen.queryByRole('button', { name: /^Коды строки \d+ нанесены$/ })).toBeNull()
-      expect(screen.queryByRole('button', { name: /логистике$/ })).toBeNull()
+      expect(screen.queryByRole('button', { name: /^Отправить строку \d+$/ })).toBeNull()
     })
 
     it('окно «Отправить импортёру»: импортёр не выбран; после выбора — send(импортёр, [его коды строки], ключ); окно закрыто, склад и заказ заново', async () => {
@@ -13155,9 +13219,9 @@ describe('MarkingPage: логистика (cargo)', () => {
 
       await user.click(toImporterButton(3))
 
-      const box = sendDialog('строка 3')
-      expect(await within(box).findByText('Уйдёт 3 кода')).toBeTruthy()
-      const radio = within(within(box).getByRole('radiogroup', { name: 'Импортёр' })).getByRole('radio', { name: 'Импортёр Алма' }) as HTMLInputElement
+      const box = sendDialog()
+      expect(await within(box).findByText('Отправится строка 3 (3 кода)')).toBeTruthy()
+      const radio = within(within(box).getByRole('radiogroup', { name: 'Кому' })).getByRole('radio', { name: 'Импортёр Алма' }) as HTMLInputElement
       expect(radio.checked).toBe(false)
       expect((within(box).getByRole('button', { name: 'Отправить' }) as HTMLButtonElement).disabled).toBe(true)
       await user.click(radio)
@@ -13176,7 +13240,7 @@ describe('MarkingPage: логистика (cargo)', () => {
       const { user } = await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(toImporterButton(3).disabled).toBe(false))
       await user.click(toImporterButton(3))
-      expect(await within(sendDialog('строка 3')).findByText('Нет импортёров')).toBeTruthy()
+      expect(await within(sendDialog()).findByText('Нет импортёров')).toBeTruthy()
     })
 
     it('ответ потерян — передача ищется по тому же ключу у importerShipmentsApi; найдена — успех', async () => {
@@ -13186,8 +13250,8 @@ describe('MarkingPage: логистика (cargo)', () => {
       importerByKey.mockResolvedValue({} as Awaited<ReturnType<typeof importerShipmentsApi.byKey>>)
 
       await user.click(toImporterButton(3))
-      await user.click(await within(sendDialog('строка 3')).findByRole('radio', { name: 'Импортёр Алма' }))
-      await user.click(within(sendDialog('строка 3')).getByRole('button', { name: 'Отправить' }))
+      await user.click(await within(sendDialog()).findByRole('radio', { name: 'Импортёр Алма' }))
+      await user.click(within(sendDialog()).getByRole('button', { name: 'Отправить' }))
 
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
       expect(importerByKey).toHaveBeenCalledWith(importerSend.mock.calls[0][2])
@@ -13201,12 +13265,12 @@ describe('MarkingPage: логистика (cargo)', () => {
       importerSend.mockResolvedValueOnce({} as Awaited<ReturnType<typeof importerShipmentsApi.send>>)
 
       await user.click(toImporterButton(3))
-      const box = sendDialog('строка 3')
+      const box = sendDialog()
       await user.click(await within(box).findByRole('radio', { name: 'Импортёр Алма' }))
       await user.click(within(box).getByRole('button', { name: 'Отправить' }))
 
       expect(await within(box).findByText('Пока окно было открыто, кодов стало меньше. Мы уменьшили количество — проверьте его и отправьте снова.')).toBeTruthy()
-      expect(within(box).getByText('Уйдёт 1 код')).toBeTruthy()
+      expect(within(box).getByText('Отправится строка 3 (1 код)')).toBeTruthy()
       expect(stock).toHaveBeenCalledTimes(2)
 
       await user.click(within(box).getByRole('button', { name: 'Отправить' }))
@@ -13222,7 +13286,7 @@ describe('MarkingPage: логистика (cargo)', () => {
       importerSend.mockRejectedValue(Object.assign(new Error('Кодов нет'), { status: 409, short: [{ fileId: 12, sourceRow: 4, stock: 0 }] }))
 
       await user.click(toImporterButton(3))
-      const box = sendDialog('строка 3')
+      const box = sendDialog()
       await user.click(await within(box).findByRole('radio', { name: 'Импортёр Алма' }))
       await user.click(within(box).getByRole('button', { name: 'Отправить' }))
 
@@ -13231,7 +13295,7 @@ describe('MarkingPage: логистика (cargo)', () => {
       expect(importerSend).toHaveBeenCalledTimes(1)
     })
 
-    it('панель выбора: «Скачать · Отправить импортёру · Снять выбор»; уходят его коды выбранных строк, остальные — «Не войдут»', async () => {
+    it('панель выбора: «Скачать · Отправить импортёру · Снять выбор»; уходят его коды выбранных строк, остальные названы: уже отправлены', async () => {
       const { user } = await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(toImporterButton(3).disabled).toBe(false))
       importerSend.mockResolvedValue({} as Awaited<ReturnType<typeof importerShipmentsApi.send>>)
@@ -13240,9 +13304,9 @@ describe('MarkingPage: логистика (cargo)', () => {
       expect(barItems()).toEqual(['Скачать', 'Отправить импортёру', 'Снять выбор'])
       await user.click(within(bar()).getByRole('button', { name: 'Отправить импортёру' }))
 
-      const box = sendDialog('строк: 2')
-      expect(await within(box).findByText('Уйдёт 4 кода')).toBeTruthy()
-      expect(within(box).getByText('Не войдут: 1 — уже отправлены')).toBeTruthy()
+      const box = sendDialog()
+      expect(await within(box).findByText('Отправятся строки 1, 3 (4 кода)')).toBeTruthy()
+      expect(within(box).getByText('Строка 4 уже отправлена')).toBeTruthy()
       await user.click(within(box).getByRole('radio', { name: 'Импортёр Алма' }))
       await user.click(within(box).getByRole('button', { name: 'Отправить' }))
 
@@ -13634,8 +13698,8 @@ describe('MarkingPage: логистика (cargo)', () => {
         const { user } = await openFile(order(mixedPath), cargo)
         await user.click(await screen.findByRole('button', { name: 'Отправить снова' }))
 
-        const box = sendDialog('строк: 2')
-        expect(await within(box).findByText('Уйдёт 4 кода')).toBeTruthy()
+        const box = sendDialog()
+        expect(await within(box).findByText('Отправятся строки 1, 3 (4 кода)')).toBeTruthy()
         await user.click(within(box).getByRole('radio', { name: 'Импортёр Алма' }))
         await user.click(within(box).getByRole('button', { name: 'Отправить' }))
 
@@ -13752,13 +13816,13 @@ describe('MarkingPage: логистика (cargo)', () => {
     importerSend.mockResolvedValueOnce({} as Awaited<ReturnType<typeof importerShipmentsApi.send>>)
 
     await user.click(toImporterButton(3))
-    const box = sendDialog('строка 3')
+    const box = sendDialog()
     await user.click(await within(box).findByRole('radio', { name: 'Импортёр Алма' }))
     await user.click(within(box).getByRole('button', { name: 'Отправить' }))
 
     expect(await within(box).findByText('Кодов у логиста меньше')).toBeTruthy()
     expect(within(box).queryByText(/Мы уменьшили количество/)).toBeNull()
-    expect(within(box).getByText('Уйдёт 3 кода')).toBeTruthy()
+    expect(within(box).getByText('Отправится строка 3 (3 кода)')).toBeTruthy()
     await waitFor(() => expect(stock).toHaveBeenCalledTimes(2))
 
     await user.click(within(box).getByRole('button', { name: 'Отправить' }))
@@ -13784,7 +13848,7 @@ describe('MarkingPage: импортёр, у которого коды заказ
   const importer: User = { ...admin, id: 8, name: 'Пётр', role: 'importer' }
   const row = (sourceRow: number, extra: Partial<ImporterStockRow>): ImporterStockRow => ({ fileId: 12, fileName: 'заказ.xlsx', fileCreatedAt: '', clientName: 'ИП Сёмин', sourceRow, name: '', article: '', sizes: '', accepted: 0, circulated: 0, handed: 0, ...extra })
   const path = (circulated: number, clientWaiting = 0) => ({ shipped: 10, accepted: 10, importer: 10, circulated, handed: 0, clientWaiting })
-  // Заказ ведёт он сам; коды — у строк 2 и 3 файла.
+  // Заказ создал другой (9), импортёр его только ведёт; коды — у строк 2 и 3 файла.
   const order = (circulated: number, clientWaiting = 0) => {
     const data = answered({ sent: true, createdBy: 9, importerId: 8, importerName: 'Пётр', clientName: 'ИП Сёмин', codePath: { 2: path(circulated, clientWaiting), 3: path(circulated) } })
     return { ...data, rows: data.rows.map((one) => one.sourceRow < 4 ? { ...one, stage: 'received' as const, marks: 10 } : one) }
@@ -13794,8 +13858,11 @@ describe('MarkingPage: импортёр, у которого коды заказ
   const bill = (extra: Partial<ClientShipment> = {}): ClientShipment => ({ id: 5, status: 'sent', note: '', rejectedBySystem: false, importerId: 8, importerName: 'Пётр', importerDeleted: false,
     clientId: 3, clientName: 'ИП Сёмин', clientDeleted: false, codeCount: 10, createdAt: '2026-12-20T10:00:00Z', decidedAt: null,
     items: [{ fileId: 12, fileName: 'заказ.xlsx', sourceRow: 2, name: 'Кеды', article: '', sizes: '', count: 10 }], ...extra })
-  // Коды загружены — появилась вкладка «Передачи».
+  // Свой заказ (создал он сам): только в нём у импортёра вкладка «Передачи» и отзыв накладной клиенту.
+  const own = (circulated: number, clientWaiting = 0) => ({ ...order(circulated, clientWaiting), createdBy: 8 })
+  // Коды загружены — в своём заказе появилась вкладка «Передачи»; в заказе, который он только ведёт, её нет (loadedCodes).
   const loaded = () => screen.findByRole('tab', { name: /^Передачи/ })
+  const loadedCodes = async () => { await waitFor(() => expect(importerStockApi.stock).toHaveBeenCalled()); await act(async () => {}) }
   const recallButton = () => screen.getByRole('button', { name: 'Отозвать накладную № 5' }) as HTMLButtonElement
   // Ввод в оборот и передача клиенту — в «Приёмке», по накладным: в заказе этих кнопок нет ни в строке, ни в панели.
   const noActions = () => expect(screen.queryAllByRole('button', { name: /ввести в оборот|передать/i })).toEqual([])
@@ -13803,10 +13870,11 @@ describe('MarkingPage: импортёр, у которого коды заказ
   it('«Ввести в оборот» и «Передать клиенту» нет ни в строках, ни в панели «Выбрано» — и у не введённых, и у введённых кодов; статусы видны', async () => {
     vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { accepted: 10 }), row(3, { circulated: 10 })])
     const { user } = await openFile({ ...order(0), codePath: { 2: path(0), 3: path(10) } }, importer)
-    await loaded()
+    await loadedCodes()
     expect([stage(2), stage(3)]).toEqual(['У импортёра', 'Введено в оборот'])
     expect([...tableRow(2).querySelectorAll('td.mk-ops a, td.mk-ops button')].map((one) => one.getAttribute('aria-label'))).toEqual(['Скачать коды строки 1'])
     noActions()
+    expect(screen.queryByRole('tab', { name: /^Передачи/ })).toBeNull()
     for (const n of [1, 2]) await user.click(screen.getByRole('checkbox', { name: `Выбрать строку ${n}` }))
     expect(bar().getByRole('link', { name: 'Скачать' }).getAttribute('href')).toBe('/api/marking/files/12/codes.xlsx?rows=2,3')
     noActions()
@@ -13815,7 +13883,7 @@ describe('MarkingPage: импортёр, у которого коды заказ
   it('чужой неотправленный заказ, коды которого он держит, — только просмотр с причиной; выбор строк и «Скачать» есть, действий нет', async () => {
     vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { accepted: 10 })])
     const { user } = await openFile({ ...order(0), sent: false, importerId: null, importerName: '' }, importer)
-    await loaded()
+    await loadedCodes()
     expect(screen.getByText('Заказ ведёт другой сотрудник: только просмотр')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /^Удалить строку/ })).toBeNull()
     await user.click(screen.getByRole('checkbox', { name: 'Выбрать строку 1' }))
@@ -13828,7 +13896,7 @@ describe('MarkingPage: импортёр, у которого коды заказ
     vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { circulated: 10, returned: { boxes: null, count: 10, note: 'Брак', bySystem: false, at: '' } })])
     const item = { fileId: 12, fileName: 'заказ.xlsx', sourceRow: 3, name: 'Кеды', article: '', sizes: '', count: 10 }
     vi.mocked(clientShipmentsApi.shipments).mockResolvedValue([bill({ codeCount: 40, items: [item, { ...item, fileId: 99, count: 30 }] })])
-    file.mockResolvedValue(order(10))
+    file.mockResolvedValue(own(10))
     const user = userEvent.setup()
     render(<ConfirmProvider><MarkingPage user={importer} fileId={12} onLogout={() => undefined} /></ConfirmProvider>)
     await waitFor(() => expect(stage(2)).toBe('Вернул клиент'))
@@ -13847,23 +13915,20 @@ describe('MarkingPage: импортёр, у которого коды заказ
   const forClient = () => screen.queryAllByRole('button', { name: /^(Коды строки \d+ нанесены|Отправить строку \d+ логистике|Нанести|Отправить)$/ }).map((button) => button.getAttribute('aria-label') ?? button.textContent)
   const NO_LOGIN = 'Клиент ИП Сёмин не входит в систему: коды наносите и отправляете вы'
 
-  it('ведущий импортёр, клиент без входа: в строке и панели — работа за клиента, в «Передачах» — и его накладные клиенту, и передачи логистике', async () => {
+  it('ведущий импортёр, клиент без входа: заказ он только обрабатывает — «за клиента» не действует, вкладки «Передачи» и отзыва накладной нет', async () => {
     vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { accepted: 4, circulated: 6 })])
     vi.mocked(clientShipmentsApi.shipments).mockResolvedValue([bill()])
-    fileShipments.mockResolvedValue([{ id: 31, status: 'accepted', note: '', clientId: 3, clientName: 'ИП Сёмин', cargoId: 4, cargoName: 'Карго Восток', codeCount: 10, createdAt: '2026-12-18T10:00:00Z',
-      decidedAt: '2026-12-19T10:00:00Z', rejectedBySystem: false, cargoDeleted: false, items: [{ fileId: 12, fileName: 'заказ.xlsx', sourceRow: 2, name: 'Кеды', article: '', sizes: '', count: 10 }] }])
     const { user } = await openFile({ ...order(6), createdBy: 5, clientId: 3, clientNoLogin: true, marksOpenedAt: '2026-12-14T10:00:00Z' }, importer)
+    await loadedCodes()
 
-    expect([...tableRow(2).querySelectorAll('td.mk-ops a, td.mk-ops button')].map((one) => one.getAttribute('aria-label')))
-      .toEqual(['Скачать коды строки 1', 'Коды строки 1 нанесены', 'Отправить строку 1 логистике'])
+    expect([...tableRow(2).querySelectorAll('td.mk-ops a, td.mk-ops button')].map((one) => one.getAttribute('aria-label'))).toEqual(['Скачать коды строки 1'])
     await user.click(screen.getByRole('checkbox', { name: 'Выбрать строку 1' }))
-    for (const name of ['Нанести', 'Отправить']) expect(bar().getByRole('button', { name })).toBeTruthy()
-
-    const panel = sidePanel('Передачи')
-    expect(within(panel).getByText(NO_LOGIN)).toBeTruthy()
-    expect(await within(panel).findByRole('button', { name: 'Отозвать накладную № 5' })).toBeTruthy()
-    expect(await within(panel).findByText('Карго Восток')).toBeTruthy()
-    expect(shipments).not.toHaveBeenCalled()
+    expect(bar().getByRole('link', { name: 'Скачать' })).toBeTruthy()
+    expect(forClient()).toEqual([])
+    expect(screen.queryByText(NO_LOGIN)).toBeNull()
+    expect(screen.queryByRole('tab', { name: /^Передачи/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Отозвать накладную/ })).toBeNull()
+    expect(fileShipments).not.toHaveBeenCalled()
     noActions()
   })
 
@@ -13872,7 +13937,7 @@ describe('MarkingPage: импортёр, у которого коды заказ
   ])('заказ создал %s — кнопок «за клиента» нет, даже если клиент без входа', async (_, actor, createdBy) => {
     vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { accepted: 4, circulated: 6 })])
     const { user } = await openFile({ ...order(6), clientOrder: true, createdBy, clientId: 3, clientNoLogin: true, marksOpenedAt: '2026-12-14T10:00:00Z' }, actor)
-    if (actor === importer) await loaded()
+    if (actor === importer) await loadedCodes()
     await user.click(screen.getByRole('checkbox', { name: 'Выбрать строку 1' }))
     expect(bar().getByRole('link', { name: 'Скачать' })).toBeTruthy()
     expect(forClient()).toEqual([])
@@ -13883,7 +13948,7 @@ describe('MarkingPage: импортёр, у которого коды заказ
     const stock = vi.mocked(importerStockApi.stock)
     stock.mockRejectedValueOnce(new Error('Сервер занят')).mockResolvedValueOnce([row(2, { circulated: 10 })]).mockRejectedValue(new Error('Сервер занят'))
     vi.mocked(clientShipmentsApi.shipments).mockResolvedValue([bill()])
-    const { user } = await openFile(order(10), importer)
+    const { user } = await openFile(own(10), importer)
     const failed = async () => (await screen.findByText('Не удалось загрузить ваши коды: Сервер занят')).closest('[role="alert"]') as HTMLElement
     const alert = await failed()
     expect(screen.queryByRole('tab', { name: /^Передачи/ })).toBeNull()
@@ -13918,7 +13983,7 @@ describe('MarkingPage: импортёр, у которого коды заказ
     vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { circulated: 10 })])
     bills.mockResolvedValue([bill(), rejected])
     vi.mocked(clientShipmentsApi.recall).mockRejectedValue(Object.assign(new Error('Клиент уже принял накладную'), { status: 409 }))
-    const { user } = await openFile(order(10), importer)
+    const { user } = await openFile(own(10), importer)
     await loaded()
     const panel = sidePanel('Передачи')
     const recalls = () => within(panel).queryAllByRole('button', { name: /^Отозвать накладную/ }).map((button) => button.getAttribute('aria-label'))
@@ -13941,7 +14006,7 @@ describe('MarkingPage: импортёр, у которого коды заказ
     let finish = () => {}
     vi.mocked(clientShipmentsApi.recall).mockReturnValue(new Promise((resolve) => { finish = () => resolve(undefined as never) }))
     saveFile.mockReturnValue(new Promise(() => {}))
-    const { user } = await openFile(order(10, 10), importer)
+    const { user } = await openFile(own(10, 10), importer)
     await loaded()
     expect(stage(2)).toBe('Передано клиенту')
     expect(cellButton('Пол', 5).textContent).toBe('Женский')
@@ -13953,7 +14018,7 @@ describe('MarkingPage: импортёр, у которого коды заказ
     expect(recallButton().disabled).toBe(true)
     stock.mockResolvedValue([row(2, { circulated: 10 })])
     vi.mocked(clientShipmentsApi.shipments).mockResolvedValue([])
-    file.mockResolvedValue(order(10))
+    file.mockResolvedValue(own(10))
     await act(async () => finish())
 
     await waitFor(() => expect(stage(2)).toBe('Введено в оборот'))

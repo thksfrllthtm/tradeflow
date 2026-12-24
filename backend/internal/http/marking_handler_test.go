@@ -729,6 +729,40 @@ func (r *markingRepository) CreateMarkingShipment(_ context.Context, clientID, c
 	if cargo, ok := r.users[cargoID]; !ok || cargo.Role != repository.RoleCargo || cargo.DisabledAt != nil {
 		return 0, repository.ErrMarkingCargoGone
 	}
+	return r.addShipment(clientID, cargoID, requestKey, items)
+}
+
+// CreateMarkingDirectShipment — как транзакция репозитория: передача и накладная импортёру, обе приняты, коды — у импортёра.
+func (r *markingRepository) CreateMarkingDirectShipment(_ context.Context, clientID, importerID int64, requestKey string, items []repository.MarkingShipmentItem) (int64, error) {
+	if r.role(&importerID) != repository.RoleImporter {
+		return 0, repository.ErrMarkingImporterGone
+	}
+	id, err := r.addShipment(clientID, importerID, requestKey, items)
+	if err != nil {
+		return 0, err
+	}
+	now, stored, bill := time.Now(), &r.shipments[id-1], int64(len(r.importerShipments)+1)
+	encoded, _ := json.Marshal(items)
+	r.importerShipments = append(r.importerShipments, repository.MarkingImporterShipment{ID: bill, CargoID: importerID, ImporterID: importerID,
+		Status: repository.MarkingShipmentAccepted, CodeCount: stored.CodeCount, CreatedAt: now, DecidedAt: &now, Items: encoded, Direct: true})
+	stored.Status, stored.DecidedAt, stored.DirectID = repository.MarkingShipmentAccepted, &now, &bill
+	stored.Items = []byte(strings.ReplaceAll(string(stored.Items), `"status":"sent"`, `"status":"accepted"`))
+	for code, shipment := range r.shipped {
+		if shipment == id {
+			if r.importerShipped == nil {
+				r.importerShipped = map[string]int64{}
+			}
+			if r.cargoAccepted == nil {
+				r.cargoAccepted = map[string]bool{}
+			}
+			r.importerShipped[code], r.cargoAccepted[code] = bill, true
+		}
+	}
+	return id, nil
+}
+
+// addShipment — запись передачи и отметка её кодов: общее у передач логистике и без неё.
+func (r *markingRepository) addShipment(clientID, cargoID int64, requestKey string, items []repository.MarkingShipmentItem) (int64, error) {
 	if requestKey != "" {
 		if _, err := r.MarkingShipmentByKey(context.Background(), clientID, requestKey); err == nil {
 			return 0, repository.ErrMarkingShipmentKeyTaken
@@ -809,6 +843,9 @@ func (r *markingRepository) shipment(id int64) (repository.MarkingShipment, bool
 	out.ClientName, out.CargoName = r.userName(&out.ClientID), r.userName(&out.CargoID)
 	if out.CargoDeleted = out.CargoDeletedName != nil; out.CargoDeleted {
 		out.CargoName = *out.CargoDeletedName
+	}
+	if out.DirectID != nil {
+		out.CargoName = repository.MarkingNoCargo
 	}
 	return out, true
 }
@@ -1207,15 +1244,18 @@ func (r *markingRepository) MarkingCodePaths(_ context.Context, fileID, cargoID 
 }
 
 // MarkingRowsProgress — как SQL репозитория: по заказу строк, у которых все коды и часть кодов в передачах карго, у
-// импортёра, введены в оборот и переданы клиенту; заказов без строк в передачах карго нет; cargoID > 0 — по кодам
+// импортёра, введены в оборот и переданы клиенту, и все коды — без логистики (Direct); заказов без строк в передачах карго нет; cargoID > 0 — по кодам
 // логиста cargoID, «всего» — тоже по его кодам строки (0 — по всем).
 func (r *markingRepository) MarkingRowsProgress(ctx context.Context, fileIDs []int64, cargoID int64) (map[int64]repository.MarkingRowsProgress, error) {
 	counts := map[int64]repository.MarkingRowsProgress{}
 	for _, id := range fileIDs {
-		total := map[int]int{}
+		total, direct := map[int]int{}, map[int]int{}
 		for _, c := range r.codes {
 			if c.FileID == id && r.cargoCode(c.Code, cargoID) {
 				total[c.SourceRow]++
+				if shipment := r.shipped[c.Code]; shipment != 0 && r.shipments[shipment-1].DirectID != nil {
+					direct[c.SourceRow]++
+				}
 			}
 		}
 		paths, _ := r.MarkingCodePaths(ctx, id, cargoID)
@@ -1236,6 +1276,9 @@ func (r *markingRepository) MarkingRowsProgress(ctx context.Context, fileIDs []i
 			add(path.Handed, &count.Handed, &count.HandedPart)
 			if path.ClientWaiting > 0 {
 				count.ClientWaiting++
+			}
+			if direct[row] == total[row] {
+				count.Direct++
 			}
 			counts[id] = count
 		}
@@ -1501,9 +1544,9 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 var (
 	fileKeys = []string{"ai", "check", "clientId", "clientName", "clientNoLogin", "clientOrder", "codePath", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id",
 		"importerId", "importerName", "marksOpenedAt", "parsing", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets", "shippedRows", "updatedAt"}
-	listKeys = []string{"accepted", "acceptedPart", "aiSkipped", "applied", "ask", "cargoWaiting", "checked", "checkedRows", "circulated", "circulatedPart", "clientId", "clientName", "clientNoLogin", "clientWaiting", "createdAt", "createdBy", "createdByName", "free",
-		"handed", "handedPart", "hasSource", "holdsCodes", "id", "importer", "importerId", "importerName", "importerPart", "marksOpened", "name", "parsing", "processing", "ready", "received",
-		"rejected", "remarks", "returnedAt", "rows", "sent", "sheet", "shipped", "shippedPart", "updatedAt", "waiting"}
+	listKeys = []string{"accepted", "acceptedPart", "aiSkipped", "applied", "ask", "cargoWaiting", "checked", "checkedRows", "circulated", "circulatedPart", "clientId", "clientName", "clientNoLogin", "clientWaiting", "createdAt", "createdBy", "createdByName", "direct", "free",
+		"handed", "handedPart", "hasSource", "holdsCodes", "id", "importer", "importerActs", "importerId", "importerName", "importerPart", "importerWaiting", "marksOpened", "name", "parsing", "processing", "ready", "received",
+		"rejected", "remarks", "returnedAt", "rows", "sent", "sheet", "shipped", "shippedPart", "toCirculate", "toHand", "updatedAt", "waiting"}
 )
 
 func jsonKeys(t *testing.T, raw []byte) []string {
@@ -3547,8 +3590,8 @@ type importerWant struct {
 
 // Список: импортер видит свои, закреплённые за ним (и возвращённые), все отправленные (свободные и взятые другими) и
 // собственные заказы других импортеров; неотправленный незакреплённый заказ клиента и модератора — нет. Импортер заказа:
-// принявший, иначе владелец-импортер; свободен — отправлен, владелец не импортер, никем не взят. Клиенту поля пустые
-// (в файле free остаётся); модератор и клиент видят только свои, администратор — все.
+// принявший, иначе владелец-импортер; свободен — отправлен, владелец не импортер, никем не взят. Клиенту в списке импортер
+// виден, а «свободен» — нет (в файле наоборот: импортер пуст, free остаётся); модератор и клиент видят только свои, администратор — все.
 func TestMarkingAssigneeList(t *testing.T) {
 	repo, o := assigneeSetup(t)
 	ivan, petr := new(int64(2)), new(int64(3))
@@ -3573,7 +3616,7 @@ func TestMarkingAssigneeList(t *testing.T) {
 			got = append(got, item.ID)
 			w := want[item.ID]
 			if tc.blank {
-				w = importerWant{}
+				w.free = false
 			}
 			if !sameID(item.ImporterID, w.id) || item.ImporterName != w.name || item.Free != w.free {
 				t.Errorf("%s, заказ %d: importerId %v, importerName %q, free %v; ждали %+v", tc.who, item.ID, item.ImporterID, item.ImporterName, item.Free, w)

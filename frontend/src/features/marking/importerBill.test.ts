@@ -78,7 +78,7 @@ describe('stepAction: вопрос и запрос', () => {
   })
 
   const at = (clientName: string, clientAccepts: boolean, sourceRow = 1) => part(sourceRow, { circulated: 10, clientName, clientAccepts })
-  const RECALL = 'Пока клиент не принял накладную, её можно отозвать в заказе.'
+  const RECALL = 'Если ошиблись, клиент может отклонить накладную — коды вернутся к вам.'
   const ONCE = 'коды сразу перейдут в «У клиента», отменить это нельзя.'
   const OFF = `Если вход клиента отключён, ${ONCE}`
   const NONE = `Если приёмки нет или вход клиента отключён, ${ONCE}`

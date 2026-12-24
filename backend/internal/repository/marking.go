@@ -116,6 +116,18 @@ type MarkingFileSummary struct {
 	// ClientWaiting — строк, у которых коды (все или часть) ждут приёмки клиентом; колонки нет, заполняет сервис
 	// (MarkingRowsProgress), клиенту, пока маркировки не открыты, — 0.
 	ClientWaiting int `json:"clientWaiting" gorm:"-"`
+	// Direct — строк, у которых все коды ушли импортёру без логистики (CreateMarkingDirectShipment); колонки нет, заполняет
+	// сервис (MarkingRowsProgress), логисту и клиенту, пока маркировки не открыты, — 0.
+	Direct int `json:"direct" gorm:"-"`
+	// ImporterWaiting, ToCirculate, ToHand — импортёру: строк, у которых хоть один его код ждёт его приёмки, принят и ещё не
+	// введён в оборот, введён и ещё не передан клиенту; строка с кодами на разных шагах — в каждом из них. Колонок нет,
+	// заполняет сервис (MarkingImporterSteps), остальным — 0.
+	ImporterWaiting int `json:"importerWaiting" gorm:"-"`
+	ToCirculate     int `json:"toCirculate" gorm:"-"`
+	ToHand          int `json:"toHand" gorm:"-"`
+	// ImporterActs — заказ создал импортёр и у заказа есть клиент: коды наносит и отправляет сам импортёр (marking.ActingClient),
+	// клиента сайт об этом не просит; колонки нет, ставит сервис (marking.Service.Files) всем, кроме логиста (ему — false).
+	ImporterActs bool `json:"importerActs" gorm:"-"`
 	// CargoWaiting — у логиста (Rows — его строки заказа) строк, которые ждут его приёмки (принятые — Accepted); колонки
 	// нет, заполняет сервис (marking.Service.Files), остальным — 0.
 	CargoWaiting int `json:"cargoWaiting" gorm:"-"`
@@ -193,6 +205,36 @@ func (r *Repository) MarkingImporterFiles(ctx context.Context, importerID int64,
 	err := r.db.WithContext(ctx).Table("marking_files AS f").Where("f.id IN ? AND "+markingImporterHolds, ids, importerID, MarkingShipmentAccepted).
 		Pluck("f.id", &held).Error
 	return held, err
+}
+
+// MarkingImporterSteps — сколько строк заказа ждут импортёра: Waiting — его приёмки, Circulate — ввода в оборот, Hand — передачи
+// клиенту. Строка — в каждом шаге, где есть хоть один её код.
+type MarkingImporterSteps struct{ Waiting, Circulate, Hand int }
+
+// MarkingImporterSteps — по id заказа из fileIDs шаги импортёра importerID по кодам в накладных ему; заказов без таких строк в
+// карте нет; fileIDs пуст — пустая карта без запроса. Отклонённая накладная импортёру коды отпускает
+// (RejectMarkingImporterShipment), а возвращённые клиентом снова ждут передачи (clientCodesBack).
+func (r *Repository) MarkingImporterSteps(ctx context.Context, importerID int64, fileIDs []int64) (map[int64]MarkingImporterSteps, error) {
+	steps := map[int64]MarkingImporterSteps{}
+	if len(fileIDs) == 0 {
+		return steps, nil
+	}
+	var rows []struct {
+		FileID int64
+		MarkingImporterSteps
+	}
+	err := r.db.WithContext(ctx).Raw(`SELECT s.file_id, count(*) FILTER (WHERE s.waiting > 0) AS waiting,
+			count(*) FILTER (WHERE s.circulate > 0) AS circulate, count(*) FILTER (WHERE s.hand > 0) AS hand
+		FROM (SELECT c.file_id, c.source_row, count(*) FILTER (WHERE i.status = ?) AS waiting,
+				count(*) FILTER (WHERE i.status = ? AND c.circulation_id IS NULL) AS circulate,
+				count(*) FILTER (WHERE i.status = ? AND c.circulation_id IS NOT NULL) AS hand
+			FROM marking_codes c JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id
+			WHERE c.file_id IN ? AND i.importer_id = ? AND c.handover_id IS NULL GROUP BY c.file_id, c.source_row) s
+		GROUP BY s.file_id`, MarkingShipmentSent, MarkingShipmentAccepted, MarkingShipmentAccepted, fileIDs, importerID).Scan(&rows).Error
+	for _, row := range rows {
+		steps[row.FileID] = row.MarkingImporterSteps
+	}
+	return steps, err
 }
 
 func (r *Repository) CreateMarkingFile(ctx context.Context, file *MarkingFile) error {

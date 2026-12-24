@@ -481,8 +481,8 @@ func (s *Server) Router() *gin.Engine {
 		s.releaseMarkingFile)
 	markingRoutes.PUT("/files/:id/assignee", s.requireAdmin, s.assignMarkingFile)
 	// «Коды нанесены» у строки — владелец кодов заказа (клиент или поставщик, создавший заказ; у заказа сотрудника — его
-	// клиент), а за клиента без входа (нет настоящего email или заблокирован) — сотрудник: администратор, автор заказа или
-	// импортёр, который его ведёт. Логисту и остальным — 403. Без requireMarkingFile: он
+	// клиент), а за клиента без входа (нет настоящего email или заблокирован) — сотрудник: администратор или автор заказа
+	// (импортёр, который чужой заказ только ведёт, — 403); импортёр в заказе, который создал сам, — за любого клиента. Логисту и остальным — 403. Без requireMarkingFile: он
 	// отвечает владельцу на отправленный заказ 409, а отметка ставится как раз на нём; право на заказ и состояние строки
 	// проверяет сервис (чужой заказ — 404, клиент войдёт сам — сотруднику 403).
 	applyRoles := requireRoles("Отметить нанесение кодов может владелец заказа или сотрудник за клиента без входа", repository.RoleClient,
@@ -552,7 +552,7 @@ func (s *Server) Router() *gin.Engine {
 	shipmentRoutes.Use(s.requireUser)
 	shipmentRoutes.GET("/stock", clientOnly, s.markingStock)
 	shipmentRoutes.GET("/cargos", senders, s.markingCargos)
-	shipmentRoutes.POST("/shipments", senders, s.createMarkingShipment)
+	shipmentRoutes.POST("/shipments", senders, s.createMarkingShipment) // direct — без логистики, себе в приёмку: только импортёр
 	// Досылка и отзыв ждущих строк своей накладной, пока её ждут, — отправителю (чужая — 404).
 	shipmentRoutes.POST("/shipments/:id/items", senders, s.addMarkingShipmentItems)
 	shipmentRoutes.POST("/shipments/:id/recall", senders, s.recallMarkingShipmentRows)

@@ -5,19 +5,25 @@
 .mkl-page > * { flex-shrink: 0; }
 .mkl-page > .drop-zone { flex: 1 1 auto; }
 .mkl-page > .mkl-card { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 240px; overflow: hidden; }
-/* Фокус — после действия в таблице «Приёмки» (AcceptancePage). */
-.mkl-card:focus-visible { outline: 2px solid var(--tf-green); outline-offset: -2px; }
 .mkl-card .dir-table-wrap { flex: 1 1 auto; min-height: 0; border: 0; border-radius: 0; }
 
-/* Переключатель списков «Мои / Свободные / Все» — в шапке страницы, чуть отделён от кнопок справа. */
-.mkl-scope { margin-right: 8px; }
-
-/* Шапка карточки: вкладки слева, справа — «строк ждут ответа» и поиск. */
+/* Шапка карточки: «Ваш ход» — плашки шагов (.chip-button.warn, выбранная — .active) занимают место до поиска и переносятся
+   внутри; у администратора и импортёра перед ним — список заказов (поле по ширине текста), «Ваш ход» — за чертой. */
 .mkl-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 12px; border-bottom: 1px solid var(--tf-border-inner); }
-.mkl-waiting { margin: 0 0 0 auto; color: var(--tf-muted); font-size: var(--fs-sm); white-space: nowrap; }
-.mkl-waiting b { color: var(--tf-text); font-family: var(--tf-num); font-weight: 600; }
-.mkl-waiting b.error { color: var(--tf-error); }
-.mkl-search { flex: 0 1 320px; }
+/* Поиск: рядом с «Ваш ход» — 320px (лишнее место забирает .mkl-turn), на своей строке — во всю ширину. */
+.mkl-search { flex: 1 1 320px; }
+.mkl-scope + .mkl-search { flex-grow: 0; }
+.mkl-card-head .mkl-scope { flex: none; width: auto; margin: 0; font-weight: 600; }
+.mkl-turn { display: flex; flex: 999 1 320px; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-sm); }
+.mkl-scope + .mkl-turn { padding-left: 12px; border-left: 1px solid var(--tf-border); }
+.mkl-turn .chip-button { font-weight: 600; }
+.mkl-turn-none { color: var(--tf-muted); line-height: var(--h-sm); }
+/* «Приёмка»: плашки — весь выбор накладных: «Все», за чертой «Ваш ход» — шаги по порядку со стрелкой между ними, за второй
+   чертой — чем накладная кончилась. */
+.mkl-turn-rule { flex: none; width: 1px; height: 20px; margin-inline: 4px; background: var(--tf-border); }
+.mkl-turn-next { color: var(--tf-border-strong); }
+/* Плашки переносятся на вторую строку — черта повисла бы в конце первой. */
+@media (max-width: 900px) { .mkl-turn-rule { display: none; } }
 
 /* Ширины столбцов заданы, «Файл» (в .mkl-bills — «Накладная») — остаток. «Клиент» и «Статус» сужаются вместе с окном (clamp по vw), уже min-width
    (сумма минимальных ширин, «Файлу» — от 106px) — прокрутка; помещается от 1366px. */
@@ -28,7 +34,7 @@
 .mkl-table .mkl-client-col { width: clamp(90px, 9vw, 150px); }
 /* Импортёр — компания: от 1536px «East Trans Logistics» в списке выбора видно целиком; текст переносится. */
 .mkl-table .mkl-importer-col { width: clamp(140px, 28vw - 242px, 188px); }
-/* Поставщику — просто название, без списка выбора: столбец уже, место — «Файлу». */
+/* Поставщику и клиенту — просто название, без списка выбора: столбец уже, место — «Файлу». */
 .mkl-table.mkl-importer-text .mkl-importer-col { width: clamp(96px, 11vw - 50px, 160px); }
 .mkl-importer-col .mkl-client, .mkl-bills .mkl-client { white-space: normal; overflow-wrap: anywhere; }
 .mkl-table .mkl-attention-col { width: 132px; text-align: center; }
@@ -67,23 +73,28 @@
    (60px на 1366px, 71px на 1520px, не шире 96px), «Клиент» уже; «Файлу» с полосой прокрутки остаётся около 220px на 1366px и
    250px на 1520px — длинная подпись переносится, как и раньше. */
 .mkl-orders .mkl-stage-col { width: clamp(60px, 8.5vw - 58px, 96px); }
-/* У администратора, импортёра и поставщика есть ещё «Импортёр» (140px): этапы шире — только на широком экране, иначе «Файлу» не хватит места. */
+/* У администратора, импортёра, поставщика и клиента есть ещё «Импортёр» (140px): этапы шире — только на широком экране, иначе «Файлу» не хватит места. */
 .mkl-orders:has(.mkl-importer-col) .mkl-stage-col { width: clamp(58px, 8.5vw - 72px, 96px); }
 .mkl-orders .mkl-client-col { width: clamp(90px, 7vw, 130px); }
 /* Главное в заказе — этапы 4–7, от «Коды получены» до «Принято логистикой»: акцент — зелёная шапка этих столбцов
-   и светло-зелёный фон под ней. Селектор сильнее фона при наведении на строку (sheet.css): фон остаётся.
+   и светло-зелёный фон под ней; в списках накладных (.mkl-bills: логист и «Приёмка») главные — все их этапы. Селектор сильнее
+   фона при наведении на строку (sheet.css), поэтому там — с двумя классами таблицы: фон остаётся.
    Ячейки, где ход зрителя (.mkl-stage-mine), — не в счёт; :where — чтобы шапка по-прежнему перебивала этот фон. */
-.mkl-orders tr > :nth-child(n+4 of .mkl-stage-col):nth-child(-n+7 of .mkl-stage-col):not(:where(.mkl-stage-mine)) { border-color: color-mix(in srgb, var(--tf-green) 16%, transparent); background: var(--tf-green-soft); }
-.mkl-orders thead :nth-child(n+4 of .mkl-stage-col):nth-child(-n+7 of .mkl-stage-col) { border-color: color-mix(in srgb, var(--tf-on-green) 22%, var(--tf-green)); background: var(--tf-green); color: var(--tf-on-green); }
-.mkl-orders :nth-child(n+4 of .mkl-stage-col):nth-child(-n+7 of .mkl-stage-col):not(:where(.mkl-stage-mine)) .progress { background: color-mix(in srgb, var(--tf-green) 18%, transparent); }
+.mkl-orders tr > :nth-child(n+4 of .mkl-stage-col):nth-child(-n+7 of .mkl-stage-col):not(:where(.mkl-stage-mine)),
+.mkl-table.mkl-bills tr > .mkl-stage-col:not(:where(.mkl-stage-mine)) { border-color: color-mix(in srgb, var(--tf-green) 16%, transparent); background: var(--tf-green-soft); }
+.mkl-orders thead :nth-child(n+4 of .mkl-stage-col):nth-child(-n+7 of .mkl-stage-col),
+.mkl-table.mkl-bills thead .mkl-stage-col { border-color: color-mix(in srgb, var(--tf-on-green) 22%, var(--tf-green)); background: var(--tf-green); color: var(--tf-on-green); }
+.mkl-orders :nth-child(n+4 of .mkl-stage-col):nth-child(-n+7 of .mkl-stage-col):not(:where(.mkl-stage-mine)) .progress,
+.mkl-bills .mkl-stage-col:not(:where(.mkl-stage-mine)) .progress { background: color-mix(in srgb, var(--tf-green) 18%, transparent); }
 /* Этап, где сейчас ход зрителя, — жёлтый, и в списке логиста (CargoOrders), и при наведении на строку: селектор сильнее sheet.css. */
 .mkl-table td.mkl-stage-col.mkl-stage-mine { background: var(--tf-warn-bg); }
 .mkl-stage-mine .progress { background: color-mix(in srgb, var(--tf-warn-dot) 30%, transparent); }
 .mkl-stage-mine .mkl-stage-pct { color: var(--tf-warn-text); }
 
-/* «Приёмка» (AcceptancePage): та же таблица, столбцов меньше — прокрутка вбок только на узком экране. */
+/* Списки накладных — «Приёмка» (AcceptancePage, .mkl-inbox) и заказы логиста (CargoOrders, .mkl-cargo): та же таблица,
+   столбцов меньше — прокрутка вбок только на узком экране. */
 .mkl-bills { min-width: 860px; }
-/* На телефоне вкладки переносятся: обрезанное карточкой «Отклонено» было бы не нажать. */
+/* На телефоне вкладки логиста переносятся: обрезанное карточкой «Отклонено» было бы не нажать. */
 .mkl-bill-tabs { flex-shrink: 1; flex-wrap: wrap; }
 .mkl-bills .mkl-num-col { width: 56px; }
 .mkl-bills .mkl-codes-col { width: 80px; font-family: var(--tf-num); text-align: center; }
@@ -91,9 +102,18 @@
 /* position — текст для диктора (.sr-only) обрезается прокруткой таблицы, а не растягивает документ. */
 .mkl-bills .mkl-state-col { position: relative; width: 208px; }
 .mkl-bills .mkl-accept-col { width: 124px; padding-inline: 8px; text-align: center; cursor: default; }
-/* У импортёра самая длинная кнопка — «Передать клиенту»; ширина одна при любых кнопках. */
-.mkl-bills-steps .mkl-accept-col { width: 176px; }
-/* Таблица прокручивается вбок (min-width 860px и поля страницы) — столбец с кнопкой закреплён справа, пока на странице
+/* «Приёмка»: кнопок в строках нет — шаг делают в накладной. «Статус» — слева, шире: плашка и под ней пояснение (причина
+   отказа, что вернул клиент, чей клиент) не больше двух строк; последний столбец — стрелка «строка открывает накладную»,
+   темнеет под курсором. У импортёра три этапа — таблица шире. */
+.mkl-inbox .mkl-state-col { width: clamp(208px, 20vw, 300px); padding-inline: 12px; text-align: left; }
+/* Отправитель переносится по словам: в 90px общего столбца «Без логистики» рвалось посреди слова. */
+.mkl-inbox .mkl-client-col { width: clamp(132px, 11vw, 170px); }
+.mkl-state-note { display: -webkit-box; margin-top: 2px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.mkl-table .mkl-go-col { width: 44px; padding-inline: 6px; color: var(--tf-faint); text-align: center; }
+.mkl-go-col .icon { vertical-align: middle; }
+.mkl-table tr:hover > .mkl-go-col { color: var(--tf-text); }
+.mkl-bills-steps { min-width: 1000px; }
+/* Заказы логиста прокручиваются вбок (min-width 860px и поля страницы) — столбец с кнопкой закреплён справа, пока на странице
    есть хоть одна (.mkl-bills-pin). Фон при наведении — общий (sheet.css), он сильнее. */
 @media (max-width: 910px) {
   .mkl-bills-pin .mkl-accept-col { position: sticky; right: 0; box-shadow: -1px 0 var(--xl-grid); }
@@ -107,7 +127,6 @@
 }
 @media (max-width: 760px) {
   .mkl-bills .mkl-accept-col { width: 94px; padding-inline: 4px; }
-  .mkl-bills-steps .mkl-accept-col { width: 154px; }
   .mkl-accept-col button { padding-inline: 4px; }
 }
 
@@ -121,4 +140,6 @@
 @media (max-width: 760px), (max-height: 560px) {
   .mkl-page { overflow-y: auto; }
   .mkl-page > .drop-zone, .mkl-page > .mkl-card { flex: none; }
+  .mkl-scope + .mkl-turn { flex-basis: 100%; padding-left: 0; border-left: 0; }
+  .mkl-scope + .mkl-search { flex-grow: 1; }
 }

@@ -79,11 +79,13 @@ func (s *Server) markingCargos(c *gin.Context) {
 // уже созданная передача. Сотрудник отправляет от имени клиента всех заказов items (markingActor; нельзя — 403). Ошибка
 // проверки, неверный requestKey, не тот карго или заказы разных клиентов — 400, заказа нет или чужой — 404,
 // заказ не открыт клиенту, ключ уже у другой передачи или кодов на складе меньше — 409 (при нехватке — ещё и short:
-// [{"fileId","sourceRow","stock"}] по позициям, которым не хватило).
+// [{"fileId","sourceRow","stock"}] по позициям, которым не хватило). {"direct":true} вместо cargoId — импортёр (другим — 403) передаёт
+// коды без логистики, сразу в свою приёмку.
 func (s *Server) createMarkingShipment(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
 	var input struct {
 		CargoID    int64                            `json:"cargoId"`
+		Direct     bool                             `json:"direct"`
 		Items      []repository.MarkingShipmentItem `json:"items"`
 		RequestKey *string                          `json:"requestKey"`
 	}
@@ -91,12 +93,19 @@ func (s *Server) createMarkingShipment(c *gin.Context) {
 		badRequest(c, "Не удалось прочитать передачу", "items")
 		return
 	}
+	if user := currentUser(c); input.Direct {
+		if user.Role != repository.RoleImporter {
+			c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "Отправить без логистики может только импортёр"}})
+			return
+		}
+		input.CargoID = user.ID
+	}
 	clientID, err := s.markingActor(c, shipmentFiles(input.Items)...)
 	if err != nil {
 		shipmentError(c, err, "Заказ не найден")
 		return
 	}
-	shipment, created, err := s.marking.CreateShipment(c.Request.Context(), clientID, input.CargoID, input.RequestKey, input.Items)
+	shipment, created, err := s.marking.CreateShipment(c.Request.Context(), clientID, input.CargoID, input.Direct, input.RequestKey, input.Items)
 	if err != nil {
 		shipmentError(c, err, "Заказ не найден")
 		return

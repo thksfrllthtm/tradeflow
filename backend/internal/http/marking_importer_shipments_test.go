@@ -155,6 +155,9 @@ func (r *markingRepository) importerShipment(id int64) (repository.MarkingImport
 		return out, false // удалена возвратом последней строки (RecallMarkingImporterShipmentRows)
 	}
 	out.CargoName, out.ImporterName = r.userName(&out.CargoID), r.userName(&out.ImporterID)
+	if out.Direct {
+		out.CargoName = repository.MarkingNoCargo
+	}
 	out.Undoable = r.undoImporterError(out) == nil
 	return out, true
 }
@@ -166,7 +169,7 @@ func (r *markingRepository) undoImporterError(shipment repository.MarkingImporte
 	switch {
 	case shipment.Status != repository.MarkingShipmentAccepted:
 		return repository.ErrMarkingShipmentNotAccepted
-	case r.role(&shipment.CargoID) != repository.RoleCargo:
+	case !shipment.Direct && r.role(&shipment.CargoID) != repository.RoleCargo:
 		return repository.ErrMarkingCargoGone
 	case slices.ContainsFunc(items, func(item repository.MarkingShipmentItem) bool { return !item.Waiting() }):
 		return repository.ErrMarkingShipmentPartial
@@ -179,18 +182,35 @@ func (r *markingRepository) undoImporterError(shipment repository.MarkingImporte
 	return nil
 }
 
-// UndoMarkingImporterShipment — как транзакция репозитория: принятая передача импортёра снова ждёт решения.
-func (r *markingRepository) UndoMarkingImporterShipment(_ context.Context, id, importerID int64) error {
+// UndoMarkingImporterShipment — как транзакция репозитория: принятая передача импортёра снова ждёт решения, а без логистики —
+// удалена (true), её коды снова у заказа.
+func (r *markingRepository) UndoMarkingImporterShipment(_ context.Context, id, importerID int64) (bool, error) {
 	shipment, ok := r.importerShipment(id)
 	if !ok || shipment.ImporterID != importerID {
-		return repository.ErrNotFound
+		return false, repository.ErrNotFound
 	}
 	if err := r.undoImporterError(shipment); err != nil {
-		return err
+		return false, err
+	}
+	if shipment.Direct {
+		for code, bill := range r.importerShipped {
+			if bill == id {
+				r.shipments[r.shipped[code]-1] = repository.MarkingShipment{}
+				delete(r.importerShipped, code)
+				delete(r.cargoAccepted, code)
+			}
+		}
+		for code, sent := range r.shipped {
+			if r.shipments[sent-1].ID == 0 {
+				delete(r.shipped, code)
+			}
+		}
+		r.importerShipments[id-1] = repository.MarkingImporterShipment{}
+		return true, nil
 	}
 	stored := &r.importerShipments[id-1]
 	stored.Status, stored.DecidedAt = repository.MarkingShipmentSent, nil
-	return nil
+	return false, nil
 }
 
 func (r *markingRepository) MarkingImporterShipmentByKey(_ context.Context, cargoID int64, key string) (repository.MarkingImporterShipment, error) {
@@ -369,7 +389,7 @@ func (r *markingRepository) MarkingImporterShipmentCodes(_ context.Context, id i
 // importerShipmentKeys, importerProgressKeys, cargoStockKeys — ключи ответов по контракту; progress — только в списке импортёра.
 var (
 	importerProgressKeys = []string{"accepted", "circulated", "clientAccepts", "clientName", "clientWaiting", "fileId", "handed", "returned", "sourceRow"}
-	importerShipmentKeys = []string{"cargoDeleted", "cargoId", "cargoName", "changedAt", "codeCount", "createdAt", "decidedAt", "id", "importerDeleted", "importerId",
+	importerShipmentKeys = []string{"cargoDeleted", "cargoId", "cargoName", "changedAt", "codeCount", "createdAt", "decidedAt", "direct", "id", "importerDeleted", "importerId",
 		"importerName", "items", "note", "rejectedBySystem", "status", "undoable"}
 	cargoStockKeys = []string{"accepted", "acceptedBy", "article", "atCargo", "clientName", "fileCreatedAt", "fileId", "fileName", "name", "sent", "sentTo", "sizes", "sourceRow"}
 )

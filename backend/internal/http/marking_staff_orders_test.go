@@ -137,7 +137,7 @@ func staffOrder(t *testing.T) (*markingRepository, int64) {
 }
 
 // Сотрудник за клиента без входа: автор заказа отмечает «Коды нанесены», отправляет от имени клиента, видит накладные
-// заказа, досылает, находит по ключу, скачивает накладную и отзывает; чужому модератору — 404. Клиент смог войти — автору 403.
+// заказа, досылает, находит по ключу, скачивает накладную и отзывает; чужому модератору — 404. Клиент смог войти — администратору 403.
 // В списке и файле — clientNoLogin (клиенту — нет), marksOpened и shippedRows.
 func TestMarkingStaffActsForClient(t *testing.T) {
 	repo, id := staffOrder(t)
@@ -215,7 +215,7 @@ func TestMarkingStaffActsForClient(t *testing.T) {
 	send(stranger, shipmentPath(created.ID, "recall"), rows, http.StatusNotFound)
 	client.Email = "client@test.kz"
 	repo.users[shipClient] = client
-	send(author, shipmentPath(created.ID, "recall"), rows, http.StatusForbidden)
+	send(admin, shipmentPath(created.ID, "recall"), rows, http.StatusForbidden) // автору-импортёру — можно: TestMarkingImporterOwnOrder
 	if shipState(repo) != before {
 		t.Error("отказы изменили передачи")
 	}
@@ -226,7 +226,7 @@ func TestMarkingStaffActsForClient(t *testing.T) {
 
 	// Строка 6 ещё у логистики: на доработку не вернуть.
 	repo.files[id].SentCount = 3
-	if response := send(admin, markingPath(id)+"/return", "", http.StatusConflict); !strings.Contains(response.Body.String(), "Коды заказа уже у логистики: вернуть на доработку нельзя") {
+	if response := send(admin, markingPath(id)+"/return", "", http.StatusConflict); !strings.Contains(response.Body.String(), "Коды заказа уже отправлены: вернуть на доработку нельзя") {
 		t.Errorf("возврат: %s", response.Body.String())
 	}
 }
@@ -294,7 +294,8 @@ func TestMarkingStaffOrder(t *testing.T) {
 	if view.row(5).Marks != 6 || !view.row(5).Locked || ruleKeysIn(response.Body.String()) != nil || !listed(client) || len(rowCodes(t, client, id, 5)) != 6 {
 		t.Errorf("клиент после открытия: %+v", view)
 	}
-	// Имени сотрудника и возврата на доработку клиент не видит ни в файле, ни в списке; id создателя остаётся.
+	// Имени создателя и возврата на доработку клиент не видит ни в файле, ни в списке; id создателя остаётся. Импортёр
+	// заказа в списке клиенту виден (без компании — его имя), «свободен» — нет.
 	repo.files[id].ReturnedAt = new(time.Now())
 	if file := decodeFile(t, markingGet(client, markingPath(id)), http.StatusOK); file.CreatedBy != "" || file.ReturnedAt != nil || file.Owner == nil || *file.Owner != 2 {
 		t.Errorf("клиенту: создал %v %q, возвращён %v", file.Owner, file.CreatedBy, file.ReturnedAt)
@@ -302,6 +303,9 @@ func TestMarkingStaffOrder(t *testing.T) {
 	for _, item := range markingList(t, client) {
 		if item.ID == id && (item.CreatedByName != "" || item.ReturnedAt != nil || item.CreatedBy == nil || *item.CreatedBy != 2) {
 			t.Errorf("клиенту в списке: создал %v %q, возвращён %v", item.CreatedBy, item.CreatedByName, item.ReturnedAt)
+		}
+		if item.ID == id && (!sameID(item.ImporterID, new(int64(2))) || item.ImporterName != "Иван" || item.Free) {
+			t.Errorf("клиенту в списке: импортёр %v %q, free %v", item.ImporterID, item.ImporterName, item.Free)
 		}
 	}
 	if file := decodeFile(t, markingGet(importer, markingPath(id)), http.StatusOK); file.CreatedBy != "Иван" || file.ReturnedAt == nil {
@@ -431,8 +435,8 @@ func actOrder(t *testing.T, supplier, login bool) (repo *markingRepository, id, 
 	return repo, id, decodeShipment(t, response, http.StatusCreated).ID
 }
 
-// Матрица «кто × чей заказ» для действий с кодами: за клиента без входа — администратор, автор заказа и импортёр, который
-// его ведёт; клиент входит сам или заказ создал поставщик — сотрудникам 403 (накладная и передачи заказа администратору —
+// Матрица «кто × чей заказ» для действий с кодами: за клиента без входа — администратор и автор заказа; импортёр, который
+// ведёт чужой заказ, его только обрабатывает — 403; клиент входит сам или заказ создал поставщик — сотрудникам 403 (накладная и передачи заказа администратору —
 // всегда); чужим — 404; логисту — только накладная. Передача и досылка — от имени владельца кодов. Отказ ничего не меняет.
 func TestMarkingActMatrix(t *testing.T) {
 	requests := []struct {
@@ -470,7 +474,7 @@ func TestMarkingActMatrix(t *testing.T) {
 		supplier, login bool
 		want            map[string]codes
 	}{
-		{"заказ сотрудника, клиент без входа", false, false, map[string]codes{"администратор": acts, "автор-модератор": acts, "ведущий импортёр": acts,
+		{"заказ сотрудника, клиент без входа", false, false, map[string]codes{"администратор": acts, "автор-модератор": acts, "ведущий импортёр": all(403),
 			"другой импортёр": all(404), "чужой модератор": all(404), "клиент": owner, "поставщик": outside, "логист": cargo}},
 		{"заказ сотрудника, клиент входит сам", false, true, map[string]codes{"администратор": reads, "автор-модератор": all(403), "ведущий импортёр": all(403),
 			"другой импортёр": all(404), "чужой модератор": all(404), "клиент": owner, "поставщик": outside, "логист": cargo}},
@@ -676,15 +680,15 @@ func TestMarkingListClientProgress(t *testing.T) {
 	shippedRows("без передач", as(repo, 5, repository.RoleAdmin), "[]")
 }
 
-// Накладная с двумя заказами клиента без входа: ведущему импортёру — файл, когда второй заказ удалён; второй живой, но чужой
-// (и когда удалён его собственный) или живых нет — 404.
+// Накладная с двумя заказами клиента без входа, которые создал модератор: импортёру, который заказ только ведёт, она
+// закрыта (403), и когда второй заказ удалён или чужой; его заказ удалён или живых нет — 404.
 func TestMarkingWaybillDeletedOrder(t *testing.T) {
 	for _, tc := range []struct {
 		name                         string
 		foreign, dropOwn, dropSecond bool // второй заказ ведёт другой импортёр; удалён свой; удалён второй
 		code                         int
 	}{
-		{"оба его", false, false, false, http.StatusOK}, {"второй удалён", true, false, true, http.StatusOK}, {"второй чужой", true, false, false, http.StatusNotFound},
+		{"оба его", false, false, false, http.StatusForbidden}, {"второй удалён", true, false, true, http.StatusForbidden}, {"второй чужой", true, false, false, http.StatusForbidden},
 		{"свой удалён, второй чужой", true, true, false, http.StatusNotFound}, {"оба удалены", false, true, true, http.StatusNotFound},
 	} {
 		repo, id, shipment := actOrder(t, false, false)

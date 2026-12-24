@@ -350,9 +350,12 @@ table.sheet.mk-table tbody tr > td.mk-band { position: sticky; top: var(--row-he
 .mk-flag.on { color: var(--tf-ok); }
 /* Окно «Отправить логистике» строки: сколько кодов уйдёт, логистика — радиокнопками по строке на вариант. */
 .mk-send { display: flex; flex-direction: column; gap: 12px; }
+.mk-send-what { margin: 0; color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; }
 .mk-send-cargos { display: flex; flex-direction: column; gap: 8px; }
 .mk-send-label { color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 600; }
-.mk-send-cargo { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; cursor: pointer; transition: border-color var(--tf-transition), background-color var(--tf-transition); }
+.mk-send-or { display: flex; align-items: center; gap: 12px; margin: 8px 0; color: var(--tf-text-2); font-size: var(--fs-sm); }
+.mk-send-or::before, .mk-send-or::after { content: ''; flex: 1; height: 1px; background: var(--tf-border-strong); }
+.mk-send-cargo { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 14px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-card); color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; cursor: pointer; transition: border-color var(--tf-transition), background-color var(--tf-transition); }
 .mk-send-cargo:hover { border-color: var(--tf-border-strong); }
 .mk-send-cargo.on { border-color: var(--tf-green); background: var(--tf-green-soft); }
 .mk-send-cargo:focus-within { box-shadow: var(--tf-shadow-ring); }
@@ -360,6 +363,7 @@ table.sheet.mk-table tbody tr > td.mk-band { position: sticky; top: var(--row-he
 .mk-send-cargo svg { flex: none; color: var(--tf-text-2); }
 .mk-send-cargo.on svg { color: var(--tf-green); }
 .mk-send-cargo span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mk-send-cargo small { display: block; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 400; }
 /* Окна «Приехало не всё» и «Принять накладную»: коробки строки с отметками; у второго — сеткой под отметкой строки, над
    ними — переключатель накладных. */
 .mk-missing-head { display: flex; margin-bottom: 12px; }

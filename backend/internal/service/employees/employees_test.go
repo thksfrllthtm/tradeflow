@@ -301,8 +301,8 @@ func TestUpdateEmployeeEmail(t *testing.T) {
 	}
 }
 
-// Компания — только у импортёра: без пробелов по краям, до 120 символов (не байт); у другой роли — "", смена роли с
-// импортёра стирает её и без присланной; прежнее значение не записывается.
+// Компания — только у импортёра и ему обязательна: без пробелов по краям, до 120 символов (не байт); у другой роли — "",
+// смена роли с импортёра стирает её и без присланной; прежнее значение не записывается.
 func TestEmployeeCompany(t *testing.T) {
 	repo := newFakeEmployees(testAdmin)
 	service := &EmployeeService{repository: repo}
@@ -334,11 +334,35 @@ func TestEmployeeCompany(t *testing.T) {
 	if want := map[string]any{"name": "Новое имя"}; !maps.Equal(repo.lastChanges, want) {
 		t.Fatalf("прежняя компания записана: %v", repo.lastChanges)
 	}
-	for _, value := range []string{limit, "", "Запад"} {
+	for _, value := range []string{limit, "Запад"} {
 		if got, err := service.Update(ctx, testAdmin, importer.ID, EmployeeUpdate{Company: &value}); err != nil || got.Company != value || repo.users[importer.ID].Company != value {
 			t.Fatalf("правка на %q: %+v %v", value, got, err)
 		}
 	}
+	// Импортёру компания обязательна: при создании, в правке и при смене роли на импортёра.
+	if _, err := service.Create(ctx, input("empty@example.com", repository.RoleImporter, "  ")); validationField(err) != "company" {
+		t.Fatalf("создание без компании: %v", err)
+	}
+	if _, err := service.Update(ctx, testAdmin, importer.ID, EmployeeUpdate{Company: ptr(" ")}); validationField(err) != "company" || repo.users[importer.ID].Company != "Запад" {
+		t.Fatalf("правка на пустую: %v", err)
+	}
+	if _, err := service.Update(ctx, testAdmin, invoicer.ID, EmployeeUpdate{Role: ptr(repository.RoleImporter)}); validationField(err) != "company" || repo.users[invoicer.ID].Role != repository.RoleInvoicer {
+		t.Fatalf("роль импортёра без компании: %v", err)
+	}
+	if got, err := service.Update(ctx, testAdmin, invoicer.ID, EmployeeUpdate{Role: ptr(repository.RoleImporter), Company: ptr(company)}); err != nil || got.Role != repository.RoleImporter || got.Company != company {
+		t.Fatalf("роль импортёра с компанией: %+v %v", got, err)
+	}
+	// Импортёр, заведённый раньше без компании: блокировка проходит, правка данных без компании — нет.
+	old := repo.users[invoicer.ID]
+	old.Company = ""
+	repo.users[invoicer.ID] = old
+	if got, err := service.Update(ctx, testAdmin, invoicer.ID, EmployeeUpdate{Disabled: ptr(true)}); err != nil || !got.Disabled {
+		t.Fatalf("блокировка импортёра без компании: %+v %v", got, err)
+	}
+	if _, err := service.Update(ctx, testAdmin, invoicer.ID, EmployeeUpdate{Name: ptr("Имя"), Company: ptr("")}); validationField(err) != "company" {
+		t.Fatalf("правка импортёра без компании: %v", err)
+	}
+
 	got, err := service.Update(ctx, testAdmin, importer.ID, EmployeeUpdate{Role: ptr(repository.RoleInvoicer)})
 	if err != nil || got.Role != repository.RoleInvoicer || got.Company != "" || repo.users[importer.ID].Company != "" {
 		t.Fatalf("смена роли: %+v %v", got, err)

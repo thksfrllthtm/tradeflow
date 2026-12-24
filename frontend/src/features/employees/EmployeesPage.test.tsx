@@ -63,10 +63,10 @@ describe('EmployeesPage, доступ к разделам', () => {
     render(<EmployeesPage user={admin} onLogout={() => {}} />)
     expect(within(await rowOf('user3@example.com')).queryByRole('button', { name: 'Доступ' })).toBeNull()
 
-    const row = await rowOf('user2@example.com')
+    const row = await rowOf('user3@example.com')
     fireEvent.click(within(row).getByRole('button', { name: 'Изменить' }))
     fireEvent.click(within(row).getByRole('button', { name: 'Сохранить' }))
-    await waitFor(() => expect(employeesApi.update).toHaveBeenCalledWith(2, { name: 'Сотрудник 2', email: 'user2@example.com' }))
+    await waitFor(() => expect(employeesApi.update).toHaveBeenCalledWith(3, { name: 'Сотрудник 3', email: 'user3@example.com' }))
   })
 })
 
@@ -86,6 +86,43 @@ describe('EmployeesPage, компания импортёра', () => {
     fireEvent.change(company, { target: { value: ' Запад ' } })
     fireEvent.click(within(row).getByRole('button', { name: 'Сохранить' }))
     await waitFor(() => expect(employeesApi.update).toHaveBeenCalledWith(2, { name: 'Сотрудник 2', email: 'user2@example.com', company: 'Запад' }))
+  })
+
+  it('компания импортёру обязательна: в правке и в «Новом сотруднике» поле required', async () => {
+    render(<EmployeesPage user={admin} onLogout={() => {}} />)
+    const row = await rowOf('user2@example.com')
+    fireEvent.click(within(row).getByRole('button', { name: 'Изменить' }))
+    expect((within(row).getByLabelText('Компания') as HTMLInputElement).required).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить сотрудника' }))
+    const panel = within(screen.getByRole('dialog', { name: 'Новый сотрудник' }))
+    fireEvent.change(panel.getByLabelText('Роль'), { target: { value: 'importer' } })
+    expect((panel.getByLabelText('Компания') as HTMLInputElement).required).toBe(true)
+  })
+
+  it('роль «Импортёр» сохраняется вместе с компанией: после подтверждения строка открыта на правку; «Отмена» — прежняя роль, запроса нет', async () => {
+    vi.mocked(employeesApi.list).mockResolvedValue([employee(3, 'invoicer')])
+    vi.mocked(employeesApi.update).mockResolvedValue({ ...employee(3, 'importer'), company: 'Восток' })
+    render(<ConfirmProvider><EmployeesPage user={admin} onLogout={() => {}} /></ConfirmProvider>)
+    const role = async () => await screen.findByLabelText('Роль user3@example.com') as HTMLSelectElement
+    const pick = async () => {
+      fireEvent.change(await role(), { target: { value: 'importer' } })
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Сменить роль' }))
+      return await screen.findByLabelText('Компания') as HTMLInputElement
+    }
+
+    await pick()
+    expect((await role()).value).toBe('importer')
+    expect(employeesApi.update).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    expect((await role()).value).toBe('invoicer')
+    expect(employeesApi.update).not.toHaveBeenCalled()
+
+    fireEvent.change(await pick(), { target: { value: ' Восток ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(employeesApi.update).toHaveBeenCalledWith(3, { name: 'Сотрудник 3', email: 'user3@example.com', company: 'Восток', role: 'importer' }))
+    await waitFor(async () => expect((await role()).value).toBe('importer'))
+    expect(screen.queryByLabelText('Компания')).toBeNull()
   })
 })
 

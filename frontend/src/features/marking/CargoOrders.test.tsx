@@ -30,7 +30,7 @@ const file = (id: number, clientName: string, rows: number, extra: Partial<Marki
   id, name: NAMES[id] ?? `Заказ ${id}.xlsx`, sheet: '', rows, ready: rows, waiting: 0, ask: 0, checked: false, remarks: 0, checkedRows: rows, sent: rows, processing: 0, received: rows, rejected: 0,
   hasSource: true, createdBy: 1, returnedAt: null, createdByName: '', clientId: 1, clientName, createdAt: '2026-12-10T09:15:00', updatedAt: '', aiSkipped: false, shipped: 0, shippedPart: 0,
   accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, importerId: null,
-  importerName: '', free: false, ...extra,
+  importerName: '', free: false, direct: 0, importerWaiting: 0, toCirculate: 0, toHand: 0, importerActs: false, ...extra,
 })
 const item = (fileId: number, sourceRow: number, count: number, status: ShipmentItem['status'], extra: Partial<ShipmentItem> = {}): ShipmentItem =>
   ({ fileId, fileName: NAMES[fileId] ?? `Заказ ${fileId}.xlsx`, sourceRow, name: `Товар ${sourceRow}`, article: '', sizes: '', count, status, ...extra })
@@ -419,10 +419,10 @@ describe('CargoOrders: приёмка и отправка', () => {
     expect(screen.getByText('Всё, что приехало, уже принято')).toBeTruthy()
 
     await actor.click(within(toast).getByRole('button', { name: 'Отправить импортёру' }))
-    expect(screen.getByRole('dialog', { name: 'Отправить импортёру · строк: 3' })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Отправить импортёру' })).toBeTruthy()
     expect(screen.queryByText('Накладная № 86 принята')).toBeNull()
     await actor.click(await importer())
-    expect(dialog().getByText('Уйдёт 100 кодов')).toBeTruthy()
+    expect(dialog().getByText('Отправятся 3 строки (100 кодов)')).toBeTruthy()
     stock.mockResolvedValue([1, 2, 3].map((sourceRow) => at(4, sourceRow, { sent: 10 })))
     await actor.click(dialog().getByRole('button', { name: 'Отправить' }))
 

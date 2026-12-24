@@ -7,7 +7,9 @@ package marking
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 )
@@ -118,9 +120,31 @@ func (s *Service) ClientShipmentPhoto(ctx context.Context, id, clientID, fileID 
 }
 
 // RecallClientShipment — импортёр importerID отзывает свою ждущую накладную id целиком: она удаляется, коды снова у него
-// в обороте. Нет или чужая — repository.ErrNotFound, клиент уже решил — ConflictError.
+// в обороте. Нет или чужая — repository.ErrNotFound, клиент уже решил — ConflictError. Отзывает он только накладную
+// заказов, которые создал сам: заказ, который он лишь обрабатывает (или автор которого неизвестен), — ForbiddenError,
+// такую передачу исправляет клиент, отклонив её.
 func (s *Service) RecallClientShipment(ctx context.Context, id, importerID int64) error {
-	err := s.files.RecallMarkingClientShipment(ctx, id, importerID)
+	shipment, err := s.files.MarkingClientShipment(ctx, id)
+	if err != nil {
+		return err
+	}
+	if shipment.ImporterID != importerID {
+		return repository.ErrNotFound
+	}
+	var items []repository.MarkingShipmentItem
+	if err := json.Unmarshal(shipment.Items, &items); err != nil {
+		return fmt.Errorf("read marking client shipment items: %w", err)
+	}
+	for _, item := range items {
+		access, err := s.files.MarkingFileAccess(ctx, item.FileID)
+		if err != nil && !errors.Is(err, repository.ErrNotFound) {
+			return err
+		}
+		if err != nil || access.Owner != importerID {
+			return &ForbiddenError{Message: "В накладной есть заказ, который создали не вы: отозвать её нельзя, её может отклонить клиент"}
+		}
+	}
+	err = s.files.RecallMarkingClientShipment(ctx, id, importerID)
 	if errors.Is(err, repository.ErrMarkingShipmentDecided) {
 		return &ConflictError{Message: "Клиент уже принял или отклонил эту передачу: обновите страницу"}
 	}

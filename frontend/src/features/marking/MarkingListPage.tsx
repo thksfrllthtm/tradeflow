@@ -9,10 +9,10 @@ import { ChevronLeftIcon, ChevronRightIcon, PlusIcon, TrashIcon } from '@/shared
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
-import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { formatRuTime } from '@/shared/lib/dates'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
@@ -20,13 +20,11 @@ import { canMarkingRules, User, isAdmin, onlyMarking, onlyShipments } from '@/sh
 import { CargoOrders } from './CargoOrders'
 import { ClientDialog } from './ClientDialog'
 import { MarkingFileSummary, markingApi } from './markingApi'
-import { OrderScope, OrderStage, OrderTab, STAGE_TITLES, inOrderTab, orderBadge, orderCounts, orderDraft, orderInScope, orderMatches, orderNotes, orderStages, orderSteps, orderTakeable, pollParsing, scopeCounts, stageDetails, stepStages } from './markingList'
+import { OrderScope, OrderStage, STAGE_TITLES, hasStep, orderBadge, orderDraft, orderInScope, orderMatches, orderNotes, orderStages, orderSteps, orderTakeable, pollParsing, scopeCounts, stageDetails, stepStages, turnSteps } from './markingList'
 import '@/shared/styles/drawer.css'
 import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
 
-// Подзаголовок — только сотрудникам: клиенту и поставщику он ни к чему.
-const subtitle = 'Excel поставщика → таблица для загрузки на m-ark.asia'
 // PAGE_SIZE, createdText, percent и Pager — общие с «Приёмкой» (AcceptancePage), Stages и stageTitle — со списком логиста (CargoOrders).
 export const PAGE_SIZE = 25
 
@@ -36,12 +34,13 @@ export function MarkingListPage(props: { user: User; onLogout: () => void }) {
 }
 
 // Заказы (сотрудник видит свои, администратор — все) с колонками этапов и создание нового.
-// Импортеру и администратору — списки «Мои / Свободные / Все» и столбец «Импортер» (кто ведёт заказ).
+// В шапке карточки — «Ваш ход»: шаги зрителя по заказам списка (плашка — фильтр); вкладок статусов нет.
+// Импортеру и администратору — ещё список «Мои / Свободные / Все» (выпадающее поле) и выбор в столбце «Импортер» (кто ведёт заказ).
 function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const admin = isAdmin(user)
   const staff = admin || user.role === 'importer'
-  // Столбец «Импортёр» — ещё и у поставщика: импортёра он выбирает при создании заказа.
-  const showImporter = staff || user.role === 'supplier'
+  // Столбец «Импортёр» — ещё и у поставщика (импортёра он выбирает при создании заказа) и клиента: просто название.
+  const showImporter = staff || user.role === 'supplier' || user.role === 'client'
   const [items, setItems] = useState<MarkingFileSummary[]>([])
   const [scope, setScope] = useState<OrderScope>(admin ? 'all' : 'mine')
   // Импортеры для выбора у администратора; null — ещё не пришли или запрос упал (тогда просто имя).
@@ -53,7 +52,8 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
-  const [tab, setTab] = useState<OrderTab>('all')
+  // Выбранная плашка «Ваш ход» (имя шага); пусто — все заказы списка.
+  const [step, setStep] = useState('')
   const [page, setPage] = useState(1)
   // Имя файла, который сейчас загружается; пусто — загрузки нет.
   const [uploading, setUploading] = useState('')
@@ -98,14 +98,14 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const opened = useRef(false)
   useEffect(() => { opened.current = true; return () => { opened.current = false } }, [])
 
-  // Новый заказ: появляется сверху списка (вкладка, поиск, страница и «Свободные» его бы спрятали — сбрасываются), значения ИИ
+  // Новый заказ: появляется сверху списка (выбранный шаг, поиск, страница и «Свободные» его бы спрятали — сбрасываются), значения ИИ
   // подбирает в фоне.
   async function create(upload: File, clientId?: number, importerId?: number) {
     setPending(null); setUploading(upload.name)
     try {
       await markingApi.createFile(upload, { clientId, importerId })
       if (!opened.current) return
-      setTab('all'); setQuery(''); setPage(1); setScope((was) => was === 'free' ? 'mine' : was)
+      setStep(''); setQuery(''); setPage(1); setScope((was) => was === 'free' ? 'mine' : was)
       await load()
     } catch (reason) {
       setParseError(errorMessage(reason))
@@ -139,24 +139,30 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
     setPinning(0)
   }
 
-  // Цифры полосы и вкладок — по заказам выбранного списка; таблица — по вкладке и поиску, по 25 строк.
+  // «Ваш ход» — по заказам выбранного списка; таблица — по выбранному шагу и поиску, по 25 строк.
   const scopes = scopeCounts(items, user.id)
   const scoped = staff ? items.filter((item) => orderInScope(item, scope, user.id)) : items
   // Заказ сотрудника у его клиента: клиент его не вёл и не отправляет — не черновик, действий от него не ждут.
   // Так же у импортёра заказ, который он видит из-за своих кодов (holdsCodes), а ведёт другой: править его нельзя.
   const isForeign = (item: MarkingFileSummary) => item.createdBy !== user.id
     && (onlyMarking(user) || user.role === 'importer' && item.holdsCodes && !item.free && item.importerId !== user.id)
-  const counts = orderCounts(scoped, user, isForeign)
-  const visible = scoped.filter((item) => inOrderTab(item, tab, user, isForeign(item)) && orderMatches(item, query))
+  const turn = turnSteps(scoped, user)
+  // Выбранный шаг — пока он есть в списке: сделан последний заказ с ним — фильтр снимается сам.
+  const activeStep = turn.some((item) => item.name === step) ? step : ''
+  // …и сам не возвращается, когда шаг появится снова (другой список, новый заказ): выбор забывается.
+  if (step && !activeStep) setStep('')
+  // Свободные заказы — тоже ход: плашка открывает их список.
+  const freeTurn = staff && scope !== 'free' && scopes.free > 0
+  const visible = scoped.filter((item) => (!activeStep || hasStep(item, user, activeStep)) && orderMatches(item, query))
   const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE))
   // После удаления последней строки страницы номер страницы мог выйти за край — показываем последнюю.
   const current = Math.min(page, pages)
   const offset = (current - 1) * PAGE_SIZE
   const shown = visible.slice(offset, offset + PAGE_SIZE)
   const now = new Date()
-  // Списка ещё нет: грузится или не пришёл — без таблицы и нулей на вкладках.
+  // Списка ещё нет: грузится или не пришёл — без таблицы.
   const noList = items.length === 0 && (loading || loadError !== '')
-  // Кнопка «Создать заказ на маркировку» сразу открывает окно выбора файла.
+  // Кнопка «Создать заказ» сразу открывает окно выбора файла.
   const pick = () => fileInput.current?.click()
 
   // Кто ведёт заказ. Администратору у свободных и принятых импортером заказов — выбор импортера («Свободен» — освободить);
@@ -185,17 +191,10 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   return <main className="app-shell directory-shell">
     <AppHeader user={user} section="marking" onLogout={onLogout} />
     <section className="directory-page mkl-page">
-      <PageHead title="Маркировки" subtitle={onlyMarking(user) ? undefined : subtitle}
+      <PageHead title="Маркировки"
         actions={<>
-          {/* Списки «Мои / Свободные / Все» — в шапке, слева от кнопок: чьи заказы; вкладки карточки ниже — в каком они
-              состоянии. Без них, пока списка нет. */}
-          {staff && !noList && <Segmented role="radiogroup" label="Списки заказов" className="mkl-scope" value={scope} onChange={(value) => { setScope(value); setPage(1) }} options={[
-            { value: 'mine', label: 'Мои', count: scopes.mine },
-            { value: 'free', label: 'Свободные', count: scopes.free, countTone: scopes.free > 0 ? 'warn' : undefined },
-            { value: 'all', label: 'Все', count: scopes.all },
-          ]} />}
           {canMarkingRules(user) && <Button variant="secondary" onClick={() => navigate(paths.markingRules)}>Правила маркировок</Button>}
-          <Button className="with-icon" icon={<PlusIcon />} onClick={pick} loading={uploading !== ''} loadingText="Загружаем файл…">Создать заказ на маркировку</Button>
+          <Button className="with-icon" icon={<PlusIcon />} onClick={pick} loading={uploading !== ''} loadingText="Загружаем файл…">Создать заказ</Button>
         </>} />
       {/* Поле для кнопки в шапке. Значение сбрасывается — тот же файл можно выбрать снова. */}
       <input ref={fileInput} type="file" accept=".xlsx,.xls" style={{ display: 'none' }} onChange={(event) => {
@@ -212,14 +211,23 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
         : <>
           <section className="card mkl-card" aria-label="Заказы">
             <div className="mkl-card-head">
-              <Segmented role="radiogroup" label="Заказы" value={tab} onChange={(value) => { setTab(value); setPage(1) }} options={[
-                { value: 'all', label: 'Все', count: counts.all },
-                { value: 'action', label: 'Нужно действие', count: counts.action, countTone: counts.action > 0 ? 'error' : undefined },
-                { value: 'moderation', label: 'На модерации', count: counts.moderation },
-                { value: 'done', label: 'Маркировки получены', count: counts.done },
-              ]} />
-              {/* Единственная цифра, которой нет на вкладках: строки с вопросами по всем заказам списка. */}
-              <p className="mkl-waiting"><b className={counts.waiting > 0 ? 'error' : undefined}>{counts.waiting}</b> {plural(counts.waiting, 'строка ждёт', 'строки ждут', 'строк ждут')} ответа</p>
+              {/* Чьи заказы в таблице (поле — только у администратора и импортёра); «Ваш ход» — что в них делать зрителю:
+                  слова и цвет те же, что у плашек «Внимание» и жёлтых ячеек этапов, нажатая плашка оставляет в таблице
+                  заказы с этим шагом. */}
+              {staff && <select className="mkl-scope" aria-label="Список заказов" value={scope} onChange={(event) => { setScope(event.target.value as OrderScope); setPage(1) }}>
+                <option value="mine">Мои заказы</option>
+                <option value="free">Свободные</option>
+                <option value="all">Все заказы</option>
+              </select>}
+              {/* В «Свободных» без шагов блока нет: «ничего не нужно» рядом со ссылками «Взять в работу» спорило бы с ними. */}
+              {(turn.length > 0 || scope !== 'free') && <div className="mkl-turn" role="group" aria-label="Ваш ход">
+                {turn.length === 0 && !freeTurn ? <span className="mkl-turn-none">Здесь от вас ничего не нужно</span> : <>
+                  <b>Ваш ход</b>
+                  {turn.map((item) => <button key={item.name} type="button" className={item.name === activeStep ? 'chip-button warn active' : 'chip-button warn'} aria-pressed={item.name === activeStep}
+                    onClick={() => { setStep(item.name === activeStep ? '' : item.name); setPage(1) }}>{item.name}: {item.count}</button>)}
+                  {freeTurn && <button type="button" className="chip-button warn" onClick={() => { setScope('free'); setStep(''); setPage(1) }}>Свободные заказы: {scopes.free}</button>}
+                </>}
+              </div>}
               <SearchField className="mkl-search" value={query} onChange={(value) => { setQuery(value); setPage(1) }} label="Поиск заказов" placeholder="Клиент или имя файла" />
             </div>
             <div className={loading ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
@@ -235,7 +243,7 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
                   <th className="mkl-menu-col" aria-label="Удаление" />
                 </tr></thead>
                 <tbody>
-                  {shown.length === 0 ? <EmptyRow colSpan={showImporter ? 17 : 16}>{loading ? 'Загружаем…' : items.length === 0 ? 'Заказов пока нет' : undefined}</EmptyRow>
+                  {shown.length === 0 ? <EmptyRow colSpan={showImporter ? 17 : 16}>{loading ? 'Загружаем…' : items.length === 0 ? 'Заказов пока нет' : scoped.length === 0 ? 'Здесь заказов нет' : undefined}</EmptyRow>
                     : shown.map((item, index) => {
                       const foreign = isForeign(item)
                       const state = orderBadge(item, foreign, orderSteps(item, user).length === 0)
@@ -262,7 +270,7 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
                         {/* Щелчок рядом с кнопкой не открывает файл. Удалить — администратору любой заказ, остальным свой;
                             клиенту — только пока не отправлен на модерацию; коды уже у логистики — никому (проверяет и сервер). */}
                         <td className="mkl-menu-col" onClick={(event) => event.stopPropagation()}>
-                          {(admin || item.createdBy === user.id && (!onlyMarking(user) || item.sent === 0)) && <IconButton size="sm" tone="danger" className="ghost" label="Удалить заказ" title={gone ? 'Коды заказа уже у логистики' : undefined} disabled={gone || removing !== 0} loading={removing === item.id}
+                          {(admin || item.createdBy === user.id && (!onlyMarking(user) || item.sent === 0)) && <IconButton size="sm" tone="danger" className="ghost" label="Удалить заказ" title={gone ? 'Коды заказа уже отправлены' : undefined} disabled={gone || removing !== 0} loading={removing === item.id}
                             onClick={() => void remove(item)}><TrashIcon /></IconButton>}
                         </td>
                       </tr>
@@ -296,14 +304,15 @@ export const percent = (done: number, total: number) => done <= 0 || total <= 0 
 // больше трёх строк (hyphens: auto в Chrome без словаря не работает).
 export const stageTitle = (title: string) => title.replace(/(Модери|созда|полу|нане|импор|Отправ|ло(?=гисти))/g, '$1\u00AD')
 
-// Ячейки этапов (десять у заказа, четыре у логистики): число строк, под ним полоска и процент; подробности этапа — в подсказке.
+// Ячейки этапов (десять у заказа, четыре у логистики, до трёх у накладной в «Приёмке» — там счёт в кодах): число, под ним полоска
+// и процент; подробности этапа — в подсказке.
 // mine — этапы, где ход зрителя: ячейка и полоска жёлтые, в подсказке — «ваш ход» (она у всей ячейки, а не только у полоски).
 export function Stages({ stages, details, mine }: { stages: OrderStage[]; details: string[]; mine?: number[] }) {
   return stages.map((stage, index) => {
     const turn = mine?.includes(index)
     const detail = turn ? `${details[index]} · ваш ход` : details[index]
     return <td key={index} className={turn ? 'mkl-stage-col mkl-stage-mine' : 'mkl-stage-col'} data-tip={turn ? detail : undefined}>
-      <b className="mkl-stage-done">{stage.done}</b>
+      <b className="mkl-stage-done">{formatRuNumber(stage.done)}</b>
       <ProgressBar value={stage.done} max={stage.total} label={detail} tip={detail} tone={turn ? 'warn' : 'ok'} />
       <span className="mkl-stage-pct">{percent(stage.done, stage.total)}%</span>
     </td>

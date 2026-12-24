@@ -225,15 +225,20 @@ func (s *Server) acceptMarkingImporterShipment(c *gin.Context) {
 
 // undoMarkingImporterShipment — импортёр отменяет ошибочную приёмку передачи :id целиком (тела нет): она снова ждёт
 // решения; ответ — передача. Нет или чужая — 404; не принята, принята с недостачей, коды уже в обороте или логиста больше
-// нет — 409.
+// нет — 409. Передача без логистики удаляется, её коды снова у заказа — 204 без тела.
 func (s *Server) undoMarkingImporterShipment(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
 		return
 	}
-	shipment, err := s.marking.UndoImporterShipment(c.Request.Context(), id, currentUser(c).ID)
+	shipment, deleted, err := s.marking.UndoImporterShipment(c.Request.Context(), id, currentUser(c).ID)
 	if err != nil {
 		shipmentError(c, err, "Передача не найдена")
+		return
+	}
+	if deleted {
+		c.Status(http.StatusNoContent)
+		c.Writer.WriteHeaderNow() // сразу, а не после журнала действий (recordAction)
 		return
 	}
 	c.JSON(http.StatusOK, shipment)

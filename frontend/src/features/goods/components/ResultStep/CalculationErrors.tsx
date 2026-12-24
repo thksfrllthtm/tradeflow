@@ -2,7 +2,8 @@ import { useRef, useState } from 'react'
 import { StateErrorIcon, StateTodoIcon, StateWarnIcon } from '@/shared/components/icons'
 import { useDismiss } from '@/shared/hooks/useDismiss'
 import { plural } from '@/shared/lib/plural'
-import { ProblemGroup, rowRangeParts } from '../../lib/errorGroups'
+import { rowRangeParts } from '@/shared/lib/rowRangeParts'
+import { ProblemGroup } from '../../lib/errorGroups'
 import './CalculationErrors.css'
 
 type Props = {

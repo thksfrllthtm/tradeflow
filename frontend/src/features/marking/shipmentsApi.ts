@@ -43,6 +43,9 @@ export type Shipment = {
   rejectedBySystem: boolean
   // Карго удалён: cargoName — сохранённое имя, cargoId = 0.
   cargoDeleted: boolean
+  // Без логистики: импортёр передал коды сразу в свою приёмку — номер его накладной там; cargoName — «Без логистики», cargoId = 0.
+  // Обычная передача — null, у старого сервера поля нет.
+  directId?: number | null
 }
 // Общее у накладных всех сторон — клиента логисту, логиста импортёру, импортёра клиенту: для «Приёмки» и подробностей.
 export type Bill = Pick<Shipment, 'id' | 'status' | 'note' | 'codeCount' | 'createdAt' | 'decidedAt' | 'changedAt' | 'items' | 'rejectedBySystem'>
@@ -85,6 +88,10 @@ export const shipmentsApi = {
   // созданную передачу (200), а не вторую.
   send: (cargoId: number, items: ShipmentInput[], requestKey?: string) =>
     request<Shipment>('/api/marking/shipments', { method: 'POST', body: JSON.stringify({ cargoId, items, requestKey }) })
+      .then(shipmentOf, withShort),
+  // Импортёр — без логистики, сразу в свою приёмку: ошибки и ключ повтора — как у send.
+  sendDirect: (items: ShipmentInput[], requestKey?: string) =>
+    request<Shipment>('/api/marking/shipments', { method: 'POST', body: JSON.stringify({ direct: true, items, requestKey }) })
       .then(shipmentOf, withShort),
   // Дослать коды в свою накладную, пока она ждёт приёмки: ошибки — как у send; накладная уже решена логистом — 409.
   addItems: (id: number, items: ShipmentInput[]) =>

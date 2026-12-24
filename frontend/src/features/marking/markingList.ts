@@ -5,9 +5,9 @@ import { MarkingFile, MarkingFileSummary, MarkingRow } from './markingApi'
 import { rowMatches } from './markingGroups'
 import { Shipment, itemState } from './shipmentsApi'
 
-// Список заказов маркировок: десять этапов, статус и вкладка, внимание, поиск и сводные цифры — без React.
+// Список заказов маркировок: десять этапов, статус, внимание, шаги зрителя («Ваш ход») и поиск — без React.
 
-type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'sent' | 'processing' | 'received' | 'rejected' | 'returnedAt' | 'applied' | 'shipped' | 'accepted' | 'importer' | 'circulated' | 'handed' | 'parsing'>
+type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'sent' | 'processing' | 'received' | 'rejected' | 'returnedAt' | 'applied' | 'shipped' | 'direct' | 'accepted' | 'importer' | 'circulated' | 'handed' | 'parsing'>
 
 // Названия этапов — заголовки колонок и начало подсказок.
 export const STAGE_TITLES = ['Создано заявок', 'Модерировано', 'Коды создаются', 'Коды получены', 'Коды нанесены', 'Отправлено логистике', 'Принято логистикой', 'У импортёра', 'Введено в оборот', 'У клиента']
@@ -30,9 +30,9 @@ export const stageDone = (stage: OrderStage) => stage.total > 0 && stage.done >=
 // «Модерировано» — строки на обработке, с кодами и отклонённые (отклонённая модерацию прошла, с отказом);
 // «Коды создаются» — накопительно, как остальные: на обработке и уже с кодами (с 2026-12-18; раньше — только на обработке); «Коды нанесены» — строки, коды которых
 // владелец отметил нанесёнными (applied). Этапы 6–10 — строки, все коды которых в передачах логистике, приняты логистикой, приняты импортёром,
-// введены в оборот, переданы клиенту.
+// введены в оборот, переданы клиенту. Строки, ушедшие импортёру напрямую (direct), в этапы логистики (6 и 7) не входят.
 export function orderStages(item: Order): OrderStage[] {
-  return [item.ready, item.processing + item.received + item.rejected, item.processing + item.received, item.received, item.applied, item.shipped, item.accepted, item.importer, item.circulated, item.handed]
+  return [item.ready, item.processing + item.received + item.rejected, item.processing + item.received, item.received, item.applied, item.shipped - item.direct, item.accepted - item.direct, item.importer, item.circulated, item.handed]
     .map((done) => ({ done: Math.max(0, Math.min(done, item.rows)), total: item.rows }))
 }
 
@@ -63,22 +63,24 @@ export const waitingRows = (item: Pick<MarkingFileSummary, 'waiting'>) => item.w
 export const orderReturned = (item: Pick<MarkingFileSummary, 'returnedAt' | 'sent'>) => item.returnedAt !== null && item.sent === 0
 
 // Подсказка каждого этапа: «Название: сделано из всего строк» и через « · » ненулевые подробности — возврат
-// на доработку у «Модерировано», отклонённые у «Коды получены», частично дошедшие у этапов 6–10. Вопросы и замечания
-// здесь не пишутся — они в колонке «Внимание». foreign — чужой заказ клиента (см. orderStatus): без возврата.
+// на доработку у «Модерировано», отклонённые у «Коды получены», частично дошедшие у этапов 6–10, ушедшие
+// без логистики (direct) у этапов 6 и 7. Вопросы и замечания здесь не пишутся — они в колонке «Внимание». foreign — чужой заказ клиента (см. orderStatus): без возврата.
 export function stageDetails(item: Order & Pick<MarkingFileSummary, 'shippedPart' | 'acceptedPart' | 'importerPart' | 'circulatedPart' | 'handedPart'>, foreign = false): string[] {
   const part = (count: number) => count > 0 ? `частично: ${count}` : ''
+  const direct = item.direct > 0 ? `без логистики: ${item.direct}` : ''
   const extra = ['', !foreign && orderReturned(item) ? 'возвращён на доработку' : '', '', item.rejected > 0 ? `отклонено: ${item.rejected}` : '', '',
     part(item.shippedPart), part(item.acceptedPart), part(item.importerPart), part(item.circulatedPart), part(item.handedPart)]
   return orderStages(item).map((stage, index) => [
     `${STAGE_TITLES[index]}: ${stage.done} из ${stage.total} ${plural(stage.total, 'строки', 'строк', 'строк')}`,
     extra[index],
+    index === 5 || index === 6 ? direct : '',
   ].filter(Boolean).join(' · '))
 }
 
 // Маркировка у каждой строки получена или отклонена, хоть одна — получена.
 const allMarked = (item: Pick<MarkingFileSummary, 'rows' | 'received' | 'rejected'>) => item.received > 0 && item.received + item.rejected >= item.rows
 
-// Статус (он же вкладка), по приоритету: ждут ответа, есть замечания, отклонённые строки или возвращён на доработку
+// Статус, по приоритету: ждут ответа, есть замечания, отклонённые строки или возвращён на доработку
 // (ждёт действий владельца) → все строки созданы, модерированы и получили коды (маркировки получены; «Коды создаются»
 // и этапы 5–10 статус не меняют) → отправлено → в работе. Возвращённый не отправлен (sent = 0) — коды у него получены
 // быть не могут, «Маркировки получены» он не перебивает; с отклонёнными строками заказ «Маркировки получены» не бывает.
@@ -92,7 +94,7 @@ export function orderStatus(item: Order & Pick<MarkingFileSummary, 'remarks'>, f
   return item.sent > 0 ? 'moderation' : 'work'
 }
 
-// Статус для зрителя — и вкладка, и плашка: действие нужно, но не от него (idle — шагов orderSteps у него нет) — по ходу
+// Статус для зрителя (плашка): действие нужно, но не от него (idle — шагов orderSteps у него нет) — по ходу
 // маркировки.
 function viewerStatus(item: Parameters<typeof orderStatus>[0], foreign: boolean, idle: boolean): OrderStatus {
   const status = orderStatus(item, foreign)
@@ -111,10 +113,9 @@ const STATUSES: Record<OrderStatus, { tone: string; label: string }> = {
 export const orderDraft = (item: Pick<MarkingFileSummary, 'returnedAt' | 'sent' | 'rows' | 'received' | 'rejected'>) =>
   item.sent === 0 && item.returnedAt === null && !allMarked(item)
 
-// Плашка статуса: черновик — серая «Черновик» (вкладка — по orderStatus: с вопросами — «Нужно действие»; чужой заказ
-// клиента, foreign, черновиком не бывает); у возвращённого на доработку — «Возвращён на доработку» вместо «Нужно действие»
-// (тон тот же). idle — у зрителя нет шагов (orderSteps): плашка — как вкладка (viewerStatus). ИИ ещё подбирает значения
-// (parsing) — «Обрабатывается»: ни действий, ни вкладок, кроме «Все», у заказа пока нет.
+// Плашка статуса: черновик — серая «Черновик» (чужой заказ клиента, foreign, черновиком не бывает); у возвращённого на
+// доработку — «Возвращён на доработку» вместо «Нужно действие» (тон тот же). idle — у зрителя нет шагов (orderSteps):
+// плашка — по ходу маркировки (viewerStatus). ИИ ещё подбирает значения (parsing) — «Обрабатывается»: действий у заказа пока нет.
 export function orderBadge(item: Order & Pick<MarkingFileSummary, 'remarks'>, foreign = false, idle = false): { tone: string; label: string } {
   if (item.parsing) return { tone: 'info', label: 'Обрабатывается' }
   if (!foreign && orderDraft(item)) return { tone: '', label: 'Черновик' }
@@ -130,7 +131,7 @@ export function pageOrder(rows: MarkingRow[], sent: boolean, returnedAt: string 
   return {
     rows: rows.length, ready: rows.length - waiting, waiting, sent: sent ? rows.length : 0,
     processing: stage('processing'), received: stage('received'), rejected: stage('rejected'), returnedAt, remarks,
-    applied: 0, shipped: 0, accepted: 0, importer: 0, circulated: 0, handed: 0,
+    applied: 0, shipped: 0, direct: 0, accepted: 0, importer: 0, circulated: 0, handed: 0,
   }
 }
 
@@ -156,8 +157,9 @@ export function orderAttention(item: Pick<MarkingFileSummary, 'waiting' | 'ask' 
 // Кто смотрит список.
 export type Viewer = Pick<User, 'id' | 'role'>
 
-// Поля заказа для orderSteps: строка списка или заказ страницы.
-type Stepped = Order & Pick<MarkingFileSummary, 'ask' | 'remarks' | 'createdBy' | 'importerId' | 'marksOpened' | 'clientNoLogin'>
+// Поля заказа для orderSteps: строка списка или заказ страницы (ей необязательные поля известны не все: нет — 0 и false).
+type Stepped = Order & Pick<MarkingFileSummary, 'ask' | 'remarks' | 'createdBy' | 'clientId' | 'importerId' | 'marksOpened' | 'clientNoLogin'>
+  & Partial<Pick<MarkingFileSummary, 'importerWaiting' | 'toCirculate' | 'toHand' | 'importerActs' | 'clientWaiting' | 'checked'>>
 
 // Может ли зритель править таблицу (и ответить на вопросы): клиент и поставщик — свой неотправленный, импортёр — свой или
 // взятый и отправленный, прочие — свой, администратор — любой; пока файл обрабатывается (parsing) — никто.
@@ -168,46 +170,74 @@ function canEdit(item: Pick<Stepped, 'createdBy' | 'importerId' | 'sent' | 'pars
   return role === 'admin' || author || role === 'importer' && item.importerId === id && item.sent > 0
 }
 
+// Подсказка шагов, которые делаются не в заказе, а по накладным.
+const ACCEPTANCE_TIP = 'Делается в «Приёмке»'
+
 // Что с заказом делать сейчас именно этому человеку — по порядку работы; пусто — ход не его. Подписи вопросов, замечаний
 // и отказов — те же, что у плашек orderAttention. Владелец кодов — клиент или поставщик (чужих заказов в их списке нет, кроме
-// созданных для клиента сотрудником); за клиента без входа (clientNoLogin) коды наносит и отправляет сотрудник, который ведёт заказ.
-// Ввод в оборот и передача клиенту — не здесь: их импортёр делает по накладным в «Приёмке» (importerBill).
+// созданных для клиента сотрудником); в заказе, который создал импортёр (importerActs), — только он сам: отправляет логистике или сразу себе; за клиента без входа (clientNoLogin) коды наносит и отправляет администратор или автор заказа — импортёр, который чужой заказ только ведёт, с кодами не действует.
+// Дальше по цепочке: импортёр принимает коды от логистики, вводит в оборот и передаёт клиенту, клиент заказа принимает
+// переданное — всё по накладным в «Приёмке» (importerBill), о чём и говорит подсказка.
 export function orderSteps(item: Stepped, viewer: Viewer): { label: string; tip?: string; stage?: number }[] {
   if (item.parsing) return []
   const steps: { label: string; tip?: string; stage?: number }[] = []
   const owner = viewer.role === 'client' || viewer.role === 'supplier', edits = canEdit(item, viewer)
   if (edits) steps.push(...orderAttention({ ...item, aiSkipped: false }))
   if (item.createdBy === viewer.id && orderReturned(item)) steps.push({ label: 'Исправьте и отправьте снова' })
-  if (item.marksOpened && (owner || edits && item.clientNoLogin)) {
+  // Свой черновик без вопросов и замечаний: осталось проверить таблицу (непроверенную сервер на модерацию не примет) и
+  // отправить на модерацию — клиент и поставщик кнопкой заказа, модератор из меню «⋯». Администратор и импортёр свой заказ
+  // на модерацию не отправляют: маркировки получают сами.
+  // ponytail: «проверили, потом изменили» список не знает (признака в строке нет) — зовёт отправлять, заказ сам попросит «Проверить».
+  if (item.createdBy === viewer.id && viewer.role !== 'admin' && viewer.role !== 'importer' && item.rows > 0 && orderDraft(item) && item.waiting === 0 && item.remarks === 0)
+    steps.push({ label: item.checked ? 'Отправьте на модерацию' : 'Проверьте таблицу', stage: 1 })
+  const importerOwn = viewer.role === 'importer' && item.createdBy === viewer.id && item.clientId !== null
+  if (item.marksOpened && (importerOwn || !item.importerActs && (owner || edits && item.clientNoLogin && viewer.role !== 'importer'))) {
     if (item.received > item.applied) steps.push({ label: `Нанесите коды: ${item.received - item.applied}`, stage: 4 })
     // shipped — строки, ушедшие целиком: ушедшие частично (shippedPart) остаются в разнице.
-    if (item.applied > item.shipped) steps.push({ label: `Отправьте логистике: ${item.applied - item.shipped}`, stage: 5 })
+    if (item.applied > item.shipped) steps.push({ label: `${viewer.role === 'importer' ? 'Отправьте коды' : 'Отправьте логистике'}: ${item.applied - item.shipped}`, stage: 5 })
   }
+  const accepting = (label: string, count = 0, stage: number) => { if (count > 0) steps.push({ label: `${label}: ${count}`, tip: ACCEPTANCE_TIP, stage }) }
+  if (viewer.role === 'importer') {
+    accepting('Примите коды', item.importerWaiting, 7)
+    accepting('Введите в оборот', item.toCirculate, 8)
+    accepting('Передайте клиенту', item.toHand, 9)
+  }
+  if (viewer.role === 'client' && item.clientId === viewer.id) accepting('Примите коды', item.clientWaiting, 9)
   return steps
 }
 
 // Этапы, на которых сейчас ход зрителя, — по его шагам (orderSteps): в списке их ячейки жёлтые.
 export const stepStages = (item: Stepped, viewer: Viewer): number[] => orderSteps(item, viewer).flatMap(({ stage }) => stage ?? [])
 
-// Колонка «Внимание»: плашки-сведения и шаги зрителя, которых среди них нет. «Ждут ответа» (этап 0) в заказе, который ведёт
-// другой, не показывается: ответить нельзя; в своём и в свободном — видно.
-export function orderNotes(item: MarkingFileSummary, viewer: Viewer, foreign = false) {
-  if (item.parsing) return []
-  const own = canEdit(item, viewer) || item.createdBy === viewer.id || item.free
-  const chips = orderAttention(item, foreign).filter((chip) => own || chip.stage !== 0)
-  return [...chips, ...orderSteps(item, viewer).filter((step) => !chips.some((chip) => chip.label === step.label))]
+// Имя и число шага из его подписи: «Нанесите коды: 3» — «Нанесите коды» и 3; без числа («Исправьте и отправьте снова») — 1.
+// ponytail: разбор подписи; понадобится иное — отдавать имя и число из orderSteps отдельными полями.
+function stepParts(label: string) {
+  const [, name, count] = /^(.*?)(?:: (\d+))?$/.exec(label)!
+  return { name, count: count ? Number(count) : 1 }
 }
 
-// Вкладки списка. «Нужно действие» — есть шаг зрителя (orderSteps); остальные — по статусу, а заказ, где действие нужно не
-// от него, — по ходу маркировки. С «Маркировки получены» и «На модерации» шаг не спорит: заказ и там, и в «Нужно действие».
-export type OrderTab = 'all' | Exclude<OrderStatus, 'work'>
+// «Ваш ход» в шапке списка: шаги зрителя (orderSteps) по всем заказам списка, по порядку работы (шаг без этапа — после
+// вопросов; шаги одного этапа — по алфавиту, чтобы порядок не зависел от порядка заказов). count — сумма чисел шага по
+// заказам; у шага без числа — число заказов.
+export function turnSteps(items: Stepped[], viewer: Viewer): { name: string; count: number }[] {
+  const totals = new Map<string, { count: number; stage: number }>()
+  for (const item of items) for (const step of orderSteps(item, viewer)) {
+    const { name, count } = stepParts(step.label)
+    totals.set(name, { count: (totals.get(name)?.count ?? 0) + count, stage: step.stage ?? 1 })
+  }
+  return [...totals].sort(([nameA, a], [nameB, b]) => a.stage - b.stage || nameA.localeCompare(nameB, 'ru')).map(([name, { count }]) => ({ name, count }))
+}
 
-export function inOrderTab(item: MarkingFileSummary, tab: OrderTab, viewer: Viewer, foreign = false): boolean {
-  if (tab === 'all') return true
-  if (item.parsing) return false
-  const mine = orderSteps(item, viewer).length > 0
-  if (tab === 'action') return mine
-  return viewerStatus(item, foreign, !mine) === tab
+// Есть ли у зрителя в заказе шаг с таким именем — фильтр списка по плашке «Ваш ход».
+export const hasStep = (item: Stepped, viewer: Viewer, name: string) => orderSteps(item, viewer).some((step) => stepParts(step.label).name === name)
+
+// Колонка «Внимание»: плашки-сведения и шаги зрителя, которых среди них нет. «Ждут ответа» (этап 0) видит тот, кто может
+// ответить (canEdit), и все — в свободном заказе; автору отправленного заказа и в заказе, который ведёт другой, её нет.
+export function orderNotes(item: MarkingFileSummary, viewer: Viewer, foreign = false) {
+  if (item.parsing) return []
+  const own = canEdit(item, viewer) || item.free
+  const chips = orderAttention(item, foreign).filter((chip) => own || chip.stage !== 0)
+  return [...chips, ...orderSteps(item, viewer).filter((step) => !chips.some((chip) => chip.label === step.label))]
 }
 
 // Поиск по клиенту заказа и имени файла без учёта регистра, ё/е и неразрывных пробелов; пустой запрос — все.
@@ -221,29 +251,20 @@ export function orderMatches(item: Pick<MarkingFileSummary, 'name' | 'clientName
 // (кроме тех, где у каждой строки уже маркировка или отказ: брать в работу нечего), «Все».
 export type OrderScope = 'mine' | 'free' | 'all'
 
-type Scoped = Pick<MarkingFileSummary, 'createdBy' | 'importerId' | 'free' | 'holdsCodes' | 'rows' | 'received' | 'rejected'>
+type Scoped = Pick<MarkingFileSummary, 'createdBy' | 'importerId' | 'free' | 'holdsCodes' | 'importerWaiting' | 'rows' | 'received' | 'rejected'>
 
 export const orderTakeable = (item: Pick<Scoped, 'free' | 'rows' | 'received' | 'rejected'>) => item.free && !allMarked(item)
 
+// «Мои» — и заказ, коды которого ждут приёмки зрителя (importerWaiting): иначе шаг «Примите коды» был бы виден только во «Всех».
 export function orderInScope(item: Scoped, scope: OrderScope, userId: number): boolean {
   if (scope === 'free') return orderTakeable(item)
-  return scope === 'all' || item.createdBy === userId || item.importerId === userId || item.holdsCodes
+  return scope === 'all' || item.createdBy === userId || item.importerId === userId || item.holdsCodes || item.importerWaiting > 0
 }
 
 // Счётчики переключателя списков.
 export function scopeCounts(items: Scoped[], userId: number): Record<OrderScope, number> {
   const count = (scope: OrderScope) => items.filter((item) => orderInScope(item, scope, userId)).length
   return { mine: count('mine'), free: count('free'), all: items.length }
-}
-
-// Сводные цифры по заказам выбранного списка: число заказов во вкладках и сколько строк всего ждут ответа
-// зрителя (только в заказах, которые он может править).
-export function orderCounts(items: MarkingFileSummary[], viewer: Viewer, isForeign: (item: MarkingFileSummary) => boolean = () => false) {
-  const count = (tab: OrderTab) => items.filter((item) => inOrderTab(item, tab, viewer, isForeign(item))).length
-  return {
-    all: items.length, action: count('action'), done: count('done'), moderation: count('moderation'),
-    waiting: items.reduce((sum, item) => canEdit(item, viewer) ? sum + waitingRows(item) : sum, 0),
-  }
 }
 
 // Заказ в списке логиста. file — нет, если все его строки отклонены: такой заказ сервер в списке не отдаёт. bills — его
@@ -254,7 +275,7 @@ export type CargoOrder = {
   fileId: number; name: string; client: string; createdAt: string; file?: MarkingFileSummary
   bills: Shipment[]; senders: string[]
   rows: number; waiting: number; returned: number; sent: number; accepted: number; rejected: number
-  toSend: { index: number; sourceRow: number; count: number }[]
+  toSend: { sourceRow: number; count: number }[]
 }
 
 // Заказы логиста из его списка заказов, накладных и склада: ждущие приёмки — первыми, дальше — как отдал сервер.
@@ -294,7 +315,7 @@ export function cargoOrders(files: MarkingFileSummary[], shipments: Shipment[], 
       sent: own.filter((row) => row.sent > 0).length,
       accepted: own.filter((row) => row.accepted > 0).length,
       rejected: [...last].filter(([row, { states }]) => !waiting.has(row) && states.every((state) => state === 'rejected')).length,
-      toSend: own.filter((row) => row.atCargo > 0).map((row, index) => ({ index, sourceRow: row.sourceRow, count: row.atCargo })),
+      toSend: own.filter((row) => row.atCargo > 0).map((row) => ({ sourceRow: row.sourceRow, count: row.atCargo })),
     }
   })
   return [...orders.filter((order) => order.waiting > 0), ...orders.filter((order) => order.waiting === 0)]

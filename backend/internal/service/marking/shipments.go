@@ -25,7 +25,7 @@ import (
 const maxShipmentItems = MaxRows
 
 // ShippedRowsMessage — ответ 409, когда изменение удалило бы коды, переданные карго.
-const ShippedRowsMessage = "Часть кодов заказа передана логистике: менять статус этих строк, удалять их, менять лист или удалять заказ нельзя"
+const ShippedRowsMessage = "Часть кодов заказа уже отправлена: менять статус этих строк, удалять их, менять лист или удалять заказ нельзя"
 
 // Stock — склад клиента clientID (repository.MarkingStock: свободные коды открытых ему заказов и коды в передачах, в том
 // числе у заказов, уже закрытых) с наименованием, артикулом и размерным рядом строк из таблиц заказов
@@ -84,13 +84,18 @@ func (s *Service) Cargos(ctx context.Context) ([]repository.MarkingCargo, error)
 	return s.files.MarkingCargos(ctx)
 }
 
+// errProcessedOrder — импортёр ведёт заказ, который создал не он: он его только обрабатывает.
+const errProcessedOrder = "Этот заказ вы только обрабатываете: действия с его кодами вам недоступны"
+
 // ActingClient — от чьего имени (id клиента) пользователь userID с ролью role отмечает «Коды нанесены» и отправляет
 // логистике коды заказов fileIDs. Клиент и поставщик — всегда он сам, без запроса: заказ проверяет само действие по
 // владельцу кодов (MarkingFile.HolderID). Сотрудник — «за клиента»: заказ создал сотрудник, коды ведёт клиент заказа, а
-// войти сам он не может (ClientNoLogin); действует администратор, автор заказа или импортёр, за которым отправленный
-// заказ закреплён. Заказа нет или он чужой — repository.ErrNotFound; свой, но действовать за клиента нельзя (он входит
+// войти сам он не может (ClientNoLogin); действует администратор или автор заказа. Импортёр, за которым закреплён чужой
+// отправленный заказ, его только обрабатывает: с кодами не действует (ForbiddenError). Заказа нет или он чужой —
+// repository.ErrNotFound; свой, но действовать за клиента нельзя (он входит
 // сам, маркировки ему ещё не открыты), — ForbiddenError; заказов нет, слишком много или клиенты у них разные — ошибка
-// проверки. Вызывать до lockClient: замок — по id клиента.
+// проверки. Импортёр в заказе, который создал он сам, действует и за клиента, который входит: товар и коды у импортёра (клиент
+// тоже может, дважды те же коды не уйдут). Вызывать до lockClient: замок — по id клиента.
 func (s *Service) ActingClient(ctx context.Context, userID int64, role string, fileIDs []int64) (int64, error) {
 	if repository.OrderAuthorRole(role) {
 		return userID, nil
@@ -112,8 +117,10 @@ func (s *Service) ActingClient(ctx context.Context, userID int64, role string, f
 		switch {
 		case role != repository.RoleAdmin && access.Owner != userID && !leads:
 			return 0, repository.ErrNotFound
-		case repository.OrderAuthorRole(access.OwnerRole) || !access.ClientNoLogin:
+		case repository.OrderAuthorRole(access.OwnerRole) || !access.ClientNoLogin && !(role == repository.RoleImporter && access.Owner == userID):
 			return 0, &ForbiddenError{Message: "Коды этого заказа отмечает и отправляет логистике сам клиент"}
+		case role != repository.RoleAdmin && access.Owner != userID: // сюда доходит только импортёр, который ведёт чужой заказ
+			return 0, &ForbiddenError{Message: errProcessedOrder}
 		case access.Holder == nil:
 			return 0, &ForbiddenError{Message: "Маркировки ещё не открыты: у каждой строки должна быть маркировка или отказ"}
 		case client != 0 && *access.Holder != client:
@@ -194,8 +201,9 @@ type shipmentItemKey struct {
 // ошибка проверки; маркировки заказа клиенту не открыты или свободных кодов строки меньше count —
 // ConflictError (при нехватке — Short по всем таким позициям), ничего не записано. created — передача создана сейчас.
 // Передача — в виде для клиента (clientShipment). Отправки клиента идут по одной (lockClient) — с первой проверки до
-// ответа: ShipmentByKey дожидается идущей.
-func (s *Service) CreateShipment(ctx context.Context, clientID, cargoID int64, requestKey *string, items []repository.MarkingShipmentItem) (shipment repository.MarkingShipment, created bool, err error) {
+// ответа: ShipmentByKey дожидается идущей. direct — без логистики, сразу в приёмку импортёра cargoID
+// (repository.CreateMarkingDirectShipment): это он сам, проверяет вызывающий; остальные правила те же.
+func (s *Service) CreateShipment(ctx context.Context, clientID, cargoID int64, direct bool, requestKey *string, items []repository.MarkingShipmentItem) (shipment repository.MarkingShipment, created bool, err error) {
 	// Все пути ответа (создание, повтор по ключу, одновременный повтор) — через clientShipment; проверки внутри видят
 	// настоящий cargo_id.
 	defer func() { shipment = clientShipment(shipment) }()
@@ -214,9 +222,13 @@ func (s *Service) CreateShipment(ctx context.Context, clientID, cargoID int64, r
 			return shipment, false, err
 		}
 	}
+	role, create := repository.RoleCargo, s.files.CreateMarkingShipment
+	if direct {
+		role, create = repository.RoleImporter, s.files.CreateMarkingDirectShipment
+	}
 	cargo, err := s.files.UserByID(ctx, cargoID)
 	switch {
-	case errors.Is(err, repository.ErrNotFound) || err == nil && (cargo.Role != repository.RoleCargo || cargo.DisabledAt != nil):
+	case errors.Is(err, repository.ErrNotFound) || err == nil && (cargo.Role != role || cargo.DisabledAt != nil):
 		return repository.MarkingShipment{}, false, &service.ValidationError{Field: "cargoId", Message: "Выберите логистику"}
 	case err != nil:
 		return repository.MarkingShipment{}, false, err
@@ -224,11 +236,11 @@ func (s *Service) CreateShipment(ctx context.Context, clientID, cargoID int64, r
 	if err := s.shipmentSnapshot(ctx, clientID, items); err != nil {
 		return repository.MarkingShipment{}, false, err
 	}
-	id, err := s.files.CreateMarkingShipment(ctx, clientID, cargoID, key, items)
+	id, err := create(ctx, clientID, cargoID, key, items)
 	var short *repository.MarkingStockShortError
 	switch {
-	case errors.Is(err, repository.ErrMarkingCargoGone):
-		// Карго отключили, удалили или сменили ему роль после проверки выше.
+	case errors.Is(err, repository.ErrMarkingCargoGone) || errors.Is(err, repository.ErrMarkingImporterGone):
+		// Получателя отключили, удалили или сменили ему роль после проверки выше.
 		return repository.MarkingShipment{}, false, &service.ValidationError{Field: "cargoId", Message: "Выберите логистику"}
 	case errors.As(err, &short):
 		return repository.MarkingShipment{}, false, &ConflictError{Message: "На складе меньше кодов, чем вы отправляете", Short: short.Short}
@@ -573,10 +585,11 @@ func OrderShipment(shipment repository.MarkingShipment, files []int64) (reposito
 }
 
 // clientShipment — передача для ответа клиенту: у удалённого карго (CargoDeleted) cargo_id — администратор-наследник,
-// его id клиенту не отдаётся (0; имя — сохранённое имя удалённого карго, уже в запросе). Только для ответа: проверки
+// его id клиенту не отдаётся (0; имя — сохранённое имя удалённого карго, уже в запросе); у передачи без логистики (DirectID)
+// логиста нет — тоже 0. Только для ответа: проверки
 // работают с настоящим cargo_id.
 func clientShipment(shipment repository.MarkingShipment) repository.MarkingShipment {
-	if shipment.CargoDeleted {
+	if shipment.CargoDeleted || shipment.DirectID != nil {
 		shipment.CargoID = 0
 	}
 	return shipment
@@ -1018,6 +1031,9 @@ func (s *Service) ShipmentWaybillXLSX(ctx context.Context, id, userID int64) ([]
 		cellErr = errors.Join(cellErr, err)
 	}
 
+	if shipment.DirectID != nil {
+		id = *shipment.DirectID // без логистики — номер, который видит импортёр в «Приёмке»
+	}
 	put(sheet, 1, 1, fmt.Sprintf("Накладная № %d от %s", id, shipment.CreatedAt.In(waybillZone).Format("02.01.2006")), boldText)
 	cargo := shipment.CargoName
 	if shipment.CargoDeleted {

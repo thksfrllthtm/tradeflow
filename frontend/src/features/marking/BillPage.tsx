@@ -1,4 +1,5 @@
 import { ReactNode, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
 import { Button } from '@/shared/components/Button/Button'
 import { ConfirmOptions, useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
@@ -13,6 +14,7 @@ import { MissingBoxesDialog } from './MissingBoxesDialog'
 import { Bill, BillRows, RowBoxes, ShipmentItem, ShipmentStatus, itemState } from './shipmentsApi'
 import { ShipmentBadge, partialLabel } from './stock/ShipmentBadge'
 import { codesText, itemCountText, missingText, rowsText, stockKey } from './stock/stockModel'
+import { navigate } from '@/shared/router/router'
 import '@/shared/styles/list-page.css'
 import './MarkingPage.css'
 
@@ -32,18 +34,18 @@ export type DecisionSide = {
   // Получатель — импортёр: после приёмки вводит коды накладной в оборот и передаёт их клиенту (importerBill).
   importer?: boolean
 }
-// undoable — приёмку ещё можно отменить, progress — где принятые коды (накладная импортёру).
-export type DecisionBill = SteppedBill & { undoable?: boolean }
+// direct — импортёр передал коды себе сам, без логистики; undoable — приёмку ещё можно отменить, progress — где принятые коды (накладная импортёру).
+export type DecisionBill = SteppedBill & { undoable?: boolean; direct?: boolean }
 
 // Что делают с накладной: шаг (sent — «Принять»), «Приехало не всё», «Отклонить» или «Отменить приёмку». Acting — что и с какой
-// накладной идёт сейчас: одно на всю «Приёмку» (AcceptancePage), пока идёт — недоступны кнопки и таблицы, и страницы накладной.
+// накладной идёт сейчас: одно на всю «Приёмку» (AcceptancePage), пока идёт — недоступны кнопки страницы любой накладной.
 export type Action = NextStep | 'missing' | 'reject' | 'undo'
 export type Acting = { id: number; kind: Action } | null
 // Выполнить действие run с накладной id; после него накладные перечитаны.
 export type Act = (id: number, kind: Action, run: () => Promise<unknown>) => Promise<void>
 
-// Вопрос перед «Принять» — один и тот же в таблице «Приёмки» и на странице накладной.
-export const acceptQuestion = (bill: Bill): ConfirmOptions => ({
+// Вопрос перед «Принять».
+const acceptQuestion = (bill: Bill): ConfirmOptions => ({
   title: `Принять накладную № ${bill.id}?`, action: 'Принять',
   text: `${rowsText(bill.items.length)}, ${codesText(bill.codeCount)}. Если приехало не всё — выберите в накладной «Приехало не всё».`,
 })
@@ -65,7 +67,7 @@ export function focusLost() {
 // мог уйти в список, а отправитель — забрать накладную.
 // Окна закрываются только после ответа «готово»: при ошибке введённое остаётся в них.
 // Накладная решилась или продвинулась на глазах — нажатой кнопки больше нет: фокус на страницу накладной, итог (DONE) — диктору.
-function BillDecision({ side: { api }, bill, step, acting, act, error, setError }: { side: DecisionSide; bill: DecisionBill; step: ImporterStep | null; acting: Acting; act: Act; error: string; setError: (text: string) => void }) {
+function BillDecision({ side: { api }, bill, back, step, acting, act, error, setError }: { side: DecisionSide; bill: DecisionBill; back: string; step: ImporterStep | null; acting: Acting; act: Act; error: string; setError: (text: string) => void }) {
   const ask = useConfirm()
   const locked = acting !== null
   // Спиннер — у нажатой кнопки этой накладной.
@@ -97,6 +99,17 @@ function BillDecision({ side: { api }, bill, step, acting, act, error, setError 
     if (await ask(acceptQuestion(bill))) await decide('sent', () => api.accept(bill.id, bill.codeCount))
   }
   async function undo() {
+    // Без логистики отменённой накладной больше нет — в список (если за время запроса не ушли на другую страницу).
+    // flushSync — переход закончен до итога действия: иначе «Приёмка», стирая прежний итог, сотрёт и новый.
+    if (bill.direct) {
+      if (api.undo && await ask({ title: `Вернуть накладную № ${bill.id} в заказ?`, action: 'Вернуть в заказ',
+        text: 'Накладной не станет, коды снова можно будет отправить из заказа.' })) await decide('undo', async () => {
+        const here = window.location.href
+        await api.undo!(bill.id)
+        if (window.location.href === here) flushSync(() => navigate(back, { replace: true, search: true }))
+      })
+      return
+    }
     if (api.undo && await ask({ title: `Отменить приёмку накладной № ${bill.id}?`, action: 'Отменить приёмку', cancel: 'Не отменять',
       text: 'Накладная снова будет ждать вашего решения.' })) await decide('undo', () => api.undo!(bill.id))
   }
@@ -112,7 +125,7 @@ function BillDecision({ side: { api }, bill, step, acting, act, error, setError 
       <Button variant="secondary" loading={busy === 'reject'} disabled={locked} onClick={() => setRejecting(true)}>Отклонить</Button>
       <Button loading={busy === 'sent'} disabled={locked} onClick={() => void accept()}>Принять</Button>
     </>}
-    {bill.status === 'accepted' && bill.undoable && api.undo && <Button variant="secondary" loading={busy === 'undo'} disabled={locked} onClick={() => void undo()}>Отменить приёмку</Button>}
+    {bill.status === 'accepted' && bill.undoable && api.undo && <Button variant="secondary" loading={busy === 'undo'} disabled={locked} onClick={() => void undo()}>{bill.direct ? 'Вернуть в заказ' : 'Отменить приёмку'}</Button>}
     {/* key — у каждого шага своя кнопка: второе нажатие подряд не попадёт на следующий шаг. */}
     {(step === 'circulate' || step === 'handover') && <Button key={step} loading={busy === step} disabled={locked} onClick={() => void next(step)}>{NEXT_LABELS[step]}</Button>}
     {rejecting && waiting && <RejectDialog title="Отклонить передачу" busy={busy === 'reject'} onCancel={() => { if (!locked) setRejecting(false) }}
@@ -230,8 +243,8 @@ export function BillPage({ bill, kind, back, decision, acting, act, error, setEr
         </>}
       </nav>
       <div className="mk-head-actions">
-        {status !== 'sent' && <ShipmentBadge status={state?.status ?? status} items={items} label={state?.label} />}
-        {decision && <BillDecision side={decision} bill={bill} step={step} acting={acting} act={act} error={error} setError={setError} />}
+        {status !== 'sent' && <ShipmentBadge status={state?.status ?? status} items={items} label={state?.label} tone={state?.tone} />}
+        {decision && <BillDecision side={decision} bill={bill} back={back} step={step} acting={acting} act={act} error={error} setError={setError} />}
       </div>
     </header>
     {children}

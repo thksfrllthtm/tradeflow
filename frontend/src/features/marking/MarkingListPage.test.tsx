@@ -19,6 +19,7 @@ vi.mock('./CargoOrders', () => ({ CargoOrders: () => <p>Заказы логис�
 
 const admin: User = { id: 7, name: 'Админ', email: 'admin@example.com', role: 'admin' }
 const importer: User = { ...admin, role: 'importer' }
+const moderator: User = { ...admin, role: 'moderator' }
 
 const files = vi.mocked(markingApi.files)
 const createFile = vi.mocked(markingApi.createFile)
@@ -41,7 +42,7 @@ const local = (...parts: [number, number, number, number, number]) => new Date(.
 const summary = (extra: Partial<MarkingFileSummary> & { id: number; name: string }): MarkingFileSummary => ({
   sheet: '', rows: 1, ready: 1, waiting: Math.max(0, (extra.rows ?? 1) - (extra.ready ?? 1)), ask: 0, checked: false, remarks: 0, checkedRows: 0, sent: 0, processing: 0, received: 0,
   rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Создатель', clientId: 3, clientName: 'Alina', createdAt: local(2026, 10, 28, 10, 0), updatedAt: '', aiSkipped: false,
-  shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, importerId: null, importerName: '', free: false, marksOpened: false, clientWaiting: 0, clientNoLogin: false, ...extra,
+  shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, importerId: null, importerName: '', free: false, marksOpened: false, clientWaiting: 0, clientNoLogin: false, direct: 0, importerWaiting: 0, toCirculate: 0, toHand: 0, importerActs: false, ...extra,
 })
 
 // Новые сверху: нужно действие; в работе; на модерации; маркировки получены (прошлый год, клиента нет).
@@ -86,14 +87,15 @@ const row = (name: string) => screen.getByRole('link', { name }).closest('tr') a
 // Имена файлов в строках таблицы по порядку; пустая таблица — текст строки.
 const bodyRows = () => [...document.querySelectorAll('tbody tr')].map((tr) => tr.querySelector('a')?.textContent ?? tr.textContent)
 const numbers = () => [...document.querySelectorAll('tbody td.mkl-num-col')].map((td) => td.textContent)
-// Вкладки статусов (Segmented «Заказы») и переключатель списков «Мои / Свободные / Все» (импортеру и администратору).
-const statusTabs = () => screen.getByRole('radiogroup', { name: 'Заказы' })
-const tabs = () => within(statusTabs()).getAllByRole('radio').map((radio) => radio.textContent)
-const scopeGroup = () => screen.queryByRole('radiogroup', { name: 'Списки заказов' })
-const scopes = () => within(scopeGroup() as HTMLElement).getAllByRole('radio').map((radio) => radio.textContent)
-const scope = (name: string) => within(scopeGroup() as HTMLElement).getByRole('radio', { name: new RegExp(`^${name}`) })
+// Выбор списка («Мои заказы», «Свободные», «Все заказы») — администратору и импортёру; плашки «Ваш ход» — всем.
+const scopeSelect = () => screen.queryByRole('combobox', { name: 'Список заказов' }) as HTMLSelectElement | null
+const chooseScope = (user: ReturnType<typeof userEvent.setup>, name: string) => user.selectOptions(scopeSelect() as HTMLSelectElement, name)
+const turnGroup = () => screen.queryByRole('group', { name: 'Ваш ход' })
+const chips = () => within(turnGroup() as HTMLElement).queryAllByRole('button').map((button) => button.textContent)
+const chip = (name: string) => within(turnGroup() as HTMLElement).getByRole('button', { name: new RegExp(`^${name}: \\d+$`) })
+const NOTHING = 'Здесь от вас ничего не нужно'
+const shownText = () => screen.getByText(/^Показано/).textContent
 const importerCell = (name: string) => row(name).querySelector('td.mkl-importer-col') as HTMLElement
-const waiting = () => { const cell = document.querySelector('.mkl-waiting'); return [cell?.textContent, cell?.querySelector('b')?.className ?? ''] }
 // Восемь ячеек этапов: «число процент» каждой и подсказки полосок.
 const stageCells = (name: string) => [...row(name).querySelectorAll('td.mkl-stage-col')].map((td) => `${td.querySelector('.mkl-stage-done')?.textContent} ${td.querySelector('.mkl-stage-pct')?.textContent}`)
 const stageTips = (name: string) => within(row(name)).getAllByRole('progressbar').map((bar) => bar.getAttribute('data-tip'))
@@ -137,7 +139,7 @@ describe('MarkingListPage', () => {
       expect(screen.queryByRole('alert')).toBeNull()
     })
 
-    it('пусто — та же таблица со вкладками, поиском и кнопкой, без строк; файл из кнопки уходит на разбор с клиентом', async () => {
+    it('пусто — та же таблица с выбором списка, поиском и кнопкой, без строк; файл из кнопки уходит на разбор с клиентом', async () => {
       files.mockResolvedValue([])
       createFile.mockReturnValue(new Promise(() => undefined))
       const user = userEvent.setup()
@@ -146,10 +148,11 @@ describe('MarkingListPage', () => {
 
       expect(await screen.findByText('Заказов пока нет')).toBeTruthy()
       expect(screen.getByRole('table')).toBeTruthy()
-      expect(screen.getByRole('radiogroup', { name: 'Заказы' })).toBeTruthy()
+      expect(scopeSelect()?.value).toBe('all')
+      expect(turnGroup()?.textContent).toBe(NOTHING)
       expect(screen.getByLabelText('Поиск заказов')).toBeTruthy()
       expect(screen.queryByText('Перетащите Excel поставщика сюда')).toBeNull()
-      expect(screen.getByRole('button', { name: 'Создать заказ на маркировку' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Создать заказ' })).toBeTruthy()
       const upload = excel()
       await user.upload(fileInput(), upload)
       await chooseClient(user)
@@ -169,40 +172,198 @@ describe('MarkingListPage', () => {
     })
   })
 
-  describe('строк ждут ответа', () => {
-    it('в шапке карточки, по всем заказам списка (сумма rows − ready); полосы цифр над таблицей нет', async () => {
-      const { user } = await openList()
+  describe('«Ваш ход»', () => {
+    const sent = { rows: 10, ready: 10, sent: 10, createdBy: 3 }
+    // У администратора: нанести и отправить за клиента без входа, свой возвращённый, два заказа с вопросами, один — без шагов.
+    const work = (): MarkingFileSummary[] => [
+      summary({ id: 5, name: 'коды.xlsx', ...sent, received: 10, applied: 4, marksOpened: true, clientNoLogin: true }),
+      summary({ id: 4, name: 'возврат.xlsx', returnedAt: local(2026, 10, 28, 12, 0) }),
+      summary({ id: 3, name: 'вопросы.xlsx', rows: 10, ready: 7, remarks: 1 }),
+      summary({ id: 2, name: 'ещё вопросы.xlsx', ...sent, waiting: 2 }),
+      summary({ id: 1, name: 'без дела.xlsx', ...sent }),
+    ]
+    const all = ['коды.xlsx', 'возврат.xlsx', 'вопросы.xlsx', 'ещё вопросы.xlsx', 'без дела.xlsx']
+    const pressed = () => within(turnGroup() as HTMLElement).getAllByRole('button', { pressed: true }).map((button) => button.textContent)
+    const nonePressed = () => within(turnGroup() as HTMLElement).queryAllByRole('button', { pressed: true })
 
-      expect(waiting()).toEqual(['33 строки ждут ответа', 'error'])
-      expect(document.querySelector('.mkl-card-head .mkl-waiting')).not.toBeNull()
-      expect(document.querySelector('.mkl-totals')).toBeNull()
-      // Вкладка и поиск цифру не меняют.
-      await user.click(screen.getByRole('radio', { name: /^На модерации/ }))
-      await user.type(screen.getByRole('searchbox', { name: 'Поиск заказов' }), 'обувь')
-      expect(waiting()[0]).toBe('33 строки ждут ответа')
+    it('администратор: число шага — сумма по заказам, у шага без числа — число заказов; порядок — по этапам работы', async () => {
+      files.mockResolvedValue(work())
+      const { user } = await openList(admin, 'коды.xlsx')
+
+      const steps = ['Ждут ответа: 5', 'Замечаний: 1', 'Исправьте и отправьте снова: 1', 'Нанесите коды: 6', 'Отправьте логистике: 4']
+      expect(chips()).toEqual(steps)
+      expect(turnGroup()?.closest('.mkl-card-head')).not.toBeNull()
+      expect(within(turnGroup() as HTMLElement).getByText('Ваш ход')).toBeTruthy()
+      expect(chip('Ждут ответа').className).toBe('chip-button warn')
+      expect(screen.queryByText(NOTHING)).toBeNull()
+      // Поиск числа не меняет.
+      await user.type(screen.getByRole('searchbox', { name: 'Поиск заказов' }), 'без дела')
+      expect(bodyRows()).toEqual(['без дела.xlsx'])
+      expect(chips()).toEqual(steps)
     })
 
-    it('нечего делать — цифра без цвета ошибки', async () => {
-      files.mockResolvedValue([summary({ id: 1, name: 'один.xlsx' })])
-      await openList(admin, 'один.xlsx')
+    it('импортёр: шаги «Приёмки» — суммой по его заказам, вопросы — первыми', async () => {
+      files.mockResolvedValue([
+        summary({ id: 4, name: 'передать.xlsx', ...sent, importerId: 9, holdsCodes: true, toCirculate: 1, toHand: 2 }),
+        summary({ id: 3, name: 'принять.xlsx', ...sent, importerId: 7, importerWaiting: 4, toCirculate: 3 }),
+        summary({ id: 2, name: 'вопросы.xlsx', ...sent, importerId: 7, waiting: 2 }),
+        summary({ id: 1, name: 'чужой.xlsx', ...sent, importerId: 9, waiting: 5 }),
+      ])
+      const { user } = await openList(importer, 'принять.xlsx')
 
-      expect(waiting()).toEqual(['0 строк ждут ответа', ''])
+      expect(chips()).toEqual(['Ждут ответа: 2', 'Примите коды: 4', 'Введите в оборот: 4', 'Передайте клиенту: 2'])
+      await user.click(chip('Введите в оборот'))
+      expect(bodyRows()).toEqual(['передать.xlsx', 'принять.xlsx'])
     })
 
-    it('«строка ждёт» / «строки ждут» / «строк ждут» — по числу', async () => {
-      files.mockResolvedValue([summary({ id: 1, name: 'один.xlsx', rows: 2, ready: 1 })])
-      await openList(admin, 'один.xlsx')
-      expect(waiting()[0]).toBe('1 строка ждёт ответа')
-      cleanup()
+    // Зритель — 3: свои заказы (на вопросы отправленного отвечает только модератор) и заказ сотрудника, где он клиент.
+    const owned = (): MarkingFileSummary[] => [
+      summary({ id: 5, name: 'коды.xlsx', ...sent, received: 10, applied: 4, marksOpened: true }),
+      summary({ id: 4, name: 'вопросы.xlsx', createdBy: 3, rows: 10, ready: 7, remarks: 1 }),
+      summary({ id: 3, name: 'ещё вопросы.xlsx', createdBy: 3, rows: 5, ready: 3 }),
+      summary({ id: 2, name: 'отправлен.xlsx', ...sent, waiting: 2, free: true }),
+      summary({ id: 1, name: 'сотрудника.xlsx', createdBy: 8, rows: 10, ready: 8, remarks: 1, clientWaiting: 2 }),
+      summary({ id: 6, name: 'черновик.xlsx', createdBy: 3, checked: true }),
+    ]
+    const ownSteps: [string, string[]][] = [
+      ['Ждут ответа: 5', ['вопросы.xlsx', 'ещё вопросы.xlsx']], ['Замечаний: 1', ['вопросы.xlsx']], ['Отправьте на модерацию: 1', ['черновик.xlsx']], ['Нанесите коды: 6', ['коды.xlsx']], ['Отправьте логистике: 4', ['коды.xlsx']],
+    ]
+    it.each<[string, User['role'], [string, string[]][]]>([
+      ['клиент: и «Примите коды»', 'client', [...ownSteps, ['Примите коды: 2', ['сотрудника.xlsx']]]],
+      ['поставщик', 'supplier', ownSteps],
+      ['модератор: коды клиента — не его ход', 'moderator', [
+        ['Ждут ответа: 7', ['вопросы.xlsx', 'ещё вопросы.xlsx', 'отправлен.xlsx']], ['Замечаний: 1', ['вопросы.xlsx']], ['Отправьте на модерацию: 1', ['черновик.xlsx']],
+      ]],
+    ])('%s: шаги по всем его заказам, нажатие фильтрует; ни выбора списка, ни «Свободных заказов»', async (_, role, expected) => {
+      files.mockResolvedValue(owned())
+      const { user } = await openList({ ...admin, id: 3, role }, 'коды.xlsx')
+      const everything = ['коды.xlsx', 'вопросы.xlsx', 'ещё вопросы.xlsx', 'отправлен.xlsx', 'сотрудника.xlsx', 'черновик.xlsx']
 
-      files.mockResolvedValue([summary({ id: 1, name: 'один.xlsx', rows: 5, ready: 1 })])
-      await openList(admin, 'один.xlsx')
-      expect(waiting()[0]).toBe('4 строки ждут ответа')
-      cleanup()
+      expect(chips()).toEqual(expected.map(([label]) => label))
+      expect(scopeSelect()).toBeNull()
+      expect(bodyRows()).toEqual(everything)
+      for (const [label, names] of expected) {
+        await user.click(screen.getByRole('button', { name: label }))
+        expect(pressed()).toEqual([label])
+        expect(bodyRows()).toEqual(names)
+        expect(shownText()).toBe(`Показано ${names.length} из ${names.length}`)
+      }
+      await user.click(screen.getByRole('button', { name: expected[expected.length - 1][0] }))
+      expect(nonePressed()).toEqual([])
+      expect(bodyRows()).toEqual(everything)
+      expect(shownText()).toBe('Показано 6 из 6')
+    })
 
-      files.mockResolvedValue([summary({ id: 1, name: 'один.xlsx', rows: 11, ready: 0 })])
-      await openList(admin, 'один.xlsx')
-      expect(waiting()[0]).toBe('11 строк ждут ответа')
+    it('нажатие оставляет заказы с этим шагом, другая плашка — заменяет, повторное нажатие — снимает', async () => {
+      files.mockResolvedValue(work())
+      const { user } = await openList(admin, 'коды.xlsx')
+      expect(nonePressed()).toEqual([])
+      expect(shownText()).toBe('Показано 5 из 5')
+
+      await user.click(chip('Ждут ответа'))
+      expect(bodyRows()).toEqual(['вопросы.xlsx', 'ещё вопросы.xlsx'])
+      expect(numbers()).toEqual(['1', '2'])
+      expect(shownText()).toBe('Показано 2 из 2')
+      expect(pressed()).toEqual(['Ждут ответа: 5'])
+      expect(chip('Ждут ответа').className).toBe('chip-button warn active')
+
+      await user.click(chip('Исправьте и отправьте снова'))
+      expect(bodyRows()).toEqual(['возврат.xlsx'])
+      expect(pressed()).toEqual(['Исправьте и отправьте снова: 1'])
+
+      await user.click(chip('Исправьте и отправьте снова'))
+      expect(bodyRows()).toEqual(all)
+      expect(shownText()).toBe('Показано 5 из 5')
+      expect(nonePressed()).toEqual([])
+    })
+
+    it('шаг и поиск — вместе; шаг — внутри выбранного списка', async () => {
+      files.mockResolvedValue(work())
+      const { user } = await openList(admin, 'коды.xlsx')
+
+      await user.click(chip('Ждут ответа'))
+      await user.type(screen.getByRole('searchbox', { name: 'Поиск заказов' }), 'ещё')
+      expect(bodyRows()).toEqual(['ещё вопросы.xlsx'])
+      await user.clear(screen.getByRole('searchbox', { name: 'Поиск заказов' }))
+      await chooseScope(user, 'Мои заказы')
+      expect(chips()).toEqual(['Ждут ответа: 3', 'Замечаний: 1', 'Исправьте и отправьте снова: 1'])
+      expect(bodyRows()).toEqual(['вопросы.xlsx'])
+    })
+
+    it('плашка — на первую страницу: выбор шага, снятие и «Свободные заказы»', async () => {
+      files.mockResolvedValue(many(30).map((item) => ({ ...item, ready: 0, waiting: 1, sent: 1, createdBy: 3, free: true })))
+      const { user } = await openList(admin, 'Заказ 30.xlsx')
+
+      for (const name of ['Ждут ответа', 'Ждут ответа', 'Свободные заказы']) {
+        await user.click(screen.getByRole('button', { name: '2' }))
+        expect(numbers()[0]).toBe('26')
+        await user.click(chip(name))
+        expect(numbers()[0]).toBe('1')
+      }
+    })
+
+    it('выбранного шага после перечитывания списка больше нет — фильтр снят', async () => {
+      files.mockResolvedValue(work())
+      const { user } = await openList(admin, 'коды.xlsx')
+      await user.click(chip('Исправьте и отправьте снова'))
+      expect(bodyRows()).toEqual(['возврат.xlsx'])
+      files.mockResolvedValue(work().filter((item) => item.id !== 4))
+
+      await user.click(within(row('возврат.xlsx')).getByRole('button', { name: 'Удалить заказ' }))
+      await user.click(within(screen.getByRole('dialog', { name: 'Удалить заказ?' })).getByRole('button', { name: 'Удалить заказ' }))
+
+      expect(await screen.findByRole('link', { name: 'коды.xlsx' })).toBeTruthy()
+      expect(bodyRows()).toEqual(['коды.xlsx', 'вопросы.xlsx', 'ещё вопросы.xlsx', 'без дела.xlsx'])
+      expect(chips()).toEqual(['Ждут ответа: 5', 'Замечаний: 1', 'Нанесите коды: 6', 'Отправьте логистике: 4'])
+      expect(nonePressed()).toEqual([])
+    })
+
+    it('«Свободные заказы: N» — последней: открывает список «Свободные» и снимает выбранный шаг; в нём самом плашки нет', async () => {
+      files.mockResolvedValue([...work(), summary({ id: 7, name: 'свободен.xlsx', ...sent, free: true, waiting: 1 }), summary({ id: 6, name: 'свободен без вопросов.xlsx', ...sent, free: true })])
+      const { user } = await openList(admin, 'коды.xlsx')
+      expect(chips().at(-1)).toBe('Свободные заказы: 2')
+      await user.click(chip('Ждут ответа'))
+
+      await user.click(chip('Свободные заказы'))
+
+      expect(scopeSelect()?.value).toBe('free')
+      expect(bodyRows()).toEqual(['свободен.xlsx', 'свободен без вопросов.xlsx'])
+      expect(chips()).toEqual(['Ждут ответа: 1'])
+      expect(nonePressed()).toEqual([])
+    })
+
+    it('снятый сменой списка шаг сам не возвращается: во «Всех» снова все заказы, плашка не нажата', async () => {
+      files.mockResolvedValue(work())
+      const { user } = await openList(admin, 'коды.xlsx')
+      const all = bodyRows()
+      await user.click(chip('Нанесите коды'))
+      expect(bodyRows().length).toBeLessThan(all.length)
+
+      await chooseScope(user, 'Мои заказы')
+      await chooseScope(user, 'Все заказы')
+
+      expect(nonePressed()).toEqual([])
+      expect(bodyRows()).toEqual(all)
+    })
+
+    it('ни шагов, ни свободных — «Здесь от вас ничего не нужно» без заголовка и плашек', async () => {
+      files.mockResolvedValue([summary({ id: 1, name: 'без дела.xlsx', sent: 1 })])
+      for (const role of ['admin', 'importer', 'moderator', 'client', 'supplier'] as const) {
+        await openList({ ...admin, role }, 'без дела.xlsx')
+        expect(turnGroup()?.textContent).toBe(NOTHING)
+        expect(turnGroup()?.querySelector('.mkl-turn-none')).not.toBeNull()
+        expect(chips()).toEqual([])
+        cleanup()
+      }
+    })
+
+    it.each<[User['role'], boolean]>([['admin', true], ['importer', true], ['moderator', false], ['client', false], ['supplier', false]])('%s: «Ваш ход» и «Создать заказ», выбор списка — только администратору и импортёру; вкладок и подзаголовка нет', async (role, select) => {
+      await openList({ ...admin, role })
+
+      expect([turnGroup() !== null, scopeSelect() !== null]).toEqual([true, select])
+      expect(screen.getByRole('button', { name: 'Создать заказ' })).toBeTruthy()
+      expect(screen.queryByRole('radiogroup')).toBeNull()
+      expect(screen.queryByText(/m-ark\.asia/)).toBeNull()
     })
   })
 
@@ -322,16 +483,15 @@ describe('MarkingListPage', () => {
       expect(row('получен.xlsx').querySelector('td.mkl-state-col')?.textContent).toBe('Маркировки получены')
     })
 
-    it('возвращённый на доработку: плашка «Возвращён на доработку», заказ во вкладке и сводке «Нужно действие»', async () => {
+    it('возвращённый на доработку: плашка «Возвращён на доработку», плашка «Ваш ход» его находит', async () => {
       files.mockResolvedValue([...list().slice(0, 2), summary({ id: 20, name: 'возвращён.xlsx', rows: 5, ready: 5, checkedRows: 5, returnedAt: local(2026, 10, 28, 12, 0) })])
-      const { user } = await openList()
+      const { user } = await openList(moderator)
 
       const badge = row('возвращён.xlsx').querySelector('td.mkl-state-col .badge') as HTMLElement
       expect([badge.className, badge.textContent]).toEqual(['badge warn', 'Возвращён на доработку'])
       expect(stageTips('возвращён.xlsx')[1]).toBe('Модерировано: 0 из 5 строк · возвращён на доработку')
-      expect(tabs()[1]).toBe('Нужно действие2')
-      await user.click(screen.getByRole('radio', { name: /^Нужно действие/ }))
-      expect(bodyRows()).toEqual(['заказ.xlsx', 'возвращён.xlsx'])
+      await user.click(chip('Исправьте и отправьте снова'))
+      expect(bodyRows()).toEqual(['возвращён.xlsx'])
     })
 
     it('отправленный заказ с вопросами глазами импортера: вопросы — в «Внимании», не в подсказках этапов', async () => {
@@ -344,12 +504,12 @@ describe('MarkingListPage', () => {
       expect(row('клиент.xlsx').querySelector('td.mkl-state-col .badge')?.textContent).toBe('Нужно действие')
     })
 
-    it('«Коды получены» из received, «Коды создаются» — на обработке и с кодами, плашка «Отклонено: N» и вкладка «Нужно действие»', async () => {
+    it('«Коды получены» из received, «Коды создаются» — на обработке и с кодами, «Отклонено: N» — во «Внимании» и в «Ваш ход»', async () => {
       const sent = { rows: 10, ready: 10, checkedRows: 10, sent: 10 }
       files.mockResolvedValue([...list().slice(0, 2),
         summary({ id: 40, name: 'коды.xlsx', ...sent, received: 6, processing: 2, rejected: 2 }),
         summary({ id: 41, name: 'в обработке.xlsx', ...sent, received: 3, processing: 7 })])
-      const { user } = await openList()
+      const { user } = await openList(moderator)
 
       expect(stageTips('коды.xlsx')[3]).toBe('Коды получены: 6 из 10 строк · отклонено: 2')
       expect(stageCells('коды.xlsx').slice(1, 4)).toEqual(['10 100%', '8 80%', '6 60%'])
@@ -358,9 +518,8 @@ describe('MarkingListPage', () => {
       expect([rejected.className, rejected.getAttribute('data-tip')]).toEqual(['badge warn', 'Строк отклонено: 2'])
       expect(row('коды.xlsx').querySelector('td.mkl-state-col .badge')?.textContent).toBe('Нужно действие')
       expect(row('в обработке.xlsx').querySelector('td.mkl-state-col .badge')?.textContent).toBe('На модерации')
-      expect(tabs()[1]).toBe('Нужно действие2')
-      await user.click(screen.getByRole('radio', { name: /^Нужно действие/ }))
-      expect(bodyRows()).toEqual(['заказ.xlsx', 'коды.xlsx'])
+      await user.click(screen.getByRole('button', { name: 'Отклонено: 2' }))
+      expect(bodyRows()).toEqual(['коды.xlsx'])
     })
 
     describe('жёлтые ячейки этапов — где ход зрителя', () => {
@@ -395,6 +554,17 @@ describe('MarkingListPage', () => {
         expect(stageTips('коды.xlsx').slice(3, 6)).toEqual(['Коды получены: 10 из 10 строк', 'Коды нанесены: 6 из 10 строк · ваш ход', 'Отправлено логистике: 1 из 10 строк · ваш ход'])
       })
 
+      it.each<[User['role'], boolean]>([['client', true], ['supplier', true], ['moderator', true], ['admin', false], ['importer', false]])('готовый черновик, автор — %s: «Отправьте на модерацию» во «Внимании» и жёлтый этап «Модерировано» — кроме администратора и импортёра', async (role, turn) => {
+        files.mockResolvedValue([summary({ id: 1, name: 'черновик.xlsx', rows: 10, ready: 10, createdBy: 9, checked: true })])
+        await openList({ ...admin, id: 9, role }, 'черновик.xlsx')
+
+        expect(mine('черновик.xlsx')).toEqual(Array(4).fill(turn ? [1] : []))
+        expect(stageTips('черновик.xlsx')[1]).toBe(turn ? 'Модерировано: 0 из 10 строк · ваш ход' : 'Модерировано: 0 из 10 строк')
+        expect(row('черновик.xlsx').querySelector('td.mkl-attention-col')?.textContent).toBe(turn ? 'Отправьте на модерацию' : 'Всё в порядке')
+        expect(row('черновик.xlsx').querySelector('td.mkl-state-col')?.textContent).toBe('Черновик')
+        expect(chips()).toEqual(turn ? ['Отправьте на модерацию: 1'] : [])
+      })
+
       it.each([['администратор', admin], ['импортёр', { ...importer, id: 8 }]])('%s: вид тот же, жёлтый — этап 0, где вопросы ждут его', async (_, actor) => {
         await openList(actor, 'коды.xlsx')
 
@@ -405,12 +575,24 @@ describe('MarkingListPage', () => {
         expect(stageTips('коды.xlsx').map((tip) => tip?.endsWith(' · ваш ход'))).toEqual(cells.map((_, index) => index === 0))
       })
 
-      it('импортёр держит коды, не введённые или не переданные, — жёлтых нет: его ход в «Приёмке»; этапы заказа видны', async () => {
-        files.mockResolvedValue([summary({ id: 1, name: 'у импортёра.xlsx', ...sent, applied: 10, shipped: 10, accepted: 10, importer: 6, circulated: 3, handed: 1, holdsCodes: true })])
+      it('импортёр: принять, ввести в оборот, передать — жёлтые этапы 8–10 и плашки с подсказкой про «Приёмку»', async () => {
+        files.mockResolvedValue([summary({ id: 1, name: 'у импортёра.xlsx', ...sent, applied: 10, shipped: 10, accepted: 10, importer: 6, circulated: 3, handed: 1, holdsCodes: true, importerWaiting: 4, toCirculate: 3, toHand: 2 })])
         await openList({ ...importer, id: 8 }, 'у импортёра.xlsx')
 
-        expect(mine('у импортёра.xlsx')).toEqual(Array(4).fill([]))
-        expect(stageTips('у импортёра.xlsx').slice(8, 10)).toEqual(['Введено в оборот: 3 из 10 строк', 'У клиента: 1 из 10 строк'])
+        expect(mine('у импортёра.xlsx')).toEqual(Array(4).fill([7, 8, 9]))
+        expect(stageTips('у импортёра.xlsx').slice(7)).toEqual(['У импортёра: 6 из 10 строк · ваш ход', 'Введено в оборот: 3 из 10 строк · ваш ход', 'У клиента: 1 из 10 строк · ваш ход'])
+        expect([...row('у импортёра.xlsx').querySelectorAll('td.mkl-attention-col .badge')].map((badge) => [badge.textContent, badge.getAttribute('data-tip')]))
+          .toEqual(['Примите коды: 4', 'Введите в оборот: 3', 'Передайте клиенту: 2'].map((label) => [label, 'Делается в «Приёмке»']))
+      })
+
+      it('клиент: в заказе, который создал импортёр, нанести и отправить — не его ход; переданные ему коды — его', async () => {
+        const own = { ...sent, clientId: 3, createdBy: 8, applied: 6, shipped: 1, importerActs: true }
+        files.mockResolvedValue([summary({ id: 2, name: 'ждёт импортёра.xlsx', ...own }), summary({ id: 1, name: 'ждёт клиента.xlsx', ...own, clientWaiting: 1 })])
+        await openList({ ...admin, id: 3, role: 'client' }, 'ждёт клиента.xlsx')
+
+        expect(mine('ждёт импортёра.xlsx')).toEqual(Array(4).fill([]))
+        expect(mine('ждёт клиента.xlsx')).toEqual(Array(4).fill([9]))
+        expect(chips()).toEqual(['Примите коды: 1'])
       })
     })
 
@@ -447,22 +629,24 @@ describe('MarkingListPage', () => {
     })
   })
 
-  describe('вкладки и поиск', () => {
+  describe('чей ход и поиск', () => {
     it('импортёр: заказ, где у него только коды, — в «Моих», но чужие вопросы не ждут его; взятый им и отправленный — ждут', async () => {
       const extra = { rows: 5, ready: 5, waiting: 2, sent: 5, ask: 4, remarks: 1, createdBy: 3, holdsCodes: true }
       files.mockResolvedValue([
         summary({ id: 2, name: 'ведёт сам.xlsx', ...extra, importerId: 8 }),
         summary({ id: 1, name: 'только коды.xlsx', ...extra }),
       ])
-      await openList({ ...admin, id: 8, role: 'importer' }, 'только коды.xlsx')
+      const { user } = await openList({ ...admin, id: 8, role: 'importer' }, 'только коды.xlsx')
 
       expect(row('только коды.xlsx').querySelector('td.mkl-attention-col')?.textContent).toBe('Всё в порядке')
       expect(row('ведёт сам.xlsx').querySelector('td.mkl-attention-col')?.textContent).toBe('Ждут ответа: 2Замечаний: 1')
-      expect(tabs().slice(0, 2)).toEqual(['Все2', 'Нужно действие1'])
-      expect(waiting()[0]).toBe('2 строки ждут ответа')
+      expect([scopeSelect()?.value, bodyRows()]).toEqual(['mine', ['ведёт сам.xlsx', 'только коды.xlsx']])
+      expect(chips()).toEqual(['Ждут ответа: 2', 'Замечаний: 1'])
+      await user.click(chip('Ждут ответа'))
+      expect(bodyRows()).toEqual(['ведёт сам.xlsx'])
     })
 
-    it('клиент: чужой заказ (создал сотрудник) — не «Нужно действие»: плашка, вкладки, «ждут ответа» и «Внимание»; свой отправленный — плашки те же, но ход не его', async () => {
+    it('клиент: чужой заказ (создал сотрудник) — не его ход: плашка, «Ваш ход» и «Внимание»; свой отправленный — ход не его: «Ждут ответа» нет, замечания видны', async () => {
       const extra = { rows: 5, ready: 3, ask: 4, remarks: 1, aiSkipped: true }
       files.mockResolvedValue([
         summary({ id: 4, name: 'свой.xlsx', createdBy: 9, ...extra, sent: 5 }),
@@ -470,24 +654,19 @@ describe('MarkingListPage', () => {
         summary({ id: 2, name: 'возврат.xlsx', createdBy: 8, rows: 5, ready: 5, returnedAt: local(2026, 10, 28, 12, 0) }),
         summary({ id: 1, name: 'получен.xlsx', createdBy: 8, ...extra, received: 4, rejected: 1 }),
       ])
-      const { user } = await openList({ ...admin, id: 9, role: 'client' }, 'свой.xlsx')
+      await openList({ ...admin, id: 9, role: 'client' }, 'свой.xlsx')
 
       const texts = (name: string) => ['td.mkl-state-col', 'td.mkl-attention-col'].map((part) => row(name).querySelector(part)?.textContent)
-      expect(texts('свой.xlsx')).toEqual(['На модерации', 'Ждут ответа: 2Замечаний: 1ИИ не проверял'])
+      expect(texts('свой.xlsx')).toEqual(['На модерации', 'Замечаний: 1ИИ не проверял'])
       expect(texts('вопросы.xlsx')).toEqual(['В работе', 'Всё в порядке'])
       expect(texts('возврат.xlsx')).toEqual(['В работе', 'Всё в порядке'])
       expect(stageTips('возврат.xlsx')[1]).toBe('Модерировано: 0 из 5 строк')
       expect(texts('получен.xlsx')).toEqual(['Маркировки получены', 'Отклонено: 1'])
-      expect(tabs()).toEqual(['Все4', 'Нужно действие0', 'На модерации1', 'Маркировки получены1'])
-      expect(waiting()[0]).toBe('0 строк ждут ответа')
-
-      await user.click(screen.getByRole('radio', { name: /^На модерации/ }))
-      expect(bodyRows()).toEqual(['свой.xlsx'])
-      await user.click(screen.getByRole('radio', { name: /^Маркировки получены/ }))
-      expect(bodyRows()).toEqual(['получен.xlsx'])
+      expect(turnGroup()?.textContent).toBe(NOTHING)
+      expect(shownText()).toBe('Показано 4 из 4')
     })
 
-    describe('счётчик «Нужно действие» равен числу строк на вкладке', () => {
+    describe('плашки «Ваш ход» — шаги зрителя, нажатая оставляет заказы с этим шагом', () => {
       const got = { rows: 5, ready: 5, sent: 5, received: 5 }
       // Автор: сотрудник 7 или клиент (поставщик) 3; ведёт импортёр 8, «оборот» — импортёр 9, а коды держит 8.
       const orders = (): MarkingFileSummary[] => [
@@ -498,47 +677,30 @@ describe('MarkingListPage', () => {
         summary({ id: 2, name: 'оборот.xlsx', createdBy: 3, importerId: 9, ...got, marksOpened: true, applied: 5, shipped: 5, accepted: 5, importer: 5 }),
         summary({ id: 1, name: 'возврат.xlsx', createdBy: 3, importerId: 8, returnedAt: local(2026, 10, 28, 12, 0) }),
       ]
-      it.each<[string, User['role'], number, string[]]>([
-        ['клиент', 'client', 3, ['нанести.xlsx', 'возврат.xlsx']],
-        ['поставщик', 'supplier', 3, ['нанести.xlsx', 'возврат.xlsx']],
-        ['импортёр, ведёт и держит коды (их ход — в «Приёмке»)', 'importer', 8, ['без входа.xlsx']],
+      // Клиенту и поставщику сервер отдаёт только их заказы; holdsCodes и toCirculate — только тому, кто держит коды.
+      const seenBy = (id: number) => orders().filter((item) => id !== 3 || item.createdBy === 3).map((item) => ({ ...item, holdsCodes: id === 8 && item.id === 2, toCirculate: id === 8 && item.id === 2 ? 5 : 0 }))
+      it.each<[string, User['role'], number, [string, string[]][]]>([
+        ['клиент', 'client', 3, [['Исправьте и отправьте снова: 1', ['возврат.xlsx']], ['Нанесите коды: 5', ['нанести.xlsx']]]],
+        ['поставщик', 'supplier', 3, [['Исправьте и отправьте снова: 1', ['возврат.xlsx']], ['Нанесите коды: 5', ['нанести.xlsx']]]],
+        ['импортёр, ведёт и держит коды, не введённые в оборот', 'importer', 8, [['Введите в оборот: 5', ['оборот.xlsx']]]],
         ['импортёр, чужие заказы', 'importer', 9, []],
-        ['администратор', 'admin', 7, ['вопросы.xlsx', 'без входа.xlsx']],
-        ['модератор', 'moderator', 7, ['вопросы.xlsx', 'без входа.xlsx']],
-      ])('%s', async (_, role, id, names) => {
-        // Клиенту и поставщику сервер отдаёт только их заказы; holdsCodes — только тому, кто держит коды.
-        files.mockResolvedValue(orders().filter((item) => id !== 3 || item.createdBy === 3).map((item) => ({ ...item, holdsCodes: id === 8 && item.id === 2 })))
-        const { user } = await openList({ ...admin, id, role }, id === 7 ? 'вопросы.xlsx' : 'оборот.xlsx')
-        if (scopeGroup()) await user.click(scope('Все'))
-        expect(tabs()[1]).toBe(`Нужно действие${names.length}`)
-        await user.click(within(statusTabs()).getByRole('radio', { name: /^Нужно действие/ }))
-        expect([...document.querySelectorAll('tbody tr a')].map((link) => link.textContent)).toEqual(names)
+        ['администратор', 'admin', 7, [['Ждут ответа: 2', ['вопросы.xlsx']], ['Нанесите коды: 5', ['без входа.xlsx']]]],
+        ['модератор', 'moderator', 7, [['Ждут ответа: 2', ['вопросы.xlsx']], ['Нанесите коды: 5', ['без входа.xlsx']]]],
+        ['модератор, автор возвращённого', 'moderator', 3, [['Исправьте и отправьте снова: 1', ['возврат.xlsx']]]],
+      ])('%s', async (_, role, id, expected) => {
+        files.mockResolvedValue(seenBy(id))
+        const { user } = await openList({ ...admin, id, role }, 'оборот.xlsx')
+        if (scopeSelect()) await chooseScope(user, 'Все заказы')
+        expect(chips()).toEqual(expected.map(([label]) => label))
+        for (const [label, names] of expected) {
+          await user.click(screen.getByRole('button', { name: label }))
+          expect(bodyRows()).toEqual(names)
+        }
       })
     })
 
-    it('счётчики вкладок и фильтр по вкладке; «В работе» — только во «Все»', async () => {
-      const { user } = await openList()
-
-      expect(tabs()).toEqual(['Все4', 'Нужно действие1', 'На модерации1', 'Маркировки получены1'])
-      expect(screen.getByRole('radio', { name: /^Нужно действие/ }).querySelector('.count')?.className).toBe('count error')
-
-      await user.click(screen.getByRole('radio', { name: /^Нужно действие/ }))
-      expect(bodyRows()).toEqual(['заказ.xlsx'])
-
-      await user.click(screen.getByRole('radio', { name: /^На модерации/ }))
-      expect(bodyRows()).toEqual(['обувь.xlsx'])
-      // № — по текущему списку.
-      expect(numbers()).toEqual(['1'])
-
-      await user.click(screen.getByRole('radio', { name: /^Маркировки получены/ }))
-      expect(bodyRows()).toEqual(['старый.xls'])
-
-      await user.click(within(statusTabs()).getByRole('radio', { name: /^Все/ }))
-      expect(bodyRows()).toEqual(['заказ.xlsx', 'Ёлки.xlsx', 'обувь.xlsx', 'старый.xls'])
-    })
-
     it('поиск по клиенту заказа (не создателю) и по имени файла без учёта регистра и ё/е; ничего не нашлось — сообщение', async () => {
-      const { user } = await openList()
+      const { user } = await openList(moderator)
       const search = screen.getByRole('searchbox', { name: 'Поиск заказов' })
       expect(search.getAttribute('placeholder')).toBe('Клиент или имя файла')
 
@@ -558,8 +720,8 @@ describe('MarkingListPage', () => {
       await user.clear(search)
       await user.type(search, 'ЕЛКИ')
       expect(bodyRows()).toEqual(['Ёлки.xlsx'])
-      // Счётчики вкладок — по всему списку, поиск их не меняет.
-      expect(tabs()[0]).toBe('Все4')
+      // «Ваш ход» — по всему списку, поиск его не меняет.
+      expect(chips()).toEqual(['Ждут ответа: 33', 'Замечаний: 2', 'Проверьте таблицу: 1'])
 
       await user.clear(search)
       await user.type(search, 'сапоги')
@@ -592,16 +754,12 @@ describe('MarkingListPage', () => {
       expect(numbers()[0]).toBe('1')
     })
 
-    it('смена вкладки или поиска — на первую страницу', async () => {
+    it('поиск — на первую страницу', async () => {
       files.mockResolvedValue(many(30))
-      const { user } = await openList(admin, 'Заказ 30.xlsx')
+      const { user } = await openList(moderator, 'Заказ 30.xlsx')
 
       await user.click(screen.getByRole('button', { name: '2' }))
       await user.type(screen.getByRole('searchbox', { name: 'Поиск заказов' }), 'заказ')
-      expect(numbers()[0]).toBe('1')
-
-      await user.click(screen.getByRole('button', { name: '2' }))
-      await user.click(within(statusTabs()).getByRole('radio', { name: /^Все/ }))
       expect(numbers()[0]).toBe('1')
     })
 
@@ -634,11 +792,11 @@ describe('MarkingListPage', () => {
   })
 
   describe('создание заказа', () => {
-    it('«Создать заказ на маркировку» сразу открывает окно выбора файла — без отдельного окна', async () => {
+    it('«Создать заказ» сразу открывает окно выбора файла — без отдельного окна', async () => {
       const { user } = await openList()
       const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined)
 
-      await user.click(screen.getByRole('button', { name: 'Создать заказ на маркировку' }))
+      await user.click(screen.getByRole('button', { name: 'Создать заказ' }))
 
       expect(click).toHaveBeenCalledTimes(1)
       expect(click.mock.contexts[0]).toBe(fileInput())
@@ -647,7 +805,9 @@ describe('MarkingListPage', () => {
       expect(screen.getByRole('link', { name: 'заказ.xlsx' })).toBeTruthy()
     })
 
-    it('у клиента выбран файл — заказ создаётся сразу, без окна клиента; во время загрузки кнопка недоступна и строка статуса; после — заказ сверху списка, вкладка и поиск сброшены', async () => {
+    it('у клиента выбран файл — заказ создаётся сразу, без окна клиента; во время загрузки кнопка недоступна и строка статуса; после — заказ сверху списка, выбранный шаг и поиск сброшены', async () => {
+      const asked = summary({ id: 14, name: 'вопросы.xlsx', createdBy: 3, rows: 2, ready: 1 })
+      files.mockResolvedValue([asked, ...list()])
       const { user } = await openList({ ...admin, id: 3, role: 'client' })
       let finish: (value: MarkingFile) => void = () => undefined
       createFile.mockReturnValue(new Promise((resolve) => { finish = resolve }))
@@ -663,22 +823,61 @@ describe('MarkingListPage', () => {
       // Значение поля сброшено — тот же файл можно выбрать снова.
       expect(fileInput().value).toBe('')
       expect((screen.getByRole('button', { name: 'Загружаем файл…' }) as HTMLButtonElement).disabled).toBe(true)
-      expect(screen.queryByRole('button', { name: 'Создать заказ на маркировку' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Создать заказ' })).toBeNull()
       expect(screen.getByRole('status').textContent)
         .toBe('Загружаем файл «новый.xlsx»: не закрывайте вкладку, пока он не загрузится')
       expect(screen.getByRole('link', { name: 'заказ.xlsx' })).toBeTruthy()
       expect(window.location.pathname).toBe('/marking')
 
-      await user.click(within(statusTabs()).getByRole('radio', { name: /^На модерации/ }))
-      await user.type(screen.getByRole('searchbox', { name: 'Поиск заказов' }), 'обувь')
-      files.mockResolvedValue([summary({ id: 15, name: 'новый.xlsx', createdBy: 3, parsing: true }), ...list()])
+      await user.click(chip('Ждут ответа'))
+      await user.type(screen.getByRole('searchbox', { name: 'Поиск заказов' }), 'вопросы')
+      expect(bodyRows()).toEqual(['вопросы.xlsx'])
+      files.mockResolvedValue([summary({ id: 15, name: 'новый.xlsx', createdBy: 3, parsing: true }), asked, ...list()])
       await act(async () => finish({ id: 15 } as MarkingFile))
 
       expect(window.location.pathname).toBe('/marking')
-      expect(bodyRows()[0]).toBe('новый.xlsx')
+      expect(bodyRows()).toEqual(['новый.xlsx', 'вопросы.xlsx', 'заказ.xlsx', 'Ёлки.xlsx', 'обувь.xlsx', 'старый.xls'])
+      expect(chip('Ждут ответа').getAttribute('aria-pressed')).toBe('false')
       expect(row('новый.xlsx').querySelector('.mkl-state-col')?.textContent).toBe('Обрабатывается')
       expect(row('новый.xlsx').querySelector('.mkl-attention-col')?.textContent).toBe('—')
-      expect(screen.getByRole('button', { name: 'Создать заказ на маркировку' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Создать заказ' })).toBeTruthy()
+    })
+
+    it('администратор: после создания сброшены выбранный шаг, поиск и страница — новый заказ сверху, список «Все» прежний', async () => {
+      files.mockResolvedValue(many(30).map((item) => ({ ...item, ready: 0, waiting: 1 })))
+      const { user } = await openList(admin, 'Заказ 30.xlsx')
+      await user.click(chip('Ждут ответа'))
+      await user.type(screen.getByRole('searchbox', { name: 'Поиск заказов' }), 'заказ')
+      await user.click(screen.getByRole('button', { name: '2' }))
+      expect(numbers()[0]).toBe('26')
+      createFile.mockResolvedValue({ id: 31 } as MarkingFile)
+      files.mockResolvedValue([summary({ id: 31, name: 'новый.xlsx', parsing: true }), ...many(30).map((item) => ({ ...item, ready: 0, waiting: 1 }))])
+
+      await user.upload(fileInput(), excel())
+      await chooseClient(user)
+
+      expect(await screen.findByRole('link', { name: 'новый.xlsx' })).toBeTruthy()
+      expect([bodyRows()[0], numbers()[0]]).toEqual(['новый.xlsx', '1'])
+      expect(shownText()).toBe('Показано 25 из 31')
+      expect((screen.getByRole('searchbox', { name: 'Поиск заказов' }) as HTMLInputElement).value).toBe('')
+      expect(chip('Ждут ответа').getAttribute('aria-pressed')).toBe('false')
+      expect(scopeSelect()?.value).toBe('all')
+    })
+
+    it('импортёр создал заказ из «Свободных» — открыт список «Мои» с новым заказом', async () => {
+      const free = summary({ id: 1, name: 'свободен.xlsx', createdBy: 3, sent: 1, free: true })
+      files.mockResolvedValue([summary({ id: 2, name: 'свой.xlsx' }), free])
+      const { user } = await openList(importer, 'свой.xlsx')
+      await chooseScope(user, 'Свободные')
+      createFile.mockResolvedValue({ id: 3 } as MarkingFile)
+      files.mockResolvedValue([summary({ id: 3, name: 'новый.xlsx', parsing: true }), summary({ id: 2, name: 'свой.xlsx' }), free])
+
+      await user.upload(fileInput(), excel())
+      await chooseClient(user)
+
+      expect(await screen.findByRole('link', { name: 'новый.xlsx' })).toBeTruthy()
+      expect(scopeSelect()?.value).toBe('mine')
+      expect(bodyRows()).toEqual(['новый.xlsx', 'свой.xlsx'])
     })
 
     it('страницу закрыли, пока файл загружался, — ответ ничего не запрашивает и никуда не переводит', async () => {
@@ -735,7 +934,7 @@ describe('MarkingListPage', () => {
       await chooseClient(user)
 
       expect((await screen.findByRole('alert')).textContent).toContain('В файле нет строк с товарами')
-      expect((screen.getByRole('button', { name: 'Создать заказ на маркировку' }) as HTMLButtonElement).disabled).toBe(false)
+      expect((screen.getByRole('button', { name: 'Создать заказ' }) as HTMLButtonElement).disabled).toBe(false)
       expect(screen.queryByRole('status')).toBeNull()
       expect(screen.getByRole('link', { name: 'заказ.xlsx' })).toBeTruthy()
       expect(window.location.pathname).toBe('/marking')
@@ -861,7 +1060,7 @@ describe('MarkingListPage', () => {
       expect(deleteFile).toHaveBeenCalledWith(12)
       expect(files).toHaveBeenCalledTimes(2)
       expect(screen.queryByRole('link', { name: 'заказ.xlsx' })).toBeNull()
-      expect(tabs()[0]).toBe('Все3')
+      expect(shownText()).toBe('Показано 3 из 3')
       expect(window.location.pathname).toBe('/marking')
     })
 
@@ -871,7 +1070,7 @@ describe('MarkingListPage', () => {
       const { user } = await openList(admin, 'коды.xlsx')
       const trash = (name: string) => within(row(name)).getByRole('button', { name: 'Удалить заказ' }) as HTMLButtonElement
 
-      expect(['ушли.xlsx', 'ушла часть.xlsx'].map((name) => [trash(name).disabled, trash(name).getAttribute('data-tip')])).toEqual(Array(2).fill([true, 'Коды заказа уже у логистики']))
+      expect(['ушли.xlsx', 'ушла часть.xlsx'].map((name) => [trash(name).disabled, trash(name).getAttribute('data-tip')])).toEqual(Array(2).fill([true, 'Коды заказа уже отправлены']))
       await user.click(trash('коды.xlsx'))
       expect(screen.getByRole('dialog', { name: 'Удалить заказ?' }).textContent).toContain('исходный Excel и выданные коды маркировки — вернуть их будет нельзя')
     })
@@ -929,7 +1128,7 @@ describe('MarkingListPage', () => {
 
       // Чужой заказ у импортера — в списке «Все».
       const { user } = await openList({ ...admin, id: 9, role: 'importer' })
-      await user.click(scope('Все'))
+      await chooseScope(user, 'Все заказы')
       expect([trash('заказ.xlsx'), trash('отправлен.xlsx'), trash('чужой.xlsx')]).toEqual([true, true, false])
     })
   })
@@ -950,38 +1149,32 @@ describe('MarkingListPage: закрепление заказов за импор
   beforeEach(() => { files.mockResolvedValue(team()) })
 
   describe('импортер', () => {
-    it('по умолчанию «Мои»; переключение списков меняет строки и вкладки; «Свободные» с ненулевым счётчиком — заметным тоном', async () => {
+    it('по умолчанию «Мои»; выбор списка — в шапке карточки, без счётчиков; смена списка меняет строки и «Ваш ход»', async () => {
       const { user } = await openList(petr, 'свой.xlsx')
 
-      expect(scopes()).toEqual(['Мои2', 'Свободные1', 'Все5'])
-      // Переключатель списков — в шапке страницы, слева от «Создать заказ на маркировку»; вкладки статусов — в карточке.
-      expect(scopeGroup()?.closest('.dir-head-actions')).toBe(screen.getByRole('button', { name: 'Создать заказ на маркировку' }).closest('.dir-head-actions'))
-      expect(scopeGroup()?.closest('.dir-head-actions')).not.toBeNull()
-      expect(statusTabs().closest('.mkl-card')).not.toBeNull()
-      expect(scope('Мои').getAttribute('aria-checked')).toBe('true')
-      expect(scope('Свободные').querySelector('.count')?.className).toBe('count warn')
-      expect(scope('Мои').querySelector('.count')?.className).toBe('count')
+      const select = scopeSelect() as HTMLSelectElement
+      expect([...select.options].map((option) => [option.value, option.textContent])).toEqual([['mine', 'Мои заказы'], ['free', 'Свободные'], ['all', 'Все заказы']])
+      expect(select.closest('.mkl-card-head')).not.toBeNull()
+      expect(select.value).toBe('mine')
       expect(bodyRows()).toEqual(['свой.xlsx', 'принят.xlsx'])
-      expect(tabs()).toEqual(['Все2', 'Нужно действие0', 'На модерации1', 'Маркировки получены0'])
+      expect(chips()).toEqual(['Свободные заказы: 1'])
 
-      await user.click(scope('Свободные'))
+      await chooseScope(user, 'Свободные')
       expect(bodyRows()).toEqual(['свободен.xlsx'])
-      // Вопросы свободного заказа — ещё не его работа.
-      expect(tabs()).toEqual(['Все1', 'Нужно действие0', 'На модерации1', 'Маркировки получены0'])
+      // Вопросы свободного заказа — ещё не его работа; «ничего не нужно» рядом с «Взять в работу» не пишется: блока нет.
+      expect(turnGroup()).toBeNull()
 
-      await user.click(scope('Все'))
+      await chooseScope(user, 'Все заказы')
       expect(bodyRows()).toEqual(['свой.xlsx', 'принят.xlsx', 'свободен.xlsx', 'чужой.xlsx', 'черновик.xlsx'])
-      expect(tabs()[0]).toBe('Все5')
+      expect(chips()).toEqual(['Свободные заказы: 1'])
     })
 
-    it('вкладка и поиск — внутри выбранного списка', async () => {
+    it('поиск — внутри выбранного списка', async () => {
       const { user } = await openList(petr, 'свой.xlsx')
 
-      await user.click(within(statusTabs()).getByRole('radio', { name: /^На модерации/ }))
-      expect(bodyRows()).toEqual(['принят.xlsx'])
-      await user.click(scope('Все'))
-      expect(bodyRows()).toEqual(['принят.xlsx', 'свободен.xlsx', 'чужой.xlsx'])
       await user.type(screen.getByRole('searchbox', { name: 'Поиск заказов' }), 'чужой')
+      expect(bodyRows()).toEqual(['Ничего не найдено. Измените поиск или фильтр.'])
+      await chooseScope(user, 'Все заказы')
       expect(bodyRows()).toEqual(['чужой.xlsx'])
     })
 
@@ -989,10 +1182,12 @@ describe('MarkingListPage: закрепление заказов за импор
       files.mockResolvedValue(team().filter((item) => !item.free))
       const { user } = await openList(petr, 'свой.xlsx')
 
-      expect(scope('Свободные').querySelector('.count')?.className).toBe('count')
-      await user.click(scope('Свободные'))
+      // Свободных нет — нет и плашки.
+      expect(turnGroup()?.textContent).toBe(NOTHING)
+      await chooseScope(user, 'Свободные')
 
       expect(screen.getByRole('table')).toBeTruthy()
+      expect(turnGroup()).toBeNull()
       expect(screen.queryByText('Перетащите Excel поставщика сюда')).toBeNull()
       expect(document.querySelector('tbody td')?.getAttribute('colspan')).toBe('17')
     })
@@ -1002,14 +1197,14 @@ describe('MarkingListPage: закрепление заказов за импор
       const { user } = await openList(importer, 'Заказ 30.xlsx')
 
       await user.click(screen.getByRole('button', { name: '2' }))
-      await user.click(scope('Все'))
+      await chooseScope(user, 'Все заказы')
 
       expect(numbers()[0]).toBe('1')
     })
 
     it('столбец «Импортёр» после «Клиент»: имя (своё — с «(вы)»), «Свободен» со ссылкой «Взять в работу», иначе «—»', async () => {
       const { user } = await openList(petr, 'свой.xlsx')
-      await user.click(scope('Все'))
+      await chooseScope(user, 'Все заказы')
 
       const heads = screen.getAllByRole('columnheader').map((head) => head.firstChild?.textContent ?? '')
       expect(heads.slice(1, 4)).toEqual(['Клиент', 'Импортёр', 'Файл'])
@@ -1021,7 +1216,7 @@ describe('MarkingListPage: закрепление заказов за импор
       const take = within(importerCell('свободен.xlsx')).getByRole('button', { name: 'Взять в работу' })
       expect(take.className).toBe('button-link mkl-take')
       expect(importerCell('черновик.xlsx').querySelector('.dir-none')?.textContent).toBe('—')
-      expect(screen.queryByRole('combobox')).toBeNull()
+      expect(within(screen.getByRole('table')).queryByRole('combobox')).toBeNull()
       expect(employees).not.toHaveBeenCalled()
     })
 
@@ -1029,7 +1224,7 @@ describe('MarkingListPage: закрепление заказов за импор
       let finish: () => void = () => undefined
       takeFile.mockReturnValue(new Promise((resolve) => { finish = () => resolve(undefined) }))
       const { user } = await openList(petr, 'свой.xlsx')
-      await user.click(scope('Свободные'))
+      await chooseScope(user, 'Свободные')
       files.mockResolvedValue(team().map((item) => item.id === 3 ? { ...item, free: false, importerId: 8, importerName: 'Пётр' } : item))
 
       await user.click(within(importerCell('свободен.xlsx')).getByRole('button', { name: 'Взять в работу' }))
@@ -1041,15 +1236,18 @@ describe('MarkingListPage: закрепление заказов за импор
       await act(async () => finish())
 
       expect(files).toHaveBeenCalledTimes(2)
-      expect(scopes()).toEqual(['Мои3', 'Свободные0', 'Все5'])
-      expect(bodyRows()).toEqual(['Ничего не найдено. Измените поиск или фильтр.'])
+      expect(bodyRows()).toEqual(['Здесь заказов нет'])
+      // Взятый заказ — в «Моих», и его вопросы теперь ждут импортёра.
+      await chooseScope(user, 'Мои заказы')
+      expect(bodyRows()).toEqual(['свой.xlsx', 'принят.xlsx', 'свободен.xlsx'])
+      expect(chips()).toEqual(['Ждут ответа: 2'])
       expect(window.location.pathname).toBe('/marking')
     })
 
     it('ошибка «Взять» — сообщение сервера в тосте, заказ свободен', async () => {
       takeFile.mockRejectedValue(new Error('Заказ уже взял другой импортер'))
       const { user } = await openList(petr, 'свой.xlsx')
-      await user.click(scope('Свободные'))
+      await chooseScope(user, 'Свободные')
 
       await user.click(within(importerCell('свободен.xlsx')).getByRole('button', { name: 'Взять в работу' }))
 
@@ -1062,8 +1260,10 @@ describe('MarkingListPage: закрепление заказов за импор
   it('свободный, где всё уже получено, — «Свободен» без «Взять в работу» и не в «Свободных»', async () => {
     files.mockResolvedValue([summary({ id: 3, name: 'готов.xlsx', createdBy: 3, free: true, ...sentOrder, received: 5 }), ...team().slice(0, 1)])
     const { user } = await openList(petr, 'свой.xlsx')
-    expect(scopes()).toEqual(['Мои1', 'Свободные0', 'Все2'])
-    await user.click(scope('Все'))
+    expect(turnGroup()?.textContent).toBe(NOTHING)
+    await chooseScope(user, 'Свободные')
+    expect(bodyRows()).toEqual(['Здесь заказов нет'])
+    await chooseScope(user, 'Все заказы')
     expect(importerCell('готов.xlsx').textContent).toBe('Свободен')
     expect(within(importerCell('готов.xlsx')).queryByRole('button')).toBeNull()
   })
@@ -1075,20 +1275,28 @@ describe('MarkingListPage: закрепление заказов за импор
     expect(importerCell('с импортёром.xlsx').textContent).toBe('ТОО Импорт')
     expect(importerCell('старый.xlsx').textContent).toBe('—')
     expect(within(importerCell('с импортёром.xlsx')).queryByRole('combobox')).toBeNull()
-    expect(scopeGroup()).toBeNull()
+    expect(scopeSelect()).toBeNull()
     expect(employees).not.toHaveBeenCalled()
   })
 
-  it('клиент и модератор: ни переключателя, ни столбца «Импортёр» — все заказы', async () => {
-    for (const actor of [{ ...admin, id: 3, role: 'client' }, { ...admin, id: 3, role: 'moderator' }] as User[]) {
-      await openList(actor, 'свой.xlsx')
-      expect(scopeGroup()).toBeNull()
-      expect(screen.getAllByRole('columnheader').map((head) => head.textContent)).not.toContain('Импортёр')
-      expect(document.querySelector('.mkl-importer-col')).toBeNull()
-      expect(bodyRows()).toHaveLength(5)
-      expect(employees).not.toHaveBeenCalled()
-      cleanup()
-    }
+  it('клиент: столбец «Импортёр» — компания просто текстом, нет — «—»; переключателя списков нет', async () => {
+    files.mockResolvedValue([summary({ id: 41, name: 'с импортёром.xlsx', createdBy: 3, importerId: 8, importerName: 'ТОО Импорт' }), summary({ id: 42, name: 'старый.xlsx', createdBy: 3 })])
+    await openList({ ...admin, id: 3, role: 'client' }, 'старый.xlsx')
+    expect(screen.getAllByRole('columnheader').map((head) => head.textContent)).toContain('Импортёр')
+    expect(importerCell('с импортёром.xlsx').textContent).toBe('ТОО Импорт')
+    expect(importerCell('старый.xlsx').textContent).toBe('—')
+    expect(within(importerCell('с импортёром.xlsx')).queryByRole('combobox')).toBeNull()
+    expect(scopeSelect()).toBeNull()
+    expect(employees).not.toHaveBeenCalled()
+  })
+
+  it('модератор: ни переключателя, ни столбца «Импортёр» — все заказы', async () => {
+    await openList({ ...admin, id: 3, role: 'moderator' }, 'свой.xlsx')
+    expect(scopeSelect()).toBeNull()
+    expect(screen.getAllByRole('columnheader').map((head) => head.textContent)).not.toContain('Импортёр')
+    expect(document.querySelector('.mkl-importer-col')).toBeNull()
+    expect(bodyRows()).toHaveLength(5)
+    expect(employees).not.toHaveBeenCalled()
   })
 
   it('клиент и поставщик: «Принято логистикой» — между «Отправлено логистике» и «У импортёра», по accepted, подсказка «частично» по acceptedPart', async () => {
@@ -1106,20 +1314,13 @@ describe('MarkingListPage: закрепление заказов за импор
     }
   })
 
-  it('подзаголовок «Excel поставщика → таблица для загрузки на m-ark.asia» — администратору, импортеру и модератору; клиенту и поставщику — нет', async () => {
-    const subtitle = 'Excel поставщика → таблица для загрузки на m-ark.asia'
-    for (const [role, shown] of [['admin', true], ['importer', true], ['moderator', true], ['client', false], ['supplier', false]] as const) {
-      await openList({ ...admin, id: 8, role }, 'свой.xlsx')
-      expect(screen.queryByText(subtitle) !== null, role).toBe(shown)
-      cleanup()
-    }
-  })
-
   describe('администратор', () => {
     beforeEach(() => {
       employees.mockResolvedValue([employee(8, 'Пётр'), employee(9, 'Иван'), employee(10, 'Анна', 'moderator'), employee(11, 'Олег', 'importer', true)])
     })
     const pick = (name: string) => within(importerCell(name)).queryByRole('combobox') as HTMLSelectElement | null
+    // Выбор импортёра появляется, когда пришли сотрудники; «Список заказов» — тоже combobox, но есть сразу.
+    const picksShown = () => screen.findAllByRole('combobox', { name: /^Импортёр заказа/ })
     const optionsOf = (select: HTMLSelectElement) => [...select.options].map((option) => option.textContent)
 
     it('пока файл обрабатывается, импортёра не сменить', async () => {
@@ -1131,10 +1332,11 @@ describe('MarkingListPage: закрепление заказов за импор
     it('по умолчанию «Все»; выбор импортера — у свободных и принятых заказов, у своего заказа импортера и черновика — текст', async () => {
       await openList(admin, 'свой.xlsx')
 
-      expect(scope('Все').getAttribute('aria-checked')).toBe('true')
-      expect(scopes()).toEqual(['Мои0', 'Свободные1', 'Все5'])
+      expect(scopeSelect()?.value).toBe('all')
+      expect(bodyRows()).toHaveLength(5)
+      expect(chips()).toEqual(['Ждут ответа: 2', 'Свободные заказы: 1'])
       expect(employees).toHaveBeenCalledTimes(1)
-      await screen.findAllByRole('combobox')
+      await picksShown()
       expect(pick('свой.xlsx')).toBeNull()
       expect(importerCell('свой.xlsx').textContent).toBe('Пётр')
       expect(pick('черновик.xlsx')).toBeNull()
@@ -1149,7 +1351,7 @@ describe('MarkingListPage: закрепление заказов за импор
     it('в вариантах — компания вместо имени; нет компании — имя', async () => {
       employees.mockResolvedValue([{ ...employee(8, 'Пётр'), company: 'Восток' }, { ...employee(9, 'Иван'), company: 'Запад' }, employee(13, 'Олег')])
       await openList(admin, 'свой.xlsx')
-      await screen.findAllByRole('combobox')
+      await picksShown()
 
       expect(optionsOf(pick('свободен.xlsx') as HTMLSelectElement)).toEqual(['Свободен', 'Восток', 'Запад', 'Олег'])
       expect((pick('чужой.xlsx') as HTMLSelectElement).selectedOptions[0].textContent).toBe('Запад')
@@ -1157,7 +1359,7 @@ describe('MarkingListPage: закрепление заказов за импор
 
     it('выбор импортера — assignFile и перечитать список; «Свободен» — releaseFile; заказ не открывается', async () => {
       const { user } = await openList(admin, 'свой.xlsx')
-      await screen.findAllByRole('combobox')
+      await picksShown()
 
       await user.selectOptions(pick('свободен.xlsx') as HTMLSelectElement, 'Иван')
       expect(assignFile).toHaveBeenCalledWith(3, 9)
@@ -1172,7 +1374,7 @@ describe('MarkingListPage: закрепление заказов за импор
     it('ошибка закрепления — тост, прежнее значение', async () => {
       assignFile.mockRejectedValue(new Error('Это не импортер'))
       const { user } = await openList(admin, 'свой.xlsx')
-      await screen.findAllByRole('combobox')
+      await picksShown()
 
       await user.selectOptions(pick('чужой.xlsx') as HTMLSelectElement, 'Пётр')
 
@@ -1188,7 +1390,7 @@ describe('MarkingListPage: закрепление заказов за импор
       await openList(admin, 'свой.xlsx')
       await vi.waitFor(() => expect(employees).toHaveBeenCalled())
 
-      expect(screen.queryByRole('combobox')).toBeNull()
+      expect(within(screen.getByRole('table')).queryByRole('combobox')).toBeNull()
       expect(importerCell('чужой.xlsx').textContent).toBe('Иван')
       expect(importerCell('свободен.xlsx').querySelector('.status-dot')?.textContent).toBe('Свободен')
       expect(within(importerCell('свободен.xlsx')).queryByRole('button', { name: 'Взять в работу' })).toBeNull()

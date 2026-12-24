@@ -38,7 +38,8 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
   const [saving, setSaving] = useState(false)
   const [passwordFor, setPasswordFor] = useState<number | null>(null)
   const [newPassword, setNewPassword] = useState('')
-  const [editing, setEditing] = useState<{ id: number; name: string; email: string; company?: string } | null>(null)
+  // role — роль «Импортёр», выбранная в списке, но ещё не сохранённая: она уходит вместе с компанией (импортёру обязательна).
+  const [editing, setEditing] = useState<{ id: number; name: string; email: string; company?: string; role?: Role } | null>(null)
   const [estimatesOf, setEstimatesOf] = useState<Employee | null>(null)
   const [accessOf, setAccessOf] = useState<Employee | null>(null)
 
@@ -90,14 +91,22 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
   async function saveDetails(event: FormEvent, employee: Employee) {
     event.preventDefault()
     if (!editing) return
-    const company = employee.role === 'importer' ? editing.company?.trim() : undefined
-    if (await update(employee, { name: editing.name.trim(), email: editing.email.trim(), company },`Данные сотрудника ${editing.name.trim() || editing.email.trim()} сохранены.`)) setEditing(null)
+    const company = (editing.role ?? employee.role) === 'importer' ? editing.company?.trim() : undefined
+    if (await update(employee, { name: editing.name.trim(), email: editing.email.trim(), company, role: editing.role }, `Данные сотрудника ${editing.name.trim() || editing.email.trim()} сохранены.`)) setEditing(null)
   }
 
-  // Отказ или ошибка — в списке остаётся прежняя роль: его значение — роль из ответа сервера.
+  // Отказ или ошибка — в списке остаётся прежняя роль: его значение — роль из ответа сервера. Роль «Импортёр» сразу не
+  // сохраняется: строка открывается на правку, роль уходит вместе с компанией («Отмена» — прежняя роль).
   async function changeRole(employee: Employee, role: Role) {
+    if (editing?.role) setEditing(null)
+    if (role === employee.role) return
     const who = employee.name || employee.email
     if (!(await confirm({ title: `Сменить роль ${who}: «${roleLabels[employee.role]}» → «${roleLabels[role]}»?`, text: pendingText(employee.role), action: 'Сменить роль' }))) return
+    if (role === 'importer') {
+      setEditing({ id: employee.id, name: employee.name, email: employee.email, company: '', role })
+      setPasswordFor(null)
+      return
+    }
     void update(employee, { role }, `${who}: роль «${roleLabels[role]}».`)
   }
 
@@ -139,7 +148,7 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
           <label className="drawer-field"><span>Email</span><input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} required autoComplete="off" /></label>
           <label className="drawer-field"><span>Пароль</span><input value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} required minLength={8} autoComplete="new-password" placeholder="не короче 8 символов" /></label>
           <label className="drawer-field"><span>Роль</span><select value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value as Role })}>{roles.map((role) => <option key={role} value={role}>{roleLabels[role]}</option>)}</select></label>
-          {form.role === 'importer' && <label className="drawer-field"><span>Компания</span><input value={form.company} onChange={(event) => setForm({ ...form, company: event.target.value })} maxLength={120} /></label>}
+          {form.role === 'importer' && <label className="drawer-field"><span>Компания</span><input value={form.company} onChange={(event) => setForm({ ...form, company: event.target.value })} required maxLength={120} /></label>}
         </div>
       </Drawer>}
       {listError && <Alert onClose={() => setListError('')}>{listError}</Alert>}
@@ -155,14 +164,14 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
                   <td className="c-name">
                     {edit
                       ? <form id={`emp-edit-${employee.id}`} className="emp-edit" onSubmit={(event) => void saveDetails(event, employee)}>
-                        <input className="sm" value={edit.name} onChange={(event) => setEditing({ ...edit, name: event.target.value })} required maxLength={120} autoFocus placeholder="Имя" aria-label="Имя" />
+                        <input className="sm" value={edit.name} onChange={(event) => setEditing({ ...edit, name: event.target.value })} required maxLength={120} autoFocus={!edit.role} placeholder="Имя" aria-label="Имя" />
                         <input className="sm" type="email" value={edit.email} onChange={(event) => setEditing({ ...edit, email: event.target.value })} required placeholder="Email" aria-label="Email" autoComplete="off" />
-                        {employee.role === 'importer' && <input className="sm" value={edit.company ?? ''} onChange={(event) => setEditing({ ...edit, company: event.target.value })} maxLength={120} placeholder="Компания" aria-label="Компания" />}
+                        {(edit.role ?? employee.role) === 'importer' && <input className="sm" value={edit.company ?? ''} onChange={(event) => setEditing({ ...edit, company: event.target.value })} required maxLength={120} autoFocus={Boolean(edit.role)} placeholder="Компания" aria-label="Компания" />}
                       </form>
                       : <><strong>{employee.name || '—'}{employee.role === 'importer' && employee.company && <span className="emp-self"> · {employee.company}</span>}{self && <span className="emp-self"> (вы)</span>}</strong><small title={employee.email}>{employee.email}</small></>}
                   </td>
                   <td>
-                    <select className="emp-role sm" value={employee.role} disabled={self} title={self ? 'Свою роль администратор изменить не может' : undefined} aria-label={`Роль ${employee.email}`}
+                    <select className="emp-role sm" value={edit?.role ?? employee.role} disabled={self} title={self ? 'Свою роль администратор изменить не может' : undefined} aria-label={`Роль ${employee.email}`}
                       onChange={(event) => void changeRole(employee, event.target.value as Role)}>
                       {roles.map((role) => <option key={role} value={role}>{roleLabels[role]}</option>)}
                     </select>

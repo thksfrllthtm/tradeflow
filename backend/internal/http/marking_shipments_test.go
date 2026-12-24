@@ -31,7 +31,7 @@ const (
 
 // shipmentKeys, shipmentItemKeys, stockKeys — ключи ответов по контракту: frontend читает ровно их.
 var (
-	shipmentKeys = []string{"cargoDeleted", "cargoId", "cargoName", "changedAt", "clientId", "clientName", "codeCount", "createdAt", "decidedAt", "id", "items", "note",
+	shipmentKeys = []string{"cargoDeleted", "cargoId", "cargoName", "changedAt", "clientId", "clientName", "codeCount", "createdAt", "decidedAt", "directId", "id", "items", "note",
 		"rejectedBySystem", "status"}
 	shipmentItemKeys = []string{"article", "bySystem", "count", "decidedAt", "fileId", "fileName", "name", "note", "sizes", "sourceRow", "status"}
 	// cargoItemKeys — ещё ключи позиций в списке передач логиста.

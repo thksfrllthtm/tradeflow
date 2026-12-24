@@ -3,6 +3,7 @@ package marking
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -156,7 +157,7 @@ func TestShipmentByKeyWaitsForShipment(t *testing.T) {
 	key := "k1"
 	created := make(chan keyResult, 1)
 	go func() {
-		shipment, _, err := s.CreateShipment(context.Background(), 1, 6, &key, []repository.MarkingShipmentItem{{FileID: 1, SourceRow: 5, Count: 1}})
+		shipment, _, err := s.CreateShipment(context.Background(), 1, 6, false, &key, []repository.MarkingShipmentItem{{FileID: 1, SourceRow: 5, Count: 1}})
 		created <- keyResult{shipment, err}
 	}()
 	<-files.inside
@@ -471,8 +472,9 @@ func (r actFiles) MarkingShipment(_ context.Context, id int64) (repository.Marki
 		Items: fmt.Appendf(nil, `[{"fileId":%d,"sourceRow":5,"count":2},{"fileId":%d,"sourceRow":5,"count":3}]`, files[0], files[1])}, nil
 }
 
-// «За клиента»: клиент и поставщик — всегда они сами; администратор, автор заказа и импортёр, ведущий отправленный заказ, —
-// клиент без входа; чужой заказ — ErrNotFound, клиент входит сам, заказ создал клиент или маркировки закрыты —
+// «За клиента»: клиент и поставщик — всегда они сами; администратор и автор заказа — клиент без входа; импортёр, ведущий
+// чужой отправленный заказ, его только обрабатывает — ForbiddenError, а в заказе, который создал сам, действует и за клиента,
+// который входит; чужой заказ — ErrNotFound, клиент входит сам, заказ создал клиент или маркировки закрыты —
 // ForbiddenError, клиенты разные или заказов нет — ошибка проверки. Накладная сотруднику — только когда он действует за
 // клиента по всем её заказам, удалённые не в счёт; живых нет — ErrNotFound.
 func TestActingClient(t *testing.T) {
@@ -486,6 +488,8 @@ func TestActingClient(t *testing.T) {
 	s := NewService(nil, actFiles{orders: map[int64]repository.MarkingAccess{
 		1: staff(moderator, 50, true), 2: led, 3: unsent, 4: closed, 5: staff(moderator, 51, true), 6: staff(moderator, 52, false),
 		7: {Owner: 50, OwnerRole: repository.RoleClient, Sent: true, Holder: id(50), ClientNoLogin: true, Assignee: id(importer)},
+		8: {Owner: importer, OwnerRole: repository.RoleImporter, Holder: id(50), ClientNoLogin: true},
+		9: {Owner: importer, OwnerRole: repository.RoleImporter, Holder: id(53)},
 	}}, nil, nil)
 	for _, tc := range []struct {
 		name  string
@@ -499,7 +503,9 @@ func TestActingClient(t *testing.T) {
 		{"поставщик — сам", 60, repository.RoleSupplier, nil, 60, 0},
 		{"автор", moderator, repository.RoleModerator, []int64{1, 1}, 50, 0},
 		{"администратор", 1, repository.RoleAdmin, []int64{1, 2}, 50, 0},
-		{"импортёр ведёт", importer, repository.RoleImporter, []int64{2}, 50, 0},
+		{"импортёр ведёт чужой заказ — только обрабатывает", importer, repository.RoleImporter, []int64{2}, 0, 403},
+		{"импортёр — автор заказа", importer, repository.RoleImporter, []int64{8}, 50, 0},
+		{"импортёр — автор, клиент входит сам", importer, repository.RoleImporter, []int64{9}, 53, 0},
 		{"импортёр, заказ не закреплён", importer, repository.RoleImporter, []int64{1}, 0, 404},
 		{"импортёр, один из заказов чужой", importer, repository.RoleImporter, []int64{2, 1}, 0, 404},
 		{"импортёр, заказ не отправлен", importer, repository.RoleImporter, []int64{3}, 0, 404},
@@ -530,7 +536,8 @@ func TestActingClient(t *testing.T) {
 		{"администратор", 1, 1, repository.RoleAdmin, 50, 0},
 		{"автор одного из двух заказов", 1, moderator, repository.RoleModerator, 0, 404},
 		{"ведёт один, другой живой — чужой", 1, importer, repository.RoleImporter, 0, 404},
-		{"ведёт один, другой удалён", 2, importer, repository.RoleImporter, 50, 0},
+		{"ведёт один, другой удалён", 2, importer, repository.RoleImporter, 0, 403},
+		{"автор, второй заказ удалён", 4, moderator, repository.RoleModerator, 50, 0},
 		{"живой — чужой, другой удалён", 4, importer, repository.RoleImporter, 0, 404},
 		{"живых нет", 3, importer, repository.RoleImporter, 0, 404},
 		{"живых нет, модератор", 3, moderator, repository.RoleModerator, 0, 404},
@@ -1144,5 +1151,65 @@ func TestShipmentWaybillMissing(t *testing.T) {
 		if !sameRows(rows["Коды"], tc.codes) {
 			t.Errorf("%d: коды\n%q\nждали\n%q", tc.id, rows["Коды"], tc.codes)
 		}
+	}
+}
+
+// recallFiles — накладные клиенту импортёра 20: 1 — его заказ 8, 2 — заказ 2, который он только ведёт, 3 — свой 8 и
+// чужой 2, 4 — удалённый заказ 99, 5 — накладная другого импортёра; recalled — что отозвано.
+type recallFiles struct {
+	actFiles
+	recalled *[]int64
+}
+
+func (r recallFiles) MarkingClientShipment(_ context.Context, id int64) (repository.MarkingClientShipment, error) {
+	files, ok := map[int64][]int64{1: {8}, 2: {2}, 3: {8, 2}, 4: {99}, 5: {8}}[id]
+	if !ok {
+		return repository.MarkingClientShipment{}, repository.ErrNotFound
+	}
+	items := make([]repository.MarkingShipmentItem, len(files))
+	for i, file := range files {
+		items[i] = repository.MarkingShipmentItem{FileID: file, SourceRow: 5, Count: 2}
+	}
+	encoded, err := json.Marshal(items)
+	shipment := repository.MarkingClientShipment{ID: id, ImporterID: 20, Items: encoded}
+	if id == 5 {
+		shipment.ImporterID = 30
+	}
+	return shipment, err
+}
+
+func (r recallFiles) RecallMarkingClientShipment(_ context.Context, id, _ int64) error {
+	*r.recalled = append(*r.recalled, id)
+	return nil
+}
+
+// Накладную клиенту импортёр отзывает только по заказам, которые создал сам: заказ, который он лишь ведёт (хоть один в
+// накладной) или которого уже нет, — ForbiddenError без отзыва; чужая накладная и несуществующая — ErrNotFound.
+func TestRecallClientShipmentOnlyOwnOrders(t *testing.T) {
+	const importer = 20
+	id := func(n int64) *int64 { return &n }
+	var recalled []int64
+	s := NewService(nil, recallFiles{recalled: &recalled, actFiles: actFiles{orders: map[int64]repository.MarkingAccess{
+		8: {Owner: importer, OwnerRole: repository.RoleImporter, Holder: id(50)},
+		2: {Owner: 30, OwnerRole: repository.RoleClient, Sent: true, Holder: id(30), Assignee: id(importer)},
+	}}}, nil, nil)
+	for _, tc := range []struct {
+		name     string
+		shipment int64
+		code     int
+	}{
+		{"свой заказ", 1, 0},
+		{"заказ только ведёт", 2, 403},
+		{"свой и чужой в одной накладной", 3, 403},
+		{"заказ удалён", 4, 403},
+		{"накладная другого импортёра", 5, 404},
+		{"нет накладной", 9, 404},
+	} {
+		if err := s.RecallClientShipment(t.Context(), tc.shipment, importer); actCode(err) != tc.code {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+	if !slices.Equal(recalled, []int64{1}) {
+		t.Errorf("отозваны %v, ждали только 1", recalled)
 	}
 }
