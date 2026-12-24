@@ -1,6 +1,7 @@
 # Контекст сборки образа (deploy/Dockerfile) — корень репозитория.
 .git
 .env
+**/.env*.local
 .agents
 .claude
 .cursor

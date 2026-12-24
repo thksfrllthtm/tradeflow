@@ -834,7 +834,7 @@ func (s *Service) file(ctx context.Context, id, cargoID int64) (*FileView, error
 	view.Rule = rules.values()
 	if view.RulesApplied {
 		ApplyRules(view.Rows, rules)
-		for _, producer := range []RuleProducer{rules.Adult.Producer, rules.Child.Producer} {
+		for _, producer := range rules.producers() {
 			if producer.Name != "" && !slices.ContainsFunc(view.Producers, func(p RuleProducer) bool { return p.Name == producer.Name }) {
 				view.Producers = append(view.Producers, producer)
 			}

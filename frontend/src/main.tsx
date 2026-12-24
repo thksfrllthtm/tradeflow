@@ -1,4 +1,4 @@
-import { StrictMode } from 'react'
+import { lazy, StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 // Общие стили — до App: стили страниц подключаются после них и при равной специфичности побеждают.
 import '@/shared/styles/base.css'
@@ -31,12 +31,16 @@ window.addEventListener('vite:preloadError', (event) => {
   window.location.reload()
 })
 
+// Переключатель тестовых пользователей — только в разработке: в рабочей сборке import.meta.env.DEV = false, модуль вырезается.
+const DevUserSwitcher = import.meta.env.DEV ? lazy(() => import('@/dev/DevUserSwitcher')) : null
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ConfirmProvider>
       <App />
       <TooltipLayer />
       <Snowfall />
+      {DevUserSwitcher && <Suspense fallback={null}><DevUserSwitcher /></Suspense>}
     </ConfirmProvider>
   </StrictMode>,
 )

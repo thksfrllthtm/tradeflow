@@ -1,11 +1,46 @@
-/* Страница «Правила маркировок»: таблица правки в строке (как «Решения маркировок») и два блока полей (классы боковой панели). */
-.mkr-table { min-width: 1100px; }
-.mkr-table tbody tr { cursor: default; }
-.mkr-table input { width: 100%; margin: 0; }
-.mkr-add { align-self: flex-start; }
-.mkr-profiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 0 32px; }
-.mkr-profile { border-bottom: 0; }
-.mkr-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.mkr-wide { grid-column: 1 / -1; }
+/* Страница «Правила маркировок»: таблица кодов с правкой в ячейках и списки документов с производителями. */
 /* Обёртка-fieldset без своей рамки: блокирует поля на время сохранения, раскладка — как у страницы. */
-.mkr-form { display: flex; flex-direction: column; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.mkr-form { display: flex; flex-direction: column; gap: 32px; min-width: 0; margin: 0; padding: 4px 0 24px; border: 0; }
+.mkr-section { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.mkr-section .mkr-section + .mkr-section { margin-top: 8px; }
+.mkr-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 12px; }
+.mkr-head :is(h2, h3), .mkr-edit h4 { margin: 0; color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; letter-spacing: 0; line-height: var(--lh-tight); }
+.mkr-head h2 { font-size: var(--fs-lg); }
+.mkr-head h3 { align-self: center; }
+.mkr-head p { margin: 4px 0 0; color: var(--tf-muted); font-size: var(--fs-md); }
+
+.mkr-section .dir-table-wrap { flex: none; }
+.mkr-table { table-layout: fixed; }
+.mkr-table th { white-space: normal; vertical-align: bottom; }
+.mkr-table tbody tr { cursor: default; }
+.mkr-table td { padding-block: 10px; vertical-align: top; line-height: var(--lh-text); }
+.mkr-table small { display: block; margin-top: 2px; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-text); }
+.mkr-code { font-family: var(--tf-mono); font-variant-numeric: tabular-nums; }
+.mkr-table .mkr-acts { padding: 6px 8px; text-align: right; white-space: nowrap; }
+
+/* Коды: ячейка читается как текст, рамка поля — при наведении и в фокусе. Списки растут по тексту (field-sizing);
+   браузер не умеет — две строки с прокруткой. */
+.mkr-codes { min-width: 1140px; }
+.mkr-codes th:nth-child(1) { width: 20%; }
+.mkr-codes th:nth-child(2) { width: 29%; }
+.mkr-codes th:last-child { width: 48px; }
+.mkr-codes td { padding: 4px; }
+.mkr-codes :is(input, textarea) { display: block; width: 100%; height: auto; min-height: 0; margin: 0; padding: 5px 7px; border: 1px solid transparent; border-radius: var(--tf-radius); background: transparent; color: var(--tf-text); font-size: var(--fs-md); line-height: var(--lh-ui); }
+.mkr-codes textarea { field-sizing: content; resize: none; }
+.mkr-codes :is(input, textarea):hover:not(:disabled) { border-color: var(--tf-border-strong); }
+.mkr-codes :is(input, textarea):focus { border-color: var(--tf-green); background: var(--tf-card); }
+
+.mkr-documents { min-width: 900px; }
+.mkr-documents th:nth-child(1), .mkr-documents th:nth-child(3) { width: 32%; }
+.mkr-documents th:last-child { width: 88px; }
+.mkr-documents td { overflow-wrap: anywhere; }
+.mkr-kind { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.mkr-kind b { font-weight: 600; }
+.mkr-line { display: block; margin-top: 2px; }
+.mkr-missing { display: inline-flex; align-items: center; gap: 6px; color: var(--tf-warn-text); font-weight: 600; }
+
+/* Поля документа на месте его строки: ряд документа и ряд производителя. */
+.mkr-edit { display: grid; gap: 16px; padding: 4px 0; }
+.mkr-fields { display: grid; gap: 12px; }
+.mkr-fields > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.mkr-edit-acts { display: flex; gap: 8px; }

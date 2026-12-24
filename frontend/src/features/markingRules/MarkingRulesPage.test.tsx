@@ -20,9 +20,10 @@ const data = (): Rules => ({
   ],
   adult: { document: { kind: 'Декларация', number: 'ЕАЭС N RU Д-CN.01', from: '2026-01-10', to: '2029-01-09' }, producer: { name: 'Фабрика', address: 'Китай, Вэньчжоу', taxId: '123' } },
   child: { document: { kind: '', number: '', from: '', to: '' }, producer: { name: '', address: '', taxId: '' } },
+  adultMore: [], childMore: [],
 })
 
-const rows = () => screen.getAllByRole('row').slice(1)
+const rows = () => within(screen.getByRole('region', { name: 'Коды по материалу и виду обуви' })).getAllByRole('row').slice(1)
 const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement
 const saveButton = () => screen.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement
 
@@ -46,6 +47,13 @@ describe('MarkingRulesPage', () => {
     expect(field('Вид обуви, строка 1').value).toBe('Ботинки; Полуботинки')
     expect(field('38 и выше, мужская, строка 2').value).toBe('')
     const adult = within(screen.getByRole('region', { name: 'Взрослая обувь' }))
+    // Список: у первого — «Ставится сам», у пустого — предупреждение; поля открываются по карандашу.
+    expect(adult.getByText('ЕАЭС N RU Д-CN.01')).toBeTruthy()
+    expect(adult.getByText('10.01.2026 – 09.01.2029')).toBeTruthy()
+    expect(adult.getByText('Ставится сам')).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: 'Детская обувь' })).getByText('Документ не указан')).toBeTruthy()
+    expect(adult.queryByLabelText('Документ')).toBeNull()
+    fireEvent.click(adult.getByRole('button', { name: 'Изменить документ 1' }))
     expect((adult.getByLabelText('Документ') as HTMLSelectElement).value).toBe('Декларация')
     expect((adult.getByLabelText('Дата выдачи') as HTMLInputElement).value).toBe('2026-01-10')
     expect((adult.getByLabelText('Производитель') as HTMLInputElement).value).toBe('Фабрика')
@@ -66,6 +74,7 @@ describe('MarkingRulesPage', () => {
 
     fireEvent.change(field('Вид обуви, строка 2'), { target: { value: ' Кроссовки ;Кеды;; ' } })
     const child = within(screen.getByRole('region', { name: 'Детская обувь' }))
+    fireEvent.click(child.getByRole('button', { name: 'Изменить документ 1' }))
     fireEvent.change(child.getByLabelText('Документ'), { target: { value: 'Сертификат' } })
     fireEvent.change(child.getByLabelText('Дата окончания'), { target: { value: '2027-05-01' } })
     expect(saveButton().disabled).toBe(false)
@@ -101,6 +110,31 @@ describe('MarkingRulesPage', () => {
     ])
   })
 
+  it('«Добавить документ» — ещё один такой же набор полей; удалён первый — его место занимает следующий', async () => {
+    await renderPage()
+    // Не const: после сохранения список документов рисуется заново.
+    let adult = within(screen.getByRole('region', { name: 'Взрослая обувь' }))
+    expect(adult.queryByRole('button', { name: /Удалить документ/ })).toBeNull()
+
+    fireEvent.click(adult.getByRole('button', { name: 'Добавить документ' }))
+    const second = within(adult.getByRole('group', { name: 'Документ 2' }))
+    fireEvent.change(second.getByLabelText('Документ'), { target: { value: 'Сертификат' } })
+    fireEvent.change(second.getByLabelText('Номер документа'), { target: { value: '№ 2' } })
+    fireEvent.change(second.getByLabelText('Производитель'), { target: { value: 'Завод 2' } })
+    fireEvent.click(saveButton())
+    await screen.findByText('Правило сохранено')
+    // После сохранения поля закрыты, документ — строкой списка.
+    adult = within(screen.getByRole('region', { name: 'Взрослая обувь' }))
+    expect(adult.queryByRole('group')).toBeNull()
+    expect(adult.getByText('Завод 2')).toBeTruthy()
+    const added = { document: { kind: 'Сертификат', number: '№ 2', from: '', to: '' }, producer: { name: 'Завод 2', address: '', taxId: '' } }
+    expect(markingRulesApi.save).toHaveBeenLastCalledWith({ ...data(), adultMore: [added] })
+
+    fireEvent.click(adult.getByRole('button', { name: 'Удалить документ 1' }))
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(markingRulesApi.save).toHaveBeenLastCalledWith({ ...data(), adult: added }))
+  })
+
   it('пока PUT не ответил — поля и кнопки недоступны, после ответа снова доступны', async () => {
     let finish: (rules: Rules) => void = () => {}
     vi.mocked(markingRulesApi.save).mockReturnValue(new Promise((resolve) => { finish = resolve }))
@@ -114,7 +148,7 @@ describe('MarkingRulesPage', () => {
     expect(locked(field('GPC, строка 1'))).toBe(true)
     expect(locked(screen.getByRole('button', { name: 'Добавить строку' }))).toBe(true)
     expect(locked(screen.getByRole('button', { name: 'Удалить строку 1' }))).toBe(true)
-    expect(locked(within(screen.getByRole('region', { name: 'Детская обувь' })).getByLabelText('Производитель'))).toBe(true)
+    expect(locked(within(screen.getByRole('region', { name: 'Детская обувь' })).getByRole('button', { name: 'Изменить документ 1' }))).toBe(true)
     expect((screen.getByRole('button', { name: 'Сохраняем…' }) as HTMLButtonElement).disabled).toBe(true)
 
     finish(data())

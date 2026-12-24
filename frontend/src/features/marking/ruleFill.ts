@@ -20,6 +20,14 @@ function bounds(size: string): { lo: number; hi: number } | null {
 }
 export const badSize = (line: SizeLine) => !bounds(cleanLine(line).size)
 export const badCode = (line: SizeLine) => !/^\d{10}$/.test(cleanLine(line).code)
+// Что исправить в строке окошка, словами; всё верно — ''.
+export function lineError(line: SizeLine): string {
+  const { size, code } = cleanLine(line)
+  if (badSize(line)) return size ? `Размер «${size}» не понятен. Напишите так: 37 или 38–39` : 'Впишите размер: 37 или 38–39'
+  if (!badCode(line)) return ''
+  if (!code) return `Впишите код для размера ${size}`
+  return /\D/.test(code) ? 'В коде могут быть только цифры' : `В коде должно быть 10 цифр, сейчас ${code.length}`
+}
 // Полностью пустая строка окошка — не ответ: при сохранении пропускается.
 export const filledLines = (lines: SizeLine[]) => lines.map(cleanLine).filter(({ size, code }) => size || code)
 
@@ -80,10 +88,10 @@ export function ruleChoices(rule: MarkingRuleValues | undefined, key: string, ro
   if (!rule) return []
   if (key === 'kpved' || key === 'gpc') return [...new Set(rule.groups.map((group) => group[key]).filter(Boolean))].sort().map((code) => ({ value: code }))
   if (key !== 'document' && key !== 'producer') return []
-  const adult = rule.adult[key], child = rule.child[key]
-  if (adult === child) return adult ? [{ value: adult }] : []
-  const list = [{ value: adult, detail: 'Для взрослой обуви' }, { value: child, detail: 'Для детской обуви' }].filter((choice) => choice.value)
-  return value(row, 'child') === 'Да' ? list.reverse() : list
+  const adult = [rule.adult, ...rule.adultMore ?? []].map((profile) => profile[key]).filter(Boolean)
+  const child = [rule.child, ...rule.childMore ?? []].map((profile) => profile[key]).filter(Boolean)
+  return [...new Set(value(row, 'child') === 'Да' ? [...child, ...adult] : [...adult, ...child])].map((text) =>
+    adult.includes(text) && child.includes(text) ? { value: text } : { value: text, detail: adult.includes(text) ? 'Для взрослой обуви' : 'Для детской обуви' })
 }
 
 // Строки, которым подходит тот же ответ: документ и производитель — такая же детская или взрослая обувь, коды — тот же
@@ -100,7 +108,20 @@ export function sameByRule(result: MarkingResult, at: { index: number; key: stri
   }
 }
 
-type RuleTable = MarkingResult & { rulesApplied?: boolean }
+type RuleTable = MarkingResult & { rulesApplied?: boolean; rule?: MarkingRuleValues }
+
+// Правка ячейки человеком: документ из правила ставит и своего производителя (из документов такой же обуви, потом — другой);
+// документ стёрли — стирается и производитель, который пришёл с ним: обоих заново посчитает сервер.
+export function ruleEdit(rule: MarkingRuleValues | undefined, row: MarkingRow, key: string, text: string): MarkingRow {
+  const next = applyEdit(row, key, text)
+  if (key !== 'document' || !rule) return next
+  const adult = [rule.adult, ...rule.adultMore ?? []], child = [rule.child, ...rule.childMore ?? []]
+  const profiles = value(row, 'child') === 'Да' ? [...child, ...adult] : [...adult, ...child]
+  const pair = profiles.find((profile) => profile.document && profile.document === (text || value(row, 'document')))?.producer
+  if (!pair || (pair === value(row, 'producer')) === (text !== '')) return next
+  return applyEdit(next, 'producer', text && pair)
+}
+
 // Можно ли поставить значение в ячейку поля правила: открытая (at) — всегда; остальные — вопрос или, пока «Заполнить по
 // правилу» не нажимали, пустая. После правила пустая ячейка ждёт данных строки: правка закрыла бы её от пересчёта.
 export function ruleFillable(result: RuleTable, index: number, key: string, at: { index: number; key: string }): boolean {
@@ -118,7 +139,7 @@ export function fillRule<T extends RuleTable>(result: T, indexes: number[], at: 
     const text = valueFor(row).trim(), cell = row.cells[at.key]
     if (!text || (at.key === 'tnved' && text.includes('?')) || (cell.value === text && cell.status !== 'ask')) return row
     filled++
-    return applyEdit(row, at.key, text)
+    return ruleEdit(result.rule, row, at.key, text)
   })
   return filled > 0 ? { result: { ...result, rows }, filled } : { result, filled }
 }

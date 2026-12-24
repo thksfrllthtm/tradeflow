@@ -50,48 +50,52 @@ export function readSizes(text: string, totals: string[]): { sizes: { label: str
 export type HintLine = { text: string; tone?: 'ok' | 'warn' }
 const pairs = (n: number) => `${n} ${plural(n, 'пара', 'пары', 'пар')}`
 
-// Столбцы правила: формат кодов — как у проверки самого правила (rules.go: kpvedRe, gpcRe). ТН ВЭД — строками «размер —
-// код» (SizeLinesEditor), подсказки у него нет.
-function ruleHint(key: string, text: string): HintLine[] {
-  const value = text.trim()
+// Что писать в поле окошка (над полем) и пример (серым в пустом поле). Своего текста нет (списки, ТН ВЭД) — null.
+export function cellHelp(key: string): { text: string; example: string } | null {
   switch (key) {
-    case 'document': return [{ text: 'Вид, номер и срок. Например: Декларация ЕАЭС № …, 10.07.2026 – 13.07.2028' }]
+    case 'article': return { text: 'Впишите только артикул, без марки и лишних слов', example: 'Например, F25-Q65053-2' }
+    case 'heel': return { text: 'Впишите высоту каблука. Можно оставить пустым', example: 'Например, 3 см' }
+    case 'sizes': return { text: 'Впишите размер, тире и число пар. Размеры — через запятую', example: 'Например, 40-1, 41-2, 42-1' }
+    case 'boxes': return { text: 'Впишите, сколько коробок в этой строке', example: 'Например, 4' }
+    case 'pairsPerBox': return { text: 'Впишите, сколько пар в одной коробке', example: 'Например, 8' }
+    case 'totalPairs': return { text: 'Впишите, сколько всего пар: коробки × пары в коробке', example: 'Например, 32' }
+    case 'conformityMark': return { text: 'Впишите знак соответствия. Знака нет — «Нет»', example: 'Например, Нет' }
+    case 'document': return { text: 'Впишите вид документа, номер и срок действия', example: 'Например, Декларация ЕАЭС № …' }
     // Реквизиты для сайта ищутся по точному названию (toClipboardText).
-    case 'producer': return [{ text: 'Название точно как в правиле, иначе на сайт не попадут его налоговый номер и адрес' }]
-    case 'kpved': return [value && !/^\d{2}\.\d{2}\.\d{2}$/.test(value) ? { text: 'Нужен код вида 15.20.13', tone: 'warn' } : { text: 'Шесть цифр с точками. Например: 15.20.13' }]
-    case 'gpc': return [value && !/^\d{8}$/.test(value) ? { text: 'Нужно 8 цифр, например: 10001076', tone: 'warn' } : { text: 'Восемь цифр. Например: 10001076' }]
-    default: return []
+    case 'producer': return { text: 'Впишите название точно как в правиле, иначе на сайт не попадут налоговый номер и адрес', example: 'Название компании' }
+    case 'kpved': return { text: 'Впишите код КП ВЭД: 6 цифр с точками', example: 'Например, 15.20.13' }
+    case 'gpc': return { text: 'Впишите код GPC: 8 цифр', example: 'Например, 10001076' }
+    default: return null
   }
 }
 
-// Подсказка под текстовым полем окошка: в каком виде писать значение поля key; text — что набрано сейчас. row — открытая
-// строка; many — ответ пойдёт и в другие строки, у них свои количества: с итого и коробками не сверяем. Нечего
-// подсказать — пусто.
+// Строки под текстовым полем окошка: как понято набранное (text) и что в нём не так. row — открытая строка; many — ответ
+// пойдёт и в другие строки, у них свои количества: с итого и коробками не сверяем. Сказать нечего — пусто. Формат кодов —
+// как у проверки самого правила (rules.go: kpvedRe, gpcRe).
 export function cellHint(key: string, text: string, row?: MarkingRow, many = false): HintLine[] {
   const value = (field: string) => row?.cells[field]?.value ?? ''
   const boxes = parseCount(value('boxes')) ?? 0, perBox = parseCount(value('pairsPerBox')) ?? 0, total = parseCount(value('totalPairs')) ?? 0
+  const typed = text.trim()
   switch (key) {
-    case 'article': return [{ text: 'Только артикул, без марки и лишних слов. Например: F25-Q65053-2' }]
-    case 'heel': return [{ text: 'Например: 3 см. Можно оставить пустым' }]
+    case 'kpved': return typed && !/^\d{2}\.\d{2}\.\d{2}$/.test(typed) ? [{ text: 'Нужен код вида 15.20.13', tone: 'warn' }] : []
+    case 'gpc': return typed && !/^\d{8}$/.test(typed) ? [{ text: /\D/.test(typed) ? 'В коде могут быть только цифры' : `В коде должно быть 8 цифр, сейчас ${typed.length}`, tone: 'warn' }] : []
     case 'boxes': case 'pairsPerBox': case 'totalPairs':
-      if (text.trim() && parseCount(text) === null) return [{ text: 'Нужно число, например: 4', tone: 'warn' }]
-      if (key === 'boxes') return [{ text: 'Сколько коробок в этой строке, только число' }]
-      if (key === 'pairsPerBox') return [{ text: 'Сколько пар в одной коробке, только число' }]
-      return [{ text: `Коробки × пары в коробке${!many && boxes && perBox ? `: ${boxes} × ${perBox} = ${boxes * perBox}` : ''}` }]
+      if (typed && parseCount(text) === null) return [{ text: 'Нужно только число, например 4', tone: 'warn' }]
+      // Набрано верно — подсказывать нечего.
+      return key === 'totalPairs' && !many && boxes && perBox && parseCount(text) !== boxes * perBox ? [{ text: `В этой строке: ${boxes} × ${perBox} = ${boxes * perBox}` }] : []
     case 'sizes': {
-      const format = 'Размер-пары через запятую'
       const read = readSizes(text, [value('pairsPerBox'), value('totalPairs')])
-      if (!read) return [{ text: format }, { text: 'Не понятно, сколько пар каждого размера. Напишите так: 40-1, 41-2, 42-1', tone: 'warn' }]
+      if (!read) return [{ text: 'Не понятно, сколько пар. Напишите так: 40-1, 41-2, 42-1', tone: 'warn' }]
       const { sizes, sum } = read
-      if (sizes.length === 0) return [{ text: format }, { text: 'Например: 40-1, 41-2, 42-1' }]
+      if (sizes.length === 0) return []
       // Те же условия, что у проверки на сервере (check_program.go): сумма — итого или пары одной коробки.
       const summary: HintLine = many || !total ? { text: `Всего ${pairs(sum)}` }
         : sum === total ? { text: `Всего ${sum}, как в «Итого пар»`, tone: 'ok' }
           : sum * boxes === total ? { text: `В коробке ${sum}, коробок ${boxes} — итого ${total}`, tone: 'ok' }
             : { text: `По размерам ${pairs(sum)}, а итого ${total}`, tone: 'warn' }
-      return [{ text: format }, { text: sizes.map(({ label, qty }) => `${label} — ${pairs(qty)}`).join(' · ') }, summary]
+      return [{ text: sizes.map(({ label, qty }) => `${label} — ${pairs(qty)}`).join(' · ') }, summary]
     }
-    default: return ruleHint(key, text)
+    default: return []
   }
 }
 

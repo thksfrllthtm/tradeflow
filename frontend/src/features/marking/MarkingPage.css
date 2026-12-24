@@ -409,17 +409,19 @@ table.sheet.mk-table tbody tr.mk-picked > td:not([aria-selected="true"]) { backg
 .mk-thumb img { display: block; width: 48px; height: 32px; object-fit: contain; }
 
 /* Окошко ячейки (Popover): шапка, поиск и список (или поле текста).
-   Две вертикали: поле и подсветка пунктов — от края окошка (8px); тексты — на 20px (8 + 12).
-   Само окошко не прокручивается: не помещается по высоте — сжимается только список (до 4 пунктов), остальное на месте.
+   Поля, плашка и подсветка пунктов — от края окошка (12px), подписи — на 2px правее. Над полем — что писать (.mk-pop-help).
+   Не помещается по высоте — сжимается список (до 4 пунктов), остальное на месте; мало и этого (низкий экран) —
+   прокручивается всё окошко, чтобы низ был доступен.
    Ширина и высота без потолка до первого размещения: Popover меряет полное окошко (список в 6 пунктов) и по нему
    решает, открываться вниз или вверх; потом потолок — место до края экрана (--popover-max). */
-.popover.mk-pop { width: 360px; max-height: var(--popover-max, none); gap: 8px; padding: 8px; overflow: hidden; }
+.popover.mk-pop { width: 360px; max-height: var(--popover-max, none); gap: 12px; padding: 12px; overflow: hidden auto; scrollbar-width: thin; }
+@media (max-height: 760px) { .popover.mk-pop { gap: 8px; } }
 /* Окошко ячейки шире общего. */
 .popover.mk-pop-cell { width: 440px; }
 .popover.mk-pop > * { flex: none; }
 .mk-pop input { margin: 0; }
 /* Шапка: поле слева (может переноситься), номер строки справа по первой строке. */
-.mk-pop-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; padding: 0 12px; font-size: var(--fs-md); line-height: var(--lh-text); }
+.mk-pop-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; padding: 0 2px; font-size: var(--fs-md); line-height: var(--lh-text); }
 .mk-pop-head b { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .mk-pop-head span { flex: none; color: var(--tf-muted); font-size: var(--fs-sm); white-space: nowrap; }
 /* Кнопки очистки в этом поиске нет — место под неё (SearchField.css) не резервируем. */
@@ -430,6 +432,9 @@ table.sheet.mk-table tbody tr.mk-picked > td:not([aria-selected="true"]) { backg
 .mk-pop-source small { color: var(--tf-muted); font-size: var(--fs-sm); }
 /* Подпись: «Из файла поставщика» слева, «ячейка E2 · «столбец»» справа; значение из файла — крупнее, отдельной строкой. */
 .mk-pop-source .mk-pop-from { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; color: var(--tf-text-2); font-weight: 500; }
+/* Связанные количества: «Коробок: 1» слева, где в файле — справа, как в подписи. */
+.mk-pop-linked { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.mk-pop-linked b { color: var(--tf-text); font-weight: 500; }
 .mk-pop-at { min-width: 0; color: var(--tf-muted); font-weight: 400; text-align: right; }
 .mk-pop-source-text { margin-top: 2px; color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; }
 .mk-pop-qty { display: inline-flex; align-items: center; gap: 4px; }
@@ -466,6 +471,7 @@ table.sheet.mk-table tbody tr.mk-picked > td:not([aria-selected="true"]) { backg
 .mk-pop-foot .dir-seg button:hover:not(:disabled) { border-color: var(--tf-muted); background: var(--tf-chip); }
 .mk-pop-foot .dir-seg button.active, .mk-pop-foot .dir-seg button.active:hover:not(:disabled) { border-color: var(--tf-green); background: var(--tf-green-soft); box-shadow: none; }
 .mk-pop-note { margin: 0; padding: 0 2px; color: var(--tf-muted); font-size: var(--fs-sm); }
+.mk-pop-help { margin: 0 0 -4px; padding: 0 2px; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-text); }
 /* Окошко фильтра столбца: переключатель, поиск, «Только вопросы», список значений (прокручивается только он),
    внизу «Отмена» и «Показать N». Строка значения: галочка, текст, мелко — сколько решено, число справа. */
 .popover.mk-filter-pop { width: 360px; max-height: var(--popover-max, none); gap: 8px; padding: 8px; overflow: hidden; }
@@ -484,28 +490,41 @@ table.sheet.mk-table tbody tr.mk-picked > td:not([aria-selected="true"]) { backg
 /* Текстовое поле: поле на всю ширину и «Сохранить» — оба 36px. */
 .mk-pop-text { display: flex; align-items: center; gap: 8px; }
 .mk-pop-text input { flex: 1 1 auto; width: auto; min-width: 0; }
-/* Подсказка под полем: в каком виде писать значение. Окошко не помещается по высоте — сжимаются и прокручиваются она и
-   «Откуда значение», поле и низ окошка на месте. У размерного ряда (live) место под три строки сразу: окошко не прыгает
-   при вводе и меряется с ними; итог (последняя строка) виден и при прокрутке длинного ряда. */
+/* Под полем: как понято набранное и что в нём не так; сказать нечего — скрыто. Окошко не помещается по высоте — сжимаются и прокручиваются она и
+   «Откуда значение», поле и низ окошка на месте. У размерного ряда (live) две строки
+   не сжимаются; итог (последняя строка) виден и при прокрутке длинного ряда. */
 .popover.mk-pop:has(> .mk-pop-hint) > .mk-pop-source { flex: 0 1 auto; min-height: 60px; overflow-y: auto; scrollbar-width: thin; }
 /* В плашке одна подпись («По правилу») — прокручивать нечего, запас высоты был бы пустым местом. */
 .popover.mk-pop:has(> .mk-pop-hint) > .mk-pop-source:has(> :only-child) { flex: none; min-height: 0; }
 .popover.mk-pop:has(> .mk-pop-hint) > .mk-pop-source > * { flex: none; }
-.popover.mk-pop > .mk-pop-hint { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; padding: 0 2px; overflow-y: auto; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-text); overflow-wrap: anywhere; scrollbar-width: thin; }
-.popover.mk-pop > .mk-pop-hint.live { min-height: calc(3em * var(--lh-text)); }
+.popover.mk-pop > .mk-pop-hint { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; margin-top: -4px; padding: 0 2px; overflow-y: auto; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-text); overflow-wrap: anywhere; scrollbar-width: thin; }
+.popover.mk-pop > .mk-pop-hint:empty { display: none; }
+.popover.mk-pop > .mk-pop-hint.live:has(> :nth-child(2)) { min-height: calc(2em * var(--lh-text)); }
 .mk-pop-hint > * { flex: none; }
 .mk-pop-hint.live > :last-child { position: sticky; bottom: 0; background: var(--tf-card); }
 .mk-pop-hint .warn { color: var(--tf-warn-text); }
-/* Готовые значения из правила: значение, у документа и производителя под ним — для какой обуви. */
-.popover.mk-pop > .mk-pop-rules { padding-top: 4px; border-top: 1px solid var(--tf-border-inner); }
-.mk-pop-rules .menu-item { padding: 4px 8px; text-align: left; white-space: normal; }
+/* Готовые значения из правила — кнопками с рамкой: коды в ряд, документ и производитель (под ними — для какой обуви) во
+   всю ширину; много — прокручиваются. */
+.popover.mk-pop > .mk-pop-rules { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-content: flex-start; align-items: flex-start; gap: 8px; min-height: var(--h-sm); max-height: 220px; overflow-y: auto; scrollbar-width: thin; }
+.mk-pop-rules .menu-item { flex: 0 1 auto; width: auto; min-height: var(--h-sm); padding: 4px 12px; border: 1px solid var(--tf-border); text-align: left; white-space: normal; }
+.mk-pop-rules .menu-item:has(small) { flex-basis: 100%; padding-block: 8px; }
+.mk-pop-rules .menu-item:hover:not(:disabled) { border-color: var(--tf-muted); background: var(--tf-bg); }
+.mk-pop-rules .menu-item.active, .mk-pop-rules .menu-item.active:hover { border-color: var(--tf-green); background: var(--tf-green-soft); }
+.mk-pop-rules .menu-item > svg { flex: none; color: var(--tf-green); }
 .mk-pop-rule-text { display: grid; flex: 1 1 auto; min-width: 0; }
 .mk-pop-rule-text > * { overflow-wrap: anywhere; }
-/* ТН ВЭД: строки «размер — код», у последней «Сохранить», ниже «Добавить размер». */
-.mk-pop-lines { display: flex; flex-direction: column; gap: 8px; }
-.mk-pop-text .mk-pop-line-size { flex: 0 0 88px; }
-.mk-pop-lines .warn { color: var(--tf-warn-text); font-size: var(--fs-sm); }
-.mk-pop-lines > .button-link { align-self: flex-start; }
+/* ТН ВЭД: что писать, подписи столбцов, строки «размер — код», ниже «Добавить размер» и «Сохранить». */
+/* Размеров много — прокручиваются только их строки, «Сохранить» на месте; 2px — под рамку фокуса у края. */
+.popover.mk-pop > .mk-pop-lines { display: flex; flex: 0 1 auto; flex-direction: column; gap: 8px; min-height: 0; }
+.mk-pop-lines > * { flex: none; }
+.mk-pop-lines > .mk-pop-line-rows { display: flex; flex: 0 1 auto; flex-direction: column; gap: 8px; min-height: 40px; margin: -2px; padding: 2px; overflow-y: auto; scrollbar-width: thin; }
+.mk-pop-lines > .mk-pop-line-rows:has(> :nth-child(2)) { min-height: 80px; }
+.mk-pop-line-rows > * { flex: none; }
+.mk-pop-text .mk-pop-line-size { flex: 0 0 120px; }
+.mk-pop-line-titles { margin: 4px 0 -4px; padding: 0 2px; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
+.mk-pop-lines input { font-variant-numeric: tabular-nums; }
+.mk-pop-lines .field-error { margin: 0; padding: 0 2px; }
+.mk-pop-line-acts { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding-left: 2px; }
 
 /* Накладная в «Приёмке» (BillPage) — вид страницы заказа, только чтение: столбца «Операции» нет (закреплённые справа стоят у
    края), ячейки — без кнопок, отступы — у ячеек; нет кодов коробок — разделитель слева у «Кодов». */

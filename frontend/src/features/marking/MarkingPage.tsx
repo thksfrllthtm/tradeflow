@@ -23,10 +23,10 @@ import { canMarkingRules, User, isAdmin, onlyMarking, onlyShipments } from '@/sh
 import { AcceptBillDialog } from './AcceptBillDialog'
 import { ClientDialog } from './ClientDialog'
 import { CodePath, MarkingAI, MarkingCell, MarkingCheck, MarkingClient, MarkingField, MarkingFile, MarkingOptions, MarkingRemark, MarkingResult, MarkingRow, MarkingRuleValues, MarkingStage, markingApi } from './markingApi'
-import { AskGroup, BY_CALC, CODE_KEYS, count as cellCount, BY_HUMAN, clientStageNote, ColumnFilter, HintLine, RemarkGroup, RowFilter, RowReject, RowStage, applyEdit, applyToRows, askByField, askGroups, cellHint, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, lockedChange, matchesColumnFilter, mergeStages, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, selectOptions, sourceKey, stepAsk, toClipboardText, upperFirst, WaybillGroup, NO_CODES, waybillGroups } from './markingGroups'
+import { AskGroup, BY_CALC, CODE_KEYS, count as cellCount, BY_HUMAN, clientStageNote, ColumnFilter, HintLine, RemarkGroup, RowFilter, RowReject, RowStage, applyToRows, askByField, askGroups, cellHelp, cellHint, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, lockedChange, matchesColumnFilter, mergeStages, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, selectOptions, sourceKey, stepAsk, toClipboardText, upperFirst, WaybillGroup, NO_CODES, waybillGroups } from './markingGroups'
 import { MarkingPath } from './MarkingPath'
 import { RuleChoices, SizeLinesEditor } from './RuleEditor'
-import { SizeLine, fillRule, linesText, openLines, ruleChoices, ruleFillable, sameByRule, textFor } from './ruleFill'
+import { SizeLine, ruleEdit, fillRule, linesText, openLines, ruleChoices, ruleFillable, sameByRule, textFor } from './ruleFill'
 import { marksReady, orderBadge, orderSteps, pageOrder, pollParsing } from './markingList'
 import { ClientShipment, clientShipmentsApi } from './clientShipmentsApi'
 import { CargoStockRow, ReturnedCodes, importerShipmentsApi } from './importerShipmentsApi'
@@ -753,7 +753,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   function editCell(index: number, key: string, value: string) {
     const current = latest.current
     if (!current) return
-    change({ ...current, rows: current.rows.map((row, rowIndex) => rowIndex !== index ? row : applyEdit(row, key, value.trim())) })
+    change({ ...current, rows: current.rows.map((row, rowIndex) => rowIndex !== index ? row : ruleEdit(current.rule, row, key, value.trim())) })
   }
 
   // Delete в поле сайта: значение пустое, ячейка — вопрос (clearToAsk, пересчёт количеств — как у правки); одна запись истории.
@@ -2927,14 +2927,16 @@ function FxSource({ field, cell, linked, qty, sourceRow }: { field: MarkingField
   const where = col ? `ячейка ${col.letter}${sourceRow}${col.title ? ` · ${col.title}` : ''}` : `строка ${sourceRow}${from ? ` · ${from}` : ''}`
   const [label, at] = byRule ? [cell.by === BY_HUMAN ? 'Исправлено вручную' : 'По правилу', '']
     : byGender ? ['Определено по полу', from?.replace(/^по полу,?\s*/, '') ?? ''] : ['Из файла поставщика', where]
+  // Столбец правила ещё пуст: одна подпись «По правилу» ничего не сообщает.
+  if (byRule && !cell.value && !cell.source.trim() && !cell.note && !cell.was && !linked?.length && !qty) return null
   return <div className="mk-pop-source">
     <small className="mk-pop-from"><span>{label}</span>{at && <span className="mk-pop-at">{at}</span>}</small>
     {cell.source.trim() ? <span className="mk-pop-source-text">{cell.source}</span> : !byRule && !byGender && !cell.note && <small>не указано</small>}
     {linked?.map((item) => {
       const column = fileColumn(item.from)
       const text = item.source.trim() || 'не указано'
-      const at = column ? `${column.letter}${sourceRow}` : ''
-      return <small key={item.title}>{`${item.title}${at ? ` · в файле ${at}${column?.title ? ` ${column.title}` : ''}` : ''}: ${text}`}</small>
+      return <small key={item.title} className="mk-pop-linked"><span>{`${item.title}: `}<b>{text}</b></span>
+        {column && <span className="mk-pop-at">{`${column.letter}${sourceRow}${column.title ? ` · ${column.title}` : ''}`}</span>}</small>
     })}
     {/* Итог сверки количеств: сходится — галочка и «=», нет — «≠» тоном предупреждения. */}
     {qty && <small className={qty.ok ? 'mk-pop-qty' : 'mk-pop-qty warn'}>{qty.ok && <CheckIcon size={14} />}{qty.text}</small>}
@@ -3089,8 +3091,8 @@ function listOptions(field: MarkingField, cell: MarkingCell, query: string) {
   return field.options ? selectOptions(cell.options, field.options).filter((option) => words.every((word) => norm(option).includes(word))) : []
 }
 
-// Подсказка под текстовым полем: в каком виде писать значение (cellHint), меняется при вводе. Экранный чтец читает её
-// как описание поля (aria-describedby), без объявления на каждую букву.
+// Под текстовым полем: как понято набранное и что в нём не так (cellHint), меняется при вводе. Экранный чтец читает это
+// как описание поля (aria-describedby), без объявления на каждую букву. Сказать нечего — пустой блок (скрыт в CSS).
 function CellHint({ id, field, lines }: { id: string; field: string; lines: HintLine[] }) {
   const box = useRef<HTMLDivElement>(null)
   const said = lines.map((line) => line.text).join('\n')
@@ -3118,6 +3120,8 @@ function CellEditor({ field, rows, cell, row, many, initialQuery, source, onPick
   // Набранное в текстовом поле — для подсказки (само поле неуправляемое); null — ещё не трогали, в поле значение ячейки.
   const [draft, setDraft] = useState(initialQuery ?? null)
   const hint = field.options ? [] : cellHint(field.key, draft ?? cell.value, row, many)
+  // Что делать в окошке: у списка — выбрать (добавить своё — только кто управляет списком), у поля — что вписать.
+  const help = field.options ? { text: manage && !field.fixed ? 'Выберите из списка или впишите своё — его можно добавить' : 'Выберите из списка', example: '' } : cellHelp(field.key)
   const choices = rule && row ? ruleChoices(rule.values, field.key, row) : []
   // ТН ВЭД — строками «размер — код» (SizeLinesEditor).
   const [lines] = useState(() => rule && row && field.key === 'tnved' ? openLines(row) : null)
@@ -3216,12 +3220,13 @@ function CellEditor({ field, rows, cell, row, many, initialQuery, source, onPick
   return <>
     <p className="mk-pop-head"><b>{field.title}</b><span>{rows}</span></p>
     {source}
+    {help && <p id={`${id}-help`} className="mk-pop-help">{help.text}</p>}
     {field.options ? <>
       {/* Вид — как у SearchField (.dir-search), но без него: тот гасит Esc (preventDefault), и окошко бы не закрывалось. */}
       <label className="dir-search">
         <SearchIcon />
         <input ref={search} role="combobox" aria-expanded="true" aria-controls={`${id}-list`} aria-autocomplete="list"
-          aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined} aria-label="Поиск по списку" placeholder="Поиск по списку"
+          aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined} aria-label="Поиск по списку" aria-describedby={`${id}-help`} placeholder="Поиск по списку"
           autoFocus autoComplete="off" value={query} onFocus={(event) => { const end = event.target.value.length; event.target.setSelectionRange(end, end) }}
           onChange={(event) => { const next = event.target.value; setQuery(next); setHl(next.trim() ? listOptions(field, cell, next)[0] ?? null : null); setKeyNav(false) }} onKeyDown={keys} />
       </label>
@@ -3262,7 +3267,8 @@ function CellEditor({ field, rows, cell, row, many, initialQuery, source, onPick
     </> : <>{rule && lines ? <SizeLinesEditor rows={rows} initial={lines} targets={many ? rule.rows : []} query={initialQuery}
       onSave={rule.saveLines} onClear={!many && cell.value && lines.some(({ code }) => code) ? () => onSave('') : undefined} /> : <><div className="mk-pop-text">
       <input ref={text} autoFocus aria-label={`${field.title}, ${rows.toLowerCase()}`} defaultValue={initialQuery ?? cell.value}
-        aria-describedby={hint.length > 0 ? `${id}-hint` : undefined} onChange={(event) => setDraft(event.target.value)}
+        aria-describedby={help ? `${id}-help ${id}-hint` : undefined} placeholder={help?.example} autoComplete="off"
+        className={hint.some(({ tone }) => tone === 'warn') ? 'field-warn' : undefined} onChange={(event) => setDraft(event.target.value)}
         // Поле правила с частичным значением («…; 40–45: ?») дописывают, а набранный на ячейке символ продолжают — курсор
         // в конец, а не выделение всего текста.
         onFocus={(event) => { const input = event.target; if (initialQuery !== undefined || (field.rule && input.value)) input.setSelectionRange(input.value.length, input.value.length); else input.select() }}
@@ -3271,7 +3277,7 @@ function CellEditor({ field, rows, cell, row, many, initialQuery, source, onPick
         }} />
       <Button onClick={() => onSave(text.current?.value ?? '')}>Сохранить</Button>
     </div>
-    {hint.length > 0 && <CellHint id={`${id}-hint`} field={field.key} lines={hint} />}</>}
+    <CellHint id={`${id}-hint`} field={field.key} lines={hint} /></>}
     {choices.length > 0 && <RuleChoices choices={choices} current={cell.value} onPick={onSave} />}
     {/* Вопрос в тексте (лишнее в артикуле) с вариантом сервера: щелчок — ответ вариантом; оставить как есть — «Сохранить». */}
     {cell.status === 'ask' && cell.options?.length ? <>

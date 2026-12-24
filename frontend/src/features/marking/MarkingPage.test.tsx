@@ -1905,14 +1905,14 @@ describe('MarkingPage', () => {
         expect(popSource()).toBe('муж')
       })
 
-      it('связанные количества — «Коробок · в файле F2 «Коробок», клиент L999: 10» (буква, строка и название столбца файла)', async () => {
+      it('связанные количества — «Коробок: 10» и справа «F2 · «Коробок», клиент L999» (буква, строка и название столбца файла)', async () => {
         const data = counts()
         data.rows[0].cells.boxes = cell('10', '10', 'ok', { from: 'F «Коробок», клиент L999' })
         data.rows[0].cells.totalPairs = cell('', '', 'ok', { from: 'H (без заголовка)' })
         const { user } = await openFile(data)
 
         await openCell(user, 'Количество пар в одной коробке', 2)
-        expect(popNotes()).toEqual(['Из файла поставщика | строка 2', 'не указано', 'Коробок · в файле F2 «Коробок», клиент L999: 10', 'Итого пар · в файле H2 (без заголовка): не указано'])
+        expect(popNotes()).toEqual(['Из файла поставщика | строка 2', 'не указано', 'Коробок: 10F2 · «Коробок», клиент L999', 'Итого пар: не указаноH2 · (без заголовка)'])
         expect(Array.from(popSourceBox().querySelectorAll('small'), (el) => el.getAttribute('data-tip'))).toEqual([null, null, null, null])
       })
     })
@@ -4711,23 +4711,26 @@ describe('MarkingPage', () => {
       expect(qty()).toBeNull()
     })
 
-    // Подсказка под полем окошка — описание поля (aria-describedby); нет — null.
+    // Описание поля (aria-describedby): что писать — над полем, подсказка о набранном — под ним.
     const hint = () => {
       const input = within(cellPop()).queryByRole('textbox')
-      return input && document.getElementById(input.getAttribute('aria-describedby') ?? '')
+      return input && document.getElementById(input.getAttribute('aria-describedby')?.split(' ')[1] ?? '')
     }
+    const help = () => document.getElementById(within(cellPop()).getByRole('textbox').getAttribute('aria-describedby')?.split(' ')[0] ?? '')?.textContent
     const hintLines = () => Array.from(hint()?.children ?? [], (line) => line.textContent)
 
     it('размерный ряд: подсказка расшифровывает набранное при вводе; с предупреждением Enter сохраняет', async () => {
       const { user } = await openFile()
       await openCell(user, 'Размеры', 5)
       const input = within(cellPop()).getByRole('textbox')
-      expect(hint()?.querySelector('.warn')?.textContent).toMatch(/^Не понятно, сколько пар каждого размера/)
+      expect(hint()?.querySelector('.warn')?.textContent).toMatch(/^Не понятно, сколько пар/)
 
       await user.clear(input)
-      expect(hintLines()).toEqual(['Размер-пары через запятую', 'Например: 40-1, 41-2, 42-1'])
+      expect(hintLines()).toEqual([])
+      expect(help()).toBe('Впишите размер, тире и число пар. Размеры — через запятую')
+      expect(input.getAttribute('placeholder')).toBe('Например, 40-1, 41-2, 42-1')
       await user.type(input, '40-1, 41-2')
-      expect(hintLines()).toEqual(['Размер-пары через запятую', '40 — 1 пара · 41 — 2 пары', 'Всего 3 пары'])
+      expect(hintLines()).toEqual(['40 — 1 пара · 41 — 2 пары', 'Всего 3 пары'])
       expect(hint()?.querySelector('.warn')).toBeNull()
 
       await user.type(input, ', 42')
@@ -4740,16 +4743,19 @@ describe('MarkingPage', () => {
       const { user } = await openFile(counts())
       allColumns()
       await openCell(user, 'Итого пар', 3)
-      expect(hintLines()).toEqual(['Коробки × пары в коробке: 5 × 6 = 30'])
+      expect(hintLines()).toEqual([])
+      await user.clear(within(cellPop()).getByRole('textbox'))
+      expect(hintLines()).toEqual(['В этой строке: 5 × 6 = 30'])
       // Ответ пойдёт и в другие строки — чисел этой строки нет.
       await pickWhere(user, 'Весь столбец')
-      expect(hintLines()).toEqual(['Коробки × пары в коробке'])
+      expect(hintLines()).toEqual([])
       await user.keyboard('{Escape}')
 
       await openCell(user, 'Количество коробок', 3)
-      expect(hintLines()).toEqual(['Сколько коробок в этой строке, только число'])
+      expect(hintLines()).toEqual([])
+      expect(help()).toBe('Впишите, сколько коробок в этой строке')
       await user.type(within(cellPop()).getByRole('textbox'), ' шт')
-      expect(hintLines()).toEqual(['Нужно число, например: 4'])
+      expect(hintLines()).toEqual(['Нужно только число, например 4'])
       await user.click(within(cellPop()).getByRole('button', { name: 'Сохранить' }))
       expect(tableCell(3, 'Коробок')).toContain('шт')
     })
@@ -7902,6 +7908,17 @@ describe('MarkingPage: поля правила маркировок', () => {
     expect([tableCell(2, 'ТН ВЭД'), tableCell(2, 'GPC')]).toEqual(['—', '—'])
   })
 
+  it('выбран другой документ правила — производитель строки меняется вместе с ним', async () => {
+    const table = beforeRule()
+    const { user } = await openFile({ ...table, rule: { ...table.rule!, adultMore: [{ document: 'Декларация 2', producer: 'Завод 2' }] } })
+    await openCell(user, 'Документ соответствия', 2)
+    await user.click(within(screen.getByRole('group', { name: 'Из правила' })).getByRole('button', { name: /Декларация 2/ }))
+
+    noDialog()
+    expect([tableCell(2, 'Документ'), tableCell(2, 'Производитель')]).toEqual(['Декларация 2', 'Завод 2'])
+    expect(tableCell(3, 'Производитель')).toBe('—')
+  })
+
   const lineValues = () => within(dialog('ТН ВЭД по размерам')).getAllByRole('textbox').map((input) => (input as HTMLInputElement).value)
   const lineField = (label: string) => within(dialog('ТН ВЭД по размерам')).getByLabelText(new RegExp(`^${label},`))
 
@@ -7912,7 +7929,7 @@ describe('MarkingPage: поля правила маркировок', () => {
     expect(document.activeElement).toBe(lineField('Код 1'))
     await user.type(lineField('Код 1'), '6403 9111 00{Enter}')
     expect(document.activeElement).toBe(lineField('Код 2'))
-    expect(screen.getByText('Нужны размер и код из 10 цифр')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toBe('Впишите код для размера 38')
     await user.type(lineField('Код 2'), '6403911800{Enter}')
 
     noDialog()
@@ -7958,7 +7975,7 @@ describe('MarkingPage: поля правила маркировок', () => {
     await user.keyboard('6')
     expect(lineValues()).toEqual(['36–37', '6403911100', '38', '6'])
     await user.keyboard('{Enter}')
-    expect(screen.getByText('Нужны размер и код из 10 цифр')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toBe('В коде должно быть 10 цифр, сейчас 1')
     expect(tableCell(2, 'ТН ВЭД')).toBe('36–37: 6403911100; 38: ?')
   })
 

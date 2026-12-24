@@ -45,6 +45,10 @@ services:
         - action: sync
           path: ./frontend/index.html
           target: /app/index.html
+        # Тестовые пользователи панели DevUserSwitcher; Vite сам перезапускается при изменении файла.
+        - action: sync
+          path: ./frontend/.env.development.local
+          target: /app/.env.development.local
         - action: rebuild
           path: ./frontend/package.json
         - action: rebuild

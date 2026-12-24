@@ -34,6 +34,8 @@ const smallMaxSize = 37
 const (
 	rulesSetting  = "marking.rules"
 	maxRuleGroups = 100
+	// maxMoreProfiles — сколько документов можно добавить к первому, отдельно для взрослой и детской обуви.
+	maxMoreProfiles = 20
 )
 
 // markFields — поля сайта, где у нас всегда «Нет» (markNo): заполняет ApplyRules, клиенту видны; идут за 16
@@ -85,18 +87,33 @@ type RuleProfile struct {
 	Producer RuleProducer `json:"producer"`
 }
 
+// Rules — правило целиком. Adult и Child правило ставит в строки само; AdultMore и ChildMore — добавленные документы со
+// своими производителями: их выбирает человек в окошке ячейки.
 type Rules struct {
-	Groups []RuleGroup `json:"groups"`
-	Adult  RuleProfile `json:"adult"`
-	Child  RuleProfile `json:"child"`
+	Groups    []RuleGroup   `json:"groups"`
+	Adult     RuleProfile   `json:"adult"`
+	Child     RuleProfile   `json:"child"`
+	AdultMore []RuleProfile `json:"adultMore,omitempty"`
+	ChildMore []RuleProfile `json:"childMore,omitempty"`
+}
+
+// producers — производители всех документов правила: сначала те, что правило ставит само.
+func (r Rules) producers() []RuleProducer {
+	var list []RuleProducer
+	for _, p := range slices.Concat([]RuleProfile{r.Adult, r.Child}, r.AdultMore, r.ChildMore) {
+		list = append(list, p.Producer)
+	}
+	return list
 }
 
 // RuleValues — значения правила для выбора в окошке ячейки правила (FileView): коды по сочетаниям и готовые тексты
 // документа и производителя, как их ставит правило ("" — не заданы).
 type RuleValues struct {
-	Groups []RuleGroup       `json:"groups"`
-	Adult  RuleProfileValues `json:"adult"`
-	Child  RuleProfileValues `json:"child"`
+	Groups    []RuleGroup         `json:"groups"`
+	Adult     RuleProfileValues   `json:"adult"`
+	Child     RuleProfileValues   `json:"child"`
+	AdultMore []RuleProfileValues `json:"adultMore,omitempty"`
+	ChildMore []RuleProfileValues `json:"childMore,omitempty"`
 }
 
 type RuleProfileValues struct {
@@ -109,7 +126,14 @@ func (r Rules) values() *RuleValues {
 		document, producer := profileCells(p, "")
 		return RuleProfileValues{Document: document.Value, Producer: producer.Value}
 	}
-	return &RuleValues{Groups: append([]RuleGroup{}, r.Groups...), Adult: profile(r.Adult), Child: profile(r.Child)}
+	more := func(profiles []RuleProfile) (list []RuleProfileValues) {
+		for _, p := range profiles {
+			list = append(list, profile(p))
+		}
+		return list
+	}
+	return &RuleValues{Groups: append([]RuleGroup{}, r.Groups...), Adult: profile(r.Adult), Child: profile(r.Child),
+		AdultMore: more(r.AdultMore), ChildMore: more(r.ChildMore)}
 }
 
 //go:embed rules.json
@@ -432,7 +456,8 @@ var (
 )
 
 // validate обрезает пробелы во всех строках правила и проверяет его: значения из списков сайта, форматы кодов, пара
-// (материал, вид) — в одной строке правила, документ и производитель — вид, даты и длины.
+// (материал, вид) — в одной строке правила, документ и производитель — вид, даты и длины. Добавленные документы, где не
+// заполнено ничего, выбрасывает.
 func (r *Rules) validate() error {
 	fail := func(format string, args ...any) error {
 		return &service.ValidationError{Field: "rules", Message: fmt.Sprintf(format, args...)}
@@ -488,33 +513,49 @@ func (r *Rules) validate() error {
 			}
 		}
 	}
-	for _, p := range []struct {
+	type checked struct {
 		profile *RuleProfile
+		number  string // « 2» — добавленный документ, как на странице; у первого пусто
 		who     string
-	}{{&r.Adult, "взрослой"}, {&r.Child, "детской"}} {
+	}
+	profiles := []checked{{&r.Adult, "", "взрослой"}, {&r.Child, "", "детской"}}
+	for _, more := range []struct {
+		list []RuleProfile
+		who  string
+	}{{r.AdultMore, "взрослой"}, {r.ChildMore, "детской"}} {
+		if len(more.list) > maxMoreProfiles {
+			return fail("Документов для %s обуви больше %d", more.who, maxMoreProfiles+1)
+		}
+		for i := range more.list {
+			profiles = append(profiles, checked{&more.list[i], fmt.Sprintf(" %d", i+2), more.who})
+		}
+	}
+	for _, p := range profiles {
 		d, producer := &p.profile.Document, &p.profile.Producer
 		for _, s := range []*string{&d.Kind, &d.Number, &d.From, &d.To, &producer.Name, &producer.Address, &producer.TaxID} {
 			*s = strings.TrimSpace(*s)
 		}
 		switch {
 		case !slices.Contains([]string{"", "Декларация", "Сертификат"}, d.Kind):
-			return fail("Документ для %s обуви: вид «%s» — нужна «Декларация» или «Сертификат»", p.who, d.Kind)
+			return fail("Документ%s для %s обуви: вид «%s» — нужна «Декларация» или «Сертификат»", p.number, p.who, d.Kind)
 		case d.Number != "" && d.Kind == "":
-			return fail("Документ для %s обуви: укажите вид — декларация или сертификат", p.who)
+			return fail("Документ%s для %s обуви: укажите вид — декларация или сертификат", p.number, p.who)
 		case utf8.RuneCountInString(d.Number) > 200:
-			return fail("Документ для %s обуви: номер длиннее 200 символов", p.who)
+			return fail("Документ%s для %s обуви: номер длиннее 200 символов", p.number, p.who)
 		case utf8.RuneCountInString(producer.Name) > 300:
-			return fail("Производитель для %s обуви: название длиннее 300 символов", p.who)
+			return fail("Производитель%s для %s обуви: название длиннее 300 символов", p.number, p.who)
 		case utf8.RuneCountInString(producer.Address) > 500:
-			return fail("Производитель для %s обуви: адрес длиннее 500 символов", p.who)
+			return fail("Производитель%s для %s обуви: адрес длиннее 500 символов", p.number, p.who)
 		case utf8.RuneCountInString(producer.TaxID) > 50:
-			return fail("Производитель для %s обуви: налоговый номер длиннее 50 символов", p.who)
+			return fail("Производитель%s для %s обуви: налоговый номер длиннее 50 символов", p.number, p.who)
 		}
 		for _, date := range []string{d.From, d.To} {
 			if _, err := time.Parse(time.DateOnly, date); date != "" && err != nil {
-				return fail("Документ для %s обуви: дата «%s» — нужен вид ГГГГ-ММ-ДД", p.who, date)
+				return fail("Документ%s для %s обуви: дата «%s» — нужен вид ГГГГ-ММ-ДД", p.number, p.who, date)
 			}
 		}
 	}
+	blank := func(p RuleProfile) bool { return p == RuleProfile{} }
+	r.AdultMore, r.ChildMore = slices.DeleteFunc(r.AdultMore, blank), slices.DeleteFunc(r.ChildMore, blank)
 	return nil
 }

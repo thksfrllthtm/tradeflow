@@ -1,0 +1,4 @@
+/* Переключатель тестовых пользователей (только разработка). Под окнами и боковыми панелями — чтобы не закрывать их кнопки. */
+.dev-users { position: fixed; right: 16px; bottom: 16px; z-index: var(--z-header); display: grid; justify-items: end; gap: 8px; max-width: 260px; }
+.dev-users-list { display: grid; gap: 6px; width: 220px; max-height: 60vh; padding: 12px; overflow-y: auto; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); }
+.dev-users-list p { margin: 0; font-size: var(--fs-sm); overflow-wrap: anywhere; }

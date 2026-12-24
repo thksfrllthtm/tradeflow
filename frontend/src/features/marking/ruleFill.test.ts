@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingCell, MarkingResult, MarkingRow, MarkingRuleValues } from './markingApi'
-import { badCode, badSize, fillRule, linesText, missingLines, openLines, ruleChoices, sameByRule, textFor } from './ruleFill'
+import { badCode, badSize, ruleEdit, fillRule, lineError, linesText, missingLines, openLines, ruleChoices, sameByRule, textFor } from './ruleFill'
 
 const cell = (value: string, extra: Partial<MarkingCell> = {}): MarkingCell => ({ source: '', value, status: 'ok', ...extra })
 const row = (values: Record<string, string | MarkingCell>, sourceRow = 2): MarkingRow => ({
@@ -37,6 +37,10 @@ describe('строки «размер — код»', () => {
     for (const size of ['', '36, 37', 'все', '36-37-38']) expect(badSize({ size, code: '' }), size).toBe(true)
     expect([badCode({ size: '', code: '6403 911 600' }), badCode({ size: '', code: '640391160' }), badCode({ size: '', code: '?' })]).toEqual([false, true, true])
   })
+  it('что исправить — словами: нет размера, нет кода, не цифры, сколько цифр сейчас', () => {
+    const errors = [['', A], ['все', A], ['38 - 39', ''], ['38', '6403.91.16'], ['38', '6403 911'], ['38', A]].map(([size, code]) => lineError({ size, code }))
+    expect(errors).toEqual(['Впишите размер: 37 или 38–39', 'Размер «все» не понятен. Напишите так: 37 или 38–39', 'Впишите код для размера 38–39', 'В коде могут быть только цифры', 'В коде должно быть 10 цифр, сейчас 7', ''])
+  })
   it('другой строке — код диапазона, куда входит каждый её размер; хоть один не входит или размеры не читаются — пусто', () => {
     const lines = [{ size: '36-37', code: A }, { size: '38–42', code: B }]
     expect(textFor(row({ sizes: '37-1, 38-1, 39-1' }), lines)).toBe(`37: ${A}; 38–39: ${B}`)
@@ -61,6 +65,31 @@ describe('ruleChoices', () => {
     expect(values('document')).toEqual(['Декларация 1'])
     expect(ruleChoices(rule, 'producer', row({ child: 'Да' }))).toEqual([{ value: 'Завод для детей', detail: 'Для детской обуви' }, { value: 'Завод', detail: 'Для взрослой обуви' }])
     expect(ruleChoices({ ...rule, child: rule.adult }, 'producer', row({}))).toEqual([{ value: 'Завод' }])
+  })
+  it('добавленные в правило документы — в выборе после первого, без повторов', () => {
+    const more = { ...rule, adultMore: [{ document: 'Декларация 2', producer: 'Завод' }, { document: '', producer: 'Завод 3' }] }
+    expect(ruleChoices(more, 'document', row({})).map(({ value }) => value)).toEqual(['Декларация 1', 'Декларация 2'])
+    expect(ruleChoices(more, 'producer', row({ child: 'Да' })).map(({ value }) => value)).toEqual(['Завод для детей', 'Завод', 'Завод 3'])
+  })
+})
+
+describe('ruleEdit', () => {
+  const more = { ...rule, adultMore: [{ document: 'Декларация 2', producer: 'Завод 2' }], childMore: [{ document: 'Декларация 2', producer: 'Завод 2 для детей' }] }
+  const both = (of: MarkingRow) => [of.cells.document.value, of.cells.producer.value]
+  const first = row({ document: 'Декларация 1', producer: 'Завод' })
+  it('документ из правила ставит своего производителя; у детской строки — из детских', () => {
+    expect(both(ruleEdit(more, first, 'document', 'Декларация 2'))).toEqual(['Декларация 2', 'Завод 2'])
+    expect(both(ruleEdit(more, row({ child: 'Да', document: '', producer: '' }), 'document', 'Декларация 2'))).toEqual(['Декларация 2', 'Завод 2 для детей'])
+    expect(both(fillRule({ ...table([first, first]), rule: more }, [0, 1], { index: 0, key: 'document' }, () => 'Декларация 2').result.rows[0])).toEqual(['Декларация 2', 'Завод 2'])
+  })
+  it('документ не из правила и правка производителя второй ячейки не меняют', () => {
+    expect(both(ruleEdit(more, first, 'document', 'Свой'))).toEqual(['Свой', 'Завод'])
+    expect(both(ruleEdit(more, first, 'producer', 'Завод 2'))).toEqual(['Декларация 1', 'Завод 2'])
+    expect(both(ruleEdit(undefined, first, 'document', 'Декларация 2'))).toEqual(['Декларация 2', 'Завод'])
+  })
+  it('документ стёрли — стёрт и его производитель; вписанный другой остаётся', () => {
+    expect(both(ruleEdit(more, row({ document: 'Декларация 2', producer: 'Завод 2' }), 'document', ''))).toEqual(['', ''])
+    expect(both(ruleEdit(more, row({ document: 'Декларация 2', producer: 'Свой' }), 'document', ''))).toEqual(['', 'Свой'])
   })
 })
 

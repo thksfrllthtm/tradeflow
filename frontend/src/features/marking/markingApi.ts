@@ -34,7 +34,8 @@ export type MarkingResult = { fileName: string; sheets: string[]; sheet: string;
 export type MarkingRemark = { rows: number[]; field: string; text: string; suggestion?: string; byPhoto?: boolean }
 export type MarkingCheck = { remarks: MarkingRemark[]; checked: number; ai: MarkingAI; stale?: boolean }
 // Готовые тексты документа и производителя — как их ставит правило ('' — не заданы).
-export type MarkingRuleValues = { groups: RuleGroup[]; adult: { document: string; producer: string }; child: { document: string; producer: string } }
+type RuleProfileValues = { document: string; producer: string }
+export type MarkingRuleValues = { groups: RuleGroup[]; adult: RuleProfileValues; child: RuleProfileValues; adultMore?: RuleProfileValues[]; childMore?: RuleProfileValues[] }
 // Кто ведёт заказ: importerId, importerName — принявший его импортер (у заказа поставщика — выбранный при создании) или
 // сам владелец-импортер (нет — null и ''); free — отправлен на модерацию, владелец не импортер и никто не взял. Клиенту
 // сервер отдаёт null и '', а free — настоящий (в файле: можно вернуть на правку).

@@ -203,6 +203,30 @@ func TestRuleDocumentDates(t *testing.T) {
 	}
 }
 
+// Добавленные документы: в строку правило ставит первый, остальные — в значениях для выбора; пустые выбрасываются.
+func TestRulesMoreDocuments(t *testing.T) {
+	rules := defaultRules()
+	second := RuleProfile{RuleDocument{Kind: "Сертификат", Number: " № 2", To: "2027-01-02"}, RuleProducer{Name: "Завод 2", Address: "Адрес 2", TaxID: "2"}}
+	rules.AdultMore, rules.ChildMore = []RuleProfile{{}, second}, []RuleProfile{{Document: RuleDocument{Number: " "}}}
+	if err := rules.validate(); err != nil || len(rules.AdultMore) != 1 || len(rules.ChildMore) != 0 {
+		t.Fatalf("%v: %+v %+v", err, rules.AdultMore, rules.ChildMore)
+	}
+	rows, want := []Row{ruleRow("Кожа", "Ботинки", "Женский", "Нет", "")}, []Row{ruleRow("Кожа", "Ботинки", "Женский", "Нет", "")}
+	ApplyRules(rows, rules)
+	ApplyRules(want, defaultRules())
+	if !reflect.DeepEqual(rows, want) {
+		t.Errorf("в строке не первый документ: %+v", rows[0].Cells)
+	}
+	values := rules.values()
+	if !reflect.DeepEqual(values.AdultMore, []RuleProfileValues{{Document: "Сертификат № 2, до 02.01.2027", Producer: "Завод 2"}}) || values.ChildMore != nil {
+		t.Errorf("значения: %+v %+v", values.AdultMore, values.ChildMore)
+	}
+	// Реквизиты добавленного производителя нужны «Скопировать для сайта».
+	if got := rules.producers(); len(got) != 3 || got[2] != second.Producer {
+		t.Errorf("производители: %+v", got)
+	}
+}
+
 // Ручная правка человека не затирается; пустая ручная правка возвращает авторасчёт; повтор ничего не меняет.
 func TestApplyRulesHumanAndIdempotent(t *testing.T) {
 	row := ruleRow("Кожа", "Ботинки", "Женский", "Нет", women36to41)
@@ -278,6 +302,9 @@ func TestRulesValidate(t *testing.T) {
 		{"номер без вида", func(r *Rules) { r.Child.Document.Number = "№ 1" }, "детской"},
 		{"плохая дата", func(r *Rules) { r.Adult.Document.To = "13.07.2028" }, "«13.07.2028»"},
 		{"длинный адрес", func(r *Rules) { r.Child.Producer.Address = strings.Repeat("а", 501) }, "500"},
+		{"добавленный документ", func(r *Rules) { r.AdultMore = []RuleProfile{{}, r.Adult} }, ""},
+		{"добавленный: номер без вида", func(r *Rules) { r.ChildMore = []RuleProfile{{}, {Document: RuleDocument{Number: "№ 1"}}} }, "Документ 3 для детской обуви"},
+		{"много документов", func(r *Rules) { r.AdultMore = make([]RuleProfile, 21) }, "взрослой обуви больше 21"},
 		{"много групп", func(r *Rules) { r.Groups = slices.Repeat(r.Groups[:1], 101) }, "100"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

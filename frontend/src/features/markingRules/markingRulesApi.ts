@@ -15,11 +15,12 @@ export type RuleGroup = {
 export type RuleDocument = { kind: string; number: string; from: string; to: string }
 export type RuleProducer = { name: string; address: string; taxId: string }
 export type RuleProfile = { document: RuleDocument; producer: RuleProducer }
-export type Rules = { groups: RuleGroup[]; adult: RuleProfile; child: RuleProfile }
+// adult и child программа ставит в строки сама; adultMore и childMore — добавленные документы, их выбирают в ячейке.
+export type Rules = { groups: RuleGroup[]; adult: RuleProfile; child: RuleProfile; adultMore: RuleProfile[]; childMore: RuleProfile[] }
 
-// Пустой список сервер может отдать как null.
+// Пустой список сервер может отдать как null или не прислать.
 const rules = (body: Rules): Rules => ({
-  ...body,
+  ...body, adultMore: body.adultMore ?? [], childMore: body.childMore ?? [],
   groups: (body.groups ?? []).map((group) => ({ ...group, upper: group.upper ?? [], kinds: group.kinds ?? [] })),
 })
 
